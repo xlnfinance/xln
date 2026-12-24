@@ -12,6 +12,7 @@ import { formatClock, formatExactMoney } from '../runtime/format';
 import { downloadJson } from './history/export';
 import { getTokenMeta } from '../runtime/token-meta';
 import { displayEntityName, useWallet } from '../runtime/views';
+import { Identicon } from './Identicon';
 
 /**
  * The receipt for a terminal HTLC event. Shown from the durable frame log the
@@ -60,7 +61,7 @@ export function PaymentReceiptSheet() {
 					{amountLabel}
 				</div>
 				<div className="to" data-testid="receipt-title">
-					{partyLabel} {counterparty ? displayEntityName(names, counterparty) : '—'}
+					{partyLabel} {counterparty ? <><Identicon id={counterparty} size="line" /> {displayEntityName(names, counterparty)}</> : '—'}
 					{description ? ` · ${description}` : ''}
 				</div>
 				{durationLabel ? (

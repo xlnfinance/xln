@@ -32,6 +32,7 @@ import { PendingBoardCard } from '../components/ownership/PendingBoardCard';
 import { BoardroomPanel } from '../components/ownership/BoardroomPanel';
 import { Observers } from '../components/ownership/Observers';
 import { membersWithFullState, parseBoardDraft, type BoardDirectorDraft } from '../runtime/financial/boardroom';
+import { Identicon } from '../components/Identicon';
 import {
 	BOARD_CHANGE_IS_FINAL,
 	canInitiateControlCampaign,
@@ -281,7 +282,7 @@ export function Ownership() {
 						) : null}
 						{validators.map(validator => (
 							<div key={validator} className="kv">
-								<span className="k">Signer</span>
+								<span className="k identity"><Identicon id={validator} size="line" />Signer</span>
 								<span className="v mono" style={{ fontWeight: 400 }}>
 									<CopyId value={validator} label="Board signer" /> · votes {(core?.config?.shares[validator] ?? 0n).toString()}
 									{validator.toLowerCase() === wallet.signerId ? ' · you' : null}

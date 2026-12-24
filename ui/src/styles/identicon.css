@@ -1,0 +1,20 @@
+/* The shapes reach into the corners of a square, so they stand inside the circle and are never cut. The disc is light in
+   both themes, because the colours of the drawing are made for a light ground. */
+.identicon {
+	display: inline-block;
+	flex: none;
+	box-sizing: border-box;
+	border-radius: 50%;
+	background: #f1f1f3;
+	object-fit: contain;
+	vertical-align: middle;
+}
+.identicon[data-size='line'] { width: 20px; height: 20px; padding: 1px; }
+.identicon[data-size='row'] { width: 32px; height: 32px; padding: 2px; }
+.identicon[data-size='title'] { width: 40px; height: 40px; padding: 3px; }
+/* The disc must still be seen on white paper. */
+:root[data-theme='light'] .identicon { background: #ececef; }
+
+/* A name with its picture in a running line: the middle of the picture is the middle of the first line of the name. */
+.identity { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.identity > .identicon { align-self: flex-start; }

@@ -6,6 +6,7 @@ import { getTokenMeta } from '../../runtime/token-meta';
 import { useApp } from '../../runtime/store';
 import { stateClass, useMovementAmount } from './ActivityRow';
 import type { Movement } from '../../runtime/financial/movements';
+import { Identicon } from '../Identicon';
 
 const feeLine = ({ fee, kind, direction, events }: Movement): string | null => {
 	if (fee) return fee.amount === 0n ? 'Free' : `${formatExactMoney(fee.amount, getTokenMeta(fee.tokenId).decimals)} ${getTokenMeta(fee.tokenId).symbol}`;
@@ -75,7 +76,7 @@ export function MovementDetail({ movement, names, entityId }: { movement: Moveme
 					<div className="kv">
 						<span className="k">{movement.kind === 'payment' && movement.hopOnly ? 'Through' : movement.direction === 'out' ? 'To' : movement.direction === 'in' && movement.kind !== 'onchain' ? 'From' : 'With'}</span>
 						<span className="v">
-							{displayEntityName(names, movement.counterpartyId)} <CopyId value={movement.counterpartyId} label="Entity id" head={8} tail={4} />
+							<Identicon id={movement.counterpartyId} size="line" /> {displayEntityName(names, movement.counterpartyId)} <CopyId value={movement.counterpartyId} label="Entity id" head={8} tail={4} />
 						</span>
 					</div>
 				) : null}
@@ -88,7 +89,7 @@ export function MovementDetail({ movement, names, entityId }: { movement: Moveme
 				{movement.viaId ? (
 					<div className="kv">
 						<span className="k">Via</span>
-						<span className="v">{displayEntityName(names, movement.viaId)}</span>
+						<span className="v"><Identicon id={movement.viaId} size="line" /> {displayEntityName(names, movement.viaId)}</span>
 					</div>
 				) : null}
 				{movement.note ? (

@@ -1,4 +1,5 @@
 import { Icon, type IconName } from '../Icons';
+import { Identicon } from '../Identicon';
 import { formatAmount, formatMoment, formatMoney, movementParty } from '../../runtime/format';
 import { feeText } from '../../runtime/financial/prices';
 import { networkTokenMeta, useNetworkTokens } from '../../runtime/financial/swap-assets/catalog';
@@ -82,7 +83,7 @@ export function ActivityRow({
               ? 'Payment pending'
               : movement.title}
         </span>
-        <span className={detail ? 'ap' : 'ap empty'}><span className="ap-time">{time}{detail ? ' · ' : ''}</span>{detail}</span>
+        <span className={detail ? 'ap' : 'ap empty'}><span className="ap-time">{time}{detail ? ' · ' : ''}</span>{movement.counterpartyId ? <><Identicon id={movement.counterpartyId} size="line" /> </> : null}{detail}</span>
         <span className="aa num">{amount && !amountInline ? amount : ''}</span>
         <span className="as">
           <span className={stateClass(movement.tone)}>{movement.state}</span>

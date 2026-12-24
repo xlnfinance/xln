@@ -115,7 +115,6 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
   backdrop-filter: none;
 }
 .ledger-app .wallet-home .page-head { margin-bottom: 20px; }
-.ledger-app .entity-switch .avatar { display: none; }
 .ledger-app .entity-switch .n {
   font: 600 clamp(24px, 2vw, 30px)/1.2 var(--font-ui);
   letter-spacing: -.035em;

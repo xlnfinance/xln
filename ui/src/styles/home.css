@@ -53,7 +53,6 @@
 .wallet-empty { padding: 20px 0; }
 .wallet-show-assets { margin-top: 16px; }
 .wallet-details { border-top: 1px solid var(--line); margin-top: 36px; padding-top: 12px; }
-.wallet-connections .avatar { width: 32px; height: 32px; font-size: 13px; }
 .wallet-home .wallet-account { padding: 16px; margin-top: 12px; border: 1px solid var(--line); border-radius: 12px; }
 .wallet-account .rt { flex-wrap: wrap; }
 .wallet-account .rt .r { overflow-wrap: anywhere; }

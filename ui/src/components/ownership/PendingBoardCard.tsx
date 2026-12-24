@@ -1,5 +1,6 @@
 import type { PendingBoard } from '@xln/frontend/lib/components/Entity/ownership/ownership-flow';
 import { CopyId } from '../CopyId';
+import { Identicon } from '../Identicon';
 
 const when = (seconds: bigint): string => new Date(Number(seconds) * 1000).toLocaleString();
 
@@ -20,7 +21,7 @@ export function PendingBoardCard({ pending, signerId, disabled, busy, onComplete
 				{board.validators.map(seat => (
 					<div key={seat} data-testid="pending-board-seat">
 						<div className="kv">
-							<span className="k">Director{seat === signerId.toLowerCase() ? ' · you' : null}</span>
+							<span className="k identity"><Identicon id={seat} size="line" />Director{seat === signerId.toLowerCase() ? ' · you' : null}</span>
 							<span className="v" style={{ fontWeight: 400 }}>
 								<CopyId value={seat} label="Director" /> · votes {(board.shares[seat] ?? 0n).toString()}
 							</span>

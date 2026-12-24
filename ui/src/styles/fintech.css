@@ -501,18 +501,6 @@
 	border: 1px solid var(--line-2);
 	background: var(--surface);
 }
-.recipient-stamp-seal {
-	width: 30px;
-	height: 30px;
-	border-radius: 50%;
-	flex: none;
-	display: grid;
-	place-items: center;
-	font-size: 13px;
-	font-weight: 700;
-	color: var(--ink-2);
-	background: var(--surface-3);
-}
 .recipient-stamp-body {
 	flex: 1;
 	min-width: 0;

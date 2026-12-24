@@ -4,6 +4,7 @@ import { Icon } from './Icons';
 import { useApp } from '../runtime/store';
 import { switchActiveEntity, useServedEntities } from '../runtime/entities';
 import { shortId } from '../runtime/format';
+import { Identicon } from './Identicon';
 
 /**
  * The identity block on Home and Desk, and the way between entities.
@@ -57,7 +58,7 @@ export function EntitySwitcher({ name, status }: { name: string; status: ReactNo
 				data-testid="entity-switcher-trigger"
 				data-entity-id={activeEntityId ?? ''}
 			>
-				<span className="avatar sm">{label.slice(0, 1).toUpperCase()}</span>
+				<Identicon id={activeEntityId ?? ''} />
 				<span className="id">
 					<span className="n">
 						{label}
@@ -84,7 +85,7 @@ export function EntitySwitcher({ name, status }: { name: string; status: ReactNo
 							data-entity-id={entity.entityId}
 						>
 							<span className="t">
-								<span className="avatar sm">{entity.label.slice(0, 1).toUpperCase()}</span>
+								<Identicon id={entity.entityId} size="line" />
 								{entity.label}
 								{entity.isHub ? <span className="chip hub">hub</span> : null}
 								{entity.entityId === activeEntityId ? <Icon name="check" size={14} /> : null}

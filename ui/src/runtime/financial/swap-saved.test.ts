@@ -7,7 +7,7 @@ import type { SwapCommandPlan } from '@xln/core/runtime/swap-cmd/swap-command-pl
 
 const g = globalThis as Record<string, unknown>;
 g['__XLN_UI_DIAGNOSTICS__'] ??= false;
-g['document'] ??= {
+g['document'] ??= { querySelectorAll: () => [],
 	documentElement: { dataset: {}, style: { setProperty: () => {}, removeProperty: () => {} } },
 	head: { appendChild: () => {} },
 	querySelector: () => null,

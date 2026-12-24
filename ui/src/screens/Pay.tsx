@@ -31,6 +31,7 @@ import { getTokenMeta } from '../runtime/token-meta';
 import { LIMITS } from '@xln/core/config/constants';
 import { displayEntityName, useWallet } from '../runtime/views';
 import { Loading } from '../components/Loading';
+import { Identicon } from '../components/Identicon';
 
 /** Re-ask a route quote that is retryable or found no route, with doubling delays up to the cap:
  * each attempt re-syncs gossip profiles from the relay, so an unknown target must not poll it at 1 Hz. */
@@ -535,6 +536,7 @@ export function Pay() {
 											}}
 										>
 											<span className="t">
+												<Identicon id={entry.entityId} size="line" />
 												{entry.label || 'No name'}
 												{entry.isHub ? <span className="chip hub">hub</span> : null}
 											</span>
@@ -560,10 +562,9 @@ export function Pay() {
 						) : null}
 						{validTarget ? (() => {
 							const stampLabel = (handleResolution?.verified ? activeHandle : wallet.names.get(target)) || activeHandle || displayEntityName(wallet.names, target);
-							const stampInitial = stampLabel.replace(/^@/, '').slice(0, 1).toUpperCase() || '?';
 							return (
 								<div className="recipient-stamp" data-testid="pay-recipient-stamp">
-									<span className="recipient-stamp-seal" aria-hidden="true">{stampInitial}</span>
+									<Identicon id={target} />
 									<div className="recipient-stamp-body">
 										<span className="recipient-stamp-name">{stampLabel}</span>
 										<span className="recipient-stamp-addr" title={target} data-testid="pay-resolved-entity">{target}</span>
@@ -619,6 +620,7 @@ export function Pay() {
 									setHandleResolution(null);
 									clearInvoice();
 								}} key={account.counterpartyId} data-testid={`pay-recent-${account.label}`}>
+									<Identicon id={account.counterpartyId} size="line" />
 									{account.label}
 									{account.isHub ? <span className="chip hub">hub</span> : null}
 								</button>

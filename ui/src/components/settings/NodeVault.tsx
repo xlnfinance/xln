@@ -14,7 +14,7 @@ import { getAdapter } from '../../runtime/adapter';
 import { DEFAULT_BRAINVAULT_SHARDS, WORK_PRESETS } from '../../runtime/brainvault';
 import { switchActiveEntity } from '../../runtime/entities';
 import { useApp } from '../../runtime/store';
-import { hashToAvatar } from '@xln/core/presentation/identity-display';
+import { Identicon } from '../Identicon';
 import { Sheet } from '../Sheet';
 
 /** The authenticated node owns derivation, key storage and signing; the browser receives only its public receipt. */
@@ -145,13 +145,7 @@ export function NodeVault() {
           {result ? (
             <div data-testid="brainvault-node-ready" className="stack">
               <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                <img
-                  src={hashToAvatar(result.ethereumAddress, 40)}
-                  alt=""
-                  width={40}
-                  height={40}
-                  style={{ borderRadius: 10, flexShrink: 0 }}
-                />
+                <Identicon id={result.ethereumAddress} size="title" />
                 <div style={{ minWidth: 0 }}>
                   <div className="mono" style={{ fontSize: 13 }}>
                     {result.ethereumAddress}

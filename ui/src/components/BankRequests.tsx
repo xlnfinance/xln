@@ -15,6 +15,7 @@ import { catalogForDepository, getTokenMeta } from '../runtime/token-meta';
 import { sendEntityTxs } from '../runtime/tx';
 import type { WalletView } from '../runtime/views';
 import { ErrorText } from './ErrorText';
+import { Identicon } from './Identicon';
 
 async function approvalTx(bankId: string, request: LendingRequest): Promise<EntityTx> {
   const { borrowerEntityId, tokenId, termId } = request;
@@ -85,7 +86,7 @@ export function BankRequests({ wallet }: { wallet: WalletView }) {
         return (
           <div key={key} data-testid="bank-request" data-borrower={borrowerEntityId}>
             <p>
-              <strong>{displayEntityName(wallet.names, borrowerEntityId, true)}</strong> asks for{' '}
+              <strong className="identity"><Identicon id={borrowerEntityId} size="line" />{displayEntityName(wallet.names, borrowerEntityId, true)}</strong> asks for{' '}
               {termId === 'credit' ? `a credit line of ${amount}, without an end date` : `a loan of ${amount} for ${termLabel(termId)}`}.
               {' '}Asked {new Date(request.createdAt).toLocaleString()}.
             </p>

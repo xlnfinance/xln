@@ -30,6 +30,7 @@ import { accountOpenedOrPending } from '../../runtime/hosted';
 import { prepareAccountRoutes } from '../../runtime/account-routes';
 import { getXLN } from '../../runtime/xln-loader';
 import { Loading } from '../Loading';
+import { Identicon } from '../Identicon';
 
 /** Why a counterparty this wallet already has an Account with cannot be opened. */
 export function existingAccountNote(account: Pick<AccountView, 'label' | 'disputed' | 'dispute'>): string {
@@ -277,6 +278,7 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
               onClick={() => chooseTarget(id)}
             >
               <span className="t">
+                <Identicon id={id} size="line" />
                 {hub?.name || wallet.names.get(id) || 'No name'}
                 {hub || wallet.hubs.has(id) ? <span className="chip hub">hub</span> : null}
               </span>

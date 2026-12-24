@@ -11,6 +11,7 @@ import { usePartialBalance, useWallet } from '../runtime/views';
 import { walletPositionUsd } from '../runtime/financial/lending-balance';
 import { hasOpenDispute } from '../runtime/financial/manage-accounts';
 import { usdOf } from '../runtime/financial/prices';
+import { Identicon } from '../components/Identicon';
 
 /**
  * Everything on the SvelteKit main page that is not paying, receiving or
@@ -52,6 +53,7 @@ export function Manage() {
 							key={`sign-${account.counterpartyId}`}
 							onOpen={() => navigate(`/accounts/${account.counterpartyId}`)}
 							testId="attention-sign"
+							lead={<Identicon id={account.counterpartyId} />}
 							title={`Sign the settlement with ${account.label}`}
 							note="They proposed it. Your signature sends it to the network."
 						/>
@@ -60,6 +62,7 @@ export function Manage() {
 						<Row
 							key={`settle-${account.counterpartyId}`}
 							onOpen={() => navigate(`/accounts/${account.counterpartyId}`)}
+							lead={<Identicon id={account.counterpartyId} />}
 							title={`Settlement with ${account.label}`}
 							note={account.settlement === 'awaiting_them' ? 'Waiting for their signature.' : account.settlement === 'submitted' ? 'Both signed. It goes out with the batch, then the network confirms it.' : 'Both signed, on its way to the network.'}
 						/>
@@ -69,6 +72,7 @@ export function Manage() {
 							key={`dispute-${account.counterpartyId}`}
 							onOpen={() => navigate(`/accounts/${account.counterpartyId}`)}
 							testId="attention-dispute"
+							lead={<Identicon id={account.counterpartyId} />}
 							title={<>{account.label} <span className="badge st-dispute">dispute</span></>}
 							note={
 								account.dispute === 'active'

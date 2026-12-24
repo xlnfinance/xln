@@ -282,12 +282,6 @@
 	font-size: 13px;
 }
 
-.avatar.sm {
-	width: 30px;
-	height: 30px;
-	font-size: 12px;
-}
-
 .token-icon {
 	width: 34px;
 	height: 34px;
@@ -2131,7 +2125,6 @@ textarea.input.boxed {
 .wallet-breakdown { margin-top: 4px; }
 .wallet-breakdown > .sect { flex-wrap: wrap; }
 .wallet-breakdown-note { display: flex; align-items: center; gap: 7px; margin-top: 10px; font-size: 12px; }
-.wallet-connections .avatar { width: 32px; height: 32px; font-size: 13px; }
 .wallet-overview .hero-label { display: block; margin: 14px 0 6px; }
 
 /* Entry has one primary action; saved identities stay distinct even with equal names. */

@@ -12,6 +12,7 @@ import { hasDollarRate, isUsdStable, usdOf } from '../../runtime/financial/price
 import { nativeGasAsset } from '../../runtime/financial/move';
 import { getAssetValueUsd } from '@xln/frontend/lib/components/Entity/assets/entity-asset-values';
 import type { AccountView, TokenTotals, WalletView } from '../../runtime/views';
+import { Identicon } from '../Identicon';
 
 /** Native gas is part of the total balance, so the list must show it too. */
 export function GasRow() {
@@ -186,6 +187,7 @@ export function TokenRow({
                   <div className="rt">
                     <span className="tx">
                       <span className="t">
+                        <Identicon id={account.counterpartyId} size="line" />
                         {account.label}
                         {account.isHub ? <span className="chip hub">Payment hub</span> : null}
                         {wallet.jurisdiction ? <span className="faint">· {wallet.jurisdiction}</span> : null}
@@ -227,7 +229,7 @@ export function AccountRow({ account, place, net, onClick }: { account: AccountV
       testId="account-row"
       counterpartyId={account.counterpartyId}
       onOpen={onClick}
-      lead={<span className="avatar">{account.label.slice(0, 1).toUpperCase()}</span>}
+      lead={<Identicon id={account.counterpartyId} />}
       title={account.label}
       note={[place, status].filter(Boolean).join(' · ')}
       value={net === undefined ? null : <span className="v num">{formatUsd(net)}</span>}

@@ -58,11 +58,6 @@ button.crumb:hover {
 	flex: none;
 }
 
-.page-head .entity-switch .avatar {
-	width: 36px;
-	height: 36px;
-	font-size: 15px;
-}
 
 /* ---------- underline tabs ---------- */
 
@@ -744,11 +739,6 @@ button.crumb:hover {
 	}
 }
 
-.page-title .avatar {
-	width: 36px;
-	height: 36px;
-	font-size: 15px;
-}
 
 .page-sub .hash {
 	font-size: 12.5px;

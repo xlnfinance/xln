@@ -7,7 +7,7 @@ const SEAT = `0x${'11'.repeat(20)}`;
 const nothing = (): void => {};
 const g = globalThis as Record<string, unknown>;
 g['__XLN_UI_DIAGNOSTICS__'] ??= false;
-g['document'] ??= {
+g['document'] ??= { querySelectorAll: () => [],
 	documentElement: { dataset: {}, style: { setProperty: nothing, removeProperty: nothing } },
 	head: { appendChild: nothing },
 	querySelector: () => null,

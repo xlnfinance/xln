@@ -6,7 +6,7 @@ import type { AccountView, WalletView } from '../../runtime/views';
 const ensureDom = () => {
   const g = globalThis as Record<string, unknown>;
   g['__XLN_UI_DIAGNOSTICS__'] ??= false;
-  g['document'] ??= {
+  g['document'] ??= { querySelectorAll: () => [],
     documentElement: { dataset: {}, style: { setProperty: () => {}, removeProperty: () => {} } },
     head: { appendChild: () => {} },
     querySelector: () => null,

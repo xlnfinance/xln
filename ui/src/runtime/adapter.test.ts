@@ -6,7 +6,7 @@ import * as loader from './xln-loader';
 test('connecting to a remote runtime first closes the embedded one and clears its keys', async () => {
   const g = globalThis as Record<string, unknown>;
   g['__XLN_UI_DIAGNOSTICS__'] ??= false;
-  g['document'] ??= {
+  g['document'] ??= { querySelectorAll: () => [],
     documentElement: { dataset: {}, style: { setProperty: () => {}, removeProperty: () => {} } },
     head: { appendChild: () => {} },
     querySelector: () => null,

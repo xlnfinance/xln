@@ -14,6 +14,7 @@ import { Loading } from '../Loading';
 import { Sheet } from '../Sheet';
 import { DisputeControls } from './DisputeControls';
 import '../../styles/accounts.css';
+import { Identicon } from '../Identicon';
 
 const MINUTE_MS = 60_000;
 
@@ -66,7 +67,7 @@ function AccountRow({ account, wallet, gas, now, onOpen }: { account: AccountVie
   return (
     <li className="stake-row" data-testid="dispute-account" data-counterparty-id={account.counterpartyId}>
       <div className="stake-who">
-        <span className="avatar">{account.label.slice(0, 1).toUpperCase()}</span>
+        <Identicon id={account.counterpartyId} />
         <div>
           <p className="stake-name">
             <Link to={`/accounts/${account.counterpartyId}`}>{account.label}</Link>

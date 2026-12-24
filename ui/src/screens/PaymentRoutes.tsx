@@ -11,6 +11,7 @@ import { getAdapter } from '../runtime/adapter';
 import { formatAmount, formatExactMoney } from '../runtime/format';
 import { formatSettlementDuration } from '../runtime/financial/payment-receipt-view';
 import { ROUTE_TIMINGS_KEY, routeKey, routeTimings, type RouteTiming } from '../runtime/financial/route-timings';
+import { Identicon } from '../components/Identicon';
 
 export function useRouteTimings(routes: PaymentRouteQuote[], network: string, tokenId: number) {
   const runtimeId = getAdapter()?.runtimeId ?? '';
@@ -125,7 +126,7 @@ export function PaymentRoutes({
               {route.path.map((hop, i) => (
                 <span className="pay-stop" key={hop + i}>
                   {i > 0 && <Icon name="arrow" size={14} />}
-                  <span title={hop}>{nameOf(hop)}</span>
+                  <span title={hop} className="identity"><Identicon id={hop} size="line" />{nameOf(hop)}</span>
                 </span>
               ))}
             </span>

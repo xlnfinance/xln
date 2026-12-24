@@ -10,7 +10,7 @@ import { forgetProtection } from '../../runtime/protection-session';
 import { setManualGateFlag } from '../../runtime/hosted';
 import { hasPasswordVault } from '../../../../frontend/src/lib/security/passwordVault';
 import { clearWalletState } from '../../../../frontend/src/lib/utils/control/resetBrowserData';
-import { hashToAvatar } from '@xln/core/presentation/identity-display';
+import { Identicon } from '../Identicon';
 import { PasswordEntry } from '../PasswordEntry';
 import { NodeVault } from './NodeVault';
 import { RevealPhrase } from './RevealPhrase';
@@ -74,7 +74,7 @@ function VaultIdentity({ vault }: { vault: VaultMeta }) {
     <>
       <div className="setting">
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <img src={hashToAvatar(vault.id, 36)} alt="" width={36} height={36} style={{ borderRadius: 8, flexShrink: 0 }} />
+          <Identicon id={vault.id} />
           <div>
             <div className="t">{vault.name}</div>
             <div className="s">

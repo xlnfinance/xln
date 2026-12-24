@@ -13,6 +13,7 @@ import {
 	type AccountFilter,
 } from '../runtime/financial/manage-accounts';
 import { Loading } from './Loading';
+import { Identicon } from './Identicon';
 
 const FILTER_LABELS: Array<{ key: AccountFilter; label: string }> = [
 	{ key: 'all', label: 'All' },
@@ -46,7 +47,7 @@ function AccountDirectoryRow({ account, onOpen }: { account: AccountView; onOpen
 		<Row
 			testId="manage-account-row"
 			onOpen={onOpen}
-			lead={<span className="avatar">{account.label.slice(0, 1).toUpperCase()}</span>}
+			lead={<Identicon id={account.counterpartyId} />}
 			title={
 				<>
 					{account.label}

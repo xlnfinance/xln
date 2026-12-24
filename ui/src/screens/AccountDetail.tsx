@@ -22,6 +22,7 @@ import { amountInputText, formatMoney, formatUsd, parseAmount } from '../runtime
 import { catalogForDepository, getTokenMeta } from '../runtime/token-meta';
 import { useWallet, type AccountTokenView } from '../runtime/views';
 import { Loading } from '../components/Loading';
+import { Identicon } from '../components/Identicon';
 
 export function AccountDetail() {
 	const navigate = useNavigate();
@@ -150,7 +151,7 @@ export function AccountDetail() {
 				parent={HOME}
 				title={
 					<>
-						<span className="avatar">{label.slice(0, 1).toUpperCase()}</span>
+						<Identicon id={counterpartyId} size="title" />
 						{label}
 						{account?.isHub ? <span className="chip hub">hub</span> : null}
 						{statusLabel === 'Open' ? null : status}

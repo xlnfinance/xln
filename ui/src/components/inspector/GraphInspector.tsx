@@ -11,6 +11,7 @@ import {
 import { getAdapter, getEmbeddedEnv } from '../../runtime/adapter';
 import { useApp } from '../../runtime/store';
 import { shortId } from '../../runtime/format';
+import { Identicon } from '../Identicon';
 
 const CANONICITY_OPTIONS: RuntimeGraphCanonicity[] = ['timestamp', 'height', 'left', 'right', 'hub'];
 
@@ -174,7 +175,7 @@ export function GraphInspector() {
       {selectedNode ? (
         <div className="card">
           <div className="sect" style={{ marginTop: 0 }}>
-            <h3 className="caps">{selectedNode.selected.isHub ? 'Hub' : 'Entity'} · {selectedNode.selected.label}</h3>
+            <h3 className="caps identity"><Identicon id={selectedNode.entityId} size="line" />{selectedNode.selected.isHub ? 'Hub' : 'Entity'} · {selectedNode.selected.label}</h3>
             <span className="actions" style={{ marginTop: 0 }}>
               <button type="button" className="btn sm" onClick={() => navigate(`/accounts/${selectedNode.entityId}`)}>Open account</button>
               <button type="button" className="btn sm ghost" onClick={() => navigate(`/move?to=account&account=${selectedNode.entityId}`)}>Move money</button>

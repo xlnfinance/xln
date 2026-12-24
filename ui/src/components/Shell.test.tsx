@@ -18,7 +18,7 @@ test('an invitation never implies the device has caught up to the board', () => 
 const openShell = async () => {
   const g = globalThis as Record<string, unknown>;
   g['__XLN_UI_DIAGNOSTICS__'] ??= false;
-  g['document'] ??= {
+  g['document'] ??= { querySelectorAll: () => [],
     documentElement: { dataset: {}, style: { setProperty: () => {}, removeProperty: () => {} } },
     head: { appendChild: () => {} },
     querySelector: () => null,
