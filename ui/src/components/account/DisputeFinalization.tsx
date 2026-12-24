@@ -1,3 +1,4 @@
+import { PAYOUT_RULE } from './payout-rule';
 import type { DisputeView } from '../../runtime/financial/manage';
 
 type Props = {
@@ -32,7 +33,7 @@ export function DisputeFinalization({ dispute, waitsUntil, finalizationReady, co
           </>}
     </p>
     <p className="note">
-      At the end your collateral is paid to your reserve. What it does not cover is taken from the reserve of the side that owes, and the rest stays a debt.
+      At the end the contract pays. {PAYOUT_RULE}
     </p>
     <button type="button" className="btn" disabled={busy || dispute.finalizeQueued || !finalizationReady || !commandReady} onClick={onFinalize} data-testid="dispute-finalize">
       {label}

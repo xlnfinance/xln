@@ -219,7 +219,8 @@ export async function fundCollateral(page: Page, hubId: string): Promise<void> {
 export async function manageDispute(page: Page): Promise<void> {
   await flowStep('Open the dispute settings of the Account.');
   await page.getByTestId('account-manage').click();
-  await page.getByTestId('manage-tab-dispute').click();
+  const part = page.getByTestId('manage-tab-dispute');
+  if ((await part.getAttribute('aria-expanded')) !== 'true') await part.click();
 }
 
 export async function broadcast(page: Page, operation: string): Promise<void> {

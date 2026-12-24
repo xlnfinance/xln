@@ -7,9 +7,10 @@
   grid-template-columns: minmax(0, 1fr) auto 16px;
   align-items: center;
   gap: 8px;
-  width: 100%;
+  width: calc(100% + 16px);
   min-height: 48px;
-  padding: 8px 0;
+  margin: 0 -8px;
+  padding: 8px;
   border: 0;
   border-radius: 8px;
   background: none;
@@ -26,10 +27,13 @@
 .manage-part > button[aria-expanded='true'] > svg { transform: rotate(180deg); }
 .manage-part > button:disabled { color: var(--ink-3); cursor: default; }
 /* The list was asked for from elsewhere on the page: its first line answers. */
-.manage-part > button:is(:hover, :focus):not(:disabled) { background: var(--surface-2); box-shadow: 0 0 0 8px var(--surface-2); }
+.manage-part > button:is(:hover, :focus):not(:disabled) { background: var(--surface-2); }
 .manage-body { display: grid; gap: 12px; padding: 8px 0 20px; }
 .manage-body > * { min-width: 0; margin: 0; }
 .manage-body .btn.wide { width: 100%; }
 .anatomy-cell .link, .manage-body .link { padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-size: 12px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 button.anatomy-cell { width: 100%; border: 0; border-top: 1px solid var(--line); font: inherit; text-align: left; }
+/* The form of the limits is one step deeper than the other forms. */
+.manage-body form { display: grid; gap: 8px; }
+.manage-body form > * { margin: 0; }
 @media (prefers-reduced-motion: reduce) { .manage-part > button > svg { transition: none; } }

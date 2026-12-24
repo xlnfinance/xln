@@ -9,6 +9,7 @@ import { sendEntityTxs } from '../../runtime/tx';
 import { useApp } from '../../runtime/store';
 import { HoldConfirmButton } from '../HoldConfirmButton';
 import { GasNotice } from '../GasNotice';
+import { disputeProgress } from './dispute-progress';
 import { DisputeFinalization } from './DisputeFinalization';
 import { PAYOUT_RULE } from './payout-rule';
 
@@ -24,6 +25,7 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 	const core = wallet.frame?.activeEntity?.core;
 	const waitsUntil = finalizeWaitsUntil(core, counterpartyId, dispute.timeout);
 	const finalizationReady = dispute.observedOnChain && dispute.timeout > 0 && Number(core?.timestamp ?? 0) >= dispute.timeout * 1000 && waitsUntil === null;
+	const progress = disputeProgress(account, wallet, Date.now());
 	const send = (txs: Parameters<typeof sendEntityTxs>[2]) => sendEntityTxs(wallet.entityId, wallet.signerId, txs);
 	const run = async (label: string, work: () => Promise<void>) => {
 		setBusy(true);
@@ -37,22 +39,17 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 						<GasNotice entityId={wallet.entityId} chainId={wallet.frame?.activeEntity?.core?.config.jurisdiction?.chainId} network={wallet.jurisdiction}
 							paidBy="batch" why="Without it a dispute cannot start, be answered or end." onLeave={onClose} />
 					) : null}
+					{progress && dispute.phase !== 'closed' ? <p className="note st-dispute" data-testid="dispute-progress">{progress}</p> : null}
 					{dispute.phase === 'closed' ? (
 						<p className="note" data-testid="dispute-closed">Dispute finalized. This account is permanently closed.</p>
 					) : dispute.phase === 'active' ? (
 						<>
-							<p className="note st-dispute" style={{ marginBottom: 10 }}>
-								Dispute {dispute.observedOnChain ? 'open' : 'not confirmed yet'} · started by {dispute.startedByUs ? 'you' : account.label}
-							</p>
 							<DisputeFinalization dispute={dispute} waitsUntil={waitsUntil} finalizationReady={finalizationReady} commandReady={commandReady}
 								commandReadyReason={commandReadyReason} busy={busy}
 								onFinalize={() => void run('Asked to end the dispute', async () => { await send([buildDisputeFinalizeTx(counterpartyId)]); })} />
 						</>
 					) : dispute.phase === 'queued' ? (
 						<>
-							<p className="note st-dispute" style={{ marginBottom: 10 }}>
-								The dispute waits for your signature
-							</p>
 							<p className="note">
 								This account is frozen. Sign the J-batch; then the time to answer starts.
 							</p>
@@ -62,18 +59,12 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 						</>
 					) : dispute.phase === 'sent' ? (
 						<>
-							<p className="note st-dispute" style={{ marginBottom: 10 }}>
-								The dispute is sent
-							</p>
 							<p className="note">
 								This account stays frozen. Once the network confirms the dispute, you see here until when it can be answered and how to end it.
 							</p>
 						</>
 					) : dispute.phase === 'preparing' ? (
 						<>
-							<p className="note st-dispute" style={{ marginBottom: 10 }}>
-								Preparing the dispute
-							</p>
 							<p className="note">
 								This account is frozen and your open orders are being withdrawn. The dispute joins your J-batch right after that.
 							</p>
@@ -171,7 +162,7 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 										onQuickClick={() => setConfirmDispute(true)}
 									>
 										<Icon name="shield" size={16} />
-										Dispute this account…
+										Start a dispute…
 									</HoldConfirmButton>
 								) : (
 									<div className="actions">

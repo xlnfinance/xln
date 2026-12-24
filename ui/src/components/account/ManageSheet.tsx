@@ -5,6 +5,7 @@ import { Icon } from '../Icons';
 import { BankCreditAnswer } from '../BankAnswer';
 import { CollateralRequest } from './CollateralRequest';
 import { ClausesPanel } from './ClausesPanel';
+import { disputeProgress } from './dispute-progress';
 import { DisputeControls } from './DisputeControls';
 import { ExtendCredit, type SentLimit } from './ExtendCredit';
 import { manageParts, type ManageTab } from './manage-parts';
@@ -89,6 +90,7 @@ export function ManageSheet({ account, wallet, part, onPart, startTokenId, onPre
     dispute: dispute === 'none' ? 'Not started' : dispute === 'closed' ? 'Closed for good' : 'Running',
     'load-testing': '',
   };
+  const progress = disputeProgress(account, wallet, Date.now());
   const loadTestable = account.isHub && proMode && loadTestAllowed(account.doc);
   const parts = [...manageParts(account), ...(loadTestable ? [{ id: 'load-testing' as const, label: 'Load testing' }] : [])];
   const shut = (id: ManageTab): boolean =>
@@ -104,8 +106,8 @@ export function ManageSheet({ account, wallet, part, onPart, startTokenId, onPre
     }
     if (id === 'credit') return account.isHub ? <RequestCredit key={tokenId} {...form} initialTokenId={tokenId} /> : (
       <p className="note" data-testid="credit-ask-person">
-        This is the most you may owe {label} without collateral. Only {label} can change it: ask them to open their Account with you, then Manage and
-        the credit they give you.
+        This is the most you may owe {label} without collateral. Only {label} can change it. Ask them to open their Account with you and
+        choose “Credit you give” under Manage.
       </p>
     );
     if (id === 'limits') return policy ? <CreditPolicy policy={policy} account={account} wallet={wallet} close={close} /> : null;
@@ -133,6 +135,7 @@ export function ManageSheet({ account, wallet, part, onPart, startTokenId, onPre
             {id === 'extend' && sent ? (
               <p className="note" role="status" data-testid="credit-limit-waiting">Limit of {sent.text} sent. Waiting for {label} to sign it.</p>
             ) : null}
+            {id === 'dispute' && !open && progress ? <p className="note st-dispute">{progress}</p> : null}
             {open ? (
               <div id={`manage-${id}`} role="region" aria-label={name} className="manage-body fade-in"
                 data-testid={id === 'extend' ? 'extend-credit-inspector' : 'account-inspector'}>
