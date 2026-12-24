@@ -276,6 +276,11 @@ describe('frozen AccountState dispute arguments', () => {
     expect(sanitizedPair).toEqual({ initial: left, counter: right, warnings: [] });
     expect(sanitizedPair.initial).not.toBe('0x');
     expect(sanitizedPair.counter).not.toBe('0x');
+
+    // A start carries two sets of one side, for the committed body and for our open proposal. Each fills at most
+    // every order the Account can hold, so the shared limit never drops the counter set.
+    expect(2 * encodedBytes(maximumSide)).toBeLessThan(J_BATCH_CONTRACT_LIMITS.maxDisputeStarterArgumentsBytes / 4);
+    expect(sanitizeOptionalDisputeStarterArgumentPair(maximumSide, maximumSide, 'dispute.max-start').warnings).toEqual([]);
   });
 
   test('builds positional swap args from frozen AccountState', () => {

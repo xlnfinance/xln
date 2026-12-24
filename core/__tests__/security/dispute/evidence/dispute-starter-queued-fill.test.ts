@@ -27,7 +27,9 @@ import { validateStorageAccountDocValue } from '../../../../node/storage/schema/
 import { createEmptyEnv } from '../../../../runtime';
 import type { AccountTx } from '../../../../types/account';
 import { addReplica, installJurisdictions, makeJurisdiction, makeState, openWritableEntityAccounts } from '../../../helpers/cross-j';
+import { accountOf, openNet, propose, pay, START, storedAccount } from '../../../helpers/consensus/entity-net';
 import { swapResolveTx } from '../../../helpers/consensus/swap-resolve';
+import { applyFinalizedAccountJEvents } from '../../../helpers/jurisdiction/account-j-finality';
 
 // The hub fills Bob's order, then Bob goes silent and the hub starts a dispute on Bob's proof 7. Bob
 // answers with any proof he holds: 7 itself, 8 = the hub's ACK of the same state, 9 = the frame that the
@@ -188,4 +190,36 @@ test.each(vectors.cases)('$name takes $takes', ({ final, named, takes }) => {
     starterCounterProofbodyHash: named ? hashOf(named) : ZeroHash,
   }, hashOf(final.body)))
     .toBe({ initial: '0x11', counter: '0x22', none: '0x' }[takes]!);
+});
+
+// INVARIANT: chain finality changes collateral, ondelta and the chain nonce, and a ProofBody holds none of them. So
+// whatever the chain reports after we signed a proposal, the start can rebuild its body.
+test.each([
+  { event: 'a deposit', collateral: 50_000n, nonce: 0 },
+  { event: 'a withdrawal', collateral: 30_000n, nonce: 1 },
+])('$event after we signed leaves the body of our open proposal as it was', async ({ collateral, nonce }) => {
+  const net = await openNet(true);
+  const { env, hub, user } = net;
+  await pay(net, hub, user, 5n, START + 1);
+  const signed = accountOf(hub, user).pendingAccountInput!.proposal.disputeHanko!;
+  const { leftEntity, rightEntity } = accountOf(hub, user).state;
+  const settled = { type: 'AccountSettled' as const, data: {
+    leftEntity, rightEntity, tokenId: 1, leftReserve: '0', rightReserve: '0', collateral: String(collateral), ondelta: '20000', nonce,
+  } };
+  const rebuiltHash = async (account = storedAccount(hub, user)): Promise<string> =>
+    buildAccountProofBodyFromJurisdictions(env.state, (await accountAfterOwnProposal(account, createAccountConsensusContext(env)))!).proofBodyHash;
+
+  // Our claim of the event waits behind the open frame.
+  await propose(net, hub, user, [canonicalAccountJClaimTx({ type: 'j_event_claim', data: {
+    jHeight: 10, jBlockHash: `0x${'10'.repeat(32)}`, events: [settled],
+  } })], START + 2);
+  expect(accountOf(hub, user).mempool.map(tx => tx.type)).toEqual(['j_event_claim']);
+  expect(accountOf(hub, user).pendingAccountInput!.proposal.disputeHanko).toEqual(signed);
+  expect(await rebuiltHash()).toBe(signed.proofBodyHash);
+
+  // Even finality itself, which no Account can commit beside an open frame, moves no field of the body.
+  const finalized = storedAccount(hub, user);
+  applyFinalizedAccountJEvents(finalized, user.id, [settled], `0x${'d1'.repeat(20)}`);
+  expect(finalized.state.deltas.get(1)!.collateral).toBe(collateral);
+  expect(await rebuiltHash(finalized)).toBe(signed.proofBodyHash);
 });

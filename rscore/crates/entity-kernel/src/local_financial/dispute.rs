@@ -455,13 +455,19 @@ fn counter_evidence(
     if rank <= initial_rank || draft.proof_body_hash == *initial_hash {
         return Ok(NONE);
     }
-    // Chain finality may have moved this Account after we signed. The start still goes out.
+    // Never expected: the candidate is the state that we signed, and chain finality changes only
+    // collateral, ondelta and the chain nonce, which no body holds. The start still goes out, because
+    // a dispute that never starts loses more than this fill.
     if hashed_body(&next.proof_body, "disputeStart")?.1 != draft.proof_body_hash {
+        eprintln!(
+            "DISPUTE_COUNTER_ARGUMENTS_UNAVAILABLE:nonce={}",
+            draft.nonce
+        );
         return Ok(NONE);
     }
     let arguments = arguments_after_own_proposal(dispute.owner_is_left, next)?;
     // Optional evidence must never stop a dispute: what does not fit beside the initial arguments
-    // is left out (TS `sanitizeOptionalDisputeStarterArgumentPair`).
+    // is left out. The 32 orders of one Account need a few KB of the 64 KB, so nothing is (TS `sanitizeOptionalDisputeStarterArgumentPair`).
     if arguments.is_empty() || initial_arguments.len() + arguments.len() > MAX_ARGUMENT_BYTES {
         return Ok(NONE);
     }

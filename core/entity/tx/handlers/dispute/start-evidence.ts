@@ -180,7 +180,8 @@ type CounterEvidence = Readonly<{ rawArguments: string; proofBodyHash: string; w
  * An ACK or a refusal signs the committed body again, and for that body the chain takes our initial
  * arguments. Our unanswered proposal is the only other body the peer can hold: a proposal goes away
  * only through an ACK, a winning LEFT frame or a refusal, and each leaves us a peer proof that beats it.
- * So the one other body that the chain lets us name is that of the proposal.
+ * So the one other body that the chain lets us name is that of the proposal. Both argument sets always fit the
+ * contract limit: an Account holds at most 32 orders of this chain, a few KB beside 64 KB.
  *
  * Counterexample: the Hub fills Bob's order while its frame waits for Bob's ACK and pays the taker.
  * Bob stays silent and answers the Hub's start with that frame. Unless the start names that body the chain
@@ -203,8 +204,10 @@ const buildCounterEvidence = async (
   const next = await accountAfterOwnProposal(account, createAccountConsensusContext(env, state));
   const rebuiltHash = next && buildAccountProofBodyFromJurisdictions(env.state, next).proofBodyHash.toLowerCase();
   if (!next || rebuiltHash !== signedHash) {
-    // Chain finality moved this Account after we signed. The start must still go out.
-    disputeLog.warn('start.counter_arguments_unavailable', {
+    // Never expected: only an Account frame changes what a body holds, none commits beside our open one, and chain
+    // finality changes only collateral, ondelta and the chain nonce. The start still goes out, because a dispute
+    // that never starts loses more than this fill.
+    disputeLog.error('start.counter_arguments_unavailable', {
       counterparty: shortId(counterpartyId),
       nonce,
       signed: shortHash(signedHash),

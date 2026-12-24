@@ -269,6 +269,23 @@ mod tests {
         }
     }
 
+    /// INVARIANT: a `ProofBody` holds neither collateral, ondelta nor the chain nonce, so no deposit
+    /// or withdrawal changes a body that we have already signed.
+    #[test]
+    fn finality_never_changes_the_proof_body() {
+        for (collateral, nonce) in [(125, 0), (5, 1)] {
+            let mut account = replica();
+            let body = |account: &AccountReplica| {
+                crate::build_dispute_proof_body(account, &[0x77; 20]).expect("proof body")
+            };
+            let signed = body(&account);
+            apply_finalized_events(&mut account, &[settled(collateral, nonce)], 44)
+                .expect("finality");
+            assert_eq!(account.state().j_nonce(), nonce);
+            assert_eq!(body(&account), signed);
+        }
+    }
+
     #[test]
     fn account_settled_reduces_native_rebalance_and_allows_dispute_shell() {
         let mut account = replica();

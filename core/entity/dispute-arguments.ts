@@ -75,6 +75,23 @@ export const capturePreFreezeSwapFills = (
     .map(offer => ({ offer, fill: fills.get(offer.offerId) ?? ZERO_FILL }));
 };
 
+/**
+ * Our own Hankos in our own proposal were made by the board of that moment. The chain takes a dispute proof of a
+ * replaced board for seven more days, so the peer can start with this proposal although today's board refuses the
+ * settlement Hanko inside it, and the fills queued behind it must still be claimed. A Hanko of anyone else is
+ * checked as always. Parity: Rust `replays_own_proposal`.
+ */
+const trustingOwnHankos = (context: AccountConsensusContext, ownEntityId: string): AccountConsensusContext => {
+  const isOwn = (entityId: string): boolean => entityId.toLowerCase() === ownEntityId.toLowerCase();
+  return {
+    ...context,
+    resolveSettlementBoardAuthority: async (entityId, certifiedBoardHash) =>
+      isOwn(entityId) ? undefined : context.resolveSettlementBoardAuthority(entityId, certifiedBoardHash),
+    verifyHanko: async (hanko, hash, entityId, authority) =>
+      isOwn(entityId) ? { valid: true, entityId } : context.verifyHanko(hanko, hash, entityId, authority),
+  };
+};
+
 /** The Account as our unanswered proposal leaves it: the state of the proof that proposal carries. */
 export const accountAfterOwnProposal = async (
   account: AccountReplica,
@@ -89,10 +106,11 @@ export const accountAfterOwnProposal = async (
   // We signed the proposal while the Account was active. The freeze came later and closes only new work.
   candidate.status = 'active';
   candidate.mempool = [...account.mempool];
+  const replayContext = trustingOwnHankos(context, account.proofHeader.fromEntity);
   for (const tx of pendingFrame.accountTxs) {
     rewindOwnProposalProofCursors(candidate, tx);
     const applied = await applyAccountTxToMutableReplica(
-      candidate, tx, pendingDispute.proposerIsLeft, pendingFrame.timestamp, pendingFrame.jHeight, false, context,
+      candidate, tx, pendingDispute.proposerIsLeft, pendingFrame.timestamp, pendingFrame.jHeight, false, replayContext,
     );
     if (!applied.ok) return undefined;
   }

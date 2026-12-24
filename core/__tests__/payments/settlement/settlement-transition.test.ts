@@ -27,13 +27,13 @@ import {
 import { buildSignedEntityCommand } from '../../../entity/command';
 import { signedEntityCommandTx } from '../../../entity/command/command-codec';
 import { buildCollectiveEntityProposalTx } from '../../../entity/auth/authorization';
-import { accountAfterOwnProposal } from '../../../entity/dispute-arguments';
+import { accountAfterOwnProposal, captureDisputeStartedPreFreezeSwapFills } from '../../../entity/dispute-arguments';
 import {
   attachHankoWitnessesToState,
   type HankoWitnessEntry,
 } from '../../../entity/consensus/input/hanko-witness';
 import { signEntityHashes } from '../../../hanko/signing';
-import { generateLazyEntityId, generateNumberedEntityId } from '../../../entity/factory';
+import { encodeBoard, generateLazyEntityId, generateNumberedEntityId, hashBoard } from '../../../entity/factory';
 import {
   canAutoApproveWorkspace,
   buildSettlementHankoDraft,
@@ -100,6 +100,8 @@ import {
   openWritableEntityAccounts,
   registerTestSigner,
 } from '../../helpers/cross-j';
+import { swapResolveTx } from '../../helpers/consensus/swap-resolve';
+import { boardEvent, installEvents, jurisdiction as registryJurisdiction, registeredEntityId } from '../../helpers/jurisdiction/board-activation';
 
 const LEFT = entity('11');
 const RIGHT = entity('22');
@@ -399,7 +401,10 @@ const attachSettlementHankoWitness = async (
 };
 
 /** Draft, sign and commit one side's next settlement step in both replicas. */
-const commitHankoStep = async (env: RuntimeReplica, source: EntityState, peer: EntityState, timestamp: number) => {
+const commitHankoStep = async (
+  env: RuntimeReplica, source: EntityState, peer: EntityState, timestamp: number,
+  contextOf = (_state: EntityState) => createAccountConsensusContext(env),
+) => {
   const sourceIsLeft = source.entityId < peer.entityId;
   const { tx, hashesToSign } = buildSettlementHankoDraft(
     source.accounts.get(peer.entityId)!, source, peer.entityId, env,
@@ -408,7 +413,7 @@ const commitHankoStep = async (env: RuntimeReplica, source: EntityState, peer: E
   writableAccount(source, peer.entityId).mempool.pop();
   if (signed.data.kind !== 'hanko') throw new Error('TEST_SETTLEMENT_HANKO_STEP_INVALID');
   for (const [state, counterparty] of [[source, peer.entityId], [peer, source.entityId]] as const) {
-    const context = createAccountConsensusContext(env);
+    const context = contextOf(state);
     expect((await applyEntityAccountTx(state, counterparty, signed, sourceIsLeft, timestamp, context)).ok).toBe(true);
     const account = writableAccount(state, counterparty);
     const frame = { ...account.currentFrame, height: 1, timestamp, accountTxs: [signed] };
@@ -2668,6 +2673,58 @@ describe('atomic settlement Account transition', () => {
     if (selected.kind === 'execute') {
       expect(selected.counterpartyId).toBe(peerB);
     }
+  });
+
+  // The Hub's open frame releases its settlement Hanko, a fill of the peer's order waits behind it, and the Hub's
+  // board is replaced on chain. The Court takes a dispute proof of the old board for seven more days
+  // (BoardRotationGrace.test.ts), so the peer can start with that frame. The Hub must still claim the fill.
+  test('a replaced board of ours does not lose the fill behind our own proposal', async () => {
+    const env = createEmptyEnv('settlement-replaced-board');
+    const [hubSigner, peerSigner, nextSigner] = ['1', '2', '3'].map(slot => registerTestSigner(env, 'settlement-replaced-board', slot)) as [string, string, string];
+    const peerId = generateLazyEntityId([peerSigner], 1n).toLowerCase();
+    const hub = makeState(registeredEntityId, hubSigner, registryJurisdiction, peerId);
+    const peer = makeState(peerId, peerSigner, registryJurisdiction, registeredEntityId);
+    const oldBoard = hashBoard(encodeBoard(hub.config)).toLowerCase();
+    const offer = {
+      offerId: 'order', giveTokenId: 1, giveTokenDecimals: 6, giveAmount: 50n, wantTokenId: 2, wantTokenDecimals: 6,
+      wantAmount: 60n, maxFee: 0n, minNetReceive: 0n, priceTicks: 12_000n, makerIsLeft: false, createdHeight: 1,
+    };
+    for (const [state, other, signer] of [[hub, peerId, hubSigner], [peer, registeredEntityId, peerSigner]] as const) {
+      addReplica(env, state, signer);
+      installEvents(env, state, [boardEvent('FoundationBootstrapped', `0x${'31'.repeat(32)}`), boardEvent('EntityRegistered', oldBoard)]);
+      const { state: account } = writableAccount(state, other);
+      account.deltas = account.deltas.updated(2, { ...createDefaultDelta(2), collateral: 100n, ondelta: 100n });
+      account.swapOffers = account.swapOffers.updated('order', offer);
+    }
+    installProofStack(env, hub);
+    const contextOf = (state: EntityState) => createAccountConsensusContext(env, state);
+    const upsert = transition({ kind: 'upsert', revision: 1, ops: [{ type: 'r2r', tokenId: 1, amount: 4n }], executorIsLeft: false });
+    for (const [state, other] of [[hub, peerId], [peer, registeredEntityId]] as const) {
+      expect((await applyEntityAccountTx(state, other, upsert, true, 1_000)).ok).toBe(true);
+    }
+    await commitHankoStep(env, hub, peer, 2_000, contextOf);
+    await commitHankoStep(env, peer, hub, 3_000, contextOf);
+
+    const draft = buildSettlementHankoDraft(hub.accounts.get(peerId)!, hub, peerId, env);
+    expect(draft.hashesToSign.map(({ type }) => type)).toEqual(['settlement']);
+    const release = await attachSettlementHankoWitness(env, hub, peerId, draft.tx, draft.hashesToSign, 4_000);
+    const account = forkAccountReplicaShell(writableAccount(hub, peerId));
+    account.currentFrame.accountStateRoot = computeAccountStateRoot(account.state);
+    account.mempool = [release];
+    expect(await proposeAccountFrame(contextOf(hub), account, 4_000)).toMatchObject({ ok: true, outcome: 'proposed' });
+    account.mempool.push(swapResolveTx(offer, { giveAmount: 50n, wantAmount: 60n }));
+
+    const claimed = () => captureDisputeStartedPreFreezeSwapFills(account, true, true, contextOf(hub));
+    const fill = [{ offer, fill: { give: 50n, want: 60n } }];
+    expect(await claimed()).toEqual(fill);
+    // The chain has the new board, and this Hub still runs the old one.
+    const nextConfig = { ...hub.config, validators: [nextSigner], shares: { [nextSigner]: 1n } };
+    const newBoard = hashBoard(encodeBoard(nextConfig)).toLowerCase();
+    installEvents(env, hub, [boardEvent('BoardActivated', newBoard, { height: 3, previousBoardHash: oldBoard })]);
+    expect(await claimed()).toEqual(fill);
+    // The Hub has activated it too.
+    hub.config = nextConfig;
+    expect(await claimed()).toEqual(fill);
   });
 
   test('proposer/commit replays settle_transition hanko without SETTLEMENT_HANKO_NONCE_MISMATCH after proposal proof cursor advance', async () => {
