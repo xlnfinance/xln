@@ -63,6 +63,16 @@ export function waitingOrders(
 		.sort((left, right) => right.openUntil - left.openUntil);
 }
 
+/** The order status knows only orders that a hub opened. Any other order is told from the record that Swap lists. */
+export function unopenedOrder(core: Parameters<typeof waitingOrders>[0], orderId: string, deviceTime = Date.now()): { title: string; text: string } {
+	const order = waitingOrders(core, deviceTime).find(entry => entry.orderId === orderId);
+	// The Runtime forgets a closed order after a while. How it ended stays in the journal.
+	if (!order) return { title: 'Closed', text: 'This order is no longer open. The entry below keeps how it ended.' };
+	return order.ended
+		? { title: 'Did not open', text: `It could open until ${formatMoment(order.openUntil)}.` }
+		: { title: 'Waiting for the hub', text: `Nothing is swapped yet. The order can open until ${formatMoment(order.openUntil)}.` };
+}
+
 /** What the orders that can still open will take from one token of one Account, or bring into it. */
 export const promised = (
 	orders: readonly WaitingOrder[],

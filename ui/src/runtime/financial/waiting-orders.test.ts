@@ -4,7 +4,7 @@ import type { CrossJurisdictionSwapRoute } from '@xln/core/types/cross-jurisdict
 import { catalog, lane, limitsOf, usdReferenceTokens } from '../../testing/account';
 import { formatMoment } from '../format';
 import type { AccountTokenView } from '../views';
-import { promised, waitingOrders, waitingOrderText, type SideView } from './waiting-orders';
+import { promised, unopenedOrder, waitingOrders, waitingOrderText, type SideView } from './waiting-orders';
 
 const DAY = 24 * 60 * 60 * 1_000;
 const weth = 10n ** 18n;
@@ -55,6 +55,17 @@ test('an order that is open is not waiting, whatever the record of its signature
 	expect(orders.map(order => order.orderId)).toEqual(['b']);
 	expect(waitingOrders(null)).toEqual([]);
 	expect(waitingOrders({ entityId: 'me-1', timestamp: signedAt })).toEqual([]);
+});
+
+test('Activity says of an order without a state of its own what Swap says, and calls only a forgotten order closed', () => {
+	const wallet = entity([route('a')]);
+	expect(unopenedOrder(wallet, 'a', signedAt)).toEqual({
+		title: 'Waiting for the hub', text: `Nothing is swapped yet. The order can open until ${formatMoment(signedAt + DAY)}.`,
+	});
+	expect(unopenedOrder(wallet, 'a', signedAt + DAY)).toEqual({
+		title: 'Did not open', text: `It could open until ${formatMoment(signedAt + DAY)}.`,
+	});
+	expect(unopenedOrder(wallet, 'forgotten', signedAt)).toMatchObject({ title: 'Closed' });
 });
 
 test('orders add up only for the same Entity, hub and token, and the newest stands first', () => {
