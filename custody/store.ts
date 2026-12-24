@@ -1,6 +1,7 @@
 import { Database } from 'bun:sqlite';
 import { depositFloor, initListing, requireWithdrawals } from './bridge/listing';
 import { XLN_ASSETS } from './bridge/markets';
+import { customerOf } from './identity/customer-tag';
 import type { XlnDestination } from './login/xln-login-message';
 
 type Destination = Omit<XlnDestination, 'owner'>;
@@ -72,7 +73,6 @@ const now = (): number => Date.now();
 
 const DEFAULT_MAX_CUSTODY_SESSIONS = 100_000;
 export const SESSION_SECONDS = 8 * 60 * 60;
-const PENDING_TAG_PATTERN = /(?:^| \| )uid:([A-Za-z0-9_-]{1,96})$/;
 const POSITIVE_INT_PATTERN = /^[1-9][0-9]*$/;
 
 type CustodyStoreOptions = {
@@ -563,7 +563,7 @@ export class CustodyStore {
     let claimed = 0;
     for (const row of rows) {
       if (!XLN_ASSETS.some(item => item.tokenId === row.token_id)) continue;
-      const userId = PENDING_TAG_PATTERN.exec(row.description)?.[1];
+      const userId = customerOf(row.description);
       if (!userId) continue;
       if (targetUserId !== undefined && userId !== targetUserId) continue;
       if (!this.userExists(userId)) continue;
@@ -661,7 +661,7 @@ export class CustodyStore {
           .get(eventKey);
         if (!target) throw new Error('UNKNOWN_DEPOSIT');
         if (target.attribution_hanko !== null) {
-          const taggedUserId = PENDING_TAG_PATTERN.exec(target.description)?.[1];
+          const taggedUserId = customerOf(target.description);
           if (!taggedUserId || taggedUserId !== userId) {
             throw new Error('CUSTODY_RESERVE_ALREADY_ASSIGNED');
           }

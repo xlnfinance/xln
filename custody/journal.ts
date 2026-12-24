@@ -3,6 +3,7 @@ import { RuntimeAdapterError } from '../core/node/api/runtime-adapter/errors';
 import { createStructuredLogger } from '../core/support/logger';
 import type { DaemonFrameLog, DaemonFrameReceiptResponse } from './daemon-client';
 import { XLN_ASSETS } from './bridge/markets';
+import { customerOf } from './identity/customer-tag';
 import type { CustodyStore } from './store';
 
 const ENTITY_ID_PATTERN = /^0x[0-9a-f]{64}$/;
@@ -96,7 +97,7 @@ export const bindCustodyWithdrawalInitiation = (
 };
 
 const depositUser = (store: CustodyStore, description: string, tokenId: number): string | null => {
-  const userId = /(?:^|[ |])uid:([\w-]+)/.exec(description)?.[1];
+  const userId = customerOf(description);
   return userId && store.userExists(userId) && XLN_ASSETS.some(asset => asset.tokenId === tokenId) ? userId : null;
 };
 

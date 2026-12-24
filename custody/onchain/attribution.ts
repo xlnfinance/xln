@@ -12,6 +12,7 @@ import {
 } from '../../core/jurisdiction/machine/batch';
 import { isValidEntityId } from '../../core/protocol/identity';
 import { XLN_ASSETS } from '../bridge/markets';
+import { customerOf } from '../identity/customer-tag';
 import { assertVerifiedHankoBatch, localAnchor, type VerifiedHankoBatch } from './receipt';
 
 export type ReserveAttribution = Readonly<{ description: string; hanko: string }>;
@@ -38,24 +39,15 @@ const brand = Symbol('VerifiedReserveTransfer');
 
 /** Same locked note as XLN invoices. The complete description also identifies a shop order. */
 function paymentTag(batch: BatchIdentity, description: string) {
-  if (
-    typeof description !== 'string' ||
-    description.length > 200 + ' | uid:'.length + 96 ||
-    description.trim() !== description
-  )
-    throw new Error('CUSTODY_RESERVE_TAG_INVALID');
-  const match = /(?:^| \| )uid:([A-Za-z0-9_-]{1,96})$/.exec(description);
-  if (!match?.[1]) throw new Error('CUSTODY_RESERVE_TAG_INVALID');
-  const note = description.slice(0, match.index);
-  if (note.length > 200 || note.trim() !== note || /(?:^|[ |])uid:|[\r\n\t]|  /i.test(note))
-    throw new Error('CUSTODY_RESERVE_TAG_INVALID');
+  const userId = typeof description === 'string' ? customerOf(description) : null;
+  if (!userId) throw new Error('CUSTODY_RESERVE_TAG_INVALID');
   const digest = keccak256(
     AbiCoder.defaultAbiCoder().encode(
       ['bytes32', 'uint256', 'address', 'bytes32', 'uint256', 'bytes32', 'bytes32'],
       [domain, batch.chainId, batch.depository, batch.issuer, batch.nonce, batch.batchHash, id(description)],
     ),
   );
-  return { digest, userId: match[1] };
+  return { digest, userId };
 }
 
 /** Sign this digest with the paying Entity's current board, separately from the on-chain batch. */
