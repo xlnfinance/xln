@@ -55,6 +55,7 @@ const REFUSED_COMMANDS: Record<string, string> = {
   prepareDispute: 'Dispute was not started',
   disputeStart: 'Dispute was not started',
   disputeFinalize: 'Dispute was not finished',
+  propose: 'Your board did not agree',
 };
 
 /** Work that the engine queues by itself. Nobody waits for it, so its refusal is a log line and not a notice. */

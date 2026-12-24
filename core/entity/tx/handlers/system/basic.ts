@@ -1,7 +1,7 @@
 import { rejectFailure } from "../../../../protocol/errors/failure-taxonomy";
 
 import { createOrderbookExtState, spreadDistributionTotal, validateSpreadDistribution } from '../../../../books/swap';
-import type { EntityInput, EntityState, Proposal } from '../../../types';
+import type { EntityCandidateEffect, EntityInput, EntityState, Proposal } from '../../../types';
 import type { EntityRuntimeContext } from '../../../runtime-context';
 import type { EntityTx } from '../../../../types/entity-tx';
 import {
@@ -21,6 +21,7 @@ import {
   executeProposal,
   generateProposalIdentity,
 } from '../../processing/proposals';
+import { commandRefusedEvents } from '../../processing/command-refusal';
 import {
   assertEntityProposalAction,
   resolveCanonicalEntityBoardShares,
@@ -36,6 +37,7 @@ type BasicEntityTxResult = {
   outputs: EntityInput[];
   approvedEntityTxs?: EntityTx[];
   approvedDraft?: Proposal;
+  candidateEffects?: EntityCandidateEffect[];
 };
 
 type EntityTxOf<T extends EntityTx['type']> = Extract<EntityTx, { type: T }>;
@@ -221,7 +223,13 @@ export const handleVoteEntityTx = (
   // cannot reach the exact threshold configured by this board.
   if (totalNoPower + totalAbstainPower >= noPowerToBlockQuorum) {
     newEntityState.proposals.delete(proposalId);
-    return { newState: newEntityState, outputs: [] };
+    // State keeps no rejected request, so without this event the director who asked would only see it vanish.
+    const asked: EntityTx = { type: 'propose', data: { proposer: proposal.proposer, action: proposal.action } };
+    return {
+      newState: newEntityState,
+      outputs: [],
+      candidateEffects: commandRefusedEvents(newEntityState.entityId, asked, 'ENTITY_PROPOSAL_VOTED_DOWN'),
+    };
   }
 
   newEntityState.proposals.set(proposalId, updatedProposal);

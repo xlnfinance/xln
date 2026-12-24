@@ -156,6 +156,11 @@ test('every confirmed command ends in one plain notice', () => {
   expect(notice('CommandRefused', { txType: 'htlcPayment', reason: 'SOME_NEW_CODE:1' })?.text)
     .toBe('Payment was not sent. Your money stays where it was. The exact reason is in Activity.');
   expect(notice('CommandRefused', { txType: 'j_event_claim', reason: 'late' })).toBeNull();
+  const votedDown = 'ENTITY_PROPOSAL_VOTED_DOWN';
+  expect(notice('CommandRefused', { txType: 'propose', reason: votedDown })?.text)
+    .toBe('Your board did not agree. The board voted against this request. Nothing was done.');
+  expect(notice('CommandRefused', { txType: 'directPayment', reason: votedDown })?.text)
+    .toBe('Payment was not sent. The board voted against this request. Nothing was done.');
   expect(notice('PaymentSent', { targetEntityId: 'bob', tokenId: 1, amount: 5n })?.text).toBe('Payment sent: 5 T1.');
   expect(notice('PaymentFailed', { targetEntityId: 'bob', tokenId: 1, amount: 5n, reason: 'insufficient_capacity' })?.text)
     .toBe('Payment of 5 T1 was not sent. You do not have that much free in this account. Your money stays where it was.');

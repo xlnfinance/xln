@@ -136,6 +136,27 @@ test('two devices of one 2-of-2 board sign together, whoever starts', async () =
   expect(pendingResolutions(phone, company)).toBe(0);
 }, 60_000);
 
+test('the director who asked hears that the board voted against it', async () => {
+  const { desktop, phone, company } = await openBoard();
+  const refused: Record<string, unknown>[] = [];
+  const emit = desktop.env.emit;
+  desktop.env.emit = (eventName, data) => {
+    if (eventName === 'CommandRefused') refused.push(data);
+    emit(eventName, data);
+  };
+  await propose(desktop, company, 'Open the account');
+  await settle([desktop, phone]);
+  expect(refused).toEqual([]);
+  await submit(phone, company, {
+    type: 'vote',
+    data: { proposalId: [...replica(phone, company).state.proposals.keys()][0]!, voter: phone.signer, choice: 'no' },
+  });
+  await settle([desktop, phone]);
+  expectSame([desktop, phone], company, 2);
+  expect(pendingResolutions(desktop, company)).toBe(0);
+  expect(refused).toEqual([{ entityId: company, txType: 'propose', reason: 'ENTITY_PROPOSAL_VOTED_DOWN' }]);
+}, 60_000);
+
 test('a device that joins after the first proposal receives it and signs', async () => {
   const desktop = createDevice('desktop');
   const phone = createDevice('phone');

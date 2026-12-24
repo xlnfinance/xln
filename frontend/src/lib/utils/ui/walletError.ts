@@ -60,6 +60,7 @@ const explanations: Array<[string, string | ((message: string) => string)]> = [
   ['BRAINVAULT_WORKER_LOAD_FAILED', 'The browser could not start key derivation. Check that the wallet server is running, then reload the page and retry.'],
   ['OWNER_RUNTIME_MISMATCH', 'These endpoints belong to different runtimes. Select a destination offered by the same hub operator.'],
   ['RUNTIME_COMMAND_NOT_READY:j-catchup', 'The wallet has not caught up with one of these networks yet, so nothing was sent. Try again when the network notice at the top is gone.'],
+  ['ENTITY_PROPOSAL_VOTED_DOWN', 'The board voted against this request. Nothing was done.'],
   ['ACCOUNT_FROZEN', 'This account is frozen for a dispute. Use another active account or open Manage to follow the dispute.'],
   ['RECEIVE_CAPACITY_ACCOUNT_MISSING', 'The receiving account is not ready yet. Check the destination hub connection before retrying.'],
   ['SETTLEMENT_PROJECTED_COLLATERAL_RANGE', 'The requested withdrawal exceeds account collateral. Credit cannot be withdrawn as collateral. Reduce the amount.'],
