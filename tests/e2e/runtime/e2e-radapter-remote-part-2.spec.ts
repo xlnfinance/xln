@@ -1,3 +1,4 @@
+import { openAccount } from '../../../ui/tests/open-account';
 import type { RuntimeAdapter } from '../../../core/node/api/public/runtime-module';
 import { decodeRuntimeAdapterMessage, decodeRuntimeAdapterBrowserMessage } from '../../../core/node/api/runtime-adapter/codec';
 import type { RuntimeAdapterRequest } from '../../../core/node/api/runtime-adapter/types';
@@ -344,7 +345,7 @@ test(
     expect(activeH1Before.accountCount).toBeLessThanOrEqual(10);
     expect(activeH1Before.bookCount).toBeLessThanOrEqual(10);
 
-    await page.getByTestId('account-row').filter({ hasText: /H2/i }).first().click();
+    await openAccount(page.getByTestId('account-row').filter({ hasText: /H2/i }).first());
     await page.getByTestId('account-extend-credit').click();
     const creditPanel = page.getByRole('dialog', { name: 'Extend credit' });
     await creditPanel.getByPlaceholder('0.00').fill('1');

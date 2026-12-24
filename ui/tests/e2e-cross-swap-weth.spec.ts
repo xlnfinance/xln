@@ -3,6 +3,7 @@
  * lock collateral for it, then move that WETH to the other network and back at the price the book shows.
  * After that the two cases in which such an order does not open: the person's own limit, and a silent hub.
  */
+import { openAccount } from './open-account';
 import { expect, flowStep, test, type Page } from './test';
 import type { RuntimeReplica } from '../../core/node/api/public/runtime-module';
 import { fundFromHubUi } from './fund-from-hub';
@@ -81,7 +82,7 @@ async function sign(page: Page): Promise<void> {
 /** The most the hub may owe this Entity in dollars. */
 async function setDollarLimit(page: Page, entityId: string, dollars: number): Promise<void> {
   await openEntity(page, entityId);
-  await page.getByTestId('account-row').first().click();
+  await openAccount(page.getByTestId('account-row').first());
   await page.getByTestId('account-credit-limit').click();
   const form = page.getByTestId('account-credit-form');
   await form.getByLabel('Account limit in USD').fill(String(dollars));
@@ -151,7 +152,7 @@ test('all the USDC becomes WETH, and that WETH then moves to the other network a
   await flowStep('Look at the WETH on the first network.');
   await openEntity(page, here);
   // 600 USDC buy about 0.24 WETH.
-  await expect.poll(async () => Number(await visible(page, 'token-net-WETH').innerText())).toBeGreaterThan(0.23);
+  await expect.poll(async () => Number(await page.getByTestId('token-net-WETH').first().textContent())).toBeGreaterThan(0.23);
 });
 
 // Below 500 dollars no collateral is requested, so no fee changes the amounts of the next two tests.

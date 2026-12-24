@@ -1,3 +1,4 @@
+import { openAccount } from './open-account';
 import { expect, flowStep, test } from './test';
 import { safeStringify } from '../../core/protocol/serialization';
 import { enterStack, fundFromHub } from './stack';
@@ -29,7 +30,7 @@ test(
       fundFromHub(page, '100'),
       fundingResponse.then(async funding => expect(funding.ok(), await funding.text()).toBe(true)),
     ]);
-    await page.getByTestId('account-row').first().click();
+    await openAccount(page.getByTestId('account-row').first());
     const hubId = new URL(page.url()).pathname.split('/accounts/')[1];
     if (!hubId) throw new Error('Lender hub Account unavailable');
     const parties = { ownerId, hubId, tokenId: 1 };
@@ -67,7 +68,7 @@ test(
     // The signed savings claim remains owed independently of the Account balance.
     // Lowering the grant creates a real payout-capacity deficit, not a cancelled claim.
     await page.getByTestId('nav-home').locator('visible=true').first().click();
-    await page.getByTestId('account-row').first().click();
+    await openAccount(page.getByTestId('account-row').first());
     await page.getByRole('button', { name: 'Extend credit', exact: true }).click();
     const creditDialog = page.getByRole('dialog', { name: 'Extend credit', exact: true });
     await creditDialog.locator('input').fill('1');

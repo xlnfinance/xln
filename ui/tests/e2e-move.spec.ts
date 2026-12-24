@@ -1,3 +1,4 @@
+import { openAccount } from './open-account';
 import { expect, flowStep, test, type Page } from './test';
 import { HDNodeWallet } from 'ethers';
 import type { RuntimeAdapterViewFrame, XLNModule } from '../../core/node/api/public/runtime-module';
@@ -95,7 +96,7 @@ test(`Move ${isLeft ? 'LEFT' : 'RIGHT'} refuses an unfunded reserve, then conser
   const wallet = await enterStack(page, selected.phrase, { hub: selected.hubId });
   expect(wallet.entityId).toBe(selected.entityId);
   await flowStep('Look at the new Account.');
-  await page.getByTestId('account-row').first().click();
+  await openAccount(page.getByTestId('account-row').first());
   const hubId = new URL(page.url()).pathname.split('/accounts/')[1];
   if (!hubId || !/^0x[0-9a-f]{64}$/.test(hubId)) throw new Error('Expected the fresh wallet hub Account');
   expect(hubId).toBe(selected.hubId);
@@ -187,7 +188,7 @@ test(`Move ${isLeft ? 'LEFT' : 'RIGHT'} refuses an unfunded reserve, then conser
   await expect(page.getByTestId('token-net-USDC')).toHaveText('100.00');
 
   await flowStep('Look at the collateral in the Account.');
-  await page.getByTestId('account-row').first().click();
+  await openAccount(page.getByTestId('account-row').first());
   await expect(page.locator('.kv').filter({ hasText: 'Collateral' }).first().locator('.v')).toHaveText('100.00');
   expect(pageErrors, 'no uncaught browser errors during the flow').toEqual([]);
 });

@@ -1,3 +1,4 @@
+import { openAccount } from '../open-account';
 import { expect, flowStep, test } from '../test';
 import { enterStack, reopenStack, readWalletCheckpoint } from '../stack';
 import { readAccount, readPools, setCreditLimit } from './financial-evidence';
@@ -18,7 +19,7 @@ test(
     await flowStep('Get 100 test USDC.');
     await page.getByTestId('home-faucet').click();
     await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received');
-    await page.getByTestId('account-row').first().click();
+    await openAccount(page.getByTestId('account-row').first());
     const hubId = new URL(page.url()).pathname.split('/accounts/')[1];
     if (!hubId) throw new Error('DEMAND_HUB_MISSING');
     const ids = { ownerId: wallet.entityId, hubId, tokenId: 1 };

@@ -56,7 +56,7 @@ export async function connectBookAccounts(page: Page): Promise<Array<{ name: str
   await page.getByTestId('home-faucet').click();
   await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received');
   for (const [index, hub] of hubs.slice(1).entries()) {
-    await page.getByRole('button', { name: 'Connect another account', exact: true }).click();
+    await page.getByRole('button', { name: 'Open an Account', exact: true }).click();
     const sheet = page.getByRole('dialog', { name: 'Open account', exact: true });
     await sheet.getByPlaceholder('or paste an entity id, 0x…').fill(hub.id);
     await sheet.getByPlaceholder('0.00').fill('50');

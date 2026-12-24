@@ -1,3 +1,4 @@
+import { openAccount } from '../../../ui/tests/open-account';
 import { flowStep } from '../../utils/flow/recorder.mts';
 import { safeStringify } from '../../../core/protocol/serialization';
 import { test, expect, type Page } from '../../global-setup.mts';
@@ -42,7 +43,7 @@ async function fundWallet(page: Page, identity: Identity, hubId: string): Promis
 async function cancelRealOffer(page: Page, entityId: string, hubId: string): Promise<void> {
   await flowStep('Place an order and cancel it.');
   await page.getByTestId('nav-home').locator('visible=true').first().click();
-  await page.locator(`[data-testid="account-row"][data-counterparty-id="${hubId}"]`).click();
+  await openAccount(page.locator(`[data-testid="account-row"][data-counterparty-id="${hubId}"]`));
   await page.getByRole('button', { name: 'Swap', exact: true }).click();
   for (const [field, symbol] of [
     ['swap-give-token', 'USDC'],

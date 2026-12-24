@@ -1,3 +1,4 @@
+import { openAccount } from '../../../ui/tests/open-account';
 import { flowStep } from '../../utils/flow/recorder.mts';
 import { test, expect, type Page } from '../../global-setup.mts';
 import { Wallet } from 'ethers';
@@ -107,7 +108,7 @@ test.describe('E2E User Journey', () => {
       await expect(page.getByTestId('account-row')).toHaveCount(1);
       for (const [index, hub] of hubs.slice(1).entries()) {
         await flowStep(`Open an Account with ${hub.name} and set its credit limit.`);
-        await page.getByRole('button', { name: 'Connect another account', exact: true }).click();
+        await page.getByRole('button', { name: 'Open an Account', exact: true }).click();
         const sheet = page.getByRole('dialog', { name: 'Open account', exact: true });
         await sheet.getByTestId('open-account-target').fill(hub.id);
         const viewport = index === 0 ? { width: 1280, height: 860 } : { width: 390, height: 844 };
@@ -168,7 +169,7 @@ test.describe('E2E User Journey', () => {
       const wallet = await createWalletIdentity(page, 'journey-faucet', randomMnemonic());
       await flowStep('Open the first Account.');
       await expect(page.getByTestId('account-row')).toHaveCount(1);
-      await page.getByTestId('account-row').click();
+      await openAccount(page.getByTestId('account-row'));
       const hubId = new URL(page.url()).pathname.split('/accounts/')[1];
       if (!hubId || !/^0x[0-9a-f]{64}$/.test(hubId)) throw new Error('JOURNEY_HUB_ACCOUNT_UNAVAILABLE');
       await expectDeliveryDrained(page, expect);

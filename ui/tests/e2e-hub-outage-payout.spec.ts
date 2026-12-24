@@ -1,3 +1,4 @@
+import { openAccount } from './open-account';
 import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { chromium, expect, test, type BrowserContext, type Page } from '@playwright/test';
@@ -70,7 +71,7 @@ test(
       const phrase = (await import('ethers')).HDNodeWallet.createRandom().mnemonic!.phrase;
       writeFileSync(join(caseDir!, 'wallet-phrase.secret'), `${phrase}\n`, { mode: 0o600 });
       const wallet = await enterStack(page, phrase);
-      await page.getByTestId('account-row').first().click();
+      await openAccount(page.getByTestId('account-row').first());
       const hubId = new URL(page.url()).pathname.split('/accounts/')[1]!;
       await fundCollateral(page, hubId);
       const funded = await readState(page, hubId);

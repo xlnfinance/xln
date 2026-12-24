@@ -1,3 +1,4 @@
+import { openAccount } from '../../../ui/tests/open-account';
 import { flowStep } from '../flow/recorder.mts';
 import { expect, type Page, type TestInfo } from '../../global-setup.mts';
 import { parseUnits } from 'ethers';
@@ -10,7 +11,7 @@ export async function verifySwapTokenSelection(page: Page, info: TestInfo): Prom
   await flowStep('Get 100 test USDC.');
   await page.getByTestId('home-faucet').click();
   await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received', { timeout: 30_000 });
-  await page.getByTestId('account-row').first().click();
+  await openAccount(page.getByTestId('account-row').first());
   const hubId = new URL(page.url()).pathname.split('/accounts/')[1];
   if (!hubId || !/^0x[0-9a-f]{64}$/.test(hubId)) throw new Error('TOKEN_SELECTION_ACCOUNT_MISSING');
   await expect

@@ -1,3 +1,4 @@
+import { openAccount } from '../open-account';
 import { expect, flowStep, test, type Page } from '../test';
 import { safeStringify } from '../../../core/protocol/serialization';
 import { enterStack } from '../stack';
@@ -16,7 +17,7 @@ async function fundedWallet(page: Page): Promise<Parties> {
   await flowStep('Get 100 test USDC.');
   await page.getByTestId('home-faucet').click();
   await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received');
-  await page.getByTestId('account-row').first().click();
+  await openAccount(page.getByTestId('account-row').first());
   const hubId = new URL(page.url()).pathname.split('/accounts/')[1];
   if (!hubId) throw new Error('LENDING_HUB_MISSING');
   const ids = { ownerId: wallet.entityId, hubId, tokenId: 1 };
@@ -73,7 +74,7 @@ test('term loan spends principal, repays partially then fully, and keeps saver m
     await expect(page.getByTestId('home-total')).toContainText('100.00');
     await flowStep('The saver leaves no room for incoming money.');
     // Exhaust the saver's incoming capacity without changing the bank's debt.
-    await page.getByTestId('account-row').first().click();
+    await openAccount(page.getByTestId('account-row').first());
     await page.getByRole('button', { name: 'Extend credit', exact: true }).click();
     const credit = page.getByRole('dialog', { name: 'Extend credit', exact: true });
     await credit.locator('input').fill('95');
@@ -123,7 +124,7 @@ test('term loan spends principal, repays partially then fully, and keeps saver m
     await flowStep('The saver makes room and the money arrives.');
     await home(page);
     await expect(page.getByTestId('home-total')).toContainText('100.00');
-    await page.getByTestId('account-row').first().click();
+    await openAccount(page.getByTestId('account-row').first());
     await page.getByRole('button', { name: 'Extend credit', exact: true }).click();
     await credit.locator('input').fill('103');
     await credit.getByRole('button', { name: 'Extend credit', exact: true }).click();

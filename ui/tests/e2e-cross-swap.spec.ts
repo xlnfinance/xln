@@ -1,3 +1,4 @@
+import { openAccount } from './open-account';
 import { expectCrossActivity } from './cross-activity';
 import { readMarketRoutes } from './cross-market';
 import { expectBilateralCommit, waitForOpeningHub } from './cross-account';
@@ -246,7 +247,7 @@ for (const scenario of [
     // Keep the real 300-USDC case within the public faucet's 100/request policy.
     for (let funded = 0; funded < Number(scenario.funding); funded += 100) await fundFromHub(page, '100');
     await flowStep('Look at the hub Account.');
-    await page.getByTestId('account-row').first().click();
+    await openAccount(page.getByTestId('account-row').first());
     const sourceHubId = new URL(page.url()).pathname.split('/accounts/')[1];
     if (!sourceHubId || !/^0x[0-9a-f]{64}$/.test(sourceHubId)) throw new Error('Primary hub Account unavailable');
     await page.getByTestId('back').click();

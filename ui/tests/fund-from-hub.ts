@@ -24,5 +24,6 @@ export async function fundFromHubUi(
   expect(response.ok(), `Faucet admission failed: ${response.status()} ${await response.text()}`).toBe(true);
   await expect(page.getByTestId('faucet-status')).toContainText('Payment requested.');
   await page.getByTestId('nav-home').locator('visible=true').first().click();
-  await expect(page.getByTestId(`token-net-${token}`)).toBeVisible({ timeout: 90_000 });
+  // The sum of every token stands behind the balance, in a line that is closed.
+  await expect(page.getByTestId(`token-net-${token}`)).toBeAttached({ timeout: 90_000 });
 }

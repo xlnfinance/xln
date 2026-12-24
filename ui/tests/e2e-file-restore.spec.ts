@@ -1,3 +1,4 @@
+import { openAccount } from './open-account';
 import { expect, flowStep, test as base, type Page } from './test';
 import { readFile } from 'node:fs/promises';
 import { HDNodeWallet, ZeroHash } from 'ethers';
@@ -30,7 +31,7 @@ const test = base.extend<{ fundedBackup: FundedBackup }>({
     try {
       const page = await source.newPage();
       const wallet = await enterStack(page);
-      await page.getByTestId('account-row').first().click();
+      await openAccount(page.getByTestId('account-row').first());
       const hubId = new URL(page.url()).pathname.split('/accounts/')[1];
       if (!hubId) throw new Error('Funded Account unavailable');
       await fundCollateral(page, hubId);
@@ -220,7 +221,7 @@ test(
     await completeRestore(restored, path);
     const after = await assertRestoredCheckpoint(fundedBackup);
     await flowStep('Open the restored Account.');
-    await restored.locator(`[data-testid="account-row"][data-counterparty-id="${hubId}"]`).click();
+    await openAccount(restored.locator(`[data-testid="account-row"][data-counterparty-id="${hubId}"]`));
     await manageDispute(restored);
     await flowStep('Read how old the state is that the dispute will use.');
     const signed = before.accounts.find(account => [account.leftEntity, account.rightEntity].includes(hubId));

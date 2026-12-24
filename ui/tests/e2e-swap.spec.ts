@@ -1,3 +1,4 @@
+import { openAccount } from './open-account';
 import { expect, flowStep, test, type Page, type WebSocket } from './test';
 import { formatUnits, parseUnits } from 'ethers';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -28,30 +29,21 @@ async function expectSharedCredit(page: Page, hub: string) {
     return policy.reduceOnly ? 0 : Number(policy.usdRemainingMinor ?? 0n) / 1_000_000;
   }, hub);
   const amount = page.getByTestId('home-receive-capacity');
-  await expect(amount).toBeVisible();
-  const send = page.getByTestId('home-available');
+  const open = page.getByTestId('home-balance-open');
   const details = page.getByTestId('home-own-funds');
-  await expect(send).toBeVisible();
   await expect(details).toBeHidden();
-  await amount.click();
+  await open.click();
   await expect(details).toBeVisible();
-  await send.click();
-  await expect(details).toBeHidden();
-  const ruler = page.getByTestId('unified-capacity-bar');
-  const geometry = await ruler.evaluate(root => {
-    const [left, right] = Array.from(root.querySelectorAll('.unified-capacity-metric'), el => el.getBoundingClientRect());
-    const track = root.querySelector('.rcpan-scale')!.getBoundingClientRect();
-    return { width: track.width / root.clientWidth, aligned: !!left && !!right && left.bottom <= track.top &&
-      right.bottom <= track.top && left.right < right.left && Math.abs(left.top - right.top) < 4 };
-  });
-  expect(geometry.width).toBeGreaterThan(0.85);
-  expect(geometry.aligned).toBe(true);
+  await expect(page.getByTestId('home-available')).toBeVisible();
+  await expect(amount).toBeVisible();
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
   const text = (await amount.innerText()).replaceAll(',', '');
   expect(text).toMatch(/^\$\d+\.\d{2}$/);
   expect(text).toBe(new Intl.NumberFormat('en-US', {
     style: 'currency', currency: 'USD', useGrouping: false,
   }).format(budget));
+  await open.click();
+  await expect(details).toBeHidden();
 }
 
 // Each isolated Playwright target has its own chain and wallet.
@@ -83,7 +75,7 @@ async function swapAndLock(page: Page, screenshot: string) {
     fundingResponse.then(async funding => expect(funding.ok(), await funding.text()).toBe(true)),
   ]);
   await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received');
-  await page.getByTestId('account-row').first().click();
+  await openAccount(page.getByTestId('account-row').first());
   const hubId = new URL(page.url()).pathname.split('/accounts/')[1];
   if (!hubId || !/^0x[0-9a-f]{64}$/.test(hubId)) throw new Error('Expected the fresh wallet hub Account');
   await expect.poll(async () => (await readAccount(page, hubId)).usdc, { timeout: 15_000 }).toBe('100000000');

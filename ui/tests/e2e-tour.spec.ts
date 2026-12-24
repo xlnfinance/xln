@@ -50,7 +50,7 @@ test('a fresh wallet finishes all six first steps on a phone', { tag: '@function
   await expect.poll(async () => (await (await page.request.get('/api/health')).json()).marketMaker, { timeout: 20_000 })
     .toMatchObject({ enabled: requirements.requireMarketMaker, ok: true });
   await enterStack(page);
-  const hub = await page.getByTestId('account-row').first().locator('.t').innerText();
+  const hub = await page.getByTestId('account-row').first().locator('.vv-name > span').first().evaluate(name => name.firstChild!.textContent!);
   await flowStep('Start the guide.');
   await toggleTutorial(page);
   const card = page.getByTestId('tour').locator('.tour-card');

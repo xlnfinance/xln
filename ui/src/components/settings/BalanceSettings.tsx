@@ -13,10 +13,10 @@ const roundUsd = (usd: number): number => (usd >= 10 ? Math.round(usd) : Number(
 const PLACES: Array<{ key: PlaceKey; title: string; detail: string }> = [
   {
     key: 'onchain',
-    title: 'Jurisdiction',
+    title: 'External on-chain',
     detail: 'In your own address on the network.',
   },
-  { key: 'reserve', title: 'Reserve', detail: 'Held for you in the XLN contract.' },
+  { key: 'reserve', title: 'Reserve', detail: 'Held for you in the xln contract.' },
   { key: 'accounts', title: 'Accounts', detail: 'With hubs and people, for instant payments.' },
 ];
 

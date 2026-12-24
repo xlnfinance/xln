@@ -147,7 +147,7 @@ async function connectHubThroughUi(page: Page, hubId: string): Promise<void> {
   if (await hasRenderedCommittedAccountCard(page, hubId)) return;
   // The public sheet prepares its own transport. Do not pre-connect it from the fixture.
   await waitForHubRuntimeProfile(page, hubId);
-  await page.getByRole('button', { name: 'Connect another account', exact: true }).click();
+  await page.getByRole('button', { name: 'Open an Account', exact: true }).click();
   const sheet = page.getByRole('dialog', { name: 'Open account', exact: true });
   await expect(sheet).toBeVisible();
   await sheet.getByTestId('open-account-target').fill(hubId);

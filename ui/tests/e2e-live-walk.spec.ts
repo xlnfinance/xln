@@ -85,12 +85,13 @@ async function openNetwork(page: Page, entityId: string): Promise<void> {
 
 /** What Home shows of one asset. An asset without a row counts as zero once Home lists the others. */
 async function balance(page: Page, asset: Asset): Promise<number> {
-  const amount = visible(page, `token-net-${asset}`);
-  await amount.or(visible(page, 'home-show-zero')).first().waitFor();
-  if (!(await amount.isVisible())) return 0;
+  // The sums of the tokens stand behind the balance, in a line that is closed.
+  await visible(page, 'home-balance-open').waitFor();
+  const amount = page.getByTestId(`token-net-${asset}`).first();
+  if ((await amount.count()) === 0) return 0;
   // Three dots stand here until the network has named the asset.
   await expect(amount).toHaveText(/\d/, { timeout: 20_000 });
-  return Number((await amount.innerText()).replaceAll(',', ''));
+  return Number(((await amount.textContent()) ?? '').replaceAll(',', ''));
 }
 
 async function chooseAsset(page: Page, field: 'swap-give' | 'swap-want', asset: Asset): Promise<void> {

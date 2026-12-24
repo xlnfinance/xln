@@ -1,3 +1,4 @@
+import { openAccount } from './open-account';
 import { expect, flowStep, test } from './test';
 import { ZeroHash, keccak256 } from 'ethers';
 import { Depository__factory } from '../../jurisdictions/typechain-types/factories/Depository.sol/Depository__factory';
@@ -25,7 +26,7 @@ test(
     const provider = privateChain(baseURL);
     try {
       const wallet = await enterStack(page);
-      await page.getByTestId('account-row').first().click();
+      await openAccount(page.getByTestId('account-row').first());
       const hubId = new URL(page.url()).pathname.split('/accounts/')[1];
       if (!hubId) throw new Error('P6_HUB_ACCOUNT_MISSING');
       await fundCollateral(page, hubId);

@@ -1,3 +1,4 @@
+import { openAccount } from './open-account';
 import { expect, flowStep, test, type Page } from './test';
 import { parseUnits } from 'ethers';
 import type { RuntimeAdapterViewFrame, XLNModule } from '../../core/node/api/public/runtime-module';
@@ -78,7 +79,7 @@ const usd = (units: string): number => Number(BigInt(units)) / Number(USDC);
 
 async function openHubAccount(page: Page): Promise<string> {
   await page.getByTestId('nav-home').locator('visible=true').first().click();
-  await page.getByTestId('account-row').first().click();
+  await openAccount(page.getByTestId('account-row').first());
   const hubId = new URL(page.url()).pathname.split('/accounts/')[1];
   if (!hubId || !/^0x[0-9a-f]{64}$/.test(hubId)) throw new Error(`Expected the hub Account page, got ${page.url()}`);
   return hubId;

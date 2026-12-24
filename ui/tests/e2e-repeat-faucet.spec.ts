@@ -1,3 +1,4 @@
+import { openAccount } from './open-account';
 import { expect, flowStep, test } from './test';
 import type { RuntimeAdapterViewFrame, XLNModule } from '../../core/node/api/public/runtime-module';
 import type { RuntimeAdapter } from '../../core/node/api/runtime-adapter/types';
@@ -52,12 +53,17 @@ test('faucet can fund twice on the same page without duplicate payments', { tag:
     await expect(page.getByTestId('home-balance-breakdown')).toBeVisible();
     await expect(page.getByTestId('home-secured')).toHaveText('Collateral-backed$0.00');
     await expect(page.getByTestId('home-risk')).toHaveText(`At risk$${count * 100}.00`);
-    await expect(page.getByTestId('home-accounts').getByTestId('token-row-USDC').locator('.account-funding .dbar')).toBeVisible();
-    await expect(page.getByTestId('home-accounts').getByTestId('token-row-USDC').locator('.account-limits')).toContainText(
-      `Can send now${count * 100}.00 USDC`,
+    // A line is closed until a press opens it, and it stays open.
+    if (count === 1) {
+      await page.getByTestId('account-row').first().locator('.vv-press').first().click();
+      await page.getByTestId('home-accounts').getByTestId('token-row-USDC').locator('.vv-press').click();
+    }
+    await expect(page.getByTestId('home-accounts').getByTestId('token-row-USDC').locator('.vv-bar').first()).toBeVisible();
+    await expect(page.getByTestId('home-accounts').getByTestId('token-row-USDC').locator('.vv-state')).toContainText(
+      `Can send${count * 100}.00 USDC`,
     );
-    await expect(page.getByTestId('home-accounts').getByTestId('token-row-USDC').locator('.account-limits')).toContainText(
-      `Can receive now${(50_000 - count * 100).toLocaleString('en-US')}.00 USDC`,
+    await expect(page.getByTestId('home-accounts').getByTestId('token-row-USDC').locator('.vv-state')).toContainText(
+      `Can receive${(50_000 - count * 100).toLocaleString('en-US')}.00 USDC`,
     );
     await expect(faucet).toBeEnabled();
     await expect(faucet).toHaveText('Get 100 test USDC');
@@ -69,7 +75,7 @@ test('faucet can fund twice on the same page without duplicate payments', { tag:
   await page.screenshot({ path: '/tmp/xln-wallet-bars-desktop.png', fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByTestId('home-balance-breakdown')).toBeVisible();
-  await expect(page.getByTestId('home-accounts').getByTestId('token-row-USDC').locator('.account-funding .dbar')).toBeVisible();
+  await expect(page.getByTestId('home-accounts').getByTestId('token-row-USDC').locator('.vv-bar').first()).toBeVisible();
   await expectDollarScale(page);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.screenshot({ path: '/tmp/xln-wallet-bars-mobile.png', fullPage: true });
@@ -78,7 +84,7 @@ test('faucet can fund twice on the same page without duplicate payments', { tag:
   // Reproduce an existing wallet with no inbound room. The disclosed grant and
   // payment must commit separately, in order, from a single user action.
   await page.setViewportSize({ width: 1280, height: 900 });
-  await page.getByTestId('account-row').first().click();
+  await openAccount(page.getByTestId('account-row').first());
   await expect(page).toHaveURL(/\/accounts\//);
   const hubId = new URL(page.url()).pathname.split('/accounts/')[1];
   if (!hubId) throw new Error('Missing faucet hub');

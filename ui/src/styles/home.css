@@ -57,13 +57,6 @@
 .wallet-account .rt .r { overflow-wrap: anywhere; }
 .wallet-account .rt .t { flex-wrap: wrap; white-space: normal; overflow: visible; }
 .wallet-account .rt .s { display: block; white-space: normal; }
-.account-funding { margin-top: 12px; }
-.account-backing { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; font-size: 12px; color: var(--ink-2); }
-.account-backing > span { display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px; }
-.account-backing b { font-weight: 500; color: var(--ink); margin-left: auto; overflow-wrap: anywhere; }
-.account-limits { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; border-top: 1px solid var(--line); margin-top: 14px; padding-top: 12px; }
-.account-limits > span { font-size: 12px; color: var(--ink-2); }
-.account-limits strong { display: block; margin-top: 4px; color: var(--ink); font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
 @media (max-width: 760px) {
   .wallet-finances { grid-template-columns: minmax(0, 1fr); }
   .wallet-finances > section { padding: 18px; }

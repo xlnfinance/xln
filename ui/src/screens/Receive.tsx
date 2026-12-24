@@ -17,7 +17,7 @@ import { Picker } from '../components/Picker';
 import { ReceiveCapacity } from '../components/ReceiveCapacity';
 import { useAnswer } from '../runtime/open-forms';
 import { useApp } from '../runtime/store';
-import { formatMoney, shortId } from '../runtime/format';
+import { formatMoney } from '../runtime/format';
 import { useReceipts } from '../runtime/financial/receipt-state';
 import { jurisdictionRef } from '../runtime/financial/swap';
 import { getTokenMeta, knownTokenIds } from '../runtime/token-meta';
@@ -109,7 +109,7 @@ export function Receive() {
 						<Picker compact label="Token" choices={tokens} value={tokenId} onChange={setTokenId} testId="receive-token" />
 					</div>
 					<p className="receive-payee" data-testid="receive-payee">
-						Pays <b>{wallet.name || 'this wallet'}</b> <span className="hash" title={entityId}>{shortId(entityId)}</span>
+						Pays <b>{wallet.name || 'this wallet'}</b> <CopyId value={entityId} label="Entity ID" head={6} tail={4} />
 					</p>
 					{error ? <p role="alert" className="issue">{error}</p> : <PaidNotice meta={meta} />}
 					<div className="qr receive-qr">{qr ? <img src={qr} alt="Invoice QR" /> : null}</div>

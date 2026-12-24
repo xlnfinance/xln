@@ -1,3 +1,4 @@
+import { openAccount } from './open-account';
 import { execFileSync } from 'node:child_process';
 import { openBatch } from './wallet-ui';
 import { expect, type Page } from '@playwright/test';
@@ -190,7 +191,7 @@ export const startDisputeFromWallet = async (
   hubId: string,
   manageDispute: (page: Page) => Promise<void>,
 ) => {
-  await page.locator(`[data-testid="account-row"][data-counterparty-id="${hubId}"]`).click(WAIT);
+  await openAccount(page.locator(`[data-testid="account-row"][data-counterparty-id="${hubId}"]`), WAIT);
   await manageDispute(page);
   const clickAt = performance.now();
   await page.getByTestId('dispute-prepare').click();

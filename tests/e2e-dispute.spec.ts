@@ -1,3 +1,4 @@
+import { openAccount } from '../ui/tests/open-account';
 import { flowStep } from './utils/flow/recorder.mts';
 import type { RuntimeReplica, XLNModule, RuntimeAdapterActivityPage } from '../core/node/api/public/runtime-module';
 import type { RuntimeAdapterInspection } from '../ui/src/runtime/adapter';
@@ -480,7 +481,7 @@ async function startDisputeFromManageWorkspace(
   counterpartyId: string,
 ): Promise<void> {
   await ensureAccountWorkspaceVisible(page, counterpartyId, entityId);
-  await page.locator(`[data-testid="account-row"][data-counterparty-id="${counterpartyId}"]`).click();
+  await openAccount(page.locator(`[data-testid="account-row"][data-counterparty-id="${counterpartyId}"]`));
   await page.getByTestId('account-manage').click();
   await page.getByTestId('manage-tab-dispute').click();
   await page.getByTestId('dispute-prepare').click();
@@ -594,7 +595,7 @@ async function assertClosedAccountUi(page: Page, counterpartyId: string): Promis
   await ensureAccountWorkspaceVisible(page, counterpartyId);
   const row = page.locator(`[data-testid="account-row"][data-counterparty-id="${counterpartyId}"]`);
   await expect(row).toContainText('Closed after dispute');
-  await row.click();
+  await openAccount(row);
   await expect(page.getByTestId('account-status')).toHaveText('Closed after dispute');
   await expect(page.getByTestId('account-dispute-state')).toHaveText(
     'Dispute finalized. This account is permanently closed.',
@@ -968,7 +969,7 @@ test.describe('E2E Dispute Flow', () => {
       await ensureAccountWorkspaceVisible(page, accountRef.counterpartyId, accountRef.entityId);
       const row = page.locator(`[data-testid="account-row"][data-counterparty-id="${accountRef.counterpartyId}"]`);
       await expect(row).toContainText(/Dispute in progress|Closed after dispute/);
-      await row.click();
+      await openAccount(row);
       await expect(page.getByTestId('account-extend-credit')).toBeDisabled();
       await expect(page.getByRole('button', { name: 'Pay', exact: true })).toBeDisabled();
     });

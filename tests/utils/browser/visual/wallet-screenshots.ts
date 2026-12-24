@@ -1,3 +1,4 @@
+import { openAccount } from '../../../../ui/tests/open-account';
 import { expect, type Page, type TestInfo } from '@playwright/test';
 import { capturePageScreenshot } from '../../e2e-screenshots';
 import { choose, completeWalletSetup, openSection } from '../../../../ui/tests/wallet-ui';
@@ -16,7 +17,7 @@ async function openWallet(page: Page, base: string, hubIds: string[]): Promise<v
   await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 60_000 });
   await expect(page.getByTestId('account-row').first()).toBeVisible(READY);
   await expect(
-    page.getByTestId('unified-capacity-bar').locator('.unified-capacity-metric.right strong'),
+    page.getByTestId('home-receive-capacity'),
   ).not.toHaveText('$0.00', READY);
   const [funding] = await Promise.all([
     page.waitForResponse(
@@ -50,7 +51,7 @@ async function captureAccount(page: Page, hubId: string, snap: Capture): Promise
   await expect(page.getByTestId('account-row')).toHaveCount(3, READY);
   await expect(page.getByTestId('home-total')).toBeInViewport({ ratio: 1 });
   await snap('accounts', 'Accounts', 'Three hub accounts in the canonical wallet.');
-  await page.locator(`[data-testid="account-row"][data-counterparty-id="${hubId}"]`).click();
+  await openAccount(page.locator(`[data-testid="account-row"][data-counterparty-id="${hubId}"]`));
   await expect(page.getByTestId('account-status')).toHaveText('Open', READY);
   const lane = page.getByTestId('account-lane-USDC');
   await expect(lane).toBeVisible(READY);

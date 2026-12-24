@@ -1,3 +1,4 @@
+import { openAccount } from './open-account';
 import { expect, flowStep, test, type BrowserContext, type Page } from './test';
 import { chooseFile, completeRestore } from './file-restore-ui';
 import { HDNodeWallet } from 'ethers';
@@ -69,7 +70,7 @@ test.describe('production wallet imports, funds 100, moves reserve, pays 25 and 
 
   const openSecondAccount = async (page: Page) => {
     await home(page);
-    await page.locator(`[data-testid="account-row"][data-counterparty-id="${secondHub}"]`).click();
+    await openAccount(page.locator(`[data-testid="account-row"][data-counterparty-id="${secondHub}"]`));
     await expect(page.getByTestId('account-status')).toHaveText('Open', WAIT);
     await expect(
       page
@@ -108,7 +109,7 @@ test.describe('production wallet imports, funds 100, moves reserve, pays 25 and 
     await expect(page.getByTestId('account-row').first()).toBeVisible(WAIT);
     entityId = await entityIdentity(page);
     await home(page);
-    await page.getByTestId('account-row').first().click();
+    await openAccount(page.getByTestId('account-row').first());
     hub = new URL(page.url()).pathname.split('/accounts/')[1] ?? '';
     if (!hub || !/^0x[0-9a-f]{64}$/.test(hub)) throw new Error('PUBLIC_WALLET_HUB_ID_MISSING');
   });

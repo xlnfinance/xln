@@ -1,3 +1,4 @@
+import { openAccount } from '../open-account';
 import { expect, flowStep, test } from '../test';
 import { enterStack } from '../stack';
 import { setBankPolicy } from './bank-policy';
@@ -14,7 +15,7 @@ test('an unapproved loan request leaves the bank serving real payments', { tag: 
   await flowStep('Get 100 test USDC.');
   await page.getByTestId('home-faucet').click();
   await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received');
-  await page.getByTestId('account-row').first().click();
+  await openAccount(page.getByTestId('account-row').first());
   const hubId = new URL(page.url()).pathname.split('/accounts/')[1];
   if (!hubId) throw new Error('LENDING_HUB_MISSING');
   const ids = { ownerId: wallet.entityId, hubId, tokenId: 1 };

@@ -1,3 +1,4 @@
+import { openAccount } from '../../../ui/tests/open-account';
 import { flowStep } from '../../utils/flow/recorder.mts';
 import { expect, test, type Page } from '../../global-setup.mts';
 import { JsonRpcProvider } from 'ethers';
@@ -216,7 +217,7 @@ test(
       await clickFaucet(page, 'gas', expect);
       await flowStep('Start a dispute with the hub.');
       await page.getByTestId('nav-home').locator('visible=true').first().click();
-      await page.locator(`[data-testid="account-row"][data-counterparty-id="${hubId}"]`).click();
+      await openAccount(page.locator(`[data-testid="account-row"][data-counterparty-id="${hubId}"]`));
       await page.getByTestId('account-manage').click();
       await page.getByTestId('manage-tab-dispute').click();
       await page.getByTestId('dispute-prepare').click();

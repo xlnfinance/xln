@@ -1,0 +1,56 @@
+import { asTokenId } from '@xln/core/protocol/units';
+import { hasDollarRate, isUsdStable, usdOf } from '../../runtime/financial/prices';
+import { formatAmount, formatMoney, formatUsd } from '../../runtime/format';
+import { useApp } from '../../runtime/store';
+import { getTokenMeta } from '../../runtime/token-meta';
+import type { TokenTotals, WalletView } from '../../runtime/views';
+import { nativeGasAsset } from '../../runtime/financial/move';
+import { accountPosition, addPositions, cashPosition, claimPosition, coinPosition, tokenPosition, type Position } from '../rcpan/position';
+
+/** Exact amounts of one token; whole cents of a dollar stable read as money. */
+export const tokenMoney = (tokenId: number) => (value: bigint): string => {
+  const meta = getTokenMeta(tokenId);
+  // Fresh shares arrive before their name and decimals are read: a guessed scale would show a wrong amount.
+  if (meta.verified !== true) return '…';
+  return isUsdStable(tokenId) && value % 10n ** BigInt(Math.max(0, meta.decimals - 2)) === 0n
+    ? formatMoney(value, meta.decimals)
+    : formatAmount(value, meta.decimals, meta.decimals);
+};
+
+/** The same amount cut to the width of a column. The opened line says every digit. */
+export const rowMoney = (tokenId: number) => (value: bigint): string => {
+  const meta = getTokenMeta(tokenId);
+  if (meta.verified !== true) return '…';
+  return isUsdStable(tokenId) ? formatMoney(value, meta.decimals) : formatAmount(value, meta.decimals, 6);
+};
+
+type Places = ReturnType<typeof useApp.getState>['places'];
+
+/** What this token is worth to the wallet in the places that the person chose to see. */
+export const visibleNet = (total: TokenTotals, lending: bigint, places: Places): bigint =>
+  (places.onchain ? total.onchain : 0n) + (places.reserve ? total.reserve : 0n) + (places.accounts ? total.receivable + total.owed + lending : 0n);
+
+export const dollarEstimate = (tokenId: number, amount: bigint): string =>
+  isUsdStable(tokenId) || !hasDollarRate(asTokenId(tokenId)) ? '' : `≈ ${formatUsd(usdOf(tokenId, amount))}`;
+
+/** The balance that the total names, for its bar: the same places and the same token, in dollars. */
+export function useBalancePosition(wallet: WalletView, lending: ReadonlyMap<number, bigint>, tokenId: number | undefined): Position {
+  const places = useApp(s => s.places);
+  const catalog = useApp(s => s.tokenCatalog);
+  const external = useApp(s => s.externalWallet);
+  const chosen = (id: number): boolean => tokenId === undefined || id === tokenId;
+  const cash = (rows: WalletView['reserves']) =>
+    rows.filter(row => chosen(row.tokenId)).map(row => cashPosition(row.tokenId, row.amount, row.pending, catalog));
+  const accounts = wallet.accounts.flatMap(account => tokenId === undefined
+    ? [accountPosition(account, catalog)]
+    : account.tokens.filter(token => token.tokenId === tokenId).map(token => tokenPosition(token, account, catalog)));
+  const parts = [
+    ...(places.accounts ? [...accounts, ...[...lending].filter(([id]) => chosen(id)).map(([id, amount]) => claimPosition(id, amount, catalog))] : []),
+    ...(places.reserve ? cash(wallet.reserves) : []),
+    ...(places.onchain ? cash(wallet.onchain) : []),
+    // The coin for network fees is counted in the sum of all tokens and belongs to no one token.
+    ...(places.onchain && tokenId === undefined && external?.native
+      ? [coinPosition(nativeGasAsset(external.chainId), external.native)] : []),
+  ];
+  return addPositions(parts.filter(part => part !== null));
+}

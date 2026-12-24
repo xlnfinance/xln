@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowDownLeft, ArrowRight, ArrowUpRight, ChevronRight } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, ChevronRight } from 'lucide-react';
 import { offersTestMoney } from './runtime/financial/test-money';
 import { HistoryError } from './components/history/HistoryError';
 import { EntitySwitcher } from './components/EntitySwitcher';
@@ -85,18 +85,18 @@ export function LedgerJournal({ wallet }: { wallet: WalletView }) {
   const [filter, setFilter] = useState<(typeof FILTERS)[number]>('All');
   const entries = journal.movements.filter(row =>
     !row.technical && (filter === 'All' || row.direction === (filter === 'Received' ? 'in' : 'out'))
-  ).slice(0, 6);
+  ).slice(0, 10);
   return (
     <section className="ledger-journal" aria-labelledby="ledger-journal-title">
       <header><h2 id="ledger-journal-title">Recent activity</h2><div className="ledger-filters" role="group" aria-label="Filter recent activity">
         {FILTERS.map(f => <button key={f} type="button" aria-pressed={filter === f} onClick={() => setFilter(f)}>{f}</button>)}
       </div></header>
       {journal.error ? <HistoryError message={journal.error} retry={journal.refresh} />
-        : journal.loading && entries.length === 0 ? <Loading rows={6} label="Loading activity…" />
+        : journal.loading && entries.length === 0 ? <Loading rows={10} label="Loading activity…" />
         : entries.length > 0 ? <div className="dtable"><ActivityHead />{entries.map(row =>
           <ActivityRow key={row.id} movement={row} names={wallet.names} onClick={() => navigate('/activity', { state: { movementId: row.id } })} />
         )}</div> : <p className="ledger-note">{journal.partial ? 'Earlier activity is unavailable on this device.' : journal.nextBeforeHeight !== null ? 'Nothing among the latest movements.' : filter === 'All' ? 'No activity yet.' : `Nothing ${filter.toLowerCase()} yet.`}</p>}
-      <Link className="ledger-journal-link" to="/activity">All activity <ArrowRight size={16} /></Link>
+      <Link className="journal-more" to="/activity"><ChevronRight size={16} />More</Link>
     </section>
   );
 }

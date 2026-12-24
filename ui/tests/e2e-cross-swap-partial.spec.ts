@@ -10,6 +10,7 @@
  * disputes the paying Account, and the two chains pay the same amounts. It
  * moves the clocks of the stand by days, so it runs last.
  */
+import { openAccount } from './open-account';
 import { expect, flowStep, test, type Page } from './test';
 import { MaxUint256, formatUnits, parseEther, toQuantity, type JsonRpcProvider } from 'ethers';
 import { Depository__factory } from '../../jurisdictions/typechain-types/factories/Depository.sol/Depository__factory';
@@ -258,7 +259,7 @@ async function disputeToTheMoney(
 
     await flowStep('Open the paying Account and start a dispute.');
     await page.getByTestId('nav-home').locator('visible=true').first().click();
-    await page.locator(`[data-testid="account-row"][data-counterparty-id="${paying.leg.hubId}"]`).click();
+    await openAccount(page.locator(`[data-testid="account-row"][data-counterparty-id="${paying.leg.hubId}"]`));
     await manageDispute(page);
     await page.getByTestId('dispute-prepare').click();
     await page.getByTestId('dispute-prepare-confirm').click();
@@ -350,7 +351,7 @@ const sellMoreThanTheBid =
       [account.leftEntity, account.rightEntity].includes(sourceHubId),
     );
     if (!opened) {
-      await page.getByRole('button', { name: 'Connect another account', exact: true }).click();
+      await page.getByRole('button', { name: 'Open an Account', exact: true }).click();
       const sheet = page.getByRole('dialog', { name: 'Open account', exact: true });
       await sheet.getByPlaceholder('or paste an entity id, 0x…').fill(sourceHubId);
       await sheet.getByRole('button', { name: 'Open account', exact: true }).click();

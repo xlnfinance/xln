@@ -47,7 +47,7 @@ async function assertScreenAndCapture(
       '.gate-sheet',
       '.rail',
       '.tabbar',
-      '.panel.wallet-overview',
+      '.hold-card',
       '.card',
       '.field',
       '.sheet',

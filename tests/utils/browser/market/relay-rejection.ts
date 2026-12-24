@@ -1,3 +1,4 @@
+import { openAccount } from '../../../../ui/tests/open-account';
 import { flowStep } from '../../flow/recorder.mts';
 import WebSocket from 'ws';
 import { expect, type Page, type TestInfo } from '../../../global-setup.mts';
@@ -63,7 +64,7 @@ export async function verifyRelayRejection(page: Page, info: TestInfo): Promise<
   await flowStep('Get 100 test USDC.');
   await page.getByTestId('home-faucet').click();
   await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received');
-  await page.getByTestId('account-row').first().click();
+  await openAccount(page.getByTestId('account-row').first());
   const hubId = new URL(page.url()).pathname.split('/accounts/')[1];
   if (!hubId || !/^0x[0-9a-f]{64}$/.test(hubId)) throw new Error('RELAY_ACCOUNT_MISSING');
   await page.getByTestId('back').click();

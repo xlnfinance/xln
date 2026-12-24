@@ -25,7 +25,7 @@ test('the primary wallet retains funding, journal filters and Pro tools in Ledge
   await journal.getByRole('button', { name: 'All', exact: true }).click();
   await flowStep('Switch to Pro mode and back.');
   await page.getByTestId('mode-pro').click();
-  await expect(page.getByTestId('pro-flow-inspector')).toBeVisible();
+  await expect(page.getByTestId('nav-inspector').locator('visible=true').first()).toBeVisible();
   await page.getByTestId('mode-simple').click();
   await page.screenshot({ path: info.outputPath('overview.png'), fullPage: true, animations: 'disabled' });
   await flowStep('Choose the light appearance.');

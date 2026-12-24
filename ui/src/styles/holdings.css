@@ -1,0 +1,77 @@
+/* Home. Distances come from the scale in tokens.css; the only own sizes are the columns of the figures. */
+.wallet-home { font-size: 14px; line-height: 20px; }
+.home-head { display: flex; align-items: center; justify-content: space-between; gap: var(--gap-value); }
+.home-total { margin-top: var(--gap-title); }
+.home-total-name { display: flex; align-items: center; gap: var(--gap-mark); color: var(--ink-2); }
+.home-total p { display: flex; align-items: baseline; gap: var(--gap-mark); margin: var(--gap-label) 0 0; }
+.ledger-app .home-total .display { font: 600 32px/40px var(--font-num, var(--font-ui)); font-variant-numeric: tabular-nums; letter-spacing: -.02em; color: var(--display); overflow-wrap: anywhere; min-width: 0; }
+.home-total .sym { color: var(--ink-2); }
+.home-actions { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--gap-button); margin-top: var(--gap-title); }
+.ledger-app .home-actions .wallet-actions { display: flex; flex-wrap: wrap; gap: var(--gap-button); margin: 0; }
+.ledger-app .home-actions .btn { width: auto; }
+.home-actions > .xln-flow-grid { flex: 1 1 100%; }
+.ledger-app .wallet-home .home-actions .test-money { display: grid; justify-items: end; gap: var(--gap-label); padding: 0; margin: 0; border: 0; max-width: 100%; }
+.ledger-app .home-actions .test-money .btn.primary { background: var(--surface-3); color: var(--ink); min-height: var(--press); font-size: 14px; }
+.home-actions .test-money :is(p, span[role]) { margin: 0; color: var(--ink-2); font-size: 12px; line-height: 16px; }
+
+.hold-card { display: block; width: 100%; margin: 0 0 var(--gap-block); padding: 0 var(--edge); border-radius: var(--radius-m); background: var(--surface); --vv-behind: var(--surface); overflow: hidden; }
+section > .hold-card:last-child { margin-bottom: 0; }
+/* A logo stands under the middle of the picture of its Account. */
+.hold-card > div + div > .vv { border-top: 1px solid var(--line); }
+.hold-tag { padding: 0 6px; border-radius: 6px; background: var(--surface-3); color: var(--ink-2); font-size: 12px; font-weight: 400; line-height: 16px; }
+.hold-card .vv-sub { display: flex; align-items: center; gap: var(--gap-label); }
+.hold-link { display: flex; align-items: center; gap: var(--gap-picture); min-height: 64px; color: inherit; text-decoration: none; }
+.hold-add { display: flex; align-items: center; gap: calc(var(--gap-picture) + 8px); min-height: 48px; padding-left: calc(var(--edge) + 8px); font-size: 14px; font-weight: 600; text-align: left; }
+.hold-add:hover { background: color-mix(in srgb, var(--ink) 4%, var(--surface)); }
+.ledger-app .hold-card .vv-actions .btn { width: auto; }
+.hold-none { margin: 0; padding: var(--row-y) 0; }
+.ledger-app .wallet-home .home-zero { margin-top: var(--gap-block); }
+
+.home-batch { display: flex; align-items: center; gap: calc(var(--gap-picture) + 6px); margin: var(--gap-block) 0 0; padding: var(--row-y) var(--edge) var(--row-y) calc(var(--edge) + 6px); background: var(--surface-3); }
+.home-batch > div { flex: 1; min-width: 0; }
+.home-batch b { font-weight: 600; }
+.home-batch p { margin: 0; }
+.home-batch > svg { flex: none; }
+.ledger-app .home-batch .btn { width: auto; background: var(--surface-solid); }
+
+.balance-card { margin: var(--gap-block) 0 0; padding: var(--edge); }
+.balance-card summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; min-height: 20px; }
+.balance-card summary { font-weight: 600; }
+.balance-card summary { cursor: pointer; list-style: none; }
+.balance-card summary::-webkit-details-marker { display: none; }
+.wallet-home .balance-card summary::before { content: none; }
+.balance-card summary .hold-open { display: grid; color: var(--ink-2); }
+.balance-card details[open] .hold-open { transform: rotate(180deg); }
+.balance-card summary > .vv-bar { flex: 1 0 100%; margin-top: var(--gap-mark); }
+.balance-legend { display: flex; flex-wrap: wrap; gap: var(--gap-mark) var(--s5); }
+.balance-card strong { font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
+.balance-card > .note { margin: var(--gap-mark) 0 0; }
+.balance-state { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap-block); padding-top: var(--gap-block); }
+.balance-state > * { margin: 0; }
+.balance-state h3 { font: 600 14px/20px var(--font-ui); }
+.balance-list > div { display: flex; align-items: center; gap: var(--gap-value); min-height: 40px; }
+.balance-list > div + div { box-shadow: inset 0 1px var(--line); }
+.balance-list dd { margin: 0; font-variant-numeric: tabular-nums; }
+.balance-list dt { margin-right: auto; }
+.balance-frame { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gap-mark); }
+.ledger-app .balance-frame .btn { width: auto; margin-left: auto; }
+
+/* The journal of Home: rows edge to edge in one card, and the way to all of them as the last row. */
+.ledger-app .wallet-home .ledger-journal { margin: calc(var(--gap-group) - var(--gap-block)) 0 0; padding: 0; background: none; }
+.ledger-app .wallet-home .ledger-journal .dtable { border-radius: var(--radius-m) var(--radius-m) 0 0; background: var(--surface); padding: 0 var(--edge); }
+.ledger-app .wallet-home .ledger-journal .dtable-head { padding-top: var(--row-y); }
+.ledger-app .wallet-home .ledger-journal .ledger-note { margin: 0; padding: var(--row-y) var(--edge); border-radius: var(--radius-m) var(--radius-m) 0 0; background: var(--surface); }
+.ledger-app .ledger-journal .journal-more { display: flex; align-items: center; gap: calc(var(--gap-picture) + 8px); min-height: 48px; margin: 0; padding: 0 var(--edge) 0 calc(var(--edge) + 8px); border-radius: 0 0 var(--radius-m) var(--radius-m); background: var(--surface); box-shadow: inset 0 1px var(--line); color: var(--ink); font-size: 14px; font-weight: 600; text-decoration: none; }
+.wallet-home > .recovery-coverage-card { margin-top: var(--gap-group); padding: var(--edge); border-radius: var(--radius-m); background: var(--surface); }
+
+@media (max-width: 840px) {
+  .ledger-app .home-actions, .ledger-app .home-actions .wallet-actions { width: 100%; }
+  .ledger-app .home-actions .wallet-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .ledger-app .home-actions .wallet-actions .btn { width: 100%; padding-inline: var(--s1); }
+  .ledger-app .wallet-home .home-actions .test-money { width: 100%; justify-items: stretch; }
+  .ledger-app .home-actions .test-money .btn { width: 100%; }
+  /* The shell has its own line for the J-batch on every screen of a phone. */
+  .home-batch { display: none; }
+}
+/* On a phone the title, its sum and the legend stand in one row. */
+.wallet-home .vv-group { column-gap: var(--gap-mark); }

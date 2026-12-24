@@ -1,3 +1,4 @@
+import { openAccount } from '../open-account';
 import { expect, flowStep, test } from '../test';
 import { enterStack } from '../stack';
 import { choose } from '../wallet-ui';
@@ -15,7 +16,7 @@ test(
     await flowStep('The borrower gets 100 test USDC.');
     await page.getByTestId('home-faucet').click();
     await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received');
-    await page.getByTestId('account-row').first().click();
+    await openAccount(page.getByTestId('account-row').first());
     const hubId = new URL(page.url()).pathname.split('/accounts/')[1];
     if (!hubId) throw new Error('BANK_UI_HUB_MISSING');
     const ids = { ownerId: wallet.entityId, hubId, tokenId: 1 };
@@ -111,7 +112,7 @@ test(
       await expect(answer).toContainText('Reason: Save with us for a month first.');
       await flowStep('The borrower asks for a credit line and the officer approves it.');
       await page.getByTestId('nav-home').locator('visible=true').first().click();
-      await page.getByTestId('account-row').first().click();
+      await openAccount(page.getByTestId('account-row').first());
       await page.getByTestId('account-manage').click();
       await page.getByTestId('manage-tab-credit').click();
       await page.getByTestId('credit-amount').fill('50');

@@ -1,3 +1,4 @@
+import { openAccount } from './open-account';
 import { flowStep } from '../../tests/utils/flow/recorder.mts';
 import type { Page, TestInfo, expect as PlaywrightExpect } from '@playwright/test';
 type Expect = typeof PlaywrightExpect;
@@ -19,7 +20,7 @@ export async function verifyRestingSwapCancellation(
   await flowStep('Get 100 test USDC.');
   await page.getByTestId('home-faucet').click();
   await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received');
-  await page.getByTestId('account-row').first().click();
+  await openAccount(page.getByTestId('account-row').first());
   const hubId = new URL(page.url()).pathname.split('/accounts/')[1];
   if (!hubId || !/^0x[0-9a-f]{64}$/.test(hubId)) throw new Error('Expected fresh wallet hub Account');
   await page.getByTestId('back').click();

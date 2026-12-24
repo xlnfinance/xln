@@ -1,3 +1,4 @@
+import { openAccount } from './open-account';
 import { expect, flowStep, test } from './test';
 import { ZeroHash, keccak256 } from 'ethers';
 import { Depository__factory } from '../../jurisdictions/typechain-types/factories/Depository.sol/Depository__factory';
@@ -61,7 +62,7 @@ for (const shortfall of [false, true])
       try {
         await page.clock.install();
         const wallet = await enterStack(page);
-        await page.getByTestId('account-row').first().click();
+        await openAccount(page.getByTestId('account-row').first());
         const hubId = new URL(page.url()).pathname.split('/accounts/')[1];
         if (!hubId || !/^0x[0-9a-f]{64}$/.test(hubId)) throw new Error('Dispute hub Account unavailable');
         if (shortfall) await createUnsecuredClaim(page, hubId, provider);
@@ -77,7 +78,7 @@ for (const shortfall of [false, true])
         expect(funded.ownValue).toBe((shortfall ? 250_000_000n : AMOUNT).toString());
         await flowStep('Open the Account.');
         if (shortfall) expect(fundedChain.peerReserve).toBe(AMOUNT.toString());
-        if (shortfall) await page.locator(`[data-testid="account-row"][data-counterparty-id="${hubId}"]`).click();
+        if (shortfall) await openAccount(page.locator(`[data-testid="account-row"][data-counterparty-id="${hubId}"]`));
         else {
           await toggleTutorial(page);
           await choose(page.getByTestId('tour-chapter'), 'dispute');
@@ -139,7 +140,7 @@ for (const shortfall of [false, true])
         expect(startedChain.disputeHash).not.toBe(ZeroHash);
         expect(startedChain.reserve).toBe(fundedChain.reserve);
         await flowStep('Read the running dispute in the Account.');
-        await page.locator(`[data-testid="account-row"][data-counterparty-id="${hubId}"]`).click();
+        await openAccount(page.locator(`[data-testid="account-row"][data-counterparty-id="${hubId}"]`));
         await expect(page.getByTestId('account-dispute-state')).toContainText('in the Jurisdiction', WAIT);
         await expect(page.getByRole('status').filter({ hasText: 'Sending and receiving are paused' })).toHaveCount(1);
         await expect(tokenLanes.getByRole('status')).toHaveCount(0);
@@ -335,7 +336,7 @@ for (const shortfall of [false, true])
           await page.getByTestId('nav-home').locator('visible=true').first().click();
         }
         await flowStep('Open the closed Account: no dispute buttons are left.');
-        await page.locator(`[data-testid="account-row"][data-counterparty-id="${hubId}"]`).click();
+        await openAccount(page.locator(`[data-testid="account-row"][data-counterparty-id="${hubId}"]`));
         await expect(page.getByTestId('account-status')).toHaveText('Closed after dispute');
         await expect(page.getByTestId('account-dispute-state')).toHaveText(
           'Dispute finalized. This account is permanently closed.',

@@ -1,3 +1,4 @@
+import { openAccount } from '../../../ui/tests/open-account';
 import { type Page } from '@playwright/test';
 
 type RenderedAccountCapacityView = {
@@ -74,7 +75,7 @@ async function getRenderedCapacityForAccount(
   const target = normalizeEntityId(counterpartyId);
   if (!new URL(page.url()).pathname.endsWith(`/accounts/${target}`)) {
     await page.getByTestId('nav-home').locator('visible=true').first().click();
-    await page.locator(`[data-testid="account-row"][data-counterparty-id="${target}"]`).click();
+    await openAccount(page.locator(`[data-testid="account-row"][data-counterparty-id="${target}"]`));
   }
   const lane = page.getByTestId('account-lane-USDC');
   const unused = page.getByTestId('account-unused-lanes');

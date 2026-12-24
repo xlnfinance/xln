@@ -1,3 +1,4 @@
+import { openAccount } from '../../../ui/tests/open-account';
 import { flowStep } from '../../utils/flow/recorder.mts';
 import { parseUnits, formatUnits } from 'ethers';
 import type { RuntimeReplica, XLNModule } from '../../../core/node/api/public/runtime-module';
@@ -142,7 +143,7 @@ async function extendCreditToken(
   await page.getByTestId('receive-amount').locator('..').getByRole('button').click();
   await page.getByRole('option', { name: new RegExp(`^${SWAP_TOKEN_METADATA[tokenId].symbol}\\b`) }).click();
   await page.getByTestId('nav-home').locator('visible=true').first().click();
-  await page.locator(`[data-testid="account-row"][data-counterparty-id="${hubId}"]`).click();
+  await openAccount(page.locator(`[data-testid="account-row"][data-counterparty-id="${hubId}"]`));
   await page.getByTestId('account-extend-credit').click();
   const dialog = page.getByRole('dialog', { name: 'Extend credit', exact: true });
   await expect(dialog).toContainText(SWAP_TOKEN_METADATA[tokenId].symbol);
@@ -268,7 +269,7 @@ async function unlockSavedWalletAfterReload(page: Page): Promise<void> {
 async function selectCounterpartyInSwap(page: Page, preferredAccountId?: string): Promise<void> {
   if (preferredAccountId) {
     await page.getByTestId('nav-home').locator('visible=true').first().click();
-    await page.locator(`[data-testid="account-row"][data-counterparty-id="${preferredAccountId}"]`).click();
+    await openAccount(page.locator(`[data-testid="account-row"][data-counterparty-id="${preferredAccountId}"]`));
     await page.getByRole('button', { name: 'Swap', exact: true }).click();
     expect(new URL(page.url()).searchParams.get('hub')).toBe(preferredAccountId);
   }

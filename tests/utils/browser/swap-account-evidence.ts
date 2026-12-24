@@ -1,3 +1,4 @@
+import { openAccount } from '../../../ui/tests/open-account';
 import { expect, type Page } from '../../global-setup.mts';
 import type { RuntimeReplica, RuntimeAdapterViewFrame } from '../../../core/node/api/public/runtime-module';
 import { fundFromHubUi } from '../../../ui/tests/fund-from-hub';
@@ -103,7 +104,7 @@ export async function expectManualSwapHistory(
 export async function fundManualSwapAccount(page: Page, withWeth: boolean) {
   await page.getByTestId('home-faucet').click();
   await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received');
-  await page.getByTestId('account-row').first().click();
+  await openAccount(page.getByTestId('account-row').first());
   const hubId = new URL(page.url()).pathname.split('/accounts/')[1];
   if (!hubId || !/^0x[0-9a-f]{64}$/.test(hubId)) throw new Error('SWAP_HUB_ID_MISSING');
   const entityId = await page.evaluate(() => (window as DebugWindow).__xln?.store.getState().activeEntityId);

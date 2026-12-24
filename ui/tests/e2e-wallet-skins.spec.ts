@@ -229,18 +229,18 @@ if (!svelte)
       await expect(page.getByTestId('home-total')).toHaveText('$100.00');
       await page.evaluate(() => document.fonts.ready.then(() => window.scrollTo({ top: 0, behavior: 'instant' })));
       const bar = await page.locator('.tabbar').evaluate(el => el.getBoundingClientRect().top);
-      const available = page.getByTestId('home-available');
+      const open = page.getByTestId('home-balance-open');
       const credit = page.getByTestId('home-credit');
       await expect(credit).toBeHidden();
-      await available.click();
-      for (const id of ['credit', 'own-funds']) {
+      await open.click();
+      for (const id of ['available', 'own-funds', 'credit']) {
         const field = page.getByTestId('home-' + id);
         await expect(field).toBeVisible();
         expect(await field.evaluate(el => el.getBoundingClientRect().bottom), preset + ' ' + id).toBeLessThanOrEqual(bar);
       }
-      await available.click();
+      await open.click();
       await expect(credit).toBeHidden();
-      const ids = ['total', 'available'];
+      const ids = ['total', 'balance-open'];
       if (preset !== 'Guided')
         ids.push('pay', 'receive', 'swap', 'move', 'lend', preset === 'Default' ? 'add-money' : 'manage');
       for (const id of ids) {

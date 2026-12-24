@@ -1,3 +1,4 @@
+import { openAccount } from './open-account';
 import { writeFileSync } from 'node:fs';
 import { expect, flowStep, test } from './test';
 import { safeStringify } from '../../core/protocol/serialization';
@@ -50,7 +51,7 @@ test(
       testInfo.attach('hub-outage-exit', { body: safeStringify(evidence), contentType: 'application/json' });
     try {
       const wallet = await enterStack(page);
-      await page.getByTestId('account-row').first().click();
+      await openAccount(page.getByTestId('account-row').first());
       const hubId = new URL(page.url()).pathname.split('/accounts/')[1];
       if (!hubId || !/^0x[0-9a-f]{64}$/.test(hubId)) throw new Error('OUTAGE_HUB_ACCOUNT_UNAVAILABLE');
       await fundCollateral(page, hubId);
@@ -125,7 +126,7 @@ test(
 
       await flowStep('Open the Account.');
       // The user's exit click, entirely from the owning React wallet.
-      await page.locator(`[data-testid="account-row"][data-counterparty-id="${hubId}"]`).click(WAIT);
+      await openAccount(page.locator(`[data-testid="account-row"][data-counterparty-id="${hubId}"]`), WAIT);
       await manageDispute(page);
       const clickAt = performance.now();
       await flowStep('Prepare the dispute.');

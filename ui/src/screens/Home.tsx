@@ -1,40 +1,47 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { AccountHoldings } from '../components/home/AccountHoldings';
-import { GasRow, TokenRow } from '../components/home/Balances';
-import { WalletScale } from '../components/home/WalletScale';
-import { BalanceDetails } from '../components/home/BalanceDetails';
-import { BalancePanel } from '../components/home/BalancePanel';
-import { ConnectedAccounts, HomeAside } from '../components/home/HomeAside';
+import { BalanceCard } from '../components/home/BalanceCard';
+import { BatchStrip } from '../components/home/BatchStrip';
+import { Holdings } from '../components/home/Holdings';
+import { RecoveryCoverageCard } from '../components/home/RecoveryCoverageCard';
 import { TestMoney } from '../components/home/TestMoney';
 import { CreditLimitNotice } from '../components/home/CreditLimitNotice';
 import { OpenAccountSheet } from '../components/home/OpenAccountSheet';
+import { useWalletSkin } from '../components/home/useWalletSkin';
+import { WalletActions } from '../components/home/WalletActions';
+import { visibleNet } from '../components/home/money';
 import { EntitySwitcher } from '../components/EntitySwitcher';
 import { Icon } from '../components/Icons';
 import { CoinMark } from '../components/Marks';
 import { Picker } from '../components/Picker';
 import { tokenChoices } from '../components/choices';
+import { KineticNumber } from '../components/KineticNumber';
+import { Loading } from '../components/Loading';
 import { Sheet } from '../components/Sheet';
-import { CreditDetails } from '../components/home/CreditDetails';
+import { formatAmount, formatUsd } from '../runtime/format';
+import { getTokenMeta, knownTokenIds } from '../runtime/token-meta';
 import { useApp } from '../runtime/store';
+import { hasOpenDispute } from '../runtime/financial/manage-accounts';
+import { claimsUsd } from '../runtime/financial/prices';
 import { offersTestMoney } from '../runtime/financial/test-money';
 import { walletLendingBalance } from '../runtime/financial/lending-balance';
-import { useWallet } from '../runtime/views';
+import { usePartialBalance, useWallet } from '../runtime/views';
 import { LedgerJournal } from '../Ledger';
 import { TermChangeNotice } from '../components/TermChangeNotice';
 import { BankRequestsNotice } from '../components/BankRequests';
 import { UnansweredNotice } from '../components/UnansweredNotice';
-import { knownTokenIds } from '../runtime/token-meta';
 
 export function Home() {
   const entityId = useApp(s => s.activeEntityId);
   const proMode = useApp(s => s.proMode);
   const setProMode = useApp(s => s.setProMode);
+  const places = useApp(s => s.places);
+  const commandReady = useApp(s => s.commandReady);
+  const skin = useWalletSkin();
   const wallet = useWallet(entityId);
   const lending = walletLendingBalance(wallet);
   const testMoney = offersTestMoney(wallet.frame?.activeEntity?.core?.config.jurisdiction?.chainId);
   const navigate = useNavigate();
-  const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => new Set());
   const [showZero, setShowZero] = useState(false);
   const [opening, setOpening] = useState(false);
   const [addingMoney, setAddingMoney] = useState(false);
@@ -42,42 +49,19 @@ export function Home() {
   const totals = wallet.totals.filter(total => showZero || total.active);
   const emptyCount = wallet.totals.filter(total => !total.active).length;
   const balanceTokens = wallet.totals.filter(total => total.active || total.tokenId === knownTokenIds()[0]);
-  const balanceToken = balanceTokens.find(total => total.tokenId === selectedToken);
-  const head = (
-    <div className="sect">
-      <h3>{proMode ? 'Accounts' : 'Assets'}</h3>
-      <button type="button" className="more" onClick={() => navigate('/assets')}>Open assets</button>
-    </div>
-  );
-  const funding = testMoney && <TestMoney key={`funding-${wallet.entityId}`} wallet={wallet} />;
-  const zeroSwitch = (
-    <>
-      {!testMoney && totals.length === 0 && !wallet.loading && !wallet.error && (
-        <p className="note wallet-empty">No money yet. Add money or receive a payment.</p>
-      )}
-      {emptyCount > 0 && (
-        <button
-          type="button"
-          className="more wallet-show-assets"
-          aria-expanded={showZero}
-          data-testid="home-show-zero"
-          onClick={() => setShowZero(value => !value)}
-        >
-          {showZero
-            ? 'Hide zero balances'
-            : `Show ${emptyCount} ${emptyCount === 1 ? 'asset' : 'assets'} with zero balance`}
-        </button>
-      )}
-    </>
-  );
+  const token = balanceTokens.find(total => total.tokenId === selectedToken);
+  const meta = token ? getTokenMeta(token.tokenId) : null;
+  const partial = usePartialBalance(wallet, places, token?.tokenId);
+  const loaded = Boolean(wallet.frame?.activeEntity && !wallet.error);
+  const totalUsd = (places.onchain ? wallet.usd.onchain : 0) + (places.reserve ? wallet.usd.reserve : 0)
+    + (places.accounts ? wallet.usd.receivable - wallet.usd.owed + claimsUsd(lending) : 0);
+  const total = token && meta
+    ? formatAmount(visibleNet(token, lending.get(token.tokenId) ?? 0n, places), meta.decimals, meta.decimals)
+    : formatUsd(totalUsd);
 
   return (
-    <WalletScale>
-      <CreditLimitNotice wallet={wallet} />
-      <TermChangeNotice accounts={wallet.accounts} />
-      <BankRequestsNotice wallet={wallet} />
-      <UnansweredNotice accounts={wallet.accounts} />
-      <header className="page-head">
+    <div className="screen wallet-home fade-in">
+      <header className="home-head">
         <EntitySwitcher name={wallet.name} status={null} />
         <div className="page-actions">
           <div className="pro-toggle" role="group" aria-label="Wallet mode" data-testid="pro-mode-toggle">
@@ -115,84 +99,57 @@ export function Home() {
           {wallet.entityId}
         </span>
       </header>
-      <div className="ledger-money-grid">
-        <div className="stack">
-          <BalancePanel
-            wallet={wallet}
-            lending={lending}
-            token={balanceToken}
-            onAddMoney={() => setAddingMoney(true)}
-            assetSelector={
-              <Picker
-                compact
-                label="Balance asset"
-                testId="home-balance-asset"
-                chip={balanceToken ? undefined : '≈ USD'}
-                choices={[
-                  { id: 0, mark: <CoinMark symbol="$" size={28} />, name: 'All assets', note: 'USD estimate' },
-                  ...tokenChoices(balanceTokens.map(token => token.tokenId)),
-                ]}
-                value={balanceToken?.tokenId ?? 0}
-                onChange={setSelectedToken}
-              />
-            }
+      <section className="home-total" aria-label="Your balance">
+        <div className="home-total-name">
+          {partial ? 'Partial balance, loaded data only' : places.onchain && places.reserve && places.accounts ? 'Total balance' : 'Selected balances'}
+          <Picker
+            compact
+            label="Balance asset"
+            testId="home-balance-asset"
+            chip={token ? undefined : '≈ USD'}
+            choices={[
+              { id: 0, mark: <CoinMark symbol="$" size={28} />, name: 'All tokens', note: 'USD estimate' },
+              ...tokenChoices(balanceTokens.map(({ tokenId }) => tokenId)),
+            ]}
+            value={token?.tokenId ?? 0}
+            onChange={setSelectedToken}
           />
         </div>
-        {proMode ? <BalanceDetails wallet={wallet} token={balanceToken} totals={totals} lending={lending} /> : <div className="wallet-holdings">
-          <section className="ledger-positions" aria-label="Assets">
-            {head}
-            {funding}
-            {totals.map(total => (
-              <TokenRow
-                key={total.tokenId}
-                lending={lending.get(total.tokenId) ?? 0n}
-                total={total}
-                wallet={wallet}
-                open={expanded.has(total.tokenId)}
-                onToggle={() => setExpanded(previous => {
-                  const next = new Set(previous);
-                  if (!next.delete(total.tokenId)) next.add(total.tokenId);
-                  return next;
-                })}
-                onAccount={id => navigate(`/accounts/${id}`)}
-              />
-            ))}
-            <GasRow />
-            {zeroSwitch}
-          </section>
-          <ConnectedAccounts wallet={wallet} onConnect={() => setOpening(true)} />
-        </div>}
+        {loaded ? (
+          /* The exact committed amount; digits past the cent are dimmed, never rounded away. */
+          <p><KineticNumber value={total} className="display num" dimAfterCents testId="home-total" />{meta ? <span className="sym">{meta.symbol}</span> : null}</p>
+        ) : wallet.error ? <p className="note" role="status">Balance unavailable</p> : <Loading size="amount" label="Loading balance…" />}
+      </section>
+      <div className="home-actions">
+        <WalletActions skin={skin} blocked={!commandReady || !loaded}>
+          <button type="button" className="btn" onClick={() => setAddingMoney(true)} data-testid="home-add-money">
+            <Icon name="plus" size={16} />Add money
+          </button>
+        </WalletActions>
+        {testMoney ? <TestMoney key={`funding-${wallet.entityId}`} wallet={wallet} /> : null}
       </div>
-      {proMode ? (
-        <section className="holdings-list" aria-label="Accounts and balances">
-          {head}
-          {funding}
-          <AccountHoldings wallet={wallet} showZero={showZero} onConnect={() => setOpening(true)} />
-          {zeroSwitch}
-        </section>
-      ) : null}
-      {proMode ? (
-        <div className="pro-flow-strip" aria-label="Shortcuts" data-testid="home-pro-flows">
-          <button type="button" className="pro-flow-chip" onClick={() => navigate('/lend')}>
-            <Icon name="bank" size={14} /> Lending
-          </button>
-          <button type="button" className="pro-flow-chip" onClick={() => navigate('/swap?mode=cross')}>
-            <Icon name="swap" size={14} /> Swap across networks
-          </button>
-          <button type="button" className="pro-flow-chip" onClick={() => navigate('/sovereignty')}>
-            <Icon name="shield" size={14} /> Security and recovery
-          </button>
-          <button type="button" className="pro-flow-chip" onClick={() => navigate('/desk')}>
-            <Icon name="activity" size={14} /> Desk
-          </button>
-          <button type="button" className="pro-flow-chip" onClick={() => navigate('/inspector')} data-testid="pro-flow-inspector">
-            <Icon name="accounts" size={14} /> Inspector
-          </button>
-        </div>
-      ) : null}
-      {proMode ? <CreditDetails wallet={wallet} tokenId={balanceToken?.tokenId} /> : null}
+      <BatchStrip wallet={wallet} />
+      <CreditLimitNotice wallet={wallet} />
+      <TermChangeNotice accounts={wallet.accounts} />
+      <BankRequestsNotice wallet={wallet} />
+      <UnansweredNotice accounts={wallet.accounts} />
+      {loaded ? <BalanceCard wallet={wallet} token={token} totals={totals} lending={lending} /> : null}
+      {loaded ? <Holdings wallet={wallet} showZero={showZero} onOpenAccount={() => setOpening(true)} /> : null}
+      {emptyCount > 0 && (
+        <button
+          type="button"
+          className="more home-zero"
+          aria-expanded={showZero}
+          data-testid="home-show-zero"
+          onClick={() => setShowZero(value => !value)}
+        >
+          {showZero
+            ? 'Hide zero balances'
+            : `Show ${emptyCount} ${emptyCount === 1 ? 'token' : 'tokens'} with zero balance`}
+        </button>
+      )}
       <LedgerJournal key={`journal-${wallet.entityId}`} wallet={wallet} />
-      <HomeAside wallet={wallet} />
+      <RecoveryCoverageCard wallet={wallet} disputedCount={wallet.accounts.filter(hasOpenDispute).length} />
       {opening && <OpenAccountSheet wallet={wallet} onClose={() => setOpening(false)} />}
       {addingMoney && (
         <Sheet title="Add money" onClose={() => setAddingMoney(false)}>
@@ -217,6 +174,6 @@ export function Home() {
           </div>
         </Sheet>
       )}
-    </WalletScale>
+    </div>
   );
 }

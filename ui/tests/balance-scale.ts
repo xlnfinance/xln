@@ -1,25 +1,20 @@
 import { expect, type Page } from '@playwright/test';
 
-/** Compare rendered lengths to money on the live wallet, including nested account bars. */
+/** Every bar of Home is drawn and stays inside its line, and no Account name is cut. `scale.test.ts` proves the lengths. */
 export async function expectDollarScale(page: Page) {
   await expect
     .poll(() =>
-      page.locator('.wallet-home [data-bar-usd]').evaluateAll(bars => {
-        const failures: string[] = [];
+      page.locator('.wallet-home .vv-bar[data-size]').evaluateAll(bars => {
+        const failures: string[] = bars.length > 0 ? [] : ['No bars'];
         for (const bar of bars) {
-          const usd = Number((bar as HTMLElement).dataset['barUsd']);
-          const ppu = Number(getComputedStyle(bar).getPropertyValue('--ppu'));
-          const drawing = bar.querySelector('.bar')!;
-          const width = drawing.getBoundingClientRect().width;
-          if (Math.abs(width - usd * ppu) > 0.15) failures.push(`Wrong scale: $${usd}, ${width}px, ${ppu}px/USD`);
-          if (width > bar.getBoundingClientRect().width + 0.15) failures.push(`Clipped: $${usd}`);
-          // Home fits its scale to the widths, so no bar may fade out at its edge (the fade is a mask).
-          const style = getComputedStyle(bar);
-          const mask = style.maskImage || style.getPropertyValue('-webkit-mask-image');
-          if (mask && mask !== 'none') failures.push('Fading edge');
+          const place = bar.getBoundingClientRect();
+          if (place.width === 0) failures.push('Empty bar');
+          if (bar.querySelector('.vv-money')!.getBoundingClientRect().right > place.right + 0.15) failures.push('Clipped money');
+          // The scale fits the largest money of the screen, so no bar may be cut.
+          if (bar.hasAttribute('data-cut')) failures.push('Cut bar');
         }
-        for (const label of document.querySelectorAll<HTMLElement>('.wallet-account .rt .t')) {
-          if (label.scrollWidth > label.clientWidth + 1) failures.push('Clipped account identity');
+        for (const name of document.querySelectorAll<HTMLElement>('.hold-card .vv-name')) {
+          if (name.scrollWidth > name.clientWidth + 1) failures.push('Clipped account identity');
         }
         return failures;
       }),

@@ -1,3 +1,4 @@
+import { openAccount } from '../../../ui/tests/open-account';
 import type { RuntimeAdapterInspection } from '../../../ui/src/runtime/adapter';
 import type {
   RuntimeAdapter,
@@ -1261,7 +1262,7 @@ test(
     const submit = extendCredit.getByRole('button', { name: 'Extend credit', exact: true });
     const draftCreditLine = async (): Promise<void> => {
       await page.getByTestId('nav-home').locator('visible=true').first().click();
-      await page.locator(`[data-testid="account-row"][data-counterparty-id="${h1}"]`).click();
+      await openAccount(page.locator(`[data-testid="account-row"][data-counterparty-id="${h1}"]`));
       await page.getByTestId('account-extend-credit').click();
       await extendCredit.getByPlaceholder('0.00', { exact: true }).fill('1');
     };

@@ -44,7 +44,7 @@ async function openCommittedReceipt(page: Page): Promise<void> {
 }
 
 async function readUsdcNet(page: Page): Promise<number> {
-  return parseMoney(await page.getByTestId('token-net-USDC').innerText());
+  return parseMoney((await page.getByTestId('token-net-USDC').textContent()) ?? '');
 }
 
 async function readPaymentStarts(page: Page, entityId: string, fromHeight = 1) {

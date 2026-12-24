@@ -1,3 +1,4 @@
+import { openAccount } from './open-account';
 import type { Expect, Page, TestInfo } from '@playwright/test';
 import { parseEther, type JsonRpcProvider } from 'ethers';
 import { asTokenId } from '../../core/protocol/units';
@@ -241,7 +242,7 @@ export async function exerciseAssetFaucets(
     expect(ready.usdLimit).toBe(initial.usdLimit);
     expect(BigInt(ready.available)).toBeLessThan(amount);
     await page.getByTestId('nav-home').locator('visible=true').first().click();
-    await page.locator(`[data-testid="account-row"][data-counterparty-id="${ready.counterpartyId}"]`).click();
+    await openAccount(page.locator(`[data-testid="account-row"][data-counterparty-id="${ready.counterpartyId}"]`));
     const edit = page.getByTestId('account-credit-limit');
     const form = page.getByTestId('account-credit-form');
     await edit.click();

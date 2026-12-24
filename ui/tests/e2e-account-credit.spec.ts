@@ -1,8 +1,9 @@
+import { openAccount } from './open-account';
 import { expect, flowStep, test, type Page } from './test';
 import { enterStack, readWalletCheckpoint, reopenStack } from './stack';
 
 async function openAccount(page: Page) {
-  await page.getByTestId('account-row').first().click();
+  await openAccount(page.getByTestId('account-row').first());
   await expect(page.getByTestId('account-status')).toHaveText('Open');
   await expect(page.getByTestId('account-credit-limit')).toBeEnabled();
 }

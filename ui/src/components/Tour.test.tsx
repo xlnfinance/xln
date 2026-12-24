@@ -29,9 +29,9 @@ afterAll(() => {
 
 test('the guide waits for the hub that is being connected instead of asking for a second one', () => {
 	const connecting = guide([owner]);
-	expect(connecting).not.toContain('Press Connect another account');
+	expect(connecting).not.toContain('Press Open an Account');
 	expect(connecting).toContain('data-target=""');
 	expect(connecting).toContain('Your account with the hub is being opened.');
 	// Without a hub on the way the person has to open an account.
-	expect(guide([])).toContain('Press Connect another account');
+	expect(guide([])).toContain('Press Open an Account');
 });

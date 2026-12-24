@@ -131,7 +131,7 @@ test(
 
       await flowStep('The seller opens an Account with the buyer and gives 50 USDC of credit.');
       // Bob opens a direct bilateral Account with Alice and extends a 50 USDC credit line.
-      await b.getByRole('button', { name: 'Connect another account', exact: true }).click();
+      await b.getByRole('button', { name: 'Open an Account', exact: true }).click();
       await b.getByTestId('open-account-target').fill(alice.entityId);
       await b.getByTestId('open-account-credit').fill('50');
       await expect(b.getByTestId('open-account-submit')).toBeEnabled(WAIT);

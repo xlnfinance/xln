@@ -19,7 +19,7 @@ function faucet(ctx: TourContext): TourGuidance {
   // An account opened now would be with a second hub.
   if (ctx.openingHub) return { target: '', text: 'Your account with the hub is being opened. Wait until it is ready.', waiting: 'Waiting for your account with the hub' };
   if (ctx.wallet.accounts.length === 0) return fromHome(ctx, 'Waiting for an account with a hub',
-    ['home-open-account', 'Press Connect another account to open an account with a hub.'],
+    ['home-open-account', 'Press Open an Account to open an account with a hub.'],
     ['test-money-choose-hub', 'Press Choose a hub to open an account with it.'],
     ['home-test-funds', 'Open Test funds, then press Choose a hub.'],
     ['desk-overview', 'Press Overview. There you can open an account with a hub.']);
