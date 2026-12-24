@@ -1,4 +1,5 @@
 import { createEntityInboxes } from '../events/entity-inbox';
+import type { LogPageWidths } from '../receipt/log-pages';
 import {
   createNativeTronClient,
   readTronExpiryEvidence,
@@ -79,7 +80,8 @@ export async function createRpcAdapter(
     buildFeeOverrides: chainIo.buildFeeOverrides,
     waitForReceipt: chainIo.waitForReceipt,
   });
-  const receipts = createRpcReceiptReaders(provider, stack);
+  const logPageWidths: LogPageWidths = new Map();
+  const receipts = createRpcReceiptReaders(provider, stack, { send: chainIo.sendAuthenticatedBatch, widths: logPageWidths });
   let quietLogs = false;
   const writes = createRpcWriteMethods({
     config,
@@ -115,6 +117,7 @@ export async function createRpcAdapter(
     readTokenRegistry: refresh => reads.getTokenRegistry(refresh),
     readBlockHeaders: chainIo.readBlockHeaders,
     sendAuthenticatedBatch: chainIo.sendAuthenticatedBatch,
+    logPageWidths,
     resolveFinalityDepth: chainIo.resolveFinalityDepth,
     isTransientRpcUnavailable: isTransientRpcUnavailableError,
   });

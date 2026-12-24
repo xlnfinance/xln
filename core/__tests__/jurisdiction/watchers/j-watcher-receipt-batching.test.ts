@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { BLOCKCHAIN } from '../../../config/constants';
 
+/** Readers without an index still walk every header, for example the reserve observer. */
+const LONG_HEADER_CHAIN = 8_191;
+
 import { readAuthenticatedReceiptRange, type RpcBatchCall } from '../../../jurisdiction/adapter/receipt-root';
 import { sendBatchInChunks } from '../../../jurisdiction/adapter/rpc-utils';
 import { sealedHeader } from '../../helpers/jurisdiction/sealed-header';
@@ -59,7 +62,7 @@ describe('authenticated J watcher RPC batching', () => {
   );
 
   test('rejects an interior substitution in the single authenticated header pass even when endpoints and parent links agree', async () => {
-    const rangeSize = BLOCKCHAIN.J_WATCHER_MAX_BLOCKS_PER_POLL;
+    const rangeSize = LONG_HEADER_CHAIN;
     const interior = Math.floor(rangeSize / 2);
     let requested = 0;
     const sendBatch = async (calls: readonly RpcBatchCall[]): Promise<unknown[]> => {
@@ -251,7 +254,7 @@ describe('authenticated J watcher RPC batching', () => {
     );
   });
 
-  test.each([BLOCKCHAIN.J_WATCHER_MAX_BLOCKS_PER_POLL, BLOCKCHAIN.J_WATCHER_TRON_MAX_BLOCKS_PER_POLL, 256, 2048])(
+  test.each([LONG_HEADER_CHAIN, BLOCKCHAIN.J_WATCHER_TRON_MAX_BLOCKS_PER_POLL, 256, 2048])(
     'reads %i headers in bounded RPC batches with a single-pass header chain and tip reorg fence',
     async rangeSize => {
       let scalarCalls = 0;
@@ -280,7 +283,7 @@ describe('authenticated J watcher RPC batching', () => {
       const passBatches = Math.ceil((rangeSize + 1) / 128);
       expect(batches.length).toBe(passBatches + 1);
       // Pass 1 fills full 128-header batches; the post-receipt fence re-checks only the tip block.
-      if (rangeSize === BLOCKCHAIN.J_WATCHER_MAX_BLOCKS_PER_POLL) {
+      if (rangeSize === LONG_HEADER_CHAIN) {
         expect(batches.map(batch => batch.length)).toEqual([...Array<number>(passBatches).fill(128), 1]);
       }
       expect(batches.every(batch => batch.length <= 128)).toBe(true);

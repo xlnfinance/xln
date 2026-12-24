@@ -472,11 +472,10 @@ describe('JAdapter watcher ingress', () => {
     expect(shouldEmitExternalWalletAllowanceDelta(tracked, tokenA, spenderB, 101)).toBe(false);
   });
 
-  test('RPC watcher bounds historical catch-up without skipping the safe tip', () => {
+  test('RPC watcher asks for the whole gap, and under pressure for a window that never skips the safe tip', () => {
+    expect(resolveWatcherPollToBlock(1, 190_000)).toBe(190_000);
+    expect(resolveWatcherPollToBlock(1, 400_000_000)).toBe(400_000_000);
     expect(resolveWatcherPollToBlock(1, 10_000, 256)).toBe(256);
-    expect(resolveWatcherPollToBlock(1, 190_000)).toBe(8191);
-    expect(resolveWatcherPollToBlock(257, 190_000)).toBe(8447);
-    expect(resolveWatcherPollToBlock(189_900, 190_000)).toBe(190_000);
     expect(resolveWatcherPollToBlock(257, 10_000, 256)).toBe(512);
     expect(resolveWatcherPollToBlock(9_900, 10_000, 256)).toBe(10_000);
     expect(resolveWatcherPollToBlock(10_000, 10_000, 256)).toBe(10_000);
@@ -504,8 +503,8 @@ describe('JAdapter watcher ingress', () => {
     expect(nextWatcherPollWindow(128, true)).toBe(256);
     expect(nextWatcherPollWindow(256, true)).toBe(512);
     expect(nextWatcherPollWindow(512, true)).toBe(1024);
-    expect(nextWatcherPollWindow(4096, true)).toBe(8191);
-    expect(watcherPollWindowLimit('rpc')).toBe(8191);
+    expect(nextWatcherPollWindow(8192, true)).toBe(16_384);
+    expect(nextWatcherPollWindow(watcherPollWindowLimit('rpc'), true)).toBe(Number.MAX_SAFE_INTEGER);
     expect(watcherPollWindowLimit('tron')).toBe(255);
     expect(nextWatcherPollWindow(128, true, watcherPollWindowLimit('tron'))).toBe(255);
     expect(resolveWatcherPollToBlock(2, 1000, watcherPollWindowLimit('tron'))).toBe(256);

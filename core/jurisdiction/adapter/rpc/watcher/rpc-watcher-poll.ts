@@ -1,5 +1,6 @@
 import { refillSigningBoundaries } from './rpc-watcher-checkpoints';
 import { emptyDisputeReferences, referencesThrough } from '../../../../protocol/dispute/reference-state';
+import { maxLogStepBlocks } from '../../receipt/log-pages';
 import { readAuthenticatedReceiptRange } from '../../receipt-root';
 import { rebuildWatcherDisputeReferences } from './rpc-watcher-reference-recovery';
 import { getEntityCertifiedJAnchor, getValidatorJExpectedBlockHash } from '../../../machine/local-history';
@@ -210,7 +211,8 @@ export const runWatcherPoll = async (request: PollRequest): Promise<void> => {
         request.trace.toBlock = to;
         return readAuthenticatedReceiptRange(
           (method, params) => services.provider.send(method, params), from, to, [services.depositoryAddress],
-          receiptProfile(services, watcherReplica, to, safeHead, { checkpoints: [] }), services.sendAuthenticatedBatch);
+          receiptProfile(services, watcherReplica, to, safeHead, { checkpoints: () => [], widths: services.logPageWidths }),
+          services.sendAuthenticatedBatch);
       },
     });
     if (!references || request.isCancelled() || isIngressPaused(session.env)) return;
@@ -227,11 +229,12 @@ export const runWatcherPoll = async (request: PollRequest): Promise<void> => {
     session.scanProgress = { scannedThroughHeight: safeToBlock };
     return;
   }
-  const toBlock = resolveWatcherPollToBlock(fromBlock, safeToBlock, session.maxBlocksPerPoll);
+  const window = Math.min(session.maxBlocksPerPoll, maxLogStepBlocks(services.logPageWidths));
+  const toBlock = resolveWatcherPollToBlock(fromBlock, safeToBlock, window);
   request.trace.fromBlock = fromBlock;
   request.trace.toBlock = toBlock;
   const parent = resolveExpectedParent(session.env, watcherReplica, fromBlock - 1);
-  const committed = await applyAuthenticatedWatcherRange({
+  const through = await applyAuthenticatedWatcherRange({
     activeEnv: session.env,
     watcherReplica,
     currentBlock,
@@ -250,15 +253,15 @@ export const runWatcherPoll = async (request: PollRequest): Promise<void> => {
       request.trace.step = step;
     },
   });
-  if (!committed) return;
-  session.scanProgress = { scannedThroughHeight: Math.max(session.scanProgress.scannedThroughHeight, toBlock) };
+  if (through === null) return;
+  session.scanProgress = { scannedThroughHeight: Math.max(session.scanProgress.scannedThroughHeight, through) };
   session.transientFailures = 0;
+  // The logs behind the end of a cut step are listed again by the next one. Its size bounds how many.
+  const grown = nextWatcherPollWindow(
+    through < toBlock ? through - fromBlock + 1 : session.maxBlocksPerPoll,
+    true,
+    watcherPollWindowLimit(services.mode),
+  );
   // Retained RPC pressure must suppress both retry bursts and window regrowth.
-  if (session.rpcCooldown.backoffMs === 0) {
-    session.maxBlocksPerPoll = nextWatcherPollWindow(
-      session.maxBlocksPerPoll,
-      true,
-      watcherPollWindowLimit(services.mode),
-    );
-  }
+  session.maxBlocksPerPoll = session.rpcCooldown.backoffMs === 0 ? grown : Math.min(session.maxBlocksPerPoll, grown);
 };

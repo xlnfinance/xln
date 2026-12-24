@@ -1,6 +1,6 @@
 import { ethers } from 'ethers';
 import { firstUsableContractAddress } from '../machine/contract-address';
-import { RpcTransportUnavailableError } from '../../protocol/errors/j-adapter-failure';
+import { RpcAnswerError, RpcTransportUnavailableError } from '../../protocol/errors/j-adapter-failure';
 
 export type RpcBatchCall = {
   method: string;
@@ -8,6 +8,26 @@ export type RpcBatchCall = {
 };
 
 export type RpcBatchSend = (calls: readonly RpcBatchCall[]) => Promise<unknown[]>;
+
+export const mapConcurrent = async <T, R>(
+  values: readonly T[],
+  concurrency: number,
+  mapper: (value: T, index: number) => Promise<R>,
+): Promise<R[]> => {
+  const results = new Array<R>(values.length);
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    while (next < values.length) {
+      const index = next;
+      next += 1;
+      const item = values[index];
+      if (item === undefined) continue;
+      results[index] = await mapper(item, index);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, values.length) }, () => worker()));
+  return results;
+};
 
 /**
  * A JSON-RPC proxy caps how many calls one batch may carry
@@ -93,6 +113,27 @@ export const decodeRpcResponse = (value: unknown): RpcBatchResponse => {
   };
 };
 
+/** Sends the calls as one batch and requires a result for each of them. */
+export const readRpcBatch = async (
+  calls: readonly RpcBatchCall[],
+  send: (batch: RpcBatchRequest[]) => Promise<Map<number, RpcBatchResponse>>,
+): Promise<unknown[]> => {
+  if (calls.length === 0) return [];
+  const batch = calls.map(({ method, params }, index): RpcBatchRequest => ({ id: index + 1, jsonrpc: '2.0', method, params }));
+  const responses = await send(batch);
+  return batch.map(({ id, method }) => {
+    const response = responses.get(id);
+    if (!response) throw new RpcTransportUnavailableError(`J_RECEIPT_BATCH_RESPONSE_MISSING:${id}:${method}`);
+    if (response.error) {
+      throw new RpcAnswerError(`J_RECEIPT_BATCH_CALL_FAILED:${id}:${method}:${String(response.error.message || 'unknown')}`);
+    }
+    if (!Object.hasOwn(response, 'result')) {
+      throw new RpcTransportUnavailableError(`J_RECEIPT_BATCH_RESULT_MISSING:${id}:${method}`);
+    }
+    return response.result;
+  });
+};
+
 const DEFAULT_RPC_BATCH_TIMEOUT_MS = 5_000;
 
 export const isDebugEventEmitter = (value: unknown): value is DebugEventEmitter =>
@@ -131,7 +172,8 @@ export const sendRpcBatch = async (
     } catch (error) {
       throw transportFailure(error);
     }
-    if (!response.ok) throw new RpcTransportUnavailableError(`RPC_BATCH_HTTP_${response.status}`);
+    // Under 400 a node may still answer each call with an error, for example that a range of logs is too wide for it.
+    if (!response.ok && response.status !== 400) throw new RpcTransportUnavailableError(`RPC_BATCH_HTTP_${response.status}`);
     try {
       json = await response.json();
     } catch (error) {

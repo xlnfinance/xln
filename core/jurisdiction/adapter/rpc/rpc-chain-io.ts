@@ -1,6 +1,5 @@
 import {
   JBroadcastReceiptError,
-  RpcAnswerError,
   RpcTransportUnavailableError,
 } from '../../../protocol/errors/j-adapter-failure';
 import { ethers, type Signer } from 'ethers';
@@ -15,6 +14,7 @@ import {
 } from './rpc-boundary';
 import {
   decodeRpcResponse,
+  readRpcBatch,
   sendBatchInChunks,
   sendRpcBatch,
   type RpcBatchRequest,
@@ -245,32 +245,6 @@ const sendCalls = async (
   return sendRpcBatch(rpcUrl, [...requests]);
 };
 
-const createAuthenticatedBatchSender = (
-  config: JAdapterConfig,
-): RpcChainIo['sendAuthenticatedBatch'] => async calls => {
-  if (calls.length === 0) return [];
-  const batch: RpcBatchRequest[] = calls.map((call, index) => ({
-    id: index + 1,
-    jsonrpc: '2.0',
-    method: call.method,
-    params: call.params,
-  }));
-  const responses = await sendCalls(config, batch);
-  return batch.map(request => {
-    const response = responses.get(request.id);
-    if (!response) throw new RpcTransportUnavailableError(`J_RECEIPT_BATCH_RESPONSE_MISSING:${request.id}:${request.method}`);
-    if (response.error) {
-      throw new RpcAnswerError(
-        `J_RECEIPT_BATCH_CALL_FAILED:${request.id}:${request.method}:${String(response.error.message || 'unknown')}`,
-      );
-    }
-    if (!Object.prototype.hasOwnProperty.call(response, 'result')) {
-      throw new RpcTransportUnavailableError(`J_RECEIPT_BATCH_RESULT_MISSING:${request.id}:${request.method}`);
-    }
-    return response.result;
-  });
-};
-
 const createHeaderReader = (
   config: JAdapterConfig,
 ): RpcChainIo['readBlockHeaders'] => async heights => {
@@ -361,7 +335,7 @@ export const createRpcChainIo = (
     readSafeBlockNumber: () =>
       config.mode === 'tron' ? readTronSolidifiedBlockNumber(config, provider) : readCurrentBlockNumber(),
     readBlockHeaders: createHeaderReader(config),
-    sendAuthenticatedBatch: createAuthenticatedBatchSender(config),
+    sendAuthenticatedBatch: calls => readRpcBatch(calls, batch => sendCalls(config, batch)),
     resolveFinalityDepth: scenarioMode => resolveRpcFinalityDepth(config, scenarioMode),
   };
 };

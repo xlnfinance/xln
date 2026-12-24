@@ -45,6 +45,7 @@ export type RpcWatcherServices = {
   sendAuthenticatedBatch(
     calls: readonly { method: string; params: unknown[] }[],
   ): Promise<unknown[]>;
+  logPageWidths: import('../../receipt/log-pages').LogPageWidths;
   resolveFinalityDepth(scenarioMode: boolean): number;
   isTransientRpcUnavailable(error: unknown): boolean;
 };
@@ -88,7 +89,7 @@ export type RpcWatcherSession = {
   lastTransientLogAtMs: number;
   /** Process-local transport pressure shared by scheduled and explicit polls. */
   rpcCooldown: { backoffMs: number; untilMs: number; releaseWait: (() => void) | null };
-  /** Shrinks under RPC or Runtime mempool pressure, grows after success. */
+  /** Shrinks under RPC or Runtime mempool pressure and to the size of a step that was cut, grows after success. */
   maxBlocksPerPoll: number;
   txCounter: EventBatchCounter;
   readWatchedErc20Tokens(): Promise<WatchedErc20Token[]>;

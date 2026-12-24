@@ -432,8 +432,8 @@ describe('RPC J-watcher backlog drain', () => {
         ]);
         rpcProxy.takeAuthorityAuditBatchCount();
         rpcProxy.takeHeaderBlocks();
-        // The production window exceeds this backlog: the first failure reads
-        // the whole range, and each failure halves the range actually read.
+        // The first failure read the whole range, and each failure halves the
+        // range actually read.
         // Refill every free slot while one chunk is held, then drain every
         // in-flight sibling without committing any partial range or state.
         let window: number = BLOCKCHAIN.J_WATCHER_MAX_BLOCKS_PER_POLL;
@@ -648,15 +648,9 @@ describe('RPC J-watcher backlog drain', () => {
 
       const lateReplica = env.state.eReplicas.get(`${lateEntityId}:${LATE_SIGNER_ID}`);
       expect(lateReplica?.jHistory?.scannedThroughHeight).toBe(irrelevantLogHeight);
-      // The first late frame certifies exactly its first authenticated page.
-      // This history fits one production page; the page-straddling suffix is
-      // proven by its own fresh-chain case below.
-      expect(lateReplica?.state.lastFinalizedJHeight).toBe(
-        Math.min(
-          irrelevantLogHeight,
-          getJHistoryRegistrationBaseHeight(jurisdiction) + BLOCKCHAIN.J_WATCHER_MAX_BLOCKS_PER_POLL,
-        ),
-      );
+      // The first late frame certifies exactly its first authenticated step.
+      // This history fits one; the case below has more events than one carries.
+      expect(lateReplica?.state.lastFinalizedJHeight).toBe(irrelevantLogHeight);
       if (!lateReplica) throw new Error('J_WATCHER_BACKLOG_LATE_REPLICA_MISSING');
       expect(
         resolveObserverCertifiedBoardHash(lateReplica.state, getCertifiedBoardNodeStore(env), registeredEntityId),
@@ -721,10 +715,9 @@ describe('RPC J-watcher backlog drain', () => {
     60_000,
   );
 
-  describe('late history straddling the production page', () => {
-    // Anvil block production grows with chain height (4000 empty blocks take
-    // ~20 s), so preparation gets its own measured budget; the semantic step
-    // keeps the original 60 s deadline.
+  describe('late history with more events than one step carries', () => {
+    const FUNDINGS = 300;
+    // Preparation has its own measured budget; the semantic step keeps the original 60 s deadline.
     const PREPARATION_TIMEOUT_MS = 180_000;
     let prepared: {
       env: ReturnType<typeof createEmptyEnv>;
@@ -764,7 +757,7 @@ describe('RPC J-watcher backlog drain', () => {
         CHAIN_ID,
       );
 
-      // An old board inside the first page must still be certified late.
+      // An old board inside the first step must still be certified late.
       const registeredEncodedBoard = singleSignerEncodedBoard(getSignerPrivateKey(env, SIGNER_ID));
       const nextEntityNumber = await adapter.entityRegistry.nextNumber();
       const registerReceipt = await (
@@ -774,17 +767,26 @@ describe('RPC J-watcher backlog drain', () => {
         throw new Error('J_WATCHER_STRADDLE_ENTITY_REGISTRATION_FAILED');
       }
 
-      // Place an authentic but unrelated watched receipt beyond the first
-      // production page and one liveness interval, so its suffix is scanned
-      // rather than carried and the late history cannot fit one page.
+      // More blocks with events than one step may carry. The chain itself says
+      // where the first step must end: right before the first event it leaves.
       const provider = adapter.provider as ethers.JsonRpcProvider;
-      const firstLatePageEnd =
-        getJHistoryRegistrationBaseHeight(jurisdiction) + BLOCKCHAIN.J_WATCHER_MAX_BLOCKS_PER_POLL;
+      const registeredEntityId = ethers.zeroPadValue(ethers.toBeHex(nextEntityNumber), 32).toLowerCase();
+      for (let funding = 0; funding < FUNDINGS; funding += 1) await adapter.debugFundReserves(registeredEntityId, TOKEN_ID, 1n);
+      const stackLogs = await provider.getLogs({
+        address: [adapter.addresses.depository, adapter.addresses.entityRegistry],
+        fromBlock: getJHistoryRegistrationBaseHeight(jurisdiction) + 1,
+        toBlock: 'latest',
+      });
+      const firstEventLeft = [...new Set(stackLogs.map(log => log.blockNumber))].sort((left, right) => left - right)[256];
+      if (firstEventLeft === undefined) throw new Error('J_WATCHER_STRADDLE_EVENTS_FIT_ONE_STEP');
+      const firstLatePageEnd = firstEventLeft - 1;
       if (registerReceipt.blockNumber > firstLatePageEnd) {
         throw new Error('J_WATCHER_STRADDLE_REGISTRATION_OUTSIDE_FIRST_PAGE');
       }
-      const lateTailFloor = firstLatePageEnd + BLOCKCHAIN.JBLOCK_LIVENESS_INTERVAL;
-      await provider.send('anvil_mine', [ethers.toQuantity(lateTailFloor - (await provider.getBlockNumber()))]);
+      // An authentic but unrelated watched receipt one liveness interval later:
+      // the suffix is scanned rather than carried.
+      const lateTailFloor = (await provider.getBlockNumber()) + BLOCKCHAIN.JBLOCK_LIVENESS_INTERVAL;
+      await provider.send('anvil_mine', [ethers.toQuantity(BLOCKCHAIN.JBLOCK_LIVENESS_INTERVAL)]);
       const [watchedToken] = await adapter.getTokenRegistry();
       if (!watchedToken) throw new Error('J_WATCHER_STRADDLE_WATCHED_TOKEN_MISSING');
       const watchedErc20 = new ethers.Contract(
@@ -800,7 +802,7 @@ describe('RPC J-watcher backlog drain', () => {
       prepared = {
         env,
         jurisdiction,
-        registeredEntityId: ethers.zeroPadValue(ethers.toBeHex(nextEntityNumber), 32).toLowerCase(),
+        registeredEntityId,
         registeredBoardHash: hashBoard(registeredEncodedBoard).toLowerCase(),
         registrationBlock: registerReceipt.blockNumber,
         firstLatePageEnd,
@@ -810,7 +812,7 @@ describe('RPC J-watcher backlog drain', () => {
     }, PREPARATION_TIMEOUT_MS);
 
     test(
-      'certifies only the first production page of a late history that straddles it',
+      'certifies the first step of a late history alone and loses none of its events',
       async () => {
         if (!prepared || !adapter) throw new Error('J_WATCHER_STRADDLE_NOT_PREPARED');
         const { env, jurisdiction, firstLatePageEnd, lateTailHeight } = prepared;
@@ -871,13 +873,15 @@ describe('RPC J-watcher backlog drain', () => {
         const lateReplica = env.state.eReplicas.get(`${lateEntityId}:${LATE_SIGNER_ID}`);
         if (!lateReplica) throw new Error('J_WATCHER_STRADDLE_LATE_REPLICA_MISSING');
         // Authenticated scan reaches the unrelated tail, while the first late
-        // frame certifies exactly its first page and stays strictly before it.
+        // frame certifies exactly its first step and stays strictly before it.
         expect(lateReplica.jHistory?.scannedThroughHeight).toBe(lateTailHeight);
         expect(lateReplica.state.lastFinalizedJHeight).toBeLessThan(lateTailHeight);
         expect(lateReplica.state.lastFinalizedJHeight).toBe(firstLatePageEnd);
         expect(
           resolveObserverCertifiedBoardHash(lateReplica.state, getCertifiedBoardNodeStore(env), prepared.registeredEntityId),
         ).toBe(prepared.registeredBoardHash);
+        const funded = env.state.eReplicas.get(`${prepared.registeredEntityId}:${SIGNER_ID}`);
+        expect(funded?.state.reserves.get(TOKEN_ID)).toBe(BigInt(FUNDINGS));
         await adapter.stopWatchingAndWait();
       },
       60_000,

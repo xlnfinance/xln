@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { sendRpcBatch, type RpcBatchRequest } from '../../../jurisdiction/adapter/rpc-utils';
+import { readRpcBatch, sendRpcBatch, type RpcBatchRequest } from '../../../jurisdiction/adapter/rpc-utils';
 import { asRpcTxResponse } from '../../../jurisdiction/adapter/rpc/rpc-boundary';
-import { RpcTransportUnavailableError } from '../../../protocol/errors/j-adapter-failure';
+import { RpcAnswerError, RpcTransportUnavailableError } from '../../../protocol/errors/j-adapter-failure';
 
 const chainId: RpcBatchRequest = { id: 1, jsonrpc: '2.0', method: 'eth_chainId', params: [] };
 
@@ -67,6 +67,24 @@ describe('RPC batch transport timeouts', () => {
     const server = serveRpc(() => Response.json([{ id: '1', result: '0x1' }]));
     try {
       await expect(sendRpcBatch(server.url.href, [chainId])).rejects.toThrow('RPC_BATCH_ITEM_ID_INVALID');
+    } finally {
+      await server.stop(true);
+    }
+  });
+
+  test('a refusal of each call under HTTP 400 is an answer, and a throttle is an outage', async () => {
+    // Observed at a public Arbitrum node for a range of 101 blocks, for every call of the batch.
+    const refusal = { jsonrpc: '2.0', id: 1, error: { code: 35, message: 'ranges over 100 blocks are not supported on free plan' } };
+    let status = 400;
+    const server = serveRpc(() => Response.json([refusal], { status }));
+    const read = () => readRpcBatch([{ method: 'eth_getLogs', params: [] }], batch => sendRpcBatch(server.url.href, batch))
+      .catch((error: unknown) => error);
+    try {
+      expect(await read()).toBeInstanceOf(RpcAnswerError);
+      status = 429;
+      const throttled = await read();
+      expect(throttled).toBeInstanceOf(RpcTransportUnavailableError);
+      expect(throttled).not.toBeInstanceOf(RpcAnswerError);
     } finally {
       await server.stop(true);
     }

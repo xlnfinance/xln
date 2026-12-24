@@ -372,7 +372,7 @@ const walletSubmitTx = async (deployed: JAdapter): Promise<JAdapter['submitTx']>
     config, provider, signer, chainIo, stack, sequencer, mintDebugEnabled: false, isQuiet: () => true,
   });
   return createRpcSubmitTx({
-    config, signer, watchOnly: true, chainIo, stack, sequencer, receipts: createRpcReceiptReaders(provider, stack), writes,
+    config, signer, watchOnly: true, chainIo, stack, sequencer, receipts: createRpcReceiptReaders(provider, stack, { send: chainIo.sendAuthenticatedBatch, widths: new Map() }), writes,
   });
 };
 

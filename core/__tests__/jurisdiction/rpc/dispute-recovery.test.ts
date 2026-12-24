@@ -30,7 +30,7 @@ test('crash recovery reads (shared cursor, Entity anchor], binds its tip, and ne
       headers: [{ jHeight: 42, jBlockHash: hash(42), parentHash: hash(41) }], tipStateRoot: null,
       logs: [{ ...started, blockNumber: 42, blockHash: hash(42), index: 0 }] };
   };
-  const request = { env, watcherReplica, fromBlock: 42, toBlock: 42, tipBlockHash: hash(42), targetFinalized: true,
+  const request = { env, watcherReplica, fromBlock: 42, toBlock: 42, tipBlockHash: hash(42), targetFinalized: true, maxBlocksPerPoll: 256,
     references: emptyDisputeReferences(), readRange };
   const references = await rebuildWatcherDisputeReferences(request);
   if (!references) throw new Error('RECOVERY_CANCELLED');
@@ -52,12 +52,14 @@ test('unfinalized target and intermediate page races retry; certified target mis
   const { env } = createEntityProposalFixture('reference-page-race', 1n, ['1']).createValidator('1');
   const watcherReplica = createTestJReplica({ name: 'pages', chainId: 31337, blockNumber: 0n });
   let changedPage = false;
+  let covered = Number.POSITIVE_INFINITY;
   let reads = 0;
   const request = {
     env, watcherReplica, references: emptyDisputeReferences(), fromBlock: 1, toBlock: 257,
-    tipBlockHash: hash(999), targetFinalized: false,
-    readRange: async (from: number, to: number): Promise<AuthenticatedReceiptRange> => {
+    tipBlockHash: hash(999), targetFinalized: false, maxBlocksPerPoll: 256,
+    readRange: async (from: number, asked: number): Promise<AuthenticatedReceiptRange> => {
       reads += 1;
+      const to = Math.min(asked, from + covered - 1);
       return { anchor: { jHeight: from - 1, jBlockHash: hash(changedPage && from === 257 ? 998 : from - 1),
         parentHash: hash(Math.max(0, from - 2)) },
         headers: Array.from({ length: to - from + 1 }, (_, i) => ({
@@ -74,6 +76,11 @@ test('unfinalized target and intermediate page races retry; certified target mis
     ...request, tipBlockHash: hash(257), maxBlocksPerPoll: 64,
   })).toEqual(emptyDisputeReferences());
   expect(reads).toBe(5);
+  // A read that ends below the block that was asked for goes on from what it covered, linked to it as any other page.
+  [reads, covered] = [0, 100];
+  expect(await rebuildWatcherDisputeReferences({ ...request, tipBlockHash: hash(257) })).toEqual(emptyDisputeReferences());
+  expect(reads).toBe(3);
+  covered = Number.POSITIVE_INFINITY;
   changedPage = true;
   await expect(rebuildWatcherDisputeReferences({ ...request, targetFinalized: true }))
     .rejects.toThrow('J_RECEIPT_RANGE_REORG');

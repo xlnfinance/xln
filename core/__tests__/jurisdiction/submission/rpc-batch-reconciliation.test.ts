@@ -15,6 +15,8 @@ import {
 import { preflightProcessBatch, simulationFailure } from '../../../jurisdiction/adapter/rpc/write/rpc-batch-preflight';
 import { classifyJAdapterFailure } from '../../../protocol/errors/j-adapter-failure';
 import { createRpcReceiptReaders } from '../../../jurisdiction/adapter/rpc/rpc-receipts';
+import type { RpcBatchSend } from '../../../jurisdiction/adapter/rpc-utils';
+import { RpcAnswerError } from '../../../protocol/errors/j-adapter-failure';
 import { parseBlockTimestamp } from '../../../jurisdiction/adapter/rpc/rpc-chain-io';
 import type { RpcContractStack } from '../../../jurisdiction/adapter/rpc/rpc-contract-stack';
 import type { JSubmitResult } from '../../../jurisdiction/adapter/types';
@@ -296,25 +298,28 @@ test('receipt reader authenticates DisputeFinalized evidence entirely from the l
   ]);
   const provider = {
     getBlockNumber: async () => 100,
-    getLogs: async ({ topics }: { topics: ReadonlyArray<string | string[]> }) => topics[1]?.includes(entityId.toLowerCase())
+    getTransaction: async () => { throw new Error("transaction lookup must not occur"); },
+  } as unknown as ethers.JsonRpcProvider;
+  const send: RpcBatchSend = async ([call]) => {
+    const { topics } = call!.params[0] as { topics: ReadonlyArray<string | string[]> };
+    return [topics[1]?.includes(entityId.toLowerCase())
       ? [{
           topics: encodedLog.topics,
           data: encodedLog.data,
           transactionHash,
-          blockNumber: 100,
+          blockNumber: '0x64',
           blockHash: bytes32('66'),
-          index: 0,
+          logIndex: '0x0',
         }]
-      : [],
-    getTransaction: async () => { throw new Error("transaction lookup must not occur"); },
-  } as unknown as ethers.JsonRpcProvider;
+      : []];
+  };
   const stack = {
     depository: { interface: iface, _accounts: async () => ({ nonce: 11n }) },
     entityRegistryDeploymentBlock: 0,
     getDepositoryAddress: async () => ethers.ZeroAddress,
   } as unknown as RpcContractStack;
 
-  await expect(createRpcReceiptReaders(provider, stack).readDisputeFinalizationReceipt(
+  await expect(createRpcReceiptReaders(provider, stack, { send, widths: new Map() }).readDisputeFinalizationReceipt(
     entityId,
     counterentity,
     7n,
@@ -327,25 +332,36 @@ test('a processed batch is found through a provider that refuses wide log ranges
   const batchHash = bytes32('22');
   const iface = Depository__factory.createInterface();
   const ranges: number[] = [];
-  const provider = {
-    getBlockNumber: async () => 5_000_000,
-    getLogs: async ({ fromBlock, toBlock }: { fromBlock: number; toBlock: number }) => {
-      ranges.push(toBlock - fromBlock + 1);
-      if (toBlock - fromBlock >= 200) throw new Error('query exceeds max block range 200');
-      return [8n, 7n].map((nonce, index) => ({
-        ...iface.encodeEventLog('HankoBatchProcessed', [entityId, nonce === 7n ? batchHash : bytes32('33'), nonce]),
-        blockNumber: 4_999_500 - index,
-      })).filter(log => log.blockNumber >= fromBlock && log.blockNumber <= toBlock);
-    },
-  } as unknown as ethers.JsonRpcProvider;
+  let maxRange = Number.POSITIVE_INFINITY;
+  const provider = { getBlockNumber: async () => 5_000_000 } as unknown as ethers.JsonRpcProvider;
+  const send: RpcBatchSend = async ([call]) => {
+    const query = call!.params[0] as { fromBlock: string; toBlock: string };
+    const [fromBlock, toBlock] = [Number(query.fromBlock), Number(query.toBlock)];
+    ranges.push(toBlock - fromBlock + 1);
+    if (toBlock - fromBlock >= maxRange) throw new RpcAnswerError(`query exceeds max block range ${maxRange}`);
+    return [[8n, 7n].map((nonce, index) => ({
+      ...iface.encodeEventLog('HankoBatchProcessed', [entityId, nonce === 7n ? batchHash : bytes32('33'), nonce]),
+      blockNumber: 4_999_500 - index, blockHash: bytes32('66'), transactionHash: bytes32('44'), logIndex: '0x0',
+    })).filter(log => log.blockNumber >= fromBlock && log.blockNumber <= toBlock)
+      .map(log => ({ ...log, blockNumber: ethers.toQuantity(log.blockNumber) }))];
+  };
+  const widths = new Map<string, number>();
   const readers = (consumedNonce: bigint) => createRpcReceiptReaders(provider, {
     depository: { interface: iface, entityNonces: async () => consumedNonce },
     entityRegistryDeploymentBlock: 4_000_000,
     getDepositoryAddress: async () => ethers.ZeroAddress,
-  } as unknown as RpcContractStack);
+  } as unknown as RpcContractStack, { send, widths });
 
+  // A node without a limit answers the whole history of the stack at once.
   expect(await readers(8n).hasProcessedBatch(entityId, batchHash, 7n)).toBe(true);
+  expect(ranges).toEqual([1_000_001]);
+  maxRange = 200;
+  expect(await readers(8n).hasProcessedBatch(entityId, batchHash, 7n)).toBe(true);
+  expect(widths.get('')).toBeGreaterThan(100);
+  ranges.length = 0;
+  // The width is known now: the search goes back page by page and is refused nothing.
   expect(await readers(8n).hasProcessedBatch(entityId, batchHash, 8n)).toBe(false);
+  expect(ranges.every(range => range <= 200)).toBe(true);
   ranges.length = 0;
   // An unconsumed nonce is answered by contract state alone.
   expect(await readers(8n).hasProcessedBatch(entityId, batchHash, 9n)).toBe(false);

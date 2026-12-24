@@ -1,7 +1,8 @@
 import { matchesLogFilter, watcherLogFilters, type LogFilter, type WalletFilter } from './log-filters';
 import { replacedBlockError, RpcTransportUnavailableError } from '../../../protocol/errors/j-adapter-failure';
+import type { LogPageWidths } from './log-pages';
 import { discoverIndexedLogs, type LogQuorum } from './log-quorum';
-import { sendBatchInChunks, type RpcBatchCall, type RpcBatchSend } from '../rpc-utils';
+import { mapConcurrent, sendBatchInChunks, type RpcBatchCall, type RpcBatchSend } from '../rpc-utils';
 export type { RpcBatchCall, RpcBatchSend } from '../rpc-utils';
 import { ethers } from 'ethers';
 import {
@@ -33,8 +34,14 @@ type CanonicalRpcBlock = {
 type RpcSend = (method: string, params: unknown[]) => Promise<unknown>;
 
 export type ReceiptReadProfile = {
-  /** Explicit reliance on the configured EVM index for discovery of event heights. */
-  indexedEvents?: { checkpoints: readonly number[]; wallet?: WalletFilter; quorum?: LogQuorum };
+  /** Explicit reliance on the configured EVM index for discovery of event heights. `checkpoints` names the quiet
+   * blocks whose headers are wanted as well, given the last block that the range really covers. */
+  indexedEvents?: {
+    checkpoints: (through: number) => readonly number[];
+    widths: LogPageWidths;
+    wallet?: WalletFilter;
+    quorum?: LogQuorum;
+  };
   chainId?: number;
   commitment?: 'ethereum-trie' | 'tron-complete-receipts';
   nativeRpc?: { chainId: number; rpcUrl: string; solidifiedThroughHeight: number };
@@ -45,6 +52,7 @@ export type ReceiptReadProfile = {
   };
 };
 
+/** With indexed events the range may end below the block that was asked for: the last header is the covered tip. */
 export type AuthenticatedReceiptRange = {
   anchor: { jHeight: number; jBlockHash: string; parentHash: string };
   headers: Array<{ jHeight: number; jBlockHash: string; parentHash: string }>;
@@ -68,25 +76,9 @@ export class ReceiptAvailabilityError extends RpcTransportUnavailableError {
 
 const ZERO_HASH = `0x${'00'.repeat(32)}`;
 
-const mapConcurrent = async <T, R>(
-  values: readonly T[],
-  concurrency: number,
-  mapper: (value: T, index: number) => Promise<R>,
-): Promise<R[]> => {
-  const results = new Array<R>(values.length);
-  let next = 0;
-  const worker = async (): Promise<void> => {
-    while (next < values.length) {
-      const index = next;
-      next += 1;
-      const item = values[index];
-      if (item === undefined) continue;
-      results[index] = await mapper(item, index);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(concurrency, values.length) }, () => worker()));
-  return results;
-};
+/** One step becomes one Runtime input, so what it carries is bounded by blocks with events and not by its length. The
+ * rest of the list is dropped with the step, and with it the end that a node with a silent limit may have cut off. */
+const MAX_EVENT_BLOCKS_PER_STEP = 256;
 
 const parseCanonicalBlock = (
   raw: unknown,
@@ -397,10 +389,9 @@ const collectWatchedLogs = (
   return authenticated;
 };
 
-const normalizeIndexedLogs = (raw: unknown, filters: LogFilter[], fromBlock: number, toBlock: number) => {
+const normalizeIndexedLogs = (raw: unknown, filters: LogFilter[], fromBlock: number, toBlock: number): Map<string, number> => {
   if (!Array.isArray(raw) || raw.length !== filters.length) throw new Error('J_RECEIPT_INDEX_INVALID');
-  const hits = new Set<number>();
-  const keys = new Set<string>();
+  const logs = new Map<string, number>();
   for (const [i, page] of raw.entries()) {
     const filter = filters[i];
     if (!filter || !Array.isArray(page)) throw new Error('J_RECEIPT_INDEX_INVALID');
@@ -414,11 +405,10 @@ const normalizeIndexedLogs = (raw: unknown, filters: LogFilter[], fromBlock: num
       if (seen.has(key)) throw new Error('J_RECEIPT_INDEX_DUPLICATE');
       seen.add(key);
       // A transfer between two tracked wallets matches both filters.
-      keys.add(key);
-      hits.add(height);
+      logs.set(key, height);
     }
   }
-  return { keys: [...keys].sort(), hits };
+  return logs;
 };
 
 /**
@@ -470,27 +460,35 @@ export const readAuthenticatedReceiptRange = async (
     const beforeTip = before.at(-1);
     if (!beforeTip) throw new Error('J_RECEIPT_EMPTY_RANGE');
     if (profile.chainId === undefined) throw new Error('J_RECEIPT_INDEX_CHAIN_REQUIRED');
-    const { keys, hits } = await discoverIndexedLogs(
-      sendBatch ?? (calls => Promise.all(calls.map(call => send(call.method, call.params)))),
-      filters, profile.chainId, beforeTip.hash, raw => normalizeIndexedLogs(raw, filters, fromBlock, toBlock),
-      profile.indexedEvents.quorum,
-    );
-    const heights = [...new Set([...hits, ...profile.indexedEvents.checkpoints,
-      ...(profile.indexedEvents.checkpoints.length ? [...hits].map(height => height + 1) : [])])]
-      .filter(height => height > anchorHeight && height < toBlock).sort((a, b) => a - b);
-    const blocks = [...before, ...(heights.length ? await read(heights) : [])].sort((a, b) => a.number - b.number);
+    const index = await discoverIndexedLogs({
+      primary: sendBatch ?? (calls => Promise.all(calls.map(call => send(call.method, call.params)))),
+      filters, from: fromBlock, tip: { height: toBlock, hash: beforeTip.hash }, chainId: profile.chainId,
+      widths: profile.indexedEvents.widths, normalize: normalizeIndexedLogs, quorum: profile.indexedEvents.quorum,
+    });
+    const eventHeights = [...new Set(index.logs.values())].sort((a, b) => a - b);
+    const nextEvent = eventHeights[MAX_EVENT_BLOCKS_PER_STEP];
+    // The quiet blocks before the next event are known to be quiet and belong to this step.
+    const through = nextEvent === undefined ? index.through : nextEvent - 1;
+    const hits = new Set(eventHeights.slice(0, MAX_EVENT_BLOCKS_PER_STEP));
+    const keys = [...index.logs].filter(([, height]) => height <= through).map(([key]) => key).sort();
+    const checkpoints = profile.indexedEvents.checkpoints(through);
+    const heights = [...new Set([through, ...hits, ...checkpoints, ...(checkpoints.length ? [...hits].map(height => height + 1) : [])])]
+      .filter(height => height > anchorHeight && height <= through && height !== toBlock).sort((a, b) => a - b);
+    // The queried tip stays in the fence even when the step ends below it: it is what binds the lists of logs to one chain.
+    const fenced = [...before, ...(heights.length ? await read(heights) : [])].sort((a, b) => a.number - b.number);
+    for (const [position, block] of fenced.entries()) {
+      const previous = fenced[position - 1];
+      if (previous && previous.number + 1 === block.number) assertContiguousBlocks([previous, block], undefined);
+    }
+    const blocks = fenced.filter(block => block.number <= through);
     const anchor = blocks[0];
     const tip = blocks.at(-1);
     if (!anchor || !tip) throw new Error('J_RECEIPT_EMPTY_RANGE');
-    for (const [index, block] of blocks.entries()) {
-      const previous = blocks[index - 1];
-      if (previous && previous.number + 1 === block.number) assertContiguousBlocks([previous, block], undefined);
-    }
     const logs = (await mapConcurrent(blocks.filter(block => hits.has(block.number)), 4, async block => {
       const receipts = await readBlockReceipts(send, block);
       return collectWatchedLogs(block, receipts, addresses, await createCanonicalReceiptProofs(receipts, block.receiptsRoot));
     })).flat().filter(log => filters.some(filter => matchesLogFilter(log, filter)));
-    assertRangeFenceUnchanged(blocks, await read(blocks.map(block => block.number)));
+    assertRangeFenceUnchanged(fenced, await read(fenced.map(block => block.number)));
     const actual = logs.map(canonicalLogKey).sort();
     if (keys.length !== actual.length || keys.some((key, i) => key !== actual[i])) {
       throw new RpcTransportUnavailableError('J_RECEIPT_INDEX_MISMATCH');

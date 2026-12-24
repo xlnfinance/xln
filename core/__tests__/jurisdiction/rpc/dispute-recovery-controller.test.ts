@@ -78,6 +78,7 @@ const setup = (certified: number, durable = 41) => {
       return heights.map(jHeight => ({ jHeight, jBlockHash: jHeight === 42 ? chain.replacement : localHash(jHeight) }));
     },
     sendAuthenticatedBatch: calls => Promise.all(calls.map(call => provider.send(call.method, call.params))),
+    logPageWidths: new Map(),
     resolveFinalityDepth: () => 0, isTransientRpcUnavailable: isTransientRpcUnavailableError,
   };
   return { env, replica, watcher, key, reads, chain, services, controller: createRpcWatcherController(services), provider };
@@ -255,7 +256,7 @@ test('a malformed or stale single-node index retries the same range before accep
   f.chain.replacement = block42.hash;
   const read = (tip: string, logs: unknown) => readAuthenticatedReceiptRange(
     (method, params) => f.provider.send(method, params), 42, 42, [depositoryAddress],
-    { chainId: 31337, indexedEvents: { checkpoints: [] } },
+    { chainId: 31337, indexedEvents: { checkpoints: () => [], widths: new Map() } },
     async calls => {
       if (!calls.some(call => call.method === 'eth_getLogs')) {
         return Promise.all(calls.map(call => f.provider.send(call.method, call.params)));

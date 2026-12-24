@@ -27,14 +27,28 @@ test('both dispute participants see every phase, even with no local signer', () 
 });
 
 test('two matching indexes beat an omission, split votes and missing quorum retry', () => {
-  const empty = { keys: [], hits: new Set<number>() };
-  const hit = { keys: ['log'], hits: new Set([7]) };
+  const empty = { through: 9, logs: new Map<string, number>() };
+  const hit = { through: 9, logs: new Map([['log', 7]]) };
   expect(selectLogQuorum([empty, hit, structuredClone(hit)], 2)).toEqual(hit);
   expect(() => selectLogQuorum([empty, hit], 2)).toThrow('J_LOG_QUORUM_UNAVAILABLE');
   expect(() => selectLogQuorum([empty, hit], 1)).toThrow('J_LOG_QUORUM_UNAVAILABLE');
-  expect(() => selectLogQuorum([{ ...hit, keys: ['a', 'b'] }, { ...hit, keys: ['a,b'] }], 2))
+  expect(() => selectLogQuorum([{ ...hit, logs: new Map([['a', 7], ['b', 7]]) }, { ...hit, logs: new Map([['a,b', 7]]) }], 2))
     .toThrow('J_LOG_QUORUM_UNAVAILABLE');
   expect(() => selectLogQuorum([hit], 2)).toThrow('J_LOG_QUORUM_UNAVAILABLE');
+});
+
+test('indexes that reach differently far agree as far as enough of them reach, and a short one still objects', () => {
+  const vote = (through: number, ...logs: [string, number][]) => ({ through, logs: new Map(logs) });
+  const wide = vote(1_000, ['a', 7], ['b', 900]);
+  // Two wide indexes are not held back by a narrow one, whether it agrees or omits a log.
+  expect(selectLogQuorum([wide, structuredClone(wide), vote(50, ['a', 7])], 2)).toEqual(wide);
+  expect(selectLogQuorum([wide, structuredClone(wide), vote(50)], 2)).toEqual(wide);
+  // One wide index has its second vote only as far as the narrow one reaches.
+  expect(selectLogQuorum([wide, vote(50, ['a', 7])], 2)).toEqual(vote(50, ['a', 7]));
+  expect(() => selectLogQuorum([wide, vote(50)], 2)).toThrow('J_LOG_QUORUM_UNAVAILABLE');
+  // Where one vote is enough, a contradiction is a split over the shared blocks and never a win for the wider index.
+  expect(() => selectLogQuorum([wide, vote(50)], 1)).toThrow('J_LOG_QUORUM_UNAVAILABLE');
+  expect(selectLogQuorum([wide, vote(50, ['a', 7])], 1)).toEqual(wide);
 });
 
 test('a million empty blocks cost one local anchor, a later isolated receipt cannot fill a hole', () => {

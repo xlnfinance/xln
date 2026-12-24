@@ -174,43 +174,44 @@ const commitAuthenticatedRange = (
  * Reads one authenticated receipt range and converts it into Runtime ingress.
  * The cancellation and quiesce fences immediately before commit are protocol
  * boundaries: external I/O completed, but Runtime has not been touched yet.
+ * Returns the last block that was admitted, which may be below the one asked for, or null when nothing was.
  */
 export const applyAuthenticatedWatcherRange = async (
-  request: AuthenticatedWatcherRangeRequest,
-): Promise<boolean> => {
-  request.setStep('resolveDepository');
-  const depositoryAddress = (await request.services.getLiveDepositoryAddress()).toLowerCase();
-  request.setStep('resolveEntityRegistry');
-  const entityRegistryAddress = (await request.services.getLiveEntityRegistryAddress()).toLowerCase();
-  request.setStep('resolveErc20Registry');
-  const watchedTokens = await request.session.readWatchedErc20Tokens();
-  request.setStep('authenticatedReceipts');
-  const trackedOwners = buildTrackedExternalOwners(request.activeEnv);
-  const checkpoints = new Set<number>();
-  for (const replica of request.activeEnv.state.eReplicas.values()) {
-    if (!needsSigningBoundaries(replica) ||
-        !isEntityReplicaRelevantToWatcher(request.activeEnv, replica, request.watcherReplica)) continue;
-    const base = replica.state.lastFinalizedJHeight;
-    checkpoints.add(base + 1);
-    checkpoints.add(base + heartbeat);
-    checkpoints.add(request.toBlock - request.toBlock % heartbeat);
-  }
+  asked: AuthenticatedWatcherRangeRequest,
+): Promise<number | null> => {
+  asked.setStep('resolveDepository');
+  const depositoryAddress = (await asked.services.getLiveDepositoryAddress()).toLowerCase();
+  asked.setStep('resolveEntityRegistry');
+  const entityRegistryAddress = (await asked.services.getLiveEntityRegistryAddress()).toLowerCase();
+  asked.setStep('resolveErc20Registry');
+  const watchedTokens = await asked.session.readWatchedErc20Tokens();
+  asked.setStep('authenticatedReceipts');
+  const trackedOwners = buildTrackedExternalOwners(asked.activeEnv);
+  const signingBases = [...asked.activeEnv.state.eReplicas.values()]
+    .filter(replica => needsSigningBoundaries(replica) &&
+      isEntityReplicaRelevantToWatcher(asked.activeEnv, replica, asked.watcherReplica))
+    .map(replica => replica.state.lastFinalizedJHeight);
   const authenticatedRange = await readAuthenticatedReceiptRange(
-    (method, params) => request.services.provider.send(method, params),
-    request.fromBlock,
-    request.toBlock,
+    (method, params) => asked.services.provider.send(method, params),
+    asked.fromBlock,
+    asked.toBlock,
     [
       depositoryAddress,
       entityRegistryAddress,
       ...watchedTokens.map(token => token.address),
     ],
-    receiptProfile(request.services, request.watcherReplica, request.toBlock, request.nativeSolidifiedThroughHeight, {
-      checkpoints: [...checkpoints],
+    receiptProfile(asked.services, asked.watcherReplica, asked.toBlock, asked.nativeSolidifiedThroughHeight, {
+      checkpoints: through => signingBases.flatMap(base => [base + 1, base + heartbeat, through - through % heartbeat]),
+      widths: asked.services.logPageWidths,
       wallet: { tokens: watchedTokens.map(token => token.address), owners: [...trackedOwners.keys()] },
     }),
-    request.services.sendAuthenticatedBatch,
+    asked.services.sendAuthenticatedBatch,
   );
-  if (request.isCancelled()) return false;
+  if (asked.isCancelled()) return null;
+  const through = authenticatedRange.headers.at(-1)?.jHeight;
+  if (through === undefined) throw new Error('J_AUTHENTICATED_RANGE_TIP_UNAVAILABLE');
+  // Everything below speaks of the blocks that were read, not of the blocks that were asked for.
+  const request = { ...asked, toBlock: through };
   const authenticatedIngress = prepareAuthenticatedWatcherIngress(
     authenticatedRange,
     request.expectedParentHash
@@ -222,7 +223,7 @@ export const applyAuthenticatedWatcherRange = async (
       : undefined,
   );
   const currentOwners = buildTrackedExternalOwners(request.activeEnv);
-  if (request.services.mode !== 'tron' && [...currentOwners.keys()].some(owner => !trackedOwners.has(owner))) return false;
+  if (request.services.mode !== 'tron' && [...currentOwners.keys()].some(owner => !trackedOwners.has(owner))) return null;
   const tokenByAddress = new Map(watchedTokens.map(token => [token.address, token]));
   const inboxEvents: JEvent[] = [];
   const decoded = await decodeAuthenticatedWatcherEvents({
@@ -255,7 +256,7 @@ export const applyAuthenticatedWatcherRange = async (
       toBlock: request.toBlock,
       lastSyncedBlock: request.session.lastSyncedBlock,
     });
-    return false;
+    return null;
   }
   if (decoded.events.length > 0 && request.isPaused()) {
     request.pause({
@@ -264,14 +265,14 @@ export const applyAuthenticatedWatcherRange = async (
       toBlock: request.toBlock,
       rawEventCount: decoded.events.length,
     });
-    return false;
+    return null;
   }
   // A signer can be imported while receipt authentication awaits RPC. Its
   // certified prefix may precede this range: admitting 515..770 to a signer
   // anchored at 2 makes pending-history wait forever for missing 3..514.
   // Re-read from the current minimum before publishing any of these inputs.
   if (request.services.mode !== 'tron' &&
-      [...buildTrackedExternalOwners(request.activeEnv).keys()].some(owner => !trackedOwners.has(owner))) return false;
+      [...buildTrackedExternalOwners(request.activeEnv).keys()].some(owner => !trackedOwners.has(owner))) return null;
   const minimumLocalScan = getMinimumScannedSignerJHeight(request.activeEnv, request.watcherReplica);
   if (minimumLocalScan !== null && request.fromBlock > minimumLocalScan + 1) {
     request.emitDebug({
@@ -280,14 +281,15 @@ export const applyAuthenticatedWatcherRange = async (
       toBlock: request.toBlock,
       nextFromBlock: minimumLocalScan + 1,
     });
-    return false;
+    return null;
   }
   stageSeenLogs(request.session.txCounter);
   let enqueued = false;
   try {
     enqueued = ingestAuthenticatedRange(request, decoded, authenticatedIngress);
-    if (enqueued) request.services.inboxes?.publish(depositoryAddress, request.fromBlock, request.toBlock, inboxEvents);
-    return enqueued;
+    if (!enqueued) return null;
+    request.services.inboxes?.publish(depositoryAddress, request.fromBlock, request.toBlock, inboxEvents);
+    return request.toBlock;
   } finally {
     settleSeenLogs(request.session.txCounter, enqueued);
   }

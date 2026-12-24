@@ -5,7 +5,8 @@ import type { JReplica } from '../../../../types/jurisdiction-runtime';
 import { decodeJEventLog } from '../../../machine/events/log-decoder';
 import { isJEventRelevantToWatcher } from '../../events/event-observation';
 import { rememberDisputeReference, type DisputeReferenceState } from '../../../../protocol/dispute/reference-state';
-import { prepareAuthenticatedWatcherIngress } from '../../rpc-public';
+import { prepareAuthenticatedWatcherIngress, resolveWatcherPollToBlock } from '../../rpc-public';
+import { nextWatcherPollWindow } from '../../watcher/observe/watcher-poll-policy';
 import type { AuthenticatedReceiptRange } from '../../receipt-root';
 
 const iface = Depository__factory.createInterface();
@@ -14,7 +15,7 @@ type RecoveryRequest = {
   env: RuntimeReplica;
   watcherReplica: JReplica;
   references: DisputeReferenceState;
-  maxBlocksPerPoll?: number;
+  maxBlocksPerPoll: number;
   fromBlock: number;
   toBlock: number;
   tipBlockHash: string;
@@ -30,10 +31,10 @@ type RecoveryRequest = {
 export const rebuildWatcherDisputeReferences = async (request: RecoveryRequest): Promise<DisputeReferenceState | null> => {
   const references = structuredClone(request.references);
   let parentHash: string | undefined;
-  const limit = Math.max(1, Math.min(256, request.maxBlocksPerPoll ?? 256));
-  for (let from = request.fromBlock; from <= request.toBlock; from += limit) {
+  let window = request.maxBlocksPerPoll;
+  for (let from = request.fromBlock; from <= request.toBlock;) {
     if (request.isCancelled?.()) return null;
-    const to = Math.min(from + limit - 1, request.toBlock);
+    const to = resolveWatcherPollToBlock(from, request.toBlock, window);
     const range = await request.readRange(from, to);
     if (request.isCancelled?.()) return null;
     const ingress = prepareAuthenticatedWatcherIngress(range, parentHash
@@ -44,6 +45,9 @@ export const rebuildWatcherDisputeReferences = async (request: RecoveryRequest):
       if (isJEventRelevantToWatcher(request.env, event, request.watcherReplica)) rememberDisputeReference(references, event);
     }
     parentHash = ingress.tipBlockHash;
+    const through = ingress.headers.at(-1)?.jHeight ?? to;
+    if (through < to) window = nextWatcherPollWindow(through - from + 1, true);
+    from = through + 1;
   }
   if (request.fromBlock <= request.toBlock && parentHash !== request.tipBlockHash.toLowerCase()) {
     throw replacedBlockError(
