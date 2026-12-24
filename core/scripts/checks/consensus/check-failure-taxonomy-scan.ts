@@ -682,8 +682,8 @@ const STRUCTURED_LOG_MODULES: ReadonlyArray<
   ['core/entity/tx/handlers/j-batch/j-broadcast.ts', ["createStructuredLogger('entity.jbatch')", 'jBatchActionLog.']],
   ['core/entity/tx/handlers/j-batch/j-clear-batch.ts', ["createStructuredLogger('entity.jbatch')", 'jBatchActionLog.']],
   ['core/entity/tx/handlers/j-batch/mint-reserves.ts', ["createStructuredLogger('entity.jbatch')", 'jBatchActionLog.']],
-  ['core/entity/tx/handlers/j-batch/r2c.ts', ["createStructuredLogger('entity.r2c')", 'r2cLog.debug']],
-  ['core/entity/tx/handlers/j-batch/r2r.ts', ["createStructuredLogger('entity.jbatch')", 'jBatchActionLog.']],
+  ['core/entity/tx/handlers/j-batch/moves/r2c.ts', ["createStructuredLogger('entity.r2c')", 'r2cLog.debug']],
+  ['core/entity/tx/handlers/j-batch/moves/r2r.ts', ["createStructuredLogger('entity.jbatch')", 'jBatchActionLog.']],
   [
     'core/entity/tx/handlers/payments/settle.ts',
     ["createStructuredLogger('entity.settle')", 'settleLog.debug', 'settleLog.warn'],

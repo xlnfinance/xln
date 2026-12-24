@@ -11,11 +11,11 @@ import {
   rejectFailure,
   retryFailure,
 } from '../../../../protocol/errors/failure-taxonomy';
-import { handleE2R } from '../../../../entity/tx/handlers/j-batch/e2r';
+import { handleE2R } from '../../../../entity/tx/handlers/j-batch/moves/e2r';
 import { validateEntityTx } from '../../../../entity/tx-validation';
-import { handleR2E } from '../../../../entity/tx/handlers/j-batch/r2e';
-import { handleR2R } from '../../../../entity/tx/handlers/j-batch/r2r';
-import { handleR2C } from '../../../../entity/tx/handlers/j-batch/r2c';
+import { handleR2E } from '../../../../entity/tx/handlers/j-batch/moves/r2e';
+import { handleR2R } from '../../../../entity/tx/handlers/j-batch/moves/r2r';
+import { handleR2C } from '../../../../entity/tx/handlers/j-batch/moves/r2c';
 import { handlePrepareDispute } from '../../../../entity/tx/handlers/dispute';
 import { UINT256_MAX } from '../../../../protocol/boundary/integer-ranges';
 import { applyEntityFrame } from '../../../../entity/consensus/frame/application';

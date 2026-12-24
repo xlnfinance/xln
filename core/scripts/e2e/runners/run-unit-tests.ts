@@ -63,7 +63,7 @@ const STRESS_TEST_FILES = ['storage-hub-10k-checkpoint-rollover.test.ts'];
 // beside the root --parallel pool guarantees none of them starts late and dominates the tail.
 const REAL_CLOCK_TEST_FILES = [
   'network/jurisdiction/public-proof-smoke.test.ts',
-  'jurisdiction/watchers/j-watcher-backlog-drain.test.ts',
+  'jurisdiction/watchers/drain/j-watcher-backlog-drain.test.ts',
   'security/watchtower/watchtower-rpc-last-resort.test.ts',
   'network/jurisdiction/wrapped-native-listing.test.ts',
 ];

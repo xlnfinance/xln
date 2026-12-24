@@ -1,10 +1,10 @@
-import type { EntityInput, EntityState } from '../../../types';
-import type { EntityTx } from '../../../../types/entity-tx';
-import { initJBatch, batchAddExternalTokenToReserve, externalTokenToReserveIssue } from '../../../../jurisdiction/machine/batch';
-import { isValidEntityId } from '../../../../protocol/identity';
-import { prepareEntityTxState } from '../../../state-clone';
-import { addMessage } from '../../../frame-events';
-import { MalformedEntityFrameInputError } from '../../processing/invariant-errors';
+import type { EntityInput, EntityState } from '../../../../types';
+import type { EntityTx } from '../../../../../types/entity-tx';
+import { initJBatch, batchAddExternalTokenToReserve, externalTokenToReserveIssue } from '../../../../../jurisdiction/machine/batch';
+import { isValidEntityId } from '../../../../../protocol/identity';
+import { prepareEntityTxState } from '../../../../state-clone';
+import { addMessage } from '../../../../frame-events';
+import { MalformedEntityFrameInputError } from '../../../processing/invariant-errors';
 
 export async function handleE2R(
   entityState: EntityState,

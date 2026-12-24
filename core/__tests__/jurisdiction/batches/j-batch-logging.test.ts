@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 import { applyEntityTx } from '../../../entity/tx/apply';
 import { handleMintReserves } from '../../../entity/tx/handlers/j-batch/mint-reserves';
-import { handleR2R } from '../../../entity/tx/handlers/j-batch/r2r';
+import { handleR2R } from '../../../entity/tx/handlers/j-batch/moves/r2r';
 import { getReserveCandidateIssue } from '../../../entity/tx/handlers/j-batch/j-batch-reserve-admission';
 import { cloneJBatch, createEmptyBatch, initJBatch, simulateDraftBatchReserveAvailability } from '../../../jurisdiction/machine/batch';
 import { compactEntityCoreForRemote } from '../../../node/api/runtime-adapter/read/compact-view';

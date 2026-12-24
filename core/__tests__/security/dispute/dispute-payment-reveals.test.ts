@@ -9,7 +9,7 @@ import { buildStartedExitSwapArguments, capturePreFreezeSwapFills } from '../../
 import { collectKnownProofBodyPaymentRevealSecrets } from '../../../entity/dispute-payment-reveals';
 import { applyKnownHtlcSecret } from '../../../entity/tx/j-events-htlc';
 import { handleJBroadcast } from '../../../entity/tx/handlers/j-batch/j-broadcast';
-import { handleR2C } from '../../../entity/tx/handlers/j-batch/r2c';
+import { handleR2C } from '../../../entity/tx/handlers/j-batch/moves/r2c';
 import { handleScheduledWakeEntityTx } from '../../../entity/tx/handlers/system/scheduled-wake';
 import { getJEventJurisdictionRef } from '../../../jurisdiction/machine/event-observation';
 import { initJBatch } from '../../../jurisdiction/machine/batch';

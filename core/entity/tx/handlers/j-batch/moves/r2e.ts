@@ -6,13 +6,13 @@
  * operation into the next J-batch. J-broadcast remains the only on-chain commit path.
  */
 
-import type { EntityInput, EntityState } from '../../../types';
-import type { EntityTx } from '../../../../types/entity-tx';
-import { prepareEntityTxState } from '../../../state-clone';
-import { addMessage } from '../../../frame-events';
-import { MalformedEntityFrameInputError } from '../../processing/invariant-errors';
-import { batchAddReserveToExternal, initJBatch, reserveToExternalIssue } from '../../../../jurisdiction/machine/batch';
-import { describeReserveIssue, getReserveCandidateIssue } from './j-batch-reserve-admission';
+import type { EntityInput, EntityState } from '../../../../types';
+import type { EntityTx } from '../../../../../types/entity-tx';
+import { prepareEntityTxState } from '../../../../state-clone';
+import { addMessage } from '../../../../frame-events';
+import { MalformedEntityFrameInputError } from '../../../processing/invariant-errors';
+import { batchAddReserveToExternal, initJBatch, reserveToExternalIssue } from '../../../../../jurisdiction/machine/batch';
+import { describeReserveIssue, getReserveCandidateIssue } from '../j-batch-reserve-admission';
 
 export async function handleR2E(
   entityState: EntityState,

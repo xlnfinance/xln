@@ -44,7 +44,7 @@ import {
   processCommittedSettlementTransitionFollowup,
 } from '../../../entity/tx/handlers/payments/settle';
 import { handleJAbortSentBatch } from '../../../entity/tx/handlers/j-batch/j-abort-sent-batch';
-import { handleR2C } from '../../../entity/tx/handlers/j-batch/r2c';
+import { handleR2C } from '../../../entity/tx/handlers/j-batch/moves/r2c';
 import { applyHankoBatchProcessedEvent } from '../../../entity/tx/j-events-batch';
 import {
   executeCrontab,

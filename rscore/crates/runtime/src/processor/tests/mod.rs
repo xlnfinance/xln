@@ -45,7 +45,6 @@ mod lending_rejection;
 mod local_profile_publication;
 mod origin_empty_route;
 mod outbox_snapshot;
-mod profile_wire;
 mod signed_profile;
 mod storage_chunks;
 mod storage_schema;

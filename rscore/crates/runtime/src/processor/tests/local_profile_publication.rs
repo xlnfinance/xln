@@ -100,3 +100,4 @@ fn local_profile_projection_uses_changed_owner_and_account_evidence_only() {
 }
 
 mod peer_admission;
+mod profile_wire;

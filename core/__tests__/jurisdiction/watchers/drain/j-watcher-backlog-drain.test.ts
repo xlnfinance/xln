@@ -4,34 +4,34 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ethers } from 'ethers';
 
-import { BLOCKCHAIN } from '../../../config/constants';
-import { createEmptyEnv, processRuntime } from '../../../runtime';
-import { safeStringify } from '../../../protocol/serialization';
-import { deriveSignerAddressSync, getSignerPrivateKey } from '../../../account/crypto';
-import { encodeSingleSignerBoard, generateLazyEntityId, hashBoard } from '../../../entity/factory';
-import { createJAdapter, createXlnJsonRpcProvider, type JAdapter } from '../../../jurisdiction/adapter';
-import { getWatcherStartBlock } from '../../../jurisdiction/adapter/watcher';
-import { createJReplica, createJurisdictionConfig } from '../../../scenarios/harness/boot';
+import { BLOCKCHAIN } from '../../../../config/constants';
+import { createEmptyEnv, processRuntime } from '../../../../runtime';
+import { safeStringify } from '../../../../protocol/serialization';
+import { deriveSignerAddressSync, getSignerPrivateKey } from '../../../../account/crypto';
+import { encodeSingleSignerBoard, generateLazyEntityId, hashBoard } from '../../../../entity/factory';
+import { createJAdapter, createXlnJsonRpcProvider, type JAdapter } from '../../../../jurisdiction/adapter';
+import { getWatcherStartBlock } from '../../../../jurisdiction/adapter/watcher';
+import { createJReplica, createJurisdictionConfig } from '../../../../scenarios/harness/boot';
 import {
   getCertifiedBoardNodeStore,
   resolveObserverCertifiedBoardHash,
-} from '../../../jurisdiction/machine/board-registry';
-import { getJHistoryRegistrationBaseHeight } from '../../../jurisdiction/machine/history-consensus';
+} from '../../../../jurisdiction/machine/board-registry';
+import { getJHistoryRegistrationBaseHeight } from '../../../../jurisdiction/machine/history-consensus';
 import {
   commitRuntimeInput,
   ensureSignerKeysFromSeed,
   processJEvents,
   setScenarioStorageEnabled,
-} from '../../../scenarios/harness/helpers';
+} from '../../../../scenarios/harness/helpers';
 import {
   buildCanonicalEntityReplicaSnapshot,
   buildDurableRuntimeMachineSnapshot,
   restoreDurableRuntimeSnapshot,
-} from '../../../node/storage/wal/snapshot';
-import { attachLiveJAdapter } from '../../../runtime/j-submit/live-jadapters';
-import { createTestEntityImportRuntimeTx } from '../../../qa/entity-creation-fixture';
-import { cleanupTestProcesses, spawnTestProcess } from '../../helpers/process/test-process';
-import { reservePort } from '../../helpers/process/free-port';
+} from '../../../../node/storage/wal/snapshot';
+import { attachLiveJAdapter } from '../../../../runtime/j-submit/live-jadapters';
+import { createTestEntityImportRuntimeTx } from '../../../../qa/entity-creation-fixture';
+import { cleanupTestProcesses, spawnTestProcess } from '../../../helpers/process/test-process';
+import { reservePort } from '../../../helpers/process/free-port';
 
 const CHAIN_ID = 31_337;
 const RUNTIME_SEED = 'j-watcher-backlog-drain';

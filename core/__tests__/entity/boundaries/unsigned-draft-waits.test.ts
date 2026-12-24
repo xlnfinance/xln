@@ -3,7 +3,7 @@ import type { EntityInput, EntityState } from '../../../entity/types';
 import { adoptMinedBatch, applyHankoBatchProcessedEvent, queueLocalJBatchBroadcast } from '../../../entity/tx/j-events-batch';
 import { handleJAbortSentBatch } from '../../../entity/tx/handlers/j-batch/j-abort-sent-batch';
 import { handleJBroadcast, nextBroadcast } from '../../../entity/tx/handlers/j-batch/j-broadcast';
-import { handleR2R } from '../../../entity/tx/handlers/j-batch/r2r';
+import { handleR2R } from '../../../entity/tx/handlers/j-batch/moves/r2r';
 import { validateEntityTx } from '../../../entity/tx-validation';
 import { batchAddReserveToReserve, batchAddRevealSecret, createEmptyBatch, initJBatch, type JBatch } from '../../../jurisdiction/machine/batch';
 import { safeStringify } from '../../../protocol/serialization';

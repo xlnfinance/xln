@@ -1,12 +1,12 @@
 import { expect, test } from 'bun:test';
-import { readAuthenticatedReceiptRange } from '../../../jurisdiction/adapter/receipt-root';
-import { maxLogStepBlocks } from '../../../jurisdiction/adapter/receipt/log-pages';
-import { RpcAnswerError, RpcTransportUnavailableError } from '../../../protocol/errors/j-adapter-failure';
-import { createRpcChainIo } from '../../../jurisdiction/adapter/rpc/rpc-chain-io';
-import { readRpcBatch, sendRpcBatch } from '../../../jurisdiction/adapter/rpc-utils';
+import { readAuthenticatedReceiptRange } from '../../../../jurisdiction/adapter/receipt-root';
+import { maxLogStepBlocks } from '../../../../jurisdiction/adapter/receipt/log-pages';
+import { RpcAnswerError, RpcTransportUnavailableError } from '../../../../protocol/errors/j-adapter-failure';
+import { createRpcChainIo } from '../../../../jurisdiction/adapter/rpc/rpc-chain-io';
+import { readRpcBatch, sendRpcBatch } from '../../../../jurisdiction/adapter/rpc-utils';
 import { ethers } from 'ethers';
-import { CHAIN_ID, DEPOSITORY, createCountingNode } from '../../helpers/jurisdiction/counting-node';
-import { safeStringify } from '../../../protocol/serialization';
+import { CHAIN_ID, DEPOSITORY, createCountingNode } from '../../../helpers/jurisdiction/counting-node';
+import { safeStringify } from '../../../../protocol/serialization';
 
 type Node = Awaited<ReturnType<typeof createCountingNode>>;
 

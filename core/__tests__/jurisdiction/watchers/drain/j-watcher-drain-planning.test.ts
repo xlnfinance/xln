@@ -6,7 +6,7 @@ import {
   getJWatcherDrainProgressKey,
   needsJWatcherPoll,
   type JWatcherDrainStatus,
-} from '../../../jurisdiction/adapter/operations/backlog-drain-status';
+} from '../../../../jurisdiction/adapter/operations/backlog-drain-status';
 
 const status = (overrides: Partial<JWatcherDrainStatus> = {}): JWatcherDrainStatus => ({
   chainId: 31337,
