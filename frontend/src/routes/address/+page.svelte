@@ -5,6 +5,7 @@
   import { errorLog } from '#lib/stores/errorLogStore.ts';
   import { runtimeAdapterHeight, runtimeControllerHandle } from '#lib/stores/runtimeControllerStore.ts';
   import { runtimeQueryClient } from '#lib/stores/runtimeQueryClient.ts';
+  import { loadHubDirectory, type HubDirectoryEntry } from '#lib/utils/onboarding/hub-directory.ts';
   import { ensureProjectionRuntimeConnected } from '#lib/utils/runtime/runtimeConnection.ts';
 
   type AddressEntity = {
@@ -15,6 +16,7 @@
     online: boolean;
     lastUpdated: number;
     capabilities: string[];
+    network?: string;
   };
 
   let loading = true;
@@ -35,6 +37,18 @@
       online: handle.status === 'connected',
       lastUpdated: Math.max(0, Math.floor(Number(summary.height || handle.height || 0))),
       capabilities: summary.isHub === true ? ['hub', 'routing'] : ['entity'],
+    };
+  }
+
+  function entityFromHub(hub: HubDirectoryEntry): AddressEntity {
+    return {
+      entityId: hub.entityId,
+      name: hub.name,
+      isHub: true,
+      online: hub.online,
+      lastUpdated: 0,
+      capabilities: ['hub', 'routing'],
+      ...(hub.jurisdictionName ? { network: hub.jurisdictionName } : {}),
     };
   }
 
@@ -59,9 +73,12 @@
       error = null;
     }
     try {
+      // A visitor without a wallet knows nobody, so the public hubs come from the site itself.
+      const hubs = await loadHubDirectory(location.origin, AbortSignal.timeout(10_000));
       await ensureProjectionRuntimeConnected();
-      const summaries = await runtimeQueryClient.readEntities({ limit: 5000 });
-      entities = summaries.map(entityFromSummary);
+      const known = await runtimeQueryClient.readEntities({ limit: 5000 });
+      const listed = new Set(hubs.map(hub => hub.entityId));
+      entities = [...hubs.map(entityFromHub), ...known.map(entityFromSummary).filter(entity => !listed.has(entity.entityId))];
     } catch (err) {
       errorLog.log('Address directory projection read failed', 'Address Directory', err);
       error = err instanceof Error ? err.message : 'Failed to load address directory';
@@ -97,7 +114,7 @@
   <header class="top">
     <div>
       <h1>XLN Address Directory</h1>
-      <p>All registered gossip profiles. Hubs first, then users.</p>
+      <p>The public hubs of this site, then the Entities that your own wallet knows.</p>
     </div>
     <button onclick={() => loadDirectory()}>Refresh</button>
   </header>
@@ -125,7 +142,8 @@
               {#if entity.capabilities?.length}
                 <span class="chip">{entity.capabilities[0]}</span>
               {/if}
-              <span class="chip">h{entity.lastUpdated}</span>
+              {#if entity.network}<span class="chip">{entity.network}</span>{/if}
+              {#if entity.lastUpdated > 0}<span class="chip">h{entity.lastUpdated}</span>{/if}
             </div>
           </article>
         {/each}
