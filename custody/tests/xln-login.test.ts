@@ -26,13 +26,13 @@ function fixture() {
     if (address === 'bc1qtypo') throw new Error('INVALID_DESTINATION');
   };
   const login = new XlnLogin(store, { origin, walletUrl, secure: true, checkDestination });
-  const call = async (path: string, body: object, cookie = '', from = origin) => {
+  const call = async (path: string, body: object, cookie = '', from = origin, address = 'loopback') => {
     const request = new Request(origin + path, {
       method: 'POST',
       headers: { origin: from, cookie, 'content-type': 'application/json' },
       body: JSON.stringify(body),
     });
-    const response = await login.handle(request, 'loopback');
+    const response = await login.handle(request, address);
     if (!response) throw new Error('Expected a login response');
     return response;
   };
@@ -282,6 +282,17 @@ describe('Login with XLN', () => {
     expect((await call('/api/login/start', {}, '', walletOrigin)).status).toBe(403);
     expect((await call('/api/login/request', {}, '', origin)).status).toBe(403);
     expect(await login.handle(new Request(origin + '/api/me'), 'loopback')).toBeNull();
+  });
+
+  test('a flood of logins from many addresses neither refuses another person nor pushes out his login', async () => {
+    const { start, call, poll } = fixture();
+    const { request, pending } = await start();
+    const flood = async (host: number) => (await call('/api/login/start', {}, '', origin, `192.0.2.${host}`)).status;
+    for (let round = 0; round < 12; round++) for (let host = 0; host < 200; host++) expect(await flood(host)).toBe(200);
+    expect(await flood(0)).toBe(429);
+    expect(await (await poll(request.id, pending)).json()).toEqual({ status: 'pending' });
+    const later = await start();
+    expect(await (await poll(later.request.id, later.pending)).json()).toEqual({ status: 'pending' });
   });
 
   test('a pending approval is cancelled on logout and cannot be completed after its deadline', async () => {

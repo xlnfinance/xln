@@ -183,6 +183,7 @@ const MESSAGES = {
   TRANSFER_IN_REVIEW: 'Funds are held for reconciliation. Check Activity before making another withdrawal.',
   WITHDRAWAL_ADDRESS_NOT_APPROVED: 'Allow this address in your XLN wallet first.',
   WITHDRAWALS_PAUSED: 'Withdrawals of this asset are paused.',
+  XLN_LOGIN_RATE_LIMITED: 'Too many logins from your network. Your balance is safe. Wait a minute and try again.',
 };
 
 /** `own` holds the words that one screen needs instead of the shared ones. */

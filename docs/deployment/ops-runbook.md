@@ -44,6 +44,34 @@ watches still close managed children when their exact parent disappears.
 record supervision before/after, old process identities, current-WAL financial-state
 comparisons and unchanged unrelated owners. Preserve the current stores on restart.
 
+## Start after a reboot of the machine
+
+The rollouts run `pm2 save`, which only writes the list of processes. Nothing in the repository makes PM2 read that
+list when the machine starts, so without this step the server stays down after a reboot. Do it once on every host, as the
+user that owns the PM2 processes (`root` on the testnet, the `--remote` user on a real-funds host):
+
+```bash
+pm2 startup systemd   # any user but root: run the command that it prints
+pm2 save              # only while `pm2 status` shows every service online
+systemctl is-enabled "pm2-$(id -un)" nginx
+```
+
+The last command must print `enabled` twice. Repeat the step after a new installation of Node.js or PM2, because the unit
+holds their paths. A test copy of the machine that is rebooted and turns green is the only full proof.
+
+Before a planned reboot stop the stack first, so that it ends with a checkpoint while its chains still answer:
+`pm2 stop xln-server` on the testnet, `pm2 stop xln-mainnet` on a real-funds host. Do not run `pm2 save` until it is
+online again: PM2 would remember it as stopped.
+
+After the start all processes begin at the same time. The server ends and is started again until the chains answer, so a
+few restarts are normal. Then check `bun run prod:health` on the testnet, or `/api/health` of the real-funds host.
+A failed start can leave an open incident. `prod:health` then ends with `OPEN_DEBUG_INCIDENTS_BLOCK_RELEASE` on a healthy
+server too, until you resolve the incident through the operator API.
+
+The testnet chains write their state every 60 seconds. After a power failure a chain can be up to a minute older than the
+stores of the hubs. A Hub that has already recorded a lost block then stops with `J_HISTORY_FINALIZED_REORG`. Keep the
+stores and logs and ask the release owner: only a reset of the testnet brings such a pair back together.
+
 ## Pinned runtime executable
 
 `package.json` owns the exact Bun version. Startup and deployment reject a different
@@ -256,6 +284,8 @@ so each command refuses a host that runs the other stack.
 
 5. Give both RPC endpoints an IP allowlist for this host. Do not put a key into an RPC URL: the record travels into
    process arguments and Entity configuration.
+6. Let PM2 start the stack when the machine starts: [Start after a reboot of the machine](#start-after-a-reboot-of-the-machine).
+   The list to save exists after the first run of the command below.
 
 Then, from a clean checkout of a published commit:
 

@@ -775,6 +775,16 @@ const admitQr = createSessionCreationLimiter({
   globalLimit: 600,
   maxTrackedClients: 20_000,
 });
+/**
+ * Anybody may order without a login, and every order is kept, because a late payment still settles it.
+ * One address may place as many as it may load QR codes: a crowd behind one Wi-Fi gets through, a script is slowed down.
+ */
+const admitShopOrder = createSessionCreationLimiter({
+  windowMs: 10_000,
+  perClientLimit: 60,
+  globalLimit: Number.POSITIVE_INFINITY,
+  maxTrackedClients: 20_000,
+});
 const QR_CACHE_LIMIT = 256;
 const qrSvgCache = new Map<string, string>();
 const inFlightWithdrawals = new Map<string, Promise<void>>();
@@ -1078,6 +1088,10 @@ const server = Bun.serve({
         if (req.method === 'POST' && pathname === '/api/shop/checkout') {
           const unsafe = rejectUnsafeCustodyMutation(req, login.origin);
           if (unsafe) return json({ error: unsafe.code }, { status: unsafe.status });
+          if (!admitShopOrder(clientId)) {
+            const error = 'Too many orders from your network. You were not charged. Wait ten seconds and try again.';
+            return json({ error }, { status: 429 });
+          }
           if (!available) return json({ error: 'SHOP_OFFLINE' }, { status: 503 });
           return json(shop.checkout(await req.json()));
         }

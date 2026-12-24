@@ -48,6 +48,7 @@ test('while the journal cannot be followed the service takes no new work, says w
       CUSTODY_ENTITY_ID: entity,
       CUSTODY_SIGNER_ID: '0x' + '81'.repeat(20),
       CUSTODY_JURISDICTION_ID: 'testnet',
+      BRIDGE_SHOP_RUNTIME: '0x' + '51'.repeat(20),
       XLN_CHILD_SECRET_FD: '0',
     },
     stdin: new Blob([JSON.stringify({ daemonRuntimeSeed: seed, daemonAuthSeed: seed })]),
@@ -78,6 +79,15 @@ test('while the journal cannot be followed the service takes no new work, says w
   };
   for (const name of ['withdraw', 'native-withdraw', 'orders', 'address', 'delivery', 'withdraw/quote'])
     expect(await post(name)).toEqual([503, 'JOURNAL_STOPPED']);
+  // A crowd behind one address may place sixty shop orders at once, and it does not use up the orders of another one.
+  const orders = async (address: string, count: number) => {
+    const order = { method: 'POST', headers: { ...headers, 'x-real-ip': address }, body: '{}' };
+    const answers = await Promise.all(Array.from({ length: count }, () => fetch(`${origin}/api/shop/checkout`, order)));
+    return [...new Set(answers.map(answer => answer.status))];
+  };
+  expect(await orders('192.0.2.7', 60)).toEqual([503]);
+  expect(await orders('192.0.2.7', 1)).toEqual([429]);
+  expect(await orders('192.0.2.8', 1)).toEqual([503]);
   // Cancelling only frees money inside this ledger.
   expect((await post('cancel'))[0]).not.toBe(503);
 

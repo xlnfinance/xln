@@ -21,6 +21,8 @@ type Options = {
 type Login = {
   request: XlnLoginRequest;
   browser: string;
+  /** The network address that started it. */
+  clientId: string;
   status: 'pending' | 'approved' | 'denied';
   runtimeId?: string;
   entityId?: string;
@@ -68,10 +70,11 @@ async function readBody(req: Request): Promise<Record<string, unknown> | null> {
 /** A pending login lasts only as long as this custody process. Balances belong to the persisted Runtime owner. */
 export class XlnLogin {
   private readonly logins = new Map<string, Login>();
+  /** No shared allowance: a few addresses would use it up and keep everybody else out. `makeRoom` bounds the list. */
   private readonly admit = createSessionCreationLimiter({
     windowMs: 60_000,
     perClientLimit: 12,
-    globalLimit: 600,
+    globalLimit: Number.POSITIVE_INFINITY,
     maxTrackedClients: 4096,
   });
   private readonly wallet: URL;
@@ -125,6 +128,19 @@ export class XlnLogin {
     }
   }
 
+  /** Drops the oldest login of the address that holds the most, so a flood pushes out its own logins first. */
+  private makeRoom(): void {
+    if (this.logins.size < MAX_PENDING_LOGINS) return;
+    const held = new Map<string, number>();
+    for (const { clientId } of this.logins.values()) held.set(clientId, (held.get(clientId) ?? 0) + 1);
+    const most = Math.max(...held.values());
+    for (const [id, { clientId }] of this.logins) {
+      if (held.get(clientId) !== most) continue;
+      this.logins.delete(id);
+      return;
+    }
+  }
+
   /** Without a destination this starts a login; with one it asks the wallet of the open session to allow it. */
   private async start(req: Request, clientId: string, wanted: unknown): Promise<Response> {
     if (!this.admit(clientId)) return failure('XLN_LOGIN_RATE_LIMITED', 429);
@@ -141,10 +157,7 @@ export class XlnLogin {
       if (this.store.destinationApproved(userId, destination)) return reply({ approved: true });
     }
     this.cancelPending(req);
-    if (this.logins.size >= MAX_PENDING_LOGINS) {
-      const oldest = this.logins.keys().next().value;
-      if (oldest !== undefined) this.logins.delete(oldest);
-    }
+    this.makeRoom();
     const id = randomId();
     const browser = randomId();
     const expiresAt = Date.now() + REQUEST_SECONDS * 1000;
@@ -158,6 +171,7 @@ export class XlnLogin {
     this.logins.set(id, {
       request,
       browser: digest(browser),
+      clientId,
       status: 'pending',
       attempts: 0,
       ...(userId ? { userId } : {}),
