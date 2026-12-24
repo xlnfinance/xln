@@ -84,9 +84,8 @@ export function TestMoney({ wallet }: { wallet: WalletView }) {
         >
           Create a new test wallet
         </button>
-      ) : money === null ? (
-        <p role="status" data-testid="test-money-none">This network names no dollar asset, so it has no test money.</p>
-      ) : needsCredit && hub ? (
+      ) : money === null ? null // "Add money" says why there is none, where a person looks for it.
+      : needsCredit && hub ? (
         <ReceiveCapacity
           account={hub.doc.state}
           ownerEntityId={wallet.entityId}

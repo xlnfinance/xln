@@ -52,7 +52,7 @@ export function NetworkAccounts({ wallet, network, showZero }: { wallet: WalletV
     sum + account.tokens.reduce((part, token) => part + usdOf(token.tokenId, token.signed, tokens.catalog), 0), claimsUsd(walletLendingBalance({ accounts }), tokens.catalog));
   return (
     <section data-testid="home-network-accounts" data-network={name} aria-label={`Accounts on ${name}`}>
-      <ValueHead title={`Accounts on ${name}`} mark={<NetworkMark name={name} size={20} />} {...(sums ? { sum: formatUsd(usd) } : {})} />
+      <ValueHead title={`Accounts on ${name}`} mark={<NetworkMark name={name} size={20} />} {...(sums ? { sum: formatUsd(usd) } : {})} scale={sums} />
       {accounts.map(account => (
         <AccountCard
           key={account.counterpartyId} wallet={{ entityId, signerId, jurisdiction: name }} account={account} sums={sums} shows={() => showZero}

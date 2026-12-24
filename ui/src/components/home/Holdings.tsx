@@ -19,9 +19,10 @@ import '../../styles/holdings.css';
 function Group({ id, title, sum, legend, children }: {
   id: 'accounts' | 'reserve' | 'onchain'; title: string; sum: number | null; legend: boolean; children: ReactNode;
 }) {
+  const plainBars = useApp(s => s.plainBars);
   return (
     <section data-testid={id === 'accounts' ? 'home-accounts' : `holdings-${id}`} aria-label={title}>
-      <ValueHead title={title} {...(sum === null ? {} : { sum: formatUsd(sum) })} legend={legend} />
+      <ValueHead title={title} {...(sum === null ? {} : { sum: formatUsd(sum) })} legend={legend} scale={id !== 'accounts' && plainBars} />
       {children}
     </section>
   );

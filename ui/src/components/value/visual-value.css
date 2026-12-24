@@ -89,6 +89,8 @@ rect.vv-owe { fill: var(--vv-owe); }
 .vv-ends > [style] { position: absolute; transform: translateX(-50%); }
 
 .vv-legend { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-2); font: 400 12px/16px var(--font-ui); }
+/* As high as the buttons of the first mark, so that both stand level with their title. */
+.vv-legend[data-repeated] { min-height: 24px; }
 .vv-legend > i { flex: none; box-sizing: border-box; height: 5px; border: solid var(--ink-2); border-width: 0 1px 1px; }
 .vv-key { display: flex; flex-wrap: wrap; gap: 8px 16px; color: var(--ink-2); font-size: 12px; line-height: 16px; }
 .vv-key i { display: inline-block; width: 12px; height: 8px; margin-right: 8px; border-radius: 2px; }
@@ -130,5 +132,7 @@ rect.vv-owe { fill: var(--vv-owe); }
 @media (max-width: 840px) {
   .vv-group { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; margin-top: 24px; }
   .vv-group h2 { white-space: nowrap; }
+  /* On a phone the lists follow each other so closely that the first mark is enough. */
+  .vv-legend[data-repeated] { display: none; }
   .vv-legend button { min-width: 36px; height: 44px; margin-block: -10px; }
 }

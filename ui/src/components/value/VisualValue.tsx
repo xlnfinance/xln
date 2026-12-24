@@ -114,12 +114,19 @@ export function ValueLegend() {
   );
 }
 
-/** The title of a list of balances. The first list of a screen carries the legend, over the start of its bars. */
-export function ValueHead({ title, mark, sum, legend = false }: { title: string; mark?: ReactNode; sum?: string; legend?: boolean }) {
+/** The same length over the bars of a further list, so that nobody takes them for bars of another scale. */
+function ValueScale() {
+  const perPixel = useUnitsPerPixel();
+  const step = longStep(perPixel);
+  return <span className="vv-legend" data-repeated aria-hidden="true"><i style={{ width: length(step, perPixel) }} /><span className="num">{roundUsdText(step)}</span></span>;
+}
+
+/** The title of a list of balances. The first list of a screen carries the legend, over the start of its bars, and further lists repeat its mark. */
+export function ValueHead({ title, mark, sum, legend = false, scale = false }: { title: string; mark?: ReactNode; sum?: string; legend?: boolean; scale?: boolean }) {
   return (
     <div className="vv-group">
       <h2>{mark}{title}{sum ? <span className="num">{sum}</span> : null}</h2>
-      {legend ? <ValueLegend /> : null}
+      {legend ? <ValueLegend /> : scale ? <ValueScale /> : null}
     </div>
   );
 }
