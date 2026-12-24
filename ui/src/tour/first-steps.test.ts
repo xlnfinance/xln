@@ -46,6 +46,11 @@ test('a payment link, a receipt and a backup each need the real result from this
   expect(done('evidence', context({ pathname: '/sovereignty' }))).toBe(false);
 });
 
+test('a step goes on from the page that its layout leads to', () => {
+  expect(step('faucet').guide(funded({ pathname: '/assets' })).target).toBe('faucet-offchain');
+  expect(step('evidence').guide(funded({ pathname: '/manage' })).target).toBe('manage-sovereignty');
+});
+
 test('an unknown payee keeps the guide on the payee, not on the amount', () => {
   const dom = screen(['pay-handle-unresolved'], { 'pay-to': 'nobody' });
   expect(step('pay').guide(funded({ pathname: '/pay', dom })).target).toBe('pay-to');

@@ -59,8 +59,8 @@ export function CompactOverview() {
           : wallet.error ? <p>Balance unavailable</p> : <Loading size="amount" label="Loading balance…" />}</div>
         {skin ? <WalletActions skin={skin} blocked={!ready || !hasFrame} /> : (
           <div className="ledger-money-actions">
-            <button disabled={!ready || !hasFrame} onClick={() => navigate('/pay')}>Pay <ArrowUpRight size={17} /></button>
-            <Link to="/receive">Receive <ArrowDownLeft size={17} /></Link>
+            <button disabled={!ready || !hasFrame} onClick={() => navigate('/pay')} data-testid="home-pay">Pay <ArrowUpRight size={17} /></button>
+            <Link to="/receive" data-testid="home-receive">Receive <ArrowDownLeft size={17} /></Link>
           </div>
         )}
       </section>
@@ -70,11 +70,11 @@ export function CompactOverview() {
           const meta = getTokenMeta(total.tokenId);
           return <div key={total.tokenId}><dt>{meta.symbol}</dt><dd>{formatAmount(total.net, meta.decimals, meta.decimals)}</dd></div>;
         })}</dl> : hasFrame || wallet.error ? <p className="ledger-note">{wallet.error || 'No money in this wallet yet.'}</p> : <Loading rows={3} label="Loading assets…" />}
-        {!skin && <footer><Link to="/swap">Swap assets <ChevronRight size={15} /></Link><Link to="/lend">Lending <ChevronRight size={15} /></Link></footer>}
+        {!skin && <footer><Link to="/swap" data-testid="home-swap">Swap assets <ChevronRight size={15} /></Link><Link to="/lend">Lending <ChevronRight size={15} /></Link></footer>}
       </section>
     </div>
     {offersTestMoney(chainId) && (
-      <details className="ledger-faucet"><summary>Test funds</summary><TestMoney key={wallet.entityId} wallet={wallet} /></details>
+      <details className="ledger-faucet"><summary data-testid="home-test-funds">Test funds</summary><TestMoney key={wallet.entityId} wallet={wallet} /></details>
     )}
     <LedgerJournal key={wallet.entityId} wallet={wallet} />
   </div>;

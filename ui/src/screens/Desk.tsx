@@ -80,7 +80,10 @@ export function Desk() {
               <button type="button" className="btn primary" onClick={() => navigate('/pay')} data-testid="desk-pay">
                 <Icon name="pay" size={15} /> Pay
               </button>
-              <button type="button" className="btn" onClick={() => navigate('/swap')}>
+              <button type="button" className="btn" onClick={() => navigate('/receive')} data-testid="home-receive">
+                <Icon name="receive" size={15} /> Receive
+              </button>
+              <button type="button" className="btn" onClick={() => navigate('/swap')} data-testid="home-swap">
                 <Icon name="swap" size={15} /> Swap
               </button>
               <button type="button" className="btn" onClick={() => navigate('/move')}>
@@ -90,7 +93,7 @@ export function Desk() {
             <button type="button" className="btn" onClick={() => navigate('/assets#faucets')} data-testid="home-faucet">
               <Icon name="plus" size={15} /> Test money
             </button>
-            <button type="button" className="btn quiet" onClick={() => useApp.getState().setDensity('comfort')}>
+            <button type="button" className="btn quiet" onClick={() => useApp.getState().setDensity('comfort')} data-testid="desk-overview">
               Overview
             </button>
             <button
@@ -99,6 +102,7 @@ export function Desk() {
               onClick={() => navigate('/sovereignty')}
               aria-label="Security and recovery"
               title="Security and recovery"
+              data-testid="home-sovereignty"
             >
               <Icon name="shield" size={17} />
             </button>
