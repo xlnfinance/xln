@@ -13,6 +13,8 @@
 - Reply in concise Russian with masculine self-reference. Lead with results, evidence and next steps. During sustained work
   report measured progress at least every ten minutes. Give a stage summary every thirty minutes.
   Use English for source and docs except Russian publications under `docs/ru/`.
+- Features, modes, options, screens and tools are the owner's decision. Never remove, hide, restrict or redefine one without
+  the owner's word for exactly that. Read its name, comments, docs and tests first: what they describe is meant, not a defect.
 - Check [owner decisions](docs/owner-profile.md) and [rejected proposals](docs/rejected-ideas.md)
   when relevant. Revisit a rejected idea only with new evidence. XLN-1000 guides priorities.
 
