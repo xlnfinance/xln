@@ -22,8 +22,39 @@ chain 391337, a 30-second block and an older build of our contracts. To open it:
 4. Give the server the address of a node: `ANVIL_RPC3=http://127.0.0.1:19451`. A start that resets the testnet checks
    the chain number and the contract code, then marks the entry active. It never resets or deploys to this chain.
    A start that keeps its state does not open XLN: with the address and a pending entry it stops with `JURISDICTIONS_STALLED`.
-5. Decide how wallets reach it. The adapter accepts chain 391337 only from a full node on the same machine
-   (`XLNC_LOCAL_FULL_NODE_REQUIRED`), so a browser wallet cannot join through the site. This is an owner decision.
+5. Decide how browser wallets reach it, as described next. Until then only a wallet beside its own node can join.
+
+### What a browser wallet needs
+
+`createJAdapter` accepts chain 391337 only at `http://127.0.0.1:19451` to `19455` and refuses everything else with
+`XLNC_LOCAL_FULL_NODE_REQUIRED`. The [lab document](xlnc-soft-mainnet.md#full-node-at-the-user) gives the reason: the wallet
+must not take the word of a remote server for the state of the chain. A page on the site gets `/rpc3`, so it is refused.
+
+The address is not the only obstacle. `jurisdictionHeaderHash` checks that enough validators signed a block, but it takes
+the list of validators from that same block, and no caller passes a list of its own. A local full node enforces the
+membership. A remote server could sign a false chain with four keys of its own, and the check would pass.
+
+| Way | What a person trusts | Work |
+| --- | --- | --- |
+| Known validators through `/rpc3` (recommended) | Three of the four named validators | Items 1 to 5 below |
+| A node on the person's computer | Their own computer | An installer for the node and a permitted link from the page to it. Phones stay out |
+| The site's word, as on the other simulated networks | The operator of the site | Remove the refusal. Fit for test money only |
+
+For the recommended way:
+
+1. Name the validators of the chain in its entry, and pass that list to every header check in place of the list in the block.
+   This adds a field to the file that wallets read. A wrong or missing list must refuse the network.
+2. Decide how the list changes. The running network has four fixed validators. The contract-governed build changes them
+   by vote and leaves the list out of its blocks, so a wallet must follow each change from a block it already trusts.
+3. List every read of the wallet on this chain. Reserves, debts, nonces and boards have proofs against a block.
+   A plain `eth_call` has none: prove it or show it as unverified.
+4. Show the age of the last verified block. Signatures prove a block, not that the server has shown the newest one. Decide
+   from which age new operations wait. The block period is 30 seconds.
+5. Accept `/rpc3` for this chain only when 1 to 4 hold, in the wallet and in both engines where they check the same thing.
+   Test a false validator list, too few signatures, a withheld head and a proof for another block.
+
+The owner decides which way is allowed. The first changes the rule "the device's own full node" to "blocks signed by known
+validators". It does not re-execute transactions, so three dishonest validators could show a false state.
 
 ## Two markets and one committee
 
