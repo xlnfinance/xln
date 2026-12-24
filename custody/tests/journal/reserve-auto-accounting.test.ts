@@ -10,6 +10,7 @@ import { sealedHeader } from '../../../core/__tests__/helpers/jurisdiction/seale
 import { deriveSignerAddressSync } from '../../../core/account/crypto';
 import { signEntityHashes } from '../../../core/hanko/signing';
 import { ethereumHeaderHash } from '../../../core/jurisdiction/adapter/rpc/state-anchor/rpc-header-hash';
+import { ANCESTOR_STEP, proveAncestor, type ProvenAncestors } from '../../../core/jurisdiction/adapter/receipt/ancestors';
 import { computeBatchHankoHash, createEmptyBatch, encodeJBatch } from '../../../core/jurisdiction/machine/batch';
 import {
   applyCertifiedBoardRegistryEvent,
@@ -940,10 +941,6 @@ test('reserve-page fails closed on unavailable RPC, transient null tx, forged em
   const chain = await buildChainBlocks(1, 310, id('gap-parent'), new Map([
     [10, { txHash: id('tx-gap-10'), issuer: reserveExample.issuer, batchHash: fx.receipt.batchHash, nonce: 501n, encodedBatch: r2rBatch }],
   ]));
-  const state200 = cloneEntityState(state10);
-  state200.lastFinalizedJHeight = 200;
-  state200.jHistoryFinality = { ...state200.jHistoryFinality!, finalizedThroughHeight: 200, tipBlockHash: String(chain.headers.get(200)!['hash']) };
-  state200.certifiedBoardState = { ...state200.certifiedBoardState!, finalizedJHeight: 200, finalizedJBlockHash: String(chain.headers.get(200)!['hash']) };
   const state310 = cloneEntityState(state10);
   state310.lastFinalizedJHeight = 310;
   state310.jHistoryFinality = { ...state310.jHistoryFinality!, finalizedThroughHeight: 310, tipBlockHash: chain.tipHash };
@@ -982,28 +979,22 @@ test('reserve-page fails closed on unavailable RPC, transient null tx, forged em
     ]),
   };
 
-  // 4a) Unanchored >256-block gap fails closed with CUSTODY_RESERVE_CURSOR_GAP.
-  await expect(readReservePage({ env }, custodyEntityId, { fromHeight: 1 })).rejects.toThrow('CUSTODY_RESERVE_CURSOR_GAP');
-
-  // 4b) Intermediate committed Runtime anchor (height 200) enables multi-window catch-up without skipping block 10.
-  const ctxWithHistory = {
-    env,
-    loadEntityState: async (_id: string, runtimeHeight: number) =>
-      runtimeHeight === 1 ? state10 : runtimeHeight === 2 ? state200 : state310,
-  };
+  // 4) The tip is more than 256 blocks away: an ancestor proven by parent hashes carries the page. No old state is read.
+  const context = { env, loadEntityState: async () => { throw new Error('old state must not be replayed'); } };
 
   // 2) Transient null from eth_getTransactionByHash aborts loudly instead of skipping block 10.
-  await expect(readReservePage(ctxWithHistory, custodyEntityId, { fromHeight: 1 })).rejects.toThrow('CUSTODY_RESERVE_TX_UNAVAILABLE');
+  await expect(readReservePage(context, custodyEntityId, { fromHeight: 1 })).rejects.toThrow('CUSTODY_RESERVE_TX_UNAVAILABLE');
 
   // 3) Forged empty eth_getBlockReceipts([]) against non-empty block 10 fails loudly.
   nullTx = false;
   forgeEmpty = true;
-  await expect(readReservePage(ctxWithHistory, custodyEntityId, { fromHeight: 1 })).rejects.toThrow('J_RECEIPT_COUNT_MISMATCH');
+  await expect(readReservePage(context, custodyEntityId, { fromHeight: 1 })).rejects.toThrow('J_RECEIPT_COUNT_MISMATCH');
 
-  // Once RPC recovers, block 10 is authenticated and returned via intermediate anchor 200!
+  // Once RPC recovers, block 10 is authenticated and returned.
   forgeEmpty = false;
-  const page = await readReservePage(ctxWithHistory, custodyEntityId, { fromHeight: 1, limit: 64 });
-  expect(page.observer.lastFinalizedJHeight).toBe(200);
+  const page = await readReservePage(context, custodyEntityId, { fromHeight: 1, limit: 64 });
+  expect(page.observer.lastFinalizedJHeight).toBe(310);
+  expect(page.anchor).toEqual({ height: 64, blockHash: String(chain.headers.get(64)!['hash']) });
   expect(page.toHeight).toBe(64);
   expect(page.items).toHaveLength(1);
   expect(page.items[0]!.encodedBatch).toBe(r2rBatch.toLowerCase());
@@ -1745,144 +1736,6 @@ test('Counterexample F: observer finality refreshes /api/health independently of
   }
 }, 25_000);
 
-test.each([3, 10_000, 15_000, 65_536, 65_537, 2_000_000])('sparse historical anchor survives missing runtime heights up to %i', async height => {
-  const r2rBatch = encodeJBatch(single('r2r'));
-  const fx = await fixture(r2rBatch, 1201n, 10);
-  const env = createEmptyEnv(seed);
-  const signer = deriveSignerAddressSync(seed, '1').toLowerCase();
-  const base = cloneEntityState(fx.context.observerState);
-  base.accounts = new Map() as never;
-  const chain = await buildChainBlocks(1, 310, id('ce-g-parent'), new Map([
-    [10, { txHash: id('ce-g-tx-10'), issuer: reserveExample.issuer, batchHash: fx.receipt.batchHash, nonce: 1201n, encodedBatch: r2rBatch }],
-  ]));
-  const state200 = cloneEntityState(base);
-  state200.lastFinalizedJHeight = 200;
-  state200.jHistoryFinality = { ...state200.jHistoryFinality!, finalizedThroughHeight: 200, tipBlockHash: String(chain.headers.get(200)!['hash']) };
-  state200.certifiedBoardState = { ...state200.certifiedBoardState!, finalizedJHeight: 200, finalizedJBlockHash: String(chain.headers.get(200)!['hash']) };
-  const state310 = cloneEntityState(base);
-  state310.lastFinalizedJHeight = 310;
-  state310.jHistoryFinality = { ...state310.jHistoryFinality!, finalizedThroughHeight: 310, tipBlockHash: chain.tipHash };
-  state310.certifiedBoardState = { ...state310.certifiedBoardState!, finalizedJHeight: 310, finalizedJBlockHash: chain.tipHash };
-
-  env.state.height = height;
-  env.state.eReplicas.set(`${custodyEntityId}:1`, { entityId: custodyEntityId, signerId: signer, state: state310 } as never);
-  env.infrastructure = {
-    liveJAdapters: new Map([
-      [
-        state310.config.jurisdiction!.name,
-        {
-          provider: {
-            async send(method: string, params: unknown[]) {
-              if (method === 'eth_getBlockByNumber') return chain.headers.get(Number(params[0])) ?? null;
-              if (method === 'eth_getBlockReceipts') return chain.receipts.get(Number(params[0])) ?? null;
-              if (method === 'eth_getTransactionByHash') return chain.txs.get(String(params[0]).toLowerCase()) ?? null;
-              throw new Error(`unexpected rpc ${method}`);
-            },
-          },
-        } as never,
-      ],
-    ]),
-  };
-
-  let reads = 0;
-  const page = await readReservePage(
-    {
-      env,
-      ...(height === 65_536 ? { listCheckpoints: async () => Array.from({ length: 8192 }, (_, i) => 8 * (i + 1)) } : {}),
-      ...(height === 2_000_000 ? { listCheckpoints: async () => [1_800_000, 2000, 0, height + 1, 19] } : {}),
-      loadEntityState: async (_id: string, runtimeHeight: number) => {
-        reads += 1;
-        if (reads > 256) throw new Error('sparse history exceeded physical read budget');
-        if (height === 2_000_000) {
-          if (reads > 3) throw new Error('indexed anchor exceeded three reads');
-          return runtimeHeight === 2000 ? state200 : runtimeHeight === 1_800_000 ? state310 : null;
-        }
-        // The observer was only created during the last 128 frames. A
-        // missing midpoint must not exhaust the path to the populated suffix.
-        if (height === 65_536 || height === 65_537) {
-          if (height === 65_536 && reads > 32) throw new Error('retained checkpoint missed');
-          if (runtimeHeight < 65_409) return null;
-          return runtimeHeight <= 65_448 ? state200 : state310;
-        }
-        if (height === 3) return runtimeHeight === 1 ? state200 : runtimeHeight === 2 ? null : state310;
-        if (height === 15_000) return runtimeHeight === 2_000 ? state200 : runtimeHeight >= 12_001 ? state310 : null;
-        if (runtimeHeight === 1) return { ...state200, lastFinalizedJHeight: 0 };
-        if (runtimeHeight === 4_991) return state200;
-        return runtimeHeight > 5_000 ? state310 : null;
-      },
-    },
-    custodyEntityId,
-    { fromHeight: 1, limit: 64 },
-  );
-  expect(page.observer.lastFinalizedJHeight).toBe(200);
-  expect(page.toHeight).toBe(64);
-  expect(page.items).toHaveLength(1);
-});
-
-test('RC12: reserve anchor search keeps checkpoint bounds and counts every historical load', async () => {
-  const batch = encodeJBatch(single('r2r'));
-  const fx = await fixture(batch, 1202n, 100);
-  const chain = await buildChainBlocks(99, 500, id('bounded-parent'), new Map([
-    [100, { txHash: id('bounded-tx'), issuer: reserveExample.issuer, batchHash: fx.receipt.batchHash, nonce: 1202n, encodedBatch: batch }],
-  ]));
-  const base = cloneEntityState(fx.context.observerState);
-  base.accounts = new Map() as never;
-  const atJ = (height: number) => {
-    const hash = String(chain.headers.get(height)!['hash']);
-    return {
-      ...base,
-      lastFinalizedJHeight: height,
-      jHistoryFinality: { ...base.jHistoryFinality!, finalizedThroughHeight: height, tipBlockHash: hash },
-      certifiedBoardState: { ...base.certifiedBoardState!, finalizedJHeight: height, finalizedJBlockHash: hash },
-    };
-  };
-  const env = createEmptyEnv(seed);
-  env.state.height = 16_383;
-  const signerId = deriveSignerAddressSync(seed, '1').toLowerCase();
-  env.state.eReplicas.set(`${custodyEntityId}:1`, { entityId: custodyEntityId, signerId, state: atJ(500) } as never);
-  env.infrastructure = {
-    liveJAdapters: new Map([[base.config.jurisdiction!.name, {
-      provider: {
-        async send(method: string, params: unknown[]) {
-          if (method === 'eth_getBlockByNumber') return chain.headers.get(Number(params[0])) ?? null;
-          if (method === 'eth_getBlockReceipts') return chain.receipts.get(Number(params[0])) ?? null;
-          if (method === 'eth_getTransactionByHash') return chain.txs.get(String(params[0]).toLowerCase()) ?? null;
-          throw new Error(`unexpected rpc ${method}`);
-        },
-      },
-    } as never]]),
-  };
-  const reads = new Set<number>();
-  const page = await readReservePage({
-    env,
-    listCheckpoints: async () => [16_383, 8_170, 8_170],
-    loadEntityState: async (_id, height) => {
-      if (reads.has(height) || reads.size >= 20) throw new Error('redundant anchor read');
-      reads.add(height);
-      return height < 8_170 ? null : atJ(Math.min(500, 99 + 12 * (height - 8_170)));
-    },
-  }, custodyEntityId, { fromHeight: 100, limit: 64 });
-  expect(Math.min(...reads)).toBe(8_170);
-  expect(page.observer.lastFinalizedJHeight).toBe(351);
-  expect(page.fromHeight).toBe(100);
-  expect(page.toHeight).toBe(163);
-  expect(page.items).toHaveLength(1);
-  expect(page.items[0]!.encodedBatch).toBe(batch.toLowerCase());
-  expect(page.items[0]!.evidence.descendants).toHaveLength(251);
-
-  let misses = 0;
-  await expect(readReservePage({
-    env,
-    listCheckpoints: async () => Array.from({ length: 512 }, (_, i) => i + 1),
-    loadEntityState: async () => { misses++; return null; },
-  }, custodyEntityId, { fromHeight: 100 })).rejects.toThrow('CUSTODY_RESERVE_ANCHOR_SEARCH_EXHAUSTED');
-  expect(misses).toBe(256);
-  await expect(readReservePage({
-    env,
-    loadEntityState: async (_id, height) => atJ(height < 8_170 ? 99 : 500),
-  }, custodyEntityId, { fromHeight: 100 })).rejects.toThrow('CUSTODY_RESERVE_CURSOR_GAP:100:500');
-});
-
 test('Counterexample H: outbox requires confirmed finality and matching domain before expiring entries', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'custody-ce-h-'));
   const outboxPath = join(dir, 'outbox.sqlite');
@@ -2226,7 +2079,7 @@ test('Astra P2 #2 & #3: syncReserveDeposits rejects discontinuous reserve page f
       }
       if (path.endsWith('/reserve-page')) {
         const observer = await resolveRuntimeAdapterRead({ env }, `entity/${custodyEntityId}/reserve-observer`, undefined);
-        return { observer, fromHeight: 51, toHeight: 51, items: [] };
+        return { observer, fromHeight: 51, toHeight: 51, anchor: { height: 51, blockHash: chain.tipHash }, items: [] };
       }
       return resolveRuntimeAdapterRead({ env }, path, query);
     });
@@ -2569,7 +2422,7 @@ test('Astra 6.3 P1 #3: persisted -1 cutover fails loudly and empty reserve-page 
       }
       if (path.endsWith('/reserve-page')) {
         const observer = detachRuntimeAdapterPayload(readReserveObserver({ env: mismatchEnv }, custodyEntityId));
-        return { observer, fromHeight: 50, toHeight: 51, items: [] };
+        return { observer, fromHeight: 50, toHeight: 51, anchor: { height: 51, blockHash: chain.tipHash }, items: [] };
       }
       return resolveRuntimeAdapterRead({ env }, path, query);
     });
@@ -3204,74 +3057,144 @@ test('RC10 (astra-03 #2): pending_finality reports pendingCount === 1 and send-r
   }
 });
 
-test('RC11: sparse tail [1_001..2_000_000] still finds intermediate anchor at height 1_000 within 256-probe budget', async () => {
-  const r2rBatch = encodeJBatch(single('r2r'));
-  const fx = await fixture(r2rBatch, 502n, 10);
-  const env = createEmptyEnv(seed);
-  const signer = deriveSignerAddressSync(seed, '1').toLowerCase();
-  const baseState = cloneEntityState(fx.context.observerState);
-  baseState.accounts = new Map() as never;
-  const chain = await buildChainBlocks(1, 200, id('sparse-tail-parent'), new Map([
-    [10, { txHash: id('tx-sparse-10'), issuer: reserveExample.issuer, batchHash: fx.receipt.batchHash, nonce: 502n, encodedBatch: r2rBatch }],
-  ]));
-  const state200 = cloneEntityState(baseState);
-  state200.lastFinalizedJHeight = 200;
-  state200.jHistoryFinality = {
-    ...state200.jHistoryFinality!,
-    finalizedThroughHeight: 200,
-    tipBlockHash: String(chain.headers.get(200)!['hash']),
-  };
-  state200.certifiedBoardState = {
-    ...state200.certifiedBoardState!,
-    finalizedJHeight: 200,
-    finalizedJBlockHash: String(chain.headers.get(200)!['hash']),
-  };
-  const state310 = cloneEntityState(baseState);
-  state310.lastFinalizedJHeight = 310;
-  state310.jHistoryFinality = { ...state310.jHistoryFinality!, finalizedThroughHeight: 310, tipBlockHash: id('tip-310') };
-  state310.certifiedBoardState = { ...state310.certifiedBoardState!, finalizedJHeight: 310, finalizedJBlockHash: id('tip-310') };
+test('a scan crosses any quiet time by itself: 3 x 256 blocks without a frame, then one deposit, credited once', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'custody-quiet-'));
+  const dbPath = join(dir, 'custody.sqlite');
+  const runtimeSeed = 'test test test test test test test test test test test junk';
+  const [wsPort, httpPort] = [await freePort(), await freePort()];
+  const start = 9;
+  const depositAt = start + 3 * 256 + 5;
+  const end = depositAt + 3 * 256;
+  let wsServer: ReturnType<typeof startWsDaemonStub> | null = null;
+  let proc: ReturnType<typeof spawnCustodyService> | null = null;
+  try {
+    claimCustodyStoreIdentity(
+      dbPath,
+      custodyEntityPin('testnet', custodyEntityId, new DaemonRpcClient('', '', runtimeSeed).ownerRuntimeId!),
+    );
+    const batch = encodeJBatch(single('r2r'));
+    const fx = await fixture(batch, 901n, depositAt);
+    const chain = await buildChainBlocks(1, end, id('quiet-parent'), new Map([
+      [depositAt, {
+        txHash: id('tx-quiet'), issuer: reserveExample.issuer, batchHash: fx.receipt.batchHash, nonce: 901n, encodedBatch: batch,
+      }],
+    ]));
+    const headerReads = new Map<number, number>();
+    let rpcDown = false;
+    const send: RpcSend = async (method, params) => {
+      if (rpcDown) throw new Error('rpc down');
+      const height = Number(params[0]);
+      if (method === 'eth_getBlockByNumber') {
+        headerReads.set(height, (headerReads.get(height) ?? 0) + 1);
+        return chain.headers.get(height) ?? null;
+      }
+      if (method === 'eth_getBlockReceipts') return chain.receipts.get(height) ?? null;
+      if (method === 'eth_getTransactionByHash') return chain.txs.get(String(params[0]).toLowerCase()) ?? null;
+      throw new Error(`unexpected rpc ${method}`);
+    };
+    const env = createEmptyEnv(runtimeSeed);
+    const state = cloneEntityState(fx.context.observerState);
+    state.accounts = new Map() as never;
+    // The entity finalizes J heights only in a frame: in a quiet time its tip stands still, then it jumps.
+    const finalize = (height: number) => {
+      const hash = String(chain.headers.get(height)!['hash']);
+      state.lastFinalizedJHeight = height;
+      state.jHistoryFinality = { ...state.jHistoryFinality!, finalizedThroughHeight: height, tipBlockHash: hash };
+      state.certifiedBoardState = { ...state.certifiedBoardState!, finalizedJHeight: height, finalizedJBlockHash: hash };
+    };
+    finalize(start);
+    const signerId = deriveSignerAddressSync(runtimeSeed, '1');
+    env.state.eReplicas.set(`${custodyEntityId}:1`, { entityId: custodyEntityId, signerId, state } as never);
+    env.infrastructure = {
+      liveJAdapters: new Map([[state.config.jurisdiction!.name, { provider: { send } } as never]]),
+    };
+    const pages: number[] = [];
+    let replays = 0;
+    wsServer = startWsDaemonStub(wsPort, runtimeSeed, async (path, query) => {
+      if (path === 'frame-receipts') {
+        const from = Number(query?.['fromHeight'] ?? 1);
+        return { fromHeight: from, toHeight: Math.max(0, from - 1), returned: 0, receipts: [] };
+      }
+      if (path.endsWith('/reserve-page')) pages.push(Date.now());
+      const loadEntityState = async () => { replays += 1; return null; };
+      return resolveRuntimeAdapterRead({ env, loadEntityState }, path, query);
+    });
+    const origin = `http://127.0.0.1:${httpPort}`;
+    const service = { port: httpPort, wsPort, dbPath, entityId: custodyEntityId, runtimeSeed };
+    proc = spawnCustodyService(service);
+    await waitForReserveCursor(origin, start);
 
-  env.state.height = 2_000_000;
-  env.state.eReplicas.set(`${custodyEntityId}:1`, { entityId: custodyEntityId, signerId: signer, state: state310 } as never);
-  env.infrastructure = {
-    liveJAdapters: new Map([
-      [
-        state310.config.jurisdiction!.name,
-        {
-          provider: {
-            send: async (method: string, params: unknown[]) => {
-              if (method === 'eth_getBlockByNumber') {
-                const height = Number(BigInt(String(params[0])));
-                return chain.headers.get(height) ?? null;
-              }
-              if (method === 'eth_getBlockReceipts') {
-                const height = Number(BigInt(String(params[0])));
-                return chain.receipts.get(height) ?? [];
-              }
-              if (method === 'eth_getTransactionByHash') {
-                return chain.txs.get(String(params[0]).toLowerCase()) ?? null;
-              }
-              throw new Error(`unexpected rpc ${method}`);
-            },
-          },
-        } as never,
-      ],
-    ]),
-  };
+    pages.length = 0;
+    finalize(depositAt);
+    await waitForReserveCursor(origin, depositAt);
+    // 773 blocks: 64 for one page while the tip is far, and one page a second again when the scan is there.
+    expect(pages.length).toBeLessThanOrEqual(18);
+    expect(replays).toBe(0);
 
+    // A node that does not answer: the pauses between tries grow.
+    rpcDown = true;
+    finalize(end);
+    await Bun.sleep(1_000);
+    pages.length = 0;
+    await Bun.sleep(5_000);
+    expect(pages.length).toBeLessThanOrEqual(3);
+    rpcDown = false;
+    await waitForReserveCursor(origin, end);
+    expect(replays).toBe(0);
+    expect(Math.max(...headerReads.values())).toBeLessThanOrEqual(16);
+    proc.kill('SIGTERM');
+    await proc.exited;
+
+    let store = new CustodyStore(dbPath, { requireReserveCutover: true });
+    const user = store.openWalletSession(walletA, 'sess-quiet').userId;
+    const [deposit, ...others] = store.unassignedDeposits();
+    expect(others).toHaveLength(0);
+    store.assignDeposit(deposit!.id, user);
+    expect(store.getBalanceAmount(user, 2)).toBe(amount);
+    store.close();
+    proc = spawnCustodyService(service);
+    await waitForReserveCursor(origin, end);
+    proc.kill('SIGTERM');
+    await proc.exited;
+    proc = null;
+    store = new CustodyStore(dbPath, { requireReserveCutover: true });
+    expect(store.unassignedDeposits()).toHaveLength(0);
+    expect(store.getBalanceAmount(user, 2)).toBe(amount);
+    store.close();
+  } finally {
+    proc?.kill('SIGKILL');
+    await proc?.exited;
+    wsServer?.stop(true);
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 60_000);
+
+test('an ancestor is proven over several calls with few hashes in memory, and a lying node is refused', async () => {
+  const chain = await buildChainBlocks(1, 3_000, id('long-parent'), new Map());
+  const tip = { height: 3_000, hash: chain.tipHash };
   let reads = 0;
-  const page = await readReservePage(
-    {
-      env,
-      listCheckpoints: async () => [],
-      loadEntityState: async (_id: string, runtimeHeight: number) => {
-        if (++reads > 256) throw new Error('sparse tail exceeded physical read budget');
-        return runtimeHeight === 1_000 ? state200 : null;
-      },
-    },
-    custodyEntityId,
-    { fromHeight: 1, limit: 64 },
+  let lie = 0;
+  const send: RpcSend = async (_method, params) => {
+    reads += 1;
+    const header = chain.headers.get(Number(params[0]))!;
+    return Number(params[0]) === lie ? { ...header, parentHash: id('forged') } : header;
+  };
+  const proven: ProvenAncestors = new Map([[tip.height, tip.hash]]);
+  const answers: Array<string | null> = [];
+  while (!answers.at(-1) && answers.length < 10) {
+    const before = reads;
+    answers.push(await proveAncestor(send, proven, 64, chainId));
+    expect(reads - before).toBeLessThanOrEqual(1_024 + ANCESTOR_STEP);
+  }
+  expect(answers).toEqual([null, null, String(chain.headers.get(64)!['hash'])]);
+  expect(reads).toBe(3_000 - 64);
+  expect(proven.size).toBeLessThanOrEqual(3_000 / ANCESTOR_STEP + 1);
+  for (const [height, hash] of proven) expect(hash).toBe(String(chain.headers.get(height)!['hash']));
+  expect(await proveAncestor(send, proven, 640, chainId)).toBe(String(chain.headers.get(640)!['hash']));
+  expect(reads).toBe(3_000 - 64);
+
+  lie = 2_990;
+  await expect(proveAncestor(send, new Map([[tip.height, tip.hash]]), 2_944, chainId)).rejects.toThrow(
+    'J_ANCESTOR_HEADER_MISMATCH:2990',
   );
-  expect(page.observer.lastFinalizedJHeight).toBe(200);
-  expect(page.items).toHaveLength(1);
 });

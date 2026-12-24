@@ -29,9 +29,12 @@ export type VerifiedHankoBatch = Readonly<{
 export type HankoReceiptEvidence = {
   header: Record<string, unknown>;
   proof: CanonicalReceiptMptProof;
-  /** Ascending headers after the receipt block through the observer's certified tip, inclusive. */
+  /** Ascending headers after the receipt block through the anchor, inclusive. */
   descendants?: readonly Record<string, unknown>[];
 };
+
+/** An older block that our own daemon has proven from the observer's finalized tip by parent hashes. */
+export type ReceiptAnchor = Readonly<{ height: number; blockHash: string }>;
 
 const sources = provenance<{ observer: EntityState; scope: string }>();
 
@@ -104,7 +107,7 @@ function processedBatch(encoded: string, index: number, depository: string) {
 
 // A finalized poll can cover several blocks. Hash each child back to its authenticated
 // parent while keeping the timestamp and height of the actual deposit.
-function receiptBlock(anchor: ReturnType<typeof localAnchor>, { header, descendants = [] }: HankoReceiptEvidence) {
+function receiptBlock(anchor: ReceiptAnchor & { chainId: number }, { header, descendants = [] }: HankoReceiptEvidence) {
   if (!Array.isArray(descendants) || descendants.length > 256 || descendants.length >= anchor.height)
     throw new Error('CUSTODY_RECEIPT_RANGE');
   const origin = { ...header };
@@ -158,10 +161,13 @@ export function peekReceiptBatchIssuer(encodedReceipt: string, receiptLogIndex: 
 export async function verifyHankoBatchReceipt(
   observer: EntityState,
   evidence: HankoReceiptEvidence,
+  older?: ReceiptAnchor,
 ): Promise<VerifiedHankoBatch> {
   const anchor = localAnchor(observer);
+  if (older && (older.height > anchor.height || (older.height === anchor.height && older.blockHash !== anchor.blockHash)))
+    throw new Error('CUSTODY_RECEIPT_ANCHOR_MISMATCH');
   const { chainId, depository, stackKey, scope } = anchor;
-  const { root, ...block } = receiptBlock(anchor, evidence);
+  const { root, ...block } = receiptBlock({ ...anchor, ...older }, evidence);
   const { transactionIndex, receiptLogIndex, encodedReceipt, receiptsRoot, proofNodes } = evidence.proof;
   if (
     !isHexString(receiptsRoot, 32) ||

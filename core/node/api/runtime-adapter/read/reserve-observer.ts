@@ -4,13 +4,14 @@
  * Downtime bounds:
  * - Direct `/api/reserve-deposit` / `ReserveDepositOutbox` proof against current tip: <= 256 J blocks
  *   (~4m16s at 1s devnet, ~51m at 12s EVM, ~2h08m at 30s XLNC).
- * - `reserve-page` daemon sync: arbitrary downtime (> 256 blocks) when daemon Runtime history holds
- *   intermediate committed J anchors <= 256 blocks apart. An incomplete bounded search reports
- *   `CUSTODY_RESERVE_ANCHOR_SEARCH_EXHAUSTED` separately from a confirmed `CUSTODY_RESERVE_CURSOR_GAP`.
+ * - `reserve-page` daemon sync: any downtime and any quiet time. The entity finalizes J heights only when it has a
+ *   frame, so its tip can jump by thousands of blocks. A page then stands on an older block, proven from the finalized
+ *   tip by parent hashes. Old Runtime state is never replayed for it, so a scan holds no lock of the store.
  */
 import { toQuantity } from 'ethers';
 import { accountStateDomainFromJurisdiction, sameAccountStateDomain } from '../../../../account/commitment/state-root';
 import type { ConsensusConfig, EntityState } from '../../../../entity/types';
+import { ANCESTOR_STEP, proveAncestor, type ProvenAncestors } from '../../../../jurisdiction/adapter/receipt/ancestors';
 import { readAuthenticatedReceiptRange } from '../../../../jurisdiction/adapter/receipt/reader';
 import { batchOpCount, computeBatchHankoHash, decodeJBatch } from '../../../../jurisdiction/machine/batch';
 import { createCertifiedBoardProof, getCertifiedBoardNodeStore } from '../../../../jurisdiction/machine/board-registry';
@@ -26,7 +27,6 @@ import { detachRuntimeAdapterPayload } from '../codec';
 import { RuntimeAdapterError } from '../errors';
 import type { RuntimeAdapterReadQuery } from '../types';
 import {
-  envHeight,
   findReplica,
   isHubState,
   readAtHeight,
@@ -72,6 +72,8 @@ type RuntimeAdapterReservePageItem = {
 
 export type RuntimeAdapterReservePage = {
   observer: RuntimeAdapterReserveObserverSnapshot;
+  /** The block that the evidence of every item leads to: the observer's finalized tip or a proven ancestor of it. */
+  anchor: { height: number; blockHash: string };
   fromHeight: number;
   toHeight: number;
   items: RuntimeAdapterReservePageItem[];
@@ -148,114 +150,45 @@ function resolveAuthorizedHubEntityIds(
   return hubs;
 }
 
-const snapshotFromState = (
-  ctx: RuntimeAdapterResolveContext,
-  state: EntityState,
-  configuredHubIds: ReadonlySet<string> | null,
-): RuntimeAdapterReserveObserverSnapshot => ({
-  entityId: state.entityId.toLowerCase(),
-  timestamp: state.timestamp,
-  config: {
-    mode: state.config.mode,
-    ...(state.config.jurisdiction ? { jurisdiction: { ...state.config.jurisdiction } } : {}),
-    validators: [...state.config.validators],
-    shares: { ...state.config.shares },
-    threshold: state.config.threshold,
-  },
-  lastFinalizedJHeight: state.lastFinalizedJHeight,
-  jHistoryFinality: state.jHistoryFinality ? { ...state.jHistoryFinality } : null,
-  certifiedBoardState: state.certifiedBoardState ? { ...state.certifiedBoardState } : null,
-  hubEntityIds: resolveAuthorizedHubEntityIds(ctx, state, configuredHubIds),
-  certifiedBoardProof: null,
-});
+/** Survives between the pages of one catch-up. Empty while the scan follows the tip. */
+const provenAncestors = new WeakMap<RuntimeAdapterResolveContext['env'], Map<string, ProvenAncestors>>();
 
-const INTERMEDIATE_ANCHOR_PROBE_BUDGET = 256;
-
-const isValidAnchorState = (
-  state: EntityState,
-  expected: { chainId: number; depositoryAddress: string },
-): boolean => {
-  const jur = state.config.jurisdiction;
-  const sameStack = Boolean(
-    jur
-      && requireJurisdictionChainId(jur.chainId) === expected.chainId
-      && jur.depositoryAddress.toLowerCase() === expected.depositoryAddress,
-  );
-  return (
-    sameStack
-    && state.jHistoryFinality?.finalizedThroughHeight === state.lastFinalizedJHeight
-    && isNonZeroBytes32Hex(state.jHistoryFinality.tipBlockHash)
-  );
+const ancestorsOf = (env: RuntimeAdapterResolveContext['env'], stack: string): ProvenAncestors => {
+  const stacks = provenAncestors.get(env) ?? new Map<string, ProvenAncestors>();
+  provenAncestors.set(env, stacks);
+  const proven = stacks.get(stack) ?? new Map<number, string>();
+  stacks.set(stack, proven);
+  return proven;
 };
 
-async function findIntermediateAnchor(
-  ctx: RuntimeAdapterResolveContext,
-  entityId: string,
-  startHeight: number,
-  currentRuntimeHeight: number,
-  expected: { chainId: number; depositoryAddress: string },
-  configuredHubIds: ReadonlySet<string> | null,
-): Promise<RuntimeAdapterReserveObserverSnapshot | null> {
-  const load = ctx.loadEntityState;
-  if (!load || currentRuntimeHeight < 1) return null;
-  const visited = new Set<number>();
-  let lo = 1;
-  let hi = currentRuntimeHeight;
-  let best: EntityState | null = null;
-  // Only a committed anchor in this domain can narrow the shared WAL bounds.
-  // Missing exact heights convey no information about adjacent frames.
-  const probe = async (height: number): Promise<void> => {
-    if (height < lo || height > hi || visited.has(height)) return;
-    if (visited.size >= INTERMEDIATE_ANCHOR_PROBE_BUDGET) {
-      throw new RuntimeAdapterError('E_INTERNAL', `CUSTODY_RESERVE_ANCHOR_SEARCH_EXHAUSTED:${startHeight}:${currentRuntimeHeight}`);
-    }
-    visited.add(height);
-    const state = await load(entityId, height);
-    if (!state || !isValidAnchorState(state, expected)) return;
-    const finalized = state.lastFinalizedJHeight;
-    if (finalized > startHeight + MAX_PROOF_DESCENDANTS) {
-      hi = height - 1;
-    } else {
-      lo = height + 1;
-      if (finalized >= startHeight) best = state;
-    }
-  };
+type PageAnchor = RuntimeAdapterReservePage['anchor'];
 
-  // Try indexed snapshots first, reserving half the physical reads for WAL replay.
-  const checkpoints = [...new Set(await ctx.listCheckpoints?.() ?? [])]
-    .filter(h => Number.isSafeInteger(h) && h >= 1 && h <= currentRuntimeHeight)
-    .sort((a, b) => a - b);
-  const searchIndex = async (first: number, last: number): Promise<void> => {
-    if (first > last || lo > hi || visited.size >= INTERMEDIATE_ANCHOR_PROBE_BUDGET / 2) return;
-    const mid = first + Math.floor((last - first) / 2);
-    const height = checkpoints[mid];
-    if (height === undefined) return;
-    await probe(height);
-    if (height < hi) await searchIndex(mid + 1, last);
-    if (height > lo) await searchIndex(first, mid - 1);
-  };
-  await searchIndex(0, checkpoints.length - 1);
-  if (!best) {
-    // Prefer a readable suffix. Only this local cursor skips holes, so sparse
-    // earlier heights remain eligible if the descent finds no usable anchor.
-    let cursor = lo;
-    while (cursor <= hi) {
-      const mid = cursor + Math.floor((hi - cursor) / 2);
-      await probe(mid);
-      if (hi >= mid) cursor = mid + 1;
-    }
+/** The block that proves one page: the finalized tip, or an older ancestor when the tip is too far away. */
+const choosePageAnchor = async (
+  proven: ProvenAncestors,
+  send: (method: string, params: unknown[]) => Promise<unknown>,
+  tip: PageAnchor,
+  startHeight: number,
+  limit: number,
+  chainId: number,
+): Promise<PageAnchor | null> => {
+  if (tip.height - startHeight <= MAX_PROOF_DESCENDANTS) {
+    proven.clear();
+    return tip;
   }
-  // Without an index, sample sparse history at logarithmic intervals, then
-  // inspect the upper boundary. Only loaded states can supply a proof anchor.
-  for (let scale = 1; !best && scale <= hi; scale *= 10) {
-    for (const step of [1, 2, 5]) {
-      await probe(step * scale);
-      if (best) break;
-    }
+  for (const height of proven.keys()) if (height < startHeight) proven.delete(height);
+  // Rounding up adds less than one step, so the anchor stays within the 256 blocks that a proof may span.
+  const last = startHeight + Math.min(limit, MAX_PROOF_DESCENDANTS - ANCESTOR_STEP) - 1;
+  const height = Math.ceil(last / ANCESTOR_STEP) * ANCESTOR_STEP;
+  if (![...proven.keys()].some(known => known >= height)) proven.set(tip.height, tip.blockHash);
+  try {
+    const blockHash = await proveAncestor(send, proven, height, chainId);
+    return blockHash ? { height, blockHash } : null;
+  } catch (error) {
+    proven.clear();
+    throw error;
   }
-  for (let height = hi; !best && height >= lo; height--) await probe(height);
-  return best ? detachRuntimeAdapterPayload(snapshotFromState(ctx, best, configuredHubIds)) : null;
-}
+};
 
 /** Detached committed-read snapshot for reserve verification with finality anchor, authorized Hubs, and optional payer proof. */
 export function readReserveObserver(
@@ -304,57 +237,42 @@ export async function readReservePage(
   if (readAtHeight(query) !== null) throw new RuntimeAdapterError('E_BAD_QUERY', 'reserve page requires current committed finality');
   const rawFrom = query?.fromHeight ?? 0;
   if (!Number.isSafeInteger(rawFrom) || rawFrom < 0) throw new RuntimeAdapterError('E_BAD_QUERY', 'reserve page fromHeight invalid');
-  const configuredHubIds = parseConfiguredHubIds(query?.hubIds);
   const limit = readBoundedLimit(query?.limit, 64);
   const observerQuery = query?.hubIds !== undefined ? { hubIds: query.hubIds } : undefined;
-  const { currentObserver, send, currentRuntimeHeight } = await withRuntimeCommittedRead(ctx.env, () => {
+  const { observer, send } = await withRuntimeCommittedRead(ctx.env, () => {
     const snap = readReserveObserver(ctx, entityId, observerQuery);
     const live = snap.config.jurisdiction ? ctx.env.infrastructure?.liveJAdapters?.get(snap.config.jurisdiction.name) : undefined;
     const rpc = live?.provider as { send?: (method: string, params: unknown[]) => Promise<unknown> } | undefined;
     return {
-      currentObserver: detachRuntimeAdapterPayload(snap),
+      observer: detachRuntimeAdapterPayload(snap),
       send: typeof rpc?.send === 'function' ? rpc.send.bind(rpc) : null,
-      currentRuntimeHeight: envHeight(ctx.env),
     };
   });
-  const latestAnchor = currentObserver.lastFinalizedJHeight;
-  if (rawFrom > latestAnchor + 1) throw new RuntimeAdapterError('E_BAD_QUERY', `CUSTODY_RESERVE_CURSOR_AHEAD:${rawFrom}:${latestAnchor}`);
-  if (latestAnchor === 0) return { observer: currentObserver, fromHeight: rawFrom, toHeight: 0, items: [] };
-  if (rawFrom === latestAnchor + 1) return { observer: currentObserver, fromHeight: rawFrom, toHeight: latestAnchor, items: [] };
-  if (!send || !currentObserver.config.jurisdiction) throw new RuntimeAdapterError('E_INTERNAL', 'CUSTODY_RESERVE_RPC_UNAVAILABLE', true);
-
-  const startHeight = rawFrom === 0 ? 1 : rawFrom;
-  const chainId = requireJurisdictionChainId(currentObserver.config.jurisdiction.chainId);
-  const depository = currentObserver.config.jurisdiction.depositoryAddress.toLowerCase();
-  let observer = currentObserver;
-  if (latestAnchor - startHeight > MAX_PROOF_DESCENDANTS) {
-    const intermediate = await findIntermediateAnchor(
-      ctx,
-      entityId,
-      startHeight,
-      currentRuntimeHeight,
-      { chainId, depositoryAddress: depository },
-      configuredHubIds,
-    );
-    if (!intermediate) throw new RuntimeAdapterError('E_INTERNAL', `CUSTODY_RESERVE_CURSOR_GAP:${startHeight}:${latestAnchor}`);
-    observer = {
-      ...intermediate,
-      hubEntityIds: [...new Set([...intermediate.hubEntityIds, ...currentObserver.hubEntityIds])],
-    };
-  }
-
-  const tipHeight = observer.lastFinalizedJHeight;
-  const tipHash = observer.jHistoryFinality?.tipBlockHash;
-  if (
-    observer.jHistoryFinality?.finalizedThroughHeight !== tipHeight ||
-    !isNonZeroBytes32Hex(tipHash)
-  ) {
+  const finalized = observer.lastFinalizedJHeight;
+  if (rawFrom > finalized + 1) throw new RuntimeAdapterError('E_BAD_QUERY', `CUSTODY_RESERVE_CURSOR_AHEAD:${rawFrom}:${finalized}`);
+  const finalizedHash = observer.jHistoryFinality?.tipBlockHash;
+  const tip = { height: finalized, blockHash: String(finalizedHash ?? '').toLowerCase() };
+  if (finalized === 0) return { observer, anchor: tip, fromHeight: rawFrom, toHeight: 0, items: [] };
+  if (rawFrom === finalized + 1) return { observer, anchor: tip, fromHeight: rawFrom, toHeight: finalized, items: [] };
+  if (!send || !observer.config.jurisdiction) throw new RuntimeAdapterError('E_INTERNAL', 'CUSTODY_RESERVE_RPC_UNAVAILABLE', true);
+  if (observer.jHistoryFinality?.finalizedThroughHeight !== finalized || !isNonZeroBytes32Hex(finalizedHash)) {
     throw new RuntimeAdapterError('E_INTERNAL', 'CUSTODY_RESERVE_ANCHOR_MISSING');
   }
+
+  const startHeight = rawFrom === 0 ? 1 : rawFrom;
+  const chainId = requireJurisdictionChainId(observer.config.jurisdiction.chainId);
+  const depository = observer.config.jurisdiction.depositoryAddress.toLowerCase();
+  const proven = ancestorsOf(ctx.env, `${chainId}:${depository}`);
+  const anchor = await choosePageAnchor(proven, send, tip, startHeight, limit, chainId);
+  // The walk down to this page is longer than one request may read. An empty page keeps the cursor where it is.
+  if (!anchor) return { observer, anchor: tip, fromHeight: startHeight, toHeight: startHeight - 1, items: [] };
+
+  const { height: tipHeight, blockHash: tipHash } = anchor;
   const toHeight = Math.min(tipHeight, startHeight + limit - 1);
   const range = await readAuthenticatedReceiptRange(send, startHeight, tipHeight, [depository], { chainId });
   const rangeTip = range.headers.at(-1);
-  if (!rangeTip || rangeTip.jHeight !== tipHeight || rangeTip.jBlockHash.toLowerCase() !== tipHash.toLowerCase()) {
+  if (!rangeTip || rangeTip.jHeight !== tipHeight || rangeTip.jBlockHash.toLowerCase() !== tipHash) {
+    proven.clear();
     throw new RuntimeAdapterError('E_INTERNAL', 'RESERVE_TIP_ANCHOR_MISMATCH');
   }
   const expectedHash = new Map(range.headers.map(h => [h.jHeight, h.jBlockHash.toLowerCase()]));
@@ -443,5 +361,5 @@ export async function readReservePage(
     for (let d = log.blockNumber + 1; d <= tipHeight; d++) descendants.push(await loadHeader(d));
     items.push({ evidence: { header, proof: log.receiptProof, ...(descendants.length ? { descendants } : {}) }, encodedBatch });
   }
-  return { observer, fromHeight: startHeight, toHeight, items };
+  return { observer, anchor, fromHeight: startHeight, toHeight, items };
 }

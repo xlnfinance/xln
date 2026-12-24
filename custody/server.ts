@@ -118,6 +118,8 @@ const applyHubAllowlist = <T extends { hubEntityIds: string[] }>(observer: T): T
 const JOURNAL_ACTIVE_SYNC_MS = 1000;
 const JOURNAL_IDLE_SYNC_MS = 1000;
 const JOURNAL_ERROR_SYNC_MS = 1000;
+const RESERVE_CATCH_UP_MS = 250;
+const RESERVE_ERROR_MAX_MS = 60_000;
 
 if (!simulation) {
   if (!CUSTODY_ENTITY_ID) {
@@ -203,6 +205,7 @@ let lastSyncOkAt = 0;
 let lastSyncError: string | null = null;
 let lastObservedAnchor: { height: number; chainId: number | null; depository: string | null } | null = null;
 let lastReserveSyncOkAt: number | null = null;
+let reserveSyncFailures = 0;
 let lastReserveSyncError: string | null = null;
 const journal = new JournalGate();
 let syncTimer: ReturnType<typeof setTimeout> | null = null;
@@ -464,11 +467,13 @@ const observeFinalizedJHeight = (obs: FinalityObserverView): void => {
   lastObservedAnchor = { height, chainId, depository };
 };
 
-const syncReserveDeposits = async (): Promise<boolean> => {
+type ReserveSync = 'waiting' | 'behind' | 'done';
+
+const syncReserveDeposits = async (): Promise<ReserveSync> => {
   const obs = await daemon.getReserveObserver(CUSTODY_ENTITY_ID, undefined, hubIdsArg);
-  if (stopping) return false;
+  if (stopping) return 'waiting';
   if (!hasValidFinalizedAnchor(obs.observerState)) {
-    return false;
+    return 'waiting';
   }
   const initialStackKey = bindReserveObserverDomain(store, obs.observerState);
   observeFinalizedJHeight(obs);
@@ -483,7 +488,7 @@ const syncReserveDeposits = async (): Promise<boolean> => {
   }
   const cursor = reserveCursorHeight(store);
   const page = await daemon.getReservePage(CUSTODY_ENTITY_ID, cursor + 1, hubIdsArg);
-  if (stopping) return false;
+  if (stopping) return 'waiting';
   if (
     !hasValidFinalizedAnchor(page.observer.observerState) ||
     !Number.isSafeInteger(page.fromHeight) ||
@@ -503,7 +508,7 @@ const syncReserveDeposits = async (): Promise<boolean> => {
   observeFinalizedJHeight(page.observer);
   const itemObserver = applyHubAllowlist(page.observer);
   for (const item of page.items) {
-    const batch = await verifyHankoBatchReceipt(page.observer.observerState, item.evidence);
+    const batch = await verifyHankoBatchReceipt(page.observer.observerState, item.evidence, page.anchor);
     let transfer: ReturnType<typeof decodeVerifiedReserveTransfer>;
     try {
       transfer = decodeVerifiedReserveTransfer(batch, item.encodedBatch, itemObserver);
@@ -519,14 +524,14 @@ const syncReserveDeposits = async (): Promise<boolean> => {
       custodyLog.warn('reserve.hub_filtered', { eventKey: transfer.eventKey, hubEntityId: transfer.hubEntityId });
       continue;
     }
-    if (stopping) return false;
+    if (stopping) return 'waiting';
     recordReserveTransfer(store, transfer);
   }
-  if (stopping) return false;
+  if (stopping) return 'waiting';
   store.claimTaggedPendingDeposits();
   store.creditWaitingDeposits();
   advanceReserveCursorHeight(store, page.toHeight);
-  return true;
+  return page.toHeight < page.observer.observerState.lastFinalizedJHeight ? 'behind' : 'done';
 };
 
 const scheduleReserveSync = (delayMs: number): void => {
@@ -541,21 +546,26 @@ const scheduleReserveSync = (delayMs: number): void => {
 const syncReserveLoop = async (): Promise<void> => {
   if (simulation || reserveSyncInFlight || stopping) return;
   reserveSyncInFlight = true;
+  let delay = JOURNAL_IDLE_SYNC_MS;
   try {
-    const completed = await syncReserveDeposits();
-    if (completed && !stopping) {
+    const result = await syncReserveDeposits();
+    if (result !== 'waiting' && !stopping) {
       lastReserveSyncOkAt = Date.now();
       lastReserveSyncError = null;
     }
+    reserveSyncFailures = 0;
+    if (result === 'behind') delay = RESERVE_CATCH_UP_MS;
   } catch (reserveError) {
     if (!stopping) {
       const reason = reserveError instanceof Error ? reserveError.message : String(reserveError);
       if (reason !== lastReserveSyncError) custodyLog.error('reserve.sync_failed', { reason });
       lastReserveSyncError = reason;
+      delay = Math.min(RESERVE_ERROR_MAX_MS, JOURNAL_IDLE_SYNC_MS * 2 ** reserveSyncFailures);
+      reserveSyncFailures += 1;
     }
   } finally {
     reserveSyncInFlight = false;
-    scheduleReserveSync(JOURNAL_IDLE_SYNC_MS);
+    scheduleReserveSync(delay);
   }
 };
 

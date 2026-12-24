@@ -456,7 +456,10 @@ export class DaemonRpcClient {
     if (
       page.fromHeight !== fromHeight ||
       page.toHeight < 0 ||
-      page.toHeight > observer.observerState.lastFinalizedJHeight ||
+      !Number.isSafeInteger(page.anchor?.height) ||
+      typeof page.anchor.blockHash !== 'string' ||
+      page.anchor.height > observer.observerState.lastFinalizedJHeight ||
+      page.toHeight > page.anchor.height ||
       (page.items.length === 0 ? page.toHeight < page.fromHeight - 1 : page.toHeight < page.fromHeight)
     ) {
       throw new RuntimeAdapterError(
@@ -467,7 +470,7 @@ export class DaemonRpcClient {
     if (hubIds !== undefined) {
       const allowed = new Set(hubIds.map(id => normalizeEntityId(id, 'reserve hub entityId is invalid')));
       if (allowed.size === 0) {
-        return { observer: { ...observer, hubEntityIds: [] }, fromHeight: page.fromHeight, toHeight: page.toHeight, items: page.items };
+        return { observer: { ...observer, hubEntityIds: [] }, anchor: page.anchor, fromHeight: page.fromHeight, toHeight: page.toHeight, items: page.items };
       }
       if (observer.hubEntityIds.some(id => !allowed.has(id.toLowerCase()))) {
         throw new RuntimeAdapterError('E_INTERNAL', 'reserve observer hub entityId not in allowlist');
@@ -475,6 +478,7 @@ export class DaemonRpcClient {
     }
     return {
       observer,
+      anchor: page.anchor,
       fromHeight: page.fromHeight,
       toHeight: page.toHeight,
       items: page.items,
