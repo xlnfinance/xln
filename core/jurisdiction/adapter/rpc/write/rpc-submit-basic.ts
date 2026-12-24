@@ -5,6 +5,13 @@ import type { JEvent, JSubmitResult } from '../../types';
 
 const submitLog = createStructuredLogger('jadapter.rpc');
 
+export const logDebtEnforcementFailure = (entityId: string, tokenId: number, error: unknown): void =>
+  submitLog.error('debt_enforcement.failed', {
+    entityId,
+    tokenId,
+    error: error instanceof Error ? error.message : String(error),
+  });
+
 export const submitDebtEnforcement = async (
   jTx: Extract<JTx, { type: 'debtEnforcement' }>,
   enforceDebts: (
@@ -28,11 +35,7 @@ export const submitDebtEnforcement = async (
     await enforceDebts(entityId, tokenId, maxIterations);
     return { success: true };
   } catch (error) {
-    submitLog.error('debt_enforcement.failed', {
-      entityId,
-      tokenId,
-      error: error instanceof Error ? error.message : String(error),
-    });
+    logDebtEnforcementFailure(entityId, tokenId, error);
     return makeJAdapterFailureResult(error);
   }
 };

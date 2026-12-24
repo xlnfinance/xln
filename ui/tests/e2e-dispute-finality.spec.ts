@@ -373,6 +373,48 @@ for (const shortfall of [false, true])
           'Closed after dispute',
         );
         await expect(page.getByRole('region', { name: 'Test money faucet' })).toContainText('closed after a dispute');
+        await flowStep('Choose the closed hub again: the wallet says why it cannot be opened.');
+        await page.getByTestId('home-open-account').click();
+        await page.getByTestId('open-account-target').fill(hubId);
+        await expect(page.getByTestId('open-account-existing')).toContainText('closed after a dispute');
+        await expect(page.getByTestId('open-account-submit')).toBeDisabled();
+        await page.getByTestId('sheet-close').click();
+        const openDebt = shortfall ? 30_000_000n : 0n;
+        if (shortfall) {
+          await flowStep('Collect the unpaid part of the claim from the hub.');
+          const collect = page.getByTestId('debt-collect-USDC');
+          const openAssets = async () => {
+            await page.getByTestId('nav-manage').locator('visible=true').first().click();
+            await page.getByTestId('manage-assets').click();
+          };
+          await openAssets();
+          await collect.click();
+          await expect(page.getByRole('alert').filter({ hasText: 'The debt stays open.' })).toBeVisible(WAIT);
+          expect((await readState(page, hubId)).incomingDebt).toBe('50000000');
+          // The hub's reserve gets 20 USDC again; here the only free money of the stand is the wallet's own.
+          await page.getByTestId('nav-home').locator('visible=true').first().click();
+          await page.getByTestId('home-move').click();
+          await page.getByTestId('move-from-reserve').click();
+          await page.getByTestId('move-to-reserve').click();
+          await page.getByTestId('move-recipient-summary').click();
+          await page.getByPlaceholder('0x… entity id').fill(hubId);
+          await page.getByTestId('move-amount').fill('20');
+          await page.getByTestId('move-now').click();
+          await expect.poll(() => contract._reserves(hubId, 1), WAIT).toBe(20_000_000n);
+          await expect.poll(async () => (await readState(page, hubId)).batch.sent, WAIT).toBe(false);
+          await openAssets();
+          await collect.click();
+          await expect
+            .poll(async () => {
+              const s = await readState(page, hubId);
+              return [s.incomingDebt, s.reserve];
+            }, WAIT)
+            .toEqual([openDebt.toString(), paid.toString()]);
+          await expect(page.getByRole('status').filter({ hasText: 'paid from its reserve' })).toBeVisible(WAIT);
+          await expect(page.getByTestId('debt-group-in-USDC')).toContainText('30.00');
+          expect(await contract._reserves(hubId, 1)).toBe(0n);
+          await page.getByTestId('nav-home').locator('visible=true').first().click();
+        }
         const externalBefore = await externalUsdc(contract, funded.signerId, provider);
         await flowStep('Take the money out to an outside address.');
         await page.getByTestId('home-move').click();
@@ -389,13 +431,13 @@ for (const shortfall of [false, true])
           expect([restored.status, restored.reserve, restored.incomingDebt, restored.dispute]).toEqual([
             'disputed',
             '0',
-            '50000000',
+            openDebt.toString(),
             null,
           ]);
-          await expect(page.getByTestId('home-awaiting-repayment').locator('b')).toHaveText('$50.00');
+          await expect(page.getByTestId('home-awaiting-repayment').locator('b')).toHaveText('$30.00');
           await expect(page.getByTestId('home-risk').locator('strong')).toHaveText('$0.00');
           await expect(page.getByTestId('token-net-USDC')).toHaveText(netText, WAIT);
-          expect(decodeUint768(await contract.debtOutstanding(hubId, 1))).toBe(50_000_000n);
+          expect(decodeUint768(await contract.debtOutstanding(hubId, 1))).toBe(openDebt);
           expect(await externalUsdc(contract, funded.signerId, provider)).toBe(externalBefore + paid);
         }
         expect(errors, 'the wallet must keep running through withdrawal').toEqual([]);

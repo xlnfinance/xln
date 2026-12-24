@@ -1028,6 +1028,8 @@ describe('production swap load evidence', () => {
     });
     const core = compactEntityCoreForRemote(projectEntityCoreDoc(state));
     expect(decodeHubMinTradeSize(core)).toBe(10_000_001n);
+    // A Hub with a running dispute also shows when it finishes that dispute.
+    expect(decodeHubMinTradeSize({ ...core, crontabState: { tasks: new Map(), hooks: new Map() } })).toBe(10_000_001n);
     const { debtTotals: _debtTotals, ...withoutDebtTotals } = core;
     expect(() => decodeHubMinTradeSize(withoutDebtTotals))
       .toThrow('PRODUCTION_SWAP_LOAD_HUB_CORE_FIELDS_INVALID');

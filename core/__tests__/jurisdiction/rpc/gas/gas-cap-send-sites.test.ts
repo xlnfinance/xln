@@ -67,6 +67,7 @@ const SEND_SITES: Readonly<Record<string, readonly [count: number, bound: Bound]
   [`${ADAPTER}/rpc/write/rpc-write-methods.ts#debugFundReserves#mint`]: [1, 'delegate'],
   [`${ADAPTER}/rpc/write/rpc-write-methods.ts#debugFundReservesBatch#mint`]: [1, 'delegate'],
   [`${ADAPTER}/rpc/write/rpc-submit-basic.ts#submitDebtEnforcement#enforceDebts`]: [1, 'delegate'],
+  [`${ADAPTER}/rpc/write/rpc-submission.ts#createRpcSubmitTx#enforceDebts`]: [1, 'delegate'],
   [`${ADAPTER}/rpc/write/rpc-submit-basic.ts#submitMint#mint`]: [1, 'delegate'],
   [`${ADAPTER}/rpc/write/rpc-submit-entity-registry.ts#send#entityTransferTokens`]: [1, 'explicit'],
   [`${ADAPTER}/rpc/write/rpc-submit-entity-registry.ts#send#releaseControlShares`]: [1, 'explicit'],

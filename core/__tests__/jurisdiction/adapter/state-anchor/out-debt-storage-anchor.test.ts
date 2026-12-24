@@ -9,7 +9,15 @@ import { applyDebtCreated, applyDebtEnforced, applyDebtForgiven } from '../../..
 import { buildSingleSignerHanko, prepareSignedBatch } from '../../../../hanko/batch';
 import { encodeInt512 } from '../../../../protocol/crypto/abi-money';
 import { createJAdapter, createXlnJsonRpcProvider } from '../../../../jurisdiction/adapter';
-import type { JAdapter } from '../../../../jurisdiction/adapter/types';
+import type { JAdapter, JAdapterConfig } from '../../../../jurisdiction/adapter/types';
+import { createRpcChainIo } from '../../../../jurisdiction/adapter/rpc/rpc-chain-io';
+import { createRpcContractStack } from '../../../../jurisdiction/adapter/rpc/rpc-contract-stack';
+import { createRpcReceiptReaders } from '../../../../jurisdiction/adapter/rpc/rpc-receipts';
+import { createRpcSubmitTx } from '../../../../jurisdiction/adapter/rpc/write/rpc-submission';
+import { createRpcTransactionSequencer } from '../../../../jurisdiction/adapter/rpc/write/rpc-transaction-sequencer';
+import { createRpcWriteMethods } from '../../../../jurisdiction/adapter/rpc/write/rpc-write-methods';
+import { createEmptyEnv } from '../../../../runtime';
+import type { JTx } from '../../../../types/jurisdiction-runtime';
 import { computeAccountKey } from '../../../../jurisdiction/adapter/events/contract-codec';
 import { rawEventToJEvents } from '../../../../jurisdiction/adapter/events/j-event-payloads';
 import { decodeJEventLog } from '../../../../jurisdiction/machine/events/log-decoder';
@@ -335,6 +343,39 @@ const anchorStep = async (jAdapter: JAdapter, parties: Party[], debtor: Party, t
   return { anchor, states, out, queue: anchor.debtors.get(debtor.entityId)?.byToken.get(tokenId), active: anchor.debtors.get(debtor.entityId)?.activeDebts };
 };
 
+/** The submit path of a wallet on a live chain: its connection owns no key, only the person's signer can pay. */
+const walletSubmitTx = async (deployed: JAdapter): Promise<JAdapter['submitTx']> => {
+  const config: JAdapterConfig = {
+    mode: 'rpc',
+    chainId: CHAIN_ID,
+    rpcUrl: provider._getConnection().url,
+    watchOnly: true,
+    fromReplica: {
+      chainId: CHAIN_ID,
+      depositoryAddress: deployed.addresses.depository,
+      entityRegistryAddress: deployed.addresses.entityRegistry,
+      entityRegistryDeploymentBlock: deployed.entityRegistryDeploymentBlock,
+      contracts: { ...deployed.addresses },
+    },
+  };
+  const signer = new ethers.VoidSigner(ethers.ZeroAddress, provider);
+  const chainIo = createRpcChainIo(config, provider, signer);
+  const stack = await createRpcContractStack(config, provider, signer, chainIo);
+  const sequencer = createRpcTransactionSequencer({
+    provider,
+    primarySigner: signer,
+    usesEvmNonce: true,
+    buildFeeOverrides: chainIo.buildFeeOverrides,
+    waitForReceipt: chainIo.waitForReceipt,
+  });
+  const writes = createRpcWriteMethods({
+    config, provider, signer, chainIo, stack, sequencer, mintDebugEnabled: false, isQuiet: () => true,
+  });
+  return createRpcSubmitTx({
+    config, signer, watchOnly: true, chainIo, stack, sequencer, receipts: createRpcReceiptReaders(provider, stack), writes,
+  });
+};
+
 test('real enforcement, cursor advance, queue reset and index-0 reuse: every fold step equals hash-bound storage', async () => {
   const jAdapter = need(adapter, 'adapter');
   const depository = jAdapter.addresses.depository;
@@ -373,8 +414,34 @@ test('real enforcement, cursor advance, queue reset and index-0 reuse: every fol
   const debtIdA = need(created.out.find(entry => entry.creditor === a.entityId), 'debt A').debtId;
 
   // 300 inflow, enforced: A paid in full (entry deleted), B partially; cursor 1 of 2.
+  // B, a creditor, collects from its own wallet: the debtor signs nothing and B's key pays the gas.
   await jAdapter.debugFundReserves(debtor.entityId, tokenId, 300n);
-  await jAdapter.enforceDebts(debtor.entityId, tokenId, 0);
+  const submitTx = await walletSubmitTx(jAdapter);
+  const collect: JTx = {
+    type: 'debtEnforcement', entityId: debtor.entityId, data: { tokenId, maxIterations: 100n }, timestamp: 1,
+  };
+  const env = createEmptyEnv('creditor-wallet');
+  expect(await submitTx(collect, { env })).toMatchObject({
+    success: false, error: `JADAPTER_WATCH_ONLY_SIGNER_REQUIRED:debtEnforcement:${debtor.entityId}`,
+  });
+  const payer = new ethers.Wallet(b.wallet.privateKey);
+  const [, funder] = (await provider.send('eth_accounts', [])) as string[];
+  const gas = String(await provider.send('eth_sendTransaction', [{
+    from: need(funder, 'funder'), to: payer.address, value: ethers.toQuantity(ethers.parseEther('1')),
+  }]));
+  await provider.waitForTransaction(gas);
+  // The Runtime frame writer waits for this answer, so it must come while the payment is in no block yet.
+  await provider.send('evm_setAutomine', [false]);
+  try {
+    expect(await submitTx(collect, { env, signerPrivateKey: ethers.getBytes(payer.privateKey) })).toEqual({ success: true });
+    let sent = 0n;
+    while (sent === 0n) sent = BigInt(String(await provider.send('eth_getTransactionCount', [payer.address, 'pending'])));
+    expect(await provider.getTransactionCount(payer.address, 'latest')).toBe(0);
+    await provider.send('evm_mine', []);
+  } finally {
+    await provider.send('evm_setAutomine', [true]);
+  }
+  expect(await provider.getTransactionCount(payer.address, 'latest')).toBe(1);
   const partial = await step();
   expect(partial.queue).toEqual({ cursor: 1n, length: 2n, outstanding: 100n, entries: [{ index: 1, creditor: b.entityId, amount: 100n }] });
   expect(partial.active).toBe(1n);

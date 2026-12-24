@@ -566,6 +566,23 @@ const compactBookStateForView = (
   };
 };
 
+/**
+ * When the Entity itself next tries to finish each dispute on the page. A starter may have to wait past the recorded
+ * deadline, and only this wake names that moment. Every other hook stays with its owner: there may be thousands.
+ */
+const disputeWakesForView = (
+  entityId: string,
+  core: RuntimeAdapterEntityCoreDoc,
+  accounts: RuntimeAdapterAccountPage,
+): Pick<RuntimeAdapterEntityCoreDoc, 'crontabState'> => {
+  const hooks = accounts.items.flatMap((account) => {
+    if (!account.activeDispute) return [];
+    const hook = core.crontabState?.hooks.get(`dispute-deadline:${accountCounterpartyIdForView(entityId, account)}`);
+    return hook ? [[hook.id, hook] as const] : [];
+  });
+  return hooks.length > 0 ? { crontabState: { tasks: new Map(), hooks: new Map(hooks) } } : {};
+};
+
 export const compactViewPageForRemote = (entityId: string, view: {
   core: RuntimeAdapterEntityCoreDoc;
   accounts: RuntimeAdapterAccountPage;
@@ -575,7 +592,7 @@ export const compactViewPageForRemote = (entityId: string, view: {
   accounts: RuntimeAdapterAccountViewPage;
   books: RuntimeAdapterPortableBookPage;
 } => ({
-  core: compactEntityCoreForRemote(view.core),
+  core: { ...compactEntityCoreForRemote(view.core), ...disputeWakesForView(entityId, view.core, view.accounts) },
   accounts: {
     ...view.accounts,
     items: view.accounts.items.map((account) => compactAccountDocForView(

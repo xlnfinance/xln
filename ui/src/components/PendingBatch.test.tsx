@@ -19,7 +19,7 @@ const installBrowser = (): void => {
 
 test('a stuck sent batch can be re-sent while a new draft waits behind it', async () => {
   installBrowser();
-  const { PendingBatch } = await import('./PendingBatch');
+  const { PendingBatch, batchItems } = await import('./PendingBatch');
   const batch = { ...createEmptyBatch(), revealSecrets: [{ transformer: '0x', secret: '0x' }] };
   const render = (jBatchState: unknown) =>
     renderToStaticMarkup(
@@ -44,6 +44,20 @@ test('a stuck sent batch can be re-sent while a new draft waits behind it', asyn
     expect(quarantined).toContain('batch-remove-sent');
     expect(quarantined).not.toContain('Re-send');
   }
+  // Before signing, the person reads whom each dispute step is against.
+  const [first, second, third] = ['11', '22', '33'].map(byte => `0x${byte.repeat(32)}`) as [string, string, string];
+  const disputes = {
+    ...createEmptyBatch(),
+    disputeStarts: [{ counterentity: first }],
+    counterDisputes: [{ counterentity: second }],
+    disputeFinalizations: [{ counterentity: third }],
+  } as unknown as Parameters<typeof batchItems>[0];
+  const names = new Map([[first, 'Hub 1'], [second, 'Hub 2']]);
+  expect(batchItems(disputes, '0x44', names).map(({ title, detail }) => [title, detail])).toEqual([
+    ['Dispute start', 'against Hub 1'],
+    ['Dispute answer', 'to Hub 2'],
+    ['Dispute finalize', 'with 0x333333…3333'],
+  ]);
 });
 
 test('a missing fee names the coin of the network, the amount, the reason and the dispute deadline', async () => {

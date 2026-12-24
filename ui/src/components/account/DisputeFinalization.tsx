@@ -2,6 +2,8 @@ import type { DisputeView } from '../../runtime/financial/manage';
 
 type Props = {
   dispute: Pick<DisputeView, 'timeout' | 'finalizeQueued'>;
+  /** Unix milliseconds until which the contract refuses our finalization, once the challenge window is over. */
+  waitsUntil: number | null;
   finalizationReady: boolean;
   commandReady: boolean;
   commandReadyReason: string | null;
@@ -9,11 +11,16 @@ type Props = {
   onFinalize: () => void;
 };
 
-export function DisputeFinalization({ dispute, finalizationReady, commandReady, commandReadyReason, busy, onFinalize }: Props) {
+export function DisputeFinalization({ dispute, waitsUntil, finalizationReady, commandReady, commandReadyReason, busy, onFinalize }: Props) {
   const label = dispute.finalizeQueued ? 'Finalize already queued' : !commandReady ? 'Wallet commands paused'
-    : !finalizationReady ? 'Waiting for challenge window' : busy ? 'Queuing…' : 'Queue dispute finalize';
+    : waitsUntil !== null ? 'Waiting for the contract' : !finalizationReady ? 'Waiting for challenge window' : busy ? 'Queuing…' : 'Queue dispute finalize';
   return <>
     {dispute.timeout > 0 && <p className="note">Recorded challenge deadline · {new Date(dispute.timeout * 1000).toLocaleString()}</p>}
+    {waitsUntil !== null && !dispute.finalizeQueued && <p className="note" data-testid="dispute-waits-until">
+      The challenge window is over, but the contract gives more time first: the other side may still finish the
+      dispute, or a locked payment or swap may still be claimed. You can finalize from{' '}
+      {new Date(waitsUntil).toLocaleString()}. Your money stays safe in the contract until then.
+    </p>}
     <p className="note">
       {commandReady
         ? 'Keep this wallet unlocked, online and funded for gas so it can attempt finalization after the challenge deadline.'

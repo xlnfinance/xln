@@ -19,7 +19,7 @@ import {
   processBatchGasFloor,
   rpcLog,
 } from '../../rpc-public';
-import { submitDebtEnforcement, submitMint } from './rpc-submit-basic';
+import { logDebtEnforcementFailure, submitDebtEnforcement, submitMint } from './rpc-submit-basic';
 import {
   submitBoardActivation,
   submitControlBoardProposal,
@@ -483,7 +483,19 @@ export const createRpcSubmitTx = (
 ): JAdapter['submitTx'] => async (jTx, options) => {
   console.log(`📤 [JAdapter:rpc] submitTx type=${jTx.type} entity=${jTx.entityId.slice(-4)}`);
   if (jTx.type === 'debtEnforcement') {
-    return submitDebtEnforcement(jTx, context.writes.enforceDebts);
+    return submitDebtEnforcement(jTx, async (entityId, tokenId, maxIterations) => {
+      // A wallet's connection to a live chain owns no key, so the person who asks for the payment pays its gas.
+      const payer = context.watchOnly ? options.signerPrivateKey : undefined;
+      if (context.watchOnly && !payer) {
+        throw new Error(`JADAPTER_WATCH_ONLY_SIGNER_REQUIRED:debtEnforcement:${entityId}`);
+      }
+      const payment = context.writes.enforceDebts(entityId, tokenId, maxIterations, payer);
+      if (!payer) return payment;
+      // The Runtime frame writer waits for this answer, so it must not wait for a block of a live chain: until then
+      // the wallet could neither pay nor answer a dispute. The payer's nonce lane stays taken until the payment is
+      // mined. That a debt was paid is known from the chain's events, never from this answer.
+      void payment.catch((error: unknown) => logDebtEnforcementFailure(entityId, tokenId, error));
+    });
   }
   if (
     jTx.type === 'entityRegistryTransfer' ||

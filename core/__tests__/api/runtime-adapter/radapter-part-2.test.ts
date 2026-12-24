@@ -75,6 +75,7 @@ import type { RuntimeDbLike, StorageHead } from '../../../node/storage/types';
 import type { AccountReplica } from '../../../types/account';
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
 import type { EntityReplica } from '../../../entity/types';
+import type { ScheduledHook } from '../../../entity/scheduler/types';
 import type { RuntimeReplica, RuntimeInput } from '../../../runtime/types';
 
 import type { BookState } from '../../../books/swap';
@@ -372,7 +373,7 @@ test('runtime adapter preserves dispute preparation, observed finality and clear
   const env = makeEnv();
   const replica = env.state.eReplicas.get(`${entityId}:signer`);
   const account = replica?.state.accounts.get(counterpartyId);
-  if (!account) throw new Error('DISPUTE_VIEW_ACCOUNT_FIXTURE_MISSING');
+  if (!replica || !account) throw new Error('DISPUTE_VIEW_ACCOUNT_FIXTURE_MISSING');
   prepareAccountFixtureForGraph(account);
   const proofHash = `0x${'61'.repeat(32)}`;
   const counterCommitment = `0x${'62'.repeat(32)}`;
@@ -453,6 +454,21 @@ test('runtime adapter preserves dispute preparation, observed finality and clear
   });
   expect(observed.disputePrepare).toBeUndefined();
   expect(account.activeDispute?.starterInitialArguments).toBe(proofArguments);
+  // A starter may have to wait past the deadline. Of all wakes the page carries only this dispute's own.
+  const wake = {
+    id: `dispute-deadline:${counterpartyId}`, type: 'dispute_deadline' as const, triggerAt: 830_000, data: { accountId: counterpartyId },
+  };
+  replica.state.crontabState = {
+    tasks: new Map(),
+    hooks: new Map<string, ScheduledHook>([
+      [wake.id, wake],
+      ['watchdog', { id: 'watchdog', type: 'watchdog', triggerAt: 1, data: {} }],
+    ]),
+  };
+  const withWake = await resolveRuntimeAdapterRead<RuntimeAdapterViewFrame>(
+    { env }, 'view-frame', { entityId, accountsLimit: 1, booksLimit: 1 },
+  );
+  expect(withWake.activeEntity?.core.crontabState).toEqual({ tasks: new Map(), hooks: new Map([[wake.id, wake]]) });
   if (!account.activeDispute) throw new Error('DISPUTE_VIEW_OBSERVED_STATE_MISSING');
   Object.assign(account.activeDispute, {
     selectedCounterNonce: 15,

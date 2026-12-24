@@ -1,4 +1,6 @@
 import { expect, test } from 'bun:test';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { initJBatch } from '../../../../core/jurisdiction/machine/batch';
 import { addr, entity, makeJurisdiction, makeState } from '../../../../core/__tests__/helpers/cross-j';
 import { applyDebtCreated, applyDebtEnforced } from '../../../../core/entity/tx/j-events-observations/debt';
@@ -80,6 +82,60 @@ test('fully repaid debt stops reducing Move availability; missing debt never cre
   expect(after.activeEntity?.core.debtTotals.outgoing.has(1)).toBe(false);
   expect(reserveAvailable(after, 1)).toBe(100n);
   expect(reserveAvailable(after, 2)).toBe(0n);
+});
+
+test('a creditor collects from each debtor separately, and only less money owed counts as repaid', async () => {
+  // The command side of the module opens the wallet store, which reads the page it runs in.
+  const g = globalThis as Record<string, unknown>;
+  g['__XLN_UI_DIAGNOSTICS__'] ??= false;
+  g['document'] ??= {
+    documentElement: { dataset: {}, style: { setProperty: () => {}, removeProperty: () => {} } },
+    head: { appendChild: () => {} },
+    querySelector: () => null,
+    createElement: () => ({ rel: '', href: '' }),
+  };
+  g['localStorage'] ??= { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+  const { debtGroups, openDebtsByDebtor, stillOwed } = await import('./debts');
+  const otherDebtor = entity('33');
+  const state = makeState(creditor, addr('33'), makeJurisdiction('Ethereum', 31_337, 'dd', 'ee'));
+  for (const [index, from] of [debtor, otherDebtor].entries()) {
+    applyDebtCreated(state, {
+      type: 'DebtCreated',
+      blockNumber: 1,
+      transactionHash: `0x${'44'.repeat(32)}`,
+      data: { creditor, debtor: from, tokenId: 1, amount: '50', debtIndex: 0, debtSeq: String(index + 1) },
+    });
+  }
+  const [group] = debtGroups(frameFor(state)).owedToUs;
+  if (!group) throw new Error('INCOMING_DEBT_GROUP_MISSING');
+  const byDebtor = openDebtsByDebtor(group);
+  expect([...byDebtor.keys()].sort()).toEqual([debtor, otherDebtor].sort());
+  const debts = byDebtor.get(debtor) ?? [];
+  expect(stillOwed(frameFor(state), debts)).toBe(50n);
+  // A payment needs minutes on a live chain. Until it arrives only its own button is closed.
+  const [{ DebtRows, debtKey }, { useApp }] = await Promise.all([import('../../screens/Assets'), import('../store')]);
+  Object.assign(useApp.getInitialState(), { commandReady: true }); // static markup reads the initial store state
+  const names = new Map([[debtor, 'Hub 1'], [otherDebtor, 'Hub 2']]);
+  const awaited = [debtKey(group, debtor)];
+  const buttons = renderToStaticMarkup(createElement(DebtRows, { group, names, awaited, onEnforce: () => {} }))
+    .match(/<button[^>]*>[^<]*<\/button>/g) ?? [];
+  expect(buttons).toHaveLength(2);
+  expect(buttons.find(button => button.includes('Waiting for the payment'))).toContain('disabled');
+  expect(buttons.find(button => button.includes('Collect from Hub 2'))).not.toContain('disabled');
+  const enforced = (from: string, amountPaid: string, remainingAmount: string) =>
+    applyDebtEnforced(state, {
+      type: 'DebtEnforced',
+      blockNumber: 2,
+      transactionHash: `0x${'55'.repeat(32)}`,
+      data: { creditor, debtor: from, tokenId: 1, amountPaid, remainingAmount, newDebtIndex: remainingAmount === '0' ? 1 : 0 },
+    });
+  // Money from another debtor is not a payment of this debt.
+  enforced(otherDebtor, '50', '0');
+  expect(stillOwed(frameFor(state), debts)).toBe(50n);
+  enforced(debtor, '20', '30');
+  expect(stillOwed(frameFor(state), debts)).toBe(30n);
+  enforced(debtor, '30', '0');
+  expect(stillOwed(frameFor(state), debts)).toBe(0n);
 });
 
 test('Move MAX applies a signed debt release only at the settlement step and only to a known debt', () => {

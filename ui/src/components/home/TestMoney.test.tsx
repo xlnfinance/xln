@@ -98,6 +98,33 @@ test('a wallet without a hub account offers the choice instead of promising a co
   expect(html).not.toContain('Connecting your hub account');
 });
 
+test('a hub closed after a dispute stays in the picker with the reason, an open one is only named when it is typed', async () => {
+  ensureDom();
+  const { OpenAccountSheet, existingAccountNote } = await import('./OpenAccountSheet');
+  const jurisdiction = {
+    name: 'Test', chainId: 31337, depositoryAddress: '0x22'.padEnd(42, '0'), entityRegistryAddress: '0x33'.padEnd(42, '0'),
+  };
+  const [closed, open] = ['0xdfcb'.padEnd(66, '0'), '0xaaaa'.padEnd(66, '0')];
+  const wallet = {
+    ...mockWallet(true),
+    accounts: [
+      { counterpartyId: closed, label: 'Hub 1', isHub: true, disputed: true, dispute: 'closed' },
+      { counterpartyId: open, label: 'Hub 2', isHub: true, disputed: false, dispute: 'none' },
+    ],
+    hubs: new Set([closed, open]),
+    names: new Map([[closed, 'Hub 1'], [open, 'Hub 2']]),
+    summaries: [closed, open].map(entityId => ({ entityId, label: entityId, height: 1, jurisdiction })),
+    frame: { activeEntity: { core: { config: { jurisdiction } } } },
+  } as unknown as WalletView;
+  const html = renderToStaticMarkup(<OpenAccountSheet wallet={wallet} onClose={() => {}} />);
+  expect(html).toContain('Hub 1');
+  expect(html).toContain('Closed after a dispute, cannot be opened again');
+  expect(html).not.toContain('Hub 2');
+  expect(existingAccountNote({ label: 'Hub 1', disputed: true, dispute: 'closed' })).toContain('went to your reserve');
+  expect(existingAccountNote({ label: 'Hub 1', disputed: true, dispute: 'active' })).toContain('is in a dispute');
+  expect(existingAccountNote({ label: 'Hub 2', disputed: false, dispute: 'none' })).toContain('already have an account');
+});
+
 test('nextDemoRuntimeName increments Demo #N sequentially and shouldAutoResumeVault gates test runtimes', async () => {
   ensureDom();
   const [{ nextDemoRuntimeName, shouldAutoResumeVault }, { explainWalletError }] = await Promise.all([

@@ -81,6 +81,25 @@ export function disputeView(doc: DisputeAccountDoc | null | undefined, isLeft: b
 	return { phase: 'none', startedByUs: false, timeout: 0, observedOnChain: false, finalizeQueued: false, reason: '' };
 }
 
+/** The Entity retries within 30 seconds while a batch or a reveal is on its way. Only a later wake is the contract's own delay. */
+const ENTITY_RETRY_MS = 30_000;
+
+/**
+ * Unix milliseconds until which the contract refuses our finalization although the challenge window is over, or null.
+ * The starter waits longer when the other side answered or a locked payment may still be claimed. The Entity knows the
+ * exact moment and wakes itself at it.
+ */
+export function finalizeWaitsUntil(
+	core: Pick<NonNullable<RuntimeAdapterViewFrame['activeEntity']>['core'], 'timestamp' | 'crontabState'> | null | undefined,
+	counterpartyId: string,
+	timeout: number,
+): number | null {
+	const now = Number(core?.timestamp ?? 0);
+	if (timeout <= 0 || now < timeout * 1000) return null;
+	const wakeAt = core?.crontabState?.hooks.get(`dispute-deadline:${counterpartyId.toLowerCase()}`)?.triggerAt ?? 0;
+	return wakeAt > now + ENTITY_RETRY_MS ? wakeAt : null;
+}
+
 export type SettlementPhase = 'none' | 'awaiting_you' | 'awaiting_them' | 'ready' | 'submitted' | 'draft';
 
 export type SettlementView = {

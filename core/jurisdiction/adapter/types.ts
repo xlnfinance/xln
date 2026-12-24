@@ -171,7 +171,13 @@ export interface JAdapter {
   getDebts?(entityId: string, tokenId: number): Promise<Array<{ amount: bigint; creditor: string }>>;
   // Writes - Core Operations
   processBatch(entityId: string, encodedBatch: string, hankoData: string, nonce: bigint): Promise<JBatchReceipt>;
-  enforceDebts(entityId: string, tokenId: number, maxIterations?: number | bigint): Promise<void>;
+  /** Pay the Entity's debts from its reserve, oldest first. Anyone may: the key, when given, only pays the gas. */
+  enforceDebts(
+    entityId: string,
+    tokenId: number,
+    maxIterations?: number | bigint,
+    signerPrivateKey?: Uint8Array,
+  ): Promise<void>;
   /** Write a hash-ladder reveal into this chain's registry. Anyone may: the key only pays the gas. */
   registerHashLadderReveal(signerPrivateKey: Uint8Array, registration: HashLadderRegistration): Promise<string>;
 

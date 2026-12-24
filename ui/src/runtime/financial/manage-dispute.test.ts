@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { describeSettlementOp, disputeView } from './manage';
+import { describeSettlementOp, disputeView, finalizeWaitsUntil } from './manage';
 
 const LEFT = `0x${'11'.repeat(32)}`;
 const RIGHT = `0x${'22'.repeat(32)}`;
@@ -54,6 +54,26 @@ test('dispute lifecycle distinguishes preparation, its own batch, pending observ
     phase: 'active', startedByUs: true, timeout: 120, observedOnChain: true, finalizeQueued: true, reason: '',
   });
   expect(disputeView(observed, false).startedByUs).toBe(false);
+});
+
+test('after the window the wait is the moment the Entity set for itself, not its short retries', () => {
+  const timeout = 1_800_000_000;
+  const opensAt = (timeout + 86_400) * 1000;
+  const core = (timestamp: number, triggerAt: number): Parameters<typeof finalizeWaitsUntil>[0] => ({
+    timestamp,
+    crontabState: {
+      tasks: new Map(),
+      hooks: new Map([[`dispute-deadline:${RIGHT}`, {
+        id: `dispute-deadline:${RIGHT}`, type: 'dispute_deadline', triggerAt, data: { accountId: RIGHT },
+      }]]),
+    },
+  });
+  expect(finalizeWaitsUntil(core(timeout * 1000, opensAt), RIGHT, timeout)).toBe(opensAt);
+  expect(finalizeWaitsUntil(core(opensAt, opensAt), RIGHT, timeout)).toBeNull();
+  expect(finalizeWaitsUntil(core(timeout * 1000 - 1, opensAt), RIGHT, timeout)).toBeNull();
+  expect(finalizeWaitsUntil(core(timeout * 1000, timeout * 1000 + 1_000), RIGHT, timeout)).toBeNull();
+  expect(finalizeWaitsUntil(core(timeout * 1000, opensAt), OTHER, timeout)).toBeNull();
+  expect(finalizeWaitsUntil({ timestamp: timeout * 1000 }, RIGHT, timeout)).toBeNull();
 });
 
 test('describeSettlementOp distinguishes multiple open debts in the same token', () => {

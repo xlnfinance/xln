@@ -157,21 +157,24 @@ const createCoreWriteMethods = (
       }
     });
   },
-  async enforceDebts(entityId, tokenId, maxIterations = 100n) {
-    await context.sequencer.run(async () => {
+  async enforceDebts(entityId, tokenId, maxIterations = 100n, signerPrivateKey) {
+    const signer = signerPrivateKey
+      ? await context.chainIo.signerForPrivateKey(ethers.hexlify(signerPrivateKey))
+      : context.signer;
+    await context.sequencer.runFor(signer, async () => {
       try {
         await sendTypedTx(
           context,
           'enforceDebts',
-          context.stack.depository.enforceDebts,
+          context.stack.depository.connect(signer).enforceDebts,
           [entityId, BigInt(tokenId), BigInt(maxIterations)],
           {
-            txNonce: await context.sequencer.allocate(),
+            txNonce: await context.sequencer.allocateFor(signer),
             resetSignerNonce: false,
           },
         );
       } catch (error) {
-        await context.sequencer.reset();
+        await context.sequencer.resetFor(signer);
         throw error;
       }
     });

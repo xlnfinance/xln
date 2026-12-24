@@ -20,7 +20,7 @@ import { gossipProfile, knownHubRole } from '../../runtime/financial/roles';
 import { collateralPolicyInputs } from '../../runtime/financial/collateral-policy';
 import { parseAmount, shortId, amountInputText, signableAmount } from '../../runtime/format';
 import { getTokenMeta } from '../../runtime/token-meta';
-import type { WalletView } from '../../runtime/views';
+import type { AccountView, WalletView } from '../../runtime/views';
 import type { RuntimeAdapterEntitySummary } from '@xln/core/node/api/public/runtime-module';
 import { useAdapterRead, useSubmission } from '../../runtime/hooks';
 import { getAdapter, getEmbeddedEnv, requireAdapter } from '../../runtime/adapter';
@@ -28,6 +28,21 @@ import { resolveSiteBase } from '../../runtime/http';
 import { accountOpenedOrPending } from '../../runtime/hosted';
 import { prepareAccountRoutes } from '../../runtime/account-routes';
 import { getXLN } from '../../runtime/xln-loader';
+
+/** Why a counterparty this wallet already has an Account with cannot be opened. */
+export function existingAccountNote(account: Pick<AccountView, 'label' | 'disputed' | 'dispute'>): string {
+  if (account.dispute === 'closed') {
+    return (
+      `Your account with ${account.label} was closed after a dispute and cannot be opened again. ` +
+      'Your money from it went to your reserve. Anything still owed to you is under Debts in Manage → Assets. ' +
+      'Choose another counterparty.'
+    );
+  }
+  if (account.disputed) {
+    return `Your account with ${account.label} is in a dispute. Open it from Home to follow the dispute, or choose another counterparty.`;
+  }
+  return `You already have an account with ${account.label}. Open it from Home.`;
+}
 
 export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onClose: () => void }) {
   const mountedRef = useRef(true);
@@ -69,7 +84,8 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
   const [edited, setEdited] = useState<Partial<ReturnType<typeof collateralPolicyInputs>>>({});
   const { busy, submit } = useSubmission<'open'>();
   const meta = getTokenMeta(selectedTokenId);
-  const existing = new Set(wallet.accounts.map(account => account.counterpartyId));
+  const existing = new Map(wallet.accounts.map(account => [account.counterpartyId, account]));
+  const existingTarget = existing.get(targetId);
   const jurisdiction = wallet.frame?.activeEntity?.core.config.jurisdiction;
   const hubs = new Map(
     (directory ?? [])
@@ -90,8 +106,13 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
         .map(summary => summary.entityId.toLowerCase()),
     ]),
   ]
-    .filter(id => id && id !== wallet.entityId && !existing.has(id))
-    .sort((a, b) => Number(hubs.get(a)?.online === false) - Number(hubs.get(b)?.online === false));
+    // A closed Account stays in the list with its reason: a counterparty that only disappears looks like a fault.
+    .filter(id => id && id !== wallet.entityId && (!existing.has(id) || existing.get(id)?.dispute === 'closed'))
+    .sort(
+      (a, b) =>
+        Number(existing.has(a)) - Number(existing.has(b)) ||
+        Number(hubs.get(a)?.online === false) - Number(hubs.get(b)?.online === false),
+    );
   const expectsHub = hubs.has(targetId) || wallet.hubs.has(targetId);
   const offline = hubs.get(targetId)?.online === false;
   const compatibleTarget = sameJurisdictionIdentity(jurisdiction, target?.jurisdiction);
@@ -100,7 +121,7 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
     !offline &&
     (!expectsHub || verifiedHub) &&
     targetId !== wallet.entityId &&
-    !existing.has(targetId) &&
+    !existingTarget &&
     directory !== null;
 
   const openAccount = async (): Promise<void> => {
@@ -252,7 +273,9 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
               </span>
               <span className="hash">{shortId(id, 10, 6)}</span>
               {hub && <span className="s">{hubDirectoryLabel(hub)}</span>}
-              <span className="s">{counterpartyTerms(id)}</span>
+              <span className="s">
+                {existing.has(id) ? 'Closed after a dispute, cannot be opened again' : counterpartyTerms(id)}
+              </span>
             </button>
           );
         })}
@@ -276,7 +299,11 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
           {peerRead.error}
         </p>
       ) : null}
-      {offline ? (
+      {existingTarget ? (
+        <p className="note" role="alert" data-testid="open-account-existing">
+          {existingAccountNote(existingTarget)}
+        </p>
+      ) : offline ? (
         <p className="note" role="alert">
           This hub is offline.
         </p>

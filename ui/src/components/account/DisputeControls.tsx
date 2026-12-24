@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { formatUsd } from '../../runtime/format';
 import { accountSafety, formatDuration } from '../../runtime/financial/sovereignty';
-import { buildDisputeFinalizeTx, buildPrepareDisputeTx, disputeView } from '../../runtime/financial/manage';
+import { buildDisputeFinalizeTx, buildPrepareDisputeTx, disputeView, finalizeWaitsUntil } from '../../runtime/financial/manage';
 import type { AccountView, WalletView } from '../../runtime/views';
 import { sendEntityTxs } from '../../runtime/tx';
 import { useApp } from '../../runtime/store';
@@ -19,7 +19,9 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 	const [confirmDispute, setConfirmDispute] = useState(false);
 	const counterpartyId = account.counterpartyId;
 	const dispute = disputeView(account.doc, account.isLeft, wallet.frame?.activeEntity?.core?.jBatchState?.batch ?? null);
-	const finalizationReady = dispute.observedOnChain && dispute.timeout > 0 && Number(wallet.frame?.activeEntity?.core?.timestamp ?? 0) >= dispute.timeout * 1000;
+	const core = wallet.frame?.activeEntity?.core;
+	const waitsUntil = finalizeWaitsUntil(core, counterpartyId, dispute.timeout);
+	const finalizationReady = dispute.observedOnChain && dispute.timeout > 0 && Number(core?.timestamp ?? 0) >= dispute.timeout * 1000 && waitsUntil === null;
 	const send = (txs: Parameters<typeof sendEntityTxs>[2]) => sendEntityTxs(wallet.entityId, wallet.signerId, txs);
 	const run = async (label: string, work: () => Promise<void>) => {
 		setBusy(true);
@@ -40,9 +42,9 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 							<p className="state st-dispute" style={{ marginBottom: 10 }}>
 								Dispute {dispute.observedOnChain ? 'in Jurisdiction' : 'queued'} · started by {dispute.startedByUs ? 'you' : account.label}
 							</p>
-							<DisputeFinalization dispute={dispute} finalizationReady={finalizationReady} commandReady={commandReady}
+							<DisputeFinalization dispute={dispute} waitsUntil={waitsUntil} finalizationReady={finalizationReady} commandReady={commandReady}
 								commandReadyReason={commandReadyReason} busy={busy}
-								onFinalize={() => void run('Dispute finalization queued', async () => { await send([buildDisputeFinalizeTx(counterpartyId)]); })} />
+								onFinalize={() => void run('Finalization requested. This page shows whether it is queued or must wait.', async () => { await send([buildDisputeFinalizeTx(counterpartyId)]); })} />
 						</>
 					) : dispute.phase === 'queued' ? (
 						<>

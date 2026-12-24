@@ -14,8 +14,9 @@ import { useWallet } from '../runtime/views';
 import { requestFaucet, requestExternalWalletRefresh, type FaucetKind } from '../runtime/financial/external';
 import { nativeGasAsset, networkAddress } from '../runtime/financial/move';
 import { offersTestMoney } from '../runtime/financial/test-money';
-import { debtGroups, enforceDebts, type DebtGroup } from '../runtime/financial/debts';
+import { debtGroups, enforceDebts, openDebtsByDebtor, type DebtGroup } from '../runtime/financial/debts';
 import { getAdapter } from '../runtime/adapter';
+import type { DebtEntry } from '@xln/core/types/finance/debt';
 import { accountNetBalance } from '@xln/frontend/lib/utils/ui/accountBalance';
 
 /**
@@ -32,6 +33,8 @@ export function Assets() {
   const wallet = useWallet(entityId);
   const external = useApp(s => s.externalWallet);
   const [busy, setBusy] = useState<string | null>(null);
+  // A debt payment takes minutes on a live chain, so it closes its own button only, never the faucets or other debts.
+  const [awaitedDebts, setAwaitedDebts] = useState<readonly string[]>([]);
   const [faucetAmount, setFaucetAmount] = useState('100');
   const [faucetTokenId, setFaucetTokenId] = useState(1);
   const [faucetNotice, setFaucetNotice] = useState<{ kind: 'pending' | 'accepted' | 'error'; text: string } | null>(
@@ -62,7 +65,9 @@ export function Assets() {
   }, [hash]);
 
   const run = async (key: string, label: string, work: () => Promise<void>): Promise<void> => {
-    setBusy(key);
+    const debt = key.startsWith('debt-');
+    if (debt) setAwaitedDebts(keys => [...keys, key]);
+    else setBusy(key);
     if (key.startsWith('faucet-')) setFaucetNotice({ kind: 'pending', text: 'Requesting test money…' });
     try {
       await work();
@@ -74,7 +79,8 @@ export function Assets() {
       if (key.startsWith('faucet-')) setFaucetNotice({ kind: 'error', text });
       else toast(text, 'danger');
     } finally {
-      setBusy(null);
+      if (debt) setAwaitedDebts(keys => keys.filter(other => other !== key));
+      else setBusy(null);
     }
   };
 
@@ -197,26 +203,32 @@ export function Assets() {
                   there was collateral.
                 </p>
               ) : null}
-              {debts.owed.map(group => (
+              {[...debts.owed, ...debts.owedToUs].map(group => (
                 <DebtRows
-                  key={`out-${group.tokenId}`}
+                  key={`${group.direction}-${group.tokenId}`}
                   group={group}
                   names={wallet.names}
-                  busy={busy === `debt-${group.tokenId}`}
-                  onEnforce={() =>
-                    void run(`debt-${group.tokenId}`, 'Repayment from reserve queued', () =>
-                      enforceDebts({
-                        entityId: wallet.entityId,
-                        signerId: wallet.signerId,
-                        jurisdictionName: wallet.jurisdiction,
-                        tokenId: group.tokenId,
-                      }),
+                  awaited={awaitedDebts}
+                  onEnforce={(debtorId, debtorName, entries) =>
+                    void run(
+                      debtKey(group, debtorId),
+                      group.direction === 'out'
+                        ? 'Your reserve paid this debt. The list shows what is still open.'
+                        : `${debtorName} paid from its reserve. The money is in your reserve; the list shows what is still open.`,
+                      () =>
+                        enforceDebts({
+                          entityId: wallet.entityId,
+                          signerId: wallet.signerId,
+                          jurisdictionName: wallet.jurisdiction,
+                          debtorId,
+                          debtorName,
+                          tokenId: group.tokenId,
+                          tokenSymbol: getTokenMeta(group.tokenId).symbol,
+                          debts: entries,
+                        }),
                     )
                   }
                 />
-              ))}
-              {debts.owedToUs.map(group => (
-                <DebtRows key={`in-${group.tokenId}`} group={group} names={wallet.names} busy={false} />
               ))}
             </div>
           </div>
@@ -377,20 +389,25 @@ export function Assets() {
   );
 }
 
-function DebtRows({
+export const debtKey = (group: DebtGroup, debtorId: string): string =>
+  `debt-${group.direction}-${group.tokenId}-${debtorId}`;
+
+export function DebtRows({
   group,
   names,
-  busy,
+  awaited,
   onEnforce,
 }: {
   group: DebtGroup;
   names: Map<string, string>;
-  busy: boolean;
-  onEnforce?: () => void;
+  /** Keys of the debt payments that still wait for the chain. */
+  awaited: readonly string[];
+  onEnforce: (debtorId: string, debtorName: string, entries: DebtEntry[]) => void;
 }) {
   const commandReady = useApp(s => s.commandReady);
   const meta = getTokenMeta(group.tokenId);
   const open = group.entries.filter(entry => entry.remainingAmount > 0n);
+  const nameOf = (id: string): string => names.get(id.toLowerCase()) || shortId(id, 8, 4);
   return (
     <div style={{ marginTop: 10 }} data-testid={`debt-group-${group.direction}-${meta.symbol}`}>
       <div className="kv">
@@ -404,25 +421,35 @@ function DebtRows({
       {open.slice(0, 6).map(entry => (
         <div key={entry.debtId} className="kv">
           <span className="k">
-            #{entry.currentDebtIndex ?? entry.createdDebtIndex} ·{' '}
-            {names.get(String(entry.counterparty).toLowerCase()) || shortId(String(entry.counterparty), 8, 4)}
+            #{entry.currentDebtIndex ?? entry.createdDebtIndex} · {nameOf(String(entry.counterparty))}
           </span>
           <span className="v num" style={{ fontWeight: 400 }}>
             {formatMoney(entry.remainingAmount, meta.decimals)} of {formatMoney(entry.createdAmount, meta.decimals)}
           </span>
         </div>
       ))}
-      {group.direction === 'out' && onEnforce && group.outstanding > 0n ? (
+      {Array.from(openDebtsByDebtor(group), ([debtorId, entries]) => (
         <button
+          key={debtorId}
           type="button"
           className="btn ghost sm"
-          style={{ marginTop: 8 }}
-          disabled={busy || !commandReady}
-          onClick={onEnforce}
-          data-testid={`debt-enforce-${meta.symbol}`}
+          style={{ marginTop: 8, marginRight: 8 }}
+          disabled={awaited.includes(debtKey(group, debtorId)) || !commandReady}
+          onClick={() => onEnforce(debtorId, nameOf(debtorId), entries)}
+          data-testid={group.direction === 'out' ? `debt-enforce-${meta.symbol}` : `debt-collect-${meta.symbol}`}
         >
-          {busy ? 'Queuing…' : 'Pay down from reserve'}
+          {awaited.includes(debtKey(group, debtorId))
+            ? 'Waiting for the payment…'
+            : group.direction === 'out'
+              ? 'Pay down from reserve'
+              : `Collect from ${nameOf(debtorId)}`}
         </button>
+      ))}
+      {group.direction === 'in' && open.length > 0 ? (
+        <p className="note" style={{ marginTop: 8 }}>
+          Collecting takes what the debtor holds in its reserve now. Its oldest debts are paid first, and you pay the
+          network fee.
+        </p>
       ) : null}
     </div>
   );

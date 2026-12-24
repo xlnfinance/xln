@@ -51,9 +51,9 @@ export function batchItems(batch: JBatch, self: string, names: Map<string, strin
 	(batch.reserveToExternalToken ?? []).forEach((op, index) =>
 		items.push({ key: `r2e-${index}`, title: 'Reserve → Jurisdiction', detail: `${money(op.tokenId, op.amount)} to ${walletAddress(op.receivingEntity)}` }),
 	);
-	(batch.disputeStarts ?? []).forEach((_, index) => items.push({ key: `ds-${index}`, title: 'Dispute start', detail: 'jurisdiction proof' }));
-	(batch.counterDisputes ?? []).forEach((_, index) => items.push({ key: `cd-${index}`, title: 'Dispute answer', detail: 'jurisdiction proof' }));
-	(batch.disputeFinalizations ?? []).forEach((_, index) => items.push({ key: `df-${index}`, title: 'Dispute finalize', detail: 'jurisdiction proof' }));
+	(batch.disputeStarts ?? []).forEach((op, index) => items.push({ key: `ds-${index}`, title: 'Dispute start', detail: `against ${who(op.counterentity)}` }));
+	(batch.counterDisputes ?? []).forEach((op, index) => items.push({ key: `cd-${index}`, title: 'Dispute answer', detail: `to ${who(op.counterentity)}` }));
+	(batch.disputeFinalizations ?? []).forEach((op, index) => items.push({ key: `df-${index}`, title: 'Dispute finalize', detail: `with ${who(op.counterentity)}` }));
 	(batch.revealSecrets ?? []).forEach((_, index) => items.push({ key: `rs-${index}`, title: 'Claim a locked payment', detail: 'jurisdiction proof' }));
 	(batch.hashLadderRegistrations ?? []).forEach((_, index) => items.push({ key: `hl-${index}`, title: 'Cross-network swap', detail: 'registration' }));
 	return items;

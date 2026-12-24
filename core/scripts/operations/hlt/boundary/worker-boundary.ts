@@ -264,6 +264,7 @@ export const decodeHubCoreRecord = (value: unknown): Record<string, unknown> => 
       'hubRebalanceConfig',
       'paybookOpen',
       'metrics',
+      'crontabState',
     ],
     'PRODUCTION_SWAP_LOAD_HUB_CORE_FIELDS_INVALID',
   );
