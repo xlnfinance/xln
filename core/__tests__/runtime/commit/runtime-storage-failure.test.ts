@@ -9,6 +9,7 @@ import {
   createEmptyEnv,
   loadEnvFromDB,
 } from '../../../runtime';
+import { RuntimeFrameStorageError } from '../../../runtime/composition';
 import { createFrameExecutionState } from '../../../runtime/frame/intake/execution-state';
 import { handleRuntimeFrameStorageFailure } from '../../../runtime/frame/lifecycle/storage-failure';
 import { createRuntimeFrameTransaction } from '../../../runtime/frame/transaction';
@@ -81,6 +82,13 @@ const prepareCommitProof = (
 };
 
 describe('Runtime WAL storage failure boundary', () => {
+  test('keeps the name of a browser error, the only place that says the disk is full', () => {
+    expect(new RuntimeFrameStorageError('not-committed', new DOMException('write failed', 'QuotaExceededError')).message)
+      .toBe('RUNTIME_FRAME_STORAGE_NOT-COMMITTED:QuotaExceededError:write failed');
+    expect(new RuntimeFrameStorageError('not-committed', new Error('append rejected')).message)
+      .toBe('RUNTIME_FRAME_STORAGE_NOT-COMMITTED:append rejected');
+  });
+
   test('requires exact frame, Runtime root, and input', () => {
     const { frame, identity } = prepareCommitProof();
     expect(classifyRuntimeFrameCommitProof(frame, identity)).toBe('committed');

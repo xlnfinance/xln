@@ -1,4 +1,5 @@
 import { strict as assert } from 'node:assert';
+import { getBytes } from 'ethers';
 import type { EmbeddedRuntimeAdapter } from '../../../core/node/api/runtime-adapter/embedded';
 import { buildPaymentRuntimeInput } from '../../../core/node/api/payments/command';
 import { quoteHtlcPaymentRoute } from '../../../core/pathfinding/htlc-quote';
@@ -11,9 +12,13 @@ import type { EntityTx } from '../../../core/types/entity-tx';
 import { waitForRuntimeWorkDrained } from '../../../core/runtime';
 import { registerStructuredLogSink, type StructuredLogEvent } from '../../../core/support/logger';
 import { assertLendingCovenant, lendingExitAmount } from '../../../core/protocol/dispute/lending-covenant';
-import { hubs, users, replica, account, waitFor, type Party } from '../cross-swap-context';
+import { deriveSignerKeySync } from '../../../core/account/crypto';
+import { getLiveJAdapter } from '../../../core/runtime/j-submit/live-jadapters';
+import { buildBroadcastTx, buildExternalToReserveTx } from '../../../frontend/src/lib/components/Entity/account/entity-action-txs';
+import { hubSeed, hubs, users, replica, account, waitFor, type Party } from '../cross-swap-context';
+import { STAND_KEY } from './watchtower-stand-guard';
 
-// Same-jurisdiction launch flows on the native TVM hub: Pay, Swap and Lending.
+// Same-jurisdiction launch flows on the native TVM hub: Pay, Swap, Lending and Collateral.
 // Every party is bound to the native TVM Depository domain; nothing here is
 // Ethereum. Amounts are atomic units of the 6-decimal TVM registry tokens.
 export const hub = hubs[1], alice = users[1], bob = users[3];
@@ -28,6 +33,11 @@ export const LOAN = 2_500_000n;
 export const POSITION = 'lend-7a11ce0000000001';
 export const REQUEST = 'borrow-b0b0000000000001';
 const TERM_MS = 3_600_000;
+// More than the $500 at which the wallet asks for collateral and the hub takes free collateral back.
+const COLLATERAL_USD = 600_000_000n;
+const HUB_RESERVE = 1_000_000_000n;
+const COLLATERAL_FEE = 100_000n; // Ten US cents, the base fee of a hub.
+const HUB_TRX = 10_000_000_000n; // SUN, for the fees of the hub signer.
 // The replay assertion observes the proposer's `account` WARN through an
 // in-process sink. Worker-thread Account execution logs outside this sink, and
 // a raised level or scope filter suppresses it, so refuse to start without them.
@@ -213,4 +223,58 @@ export const lending = async (envs: Envs) => {
   return { domain, loanId: repaid.loanId, principal: LOAN, repaidAmount: repaid.repaidAmount, interest,
     repayFrame: { height: repayFrame.height, timestamp: repayFrame.timestamp }, exitAmount, duplicateHeight,
     savings: SAVINGS, start, after: positions(envs) };
+};
+
+/** Money that moves between the two sides of one Account, without a route or a fee. */
+const directPayment = (from: Party, to: Party, amount: bigint): EntityTx => ({
+  type: 'directPayment', data: { targetEntityId: to.entityId, tokenId: 1, amount,
+    route: [from.entityId, to.entityId], deliveryMode: 'direct' } });
+
+/**
+ * Nobody presses a button here: the wallet asks for collateral once the hub owes it more than its limit, the hub locks
+ * its own reserve on TRON, and after a payment back both sign that the hub takes the free part.
+ */
+export const collateral = async (envs: Envs) => {
+  const adapter = getLiveJAdapter(envs.hubEnv, hub.network);
+  assert(adapter?.mode === 'tron', 'Collateral must move on the native TVM adapter');
+  const token = (await adapter.getTokenRegistry()).find(entry => entry.tokenId === 1);
+  assert(token, 'TVM token 1 is not listed');
+  const foundation = getBytes(`0x${STAND_KEY}`);
+  await adapter.transferNative(foundation, hub.signerId, HUB_TRX);
+  await adapter.transferErc20(foundation, token.address, hub.signerId, HUB_RESERVE);
+  await adapter.approveErc20(deriveSignerKeySync(hubSeed, hub.name), token.address, adapter.addresses.depository, HUB_RESERVE);
+  const reserve = () => replica(envs.hubEnv, hub).state.reserves.get(1) ?? 0n;
+  const mined = () => !replica(envs.hubEnv, hub).state.jBatchState?.sentBatch;
+  await send(envs, hub, [
+    buildExternalToReserveTx({ contractAddress: token.address, amount: HUB_RESERVE, internalTokenId: 1 }), buildBroadcastTx(),
+  ]);
+  await waitFor('TVM hub reserve deposited', () => reserve() === HUB_RESERVE && mined(), 60_000);
+  await send(envs, bob, [{ type: 'extendCredit', data: { counterpartyEntityId: hub.entityId, tokenId: 1, amount: HUB_RESERVE } }]);
+  await waitFor('TVM hub may owe more', () => pairQuiet(envs, bob) &&
+    tokenView(envs.userEnv, bob, hub, 1).inCapacity >= COLLATERAL_USD);
+
+  const before = position(envs.userEnv, bob, hub, 1);
+  assert(before > 0n, 'The hub must still owe Bob after the take-back');
+  assert.equal(tokenView(envs.userEnv, bob, hub, 1).collateral, 0n);
+  const locked = before + COLLATERAL_USD - COLLATERAL_FEE;
+  await send(envs, hub, [directPayment(hub, bob, COLLATERAL_USD)]);
+  // Bob's claim is the same amount as before the deposit, and now all of it is covered on chain.
+  await waitFor('TVM hub debt covered by collateral', () => {
+    const view = tokenView(envs.userEnv, bob, hub, 1);
+    return pairQuiet(envs, bob) && mined() && view.outCollateral === locked && view.outPeerCredit === 0n &&
+      account(envs.userEnv, bob, hub)!.state.requestedRebalance.size === 0 && reserve() === HUB_RESERVE - locked;
+  }, 90_000);
+  assert.equal(await adapter.getCollateral(bob.entityId, hub.entityId, 1), locked);
+  assert.equal(await adapter.getReserves(hub.entityId, 1), HUB_RESERVE - locked);
+
+  const kept = locked - COLLATERAL_USD;
+  await send(envs, bob, [directPayment(bob, hub, COLLATERAL_USD)]);
+  await waitFor('TVM free collateral returned to the hub', () => {
+    const view = tokenView(envs.userEnv, bob, hub, 1);
+    return pairQuiet(envs, bob) && mined() && view.collateral === kept && view.outCollateral === kept &&
+      !account(envs.userEnv, bob, hub)!.state.settlementWorkspace && reserve() === HUB_RESERVE - kept;
+  }, 90_000);
+  assert.equal(await adapter.getCollateral(bob.entityId, hub.entityId, 1), kept);
+  assert.equal(await adapter.getReserves(hub.entityId, 1), HUB_RESERVE - kept);
+  return { fee: COLLATERAL_FEE, before, locked, kept, hubReserve: HUB_RESERVE - kept };
 };

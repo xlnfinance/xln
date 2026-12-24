@@ -81,7 +81,9 @@ class RuntimeFrameStorageError extends Error {
     readonly commitStatus: RuntimeFrameCommitStatus,
     cause: unknown,
   ) {
-    const message = cause instanceof Error ? cause.message : String(cause);
+    // A browser says only in the name of its error that the disk is full.
+    const message = !(cause instanceof Error) ? String(cause)
+      : cause.name === 'Error' ? cause.message : `${cause.name}:${cause.message}`;
     super(`RUNTIME_FRAME_STORAGE_${commitStatus.toUpperCase()}:${message}`, {
       cause,
     });

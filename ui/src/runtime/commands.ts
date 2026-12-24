@@ -19,6 +19,10 @@ const isBootstrapOnlyInput = (input: RuntimeInput): boolean =>
 export function haltSentence(): string {
   const env = getEmbeddedEnv();
   if (!env) return 'The node that runs this wallet has stopped. Its operator must restart it.';
+  const cause = env.infrastructure?.fatalDebugPayload?.message ?? '';
+  if (cause.includes('QuotaExceededError')) {
+    return 'This browser has no free space left, so the wallet stopped before signing anything else. Confirmed payments are saved on this device. Free some space on the disk, then reload. Do not clear the data of this site: it holds your wallet.';
+  }
   return 'This wallet hit an error and stopped before signing anything else. Confirmed payments are saved on this device. Reload to continue.';
 }
 

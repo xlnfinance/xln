@@ -53,6 +53,7 @@
     computeBrainVaultWorkerCap,
     isBrainVaultWasmMemoryError,
     nextBrainVaultWorkerCapAfterFailure,
+    readBrainVaultDevice,
   } from '#lib/brainvault/workers.ts';
   import {
     FACTOR_INFO,
@@ -230,23 +231,8 @@
   $: effectiveMultiplier = isValidMultiplier ? multiplier : 1;
   $: shardMemoryMb = (BRAINVAULT_V1.SHARD_MEMORY_KB * effectiveMultiplier) / 1024;
 
-  type NavigatorWithDeviceMemory = Navigator & { deviceMemory?: number };
-  const userAgent = typeof navigator !== 'undefined' ? navigator.userAgent : '';
-  const isAppleMobile = typeof navigator !== 'undefined' && (
-    /iPhone|iPad|iPod/i.test(userAgent)
-    || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
-  );
-  const isWebKitEngine = /AppleWebKit/i.test(userAgent);
-  const isIOSFamilyWebKit = isAppleMobile && isWebKitEngine;
-
-  // Device memory detection (navigator.deviceMemory gives GB, default 8GB if unavailable)
-  // Safari/iOS does not expose deviceMemory reliably and has much tighter WebContent limits.
-  const deviceMemoryGB = typeof navigator !== 'undefined'
-    ? ((navigator as NavigatorWithDeviceMemory).deviceMemory ?? (isIOSFamilyWebKit ? 2 : 8))
-    : 8;
-
   // Allow user to configure beyond hardwareConcurrency (they'll find sweet spot)
-  const hardwareCores = typeof navigator !== 'undefined' ? (navigator.hardwareConcurrency || 4) : 4;
+  const { hardwareConcurrency: hardwareCores, deviceMemoryGB, isWebKit: isIOSFamilyWebKit } = readBrainVaultDevice();
   const SHARD_MEMORY_MB = BRAINVAULT_V1.SHARD_MEMORY_KB / 1024;
   const BRAINVAULT_SHARD_TIME_STORAGE_KEY = 'xln-brainvault-ms-per-shard';
 

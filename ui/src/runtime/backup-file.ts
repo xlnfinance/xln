@@ -53,8 +53,9 @@ export function useBackupFile(wallet: Pick<WalletView, 'entityId' | 'frameHeight
       vaultId, fileName, size: bytes.byteLength, digest: sha256(bytes), height: bundle.height,
       exported: { runtimeId: String(env.runtimeId), entityId: wallet.entityId, height: wallet.frameHeight },
     });
+    // Not revoked: a phone asks the person first and reads the file only after the answer.
+    // The small encrypted file leaves memory when the page closes.
     anchor.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
   const verify = (file: File) => run(async () => {
     if (!current || file.size !== current.size || sha256(new Uint8Array(await file.arrayBuffer())) !== current.digest)

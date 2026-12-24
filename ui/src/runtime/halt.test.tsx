@@ -94,6 +94,10 @@ test('a halt, an ended access, a failed lock and a refused registration read as 
     expect(banner).toContain('Reload wallet</button>');
     expect(banner).not.toContain('HALTED_REQUIRES_OPERATOR');
     expect(new WalletCommandsPausedError('HALTED_REQUIRES_OPERATOR').message).toBe(haltSentence());
+    env.infrastructure.fatalDebugPayload.message =
+      'RUNTIME_MUTATION_FAILED_RELOAD_REQUIRED:RUNTIME_FRAME_STORAGE_NOT-COMMITTED:QuotaExceededError:write failed';
+    expect(haltSentence()).toContain('This browser has no free space left');
+    expect(haltSentence()).toContain('Do not clear the data of this site');
 
     // The key of a page that shows a remote node has an end; the page says so and how to go on.
     Object.assign(useApp.getInitialState(), { commandReadyReason: 'adapter-access-ended' });

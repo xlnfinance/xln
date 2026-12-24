@@ -12,6 +12,7 @@ import {
 	validateInputs,
 } from '../../../brainvault/src/core/index.ts';
 import { BRAINVAULT_MAX_SHARD_COUNT, shardRequestFingerprint } from '../../../brainvault/src/core/primitives/spec.ts';
+import { computeBrainVaultWorkerCap, readBrainVaultDevice } from '@xln/frontend/lib/brainvault/workers';
 import { acceptShard, createShardSlots, finalizeShards } from '../../../brainvault/src/native/shard-collector.ts';
 
 export type BrainvaultWork = {
@@ -58,8 +59,17 @@ export function workLabel({ shardCount, multiplier = 1 }: Pick<BrainvaultWork, '
 	return `${tier} · ${shards}${multiplier > 1 ? ` · memory ×${multiplier}` : ''}`;
 }
 
+/** A phone closes a page that takes too much memory. Fewer workers make the same wallet, only slower. */
 const browserWorkers = (shardCount: number, multiplier: number): number =>
-	Math.max(1, Math.min(navigator.hardwareConcurrency ? navigator.hardwareConcurrency - 1 : 2, shardCount, multiplier > 1 ? 2 : 4));
+	Math.max(1, Math.min(
+		navigator.hardwareConcurrency ? navigator.hardwareConcurrency - 1 : 2,
+		shardCount,
+		multiplier > 1 ? 2 : 4,
+		computeBrainVaultWorkerCap({
+			...readBrainVaultDevice(),
+			shardMemoryMB: (BRAINVAULT_V1.SHARD_MEMORY_KB * multiplier) / 1024,
+		}),
+	));
 
 /** Time of one real round on this device: every worker derives one shard at once, exactly as creation does. */
 export async function measureRound(signal: AbortSignal): Promise<number> {

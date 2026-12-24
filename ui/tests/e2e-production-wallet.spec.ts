@@ -247,12 +247,19 @@ test.describe('production wallet imports, funds 100, moves reserve, pays 25 and 
     test.setTimeout(FUNCTION_TIMEOUT);
     await flowStep('Save an encrypted backup file.');
     await home(page);
+    await expect(page.getByTestId('home-backup-save')).toBeVisible();
+    await expect(page.getByTestId('home-backup-browser'))
+      .toHaveCount(await page.evaluate(() => navigator.storage.persisted()) ? 0 : 1);
+    await page.clock.install();
     const [download] = await Promise.all([
       page.waitForEvent('download'),
       page.getByTestId('home-backup-save').click(),
     ]);
     const path = info.outputPath('encrypted-recovery.json');
     await download.saveAs(path);
+    // A phone reads the file only after the person agrees, so the page must still hold it later.
+    await page.clock.fastForward(10_000);
+    expect(await page.evaluate(async url => (await (await fetch(url)).text()).length, download.url())).toBeGreaterThan(0);
     await page.getByTestId('backup-check-file').setInputFiles(path);
     await expect(page.getByTestId('home-backup-state')).toContainText('Backed up');
     await context.close();

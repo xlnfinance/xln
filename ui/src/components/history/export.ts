@@ -12,8 +12,8 @@ function download(name: string, blob: Blob): void {
 	const link = document.createElement('a');
 	link.href = url;
 	link.download = name;
+	// Not revoked: a phone asks the person first and reads the file only after the answer.
 	link.click();
-	setTimeout(() => URL.revokeObjectURL(url), 1_000);
 }
 
 /** One record with its proof, amounts written as integers. */

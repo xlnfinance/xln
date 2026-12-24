@@ -223,7 +223,13 @@ try {
     const caseName = process.env['XLN_TRON_SAME_J_CASE'];
     if (!caseName || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(caseName)) throw new Error('NATIVE_SAME_J_CASE_REQUIRED');
     const caseData = `${data}/same-j/${caseName}`;
-    const nativeConfiguration = await Bun.file(`${data}/jurisdictions.json`).text();
+    const configuration = await Bun.file(`${data}/jurisdictions.json`).json();
+    const token = await Bun.file(`${data}/token.json`).json();
+    // A hub offers collateral only for a token with a committed dollar rate.
+    configuration.jurisdictions.native.tokens = {
+      USDT: { symbol: 'USDT', decimals: 6, tokenId: 1, address: token.evm.toLowerCase() },
+    };
+    const nativeConfiguration = JSON.stringify(configuration, null, 2);
     const caseConfiguration = `${caseData}/jurisdictions.json`;
     if (await Bun.file(caseConfiguration).exists()) {
       if ((await Bun.file(caseConfiguration).text()) !== nativeConfiguration)

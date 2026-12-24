@@ -30,11 +30,12 @@ import {
   pay,
   swap,
   lending,
+  collateral,
   send,
   type Envs,
 } from './same-j-steps';
 
-// Pay, same-J Swap and Lending between two sovereign Runtimes whose user and
+// Pay, same-J Swap, Lending and Collateral between two sovereign Runtimes whose user and
 // hub Entities all live on native TVM. Own a fresh Runtime namespace: no prior
 // Cross operation or EVM companion is required. Progress forbids blind retry.
 const data = resolve(
@@ -139,10 +140,11 @@ try {
     const payment = await timed('pay', () => pay(envs));
     const exchange = await timed('swap', () => swap(envs));
     const loan = await timed('lending', () => lending(envs));
+    const deposit = await timed('collateral', () => collateral(envs));
     for (const env of all) await runtime.stopJurisdictionWatchersAndWait(env);
     for (const env of all) assert(await runtime.waitForRuntimeWorkDrained(env, 10_000), 'Pending financial work');
     for (const env of all) assert(await runtime.stopRuntimeLoopAndWait(env, 10_000));
-    report = { chain, payment, swap: exchange, lending: loan };
+    report = { chain, payment, swap: exchange, lending: loan, collateral: deposit };
   }
   assert(getLiveJAdapter(userEnv, hub.network)?.mode === 'tron', 'Same-J restore must retain the native TVM adapter');
   const final = positions(envs);
@@ -171,7 +173,7 @@ try {
         final,
         anchors,
         scope:
-          'Private native TVM hub and users over authenticated sockets; bilateral credit claims, no on-chain movement in these flows',
+          'Private native TVM hub and users over authenticated sockets; Pay, Swap and Lending stay off chain, Collateral moves test tokens on chain',
       },
       2,
     ),

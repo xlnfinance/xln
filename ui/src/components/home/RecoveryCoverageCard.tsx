@@ -44,10 +44,20 @@ function useSilentTowers(): TowerCoverage[] {
   return silent;
 }
 
+/** Whether the browser promised to keep the data of this site. Without the promise it may delete the wallet by itself. */
+function useKeptByBrowser(): boolean {
+  const [kept, setKept] = useState(true);
+  useEffect(() => {
+    navigator.storage.persisted().then(setKept, error => console.error('[xln] the browser did not say whether it keeps the data', error));
+  }, []);
+  return kept;
+}
+
 export function RecoveryCoverageCard({ wallet, disputedCount }: { wallet: Pick<WalletView, 'entityId' | 'frameHeight'>; disputedCount: number }) {
   const navigate = useNavigate();
   const backup = useBackupState();
   const silent = useSilentTowers();
+  const kept = useKeptByBrowser();
   const backupFile = useBackupFile(wallet);
   if (!backup) return null;
   const tone = disputedCount > 0 ? 'danger' : backup.state === 'current' && silent.length === 0 ? 'protected' : 'warn';
@@ -69,6 +79,12 @@ export function RecoveryCoverageCard({ wallet, disputedCount }: { wallet: Pick<W
       <div className="side-box recovery-coverage-body">
         <strong data-testid="home-backup-state">{backup.label}</strong>
         <p className="note security-foot">{MEANING[backup.state]}</p>
+        {backup.state === 'current' || kept ? null : (
+          <p className="note security-foot" data-testid="home-backup-browser">
+            This browser may delete the wallet data by itself, when space runs short or after a week without a visit. Only a
+            backup brings your balance back then.
+          </p>
+        )}
         {backup.state === 'current' ? null : (
           <button
             type="button"

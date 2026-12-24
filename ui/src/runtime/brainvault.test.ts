@@ -42,6 +42,23 @@ for (const shardCount of [1, 10]) {
 	}, 120_000);
 }
 
+test('a device with little memory runs fewer workers and recovers the same wallet', async () => {
+	const fields = { hardwareConcurrency: 8, deviceMemory: 2 };
+	const own = Object.keys(fields).map(key => [key, Object.getOwnPropertyDescriptor(navigator, key)] as const);
+	for (const [key, value] of Object.entries(fields)) Object.defineProperty(navigator, key, { configurable: true, value });
+	try {
+		const workers = new Set<number>();
+		const result = await deriveBrainvaultMnemonic('alice', 'secret123456', customWork(4), progress => workers.add(progress.workers));
+		expect([...workers]).toEqual([2]);
+		expect(result.mnemonic).toBe(await coreOracleMnemonic('alice', 'secret123456', 4));
+	} finally {
+		for (const [key, descriptor] of own) {
+			if (descriptor) Object.defineProperty(navigator, key, descriptor);
+			else Reflect.deleteProperty(navigator, key);
+		}
+	}
+}, 120_000);
+
 test('browser-worker supports exact 2-shard custom work, multiplier > 1, and preserves exact name whitespace', async () => {
 	const twoShards = await deriveBrainvaultMnemonic('alice', 'secret123456', customWork(2));
 	expect(twoShards.mnemonic).toBe(await coreOracleMnemonic('alice', 'secret123456', 2));

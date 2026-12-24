@@ -4,6 +4,7 @@ import {
   computeBrainVaultWorkerCap,
   isBrainVaultWasmMemoryError,
   nextBrainVaultWorkerCapAfterFailure,
+  readBrainVaultDevice,
 } from '../../frontend/src/lib/brainvault/workers';
 
 describe('BrainVault worker sizing', () => {
@@ -14,6 +15,21 @@ describe('BrainVault worker sizing', () => {
       shardMemoryMB: 256,
       isWebKit: false,
     })).toBe(5);
+  });
+
+  test('sizes a phone by the memory it reports, and an iPhone, which reports none, by the smallest', () => {
+    const own = Object.getOwnPropertyDescriptor(globalThis, 'navigator')!;
+    const capOn = (device: object) => {
+      Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { hardwareConcurrency: 8, ...device } });
+      return computeBrainVaultWorkerCap({ ...readBrainVaultDevice(), shardMemoryMB: 256 });
+    };
+    try {
+      expect(capOn({ userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15' })).toBe(1);
+      expect(capOn({ userAgent: 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0', deviceMemory: 4 })).toBe(2);
+      expect(capOn({ userAgent: 'Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15', platform: 'MacIntel', maxTouchPoints: 0 })).toBe(5);
+    } finally {
+      Object.defineProperty(globalThis, 'navigator', own);
+    }
   });
 
   test('honors a persisted lower cap after browser memory pressure', () => {

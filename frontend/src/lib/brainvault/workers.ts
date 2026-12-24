@@ -15,6 +15,19 @@ const asPositiveInteger = (value: unknown): number | null => {
   return int > 0 ? int : null;
 };
 
+/** What this device reports about itself. iOS reports no memory and closes a page that takes too much of it. */
+export const readBrainVaultDevice = (): Pick<BrainVaultWorkerCapInput, 'hardwareConcurrency' | 'deviceMemoryGB' | 'isWebKit'> => {
+  if (typeof navigator === 'undefined') return { hardwareConcurrency: 4, deviceMemoryGB: 8, isWebKit: false };
+  const isAppleMobile = /iPhone|iPad|iPod/i.test(navigator.userAgent)
+    || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const isWebKit = isAppleMobile && /AppleWebKit/i.test(navigator.userAgent);
+  return {
+    hardwareConcurrency: navigator.hardwareConcurrency || 4,
+    deviceMemoryGB: (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? (isWebKit ? 2 : 8),
+    isWebKit,
+  };
+};
+
 export const isBrainVaultWasmMemoryError = (message: string): boolean =>
   /out of memory|cannot allocate|wasm memory|WebAssembly\.instantiate/i.test(message);
 

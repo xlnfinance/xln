@@ -100,7 +100,7 @@ export const parseMainnetPreflightArgs = (argv = process.argv.slice(2)): Mainnet
   return { dryRun, allowDirty, layer, keepTestArtifacts, outPath };
 };
 
-// Pay, same-J Swap and Lending (--same-j) plus Cross-swap on genuine TVM. Each phase
+// Pay, same-J Swap, Lending and automatic Collateral (--same-j) plus Cross-swap on genuine TVM. Each phase
 // consumes the ledger the previous one left, so the run needs a never-used stand path.
 const NATIVE_TRON_PHASES = ['deploy-graph', 'economic', 'runtime-import', 'cross-network', 'cross-swap', 'same-j', 'same-j-restore', 'watchtower', 'watchtower-restore', 'wallet-exit', 'cross-exit'];
 const NATIVE_TRON_FOUR_FLOWS = [
