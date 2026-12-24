@@ -28,6 +28,7 @@ test.describe('Wallet recovery guidance', () => {
 
       await page.getByRole('tab', { name: 'Mnemonic', exact: true }).click();
       await expect(page.getByRole('heading', { name: 'Create or restore from seed', exact: true })).toBeVisible();
+      await page.getByText('Recovery and security', { exact: true }).click();
       await expect(page.getByTestId('mnemonic-tradeoffs')).toBeVisible();
       await expect(page.getByText('Correct implementations generate high-entropy seeds locally', { exact: true })).toBeVisible();
       const rngIncident = page.getByRole('link', { name: 'Coldcard RNG incident', exact: true });

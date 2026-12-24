@@ -1,4 +1,4 @@
-import { expect, test } from '../../tests/global-setup.mts';
+import { expect, test } from '@playwright/test';
 
 const runtimeId = '0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266';
 const serverFingerprint = `0x${'cd'.repeat(32)}`;

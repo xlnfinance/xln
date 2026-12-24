@@ -355,6 +355,7 @@ export const FLOWS: readonly Flow[] = FLOW_GROUPS.flatMap(group => group.flows);
  */
 export const SVELTE_SPECS: readonly string[] = [
   'frontend/tests/brainvault-default.spec.ts',
+  'frontend/tests/brainvault-recovery-choice.spec.ts',
   'tests/e2e/payments/e2e-move.spec.ts::Svelte account to remote reserve credits the selected React wallet',
   'tests/e2e/runtime/e2e-active-tab-lock.spec.ts::second /app tab takes ownership and first becomes inactive',
   'tests/e2e/runtime/e2e-active-tab-lock.spec.ts::inactive tab stays inert until explicit active-lock claim',
@@ -370,7 +371,6 @@ export const SVELTE_SPECS: readonly string[] = [
 
 /** Browser specs that check something other than what a wallet user does, each with its reason. */
 export const OTHER_SPECS: Readonly<Record<string, string>> = {
-  'frontend/tests/brainvault-recovery-choice.spec.ts': 'BrainVault site',
   'frontend/tests/qa-panel.spec.ts': 'this control panel',
   'frontend/tests/qa-recordings.spec.ts': 'load test recordings',
   'frontend/tests/runtime-command-journal.spec.ts': 'remote operator commands',
