@@ -31,7 +31,7 @@ import {
   type ClientReportRecord,
 } from './client-reports';
 import type { RelayIncidentJournal } from './incident-journal';
-import { routeGraph, type RouteGraphs } from './route-graphs';
+import { routeGraph, type RouteGraphs } from './reads/route-graphs';
 
 // ---------------------------------------------------------------------------
 // Types

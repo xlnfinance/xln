@@ -4,11 +4,11 @@
  * always builds a new one: a person who has just opened an Account finds a route at once.
  */
 
-import type { NetworkGraph } from '../../../pathfinding/graph';
+import type { NetworkGraph } from '../../../../pathfinding/graph';
 import {
   buildRouteGraph, DEFAULT_ROUTE_TOKEN_ID, type GossipRouteToRequest,
-} from '../p2p/gossip/profile-batch';
-import type { RelayStore } from './store';
+} from '../../p2p/gossip/profile-batch';
+import type { RelayStore } from '../store';
 
 const REUSE_MS = 5_000;
 /** The default token has a place of its own that no other token can take. */

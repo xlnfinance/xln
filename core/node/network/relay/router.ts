@@ -18,7 +18,7 @@ import {
   registerClient,
   unregisterClient,
 } from './store';
-import { createReadBudgets, GOSSIP_READS_PER_SOCKET, gossipReadFloor, type ReadBudget } from './read-budget';
+import { createReadBudgets, GOSSIP_READS_PER_SOCKET, gossipReadFloor, type ReadBudget } from './reads/read-budget';
 import { parseProfile, type Profile } from '../../../entity/profile';
 import { verifyProfileSignature, type ProfileVerifyResult } from '../../../entity/profile/profile-signing';
 import { verifyHelloAuth, verifyRuntimeWsFrameAuth } from '../p2p/auth/hello-auth';

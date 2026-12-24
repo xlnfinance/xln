@@ -7,7 +7,7 @@ import { DaemonControlClient } from '../../../node/orchestrator/daemon-control';
 import { verifyDuringHubStartup } from '../../../node/orchestrator/hub/node/profile-verifier';
 import type { Profile } from '../../../entity/profile';
 import { reserveRelayUpgrade, type RelaySlot } from '../../../node/network/relay/admission';
-import { gossipReadFloor } from '../../../node/network/relay/read-budget';
+import { gossipReadFloor } from '../../../node/network/relay/reads/read-budget';
 import { forgetRelaySocketRuntimeId } from '../../../node/network/relay/router';
 import { createHelloChallengeRegistry } from '../../../node/network/p2p/auth/hello-challenge';
 import { handleSharedRelayMessage, handleSharedRelayPong } from '../../../node/network/relay/ws-handler';

@@ -4,7 +4,7 @@ import { resolveRequestClientIp } from '../../api/server/network/relay-direct';
 import { createFrameBudget } from '../p2p/direct-admission';
 import { MAX_WS_PREAUTH_MESSAGE_BYTES, resolveRuntimeWsMaxMessageBytes } from '../p2p/ws-protocol';
 import type { WebSocketSendResult } from '../websocket-send-result';
-import { createAddressReadBudgets, type ReadBudget } from './read-budget';
+import { createAddressReadBudgets, type ReadBudget } from './reads/read-budget';
 import type { RelayStore } from './store';
 
 const MiB = 1024 * 1024;

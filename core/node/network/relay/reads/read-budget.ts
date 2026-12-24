@@ -3,7 +3,7 @@
  * its wire form takes about 0.01 ms and 1.3 kB, so a price is a share of one core.
  */
 
-import type { GossipProfileBatchRequest } from '../p2p/gossip/profile-batch';
+import type { GossipProfileBatchRequest } from '../../p2p/gossip/profile-batch';
 import { needsRouteGraph, type RouteGraphStore } from './route-graphs';
 
 const WINDOW_MS = 60_000;
