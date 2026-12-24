@@ -151,6 +151,14 @@ export const resolveStorageWriterLockPath = (env: RuntimeReplica): string => {
 };
 
 const retainedStorageWriterLocks = new Map<string, StorageWriterLockBody>();
+/** Locks of reads that were given up. The writer that waited takes the lock over and keeps or releases it as its own. */
+const abandonedStorageReadLocks = new Map<string, StorageWriterLockBody>();
+
+const takeAbandonedReadLock = (lockPath: string): StorageWriterLockBody | null => {
+  const lock = abandonedStorageReadLocks.get(lockPath) ?? null;
+  abandonedStorageReadLocks.delete(lockPath);
+  return lock;
+};
 
 type StorageWriterLockBody = {
   owner: string;
@@ -549,12 +557,12 @@ const withDurableStorageLock = async <T>(
     }
   }
 
-  let acquired: StorageWriterLockBody | null = null;
+  let acquired = takeAbandonedReadLock(lockPath);
   const fs = await import('fs/promises');
   try {
     const path = await import('path');
     try {
-      acquired = await tryAcquireStorageWriterLock(env, lockPath, fs, path, options);
+      acquired ??= await tryAcquireStorageWriterLock(env, lockPath, fs, path, options);
     } catch (error) {
       if (storageWriterErrorCode(error) !== 'EEXIST') throw error;
 
@@ -593,8 +601,7 @@ const withDurableStorageLock = async <T>(
     }
 
     return await turn.run(fn, () => {
-      // The commit that goes on without this read needs the same durable lock. It inherits it.
-      if (acquired) retainedStorageWriterLocks.set(lockPath, acquired);
+      if (acquired) abandonedStorageReadLocks.set(lockPath, acquired);
       acquired = null;
     });
   } finally {
@@ -627,11 +634,13 @@ export const releaseRetainedStorageWriterLock = async (
 ): Promise<void> => {
   if (!nodeProcess) return;
   const lockPath = resolveStorageWriterLockPath(env);
+  // closeRuntimeDb drains the frame loop first, so no commit runs or waits here in a normal close. A writer at this
+  // point is a fault of the caller and stays loud. Running reads are waited for.
   const waiting = takeWriterTurn(lockPath);
   if (!waiting) throw storageWriterLockHeldError(lockPath, retainedStorageWriterLocks.get(lockPath) ?? null);
   const turn = await waiting;
   try {
-    const retained = retainedStorageWriterLocks.get(lockPath);
+    const retained = retainedStorageWriterLocks.get(lockPath) ?? takeAbandonedReadLock(lockPath);
     if (!retained) return;
     const fs = await import('fs/promises');
     await releaseStorageWriterLock(lockPath, retained, fs);

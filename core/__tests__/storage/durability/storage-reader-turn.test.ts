@@ -8,6 +8,7 @@ import {
   resolveStorageWriterLockPath,
   withRetainedStorageWriterLock,
   withStorageConsistentRead,
+  withStorageWriterLock,
 } from '../../../node/storage/runtime-dbs';
 import { iterateKeys } from '../../../node/storage/database/level';
 import {
@@ -142,6 +143,43 @@ for (const owned of [true, false]) {
     expect(await next).toBe(0);
   });
 }
+
+test('an import that takes over the lock of a read that was given up releases it at its end', async () => {
+  const stuck = gate();
+  const read = withStorageConsistentRead(env, 'stuck', () => stuck.passed);
+  const failure = read.catch(error => String(error));
+  await Bun.sleep(20);
+  let locked = false;
+  await withStorageWriterLock(env, async () => {
+    locked = existsSync(resolveStorageWriterLockPath(env));
+  }, { readGraceMs: 30 });
+  expect(await failure).toContain('STORAGE_READ_STUCK:stuck');
+  expect(locked).toBe(true);
+  expect(existsSync(resolveStorageWriterLockPath(env))).toBe(false);
+  stuck.open();
+  await Bun.sleep(20);
+  await withStorageWriterLock(env, async () => {});
+  expect(existsSync(resolveStorageWriterLockPath(env))).toBe(false);
+});
+
+test('every waiter counts from its own limit, also one that came before the read had started its work', async () => {
+  const stuck = gate();
+  const start = Date.now();
+  // No pause: the read holds the turn and still takes the durable lock when the commit joins the line.
+  const read = withStorageConsistentRead(env, 'early', () => stuck.passed);
+  const failure = read.catch(error => String(error));
+  const slow = gate();
+  const commit = withRetainedStorageWriterLock(env, () => slow.passed, { readGraceMs: 40 });
+  const patient = withStorageConsistentRead(env, 'patient', async () => 'read', { readWaitMs: 5_000 });
+  expect(await failure).toContain('STORAGE_READ_STUCK:early');
+  expect(Date.now() - start).toBeLessThan(2_000);
+  const hasty = withStorageConsistentRead(env, 'hasty', async () => {}, { readWaitMs: 40 });
+  await expect(hasty).rejects.toThrow('STORAGE_READ_WAIT_TIMEOUT:hasty:behind=commit:ms=40');
+  slow.open();
+  await commit;
+  expect(await patient).toBe('read');
+  stuck.open();
+});
 
 test('a commit inside a read ends with the error of the read, not in an eternal wait', async () => {
   let committed = false;

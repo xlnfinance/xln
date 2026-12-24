@@ -17,6 +17,8 @@ export type LocalTurn = {
 type Holder = {
   /** Null for a writer. */
   reader: string | null;
+  /** Its own, never those of the holder before it. */
+  limits: LocalTurnLimits;
   /** Present only while the work of a read is running. */
   abandon?: () => void;
   timer?: ReturnType<typeof setTimeout>;
@@ -45,44 +47,44 @@ const lines = new Map<string, Line>();
 export const takeWriterTurn = (key: string, limits: LocalTurnLimits = {}): Promise<LocalTurn> | null => {
   const line = lines.get(key);
   if (line && (line.holder.reader === null || line.writer)) return null;
-  return takeTurn(key, { reader: null }, limits);
+  return takeTurn(key, { reader: null, limits });
 };
 
 export const takeReaderTurn = (key: string, reader: string, limits: LocalTurnLimits = {}): Promise<LocalTurn> =>
-  takeTurn(key, { reader }, limits);
+  takeTurn(key, { reader, limits });
 
-const takeTurn = (key: string, holder: Holder, limits: LocalTurnLimits): Promise<LocalTurn> => {
+const takeTurn = (key: string, holder: Holder): Promise<LocalTurn> => {
   const line = lines.get(key);
   if (!line) {
     lines.set(key, { holder, writer: null, readers: [] });
-    return Promise.resolve(createTurn(key, holder, limits));
+    return Promise.resolve(createTurn(key, holder));
   }
   return new Promise((resolve, reject) => {
     const waiter: Waiter = { holder, start: resolve, fail: reject };
     if (holder.reader === null) {
       line.writer = waiter;
-      limitRunningRead(line, limits);
+      limitRunningRead(line);
     } else {
       line.readers.push(waiter);
-      limitWait(key, waiter, limits);
+      limitWait(key, waiter);
     }
   });
 };
 
-const limitRunningRead = (line: Line, limits: LocalTurnLimits): void => {
+const limitRunningRead = (line: Line): void => {
   const { holder, writer } = line;
   if (!writer || !holder.abandon || holder.timer) return;
-  holder.timer = setTimeout(holder.abandon, limits.readGraceMs ?? STORAGE_READ_GRACE_MS);
+  holder.timer = setTimeout(holder.abandon, writer.holder.limits.readGraceMs ?? STORAGE_READ_GRACE_MS);
 };
 
-const limitWait = (key: string, waiter: Waiter, limits: LocalTurnLimits): void => {
+const limitWait = (key: string, waiter: Waiter): void => {
   const waitingFor = lines.get(key)?.holder;
-  const waitMs = limits.readWaitMs ?? STORAGE_READ_WAIT_MS;
+  const waitMs = waiter.holder.limits.readWaitMs ?? STORAGE_READ_WAIT_MS;
   waiter.holder.timer = setTimeout(() => {
     const line = lines.get(key);
     if (!line) return;
     if (line.holder !== waitingFor) {
-      limitWait(key, waiter, limits);
+      limitWait(key, waiter);
       return;
     }
     line.readers = line.readers.filter(other => other !== waiter);
@@ -94,7 +96,7 @@ const limitWait = (key: string, waiter: Waiter, limits: LocalTurnLimits): void =
   }, waitMs);
 };
 
-const createTurn = (key: string, holder: Holder, limits: LocalTurnLimits): LocalTurn => {
+const createTurn = (key: string, holder: Holder): LocalTurn => {
   const end = (): void => {
     const line = lines.get(key);
     if (line?.holder !== holder) return;
@@ -109,7 +111,7 @@ const createTurn = (key: string, holder: Holder, limits: LocalTurnLimits): Local
     clearTimeout(next.holder.timer);
     delete next.holder.timer;
     line.holder = next.holder;
-    next.start(createTurn(key, next.holder, limits));
+    next.start(createTurn(key, next.holder));
   };
   const run = <T>(work: () => Promise<T>, onAbandoned: () => void): Promise<T> => {
     const { reader } = holder;
@@ -133,7 +135,7 @@ const createTurn = (key: string, holder: Holder, limits: LocalTurnLimits): Local
         end();
       };
       const line = lines.get(key);
-      if (line) limitRunningRead(line, limits);
+      if (line) limitRunningRead(line);
       work().then(
         value => finish(() => resolve(value)),
         error => {
