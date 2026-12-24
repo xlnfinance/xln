@@ -68,7 +68,7 @@ fn market_fee_tuple_keeps_priority_distinct_from_total_cap() {
     )
     .unwrap();
     let record = submitter
-        .prepared_record("SimNet", "market-attempt", raw.clone())
+        .prepared_record("SimNet", "market-attempt", raw.clone(), None)
         .unwrap();
     let limits = record
         .fee_authorization
@@ -238,6 +238,119 @@ fn payer_authorization_matches_typescript_bytes_and_rejects_changed_authority() 
                 &serde_json::json!({"maxFeePerGasWei":max,"maxPriorityFeePerGasWei":"0"})
             )
             .is_err()
+        );
+    }
+}
+
+/// TypeScript reads the same rows in `j-submit-prepared-reconciliation.test.ts`.
+#[test]
+fn a_signed_price_is_the_ceiling_as_in_typescript() {
+    use crate::j_submit::{
+        CounterDisputeProof, HashLadderRegistration, HashLadderWitness, JBatch, JBatchFeeOverrides,
+        ProofBody, SecretReveal,
+    };
+    struct Holds;
+    impl crate::j_watcher::JsonRpc for Holds {
+        fn call(
+            &self,
+            method: &str,
+            _: serde_json::Value,
+        ) -> Result<serde_json::Value, crate::j_watcher::JWatcherError> {
+            assert_eq!(method, "eth_getTransactionByHash");
+            Ok(serde_json::json!({ "blockNumber": null }))
+        }
+    }
+    let rows: Vec<serde_json::Value> = serde_json::from_str(include_str!(
+        "../../../../../../fixtures/evm-fee-approval-v1.json"
+    ))
+    .unwrap();
+    assert_eq!(rows.len(), 7);
+    let key = [0x21; 32];
+    let price = |value: &serde_json::Value| U256::from_dec_str(value.as_str().unwrap()).unwrap();
+    let sign = |max_fee_per_gas| {
+        let tx = Eip1559Transaction {
+            chain_id: 31337,
+            nonce: 7,
+            to: [0x22; 20],
+            value: 0.into(),
+            data: vec![1],
+            gas_limit: 50000.into(),
+            max_fee_per_gas,
+            max_priority_fee_per_gas: 1.into(),
+        };
+        format!("0x{}", hex::encode(tx.sign(&key).unwrap().raw))
+    };
+    for row in rows {
+        let mut batch = JBatch::default();
+        match row["work"].as_str().unwrap() {
+            "transfer" => {}
+            "counterDispute" => batch.counter_disputes.push(CounterDisputeProof {
+                counterentity: [1; 32],
+                initial_nonce: 1.into(),
+                initial_proofbody_hash: [2; 32],
+                counter_nonce: 2.into(),
+                proposer_is_left: true,
+                counter_proofbody: ProofBody {
+                    watch_seed: [3; 32],
+                    left_response_seconds: 1,
+                    right_response_seconds: 1,
+                    offdeltas: vec![],
+                    token_ids: vec![],
+                    transformers: vec![],
+                },
+                sig: vec![1],
+            }),
+            "revealSecret" => batch.reveal_secrets.push(SecretReveal {
+                transformer: [0; 20],
+                secret: [0; 32],
+            }),
+            "hashLadderRegistration" => {
+                batch
+                    .hash_ladder_registrations
+                    .push(HashLadderRegistration {
+                        full_hash: [1; 32],
+                        partial_root: [2; 32],
+                        witness: HashLadderWitness {
+                            fill_ratio: 1,
+                            full_secret: [0; 32],
+                            reveals: [[0; 32]; 4],
+                        },
+                    })
+            }
+            work => panic!("unknown work {work}"),
+        }
+        let fees = row["approvedWei"].as_str().map(|price| JBatchFeeOverrides {
+            max_fee_per_gas_wei: Some(price.into()),
+            ..Default::default()
+        });
+        let approved = approved_fee(&batch, fees.as_ref()).unwrap();
+        let submitter = super::super::JSubmitter::new(
+            &Holds,
+            super::super::JSubmitConfig {
+                chain_id: 31337,
+                depository_address: [0x22; 20],
+                operator_private_key: key,
+                max_fee_per_gas: price(&row["configuredWei"]),
+                gas_headroom_bps: 12000,
+            },
+        )
+        .unwrap();
+        let raw = sign(price(&row["wireWei"]));
+        let record = submitter
+            .prepared_record("SimNet", "approval", raw.clone(), approved)
+            .unwrap();
+        let limits = record
+            .fee_authorization
+            .unwrap()
+            .validate("SimNet", "approval", &raw)
+            .unwrap();
+        assert_eq!(limits.max_fee_per_gas, price(&row["ceilingWei"]), "{row}");
+        let pending = [sign(price(&row["pendingWei"]))];
+        let stuck = submitter.find_stuck_wire(&pending, 1250, approved).unwrap();
+        assert_eq!(
+            Some(stuck.is_some()),
+            row["outbidsPending"].as_bool(),
+            "{row}"
         );
     }
 }

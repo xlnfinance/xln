@@ -97,6 +97,24 @@ impl EvmFeeLimits {
         max <= self.max_fee_per_gas && priority <= self.max_priority_fee_per_gas
     }
 }
+/// TS `approvedFeeWei`: the most per unit of gas that a person approved with the signature. Without a new approval
+/// the payer never offers more. An answer, a secret or a registration loses money when it comes after its deadline,
+/// so its fee still rises by itself.
+pub(crate) fn approved_fee(
+    batch: &crate::j_submit::JBatch,
+    overrides: Option<&crate::j_submit::JBatchFeeOverrides>,
+) -> Result<Option<U256>, JSubmitError> {
+    let hurries = !batch.counter_disputes.is_empty()
+        || !batch.hash_ladder_registrations.is_empty()
+        || !batch.reveal_secrets.is_empty();
+    overrides
+        .filter(|_| !hurries)
+        .and_then(|fees| fees.max_fee_per_gas_wei.as_deref())
+        .map(U256::from_dec_str)
+        .transpose()
+        .map_err(|_| JSubmitError::Transaction("max-fee-override"))
+}
+
 impl EvmFeeAuthorization {
     pub(crate) fn sign(
         jurisdiction: &str,

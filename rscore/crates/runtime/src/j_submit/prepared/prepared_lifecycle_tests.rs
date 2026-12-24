@@ -237,6 +237,7 @@ fn prepared_signed_batch_is_exact_idempotent_and_rejects_well_signed_wrong_inten
                 "SimNet",
                 &attempt.attempt_id,
                 format!("0x{}", hex::encode(tx.sign(&key).unwrap().raw)),
+                None,
             )
             .unwrap()
     };

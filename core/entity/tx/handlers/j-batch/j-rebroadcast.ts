@@ -6,7 +6,7 @@ import type { JTx } from '../../../../types/jurisdiction-runtime';
 import { requireUsableContractAddress } from '../../../../jurisdiction/machine/contract-address';
 import { prepareEntityTxState } from '../../../state-clone';
 import { addMessage } from '../../../frame-events';
-import { batchOpCount, cloneJBatch, computeBatchHankoHash, encodeJBatch, isBatchEmpty } from '../../../../jurisdiction/machine/batch';
+import { batchOpCount, cloneJBatch, computeBatchHankoHash, encodeJBatch, isBatchEmpty, type SentJBatch } from '../../../../jurisdiction/machine/batch';
 import {
   getJurisdictionConfigName,
   requireRuntimeJurisdictionConfigByName,
@@ -94,7 +94,7 @@ const buildRebroadcastJTx = (
   entityState: EntityState,
   signerId: string,
   batchGeneration: number,
-  gasBumpBps: number | undefined,
+  feeOverrides: SentJBatch['feeOverrides'],
   batch: ReturnType<typeof cloneJBatch>,
   batchHash: string,
   encodedBatch: string,
@@ -112,7 +112,7 @@ const buildRebroadcastJTx = (
       batchGeneration,
       batchSize: batchOpCount(batch),
       signerId,
-      ...(gasBumpBps !== undefined ? { feeOverrides: { gasBumpBps } } : {}),
+      ...(feeOverrides ? { feeOverrides: { ...feeOverrides } } : {}),
     },
     timestamp: entityState.timestamp,
   };
@@ -171,11 +171,14 @@ export async function handleJRebroadcast(
     encodedBatch,
     BigInt(sent.entityNonce),
   );
+  // Without a new approval the price that the person signed stays. An earlier raise is not repeated.
+  const approved = sent.feeOverrides?.maxFeePerGasWei ? sent.feeOverrides : undefined;
+  const feeOverrides = gasBumpBps === undefined ? approved : { gasBumpBps };
   const jTx = buildRebroadcastJTx(
     newState,
     signerId,
     batchGeneration,
-    gasBumpBps,
+    feeOverrides,
     rebroadcastBatch,
     batchHash,
     encodedBatch,

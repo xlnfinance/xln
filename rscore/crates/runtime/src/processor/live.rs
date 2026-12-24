@@ -1409,8 +1409,10 @@ fn submit_committed_attempt<'tx>(
         let signed = signed_nonces(replica, queued, chain_id, &operator_private_key)?;
         let superseded = superseded_batch_wires(replica, attempt)
             .map_err(|_| JSubmitError::Transaction("pending-outbox"))?;
+        let approved =
+            crate::j_submit::approved_fee(&attempt.sealed.batch, attempt.fee_overrides.as_ref())?;
         let payer_nonce = submitter
-            .find_stuck_wire(&superseded, replacement_bump_bps()?.max(1250))?
+            .find_stuck_wire(&superseded, replacement_bump_bps()?.max(1250), approved)?
             .unwrap_or_else(|| {
                 PayerNonce::From(signed.last().map_or(0, |nonce| nonce.saturating_add(1)))
             });
@@ -1427,6 +1429,7 @@ fn submit_committed_attempt<'tx>(
                 &attempt.jurisdiction_name,
                 &attempt.attempt_id,
                 raw.clone(),
+                approved,
             )?);
         }
         Ok(prepared)
@@ -1917,7 +1920,7 @@ mod tests {
         );
         let record = JSubmitter::new(&rpc, config)
             .unwrap()
-            .prepared_record("SimNet", "initial-attempt", raw.clone())
+            .prepared_record("SimNet", "initial-attempt", raw.clone(), None)
             .unwrap();
         let limits = record
             .fee_authorization

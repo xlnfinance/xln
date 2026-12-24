@@ -1863,7 +1863,7 @@ enum Send {
 
 fn broadcast(
     state: &mut EntityStateSlice,
-    fees: Option<JBatchFeeOverrides>,
+    mut fees: Option<JBatchFeeOverrides>,
     send: Send,
     authority: &EntityFrameAuthority,
     events: &mut Vec<EntityFrameEvent>,
@@ -1873,6 +1873,7 @@ fn broadcast(
     let timestamp = state.timestamp;
     let mut result = LocalEntityControlResult::default();
     let rebroadcast = send == Send::Again;
+    let bump = fees.as_ref().and_then(|fees| fees.gas_bump_bps);
     if send == Send::Automatic
         && let Some(lane) = state.j_batch_state.as_mut()
         && lane.sent_batch.is_some()
@@ -1974,8 +1975,13 @@ fn broadcast(
         sent.batch = batch;
         sent.batch_hash = hash;
         sent.encoded_batch = encoded;
-        if fees.is_some() {
-            sent.fee_overrides = fees.clone();
+        // Without a new approval the price that the person signed stays. An earlier raise is not repeated.
+        match &fees {
+            Some(_) => sent.fee_overrides.clone_from(&fees),
+            None => {
+                let approved = |fees: &&JBatchFeeOverrides| fees.max_fee_per_gas_wei.is_some();
+                fees = sent.fee_overrides.as_ref().filter(approved).cloned();
+            }
         }
     } else {
         batch_state.sent_batch = Some(SentJBatch {
@@ -2003,10 +2009,7 @@ fn broadcast(
     batch_state.broadcast_count = generation;
     batch_state.status = JBatchStatus::Sent;
     if rebroadcast {
-        let bump = fees
-            .as_ref()
-            .and_then(|fees| fees.gas_bump_bps)
-            .map_or_else(String::new, |bps| format!(" bump={bps}bps"));
+        let bump = bump.map_or_else(String::new, |bps| format!(" bump={bps}bps"));
         events.push(EntityFrameEvent::Status {
             message: format!("📤 Rebroadcast intent queued nonce={nonce}{bump}"),
         });
@@ -3917,6 +3920,53 @@ mod tests {
         send(100).expect("the rest of the reserve");
         let lane = state.j_batch_state.expect("lane");
         assert_eq!(lane.batch.reserve_to_reserve, vec![transfer(100)]);
+    }
+
+    /// TS `sending again without a new approval keeps the signed price`.
+    #[test]
+    fn sending_again_without_a_new_approval_keeps_the_signed_price() {
+        let approved = JBatchFeeOverrides {
+            max_fee_per_gas_wei: Some("30".into()),
+            max_priority_fee_per_gas_wei: Some("2".into()),
+            ..JBatchFeeOverrides::default()
+        };
+        let mut state = EntityStateSlice::empty(format!("0x{}", "11".repeat(32)), 99);
+        state.reserves.insert(1, BigInt::from(10));
+        let mut apply = |tx| {
+            let result = apply_local_entity_control_tx(
+                &mut state,
+                tx,
+                &mut Vec::new(),
+                &provider_authority(),
+                0,
+                &std::collections::BTreeMap::new(),
+            )
+            .expect("command");
+            result
+                .j_outputs
+                .into_iter()
+                .find_map(|output| match output {
+                    EntityJOutput::BatchIntent { fee_overrides, .. } => Some(fee_overrides),
+                    _ => None,
+                })
+        };
+        apply(LocalEntityControlTx::R2r {
+            receiving_entity: [0x22; 32],
+            token_id: 1,
+            amount: U256::from(7),
+        });
+        let sent = apply(LocalEntityControlTx::JBroadcast {
+            fee_overrides: Some(approved.clone()),
+            automatic: false,
+        });
+        assert_eq!(sent, Some(Some(approved.clone())));
+        let again = |gas_bump_bps| LocalEntityControlTx::JRebroadcast { gas_bump_bps };
+        assert_eq!(apply(again(None)), Some(Some(approved)));
+        let bump = JBatchFeeOverrides {
+            gas_bump_bps: Some(1250),
+            ..JBatchFeeOverrides::default()
+        };
+        assert_eq!(apply(again(Some(1250))), Some(Some(bump)));
     }
 
     #[test]

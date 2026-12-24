@@ -18,7 +18,7 @@ fn rejected_replacement_hash_survives_result_commit_restore_and_next_retry() {
     let (rpc, config, _) = live_submit_context(&replica, "SimNet", key).unwrap();
     let prepared = JSubmitter::new(&rpc, config)
         .unwrap()
-        .prepared_record("SimNet", &initial.attempt_id, raw)
+        .prepared_record("SimNet", &initial.attempt_id, raw, None)
         .unwrap();
     let original = apply_j_prepared_transaction(&mut replica, &prepared)
         .unwrap()
@@ -118,7 +118,7 @@ fn a_replaced_batch_leaves_its_wire_to_its_successor_until_the_entity_nonce_is_s
     let (rpc, config, _) = live_submit_context(&replica, "SimNet", key).unwrap();
     let prepared = JSubmitter::new(&rpc, config)
         .unwrap()
-        .prepared_record("SimNet", &attempt.attempt_id, raw.clone())
+        .prepared_record("SimNet", &attempt.attempt_id, raw.clone(), None)
         .unwrap();
     let signed = apply_j_prepared_transaction(&mut replica, &prepared)
         .unwrap()

@@ -1,8 +1,12 @@
+import { handleJBroadcast } from '../../../../entity/tx/handlers/j-batch/j-broadcast';
+import { createEmptyEnv } from '../../../../runtime';
+import { addr, entity, installJurisdictions, makeJurisdiction, makeState } from '../../../helpers/cross-j';
 import { handleJRebroadcast } from '../../../../entity/tx/handlers/j-batch/j-rebroadcast';
 import { validateRuntimeAdapterWireMessage } from '../../../../node/api/runtime-adapter/wire-schema';
 import { XLN_PROTOCOL_VERSION } from '../../../../protocol/version';
 import { requestBatchSpeedUp } from '../../../../../ui/src/runtime/financial/batch-fees';
 import { gasFee } from '../../../../../ui/src/components/GasChoice';
+import feeApproval from '../../../../../rscore/fixtures/evm-fee-approval-v1.json';
 import { createRpcSubmitTx } from '../../../../jurisdiction/adapter/rpc/write/rpc-submission';
 import { createRpcChainIo } from '../../../../jurisdiction/adapter/rpc/rpc-chain-io';
 import type { JFeeQuote } from '../../../../runtime/j-submit/evm/evm-replacement';
@@ -13,13 +17,13 @@ import { encodeBuffer, decodeBuffer } from '../../../../node/storage/codec/codec
 import { buildStorageRuntimeMachineSnapshot, restoreDurableRuntimeSnapshot } from '../../../../node/storage/wal/snapshot';
 import { validateDurableRuntimeMachineSnapshot } from '../../../../node/storage/wal/runtime-machine-schema';
 import { validateRuntimeTx } from '../../../../runtime/decode/runtime-tx';
-import { approvedFeeWei, authorizeEvmFeeLimits, authorizedEvmFeeLimits, initialEvmFeeLimits } from '../../../../runtime/j-submit/evm/evm-fee-authorization';
+import { approvedFeeWei, initialFeeCeilingWei, authorizeEvmFeeLimits, authorizedEvmFeeLimits, initialEvmFeeLimits } from '../../../../runtime/j-submit/evm/evm-fee-authorization';
 import { safeParse, safeStringify } from '../../../../protocol/serialization';
 import { prepareEvmFeeReplacement } from '../../../../runtime/j-submit/evm/evm-replacement';
 import { resolveRuntimeAdapterRead } from '../../../../node/api/runtime-adapter/resolve';
 import { describe, expect, test } from 'bun:test';
 import { ethers } from 'ethers';
-import { encodeJBatch, computeBatchHankoHash, createEmptyBatch, supersedeSentBatch } from '../../../../jurisdiction/machine/batch';
+import { encodeJBatch, computeBatchHankoHash, createEmptyBatch, initJBatch, batchAddReserveToReserve, supersedeSentBatch } from '../../../../jurisdiction/machine/batch';
 import { createSignerNonceSequencer } from '../../../../jurisdiction/adapter/rpc/write/rpc-transaction-sequencer';
 import { prepareDurableTransaction } from '../../../../jurisdiction/adapter/rpc/write/prepared/durable-transaction';
 import { findStuckWire, raiseFees } from '../../../../jurisdiction/adapter/rpc/write/prepared/stuck-wire';
@@ -1154,4 +1158,46 @@ test('an approved price binds no work that loses money after a deadline', () => 
   expect(approvedFeeWei({ batch: createEmptyBatch() })).toBeUndefined();
   const secret = { ...createEmptyBatch(), revealSecrets: [{ transformer: ethers.ZeroAddress, secret: ethers.ZeroHash }] };
   expect(approvedFeeWei({ batch: secret, feeOverrides })).toBeUndefined();
+});
+
+// Rust reads the same rows: `a_signed_price_is_the_ceiling_as_in_typescript`.
+test.each(feeApproval)('$name', async row => {
+  const batch = createEmptyBatch();
+  if (row.work === 'transfer') batch.reserveToReserve.push({ receivingEntity: ethers.ZeroHash, tokenId: 1, amount: 1n });
+  if (row.work === 'counterDispute') batch.counterDisputes.push({} as never);
+  if (row.work === 'revealSecret') batch.revealSecrets.push({} as never);
+  if (row.work === 'hashLadderRegistration') batch.hashLadderRegistrations.push({} as never);
+  const data = { batch, ...(row.approvedWei ? { feeOverrides: { maxFeePerGasWei: row.approvedWei } } : {}) };
+  const sign = (price: string) => payer.signTransaction({ type: 2, chainId: 31337, nonce: 7, to: payer.address, gasLimit: 21_000n,
+    maxFeePerGas: BigInt(price), maxPriorityFeePerGas: 1n });
+  const raw = await sign(row.wireWei);
+  expect(initialEvmFeeLimits(raw, initialFeeCeilingWei(data, { evmFeeCeilingWei: row.configuredWei })).maxFeePerGasWei).toBe(row.ceilingWei);
+  const stuck = await findStuckWire({ provider: { getTransaction: async () => ({ blockNumber: null }) as never }, payer: payer.address,
+    wires: [await sign(row.pendingWei)], minimumBumpBps: 1250, maxFeePerGasWei: BigInt(approvedFeeWei(data) ?? row.configuredWei) });
+  expect(stuck !== null).toBe(row.outbidsPending);
+});
+
+test('an answer with a low approved price may still reach the market', () => {
+  const answer = { batch: { ...createEmptyBatch(), counterDisputes: [{} as never] }, feeOverrides: { maxFeePerGasWei: '5' } };
+  expect(initialFeeCeilingWei(answer, { maxFeePerGasWei: 200n })).toBe('200');
+  expect(initialFeeCeilingWei({ batch: answer.batch }, { maxFeePerGasWei: 200n })).toBeUndefined();
+});
+
+test('sending again without a new approval keeps the signed price', async () => {
+  const env = createEmptyEnv('signed price');
+  const jurisdiction = makeJurisdiction('signed-price', 31337, 'a1', 'b2');
+  installJurisdictions(env, jurisdiction);
+  const state = makeState(entity('11'), addr('35'), jurisdiction, entity('22'));
+  state.reserves.set(1, 9n);
+  state.jBatchState = initJBatch();
+  batchAddReserveToReserve(state.jBatchState, entity('22'), 1, 5n);
+  const feeOverrides = { maxFeePerGasWei: '30', maxPriorityFeePerGasWei: '2' };
+  await handleJBroadcast(state, { type: 'j_broadcast', data: { feeOverrides } }, env, true);
+  const again = async (data: { gasBumpBps?: number }) => {
+    const { jOutputs } = await handleJRebroadcast(state, { type: 'j_rebroadcast', data }, env);
+    const tx = jOutputs![0]!.jTxs[0]!;
+    return tx.type === 'batch' ? tx.data.feeOverrides : null;
+  };
+  expect(await again({})).toEqual(feeOverrides);
+  expect(await again({ gasBumpBps: 1250 })).toEqual({ gasBumpBps: 1250 });
 });

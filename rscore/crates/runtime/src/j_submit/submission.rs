@@ -84,7 +84,7 @@ fn q64_prepared_ceiling_covers_override_raised_wire() {
         .unwrap()
         .raw);
         let record = submitter
-            .prepared_record("SimNet", "q64-attempt", raw.clone())
+            .prepared_record("SimNet", "q64-attempt", raw.clone(), None)
             .unwrap();
         let limits = record
             .fee_authorization
@@ -144,7 +144,7 @@ fn a_new_batch_takes_the_nonce_of_an_underpriced_one_only_while_the_node_holds_i
         };
         let submitter = JSubmitter::new(&node, config).unwrap();
         let payer_nonce = submitter
-            .find_stuck_wire(&wires, 1250)
+            .find_stuck_wire(&wires, 1250, None)
             .unwrap()
             .unwrap_or(PayerNonce::From(0));
         let raw = submitter
@@ -550,6 +550,7 @@ impl<'a> JSubmitter<'a> {
         jurisdiction: &str,
         id: &str,
         raw: String,
+        approved: Option<U256>,
     ) -> Result<super::JPreparedTransactionData, JSubmitError> {
         let fee_authorization = if self.rpc.tron_rpc_attested() {
             None
@@ -559,7 +560,9 @@ impl<'a> JSubmitter<'a> {
                 jurisdiction,
                 id,
                 &raw,
-                self.config.max_fee_per_gas.max(wire.max_fee),
+                approved
+                    .unwrap_or(self.config.max_fee_per_gas)
+                    .max(wire.max_fee),
                 &self.config.operator_private_key,
             )?)
         };
@@ -582,6 +585,7 @@ impl<'a> JSubmitter<'a> {
         &self,
         wires: &[String],
         minimum_bump_bps: u64,
+        approved: Option<U256>,
     ) -> Result<Option<PayerNonce>, JSubmitError> {
         let payer = address_of_private_key(&self.config.operator_private_key);
         let mut stuck: Option<super::prepared_wire::PreparedTransaction> = None;
@@ -608,11 +612,13 @@ impl<'a> JSubmitter<'a> {
         // Above the payer's cap nothing may replace it, so the batch waits behind it as any other
         // transaction does.
         Ok(
-            (max_fee <= self.config.max_fee_per_gas).then_some(PayerNonce::Replace {
-                nonce: stuck.nonce,
-                max_fee,
-                priority_fee,
-            }),
+            (max_fee <= approved.unwrap_or(self.config.max_fee_per_gas)).then_some(
+                PayerNonce::Replace {
+                    nonce: stuck.nonce,
+                    max_fee,
+                    priority_fee,
+                },
+            ),
         )
     }
 

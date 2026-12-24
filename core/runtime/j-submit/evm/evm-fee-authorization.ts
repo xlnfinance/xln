@@ -6,6 +6,7 @@ import {
   requireExactBoundaryKeys,
   requireString,
 } from '../../../protocol/boundary-validation';
+import type { JAdapter } from '../../../jurisdiction/adapter/types';
 import type { RuntimeTx } from '../../types';
 import { markLocalJSubmitRuntimeTx } from '../j-submit-state';
 
@@ -141,6 +142,14 @@ export const approvedFeeWei = (
   batch.counterDisputes.length + batch.hashLadderRegistrations.length + batch.revealSecrets.length > 0
     ? undefined
     : feeOverrides?.maxFeePerGasWei;
+
+/** Four times a price that a person chose low can stay below the market, and then an answer never arrives in time. */
+export const initialFeeCeilingWei = (
+  data: Parameters<typeof approvedFeeWei>[0],
+  adapter: Pick<JAdapter, 'evmFeeCeilingWei' | 'maxFeePerGasWei'>,
+): string | undefined =>
+  approvedFeeWei(data) ?? adapter.evmFeeCeilingWei
+    ?? (data.feeOverrides?.maxFeePerGasWei ? adapter.maxFeePerGasWei?.toString() : undefined);
 
 /** One operator ceiling covers both EIP-1559 fields; default allows bounded bumps. */
 export const initialEvmFeeLimits = (raw: string | SignedEvmTransaction, ceilingWei?: string): EvmFeeLimits => {

@@ -495,7 +495,7 @@ fn a_payer_owns_the_nonces_of_its_queued_and_recorded_batches_on_one_chain() {
     let raw = hex_text(&recorded.sign(&key).unwrap().raw);
     let submitter = JSubmitter::new(&rpc, config).unwrap();
     let recorded = submitter
-        .prepared_record("SimNet", &attempt.attempt_id, raw)
+        .prepared_record("SimNet", &attempt.attempt_id, raw, None)
         .unwrap();
     apply_j_prepared_transaction(&mut replica, &recorded).unwrap();
 

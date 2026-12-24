@@ -1,5 +1,5 @@
 import { ethers } from 'ethers';
-import { approvedFeeWei, authorizeEvmFeeLimits, initialEvmFeeLimits } from './evm/evm-fee-authorization';
+import { initialFeeCeilingWei, authorizeEvmFeeLimits, initialEvmFeeLimits } from './evm/evm-fee-authorization';
 import { evmPayerSigner } from './evm/evm-replacement';
 import {
   decodeSignedTronTransaction,
@@ -47,7 +47,7 @@ export const beginJPreparation = async (
     }
     const record = decoded instanceof ethers.Transaction
       ? await authorizeEvmFeeLimits(await evmPayerSigner(env, adapter, batch, decoded),
-        jurisdictionName, attempt.attemptId, decoded, initialEvmFeeLimits(decoded, approvedFeeWei(batch.data) ?? adapter.evmFeeCeilingWei))
+        jurisdictionName, attempt.attemptId, decoded, initialEvmFeeLimits(decoded, initialFeeCeilingWei(batch.data, adapter)))
       : markLocalJSubmitRuntimeTx({ type: 'recordJPreparedTransaction',
         data: { jurisdictionName, attemptId: attempt.attemptId, rawTransaction: prepared.rawTransaction } });
     const committed = new Promise<JPreparedTransactionAcceptance>((resolve, reject) => {

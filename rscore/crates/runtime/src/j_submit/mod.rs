@@ -39,6 +39,7 @@ pub use calldata::{
     WatchtowerCounterDisputeCall, decode_process_batch_calldata,
     decode_watchtower_counter_dispute_calldata,
 };
+pub(crate) use evm_fee::approved_fee;
 pub use evm_fee::{EvmFeeAuthorization, EvmFeeLimits};
 pub(crate) use financial_replacement::decode_replacement;
 pub use financial_replacement::{JPreparedReplacement, apply_j_prepared_replacement};

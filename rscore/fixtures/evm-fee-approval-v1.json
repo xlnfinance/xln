@@ -1,0 +1,72 @@
+[
+  {
+    "name": "a move never costs more than the person approved",
+    "work": "transfer",
+    "approvedWei": "30",
+    "wireWei": "30",
+    "configuredWei": "200",
+    "pendingWei": "20",
+    "ceilingWei": "30",
+    "outbidsPending": true
+  },
+  {
+    "name": "a move does not outbid above the approved price",
+    "work": "transfer",
+    "approvedWei": "30",
+    "wireWei": "30",
+    "configuredWei": "200",
+    "pendingWei": "28",
+    "ceilingWei": "30",
+    "outbidsPending": false
+  },
+  {
+    "name": "a price that nobody chose keeps the ceiling of the payer",
+    "work": "transfer",
+    "approvedWei": null,
+    "wireWei": "20",
+    "configuredWei": "200",
+    "pendingWei": "100",
+    "ceilingWei": "200",
+    "outbidsPending": true
+  },
+  {
+    "name": "the ceiling is never below what is signed",
+    "work": "transfer",
+    "approvedWei": "30",
+    "wireWei": "40",
+    "configuredWei": "200",
+    "pendingWei": "20",
+    "ceilingWei": "40",
+    "outbidsPending": true
+  },
+  {
+    "name": "an answer raises its price up to the ceiling of the payer",
+    "work": "counterDispute",
+    "approvedWei": "5",
+    "wireWei": "5",
+    "configuredWei": "200",
+    "pendingWei": "100",
+    "ceilingWei": "200",
+    "outbidsPending": true
+  },
+  {
+    "name": "a secret raises its price up to the ceiling of the payer",
+    "work": "revealSecret",
+    "approvedWei": "5",
+    "wireWei": "5",
+    "configuredWei": "200",
+    "pendingWei": "100",
+    "ceilingWei": "200",
+    "outbidsPending": true
+  },
+  {
+    "name": "a registration raises its price up to the ceiling of the payer",
+    "work": "hashLadderRegistration",
+    "approvedWei": "5",
+    "wireWei": "5",
+    "configuredWei": "200",
+    "pendingWei": "100",
+    "ceilingWei": "200",
+    "outbidsPending": true
+  }
+]
