@@ -40,7 +40,7 @@ const noLoan = (ctx: TourContext) =>
 
 /** One exercise table. Financial completion reads committed state, never screen presence or submission toasts. */
 const exercises: Record<string, Exercise> = {
-  jurisdiction: { path: '/', target: 'jurisdiction-stack' },
+  jurisdiction: { path: '/', target: 'jurisdiction-banner' },
   cross: {
     path: '/swap',
     target: 'swap-cross-mode',

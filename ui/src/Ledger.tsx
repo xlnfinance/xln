@@ -17,23 +17,20 @@ import { getTokenMeta } from './runtime/token-meta';
 import { USER_ACTIVITY_TYPES, useMovements } from './runtime/financial/movements';
 import { Loading } from './components/Loading';
 
-function Masthead({ navigation }: { navigation?: ReactNode }) {
-  return <header className="ledger-mast">
-    <Link className="ledger-brand" to="/" aria-label="XLN"><Logo size={32} /></Link>
-    {navigation}
-  </header>;
-}
-
 export function LedgerEntrance({ children }: { children: ReactNode }) {
   return <main className="ledger-wallet ledger-entrance">
     <section className="ledger-access">{children}</section>
   </main>;
 }
 
-export function LedgerLayout({ children, navigation }: { children: ReactNode; navigation: ReactNode }) {
+export function LedgerLayout({ children, navigation, network }: { children: ReactNode; navigation: ReactNode; network: ReactNode }) {
   return <div className="ledger-wallet ledger-live">
     <a className="skip-link" href="#wallet-content">Skip to wallet</a>
-    <Masthead navigation={navigation} />
+    <header className="ledger-mast">
+      <Link className="ledger-brand" to="/" aria-label="XLN"><Logo size={32} /></Link>
+      {navigation}
+      {network}
+    </header>
     <main id="wallet-content" tabIndex={-1} className="ledger-content">
       {children}
     </main>

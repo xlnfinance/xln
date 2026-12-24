@@ -6,10 +6,9 @@ import { ErrorText } from './ErrorText';
 import { Icon, type IconName } from './Icons';
 import { Toasts } from './Toasts';
 import { Palette } from './Palette';
-import { JurisdictionBanner } from './JurisdictionBanner';
+import { ChainSyncNotices, NetworkMenu } from './NetworkMenu';
 import { ProtectionNotice } from './ProtectionNotice';
 import { TowerNotices } from './NewerState';
-import { WebSecurityBanner } from './WebSecurityBanner';
 import { Tour } from './Tour';
 import { Guide } from './guide/Guide';
 import { useExternalWalletSync } from '../runtime/financial/external';
@@ -113,8 +112,7 @@ export function Shell({ children }: { children: ReactNode }) {
 
   const content = (
     <>
-      <WebSecurityBanner chainId={network?.chainId} />
-      {config && <JurisdictionBanner wallet={wallet} />}
+      <ChainSyncNotices />
       {/* The balance below is an old one and a payment from it is not answered, so this stands before both. */}
       <TowerNotices />
       <ProtectionNotice />
@@ -163,7 +161,7 @@ export function Shell({ children }: { children: ReactNode }) {
   return (
     <div className="app ledger-app">
       <Palette />
-      <LedgerLayout navigation={
+      <LedgerLayout network={<NetworkMenu wallet={wallet} />} navigation={
         <nav className="ledger-primary" aria-label="Primary">
           {NAV.map(item => (
             <NavLink

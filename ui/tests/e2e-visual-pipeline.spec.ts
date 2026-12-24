@@ -52,8 +52,6 @@ async function assertScreenAndCapture(
       '.field',
       '.sheet',
       '.test-money',
-      '.jurisdiction-banner',
-      '.web-sec-banner',
     ];
     let glassCount = 0;
     for (const selector of glassSelectors) {

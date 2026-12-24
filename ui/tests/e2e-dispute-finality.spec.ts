@@ -20,6 +20,7 @@ import { decodeUint512, decodeUint768 } from '../../core/protocol/crypto/abi-mon
 import { privateChain, chainMoney, externalUsdc } from './dispute-chain';
 import { confirmWithdrawal } from './move-wallet';
 import { enterStack, reopenStack } from './stack';
+import { toggleTutorial } from './wallet-ui';
 
 type DebugWindow = Window & { __xln?: { adapter: () => RuntimeAdapter | null } };
 // The signed dispute window is waited out by moving a private chain's clock,
@@ -78,7 +79,7 @@ for (const shortfall of [false, true])
         if (shortfall) expect(fundedChain.peerReserve).toBe(AMOUNT.toString());
         if (shortfall) await page.locator(`[data-testid="account-row"][data-counterparty-id="${hubId}"]`).click();
         else {
-          await page.getByTestId('wallet-tutorial').click();
+          await toggleTutorial(page);
           await page.getByTestId('tour-chapter').selectOption('dispute');
         }
         await manageDispute(page);

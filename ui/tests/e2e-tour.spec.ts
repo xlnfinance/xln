@@ -1,6 +1,7 @@
 import { expect, flowStep, test, type Page } from './test';
 import { enterStack } from './stack';
 import { fundFromHubUi } from './fund-from-hub';
+import { toggleTutorial } from './wallet-ui';
 
 async function expectGuideInViewport(page: Page) {
   const card = page.getByTestId('tour').locator('.tour-card');
@@ -15,7 +16,7 @@ test('an incoming WETH payment does not complete the swap exercise', { tag: '@fu
   test.setTimeout(60_000);
   await enterStack(page);
   await flowStep('Start the trading lesson.');
-  await page.getByTestId('wallet-tutorial').click();
+  await toggleTutorial(page);
   await page.getByTestId('tour-chapter').selectOption('trade');
   await expect(page.getByTestId('tour')).toHaveAttribute('data-step', 'trade');
   await fundFromHubUi(page, expect, '0.001', 'WETH');
@@ -51,7 +52,7 @@ test('a fresh wallet finishes all six first steps on a phone', { tag: '@function
   await enterStack(page);
   const hub = await page.getByTestId('account-row').first().locator('.t').innerText();
   await flowStep('Start the guide.');
-  await page.getByTestId('wallet-tutorial').click();
+  await toggleTutorial(page);
   const card = page.getByTestId('tour').locator('.tour-card');
   const height = (await card.boundingBox())!.height;
   const sameHeight = async () => expect((await card.boundingBox())!.height).toBe(height);
@@ -127,7 +128,7 @@ test(
     await page.getByTestId('home-faucet').click();
     await expect(page.getByTestId('test-money-status')).toContainText('100 USDC received', { timeout: 20_000 });
     await flowStep('Start the guide: it skips the faucet and points at Pay.');
-    await page.getByTestId('wallet-tutorial').click();
+    await toggleTutorial(page);
     await expect(page.getByTestId('tour')).toHaveAttribute('data-target', 'home-pay');
     await expect(page.getByTestId('tour-next')).toHaveCount(0);
     expect(grants).toBe(1);

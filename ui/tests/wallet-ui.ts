@@ -118,3 +118,9 @@ export async function readWalletIdentity(
     return { entityId, signerId: replica.signerId, runtimeId: env.runtimeId };
   });
 }
+
+/** The tutorial starts and stops in the network menu of the top bar. */
+export async function toggleTutorial(page: Page): Promise<void> {
+  await page.getByTestId('jurisdiction-banner').click();
+  await page.getByTestId('wallet-tutorial').click();
+}

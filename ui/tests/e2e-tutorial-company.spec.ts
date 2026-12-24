@@ -6,7 +6,7 @@ import { EntityRegistry__factory } from '../../jurisdictions/typechain-types/fac
 import { scanBridgeQr } from './bridge';
 import { boardHead, fundRegistration, openOwnership, registeredId } from './company-wallet';
 import { enterStack } from './stack';
-import { completeWalletSetup, readWalletIdentity } from './wallet-ui';
+import { completeWalletSetup, readWalletIdentity, toggleTutorial } from './wallet-ui';
 
 // Keep disposable vault credentials, QR signatures and raw approvals out of failure artifacts.
 test.use({ trace: 'off', video: 'off', screenshot: 'off' });
@@ -102,7 +102,7 @@ test(
     const signer = (await readWalletIdentity(page)).signerId.toLowerCase();
     await fundRegistration(page);
     await flowStep('Open the company lesson.');
-    await page.getByTestId('wallet-tutorial').click();
+    await toggleTutorial(page);
     await page.getByTestId('tour-chapter').selectOption('company');
     await page.getByTestId('entity-formation').locator(':scope > summary').click();
     await expect(page.getByTestId('formation-board-donut')).toContainText('1 / 1');
@@ -162,7 +162,7 @@ test(
     await expect(page.getByTestId(`token-net-DIVIDEND-${number}`)).toHaveText('100,000,000,000');
     await expect(page.getByTestId('token-row-?')).toHaveCount(0);
     await page.setViewportSize({ width: 1280, height: 1100 });
-    await page.getByTestId('jurisdiction-banner').scrollIntoViewIfNeeded();
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
     await page.screenshot({ path: '../output/tutorial-company.png' });
     await flowStep('See the shares on the Assets screen.');
     await page.getByTestId('nav-manage').locator('visible=true').first().click();

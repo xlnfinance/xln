@@ -12,6 +12,7 @@ import { requantizeRemainingSwapAtPriceForDimensions } from '../../core/books/sw
 import { safeStringify } from '../../core/protocol/serialization';
 import { selectMarketMakerCrossRoutes } from '../../core/scripts/operations/hlt/cross/cross-boundary';
 import { enterStack, fundFromHub, reopenStack } from './stack';
+import { toggleTutorial } from './wallet-ui';
 
 type DebugWindow = Window & {
   __xln?: { env: () => RuntimeReplica | null; adapter: () => RuntimeAdapter | null; xln: () => Promise<XLNModule> };
@@ -250,7 +251,7 @@ for (const scenario of [
     if (!sourceHubId || !/^0x[0-9a-f]{64}$/.test(sourceHubId)) throw new Error('Primary hub Account unavailable');
     await page.getByTestId('back').click();
     await flowStep('Open the cross-swap lesson.');
-    await page.getByTestId('wallet-tutorial').click();
+    await toggleTutorial(page);
     await page.getByTestId('tour-chapter').selectOption('cross');
     await expect(page.getByTestId('tour-result')).toContainText('source debit AND destination credit');
     // The whole-tutorial spec owns automatic chapter advancement; keep this financial inspection on Swap.

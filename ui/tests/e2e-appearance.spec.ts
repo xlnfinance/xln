@@ -52,7 +52,9 @@ test('Liquid Glass persists between screens and respects reduced transparency', 
   await transparency('reduce');
   await expect(slider).toBeDisabled();
   await expect(sample).toHaveCSS('backdrop-filter', 'none');
+  await page.getByTestId('jurisdiction-banner').click();
   await expect(page.getByTestId('web-security-banner')).toBeVisible();
+  await page.keyboard.press('Escape');
   await transparency('no-preference');
   await expect(slider).toBeEnabled();
   await expect(slider).toHaveValue('50');

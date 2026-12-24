@@ -41,48 +41,6 @@
 	-webkit-backdrop-filter: var(--xln-pane-filter);
 }
 
-/* Web Preview & Jurisdiction Glass Banners */
-.web-sec-banner {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 12px;
-	padding: 8px 0;
-	font-size: 12.5px;
-	line-height: 1.45;
-	color: var(--ink-2);
-}
-
-.web-sec-banner strong {
-	color: var(--display);
-}
-
-.web-sec-link {
-	color: var(--accent);
-	font-weight: 620;
-	text-decoration: underline;
-	text-underline-offset: 2px;
-}
-
-.web-sec-dismiss {
-	width: 26px;
-	height: 26px;
-	border-radius: 50%;
-	border: 1px solid var(--line-2);
-	background: var(--surface-2);
-	color: var(--ink-2);
-	display: grid;
-	place-items: center;
-	font-size: 11px;
-	flex-shrink: 0;
-	transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
-}
-
-.web-sec-dismiss:hover {
-	background: var(--surface);
-	color: var(--display);
-}
-
 /* Gate Screen */
 .gate {
 	min-height: 100%;

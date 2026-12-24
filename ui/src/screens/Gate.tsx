@@ -54,6 +54,7 @@ import { connectRemote, disconnectAdapter, getAdapter, requireAdapter } from '..
 import { consumeLocalPairingLink, hasLocalPairingDaemon, hasLocalPairingLink, isLocalWalletOrigin, stripLocalPairingLink } from '../runtime/local-pairing';
 import type { RuntimeAdapterEntitySummary } from '@xln/core/node/api/public/runtime-module';
 import { Loading } from '../components/Loading';
+import { BrowserSafety } from '../components/NetworkMenu';
 
 type GateMode = 'landing' | 'create' | 'import' | 'remote' | 'remote-import' | 'checking-local' | 'paired';
 /** A wallet without state on this network: a new one, or a saved one after a testnet reset. Each is asked the same questions first. */
@@ -795,6 +796,7 @@ export function Gate() {
             realNetwork={Boolean(stack) && !testNetwork} networkChanged={networkChanged} />
         )}
 
+        {stack && (mode === 'create' || mode === 'import') && <BrowserSafety demo={testNetwork} />}
         {!failure?.restart && mode === 'create' && (
           <div className="segc" role="group" aria-label="What opens your wallet">
             <button type="button" className={newWords ? '' : 'active'} aria-pressed={!newWords} onClick={() => setNewWords('')}>

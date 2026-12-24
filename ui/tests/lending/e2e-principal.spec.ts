@@ -3,6 +3,7 @@ import { safeStringify } from '../../../core/protocol/serialization';
 import { enterStack } from '../stack';
 import { readAccount, readPools, setCreditLimit, readRoutingEvidence, type Parties } from './financial-evidence';
 import { setBankPolicy } from './bank-policy';
+import { toggleTutorial } from '../wallet-ui';
 
 const lending = async (page: Page) => {
   await page.getByTestId('nav-manage').locator('visible=true').first().click();
@@ -56,7 +57,7 @@ test('term loan spends principal, repays partially then fully, and keeps saver m
     await setBankPolicy(page, borrowerIds, { termId: '1h', savingsInterestBps: 100, loanInterestBps: 200, loanLateMs: 3_600_000, maxPrincipal: 2_000_000n });
     const before = await readAccount(borrower, borrowerIds);
     await flowStep('The saver lends 5 USDC to the bank for one hour.');
-    await page.getByTestId('wallet-tutorial').click();
+    await toggleTutorial(page);
     await page.getByTestId('tour-chapter').selectOption('lending');
     await page.getByRole('button', { name: '1 hour', exact: true }).click();
     await page.getByTestId('lend-amount').fill('5');
@@ -81,7 +82,7 @@ test('term loan spends principal, repays partially then fully, and keeps saver m
     await expect.poll(async () => (await readAccount(page, lenderIds)).credit).toBe('95000000');
     await home(page);
     await flowStep('The borrower asks for 2 USDC at 2 percent.');
-    await borrower.getByTestId('wallet-tutorial').click();
+    await toggleTutorial(borrower);
     await borrower.getByTestId('tour-chapter').selectOption('borrow');
     await borrower.getByTestId('lend-side-borrow').click();
     await borrower.getByRole('button', { name: '1 hour', exact: true }).click();

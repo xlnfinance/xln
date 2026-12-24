@@ -48,7 +48,10 @@ test('the primary wallet retains funding, journal filters and Pro tools in Ledge
   const activity = tabs.getByTestId('nav-activity');
   await expect(tabs).toBeInViewport();
   await activity.click({ trial: true });
-  await expect(page.getByTestId('web-security-banner')).toHaveCount(1);
+  await page.getByTestId('jurisdiction-banner').click();
+  await expect(page.getByTestId('web-security-banner')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('web-security-banner')).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
   await page.screenshot({ path: info.outputPath('phone.png'), animations: 'disabled' });
   await flowStep('Open Activity, Home and Pay on the phone.');

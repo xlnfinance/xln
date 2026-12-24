@@ -1,6 +1,6 @@
 import { expect, flowStep, test, type Locator, type Page } from './test';
 import { openSvelteWallet } from './svelte-wallet';
-import { completeWalletSetup } from './wallet-ui';
+import { completeWalletSetup, toggleTutorial } from './wallet-ui';
 
 const svelte = process.env['XLN_LOCAL_PROD_SMOKE_WALLET_UI'] === 'svelte';
 // Check the actual destination in each shell independently of the skin registry.
@@ -89,7 +89,8 @@ async function checkDestinations(page: Page, shell: string) {
   await expect(grid(page)).toHaveAttribute('data-accent', skin.accent);
   await checkOrder(buttons);
   if (shell === 'react' || shell === 'svelte') {
-    await page.getByTestId('wallet-tutorial').click();
+    if (svelte) await page.getByTestId('wallet-tutorial').click();
+    else await toggleTutorial(page);
     await expect(page.getByTestId('tour')).toBeVisible();
     if (svelte) await page.getByTestId('tour-chapter').selectOption('pay');
     await expect(page.getByTestId(svelte ? 'account-workspace-tab-send' : 'home-pay')).toBeVisible();

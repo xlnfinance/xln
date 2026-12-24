@@ -142,20 +142,6 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
   box-shadow: none;
   backdrop-filter: none;
 }
-.ledger-app .jurisdiction-banner {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 8px 22px;
-  padding: 8px 0;
-  font-size: 13px;
-}
-.ledger-app .jurisdiction-heading { flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
-.jurisdiction-heading button { margin-left: auto; }
-.jurisdiction-stack { font-size: 12px; }
-.jurisdiction-stack summary { cursor: pointer; }
-.jurisdiction-stack p { margin: 6px 0; }
-.jurisdiction-stack code { overflow-wrap: anywhere; user-select: all; }
 .ledger-app .wallet-home .page-head { margin-bottom: 20px; }
 .ledger-app .entity-switch .avatar { display: none; }
 .ledger-app .entity-switch .n {
@@ -281,13 +267,8 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
   .ledger-app .ledger-money-grid, .ledger-app .dash-aside { grid-template-columns: minmax(0,1fr); }
 }
 @media (max-width: 840px) {
-  .ledger-app .ledger-mast { display: none; }
-  .ledger-app .jurisdiction-banner { font-size: 11px; gap: 6px; }
-  .ledger-app .jurisdiction-banner .jurisdiction-heading { gap: 6px; }
-  .ledger-app .jurisdiction-stack { font-size: 11px; }
   .ledger-app .panel-foot { gap: 6px; padding-inline: 0; }
   .ledger-app .ledger-content { padding: 0 0 calc(var(--tabbar-h) + env(safe-area-inset-bottom) + 18px); }
-  .ledger-app .ledger-content > aside { margin-inline: 16px; }
   .ledger-app .wallet-home.screen { padding: 8px 16px 4px; }
   .ledger-app .entity-switch .n { font-size: 24px; }
   .ledger-app .wallet-home .page-head { margin-bottom: 12px; }
@@ -319,6 +300,24 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
   :is(.ledger-app, .ledger-access) :is(.btn, .pill, .icon-btn, .segc button, .chips button, .tabs button, .pay-switch button, .ledger-filters button, .pro-toggle button, .input, .wallet-asset-select, .entity-switch, .mode-card, .ledger-journal-link) { min-height: 44px; }
   .ledger-app .icon-btn { min-width: 44px; }
   .field .input:not(.boxed) { margin-block: -6px; }
-  :is(.crumb, .more, .hash.copy, .web-sec-dismiss, .recipient-stamp-clear, .jurisdiction-banner button, .panel-foot > button, .flip button, details > summary) { position: relative; }
-  :is(.crumb, .more, .hash.copy, .web-sec-dismiss, .recipient-stamp-clear, .jurisdiction-banner button, .panel-foot > button, .flip button, details > summary)::after { content: ''; position: absolute; inset: calc(50% - 22px) -6px; }
+  :is(.crumb, .more, .hash.copy, .recipient-stamp-clear, .panel-foot > button, .flip button, details > summary) { position: relative; }
+  :is(.crumb, .more, .hash.copy, .recipient-stamp-clear, .panel-foot > button, .flip button, details > summary)::after { content: ''; position: absolute; inset: calc(50% - 22px) -6px; }
+}
+
+/* ---------- the network, at the right end of the top bar ---------- */
+.ledger-app .ledger-primary { margin-inline: auto; }
+.network { position: relative; }
+.network-button { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 12px; border: 1px solid var(--line-2); border-radius: var(--radius-s); font-size: 13px; font-weight: 500; }
+.network-button > i { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-2); }
+.network-button > i.late { background: none; border: 2px solid var(--ink-2); }
+.network-menu { position: absolute; top: calc(100% + 8px); right: 0; z-index: 50; display: grid; gap: 12px; width: min(340px, calc(100vw - 32px)); padding: 16px; border: 1px solid var(--line-2); border-radius: var(--radius-m); background: var(--surface-solid); box-shadow: 0 12px 32px rgba(0, 0, 0, .24); }
+.network-menu a { text-decoration: underline; }
+.network-menu dl { margin: 8px 0 0; font-size: 12px; }
+.network-menu dt { margin-top: 8px; color: var(--ink-2); }
+.network-menu dd { margin: 0; overflow-wrap: anywhere; user-select: all; }
+@media (max-width: 840px) {
+  .ledger-app .ledger-mast { min-height: 56px; height: 56px; padding: 0 16px; flex-wrap: nowrap; }
+  .ledger-app .ledger-primary { display: none; }
+  .network { margin-left: auto; }
+  .network-button { min-height: 44px; }
 }
