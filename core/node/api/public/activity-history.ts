@@ -235,7 +235,8 @@ const eventFromSwap = (
           ? 'filled'
           : 'closed'
         : 'cancel requested';
-  const gross = bigintText(data['wantAmount']);
+  const closed = action === 'closed';
+  const gross = closed ? undefined : bigintText(data['wantAmount']);
   const fee = txType === 'swap_resolve' ? BigInt(bigintText(data['feeAmount']) ?? 0) : 0n;
   return makeEvent(journal, index, {
     kind: 'offchain',
@@ -250,7 +251,8 @@ const eventFromSwap = (
     entityId: viewedEntityId || inputEntityId,
     ...(counterpartyId ? { counterpartyId } : {}),
     tokenId: numberValue(data['giveTokenId']),
-    amount: bigintText(data['giveAmount']),
+    // A close without a fill moved nothing, so it names what is free again.
+    amount: bigintText(data[closed ? 'expectedRestingGiveAmount' : 'giveAmount']),
     quoteTokenId: numberValue(data['wantTokenId']),
     // What the maker actually received: settlement takes the hub fee out of the want token.
     quoteAmount: fee > 0n && gross !== undefined ? (BigInt(gross) - fee).toString() : gross,
@@ -729,6 +731,8 @@ const eventFromCrossSwapClose = (
     network: textValue(data['targetJurisdiction']),
   };
   const traded = received.amount !== undefined && received.amount !== '0';
+  // When nothing moved, the row keeps the amounts of the signed order, because two zeros name no order.
+  const untouched = !traded && (!paid || bigintText(data['sourceAmount']) === '0');
   const orderId = String(data['orderId'] ?? '');
   return makeEvent(journal, index, {
     kind: 'offchain',
@@ -741,7 +745,7 @@ const eventFromCrossSwapClose = (
     entityId,
     counterpartyId: normalizeId(data[paid ? 'targetEntityId' : 'sourceEntityId']),
     // The receiving side knows only the most that the other side may have paid, so it names what it received.
-    ...(paid
+    ...(untouched ? {} : paid
       ? {
           tokenId: numberValue(data['sourceTokenId']),
           amount: bigintText(data['sourceAmount']),

@@ -356,13 +356,32 @@ test('a refused order and an order closed by the hub are rows with their reason'
   // A code that no sentence explains stays readable here, because the notice points to this row.
   expect(rowsOf(me, [{ logs: [['CommandRefused', { ...refused, reason: 'SOME_NEW_CODE:1' }]] }])[0]!.detail)
     .toBe('Your money stays where it was. Reason: SOME_NEW_CODE:1 Order o1');
-  const closed: RuntimeActivityEvent = { ...swap('swap'), status: 'closed', reason: 'book-full:10', rawType: 'swap_resolve' };
+  const closed: RuntimeActivityEvent = { ...swap('swap'), quoteAmount: undefined, status: 'closed', reason: 'book-full:10', rawType: 'swap_resolve' };
   expect(walletMovements([closed], 'self', ['remote-entity'])).toMatchObject([{
     title: 'Order closed by the hub', tone: 'failed', technical: false, detail: 'The order book of this hub is full. Try again later. Order order-7',
   }]);
   expect(walletMovements([{ ...closed, reason: 'cancel_request' }], 'self', ['remote-entity'])).toMatchObject([{
     title: 'Order cancelled', tone: 'neutral', technical: false,
   }]);
+});
+
+test('an order that closes without a trade is named by the order and by what is free again', () => {
+  const place = { type: 'placeSwapOffer', data: {
+    counterpartyEntityId: hubId, offerId: 'o7', giveTokenId: 1, giveAmount: 60n, wantTokenId: 2, wantAmount: 25n,
+  } };
+  const close = (expectedRestingGiveAmount: bigint, comment = 'cancel_request') => ({ type: 'accountInput', data: {
+    fromEntityId: hubId, toEntityId: me, proposal: { frame: { stateHash: '0xf7', accountTxs: [{ type: 'swap_resolve', data: {
+      offerId: 'o7', giveTokenId: 1, wantTokenId: 2, expectedRestingGiveAmount, giveAmount: 0n, wantAmount: 0n, feeAmount: 0n, cancelRemainder: true, comment,
+    } }] } },
+  } });
+  const shown = (...txs: unknown[]) => rowsOf(me, txs.map(tx => ({ txs: [tx] }))).filter(row => !row.technical);
+  expect(shown(place, close(60n))).toMatchObject([
+    { title: 'Order cancelled, nothing traded', state: 'closed', tokenId: 1, amount: 60n, quoteTokenId: 2, quoteAmount: 25n },
+  ]);
+  expect(shown(place, close(60n, 'book-full:10'))).toMatchObject([{ title: 'Order closed by the hub, nothing traded', amount: 60n, quoteAmount: 25n }]);
+  // 20 of the 60 were traded before, or the order is not on this page: the row names only the sum that is free again.
+  expect(shown(place, close(40n))).toMatchObject([{ title: 'Order cancelled', amount: 40n, quoteAmount: null }]);
+  expect(shown(close(60n))).toMatchObject([{ title: 'Order cancelled', amount: 60n, quoteAmount: null }]);
 });
 
 test('an order across networks is a swap only after its close, with the amounts that moved', () => {
@@ -387,6 +406,8 @@ test('an order across networks is a swap only after its close, with the amounts 
   }]);
   const nothing = { ...close, entityId: me, leg: 'source', sourceAmount: 0n, targetAmount: 0n };
   expect(rowsOf(me, [signed, { logs: [['CrossSwapClosed', nothing]] }])).toMatchObject([{
-    title: 'Order across networks closed, nothing traded', tone: 'neutral', state: 'closed',
+    title: 'Order across networks closed, nothing traded', tone: 'neutral', state: 'closed', amount: 100n, quoteAmount: 50n, ...networks,
   }]);
+  // Money that left without anything in return is no order that closed without a trade.
+  expect(rowsOf(me, [signed, { logs: [['CrossSwapClosed', { ...nothing, sourceAmount: 40n }]] }])).toMatchObject([{ amount: 40n, quoteAmount: 0n }]);
 });

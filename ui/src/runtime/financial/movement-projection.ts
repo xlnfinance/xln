@@ -122,7 +122,9 @@ function swapTitle(event: RuntimeActivityEvent): string | null {
 		if (event.status === 'settled') return 'Swapped across networks';
 		return event.status === 'cancelled' ? 'Order across networks closed, nothing traded' : 'Order across networks signed';
 	}
-	if (event.status === 'closed') return cancelledByOwner(event.reason) ? 'Order cancelled' : 'Order closed by the hub';
+	if (event.status === 'closed') {
+		return `${cancelledByOwner(event.reason) ? 'Order cancelled' : 'Order closed by the hub'}${event.quoteAmount === undefined ? '' : ', nothing traded'}`;
+	}
 	return event.status === 'filled' ? 'Swapped' : null;
 }
 
@@ -288,6 +290,15 @@ function singleMovement(event: RuntimeActivityEvent, kind: Exclude<MovementKind,
 	};
 }
 
+/**
+ * The record of a close names only the sum that is free again. When this is all that the order gave, nothing was
+ * traded, and the row may name the whole order.
+ */
+function namedClose(event: RuntimeActivityEvent, orders: ReadonlyMap<string | undefined, RuntimeActivityEvent>): RuntimeActivityEvent {
+	const order = event.rawType === 'swap_resolve' && event.status === 'closed' ? orders.get(event.orderId) : undefined;
+	return order && order.amount === event.amount ? { ...event, quoteAmount: order.quoteAmount } : event;
+}
+
 /** One order across networks and one request for collateral are one row, however many records carry it. Events arrive newest first. */
 function recordKey(event: RuntimeActivityEvent): string {
 	if (COLLATERAL_DETAIL.has(event.rawType)) return `collateral:${normalizeId(event.counterpartyId)}:${event.orderId}`;
@@ -354,6 +365,7 @@ export function walletMovements(
 	const singles = new Map<string, Movement>();
 	const marks = batchMarks(events.filter(event => !self || normalizeId(event.entityId) === self));
 	const ownBatches = ownTransactions(marks);
+	const orders = new Map(events.filter(event => event.rawType === 'placeSwapOffer').map(event => [event.orderId, event]));
 	const directCommands = directPaymentCommands(events.filter(event => !self || normalizeId(event.entityId) === self));
 
 	const push = (key: string, event: RuntimeActivityEvent): void => {
@@ -380,7 +392,7 @@ export function walletMovements(
 			const logged = event.status === 'refused' ? refusedTitle(rawType) !== null : rawType === 'CrossSwapClosed' || kind === 'lending';
 			if ((kind !== 'onchain' && event.source !== 'runtime_input' && !logged) || PLUMBING_TYPES.has(rawType)) continue;
 			const key = recordKey(event);
-			const single = singleMovement(event, kind);
+			const single = singleMovement(namedClose(event, orders), kind);
 			const move = event.status === 'refused' ? null : reserveMove(single, marks);
 			singles.set(key, mergeRecord(singles.get(key), { ...(move ?? single), id: key }));
 			continue;
