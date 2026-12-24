@@ -1,3 +1,5 @@
+import { hasTokenUsdRate } from '@xln/core/jurisdiction/machine/config/usd-reference-rate';
+import { asTokenId } from '@xln/core/protocol/units';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { HOME, PageHead } from '../components/PageHead';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
@@ -331,7 +333,9 @@ export function Move() {
 					{credit && (available === 0n || amount > available) ? (
 						<p className="note" data-testid="move-credit-note">
 							{credit.label} owes you {formatMoney(credit.owed, meta.decimals)} {meta.symbol} without collateral.{' '}
-							<Link to={`/accounts/${credit.id}`}>Ask {credit.label} to cover it</Link> before withdrawing.
+							{hasTokenUsdRate(asTokenId(tokenId))
+								? <><Link to={`/accounts/${credit.id}`}>Ask {credit.label} to cover it</Link> before withdrawing.</>
+								: `It locks collateral on its own only for tokens with a price. You can pay or swap these now. To withdraw them, its operator has to deposit them first.`}
 						</p>
 					) : null}
 

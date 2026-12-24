@@ -18,6 +18,8 @@ This is the only live TODO/NEXT file. Testnet uses test funds only. See the [roa
 
 **17 December 2026** · 35 of 38 historical incident groups resolved. The [retained frame audit](docs/evidence/wal-cross-j-expiry-20261211.json) checked 610 hashes and 607 links. It covers December 11. December 6 predates the archive. Repeating all 54 delayed cancellations on fresh data closed both legs of each order. The original rejected inputs are missing.
 
+- [ ] Let a hub serve a request to bring shares bought on the exchange to the chain. It locks collateral on its own only for
+  tokens with a USD rate, so today its operator deposits them by hand, and they do not vote before that.
 - [ ] Watch the public hubs after the next release for a cross-network close that waits behind a user command.
   Local tests cover reconnect, restart and a Hub that reads the answer and the next Account frame together.
 - [ ] Verify H2 replacement and persistence drain under full browser load on an isolated host.

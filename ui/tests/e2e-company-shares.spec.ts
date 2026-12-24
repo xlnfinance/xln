@@ -17,6 +17,17 @@ const shot = async (page: Page, name: string) => {
   if (directory) await page.screenshot({ path: `${directory}/${name}.png`, fullPage: true, animations: 'disabled' });
 };
 
+/** Open the Move screen for one token, from one place of the wallet to another. */
+async function openMove(page: Page, symbol: string, from: 'reserve' | 'account', to: 'reserve' | 'account') {
+  await goHome(page);
+  await page.getByTestId('home-move').click();
+  const token = page.locator('.picker').first();
+  await token.locator('button.pill').click();
+  await token.getByRole('option').filter({ hasText: symbol }).click();
+  await page.getByTestId(`move-from-${from}`).click();
+  await page.getByTestId(`move-to-${to}`).click();
+}
+
 /** Choose both sides of a swap by symbol, as a person does. */
 async function chooseMarket(page: Page, pay: string, receive: string) {
   const pickers = page.getByTestId('swap-screen').locator('.picker');
@@ -62,12 +73,7 @@ test(
     await shot(page, '04-company-home');
 
     await flowStep('Lock shares in that Account.');
-    await page.getByTestId('home-move').click();
-    const token = page.locator('.picker').first();
-    await token.locator('button.pill').click();
-    await token.getByRole('option').filter({ hasText: share }).click();
-    await page.getByTestId('move-from-reserve').click();
-    await page.getByTestId('move-to-account').click();
+    await openMove(page, share, 'reserve', 'account');
     await page.getByTestId('move-amount').fill(SHARES);
     await shot(page, '05-move');
     await page.getByTestId('move-add-token').click();
@@ -114,18 +120,26 @@ test(
       await expect(page.getByTestId('home-gas')).toContainText('ETH');
       await shot(page, '12-company-paid');
 
-      await flowStep('The buyer takes the shares into the own reserve, where they vote.');
+      await flowStep('Bought shares are a debt of the hub without collateral, and the wallet says what can be done with them.');
       await fundRegistration(buyer);
       await goHome(buyer);
-      await buyer.getByTestId('home-move').click();
-      const owned = buyer.locator('.picker').first();
-      await owned.locator('button.pill').click();
-      await owned.getByRole('option').filter({ hasText: share }).click();
-      await buyer.getByTestId('move-from-account').click();
-      await buyer.getByTestId('move-to-reserve').click();
+      const buyerId = (await buyer.getByTestId('home-entity-id').textContent())?.trim() ?? '';
+      expect(buyerId).toMatch(/^0x[0-9a-f]{64}$/i);
+      await openMove(buyer, share, 'account', 'reserve');
       await buyer.getByTestId('move-amount').fill('400000');
-      await buyer.getByTestId('move-now').click();
-      await shot(buyer, '13-to-reserve');
+      await expect(buyer.getByTestId('move-credit-note')).toContainText('its operator has to deposit them first');
+      await expect(buyer.getByTestId('move-now')).toBeDisabled();
+
+      await flowStep('The company sends more shares straight to the reserve of the buyer, where they vote.');
+      await openMove(page, share, 'reserve', 'reserve');
+      await page.getByTestId('move-amount').fill('600000');
+      await page.getByTestId('move-recipient-summary').click();
+      await page.getByTestId('move-recipient-entity').fill(buyerId);
+      await page.getByTestId('move-now').click();
+      await expect(page.getByTestId('withdraw-review')).toContainText('600,000');
+      await shot(page, '13-to-the-buyer');
+      await page.getByTestId('withdraw-confirm').click();
+      await page.getByTestId('withdraw-done').click();
 
       await flowStep('Without a seat on the board the buyer finds the company and proposes a new board.');
       await openOwnership(buyer);
