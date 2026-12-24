@@ -26,6 +26,7 @@ export const applyTransportPeerFailurePolicy = (
     haltRuntimeRequiresOperator(env, new Error(`${code}:${safeStringify(failure)}`));
     return;
   }
-  rejectLog.error('transport_peer_failure.dropped', { code, disposition: 'session-closed', ...failure });
+  // env.error above already printed the failure itself.
+  rejectLog.error('transport_peer_failure.dropped', { code, disposition: 'session-closed' });
   closeSession();
 };

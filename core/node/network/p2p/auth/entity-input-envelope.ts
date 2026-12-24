@@ -17,6 +17,8 @@ import {
   requireBoundaryRecord,
   requireExactBoundaryKeys,
 } from '../../../../protocol/boundary-validation';
+import { encodeCanonicalConsensusBytes } from '../../../../protocol/serialization/binary-codec';
+import { keccakBytesHash } from '../../../../protocol/crypto/keccak-text';
 
 export const MAX_P2P_ENTITY_INPUTS = LIMITS.MAX_P2P_ENTITY_INPUTS_PER_ENVELOPE;
 
@@ -63,6 +65,34 @@ const decodeAtomicPair = (
     throw new Error('P2P_ENTITY_INPUTS_ENVELOPE_ATOMIC_PAIR_INVALID');
   }
   return { phase, pairKey };
+};
+
+export type EntityInputsEnvelopeSummary = Readonly<{
+  sourceRuntimeHeight: number;
+  inputs: number;
+  entityIds: string[];
+  signerIds: string[];
+  txTypes: string[];
+  bytes: number;
+  hash: string;
+}>;
+
+/**
+ * What logs and diagnostics keep of a refused envelope. Its size never depends on what the peer sent:
+ * the sender still holds the envelope in its outbox, and the height and the hash find it there.
+ */
+export const summarizeEntityInputsEnvelope = (envelope: RuntimeEntityInputsEnvelope): EntityInputsEnvelopeSummary => {
+  const encoded = encodeCanonicalConsensusBytes(envelope);
+  const firstDistinct = (values: string[]): string[] => [...new Set(values)].slice(0, 8);
+  return {
+    sourceRuntimeHeight: envelope.sourceRuntimeHeight,
+    inputs: envelope.entityInputs.length,
+    entityIds: firstDistinct(envelope.entityInputs.map(input => input.entityId)),
+    signerIds: firstDistinct(envelope.entityInputs.map(input => input.signerId)),
+    txTypes: firstDistinct(envelope.entityInputs.flatMap(input => (input.entityTxs ?? []).map(tx => tx.type))),
+    bytes: encoded.byteLength,
+    hash: keccakBytesHash(encoded),
+  };
 };
 
 /**

@@ -1567,7 +1567,8 @@ type InboundEntityContext = {
 
 const inboundEntityContext = (input: RoutedEntityInput): InboundEntityContext => ({
   targetEntityId: String(input.entityId || '').toLowerCase(),
-  txTypes: input.entityTxs?.map(tx => tx.type).join(',') || 'none',
+  // Distinct types only: a peer chooses how many transactions one input carries.
+  txTypes: [...new Set(input.entityTxs?.map(tx => tx.type))].join(',') || 'none',
   hasTransactions: (input.entityTxs?.length ?? 0) > 0,
 });
 

@@ -683,6 +683,8 @@ interface RuntimeInfrastructure {
   logState?: {
     nextId: number;
     mirrorToConsole?: boolean;
+    /** Warnings and errors since the last commit: how many are kept, their bytes, and how many were dropped. */
+    diagnostics?: { kept: number; bytes: number; dropped: number };
   };
   /**
    * Uncommitted events produced by the single active Runtime frame. This is an

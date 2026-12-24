@@ -43,17 +43,51 @@ const getFrameEvents = (env: RuntimeReplica): FrameLogEntry[] => {
 export const readRuntimeFrameEvents = (env: RuntimeReplica): FrameLogEntry[] =>
   structuredClone(getFrameEvents(env));
 
+/**
+ * Peers cause warnings and errors, and only a commit empties the two buffers that hold them. A quiet hub commits
+ * rarely, so both together keep a fixed amount; the console still prints every line. Facts from `env.emit` are the
+ * work of the frame itself and are never dropped.
+ */
+const MAX_KEPT_DIAGNOSTICS = 1_000;
+const MAX_KEPT_DIAGNOSTIC_BYTES = 1024 * 1024;
+
+type Diagnostic = Pick<FrameLogEntry, 'message' | 'entityId' | 'data'>;
+
+const diagnosticBytes = ({ message, entityId, data }: Diagnostic): number =>
+  encodeCanonicalConsensusBytes([message, entityId ?? null, data ?? null]).byteLength;
+
+const getDiagnosticAllowance = (env: RuntimeReplica) =>
+  getLogState(env).diagnostics ??= { kept: 0, bytes: 0, dropped: 0 };
+
+const keepDiagnostic = (env: RuntimeReplica, diagnostic: Diagnostic): boolean => {
+  const allowance = getDiagnosticAllowance(env);
+  const bytes = diagnosticBytes(diagnostic);
+  if (allowance.kept >= MAX_KEPT_DIAGNOSTICS || allowance.bytes + bytes > MAX_KEPT_DIAGNOSTIC_BYTES) {
+    allowance.dropped += 1;
+    return false;
+  }
+  allowance.kept += 1;
+  allowance.bytes += bytes;
+  return true;
+};
+
 /** Remove only events produced after a known frame boundary. */
 export const truncateRuntimeFrameEvents = (env: RuntimeReplica, length: number): void => {
   if (!Number.isSafeInteger(length) || length < 0) {
     throw new Error(`RUNTIME_FRAME_EVENT_LENGTH_INVALID:${String(length)}`);
   }
-  getFrameEvents(env).length = Math.min(length, getFrameEvents(env).length);
+  const allowance = getDiagnosticAllowance(env);
+  for (const removed of getFrameEvents(env).splice(length)) {
+    if (removed.level === 'info') continue;
+    allowance.kept -= 1;
+    allowance.bytes -= diagnosticBytes(removed);
+  }
 };
 
 /** Clear a frame buffer after durable commit, recovery, or an explicit scenario reset. */
 export const clearRuntimeFrameEvents = (env: RuntimeReplica): void => {
   getFrameEvents(env).length = 0;
+  delete getLogState(env).diagnostics;
 };
 
 const MAX_CLEAN_LOGS = 2000;
@@ -137,30 +171,20 @@ const queueStructuredAuditEvent = (
 const attachStructuredLogger =
   (env: RuntimeReplica, level: 'info' | 'warn' | 'error', cleanLevel: 'INFO' | 'WARN' | 'ERR') =>
   (category: LogCategory, message: string, data?: Record<string, unknown>, entityId?: string): void => {
-    if (level === 'info') {
-      addCleanLog(env, cleanLevel, message);
-    } else {
-      appendFrameLog(
-        env,
-        {
-          level,
-          category,
-          message,
-          ...(entityId && { entityId }),
-          ...(data && { data }),
-        },
-        cleanLevel,
-      );
-    }
-
     if (level === 'warn') console.warn(`[${category}]`, message, data || '');
     if (level === 'error') console.error(`[${category}]`, message, data || '');
-    if (level !== 'info') {
-      queueStructuredAuditEvent(env, level, category, message, data, entityId);
+    const entry = { level, category, message, ...(entityId && { entityId }), ...(data && { data }) };
+    if (level === 'info' || !keepDiagnostic(env, entry)) {
+      addCleanLog(env, cleanLevel, message);
+      return;
     }
+    appendFrameLog(env, entry, cleanLevel);
+    queueStructuredAuditEvent(env, level, category, message, data, entityId);
   };
 
 export const flushPendingAuditEvents = (env: RuntimeReplica): void => {
+  const dropped = env.infrastructure?.logState?.diagnostics?.dropped;
+  if (dropped) queueStructuredAuditEvent(env, 'warn', 'system', 'DIAGNOSTICS_DROPPED', { dropped });
   const pending = env.infrastructure?.pendingAuditEvents;
   if (!(pending instanceof Map) || pending.size === 0) return;
   // One signed relay frame per Runtime frame; the relay only meters these.

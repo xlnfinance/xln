@@ -2140,16 +2140,12 @@ const admitMarketMakerDirectEntityInputs = (
     txTypes: envelope.entityInputs.flatMap(input => (input.entityTxs || []).map(tx => String(tx?.type || ''))),
   };
   debug.lastSeen = entry;
-  try {
-    assertRuntimeEntityInputsEnvelopeSource(env, from, envelope, sessionAuthenticated);
-    handleInboundP2PEntityInputs(env, from, envelope, ingressTimestamp, {
-      envelopeSourceVerified: true,
-      entityInputsValidated: true,
-    });
-  } catch (error) {
-    debug.lastError = { ...entry, error: error instanceof Error ? error.message : String(error) };
-    throw error;
-  }
+  // The route reports a refusal to handleDirectDeliveryFailure, which records `lastError`.
+  assertRuntimeEntityInputsEnvelopeSource(env, from, envelope, sessionAuthenticated);
+  handleInboundP2PEntityInputs(env, from, envelope, ingressTimestamp, {
+    envelopeSourceVerified: true,
+    entityInputsValidated: true,
+  });
 };
 
 /**

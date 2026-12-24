@@ -119,10 +119,9 @@ export const handleDirectDeliveryFailure = (
     stage: 'rejected',
     completedAt: now,
     fromRuntimeId: failure.peerRuntimeId,
-    entityIds: failure.envelope?.entityInputs.map(input => String(input.entityId || '')) ?? [],
-    signerIds: failure.envelope?.entityInputs.map(input => String(input.signerId || '')) ?? [],
-    txTypes:
-      failure.envelope?.entityInputs.flatMap(input => (input.entityTxs || []).map(tx => String(tx?.type || ''))) ?? [],
+    entityIds: failure.envelope?.entityIds ?? [],
+    signerIds: failure.envelope?.signerIds ?? [],
+    txTypes: failure.envelope?.txTypes ?? [],
     error: `${code}:${safeStringify(failure)}`,
   };
   // An inbound failure is a rejected Account input: the session already got the
@@ -185,7 +184,6 @@ const admitDirectEntityInputs = async (
   } catch (error) {
     entry.stage = 'rejected';
     entry.completedAt = Date.now();
-    debug.lastError = { ...entry, error: error instanceof Error ? error.message : String(error) };
     throw error;
   }
 };

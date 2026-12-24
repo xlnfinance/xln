@@ -144,6 +144,34 @@ export const reportRelayClientError = (
   );
 };
 
+const describeInvalidProfileSignature = async (
+  profile: Profile,
+  result: Awaited<ReturnType<typeof verifyProfileSignature>>,
+): Promise<Record<string, unknown>> => {
+  const hanko = String(profile.metadata.profileHanko);
+  let recoveredAddresses: string[];
+  let reconstructedBoardHash: string | undefined;
+  try {
+    const details = await inspectHankoForHash(hanko, String(result.hash || '0x'));
+    recoveredAddresses = details.recoveredAddresses.slice(0, 8);
+    reconstructedBoardHash = details.claims[0]?.reconstructedBoardHash;
+  } catch (error) {
+    recoveredAddresses = [`inspect_failed:${(error as Error).message}`.slice(0, 200)];
+  }
+  return {
+    entity: shortId(profile.entityId),
+    reason: result.reason,
+    hash: result.hash ? `${result.hash.slice(0, 18)}..` : undefined,
+    signerId: result.signerId,
+    hanko: `${hanko.slice(0, 30)}..`,
+    entityPublicKey: `${profile.entityEncryptionPublicKey.slice(0, 20)}..`,
+    recoveredAddresses,
+    reconstructedBoardHash,
+    runtimeId: profile.runtimeId,
+    name: profile.name,
+  };
+};
+
 export const reportDirectClientError = (
   env: RuntimeReplica,
   endpoint: string,
@@ -1564,27 +1592,22 @@ export class RuntimeP2P {
   async admitGossipAnnouncement(from: string, payload: unknown): Promise<void> {
     const decoded = decodeGossipPayload(payload);
     this.applyIncomingJurisdictions(from, decoded.jurisdictions);
-    await this.applyIncomingProfiles(
-      from,
-      decoded.profiles.filter(profile => this.isAnnouncersOwnProfile(from, profile)),
-    );
-  }
-
-  /**
-   * A Runtime announces only its own Entities' routes (Rust RUNTIME_BINDING).
-   * Anyone can self-sign a lazy Entity profile; unbound, it could claim a
-   * victim Runtime's id with another key or endpoint.
-   */
-  private isAnnouncersOwnProfile(from: string, profile: unknown): boolean {
-    const runtimeId = typeof profile === 'object' && profile !== null
-      ? (profile as { runtimeId?: unknown }).runtimeId
-      : undefined;
-    if (typeof runtimeId === 'string' && normalizeRuntimeId(runtimeId) === normalizeRuntimeId(from)) return true;
-    this.env.warn('network', 'P2P_GOSSIP_PROFILE_RUNTIME_BINDING', {
-      from: String(from),
-      runtimeId: String(runtimeId ?? ''),
-    });
-    return false;
+    // A Runtime announces only its own Entities' routes (Rust RUNTIME_BINDING).
+    // Anyone can self-sign a lazy Entity profile; unbound, it could claim a
+    // victim Runtime's id with another key or endpoint.
+    const claimedRuntimeId = (profile: unknown): string => typeof profile === 'object' && profile !== null
+      ? String((profile as { runtimeId?: unknown }).runtimeId ?? '')
+      : '';
+    const isOwn = (profile: unknown): boolean => normalizeRuntimeId(claimedRuntimeId(profile)) === normalizeRuntimeId(from);
+    const own = decoded.profiles.filter(isOwn);
+    if (own.length < decoded.profiles.length) {
+      this.env.warn('network', 'P2P_GOSSIP_PROFILE_RUNTIME_BINDING', {
+        from: String(from),
+        count: decoded.profiles.length - own.length,
+        firstRuntimeId: claimedRuntimeId(decoded.profiles.find(profile => !isOwn(profile))).slice(0, 42),
+      });
+    }
+    await this.applyIncomingProfiles(from, own);
   }
 
   private async ensureProfilesUncoalesced(
@@ -2102,90 +2125,66 @@ export class RuntimeP2P {
     if (this.closing || this.closed) return;
     if (profiles.length === 0) return;
     const acceptedProfiles: Profile[] = [];
-    for (const profile of profiles) {
-      const { profile: sanitized, error: malformedReason } = sanitizeIncomingProfile(profile);
-      if (!sanitized) {
-        const entityId =
-          typeof profile === 'object' && profile !== null && 'entityId' in profile
-            ? String((profile as { entityId?: unknown }).entityId || 'unknown')
-            : 'unknown';
-        p2pLog.warn('profile.dropped_malformed', {
-          from: shortId(from),
-          entity: shortId(entityId),
-          reason: malformedReason || 'unknown',
-        });
-        continue;
-      }
-      const verifiedRoute = this.getVerifiedRuntimeRoute(sanitized.entityId);
-      if (verifiedRoute && verifiedRoute.lastUpdated >= sanitized.lastUpdated) {
-        if (
-          verifiedRoute.lastUpdated === sanitized.lastUpdated &&
-          normalizeRuntimeId(verifiedRoute.runtimeId) !== normalizeRuntimeId(sanitized.runtimeId)
-        ) {
-          p2pLog.warn('profile.dropped_equal_version_route_conflict', {
-            from: shortId(from),
-            entity: shortId(sanitized.entityId),
-            acceptedRuntime: shortId(verifiedRoute.runtimeId),
-            rejectedRuntime: shortId(sanitized.runtimeId),
-            lastUpdated: sanitized.lastUpdated,
-          });
-        }
-        continue;
-      }
-
-      const hasHanko = sanitized.metadata.profileHanko;
-      if (!hasHanko) {
-        p2pLog.warn('profile.dropped_unsigned', {
-          from: shortId(from),
-          entity: shortId(sanitized.entityId),
-        });
-        continue;
-      }
-      const result = await verifyProfileSignature(sanitized, this.env);
-      {
-        if (this.closing || this.closed) return;
-        if (!result.valid) {
-          let hankoInspect:
-            | {
-                recoveredAddresses: string[];
-                reconstructedBoardHash?: string;
-              }
-            | undefined;
-          try {
-            const details = await inspectHankoForHash(String(hasHanko), String(result.hash || '0x'));
-            hankoInspect = {
-              recoveredAddresses: details.recoveredAddresses,
-            };
-            const reconstructedBoardHash = details.claims[0]?.reconstructedBoardHash;
-            if (reconstructedBoardHash !== undefined) {
-              hankoInspect.reconstructedBoardHash = reconstructedBoardHash;
-            }
-          } catch (error) {
-            hankoInspect = {
-              recoveredAddresses: [`inspect_failed:${(error as Error).message}`],
-            };
-          }
-          p2pLog.error('profile.invalid_signature', {
-            entity: shortId(sanitized.entityId),
-            from: shortId(from),
-            reason: result.reason,
-            hash: result.hash ? `${result.hash.slice(0, 18)}..` : undefined,
-            signerId: result.signerId,
-            hanko: typeof hasHanko === 'string' ? `${hasHanko.slice(0, 30)}..` : Boolean(hasHanko),
-            entityPublicKey: `${sanitized.entityEncryptionPublicKey.slice(0, 20)}..`,
-            recoveredAddresses: hankoInspect?.recoveredAddresses ?? [],
-            reconstructedBoardHash: hankoInspect?.reconstructedBoardHash,
-            runtimeId: sanitized.runtimeId,
-            name: sanitized.name,
+    // One line for each kind of refusal in a gossip frame: a peer chooses how many rows a frame has.
+    const refusals = new Map<string, { count: number; first: Record<string, unknown> }>();
+    const countAgain = (code: string): boolean => {
+      const known = refusals.get(code);
+      if (known) known.count += 1;
+      return known !== undefined;
+    };
+    const refuse = (code: string, first: Record<string, unknown>): void => {
+      if (!countAgain(code)) refusals.set(code, { count: 1, first });
+    };
+    try {
+      for (const profile of profiles) {
+        const { profile: sanitized, error: malformedReason } = sanitizeIncomingProfile(profile);
+        if (!sanitized) {
+          const entityId =
+            typeof profile === 'object' && profile !== null && 'entityId' in profile
+              ? String((profile as { entityId?: unknown }).entityId || 'unknown')
+              : 'unknown';
+          refuse('profile.dropped_malformed', {
+            entity: shortId(entityId),
+            reason: (malformedReason || 'unknown').slice(0, 200),
           });
           continue;
         }
+        const verifiedRoute = this.getVerifiedRuntimeRoute(sanitized.entityId);
+        if (verifiedRoute && verifiedRoute.lastUpdated >= sanitized.lastUpdated) {
+          if (
+            verifiedRoute.lastUpdated === sanitized.lastUpdated &&
+            normalizeRuntimeId(verifiedRoute.runtimeId) !== normalizeRuntimeId(sanitized.runtimeId)
+          ) {
+            refuse('profile.dropped_equal_version_route_conflict', {
+              entity: shortId(sanitized.entityId),
+              acceptedRuntime: shortId(verifiedRoute.runtimeId),
+              rejectedRuntime: shortId(sanitized.runtimeId),
+              lastUpdated: sanitized.lastUpdated,
+            });
+          }
+          continue;
+        }
+        if (!sanitized.metadata.profileHanko) {
+          refuse('profile.dropped_unsigned', { entity: shortId(sanitized.entityId) });
+          continue;
+        }
+        const result = await verifyProfileSignature(sanitized, this.env);
+        if (this.closing || this.closed) return;
+        if (!result.valid) {
+          if (!countAgain('profile.invalid_signature')) {
+            refuse('profile.invalid_signature', await describeInvalidProfileSignature(sanitized, result));
+          }
+          continue;
+        }
+        if (this.closing || this.closed) return;
+        if (result.signerId) this.rememberVerifiedProfileRoute(sanitized, result.signerId);
+        this.env.gossip?.announce?.(sanitized);
+        acceptedProfiles.push(sanitized);
       }
-
-      if (this.closing || this.closed) return;
-      if (result.signerId) this.rememberVerifiedProfileRoute(sanitized, result.signerId);
-      this.env.gossip?.announce?.(sanitized);
-      acceptedProfiles.push(sanitized);
+    } finally {
+      for (const [code, { count, first }] of refusals) {
+        p2pLog[code === 'profile.invalid_signature' ? 'error' : 'warn'](code, { from: shortId(from), count, ...first });
+      }
     }
     if (this.closing || this.closed) return;
     this.onGossipProfiles(from, acceptedProfiles);

@@ -485,7 +485,7 @@ describe('direct runtime websocket route', () => {
       },
     });
 
-    const { ws, sent } = makeFakeWs();
+    const { ws, sent, closed } = makeFakeWs();
     route.websocket.open(ws);
     await route.websocket.message(ws, serializeWsMessage(makeAuthedHello(clientSeed, clientRuntimeId)));
     await route.websocket.message(ws, encodeBinaryPayload({
@@ -516,6 +516,8 @@ describe('direct runtime websocket route', () => {
       error: 'Invalid wire message: WS_MESSAGE_ENTITY_INPUTS_ENCRYPTION_INVALID',
     });
     expect(received).toEqual([]);
+    expect(closed).toEqual([{ code: 4002, reason: 'invalid-wire-message' }]);
+    expect(route.hasOpenSession(clientRuntimeId)).toBe(false);
   });
 
   test('rejects malformed decrypted envelopes before the Runtime callback', async () => {

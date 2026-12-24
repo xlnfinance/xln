@@ -41,7 +41,11 @@ import { getPerfMs } from '../../../support/time';
 import { isRuntimeId, normalizeRuntimeId } from './auth/runtime-id';
 import { buildRuntimeWsSessionAuth, verifyHelloAuth, verifyRuntimeWsFrameAuth } from './auth/hello-auth';
 import { createHelloChallengeRegistry } from './auth/hello-challenge';
-import { decodeRuntimeEntityInputsEnvelope } from './auth/entity-input-envelope';
+import {
+  decodeRuntimeEntityInputsEnvelope,
+  summarizeEntityInputsEnvelope,
+  type EntityInputsEnvelopeSummary,
+} from './auth/entity-input-envelope';
 import {
   classifyWebSocketSendResult,
   type WebSocketSendResult,
@@ -50,6 +54,9 @@ import { createStructuredLogger } from '../../../support/logger';
 import { traceAccountDeliveryHop } from '../../../support/performance/account-delivery-trace';
 
 const directWsLog = createStructuredLogger('network.direct_ws');
+
+/** A reason can quote what the peer sent, and each refusal is logged and kept until the next commit. */
+const MAX_REFUSAL_REASON_LENGTH = 500;
 
 type DirectRuntimeWsOptions = {
   runtimeId: string;
@@ -86,7 +93,7 @@ type DirectRuntimeWsOptions = {
     peerRuntimeId: string;
     messageId: string;
     error: string;
-    envelope?: RuntimeEntityInputsEnvelope;
+    envelope?: EntityInputsEnvelopeSummary;
   }>) => void;
   onSessionClose?: (failure: Readonly<{
     peerRuntimeId: string;
@@ -949,7 +956,7 @@ const handleEntityInputs = async (
       messageId: msg.id,
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = (error instanceof Error ? error.message : String(error)).slice(0, MAX_REFUSAL_REASON_LENGTH);
     directWsLog.warn('entity_inputs.receive_failed', {
       id: msg.id,
       from: fromRuntimeId,
@@ -961,13 +968,13 @@ const handleEntityInputs = async (
       peerRuntimeId: fromRuntimeId,
       messageId: String(msg.id || ''),
       error: message,
-      ...(envelope ? { envelope } : {}),
+      ...(envelope ? { envelope: summarizeEntityInputsEnvelope(envelope) } : {}),
     });
     rejectDirectMessage(
       context,
       session,
       msg,
-      `Direct delivery failed: ${message}`.slice(0, 3_500),
+      `Direct delivery failed: ${message}`,
     );
   }
 };
@@ -1033,6 +1040,8 @@ const handleDirectMessage = async (
       error: error instanceof Error ? error.message : String(error),
     });
     send(ws, { type: 'error', error: `Invalid wire message: ${(error as Error).message}` });
+    // Like the relay: an open session could repeat this at the full frame rate, one log line each.
+    closePeerSession(context, session, 4002, 'invalid-wire-message');
     return;
   }
   if (await handleHandshake(context, ws, session, msg)) return;

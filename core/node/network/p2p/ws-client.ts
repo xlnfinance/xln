@@ -28,7 +28,7 @@ import {
 import { asFailFastPayload, failfastAssert } from './failfast';
 import { isRuntimeId, normalizeRuntimeId } from './auth/runtime-id';
 import { createStructuredLogger } from '../../../support/logger';
-import { decodeRuntimeEntityInputsEnvelope } from './auth/entity-input-envelope';
+import { decodeRuntimeEntityInputsEnvelope, summarizeEntityInputsEnvelope } from './auth/entity-input-envelope';
 import { buildRuntimeWsSessionAuth, verifyRuntimeWsFrameAuth } from './auth/hello-auth';
 import { safeStringify } from '../../../protocol/serialization';
 import { traceAccountDeliveryHop } from '../../../support/performance/account-delivery-trace';
@@ -849,14 +849,13 @@ export class RuntimeWsClient {
       ...(msg.from ? { to: msg.from } : {}),
       timestamp: this.nextMessageTimestamp(),
       ...(msg.id ? { inReplyTo: msg.id } : {}),
-      // The wire error is only a negative signal. The receiving Runtime keeps
-      // the complete plaintext envelope in its fatal dump below.
+      // The wire error is only a negative signal. The sender holds the envelope in its outbox.
       error: reason.slice(0, 3_500),
     });
     const rejectedError = new CodedError(
       'P2P_INBOUND_ENTITY_INPUT_REJECTED',
       `${reason}:messageId=${String(msg.id || '')}:from=${String(msg.from || '')}:` +
-      `negativeSignalSent=${rejectionSent}:envelope=${envelope ? safeStringify(envelope) : '<decode-failed>'}`,
+      `negativeSignalSent=${rejectionSent}:envelope=${envelope ? safeStringify(summarizeEntityInputsEnvelope(envelope)) : '<decode-failed>'}`,
     );
     rejectedError.cause = cause;
     this.options.onError?.(rejectedError);
@@ -1221,7 +1220,7 @@ export class RuntimeWsClient {
           this.options.onError?.(new Error(
             `WS_ASYNC_SEND_FAILED:type=${outboundMsg.type}:id=${hop.messageId || ''}:to=${hop.targetRuntimeId || ''}:` +
             `bytes=${payload.length}:buffered=${Number(socket.bufferedAmount ?? 0)}:` +
-            `error=${error.message}:envelope=${accountEnvelope ? safeStringify(accountEnvelope) : '<non-financial>'}`,
+            `error=${error.message}:envelope=${accountEnvelope ? safeStringify(summarizeEntityInputsEnvelope(accountEnvelope)) : '<non-financial>'}`,
             { cause: error },
           ));
         });
