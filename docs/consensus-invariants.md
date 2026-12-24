@@ -85,7 +85,7 @@ A seat that voted to commit a frame signs for no other board at that height. The
 
 ### No seat signs two frames at one height
 
-A seat [is held](../core/entity/consensus/authority/member-sync.ts) when its replica may not know every certified frame or every vote of its own. It takes frames and the full state, and signs nothing.
+A seat [is held](../core/entity/consensus/authority/member-sync.ts) when its replica may not know every certified frame or every vote of its own. It takes frames and the full state, and signs nothing. A device that may have forgotten its votes may also have forgotten which command numbers it has used, and a command with a used number does nothing. So what a person asks for on it meanwhile waits in its queue without a signature, and the seat signs it when the hold ends.
 
 1. A hold starts after an invitation or a restored backup, when the watcher shows another board and when a frame above the own height is proven. A seat that was alone on its board asks too: its wallet may come from a backup that is older than the new board. A seat that loses its place while its vote to commit is open is not held by that change: it can only finish that frame, and the new board may need a member that is locked to it.
 2. Only a proof raises the height that a held seat needs, and nothing lowers it. A board with several seats proves a frame by its commit certificate, a one-seat board by its signature of the frame hash. The board must be one that the own watcher shows. A frame that is proven holds the seat also when the full state that came with it is refused.

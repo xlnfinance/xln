@@ -604,6 +604,48 @@ test('a restored seat with nobody to ask signs after its first question', async 
   expect(a.replica.state.height).toBeGreaterThan(0);
 });
 
+test('what a person asks for on a restored seat gets its number after the commands that this device has forgotten', async () => {
+  const company = await openCompany('forgotten-commands');
+  for (const message of ['one', 'two']) await company.say('B', message);
+  await company.join('B', 0, [], 4);
+  const action = { type: 'collective_message' as const, data: { message: 'four' } };
+  const requests: EntityTx[] = [
+    company.chat('B', 'three'), { type: 'propose', data: { proposer: company.seat('B'), action } },
+  ];
+  for (const request of requests) {
+    const sent = await company.command('B', request);
+    expect(sent.flatMap(({ entityTxs }) => entityTxs ?? [])).toEqual([]);
+  }
+  // The checks of a free seat hold here too, and a refused request leaves nothing behind.
+  await expect(company.command('B', company.chat('A', 'in the name of another member'))).rejects.toThrow();
+  expect(replicaOf(company, 'B').mempool).toEqual(requests);
+  await company.askAll();
+  const { entityCommandNonces, proposals } = replicaOf(company, 'A').state;
+  expect([...proposals.values()].map(proposal => proposal.action)).toEqual([action]);
+  expect(entityCommandNonces!.bySigner.get(company.seat('B'))!.nonce).toBe(4n);
+  expect(replicaOf(company, 'B').mempool).toEqual([]);
+});
+
+test('a request that waited on a restored seat is refused aloud when the seat has left the board', async () => {
+  const company = createCompany('full-state:request-after-board', 1n, { A: 1n, B: 1n });
+  const activation = company.activate(company.firstBoard, company.board(1n, { A: 1n }), { height: 5 });
+  for (const label of 'AB') await company.observe(company.open(label), [activation]);
+  await company.askAll();
+  await company.submit('A', { type: 'setObservers', data: { observers: [company.seat('B')] } });
+  const b = await company.join('B', 0, [], 4);
+  await company.command('B', company.chat('B', 'too late'));
+  await company.observe(b, [activation]);
+  await receive(company, 'B', company.askOrder(b).bftMessage!);
+  const answer = await answerOf(company, 'A', 'B', 0, b.env.state.timestamp);
+  const { candidateEffects } = await receive(company, 'B', answer);
+  expect(b.replica.memberSync).toBeUndefined();
+  expect(b.replica.mempool).toEqual([]);
+  expect(candidateEffects).toContainEqual(expect.objectContaining({
+    eventName: 'CommandRefused',
+    data: expect.objectContaining({ txType: 'chat', reason: `ENTITY_COMMAND_AUTHOR_NOT_ON_BOARD:${company.seat('B')}` }),
+  }));
+});
+
 test('a replaced member does not go on asking', async () => {
   const company = await openCompany('replaced');
   const activation = company.activate(company.firstBoard, company.board(1n, { A: 1n }), { height: 5 });

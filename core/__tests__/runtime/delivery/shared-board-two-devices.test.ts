@@ -425,6 +425,22 @@ test.each([
   expectSame([desktop, phone], company, 1);
 }, 60_000);
 
+test('a request on a wallet that still asks waits without a signature, also through a restart', async () => {
+  const { desktop, phone, company } = await openBoard();
+  await settle([desktop, phone]);
+  desktop.online = false;
+  enqueueRestoredBoardSync(phone.env);
+  await propose(phone, company, 'Before the restart');
+  await restart(phone);
+  connect([desktop, phone]);
+  expect(replica(phone, company).memberSync).toBeDefined();
+  expect(replica(phone, company).mempool.map(({ type }) => type)).toEqual(['propose']);
+  goOnline(desktop, [phone]);
+  await settle([desktop, phone]);
+  expectSame([desktop, phone], company, 1);
+  expect(pendingResolutions(desktop, company)).toBe(1);
+}, 60_000);
+
 /** The desktop signed frames that the phone, which leads and could sign alone, does not know. The phone asks, unheard. */
 const askUnheard = async () => {
   const desktop = createDevice('desktop');
@@ -769,6 +785,7 @@ test('a member restores the company from an encrypted backup file on a new devic
   phone.online = false;
   await propose(desktop, company, 'After the new device');
   expect(replica(desktop, company).memberSync).toBeDefined();
+  expect(replica(desktop, company).mempool.map(({ type }) => type)).toEqual(['propose']);
   expect(replica(desktop, company).state.height).toBe(saved.height);
   goOnline(phone, [desktop]);
   await settle(devices);

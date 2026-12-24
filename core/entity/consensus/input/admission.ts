@@ -3,11 +3,14 @@ import { haltRuntimeFailure } from "../../../protocol/errors/failure-taxonomy";
 import { shortId } from '../../../support/logger';
 import { nodeProcess } from '../../../support/process/runtime-process';
 import type { EntityTx } from '../../../types/entity-tx';
-import { hashSelfContinuationTx, isSelfRuntimeContinuationOutput } from '../../auth/authorization';
+import { hashSelfContinuationTx, isEntityProtocolTx, isSelfRuntimeContinuationOutput } from '../../auth/authorization';
 import { prepareLocallyAuthoredEntityTxs } from '../../command';
 import { appendDefaultProposerCrossJMaterializations } from '../../transition/cross-j-proposer-materialization';
+import { commandRefusedEvents } from '../../tx/processing/command-refusal';
 import { assertLocalJRebroadcastAllowed } from '../../tx/handlers/j-batch/j-rebroadcast';
+import { EntityCommandRejectionError } from '../../tx/processing/invariant-errors';
 import { prioritizeScheduledWakeTransactions } from './merge';
+import type { EntityReplica } from '../../types';
 import type { ApplyEntityInputContext } from './types';
 import {
   getEntityQuorumSafetyWarning,
@@ -87,6 +90,45 @@ export const appendEntityMempoolTransactions = (
   return appended;
 };
 
+/** What a person asked for on this device and the seat has not signed yet. Every other author sends signed commands. */
+const waitsForSignature = (tx: EntityTx): boolean => !isEntityProtocolTx(tx);
+
+/** A held seat that may have forgotten its votes may have forgotten its commands too, so it does not know the next number. */
+const mayMissOwnCommands = ({ memberSync }: EntityReplica): boolean => memberSync !== undefined && !memberSync.knowsOwnVotes;
+
+/**
+ * A command with a used number does nothing. So on such a seat a request passes the checks of every command now, but its
+ * signature is not kept: `signWaitingCommands` makes the one that counts when the hold ends.
+ */
+const queueUnsigned = ({ env, workingReplica }: ApplyEntityInputContext, admitted: readonly EntityTx[]): void => {
+  const { mempool, signerId, state } = workingReplica;
+  const commands = prepareLocallyAuthoredEntityTxs(env, state, signerId, admitted.filter(waitsForSignature));
+  workingReplica.mempool = appendEntityMempoolTransactions(mempool, [
+    ...admitted.filter(tx => !waitsForSignature(tx)),
+    ...commands.flatMap(command => command.type === 'entityCommand' ? command.data.txs : [command]),
+  ]);
+};
+
+/** Now the state shows every command of this seat. Each request is a command of its own: a refused one takes no other with it. */
+export const signWaitingCommands = (context: ApplyEntityInputContext): void => {
+  const { candidateEffects, env, workingReplica } = context;
+  const { entityId, mempool, signerId, state } = workingReplica;
+  const waiting = mempool.filter(waitsForSignature);
+  if (waiting.length === 0) return;
+  workingReplica.mempool = waiting.reduce<EntityTx[]>((queue, tx) => {
+    try {
+      return prepareLocallyAuthoredEntityTxs(env, state, signerId, [...queue, tx]);
+    } catch (error) {
+      // The seat has lost its place on the board since the request.
+      if (!(error instanceof EntityCommandRejectionError)) throw error;
+      candidateEffects.push(...commandRefusedEvents(entityId, tx, error.rejection));
+      return queue;
+    }
+  }, mempool.filter(tx => !waitsForSignature(tx)));
+  const { replica: authorityReplica } = getNextAuthority(env, workingReplica);
+  forwardValidatorMempool(context, isReplicaProposalLeader(authorityReplica), authorityReplica);
+};
+
 const addAdmittedTransactions = (
   context: ApplyEntityInputContext,
   admitted: EntityTx[],
@@ -134,6 +176,10 @@ const addAdmittedTransactions = (
       workingReplica.mempool,
       deduped,
     );
+    return [];
+  }
+  if (mayMissOwnCommands(workingReplica)) {
+    queueUnsigned(context, deduped);
     return [];
   }
   workingReplica.mempool = prioritizeScheduledWakeTransactions(
@@ -196,7 +242,8 @@ const forwardValidatorMempool = (
   const { entityInput, entityOutbox, workingReplica } = context;
   // A Runtime takes a raw output from nobody but itself. The Entity's next work is in the queue of every seat.
   // A J range that this seat certified as the leader proves nothing for another one, which certifies its own.
-  const entityTxs = workingReplica.mempool.filter(tx => tx.type !== 'runtimeOutput' && tx.type !== 'j_event');
+  const entityTxs = workingReplica.mempool
+    .filter(tx => tx.type !== 'runtimeOutput' && tx.type !== 'j_event' && !waitsForSignature(tx));
   if (entityTxs.length === 0) return;
   const proposerId = getReplicaProposalLeader(authorityReplica).activeValidatorId;
   if (!proposerId) {
@@ -274,7 +321,9 @@ export const admitEntityTransactions = async (
       keepOpenNextWork(context);
       // A signature for the board that is on its way out would end with it, so a request waits for the new one.
       const onBoard = validators.some(validator => validator.toLowerCase() === workingReplica.signerId.toLowerCase());
-      if (onBoard && !stalled && activationHeight === null) signSiblingDisputeRequests(context);
+      if (onBoard && !stalled && activationHeight === null && !mayMissOwnCommands(workingReplica)) {
+        signSiblingDisputeRequests(context);
+      }
     }
     forwardValidatorMempool(context, localCanPropose, authorityReplica);
   }

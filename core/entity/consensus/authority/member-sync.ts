@@ -36,6 +36,7 @@ import { clearCommittedRoundEnvelope } from '../commit/finalization';
 import { entityLog } from '../entity-log';
 import { getPrevFrameHash } from '../frame/lineage';
 import { isFollowedFrame } from '../frame/phase-views';
+import { signWaitingCommands } from '../input/admission';
 import {
   commitEntityConsensusInput,
   noopEntityConsensusInput,
@@ -279,6 +280,7 @@ const endHold = async (context: ApplyEntityInputContext, silence: boolean): Prom
       ...(voted?.height === height ? voted : { height, prepare: new Map(), commit: new Map() }),
       incomplete: true,
     };
+    signWaitingCommands(context);
   }
   workingReplica.lastConsensusProgressAt = env.state.timestamp;
   askSeats(context, getOtherSeats(env, workingReplica));
