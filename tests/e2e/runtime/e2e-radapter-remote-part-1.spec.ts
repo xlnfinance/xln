@@ -1,4 +1,4 @@
-import { choose } from '../../../ui/tests/wallet-ui';
+import { choose, openSection } from '../../../ui/tests/wallet-ui';
 import { openAccount } from '../../../ui/tests/open-account';
 import type { RuntimeAdapterInspection } from '../../../ui/src/runtime/adapter';
 import type {
@@ -180,7 +180,7 @@ test('remote wallet opens an existing hub runtime through radapter', { tag: '@fu
     response =>
       new URL(response.url()).pathname === '/api/external-wallet/snapshot' && response.request().method() === 'POST',
   );
-  await page.getByRole('button', { name: /Assets & Reserve/ }).click();
+  await openSection(page, 'assets');
   const walletResponse = await walletEvidence;
   const walletInput = await verifyExternalWalletSnapshotEvidence(page, walletResponse);
   await verifySiblingWalletDomains(page, walletResponse.url(), walletInput, endpoint.runtimeId);
@@ -566,9 +566,12 @@ test('context dropdown groups H1 H2 H3 remote runtimes', { tag: '@functional' },
     const current = await state();
     expect(current).toMatchObject({ runtimeId: endpoint.runtimeId, authLevel: 'admin', mode: 'remote' });
     expect(current.height).toBeGreaterThan(0);
-    await expect(page.getByRole('complementary', { name: 'Active jurisdiction' })).toContainText(
-      `Chain ${target.jurisdiction.chainId}`,
-    );
+    // The number of the network stands under "Network details", the last row of the list of networks.
+    await page.getByTestId('jurisdiction-banner').locator('visible=true').click();
+    await page.getByTestId('jurisdiction-stack').getByText('Network details', { exact: true }).click();
+    await expect(page.getByTestId('jurisdiction-chain')).toHaveText(String(target.jurisdiction.chainId));
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('jurisdiction-stack')).toHaveCount(0);
     await lock();
   }
 
