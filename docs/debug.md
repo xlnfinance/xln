@@ -287,50 +287,24 @@ Any PR touching network/payment/consensus is not done unless:
 3. E2E test can assert debug endpoint has relevant events.
 4. No critical incident requires multi-console reconstruction.
 
-## Main Testing Mantra (Mandatory Gate)
+## Payment Check
 
-Always validate these 3 scenarios, in this order, before merge/redeploy:
-
-1. `lock-ahb` works
-2. `e2e ahb` works
-3. `ah1-3b` works
-
-### Required sequence
+After a change to network, payment or consensus code pay through one hub and through three, on your own local stand:
 
 ```bash
-# 0) clean debug state (preserve hub profiles)
-curl -s -X POST "https://xln.finance/api/reset" | jq .
-
-# 1) lock-ahb
-bun run scenario:lock-ahb
-
-# 2) e2e ahb
 bunx playwright test tests/e2e/payments/e2e-ahb-payment.spec.ts
-
-# 3) ah1-3b (multi-hop via H1/H2/H3)
-bun run scenario:ah1-3b
+bunx playwright test tests/e2e/payments/e2e-three-hub-payment.spec.ts
 ```
 
-### Pass criteria
+Never send `POST /api/reset` to a public address to get clean debug output: it erases the state of the whole mesh.
 
-All three must pass in the same run window:
+In the same run:
 
-1. No `error` events in `/api/debug/events` attributable to the scenario window.
-2. HTLC lifecycle includes `HtlcInitiated` and `HtlcFinalized`.
-3. No stuck `AWAITING CONSENSUS` accounts after scenario completion.
-4. No lingering unresolved HTLC locks for the scenario entities.
+1. `/api/debug/events` holds no `error` event of the scenario.
+2. The HTLC lifecycle includes `HtlcInitiated` and `HtlcFinalized`.
+3. No Account stays at `AWAITING CONSENSUS`, and no HTLC lock of the scenario stays unresolved.
 
-### Enforcement rule
-
-If any one of the 3 fails, treat the build as failed. Do not deploy partial fixes.
-
-### JAdapter Boundary Guard
-
-Prevent new direct RPC/BrowserVM calls outside adapter internals:
-
-```bash
-bun run check:jadapter-boundary
-```
+The gate before a merge, push or release is in [AGENTS.md](../AGENTS.md#integration-and-verification).
 
 ## Parallel Scenario Runs (Isolated Anvil Per Worker)
 

@@ -84,8 +84,8 @@ evidence never authorizes real-funds activation.
    starts and updates the stack; it still needs a record, a separate host, secrets and funds from the owner.
 5. Require 10 consecutive green main push runs. Run #2144 broke the preceding six-run streak.
 6. Optional pre-mainnet ABI polish (owner sign-off if doing one final contract redeploy): relax
-   `Court.sol` counter-dispute `ResponseSeconds` equality and drop dead ABI fields (`cooperative`,
-   `starterCounterArguments`).
+   `Court.sol` counter-dispute `ResponseSeconds` equality and drop the dead ABI field `cooperative`.
+   Keep `starterCounterArguments`: it is live and hashed into the dispute hash.
 7. Record contract/runtime review findings and resolve confirmed blockers.
 
 ## Post-launch v1.1 (not Mainnet v1 blockers)
