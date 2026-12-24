@@ -136,9 +136,10 @@ export function Picker<Id extends string | number>({
     };
   }, [open]);
 
+  // Not when the rows are new: a wallet draws them again every few seconds, also while a person scrolls through them.
   useEffect(() => {
     if (open) document.getElementById(optionId(active))?.scrollIntoView({ block: 'nearest' });
-  }, [open, active, rows]);
+  }, [open, active, query]);
 
   const pick = (choice: Choice<Id> | undefined): void => {
     if (!choice || choice.refused) return;
