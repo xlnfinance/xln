@@ -4,6 +4,7 @@ import { useApp } from '../runtime/store';
 import { sendEntityTxs } from '../runtime/tx';
 import { formatAmount } from '../runtime/format';
 import { catalogForDepository, getTokenMeta } from '../runtime/token-meta';
+import { ErrorText } from './ErrorText';
 import { OutsideUsdLimit } from './OutsideUsdLimit';
 
 /** The saver authorizes a maximum exposure; opening an Account never does. */
@@ -52,6 +53,6 @@ export function LendingRiskConsent({ entityId, signerId, hubId, tokenId, deposit
     <button type="button" className="btn ghost" disabled={disabled || busy || !commandReady || !tokenMetadataVerified} onClick={() => void authorize()} data-testid="lending-risk-authorize">
       {busy ? 'Authorizing…' : `Set maximum risk to ${money(requiredLimit)}`}
     </button>
-    {error && <p role="alert">{error}</p>}
+    {error && <div role="alert"><ErrorText message={error} /></div>}
   </div>;
 }

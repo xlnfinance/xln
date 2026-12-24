@@ -1,4 +1,5 @@
 import type { RuntimeAdapter } from '../../api/runtime-adapter/types';
+import { sameDisputeEpoch } from '../../../books/lend/policy';
 import type { readLendingEvidence } from '../../api/runtime-adapter/read/lending-evidence';
 import type { AccountFrame } from '../../../types/account';
 import type { LendingBankTerms, LendingFacility, LendingLoan } from '../../../types/finance/lending';
@@ -107,7 +108,7 @@ function creditFacts(
     volumeUsd,
     exposureUsd: creditExposureUsd(book, now, request, reservedUsd),
     repaid: loans.filter(row => row.status === 'repaid' && row.updatedAt <= row.dueAt).length,
-    epochChanged: account.state.jNonce !== 0,
+    epochChanged: !sameDisputeEpoch(account.state.jNonce, 0),
     adverse:
       account.status !== 'active' ||
       Boolean(account.activeDispute) ||

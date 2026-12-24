@@ -70,10 +70,11 @@ export function ManageSheet({
   const { chainId, depositoryAddress } = account.doc.state.domain;
   const stack = getJurisdictionStackId(account.doc.state.domain);
   const catalog = catalogForDepository(external, tokens, depositoryAddress, chainId);
-  const meta = getTokenMeta(tokenId, tab === 'collateral' ? catalog : tokens);
+  const metaOf = (id: number) => getTokenMeta(id, catalog);
+  const meta = metaOf(tokenId);
   const counterpartyId = account.counterpartyId;
   const laneTokenIds = new Set(account.tokens.map(token => token.tokenId));
-  const addable = knownTokenIds().filter(id => !laneTokenIds.has(id));
+  const addable = knownTokenIds(catalog).filter(id => !laneTokenIds.has(id));
   const policy = counterpartyFeePolicy(account.doc, account.isLeft, tokenId, Date.now());
   const amount = useMemo(() => {
     try {
@@ -240,8 +241,8 @@ export function ManageSheet({
                   disabled={busy}
                   onClick={() => setTokenId(token.tokenId)}
                 >
-                  <span className="t">{getTokenMeta(token.tokenId).symbol}</span>
-                  <span className="s">{getTokenMeta(token.tokenId).name}</span>
+                  <span className="t">{metaOf(token.tokenId).symbol}</span>
+                  <span className="s">{metaOf(token.tokenId).name}</span>
                 </button>
               ))}
             </div>
@@ -288,6 +289,10 @@ export function ManageSheet({
               <div className="kv"><span>Net requested</span><b data-testid="collateral-net">{formatExactMoney(review.quote.net, asTokenDecimals(review.quote.decimals))}</b></div>
               <p className="note">The hub receives the fee when the request commits. Collateral arrives after the deposit confirms.</p>
             </div>
+          ) : !account.isHub && !policy ? (
+            <p className="note" role="status" data-testid="collateral-not-a-hub">
+              {account.label} is not a hub and names no fee for collateral, so there is nothing to ask for here. They can back what they owe you from their own wallet: Move, from reserve to this account.
+            </p>
           ) : !policy || meta.verified !== true ? (
             <p className="note" role="status">Waiting for verified asset and hub fee terms.</p>
           ) : null}
@@ -342,8 +347,8 @@ export function ManageSheet({
                   className={`mode-card${tokenId === token.tokenId ? ' active' : ''}`}
                   onClick={() => setTokenId(token.tokenId)}
                 >
-                  <span className="t">{getTokenMeta(token.tokenId).symbol}</span>
-                  <span className="s">{getTokenMeta(token.tokenId).name}</span>
+                  <span className="t">{metaOf(token.tokenId).symbol}</span>
+                  <span className="s">{metaOf(token.tokenId).name}</span>
                 </button>
               ))}
             </div>
@@ -361,6 +366,7 @@ export function ManageSheet({
               />
               <span className="muted">{meta.symbol}</span>
             </div>
+            {meta.verified !== true && <p className="note" role="status">The assets of this network are not loaded yet.</p>}
           </div>
           <button
             type="button"
@@ -394,7 +400,7 @@ export function ManageSheet({
       {tab === 'token' ? (
         <div className="fade-in">
           {addable.length === 0 ? (
-            <p className="note">All tokens active.</p>
+            <p className="note">{catalog.length === 0 ? 'The assets of this network are not loaded yet.' : 'All tokens active.'}</p>
           ) : (
             <div className="field">
               <span className="field-label">Token</span>
@@ -405,10 +411,10 @@ export function ManageSheet({
                     type="button"
                     className={`mode-card${addTokenId === id ? ' active' : ''}`}
                     onClick={() => setAddTokenId(id)}
-                    data-testid={`add-token-${getTokenMeta(id).symbol}`}
+                    data-testid={`add-token-${metaOf(id).symbol}`}
                   >
-                    <span className="t">{getTokenMeta(id).symbol}</span>
-                    <span className="s">{getTokenMeta(id).name}</span>
+                    <span className="t">{metaOf(id).symbol}</span>
+                    <span className="s">{metaOf(id).name}</span>
                   </button>
                 ))}
               </div>
@@ -421,7 +427,7 @@ export function ManageSheet({
             disabled={account.disputed || busy || !commandReady || addTokenId === null}
             onClick={() => {
               if (addTokenId === null) return;
-              void run(`${getTokenMeta(addTokenId).symbol} lane proposed`, async () => {
+              void run(`${metaOf(addTokenId).symbol} lane proposed`, async () => {
                 await send([buildAddTokenTx(counterpartyId, addTokenId)]);
               });
             }}

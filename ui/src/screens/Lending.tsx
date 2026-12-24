@@ -10,21 +10,26 @@ import { LendingRepay } from '../components/LendingRepay';
 import { LendingRiskConsent } from '../components/LendingRiskConsent';
 import { LoanReceipt, LoanReview } from '../components/LoanSheet';
 import { BankLendingPolicy } from '../components/BankLendingPolicy';
+import { ErrorText } from '../components/ErrorText';
 import { ReceiveCapacity } from '../components/ReceiveCapacity';
+import { walletErrorParts } from '@xln/frontend/lib/utils/ui/walletError';
 import { walletHelp } from '@xln/frontend/lib/utils/ui/walletHelp';
 import { getAdapter } from '../runtime/adapter';
 import { requestCreditFacility } from '../runtime/credit-officer/request';
 import { getJson, postJson, resolveApiBase } from '../runtime/http';
 import { useApp } from '../runtime/store';
+import { signedLendingPositions } from '../runtime/financial/lending-balance';
 import { fetchLendingState } from '../runtime/financial/lending-http';
 import { hasBorrowingFacility, submitLendingOrder, type LendingSubmitDeps } from '../runtime/financial/lending-submit';
 import { readAccountState } from '../runtime/financial/swap';
-import { formatAmount, formatMoney } from '../runtime/format';
+import { amountInputText, formatMoney } from '../runtime/format';
 import { catalogForDepository, getTokenMeta } from '../runtime/token-meta';
 import { sendEntityTxs, waitFor } from '../runtime/tx';
 import { useWallet } from '../runtime/views';
 import {
 	LENDING_TERMS,
+	loanInterestCover,
+	ownMoney,
 	previewLendingTerms,
 	previewSavingsRisk,
 	bankOfferFor,
@@ -35,8 +40,12 @@ import {
 
 const RATE_INPUT = /^(100|\d{0,2}(\.\d{0,2})?)$/;
 
-const requestText = (state: LendingState | null, requestId: string): string => {
-	if (!state || state.requestId !== requestId || state.requestStatus === null || state.requestStatus === 'unseen') return 'Waiting for the bank to process your request.';
+const requestText = (state: LendingState | null, requestId: string, expiresAt: number, bankAnswers: boolean): string => {
+	if (!state || state.requestId !== requestId || state.requestStatus === null || state.requestStatus === 'unseen') {
+		if (!bankAnswers) return 'The bank does not answer right now, so the result of your request is not known yet. Do not send it again.';
+		return Date.now() < expiresAt ? 'Waiting for the bank to process your request.'
+			: 'The bank did not see your request in time, so it has expired. You owe nothing. You can ask again.';
+	}
 	if (state.requestStatus === 'not-funded') return 'No loan was funded. The bank must approve the amount and have the money available. You owe nothing.';
 	if (state.requestStatus === 'opening') return 'The bank is paying out your loan…';
 	return `Loan ${state.requestStatus}. It is listed under Your loans.`;
@@ -76,7 +85,7 @@ export function Lending() {
 	/** The highest rate per term the borrower accepts, in percent. */
 	const [rateText, setRateText] = useState('2.5');
 	const stateKey = `${hubId}:${wallet.entityId}:${tokenId}`;
-	const [snapshot, setSnapshot] = useState<{ key: string; state: LendingState | null; error: string } | null>(null);
+	const [snapshot, setSnapshot] = useState<{ key: string; state: LendingState | null; at: number; error: string } | null>(null);
 	// Changing selection hides the old result in this render, before effects or HTTP complete.
 	const state = snapshot?.key === stateKey ? snapshot.state : null;
 	const stateError = snapshot?.key === stateKey ? snapshot.error : '';
@@ -85,8 +94,9 @@ export function Lending() {
 	const [busy, setBusy] = useState(false);
 	const [creditDecision, setCreditDecision] = useState('');
 	const [loanSheet, setLoanSheet] = useState<'closed' | 'review' | 'sent'>('closed');
-	const [submittedRequest, setSubmittedRequest] = useState<{ id: string; owner: string; hub: string; token: number } | null>(null);
-	const requestId = submittedRequest?.owner === wallet.entityId && submittedRequest.hub === hubId && submittedRequest.token === tokenId ? submittedRequest.id : undefined;
+	const [submittedRequest, setSubmittedRequest] = useState<{ id: string; owner: string; hub: string; token: number; expiresAt: number } | null>(null);
+	const openRequest = submittedRequest?.owner === wallet.entityId && submittedRequest.hub === hubId && submittedRequest.token === tokenId ? submittedRequest : null;
+	const requestId = openRequest?.id;
 	const hub = hubs.find(account => account.counterpartyId === hubId) ?? null;
 	const depositoryAddress = hub?.doc.state.domain.depositoryAddress ?? wallet.frame?.activeEntity?.core?.config.jurisdiction?.depositoryAddress;
 	const chainId = hub?.doc.state.domain.chainId ?? wallet.frame?.activeEntity?.core?.config.jurisdiction?.chainId;
@@ -103,7 +113,10 @@ export function Lending() {
 	const bankQuote = borrowPreview?.ok && bankTerms ? previewLendingTerms(amountText, String(bankTerms.loanInterestBps), meta.decimals) : null;
 	const loanTerms = borrowPreview?.ok && bankQuote?.ok && bankTerms ? { ...bankQuote, maximum: borrowPreview.maximum, bank: bankTerms } : null;
 	const rateTooLow = side === 'borrow' && bankTerms !== undefined && bankTerms.loanInterestBps > Number(quotedRate);
-	const savingsRisk = side === 'lend' && hub && bankTerms && tokenMetadataVerified ? previewSavingsRisk(hub, tokenId, amountText, quotedRate, meta.decimals) : null;
+	const saveable = ownMoney(hub?.tokens.find(token => token.tokenId === tokenId)?.derived);
+	const savingsRisk = side === 'lend' && hub && bankTerms && tokenMetadataVerified ? previewSavingsRisk(hub, tokenId, amountText, quotedRate, meta.decimals, saveable) : null;
+	const interestCover = side === 'borrow' && hub && bankTerms && borrowPreview?.ok ? loanInterestCover(hub, bankTerms, borrowPreview.principal) : null;
+	const needsOwnMoney = interestCover !== null && interestCover.missing > 0n;
 	const needsRiskConsent = savingsRisk?.ok === true && savingsRisk.requiredLimit > savingsRisk.currentLimit;
 	const quoteError = borrowPreview?.ok === false || savingsRisk?.ok === false;
 	const needsReceiveCapacity = borrowPreview?.ok === true && borrowPreview.principal > (hub?.tokens.find(token => token.tokenId === tokenId)?.derived.inCapacity ?? 0n);
@@ -124,10 +137,12 @@ export function Lending() {
 		try {
 			const next = await fetchLendingState({ hubEntityId: hubId, userEntityId: wallet.entityId, tokenId, ...(requestId ? { requestId } : {}) });
 			if (version !== refreshVersion.current) return;
-			setSnapshot({ key: stateKey, state: next, error: '' });
+			setSnapshot({ key: stateKey, state: next, at: Date.now(), error: '' });
 		} catch (error) {
 			if (version !== refreshVersion.current) return;
-			setSnapshot({ key: stateKey, state: null, error: error instanceof Error ? error.message : String(error) });
+			const message = error instanceof Error ? error.message : String(error);
+			// A missed answer takes nothing off the screen: the last one stays, with its time.
+			setSnapshot(last => last?.key === stateKey ? { ...last, error: message } : { key: stateKey, state: null, at: 0, error: message });
 		} finally {
 			if (!silent && version === refreshVersion.current) setLoading(false);
 		}
@@ -169,11 +184,11 @@ export function Lending() {
 			toast('The network has not confirmed this currency yet. Try again in a moment.', 'danger');
 			return;
 		}
-		if (!bankTerms || bankOfferUnavailable || needsRiskConsent || needsReceiveCapacity || quoteError) return;
+		if (!bankTerms || bankOfferUnavailable || needsRiskConsent || needsReceiveCapacity || needsOwnMoney || quoteError) return;
 		if (!wallet.signerId || !hubId || !hub) return;
 		setBusy(true);
 		try {
-			const { tx, amount } = await submitLendingOrder({
+			const { tx, amount, deposit } = await submitLendingOrder({
 				side,
 				entityId: wallet.entityId,
 				signerId: wallet.signerId,
@@ -187,17 +202,26 @@ export function Lending() {
 				meta,
 				bankTerms,
 				state,
+				coSigned: (wallet.frame?.activeEntity?.core.config.validators.length ?? 1) > 1,
 				onCreditDecision: setCreditDecision,
 			}, BROWSER_LENDING_SUBMIT_DEPS);
 			if (tx.type === 'lendingBorrow') {
-				setSubmittedRequest({ id: tx.data.requestId, owner: wallet.entityId, hub: hubId, token: tokenId });
+				setSubmittedRequest({ id: tx.data.requestId, owner: wallet.entityId, hub: hubId, token: tokenId, expiresAt: tx.data.expiresAt });
 				setLoanSheet('sent');
-			} else toast(`Saved ${formatMoney(amount, meta.decimals)} ${meta.symbol} with ${hub.label}`);
-			setAmountText('');
+			} else if (deposit) {
+				const sum = `${formatMoney(amount, meta.decimals)} ${meta.symbol}`;
+				const result = deposit.status === 'saved' ? `Saved ${sum} with ${hub.label}.`
+					: deposit.status === 'waiting' ? `The bank has not signed yet. ${sum} stays in your balance until it does and then appears under Your offers. Do not send it again.`
+					: `Nothing was saved. ${deposit.reason} ${sum} is still in your balance.`;
+				setCreditDecision(result);
+				toast(result, deposit.status === 'refused' ? 'danger' : undefined);
+			}
+			if (deposit?.status !== 'refused') setAmountText('');
 			if (tx.type !== 'lendingBorrow') await refresh(true);
 		} catch (error) {
-			setCreditDecision(error instanceof Error ? error.message : String(error));
-			toast(error instanceof Error ? error.message : String(error), 'danger');
+			const message = error instanceof Error ? error.message : String(error);
+			setCreditDecision(walletErrorParts(message).sentence);
+			toast(message, 'danger');
 		} finally {
 			setBusy(false);
 		}
@@ -205,6 +229,7 @@ export function Lending() {
 
 	const myLoans = state?.loans.filter(loan => loan.borrowerEntityId.toLowerCase() === wallet.entityId) ?? [];
 	const myPools = state?.savings.filter(pool => pool.lenderEntityId.toLowerCase() === wallet.entityId) ?? [];
+	const signedPositions = hub && !state && stateError ? signedLendingPositions(hub, tokenId) : [];
 	const needsApproval = side === 'borrow' && state && hub && borrowPreview?.ok &&
 		!hasBorrowingFacility(
 			state,
@@ -228,8 +253,8 @@ export function Lending() {
 			<BankRequests wallet={wallet} />
 			{wallet.frame?.activeEntity?.core.profile?.isHub === true && <BankLendingPolicy wallet={wallet} />}
 			{loanSheet === 'review' && loanTerms && <LoanReview terms={loanTerms} meta={meta} notice={creditDecision} busy={busy} onConfirm={() => void submit()} onClose={() => setLoanSheet('closed')} />}
-			{loanSheet === 'sent' && requestId && <LoanReceipt loan={myLoans.find(loan => loan.requestId === requestId && loan.status !== 'opening')} meta={meta} hubLabel={hub?.label ?? 'the bank'}
-				status={requestText(state, requestId)} onClose={() => setLoanSheet('closed')} />}
+			{loanSheet === 'sent' && openRequest && <LoanReceipt loan={myLoans.find(loan => loan.requestId === openRequest.id && loan.status !== 'opening')} meta={meta} hubLabel={hub?.label ?? 'the bank'}
+				status={requestText(state, openRequest.id, openRequest.expiresAt, !stateError)} onClose={() => setLoanSheet('closed')} />}
 			<div className="two-col">
 				<div>
 					{hub && <BankAnswers requests={state?.requests} kind="loan" bank={hub.label} catalog={tokenCatalog} stands={request => request.termId !== 'credit' &&
@@ -274,20 +299,17 @@ export function Lending() {
 							<div className="field">
 								<div className="field-head">
 									<span className="field-label">{side === 'lend' ? 'Amount to lend' : 'Amount to borrow'}</span>
-									{side === 'lend' && hub && tokenMetadataVerified ? (() => {
-										const lendSpendable = hub.tokens.find(token => token.tokenId === tokenId)?.derived.outCapacity ?? 0n;
-										return lendSpendable > 0n ? (
-											<button
-												type="button"
-												className="btn quiet num"
-												style={{ fontSize: 12 }}
-												onClick={() => setAmountText(formatAmount(lendSpendable, meta.decimals, meta.decimals))}
-												data-testid="lend-max"
-											>
-												Max {formatMoney(lendSpendable, meta.decimals)} {meta.symbol}
-											</button>
-										) : null;
-									})() : null}
+									{side === 'lend' && tokenMetadataVerified && saveable > 0n ? (
+										<button
+											type="button"
+											className="btn quiet num"
+											style={{ fontSize: 12 }}
+											onClick={() => setAmountText(amountInputText(saveable, meta.decimals))}
+											data-testid="lend-max"
+										>
+											Max {formatMoney(saveable, meta.decimals)} {meta.symbol}
+										</button>
+									) : null}
 								</div>
 								<div className="field-row">
 									<input className="input big" placeholder="0.00" inputMode="decimal" value={amountText} onChange={event => setAmountText(event.target.value)} data-testid="lend-amount" />
@@ -316,12 +338,18 @@ export function Lending() {
 									<span className="muted">{termId === 'demand' ? '% per year' : '% for the term'}</span>
 								</div>
 							</div>
-							{bankOfferUnavailable && <p className="note" data-testid="lending-bank-terms">{bankOffer.kind === 'not-lending'
+							{bankOfferUnavailable && <p className="note" data-testid="lending-bank-terms">{!state
+								? stateError ? 'The bank does not answer right now, so its offer is not known.' : 'Reading the offer of the bank…'
+								: bankOffer.kind === 'not-lending'
 								? side === 'lend' ? `This bank does not take ${displaySymbol} savings for this term.` : `This bank does not lend ${displaySymbol} for this term.`
 								: 'This bank has not published an offer for this asset and term yet.'}</p>}
 							{needsApproval && <p className="note" data-testid="lending-no-facility">The bank has not approved this amount for you yet. It decides when you ask.</p>}
 							{borrowPreview?.ok === false && <p role="alert">{borrowPreview.error}</p>}
 							{rateTooLow && <p className="note" data-testid="lending-rate-too-low">The bank charges more than the highest rate you accept. Raise it to borrow.</p>}
+							{interestCover && needsOwnMoney && <p role="alert" data-testid="lending-needs-own-money">
+								The interest of this loan can reach {formatMoney(interestCover.interest, meta.decimals)} {meta.symbol}. The bank can pay it out only when you have that much of your own in this account.
+								{' '}You need {formatMoney(interestCover.missing, meta.decimals)} {meta.symbol} more: receive it first, or ask the bank for a credit limit.
+							</p>}
 							{savingsRisk?.ok === false && <p role="alert">{savingsRisk.error}</p>}
 							{hub && borrowPreview?.ok && <ReceiveCapacity
 								account={hub.doc.state} ownerEntityId={wallet.entityId} signerId={wallet.signerId}
@@ -336,11 +364,11 @@ export function Lending() {
 								disabled={busy || !wallet.signerId || Boolean(hub?.disputed)}
 							/>}
 							{!tokenMetadataVerified && <p className="note" role="alert">Token #{tokenId} is not verified on this network, so amounts cannot be shown.</p>}
-							<button type="button" className="btn primary" disabled={!tokenMetadataVerified || bankOfferUnavailable || busy || !commandReady || !amountText.trim() || !hubId || quoteError || rateTooLow || needsRiskConsent || needsReceiveCapacity} onClick={() => { if (side === 'lend') void submit(); else { setCreditDecision(''); setLoanSheet('review'); } }} data-testid="lend-submit">
+							<button type="button" className="btn primary" disabled={!tokenMetadataVerified || bankOfferUnavailable || busy || !commandReady || !amountText.trim() || !hubId || quoteError || rateTooLow || needsRiskConsent || needsReceiveCapacity || needsOwnMoney} onClick={() => { if (side === 'lend') void submit(); else { setCreditDecision(''); setLoanSheet('review'); } }} data-testid="lend-submit">
 								{busy ? 'Sending…' : side === 'lend' ? 'Save with this bank' : 'Review loan'}
 							</button>
 							{creditDecision && <p role="status" data-testid="credit-officer-decision">{creditDecision}</p>}
-							{requestId && <p role="status" data-testid="lending-request-status">{requestText(state, requestId)}</p>}
+							{openRequest && <p role="status" data-testid="lending-request-status">{requestText(state, openRequest.id, openRequest.expiresAt, !stateError)}</p>}
 							<div className="field-head" style={{ marginTop: 10 }}>
 								<span className="note" style={{ margin: 0 }}>
 									{side === 'lend'
@@ -370,9 +398,10 @@ export function Lending() {
 							</button>
 						</div>
 						{stateError ? (
-							<p className="note" style={{ color: 'var(--debt)' }}>
-								{stateError.includes('HTTP API') ? 'Connect to a hosted hub to load live lending pools.' : stateError}
-							</p>
+							<div className="note" role="status" style={{ color: 'var(--debt)' }} data-testid="lending-state-error">
+								{stateError.includes('HTTP API') ? 'Connect to a hosted hub to load live lending pools.' : <ErrorText message={stateError} />}
+								{state && snapshot && <p>What you see is the last answer of the bank, from {new Date(snapshot.at).toLocaleTimeString()}.</p>}
+							</div>
 						) : null}
 						{state ? (
 							<>
@@ -395,6 +424,18 @@ export function Lending() {
 							</p>
 						)}
 					</div>
+					{signedPositions.length > 0 && (
+						<div className="card" data-testid="lending-signed-positions">
+							<h3 className="caps">Signed in your account</h3>
+							{signedPositions.map(row => (
+								<p key={row.id}>
+									{row.saved ? 'You saved' : 'You borrowed'} {formatPoolTotal(row.principal)} {displaySymbol}
+									{row.endsAt === null ? ', on demand.' : `, until ${new Date(row.endsAt).toLocaleString()}.`}
+								</p>
+							))}
+							<p className="note">Both sides signed this, so it holds while the bank does not answer. You can withdraw or repay here when it answers again.</p>
+						</div>
+					)}
 					{myPools.length > 0 ? (
 						<div className="card">
 							<h3 className="caps">Your offers</h3>

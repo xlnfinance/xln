@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { TokenDecimals } from '@xln/core/account/tx/units';
+import { automaticCollateralStarts, type AutomaticAsset } from '../../runtime/financial/collateral-policy';
 import { useSubmission } from '../../runtime/hooks';
 import type { TokenCatalogEntry } from '../../runtime/token-meta';
 import { Icon } from '../Icons';
@@ -12,6 +13,8 @@ type Props = {
   catalog: readonly TokenCatalogEntry[];
   /** Tokens without a dollar rate. The account limit does not bound them. */
   uncounted: readonly number[];
+  /** Assets of this Account for which the wallet asks for collateral by itself. */
+  automatic: readonly AutomaticAsset[];
   disabled: boolean;
   changed?: boolean;
   onClose: () => void;
@@ -23,6 +26,7 @@ export function CreditLimitForm({
   decimals,
   catalog,
   uncounted,
+  automatic,
   disabled,
   changed: changedProp = false,
   onClose,
@@ -119,6 +123,9 @@ export function CreditLimitForm({
           </span>
         </label>
         <p className="note">Includes gas. Set to zero to turn off.</p>
+        {next !== null && next.maxRebalanceFeeBps > 0 && automatic.length > 0 && (
+          <p className="note" data-testid="credit-auto-start">{automaticCollateralStarts(automatic, next.maxRebalanceFeeBps)}</p>
+        )}
         <p className="note">At the limit, new debt is blocked. Repayment stays open.</p>
         {hasChanged && <p role="alert">Limits changed. Reopen to review.</p>}
         {(dirty || Boolean(fields.usd)) && error && <p role="alert">{error}</p>}

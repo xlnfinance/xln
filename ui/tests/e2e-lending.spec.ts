@@ -127,7 +127,8 @@ test(
     console.log(
       `LENDING_READY ${safeStringify({ parties, funded, offered, savings, before, chosen, prepared, preCloseText })}`,
     );
-    await flowStep('Withdraw the savings.');
+    await flowStep('Withdraw the savings before the day is over: the wallet names the interest that this costs.');
+    await expect(page.getByTestId('lending-early-close')).toContainText('you lose 1.00 USDC of interest');
     await close.click();
     await expect
       .poll(async () => (await readPools(page, parties)).map(pool => pool.status), { timeout: 15_000 })

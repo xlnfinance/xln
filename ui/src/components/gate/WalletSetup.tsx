@@ -1,5 +1,8 @@
 import type { ReactNode } from 'react';
+import { DEFAULT_MAX_REBALANCE_FEE_BPS } from '@xln/core/account/credit-policy/types';
+import { asTokenId } from '@xln/core/protocol/units';
 import { isDemoNetwork } from '@xln/frontend/lib/config/demo-accounts';
+import { automaticCollateralNote, automaticCollateralRange, expectedHubFee } from '../../runtime/financial/collateral-policy';
 import type { Stack } from '../../runtime/hosted';
 import {
   chosenHubIds,
@@ -81,6 +84,15 @@ export function WalletSetup({ restarted, stack, suggestedCollateral, answers, on
   const hubIds = chosenHubIds(stack, hubs, networks);
   const problem = setupProblem(name, collateral);
   const automatic = collateral.mode === 'autopilot';
+  // The same dollar limits hold for every asset. One USDC unit is a millionth of a dollar, so they are counted in USDC here.
+  const micros = (value: number): bigint => BigInt(value) * 1_000_000n;
+  const wholeUsd = (value: bigint): string => usd(Math.ceil(Number(value / 10_000n) / 100));
+  const hubFee = expectedHubFee(asTokenId(1));
+  const limits = {
+    softLimit: micros(collateral.softLimitUsd), maxFee: micros(collateral.maxFeeUsd), maxFeeBps: DEFAULT_MAX_REBALANCE_FEE_BPS,
+  };
+  const asks = automaticCollateralRange(hubFee, limits);
+  const limitsNote = automaticCollateralNote(hubFee, limits, wholeUsd);
   const testNetwork = isDemoNetwork(stack.jurisdictions.map(chain => chain.chainId));
   const limit = (key: 'softLimitUsd' | 'maxFeeUsd', label: string) => (
     <label className="field">
@@ -153,9 +165,9 @@ export function WalletSetup({ restarted, stack, suggestedCollateral, answers, on
           <span>
             <strong>Protect my balance automatically</strong>
             <small>
-              {automatic
-                ? `Once a hub owes you ${usd(collateral.softLimitUsd)} in one asset, your wallet asks it to lock that money for you on the blockchain. Each time costs less than 0.5%, at most ${usd(collateral.maxFeeUsd)}, and is paid without asking you.`
-                : 'What a hub owes you stays its promise until you ask it for collateral yourself.'}
+              {!automatic ? 'What a hub owes you stays its promise until you ask it for collateral yourself.'
+                : asks ? `Once a hub owes you ${wholeUsd(asks.from)} in one asset, your wallet asks it to lock that money for you on the blockchain. Each time costs less than 0.5%, at most ${usd(collateral.maxFeeUsd)}, and is paid without asking you.`
+                : limitsNote}
             </small>
           </span>
           <input type="checkbox" role="switch" className={automatic ? 'switch on' : 'switch'} checked={automatic} data-testid="setup-auto-collateral"
@@ -168,6 +180,7 @@ export function WalletSetup({ restarted, stack, suggestedCollateral, answers, on
               {limit('softLimitUsd', 'Lock from, $')}
               {limit('maxFeeUsd', 'Highest fee, $')}
             </div>
+            <p className="note" data-testid="setup-collateral-range">{limitsNote}</p>
           </details>
         )}
       </section>

@@ -49,6 +49,11 @@ test(
     await edit.click();
     await expect(usd).toHaveValue('50000');
     await expect(fee).toHaveValue('0.5');
+    // The share of the hub alone takes 0.01%, so nothing fits under that limit.
+    const start = form.getByTestId('credit-auto-start');
+    await expect(start).toContainText('500.00 USDC');
+    await fee.fill('0.01');
+    await expect(start).toContainText(/It never asks for .*USDC/);
     await usd.fill('75');
     await fee.fill('0.25');
     await form.locator('summary').click();
@@ -79,5 +84,27 @@ test(
     await expect(usage).toContainText('$100 / $50,000');
     await expect(usage).not.toContainText('no new debt');
     await expect(wethRail).toHaveAccessibleName(/receive \$[1-9][\d,.]* ·/);
+    await flowStep('A new credit line counts only when the hub signed it.');
+    const inspector = page.getByTestId('extend-credit-inspector');
+    const extend = inspector.getByRole('button', { name: 'Extend credit', exact: true });
+    await page.getByTestId('account-extend-credit').click();
+    await inspector.getByRole('button', { name: '$1,000', exact: true }).click();
+    await expect(inspector.locator('input')).toHaveValue('1000');
+    await inspector.locator('input').fill('150');
+    await extend.click();
+    await expect(page.getByText('Credit limit set to 150.00 USDC')).toBeVisible();
+    const { accounts, entityId } = await readWalletCheckpoint(page);
+    const row = accounts[0]?.balances.find(balance => balance.tokenId === 1);
+    expect(entityId.toLowerCase() === accounts[0]?.leftEntity.toLowerCase() ? row?.rightCreditLimit : row?.leftCreditLimit).toBe('150000000');
+    await flowStep('A line above the own cap is explained before it is sent.');
+    await edit.click();
+    await form.locator('summary').click();
+    await form.getByLabel('USDC cap').fill('200');
+    await save.click();
+    await expect(form).toHaveCount(0);
+    await page.getByTestId('account-extend-credit').click();
+    await inspector.locator('input').fill('201');
+    await expect(inspector.getByTestId('credit-over-cap')).toContainText('is 200.00 USDC');
+    await expect(extend).toBeDisabled();
   },
 );

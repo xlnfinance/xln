@@ -1,6 +1,8 @@
+import { hasTokenUsdRate, wholeUsdToTokenAmount } from '@xln/core/jurisdiction/machine/config/usd-reference-rate';
+import { asTokenId } from '@xln/core/protocol/units';
 import { CreditPolicy, CreditUsage } from '../components/rcpan/CreditPolicy';
 import { OutsideUsdLimit } from '../components/OutsideUsdLimit';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { TermChangeNotice } from '../components/TermChangeNotice';
 import { CopyId } from '../components/CopyId';
@@ -15,8 +17,8 @@ import { useApp } from '../runtime/store';
 import { hasUsdPrice } from '../runtime/financial/prices';
 import { accountSafety, formatDuration } from '../runtime/financial/sovereignty';
 import { sendEntityTxs } from '../runtime/tx';
-import { formatMoney, formatUsd, parseAmount } from '../runtime/format';
-import { getTokenMeta } from '../runtime/token-meta';
+import { amountInputText, formatMoney, formatUsd, parseAmount } from '../runtime/format';
+import { catalogForDepository, getTokenMeta } from '../runtime/token-meta';
 import { useWallet, type AccountTokenView } from '../runtime/views';
 
 export function AccountDetail() {
@@ -27,6 +29,8 @@ export function AccountDetail() {
 	const selectedTokenId = useApp(s => s.selectedTokenId);
 	const toast = useApp(s => s.toast);
 	const commandReady = useApp(s => s.commandReady);
+	const externalWallet = useApp(s => s.externalWallet);
+	const rawCatalog = useApp(s => s.tokenCatalog);
 	const wallet = useWallet(entityId);
 	const [showFrames, setShowFrames] = useState(false);
 	const [managing, setManaging] = useState<false | ManageTab>(params.get('close') === '1' ? 'dispute' : false);
@@ -56,8 +60,18 @@ export function AccountDetail() {
 	const [managePreview, setManagePreview] = useState<AccountManagePreview | null>(null);
 	const [creditText, setCreditText] = useState('');
 	const [submitting, setSubmitting] = useState(false);
+	/** The last limit that was sent. It counts only when both sides signed it. */
+	const [sentLimit, setSentLimit] = useState<{ counterpartyId: string; tokenId: number; amount: bigint; text: string } | null>(null);
+	const waitingLimit = sentLimit && sentLimit.counterpartyId === account?.counterpartyId ? sentLimit : null;
+	const signedLimit = waitingLimit ? account?.tokens.find(token => token.tokenId === waitingLimit.tokenId)?.derived.peerCreditLimit : undefined;
+	useEffect(() => {
+		if (!waitingLimit || signedLimit !== waitingLimit.amount) return;
+		setSentLimit(null);
+		toast(`Credit limit set to ${waitingLimit.text} for ${label}`);
+	}, [waitingLimit, signedLimit, label, toast]);
 	const activeCreditTokenId = creditTokenId ?? selectedTokenId;
-	const meta = getTokenMeta(activeCreditTokenId);
+	const domain = account?.doc.state.domain;
+	const meta = getTokenMeta(activeCreditTokenId, catalogForDepository(externalWallet, rawCatalog, domain?.depositoryAddress, domain?.chainId));
 	const parsedExtendCredit = useMemo(() => {
 		try {
 			return creditText.trim() ? parseAmount(creditText, meta.decimals) : 0n;
@@ -65,12 +79,20 @@ export function AccountDetail() {
 			return 0n;
 		}
 	}, [creditText, meta.decimals]);
+	// The own Entity refuses a limit above its own cap. Lowering a limit is always possible.
+	const creditLane = policy?.tokens.find(lane => lane.tokenId === activeCreditTokenId);
+	const ownCap = creditLane?.hardLimitMinor ?? null;
+	const overOwnCap = ownCap !== null && parsedExtendCredit > ownCap && parsedExtendCredit > (creditLane?.peerCreditLimitMinor ?? 0n);
+	// The presets are dollars. A token without a committed rate keeps them as its own amount.
+	const inDollars = meta.verified === true && hasTokenUsdRate(asTokenId(activeCreditTokenId));
+	const presetText = (preset: number): string =>
+		inDollars ? amountInputText(wholeUsdToTokenAmount(asTokenId(activeCreditTokenId), BigInt(preset)), meta.decimals) : String(preset);
 	const activePreview: AccountManagePreview | null = extending === 'token' && meta.verified === true && creditText.trim()
 		? { tokenId: activeCreditTokenId, kind: 'extend-credit', amount: parsedExtendCredit }
 		: managePreview;
 
 	const extendCredit = async (): Promise<void> => {
-		if (!wallet.entityId || !wallet.signerId) return;
+		if (!wallet.entityId || !wallet.signerId || overOwnCap) return;
 		setSubmitting(true);
 		try {
 			if (meta.verified !== true) throw new Error('Token metadata unavailable from Depository');
@@ -80,7 +102,9 @@ export function AccountDetail() {
 			await sendEntityTxs(wallet.entityId, wallet.signerId, [
 				{ type: 'extendCredit', data: { counterpartyEntityId: counterpartyId.toLowerCase(), tokenId: activeCreditTokenId, amount } },
 			]);
-			toast(`Credit limit set to ${formatMoney(amount, meta.decimals)} ${meta.symbol} for ${label}`);
+			const text = `${formatMoney(amount, meta.decimals)} ${meta.symbol}`;
+			setSentLimit({ counterpartyId: counterpartyId.toLowerCase(), tokenId: activeCreditTokenId, amount, text });
+			toast(`Limit of ${text} sent. It counts once ${label} signs it.`);
 			setExtending(false);
 			setCreditText('');
 		} catch (error) {
@@ -250,12 +274,17 @@ export function AccountDetail() {
 								<input className="input big" placeholder="0.00" inputMode="decimal" value={creditText} onChange={event => setCreditText(event.target.value)} autoFocus />
 								<span className="muted">{meta.symbol}</span>
 							</div>
+							{overOwnCap && ownCap !== null ? (
+								<p className="note" role="alert" data-testid="credit-over-cap">
+									Your own cap for {meta.symbol} in this account is {formatMoney(ownCap, meta.decimals)} {meta.symbol}. Raise it under Credit limit first.
+								</p>
+							) : null}
 							<OutsideUsdLimit entityId={wallet.entityId} hubId={account.counterpartyId} tokenId={activeCreditTokenId} />
 						</div>
 						<div className="chips" style={{ marginBottom: 10 }}>
-							{['1000', '5000', '10000'].map(preset => (
-								<button key={preset} type="button" onClick={() => setCreditText(preset)}>
-									{Number(preset).toLocaleString('en-US')}
+							{[1_000, 5_000, 10_000].map(preset => (
+								<button key={preset} type="button" onClick={() => setCreditText(presetText(preset))}>
+									{inDollars ? '$' : ''}{preset.toLocaleString('en-US')}
 								</button>
 							))}
 						</div>
@@ -263,7 +292,7 @@ export function AccountDetail() {
 							<span className="k">Settlement</span>
 							<span className="v st-settled">Instant · $0 fee</span>
 						</div>
-						<button type="button" className="btn primary" style={{ width: '100%' }} disabled={paymentsFrozen || submitting || !commandReady || meta.verified !== true || !creditText.trim()} onClick={() => void extendCredit()}>
+						<button type="button" className="btn primary" style={{ width: '100%' }} disabled={paymentsFrozen || submitting || !commandReady || meta.verified !== true || !creditText.trim() || overOwnCap} onClick={() => void extendCredit()}>
 							{submitting ? 'Extending…' : 'Extend credit'}
 						</button>
 					</section>
@@ -314,6 +343,9 @@ export function AccountDetail() {
 								</>
 							);
 						})()
+					) : null}
+					{waitingLimit ? (
+						<p className="note" role="status" data-testid="credit-limit-waiting">Limit of {waitingLimit.text} sent. Waiting for {label} to sign it.</p>
 					) : null}
 					<button type="button" className="btn quiet sm" disabled={paymentsFrozen} onClick={() => { setManaging(false); setCreditText(''); setCreditTokenId(selectedTokenId); setExtending('token'); }} data-testid="account-extend-credit">
 						<Icon name="plus" size={18} />

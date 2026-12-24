@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { fundedLoan, bank, saver, borrower, command, jurisdiction } from '../../fixtures/storage/lending-runtime';
+import { fundedLoan, bank, saver, borrower, command, jurisdiction, replica } from '../../fixtures/storage/lending-runtime';
 import { EmbeddedRuntimeAdapter } from '../../../node/api/runtime-adapter/embedded';
 import {
   enqueueRuntimeInput,
@@ -107,6 +107,16 @@ test('scoring reads real committed account evidence, excludes bank funding, and 
     expect(settled.accountRoot).not.toBe(initial.accountRoot);
     // Client-supplied history is not among the reader's inputs.
     expect(initial.facts.volumeUsd).toBe(0n);
+    // A withdrawal by agreement keeps the borrower; only a dispute starts an epoch that a person must review.
+    const hub = replica(env, bank);
+    const account = hub.state.accounts.get(saver.entityId);
+    if (!account) throw new Error('TEST_ACCOUNT_MISSING');
+    for (const [jNonce, epochChanged] of [[3, false], [2 ** 40, true]] as const) {
+      const accounts = hub.state.accounts.updated(saver.entityId, { ...account, state: { ...account.state, jNonce } });
+      hub.state = { ...hub.state, accounts };
+      const { facts } = await readCreditEvidence(adapter, request, now + 7 * 86_400_000, ledger);
+      expect(facts.epochChanged).toBe(epochChanged);
+    }
   } finally {
     ledger.close();
     await closeRuntimeDb(env);

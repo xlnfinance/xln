@@ -44,7 +44,7 @@ async function loans(page: Page, ids: Parties) {
 }
 
 test('term loan spends principal, repays partially then fully, and keeps saver money independent', { tag: '@functional' }, async ({ page, browser, baseURL }) => {
-  test.setTimeout(60_000);
+  test.setTimeout(75_000);
   const borrowerContext = await browser.newContext({ baseURL });
   const borrower = await borrowerContext.newPage();
   const errors: string[] = [];
@@ -157,6 +157,12 @@ test('term loan spends principal, repays partially then fully, and keeps saver m
     await borrower.getByTestId('tour-chapter').selectOption('repay');
     await lending(borrower);
     await borrower.getByTestId('lending-repay-amount').fill('1');
+    // The bank misses some answers: the loan and the typed amount stay on the screen.
+    await borrower.route('**/api/lending/state**', route => route.abort());
+    await expect(borrower.getByTestId('lending-state-error')).toContainText('the last answer of the bank');
+    await expect(borrower.getByTestId('lending-repay-amount')).toHaveValue('1');
+    await borrower.unroute('**/api/lending/state**');
+    await expect(borrower.getByTestId('lending-state-error')).toHaveCount(0);
     await borrower.getByTestId('lending-repay').click();
     await expect.poll(async () => (await loans(borrower, borrowerIds))[0]?.repaidAmount).toBe('1000000');
     await expect.poll(async () => (await readAccount(borrower, borrowerIds)).balance).toBe((101_000_000n - debit).toString());

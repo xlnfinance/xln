@@ -205,7 +205,10 @@ test.describe('production wallet imports, funds 100, moves reserve, pays 25 and 
     secondHub = await sheet.getByTestId('open-account-target').inputValue();
     expect(secondHub).toMatch(/^0x[0-9a-f]{64}$/);
     expect(secondHub).not.toBe(hub);
+    await sheet.getByTestId('open-account-credit').fill('0');
+    await expect(sheet.getByTestId('open-account-no-credit')).toContainText('nobody can pay you through this hub');
     await sheet.getByTestId('open-account-credit').fill('50');
+    await expect(sheet.getByTestId('open-account-no-credit')).toHaveCount(0);
     await expect(sheet.getByTestId('open-account-submit')).toBeEnabled(WAIT);
     await sheet.getByTestId('open-account-submit').click();
     await expect(sheet).toBeHidden(WAIT);

@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { entity, makeAccount, putTestAccountDelta } from '../../helpers/cross-j';
 import { applyAccountTxToMutableReplica } from '../../../account/tx/apply';
+import { accountLendingRisk } from '../../../account/validation/lending-risk';
 import { computeAccountStateRoot } from '../../../account/commitment/state-root';
 import { computeFrameHash } from '../../../account/consensus/frame/hash';
 import { buildAccountProofBody } from '../../../protocol/dispute/proof-builder';
@@ -190,6 +191,19 @@ for (const bankIsLeft of [true, false]) {
     if (result.ok) throw new Error('Expected risk rejection');
     expect(result.rejection.message).toContain('LENDING_CREDIT_EXPOSURE_EXCEEDED');
     expect(computeAccountStateRoot(account.state)).toBe(before);
+  });
+  test(`the projected coupon capacity of a borrower is the admission rule, bankLeft=${bankIsLeft}`, async () => {
+    // The interest is 25. The own money is an unsecured promise of the bank, as after any received payment.
+    for (const own of [0n, 24n, 25n]) {
+      const account = makeAccount(LEFT, RIGHT);
+      putTestAccountDelta(account, { ...account.state.deltas.get(1)!, offdelta: bankIsLeft ? -own : own,
+        leftCreditLimit: bankIsLeft ? 10_000n : 0n, rightCreditLimit: bankIsLeft ? 0n : 10_000n });
+      await request(account, bankIsLeft);
+      const risk = accountLendingRisk(account).get(1)!;
+      expect(bankIsLeft ? risk.rightCouponCapacity : risk.leftCouponCapacity).toBe(own);
+      const result = await applyAccountTxToMutableReplica(account, draw(bankIsLeft), bankIsLeft, 1_000);
+      expect(result.ok).toBe(own >= 25n);
+    }
   });
 }
 

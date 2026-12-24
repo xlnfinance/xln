@@ -11,6 +11,7 @@ import {
   type LendingSubmitDeps,
   type LendingSubmitParams,
 } from './lending-submit';
+import { loanInterestCover, ownMoney, previewSavingsRisk, type LendingLoan } from './lending';
 
 const SHARED_DEPOSITORY = '0x9fe46736679d2d9a65f0992f2272de9f3c7fa6e0';
 const ENTITY_ID = '0x0000000000000000000000000000000000000000000000000000000000000001';
@@ -102,6 +103,7 @@ function makeFixture(chainId = 31337) {
       requestStatus: null,
       totals: { savingsPrincipal: 0n, loanPrincipal: 0n, activePrincipal: 0n },
     },
+    coSigned: false,
     onCreditDecision: () => {},
   };
 
@@ -143,9 +145,87 @@ test('the borrowing preview and submit use the same current limit, term and acco
   expect(hasBorrowingFacility(state, params, 5_000_000n, 9_999)).toBe(true);
   expect(hasBorrowingFacility(state, params, 5_000_001n, 9_999)).toBe(false);
   expect(hasBorrowingFacility(state, params, 1n, 10_000)).toBe(false);
-  expect(hasBorrowingFacility(state, { ...params, hubJNonce: 1 }, 1n, 9_999)).toBe(false);
+  // A withdrawal by agreement keeps the approval; only a dispute ends it.
+  expect(hasBorrowingFacility(state, { ...params, hubJNonce: 1 }, 1n, 9_999)).toBe(true);
+  expect(hasBorrowingFacility(state, { ...params, hubJNonce: 2 ** 40 }, 1n, 9_999)).toBe(false);
   expect(hasBorrowingFacility(state, { ...params, termId: '1m' }, 1n, 9_999)).toBe(false);
   expect(hasBorrowingFacility(params.state, params, 1n, 9_999)).toBe(false);
+  // An open loan is drawn from the same approval, so only the rest is left for a new one, as the bank counts it.
+  const loan = {
+    borrowerEntityId: params.entityId, tokenId: params.tokenId, termId: params.termId, principalAmount: 2_000_000n, status: 'active',
+  } as LendingLoan;
+  const beside = (change: Partial<LendingLoan>, amount: bigint) =>
+    hasBorrowingFacility({ ...state, loans: [{ ...loan, ...change }] }, params, amount, 9_999);
+  expect(beside({}, 3_000_000n)).toBe(true);
+  expect(beside({}, 3_000_001n)).toBe(false);
+  const notDrawn: Array<Partial<LendingLoan>> = [{ status: 'repaid' }, { status: 'disputed' }, { termId: '1m' }, { tokenId: 2 }];
+  for (const change of notDrawn) expect(beside(change, 5_000_000n)).toBe(true);
+});
+
+test('only own money can be saved: the credit of the bank is not offered and is refused', () => {
+  expect(ownMoney({ outCapacity: 150_000_000n, outOwnCredit: 50_000_000n })).toBe(100_000_000n);
+  expect(ownMoney({ outCapacity: 20_000_000n, outOwnCredit: 50_000_000n })).toBe(0n);
+  const risk = { left: 0n, right: 0n, leftLimit: 0n, rightLimit: 0n, leftCouponCapacity: 0n, rightCouponCapacity: 0n };
+  const hub = { doc: { lendingRisk: new Map([[1, risk]]) }, isLeft: true };
+  const preview = (amount: string) => previewSavingsRisk(hub, 1, amount, '0', asTokenDecimals(6), 100_000_000n);
+  expect(preview('100')).toMatchObject({ ok: true });
+  expect(preview('100.01')).toMatchObject({ ok: false, error: expect.stringContaining('only your own money: 100.00') });
+});
+
+test('a loan names the own money that its largest interest still needs', () => {
+  const risk = { left: 0n, right: 0n, leftLimit: 0n, rightLimit: 0n, leftCouponCapacity: 100_000_000n, rightCouponCapacity: 7n };
+  const doc = { lendingRisk: new Map([[1, risk]]) };
+  // 2% for one day, then half a day of late interest: 3% of 4,000 USDC.
+  const bank = { tokenId: 1, termId: '1d' as const, loanInterestBps: 200, loanLateMs: 43_200_000 };
+  expect(loanInterestCover({ doc, isLeft: true }, bank, 4_000_000_000n)).toEqual({ interest: 120_000_000n, missing: 20_000_000n });
+  expect(loanInterestCover({ doc, isLeft: true }, bank, 3_000_000_000n)).toEqual({ interest: 90_000_000n, missing: 0n });
+  expect(loanInterestCover({ doc, isLeft: false }, bank, 3_000_000_000n).missing).toBe(89_999_993n);
+  expect(loanInterestCover({ doc: { lendingRisk: new Map() }, isLeft: true }, bank, 1_000_000n).missing).toBe(30_000n);
+  expect(loanInterestCover({ doc: { lendingRisk: new Map() }, isLeft: true }, { ...bank, loanInterestBps: 0 }, 1_000_000n).missing).toBe(0n);
+});
+
+test('a deposit is saved only when the bank lists it, and a refused one names the reason', async () => {
+  const deposit = async (looks: Array<{ pending?: boolean; listed?: boolean; rate?: number; down?: boolean }>, coSigned = false) => {
+    const fx = makeFixture();
+    let look = 0;
+    const seen = () => looks[Math.min(look, looks.length - 1)] ?? {};
+    let positionId = '';
+    Object.assign(fx.adapterA, {
+      currentHeight: 2,
+      read: async () => ({ pendingFrame: seen().pending ? {} : undefined, mempoolCount: 0 }),
+    });
+    fx.deps.sendEntityTxs = async (_entityId, _signerId, [tx]) => {
+      if (tx?.type !== 'lendingOffer') throw new Error('Expected a deposit');
+      positionId = tx.data.positionId;
+      return { height: 1 };
+    };
+    const bank = fx.params.state;
+    if (!bank) throw new Error('Missing lending fixture');
+    fx.deps.fetchLendingState = async () => {
+      if (seen().down) throw new Error('HTTP 503');
+      return {
+        ...bank,
+        terms: [{ ...fx.params.bankTerms, savingsInterestBps: seen().rate ?? 100 }],
+        savings: seen().listed ? [{ positionId } as unknown as (typeof bank.savings)[number]] : [],
+      };
+    };
+    fx.deps.now = () => 1_000_000 + look * 3_000;
+    fx.deps.waitFor = async predicate => {
+      for (; look < 20; look++) if (await predicate()) return;
+      throw new Error('TIMEOUT');
+    };
+    return (await submitLendingOrder({ ...fx.params, side: 'lend', quotedRate: '100', coSigned }, fx.deps)).deposit;
+  };
+  expect(await deposit([{ pending: true }, { listed: true }])).toEqual({ status: 'saved' });
+  expect(await deposit([{ pending: true }, { rate: 50 }])).toEqual({
+    status: 'refused',
+    reason: 'The bank changed its rate from 1.00% to 0.50%.',
+  });
+  // A frame that already ran holds nothing yet, an offline bank says nothing, a second director may still sign.
+  expect(await deposit([{}, {}, { pending: true }, { listed: true }])).toEqual({ status: 'saved' });
+  expect(await deposit([{ down: true }, { listed: true }])).toEqual({ status: 'saved' });
+  expect(await deposit([{ down: true }])).toEqual({ status: 'waiting' });
+  expect(await deposit([{}], true)).toEqual({ status: 'waiting' });
 });
 
 describe('submitLendingOrder cross-runtime and domain guards', () => {
@@ -184,15 +264,18 @@ describe('submitLendingOrder cross-runtime and domain guards', () => {
     expect(fx.sendCalls).toHaveLength(0);
   });
 
-  test('fails closed if live account domain or jNonce changes before dispatch', async () => {
+  test('a dispute before dispatch stops the loan, a withdrawal by agreement does not', async () => {
     const fx = makeFixture(31337);
-    fx.setLiveAccount({
+    const live = (jNonce: number): void => fx.setLiveAccount({
       domain: { chainId: 31337, depositoryAddress: SHARED_DEPOSITORY },
-      jNonce: 1,
+      jNonce,
     } as unknown as AccountState);
-
+    live(2 ** 40);
     await expect(submitLendingOrder(fx.params, fx.deps)).rejects.toThrow('Account domain changed before submission');
     expect(fx.sendCalls).toHaveLength(0);
+    live(1);
+    await submitLendingOrder(fx.params, fx.deps);
+    expect(fx.sendCalls).toHaveLength(1);
   });
 
   test('fails closed when activeEntityId changes mid-flight', async () => {

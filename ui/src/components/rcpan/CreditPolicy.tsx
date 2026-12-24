@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { USD_CREDIT_MINOR_DECIMALS, type AccountCreditorEvaluation } from '@xln/core/account/credit-policy/types';
 import { asTokenDecimals } from '@xln/core/account/tx/units';
 import { getAdapter, getEmbeddedEnv } from '../../runtime/adapter';
+import { counterpartyFeePolicy } from '../../runtime/financial/manage';
 import { formatUsdMinor } from '../../runtime/format';
 import { useApp } from '../../runtime/store';
 import { catalogForDepository } from '../../runtime/token-meta';
@@ -91,6 +92,13 @@ export function CreditPolicy({
   const [adapter] = useState(getAdapter);
   const bound = catalogForDepository(external, catalog, depositoryAddress, chainId);
   const tokens = bound.filter(meta => account.tokens.some(t => t.tokenId === meta.tokenId));
+  const automatic = tokens.flatMap(({ tokenId, symbol, decimals }) => {
+    const own = doc.shadow.rebalance.policy.get(tokenId);
+    const fee = counterpartyFeePolicy(doc, account.isLeft, tokenId, Date.now());
+    // Equal limits mean that this person asks by hand.
+    if (!own || !fee || own.r2cRequestSoftLimit === own.hardLimit) return [];
+    return [{ symbol, decimals, fee, softLimit: own.r2cRequestSoftLimit, maxFee: own.maxAcceptableFee }];
+  });
   const limits = configuredLimits(policy);
   const key = [
     entityId,
@@ -171,6 +179,7 @@ export function CreditPolicy({
       disabled={!ready || account.disputed || baselineChanged}
       changed={baselineChanged}
       uncounted={policy.tokens.filter(row => row.usdMinor === null).map(row => row.tokenId)}
+      automatic={automatic}
       onSave={save}
     />
   );

@@ -37,6 +37,8 @@ const pool = {
   principalAmount: '100',
   closeAmount: '101',
   matured: true,
+  createdAt: 1,
+  termMs: 3600000,
   interestBps: 100,
   termId: '1h',
   status: 'closed',
@@ -66,6 +68,8 @@ test('all current position money remains exact; missing or negative fields canno
   const result = { ...response(), savings: [pool], loans: [loan] };
   const decoded = decodeLendingState(result, { hubEntityId });
   expect(decoded.savings[0]?.closeAmount).toBe(101n);
+  expect(decoded.savings[0]?.maturesAt).toBe(3600001);
+  expect(() => decodeLendingState({ ...result, savings: [{ ...pool, termMs: undefined }] }, { hubEntityId })).toThrow();
   expect(decoded.loans[0]?.repaidAmount).toBe(1n);
   for (const field of ['principalAmount', 'closeAmount']) {
     for (const value of [undefined, '-1', 'bad']) {

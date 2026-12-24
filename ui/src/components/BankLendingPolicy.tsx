@@ -1,6 +1,7 @@
 import { fetchLendingState } from '../runtime/financial/lending-http';
 import { useCallback, useEffect, useState } from 'react';
 import { useApp } from '../runtime/store';
+import { sameDisputeEpoch } from '@xln/core/books/lend/policy';
 import { normalizeInterestBps } from '@xln/core/books/lend/state';
 import type { EntityTx } from '@xln/core/types/entity-tx';
 import type { WalletView } from '../runtime/views';
@@ -9,6 +10,7 @@ import { formatAmount, parseAmount } from '../runtime/format';
 import { catalogForDepository, getTokenMeta } from '../runtime/token-meta';
 import { getAdapter } from '../runtime/adapter';
 import { sendEntityTxs } from '../runtime/tx';
+import { ErrorText } from './ErrorText';
 
 /** These controls submit ordinary authenticated bank Entity commands. */
 export function BankLendingPolicy({ wallet }: { wallet: WalletView }) {
@@ -143,9 +145,9 @@ export function BankLendingPolicy({ wallet }: { wallet: WalletView }) {
       <button type="button" className="btn primary" disabled={!canSubmit || busy || !principal.trim() || !commandReady || !tokenMetadataVerified} onClick={() => void submit('approve')} data-testid="bank-approve">Approve facility</button>
       <button type="button" className="btn" disabled={!canSubmit || busy || !commandReady} onClick={() => void submit('revoke')} data-testid="bank-revoke">Revoke new draws</button>
     </div>
-    {facility && <p className="note" data-testid="bank-committed-facility">Principal cap: {tokenMetadataVerified ? `${formatAmount(facility.maxPrincipal, meta.decimals, meta.decimals)} ${meta.symbol}` : `${facility.maxPrincipal.toString()} base units (Token #${tokenId})`}. {facility.maxPrincipal === 0n ? 'New draws revoked.' : facility.expiresAt <= Date.now() || facility.jNonce !== account?.doc.state.jNonce ? 'Approval expired.' : `Valid until ${new Date(facility.expiresAt).toLocaleString()}`}</p>}
+    {facility && <p className="note" data-testid="bank-committed-facility">Principal cap: {tokenMetadataVerified ? `${formatAmount(facility.maxPrincipal, meta.decimals, meta.decimals)} ${meta.symbol}` : `${facility.maxPrincipal.toString()} base units (Token #${tokenId})`}. {facility.maxPrincipal === 0n ? 'New draws revoked.' : facility.expiresAt <= Date.now() || !account || !sameDisputeEpoch(facility.jNonce, account.doc.state.jNonce) ? 'Approval expired.' : `Valid until ${new Date(facility.expiresAt).toLocaleString()}`}</p>}
     </>}
     {notice && <p role="status">{notice}</p>}
-    {error && <p role="alert">{error}</p>}
+    {error && <div role="alert"><ErrorText message={error} /></div>}
   </details>;
 }

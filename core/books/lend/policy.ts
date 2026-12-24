@@ -26,6 +26,11 @@ export const lendingTermsKey = (terms: Pick<LendingBankTerms, 'chainId' | 'depos
 export const lendingFacilityKey = (borrower: string, tokenId: number, termId: LendingTermId): string =>
   `${borrower}:${tokenId}:${termId}`;
 
+/** Depository packs jNonce as (disputeEpoch << 40) | cooperativeSettlementSeq. An approval outlives
+ * every settlement by agreement and ends only with a dispute. */
+export const sameDisputeEpoch = (jNonce: number, other: number): boolean =>
+  (BigInt(jNonce) >> 40n) === (BigInt(other) >> 40n);
+
 export const decodeLendingBankTerms = (value: unknown): LendingBankTerms => {
   const data = requireBoundaryRecord(value, 'LENDING_TERMS_INVALID');
   requireExactBoundaryKeys(data, ['chainId', 'depositoryAddress', 'tokenId', 'termId', 'savingsInterestBps', 'loanInterestBps', 'loanLateMs', 'expiresAt'], [], 'LENDING_TERMS_FIELDS');
@@ -136,7 +141,7 @@ export const approvedLendingDraw = (
   if (
     approval.chainId !== domain.chainId
     || approval.depositoryAddress !== domain.depositoryAddress
-    || (BigInt(approval.jNonce) >> 40n) !== (BigInt(account.state.jNonce) >> 40n)
+    || !sameDisputeEpoch(approval.jNonce, account.state.jNonce)
   ) {
     return { ok: false, reason: 'approval belongs to another Account epoch' };
   }

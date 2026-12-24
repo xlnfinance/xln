@@ -79,6 +79,13 @@ test(
       await expect(page.getByTestId('lend-rate')).toHaveValue('1');
       await expect(page.getByTestId('bank-lending-policy')).toHaveCount(0);
       await expect.poll(async () => (await readAccount(page, ids)).balance).toBe('100000000');
+      await flowStep('A loan whose interest is above the own money is explained before the review.');
+      await page.getByTestId('lend-side-borrow').click();
+      await page.getByRole('button', { name: '1 day', exact: true }).click();
+      await page.getByTestId('lend-amount').fill('4000');
+      await expect(page.getByTestId('lending-needs-own-money')).toContainText('interest of this loan can reach 120.00 USDC');
+      await expect(page.getByTestId('lending-needs-own-money')).toContainText('You need 20.00 USDC more');
+      await expect(page.getByTestId('lend-submit')).toBeDisabled();
       await submitLoanRequest(page, '1 day', '2');
       await expect(page.getByTestId('lending-request-status')).toContainText('No loan was funded');
       await expect.poll(readPolicy).toMatchObject({ loans: [] });

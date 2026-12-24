@@ -16,6 +16,20 @@ export function walletLendingBalance(wallet: LendingWallet): Map<number, bigint>
   return totals;
 }
 
+/** Savings and loans of this wallet in one Account. Both sides signed them, so they need no answer of the bank. */
+export function signedLendingPositions(
+  account: { isLeft: boolean; doc: { state: Pick<AccountView['doc']['state'], 'subcontracts'> } },
+  tokenId: number,
+): Array<{ id: string; saved: boolean; principal: bigint; endsAt: number | null }> {
+  return [...(account.doc.state.subcontracts ?? [])].flatMap(([id, claim]) => {
+    if (!('kind' in claim) || claim.tokenId !== tokenId) return [];
+    const saved = claim.kind !== 'loan';
+    // The other side of the same claim belongs to the counterparty.
+    if (saved !== (claim.creditorIsLeft === account.isLeft)) return [];
+    return [{ id, saved, principal: claim.principal, endsAt: claim.kind === 'demand' ? null : claim.openedAt + claim.termMs }];
+  });
+}
+
 /** Desk and Manage show the whole wallet, including signed loans and savings. */
 export function walletPositionUsd(
   wallet: LendingWallet & { usd: Pick<WalletView['usd'], 'net' | 'owed'> },

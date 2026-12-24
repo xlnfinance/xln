@@ -1,11 +1,11 @@
 import { getAssetValueUsd } from '@xln/frontend/lib/components/Entity/assets/entity-asset-values';
 import { describe, expect, test } from 'bun:test';
 import { deriveDelta, getTokenInfo } from '../../../../core/account/utils';
-import type { Delta } from '../../../../core/types/account';
+import type { AccountSubcontract, Delta } from '../../../../core/types/account';
 import { accountNetBalance } from '@xln/frontend/lib/utils/ui/accountBalance';
 import { buildLendingRepayTx, isLendingLoanRepayable, type LendingLoan } from './lending';
 import { walletTokenTotals } from './token-totals';
-import { walletPositionUsd } from './lending-balance';
+import { signedLendingPositions, walletPositionUsd } from './lending-balance';
 import { applyDebtCreated, applyDebtEnforced } from '../../../../core/entity/tx/j-events-observations/debt';
 import { projectEntityCoreDoc } from '../../../../core/node/storage/read/projections';
 import { compactEntityCoreForRemote } from '../../../../core/node/api/runtime-adapter/read/compact-view';
@@ -129,6 +129,28 @@ test('Desk and Manage count signed savings and loan liabilities once on either s
   const price = (id: number, amount: bigint) => getAssetValueUsd(amount, getTokenInfo(id));
   expect(walletPositionUsd({ usd, accounts: [{ doc, isLeft: false }] }, price)).toEqual({ net: 99.98, owed: 3.02 });
   expect(walletPositionUsd({ usd, accounts: [{ doc, isLeft: true }] }, price)).toEqual({ net: 104.02, owed: 1 });
+});
+
+test('the signed Account alone lists the savings and loans of this side, without the bank', () => {
+  const claim = {
+    tokenId: 1, principal: 5_000_000n, interestBps: 100, openedAt: 1_000,
+    accruedAt: 1_000, accruedInterest: 0n, interestRemainder: 0n, termMs: 3_600_000, lateMs: 0,
+  };
+  const subcontracts = new Map<string, AccountSubcontract>([
+    ['lend-term', { ...claim, kind: 'savings', creditorIsLeft: true }],
+    ['lend-demand', { ...claim, kind: 'demand', creditorIsLeft: true }],
+    ['loan', { ...claim, kind: 'loan', creditorIsLeft: false }],
+    ['lend-other-asset', { ...claim, tokenId: 2, kind: 'savings', creditorIsLeft: true }],
+    ['clause', { transformerAddress: addr('aa'), encodedBatch: '0x', allowances: [] }],
+  ]);
+  const listed = (isLeft: boolean) => signedLendingPositions({ isLeft, doc: { state: { subcontracts } } }, 1);
+  expect(listed(true)).toEqual([
+    { id: 'lend-term', saved: true, principal: 5_000_000n, endsAt: 3_601_000 },
+    { id: 'lend-demand', saved: true, principal: 5_000_000n, endsAt: null },
+    { id: 'loan', saved: false, principal: 5_000_000n, endsAt: 3_601_000 },
+  ]);
+  // The bank reads the same claims as its own debt and its own money, never as positions of a client.
+  expect(listed(false)).toEqual([]);
 });
 
 test('overdue borrower repayment preserves the original claim and rejects a second payment', () => {

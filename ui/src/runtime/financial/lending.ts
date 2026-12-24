@@ -5,9 +5,10 @@ import type { TokenDecimals } from '@xln/core/account/tx/units';
  * the hub runtime's HTTP API, so it is live only against a hosted runtime.
  */
 import type { EntityTx } from '@xln/core/node/api/public/runtime-module';
-import { computeLendingInterest, normalizeInterestBps, normalizeLendingTerm, lendingLoanMaximumAmount } from '@xln/core/books/lend/state';
+import { LENDING_TERM_MS, computeLendingInterest, normalizeInterestBps, normalizeLendingTerm, lendingLoanMaximumAmount } from '@xln/core/books/lend/state';
 import type { LendingRisk } from '@xln/core/account/validation/lending-risk';
-import { parseAmount } from '../format';
+import type { DerivedDelta } from '@xln/core/types/account';
+import { formatMoney, parseAmount } from '../format';
 import { decodeLendingBankTerms, decodeLendingFacility } from '@xln/core/books/lend/policy';
 import { decodeLendingRequest } from '@xln/core/books/lend/requests';
 import type { LendingTermId, LendingBankTerms, LendingFacility, LendingLoan as CoreLendingLoan, LendingRequest } from '@xln/core/types/finance/lending';
@@ -27,15 +28,38 @@ export function previewLendingTerms(amount: string, rate: string, decimals: Toke
   }
 }
 
-export function previewSavingsRisk(hub: { doc: { lendingRisk: LendingRisk }; isLeft: boolean }, tokenId: number, amount: string, rate: string, decimals: TokenDecimals) {
+/** What a person can save. The signed rule never takes credit from the bank as a deposit with the same bank. */
+export const ownMoney = (derived: Pick<DerivedDelta, 'outCapacity' | 'outOwnCredit'> | undefined): bigint =>
+  derived && derived.outCapacity > derived.outOwnCredit ? derived.outCapacity - derived.outOwnCredit : 0n;
+
+export function previewSavingsRisk(hub: { doc: { lendingRisk: LendingRisk }; isLeft: boolean }, tokenId: number, amount: string, rate: string, decimals: TokenDecimals, own: bigint) {
   const quote = previewLendingTerms(amount, rate, decimals);
   if (!quote || !quote.ok) return quote;
+  if (quote.principal > own) return { ok: false as const, error: `You can save only your own money: ${formatMoney(own, decimals)} in this account. Credit from the bank does not count.` };
   const risk = hub.doc.lendingRisk.get(tokenId);
   if (!risk) return { ok: false as const, error: 'Bank risk projection is unavailable' };
   const currentLimit = hub.isLeft ? risk.rightLimit : risk.leftLimit;
   const capacity = hub.isLeft ? risk.rightCouponCapacity : risk.leftCouponCapacity;
   const shortfall = quote.coupon > 0n && quote.coupon > capacity ? quote.coupon - capacity : 0n;
   return { ok: true as const, currentLimit, requiredLimit: currentLimit + shortfall };
+}
+
+/**
+ * The bank can pay out a loan only when its largest interest fits in the own money of the borrower
+ * and the credit limit the bank gave. The loan itself never counts. Returns what is still missing.
+ */
+export function loanInterestCover(
+  hub: { doc: { lendingRisk: LendingRisk }; isLeft: boolean },
+  bank: Pick<LendingBankTerms, 'tokenId' | 'termId' | 'loanInterestBps' | 'loanLateMs'>,
+  principal: bigint,
+): { interest: bigint; missing: bigint } {
+  const interest = lendingLoanMaximumAmount({
+    principalAmount: principal, interestBps: bank.loanInterestBps, openedAt: 0, accruedAt: 0,
+    accruedInterest: 0n, interestRemainder: 0n, termMs: LENDING_TERM_MS[bank.termId], lateMs: bank.loanLateMs,
+  }) - principal;
+  const risk = hub.doc.lendingRisk.get(bank.tokenId);
+  const cover = risk ? hub.isLeft ? risk.leftCouponCapacity : risk.rightCouponCapacity : 0n;
+  return { interest, missing: interest > 0n && interest > cover ? interest - cover : 0n };
 }
 
 /**
@@ -76,6 +100,8 @@ export type LendingSavings = {
 	principalAmount: bigint;
 	closeAmount: bigint;
 	matured: boolean;
+	/** End of a fixed term. Savings on demand have none. */
+	maturesAt: number | null;
 	rateExpiresAt: number | null;
 	interestBps: number;
 	termId: TermId;
@@ -195,6 +221,7 @@ export function decodeLendingState(
       principalAmount: money(pool['principalAmount'], 'pool.principalAmount'),
       closeAmount: money(pool['closeAmount'], 'pool.closeAmount'),
       matured: pool['matured'] === true,
+      maturesAt: pool['termId'] === 'demand' ? null : clock(pool['createdAt'], 0) + clock(pool['termMs'], 1),
       rateExpiresAt:
         pool['termId'] === 'demand' && (pool['status'] === 'open' || pool['status'] === 'queued')
           ? clock(pool['rateExpiresAt'], 1)

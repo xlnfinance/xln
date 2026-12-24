@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { afterAll, expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import type { AccountView, WalletView } from '../../runtime/views';
@@ -15,7 +15,7 @@ const ensureDom = () => {
   g['localStorage'] ??= { getItem: () => null, setItem: () => {}, removeItem: () => {} };
 };
 
-const hubOn = (chainId: number): AccountView =>
+const hubOn = (chainId: number, state: object = {}): AccountView =>
   ({
     counterpartyId: '0xdfcb'.padEnd(66, '0'),
     label: 'Hub 1',
@@ -31,9 +31,110 @@ const hubOn = (chainId: number): AccountView =>
         domain: { chainId, depositoryAddress: '' },
         requestedRebalance: new Map(),
         rebalanceFeePolicies: new Map(),
+        ...state,
       },
     },
   }) as unknown as AccountView;
+
+const depositoryAddress = `0x${'dd'.repeat(20)}`;
+const ownNetwork = { chainId: 31337, depositoryAddress };
+
+/** Static markup reads the initial store state. The wallet holds the asset list of one network at a time. */
+const loadAssets = async (network: typeof ownNetwork): Promise<void> => {
+  const { useApp } = await import('../../runtime/store');
+  Object.assign(useApp.getInitialState(), {
+    externalWallet: { depository: network.depositoryAddress, chainId: network.chainId },
+    tokenCatalog: [{ tokenId: 7, symbol: 'EURX', name: 'Euro', decimals: 6 }],
+  });
+};
+const otherNetwork = { chainId: 1, depositoryAddress: `0x${'ee'.repeat(20)}` };
+afterAll(async () => {
+  const { useApp } = await import('../../runtime/store');
+  Object.assign(useApp.getInitialState(), { externalWallet: null, tokenCatalog: [], keptTerms: [] });
+});
+
+test('every tab names assets by the list of its own network, and nobody waits for the fee of a person', async () => {
+  ensureDom();
+  const { ManageSheet } = await import('./ManageSheet');
+  const account = hubOn(31337, { domain: ownNetwork });
+  const render = (shown: AccountView, tab: 'token' | 'credit' | 'collateral') =>
+    renderToStaticMarkup(<ManageSheet account={shown} wallet={wallet} onClose={() => {}} initialTab={tab} initialTokenId={7} />);
+  await loadAssets(otherNetwork);
+  for (const tab of ['token', 'credit'] as const) {
+    expect(render(account, tab)).not.toContain('EURX');
+    expect(render(account, tab)).toContain('The assets of this network are not loaded yet.');
+  }
+  await loadAssets(ownNetwork);
+  expect(render(account, 'token')).toContain('add-token-EURX');
+  expect(render(account, 'credit')).toContain('EURX');
+  expect(render(account, 'collateral')).toContain('Waiting for verified asset and hub fee terms.');
+  const person = render({ ...account, isHub: false }, 'collateral');
+  expect(person).toContain('is not a hub and names no fee for collateral');
+  expect(person).not.toContain('Waiting for');
+  // The person can still read the tab and its amount field.
+  expect(person).toContain('collateral-amount');
+});
+
+test('savings say what an early close costs and what a dispute does to them', async () => {
+  ensureDom();
+  const { LendingClose } = await import('../LendingClose');
+  const hub = hubOn(31337);
+  const pool = {
+    positionId: 'lend-1111111111111111', hubEntityId: hub.counterpartyId, lenderEntityId: wallet.entityId, tokenId: 1,
+    principalAmount: 5_000n, closeAmount: 0n, matured: false, rateExpiresAt: null, interestBps: 100, termId: '1d' as const, updatedAt: 1,
+  };
+  const render = (status: string, disputed: boolean, endsIn = 60_000, accounts = [{ ...hub, disputed }]) =>
+    renderToStaticMarkup(
+      <LendingClose pool={{ ...pool, status, maturesAt: Date.now() + endsIn }} wallet={{ ...wallet, accounts }} onSubmitted={() => {}} />,
+    );
+  expect(render('open', false)).toContain('you lose 50 base units (Token #1) of interest');
+  expect(render('open', false, -1)).not.toContain('lending-early-close');
+  expect(render('queued', false)).not.toContain('lending-early-close');
+  expect(render('open', true)).toContain('The dispute pays them with the interest earned until it started.');
+  expect(render('open', true)).not.toContain('lending-early-close');
+  // The finished dispute has closed the Account.
+  expect(render('disputed', true, 60_000, [])).toContain('What the bank could pay is in your reserve.');
+});
+
+test('a notice of new fees names the asset of its own network, ends on its day and remembers the answer', async () => {
+  ensureDom();
+  const [{ TermChangeNotice }, { useApp }] = await Promise.all([import('../TermChangeNotice'), import('../../runtime/store')]);
+  const saved = new Map<string, string>();
+  const previousStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => void saved.set(key, value) },
+  });
+  const hubEntityId = hubOn(31337).counterpartyId;
+  const previous = { policyVersion: 1, baseFee: 100_000n, gasFee: 0n, liquidityFeeBps: 1n, updatedAt: 1, noticePeriodSeconds: 60 };
+  const notice = (effectiveAt: number): string => {
+    const account = hubOn(31337, {
+      leftEntity: wallet.entityId,
+      rightEntity: hubEntityId,
+      domain: ownNetwork,
+      rebalanceFeePolicies: new Map([[7, { right: { ...previous, policyVersion: 2, baseFee: 200_000n, effectiveAt, previous } }]]),
+    });
+    return renderToStaticMarkup(<MemoryRouter><TermChangeNotice accounts={[account]} /></MemoryRouter>);
+  };
+  const tomorrow = Date.now() + 86_400_000;
+  try {
+    // Asset 7 of another network is not the asset 7 of this Account.
+    await loadAssets(otherNetwork);
+    expect(notice(tomorrow)).toContain('base fee from 100000 to 200000 base units of token #7');
+    await loadAssets(ownNetwork);
+    expect(notice(tomorrow)).toContain('base fee from 0.1 to 0.2 EURX');
+    // The last signed frame is older than the change, but the day of the change has come.
+    expect(notice(Date.now() - 1)).toBe('');
+    const answer = `${wallet.entityId}:${hubEntityId}:7:2`;
+    useApp.getState().keepTerms(answer);
+    expect(JSON.parse(saved.get('xln-ui-kept-terms') ?? 'null')).toEqual([answer]);
+    Object.assign(useApp.getInitialState(), { keptTerms: [answer] });
+    expect(notice(tomorrow)).toBe('');
+  } finally {
+    if (previousStorage) Object.defineProperty(globalThis, 'localStorage', previousStorage);
+  }
+});
+
 const wallet = { entityId: '0x11'.padEnd(66, '0'), signerId: '0x11'.padEnd(42, '0'), summaries: [] } as unknown as WalletView;
 
 test('an open settlement offers only the step that can still be taken, and names the batch it waits in', async () => {

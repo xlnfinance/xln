@@ -1,10 +1,13 @@
-import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { AccountView } from '../runtime/views';
-import { getTokenMeta } from '../runtime/token-meta';
+import { useApp } from '../runtime/store';
+import { catalogForDepository, getTokenMeta } from '../runtime/token-meta';
 import { amountInputText } from '../runtime/format';
 
-/** Notices come from the signed Account register, never a profile or wall clock. */
+/**
+ * Fees and dates come from the signed Account register, never a profile. The clock only ends a notice:
+ * an Account without new frames would show it for ever, although its next frame applies the new terms.
+ */
 export function TermChangeNotice({
   accounts,
   onClose,
@@ -13,34 +16,32 @@ export function TermChangeNotice({
   onClose?: () => void;
 }) {
   const navigate = useNavigate();
-  const [kept, setKept] = useState<ReadonlySet<string>>(() => new Set());
-  const notices = accounts.flatMap(account =>
-    [...(account.doc.state.rebalanceFeePolicies ?? [])].flatMap(([tokenId, register]) => {
+  const externalWallet = useApp(s => s.externalWallet);
+  const tokenCatalog = useApp(s => s.tokenCatalog);
+  const keptTerms = useApp(s => s.keptTerms);
+  const keepTerms = useApp(s => s.keepTerms);
+  const notices = accounts.flatMap(account => {
+    const { leftEntity, rightEntity, domain, rebalanceFeePolicies } = account.doc.state;
+    const catalog = catalogForDepository(externalWallet, tokenCatalog, domain.depositoryAddress, domain.chainId);
+    return [...(rebalanceFeePolicies ?? [])].flatMap(([tokenId, register]) => {
       const next = register[account.isLeft ? 'right' : 'left'];
-      if (!next?.previous || account.doc.currentFrame.timestamp >= next.effectiveAt) return [];
-      const key = `${account.counterpartyId}:${tokenId}:${next.policyVersion}`;
-      if (kept.has(key)) return [];
-      const meta = getTokenMeta(tokenId);
+      if (!next?.previous || Math.max(account.doc.currentFrame.timestamp, Date.now()) >= next.effectiveAt) return [];
+      const key = `${leftEntity}:${rightEntity}:${tokenId}:${next.policyVersion}`;
+      if (keptTerms.includes(key)) return [];
+      const meta = getTokenMeta(tokenId, catalog);
+      const symbol = meta.verified ? meta.symbol : `token #${tokenId}`;
+      const unit = meta.verified ? symbol : `base units of ${symbol}`;
+      const money = (value: bigint): string => meta.verified ? amountInputText(value, meta.decimals) : value.toString();
       const old = next.previous;
       const changes = [
-        [
-          'collateral base fee',
-          amountInputText(old.baseFee, meta.decimals),
-          amountInputText(next.baseFee, meta.decimals),
-          meta.symbol,
-        ],
-        [
-          'collateral gas fee',
-          amountInputText(old.gasFee, meta.decimals),
-          amountInputText(next.gasFee, meta.decimals),
-          meta.symbol,
-        ],
-        [`collateral liquidity fee (${meta.symbol})`, String(old.liquidityFeeBps), String(next.liquidityFeeBps), 'bps'],
+        ['collateral base fee', money(old.baseFee), money(next.baseFee), unit],
+        ['collateral gas fee', money(old.gasFee), money(next.gasFee), unit],
+        [`collateral liquidity fee (${symbol})`, String(old.liquidityFeeBps), String(next.liquidityFeeBps), 'bps'],
         ['term notice period', String(old.noticePeriodSeconds), String(next.noticePeriodSeconds), 'seconds'],
       ].filter(([, from, to]) => from !== to);
       return [{ account, key, changes, effectiveAt: next.effectiveAt }];
-    }),
-  );
+    });
+  });
   if (notices.length === 0) return null;
   return (
     <section className="note" role="status" aria-label="Bank term changes" data-testid="term-change-notice">
@@ -51,7 +52,7 @@ export function TermChangeNotice({
               {account.label} changes {term} from {from} to {to} {unit} on {new Date(effectiveAt).toISOString()}.
             </p>
           ))}
-          <button className="btn sm" type="button" onClick={() => setKept(previous => new Set([...previous, key]))}>
+          <button className="btn sm" type="button" onClick={() => keepTerms(key)}>
             Keep the account
           </button>{' '}
           <button

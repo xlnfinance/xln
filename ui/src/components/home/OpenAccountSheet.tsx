@@ -17,8 +17,8 @@ import { useApp } from '../../runtime/store';
 import { sendEntityTxs } from '../../runtime/tx';
 import { defaultAccountDisputeConfig } from '@xln/core/account/config/dispute-config';
 import { gossipProfile, knownHubRole } from '../../runtime/financial/roles';
-import { collateralPolicyInputs } from '../../runtime/financial/collateral-policy';
-import { parseAmount, shortId, amountInputText, signableAmount } from '../../runtime/format';
+import { automaticCollateralNote, collateralPolicyInputs, expectedHubFee } from '../../runtime/financial/collateral-policy';
+import { formatMoney, parseAmount, shortId, amountInputText, signableAmount } from '../../runtime/format';
 import { getTokenMeta } from '../../runtime/token-meta';
 import type { AccountView, WalletView } from '../../runtime/views';
 import type { RuntimeAdapterEntitySummary } from '@xln/core/node/api/public/runtime-module';
@@ -98,6 +98,17 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
   const hubCredit = isOperatorHub && verifiedHub && hasTokenUsdRate(selectedTokenId) ? getHubOpeningCredit(selectedTokenId) : 0n;
   const creditText = typedCredit ?? (target ? amountInputText(hubCredit, meta.decimals) : '');
   const { eligible, useDefaults } = openingAssetScope(signableAmount(creditText, meta), hubCredit, extendAllAssets);
+  const softLimit = signableAmount(limits.soft, meta);
+  const hardLimit = signableAmount(limits.hard, meta);
+  const maxFee = signableAmount(limits.fee, meta) ?? 0n;
+  // Half-typed limits, or an asset without a dollar rate, have nothing to say yet.
+  const collateralNote = softLimit === null || hardLimit === null || !hasTokenUsdRate(selectedTokenId) ? null
+    : softLimit === hardLimit ? 'With equal limits your wallet never asks by itself. Make the hard limit larger than the soft one.'
+    : automaticCollateralNote(
+        expectedHubFee(selectedTokenId, gossipProfile(targetId)?.metadata?.rebalanceLiquidityFeeBps),
+        { softLimit, maxFee, maxFeeBps: DEFAULT_MAX_REBALANCE_FEE_BPS },
+        amount => `${formatMoney(amount, meta.decimals)} ${meta.symbol}`,
+      );
   const candidates = [
     ...new Set([
       ...hubs.keys(),
@@ -330,6 +341,12 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
           <span className="muted">{meta.symbol}</span>
         </div>
         <p className="note">Credit lets them owe you up to this amount, so they can pay you without pre-funding.</p>
+        {verifiedHub && meta.verified === true && signableAmount(creditText, meta) === null ? (
+          <p className="note" role="status" data-testid="open-account-no-credit">
+            {isOperatorHub ? '' : 'This hub is not on the list of this network, so no limit is filled in for you. '}
+            Without a limit nobody can pay you through this hub until it adds collateral or you set one.
+          </p>
+        ) : null}
         {meta.verified !== true ? (
           <p className="note" role="alert">
             Token metadata unavailable from Depository for token #{selectedTokenId}.
@@ -391,6 +408,7 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
                 The hub can receive an upfront fee without a separate confirmation for each automatic request.
                 The 0.5% limit includes gas and applies to all assets. These extra limits are in {meta.symbol}.
               </p>
+              {collateralNote && <p className="note" data-testid="open-collateral-range">{collateralNote}</p>}
             </div>
           ) : null}
         </div>

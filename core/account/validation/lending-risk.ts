@@ -24,8 +24,10 @@ const projectedRisk = (state: AccountState, delta: Delta, isLeft: boolean) => {
   const projected = deriveDelta(delta, isLeft, movement);
   const limit = isLeft ? delta.leftCreditLimit : delta.rightCreditLimit;
   // Funding and its principal claim cancel. Only the new promised coupon adds
-  // liability; existing collateral absorbs it before accepted unsecured risk.
-  return { debt: projected.inOwnCredit, couponCapacity: limit + projected.outCollateral - projected.inOwnCredit };
+  // liability; own money, also the unsecured part, absorbs it before accepted
+  // unsecured risk. So a coupon fits exactly when the admission below accepts it.
+  const ownMoney = projected.outCollateral + projected.outPeerCredit;
+  return { debt: projected.inOwnCredit, couponCapacity: limit + ownMoney - projected.inOwnCredit };
 };
 
 /** One ephemeral reservation for ordinary debt, outstanding signed claims and

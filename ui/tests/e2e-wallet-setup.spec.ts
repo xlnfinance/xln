@@ -94,6 +94,10 @@ test('nothing opens before the rules are accepted, and neither Back nor an error
   await expect(form.getByTestId('setup-problem')).toBeVisible();
   await fee.fill('20');
   await expect(form.getByTestId('setup-problem')).toHaveCount(0);
+  // The fee of a hub is more than 0.5% of a small debt, so the form names the real start.
+  await soft.fill('10');
+  await expect(form.getByTestId('setup-collateral-range')).toContainText('between $21 and $199,000');
+  await soft.fill('900');
   await form.getByTestId('create-backup').check();
   await tower.fill(DEAD_TOWER);
   await expect(open).toBeDisabled();

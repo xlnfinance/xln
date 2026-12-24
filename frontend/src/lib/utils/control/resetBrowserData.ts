@@ -39,6 +39,7 @@ const RETIRED_DEPLOYMENT_STORAGE_KEYS = new Set([
   'xln-ui-theme',
   'xln-ui-density',
   'xln-ui-tour-progress',
+  'xln-ui-kept-terms',
   'xln-ui-guide-visible',
   'xln-ui-guide-dock',
   'xln-ui-usd-per-px',

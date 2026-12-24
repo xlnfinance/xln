@@ -101,6 +101,7 @@ const AUTO_FIT_PX = 560;
 const autoFitPx = (): number =>
   Math.min(AUTO_FIT_PX, Math.max(240, (typeof window === 'undefined' ? AUTO_FIT_PX : window.innerWidth) - 56));
 const PLACES_KEY = 'xln-ui-places';
+const KEPT_TERMS_KEY = 'xln-ui-kept-terms';
 const HIDDEN_ORDERS_KEY = 'xln-ui-hidden-orders';
 
 export const USD_PER_PX_MIN = 1;
@@ -200,9 +201,9 @@ function readInitialPlaces(): PlaceVisibility {
 }
 
 /** A value that cannot be read only shows hidden rows again. */
-function readHiddenOrders(): string[] {
+function readHidden(key: string): string[] {
   try {
-    const parsed: unknown = JSON.parse(getStoredItem(HIDDEN_ORDERS_KEY) ?? '[]');
+    const parsed: unknown = JSON.parse(getStoredItem(key) ?? '[]');
     return Array.isArray(parsed) ? parsed.filter(id => typeof id === 'string') : [];
   } catch {
     return [];
@@ -243,6 +244,10 @@ type AppState = {
 
   places: PlaceVisibility;
   setPlaceVisible: (place: PlaceKey, visible: boolean) => void;
+
+  /** Announced fee changes that the person has accepted: Account, asset and policy version. */
+  keptTerms: readonly string[];
+  keepTerms: (change: string) => void;
 
   /** Orders that did not open and that the person took off the list. */
   hiddenOrders: readonly string[];
@@ -375,7 +380,15 @@ export const useApp = create<AppState>((set, get) => ({
     set({ places });
   },
 
-  hiddenOrders: readHiddenOrders(),
+  keptTerms: readHidden(KEPT_TERMS_KEY),
+  keepTerms: change => {
+    // A notice ends on its day, so a short memory is enough.
+    const keptTerms = [...get().keptTerms, change].slice(-100);
+    localStorage.setItem(KEPT_TERMS_KEY, JSON.stringify(keptTerms));
+    set({ keptTerms });
+  },
+
+  hiddenOrders: readHidden(HIDDEN_ORDERS_KEY),
   hideOrder: orderId => {
     // Old orders leave the view by themselves, so a short memory is enough.
     const hiddenOrders = [...get().hiddenOrders, orderId].slice(-100);

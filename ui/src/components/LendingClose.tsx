@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { computeLendingInterest } from '@xln/core/books/lend/state';
 import type { LendingSavings } from '../runtime/financial/lending';
 import type { WalletView } from '../runtime/views';
 import { sendEntityTxs } from '../runtime/tx';
@@ -26,7 +27,15 @@ export function LendingClose({
   const externalWallet = useApp(s => s.externalWallet);
   const rawCatalog = useApp(s => s.tokenCatalog);
   const account = wallet.accounts.find(entry => entry.counterpartyId === pool.hubEntityId.toLowerCase());
-  if (!account || pool.lenderEntityId.toLowerCase() !== wallet.entityId) return null;
+  if (pool.lenderEntityId.toLowerCase() !== wallet.entityId) return null;
+  if (pool.status === 'disputed') {
+    return (
+      <p className="note" role="status" data-testid="lending-savings-disputed">
+        A dispute closed this account and settled these savings with it. What the bank could pay is in your reserve. The rest, if any, is there as its debt to you.
+      </p>
+    );
+  }
+  if (!account) return null;
   if (pool.status === 'closed') {
     return <p className="note" role="status" data-testid="lending-withdrawal-settled">Withdrawal paid to your account.</p>;
   }
@@ -46,6 +55,8 @@ export function LendingClose({
   const formatCloseAmount = (value: bigint) =>
     tokenMetadataVerified ? `${formatMoney(value, meta.decimals)} ${meta.symbol}` : `${value.toString()} base units (Token #${pool.tokenId})`;
   const tariff = counterpartyFeePolicy(account.doc, account.isLeft, pool.tokenId, Date.now());
+  const runsUntil = !queued && !account.disputed && pool.maturesAt !== null && Date.now() < pool.maturesAt ? pool.maturesAt : null;
+  const lostInterest = runsUntil === null ? 0n : computeLendingInterest(pool.principalAmount, pool.interestBps);
   const close = async () => {
     if (queued || busy || account.disputed || !wallet.signerId || !commandReady) return;
     const capturedAdapter = getAdapter();
@@ -69,6 +80,11 @@ export function LendingClose({
   };
   return (
     <div className="stack" style={{ marginBottom: 12 }}>
+      {account.disputed ? (
+        <p className="note" role="status" data-testid="lending-savings-disputed">
+          This account is in dispute, so the bank cannot pay your savings out here. The dispute pays them with the interest earned until it started.
+        </p>
+      ) : null}
       {queued ? (
         <p className="note" role="status" data-testid="lending-withdrawal-queued">
           Withdrawal queued. The bank still owes this amount; payment resumes when this account has capacity.
@@ -103,6 +119,11 @@ export function LendingClose({
           : 'Collateral tariff unavailable; this does not mean zero fees.'}{' '}
         Charged only if your account asks the bank to back the payout in Jurisdiction; taken from your balance.
       </p>
+      {runsUntil !== null && lostInterest > 0n && (
+        <p className="note" data-testid="lending-early-close">
+          The term ends on {new Date(runsUntil).toLocaleString()}. If you close now, you lose {formatCloseAmount(lostInterest)} of interest and get your own money back.
+        </p>
+      )}
       {pool.termId === 'demand' && <p className="note">The final payout is calculated when the bank confirms. Earned interest is kept; only collateral secures recovery.</p>}
       {!queued ? (
         <button

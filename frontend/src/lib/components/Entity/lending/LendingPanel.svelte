@@ -11,7 +11,7 @@
   import { runtimeHttpOriginFromWsUrl } from '#lib/utils/runtime/wsUrl.ts';
   import { requireUnknownRecord } from '#lib/utils/boundary/index.ts';
   import { loadEntityTokenCatalog, type VerifiedTokenMeta } from '../external-wallet-reader';
-  import { LENDING_TERMS, bankOfferFor, previewLendingTerms, previewSavingsRisk, decodeLendingState,
+  import { LENDING_TERMS, bankOfferFor, ownMoney, previewLendingTerms, previewSavingsRisk, decodeLendingState,
     buildLendingOfferTx, buildLendingBorrowTx, buildLendingRepayTx, isLendingLoanRepayable,
     type LendingState, type LendingLoan, type TermId } from '../../../../../../ui/src/runtime/financial/lending';
   import { parseAmount, formatAmount } from '../../../../../../ui/src/runtime/format';
@@ -68,9 +68,10 @@
   $: quote = decimals === null ? null : previewLendingTerms(amount, side === 'lend' ? String(terms?.savingsInterestBps ?? '') : maxRate,
     decimals, side === 'borrow' && terms ? { termMs: LENDING_TERM_MS[termId], lateMs: terms.loanLateMs } : undefined);
   $: risk = account && terms && decimals !== null && side === 'lend'
-    ? previewSavingsRisk({ doc: account, isLeft: account.state.leftEntity === entityId }, tokenId, amount, String(terms.savingsInterestBps), decimals) : null;
+    ? previewSavingsRisk({ doc: account, isLeft: account.state.leftEntity === entityId }, tokenId, amount, String(terms.savingsInterestBps), decimals, ownMoney(balances)) : null;
   $: delta = account?.state.deltas.get(tokenId);
-  $: capacity = delta && account ? deriveDelta(delta, account.state.leftEntity === entityId).inCapacity : 0n;
+  $: balances = delta && account ? deriveDelta(delta, account.state.leftEntity === entityId) : undefined;
+  $: capacity = balances?.inCapacity ?? 0n;
   $: needsRisk = risk?.ok === true && risk.requiredLimit > risk.currentLimit;
   $: receivePlan = account && quote?.ok && $xlnFunctions ? $xlnFunctions.planReceiveCapacity({ account: account.state, ownerEntityId: entityId, counterpartyEntityId: hubId, tokenId, requiredInboundAmount: quote.principal, collateralPercent: 0, creditBufferBps: 0, allowOpenAccount: false }) : null;
   $: needsCapacity = side === 'borrow' && quote?.ok === true && quote.principal > capacity;

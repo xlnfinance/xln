@@ -1,4 +1,5 @@
 import { withPerfWatchdog } from '../perf-watchdog';
+import { sameDisputeEpoch } from '@xln/core/books/lend/policy';
 import type { AccountState, EntityTx } from '@xln/core/node/api/public/runtime-module';
 import type { CreditRequest } from '@xln/core/node/orchestrator/credit-officer/proof';
 import type { RuntimeAdapter } from '@xln/core/node/api/runtime-adapter/types';
@@ -12,10 +13,12 @@ import {
   bankOfferFor,
   buildLendingBorrowTx,
   buildLendingOfferTx,
+  percentOf,
   type LendingState,
   type TermId,
 } from './lending';
 import type { fetchLendingState } from './lending-http';
+import type { AccountDoc } from './manage';
 import { catalogForDepository, tokenCatalogMeta } from './swap-assets/metadata';
 
 export type LendingAppSnapshot = {
@@ -38,8 +41,13 @@ export type LendingSubmitParams = {
   meta: TokenMeta;
   bankTerms: LendingBankTerms;
   state: LendingState | null;
+  /** Several directors sign for this Entity, so a command can wait for them where the Account shows nothing. */
+  coSigned: boolean;
   onCreditDecision: (text: string) => void;
 };
+
+/** What became of a deposit after it left the wallet. */
+export type DepositOutcome = { status: 'saved' | 'waiting' } | { status: 'refused'; reason: string };
 
 export type LendingSubmitDeps = {
   getAdapter: () => RuntimeAdapter | null;
@@ -75,23 +83,27 @@ function assertSessionCurrent(
   return liveState;
 }
 
+/** Whether the bank would fund this loan now. Open loans of the same asset and term are drawn from the same
+ * approval, so they count too: the rule is `approvedLendingDraw` of the bank. */
 export function hasBorrowingFacility(
   state: LendingState | null,
   request: Pick<LendingSubmitParams, 'entityId' | 'tokenId' | 'termId' | 'hubJNonce'>,
   amount: bigint,
   now: number,
 ): boolean {
+  if (!state) return false;
   const borrower = normId(request.entityId);
-  return Boolean(
-    state?.facilities.some(
-      facility =>
-        normId(facility.borrowerEntityId) === borrower &&
-        facility.tokenId === request.tokenId &&
-        facility.termId === request.termId &&
-        facility.maxPrincipal >= amount &&
-        facility.expiresAt > now &&
-        facility.jNonce === request.hubJNonce,
-    ),
+  const same = (row: { borrowerEntityId: string; tokenId: number; termId: string }): boolean =>
+    normId(row.borrowerEntityId) === borrower && row.tokenId === request.tokenId && row.termId === request.termId;
+  const drawn = state.loans
+    .filter(loan => same(loan) && loan.status !== 'repaid' && loan.status !== 'disputed')
+    .reduce((sum, loan) => sum + loan.principalAmount, 0n);
+  return state.facilities.some(
+    facility =>
+      same(facility) &&
+      facility.maxPrincipal >= drawn + amount &&
+      facility.expiresAt > now &&
+      sameDisputeEpoch(facility.jNonce, request.hubJNonce),
   );
 }
 
@@ -173,7 +185,7 @@ function verifyLiveAccountAndMetadata(
     !liveAccount ||
     liveAccount.domain.chainId !== capturedDomain.chainId ||
     normId(liveAccount.domain.depositoryAddress) !== capturedDomain.depositoryAddress ||
-    liveAccount.jNonce !== params.hubJNonce
+    !sameDisputeEpoch(liveAccount.jNonce, params.hubJNonce)
   ) {
     throw new Error('Account domain changed before submission. Review and retry.');
   }
@@ -197,18 +209,75 @@ function verifyLiveAccountAndMetadata(
   }
 }
 
+const depositRefusal = (params: LendingSubmitParams, bank: LendingState, now: number): string => {
+  const offer = bankOfferFor(bank.terms, params.hubDomain, params.tokenId, params.termId, now);
+  if (offer.kind !== 'active') return 'The bank no longer takes savings for this asset and term.';
+  const accepted = Number(params.quotedRate);
+  return offer.terms.savingsInterestBps === accepted
+    ? 'The deposit was refused.'
+    : `The bank changed its rate from ${percentOf(accepted)} to ${percentOf(offer.terms.savingsInterestBps)}.`;
+};
+
+const FOLLOW_DEPOSIT_MS = 30_000;
+const REFUSED_AFTER_QUIET_MS = 5_000;
+
+/**
+ * A sent command proves nothing. A deposit that both sides signed is in the full state of the bank; a refused
+ * one leaves the Account with nothing to sign and is not there. That must hold for some seconds: the frame
+ * that ran when the command arrived does not know the command yet.
+ */
+async function followDeposit(
+  params: LendingSubmitParams,
+  positionId: string,
+  committedFrom: number,
+  adapter: RuntimeAdapter,
+  apiBase: string,
+  deps: LendingSubmitDeps,
+): Promise<DepositOutcome> {
+  let outcome: DepositOutcome = { status: 'waiting' };
+  let quietSince: number | null = null;
+  const deadline = deps.now() + FOLLOW_DEPOSIT_MS;
+  await deps.waitFor(async () => {
+    try {
+      const height = adapter.currentHeight;
+      const account = await adapter.read<AccountDoc>(`entity/${params.entityId}/account/${params.hubId}`);
+      const bank = await deps.fetchLendingState({
+        hubEntityId: params.hubId,
+        userEntityId: params.entityId,
+        tokenId: params.tokenId,
+        apiBase,
+      });
+      const now = deps.now();
+      const quiet = !params.coSigned && height >= committedFrom && !account.pendingFrame && account.mempoolCount === 0;
+      quietSince = quiet ? quietSince ?? now : null;
+      if (bank.savings.some(row => row.positionId === positionId)) outcome = { status: 'saved' };
+      else if (quietSince !== null && now - quietSince >= REFUSED_AFTER_QUIET_MS) {
+        outcome = { status: 'refused', reason: depositRefusal(params, bank, now) };
+      }
+    } catch (cause) {
+      // The command is already sent. No answer proves nothing, and an error here
+      // would make the person send the money twice: look again until the deadline.
+      console.warn('[lending] the deposit cannot be followed right now', cause);
+      quietSince = null;
+    }
+    return outcome.status !== 'waiting' || deps.now() >= deadline;
+  }, 'the bank to sign the deposit', 2 * FOLLOW_DEPOSIT_MS, 500);
+  return outcome;
+}
+
 /** Captures the owning adapter/domain synchronously before awaits so a Runtime switch never misroutes a loan or deposit. */
 export async function submitLendingOrder(
   params: LendingSubmitParams,
   deps: LendingSubmitDeps,
-): Promise<{ tx: EntityTx; amount: bigint }> {
-  return withPerfWatchdog(`lending_${params.side}`, () => runSubmitLendingOrder(params, deps));
+): Promise<{ tx: EntityTx; amount: bigint; deposit?: DepositOutcome }> {
+  const { tx, amount, follow } = await withPerfWatchdog(`lending_${params.side}`, () => runSubmitLendingOrder(params, deps));
+  return follow ? { tx, amount, deposit: await follow() } : { tx, amount };
 }
 
 async function runSubmitLendingOrder(
   params: LendingSubmitParams,
   deps: LendingSubmitDeps,
-): Promise<{ tx: EntityTx; amount: bigint }> {
+): Promise<{ tx: EntityTx; amount: bigint; follow?: () => Promise<DepositOutcome> }> {
   const capturedAdapter = deps.getAdapter();
   if (!capturedAdapter) throw new Error('Wallet is not connected');
   const capturedApiBase = deps.resolveApiBase();
@@ -249,6 +318,13 @@ async function runSubmitLendingOrder(
   const liveState = assertSessionCurrent(deps, capturedAdapter, capturedApiBase, capturedEntityId);
   verifyLiveAccountAndMetadata(params, liveState, liveAccount, capturedDomain, latestCommittedState, tx.type, deps);
 
-  await deps.sendEntityTxs(params.entityId, params.signerId, [tx], { expectedAdapter: capturedAdapter });
-  return { tx, amount };
+  const sent = await deps.sendEntityTxs(params.entityId, params.signerId, [tx], { expectedAdapter: capturedAdapter });
+  if (tx.type !== 'lendingOffer') return { tx, amount };
+  params.onCreditDecision('Sent. Waiting for the bank to sign…');
+  const committedFrom = sent.status === 'observed' ? sent.height : sent.height + 1;
+  return {
+    tx,
+    amount,
+    follow: () => followDeposit(params, tx.data.positionId, committedFrom, capturedAdapter, capturedApiBase, deps),
+  };
 }

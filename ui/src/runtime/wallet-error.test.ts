@@ -54,3 +54,26 @@ test('a plain sentence passes unchanged; a code before or an id inside it does n
   expect(walletErrorParts('Recovery service returned an invalid response (HTTP 502).').sentence)
     .toBe('Recovery service returned an invalid response.');
 });
+
+test('every refusal of savings, loans, the credit officer and collateral has its own sentence', () => {
+  const denied = ['TESTNET_ONLY', 'ACCOUNT_EPOCH_REVIEW_REQUIRED', 'DEFAULT_OR_DISPUTE', 'BORROWER_LIMIT', 'DAILY_LIMIT'];
+  for (const raw of [
+    ...denied.map(reason => `Credit officer denied: ${reason}`),
+    'OFFICER_BUSY', 'WRONG_HUB', 'INVALID_PROOF', 'PROOF_REUSED', 'BANK_TERMS_UNAVAILABLE', 'ACCOUNT_UNAVAILABLE',
+    'HUB_COMMAND_UNAVAILABLE', 'HUB_AUTHORITY_UNAVAILABLE', 'USD_RATE_UNAVAILABLE', 'CREDIT_OFFICER_UNAVAILABLE',
+    'LENDING_FUND_OWNED_BALANCE_INSUFFICIENT',
+    'LENDING_CREDIT_EXPOSURE_EXCEEDED:token=1:side=left:risk=2:limit=1',
+    'LENDING_BANK_TERMS_UNAVAILABLE', 'LENDING_SAVINGS_RATE_NOT_APPROVED',
+    'LENDING_BORROW_AUTHORIZATION_EXPIRED_OR_INVALID', 'LENDING_REPAY_COVENANT_CHANGED',
+    'LENDING_FACILITY_ACCOUNT_UNAVAILABLE', 'LENDING_FACILITY_EPOCH_MISMATCH', 'LENDING_TOKEN_NOT_ENABLED:2',
+    'TIMEOUT: bank facility commitment',
+    'request_collateral: policyVersion 1 does not match hub policy v2',
+    'request_collateral: insufficient fee capacity in token 1 (1 < 2)',
+    'REBALANCE_POLICY_INVALID: token=1',
+  ]) {
+    const { sentence, details } = walletErrorParts(raw);
+    expect(sentence, raw).not.toMatch(RAW);
+    expect(sentence, raw).not.toMatch(/Something went wrong|^Credit officer denied|request_collateral|TIMEOUT/);
+    expect(details).toBe(raw);
+  }
+});

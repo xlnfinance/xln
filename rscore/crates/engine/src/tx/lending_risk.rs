@@ -29,15 +29,16 @@ pub(crate) fn risk(a: &AccountReplica) -> Result<Risk, StateError> {
                 d.collateral() - &total
             };
             let debt = (-&owned).max(0.into());
-            let collateral = owned.max(0.into()).min(d.collateral().clone());
             let limit = if left {
                 d.left_credit_limit()
             } else {
                 d.right_credit_limit()
             };
+            // Own money, also the unsecured part, absorbs a new coupon before accepted
+            // unsecured risk. So a coupon fits exactly when the admission below accepts it.
             result.insert(
                 (d.token_id().get(), left),
-                (debt.clone(), limit.clone(), limit + collateral - debt),
+                (debt, limit.clone(), limit + owned),
             );
         }
     }
