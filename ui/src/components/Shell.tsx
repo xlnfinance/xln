@@ -23,6 +23,7 @@ import { getEmbeddedEnv } from '../runtime/adapter';
 import { observeFundingBatches } from '../runtime/financial/funding-submission';
 import { useRecoverySync } from '../runtime/recovery-sync';
 import { Loading } from './Loading';
+import { buildPendingBatchState } from '@xln/frontend/lib/components/Entity/move/pending-batch';
 
 /**
  * Destinations only. Pay, Receive and Swap are flows pushed over Home with a
@@ -57,9 +58,6 @@ const NAV: Array<{ to: string; label: string; icon: IconName; match: (pathname: 
   },
   { to: '/settings', label: 'Settings', icon: 'settings', match: pathname => pathname.startsWith('/settings') },
 ];
-
-/** Screens with their own back control and one primary action; the tab bar would compete with them on a phone. */
-const FLOW_ROUTES = new Set(['/pay', '/receive', '/swap', '/move']);
 
 export function Shell({ children }: { children: ReactNode }) {
   const { pathname, hash } = useLocation();
@@ -101,6 +99,14 @@ export function Shell({ children }: { children: ReactNode }) {
       ...(batches?.recoveryBatches ?? []),
     ]);
   }, [wallet.entityId, batches]);
+  const { count, hasDraftBatch } = buildPendingBatchState(batches);
+  const waits = hasDraftBatch || Boolean(batches?.sentBatch?.terminalFailure);
+  const operations = `${count} ${count === 1 ? 'operation' : 'operations'}`;
+  /** Manage opens with the batch, so its entry says on every screen that one is there. */
+  const mark = (to: string): { name?: string; badge?: ReactNode } => to !== '/manage' || count === 0 ? {} : {
+    name: `Manage, ${operations} ${waits ? 'wait for you' : 'wait for the network'}`,
+    badge: <b className={`mark${waits ? ' acts' : ''}`} data-testid="nav-batch" aria-hidden>{count}</b>,
+  };
   const clearScreenToasts = useApp(s => s.clearScreenToasts);
   useEffect(() => clearScreenToasts(), [pathname, clearScreenToasts]);
 
@@ -162,11 +168,12 @@ export function Shell({ children }: { children: ReactNode }) {
               to={item.to}
               className={item.match(pathname) ? 'active' : ''}
               data-testid={`nav-${item.label.toLowerCase()}`}
-              aria-label={item.label}
-              title={item.label}
+              aria-label={mark(item.to).name ?? item.label}
+              title={mark(item.to).name ?? item.label}
             >
               <Icon name={item.icon} size={18} />
               <span>{item.label}</span>
+              {mark(item.to).badge}
             </NavLink>
           ))}
         </nav>
@@ -174,16 +181,18 @@ export function Shell({ children }: { children: ReactNode }) {
         {content}
       </LedgerLayout>
 
-      <nav className={`tabbar${FLOW_ROUTES.has(pathname) ? ' flow' : ''}`} aria-label="Primary">
+      <nav className="tabbar" aria-label="Primary">
         {NAV.map(item => (
           <NavLink
             key={item.to}
             to={item.to}
             className={`tabbar-item${item.match(pathname) ? ' active' : ''}`}
             data-testid={`nav-${item.label.toLowerCase()}`}
+            aria-label={mark(item.to).name ?? item.label}
           >
             <Icon name={item.icon} size={20} />
             <span>{item.label}</span>
+            {mark(item.to).badge}
           </NavLink>
         ))}
       </nav>

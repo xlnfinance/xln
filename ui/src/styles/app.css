@@ -230,12 +230,8 @@
 	z-index: 40;
 }
 
-/* Pay, Receive and Swap own the bottom of a phone screen: back control plus one action. */
-.tabbar.flow {
-	display: none !important;
-}
-
 .tabbar-item {
+	position: relative;
 	flex: 1;
 	display: flex;
 	flex-direction: column;
@@ -2509,4 +2505,25 @@ textarea.input.boxed {
 .app .batch.acts .btn.primary:not(:disabled) {
 	background: var(--batch);
 	color: var(--batch-ink);
+}
+/* The number of operations in the batch, on the menu entry that opens it. */
+.mark {
+	min-width: 20px;
+	padding: 0 6px;
+	border-radius: var(--radius-pill);
+	background: var(--surface-3);
+	color: var(--ink);
+	font-size: 12px;
+	font-weight: 700;
+	line-height: 20px;
+	text-align: center;
+}
+.mark.acts {
+	background: var(--batch);
+	color: var(--batch-ink);
+}
+.tabbar .mark {
+	position: absolute;
+	top: 0;
+	left: calc(50% + 8px);
 }
