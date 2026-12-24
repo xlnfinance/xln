@@ -2,12 +2,14 @@ import { RuntimeAdapterError } from '../../api/runtime-adapter/errors';
 import type { RuntimeAdapter } from '../../api/runtime-adapter/types';
 import { CreditLedger } from './ledger';
 import { creditDifficulty, creditUsd, scoreCredit } from './policy';
-import { decodeCreditRequest, proofDigest, validCreditProof, type CreditRequest } from './proof';
+import { creditDay, decodeCreditRequest, proofDigest, validCreditProof, type CreditRequest } from './proof';
 import { readCreditEvidence } from './runtime';
 
 /** Longer than the 15 seconds that the adapter waits for one answer, so a command without an answer is sent again. */
 const COMMAND_WAIT_MS = 20_000;
 const COMMAND_RETRY_MS = 250;
+/** With this wait before it, even a command that was sent twice is answered while the proxy still listens. */
+const TURN_WAIT_MS = 15_000;
 
 /** A Hub refuses a command while the one before it is not on disk yet, and an answer can get lost. The Hub takes the
  * same command only once, so send it again. Without that, all later commands would carry a number already used. */
@@ -32,7 +34,8 @@ export class CreditOfficer {
     private adapters: ReadonlyMap<string, RuntimeAdapter>,
   ) {}
 
-  async decide(value: unknown, now = Date.now()) {
+  async decide(value: unknown) {
+    const now = Date.now();
     try {
       return await this.evaluate(value, now);
     } catch (cause) {
@@ -59,7 +62,10 @@ export class CreditOfficer {
     return turn;
   }
 
-  private async approve(request: CreditRequest, usd: bigint, adapter: RuntimeAdapter, now: number) {
+  private async approve(request: CreditRequest, usd: bigint, adapter: RuntimeAdapter, askedAt: number) {
+    const now = Date.now();
+    // Nobody hears an answer after the proxy gave up, and an approval ends with the day of its proof.
+    if (now - askedAt > TURN_WAIT_MS || request.day !== creditDay(now)) throw new Error('OFFICER_BUSY');
     const evidence = await readCreditEvidence(adapter, request, now, this.ledger);
     const { spentUsd } = evidence;
     const score = scoreCredit(request, evidence.facts, spentUsd);

@@ -1,6 +1,6 @@
 import { dbRootPath } from '../../../runtime/replica/platform';
 import { safeStringify } from '../../../protocol/serialization';
-import { expect, test } from 'bun:test';
+import { expect, setSystemTime, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -145,6 +145,14 @@ test('HTTP officer submits authenticated approvals one after another, real runti
     );
     // The facility covers the open loan of 1000 and the new money.
     expect([30_001_000n, 40_001_000n]).toContain(renewed?.maxPrincipal ?? 0n);
+    // A request that waited too long for its turn is refused before anything is reserved for it.
+    const late = mine('1001');
+    const spent = ledger.spent(late);
+    const answer = officer.decide(late);
+    setSystemTime(Date.now() + 16_000);
+    await expect(answer).rejects.toThrow('OFFICER_BUSY');
+    setSystemTime();
+    expect(ledger.spent(late)).toBe(spent);
     ledger.close();
     ledger = new CreditLedger(join(dir, 'officer.sqlite'));
     officer = new CreditOfficer(ledger, new Map([[bank.entityId, adapter]]));

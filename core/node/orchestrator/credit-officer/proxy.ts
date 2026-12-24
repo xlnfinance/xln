@@ -15,7 +15,7 @@ export async function proxyCreditOfficer(request: Request, port: number | null):
       method: request.method,
       headers: { 'Content-Type': 'application/json' },
       ...(body !== undefined ? { body } : {}),
-      signal: AbortSignal.timeout(25_000),
+      signal: AbortSignal.timeout(55_000),
     });
   } catch (cause) {
     console.error('CREDIT_OFFICER_PROXY_FAILED', cause);
