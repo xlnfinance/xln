@@ -151,7 +151,7 @@ Two ordinary customer accounts keep all 36 markets alive (`testnet/makers/makers
 - The keys of both accounts come from `$XLN_RDB_ROOT/secrets/test-makers.seed`, made on the first start. The accounts sign in through the public login, so their numbers and addresses are like those of any customer.
 - Markets without any decision in the listing log are opened. A decision of an operator always stays.
 - A balance below 85 percent of its target is filled up. Coins come from the simulated networks. USDC, USDT and WETH come from the public faucet: a wallet of its own process asks for them, 100 at a time, and pays the exchange like a customer. Nothing writes a balance directly, so `reconcile.ts` stays clean.
-- A quote that nobody filled is deleted from the ledger an hour after its end, together with its two rows of the exchange ledger. Orders with a fill and orders of other accounts are never deleted. Trades stop at 150,000.
+- A quote that nobody filled is deleted from the ledger after its lease, together with its two rows of the exchange ledger (`exchange/quote-history.ts`). Orders with a fill, orders without a lease and orders of other accounts are never deleted. Trades stop at 150,000.
 
 `pm2 restart xln-test-coins` starts everything again. To see what it does, read its log.
 

@@ -4,8 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import type { TestCoins } from '../coins';
 import { TestAccount } from './accounts';
 import { Funding, type Funded } from './funding';
-import { testLadder } from './ladder';
-import { QuoteHistory } from './prune';
+import { calmLadder } from './ladder';
 import { TestTrades } from './trades';
 import { type BridgeConfig, bridgeConfig } from '../../bridge/bridge-config';
 import { Listing } from '../../bridge/listing';
@@ -69,7 +68,6 @@ async function quote(store: CustodyStore, config: BridgeConfig, options: Options
   const [makerId, takerId] = [await accounts[0]!.userId(), await accounts[1]!.userId()];
   const exchange = new Exchange(store.db, listing);
   const trades = new TestTrades(store, exchange, listing, takerId);
-  const history = new QuoteHistory(store.db);
   const { api, seedFile } = options;
   const funding = new Funding(store, exchange, options.coins, { api, seedFile, root: dirname(options.marks) });
   const limits = MARKETS.map(({ id, base, quote }) => {
@@ -81,7 +79,7 @@ async function quote(store: CustodyStore, config: BridgeConfig, options: Options
     BRIDGE_MM_MARKS: options.marks,
     BRIDGE_MM_LIMITS: JSON.stringify(Object.fromEntries(limits)),
   };
-  const maker = new MarketMaker(store, config, env, testLadder);
+  const maker = new MarketMaker(store, config, env, calmLadder());
   try {
     let state = '';
     let nextRound = 0;
@@ -94,7 +92,6 @@ async function quote(store: CustodyStore, config: BridgeConfig, options: Options
       if (result === 'quoting') trades.tick(readPrices(), now);
       if (now >= nextRound && !round) {
         nextRound = now + HOUSEKEEPING;
-        history.prune(makerId);
         const want = targets(readPrices());
         const funded: Funded[] = [
           { account: accounts[0]!, user: makerId, targets: want.maker },

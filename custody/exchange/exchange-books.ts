@@ -28,6 +28,8 @@ function initExchangeSchema(db: Database) {
     CREATE INDEX IF NOT EXISTS exchange_owner ON exchange_orders(owner, seq);
     CREATE INDEX IF NOT EXISTS exchange_live_orders ON exchange_orders(owner, seq) WHERE status='open';
     CREATE INDEX IF NOT EXISTS exchange_leases ON exchange_orders(expires_at) WHERE status='open' AND expires_at IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS exchange_ended_quotes ON exchange_orders(owner, expires_at)
+      WHERE status IN ('cancelled','expired') AND remaining=amount AND expires_at IS NOT NULL;
     CREATE TABLE IF NOT EXISTS exchange_trades (
       seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, market TEXT NOT NULL,
       maker TEXT NOT NULL, maker_id TEXT NOT NULL, taker TEXT NOT NULL, taker_id TEXT NOT NULL,
@@ -44,6 +46,7 @@ function initExchangeSchema(db: Database) {
       available_delta TEXT NOT NULL, held_delta TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS exchange_version ON exchange_ledger(market, seq);
+    CREATE INDEX IF NOT EXISTS exchange_ledger_order ON exchange_ledger(order_id);
   `);
   db.transaction(() => {
     // A persisted lot or token must never be reinterpreted under a new grid.

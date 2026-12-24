@@ -11,7 +11,6 @@ import { reconcileFile } from '../../reconcile';
 import { CustodyStore } from '../../store';
 import { fundLedger } from '../../tests/fund-ledger';
 import { LEVELS, testLadder } from './ladder';
-import { QuoteHistory } from './prune';
 import { TestTrades } from './trades';
 
 const DOLLARS: Record<string, number> = {
@@ -172,14 +171,12 @@ test('a customer is filled exactly at the listed price and size, and every balan
 test('hours of quotes and trades keep the ledger small, proven and readable for another process', () => {
   const other = new CustodyStore(path);
   const reader = new Exchange(other.db, new Listing(other.db, false));
-  const history = new QuoteHistory(store.db);
   // A fixed sequence, so that a failure can be repeated.
   let state = 7;
   const random = () => (state = (state * 48_271) % 2_147_483_647) / 2_147_483_647;
   const trades = new TestTrades(store, exchange, listing, owners.taker, random);
   const drift = new Map(Object.keys(DOLLARS).map(symbol => [symbol, 1]));
   let placed = 0;
-  let pruned = 0;
   try {
     let prices = publish();
     for (let second = 0; second < 6000; second += 5) {
@@ -190,7 +187,6 @@ test('hours of quotes and trades keep the ledger small, proven and readable for 
       }
       expect(maker.tick()).toBe('quoting');
       if (trades.tick(prices, now)) placed++;
-      if (second % 60 === 0) pruned += history.prune(owners.maker, now);
       if (second % 600 === 0) {
         const id = MARKETS[(second / 600) % MARKETS.length]!.id;
         const { bids, asks } = reader.book(id);
@@ -198,12 +194,11 @@ test('hours of quotes and trades keep the ledger small, proven and readable for 
       }
     }
     const orders = count('exchange_orders');
-    console.info({ placed, pruned, orders, mb: statSync(path).size / 1e6 });
-    // 36 markets with 40 orders each, one hour of replaced quotes and the trades.
-    expect(orders).toBeLessThan(25_000);
-    expect(statSync(path).size).toBeLessThan(30_000_000);
+    console.info({ placed, orders, mb: statSync(path).size / 1e6 });
+    // 36 markets with 40 orders each, the quotes whose lease still runs, and the orders of the trades.
+    expect(orders).toBeLessThan(4_000);
+    expect(statSync(path).size).toBeLessThan(6_000_000);
     expect(placed).toBeGreaterThan(200);
-    expect(pruned).toBeGreaterThan(5000);
     const silent = MARKETS.filter(({ id }) => !exchange.book(id).trades.length);
     expect(silent).toEqual([]);
     const report = reconcileFile(path);
@@ -217,8 +212,44 @@ test('hours of quotes and trades keep the ledger small, proven and readable for 
   }
 }, 60_000);
 
+test('1,000 moves of the price without a trade leave only the open quotes and those of the last lease', () => {
+  maker.stop();
+  const few = MARKETS.filter(market => market.base.symbol === 'BTC');
+  const limits = few.map(({ id, quote }) => [id, quote.symbol === 'WETH' ? '0.5' : '1300']);
+  maker = new MarketMaker(
+    store,
+    config(),
+    { ...env, BRIDGE_MM_LIMITS: JSON.stringify(Object.fromEntries(limits)) },
+    testLadder,
+  );
+  const total = () => {
+    const held = exchange.account(owners.maker).held;
+    return ASSETS.map(asset => {
+      const hold = held[asset.symbol] ?? '0';
+      return store.getBalanceAmount(owners.maker, asset.tokenId) + (hold === '0' ? 0n : atoms(hold, asset));
+    });
+  };
+  const before = total();
+  for (let move = 0; move < 1000; move++) {
+    now += 10_000;
+    publish(() => 1 + 0.02 * Math.sin(move / 40));
+    expect(maker.tick()).toBe('quoting');
+  }
+  const open = exchange.account(owners.maker).orders.filter(order => order.status === 'open').length;
+  expect(open).toBe(few.length * LEVELS * 2);
+  const orders = count('exchange_orders');
+  const lately = store.db
+    .query<{ n: number }, [number]>("SELECT COUNT(*) AS n FROM exchange_orders WHERE status<>'open' AND expires_at>?")
+    .get(now)!.n;
+  // One ended quote for each market may hold the newest ledger row.
+  expect(orders).toBeLessThanOrEqual(open + lately + few.length);
+  expect(count('exchange_ledger')).toBe(open + 2 * (orders - open));
+  expect(total()).toEqual(before);
+  expect(reconcileFile(path).ok).toBe(true);
+}, 60_000);
+
 test('old quotes of other accounts, manual orders and orders with a fill are never forgotten', () => {
-  const history = new QuoteHistory(store.db);
+  const forget = () => exchange.replaceQuotes(owners.maker, [], 0);
   const { base, quote } = getMarket('BTC-USDC');
   const bid = {
     market: 'BTC-USDC',
@@ -246,12 +277,38 @@ test('old quotes of other accounts, manual orders and orders with a fill are nev
   exchange.cancel(owners.maker, manual.id);
   now += 2000;
   exchange.sweep();
-  expect(history.prune(owners.maker)).toBe(0);
-  now += 3_700_000;
   // The newest row of the market belongs to one of these orders. It has to stay until another one follows.
   exchange.place(owners.customer, { ...bid, price: '60000', clientOrderId: 'later' });
-  expect(history.prune(owners.maker)).toBe(1);
+  forget();
   const left = store.db.query<{ client_id: string }, []>('SELECT client_id FROM exchange_orders ORDER BY seq').all();
   expect(left.map(row => row.client_id)).toEqual(['traded', 'foreign', 'manual', 'hit', 'later']);
   expect(reconcileFile(path).ok).toBe(true);
+});
+
+test('a batch that is sent again is recognised while its lease runs and refused afterwards', () => {
+  const batch = (id: string, price: string) => [
+    {
+      market: 'BTC-USDC',
+      side: 'buy' as const,
+      amount: '0.002',
+      price,
+      timeInForce: 'GTC' as const,
+      postOnly: true,
+      clientOrderId: id,
+    },
+  ];
+  const lease = now + 30_000;
+  const [first] = exchange.replaceQuotes(owners.maker, batch('first', '90000'), lease);
+  exchange.replaceQuotes(owners.maker, batch('second', '90001'), lease + 1000);
+  now += 1000;
+  exchange.replaceQuotes(owners.maker, batch('third', '90002'), lease + 2000);
+  const again = exchange.replaceQuotes(owners.maker, batch('first', '90000'), lease);
+  expect([again[0]!.id, again[0]!.status]).toEqual([first!.id, 'cancelled']);
+  expect(exchange.book('BTC-USDC').bids.map(row => row.price)).toEqual(['90002']);
+  now = lease + 1500;
+  exchange.replaceQuotes(owners.maker, batch('fourth', '90003'), now + 30_000);
+  const ids = store.db.query<{ client_id: string }, []>('SELECT client_id FROM exchange_orders ORDER BY seq').all();
+  expect(ids.map(row => row.client_id)).toEqual(['third', 'fourth']);
+  expect(() => exchange.replaceQuotes(owners.maker, batch('first', '90000'), lease)).toThrow('lease');
+  expect(exchange.book('BTC-USDC').bids.map(row => row.price)).toEqual(['90003']);
 });

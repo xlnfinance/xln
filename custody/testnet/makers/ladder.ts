@@ -1,5 +1,5 @@
 import type { OrderInput } from '../../exchange/exchange';
-import type { LevelPlan } from '../../exchange/exchange-maker-plan';
+import type { Ladder, LevelPlan } from '../../exchange/exchange-maker-plan';
 import { notional } from '../../exchange/exchange-model';
 import { atoms, units } from '../../bridge/markets';
 
@@ -18,6 +18,24 @@ function step(midTicks: bigint) {
   if (raw < 10n) return raw > 0n ? raw : 1n;
   const unit = 10n ** BigInt(raw.toString().length - 1);
   return (raw / unit) * unit;
+}
+
+const REFRESH = 30_000;
+
+/**
+ * Keeps the middle of a market for 30 seconds, unless the price moves by more than two levels. A ladder that follows
+ * every tick of the source replaces some 700 orders a minute, and each of them is written to the ledger twice.
+ */
+export function calmLadder(shape: Ladder = testLadder, clock = Date.now): Ladder {
+  const held = new Map<string, { mid: bigint; until: number }>();
+  return (plan, side, funds, opposite) => {
+    const { market, mid } = plan;
+    const last = held.get(market.id);
+    const moved = last ? (mid > last.mid ? mid - last.mid : last.mid - mid) : 0n;
+    if (!last || clock() >= last.until || moved > 2n * step(last.mid / market.tick) * market.tick)
+      held.set(market.id, { mid, until: clock() + REFRESH });
+    return shape({ ...plan, mid: held.get(market.id)!.mid }, side, funds, opposite);
+  };
 }
 
 /**

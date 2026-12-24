@@ -18,6 +18,7 @@ import {
   notional,
 } from './exchange-model';
 import { Settlement } from './exchange-settlement';
+import { forgetQuotes } from './quote-history';
 import type { Listing } from '../bridge/listing';
 import { getAsset, getMarket, units } from '../bridge/markets';
 
@@ -216,7 +217,9 @@ export class Exchange {
         if (quotes.length && row.expires_at > expiresAt) throw new Error('Stale quote lease');
         release(books, ledger, row, 'cancelled');
       }
-      return commands.map(c => admit(books, ledger, userId, c, now));
+      const placed = commands.map(c => admit(books, ledger, userId, c, now));
+      forgetQuotes(this.db, userId, now);
+      return placed;
     });
   }
 
