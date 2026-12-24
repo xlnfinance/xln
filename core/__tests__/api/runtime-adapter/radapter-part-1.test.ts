@@ -2727,10 +2727,17 @@ test('cross-order reads the exact old order, omitting secrets and detaching comm
     entityHeight: 7,
     orderId: 'old/swap:1',
     status: 'settled',
+    openingRefusal: null,
     updatedAt: 700,
   });
   route.status = 'clearing';
   expect(result.status).toBe('settled');
+});
+
+test('cross-order names the reason of an order that did not open', async () => {
+  const { route, read } = makeCrossOrderReadFixture();
+  Object.assign(route, { status: 'cancelled', openingRefusal: 'no-money' });
+  expect(await read()).toMatchObject({ status: 'cancelled', openingRefusal: 'no-money' });
 });
 
 test('the wallet view carries every decision that waits for the board', async () => {
