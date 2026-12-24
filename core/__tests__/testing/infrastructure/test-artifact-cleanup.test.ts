@@ -714,9 +714,9 @@ test('passed runs leave the last folder; failed runs, runs that a report names a
     writeFile(root, 'docs/evidence/budget.json', '{"input":"/x/.logs/determinism/named-run/recording.json"}');
     expect(spawnSync('git', ['add', 'docs'], { cwd: root }).status).toBe(0);
     const runs = join(root, '.logs/determinism');
-    const pass = (name: string, keep = 1, env = {}): void => {
+    const pass = (name: string, keep = 1, env = {}, release = ''): void => {
       writeFile(runs, `${name}/recording.json`);
-      keepLastPassedRuns(join(runs, name), keep, { env, argv: [] });
+      keepLastPassedRuns(join(runs, name), keep, { env, argv: [], release });
     };
     const left = () => readdirSync(runs).sort();
 
@@ -726,16 +726,18 @@ test('passed runs leave the last folder; failed runs, runs that a report names a
     pass('named-run');
     pass('four');
     expect(left()).toEqual(['failed', 'four', 'named-run']);
-    // Sealed release evidence keeps two runs.
-    for (const name of ['five', 'six']) pass(name, 2);
-    expect(left()).toEqual(['failed', 'five', 'named-run', 'six']);
-    pass('seven', 1, { [KEEP_TEST_ARTIFACTS_ENV]: '1' });
-    expect(left()).toEqual(['failed', 'five', 'named-run', 'seven', 'six']);
+    // Sealed release evidence keeps the last run of two releases, however often one of them is repeated.
+    for (const [name, release] of [['old', 'a'], ['five', 'b'], ['six', 'b']] as const) pass(name, 2, {}, release);
+    expect(left()).toEqual(['failed', 'named-run', 'old', 'six']);
+    pass('seven', 2, {}, 'c');
+    expect(left()).toEqual(['failed', 'named-run', 'seven', 'six']);
+    pass('kept', 1, { [KEEP_TEST_ARTIFACTS_ENV]: '1' });
+    expect(left()).toEqual(['failed', 'kept', 'named-run', 'seven', 'six']);
 
     // Without Git nobody can tell which runs a report names, so nothing is removed.
     rmSync(join(root, '.git'), { recursive: true });
     pass('eight');
-    expect(left()).toEqual(['eight', 'failed', 'five', 'named-run', 'seven', 'six']);
+    expect(left()).toEqual(['eight', 'failed', 'kept', 'named-run', 'seven', 'six']);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

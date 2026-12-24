@@ -559,24 +559,28 @@ const isNamedByReport = (run: string): boolean =>
   spawnSync('git', ['grep', '-qF', '-e', basename(run), '--', ':/docs', ':/todo.md'], { cwd: dirname(run) }).status !== 1;
 
 /**
- * Marks `run` as passed and removes older passed runs beside it, so that the newest `keep` stay. A run without the
- * mark failed or still works: its folder is the evidence of that and never goes.
+ * Marks `run` as passed and removes older passed runs beside it. The newest run of each of the newest `keep` releases
+ * stays; runs that name no release count as one. A run without the mark failed or still works: its folder is the
+ * evidence of that and never goes.
  */
 export const keepLastPassedRuns = (
   run: string,
   keep = 1,
-  { argv = process.argv.slice(2), env = process.env }: Pick<CleanupOptions, 'argv' | 'env'> = {},
+  { argv = process.argv.slice(2), env = process.env, release = '' }: Pick<CleanupOptions, 'argv' | 'env'> & { release?: string } = {},
 ): void => {
   const current = resolve(run);
-  writeFileSync(join(current, PASSED_RUN_MARKER), '');
+  writeFileSync(join(current, PASSED_RUN_MARKER), release);
   if (shouldKeepArtifacts(argv, env)) return;
   const passedAt = (path: string): bigint => lstatSync(join(path, PASSED_RUN_MARKER), { bigint: true }).mtimeNs;
   const older = readdirSync(dirname(current))
     .map(name => join(dirname(current), name))
     .filter(path => path !== current && existsSync(join(path, PASSED_RUN_MARKER)))
     .sort((left, right) => (passedAt(left) < passedAt(right) ? 1 : -1));
-  for (const path of older.slice(keep - 1)) {
-    if (!isNamedByReport(path)) rmSync(path, { recursive: true, force: true });
+  const kept = new Set([release]);
+  for (const path of older) {
+    const from = readFileSync(join(path, PASSED_RUN_MARKER), 'utf8');
+    if (kept.size < keep && !kept.has(from)) kept.add(from);
+    else if (!isNamedByReport(path)) rmSync(path, { recursive: true, force: true });
   }
 };
 

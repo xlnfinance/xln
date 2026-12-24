@@ -309,7 +309,7 @@ const main = async (): Promise<void> => {
     ...report, verdict, results, nativeEvidence: evidence, finishedAt: new Date().toISOString(),
   });
   // The stands of two releases stay: the sealed manifest of each can be checked against its files.
-  if (stand) keepLastPassedRuns(stand, 2);
+  if (stand) keepLastPassedRuns(stand, 2, { release: gitHead });
   console.log(verdict);
 };
 
