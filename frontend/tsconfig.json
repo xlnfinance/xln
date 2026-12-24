@@ -6,7 +6,9 @@
 		"paths": {
 			"@xln/core/*": ["../core/*"],
 			"@xln/frontend/*": ["./src/*"],
-			"@xln/brainvault/*": ["../brainvault/src/*"]
+			"@xln/brainvault/*": ["../brainvault/src/*"],
+			"$lib": ["./src/lib"],
+			"$lib/*": ["./src/lib/*"]
 		},
 		"allowJs": true,
 		"checkJs": true,

@@ -76,6 +76,7 @@ import {
   type ExternalToken,
   type ReserveTransferAsset,
 } from "../../assets/entity-asset-catalog";
+import { sendDirectTransfer } from "../../../../../../../ui/src/runtime/financial/direct-transfers";
 import { requireTokenDecimals } from "../../token-metadata";
 import { buildOpenOutgoingDebtTotals, buildPendingBatchPreview, formatBatchReserveIssue } from "../../payments/pending-batch-preview";
 import { buildPendingBatchState, canBroadcastPendingBatch, projectPendingBatchReserves } from "../../move/pending-batch";
@@ -1697,7 +1698,16 @@ async function sendExternalAsset(): Promise<void> {
   if (token.address === ZeroAddress) {
     await jadapter.transferNative(privKey, recipient, amount);
   } else {
-    await jadapter.transferErc20(privKey, token.address, recipient, amount);
+    if (token.tokenId === undefined) throw new Error(`EXTERNAL_TOKEN_ID_MISSING:${token.symbol}`);
+    // Signed and written down before it leaves, the same record that the other wallet shows in Activity.
+    await sendDirectTransfer(jadapter, privKey, token.address, {
+      entityId: authority.entityId.toLowerCase(),
+      signerId: authority.signerId,
+      address: recipient.toLowerCase(),
+      tokenId: token.tokenId,
+      amount,
+      height: authority.env.state.height,
+    });
   }
   sendAssetAmount = "";
   toasts.success(`Sent ${token.symbol}`);
