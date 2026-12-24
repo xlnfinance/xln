@@ -25,7 +25,7 @@ test('only the person whose transaction it was reads that the network fee was pa
 	expect(receipt(directTransferMovement({
 		txHash: '0xbb', rawTransaction: '0x', nonce: 0, entityId: me, signerId: '0x01', address: '0x02', tokenId: 1, amount: 5n, height: 4, timestamp: 400, state: 'confirmed',
 	}))).toContain(paid);
-	const account = recorded(event('AccountReceived', { title: 'Received in account' }), event('AccountSettled', {}));
+	const account = recorded(event('AccountReceived', { title: 'Added to account' }));
 	expect(account).not.toContain(paid);
 	expect(account).toContain('<span class="k">With</span>');
 	expect(recorded(event('ReserveReceived', { title: 'Received in reserve' }))).not.toContain(paid);

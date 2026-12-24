@@ -388,7 +388,8 @@ const eventFromBatchTx = (
 /** What the chain did for this Entity without a chain command of its own: money that came, and collateral that the hub locks. */
 const CHAIN_MONEY: Record<string, { title: string; direction: ActivityDirection; status: string }> = {
   ReserveReceived: { title: 'Received in reserve', direction: 'in', status: 'committed' },
-  AccountReceived: { title: 'Received in account', direction: 'in', status: 'committed' },
+  // This record does not know whose transaction it was, so the title is true of a gift and of an own deposit.
+  AccountReceived: { title: 'Added to account', direction: 'in', status: 'committed' },
   CollateralRequested: { title: 'Securing your balance', direction: 'neutral', status: 'requested' },
   CollateralLocked: { title: 'Balance secured', direction: 'neutral', status: 'committed' },
 };

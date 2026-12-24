@@ -98,7 +98,7 @@ function feeOf(events: readonly RuntimeActivityEvent[]): Movement['fee'] {
 	return named?.feeTokenId !== undefined && amount !== null ? { tokenId: named.feeTokenId, amount } : null;
 }
 
-/** Somebody else moved this money on the chain, and it is there. */
+/** Money that the chain brought here without a command of this person. */
 const CHAIN_MONEY = new Set(['ReserveReceived', 'AccountReceived']);
 
 /** Collateral that the person or the wallet asked for: the request with its fee, then the transaction of the hub or the fee back. */
@@ -365,9 +365,6 @@ export function walletMovements(
 	const singles = new Map<string, Movement>();
 	const marks = batchMarks(events.filter(event => !self || normalizeId(event.entityId) === self));
 	const ownBatches = ownTransactions(marks);
-	// One frame records a settlement and the own batch that made it. Without that frame, cut off by the end of a page, a
-	// day or a search, nobody can tell money of somebody else from an own deposit.
-	const observed = new Set(events.filter(event => event.rawType === 'AccountSettled').map(event => event.txHash));
 	const orders = new Map(events.filter(event => event.rawType === 'placeSwapOffer').map(event => [event.orderId, event]));
 	const directCommands = directPaymentCommands(events.filter(event => !self || normalizeId(event.entityId) === self));
 
@@ -397,8 +394,7 @@ export function walletMovements(
 			const key = recordKey(event);
 			const single = singleMovement(namedClose(event, orders), kind);
 			const move = event.status === 'refused' ? null : reserveMove(single, marks);
-			const unexplained = rawType === 'AccountReceived' && !observed.has(event.txHash);
-			singles.set(key, mergeRecord(singles.get(key), { ...(move ?? single), id: key, ...(unexplained ? { technical: true } : {}) }));
+			singles.set(key, mergeRecord(singles.get(key), { ...(move ?? single), id: key }));
 			continue;
 		}
 		if (event.hash) {

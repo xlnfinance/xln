@@ -313,7 +313,7 @@ test('money that somebody sent over the chain is a row with its amount and its t
   const money = { direction: 'in', kind: 'onchain', tone: 'settled', state: 'done', fee: null };
   const shown = (frames: Parameters<typeof rowsOf>[1]) => rowsOf(me, frames).filter(row => !row.technical);
   expect(shown(came)).toMatchObject([
-    { ...money, title: 'Received in account', amount: 8n, txHash: funded, counterpartyId: hubId },
+    { ...money, title: 'Added to account', amount: 8n, txHash: funded, counterpartyId: hubId },
     { ...money, title: 'Received in reserve', amount: 9n, txHash: gift, counterpartyId: null },
   ]);
   expect(rowsOf(bob, came)).toEqual([]);
@@ -323,9 +323,8 @@ test('money that somebody sent over the chain is a row with its amount and its t
     { logs: [seen('AccountSettled', own), seen('HankoBatchProcessed', own)] },
     received(own),
   ])).toMatchObject([{ title: 'Moved to account', state: 'done', txHash: own }]);
-  // The end of a page, a day or a search cut the chain record off, so this may be the own deposit.
-  expect(shown([received(own)])).toEqual([]);
-  expect(rowsOf(me, [received(own)])).toMatchObject([{ technical: true, amount: 8n }]);
+  // The end of a page, a day or a search can cut the own batch off. The row stays, and its title is true of both.
+  expect(shown([received(own)])).toMatchObject([{ ...money, title: 'Added to account', amount: 8n, txHash: own }]);
 });
 
 test('collateral that a person asked for is one row with its fee, from the request to the transaction', () => {
