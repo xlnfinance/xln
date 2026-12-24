@@ -1,3 +1,4 @@
+import { safeStringify } from '../../../protocol/serialization';
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -38,6 +39,6 @@ test('a file of this version opens', async () => {
   const env = createEmptyEnv(WORDS);
   const address = deriveSignerAddressSync(WORDS, '1').toLowerCase();
   const bundle = buildRuntimeRecoveryBundle(env, { signers: [{ index: 0, derivationIndex: 0, address, name: 'owner' }] });
-  const file = JSON.stringify({ bundles: [await encryptRuntimeRecoveryBundle(bundle, WORDS)] });
+  const file = safeStringify({ bundles: [await encryptRuntimeRecoveryBundle(bundle, WORDS)] });
   expect((await parseRuntimeRecoveryCandidateFile(WORDS, file)).runtimeId).toBe(address);
 });
