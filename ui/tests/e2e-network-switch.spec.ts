@@ -23,6 +23,7 @@ test('choosing a network shows the wallet there and leaves money, a form and the
   await page.getByTestId('move-amount').fill('10');
   await page.getByTestId('move-external-recipient').fill('0x00000000000000000000000000000000000a11ce');
   await page.getByTestId('move-draft').click();
+  await page.getByTestId('withdraw-confirm').click();
   await expect.poll(async () => (await readRoutes(page)).batch.draftOperations).toBe(1);
 
   await flowStep('Fill in half a payment.');
