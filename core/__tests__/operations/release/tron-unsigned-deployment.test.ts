@@ -5,6 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { safeStringify } from '../../../protocol/serialization';
+import { TRON_MAX_FEE_LIMIT_SUN } from '../../../protocol/wire/tron-transaction';
 import { ensureNativeContractArtifacts } from '../../fixtures/jurisdiction/native-contract-artifacts';
 import { ethers } from 'ethers';
 import { TronWeb } from 'tronweb';
@@ -69,6 +70,18 @@ describe('canonical unsigned TRON deployment', () => {
     );
     expect(changed.txID).not.toBe(first.txID);
     expect(changed.contract_address).not.toBe(first.contract_address);
+  });
+
+  test('refuses a fee limit above the maximum of the signer before anything is built', async () => {
+    const previous = process.env['TRON_FEE_LIMIT'];
+    process.env['TRON_FEE_LIMIT'] = '20000000000';
+    try {
+      await expect(prepareTronContract(publicClient(), 'Court', [], {}, header))
+        .rejects.toThrow(`TRON_FEE_LIMIT_INVALID:20000000000:max=${TRON_MAX_FEE_LIMIT_SUN}`);
+    } finally {
+      if (previous === undefined) delete process.env['TRON_FEE_LIMIT'];
+      else process.env['TRON_FEE_LIMIT'] = previous;
+    }
   });
 
   test('links the predicted library and encodes the Foundation owner without signing', async () => {

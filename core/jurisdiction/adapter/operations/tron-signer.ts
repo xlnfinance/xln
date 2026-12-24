@@ -5,7 +5,7 @@ import type { TronWeb, Types } from 'tronweb';
 import { RpcTransportUnavailableError } from '../../../protocol/errors/j-adapter-failure';
 import { safeStringify } from '../../../protocol/serialization';
 import { broadcastTronTransaction, encodeSignedTronTransaction } from './tron-broadcast';
-import { TRON_MAX_FEE_LIMIT_SUN } from '../../../protocol/wire/tron-transaction';
+import { tronFeeLimit } from '../../../protocol/wire/tron-transaction';
 
 type TronWebConstructor = typeof import('tronweb')['TronWeb'];
 type TronTransferTransaction = Awaited<
@@ -63,12 +63,7 @@ export class TronSigner extends ethers.AbstractSigner<ethers.JsonRpcProvider> {
     this.#solidityHost = params.solidityHost;
     this.#apiKey = params.apiKey;
     this.#wallet = new ethers.Wallet(`0x${this.#privateKey}`);
-    this.#maxFeeLimit = Number(process.env['TRON_FEE_LIMIT'] || TRON_MAX_FEE_LIMIT_SUN);
-    // Above the decoder's hard cap every signed wire would be refused at
-    // preparation and the Runtime halted for an operator.
-    if (!Number.isSafeInteger(this.#maxFeeLimit) || this.#maxFeeLimit <= 0 || this.#maxFeeLimit > TRON_MAX_FEE_LIMIT_SUN) {
-      throw new Error(`TRON_FEE_LIMIT_INVALID:${String(this.#maxFeeLimit)}:max=${TRON_MAX_FEE_LIMIT_SUN}`);
-    }
+    this.#maxFeeLimit = tronFeeLimit(process.env['TRON_FEE_LIMIT']);
     this.#tronWeb = new this.#TronWeb({
       fullHost: resolveFullHost(params.rpcUrl, params.fullHost),
       ...(params.solidityHost ? { solidityNode: params.solidityHost } : {}),

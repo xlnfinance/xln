@@ -27,6 +27,17 @@ test('health redaction keeps local operator requests on loopback only', () => {
   }), '127.0.0.1')).toBe(false);
 });
 
+test('a loopback caller over IPv6 is local, and nobody else becomes local with it', () => {
+  const ask = (peer: string, headers: Record<string, string> = {}) =>
+    isLocalOperatorRequest(new Request('http://[::1]:8080/api/health', { headers }), peer);
+  for (const peer of ['::1', '::ffff:127.0.0.1', '127.0.0.1']) expect(ask(peer)).toBe(true);
+  expect(ask('::1', { origin: 'http://[::1]:8081' })).toBe(true);
+  for (const peer of ['', '::', '::2', '::1:2', '2001:db8::1', 'fe80::1', '::ffff:203.0.113.9']) expect(ask(peer)).toBe(false);
+  expect(ask('::1', { 'x-forwarded-for': '203.0.113.9' })).toBe(false);
+  expect(ask('::1', { origin: 'https://attacker.example' })).toBe(false);
+  expect(ask('::1', { origin: 'http://[2001:db8::1]' })).toBe(false);
+});
+
 test('proxied Runtime API never treats loopback socket origin as operator authority', () => {
   const source = readFileSync(new URL('../../../node/api/server/index.ts', import.meta.url), 'utf8');
   expect(source).toContain('const operatorAuthorized = hasDaemonControlAuth(req, session.env);');

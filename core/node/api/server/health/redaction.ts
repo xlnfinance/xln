@@ -44,12 +44,13 @@ const publicFailureSignals = (record: PublicHealthRecord): Array<Record<string, 
 const readyCount = (record: PublicHealthRecord, key: string): number =>
   recordArrayOf(record, key).filter(item => valueOf(item, 'ready') === true).length;
 
+/** The address of a socket peer or the host of a parsed origin. Neither carries a port, so a colon is IPv6. */
 const normalizePeerAddress = (host: string | null | undefined): string => {
   const raw = String(host || '').trim().toLowerCase();
   if (!raw) return '';
   if (raw.startsWith('::ffff:')) return raw.slice('::ffff:'.length);
   if (raw.startsWith('[')) return raw.slice(1, raw.indexOf(']') > 0 ? raw.indexOf(']') : undefined);
-  return raw.split(':')[0] || '';
+  return raw;
 };
 
 const isLoopbackPeerAddress = (host: string): boolean =>

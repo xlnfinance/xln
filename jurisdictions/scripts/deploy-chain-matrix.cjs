@@ -13,6 +13,7 @@ const {
   resolveInitialFoundationBoard,
 } = require('./foundation-hanko.cjs');
 const { requireTokenList } = require('./deployment/prepare-court-deployment.cjs');
+const { tronFeeLimit } = require('../../core/protocol/wire/tron-transaction.ts');
 const { broadcastTronTransaction } = require('../../core/jurisdiction/adapter/operations/tron-broadcast.ts');
 const { readBoundTronSolidHeader } = require('../../core/jurisdiction/adapter/operations/tron-authority.ts');
 
@@ -378,7 +379,7 @@ const linkBytecode = (artifact, libraries) => {
 // A supplied TAPOS header also makes preparation offline and reproducible;
 // changing it changes the transaction id and every downstream linked address.
 const prepareTronContract = async (tronWeb, contractName, parameters = [], libraries = {}, blockHeader, resources = {
-  feeLimit: Number(process.env.TRON_FEE_LIMIT || '15000000000'),
+  feeLimit: tronFeeLimit(process.env.TRON_FEE_LIMIT),
   userFeePercentage: Number(process.env.TRON_USER_FEE_PERCENTAGE || '100'),
   originEnergyLimit: Number(process.env.TRON_ORIGIN_ENERGY_LIMIT || '10000000'),
 }) => {
@@ -508,7 +509,7 @@ const deployTron = async (chain, options) => {
   const boundDepository = tronAddressInfo(tronWeb, await entityRegistryContract.shareDepository().call());
   if (/^0x0{40}$/i.test(boundDepository.evm)) {
     await entityRegistryContract.bindShareDepository(depository.base58).send({
-      feeLimit: Number(process.env.TRON_FEE_LIMIT || '15000000000'),
+      feeLimit: tronFeeLimit(process.env.TRON_FEE_LIMIT),
       shouldPollResponse: true,
     });
   } else if (boundDepository.evm.toLowerCase() !== depository.evm.toLowerCase()) {
@@ -562,7 +563,7 @@ const deployTron = async (chain, options) => {
         listing.actionNonce.toString(),
       )
       .send({
-        feeLimit: Number(process.env.TRON_FEE_LIMIT || '15000000000'),
+        feeLimit: tronFeeLimit(process.env.TRON_FEE_LIMIT),
         shouldPollResponse: true,
         rawResponse: true,
       });

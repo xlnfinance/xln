@@ -75,6 +75,15 @@ const tronAddressToEvmHex = (value: Uint8Array): string => {
 
 /** Hard cap on a signed wire's fee limit; the signer can only lower it. */
 export const TRON_MAX_FEE_LIMIT_SUN = 15_000_000_000;
+
+/** The limit an operator sets for signer and deployment. Above the cap the decoder refuses every signed wire. */
+export const tronFeeLimit = (configured: string | undefined): number => {
+  const limit = Number(configured || TRON_MAX_FEE_LIMIT_SUN);
+  if (!Number.isSafeInteger(limit) || limit <= 0 || limit > TRON_MAX_FEE_LIMIT_SUN) {
+    throw new Error(`TRON_FEE_LIMIT_INVALID:${String(limit)}:max=${TRON_MAX_FEE_LIMIT_SUN}`);
+  }
+  return limit;
+};
 const TRIGGER_SMART_CONTRACT = 'type.googleapis.com/protocol.TriggerSmartContract';
 
 type TronFieldSet = { raw: number[]; contract: number[]; call: number[] };
