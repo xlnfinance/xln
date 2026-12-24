@@ -217,12 +217,13 @@ const closeRuntimeEnv = async (env: RuntimeReplica, xln: XLNModule): Promise<voi
 };
 
 /**
- * A backup may be older than the board that the chain shows now. While a seat of this wallet is held, the wallet reads
- * the chain first, as a hub does when it starts: only then does the seat know whom to ask before it signs. A wallet
- * that was closed during this comes here again, because the hold is stored.
+ * A backup may be older than the board that the chain shows now. While a seat of this wallet still asks, the wallet
+ * reads the chain first, as a hub does when it starts: only then does the seat know whom to ask before it signs. A
+ * wallet that was closed during this comes here again, because the hold is stored. A seat that the chain has already
+ * replaced asks nobody, so its wallet opens also when the chain cannot be reached.
  */
 async function catchUpHeldSeats(env: RuntimeReplica, xln: XLNModule): Promise<void> {
-  if (![...env.state.eReplicas.values()].some(replica => replica.memberSync)) return;
+  if (![...env.state.eReplicas.values()].some(replica => xln.getMemberSyncDueAt(env, replica) !== null)) return;
   xln.setRuntimeDeliveryReady(env, false);
   try {
     xln.startJurisdictionWatchers(env);

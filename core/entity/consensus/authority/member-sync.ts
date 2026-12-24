@@ -224,8 +224,8 @@ const askForMissedFrames = async (context: ApplyEntityInputContext, seat: string
     if (await endHold(context)) return commitEntityConsensusInput(context);
     const signsFrom = workingReplica.memberSync?.signsFrom ?? workingReplica.state.height;
     const others = getOtherSeats(env, workingReplica);
-    // With nobody to ask, the question stays open: its next wake comes after the catch-up with the chain, which may
-    // show other seats.
+    // With nobody to ask, the question stays open. A restored Runtime runs no due wake before its watchers have read
+    // the chain (isJCatchupFenced), so the next one knows every seat that the chain names.
     workingReplica.memberSync = { signsFrom, ...(others.length > 0 ? { askedAt: now } : {}), answers: new Map() };
     askSeats(context, others);
     return commitEntityConsensusInput(context);

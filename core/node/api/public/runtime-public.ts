@@ -111,6 +111,7 @@ export { applyJEventsToEnv, buildJEventsRuntimeInput } from '../../../jurisdicti
 export { getJWatcherDrainStatus, isJWatcherDrainComplete, observeJWatcherDrainProgress, getJWatcherDrainProgressKey } from '../../../jurisdiction/adapter/operations/backlog-drain-status';
 export { drainJWatcherBacklog } from '../../../jurisdiction/adapter/operations/backlog-drain';
 export { setRuntimeDeliveryReady } from '../../../runtime/envelope/p2p-lifecycle';
+export { getMemberSyncDueAt } from '../../../entity/consensus/authority/member-sync';
 export { assertRuntimeCommandReady } from '../../../runtime/replica/lifecycle';
 export {
   getActiveJAdapter,
