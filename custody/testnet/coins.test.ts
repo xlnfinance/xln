@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { ASSETS, getAsset, MARKETS, NATIVE_ASSETS, units } from '../bridge/markets';
 import { Rails, SocketNetwork } from '../bridge/rails';
 import { CustodyStore } from '../store';
+import { plansOf } from '../tests/fund-ledger';
 import { TestCoins } from './coins';
 import { marks } from './prices';
 
@@ -44,6 +45,22 @@ afterEach(() => {
 });
 
 describe('simulated networks', () => {
+  test('a poll reads the new payments only, and a clock that is set back loses none', () => {
+    coins.address('usr_a', 'BTC');
+    coins.address('usr_b', 'BTC');
+    clock += 15_000;
+    const first = coins.deposits(0);
+    expect(first.events.filter(event => event.finalized)).toHaveLength(2);
+    expect(plansOf(db, () => coins.deposits(first.cursor)).filter(step => /SCAN/.test(step))).toEqual([]);
+    clock -= 10_000;
+    coins.address('usr_c', 'BTC');
+    clock += 15_000;
+    const second = coins.deposits(first.cursor);
+    expect(second.events.map(event => [event.owner, event.finalized])).toEqual([['usr_c', false], ['usr_c', true]]);
+    restart();
+    expect(coins.deposits(second.cursor).events).toEqual([]);
+  });
+
   test('a new address gets one first payment, seen twice and never more', () => {
     for (const { symbol } of NATIVE_ASSETS) coins.address('usr_a', symbol);
     const seen = coins.deposits(0);

@@ -45,6 +45,9 @@ function coin(value: unknown) {
  * chain: a restart neither loses nor repeats a payment.
  */
 export class TestCoins {
+  /** Every deposit born before this is reported as final. A start looks at all of them once. */
+  private reportedUntil = 0;
+
   constructor(
     private readonly db: Database,
     private readonly now: () => number = Date.now,
@@ -63,12 +66,15 @@ export class TestCoins {
       CREATE TABLE IF NOT EXISTS events(
         seq INTEGER PRIMARY KEY, tx TEXT NOT NULL, final INTEGER NOT NULL, UNIQUE(tx,final)
       ) STRICT;
+      CREATE INDEX IF NOT EXISTS payments_received ON payments(born) WHERE transfer IS NULL;
     `);
   }
 
   private record(symbol: string, address: string, amount: string, transfer: string | null): Payment {
     atoms(amount, getAsset(symbol));
     const payment = { tx: randomBytes(32).toString('hex'), symbol, address, amount, born: this.now() };
+    // The clock may have been set back since the last poll.
+    this.reportedUntil = Math.min(this.reportedUntil, payment.born);
     this.db.run('INSERT INTO payments VALUES(?,?,?,?,?,?)', [
       payment.tx,
       symbol,
@@ -123,11 +129,13 @@ export class TestCoins {
   }
 
   deposits(cursor: number): Page {
+    const until = this.now() - CONFIRMATIONS * BLOCK_MS;
     this.db.run(
-      `INSERT INTO events(tx,final) SELECT tx,1 FROM payments p WHERE transfer IS NULL AND born<=?
-        AND NOT EXISTS (SELECT 1 FROM events WHERE tx=p.tx AND final=1) ORDER BY rowid`,
-      [this.now() - CONFIRMATIONS * BLOCK_MS],
+      `INSERT INTO events(tx,final) SELECT tx,1 FROM payments p WHERE transfer IS NULL AND born BETWEEN ? AND ?
+        AND NOT EXISTS (SELECT 1 FROM events WHERE tx=p.tx AND final=1) ORDER BY born,rowid`,
+      [this.reportedUntil, until],
     );
+    this.reportedUntil = Math.max(this.reportedUntil, until);
     const last = this.db.query<{ seq: number }, []>('SELECT COALESCE(MAX(seq),0) AS seq FROM events').get()!.seq;
     // The exchange has seen more than this file knows: the file was lost, and new deposits would be skipped.
     if (cursor > last) throw new Error('CURSOR_AHEAD');

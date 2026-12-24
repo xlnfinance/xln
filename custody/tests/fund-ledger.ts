@@ -1,3 +1,4 @@
+import type { Database } from 'bun:sqlite';
 import { ASSETS, units } from '../bridge/markets';
 import type { CustodyStore } from '../store';
 
@@ -33,3 +34,24 @@ export function fundLedger(store: CustodyStore, owner: string, tokenId: number, 
 /** Stands in for the owner's wallet, which signs each withdrawal address once. */
 export const allow = (store: CustodyStore, user: string, network: string, address: string, memo = ''): void =>
   store.approveDestination(user, { network, address, memo }, 'fixture');
+
+/** How SQLite carries out every statement that `action` prepares. */
+export function plansOf(db: Database, action: () => unknown): string[] {
+  const statements: string[] = [];
+  const { query, run } = db;
+  db.query = ((sql: string) => (statements.push(sql), query.call(db, sql))) as typeof db.query;
+  db.run = ((sql: string, ...more: never[]) => (statements.push(sql), run.call(db, sql, ...more))) as typeof db.run;
+  try {
+    action();
+  } finally {
+    Object.assign(db, { query, run });
+  }
+  return statements.flatMap(sql => {
+    const plan = db.prepare<{ detail: string }, []>('EXPLAIN QUERY PLAN ' + sql);
+    try {
+      return plan.all().map(row => row.detail);
+    } finally {
+      plan.finalize();
+    }
+  });
+}
