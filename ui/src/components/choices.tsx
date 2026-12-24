@@ -31,7 +31,7 @@ export const tokenChoices = (
 /** Entities as rows of a picker: hubs, people, companies. The search finds each by its full Entity id. */
 export const entityChoice = (
   entity: { entityId: string; label: string; isHub?: boolean | undefined; jurisdiction?: string | undefined },
-  more?: Pick<Choice<string>, 'note' | 'fact' | 'refused'>,
+  more?: Partial<Omit<Choice<string>, 'id'>>,
 ): Choice<string> => ({
   id: entity.entityId,
   mark: <EntityMark id={entity.entityId} hub={entity.isHub} network={entity.jurisdiction} />,

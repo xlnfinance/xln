@@ -747,10 +747,13 @@ textarea.input.boxed {
 	display: flex;
 	align-items: center;
 	gap: 7px;
-	min-width: 0;
+	max-width: 100%;
+	white-space: nowrap;
+}
+/* A long name ends before the arrow. */
+.entity-switch .n > span:first-child {
 	overflow: hidden;
 	text-overflow: ellipsis;
-	white-space: nowrap;
 }
 
 .chips {

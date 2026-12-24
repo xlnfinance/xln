@@ -3,7 +3,7 @@ import type { ServedEntity } from './entities';
 import { networkChoices } from './network-choice';
 
 const served = (entityId: string, jurisdiction: string, isHub = false): ServedEntity =>
-  ({ entityId, jurisdiction, isHub, label: `name of ${entityId}`, height: 1 });
+  ({ entityId, jurisdiction, isHub, label: `name of ${entityId}`, height: 1, signerId: 'me' });
 const published = [
   { name: 'Ethereum testnet', open: true },
   { name: 'Sepolia', open: false },

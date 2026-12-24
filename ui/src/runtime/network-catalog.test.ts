@@ -30,7 +30,7 @@ test('a thousand networks are read and put in order at once, the own ones first'
   const all = Object.fromEntries(Array.from({ length: 1_000 }, (_, index) => [`n${index}`, entry(index)]));
   const started = performance.now();
   const networks = decodeNetworkCatalog(all, new Set(Object.keys(all).slice(0, 900)));
-  const mine = [700, 3].map(index => ({ entityId: `me${index}`, jurisdiction: `Network ${index}`, label: 'me', isHub: false, height: 1 }));
+  const mine = [700, 3].map(index => ({ entityId: `me${index}`, jurisdiction: `Network ${index}`, label: 'me', isHub: false, height: 1, signerId: 'me' }));
   const rows = networkChoices({ connected: [], published: networks.values(), entities: mine, activeEntityId: 'me700', isCompany: () => false });
   expect(performance.now() - started).toBeLessThan(250);
   expect(rows).toHaveLength(1_000);

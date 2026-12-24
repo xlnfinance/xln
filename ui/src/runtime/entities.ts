@@ -16,6 +16,8 @@ export type ServedEntity = {
 	/** The chain this entity was created on; empty when the summary carries no jurisdiction. */
 	jurisdiction: string;
 	height: number;
+	/** Who signs for it here. */
+	signerId: string;
 };
 
 /**
@@ -62,6 +64,7 @@ export function useServedEntities(enabled = true): ServedEntity[] {
 					isHub: summary.isHub === true,
 					jurisdiction: String(summary.jurisdiction?.name || '').trim(),
 					height: Math.max(0, Math.floor(Number(summary.height ?? 0))),
+					signerId: String(summary.signerId || '').trim().toLowerCase(),
 				};
 			})
 			.filter(entity => entity.entityId.length > 0);

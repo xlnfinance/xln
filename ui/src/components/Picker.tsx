@@ -1,4 +1,4 @@
-import { memo, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type SyntheticEvent } from 'react';
+import { Fragment, memo, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { flushSync } from 'react-dom';
 import { Icon } from './Icons';
 
@@ -8,8 +8,16 @@ export type Choice<Id extends string | number> = {
   name: string;
   /** Under the name: what it is, for example the full name of a token. */
   note?: string | undefined;
+  /** After the note: what is read only for the rows that are drawn. The search does not see it. */
+  noteTail?: ReactNode;
   /** At the right: the one figure that helps to choose, for example the balance. */
-  fact?: string | undefined;
+  fact?: ReactNode;
+  /** Rows of one group stand together under its heading. */
+  group?: { id: string; name: string; mark: ReactNode } | undefined;
+  /** It belongs to the row above. */
+  nested?: boolean | undefined;
+  /** What the pointer shows, for example the whole id. */
+  title?: string | undefined;
   /** The search finds the row by these words too: an address, an Entity id. */
   find?: string | undefined;
   /** Why it cannot be chosen now. The row stays in the list and says so. */
@@ -24,16 +32,23 @@ export function matching<Id extends string | number>(choices: readonly Choice<Id
   if (words.length === 0) return choices;
   const within = (text: string): boolean => words.every(word => text.toLowerCase().includes(word));
   const rank = ({ name }: Choice<Id>): number => name.toLowerCase().startsWith(words.join(' ')) ? 0 : within(name) ? 1 : 2;
-  return choices
-    .filter(choice => within(`${choice.name} ${choice.note ?? ''} ${choice.find ?? ''} ${choice.id}`))
+  const found = choices
+    .filter(choice => within(`${choice.name} ${choice.note ?? ''} ${choice.find ?? ''} ${choice.group?.name ?? ''} ${choice.id}`))
     .sort((left, right) => rank(left) - rank(right));
+  // The group with the closest row comes first, and no group is torn apart.
+  const places = new Map<string, number>();
+  for (const { group } of found) if (!places.has(group?.id ?? '')) places.set(group?.id ?? '', places.size);
+  const place = ({ group }: Choice<Id>): number => places.get(group?.id ?? '') ?? 0;
+  return places.size > 1 ? found.sort((left, right) => place(left) - place(right)) : found;
 }
 
 /** Memoized: a step of the arrow keys draws two rows again, not hundreds. */
-const Option = memo(function Option({ choice, domId, index, chosen, active, testId }: {
+const Option = memo(function Option({ choice, domId, index, count, chosen, active, testId }: {
   choice: Choice<string | number>;
   domId: string;
   index: number;
+  /** All rows, also the ones that are not drawn yet. */
+  count: number;
   chosen: boolean;
   active: boolean;
   testId: string | undefined;
@@ -45,8 +60,12 @@ const Option = memo(function Option({ choice, domId, index, chosen, active, test
       role="option"
       className="picker-row"
       aria-selected={chosen}
+      aria-setsize={count}
+      aria-posinset={index + 1}
       aria-disabled={choice.refused ? true : undefined}
       data-active={active || undefined}
+      data-nested={choice.nested || undefined}
+      title={choice.title}
       data-index={index}
       data-value={choice.id}
       data-testid={testId}
@@ -55,7 +74,7 @@ const Option = memo(function Option({ choice, domId, index, chosen, active, test
       {choice.mark}
       <span className="picker-text">
         <span className="picker-name">{choice.name}</span>
-        {under ? <span className="picker-note">{under}</span> : null}
+        {under || choice.noteTail ? <span className="picker-note">{under}{under && choice.noteTail ? ' · ' : null}{choice.noteTail}</span> : null}
       </span>
       {choice.fact ? <span className="picker-fact num">{choice.fact}</span> : null}
       <span className="picker-tick">{chosen ? <Icon name="check" size={16} strokeWidth={2.4} /> : null}</span>
@@ -77,7 +96,7 @@ const rowOf = (event: SyntheticEvent): number =>
  */
 export function Picker<Id extends string | number>({
   label, choices, value, values, onChange, onOpenChange, testId, optionTestId = testId && `${testId}-option`,
-  compact = false, chip, face, className, disabled = false, placeholder = 'Choose', empty = 'Nothing to choose from yet.', foot,
+  compact = false, wide = false, chip, face, className, disabled = false, placeholder = 'Choose', empty = 'Nothing to choose from yet.', hint, foot,
 }: {
   /** What is chosen, for a screen reader and for the title of the sheet on a phone. */
   label: string;
@@ -95,6 +114,8 @@ export function Picker<Id extends string | number>({
   optionTestId?: string | undefined;
   /** Beside an amount: only the mark and the name. */
   compact?: boolean;
+  /** Rows that say more than a name need more than the width of the button. */
+  wide?: boolean;
   /** Beside the name of a compact one, for example its network. */
   chip?: string | undefined;
   /** A title in place of the chosen row, with its own look. Such a button always opens the list. */
@@ -103,6 +124,8 @@ export function Picker<Id extends string | number>({
   disabled?: boolean;
   placeholder?: string;
   empty?: string;
+  /** What the figures of the rows mean. It stands under the list. */
+  hint?: string;
   /** What else belongs to the chosen one. It stands under the list. */
   foot?: ((close: () => void) => ReactNode) | undefined;
 }) {
@@ -113,6 +136,15 @@ export function Picker<Id extends string | number>({
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const rows = useMemo(() => matching(choices, query), [choices, query]);
+  const groups = useMemo(() => {
+    const found: Array<{ head: Choice<Id>['group']; from: number; rows: Choice<Id>[] }> = [];
+    rows.forEach((choice, index) => {
+      const last = found[found.length - 1];
+      if (last && last.head?.id === choice.group?.id) last.rows.push(choice);
+      else found.push({ head: choice.group, from: index, rows: [choice] });
+    });
+    return found;
+  }, [rows]);
   // A list of a thousand opens as fast as one of ten: only what can be seen is drawn, and scrolling draws more.
   const [reached, setReached] = useState(0);
   const drawn = Math.max(reached, active) + SCREEN_OF_ROWS;
@@ -129,7 +161,7 @@ export function Picker<Id extends string | number>({
     if (!at || !panel.current) return;
     const { innerWidth, innerHeight, visualViewport } = window;
     const seen = visualViewport ? visualViewport.height + visualViewport.offsetTop : innerHeight;
-    const width = Math.min(innerWidth - 24, Math.max(at.width, 320));
+    const width = Math.min(innerWidth - 24, Math.max(at.width, wide ? 420 : 320));
     const below = seen - at.bottom - 20;
     const above = at.top - 20;
     const up = below < 280 && above > below;
@@ -169,6 +201,11 @@ export function Picker<Id extends string | number>({
     const last = rows.length - 1;
     if (event.key === 'ArrowDown') setActive(active >= last ? 0 : active + 1);
     else if (event.key === 'ArrowUp') setActive(active <= 0 ? last : active - 1);
+    else if ((event.key === 'PageDown' || event.key === 'PageUp') && groups.length > 1) {
+      const at = groups.findIndex(group => active < group.from + group.rows.length);
+      const next = groups[(at + (event.key === 'PageDown' ? 1 : groups.length - 1)) % groups.length];
+      if (next) setActive(next.from);
+    }
     else if (event.key === 'Enter') pick(rows[active]);
     else {
       // The focus goes back to the button first, so Tab leads to what stands after it.
@@ -279,11 +316,21 @@ export function Picker<Id extends string | number>({
               }}
               onPointerMove={event => { const row = rowOf(event); if (row >= 0) setActive(row); }}
             >
-              {rows.slice(0, drawn).map((choice, index) => (
-                <Option key={choice.id} choice={choice} domId={optionId(index)} index={index} chosen={isChosen(choice.id)} active={index === active} testId={optionTestId} />
-              ))}
+              {groups.filter(group => group.from < drawn).map(({ head, from, rows: members }) => {
+                const options = members.slice(0, drawn - from).map((choice, place) => (
+                  <Option key={choice.id} choice={choice} domId={optionId(from + place)} index={from + place} count={rows.length} chosen={isChosen(choice.id)} active={from + place === active} testId={optionTestId} />
+                ));
+                if (!head) return <Fragment key="">{options}</Fragment>;
+                return (
+                  <div key={head.id} role="group" className="picker-group" aria-labelledby={`${uid}-group-${from}`}>
+                    <div className="picker-group-head" id={`${uid}-group-${from}`}>{head.mark}{head.name}</div>
+                    {options}
+                  </div>
+                );
+              })}
               {rows.length === 0 ? <p className="picker-none" role="status">{query.trim() ? `Nothing found for “${query.trim()}”` : empty}</p> : null}
             </div>
+            {hint ? <p className="picker-hint">{hint}</p> : null}
             {foot ? <div className="picker-foot">{foot(close)}</div> : null}
           </>
         ) : null}

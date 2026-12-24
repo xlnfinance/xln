@@ -21,6 +21,17 @@ test('the search finds a row by its name, its note, an address and an Entity id,
   expect(matching(rows, 'nobody')).toEqual([]);
 });
 
+test('a search keeps each group whole and puts the group of the closest row first', () => {
+  const group = (id: string) => ({ group: { id, name: id, mark: null } });
+  const rows = [
+    choice('1', 'Big shop', group('Ethereum')), choice('2', 'Main', group('Ethereum')),
+    choice('3', 'Shop', group('Tron')), choice('4', 'My shop', group('Tron')), choice('5', 'Main', group('Tron')),
+  ];
+  expect(names(matching(rows, 'shop'))).toEqual(['Shop', 'My shop', 'Big shop']);
+  expect(matching(rows, 'main tron').map(row => row.id)).toEqual(['5']);
+  expect(matching(rows, 'ethereum').map(row => row.id)).toEqual(['1', '2']);
+});
+
 test('one possible value is shown without a list, two always open one', () => {
   const [one, two] = [choice('1', 'H1', { fact: '80.00 USDC' }), choice('2', 'H2')];
   const render = (choices: Choice<string>[], value: string | null): string =>

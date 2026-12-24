@@ -326,6 +326,53 @@
 	opacity: 0.45;
 }
 
+/* The heading stays in sight while its rows pass under it. */
+.picker-group + .picker-group {
+	margin-top: 8px;
+}
+
+.picker-group-head {
+	position: sticky;
+	top: -6px;
+	z-index: 1;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin: 0 -6px;
+	padding: 8px 16px;
+	background: var(--surface-solid);
+	font-size: 13px;
+	font-weight: 600;
+}
+
+.picker-group > .picker-row {
+	scroll-margin-top: 40px;
+}
+
+.picker-row[data-nested] {
+	margin-left: 28px;
+	width: calc(100% - 28px);
+}
+
+.picker-also {
+	display: block;
+	color: var(--ink-2);
+	font-size: 12.5px;
+	font-weight: 400;
+}
+
+.picker-hint {
+	margin: 0;
+	padding: 10px 16px;
+	border-top: 1px solid var(--line);
+	color: var(--ink-2);
+	font-size: 12.5px;
+}
+
+.picker-row > .picker-fact {
+	text-align: right;
+}
+
 .picker-text {
 	flex: 1;
 	min-width: 0;
