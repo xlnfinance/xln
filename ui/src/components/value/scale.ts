@@ -5,7 +5,7 @@ export type Part = Readonly<{ kind: PartKind; amount: bigint; from: number; to: 
 export type Notch = Readonly<{ value: bigint; x: number; long: boolean }>;
 
 /** The order of `Position.parts`: what can leave, then the balance mark, then what can arrive. */
-const LINE: readonly PartKind[] = ['room', 'secured', 'risk', 'owe', 'theirs', 'room'];
+const LINE = ['room', 'secured', 'risk', 'owe', 'theirs', 'room'] as const satisfies readonly PartKind[];
 const SMALLEST = 2;
 /** At the end of the longest bar stays this much for the line of unused credit. */
 const CREDIT_ROOM = 24;
@@ -63,7 +63,7 @@ export function notches(perPixel: bigint, end: number): Notch[] {
  */
 export function closedBar(row: Position, perPixel: bigint): Part[] {
   const parts = ([1, 2, 3] as const)
-    .map(i => ({ kind: LINE[i]!, amount: valueAt(row.parts, i) }))
+    .map(i => ({ kind: LINE[i], amount: valueAt(row.parts, i) }))
     .filter(part => part.amount > 0n);
   const largest = parts.toSorted((a, b) => (a.amount < b.amount ? 1 : -1))[0];
   if (!largest) return [];
@@ -88,10 +88,11 @@ export function openedBar(row: Position, width: number) {
   const low = -(valueAt(row.parts, 0) + valueAt(row.parts, 3));
   const x = (value: bigint) => (Number(((value - low) * 1_000_000n) / span) / 1_000_000) * width;
   let at = low;
-  const parts = row.parts.flatMap((amount, index): Part[] => {
+  const parts = LINE.flatMap((kind, index): Part[] => {
+    const amount = valueAt(row.parts, index);
     const from = x(at);
     at += amount;
-    return amount === 0n ? [] : [{ kind: LINE[index]!, amount, from, to: x(at) }];
+    return amount === 0n ? [] : [{ kind, amount, from, to: x(at) }];
   });
   return { low, high: low + span, zero: x(0n), balance: x(row.signed), parts };
 }

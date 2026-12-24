@@ -41,7 +41,7 @@ export const startsEmpty = async (vaultId: string, network: () => Stack | null |
   localStorage.getItem(firstTestnetOpenKey(vaultId)) === '1' && (await network()) !== null;
 
 /** One hub as a person sees it. The site's own hub runs one Entity per network under one name; `hubs` has them home network first. */
-export type HubChoice = { key: string; name: string; operator: boolean; hubs: StackHub[] };
+export type HubChoice = { key: string; name: string; operator: boolean; hubs: [StackHub, ...StackHub[]] };
 
 export function hubChoices(stack: Stack): HubChoice[] {
   const choices = new Map<string, HubChoice>();
@@ -50,9 +50,9 @@ export function hubChoices(stack: Stack): HubChoice[] {
       if (!sameJurisdictionIdentity(hub, chain)) continue;
       // Anyone can call a hub "H1". Only names given by this site join Entities of different networks.
       const key = hub.operator ? `site:${hub.name}` : hub.entityId;
-      const choice = choices.get(key) ?? { key, name: hub.name, operator: hub.operator, hubs: [] };
-      choice.hubs.push(hub);
-      choices.set(key, choice);
+      const choice = choices.get(key);
+      if (choice) choice.hubs.push(hub);
+      else choices.set(key, { key, name: hub.name, operator: hub.operator, hubs: [hub] });
     }
   }
   return [...choices.values()].sort((left, right) => Number(right.operator) - Number(left.operator) || left.name.localeCompare(right.name));

@@ -31,11 +31,14 @@ type Exercise = {
   done?: (ctx: TourContext) => boolean;
   skipReason?: (ctx: TourContext) => string;
 };
-const noReserve = (ctx: TourContext) =>
-  walletMoney(ctx.wallet) === null ? 'This network names no dollar asset, so this lesson cannot be checked here.'
-  : reserve(ctx.wallet) < wholeUsdToAnchoredAmount(walletMoney(ctx.wallet)!, 5n)
+const noReserve = (ctx: TourContext) => {
+  const money = walletMoney(ctx.wallet);
+  if (money === null) return 'This network names no dollar asset, so this lesson cannot be checked here.';
+  // Undefined while the state is still loading: nothing to judge yet.
+  return money && reserve(ctx.wallet) < wholeUsdToAnchoredAmount(money, 5n)
     ? 'You need 5 USDC in Reserve and some test money for network fees. Get both in Assets: test money in an account does not count.'
     : '';
+};
 const noLoan = (ctx: TourContext) =>
   claims(ctx.wallet, 'loan').length === 0 && ctx.creditOfficerUnavailable
     ? `You have no loan yet. The credit officer of the bank does not answer: ${ctx.creditOfficerUnavailable}. Go back to Borrow when it answers or when the bank has approved you.`

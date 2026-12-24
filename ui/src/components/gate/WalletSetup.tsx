@@ -66,7 +66,7 @@ const hubRows = (choices: readonly HubChoice[]): Choice<string>[] => choices.map
   const ids = choice.hubs.map(hub => hub.entityId).join(' ');
   return {
     id: choice.key,
-    mark: <EntityMark id={choice.hubs[0]!.entityId} hub />,
+    mark: <EntityMark id={choice.hubs[0].entityId} hub />,
     name: hubName(choice),
     note: hubFacts(choice),
     fact: hubFeeText(choice),

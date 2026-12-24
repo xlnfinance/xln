@@ -1,3 +1,4 @@
+import type { JurisdictionConfig } from '@xln/core/protocol/config/jurisdiction-config';
 import {
   creditorRiskTransitionError,
   evaluateAccountCreditorPolicy,
@@ -16,7 +17,7 @@ const LEFT = `0x${'11'.repeat(32)}`;
 const RIGHT = `0x${'22'.repeat(32)}`;
 
 /** Tokens 1 to 3 have a committed dollar rate. Every other id has none. */
-export const usdReferenceTokens = (['USDC', 'WETH', 'USDT'] as const).map((asset, index) => ({
+export const usdReferenceTokens: NonNullable<JurisdictionConfig['usdReferenceTokens']> = (['USDC', 'WETH', 'USDT'] as const).map((asset, index) => ({
   asset,
   tokenId: index + 1,
   address: `0x${String(index + 1).repeat(40)}`,

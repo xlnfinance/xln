@@ -7,7 +7,7 @@ export const company = `0x${'0'.repeat(63)}1`;
 export const frame = (entityId = owner, reserves = new Map<number, bigint>()) =>
   ({
     activeEntity: { core: { entityId, height: 2, reserves, config: { validators: ['signer'], jurisdiction: { usdReferenceTokens } } } },
-  }) as unknown as NonNullable<WalletView['frame']>;
+  }) as NonNullable<WalletView['frame']>;
 export const wallet = (changes: Partial<WalletView> = {}): WalletView => ({
   frame: frame(),
   entityId: owner,
