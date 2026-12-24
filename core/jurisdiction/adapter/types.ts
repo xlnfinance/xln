@@ -229,6 +229,8 @@ export interface JAdapter {
     timestamp?: number; // Block timestamp (scenarioMode)
     /** Sign only, holding the nonce until the Runtime accepts these bytes in its WAL. */
     prepareOnly?: (prepared: JPreparedTransaction) => Promise<JPreparedTransactionAcceptance>;
+    /** Signed wires that compete with this batch for one Entity nonce, so the new wire may take the nonce of one. */
+    competingWires?: readonly string[];
   }): Promise<JSubmitResult>;
 
   // === J-Watcher integration ===

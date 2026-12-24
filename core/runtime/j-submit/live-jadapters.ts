@@ -1,6 +1,7 @@
 import type { JAdapter, JAdapterConfig } from '../../jurisdiction/adapter/types';
 import type { RuntimeReplica } from '../types';
 import { ensureRuntimeInfrastructure } from '../envelope/replica-envelope';
+import { pendingSignedJBatches } from './j-submit-state';
 
 export type JAdapterHostPorts = {
   ensureLiveJAdapter(
@@ -80,9 +81,9 @@ export const attachLiveJAdapter = (
   // filters recovered payer signatures, never jurisdiction names or recipients.
   adapter.setPendingSignedTransactionSource(() => {
     const rows = (replica.infrastructure?.pendingCommittedJOutbox ?? [])
-      .filter(input => replica.state.jReplicas.get(input.jurisdictionName)?.chainId === adapter.chainId).flatMap(input => input.jTxs);
-    const raw = rows.flatMap(tx => tx.type === 'batch' && tx.data.runtimeSubmitAttempt?.rawTransaction
-      ? [tx.data.runtimeSubmitAttempt.rawTransaction] : []);
+      .filter(input => replica.state.jReplicas.get(input.jurisdictionName)?.chainId === adapter.chainId)
+      .flatMap(input => pendingSignedJBatches(replica, input));
+    const raw = rows.flatMap(tx => tx.data.runtimeSubmitAttempt?.rawTransaction ?? []);
     for (const intent of replica.infrastructure?.numberedRegistrationIntents?.values() ?? []) {
       if (intent.status !== 'pending') continue;
       const jurisdiction = intent.request.entities[0]?.config.jurisdiction;

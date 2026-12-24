@@ -164,6 +164,17 @@ export const createRecoveryNetwork = async (
     hub.env.infrastructure.canDeliverEntityInputs = route.canDeliver;
   };
   bindHub();
+  /** A reopened Runtime takes over the connection of the closed one. */
+  const bindPeer = (actor: RecoveryActor, client: RuntimeWsClient) => {
+    actor.env.infrastructure ??= {};
+    actor.env.infrastructure.canDeliverEntityInputs = id => id === hub.signer && client.canDeliver();
+    actor.env.infrastructure.directEntityInputsDispatch = (id, envelope, timestamp) => {
+      if (id !== hub.signer) throw new Error(`HTLC_RECOVERY_UNEXPECTED_ROUTE:${id}`);
+      return client.sendEntityInputsRaw(id, envelope, timestamp)
+        ? deliveryAccepted('P2P_DIRECT_DELIVERED')
+        : deliveryDeferred({ outcome: 'deferred', code: 'P2P_DIRECT_RECIPIENT_NOT_READY' });
+    };
+  };
   route.setReady(true);
   for (const actor of [alice, bob]) {
     const client = new RuntimeWsClient({
@@ -185,14 +196,7 @@ export const createRecoveryNetwork = async (
       },
     });
     clients.push(client);
-    actor.env.infrastructure ??= {};
-    actor.env.infrastructure.canDeliverEntityInputs = id => id === hub.signer && client.canDeliver();
-    actor.env.infrastructure.directEntityInputsDispatch = (id, envelope, timestamp) => {
-      if (id !== hub.signer) throw new Error(`HTLC_RECOVERY_UNEXPECTED_ROUTE:${id}`);
-      return client.sendEntityInputsRaw(id, envelope, timestamp)
-        ? deliveryAccepted('P2P_DIRECT_DELIVERED')
-        : deliveryDeferred({ outcome: 'deferred', code: 'P2P_DIRECT_RECIPIENT_NOT_READY' });
-    };
+    bindPeer(actor, client);
     await client.connect();
     client.setReady(true);
     await pumpRecoveryActors([], () => client.canDeliver() && route.canDeliver(actor.signer), 'socket readiness');
@@ -236,6 +240,7 @@ export const createRecoveryNetwork = async (
     actors,
     route,
     bindHub,
+    bindPeer,
     clients,
     shareProfiles,
     assertHealthy: () => {

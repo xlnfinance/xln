@@ -97,6 +97,12 @@ export async function runDisputeLifecycle(runtimeReplica: RuntimeReplica): Promi
     ) as Registered[];
     const alice = requireRegistered(registered[0], 'Alice');
     const hub = requireRegistered(registered[1], 'Hub');
+    // "Hub" is a name in the story. The credit, the collateral and the debt below are those of any two people.
+    assert(
+      [alice, hub].every(({ id }) => !findReplica(env, id)[1].state.profile.isHub),
+      'Neither side has the role of a hub',
+      env,
+    );
 
     snap(env, 'Test balances credited on the Depository', {
       what: `Alice and Hub each hold ${usdc(RESERVE)} of test balance as reserves on the Depository.`,

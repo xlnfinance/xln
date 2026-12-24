@@ -1,5 +1,6 @@
 //! Which reveals a user has to copy to a Target registry. TS `runtime/registration/reveal-carrier`.
 use super::*;
+use xln_rscore_batch::AccountId;
 
 /// The slot of one hash ladder in the registries of two chains. Its content is its name, and two routes on one slot are
 /// one entry.
@@ -15,6 +16,35 @@ impl RevealCarry {
     pub fn ladder_hash(&self) -> [u8; 32] {
         crate::j_batch::ladder_hash(&self.full_hash, &self.partial_root)
     }
+}
+
+/// The Source Accounts of the Hub whose dispute window limits the reveals of the batch. TS `evidenceDeadlines`.
+pub fn source_accounts_of_reveals(
+    state: &EntityStateSlice,
+    batch: &crate::JBatch,
+) -> Result<BTreeSet<AccountId>, EntityKernelError> {
+    let mut accounts = BTreeSet::new();
+    if batch.hash_ladder_registrations.is_empty() {
+        return Ok(accounts);
+    }
+    for route in stored_routes(state) {
+        let Some(pull) = field(route, "sourcePull") else {
+            continue;
+        };
+        let ladder = pull_ladder(pull)?;
+        if !batch
+            .hash_ladder_registrations
+            .iter()
+            .any(|reveal| (reveal.full_hash, reveal.partial_root) == ladder)
+        {
+            continue;
+        }
+        if let Some(peer) = source_account(state, route) {
+            let peer = canonical_hex32(&peer, "CROSS_J_SOURCE_PEER")?;
+            accounts.insert(AccountId::from_bytes(peer));
+        }
+    }
+    Ok(accounts)
 }
 
 /// Every open swap that pays this Entity, with the Hub of its Target Account. TS `listDueSlots` before it reads the dispute.

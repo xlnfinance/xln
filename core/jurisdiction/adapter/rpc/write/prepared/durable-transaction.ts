@@ -6,6 +6,7 @@ import type {
   JPreparedTransactionAcceptance,
 } from '../../../types';
 import type { SignerNonceSequencer } from '../rpc-transaction-sequencer';
+import type { StuckWire } from './stuck-wire';
 
 export { validatePreparedTransaction };
 
@@ -15,7 +16,9 @@ type DurableTransactionDeps = Readonly<{
   request: Readonly<{ to: string; data: string; value: bigint }>;
   accept: (prepared: JPreparedTransaction) => Promise<JPreparedTransactionAcceptance>;
   sequencer: SignerNonceSequencer;
-  buildOverrides: () => Promise<TransactionRequest>;
+  /** A pending wire that this transaction takes the payer nonce of. */
+  findStuck?: () => Promise<StuckWire | null>;
+  buildOverrides: (stuck: StuckWire | null) => Promise<TransactionRequest>;
 }>;
 
 /** Hold one EOA nonce until the exact signed bytes are durably accepted. */
@@ -24,8 +27,9 @@ export const prepareDurableTransaction = async (
 ): Promise<JPreparedTransaction> => deps.sequencer.runFor(deps.signer, async () => {
   let prepared: JPreparedTransaction;
   try {
-    const transactionNonce = await deps.sequencer.allocateFor(deps.signer);
-    const overrides = await deps.buildOverrides();
+    const stuck = await deps.findStuck?.() ?? null;
+    const transactionNonce = stuck?.nonce ?? await deps.sequencer.allocateFor(deps.signer);
+    const overrides = await deps.buildOverrides(stuck);
     // Native TRON skips EVM nonce/EIP-1559 population but must preserve the
     // preflight gasLimit (with Energy headroom) when signing durable batches.
     const populated = deps.nativeTron

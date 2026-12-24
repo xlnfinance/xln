@@ -96,6 +96,83 @@ fn q64_prepared_ceiling_covers_override_raised_wire() {
     }
 }
 
+#[cfg(test)]
+#[test]
+fn a_new_batch_takes_the_nonce_of_an_underpriced_one_only_while_the_node_holds_it() {
+    struct Node {
+        known: Value,
+    }
+    impl JsonRpc for Node {
+        fn call(&self, method: &str, _: Value) -> Result<Value, crate::j_watcher::JWatcherError> {
+            Ok(match method {
+                "eth_getBalance" => json!("0xde0b6b3a7640000"),
+                "eth_estimateGas" => json!("0xc350"),
+                "eth_getBlockByNumber" => json!({"baseFeePerGas":"0x2f","gasLimit":"0x1c9c380"}),
+                "eth_call" => json!("0x"),
+                "eth_maxPriorityFeePerGas" => json!("0xb"),
+                "eth_getTransactionCount" => json!("0x8"),
+                "eth_getTransactionByHash" => self.known.clone(),
+                _ => panic!("unexpected RPC {method}"),
+            })
+        }
+    }
+    let key = [0x21; 32];
+    let signed = |signer: &Word, nonce| {
+        hex(&Eip1559Transaction {
+            chain_id: 31337,
+            nonce,
+            to: [0x22; 20],
+            value: 0.into(),
+            data: vec![1],
+            gas_limit: 50000.into(),
+            max_fee_per_gas: 100.into(),
+            max_priority_fee_per_gas: 10.into(),
+        }
+        .sign(signer)
+        .unwrap()
+        .raw)
+    };
+    let wires = [signed(&[0x23; 32], 3), signed(&key, 7)];
+    let nonce_and_fees = |known: Value, cap: u64| {
+        let node = Node { known };
+        let config = JSubmitConfig {
+            chain_id: 31337,
+            depository_address: [0x22; 20],
+            operator_private_key: key,
+            max_fee_per_gas: cap.into(),
+            gas_headroom_bps: 12000,
+        };
+        let submitter = JSubmitter::new(&node, config).unwrap();
+        let payer_nonce = submitter
+            .find_stuck_wire(&wires, 1250)
+            .unwrap()
+            .unwrap_or(PayerNonce::From(0));
+        let raw = submitter
+            .prepare_calldata([0x22; 20], vec![2], &key, None, payer_nonce)
+            .unwrap();
+        let wire = super::prepared_wire::decode_prepared_transaction(&raw, false).unwrap();
+        (
+            wire.nonce,
+            wire.max_fee.low_u64(),
+            wire.priority_fee.low_u64(),
+        )
+    };
+    assert_eq!(
+        nonce_and_fees(json!({"blockNumber":null}), 200),
+        (7, 113, 12)
+    );
+    // Dropped by the node, mined, or not to be outbid under the payer's cap.
+    assert_eq!(nonce_and_fees(Value::Null, 200), (8, 105, 11));
+    assert_eq!(
+        nonce_and_fees(json!({"blockNumber":"0x5"}), 200),
+        (8, 105, 11)
+    );
+    assert_eq!(
+        nonce_and_fees(json!({"blockNumber":null}), 110),
+        (8, 105, 11)
+    );
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JSubmitConfig {
     pub chain_id: u64,
@@ -126,6 +203,19 @@ pub enum JSubmitOutcome {
         block_number: u64,
     },
     AwaitingAuthenticatedEvidence,
+}
+
+/// Which payer nonce a new transaction takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PayerNonce {
+    /// The first one that is free at the node, and at least this one.
+    From(u64),
+    /// The nonce of a pending wire, with the lowest fees that replace it.
+    Replace {
+        nonce: u64,
+        max_fee: U256,
+        priority_fee: U256,
+    },
 }
 
 pub enum JSubmitPreparation {
@@ -390,7 +480,7 @@ impl<'a> JSubmitter<'a> {
         calldata: Vec<u8>,
         signer_key: &Word,
         fee_overrides: Option<&JBatchFeeOverrides>,
-        minimum_nonce: Option<u64>,
+        payer_nonce: PayerNonce,
     ) -> Result<String, JSubmitError> {
         if self.rpc.tron_rpc_attested() {
             if fee_overrides.is_some() {
@@ -415,12 +505,22 @@ impl<'a> JSubmitter<'a> {
             return Err(JSubmitError::Transaction("operator-unfunded"));
         }
         let gas_limit = self.gas_limit_to(&operator, &to, &calldata)?;
-        let (max_priority_fee_per_gas, max_fee_per_gas) = self.fees(fee_overrides)?;
+        let (mut max_priority_fee_per_gas, mut max_fee_per_gas) = self.fees(fee_overrides)?;
+        let nonce = match payer_nonce {
+            PayerNonce::From(first) => self.transaction_nonce(&operator)?.max(first),
+            PayerNonce::Replace {
+                nonce,
+                max_fee,
+                priority_fee,
+            } => {
+                max_fee_per_gas = max_fee_per_gas.max(max_fee);
+                max_priority_fee_per_gas = max_priority_fee_per_gas.max(priority_fee);
+                nonce
+            }
+        };
         let transaction = Eip1559Transaction {
             chain_id: self.config.chain_id,
-            nonce: self
-                .transaction_nonce(&operator)?
-                .max(minimum_nonce.unwrap_or(0)),
+            nonce,
             max_priority_fee_per_gas,
             max_fee_per_gas,
             gas_limit,
@@ -440,7 +540,13 @@ impl<'a> JSubmitter<'a> {
         fee_overrides: Option<&JBatchFeeOverrides>,
         authenticated: &[ProcessedBatchEvidence],
     ) -> Result<JSubmitOutcome, JSubmitError> {
-        let raw = self.prepare_calldata(to, calldata, signer_key, fee_overrides, None)?;
+        let raw = self.prepare_calldata(
+            to,
+            calldata,
+            signer_key,
+            fee_overrides,
+            PayerNonce::From(0),
+        )?;
         self.broadcast_prepared(&raw, authenticated)
     }
 
@@ -468,6 +574,51 @@ impl<'a> JSubmitter<'a> {
             raw_transaction: raw,
             fee_authorization,
         })
+    }
+
+    /// The oldest pending wire of this payer that competes for the same Entity nonce, with the fees
+    /// that replace it. TS `findStuckWire`.
+    ///
+    /// Counterexample: an underpriced batch waits at payer nonce 7 and a dispute answer is signed at
+    /// 8. The chain takes 8 only after 7, so the answer misses its deadline. The contract runs one
+    /// batch per Entity nonce, so the answer loses nothing when it takes nonce 7. A wire that the
+    /// node no longer has leaves its nonce free for ordinary allocation.
+    pub(crate) fn find_stuck_wire(
+        &self,
+        wires: &[String],
+        minimum_bump_bps: u64,
+    ) -> Result<Option<PayerNonce>, JSubmitError> {
+        let payer = address_of_private_key(&self.config.operator_private_key);
+        let mut stuck: Option<super::prepared_wire::PreparedTransaction> = None;
+        for raw in wires {
+            let wire = super::prepared_wire::decode_prepared_transaction(raw, false)?;
+            if payer != Some(wire.signer) {
+                continue;
+            }
+            let known = self.call("eth_getTransactionByHash", json!([hex(&wire.hash)]))?;
+            if known.is_null() || !known["blockNumber"].is_null() {
+                continue;
+            }
+            if stuck.as_ref().is_none_or(|old| {
+                wire.nonce < old.nonce || (wire.nonce == old.nonce && wire.max_fee > old.max_fee)
+            }) {
+                stuck = Some(wire);
+            }
+        }
+        let Some(stuck) = stuck else {
+            return Ok(None);
+        };
+        let priority_fee = super::evm_fee::bump(stuck.priority_fee, minimum_bump_bps)?;
+        let max_fee = super::evm_fee::bump(stuck.max_fee, minimum_bump_bps)?.max(priority_fee);
+        // Above the payer's cap nothing may replace it, so the batch waits behind it as any other
+        // transaction does.
+        Ok(
+            (max_fee <= self.config.max_fee_per_gas).then_some(PayerNonce::Replace {
+                nonce: stuck.nonce,
+                max_fee,
+                priority_fee,
+            }),
+        )
     }
 
     pub(crate) fn prepare_evm_replacement(
@@ -527,7 +678,7 @@ impl<'a> JSubmitter<'a> {
             old.data,
             &self.config.operator_private_key,
             None,
-            None,
+            PayerNonce::From(0),
         )?;
         let hash = format!("0x{}", hex::encode(old.hash));
         super::native_replacement::validate_native_replacement(raw, &replacement, &hash, &evidence)
@@ -661,7 +812,7 @@ impl<'a> JSubmitter<'a> {
             register_hash_ladder_reveal_calldata(registration),
             &self.config.operator_private_key,
             None,
-            None,
+            PayerNonce::From(0),
         )?;
         let native = self.rpc.tron_rpc_attested();
         let wire = super::prepared_wire::decode_prepared_transaction(&raw, native)?;
@@ -919,7 +1070,7 @@ impl<'a> JSubmitter<'a> {
             external_signer_private_key,
             board_authority,
             authenticated,
-            None,
+            PayerNonce::From(0),
         )? {
             JSubmitPreparation::Prepared(raw) => self.broadcast_prepared(&raw, authenticated),
             JSubmitPreparation::Resolved(outcome) => Ok(outcome),
@@ -996,7 +1147,7 @@ impl<'a> JSubmitter<'a> {
         external_signer_private_key: Option<&Word>,
         board_authority: Option<BoardAuthorityValidator<'_>>,
         authenticated: &[ProcessedBatchEvidence],
-        minimum_nonce: Option<u64>,
+        payer_nonce: PayerNonce,
     ) -> Result<JSubmitPreparation, JSubmitError> {
         let encoded = encode_j_batch(&sealed.batch)?;
         let batch_hash = depository_batch_hash(
@@ -1056,7 +1207,7 @@ impl<'a> JSubmitter<'a> {
             calldata,
             submitter_key,
             fee_overrides,
-            minimum_nonce,
+            payer_nonce,
         )
         .map(JSubmitPreparation::Prepared)
     }

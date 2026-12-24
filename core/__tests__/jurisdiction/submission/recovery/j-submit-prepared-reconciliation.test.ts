@@ -16,7 +16,12 @@ import { prepareEvmFeeReplacement } from '../../../../runtime/j-submit/evm/evm-r
 import { resolveRuntimeAdapterRead } from '../../../../node/api/runtime-adapter/resolve';
 import { describe, expect, test } from 'bun:test';
 import { ethers } from 'ethers';
-import { encodeJBatch, computeBatchHankoHash } from '../../../../jurisdiction/machine/batch';
+import { encodeJBatch, computeBatchHankoHash, createEmptyBatch, supersedeSentBatch } from '../../../../jurisdiction/machine/batch';
+import { createSignerNonceSequencer } from '../../../../jurisdiction/adapter/rpc/write/rpc-transaction-sequencer';
+import { prepareDurableTransaction } from '../../../../jurisdiction/adapter/rpc/write/prepared/durable-transaction';
+import { findStuckWire, raiseFees } from '../../../../jurisdiction/adapter/rpc/write/prepared/stuck-wire';
+import { attachLiveJAdapter } from '../../../../runtime/j-submit/live-jadapters';
+import { hashHtlcSecret } from '../../../../protocol/htlc/utils';
 import { Depository__factory, EntityRegistry__factory } from '../../../../../jurisdictions/typechain-types';
 import { buildJSubmitAttemptId, registerPendingCommittedJOutbox, makeJSubmitResultRuntimeTx } from '../../../../runtime/j-submit/j-submit-state';
 import { validateJInputs } from '../../../../runtime/decode/j-schema';
@@ -316,6 +321,90 @@ test('a response approaching its on-chain response deadline bumps before the age
   replica.state.jBatchState!.sentBatch!.batch.counterDisputes.push({ counterentity } as never);
   // The wallet names the same deadline, also when the network tells it nothing about the coin.
   expect(await resolveRuntimeAdapterRead({ env }, 'j-gas', { entityId: batch.entityId })).toMatchObject({ deadline: 90_000, native: null });
+});
+
+for (const evidence of ['payment secret', 'Source reveal']) test(`a ${evidence} bumps before its own deadline as a dispute answer does`, async () => {
+  const { env, replica, jOutbox, batch, attempt } = await canonicalAttempt();
+  env.state.timestamp = 100_000_000;
+  attempt.attemptedAt = env.state.timestamp;
+  env.state.timestamp += 31_000;
+  const deadline = env.state.timestamp + 90_000;
+  const peer = `0x${'77'.repeat(32)}`;
+  if (evidence === 'payment secret') {
+    const secret = `0x${'5e'.repeat(32)}`;
+    const hashlock = hashHtlcSecret(secret);
+    batch.data.batch.revealSecrets.push({ transformer: `0x${'22'.repeat(20)}`, secret });
+    replica.state.paybook.entries.set(hashlock, { hashlock, inboundEntity: peer, createdTimestamp: 1 });
+    replica.state.accounts.set(peer, { state: { locks: new Map([[hashlock, { timelock: BigInt(deadline) }]]) } } as never);
+  } else {
+    const ladder = { fullHash: `0x${'11'.repeat(32)}`, partialRoot: `0x${'12'.repeat(32)}` };
+    batch.data.batch.hashLadderRegistrations.push(ladder as never);
+    replica.state.crossJurisdictionSwaps = new Map([['route', {
+      sourcePull: ladder, source: { entityId: peer, counterpartyEntityId: replica.entityId },
+    } as never]]);
+    replica.state.accounts.set(peer, { activeDispute: { disputeStartTimestamp: deadline / 1_000 - 86_400 } } as never);
+  }
+  expect((await submit(env, jOutbox)).some(tx => tx.type === 'replaceJPreparedTransaction')).toBe(true);
+});
+
+test('a dispute answer takes the payer nonce of the underpriced batch that it replaced', async () => {
+  const { env, replica, batch, raw } = await canonicalAttempt();
+  await applyRuntimeTx(env, makeJSubmitResultRuntimeTx(batch, jurisdictionName, 'transientFailure', { message: 'pending' }), { isReplay: true });
+  // The scheduler withdraws the batch that the chain does not take, and the next batch holds other work.
+  const state = replica.state.jBatchState!;
+  supersedeSentBatch(state, createEmptyBatch());
+  const answer = createEmptyBatch();
+  answer.revealSecrets.push({ transformer: `0x${'22'.repeat(20)}`, secret: `0x${'5e'.repeat(32)}` });
+  const encodedBatch = encodeJBatch(answer);
+  const batchHash = computeBatchHankoHash(31337n, `0x${'22'.repeat(20)}`, batch.entityId, encodedBatch, 1n);
+  state.broadcastCount += 1;
+  state.sentBatch = { batch: answer, batchHash, encodedBatch, entityNonce: 1,
+    firstSubmittedAt: env.state.timestamp, lastSubmittedAt: 0, submitAttempts: 0 };
+  replica.hankoWitness!.set(batchHash, {
+    hanko: payer.signingKey.sign(batchHash).serialized, type: 'jBatch', entityHeight: 2, createdAt: 1000 });
+  registerPendingCommittedJOutbox(env, []);
+  const [retry] = collectDueJSubmitRuntimeTxs(env, env.state.timestamp);
+  if (!retry) throw new Error('answer retry missing');
+  const jOutbox = await applyRuntimeTx(env, retry, { isReplay: true });
+  registerPendingCommittedJOutbox(env, jOutbox);
+
+  // The node still holds the first batch, so a new nonce would leave the answer behind it.
+  class Node extends ethers.JsonRpcProvider {
+    override async getTransactionCount(): Promise<number> { return 8; }
+    override async getTransaction(hash: string): Promise<ethers.TransactionResponse | null> {
+      return hash === ethers.keccak256(raw) ? { blockNumber: null } as ethers.TransactionResponse : null;
+    }
+  }
+  const provider = new Node('http://127.0.0.1:1', 31337, { staticNetwork: true });
+  const adapter = env.infrastructure!.liveJAdapters!.get(jurisdictionName)!;
+  const sequencer = createSignerNonceSequencer(provider, true);
+  Object.assign(adapter, { chainId: 31337, setPendingSignedTransactionSource: sequencer.setPendingSignedTransactionSource });
+  env.infrastructure!.liveJAdapters!.clear();
+  attachLiveJAdapter(env, jurisdictionName, adapter);
+  const signer = payer.connect(provider);
+  expect(await sequencer.allocateFor(signer)).toBe(8);
+  Object.assign(adapter, { submitTx: async (tx: typeof batch, options: Parameters<JAdapter['submitTx']>[1]) => {
+    await prepareDurableTransaction({
+      signer, nativeTron: false, sequencer, accept: options.prepareOnly!,
+      request: { to: `0x${'22'.repeat(20)}`, value: 0n, data: Depository__factory.createInterface().encodeFunctionData('processBatch',
+        [tx.entityId, tx.data.encodedBatch, tx.data.hankoSignature, tx.data.entityNonce!]) },
+      findStuck: () => findStuckWire({ provider, payer: payer.address, wires: options.competingWires ?? [],
+        minimumBumpBps: 1250, maxFeePerGasWei: 100n }),
+      buildOverrides: async stuck => ({ gasLimit: 500_000n, ...raiseFees({ maxFeePerGas: 1n, maxPriorityFeePerGas: 1n }, stuck) }),
+    });
+    return { success: true };
+  } });
+  const [record] = await submit(env, jOutbox);
+  if (record?.type !== 'recordJPreparedTransaction') throw new Error('answer was not prepared');
+  expect(ethers.Transaction.from(record.data.rawTransaction)).toMatchObject({ nonce: 7, maxFeePerGas: 3n, maxPriorityFeePerGas: 2n });
+  await applyRuntimeTx(env, record, { isReplay: true });
+  for (const callback of env.infrastructure!.runtimeFrameCommitCallbacks!)
+    callback({ height: 1, runtimeInput: { runtimeTxs: [record], entityInputs: [] } });
+  await Promise.all(env.infrastructure!.jPreparationTasks!.values());
+  // The answer holds nonce 7 now, and nothing keeps the replaced wire once the chain spends the Entity nonce.
+  delete state.supersededBatches;
+  registerPendingCommittedJOutbox(env, []);
+  expect(env.infrastructure!.pendingCommittedJOutbox!.flatMap(input => input.jTxs)).toHaveLength(1);
 });
 
 for (const winner of ['original', 'replacement']) test(`receipt from ${winner} wins after recovery, without rebroadcasting siblings`, async () => {

@@ -1,6 +1,7 @@
 import { prepareDurableTransaction } from './prepared/durable-transaction';
+import { findStuckWire, raiseFees, replacementBumpBps } from './prepared/stuck-wire';
 import { compactHankoForChain } from '../../../../hanko/short';
-import { ethers, type Signer } from 'ethers';
+import { ethers, type Provider, type Signer } from 'ethers';
 import type { RuntimeReplica } from '../../../../runtime/types';
 import type { JTx } from '../../../../types/jurisdiction-runtime';
 import { makeJAdapterFailureResult } from '../../../../protocol/errors/j-adapter-failure';
@@ -38,10 +39,12 @@ type SubmitOptions = {
   signerPrivateKey?: Uint8Array;
   timestamp?: number;
   prepareOnly?: Parameters<JAdapter['submitTx']>[1]['prepareOnly'];
+  competingWires?: readonly string[];
 };
 
 type SubmissionContext = {
   config: JAdapterConfig;
+  provider: Provider;
   signer: Signer;
   watchOnly: boolean;
   chainIo: RpcChainIo;
@@ -386,15 +389,20 @@ const executeBatchSubmission = async (
       );
     }
     if (options.prepareOnly) {
+      const payer = submitter ?? context.signer;
       await prepareDurableTransaction({
-        signer: submitter ?? context.signer,
+        signer: payer,
         nativeTron: context.config.mode === 'tron',
         request: { to: await context.stack.getDepositoryAddress(), value: 0n,
           data: depository.interface.encodeFunctionData('processBatch', [plan.normalizedEntityId, data.encodedBatch, hankoData, entityNonce]) },
         accept: options.prepareOnly,
         sequencer: context.sequencer,
-        buildOverrides: async () => ({ gasLimit,
-          ...applyBatchFeeOverrides(await context.chainIo.buildFeeOverrides(), data.feeOverrides, context.chainIo.maxFeePerGasWei) }),
+        findStuck: async () => findStuckWire({
+          provider: context.provider, payer: await payer.getAddress(), wires: options.competingWires ?? [],
+          minimumBumpBps: Math.max(replacementBumpBps(context.config), 1250), maxFeePerGasWei: context.chainIo.maxFeePerGasWei,
+        }),
+        buildOverrides: async stuck => ({ gasLimit, ...raiseFees(applyBatchFeeOverrides(
+          await context.chainIo.buildFeeOverrides(), data.feeOverrides, context.chainIo.maxFeePerGasWei), stuck) }),
       });
       return { success: true };
     }

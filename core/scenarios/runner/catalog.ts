@@ -58,6 +58,13 @@ export const SCENARIOS: ScenarioMetadata[] = [
     run: async (env) => (await import('../payments/hub-quiesce-offline-peer')).hubQuiesceOfflinePeer(env),
   },
   {
+    id: 'wallet-away', name: 'Wallet Away During Payment and Dispute',
+    description: 'A closed payer and a lost device come back, finish the payment and win a dispute that started without them',
+    tags: ['htlc', 'dispute', 'recovery'],
+    browserSafe: false, browserUnsafeReason: 'Closes and reopens the durable Runtime WAL.',
+    run: async (env) => (await import('../disputes/wallet-away')).walletAway(env),
+  },
+  {
     id: 'rebalance', name: 'Reserve Rebalance',
     description: 'Reserve rebalancing through the settlement pipeline', tags: ['settlement', 'rebalance'],
     browserSafe: false, browserUnsafeReason: 'Requires the external RPC settlement adapter.',

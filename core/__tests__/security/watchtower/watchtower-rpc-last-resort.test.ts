@@ -273,7 +273,7 @@ const disputeProofHash = async (
 };
 
 describe('watchtower rpc last-resort integration', () => {
-  test('standalone tower answers a stale proof and publishes the payment secret of an offline wallet on a real clock', async () => {
+  test('standalone tower answers a stale proof and publishes the payment secret of an offline wallet on a real clock, also after two restarts during the dispute', async () => {
     const tempRoot = await mkdtemp(join(tmpdir(), 'xln-watchtower-rpc-'));
     tempRoots.push(tempRoot);
 
@@ -474,7 +474,7 @@ describe('watchtower rpc last-resort integration', () => {
       },
     };
 
-    const towerServer = startStandaloneWatchtowerServer({
+    const startTower = (): StandaloneWatchtowerServer => startStandaloneWatchtowerServer({
       host: '127.0.0.1',
       port: 0,
       towerId: 'rpc-last-resort',
@@ -486,7 +486,15 @@ describe('watchtower rpc last-resort integration', () => {
       sweepIntervalMs: 1_000,
       allowedRpcUrls: [rpcUrl],
     });
+    let towerServer = startTower();
     servers.push(towerServer);
+    // The disk alone carries the sealed appointment and the receipts of what the tower did already.
+    const restartTower = async (): Promise<void> => {
+      servers.splice(servers.indexOf(towerServer), 1);
+      await towerServer.close();
+      towerServer = startTower();
+      servers.push(towerServer);
+    };
 
     const upload = await fetch(`http://127.0.0.1:${towerServer.server.port}/api/tower/appointment`, {
       method: 'PUT',
@@ -517,6 +525,7 @@ describe('watchtower rpc last-resort integration', () => {
     expect(revealedAt > 0n && revealedAt <= paymentDeadline).toBe(true);
     expect((await depository._accounts(accountKey)).disputeCounterNonce).toBe(0n);
     expect((await depository._accounts(accountKey)).nonce).toBe(disputeNonce);
+    await restartTower();
 
     const disputeTimeout = BigInt((await depository._accounts(accountKey)).disputeTimeout);
     const readLatestTimestamp = async (): Promise<bigint> => {
@@ -547,6 +556,7 @@ describe('watchtower rpc last-resort integration', () => {
     expect(lockedAccount.disputeCounterProposerIsLeft).toBe(false);
     const counterObservedTimestamp = await readLatestTimestamp();
     expect(counterObservedTimestamp < disputeTimeout).toBe(true);
+    await restartTower();
     const firstTowerExecution = disputeTimeout + 1n + 8n;
     await waitForTimestamp(firstTowerExecution);
     await waitForAction(3);

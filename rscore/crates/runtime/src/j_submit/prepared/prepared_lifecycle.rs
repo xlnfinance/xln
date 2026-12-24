@@ -198,6 +198,58 @@ pub fn apply_j_prepared_transaction(
     Ok((!already_prepared).then_some(attempt))
 }
 
+fn holds_attempt(batch: &super::SentJBatch, attempt: &DurableJSubmitAttempt) -> bool {
+    format!("0x{}", hex::encode(batch.batch_hash)) == attempt.batch_hash
+        && batch.entity_nonce == attempt.sealed.nonce.low_u64()
+}
+
+/// A signed batch that a newer one replaced while the chain has not spent its Entity nonce. Its
+/// wire still holds a payer nonce at the node, so the successor must take that nonce: behind an
+/// underpriced wire it would never be mined. TS `isSupersededJBatch`.
+pub(crate) fn is_superseded_batch(
+    replica: &crate::RuntimeReplica,
+    attempt: &DurableJSubmitAttempt,
+) -> bool {
+    let signer = format!("0x{}", hex::encode(attempt.sealed.signer_id));
+    attempt.evm_fee_limits.is_some()
+        && replica
+            .entity_slot(&attempt.sealed.entity_id, &signer)
+            .and_then(|(state, _)| state.entity.j_batch_state.as_ref())
+            .is_some_and(|state| {
+                !state
+                    .sent_batch
+                    .as_ref()
+                    .is_some_and(|sent| holds_attempt(sent, attempt))
+                    && state
+                        .superseded_batches
+                        .iter()
+                        .any(|batch| holds_attempt(batch, attempt))
+            })
+}
+
+/// The signed wires that compete with this batch for one Entity nonce. The contract runs at most
+/// one of them. TS `supersededJBatchWires`.
+pub(crate) fn superseded_batch_wires(
+    replica: &crate::RuntimeReplica,
+    batch: &DurableJSubmitAttempt,
+) -> Result<Vec<String>, JSubmitLifecycleError> {
+    let pending = super::decode_pending_j_submit_attempts(replica.durable.infrastructure())?;
+    Ok(pending
+        .into_iter()
+        .filter(|attempt| {
+            attempt.jurisdiction_name == batch.jurisdiction_name
+                && attempt.sealed.entity_id == batch.sealed.entity_id
+                && attempt.sealed.nonce == batch.sealed.nonce
+                && is_superseded_batch(replica, attempt)
+        })
+        .flat_map(|attempt| {
+            let mut wires = attempt.competing_transactions;
+            wires.extend(attempt.raw_transaction);
+            wires
+        })
+        .collect())
+}
+
 /// Completed attempts retain their signed wire until a committed Entity/J
 /// transition retires the exact sealed batch. No receipt heuristic owns this.
 pub fn prune_completed_prepared_attempts(
@@ -206,6 +258,7 @@ pub fn prune_completed_prepared_attempts(
     let stale = super::decode_pending_j_submit_attempts(replica.durable.infrastructure())?
         .into_iter()
         .filter(|attempt| super::lifecycle::prepared_attempt_completed(replica, attempt))
+        .filter(|attempt| !is_superseded_batch(replica, attempt))
         .filter(|attempt| {
             !replica
                 .entity_slot(
@@ -214,10 +267,10 @@ pub fn prune_completed_prepared_attempts(
                 )
                 .is_some_and(|(state, _)| {
                     state.entity.j_batch_state.as_ref().is_some_and(|batch| {
-                        batch.sent_batch.as_ref().is_some_and(|sent| {
-                            format!("0x{}", hex::encode(sent.batch_hash)) == attempt.batch_hash
-                                && sent.entity_nonce == attempt.sealed.nonce.low_u64()
-                        })
+                        batch
+                            .sent_batch
+                            .as_ref()
+                            .is_some_and(|sent| holds_attempt(sent, attempt))
                     })
                 })
         })

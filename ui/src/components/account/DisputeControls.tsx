@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { formatUsd } from '../../runtime/format';
+import { formatMoment, formatUsd, timeAgo } from '../../runtime/format';
 import { accountSafety, formatDuration } from '../../runtime/financial/sovereignty';
 import { buildDisputeFinalizeTx, buildPrepareDisputeTx, disputeView, finalizeWaitsUntil } from '../../runtime/financial/manage';
 import type { AccountView, WalletView } from '../../runtime/views';
@@ -117,6 +117,17 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 										<span className="k">You owe {account.label}</span>
 										<span className="v num">{formatUsd(safety.owedUsd)}</span>
 									</div>
+									{account.frameHeight > 0 ? (
+										<div className="kv stack" data-testid="dispute-state-age">
+											<span className="k">
+												Last state you both signed · {formatMoment(account.doc.currentFrame.timestamp)} ({timeAgo(account.doc.currentFrame.timestamp)})
+											</span>
+											<span className="v">
+												The dispute uses this state. If you restored an old backup, later payments can be missing here: {account.label} can answer with
+												the newer state, and the Jurisdiction then pays by that one.
+											</span>
+										</div>
+									) : null}
 									<div className="kv">
 										<span className="k">Their answer window</span>
 										<span className="v num">{formatDuration(safety.theirResponseSeconds)}</span>

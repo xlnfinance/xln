@@ -856,6 +856,30 @@ impl DurableRuntimeProcessor {
             .map_err(Into::into)
     }
 
+    /// When the named committed payment locks end, in milliseconds. A lock that is gone has none.
+    pub(super) fn htlc_timelocks(
+        &mut self,
+        entity_key: &crate::RuntimeEntityKey,
+        locks: Vec<(AccountId, Vec<String>)>,
+    ) -> Result<Vec<u64>, DurableRuntimeProcessorError> {
+        self.ensure_healthy()?;
+        let replica = self
+            .replica
+            .as_mut()
+            .ok_or(DurableRuntimeProcessorError::Poisoned)?;
+        let Some(entity) = replica.e_replicas.get_mut(entity_key) else {
+            return Ok(Vec::new());
+        };
+        let accounts = entity
+            .accounts
+            .secret_due_accounts(locks, None)
+            .map_err(RuntimeMachineError::Account)?;
+        Ok(accounts
+            .into_values()
+            .flat_map(|account| account.timelocks.into_values())
+            .collect())
+    }
+
     /// Diagnostic projection of one Account's Entity leaf envelope fields.
     pub fn account_envelope_fields(
         &mut self,

@@ -25,6 +25,19 @@ use crate::{
 };
 
 const RETRY_MS: u64 = 60_000;
+
+/// Evidence that the chain takes only until a deadline is checked twice per minute, so an idle
+/// wallet sees the 120 s fee window. TS `jSubmitRetryMs`.
+fn retry_ms(batch: &super::JBatch) -> u64 {
+    if batch.counter_disputes.is_empty()
+        && batch.reveal_secrets.is_empty()
+        && batch.hash_ladder_registrations.is_empty()
+    {
+        RETRY_MS
+    } else {
+        30_000
+    }
+}
 const RESULT_FINGERPRINT_LIMIT: usize = 256;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -600,11 +613,7 @@ pub(crate) fn collect_due_j_submit_retries(
                     .and_then(Value::as_u64)
                     .unwrap_or(last)
             } else if field_u64(previous, "submitAttempts")? > 0 {
-                last.saturating_add(if sent.batch.counter_disputes.is_empty() {
-                    RETRY_MS
-                } else {
-                    30_000
-                })
+                last.saturating_add(retry_ms(&sent.batch))
             } else {
                 0
             };
@@ -696,22 +705,13 @@ pub fn apply_j_submit_retry(
         let last = field_u64(previous, "lastSubmittedAt")?;
         if attempts > 0
             && previous.get("lastResultOutcome").and_then(Value::as_str) != Some("eventBarrier")
-            && current_timestamp
-                < last.saturating_add(if sent.batch.counter_disputes.is_empty() {
-                    RETRY_MS
-                } else {
-                    30_000
-                })
+            && current_timestamp < last.saturating_add(retry_ms(&sent.batch))
         {
             println!(
                 "[INFO][runtime.jsubmit] RSCORE_J_RETRY_SKIPPED:retry-window:batch={}:remainingMs={}",
                 normalize(&retry.batch_hash),
-                last.saturating_add(if sent.batch.counter_disputes.is_empty() {
-                    RETRY_MS
-                } else {
-                    30_000
-                })
-                .saturating_sub(current_timestamp)
+                last.saturating_add(retry_ms(&sent.batch))
+                    .saturating_sub(current_timestamp)
             );
             return Ok(None);
         }

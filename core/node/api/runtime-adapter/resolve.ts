@@ -1,7 +1,8 @@
 import { toEntityId, toRuntimeId, isValidEntityId } from '../../../protocol/identity';
 import { safeStringify } from '../../../protocol/serialization';
-import { batchResponseDeadline, quoteJReplacement } from '../../../runtime/j-submit/evm/evm-replacement';
+import { nextResponseDeadline, quoteJReplacement } from '../../../runtime/j-submit/evm/evm-replacement';
 import { collectGasFacts, readGasCheck } from '../../../runtime/j-submit/gas/gas-check';
+import { pendingSignedJBatches } from '../../../runtime/j-submit/j-submit-state';
 import { projectNotifications } from './read/notification-feed';
 import { readLendingEvidence } from './read/lending-evidence';
 import { readReserveObserver, readReservePage } from './read/reserve-observer';
@@ -700,10 +701,9 @@ export const resolveRuntimeAdapterRead = async <T = unknown>(
     // hold the Runtime writer or mutate its durable submission metadata.
     const pending = await withRuntimeCommittedRead(ctx.env, () => {
       for (const input of ctx.env.infrastructure?.pendingCommittedJOutbox ?? []) {
-        const batch = input.jTxs.find(tx => tx.type === 'batch' && tx.entityId.toLowerCase() === query?.entityId?.toLowerCase()
-          && tx.data.runtimeSubmitAttempt?.rawTransaction);
+        const batch = pendingSignedJBatches(ctx.env, input).find(tx => tx.entityId.toLowerCase() === query?.entityId?.toLowerCase());
         const adapter = ctx.env.infrastructure?.liveJAdapters?.get(input.jurisdictionName);
-        if (batch?.type === 'batch' && adapter && adapter.mode !== 'tron') return { batch: structuredClone(batch), adapter, deadline: batchResponseDeadline(ctx.env, batch) };
+        if (batch && adapter && adapter.mode !== 'tron') return { batch: structuredClone(batch), adapter, deadline: nextResponseDeadline(ctx.env, batch) };
       }
       return null;
     });

@@ -19,7 +19,7 @@ pub use opening_proposal::{
     CrossJOpeningProposalSelection, CrossJOpeningSelectionError, CrossJOpeningSiblingEntityView,
     can_propose_beside_waiting_legs, select_cross_j_opening_proposal,
 };
-pub use reveal_carry::{RevealCarry, open_target_swaps};
+pub use reveal_carry::{RevealCarry, open_target_swaps, source_accounts_of_reveals};
 
 use std::collections::BTreeSet;
 

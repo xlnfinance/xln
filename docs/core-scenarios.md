@@ -1,6 +1,6 @@
 # Core scenarios without a browser
 
-Run `bun run test:scenarios:core`. It owns the stand lock and runs 19
+Run `bun run test:scenarios:core`. It owns the stand lock and runs 23
 scenarios against isolated RPC chains and databases, including three independent
 Lending deadline cases. The profile excludes the visual grid, load stands and
 the parked company product; the existing full release catalog remains intact.
@@ -9,6 +9,7 @@ the parked company product; the existing full release catalog remains intact.
 | --- | --- |
 | Pay, routing, fees, rollback | `ahb`, `lock-ahb`, `htlc-lazy`, `htlc-4hop` |
 | Lost ACK, offline peer, reserve refill | `htlc-ack-recovery`, `hub-preserved-reserve-refill` |
+| Payer closes mid-payment, wallet reopened or restored hours into a hostile dispute | `wallet-away` |
 | Same-J orders, fills, partial fills, cancel | `swap`, `swap-market` |
 | Threshold Entity consensus | `multi-sig` |
 | Settlement, rebalance, batch finality, disputes | `settle`, `rebalance`, `settle-rebalance`, `processbatch`, `dispute-lifecycle`, `dispute-transformer` |

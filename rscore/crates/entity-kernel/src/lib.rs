@@ -39,7 +39,8 @@ mod local_tx;
 mod paybook;
 mod swapbook;
 pub use paybook::{
-    DueSecret, due_secrets, paybook_outbound_obligation, payment_timeout_held, waiting_secret_locks,
+    DueSecret, due_secrets, locks_of_reveals, paybook_outbound_obligation, payment_timeout_held,
+    waiting_secret_locks,
 };
 mod prepared_context;
 #[path = "support/proposal.rs"]
@@ -111,7 +112,7 @@ pub use cross_j::{
     apply_cross_jurisdiction_entity_txs, authorize_runtime_output, build_proposer_materializations,
     can_propose_beside_waiting_legs, cross_j_opening_account_ids, open_target_swaps,
     proposer_clear_source_pulls, proposer_materialization_key, proposer_opening_legs,
-    select_cross_j_opening_proposal,
+    select_cross_j_opening_proposal, source_accounts_of_reveals,
 };
 pub use debt::{
     DebtDirection, DebtEntry, DebtEventType, DebtLedger, canonical_debt_entry,

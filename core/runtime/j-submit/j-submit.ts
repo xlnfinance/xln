@@ -22,6 +22,7 @@ import {
   isMatchingJSubmitBatch,
   jSubmitDueClockMs,
   makeJSubmitResultRuntimeTx,
+  supersededJBatchWires,
 } from './j-submit-state';
 import {
   isEntityRegistryActionJTx,
@@ -741,7 +742,8 @@ const submitOneJTx = async (
       const signerPrivateKey = signerId ? getLocalSignerPrivateKey(env, signerId) : null;
       await beginJPreparation(env, adapter, jurisdictionName, jTx, { env,
         ...(signerId ? { signerId } : {}), ...(signerPrivateKey ? { signerPrivateKey } : {}),
-        timestamp: jTx.timestamp ?? env.state.timestamp },
+        timestamp: jTx.timestamp ?? env.state.timestamp,
+        competingWires: supersededJBatchWires(env, jurisdictionName, jTx) },
         tx => deps.enqueueRuntimeInputs(env, undefined, [tx], undefined, env.state.timestamp), finish, replacement ?? undefined);
       return;
     }

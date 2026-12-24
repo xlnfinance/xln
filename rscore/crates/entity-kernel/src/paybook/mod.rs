@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use num_bigint::BigInt;
+use sha3::{Digest as _, Keccak256};
 use xln_rscore_batch::{AccountId, SecretDueAccount};
 use xln_rscore_engine::{
     ACCOUNT_MEMPOOL_SIZE, AccountOutput, AccountTx, DeliveryMode, HtlcLockTx, HtlcResolveOutcome,
@@ -250,6 +251,28 @@ pub fn waiting_secret_locks(
     state: &EntityStateSlice,
 ) -> Result<Vec<(AccountId, Vec<String>)>, EntityKernelError> {
     PaybookChanges::default().waiting_secret_locks(state)
+}
+
+/// The inbound lock that each secret of the batch claims, by Account. The secret pays only until that
+/// lock ends. TS `evidenceDeadlines`.
+pub fn locks_of_reveals(
+    state: &EntityStateSlice,
+    batch: &crate::JBatch,
+) -> Result<Vec<(AccountId, Vec<String>)>, EntityKernelError> {
+    let mut locks = BTreeMap::<AccountId, Vec<String>>::new();
+    for reveal in &batch.reveal_secrets {
+        let hashlock = encode_hex_prefixed(&Keccak256::digest(reveal.secret));
+        let entry = state.paybook.entry(&hashlock)?;
+        let Some(peer) = entry
+            .and_then(|entry| entry.inbound_entity.as_deref())
+            .filter(|peer| state.known_accounts.contains(*peer))
+        else {
+            continue;
+        };
+        let account = locks.entry(peer_account(peer)?).or_default();
+        account.push(hashlock);
+    }
+    Ok(locks.into_iter().collect())
 }
 
 /// Secrets of the committed Paybook that must act at or before `now`.

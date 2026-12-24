@@ -146,6 +146,7 @@ export async function readWalletCheckpoint(page: Page, atHeight?: number) {
           leftEntity: account.state.leftEntity,
           rightEntity: account.state.rightEntity,
           height: account.currentHeight,
+          signedAt: account.currentFrame.timestamp,
           root: account.currentFrame.accountStateRoot,
           pending: Boolean(account.pendingFrame),
           mempool: account.mempoolCount,

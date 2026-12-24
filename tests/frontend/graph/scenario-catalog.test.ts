@@ -13,7 +13,7 @@ describe('canonical scenario catalog', () => {
     // Exact catalog identity and order: a bare count went stale and cannot see a swap.
     expect(ids).toEqual([
       'lending-lifecycle', 'lending-before-deadline', 'lending-after-deadline',
-      'htlc-ack-recovery', 'hub-preserved-reserve-refill', 'hub-quiesce-offline-peer',
+      'htlc-ack-recovery', 'hub-preserved-reserve-refill', 'hub-quiesce-offline-peer', 'wallet-away',
       'rebalance', 'lock-ahb', 'htlc-lazy', 'ahb', 'swap', 'settle', 'htlc-4hop',
       'grid', 'swap-market', 'multi-sig', 'rapid-fire',
       'settle-rebalance', 'processbatch', 'dispute-lifecycle', 'bank-default',

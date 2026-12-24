@@ -107,3 +107,66 @@ fn rejected_replacement_hash_survives_result_commit_restore_and_next_retry() {
     assert_eq!(next_wire.nonce, replaced_wire.nonce);
     assert_eq!(next.competing_transactions.len(), 2);
 }
+
+#[test]
+fn a_replaced_batch_leaves_its_wire_to_its_successor_until_the_entity_nonce_is_spent() {
+    let (mut replica, attempt, retry, wire, key) = crate::j_submit::unsigned_prepared_attempt();
+    let contracts = &mut replica.durable.j_replicas_mut()[0][1];
+    contracts["rpcs"] = json!(["http://127.0.0.1:1"]);
+    contracts["contracts"]["entityRegistry"] = json!(format!("0x{}", "23".repeat(20)));
+    let raw = format!("0x{}", hex::encode(wire.sign(&key).unwrap().raw));
+    let (rpc, config, _) = live_submit_context(&replica, "SimNet", key).unwrap();
+    let prepared = JSubmitter::new(&rpc, config)
+        .unwrap()
+        .prepared_record("SimNet", &attempt.attempt_id, raw.clone())
+        .unwrap();
+    let signed = apply_j_prepared_transaction(&mut replica, &prepared)
+        .unwrap()
+        .unwrap();
+    let signed_by_payer =
+        |replica: &crate::RuntimeReplica| signed_nonces(replica, None, 31337, &key).unwrap();
+    assert_eq!(signed_by_payer(&replica), [7].into());
+    let result = JSubmitResultData {
+        entity_id: retry.entity_id.clone(),
+        signer_id: retry.signer_id.clone(),
+        jurisdiction_name: retry.jurisdiction_name.clone(),
+        batch_hash: retry.batch_hash.clone(),
+        entity_nonce: retry.entity_nonce,
+        batch_generation: retry.batch_generation,
+        attempt_id: signed.attempt_id.clone(),
+        attempt_number: signed.attempt_number,
+        attempted_at: signed.attempted_at,
+        outcome: JSubmitResultOutcome::TransientFailure,
+        message: Some("J_SUBMIT_TRANSACTION_NOT_MINED".into()),
+        adapter_failure: None,
+        transaction_hash: None,
+    };
+    apply_j_submit_result(&mut replica, &result, 101).unwrap();
+
+    // The operator or the scheduler withdraws the batch, and the next one holds a dispute answer.
+    let entity = attempt.sealed.entity_id;
+    let (state, _) = replica.entity_slot_mut(&entity, &retry.signer_id).unwrap();
+    let batches = state.entity.j_batch_state.as_mut().unwrap();
+    let mut answer = batches.sent_batch.clone().unwrap();
+    answer.batch_hash = [0x55; 32];
+    batches.superseded_batches = batches.sent_batch.replace(answer).into_iter().collect();
+    crate::j_submit::prune_completed_prepared_attempts(&mut replica).unwrap();
+    let mut successor = signed;
+    successor.batch_hash = format!("0x{}", "55".repeat(32));
+    assert_eq!(
+        superseded_batch_wires(&replica, &successor).unwrap(),
+        vec![raw]
+    );
+    assert_eq!(signed_by_payer(&replica), BTreeSet::new());
+
+    // The chain spent the Entity nonce, so nothing competes for it any more.
+    let (state, _) = replica.entity_slot_mut(&entity, &retry.signer_id).unwrap();
+    let batches = state.entity.j_batch_state.as_mut().unwrap();
+    batches.superseded_batches.clear();
+    crate::j_submit::prune_completed_prepared_attempts(&mut replica).unwrap();
+    assert!(
+        decode_pending_j_submit_attempts(replica.durable.infrastructure())
+            .unwrap()
+            .is_empty()
+    );
+}

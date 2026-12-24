@@ -13,7 +13,8 @@ use crate::j_submit::{
     DurableJSubmitAttempt, EntityRegistryActionResultData, EntityRegistryActionResultOutcome,
     GovernanceResultData, GovernanceResultOutcome, JAdapterFailure, JMaintenanceIntent,
     JSubmitConfig, JSubmitError, JSubmitOutcome, JSubmitResultData, JSubmitResultOutcome,
-    JSubmitter, decode_pending_j_submit_attempts,
+    JSubmitter, PayerNonce, decode_pending_j_submit_attempts, is_superseded_batch,
+    superseded_batch_wires,
 };
 use crate::transport::{
     DirectRuntimeIngress, DirectRuntimeIngressMetrics, InboundEntityInputs, InboundRuntimeEvent,
@@ -24,7 +25,7 @@ use crate::{HttpJsonRpc, RuntimeTx};
 use ethabi::ethereum_types::U256;
 use xln_rscore_batch::{AccountId, ResidentAccountStatusView};
 use xln_rscore_engine::TokenId;
-use xln_rscore_engine::cross_j_route::carry_after;
+use xln_rscore_engine::cross_j_route::{carry_after, pull_window_end};
 use xln_rscore_entity_kernel::{RevealCarry, TIMESTAMP_DRIFT_MS};
 
 use super::{DurableRuntimeProcessor, DurableRuntimeProcessorError, RuntimeProcessReport};
@@ -782,7 +783,7 @@ impl ResidentRuntimeService {
                         ResidentRuntimeServiceError::JSubmit("OPERATOR_KEY_MISSING".into())
                     })?;
                     let response_deadline =
-                        pending_response_deadline(&mut self.processor, &attempt)?;
+                        next_response_deadline(&mut self.processor, &attempt)?;
                     let result = submit_committed_attempt(
                         self.processor.replica()?,
                         operator_key,
@@ -925,8 +926,10 @@ fn signed_nonces<'tx>(
 ) -> Result<BTreeSet<u64>, JSubmitError> {
     let recorded = decode_pending_j_submit_attempts(replica.durable.infrastructure())
         .map_err(|_| JSubmitError::Transaction("pending-outbox"))?;
+    // A replaced batch keeps no nonce: its successor takes it, or the node has dropped the wire.
     let recorded = recorded
         .iter()
+        .filter(|attempt| !is_superseded_batch(replica, attempt))
         .filter_map(|attempt| attempt.raw_transaction.as_ref());
     let queued = queued.into_iter().filter_map(|tx| match tx {
         RuntimeTx::RecordJPreparedTransaction(data) => Some(&data.raw_transaction),
@@ -1154,6 +1157,73 @@ fn resolve_live_timestamp(
     Ok(previous.max(queued_at.min(future_limit)))
 }
 
+/// How much more than the pending wire its replacement must offer, as the nodes are configured.
+fn replacement_bump_bps() -> Result<u64, JSubmitError> {
+    std::env::var("XLN_EVM_REPLACEMENT_BUMP_BPS")
+        .ok()
+        .map(|value| {
+            value
+                .parse::<u64>()
+                .map_err(|_| JSubmitError::Transaction("replacement-bump"))
+        })
+        .transpose()
+        .map(|value| value.unwrap_or(1250))
+}
+
+/// The first deadline still ahead: evidence that is late already must not stop the fee of evidence
+/// that still pays. TS `nextResponseDeadline`.
+fn next_response_deadline(
+    processor: &mut DurableRuntimeProcessor,
+    attempt: &DurableJSubmitAttempt,
+) -> Result<Option<u64>, ResidentRuntimeServiceError> {
+    let response = pending_response_deadline(processor, attempt)?;
+    let now = processor.replica()?.state.timestamp;
+    let first = evidence_deadlines(processor, attempt)?
+        .into_iter()
+        .chain(response)
+        .filter(|deadline| *deadline > now)
+        .min();
+    Ok(first.or(response))
+}
+
+/// When each payment secret and each Source reveal of the batch stops paying. A secret counts until
+/// its lock ends, and a Source reveal until the Source window of its dispute closes. Without a lock
+/// or a running dispute there is none. TS `evidenceDeadlines`.
+fn evidence_deadlines(
+    processor: &mut DurableRuntimeProcessor,
+    attempt: &DurableJSubmitAttempt,
+) -> Result<Vec<u64>, ResidentRuntimeServiceError> {
+    let key = crate::RuntimeEntityKey {
+        entity_id: attempt.sealed.entity_id,
+        signer_id: format!("0x{}", hex::encode(attempt.sealed.signer_id)),
+    };
+    let batch = &attempt.sealed.batch;
+    let kernel = |error: xln_rscore_entity_kernel::EntityKernelError| {
+        ResidentRuntimeServiceError::JSubmit(error.to_string())
+    };
+    let Some(slot) = processor.replica()?.state.e_replicas.get(&key) else {
+        return Ok(Vec::new());
+    };
+    let locks = xln_rscore_entity_kernel::locks_of_reveals(&slot.entity, batch).map_err(kernel)?;
+    let sources =
+        xln_rscore_entity_kernel::source_accounts_of_reveals(&slot.entity, batch).map_err(kernel)?;
+    let mut deadlines = if locks.is_empty() {
+        Vec::new()
+    } else {
+        processor.htlc_timelocks(&key, locks)?
+    };
+    for account in sources {
+        let fields = processor.account_envelope_fields(&key, account)?;
+        let start = fields.iter().flatten().find_map(|(name, dispute)| {
+            dispute
+                .u64_field("disputeStartTimestamp")
+                .filter(|start| name == "activeDispute" && *start > 0)
+        });
+        deadlines.extend(start.map(|start| pull_window_end(true, start).saturating_mul(1_000)));
+    }
+    Ok(deadlines)
+}
+
 fn pending_response_deadline(
     processor: &mut DurableRuntimeProcessor,
     attempt: &DurableJSubmitAttempt,
@@ -1272,21 +1342,13 @@ fn submit_committed_attempt<'tx>(
                     .unwrap_or(0),
             ) != attempt.requested_gas_bump_bps.unwrap_or(0);
             let age = now.saturating_sub(attempt.fee_bumped_at.unwrap_or(attempt.attempted_at));
-            let minimum_bump_bps = std::env::var("XLN_EVM_REPLACEMENT_BUMP_BPS")
-                .ok()
-                .map(|v| {
-                    v.parse::<u64>()
-                        .map_err(|_| JSubmitError::Transaction("replacement-bump"))
-                })
-                .transpose()?
-                .unwrap_or(1250)
-                .max(u64::from(
-                    attempt
-                        .fee_overrides
-                        .as_ref()
-                        .and_then(|f| f.gas_bump_bps)
-                        .unwrap_or(0),
-                ));
+            let minimum_bump_bps = replacement_bump_bps()?.max(u64::from(
+                attempt
+                    .fee_overrides
+                    .as_ref()
+                    .and_then(|f| f.gas_bump_bps)
+                    .unwrap_or(0),
+            ));
             if (manual
                 || (node_rejected && response_deadline.is_none_or(|deadline| deadline > now))
                 || (age >= if urgent { 30000 } else { 120000 }
@@ -1353,13 +1415,20 @@ fn submit_committed_attempt<'tx>(
             entity_id == &attempt.sealed.entity_id && current_board.as_ref() == Some(board_hash)
         };
         let signed = signed_nonces(replica, queued, chain_id, &operator_private_key)?;
+        let superseded = superseded_batch_wires(replica, attempt)
+            .map_err(|_| JSubmitError::Transaction("pending-outbox"))?;
+        let payer_nonce = submitter
+            .find_stuck_wire(&superseded, replacement_bump_bps()?.max(1250))?
+            .unwrap_or_else(|| {
+                PayerNonce::From(signed.last().map_or(0, |nonce| nonce.saturating_add(1)))
+            });
         let prepared = submitter.prepare_batch(
             &attempt.sealed,
             attempt.fee_overrides.as_ref(),
             Some(&operator_private_key),
             Some(&authority),
             &[],
-            signed.last().map(|nonce| nonce.saturating_add(1)),
+            payer_nonce,
         )?;
         if let crate::j_submit::JSubmitPreparation::Prepared(raw) = &prepared {
             prepared_record = Some(submitter.prepared_record(

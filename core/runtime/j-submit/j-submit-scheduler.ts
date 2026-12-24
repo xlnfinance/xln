@@ -2,11 +2,12 @@ import { normalizeSubmitId } from '../command/submit-identity';
 import type { EntityReplica } from '../../entity/types';
 import type { RuntimeReplica, RuntimeTx } from '../types';
 import { getLocalSignerPrivateKey } from '../../account/crypto';
-import { ENTITY_J_SUBMIT_RETRY_MS, isEntityActiveLeader } from '../../entity/consensus/leader';
+import { isEntityActiveLeader } from '../../entity/consensus/leader';
 import { isBatchEmpty } from '../../jurisdiction/machine/batch';
 import {
   getMatchingJSubmitState,
   hasPendingCommittedJBatch,
+  jSubmitRetryMs,
   markLocalJSubmitRuntimeTx,
   type JSubmitBatchIdentity,
 } from './j-submit-state';
@@ -56,8 +57,7 @@ const nextRetryAt = (replica: EntityReplica): number | null => {
   if (local.lastResultOutcome === 'eventBarrier') {
     return local.lastResultAt ?? local.lastSubmittedAt;
   }
-  // Responses check twice per minute so an idle wallet sees the 120 s fee window.
-  return local.lastSubmittedAt + (sent.batch.counterDisputes.length ? 30_000 : ENTITY_J_SUBMIT_RETRY_MS);
+  return local.lastSubmittedAt + jSubmitRetryMs(sent.batch);
 };
 
 export const getNextJSubmitRetryTimestamp = (env: RuntimeReplica): number | null => {

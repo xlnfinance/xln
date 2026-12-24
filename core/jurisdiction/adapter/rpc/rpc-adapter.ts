@@ -22,6 +22,7 @@ import { createRpcWalletWriteMethods } from './wallet/rpc-wallet-writes';
 import { createRpcWatcherController } from './watcher/rpc-watcher-controller';
 import { createRpcWriteMethods } from './write/rpc-write-methods';
 import { prepareDurableTransaction } from './write/prepared/durable-transaction';
+import { replacementBumpBps } from './write/prepared/stuck-wire';
 
 const createAuthenticatedTokenBlockReader = (
   chainIo: ReturnType<typeof createRpcChainIo>,
@@ -146,7 +147,7 @@ export async function createRpcAdapter(
     chainId: config.chainId,
     provider,
     signer,
-    replacementMinimumBumpBps: config.replacementMinimumBumpBps ?? Number(process.env['XLN_EVM_REPLACEMENT_BUMP_BPS'] ?? 1250),
+    replacementMinimumBumpBps: replacementBumpBps(config),
     ...(evmFeeCeilingWei === undefined ? {} : { evmFeeCeilingWei }),
     get account() { return stack.account; },
     get depository() { return stack.depository; },
@@ -175,6 +176,7 @@ export async function createRpcAdapter(
     ...walletWrites,
     submitTx: createRpcSubmitTx({
       config,
+      provider,
       signer,
       watchOnly: Boolean(config.watchOnly && !sponsorsWithPublicDevKey(config)),
       chainIo,

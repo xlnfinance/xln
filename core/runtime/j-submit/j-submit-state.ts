@@ -233,6 +233,11 @@ export const hasInFlightJPreparation = (env: RuntimeReplica, tx: JTx): boolean =
 export const jSubmitDueClockMs = (env: RuntimeReplica): number =>
   env.scenarioMode ? env.state.timestamp : getWallClockMs();
 
+/** Evidence that the chain takes only until a deadline is checked twice per minute, so an idle wallet sees the 120 s fee window. */
+export const jSubmitRetryMs = (batch: BatchJTx['data']['batch']): number =>
+  batch.counterDisputes.length || batch.revealSecrets.length || batch.hashLadderRegistrations.length
+    ? 30_000 : ENTITY_J_SUBMIT_RETRY_MS;
+
 export const hasReadyCommittedJOutbox = (env: RuntimeReplica): boolean => {
   const now = jSubmitDueClockMs(env);
   for (const input of env.infrastructure?.pendingCommittedJOutbox ?? []) {
@@ -245,13 +250,40 @@ export const hasReadyCommittedJOutbox = (env: RuntimeReplica): boolean => {
   return false;
 };
 
+/**
+ * A signed batch that a newer one replaced while the chain has not spent its Entity nonce. Its wire still holds a payer
+ * nonce at the node, so the successor must take that nonce: behind an underpriced wire it would never be mined.
+ */
+const isSupersededJBatch = (env: RuntimeReplica, tx: BatchJTx): boolean => {
+  const state = findSubmitReplica(env, tx.entityId, tx.data.signerId ?? '')?.state.jBatchState;
+  const { batchHash = '', entityNonce = -1 } = tx.data;
+  return Boolean(tx.data.runtimeSubmitAttempt?.evmFeeLimits)
+    && !isMatchingJSubmitBatch(state?.sentBatch, batchHash, entityNonce)
+    && (state?.supersededBatches ?? []).some(batch => isMatchingJSubmitBatch(batch, batchHash, entityNonce));
+};
+
+/** Every signed batch that waits for the chain, without the wires that only a successor may replace. */
+export const pendingSignedJBatches = (env: RuntimeReplica, input: JInput): BatchJTx[] =>
+  input.jTxs.filter((tx): tx is BatchJTx => tx.type === 'batch'
+    && Boolean(tx.data.runtimeSubmitAttempt?.rawTransaction) && !isSupersededJBatch(env, tx));
+
+/** The signed wires that compete with this batch for one Entity nonce. The contract runs at most one of them. */
+export const supersededJBatchWires = (env: RuntimeReplica, jurisdictionName: string, batch: BatchJTx): string[] =>
+  (env.infrastructure?.pendingCommittedJOutbox ?? []).filter(input => input.jurisdictionName === jurisdictionName)
+    .flatMap(input => input.jTxs).flatMap(tx => {
+      if (tx.type !== 'batch' || normalizeSubmitId(tx.entityId) !== normalizeSubmitId(batch.entityId)
+        || tx.data.entityNonce !== batch.data.entityNonce || !isSupersededJBatch(env, tx)) return [];
+      const { rawTransaction, competingTransactions } = tx.data.runtimeSubmitAttempt ?? {};
+      return rawTransaction ? [...(competingTransactions ?? []), rawTransaction] : [];
+    });
+
 const pruneCompletedPreparedAttempts = (env: RuntimeReplica): void => {
   if (!env.infrastructure?.pendingCommittedJOutbox) return;
   env.infrastructure.pendingCommittedJOutbox = env.infrastructure.pendingCommittedJOutbox.flatMap(input => {
     const jTxs = input.jTxs.filter(tx => {
       if (tx.type !== 'batch' || !completedJSubmitAttempt(env, tx)) return true;
       const replica = findSubmitReplica(env, tx.entityId, tx.data.signerId ?? '');
-      return Boolean(replica?.state.jBatchState?.sentBatch
+      return isSupersededJBatch(env, tx) || Boolean(replica?.state.jBatchState?.sentBatch
         && isMatchingJSubmitBatch(replica.state.jBatchState.sentBatch, tx.data.batchHash ?? '', tx.data.entityNonce ?? -1));
     });
     return jTxs.length ? [{ ...input, jTxs }] : [];
@@ -368,7 +400,7 @@ export const applyRetryJSubmitRuntimeTx = (env: RuntimeReplica, tx: RetryJSubmit
     previous &&
     previous.lastResultOutcome !== 'eventBarrier' &&
     previous.submitAttempts > 0 &&
-    env.state.timestamp < previous.lastSubmittedAt + (sent.batch.counterDisputes.length ? 30_000 : ENTITY_J_SUBMIT_RETRY_MS)
+    env.state.timestamp < previous.lastSubmittedAt + jSubmitRetryMs(sent.batch)
   ) return [];
   const witness = replica.hankoWitness?.get(sent.batchHash);
   if (!witness || witness.type !== 'jBatch') throw new Error(`J_SUBMIT_HANKO_WITNESS_MISSING:${tx.data.entityId}:${sent.batchHash}`);

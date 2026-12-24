@@ -10,6 +10,7 @@ import type { JTx } from '../../../types/jurisdiction-runtime';
 import { getLocalSignerPrivateKey } from '../../../account/crypto';
 import { findSubmitReplica } from '../../command/submit-identity';
 import { markLocalJSubmitRuntimeTx } from '../j-submit-state';
+import { evidenceDeadlines } from './evidence-deadline';
 import {
   EVM_PENDING_BUMP_MS,
   EVM_RESPONSE_BUMP_WINDOW_MS,
@@ -45,9 +46,18 @@ export const earliestResponseDeadline = (
   return deadlines.reduce<UnixMs | null>((earliest, deadline) => earliest === null || deadline < earliest ? deadline : earliest, null);
 };
 
-export const batchResponseDeadline = (env: RuntimeReplica, batch: Batch): UnixMs | null => {
+const batchResponseDeadline = (env: RuntimeReplica, batch: Batch): UnixMs | null => {
   const replica = findSubmitReplica(env, batch.entityId, batch.data.signerId ?? '');
   return replica && earliestResponseDeadline(replica.state, batch.data.batch.counterDisputes);
+};
+
+/** The first deadline still ahead: evidence that is late already must not stop the fee of evidence that still pays. */
+export const nextResponseDeadline = (env: RuntimeReplica, batch: Batch): UnixMs | null => {
+  const response = batchResponseDeadline(env, batch);
+  const state = findSubmitReplica(env, batch.entityId, batch.data.signerId ?? '')?.state;
+  const ahead = [...(response === null ? [] : [response]), ...(state ? evidenceDeadlines(state, batch.data.batch) : [])]
+    .filter(deadline => deadline > env.state.timestamp);
+  return ahead.reduce<UnixMs | null>((first, deadline) => first === null || deadline < first ? deadline : first, null) ?? response;
 };
 
 export const quoteJReplacement = async (
@@ -131,7 +141,7 @@ export const prepareEvmFeeReplacement = async (
   const old = wires.active;
   const now = env.state.timestamp;
   const last = attempt.feeBumpedAt ?? attempt.attemptedAt;
-  const deadline = batchResponseDeadline(env, batch);
+  const deadline = nextResponseDeadline(env, batch);
   const nodeRejected = rejectedByNode(env, batch, old.hash);
   const manual = (batch.data.feeOverrides?.gasBumpBps ?? 0) !== (attempt.requestedGasBumpBps ?? 0);
   const urgent = deadline !== null && deadline > now && deadline - now <= EVM_RESPONSE_BUMP_WINDOW_MS;
