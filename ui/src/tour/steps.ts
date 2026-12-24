@@ -96,7 +96,7 @@ const lessons: TourStep[] = [
     prerequisite: 'Use your personal wallet. It needs an account with a hub.',
     example:
       'Cover it asks the hub to lock as much money in the xln contract as it owes you.',
-    outcome: 'Your account shows more money secured by collateral.',
+    outcome: 'Your account shows more collateralized money.',
     guide: () => ({
       target: 'account-cover',
       text: 'Press Cover it in your account with the hub. Look at the amount and the fee before you ask.',

@@ -18,6 +18,7 @@ import { useOrderbook } from '../runtime/financial/orderbook';
 import { USER_ACTIVITY_TYPES, useMovements } from '../runtime/financial/movements';
 import { usePartialBalance, useWallet } from '../runtime/views';
 import { ActivityRow } from '../components/history/ActivityRow';
+import { MoneyTerm } from '../components/MoneyTerm';
 import { Loading } from '../components/Loading';
 
 const WETH = 2;
@@ -114,13 +115,13 @@ export function Desk() {
           </div>
         </div>
         <div className="card">
-          <div className="k">Secured on the network</div>
+          <div className="k"><MoneyTerm word="network" /></div>
           <div className="v num" style={{ color: 'var(--reserve)' }}>
             {formatUsd(wallet.usd.onchain + wallet.usd.reserve + wallet.usd.secured)}
           </div>
         </div>
         <div className="card">
-          <div className="k">At risk</div>
+          <div className="k"><MoneyTerm word="unsecured" /></div>
           <div className="v num" style={{ color: 'var(--risk)' }}>
             {formatUsd(wallet.usd.risk)}
           </div>
@@ -147,8 +148,8 @@ export function Desk() {
                 <tr>
                   <th>Account · currency</th>
                   <th>Position</th>
-                  <th>Secured</th>
-                  <th>At risk</th>
+                  <th><MoneyTerm word="collateralized" /></th>
+                  <th><MoneyTerm word="unsecured" /></th>
                   <th>You owe</th>
                   <th>Send · receive</th>
                   <th style={{ whiteSpace: 'nowrap' }}>Credit out · in</th>

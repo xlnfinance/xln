@@ -44,7 +44,7 @@ const accountState = (account: AccountView): string =>
 
 /** Savings and loans are inside the figures of a row, so the row says how much of them they are. */
 const claimNotes = (savings: string | null, loan: string | null): string[] =>
-  [savings ? `Money at risk includes ${savings} of savings.` : '', loan ? `What you owe includes a loan of ${loan}.` : ''].filter(Boolean);
+  [savings ? `Unsecured money includes ${savings} of savings.` : '', loan ? `What you owe includes a loan of ${loan}.` : ''].filter(Boolean);
 
 function TokenRows({ wallet, account, shows }: { wallet: WalletView; account: AccountView; shows: (tokenId: number) => boolean }) {
   const catalog = useApp(s => s.tokenCatalog);

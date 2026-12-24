@@ -52,7 +52,7 @@ const button = (html: string) => html.match(/<button[^>]*data-testid="dispute-op
 
 test('a row says what is at stake, who signed, how long each side has, and offers the button', async () => {
   const html = await render(account());
-  for (const words of ['Hub 1', 'Testnet', '$100.00', 'at risk', '$40.00', 'secured', 'you owe', 'Signed by both', 'you can start alone', 'they have 1 day', 'you 1 day'])
+  for (const words of ['Hub 1', 'Testnet', '$100.00', 'Unsecured', '$40.00', 'Collateralized', 'you owe', 'Signed by both', 'you can start alone', 'they have 1 day', 'you 1 day'])
     expect(html).toContain(words);
   expect(html).toContain('the other side has 1 day to answer, and after 2 days in all the');
   expect(html).toContain('paid only from what they have in Reserve, and the rest stays their debt to you');
@@ -61,7 +61,7 @@ test('a row says what is at stake, who signed, how long each side has, and offer
   expect(html).not.toContain('dispute-hurdle');
 });
 
-test('money at risk with a hub offers collateral first, and nothing else offers it', async () => {
+test('unsecured money with a hub offers collateral first, and nothing else offers it', async () => {
   const html = await render(account());
   expect(html).toContain('locks its own money for what it owes you, for a fee, and this Account stays open');
   expect(html.indexOf('data-testid="dispute-cover"')).toBeGreaterThan(0);

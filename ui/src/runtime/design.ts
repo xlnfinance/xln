@@ -47,7 +47,7 @@ export const NUMBER_FONTS: Array<{ id: NumberFont; title: string; hint: string; 
 ];
 
 export const RISK_COLORS: Array<{ id: RiskColor; title: string; hint: string; swatch: string }> = [
-	{ id: 'violet', title: 'Violet', hint: 'Risk is counterparty trust, not alarm. Crimson stays for disputes.', swatch: '#5b4bb7' },
+	{ id: 'violet', title: 'Violet', hint: 'Unsecured is trust in the other side, not alarm. Crimson stays for disputes.', swatch: '#5b4bb7' },
 	{ id: 'red', title: 'Red', hint: 'Immediate salience. Same family as a dispute.', swatch: '#f26d6d' },
 	{ id: 'navy', title: 'Navy', hint: 'Institutional navy: cool ledger coding for unsecured exposure.', swatch: '#1c3557' },
 ];

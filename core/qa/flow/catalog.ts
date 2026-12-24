@@ -234,10 +234,10 @@ export const FLOW_GROUPS: readonly FlowGroup[] = [
       'Both wallets show the same signed debt of 20 USDC, also after a reload, and the chain is never touched.',
     ], ['ui/tests/e2e-direct-credit.spec.ts']),
     flow('collateral', 'Ask the hub to lock collateral', [
-      'The hub owes you 100 USDC with only its promise behind it, and the wallet shows this money as at risk.',
+      'The hub owes you 100 USDC with only its promise behind it, and the wallet shows this money as unsecured.',
       'You ask the hub to cover the whole sum, and see the price before you agree.',
       'You sign, the fee is paid inside the Account, and the hub locks its own money in the contract on the chain.',
-      'After the block both sides sign the new state, and the money moves from “at risk” to “secured”.',
+      'After the block both sides sign the new state, and the money moves from “Unsecured” to “Collateralized”.',
       'You can also ask the hub for a credit line: the request is signed and saved, but the hub decides.',
     ], ['ui/tests/e2e-collateral.spec.ts']),
     flow('rebalance', 'Let the hub lock collateral by itself', [
@@ -281,7 +281,7 @@ export const FLOW_GROUPS: readonly FlowGroup[] = [
       'When the dispute ends, the full sum is in your reserve, and you see it when you return.',
     ], ['ui/tests/e2e-dispute-protection.spec.ts']),
     flow('protection', 'Check who protects your money', [
-      'You open the protection screen, which shows how much money is at risk and that nobody keeps your backup.',
+      'You open the protection screen, which shows how much money is unsecured and that nobody keeps your backup.',
       'You add a tower, the wallet sends it an encrypted backup, and the tower returns a receipt for the exact frame.',
       'You appoint the tower to answer disputes, and it confirms this with a signed receipt.',
       'You remove the tower, and the screen says again that there is no backup.',

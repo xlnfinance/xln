@@ -60,7 +60,7 @@ test('each Account comes first with its own tokens under it, then the reserve, t
     at = next;
   }
   const [first, second] = html.split(/(?=<article[^>]*data-testid="account-row")/).slice(1);
-  for (const words of ['Hub 1', '$165.00', 'At risk $125', 'Can send $640']) expect(first).toContain(words);
+  for (const words of ['Hub 1', '$165.00', 'Unsecured $125', 'Can send $640']) expect(first).toContain(words);
   for (const words of ['Hub 2', 'Closed after dispute', '−$112.00', 'You owe $112']) expect(second).toContain(words);
 });
 
@@ -82,7 +82,7 @@ test('the balance details keep the total of every token over all accounts', asyn
 test('every line is closed until the person opens it, and one legend stands on the first list', async () => {
   const html = await render(true);
   expect(html).not.toContain('aria-expanded="true"');
-  for (const words of ['may owe', 'Can send', 'At risk']) expect(text(html)).not.toContain(words);
+  for (const words of ['may owe', 'Can send', 'Unsecured']) expect(text(html)).not.toContain(words);
   expect(html.match(/data-testid="value-legend"/g)).toHaveLength(1);
 });
 
@@ -101,8 +101,9 @@ test('every number of the total is the sum of the rows under it', async () => {
   const { walletLendingBalance } = await import('../../runtime/financial/lending-balance');
   const top = text(renderToStaticMarkup(<MemoryRouter><BalanceCard wallet={whole} token={undefined} lending={walletLendingBalance(whole)} totals={totals} /></MemoryRouter>));
   const rows = await render(true);
-  for (const name of ['Secured', 'At risk', 'You owe']) {
-    const parts = [...rows.matchAll(new RegExp(`${name} \\$([\\d.,]+?)(?=[."]?(?: |"))`, 'g'))].map(match => Number(match[1]!.replaceAll(',', '')));
+  // Money without another side is secured, and the green part of an Account is collateralized: the total holds both.
+  for (const [name, inRows] of [['Secured on the network', '(?:Secured|Collateralized)'], ['Unsecured', 'Unsecured'], ['You owe', 'You owe']] as const) {
+    const parts = [...rows.matchAll(new RegExp(`${inRows} \\$([\\d.,]+?)(?=[."]?(?: |"))`, 'g'))].map(match => Number(match[1]!.replaceAll(',', '')));
     expect(parts.length, name).toBeGreaterThan(0);
     const total = Number(top.match(new RegExp(`${name} \\$([\\d.,]+)`))![1]!.replaceAll(',', ''));
     expect(total, name).toBeCloseTo(parts.reduce((sum, part) => sum + part, 0), 2);

@@ -19,6 +19,7 @@ import { formatUsd } from '../runtime/format';
 import { useStartToken } from '../runtime/token-meta';
 import { useWallet, type AccountTokenView } from '../runtime/views';
 import { Loading } from '../components/Loading';
+import { MoneyTerm } from '../components/MoneyTerm';
 import { Identicon } from '../components/Identicon';
 
 export function AccountDetail() {
@@ -201,7 +202,7 @@ export function AccountDetail() {
 							return (
 								<>
 									<div className="kv" data-testid="account-exposure">
-										<span className="k">At risk · they owe you</span>
+										<span className="k"><MoneyTerm word="unsecured" other={account} /></span>
 										<span className="v num" style={{ color: safety.riskUsd > 0 ? 'var(--risk)' : undefined }}>
 											{usd(safety.riskUsd)}
 											{safety.riskUsd > 0 && account.isHub && account.dispute === 'none' ? (
@@ -212,7 +213,7 @@ export function AccountDetail() {
 										</span>
 									</div>
 									<div className="kv">
-										<span className="k">Secured by collateral</span>
+										<span className="k"><MoneyTerm word="collateralized" other={account} /></span>
 										<span className="v num" style={{ color: safety.securedUsd > 0 ? 'var(--coll)' : undefined }}>{usd(safety.securedUsd)}</span>
 									</div>
 									<div className="kv">

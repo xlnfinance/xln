@@ -116,7 +116,7 @@ export function Appearance() {
         </div>
         <div className="setting">
           <div>
-            <div className="t">Risk color</div>
+            <div className="t">Color of unsecured money</div>
             <div className="s">{RISK_COLORS.find(entry => entry.id === design.risk)?.hint}</div>
           </div>
           <span className="segc">

@@ -107,7 +107,7 @@ async function openLaneRow(page: Page, label: string) {
 }
 
 test(
-  'Cover it locks hub collateral for the whole uncovered promise; Home moves risk to secured and it survives reload',
+  'Cover it locks hub collateral for the whole uncovered promise; Home moves unsecured money to collateralized and it survives reload',
   { tag: '@functional' },
   async ({ page }) => {
     test.setTimeout(90_000);
@@ -204,7 +204,7 @@ test(
     await expect(page.getByTestId('account-exposure')).toContainText('$0.00');
     await expect(page.getByTestId('account-cover')).toHaveCount(0);
 
-    await flowStep('See the money move from at risk to secured on Home.');
+    await flowStep('See the money move from unsecured to collateralized on Home.');
     await page.getByTestId('nav-home').locator('visible=true').first().click();
     // Poll secured first so we never observe the unhydrated 0/0 Home render frame.
     await expect.poll(() => homeUsd(page, 'home-secured'), { timeout: 15_000 }).toBeGreaterThan(99);

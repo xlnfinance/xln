@@ -1,0 +1,31 @@
+.money-term {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: inherit;
+  text-transform: inherit;
+  text-decoration: underline dotted;
+  text-decoration-color: var(--ink-3);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  cursor: help;
+}
+.money-meaning {
+  position: fixed;
+  inset: auto;
+  width: max-content;
+  max-width: min(320px, calc(100vw - 24px));
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  background: var(--surface-solid);
+  color: var(--ink);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.18);
+  font: 400 13px/1.45 var(--font-ui);
+  text-align: left;
+  pointer-events: none;
+}

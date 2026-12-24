@@ -17,6 +17,7 @@ import { BackupFileCheck } from '../components/home/BackupFileCheck';
 import { useApp } from '../runtime/store';
 import { formatUsd, shortId, timeAgo } from '../runtime/format';
 import { useWallet } from '../runtime/views';
+import { MoneyTerm } from '../components/MoneyTerm';
 import { accountSafety } from '../runtime/financial/sovereignty';
 
 /**
@@ -102,13 +103,13 @@ export function Sovereignty() {
 					{assetsLoaded ? <div className="card" data-testid="sovereignty-hero">
 						<div className="hero-pair">
 							<div>
-								<div className="hero-label">Secured on the network</div>
+								<div className="hero-label"><MoneyTerm word="network" /></div>
 								<div className="display num" style={{ fontSize: 40, lineHeight: 1.1 }}>
 									{formatUsd(wallet.usd.onchain + wallet.usd.reserve + totals.secured)}
 								</div>
 							</div>
 							<div>
-								<div className="hero-label">At risk, without collateral</div>
+								<div className="hero-label"><MoneyTerm word="unsecured" /></div>
 								<div className="display num" style={{ fontSize: 40, lineHeight: 1.1, color: totals.risk > 0 ? 'var(--risk)' : undefined }}>
 									{formatUsd(totals.risk)}
 								</div>
@@ -120,8 +121,8 @@ export function Sovereignty() {
 						<div className="tiers">
 							<span><i className="sw c-coll" /> External on-chain <b className="num">{formatUsd(wallet.usd.onchain)}</b></span>
 							<span><i className="sw c-coll" /> Reserve <b className="num">{formatUsd(wallet.usd.reserve)}</b></span>
-							<span><i className="sw c-coll" /> Collateral-backed <b className="num">{formatUsd(totals.secured)}</b></span>
-							<span data-testid="sovereignty-risk"><i className="sw c-risk" /> At risk <b className="num">{formatUsd(totals.risk)}</b></span>
+							<span><i className="sw c-coll" /> <MoneyTerm word="collateralized" /> <b className="num">{formatUsd(totals.secured)}</b></span>
+							<span data-testid="sovereignty-risk"><i className="sw c-risk" /> <MoneyTerm word="unsecured" /> <b className="num">{formatUsd(totals.risk)}</b></span>
 						</div>
 						<p className="note" style={{ marginTop: 10 }}>
 							Green money is yours on the network even if the other side disappears. Violet money is a promise of the other side until collateral covers it.
@@ -130,7 +131,7 @@ export function Sovereignty() {
 						<details className="disclosure" style={{ marginTop: 6 }}>
 							<summary>How you get your money if a hub fails</summary>
 							<p className="note">
-								You start a dispute with the last balance that you both signed, and pay the network fee. If the other side shows an older balance, answer it before the deadline: keep this wallet online or add a watchtower. Money at risk can be lost.
+								You start a dispute with the last balance that you both signed, and pay the network fee. If the other side shows an older balance, answer it before the deadline: keep this wallet online or add a watchtower. The unsecured part can be lost if the other side never pays.
 							</p>
 						</details>
 					</div> : null}

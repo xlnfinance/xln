@@ -7,7 +7,7 @@ export const manageParts = ({ label }: Pick<AccountView, 'label'>): Array<{ id: 
   { id: 'extend', label: `Credit you give ${label}`, title: `Credit you give ${label}`, words: 'extend credit line limit lend raise lower' },
   { id: 'credit', label: `Credit ${label} gives you`, title: `Credit ${label} gives you`, words: 'request ask credit line limit borrow' },
   { id: 'limits', label: 'Your limits and fee', title: `Your limits and fee · ${label}`, words: 'credit limit cap automatic collateral' },
-  { id: 'collateral', label: 'Collateral', title: `Collateral · ${label}`, words: 'cover secure at risk' },
+  { id: 'collateral', label: 'Collateral', title: `Collateral · ${label}`, words: 'cover secure unsecured at risk' },
   { id: 'token', label: 'Add token', title: `Add token · ${label}`, words: 'currency asset' },
   { id: 'clauses', label: 'Clauses', title: `Clauses · ${label}`, words: 'contract subcontract' },
   { id: 'dispute', label: 'Dispute', title: `Dispute · ${label}`, words: 'close account exit leave' },

@@ -6,7 +6,7 @@ import { hasDollarValue } from '../../runtime/financial/receive-capacity';
 import type { AccountView, WalletView } from '../../runtime/views';
 
 const LINES = [
-  { label: 'What others may owe you', used: 'outPeerCredit', limit: 'peerCreditLimit', kind: 'risk', note: 'Used, at risk' },
+  { label: 'What others may owe you', used: 'outPeerCredit', limit: 'peerCreditLimit', kind: 'risk', note: 'Used, unsecured' },
   { label: 'What you may owe others', used: 'inOwnCredit', limit: 'ownCreditLimit', kind: 'debt', note: 'Used, you owe' },
 ] as const;
 

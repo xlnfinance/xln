@@ -10,6 +10,7 @@ import { Icon } from '../Icons';
 import { ValueBar } from '../value/VisualValue';
 import { SimulateDispute } from '../value/DisputeSimulation';
 import { CreditDetails } from './CreditDetails';
+import { MoneyTerm } from '../MoneyTerm';
 import { dollarEstimate, tokenMoney, useBalancePosition, visibleNet } from './money';
 
 /** Loans and savings sit outside the account balance; each changes the total, so each is named. */
@@ -101,8 +102,8 @@ export function BalanceCard({ wallet, token, totals, lending }: {
         </summary>
         <div className="balance-state">
           <p className="balance-legend">
-            <span><i className="sw c-coll" />Secured <strong className="num" data-testid="home-safe">{safeText}</strong></span>
-            {places.accounts ? <span data-testid="home-risk"><i className="sw c-risk" />At risk <strong className="num">{riskText}</strong>{savedText ? ` with ${savedText} of savings` : null}</span> : null}
+            <span><i className="sw c-coll" /><MoneyTerm word="network" /> <strong className="num" data-testid="home-safe">{safeText}</strong></span>
+            {places.accounts ? <span data-testid="home-risk"><i className="sw c-risk" /><MoneyTerm word="unsecured" /> <strong className="num">{riskText}</strong>{savedText ? ` with ${savedText} of savings` : null}</span> : null}
             {places.accounts && owedUsd > 0 ? <span><i className="sw c-debt" />You owe <strong className="num">{exact(owedToken, owedUsd)}</strong>{loanText ? ` with ${loanText} of loans` : null}</span> : null}
             {places.accounts && holdUsd > 0 ? <span><i className="sw c-hold" />{pro ? 'HTLC in flight' : 'In flight'} <strong className="num">{formatUsd(holdUsd)}</strong></span> : null}
             {places.reserve && figures.pending > 0 ? <span><i className="sw c-pend" />Depositing <strong className="num">{amount('pending')}</strong></span> : null}
@@ -124,9 +125,9 @@ export function BalanceCard({ wallet, token, totals, lending }: {
                   <dt>Unused credit</dt>
                   <dd className="num" data-testid="home-credit">{exact(token && token.sendCapacity - token.accountAvailable, wallet.usd.sendCapacity - wallet.usd.accountAvailable)}</dd>
                 </div>
-                <div data-testid="home-secured"><dt>Collateral-backed</dt><dd className="num"><strong>{exact(token?.secured, wallet.usd.secured)}</strong></dd></div>
+                <div data-testid="home-secured"><dt><MoneyTerm word="collateralized" /></dt><dd className="num"><strong>{exact(token?.secured, wallet.usd.secured)}</strong></dd></div>
               </dl>
-              <p className="note">Unused credit lets you borrow. Incoming payments share one credit limit per Account. Collateral is locked for you in the xln contract. Money at risk is owed to you without collateral.</p>
+              <p className="note">Unused credit lets you borrow. Incoming payments share one credit limit per Account.</p>
             </>
           ) : null}
           {places.accounts ? <SimulateDispute scope={{ wallet, accounts: wallet.accounts, total: wallet.accountsPage?.totalItems, tokenId: token?.tokenId }} /> : null}

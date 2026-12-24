@@ -5,6 +5,8 @@ import { roundUsdText, USD_UNIT, usdText, valueAt, type Position } from '../rcpa
 import { barMoney, closedBar, length, longStep, nextScale, notches, openedBar } from './scale';
 import { useOnRuler, useUnitsPerPixel, useWidth } from './ruler';
 import { SimulateDispute, type DisputeScope } from './DisputeSimulation';
+import { MoneyTerm } from '../MoneyTerm';
+import { MONEY_WORDS } from '../money-words';
 import './visual-value.css';
 
 /** The total, an Account, and a token or a place outside Accounts. */
@@ -113,7 +115,7 @@ export function ValueHead({ title, sum, legend = false }: { title: string; sum?:
   );
 }
 
-const KEY = [['secured', 'Collateral'], ['risk', 'Owed to you'], ['owe', 'You owe'], ['room', 'Unused credit'], ['moving', 'On its way']] as const;
+const KEY = [['secured', MONEY_WORDS.collateralized], ['risk', MONEY_WORDS.unsecured], ['owe', 'You owe'], ['room', 'Unused credit'], ['moving', 'On its way']] as const;
 
 /** What the colours of the bars mean. */
 export function ValueKey() {
@@ -127,8 +129,8 @@ function facts(row: Position, plain: boolean): Fact[] {
   const some = (label: string, amount: bigint) => (amount > 0n ? [{ label, amount }] : []);
   const onItsWay = [...some('On its way out', row.holdOut), ...some('On its way in', row.holdIn)];
   return plain ? [{ label: 'Secured', amount: row.signed, kind: 'secured' }, ...onItsWay] : [
-    { label: 'Secured', amount: valueAt(row.parts, 1), kind: 'secured' },
-    { label: 'At risk', amount: valueAt(row.parts, 2), kind: 'risk' },
+    { label: MONEY_WORDS.collateralized, amount: valueAt(row.parts, 1), kind: 'secured' },
+    { label: MONEY_WORDS.unsecured, amount: valueAt(row.parts, 2), kind: 'risk' },
     { label: 'Can send', amount: row.out },
     { label: 'Can receive', amount: row.incoming },
     ...some('You owe', valueAt(row.parts, 3)),
@@ -182,6 +184,8 @@ export function VisualValue({
   const id = useId();
   const [ownOpen, setOwnOpen] = useState(() => remember !== undefined && remembered.has(remember));
   const expanded = open ?? ownOpen;
+  const only = dispute?.accounts.length === 1 ? dispute.accounts[0] : undefined;
+  const side = only && { label: only.label, isHub: only.isHub, disputed: only.disputed };
   const spoken = native?.position ?? position;
   const format = native?.format ?? usdText;
   const write = ({ label, amount }: Fact) => label !== 'Can receive' ? format(amount)
@@ -220,7 +224,7 @@ export function VisualValue({
             <dl>
               {said.map(fact => (
                 <div key={fact.label}>
-                  <dt>{fact.label}</dt>
+                  <dt>{fact.kind && !plain ? <MoneyTerm word={fact.kind === 'risk' ? 'unsecured' : 'collateralized'} other={side} /> : fact.label}</dt>
                   <dd className="num" data-kind={fact.kind} data-zero={fact.amount === 0n || undefined}>{write(fact)}</dd>
                 </div>
               ))}

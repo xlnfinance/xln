@@ -12,6 +12,7 @@ import { usePartialBalance, useWallet } from '../runtime/views';
 import { walletPositionUsd } from '../runtime/financial/lending-balance';
 import { hasOpenDispute } from '../runtime/financial/manage-accounts';
 import { usdOf } from '../runtime/financial/prices';
+import { MoneyTerm } from '../components/MoneyTerm';
 import { Identicon } from '../components/Identicon';
 
 /** Every account and what waits for a person in one of them. */
@@ -91,8 +92,8 @@ export function Manage() {
 			<div className="card" data-testid="manage-position">
 				<h3 className="caps">Where your money stands</h3>
 				<div className="kv"><span className="k">{partial ? 'Partial balance' : 'Total'}</span><span className="v num">{formatUsd(position.net)}</span></div>
-				<div className="kv"><span className="k">Secured on the network</span><span className="v num" style={{ color: 'var(--coll)' }}>{formatUsd(wallet.usd.onchain + wallet.usd.reserve + wallet.usd.secured)}</span></div>
-				<div className="kv"><span className="k">At risk, without collateral</span><span className="v num" style={{ color: 'var(--risk)' }}>{formatUsd(wallet.usd.risk)}</span></div>
+				<div className="kv"><span className="k"><MoneyTerm word="network" /></span><span className="v num" style={{ color: 'var(--coll)' }}>{formatUsd(wallet.usd.onchain + wallet.usd.reserve + wallet.usd.secured)}</span></div>
+				<div className="kv"><span className="k"><MoneyTerm word="unsecured" /></span><span className="v num" style={{ color: 'var(--risk)' }}>{formatUsd(wallet.usd.risk)}</span></div>
 				<div className="kv"><span className="k">You owe</span><span className="v num">{formatUsd(position.owed)}</span></div>
 			</div>
 			{opening ? <OpenAccountSheet wallet={wallet} onClose={() => setOpening(false)} /> : null}

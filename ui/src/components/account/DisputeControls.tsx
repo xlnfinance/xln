@@ -11,6 +11,7 @@ import { HoldConfirmButton } from '../HoldConfirmButton';
 import { GasNotice } from '../GasNotice';
 import { disputeProgress } from './dispute-progress';
 import { DisputeFinalization } from './DisputeFinalization';
+import { MoneyTerm } from '../MoneyTerm';
 import { PAYOUT_RULE } from './payout-rule';
 
 export function DisputeControls({ account, wallet, onClose }: { account: AccountView; wallet: WalletView; onClose: () => void }) {
@@ -96,11 +97,11 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 								</div>
 								<div className="dispute-figures" data-testid="dispute-figures">
 									<div className="kv">
-										<span className="k">Secured by collateral</span>
+										<span className="k"><MoneyTerm word="collateralized" other={account} /></span>
 										<span className="v num st-settled">{formatUsd(safety.securedUsd)}</span>
 									</div>
 									<div className="kv">
-										<span className="k">At risk · lost if {account.label} never pays</span>
+										<span className="k"><MoneyTerm word="unsecured" other={account} /></span>
 										<span className="v num" style={{ color: safety.riskUsd > 0 ? 'var(--risk)' : undefined }}>
 											{formatUsd(safety.riskUsd)}
 										</span>

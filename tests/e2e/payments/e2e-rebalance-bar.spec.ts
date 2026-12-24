@@ -2137,7 +2137,7 @@ test.describe('Rebalance E2E', () => {
       expect(await countExactHankoBatchLogs(page, chainBefore.depository, hubId, pendingProof.pending.batchHash)).toBe(
         1,
       );
-      await flowStep('See on Home what is secured and what is still at risk.');
+      await flowStep('See on Home what is collateralized and what is still unsecured.');
       await page.getByTestId('nav-home').locator('visible=true').first().click();
       await page.getByTestId('mode-pro').click();
       await expect(page.getByTestId('home-risk').locator('strong')).toHaveText('$300.00');

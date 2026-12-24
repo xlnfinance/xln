@@ -62,7 +62,7 @@ function OpenPalette({ onClose }: { onClose: () => void }) {
 			{ id: 'desk', title: 'Desk', hint: 'all accounts in one table', icon: 'accounts', run: go('/desk') },
 			{ id: 'activity', title: 'Activity', icon: 'activity', run: go('/activity') },
 			{ id: 'manage', title: 'Accounts', hint: 'every account, what waits for you', icon: 'accounts', run: go('/manage'), keywords: 'manage credit limit collateral' },
-			{ id: 'sovereignty', title: 'Security and recovery', hint: 'keys, backups, what is at risk', icon: 'shield', run: go('/sovereignty') },
+			{ id: 'sovereignty', title: 'Security and recovery', hint: 'keys, backups, unsecured money', icon: 'shield', run: go('/sovereignty') },
 			{ id: 'assets', title: 'Assets', hint: 'External on-chain balance, test money, debts', icon: 'wallet', run: go('/assets') },
 			{ id: 'lend', title: 'Lending', icon: 'bank', run: go('/lend') },
 			{ id: 'ownership', title: 'Companies', icon: 'shield', run: go('/ownership') },

@@ -12,6 +12,7 @@ import { sendEntityTxs } from '../../runtime/tx';
 import type { AccountView, WalletView } from '../../runtime/views';
 import { tokenChoices } from '../choices';
 import { Picker } from '../Picker';
+import { MoneyTerm } from '../MoneyTerm';
 import type { AccountManagePreview } from './ManageSheet';
 
 /** Asks the other side to lock its own money for what it owes. Manage and Security show this one form. */
@@ -122,7 +123,7 @@ export function CollateralRequest({ account, wallet, onClose, initialTokenId, on
           <span className="field-label">Amount</span>
           {uncoveredPromise > 0n ? (
             <span className="num" style={{ color: 'var(--risk)' }}>
-              {formatMoney(uncoveredPromise, meta.decimals)} {meta.symbol} at risk
+              {formatMoney(uncoveredPromise, meta.decimals)} {meta.symbol} <MoneyTerm word="unsecured" other={account} />
             </span>
           ) : null}
         </div>

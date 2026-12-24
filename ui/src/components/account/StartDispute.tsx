@@ -19,6 +19,7 @@ import { disputeProgress } from './dispute-progress';
 import { DisputeControls } from './DisputeControls';
 import { PAYOUT_RULE } from './payout-rule';
 import '../../styles/accounts.css';
+import { MoneyTerm } from '../MoneyTerm';
 import { Identicon } from '../Identicon';
 
 /** How often the time that is left is counted again. */
@@ -44,9 +45,9 @@ function AccountRow({ account, wallet, gas, now, onOpen, onCover }: {
     : missing !== null ? <>The network fee needs about {formatFee(missing, coin)} more in your address. <Link to="/assets">Get {coin.symbol}</Link></>
     : null;
   const figures = [
-    { label: 'at risk', usd: safety.riskUsd, tone: 'st-risk' },
-    { label: 'secured', usd: safety.securedUsd, tone: 'st-settled' },
-    { label: 'you owe', usd: safety.owedUsd, tone: 'st-debt' },
+    { label: 'unsecured', term: 'unsecured' as const, usd: safety.riskUsd, tone: 'st-risk' },
+    { label: 'collateralized', term: 'collateralized' as const, usd: safety.securedUsd, tone: 'st-settled' },
+    { label: 'you owe', term: null, usd: safety.owedUsd, tone: 'st-debt' },
   ];
   return (
     <li className="stake-row" data-testid="dispute-account" data-counterparty-id={account.counterpartyId}>
@@ -73,10 +74,10 @@ function AccountRow({ account, wallet, gas, now, onOpen, onCover }: {
           {hurdle ? <p className="note issue" data-testid="dispute-hurdle">{hurdle}</p> : null}
         </div>
       </div>
-      {figures.map(({ label, usd, tone }) => (
+      {figures.map(({ label, term, usd, tone }) => (
         <span key={label} className="stake-figure">
           <b className={`num${usd > 0 ? ` ${tone}` : ' faint'}`}>{formatUsd(usd)}</b>
-          {label}
+          {term ? <MoneyTerm word={term} other={account} /> : label}
         </span>
       ))}
       {safety.disputePhase === 'closed' ? null : (
