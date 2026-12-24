@@ -6,6 +6,7 @@
 import { getPerfMs } from '../../support/time';
 import { auditEntityStateRootAtCheckpoint } from '../../entity/consensus/state-root';
 import { decodeValidatedBuffer, encodeBuffer, encodeBufferAsIs, encodeBufferPrepared, writeBatch } from './codec/codec';
+import { buffersEqual } from '../../protocol/serialization';
 import { canonicalizeBinaryPayload, withSharedBinaryProjection } from '../../protocol/serialization/binary-codec';
 import {
   boundedStorageRowsBytes,
@@ -1327,7 +1328,6 @@ const buildStorageCommitBatches = async (
   queueRows(walBatch, [], frame.frameRows);
   queueRows(walBatch, [], frame.outputPayloadRows);
   queueRows(walBatch, [], frame.entityContextPayloadRows);
-  queueRows(walBatch, frame.runtimeMachineGraphDels, frame.runtimeMachineGraphRows);
   // The synced WAL DB also owns the latest materialized direct state graph.
   // Mirroring the exact graph mutations here prevents a crash between the
   // authoritative commit and the disposable current-cache write from losing
@@ -1349,19 +1349,23 @@ const buildStorageCommitBatches = async (
 
   const committedFrameBytes = frame.authoritativeBaseBytes;
   // Permanent checkpoint paths overwrite earlier values. Retention measures bytes
-  // present after this batch; epochReplayBytes measures the bytes written by it.
+  // present after this batch; epochReplayBytes measures the whole checkpoint.
   let retainedFrameBytes = committedFrameBytes;
-  const replacedKeys = new Map<string, Buffer>();
-  for (const row of frame.runtimeMachineGraphRows) {
-    replacedKeys.set(row.key.toString('hex'), row.key);
-  }
-  for (const key of frame.runtimeMachineGraphDels) {
-    retainedFrameBytes -= key.byteLength;
-    replacedKeys.set(key.toString('hex'), key);
-  }
-  for (const key of replacedKeys.values()) {
+  const readReplacedRow = async (key: Buffer): Promise<Buffer | null> => {
     const previous = await readRawOrNull(prepared.walDb, key);
     if (previous) retainedFrameBytes -= key.byteLength + previous.byteLength;
+    return previous;
+  };
+  for (const key of frame.runtimeMachineGraphDels) {
+    retainedFrameBytes -= key.byteLength;
+    await readReplacedRow(key);
+    walBatch.del(key);
+  }
+  // A row that already holds these bytes in the same database is not written
+  // again. The two byte counts still include it: they decide when to rotate.
+  for (const row of frame.runtimeMachineGraphRows) {
+    const previous = await readReplacedRow(row.key);
+    if (!previous || !buffersEqual(previous, row.value)) walBatch.put(row.key, row.value);
   }
   const nextHead: StorageHead = {
     schemaVersion: STORAGE_SCHEMA_VERSION,
