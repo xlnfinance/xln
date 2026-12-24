@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { loadRuntimeIncident, type IncidentLookup } from '@xln/frontend/lib/debug/runtime-incident';
 import { getEmbeddedEnv } from '../runtime/adapter';
+import { networkFault } from '../runtime/chain-catchup';
 import { haltSentence } from '../runtime/commands';
 import { useApp } from '../runtime/store';
 import './runtime-command-gate.css';
@@ -50,14 +51,20 @@ export function RuntimeCommandGate() {
   const reason = useApp(s => s.commandReadyReason);
   const entityId = useApp(s => s.activeEntityId);
   const runtimeId = useApp(s => s.operatorRuntimeId);
-  const syncState = useApp(s => s.chainSync?.state ?? 'syncing');
+  const chainSync = useApp(s => s.chainSync);
+  if (!entityId || ready) return null;
+  const syncing = reason === 'j-catchup' && getEmbeddedEnv();
   // An ordinary sync is no fault, nor are the moments before and after it: the network banner shows its progress.
-  if (!entityId || ready || (reason === 'j-catchup' && getEmbeddedEnv() && syncState === 'syncing')) return null;
+  if (syncing && !networkFault(syncing, entityId, chainSync)) return null;
   const halted = reason === 'HALTED_REQUIRES_OPERATOR';
   return (
     <aside className="runtime-command-gate" data-testid="runtime-command-gate" role="status">
-      <strong>Runtime paused · financial actions disabled</strong>
-      <span data-testid="runtime-command-gate-reason">{halted ? haltSentence() : reason || 'readiness unavailable'}</span>
+      <strong>{syncing ? 'Payments on this network are paused' : 'Runtime paused · financial actions disabled'}</strong>
+      <span data-testid="runtime-command-gate-reason">
+        {halted ? haltSentence()
+          : syncing ? 'The network notice at the top of the wallet says why and what to do.'
+          : reason || 'readiness unavailable'}
+      </span>
       {halted && getEmbeddedEnv() && (
         <button type="button" className="btn sm" onClick={() => window.location.reload()}>Reload wallet</button>
       )}

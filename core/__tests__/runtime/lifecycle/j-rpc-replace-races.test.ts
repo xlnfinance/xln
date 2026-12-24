@@ -4,6 +4,7 @@ import { createJAdapter, DEFAULT_PRIVATE_KEY, type JAdapter } from '../../../jur
 import { getJurisdictionIdentityRef } from '../../../jurisdiction/machine/jurisdiction-runtime';
 import { createEmptyEnv } from '../../../runtime';
 import { getLiveJAdapter } from '../../../runtime/j-submit/live-jadapters';
+import { applyTrustedJurisdictionRpcBindings, reconnectJurisdiction } from '../../../runtime/recovery/j-adapter-restore';
 import { replaceJurisdictionRpc } from '../../../runtime/recovery/j-rpc-replace';
 import { computeCanonicalStateHashFromEnv } from '../../../node/storage/canonical-hash';
 import { createTestJReplica } from '../../helpers/j-replica';
@@ -154,6 +155,41 @@ test('a later failed endpoint does not cancel a valid older repair still verifyi
   } finally {
     slow.child.kill('SIGCONT');
     await pending;
+    remember(env, 'A');
+  }
+}, 60_000);
+
+test('a silent chain reconnects once its node answers, and a late attempt never replaces the newer connection', async () => {
+  const env = fixture();
+  await expect(reconnectJurisdiction(env, 'A')).rejects.toThrow();
+  expect(getLiveJAdapter(env, 'A')).toBeUndefined();
+  const returned = fixture();
+  for (const replica of [env, returned]) {
+    const jurisdictionRef = getJurisdictionIdentityRef(replica.state.jReplicas.get('A'));
+    applyTrustedJurisdictionRpcBindings(replica, [{ jurisdictionRef, rpcUrl: slow.rpcUrl }]);
+  }
+  const root = computeCanonicalStateHashFromEnv(returned);
+  const connected = await reconnectJurisdiction(returned, 'A');
+  remember(returned, 'A');
+  expect(connected).not.toBeNull();
+  expect(getLiveJAdapter(returned, 'A') ?? null).toBe(connected);
+  // The woken loop starts the watcher of the new connection.
+  expect(returned.infrastructure?.wakeRequested).toBe(true);
+  expect(computeCanonicalStateHashFromEnv(returned)).toBe(root);
+
+  slow.child.kill('SIGSTOP');
+  const late = reconnectJurisdiction(env, 'A').catch((error: unknown) => error);
+  try {
+    await replaceJurisdictionRpc(env, 'A', fast.rpcUrl);
+    const accepted = getLiveJAdapter(env, 'A') ?? null;
+    slow.child.kill('SIGCONT');
+    expect(accepted).not.toBeNull();
+    expect(await late).toBe(accepted);
+    expect(getLiveJAdapter(env, 'A') ?? null).toBe(accepted);
+    expect(binding(env, 'A')).toBe(new URL(fast.rpcUrl).href);
+  } finally {
+    slow.child.kill('SIGCONT');
+    await late;
     remember(env, 'A');
   }
 }, 60_000);

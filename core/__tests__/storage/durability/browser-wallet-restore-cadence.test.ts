@@ -9,13 +9,14 @@ import { createTestEntityImportRuntimeTx } from '../../../qa/entity-creation-fix
 import {
   closeInfraDb, closeRuntimeDb, createEmptyEnv, enqueueRuntimeInput, getRuntimeWalDb, loadEnvFromDB, processRuntime,
   listPersistedCheckpointHeights, loadEnvFromStorageByReplay, readPersistedStorageHead, registerRuntimeFrameCommitCallback,
-  handleInboundP2PEntityInput, hasRuntimeWork, registerRuntimePublishedCallback,
+  handleInboundP2PEntityInput, handleInboundP2PEntityInputs, hasRuntimeWork, registerRuntimePublishedCallback,
   resumeRuntimeAfterPersistenceQuiesce, setRuntimeDeliveryReady, startRuntimeLoop, stopRuntimeLoopAndWait,
   validateRuntimeInputAdmission, verifyRuntimeChain,
 } from '../../../runtime';
 import { BROWSER_RUNTIME_STORAGE_CONFIG, readRuntimeMetadata } from '../../../runtime/loop/loop-environment';
 import { generateHookPings } from '../../../runtime/loop/loop-work';
 import { rebuildScheduledWakeIndex } from '../../../runtime/mempool/scheduled-wake';
+import { getRuntimeCommandReadiness } from '../../../runtime/replica/lifecycle';
 import { initCrontab, scheduleHook } from '../../../entity/scheduler';
 import { compareStableText } from '../../../protocol/serialization';
 import { LIMITS } from '../../../config/constants';
@@ -300,6 +301,69 @@ test('behind the j-catchup fence only chain joins are admitted and peer input wa
     } finally {
       await stopRuntimeLoopAndWait(restored);
     }
+  });
+}, 60_000);
+
+test('one silent network keeps only its own Entity behind the j-catchup fence', async () => {
+  await restoreAfterPayments({ ...BROWSER_RUNTIME_STORAGE_CONFIG }, 'clean', async (restored, user, hub) => {
+    const stateOf = ({ entityId }: Owner) => {
+      const replica = [...restored.state.eReplicas.values()].find(candidate => candidate.entityId === entityId);
+      if (!replica) throw new Error('RESTORE_CADENCE_REPLICA_MISSING');
+      return replica.state;
+    };
+    const { config } = stateOf(hub);
+    if (!config.jurisdiction) throw new Error('RESTORE_CADENCE_JURISDICTION_MISSING');
+    const elsewhere = { ...config, jurisdiction: { ...config.jurisdiction, name: 'silent-chain' } };
+    const silent = new Set(['silent-chain']);
+    startRuntimeLoop(restored);
+    try {
+      // All in one turn of the event loop, so no frame runs in between.
+      stateOf(hub).config = elsewhere;
+      setRuntimeDeliveryReady(restored, false);
+      setRuntimeDeliveryReady(restored, true, silent);
+      const command = (...owners: Owner[]) => ({
+        runtimeTxs: [], entityInputs: owners.map(owner => ({ ...owner, entityTxs: [] })),
+      });
+      expect(getRuntimeCommandReadiness(restored, command(user)).ready).toBe(true);
+      // A swap between the networks is one input with both legs, so it is refused as a whole.
+      for (const refused of [command(hub), command(user, hub)]) {
+        expect(() => validateRuntimeInputAdmission(restored, refused)).toThrow('RUNTIME_COMMAND_NOT_READY:j-catchup');
+      }
+      const before = restored.runtimeMempool.entityInputs.length;
+      const arrived = () => restored.runtimeMempool.entityInputs.slice(before).map(input => input.entityId);
+      // A hub packs its messages for both Accounts of this wallet into one envelope.
+      const runtimeId = String(restored.runtimeId);
+      handleInboundP2PEntityInputs(restored, runtimeId, {
+        sourceRuntimeId: runtimeId, sourceRuntimeHeight: 1, sourceRuntimeTimestamp: 1,
+        entityInputs: [hub, user].map(owner => ({ ...owner, runtimeId, entityTxs: [] })),
+      }, undefined, { envelopeSourceVerified: true });
+      expect(arrived()).toEqual([user.entityId]);
+      expect(restored.infrastructure?.fencedInboundEntityInputs?.count).toBe(1);
+      setRuntimeDeliveryReady(restored, true);
+      expect(arrived()).toEqual([user.entityId, hub.entityId]);
+      expect(restored.infrastructure?.fencedInboundEntityInputs).toBeUndefined();
+      expect(getRuntimeCommandReadiness(restored, command(user, hub)).ready).toBe(true);
+    } finally {
+      stateOf(hub).config = config;
+      await stopRuntimeLoopAndWait(restored);
+    }
+    // A due hook of the silent network waits, and runs once its network opens.
+    for (const owner of [user, hub]) {
+      const state = stateOf(owner);
+      state.crontabState ??= initCrontab();
+      scheduleHook(state.crontabState, { id: 'due-at-unlock', triggerAt: 1, type: 'watchdog', data: {} });
+    }
+    stateOf(hub).config = elsewhere;
+    setRuntimeDeliveryReady(restored, true, silent);
+    rebuildScheduledWakeIndex(restored);
+    const now = restored.state.timestamp + 60_000;
+    const woken = () => new Set(restored.runtimeMempool.entityInputs
+      .filter(input => input.entityTxs?.some(tx => tx.type === 'scheduledWake')).map(input => input.entityId));
+    generateHookPings(restored, now, now);
+    expect(woken()).toEqual(new Set([user.entityId]));
+    setRuntimeDeliveryReady(restored, true);
+    generateHookPings(restored, now, now);
+    expect(woken()).toEqual(new Set([user.entityId, hub.entityId]));
   });
 }, 60_000);
 

@@ -1,12 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { Wallet } from 'ethers';
 import { buildWatchtowerReceiptMessage } from '@xln/core/node/storage/recovery/bundle/crypto';
-import type { TowerReceiptV1 } from '@xln/core/node/api/public/runtime-module';
+import type { TowerReceiptV1, XLNModule } from '@xln/core/node/api/public/runtime-module';
 import type { LastResortTowerAppointmentUpload } from '@xln/core/node/watchtower/last-resort-appointment';
 import { verifyTowerReceipt } from '@xln/core/node/watchtower/client';
 import {
-  acceptProtectionReceipt, protectionAccounts, protectionAuthority, protectionUpdates, REAPPOINT,
-  resolveProtectedEntities, type ProtectionReceipt,
+  acceptProtectionReceipt, appointProtection, defendedReceipts, mergeProtection, protectionAccounts, protectionAuthority,
+  protectionUpdates, REAPPOINT, resolveProtectedEntities, type ProtectionReceipt,
 } from './protection';
 import type { RuntimeReplica } from '@xln/core/node/api/public/runtime-module';
 
@@ -287,25 +287,105 @@ test('refresh selects changed proofs for accepted pairs on the same tower only',
   } as unknown as Parameters<typeof protectionAuthority>[0];
   const accepted = {
     url, entityId: 'owner', counterparty: peer, proofHash: 'hash', proofNonce: 6, proposerIsLeft: true,
-    authority: protectionAuthority(entity, peer, signer), receipt: { expiresAt: Date.now() + 60_000 },
+    authority: protectionAuthority(entity, peer, signer), receipt: { expiresAt: Date.now() + 60_000 }, ended: false,
   } as ProtectionReceipt;
   const updates = (change = {}, address = signer) =>
     protectionUpdates([{ ...entity, ...change }], url, address, [accepted]);
-  expect(updates()).toEqual([]);
+  const nothing = { selected: [], ended: [] };
+  const ended = { selected: [], ended: [accepted] };
+  const selected = () => [...updates().selected[0]!.allowedCounterparties!];
+  expect(updates()).toEqual(nothing);
   account.counterpartyDisputeProofNonce = 7;
-  expect(protectionUpdates([entity], url, signer, [])).toEqual([]);
-  expect(protectionUpdates([entity], 'https://different.example', signer, [accepted])).toEqual([]);
-  expect([...updates()[0]!.allowedCounterparties!]).toEqual([peer]);
+  expect(protectionUpdates([entity], url, signer, [])).toEqual(nothing);
+  expect(protectionUpdates([entity], url, signer, [{ ...accepted, ended: true }])).toEqual(nothing);
+  expect(protectionUpdates([entity], 'https://different.example', signer, [accepted])).toEqual(nothing);
+  expect(selected()).toEqual([peer]);
   account.counterpartyDisputeProofNonce = 6;
   account.counterpartyDisputeProofBodyHash = 'replacement';
-  expect([...updates()[0]!.allowedCounterparties!]).toEqual([peer]);
+  expect(selected()).toEqual([peer]);
   // Both floors are below the proof nonce. Comparing only their maximum would miss a revocation.
   for (const change of [
     { watchtowerMinSequence: 2 }, { watchtowerPairMinSequences: { [peer]: 5 } },
     { boardEpoch: 4 }, { chainId: 1 }, { registry: 'other' }, { depositoryAddress: 'other' },
     { rpcUrl: 'https://other.example' }, { signerDerivationIndex: 2 }, { allowedCounterparties: new Set() },
-  ]) expect(() => updates(change)).toThrow(REAPPOINT);
-  expect(() => updates({}, 'replacement-tower')).toThrow(REAPPOINT);
+  ]) expect(updates(change)).toEqual(ended);
+  expect(updates({}, 'replacement-tower')).toEqual(ended);
   account.state.disputeConfig.rightResponseSeconds++;
-  expect(() => updates()).toThrow(REAPPOINT);
+  expect(updates()).toEqual(ended);
+});
+
+test('a silent tower or node keeps every appointment, and a changed rule ends only its own pair', async () => {
+  const seed = 'test test test test test test test test test test test junk';
+  const signerId = Wallet.fromPhrase(seed).address.toLowerCase();
+  const signerAddress = Wallet.createRandom().address;
+  const peer = `0x${'bb'.repeat(32)}`;
+  const contracts = { depository: `0x${'11'.repeat(20)}`, entityRegistry: `0x${'22'.repeat(20)}` };
+  const networks = [{ name: 'home', entityId: `0x${'aa'.repeat(32)}` }, { name: 'other', entityId: `0x${'cc'.repeat(32)}` }];
+  const accounts = networks.map(() => ({
+    status: 'active', state: { disputeConfig: { leftResponseSeconds: 30, rightResponseSeconds: 40 } },
+    counterpartyDisputeProofNonce: 6, counterpartyDisputeProofBodyHash: 'hash',
+    counterpartyDisputeProofHanko: 'proof', counterpartyDisputeProofProposerIsLeft: true,
+  }));
+  const env = {
+    runtimeId: signerId,
+    state: {
+      height: 5,
+      jReplicas: new Map(networks.map(({ name }) => [name, { name, chainId: 31337, rpcs: [`https://${name}.example`], contracts }])),
+      eReplicas: new Map(networks.map(({ name, entityId }, index) => [entityId, {
+        entityId, signerId,
+        state: {
+          accounts: new Map([[peer, accounts[index]!]]),
+          config: { validators: [signerId], threshold: 1n, shares: { [signerId]: 1n }, jurisdiction: { name } },
+        },
+      }])),
+    },
+  } as unknown as RuntimeReplica;
+  const silent = new Set<string>();
+  let homeRule = 0n;
+  const answer = async (url: string, init?: RequestInit): Promise<Response> => {
+    const { hostname } = new URL(url);
+    if (silent.has(hostname)) throw new TypeError('Failed to fetch');
+    if (hostname.startsWith('tower')) return Response.json({ ok: true, signerAddress, sweep: { enabled: true } });
+    const rule = hostname === 'home.example' ? homeRule : 0n;
+    const result = String(init?.body).includes('eth_chainId') ? '0x7a69' : `0x${rule.toString(16).padStart(64, '0')}`;
+    return Response.json({ jsonrpc: '2.0', id: 1, result });
+  };
+  const scope = globalThis as { window?: unknown; fetch: typeof fetch };
+  const previous = { window: scope.window, fetch: scope.fetch };
+  scope.window = { location: { origin: 'https://wallet.example', href: 'https://wallet.example/' } };
+  scope.fetch = answer as unknown as typeof fetch;
+  try {
+    const towers = ['https://tower-one.example', 'https://tower-two.example'];
+    const { entities } = await resolveProtectedEntities(env, seed);
+    const rows = towers.flatMap(url => entities.map(entity => ({
+      url, entityId: entity.entityId, counterparty: peer, proofHash: 'hash', proofNonce: 6, proposerIsLeft: true,
+      authority: protectionAuthority(entity, peer, signerAddress), receipt: { expiresAt: Date.now() + 60_000 }, ended: false,
+    }) as ProtectionReceipt));
+    expect(rows).toHaveLength(4);
+    const renew = () => appointProtection({} as XLNModule, env, seed, towers, () => true, { prior: rows });
+
+    silent.add('other.example').add('tower-two.example');
+    const partial = await renew();
+    expect(partial.errors).toHaveLength(2);
+    expect(mergeProtection(rows, partial)).toEqual(rows);
+
+    homeRule = 1n;
+    expect(mergeProtection(rows, await renew()).map(row => row.ended)).toEqual(
+      rows.map(row => row.url === towers[0] && row.entityId === networks[0]!.entityId),
+    );
+    silent.clear();
+    const changed = await renew();
+    expect(changed.errors).toEqual([]);
+    expect(mergeProtection(rows, changed).map(row => row.ended)).toEqual(
+      rows.map(row => row.entityId === networks[0]!.entityId),
+    );
+
+    // The person appoints again: an Account that left the wallet no longer asks for it.
+    const shown = [`${networks[1]!.entityId} ↔ ${peer}`];
+    expect(mergeProtection(rows, changed, shown).map(row => row.entityId)).toEqual(towers.map(() => networks[1]!.entityId));
+    accounts[1]!.status = 'disputed';
+    expect(defendedReceipts(env, rows).map(row => row.entityId)).toEqual(towers.map(() => networks[0]!.entityId));
+  } finally {
+    Object.assign(scope, previous);
+  }
 });

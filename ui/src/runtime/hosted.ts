@@ -5,6 +5,7 @@ import { assertDemoNetwork, newTestWalletPhrase } from '@xln/frontend/lib/config
 import { hasPasswordVault } from '@xln/frontend/lib/security/passwordVault';
 import { protectVaultSecrets } from '@xln/frontend/lib/security/vaultProtection';
 import { DEV_CHAIN_IDS } from '@xln/core/jurisdiction/adapter/chain-ids';
+import { withTowerDeadline } from '@xln/core/node/storage/recovery/discovery/tower-http';
 import { runtimeIdForSeed } from './keys';
 import { prepareAccountRoutes } from './account-routes';
 import {
@@ -14,7 +15,7 @@ import {
   CHAIN_CATCHUP_POLL_MS,
   createChainCatchupProbe,
   isChainCatchupCancelled,
-  openAfterChainCatchup,
+  openEachNetwork,
 } from './chain-catchup';
 import { DEFAULT_ACCOUNT_TOKEN_IDS } from '@xln/core/account/config/defaults';
 import { DEFAULT_MAX_REBALANCE_FEE_BPS, USD_CREDIT_MINOR_DECIMALS } from '@xln/core/account/credit-policy/types';
@@ -345,34 +346,38 @@ async function openHubAccount(
   }
 }
 
+/** A node that says nothing for this long counts as silent, and a silent network is asked again after the pause. */
+const NODE_ANSWER_MS = 15_000;
+const SILENT_NETWORK_PAUSE_MS = 5_000;
+
 /**
- * The existing drain criterion for every attached jurisdiction: each watcher
- * authenticates through one captured finalized target before the fence opens.
- * A failure keeps the fence closed and is shown, never retried silently.
+ * Every network opens once its own watcher authenticated through one captured
+ * finalized target. A network that fails keeps only its own Entities behind
+ * the fence, is shown on every screen and is asked again until it answers.
  */
 export async function resumeWalletChainCatchup(
   env: RuntimeReplica, stack: Stack | null = null,
   newOwners: readonly { entityId: string; signerId: string }[] = [], setup?: WalletSetup,
 ): Promise<void> {
   const owns = claimChainCatchupOwnership(() => getEmbeddedEnv() === env);
-  const opening = stack && setup
+  let opening: readonly string[] = stack && setup
     ? newOwners.filter(owner => hubsToOpen(env, stack, setup, owner.entityId, owner.signerId).length > 0).map(owner => owner.entityId)
     : [];
   useApp.getState().setOpeningFirstHub(opening);
   try {
     const xln = await getXLN();
     assertSessionOwned(owns);
-    useApp.getState().setChainSync(null);
+    useApp.getState().setChainSync([]);
     xln.setRuntimeDeliveryReady(env, false);
-    const owners = [...env.state.eReplicas.values()];
-    if (!owners.length) throw new Error('WALLET_CHAIN_OWNERS_MISSING');
-    const nameOf = (chainId: number): string =>
-      [...env.state.jReplicas.values()].find(chain => chain.chainId === chainId)?.name ?? `Chain ${chainId}`;
-    const targets = await Promise.all(
-      owners.map(async owner => {
-        const adapter = xln.getEntityJAdapter(env, owner.entityId, owner.signerId);
+    const networkOf = (entityId: string): string => findReplicaState(env, entityId)?.state.config.jurisdiction?.name ?? '';
+    const names = [...new Set(Array.from(env.state.eReplicas.values(), owner => owner.state.config.jurisdiction?.name ?? ''))];
+    if (!names.length) throw new Error('WALLET_CHAIN_OWNERS_MISSING');
+    // A lock or a replacement session detaches this env; its catch-up then ends silently.
+    await openEachNetwork(xln, env, names, owns, {
+      capture: (name, show, active) => withTowerDeadline(undefined, async () => {
+        const adapter = await xln.reconnectJurisdiction(env, name);
         if (!adapter?.getCurrentBlockNumber || !adapter.getFinalityDepth)
-          throw new Error(`J_WATCHER_DRAIN_API_MISSING:${owner.entityId}`);
+          throw new Error(`J_WATCHER_DRAIN_API_MISSING:${name}`);
         const head = Number(await adapter.getCurrentBlockNumber());
         const depth = Number(adapter.getFinalityDepth());
         if (!Number.isSafeInteger(head) || head < 0 || !Number.isSafeInteger(depth) || depth < 0)
@@ -381,19 +386,11 @@ export async function resumeWalletChainCatchup(
         // A local development chain stands still between transactions; no other chain does. The final
         // block is asked for, since a public node behind a load balancer may not know the newest one yet.
         if (!DEV_CHAIN_IDS.has(adapter.chainId))
-          assertNodeFollowsChain(nameOf(adapter.chainId), (await adapter.provider.getBlock(targetBlock))?.timestamp ?? 0);
-        return { adapter, targetBlock };
-      }),
-    );
-    // A lock or a replacement session detaches this env; its catch-up then ends silently.
-    const probe = createChainCatchupProbe(xln, env, targets, nameOf, useApp.getState().setChainSync, owns);
-    await openAfterChainCatchup(
-      xln,
-      env,
-      probe,
-      owns,
-      poll => waitFor(poll, 'chain catch-up', Number.POSITIVE_INFINITY, CHAIN_CATCHUP_POLL_MS),
-      async () => {
+          assertNodeFollowsChain(name, (await adapter.provider.getBlock(targetBlock))?.timestamp ?? 0);
+        return createChainCatchupProbe(xln, env, [{ adapter, targetBlock }], () => name, show, active);
+      }, NODE_ANSWER_MS),
+      wait: poll => waitFor(poll, 'chain catch-up', Number.POSITIVE_INFINITY, CHAIN_CATCHUP_POLL_MS),
+      startTransport: async () => {
         if (!xln.getP2P(env)) {
           const relayUrl = stack?.relayUrl ?? relayUrlFor(socketOrigin(window.location.origin));
           xln.startP2P(env, { signerId: String(env.runtimeId), relayUrls: [relayUrl], gossipPollMs: 2_000 });
@@ -402,24 +399,31 @@ export async function resumeWalletChainCatchup(
         const targets = [...new Set((env.pendingNetworkOutputs ?? []).map(output => output.entityId))];
         if (targets.length) await xln.getP2P(env)?.bootstrapEntityRoutes?.(targets, 750);
       },
-    );
-    if (!owns()) return;
-    if (stack && setup) {
-      await Promise.all(
-        newOwners.map(async owner => {
-          try {
-            await openChosenHubAccounts(xln, env, stack, setup, owner.entityId, owner.signerId, owns);
-          } catch (error) {
-            if (!owns() || isChainCatchupCancelled(error)) return;
-            useApp.getState().toast(`Could not open the hub account. ${error instanceof Error ? error.message : String(error)}`, 'danger');
-          }
-        }),
-      );
-    }
+      publish: views => useApp.getState().setChainSync(views),
+      opened: async name => {
+        if (!owns() || !stack || !setup) return;
+        const owners = newOwners.filter(owner => networkOf(owner.entityId) === name);
+        await Promise.all(
+          owners.map(async owner => {
+            try {
+              await openChosenHubAccounts(xln, env, stack, setup, owner.entityId, owner.signerId, owns);
+            } catch (error) {
+              if (!owns() || isChainCatchupCancelled(error)) return;
+              useApp.getState().toast(`Could not open the hub account. ${error instanceof Error ? error.message : String(error)}`, 'danger');
+            }
+          }),
+        );
+        // Another network may still be silent; this one is done.
+        if (useApp.getState().openingFirstHub !== opening) return;
+        opening = opening.filter(entityId => networkOf(entityId) !== name);
+        useApp.getState().setOpeningFirstHub(opening);
+      },
+      pause: () => new Promise(resolve => setTimeout(resolve, SILENT_NETWORK_PAUSE_MS)),
+    });
   } catch (error) {
     if (isChainCatchupCancelled(error) || !owns()) return;
     console.error('[hosted] chain catch-up failed; new commands stay paused', error);
-    useApp.getState().setChainSync({ state: 'stopped', error: error instanceof Error ? error.message : String(error) });
+    useApp.getState().setChainSync([{ state: 'stopped', error: error instanceof Error ? error.message : String(error) }]);
   } finally {
     if (useApp.getState().openingFirstHub === opening) useApp.getState().setOpeningFirstHub([]);
   }
@@ -622,10 +626,11 @@ async function runBootHostedVault(seed: string, options: HostedVaultOptions): Pr
           chain.key === j.key ? entityId : String(xln.generateLazyEntityId([chainSignerId], 1n)).toLowerCase();
         return { entityId: chainEntityId, signerId: chainSignerId };
       };
-      // The wallet screen opens on committed state. Until every jurisdiction's
-      // watcher finishes its first authenticated pass, the Runtime's j-catchup
-      // fence admits only chain joins, holds peer input, due hooks and J
-      // submission, and no P2P transport exists: stale J height would admit HTLC
+      // The wallet screen opens on committed state. Until the watcher of its
+      // jurisdiction finishes its first authenticated pass, an Entity stays behind
+      // the Runtime's j-catchup fence: it admits only chain joins and holds peer
+      // input, due hooks and J submission, and no P2P transport exists before the
+      // first jurisdiction opens. Stale J height would admit HTLC
       // reveals past revealBeforeHeight and sign over unseen disputes. Batch all
       // missing importJ into one frame and all missing importEntity into one frame
       // (2 WAL commits total regardless of chain count) while the fence is closed.

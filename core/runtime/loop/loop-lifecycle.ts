@@ -228,7 +228,9 @@ const startRuntimeLoopWithDeps = (
   // Every start (durable resume, checkpoint rollback, plain resume) passes
   // here: inbound entity input whose release a persistence pause stopped after the
   // j-catchup fence opened is released now, before delivery reopens.
-  if (state.entityInputsReady !== false && state.fencedInboundEntityInputs) setRuntimeDeliveryReady(env, true);
+  if (state.entityInputsReady !== false && state.fencedInboundEntityInputs) {
+    setRuntimeDeliveryReady(env, true, state.silentJurisdictions);
+  }
   rebuildScheduledWakeIndex(env);
   startJurisdictionWatchers(env);
   control.promise = runRuntimeLoop(env, state, config, control, deps);

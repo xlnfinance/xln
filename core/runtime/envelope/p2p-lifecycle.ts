@@ -21,6 +21,8 @@ import { ensureRuntimeInfrastructure } from './replica-envelope';
 import { notifyRuntimeStateChanged } from '../frame/notifications';
 import { requestRuntimeLoopWake } from '../mempool/input-queue';
 import { enqueuePeerReadyProposeAccountsNow } from '../mempool/propose-accounts-now';
+import { refreshScheduledWakeIndex } from '../mempool/scheduled-wake';
+import { isInboundReleaseStopped, silentEntityIds, touchesSilentEntity } from '../replica/lifecycle';
 import { collectBoardsBehindChain } from '../j-submit/j-submit-state';
 import { enqueuePeerReadyBoardSync } from '../delivery/topology/board-sync';
 import { remoteBoardSeatEntityIds } from '../delivery/topology/board-seat';
@@ -60,6 +62,8 @@ type P2Pish = {
   closeAndWait?: (timeoutMs?: number) => Promise<void>;
 };
 
+type HeldEntityInputs = NonNullable<NonNullable<RuntimeReplica['infrastructure']>['fencedInboundEntityInputs']>;
+
 const p2pLifecycleLog = createStructuredLogger('p2p.lifecycle');
 const ENV_P2P_SINGLETON_KEY = Symbol.for('xln.runtime.env.p2p.singleton');
 type RuntimeStateWithP2PSingleton = RuntimeReplica & {
@@ -85,12 +89,31 @@ const prepareCommittedPeerRoutes = (env: RuntimeReplica): void => {
   for (const entityId of targets) p2p.prepareEntityRoutes([entityId]);
 };
 
-/** The startup owner opens this fence after its local J-catchup barrier. */
-export const setRuntimeDeliveryReady = (env: RuntimeReplica, ready: boolean): void => {
+/**
+ * The startup owner opens this fence after its local J-catchup barrier. A wallet opens it with the
+ * first network that caught up and names the others as silent: their Entities stay behind it until
+ * a later call no longer names their network (silentEntityIds).
+ */
+export const setRuntimeDeliveryReady = (
+  env: RuntimeReplica,
+  ready: boolean,
+  silentJurisdictions: ReadonlySet<string> = new Set(),
+): void => {
   const state = ensureRuntimeInfrastructure(env);
+  const wasClosed = state.entityInputsReady === false;
+  const wasSilent = silentEntityIds(env);
   if (!ready) delete state.boardsBehindChain;
-  else if (state.entityInputsReady === false) state.boardsBehindChain = collectBoardsBehindChain(env);
+  else if (wasClosed || wasSilent.size > 0) {
+    // Each board is measured when its own network opens. History that arrives later extends no wait.
+    const opened = [...collectBoardsBehindChain(env)].filter(([entityId]) => wasClosed || wasSilent.has(entityId));
+    state.boardsBehindChain = new Map([...(wasClosed ? [] : state.boardsBehindChain ?? []), ...opened]);
+  }
   state.entityInputsReady = ready;
+  if (ready && silentJurisdictions.size > 0) state.silentJurisdictions = silentJurisdictions;
+  else delete state.silentJurisdictions;
+  // The deadlines of a silent network leave the wake index and return when it opens.
+  const moved = new Set([...wasSilent, ...silentEntityIds(env)]);
+  if (moved.size > 0) refreshScheduledWakeIndex(env, moved);
   // Delivery opens only once every held inbound entity input reached the mempool.
   let deliverable = ready;
   try {
@@ -111,26 +134,37 @@ export const setRuntimeDeliveryReady = (env: RuntimeReplica, ready: boolean): vo
  * an enqueue throws is a persistence pause; the release then stops, keeps the
  * failed entry and the tail held (never dropped), and returns false so the
  * transport stays not-ready. The next runtime loop start retries it.
+ * Input for a silent network stays held and leaves the transport ready.
  */
 const releaseFencedInboundEntityInputs = (env: RuntimeReplica): boolean => {
   const state = ensureRuntimeInfrastructure(env);
   const held = state.fencedInboundEntityInputs;
   if (!held) return true;
+  const silent = silentEntityIds(env);
+  const waiting: HeldEntityInputs['entries'] = [];
+  const keep = (entries: HeldEntityInputs['entries']): void => {
+    state.fencedInboundEntityInputs = { count: entries.reduce((sum, item) => sum + item.count, 0), entries };
+  };
   for (const [index, entry] of held.entries.entries()) {
+    if (touchesSilentEntity(silent, entry.inputs)) {
+      waiting.push(entry);
+      continue;
+    }
     try {
       entry.enqueue({ localContinuation: true });
     } catch (error) {
       const tail = held.entries.slice(index);
-      state.fencedInboundEntityInputs = { count: tail.reduce((sum, item) => sum + item.count, 0), entries: tail };
+      keep([...waiting, ...tail]);
       p2pLifecycleLog.error('fenced_inbound.release_blocked', {
-        released: index,
+        released: index - waiting.length,
         held: tail.length,
         error: error instanceof Error ? error.message : String(error),
       });
       return false;
     }
   }
-  delete state.fencedInboundEntityInputs;
+  if (waiting.length > 0) keep(waiting);
+  else delete state.fencedInboundEntityInputs;
   return true;
 };
 
@@ -280,7 +314,7 @@ export const startRuntimeP2P = (
     throw new Error('P2P_LIFECYCLE_CREATE_P2P_MISSING');
   }
   state.p2p = deps.createP2P(buildRuntimeP2POptions(env, config, resolvedRuntimeId, deps));
-  state.p2p.setReady(state.entityInputsReady !== false && !state.fencedInboundEntityInputs);
+  state.p2p.setReady(state.entityInputsReady !== false && !isInboundReleaseStopped(env));
   // Offline -> online edge only: the transport fires this callback on change.
   // A peer that never received our proposal is owed one explicit, consensus
   // visible re-emission, never a silent transport resend.

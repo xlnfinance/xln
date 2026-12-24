@@ -6,6 +6,7 @@ import { useApp, type VaultKind, type VaultMeta } from '../../runtime/store';
 import { lockEmbeddedRuntime } from '../../runtime/adapter';
 import { workLabel } from '../../runtime/brainvault';
 import { forgetBackups } from '../../runtime/backup-records';
+import { forgetProtection } from '../../runtime/protection-session';
 import { setManualGateFlag } from '../../runtime/hosted';
 import { hasPasswordVault } from '../../../../frontend/src/lib/security/passwordVault';
 import { hashToAvatar } from '@xln/core/presentation/identity-display';
@@ -108,6 +109,7 @@ export function ForgetVault() {
       await lockEmbeddedRuntime();
       await removeVault(vault.id);
       forgetBackups(vault.id);
+      forgetProtection(vault.id);
       navigate('/', { replace: true });
       toast('Wallet forgotten on this device.');
     } catch (error) {

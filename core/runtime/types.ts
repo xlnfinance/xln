@@ -546,6 +546,11 @@ interface RuntimeInfrastructure {
   offerBatchClock?: { admitted: number; firstEnqueuedAtMs: number };
   /** Process-local ingress fence owned by startup/catchup, never WAL State. */
   entityInputsReady?: boolean;
+  /**
+   * Networks that stay behind this fence while it is open for the others: their chain history is
+   * not read yet, for example because the node is down. Only their own Entities wait.
+   */
+  silentJurisdictions?: ReadonlySet<string>;
   /** Boards the open fence could not wait for, with the chain height each must finalize first. */
   boardsBehindChain?: ReadonlyMap<string, number>;
   /** Ephemeral keys owned by the active storage writer; never persisted. */
@@ -737,11 +742,15 @@ interface RuntimeInfrastructure {
   pendingCommittedJOutbox?: JInput[];
   /**
    * Inbound entity inputs admitted behind the j-catchup fence: their count is charged
-   * against mempool capacity; released in arrival order when it opens.
+   * against mempool capacity; released in arrival order when it opens for `inputs`.
    */
   fencedInboundEntityInputs?: {
     count: number;
-    entries: Array<{ count: number; enqueue: (options: { localContinuation: true }) => void }>;
+    entries: Array<{
+      count: number;
+      inputs?: readonly { entityId: string }[];
+      enqueue: (options: { localContinuation: true }) => void;
+    }>;
   };
   /** Process-local: it derives its work from the committed routes and the two registries. */
   revealCarrier?: RevealCarrier;

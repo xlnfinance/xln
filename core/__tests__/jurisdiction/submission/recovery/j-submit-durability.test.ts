@@ -267,6 +267,16 @@ describe('durable validator-local J submit state', () => {
     expect(submitted).toEqual(['batch']);
   });
 
+  test('a committed batch waits while its own network is silent, and nothing spins for it', async () => {
+    const { env, jOutbox } = await commitAttempt();
+    const waits = () => ({ fenced: isBoardInputFenced(env, jOutbox[0]!), ready: hasReadyCommittedJOutbox(env) });
+    expect(waits()).toEqual({ fenced: false, ready: true });
+    setRuntimeDeliveryReady(env, true, new Set([jurisdictionName]));
+    expect(waits()).toEqual({ fenced: true, ready: false });
+    setRuntimeDeliveryReady(env, true, new Set(['another-network']));
+    expect(waits()).toEqual({ fenced: false, ready: true });
+  });
+
   test('an in-flight preparation alone owns its attempt result, even behind an event barrier', async () => {
     // A non-first preparation is not awaited. Re-driving its attempt while J
     // events were queued recorded an event barrier, and the task's later

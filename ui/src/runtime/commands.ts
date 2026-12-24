@@ -32,7 +32,9 @@ export class WalletCommandsPausedError extends Error {
     super(
       reason === 'HALTED_REQUIRES_OPERATOR'
         ? haltSentence()
-        : reason === 'j-catchup' || reason === 'persistence-fenced'
+        : reason === 'j-catchup'
+        ? 'The wallet has not caught up with this network yet, so nothing was sent. Try again when the network notice at the top is gone.'
+        : reason === 'persistence-fenced'
         ? `Wallet is syncing (${reason}). Payments open when sync completes.`
         : `Wallet commands are paused (${reason}).`,
     );

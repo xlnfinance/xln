@@ -93,10 +93,11 @@ A cross-network swap needs its user online. A tower neither starts its dispute n
 
 ## Wallet network history conflicts
 
-Ordinary catch-up shows the current and target blocks. If the wallet reports that the connected
-network disagrees with its finalized history, it has seen a different block hash at a height it
-already confirmed. The notice names each affected network and block. Payments pause while your
-signed accounts and transaction history stay readable.
+Ordinary catch-up shows the current and target blocks. Every network opens by itself: one whose node
+gives no usable answer has its own notice, is asked again by itself and pauses payments only there.
+If the wallet reports that the connected network disagrees with its finalized history, it has seen a
+different block hash at a height it already confirmed. The notice names each affected network and
+block. Payments there pause while your signed accounts and transaction history stay readable.
 
 1. Select **Review RPCs for every network** in the paused-wallet notice. Under **Settings → Runtime
    & Network → Networks**, compare the chain ID, Depository and EntityRegistry with the operator's
@@ -104,7 +105,7 @@ signed accounts and transaction history stay readable.
    block explorer for that chain.
 2. For an EVM network, enter a trusted endpoint under **Use another RPC for this chain**, then
    choose **Verify and use**. The wallet checks the network and its contracts and rechecks the
-   saved history. Pay becomes available when all required networks have caught up. For native TRON,
+   saved history. Pay becomes available on a network when that network has caught up. For native TRON,
    ask the operator to verify the FullNode, SolidityNode and JSON-RPC endpoints together.
 3. If the operator replaced a test chain, keep the saved wallet and recovery material. Ask which
    endpoint still serves the original history and how to access the replacement deployment.

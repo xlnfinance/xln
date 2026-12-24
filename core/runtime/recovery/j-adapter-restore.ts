@@ -8,6 +8,7 @@ import { createStructuredLogger } from '../../support/logger';
 import { getJurisdictionIdentityRef } from '../../jurisdiction/machine/jurisdiction-runtime';
 import { buildCanonicalJReplicaSnapshot } from '../../node/storage/wal/snapshot';
 import { attachLiveJAdapter, detachLiveJAdapter, getLiveJAdapter } from '../j-submit/live-jadapters';
+import { requestRuntimeLoopWake } from '../mempool/input-queue';
 
 const infraLog = createStructuredLogger('runtime.restore');
 
@@ -121,9 +122,9 @@ type LiveJAdapterOptions = {
   /**
    * Owner wallets restore even when a chain's RPC cannot be reached (its Hub
    * gateway may be the outage): that chain stays without a live adapter, so
-   * the j-catchup fence keeps every submission paused until the owner points
-   * it at a reachable RPC. A reachable endpoint with the wrong chain or
-   * contracts still fails the restore.
+   * the j-catchup fence keeps its submissions paused until its node answers
+   * (reconnectJurisdiction) or the owner points it at a reachable RPC. A
+   * reachable endpoint with the wrong chain or contracts still fails the restore.
    */
   tolerateUnreachable?: boolean;
 };
@@ -240,6 +241,28 @@ export const ensureLiveJAdapterForReplica = async (
   const jadapter = await connectVerifiedJAdapter(env, name, jReplica, options);
   if (jadapter) attachLiveJAdapter(env, name, jadapter);
   return jadapter;
+};
+
+/**
+ * The live adapter of a chain, or a new one when its node did not answer at restore. A slow
+ * attempt can end after a newer one, after the owner chose another RPC or after the wallet
+ * closed: it then closes its own adapter. The woken loop starts the watcher.
+ */
+export const reconnectJurisdiction = async (env: RuntimeReplica, name: string): Promise<JAdapter | null> => {
+  const jReplica = env.state.jReplicas.get(name);
+  const live = getLiveJAdapter(env, name) ?? null;
+  if (live || !jReplica) return live;
+  const adapter = await connectVerifiedJAdapter(env, name, jReplica, { attempts: 1, context: `reconnect:${name}` });
+  if (!adapter) return null;
+  const other = getLiveJAdapter(env, name) ?? null;
+  const state = ensureRuntimeInfrastructure(env);
+  if (other || state.jurisdictionWatchersPaused || state.persistenceQuiescing || state.persistencePaused) {
+    await adapter.close();
+    return other;
+  }
+  attachLiveJAdapter(env, name, adapter);
+  requestRuntimeLoopWake(env);
+  return adapter;
 };
 
 type RestoredJAdapter = { name: string; adapter: JAdapter };

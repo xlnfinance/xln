@@ -7,6 +7,7 @@ import { Icon, type IconName } from './Icons';
 import { Toasts } from './Toasts';
 import { Palette } from './Palette';
 import { JurisdictionBanner } from './JurisdictionBanner';
+import { ProtectionNotice } from './ProtectionNotice';
 import { WebSecurityBanner } from './WebSecurityBanner';
 import { getJurisdictionBadgeInfo } from '@xln/frontend/lib/utils/identity/jurisdictionBadge';
 import { Tour } from './Tour';
@@ -107,6 +108,7 @@ export function Shell({ children }: { children: ReactNode }) {
     <>
       <WebSecurityBanner chainId={network?.chainId} />
       {config && <JurisdictionBanner wallet={wallet} />}
+      <ProtectionNotice />
       {/* Asset refresh must not remount the guide and replay its chapter navigation. */}
       <Tour />
       {/* Preserve a flow's draft during refresh/entity changes without showing

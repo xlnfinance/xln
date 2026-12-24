@@ -13,7 +13,7 @@ import { buildCertifiedEntityHeadPlan, applyCertifiedEntityHeadPlan } from '../.
 import { generateLazyEntityId } from '../../../entity/factory';
 import { cloneCrossJurisdictionRoute, withCanonicalCrossJurisdictionRouteHash } from '../../../extensions/cross-j';
 import { applyRuntimeInput, createEmptyEnv, admitAtomicCrossJAccountInputs, closeInfraDb, closeRuntimeDb,
-  loadEnvFromStorageByReplay, persistRestoredEnvToDB } from '../../../runtime';
+  loadEnvFromStorageByReplay, persistRestoredEnvToDB, setRuntimeDeliveryReady } from '../../../runtime';
 import { ENV_REPLAY_MODE_KEY, writeRuntimeMetadata } from '../../../runtime/replica/environment';
 import { computeCanonicalStateHashFromEnv } from '../../../node/storage/canonical-hash';
 import { encodeBuffer } from '../../../node/storage/codec/codec';
@@ -685,6 +685,23 @@ test('peer-ready keeps both replayed ACKs together across a second atomic pair',
   expect(hub.env.infrastructure?.securityIncidents?.size ?? 0).toBe(0);
   expect(user.env.infrastructure?.securityIncidents?.size ?? 0).toBe(0);
   expect(uncommitted(hub, user)).toEqual([]);
+});
+
+test('both legs of an opening wait together while one of their two networks is silent', async () => {
+  const { hub, user: { env } } = setup(0, AMOUNT, ['first']);
+  const { lanes, run, deliver } = createWire(hub.env, env);
+  await run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs: [] }]);
+  const inside = lanes.find(({ from, to }) => from === hub.env && to === hub.env)!;
+  while (await deliver(inside));
+  const pair = dispatchPair(lanes.find(({ from, to }) => from === hub.env && to === env)!);
+  expect(pair.atomicCrossJurisdictionPair?.phase).toBe('proposal');
+  env.scenarioMode = false;
+  setRuntimeDeliveryReady(env, true, new Set([targetJ.name]));
+  routing.handleInboundP2PEntityInputs(env, hub.env.runtimeId!, pair);
+  const arrived = () => env.runtimeMempool!.entityInputs.map(input => input.entityId);
+  expect(arrived()).toEqual([]);
+  setRuntimeDeliveryReady(env, true);
+  expect(arrived()).toEqual(pair.entityInputs.map(input => input.entityId));
 });
 
 // The user chooses when its ACK of an opening arrives. The Hub must survive any moment of it.

@@ -71,6 +71,7 @@ export const firstTestnetOpenKey = (vaultId: string) => FIRST_OPEN + vaultId;
 
 const STORAGE_PREFIXES = [
   FIRST_OPEN,
+  'xln-ui-protection:',
   'xln-password-vault:',
   'xln-onboarding-complete:',
   'xln-remote-runtime-accepted:',
@@ -80,6 +81,7 @@ const STORAGE_PREFIXES = [
 const RETIRED_DEPLOYMENT_DATABASES = new Set(['xln-runtime-command-journal-v1']);
 const RETIRED_DEPLOYMENT_STORAGE_PREFIXES = [
   FIRST_OPEN,
+  'xln-ui-protection:',
   'xln-onboarding-complete:',
   'xln-remote-runtime-accepted:',
   'xln-runtime-recovery-discovery:',

@@ -145,7 +145,7 @@ export const replaceRpcFromAlert = async (page: Page, network: string, rpc: stri
   return alert;
 };
 
-/** Repair every imported chain before the global authenticated catch-up fence can open. */
+/** Each network opens by itself, so every one whose gateway died needs its own new RPC. */
 export const replaceRpcFromSettings = async (page: Page, network: string, rpc: string): Promise<void> => {
   await page.getByTestId('nav-settings').locator('visible=true').first().click();
   const networks = page.getByTestId('settings-networks');

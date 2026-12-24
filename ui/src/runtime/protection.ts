@@ -1,6 +1,7 @@
 import { isRecord } from '@xln/core/support/boundary-guards';
 import { isAddress } from 'ethers';
 import type { RuntimeReplica, TowerReceiptV1, XLNModule } from '@xln/core/node/api/public/runtime-module';
+import { withTowerDeadline } from '@xln/core/node/storage/recovery/discovery/tower-http';
 import { withRuntimeCommittedRead } from '@xln/core/runtime/frame/lifecycle/writer-lock';
 import { verifyTowerReceipt } from '@xln/core/node/watchtower/client';
 import {
@@ -25,19 +26,50 @@ export type ProtectionReceipt = {
   automaticResponseEnabled: boolean;
   authority: string;
   proposerIsLeft: boolean;
+  /** Only the person may renew this pair: its rules changed or its receipt expired. */
+  ended: boolean;
 };
-export type ProtectionResult = { receipts: ProtectionReceipt[]; errors: string[] };
+type ProtectionResult = { receipts: ProtectionReceipt[]; ended: ProtectionReceipt[]; errors: string[] };
+
+const pairOf = (entityId: string, peer: string): string => `${entityId.toLowerCase()} ↔ ${peer.toLowerCase()}`;
 
 /** Exact wallet-wide scope shown before an appointment, independent of map order. */
 export function protectionAccounts(env: RuntimeReplica, shown?: readonly string[]): string[] {
   const pairs = new Set<string>();
   for (const { entityId, state } of env.state.eReplicas.values()) {
-    for (const peer of state.accounts.keys()) pairs.add(`${entityId.toLowerCase()} ↔ ${peer.toLowerCase()}`);
+    for (const peer of state.accounts.keys()) pairs.add(pairOf(entityId, peer));
   }
   const current = [...pairs].sort();
   if (shown && (!current.length || current.length !== shown.length ||
       current.some((pair, index) => pair !== shown[index]))) throw new Error(REAPPOINT);
   return current;
+}
+
+/** A finished dispute closes the Account for good and leaves its tower nothing to defend. */
+export function defendedReceipts(env: RuntimeReplica, rows: readonly ProtectionReceipt[]): ProtectionReceipt[] {
+  const replicas = [...env.state.eReplicas.values()];
+  return rows.filter(row => {
+    const replica = replicas.find(value => value.entityId.toLowerCase() === row.entityId);
+    const account = replica?.state.accounts.get(row.counterparty);
+    return account?.status !== 'disputed' || Boolean(account.activeDispute);
+  });
+}
+
+/**
+ * The appointments after one run. A run that did not reach a pair leaves its receipt in force.
+ * `shown` is the scope of a new appointment: a pair outside it has left the wallet.
+ */
+export function mergeProtection(
+  rows: readonly ProtectionReceipt[], result: ProtectionResult, shown?: readonly string[],
+): ProtectionReceipt[] {
+  const same = (left: ProtectionReceipt, right: ProtectionReceipt): boolean =>
+    left.url === right.url && left.entityId === right.entityId && left.counterparty === right.counterparty;
+  return [
+    ...rows.filter(row => !shown || shown.includes(pairOf(row.entityId, row.counterparty)))
+      .map(row => result.receipts.find(next => same(next, row)) ??
+        (result.ended.includes(row) ? { ...row, ended: true } : row)),
+    ...result.receipts.filter(next => !rows.some(row => same(next, row))),
+  ];
 }
 
 function watchedEntities(env: RuntimeReplica, seed: string): LastResortEntityContext[] {
@@ -177,7 +209,7 @@ export async function resolveProtectedEntities(
   return { entities, errors };
 }
 
-export class ProtectionFrameChanged extends Error {}
+class ProtectionFrameChanged extends Error {}
 export const REAPPOINT = 'Protection paused. Review the current accounts and appoint the tower again.';
 
 /** Only public authority fields enter the unlocked session. Keep the two revocation floors separate. */
@@ -199,10 +231,11 @@ export function protectionAuthority(entity: ProtectedEntity, peer: string, signe
 /** Filter before asking Core to sign. A successful receipt for another tower never grants access. */
 export function protectionUpdates(
   entities: ProtectedEntity[], url: string, signer: string, prior: readonly ProtectionReceipt[],
-): ProtectedEntity[] {
+): { selected: ProtectedEntity[]; ended: ProtectionReceipt[] } {
   const selected = new Map<ProtectedEntity, Set<string>>();
+  const ended: ProtectionReceipt[] = [];
   for (const row of prior) {
-    if (row.url !== url) continue;
+    if (row.url !== url || row.ended) continue;
     const peer = row.counterparty;
     const entity = entities.find(item => item.entityId === row.entityId &&
       item.allowedCounterparties?.has(peer) && protectionAuthority(item, peer, signer) === row.authority);
@@ -210,7 +243,10 @@ export function protectionUpdates(
     if (!entity || !account || !row.receipt.expiresAt || row.receipt.expiresAt <= Date.now() ||
         !account.counterpartyDisputeProofNonce || account.counterpartyDisputeProofNonce < row.proofNonce ||
         !account.counterpartyDisputeProofBodyHash || !account.counterpartyDisputeProofHanko ||
-        typeof account.counterpartyDisputeProofProposerIsLeft !== 'boolean') throw new Error(REAPPOINT);
+        typeof account.counterpartyDisputeProofProposerIsLeft !== 'boolean') {
+      ended.push(row);
+      continue;
+    }
     if (account.counterpartyDisputeProofNonce === row.proofNonce &&
         account.counterpartyDisputeProofBodyHash.toLowerCase() === row.proofHash &&
         account.counterpartyDisputeProofProposerIsLeft === row.proposerIsLeft) continue;
@@ -218,7 +254,10 @@ export function protectionUpdates(
     peers.add(peer);
     selected.set(entity, peers);
   }
-  return Array.from(selected, ([entity, allowedCounterparties]) => ({ ...entity, allowedCounterparties }));
+  return {
+    selected: Array.from(selected, ([entity, allowedCounterparties]) => ({ ...entity, allowedCounterparties })),
+    ended,
+  };
 }
 
 // Recheck after encryption and signing. A revocation during either must prevent the PUT.
@@ -234,7 +273,13 @@ async function confirmAuthority(entity: ProtectedEntity, peer: string, url: stri
   if (protectionAuthority(observed, peer, health.signerAddress) !== expected) throw new Error(REAPPOINT);
 }
 
-/** Core owns signing and the exact remedy. The wallet resolves owned entities and transports envelopes. */
+const failureText = (error: unknown): string => error instanceof Error ? error.message : String(error);
+const TOWER_RUN_MS = 60_000;
+
+/**
+ * Core owns signing and the exact remedy. The wallet resolves owned entities and transports envelopes.
+ * Every node and every tower has its own deadline and its own error, so a silent one holds back only its accounts.
+ */
 export async function appointProtection(
   xln: XLNModule,
   env: RuntimeReplica,
@@ -247,102 +292,138 @@ export async function appointProtection(
   const prior = 'prior' in consent ? consent.prior : undefined;
   const { height, base } = await withRuntimeCommittedRead(env, () => {
     if ('accounts' in consent) protectionAccounts(env, consent.accounts);
-    return { height: env.state.height, base: watchedEntities(env, seed) };
+    const watched = watchedEntities(env, seed);
+    return {
+      height: env.state.height,
+      base: prior ? watched.filter(entity => prior.some(row => row.entityId === entity.entityId)) : watched,
+    };
   });
-  const assertCurrent = () => {
-    signal?.throwIfAborted();
+  const assertCurrent = (step?: AbortSignal) => {
+    step?.throwIfAborted();
     if (!current()) throw new Error(REAPPOINT);
     if (env.state.height !== height) throw new ProtectionFrameChanged('Wallet changed while checking protection. Try again.');
   };
-  const { entities, errors: preflightErrors } = await resolveProtectedEntities(env, seed, fetch, base);
-  if (prior && preflightErrors.length) throw new Error(REAPPOINT);
-  for (const entity of entities) {
-    if (prior && !prior.some(row => row.entityId === entity.entityId)) continue;
-    const response = await fetch(entity.rpcUrl, {
-      method: 'POST', signal: signal ?? null, headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ jsonrpc: '2.0', method: 'eth_chainId', params: [], id: 1 }),
-    });
-    const chain: unknown = await response.json();
-    if (!response.ok || !isRecord(chain) || typeof chain['result'] !== 'string' ||
-        Number(chain['result']) !== entity.chainId) throw new Error(REAPPOINT);
-  }
-  let encrypted: Awaited<ReturnType<typeof encryptTip>> = null;
-  const result: ProtectionResult = { receipts: [], errors: [...preflightErrors] };
-  if (!prior && !entities.length) return result;
-  for (const url of towers) {
+  const entities: ProtectedEntity[] = [];
+  const nodeErrors: string[] = [];
+  await Promise.all(base.map(async entity => {
     try {
-      const health = await towerHealth(url);
-      if (!isAddress(health.signerAddress)) throw new Error('TOWER_SIGNER_ADDRESS_INVALID');
-      assertCurrent();
-      const selected = prior ? protectionUpdates(entities, url, health.signerAddress, prior) : entities;
-      if (!selected.length) continue;
-      encrypted ??= await encryptTip(xln, env, seed);
-      if (!encrypted) throw new Error('No committed state to protect yet.');
-      const encryptedBundle = encrypted;
-      const { uploads, failures } = await withRuntimeCommittedRead(env, () => {
-        assertCurrent();
-        return xln.buildDelayedLastResortAppointments(
-          {
-            runtimeId: String(env.runtimeId).toLowerCase(),
-            seed,
-            jReplicas: env.state.jReplicas,
-            tower: { url },
-            towerSignerAddress: health.signerAddress,
-            encryptedBundle,
-          },
-          selected,
-        );
+      const resolved = await withTowerDeadline(signal, async nodeSignal => {
+        const response = await fetch(entity.rpcUrl, {
+          method: 'POST', signal: nodeSignal, headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ jsonrpc: '2.0', method: 'eth_chainId', params: [], id: 1 }),
+        });
+        const chain: unknown = await response.json();
+        if (!response.ok || !isRecord(chain) || typeof chain['result'] !== 'string' ||
+            Number(chain['result']) !== entity.chainId) throw new Error('PROTECTION_NODE_CHAIN_MISMATCH');
+        return resolveProtectedEntities(env, seed, fetch, [entity]);
       });
-      // An account that cannot be appointed is reported; the others still upload.
-      for (const failure of failures) {
-        result.errors.push(`${url}: ${failure.entityId}:${failure.counterpartyId}:${failure.error}`);
-      }
-      if (uploads.length === 0 && failures.length === 0) {
-        throw new Error('No eligible signed account proofs. Make a payment and try again.');
-      }
-      for (const { appointment } of uploads) {
-        const scope = appointment.lastResortPayload;
-        if (!scope) throw new Error('APPOINTMENT_LAST_RESORT_PAYLOAD_MISSING');
-        const peer = scope.watch.counterentity;
-        const entity = selected.find(item => item.entityId === scope.watch.watchedEntityId &&
-          item.chainId === scope.watch.chainId && item.allowedCounterparties?.has(peer));
-        const account = entity?.entityState.accounts.get(peer);
-        if (!entity || !account || typeof account.counterpartyDisputeProofProposerIsLeft !== 'boolean') throw new Error(REAPPOINT);
-        const authority = protectionAuthority(entity, peer, health.signerAddress);
-        if (prior && !prior.some(row => row.url === url && row.authority === authority &&
-          row.receipt.lookupKey === appointment.lookupKey && row.windowSeconds === scope.lastResortWindowSeconds)) {
-          throw new Error(REAPPOINT);
-        }
-        await confirmAuthority(entity, peer, url, authority);
-        assertCurrent();
-        const response = await fetch(towerRequestUrl(url, '/api/tower/appointment'), {
-          method: 'PUT', signal: signal ?? null,
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(appointment),
-        });
-        const rawPayload: unknown = await response.json();
-        const errorText = isRecord(rawPayload) && typeof rawPayload['error'] === 'string'
-          ? rawPayload['error']
-          : '';
-        if (!response.ok || !isRecord(rawPayload) || rawPayload['ok'] !== true) {
-          throw new Error(errorText || `HTTP_${response.status}`);
-        }
-        const receipt = acceptProtectionReceipt(rawPayload['receipt'], appointment, health.signerAddress);
-        result.receipts.push({
-          url, authority, proposerIsLeft: account.counterpartyDisputeProofProposerIsLeft,
-          entityId: scope.watch.watchedEntityId,
-          counterparty: scope.watch.counterentity,
-          proofHash: scope.proofBodyHash,
-          proofNonce: scope.proofNonce,
-          windowSeconds: scope.lastResortWindowSeconds,
-          receipt,
-          automaticResponseEnabled: health.sweepEnabled,
-        });
-      }
+      entities.push(...resolved.entities);
+      nodeErrors.push(...resolved.errors);
     } catch (error) {
-      if (prior) throw error;
-      result.errors.push(`${url}: ${error instanceof Error ? error.message : String(error)}`);
+      nodeErrors.push(`${entity.entityId}:${failureText(error)}`);
     }
-  }
-  return result;
+  }));
+  if (!prior && !entities.length) return { receipts: [], ended: [], errors: nodeErrors };
+  // Pairs behind a silent node stay appointed for the next run. Only an answer can end one.
+  const answered = prior?.filter(row => entities.some(entity => entity.entityId === row.entityId) ||
+    !base.some(entity => entity.entityId === row.entityId));
+  let encrypted: ReturnType<typeof encryptTip> | undefined;
+  const appointAt = async (url: string, part: ProtectionResult, towerSignal: AbortSignal): Promise<void> => {
+    const health = await towerHealth(url);
+    if (!isAddress(health.signerAddress)) throw new Error('TOWER_SIGNER_ADDRESS_INVALID');
+    assertCurrent(towerSignal);
+    const { selected, ended } = answered
+      ? protectionUpdates(entities, url, health.signerAddress, answered)
+      : { selected: entities, ended: [] };
+    part.ended.push(...ended);
+    if (!selected.length) return;
+    encrypted ??= encryptTip(xln, env, seed);
+    const encryptedBundle = await encrypted;
+    if (!encryptedBundle) throw new Error('No committed state to protect yet.');
+    const { uploads, failures } = await withRuntimeCommittedRead(env, () => {
+      assertCurrent(towerSignal);
+      return xln.buildDelayedLastResortAppointments(
+        {
+          runtimeId: String(env.runtimeId).toLowerCase(),
+          seed,
+          jReplicas: env.state.jReplicas,
+          tower: { url },
+          towerSignerAddress: health.signerAddress,
+          encryptedBundle,
+        },
+        selected,
+      );
+    });
+    // An account that cannot be appointed is reported; the others still upload.
+    for (const failure of failures) {
+      part.errors.push(`${url}: ${failure.entityId}:${failure.counterpartyId}:${failure.error}`);
+    }
+    if (uploads.length === 0 && failures.length === 0) {
+      throw new Error('No eligible signed account proofs. Make a payment and try again.');
+    }
+    const upload = async (
+      appointment: LastResortTowerAppointmentUpload['appointment'], uploadSignal: AbortSignal,
+    ): Promise<ProtectionReceipt> => {
+      const scope = appointment.lastResortPayload;
+      if (!scope) throw new Error('APPOINTMENT_LAST_RESORT_PAYLOAD_MISSING');
+      const peer = scope.watch.counterentity;
+      const entity = selected.find(item => item.entityId === scope.watch.watchedEntityId &&
+        item.chainId === scope.watch.chainId && item.allowedCounterparties?.has(peer));
+      const account = entity?.entityState.accounts.get(peer);
+      if (!entity || !account || typeof account.counterpartyDisputeProofProposerIsLeft !== 'boolean') throw new Error(REAPPOINT);
+      const authority = protectionAuthority(entity, peer, health.signerAddress);
+      if (prior && !prior.some(row => row.url === url && row.authority === authority &&
+        row.receipt.lookupKey === appointment.lookupKey && row.windowSeconds === scope.lastResortWindowSeconds)) {
+        throw new Error(REAPPOINT);
+      }
+      await confirmAuthority(entity, peer, url, authority);
+      assertCurrent(uploadSignal);
+      const response = await fetch(towerRequestUrl(url, '/api/tower/appointment'), {
+        method: 'PUT', signal: uploadSignal,
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(appointment),
+      });
+      const rawPayload: unknown = await response.json();
+      const errorText = isRecord(rawPayload) && typeof rawPayload['error'] === 'string'
+        ? rawPayload['error']
+        : '';
+      if (!response.ok || !isRecord(rawPayload) || rawPayload['ok'] !== true) {
+        throw new Error(errorText || `HTTP_${response.status}`);
+      }
+      return {
+        url, authority, proposerIsLeft: account.counterpartyDisputeProofProposerIsLeft,
+        entityId: scope.watch.watchedEntityId,
+        counterparty: scope.watch.counterentity,
+        proofHash: scope.proofBodyHash,
+        proofNonce: scope.proofNonce,
+        windowSeconds: scope.lastResortWindowSeconds,
+        receipt: acceptProtectionReceipt(rawPayload['receipt'], appointment, health.signerAddress),
+        automaticResponseEnabled: health.sweepEnabled,
+        ended: false,
+      };
+    };
+    for (const { appointment } of uploads) {
+      try {
+        part.receipts.push(await withTowerDeadline(towerSignal, uploadSignal => upload(appointment, uploadSignal)));
+      } catch (error) {
+        if (towerSignal.aborted || error instanceof ProtectionFrameChanged) throw error;
+        part.errors.push(`${url}: ${failureText(error)}`);
+      }
+    }
+  };
+  const parts = await Promise.all(towers.map(async url => {
+    const part: ProtectionResult = { receipts: [], ended: [], errors: [] };
+    try {
+      await withTowerDeadline(signal, towerSignal => appointAt(url, part, towerSignal), TOWER_RUN_MS);
+    } catch (error) {
+      // A newer frame is no failure: the next renewal starts from it.
+      if (!prior || !(error instanceof ProtectionFrameChanged)) part.errors.push(`${url}: ${failureText(error)}`);
+    }
+    return part;
+  }));
+  return {
+    receipts: parts.flatMap(part => part.receipts),
+    ended: parts.flatMap(part => part.ended),
+    errors: [...nodeErrors, ...parts.flatMap(part => part.errors)],
+  };
 }

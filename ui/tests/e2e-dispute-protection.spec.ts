@@ -21,7 +21,7 @@ test(
   'P6 appointed tower counters a stale signed state while the React wallet is offline and finalizes its full collateral',
   { tag: '@resilience' },
   async ({ page, context, baseURL }, testInfo) => {
-    test.setTimeout(60_000);
+    test.setTimeout(90_000);
     const provider = privateChain(baseURL);
     try {
       const wallet = await enterStack(page);
@@ -54,7 +54,7 @@ test(
       const scope = page.getByTestId('protection-scope');
       await scope.locator('summary').click();
       await expect(scope).toContainText(hubId.toLowerCase());
-      await expect(page.getByTestId('protection-state')).toContainText('No appointments verified');
+      await expect(page.getByTestId('protection-state')).toContainText('No account is appointed yet');
       await flowStep('Appoint the tower to answer disputes.');
       await page.getByTestId('protection-appoint').click();
       await expect(page.getByTestId('protection-state')).toContainText('2 account appointment receipts received', WAIT);
@@ -62,8 +62,11 @@ test(
       const accepted = page.getByTestId('watchtower-coverage-lastresort').locator('details');
       await expect(accepted.filter({ hasText: stale.hash })).toHaveCount(1, WAIT);
 
-      // Leave the appointment screen. The newer proof must reach the tower without a second click.
+      // Leave the appointment screen and reload. The newer proof must reach the tower without a second click.
       await page.getByRole('link', { name: 'Home' }).first().click();
+      await flowStep('Reload the wallet page.');
+      await page.reload();
+      await reopenStack(page, wallet);
       await fundFromHub(page, '25');
       await expect
         .poll(async () => {
@@ -81,6 +84,7 @@ test(
       await expect(accepted.filter({ hasText: latest.hash })).toHaveCount(1, WAIT);
       await expect(accepted.filter({ hasText: stale.hash })).toHaveCount(0);
       await expect(page.getByRole('alert')).toHaveCount(0);
+      await expect(page.getByTestId('protection-notice')).toHaveCount(0);
       const ownerNonce = await provider.getTransactionCount(before.signerId);
       await flowStep('Close the wallet and go offline.');
       await page.close();

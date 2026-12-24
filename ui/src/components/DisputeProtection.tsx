@@ -5,6 +5,7 @@ import { ErrorText } from './ErrorText';
 
 export function DisputeProtection({ towers, seed }: { towers: string[]; seed: string | undefined }) {
   const { receipts, busy, errors } = useProtection();
+  const accepted = receipts.filter(row => !row.ended).length;
   const env = getEmbeddedEnv();
   const accounts = env && seed ? protectionAccounts(env) : [];
   return (
@@ -14,7 +15,7 @@ export function DisputeProtection({ towers, seed }: { towers: string[]; seed: st
       </h3>
       <p className="note">
         Only you can respond in the first half. Your tower can help in the second.
-        While unlocked, this wallet sends updated proofs for accepted accounts.
+        While it is open, this wallet sends updated proofs for accepted accounts, also after a reload.
         New accounts, permission changes and expired receipts require another appointment.
       </p>
       {accounts.length > 0 && (
@@ -24,9 +25,9 @@ export function DisputeProtection({ towers, seed }: { towers: string[]; seed: st
         </details>
       )}
       <p className="note" data-testid="protection-state">
-        {receipts.length
-          ? `${receipts.length} account appointment receipts received`
-          : 'No appointments verified in this session'}
+        {accepted
+          ? `${accepted} account appointment receipts received`
+          : 'No account is appointed yet'}
         . A receipt confirms acceptance, not a successful Jurisdiction response.
       </p>
       <button
@@ -47,7 +48,7 @@ export function DisputeProtection({ towers, seed }: { towers: string[]; seed: st
       {receipts.map(row => (
         <details key={`${row.url}:${row.receipt.lookupKey}`} style={{ marginTop: 12 }}>
           <summary>
-            Account proof #{row.proofNonce} · {row.url}
+            {row.ended ? 'Stopped · ' : ''}Account proof #{row.proofNonce} · {row.url}
           </summary>
           <dl className="note" style={{ overflowWrap: 'anywhere' }}>
             <dt>Automatic response</dt>

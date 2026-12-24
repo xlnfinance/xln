@@ -7,15 +7,20 @@ import {
   setRuntimeDeliveryReady,
 } from '@xln/core/node/api/public/runtime-public';
 import { createEmptyEnv, startRuntimeLoop, stopRuntimeLoopAndWait } from '@xln/core/runtime';
-import { getRuntimeCommandReadiness } from '@xln/core/runtime/replica/lifecycle';
+import { ensureRuntimeInfrastructure } from '@xln/core/runtime/envelope/replica-envelope';
+import { getRuntimeCommandReadiness, transitionRuntimeLifecycle } from '@xln/core/runtime/replica/lifecycle';
+import { addReplica, addr, entity, makeJurisdiction, makeState } from '../../../core/__tests__/helpers/cross-j';
 import {
   assertNodeFollowsChain,
   chainSyncText,
   claimChainCatchupOwnership,
   createChainCatchupProbe,
   isChainCatchupCancelled,
+  networkFault,
   openAfterChainCatchup,
+  openEachNetwork,
   type ChainSyncView,
+  type NetworkOpening,
 } from './chain-catchup';
 
 type DrainStatus = ReturnType<typeof getJWatcherDrainStatus>;
@@ -338,4 +343,101 @@ test('a node that stopped following its chain is refused, one that follows is no
   expect(() => assertNodeFollowsChain('Ethereum', now / 1000 - 60, now)).not.toThrow();
   expect(() => assertNodeFollowsChain('Ethereum', now / 1000 - 3_600, now)).toThrow('60 minutes behind');
   expect(() => assertNodeFollowsChain('Ethereum', 0, now)).toThrow('Check the clock');
+});
+
+/** Two networks behind the fence of a running wallet; the test plays the nodes. */
+const twoNetworks = () => {
+  const env = createEmptyEnv(`chain-catchup-networks-${process.pid}-${Date.now()}-${Math.random()}`);
+  env.quietRuntimeLogs = true;
+  transitionRuntimeLifecycle(ensureRuntimeInfrastructure(env), 'running');
+  const owners = { Ethereum: entity('11'), Tron: entity('22') };
+  addReplica(env, makeState(owners.Ethereum, addr('41'), makeJurisdiction('Ethereum', 31_337, 'd1', 'e1')), addr('41'));
+  addReplica(env, makeState(owners.Tron, addr('42'), makeJurisdiction('Tron', 31_338, 'd2', 'e2')), addr('42'));
+  setRuntimeDeliveryReady(env, false);
+  const ready = (...entityIds: string[]): boolean => getRuntimeCommandReadiness(env, {
+    runtimeTxs: [], entityInputs: entityIds.map(entityId => ({ entityId, signerId: addr('41'), entityTxs: [] })),
+  }).ready;
+  const published: (readonly ChainSyncView[])[] = [];
+  const open = (nodes: Pick<NetworkOpening, 'capture' | 'opened' | 'pause'>): Promise<void> =>
+    openEachNetwork({ setRuntimeDeliveryReady }, env, ['Ethereum', 'Tron'], () => true, {
+      ...nodes,
+      wait: async probe => {
+        expect(probe()).toBe(true);
+      },
+      startTransport: () => {},
+      publish: views => {
+        published.push(views);
+      },
+    });
+  return { env, owners, ready, published, open };
+};
+
+test('one dead node holds back only its own network, which opens by itself when the node is back', async () => {
+  const { env, owners, ready, published, open } = twoNetworks();
+  const paused = Promise.withResolvers<void>();
+  const again = Promise.withResolvers<void>();
+  const ethereum = Promise.withResolvers<void>();
+  const opened: string[] = [];
+  let asked = 0;
+  const opening = open({
+    capture: async (name, show) => {
+      if (name === 'Tron') {
+        asked += 1;
+        if (asked === 1) throw new Error('could not detect network');
+        // A node far behind its chain answers, and is no better than a dead one.
+        if (asked === 2) assertNodeFollowsChain(name, Date.now() / 1000 - 3_590);
+      }
+      return () => {
+        show(null);
+        return true;
+      };
+    },
+    opened: async name => {
+      opened.push(name);
+      if (name === 'Ethereum') ethereum.resolve();
+    },
+    pause: () => {
+      paused.resolve();
+      return again.promise;
+    },
+  });
+  await Promise.all([paused.promise, ethereum.promise]);
+  expect(opened).toEqual(['Ethereum']);
+  expect(ready(owners.Ethereum)).toBe(true);
+  expect(ready(owners.Tron)).toBe(false);
+  expect(ready(owners.Ethereum, owners.Tron)).toBe(false);
+  const silent: ChainSyncView = { state: 'silent', jurisdiction: 'Tron', reason: null };
+  expect(published.at(-1)).toEqual([silent]);
+  expect(networkFault(env, owners.Tron, [silent])).toEqual(silent);
+  expect(networkFault(env, owners.Ethereum, [silent])).toBeUndefined();
+  again.resolve();
+  await opening;
+  expect(asked).toBe(3);
+  expect(opened).toEqual(['Ethereum', 'Tron']);
+  expect(ready(owners.Ethereum, owners.Tron)).toBe(true);
+  expect(published.at(-1)).toEqual([]);
+  const texts = published.flat().map(view => chainSyncText(view));
+  expect(texts.some(text => text.startsWith('The Tron node gives no usable answer.'))).toBe(true);
+  expect(texts.some(text => text.startsWith('The Tron node is 60 minutes behind'))).toBe(true);
+});
+
+test('a failure of the wallet itself ends the catch-up, and no node is asked again', async () => {
+  const { open } = twoNetworks();
+  const again = Promise.withResolvers<void>();
+  const asked: string[] = [];
+  const failure = await open({
+    capture: async name => {
+      asked.push(name);
+      if (name === 'Tron') throw new Error('could not detect network');
+      return () => true;
+    },
+    opened: async () => {
+      throw new Error('WALLET_BROKEN');
+    },
+    pause: () => again.promise,
+  }).then(() => null, (error: unknown) => error);
+  expect(failure).toEqual(new Error('WALLET_BROKEN'));
+  again.resolve();
+  await new Promise<void>(resolve => setImmediate(() => resolve()));
+  expect(asked).toEqual(['Ethereum', 'Tron']);
 });

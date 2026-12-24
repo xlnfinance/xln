@@ -119,6 +119,8 @@ export const createRuntimeCommandApi = (dependencies: RuntimeCommandDependencies
           entityTxs: txs,
         }];
       });
+    // Both legs must be open: a network behind the j-catchup fence refuses the whole pair.
+    assertRuntimeCommandReady(env, { runtimeTxs: [], entityInputs });
     dependencies.enqueueRuntimeInputs(
       env,
       entityInputs,

@@ -7,6 +7,7 @@ import type {
   RuntimeAdapterReadQuery,
 } from '@xln/core/node/api/runtime-adapter/types';
 import type { RuntimeReplica } from '@xln/core/node/api/public/runtime-module';
+import { silentEntityIds } from '@xln/core/runtime/replica/lifecycle';
 import { getXLN } from './xln-loader';
 import { useApp } from './store';
 import { restoreFreshRuntime, type RuntimeRecoveryCandidate } from './restore';
@@ -68,19 +69,26 @@ function attach(adapter: RuntimeAdapter, endpoint = 'embedded'): void {
       { mode: adapter.mode, authLevel: adapter.authLevel, runtimeId: adapter.runtimeId, endpoint },
       confirmedTarget,
     );
+    const entityId = useApp.getState().activeEntityId;
+    // The screens act for the active Entity: it waits while its own network does not answer.
+    const waits = Boolean(adapter.commandReady && currentEnv && entityId && silentEntityIds(currentEnv).has(entityId.toLowerCase()));
     useApp.getState().setAdapterState({
       status: adapter.status,
       height: adapter.currentHeight,
-      commandReady: adapter.commandReady,
-      commandReadyReason: adapter.commandReadyReason,
+      commandReady: adapter.commandReady && !waits,
+      commandReadyReason: waits ? 'j-catchup' : adapter.commandReadyReason,
       operatorRuntimeId: confirmedTarget ? adapter.runtimeId : '',
     });
   };
   const offChange = adapter.onChange(() => push());
   const offStatus = adapter.onStatus(() => push());
+  const offEntity = useApp.subscribe((state, previous) => {
+    if (state.activeEntityId !== previous.activeEntityId) push();
+  });
   detach = () => {
     offChange();
     offStatus();
+    offEntity();
   };
   push();
 }
@@ -95,7 +103,7 @@ export function disconnectAdapter(): void {
   // Entity selection and external catalog belong to this connection; a new adapter must not inherit them.
   useApp.getState().setActiveEntityId(null);
   useApp.getState().setExternalWallet(null);
-  useApp.getState().setChainSync(null);
+  useApp.getState().setChainSync([]);
   useApp.getState().setAdapterState({
     status: 'disconnected',
     height: 0,

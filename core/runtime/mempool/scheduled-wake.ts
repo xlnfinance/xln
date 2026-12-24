@@ -23,6 +23,7 @@ import { cloneEntityBftQC } from '../../entity/consensus/leader/bft-votes';
 import { getNextAuthority } from '../../entity/consensus/authority/board-activation';
 import { getMemberSyncDueAt } from '../../entity/consensus/authority/member-sync';
 import { boardSyncInput } from '../delivery/topology/board-sync';
+import { silentEntityIds } from '../replica/lifecycle';
 
 type DeadlineEntry = {
   dueAt: number;
@@ -175,6 +176,8 @@ const pendingLeaderTimeout = (
 };
 
 const nextReplicaDeadline = (env: RuntimeReplica, replica: EntityReplica): number | null => {
+  // A due hook of a silent network waits: it would sign over old chain state (setRuntimeDeliveryReady).
+  if (silentEntityIds(env).has(replica.entityId.toLowerCase())) return null;
   if (replica.memberSync) return getMemberSyncDueAt(env, replica);
   const leaderTimeout = pendingLeaderTimeout(env, replica)?.dueAt ?? Infinity;
   const { replica: authorityReplica } = getNextAuthority(env, replica);

@@ -12,12 +12,12 @@ export function useRecoverySync(): void {
 	const vaultId = useApp(state => state.activeVaultId);
 	const seed = useApp(state => (vaultId ? state.sessionSeeds[vaultId] : undefined));
 	useEffect(() => {
-		// Synchronous invalidation also covers lock and unlock in a single render.
+		// Synchronous invalidation also covers lock and unlock in a single render. The appointments stay saved.
 		const unsubscribe = useApp.subscribe((next, previous) => {
-			if (next.sessionSeeds !== previous.sessionSeeds || next.activeVaultId !== previous.activeVaultId ||
-				next.activeEntityId !== previous.activeEntityId) stopProtection();
+			if (next.sessionSeeds !== previous.sessionSeeds || next.activeVaultId !== previous.activeVaultId) stopProtection();
 		});
 		window.addEventListener(RECOVERY_CHANGED, checkProtectionScope);
+		void syncProtection();
 		const timer = setInterval(() => void syncProtection(), 5_000);
 		return () => {
 			unsubscribe();

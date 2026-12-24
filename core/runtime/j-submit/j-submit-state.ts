@@ -8,6 +8,7 @@ import { needsAnotherDevice } from '../../jurisdiction/adapter/operations/backlo
 import { batchOpCount, cloneJBatch } from '../../jurisdiction/machine/batch';
 import { safeStringify } from '../../protocol/serialization';
 import { getWallClockMs } from '../../support/time';
+import { silentEntityIds, touchesSilentEntity } from '../replica/lifecycle';
 import {
   ENTITY_J_SUBMIT_RETRY_MS,
   isEntityActiveLeader,
@@ -56,6 +57,7 @@ export const collectBoardsBehindChain = (env: RuntimeReplica): Map<string, numbe
 };
 
 export const isBoardInputFenced = (env: RuntimeReplica, { jTxs }: JInput): boolean => {
+  if (touchesSilentEntity(silentEntityIds(env), jTxs)) return true;
   const behind = env.infrastructure?.boardsBehindChain;
   if (!behind?.size) return false;
   return jTxs.some(({ entityId }) => {

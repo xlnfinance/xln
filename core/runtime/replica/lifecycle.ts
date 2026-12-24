@@ -54,6 +54,40 @@ export const haltRuntimeRequiresOperator = (
   for (const callback of state.runtimeHaltCallbacks ?? []) callback();
 };
 
+const NO_ENTITY: ReadonlySet<string> = new Set();
+
+/**
+ * Entities of the networks that stay behind the j-catchup fence while it is open for the others.
+ * Their J state may be days old, so nothing may be signed over it: their commands, peer input,
+ * due hooks and chain submissions wait. No other Entity waits for them.
+ */
+export const silentEntityIds = (env: RuntimeReplica): ReadonlySet<string> => {
+  const names = env.infrastructure?.silentJurisdictions;
+  if (!names?.size) return NO_ENTITY;
+  const silent = new Set<string>();
+  for (const { entityId, state } of env.state.eReplicas.values()) {
+    if (names.has(state.config.jurisdiction?.name ?? '')) silent.add(entityId.toLowerCase());
+  }
+  return silent;
+};
+
+/** One leg is enough: the pair of a swap between networks commits whole or not at all. */
+export const touchesSilentEntity = (
+  silent: ReadonlySet<string>,
+  inputs: readonly { entityId: string }[] = [],
+): boolean => silent.size > 0 && inputs.some(({ entityId }) => silent.has(entityId.toLowerCase()));
+
+/**
+ * A persistence pause can stop the release of held inbound input; all later input then queues
+ * behind the rest. Input that only waits for its silent network holds back nothing else.
+ */
+export const isInboundReleaseStopped = (env: RuntimeReplica): boolean => {
+  const held = env.infrastructure?.fencedInboundEntityInputs;
+  if (!held) return false;
+  const silent = silentEntityIds(env);
+  return held.entries.some(({ inputs }) => !touchesSilentEntity(silent, inputs));
+};
+
 export type RuntimeCommandReadiness =
   | { ready: true; reason: null }
   | { ready: false; reason: string };
@@ -77,7 +111,10 @@ export const getRuntimeCommandReadiness = (env: RuntimeReplica, input?: RuntimeI
   if (state.persistencePaused === true || state.persistenceQuiescing === true) {
     return { ready: false, reason: 'persistence-fenced' };
   }
-  if (state.entityInputsReady === false && !(input && isJCatchupBootstrapInput(input))) {
+  if (
+    (state.entityInputsReady === false && !(input && isJCatchupBootstrapInput(input))) ||
+    touchesSilentEntity(silentEntityIds(env), input?.entityInputs)
+  ) {
     return { ready: false, reason: 'j-catchup' };
   }
   return { ready: true, reason: null };

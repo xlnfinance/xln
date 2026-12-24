@@ -6,6 +6,7 @@ import { safeStringify } from '../../protocol/serialization';
 import type { JInput } from '../../jurisdiction/machine/input';
 import type { JAdapterFailure, JTx } from '../../types/jurisdiction-runtime';
 import type { RuntimeReplica, RuntimeTx } from '../types';
+import { silentEntityIds, touchesSilentEntity } from '../replica/lifecycle';
 
 export type GovernanceJTx = Extract<JTx, { type: 'entityRegistryProposeControlBoard' }>;
 type GovernanceResultTx = Extract<RuntimeTx, { type: 'recordGovernanceJSubmitResult' }>;
@@ -121,7 +122,10 @@ export const governanceAttemptIsDue = (jTx: GovernanceJTx, now: number): boolean
 
 export const getNextGovernanceSubmitTimestamp = (env: RuntimeReplica): number | null => {
   let next = Infinity;
+  const silent = silentEntityIds(env);
   for (const input of env.infrastructure?.pendingCommittedJOutbox ?? []) {
+    // Held until its network opens; its due time would wake the loop without end.
+    if (touchesSilentEntity(silent, input.jTxs)) continue;
     for (const jTx of input.jTxs) {
       if (!isGovernanceJTx(jTx)) continue;
       const attempt = requireCanonicalGovernanceAttempt(input.jurisdictionName, jTx);

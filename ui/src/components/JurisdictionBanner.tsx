@@ -25,16 +25,17 @@ export function JurisdictionBanner({ wallet }: { wallet: WalletView }) {
           {touring ? 'Close tutorial' : 'Tutorial'}
         </button>
       </div>
-      {chainSync && (
+      {chainSync.map((view, index) => (
         <p
-          className={`state ${chainSync.state === 'syncing' ? 'st-inflight' : 'st-dispute'}`}
+          key={index}
+          className={`state ${view.state === 'syncing' ? 'st-inflight' : 'st-dispute'}`}
           role="status"
           data-testid="chain-sync"
-          data-state={chainSync.state}
+          data-state={view.state}
         >
-          {chainSyncText(chainSync)}
+          {chainSyncText(view)}
         </p>
-      )}
+      ))}
       <details className="jurisdiction-stack" data-testid="jurisdiction-stack">
         <summary>Network details</summary>
         <p>This Jurisdiction enforces the rules. Each stack has its own contracts and governance.</p>

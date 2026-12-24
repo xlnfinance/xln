@@ -264,9 +264,9 @@ type AppState = {
   height: number;
   commandReady: boolean;
   commandReadyReason: string | null;
-  /** Shown while the j-catchup fence is closed; null once every chain drained. */
-  chainSync: ChainSyncView | null;
-  setChainSync: (view: ChainSyncView | null) => void;
+  /** One view for every network behind the j-catchup fence; empty once every chain drained. */
+  chainSync: readonly ChainSyncView[];
+  setChainSync: (views: readonly ChainSyncView[]) => void;
   /** Entities whose first hub Account this session is opening right now. */
   openingFirstHub: readonly string[];
   setOpeningFirstHub: (entityIds: readonly string[]) => void;
@@ -433,7 +433,7 @@ export const useApp = create<AppState>((set, get) => ({
   height: 0,
   commandReady: false,
   commandReadyReason: null,
-  chainSync: null,
+  chainSync: [],
   setChainSync: chainSync => set({ chainSync }),
   openingFirstHub: [],
   setOpeningFirstHub: openingFirstHub => set({ openingFirstHub }),

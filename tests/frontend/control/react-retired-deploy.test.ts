@@ -42,6 +42,7 @@ test('a retired testnet deploy drops React chain state and keeps vault keys and 
     'xln-deploy-version': 'old',
     'xln-deploy-ephemeral': '1',
     'xln-jmachines': 'old chain',
+    'xln-ui-protection:alice': 'appointments of the old chain',
     'xln-ui-recovery': 'old tower',
     'xln-ui-backups': 'backup of the old chain',
     'other-app': 'keep',

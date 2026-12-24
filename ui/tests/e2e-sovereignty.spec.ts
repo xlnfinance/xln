@@ -71,7 +71,7 @@ test(
     await expect(page.getByTestId('sovereignty-watchtower')).toHaveAttribute('data-covered', 'no');
     await expect(page.getByTestId('watchtower-state')).toHaveText(NOT_BACKED_UP);
     await expect(page.getByTestId('watchtower-coverage-lastresort')).toContainText(
-      'No appointments verified in this session',
+      'No account is appointed yet',
     );
     await flowStep('Add a tower.');
     await page.getByTestId('watchtower-url').fill(TOWER_URL);

@@ -17,6 +17,11 @@ export type ChainSyncView = {
   state: 'history-conflict';
   conflicts: { jurisdiction: string; block: number }[];
 } | {
+  /** Its node gives no usable answer; `reason` says more when the wallet knows it. */
+  state: 'silent';
+  jurisdiction: string;
+  reason: string | null;
+} | {
   state: 'stopped';
   error: string;
 };
@@ -48,11 +53,14 @@ export const claimChainCatchupOwnership = (ownsSession: () => boolean): (() => b
 
 const MAX_NODE_LAG_MINUTES = 10;
 
+/** Its message is written for the person. */
+class NodeBehindChainError extends Error {}
+
 /** A node that stopped following its chain still answers, and hides a dispute from a wallet that goes live on it. */
 export const assertNodeFollowsChain = (network: string, tipSeconds: number, nowMs = Date.now()): void => {
   const minutes = (nowMs / 1000 - tipSeconds) / 60;
   if (minutes > MAX_NODE_LAG_MINUTES)
-    throw new Error(`The ${network} node is ${Math.ceil(minutes).toLocaleString('en-US')} minutes behind this device's clock. Check the clock, or choose another RPC in Settings.`);
+    throw new NodeBehindChainError(`The ${network} node is ${Math.ceil(minutes).toLocaleString('en-US')} minutes behind this device's clock. Check the clock, or choose another RPC in Settings.`);
 };
 
 const authenticatedThrough = (status: DrainStatus): number =>
@@ -128,21 +136,43 @@ export const createChainCatchupProbe = (
   };
 };
 
+/** What keeps the network of this Entity closed; an ordinary sync is no fault. */
+export const networkFault = (
+  env: RuntimeReplica,
+  entityId: string,
+  views: readonly ChainSyncView[],
+): ChainSyncView | undefined => {
+  const owner = Array.from(env.state.eReplicas.values())
+    .find(replica => replica.entityId.toLowerCase() === entityId.toLowerCase());
+  const network = owner?.state.config.jurisdiction?.name ?? '';
+  return views.find(view => {
+    if (view.state === 'syncing') return false;
+    if (view.state === 'stopped') return true;
+    return view.state === 'history-conflict'
+      ? view.conflicts.some(conflict => conflict.jurisdiction === network)
+      : view.jurisdiction === network;
+  });
+};
+
 /** Pending finality or a durable cursor can block completion too, so a stall names no single cause. */
 export const chainSyncText = (view: ChainSyncView): string => {
   if (view.state === 'stopped') {
-    return `Chain sync stopped, so new payments stay paused. Reopen the wallet to retry. (${view.error})`;
+    return `Chain sync stopped, so payments on a network that is not open yet stay paused. Reopen the wallet to retry. (${view.error})`;
   }
   if (view.state === 'history-conflict') {
     const positions = view.conflicts.map(({ jurisdiction, block }) =>
       `${jurisdiction} at block ${block.toLocaleString('en-US')}`,
     ).join(', ');
-    return `The connected network disagrees with this wallet’s finalized history (${positions}). Payments are paused. Check the network and RPC in Settings. Your saved wallet data is preserved.`;
+    return `The connected network disagrees with this wallet’s finalized history (${positions}). Payments there are paused. Check the network and RPC in Settings. Your saved wallet data is preserved.`;
+  }
+  if (view.state === 'silent') {
+    const cause = view.reason ?? `The ${view.jurisdiction} node gives no usable answer. If this lasts, choose another RPC in Settings.`;
+    return `${cause} This pauses only payments on ${view.jurisdiction}; your last signed balance there is saved on this device. The wallet asks again by itself.`;
   }
   const position = `${view.jurisdiction}: block ${view.through.toLocaleString('en-US')} of ${view.target.toLocaleString('en-US')}`;
   return view.state === 'stalled'
-    ? `Chain sync is not progressing. ${position}. Payments stay paused.`
-    : `Syncing ${position}. Payments open when sync completes.`;
+    ? `Chain sync is not progressing. ${position}. Payments there stay paused.`
+    : `Syncing ${position}. Payments there open when sync completes.`;
 };
 
 /**
@@ -150,7 +180,8 @@ export const chainSyncText = (view: ChainSyncView): string => {
  * drain, for the owning session. The transport starts first, still behind the
  * fence (inbound stays held, readiness stays closed), as hubs and the market
  * maker do: opening wakes the writer, and that wake must never find committed
- * outputs with no transport to send them.
+ * outputs with no transport to send them. `stillClosed` names the networks
+ * whose Entities stay behind the fence.
  */
 export const openAfterChainCatchup = async (
   xln: Pick<XLNModule, 'setRuntimeDeliveryReady'>,
@@ -159,10 +190,77 @@ export const openAfterChainCatchup = async (
   owns: () => boolean,
   wait: (probe: () => boolean) => Promise<void>,
   startTransport: () => void | Promise<void>,
+  stillClosed: () => ReadonlySet<string> = () => new Set(),
 ): Promise<void> => {
   await wait(probe);
   assertSessionOwned(owns);
   await startTransport();
   assertSessionOwned(owns);
-  xln.setRuntimeDeliveryReady(env, true);
+  xln.setRuntimeDeliveryReady(env, true, stillClosed());
+};
+
+export type NetworkOpening = Readonly<{
+  /** Asks the node for its final block and returns the drain probe; throws while the node gives no usable answer. */
+  capture: (name: string, show: (view: ChainSyncView | null) => void, owns: () => boolean) => Promise<() => boolean>;
+  wait: (probe: () => boolean) => Promise<void>;
+  startTransport: () => void | Promise<void>;
+  /** One view for every network that is not open yet. */
+  publish: (views: readonly ChainSyncView[]) => void;
+  /** Runs once for each network, right after it opened. */
+  opened: (name: string) => Promise<void>;
+  /** The pause before a silent network is asked again. */
+  pause: () => Promise<void>;
+}>;
+
+/**
+ * Every network opens by itself: the first one that caught up opens the fence, and the Entities of
+ * the others stay behind it until their own network has caught up too. A silent network is shown
+ * and asked again, so a dead node or a halted chain holds back nothing but itself. A failure of
+ * the wallet itself ends the catch-up of every network that is not open yet.
+ */
+export const openEachNetwork = async (
+  xln: Pick<XLNModule, 'setRuntimeDeliveryReady'>,
+  env: RuntimeReplica,
+  names: readonly string[],
+  owns: () => boolean,
+  network: NetworkOpening,
+): Promise<void> => {
+  const closed = new Set(names);
+  const views = new Map<string, ChainSyncView>();
+  let ended = false;
+  const active = (): boolean => !ended && owns();
+  const show = (name: string, view: ChainSyncView | null): void => {
+    if (view) views.set(name, view);
+    else views.delete(name);
+    network.publish(names.flatMap(other => views.get(other) ?? []));
+  };
+  const answerOf = async (name: string): Promise<() => boolean> => {
+    for (;;) {
+      try {
+        return await network.capture(name, view => show(name, view), active);
+      } catch (error) {
+        assertSessionOwned(active);
+        console.warn(`[chain-catchup] the ${name} node gives no usable answer and is asked again`, error);
+        show(name, {
+          state: 'silent',
+          jurisdiction: name,
+          reason: error instanceof NodeBehindChainError ? error.message : null,
+        });
+        await network.pause();
+        assertSessionOwned(active);
+      }
+    }
+  };
+  try {
+    await Promise.all(names.map(async name => {
+      const probe = await answerOf(name);
+      await openAfterChainCatchup(xln, env, probe, active, network.wait, network.startTransport, () => {
+        closed.delete(name);
+        return new Set(closed);
+      });
+      await network.opened(name);
+    }));
+  } finally {
+    ended = true;
+  }
 };
