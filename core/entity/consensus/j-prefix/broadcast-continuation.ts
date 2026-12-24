@@ -1,7 +1,7 @@
 import type { EntityOutput, EntityState } from '../../types';
 import { hasJBatchWork } from '../../../jurisdiction/machine/batch';
 
-const isPureSelfJBroadcast = (output: EntityOutput, selfEntityId: string): boolean =>
+export const isPureSelfJBroadcast = (output: EntityOutput, selfEntityId: string): boolean =>
   output.entityId.toLowerCase() === selfEntityId.toLowerCase()
   && output.entityTxs?.length === 1
   && output.entityTxs[0]?.type === 'j_broadcast';

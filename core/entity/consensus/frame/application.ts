@@ -15,6 +15,7 @@ import {
 import { shortHash, shortId, shortOrder } from '../../../support/logger';
 import { cumulativeMarksToPhases } from '../../../support/performance/profile';
 import { countOp } from '../../../support/performance/op-counters';
+import { hasJBatchWork } from '../../../jurisdiction/machine/batch';
 import { getEntityFrameJRangeBudgetError } from '../../../jurisdiction/machine/range-budget';
 import {
   entityTokenUsdAnchors,
@@ -94,7 +95,7 @@ import { invalidateEntityAccountCommitment } from '../state-root';
 import type { ApplyEntityTxsInOrderContext } from './application-types';
 import { earliestNextFrameTimestamp } from './lineage';
 import { validateEntityInfraContext } from './infra-context-validation';
-import { filterEntityFrameBroadcastContinuations } from '../j-prefix/broadcast-continuation';
+import { filterEntityFrameBroadcastContinuations, isPureSelfJBroadcast } from '../j-prefix/broadcast-continuation';
 import { releasedSamePairs } from '../../tx/handlers/account/orderbook/same/ack-resume';
 import { applyEntityTxReturnedEffects, applyLocalAccountEffects } from './tx-effects';
 import { demandSavingsRenewals } from '../../../books/lend/renewals';
@@ -104,6 +105,7 @@ import { buildChangedEntityProfileHashToSign, computeEntityProfileHash } from '.
 
 import { entityFrameProfileEnabled, entityFrameSlowMs } from './profile';
 import { entityLog } from '../entity-log';
+import { isSingleSignerBoard } from '../config-validation';
 import { admitOrderbookOfferForMatching } from '../account/orderbook-admission';
 import { applyCrossJurisdictionOrderbookFill } from '../../tx/handlers/cross-j/fill';
 import {
@@ -495,6 +497,34 @@ const commitStagedContinuationEffects = (
     parent.collectedHashes.push(hashInfo);
     if (!existing) parent.collectedHashManifest.set(hashInfo.hash, { type: hashInfo.type, context: hashInfo.context });
   }
+};
+
+/**
+ * A board of several signers sends the batch that its frame asks for in that same frame, as a scheduled wake does.
+ * A second frame would need every signature again, and by then a signer can be away: an answer to a dispute, already
+ * agreed, would miss its day. The board that signs this frame signs the batch hash with it.
+ */
+const broadcastSharedBoardDraft = async (
+  context: ApplyEntityTxsInOrderContext,
+  state: EntityState,
+): Promise<EntityState> => {
+  if (isSingleSignerBoard(state.config)) return state;
+  const others = context.allOutputs.filter(output => !isPureSelfJBroadcast(output, state.entityId));
+  if (others.length === context.allOutputs.length) return state;
+  context.allOutputs.splice(0, context.allOutputs.length, ...others);
+  if (state.jBatchState?.sentBatch) {
+    // A later step of this frame has sent a batch. What is left goes out when that one ends.
+    if (hasJBatchWork(state.jBatchState)) state.jBatchState.autoBroadcastDraft = true;
+    return state;
+  }
+  return applyEntityTxsInOrder({
+    ...context,
+    entityTxs: [{ type: 'j_broadcast', data: {} }],
+    currentEntityState: state,
+    authorizedCommand: undefined,
+    authorizedCollective: true,
+    authorizedRuntimeOutput: undefined,
+  });
 };
 
 const materializeSettlementContinuation = async (
@@ -1741,6 +1771,7 @@ const applyEntityFrameWithIsolation = async (
   working.currentEntityState = await applyEntityTxsInOrder(working.context);
   markRuntimeEntityFramePhase(env, 'apply.entity.frame.settlement');
   working.currentEntityState = await materializeSettlementContinuation(working.context, working.currentEntityState);
+  working.currentEntityState = await broadcastSharedBoardDraft(working.context, working.currentEntityState);
   working.markFrameProfile('entityTxLoop');
   markRuntimeEntityFramePhase(env, 'apply.entity.frame.books');
   const accountStage = working.context.env.accountAuthorityEntityStage;

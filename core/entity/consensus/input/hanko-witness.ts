@@ -121,6 +121,8 @@ const requireDraftWitness = (
         `received=${entry.type}@${entry.entityHeight}`,
       );
     }
+    // A new board signs retained hashes again in this very frame, and its Hanko replaces that of the replaced board.
+    if (entry.entityHeight === entityHeight) return entry.hanko;
     if (entry.hanko !== existing) {
       throw new Error(
         `HANKO_WITNESS_VALUE_MISMATCH:hash=${hash}:type=${type}:entityHeight=${entry.entityHeight}`,
@@ -198,7 +200,11 @@ const attachAccountInputHankos = (
       entityHeight,
       boardHankoRefresh.frameHanko,
     );
-    if (accountForWrite) accountForWrite.currentFrameHanko = boardHankoRefresh.frameHanko;
+    // An open proposal keeps this slot. Its own Hankos were attached before the outputs.
+    if (accountForWrite) {
+      accountForWrite.currentFrameHanko = accountForWrite.pendingAccountInput?.proposal.frameHanko
+        ?? boardHankoRefresh.frameHanko;
+    }
     attached += 1;
   }
   const ack = accountInputAck(input);

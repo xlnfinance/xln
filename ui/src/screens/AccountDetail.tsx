@@ -8,6 +8,7 @@ import { HOME, PageHead } from '../components/PageHead';
 import { Icon } from '../components/Icons';
 import { AccountRuler } from '../components/rcpan/AccountRuler';
 import { SettlementCard } from '../components/account/SettlementCard';
+import { DisputeInProgress } from '../components/account/DisputeInProgress';
 import { ManageSheet, type AccountManagePreview, type ManageTab } from '../components/account/ManageSheet';
 import { FrameHistory } from '../components/account/FrameHistory';
 import { useApp } from '../runtime/store';
@@ -45,6 +46,7 @@ export function AccountDetail() {
 	const label = account?.label ?? 'Account';
 	const disputePhase = account?.dispute ?? 'none';
 	const paymentsFrozen = disputePhase !== 'none';
+	const board = wallet.frame?.activeEntity?.core;
 
 	const [extending, setExtending] = useState<false | 'limits' | 'token'>(false);
 	const snapshot = account?.doc.creditorPolicy;
@@ -173,9 +175,7 @@ export function AccountDetail() {
 					Dispute finalized. This account is permanently closed.
 				</p>
 			) : disputePhase === 'active' ? (
-				<p role="status" className="state st-dispute" style={{ marginBottom: 14 }} data-testid="account-dispute-state">
-					Dispute in progress in the Jurisdiction. Sending and receiving are paused.
-				</p>
+				<DisputeInProgress board={board?.entityId?.toLowerCase() === wallet.entityId ? board.config : undefined} signerId={wallet.signerId} />
 			) : disputePhase === 'queued' ? (
 				<div className="state st-dispute" style={{ marginBottom: 14, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }} data-testid="account-dispute-state">
 					<span role="status">Dispute start queued in your Jurisdiction batch. Sending and receiving are paused.</span>

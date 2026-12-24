@@ -1,5 +1,5 @@
 import type { AccountBoardHankoRefreshMigration, AccountDisputeHanko, AccountReplica } from '../../../types/account';
-import type { EntityInput, EntityState, HashToSign } from '../../types';
+import type { EntityInput, EntityOutput, EntityState, HashToSign } from '../../types';
 import type { CertifiedBoardNodeStore } from '../../../types/entity-board-registry';
 import { resolveObserverCertifiedBoardRecord } from '../../../jurisdiction/machine/board-registry';
 import type { JurisdictionEvent } from '../../../types/jurisdiction-events';
@@ -9,9 +9,11 @@ import { buildAccountEntityOutput } from '../j-events-htlc/cross-j-outputs';
 import { createStructuredLogger } from '../../../support/logger';
 import { EntityAccountCandidateMap, getEntityAccountForWrite } from '../../state/persistent-account-map';
 import {
+  cloneIsolatedAccountInput,
   copyAccountDisputeConfig,
   copyAccountStateDomain,
 } from '../../../protocol/state/account-input-clone';
+import { openAccountProposal } from '../../../account/consensus/dispute/policy';
 import { applyEntityAccountEnvelopeUpdate } from '../../account-envelope-update';
 import type { EntityRuntimeContext } from '../../runtime-context';
 
@@ -24,7 +26,7 @@ export type BoardHankoRefreshActivation = {
 };
 
 export type BoardRotationHankoRefreshDrafts = {
-  outputs: EntityInput[];
+  outputs: EntityOutput[];
   hashesToSign: HashToSign[];
   accountMigrations: BoardRotationAccountMigration[];
   hasMore: boolean;
@@ -38,7 +40,7 @@ export type BoardRotationAccountMigration = {
 };
 
 type AccountHankoRefreshDraft = {
-  output?: EntityInput;
+  outputs: EntityOutput[];
   hashesToSign: HashToSign[];
   migration: BoardRotationAccountMigration;
 };
@@ -248,7 +250,7 @@ export const markBoardRotationHankoRefreshesPending = (
     const account = getEntityAccountForWrite(state.accounts, rawCounterpartyId);
     if (!account) continue;
     const counterpartyId = rawCounterpartyId.toLowerCase();
-    if (Number(account.currentHeight) < 1) {
+    if (Number(account.currentHeight) < 1 && !openAccountProposal(account)) {
       if (account.boardHankoRefreshMigration) {
         applyEntityAccountEnvelopeUpdate(env, counterpartyId, account, {
           type: 'replaceBoardHankoRefreshMigration',
@@ -316,6 +318,7 @@ const buildCertifiedAccountHankoRefreshDraft = (
   const dispute = exactBilateralDisputeHanko(account);
   if (dispute.issue) {
     return {
+      outputs: [],
       hashesToSign: [],
       migration: migration(counterpartyId, activation.boardEpoch, dispute.issue),
     };
@@ -346,7 +349,7 @@ const buildCertifiedAccountHankoRefreshDraft = (
     hashesToSign.push({ hash: dispute.hanko.hash, type: 'dispute', context: `${context}:dispute` });
   }
   return {
-    ...(output ? { output } : {}),
+    outputs: output ? [output] : [],
     hashesToSign,
     migration: migration(
       counterpartyId,
@@ -357,6 +360,53 @@ const buildCertifiedAccountHankoRefreshDraft = (
   };
 };
 
+/**
+ * The peer takes a new frame only from the current board, and an Account opens no second proposal before the first one
+ * is answered. So the new board signs our unanswered proposal again and sends it. The frame that it creates gets its
+ * own refresh after the answer. If the peer had already committed the proposal, its ACK is on the way and it refuses
+ * this copy.
+ */
+const buildOpenProposalDraft = (
+  activation: BoardHankoRefreshActivation,
+  counterpartyId: string,
+  open: NonNullable<AccountReplica['pendingAccountInput']>,
+): AccountHankoRefreshDraft => {
+  const context = `board-hanko-refresh:${activation.boardEpoch}:${counterpartyId}`;
+  const { ack, proposal } = open;
+  // The ACK and the proposal may carry the same dispute proof, and a frame signs each hash once.
+  const hashes = new Map<string, HashToSign>();
+  if (ack) hashes.set(ack.frameHash, { hash: ack.frameHash, type: 'accountFrame', context: `${context}:ack` });
+  hashes.set(proposal.frame.stateHash, {
+    hash: proposal.frame.stateHash, type: 'accountFrame', context: `${context}:proposal`,
+  });
+  for (const dispute of [ack?.disputeHanko, proposal.disputeHanko]) {
+    if (dispute) hashes.set(dispute.hash, { hash: dispute.hash, type: 'dispute', context: `${context}:dispute` });
+  }
+  const outputs: EntityOutput[] = [];
+  if (ack) {
+    // A peer that already holds this ACK takes no other signature for it, except from a refresh.
+    outputs.push({ entityId: counterpartyId, entityTxs: [{ type: 'accountInput', data: {
+      kind: 'board_hanko_refresh',
+      fromEntityId: open.fromEntityId,
+      toEntityId: open.toEntityId,
+      domain: copyAccountStateDomain(open.domain),
+      disputeConfig: copyAccountDisputeConfig(open.disputeConfig),
+      boardHankoRefresh: {
+        height: ack.height,
+        frameHash: ack.frameHash,
+        boardEpoch: activation.boardEpoch,
+        ...(ack.disputeHanko ? { disputeHanko: { ...ack.disputeHanko } } : {}),
+      },
+    } }] });
+  }
+  outputs.push({ entityId: counterpartyId, entityTxs: [{ type: 'accountInput', data: cloneIsolatedAccountInput(open) }] });
+  return {
+    outputs,
+    hashesToSign: [...hashes.values()],
+    migration: migration(counterpartyId, activation.boardEpoch, 'bilateral-frame-uncertified'),
+  };
+};
+
 const buildAccountHankoRefreshDraft = (
   state: EntityState,
   store: CertifiedBoardNodeStore,
@@ -364,11 +414,16 @@ const buildAccountHankoRefreshDraft = (
   counterpartyId: string,
   account: AccountReplica,
 ): AccountHankoRefreshDraft => {
+  const open = openAccountProposal(account);
+  // Only the first pass after an activation meets a proposal of the replaced board.
+  if (open && account.boardHankoRefreshMigration?.reason === 'pending') {
+    return buildOpenProposalDraft(activation, counterpartyId, open);
+  }
   if (Number(account.currentHeight) < 1) {
-    return { hashesToSign: [], migration: migration(counterpartyId, activation.boardEpoch, null) };
+    return { outputs: [], hashesToSign: [], migration: migration(counterpartyId, activation.boardEpoch, null) };
   }
   const issue = accountFrameIssue(state, counterpartyId, account);
-  if (issue) return { hashesToSign: [], migration: migration(counterpartyId, activation.boardEpoch, issue) };
+  if (issue) return { outputs: [], hashesToSign: [], migration: migration(counterpartyId, activation.boardEpoch, issue) };
   return buildCertifiedAccountHankoRefreshDraft(state, store, activation, counterpartyId, account);
 };
 
@@ -409,7 +464,7 @@ const buildBoardRotationHankoRefreshDraftsForActivation = (
       nextAfterCounterpartyId: '',
     };
   }
-  const outputs: EntityInput[] = [];
+  const outputs: EntityOutput[] = [];
   const hashesToSign: HashToSign[] = [];
   const accountMigrations: BoardRotationAccountMigration[] = [];
   const orderedAccounts = [...state.accounts.entries()]
@@ -425,7 +480,7 @@ const buildBoardRotationHankoRefreshDraftsForActivation = (
 
   for (const [counterpartyId, account] of batch) {
     const draft = buildAccountHankoRefreshDraft(state, store, activation, counterpartyId, account);
-    if (draft.output) outputs.push(draft.output);
+    outputs.push(...draft.outputs);
     hashesToSign.push(...draft.hashesToSign);
     accountMigrations.push(draft.migration);
   }

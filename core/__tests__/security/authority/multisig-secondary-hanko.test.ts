@@ -692,6 +692,13 @@ describe('multisig secondary Hanko production', () => {
     hankos.set(ackFrameHash, { ...originalAckWitness, entityHeight: 3 });
     expect(() => attachHankoWitnessesToState(setup.state, hankos, 2, [setup.counterpartyId]))
       .toThrow('HANKO_WITNESS_BINDING_MISMATCH');
+
+    // A new board signs the retained ACK again in its own frame: that Hanko takes the place of the older one.
+    const newBoardHanko = `${originalAckWitness.hanko}00` as HankoWitnessEntry['hanko'];
+    hankos.set(ackFrameHash, { ...originalAckWitness, hanko: newBoardHanko, entityHeight: 2 });
+    attachHankoWitnessesToState(setup.state, hankos, 2, [setup.counterpartyId]);
+    expect(account.lastOutboundAckFrame.response.ack.frameHanko).toBe(newBoardHanko);
+    expect(account.currentFrameHanko).toBe(hankos.get(proposalFrameHash)?.hanko);
     hankos.set(ackFrameHash, originalAckWitness);
   });
 

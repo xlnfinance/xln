@@ -20,6 +20,12 @@ import { decodeBinaryPayload, encodeBinaryPayload } from '../../../protocol/seri
 import type { AccountReplica } from '../../../types/account';
 import type { EntityTx } from '../../../types/entity-tx';
 import type { RoutedEntityInput } from '../../../runtime/types';
+import { shareCertifiedProfilesAcrossRuntimes } from '../../finance/simulation/economy-harness';
+import { clearSignerKeys } from '../../../account/crypto';
+import { buildRuntimeRecoveryBundle } from '../../../node/storage/recovery/bundle';
+import { encryptRuntimeRecoveryBundle } from '../../../node/storage/recovery/bundle/crypto';
+import { buildRuntimeRecording } from '../../../node/storage/recovery/bundle/recording';
+import { parseRuntimeRecoveryCandidateFile } from '../../../node/storage/recovery/discovery';
 
 const importBoard = async (device: Device, validators: string[], threshold: bigint, signsFrom?: number): Promise<string> => {
   const entityId = generateLazyEntityId(validators, threshold).toLowerCase();
@@ -32,7 +38,7 @@ const importBoard = async (device: Device, validators: string[], threshold: bigi
         ...(signsFrom === undefined ? {} : { signsFrom }),
         config: {
           mode: 'proposer-based', threshold, validators,
-          shares: Object.fromEntries(validators.map(signer => [signer, 1n])), jurisdiction: boardNetwork,
+          shares: Object.fromEntries(validators.map(signer => [signer, 1n])), jurisdiction: { ...boardNetwork, blockTimeMs: 1_000 },
         },
       },
     })],
@@ -568,4 +574,178 @@ test('the vote that a seat lost arrives before the answer that releases it, in o
   expect(answer).toContain('own vote');
   expect(answer.at(-1)).toBe('synced');
   expectSame([desktop, phone], company, 1);
+}, 60_000);
+
+/** One member submits, the other approves. A command of a shared board becomes a proposal by itself. */
+const decide = async (starter: Device, second: Device, devices: readonly Device[], company: string, tx: EntityTx) => {
+  await submit(starter, company, tx);
+  await settle(devices);
+  await approve(second, company);
+  await settle(devices);
+};
+
+test('a batch that a decision puts back goes out in the same frame, with the signatures of both members', async () => {
+  const { desktop, phone, company } = await openBoard();
+  const devices = [desktop, phone];
+  await decide(desktop, phone, devices, company, {
+    type: 'e2r', data: { contractAddress: `0x${'ab'.repeat(20)}`, amount: 5n },
+  });
+  await decide(desktop, phone, devices, company, { type: 'j_broadcast', data: {} });
+  expect(replica(phone, company).state.jBatchState!.broadcastCount).toBe(1);
+  await decide(desktop, phone, devices, company, { type: 'j_abort_sent_batch', data: { requeueToCurrent: true } });
+  expectSame(devices, company, replica(desktop, company).state.height);
+  for (const device of devices) {
+    const { jBatchState, pendingSelfContinuations } = replica(device, company).state;
+    expect(jBatchState!.broadcastCount).toBe(2);
+    expect(jBatchState!.sentBatch!.batch.externalTokenToReserve).toHaveLength(1);
+    expect(jBatchState!.batch.externalTokenToReserve).toHaveLength(0);
+    expect(pendingSelfContinuations).toBeUndefined();
+  }
+  const sent = desktop.env.infrastructure!.pendingCommittedJOutbox!.flatMap(({ jTxs }) => jTxs)
+    .flatMap(tx => tx.type === 'batch' && tx.data.batchGeneration === 2 ? [tx.data.hankoSignature] : []);
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toBeTruthy();
+}, 60_000);
+
+/** A company of two members with an Account at a hub that runs on its own device. Each side can owe the other 1,000. */
+const openAccountAtHub = async () => {
+  const { desktop, phone, company } = await openBoard();
+  const hub = createDevice('hub');
+  const devices = [desktop, phone, hub];
+  connect(devices);
+  for (const { env } of devices) env.infrastructure!.observeOnlineEntityIds = ids => new Set(ids);
+  const shareProfiles = async () => {
+    for (const from of [desktop, hub]) {
+      for (const to of devices) if (to !== from) await shareCertifiedProfilesAcrossRuntimes(from.env, to.env);
+    }
+  };
+  await importBoard(hub, [hub.signer], 1n);
+  await propose(hub, hub.personal, 'Open for business');
+  await settle(devices);
+  await shareProfiles();
+  await decide(desktop, phone, devices, company, { type: 'openAccount', data: {
+    targetEntityId: hub.personal, disputeConfig: defaultAccountDisputeConfig(), tokenId: 1, creditAmount: 1_000n,
+  } });
+  await submit(hub, hub.personal, { type: 'extendCredit', data: { counterpartyEntityId: company, tokenId: 1, amount: 1_000n } });
+  await settle(devices);
+  await shareProfiles();
+  const accounts = () => [replica(desktop, company), replica(phone, company), replica(hub, hub.personal)]
+    .map(({ entityId, state }) => state.accounts.get(entityId === company ? hub.personal : company)!);
+  /** Every side sees that the company has paid exactly this much, and nothing is left open. */
+  const expectPaid = (amount: bigint) => {
+    expectSame([desktop, phone], company, replica(desktop, company).state.height);
+    for (const account of accounts()) {
+      const { offdelta } = account.state.deltas.get(1)!;
+      expect(company === account.state.leftEntity ? -offdelta : offdelta).toBe(amount);
+      expect([account.status, account.state.locks.size, account.mempool.length, account.pendingFrame])
+        .toEqual(['active', 0, 0, undefined]);
+    }
+    for (const { state } of [replica(desktop, company), replica(phone, company), replica(hub, hub.personal)]) {
+      expect(state.paybook.entries.size).toBe(0);
+    }
+  };
+  expectPaid(0n);
+  const payment = (amount: bigint): EntityTx => ({ type: 'htlcPayment', data: {
+    targetEntityId: hub.personal, tokenId: 1, amount, maxSenderDebit: amount, route: [company, hub.personal], deliveryMode: 'instant',
+  } });
+  return { accounts, company, desktop, devices, expectPaid, hub, payment, phone };
+};
+
+test('a payment waits for the member who left after the approval and is complete when that member returns', async () => {
+  const { accounts, company, desktop, devices, expectPaid, hub, payment, phone } = await openAccountAtHub();
+  await submit(desktop, company, payment(30n));
+  await settle(devices);
+  await approve(phone, company);
+  for (let round = 0; accounts()[2]!.state.locks.size === 0; round++) {
+    if (round === 100) throw new Error('PAYMENT_NEVER_REACHED_THE_HUB');
+    for (const { env } of devices) await xln.processRuntime(env, []);
+  }
+  phone.online = false;
+  await settle(devices);
+  // The hub holds the payment and has answered. The company cannot confirm that with one signature.
+  expect(accounts()[0]!.pendingFrame?.accountTxs.map(({ type }) => type)).toEqual(['htlc_lock']);
+  setSystemTime(new Date(Date.now() + 60_000));
+  await settle(devices);
+  expect(accounts().map(({ status }) => status)).toEqual(['active', 'active', 'active']);
+  goOnline(phone, [desktop]);
+  await settle(devices);
+  expectPaid(30n);
+  await decide(phone, desktop, devices, company, payment(12n));
+  expectPaid(42n);
+  expect(replica(hub, hub.personal).state.jBatchState?.batch.disputeStarts ?? []).toEqual([]);
+}, 60_000);
+
+test('a payment that waited for a member past its deadline costs nothing and blocks nothing', async () => {
+  const { accounts, company, desktop, devices, expectPaid, hub, payment, phone } = await openAccountAtHub();
+  await submit(phone, company, payment(30n));
+  await settle(devices);
+  phone.online = false;
+  await approve(desktop, company);
+  await settle(devices);
+  expect(accounts()[2]!.state.locks.size).toBe(0);
+  // Ten minutes: the payment had two.
+  setSystemTime(new Date(Date.now() + 600_000));
+  await settle(devices);
+  goOnline(phone, [desktop]);
+  await settle(devices);
+  expectPaid(0n);
+  await decide(desktop, phone, devices, company, payment(12n));
+  expectPaid(12n);
+  expect(replica(hub, hub.personal).state.jBatchState?.batch.disputeStarts ?? []).toEqual([]);
+}, 60_000);
+
+test('a member restores the company from an encrypted backup file on a new device and signs again', async () => {
+  const desktop = createDevice('desktop');
+  const phone = createDevice('phone');
+  const devices = [desktop, phone];
+  // The lost and the new device share one disk here, so the lost one keeps its data under another name.
+  desktop.env.dbNamespace = `${desktop.signer}-lost`;
+  connect(devices);
+  const board = devices.map(({ signer }) => signer);
+  const company = await importBoard(desktop, board, 2n);
+  await importBoard(phone, board, 2n);
+  await importBoard(desktop, [desktop.signer], 1n);
+  await decide(desktop, phone, devices, company, { type: 'openAccount', data: {
+    targetEntityId: desktop.personal, disputeConfig: defaultAccountDisputeConfig(), tokenId: 1, creditAmount: 1_000n,
+  } });
+
+  const { env: lost, seed, signer } = desktop;
+  const saved = replica(desktop, company).state;
+  const tip = await xln.readPersistedFrameJournal(lost, lost.state.height);
+  if (!tip) throw new Error('BACKUP_TIP_MISSING');
+  const file = JSON.stringify({ bundles: [await encryptRuntimeRecoveryBundle(buildRuntimeRecoveryBundle(lost, {
+    signers: [{ index: 0, derivationIndex: 0, address: signer, name: 'Signer' }], kind: 'snapshot', frames: [tip],
+  }), seed)] });
+  expect(file).not.toContain(company);
+  await expect(parseRuntimeRecoveryCandidateFile(phone.seed, file)).rejects.toThrow();
+
+  // The company goes on after the backup. Then the device is gone.
+  await signOneMore(phone, desktop, devices, company);
+  const { height } = replica(phone, company).state;
+  expect(height).toBeGreaterThan(saved.height);
+  await xln.closeRuntimeDb(lost);
+  await xln.closeInfraDb(lost);
+  clearSignerKeys(seed);
+
+  const candidate = await parseRuntimeRecoveryCandidateFile(seed, file);
+  desktop.env = await xln.importRuntimeRecoveryRecording(buildRuntimeRecording(candidate.bundles), seed);
+  const restored = replica(desktop, company).state;
+  expect(computeCanonicalEntityConsensusStateHash(restored)).toBe(computeCanonicalEntityConsensusStateHash(saved));
+  expect(restored.accounts.get(desktop.personal)).toEqual(saved.accounts.get(desktop.personal));
+
+  // The file is older than the company, so the seat signs nothing before the other member has answered.
+  connect(devices);
+  phone.online = false;
+  await propose(desktop, company, 'After the new device');
+  expect(replica(desktop, company).memberSync).toBeDefined();
+  expect(replica(desktop, company).state.height).toBe(saved.height);
+  goOnline(phone, [desktop]);
+  await settle(devices);
+  expect(replica(desktop, company).memberSync).toBeUndefined();
+  expectSame(devices, company, height + 1);
+  await approve(phone, company);
+  await settle(devices);
+  expectSame(devices, company, height + 2);
+  expect(replica(desktop, company).state.accounts.get(desktop.personal)!.state.deltas.get(1))
+    .toEqual(saved.accounts.get(desktop.personal)!.state.deltas.get(1));
 }, 60_000);

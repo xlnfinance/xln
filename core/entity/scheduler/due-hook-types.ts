@@ -1,7 +1,7 @@
-import type { EntityInput } from '../types';
+import type { EntityOutput } from '../types';
 
 export type DueHookPlan = {
-  outputs: EntityInput[];
+  outputs: EntityOutput[];
   htlcTimeoutLocks: Array<{ accountId: string; lockId: string }>;
   disputePrepareCounterparties: Map<string, string>;
   disputeFinalizeCounterparties: Set<string>;

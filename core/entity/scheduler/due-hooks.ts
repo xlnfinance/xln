@@ -1,4 +1,4 @@
-import type { EntityInput } from '../types';
+import type { EntityOutput } from '../types';
 import type { EntityRuntimeContext } from '../runtime-context';
 import type {
   CrontabExecutionContext,
@@ -255,7 +255,7 @@ export const processDueHooks = (
   hooks: ReadonlyArray<ScheduledHook | DerivedDeadline>,
   replica: EntityTransitionContext,
   context: CrontabExecutionContext,
-): EntityInput[] => {
+): EntityOutput[] => {
   const firstValidator = replica.state.config.validators?.[0];
   if (!firstValidator) return [];
   const plan = createDueHookPlan();
