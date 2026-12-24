@@ -89,6 +89,12 @@ describe('production startup wiring', () => {
     for (const name of ['direct-ports', 'edge-server', 'edge-zones']) {
       expect(deploy).toContain(`"$SCRIPT_DIR/nginx/${name}.conf"`);
     }
+    // A refused request adds no byte to a log: no access line, and a level that the error log leaves out.
+    const [edge, zones] = ['edge-server', 'edge-zones'].map(name => readFileSync(join(repoRoot, `scripts/deployment/nginx/${name}.conf`), 'utf8'));
+    expect(zones).toContain('map $status $xln_logged {\n    default 1;\n    429 0;\n}');
+    for (const line of ['access_log /var/log/nginx/access.log combined if=$xln_logged;', 'limit_req_status 429;', 'limit_conn_status 429;', 'limit_req_log_level warn;', 'limit_conn_log_level warn;']) {
+      expect(edge).toContain(line);
+    }
     const direct = readFileSync(join(repoRoot, 'scripts/deployment/nginx/direct-ports.conf'), 'utf8');
     for (const port of [8090, 8091, 8092, 8093]) {
       expect(direct).toContain(`listen ${port} ssl`);

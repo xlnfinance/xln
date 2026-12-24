@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
@@ -228,12 +228,15 @@ test('the log limits are written once, and a host that refuses them is named bef
   const home = mkdtempSync(join(tmpdir(), 'xln-log-limits-'));
   cleanups.push(() => rmSync(home, { recursive: true, force: true }));
   for (const name of ['systemctl', 'journalctl', 'pm2']) write(join(home, 'bin', name), `#!/bin/sh\necho "${name} $*" >> "$CALLS"\n`, 0o755);
-  // The script of the host with its one absolute folder moved into the test.
-  const script = readFileSync(join(repoRoot, 'scripts/lib/limit-host-logs.sh'), 'utf8').replace('etc=/etc', `etc=${home}/etc`);
+  // The script of the host with /etc moved into the test, beside the one file that it reads.
+  const program = join(home, 'scripts/lib/limit-host-logs.sh');
+  write(program, readFileSync(join(repoRoot, 'scripts/lib/limit-host-logs.sh'), 'utf8').replace('etc=/etc', `etc=${home}/etc`));
+  const rotation = readFileSync(join(repoRoot, 'scripts/deployment/nginx/logrotate.conf'), 'utf8');
+  write(join(home, 'scripts/deployment/nginx/logrotate.conf'), rotation);
   const run = () => {
     const calls = join(home, 'calls');
     writeFileSync(calls, '');
-    const result = Bun.spawnSync({ cmd: ['/bin/bash', '-c', script], stdout: 'pipe', stderr: 'pipe', env: { PATH: `${join(home, 'bin')}:/usr/bin:/bin`, CALLS: calls } });
+    const result = Bun.spawnSync({ cmd: ['/bin/bash', program], stdout: 'pipe', stderr: 'pipe', env: { PATH: `${join(home, 'bin')}:/usr/bin:/bin`, CALLS: calls } });
     return { code: result.exitCode, err: result.stderr.toString(), calls: readFileSync(calls, 'utf8').split('\n').filter(Boolean) };
   };
   writeFileSync(join(home, 'etc'), 'not a folder');
@@ -245,6 +248,12 @@ test('the log limits are written once, and a host that refuses them is named bef
   const first = run();
   expect(first.code, first.err).toBe(0);
   expect(readFileSync(join(home, 'etc/systemd/journald.conf.d/xln-limits.conf'), 'utf8')).toStartWith('[Journal]\nSystemMaxUse=200M\n');
+  expect(readFileSync(join(home, 'etc/xln/nginx-logrotate.conf'), 'utf8')).toBe(rotation);
+  expect(rotation).toContain('size 100M');
+  const hourly = join(home, 'etc/cron.hourly/xln-nginx-logrotate');
+  expect(readFileSync(hourly, 'utf8')).toContain('/etc/xln/nginx-logrotate.conf');
+  // run-parts skips a file that cannot be executed.
+  expect(statSync(hourly).mode & 0o777).toBe(0o755);
   expect(first.calls).toContain('systemctl restart systemd-journald');
   expect(first.calls).toContain('pm2 set pm2-logrotate:max_size 20M');
   expect(run().calls).not.toContain('systemctl restart systemd-journald');
