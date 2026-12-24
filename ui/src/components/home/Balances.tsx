@@ -1,3 +1,4 @@
+import { asTokenId } from '@xln/core/protocol/units';
 import { receiveLane } from '../../runtime/financial/receive-capacity';
 import { Bar } from '../Bars';
 import { AccountBalance } from './AccountBalance';
@@ -6,7 +7,7 @@ import { TokenIcon } from '../TokenPicker';
 import { useApp } from '../../runtime/store';
 import { formatAmount, formatMoney, formatUsd } from '../../runtime/format';
 import { getTokenMeta } from '../../runtime/token-meta';
-import { isUsdStable, usdOf } from '../../runtime/financial/prices';
+import { hasDollarRate, isUsdStable, usdOf } from '../../runtime/financial/prices';
 import { nativeGasAsset } from '../../runtime/financial/move';
 import { getAssetValueUsd } from '@xln/frontend/lib/components/Entity/assets/entity-asset-values';
 import type { AccountView, TokenTotals, WalletView } from '../../runtime/views';
@@ -98,7 +99,7 @@ export function TokenRow({
             {money(visibleNet)}
           </span>
           <span className="u num">
-            {isUsdStable(total.tokenId) ? '' : `≈ ${formatUsd(usdOf(total.tokenId, visibleNet))}`}
+            {isUsdStable(total.tokenId) || !hasDollarRate(asTokenId(total.tokenId)) ? '' : `≈ ${formatUsd(usdOf(total.tokenId, visibleNet))}`}
             {places.reserve && total.pending > 0n ? (
               <span className="st-pending"> +{money(total.pending)} pending</span>
             ) : null}
