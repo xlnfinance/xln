@@ -21,6 +21,11 @@ export type AccountAuthorityExecutionScope = Readonly<{
   preparedAccountProposalTxs?(accountId: string): readonly AccountTx[] | undefined;
   hasPreparedAccountInput?(accountId: string, input: AccountInput): boolean;
   /**
+   * An earlier transaction of this Entity frame closed or opened the Account of `input` after the
+   * batch ran. Refuses every later arrival that such a change meets, for one rebuild in all.
+   */
+  refuseStatusChange?(input: AccountInput, isActive: (accountId: string) => boolean | undefined): void;
+  /**
    * Return the authenticated H=1 Account materialized by the authority for an
    * Account that did not exist at the start of this Entity frame.
    *

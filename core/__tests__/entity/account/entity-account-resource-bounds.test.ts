@@ -36,7 +36,7 @@ import { attachAccountDraftHankosAsEntity } from '../../../qa/account/draft';
 import { FailureDispositionError } from '../../../protocol/errors/failure-taxonomy';
 import { appendAccountMempoolTxs } from '../../../account/input/mempool';
 import { runAccountAuthorityEntityStage, type AccountAuthorityEntityStageProvider } from '../../../entity/consensus/account/execution-stage';
-import { AccountFrameRejectionError } from '../../../entity/tx/handlers/account/input-phases';
+import { AccountFrameRejectionError } from '../../../entity/account/refused-input';
 import {
   classifyEntityInputApplyFailure,
   entityInputFailureDisposition,

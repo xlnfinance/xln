@@ -95,6 +95,8 @@ const projectInitialRuntime = (env: RuntimeReplica) => ({
       clauseEvaluatorAddress: requireAccountClauseEvaluatorAddress(env.state, account.state),
       watchSeed: account.state.watchSeed,
       ...(account.mempool.length > 0 ? { mempool: account.mempool } : {}),
+      ...(account.status === 'active' ? {} : { status: account.status }),
+      ...(account.state.deltas.size === 0 ? { deltas: [] } : {}),
       ...(account.state.locks.size > 0 ? { locks: [...account.state.locks.values()] } : {}),
       root: computeAccountStateRoot(account.state),
       entityLeaf: computeEntityAccountValueHash(account),

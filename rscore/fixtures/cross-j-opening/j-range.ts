@@ -44,6 +44,7 @@ type Work = 'open' | 'credit' | 'wake' | 'sourceCredit' | 'propose' | 'approve' 
   | 'pairReply' | 'clearFirst' | 'clearSecond'
   | 'transfer' | 'broadcast' | 'abortForTwoTransfers'
   | 'profile' | 'resend' | 'targetPaysAll' | 'targetReply' | 'targetDispute'
+  | 'loseReply' | 'userCreditAlone' | 'userResend' | 'replyWithForged' | 'oldFrames' | 'impossibleLocks' | 'copiedHashlock' | 'badApprove'
   | 'forgedSavings' | 'forgedLock' | 'contradictoryLocks' | 'forgedLockAndPayment' | 'forgedNine' | 'forgedBurst' | 'forgedCancelAndPayment' | 'forgedRivals' | 'forgedLater' | 'badPaymentAndCredit';
 type Frame = Readonly<{ scans?: Partial<Record<Hub, Scan>>; work: readonly Work[] }>;
 type Case = Readonly<{
@@ -54,8 +55,8 @@ type Case = Readonly<{
   targetHeight?: number;
   /** A payment waits in the source Account: one it can pay, one it never can, or one behind a full lock table. */
   payment?: 'fits' | 'never-fits' | 'locks-full';
-  /** The target user has an Account at the source Hub too. */
-  throughSource?: true;
+  /** The target user has an Account at the source Hub too: an open one, a closed one, or one that never had the token. */
+  throughSource?: 'open' | 'closed' | 'without the token';
   /** The order names a target user without an Account at the target Hub. */
   strangerTarget?: true;
   /** Two orders, and every Account has room for both. */
@@ -69,6 +70,18 @@ const BOOK_TOKENS = ([[1, 'USDC', 6], [2, 'WETH', 18]] as const).map(([tokenId, 
 }));
 const open = { work: ['open'] } as const;
 const wake = { work: ['wake'] } as const;
+
+/**
+ * The next frame of a user repeats the ACK before it, so honest software never sends one without its
+ * predecessor. This one has the ACK cut off: it leaves with the forged ones, and the repeat commits.
+ */
+export const LOST_ACK: Case = { name: 'a frame without its predecessor comes again after a reconnect', frames: [
+  { work: ['sourceCredit'] }, { work: ['loseReply', 'userCreditAlone', 'forgedNine'] }, { work: ['userResend', 'resend'] }, { work: ['reply'] },
+] };
+
+export const FROZEN_BURST: Case = { name: 'old frames of an Account that froze earlier in the frame leave together', frames: [
+  { work: ['sourceCredit'] }, { work: ['reply'] }, { work: ['sourceCredit'] }, { work: ['reply'] }, { work: ['dispute', 'oldFrames', 'profile'] },
+] };
 
 const CASES: readonly Case[] = [
   { name: 'a header alone is no range before certification', frames: [{ scans: { source: 'header', target: 'header' }, ...open }] },
@@ -114,7 +127,7 @@ const CASES: readonly Case[] = [
     { work: ['openBook'] }, { work: ['userOffer'] }, { work: ['reply', 'proposeAndSubmit'] }, { work: ['reply'] }, { work: ['userApproveAndCancel'] },
   ] },
   { name: 'a payment deadline counts the chain of its own Hub', certified: true, targetHeight: 1_000_000, frames: [{ scans: { source: 'base', target: 'base' }, work: ['credit'] }, { work: ['userPay'] }] },
-  { name: 'a payment is forwarded', throughSource: true, frames: [{ work: ['userPayThrough'] }] },
+  { name: 'a payment is forwarded', throughSource: 'open', frames: [{ work: ['userPayThrough'] }] },
   { name: 'a reveal on chain marks its payment', frames: [{ work: ['userPay'] }, { scans: { source: 'reveal' }, work: ['profile'] }] },
   { name: 'a forged payment frame is refused beside honest work', frames: [{ work: ['forgedLock', 'sourceCredit'] }, { work: ['reply'] }] },
   { name: 'nine forged frames of one peer leave in one flush', frames: [{ work: ['forgedNine'] }, wake] },
@@ -123,8 +136,8 @@ const CASES: readonly Case[] = [
   { name: 'an ACK and the next frame after forged ones', frames: [{ work: ['sourceCredit'] }, { work: ['forgedBurst', 'forgedRivals', 'reply', 'userCredit'] }] },
   { name: 'forged frames between an ACK and the next frame', frames: [{ work: ['sourceCredit'] }, { work: ['reply', 'forgedRivals', 'forgedLater', 'userCredit'] }] },
   { name: 'a payment through the Hub to somebody without an Account there', frames: [{ work: ['userPayThrough'] }] },
-  { name: 'a payment through the Hub, then honest work', throughSource: true, frames: [{ work: ['userPayThrough'] }, { work: ['sourceCredit'] }] },
-  { name: 'a cancel that must wait for the recipient, beside a forged payment', throughSource: true, frames: [{ work: ['userPayThrough'] }, { work: ['forgedCancelAndPayment', 'sourceCredit'] }] },
+  { name: 'a payment through the Hub, then honest work', throughSource: 'open', frames: [{ work: ['userPayThrough'] }, { work: ['sourceCredit'] }] },
+  { name: 'a cancel that must wait for the recipient, beside a forged payment', throughSource: 'open', frames: [{ work: ['userPayThrough'] }, { work: ['forgedCancelAndPayment', 'sourceCredit'] }] },
   { name: 'a burst of forged frames is refused beside honest work', frames: [{ work: ['forgedBurst', 'sourceCredit'] }, { work: ['reply'] }] },
   { name: 'two contradictory payment frames are refused beside honest work', frames: [{ work: ['contradictoryLocks', 'sourceCredit'] }, { work: ['reply'] }] },
   { name: 'a refused frame without a payment leaves the record of one with a payment alone', frames: [{ work: ['forgedLockAndPayment'] }, { work: ['sourceCredit'] }] },
@@ -136,6 +149,22 @@ const CASES: readonly Case[] = [
   { name: 'the chain mines a batch that its Hub replaced', frames: [
     { scans: { source: 'event' }, work: ['profile'] }, { work: ['transfer', 'broadcast'] }, { work: ['abortForTwoTransfers', 'broadcast'] }, { scans: { source: 'mined' }, work: ['profile'] },
   ] },
+  ...(['closed', 'without the token'] as const).map((throughSource): Case => ({
+    name: `a payment through the Hub to an Account that is ${throughSource}`, throughSource, frames: [{ work: ['userPayThrough'] }, { work: ['sourceCredit'] }],
+  })),
+  FROZEN_BURST,
+  { name: 'forged frames leave before the frames of an Account that froze', frames: [
+    { work: ['sourceCredit'] }, { work: ['reply'] }, { work: ['sourceCredit'] }, { work: ['reply'] },
+    { work: ['dispute', 'oldFrames', 'forgedRivals', 'forgedLock', 'profile'] }, wake,
+  ] },
+  { name: 'old frames of an Account that is frozen stay in the frame', frames: [
+    { work: ['sourceCredit'] }, { work: ['reply'] }, { work: ['sourceCredit'] }, { work: ['reply'] }, { work: ['dispute'] }, { work: ['oldFrames', 'profile'] },
+  ] },
+  { name: 'payments with impossible terms are refused beside honest work', frames: [{ work: ['impossibleLocks', 'contradictoryLocks', 'sourceCredit'] }, { work: ['reply'] }] },
+  { name: 'contradicting payments copy the hashlock of an honest one', frames: [{ work: ['copiedHashlock', 'userPay'] }] },
+  { name: 'forged frames leave before a command that fails', frames: [{ work: ['badApprove', 'forgedLock', 'forgedNine'] }, wake] },
+  { name: 'an ACK stays when the frame beside it is forged', frames: [{ work: ['sourceCredit'] }, { work: ['replyWithForged', 'forgedRivals'] }] },
+  LOST_ACK,
   { name: 'an approval waits for a proposal in flight', frames: [{ work: ['propose'] }, { work: ['reply'] }, { work: ['sourceCredit'] }, { work: ['approve'] }, { work: ['reply'] }] },
 ];
 
@@ -178,6 +207,8 @@ const shapeHubs = (row: Case) => (source: EntityState, target: EntityState): voi
     const recipient = [...target.accounts.keys()][0]!;
     const account = makeAccount(source.entityId, recipient, source.config.jurisdiction);
     account.proofHeader.nextProofNonce = 1;
+    if (row.throughSource === 'closed') account.status = 'disputed';
+    if (row.throughSource === 'without the token') account.state.deltas = PersistentAccountStateMap.empty('deltas');
     openWritableEntityAccounts(source).set(recipient, account);
   }
   if (!row.payment) return;
@@ -263,9 +294,9 @@ export const forgedBurst = (hub: FixtureRuntime, peer: string, size: number, str
   }
   return forged;
 };
-const forgedLock = (amount: bigint): AccountTx => ({ type: 'htlc_lock', data: {
+const forgedLock = (amount: bigint) => ({ type: 'htlc_lock' as const, data: {
   lockId: word('forged-lock'), hashlock: word('forged-lock'), tokenId: 1, amount, timelock: BigInt(TIMESTAMP + 100_000), revealBeforeHeight: 100,
-  envelope: { version: 'xln:htlc-opaque:aes-gcm', ciphertext: 'A'.repeat(64) },
+  envelope: { version: 'xln:htlc-opaque:aes-gcm' as const, ciphertext: 'A'.repeat(64) },
 } });
 
 const buildWork = (hub: FixtureRuntime, user: FixtureRuntime, targetUser: string) => {
@@ -323,6 +354,24 @@ const buildWork = (hub: FixtureRuntime, user: FixtureRuntime, targetUser: string
         positionId: 'forged', hubEntityId: hub.sourceEntityId, lenderEntityId: sourceUser, tokenId: 1, amount: 1n, termId: '1d', interestBps: 1,
       } })];
       case 'forgedLock': return [forgedInput(hub, sourceUser, forgedLock(10n))];
+      case 'impossibleLocks': return [forgedInput(hub, sourceUser, ...[
+        { amount: 0n }, { amount: -1n }, { timelock: 0n }, { timelock: -1n }, { revealBeforeHeight: 0 }, { amount: 0n, timelock: 0n },
+      ].map((terms): AccountTx => ({ type: 'htlc_lock', data: { ...forgedLock(10n).data, ...terms } })))];
+      // A payer knows the hashlock of its payment, never the hash of the Account frame that will carry it.
+      case 'copiedHashlock': return [forgedInput(hub, sourceUser, ...[10n, 11n].map((amount): AccountTx => ({ type: 'htlc_lock', data: {
+        ...forgedLock(amount).data, lockId: hashHtlcSecret(PAYMENT_SECRET), hashlock: hashHtlcSecret(PAYMENT_SECRET),
+      } })))];
+      case 'badApprove': return sourceHub({ type: 'settle_approve', data: { counterpartyEntityId: sourceUser, workspaceHash: word('no-workspace') } });
+      // At-least-once transport may bring a committed frame any number of times.
+      case 'oldFrames': {
+        const old = forgedInput(hub, sourceUser, ...Array.from({ length: 8 }, (_, index) => forgedPayment(BigInt(index + 1))));
+        for (const tx of old.entityTxs!) {
+          if (tx.type !== 'accountInput' || tx.data.kind !== 'ack_frame') throw new Error('FORGED_FRAME_KIND');
+          tx.data.proposal.frame.height = 1;
+          tx.data.proposal.frame.prevFrameHash = 'genesis';
+        }
+        return [old];
+      }
       case 'forgedNine': return [forgedInput(hub, sourceUser, ...Array.from({ length: 9 }, (_, index) => forgedPayment(BigInt(index + 1))))];
       // The height of the next honest frame, and one that nobody has reached.
       case 'forgedRivals':
@@ -357,6 +406,21 @@ const buildWork = (hub: FixtureRuntime, user: FixtureRuntime, targetUser: string
         return createProposeAccountsNowInputs(hub.env, user.env.runtimeId!);
       case 'targetDispute': return [{ entityId: hub.targetEntityId, signerId: hub.targetSignerId, entityTxs: [dispute(targetUser)] }];
       case 'reply': return fromUser(toUser(sentTo(sourceUser)));
+      case 'loseReply':
+        await fromUser(toUser(sentTo(sourceUser)));
+        return [];
+      case 'replyWithForged': {
+        const [reply] = await fromUser(toUser(sentTo(sourceUser)));
+        const [ack] = reply!.entityTxs!;
+        const [forged] = forgedInput(hub, sourceUser, forgedPayment(1n)).entityTxs!;
+        if (ack?.type !== 'accountInput' || forged?.type !== 'accountInput' || ack.data.kind !== 'ack' || forged.data.kind !== 'ack_frame') throw new Error('FORGED_FRAME_KIND');
+        forged.data.proposal.frame.height += 1;
+        forged.data.proposal.frame.prevFrameHash = ack.data.ack.frameHash;
+        return [{ ...reply!, entityTxs: [{ ...forged, data: { ...forged.data, ack: ack.data.ack } }] }];
+      }
+      case 'userResend':
+        await announceRoute(user, [[hub, hub.sourceEntityId]]);
+        return fromUser(createProposeAccountsNowInputs(user.env, hub.env.runtimeId!));
       case 'pairReply': {
         const { inputs } = await admitAtomicCrossJAccountInputs(user.env, toUser([...sentTo(sourceUser), ...sentTo(targetUser)]), false);
         const [pair] = selectPotentialCrossJAccountInputPairs(inputs);
@@ -377,6 +441,13 @@ const buildWork = (hub: FixtureRuntime, user: FixtureRuntime, targetUser: string
         } }] }];
       }
       case 'userCredit': return fromUser([{ entityId: sourceUser, signerId: userSigner, entityTxs: [credit(hub.sourceEntityId)] }]);
+      case 'userCreditAlone': {
+        const [sent] = await fromUser([{ entityId: sourceUser, signerId: userSigner, entityTxs: [credit(hub.sourceEntityId)] }]);
+        const [tx] = sent!.entityTxs!;
+        if (tx?.type !== 'accountInput' || tx.data.kind !== 'ack_frame' || !tx.data.ack) throw new Error('USER_ACK_NOT_REPEATED');
+        const { ack: _lost, ...alone } = tx.data;
+        return [{ ...sent!, entityTxs: [{ ...tx, data: alone }] }];
+      }
       case 'userPay':
         await announceRoute(user, [[user, sourceUser], [hub, hub.sourceEntityId]]);
         return fromUser([{ entityId: sourceUser, signerId: userSigner, entityTxs: [withDeterministicHtlcTestSecret({ type: 'htlcPayment', data: {
@@ -399,9 +470,10 @@ const buildWork = (hub: FixtureRuntime, user: FixtureRuntime, targetUser: string
   };
 };
 
-const runCase = async (row: Case) => {
+export const runCase = async (row: Case, watch?: (hub: FixtureRuntime) => () => void) => {
   const { hub, user, route, initial } = buildFixtureRuntimes(row.twoOrders && 10n ** 30n, shapeHubs(row));
   if (row.payment === 'locks-full') fillLockTable(getTestAccountForWrite(hubState(user, route.source.entityId), hub.sourceEntityId));
+  const watched = watch?.(hub);
   const work = buildWork(hub, user, route.target.counterpartyEntityId);
   const lastSent = new Map<string, RoutedEntityInput[]>();
   const sentTo = (entityId: string) => lastSent.get(entityId) ?? [];
@@ -441,6 +513,7 @@ const runCase = async (row: Case) => {
       replicaMetaDigest: (hub.env.state.height === 1 ? buildStorageReplicaMetaCommitment : buildStorageLiveReplicaMetaCommitment)(hub.env).digest,
     });
   }
+  watched?.();
   const users = initial.user.entities.map(({ entityId, signerId }) => ({ entityId, signerId }));
   const setup = { seed: SEED, timestamp: TIMESTAMP, route, initial: { hub: initial.hub, user: { entities: users } }, hubRuntimeId: hub.env.runtimeId, userRuntimeId: user.env.runtimeId };
   await hub.accountAuthority.close();

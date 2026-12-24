@@ -1,3 +1,4 @@
+import { AccountFrameRejectionError } from '../../../account/refused-input';
 import { entityTokenUsdAnchors } from '../../../../jurisdiction/machine/jurisdiction-runtime';
 import type { AccountInput } from '../../../../types/account';
 import type { EntityState } from '../../../types';
@@ -17,7 +18,6 @@ import { resolveInboundAccount } from './inbound-account';
 import { rejectFrozenAccountInput } from './frozen-input';
 import type { CommittedAccountEffects } from './committed-input';
 import {
-  AccountFrameRejectionError,
   finishAccountConsensusInput,
   prepareAccountConsensusRun,
   type AccountInputPhaseContext,
@@ -227,14 +227,19 @@ const prepareAccountInputToEntity = (
   // evicting with AccountFrameRejectionError lets the peer cleanly retry.
   const authorityScope = accountConsensusContext.accountAuthorityExecutionScope;
   const stagePrepared = authorityScope?.hasPreparedAccountInput?.(input.fromEntityId, input) === true;
+  const refuseStatusChange = (code: string): never => {
+    authorityScope?.refuseStatusChange?.(input, accountId => {
+      const found = state.accounts.get(accountId);
+      return found && (found.status ?? 'active') === 'active';
+    });
+    throw new AccountFrameRejectionError(`${code}:${counterpartyId}`);
+  };
   if (rejectFrozenAccountInput(state, account, input, counterpartyId)) {
-    if (stagePrepared) {
-      throw new AccountFrameRejectionError(`ACCOUNT_AUTHORITY_PREPARED_INPUT_FROZEN:${counterpartyId}`);
-    }
+    if (stagePrepared) return refuseStatusChange('ACCOUNT_AUTHORITY_PREPARED_INPUT_FROZEN');
     return { kind: 'terminal', result: buildAccountHandlerResult(state, effects) };
   }
   if (authorityScope !== undefined && !stagePrepared) {
-    throw new AccountFrameRejectionError(`ACCOUNT_AUTHORITY_INBOUND_NOT_PREPARED:${counterpartyId}`);
+    return refuseStatusChange('ACCOUNT_AUTHORITY_INBOUND_NOT_PREPARED');
   }
 
   const context: AccountInputPhaseContext = {

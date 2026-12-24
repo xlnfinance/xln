@@ -8,7 +8,6 @@ import {
 } from '../../../../account/consensus';
 import {
   accountInputFailureMessage,
-  accountInputPeerRejectionCode,
   assertNeverAccountResult,
   isAccountInputDispute,
 } from '../../../../account/consensus/result';
@@ -17,6 +16,7 @@ import {
   accountInputProposal,
 } from '../../../../account/consensus/flush';
 import { addMessage } from '../../../frame-events';
+import { AccountFrameRejectionError, refusedAccountInput } from '../../../account/refused-input';
 import { getInboundAccountProposalPreRejectError, refusedAccountFrames } from '../../../account/inbound-pre-reject';
 import { createStructuredLogger, shortId } from '../../../../support/logger';
 import {
@@ -25,9 +25,7 @@ import {
 } from '../../../../jurisdiction/machine/board-registry';
 import { verifyHankoForHash } from '../../../../hanko/signing';
 import type { ApplyEntityTxOptions } from '../../apply';
-import { safeStringify } from '../../../../protocol/serialization';
 import { countOp } from '../../../../support/performance/op-counters';
-import { MalformedEntityFrameInputError } from '../../processing/invariant-errors';
 import {
   applyCommittedAccountInput,
   type CommittedAccountEffects,
@@ -39,21 +37,6 @@ import {
 } from './lifecycle/result';
 
 const accountHandlerLog = createStructuredLogger('account.handler');
-
-/**
- * A counterparty's authenticated Account frame failed inside the Account
- * transition (a tx rejected on replay, a state-root/hanko mismatch, or an
- * input carrying no consensus action at all). The decision is typed here,
- * without reading process env; the Runtime loop alone applies the reject
- * policy (fail-fast halt in tests/dev, log-and-drop in production) once it
- * evicts the exact parent Entity transaction (docs/reject-policy.md).
- */
-export class AccountFrameRejectionError extends MalformedEntityFrameInputError {
-  constructor(rejection: string) {
-    super('accountInput', rejection);
-    this.name = 'AccountFrameRejectionError';
-  }
-}
 
 export type AccountInputPhaseContext = {
   env: EntityRuntimeContext;
@@ -155,50 +138,13 @@ const finishRejectedAccountInput = async (
 ): Promise<AccountConsensusOutcome> => {
   const { state, input } = context;
   if ((result.committedFrames?.length ?? 0) > 0) {
-    addMessage(state, `❌ Rejected bundled account frame: ${accountInputFailureMessage(result)}`);
+    // The event is part of the signed frame, and each engine words a bad signature its own way.
+    addMessage(state, '❌ Rejected bundled account frame');
+    accountHandlerLog.warn('frame.bundled_rejected', { from: shortId(input.fromEntityId), error: accountInputFailureMessage(result) });
     if (result.rejection.kind === 'input') countOp(`account.input.rejected.${result.rejection.code}`);
     return finishCommittedAccountInput(context, result);
   }
-  if (result.rejection.kind === 'input') {
-    const dump = safeStringify({
-      input,
-      account: context.account,
-      entityId: state.entityId,
-      entityHeight: state.height,
-      rejection: result.rejection,
-    });
-    accountHandlerLog.debug('frame.input_rejected', {
-      from: shortId(input.fromEntityId),
-      code: accountInputPeerRejectionCode(result),
-      error: result.rejection.message,
-      dump,
-    });
-    addMessage(state, `❌ Rejected account frame: ${result.rejection.message}`);
-    countOp(`account.input.rejected.${result.rejection.code}`);
-    // Account inputs are authenticated peer evidence. Reject the exact parent
-    // Entity transaction so the proposer evicts it and validators reject a
-    // frame containing it. Unknown verifier/reducer failures still propagate
-    // through the fail-stop branches below.
-    throw new MalformedEntityFrameInputError(
-      'accountInput',
-      `ACCOUNT_INPUT_INPUT_REJECTED:${result.rejection.code}:${result.rejection.message}`,
-    );
-  }
-  if (result.rejection.kind === 'tx' || result.rejection.kind === 'validation') {
-    const failureMessage = accountInputFailureMessage(result);
-    accountHandlerLog.error('frame.consensus_failed', {
-      from: shortId(input.fromEntityId),
-      error: failureMessage,
-    });
-    addMessage(state, `❌ ${failureMessage}`);
-    // Owner canon: a peer can never take the Runtime down. The transition only
-    // types the rejection; the Runtime loop evicts the exact parent Entity
-    // transaction and applies fail-fast or log-and-drop outside this machine.
-    throw new AccountFrameRejectionError(
-      `ACCOUNT_INPUT_FRAME_REJECTED:${result.rejection.kind}:${failureMessage || 'unknown'}`,
-    );
-  }
-  return assertNeverAccountResult(result.rejection);
+  throw refusedAccountInput(input.fromEntityId, result);
 };
 
 export const finishAccountConsensusInput = async (

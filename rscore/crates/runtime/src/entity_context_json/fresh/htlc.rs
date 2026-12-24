@@ -15,6 +15,7 @@ use xln_rscore_entity_kernel::{
     LocalEntityFinancialTx, PreparedAccountView, PreparedContextError, PreparedHtlcEntry,
     PreparedOriginatedHtlcPayment, decrypt_htlc_materialize_inputs,
     materialize_decrypted_htlc_entries, paybook_outbound_obligation, required_htlc_account_tokens,
+    validate_htlc_materialize_input,
 };
 use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
@@ -81,8 +82,8 @@ fn collect_frame(
     }
 }
 
-/// An identical repeat is the same fact. Every contradiction names its input row, as TS
-/// `canonicalizeInboundEntries` does.
+/// Impossible terms go first, then contradictions: an identical repeat is the same fact. Every
+/// fault names its input row, as TS `refuseInvalidInboundBindings` and `canonicalizeInboundEntries` do.
 pub(super) fn collect_inputs(
     request: &EntityInfraMaterializeRequest<'_>,
 ) -> Result<Vec<(usize, HtlcMaterializeInput)>, FreshEntityContextError> {
@@ -96,6 +97,17 @@ pub(super) fn collect_inputs(
             | AccountInputKind::BoardHankoRefresh(_) => {}
         }
         rows.resize(output.len(), row);
+    }
+    let invalid = output
+        .iter()
+        .zip(&rows)
+        .filter(|(input, _)| validate_htlc_materialize_input(input).is_err())
+        .map(|(_, row)| *row)
+        .collect::<BTreeSet<_>>();
+    if !invalid.is_empty() {
+        return Err(FreshEntityContextError::InboundHtlcInvalid {
+            rows: invalid.into_iter().collect(),
+        });
     }
     let mut first = BTreeMap::new();
     let mut conflicts = BTreeSet::new();

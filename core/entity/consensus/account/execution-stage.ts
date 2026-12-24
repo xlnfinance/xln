@@ -4,6 +4,7 @@ import type {
   AccountAuthorityProposalRequest,
 } from '../../../account/consensus/context';
 import type {
+  HandleAccountInputRejected,
   HandleAccountInputResult,
   ProposeAccountFrameResult,
 } from '../../../account/consensus/types';
@@ -23,13 +24,14 @@ import type {
 import { accountInputApplied } from '../../../account/consensus/result';
 import { getInboundAccountProposalPreRejectError, refusedAccountFrames } from '../../account/inbound-pre-reject';
 import { requirePersistentAccountStateMap } from '../../../account/state/persistent-state-map';
-import { inboundArrivals } from '../../account/inbound-arrivals';
+import { inboundArrivals, type InboundArrival } from '../../account/inbound-arrivals';
 import { safeStringify } from '../../../protocol/serialization';
 import { countOp, OP_COUNTERS_ENABLED } from '../../../support/performance/op-counters';
 import { getPerfMs } from '../../../support/time';
 import type { AccountEnvelopeUpdate } from '../../../account/envelope/entity-update';
 import { acceptsExternalAccountInput } from '../../../account/consensus/dispute/policy';
 import { RefusedInputs } from '../../tx/processing/invariant-errors';
+import { refusedAccountInput } from '../../account/refused-input';
 
 const isPreRejectedInboundProposal = (
   entityState: AccountAuthorityFrameBeginRequest['entityState'],
@@ -51,7 +53,7 @@ const inboundGenesisPolicy = (
 };
 
 /** A refusal after a committed ACK keeps that ACK, so its input stays in the frame. */
-const isRefusedWhole = (result: HandleAccountInputResult): boolean =>
+const isRefusedWhole = (result: HandleAccountInputResult): result is HandleAccountInputRejected =>
   !result.ok && result.disposition === 'rejected' && (result.committedFrames?.length ?? 0) === 0;
 
 const countFrameApplyPhase = (name: string, startedAt: number): void => {
@@ -279,6 +281,7 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
   private frameOutboundPrepared = false;
   private frameBooksExecuted = false;
   private frameStartAccounts?: AccountAuthorityFrameBeginRequest['accounts'];
+  private arrivals: readonly InboundArrival[] = [];
   private inboundRequests: AccountAuthorityInboundBatchRequest[] = [];
   private inboundPreStates: AccountAuthorityInboundPreState[] = [];
   private inboundResults: HandleAccountInputResult[] = [];
@@ -382,7 +385,7 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
     this.frameStartAccounts = request.accounts;
     const prepareStartedAt = OP_COUNTERS_ENABLED ? getPerfMs() : 0;
     const newAccounts = new Map<string, AccountAuthorityInputRequest['account']>();
-    const arrivals = inboundArrivals(request.entityTxs);
+    const arrivals = this.arrivals = inboundArrivals(request.entityTxs);
     const refusedFrames = refusedAccountFrames(request.entityState, arrivals.map(arrival => arrival.input));
     this.inboundRequests = arrivals.flatMap(arrival => {
       const accountId = toEntityId(arrival.accountId);
@@ -454,9 +457,16 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
       const expected = this.inboundRequests[index];
       if (expected === undefined) throw new Error(`ACCOUNT_AUTHORITY_INBOUND_REQUEST_MISSING:${index}`);
       const result = materializeResult(expected);
-      if (isRefusedWhole(result)) this.refused.inputs.add(expected.input);
+      this.refused.judge(expected.input, () => {
+        if (!isRefusedWhole(result)) return;
+        const refusal = refusedAccountInput(expected.accountId, result);
+        refusal.frameTx = request.entityTxs.find(tx => tx.type === 'accountInput' && tx.data === expected.input);
+        throw refusal;
+      });
       return result;
     });
+    // Before any Entity work, as in Rust: the order of the rebuilds is part of the journal.
+    this.refused.throwIfAny();
     countFrameApplyPhase('inbound.materialize', materializeStartedAt);
     executionLedger.authoritativeOperations += this.inboundRequests.length;
   }
@@ -626,6 +636,15 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
 
   refusedAccountInputs(): ReadonlySet<unknown> {
     return this.refused.inputs;
+  }
+
+  refuseStatusChange(input: AccountInput, isActive: (accountId: string) => boolean | undefined): void {
+    const prepared = new Set<unknown>(this.inboundRequests.map(request => request.input));
+    const first = this.arrivals.findIndex(arrival => arrival.input === input);
+    for (const later of first < 0 ? [] : this.arrivals.slice(first)) {
+      const ran = prepared.has(later.input);
+      if ((isActive(later.accountId) ?? ran) !== ran) this.refused.inputs.add(later.input);
+    }
   }
 
   hasPreparedAccountInput(accountId: string, input: AccountInput): boolean {

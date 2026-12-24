@@ -54,6 +54,9 @@ pub enum FreshEntityContextError {
     /// Two different locks for one Account frame and hashlock: the frames of these input rows are at fault.
     #[error("HTLC_PREPARED_BINDING_CONFLICT:rows={rows:?}")]
     InboundHtlcConflict { rows: Vec<usize> },
+    /// Impossible payment terms: the frames of these input rows are at fault.
+    #[error("HTLC_PREPARED_BINDING_INVALID:rows={rows:?}")]
+    InboundHtlcInvalid { rows: Vec<usize> },
     #[error(transparent)]
     Htlc(#[from] PreparedContextError),
     #[error(transparent)]

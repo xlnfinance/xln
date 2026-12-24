@@ -480,7 +480,10 @@ fn reject(binding: HtlcPreparedBinding, reason: &str) -> PreparedHtlcEntry {
     }
 }
 
-fn validate_materialize_input(input: &HtlcMaterializeInput) -> Result<(), PreparedContextError> {
+/// The terms that a peer writes in the open, before any signature is checked (TS `validatePreparedHtlcBinding`).
+pub fn validate_htlc_materialize_input(
+    input: &HtlcMaterializeInput,
+) -> Result<(), PreparedContextError> {
     if input.binding.amount <= BigInt::from(0)
         || input.binding.timelock <= BigInt::from(0)
         || input.binding.account_height == 0
@@ -509,7 +512,7 @@ pub fn decrypt_htlc_materialize_inputs(
     inputs
         .into_iter()
         .map(|input| {
-            validate_materialize_input(&input)?;
+            validate_htlc_materialize_input(&input)?;
             let context_hash = compute_htlc_envelope_context_hash(&input.binding)?;
             let layer = match decrypt_opaque_htlc_layer_with_private(
                 &input.envelope,

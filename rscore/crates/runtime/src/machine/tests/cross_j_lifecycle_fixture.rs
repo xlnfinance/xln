@@ -139,21 +139,27 @@ fn account_seed(setup: &Value, owner: &EntityId, account: &Value) -> AccountSeed
         )
         .expect("Account identity"),
         AccountDisputeConfig::new(10, 10).expect("dispute config"),
-        vec![
-            Delta::new(
-                TokenId::new(1).expect("token id"),
-                0.into(),
-                0.into(),
-                0.into(),
-                credit.clone(),
-                credit,
-                0.into(),
-                0.into(),
-                0.into(),
-                0.into(),
-            )
-            .expect("initial delta"),
-        ],
+        // Only an Account that never had a token names its deltas.
+        account
+            .get("deltas")
+            .is_none()
+            .then(|| {
+                Delta::new(
+                    TokenId::new(1).expect("token id"),
+                    0.into(),
+                    0.into(),
+                    0.into(),
+                    credit.clone(),
+                    credit,
+                    0.into(),
+                    0.into(),
+                    0.into(),
+                    0.into(),
+                )
+                .expect("initial delta")
+            })
+            .into_iter()
+            .collect(),
         account["locks"]
             .as_array()
             .into_iter()
@@ -187,7 +193,10 @@ fn account_seed(setup: &Value, owner: &EntityId, account: &Value) -> AccountSeed
     account_replica.set_envelope(
         AccountEnvelope::new(
             vec![
-                ("status".into(), CanonicalValue::String("active".into())),
+                (
+                    "status".into(),
+                    CanonicalValue::String(account["status"].as_str().unwrap_or("active").into()),
+                ),
                 (
                     "currentHeight".into(),
                     CanonicalValue::Number(CanonicalNumber::from_u32(0)),

@@ -331,6 +331,9 @@ pub enum ResidentEntityError {
         detail: String,
         with_rows: Vec<usize>,
     },
+    /// Every fault that a peer can cause is a typed refusal, so this one is ours: nothing goes on.
+    #[error("ENTITY_INBOUND_ACCOUNT_FAULT:row={row_index}:{detail}")]
+    InboundAccountFault { row_index: usize, detail: String },
     #[error("ENTITY_OUTER_COMMAND_REJECTED:operation={operation_index}:{kind}:{detail}")]
     LocalCommandRejected {
         operation_index: usize,
@@ -432,7 +435,17 @@ fn rejected_inbound_verdict(verdict: &AccountInputVerdict) -> Option<(&'static s
         | AccountInputVerdict::DisputeApplied { .. }
         | AccountInputVerdict::BoardHankoRefreshApplied { .. }
         | AccountInputVerdict::FrozenDropped { .. } => None,
-        AccountInputVerdict::Failed(reason) => Some(("Failed", reason.clone())),
+        AccountInputVerdict::Failed(_) => None,
+    }
+}
+
+fn account_fault(verdict: &AccountInputVerdict) -> Option<&str> {
+    match verdict {
+        AccountInputVerdict::Failed(reason) => Some(reason),
+        AccountInputVerdict::AckFrameApplied { ack, frame } => {
+            account_fault(ack).or_else(|| account_fault(frame))
+        }
+        _ => None,
     }
 }
 
@@ -441,13 +454,21 @@ fn rejected_inbound_verdict(verdict: &AccountInputVerdict) -> Option<(&'static s
 /// Runtime evicts exactly their parent `accountInput` transactions and rebuilds
 /// the frame once, like TS `buildEntityProposalEvictingRejected`. A round for
 /// each of them let one customer hold the Hub with a burst of bad frames.
-/// A faulted transition leaves the same way: its Account never changed, and a
-/// peer must not be able to stop the Hub with one input.
 /// The rows `refused` beforehand leave with them, as in TS.
 fn refuse_rejected_inbound_input(
     rows: &[xln_rscore_batch::AccountInputResult],
     refused: &BTreeMap<u64, String>,
 ) -> Result<(), ResidentEntityError> {
+    if let Some((row_index, detail)) = rows
+        .iter()
+        .enumerate()
+        .find_map(|(index, row)| Some((index, account_fault(&row.verdict)?)))
+    {
+        return Err(ResidentEntityError::InboundAccountFault {
+            row_index,
+            detail: detail.into(),
+        });
+    }
     let mut rejected = rows.iter().enumerate().filter_map(|(index, row)| {
         rejected_inbound_verdict(&row.verdict).map(|refusal| (index, refusal))
     });
@@ -1595,16 +1616,18 @@ fn collect_verdict_certification(
             presigned.insert(hash, PresignedManifestEntry::dispute(**signature, hanko));
         }
         AccountInputVerdict::AckFrameApplied { ack, frame } => {
+            let bundled = is_preserved_bundled_ack(ack)
+                && matches!(frame.as_ref(), AccountInputVerdict::FrameRejected { .. });
+            if bundled {
+                // The event is part of the signed frame, and TS words a bad signature its own way.
+                events.push(EntityFrameEvent::Status {
+                    message: "❌ Rejected bundled account frame".into(),
+                });
+            }
             collect_verdict_certification(
                 account_id, ack, events, hashes, presigned, collisions, position,
             )?;
-            if is_preserved_bundled_ack(ack)
-                && let AccountInputVerdict::FrameRejected { reason } = frame.as_ref()
-            {
-                events.push(EntityFrameEvent::Status {
-                    message: format!("❌ Rejected bundled account frame: {reason}"),
-                });
-            } else {
+            if !bundled {
                 collect_verdict_certification(
                     account_id, frame, events, hashes, presigned, collisions, position,
                 )?;
@@ -1714,41 +1737,54 @@ fn isolate_answered_rows(
         .collect()
 }
 
-/// Inputs ran on the Account status from before the frame. TS refuses the first
-/// one whose Account an earlier transaction of the frame froze or reopened. An
-/// input `refused` beforehand ran on no Account: a freeze drops it, or it is refused here.
+/// Inputs ran on the Account status from before the frame. When an earlier
+/// transaction of the frame froze or reopened the Account of one in this
+/// `segment`, it is refused, and all `later` ones that such a change meets
+/// leave with it (TS `refuseStatusChange`). An input `refused` beforehand ran
+/// on no Account: a freeze drops it, or it is refused here.
 fn refuse_input_after_status_change(
     mutations: &[(String, crate::AccountEnvelopeMutation)],
-    applied: &[xln_rscore_batch::AccountInputResult],
+    segment: &[xln_rscore_batch::AccountInputResult],
+    later: &[Option<xln_rscore_batch::AccountInputResult>],
     refused: &BTreeMap<u64, String>,
     start: usize,
 ) -> Result<(), ResidentEntityError> {
     let activity = account_activity(mutations);
-    for (index, row) in applied.iter().enumerate() {
+    let refusal = |row: &xln_rscore_batch::AccountInputResult| {
         let account = account_text(row.account_id);
         let dropped = matches!(row.verdict, AccountInputVerdict::FrozenDropped { .. });
         let frozen = activity.get(account.as_str()).map(|active| !active);
-        let detail = match (frozen, refused.get(&row.operation_index)) {
+        match (frozen, refused.get(&row.operation_index)) {
             (Some(true), None) if !dropped => {
-                format!("ACCOUNT_AUTHORITY_PREPARED_INPUT_FROZEN:{account}")
+                Some(format!("ACCOUNT_AUTHORITY_PREPARED_INPUT_FROZEN:{account}"))
             }
             (Some(false), None) if dropped => {
-                format!("ACCOUNT_AUTHORITY_INBOUND_NOT_PREPARED:{account}")
+                Some(format!("ACCOUNT_AUTHORITY_INBOUND_NOT_PREPARED:{account}"))
             }
-            (Some(false) | None, Some(detail)) => detail.clone(),
-            _ => continue,
-        };
-        return Err(ResidentEntityError::InboundAdmissionRejected {
-            row_index: start + index,
-            detail,
-            with_rows: refused
-                .keys()
-                .map(|row| usize::try_from(*row))
-                .collect::<Result<_, _>>()
-                .map_err(|_| ResidentEntityError::OperationPlan("ACCOUNT_INDEX_OVERFLOW".into()))?,
-        });
-    }
-    Ok(())
+            (Some(false) | None, Some(detail)) => Some(detail.clone()),
+            _ => None,
+        }
+    };
+    let Some((index, detail)) = segment
+        .iter()
+        .enumerate()
+        .find_map(|(index, row)| Some((index, refusal(row)?)))
+    else {
+        return Ok(());
+    };
+    let rest = segment[index + 1..].iter().chain(later.iter().flatten());
+    let with_rows = rest
+        .filter(|row| refusal(row).is_some())
+        .map(|row| row.operation_index)
+        .chain(refused.keys().copied())
+        .map(usize::try_from)
+        .collect::<Result<_, _>>()
+        .map_err(|_| ResidentEntityError::OperationPlan("ACCOUNT_INDEX_OVERFLOW".into()))?;
+    Err(ResidentEntityError::InboundAdmissionRejected {
+        row_index: start + index,
+        detail,
+        with_rows,
+    })
 }
 
 fn refusal_output(verdict: &AccountInputVerdict) -> Option<crate::LocalEntityOutput> {
@@ -4441,6 +4477,7 @@ fn apply_resident_entity_round_core_attempt(
                 refuse_input_after_status_change(
                     &accumulated.account_envelope_mutations,
                     &segment_applied,
+                    &applied_slots[start + len..],
                     &refused,
                     start,
                 )?;
@@ -6295,10 +6332,8 @@ mod tests {
             ack: Box::new(ack_ok.clone()),
             frame: Box::new(AccountInputVerdict::Failed("BOOM".into())),
         };
-        assert_eq!(
-            rejected_inbound_verdict(&bundled_fault),
-            Some(("Failed", "BOOM".into()))
-        );
+        assert_eq!(rejected_inbound_verdict(&bundled_fault), None);
+        assert_eq!(account_fault(&bundled_fault), Some("BOOM"));
         assert!(!account_input_succeeded(&bundled_fault));
         let bundled_dispute = AccountInputVerdict::AckFrameApplied {
             ack: Box::new(ack_ok),

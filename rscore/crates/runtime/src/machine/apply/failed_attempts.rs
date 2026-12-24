@@ -31,12 +31,14 @@ impl<E: Into<RuntimeMachineError>> From<E> for AttemptError {
     }
 }
 
-/// Two locks of one Account frame that contradict each other are their sender's fault.
+/// Impossible terms and contradicting locks are their sender's fault.
 pub(super) fn context_error(
     work: &VecDeque<EntityPendingWork>,
     error: crate::FreshEntityContextError,
 ) -> AttemptError {
-    let crate::FreshEntityContextError::InboundHtlcConflict { rows } = &error else {
+    let (crate::FreshEntityContextError::InboundHtlcInvalid { rows }
+    | crate::FreshEntityContextError::InboundHtlcConflict { rows }) = &error
+    else {
         return RuntimeMachineError::EntityContextMaterialization(error.to_string()).into();
     };
     let account_rows = work
