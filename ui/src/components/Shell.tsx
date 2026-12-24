@@ -135,7 +135,7 @@ export function Shell({ children }: { children: ReactNode }) {
       </div>
       {!assets.ready ? (
         <section
-          className={assets.error ? 'screen screen-narrow stack' : 'screen'}
+          className="screen"
           role={assets.error && !assets.sourceAdvance ? 'alert' : undefined}
           data-testid="asset-snapshot-status"
         >

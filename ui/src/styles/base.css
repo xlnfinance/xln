@@ -252,8 +252,7 @@ button.hash.copy:hover {
 	text-align: left;
 	overflow-wrap: anywhere;
 }
-.app .ledger-content > .notice,
-.wallet-home > .notice {
+.app .ledger-content > :is(.notice, .tour) {
 	margin-bottom: 16px;
 }
 .notice p + p,

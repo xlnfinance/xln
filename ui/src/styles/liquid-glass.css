@@ -130,12 +130,6 @@
 	}
 }
 
-@media (max-width: 840px) {
-	.screen {
-		padding: 20px 16px 104px;
-	}
-}
-
 /* Glass Cards, Hero Balance Sheet & Flow Panels */
 .panel {
 	background: transparent;
@@ -171,10 +165,10 @@
 .field,
 .side-box,
 .id-box {
-	border-radius: 22px;
-	border: 1px solid var(--glass-border, var(--line));
+	border-radius: var(--radius-m);
+	border: 1px solid var(--line-2);
 	background: var(--glass-card);
-	box-shadow: var(--shadow-card);
+	box-shadow: none;
 }
 
 .side-box,
@@ -311,7 +305,6 @@
 
 /* Keep amounts and primary actions clear of the floating tab bar on narrow screens. */
 @media (max-width: 600px) {
-	.wallet-home.screen { padding-top: 8px; }
 	.wallet-home .page-head { gap: 6px; margin-bottom: 10px; }
 	.wallet-home .page-head .entity-switch { gap: 6px; padding-right: 0; font-size: 20px; }
 	.wallet-home .test-money { gap: 0 8px; padding: 10px 12px 2px; margin: 0 0 12px; }

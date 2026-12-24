@@ -45,7 +45,7 @@ export function Manage() {
 			<PageHead title="Manage" />
 			<PendingBatch wallet={wallet} />
 			{hasAttention ? (
-				<div className="card" data-testid="attention" style={{ marginBottom: 16 }}>
+				<div className="card" data-testid="attention">
 					<h3 className="caps">Needs attention</h3>
 					{needsSignature.map(account => (
 						<Row
@@ -105,7 +105,7 @@ export function Manage() {
 				))}
 			</div>
 			<div className="two-col">
-				<div className="stack" style={{ gap: 20 }}>
+				<div className="stack" style={{ gap: 16 }}>
 					<div className="card" data-testid="manage-position">
 						<h3 className="caps">Where your money stands</h3>
 						<div className="kv"><span className="k">{partial ? 'Partial balance' : 'Total'}</span><span className="v num">{formatUsd(position.net)}</span></div>

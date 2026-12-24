@@ -813,7 +813,6 @@ button.crumb:hover {
 	display: grid;
 	grid-template-columns: repeat(auto-fill, minmax(188px, 1fr));
 	gap: 12px;
-	margin-bottom: 28px;
 }
 
 .door {
@@ -822,9 +821,10 @@ button.crumb:hover {
 	align-items: flex-start;
 	gap: 10px;
 	padding: 16px;
-	border-radius: 12px;
+	border: 1px solid var(--line-2);
+	border-radius: var(--radius-m);
 	background: var(--surface);
-	box-shadow: var(--shadow-card);
+
 	text-align: left;
 	transition:
 		box-shadow var(--dur-fast) var(--ease),
@@ -832,8 +832,7 @@ button.crumb:hover {
 }
 
 .door:hover {
-	box-shadow: var(--shadow-lift);
-	transform: translateY(-1px);
+	background: var(--surface-3);
 }
 
 .door .resource-ic {

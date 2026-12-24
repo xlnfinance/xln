@@ -140,13 +140,15 @@
 }
 
 .screen {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 16px;
 	width: 100%;
-	max-width: 1168px;
-	padding: 36px 48px 88px;
 }
-
-.screen-narrow {
-	max-width: 600px;
+/* The gap of the page is the only space between its blocks. */
+.app .screen > *,
+.app .ledger-content > * {
+	margin-block: 0;
 }
 
 .screen-header {
@@ -171,7 +173,7 @@
 .two-col {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr) 360px;
-	gap: 48px;
+	gap: 16px;
 	align-items: start;
 }
 
@@ -186,7 +188,7 @@
 .two-col .aside {
 	display: flex;
 	flex-direction: column;
-	gap: 28px;
+	gap: 16px;
 }
 
 /* The working column stacks its cards with one rhythm instead of touching edges. */
@@ -196,10 +198,6 @@
 	flex-direction: column;
 	gap: 16px;
 	min-width: 0;
-}
-
-.screen > .card + .two-col {
-	margin-top: 16px;
 }
 
 /* A field inside a card is a section of it, not a second card. */
@@ -1871,10 +1869,6 @@ textarea.input.boxed {
 
 	.main {
 		padding-left: 0;
-	}
-
-	.screen {
-		padding: 10px 20px calc(var(--tabbar-h) + 36px);
 	}
 
 	.screen-header {

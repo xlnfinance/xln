@@ -17,6 +17,10 @@
 	--side-w: 244px;
 	--tabbar-h: 82px;
 
+	/* The one column: top bar, notices, title and cards share its edges. */
+	--page: 1120px;
+	--gutter: 24px;
+
 	/* Visceral value: pixels per dollar. Every bar in the app is drawn from this one number. */
 	--ppu: 0.1;
 

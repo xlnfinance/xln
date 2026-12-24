@@ -115,8 +115,8 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
   top: 0;
   z-index: 30;
   height: 64px;
-  padding-inline: clamp(24px, 4vw, 64px);
 }
+.ledger-app .ledger-mast { padding-inline: max(var(--gutter), calc((100% - var(--page)) / 2)); }
 .ledger-app .ledger-primary { gap: 4px; }
 .ledger-app .ledger-primary a {
   padding: 0 16px;
@@ -131,9 +131,8 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
 :root[data-desktop] .ledger-mast :is(nav, a, button) { -webkit-app-region: no-drag; }
 :root[data-desktop] .ledger-entrance { padding-top: 56px; }
 :root[data-desktop] .ledger-entrance::before { content: ''; position: fixed; inset: 0 0 auto; height: 44px; -webkit-app-region: drag; }
-.ledger-app .ledger-content { max-width: 1440px; padding: 0 clamp(20px, 4vw, 64px) 44px; }
+.ledger-app .ledger-content { max-width: calc(var(--page) + 2 * var(--gutter)); padding: 24px var(--gutter) 64px; }
 .ledger-app .screen { margin-inline: auto; min-width: 0; }
-.ledger-app .wallet-home { max-width: none; padding-inline: 0; }
 .ledger-app .ledger-content :is(.test-money, .wallet-overview,
   .rcpan-panel, .side-box, .resources, .pro-toggle, .panel-foot, .sec-chip, .icon-btn, .resource-ic) {
   background: none;
@@ -150,7 +149,8 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
 }
 .ledger-app .page-head .pro-toggle button { background: none; color: var(--ink-2); border-radius: 0; box-shadow: none; }
 .ledger-app .pro-toggle button.active { color: var(--display); box-shadow: inset 0 -2px var(--display); }
-.ledger-app .ledger-money-grid { align-items: start; gap: clamp(24px, 3vw, 44px); }
+.ledger-app .ledger-money-grid { align-items: start; }
+.ledger-app .ledger-money-grid { gap: 16px; }
 .wallet-holdings { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
 .wallet-holdings .wallet-connections { border-top: 1px solid var(--line); padding-top: 20px; }
 .wallet-holdings .wallet-connections .side-box > .btn { margin: 0; min-height: 44px; }
@@ -268,8 +268,7 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
 }
 @media (max-width: 840px) {
   .ledger-app .panel-foot { gap: 6px; padding-inline: 0; }
-  .ledger-app .ledger-content { padding: 0 0 calc(var(--tabbar-h) + env(safe-area-inset-bottom) + 18px); }
-  .ledger-app .wallet-home.screen { padding: 8px 16px 4px; }
+  .ledger-app .ledger-content { --gutter: 16px; padding: 16px var(--gutter) calc(var(--tabbar-h) + env(safe-area-inset-bottom) + 18px); }
   .ledger-app .entity-switch .n { font-size: 24px; }
   .ledger-app .wallet-home .page-head { margin-bottom: 12px; }
   .ledger-app .ledger-money-grid, .wallet-holdings { gap: 16px; }

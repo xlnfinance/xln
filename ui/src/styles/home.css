@@ -1,5 +1,3 @@
-/* One home layout; money and credit share the same value scale. */
-.wallet-home { max-width: 1120px; margin-inline: auto; padding-top: 20px; }
 .wallet-home .screen-header { margin-bottom: 24px; }
 .wallet-home .entity-switch .note { font-size: 12px; font-weight: 400; }
 .wallet-overview { padding: 0 0 8px; }
