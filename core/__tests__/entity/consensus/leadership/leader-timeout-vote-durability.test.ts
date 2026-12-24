@@ -345,6 +345,7 @@ describe('leader timeout vote durability', () => {
       const restoredReplica = restored.state.eReplicas.get(`${replica.entityId}:${replica.signerId}`);
       expect(restored.state.height).toBe(2);
       expect(restoredReplica?.leaderVotes?.get(vote.voterId)).toEqual(vote);
+      expect(restoredReplica?.memberSync).toBeUndefined();
     } finally {
       await closeRuntimeDb(restored);
       await closeInfraDb(restored);
@@ -358,6 +359,8 @@ describe('leader timeout vote durability', () => {
       const recoveredReplica = recoveredFromJournal.state.eReplicas.get(`${replica.entityId}:${replica.signerId}`);
       expect(recoveredFromJournal.state.height).toBe(2);
       expect(recoveredReplica?.leaderVotes?.get(vote.voterId)).toEqual(vote);
+      // A backup can be older than the votes that this seat gave: it asks the other seat before it signs.
+      expect(recoveredReplica?.memberSync).toEqual({ signsFrom: recoveredReplica!.state.height, answers: new Map() });
     } finally {
       await closeRuntimeDb(recoveredFromJournal);
       await closeInfraDb(recoveredFromJournal);

@@ -57,6 +57,13 @@ const canSignTogether = (env: EntityRuntimeContext, replica: EntityReplica, othe
     normalizeEntityRef(seat) === local || others.has(normalizeEntityRef(seat)))) >= latest.threshold;
 };
 
+/** A wallet that comes back from a backup may have forgotten frames and its own votes. Its caller stores the hold. */
+export const holdRestoredSeats = (env: EntityRuntimeContext): void => {
+  for (const replica of env.state.eReplicas.values()) {
+    if (getOtherSeats(env, replica).length > 0) replica.memberSync = { signsFrom: replica.state.height, answers: new Map() };
+  }
+};
+
 /** When a held seat asks again. */
 export const getMemberSyncDueAt = ({ memberSync: sync, state }: EntityReplica): number | null => {
   if (!sync) return null;

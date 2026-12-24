@@ -191,6 +191,11 @@ test('changed books are refused one message at a time and nothing of them stays'
     expect(computeCanonicalEntityConsensusStateHash(c.replica.state)).toBe(before);
     expect(c.replica.certifiedFrameHead).toBeUndefined();
   }
+  // Two of three must sign a frame. With one signature its books prove nothing, whatever Hanko comes with them.
+  const collectedSigs = new Map([...honest.frame!.collectedSigs!].slice(0, 1));
+  await receive(company, 'C', { ...honest, frame: { ...honest.frame!, collectedSigs } });
+  expect(c.replica.state.height).toBe(0);
+  expect(c.replica.certifiedFrameHead).toBeUndefined();
   await receive(company, 'C', honest);
   expect(c.replica.state.height).toBe(3);
 });
@@ -201,6 +206,8 @@ test('a board that comes back takes the books that the board between signed', as
   const first = company.activate(company.firstBoard, between, { height: 5 });
   const back = company.activate(between, company.firstBoard, { height: 6, boardEpoch: 2 });
   const d = await company.join('D', 0, [first]);
+  await company.ask(d);
+  // The old members have not seen the change, so none of them answers.
   d.env.state.timestamp += 60_000;
   await company.ask(d);
   await say(company, 'D', 'signed by the board between');

@@ -7,6 +7,7 @@ import { boardSyncInput, enqueuePeerReadyBoardSync, enqueueRestoredBoardSync } f
 import { getEntityLeaderTimeoutMs } from '../../../entity/consensus/leader';
 import { defaultAccountDisputeConfig } from '../../../account/config/dispute-config';
 import { boardNetwork, closeDevices, connect, createDevice, type Device } from '../../helpers/consensus/board-devices';
+import { holdRestoredSeats } from '../../../entity/consensus/authority/member-sync';
 import { openBoardBooks, packBoardBooks } from '../../../entity/consensus/authority/board-books';
 import { entityBooksCodec } from '../../../node/storage/recovery/checkpoint';
 import { decodeBinaryPayload, encodeBinaryPayload } from '../../../protocol/serialization/binary-codec';
@@ -328,17 +329,21 @@ test('an invited device signs nothing before it has the books, also when it rest
   expect(replica(backup, company).memberSync).toMatchObject({ signsFrom: height });
   expect(replica(backup, company).state.height).toBe(0);
   connect(devices);
-  goOnline(backup, [desktop, phone]);
+  // Nobody tells it that the others are there: it asks by itself.
+  backup.online = true;
   await settle(devices);
   expectSame(devices, company, height);
   expect(replica(backup, company).memberSync).toBeUndefined();
 }, 60_000);
 
-test('a wallet that comes back from a backup asks before it signs', async () => {
+test.each([
+  ['a backup', holdRestoredSeats],
+  ['a recording', enqueueRestoredBoardSync],
+])('a wallet that comes back from %s asks before it signs', async (_name, hold) => {
   const { desktop, phone, company } = await openBoard();
   await settle([desktop, phone]);
   desktop.online = false;
-  enqueueRestoredBoardSync(phone.env);
+  hold(phone.env);
   await propose(phone, company, 'Too early');
   expect(replica(phone, company).memberSync).toBeDefined();
   expect(replica(phone, company).bftVotedViews).toBeUndefined();

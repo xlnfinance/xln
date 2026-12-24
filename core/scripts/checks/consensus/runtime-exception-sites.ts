@@ -151,7 +151,7 @@ const reviews: readonly Review[] = [
   // Invalid local key material, registry or organization name fail before intent construction.
   ['registration/entity-creation/{crypto,index,mnemonic-seed}.ts', 'drop', 'registration/invariants/entity-creation-boundary', '7/7e244c8f8a176ff3'],
   // A refused invitation changes nothing: every check runs before the join becomes a Runtime input.
-  ['registration/entity-creation/board-invitation.ts', 'drop', 'registration/board-invitation', '18/d8a3df80e1f24f90'],
+  ['registration/entity-creation/board-invitation.ts', 'drop', 'registration/board-invitation', '17/f235ee8b73608d1d'],
   // The order waits for its next attempt, and nothing else notices the failure.
   ['registration/reveal-carrier.ts', 'defer', 'cross-j/swap/lifecycle/cross-jurisdiction-reveal-carrier', '2/6c32fb2faa731f86'],
   ['registration/numbered/numbered-registration-codec.ts', 'drop/fatal',

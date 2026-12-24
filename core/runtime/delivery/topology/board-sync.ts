@@ -20,8 +20,8 @@ const isQueued = (env: RuntimeReplica, { entityId, signerId }: EntityInput, seat
     input.bftMessage?.kind === 'sync' && 'ask' in input.bftMessage && input.bftMessage.signerId === seat);
 
 /**
- * A wallet that comes back from a backup may have forgotten frames and its own votes. These orders are the first
- * inputs of its first frame, so none of its seats signs before the other seats have answered.
+ * The import of a recording replays a WAL that must stay as it is, so the hold of holdRestoredSeats cannot be put
+ * into it. These orders are the first inputs of the first new frame instead, before any seat signs there.
  */
 export const enqueueRestoredBoardSync = (env: RuntimeReplica): void => {
   const inputs = [...env.state.eReplicas.values()]

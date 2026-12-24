@@ -125,7 +125,7 @@ export type EntityBooks = {
 };
 
 /** This seat signs nothing until the other seats have told it their last certified frame (authority/member-sync.ts). */
-export type MemberSync = {
+type MemberSync = {
   /** Highest certified height that is known to exist. */
   signsFrom: number;
   /** When this seat last asked. Absent until it asks the board that its watcher shows now. */

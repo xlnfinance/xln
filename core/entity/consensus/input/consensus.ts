@@ -297,24 +297,26 @@ const processProposalAndPrecommitLanes = async (
   return null;
 };
 
+type ApplyEntityInputOptions = {
+  trustedLocalRuntimeProtocol?: 'cross-j' | 'account-work';
+  promoteCandidateState?: boolean;
+  /** Index of the raw AccountInput required by a Runtime atomic cohort. */
+  requiredEntityTxIndex?: number;
+  /**
+   * Admit the input's transactions into the replica mempool without opening
+   * a proposal. The Runtime batch flushes every touched replica once at the
+   * end of the frame, so N plain inputs become one Entity frame (R → E → A).
+   */
+  deferProposal?: boolean;
+  /** Runtime owns the backup format in which the seats of one board hand over their books. */
+  booksCodec?: EntityBooksCodec;
+};
+
 export const applyEntityInput = async (
   env: EntityRuntimeContext,
   entityReplica: EntityReplica,
   entityInput: EntityInput,
-  options: {
-    trustedLocalRuntimeProtocol?: 'cross-j' | 'account-work';
-    promoteCandidateState?: boolean;
-    /** Index of the raw AccountInput required by a Runtime atomic cohort. */
-    requiredEntityTxIndex?: number;
-    /**
-     * Admit the input's transactions into the replica mempool without opening
-     * a proposal. The Runtime batch flushes every touched replica once at the
-     * end of the frame, so N plain inputs become one Entity frame (R → E → A).
-     */
-    deferProposal?: boolean;
-    /** Runtime owns the backup format in which the seats of one board hand over their books. */
-    booksCodec?: EntityBooksCodec;
-  } = {},
+  options: ApplyEntityInputOptions = {},
 ): Promise<ApplyEntityInputResult> => {
   const profile = createEntityConsensusProfile();
   const trustedLocalCrossJurisdiction = options.trustedLocalRuntimeProtocol === 'cross-j';
