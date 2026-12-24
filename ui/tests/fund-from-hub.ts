@@ -1,6 +1,6 @@
 import { flowStep } from '../../tests/utils/flow/recorder.mts';
 import type { Page, expect as PlaywrightExpect } from '@playwright/test';
-import { openSection } from './wallet-ui';
+import { choose, openSection } from './wallet-ui';
 type Expect = typeof PlaywrightExpect;
 
 export async function fundFromHubUi(
@@ -11,7 +11,7 @@ export async function fundFromHubUi(
 ): Promise<void> {
   await flowStep(`Get ${amount} test ${token} from the hub.`);
   await openSection(page, 'assets');
-  await page.getByRole('button', { name: token, exact: true }).click();
+  await choose(page.getByTestId('faucet-token'), new RegExp(`^${token}\\b`));
   await page.getByTestId('faucet-amount').fill(amount);
   // The signed multi-asset opening must cover this payment without a limit increase.
   await expect(page.getByTestId('faucet-offchain')).toBeEnabled({ timeout: 15_000 });
