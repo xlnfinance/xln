@@ -457,6 +457,7 @@ describe('multisig secondary Hanko production', () => {
     const proposalManifest = proposal.hashesToSign ?? [];
     expect(proposalManifest[0]?.type).toBe('entityFrame');
     expect(proposalManifest.slice(1).map(({ type }) => type).sort()).toEqual([
+      'accountEnvelopes',
       'accountFrame',
       'dispute',
       'profile',
