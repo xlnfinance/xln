@@ -86,6 +86,12 @@ export function formatUsd(value: number): string {
 	return `${sign}$${abs.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
+/** Dollars that a person can pay or receive: down to the cent, as `formatLimit` does for a token. */
+export function formatUsdLimit(value: number): string {
+	// Six places take back the binary tail: 0.29 dollars are 28.999999999999996 cents.
+	return formatUsd(Math.floor(Number((value * 100).toFixed(6))) / 100);
+}
+
 export function parseAmount(input: string, decimals: TokenDecimals): bigint {
 	// No comma stripping: "1,5" meant 1.5 to many users and parsed as 15.
 	const text = input.trim();

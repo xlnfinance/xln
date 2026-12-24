@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { ACCESS_ENDED } from '../../runtime/commands';
 import { hasOpenDispute } from '../../runtime/financial/manage-accounts';
 import { claimsUsd, usdOf } from '../../runtime/financial/prices';
-import { formatAmount, formatLimit, formatUsd } from '../../runtime/format';
+import { formatAmount, formatLimit, formatUsd, formatUsdLimit } from '../../runtime/format';
 import { useApp } from '../../runtime/store';
 import { getTokenMeta } from '../../runtime/token-meta';
 import type { TokenTotals, WalletView } from '../../runtime/views';
@@ -48,8 +48,9 @@ export function BalanceCard({ wallet, token, totals, lending }: {
   const commandReadyReason = useApp(s => s.commandReadyReason);
   const adapterStatus = useApp(s => s.adapterStatus);
   const meta = token ? getTokenMeta(token.tokenId) : null;
-  const exact = (amount: bigint | undefined, usd: number): string =>
-    meta && amount !== undefined ? `${formatAmount(amount, meta.decimals, meta.decimals)} ${meta.symbol}` : formatUsd(usd);
+  const exact = (amount: bigint | undefined, usd: number, dollars = formatUsd): string =>
+    meta && amount !== undefined ? `${formatAmount(amount, meta.decimals, meta.decimals)} ${meta.symbol}` : dollars(usd);
+  const upTo = (amount: bigint | undefined, usd: number) => exact(amount, usd, formatUsdLimit);
   const claims = [...lending].filter(([id]) => !token || id === token.tokenId);
   const loans = claims.filter(([, value]) => value < 0n);
   const owedToken = token ? -token.owed - loans.reduce((sum, [, value]) => sum + value, 0n) : undefined;
@@ -113,20 +114,20 @@ export function BalanceCard({ wallet, token, totals, lending }: {
           </p>
           {places.accounts ? (
             <p>
-              <span data-testid="home-send-capacity">You can pay up to <strong className="num" data-testid="home-available">{exact(token?.sendCapacity, wallet.usd.sendCapacity)}</strong></span>
+              <span data-testid="home-send-capacity">You can pay up to <strong className="num" data-testid="home-available">{upTo(token?.sendCapacity, wallet.usd.sendCapacity)}</strong></span>
               {' '}and receive up to{' '}
               <strong className="num" data-testid="home-receive-capacity">
-                {token && meta ? `${formatLimit(token.receiveCapacity, meta.decimals)} ${meta.symbol}` : formatUsd(wallet.usd.receiveCapacity)}
+                {token && meta ? `${formatLimit(token.receiveCapacity, meta.decimals)} ${meta.symbol}` : formatUsdLimit(wallet.usd.receiveCapacity)}
               </strong>
             </p>
           ) : null}
           {places.accounts ? (
             <>
               <dl className="balance-list">
-                <div><dt>Own funds that you can pay with</dt><dd className="num" data-testid="home-own-funds">{exact(token?.accountAvailable, wallet.usd.accountAvailable)}</dd></div>
+                <div><dt>Own funds that you can pay with</dt><dd className="num" data-testid="home-own-funds">{upTo(token?.accountAvailable, wallet.usd.accountAvailable)}</dd></div>
                 <div>
                   <dt>Unused credit</dt>
-                  <dd className="num" data-testid="home-credit">{exact(token && token.sendCapacity - token.accountAvailable, wallet.usd.sendCapacity - wallet.usd.accountAvailable)}</dd>
+                  <dd className="num" data-testid="home-credit">{upTo(token && token.sendCapacity - token.accountAvailable, wallet.usd.sendCapacity - wallet.usd.accountAvailable)}</dd>
                 </div>
                 <div data-testid="home-secured"><dt><MoneyTerm word="collateralized" /></dt><dd className="num"><strong>{exact(token?.secured, wallet.usd.secured)}</strong></dd></div>
               </dl>

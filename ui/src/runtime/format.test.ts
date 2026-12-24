@@ -1,6 +1,6 @@
 import { asTokenDecimals } from '@xln/core/account/tx/units';
 import { expect, test } from 'bun:test';
-import { formatExactMoney, formatLimit, formatMoment, formatMoney, parseAmount, signableAmount } from './format';
+import { formatExactMoney, formatLimit, formatMoment, formatMoney, formatUsdLimit, parseAmount, signableAmount } from './format';
 
 test('amount input never reinterprets a comma', () => {
   expect(parseAmount('1.5', asTokenDecimals(6))).toBe(1_500_000n);
@@ -14,6 +14,12 @@ test('limits round toward zero and keep precision below one whole token', () => 
   expect(formatLimit(15_990_401_119_712_116n, asTokenDecimals(18))).toBe('0.01599');
   expect(formatLimit(500_000n, asTokenDecimals(6))).toBe('0.50');
   expect(formatLimit(0n, asTokenDecimals(6))).toBe('0.00');
+});
+
+test('dollars that can be paid or received round down to the cent', () => {
+  expect(formatUsdLimit(4.999995)).toBe('$4.99');
+  expect(formatUsdLimit(9_904.999)).toBe('$9,904.99');
+  for (const [exact, text] of [[0, '$0.00'], [0.29, '$0.29'], [1.1, '$1.10'], [94.99, '$94.99'], [50_000, '$50,000.00']] as const) expect(formatUsdLimit(exact)).toBe(text);
 });
 
 test('money below one whole token keeps its significant places', () => {

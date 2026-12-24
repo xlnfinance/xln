@@ -9,7 +9,7 @@ import { useWalletSkin } from '../components/home/useWalletSkin';
 import { WalletActions } from '../components/home/WalletActions';
 import { Orderbook } from '../components/Orderbook';
 import { useApp } from '../runtime/store';
-import { formatLimit, formatMoney, formatSigned, formatUsd } from '../runtime/format';
+import { formatLimit, formatMoney, formatSigned, formatUsd, formatUsdLimit } from '../runtime/format';
 import { getTokenMeta } from '../runtime/token-meta';
 import { walletMoney } from '../runtime/money-asset';
 import { usdOf } from '../runtime/financial/prices';
@@ -129,7 +129,7 @@ export function Desk() {
         <div className="card">
           <div className="k">Can send · can receive</div>
           <div className="v num" style={{ fontSize: 18 }}>
-            {formatUsd(wallet.usd.sendCapacity)} · {formatUsd(wallet.usd.receiveCapacity)}
+            {formatUsdLimit(wallet.usd.sendCapacity)} · {formatUsdLimit(wallet.usd.receiveCapacity)}
           </div>
         </div>
         <div className="card" data-testid="desk-revenue">
@@ -236,7 +236,7 @@ export function Desk() {
                     {formatUsd(position.owed)}
                   </td>
                   <td className="num faint">
-                    {formatUsd(wallet.usd.sendCapacity)} · {formatUsd(wallet.usd.receiveCapacity)}
+                    {formatUsdLimit(wallet.usd.sendCapacity)} · {formatUsdLimit(wallet.usd.receiveCapacity)}
                   </td>
                   <td />
                   <td className="bar-cell">

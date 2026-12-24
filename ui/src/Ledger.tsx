@@ -10,7 +10,7 @@ import { ActivityHead, ActivityRow } from './components/history/ActivityRow';
 import { Logo } from './components/Logo';
 import { useApp } from './runtime/store';
 import { useWallet, type WalletView } from './runtime/views';
-import { formatAmount, formatUsd } from './runtime/format';
+import { formatAmount, formatUsdLimit } from './runtime/format';
 import { getTokenMeta } from './runtime/token-meta';
 import { USER_ACTIVITY_TYPES, useMovements } from './runtime/financial/movements';
 import { Loading } from './components/Loading';
@@ -53,7 +53,7 @@ export function CompactOverview() {
     <div className="ledger-money-grid">
       <section className="ledger-liquidity" aria-label="Payment capacity">
         <div className="ledger-engraving" aria-hidden="true" />
-        <div><h2>Available to pay</h2>{hasFrame ? <><strong>{formatUsd(wallet.usd.sendCapacity)}</strong><p>USD estimate, including available credit</p></>
+        <div><h2>Available to pay</h2>{hasFrame ? <><strong>{formatUsdLimit(wallet.usd.sendCapacity)}</strong><p>USD estimate, including available credit</p></>
           : wallet.error ? <p>Balance unavailable</p> : <Loading size="amount" label="Loading balance…" />}</div>
         {skin ? <WalletActions skin={skin} blocked={!ready || !hasFrame} /> : (
           <div className="ledger-money-actions">
