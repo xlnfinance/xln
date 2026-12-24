@@ -29,7 +29,8 @@ test('Liquid Glass persists between screens and respects reduced transparency', 
   await page.screenshot({ path: test.info().outputPath('appearance-colors.png'), animations: 'disabled' });
   await flowStep('Move the Liquid Glass slider.');
   const slider = page.getByRole('slider', { name: 'Liquid Glass' });
-  const sample = page.getByTestId('design-sample');
+  // The sample is a row of a card, and the card is the glass.
+  const sample = page.locator('.card').filter({ has: page.getByTestId('design-sample') }).last();
   await expect(slider).toBeEnabled();
   await expect(slider).toHaveValue('0');
   await expect(sample).toHaveCSS('backdrop-filter', 'none');
