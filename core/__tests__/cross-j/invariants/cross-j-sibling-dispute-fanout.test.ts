@@ -23,6 +23,7 @@ import {
   addr,
   entity,
   getTestAccountForWrite,
+  markPeerSigned,
   jref,
   makeJurisdiction,
   makeState,
@@ -290,6 +291,7 @@ describe('cross-j sibling dispute fanout', () => {
       targetHubSigner,
     }), env.runtimeSeed!, state.timestamp);
     putTestCrossPull(getTestAccountForWrite(state, sourceHub), route);
+    markPeerSigned(getTestAccountForWrite(state, sourceHub));
     state.crossJurisdictionSwaps = new Map([[route.orderId, route]]);
     // Live fanout from target-user DisputeStarted vs targetHub sends observed=targetHub.
     const result = await handleCrossJurisdictionForceSiblingDisputeEntityTx(
@@ -330,6 +332,7 @@ describe('cross-j sibling dispute fanout', () => {
       targetHubSigner,
     }), env.runtimeSeed!, state.timestamp);
     putTestCrossPull(getTestAccountForWrite(state, targetUser), route, 'target');
+    markPeerSigned(getTestAccountForWrite(state, targetUser));
     state.crossJurisdictionSwaps = new Map([[route.orderId, route]]);
 
     const result = await handleCrossJurisdictionForceSiblingDisputeEntityTx(

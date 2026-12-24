@@ -29,6 +29,7 @@ import { liveSourceOrderRoute } from '../../j-events-htlc/cross-jurisdiction-hel
 import { collectDisputeEvidenceReadinessIssues } from './shared';
 import { handleDisputeStart } from './start';
 import { validateCrossJurisdictionDisputeRoute } from './start-admission';
+import { requirePeerDisputeHanko } from './start-evidence';
 
 export { canonicalizeProofBodyStruct } from './shared';
 export { handleDisputeFinalize } from './finalize';
@@ -222,6 +223,8 @@ export const handlePrepareDispute = async (
   if (!Number.isSafeInteger(Number(newState.timestamp ?? 0) + minCooldownMs)) {
     throw rejectFailure('PREPARE_DISPUTE_COOLDOWN_INVALID');
   }
+  // A frozen Account refuses the late signature it waits for, so it would stay frozen for good.
+  if (!requirePeerDisputeHanko(newState, visible, counterpartyEntityId)) return { newState, outputs };
   const account = getEntityAccountForWrite(newState.accounts, counterpartyEntityId);
   if (!account) throw new Error(`PREPARE_DISPUTE_ACCOUNT_MISSING:${counterpartyEntityId}`);
   const removal = removeDisputedAccountOrdersFromBook(

@@ -60,6 +60,19 @@ export const resolveStoredDisputeStartNonce = (
   return { signedNonce, nonceSource: 'counterpartyHanko' };
 };
 
+/** The page the peer signed: without it no chain takes a dispute start, so nothing may freeze the Account for one. */
+export const requirePeerDisputeHanko = (
+  state: EntityState,
+  account: AccountReplica,
+  counterpartyId: string,
+): string | null => {
+  const hanko = account.counterpartyDisputeProofHanko;
+  if (hanko && hanko !== '0x' && hanko.length > 2) return hanko;
+  addMessage(state, '❌ Missing counterparty dispute hanko - cannot start dispute');
+  disputeLog.error('start.hanko_missing', { counterparty: shortId(counterpartyId) });
+  return null;
+};
+
 export const loadStartProof = (
   sourceState: EntityState,
   state: EntityState,
@@ -75,12 +88,8 @@ export const loadStartProof = (
   | 'starterCounterArguments'
   | 'starterCounterProofCommitment'
 > | null => {
-  const counterpartyHanko = account.counterpartyDisputeProofHanko;
-  if (!counterpartyHanko || counterpartyHanko === '0x' || counterpartyHanko.length <= 2) {
-    addMessage(state, '❌ Missing counterparty dispute hanko - cannot start dispute');
-    disputeLog.error('start.hanko_missing', { counterparty: shortId(counterpartyId) });
-    return null;
-  }
+  const counterpartyHanko = requirePeerDisputeHanko(state, account, counterpartyId);
+  if (!counterpartyHanko) return null;
   disputeLog.debug('start.hanko_loaded', {
     counterparty: shortId(counterpartyId),
     length: counterpartyHanko.length,

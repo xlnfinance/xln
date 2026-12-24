@@ -477,6 +477,24 @@ fn prepare_without_cooldown_queues_one_start() {
     );
 }
 
+/// A frozen Account refuses every frame and signature of the peer, so this one could never leave the freeze again.
+/// Parity: "prepareDispute leaves an Account open that the peer has not signed yet" (TS).
+#[test]
+fn prepare_leaves_an_account_open_that_the_peer_has_not_signed_yet() {
+    for (hanko, cooldown) in [(None, 0), (Some(Vec::new()), 50)] {
+        let mut case = Case::new(1_000).peer_signed(1, false);
+        case.view.counterparty_dispute.as_mut().unwrap().hanko = hanko;
+        let before = case.state.clone();
+        case.prepare(cooldown);
+        assert_eq!(
+            case.messages(),
+            ["❌ Missing counterparty dispute hanko - cannot start dispute"]
+        );
+        assert_eq!(case.state, before);
+        assert!(case.mutations.is_empty() && case.outputs.is_empty());
+    }
+}
+
 /// Parity: "a cooldown past the last safe timestamp refuses only the command" (TS).
 #[test]
 fn a_cooldown_past_the_last_safe_timestamp_refuses_only_the_command() {

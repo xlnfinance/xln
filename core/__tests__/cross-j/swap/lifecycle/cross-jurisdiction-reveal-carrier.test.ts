@@ -221,7 +221,7 @@ describe('a Runtime carries the reveals of its own users to the second chain', (
     await apply(lastRatio);
     expect(hub.jBatchState!.batch.hashLadderRegistrations).toEqual([]);
 
-    // The operator drops the batch, so the claim has to be made again: once by the close, once by an answer on chain.
+    // The operator drops the batch. The claim stays queued and is not made a second time by a close or by an answer on chain.
     for (const claimAgain of [
       () => apply(lastRatio),
       () => observe(3, { type: 'CounterDisputeRegistered', data: {

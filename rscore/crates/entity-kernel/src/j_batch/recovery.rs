@@ -1,13 +1,15 @@
-//! Operator recovery releases dropped deposit latches. A queued exit and its
-//! Account latch stay together until the dispute closes on-chain.
+//! Operator recovery releases dropped deposit latches. The queued steps of an
+//! open dispute and their Account latch stay until the dispute closes on-chain.
 //!
 //! Parity target: core/entity/tx/handlers/j-batch/{j-abort-sent-batch,j-clear-batch}.ts.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use sha3::{Digest, Keccak256};
 use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 
 use crate::local_control::{LocalEntityControlResult, has_queued_batch_work};
+use crate::paybook::paybook_entry;
 use crate::{
     AccountEnvelopeMutation, EntityFrameEvent, EntityKernelError, EntityStateSlice, JBatch,
     JBatchStatus, LocalAccountFinancialView,
@@ -30,11 +32,13 @@ pub(crate) fn recovery_accounts(batch: &JBatch) -> BTreeSet<[u8; 32]> {
         .dispute_finalizations
         .iter()
         .map(|op| op.counterentity);
+    let starts = batch.dispute_starts.iter().map(|op| op.counterentity);
     let answers = batch.counter_disputes.iter().map(|op| op.counterentity);
     let withdrawn = batch.collateral_to_reserve.iter().map(|op| op.counterparty);
     let settled = batch.settlements.iter();
     let deposits = batch.reserve_to_collateral.iter();
     exits
+        .chain(starts)
         .chain(answers)
         .chain(withdrawn)
         .chain(settled.flat_map(|op| [op.left_entity, op.right_entity]))
@@ -45,14 +49,41 @@ pub(crate) fn recovery_accounts(batch: &JBatch) -> BTreeSet<[u8; 32]> {
         .collect()
 }
 
-/// Keep each open proof intact, in signed order, even on a deliberate drop.
-fn retain_open_finalizations(batch: &mut JBatch, views: &AccountViews) {
-    batch.dispute_finalizations.retain(|proof| {
+/// What no operator command drops: the queued steps of open disputes, in signed order. The Account already counts them
+/// as done and nobody drafts them a second time, so a dropped one leaves the Account frozen or loses the answer, the
+/// secret or the claim. A secret goes with its committed payment: what this frame does to payments counts from the next
+/// frame on, in both engines. A claim is queued only for an open dispute, whose finality removes it.
+/// Twin of TS `openDisputeWork`.
+fn open_dispute_work(
+    state: &EntityStateSlice,
+    views: &AccountViews,
+    batch: &JBatch,
+) -> Result<JBatch, EntityKernelError> {
+    let is_open = |peer: &[u8; 32]| {
         views
-            .get(&encode_hex_prefixed(&proof.counterentity))
+            .get(&encode_hex_prefixed(peer))
             .and_then(|view| view.dispute.as_ref())
             .is_some_and(|view| view.active_dispute.is_some())
-    });
+    };
+    let mut kept = JBatch {
+        dispute_starts: batch.dispute_starts.clone(),
+        counter_disputes: batch.counter_disputes.clone(),
+        dispute_finalizations: batch.dispute_finalizations.clone(),
+        hash_ladder_registrations: batch.hash_ladder_registrations.clone(),
+        ..JBatch::default()
+    };
+    kept.dispute_starts.retain(|op| is_open(&op.counterentity));
+    kept.counter_disputes
+        .retain(|op| is_open(&op.counterentity));
+    kept.dispute_finalizations
+        .retain(|op| is_open(&op.counterentity));
+    for reveal in &batch.reveal_secrets {
+        let hashlock = encode_hex_prefixed(&Keccak256::digest(reveal.secret));
+        if paybook_entry(state, &hashlock)?.is_some() {
+            kept.reveal_secrets.push(reveal.clone());
+        }
+    }
+    Ok(kept)
 }
 
 pub(crate) fn release_submitted(
@@ -74,12 +105,18 @@ pub(crate) fn abort_sent_batch(
     events: &mut Vec<EntityFrameEvent>,
 ) -> Result<LocalEntityControlResult, EntityKernelError> {
     let mut result = LocalEntityControlResult::default();
+    let dispute_work = state
+        .j_batch_state
+        .as_ref()
+        .and_then(|lane| lane.sent_batch.as_ref())
+        .map(|sent| open_dispute_work(state, views, &sent.batch))
+        .transpose()?;
     let known_accounts = &state.known_accounts;
     let sent = state.j_batch_state.as_mut().and_then(|batch| {
         let sent = batch.sent_batch.clone()?;
-        Some((batch, sent))
+        Some((batch, sent, dispute_work?))
     });
-    let Some((batch_state, sent)) = sent else {
+    let Some((batch_state, sent, dispute_work)) = sent else {
         events.push(EntityFrameEvent::Status {
             message: "⚠️ No sentBatch to abort".into(),
         });
@@ -98,12 +135,10 @@ pub(crate) fn abort_sent_batch(
                 }
             }
         }
-        recovered = JBatch {
-            dispute_finalizations: recovered.dispute_finalizations,
-            ..JBatch::default()
-        };
+        recovered = dispute_work;
+    } else {
+        recovered.dispute_finalizations = dispute_work.dispute_finalizations;
     }
-    retain_open_finalizations(&mut recovered, views);
     let retained = batch_op_count(&recovered) > 0;
     supersede_sent_batch(batch_state, recovered)
         .map_err(|error| EntityKernelError::local("j_abort_sent_batch", error.to_string()))?;
@@ -139,7 +174,12 @@ pub(crate) fn clear_draft_batch(
     reason: Option<&str>,
     events: &mut Vec<EntityFrameEvent>,
 ) -> Result<Latches, EntityKernelError> {
-    let Some(batch_state) = state.j_batch_state.as_mut() else {
+    let dispute_work = state
+        .j_batch_state
+        .as_ref()
+        .map(|lane| open_dispute_work(state, views, &lane.batch))
+        .transpose()?;
+    let Some((batch_state, dispute_work)) = state.j_batch_state.as_mut().zip(dispute_work) else {
         events.push(EntityFrameEvent::Status {
             message: "⚠️ No jBatchState to clear".into(),
         });
@@ -152,10 +192,8 @@ pub(crate) fn clear_draft_batch(
             "J_CLEAR_BATCH_PENDING:Cannot clear a sent or recovery batch awaiting reconciliation",
         ));
     }
-    let dropped = std::mem::take(&mut batch_state.batch);
-    let op_count = batch_op_count(&dropped);
-    batch_state.batch.dispute_finalizations = dropped.dispute_finalizations;
-    retain_open_finalizations(&mut batch_state.batch, views);
+    let op_count = batch_op_count(&batch_state.batch);
+    batch_state.batch = dispute_work;
     batch_state.status = if has_queued_batch_work(batch_state) {
         JBatchStatus::Accumulating
     } else {

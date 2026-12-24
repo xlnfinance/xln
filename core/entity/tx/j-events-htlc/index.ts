@@ -32,7 +32,7 @@ const jEventHtlcLog = createStructuredLogger('j.event.htlc');
 const isSourceWindowOver = (state: EntityState, route: CrossJurisdictionSwapRoute): boolean =>
   isCrossJSourceRevealLate(sourceAccountOf(state, route), unixMsToUnixSFloor(toUnixMs(state.timestamp)));
 
-/** The Source Hub's witness is on chain or in a batch. An operator who cleared the draft must see it queued again. */
+/** The Source Hub's witness is on chain or in a batch. */
 export const isSourceRevealUnderway = (state: EntityState, route: CrossJurisdictionSwapRoute): boolean => {
   const { sourceReveal, sourcePull } = route;
   if (!sourceReveal || !sourcePull) return false;

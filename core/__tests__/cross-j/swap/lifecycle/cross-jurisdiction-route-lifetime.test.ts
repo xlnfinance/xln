@@ -25,6 +25,7 @@ import {
   addReplica,
   entity,
   getTestAccountForWrite,
+  markPeerSigned,
   installJurisdictions,
   jref,
   makeJurisdiction,
@@ -436,6 +437,7 @@ describe('the life of a cross-chain order in Entity state', () => {
       storeCrossJurisdictionRoute(user, order);
       const account = getTestAccountForWrite(user, sourceHub);
       putTestCrossPull(account, order);
+      markPeerSigned(account);
       const { newState, outputs, skippedError } = await applyEntityTx(env, user, {
         type: 'prepareDispute', data: { counterpartyEntityId: sourceHub, minCooldownMs: 1 },
       });

@@ -23,6 +23,7 @@ import {
   makeJurisdiction,
   makeState,
   getTestAccountForWrite,
+  markPeerSigned,
   putTestAccountDelta,
   putTestAccountPull,
   putTestCrossPull,
@@ -205,6 +206,7 @@ describe('cross-jurisdiction security invariants', () => {
     const route = buildRoute('cross-target-dispute-needs-source-args', 'cross-target-dispute-needs-source-args');
     const state = makeState(route.target.counterpartyEntityId, addr('41'), tron, route.target.entityId);
     const account = getTestAccountForWrite(state, route.target.entityId);
+    markPeerSigned(account);
     putTestAccountPull(account, route.targetPull!.pullId, {
       pullId: route.targetPull!.pullId,
       tokenId: route.targetPull!.tokenId,
@@ -223,7 +225,7 @@ describe('cross-jurisdiction security invariants', () => {
     });
 
     expect(result.newState.jBatchState?.batch.disputeStarts).toHaveLength(0);
-    expect(readEntityFrameEventMessages(result.newState).at(-1)).toContain('Missing counterparty dispute hanko');
+    expect(readEntityFrameEventMessages(result.newState).at(-1)).toContain('Missing stored counterparty proofBodyHash');
   });
 
   test('target-side prepareDispute preserves pull arguments through normal hanko preflight', async () => {
@@ -234,6 +236,7 @@ describe('cross-jurisdiction security invariants', () => {
     const route = buildRoute('cross-target-dispute-with-source-args', 'cross-target-dispute-with-source-args');
     const state = makeState(route.target.counterpartyEntityId, addr('42'), tron, route.target.entityId);
     const account = getTestAccountForWrite(state, route.target.entityId);
+    markPeerSigned(account);
     putTestAccountPull(account, route.targetPull!.pullId, {
       pullId: route.targetPull!.pullId,
       tokenId: route.targetPull!.tokenId,
@@ -256,7 +259,7 @@ describe('cross-jurisdiction security invariants', () => {
       data: { counterpartyEntityId: route.target.entityId, starterInitialArguments },
     });
 
-    expect(readEntityFrameEventMessages(result.newState).at(-1)).toContain('Missing counterparty dispute hanko');
+    expect(readEntityFrameEventMessages(result.newState).at(-1)).toContain('Missing stored counterparty proofBodyHash');
   });
 
   test('hub rejects a pulls-attached prepare arriving outside the proposer lane', async () => {

@@ -158,6 +158,20 @@ fn account_state(first: &EntityId, second: &EntityId) -> AccountState {
     .expect("account state")
 }
 
+/// The peer has signed this Account, so a dispute may freeze it. The signature verifies for
+/// nobody, so no start leaves.
+fn mark_peer_signed(snapshot: &mut xln_rscore_engine::ConsensusSnapshot, replica: &AccountReplica) {
+    let proof =
+        xln_rscore_engine::build_dispute_proof(replica, &[0x77; 20], 1).expect("peer proof");
+    snapshot.counterparty_dispute = Some(CounterpartyDispute {
+        hanko: Some(vec![1]),
+        hash: proof.dispute_hash,
+        proof_body_hash: proof.proof_body_hash,
+        nonce: 1,
+        proposer_is_left: replica.owner_side() == xln_rscore_engine::Side::Left,
+    });
+}
+
 fn assert_live_pending_recovery_state(
     accounts: &mut ResidentConsensusEngine,
     account_id: AccountId,
@@ -552,10 +566,12 @@ fn entity_owned_envelope_change_moves_root_and_names_its_account() {
             "envelope-freeze-test",
         )
         .expect("initial proposal work");
+    let mut snapshot = initially_proposable.consensus_snapshot();
+    mark_peer_signed(&mut snapshot, initially_proposable.replica());
     let seed = AccountSeed {
         account_id: peer_id,
         replica: initially_proposable.replica().clone(),
-        consensus: Some(initially_proposable.consensus_snapshot()),
+        consensus: Some(snapshot),
     };
     let mut accounts = ResidentConsensusEngine::restore(
         EngineGeneration::from_bytes([0x57; 8]),

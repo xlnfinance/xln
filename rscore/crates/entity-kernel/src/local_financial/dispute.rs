@@ -35,6 +35,7 @@ pub(crate) use finalize::{
 
 const ZERO_WORD: [u8; 32] = [0; 32];
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
+const MISSING_PEER_HANKO: &str = "❌ Missing counterparty dispute hanko - cannot start dispute";
 
 fn invalid(kind: &'static str, detail: impl Into<String>) -> EntityKernelError {
     EntityKernelError::local(kind, detail.into())
@@ -525,10 +526,7 @@ pub(super) fn start(
         let hanko = stored.hanko.clone().filter(|hanko| !hanko.is_empty())?;
         Some((stored, hanko))
     }) else {
-        status(
-            events,
-            "❌ Missing counterparty dispute hanko - cannot start dispute",
-        );
+        status(events, MISSING_PEER_HANKO);
         return Ok(());
     };
     let (body, body_hash) = committed_body(dispute, KIND)?;
@@ -760,6 +758,16 @@ pub(super) fn apply_prepare(
         .checked_add(tx.min_cooldown_ms)
         .filter(|ready_after| *ready_after <= xln_rscore_protocol::JS_MAX_SAFE_INTEGER)
         .ok_or_else(|| EntityKernelError::rejected(KIND, "PREPARE_DISPUTE_COOLDOWN_INVALID"))?;
+    // A frozen Account refuses the late signature it waits for, so it would stay frozen for good.
+    let signed = dispute
+        .counterparty_dispute
+        .as_ref()
+        .and_then(|proof| proof.hanko.as_ref())
+        .is_some_and(|hanko| !hanko.is_empty());
+    if !signed {
+        status(events, MISSING_PEER_HANKO);
+        return Ok(());
+    }
     let pending_removals = remove_resting_orders(
         state,
         counterparty,
@@ -802,9 +810,8 @@ pub(super) fn apply_prepare(
             ),
         ));
     }
-    // TS commits the prepared envelope before attempting the ready start.
-    // A missing counterparty Hanko leaves this exact preparation in place;
-    // dropping it here would make the next deterministic retry forget intent.
+    // TS commits the prepared envelope before attempting the ready start. A start that is not
+    // possible yet leaves this exact preparation in place, so the next retry keeps its intent.
     let mut prepared = dispute.clone();
     prepared.status = "dispute_preparing".into();
     prepared.dispute_prepare = Some(CanonicalValue::Object(preparation));

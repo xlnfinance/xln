@@ -228,10 +228,15 @@ pub(super) fn run_with_ack(
                 .replace_entity_dispute_lifecycle(status, None, None)
                 .unwrap();
         }
+        let mut snapshot = consensus.consensus_snapshot();
+        // The ACK of `signer` brings the peer's proof itself.
+        if signer.is_none() && snapshot.counterparty_dispute.is_none() {
+            mark_peer_signed(&mut snapshot, consensus.replica());
+        }
         seeds.push(AccountSeed {
             account_id: AccountId::from_bytes(*peer.as_bytes()),
             replica: consensus.replica().clone(),
-            consensus: Some(consensus.consensus_snapshot()),
+            consensus: Some(snapshot),
         });
     }
     let mut accounts = ResidentConsensusEngine::restore(

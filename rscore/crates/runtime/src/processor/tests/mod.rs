@@ -164,11 +164,27 @@ fn processor_replica_with_peer(
     processor_replica_with_pinned_peer(entity_seed, runtime_seed, peer_id, false)
 }
 
+/// The peer has signed this Account, so a dispute may freeze it.
+fn processor_replica_with_signed_peer() -> RuntimeReplica {
+    let peer = EntityId::parse(&format!("0x{}", "ff".repeat(32))).expect("peer");
+    processor_replica_with_account(ENTITY_SEED, SOURCE_SEED, peer, false, true)
+}
+
 fn processor_replica_with_pinned_peer(
     entity_seed: &str,
     runtime_seed: &str,
     peer_id: EntityId,
     pinned: bool,
+) -> RuntimeReplica {
+    processor_replica_with_account(entity_seed, runtime_seed, peer_id, pinned, false)
+}
+
+fn processor_replica_with_account(
+    entity_seed: &str,
+    runtime_seed: &str,
+    peer_id: EntityId,
+    pinned: bool,
+    peer_signed: bool,
 ) -> RuntimeReplica {
     let private_key = derive_signer_key(entity_seed, ENTITY_KEY_LABEL).expect("entity key");
     let signer_id =
@@ -215,6 +231,26 @@ fn processor_replica_with_pinned_peer(
         ],
     )
     .expect("account state");
+    let mut account = AccountReplica::new(owner_id, account_state).expect("account replica");
+    if pinned {
+        account.set_envelope(
+            xln_rscore_engine::AccountEnvelope::new(
+                vec![("publicPinned".into(), CanonicalValue::Bool(true))],
+                vec![],
+            )
+            .expect("pinned account"),
+        );
+    }
+    let consensus = peer_signed.then(|| xln_rscore_engine::ConsensusSnapshot {
+        counterparty_dispute: Some(xln_rscore_engine::CounterpartyDispute {
+            hanko: Some(vec![1]),
+            hash: [1; 32],
+            proof_body_hash: [2; 32],
+            nonce: 1,
+            proposer_is_left: true,
+        }),
+        ..xln_rscore_engine::AccountConsensus::new(account.clone()).consensus_snapshot()
+    });
     let accounts = ResidentConsensusEngine::import_existing(
         EngineGeneration::from_bytes([0x22; 8]),
         1,
@@ -223,21 +259,8 @@ fn processor_replica_with_pinned_peer(
         Arc::new(SwapMarketPolicy::default()),
         vec![AccountSeed {
             account_id,
-            replica: {
-                let mut account =
-                    AccountReplica::new(owner_id, account_state).expect("account replica");
-                if pinned {
-                    account.set_envelope(
-                        xln_rscore_engine::AccountEnvelope::new(
-                            vec![("publicPinned".into(), CanonicalValue::Bool(true))],
-                            vec![],
-                        )
-                        .expect("pinned account"),
-                    );
-                }
-                account
-            },
-            consensus: None,
+            replica: account,
+            consensus,
         }],
     )
     .expect("account engine");
@@ -428,7 +451,10 @@ fn prepare_dispute_input(replica: &RuntimeReplica) -> RuntimeInput {
             "signerId": entity_key(replica).signer_id,
             "entityTxs": [{
                 "type": "prepareDispute",
-                "data": { "counterpartyEntityId": format!("0x{}", "ff".repeat(32)) },
+                "data": {
+                    "counterpartyEntityId": format!("0x{}", "ff".repeat(32)),
+                    "minCooldownMs": 60_000,
+                },
             }],
         }))
         .expect("prepareDispute input"),
@@ -938,7 +964,7 @@ fn one_runtime_input_is_applied_fsynced_and_recovered_once() {
 fn local_prepare_dispute_freezes_the_existing_account_in_its_durable_runtime_frame() {
     let path = path();
     let _ = std::fs::remove_dir_all(&path);
-    let replica = processor_replica();
+    let replica = processor_replica_with_signed_peer();
     let key = entity_key(&replica);
     let owner = entity_state(&replica).entity.entity_id.clone();
     let peer = format!("0x{}", "ff".repeat(32));
@@ -1777,7 +1803,7 @@ fn runtime_checkpoint_cadence_materializes_without_entity_work() {
 fn checkpoint_barrier_materializes_an_isolated_runtime_frame_off_cadence() {
     let path = path();
     let _ = std::fs::remove_dir_all(&path);
-    let replica = processor_replica();
+    let replica = processor_replica_with_signed_peer();
     let server = CanonicalWsServer::start("checkpoint-barrier");
     let store = NativeRuntimeStore::open(
         &path,

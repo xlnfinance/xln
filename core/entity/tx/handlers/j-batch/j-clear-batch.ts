@@ -3,7 +3,7 @@
  *
  * Manually clears the entity's pending jBatch.
  * Use when: batch rejected by J-machine, want to build fresh batch,
- * or abandoning pending operations.
+ * or abandoning pending operations. The steps of an open dispute stay.
  *
  * NOTE: This does NOT affect settlement workspaces - those must be
  * rejected/cleared separately if the settlement is no longer valid.
@@ -16,12 +16,12 @@ import type { EntityTx } from '../../../../types/entity-tx';
 import { rejectFailure } from '../../../../protocol/errors/failure-taxonomy';
 import { prepareEntityTxState } from '../../../state-clone';
 import { addMessage } from '../../../frame-events';
-import { createEmptyBatch, batchOpCount, hasJBatchWork } from '../../../../jurisdiction/machine/batch';
+import { batchOpCount, hasJBatchWork } from '../../../../jurisdiction/machine/batch';
 import { createStructuredLogger, shortId } from '../../../../support/logger';
 import { getEntityAccountForWrite } from '../../../state/persistent-account-map';
 import { applyEntityAccountEnvelopeUpdate } from '../../../account-envelope-update';
 import { requirePersistentAccountStateMap } from '../../../../account/state/persistent-state-map';
-import { openDisputeFinalizations } from '../dispute/shared';
+import { openDisputeWork } from '../dispute/shared';
 
 const jBatchActionLog = createStructuredLogger('entity.jbatch');
 
@@ -50,9 +50,7 @@ export async function handleJClearBatch(
   let resetSubmittedMarkers = 0;
 
   // Only the unsigned draft may be cleared.
-  newState.jBatchState.batch = {
-    ...createEmptyBatch(), disputeFinalizations: openDisputeFinalizations(newState, newState.jBatchState.batch),
-  };
+  newState.jBatchState.batch = openDisputeWork(newState, newState.jBatchState.batch);
   newState.jBatchState.status = hasJBatchWork(newState.jBatchState) ? 'accumulating' : 'empty';
 
   // Manual recovery: release stale "submitted" latches so hub can retry requests.

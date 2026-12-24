@@ -2181,17 +2181,9 @@
             "accountId": "0x4141414141414141414141414141414141414141414141414141414141414141",
             "accountStateRoot": "0x559c6b71e8101face42d6954045348cfe57f9c60291fb7583f931af00efcae6a",
             "activeDispute": null,
-            "disputePrepare": {
-              "readyAfter": 10000,
-              "reason": "sibling-dispute:cross-j-group-d-order",
-              "startIntent": {
-                "crossJurisdictionRouteId": "cross-j-group-d-order",
-                "description": "sibling-dispute:cross-j-group-d-order"
-              },
-              "startedAt": 10000
-            },
-            "entityLeaf": "0xdeb1796b5ef6efb3f0d6628e64d5c3b58ff74435441ae447286109a8280fbe17",
-            "status": "dispute_preparing"
+            "disputePrepare": null,
+            "entityLeaf": "0xbde87afdf7badaca44a0bd37f69bbcef93513276da0075d3387f8682a0d9429a",
+            "status": "active"
           }
         ],
         "crossJurisdictionAuthorizations": {
@@ -2371,7 +2363,7 @@
       },
       "digests": {
         "effects": "0x6aeb3711a6e584f27436be90f5d6ae39e38d053d3d6daefbd360f3ee9d860626",
-        "events": "0x2833da1825aadef941074cd8ea21c63e0248d5a62f14e5b6da727d7e74ddb205",
+        "events": "0xd2b57211adffaf2ea2550272cfaf7502bfc207bc8843b78066006da6bb4ece5e",
         "outbox": "0xe5c8e172b8036f9767c5a1500994681231245f2468bc2281fdd70c8c46e4edac"
       },
       "effects": {
@@ -2380,10 +2372,6 @@
         "swapOffersCreated": []
       },
       "events": [
-        {
-          "message": "⏳ Dispute prepared vs 4141; evidence currently stable, queue disputeStart when ready",
-          "type": "status"
-        },
         {
           "message": "❌ Missing counterparty dispute hanko - cannot start dispute",
           "type": "status"

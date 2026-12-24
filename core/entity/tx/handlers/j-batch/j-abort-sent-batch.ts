@@ -7,10 +7,9 @@ import { addMessage } from '../../../frame-events';
 import {
   batchOpCount,
   cloneJBatch,
-  createEmptyBatch,
   supersedeSentBatch,
 } from '../../../../jurisdiction/machine/batch';
-import { openDisputeFinalizations } from '../dispute/shared';
+import { openDisputeWork } from '../dispute/shared';
 import { queueLocalJBatchBroadcast } from '../../j-events-batch';
 import { releaseSubmittedDeposits } from '../../dispute-finalize-guards';
 
@@ -33,10 +32,12 @@ export async function handleJAbortSentBatch(
   const requeue = entityTx.data.requeueToCurrent !== false;
   const reason = entityTx.data.reason ? ` (${entityTx.data.reason})` : '';
   const sentSize = batchOpCount(sent.batch);
-  const retained = requeue ? cloneJBatch(sent.batch) : createEmptyBatch();
+  const disputeWork = openDisputeWork(newState, sent.batch);
+  const retained = requeue
+    ? { ...cloneJBatch(sent.batch), disputeFinalizations: disputeWork.disputeFinalizations }
+    : disputeWork;
 
   if (!requeue) releaseSubmittedDeposits(env, newState, sent.batch.reserveToCollateral);
-  retained.disputeFinalizations = openDisputeFinalizations(newState, sent.batch);
   supersedeSentBatch(newState.jBatchState, retained);
   // Nobody else may be left to send what waits. A draft the operator still collects stays a draft.
   if (batchOpCount(retained) > 0 || newState.jBatchState.recoveryBatches || newState.jBatchState.autoBroadcastDraft) {

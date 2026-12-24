@@ -256,6 +256,12 @@ export const makeState = (
   return createEntityFrameCandidateState(committed);
 };
 
+/** The peer has signed this Account, so a dispute may freeze it. The signed body is not kept: no start can leave yet. */
+export const markPeerSigned = (account: AccountReplica): void => {
+  account.counterpartyDisputeProofHanko = '0x1234';
+  account.counterpartyDisputeProofProposerIsLeft = false;
+};
+
 /** Entity-frame write overlay. Committed Patricia maps reject `.set` and in-place status edits. */
 export const openWritableEntityAccounts = (state: EntityState): EntityAccountCandidateMap => {
   if (state.accounts instanceof EntityAccountCandidateMap) return state.accounts;

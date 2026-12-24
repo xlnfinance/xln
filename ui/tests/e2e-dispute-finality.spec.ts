@@ -91,6 +91,13 @@ for (const shortfall of [false, true])
         if (await unusedLanes.isVisible()) await unusedLanes.click();
         await expect(page.getByTestId('account-lane-USDC')).toBeVisible();
         await expect(tokenLanes.getByRole('status')).toHaveCount(0);
+        await flowStep('Clear the batch: the step of the dispute stays in it.');
+        await page.getByTestId('nav-home').locator('visible=true').first().click();
+        const draft = page.getByTestId('pending-batch');
+        await expect(draft).toContainText('Clear removes everything except the steps of an open dispute.', WAIT);
+        await draft.getByRole('button', { name: 'Clear', exact: true }).click();
+        await expect(page.getByText('Batch cleared. The steps of the dispute stay.')).toBeVisible(WAIT);
+        await expect(draft).toContainText('Dispute start');
         await broadcast(page, 'Dispute start');
         await expect.poll(async () => (await readState(page, hubId)).dispute?.observedOnChain, WAIT).toBe(true);
         const started = await readState(page, hubId);

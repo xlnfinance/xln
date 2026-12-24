@@ -6,7 +6,8 @@ import type { EntityState } from '../../../types';
 import type { EntityRuntimeContext } from '../../../runtime-context';
 import type { ProofBodyStruct } from '../../../../../jurisdictions/typechain-types/Depository.sol/Depository';
 import { isUsableContractAddress } from '../../../../jurisdiction/machine/contract-address';
-import type { JBatch, OptionalDisputeArgumentWarning } from '../../../../jurisdiction/machine/batch';
+import { createEmptyBatch, type JBatch, type OptionalDisputeArgumentWarning } from '../../../../jurisdiction/machine/batch';
+import { hashHtlcSecret } from '../../../../protocol/htlc/utils';
 import { type DepositoryHankoDomain } from '../../../../protocol/dispute/proof-builder';
 import { createStructuredLogger, shortId } from '../../../../support/logger';
 
@@ -22,12 +23,23 @@ export const warnDisputeUnlessQuiet = (
 };
 
 /**
- * No operator command drops the finalization of an open dispute: it may close our own unacknowledged frame, which
- * current state cannot draft a second time. DisputeFinalized removes every copy.
+ * What no operator command drops: the queued steps of open disputes. The Account already counts them as done and
+ * nobody drafts them a second time, so a dropped one leaves the Account frozen or loses the answer, the secret or the
+ * claim. A secret goes with its committed payment: what this frame does to payments counts from the next frame on. A
+ * claim is queued only for an open dispute, whose finality removes it.
  */
-export const openDisputeFinalizations = (state: EntityState, batch: JBatch): JBatch['disputeFinalizations'] =>
-  batch.disputeFinalizations.filter(({ counterentity }) =>
-    state.accounts.get(String(counterentity).toLowerCase())?.activeDispute);
+export const openDisputeWork = (state: EntityState, batch: JBatch): JBatch => {
+  const isOpen = ({ counterentity }: { counterentity: string }): boolean =>
+    Boolean(state.accounts.get(String(counterentity).toLowerCase())?.activeDispute);
+  return {
+    ...createEmptyBatch(),
+    disputeStarts: batch.disputeStarts.filter(isOpen),
+    counterDisputes: batch.counterDisputes.filter(isOpen),
+    disputeFinalizations: batch.disputeFinalizations.filter(isOpen),
+    revealSecrets: batch.revealSecrets.filter(({ secret }) => state.paybook.entries.has(hashHtlcSecret(secret))),
+    hashLadderRegistrations: batch.hashLadderRegistrations,
+  };
+};
 
 export const reportOptionalArgumentWarnings = (
   env: EntityRuntimeContext,

@@ -28,7 +28,7 @@ import { initCrontab } from '../../../../entity/scheduler';
 import type { ConsensusConfig, EntityState } from '../../../../entity/types';
 import { getInboundAccountProposalPreRejectError, refusedSavingsDeposits } from '../../../../entity/account/inbound-pre-reject';
 import type { AccountInput } from '../../../../types/account';
-import { makeAccount, openWritableEntityAccounts } from '../../../helpers/cross-j';
+import { makeAccount, openWritableEntityAccounts, markPeerSigned } from '../../../helpers/cross-j';
 import { toEntityId } from '../../../../protocol/identity';
 
 const makeTestEntityState = (entityId: string): EntityState => createEntityFrameCandidateState({
@@ -161,9 +161,9 @@ describe('EntityInput typed failure dispositions', () => {
     const env = createEmptyEnv('prepare-dispute-cooldown');
     const [entityId, peerId] = ['44', '55'].map(byte => `0x${byte.repeat(32)}`);
     const state = makeTestEntityState(entityId!);
-    state.accounts = PersistentEntityAccountMap.fromEntries(
-      [[peerId!, makeAccount(toEntityId(entityId!), toEntityId(peerId!))]], entityId!, computeEntityAccountValueHash,
-    );
+    const account = makeAccount(toEntityId(entityId!), toEntityId(peerId!));
+    markPeerSigned(account);
+    state.accounts = PersistentEntityAccountMap.fromEntries([[peerId!, account]], entityId!, computeEntityAccountValueHash);
     const prepare = (minCooldownMs: number) => handlePrepareDispute(
       state, { type: 'prepareDispute', data: { counterpartyEntityId: peerId!, minCooldownMs } }, env,
     );

@@ -4442,8 +4442,7 @@ fn apply_resident_entity_round_core_attempt(
                         message: if dispute_started {
                             "⚠️ Unsafe account frame rejected; dispute start queued".into()
                         } else {
-                            "⚠️ Unsafe account frame rejected; dispute preparation awaits Hanko"
-                                .into()
+                            "⚠️ Unsafe account frame rejected; no dispute start queued".into()
                         },
                     });
                     if dispute_started && let Some(j_state) = next.state.j_batch_state.as_mut() {

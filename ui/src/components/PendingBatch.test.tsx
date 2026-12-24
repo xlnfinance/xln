@@ -25,5 +25,6 @@ test('a stuck sent batch can be re-sent while a new draft waits behind it', asyn
   const partial = render({ batch });
   expect(partial).not.toContain('Re-send');
   expect(partial).toContain('Waiting for account data.');
+  expect(partial).toContain('Clear removes everything except the steps of an open dispute.');
   expect(partial.match(/<button[^>]*data-testid="batch-broadcast"[^>]*>/)?.[0]).toContain('disabled');
 });

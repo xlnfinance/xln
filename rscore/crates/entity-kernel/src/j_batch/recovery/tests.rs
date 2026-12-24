@@ -5,7 +5,7 @@ use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
 
 use super::*;
 use crate::local_financial::{
-    dispute_fixtures::messages,
+    dispute_fixtures::{known_payment, messages},
     test_fixtures::{account_view, dispute_view},
 };
 use crate::scheduler::{CrontabTaskMethod, CrontabTaskState};
@@ -637,6 +637,101 @@ fn batch_ops(batch: &JBatch) -> Value {
             .map(|op| json!([byte(&op.right_entity), op.nonce.as_u64()]))
             .collect::<Vec<_>>(),
     })
+}
+
+/// The Account counts each of these steps as done and nobody drafts it again: without its start the Account stays frozen
+/// for good (TS "no command drops the queued steps of an open dispute").
+#[test]
+fn no_command_drops_the_queued_steps_of_an_open_dispute() {
+    let claim = crate::j_batch::HashLadderRegistration {
+        full_hash: [0x44; 32],
+        partial_root: [0x45; 32],
+        witness: crate::j_batch::HashLadderWitness {
+            fill_ratio: 0xffff,
+            full_secret: [0x46; 32],
+            reveals: [[0; 32]; 4],
+        },
+    };
+    // Only 33 has an open dispute, and only the payment of 41 is still there.
+    let mut batch = ops_batch(&json!({
+        "transfers": [5], "reveals": ["41", "42"], "answers": ["33", "22"], "starts": ["33", "22"],
+        "waitingExits": ["33"], "dueExits": ["22"],
+    }));
+    batch.hash_ladder_registrations = vec![claim.clone()];
+    let mut kept = ops_batch(&json!({
+        "reveals": ["41"], "answers": ["33"], "starts": ["33"], "waitingExits": ["33"],
+    }));
+    kept.hash_ladder_registrations = vec![claim];
+    assert_eq!(
+        recovery_accounts(&batch),
+        BTreeSet::from([DEPOSITED, DISPUTED])
+    );
+    let start = ops_batch(&json!({ "starts": ["33"] }));
+    assert_eq!(recovery_accounts(&start), BTreeSet::from([DISPUTED]));
+    for name in ["abort-drops", "clear-draft"] {
+        let mut state = EntityStateSlice::empty(OWNER, 1_000);
+        state.known_accounts = views().keys().cloned().collect();
+        let payment = known_payment(encode_hex_prefixed(&DISPUTED), [0x41; 32]);
+        state.paybook = crate::PaybookState::from_entries([payment], 0.into()).expect("paybook");
+        let mut lane = batch_state(name).expect("lane");
+        match lane.sent_batch.as_mut() {
+            Some(sent) => sent.batch = batch.clone(),
+            None => lane.batch = batch.clone(),
+        }
+        state.j_batch_state = Some(lane);
+        let result = crate::apply_local_entity_control_tx(
+            &mut state,
+            command(name),
+            &mut Vec::new(),
+            &authority(),
+            0,
+            &views(),
+        )
+        .expect("operator command");
+        assert_eq!(result.self_broadcast.is_some(), name == "abort-drops");
+        let lane = state.j_batch_state.expect("lane");
+        assert_eq!(lane.batch, kept, "{name}");
+        assert_eq!(lane.status, JBatchStatus::Accumulating, "{name}");
+    }
+}
+
+/// TS reads the committed payments here, so a payment that the same frame opened or ended must not change the batch.
+#[test]
+fn a_payment_written_in_the_same_frame_does_not_change_what_a_clear_keeps() {
+    let payment = |secret| known_payment(encode_hex_prefixed(&DISPUTED), [secret; 32]);
+    let mut state = EntityStateSlice::empty(OWNER, 1_000);
+    state.known_accounts = views().keys().cloned().collect();
+    state.paybook = crate::PaybookState::from_entries([payment(0x41)], 0.into()).expect("paybook");
+    let mut lane = batch_state("clear-draft").expect("lane");
+    lane.batch = ops_batch(&json!({ "reveals": ["41", "42"] }));
+    state.j_batch_state = Some(lane);
+    let mut frame = crate::paybook::PaybookChanges::default();
+    frame
+        .remove(&state, &payment(0x41).hashlock)
+        .expect("ended payment");
+    frame.put(payment(0x42)).expect("opened payment");
+    let clear = crate::AdmittedLocalEntityTx {
+        signer_id: "validator".into(),
+        board_epoch: 0,
+        tx: crate::LocalEntityTx::Control(command("clear-draft")),
+    };
+    let result = crate::kernel::apply_entity_transitions(
+        state,
+        frame,
+        Vec::new(),
+        &Default::default(),
+        vec![clear],
+        &views(),
+        None,
+        Some(&authority()),
+        None,
+        &crate::DeterministicContext::hlt_default(),
+    )
+    .expect("clear");
+    assert_eq!(
+        result.state.j_batch_state.expect("lane").batch,
+        ops_batch(&json!({ "reveals": ["41"] }))
+    );
 }
 
 /// The Accounts of the vectors: an answer against the first peer still counts, against the second no more.

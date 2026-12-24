@@ -91,16 +91,24 @@ const CASES: readonly Case[] = [
   { name: 'a leg waits while its sibling pays its room away', payment: 'fits', frames: [
     { work: ['credit', 'open'] }, { work: ['targetPaysAll'] }, { scans: { source: 'event' }, work: ['targetReply'] }, { work: ['reply'] },
   ] },
-  { name: 'a leg waits when its sibling Account is disputed', payment: 'fits', frames: [{ work: ['credit', 'open'] }, { work: ['targetDispute'] }, { work: ['reply'] }] },
+  { name: 'a leg waits when its sibling Account is disputed', payment: 'fits', frames: [
+    { work: ['credit', 'open'] }, { work: ['targetReply'] }, { work: ['targetDispute'] }, { work: ['reply'] },
+  ] },
   { name: 'a lost frame is sent again', frames: [{ work: ['sourceCredit'] }, { work: ['resend'] }] },
   { name: 'a lost ACK is sent again', frames: [{ work: ['userCredit'] }, { work: ['resend'] }] },
   { name: 'a frame that its ACK reached first is not sent again', frames: [{ work: ['sourceCredit'] }, { work: ['reply', 'resend'] }] },
   { name: 'a frame is sent again before its ACK arrives', frames: [{ work: ['sourceCredit'] }, { work: ['resend', 'reply'] }] },
   { name: 'honest work goes beside a payment that never fits', payment: 'never-fits', frames: [{ work: ['sourceCredit'] }, { work: ['reply'] }, { work: ['profile'] }] },
   { name: 'an approval does not wait for work of its own frame', frames: [{ work: ['propose'] }, { work: ['reply'] }, { work: ['approveAndCredit'] }, { work: ['reply'] }] },
-  { name: 'a reply to an Account that froze earlier in the frame is refused', frames: [{ work: ['sourceCredit'] }, { work: ['dispute', 'reply'] }] },
-  { name: 'a frame that its Hub refuses beforehand is dropped from an Account that froze earlier', frames: [{ work: ['sourceCredit'] }, { work: ['dispute', 'forgedSavings'] }, wake] },
-  { name: 'a frame that its Hub refuses beforehand is dropped from an Account that is frozen', frames: [{ work: ['dispute'] }, { work: ['forgedSavings'] }] },
+  { name: 'a reply to an Account that froze earlier in the frame is refused', frames: [
+    { work: ['sourceCredit'] }, { work: ['reply'] }, { work: ['propose'] }, { work: ['dispute', 'reply'] },
+  ] },
+  { name: 'a frame that its Hub refuses beforehand is dropped from an Account that froze earlier', frames: [
+    { work: ['sourceCredit'] }, { work: ['reply'] }, { work: ['propose'] }, { work: ['dispute', 'forgedSavings'] }, wake,
+  ] },
+  { name: 'a frame that its Hub refuses beforehand is dropped from an Account that is frozen', frames: [
+    { work: ['sourceCredit'] }, { work: ['reply'] }, { work: ['dispute'] }, { work: ['forgedSavings'] },
+  ] },
   { name: 'a frame that its Hub refuses beforehand is refused beside honest work', frames: [{ work: ['forgedSavings', 'sourceCredit'] }] },
   { name: 'a due settlement goes before the cancel of an offer', frames: [
     { work: ['openBook'] }, { work: ['userOffer'] }, { work: ['reply', 'proposeAndSubmit'] }, { work: ['reply'] }, { work: ['userApproveAndCancel'] },
@@ -243,6 +251,8 @@ const buildWork = (hub: FixtureRuntime, user: FixtureRuntime, targetUser: string
   const credit = (counterpartyEntityId: string): EntityTx => ({ type: 'extendCredit', data: { counterpartyEntityId, tokenId: 1, amount: 7n } });
   const transfer = (amount: bigint): EntityTx => ({ type: 'r2r', data: { toEntityId: sourceUser, tokenId: 1, amount } });
   const approve = (counterpartyEntityId: string): EntityTx => ({ type: 'settle_approve', data: { counterpartyEntityId, workspaceHash: workspaceHash() } });
+  // Only a page that the peer has signed can be disputed. The cooldown keeps the start itself out of these frames.
+  const dispute = (counterpartyEntityId: string): EntityTx => ({ type: 'prepareDispute', data: { counterpartyEntityId, minCooldownMs: 1_000 } });
   const forgedPayment = (amount: bigint): AccountTx => ({ type: 'direct_payment', data: {
     tokenId: 1, amount, route: [sourceUser, hub.sourceEntityId], fromEntityId: sourceUser, toEntityId: hub.sourceEntityId, deliveryMode: 'direct',
   } });
@@ -300,12 +310,12 @@ const buildWork = (hub: FixtureRuntime, user: FixtureRuntime, targetUser: string
         } });
         return sourceHub(payment, sign(advanceEntityCommandNonce(source(), payment.data), credit(sourceUser)));
       }
-      case 'dispute': return sourceHub({ type: 'prepareDispute', data: { counterpartyEntityId: sourceUser } });
+      case 'dispute': return sourceHub(dispute(sourceUser));
       case 'profile': return sourceHub({ type: 'profile-update', data: { profile: { entityId: hub.sourceEntityId, bio: 'hub' } } });
       case 'resend':
         await announceRoute(hub, [[user, sourceUser]]);
         return createProposeAccountsNowInputs(hub.env, user.env.runtimeId!);
-      case 'targetDispute': return [{ entityId: hub.targetEntityId, signerId: hub.targetSignerId, entityTxs: [{ type: 'prepareDispute', data: { counterpartyEntityId: targetUser } }] }];
+      case 'targetDispute': return [{ entityId: hub.targetEntityId, signerId: hub.targetSignerId, entityTxs: [dispute(targetUser)] }];
       case 'reply': return fromUser(toUser(sentTo(sourceUser)));
       case 'pairReply': {
         const { inputs } = await admitAtomicCrossJAccountInputs(user.env, toUser([...sentTo(sourceUser), ...sentTo(targetUser)]), false);

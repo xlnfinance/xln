@@ -132,11 +132,17 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 										</div>
 									) : null}
 								</div>
+								{!safety.canDisputeAlone ? (
+									<p className="note st-dispute" role="alert" style={{ marginBottom: 12 }} data-testid="dispute-unsigned">
+										{account.label} has not signed this account yet, so there is no signed page to take to the Jurisdiction. Nothing is frozen and no money moved. Wait for{' '}
+										{account.label} to answer, then try again.
+									</p>
+								) : null}
 								{!confirmDispute ? (
 									<HoldConfirmButton
 										holdMs={900}
 										className="btn danger"
-										disabled={busy}
+										disabled={busy || !safety.canDisputeAlone}
 										testId="dispute-prepare"
 										holdingLabel="Holding · Freeze & queue dispute…"
 										onHoldComplete={() => {
@@ -154,7 +160,7 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 									</HoldConfirmButton>
 								) : (
 									<div className="actions">
-										<button type="button" className="btn primary danger" disabled={busy || !commandReady} onClick={() => void run('Dispute queued in your Home batch', async () => { await send([buildPrepareDisputeTx(counterpartyId)]); })} data-testid="dispute-prepare-confirm">
+										<button type="button" className="btn primary danger" disabled={busy || !commandReady || !safety.canDisputeAlone} onClick={() => void run('Dispute queued in your Home batch', async () => { await send([buildPrepareDisputeTx(counterpartyId)]); })} data-testid="dispute-prepare-confirm">
 											{busy ? 'Preparing…' : 'Yes, freeze & queue dispute'}
 										</button>
 										<button type="button" className="btn ghost" disabled={busy} onClick={() => setConfirmDispute(false)}>

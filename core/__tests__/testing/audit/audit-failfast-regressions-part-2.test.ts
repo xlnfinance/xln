@@ -41,6 +41,7 @@ import { applyEntityTx } from '../../../entity/tx/apply';
 import { applyBookIntentProgram, createBookIntentProgram } from '../../../entity/books/book-intents';
 import {
   makeAccount as makePersistentAccount,
+  markPeerSigned,
   makeState as makePersistentEntityState,
   putTestAccountDelta,
 } from '../../helpers/cross-j';
@@ -352,6 +353,7 @@ describe('audit fail-fast regressions', () => {
     receiverState.config = makeSingleSignerConfigFor(right.signerId);
     receiverState.timestamp = env.state.timestamp;
     receiverState.lastFinalizedJHeight = 1;
+    markPeerSigned(receiver);
     receiverState.accounts.set(left.entityId, receiver);
     // A secret-ACK deadline needs an actionable upstream Account. Keep the
     // longer inbound lock live while the late downstream reveal enters dispute.
@@ -673,6 +675,7 @@ describe('audit fail-fast regressions', () => {
     const receiverState = provisionEntityState(env, makeEntityState(right.entityId));
     receiverState.config = makeSingleSignerConfigFor(right.signerId);
     receiverState.timestamp = env.state.timestamp;
+    markPeerSigned(receiver);
     receiverState.accounts.set(left.entityId, receiver);
     const applied = await applyEntityTx(env, receiverState, {
       type: 'accountInput',

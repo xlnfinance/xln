@@ -182,7 +182,7 @@ impl Ready {
             prev_frame_hash: "genesis".into(),
             account_state_root: root.expect("state root"),
         };
-        let signed = ConsensusSnapshot {
+        let mut signed = ConsensusSnapshot {
             current: Some(CommittedFrame {
                 state_hash: frame.hash().expect("frame hash"),
                 frame,
@@ -191,6 +191,7 @@ impl Ready {
             local_committed_frame_hanko: Some(vec![1]),
             ..AccountConsensus::new(funded.clone()).consensus_snapshot()
         };
+        mark_peer_signed(&mut signed, &funded);
         [
             (
                 &self.silent,

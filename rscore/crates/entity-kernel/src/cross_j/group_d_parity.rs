@@ -499,43 +499,16 @@ fn assert_force_sibling_dispute(case: &Case) {
         !expected.entity_leaf.is_empty(),
         "Entity Account leaf evidence"
     );
-    let [
-        (
-            account_id,
-            crate::AccountEnvelopeMutation::ReplaceDisputeLifecycle {
-                status,
-                dispute_prepare: Some(dispute_prepare),
-                active_dispute,
-            },
-        ),
-    ] = actual.envelope_mutations.as_slice()
-    else {
-        panic!("{} exact Account dispute mutation", case.name);
-    };
-    assert_eq!(
-        account_id, &expected.account_id,
-        "{} dispute Account",
+    // The peer has not signed this Account, so a dispute may not freeze it.
+    assert!(
+        actual.envelope_mutations.is_empty(),
+        "{} Account stays open",
         case.name
     );
-    assert_eq!(status, &expected.status, "{} dispute status", case.name);
-    assert_eq!(
-        encode_canonical_consensus_bytes(dispute_prepare).expect("actual dispute preparation"),
-        encode_canonical_consensus_bytes(&canonical(&expected.dispute_prepare))
-            .expect("expected dispute preparation"),
-        "{} dispute preparation",
-        case.name,
-    );
-    assert_eq!(
-        active_dispute
-            .as_ref()
-            .map(|value| encode_canonical_consensus_bytes(value).unwrap()),
-        (!expected.active_dispute.is_null())
-            .then(
-                || encode_canonical_consensus_bytes(&canonical(&expected.active_dispute)).unwrap()
-            ),
-        "{} active dispute",
-        case.name,
-    );
+    assert_eq!(expected.account_id, case.before.accounts[0].account_id);
+    assert_eq!(expected.status, "active", "{} dispute status", case.name);
+    assert!(expected.dispute_prepare.is_null());
+    assert!(expected.active_dispute.is_null());
 }
 
 #[test]

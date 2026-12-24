@@ -92,7 +92,7 @@ export const handleUnsafeAccountFrame = async (
     prepared.newState,
     disputeStarted
       ? '⚠️ Unsafe account frame rejected; dispute start queued'
-      : '⚠️ Unsafe account frame rejected; dispute preparation awaits Hanko',
+      : '⚠️ Unsafe account frame rejected; no dispute start queued',
   );
   return {
     newState: prepared.newState,

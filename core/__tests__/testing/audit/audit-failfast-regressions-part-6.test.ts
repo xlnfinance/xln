@@ -31,7 +31,7 @@ import {
   isProposedAccountFrame,
 } from '../../../account/consensus/result';
 import { queuedSwapCancellation } from '../../helpers/consensus/swap-resolve';
-import { putTestCrossPull } from '../../helpers/cross-j';
+import { markPeerSigned, openWritableEntityAccounts, putTestCrossPull } from '../../helpers/cross-j';
 import {
   attachSigningReplica as attachAuditReplica,
   hex20,
@@ -95,6 +95,7 @@ describe('audit fail-fast regressions', () => {
     const hubState = makeEntityState(hubId);
     hubState.config = makeSingleSignerConfigFor('hub-signer');
     const account = makeProposalAccount([], hubId, userId);
+    markPeerSigned(account);
     account.state.swapOffers = account.state.swapOffers.updated(offerId, {
       offerId,
       giveTokenId: 1,
@@ -182,6 +183,7 @@ describe('audit fail-fast regressions', () => {
       { runtimeSeed: 'dispute-start-cross-j-remote-book', now: env.state.timestamp },
     );
     putTestCrossPull(account, route);
+    markPeerSigned(account);
     state.accounts.set(sourceUser, account);
     state.crossJurisdictionSwaps = new Map([[offerId, { ...route, status: 'resting' as const }]]);
 
@@ -220,7 +222,7 @@ describe('audit fail-fast regressions', () => {
     ]);
     const preparedAccount = afterAck.newState.accounts.get(sourceUser)!;
     expect(preparedAccount.disputePrepare?.pendingOrderbookRemovalIds).toBeUndefined();
-    expect(readEntityFrameEventMessages(afterAck.newState).some(msg => msg.includes('Missing counterparty dispute hanko'))).toBe(true);
+    expect(readEntityFrameEventMessages(afterAck.newState).some(msg => msg.includes('Missing stored counterparty proofBodyHash'))).toBe(true);
   });
 
   test('prepareDispute freezes account and removes orderbook rows without queuing on-chain disputeStart', async () => {
@@ -233,6 +235,7 @@ describe('audit fail-fast regressions', () => {
     const hubState = makeEntityState(hubId);
     hubState.config = makeSingleSignerConfigFor('hub-signer');
     const account = makeProposalAccount([], hubId, userId);
+    markPeerSigned(account);
     account.state.swapOffers = account.state.swapOffers.updated(offerId, {
       offerId,
       giveTokenId: 1,
@@ -295,6 +298,34 @@ describe('audit fail-fast regressions', () => {
     expect(reenteredAccount.disputePrepare?.reason).toBe('test-prepare');
   });
 
+  // A frozen Account refuses every frame and signature of the peer, so this one could never leave the freeze again.
+  test('prepareDispute leaves an Account open that the peer has not signed yet', async () => {
+    const env = createEmptyEnv('prepare-dispute-unsigned');
+    const hubId = `0x${'92'.repeat(32)}`;
+    const userId = `0x${'93'.repeat(32)}`;
+    const hubState = makeEntityState(hubId);
+    hubState.config = makeSingleSignerConfigFor('hub-signer');
+    const queued: AccountTx = { type: 'set_credit_limit', data: { tokenId: 1, amount: 5n } };
+    hubState.accounts.set(userId, makeProposalAccount([queued], hubId, userId));
+    const prepare = { type: 'prepareDispute' as const, data: { counterpartyEntityId: userId } };
+
+    const { newState, outputs } = await handlePrepareDispute(hubState, prepare, env);
+    const open = openWritableEntityAccounts(newState).getForWrite(userId)!;
+    expect(open.status).toBe('active');
+    expect(open.disputePrepare).toBeUndefined();
+    expect(open.mempool).toEqual([queued]);
+    expect(outputs).toEqual([]);
+    expect(newState.jBatchState?.batch.disputeStarts ?? []).toEqual([]);
+    expect(readEntityFrameEventMessages(newState)).toEqual([
+      '❌ Missing counterparty dispute hanko - cannot start dispute',
+    ]);
+
+    // Its signature arrives late: now the same command works.
+    markPeerSigned(open);
+    const signed = await handlePrepareDispute(newState, prepare, env);
+    expect(signed.newState.accounts.get(userId)?.status).toBe('dispute_preparing');
+  });
+
   test('disputeStart freezes optimistic traffic and treats an unknown HTLC secret as optional evidence', async () => {
     const env = createEmptyEnv('prepare-dispute-awaiting-secret');
     const hubId = `0x${'94'.repeat(32)}`;
@@ -321,6 +352,7 @@ describe('audit fail-fast regressions', () => {
       ],
       hubState.timestamp,
     );
+    markPeerSigned(account);
     hubState.accounts.set(userId, account);
     const hashlock = `0x${'44'.repeat(32)}`;
     hubState.paybook.entries.set(hashlock, {
@@ -353,7 +385,7 @@ describe('audit fail-fast regressions', () => {
     const nextAccount = result.newState.accounts.get(userId)!;
     expect(result.newState.jBatchState?.batch.disputeStarts ?? []).toEqual([]);
     expect(readEntityFrameEventMessages(result.newState).some(msg => msg.includes('htlcAwaitingSecret'))).toBe(false);
-    expect(readEntityFrameEventMessages(result.newState).some(msg => msg.includes('Missing counterparty dispute hanko'))).toBe(true);
+    expect(readEntityFrameEventMessages(result.newState).some(msg => msg.includes('Missing stored counterparty proofBodyHash'))).toBe(true);
     // Still preparing: the peer may hold our signature for this frame, so the later start needs it.
     expect(nextAccount.status).toBe('dispute_preparing');
     expect(nextAccount.pendingFrame?.height).toBe(1);
@@ -366,7 +398,9 @@ describe('audit fail-fast regressions', () => {
     const userId = `0x${'96'.repeat(32)}`;
     const hubState = makeEntityState(hubId);
     hubState.config = makeSingleSignerConfigFor('hub-signer');
-    hubState.accounts.set(userId, makeProposalAccount([], hubId, userId));
+    const account = makeProposalAccount([], hubId, userId);
+    markPeerSigned(account);
+    hubState.accounts.set(userId, account);
     hubState.paybook.entries.set(`0x${'45'.repeat(32)}`, {
       hashlock: `0x${'45'.repeat(32)}`,
       tokenId: 1,
@@ -390,7 +424,7 @@ describe('audit fail-fast regressions', () => {
     );
 
     expect(readEntityFrameEventMessages(result.newState).some(msg => msg.includes('htlcAwaitingSecret'))).toBe(false);
-    expect(readEntityFrameEventMessages(result.newState).some(msg => msg.includes('Missing counterparty dispute hanko'))).toBe(true);
+    expect(readEntityFrameEventMessages(result.newState).some(msg => msg.includes('Missing stored counterparty proofBodyHash'))).toBe(true);
   });
 
   test('disputeStart folds evidence tx mempool into dispute arguments instead of blocking', async () => {
@@ -399,16 +433,9 @@ describe('audit fail-fast regressions', () => {
     const userId = `0x${'97'.repeat(32)}`;
     const hubState = makeEntityState(hubId);
     hubState.config = makeSingleSignerConfigFor('hub-signer');
-    hubState.accounts.set(
-      userId,
-      makeProposalAccount(
-        [
-          queuedSwapCancellation('pending-fill'),
-        ],
-        hubId,
-        userId,
-      ),
-    );
+    const account = makeProposalAccount([queuedSwapCancellation('pending-fill')], hubId, userId);
+    markPeerSigned(account);
+    hubState.accounts.set(userId, account);
 
     const prepared = await handlePrepareDispute(
       hubState,
@@ -426,7 +453,7 @@ describe('audit fail-fast regressions', () => {
 
     expect(result.newState.jBatchState?.batch.disputeStarts ?? []).toEqual([]);
     expect(readEntityFrameEventMessages(result.newState).some(msg => msg.includes('argumentMempool:swap_resolve'))).toBe(false);
-    expect(readEntityFrameEventMessages(result.newState).some(msg => msg.includes('Missing counterparty dispute hanko'))).toBe(true);
+    expect(readEntityFrameEventMessages(result.newState).some(msg => msg.includes('Missing stored counterparty proofBodyHash'))).toBe(true);
   });
 
   test('disputeStart treats pending cross_pull_close as foldable dispute evidence', async () => {
@@ -502,6 +529,7 @@ describe('audit fail-fast regressions', () => {
     const proposed = await proposeAccountFrame(createAccountConsensusContext(env), account, env.state.timestamp);
     expect(isProposedAccountFrame(proposed)).toBe(true);
     const pendingHeight = proposed.accountInput!.proposal.frame.height;
+    markPeerSigned(account);
     hubState.accounts.set(userId, account);
     hubState.crossJurisdictionSwaps = new Map([[route.orderId, route]]);
 
@@ -522,7 +550,7 @@ describe('audit fail-fast regressions', () => {
     expect(result.newState.jBatchState?.batch.disputeStarts ?? []).toEqual([]);
     expect(readEntityFrameEventMessages(result.newState).some(msg => msg.includes(`pendingFrame:${pendingHeight}`))).toBe(false);
     expect(readEntityFrameEventMessages(result.newState).some(msg => msg.includes('argumentMempool:cross_pull_close'))).toBe(false);
-    expect(readEntityFrameEventMessages(result.newState).some(msg => msg.includes('Missing counterparty dispute hanko'))).toBe(true);
+    expect(readEntityFrameEventMessages(result.newState).some(msg => msg.includes('Missing stored counterparty proofBodyHash'))).toBe(true);
   });
 
   test('disputeFinalize queues the exact proof despite unknown HTLC evidence and stale optimistic traffic', async () => {

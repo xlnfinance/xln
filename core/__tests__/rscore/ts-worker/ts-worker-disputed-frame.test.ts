@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import { computeAccountStateRoot } from '../../../account/commitment/state-root';
 import { computeFrameHash } from '../../../account/consensus/frame/hash';
+import { buildAccountProofBodyFromJurisdictions } from '../../../account/consensus/helpers';
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../../account/crypto';
 import { runAccountAuthorityEntityStage } from '../../../entity/consensus/account/execution-stage';
 import { applyEntityFrame } from '../../../entity/consensus/frame/application';
@@ -12,6 +13,7 @@ import { signEntityHashes } from '../../../hanko/signing';
 import { createEmptyEnv } from '../../../runtime';
 import { TsAccountWorkerAuthority } from '../../../runtime/workers/account';
 import { createJReplica } from '../../../scenarios/harness/boot';
+import { createDisputeProofHashWithNonce } from '../../../protocol/dispute/proof-builder';
 import { hashHtlcSecret } from '../../../protocol/htlc/utils';
 import type { AccountInput, AccountTx } from '../../../types/account';
 import type { EntityTx } from '../../../types/entity-tx';
@@ -62,6 +64,17 @@ const runDisputedFrame = async (workers: number, peerIsKnown: boolean, accountTx
     account.currentFrame.accountStateRoot = computeAccountStateRoot(account.state);
     account.currentFrame.stateHash = computeFrameHash(account.currentFrame);
     template.currentFrame = account.currentFrame;
+    // The peer signed this page, so the refused frame can start a dispute with it.
+    const { proofBodyHash } = buildAccountProofBodyFromJurisdictions(env.state, account);
+    const domain = { chainId: 31_337n, depositoryAddress: JURISDICTION.depositoryAddress };
+    const disputeHash = createDisputeProofHashWithNonce(account.state, proofBodyHash, domain, 1, false);
+    account.counterpartyDisputeProofNonce = 1;
+    account.counterpartyDisputeProofBodyHash = proofBodyHash;
+    account.counterpartyDisputeHash = disputeHash;
+    account.counterpartyDisputeProofProposerIsLeft = false;
+    const [disputeHanko] = await signEntityHashes(env, peer.entityId, peer.signerId, [disputeHash]);
+    if (!disputeHanko) throw new Error('DISPUTED_FRAME_PEER_PROOF_MISSING');
+    account.counterpartyDisputeProofHanko = disputeHanko;
     openWritableEntityAccounts(state).set(peer.entityId, account);
   }
   const frame = {
@@ -117,7 +130,7 @@ const runDisputedFrame = async (workers: number, peerIsKnown: boolean, accountTx
 describe('a peer frame that fails replay has one result for every worker count', () => {
   test('the signed frame is kept as dispute evidence in the Account leaf', async () => {
     const inline = await runDisputedFrame(0, true);
-    expect(inline.account?.status).toBe('dispute_preparing');
+    expect(inline.account?.status).toBe('disputed');
     expect(inline.account?.shadow.rejectedFrameEvidence?.frame.stateHash).toBe(inline.frame.stateHash);
     for (const workers of [1, 4]) {
       const { root, account } = await runDisputedFrame(workers, true);

@@ -79,6 +79,8 @@ export function PendingBatch({ wallet, compact = false }: { wallet: WalletView; 
 	// Signing a withdrawal is final: its amount and address are never folded away.
 	const withdraws = mode === 'draft' && batch.reserveToExternalToken.length > 0;
 	const open = withdraws || expanded;
+	const holdsDispute = [batch.disputeStarts, batch.counterDisputes, batch.disputeFinalizations, batch.revealSecrets, batch.hashLadderRegistrations]
+		.some(steps => steps.length > 0);
 
 	const run = async (action: 'clear' | 'broadcast' | 'rebroadcast'): Promise<void> => {
 		const signerId = wallet.signerId;
@@ -97,7 +99,7 @@ export function PendingBatch({ wallet, compact = false }: { wallet: WalletView; 
 
 			toast(
 				action === 'clear'
-					? 'Batch cleared'
+					? holdsDispute ? 'Batch cleared. The steps of the dispute stay.' : 'Batch cleared'
 					: action === 'broadcast'
 						? 'Batch submitted; waiting for the Jurisdiction to confirm'
 						: 'Fee replacement requested',
@@ -157,7 +159,7 @@ export function PendingBatch({ wallet, compact = false }: { wallet: WalletView; 
 			</div>
 			<p className="note" style={{ marginTop: 8 }}>
 				{mode === 'draft'
-					? `These go out together in one jurisdiction transaction. Nothing moves until you sign${withdraws ? '; a withdrawal cannot be undone' : ''}.`
+					? `These go out together in one jurisdiction transaction. Nothing moves until you sign${withdraws ? '; a withdrawal cannot be undone' : ''}.${holdsDispute ? ' Clear removes everything except the steps of an open dispute.' : ''}`
 					: 'Waiting for the jurisdiction to confirm. Re-send only if it stalls.'}
 			</p>
 		</div>

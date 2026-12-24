@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router-dom';
 import type { AccountView, WalletView } from '../../runtime/views';
 
 const ensureDom = () => {
@@ -53,4 +54,24 @@ test('load testing exists only for an account signed on a valueless chain, even 
     expect(html).toContain('manage-tab-collateral');
     expect(html).not.toContain('load-test');
   }
+});
+
+test('a dispute can start only once the other side has signed the account, and the reason stands beside the button', async () => {
+  ensureDom();
+  const { ManageSheet } = await import('./ManageSheet');
+  const account = hubOn(31337);
+  const render = (peerHanko?: string) => renderToStaticMarkup(
+    <MemoryRouter>
+      <ManageSheet account={{ ...account, doc: { ...account.doc, ...(peerHanko ? { counterpartyDisputeProofHanko: peerHanko } : {}) } }}
+        wallet={wallet} onClose={() => {}} initialTab="dispute" />
+    </MemoryRouter>,
+  );
+  const button = (html: string) => html.match(/<button[^>]*data-testid="dispute-prepare"[^>]*>/)?.[0];
+  const unsigned = render();
+  expect(unsigned).toContain('Hub 1 has not signed this account yet');
+  expect(button(unsigned)).toContain('disabled=""');
+  const signed = render('0x1234');
+  expect(signed).not.toContain('data-testid="dispute-unsigned"');
+  expect(button(signed)).toBeDefined();
+  expect(button(signed)).not.toContain('disabled=""');
 });
