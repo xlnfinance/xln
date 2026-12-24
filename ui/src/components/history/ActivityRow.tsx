@@ -35,7 +35,7 @@ export function useMovementAmount(movement: Movement, exact = false): string | n
     `${exact ? formatAmount(value, decimals, decimals) : formatMoney(value, decimals)} ${symbol}`;
   const moved = SIGNED_KINDS.has(movement.kind) && movement.tone === 'settled';
   const sign = moved && movement.direction === 'out' ? '−' : moved && movement.direction === 'in' ? '+' : '';
-  const primary = `${movement.atMost ? 'up to ' : sign}${text(movement.amount, token)}`;
+  const primary = `${sign}${text(movement.amount, token)}`;
   if (movement.kind !== 'swap' || movement.quoteAmount == null || !quote) return primary;
   return `${primary} → ${text(movement.quoteAmount, quote)}`;
 }

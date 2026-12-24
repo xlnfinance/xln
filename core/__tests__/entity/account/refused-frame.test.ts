@@ -396,6 +396,9 @@ test('a LEFT user with its own frame in flight ignores the stale frame of RIGHT'
   const pending = safeStringify(accountOf(user, hub));
   expect(await deliver(net, sent, LATE)).toEqual([]);
   expect(safeStringify(accountOf(user, hub))).toBe(pending);
+  // Activity takes its rows from received frames, so the user must learn that nothing in this one happened.
+  expect(user.events.filter(({ eventName }) => eventName === 'AccountFrameNotCommitted').map(({ data }) => data['accountFrameHash']))
+    .toEqual(frames(sent).map(frame => frame.stateHash));
   await settle(net, delayed, LATE + 1);
   expect(balance(user, hub)).toBe(before - 5n);
   expectConverged(net);
@@ -437,6 +440,9 @@ test('a refusal overtaken by a later round is ignored', async () => {
   expect(safeStringify(accountOf(user, hub))).toBe(pending);
   await settle(net, answer, LATE + 30_102);
   expect([balance(hub, user), accountOf(hub, user).state.subcontracts?.size]).toEqual([before + 100n, 1]);
+  // Savings are a row of Activity once they moved, for the person alone, and in the amount that moved.
+  const settled = ({ events }: typeof user) => events.flatMap(({ eventName, data }) => eventName === 'LendingSettled' ? [[data['txType'], data['amount']]] : []);
+  expect([settled(user), settled(hub)]).toEqual([[['lending_fund', 100n]], []]);
   expectConverged(net);
   await expectBothDirectionsPay(net, LATE + 30_103);
 });

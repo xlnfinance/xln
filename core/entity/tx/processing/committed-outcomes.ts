@@ -1,4 +1,5 @@
-import type { AccountFrame, AccountTx } from '../../../types/account';
+import type { AccountFrame, AccountInput, AccountTx } from '../../../types/account';
+import { accountInputProposal } from '../../../account/consensus/flush';
 import type { EntityCandidateEffect } from '../../types';
 import { isLeftEntity } from '../../../protocol/identity/entity-id';
 
@@ -34,6 +35,19 @@ const orderOutcome = (
       ...(data.comment ? { reason: data.comment } : {}),
     },
   };
+};
+
+/**
+ * The journal makes its rows from received frames, and a received frame is no fact yet: this side may refuse it, or its
+ * own frame may win. The record of the frame that did not commit takes those rows away.
+ */
+export const uncommittedFrameEvents = (entityId: string, input: AccountInput): RuntimeEvent[] => {
+  const frame = accountInputProposal(input)?.frame;
+  return frame ? [{
+    kind: 'runtimeEvent',
+    eventName: 'AccountFrameNotCommitted',
+    data: { entityId, counterpartyId: input.fromEntityId, accountFrameHash: frame.stateHash },
+  }] : [];
 };
 
 /**

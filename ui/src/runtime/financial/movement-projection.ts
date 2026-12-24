@@ -29,8 +29,6 @@ export type Movement = {
 	/** Stacks of the two tokens when an order spans networks; without them both belong to the active one. */
 	network?: string;
 	quoteNetwork?: string;
-	/** The signed amount is a ceiling; the exact debit is not in this record. */
-	atMost?: boolean;
 	/** Null when the record does not name a fee: unknown, never zero. */
 	fee: { tokenId: number; amount: bigint } | null;
 	/** The payer's own words. */
@@ -269,7 +267,6 @@ function singleMovement(event: RuntimeActivityEvent, kind: Exclude<MovementKind,
 		quoteAmount: parseAmount(event.quoteAmount),
 		...(event.network ? { network: event.network } : {}),
 		...(event.quoteNetwork ? { quoteNetwork: event.quoteNetwork } : {}),
-		atMost: event.status === 'at most',
 		fee: feeOf([event]),
 		note: event.note ?? '',
 		txHash: event.txHash ?? null,
@@ -283,13 +280,9 @@ function singleMovement(event: RuntimeActivityEvent, kind: Exclude<MovementKind,
 	};
 }
 
-const REPEATED_RECORDS = new Set(['lending_disburse', 'lending_close_payout']);
-
-/** One order across networks, one loan payout or one savings payout is one row, however many records carry it. Events arrive newest first. */
+/** One order across networks is one row, however many records carry it. Events arrive newest first. */
 function recordKey(event: RuntimeActivityEvent): string {
-	if (!event.orderId) return event.id;
-	if (event.type === 'cross_swap') return `cross_swap:${event.orderId}`;
-	return REPEATED_RECORDS.has(event.rawType) ? `${event.rawType}:${event.orderId}` : event.id;
+	return event.type === 'cross_swap' && event.orderId ? `cross_swap:${event.orderId}` : event.id;
 }
 
 /** The newest record owns the state; an older one may still be the only place that names the amounts. */
@@ -371,8 +364,8 @@ export function walletMovements(
 		const rawType = String(event.rawType || '');
 		if (kind !== 'payment') {
 			// Structured frame entries only; raw runtime log lines duplicate them under internal names. The end of a
-			// refused command and of an order across networks has no other record.
-			const logged = event.status === 'refused' ? refusedTitle(rawType) !== null : rawType === 'CrossSwapClosed';
+			// refused command, of a loan or a saving and of an order across networks has no other record.
+			const logged = event.status === 'refused' ? refusedTitle(rawType) !== null : rawType === 'CrossSwapClosed' || kind === 'lending';
 			if ((kind !== 'onchain' && event.source !== 'runtime_input' && !logged) || PLUMBING_TYPES.has(rawType)) continue;
 			const key = recordKey(event);
 			const single = singleMovement(event, kind);

@@ -28,6 +28,7 @@ import type { ApplyEntityTxOptions } from '../../apply';
 import { safeStringify } from '../../../../protocol/serialization';
 import { countOp } from '../../../../support/performance/op-counters';
 import { MalformedEntityFrameInputError } from '../../processing/invariant-errors';
+import { uncommittedFrameEvents } from '../../processing/committed-outcomes';
 import {
   applyCommittedAccountInput,
   type CommittedAccountEffects,
@@ -205,6 +206,12 @@ export const finishAccountConsensusInput = async (
   context: AccountInputPhaseContext,
   result: Awaited<ReturnType<typeof applyAccountInput>>,
 ): Promise<AccountConsensusOutcome> => {
+  const { state, input, account, effects } = context;
+  const received = accountInputProposal(input)?.frame;
+  // A repeated copy of a frame that committed earlier takes nothing back.
+  if (received && received.height >= account.currentHeight && received.stateHash !== account.currentFrame?.stateHash) {
+    effects.candidateEffects.push(...uncommittedFrameEvents(state.entityId, input));
+  }
   if (result.ok) return finishCommittedAccountInput(context, result);
   if (isAccountInputDispute(result)) return finishDisputedAccountInput(context, result);
   if (result.disposition === 'rejected') return finishRejectedAccountInput(context, result);

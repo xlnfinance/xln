@@ -7,6 +7,73 @@ const bob = `0x${'bb'.repeat(32)}`;
 const hub = `0x${'cc'.repeat(32)}`;
 
 describe('runtime activity history', () => {
+  /** One record of the journal with a frame that the hub proposed to `owner`. */
+  const received = (owner: string, accountTxs: unknown[], options: { hash?: string; height?: number; lost?: boolean } = {}) => ({
+    height: options.height ?? 7,
+    timestamp: 1_700_000_000_000 + (options.height ?? 7),
+    runtimeInput: {
+      runtimeTxs: [],
+      entityInputs: [{ entityId: owner, signerId: owner, entityTxs: [{ type: 'accountInput', data: {
+        fromEntityId: hub, toEntityId: owner, proposal: { frame: { height: 3, stateHash: options.hash ?? '0xf1', accountTxs } },
+      } }] }],
+    },
+    logs: options.lost ? [{ id: 1, timestamp: 1, level: 'info', category: 'account', message: 'AccountFrameNotCommitted',
+      data: { entityId: owner, counterpartyId: hub, accountFrameHash: options.hash ?? '0xf1' } }] : [],
+  }) as unknown as Parameters<typeof buildRuntimeActivityEvents>[0];
+  const paid = (owner: string) => ({
+    type: 'direct_payment', data: { tokenId: 1, amount: 100n, route: [owner], fromEntityId: hub, toEntityId: owner, deliveryMode: 'direct' },
+  });
+
+  test('money of a frame that did not commit is not in the history', () => {
+    expect(buildRuntimeActivityEvents(received(alice, [paid(alice)]), { entityId: alice })).toMatchObject([
+      { title: 'Payment received', direction: 'in', amount: '100', counterpartyId: hub },
+    ]);
+    expect(buildRuntimeActivityEvents(received(alice, [paid(alice)], { lost: true }), { entityId: alice })).toEqual([]);
+    // A company with several directors decides in a later record than the one that took the frame.
+    const lost = new Set<string>();
+    const later = received(alice, [], { lost: true, height: 8 });
+    expect(buildRuntimeActivityEvents(later, { entityId: alice }, lost)).toEqual([]);
+    expect(buildRuntimeActivityEvents(received(alice, [paid(alice)]), { entityId: alice }, lost)).toEqual([]);
+  });
+
+  test('a frame that came twice is one row', () => {
+    const rows = [7, 9].flatMap(height => buildRuntimeActivityEvents(received(alice, [paid(alice)], { height }), { entityId: alice }));
+    expect(dedupeRuntimeActivityEvents(rows)).toMatchObject([{ height: 7, amount: '100' }]);
+  });
+
+  test('a frame belongs to the Entity that received it, not to its neighbour on the same device', () => {
+    const fill = { type: 'swap_resolve', data: { offerId: 'o1', giveTokenId: 1, wantTokenId: 2, giveAmount: 5n, wantAmount: 3n, feeAmount: 0n } };
+    expect(buildRuntimeActivityEvents(received(alice, [fill]), { entityId: alice })).toMatchObject([{ status: 'filled' }]);
+    expect(buildRuntimeActivityEvents(received(alice, [fill]), { entityId: bob })).toEqual([]);
+  });
+
+  test('savings and loans show the amount that the frame settled', () => {
+    const settled = (txType: string, amount: bigint) => buildRuntimeActivityEvents({
+      ...received(alice, [{ type: txType, data: { hubEntityId: hub, positionId: 'lend-1', tokenId: 1, amount: 515n } }]),
+      logs: [{ id: 1, timestamp: 1, level: 'info', category: 'account', message: 'LendingSettled',
+        data: { entityId: alice, counterpartyId: hub, txType, orderId: 'lend-1', tokenId: 1, amount } }],
+    }, { entityId: alice, types: ['lending'] });
+    expect(settled('lending_close_payout', 500n)).toMatchObject([{ title: 'Savings returned', direction: 'in', amount: '500', counterpartyId: hub }]);
+    expect(settled('lending_repay', 101n)).toMatchObject([{ title: 'Repaid', direction: 'out', amount: '101' }]);
+    expect(settled('lending_disburse', 100n)).toMatchObject([{ title: 'Borrowed', direction: 'in', amount: '100' }]);
+    expect(settled('lending_fund', 500n)).toMatchObject([{ title: 'Saved', direction: 'out', amount: '500' }]);
+  });
+
+  test('a chain move into the hands of another person is money out and names that person', () => {
+    const move = (type: string, data: Record<string, unknown>) => buildRuntimeActivityEvents({
+      height: 7, timestamp: 1, logs: [],
+      runtimeInput: { runtimeTxs: [], entityInputs: [{ entityId: alice, entityTxs: [{ type, data: { tokenId: 1, amount: 7n, ...data } }] }] },
+    } as unknown as Parameters<typeof buildRuntimeActivityEvents>[0], { entityId: alice })[0];
+    expect(move('e2r', {})).toMatchObject({ title: 'Deposited', direction: 'in' });
+    expect(move('e2r', { targetEntityId: alice })).toMatchObject({ title: 'Deposited', direction: 'in' });
+    expect(move('e2r', { targetEntityId: bob })).toMatchObject({ title: 'Sent from your address', direction: 'out', counterpartyId: bob });
+    expect(move('r2c', { counterpartyId: hub })).toMatchObject({ title: 'Moved to account', direction: 'neutral', counterpartyId: hub });
+    expect(move('r2c', { counterpartyId: hub, receivingEntityId: alice })).toMatchObject({ title: 'Moved to account', direction: 'neutral' });
+    expect(move('r2c', { counterpartyId: hub, receivingEntityId: bob })).toMatchObject({
+      title: 'Sent from reserve', direction: 'out', counterpartyId: bob,
+    });
+  });
+
   test('describes direct payment from the viewed entity perspective', () => {
     const events = buildRuntimeActivityEvents({
       height: 7,
@@ -419,7 +486,7 @@ describe('runtime activity history', () => {
     });
   });
 
-  test('names withdrawals, savings and loans only for the entity that signed them', () => {
+  test('names a withdrawal only for the entity that signed it', () => {
     const recipient = `0x${'0'.repeat(24)}${'dd'.repeat(20)}`;
     const journal = {
       height: 12,
@@ -431,18 +498,16 @@ describe('runtime activity history', () => {
           signerId: alice,
           entityTxs: [
             { type: 'r2e' as const, data: { receivingEntity: recipient, tokenId: 1, amount: 5n } },
-            { type: 'lendingRepay' as const, data: { hubEntityId: hub, loanId: 'loan-1', tokenId: 1, amount: 9n } },
           ],
         }],
       },
       logs: [],
     };
     const own = buildRuntimeActivityEvents(journal, { entityId: alice });
-    expect(own.map(event => event.title).sort()).toEqual(['Repaid', 'Withdrew']);
-    expect(own.find(event => event.title === 'Withdrew')).toMatchObject({ counterpartyId: recipient, amount: '5', direction: 'out' });
-    expect(own.find(event => event.title === 'Repaid')).toMatchObject({ counterpartyId: hub, status: 'at most' });
+    expect(own.map(event => event.title)).toEqual(['Withdrew']);
+    expect(own[0]).toMatchObject({ counterpartyId: recipient, amount: '5', direction: 'out' });
     const other = buildRuntimeActivityEvents(journal, { entityId: hub });
-    expect(other.some(event => event.title === 'Withdrew' || event.title === 'Repaid')).toBe(false);
+    expect(other.some(event => event.title === 'Withdrew')).toBe(false);
   });
 
   test('keeps the words of a person and drops the fee terms a hub writes in the same field', () => {

@@ -238,12 +238,11 @@ test('protocol records are technical; money keeps its fee and note', () => {
   expect(rows.find(row => row.title === 'Sent')).toMatchObject({ fee: { tokenId: 1, amount: 40n }, note: 'Coffee' });
 });
 
-test('a loan payout carried by two records is one row, and two repayments stay two', () => {
-  const borrowed: RuntimeActivityEvent = { ...swap('swap'), id: 'a', type: 'lending', rawType: 'lending_disburse', title: 'Borrowed', direction: 'in', status: 'committed', orderId: 'loan' };
-  const repaid: RuntimeActivityEvent = { ...borrowed, id: 'c', rawType: 'lendingRepay', title: 'Repaid', direction: 'out', status: 'at most' };
-  const rows = walletMovements([{ ...repaid, id: 'd' }, repaid, { ...borrowed, id: 'b' }, borrowed], 'self', []);
-  expect(rows.map(row => row.title).sort()).toEqual(['Borrowed', 'Repaid', 'Repaid']);
-  expect(rows.filter(row => row.atMost)).toHaveLength(2);
+test('a loan is a row for the payout and one for each repayment, in the amounts that moved', () => {
+  const settled = (txType: string, amount: bigint) => ({ txs: [], logs: [['LendingSettled',
+    { entityId: me, counterpartyId: hubId, txType, orderId: 'loan', tokenId: 1, amount }] as [string, Record<string, unknown>]] });
+  const rows = rowsOf(me, [settled('lending_disburse', 100n), settled('lending_repay', 40n), settled('lending_repay', 61n)]);
+  expect(rows.map(row => [row.title, row.direction, row.amount])).toEqual([['Repaid', 'out', 61n], ['Repaid', 'out', 40n], ['Borrowed', 'in', 100n]]);
 });
 
 test('a direct transfer is a row with its transaction, on the one page that covers its height', () => {

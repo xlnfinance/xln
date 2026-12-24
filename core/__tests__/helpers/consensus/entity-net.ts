@@ -32,7 +32,7 @@ export const START = 1_000_000;
 export const SECRET = `0x${'5e'.repeat(32)}`;
 export const HASHLOCK = hashHtlcSecret(SECRET);
 
-export type Party = { id: string; signer: string; replica: EntityReplica; sent: string };
+export type Party = { id: string; signer: string; replica: EntityReplica; sent: string; events: { eventName: string; data: Record<string, unknown> }[] };
 export type Net = { env: RuntimeReplica; hub: Party; user: Party; payer: Party; joined: Party[] };
 export type Sent = { to: string; txs: EntityTx[] };
 
@@ -54,7 +54,7 @@ export const createParty = (env: RuntimeReplica, slot: string): Party => {
     entityId: id, entityEncryptionPublicKey: state.entityEncryptionPublicKey, name: `party-${slot}`, avatar: '', bio: '', website: '',
     lastUpdated: START, runtimeId: signer, runtimeEncPubKey: `0x${'12'.repeat(32)}`, publicAccounts: [], wsUrl: null, relays: [], metadata: { isHub: false, routingFeePPM: 1, baseFee: 0n }, accounts: [],
   }]);
-  return { id, signer, sent: '', replica: { entityId: id, signerId: signer, state, mempool: [], isProposer: true } };
+  return { id, signer, sent: '', events: [], replica: { entityId: id, signerId: signer, state, mempool: [], isProposer: true } };
 };
 
 export const accountOf = (owner: Party, peer: Party): AccountReplica => {
@@ -85,6 +85,7 @@ const step = async (env: RuntimeReplica, party: Party, entityTxs: EntityTx[], ti
     const result = await applyEntityInput(env, party.replica, input, timestamp);
     party.replica = result.workingReplica;
     outputs.push(...result.outputs);
+    party.events.push(...result.candidateEffects.flatMap(effect => effect.kind === 'runtimeEvent' ? [effect] : []));
     queue.push(...result.outputs.filter(output => output.signerId === party.signer && output.hashPrecommits));
   }
   const sent = outputs.flatMap(output => {

@@ -90,6 +90,29 @@ const applyCollateralRequest = (context: MutationContext): ApplyAccountTxResult 
   return result;
 };
 
+/** The frame settles interest and early exits itself, so its transaction names only a limit. The person sees what moved. */
+const applyLendingPayment = (
+  { account, byLeft, timestamp, candidateEffects, myEntityId, counterparty }: MutationContext,
+  tx: Extract<AccountTx, { type: 'lending_fund' | 'lending_disburse' | 'lending_repay' | 'lending_close_payout' }>,
+): ApplyAccountTxResult => {
+  const { hubEntityId, tokenId } = tx.data;
+  const offdelta = () => account.state.deltas.get(tokenId)?.offdelta ?? 0n;
+  const before = offdelta();
+  const result = handleLendingAccountTx(account, tx, byLeft, timestamp);
+  const moved = offdelta() - before;
+  if (result.ok && moved !== 0n && hubEntityId !== myEntityId) {
+    candidateEffects.push({ kind: 'runtimeEvent', eventName: 'LendingSettled', data: {
+      entityId: myEntityId,
+      counterpartyId: counterparty,
+      txType: tx.type,
+      orderId: 'loanId' in tx.data ? tx.data.loanId : tx.data.positionId,
+      tokenId,
+      amount: moved < 0n ? -moved : moved,
+    } });
+  }
+  return result;
+};
+
 const applyHtlcResolve = async (context: MutationContext): Promise<ApplyAccountTxResult> => {
   if (context.tx.type !== 'htlc_resolve') {
     throw new Error('ACCOUNT_TX_ROUTE_MISMATCH:htlc_resolve');
@@ -178,13 +201,14 @@ export const applyAccountTxMutation = async (
     case 'credit_request': return handleCreditRequest(account, tx, byLeft);
     case 'direct_payment': return handleDirectPayment(account, tx, byLeft);
     case 'lending_rate':
-    case 'lending_fund':
     case 'lending_borrow_request':
-    case 'lending_repay':
-    case 'lending_disburse':
     case 'lending_close_request':
-    case 'lending_close_payout':
       return handleLendingAccountTx(account, tx, byLeft, timestamp);
+    case 'lending_fund':
+    case 'lending_disburse':
+    case 'lending_repay':
+    case 'lending_close_payout':
+      return applyLendingPayment(context, tx);
     case 'request_collateral': return applyCollateralRequest(context);
     case 'rebalance_refund': return handleRebalanceRefund(account, tx, byLeft);
     case 'rebalance_policy': return handleRebalancePolicy(account.state, tx, byLeft, timestamp);

@@ -481,6 +481,7 @@ export const createPersistenceHistoryQueries = (deps: PersistenceQueryDeps) => {
     const unavailableThroughHeight = status?.unavailableThroughHeight ?? 0;
     const availableFromHeight = status?.availableFromHeight ?? 0;
     const events: RuntimeActivityEvent[] = [];
+    const uncommitted = new Set<string>();
     let scannedFrames = 0;
     let height = start;
     let lastScannedHeight = 0;
@@ -491,7 +492,7 @@ export const createPersistenceHistoryQueries = (deps: PersistenceQueryDeps) => {
       lastScannedHeight = height;
       const activity = await readReadyRuntimeActivityJournal(env, height);
       scannedFrames += 1;
-      if (activity) events.push(...buildRuntimeActivityEvents(activity, opts));
+      if (activity) events.push(...buildRuntimeActivityEvents(activity, opts, uncommitted));
       if (dedupeRuntimeActivityEvents(events).length >= limit) break;
     }
     const returned = dedupeRuntimeActivityEvents(events).slice(0, limit).map(event => ({

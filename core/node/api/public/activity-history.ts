@@ -298,50 +298,54 @@ const eventFromCrossJurisdiction = (
   });
 };
 
-/** Principal each lending transaction moves; requests and rate changes move none and stay generic. */
 const LENDING_TITLES: Record<string, { title: string; direction: ActivityDirection }> = {
-  lendingOffer: { title: 'Saved', direction: 'out' },
+  lending_fund: { title: 'Saved', direction: 'out' },
   lending_close_payout: { title: 'Savings returned', direction: 'in' },
   lending_disburse: { title: 'Borrowed', direction: 'in' },
-  lendingRepay: { title: 'Repaid', direction: 'out' },
+  lending_repay: { title: 'Repaid', direction: 'out' },
 };
 
+/** The saver or the borrower reads what the committed frame moved, not the limit that its transaction names. */
 const eventFromLending = (
   journal: PersistedActivityJournal,
   index: number,
-  txType: string,
   data: RawRecord,
   entityId: string,
-  viewedEntityId: string,
 ): RuntimeActivityEvent | null => {
+  const txType = String(data['txType']);
   const entry = LENDING_TITLES[txType];
-  // Titles speak for the owner of the input; another Entity on this Runtime must not read them as its own.
-  if (!entry || (viewedEntityId && viewedEntityId !== entityId)) return null;
-  const counterpartyId = normalizeId(data['hubEntityId']);
+  if (!entry) return null;
   return makeEvent(journal, index, {
     kind: 'offchain',
     type: 'lending',
-    source: 'runtime_input',
+    source: 'runtime_log',
     direction: entry.direction,
     title: entry.title,
     subtitle: `${bigintText(data['amount']) ?? '0'} token ${numberValue(data['tokenId']) ?? '?'}`,
-    // A repayment is signed as a ceiling; the Account settles its exact quote.
-    status: txType === 'lendingRepay' ? 'at most' : 'committed',
+    status: 'committed',
     entityId,
-    ...(counterpartyId ? { counterpartyId } : {}),
+    counterpartyId: normalizeId(data['counterpartyId']),
     tokenId: numberValue(data['tokenId']),
     amount: bigintText(data['amount']),
-    orderId: String(data['loanId'] ?? data['positionId'] ?? ''),
+    orderId: String(data['orderId'] ?? ''),
     rawType: txType,
   });
 };
 
+type ReserveMove = { title: string; direction: ActivityDirection; party: string };
+
 /** Moves the owner signs into a chain batch: only the signed transaction names the amount and the destination. */
-const RESERVE_MOVES: Record<string, { title: string; direction: ActivityDirection; party: string }> = {
+const RESERVE_MOVES: Record<string, ReserveMove> = {
   e2r: { title: 'Deposited', direction: 'in', party: 'targetEntityId' },
   r2c: { title: 'Moved to account', direction: 'neutral', party: 'counterpartyId' },
   r2r: { title: 'Sent from reserve', direction: 'out', party: 'toEntityId' },
   r2e: { title: 'Withdrew', direction: 'out', party: 'receivingEntity' },
+};
+
+/** The same two moves can put the money into the hands of another person. */
+const GIFT_MOVES: Record<string, ReserveMove> = {
+  e2r: { title: 'Sent from your address', direction: 'out', party: 'targetEntityId' },
+  r2c: { title: 'Sent from reserve', direction: 'out', party: 'receivingEntityId' },
 };
 
 const eventFromBatchTx = (
@@ -361,7 +365,9 @@ const eventFromBatchTx = (
       subtitle: String(data['reason'] ?? ''), status: requeued ? 'requeued' : 'cleared',
     });
   }
-  const move = RESERVE_MOVES[txType];
+  const gift = GIFT_MOVES[txType];
+  const receiver = gift ? normalizeId(data[gift.party]) : '';
+  const move = gift && receiver && receiver !== entityId ? gift : RESERVE_MOVES[txType];
   if (!move) return null;
   const counterpartyId = normalizeId(data[move.party]);
   return makeEvent(journal, index, {
@@ -427,7 +433,10 @@ const eventFromAccountFrameTx = (
       const sourceEntityId = normalizeId(data['fromEntityId']) || fromEntityId;
       const targetEntityId = normalizeId(data['toEntityId']) || normalizeId(data['targetEntityId']) || toEntityId;
       const paymentDirection = inferDirection(sourceEntityId, targetEntityId, viewedEntityId);
-      const paymentCounterparty = routeCounterparty(data['route'], viewedEntityId, targetEntityId || counterpartyId);
+      // The route of an arrived payment ends here, so only the Account names the side that the money came from.
+      const paymentCounterparty = paymentDirection === 'in'
+        ? counterpartyId
+        : routeCounterparty(data['route'], viewedEntityId, targetEntityId || counterpartyId);
       return makeEvent(journal, index, {
         kind: 'offchain',
         type: 'payment',
@@ -535,7 +544,7 @@ const eventFromAccountFrameTx = (
     case 'rebalance_refund':
       return eventFromFeeRefund(journal, index, data, direction, base);
     default:
-      return eventFromLending(journal, index, txType, data, inputEntityId, viewedEntityId) ?? makeEvent(journal, index, {
+      return makeEvent(journal, index, {
         kind: normalizeKind(txType),
         type: normalizeType(txType),
         source: 'runtime_input',
@@ -555,12 +564,19 @@ const eventsFromAccountInput = (
   inputEntityId: string,
   data: RawRecord,
   viewedEntityId: string,
+  uncommitted: ReadonlySet<string>,
 ): RuntimeActivityEvent[] => {
+  // Another Entity of this Runtime has its own records of what it did.
+  if (viewedEntityId && viewedEntityId !== inputEntityId) return [];
   const frame = recordValue(recordValue(data['proposal'])['frame']);
+  const frameHash = normalizeId(frame['stateHash']);
+  if (uncommitted.has(frameHash)) return [];
   const accountTxs = Array.isArray(frame['accountTxs']) ? frame['accountTxs'] as RawRecord[] : [];
-  return accountTxs.map((accountTx, offset) =>
-    eventFromAccountFrameTx(journal, startIndex + offset, inputEntityId, data, accountTx, viewedEntityId)
-  );
+  return accountTxs.map((accountTx, offset) => {
+    const event = eventFromAccountFrameTx(journal, startIndex + offset, inputEntityId, data, accountTx, viewedEntityId);
+    // A frame can come twice and commits once, so its rows are named by the frame.
+    return frameHash ? { ...event, id: `${frameHash}:${offset}` } : event;
+  });
 };
 
 const eventFromEntityTx = (
@@ -647,8 +663,7 @@ const eventFromEntityTx = (
       });
     }
     default:
-      return eventFromLending(journal, index, txType, data, normalizeId(inputEntityId), viewedEntityId)
-        ?? eventFromBatchTx(journal, index, txType, data, normalizeId(inputEntityId), viewedEntityId)
+      return eventFromBatchTx(journal, index, txType, data, normalizeId(inputEntityId), viewedEntityId)
         ?? makeEvent(journal, index, {
         kind: normalizeKind(txType),
         type: normalizeType(txType),
@@ -724,6 +739,7 @@ const eventFromOutcome = (
   const entityId = normalizeId(data['entityId']);
   if (viewedEntityId && viewedEntityId !== entityId) return null;
   if (message === 'CrossSwapClosed') return eventFromCrossSwapClose(journal, index, data, entityId);
+  if (message === 'LendingSettled') return eventFromLending(journal, index, data, entityId);
   const refused = message === 'CommandRefused';
   const rawType = refused ? String(data['txType'] ?? message) : message;
   const type = commandType(rawType);
@@ -753,7 +769,8 @@ const eventFromOutcome = (
   });
 };
 
-const OUTCOME_EVENTS = new Set(['PaymentSent', 'PaymentFailed', 'CommandRefused', 'CrossSwapClosed']);
+const OUTCOME_EVENTS = new Set(['PaymentSent', 'PaymentFailed', 'CommandRefused', 'CrossSwapClosed', 'LendingSettled']);
+const FRAME_NOT_COMMITTED = 'AccountFrameNotCommitted';
 
 const eventFromLog = (
   journal: PersistedActivityJournal,
@@ -765,6 +782,7 @@ const eventFromLog = (
     return null;
   }
   const message = String(log.message || 'Runtime event');
+  if (message === FRAME_NOT_COMMITTED) return null;
   const data = recordValue(log.data);
   if (OUTCOME_EVENTS.has(message)) return eventFromOutcome(journal, index, message, data, viewedEntityId);
   const sourceEntityId = normalizeId(data['fromEntity'] ?? data['debtor'] ?? data['entityId'] ?? log.entityId);
@@ -833,7 +851,12 @@ const eventFromLog = (
 export const buildRuntimeActivityEvents = (
   journal: PersistedActivityJournal,
   filters: RuntimeActivityFilters = {},
+  /** Shared by one scan from newest to oldest: a company decides on a frame in a later record than the one that took it. */
+  uncommitted: Set<string> = new Set(),
 ): RuntimeActivityEvent[] => {
+  for (const log of journal.logs ?? []) {
+    if (log.message === FRAME_NOT_COMMITTED) uncommitted.add(normalizeId(recordValue(log.data)['accountFrameHash']));
+  }
   const viewedEntityId = normalizeId(filters.entityId);
   const events: RuntimeActivityEvent[] = [];
   let index = 0;
@@ -848,6 +871,7 @@ export const buildRuntimeActivityEvents = (
           inputEntityId,
           recordValue((tx as RawRecord)?.['data']),
           viewedEntityId,
+          uncommitted,
         );
         index += accountEvents.length || 1;
         for (const event of accountEvents) {
