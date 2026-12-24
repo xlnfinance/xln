@@ -43,6 +43,22 @@ test('keys, backup and the RPC setting stay reachable before any balance is read
   close();
 });
 
+test('an offline wallet says so, and what becomes of a payment that is already sent', async () => {
+  const { at, close } = await openShell();
+  const assets = spyOn(await import('../runtime/financial/external'), 'useExternalWalletSync')
+    .mockReturnValue({ ready: false, error: 'Failed to fetch', sourceAdvance: null, retry: () => {} });
+  expect(at('/')).toContain('Could not load your assets');
+  expect(at('/')).not.toContain('local stack');
+  const online = Object.getOwnPropertyDescriptor(navigator, 'onLine');
+  Object.defineProperty(navigator, 'onLine', { configurable: true, value: false });
+  expect(at('/')).toContain('You are offline');
+  expect(at('/')).toContain('so do not send it a second time');
+  if (online) Object.defineProperty(navigator, 'onLine', online);
+  else Reflect.deleteProperty(navigator, 'onLine');
+  assets.mockRestore();
+  close();
+});
+
 test('a wallet that was used on another device says so once, above the balance and above Pay', async () => {
   const { at, close } = await openShell();
   const findings = spyOn(await import('../runtime/backup-state'), 'useTowerFindings')

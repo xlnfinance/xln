@@ -89,7 +89,7 @@ const explanations: Array<[string, string | ((message: string) => string)]> = [
   ['REVEAL_WAITS_FOR_EARLIER_TRANSACTIONS', 'An earlier transaction of this wallet on that network goes first. This one follows by itself.'],
   ['J_GAS_NETWORK_', 'The network did not answer. Check your connection, or choose another node for this network in Settings.'],
   ['EMBEDDED_ENV_MISSING', 'The local runtime was interrupted during startup. Retry or create a fresh demo runtime.'],
-  ['Failed to fetch', 'The service could not be reached. Check your connection and whether the local stack is running.'],
+  ['Failed to fetch', 'The service could not be reached. Check your connection, then try again.'],
 ];
 
 const explanationOf = (message: string): string | undefined => {

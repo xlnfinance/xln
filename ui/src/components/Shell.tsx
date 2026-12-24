@@ -144,7 +144,13 @@ export function Shell({ children }: { children: ReactNode }) {
           )}
           {assets.error && (
             <>
-              {!assets.sourceAdvance && <h1>Could not load your assets</h1>}
+              {!assets.sourceAdvance && <h1>{navigator.onLine === false ? 'You are offline' : 'Could not load your assets'}</h1>}
+              {navigator.onLine === false && (
+                <p>
+                  A payment that you already sent is saved on this device. It goes through or comes back by itself once you
+                  are online again, so do not send it a second time.
+                </p>
+              )}
               <div className="note"><ErrorText message={assets.error} /></div>
               <button className="btn" onClick={assets.retry}>
                 Retry
