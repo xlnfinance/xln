@@ -1,233 +1,259 @@
-.landing .hero {
-  padding-top: clamp(28px, 4.5vw, 60px);
-}
-
-.landing .hero-words {
+/* The front page and its second variant. Colours and type come from site.css. */
+.front .hero > .site-wide:first-child {
   display: grid;
-  grid-template-columns: minmax(0, 1.75fr) minmax(300px, 1fr);
-  gap: 24px 64px;
+  grid-template-columns: minmax(0, 1.7fr) minmax(320px, 1fr);
+  gap: 28px 72px;
   align-items: end;
+  padding-top: clamp(40px, 7vw, 104px);
 }
 
-.landing .hero-words p {
+.front .hero h1 {
+  font-size: clamp(42px, 6.6vw, 92px);
+  letter-spacing: -0.045em;
+  line-height: 0.98;
+}
+
+.front .lead p {
   color: var(--ink-2);
-  font-size: 17px;
+  font-size: 18px;
 }
 
-.landing .hero-actions {
+.front .actions {
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
-  margin-top: 22px;
+  margin-top: 26px;
 }
 
-.landing .hero-actions > * {
-  min-height: 46px;
+.site.front .actions > * {
+  min-height: 50px;
+  padding: 0 24px;
+  font-size: 16px;
 }
 
-.landing .hero-words .hero-note {
-  margin-top: 12px;
-  color: var(--ink-3);
+.front .hero figure {
+  margin: clamp(40px, 5vw, 72px) 0 0;
+  padding-inline: 16px;
+}
+
+.front figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 20px;
+  margin-top: 14px;
+  color: var(--ink-2);
   font-size: 14px;
 }
 
-.landing .shot {
-  margin: clamp(28px, 4vw, 48px) 0 0;
-  overflow: hidden;
-  border-radius: 16px;
-  /* A hairline and a soft shadow lift the window off a page of the same colour. */
-  box-shadow: 0 0 0 1px var(--line), 0 32px 56px -32px rgb(0 0 0 / 0.3);
+.front figcaption b {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  margin-right: 7px;
+  border-radius: 3px;
 }
 
-.landing .shot img {
-  display: block;
-  width: 100%;
-  height: auto;
-}
+.front b.owe { background: var(--owe); }
 
-.landing .block {
-  padding-top: clamp(64px, 7.5vw, 108px);
-}
-
-.landing .block > h2 {
-  margin-bottom: 28px;
-}
-
-.landing .first ol {
+.front .facts {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
+  gap: 32px 56px;
+  margin-top: clamp(40px, 5vw, 64px);
+  margin-bottom: 0;
+}
+
+.front .facts dt {
+  color: var(--display);
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+
+.front .facts dd {
+  margin: 8px 0 0;
+  color: var(--ink-2);
+  font-size: 15px;
+}
+
+.front .block {
+  padding-top: clamp(88px, 11vw, 168px);
+}
+
+.front h2 {
+  font-size: clamp(32px, 4.4vw, 58px);
+  letter-spacing: -0.04em;
+  line-height: 1.02;
+}
+
+.front .world {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+  gap: 48px 88px;
+  align-items: start;
+}
+
+.front .world > div > p {
+  margin-top: 22px;
+  color: var(--ink-2);
+  font-size: 18px;
+}
+
+.front .world ul {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 32px 40px;
+  margin-top: 52px;
   padding: 0;
   list-style: none;
 }
 
-.landing .first li {
-  padding: 24px;
+.front .world li > * {
+  display: block;
 }
 
-.landing .first p {
-  margin-top: 8px;
-  color: var(--ink-2);
+.front .world li b {
+  color: var(--ink-3);
+  font-size: 14px;
+  font-weight: 500;
 }
 
-.landing .bars {
+.front .world li strong {
+  margin: 4px 0 8px;
+  color: var(--display);
+  font-size: 34px;
+  letter-spacing: -0.04em;
+  line-height: 1.1;
+}
+
+.front .world li small {
+  margin-top: 10px;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.front .world li small a {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.front .steps {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr);
-  gap: 32px 64px;
-  align-items: center;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 48px 32px;
+  margin-top: 52px;
+  padding: 0;
+  list-style: none;
 }
 
-.landing .bars p {
-  margin-top: 16px;
+.front .steps small {
+  display: block;
+  margin-top: 10px;
+  color: var(--ink-3);
+  font-size: 14px;
+}
+
+.front .steps h3 {
+  margin-top: 26px;
+  font-size: 28px;
+  letter-spacing: -0.03em;
+}
+
+.front .steps p {
+  margin-top: 10px;
   color: var(--ink-2);
   font-size: 17px;
 }
 
-.landing .bars > .site-card {
-  padding: 32px;
-}
-
-/* The value bar of the wallet: a tick for every small step, a long one for every tenth. */
-.landing .bar {
-  position: relative;
+.front .notes {
   display: grid;
-  grid-template-columns: 62fr 25fr 13fr;
-  height: 44px;
-  overflow: hidden;
-  border-radius: 6px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px 72px;
+  margin: 56px 0 40px;
+  color: var(--ink-2);
+  font-size: 17px;
 }
 
-.landing .bar i:nth-child(1) { background: var(--own); }
-.landing .bar i:nth-child(2) { background: var(--promise); }
-.landing .bar i:nth-child(3) { background: var(--owe); }
-
-.landing .bar::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background:
-    repeating-linear-gradient(90deg, transparent 0 118px, var(--tick) 118px 120px) bottom / 100% 24px no-repeat,
-    repeating-linear-gradient(90deg, transparent 0 11px, var(--tick) 11px 12px) bottom / 100% 10px no-repeat;
+.front .lede {
+  margin: 18px 0 36px;
+  color: var(--ink-2);
+  font-size: 18px;
 }
 
-.landing .bars dl {
+.front .doors {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 24px;
-  margin: 24px 0 0;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  margin: 40px 0 72px;
 }
 
-.landing .bars dt {
-  display: flex;
-  align-items: center;
+.front .doors a {
+  display: grid;
   gap: 8px;
-  font-weight: 600;
+  align-content: start;
+  min-height: 150px;
+  padding: 24px;
+  border-radius: 16px;
+  background: var(--card);
 }
 
-.landing .bars dt::before {
-  content: '';
-  width: 12px;
-  height: 12px;
-  border-radius: 3px;
-  background: var(--own);
+.front .doors a:first-child {
+  background: var(--button);
+  color: var(--button-ink);
 }
 
-.landing .bars div:nth-child(2) > dt::before { background: var(--promise); }
-.landing .bars div:nth-child(3) > dt::before { background: var(--owe); }
+.front .doors a:hover {
+  box-shadow: 0 0 0 2px var(--display);
+}
 
-.landing .bars dd {
-  margin: 6px 0 0;
-  color: var(--ink-2);
+.front .doors strong {
+  color: inherit;
+  font-size: 24px;
+  letter-spacing: -0.025em;
+}
+
+.front .doors span {
   font-size: 15px;
-}
-
-.landing .more {
-  padding-bottom: 64px;
-}
-
-.landing .more > details > p {
-  max-width: 72ch;
-  padding-bottom: 20px;
-  color: var(--ink-2);
-}
-
-.landing .bound h3 {
-  margin: 28px 0 12px;
-}
-
-.landing .bound dl {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
-  gap: 20px 32px;
-  margin: 0;
-}
-
-.landing .bound dt {
-  font-weight: 600;
-}
-
-.landing .bound dd {
-  margin: 4px 0 0;
-  color: var(--ink-2);
-  font-size: 15px;
-}
-
-.landing .bound ul {
-  padding: 0 0 28px;
-  list-style: none;
-}
-
-.landing .bound li a {
-  display: grid;
-  grid-template-columns: 240px minmax(0, 1fr);
-  gap: 4px 24px;
-  padding: 12px;
-  margin-inline: -12px;
-  border-radius: 10px;
-}
-
-.landing .bound li a:hover {
-  background: var(--press);
-}
-
-.landing .bound li strong {
-  font-weight: 600;
-}
-
-.landing .bound li span {
-  color: var(--ink-2);
+  opacity: 0.8;
 }
 
 @media (max-width: 900px) {
-  .landing .hero-words,
-  .landing .bars,
-  .landing .first ol {
+  .front .hero > .site-wide:first-child,
+  .front .facts,
+  .front .world,
+  .front .notes,
+  .front .steps {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .front .doors {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
-@media (max-width: 640px) {
-  .landing .hero-actions > * {
+@media (max-width: 480px) {
+  .front .world ul {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .front .actions {
+    width: 100%;
+  }
+
+  .front .actions > * {
     flex: 1 1 100%;
   }
 
-  /* A whole desktop window is unreadable here: show its left part at a legible size, to the edge of the screen. */
-  .landing .shot {
-    margin-right: -20px;
-    border-radius: 14px 0 0 14px;
+  .front .hero figure {
+    padding-inline: 0;
   }
 
-  .landing .shot img {
-    width: 760px;
-    max-width: none;
-  }
-
-  .landing .bars > .site-card {
-    padding: 20px;
-  }
-
-  .landing .bars dl,
-  .landing .bound li a {
+  .front .doors {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .front .doors a {
+    min-height: 0;
   }
 }

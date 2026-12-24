@@ -9,10 +9,10 @@
   const LINKS = [
     { href: '/docs', text: 'Docs' },
     { href: '/docs?doc=core%2Fuft', text: 'Theory' },
+    { href: '/stack', text: 'Stack' },
     { href: '/tools', text: 'Tools' },
     { href: 'https://bridge.xln.finance', text: 'Exchange', testid: 'topbar-exchange' },
     { href: 'https://github.com/xlnfinance/xln', text: 'GitHub' },
-    { href: '/install', text: 'All downloads' },
     { href: '/ui/', text: 'Web wallet', testid: 'topbar-wallet-react' },
   ] as const;
 
@@ -44,7 +44,7 @@
     >
       {#if theme === 'dark'}<Sun size={18} />{:else}<Moon size={18} />{/if}
     </button>
-    <a class="site-quiet" href="/#install">Install testnet</a>
+    <a class="site-button" href="/install">Join xln</a>
     <details>
       <summary class="site-icon" aria-label="Menu"><Menu size={18} /></summary>
       <nav aria-label="Menu">{@render links()}</nav>

@@ -1,7 +1,7 @@
 <footer class="site-wide">
   <span>xln · AGPL-3.0</span>
   <nav aria-label="Footer">
-    <a href="/install">All downloads</a>
+    <a href="/install">Join xln</a>
     <a href="/releases">Releases</a>
     <a href="/docs">Documentation</a>
     <a href="/docs?doc=intro">5-minute overview</a>

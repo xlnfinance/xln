@@ -28,7 +28,7 @@ const assertNoHorizontalOverflow = async (page: Page): Promise<void> => {
 };
 
 const assertInstallContent = async (page: Page): Promise<void> => {
-  await expect(page.getByRole('heading', { name: /Download xln/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /Join xln/ })).toBeVisible();
   const options = page.locator('[data-testid^="install-channel-"]');
   await expect(options).toHaveCount(5);
   await expect(options.first()).toHaveAttribute('data-testid', 'install-channel-cli');
@@ -41,6 +41,8 @@ const assertInstallContent = async (page: Page): Promise<void> => {
   await expect(page.getByTestId('install-channel-extension')).toContainText('Developer mode');
   await expect(page.getByTestId('run-jurisdiction')).toContainText('soon');
   await expect(page.getByTestId('install-run-it-yourself').getByRole('link')).toHaveAttribute('href', '/releases');
+  await expect(page.getByRole('heading', { name: 'Your first payment' })).toBeVisible();
+  await expect(page.getByTestId('landing-open-react')).toBeVisible();
   await assertNoHorizontalOverflow(page);
 };
 
@@ -77,4 +79,19 @@ test.describe('Install surface', () => {
       }
     },
   );
+
+  for (const path of ['/', '/v/2']) {
+    test(`${path} carries no commands and leads to them`, { tag: '@functional' }, async ({ page }) => {
+      const issues = trackBrowserIssues(page);
+      await page.goto(path, { waitUntil: 'networkidle' });
+      await expect(page.locator('[data-testid^="install-"]')).toHaveCount(0);
+      // The price of the green answers stands beside the table, on every variant of the page.
+      await expect(page.getByTestId('comparison')).toBeVisible();
+      await expect(page.getByTestId('comparison-costs').locator('dt')).toHaveCount(5);
+      await assertNoHorizontalOverflow(page);
+      await page.getByRole('main').getByRole('link', { name: 'Join xln' }).first().click();
+      await assertInstallContent(page);
+      expect(issues, 'browser console and network must stay clean').toEqual([]);
+    });
+  }
 });
