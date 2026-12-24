@@ -212,15 +212,15 @@ export const createCompany = (seed: string, firstThreshold: bigint, firstSeats: 
   /** The watcher of this device scans these events; returns what the device then sends. */
   const observe = async (node: Node, events: readonly JurisdictionEvent[], through?: number): Promise<EntityOutput[]> => {
     const { env } = node;
-    const { signerId } = node.replica;
+    const { entityId, signerId } = node.replica;
     const scannedThroughHeight = through ?? events.at(-1)!.blockNumber;
     const jurisdictionRef = getJEventJurisdictionRef(jurisdiction);
     const heights = [...new Set(events.map(event => event.blockNumber))];
-    env.state.eReplicas.set(`${registeredEntityId}:${signerId}`, node.replica);
+    env.state.eReplicas.set(`${entityId}:${signerId}`, node.replica);
     const observation = markLocalJAuthorityRuntimeTx({
       type: 'observeJRange' as const,
       data: {
-        entityId: registeredEntityId,
+        entityId,
         signerId,
         jurisdictionRef,
         coveredFrom: node.replica.state.lastFinalizedJHeight + 1,
@@ -252,7 +252,7 @@ export const createCompany = (seed: string, firstThreshold: bigint, firstSeats: 
       node.replica = result.workingReplica;
       outputs.push(...result.outputs);
     }
-    env.state.eReplicas.set(`${registeredEntityId}:${signerId}`, node.replica);
+    env.state.eReplicas.set(`${entityId}:${signerId}`, node.replica);
     return outputs;
   };
   const deliver = (outputs: readonly EntityOutput[], options?: Parameters<typeof deliverBftOutputs>[2]) =>

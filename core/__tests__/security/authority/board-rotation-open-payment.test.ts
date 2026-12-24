@@ -60,7 +60,7 @@ const payment = (from: string, to: string, amount: bigint): EntityTx => ({ type:
 test('a payment that the replaced board signed and the hub never received is signed again by the new board', async () => {
   const company = createCompany('rotation-open-payment', 2n, { A: 1n, B: 1n, C: 1n });
   const next = company.board(2n, { B: 1n, C: 1n });
-  const activation = company.activate(company.firstBoard, next);
+  const activation = company.activate(company.firstBoard, next, { height: 5 });
   const a = company.open('A');
   const b = company.open('B');
   const c = company.open('C');
@@ -78,6 +78,10 @@ test('a payment that the replaced board signed and the hub never received is sig
   openAccount(hub, companyId);
   for (const node of [a, b, c]) openAccount(node, hubId);
   company.nodes.set(hub.replica.signerId, hub);
+  // Every frame of a registered Entity names the chain prefix that its watcher has read.
+  const read: EntityOutput[] = await company.observe(hub, [], 6);
+  for (const node of [a, b, c]) read.push(...await company.observe(node, [], 4));
+  await company.deliver(read);
 
   /** One input at one device and everything its own Entity needs to commit it. Returns the messages for the other side. */
   const send = async (node: Node, entityTxs: EntityTx[]): Promise<EntityOutput[]> => {
