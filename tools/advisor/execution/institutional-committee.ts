@@ -246,7 +246,7 @@ function buildPanelPrompt(seatInstruction: string, browserSummary: string): stri
     browserSummary,
     '',
     '### Files to Inspect (Read-Only)',
-    '- Live minimalist monochrome web surface (Stripe × Paradigm aesthetic: `#ffffff` canvas, `#0a0a0b` ink, `#64748b` muted slate, `1px solid #e5e7eb` hairlines, zero neon/green, zero personal author attribution): `frontend/src/lib/components/Topbar.svelte`, `frontend/src/lib/components/Landing/LandingPage.svelte`, `frontend/src/lib/components/Landing/landing-page.css`, `frontend/src/lib/components/Views/DocsView.svelte`, `frontend/src/lib/docs/{markdown-prepare,math-renderer,diagram-renderer,docs-editorial.css}`',
+    '- Live minimalist monochrome web surface (Stripe × Paradigm aesthetic: `#ffffff` canvas, `#0a0a0b` ink, `#64748b` muted slate, `1px solid #e5e7eb` hairlines, zero neon/green, zero personal author attribution): `frontend/src/lib/components/Topbar.svelte`, `frontend/src/lib/components/Landing/page/LandingPage.svelte`, `frontend/src/lib/components/Landing/page/landing-page.css`, `frontend/src/lib/components/Views/DocsView.svelte`, `frontend/src/lib/docs/{markdown-prepare,math-renderer,diagram-renderer,docs-editorial.css}`',
     '- Core canon: `docs/core/{uft,jea-machines,invariant,clauses-and-books,qa,rjea-architecture}.md`, `docs/architecture/{contracts,hanko}.md`, `docs/{glossary,intro,readme}.md`, `readme.md`',
     '',
     seatInstruction,

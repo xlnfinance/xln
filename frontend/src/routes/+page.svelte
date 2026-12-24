@@ -1,5 +1,5 @@
 <script lang="ts">
-  import LandingPage from '#lib/components/Landing/LandingPage.svelte';
+  import LandingPage from '#lib/components/Landing/page/LandingPage.svelte';
 </script>
 
 <!-- The description and the preview of shared links stand in app.html. -->

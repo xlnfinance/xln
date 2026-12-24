@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { SiteTheme } from './theme.ts';
+  import type { SiteTheme } from '../theme.ts';
 
   /** The wallet as a person sees it, with sample data. The picture follows the colours of the page. */
   let { theme }: { theme: SiteTheme } = $props();

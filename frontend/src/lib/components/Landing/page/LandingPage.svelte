@@ -4,14 +4,14 @@
   import FirstPayment from '#lib/install/FirstPayment.svelte';
   import { openWallet } from '#lib/install/open-wallet.ts';
   import { servesOnlyTestnets } from '#lib/install/site-network.ts';
-  import AccountBar from './AccountBar.svelte';
-  import ComparisonTable from './ComparisonTable.svelte';
-  import { AGE, ECONOMY, UNPROTECTED } from './economy.ts';
-  import Entries from './Entries.svelte';
+  import AccountBar from '../account/AccountBar.svelte';
+  import ComparisonTable from '../comparison/ComparisonTable.svelte';
+  import { AGE, ECONOMY, UNPROTECTED } from '../account/economy.ts';
+  import Entries from '../account/Entries.svelte';
   import Formulas from './Formulas.svelte';
-  import SiteFooter from './SiteFooter.svelte';
-  import SiteHeader from './SiteHeader.svelte';
-  import type { SiteTheme } from './theme.ts';
+  import SiteFooter from '../SiteFooter.svelte';
+  import SiteHeader from '../SiteHeader.svelte';
+  import type { SiteTheme } from '../theme.ts';
   import WalletShot from './WalletShot.svelte';
   import { DOORS, LOAD, STEPS } from './story.ts';
 

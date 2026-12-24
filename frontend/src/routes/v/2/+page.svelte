@@ -1,5 +1,5 @@
 <script lang="ts">
-  import LandingMachine from '#lib/components/Landing/LandingMachine.svelte';
+  import LandingMachine from '#lib/components/Landing/page/LandingMachine.svelte';
 </script>
 
 <svelte:head>

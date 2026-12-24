@@ -4,7 +4,7 @@
   import SiteFooter from '#lib/components/Landing/SiteFooter.svelte';
   import SiteHeader from '#lib/components/Landing/SiteHeader.svelte';
   import type { SiteTheme } from '#lib/components/Landing/theme.ts';
-  import WalletShot from '#lib/components/Landing/WalletShot.svelte';
+  import WalletShot from '#lib/components/Landing/page/WalletShot.svelte';
   import FirstPayment from '#lib/install/FirstPayment.svelte';
   import InstallOptions from '#lib/install/InstallOptions.svelte';
   import { GITHUB_RELEASES_URL, MORE_CHANNELS } from '#lib/install/platforms.ts';

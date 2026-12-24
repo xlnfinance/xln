@@ -8,7 +8,7 @@ test('wallet origin ships no third-party executable code and enforces hashed scr
   const appHtml = source('frontend/src/app.html');
   const routeMode = source('frontend/static/route-mode.js');
   const config = source('frontend/kit-options.ts');
-  const css = `${source('frontend/src/lib/styles/apple-glass.css')}\n${source('frontend/src/lib/components/Landing/landing-page.css')}`;
+  const css = `${source('frontend/src/lib/styles/apple-glass.css')}\n${source('frontend/src/lib/components/Landing/page/landing-page.css')}`;
 
   expect(appHtml).not.toMatch(/<script[^>]+src=["']https?:\/\//i);
   expect(appHtml).not.toMatch(/<script(?![^>]*\bsrc=)[^>]*>/i);
