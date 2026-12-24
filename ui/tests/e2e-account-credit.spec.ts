@@ -2,7 +2,7 @@ import { openAccount } from './open-account';
 import { expect, flowStep, test, type Page } from './test';
 import { enterStack, readWalletCheckpoint, reopenStack } from './stack';
 
-async function openAccount(page: Page) {
+async function openFirstAccount(page: Page) {
   await openAccount(page.getByTestId('account-row').first());
   await expect(page.getByTestId('account-status')).toHaveText('Open');
   await expect(page.getByTestId('account-credit-limit')).toBeEnabled();
@@ -28,7 +28,7 @@ test(
     await page.getByTestId('home-faucet').click();
     await expect(page.getByTestId('test-money-status')).toContainText('100 USDC received', { timeout: 30_000 });
     await flowStep('Open the Account and read its limits.');
-    await openAccount(page);
+    await openFirstAccount(page);
     const wethRail = page.getByTestId('asset-ruler-WETH');
     await expect(wethRail).toHaveAccessibleName(/receive (?:≤ )?\$[1-9]/);
     const settings = page.getByRole('button', { name: 'Scale and credit lines' });
@@ -71,7 +71,7 @@ test(
     await page.reload();
     await reopenStack(page, wallet);
     await flowStep('Check that the limits are kept.');
-    await openAccount(page);
+    await openFirstAccount(page);
     await expect(usage).toContainText('$100 / $75');
     await edit.click();
     await expect(usd).toHaveValue('75');
