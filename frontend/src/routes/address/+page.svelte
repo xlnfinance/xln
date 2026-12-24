@@ -113,7 +113,7 @@
 <div class="page">
   <header class="top">
     <div>
-      <h1>XLN Address Directory</h1>
+      <h1>xln Address Directory</h1>
       <p>The public hubs of this site, then the Entities that your own wallet knows.</p>
     </div>
     <button onclick={() => loadDirectory()}>Refresh</button>

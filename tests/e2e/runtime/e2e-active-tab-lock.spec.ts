@@ -167,7 +167,7 @@ test.describe('Active tab lock handoff', () => {
 
         await flowStep('Open the address directory in another tab: it may only look.');
         await openApp(projection, '/address');
-        await expect(projection.getByRole('heading', { name: 'XLN Address Directory' })).toBeVisible();
+        await expect(projection.getByRole('heading', { name: 'xln Address Directory' })).toBeVisible();
 
         await expect(projection.getByText('LOCAL_RUNTIME_ACTIVE_IN_ANOTHER_TAB')).toBeVisible({ timeout: 10_000 });
         await waitUntilOwnsActiveLock(wallet);
