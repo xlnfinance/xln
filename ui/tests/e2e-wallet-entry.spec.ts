@@ -122,6 +122,15 @@ test('one click starts the new testnet without a confirmation or a second reset'
   expect(await page.evaluate(() => localStorage.getItem('xln-ui-active-vault'))).toBe(vault);
   expect(await page.evaluate(() => Object.keys(localStorage).some(key => key.startsWith('xln-first-testnet-open:')))).toBe(false);
   expect(dialogs).toEqual([]);
+  await flowStep('Open a page whose file does not arrive: the wallet says so, and a reload opens it.');
+  const swapFile = /\/Swap[^/]*\.(tsx|js)/;
+  await page.route(swapFile, route => route.abort());
+  await page.getByTestId('nav-swap').locator('visible=true').first().click();
+  await expect(page.getByTestId('page-failure')).toContainText('Your wallet is still in this browser.');
+  await page.unroute(swapFile);
+  await page.getByRole('button', { name: 'Reload wallet' }).click();
+  await page.getByRole('button', { name: 'Continue', exact: true }).click({ timeout: 30_000 });
+  await expect(page.getByTestId('swap-screen')).toBeVisible({ timeout: 30_000 });
 });
 
 test('a new wallet shows its level, its missing backup and its own passphrase', { tag: '@functional' }, async ({ page }) => {

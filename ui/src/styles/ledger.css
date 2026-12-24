@@ -319,3 +319,6 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
 @media (max-width: 640px) {
   .ledger-app .appearance-options .segc button { min-height: 44px; }
 }
+.page-failure { display:grid; align-content:center; gap:12px; width:min(100%,360px); min-height:100svh; margin:auto; padding:24px; }
+.page-failure h1 { font-size:26px; font-weight:550; line-height:1.2; letter-spacing:-.035em; }
+.page-failure p { color:var(--ink-2); font-size:15px; }

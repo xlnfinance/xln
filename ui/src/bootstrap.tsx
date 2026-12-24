@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import App from './App';
+import { PageFailure } from './components/PageFailure';
 import { installBrowserErrorTelemetry } from '@xln/frontend/lib/debug/browser-telemetry';
 import './styles/tokens.css';
 import './styles/base.css';
@@ -49,7 +50,9 @@ export function mountWallet(basename = import.meta.env.BASE_URL): void {
   createRoot(root).render(
     <StrictMode>
       <BrowserRouter basename={basename}>
-        <App />
+        <PageFailure>
+          <App />
+        </PageFailure>
       </BrowserRouter>
     </StrictMode>,
   );
