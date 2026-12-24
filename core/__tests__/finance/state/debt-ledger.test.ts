@@ -439,6 +439,25 @@ describe('debt ledger', () => {
     ]);
   });
 
+  test('a debt payment and a gift of the same size in one transaction give one receipt, in either order', () => {
+    const receipts = (order: ('debt' | 'gift')[]) => {
+      const state = makeState(ALICE, ALICE_SIGNER);
+      state.reserves.set(1, 100n);
+      const block = order.flatMap((kind, index): JurisdictionEvent[] => [
+        { type: 'ReserveUpdated', transactionHash: '0xa1', data: { entity: ALICE, tokenId: 1, newBalance: String(104 + 4 * index) } },
+        ...(kind === 'debt' ? [{ type: 'DebtEnforced', transactionHash: '0xa1', data: {
+          debtor: BOB, creditor: ALICE, tokenId: 1, amountPaid: '4', remainingAmount: '0', newDebtIndex: 1,
+        } }] as JurisdictionEvent[] : []),
+      ] as JurisdictionEvent[]);
+      return block.flatMap(event => {
+        const effects = reserveReceivedEvents(state, event, block);
+        if (event.type === 'ReserveUpdated') state.reserves.set(1, BigInt(event.data.newBalance));
+        return effects.map(effect => effect.kind === 'runtimeEvent' && effect.data?.['amount']);
+      });
+    };
+    expect([receipts(['debt', 'gift']), receipts(['gift', 'debt']), receipts(['debt', 'debt'])]).toEqual([[4n], [4n], []]);
+  });
+
   test('a settlement that this side signed names its own money, a deposit of the peer into the Account does not', () => {
     const state = makeState(ALICE, ALICE_SIGNER);
     state.accounts = new Map([[BOB, { state: { settlementWorkspace: { nonceAtSign: 3 } } }]]) as unknown as typeof state.accounts;
