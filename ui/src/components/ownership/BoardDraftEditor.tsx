@@ -1,6 +1,8 @@
 import { BOARD_CHANGE_IS_FINAL } from '../../runtime/financial/ownership-activation';
 import { MAX_BOARD_DIRECTORS, type BoardDirectorDraft } from '../../runtime/financial/boardroom';
 import { shortId } from '../../runtime/format';
+import { entityChoice } from '../choices';
+import { Picker } from '../Picker';
 
 type BoardDraftEditorProps = {
 	title: string;
@@ -68,16 +70,17 @@ export function BoardDraftEditor({
 				{directors.map((director, idx) => (
 					<div key={idx} style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 68px auto', gap: 6, alignItems: 'center' }}>
 						{free ? (
-							<select
-								value={director.address}
-								onChange={event => updateDirector(idx, { address: event.target.value })}
-								aria-label={`Director ${idx + 1} address`}
-								className="mono"
-								style={{ minWidth: 0, padding: '7px 9px', borderRadius: 8, border: '1px solid var(--line-2)', background: 'var(--bg-2)', color: 'var(--ink)', fontSize: 12 }}
-							>
-								{director.address ? null : <option value="">Choose a person</option>}
-								{[director.address, ...free].filter(Boolean).map(signer => <option key={signer} value={signer}>{shortId(signer, 10, 6)}</option>)}
-							</select>
+							<Picker
+								className="picker boxed"
+								label={`Director ${idx + 1}`}
+								testId={`board-director-${idx + 1}`}
+								choices={[director.address, ...free].filter(Boolean).map(signer =>
+									entityChoice({ entityId: signer, label: shortId(signer, 10, 6) }, { note: undefined }))}
+								value={director.address || null}
+								onChange={address => updateDirector(idx, { address })}
+								placeholder="Choose a person"
+								empty="Everybody who can sit here has a seat already."
+							/>
 						) : (
 							<input
 								type="text"

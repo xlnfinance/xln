@@ -159,9 +159,8 @@ test(
 
       await flowStep('Without a seat on the board the holder finds the company and proposes a new board.');
       await openOwnership(holder);
-      const company = holder.locator(`[data-testid="takeover-target"][data-entity-id="${entityId}"]`);
-      await expect(company).toBeVisible({ timeout: 45_000 });
-      await company.click();
+      await expect(holder.getByTestId('takeover-target')).toBeVisible({ timeout: 45_000 });
+      await choose(holder.getByTestId('takeover-target'), entityId);
       const check = holder.getByRole('button', { name: 'Read its state again' });
       // The contract counts the shares that were there one second ago, so that nobody votes with borrowed ones.
       await expect(async () => {

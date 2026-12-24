@@ -18,6 +18,8 @@ import { Charter } from './ownership/Charter';
 import '../styles/formation.css';
 import { CopyId } from './CopyId';
 import { ErrorText } from './ErrorText';
+import { NetworkMark } from './Marks';
+import { Picker } from './Picker';
 
 const needsGas = (error: string): boolean =>
   /estimateGas|missing revert data|insufficient funds|execution reverted|CALL_EXCEPTION/i.test(error);
@@ -375,25 +377,22 @@ export function Formation() {
         <p className="note">Connect a network on this device first.</p>
       ) : (
         <>
-          <label className="formation-network">
-            Network
-            <select
-              className="input boxed"
+          <div className="field">
+            <span className="field-label">Network</span>
+            <Picker
+              label="Network"
+              testId="formation-network"
               disabled={busy}
+              choices={networks.map(value => ({
+                id: value,
+                mark: <NetworkMark name={value} size={28} />,
+                name: value,
+                refused: isTronChainId(Number(env?.state.jReplicas.get(value)?.chainId)) ? 'Organizations cannot be registered here' : undefined,
+              }))}
               value={chosen}
-              onChange={event => setNetwork(event.target.value)}
-            >
-              {networks.map(value => {
-                const unsupported = isTronChainId(Number(env?.state.jReplicas.get(value)?.chainId));
-                return (
-                  <option key={value} value={value} disabled={unsupported}>
-                    {value}
-                    {unsupported ? ' · not possible here' : ''}
-                  </option>
-                );
-              })}
-            </select>
-          </label>
+              onChange={setNetwork}
+            />
+          </div>
           {registry && chain?.chainId && !isTronChainId(chain.chainId) ? (
             <BoardForm
               key={chosen + signerId + registry + chain.chainId}

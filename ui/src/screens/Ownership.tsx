@@ -8,6 +8,8 @@ import { MANAGE, PageHead } from '../components/PageHead';
 import { useCallback, useEffect, useState, useRef } from 'react';
 import { CopyId } from '../components/CopyId';
 import { ErrorText } from '../components/ErrorText';
+import { Picker } from '../components/Picker';
+import { entityChoice } from '../components/choices';
 import { useApp } from '../runtime/store';
 import { formatMoney, shortId } from '../runtime/format';
 import { useViewFrame, useWallet } from '../runtime/views';
@@ -389,14 +391,14 @@ export function Ownership() {
 							<>
 								<div className="field" style={{ marginTop: 8 }}>
 									<span className="field-label">Organization</span>
-									<div className="mode-grid">
-										{targets.map(target => (
-											<button key={target.entityId} type="button" data-testid="takeover-target" data-entity-id={target.entityId} className={`mode-card${targetId === target.entityId ? ' active' : ''}`} onClick={() => { setTargetId(target.entityId); setStatus(null); useTourObservations.setState({ takeover: undefined }); }}>
-												<span className="t">{target.name}</span>
-												<span className="s">{shortId(target.entityId, 8, 4)}</span>
-											</button>
-										))}
-									</div>
+									<Picker
+										label="Organization"
+										testId="takeover-target"
+										choices={targets.map(({ entityId, name }) => entityChoice({ entityId, label: name }))}
+										value={targetId}
+										onChange={entityId => { setTargetId(entityId); setStatus(null); useTourObservations.setState({ takeover: undefined }); }}
+										placeholder="Choose an organization"
+									/>
 								</div>
 								{status ? (
 									<>

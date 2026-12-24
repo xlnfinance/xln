@@ -2,7 +2,7 @@ import { expect, flowStep, test, type Page } from './test';
 import { boardHead, fundRegistration, openOwnership, registeredId } from './company-wallet';
 import { privateChain } from './dispute-chain';
 import { enterStack } from './stack';
-import { readWalletIdentity } from './wallet-ui';
+import { choose, readWalletIdentity } from './wallet-ui';
 
 const DAY_SECONDS = 86_400;
 const FULL_STATE = 'This device has the full state';
@@ -81,7 +81,7 @@ test(
       await flowStep('Propose a board with a second director.');
       await room.getByTestId('boardroom-toggle-rotation').click();
       await room.getByRole('button', { name: '+ Add seat' }).click();
-      await room.getByLabel('Director 2 address').selectOption(partner);
+      await choose(room.getByTestId('board-director-2'), partner);
       await shot(page, '05-new-board');
       await expect(room.getByText('The board cannot take this change back.')).toBeVisible();
       await room.getByTestId('boardroom-rotate-board').click();

@@ -17,7 +17,7 @@
   border: 0;
 }
 .formation-result { margin-top: 14px; justify-items: start; }
-.formation-network, .formation-summary, .formation-panel-head, .formation-footer {
+.formation-summary, .formation-panel-head, .formation-footer {
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -25,7 +25,6 @@
   flex-wrap: wrap;
   font-size: 13px;
 }
-.formation-network select.input { width: auto; max-width: 100%; }
 .formation-stack .field, .formation .note { margin: 0; }
 .formation-panel-head .field-label { margin: 0; font-weight: 600; font-size: 13px; color: var(--ink); }
 

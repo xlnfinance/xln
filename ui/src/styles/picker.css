@@ -168,6 +168,19 @@
 	white-space: nowrap;
 }
 
+/* In a line of small boxed inputs, for example one seat of a board. */
+.picker.boxed {
+	min-height: 36px;
+	padding: 3px 9px 3px 4px;
+	border: 1px solid var(--line-2);
+	border-radius: 10px;
+	background: var(--bg-2);
+}
+
+.picker.boxed > .picker-name {
+	font-size: 13px;
+}
+
 .picker-pair {
 	display: grid;
 	grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
