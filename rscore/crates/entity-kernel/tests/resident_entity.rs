@@ -2371,6 +2371,8 @@ fn scheduled_rebalance(account_status: &str) {
         "scheduled broadcast must execute before this Entity frame seals"
     );
     let sent = batch.sent_batch.as_ref().expect("signed batch candidate");
+    // The Hub signs its own rebalancing, so its deposit leaves with no command of a person.
+    assert_eq!(sent.batch.reserve_to_collateral.len(), 1);
     assert_eq!(sent.batch.reserve_to_collateral.len(), 1);
     assert_eq!(sent.entity_nonce, 1);
     assert_eq!(batch.broadcast_count, 1);

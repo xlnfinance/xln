@@ -728,7 +728,7 @@ fn start_publishes_the_secrets_we_know_ahead_of_itself() {
     );
     let j_state = case.state.j_batch_state.as_ref().unwrap();
     assert!(j_state.auto_broadcast_draft);
-    let next = crate::local_control::next_broadcast(j_state, 1)
+    let next = crate::local_control::next_broadcast(j_state, 1, true)
         .unwrap()
         .expect("deadline batch");
     assert_eq!(next.selected.reveal_secrets, batch.reveal_secrets);
@@ -762,6 +762,7 @@ fn repeated_pull_starts_share_one_kernel_broadcast_or_wait_for_the_receipt() {
     ));
     let broadcast = admitted(LocalEntityTx::Control(LocalEntityControlTx::JBroadcast {
         fee_overrides: None,
+        automatic: false,
     }));
     for (inputs, expected) in [
         (
@@ -820,6 +821,7 @@ fn repeated_pull_starts_share_one_kernel_broadcast_or_wait_for_the_receipt() {
             inputs.push(admitted(LocalEntityTx::Control(
                 LocalEntityControlTx::JBroadcast {
                     fee_overrides: None,
+                    automatic: false,
                 },
             )));
         }
@@ -843,12 +845,12 @@ fn repeated_pull_starts_share_one_kernel_broadcast_or_wait_for_the_receipt() {
             .filter(|text| text.contains("Dispute started vs"));
         assert_eq!(started.count(), 1);
         if manual {
-            // The start leaves ahead of the transfer that was in the draft before it.
+            // The start leaves ahead of the transfer, which was signed with it and follows by itself.
             assert_eq!(result.j_outputs.len(), 1);
             let sent = lane.sent_batch.expect("sent").batch;
             assert_eq!(sent.dispute_starts.len(), 1);
             assert!(sent.reserve_to_reserve.is_empty());
-            assert_eq!(lane.batch.reserve_to_reserve.len(), 1);
+            assert_eq!(lane.recovery_batches.len(), 1);
             assert!(lane.auto_broadcast_draft);
         } else {
             assert_eq!(lane.batch.dispute_starts.len(), 1);

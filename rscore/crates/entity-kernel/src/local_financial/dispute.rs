@@ -185,11 +185,7 @@ fn push_broadcast(
         entity_id: state.entity_id.clone(),
         target_signer_id: None,
         entity_txs: vec![crate::LocalEntityOutputTx::Projected(
-            crate::CanonicalEntityTx::from_frame_projection(
-                crate::EntityTxKind::JBroadcast,
-                CanonicalValue::Object(Vec::new()),
-            )
-            .map_err(|error| invalid("j_broadcast", error.to_string()))?,
+            crate::j_batch::broadcast::automatic()?,
         )],
     });
     Ok(())

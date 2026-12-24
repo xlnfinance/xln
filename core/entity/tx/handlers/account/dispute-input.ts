@@ -1,3 +1,4 @@
+import { automaticBroadcast } from '../j-batch/automatic-broadcast';
 import type { AccountInput, AccountReplica } from '../../../../types/account';
 import type { EntityInput, EntityState } from '../../../types';
 import type { EntityRuntimeContext } from '../../../runtime-context';
@@ -58,7 +59,7 @@ const buildDisputeBroadcastOutput = (
     ? [{
         entityId: state.entityId,
         signerId: proposer,
-        entityTxs: [{ type: 'j_broadcast', data: {} }],
+        entityTxs: [automaticBroadcast()],
       }]
     : [];
 };

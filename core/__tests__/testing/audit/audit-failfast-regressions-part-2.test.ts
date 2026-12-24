@@ -1844,7 +1844,9 @@ describe('audit fail-fast regressions', () => {
     }
     expect(result.workingReplica.state.jBatchState?.broadcastCount).toBe(1);
     expect(result.workingReplica.state.jBatchState?.sentBatch?.batch.revealSecrets).toHaveLength(2);
-    expect(result.workingReplica.state.jBatchState?.batch.reserveToReserve).toHaveLength(1);
+    // The transfer was signed with the rest, so it left the draft and follows by itself.
+    expect(result.workingReplica.state.jBatchState?.batch.reserveToReserve).toEqual([]);
+    expect(result.workingReplica.state.jBatchState?.recoveryBatches).toMatchObject([{ reserveToReserve: [{ amount: 10n }] }]);
     expect(result.workingReplica.state.jBatchState?.batch.disputeStarts).toHaveLength(1);
     expect(result.workingReplica.state.jBatchState?.batch.disputeFinalizations.map(
       ({ counterentity }) => counterentity,

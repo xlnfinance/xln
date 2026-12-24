@@ -444,6 +444,9 @@ const compactJBatchStateForView = (state: JBatchState | undefined): JBatchState 
   if (typeof state.entityNonce === 'number') compactState.entityNonce = state.entityNonce;
   const sentBatch = compactSentJBatchForView(state.sentBatch);
   if (sentBatch) compactState.sentBatch = sentBatch;
+  // Signed and waiting to leave: the person must see it, because it is in the draft no more.
+  const signed = state.recoveryBatches?.flatMap(waiting => compactJBatchForView(waiting) ?? []);
+  if (signed?.length) compactState.recoveryBatches = signed;
   return compactState;
 };
 

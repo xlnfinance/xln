@@ -35,7 +35,10 @@ export const ENTITY_TX_OPERATION_SCHEMAS = {
   },
   r2r: { required: { toEntityId: 'entityId', tokenId: 'tokenId', amount: 'bigint' } },
   r2e: { required: { receivingEntity: 'entityId', tokenId: 'tokenId', amount: 'bigint' } },
-  j_broadcast: { optional: { hankoSignature: 'string', feeOverrides: 'record' } },
+  j_broadcast: {
+    optional: { hankoSignature: 'string', feeOverrides: 'record', automatic: 'boolean' },
+    literals: { automatic: [true] },
+  },
   entityRegistryTransfer: { required: { to: 'string', tokenId: 'bigint', amount: 'bigint' } },
   entityRegistryReleaseControlShares: {
     required: {

@@ -420,7 +420,11 @@ fn operator_recovery_keeps_open_proofs_and_queues_only_the_aborted_work() {
             assert_eq!(lane.recovery_batches.len(), requeued);
             let tx = result.self_broadcast.expect("self continuation");
             assert_eq!(tx.kind, crate::EntityTxKind::JBroadcast);
-            assert_eq!(tx.frame_data(), Some(&CanonicalValue::Object(vec![])));
+            let automatic = ("automatic".into(), CanonicalValue::Bool(true));
+            assert_eq!(
+                tx.frame_data(),
+                Some(&CanonicalValue::Object(vec![automatic]))
+            );
             &lane.batch
         };
         assert_eq!(
@@ -465,10 +469,7 @@ fn closed_exits_are_discarded_and_a_manual_draft_waits_for_its_operator() {
             &accounts,
         )
         .expect("operator command");
-        assert_eq!(
-            result.self_broadcast.is_some(),
-            name == "abort-drops" && auto
-        );
+        assert!(result.self_broadcast.is_none(), "{name}");
         let lane = state.j_batch_state.expect("lane");
         assert!(lane.recovery_batches.is_empty());
         if name == "clear-draft" {
@@ -759,7 +760,7 @@ fn broadcasts_take_and_drop_the_same_work_as_typescript() {
         "../../../../../fixtures/entity-routing-semantics/broadcast-order-v1.json"
     ))
     .expect("vector");
-    assert_eq!(vectors.len(), 8);
+    assert_eq!(vectors.len(), 12);
     for row in vectors {
         let recovery = row["recovery"].as_array().expect("queue");
         let views = broadcast_views();
@@ -775,6 +776,7 @@ fn broadcasts_take_and_drop_the_same_work_as_typescript() {
         let mut events = Vec::new();
         let broadcast = LocalEntityControlTx::JBroadcast {
             fee_overrides: None,
+            automatic: row["automatic"].as_bool().unwrap_or(false),
         };
         let result = crate::apply_local_entity_control_tx(
             &mut state,

@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use sha3::{Digest, Keccak256};
 use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 
-use crate::local_control::{LocalEntityControlResult, has_queued_batch_work};
+use crate::local_control::{LocalEntityControlResult, has_automatic_work, has_queued_batch_work};
 use crate::paybook::paybook_entry;
 use crate::{
     AccountEnvelopeMutation, EntityFrameEvent, EntityKernelError, EntityStateSlice, JBatch,
@@ -144,14 +144,9 @@ pub(crate) fn abort_sent_batch(
         .map_err(|error| EntityKernelError::local("j_abort_sent_batch", error.to_string()))?;
     // Nobody else may be left to send what waits. A draft the operator still collects stays one.
     if (retained || !batch_state.recovery_batches.is_empty() || batch_state.auto_broadcast_draft)
-        && has_queued_batch_work(batch_state)
+        && has_automatic_work(batch_state)
     {
-        let broadcast = crate::CanonicalEntityTx::from_frame_projection(
-            crate::EntityTxKind::JBroadcast,
-            xln_rscore_protocol::CanonicalValue::Object(Vec::new()),
-        )
-        .map_err(|error| EntityKernelError::local("j_broadcast", error.to_string()))?;
-        result.self_broadcast = Some(broadcast);
+        result.self_broadcast = Some(crate::j_batch::broadcast::automatic()?);
     }
     let fate = if requeue {
         "requeued to current"

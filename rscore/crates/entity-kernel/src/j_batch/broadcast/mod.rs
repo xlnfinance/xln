@@ -2,9 +2,31 @@
 //! from disputeFinalize. A local disputeStart instead addresses the leader.
 
 use crate::{
-    EntityFrameAuthority, EntityKernelError, EntityStateSlice, EntityTxKind, LocalEntityOutput,
-    LocalEntityOutputTx,
+    CanonicalEntityTx, EntityFrameAuthority, EntityKernelError, EntityStateSlice, EntityTxKind,
+    LocalEntityOutput, LocalEntityOutputTx,
 };
+use xln_rscore_protocol::CanonicalValue;
+
+/// TS `automaticBroadcast`: the send that the Entity asks for by itself. It leaves every ordinary
+/// operation that the person has not signed.
+pub(crate) fn automatic() -> Result<CanonicalEntityTx, EntityKernelError> {
+    CanonicalEntityTx::from_frame_projection(
+        EntityTxKind::JBroadcast,
+        CanonicalValue::Object(vec![("automatic".into(), CanonicalValue::Bool(true))]),
+    )
+    .map_err(|error| EntityKernelError::local("j_broadcast", error.to_string()))
+}
+
+/// TS `isExplicitBroadcast`: signed by the person, or asked for by a Hub for its own rebalancing.
+pub(crate) fn is_explicit(tx: &crate::LocalEntityTx) -> bool {
+    matches!(
+        tx,
+        crate::LocalEntityTx::Control(crate::LocalEntityControlTx::JBroadcast {
+            automatic: false,
+            ..
+        })
+    )
+}
 
 pub(crate) fn is_manual(tx: &crate::LocalEntityTx) -> bool {
     matches!(
@@ -77,7 +99,7 @@ pub(crate) fn append(
             if let Some(lane) = state.j_batch_state.as_mut()
                 && lane.sent_batch.is_some()
             {
-                lane.auto_broadcast_draft |= crate::local_control::has_queued_batch_work(lane);
+                lane.auto_broadcast_draft |= crate::local_control::has_automatic_work(lane);
                 continue;
             }
             output.target_signer_id = Some(first.clone());

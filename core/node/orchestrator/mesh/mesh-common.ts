@@ -151,8 +151,8 @@ export const readStuckChainWork = (env: RuntimeReplica, nowMs: number): string[]
     if (!lane) continue;
     const since = chainWaitStartedAt(lane);
     const late = since !== null && nowMs - since > CHAIN_WORK_STUCK_MS;
-    // A withdrawn batch leaves its work in the queue. An exit that is not due yet is no such work.
-    const works = lane.sentBatch ?? nextBroadcast(lane, Math.floor(nowMs / 1000));
+    // A withdrawn batch leaves its work in the queue. An exit that is not due yet is no such work, and an unsigned draft waits for a person.
+    const works = lane.sentBatch ?? nextBroadcast(lane, Math.floor(nowMs / 1000), true);
     if ((late && works) || lane.sentBatch?.terminalFailure) stuck.add(state.entityId);
   }
   return [...stuck];

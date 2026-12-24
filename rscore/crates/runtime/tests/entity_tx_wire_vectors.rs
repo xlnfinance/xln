@@ -219,6 +219,20 @@ fn a_dispute_start_has_no_counter_argument_field() {
     assert!(refused.contains("starterCounterArguments"), "{refused}");
 }
 
+/// TS `the mark is true or absent`.
+#[test]
+fn the_mark_of_an_automatic_broadcast_is_true_or_absent() {
+    for data in [
+        serde_json::json!({ "automatic": false }),
+        serde_json::json!({ "automatic": 1 }),
+        serde_json::json!({ "automatic": "true" }),
+        serde_json::json!({ "automated": true }),
+    ] {
+        let refused = refusal(serde_json::json!({ "type": "j_broadcast", "data": data }));
+        assert!(refused.contains(":SCHEMA"), "{refused}");
+    }
+}
+
 fn refusal(tx: serde_json::Value) -> String {
     RuntimeEntityInput::decode(serde_json::json!({
         "entityId": OWNER, "signerId": "owner", "entityTxs": [tx],

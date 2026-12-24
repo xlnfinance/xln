@@ -41,7 +41,13 @@ fn run(state: &mut EntityStateSlice, command: LocalEntityControlTx) {
 
 fn broadcast(state: &mut EntityStateSlice) -> [u8; 32] {
     let fee_overrides = None;
-    run(state, LocalEntityControlTx::JBroadcast { fee_overrides });
+    run(
+        state,
+        LocalEntityControlTx::JBroadcast {
+            fee_overrides,
+            automatic: false,
+        },
+    );
     lane(state).sent_batch.as_ref().expect("sent").batch_hash
 }
 

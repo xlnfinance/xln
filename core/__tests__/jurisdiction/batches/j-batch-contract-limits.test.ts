@@ -79,7 +79,7 @@ describe('j-batch contract limits', () => {
     }
     // Only a sealed batch meets the contract limit; the draft is a queue and never refuses a reveal.
     expect(state.batch.hashLadderRegistrations).toHaveLength(limit + 1);
-    const { selected, draft } = nextBroadcast(state, 1_000)!;
+    const { selected, draft } = nextBroadcast(state, 1_000, false)!;
     expect(selected.hashLadderRegistrations).toHaveLength(limit);
     expect(draft.hashLadderRegistrations.map(({ fullHash }) => fullHash)).toEqual([secret(1_000 + limit)]);
   });
@@ -220,15 +220,15 @@ describe('j-batch contract limits', () => {
     };
     state.batch.disputeFinalizations.push(exit);
 
-    const first = nextBroadcast(state, 1)!;
+    const first = nextBroadcast(state, 1, false)!;
     expect(getJBatchContractLimitIssue(first.selected)).toBeNull();
     expect(first.selected.revealSecrets).toEqual(state.batch.revealSecrets.slice(0, 32));
     expect(first.selected.disputeFinalizations).toEqual([]);
 
-    const second = nextBroadcast({ batch: first.draft }, 1)!;
+    const second = nextBroadcast({ batch: first.draft }, 1, false)!;
     expect(second.selected.revealSecrets).toEqual(state.batch.revealSecrets.slice(32));
     expect(second.selected.disputeFinalizations).toEqual([]);
-    expect(nextBroadcast({ batch: second.draft }, 1)!.selected.disputeFinalizations).toEqual([exit]);
+    expect(nextBroadcast({ batch: second.draft }, 1, false)!.selected.disputeFinalizations).toEqual([exit]);
   });
 
   test('oversized and too many dispute ops leave in several valid batches, oldest first', () => {
@@ -244,7 +244,7 @@ describe('j-batch contract limits', () => {
     const sent: number[] = [];
     let rest = draft;
     while (rest.counterDisputes.length > 0) {
-      const { selected, draft: remainder } = nextBroadcast({ batch: rest }, 1)!;
+      const { selected, draft: remainder } = nextBroadcast({ batch: rest }, 1, false)!;
       expect(getJBatchContractLimitIssue(selected)).toBeNull();
       encodeJBatch(selected);
       sent.push(selected.counterDisputes.length);
@@ -253,7 +253,7 @@ describe('j-batch contract limits', () => {
     }
     expect(sent).toEqual([8, 1]);
     draft.counterDisputes = [counter(107, 150_000), counter(108, 150_000)] as never;
-    expect(nextBroadcast({ batch: draft }, 1)!.selected.counterDisputes).toHaveLength(1);
+    expect(nextBroadcast({ batch: draft }, 1, false)!.selected.counterDisputes).toHaveLength(1);
   });
 
   test("queued dispute work never takes the room of the Hub's own operations", () => {

@@ -48,7 +48,10 @@ pub(crate) const SCHEMAS: &[(&str, &str)] = &[
         "r2e",
         "receivingEntity:entityId tokenId:tokenId amount:bigint",
     ),
-    ("j_broadcast", "hankoSignature?:string feeOverrides?:record"),
+    (
+        "j_broadcast",
+        "hankoSignature?:string feeOverrides?:record automatic?:boolean=true",
+    ),
     (
         "entityRegistryTransfer",
         "to:string tokenId:bigint amount:bigint",
@@ -268,7 +271,8 @@ fn holds(field: &Field, value: &CanonicalValue) -> bool {
             |item| matches!(item, V::String(id) if decode_canonical_hex_array::<32>(id).is_some()),
         ),
         ("observers", list) => observer_list(list).is_some(),
-        ("boolean", V::Bool(_)) | ("record", V::Object(_)) | ("array", V::Array(_)) => true,
+        ("boolean", V::Bool(flag)) => literal(if *flag { "true" } else { "false" }),
+        ("record", V::Object(_)) | ("array", V::Array(_)) => true,
         _ => false,
     }
 }

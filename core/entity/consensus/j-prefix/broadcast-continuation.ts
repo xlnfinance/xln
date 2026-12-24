@@ -1,5 +1,5 @@
 import type { EntityOutput, EntityState } from '../../types';
-import { hasJBatchWork } from '../../../jurisdiction/machine/batch';
+import { hasAutomaticWork } from '../../../jurisdiction/machine/batch';
 
 export const isPureSelfJBroadcast = (output: EntityOutput, selfEntityId: string): boolean =>
   output.entityId.toLowerCase() === selfEntityId.toLowerCase()
@@ -11,7 +11,7 @@ export const isPureSelfJBroadcast = (output: EntityOutput, selfEntityId: string)
  *
  * Financial operations are accumulated in one jBatch, so multiple self
  * broadcasts from the same Entity frame are never independent work. The
- * first continuation submits the whole eligible draft; another would collide
+ * first continuation submits all that needs no signature; another would collide
  * with its immutable sentBatch. An enclosing manual broadcast owns the same
  * submission. A request that meets a batch in flight is latched on the draft,
  * and the end of that batch sends it.
@@ -24,7 +24,7 @@ export const filterEntityFrameBroadcastContinuations = (
 ): EntityOutput[] => {
   const requests = new Set(candidates.filter(output => isPureSelfJBroadcast(output, entityId)));
   if (requests.size === 0) return [...candidates];
-  if (jBatchState?.sentBatch && hasJBatchWork(jBatchState)) jBatchState.autoBroadcastDraft = true;
+  if (jBatchState?.sentBatch && hasAutomaticWork(jBatchState)) jBatchState.autoBroadcastDraft = true;
   const owned = manualBroadcastInInput || jBatchState?.sentBatch !== undefined
     || accumulated.some(output => isPureSelfJBroadcast(output, entityId));
   const [continuation] = owned ? [] : requests;

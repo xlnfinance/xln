@@ -1,3 +1,4 @@
+import { automaticBroadcast, isExplicitBroadcast } from '../../tx/handlers/j-batch/automatic-broadcast';
 import { FailureDispositionError, haltRuntimeFailure } from '../../../protocol/errors/failure-taxonomy';
 
 /**
@@ -15,7 +16,7 @@ import {
 import { shortHash, shortId, shortOrder } from '../../../support/logger';
 import { cumulativeMarksToPhases } from '../../../support/performance/profile';
 import { countOp } from '../../../support/performance/op-counters';
-import { hasJBatchWork } from '../../../jurisdiction/machine/batch';
+import { hasAutomaticWork } from '../../../jurisdiction/machine/batch';
 import { getEntityFrameJRangeBudgetError } from '../../../jurisdiction/machine/range-budget';
 import {
   entityTokenUsdAnchors,
@@ -422,8 +423,8 @@ const applyRegularEntityTx = async (
 
 export const assertEntityJBroadcastOrder = (entityTxs: readonly EntityTx[]): boolean => {
   const broadcastIndex = entityTxs.findIndex(tx => tx.type === 'j_broadcast');
-  const manualBroadcastInInput = broadcastIndex >= 0;
-  if (manualBroadcastInInput) {
+  const broadcast = entityTxs[broadcastIndex];
+  if (broadcast) {
     const broadcastCount = entityTxs.filter(tx => tx.type === 'j_broadcast').length;
     if (broadcastCount !== 1) {
       throw new MalformedEntityFrameInputError('j_broadcast', 'ENTITY_J_BROADCAST_DUPLICATE');
@@ -432,7 +433,8 @@ export const assertEntityJBroadcastOrder = (entityTxs: readonly EntityTx[]): boo
       throw new MalformedEntityFrameInputError('j_broadcast', 'ENTITY_J_BROADCAST_MUST_BE_LAST');
     }
   }
-  return manualBroadcastInInput;
+  // A Hub leaves its own send to a manual one, and an automatic one does not take the deposits of that Hub.
+  return broadcast !== undefined && isExplicitBroadcast(broadcast);
 };
 
 async function applyEntityTxsInOrder(context: ApplyEntityTxsInOrderContext): Promise<EntityState> {
@@ -543,12 +545,12 @@ const broadcastSharedBoardDraft = async (
   context.allOutputs.splice(0, context.allOutputs.length, ...others);
   if (state.jBatchState?.sentBatch) {
     // A later step of this frame has sent a batch. What is left goes out when that one ends.
-    if (hasJBatchWork(state.jBatchState)) state.jBatchState.autoBroadcastDraft = true;
+    if (hasAutomaticWork(state.jBatchState)) state.jBatchState.autoBroadcastDraft = true;
     return state;
   }
   return applyEntityTxsInOrder({
     ...context,
-    entityTxs: [{ type: 'j_broadcast', data: {} }],
+    entityTxs: [automaticBroadcast()],
     currentEntityState: state,
     authorizedCommand: undefined,
     authorizedCollective: true,

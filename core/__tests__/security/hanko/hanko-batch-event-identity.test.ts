@@ -131,6 +131,7 @@ test('finality releases a protocol-forced draft broadcast without mixing it into
     tokenId: 1,
     amount: 4n,
   });
+  state.jBatchState!.batch.revealSecrets.push({ transformer: `0x${'45'.repeat(20)}`, secret: `0x${'46'.repeat(32)}` });
   const outputs: import('../../../runtime/types').EntityInput[] = [];
 
   await applyHankoBatchProcessedEvent({
@@ -152,7 +153,7 @@ test('finality releases a protocol-forced draft broadcast without mixing it into
   expect(outputs).toEqual([{
     entityId: ENTITY_ID,
     signerId: 'validator',
-    entityTxs: [{ type: 'j_broadcast', data: {} }],
+    entityTxs: [{ type: 'j_broadcast', data: { automatic: true } }],
   }]);
 });
 

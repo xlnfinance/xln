@@ -136,8 +136,10 @@ export interface JBatchState {
   status: JBatchStatus;
   sentBatch?: SentJBatch;
   /**
-   * Ordinary operations of withdrawn batches. They stay separate because merging them can exceed contract limits;
-   * dispute operations return to the draft, which holds any number of them.
+   * Ordinary operations that the person has signed and that wait to leave: behind dispute work, or withdrawn and to be
+   * signed again. They follow by themselves. Ordinary operations of `batch` are unsigned and wait for the person.
+   * Each batch stays separate because merging them can exceed contract limits; dispute operations of a withdrawn batch
+   * return to the draft, which holds any number of them.
    */
   recoveryBatches?: JBatch[];
   /**
@@ -145,6 +147,7 @@ export interface JBatchState {
    * so each stays minable until the chain spends that nonce.
    */
   supersededBatches?: SentJBatch[];
+  /** Work that needs no signature waits behind the batch in flight. */
   autoBroadcastDraft?: boolean;
   /** The last batch that was not deadline work held dispute operations, so ordinary work has the next turn. */
   ordinaryNext?: true;

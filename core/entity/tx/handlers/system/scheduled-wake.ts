@@ -3,6 +3,7 @@ import type { EntityRuntimeContext } from '../../../runtime-context';
 import type { EntityTx } from '../../../../types/entity-tx';
 import { executeCrontab } from '../../../scheduler';
 import { assertScheduledWakeMatchesState } from '../../../scheduler/wake/scheduled-wake-validation';
+import { isExplicitBroadcast } from '../j-batch/automatic-broadcast';
 import { isCollectiveEntityActionTx } from '../../../auth/authorization';
 import type { BookIntentSlotWriter } from '../../../books/book-intents';
 import type { AccountTxTarget } from '../account/orderbook/queue';
@@ -37,7 +38,7 @@ export const handleScheduledWakeEntityTx = async (
     accountTxs,
   });
   const approvedEntityTxs: EntityTx[] = [];
-  let broadcastRequested = false;
+  let broadcast: EntityTx | undefined;
   const externalOutputs = outputs.filter((output) => {
     const txs = output.entityTxs;
     const isLocalCollectiveAction =
@@ -47,16 +48,18 @@ export const handleScheduledWakeEntityTx = async (
       txs.every(isCollectiveEntityActionTx);
     if (!isLocalCollectiveAction) return true;
     approvedEntityTxs.push(...txs.filter(tx => tx.type !== 'j_broadcast'));
-    broadcastRequested ||= txs.some(tx => tx.type === 'j_broadcast');
+    // The rebalancing of a Hub asks for its deposits too, and that send also takes the dispute work.
+    broadcast = [...txs, ...(broadcast ? [broadcast] : [])].find(isExplicitBroadcast)
+      ?? txs.find(tx => tx.type === 'j_broadcast') ?? broadcast;
     return false;
   });
   // All due work shares one draft, so it shares one trailing broadcast. Two of
   // them, or one behind a pending sentBatch, reject the wake itself: its hooks
   // never fire, and a peer that times two deadlines together blocks every later
   // dispute start and finalization of this Entity.
-  if (broadcastRequested && !manualBroadcastInInput) {
+  if (broadcast && !manualBroadcastInInput) {
     if (state.jBatchState?.sentBatch) state.jBatchState.autoBroadcastDraft = true;
-    else approvedEntityTxs.push({ type: 'j_broadcast', data: {} });
+    else approvedEntityTxs.push(broadcast);
   }
   return {
     newState: transition.state,

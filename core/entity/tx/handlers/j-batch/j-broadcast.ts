@@ -25,6 +25,7 @@ import {
   J_BATCH_CONTRACT_LIMITS,
   isBatchEmpty, batchOpCount, cloneJBatch, encodeJBatch, encodedJBatchBytes,
   computeBatchHankoHash, createEmptyBatch,
+  hasAutomaticWork,
   hasJBatchWork,
   assertJBatchWithinContractLimits,
   type JBatch,
@@ -116,13 +117,23 @@ type NextBroadcast = {
  * `dispute`: starts and one exit, which revert when the peer opened or closed the dispute first. `ordinary`: the rest,
  * down to a withdrawal that the token itself refuses. They never share a batch. Deadline work always leaves first, and
  * the other two take turns, so neither can hold the other for ever.
+ *
+ * An `automatic` send is one that nobody signed. It takes only dispute work and ordinary batches that were signed before,
+ * so an unsigned move in the draft neither leaves nor holds a dispute step.
  */
 export const nextBroadcast = (
   jBatchState: Pick<JBatchState, 'batch' | 'recoveryBatches' | 'ordinaryNext'>,
   nowSec: number,
+  automatic: boolean,
 ): NextBroadcast | undefined => {
   const draft = cloneJBatch(jBatchState.batch);
   const recoveryBatches = [...(jBatchState.recoveryBatches ?? [])];
+  if (!automatic) {
+    // The signature covers the ordinary operations of this moment. One that is added later stays unsigned in the draft.
+    const signed = createEmptyBatch();
+    for (const family of ORDINARY_FAMILIES) moveOps(draft, signed, family, 0);
+    if (!isBatchEmpty(signed)) recoveryBatches.push(signed);
+  }
   const selected = createEmptyBatch();
   const take = (batchClass: NextBroadcast['batchClass']): JBatch => {
     if (batchClass === 'deadline') {
@@ -138,9 +149,7 @@ export const nextBroadcast = (
       );
       if (due >= 0) selected.disputeFinalizations = draft.disputeFinalizations.splice(due, 1);
     } else {
-      const recovered = recoveryBatches.shift();
-      if (recovered) return recovered;
-      for (const family of ORDINARY_FAMILIES) moveOps(draft, selected, family, 0);
+      return recoveryBatches.shift() ?? selected;
     }
     cutToContractLimits(selected, draft);
     return selected;
@@ -223,8 +232,8 @@ const commitBroadcast = (
   else jBatchState.recoveryBatches = recoveryBatches;
   if (batchClass === 'dispute') jBatchState.ordinaryNext = true;
   else if (batchClass === 'ordinary') delete jBatchState.ordinaryNext;
-  // What stayed behind goes out when this batch ends, whatever class it has.
-  if (hasJBatchWork(jBatchState)) {
+  // What stayed behind and needs no signature goes out when this batch ends, whatever class it has.
+  if (hasAutomaticWork(jBatchState)) {
     jBatchState.autoBroadcastDraft = true;
   } else {
     delete jBatchState.autoBroadcastDraft;
@@ -240,7 +249,8 @@ export async function handleJBroadcast(
   env: EntityRuntimeContext,
   mutableFrameState = false,
 ): Promise<EntityTxReducerResult> {
-  const feeOverrides = entityTx.data?.feeOverrides;
+  const { feeOverrides } = entityTx.data;
+  const automatic = entityTx.data.automatic === true;
   if (feeOverrides !== undefined) validateBatchFeeOverrides(feeOverrides, 'J_BROADCAST_FEES');
   const newState = prepareEntityTxState(entityState, mutableFrameState);
   const outputs: EntityInput[] = [];
@@ -250,8 +260,14 @@ export async function handleJBroadcast(
   // would revert on every retry; defer superseding it until after we scrub the
   // existing draft/recovery batches so refused draft ops are not promoted.
   // Healthy in-flight batches still reject untouched before mutating the draft.
-  const sent = newState.jBatchState?.sentBatch;
-  if (sent && !hasRefusedSentBatchOps(newState, newState.jBatchState)) {
+  const jBatchState = newState.jBatchState;
+  const sent = jBatchState?.sentBatch;
+  if (automatic && jBatchState?.sentBatch) {
+    // Nobody waits for an answer to this request, and the end of the batch in flight sends the same work.
+    if (hasAutomaticWork(jBatchState)) jBatchState.autoBroadcastDraft = true;
+    if (!hasRefusedSentBatchOps(newState, jBatchState)) return { newState, outputs, jOutputs };
+  }
+  if (sent && !hasRefusedSentBatchOps(newState, jBatchState)) {
     throw rejectFailure('SENT_BATCH_PENDING',
       `SENT_BATCH_PENDING:nonce=${sent.entityNonce}:attempts=${sent.submitAttempts}`);
   }
@@ -259,7 +275,6 @@ export async function handleJBroadcast(
   // An Entity's own wake can broadcast before it ever had a draft: no draft is an empty draft.
   // dropRefusedOps scrubs draft + recoveryBatches (requireObservedOnChain = false) first,
   // then calls scrubRefusedSentBatch (requireObservedOnChain = true).
-  const jBatchState = newState.jBatchState;
   if (jBatchState) dropRefusedOps(env, newState, jBatchState);
   const remainingSent = newState.jBatchState?.sentBatch;
   if (remainingSent) {
@@ -290,7 +305,7 @@ export async function handleJBroadcast(
     return { newState, outputs, jOutputs };
   }
 
-  const next = nextBroadcast(jBatchState, Math.floor(newState.timestamp / 1000));
+  const next = nextBroadcast(jBatchState, Math.floor(newState.timestamp / 1000), automatic);
   if (!next) return { newState, outputs, jOutputs };
   const { selected, batchClass } = next;
   const prepared = prepareBroadcast(

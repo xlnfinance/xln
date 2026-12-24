@@ -1,6 +1,8 @@
+import { automaticBroadcast } from './handlers/j-batch/automatic-broadcast';
 import type { EntityInput, EntityState } from '../types';
 import type { JurisdictionEvent } from '../../types/jurisdiction-events';
 import {
+  hasAutomaticWork,
   initJBatch,
   hasJBatchWork,
   restoreMinedBatch,
@@ -61,18 +63,18 @@ const handleNonPendingBatch = (
   );
 };
 
-/** Ask for the next broadcast. Behind a batch in flight the frame latches the request until that batch ends. */
+/** Ask for the next send of what needs no signature. Behind a batch in flight the frame latches the request until that batch ends. */
 export const queueLocalJBatchBroadcast = (
   state: EntityState,
   outputs: EntityInput[],
 ): boolean => {
-  if (!state.jBatchState || !hasJBatchWork(state.jBatchState)) return false;
+  if (!state.jBatchState || !hasAutomaticWork(state.jBatchState)) return false;
   const signerId = state.config.validators[0];
   if (!signerId) throw new Error('J_BATCH_AUTO_BROADCAST_SIGNER_MISSING');
   outputs.push({
     entityId: state.entityId,
     signerId,
-    entityTxs: [{ type: 'j_broadcast', data: {} }],
+    entityTxs: [automaticBroadcast()],
   });
   return true;
 };

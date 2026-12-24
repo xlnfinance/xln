@@ -15,10 +15,10 @@ pub(super) use xln_rscore_protocol::hex_util::encode_hex_prefixed as prefixed_he
 use crate::cross_j::trim_ecmascript;
 use crate::j_batch::JBatchTerminalFailure;
 use crate::{
-    AccountEnvelopeMutation, AccountProposalWork, CanonicalEntityTx, EntityFrameEvent,
-    EntityKernelError, EntityRegistryActionPayload, EntityRegistryActionState, EntityStateSlice,
-    EntityTxKind, ExternalWalletAllowanceRecord, ExternalWalletBalanceRecord, ExternalWalletState,
-    JBatchStatus, LocalEntityOutput, LocalEntityOutputTx,
+    AccountEnvelopeMutation, AccountProposalWork, EntityFrameEvent, EntityKernelError,
+    EntityRegistryActionPayload, EntityRegistryActionState, EntityStateSlice,
+    ExternalWalletAllowanceRecord, ExternalWalletBalanceRecord, ExternalWalletState, JBatchStatus,
+    LocalEntityOutput, LocalEntityOutputTx,
 };
 
 use super::{
@@ -701,22 +701,19 @@ pub(crate) fn queue_j_broadcast(
     let work = state
         .j_batch_state
         .as_ref()
-        .is_some_and(crate::local_control::has_queued_batch_work);
+        .is_some_and(crate::local_control::has_automatic_work);
     let already_queued = outputs
         .iter()
         .any(|output| crate::j_batch::broadcast::is_self_broadcast(output, &state.entity_id));
     if !work || already_queued {
         return Ok(());
     }
-    let projected = CanonicalEntityTx::from_frame_projection(
-        EntityTxKind::JBroadcast,
-        CanonicalValue::Object(Vec::new()),
-    )
-    .map_err(|error| invalid(format!("J_BATCH_AUTO_BROADCAST_TX:{error}")))?;
     outputs.push(LocalEntityOutput {
         entity_id: state.entity_id.clone(),
         target_signer_id: None,
-        entity_txs: vec![LocalEntityOutputTx::Projected(projected)],
+        entity_txs: vec![LocalEntityOutputTx::Projected(
+            crate::j_batch::broadcast::automatic()?,
+        )],
     });
     Ok(())
 }
@@ -1560,6 +1557,11 @@ mod tests {
                 token_id: U256::one(),
                 amount: U256::one(),
             });
+        // Only the reveal asks for a send: nobody signed the transfer.
+        batch.reveal_secrets.push(crate::j_batch::SecretReveal {
+            transformer: [0x45; 20],
+            secret: [0x46; 32],
+        });
         state.j_batch_state = Some(crate::JBatchState {
             batch,
             sent_batch: Some(sent_batch(3, [0x44; 32])),
@@ -1587,7 +1589,7 @@ mod tests {
         assert_eq!(outputs.len(), 1);
         assert!(matches!(
             outputs[0].entity_txs.as_slice(),
-            [LocalEntityOutputTx::Projected(tx)] if tx.kind == EntityTxKind::JBroadcast
+            [LocalEntityOutputTx::Projected(tx)] if tx.kind == crate::EntityTxKind::JBroadcast
         ));
         assert_eq!(
             events,

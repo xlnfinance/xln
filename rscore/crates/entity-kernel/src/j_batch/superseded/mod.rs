@@ -8,7 +8,7 @@ use super::{
     EntityAmount, JBatch, JBatchState, JBatchStatus, JSubmitError, ReserveToCollateral,
     batch_is_empty,
 };
-use crate::local_control::has_queued_batch_work;
+use crate::local_control::{has_automatic_work, has_queued_batch_work};
 
 /// Sign it again. Dispute work joins the draft, so the next batch is built from all that waits and from nothing that
 /// the chain refuses by then. An exit goes behind the others: its evidence may make it fail every time.
@@ -94,7 +94,7 @@ pub(crate) fn restore_mined_batch(
     super::prune_empty_recovery_batches(state);
     state.sent_batch = Some(mined);
     state.status = JBatchStatus::Sent;
-    state.auto_broadcast_draft |= has_queued_batch_work(state);
+    state.auto_broadcast_draft |= has_automatic_work(state);
     Ok(())
 }
 

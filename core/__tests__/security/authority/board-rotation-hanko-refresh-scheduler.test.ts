@@ -478,7 +478,7 @@ test('missing counterparty board Hanko refresh starts canonical dispute preparat
     },
     {
       type: 'j_broadcast',
-      data: {},
+      data: { automatic: true },
     },
   ]);
   expect(result.newState.crontabState?.hooks.has(hookId)).toBe(false);

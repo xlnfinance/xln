@@ -144,7 +144,7 @@ test.each(['abort', 'clear'])('no command drops the queued steps of an open disp
     state, { type: 'j_abort_sent_batch', data: { requeueToCurrent: false } }, env,
   );
   expect(jBatchState!.batch as unknown).toEqual(kept);
-  expect(outputs.flatMap(output => output.entityTxs)).toEqual([{ type: 'j_broadcast', data: {} }]);
+  expect(outputs.flatMap(output => output.entityTxs)).toEqual([{ type: 'j_broadcast', data: { automatic: true } }]);
 });
 
 test('a frame saves every Account it wrote, also one its handler did not name', async () => {

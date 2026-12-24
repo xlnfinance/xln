@@ -598,6 +598,8 @@ const queueRebalanceBroadcast = (
     !sentPending &&
     !run.execution.manualBroadcastInInput;
   if (shouldBroadcast) {
+    // Not an automatic send: that one takes no deposit. It sends the whole draft, so an operation that an operator of
+    // this Hub added and has not signed leaves with it. Accepted for release 3.
     run.localEntityTxs.push({ type: 'j_broadcast', data: {} });
     crontabLog.debug('rebalance.broadcast_queued', {
       hub: shortId(run.hubId, 8),

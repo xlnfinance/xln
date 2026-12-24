@@ -294,6 +294,15 @@ export function isBatchEmpty(batch: JBatch): boolean {
   );
 }
 
+const DISPUTE_FAMILIES = [
+  'disputeStarts', 'counterDisputes', 'disputeFinalizations', 'revealSecrets', 'hashLadderRegistrations',
+] as const satisfies readonly (keyof JBatch)[];
+
+/** Work that needs no signature of the person: dispute steps, and `recoveryBatches`, which the person has signed. */
+export const hasAutomaticWork = (state: JBatchState): boolean =>
+  Boolean(state.recoveryBatches?.length) || DISPUTE_FAMILIES.some(family => state.batch[family].length > 0);
+
+/** Whatever waits, signed or not. */
 export function hasJBatchWork(state: JBatchState): boolean {
   return Boolean(state.recoveryBatches?.some(batch => !isBatchEmpty(batch))) || !isBatchEmpty(state.batch);
 }
@@ -403,7 +412,7 @@ export function restoreMinedBatch(state: JBatchState, batchHash: string, nonce: 
   editRecoveryBatches(state, () => 0);
   state.sentBatch = mined;
   state.status = 'sent';
-  if (hasJBatchWork(state)) state.autoBroadcastDraft = true;
+  if (hasAutomaticWork(state)) state.autoBroadcastDraft = true;
 }
 
 /**

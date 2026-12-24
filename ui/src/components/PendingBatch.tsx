@@ -12,7 +12,7 @@ import { useApp } from '../runtime/store';
 import { sendEntityTxs } from '../runtime/tx';
 import { formatFee, formatMoment, formatMoney } from '../runtime/format';
 import { getTokenMeta } from '../runtime/token-meta';
-import { buildPendingBatchState, canBroadcastPendingBatch } from '@xln/frontend/lib/components/Entity/move/pending-batch';
+import { buildPendingBatchState, canBroadcastPendingBatch, countBatchOps } from '@xln/frontend/lib/components/Entity/move/pending-batch';
 import { accountSafety, formatDuration } from '../runtime/financial/sovereignty';
 import { nativeGasAsset, reservePreview, reserveWarning } from '../runtime/financial/move';
 import { displayEntityName, type WalletView } from '../runtime/views';
@@ -256,6 +256,10 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 					</div>
 				</BatchCard>
 			) : null}
+			{(state.recoveryBatches ?? []).map((batch, index) => (
+				<BatchCard key={`signed-${index}`} title={`${operations(countBatchOps(batch))} signed`} batch={batch} wallet={wallet}
+					note={<p>This follows by itself once the network confirms what is above.</p>}>{null}</BatchCard>
+			))}
 			{draftCount > 0 ? (
 				<BatchCard title={`${operations(draftCount)} to sign`} batch={draft} wallet={wallet}
 					clear={<button type="button" className="btn" disabled={busy !== null || clearBlocked || !commandReady} onClick={() => void run('clear')}>Clear</button>}
@@ -273,9 +277,9 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 						</button>
 					</div>
 					{sentCount > 0 ? (
-						<p className="note">{state.autoBroadcastDraft ? 'These follow by themselves once the network confirms the ones above.' : 'You can sign or clear these once the network confirms the ones above.'}</p>
+						<p className="note">{holdsDispute ? 'The steps of a dispute follow by themselves once the network confirms the ones above. You sign everything else here.' : 'You can sign or clear these once the network confirms the ones above.'}</p>
 					) : wallet.accounts.some(account => account.disputed) ? (
-						<p className="note">A step with a deadline, such as the answer in a dispute, leaves by itself, and the rest of this list goes out after it.</p>
+						<p className="note">A step with a deadline, such as the answer in a dispute, leaves by itself. The rest of this list waits for you to sign it.</p>
 					) : null}
 					{holdsDispute ? <p className="note">Clear removes everything except the steps of an open dispute.</p> : null}
 				</BatchCard>

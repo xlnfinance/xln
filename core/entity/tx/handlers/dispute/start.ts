@@ -1,3 +1,4 @@
+import { automaticBroadcast } from '../j-batch/automatic-broadcast';
 import type { AccountReplica, RuntimeOverlayRecord } from '../../../../types/account';
 import type { EntityInput, EntityState } from '../../../types';
 import type { EntityRuntimeContext } from '../../../runtime-context';
@@ -59,7 +60,7 @@ const requestDisputeDraftBroadcast = (state: EntityState, outputs: EntityInput[]
   outputs.push({
     entityId: state.entityId,
     signerId: getEntityLeaderState(state).activeValidatorId,
-    entityTxs: [{ type: 'j_broadcast', data: {} }],
+    entityTxs: [automaticBroadcast()],
   });
 };
 

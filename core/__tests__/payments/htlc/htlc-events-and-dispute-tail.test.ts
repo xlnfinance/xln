@@ -494,7 +494,7 @@ describe('htlc event contract and dispute tail', () => {
       },
       {
         type: 'j_broadcast',
-        data: {},
+        data: { automatic: true },
       },
     ]);
   });
@@ -1004,7 +1004,7 @@ describe('htlc event contract and dispute tail', () => {
       },
       {
         type: 'j_broadcast',
-        data: {},
+        data: { automatic: true },
       },
     ]);
   });

@@ -96,7 +96,17 @@ export function getReserveCandidateIssue(
   lockedOwnControl?: LockedOwnControlConfig,
 ): DraftBatchReserveIssue | null {
   const batch = cloneJBatch(state.jBatchState?.batch ?? createEmptyBatch());
-  const operationIndex = appendCandidate(batch, candidate);
+  let operationIndex = appendCandidate(batch, candidate);
+  // Batches that were signed and wait to leave spend the same reserve first.
+  for (const signed of [...(state.jBatchState?.recoveryBatches ?? [])].reverse()) {
+    operationIndex += signed[candidate.type].length;
+    batch.reserveToReserve.unshift(...signed.reserveToReserve);
+    batch.reserveToCollateral.unshift(...signed.reserveToCollateral);
+    batch.collateralToReserve.unshift(...signed.collateralToReserve);
+    batch.settlements.unshift(...signed.settlements);
+    batch.reserveToExternalToken.unshift(...signed.reserveToExternalToken);
+    batch.externalTokenToReserve.unshift(...signed.externalTokenToReserve);
+  }
   const simulation = simulateDraftBatchReserveAvailability(
     state.entityId,
     state.reserves,

@@ -134,6 +134,7 @@ fn run_due_dispute(
             &mut state,
             LocalEntityControlTx::JBroadcast {
                 fee_overrides: None,
+                automatic: false,
             },
             &mut Vec::new(),
             &authority,
@@ -191,6 +192,7 @@ fn run_due_dispute(
                     board_epoch: 0,
                     tx: LocalEntityTx::Control(LocalEntityControlTx::JBroadcast {
                         fee_overrides: None,
+                        automatic: false,
                     }),
                 },
             ])]

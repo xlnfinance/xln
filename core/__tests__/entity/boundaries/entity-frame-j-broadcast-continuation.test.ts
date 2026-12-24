@@ -50,6 +50,9 @@ describe('Entity-frame j_broadcast continuation ownership', () => {
     expect(jBatchState.autoBroadcastDraft).toBeUndefined();
     jBatchState.batch.reserveToReserve.push({ receivingEntity: entity('33'), tokenId: 1, amount: 2n });
     expect(filterEntityFrameBroadcastContinuations([], [broadcast()], { entityId: self, jBatchState }, false)).toEqual([]);
+    expect(jBatchState.autoBroadcastDraft).toBeUndefined();
+    jBatchState.batch.revealSecrets.push({ transformer: `0x${'45'.repeat(20)}`, secret: secret('46') });
+    expect(filterEntityFrameBroadcastContinuations([], [broadcast()], { entityId: self, jBatchState }, false)).toEqual([]);
     expect(jBatchState.autoBroadcastDraft).toBe(true);
   });
 
@@ -62,7 +65,7 @@ describe('Entity-frame j_broadcast continuation ownership', () => {
     )).toEqual([]);
   });
 
-  test('registration-priority split keeps an unrelated remainder auto-broadcastable', () => {
+  test('registration-priority split leaves an unrelated remainder in the draft', () => {
     const batchState = initJBatch();
     const proofbody = {
       watchSeed: secret('44'),
@@ -99,7 +102,7 @@ describe('Entity-frame j_broadcast continuation ownership', () => {
       amount: 5n,
     });
 
-    const { selected, draft } = nextBroadcast(batchState, 1_000_000)!;
+    const { selected, draft } = nextBroadcast(batchState, 1_000_000, true)!;
     expect(selected.hashLadderRegistrations).toHaveLength(1);
     expect(selected.disputeStarts).toEqual([]);
     expect(selected.reserveToReserve).toEqual([]);
@@ -119,7 +122,7 @@ describe('Entity-frame j_broadcast continuation ownership', () => {
       amount: 7n,
     });
 
-    const { selected, draft, batchClass } = nextBroadcast(batchState, 1_000_000)!;
+    const { selected, draft, batchClass } = nextBroadcast(batchState, 1_000_000, true)!;
     expect(batchClass).toBe('deadline');
     expect(selected.counterDisputes).toHaveLength(1);
     expect(selected.hashLadderRegistrations).toEqual([]);
@@ -151,7 +154,7 @@ describe('Entity-frame j_broadcast continuation ownership', () => {
       amount: 7n,
     });
 
-    const { selected, draft, batchClass } = nextBroadcast(batchState, 1_000_000)!;
+    const { selected, draft, batchClass } = nextBroadcast(batchState, 1_000_000, true)!;
     expect(batchClass).toBe('deadline');
     expect(selected.hashLadderRegistrations).toHaveLength(1);
     expect(selected.reserveToExternalToken).toEqual([]);
@@ -166,7 +169,7 @@ describe('Entity-frame j_broadcast continuation ownership', () => {
       tokenId: 1,
       amount: 7n,
     });
-    const { selected, draft, batchClass } = nextBroadcast(batchState, 1_000_000)!;
+    const { selected, draft, batchClass } = nextBroadcast(batchState, 1_000_000, false)!;
     expect(batchClass).toBe('ordinary');
     expect(selected.reserveToExternalToken).toHaveLength(1);
     expect(draft.reserveToExternalToken).toEqual([]);

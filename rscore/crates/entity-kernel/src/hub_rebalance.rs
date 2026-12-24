@@ -1014,6 +1014,8 @@ pub(crate) fn apply_hub_rebalance(
         .as_ref()
         .is_some_and(|batch| batch.sent_batch.is_some());
     if has_batch_work && can_touch_batch && !manual_broadcast_in_input && !sent_batch_pending {
+        // Not an automatic send: that one takes no deposit. It sends the whole draft, so an operation that an
+        // operator of this Hub added and has not signed leaves with it. Accepted for release 3.
         txs.push(projected(
             EntityTxKind::JBroadcast,
             CanonicalValue::Object(Vec::new()),

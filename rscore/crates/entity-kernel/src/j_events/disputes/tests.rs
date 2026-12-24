@@ -680,6 +680,7 @@ fn broadcast_drops_only_the_expired_answer_and_keeps_the_reveal_and_started_exit
         board_epoch: 0,
         tx: LocalEntityTx::Control(LocalEntityControlTx::JBroadcast {
             fee_overrides: None,
+            automatic: false,
         }),
     };
     let mut queued = range.batch();

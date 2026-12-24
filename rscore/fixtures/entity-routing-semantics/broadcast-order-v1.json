@@ -34,9 +34,7 @@
     "settlements": []
    },
    "draft": {
-    "transfers": [
-     1
-    ],
+    "transfers": [],
     "reveals": [],
     "answers": [],
     "starts": [],
@@ -50,6 +48,19 @@
     {
      "transfers": [
       3
+     ],
+     "reveals": [],
+     "answers": [],
+     "starts": [],
+     "dueExits": [],
+     "waitingExits": [],
+     "deposits": [],
+     "withdrawals": [],
+     "settlements": []
+    },
+    {
+     "transfers": [
+      1
      ],
      "reveals": [],
      "answers": [],
@@ -113,9 +124,7 @@
     "settlements": []
    },
    "draft": {
-    "transfers": [
-     1
-    ],
+    "transfers": [],
     "reveals": [],
     "answers": [],
     "starts": [
@@ -133,6 +142,19 @@
     {
      "transfers": [
       2
+     ],
+     "reveals": [],
+     "answers": [],
+     "starts": [],
+     "dueExits": [],
+     "waitingExits": [],
+     "deposits": [],
+     "withdrawals": [],
+     "settlements": []
+    },
+    {
+     "transfers": [
+      1
      ],
      "reveals": [],
      "answers": [],
@@ -191,9 +213,7 @@
     "settlements": []
    },
    "draft": {
-    "transfers": [
-     1
-    ],
+    "transfers": [],
     "reveals": [],
     "answers": [],
     "starts": [],
@@ -207,7 +227,21 @@
     "withdrawals": [],
     "settlements": []
    },
-   "recovery": [],
+   "recovery": [
+    {
+     "transfers": [
+      1
+     ],
+     "reveals": [],
+     "answers": [],
+     "starts": [],
+     "dueExits": [],
+     "waitingExits": [],
+     "deposits": [],
+     "withdrawals": [],
+     "settlements": []
+    }
+   ],
    "sendsDraftNext": true,
    "ordinaryNext": true,
    "released": [],
@@ -253,9 +287,7 @@
     "settlements": []
    },
    "draft": {
-    "transfers": [
-     1
-    ],
+    "transfers": [],
     "reveals": [],
     "answers": [],
     "starts": [
@@ -269,7 +301,21 @@
     "withdrawals": [],
     "settlements": []
    },
-   "recovery": [],
+   "recovery": [
+    {
+     "transfers": [
+      1
+     ],
+     "reveals": [],
+     "answers": [],
+     "starts": [],
+     "dueExits": [],
+     "waitingExits": [],
+     "deposits": [],
+     "withdrawals": [],
+     "settlements": []
+    }
+   ],
    "sendsDraftNext": true,
    "ordinaryNext": false,
    "released": [],
@@ -478,6 +524,98 @@
     "starts": [],
     "dueExits": [],
     "waitingExits": [],
+    "deposits": [],
+    "withdrawals": [],
+    "settlements": []
+   },
+   "recovery": [
+    {
+     "transfers": [],
+     "reveals": [],
+     "answers": [],
+     "starts": [],
+     "dueExits": [],
+     "waitingExits": [],
+     "deposits": [
+      "77"
+     ],
+     "withdrawals": [
+      [
+       "77",
+       6
+      ]
+     ],
+     "settlements": [
+      [
+       "77",
+       7
+      ]
+     ]
+    }
+   ],
+   "sendsDraftNext": true,
+   "ordinaryNext": false,
+   "released": [
+    "33",
+    "44"
+   ],
+   "events": [
+    "❌ 7 queued on-chain operation(s) dropped: the chain refuses them now",
+    "📤 Batch (1 ops) → hashesToSign [nonce=1]"
+   ]
+  }
+ },
+ {
+  "name": "a send that nobody signed takes evidence and leaves unsigned work",
+  "automatic": true,
+  "ordinaryNext": true,
+  "draft": {
+   "transfers": [
+    1
+   ],
+   "reveals": [
+    "61"
+   ],
+   "deposits": [
+    "77"
+   ],
+   "withdrawals": [
+    [
+     "77",
+     6
+    ]
+   ],
+   "settlements": [
+    [
+     "77",
+     7
+    ]
+   ]
+  },
+  "recovery": [],
+  "expected": {
+   "sent": {
+    "transfers": [],
+    "reveals": [
+     "61"
+    ],
+    "answers": [],
+    "starts": [],
+    "dueExits": [],
+    "waitingExits": [],
+    "deposits": [],
+    "withdrawals": [],
+    "settlements": []
+   },
+   "draft": {
+    "transfers": [
+     1
+    ],
+    "reveals": [],
+    "answers": [],
+    "starts": [],
+    "dueExits": [],
+    "waitingExits": [],
     "deposits": [
      "77"
     ],
@@ -495,16 +633,176 @@
     ]
    },
    "recovery": [],
+   "sendsDraftNext": false,
+   "ordinaryNext": true,
+   "released": [],
+   "events": [
+    "📤 Batch (1 ops) → hashesToSign [nonce=1]",
+    "⚖️ Dispute operations broadcast before ordinary queued operations"
+   ]
+  }
+ },
+ {
+  "name": "unsigned work holds no start and no exit",
+  "automatic": true,
+  "ordinaryNext": true,
+  "draft": {
+   "transfers": [
+    1
+   ],
+   "starts": [
+    "55"
+   ],
+   "dueExits": [
+    "44"
+   ]
+  },
+  "recovery": [],
+  "expected": {
+   "sent": {
+    "transfers": [],
+    "reveals": [],
+    "answers": [],
+    "starts": [
+     "55"
+    ],
+    "dueExits": [
+     "44"
+    ],
+    "waitingExits": [],
+    "deposits": [],
+    "withdrawals": [],
+    "settlements": []
+   },
+   "draft": {
+    "transfers": [
+     1
+    ],
+    "reveals": [],
+    "answers": [],
+    "starts": [],
+    "dueExits": [],
+    "waitingExits": [],
+    "deposits": [],
+    "withdrawals": [],
+    "settlements": []
+   },
+   "recovery": [],
+   "sendsDraftNext": false,
+   "ordinaryNext": true,
+   "released": [],
+   "events": [
+    "📤 Batch (2 ops) → hashesToSign [nonce=1]",
+    "⚖️ Dispute operations broadcast before ordinary queued operations"
+   ]
+  }
+ },
+ {
+  "name": "a send that nobody signed takes work signed before",
+  "automatic": true,
+  "ordinaryNext": false,
+  "draft": {
+   "transfers": [
+    1
+   ]
+  },
+  "recovery": [
+   {
+    "transfers": [
+     2
+    ]
+   },
+   {
+    "transfers": [
+     3
+    ]
+   }
+  ],
+  "expected": {
+   "sent": {
+    "transfers": [
+     2
+    ],
+    "reveals": [],
+    "answers": [],
+    "starts": [],
+    "dueExits": [],
+    "waitingExits": [],
+    "deposits": [],
+    "withdrawals": [],
+    "settlements": []
+   },
+   "draft": {
+    "transfers": [
+     1
+    ],
+    "reveals": [],
+    "answers": [],
+    "starts": [],
+    "dueExits": [],
+    "waitingExits": [],
+    "deposits": [],
+    "withdrawals": [],
+    "settlements": []
+   },
+   "recovery": [
+    {
+     "transfers": [
+      3
+     ],
+     "reveals": [],
+     "answers": [],
+     "starts": [],
+     "dueExits": [],
+     "waitingExits": [],
+     "deposits": [],
+     "withdrawals": [],
+     "settlements": []
+    }
+   ],
    "sendsDraftNext": true,
    "ordinaryNext": false,
-   "released": [
-    "33",
-    "44"
-   ],
+   "released": [],
    "events": [
-    "❌ 7 queued on-chain operation(s) dropped: the chain refuses them now",
     "📤 Batch (1 ops) → hashesToSign [nonce=1]"
    ]
+  }
+ },
+ {
+  "name": "unsigned work alone sends nothing",
+  "automatic": true,
+  "ordinaryNext": false,
+  "draft": {
+   "transfers": [
+    1
+   ],
+   "waitingExits": [
+    "33"
+   ]
+  },
+  "recovery": [],
+  "expected": {
+   "sent": null,
+   "draft": {
+    "transfers": [
+     1
+    ],
+    "reveals": [],
+    "answers": [],
+    "starts": [],
+    "dueExits": [],
+    "waitingExits": [
+     "33"
+    ],
+    "deposits": [],
+    "withdrawals": [],
+    "settlements": []
+   },
+   "recovery": [],
+   "sendsDraftNext": false,
+   "ordinaryNext": false,
+   "released": [],
+   "events": []
   }
  }
 ]

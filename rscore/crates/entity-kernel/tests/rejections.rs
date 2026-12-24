@@ -640,6 +640,7 @@ fn reject_user_invalid_financial_control_typed_reject() {
         vec![local(LocalEntityTx::Control(
             LocalEntityControlTx::JBroadcast {
                 fee_overrides: None,
+                automatic: false,
             },
         ))],
     );

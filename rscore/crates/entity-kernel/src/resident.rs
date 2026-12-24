@@ -2713,11 +2713,7 @@ fn append_scheduled_dispute_outputs(
     }
     if broadcast {
         entity_txs.push(crate::LocalEntityOutputTx::Projected(
-            crate::CanonicalEntityTx::from_frame_projection(
-                crate::EntityTxKind::JBroadcast,
-                CanonicalValue::Object(Vec::new()),
-            )
-            .map_err(|error| EntityKernelError::local("scheduledWake", error.to_string()))?,
+            crate::j_batch::broadcast::automatic()?,
         ));
     }
     if !entity_txs.is_empty() {
@@ -2745,7 +2741,15 @@ fn share_one_trailing_broadcast(
             crate::LocalEntityTx::Control(crate::LocalEntityControlTx::JBroadcast { .. })
         )
     };
-    let Some(shared) = txs.iter().find(|tx| broadcasts(tx)).cloned() else {
+    // The rebalancing of a Hub asks for its deposits too, and that send also takes the dispute work.
+    let explicit =
+        |tx: &&crate::AdmittedLocalEntityTx| crate::j_batch::broadcast::is_explicit(&tx.tx);
+    let requested = || txs.iter().filter(|tx| broadcasts(tx));
+    let Some(shared) = requested()
+        .find(explicit)
+        .or_else(|| requested().next())
+        .cloned()
+    else {
         return;
     };
     txs.retain(|tx| !broadcasts(tx));
@@ -3931,12 +3935,7 @@ fn apply_resident_entity_round_core_attempt(
         matches!(
             operation,
             ResidentEntityOperation::Local(txs)
-                if txs.iter().any(|tx| matches!(
-                    tx.tx,
-                    crate::LocalEntityTx::Control(
-                        crate::LocalEntityControlTx::JBroadcast { .. }
-                    )
-                ))
+                if txs.iter().any(|tx| crate::j_batch::broadcast::is_explicit(&tx.tx))
         )
     });
     let account_ranges = operations
@@ -4619,13 +4618,7 @@ fn apply_resident_entity_round_core_attempt(
                                 entity_id: next.state.entity_id.clone(),
                                 target_signer_id: None,
                                 entity_txs: vec![crate::LocalEntityOutputTx::Projected(
-                                    crate::CanonicalEntityTx::from_frame_projection(
-                                        crate::EntityTxKind::JBroadcast,
-                                        CanonicalValue::Object(Vec::new()),
-                                    )
-                                    .map_err(|error| {
-                                        EntityKernelError::local("accountInput", error.to_string())
-                                    })?,
+                                    crate::j_batch::broadcast::automatic()?,
                                 )],
                             });
                         }

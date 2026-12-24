@@ -100,12 +100,13 @@ test.each([addr('31'), addr('32')])('review 3: active leader %s sends a Pull sta
   const result = await handleDisputeStart(state, { type: 'disputeStart', data: { counterpartyEntityId: peer } }, env);
   expect(result.newState.accounts.get(peer)!.status).toBe('disputed');
   expect(result.outputs).toEqual([{
-    entityId: owner, signerId: leader, entityTxs: [{ type: 'j_broadcast', data: {} }],
+    entityId: owner, signerId: leader, entityTxs: [{ type: 'j_broadcast', data: { automatic: true } }],
   }]);
-  const { newState: { jBatchState } } = await handleJBroadcast(result.newState, { type: 'j_broadcast', data: {} }, env);
+  const { newState: { jBatchState } } = await handleJBroadcast(result.newState, { type: 'j_broadcast', data: { automatic: true } }, env);
   expect(jBatchState!.sentBatch!.batch).toMatchObject({ disputeStarts: [{ nonce: 8 }], reserveToReserve: [] });
   expect(jBatchState!.batch).toMatchObject({ disputeStarts: [], reserveToReserve: [{ amount: 1n }] });
-  expect(jBatchState!.autoBroadcastDraft).toBe(true);
+  // Nobody signed the transfer, so nothing sends it after the start.
+  expect(jBatchState!.autoBroadcastDraft).toBeUndefined();
 });
 
 test('the secret of a payment that pays us leaves in the batch before the start', async () => {
@@ -114,7 +115,7 @@ test('the secret of a payment that pays us leaves in the batch before the start'
   account.status = 'dispute_preparing';
   account.disputePrepare = { startedAt: 1000, readyAfter: 1000, reason: 'test' };
   const result = await handleDisputeStart(state, { type: 'disputeStart', data: { counterpartyEntityId: peer } }, env);
-  expect(result.outputs.flatMap(output => output.entityTxs ?? [])).toEqual([{ type: 'j_broadcast', data: {} }]);
+  expect(result.outputs.flatMap(output => output.entityTxs ?? [])).toEqual([{ type: 'j_broadcast', data: { automatic: true } }]);
   const { newState: { jBatchState } } = await handleJBroadcast(result.newState, { type: 'j_broadcast', data: {} }, env);
   expect(jBatchState!.sentBatch!.batch).toMatchObject({ revealSecrets: [{ secret: preimage }], disputeStarts: [] });
   expect(jBatchState!.batch).toMatchObject({

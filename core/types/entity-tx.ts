@@ -437,6 +437,8 @@ type EntityTxPayload =
       type: 'j_broadcast';
       data: {
         hankoSignature?: string; // Optional hanko seal for the batch
+        /** Set by the Entity on a send that nobody signed. It takes less than a send without it, never more. */
+        automatic?: true;
         feeOverrides?: {
           gasBumpBps?: number;
           maxFeePerGasWei?: string;

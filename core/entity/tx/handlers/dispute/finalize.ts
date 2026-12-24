@@ -1,3 +1,4 @@
+import { automaticBroadcast } from '../j-batch/automatic-broadcast';
 import type { AccountReplica } from '../../../../types/account';
 import type { EntityInput, EntityState } from '../../../types';
 import type { EntityRuntimeContext } from '../../../runtime-context';
@@ -172,7 +173,7 @@ const deferFinalizeForPendingReveals = (
     outputs.push({
       entityId: state.entityId,
       signerId: firstValidator,
-      entityTxs: [{ type: 'j_broadcast', data: {} }],
+      entityTxs: [automaticBroadcast()],
     });
   }
   if (state.crontabState) {

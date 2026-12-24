@@ -7,7 +7,8 @@ import { LIMITS } from '../../../config/constants';
 import { computeEntityAccountValueHash } from '../../../entity/consensus/state-root';
 import { executeCrontab, initCrontab, SENT_BATCH_STALE_MS } from '../../../entity/scheduler';
 import { handleJAbortSentBatch } from '../../../entity/tx/handlers/j-batch/j-abort-sent-batch';
-import { handleJBroadcast } from '../../../entity/tx/handlers/j-batch/j-broadcast';
+import { handleJBroadcast, nextBroadcast } from '../../../entity/tx/handlers/j-batch/j-broadcast';
+import { isExplicitBroadcast } from '../../../entity/tx/handlers/j-batch/automatic-broadcast';
 import { UINT256_MAX } from '../../../protocol/boundary/integer-ranges';
 import { batchAddExternalTokenToReserve, batchAddReserveToCollateral, batchAddReserveToReserve, createEmptyBatch, initJBatch, type JBatch } from '../../../jurisdiction/machine/batch';
 import { collectDueScheduledWakeJobs } from '../../../runtime/mempool/scheduled-wake';
@@ -417,6 +418,13 @@ test.each([
   if (request) expect(state.accounts.get(requesterId)?.shadow.rebalance.submittedAtByToken.has(1)).toBe(deposit > 0n);
   expect(count('settle_execute')).toBe(executed);
   expect(count('j_broadcast'), 'work that found no room needs the draft to leave').toBe(broadcast ? 1 : 0);
+  // The Hub signs its own rebalancing: a send that takes no unsigned operation would leave the deposit behind.
+  const send = outputs.flatMap(output => output.entityTxs ?? []).find(tx => tx.type === 'j_broadcast');
+  if (!send) return;
+  expect(isExplicitBroadcast(send)).toBe(true);
+  const next = nextBroadcast(state.jBatchState!, 1_000, false);
+  const signed = next ? [next.selected, ...next.recoveryBatches] : [];
+  expect(signed.flatMap(batch => batch.reserveToCollateral).flatMap(operation => operation.pairs)).toEqual(pairs);
 });
 
 // Parity: a_deposit_past_one_uint256_waits_and_an_intended_settlement_is_left_alone (hub_rebalance.rs).

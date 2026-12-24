@@ -81,6 +81,8 @@ pub enum LocalEntityControlTx {
     },
     JBroadcast {
         fee_overrides: Option<JBatchFeeOverrides>,
+        /// Set by the Entity on a send that nobody signed. It takes less than a send without it, never more.
+        automatic: bool,
     },
     JRebroadcast {
         gas_bump_bps: Option<u64>,
@@ -495,6 +497,11 @@ pub fn decode_local_entity_control_tx(
         }
         EntityTxKind::JBroadcast => Ok(Some(LocalEntityControlTx::JBroadcast {
             fee_overrides: fee_overrides(entries, "j_broadcast")?,
+            automatic: match field(entries, "automatic") {
+                None => false,
+                Some(CanonicalValue::Bool(true)) => true,
+                Some(_) => return Err(invalid("j_broadcast", "automatic:VALUE")),
+            },
         })),
         EntityTxKind::JRebroadcast => Ok(Some(LocalEntityControlTx::JRebroadcast {
             gas_bump_bps: field(entries, "gasBumpBps")
@@ -1609,18 +1616,39 @@ pub(crate) struct NextBroadcast {
 /// registrations, which no peer can make revert before their deadline. `Dispute`: starts and one
 /// exit, which revert when the peer opened or closed the dispute first. `Ordinary`: the rest.
 /// They never share a batch. Deadline work leaves first, and the other two take turns.
+///
+/// An `automatic` send is one that nobody signed. It takes only dispute work and ordinary batches that
+/// were signed before, so an unsigned move in the draft neither leaves nor holds a dispute step.
 pub(crate) fn next_broadcast(
     state: &JBatchState,
     now_sec: u64,
+    automatic: bool,
 ) -> Result<Option<NextBroadcast>, crate::j_batch::JSubmitError> {
     let turns = if state.ordinary_next {
         [BatchClass::Ordinary, BatchClass::Dispute]
     } else {
         [BatchClass::Dispute, BatchClass::Ordinary]
     };
+    let mut unsigned = state.batch.clone();
+    let mut queue = state.recovery_batches.clone();
+    if !automatic {
+        // The signature covers the ordinary operations of this moment. One added later stays unsigned.
+        let signed = JBatch {
+            external_token_to_reserve: std::mem::take(&mut unsigned.external_token_to_reserve),
+            reserve_to_reserve: std::mem::take(&mut unsigned.reserve_to_reserve),
+            reserve_to_collateral: std::mem::take(&mut unsigned.reserve_to_collateral),
+            collateral_to_reserve: std::mem::take(&mut unsigned.collateral_to_reserve),
+            settlements: std::mem::take(&mut unsigned.settlements),
+            reserve_to_external_token: std::mem::take(&mut unsigned.reserve_to_external_token),
+            ..JBatch::default()
+        };
+        if !batch_empty(&signed) {
+            queue.push(signed);
+        }
+    }
     for class in [BatchClass::Deadline, turns[0], turns[1]] {
-        let mut draft = state.batch.clone();
-        let mut recovery_batches = state.recovery_batches.clone();
+        let mut draft = unsigned.clone();
+        let mut recovery_batches = queue.clone();
         let mut selected = match class {
             BatchClass::Deadline => JBatch {
                 counter_disputes: std::mem::take(&mut draft.counter_disputes),
@@ -1644,16 +1672,8 @@ pub(crate) fn next_broadcast(
                     ..JBatch::default()
                 }
             }
-            BatchClass::Ordinary if !recovery_batches.is_empty() => recovery_batches.remove(0),
-            BatchClass::Ordinary => JBatch {
-                external_token_to_reserve: std::mem::take(&mut draft.external_token_to_reserve),
-                reserve_to_reserve: std::mem::take(&mut draft.reserve_to_reserve),
-                reserve_to_collateral: std::mem::take(&mut draft.reserve_to_collateral),
-                collateral_to_reserve: std::mem::take(&mut draft.collateral_to_reserve),
-                settlements: std::mem::take(&mut draft.settlements),
-                reserve_to_external_token: std::mem::take(&mut draft.reserve_to_external_token),
-                ..JBatch::default()
-            },
+            BatchClass::Ordinary if recovery_batches.is_empty() => continue,
+            BatchClass::Ordinary => recovery_batches.remove(0),
         };
         if batch_empty(&selected) {
             continue;
@@ -1671,6 +1691,18 @@ pub(crate) fn next_broadcast(
     Ok(None)
 }
 
+/// Work that needs no signature of the person: dispute steps, and `recovery_batches`, already signed.
+pub(crate) fn has_automatic_work(state: &JBatchState) -> bool {
+    let draft = &state.batch;
+    !state.recovery_batches.is_empty()
+        || !draft.dispute_starts.is_empty()
+        || !draft.counter_disputes.is_empty()
+        || !draft.dispute_finalizations.is_empty()
+        || !draft.reveal_secrets.is_empty()
+        || !draft.hash_ladder_registrations.is_empty()
+}
+
+/// Whatever waits, signed or not.
 pub(crate) fn has_queued_batch_work(state: &JBatchState) -> bool {
     !batch_empty(&state.batch)
         || state
@@ -1704,10 +1736,37 @@ fn draft_reserve_issue(
     kind: &'static str,
 ) -> Result<Option<DraftBatchReserveIssue>, EntityKernelError> {
     let entity_id = fixed_hex(&state.entity_id, kind, "entityId")?;
+    let mut batch = batch.clone();
+    let mut op_index = op_index;
+    // Batches that were signed and wait to leave spend the same reserve first.
+    let lane = state.j_batch_state.iter();
+    for signed in lane.flat_map(|lane| lane.recovery_batches.iter().rev()) {
+        op_index += match op_type {
+            DraftBatchReserveOpType::ReserveToReserve => signed.reserve_to_reserve.len(),
+            DraftBatchReserveOpType::ReserveToCollateral => signed.reserve_to_collateral.len(),
+            DraftBatchReserveOpType::ReserveToExternalToken => {
+                signed.reserve_to_external_token.len()
+            }
+            DraftBatchReserveOpType::Settlement => signed.settlements.len(),
+        };
+        macro_rules! prepend {
+            ($($family:ident),+) => {$(
+                batch.$family.splice(0..0, signed.$family.iter().cloned());
+            )+};
+        }
+        prepend!(
+            reserve_to_reserve,
+            reserve_to_collateral,
+            collateral_to_reserve,
+            settlements,
+            reserve_to_external_token,
+            external_token_to_reserve
+        );
+    }
     let mut issues = crate::j_batch::simulate_draft_batch_reserve_availability(
         entity_id,
         &state.reserves,
-        batch,
+        &batch,
         state.out_debts_by_token.as_ref(),
     )?
     .issues;
@@ -1795,10 +1854,17 @@ fn prepare_new_broadcast(
     Ok(latches)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Send {
+    Explicit,
+    Automatic,
+    Again,
+}
+
 fn broadcast(
     state: &mut EntityStateSlice,
     fees: Option<JBatchFeeOverrides>,
-    rebroadcast: bool,
+    send: Send,
     authority: &EntityFrameAuthority,
     events: &mut Vec<EntityFrameEvent>,
     accounts: &recovery::AccountViews,
@@ -1806,6 +1872,17 @@ fn broadcast(
     let owner = state.entity_id.clone();
     let timestamp = state.timestamp;
     let mut result = LocalEntityControlResult::default();
+    let rebroadcast = send == Send::Again;
+    if send == Send::Automatic
+        && let Some(lane) = state.j_batch_state.as_mut()
+        && lane.sent_batch.is_some()
+    {
+        // Nobody waits for an answer to this request, and the end of the batch in flight sends the same work.
+        lane.auto_broadcast_draft |= has_automatic_work(lane);
+        if !crate::j_batch::has_refused_sent_batch(state, accounts)? {
+            return Ok(result);
+        }
+    }
     if !rebroadcast {
         result.envelope_mutations = prepare_new_broadcast(state, accounts, events)?;
     }
@@ -1850,8 +1927,9 @@ fn broadcast(
             BatchClass::Ordinary,
         )
     } else {
-        let Some(next) = next_broadcast(batch_state, state.timestamp / 1000)
-            .map_err(|error| invalid("j_broadcast", error.to_string()))?
+        let Some(next) =
+            next_broadcast(batch_state, state.timestamp / 1000, send == Send::Automatic)
+                .map_err(|error| invalid("j_broadcast", error.to_string()))?
         else {
             return Ok(result);
         };
@@ -1914,7 +1992,7 @@ fn broadcast(
             terminal_failure: None,
         });
         (batch_state.batch, batch_state.recovery_batches) = waiting.expect("selected batch");
-        batch_state.auto_broadcast_draft = has_queued_batch_work(batch_state);
+        batch_state.auto_broadcast_draft = has_automatic_work(batch_state);
         match class {
             BatchClass::Deadline => {}
             BatchClass::Dispute => batch_state.ordinary_next = true,
@@ -2573,8 +2651,16 @@ pub fn apply_local_entity_control_tx(
                 ),
             });
         }
-        LocalEntityControlTx::JBroadcast { fee_overrides } => {
-            result = broadcast(state, fee_overrides, false, authority, events, accounts)?
+        LocalEntityControlTx::JBroadcast {
+            fee_overrides,
+            automatic,
+        } => {
+            let send = if automatic {
+                Send::Automatic
+            } else {
+                Send::Explicit
+            };
+            result = broadcast(state, fee_overrides, send, authority, events, accounts)?
         }
         LocalEntityControlTx::JRebroadcast { gas_bump_bps } => {
             if state
@@ -2594,7 +2680,7 @@ pub fn apply_local_entity_control_tx(
                     gas_bump_bps: Some(bps),
                     ..JBatchFeeOverrides::default()
                 }),
-                true,
+                Send::Again,
                 authority,
                 events,
                 accounts,
@@ -3396,12 +3482,12 @@ mod tests {
     }
 
     /// The batch that a broadcast takes from `draft`, and the draft that stays behind.
-    fn take_next(draft: &JBatch, now_sec: u64) -> (JBatch, JBatch) {
+    fn take_next(draft: &JBatch, now_sec: u64, automatic: bool) -> (JBatch, JBatch) {
         let state = JBatchState {
             batch: draft.clone(),
             ..JBatchState::default()
         };
-        let next = next_broadcast(&state, now_sec).expect("selectable");
+        let next = next_broadcast(&state, now_sec, automatic).expect("selectable");
         let next = next.expect("waiting work");
         (next.selected, next.draft)
     }
@@ -3417,7 +3503,7 @@ mod tests {
             dispute_finalizations: vec![final_dispute(0x33, 1), final_dispute(0x44, 3)],
             ..JBatch::default()
         };
-        let (selected, remainder) = take_next(&source, 1_000_000);
+        let (selected, remainder) = take_next(&source, 1_000_000, true);
         assert_eq!(
             selected.dispute_finalizations,
             source.dispute_finalizations[..1]
@@ -3477,7 +3563,7 @@ mod tests {
     fn drain(mut draft: JBatch) -> Vec<JBatch> {
         let mut sent = Vec::new();
         while !batch_empty(&draft) {
-            let (selected, rest) = take_next(&draft, 1);
+            let (selected, rest) = take_next(&draft, 1, true);
             crate::j_batch::encode_j_batch(&selected).expect("valid batch");
             assert!(!batch_empty(&selected), "no progress");
             let starts = [&selected.dispute_starts[..], &rest.dispute_starts].concat();
@@ -3698,11 +3784,11 @@ mod tests {
             dispute_finalizations: vec![exit.clone()],
             ..JBatch::default()
         };
-        let (early, waiting) = take_next(&source, 129);
+        let (early, waiting) = take_next(&source, 129, false);
         assert!(early.dispute_finalizations.is_empty());
         assert_eq!(early.reserve_to_reserve, source.reserve_to_reserve);
         assert_eq!(waiting.dispute_finalizations, vec![exit.clone()]);
-        let (ready, remainder) = take_next(&waiting, 130);
+        let (ready, remainder) = take_next(&waiting, 130, true);
         assert_eq!(ready.dispute_finalizations, vec![exit]);
         assert!(batch_empty(&remainder));
     }
@@ -3727,7 +3813,7 @@ mod tests {
             }],
             ..JBatch::default()
         };
-        let (selected, remainder) = take_next(&source, 1_000_000);
+        let (selected, remainder) = take_next(&source, 1_000_000, true);
         assert_eq!(selected.hash_ladder_registrations.len(), 1);
         assert!(selected.reserve_to_external_token.is_empty());
         assert!(remainder.hash_ladder_registrations.is_empty());
@@ -3761,6 +3847,7 @@ mod tests {
                     max_fee_per_gas_wei: Some("2".into()),
                     max_priority_fee_per_gas_wei: None,
                 }),
+                automatic: false,
             })
         );
         for wrong in [
@@ -3771,6 +3858,65 @@ mod tests {
         ] {
             assert!(decoded(vec![wrong.clone()]).is_err(), "{wrong:?}");
         }
+    }
+
+    /// TS `the mark is true or absent`.
+    #[test]
+    fn the_mark_of_an_automatic_broadcast_is_true_or_absent() {
+        let decoded = |value| {
+            let tx = CanonicalEntityTx::from_frame_projection(
+                EntityTxKind::JBroadcast,
+                CanonicalValue::Object(vec![("automatic".into(), value)]),
+            )
+            .expect("projection");
+            decode_local_entity_control_tx(&tx)
+        };
+        assert_eq!(
+            decoded(CanonicalValue::Bool(true)).expect("decode"),
+            Some(LocalEntityControlTx::JBroadcast {
+                fee_overrides: None,
+                automatic: true,
+            })
+        );
+        assert!(decoded(CanonicalValue::Bool(false)).is_err());
+        assert!(decoded(CanonicalValue::String("true".into())).is_err());
+    }
+
+    /// TS `money that a signed move still waits to spend cannot be promised again`.
+    #[test]
+    fn a_signed_batch_that_waits_keeps_its_reserve() {
+        let mut state = EntityStateSlice::empty(format!("0x{}", "11".repeat(32)), 1);
+        state.reserves.insert(1, BigInt::from(1_000));
+        let transfer = |amount: u64| ReserveToReserve {
+            receiving_entity: [0x22; 32],
+            token_id: U256::one(),
+            amount: U256::from(amount),
+        };
+        state.j_batch_state = Some(JBatchState {
+            recovery_batches: vec![JBatch {
+                reserve_to_reserve: vec![transfer(900)],
+                ..JBatch::default()
+            }],
+            ..JBatchState::default()
+        });
+        let mut send = |amount: u64| {
+            apply_local_entity_control_tx(
+                &mut state,
+                LocalEntityControlTx::R2r {
+                    receiving_entity: [0x22; 32],
+                    token_id: 1,
+                    amount: U256::from(amount),
+                },
+                &mut Vec::new(),
+                &authority(),
+                0,
+                &std::collections::BTreeMap::new(),
+            )
+        };
+        assert!(send(101).is_err());
+        send(100).expect("the rest of the reserve");
+        let lane = state.j_batch_state.expect("lane");
+        assert_eq!(lane.batch.reserve_to_reserve, vec![transfer(100)]);
     }
 
     #[test]
@@ -3789,6 +3935,7 @@ mod tests {
             &mut state,
             LocalEntityControlTx::JBroadcast {
                 fee_overrides: None,
+                automatic: false,
             },
             &mut events,
             &provider_authority(),
@@ -3831,6 +3978,7 @@ mod tests {
             &mut state,
             LocalEntityControlTx::JBroadcast {
                 fee_overrides: None,
+                automatic: false,
             },
             &mut Vec::new(),
             &authority,
@@ -3843,6 +3991,7 @@ mod tests {
             &mut state,
             LocalEntityControlTx::JBroadcast {
                 fee_overrides: None,
+                automatic: false,
             },
             &mut Vec::new(),
             &authority,

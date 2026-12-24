@@ -36,6 +36,11 @@ test('a stuck sent batch can be re-sent while a new draft waits behind it', asyn
   const both = render({ batch, sentBatch: { batch } });
   expect(both).toContain('Re-send');
   expect(both).toContain('batch-broadcast');
+  // What the person has signed stays in sight until it leaves, and nothing promises that the unsigned rest follows it.
+  const signed = { ...createEmptyBatch(), reserveToReserve: [{ receivingEntity: '0x33', tokenId: 1, amount: 1_000_000n }] };
+  const waiting = render({ batch: signed, sentBatch: { batch }, recoveryBatches: [signed], autoBroadcastDraft: true });
+  expect(waiting).toContain('1 operation signed');
+  expect(waiting).toContain('You can sign or clear these once the network confirms the ones above.');
   const partial = render({ batch });
   expect(partial).not.toContain('Re-send');
   expect(partial).toContain('Waiting for account data.');

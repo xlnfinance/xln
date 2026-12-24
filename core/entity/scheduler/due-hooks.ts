@@ -1,3 +1,4 @@
+import { automaticBroadcast } from '../tx/handlers/j-batch/automatic-broadcast';
 import type { EntityOutput } from '../types';
 import type { EntityRuntimeContext } from '../runtime-context';
 import type {
@@ -213,7 +214,7 @@ const appendBatchedHookOutputs = (
             description,
           },
         })),
-        { type: 'j_broadcast', data: {} },
+        automaticBroadcast(),
       ],
     });
     crontabLog.debug('dispute_prepare.queued', {
@@ -232,7 +233,7 @@ const appendBatchedHookOutputs = (
             description: 'auto-finalize-after-timeout',
           },
         })),
-        { type: 'j_broadcast', data: {} },
+        automaticBroadcast(),
       ],
     });
     crontabLog.debug('dispute_finalize.queued', {
@@ -244,7 +245,7 @@ const appendBatchedHookOutputs = (
     plan.outputs.push({
       entityId: replica.entityId,
       signerId: firstValidator,
-      entityTxs: [{ type: 'j_broadcast', data: {} }],
+      entityTxs: [automaticBroadcast()],
     });
     crontabLog.debug('j_broadcast.queued_for_drafted_finalize');
   }

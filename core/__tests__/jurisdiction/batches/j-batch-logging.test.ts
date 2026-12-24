@@ -151,9 +151,12 @@ test('compact reserve preview retains all 51 and 64 collateral pairs through the
       entity: `0x${(i + 1).toString(16).padStart(64, '0')}`, amount: 1n,
     }));
     state.jBatchState.batch.reserveToCollateral = [{ receivingEntity: entityId, tokenId: 1, pairs }];
+    // A batch that is signed and waits is in the draft no more, and the wallet still shows it.
+    state.jBatchState.recoveryBatches = [cloneJBatch(state.jBatchState.batch)];
     const compact = compactEntityCoreForRemote(projectEntityCoreDoc(state));
     const batch = compact.jBatchState?.batch;
     expect(batch?.reserveToCollateral[0]?.pairs).toEqual(pairs);
+    expect(compact.jBatchState?.recoveryBatches?.[0]?.reserveToCollateral[0]?.pairs).toEqual(pairs);
     const projected = simulateDraftBatchReserveAvailability(entityId, state.reserves, batch, new Map());
     expect(projected.reservesByToken.get(1)).toBe(100n - BigInt(count));
   }

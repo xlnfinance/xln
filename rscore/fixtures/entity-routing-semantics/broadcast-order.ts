@@ -19,7 +19,7 @@ type Ops = {
   withdrawals?: [string, number][];
   settlements?: [string, number][];
 };
-type Case = { name: string; ordinaryNext: boolean; draft: Ops; recovery: Ops[] };
+type Case = { name: string; automatic?: true; ordinaryNext: boolean; draft: Ops; recovery: Ops[] };
 
 const OWNER = entity('11');
 const NOW_SECONDS = 1;
@@ -37,6 +37,10 @@ const cases: Case[] = [
   { name: 'an exit that is not due yet holds back nothing', ordinaryNext: false, draft: { transfers: [1], waitingExits: ['33'] }, recovery: [] },
   { name: 'exits that are not due yet send nothing', ordinaryNext: false, draft: { waitingExits: ['33', '44'] }, recovery: [] },
   { name: 'what the chain refuses by now leaves every batch', ordinaryNext: false, draft: { answers: ['44'], deposits: ['33', '77'], withdrawals: [['33', 9], ['77', 5], ['77', 6]], settlements: [['44', 9], ['77', 7]] }, recovery: [{ settlements: [['77', 5]] }, { transfers: [2], deposits: ['44'] }] },
+  { name: 'a send that nobody signed takes evidence and leaves unsigned work', automatic: true, ordinaryNext: true, draft: { transfers: [1], reveals: ['61'], deposits: ['77'], withdrawals: [['77', 6]], settlements: [['77', 7]] }, recovery: [] },
+  { name: 'unsigned work holds no start and no exit', automatic: true, ordinaryNext: true, draft: { transfers: [1], starts: ['55'], dueExits: ['44'] }, recovery: [] },
+  { name: 'a send that nobody signed takes work signed before', automatic: true, ordinaryNext: false, draft: { transfers: [1] }, recovery: [{ transfers: [2] }, { transfers: [3] }] },
+  { name: 'unsigned work alone sends nothing', automatic: true, ordinaryNext: false, draft: { transfers: [1], waitingExits: ['33'] }, recovery: [] },
 ];
 
 const EMPTY_BODY = { watchSeed: entity('66'), leftResponseSeconds: 1, rightResponseSeconds: 1, offdeltas: [], tokenIds: [], transformers: [] };
@@ -111,7 +115,7 @@ export const executeBroadcastOrderVectors = async () => Promise.all(cases.map(as
     lastBroadcast: 0, broadcastCount: 0, failedAttempts: 0, status: 'accumulating', entityNonce: 0,
     ...(row.ordinaryNext ? { ordinaryNext: true as const } : {}),
   };
-  const { newState } = await handleJBroadcast(state, { type: 'j_broadcast', data: {} }, env, true);
+  const { newState } = await handleJBroadcast(state, { type: 'j_broadcast', data: row.automatic ? { automatic: true } : {} }, env, true);
   const after = newState.jBatchState;
   if (!after) throw new Error('BROADCAST_ORDER_BATCH_STATE_MISSING');
   return {
