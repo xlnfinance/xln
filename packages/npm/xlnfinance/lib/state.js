@@ -94,6 +94,7 @@ export const readDaemonMetadata = (paths = PATHS) => {
       pid: Number(parsed.pid),
       instanceId: String(parsed.instanceId || ''),
       version: String(parsed.version || ''),
+      committedAt: Number(parsed.committedAt || 0),
       mode: String(parsed.mode || paths.mode),
       startedAt: String(parsed.startedAt || ''),
       logStart: parsed.logStart,

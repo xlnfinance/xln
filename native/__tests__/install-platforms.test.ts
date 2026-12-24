@@ -164,7 +164,8 @@ test('the launcher names a node that ended, replaces an older version and tells 
 		writeFileSync(join(node, 'dist/launcher-client.js'),
 			'export const BRAINVAULT_V1_SPEC_ID = "", HUB_USAGE = "", parseHubCommand = null, RemoteRuntimeAdapter = null, runHubCommand = null;');
 
-		writeFileSync(join(node, 'dist/source.json'), '{}');
+		const committedAt = (seconds: number) => writeFileSync(join(node, 'dist/source.json'), JSON.stringify({ committedAt: seconds }));
+		committedAt(1_798_000_000);
 		writeFileSync(join(node, 'dist/server.js'), 'console.error("SERVER_CANNOT_START"); process.exit(1);');
 		const failed = xln('daemon', '--dev');
 		expect(failed.status).toBe(1);
@@ -185,6 +186,12 @@ test('the launcher names a node that ended, replaces an older version and tells 
 		const { historyPath } = await (await fetch(`http://127.0.0.1:${port}`)).json() as { historyPath: string };
 		expect(historyPath).toStartWith(join(home, 'state'));
 		expect(xln('daemon', '--dev').stdout).not.toContain('Restarting');
+		committedAt(1_798_086_400);
+		expect(xln('daemon', '--dev').stdout).toContain(`Restarting it as ${JSON.parse(readFileSync(join(node, 'package.json'), 'utf8')).version} of 2026-12-24 04:26 UTC`);
+		committedAt(1_798_000_000);
+		const older = xln('daemon', '--dev');
+		expect(older.stdout).toContain('This program is older');
+		expect(older.stdout).not.toContain('Restarting');
 		const manifest = JSON.parse(readFileSync(join(node, 'package.json'), 'utf8'));
 		writeFileSync(join(node, 'package.json'), JSON.stringify({ ...manifest, version: '99.0.0' }));
 		const updated = xln('daemon', '--dev');

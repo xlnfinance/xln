@@ -148,8 +148,10 @@ const buildPackage = (): void => {
     `--outfile=${join(DIST_DIR, 'launcher-client.js')}`,
   ]);
   assertPortableServerBundle();
-  const commit = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).stdout.trim();
-  writeFileSync(join(DIST_DIR, 'source.json'), JSON.stringify(forGitHub ? { url: testnetFileUrl(commit, 'launcher') } : {}));
+  const [commit, time] = spawnSync('git', ['show', '-s', '--format=%H %ct', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).stdout.trim().split(' ');
+  const committedAt = Number(time);
+  if (!commit || !Number.isSafeInteger(committedAt) || committedAt <= 0) throw new Error('XLNFINANCE_SOURCE_COMMIT_UNKNOWN');
+  writeFileSync(join(DIST_DIR, 'source.json'), JSON.stringify({ committedAt, ...(forGitHub ? { url: testnetFileUrl(commit, 'launcher') } : {}) }));
   cpSync(FRONTEND_BUILD, APP_DIR, {
     recursive: true,
     filter: includeLauncherAppAsset,

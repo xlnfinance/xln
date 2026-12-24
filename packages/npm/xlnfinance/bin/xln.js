@@ -32,6 +32,9 @@ import source from '../dist/source.json' with { type: 'json' };
 import packageJson from '../package.json' with { type: 'json' };
 
 const VERSION = String(packageJson.version);
+const PROGRAM = { version: VERSION, committedAt: source.committedAt };
+const programName = ({ version, committedAt }) =>
+  committedAt ? `${version} of ${new Date(committedAt * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC` : version;
 const WALLET = `http://localhost:${PORT}/ui/`;
 const SETUP = `http://localhost:${PORT}/app?setup=1`;
 const PORT_IN_USE = `PORT_${PORT}_IS_NOT_XLNFINANCE`;
@@ -123,20 +126,21 @@ const startDaemon = async (mode = 'testnet') => {
       throw new Error(`XLNFINANCE_${existing.paths.mode.toUpperCase()}_IS_RUNNING:run_xlnfinance_stop_first`);
     }
     assertOwnedDaemon(existingStatus, existing.metadata);
-    const newer = Bun.semver.order(VERSION, existing.metadata.version);
+    // Two releases of the testnet can carry one version. The later commit is then the newer program.
+    const newer = Bun.semver.order(VERSION, existing.metadata.version) || source.committedAt - existing.metadata.committedAt;
     if (newer <= 0) {
-      if (newer < 0) console.log(`The running node has version ${existing.metadata.version}. This program is older: ${VERSION}.`);
+      if (newer < 0) console.log(`The running node is ${programName(existing.metadata)}. This program is older: ${programName(PROGRAM)}.`);
       return existingStatus.ready ? existingStatus : waitUntilReady(paths);
     }
     // An incomplete new version must not end a node that watches its Accounts.
     requireDistributionAssets(paths);
-    console.log(`Version ${existing.metadata.version} of the node is running. Restarting it as ${VERSION}.`);
+    console.log(`The running node is ${programName(existing.metadata)}. Restarting it as ${programName(PROGRAM)}.`);
     await stopOwnedDaemon(existing);
   }
   await assertLauncherPortAvailable();
 
   requireDistributionAssets(paths);
-  await launchDaemon({ version: VERSION, paths });
+  await launchDaemon({ ...PROGRAM, paths });
   return waitUntilReady(paths);
 };
 

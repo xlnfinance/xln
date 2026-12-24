@@ -16,7 +16,7 @@ import {
  * Starts the node on its store and records it for the other commands. The launcher leaves it in the
  * background. A container passes `foreground`, because it has to end together with its node.
  */
-export const launchDaemon = async ({ version, paths, foreground }) => {
+export const launchDaemon = async ({ version, committedAt, paths, foreground }) => {
   const runtimeSeed = readOrCreateSecret(paths.runtimeSeed, 'xln-runtime', paths);
   const authSeed = readOrCreateSecret(paths.authSeed, 'xln-radapter', paths);
   const controlToken = readOrCreateSecret(paths.controlToken, 'xln-control', paths);
@@ -80,6 +80,7 @@ export const launchDaemon = async ({ version, paths, foreground }) => {
     pid: child.pid,
     instanceId,
     version,
+    committedAt,
     mode: paths.mode,
     startedAt: new Date().toISOString(),
     logStart,
