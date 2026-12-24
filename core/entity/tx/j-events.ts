@@ -783,7 +783,9 @@ const isUnknownBody = (context: FinalizedJEventContext, account: AccountReplica,
  * Closes the dispute with the body that the chain chose: the answer that it selected, else the body of the start.
  * `outranked`: we hold a newer state, so accepting the started body before T would give away the difference.
  * `unknown`: our state is behind this body, so a tower or another device may hold a newer one, or the fills that belong
- * to it. The chain takes that until the side that did not start has had its time after T, so this exit comes after it.
+ * to it. This exit leaves them the time of the side that did not start after T; a tower may act in its second half. The
+ * chain sets no end for them but the close itself, so whoever comes after this exit is too late and the difference is
+ * lost: that is the price of a dispute that ends without them.
  */
 const queueChosenBodyExit = (
   context: FinalizedJEventContext,
@@ -1129,10 +1131,11 @@ const applyCounterDisputeRegisteredJEvent = (context: FinalizedJEventContext): v
   const { account } = selected;
   const waiting = context.newState.jBatchState?.batch.disputeFinalizations.some(({ counterentity }) =>
     normalizeEntityId(counterentity) === normalizeEntityId(resolved.counterpartyId));
-  if (!waiting && isUnknownBody(context, account, proofbodyHash)) {
+  const exits = !waiting && isUnknownBody(context, account, proofbodyHash);
+  if (exits) {
     queueChosenBodyExit(context, account, resolved.counterpartyId, selected.proofbody, { outranked: false, unknown: true }, []);
   }
-  if (!hadFinalizeQueued || removedQueued > 0) {
+  if (exits || !hadFinalizeQueued || removedQueued > 0) {
     armDisputeDeadline(context.newState, resolved.counterpartyId, 1);
   }
   if (removedQueued > 0) {

@@ -525,14 +525,14 @@ fn queue_answered_exit(
     active: &ActiveDispute,
     event: &CounterDisputeRegisteredEvent,
     body: ProofBody,
-) -> Result<(), EntityKernelError> {
+) -> Result<bool, EntityKernelError> {
     let waiting = state.j_batch_state.as_ref().is_some_and(|lane| {
         let exits = &lane.batch.dispute_finalizations;
         exits.iter().any(|exit| exit.counterentity == counterparty)
     });
     if waiting || committed_body(view, "jEvent.counterDisputeRegistered")?.1 == event.proofbody_hash
     {
-        return Ok(());
+        return Ok(false);
     }
     let submit_at = unknown_body_submit_at(view, active, &body)?;
     let exit = FinalDisputeProof {
@@ -550,7 +550,7 @@ fn queue_answered_exit(
         submit_not_before_timestamp: Some(submit_at),
     };
     queue_exit(state, exit);
-    Ok(())
+    Ok(true)
 }
 
 /// An authenticated old proof is a legal start, not corruption of our newer
@@ -855,13 +855,13 @@ pub(super) fn apply_counter_dispute_registered(
     if retired.sent > 0 {
         queue_j_broadcast(state, &mut context.outputs)?;
     }
-    queue_answered_exit(state, peer, &view, &answered, event, body)?;
+    let exits = queue_answered_exit(state, peer, &view, &answered, event, body)?;
     let finalize_queued = view
         .active_dispute
         .as_ref()
         .and_then(|value| value.bool_field("finalizeQueued"))
         .unwrap_or(false);
-    if !finalize_queued || retired.total() > 0 {
+    if exits || !finalize_queued || retired.total() > 0 {
         arm_dispute_deadline(state, &counterparty, 1)?;
     }
     if retired.total() > 0 {

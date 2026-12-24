@@ -6,7 +6,7 @@ import { handleScheduledWakeEntityTx } from '../../../entity/tx/handlers/system/
 import { applyKnownHtlcSecret } from '../../../entity/tx/j-events-htlc';
 import { applyBookIntentProgram, createBookIntentProgram } from '../../../entity/books/book-intents';
 import { expect, test } from 'bun:test';
-import { Wallet, ZeroHash, keccak256 } from 'ethers';
+import { AbiCoder, Wallet, ZeroHash, keccak256 } from 'ethers';
 import { registerSignerKey } from '../../../account/crypto';
 import { proposeAccountFrame } from '../../../account/consensus';
 import { buildAccountProofBodyFromJurisdictions } from '../../../account/consensus/helpers';
@@ -17,12 +17,13 @@ import { createJAdapter } from '../../../jurisdiction/adapter';
 import { rawEventToJEvents } from '../../../jurisdiction/adapter/events/j-event-payloads';
 import { createEmptyBatch, encodeJBatch } from '../../../jurisdiction/machine/batch';
 import { decodeInt512, encodeInt512 } from '../../../protocol/crypto/abi-money';
-import { hashProofBodyStruct } from '../../../protocol/dispute/proof-builder';
+import { BATCH_ABI } from '../../../protocol/dispute/proof-body';
+import { createDisputeProofHashWithNonce, hashProofBodyStruct } from '../../../protocol/dispute/proof-builder';
 import { createEmptyEnv } from '../../../runtime';
 import { handleJAbortSentBatch } from '../../../entity/tx/handlers/j-batch/j-abort-sent-batch';
 import { handleJBroadcast, nextBroadcast } from '../../../entity/tx/handlers/j-batch/j-broadcast';
 import { applyJEventRange } from '../../helpers/j-history';
-import { addReplica, installJurisdictions, makeJurisdiction, makeState, openWritableEntityAccounts } from '../../helpers/cross-j';
+import { addr, addReplica, entity, registerTestSigner, installJurisdictions, makeJurisdiction, makeState, openWritableEntityAccounts } from '../../helpers/cross-j';
 
 // Real Depository bytecode, Alice's real Account proposal, Bob's signed start,
 // certified event ingress, then only Alice's queued batch. Bob never finalizes.
@@ -208,4 +209,98 @@ test('timed queued exit stays mutable before T while other work can broadcast', 
   const ready = nextBroadcast({ batch: early.draft }, 130, false)!;
   expect(ready.selected.disputeFinalizations).toEqual([exit]);
   expect(ready.draft.disputeFinalizations).toHaveLength(0);
+});
+
+const eventBody = (offdelta: bigint, transformers: { transformerAddress: string; encodedBatch: string; allowances: [] }[] = []) => ({
+  watchSeed: entity('33'), leftResponseSeconds: 10, rightResponseSeconds: 20,
+  offdeltas: [encodeInt512(offdelta)], tokenIds: [1n], transformers,
+});
+
+/** We (left) hold N4 of the peer, and our state is N4. The chain shows a dispute from N3, whose body that state does not have. */
+const startedBehindOurProof = async (weStart: boolean, starterCounter = { arguments: '0x', bodyHash: ZeroHash }) => {
+  const jurisdiction = makeJurisdiction('answered-exit', 31337, '21', '22');
+  const env = createEmptyEnv('answered-exit');
+  env.quietRuntimeLogs = true;
+  installJurisdictions(env, jurisdiction);
+  env.state.jReplicas.get(jurisdiction.name)!.contracts.clauseEvaluator = addr('44');
+  const us = entity('11'), peer = entity('22');
+  const signer = registerTestSigner(env, 'answered-exit', '1').toLowerCase();
+  const state = makeState(us, signer, jurisdiction, peer);
+  state.timestamp = 101_000;
+  const account = openWritableEntityAccounts(state).getForWrite(peer)!;
+  account.state.disputeConfig = { leftResponseSeconds: 10, rightResponseSeconds: 20 };
+  // An open payment: without one the wallet closes with N4 at once and queues no answer.
+  const hashlock = entity('61');
+  account.state.locks = account.state.locks.updated(hashlock, {
+    lockId: hashlock, hashlock, timelock: 1_000_000n, revealBeforeHeight: 1_000,
+    amount: 10n, tokenId: 1, senderIsLeft: false, createdHeight: 1, createdTimestamp: 1_000,
+  });
+  const { proofBodyHash } = buildAccountProofBodyFromJurisdictions(env.state, account);
+  account.counterpartyDisputeProofBodyHash = proofBodyHash;
+  account.counterpartyDisputeProofNonce = 4;
+  account.counterpartyDisputeProofProposerIsLeft = true;
+  account.counterpartyDisputeHash = createDisputeProofHashWithNonce(account.state, proofBodyHash, account.state.domain, 4, true);
+  account.counterpartyDisputeProofHanko = `0x${'99'.repeat(65)}`;
+  const apply = async (from: typeof state, blockNumber: number, event: Parameters<typeof applyJEventRange>[1]['event']) =>
+    (await applyJEventRange(from, {
+      from: signer, jurisdictionRef: jurisdiction.name, event, observedAt: 101_000, blockNumber, blockHash: entity(`9${blockNumber}`),
+    }, env)).newState;
+  const initialProofbody = eventBody(7n);
+  const started = await apply(state, 1, { type: 'DisputeStarted', blockNumber: 1, data: {
+    sender: weStart ? us : peer, counterentity: weStart ? peer : us, nonce: '3', proposerIsLeft: false,
+    proofbodyHash: hashProofBodyStruct(initialProofbody), watchSeed: initialProofbody.watchSeed, initialProofbody,
+    starterInitialArguments: '0x', starterCounterArguments: starterCounter.arguments, starterCounterProofbodyHash: starterCounter.bodyHash,
+    disputeTimeout: '130', disputeStartTimestamp: '100', leftResponseSeconds: '10', rightResponseSeconds: '20',
+  } });
+  return { us, peer, apply, started, initialProofbody };
+};
+
+// The peer starts with an old state, so our answer and the exit with the old body are queued. Another device of ours
+// answers first with a state that this wallet does not know, and then everybody else disappears.
+test('an unknown answer replaces the queued answer and the exit with the started body', async () => {
+  const swap = { flags: 0n, addDeltaIndex: 0n, addAmount: 100n, subDeltaIndex: 0n, subAmount: 200n };
+  const answer = eventBody(8n, [{ transformerAddress: addr('44'), allowances: [],
+    encodedBatch: AbiCoder.defaultAbiCoder().encode([BATCH_ABI], [{ payment: [], swap: [swap], pull: [], loans: [] }]) }]);
+  const answerHash = hashProofBodyStruct(answer);
+  const { us, peer, apply, started, initialProofbody } = await startedBehindOurProof(false, { arguments: '0x1234', bodyHash: answerHash });
+  expect(started.jBatchState!.batch.counterDisputes.map(({ counterNonce }) => counterNonce)).toEqual([4]);
+  expect(started.jBatchState!.batch.disputeFinalizations.map(({ finalProofbody }) => finalProofbody)).toEqual([initialProofbody]);
+  const answered = await apply(started, 2, { type: 'CounterDisputeRegistered', blockNumber: 2, data: {
+    sender: us, counterentity: peer, nonce: '5', proposerIsLeft: true, proofbodyHash: answerHash, counterProofbody: answer,
+  } });
+  const { batch } = answered.jBatchState!;
+  const expected = createEmptyBatch();
+  expected.disputeFinalizations.push({
+    counterentity: peer, initialNonce: 3, finalNonce: 5, proposerIsLeft: true,
+    initialProofbodyHash: hashProofBodyStruct(initialProofbody), finalProofbody: answer,
+    starterArguments: '0x1234', otherArguments: '0x', sig: '0x', startedByLeft: false, cooperative: false, submitNotBeforeTimestamp: 140,
+  });
+  expect(batch).toEqual(expected);
+  // Same exact ABI vector is pinned by the Rust Entity ingress regression.
+  expect(keccak256(encodeJBatch(batch))).toBe('0x4201b48bc49b26e0d6554228684f24102b9b79b00850afbd4fff859e84a23d94');
+  expect(answered.crontabState!.hooks.get(`dispute-deadline:${peer}`)!.triggerAt).toBe(101_001);
+});
+
+// A batch of ours that was dropped can leave the mark `finalizeQueued` behind, with nothing queued and no wake.
+test('the exit after an unknown answer asks for its own wake', async () => {
+  const { us, peer, apply, started } = await startedBehindOurProof(false);
+  started.jBatchState!.batch = createEmptyBatch();
+  started.crontabState!.hooks.delete(`dispute-deadline:${peer}`);
+  const account = openWritableEntityAccounts(started).getForWrite(peer)!;
+  account.activeDispute = { ...account.activeDispute!, finalizeQueued: true };
+  const answer = eventBody(8n);
+  const answered = await apply(started, 2, { type: 'CounterDisputeRegistered', blockNumber: 2, data: {
+    sender: us, counterentity: peer, nonce: '5', proposerIsLeft: true, proofbodyHash: hashProofBodyStruct(answer), counterProofbody: answer,
+  } });
+  expect(answered.jBatchState!.batch.disputeFinalizations).toHaveLength(1);
+  expect(answered.crontabState!.hooks.get(`dispute-deadline:${peer}`)?.triggerAt).toBe(101_001);
+});
+
+// Only the side that did not start may answer, so a stronger proof of the peer is no way out of our own dispute.
+test('a restored starter closes its unknown start although it holds a stronger proof of the peer', async () => {
+  const { started, initialProofbody } = await startedBehindOurProof(true);
+  const { batch } = started.jBatchState!;
+  expect(batch.counterDisputes).toEqual([]);
+  expect(batch.disputeFinalizations.map(exit => [exit.finalNonce, exit.finalProofbody, exit.submitNotBeforeTimestamp]))
+    .toEqual([[3, initialProofbody, 150]]);
 });

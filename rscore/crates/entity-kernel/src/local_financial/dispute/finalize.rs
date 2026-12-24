@@ -80,9 +80,6 @@ impl ActiveDispute {
         })
     }
 
-    /// The only starter arguments that the chain takes with this final body: the initial body takes
-    /// the initial arguments, the named counter body takes the counter arguments, any other none
-    /// (`Court._counterStarterArgumentsCommitment`, TS `starterArgumentsFor`).
     fn non_starter_seconds(&self, body: &ProofBody) -> u64 {
         u64::from(if self.started_by_left {
             body.right_response_seconds
@@ -91,6 +88,9 @@ impl ActiveDispute {
         })
     }
 
+    /// The only starter arguments that the chain takes with this final body: the initial body takes
+    /// the initial arguments, the named counter body takes the counter arguments, any other none
+    /// (`Court._counterStarterArgumentsCommitment`, TS `starterArgumentsFor`).
     pub(crate) fn starter_arguments_for(&self, body_hash: &[u8; 32]) -> Vec<u8> {
         if *body_hash == self.initial_hash {
             self.starter_initial_arguments.clone()
@@ -342,8 +342,11 @@ pub(crate) fn submit_at(
 }
 
 /// Our state is behind this body, so a tower or another device may hold a newer
-/// one, or the fills that belong to it. The chain takes that until the side that
-/// did not start has had its time after T, so our exit comes after it.
+/// one, or the fills that belong to it. This exit leaves them the time of the side
+/// that did not start after T; a tower may act in its second half. The chain sets
+/// no end for them but the close itself, so whoever comes after this exit is too
+/// late and the difference is lost: that is the price of a dispute that ends
+/// without them.
 pub(crate) fn unknown_body_submit_at(
     dispute: &ResidentAccountDisputeView,
     active: &ActiveDispute,

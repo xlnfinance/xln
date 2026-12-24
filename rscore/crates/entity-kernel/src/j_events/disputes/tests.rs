@@ -1037,3 +1037,109 @@ fn observed_counter_preserves_matching_and_unrelated_closes_without_a_wake() {
         );
     }
 }
+
+/// We (left) hold N4 of the peer. The chain shows a dispute from N3, whose body our state does not have.
+fn started_behind_our_proof(sender: String, counter: (Vec<u8>, [u8; 32])) -> Range {
+    // An open payment: without one the wallet closes with N4 at once and queues no answer.
+    let mut range = counter_range_at(101_000, &engine_body(9, vec![payment_clause([0x61; 32])]));
+    let mut event = started(sender, 3, false, &engine_body(7, Vec::new()));
+    (
+        event.starter_counter_arguments,
+        event.starter_counter_proofbody_hash,
+    ) = counter;
+    range.started(&event).expect("certified start");
+    range
+}
+
+/// The peer starts with an old state, so our answer and the exit with the old body are queued. Another device of
+/// ours answers first with a state that this wallet does not know, and then everybody else disappears.
+#[test]
+fn an_unknown_answer_replaces_the_queued_answer_and_the_exit_with_the_started_body() {
+    let zero = || Token::Uint(U256::zero());
+    let swap = Token::Tuple(vec![
+        zero(),
+        zero(),
+        Token::Uint(100.into()),
+        zero(),
+        Token::Uint(200.into()),
+    ]);
+    let mut swaps = clause(Vec::new(), Vec::new());
+    swaps.encoded_batch = ethabi::encode(&[Token::Tuple(vec![
+        Token::Array(Vec::new()),
+        Token::Array(vec![swap]),
+        Token::Array(Vec::new()),
+        Token::Array(Vec::new()),
+    ])]);
+    let answer = engine_body(8, vec![swaps]);
+    let mut range = started_behind_our_proof(peer(), (vec![0x12, 0x34], body_hash(&answer)));
+    let batch = range.batch();
+    assert_eq!(batch.counter_disputes[0].counter_nonce, U256::from(4_u8));
+    assert_eq!(batch.dispute_finalizations[0].final_nonce, 3.into());
+    let event = CounterDisputeRegisteredEvent {
+        metadata: metadata(10),
+        sender: owner(),
+        counterentity: peer(),
+        nonce: 5,
+        proposer_is_left: true,
+        proofbody_hash: body_hash(&answer),
+        counter_proofbody: event_body(&answer),
+    };
+    range
+        .apply(|state, context| apply_counter_dispute_registered(state, context, &event))
+        .expect("answer");
+    let batch = range.batch();
+    let times = batch
+        .dispute_finalizations
+        .iter()
+        .map(|exit| exit.submit_not_before_timestamp);
+    assert_eq!(times.collect::<Vec<_>>(), [Some(140)]);
+    // Same exact ABI vector as dispute-pending-exit.test.ts.
+    assert_eq!(
+        prefixed_hex(&Keccak256::digest(crate::encode_j_batch(&batch).unwrap())),
+        "0x4201b48bc49b26e0d6554228684f24102b9b79b00850afbd4fff859e84a23d94"
+    );
+    let hooks = &range.state.crontab.as_ref().expect("crontab").hooks;
+    assert_eq!(hooks.due(101_001).count(), 1);
+}
+
+/// A batch of ours that was dropped can leave the mark `finalizeQueued` behind, with nothing queued and no wake.
+#[test]
+fn the_exit_after_an_unknown_answer_asks_for_its_own_wake() {
+    let mut range = started_behind_our_proof(peer(), (Vec::new(), [0; 32]));
+    range.state.j_batch_state = Some(JBatchState::default());
+    range.state.crontab = Some(crate::CrontabState::default());
+    set_object_field(
+        range.view().active_dispute.as_mut().expect("active"),
+        "finalizeQueued",
+        CanonicalValue::Bool(true),
+    )
+    .expect("queued");
+    let answer = engine_body(8, Vec::new());
+    let event = CounterDisputeRegisteredEvent {
+        metadata: metadata(10),
+        sender: owner(),
+        counterentity: peer(),
+        nonce: 5,
+        proposer_is_left: true,
+        proofbody_hash: body_hash(&answer),
+        counter_proofbody: event_body(&answer),
+    };
+    range
+        .apply(|state, context| apply_counter_dispute_registered(state, context, &event))
+        .expect("answer");
+    assert_eq!(range.batch().dispute_finalizations.len(), 1);
+    let hooks = &range.state.crontab.as_ref().expect("crontab").hooks;
+    assert_eq!(hooks.due(101_001).count(), 1);
+}
+
+/// Only the side that did not start may answer, so a stronger proof of the peer is no way out of our own dispute.
+#[test]
+fn a_restored_starter_closes_its_unknown_start_although_it_holds_a_stronger_proof_of_the_peer() {
+    let batch = started_behind_our_proof(owner(), (Vec::new(), [0; 32])).batch();
+    assert!(batch.counter_disputes.is_empty());
+    let [exit] = batch.dispute_finalizations.as_slice() else {
+        panic!("one exit");
+    };
+    assert_eq!(exit.final_nonce, 3.into());
+    assert_eq!(exit.submit_not_before_timestamp, Some(150));
+}
