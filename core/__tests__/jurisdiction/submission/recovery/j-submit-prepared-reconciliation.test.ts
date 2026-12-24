@@ -553,6 +553,9 @@ test('the wallet learns the balance, the cost and why the sent batch does not ar
     reserveToReserve: [{ receivingEntity: counterentity, tokenId: 1, amount: 1n }] } };
   replica.state.jBatchState = waits;
   expect((await read()).price).toEqual({ ...market, later: [1_000_000n, 1_000_000n] });
+  // Moves that were signed before leave as their own transaction, not together with the ones that wait for a signature.
+  replica.state.jBatchState = { ...waits, recoveryBatches: [{ ...createEmptyBatch(), reserveToReserve: waits.batch.reserveToReserve }] };
+  expect((await read()).price).toEqual({ ...market, later: [1_000_000n, 1_000_000n, 1_000_000n] });
   const { sentBatch: _sent, ...unsent } = waits;
   replica.state.jBatchState = unsent;
   expect((await read()).price).toEqual({ ...market, later: [1_000_000n] });

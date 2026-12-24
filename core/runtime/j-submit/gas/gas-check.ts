@@ -71,7 +71,7 @@ const gasUnitsOf = (batches: readonly JBatch[]): bigint =>
     ? BigInt(BLOCKCHAIN.PROCESS_BATCH_GAS_LIMIT)
     : ORDINARY_GAS;
 
-/** One queue leaves in several transactions. The order that broadcasts them also counts them. */
+/** What one signature sends now leaves in several transactions. The order that broadcasts them also counts them. */
 const gasOfEach = ({ jBatchState, timestamp }: EntityState): bigint[] => {
   if (!jBatchState) return [];
   const sent = jBatchState.sentBatch ? [gasUnitsOf([jBatchState.sentBatch.batch])] : [];
