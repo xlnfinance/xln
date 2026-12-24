@@ -12,7 +12,7 @@
  */
 
 import type { AccountFrame, AccountTx, DebtForgiveness, SettlementDiff, SettlementWorkspace , AccountReplica } from '../../../../types/account';
-import type { EntityInput, EntityState , HashToSign } from '../../../types';
+import type { EntityCandidateEffect, EntityInput, EntityState , HashToSign } from '../../../types';
 import type { EntityTx } from '../../../../types/entity-tx';
 import { FailureDispositionError, haltRuntimeFailure, rejectFailure } from '../../../../protocol/errors/failure-taxonomy';
 import { prepareEntityTxState } from '../../../state-clone';
@@ -201,6 +201,7 @@ export async function handleSettlePropose(
   entityTx: Extract<EntityTx, { type: 'settle_propose' }>,
   _env: EntityRuntimeContext,
   mutableFrameState = false,
+  candidateEffects: EntityCandidateEffect[] = [],
 ): Promise<{ newState: EntityState; outputs: EntityInput[]; accountTxs: AccountTxTarget[] }> {
   const { continuation, counterpartyEntityId, executorIsLeft: execParam, memo, ops } = entityTx.data;
   const newState = prepareEntityTxState(entityState, mutableFrameState);
@@ -218,6 +219,10 @@ export async function handleSettlePropose(
     const { revision } = committed.workspace;
     addMessage(newState, `⏭️ Settlement propose skipped: workspace already exists (v${revision})`);
     settleLog.warn('propose.skip_workspace_exists', { counterparty: shortId(counterpartyEntityId), revision });
+    // The rest of the command stays, so nothing else tells the person that this withdrawal did not start.
+    candidateEffects.push({ kind: 'runtimeEvent', eventName: 'SettlementRefused', data: {
+      entityId: newState.entityId, counterpartyId: counterpartyEntityId, reason: 'workspace_exists',
+    } });
     return { newState, outputs, accountTxs };
   }
   assertNoPendingSettlementTransition(account);

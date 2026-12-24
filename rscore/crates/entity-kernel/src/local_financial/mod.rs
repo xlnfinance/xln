@@ -366,7 +366,14 @@ pub(crate) fn apply_local_entity_financial_txs_with_atomicity(
                 settlement::apply_execute(state, tx, account_views, &mut account_txs, &mut events)?
             }
             LocalEntityFinancialTx::SettlePropose(tx) => {
-                settlement::apply_propose(state, tx, account_views, &mut account_txs, &mut events)?
+                settlement::apply_propose(
+                    state,
+                    tx,
+                    account_views,
+                    &mut account_txs,
+                    &mut events,
+                    &mut outputs,
+                )?
             }
             LocalEntityFinancialTx::SettleReject(tx) => {
                 settlement::apply_reject(state, tx, account_views, &mut account_txs, &mut events)?

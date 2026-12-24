@@ -71,6 +71,8 @@ If the hub cannot or does not fulfill a pending `request_collateral` (reasons: `
 - Shifts `offdelta` back to the original requester up to `outstanding = feePaidUpfront - refundedAmount`.
 - When `nextRefunded === feePaidUpfront`, deletes `requestedRebalance`, `requestedRebalanceFeeState`, and `shadow.rebalance.submittedAtByToken` atomically so subsequent exposure can trigger a fresh request.
 
+The hub scheduler sends the refund itself: a request older than the hub's `rebalanceTimeoutMs` that got no deposit, while the hub has no free reserve of the token, gets `rebalance_refund` with reason `'timeout'` for the whole fee. It never refunds a request that it put into a batch itself or that was served in part; a deposit drafted by hand does not hold the refund back. The refund waits while the hub lacks the capacity to pay the fee back, or while more than half of the Account mempool is in use. A request that covers more than the hub owes keeps waiting until the hub owes more, and a token without a reference rate keeps waiting for a manual deposit.
+
 If the hub fails to deposit collateral or issue `rebalance_refund`, the creditor always retains unilateral on-chain dispute exit (`Court.sol`) over the full co-signed `AccountState` (while the small prepaid tariff itself remains an off-chain credit exposure until refunded or exited).
 
 ---

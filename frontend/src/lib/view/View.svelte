@@ -203,6 +203,12 @@
       toasts.error(reason ? `Payment failed: ${reason}` : 'Payment failed', 9000);
       return;
     }
+    if (event.name === 'SettlementRefused') {
+      toasts.error(event.data['reason'] === 'already_submitted'
+        ? 'The settlement was sent without the next step. The money is safe and goes to your reserve. Move it on from there.'
+        : 'The settlement did not start, so the money was not moved. It is safe in the account. If a batch is waiting, press Sign & Broadcast there. When the open settlement has ended, try again.', 9000);
+      return;
+    }
     const isSender = event.name === 'HtlcFinalized';
     const elapsedMsRaw = Number(event.data['finalizedInMs'] ?? event.data['elapsedMs'] ?? 0);
     const elapsedMs = Number.isFinite(elapsedMsRaw) && elapsedMsRaw > 0

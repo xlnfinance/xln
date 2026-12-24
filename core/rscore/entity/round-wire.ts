@@ -11,6 +11,7 @@ import { decodeRscoreCanonicalValue } from '../canonical-wire';
 
 type RscoreEntityOutput =
   | Readonly<{ kind: 'paymentFailed'; entityId: string; targetEntityId: string; tokenId: number; amount: bigint; reason: string }>
+  | Readonly<{ kind: 'settlementRefused'; entityId: string; counterpartyId: string; reason: string }>
   | Readonly<{
       kind: 'htlcInitiated'; entityId: string; fromEntity: string; toEntity: string;
       tokenId: number; amount: bigint; senderAmount: bigint; fee: bigint;
@@ -286,6 +287,11 @@ const entityOutput = (value: unknown): RscoreEntityOutput => {
       return { kind: 'paymentFailed', entityId: digest(row[1], 32, 'RSCORE_ENTITY_OUTPUT_ENTITY'),
         targetEntityId: digest(row[2], 32, 'RSCORE_ENTITY_OUTPUT_TARGET'), tokenId: integer(row[3], 'RSCORE_ENTITY_OUTPUT_TOKEN'),
         amount: BigInt(text(row[4], 'RSCORE_ENTITY_OUTPUT_AMOUNT')), reason: text(row[5], 'RSCORE_ENTITY_OUTPUT_REASON') };
+    }
+    case 10: {
+      const row = tuple(value, 4, 'RSCORE_ENTITY_SETTLEMENT_REFUSED');
+      return { kind: 'settlementRefused', entityId: digest(row[1], 32, 'RSCORE_ENTITY_OUTPUT_ENTITY'),
+        counterpartyId: digest(row[2], 32, 'RSCORE_ENTITY_OUTPUT_COUNTERPARTY'), reason: text(row[3], 'RSCORE_ENTITY_OUTPUT_REASON') };
     }
     default: throw new Error(`RSCORE_ENTITY_OUTPUT_TAG:${String(value[0])}`);
   }

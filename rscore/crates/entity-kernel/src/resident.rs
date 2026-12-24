@@ -4066,6 +4066,7 @@ fn apply_resident_entity_round_core_attempt(
     accumulated
         .routed_entity_outputs
         .append(&mut scheduled_outputs);
+    let mut scheduled_refunds = Vec::new();
     if scheduled_commands
         .iter()
         .any(|command| matches!(command, SchedulerCommand::HubRebalance))
@@ -4085,6 +4086,8 @@ fn apply_resident_entity_round_core_attempt(
                     owner_side: view.owner_side,
                     pending_frame: view.pending_frame,
                     settlement_transition_pending: view.settlement_transition_pending,
+                    queued_refunds: view.queued_refunds,
+                    mempool_headroom: view.mempool_headroom,
                     settlement_workspace: view.settlement_workspace,
                     requested_rebalance: view.requested_rebalance.into_iter().collect(),
                     fee_state: view
@@ -4096,6 +4099,8 @@ fn apply_resident_entity_round_core_attempt(
                                 crate::hub_rebalance::HubRebalanceFeeState {
                                     request_id: fee.request_id,
                                     fee_paid_upfront: fee.fee_paid_upfront,
+                                    requested_amount: fee.requested_amount,
+                                    requested_by_left: fee.requested_by_left,
                                     policy_version: fee.policy_version,
                                     requested_at: fee.requested_at,
                                     refund: fee.refund,
@@ -4160,6 +4165,7 @@ fn apply_resident_entity_round_core_attempt(
             .account_envelope_mutations
             .append(&mut rebalance.envelope_mutations);
         accumulated.outputs.append(&mut rebalance.effects);
+        scheduled_refunds = rebalance.refunds;
     }
     // The wake and the J range run before every input of the frame.
     let mut leading_touches = canonical_entity_tx_account_changes(wake_account_changes);
@@ -4194,6 +4200,8 @@ fn apply_resident_entity_round_core_attempt(
         context,
     )?;
     entity_apply_micros = entity_apply_micros.saturating_add(phase_started.elapsed().as_micros());
+    // TS queues the Account work of the wake itself behind the actions that the wake approved.
+    merge_proposal_work(&mut scheduled_transition.proposal_work, scheduled_refunds);
     // Wake is the canonical first EntityTx after physical Account ingress.
     // Keep its evidence before the untouched positional local/Account fold.
     for work in &scheduled_transition.proposal_work {
@@ -4653,6 +4661,12 @@ fn apply_resident_entity_round_core_attempt(
                     .remove(counterparty)?;
                 kernel.local_events.push(EntityFrameEvent::Status {
                     message: format!("Settlement continuation cleared: {reason}"),
+                });
+                // Two proposals can cross on the way, and the peer may clear ours: the person learns that the withdrawal is over.
+                kernel.outputs.push(EntityKernelOutput::SettlementRefused {
+                    entity_id: kernel.state.entity_id.clone(),
+                    counterparty_id: counterparty.clone(),
+                    reason: reason.replace(' ', "_"),
                 });
             }
             crate::local_financial::ContinuationDisposition::Execute => {

@@ -376,6 +376,27 @@ const accountCounterparty = (fromEntityId: string, toEntityId: string, viewedEnt
   return toEntityId || fromEntityId || undefined;
 };
 
+/** A hub that could not lock the money in time gave the prepaid fee back. */
+const eventFromFeeRefund = (
+  journal: PersistedActivityJournal,
+  index: number,
+  data: RawRecord,
+  direction: ActivityDirection,
+  base: Pick<RuntimeActivityEvent, 'entityId' | 'counterpartyId'>,
+): RuntimeActivityEvent => makeEvent(journal, index, {
+  kind: 'offchain',
+  type: 'account',
+  source: 'runtime_input',
+  direction,
+  title: 'Deposit fee returned',
+  subtitle: `${bigintText(data['amount']) ?? '0'} token ${numberValue(data['requestTokenId']) ?? '?'}`,
+  status: 'returned',
+  ...base,
+  tokenId: numberValue(data['requestTokenId']),
+  amount: bigintText(data['amount']),
+  rawType: 'rebalance_refund',
+});
+
 const eventFromAccountFrameTx = (
   journal: PersistedActivityJournal,
   index: number,
@@ -505,6 +526,8 @@ const eventFromAccountFrameTx = (
         amount: bigintText(data['amount']),
         rawType: txType,
       });
+    case 'rebalance_refund':
+      return eventFromFeeRefund(journal, index, data, direction, base);
     default:
       return eventFromLending(journal, index, txType, data, inputEntityId, viewedEntityId) ?? makeEvent(journal, index, {
         kind: normalizeKind(txType),
@@ -676,6 +699,8 @@ const eventFromLog = (
         ? 'finalized'
         : message === 'HtlcFailed'
           ? 'failed'
+          : message === 'SettlementRefused'
+          ? String(data['reason'] ?? '')
           : log.level === 'error'
             ? 'error'
             : log.level === 'warn'
@@ -687,7 +712,8 @@ const eventFromLog = (
     source: 'runtime_log',
     direction,
     title,
-    subtitle: `${log.category}/${log.level}${data['blockNumber'] !== undefined ? `, J#${numberValue(data['blockNumber'])}` : ''}${data['amount'] !== undefined || data['amountPaid'] !== undefined || data['amountForgiven'] !== undefined ? `, ${bigintText(data['amount'] ?? data['amountPaid'] ?? data['amountForgiven'])} token ${numberValue(data['tokenId']) ?? '?'}` : ''}`,
+    // The wallet finds the ended move by this line: the settlement records name their Account in the same words.
+    subtitle: message === 'SettlementRefused' ? `Account ${shortId(data['counterpartyId'])}` : `${log.category}/${log.level}${data['blockNumber'] !== undefined ? `, J#${numberValue(data['blockNumber'])}` : ''}${data['amount'] !== undefined || data['amountPaid'] !== undefined || data['amountForgiven'] !== undefined ? `, ${bigintText(data['amount'] ?? data['amountPaid'] ?? data['amountForgiven'])} token ${numberValue(data['tokenId']) ?? '?'}` : ''}`,
     status,
     entityId: viewedEntityId || sourceEntityId || normalizeId(log.entityId),
     counterpartyId: direction === 'in' ? sourceEntityId : targetEntityId || undefined,

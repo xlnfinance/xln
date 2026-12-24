@@ -1,3 +1,4 @@
+import { LIMITS } from '../../config/constants';
 import { asTokenId } from '../../protocol/units';
 import type { AccountReplica, SettlementOp } from '../../types/account';
 import type { EntityInput, EntityState } from '../types';
@@ -5,6 +6,7 @@ import type { EntityRuntimeContext } from '../runtime-context';
 import type { EntityTx } from '../../types/entity-tx';
 import { isLeftEntity } from '../id';
 import { getEntityLeaderState } from '../consensus/leader';
+import { accountMempoolHeadroom } from '../../account/input/mempool';
 import { deriveDelta } from '../../account/utils';
 import { normalizeRebalanceMatchingStrategy } from '../../extensions/rebalance/policy';
 import { entityTokenUsdAnchors, type EntityTokenUsdAnchors } from '../../jurisdiction/machine/jurisdiction-runtime';
@@ -114,6 +116,50 @@ const rebalanceAccounts = (state: EntityState): Array<[string, AccountReplica]> 
     return (account.status ?? 'active') === 'active' ? [[accountId, account] as [string, AccountReplica]] : [];
   });
 
+const hasQueuedRefund = (account: AccountReplica, tokenId: number): boolean =>
+  [...account.mempool, ...(account.pendingFrame?.accountTxs ?? [])]
+    .some(tx => tx.type === 'rebalance_refund' && tx.data.requestTokenId === tokenId);
+
+/**
+ * docs/rebalance.md 3.2: a hub that cannot lock the money in time gives the whole prepaid fee back.
+ * The full refund also ends the request, so the next debt can ask again.
+ */
+const refundOverdueRequest = (run: RebalanceRun, counterpartyId: string, tokenId: number): void => {
+  const account = run.replica.state.accounts.get(counterpartyId);
+  const feeState = account?.state.requestedRebalanceFeeState.get(tokenId);
+  const delta = account?.state.deltas.get(tokenId);
+  if (!account || !feeState || !delta) throw new Error(`REBALANCE_TARGET_STATE_CHANGED:${counterpartyId}:${tokenId}`);
+  const hubIsLeft = isLeftEntity(run.hubId, counterpartyId);
+  const timeoutMs = run.replica.state.hubRebalanceConfig?.rebalanceTimeoutMs;
+  if (timeoutMs === undefined || run.now < feeState.requestedAt + timeoutMs) return;
+  // A hub is also a customer of another hub, and nobody refunds its own request.
+  if (feeState.requestedByLeft === hubIsLeft) return;
+  // A request that got a part of its deposit used the fee, and its rest goes on waiting.
+  if (account.state.requestedRebalance.get(tokenId) !== feeState.requestedAmount) return;
+  const amount = feeState.feePaidUpfront;
+  // The fee is paid in the token of the request. Without capacity the refund waits for a later tick.
+  if (amount <= 0n || deriveDelta(delta, hubIsLeft).outCapacity < amount) return;
+  // A silent peer can fill the mempool, and one transaction too many fails the whole wake of the hub.
+  if (accountMempoolHeadroom(account) < LIMITS.ACCOUNT_MEMPOOL_SIZE / 2) return;
+  if (!run.execution.accountTxs) throw new Error('SCHEDULED_WAKE_ACCOUNT_TX_SINK_REQUIRED');
+  run.execution.accountTxs.push({
+    accountId: counterpartyId,
+    tx: {
+      type: 'rebalance_refund',
+      data: { requestId: feeState.requestId, requestTokenId: asTokenId(tokenId), amount, reason: 'timeout' },
+    },
+  });
+  run.debug({
+    step: 2,
+    status: 'ok',
+    event: 'request_refund_queued',
+    counterpartyId,
+    tokenId,
+    requestId: feeState.requestId,
+    amount: String(amount),
+  });
+};
+
 const validateR2CRequestPolicy = (
   run: RebalanceRun,
   account: AccountReplica,
@@ -144,6 +190,8 @@ const validateR2CRequestPolicy = (
   // again; only finalized Account state or an explicit drop clears this
   // marker and permits a new economic operation.
   if (submittedAt > 0) return null;
+  // A refund on its way ends this request, so a deposit now would be a gift.
+  if (hasQueuedRefund(account, tokenId)) return null;
   // INVARIANT: the hub deposits collateral on its own only for an anchored
   // token; a request in an unanchored token waits for a manual deposit.
   if (run.anchorOf(asTokenId(tokenId)).kind !== 'anchored') {
@@ -240,6 +288,7 @@ const fundR2CTarget = (
       tokenId: target.tokenId,
       requestedAmount: String(target.amount),
     });
+    refundOverdueRequest(run, target.counterpartyId, target.tokenId);
     return null;
   }
   effectiveReserves.set(target.tokenId, reserve - amount);

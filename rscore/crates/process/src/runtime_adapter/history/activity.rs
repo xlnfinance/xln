@@ -49,7 +49,11 @@ fn classify(raw: &str) -> (&'static str, &'static str) {
         (key.contains("payment"), "payment"),
         (key.contains("htlc"), "htlc"),
         (key.contains("settle"), "settlement"),
-        (key.contains("account"), "account"),
+        // The wallet shows a returned deposit fee as a record of its Account.
+        (
+            key.contains("account") || key == "rebalance_refund",
+            "account",
+        ),
         (key.contains("jbatch") || key.contains("j_batch"), "j_batch"),
         (key.contains("jevent") || key.contains("j_event"), "j_event"),
         (key.contains("error") || key.contains("failed"), "error"),
@@ -102,10 +106,11 @@ fn input_event(
     if !cp.is_empty() {
         event["counterpartyId"] = json!(cp);
     }
-    for key in ["tokenId", "giveTokenId", "wantTokenId"] {
+    // A returned deposit fee names its token in requestTokenId.
+    for key in ["tokenId", "giveTokenId", "wantTokenId", "requestTokenId"] {
         if data[key].is_number() {
             event[match key {
-                "giveTokenId" => "tokenId",
+                "giveTokenId" | "requestTokenId" => "tokenId",
                 "wantTokenId" => "quoteTokenId",
                 _ => key,
             }] = data[key].clone();

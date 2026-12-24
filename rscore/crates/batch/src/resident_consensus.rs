@@ -12,9 +12,9 @@ use std::sync::Arc;
 
 use num_bigint::{BigInt, Sign};
 use xln_rscore_engine::{
-    AccountConsensus, AccountProposalSelection, AccountTx, CanonicalValue, PullLockPreflight, Side,
-    SigningIdentity, SwapMarketPolicy, SwapOfferSnapshot, TokenId, address_of_private_key,
-    propose_account_frame_with_selection,
+    ACCOUNT_MEMPOOL_SIZE, AccountConsensus, AccountProposalSelection, AccountTx, CanonicalValue,
+    PullLockPreflight, Side, SigningIdentity, SwapMarketPolicy, SwapOfferSnapshot, TokenId,
+    address_of_private_key, propose_account_frame_with_selection,
 };
 use xln_rscore_protocol::JS_MAX_SAFE_INTEGER;
 
@@ -222,6 +222,8 @@ pub struct ResidentAccountFinancialView {
 pub struct ResidentHubRebalanceFeeState {
     pub request_id: String,
     pub fee_paid_upfront: BigInt,
+    pub requested_amount: BigInt,
+    pub requested_by_left: bool,
     pub policy_version: u64,
     pub requested_at: u64,
     pub refund: bool,
@@ -236,6 +238,10 @@ pub struct ResidentHubRebalanceAccountView {
     pub active: bool,
     pub pending_frame: bool,
     pub settlement_transition_pending: bool,
+    /// Requests whose refund waits in the mempool or in the pending frame.
+    pub queued_refunds: BTreeSet<TokenId>,
+    /// Free places for optional local work (TS `accountMempoolHeadroom`).
+    pub mempool_headroom: usize,
     pub settlement_workspace: Option<CanonicalValue>,
     pub requested_rebalance: Vec<(TokenId, BigInt)>,
     pub requested_fee_state: Vec<(TokenId, ResidentHubRebalanceFeeState)>,
@@ -1617,7 +1623,7 @@ impl ResidentConsensusEngine {
                 .collect(),
             |account_id, account, _, ()| {
                 let state = account.replica().state();
-                let settlement_transition_pending = account
+                let queued = account
                     .mempool()
                     .iter()
                     .chain(
@@ -1626,7 +1632,19 @@ impl ResidentConsensusEngine {
                             .into_iter()
                             .flat_map(|pending| pending.frame.txs.iter()),
                     )
+                    .collect::<Vec<_>>();
+                let settlement_transition_pending = queued
+                    .iter()
                     .any(|tx| matches!(tx, AccountTx::SettleTransition { .. }));
+                let queued_refunds = queued
+                    .iter()
+                    .filter_map(|tx| match tx {
+                        AccountTx::RebalanceRefund {
+                            request_token_id, ..
+                        } => Some(*request_token_id),
+                        _ => None,
+                    })
+                    .collect();
                 let requested_rebalance = state
                     .requested_rebalance_entries()
                     .map_err(|error| state_error(account_id, &error))?;
@@ -1640,6 +1658,8 @@ impl ResidentConsensusEngine {
                             ResidentHubRebalanceFeeState {
                                 request_id: fee.request_id,
                                 fee_paid_upfront: fee.fee_paid_upfront,
+                                requested_amount: fee.requested_amount,
+                                requested_by_left: fee.requested_by_left,
                                 policy_version: fee.policy_version,
                                 requested_at: fee.requested_at,
                                 refund: fee.refund.is_some(),
@@ -1655,6 +1675,8 @@ impl ResidentConsensusEngine {
                     active: crate::consensus::active(account)?,
                     pending_frame: account.pending().is_some(),
                     settlement_transition_pending,
+                    queued_refunds,
+                    mempool_headroom: ACCOUNT_MEMPOOL_SIZE.saturating_sub(queued.len()),
                     settlement_workspace: state.settlement_workspace().cloned(),
                     requested_rebalance,
                     requested_fee_state,

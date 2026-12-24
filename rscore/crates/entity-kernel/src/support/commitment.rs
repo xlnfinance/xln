@@ -912,6 +912,16 @@ pub fn canonical_entity_kernel_output(
             ("amount", CanonicalValue::BigInt(amount.clone())),
             ("reason", text(reason)),
         ]),
+        EntityKernelOutput::SettlementRefused {
+            entity_id,
+            counterparty_id,
+            reason,
+        } => object(vec![
+            ("kind", text("settlementRefused")),
+            ("entityId", text(entity_id)),
+            ("counterpartyId", text(counterparty_id)),
+            ("reason", text(reason)),
+        ]),
         EntityKernelOutput::HtlcFailed {
             entity_id,
             hashlock,

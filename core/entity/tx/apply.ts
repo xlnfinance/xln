@@ -367,7 +367,8 @@ const entityTxDispatchers: EntityTxDispatcherMap = {
   j_abort_sent_batch: (env, state, tx, options) => handleJAbortSentBatch(state, tx, env, options?.mutableFrameState),
   j_clear_batch: (env, state, tx, options) => handleJClearBatch(state, tx, env, options?.mutableFrameState),
   mintReserves: (env, state, tx, options) => handleMintReserves(state, tx, env, options?.mutableFrameState),
-  settle_propose: (env, state, tx, options) => handleSettlePropose(state, tx, env, options?.mutableFrameState),
+  settle_propose: (env, state, tx, options) =>
+    handleSettlePropose(state, tx, env, options?.mutableFrameState, options?.candidateEffects ?? []),
   settle_update: (env, state, tx, options) => handleSettleUpdate(state, tx, env, options?.mutableFrameState),
   settle_approve: handleSettleApproveEntityTx,
   settle_execute: (env, state, tx, options) => handleSettleExecute(state, tx, env, options?.mutableFrameState),

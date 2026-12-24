@@ -11,6 +11,7 @@ import { computeCanonicalEntityConsensusStateHash } from '../../../entity/consen
 import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import { getEntityAccountForWrite } from '../../../entity/state/persistent-account-map';
 import { handleSettleApprove, handleSettleExecute } from '../../../entity/tx/handlers/payments/settle';
+import { applyEntityTx } from '../../../entity/tx/apply';
 import { applyDebtCreated } from '../../../entity/tx/j-events-observations/debt';
 import type { PendingSettlementContinuation } from '../../../types/entity-tx';
 import { createSettlementWorkspaceHash } from '../../../account/tx/handlers/settlement/transition';
@@ -227,6 +228,52 @@ test('stale-hanko settle_execute defers atomically without queuing dependent r2r
       { receivingEntity: right.entityId, tokenId: 2, amount: 100n },
     ]);
     expect(applied.workingReplica.state.settlementContinuations?.has(right.entityId)).toBe(false);
+  });
+});
+
+// Parity: the_stored_workspace_answers_before_the_request_is_read (settlement_receipt.rs).
+test('a withdrawal that cannot start, or whose settlement was replaced, is reported to the person', async () => {
+  await withReadySettlement(async (left, right) => {
+    const baseReplica = [...left.env.state.eReplicas.values()].find(row => row.entityId === left.entityId)!;
+    const env = {
+      ...left.env,
+      accountAuthorityExecutionMode: undefined,
+      accountAuthorityEntityStageProvider: undefined,
+    };
+    const refused = (reason: string) => ({
+      kind: 'runtimeEvent' as const, eventName: 'SettlementRefused',
+      data: { entityId: left.entityId, counterpartyId: right.entityId, reason },
+    });
+    const proposed = await applyEntityTx(env, createEntityFrameCandidateState(baseReplica.state), {
+      type: 'settle_propose',
+      data: {
+        counterpartyEntityId: right.entityId,
+        ops: [{ type: 'c2r', tokenId: 1, amount: 1n }],
+        continuation: { actions: [], broadcast: true },
+      },
+    });
+    expect(proposed.skippedError).toBeUndefined();
+    expect(proposed.accountTxs).toHaveLength(0);
+    expect(proposed.newState.settlementContinuations?.has(right.entityId) ?? false).toBe(false);
+    expect(proposed.candidateEffects).toEqual([refused('workspace_exists')]);
+
+    // Both sides proposed at once and the settlement of the other side was committed.
+    const crossed = await applyEntityInput(env, {
+      ...baseReplica,
+      state: {
+        ...baseReplica.state,
+        settlementContinuations: new Map([
+          [right.entityId, { workspaceHash: `0x${'77'.repeat(32)}`, actions: [], broadcast: true }],
+        ]),
+      },
+    }, {
+      entityId: left.entityId,
+      signerId: left.signerId,
+      entityTxs: [{ type: 'chat' as const, data: { from: left.signerId, message: 'wake' } }],
+    });
+    expect(crossed.outcome.kind).toBe('committed');
+    expect(crossed.workingReplica.state.settlementContinuations?.has(right.entityId) ?? false).toBe(false);
+    expect(crossed.candidateEffects).toContainEqual(refused('workspace_changed'));
   });
 });
 

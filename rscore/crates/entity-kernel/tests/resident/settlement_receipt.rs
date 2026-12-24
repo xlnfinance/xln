@@ -730,6 +730,7 @@ fn an_account_opened_in_this_frame_answers_the_next_command() {
 
 /// The state of the settlement decides first. A wrong hash in the request matters only while the
 /// workspace can still be signed, and a damaged stored one is never blamed on the request.
+/// The person learns which withdrawal ended.
 #[test]
 fn the_stored_workspace_answers_before_the_request_is_read() {
     let mut ready = Ready::new();
@@ -745,10 +746,32 @@ fn the_stored_workspace_answers_before_the_request_is_read() {
         request("settle_approve", "workspaceHash", "0x12".into()),
         request("settle_propose", "ops", serde_json::json!([])),
     ];
-    for request in &requests {
-        let result = ready.round(serde_json::json!([]), vec![vec![request.clone()]]);
-        let events = format!("{:?}", result.expect("skipped").entity_frame_events);
+    // The stored intent of the submitted settlement ends in the same frame.
+    let refusals = [
+        vec!["already_submitted"],
+        vec!["workspace_exists", "already_submitted"],
+    ];
+    for (request, expected) in requests.iter().zip(refusals) {
+        let result = ready
+            .round(serde_json::json!([]), vec![vec![request.clone()]])
+            .expect("skipped");
+        let events = format!("{:?}", result.entity_frame_events);
         assert!(events.contains("skipped"), "{events}");
+        let refused = result.outputs.iter().filter_map(|output| match output {
+            EntityKernelOutput::SettlementRefused {
+                entity_id,
+                counterparty_id,
+                reason,
+            } => {
+                assert_eq!(
+                    (entity_id, counterparty_id),
+                    (&ready.owner.to_string(), &peer)
+                );
+                Some(reason.as_str())
+            }
+            _ => None,
+        });
+        assert_eq!(refused.collect::<Vec<_>>(), expected);
     }
     ready.workspace["workspaceHash"] = format!("0x{}", "ab".repeat(32)).into();
     for request in requests {

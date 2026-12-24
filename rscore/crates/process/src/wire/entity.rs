@@ -1031,6 +1031,16 @@ fn entity_output(value: &EntityKernelOutput) -> Result<AbiValue, ProcessError> {
             AbiValue::Text(amount.to_string()),
             AbiValue::Text(reason.clone()),
         ],
+        EntityKernelOutput::SettlementRefused {
+            entity_id,
+            counterparty_id,
+            reason,
+        } => vec![
+            AbiValue::Integer(10),
+            AbiValue::Bytes(fixed_hex_bytes(entity_id, 32, "entityId")?),
+            AbiValue::Bytes(fixed_hex_bytes(counterparty_id, 32, "counterpartyId")?),
+            AbiValue::Text(reason.clone()),
+        ],
         EntityKernelOutput::HtlcFailed {
             entity_id,
             hashlock,

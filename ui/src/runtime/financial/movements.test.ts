@@ -137,6 +137,60 @@ test('a withdrawal is one money row that follows its batch to the chain transact
   expect(money([processed, sent, withdraw, earlier]).map(row => row.state)).toEqual(['not sent yet']);
 });
 
+test('a move out of an account that the Runtime ended says where the money is', () => {
+  const move = (id: string, height: number): RuntimeActivityEvent => ({
+    ...swap('swap'), id, height, type: 'settlement', title: 'Settlement propose', status: 'settle_propose', rawType: 'settle_propose',
+    direction: 'neutral', counterpartyId: 'hub', orderId: undefined, quoteTokenId: undefined, quoteAmount: undefined,
+  });
+  const refused = (height: number, status: string): RuntimeActivityEvent => ({
+    ...move(`refused-${height}`, height), source: 'runtime_log', title: 'SettlementRefused', rawType: 'SettlementRefused', status, amount: undefined,
+  });
+  const money = (events: RuntimeActivityEvent[]) => walletMovements(events, 'self', ['hub']).filter(row => !row.technical)
+    .map(row => [row.id, row.tone, row.state]);
+  // The second command met the settlement of the first one, which goes on.
+  expect(money([refused(9, 'workspace_exists'), move('second', 9), move('first', 7)])).toEqual([
+    ['second', 'failed', 'not moved'], ['first', 'pending', 'not sent yet'],
+  ]);
+  expect(money([refused(9, 'workspace_changed'), move('first', 7)])).toEqual([['first', 'failed', 'not moved']]);
+  expect(money([refused(9, 'already_submitted'), move('first', 7)])).toEqual([['first', 'failed', 'stopped in reserve']]);
+  // The open settlement can wait in the person's own batch, and then only the person ends the wait.
+  const [second] = walletMovements([refused(9, 'workspace_exists'), move('second', 9)], 'self', ['hub']);
+  expect(second?.detail).toContain('press Sign & send there');
+});
+
+test('a settlement that ended with one hub leaves the withdrawal from another hub alone', () => {
+  const user = `0x${'11'.repeat(32)}`;
+  const hub = `0x${'22'.repeat(32)}`;
+  const otherHub = `0x${'33'.repeat(32)}`;
+  const withdrawal = { type: 'settle_propose', data: {
+    counterpartyEntityId: hub, ops: [{ type: 'c2r', tokenId: 1, amount: 5n }],
+    continuation: { actions: [{ type: 'r2e', receivingEntity: `0x${'00'.repeat(12)}${'ab'.repeat(20)}` }] },
+  } };
+  const rows = (height: number, entityTxs: unknown[], logs: unknown[]) => buildRuntimeActivityEvents({
+    height, timestamp: height * 100, logs, runtimeInput: { runtimeTxs: [], entityInputs: [{ entityId: user, entityTxs }] },
+  } as unknown as Parameters<typeof buildRuntimeActivityEvents>[0], { entityId: user });
+  const stateAfterEndAt = (counterpartyId: string) => walletMovements([
+    ...rows(9, [], [{ id: 1, timestamp: 900, level: 'info', category: 'system', message: 'SettlementRefused',
+      data: { entityId: user, counterpartyId, reason: 'workspace_missing' } }]),
+    ...rows(7, [withdrawal], []),
+  ], user, [hub, otherHub]).map(row => row.state);
+  expect(stateAfterEndAt(otherHub)).toEqual(['not sent yet']);
+  expect(stateAfterEndAt(hub)).toEqual(['not moved']);
+});
+
+test('a returned deposit fee is a money row that says what happened', () => {
+  const user = `0x${'11'.repeat(32)}`;
+  const hub = `0x${'22'.repeat(32)}`;
+  const accountTxs = [{ type: 'rebalance_refund', data: { requestId: 'request', requestTokenId: 1, amount: 5n, reason: 'timeout' } }];
+  const runtimeInput = { runtimeTxs: [], entityInputs: [{ entityId: user, entityTxs: [
+    { type: 'accountInput', data: { fromEntityId: hub, toEntityId: user, proposal: { frame: { accountTxs } } } },
+  ] }] };
+  const journal = { height: 7, timestamp: 700, logs: [], runtimeInput } as unknown as Parameters<typeof buildRuntimeActivityEvents>[0];
+  const [row] = walletMovements(buildRuntimeActivityEvents(journal, { entityId: user }), user, [hub]);
+  expect(row).toMatchObject({ title: 'Deposit fee returned', direction: 'in', amount: 5n, tokenId: 1, technical: false, state: 'returned' });
+  expect(row?.detail).toContain('gave the fee back');
+});
+
 test('protocol records are technical; money keeps its fee and note', () => {
   const sent: RuntimeActivityEvent = {
     ...swap('swap'), id: 'pay', hash: 'h', type: 'htlc', rawType: 'HtlcInitiated', source: 'runtime_log', status: 'initiated',

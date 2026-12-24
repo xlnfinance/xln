@@ -82,6 +82,7 @@ fn log(event: &EntityKernelOutput, index: usize, timestamp: u64) -> Result<Optio
         "htlcForwardAccepted" => "HtlcForwardAccepted",
         "htlcFailed" => "HtlcFailed",
         "paymentFailed" => "PaymentFailed",
+        "settlementRefused" => "SettlementRefused",
         "htlcReceived" => "HtlcReceived",
         "htlcFinalized" => "HtlcFinalized",
         "swapMatched" => "SwapMatched",

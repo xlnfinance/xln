@@ -691,6 +691,12 @@ pub enum EntityKernelOutput {
         amount: BigInt,
         reason: String,
     },
+    /// A withdrawal that did not start, or that its peer ended before it left the Account.
+    SettlementRefused {
+        entity_id: String,
+        counterparty_id: String,
+        reason: String,
+    },
     HtlcFailed {
         entity_id: String,
         hashlock: String,
@@ -744,6 +750,7 @@ impl EntityKernelOutput {
             | Self::HtlcForwardAccepted { .. }
             | Self::HtlcFailed { .. }
             | Self::PaymentFailed { .. }
+            | Self::SettlementRefused { .. }
             | Self::HtlcReceived { .. }
             | Self::HtlcFinalized { .. }
             | Self::SwapMatched { .. } => true,

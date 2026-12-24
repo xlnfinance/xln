@@ -1,8 +1,10 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ethabi::ethereum_types::U256;
 use num_bigint::{BigInt, Sign};
-use xln_rscore_engine::{Delta, Side, TokenId};
+use xln_rscore_engine::{
+    ACCOUNT_MEMPOOL_SIZE, AccountTx, Delta, RebalanceRefundReason, Side, TokenId,
+};
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
 
 use crate::j_batch::{
@@ -10,8 +12,9 @@ use crate::j_batch::{
     scheduled_batch_room,
 };
 use crate::{
-    AccountEnvelopeMutation, CanonicalEntityTx, EntityKernelError, EntityKernelOutput,
-    EntityStateSlice, EntityTokenUsdAnchors, EntityTxKind, LocalEntityOutput, LocalEntityOutputTx,
+    AccountEnvelopeMutation, AccountProposalWork, CanonicalEntityTx, EntityKernelError,
+    EntityKernelOutput, EntityStateSlice, EntityTokenUsdAnchors, EntityTxKind, LocalEntityOutput,
+    LocalEntityOutputTx,
 };
 
 /// Above the normal 12-block finality of Ethereum, so a batch that is only waiting for its blocks is left alone.
@@ -23,6 +26,8 @@ const HUB_MAX_C2R_PER_TICK: usize = 10;
 pub(crate) struct HubRebalanceFeeState {
     pub(crate) request_id: String,
     pub(crate) fee_paid_upfront: BigInt,
+    pub(crate) requested_amount: BigInt,
+    pub(crate) requested_by_left: bool,
     pub(crate) policy_version: u64,
     pub(crate) requested_at: u64,
     pub(crate) refund: bool,
@@ -35,6 +40,10 @@ pub(crate) struct HubRebalanceAccountView {
     pub(crate) owner_side: Side,
     pub(crate) pending_frame: bool,
     pub(crate) settlement_transition_pending: bool,
+    /// Requests whose refund waits in the mempool or in the pending frame.
+    pub(crate) queued_refunds: BTreeSet<TokenId>,
+    /// Free places for optional local work (TS `accountMempoolHeadroom`).
+    pub(crate) mempool_headroom: usize,
     pub(crate) settlement_workspace: Option<CanonicalValue>,
     pub(crate) requested_rebalance: BTreeMap<TokenId, BigInt>,
     pub(crate) fee_state: BTreeMap<TokenId, HubRebalanceFeeState>,
@@ -47,6 +56,7 @@ pub(crate) struct HubRebalanceResult {
     pub(crate) outputs: Vec<LocalEntityOutput>,
     pub(crate) envelope_mutations: Vec<(String, AccountEnvelopeMutation)>,
     pub(crate) effects: Vec<EntityKernelOutput>,
+    pub(crate) refunds: Vec<AccountProposalWork>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -281,12 +291,107 @@ fn delta_parts(delta: &Delta, side: Side) -> (BigInt, BigInt, BigInt) {
     }
 }
 
+/// The age at which a request without a deposit gets its fee back (TS `rebalanceTimeoutMs`).
+fn refund_timeout_ms(state: &EntityStateSlice) -> Result<Option<u64>, EntityKernelError> {
+    let Some(config) = state.hub_rebalance_config.as_ref() else {
+        return Ok(None);
+    };
+    let Some(value) = field(object(config, "OBJECT")?, "rebalanceTimeoutMs") else {
+        return Ok(None);
+    };
+    let timeout = match value {
+        CanonicalValue::Number(value) => value.as_str().parse::<u64>().ok(),
+        _ => None,
+    };
+    if timeout.is_none() {
+        return Err(EntityKernelError::HubRebalanceConfigInvalid {
+            detail: "REBALANCE_TIMEOUT_MS".into(),
+        });
+    }
+    Ok(timeout)
+}
+
+/// docs/rebalance.md 3.2: a hub that cannot lock the money in time gives the whole prepaid fee back.
+/// The full refund also ends the request, so the next debt can ask again.
+fn refund_overdue_request(
+    state: &EntityStateSlice,
+    view: &HubRebalanceAccountView,
+    token_id: TokenId,
+    effects: &mut Vec<EntityKernelOutput>,
+) -> Result<Option<AccountProposalWork>, EntityKernelError> {
+    let fee = view.fee_state.get(&token_id);
+    let (Some(fee), Some(delta)) = (fee, view.deltas.get(&token_id)) else {
+        return Err(EntityKernelError::local(
+            "hubRebalance",
+            format!(
+                "REBALANCE_TARGET_STATE_CHANGED:{}:{}",
+                view.account_id,
+                token_id.get()
+            ),
+        ));
+    };
+    let Some(timeout_ms) = refund_timeout_ms(state)? else {
+        return Ok(None);
+    };
+    if state.timestamp < fee.requested_at.saturating_add(timeout_ms) {
+        return Ok(None);
+    }
+    // A hub is also a customer of another hub, and nobody refunds its own request.
+    if fee.requested_by_left == (view.owner_side == Side::Left) {
+        return Ok(None);
+    }
+    // A request that got a part of its deposit used the fee, and its rest goes on waiting.
+    if view.requested_rebalance.get(&token_id) != Some(&fee.requested_amount) {
+        return Ok(None);
+    }
+    let amount = fee.fee_paid_upfront.clone();
+    // The fee is paid in the token of the request. Without capacity the refund waits for a later tick.
+    if amount <= BigInt::from(0_u8) || delta.perspective(view.owner_side).out_capacity < amount {
+        return Ok(None);
+    }
+    // A silent peer can fill the mempool, and one transaction too many fails the whole wake of the hub.
+    if view.mempool_headroom < ACCOUNT_MEMPOOL_SIZE / 2 {
+        return Ok(None);
+    }
+    effects.push(diagnostic(
+        state,
+        2,
+        "ok",
+        "request_refund_queued",
+        vec![
+            (
+                "counterpartyId".into(),
+                CanonicalValue::String(view.account_id.clone()),
+            ),
+            (
+                "tokenId".into(),
+                CanonicalValue::Number(CanonicalNumber::from_u32(u32::from(token_id.get()))),
+            ),
+            (
+                "requestId".into(),
+                CanonicalValue::String(fee.request_id.clone()),
+            ),
+            ("amount".into(), CanonicalValue::String(amount.to_string())),
+        ],
+    ));
+    Ok(Some(AccountProposalWork {
+        account_id: view.account_id.clone(),
+        txs: vec![AccountTx::RebalanceRefund {
+            request_id: fee.request_id.clone(),
+            request_token_id: token_id,
+            amount,
+            reason: RebalanceRefundReason::Timeout,
+        }],
+    }))
+}
+
 fn collect_r2c_targets(
     state: &EntityStateSlice,
     views: &[HubRebalanceAccountView],
     strategy: MatchingStrategy,
     usd_anchors: &EntityTokenUsdAnchors,
     effects: &mut Vec<EntityKernelOutput>,
+    refunds: &mut Vec<AccountProposalWork>,
 ) -> Result<Vec<R2cTarget>, EntityKernelError> {
     let mut targets = Vec::new();
     for view in views {
@@ -349,6 +454,10 @@ fn collect_r2c_targets(
             // bilateral AccountSettled claim is delayed. Sent-batch recovery
             // retries the sealed batch; finality or explicit drop clears this.
             if submitted_at > 0 {
+                continue;
+            }
+            // A refund on its way ends this request, so a deposit now would be a gift.
+            if view.queued_refunds.contains(token_id) {
                 continue;
             }
             // INVARIANT: the hub deposits collateral on its own only for an
@@ -477,7 +586,7 @@ fn collect_r2c_targets(
                 vec![
                     (
                         "counterpartyId".into(),
-                        CanonicalValue::String(target.account_id),
+                        CanonicalValue::String(target.account_id.clone()),
                     ),
                     (
                         "tokenId".into(),
@@ -491,6 +600,11 @@ fn collect_r2c_targets(
                     ),
                 ],
             ));
+            let view = views
+                .iter()
+                .find(|view| view.account_id == target.account_id)
+                .expect("a target comes from its view");
+            refunds.extend(refund_overdue_request(state, view, target.token_id, effects)?);
             continue;
         }
         reserves.insert(target.token_id.get(), reserve - &amount);
@@ -705,7 +819,15 @@ pub(crate) fn apply_hub_rebalance(
     let can_fund = can_touch_batch && lane.recovery_batches.is_empty();
     let mut envelope_mutations = Vec::new();
     let mut effects = Vec::new();
-    let targets = collect_r2c_targets(state, views, strategy, usd_anchors, &mut effects)?;
+    let mut refunds = Vec::new();
+    let targets = collect_r2c_targets(
+        state,
+        views,
+        strategy,
+        usd_anchors,
+        &mut effects,
+        &mut refunds,
+    )?;
     let mut queued_r2c = 0_usize;
     let mut waits_for_room = false;
     if can_fund {
@@ -905,6 +1027,7 @@ pub(crate) fn apply_hub_rebalance(
         outputs: self_output(state, txs),
         envelope_mutations,
         effects,
+        refunds,
     })
 }
 
@@ -1000,6 +1123,8 @@ mod tests {
             owner_side: Side::Left,
             pending_frame: false,
             settlement_transition_pending: false,
+            queued_refunds: BTreeSet::new(),
+            mempool_headroom: ACCOUNT_MEMPOOL_SIZE,
             settlement_workspace: None,
             requested_rebalance: [(token, amount)].into_iter().collect(),
             fee_state: [(
@@ -1007,6 +1132,8 @@ mod tests {
                 HubRebalanceFeeState {
                     request_id: format!("request-{account_byte:02x}"),
                     fee_paid_upfront: BigInt::from(1_000_000_u64),
+                    requested_amount: BigInt::from(requested),
+                    requested_by_left: false,
                     policy_version: 1,
                     requested_at,
                     refund: false,
@@ -1065,6 +1192,7 @@ mod tests {
             MatchingStrategy::Amount,
             &catalog_anchors(),
             &mut effects,
+            &mut Vec::new(),
         )
         .expect("targets");
 
@@ -1075,6 +1203,98 @@ mod tests {
             effects.iter().map(diagnostic_event).collect::<Vec<_>>(),
             ["hub_reserve_zero"]
         );
+    }
+
+    // Parity: "a hub without reserve gives the prepaid fee back once" (TS).
+    #[test]
+    fn a_hub_without_reserve_gives_the_prepaid_fee_back_once() {
+        let token = TokenId::new(1).expect("token");
+        let state_at = |now: u64, reserve: u64| {
+            let mut state = hub_state(now);
+            state.reserves.insert(1, BigInt::from(reserve));
+            let Some(CanonicalValue::Object(fields)) = state.hub_rebalance_config.as_mut() else {
+                panic!("config")
+            };
+            fields.push(("rebalanceTimeoutMs".into(), number_u64(600_000).unwrap()));
+            state
+        };
+        let request = || {
+            let mut view = r2c_view(0x22, 400, 1_000);
+            // The hub got the fee, so it has what it gives back.
+            let fee = view.fee_state.get_mut(&token).expect("fee");
+            fee.fee_paid_upfront = BigInt::from(5_u8);
+            view.deltas.insert(
+                token,
+                Delta::new(
+                    token,
+                    BigInt::from(0_u8),
+                    BigInt::from(0_u8),
+                    BigInt::from(-400),
+                    BigInt::from(1_000_u64),
+                    BigInt::from(0_u8),
+                    BigInt::from(0_u8),
+                    BigInt::from(0_u8),
+                    BigInt::from(0_u8),
+                    BigInt::from(0_u8),
+                )
+                .expect("delta"),
+            );
+            view
+        };
+        let refunds = |now: u64, reserve: u64, view: HubRebalanceAccountView| {
+            apply_hub_rebalance(
+                &mut state_at(now, reserve),
+                &[view],
+                &catalog_anchors(),
+                false,
+            )
+            .expect("a hub without reserve never stops the wake")
+        };
+        assert!(refunds(600_999, 0, request()).refunds.is_empty());
+
+        let due = refunds(601_000, 0, request());
+        assert_eq!(
+            due.refunds,
+            [AccountProposalWork {
+                account_id: format!("0x{}", "22".repeat(32)),
+                txs: vec![AccountTx::RebalanceRefund {
+                    request_id: "request-22".into(),
+                    request_token_id: token,
+                    amount: BigInt::from(5_u8),
+                    reason: RebalanceRefundReason::Timeout,
+                }],
+            }]
+        );
+        let events = due.effects.iter().map(diagnostic_event);
+        assert_eq!(
+            events.collect::<Vec<_>>(),
+            ["hub_reserve_zero", "request_refund_queued"]
+        );
+
+        // The refund waits for the peer: no second refund, and no deposit when the reserve is back.
+        let mut queued = request();
+        queued.queued_refunds.insert(token);
+        let waiting = refunds(700_000, 1_000, queued);
+        assert!(waiting.refunds.is_empty());
+        assert!(waiting.envelope_mutations.is_empty());
+
+        // A full mempool has no place for it.
+        let mut full = request();
+        full.mempool_headroom = 0;
+        assert!(refunds(700_000, 0, full).refunds.is_empty());
+
+        // The hub has the money, a part of the deposit was made, or the request is its own.
+        let mut served = request();
+        let rest = BigInt::from(100_u8);
+        served.requested_rebalance.insert(token, rest);
+        let mut own = request();
+        let fee = own.fee_state.get_mut(&token).expect("fee");
+        fee.requested_by_left = true;
+        let funded = refunds(700_000, 1_000, request());
+        assert_eq!(funded.envelope_mutations.len(), 1);
+        assert!(funded.refunds.is_empty());
+        assert!(refunds(700_000, 0, served).refunds.is_empty());
+        assert!(refunds(700_000, 0, own).refunds.is_empty());
     }
 
     #[test]
@@ -1093,6 +1313,7 @@ mod tests {
             MatchingStrategy::Amount,
             &catalog_anchors(),
             &mut effects,
+            &mut Vec::new(),
         )
         .expect("targets");
 
@@ -1115,6 +1336,7 @@ mod tests {
             MatchingStrategy::Amount,
             &EntityTokenUsdAnchors::empty(),
             &mut effects,
+            &mut Vec::new(),
         )
         .expect("targets");
         assert!(targets.is_empty());
@@ -1140,6 +1362,8 @@ mod tests {
             owner_side: Side::Left,
             pending_frame: false,
             settlement_transition_pending: false,
+            queued_refunds: BTreeSet::new(),
+            mempool_headroom: ACCOUNT_MEMPOOL_SIZE,
             settlement_workspace: None,
             requested_rebalance: BTreeMap::new(),
             fee_state: BTreeMap::new(),
@@ -1199,6 +1423,8 @@ mod tests {
             owner_side: Side::Left,
             pending_frame: false,
             settlement_transition_pending: false,
+            queued_refunds: BTreeSet::new(),
+            mempool_headroom: ACCOUNT_MEMPOOL_SIZE,
             settlement_workspace: None,
             requested_rebalance: BTreeMap::new(),
             fee_state: BTreeMap::new(),
@@ -1251,6 +1477,8 @@ mod tests {
             owner_side: Side::Left,
             pending_frame: false,
             settlement_transition_pending: false,
+            queued_refunds: BTreeSet::new(),
+            mempool_headroom: ACCOUNT_MEMPOOL_SIZE,
             settlement_workspace: None,
             requested_rebalance: [(token, BigInt::from(500_000_u64))].into_iter().collect(),
             fee_state: [(
@@ -1258,6 +1486,8 @@ mod tests {
                 HubRebalanceFeeState {
                     request_id: "request-1".into(),
                     fee_paid_upfront: BigInt::from(100_000_u64),
+                    requested_amount: BigInt::from(500_000_u64),
+                    requested_by_left: false,
                     policy_version: 1,
                     requested_at: 1,
                     refund: false,
@@ -1466,6 +1696,8 @@ mod tests {
             owner_side: Side::Left,
             pending_frame: false,
             settlement_transition_pending: false,
+            queued_refunds: BTreeSet::new(),
+            mempool_headroom: ACCOUNT_MEMPOOL_SIZE,
             settlement_workspace: None,
             requested_rebalance: [(token, BigInt::from(500_000_u64))].into_iter().collect(),
             fee_state: [(
@@ -1473,6 +1705,8 @@ mod tests {
                 HubRebalanceFeeState {
                     request_id: "already-submitted-request".into(),
                     fee_paid_upfront: BigInt::from(100_000_u64),
+                    requested_amount: BigInt::from(500_000_u64),
+                    requested_by_left: false,
                     policy_version: 1,
                     requested_at: 1,
                     refund: false,

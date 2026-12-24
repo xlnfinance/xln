@@ -292,7 +292,7 @@ export function ManageSheet({
           ) : null}
           {pendingRequest > 0n ? (
             <p className="note" role="status" style={{ color: 'var(--debt)' }}>
-              {`Pending hub deposit: ${formatExactMoney(pendingRequest, meta.decimals)} ${meta.symbol} awaiting on-chain finality.`}
+              {`Pending hub deposit: ${formatExactMoney(pendingRequest, meta.decimals)} ${meta.symbol} is not final on the network yet. If the hub cannot lock the money in time, it returns the fee.`}
             </p>
           ) : null}
           {feeExceedsCapacity ? (

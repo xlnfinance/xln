@@ -510,6 +510,10 @@ const materializeSettlementContinuation = async (
   if (disposition.kind === 'discard') {
     state.settlementContinuations?.delete(disposition.counterpartyId);
     addMessages(state, [`Settlement continuation cleared: ${disposition.reason.replaceAll('_', ' ')}`]);
+    // Two proposals can cross on the way, and the peer may clear ours: the person learns that the withdrawal is over.
+    context.candidateEffects.push({ kind: 'runtimeEvent', eventName: 'SettlementRefused', data: {
+      entityId: state.entityId, counterpartyId: disposition.counterpartyId, reason: disposition.reason,
+    } });
     return state;
   }
   const manualBroadcastInInput = assertEntityJBroadcastOrder(disposition.txs);

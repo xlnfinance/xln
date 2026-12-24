@@ -86,3 +86,27 @@ fn recorded_activity_search_entity_time_and_scan_filters_do_not_invent_missing_h
     });
     assert_eq!(result.unwrap_err(), "ACTIVITY_WAL_MISSING:12");
 }
+
+#[test]
+fn a_returned_deposit_fee_names_its_token_and_amount() {
+    let user = format!("0x{}", "11".repeat(32));
+    let hub = format!("0x{}", "22".repeat(32));
+    let refund = json!({"type": "rebalance_refund", "data": {
+        "requestId": "request", "requestTokenId": 1, "reason": "timeout",
+        "amount": {"__xlnType": "BigInt", "value": "5"},
+    }});
+    let frame = json!({"height": 7, "timestamp": 700, "runtimeInput": {"entityInputs": [{
+        "entityId": user, "entityTxs": [{"type": "accountInput", "data": {
+            "fromEntityId": hub, "toEntityId": user,
+            "proposal": {"frame": {"accountTxs": [refund]}},
+        }}],
+    }]}});
+    let query = normalized_query(&json!({"entityId": user})).unwrap();
+    let events = project_frame(&frame, &query).unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["rawType"], "rebalance_refund");
+    assert_eq!(events[0]["type"], "account");
+    assert_eq!(events[0]["counterpartyId"], hub);
+    assert_eq!(events[0]["tokenId"], 1);
+    assert_eq!(events[0]["amount"], "5");
+}

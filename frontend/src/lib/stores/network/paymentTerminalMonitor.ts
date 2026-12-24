@@ -5,6 +5,7 @@ const PAYMENT_TERMINAL_EVENT_NAMES = [
   'HtlcFinalized',
   'HtlcReceived',
   'HtlcFailed',
+  'SettlementRefused',
 ] as const;
 
 export type PaymentTerminalEventName = typeof PAYMENT_TERMINAL_EVENT_NAMES[number];

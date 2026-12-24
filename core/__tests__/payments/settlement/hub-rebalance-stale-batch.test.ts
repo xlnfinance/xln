@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test';
 
 import { computeAccountStateRoot } from '../../../account/commitment/state-root';
 import { requirePersistentAccountStateMap } from '../../../account/state/persistent-state-map';
+import { LIMITS } from '../../../config/constants';
 import { computeEntityAccountValueHash } from '../../../entity/consensus/state-root';
 import { executeCrontab, initCrontab, SENT_BATCH_STALE_MS } from '../../../entity/scheduler';
 import { handleJAbortSentBatch } from '../../../entity/tx/handlers/j-batch/j-abort-sent-batch';
@@ -13,6 +14,7 @@ import { collectDueScheduledWakeJobs } from '../../../runtime/mempool/scheduled-
 import { getRebalanceAccountIds } from '../../../entity/consensus/account/work-index';
 import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
 import { createEmptyEnv } from '../../../runtime';
+import type { AccountTxTarget } from '../../../entity/tx/handlers/account/orderbook/queue';
 import type { EntityReplica, EntityState, JurisdictionConfig } from '../../../entity/types';
 import { installJurisdictions, makeAccount, openWritableEntityAccounts } from '../../helpers/cross-j';
 
@@ -302,6 +304,62 @@ test('amount priority funds a later larger request first when one token reserve 
 
 const requesterId = `0x${'f5'.repeat(32)}`;
 const readyId = `0x${'f6'.repeat(32)}`;
+
+// Parity: a_hub_without_reserve_gives_the_prepaid_fee_back_once (hub_rebalance.rs).
+test('a hub without reserve gives the prepaid fee back once', async () => {
+  const tick = async (
+    now: number, reserve: bigint, options: { queued?: boolean; full?: boolean; left?: bigint; own?: boolean } = {},
+  ) => {
+    const requester = makeAccount(entityId, requesterId, jurisdiction);
+    requester.state.requestedRebalance = requester.state.requestedRebalance.updated(1, options.left ?? 400n);
+    requester.state.requestedRebalanceFeeState = requester.state.requestedRebalanceFeeState.updated(1, {
+      requestId: 'request', feeTokenId: 1, feePaidUpfront: 5n, requestedAmount: 400n,
+      policyVersion: 1, requestedAt: 1_000, requestedByLeft: options.own ?? false,
+    });
+    requester.state.deltas = requester.state.deltas.updated(1, {
+      ...requester.state.deltas.get(1)!, collateral: 0n, ondelta: 0n, offdelta: -400n, leftCreditLimit: 1_000n,
+    });
+    const refund: AccountTxTarget = {
+      accountId: requesterId,
+      tx: { type: 'rebalance_refund', data: { requestId: 'request', requestTokenId: 1, amount: 5n, reason: 'timeout' } },
+    };
+    if (options.queued) requester.mempool.push(refund.tx);
+    if (options.full) requester.mempool = Array.from({ length: LIMITS.ACCOUNT_MEMPOOL_SIZE }, (_, index) => ({
+      type: 'swap_cancel_request', data: { offerId: `offer-${index}` },
+    }));
+    const env = createEmptyEnv('hub-rebalance-refund');
+    env.scenarioMode = true;
+    env.quietRuntimeLogs = true;
+    const state = makeHubState(now, 0);
+    state.jBatchState = initJBatch();
+    state.reserves.set(1, reserve);
+    state.accounts = state.accounts.updated(requesterId, requester);
+    openWritableEntityAccounts(state);
+    state.crontabState = initCrontab();
+    const replica = { entityId, signerId, mempool: [], isProposer: true, state } as EntityReplica;
+    env.state.eReplicas.set(`${entityId}:${signerId}`, replica);
+    const accountTxs: AccountTxTarget[] = [];
+    await executeCrontab(env, replica, state.crontabState, {
+      manualBroadcastInInput: false,
+      accountChanges: new Set(),
+      accountTxs,
+    });
+    return { refund, accountTxs, deposits: state.jBatchState.batch.reserveToCollateral.length };
+  };
+
+  expect((await tick(600_999, 0n)).accountTxs).toEqual([]);
+  const due = await tick(601_000, 0n);
+  expect(due.accountTxs).toEqual([due.refund]);
+  // The refund waits for the peer: no second refund, and no deposit when the reserve is back.
+  expect(await tick(700_000, 1_000n, { queued: true })).toMatchObject({ accountTxs: [], deposits: 0 });
+  // A full mempool has no place for it.
+  expect((await tick(700_000, 0n, { full: true })).accountTxs).toEqual([]);
+  // The hub has the money, a part of the deposit was made, or the request is its own.
+  expect(await tick(700_000, 1_000n)).toMatchObject({ accountTxs: [], deposits: 1 });
+  expect((await tick(700_000, 0n, { left: 100n })).accountTxs).toEqual([]);
+  expect((await tick(700_000, 0n, { own: true })).accountTxs).toEqual([]);
+});
+
 const readyC2RAccount = () => {
   const ready = makeAccount(entityId, readyId, jurisdiction);
   ready.state.settlementWorkspace = {

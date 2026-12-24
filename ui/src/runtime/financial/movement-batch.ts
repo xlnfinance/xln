@@ -1,18 +1,30 @@
 import type { RuntimeActivityEvent } from '@xln/core/node/api/public/runtime-module';
 import type { Movement } from './movement-projection';
 
-/** Records that say what became of a drafted chain batch, oldest first. */
+/** Records that say what became of a drafted chain batch or of a move out of an account, oldest first. */
 export type BatchMarks = readonly RuntimeActivityEvent[];
 
 const processed = (mark: RuntimeActivityEvent): boolean => mark.rawType === 'HankoBatchProcessed';
+const refused = (mark: RuntimeActivityEvent): boolean => mark.rawType === 'SettlementRefused';
 const MARK_STATUS = new Set(['cleared', 'requeued']);
 
+/** The Runtime ended a move out of an account. The reason decides where the money is now. */
+export function settlementRefusedDetail(reason: string): string {
+	if (reason === 'workspace_exists') {
+		return 'The money was not moved, because another settlement is still open on this account. It is safe in the account. If a Depository batch is waiting, press Sign & send there. When that settlement has ended, move the money again.';
+	}
+	if (reason === 'already_submitted') {
+		return 'The settlement was sent without the next step, so the money goes only to your reserve. It is safe there. When it arrives, move it on from your reserve.';
+	}
+	return 'The money was not moved, because this settlement was replaced or closed. It is safe in the account. You can move it again.';
+}
+
 export const batchMarks = (events: readonly RuntimeActivityEvent[]): BatchMarks => events
-	.filter(event => event.rawType === 'JBatchQueued' || processed(event) || MARK_STATUS.has(event.status))
+	.filter(event => event.rawType === 'JBatchQueued' || processed(event) || refused(event) || MARK_STATUS.has(event.status))
 	// A frame applies chain events before it sends a new batch.
 	.sort((left, right) => left.height - right.height || Number(processed(right)) - Number(processed(left)));
 
-type Outcome = Pick<Movement, 'tone' | 'state' | 'txHash'>;
+type Outcome = Pick<Movement, 'tone' | 'state' | 'txHash'> & Partial<Pick<Movement, 'detail'>>;
 
 /**
  * Only one batch may be on its way at a time. A move drafted while another one travels
@@ -32,6 +44,23 @@ function outcome(height: number, marks: BatchMarks): Outcome {
 	return sent ? { tone: 'inflight', state: 'confirming', txHash: null } : { tone: 'pending', state: 'not sent yet', txHash: null };
 }
 
+/** An open settlement refuses a new move in the frame of its command. Every other reason ends a move that waited since an earlier frame. */
+function refusal({ height, events }: Movement, marks: BatchMarks): Outcome | null {
+	// Only the subtitle names the account in both records: the counterparty of a withdrawal is the address outside xln.
+	for (const mark of marks.filter(entry => refused(entry) && entry.subtitle === events[0]?.subtitle && entry.height >= height)) {
+		if (mark.status === 'workspace_exists' && mark.height !== height) continue;
+		// A move that reached the chain before cannot be the one that ended here.
+		if (outcome(height, marks.filter(entry => !refused(entry) && entry.height < mark.height)).tone === 'settled') return null;
+		return {
+			tone: 'failed',
+			state: mark.status === 'already_submitted' ? 'stopped in reserve' : 'not moved',
+			txHash: null,
+			detail: settlementRefusedDetail(mark.status),
+		};
+	}
+	return null;
+}
+
 /** A transfer recipient outside xln is an address left-padded to 32 bytes; a person must see the address itself. */
 function externalAddress(value: string | null): string | null {
 	return value && /^0x0{24}[0-9a-f]{40}$/i.test(value) ? `0x${value.slice(26)}` : null;
@@ -47,7 +76,7 @@ export function reserveMove(movement: Movement, marks: BatchMarks): Movement | n
 	const address = externalAddress(movement.counterpartyId);
 	return {
 		...movement,
-		...outcome(movement.height, marks),
+		...((fromAccount ? refusal(movement, marks) : null) ?? outcome(movement.height, marks.filter(mark => !refused(mark)))),
 		technical: false,
 		...(fromAccount ? { title: address ? 'Withdrew' : 'Moved out of account', kind: 'onchain' as const, direction: address ? 'out' as const : 'neutral' as const } : {}),
 		...(address ? { counterpartyId: null, address } : {}),

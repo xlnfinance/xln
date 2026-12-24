@@ -96,12 +96,16 @@ function feeOf(events: readonly RuntimeActivityEvent[]): Movement['fee'] {
 	return named?.feeTokenId !== undefined && amount !== null ? { tokenId: named.feeTokenId, amount } : null;
 }
 
+/** The person paid for a deposit and must learn that it does not come. */
+const DEPOSIT_FEE_RETURNED_DETAIL = 'The hub had no money to lock on the network in time, so it gave the fee back. The balance of this account is not locked there yet. The wallet or you can ask again later.';
+
 /** Records that are money or the opening of an account; every other record is technical. */
 const MONEY_TITLES: Record<string, string> = {
 	openAccount: 'Account opened',
 	DebtCreated: 'Debt recorded',
 	DebtEnforced: 'Debt repaid',
 	DebtForgiven: 'Debt forgiven',
+	rebalance_refund: 'Deposit fee returned',
 };
 
 function moneyTitle(event: RuntimeActivityEvent, kind: MovementKind): string | null {
@@ -227,6 +231,7 @@ function singleMovement(event: RuntimeActivityEvent, kind: Exclude<MovementKind,
 		timestamp: event.timestamp,
 		hash: normalizeId(event.hash) || null,
 		events: [event],
+		...(event.rawType === 'rebalance_refund' ? { detail: DEPOSIT_FEE_RETURNED_DETAIL } : {}),
 	};
 }
 

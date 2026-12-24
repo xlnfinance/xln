@@ -10,7 +10,10 @@ use xln_rscore_protocol::hex_util::{decode_canonical_hex_array, decode_hex_array
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
 
 use crate::j_batch::{CollateralToReserve, Settlement, SettlementDiff};
-use crate::{EntityCanonicalCollection, EntityFrameEvent, EntityKernelError, EntityStateSlice};
+use crate::{
+    EntityCanonicalCollection, EntityFrameEvent, EntityKernelError, EntityKernelOutput,
+    EntityStateSlice,
+};
 
 use super::types::{
     LocalAccountFinancialView, SettleApproveEntityTx, SettleExecuteEntityTx, SettleProposeEntityTx,
@@ -343,6 +346,7 @@ pub(super) fn apply_propose(
     views: &std::collections::BTreeMap<String, LocalAccountFinancialView>,
     account_txs: &mut Vec<(String, AccountTx)>,
     events: &mut Vec<EntityFrameEvent>,
+    outputs: &mut Vec<EntityKernelOutput>,
 ) -> Result<(), EntityKernelError> {
     const KIND: &str = "settle_propose";
     if !state.known_accounts.contains(&tx.counterparty_entity_id) {
@@ -355,6 +359,12 @@ pub(super) fn apply_propose(
             message: format!(
                 "⏭️ Settlement propose skipped: workspace already exists (v{revision})"
             ),
+        });
+        // The rest of the command stays, so nothing else tells the person that this withdrawal did not start.
+        outputs.push(EntityKernelOutput::SettlementRefused {
+            entity_id: state.entity_id.clone(),
+            counterparty_id: tx.counterparty_entity_id,
+            reason: "workspace_exists".into(),
         });
         return Ok(());
     }
