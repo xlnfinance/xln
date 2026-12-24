@@ -54,10 +54,11 @@ import {
 import { walletErrorParts } from '@xln/frontend/lib/utils/ui/walletError';
 import { isValidMnemonic, runtimeIdForSeed } from '../runtime/keys';
 import { connectRemote, disconnectAdapter, getAdapter, requireAdapter } from '../runtime/adapter';
-import { consumeLocalPairingLink, hasLocalPairingDaemon, hasLocalPairingLink, isLocalWalletOrigin, stripLocalPairingLink } from '../runtime/local-pairing';
+import { consumeLocalPairingLink, hasLocalPairingDaemon, hasLocalPairingLink, isLocalWalletOrigin, readLaunchStage, stripLocalPairingLink } from '../runtime/local-pairing';
 import type { RuntimeAdapterEntitySummary } from '@xln/core/node/api/public/runtime-module';
 import { Loading } from '../components/Loading';
 import { BrowserSafety } from '../components/NetworkMenu';
+import { applyNodeSetup, deriveNodeOwner, onNodeNetwork, readNodeOwner } from '../runtime/node-owner';
 
 type GateMode = 'landing' | 'create' | 'import' | 'remote' | 'remote-import' | 'checking-local' | 'paired';
 /** A form that is open is one step of the browser's history, so Back closes the form and does not leave the wallet. */
@@ -77,7 +78,9 @@ type EmptyWallet =
   | { kind: 'test' }
   | { kind: 'create'; work: BrainvaultWork }
   | { kind: 'import'; seed: string }
-  | { kind: 'saved'; vault: VaultMeta };
+  | { kind: 'saved'; vault: VaultMeta }
+  /** On an own node, which makes and keeps the keys. No work: they were made in the console already. */
+  | { kind: 'node'; wsUrl: string; work: BrainvaultWork | null };
 
 function openRemoteEntity(endpoint: string, entity: RuntimeAdapterEntitySummary): void {
   const app = useApp.getState();
@@ -187,7 +190,7 @@ export function Gate() {
     const step = stepOf(location.state);
     setSetup(step === 'setup' ? firstSetup.current : null);
     // Only the first page forgets the words of a new wallet: its owner may have written them down already.
-    if (step === null) switchMode('landing');
+    if (step === null) switchMode(emptyNode ? 'create' : 'landing');
     else if (step !== 'setup') setMode(step);
   }, [location.key]);
 
@@ -245,6 +248,8 @@ export function Gate() {
   const [authKey, setAuthKey] = useState('');
   const [importSource, setImportSource] = useState('');
   const [remoteEntities, setRemoteEntities] = useState<RuntimeAdapterEntitySummary[] | null>(null);
+  /** The own node that waits for its first owner. */
+  const [emptyNode, setEmptyNode] = useState<string | null>(null);
   const pairedAdapter = useRef<Awaited<ReturnType<typeof connectRemote>> | null>(null);
   const locationProcessed = useRef(false);
   const action = useRef<AbortController | null>(null);
@@ -256,7 +261,7 @@ export function Gate() {
     const clean = stripRemoteRuntimeLink(stripLocalPairingLink(url));
     if (clean.href !== url.href) window.history.replaceState(window.history.state, '', clean);
     if (hasLocalPairingLink(url)) {
-      void run(async () => {
+      void run(async signal => {
         try {
           const entry = await consumeLocalPairingLink(url);
           const adapter = await connectRemote(entry.wsUrl, entry.token);
@@ -265,6 +270,13 @@ export function Gate() {
           const summaries = await adapter.read<RuntimeAdapterEntitySummary[]>('entities');
           const owned = summaries.filter(entity => entity.signerId && entity.runtimeId?.toLowerCase() === adapter.runtimeId);
           const [first] = owned;
+          const stage = readLaunchStage(url);
+          if (stage === 'create' && !first) {
+            setEmptyNode(entry.wsUrl);
+            setMode('create');
+            return;
+          }
+          if (stage === 'formation' && first) return await askSetup({ kind: 'node', wsUrl: entry.wsUrl, work: null }, '', signal);
           if (!first) throw new Error('The local node has no wallet to open. Complete its setup with xlnfinance.');
           setWsUrl(entry.wsUrl);
           if (owned.length === 1) openRemoteEntity(entry.wsUrl, first);
@@ -417,7 +429,7 @@ export function Gate() {
     const collateral = await suggestedCollateral(current);
     signal.throwIfAborted();
     setAnswers(known => known.suggestedName === suggestedName ? known : { ...known, suggestedName, name: suggestedName });
-    const asked = { wallet, restarted, stack: current, collateral };
+    const asked = { wallet, restarted, stack: wallet.kind === 'node' ? onNodeNetwork(current) : current, collateral };
     firstSetup.current = wallet.kind === 'test' || wallet.kind === 'saved' ? asked : null;
     setSetup(asked);
     setBusyStep(null);
@@ -437,6 +449,7 @@ export function Gate() {
   /** The person has answered. Whatever fails from here on brings them back to their own answers. */
   const openEmptyWallet = (wallet: EmptyWallet, choice: Setup): void => {
     if (wallet.kind === 'create') return deriveVault(wallet.work, choice);
+    if (wallet.kind === 'node') return openOnNode(wallet, choice);
     void run(async signal => {
       if (!(await towerAnswers(signal))) return;
       signal.throwIfAborted();
@@ -450,8 +463,28 @@ export function Gate() {
     });
   };
 
+  const openOnNode = ({ wsUrl: endpoint, work }: Extract<EmptyWallet, { kind: 'node' }>, choice: Setup): void => {
+    void run(async signal => {
+      const adapter = pairedAdapter.current;
+      if (!setup || !adapter || adapter !== getAdapter() || adapter.status !== 'connected')
+        throw new Error('The local node disconnected. Open the wallet again with xlnfinance.');
+      if (work) {
+        show('Creating your keys on this node', signal);
+        await deriveNodeOwner(adapter, draft.name, draft.passphrase, work, signal, setProgress);
+        setProgress(null);
+      }
+      show('Opening your wallet', signal);
+      const owner = await readNodeOwner(adapter);
+      await applyNodeSetup(adapter, setup.stack, choice, owner);
+      signal.throwIfAborted();
+      openRemoteEntity(endpoint, { ...owner, label: choice.name });
+      setBusyStep(null);
+    });
+  };
+
   const savedAs = (name: string): VaultMeta | undefined => vaults.find(vault => vault.kind === 'brainvault' && vault.name === name);
   const createVault = (work: BrainvaultWork): void => {
+    if (emptyNode) return void run(signal => askSetup({ kind: 'node', wsUrl: emptyNode, work }, draft.name.slice(0, 32), signal));
     if (restoring) return deriveVault(work);
     const saved = savedAs(draft.name);
     void run(async signal => {
@@ -815,7 +848,15 @@ export function Gate() {
             }}
             onBack={leaveStep}
           >
-            {backupChoice}
+            {setup.wallet.kind === 'node' ? (
+              <section data-testid="node-backup">
+                <strong>Back up my balance</strong>
+                <p className="note">
+                  This node keeps your balance only on this computer, and a backup tower cannot be chosen for it yet. Your name,
+                  passphrase and level restore the keys, not the balance.
+                </p>
+              </section>
+            ) : backupChoice}
           </WalletSetup>
         </div>
       </div>
@@ -874,8 +915,8 @@ export function Gate() {
             realNetwork={Boolean(stack) && !testNetwork} networkChanged={networkChanged} />
         )}
 
-        {stack && (mode === 'create' || mode === 'import') && <BrowserSafety demo={testNetwork} />}
-        {!failure?.restart && (mode === 'create' || mode === 'import') && (
+        {stack && !emptyNode && (mode === 'create' || mode === 'import') && <BrowserSafety demo={testNetwork} />}
+        {!failure?.restart && !emptyNode && (mode === 'create' || mode === 'import') && (
           <div className="segc" role="group" aria-label="What opens your wallet">
             <button type="button" className={byWords ? '' : 'active'} aria-pressed={!byWords} onClick={() => chooseSecret(false)}>
               Passphrase
@@ -899,9 +940,15 @@ export function Gate() {
             defaultShards={testNetwork ? TEST_NETWORK_SHARDS : DEFAULT_BRAINVAULT_SHARDS}
             restoring={restore}
             onSubmit={createVault}
+            onNode={emptyNode !== null}
             onBack={leaveStep}
           >
-            {restoreChoice('name, passphrase and level')}
+            {emptyNode ? (
+              <p className="note" data-testid="node-keys">
+                Your passphrase goes to the node on this computer, which makes the keys and keeps them. It shows the time left once it
+                starts. 24 words cannot be used on a node yet.
+              </p>
+            ) : restoreChoice('name, passphrase and level')}
           </CreateWallet>
         )}
 

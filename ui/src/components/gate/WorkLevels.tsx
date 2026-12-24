@@ -5,16 +5,17 @@ import type { WalletDraft } from './CreateWallet';
 type RoundTime = number | 'measuring' | 'unknown';
 
 /** Measured once when the form opens, so every level shows its wait before anyone commits to it. */
-export function useRoundTime(): RoundTime {
-  const [roundMs, setRoundMs] = useState<RoundTime>('measuring');
+export function useRoundTime(inBrowser: boolean): RoundTime {
+  const [roundMs, setRoundMs] = useState<RoundTime>(inBrowser ? 'measuring' : 'unknown');
   useEffect(() => {
+    if (!inBrowser) return undefined;
     const abort = new AbortController();
     measureRound(abort.signal).then(setRoundMs, () => {
       // The same workers derive the wallet: their failure is reported there, with its cause.
       if (!abort.signal.aborted) setRoundMs('unknown');
     });
     return () => abort.abort();
-  }, []);
+  }, [inBrowser]);
   return roundMs;
 }
 

@@ -138,6 +138,12 @@ export function WalletSetup({ restarted, stack, suggestedCollateral, answers, on
       <section>
         <h3>Your hub</h3>
         <p className="note">A hub carries your payments and swaps. Choose one or more, or none and add one later.</p>
+        {stack.hubsUnavailable && (
+          <p className="note" role="status" data-testid="setup-hubs-unavailable">
+            The testnet did not answer, so its hubs cannot be listed now. Open your wallet without one. On Home, Open account takes the
+            entity id of any hub by hand.
+          </p>
+        )}
         <Picker label="Your hubs" testId="setup-hubs-picker" optionTestId="setup-hub" placeholder="No hub" empty="No hub is known here."
           value={null} values={new Set(choices.filter(chosen).map(choice => choice.key))} choices={hubRows(choices)}
           onChange={key => onAnswer({ hubs: toggled(hubs, key) })}

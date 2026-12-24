@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { isLocalWalletOrigin, hasLocalPairingLink, readLocalPairingManifest, readLocalPairingToken, stripLocalPairingLink } from './local-pairing';
+import { isLocalWalletOrigin, hasLocalPairingLink, readLaunchStage, readLocalPairingManifest, readLocalPairingToken, stripLocalPairingLink } from './local-pairing';
 
 const launchOrigin = 'http://localhost:8080';
 const pairingToken = 'a'.repeat(43);
@@ -11,6 +11,13 @@ test('only a single launcher fragment on the local wallet can pair', () => {
   expect(hasLocalPairingLink(launch)).toBe(true);
   expect(readLocalPairingToken(launch)).toBe(pairingToken);
   expect(stripLocalPairingLink(launch).href).toBe(`${launchOrigin}/ui/`);
+  expect(readLaunchStage(launch)).toBeNull();
+  for (const stage of ['create', 'formation'] as const) {
+    const setup = new URL(`${launch.href}&xlnOnboarding=${stage}`);
+    expect(readLocalPairingToken(setup)).toBe(pairingToken);
+    expect(readLaunchStage(setup)).toBe(stage);
+    expect(stripLocalPairingLink(setup).href).toBe(`${launchOrigin}/ui/`);
+  }
 
   for (const href of [
     `https://xln.finance/ui/#xlnPair=${pairingToken}`,
@@ -18,7 +25,8 @@ test('only a single launcher fragment on the local wallet can pair', () => {
     `${launchOrigin}/app#xlnPair=${pairingToken}`,
     `${launchOrigin}/ui/?xlnPair=${pairingToken}`,
     `${launch.href}&xlnPair=${pairingToken}`,
-    `${launch.href}&xlnOnboarding=create`,
+    `${launch.href}&xlnOnboarding=other`,
+    `${launch.href}&xlnOnboarding=create&xlnOnboarding=create`,
     `${launch.href}&runtime=remote&ws=wss://example.com`,
   ]) {
     const url = new URL(href);
@@ -26,7 +34,7 @@ test('only a single launcher fragment on the local wallet can pair', () => {
     expect(() => readLocalPairingToken(url)).toThrow();
     expect(stripLocalPairingLink(url).href).not.toContain(pairingToken);
   }
-  for (const suffix of ['?xlnOnboarding=create', '#xlnEntity=abc', '?xlnEntity=abc#runtime=remote&ws=wss://example.com']) {
+  for (const suffix of ['?xlnOnboarding=create', '#xlnOnboarding=create']) {
     expect(hasLocalPairingLink(new URL('/ui/' + suffix, 'https://xln.finance'))).toBe(false);
   }
   const invoice = new URL('/ui/#pay/an-invoice', launchOrigin);

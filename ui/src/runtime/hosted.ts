@@ -1,4 +1,4 @@
-import { loadHubDirectory, type HubDirectoryEntry } from '@xln/frontend/lib/utils/onboarding/hub-directory';
+import { HubListUnavailable, loadHubDirectory, type HubDirectoryEntry } from '@xln/frontend/lib/utils/onboarding/hub-directory';
 import { forgetPaymentTerminalCursor } from '@xln/frontend/lib/stores/network/paymentTerminalMonitor';
 import { sameJurisdictionIdentity } from '@xln/core/jurisdiction/machine/jurisdiction-runtime';
 import { assertDemoNetwork, newTestWalletPhrase } from '@xln/frontend/lib/config/demo-accounts';
@@ -20,7 +20,7 @@ import {
 } from './chain-catchup';
 import { DEFAULT_ACCOUNT_TOKEN_IDS } from '@xln/core/account/config/defaults';
 import { DEFAULT_MAX_REBALANCE_FEE_BPS, USD_CREDIT_MINOR_DECIMALS } from '@xln/core/account/credit-policy/types';
-import { wholeUsdToAnchoredAmount } from '@xln/core/jurisdiction/machine/config/usd-reference-rate';
+import { wholeUsdToAnchoredAmount, type AnchoredToken } from '@xln/core/jurisdiction/machine/config/usd-reference-rate';
 import { moneyAsset } from './money-asset';
 import { collateralPolicyAmounts } from './financial/collateral-policy';
 import { openingCreditUsd, startsEmpty, suggestedNetworks, type WalletSetup } from './wallet-setup';
@@ -72,6 +72,8 @@ export type Stack = {
   jurisdiction: StackJurisdiction;
   jurisdictions: StackJurisdiction[];
   hubs: StackHub[];
+  /** Set when the hubs are unknown, which is not the same as none. */
+  hubsUnavailable?: true;
   jurisdictionsPayload?: Record<string, unknown>;
   preflight?: RetiredTestnetPreflight;
 };
@@ -227,13 +229,16 @@ export async function detectStack(apiBase: string = window.location.origin, rest
   stackJurisdictionsCache.set(apiBase, jurisdictions);
   const networks = decodeNetworkCatalog(jurisdictionsPayload['jurisdictions'], new Set(jurisdictions.map(chain => chain.key)));
   // Clearing a retired testnet is reported once, so it runs only when nothing after it can fail on I/O.
-  const hubs = await loadHubDirectory(apiBase, signal);
+  const hubs = await loadHubDirectory(apiBase, signal).catch((error: unknown) => {
+    if (error instanceof HubListUnavailable) return null;
+    throw error;
+  });
   const preflight = await reconcileRetiredTestnetPayload(jurisdictionsPayload, {
     development: import.meta.env.DEV,
     hostname: window.location.hostname,
   }, {}, restart);
   useApp.setState({ networks });
-  return { apiBase, relayUrl: relayUrlFor(socketOrigin(apiBase)), jurisdiction, jurisdictions, jurisdictionsPayload, hubs, preflight };
+  return { apiBase, relayUrl: relayUrlFor(socketOrigin(apiBase)), jurisdiction, jurisdictions, jurisdictionsPayload, preflight, hubs: hubs ?? [], ...(hubs ? {} : { hubsUnavailable: true }) };
 }
 
 export type HostedVaultOptions = {
@@ -325,6 +330,31 @@ export async function openChosenHubAccounts(
   }
 }
 
+/** One opening for a wallet in the browser and for a wallet on an own node: the answers of the setup form, signed. */
+export function hubOpeningTxs(setup: WalletSetup, hub: StackHub, money: AnchoredToken): EntityTx[] {
+  const automatic = setup.collateral.mode === 'autopilot';
+  const creditUsd = BigInt(openingCreditUsd(hub));
+  const txs = buildVerifiedHubOpeningTxs({
+    hubEntityId: hub.entityId,
+    primaryTokenId: money.tokenId,
+    primaryCreditAmount: wholeUsdToAnchoredAmount(money, creditUsd),
+    usdCreditLimitMinor: creditUsd * 10n ** BigInt(USD_CREDIT_MINOR_DECIMALS),
+    extendMultiAssetDefaults: hub.operator,
+    disputeConfig: defaultAccountDisputeConfig(),
+    rebalancePolicy: automatic ? collateralPolicyAmounts(setup.collateral, money.tokenId) : null,
+    maxRebalanceFeeBps: automatic ? DEFAULT_MAX_REBALANCE_FEE_BPS : 0,
+  });
+  // The opening signs limits for its first asset only. The person typed them for every asset.
+  if (automatic && hub.operator) {
+    for (const tokenId of DEFAULT_ACCOUNT_TOKEN_IDS) {
+      if (tokenId === money.tokenId) continue;
+      const limits = collateralPolicyAmounts(setup.collateral, tokenId);
+      txs.push({ type: 'setRebalancePolicy', data: { counterpartyEntityId: hub.entityId, tokenId, ...limits } });
+    }
+  }
+  return txs;
+}
+
 async function openHubAccount(
   xln: Awaited<ReturnType<typeof getXLN>>,
   env: RuntimeReplica,
@@ -363,27 +393,7 @@ async function openHubAccount(
     useApp.getState().toast(`This network names no dollar asset, so no account with ${hub.name} opened by itself. Open it from Home and choose the currency.`, 'danger');
     return;
   }
-  const automatic = setup.collateral.mode === 'autopilot';
-  const creditUsd = BigInt(openingCreditUsd(hub));
-  const txs = buildVerifiedHubOpeningTxs({
-    hubEntityId: hub.entityId,
-    primaryTokenId: money.tokenId,
-    primaryCreditAmount: wholeUsdToAnchoredAmount(money, creditUsd),
-    usdCreditLimitMinor: creditUsd * 10n ** BigInt(USD_CREDIT_MINOR_DECIMALS),
-    extendMultiAssetDefaults: hub.operator,
-    disputeConfig: defaultAccountDisputeConfig(),
-    rebalancePolicy: automatic ? collateralPolicyAmounts(setup.collateral, money.tokenId) : null,
-    maxRebalanceFeeBps: automatic ? DEFAULT_MAX_REBALANCE_FEE_BPS : 0,
-  });
-  // The opening signs limits for its first asset only. The person typed them for every asset.
-  if (automatic && hub.operator) {
-    for (const tokenId of DEFAULT_ACCOUNT_TOKEN_IDS) {
-      if (tokenId === money.tokenId) continue;
-      const limits = collateralPolicyAmounts(setup.collateral, tokenId);
-      txs.push({ type: 'setRebalancePolicy', data: { counterpartyEntityId: hub.entityId, tokenId, ...limits } });
-    }
-  }
-  await sendEntity(entityId, signerId, txs);
+  await sendEntity(entityId, signerId, hubOpeningTxs(setup, hub, money));
   try {
     await waitFor(
       () => {

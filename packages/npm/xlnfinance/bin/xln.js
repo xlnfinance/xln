@@ -36,7 +36,6 @@ const PROGRAM = { version: VERSION, committedAt: source.committedAt };
 const programName = ({ version, committedAt }) =>
   committedAt ? `${version} of ${new Date(committedAt * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC` : version;
 const WALLET = `http://localhost:${PORT}/ui/`;
-const SETUP = `http://localhost:${PORT}/app?setup=1`;
 const PORT_IN_USE = `PORT_${PORT}_IS_NOT_XLNFINANCE`;
 const COMMAND = launcherCommand({
   desktop: packageJson.xlnDesktop,
@@ -144,11 +143,10 @@ const startDaemon = async (mode = 'testnet') => {
   return waitUntilReady(paths);
 };
 
-const browserUrl = (pairingToken, onboardingStage, entityId = '') => {
+const browserUrl = (pairingToken, onboardingStage) => {
   const params = new URLSearchParams({ xlnPair: pairingToken });
   if (onboardingStage) params.set('xlnOnboarding', onboardingStage);
-  if (entityId) params.set('xlnEntity', entityId);
-  return `${onboardingStage ? SETUP : WALLET}#${params.toString()}`;
+  return `${WALLET}#${params.toString()}`;
 };
 
 const withLocalAdapter = async (paths, action) => {
@@ -227,9 +225,9 @@ const openWallet = async ({ deriveCli = false, mode = 'testnet' } = {}) => {
   const onboardingStage = derived
     ? 'formation'
     : existsSync(paths.brainvaultOwner) ? '' : 'create';
-  const url = browserUrl(pairingToken, onboardingStage, derived?.entityId || '');
+  const url = browserUrl(pairingToken, onboardingStage);
   openSystemBrowser(url);
-  console.log(`xln ${mode} is running at ${onboardingStage ? SETUP : WALLET}\n${RESTART_NOTE}`);
+  console.log(`xln ${mode} is running at ${WALLET}\n${RESTART_NOTE}`);
 };
 
 const showStatus = async () => {

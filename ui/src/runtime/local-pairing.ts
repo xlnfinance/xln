@@ -3,7 +3,10 @@ import { isUnknownRecord } from '@xln/frontend/lib/utils/boundary';
 import { normalizeWsConnectUrl } from '@xln/frontend/lib/utils/runtime/wsUrl';
 
 const PAIR_PARAM = 'xlnPair';
-const LAUNCH_PARAMS = [PAIR_PARAM, 'xlnOnboarding', 'xlnEntity'];
+const STAGE_PARAM = 'xlnOnboarding';
+const LAUNCH_PARAMS = [PAIR_PARAM, STAGE_PARAM];
+/** `create`: the node has no owner yet. `formation`: its keys were made in the console, and its owner has not answered the setup form. */
+export type LaunchStage = 'create' | 'formation';
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 const launchFragment = (url: URL): URLSearchParams => new URLSearchParams(url.hash.slice(1));
@@ -44,13 +47,19 @@ export function stripLocalPairingLink(url: URL): URL {
   return clean;
 }
 
+export function readLaunchStage(url: URL): LaunchStage | null {
+  const stage = launchFragment(url).get(STAGE_PARAM);
+  return stage === 'create' || stage === 'formation' ? stage : null;
+}
+
 export function readLocalPairingToken(url: URL): string {
   if (!isLocalWalletOrigin(url) || url.pathname !== '/ui/') {
     throw new Error('Open the wallet from the local xlnfinance launcher to pair it.');
   }
   const fragment = launchFragment(url);
   const token = fragment.get(PAIR_PARAM);
-  if (url.search || [...fragment.keys()].length !== 1 || !token || !/^[A-Za-z0-9_-]{43}$/.test(token)) {
+  const stage = readLaunchStage(url);
+  if (url.search || [...fragment.keys()].length !== (stage ? 2 : 1) || !token || !/^[A-Za-z0-9_-]{43}$/.test(token)) {
     throw new Error('This pairing link is invalid. Open the wallet again with xlnfinance.');
   }
   return token;

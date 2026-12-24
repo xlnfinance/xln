@@ -1,4 +1,5 @@
 import { afterAll, expect, mock, spyOn, test } from 'bun:test';
+import { encodeUsdReferenceTokensRecord } from '@xln/core/jurisdiction/adapter/kernel/jurisdiction-loader';
 import { usdReferenceTokens } from '../testing/account';
 import type { VaultMeta } from './store';
 import type { WalletSetup } from './wallet-setup';
@@ -15,6 +16,7 @@ mock.module('./store', () => ({
     getState: () => ({
       toast: (text: string) => shown.push(text),
       setChainSync: () => {},
+      commandReady: true,
       vaults: saved ? [saved] : [],
       addVault: (vault: VaultMeta) => { saved = vault; },
     }),
@@ -50,6 +52,7 @@ const hubRole = spyOn(roles, 'knownHubRole').mockImplementation(() => true);
 afterAll(() => hubRole.mockRestore());
 
 const { accountOpenedOrPending, accountReady, assertNetworkGoesOn, openChosenHubAccounts } = await import('./hosted');
+const { applyNodeSetup, deriveNodeOwner, onNodeNetwork } = await import('./node-owner');
 const { isChainCatchupCancelled } = await import('./chain-catchup');
 
 type Xln = Parameters<typeof openChosenHubAccounts>[0];
@@ -311,4 +314,47 @@ test('a hub run by a stranger may owe 10,000 USD in one asset', async () => {
   expect(txs.map(tx => tx.type)).toEqual(['openAccount', 'setAccountCreditPolicy']);
   expect(txs[0]!.data).toMatchObject({ targetEntityId: strangerId, tokenId: 1, creditAmount: 10_000_000_000n });
   expect(txs[1]!.data).toMatchObject({ counterpartyEntityId: strangerId, usdCreditLimitMinor: 10_000_000_000n, maxRebalanceFeeBps: 50 });
+});
+
+const nodeNetwork = { ...network, key: 'testnet', name: 'Testnet', usdReferenceTokens };
+const nodeStack = {
+  ...stack,
+  jurisdiction: nodeNetwork,
+  jurisdictions: [nodeNetwork, { ...nodeNetwork, chainId: 31338 }],
+  jurisdictionsPayload: { jurisdictions: { testnet: { tokens: encodeUsdReferenceTokensRecord(usdReferenceTokens) } } },
+} as unknown as Stack;
+type NodeAdapter = Parameters<typeof applyNodeSetup>[0];
+const nodeOwner = { entityId, signerId, jurisdiction: network } as unknown as Parameters<typeof applyNodeSetup>[3];
+const nodeAdapter = { read: async () => [] } as unknown as NodeAdapter;
+
+test('an own node signs the same Account opening as the wallet in the browser', async () => {
+  const inBrowser = await openingTxs(stack, setup);
+  sends.length = 0;
+  shown.length = 0;
+  await applyNodeSetup(nodeAdapter, nodeStack, setup, nodeOwner);
+  expect(shown).toEqual([]);
+  expect(sends).toHaveLength(2);
+  expect(sends[0]!.entityInputs[0]!.entityTxs).toEqual([
+    { type: 'profile-update', data: { profile: { entityId, name: 'Alice', bio: '', website: '' } } },
+  ]);
+  expect(sends[1]!.entityInputs[0]!.entityTxs).toEqual(inBrowser);
+});
+
+test('a node offers only its own network and refuses an owner from another one', async () => {
+  const elsewhere = { ...ownHub, entityId: strangerId, chainId: 31338 };
+  const offered = onNodeNetwork({ ...nodeStack, hubs: [ownHub, elsewhere] });
+  expect(offered.jurisdictions).toEqual([nodeNetwork] as unknown as Stack['jurisdictions']);
+  expect(offered.hubs.map(hub => hub.entityId)).toEqual([hubId]);
+  sends.length = 0;
+  const foreign = { ...nodeOwner, jurisdiction: { ...network, chainId: 31338 } } as typeof nodeOwner;
+  await expect(applyNodeSetup(nodeAdapter, nodeStack, setup, foreign)).rejects.toThrow('NODE_OWNER_ON_ANOTHER_NETWORK');
+  expect(sends).toEqual([]);
+});
+
+test('a node that derived another number of shards than the person chose is refused', async () => {
+  const { BRAINVAULT_V1_SPEC_ID: specId } = await import('../../../brainvault/src/core');
+  const adapter = { deriveBrainVault: async () => ({ specId, shardCount: 999 }) } as unknown as NodeAdapter;
+  const work = { factor: 4, shardCount: 1_000 } as Parameters<typeof deriveNodeOwner>[3];
+  await expect(deriveNodeOwner(adapter, 'Alice', 'a test passphrase', work, new AbortController().signal, () => {}))
+    .rejects.toThrow('BRAINVAULT_NODE_RESULT_SPEC_MISMATCH');
 });

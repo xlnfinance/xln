@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { BRAINVAULT_V1, BRAINVAULT_V1_SPEC_ID, validateInputs } from '../../../../brainvault/src/core';
+import { BRAINVAULT_V1, validateInputs } from '../../../../brainvault/src/core';
 import type {
   RuntimeAdapterBrainVaultProgress,
   RuntimeAdapterBrainVaultResult,
-  RuntimeAdapterEntitySummary,
 } from '@xln/core/node/api/runtime-adapter/types';
 import {
   estimateBrainVaultWork,
@@ -13,6 +12,7 @@ import {
 import { getAdapter } from '../../runtime/adapter';
 import { DEFAULT_BRAINVAULT_SHARDS, WORK_PRESETS } from '../../runtime/brainvault';
 import { switchActiveEntity } from '../../runtime/entities';
+import { deriveNodeOwner, readNodeOwner } from '../../runtime/node-owner';
 import { useApp } from '../../runtime/store';
 import { Identicon } from '../Identicon';
 import { Sheet } from '../Sheet';
@@ -68,26 +68,10 @@ export function NodeVault() {
     setError('');
     setProgress(null);
     try {
-      const receipt = await adapter.deriveBrainVault(
-        {
-          specId: BRAINVAULT_V1_SPEC_ID,
-          name,
-          passphrase,
-          shardInput: work.shardCount >= 6 ? work.shardCount : work.factor,
-          shardCount: work.shardCount,
-          ...(multiplier > 1 ? { multiplier } : {}),
-          workers: 256,
-        },
-        {
-          signal: controller.signal,
-          onProgress: sample => {
-            if (abort.current === controller) setProgress(sample);
-          },
-        },
-      );
+      const receipt = await deriveNodeOwner(adapter, name, passphrase, { ...work, multiplier }, controller.signal, sample => {
+        if (abort.current === controller) setProgress(sample);
+      });
       if (abort.current !== controller || controller.signal.aborted || getAdapter() !== adapter) return;
-      if (receipt.specId !== BRAINVAULT_V1_SPEC_ID || receipt.shardCount !== work.shardCount)
-        throw new Error('BRAINVAULT_NODE_RESULT_SPEC_MISMATCH');
       setResult(receipt);
     } catch (cause) {
       if (abort.current === controller) setError(cause instanceof Error ? cause.message : String(cause));
@@ -106,15 +90,9 @@ export function NodeVault() {
     setBusy(true);
     setError('');
     try {
-      const summaries = await adapter.read<RuntimeAdapterEntitySummary[]>('entities', { entityId: result.entityId });
+      const owner = await readNodeOwner(adapter, result.entityId);
       if (abort.current !== controller || controller.signal.aborted || getAdapter() !== adapter) return;
-      const owner = summaries.find(
-        entry =>
-          entry.entityId === result.entityId &&
-          entry.signerId?.toLowerCase() === result.ethereumAddress.toLowerCase() &&
-          entry.runtimeId?.toLowerCase() === adapter.runtimeId.toLowerCase(),
-      );
-      if (!owner || getAdapter() !== adapter) throw new Error('BRAINVAULT_NODE_OWNER_NOT_SERVED');
+      if (owner.signerId?.toLowerCase() !== result.ethereumAddress.toLowerCase()) throw new Error('BRAINVAULT_NODE_OWNER_NOT_SERVED');
       switchActiveEntity(result.entityId);
       close();
       navigate('/');

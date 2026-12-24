@@ -21,12 +21,14 @@ type Props = {
   defaultShards: number;
   restoring: boolean;
   onSubmit: (work: BrainvaultWork) => void;
+  /** An own node makes the keys. This is its first page, and the speed of this browser says nothing about it. */
+  onNode: boolean;
   onBack: () => void;
   children: ReactNode;
 };
 
-export function CreateWallet({ draft, onDraft, defaultShards, restoring, onSubmit, onBack, children }: Props) {
-  const roundMs = useRoundTime();
+export function CreateWallet({ draft, onDraft, defaultShards, restoring, onNode, onSubmit, onBack, children }: Props) {
+  const roundMs = useRoundTime(!onNode);
   const work = draftWork(draft, defaultShards);
   const ready = work && validateInputs(draft.name, draft.passphrase, work.factor).valid;
   return (
@@ -59,9 +61,9 @@ export function CreateWallet({ draft, onDraft, defaultShards, restoring, onSubmi
       {work?.doNotFund && <p className="note issue">Test only. Do not put money in this wallet.</p>}
       {children}
       <div className="gate-form-actions">
-        <button type="button" className="btn quiet" onClick={onBack}>
+        {!onNode && <button type="button" className="btn quiet" onClick={onBack}>
           Back
-        </button>
+        </button>}
         <button type="submit" className="btn primary" disabled={!ready}>
           {restoring ? 'Restore wallet' : 'Create wallet'}
         </button>
