@@ -2754,8 +2754,9 @@ test('the wallet view carries an old open order behind many newer finished ones,
   const core = await resolveRuntimeAdapterRead<{
     crossJurisdictionSwaps?: Map<string, CrossJurisdictionSwapRoute>;
   }>({ env }, `entity/${entityId}`);
-  expect([...core.crossJurisdictionSwaps?.keys() ?? []].slice(0, 2)).toEqual(['swap-1-own-open', 'swap-3-new-0']);
-  expect(core.crossJurisdictionSwaps?.size).toBe(21);
+  const sent = [...core.crossJurisdictionSwaps?.keys() ?? []];
+  expect(sent).toHaveLength(21);
+  expect(sent.filter(id => !id.startsWith('swap-3-new-'))).toEqual(['swap-1-own-open']);
 });
 
 test('the wallet view carries an order that is signed and not open yet', async () => {

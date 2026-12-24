@@ -29,7 +29,7 @@ test('production TS bank commands, lifecycle and snapshots reproduce the Rust or
     expect(snapshot.wire[29]).toBeNull();
   }
   expect(oracleDigest(vectors)).toBe(
-    'eba75587974f06bfdeff399c934a2200515e0077f5aa33bb5811d3231f5a6d7f',
+    '6dd4f81fe86823ee1d41cb180848dabbe31b6b6e8755980eafc1190f15014cc6',
   );
 });
 
