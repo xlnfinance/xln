@@ -10,8 +10,8 @@ import { normalizeRuntimeId } from '../../../protocol/identity/runtime-id';
 import { remoteBoardSeats, resolveBoardSeatRuntimeId } from './board-seat';
 import { acceptsPeerReadyWork, enqueueLocalMarkers } from '../../mempool/propose-accounts-now';
 
-export const boardSyncInput = (entityId: string, signerId: string, seat: string): EntityInput =>
-  ({ entityId, signerId, bftMessage: { kind: 'sync', signerId: seat, ask: true } });
+export const boardSyncInput = (entityId: string, signerId: string, seat: string, ask: true | 'again' = true): EntityInput =>
+  ({ entityId, signerId, bftMessage: { kind: 'sync', signerId: seat, ask } });
 
 const isQueued = (env: RuntimeReplica, { entityId, signerId }: EntityInput, seat: string): boolean =>
   (env.runtimeMempool?.entityInputs ?? []).some(input =>

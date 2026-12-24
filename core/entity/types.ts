@@ -102,9 +102,10 @@ export type EntityBftMessage =
   | { kind: 'qc'; qc: EntityBftQC }
   /**
    * This device's own order to ask that seat. It never crosses the network. When it names its own seat, the order is
-   * to ask every other one and to sign nothing before they have answered.
+   * to ask every other one and to sign nothing before they have answered. 'again' is the next question of a seat that
+   * is held already. The two differ because a recording can bring back a hold whose answers are older than the loss.
    */
-  | { kind: 'sync'; signerId: string; ask: true }
+  | { kind: 'sync'; signerId: string; ask: true | 'again' }
   /** Seat `signerId` asks for what it missed. `height` is that of its last certified frame, `askedAt` names its series of questions. */
   | { kind: 'sync'; signerId: string; height: number; askedAt: number }
   /**
@@ -128,10 +129,11 @@ export type EntityBooks = {
 type MemberSync = {
   /** Highest certified height that is known to exist. */
   signsFrom: number;
-  /** When this series of questions began, which is also its name. Absent until the seat asks the board of its watcher. */
-  askedAt?: number;
-  /** When this seat last asked by its own wake. A gap here means that nobody could answer. Set with `askedAt`. */
-  wokeAt?: number;
+  /**
+   * The series of questions. `since` is when it began and is also its name in the answers, `last` is the time of the
+   * last question and `times` counts them. Absent until the seat asks the board that its watcher shows now.
+   */
+  asked?: { since: number; last: number; times: number };
   /** Certified height that each other seat reported in answer to that series. */
   answers: Map<string, number>;
 };

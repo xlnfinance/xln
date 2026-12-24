@@ -250,7 +250,7 @@ export const createCompany = (seed: string, firstThreshold: bigint, firstSeats: 
   const deliver = (outputs: readonly EntityOutput[], options?: Parameters<typeof deliverBftOutputs>[2]) =>
     deliverBftOutputs(nodes, outputs, options);
   const askOrder = ({ replica: { signerId } }: Node): EntityOutput =>
-    ({ entityId: registeredEntityId, signerId, bftMessage: { kind: 'sync', signerId, ask: true } });
+    ({ entityId: registeredEntityId, signerId, bftMessage: { kind: 'sync', signerId, ask: 'again' } });
   /** The device asks every other seat, as its Runtime does when the seat is held, and all answers arrive. */
   const ask = async (node: Node, options?: Parameters<typeof deliverBftOutputs>[2]) => deliver([askOrder(node)], options);
   const sixWakes = Array.from({ length: 6 }, () => 10_000);

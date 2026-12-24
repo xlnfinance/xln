@@ -561,7 +561,7 @@ describe('the board of a company comes from its activation on chain', () => {
     const { c, company, next, now } = await missCommittedFrame('activation-lock-silent');
     await company.ask(c, { lost: ({ signerId }) => signerId !== company.seat('C') });
     expectBoard(company, 'C', 0, company.firstBoard);
-    expect(c.replica.memberSync?.askedAt).toBe(now);
+    expect(c.replica.memberSync?.asked?.since).toBe(now);
     await company.askForMinute(c, { lost: ({ signerId }) => signerId !== company.seat('C') });
     expect(c.replica.memberSync).toBeUndefined();
     expect(c.env.state.timestamp).toBe(now + 60_000);

@@ -89,16 +89,18 @@ A seat [is held](../core/entity/consensus/authority/member-sync.ts) when its rep
 
 1. A hold starts after an invitation or a restored backup, when the watcher shows another board and when a frame above the own height is proven. A seat that was alone on its board asks too: its wallet may come from a backup that is older than the new board. A seat that loses its place while its vote to commit is open is not held by that change: it can only finish that frame, and the new board may need a member that is locked to it.
 2. Only a proof raises the height that a held seat needs, and nothing lowers it. A board with several seats proves a frame by its commit certificate, a one-seat board by its signature of the frame hash. The board must be one that the own watcher shows. A frame that is proven holds the seat also when the books that came with it are refused.
-3. The seat asks every ten seconds. Only answers to its present series of questions count, and the votes that a seat lost reach it before the answer that releases it.
-4. The hold ends when the seat has the highest proven frame and every other seat has answered, or after one minute when those that answered can sign with it. The minute counts only while this Runtime runs and its delivery is open: after twenty seconds without its own question the series starts again and nothing ends. A closed wallet, a shut catch-up fence and a sleeping device are one case.
+3. Only answers to the present series of questions count. A restore, a new board and an invitation start a new series. The votes that a seat lost reach it before the answer that releases it.
+4. The hold ends when the seat has the highest proven frame and every other seat has answered, or after six questions in a row, ten seconds apart, when those that answered can sign with it. Silence is counted in questions and not in time: a closed wallet, a shut catch-up fence and a sleeping device ask nothing, so their time counts nothing. Only the seat's own wake ends a hold by silence, never an answer or a connection of a member.
 
-Silence and unproven claims therefore cost one minute at most. A proven frame whose only holder keeps the books holds the seat until somebody hands them over.
+Silence and unproven claims therefore cost one minute of a running Runtime. A proven frame whose only holder keeps the books holds the seat until somebody hands them over.
 
 One limit is accepted. If the old board certifies a frame in the seconds before its own watchers show the activation, and no seat of the new board gets that frame within the minute that it asks for it, the new board certifies the activation at the same height. No rule removes this without giving the outgoing board a veto, and shareholders replace a board exactly when it must have none. The loss is bounded: the old board signed those payments itself, a peer can prove them in a dispute for seven days, and the new board learns the result from the chain.
 
-Three smaller limits follow. Until the first frame of the new board, a quorum of the outgoing board still decides what the books are, so it can also hold the new seats with a frame whose books it keeps. It had the whole company during the one-day delay anyway. And the order to ask after the import of a recording is not stored before the first new frame: a Runtime that stops between the two loses it.
+Four smaller limits follow. Until the first frame of the new board, a quorum of the outgoing board still decides what the books are, so it can also hold the new seats with a frame whose books it keeps. It had the whole company during the one-day delay anyway. And the order to ask after the import of a recording is not stored before the first new frame: a Runtime that stops between the two loses it.
 
 A seat that the board replaced and that comes back from a backup while it holds an open vote to commit counts as an absent seat, for one day at most. It stays held and does not help to finish that frame, because the backup may be older than a later vote of its own.
+
+A device that is awake but has no network counts its questions although nobody could hear them. Its wallet has just read the chain, so its network worked seconds before.
 
 ---
 

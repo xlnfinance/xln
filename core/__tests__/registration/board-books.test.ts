@@ -7,7 +7,7 @@ import type { EntityBftMessage, EntityFrame, EntityOutput } from '../../entity/t
 import { entityBooksCodec } from '../../node/storage/recovery/checkpoint';
 import { decodeBinaryPayload, encodeBinaryPayload } from '../../protocol/serialization/binary-codec';
 import { closeInfraDb } from '../../runtime';
-import { enqueueRestoredBoardSync } from '../../runtime/delivery/topology/board-sync';
+import { boardSyncInput, enqueueRestoredBoardSync } from '../../runtime/delivery/topology/board-sync';
 import { createCompany, registeredEntityId as entityId } from '../helpers/jurisdiction/board-activation';
 
 type Company = ReturnType<typeof createCompany>;
@@ -88,7 +88,8 @@ test('a seat that missed three frames gets the books and signs the next frame', 
   await signFrames(company, 3);
   expect(away.replica.state.height).toBe(0);
   company.nodes.set(company.seat('C'), away);
-  await company.ask(away);
+  // It is only behind, not held: it asks when a member connects.
+  await company.deliver([boardSyncInput(entityId, company.seat('C'), company.seat('A')) as EntityOutput]);
   expectSame(company, 'ABC', 3);
   // B is gone now, so the company goes on only if C signs.
   company.nodes.delete(company.seat('B'));
@@ -367,6 +368,24 @@ test('one missing frame of the replaced board is replayed after its replacement'
   expect(away.replica.state.config).toEqual(next);
 });
 
+test('an old answer that arrives before the first wake after a long pause ends no hold', async () => {
+  const company = await openCompany('old-answer');
+  await closeInfraDb(nodeOf(company, 'C').env);
+  const c = await company.join('C', 0, [], 4);
+  const asked = c.env.state.timestamp;
+  await company.ask(c, { lost: ({ signerId }) => signerId !== company.seat('C') });
+  // A answers at once. Its message waits while the device of C sleeps, and the company signs on. A and C could sign together.
+  const old = await answerOf(company, 'A', 'C', 0, entityBooksCodec, asked);
+  company.nodes.delete(company.seat('C'));
+  await signFrames(company, 2);
+  company.nodes.set(company.seat('C'), c);
+  c.env.state.timestamp += 70_000;
+  await receive(company, 'C', old);
+  expect(c.replica.memberSync).toBeDefined();
+  await company.ask(c);
+  expectSame(company, 'ABC', 2);
+});
+
 test('books that take longer than the next question still count', async () => {
   const company = await openCompany('slow-books');
   await signFrames(company, 3);
@@ -494,7 +513,7 @@ test('a member that reconnects again and again does not make the seat wait longe
     await company.deliver(outputs, { lost });
     await company.ask(c, { lost });
   }
-  expect(c.replica.memberSync?.askedAt).toBe(asked);
+  expect(c.replica.memberSync?.asked).toEqual({ since: asked, last: asked + 50_000, times: 6 });
   await receive(company, 'C', await answer(asked));
   expect([...c.replica.memberSync!.answers.keys()]).toEqual([company.seat('A')]);
   c.env.state.timestamp = asked + 60_000;

@@ -382,43 +382,78 @@ const askUnheard = async () => {
   desktop.online = false;
   enqueueRestoredBoardSync(phone.env);
   await settle([phone]);
-  const asked = replica(phone, company).memberSync!.askedAt!;
-  expect(asked).toBeGreaterThan(0);
-  desktop.online = true;
-  return { asked, company, desktop, devices, phone, signed };
+  expect(replica(phone, company).memberSync).toBeDefined();
+  /** The phone runs again after this time, with a command that it would sign if it were free. */
+  const wakeAfter = async (wait: number) => {
+    setSystemTime(new Date(Date.now() + wait));
+    await propose(phone, company, 'Not before the answer');
+    await settle([phone]);
+  };
+  const expectHeard = async () => {
+    await settle(devices);
+    expect(replica(phone, company).memberSync).toBeUndefined();
+    expect(replica(phone, company).state.height).toBeGreaterThanOrEqual(signed);
+    expectSame(devices, company, replica(desktop, company).state.height);
+  };
+  return { company, desktop, devices, expectHeard, phone, wakeAfter };
 };
 
 test.each([
   ['closed', restart],
   ['asleep', async () => {}],
-])('a wallet that was %s during the minute of its question asks again before it signs', async (_name, pause) => {
-  const { asked, company, desktop, devices, phone, signed } = await askUnheard();
+])('a wallet that was %s for more than a minute after its question signs nothing before the answer', async (_name, pause) => {
+  const { company, desktop, devices, expectHeard, phone, wakeAfter } = await askUnheard();
   await pause(phone);
   connect(devices);
-  expect(replica(phone, company).memberSync?.askedAt).toBe(asked);
-  setSystemTime(new Date(Date.now() + 70_000));
-  await propose(phone, company, 'Not before the answer');
-  // It asks afresh and signs nothing in that frame.
-  expect(replica(phone, company).memberSync?.askedAt).toBeGreaterThan(asked);
+  // The desktop is slower than the wake of the phone.
+  await wakeAfter(70_000);
+  expect(replica(phone, company).memberSync).toBeDefined();
   expect(replica(phone, company).state.height).toBe(0);
-  await settle(devices);
-  expect(replica(phone, company).memberSync).toBeUndefined();
-  expect(replica(phone, company).state.height).toBeGreaterThanOrEqual(signed);
-  expectSame(devices, company, replica(desktop, company).state.height);
+  desktop.online = true;
+  await wakeAfter(10_000);
+  await expectHeard();
   // The questions are in the WAL.
   const { state } = replica(phone, company);
   await restart(phone);
   expect(computeCanonicalEntityConsensusStateHash(replica(phone, company).state)).toBe(computeCanonicalEntityConsensusStateHash(state));
 }, 60_000);
 
-test('a seat whose first question was lost hears the member at the next one', async () => {
-  const { company, desktop, devices, phone, signed } = await askUnheard();
-  setSystemTime(new Date(Date.now() + 11_000));
-  await propose(phone, company, 'Not before the answer');
-  await settle(devices);
+test('a member that hears only the sixth question still counts', async () => {
+  const { company, desktop, expectHeard, phone, wakeAfter } = await askUnheard();
+  for (let question = 2; question < 6; question++) await wakeAfter(10_000);
+  expect(replica(phone, company).memberSync).toBeDefined();
+  desktop.online = true;
+  await wakeAfter(10_000);
+  await expectHeard();
+}, 60_000);
+
+test('a device that wakes once a minute counts questions, not time', async () => {
+  const { company, phone, wakeAfter } = await askUnheard();
+  for (let question = 2; question <= 6; question++) {
+    await wakeAfter(60_000);
+    expect(replica(phone, company).memberSync).toBeDefined();
+    expect(replica(phone, company).state.height).toBe(0);
+  }
+  await wakeAfter(60_000);
   expect(replica(phone, company).memberSync).toBeUndefined();
-  expect(replica(phone, company).state.height).toBeGreaterThanOrEqual(signed);
-  expectSame(devices, company, replica(desktop, company).state.height);
+  expect(replica(phone, company).state.height).toBeGreaterThan(0);
+}, 60_000);
+
+test('a recording that was made while its seat was held starts with a new question', async () => {
+  const { company, desktop, expectHeard, phone, wakeAfter } = await askUnheard();
+  for (let question = 2; question <= 6; question++) await wakeAfter(10_000);
+  expect(replica(phone, company).memberSync).toBeDefined();
+  await restart(phone);
+  connect([desktop, phone]);
+  setSystemTime(new Date(Date.now() + 10_000));
+  enqueueRestoredBoardSync(phone.env);
+  await wakeAfter(0);
+  await wakeAfter(10_000);
+  expect(replica(phone, company).memberSync).toBeDefined();
+  expect(replica(phone, company).state.height).toBe(0);
+  desktop.online = true;
+  await wakeAfter(10_000);
+  await expectHeard();
 }, 60_000);
 
 test('Account parts that no state root covers must match what the board signed', async () => {

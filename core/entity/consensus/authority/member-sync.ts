@@ -11,13 +11,13 @@
  *   frame above its own is proven to exist.
  * - Only a proof raises `signsFrom`, and nothing lowers it: the commit certificate of exactly that frame, or the
  *   signature of a one-seat board, by a board that the own watcher shows. A claim without a proof counts as silence.
- * - The seat asks every ten seconds. `askedAt` names this series of questions, and only answers to it count: an
- *   earlier one can be older than the loss of this device.
- * - The seat signs again once it holds the highest proven frame and every other seat has answered. Silent seats are
- *   waited for one minute: then those that answered are enough, if they can sign together with this one.
- * - Nobody could answer a Runtime that was closed, asleep or behind the catch-up fence. When its own wake comes too
- *   late, the series starts again and nothing ends. A browser tab in the background whose timers run once a minute
- *   therefore waits until it is in front again, or until everybody has answered.
+ * - The seat asks every ten seconds. Only answers to its present series of questions count: an earlier one can be
+ *   older than the loss of this device.
+ * - The seat signs again once it holds the highest proven frame and every other seat has answered. When six questions
+ *   in a row had their ten seconds, those that answered are enough, if they can sign together with this one.
+ * - Silence is counted in questions, not in time. A Runtime that is closed, asleep or behind the catch-up fence asks
+ *   nothing, so nobody is taken for silent then. A browser tab in the background that wakes once a minute needs six
+ *   minutes. Only the own wake ends a hold by silence: an answer that waited while the device slept may be old.
  * So neither silence nor an unproven claim holds a seat for ever. A proven frame does, until somebody hands over its
  * books: when its only holder keeps them, this seat signs nothing, because it would contradict a real frame.
  *
@@ -48,11 +48,9 @@ type SyncMessage = Extract<EntityBftMessage, { kind: 'sync' }>;
 type SyncRequest = Extract<SyncMessage, { height: number }>;
 type SyncedMessage = Extract<EntityBftMessage, { kind: 'synced' }>;
 
-/** One lost question or answer costs nothing: there are six of them in the minute that a silent seat has. */
 const ASK_AGAIN_MS = 10_000;
-const ANSWER_WAIT_MS = 6 * ASK_AGAIN_MS;
-/** This Runtime did not run or was cut off: at least one of its wakes is missing. */
-const SERIES_GAP_MS = 2 * ASK_AGAIN_MS;
+/** A lost question or a lost answer costs one of these. */
+const QUESTIONS_BEFORE_SILENCE = 6;
 
 /** Every other seat that may hold frames of this Entity: the board of its last frame and the boards after it. */
 export const getOtherSeats = (env: EntityRuntimeContext, replica: EntityReplica): string[] => {
@@ -80,7 +78,7 @@ export const holdRestoredSeats = (env: EntityRuntimeContext): void => {
 export const getMemberSyncDueAt = (env: EntityRuntimeContext, replica: EntityReplica): number | null => {
   const { memberSync: sync } = replica;
   if (!sync || !isOnLatestBoard(env, replica, replica.signerId)) return null;
-  return sync.wokeAt === undefined ? 0 : sync.wokeAt + ASK_AGAIN_MS;
+  return sync.asked ? sync.asked.last + ASK_AGAIN_MS : 0;
 };
 
 const sendTo = (
@@ -128,7 +126,7 @@ const sendOpenHeight = (context: ApplyEntityInputContext, seat: string): void =>
 const askSeats = (context: ApplyEntityInputContext, seats: readonly string[]): void => {
   const { memberSync, signerId, state: { height } } = context.workingReplica;
   // Only a held seat counts the answers. The others take the frames and the votes that come with them.
-  const askedAt = memberSync?.askedAt ?? 0;
+  const askedAt = memberSync?.asked?.since ?? 0;
   for (const seat of seats) sendTo(context, seat, { bftMessage: { kind: 'sync', signerId, height, askedAt } });
 };
 
@@ -203,13 +201,13 @@ const getHeardSeats = ({ memberSync, state }: EntityReplica): Set<string> =>
   new Set([...memberSync?.answers ?? []].flatMap(([seat, height]) => height <= state.height ? [seat] : []));
 
 /** Let the seat sign again when nothing it should know is missing. It then asks once more, for the open height. */
-const endHold = async (context: ApplyEntityInputContext, waited: boolean): Promise<boolean> => {
+const endHold = async (context: ApplyEntityInputContext, silenceCounts: boolean): Promise<boolean> => {
   const { env, entityOutbox, workingReplica } = context;
   const { memberSync: sync, state } = workingReplica;
   if (!sync || state.height < sync.signsFrom) return false;
   const others = getOtherSeats(env, workingReplica);
   const heard = getHeardSeats(workingReplica);
-  if (!others.every(seat => heard.has(seat)) && !(waited && canSignTogether(env, workingReplica, heard))) return false;
+  if (!others.every(seat => heard.has(seat)) && !(silenceCounts && canSignTogether(env, workingReplica, heard))) return false;
   delete workingReplica.memberSync;
   workingReplica.lastConsensusProgressAt = env.state.timestamp;
   askSeats(context, others);
@@ -218,44 +216,47 @@ const endHold = async (context: ApplyEntityInputContext, waited: boolean): Promi
   return true;
 };
 
-/** The seat's own wake, every ten seconds while it is held. A seat that is not held yet starts its hold with it. */
-const wakeHeldSeat = async (context: ApplyEntityInputContext): Promise<ApplyEntityInputResult> => {
+/** Hold the seat and ask everybody the first question. Nothing that was heard before counts. */
+const startSeries = (context: ApplyEntityInputContext): ApplyEntityInputResult => {
   const { env, workingReplica } = context;
-  const { memberSync: sync, state } = workingReplica;
   const now = env.state.timestamp;
-  const missedWakes = sync?.wokeAt !== undefined && now - sync.wokeAt >= SERIES_GAP_MS;
-  const waited = sync?.askedAt !== undefined && now - sync.askedAt >= ANSWER_WAIT_MS;
-  if (!missedWakes && await endHold(context, waited)) return commitEntityConsensusInput(context);
   const others = getOtherSeats(env, workingReplica);
-  if (sync?.askedAt !== undefined && !missedWakes) {
-    workingReplica.memberSync = { ...sync, wokeAt: now };
-    // A seat that is behind also asks those that answered: its own watcher may prove their books now.
-    const heard = state.height < sync.signsFrom ? new Set<string>() : getHeardSeats(workingReplica);
-    askSeats(context, others.filter(seat => !heard.has(seat)));
-    return commitEntityConsensusInput(context);
-  }
   // With nobody to ask, the question stays open. A restored Runtime runs no due wake before its watchers have read
   // the chain (isJCatchupFenced), so the next one knows every seat that the chain names.
   workingReplica.memberSync = {
-    signsFrom: sync?.signsFrom ?? state.height,
-    ...(others.length > 0 ? { askedAt: now, wokeAt: now } : {}),
+    signsFrom: workingReplica.memberSync?.signsFrom ?? workingReplica.state.height,
+    ...(others.length > 0 ? { asked: { since: now, last: now, times: 1 } } : {}),
     answers: new Map(),
   };
   askSeats(context, others);
   return commitEntityConsensusInput(context);
 };
 
-const askForMissedFrames = async (context: ApplyEntityInputContext, seat: string): Promise<ApplyEntityInputResult> => {
+/** The own wake of a held seat, ten seconds after its last question. */
+const wakeHeldSeat = async (context: ApplyEntityInputContext): Promise<ApplyEntityInputResult> => {
   const { env, workingReplica } = context;
-  if (seat === normalizeEntityRef(workingReplica.signerId)) return wakeHeldSeat(context);
-  const now = env.state.timestamp;
-  const { memberSync: sync } = workingReplica;
-  // A seat that has not asked yet asks every seat now. Later connections do not start its minute again.
-  const isFirst = sync !== undefined && sync.askedAt === undefined;
-  if (isFirst) workingReplica.memberSync = { signsFrom: sync.signsFrom, askedAt: now, wokeAt: now, answers: new Map() };
+  const { memberSync: sync, state } = workingReplica;
+  if (!sync) return noopEntityConsensusInput(context, 'BOARD_SYNC_NOT_HELD');
+  const { asked } = sync;
+  if (await endHold(context, asked !== undefined && asked.times >= QUESTIONS_BEFORE_SILENCE)) {
+    return commitEntityConsensusInput(context);
+  }
+  if (!asked) return startSeries(context);
+  workingReplica.memberSync = { ...sync, asked: { ...asked, last: env.state.timestamp, times: asked.times + 1 } };
+  // A seat that is behind also asks those that answered: its own watcher may prove their books now.
+  const heard = state.height < sync.signsFrom ? new Set<string>() : getHeardSeats(workingReplica);
+  askSeats(context, getOtherSeats(env, workingReplica).filter(seat => !heard.has(seat)));
+  return commitEntityConsensusInput(context);
+};
+
+/** Another seat is reachable now. It gets what this seat holds and is asked for the same in return. */
+const askForMissedFrames = (context: ApplyEntityInputContext, seat: string): ApplyEntityInputResult => {
+  const { memberSync: sync } = context.workingReplica;
   sendCertifiedFrame(context, seat);
   sendOpenHeight(context, seat);
-  askSeats(context, isFirst ? getOtherSeats(env, workingReplica) : [seat]);
+  // A seat that has not asked yet asks every seat now. A later connection is no question of the series.
+  if (sync && !sync.asked) return startSeries(context);
+  askSeats(context, [seat]);
   return commitEntityConsensusInput(context);
 };
 
@@ -285,7 +286,7 @@ const takeAnswer = async (
   }
   const { memberSync: sync } = workingReplica;
   if (sync) {
-    if (askedAt !== sync.askedAt) return commitEntityConsensusInput(context);
+    if (askedAt !== sync.asked?.since) return commitEntityConsensusInput(context);
     workingReplica.memberSync = { ...sync, answers: new Map([...sync.answers, [seat, height]]) };
     await endHold(context, false);
   } else if (context.booksInstalled) {
@@ -307,7 +308,10 @@ const applySync = async (
     return noopEntityConsensusInput(context, 'BOARD_SYNC_SEAT_UNKNOWN');
   }
   if (message.kind === 'synced') return takeAnswer(context, seat, message);
-  if ('ask' in message) return askForMissedFrames(context, seat);
+  if ('ask' in message) {
+    if (!ordersAll) return askForMissedFrames(context, seat);
+    return message.ask === 'again' ? wakeHeldSeat(context) : startSeries(context);
+  }
   await answerSeat(context, seat, message);
   return commitEntityConsensusInput(context);
 };

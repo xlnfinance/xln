@@ -310,7 +310,7 @@ export const createDueScheduledWakeInputs = (env: RuntimeReplica, now: number): 
       continue;
     }
     if (replica.memberSync) {
-      inputs.push(boardSyncInput(replica.entityId, replica.signerId, replica.signerId));
+      inputs.push(boardSyncInput(replica.entityId, replica.signerId, replica.signerId, 'again'));
       index.consumed.push(entry);
       queued.add(key);
       continue;
