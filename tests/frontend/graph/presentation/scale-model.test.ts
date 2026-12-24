@@ -7,6 +7,7 @@ import { accountParts } from '../../../../frontend/src/lib/network3d/model/accou
 import { depositorySize, depositorySolids, placeBays, reserveBlockAmount, reserveBlocks } from '../../../../frontend/src/lib/view/panels/graph3d/table/graph3d-depository';
 import { keepBanksApart } from '../../../../frontend/src/lib/view/panels/graph3d/table/graph3d-spacing';
 import { layOutTable, tableLabels, tablePieces, type TableState } from '../../../../frontend/src/lib/view/panels/graph3d/table/graph3d-table';
+import { createDaylight } from '../../../../frontend/src/lib/view/panels/graph3d/graph3d-renderer';
 import { moneyScale, RESERVE_BLOCK_LENGTH } from '../../../../frontend/src/lib/view/panels/graph3d/graph3d-stage';
 
 const ALICE = `0x${'a'.repeat(64)}`;
@@ -233,4 +234,10 @@ describe('the table', () => {
     const { parts } = layOut([delta({ collateral: usdc(500_000) })]);
     expect(parts[0]!.length).toBeCloseTo(RESERVE_BLOCK_LENGTH, 9);
   });
+});
+
+test('every sun draws its shadow map in the first picture, before anything stands on the table', () => {
+  const suns = createDaylight().lights.children.filter(light => light instanceof THREE.DirectionalLight);
+  expect(suns.length).toBeGreaterThan(0);
+  for (const sun of suns) expect(sun.shadow.needsUpdate).toBe(true);
 });

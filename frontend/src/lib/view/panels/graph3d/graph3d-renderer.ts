@@ -65,6 +65,8 @@ export function createDaylight(): {
     sun.shadow.mapSize.set(1024, 1024);
     sun.shadow.radius = 6;
     sun.shadow.autoUpdate = false;
+    // Without a first map the paper would read a shadow from a texture of another kind, which WebGL refuses.
+    sun.shadow.needsUpdate = true;
     sun.shadow.normalBias = 0.12;
     lights.add(sun, sun.target);
     return { sun, from };
