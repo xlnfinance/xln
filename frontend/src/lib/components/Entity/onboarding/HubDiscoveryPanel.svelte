@@ -248,6 +248,8 @@
     <div class="hub-cards">
       {#each sortedHubs as hub (hub.entityId)}
         {@const profile = hub.profile}
+        {@const connectable = entityId && canOpenHubAccount && profile && hub.directory?.online !== false
+          && !hub.isConnected && !hub.isOpening && !connectingHubIds.has(normalizeEntityId(hub.entityId))}
         <article
           class="hub-card"
           class:connected={hub.isConnected}
@@ -271,12 +273,7 @@
                 <span class="connection-state"><Check size={12} /> Open</span>
               {:else if hub.isOpening || connectingHubIds.has(normalizeEntityId(hub.entityId))}
                 <span class="connection-state opening"><span class="opening-icon"><RefreshCw size={12} /></span> Opening</span>
-              {:else if entityId && canOpenHubAccount && profile && hub.directory?.online !== false}
-                <label>
-                  <input type="checkbox" checked={autoFor === entityId + ':' + normalizeEntityId(hub.entityId)}
-                    on:change={event => autoFor = event.currentTarget.checked ? entityId + ':' + normalizeEntityId(hub.entityId) : ''} />
-                  Allow automatic fees below 0.5% including gas on all assets without further confirmation
-                </label>
+              {:else if connectable}
                 <button
                   class="btn-connect"
                   data-testid="hub-connect-button"
@@ -295,6 +292,13 @@
                 {/if}
               </button>
             </div>
+            {#if connectable}
+              <label class="hub-consent">
+                <input type="checkbox" checked={autoFor === entityId + ':' + normalizeEntityId(hub.entityId)}
+                  on:change={event => autoFor = event.currentTarget.checked ? entityId + ':' + normalizeEntityId(hub.entityId) : ''} />
+                <span>Allow automatic fees below 0.5% including gas on all assets without further confirmation</span>
+              </label>
+            {/if}
           </div>
 
           {#if expandedHub === hub.entityId}
@@ -552,6 +556,17 @@
     gap: 8px;
     flex-wrap: wrap;
     justify-content: flex-end;
+  }
+
+  .hub-consent {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: var(--hub-text-secondary);
+    font-size: 12px;
+    line-height: 1.4;
+    cursor: pointer;
   }
 
   .btn-connect {

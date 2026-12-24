@@ -794,10 +794,12 @@ import { asTokenId } from "@xln/core/protocol/units";
         <h3>Default limits</h3>
         <p>These values are used when new hub accounts are opened.</p>
       </div>
-      <label>
+      <label class="checkbox-row limits-consent">
         <input type="checkbox" bind:checked={autoCollateral} disabled={submitting} data-testid="onboarding-auto-collateral" />
-        Allow automatic upfront fees below 0.5% including gas for all assets on the hubs opened during setup.
-        Each automatic request can charge you without another confirmation.
+        <span>
+          Allow automatic upfront fees below 0.5% including gas for all assets on the hubs opened during setup.
+          Each automatic request can charge you without another confirmation.
+        </span>
       </label>
       <div class="policy-grid">
         <label class="policy-field">
@@ -1520,6 +1522,8 @@ import { asTokenId } from "@xln/core/protocol/units";
     margin-top: 2px;
     flex-shrink: 0;
   }
+
+  .limits-consent { margin: 14px 0; }
 
   .confirm-section {
     gap: 14px;
