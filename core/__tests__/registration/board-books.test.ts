@@ -8,6 +8,7 @@ import { entityBooksCodec } from '../../node/storage/recovery/checkpoint';
 import { decodeBinaryPayload, encodeBinaryPayload } from '../../protocol/serialization/binary-codec';
 import { closeInfraDb } from '../../runtime';
 import { boardSyncInput, enqueueRestoredBoardSync } from '../../runtime/delivery/topology/board-sync';
+import { collectReplicaMempoolWakeInputs } from '../../runtime/mempool/work';
 import { createCompany, registeredEntityId as entityId } from '../helpers/jurisdiction/board-activation';
 
 type Company = ReturnType<typeof createCompany>;
@@ -578,6 +579,13 @@ test('a restored seat with nobody to ask signs after its first question', async 
   await company.observe(a, [], 4);
   await say(company, 'A', 'too early');
   expect(a.replica.state.height).toBe(0);
+  // The Runtime is not woken for the queue: it would turn without a pause and never read the chain that ends the hold.
+  const wakes = () => {
+    a.env.state.eReplicas.set(`${entityId}:${company.seat('A')}`, a.replica);
+    return collectReplicaMempoolWakeInputs(a.env).entityInputs.length;
+  };
+  expect(a.replica.mempool).toHaveLength(1);
+  expect(wakes()).toBe(0);
   await company.ask(a);
   expect(a.replica.memberSync).toBeUndefined();
   await say(company, 'A', 'signed');

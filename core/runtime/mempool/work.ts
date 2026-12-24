@@ -137,7 +137,8 @@ export const collectReplicaMempoolWakeInputs = (env: RuntimeReplica): ReplicaMem
   const accountInputs: EntityInput[] = [];
   for (const replica of env.state.eReplicas.values()) {
     const ids = replicaWakeIds(replica);
-    if (!ids) continue;
+    // A held seat signs nothing, so its queue waits. Its own wake ends the hold (member-sync.ts).
+    if (!ids || replica.memberSync) continue;
     if (replicaNeedsWake(replica, false)) entityInputs.push({ ...ids, entityTxs: [] });
     if (isReplicaConsensusWakeReady(replica) && hasProposableAccount(env, replica.state)) {
       accountInputs.push({ ...ids, entityTxs: [] });
