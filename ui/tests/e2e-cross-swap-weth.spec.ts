@@ -83,7 +83,7 @@ async function sign(page: Page): Promise<void> {
 async function setDollarLimit(page: Page, entityId: string, dollars: number): Promise<void> {
   await openEntity(page, entityId);
   await openAccount(page.getByTestId('account-row').first());
-  await page.getByTestId('account-credit-limit').click();
+  await page.getByTestId('manage-tab-limits').click();
   const form = page.getByTestId('account-credit-form');
   await form.getByLabel('Account limit in USD').fill(String(dollars));
   await form.getByRole('button', { name: 'Save limits' }).click();

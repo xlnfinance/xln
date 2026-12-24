@@ -70,7 +70,8 @@ async function captureAccount(page: Page, hubId: string, snap: Capture): Promise
   await page.getByTestId('account-dispute').click();
   await expect(page.getByTestId('dispute-prepare')).toBeVisible(READY);
   await snap('accounts-dispute-controls', 'Disputes', 'Actual dispute preparation controls; no dispute submitted.');
-  await page.getByTestId('sheet-close').click();
+  await page.getByTestId('manage-tab-dispute').click();
+  await expect(page.getByTestId('dispute-prepare')).toHaveCount(0);
 }
 
 async function expectBook(page: Page, label: string): Promise<void> {

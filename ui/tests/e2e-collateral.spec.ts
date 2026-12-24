@@ -136,7 +136,7 @@ test(
 
     await flowStep('Choose to cover the whole promise.');
     await page.getByTestId('account-cover').click();
-    await expect(page.getByTestId('manage-tab-collateral')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('manage-tab-collateral')).toHaveAttribute('aria-expanded', 'true');
     await page.getByTestId('collateral-cover-promise').click();
     const grossText = await page.getByTestId('collateral-amount').inputValue();
     const gross = parseUnits(grossText, 6);
@@ -254,7 +254,7 @@ test(
     await flowStep('Ask the hub for 50 USDC of credit.');
     await page.getByTestId('account-manage').click();
     await page.getByTestId('manage-tab-credit').click();
-    await expect(page.getByTestId('manage-tab-credit')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('manage-tab-credit')).toHaveAttribute('aria-expanded', 'true');
     await page.getByTestId('credit-amount').fill('50');
     // The request is our signed `credit_request` inside the Account, never an
     // HTTP call; with automatic unsecured credit disabled (default 0), the

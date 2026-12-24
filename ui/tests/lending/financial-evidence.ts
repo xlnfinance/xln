@@ -132,7 +132,7 @@ export async function readPools(page: Page, ids: Parties) {
 export async function setCreditLimit(page: Page, parties: Parties, amount: string, raw: string): Promise<void> {
   await flowStep(`Set the credit limit of the hub to ${amount} USDC.`);
   await page.getByRole('button', { name: 'Extend credit', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Extend credit', exact: true });
+  const dialog = page.getByTestId('extend-credit-inspector');
   await dialog.locator('input').fill(amount);
   await dialog.getByRole('button', { name: 'Extend credit', exact: true }).click();
   await expect(dialog).toHaveCount(0);

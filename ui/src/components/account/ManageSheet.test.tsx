@@ -58,7 +58,7 @@ test('every tab names assets by the list of its own network, and nobody waits fo
   const [{ ManageSheet }, { tokenChoices }] = await Promise.all([import('./ManageSheet'), import('../choices')]);
   const account = hubOn(31337, { domain: ownNetwork });
   const render = (shown: AccountView, tab: 'token' | 'credit' | 'collateral') =>
-    renderToStaticMarkup(<ManageSheet account={shown} wallet={wallet} onClose={() => {}} initialTab={tab} initialTokenId={7} />);
+    renderToStaticMarkup(<ManageSheet account={shown} wallet={wallet} part={{ id: tab, tokenId: 7 }} onPart={() => {}} startTokenId={7} />);
   await loadAssets(otherNetwork);
   for (const tab of ['token', 'credit'] as const) {
     expect(render(account, tab)).not.toContain('EURX');
@@ -174,7 +174,7 @@ test('load testing exists only for an account signed on a valueless chain, even 
   Object.assign(useApp.getInitialState(), { proMode: true });
   const render = (chainId: number) =>
     renderToStaticMarkup(
-      <ManageSheet account={hubOn(chainId)} wallet={wallet} onClose={() => {}} initialTab="load-testing" />,
+      <ManageSheet account={hubOn(chainId)} wallet={wallet} part={{ id: 'load-testing' }} onPart={() => {}} startTokenId={7} />,
     );
   const testnet = render(31337);
   expect(testnet).toContain('manage-tab-load-testing');
@@ -193,7 +193,7 @@ test('a dispute can start only once the other side has signed the account, and t
   const render = (peerHanko?: string) => renderToStaticMarkup(
     <MemoryRouter>
       <ManageSheet account={{ ...account, doc: { ...account.doc, ...(peerHanko ? { counterpartyDisputeProofHanko: peerHanko } : {}) } }}
-        wallet={wallet} onClose={() => {}} initialTab="dispute" />
+        wallet={wallet} part={{ id: 'dispute' }} onPart={() => {}} startTokenId={7} />
     </MemoryRouter>,
   );
   const button = (html: string) => html.match(/<button[^>]*data-testid="dispute-prepare"[^>]*>/)?.[0];
@@ -204,4 +204,31 @@ test('a dispute can start only once the other side has signed the account, and t
   expect(signed).not.toContain('data-testid="dispute-unsigned"');
   expect(button(signed)).toBeDefined();
   expect(button(signed)).not.toContain('disabled=""');
+});
+
+test('the parts of Manage have the same names for a hub and a person, and the credit you give says what you can lose', async () => {
+  ensureDom();
+  await loadAssets(ownNetwork);
+  const [{ ManageSheet }, { manageParts }] = await Promise.all([import('./ManageSheet'), import('./manage-parts')]);
+  const token = { tokenId: 7, derived: { peerCreditLimit: 50_000_000n, outPeerCredit: 20_000_000n, ownCreditLimit: 0n, collateral: 0n } };
+  const hub = { ...hubOn(31337, { domain: ownNetwork }), tokens: [token] } as unknown as AccountView;
+  const person = { ...hub, label: 'Alice', isHub: false };
+  const render = (shown: AccountView, id: 'extend' | 'credit' | null) =>
+    renderToStaticMarkup(<MemoryRouter><ManageSheet account={shown} wallet={wallet} part={{ id }} onPart={() => {}} startTokenId={7} /></MemoryRouter>);
+  for (const shown of [hub, person]) {
+    const html = render(shown, null);
+    for (const part of manageParts(shown)) expect(html).toContain(`<span>${part.label}</span>`);
+    expect(html).not.toContain('account-inspector');
+  }
+  const extend = render(person, 'extend');
+  expect(extend).toContain('You let Alice owe you up to 50.00 EURX without collateral. You can lose up to 50.00 EURX if they never pay.');
+  // Only the other side can raise the line that it gives, and nobody would see a request in the wallet of a person.
+  expect(render(person, 'credit')).toContain('Only Alice can change it');
+  expect(render(person, 'credit')).not.toContain('credit-request');
+  expect(render(hub, 'credit')).toContain('credit-request');
+  // While a dispute runs, only the dispute can be opened.
+  const frozen = render({ ...person, disputed: true, dispute: 'active' }, 'extend');
+  expect(frozen).not.toContain('extend-credit-inspector');
+  expect(frozen).toMatch(/disabled=""[^>]*data-testid="manage-tab-extend"/);
+  expect(frozen).not.toMatch(/disabled=""[^>]*data-testid="manage-tab-dispute"/);
 });

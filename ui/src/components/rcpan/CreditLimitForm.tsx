@@ -3,7 +3,6 @@ import type { TokenDecimals } from '@xln/core/account/tx/units';
 import { automaticCollateralStarts, type AutomaticAsset } from '../../runtime/financial/collateral-policy';
 import { useSubmission } from '../../runtime/hooks';
 import type { TokenCatalogEntry } from '../../runtime/token-meta';
-import { Icon } from '../Icons';
 import { TokenMark } from '../Marks';
 import { limitFields, parseLimits, sameLimits, type Limits } from './limits';
 
@@ -17,7 +16,6 @@ type Props = {
   automatic: readonly AutomaticAsset[];
   disabled: boolean;
   changed?: boolean;
-  onClose: () => void;
   onSave: (limits: Limits) => Promise<void>;
 };
 
@@ -29,7 +27,6 @@ export function CreditLimitForm({
   automatic,
   disabled,
   changed: changedProp = false,
-  onClose,
   onSave,
 }: Props) {
   const [initial] = useState(limits);
@@ -50,13 +47,7 @@ export function CreditLimitForm({
   }
   const locked = disabled || Boolean(busy) || hasChanged;
   return (
-    <section className="card inspector-card" role="dialog" aria-label="Credit limit" data-testid="account-credit-form">
-      <div className="inspector-head">
-        <h3 className="caps">Credit limit</h3>
-        <button type="button" className="icon-btn" aria-label="Close" onClick={onClose}>
-          <Icon name="close" size={15} />
-        </button>
-      </div>
+    <div data-testid="account-credit-form">
       <form
         onSubmit={event => {
           event.preventDefault();
@@ -133,6 +124,6 @@ export function CreditLimitForm({
           {busy ? 'Saving…' : 'Save limits'}
         </button>
       </form>
-    </section>
+    </div>
   );
 }

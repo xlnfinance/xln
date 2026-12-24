@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Icon, type IconName } from './Icons';
 import { useApp } from '../runtime/store';
+import { manageHref, manageParts } from './account/manage-parts';
 import { setTourActive } from '../tour/progress';
 import { useServedEntities } from '../runtime/entities';
 import { useSwitchEntity } from '../runtime/open-forms';
@@ -60,7 +61,7 @@ function OpenPalette({ onClose }: { onClose: () => void }) {
 			{ id: 'home', title: 'Home', icon: 'home', run: go('/') },
 			{ id: 'desk', title: 'Desk', hint: 'all accounts in one table', icon: 'accounts', run: go('/desk') },
 			{ id: 'activity', title: 'Activity', icon: 'activity', run: go('/activity') },
-			{ id: 'manage', title: 'Accounts', hint: 'every account, what waits for you', icon: 'accounts', run: go('/manage') },
+			{ id: 'manage', title: 'Accounts', hint: 'every account, what waits for you', icon: 'accounts', run: go('/manage'), keywords: 'manage credit limit collateral' },
 			{ id: 'sovereignty', title: 'Security and recovery', hint: 'keys, backups, what is at risk', icon: 'shield', run: go('/sovereignty') },
 			{ id: 'assets', title: 'Assets', hint: 'External on-chain balance, test money, debts', icon: 'wallet', run: go('/assets') },
 			{ id: 'lend', title: 'Lending', icon: 'bank', run: go('/lend') },
@@ -93,9 +94,15 @@ function OpenPalette({ onClose }: { onClose: () => void }) {
 				hint: account.isHub ? 'hub account' : 'account',
 				icon: 'accounts',
 				run: go(`/accounts/${account.counterpartyId}`),
-				keywords: account.counterpartyId,
+				keywords: `${account.counterpartyId} manage`,
 			});
 			list.push({ id: `pay-${account.counterpartyId}`, title: `Pay ${account.label}`, icon: 'pay', run: go(`/pay?to=${account.counterpartyId}`), keywords: 'send' });
+			for (const part of account.dispute === 'none' ? manageParts(account) : []) {
+				list.push({
+					id: `${part.id}-${account.counterpartyId}`, title: part.title, hint: 'manage', icon: part.id === 'dispute' ? 'shield' : 'settings',
+					run: go(manageHref(account.counterpartyId, part.id)), keywords: part.words,
+				});
+			}
 		}
 		return list;
 	}, [navigate, theme, setTheme, density, setDensity, wallet.accounts, entities, entityId]);

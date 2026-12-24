@@ -112,6 +112,32 @@ async function recoveryEvidence(page: Page, wallet: StackWallet, peer: string, b
 const directAccountBalance = async (page: Page, owner: string, peer: string) =>
   (await directAccountProbe(page, owner, peer)).balance;
 
+async function openWithCredit(page: Page, ownId: string, friendId: string): Promise<void> {
+  // Opens a direct bilateral Account and extends a 50 USDC credit line.
+  await page.getByRole('button', { name: 'Open an Account', exact: true }).click();
+  await page.getByTestId('open-account-target').fill(friendId);
+  await page.getByTestId('open-account-credit').fill('50');
+  await expect(page.getByTestId('open-account-submit')).toBeEnabled(WAIT);
+  // Wait until the own runtime discovers the friend's gossiped non-hub profile, so its role is known.
+  await expect
+    .poll(
+      () =>
+        page.evaluate(
+          async ({ self, target }) => {
+            const adapter = (window as Window & { __xln?: { adapter(): RuntimeAdapter | null } }).__xln?.adapter();
+            if (!adapter) return false;
+            const view = await adapter.read<RuntimeAdapterViewFrame>('view-frame', { entityId: self });
+            return view.entities.some(e => e.entityId.toLowerCase() === target && e.isHub === false);
+          },
+          { self: ownId, target: friendId.toLowerCase() },
+        ),
+      { ...WAIT, message: 'Bob discovers Alice before opening their direct account' },
+    )
+    .toBe(true);
+
+  await page.getByTestId('open-account-submit').click();
+}
+
 test(
   'two unaffiliated wallets open a direct credit account through the UI and settle a commercial payment',
   { tag: '@functional' },
@@ -130,29 +156,7 @@ test(
       expect(alice.entityId).not.toBe(bob.entityId);
 
       await flowStep('The seller opens an Account with the buyer and gives 50 USDC of credit.');
-      // Bob opens a direct bilateral Account with Alice and extends a 50 USDC credit line.
-      await b.getByRole('button', { name: 'Open an Account', exact: true }).click();
-      await b.getByTestId('open-account-target').fill(alice.entityId);
-      await b.getByTestId('open-account-credit').fill('50');
-      await expect(b.getByTestId('open-account-submit')).toBeEnabled(WAIT);
-      // Wait until Bob's runtime discovers Alice's gossiped non-hub profile, so its role is known.
-      await expect
-        .poll(
-          () =>
-            b.evaluate(
-              async ({ self, target }) => {
-                const adapter = (window as Window & { __xln?: { adapter(): RuntimeAdapter | null } }).__xln?.adapter();
-                if (!adapter) return false;
-                const view = await adapter.read<RuntimeAdapterViewFrame>('view-frame', { entityId: self });
-                return view.entities.some(e => e.entityId.toLowerCase() === target && e.isHub === false);
-              },
-              { self: bob.entityId, target: alice.entityId.toLowerCase() },
-            ),
-          { ...WAIT, message: 'Bob discovers Alice before opening their direct account' },
-        )
-        .toBe(true);
-
-      await b.getByTestId('open-account-submit').click();
+      await openWithCredit(b, bob.entityId, alice.entityId);
 
       // Both sides converge on the direct bilateral Account with 50 USDC credit from Bob to Alice.
       await expect
@@ -313,6 +317,61 @@ test(
       const sent = a.getByTestId('activity-row').first();
       await expect(sent).toContainText('Sent', WAIT);
       await expect(sent).toContainText('settled');
+      expect(errors).toEqual([]);
+    } finally {
+      await Promise.all([aliceContext.close(), bobContext.close()]);
+    }
+  },
+);
+
+test(
+  'from Home a person raises the credit line of one friend in two presses, and both wallets show it',
+  { tag: '@functional' },
+  async ({ browser, baseURL }) => {
+    test.setTimeout(90_000);
+    if (!baseURL) throw new Error('Wallet test URL missing');
+    const aliceContext = await browser.newContext({ baseURL });
+    const bobContext = await browser.newContext({ baseURL });
+    const a = await aliceContext.newPage();
+    const b = await bobContext.newPage();
+    const errors: string[] = [];
+    for (const page of [a, b]) page.on('pageerror', error => errors.push(error.message));
+    const friend = (page: Page, id: string) => page.locator(`[data-testid="account-row"][data-counterparty-id="${id.toLowerCase()}"]`);
+
+    try {
+      const [alice, bob] = await Promise.all([enterStack(a), enterStack(b)]);
+      await flowStep('Bob opens an Account with Alice and gives 50 USDC of credit.');
+      await openWithCredit(b, bob.entityId, alice.entityId);
+      await expect
+        .poll(async () => (await directAccountBalance(a, alice.entityId, bob.entityId))?.ownCreditLimit, { ...WAIT, message: 'Alice sees the first credit line' })
+        .toBe('50000000');
+
+      await flowStep('Bob opens the line of Alice on Home and presses Credit lines.');
+      await b.getByTestId('nav-home').locator('visible=true').first().click();
+      const row = friend(b, alice.entityId);
+      await row.locator('.vv-press').first().click();
+      await row.getByTestId('account-credit-lines').click();
+      const form = b.getByTestId('extend-credit-inspector');
+      await expect(form.getByTestId('extend-credit-loss')).toContainText('You can lose up to 50.00 USDC');
+
+      await flowStep('Bob raises the line to 120 USDC and reads what can be lost.');
+      await form.locator('input').fill('120');
+      await expect(form.getByTestId('extend-credit-loss')).toContainText('You can lose up to 120.00 USDC');
+      await form.getByRole('button', { name: 'Extend credit', exact: true }).click();
+      await expect(form).toHaveCount(0);
+      await expect(b.getByTestId('manage-tab-extend')).toContainText('120.00 USDC', WAIT);
+      await expect
+        .poll(() => directAccountBalance(b, bob.entityId, alice.entityId), { ...WAIT, message: 'Bob holds the raised line, signed by both' })
+        .toMatchObject({ peerCreditLimit: '120000000', signed: '0', pending: false, mempool: 0 });
+
+      await flowStep('Alice sees the raised line in Manage and who can change it.');
+      const back = friend(a, bob.entityId);
+      await back.locator('.vv-press').first().click();
+      await back.getByTestId('account-manage-open').click();
+      await expect(a.getByTestId('manage-tab-credit')).toContainText('120.00 USDC', WAIT);
+      await a.getByTestId('manage-tab-credit').click();
+      await expect(a.getByTestId('credit-ask-person')).toBeVisible();
+      expect((await directAccountBalance(a, alice.entityId, bob.entityId))?.ownCreditLimit).toBe('120000000');
       expect(errors).toEqual([]);
     } finally {
       await Promise.all([aliceContext.close(), bobContext.close()]);

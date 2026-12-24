@@ -347,7 +347,7 @@ test(
 
     await openAccount(page.getByTestId('account-row').filter({ hasText: /H2/i }).first());
     await page.getByTestId('account-extend-credit').click();
-    const creditPanel = page.getByRole('dialog', { name: 'Extend credit' });
+    const creditPanel = page.getByTestId('extend-credit-inspector');
     await creditPanel.getByPlaceholder('0.00').fill('1');
     await creditPanel.getByRole('button', { name: 'Extend credit', exact: true }).click();
     await expect.poll(() => observed('extendCredit'), { timeout: REMOTE_E2E_WAIT_MS }).toBeDefined();

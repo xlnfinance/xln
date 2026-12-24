@@ -175,7 +175,6 @@ export function CreditPolicy({
       limits={baseline.limits}
       catalog={tokens}
       decimals={decimals}
-      onClose={close}
       disabled={!ready || account.disputed || baselineChanged}
       changed={baselineChanged}
       uncounted={policy.tokens.filter(row => row.usdMinor === null).map(row => row.tokenId)}

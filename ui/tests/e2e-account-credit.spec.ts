@@ -5,7 +5,7 @@ import { enterStack, readWalletCheckpoint, reopenStack } from './stack';
 async function openFirstAccount(page: Page) {
   await openAccount(page.getByTestId('account-row').first());
   await expect(page.getByTestId('account-status')).toHaveText('Open');
-  await expect(page.getByTestId('account-credit-limit')).toBeEnabled();
+  await expect(page.getByTestId('manage-tab-limits')).toBeEnabled();
 }
 
 test(
@@ -39,7 +39,7 @@ test(
     await page.getByRole('button', { name: 'Shared USD', exact: true }).click();
     await expect(wethRail).toHaveAccessibleName(/receive (?:≤ )?\$[1-9]/);
     await settings.click();
-    const edit = page.getByTestId('account-credit-limit');
+    const edit = page.getByTestId('manage-tab-limits');
     const usage = page.getByTestId('account-credit-usage');
     const form = page.getByTestId('account-credit-form');
     const usd = form.getByLabel('Account limit in USD');

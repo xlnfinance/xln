@@ -82,7 +82,13 @@ export function AccountRuler({ wallet, account, active, empty, preview, onQuickA
       )}
       {scale ? (
         <VisualValue size="account" name="Account, in dollars" value={usdText(scale.total.signed)} position={scale.total}
-          receive={bounded === null ? 'unknown' : bounded ? 'estimate' : 'exact'} dispute={{ wallet, accounts: [account], catalog }} testId="account-ruler">
+          receive={bounded === null ? 'unknown' : bounded ? 'estimate' : 'exact'} dispute={{ wallet, accounts: [account], catalog }} testId="account-ruler"
+          actions={onQuickAction ? (
+            <>
+              <button type="button" className="btn" onClick={() => onQuickAction('extend')}>Credit you give</button>
+              <button type="button" className="btn" onClick={() => onQuickAction('credit')}>Credit you get</button>
+            </>
+          ) : null}>
           <DisputeEstimate wallet={wallet} account={account} tokens={active} weights={scale.weights} format={usdText} />
         </VisualValue>
       ) : active.length > 1 ? <span className="note">No total in dollars: a price is not known</span> : null}

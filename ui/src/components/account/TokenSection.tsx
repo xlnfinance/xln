@@ -4,6 +4,25 @@ import { formatMoney, formatSigned } from '../../runtime/format';
 import { getTokenMeta } from '../../runtime/token-meta';
 import type { AccountTokenView } from '../../runtime/views';
 import type { AccountManagePreview } from './ManageSheet';
+import type { ManageTab } from './manage-parts';
+
+/** One figure of the Account. While it can be changed, the whole figure opens its form and says so. */
+function Figure({ label, value, settled = false, act, onAct }: {
+	label: string; value: string; settled?: boolean; act: string; onAct: (() => void) | undefined;
+}) {
+	const body = (
+		<>
+			<span className="k sec-k">{label}</span>
+			<span className={`v sec-v num${settled ? ' st-settled' : ''}`}>{value}</span>
+		</>
+	);
+	return onAct ? (
+		<button type="button" className="anatomy-cell kv interactive" onClick={onAct}>
+			{body}
+			<span className="link">{act}</span>
+		</button>
+	) : <div className="anatomy-cell kv">{body}</div>;
+}
 
 export function TokenSection({
 	token,
@@ -14,7 +33,7 @@ export function TokenSection({
 	token: AccountTokenView;
 	expanded: boolean;
 	preview?: AccountManagePreview | null;
-	onQuickAction?: ((action: 'extend-credit' | 'collateral' | 'credit', tokenId: number) => void) | undefined;
+	onQuickAction?: ((part: ManageTab, tokenId?: number) => void) | undefined;
 }) {
 	const meta = getTokenMeta(token.tokenId);
 	const d = token.derived;
@@ -37,6 +56,7 @@ export function TokenSection({
 						strip: `If they agree, their credit line to you: ${money(d.ownCreditLimit)} → ${money(activePreview.amount)} ${meta.symbol}`,
 					}
 		: null;
+	const act = (part: ManageTab) => (onQuickAction ? () => onQuickAction(part, token.tokenId) : undefined);
 	return (
 		<>
 			{change ? (
@@ -47,51 +67,9 @@ export function TokenSection({
 			<div hidden={!expanded}>
 				{/* Preserve .kv/.v and exact line labels for E2E bilateral account assertions (e2e-collateral, e2e-production-wallet). */}
 				<div className="anatomy-grid" style={{ marginTop: 14, marginBottom: 4 }}>
-					<div
-						className={`anatomy-cell kv${onQuickAction ? ' interactive' : ''}`}
-						role={onQuickAction ? 'button' : undefined}
-						tabIndex={onQuickAction ? 0 : undefined}
-						onClick={() => onQuickAction?.('collateral', token.tokenId)}
-						onKeyDown={event => {
-							if (onQuickAction && (event.key === 'Enter' || event.key === ' ')) {
-								event.preventDefault();
-								onQuickAction('collateral', token.tokenId);
-							}
-						}}
-					>
-						<span className="k sec-k">Collateral</span>
-						<span className={`v sec-v num${d.collateral > 0n ? ' st-settled' : ''}`}>{money(d.collateral)}</span>
-					</div>
-					<div
-						className={`anatomy-cell kv${onQuickAction ? ' interactive' : ''}`}
-						role={onQuickAction ? 'button' : undefined}
-						tabIndex={onQuickAction ? 0 : undefined}
-						onClick={() => onQuickAction?.('credit', token.tokenId)}
-						onKeyDown={event => {
-							if (onQuickAction && (event.key === 'Enter' || event.key === ' ')) {
-								event.preventDefault();
-								onQuickAction('credit', token.tokenId);
-							}
-						}}
-					>
-						<span className="k sec-k">Their credit line to you</span>
-						<span className="v sec-v num">{money(d.ownCreditLimit)}</span>
-					</div>
-					<div
-						className={`anatomy-cell kv${onQuickAction ? ' interactive' : ''}`}
-						role={onQuickAction ? 'button' : undefined}
-						tabIndex={onQuickAction ? 0 : undefined}
-						onClick={() => onQuickAction?.('extend-credit', token.tokenId)}
-						onKeyDown={event => {
-							if (onQuickAction && (event.key === 'Enter' || event.key === ' ')) {
-								event.preventDefault();
-								onQuickAction('extend-credit', token.tokenId);
-							}
-						}}
-					>
-						<span className="k sec-k">Your credit line to them</span>
-						<span className="v sec-v num">{money(d.peerCreditLimit)}</span>
-					</div>
+					<Figure label="Collateral" value={money(d.collateral)} settled={d.collateral > 0n} act="Ask" onAct={act('collateral')} />
+					<Figure label="Their credit line to you" value={money(d.ownCreditLimit)} act="Ask" onAct={act('credit')} />
+					<Figure label="Your credit line to them" value={money(d.peerCreditLimit)} act="Change" onAct={act('extend')} />
 					<div className="anatomy-cell kv">
 						<span className="k sec-k">In flight</span>
 						<span className={`v sec-v num${(d.outTotalHold ?? 0n) > 0n || (d.inTotalHold ?? 0n) > 0n ? ' st-inflight' : ''}`}>

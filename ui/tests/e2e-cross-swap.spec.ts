@@ -523,9 +523,10 @@ for (const scenario of [
     await expect(page).toHaveURL(new RegExp(`/accounts/${targetHubId}$`));
     await expect(page.getByTestId('account-manage')).toBeEnabled();
     await page.getByTestId('account-manage').click();
-    const collateralSettings = page.getByRole('dialog', { name: `Manage · ${sourceHubLabel}`, exact: true });
+    const collateralSettings = page.getByRole('region', { name: `Manage · ${sourceHubLabel}`, exact: true });
     await expect(collateralSettings).toBeVisible();
-    await expect(collateralSettings.getByTestId('manage-tab-collateral')).toHaveAttribute('aria-selected', 'true');
+    await collateralSettings.getByTestId('manage-tab-collateral').click();
+    await expect(collateralSettings.getByTestId('manage-tab-collateral')).toHaveAttribute('aria-expanded', 'true');
     await expect(collateralSettings.getByTestId('collateral-token')).toContainText(receiveToken.symbol);
     const afterSettings = await readCross(page, parties);
     // J finality may move the same owned value into collateral while browsing.

@@ -1262,7 +1262,7 @@ test(
 
     // H2 holds accounts with every hub of the mesh, so the money command it can really sign is a
     // credit line on the existing H1 account; proposing that account again is refused by the wallet.
-    const extendCredit = page.getByRole('dialog', { name: 'Extend credit', exact: true });
+    const extendCredit = page.getByTestId('extend-credit-inspector');
     const submit = extendCredit.getByRole('button', { name: 'Extend credit', exact: true });
     const draftCreditLine = async (): Promise<void> => {
       await page.getByTestId('nav-home').locator('visible=true').first().click();

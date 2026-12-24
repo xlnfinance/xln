@@ -9,6 +9,7 @@ import { useApp } from '../../runtime/store';
 import { getTokenMeta } from '../../runtime/token-meta';
 import type { AccountView, PlaceRow, WalletView } from '../../runtime/views';
 import { Icon } from '../Icons';
+import { manageHref } from '../account/manage-parts';
 import { Identicon } from '../Identicon';
 import { CoinMark, TokenMark } from '../Marks';
 import { accountPosition, addPositions, cappedPosition, cashPosition, claimLine, claimPosition, coinPosition, tokenPosition, usdText } from '../rcpan/position';
@@ -105,7 +106,13 @@ export function AccountCard({ wallet, account, sums, shows }: {
             `${account.isHub ? 'Payment hub' : 'Account'}${wallet.jurisdiction ? ` · ${wallet.jurisdiction}` : ''}`,
           ]}
           dispute={{ wallet, accounts: [account] }}
-          actions={<Link className="btn" to={to} data-testid="account-open">Open {account.label}</Link>}
+          actions={
+            <>
+              <Link className="btn" to={to} data-testid="account-open">Open {account.label}</Link>
+              {account.dispute === 'none' ? <Link className="btn" to={manageHref(account.counterpartyId, 'extend')} data-testid="account-credit-lines">Credit lines</Link> : null}
+              <Link className="btn" to={manageHref(account.counterpartyId, 'all')} data-testid="account-manage-open">Manage</Link>
+            </>
+          }
         >
           <TokenRows wallet={wallet} account={account} shows={shows} />
         </VisualValue>

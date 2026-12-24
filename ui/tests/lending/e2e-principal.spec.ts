@@ -76,7 +76,7 @@ test('term loan spends principal, repays partially then fully, and keeps saver m
     // Exhaust the saver's incoming capacity without changing the bank's debt.
     await openAccount(page.getByTestId('account-row').first());
     await page.getByRole('button', { name: 'Extend credit', exact: true }).click();
-    const credit = page.getByRole('dialog', { name: 'Extend credit', exact: true });
+    const credit = page.getByTestId('extend-credit-inspector');
     await credit.locator('input').fill('95');
     await credit.getByRole('button', { name: 'Extend credit', exact: true }).click();
     await expect.poll(async () => (await readAccount(page, lenderIds)).credit).toBe('95000000');

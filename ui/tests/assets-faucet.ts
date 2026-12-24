@@ -243,7 +243,7 @@ export async function exerciseAssetFaucets(
     expect(BigInt(ready.available)).toBeLessThan(amount);
     await page.getByTestId('nav-home').locator('visible=true').first().click();
     await openAccount(page.locator(`[data-testid="account-row"][data-counterparty-id="${ready.counterpartyId}"]`));
-    const edit = page.getByTestId('account-credit-limit');
+    const edit = page.getByTestId('manage-tab-limits');
     const form = page.getByTestId('account-credit-form');
     await edit.click();
     await expect(form.getByLabel('Account limit in USD')).toHaveValue('50000');

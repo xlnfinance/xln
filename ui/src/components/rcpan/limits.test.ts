@@ -115,7 +115,6 @@ test('CreditLimitForm shows stale alert and disables editing when changed prop i
       automatic: [],
       disabled: false,
       changed: true,
-      onClose: () => {},
       onSave: async () => {},
     }),
   );
@@ -133,7 +132,6 @@ test('CreditLimitForm shows stale alert and disables editing when changed prop i
       automatic: [],
       disabled: false,
       changed: false,
-      onClose: () => {},
       onSave: async () => {},
     }),
   );
@@ -150,7 +148,6 @@ test('the asset caps name the token that the dollar limit does not count', () =>
       uncounted: [2],
       automatic: [],
       disabled: false,
-      onClose: () => {},
       onSave: async () => {},
     }),
   );

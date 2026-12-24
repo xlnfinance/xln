@@ -145,7 +145,7 @@ async function extendCreditToken(
   await page.getByTestId('nav-home').locator('visible=true').first().click();
   await openAccount(page.locator(`[data-testid="account-row"][data-counterparty-id="${hubId}"]`));
   await page.getByTestId('account-extend-credit').click();
-  const dialog = page.getByRole('dialog', { name: 'Extend credit', exact: true });
+  const dialog = page.getByTestId('extend-credit-inspector');
   await expect(dialog).toContainText(SWAP_TOKEN_METADATA[tokenId].symbol);
   await dialog.getByPlaceholder('0.00', { exact: true }).fill(amountDisplay);
   await dialog.getByRole('button', { name: 'Extend credit', exact: true }).click();
