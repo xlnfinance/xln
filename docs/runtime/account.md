@@ -33,4 +33,4 @@ A signed frame is dropped only by its signer, and only with a peer Hanko that be
 
 Every peer proof obeys three limits. It names the side that proposed the frame, because the side decides at an equal nonce. It moves the Account nonce by at most 1,000, so one message can never spend the range. Outside a frame it covers the committed state and beats the proof we hold.
 
-The originator of an HTLC never signs its timeout. The next hop refuses one while its own downstream lock is live, and cancels by its own wake once that lock is gone.
+The payer of an HTLC lock, be it the originator or a forwarding hub, never signs its timeout. The next hop refuses one while its own downstream lock is live, and cancels by its own wake once that lock is gone.

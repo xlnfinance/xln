@@ -1,31 +1,33 @@
 /**
- * The originator of a payment never signs its timeout.
+ * The payer of a lock never signs its timeout.
  *
  * Alice pays Bob through the Hub and Bob is offline. After the timelock Alice
  * could sign htlc_resolve(timeout), but the Hub must refuse it while Bob may
  * still hold a claim. Alice's frame would stay pending, and no other payment on
  * her Account with the Hub could commit. The Hub cancels by itself when its own
  * lock to Bob is gone, and only the Hub could have ACKed Alice's frame anyway.
+ * The same holds between two hubs, where such a frame would stop everybody's payments.
  */
 import { describe, expect, test } from 'bun:test';
 
 import { PersistentEntityCollectionMap } from '../../../../entity/state/persistent-collection-map';
 import {
-  accountOf, balance, deliver, expectBothDirectionsPay, HASHLOCK, lockTx, type Net, openNet, type Party, propose,
+  accountOf, balance, deliver, expectBothDirectionsPay, HASHLOCK, join, lockTx, type Net, openNet, type Party, propose,
   type Sent, settle, START, wake,
 } from '../../../helpers/consensus/entity-net';
 
 const TIMELOCK = START + 400_000;
 const HOUR = 60 * 60 * 1000;
 
-const originate = async (net: Net, route: Party[], amount: bigint, forward?: bigint): Promise<Sent[]> => {
-  const { payer, hub } = net;
+const originate = async (net: Net, route: Party[], amount: bigint, ...forwards: bigint[]): Promise<Sent[]> => {
+  const [payer, hub] = route;
+  if (!payer || !hub) throw new Error('TEST_ROUTE_TOO_SHORT');
   const { paybook } = payer.replica.state;
   if (!(paybook.entries instanceof PersistentEntityCollectionMap)) throw new Error('TEST_PAYBOOK_NOT_COMMITTED');
   paybook.entries = paybook.entries.updated(HASHLOCK, {
-    hashlock: HASHLOCK, tokenId: 1, amount: forward ?? amount, originated: true, outboundEntity: hub.id, createdTimestamp: START,
+    hashlock: HASHLOCK, tokenId: 1, amount: forwards.at(-1) ?? amount, originated: true, outboundEntity: hub.id, createdTimestamp: START,
   });
-  return propose(net, payer, hub, [await lockTx(route, TIMELOCK, amount, forward)], START + 1);
+  return propose(net, payer, hub, [await lockTx(route, TIMELOCK, amount, ...forwards)], START + 1);
 };
 
 const expectRefunded = ({ payer, hub }: Net, before: bigint): void => {
@@ -72,4 +74,34 @@ test('a direct recipient that never revealed cancels by itself', async () => {
   await settle(net, await wake(net, hub, late + 1), late + 1);
   expectRefunded(net, before);
   await expectBothDirectionsPay({ ...net, user: payer }, late + 2);
+});
+
+test('a silent recipient does not freeze the Account between two hubs, and every hop refunds by itself', async () => {
+  const net = await openNet(true);
+  const { hub, user, payer: firstHub } = net;
+  const sender = await join(net, '4', firstHub);
+  const before = balance(sender, firstHub);
+  const toRecipient: Sent[] = [];
+  let wave = await originate(net, [sender, firstHub, hub, user], 120n, 110n, 100n);
+  for (let at = START + 2; wave.length > 0; at += 1) {
+    const sent = await deliver(net, wave, at);
+    toRecipient.push(...sent.filter(({ to }) => to === user.id));
+    wave = sent.filter(({ to }) => to !== user.id);
+  }
+  expect(toRecipient).toHaveLength(1);
+
+  const late = TIMELOCK + HOUR;
+  for (const party of [sender, firstHub, hub]) expect(await wake(net, party, late)).toEqual([]);
+  expect([accountOf(sender, firstHub), accountOf(firstHub, hub)].map(({ state, pendingFrame }) => [state.locks.size, pendingFrame]))
+    .toEqual([[1, undefined], [1, undefined]]);
+  await expectBothDirectionsPay({ ...net, user: firstHub }, late + 1);
+
+  await settle(net, toRecipient, late + HOUR);
+  for (const party of [user, hub, firstHub]) await settle(net, await wake(net, party, late + HOUR + 1), late + HOUR + 1);
+  for (const [one, other] of [[sender, firstHub], [firstHub, hub], [hub, user]] as const) {
+    expect([accountOf(one, other).state.locks.size, accountOf(other, one).state.locks.size]).toEqual([0, 0]);
+  }
+  expect([balance(sender, firstHub), balance(firstHub, sender)]).toEqual([before, -before]);
+  expect([sender, firstHub, hub, user].map(party => party.replica.state.paybook.entries.size)).toEqual([0, 0, 0, 0]);
+  await expectBothDirectionsPay({ ...net, user: firstHub }, late + HOUR + 2);
 });

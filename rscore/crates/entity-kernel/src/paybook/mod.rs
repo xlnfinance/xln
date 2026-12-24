@@ -140,10 +140,11 @@ pub(crate) fn committed_available_outbound_capacity(
 /// Whether this Entity must not sign a timeout for the lock now.
 ///
 /// Parity target: `paymentTimeoutHoldReason` (core/books/pay/lifecycle.ts). The
-/// originator never signs one: its peer may still wait for an offline recipient
-/// and must then refuse, so the frame would stay pending and block the Account.
-/// That peer cancels by its own wake once it owes nothing downstream. A routed
-/// inbound refund waits for complete downstream reveal coverage.
+/// payer of a lock never signs one, neither the originator nor a hub that
+/// forwards: its peer may still wait for a silent recipient and must then
+/// refuse, so the frame would stay pending and block the Account. That peer
+/// cancels by its own wake once it owes nothing downstream. A routed inbound
+/// refund waits for complete downstream reveal coverage.
 pub fn payment_timeout_held(
     route: &PaybookEntry,
     counterparty: &str,
@@ -151,7 +152,7 @@ pub fn payment_timeout_held(
 ) -> bool {
     // Registry expiry is timestamp-based, while certified J coverage has only
     // height. Never infer that the on-chain reveal window closed from height.
-    (route.originated && route.outbound_entity.as_deref() == Some(counterparty))
+    route.outbound_entity.as_deref() == Some(counterparty)
         || (route.inbound_entity.as_deref() == Some(counterparty)
             && (route.secret.is_some() || outbound_lock_live))
 }
@@ -1492,9 +1493,9 @@ mod key_tests {
         }
     }
 
-    /// Parity target: `core/__tests__/htlc/timing/originated-timeout.test.ts`.
+    /// Parity target: `core/__tests__/payments/htlc/timing/originated-timeout.test.ts`.
     #[test]
-    fn neither_the_originator_nor_an_uncovered_hub_signs_a_timeout() {
+    fn neither_the_payer_of_a_lock_nor_an_uncovered_hub_signs_a_timeout() {
         let held = |originated, secret: Option<&str>, peer, outbound_live| {
             let mut entry = route("0x00", Some("payer"));
             entry.outbound_entity = Some("payee".into());
@@ -1503,7 +1504,7 @@ mod key_tests {
             super::payment_timeout_held(&entry, peer, outbound_live)
         };
         assert!(held(true, None, "payee", false), "our own payment");
-        assert!(!held(false, None, "payee", true), "a forwarded lock");
+        assert!(held(false, None, "payee", true), "a forwarded lock");
         assert!(held(false, None, "payer", true), "payee may still reveal");
         assert!(held(false, Some("0x01"), "payer", false), "secret is known");
         assert!(

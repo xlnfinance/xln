@@ -46,12 +46,13 @@ export function inboundPaymentTimeoutError(
 /**
  * Why this Entity must not sign a timeout for the lock now, if it must not.
  *
- * The originator never signs one. Its peer may still wait for an offline
- * recipient and must then refuse, so the frame would stay pending and no other
- * payment on the Account could commit. Waiting gives nothing away: only that
- * peer can ACK a timeout, and it cancels by its own wake once it owes nothing
- * downstream. A peer that never cancels is answered by a dispute, where the
- * lock returns to the payer after `timelock`.
+ * The payer of a lock never signs one, neither the originator nor a hub that
+ * forwards. Its peer may still wait for a silent recipient and must then refuse,
+ * so the frame would stay pending and no other payment on the Account could
+ * commit. Waiting gives nothing away: only that peer can ACK a timeout, and it
+ * cancels by its own wake once it owes nothing downstream. The hub refunds its
+ * own payer when that cancel commits. A peer that never cancels is answered by
+ * a dispute, where the lock returns to the payer after `timelock`.
  */
 export function paymentTimeoutHoldReason(
   state: EntityState,
@@ -60,8 +61,8 @@ export function paymentTimeoutHoldReason(
   bookIntentSlot?: BookIntentSlotWriter,
 ): string | undefined {
   const route = bookIntentSlot ? bookIntentSlot.getPaybookEntry(state, hashlock) : state.paybook.entries.get(hashlock);
-  return route?.originated && route.outboundEntity?.toLowerCase() === counterpartyId.toLowerCase()
-    ? `HTLC_ORIGINATED_TIMEOUT_AWAITING_PEER_CANCEL:${hashlock}`
+  return route?.outboundEntity?.toLowerCase() === counterpartyId.toLowerCase()
+    ? `HTLC_SENT_TIMEOUT_AWAITING_PEER_CANCEL:${hashlock}`
     : inboundPaymentTimeoutError(state, counterpartyId, hashlock, bookIntentSlot);
 }
 

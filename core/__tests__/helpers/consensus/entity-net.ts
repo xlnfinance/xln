@@ -1,5 +1,5 @@
 /**
- * Two or three single-signer Entities that run full signed consensus against
+ * Single-signer Entities that run full signed consensus against
  * each other. A test owns delivery: it decides which output arrives, and when.
  */
 import { expect } from 'bun:test';
@@ -33,7 +33,7 @@ export const SECRET = `0x${'5e'.repeat(32)}`;
 export const HASHLOCK = hashHtlcSecret(SECRET);
 
 export type Party = { id: string; signer: string; replica: EntityReplica; sent: string };
-export type Net = { env: RuntimeReplica; hub: Party; user: Party; payer: Party };
+export type Net = { env: RuntimeReplica; hub: Party; user: Party; payer: Party; joined: Party[] };
 export type Sent = { to: string; txs: EntityTx[] };
 
 const jurisdiction = makeAnchoredJurisdiction('LateFrame', 31_337, '91', '92');
@@ -101,7 +101,7 @@ export const local = (env: RuntimeReplica, party: Party, txs: EntityTx[], timest
 export const deliver = async (net: Net, sent: readonly Sent[], timestamp: number): Promise<Sent[]> => {
   const replies: Sent[] = [];
   for (const { to, txs } of sent) {
-    const party = [net.hub, net.user, net.payer].find(candidate => candidate.id === to);
+    const party = [net.hub, net.user, net.payer, ...net.joined].find(candidate => candidate.id === to);
     if (!party) throw new Error(`TEST_RECIPIENT_UNKNOWN:${to}`);
     replies.push(...await step(net.env, party, txs, timestamp));
   }
@@ -117,6 +117,23 @@ export const settle = async (net: Net, sent: readonly Sent[], timestamp: number)
   }
 };
 
+const openPair = (one: Party, other: Party): void => {
+  for (const [owner, peer] of [[one, other], [other, one]] as const) {
+    const account = makeAccount(owner.id, peer.id, jurisdiction);
+    putTestAccountDelta(account, { ...account.state.deltas.get(1)!, collateral: 40_000n, ondelta: 20_000n });
+    putAccount(owner, peer, account);
+  }
+};
+
+/** One more Entity, with an Account to `peer` alone. */
+export const join = async (net: Net, slot: string, peer: Party): Promise<Party> => {
+  const party = createParty(net.env, slot);
+  net.joined.push(party);
+  openPair(party, peer);
+  await settle(net, await pay(net, party, peer, 1n, START), START);
+  return party;
+};
+
 export const openNet = async (userIsLeft: boolean): Promise<Net> => {
   const env = createEmptyEnv(`late-frame-${userIsLeft}`);
   env.state.timestamp = START;
@@ -125,7 +142,7 @@ export const openNet = async (userIsLeft: boolean): Promise<Net> => {
   env.infrastructure.observeOnlineEntityIds = ids => new Set(ids);
   const [left, right] = ['1', '2'].map(slot => createParty(env, slot)).sort((a, b) => a.id < b.id ? -1 : 1);
   if (!left || !right) throw new Error('TEST_PARTIES_MISSING');
-  const net: Net = { env, hub: userIsLeft ? right : left, user: userIsLeft ? left : right, payer: createParty(env, '3') };
+  const net: Net = { env, hub: userIsLeft ? right : left, user: userIsLeft ? left : right, payer: createParty(env, '3'), joined: [] };
   const { hub, user, payer } = net;
   hub.replica.state.profile.isHub = true;
   const terms = {
@@ -133,11 +150,8 @@ export const openNet = async (userIsLeft: boolean): Promise<Net> => {
     savingsInterestBps: 500, loanInterestBps: 0, loanLateMs: 0, expiresAt: START + LENDING_TERM_MS.demand,
   };
   ensureLendingState(hub.replica.state).terms = new Map([[lendingTermsKey(terms), terms]]);
-  for (const [owner, peer] of [[hub, user], [user, hub], [hub, payer], [payer, hub]] as const) {
-    const account = makeAccount(owner.id, peer.id, jurisdiction);
-    putTestAccountDelta(account, { ...account.state.deltas.get(1)!, collateral: 40_000n, ondelta: 20_000n });
-    putAccount(owner, peer, account);
-  }
+  openPair(hub, user);
+  openPair(hub, payer);
   // Height 1 is certified on both Accounts: a failed first frame is a different path.
   await settle(net, await pay(net, hub, user, 1n, START), START);
   await settle(net, await pay(net, payer, hub, 1n, START), START);
@@ -166,12 +180,13 @@ export const propose = (net: Net, from: Party, to: Party, txs: AccountTx[], time
   return local(net.env, from, [{ type: 'chatMessage', data: { message: 'wake', timestamp } }], timestamp);
 };
 
-export const lockTx = async (route: Party[], timelock: number, amount: bigint, forward?: bigint): Promise<AccountTx> => {
+/** `forwards` is what each hub on the way sends on. */
+export const lockTx = async (route: Party[], timelock: number, amount: bigint, ...forwards: bigint[]): Promise<AccountTx> => {
   const data = { lockId: HASHLOCK, hashlock: HASHLOCK, tokenId: 1, amount, timelock: BigInt(timelock), revealBeforeHeight: 1_000 };
   const envelope = await createOnionEnvelopes(
     route.map(party => party.id), SECRET,
     new Map(route.map(party => [party.id, party.replica.state.entityEncryptionPublicKey])),
-    route.slice(1).map(() => domain), new Map<string, bigint>(forward === undefined ? [] : [[route[1]!.id, forward]]), undefined, START,
+    route.slice(1).map(() => domain), new Map(forwards.map((forward, index) => [route[index + 1]!.id, forward])), undefined, START,
     { hashlock: HASHLOCK, tokenId: 1, senderLockAmount: amount, timelock: data.timelock, revealBeforeHeight: 1_000, blockTimeMs: 1_000 },
     hop => hexlify(deriveSignerKeySync(route[0]!.id, `onion-${hop}`)),
   );
