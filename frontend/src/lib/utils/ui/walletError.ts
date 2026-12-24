@@ -73,6 +73,7 @@ const explanations: Array<[string, string | ((message: string) => string)]> = [
   ['RECOVERY_BACKUP_FILE_EMPTY', 'This file contains no encrypted wallet backup. Choose another backup exported from your wallet.'],
   ['TOWER_BUNDLE_NOT_FOUND', 'This tower has no backup for exactly these keys. Check your name, passphrase and level, or your words, and the address of the tower.'],
   ['RECOVERY_BUNDLE_TRUSTED_RUNTIME_ID_MISMATCH', 'This backup belongs to another wallet. Check your name, passphrase and level, or your words, or choose another file.'],
+  ['RECOVERY_BUNDLE_BEFORE_RESET', 'This backup was made before the reset of the test network. Your keys can be restored, the balances in it cannot.'],
   ['RECOVERY_BUNDLE_DAMAGED', 'This backup is damaged and does not open. Choose another copy of the file, or restore from your backup tower.'],
   ['RECOVERY_BUNDLE_UNREADABLE', 'A newer version of this app wrote this backup. Update the app, then try again.'],
   ['WALLET_OPEN_IN_OTHER_TAB', 'This wallet is open in another tab. Click Continue to switch it here.'],

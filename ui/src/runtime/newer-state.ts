@@ -5,6 +5,7 @@ import { backupFile, isBackupFile, WRONG_BACKUP_FILE } from './backup-file';
 import { assertNetworkGoesOn, reopenVault, setManualGateFlag } from './hosted';
 import { runtimeIdForSeed } from './keys';
 import { copyAtTower, normalizeTowerUrl, snapshotTip, type HeldCopy } from './recovery';
+import { copyBeforeReset } from './recovery-failure';
 import type { RuntimeRecoveryCandidate } from './restore';
 import { useApp } from './store';
 import { getXLN } from './xln-loader';
@@ -33,6 +34,8 @@ export async function findCopy(source: CopySource): Promise<HeldCopy> {
   } catch (cause) {
     const reason = cause instanceof Error ? cause.message : String(cause);
     if (reason.startsWith('RECOVERY_BACKUP_')) throw cause;
+    const bundleHash = copyBeforeReset(reason);
+    if (bundleHash) return { state: 'before-reset', reason, bundleHash };
     return { state: reason.startsWith('RECOVERY_BUNDLE_UNREADABLE') ? 'newer-app' : 'broken', reason };
   }
 }

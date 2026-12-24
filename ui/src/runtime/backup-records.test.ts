@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, expect, test } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HDNodeWallet, Wallet } from 'ethers';
@@ -229,6 +229,38 @@ test('no wallet replaces a copy at a tower that is ahead of it, and the wallet t
   } finally {
     await tower.close();
     for (const device of devices) await device.close();
+    clearSignerKeys(seed);
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 60_000);
+
+test('a copy from before the reset at the tower is named and gives its place to the next backup', async () => {
+  const { backUpToTowers, copyAtTower, recoveryLookupKey, saveRecovery } = await load();
+  // Public test words: the file was written by the app of the version before.
+  const seed = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+  const [old] = JSON.parse(readFileSync(join(import.meta.dir, '../../../core/__tests__/fixtures/recovery/backup-before-reset.json'), 'utf8')).bundles;
+  const root = mkdtempSync(join(tmpdir(), 'xln-wallet-tower-'));
+  const tower = startStandaloneWatchtowerServer({
+    host: '127.0.0.1', port: 0, towerId: 'old', towerPrivateKey: Wallet.createRandom().privateKey, dbPath: join(root, 'old.level'),
+  });
+  const url = `http://127.0.0.1:${tower.server.port}`;
+  page.location.href = `${url}/`;
+  saveRecovery('vault', { mode: 'tower', towers: [url] });
+  const device = await openDevice(seed, 'after-reset', false);
+  try {
+    expect(device.env.runtimeId).toBe(old.runtimeId);
+    const oldApp = { ...xln, encryptRuntimeRecoveryBundle: async () => old } as XLNModule;
+    expect(await backUpToTowers('vault', oldApp, device.env, seed, [url])).toMatchObject([{ error: null, receipt: { bundleHash: old.bundleHash } }]);
+    expect(await copyAtTower(xln, seed, url)).toMatchObject({
+      state: 'before-reset', bundleHash: old.bundleHash, reason: expect.stringContaining('made before the reset'),
+    });
+    stored.delete('xln-ui-backups');
+    expect(await backUpToTowers('vault', xln, device.env, seed, [url])).toMatchObject([{ error: null, finding: null, receipt: { height: device.env.state.height } }]);
+    expect((await tower.store.getLatest(recoveryLookupKey(xln, device.env.runtimeId!, seed)))?.bundle.bundleHash).not.toBe(old.bundleHash);
+    expect(await copyAtTower(xln, seed, url)).toMatchObject({ state: 'copy' });
+  } finally {
+    await tower.close();
+    await device.close();
     clearSignerKeys(seed);
     rmSync(root, { recursive: true, force: true });
   }

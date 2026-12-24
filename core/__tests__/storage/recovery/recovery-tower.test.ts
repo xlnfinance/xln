@@ -17,7 +17,7 @@ import {
   restoreEnvFromRecoveryBundles,
   readPersistedFrameJournal,
 } from '../../../runtime.ts';
-import { buildRuntimeRecoveryBundle, validateRuntimeRecoveryBundle } from '../../../node/storage/recovery/bundle';
+import { buildRuntimeRecoveryBundle, RECOVERY_BUNDLE_VERSION, validateRuntimeRecoveryBundle } from '../../../node/storage/recovery/bundle';
 import { buildRuntimeRecording, validateRuntimeRecording } from '../../../node/storage/recovery/bundle/recording';
 import {
   buildTowerAppointmentOwnerMessage,
@@ -221,7 +221,7 @@ const buildRecoveryHubProfile = async (jurisdiction: JurisdictionConfig): Promis
 
 describe('runtime recovery tower', () => {
   const journalTailBundle = (frame: Record<string, unknown>) => ({
-    version: 1 as const,
+    version: RECOVERY_BUNDLE_VERSION,
     kind: 'journal_tail' as const,
     runtimeId: `0x${'11'.repeat(20)}`,
     runtimeHeight: 2,

@@ -26,6 +26,7 @@ import { RestoreChoice } from '../components/RestoreChoice';
 import { compareWithCopy } from '@xln/core/node/storage/recovery/bundle/compare';
 import { askTower, discoverFileRestore, discoverTowerRestore, type RuntimeRecoveryCandidate } from '../runtime/restore';
 import { hasLocalWalletData } from '../runtime/local-wallet-data';
+import { copyBeforeReset } from '../runtime/recovery-failure';
 import { activeTowers, defaultTowerUrl, fromEndedTestnet, normalizeTowerUrl, saveRecovery, towerHealth } from '../runtime/recovery';
 import { useApp, type VaultMeta } from '../runtime/store';
 import {
@@ -321,7 +322,7 @@ export function Gate() {
   };
 
   /** Going back is an answer too: it ends the whole action. */
-  const askAboutCopies = (copies: RuntimeRecoveryCandidate[], doubt: string | null, signal: AbortSignal): Promise<CopyAnswer> =>
+  const askAboutCopies = (copies: RuntimeRecoveryCandidate[], doubt: string | null, signal: AbortSignal, beforeReset = false): Promise<CopyAnswer> =>
     new Promise((resolve, reject) => {
       signal.addEventListener('abort', () => {
         setQuestion(null);
@@ -331,6 +332,7 @@ export function Gate() {
       setQuestion({
         copies,
         doubt,
+        beforeReset,
         answer: choice => {
           setQuestion(null);
           setBusyStep('Preparing your wallet');
@@ -344,12 +346,23 @@ export function Gate() {
    */
   const recoveryFor = async (seed: string, signal: AbortSignal): Promise<RuntimeRecoveryCandidate | undefined> => {
     if (restoring) show('Finding and verifying your encrypted backup', signal);
-    if (restoresFromTower) return discoverTowerRestore(seed, towerUrl, signal);
+    let beforeReset = false;
+    /** The copy that the person named. One from before the reset opens nothing, but their keys still do. */
+    const named = (search: Promise<RuntimeRecoveryCandidate>) => search.catch((cause: unknown) => {
+      if (!(cause instanceof Error) || !copyBeforeReset(cause.message)) throw cause;
+      beforeReset = true;
+      return undefined;
+    });
+    /** Said before the wallet opens without the balance that its owner expects. */
+    const openKeysOnly = async (): Promise<undefined> => {
+      if (beforeReset) await askAboutCopies([], null, signal, true);
+    };
+    if (restoresFromTower) return (await named(discoverTowerRestore(seed, towerUrl, signal))) ?? openKeysOnly();
     const vaultId = runtimeIdForSeed(seed).toLowerCase();
     // New words have no backup yet, and data on this device is the wallet itself.
     if (!restoring && (seed === newWords || (await hasLocalWalletData(vaultId)))) return undefined;
     if (restoring && !restoreFile) throw new Error('Choose your encrypted backup file.');
-    const file = restoring && restoreFile ? await discoverFileRestore(seed, restoreFile) : undefined;
+    const file = restoring && restoreFile ? await named(discoverFileRestore(seed, restoreFile)) : undefined;
     const address = usesTower ? towerUrl : (activeTowers(vaultId)[0] ?? defaultTowerUrl());
     const { stack: current } = await resolveCurrentStack(signal);
     while (address) {
@@ -359,11 +372,12 @@ export function Gate() {
       // Nobody can go on from the copy of an ended test network, and a file that is as new or newer needs no other copy.
       const useless = copy && ((current && fromEndedTestnet(copy, current.jurisdictions))
         || (file && compareWithCopy(copy.tipBundle, file.tipBundle) === 'covered'));
-      if (held.state === 'none' || useless) break;
+      if (held.state === 'before-reset') beforeReset = true;
+      if (held.state === 'before-reset' || held.state === 'none' || useless) break;
       const choice = await askAboutCopies([copy, file].flatMap(found => found ?? []), 'reason' in held ? held.reason : null, signal);
       if (choice !== 'again') return choice === 'empty' ? undefined : choice;
     }
-    return file;
+    return file ?? openKeysOnly();
   };
   const restoresFromTower = restoring && restoreSource === 'tower';
   // Opening a saved wallet asks nothing about backups, so it changes nothing about them either.

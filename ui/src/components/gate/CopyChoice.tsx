@@ -1,6 +1,7 @@
 import { madeOn } from '../../runtime/recovery';
 import type { RuntimeRecoveryCandidate } from '../../runtime/restore';
 import { ErrorText } from '../ErrorText';
+import { walletErrorParts } from '@xln/frontend/lib/utils/ui/walletError';
 
 export type CopyAnswer = RuntimeRecoveryCandidate | 'empty' | 'again';
 export type CopyQuestion = {
@@ -8,11 +9,25 @@ export type CopyQuestion = {
   copies: readonly RuntimeRecoveryCandidate[];
   /** Why the tower could not say what it keeps. */
   doubt: string | null;
+  /** The only copy is from before the reset. It brings back no balance, but the keys open a wallet. */
+  beforeReset?: boolean;
   answer: (choice: CopyAnswer) => void;
 };
 
 /** The same keys already have a wallet somewhere, or nobody can say. Its owner decides before anything opens here. */
-export function CopyChoice({ copies, doubt, answer, onBack }: CopyQuestion & { onBack: () => void }) {
+export function CopyChoice({ copies, doubt, beforeReset, answer, onBack }: CopyQuestion & { onBack: () => void }) {
+  if (beforeReset) return (
+    <div className="gate">
+      <div className="gate-sheet">
+        <div className="gate-form fade-in" data-testid="copy-before-reset">
+          <h1>This backup is from before the reset</h1>
+          <p className="note">{walletErrorParts('RECOVERY_BUNDLE_BEFORE_RESET').sentence}</p>
+          <button type="button" className="btn primary" onClick={() => answer('empty')}>Open with my keys</button>
+          <button type="button" className="btn quiet" onClick={onBack}>Back</button>
+        </div>
+      </div>
+    </div>
+  );
   const file = copies.find(copy => copy.source === 'file');
   return (
     <div className="gate">

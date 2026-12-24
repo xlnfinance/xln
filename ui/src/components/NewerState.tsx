@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { ErrorText } from './ErrorText';
 import { useTowerFindings } from '../runtime/backup-state';
 import { findCopy, loadNewerState, standingOf, type CopySource } from '../runtime/newer-state';
+import { walletErrorParts } from '@xln/frontend/lib/utils/ui/walletError';
 import { findingText, madeOn } from '../runtime/recovery';
 import type { RuntimeRecoveryCandidate } from '../runtime/restore';
 import { useApp } from '../runtime/store';
@@ -83,6 +84,7 @@ export function LoadNewerState() {
     setFound(null);
     const held = await findCopy(source);
     if (held.state === 'newer-app') return setFound({ text: 'A newer version of this app wrote this copy. Update the app first. Nothing changed.' });
+    if (held.state === 'before-reset') return setFound({ text: `${walletErrorParts(held.reason).sentence} Nothing changed.` });
     if (held.state === 'broken') return setFound({ text: 'This copy does not belong to this wallet, or it is damaged. Nothing changed.' });
     if (held.state === 'none') return setFound({ text: 'This tower keeps no copy of this wallet. Nothing changed.' });
     if (held.state !== 'copy') throw new Error(held.reason);

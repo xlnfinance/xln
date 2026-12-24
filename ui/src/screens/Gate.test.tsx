@@ -29,6 +29,14 @@ test('a person who comes back with a name and a passphrase finds that way under 
   expect(choice.slice(0, choice.indexOf('<textarea'))).toMatch(/aria-pressed="false">Passphrase<.*aria-pressed="true">Recovery phrase</);
 });
 
+test('an old backup says what comes back, and the wallet still opens with its keys', async () => {
+  const { CopyChoice } = await import('../components/gate/CopyChoice');
+  const page = renderToStaticMarkup(<CopyChoice copies={[]} doubt={null} beforeReset answer={() => {}} onBack={() => {}} />);
+  expect(page).toContain('This backup was made before the reset of the test network. Your keys can be restored, the balances in it cannot.');
+  expect(page).toContain('Open with my keys</button>');
+  expect(page).not.toMatch(/Restore|empty wallet|RECOVERY_/);
+});
+
 test('an open form is a step of the history, so a reload comes back to it', async () => {
   expect(await gateAt(null)).toContain('Restore a wallet</button>');
   expect(await gateAt({ gate: 'import' })).toContain('<textarea');

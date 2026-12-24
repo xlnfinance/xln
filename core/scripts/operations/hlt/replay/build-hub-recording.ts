@@ -245,7 +245,7 @@ try {
   const totals = summarizeHltHubFrames(frames);
   const runtimeRecordingManifestHash = buildRuntimeRecording([snapshot, tail], recordingCreatedAt).manifestHash;
   const compactTail: HltHubRecordingArtifact['tail'] = {
-    version: 1,
+    version: tail.version,
     kind: 'journal_tail',
     runtimeId: tail.runtimeId,
     runtimeHeight: tail.runtimeHeight,

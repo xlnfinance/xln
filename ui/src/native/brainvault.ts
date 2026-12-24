@@ -6,7 +6,7 @@ import { discoverTowerRestore } from '../runtime/restore';
 import { saveRecovery } from '../runtime/recovery';
 import { nativeBackup, nativeBackupAddress } from './backup';
 import { getXLN } from '../runtime/xln-loader';
-import { recoveryDiscoveryError } from '../runtime/recovery-failure';
+import { copyBeforeReset, recoveryDiscoveryError } from '../runtime/recovery-failure';
 import { hasLocalWalletData } from '../runtime/local-wallet-data';
 
 declare const __XLN_STACK_ORIGIN__: string;
@@ -56,7 +56,7 @@ export async function openNativeBrainvault(command: Record<string, unknown>, pub
       if (found.candidates.length) throw new Error('This BrainVault already exists. Choose Open BrainVault.');
       // Creation is explicit. Missing recovery never authorizes an ordinary
       // open to start empty, and an unavailable/corrupt tower cannot prove absence.
-      if (!found.checkedTowers || !found.failures.length || found.failures.some(f => f.category !== 'ExpectedEmpty'))
+      if (!found.checkedTowers || !found.failures.length || found.failures.some(f => f.category !== 'ExpectedEmpty' && !copyBeforeReset(f.message)))
         throw recoveryDiscoveryError(found);
     }
     publish({ kind: 'progress', message: creating ? 'Creating your BrainVault…' : local ? 'Opening your saved BrainVault…' : 'Finding and verifying your encrypted backup…' });

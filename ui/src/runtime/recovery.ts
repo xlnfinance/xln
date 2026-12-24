@@ -27,7 +27,7 @@ import { isDemoNetwork } from '@xln/frontend/lib/config/demo-accounts';
 import { Wallet, ZeroHash } from 'ethers';
 import { derivePrivateKey, walletSignerIndex } from './keys';
 import { requireBackupCapacity, requireBackupTransportCapacity } from './backup-size';
-import { recoveryDiscoveryError } from './recovery-failure';
+import { copyBeforeReset, recoveryDiscoveryError } from './recovery-failure';
 
 /** `tower`: an encrypted copy leaves this device. `local`: nothing does. */
 export type RecoveryMode = 'tower' | 'local';
@@ -277,6 +277,8 @@ export async function encryptTip(
 /** What a tower keeps for these keys. Only `none` proves that there is nothing. */
 export type HeldCopy =
   | { state: 'copy'; copy: RuntimeRecoveryCandidate }
+  /** Made before the reset with these keys, so nobody can go on from it. */
+  | { state: 'before-reset'; reason: string; bundleHash: string }
   /** `newer-app`: opens with these keys, but not in this version. `broken`: not from the owner of these keys. */
   | { state: 'none' | 'silent' | 'newer-app' | 'broken'; reason: string };
 
@@ -289,6 +291,8 @@ export async function copyAtTower(xln: XLNModule, seed: string, url: string, sig
   if (copy) return { state: 'copy', copy };
   const reason = recoveryDiscoveryError(result).message;
   const { failures } = result;
+  const bundleHash = copyBeforeReset(reason);
+  if (bundleHash) return { state: 'before-reset', reason, bundleHash };
   if (failures.length > 0 && failures.every(failure => failure.category === 'ExpectedEmpty')) return { state: 'none', reason };
   if (failures.some(failure => failure.code === 'RECOVERY_BUNDLE_UNREADABLE')) return { state: 'newer-app', reason };
   return { state: failures.some(failure => failure.category === 'Contradiction') ? 'broken' : 'silent', reason };
@@ -451,6 +455,7 @@ async function replaceHeldCopy(
   const here = await snapshotTip(xln, env, seed);
   if (!here) throw new Error('RECOVERY_TIP_MISSING');
   let replaces = ZeroHash;
+  if (held.state === 'before-reset') replaces = held.bundleHash;
   if (held.state === 'copy') {
     // Nobody can go on from the copy of an ended test network, so it would only block every backup of this one.
     const standing = fromEndedTestnet(held.copy, [...env.state.jReplicas.values()]) ? 'covered' : compareWithCopy(held.copy.tipBundle, here);

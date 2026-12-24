@@ -5,7 +5,7 @@ import { dirname, isAbsolute, normalize } from 'node:path';
 
 import { requireBoundaryRecord, requireExactBoundaryKeys } from '../../../../protocol/boundary-validation';
 import { safeParse, serializeTaggedJson } from '../../../../protocol/serialization';
-import { validateRuntimeRecoveryBundle } from '../../../../node/storage/recovery/bundle';
+import { validateRuntimeRecoveryBundle, RECOVERY_BUNDLE_VERSION } from '../../../../node/storage/recovery/bundle';
 import type { RuntimeRecoveryBundleV1 } from '../../../../node/storage/recovery/bundle/types';
 import type { ConcreteCheckpointSourceExport } from '../../../../node/storage/read/concrete-checkpoint-source';
 import type { HltAuthorityEvidence } from './authority-evidence';
@@ -138,7 +138,7 @@ const decodeTail = (value: unknown): HltHubRecordingTail => {
     ['meta'],
     'HLT_HUB_RECORDING_TAIL',
   );
-  if (tail['version'] !== 1 || tail['kind'] !== 'journal_tail' || !Array.isArray(tail['signers'])) {
+  if (tail['version'] !== RECOVERY_BUNDLE_VERSION || tail['kind'] !== 'journal_tail' || !Array.isArray(tail['signers'])) {
     throw new Error('HLT_HUB_RECORDING_TAIL_SHAPE');
   }
   const runtimeId = String(tail['runtimeId'] ?? '').toLowerCase();
@@ -147,7 +147,7 @@ const decodeTail = (value: unknown): HltHubRecordingTail => {
     throw new Error('HLT_HUB_RECORDING_TAIL_IDENTITY');
   }
   return {
-    version: 1,
+    version: RECOVERY_BUNDLE_VERSION,
     kind: 'journal_tail',
     runtimeId,
     runtimeHeight: integer(tail['runtimeHeight'], 'HLT_HUB_RECORDING_TAIL_HEIGHT'),

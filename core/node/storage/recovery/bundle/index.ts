@@ -17,7 +17,8 @@ import type {
 import type { PersistedFrameJournal } from '../../types';
 import { requireRecoveryCheckpointFrame } from './checkpoint-frame';
 
-const RECOVERY_BUNDLE_VERSION = 1;
+/** It rises when a reset ends every state that a saved copy could go on from. */
+export const RECOVERY_BUNDLE_VERSION = 2 as const;
 const MAX_RECOVERY_JOURNAL_FRAMES = 10_000;
 const RECOVERY_BUNDLE_SIGNATURE_DOMAIN = 'xln:runtime-recovery-bundle:v1';
 
@@ -83,6 +84,10 @@ const computeRuntimeRecoveryBundleSignatureDigest = (
     bundle: unsigned,
   }));
 };
+
+/** Only its keys are of use: the balances in it exist nowhere any more. */
+export const isBundleBeforeReset = (bundle: unknown): boolean =>
+  Number(requireBoundaryRecord(bundle, 'RECOVERY_BUNDLE_INVALID')['version']) < RECOVERY_BUNDLE_VERSION;
 
 const normalizeAndValidateBundleFields = (
   bundle: unknown,
@@ -249,7 +254,7 @@ export const buildRuntimeRecoveryBundle = (
   }
   const signers = options.signers.map(normalizeSigner);
   const base = {
-    version: RECOVERY_BUNDLE_VERSION as 1,
+    version: RECOVERY_BUNDLE_VERSION,
     kind: options.kind ?? 'snapshot',
     runtimeId,
     runtimeHeight: Math.max(0, Math.floor(Number(env.state.height || 0))),

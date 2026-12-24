@@ -156,7 +156,8 @@ export const buildRuntimeRecoveryCandidate = async (
       rejected.push(error);
     }
   }
-  if (encryptedByDecoded.size === 0) throw rejected[0];
+  // The newest copy comes last. It is the one that the next backup has to name.
+  if (encryptedByDecoded.size === 0) throw rejected.at(-1);
   for (const error of rejected) input.onInvalid?.(error instanceof Error ? error.message : String(error));
   const { metadataBundle, tipBundle, connected } = analyzeConnectedRecoveryBundles([...encryptedByDecoded.keys()]);
   const encryptedConnected = connected

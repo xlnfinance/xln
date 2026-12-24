@@ -45,6 +45,8 @@ test('a refused swap says what to do', () => {
 test('a backup that does not open says why and what to do', () => {
   expect(walletErrorParts('RECOVERY_BUNDLE_DAMAGED').sentence)
     .toBe('This backup is damaged and does not open. Choose another copy of the file, or restore from your backup tower.');
+  expect(walletErrorParts(`RECOVERY_BUNDLE_BEFORE_RESET:0x${'ab'.repeat(32)}`).sentence)
+    .toBe('This backup was made before the reset of the test network. Your keys can be restored, the balances in it cannot.');
   expect(walletErrorParts('RECOVERY_BUNDLE_TRUSTED_RUNTIME_ID_MISMATCH:derived=0x11:encrypted=0x22').sentence)
     .toBe('This backup belongs to another wallet. Check your name, passphrase and level, or your words, or choose another file.');
 });

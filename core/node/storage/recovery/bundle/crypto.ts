@@ -7,6 +7,7 @@ import { requireBoundaryRecord, requireExactBoundaryKeys } from '../../../../pro
 import {
   assertRuntimeRecoveryBundleAuthenticity,
   computeRuntimeRecoveryBundleHash,
+  isBundleBeforeReset,
 } from './index';
 import type {
   EncryptedRuntimeRecoveryBundleV1,
@@ -306,17 +307,19 @@ export const decryptRuntimeRecoveryBundle = async (
     'RECOVERY_BUNDLE_IV_LENGTH_INVALID',
     'RECOVERY_BUNDLE_DAMAGED',
   );
-  let validated: RuntimeRecoveryBundleV1;
+  let validated: RuntimeRecoveryBundleV1 | null;
   try {
     const plaintext = encrypted.compression === 'gzip'
       ? await gunzipBytes(encryptedPlaintext)
       : encryptedPlaintext;
     const parsed = deserializeTaggedJson(decoder.decode(plaintext));
-    validated = assertRuntimeRecoveryBundleAuthenticity(parsed, runtimeSeed, trustedRuntimeId);
+    validated = isBundleBeforeReset(parsed) ? null : assertRuntimeRecoveryBundleAuthenticity(parsed, runtimeSeed, trustedRuntimeId);
   } catch (cause) {
     // Only the owner's key opens this, so the owner's wallet wrote it: another version of the app, not a stranger.
     throw new Error(`RECOVERY_BUNDLE_UNREADABLE:${cause instanceof Error ? cause.message : String(cause)}`, { cause });
   }
+  // The next backup names this copy to take its place at the tower.
+  if (!validated) throw new Error(`RECOVERY_BUNDLE_BEFORE_RESET:${encrypted.bundleHash}`);
   const bundleHash = computeRuntimeRecoveryBundleHash(validated);
   if (bundleHash !== encrypted.bundleHash) {
     throw new Error(`RECOVERY_BUNDLE_HASH_MISMATCH: expected=${encrypted.bundleHash} actual=${bundleHash}`);
