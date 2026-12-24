@@ -37,7 +37,8 @@ const hasOpenCondition = (state: EntityReplica['state']): boolean =>
  * and none of the local state applyJHistoryAnchor refuses (sent batch, pending
  * EntityRegistry action, debts). Everything else keeps the full history scan.
  * So does a held seat (member-sync.ts): it commits no 'j_anchor' before its watcher has read the chain, and the
- * watcher would wait for that commit for ever.
+ * watcher would wait for that commit for ever. A free seat commits the anchor in the frame that takes it, so no
+ * backup holds a queued one.
  */
 const isAnchorCandidate = (env: RuntimeReplica, replicaKey: string, replica: EntityReplica): boolean => {
   const { state } = replica;

@@ -207,7 +207,7 @@ export async function restoreRuntimeEnvFromRecoveryCandidate(
   });
   applyRuntimeLogPreference(restoredEnv);
   await xln.persistRestoredEnvToDB(restoredEnv);
-  await catchUpHeldSeats(restoredEnv, xln);
+  await catchUpHeldSeats(restoredEnv, xln, runtimeId);
   return { env: restoredEnv, bundle: candidate.tipBundle };
 }
 
@@ -216,18 +216,26 @@ const closeRuntimeEnv = async (env: RuntimeReplica, xln: XLNModule): Promise<voi
   if (typeof xln.closeInfraDb === 'function') await xln.closeInfraDb(env);
 };
 
+const startRuntimeP2P = (env: RuntimeReplica, xln: XLNModule, runtimeId: string) => {
+  const p2p = xln.startP2P(env, { signerId: runtimeId, relayUrls: resolveRelayUrls(), gossipPollMs: BROWSER_GOSSIP_POLL_MS });
+  if (!p2p) throw new Error(`RUNTIME_P2P_START_FAILED:${runtimeId}`);
+  return p2p;
+};
+
 /**
  * A backup may be older than the board that the chain shows now. While a seat of this wallet still asks, the wallet
  * reads the chain first, as a hub does when it starts: only then does the seat know whom to ask before it signs. A
  * wallet that was closed during this comes here again, because the hold is stored. A seat that the chain has already
  * replaced asks nobody, so its wallet opens also when the chain cannot be reached.
+ * The network starts before the fence opens: the hold may end in the next frame, and what it sends needs a transport.
  */
-async function catchUpHeldSeats(env: RuntimeReplica, xln: XLNModule): Promise<void> {
+async function catchUpHeldSeats(env: RuntimeReplica, xln: XLNModule, runtimeId: string): Promise<void> {
   if (![...env.state.eReplicas.values()].some(replica => xln.getMemberSyncDueAt(env, replica) !== null)) return;
   xln.setRuntimeDeliveryReady(env, false);
   try {
     xln.startJurisdictionWatchers(env);
     await xln.drainJWatcherBacklog(env, xln.processRuntime);
+    startRuntimeP2P(env, xln, runtimeId);
   } catch (error) {
     await xln.stopJurisdictionWatchersAndWait(env);
     await closeRuntimeEnv(env, xln);
@@ -814,15 +822,7 @@ async function ensureRuntimePipelineAlive(runtime: Runtime | null, xln: XLNModul
 
   let p2p = getRuntimeP2PHandle(xln, env);
   if (!p2p) {
-    const startedP2P = xln.startP2P(env, {
-      signerId: resolvedRuntimeId,
-      relayUrls: resolveRelayUrls(),
-      gossipPollMs: BROWSER_GOSSIP_POLL_MS,
-    });
-    p2p = getRuntimeP2PHandle(xln, env) ?? startedP2P;
-    if (!p2p) {
-      throw new Error(`RUNTIME_P2P_START_FAILED:${resolvedRuntimeId}`);
-    }
+    p2p = startRuntimeP2P(env, xln, resolvedRuntimeId);
   } else if (typeof p2p.isConnected === 'function' && !p2p.isConnected()) {
     const waitDeadline = Date.now() + 2_000;
     while (Date.now() < waitDeadline) {
@@ -1093,7 +1093,7 @@ async function buildOrRestoreRuntimeEnv(runtime: Runtime, xln: XLNModule): Promi
     });
   }
 
-  if (env) await catchUpHeldSeats(env, xln);
+  if (env) await catchUpHeldSeats(env, xln, runtimeIdLower);
   else await restoreFromTower('missing_local_env');
 
   persistRuntimeMetadataIfChanged();
@@ -1327,13 +1327,7 @@ async function buildOrRestoreRuntimeEnv(runtime: Runtime, xln: XLNModule): Promi
     );
   }
 
-  if (xln.startP2P) {
-    xln.startP2P(env, {
-      signerId: runtimeIdLower,
-      relayUrls: resolveRelayUrls(),
-      gossipPollMs: BROWSER_GOSSIP_POLL_MS,
-    });
-  }
+  startRuntimeP2P(env, xln, runtimeIdLower);
 
   return env;
 }
