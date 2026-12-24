@@ -86,28 +86,32 @@ export function Home() {
         </span>
       </header>
       <div className="ledger-money-grid">
-        <BalancePanel
-          wallet={wallet}
-          lending={lending}
-          token={balanceToken}
-          onAddMoney={() => setAddingMoney(true)}
-          assetSelector={
-            <select
-              className="wallet-asset-select"
-              aria-label="Balance asset"
-              data-testid="home-balance-asset"
-              value={balanceToken?.tokenId ?? 0}
-              onChange={event => setSelectedToken(Number(event.target.value))}
-            >
-              <option value={0}>All assets · USD estimate</option>
-              {balanceTokens.map(token => (
-                <option key={token.tokenId} value={token.tokenId}>
-                  {getTokenMeta(token.tokenId).symbol}
-                </option>
-              ))}
-            </select>
-          }
-        />
+        <div className="stack">
+          {/* Money that waits for the network, or that the network refused, is read together with the balance. */}
+          <PendingBatch wallet={wallet} compact />
+          <BalancePanel
+            wallet={wallet}
+            lending={lending}
+            token={balanceToken}
+            onAddMoney={() => setAddingMoney(true)}
+            assetSelector={
+              <select
+                className="wallet-asset-select"
+                aria-label="Balance asset"
+                data-testid="home-balance-asset"
+                value={balanceToken?.tokenId ?? 0}
+                onChange={event => setSelectedToken(Number(event.target.value))}
+              >
+                <option value={0}>All assets · USD estimate</option>
+                {balanceTokens.map(token => (
+                  <option key={token.tokenId} value={token.tokenId}>
+                    {getTokenMeta(token.tokenId).symbol}
+                  </option>
+                ))}
+              </select>
+            }
+          />
+        </div>
         <div className="wallet-holdings">
           <section className="ledger-positions" aria-label="Assets">
             <div className="sect">
@@ -171,7 +175,6 @@ export function Home() {
           </button>
         </div>
       ) : null}
-      <PendingBatch wallet={wallet} compact />
       {proMode ? <BalanceDetails wallet={wallet} token={balanceToken} lending={lending} /> : null}
       {proMode ? <CreditDetails wallet={wallet} tokenId={balanceToken?.tokenId} /> : null}
       <LedgerJournal key={`journal-${wallet.entityId}`} wallet={wallet} />

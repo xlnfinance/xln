@@ -9,6 +9,7 @@ import { useWalletSkin } from './components/home/useWalletSkin';
 import { WalletActions } from './components/home/WalletActions';
 import { ActivityHead, ActivityRow } from './components/history/ActivityRow';
 import { Logo } from './components/Logo';
+import { PendingBatch } from './components/PendingBatch';
 import { useApp } from './runtime/store';
 import { useWallet, type WalletView } from './runtime/views';
 import { formatAmount, formatUsd } from './runtime/format';
@@ -58,6 +59,7 @@ export function CompactOverview() {
   return <div className="screen ledger-dashboard" data-testid="compact-overview">
     <EntitySwitcher name={wallet.name} status={null} />
     <header className="ledger-page-title"><h1>Wallet overview</h1><Link to="/activity">Open journal <ArrowUpRight size={15} /></Link></header>
+    <PendingBatch wallet={wallet} compact />
     <div className="ledger-money-grid">
       <section className="ledger-liquidity" aria-label="Payment capacity">
         <div className="ledger-engraving" aria-hidden="true" />
