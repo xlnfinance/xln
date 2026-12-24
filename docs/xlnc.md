@@ -9,6 +9,22 @@ settlement proofs and risks. Buying one class never silently buys a basket.
 network, production update channel or authority to use real funds. The [four-process lab](xlnc-soft-mainnet.md)
 still uses its original fixed-limit binary. Never mix the two builds or genesis files.
 
+## Opening XLN in the wallet
+
+The list of networks names XLN and says "Not open yet". On 24 December 2026 the running test network answered with
+chain 391337, a 30-second block and an older build of our contracts. To open it:
+
+1. Deploy the contracts of the release being served. They need a new genesis or a new deployer nonce, because
+   `tools/xlnc/deploy.ts` runs once per network.
+2. Register the tokens and fund the hubs and the market maker. Test minting exists only on chains 31337 and 31338.
+3. Put the contracts, `entityRegistryDeploymentBlock`, `tokens` and `tokenRegistry` into the `xln` entry of
+   `jurisdictions/jurisdictions.json`.
+4. Give the server the address of a node: `ANVIL_RPC3=http://127.0.0.1:19451`. A start that resets the testnet checks
+   the chain number and the contract code, then marks the entry active. It never resets or deploys to this chain.
+   A start that keeps its state checks nothing and changes nothing, so it does not open XLN.
+5. Decide how wallets reach it. The adapter accepts chain 391337 only from a full node on the same machine
+   (`XLNC_LOCAL_FULL_NODE_REQUIRED`), so a browser wallet cannot join through the site. This is an owner decision.
+
 ## Two markets and one committee
 
 | Object | How it moves | What it controls |
