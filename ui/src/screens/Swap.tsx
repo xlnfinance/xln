@@ -32,6 +32,7 @@ import { CrossSwapGas } from '../components/GasNotice';
 import { ManualSwapRoutes } from '../components/ManualSwapRoutes';
 import { OutsideUsdLimit } from '../components/OutsideUsdLimit';
 import { CrossOrderRow } from '../components/CrossOrderRow';
+import { CrossQuote } from '../components/CrossQuote';
 import { OwnOrderRow } from '../components/OwnOrderRow';
 import { WaitingOrderRow } from '../components/WaitingOrderRow';
 import { useApp } from '../runtime/store';
@@ -771,28 +772,14 @@ export function Swap() {
             </div>
             {mode === 'cross' || (giveText.trim() && !wantText.trim()) ? (
               <div className="note" style={{ marginTop: 8 }} data-testid="swap-quote-note">
-                {mode === 'cross' ? (
-                  <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
-                    <span>
-                      The order may fill in parts. An estimate is not a firm price.
-                    </span>
-                    {crossQuoteHint ? (
-                      <>
-                        <span>
-                          You would get about {formatLimit(crossQuoteHint.want, wantMeta.decimals)} {wantMeta.symbol}
-                        </span>
-                        <button
-                          type="button"
-                          className="btn quiet sm"
-                          data-testid="swap-use-cross-quote"
-                          onClick={() => setWantText(amountInputText(crossQuoteHint.want, wantMeta.decimals))}
-                        >
-                          Use estimate
-                        </button>
-                      </>
-                    ) : null}
-                  </div>
-                )
+                {mode === 'cross'
+                  ? <CrossQuote
+                      best={crossQuoteHint?.want ?? null}
+                      order={prepared?.effectiveWant ?? null}
+                      sells={sellsBase}
+                      want={wantMeta}
+                      onUse={amount => setWantText(amountInputText(amount, wantMeta.decimals))}
+                    />
                   : impliedWantText
                     ? `Best price in the book. The order waits until ${hub?.label ?? 'the hub'} fills it.`
                     : `The order waits until ${hub?.label ?? 'the hub'} fills it.`}
