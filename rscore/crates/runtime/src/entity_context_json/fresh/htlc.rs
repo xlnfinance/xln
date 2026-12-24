@@ -308,7 +308,9 @@ pub(super) fn materialize_inbound_htlc_context(
             ));
         }
     }
-    let requested = required_htlc_account_tokens(&decrypted);
+    // The payer names the next hop. Nobody has to have an Account here: that forward is refused, not the pass.
+    let mut requested = required_htlc_account_tokens(&decrypted);
+    requested.retain(|peer, _| request.state.entity.known_accounts.contains(peer));
     let requested_account_count = requested.len();
     let mut paybook_by_hop_token = BTreeMap::<(String, u16), Vec<(String, BigInt)>>::new();
     let mut lock_ids_by_account = BTreeMap::<String, BTreeSet<String>>::new();

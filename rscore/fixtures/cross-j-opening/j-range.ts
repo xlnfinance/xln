@@ -122,6 +122,7 @@ const CASES: readonly Case[] = [
   { name: 'an ACK and the next frame before forged ones', frames: [{ work: ['sourceCredit'] }, { work: ['reply', 'userCredit', 'forgedLater'] }] },
   { name: 'an ACK and the next frame after forged ones', frames: [{ work: ['sourceCredit'] }, { work: ['forgedBurst', 'forgedRivals', 'reply', 'userCredit'] }] },
   { name: 'forged frames between an ACK and the next frame', frames: [{ work: ['sourceCredit'] }, { work: ['reply', 'forgedRivals', 'forgedLater', 'userCredit'] }] },
+  { name: 'a payment through the Hub to somebody without an Account there', frames: [{ work: ['userPayThrough'] }] },
   { name: 'a payment through the Hub, then honest work', throughSource: true, frames: [{ work: ['userPayThrough'] }, { work: ['sourceCredit'] }] },
   { name: 'a cancel that must wait for the recipient, beside a forged payment', throughSource: true, frames: [{ work: ['userPayThrough'] }, { work: ['forgedCancelAndPayment', 'sourceCredit'] }] },
   { name: 'a burst of forged frames is refused beside honest work', frames: [{ work: ['forgedBurst', 'sourceCredit'] }, { work: ['reply'] }] },
