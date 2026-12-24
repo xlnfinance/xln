@@ -25,8 +25,29 @@ export const launcherCommands = (url: string): Readonly<Record<Exclude<LauncherI
   bunx: `bunx --bun ${url}`,
   npx: `npx --yes -p bun -p ${url} xlnfinance`,
 });
-/** Derives the wallet's keys in the terminal, so that no browser ever holds the passphrase. */
-export const deriveCommand = (url: string): string => `${launcherCommands(url).bunx} --derive-cli`;
+
+/** `--derive-cli` makes the keys in the terminal, so that no browser ever holds the passphrase. */
+export const hubLines = (url: string | undefined): readonly string[] => [
+  ...(url ? [`alias xln='${launcherCommands(url).bunx}'`] : []),
+  'xln hub --derive-cli',
+  'xln hub status',
+  'xln hub connect <your ID> <hub ID> <token ID>',
+  'xln hub register <your ID> "My hub"',
+];
+
+export const WATCHTOWER_LINES = [
+  'git clone https://github.com/xlnfinance/xln && cd xln && bun install',
+  'echo "XLN_WATCHTOWER_PRIVATE_KEY=0x$(openssl rand -hex 32)" >> .env',
+  'bun run watchtower --enable-last-resort-agent',
+  'curl localhost:9100/healthz   # in a second window',
+] as const;
+
+/** No released version has these yet. */
+export const JURISDICTION_LINES = [
+  'bun run jurisdiction:new acme --chain-id 3913370042 --validators 4',
+  'bun run jurisdiction show acme',
+  'bun run jurisdiction test-tokens acme',
+] as const;
 
 export const GITHUB_RELEASES_URL = 'https://github.com/xlnfinance/xln/releases';
 
@@ -145,12 +166,12 @@ export const SECURITY_TRADEOFF_SURFACES: readonly SecuritySurfaceRow[] = [
   {
     id: 'web',
     name: 'Web Wallet',
-    subtitle: 'Quick preview & small floats',
+    subtitle: 'Only for small amounts',
     href: '/ui/',
     codeIntegrity: {
       tier: 'limited',
-      badge: 'Server-Served',
-      detail: 'Server sends fresh JS on every reload — inherent limitation of any web app.',
+      badge: 'Server compromise risk',
+      detail: 'The server sends the wallet’s code on every visit, so whoever breaks into the server can take your money.',
     },
     keyCustody: {
       tier: 'limited',

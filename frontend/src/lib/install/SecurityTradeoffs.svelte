@@ -25,11 +25,11 @@
     <div class="choices">
       <div>
         <h3>Browser</h3>
-        <p>Under $10,000 in total worth, consider the browser for everyday spending. Setup is instant. The site and browser extensions can affect your wallet.</p>
+        <p>Only for small amounts and for trying xln. Setup is instant. The site and browser extensions can affect your wallet.</p>
       </div>
       <div>
         <h3>Desktop</h3>
-        <p>Run the same wallet locally. On Mac, hide the window to keep receiving while xln is unlocked, online and awake. A registered organization can also use a single signer (1 of 1).</p>
+        <p>For everyday spending. Run the same wallet locally. On Mac, hide the window to keep receiving while xln is unlocked, online and awake. A registered organization can also use a single signer (1 of 1).</p>
       </div>
       <div>
         <h3>Two devices</h3>
@@ -306,7 +306,7 @@
   }
 
   .tier-limited {
-    color: var(--warn);
+    color: var(--risk);
     background: var(--press);
     border: 1px solid var(--press);
   }
@@ -327,7 +327,7 @@
   }
 
   .dot-limited {
-    background: var(--warn);
+    background: var(--risk);
   }
 
   .matrix-mobile {

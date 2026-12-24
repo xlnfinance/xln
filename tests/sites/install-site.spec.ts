@@ -32,13 +32,15 @@ const assertInstallContent = async (page: Page): Promise<void> => {
   const options = page.locator('[data-testid^="install-channel-"]');
   await expect(options).toHaveCount(5);
   await expect(options.first()).toHaveAttribute('data-testid', 'install-channel-cli');
-  await expect(page.getByTestId('install-channel-cli').getByRole('tab')).toHaveText([/^bunx/, /^npm/, /^curl/]);
+  await expect(page.getByTestId('install-channel-cli').getByRole('tab')).toHaveText([/^curl/, /^bunx/, /^npm/]);
   await expect(page.getByTestId('install-channel-cli')).toContainText('Recommended');
   await expect(page.getByTestId('install-channel-desktop').getByRole('tab')).toHaveText([/^macOS/, /^Windows/, /^Linux/]);
-  await expect(page.getByTestId('install-channel-web')).toContainText('Riskier');
+  await expect(page.getByTestId('install-channel-web')).toContainText('Server compromise risk');
   await expect(page.getByTestId('install-channel-web')).toContainText('no node of its own');
   await expect(page.getByTestId('install-channel-mobile')).toContainText('TestFlight');
   await expect(page.getByTestId('install-channel-extension')).toContainText('Developer mode');
+  await expect(page.getByTestId('run-jurisdiction')).toContainText('soon');
+  await expect(page.getByTestId('install-run-it-yourself').getByRole('link')).toHaveAttribute('href', '/releases');
   await assertNoHorizontalOverflow(page);
 };
 

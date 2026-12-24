@@ -16,8 +16,8 @@ html[data-site] {
   --owe: #1c3557;
   --room: #c9c9ce;
   --tick: rgb(255 255 255 / 0.92);
-  --warn: #8a4b00;
-  --warn-bg: #fdf0dc;
+  --risk: #b3201c;
+  --risk-bg: #fde8e6;
   color-scheme: light;
   scroll-behavior: smooth;
   scroll-padding-top: 84px;
@@ -40,8 +40,8 @@ html[data-site='dark'] {
   --owe: #6890c4;
   --room: #4a4a4a;
   --tick: rgb(22 22 22 / 0.92);
-  --warn: #f3bd73;
-  --warn-bg: #35291a;
+  --risk: #ff9a92;
+  --risk-bg: #43201f;
   color-scheme: dark;
 }
 

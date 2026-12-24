@@ -6,7 +6,7 @@
   import { readTestnetRelease, type ReleaseFile, type TestnetRelease } from './testnet-release.ts';
 
   type System = 'macos' | 'windows' | 'linux';
-  const CONSOLES = [['bunx', 'bunx'], ['npx', 'npm'], ['curl', 'curl']] as const;
+  const CONSOLES = [['curl', 'curl'], ['bunx', 'bunx'], ['npx', 'npm']] as const;
   const SYSTEMS = [['macos', 'macOS'], ['windows', 'Windows'], ['linux', 'Linux']] as const;
 
   let mac = $state<MacRelease | null>(null);
@@ -14,16 +14,19 @@
   let macBytes = $state(0);
   let chosenConsole = $state<LauncherId | null>(null);
   let system = $state<System>('macos');
+  let onMac = $state(true);
   let copied = $state('');
 
   const commands = $derived(release.launcher ? launcherCommands(release.launcher.url) : null);
-  const consoleTab = $derived<LauncherId>(chosenConsole ?? (commands ? 'bunx' : 'curl'));
+  // The curl line installs on a Mac only. Another computer sees the first line that works on it.
+  const consoleTab = $derived<LauncherId>(chosenConsole ?? (commands && !onMac ? 'bunx' : 'curl'));
   const command = $derived(consoleTab === 'curl' ? (mac ? MAC_INSTALL_COMMAND : null) : commands?.[consoleTab] ?? null);
   const desktop = $derived<ReleaseFile | null>(system === 'macos' ? mac && { ...mac, bytes: macBytes } : release[system] ?? null);
 
   onMount(() => {
     const agent = navigator.userAgent;
     system = /Windows/.test(agent) ? 'windows' : /Linux|X11/.test(agent) && !/Android/.test(agent) ? 'linux' : 'macos';
+    onMac = system === 'macos';
     void readRecord('/macos-release.json').then(record => { if (isMacRelease(record)) void showMac(record); });
     void readRecord('/testnet-release.json').then(record => { release = readTestnetRelease(record); });
   });
@@ -67,11 +70,9 @@
 <div class="options">
   <article class="site-card console" id="console" data-testid="install-channel-cli">
     <header>
-      <div>
-        <h3>In the console</h3>
-        <p>{commands ? 'Starts your own xln node on this computer and opens its wallet in your browser.' : 'One line installs xln on your computer.'}</p>
-      </div>
+      <h3>In the console</h3>
       <span class="tag good">Recommended</span>
+      <p>{commands ? 'Starts your own xln node on this computer and opens its wallet in your browser.' : 'One line installs xln on your computer.'}</p>
     </header>
     <div class="tabs" role="tablist" tabindex="-1" aria-label="Way to install in the console" onkeydown={moveTab}>
       {#each CONSOLES as [id, name]}
@@ -106,10 +107,8 @@
 
   <article class="site-card" id="desktop" data-testid="install-channel-desktop">
     <header>
-      <div>
-        <h3>Desktop application</h3>
-        <p>The wallet’s code is on your computer, so our server cannot replace it. It reaches the networks through xln.finance.</p>
-      </div>
+      <h3>Desktop application</h3>
+      <p>The wallet’s code is on your computer, so our server cannot replace it. It reaches the networks through xln.finance.</p>
     </header>
     <div class="tabs" role="tablist" tabindex="-1" aria-label="Your system" onkeydown={moveTab}>
       {#each SYSTEMS as [id, name]}
@@ -153,15 +152,13 @@
 
   <article class="site-card" id="web" data-testid="install-channel-web">
     <header>
-      <div>
-        <h3>Web version</h3>
-        <p>Nothing to install, on any computer or phone.</p>
-      </div>
-      <span class="tag warn">Riskier</span>
+      <h3>Web version</h3>
+      <span class="tag risk">Server compromise risk</span>
+      <p>Only for small amounts. The server sends the wallet’s code on every visit, so whoever breaks into the server can take your money. Good for trying xln.</p>
     </header>
     <div class="panel">
       <a class="site-quiet" href="/ui/">Open in the browser</a>
-      <p>It has no node of its own and works through our server. The server sends the code anew on every visit and could change it. Use it to try xln, not to keep money.</p>
+      <p>Nothing to install, on any computer or phone. It has no node of its own and works through our server.</p>
     </div>
   </article>
 </div>
@@ -187,8 +184,9 @@
   header {
     display: flex;
     justify-content: space-between;
-    align-items: flex-start;
-    gap: 16px;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 16px;
     margin-bottom: 20px;
   }
 
@@ -197,7 +195,7 @@
   }
 
   header p {
-    margin-top: 4px;
+    flex-basis: 100%;
   }
 
   .tag {
@@ -213,9 +211,9 @@
     color: var(--own);
   }
 
-  .tag.warn {
-    background: var(--warn-bg);
-    color: var(--warn);
+  .tag.risk {
+    background: var(--risk-bg);
+    color: var(--risk);
   }
 
   .tabs {

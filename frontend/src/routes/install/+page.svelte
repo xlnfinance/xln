@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { KeyRound, Puzzle, QrCode, Smartphone } from 'lucide-svelte';
+  import { Puzzle, QrCode, Smartphone } from 'lucide-svelte';
   import SiteFooter from '#lib/components/Landing/SiteFooter.svelte';
   import SiteHeader from '#lib/components/Landing/SiteHeader.svelte';
   import InstallOptions from '#lib/install/InstallOptions.svelte';
-  import { deriveCommand, GITHUB_RELEASES_URL, MORE_CHANNELS } from '#lib/install/platforms.ts';
+  import { GITHUB_RELEASES_URL, MORE_CHANNELS } from '#lib/install/platforms.ts';
   import QrInstallModal from '#lib/install/QrInstallModal.svelte';
+  import RunItYourself from '#lib/install/RunItYourself.svelte';
   import SecurityTradeoffs from '#lib/install/SecurityTradeoffs.svelte';
   import type { TestnetRelease } from '#lib/install/testnet-release.ts';
 
@@ -27,34 +28,26 @@
     </section>
 
     <section class="site-wide" aria-labelledby="more-title">
-      <h2 id="more-title">Phone, extension and offline keys</h2>
+      <h2 id="more-title">Phone, extension and your own servers</h2>
       <div class="more">
-        {#each MORE_CHANNELS as channel}
-          <article class="site-card" id={channel.id} data-testid={`install-channel-${channel.id}`}>
-            {#if channel.id === 'mobile'}<Smartphone size={22} />{:else}<Puzzle size={22} />{/if}
-            <h3>{channel.title} <small>soon</small></h3>
-            <p>{channel.summary}</p>
-            <p>{channel.benefit}</p>
-            <p>{channel.tradeoff}</p>
-            <div class="actions">
-              {#if channel.id === 'mobile'}
-                <button type="button" class="site-quiet" onclick={() => { qrModalOpen = true; }}><QrCode size={16} /> Web wallet by QR code</button>
-              {/if}
-              <a class="site-link" href={GITHUB_RELEASES_URL} target="_blank" rel="noreferrer">Older builds on GitHub</a>
-            </div>
-          </article>
-        {/each}
-        <article class="site-card" data-testid="install-sovereign-ops">
-          <KeyRound size={22} />
-          <h3>Offline keys and watchtower {#if !release.launcher}<small>soon</small>{/if}</h3>
-          <p>Create your keys in the console, outside the browser, or run a watchtower on a server you maintain.</p>
-          {#if release.launcher}<code>{deriveCommand(release.launcher.url)}</code>{/if}
-          <p>A connected, funded watchtower can respond to disputes while your wallet is offline.</p>
-          <p>You look after the server and check the release checksums.</p>
-          <div class="actions">
-            <a class="site-quiet" href="/releases">Verify checksums</a>
-          </div>
-        </article>
+        <div class="channels">
+          {#each MORE_CHANNELS as channel}
+            <article class="site-card" id={channel.id} data-testid={`install-channel-${channel.id}`}>
+              {#if channel.id === 'mobile'}<Smartphone size={22} />{:else}<Puzzle size={22} />{/if}
+              <h3>{channel.title} <small>soon</small></h3>
+              <p>{channel.summary}</p>
+              <p>{channel.benefit}</p>
+              <p>{channel.tradeoff}</p>
+              <div class="actions">
+                {#if channel.id === 'mobile'}
+                  <button type="button" class="site-quiet" onclick={() => { qrModalOpen = true; }}><QrCode size={16} /> Web wallet by QR code</button>
+                {/if}
+                <a class="site-link" href={GITHUB_RELEASES_URL} target="_blank" rel="noreferrer">Older builds on GitHub</a>
+              </div>
+            </article>
+          {/each}
+        </div>
+        <RunItYourself launcherUrl={release.launcher?.url} />
       </div>
     </section>
 
@@ -86,7 +79,13 @@
 
   .more {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    align-items: start;
+    gap: 16px;
+  }
+
+  .channels {
+    display: grid;
     gap: 16px;
   }
 
@@ -112,15 +111,6 @@
   article p {
     color: var(--ink-2);
     font-size: 15px;
-  }
-
-  article code {
-    padding: 12px;
-    border-radius: 10px;
-    background: var(--well);
-    font-size: 14px;
-    overflow-wrap: anywhere;
-    user-select: all;
   }
 
   .actions {
