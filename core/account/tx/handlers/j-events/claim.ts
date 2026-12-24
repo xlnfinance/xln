@@ -1,4 +1,5 @@
-import type { AccountTx , AccountOutput } from '../../../../types/account';
+import type { AccountReplica, AccountTx, AccountOutput } from '../../../../types/account';
+import type { JurisdictionEvent } from '../../../../types/jurisdiction-events';
 import { getAccountPerspective } from '../../../state/perspective';
 import {
   decideAccountJClaim,
@@ -21,6 +22,29 @@ import {
 import type { AccountDraftReplica } from '../../../state/account-state-draft';
 
 const jEventClaimLog = createStructuredLogger('account.j_event');
+
+/** What each settlement of this block adds to the own share. The chain names only the new balances of both sides together. */
+const receivedOnChain = (
+  { state }: AccountReplica,
+  entityId: string,
+  counterpartyId: string,
+  events: readonly JurisdictionEvent[],
+): AccountOutput[] => {
+  const isLeft = entityId.toLowerCase() === state.leftEntity.toLowerCase();
+  const settled = new Map<number, { collateral: bigint; ondelta: bigint }>();
+  return events.flatMap(event => {
+    if (event.type !== 'AccountSettled') return [];
+    const { tokenId } = event.data;
+    const before = settled.get(tokenId) ?? state.deltas.get(tokenId);
+    if (!before) return [];
+    const after = { collateral: BigInt(event.data.collateral), ondelta: BigInt(event.data.ondelta) };
+    settled.set(tokenId, after);
+    const left = after.ondelta - before.ondelta;
+    const amount = isLeft ? left : after.collateral - before.collateral - left;
+    const data = { entityId, counterpartyId, tokenId, amount, txHash: event.transactionHash };
+    return amount > 0n ? [{ kind: 'runtimeEvent', eventName: 'AccountReceived', data }] : [];
+  });
+};
 
 export function handleJEventClaim(
   account: AccountDraftReplica,
@@ -51,6 +75,7 @@ export function handleJEventClaim(
     return accountTxRejected(settlementFrozenRejection('j_event_claim', message), []);
   }
 
+  candidateEffects.push(...receivedOnChain(account, myEntityId, counterparty, events));
   // `applyAccountTx` already owns the Account transition. Opening another
   // transition here would make draft Patricia collections appear committed and
   // break exact rollback. Finality mutates the existing owned view; rejection

@@ -382,6 +382,38 @@ const eventFromBatchTx = (
   });
 };
 
+/** Money of this Entity that moved on the chain without a command of its own. */
+const CHAIN_MONEY: Record<string, { title: string; direction: ActivityDirection }> = {
+  ReserveReceived: { title: 'Received in reserve', direction: 'in' },
+  AccountReceived: { title: 'Received in account', direction: 'in' },
+};
+
+const eventFromChainMoney = (
+  journal: PersistedActivityJournal,
+  index: number,
+  rawType: string,
+  data: RawRecord,
+  entityId: string,
+): RuntimeActivityEvent | null => {
+  const entry = CHAIN_MONEY[rawType];
+  if (!entry) return null;
+  const counterpartyId = normalizeId(data['counterpartyId']);
+  return makeEvent(journal, index, {
+    kind: 'onchain',
+    type: 'j_event',
+    source: 'runtime_log',
+    ...entry,
+    subtitle: `${bigintText(data['amount']) ?? '0'} token ${numberValue(data['tokenId']) ?? '?'}`,
+    status: 'committed',
+    entityId,
+    ...(counterpartyId ? { counterpartyId } : {}),
+    tokenId: numberValue(data['tokenId']),
+    amount: bigintText(data['amount']),
+    txHash: textValue(data['txHash']),
+    rawType,
+  });
+};
+
 const accountCounterparty = (fromEntityId: string, toEntityId: string, viewedEntityId: string): string | undefined => {
   if (viewedEntityId === fromEntityId) return toEntityId || undefined;
   if (viewedEntityId === toEntityId) return fromEntityId || undefined;
@@ -740,6 +772,8 @@ const eventFromOutcome = (
   if (viewedEntityId && viewedEntityId !== entityId) return null;
   if (message === 'CrossSwapClosed') return eventFromCrossSwapClose(journal, index, data, entityId);
   if (message === 'LendingSettled') return eventFromLending(journal, index, data, entityId);
+  const chainMoney = eventFromChainMoney(journal, index, message, data, entityId);
+  if (chainMoney) return chainMoney;
   const refused = message === 'CommandRefused';
   const rawType = refused ? String(data['txType'] ?? message) : message;
   const type = commandType(rawType);
@@ -769,7 +803,7 @@ const eventFromOutcome = (
   });
 };
 
-const OUTCOME_EVENTS = new Set(['PaymentSent', 'PaymentFailed', 'CommandRefused', 'CrossSwapClosed', 'LendingSettled']);
+const OUTCOME_EVENTS = new Set(['PaymentSent', 'PaymentFailed', 'CommandRefused', 'CrossSwapClosed', 'LendingSettled', ...Object.keys(CHAIN_MONEY)]);
 const FRAME_NOT_COMMITTED = 'AccountFrameNotCommitted';
 
 const eventFromLog = (

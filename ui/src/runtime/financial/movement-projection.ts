@@ -1,5 +1,5 @@
 import { originatedRecipient } from './payment-receipt-view';
-import { batchMarks, reserveMove } from './movement-batch';
+import { batchMarks, ownTransactions, reserveMove } from './movement-batch';
 import { cancelledByOwner, closeReasonText, recordedReason, refusedTitle } from './outcomes';
 import type { RuntimeActivityEvent } from '@xln/core/node/api/public/runtime-module';
 
@@ -101,6 +101,9 @@ function feeOf(events: readonly RuntimeActivityEvent[]): Movement['fee'] {
 /** The person paid for a deposit and must learn that it does not come. */
 const DEPOSIT_FEE_RETURNED_DETAIL = 'The hub had no money to lock on the network in time, so it gave the fee back. The balance of this account is not locked there yet. The wallet or you can ask again later.';
 
+/** Somebody else moved this money on the chain, and it is there. */
+const CHAIN_MONEY = new Set(['ReserveReceived', 'AccountReceived']);
+
 /** Records that are money or the opening of an account; every other record is technical. */
 const MONEY_TITLES: Record<string, string> = {
 	openAccount: 'Account opened',
@@ -122,7 +125,7 @@ function swapTitle(event: RuntimeActivityEvent): string | null {
 
 function moneyTitle(event: RuntimeActivityEvent, kind: MovementKind): string | null {
 	if (event.status === 'refused') return refusedTitle(event.rawType);
-	if (kind === 'lending') return String(event.title);
+	if (kind === 'lending' || CHAIN_MONEY.has(event.rawType)) return String(event.title);
 	if (kind === 'swap') return swapTitle(event);
 	return MONEY_TITLES[event.rawType] ?? null;
 }
@@ -247,7 +250,7 @@ function singleMovement(event: RuntimeActivityEvent, kind: Exclude<MovementKind,
 	const { tone, state } = event.status === 'refused' ? { tone: 'failed' as MovementTone, state: 'refused' }
 		: kind === 'swap' ? swapTone(event)
 		: kind === 'settlement' ? settlementTone(event)
-			: kind === 'lending' ? { tone: 'settled' as MovementTone, state: 'done' }
+			: kind === 'lending' || CHAIN_MONEY.has(event.rawType) ? { tone: 'settled' as MovementTone, state: 'done' }
 				: { tone: 'neutral' as MovementTone, state: String(event.status || 'updated') };
 	const direction = event.direction === 'in' || event.direction === 'out' ? event.direction : 'neutral';
 	const money = moneyTitle(event, kind);
@@ -343,6 +346,7 @@ export function walletMovements(
 	const order: string[] = [];
 	const singles = new Map<string, Movement>();
 	const marks = batchMarks(events.filter(event => !self || normalizeId(event.entityId) === self));
+	const ownBatches = ownTransactions(marks);
 	const directCommands = directPaymentCommands(events.filter(event => !self || normalizeId(event.entityId) === self));
 
 	const push = (key: string, event: RuntimeActivityEvent): void => {
@@ -359,6 +363,7 @@ export function walletMovements(
 		const owner = normalizeId(event.entityId);
 		if (self && owner && owner !== self) continue;
 		if (PLUMBING_TYPES.has(String(event.rawType || ''))) continue;
+		if (CHAIN_MONEY.has(event.rawType) && ownBatches.has(event.txHash)) continue;
 		const kind = kindOf(event);
 		if (!kind) continue;
 		const rawType = String(event.rawType || '');

@@ -7,10 +7,11 @@ import { useApp } from '../../runtime/store';
 import { stateClass, useMovementAmount } from './ActivityRow';
 import type { Movement } from '../../runtime/financial/movements';
 
-const feeLine = ({ fee, kind, direction }: Movement): string | null => {
+const feeLine = ({ fee, kind, direction, events }: Movement): string | null => {
 	if (fee) return fee.amount === 0n ? 'Free' : `${formatExactMoney(fee.amount, getTokenMeta(fee.tokenId).decimals)} ${getTokenMeta(fee.tokenId).symbol}`;
 	if (kind === 'payment' && direction === 'in') return null;
-	if (kind === 'onchain') return 'Network fee, paid from your own address';
+	// Only a command of the person makes a transaction of the person. Whoever sent money here paid for it.
+	if (kind === 'onchain') return events.some(event => event.source === 'runtime_input') ? 'Network fee, paid from your own address' : null;
 	return kind === 'payment' || kind === 'swap' ? 'Not recorded' : null;
 };
 
@@ -72,7 +73,7 @@ export function MovementDetail({ movement, names, entityId }: { movement: Moveme
 			<div>
 				{movement.counterpartyId ? (
 					<div className="kv">
-						<span className="k">{movement.kind === 'payment' && movement.hopOnly ? 'Through' : movement.direction === 'out' ? 'To' : movement.direction === 'in' ? 'From' : 'With'}</span>
+						<span className="k">{movement.kind === 'payment' && movement.hopOnly ? 'Through' : movement.direction === 'out' ? 'To' : movement.direction === 'in' && movement.kind !== 'onchain' ? 'From' : 'With'}</span>
 						<span className="v">
 							{displayEntityName(names, movement.counterpartyId)} <CopyId value={movement.counterpartyId} label="Entity id" head={8} tail={4} />
 						</span>

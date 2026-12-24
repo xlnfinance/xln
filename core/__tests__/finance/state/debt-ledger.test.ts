@@ -401,4 +401,34 @@ describe('debt ledger', () => {
       .map((effect) => effect.kind === 'runtimeEvent' ? effect.data?.['eventType'] : undefined))
       .toEqual(['DebtCreated', 'DebtEnforced']);
   });
+
+  test('names the money that somebody else put into the reserve, and nothing that has a record of its own', async () => {
+    const env = createEmptyEnv(SEED);
+    registerSignerKey(env, ALICE_SIGNER, deriveSignerKeySync(SEED, '1'));
+    installJurisdiction(env);
+    const state = makeState(ALICE, ALICE_SIGNER);
+    state.reserves.set(1, 100n);
+    const [gift, ownBatch, repaid, spent] = ['a1', 'a2', 'a3', 'a4'].map(byte => `0x${byte.repeat(32)}`);
+    const balance = (transactionHash: string | undefined, newBalance: string, tokenId = 1) => ({
+      type: 'ReserveUpdated', transactionHash, data: { entity: ALICE, tokenId, newBalance },
+    }) as JurisdictionEvent;
+    const events: JurisdictionEvent[] = [
+      balance(gift, '109'),
+      balance(gift, '7', 2),
+      balance(ownBatch, '159'),
+      { type: 'HankoBatchProcessed', transactionHash: ownBatch!, data: { entityId: ALICE, batchHash: `0x${'b1'.repeat(32)}`, nonce: 1 } },
+      { type: 'DebtCreated', transactionHash: repaid!, data: { debtor: BOB, creditor: ALICE, tokenId: 1, amount: '3', debtIndex: 0, debtSeq: '1' } },
+      balance(repaid, '162'),
+      { type: 'DebtEnforced', transactionHash: repaid!, data: { debtor: BOB, creditor: ALICE, tokenId: 1, amountPaid: '3', remainingAmount: '0', newDebtIndex: 1 } },
+      balance(spent, '150'),
+    ];
+    const data = buildJEventRangeData(state, { ...makeJEventInput(env, ALICE, ALICE_SIGNER, events[0]!, 20, gift!), events }, env);
+    const result = await applyEntityTx(env, state, { type: 'j_event', data });
+    expect([...result.newState.reserves]).toEqual([[1, 150n], [2, 7n]]);
+    expect(result.candidateEffects.flatMap(effect =>
+      effect.kind === 'runtimeEvent' && effect.eventName === 'ReserveReceived' ? [effect.data] : [])).toEqual([
+      { entityId: ALICE, tokenId: 1, amount: 9n, txHash: gift },
+      { entityId: ALICE, tokenId: 2, amount: 7n, txHash: gift },
+    ]);
+  });
 });

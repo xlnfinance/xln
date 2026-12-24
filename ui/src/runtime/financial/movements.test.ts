@@ -299,6 +299,27 @@ test('a direct payment ends in its own row: the own leg is signed, or the engine
   expect(rowsOf(bob, [{ txs: [pay(bob)] }, { logs: [['PaymentSent', sent]] }])).toEqual([]);
 });
 
+test('money that somebody sent over the chain is a row with its amount and its transaction, and an own batch stays one row', () => {
+  const [gift, funded, own] = ['aa', 'bb', 'cc'].map(byte => `0x${byte.repeat(32)}`);
+  const came = [
+    { logs: [['ReserveReceived', { entityId: me, tokenId: 1, amount: 9n, txHash: gift }]] },
+    { logs: [['AccountReceived', { entityId: me, counterpartyId: hubId, tokenId: 1, amount: 8n, txHash: funded }]] },
+  ] as Parameters<typeof rowsOf>[1];
+  const money = { direction: 'in', kind: 'onchain', tone: 'settled', state: 'done', technical: false, fee: null };
+  expect(rowsOf(me, came)).toMatchObject([
+    { ...money, title: 'Received in account', amount: 8n, txHash: funded, counterpartyId: hubId },
+    { ...money, title: 'Received in reserve', amount: 9n, txHash: gift, counterpartyId: null },
+  ]);
+  expect(rowsOf(bob, came)).toEqual([]);
+  const rows = rowsOf(me, [
+    { txs: [{ type: 'r2c', data: { counterpartyId: hubId, tokenId: 1, amount: 8n } }] },
+    { logs: [['JBatchQueued', { entityId: me }]] },
+    { logs: [['JEventReceived', { entityId: me, eventType: 'HankoBatchProcessed', txHash: own }]] },
+    { logs: [['AccountReceived', { entityId: me, counterpartyId: hubId, tokenId: 1, amount: 8n, txHash: own }]] },
+  ]).filter(row => !row.technical);
+  expect(rows).toMatchObject([{ title: 'Moved to account', state: 'done', txHash: own }]);
+});
+
 test('a refused order and an order closed by the hub are rows with their reason', () => {
   const refused = { entityId: me, txType: 'swap_offer', reason: 'Too many open same-j swap offers: max 32', offerId: 'o1', giveTokenId: 1, giveAmount: 5n };
   expect(rowsOf(me, [{ logs: [['CommandRefused', refused]] }])).toMatchObject([{

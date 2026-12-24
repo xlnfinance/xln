@@ -24,6 +24,10 @@ export const batchMarks = (events: readonly RuntimeActivityEvent[]): BatchMarks 
 	// A frame applies chain events before it sends a new batch.
 	.sort((left, right) => left.height - right.height || Number(processed(right)) - Number(processed(left)));
 
+/** Transactions of the own batches. What they moved already has a row, the command that the person signed. */
+export const ownTransactions = (marks: BatchMarks): Set<string | undefined> =>
+	new Set(marks.filter(processed).map(mark => mark.txHash));
+
 type Outcome = Pick<Movement, 'tone' | 'state' | 'txHash'> & Partial<Pick<Movement, 'detail'>>;
 
 /**

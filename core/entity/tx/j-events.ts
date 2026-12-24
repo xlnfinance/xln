@@ -83,6 +83,7 @@ import {
   applyExternalWalletJEvent,
   applyReserveUpdatedJEvent,
   applySecretRevealedJEvent,
+  reserveReceivedEvents,
 } from './j-events-observations';
 import { requireBoundaryUint } from '../../protocol/boundary-validation';
 import { toUnixMs, toUnixS, unixMsToUnixSFloor, type UnixS } from '../../protocol/units';
@@ -285,6 +286,7 @@ const applyJRangeBlocks = async (
       && String(ev.data.batchHash).toLowerCase() === pendingSent.batchHash.toLowerCase(),
     ));
     for (const event of block.events) {
+      candidateEffects.push(...reserveReceivedEvents(state, event, block.events));
       const result = await applyFinalizedJEvent(
         state,
         event,

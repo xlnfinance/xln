@@ -13,7 +13,7 @@ import { canonicalAccountJClaimTx } from '../../../account/j-claims/pending';
 import { mergeJEventClaimOps } from '../../../entity/tx/j-events-account';
 import type { JEventAccountTx } from '../../../entity/tx/j-events-types';
 import { createEmptyEnv } from '../../../runtime';
-import type { AccountReplica, AccountTx } from '../../../types/account';
+import type { AccountOutput, AccountReplica, AccountTx } from '../../../types/account';
 import type { RuntimeReplica } from '../../../runtime/types';
 import type { JurisdictionEvent } from '../../../types/jurisdiction-events';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
@@ -160,6 +160,24 @@ describe('account J-event validate/commit parity', () => {
     expect(validation.state.lastFinalizedJHeight).toBe(7);
     expect(validation.state.deltas.get(1)).toEqual(commit.state.deltas.get(1));
     expect(validation.state.pendingJClaims.size).toBe(0);
+  });
+
+  test('each side learns what a settlement on the chain added to its own share, once both sides agree', () => {
+    const runtime = env();
+    const txHash = `0x${'ab'.repeat(32)}`;
+    // 125 came in, and 7 of it for the left side.
+    const claim = canonicalAccountJClaimTx({ ...rawClaim(), data: { ...rawClaim().data, events: [{ ...settledEvent, transactionHash: txHash }] } });
+    for (const [owner, peer, amount] of [[LEFT, RIGHT, 7n], [RIGHT, LEFT, 118n]] as const) {
+      let account = machine();
+      const received = [true, false].map(byLeft => {
+        const transition = beginAccountTransition(account);
+        const effects: AccountOutput[] = [];
+        expect(handleJEventClaim(accountTransitionView(transition), claim, byLeft, owner, effects, runtime.state).ok).toBe(true);
+        account = commitAccountTransition(transition).account;
+        return effects.flatMap(effect => effect.kind === 'runtimeEvent' && effect.eventName === 'AccountReceived' ? [effect.data] : []);
+      });
+      expect(received).toEqual([[], [{ entityId: owner, counterpartyId: peer, tokenId: 1, amount, txHash }]]);
+    }
   });
 
   // The same golden values are asserted by rscore/crates/engine/tests/j_event_claim_parity.rs.

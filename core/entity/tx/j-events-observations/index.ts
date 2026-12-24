@@ -8,9 +8,28 @@ import {
 import { applyKnownHtlcSecret } from '../j-events-htlc';
 import { applyDebtCreated, applyDebtEnforced, applyDebtForgiven } from './debt';
 import type { FinalizedJEventContext } from '../j-events';
+import type { JurisdictionEvent } from '../../../types/jurisdiction-events';
+import type { EntityCandidateEffect, EntityState } from '../../types';
 
 const displayTokenAmount = (tokenId: number, amount: unknown): string => {
   return `${BigInt(amount as string | number | bigint).toString()} raw units of token #${tokenId}`;
+};
+
+/** Each of these names the money of its own transaction, so a reserve that grows beside one of them is no gift. */
+const NAMES_ITS_MONEY = new Set<JurisdictionEvent['type']>(['HankoBatchProcessed', 'AccountSettled', 'DisputeFinalized', 'DebtEnforced']);
+
+/** What somebody else put into this reserve. The chain names only the new balance, so the amount is its growth. */
+export const reserveReceivedEvents = (
+  state: EntityState,
+  event: JurisdictionEvent,
+  block: readonly JurisdictionEvent[],
+): EntityCandidateEffect[] => {
+  if (event.type !== 'ReserveUpdated' || event.data.entity.toLowerCase() !== state.entityId.toLowerCase()) return [];
+  const { tokenId, newBalance } = event.data;
+  const txHash = event.transactionHash;
+  const amount = BigInt(newBalance) - (state.reserves.get(tokenId) ?? 0n);
+  if (amount <= 0n || block.some(other => other.transactionHash === txHash && NAMES_ITS_MONEY.has(other.type))) return [];
+  return [{ kind: 'runtimeEvent', eventName: 'ReserveReceived', data: { entityId: state.entityId, tokenId, amount, txHash } }];
 };
 
 export const applyReserveUpdatedJEvent = (context: FinalizedJEventContext): void => {
