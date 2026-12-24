@@ -87,10 +87,10 @@ describe('storage schema boundary', () => {
     await expect(readStorageHead(memoryDbWithHead(currentHead(4)))).rejects.toThrow(
       `STORAGE_SCHEMA_MISMATCH:stored=4:current=${STORAGE_SCHEMA_VERSION}:boundary=storage-head`,
     );
-    expect(STORAGE_SCHEMA_VERSION).toBe(11);
+    expect(STORAGE_SCHEMA_VERSION).toBe(12);
   });
 
-  test.each([5, 6, 7, 8, 9, 10])('rejects checkpoint version %i before decoding either history', async stored => {
+  test.each([5, 6, 7, 8, 9, 10, 11])('rejects checkpoint version %i before decoding either history', async stored => {
     await expect(readStorageHead(memoryDbWithHead(currentHead(stored)))).rejects.toThrow(
       `STORAGE_SCHEMA_MISMATCH:stored=${stored}:current=${STORAGE_SCHEMA_VERSION}:boundary=storage-head`,
     );

@@ -3134,6 +3134,7 @@ mod tests {
         let payment = AccountTx::DirectPayment {
             token_id: TokenId::new(1).expect("token"),
             amount: 1.into(),
+            forward_amount: None,
             route: vec![format!("0x{}", "22".repeat(32))],
             description: None,
             from_entity_id: format!("0x{}", "11".repeat(32)),

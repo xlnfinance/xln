@@ -1762,13 +1762,13 @@ fn current_typescript_storage_schema_head_round_trip() {
     let current =
         super::codec::decode_head(&hex::decode(fixture["currentHead"].as_str().unwrap()).unwrap())
             .expect("accept current TS head");
-    assert_eq!(current.schema_version, 11);
+    assert_eq!(current.schema_version, 12);
     let old =
         super::codec::decode_head(&hex::decode(fixture["oldHead"].as_str().unwrap()).unwrap())
             .expect_err("reject actual TS old-five head bytes");
     assert_eq!(old.to_string(), "RRS_STORAGE_HEAD:schemaVersion");
     let native = super::types::StorageHead::default();
-    assert_eq!(native.schema_version, 11);
+    assert_eq!(native.schema_version, 12);
     let bytes = super::codec::encode_head(&native).expect("produce native current head");
     assert_eq!(super::codec::decode_head(&bytes).unwrap(), native);
     let mut child = Command::new("bun")

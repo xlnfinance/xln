@@ -42,6 +42,7 @@ fn payment(sender: Side, amount: BigInt) -> AccountTx {
     AccountTx::DirectPayment {
         token_id: token(1),
         amount,
+        forward_amount: None,
         route: vec![entity_text(to)],
         description: None,
         from_entity_id: entity_text(from),

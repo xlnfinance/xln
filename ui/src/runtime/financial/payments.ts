@@ -22,7 +22,7 @@ export const DELIVERY_OPTIONS: readonly DeliveryOption[] = [
 	{ value: 'instant', label: 'Instant', description: 'Both wallets online', recommended: true },
 	{ value: 'async', label: 'Async', description: 'Recipient can be offline' },
 	{ value: 'direct', label: 'Direct', description: 'Shared account only' },
-	{ value: 'trusted', label: 'Trusted', description: 'One fee-free hub holds funds' },
+	{ value: 'trusted', label: 'Trusted', description: 'One hub holds the money until the payee is online' },
 ];
 
 const ENTITY_ID_RE = /^0x[0-9a-f]{64}$/;
@@ -78,11 +78,11 @@ export function sortRoutes(routes: readonly PaymentRouteQuote[]): PaymentRouteQu
 	});
 }
 
-/** Direct needs a bilateral route; trusted needs exactly one fee-free gateway. */
+/** Direct needs a bilateral route; trusted needs exactly one gateway. */
 export function eligibleRoutes(routes: readonly PaymentRouteQuote[], mode: PaymentDeliveryMode): PaymentRouteQuote[] {
 	return routes.filter(route => {
 		if (mode === 'direct') return route.path.length === 2;
-		if (mode === 'trusted') return route.path.length === 3 && route.totalFee === 0n;
+		if (mode === 'trusted') return route.path.length === 3;
 		return true;
 	});
 }
@@ -90,9 +90,7 @@ export function eligibleRoutes(routes: readonly PaymentRouteQuote[], mode: Payme
 export function routeModeError(route: PaymentRouteQuote | null, mode: PaymentDeliveryMode): string | null {
 	if (!route) return null;
 	if (mode === 'direct' && route.path.length !== 2) return 'Direct delivery requires a bilateral route.';
-	if (mode === 'trusted' && (route.path.length !== 3 || route.totalFee !== 0n)) {
-		return 'Trusted delivery requires one fee-free gateway.';
-	}
+	if (mode === 'trusted' && route.path.length !== 3) return 'Trusted delivery requires exactly one hub.';
 	return null;
 }
 

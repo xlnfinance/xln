@@ -153,7 +153,7 @@ pub(crate) const SCHEMAS: &[(&str, &str)] = &[
     ),
     (
         "directPayment",
-        "targetEntityId:entityId tokenId:tokenId amount:bigint route:entityIdArray deliveryMode:string=direct|trusted description?:string trustedGatewayEntityId?:entityId",
+        "targetEntityId:entityId tokenId:tokenId amount:bigint route:entityIdArray deliveryMode:string=direct|trusted senderAmount?:bigint description?:string trustedGatewayEntityId?:entityId",
     ),
     (
         "resolveHtlcLock",
@@ -308,6 +308,9 @@ pub fn require_entity_tx_schema(tx: &CanonicalEntityTx) -> Result<(), EntityKern
         let trusted = matches!(value("deliveryMode"), Some(CanonicalValue::String(mode)) if mode == "trusted");
         if trusted != value("trustedGatewayEntityId").is_some() {
             return Err(refuse("trustedGatewayEntityId"));
+        }
+        if trusted != value("senderAmount").is_some() {
+            return Err(refuse("senderAmount"));
         }
     }
     if let Some((name, CanonicalValue::String(reason))) =

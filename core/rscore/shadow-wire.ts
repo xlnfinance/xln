@@ -627,6 +627,7 @@ export const accountTxWire = (tx: AccountTx): RscoreWireValue[] => {
         tx.data.toEntityId,
         tx.data.deliveryMode === 'direct' ? 0 : 1,
         tx.data.trustedGatewayEntityId ?? null,
+        optionalAmount(tx.data.forwardAmount),
       ];
     case 'htlc_lock':
       return [

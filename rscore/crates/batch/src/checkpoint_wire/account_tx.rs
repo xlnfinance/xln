@@ -27,6 +27,7 @@ pub fn encode_account_tx(value: &AccountTx) -> Result<AbiValue, AccountWireEncod
         AccountTx::DirectPayment {
             token_id,
             amount,
+            forward_amount,
             route,
             description,
             from_entity_id,
@@ -46,6 +47,7 @@ pub fn encode_account_tx(value: &AccountTx) -> Result<AbiValue, AccountWireEncod
                 DeliveryMode::Trusted => 1,
             }),
             optional_text(trusted_gateway_entity_id),
+            forward_amount.as_ref().map_or(AbiValue::Nil, encode_bigint),
         ],
         AccountTx::HtlcLock(lock) => vec![
             integer(1),

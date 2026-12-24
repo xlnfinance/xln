@@ -151,6 +151,7 @@ test('four payment modes stay distinct while retired swap alternatives fail loud
     ...direct,
     data: {
       ...direct.data,
+      senderAmount: 2n,
       deliveryMode: 'trusted',
       route: [sender, hub, recipient],
       trustedGatewayEntityId: hub,

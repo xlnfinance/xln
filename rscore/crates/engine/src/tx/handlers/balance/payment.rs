@@ -14,6 +14,7 @@ const MAX_ROUTE_HOPS: usize = 100;
 pub(crate) struct DirectPayment<'a> {
     pub token_id: TokenId,
     pub amount: &'a BigInt,
+    pub forward_amount: Option<&'a BigInt>,
     pub route: &'a [String],
     pub description: Option<&'a String>,
     pub from_entity_id: &'a str,
@@ -108,6 +109,18 @@ fn validate_route(
     payment: DirectPayment<'_>,
     parties: &PaymentParties,
 ) -> Option<ValidationRejection> {
+    let payer_leg = payment.delivery_mode == DeliveryMode::Trusted
+        && !payment
+            .trusted_gateway_entity_id
+            .is_some_and(|gateway| same_entity(&parties.payer, gateway));
+    // The receiver's part is signed by the payer. The hub keeps the rest as its fee.
+    let valid = match payment.forward_amount {
+        Some(forward) => payer_leg && forward >= &BigInt::from(1) && forward <= payment.amount,
+        None => !payer_leg,
+    };
+    if !valid {
+        return Some(ValidationRejection::TrustedForwardAmount);
+    }
     if payment.delivery_mode == DeliveryMode::Direct {
         let valid = payment.route.len() == 1 && same_entity(&payment.route[0], &parties.recipient);
         return (!valid).then_some(ValidationRejection::DirectRoute);
@@ -156,6 +169,9 @@ fn build_forward(
     let gateway = payment
         .trusted_gateway_entity_id
         .ok_or(TransitionError::TrustedPaymentForwardContextMissing)?;
+    let forward_amount = payment
+        .forward_amount
+        .ok_or(TransitionError::TrustedPaymentForwardContextMissing)?;
     if !same_entity(current, &replica.owner().to_string()) || same_entity(current, final_target) {
         return Err(TransitionError::TrustedPaymentForwardGatewayMismatch);
     }
@@ -164,7 +180,7 @@ fn build_forward(
     }
     Ok(Some(AccountOutput::DirectPaymentForward {
         token_id: payment.token_id,
-        amount: payment.amount.clone(),
+        amount: forward_amount.clone(),
         route: payment.route.to_vec(),
         description: payment
             .description

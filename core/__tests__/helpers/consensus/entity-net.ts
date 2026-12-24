@@ -118,10 +118,10 @@ export const settle = async (net: Net, sent: readonly Sent[], timestamp: number)
   }
 };
 
-const openPair = (one: Party, other: Party): void => {
+const openPair = (one: Party, other: Party, collateral = 40_000n): void => {
   for (const [owner, peer] of [[one, other], [other, one]] as const) {
     const account = makeAccount(owner.id, peer.id, jurisdiction);
-    putTestAccountDelta(account, { ...account.state.deltas.get(1)!, collateral: 40_000n, ondelta: 20_000n });
+    putTestAccountDelta(account, { ...account.state.deltas.get(1)!, collateral, ondelta: collateral / 2n });
     putAccount(owner, peer, account);
   }
 };
@@ -135,7 +135,7 @@ export const join = async (net: Net, slot: string, peer: Party): Promise<Party> 
   return party;
 };
 
-export const openNet = async (userIsLeft: boolean): Promise<Net> => {
+export const openNet = async (userIsLeft: boolean, collateral?: bigint): Promise<Net> => {
   const env = createEmptyEnv(`late-frame-${userIsLeft}`);
   env.state.timestamp = START;
   installJurisdictions(env, jurisdiction);
@@ -151,8 +151,8 @@ export const openNet = async (userIsLeft: boolean): Promise<Net> => {
     savingsInterestBps: 500, loanInterestBps: 0, loanLateMs: 0, expiresAt: START + LENDING_TERM_MS.demand,
   };
   ensureLendingState(hub.replica.state).terms = new Map([[lendingTermsKey(terms), terms]]);
-  openPair(hub, user);
-  openPair(hub, payer);
+  openPair(hub, user, collateral);
+  openPair(hub, payer, collateral);
   // Height 1 is certified on both Accounts: a failed first frame is a different path.
   await settle(net, await pay(net, hub, user, 1n, START), START);
   await settle(net, await pay(net, payer, hub, 1n, START), START);

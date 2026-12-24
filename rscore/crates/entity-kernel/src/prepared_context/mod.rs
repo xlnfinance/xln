@@ -5,6 +5,7 @@
 //! binding and onion decryption against the committed Account frame.
 
 mod htlc;
+pub(crate) use htlc::required_hub_fee;
 
 pub use htlc::{
     DecodedOnionLayer, DecryptedHtlcLayer, DecryptedHtlcMaterializeInput,

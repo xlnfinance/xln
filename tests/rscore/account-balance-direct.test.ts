@@ -58,6 +58,7 @@ const payment = (
   route: string[],
   fromEntityId = RIGHT,
   toEntityId = LEFT,
+  forwardAmount?: bigint,
 ): Case => {
   const description = `${id}-note`;
   const trustedGatewayEntityId = deliveryMode === 'trusted' ? LEFT : undefined;
@@ -69,6 +70,7 @@ const payment = (
       data: {
         tokenId: 1,
         amount,
+        ...(forwardAmount === undefined ? {} : { forwardAmount }),
         route,
         description,
         fromEntityId,
@@ -87,6 +89,7 @@ const payment = (
       toEntityId,
       deliveryMode === 'direct' ? 0 : 1,
       trustedGatewayEntityId ?? null,
+      forwardAmount?.toString() ?? null,
     ],
   };
 };
@@ -154,7 +157,10 @@ const CASES: readonly Case[] = [
     wire: [1, 2, '80'],
   },
   payment('direct', 100n, 'direct', [LEFT]),
-  payment('trusted', 7n, 'trusted', [LEFT, TARGET]),
+  payment('trusted', 7n, 'trusted', [LEFT, TARGET], RIGHT, LEFT, 6n),
+  payment('trusted-without-forward', 7n, 'trusted', [LEFT, TARGET]),
+  payment('trusted-forward-above', 7n, 'trusted', [LEFT, TARGET], RIGHT, LEFT, 8n),
+  payment('direct-with-forward', 7n, 'direct', [LEFT], RIGHT, LEFT, 7n),
   payment('forged-direction', 1n, 'direct', [RIGHT], LEFT, RIGHT),
   htlcLock('htlc-secret-lock', LOCK_SECRET, SECRET_OK, 60_000n, 10, htlcContext(1_000, 0)),
   htlcResolve(

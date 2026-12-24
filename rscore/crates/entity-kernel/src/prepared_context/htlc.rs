@@ -412,9 +412,13 @@ fn non_negative(value: &BigInt) -> BigInt {
 }
 
 pub fn directional_fee_ppm(base: u32, account: &PreparedAccountView) -> u32 {
+    directional_ppm(base, &account.out_capacity, &account.in_capacity)
+}
+
+fn directional_ppm(base: u32, out: &BigInt, inbound: &BigInt) -> u32 {
     let base = base.min(MAX_ROUTING_FEE_PPM);
-    let out = non_negative(&account.out_capacity);
-    let inbound = non_negative(&account.in_capacity);
+    let out = non_negative(out);
+    let inbound = non_negative(inbound);
     let total = &out + &inbound;
     if total == BigInt::from(0) {
         return base;
@@ -429,6 +433,16 @@ pub fn directional_fee_ppm(base: u32, account: &PreparedAccountView) -> u32 {
         Ok(value) => value.min(MAX_ROUTING_FEE_PPM),
         Err(_) => MAX_ROUTING_FEE_PPM,
     }
+}
+
+/// What a hub takes now to pass `amount_in` on into an Account with this room. Every kind of
+/// routed payment pays it (TS `requiredHubFee`).
+pub(crate) fn required_hub_fee(
+    (ppm, base): (u32, &BigInt),
+    amount_in: &BigInt,
+    (out, inbound): (&BigInt, &BigInt),
+) -> BigInt {
+    routing_fee(amount_in, directional_ppm(ppm, out, inbound), base)
 }
 
 fn routing_fee(amount: &BigInt, ppm: u32, base: &BigInt) -> BigInt {
@@ -643,9 +657,11 @@ fn materialize_decrypted_one(
                 if available_for_this_hashlock < forward_amount {
                     return Ok(reject(input.binding, "insufficient_capacity"));
                 }
-                let fee_ppm = directional_fee_ppm(env.routing_fee_ppm, account);
-                let required_fee =
-                    routing_fee(&input.binding.amount, fee_ppm, &env.routing_base_fee);
+                let required_fee = required_hub_fee(
+                    (env.routing_fee_ppm, &env.routing_base_fee),
+                    &input.binding.amount,
+                    (&account.out_capacity, &account.in_capacity),
+                );
                 if &input.binding.amount - &forward_amount < required_fee {
                     return Ok(reject(input.binding, "fee_below_policy"));
                 }

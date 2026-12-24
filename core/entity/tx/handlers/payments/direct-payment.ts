@@ -10,7 +10,7 @@ import { createStructuredLogger, logError, shortId } from '../../../../support/l
 import { prepareEntityTxState } from '../../../state-clone';
 import { addMessage } from '../../../frame-events';
 import type { AccountTxTarget } from '../account';
-import { requireTrustedPaymentGateway, unwrittenPaymentNote } from '../../../../protocol/payments/delivery';
+import { directPaymentDebit, requireTrustedPaymentGateway, unwrittenPaymentNote } from '../../../../protocol/payments/delivery';
 import { requireCommittedDirectPaymentRoute } from '../../../../protocol/payments/route';
 import { rejectFailure } from '../../../../protocol/errors/failure-taxonomy';
 
@@ -87,13 +87,15 @@ const buildNextHopPayment = (
     );
   }
   const { targetEntityId, tokenId, amount, description, deliveryMode, trustedGatewayEntityId } = tx.data;
+  const debit = directPaymentDebit(tx.data);
   return {
     nextHop,
     accountTx: {
       type: 'direct_payment',
       data: {
         tokenId,
-        amount,
+        amount: debit,
+        ...(deliveryMode === 'trusted' ? { forwardAmount: amount } : {}),
         route: route.slice(1),
         description: description || unwrittenPaymentNote(targetEntityId),
         fromEntityId: state.entityId,
@@ -144,11 +146,12 @@ export const handleDirectPaymentEntityTx = async (
       ? (hashlock, iAmLeft) => env.accountAuthorityEntityStage?.hasPreStage1OutboundLock?.(nextHop, hashlock, iAmLeft) ?? false
       : undefined,
   });
-  if (available < entityTx.data.amount) {
+  const debit = accountTx.data.amount;
+  if (available < debit) {
     if (atomicCommand) {
       throw directPaymentRejected(
         'OUTBOUND_CAPACITY_INSUFFICIENT',
-        `${nextHop}:${entityTx.data.tokenId}:${entityTx.data.amount.toString()}:${available.toString()}`,
+        `${nextHop}:${entityTx.data.tokenId}:${debit.toString()}:${available.toString()}`,
       );
     }
     candidateEffects.push({ kind: 'runtimeEvent', eventName: 'PaymentFailed', data: {
@@ -157,7 +160,7 @@ export const handleDirectPaymentEntityTx = async (
     } });
     return { newState, outputs, accountTxs };
   }
-  bookIntentSlot?.reserveFrameOutboundDebit(nextHop, entityTx.data.tokenId, entityTx.data.amount);
+  bookIntentSlot?.reserveFrameOutboundDebit(nextHop, entityTx.data.tokenId, debit);
   accountTxs.push({ accountId: nextHop, tx: accountTx });
   trace('mempool.queued', {
     account: shortId(nextHop),

@@ -90,7 +90,14 @@ const validatePaymentRoute = (
   parties: { paymentFromEntity: string; paymentToEntity: string },
   events: string[],
 ): ApplyAccountTxResult | undefined => {
-  const { deliveryMode, route, trustedGatewayEntityId } = payment;
+  const { amount, deliveryMode, forwardAmount, route, trustedGatewayEntityId } = payment;
+  const payerLeg = deliveryMode === 'trusted' && !sameEntity(trustedGatewayEntityId, parties.paymentFromEntity);
+  // The receiver's part is signed by the payer. The hub keeps the rest as its fee.
+  if (payerLeg
+    ? forwardAmount === undefined || forwardAmount < FINANCIAL.MIN_PAYMENT_AMOUNT || forwardAmount > amount
+    : forwardAmount !== undefined) {
+    return accountTxValidationRejected('Only the payer of a trusted payment names what the hub passes on, at most the whole payment', events);
+  }
   if (deliveryMode === 'direct') {
     return route.length === 1 && sameEntity(route[0], parties.paymentToEntity)
       ? undefined
@@ -142,13 +149,13 @@ const buildPaymentForward = (
   paymentFromEntity: string,
   counterparty: string,
 ): DirectPaymentForward | undefined => {
-  const { route, tokenId, amount, description, trustedGatewayEntityId } = payment;
+  const { route, tokenId, forwardAmount, description, trustedGatewayEntityId } = payment;
   const isOutgoing = sameEntity(paymentFromEntity, account.proofHeader.fromEntity);
   if (isOutgoing || route.length === 1) return undefined;
 
   const [currentEntityInRoute, nextHop] = route;
   const finalTarget = route.at(-1);
-  if (!currentEntityInRoute || !nextHop || !finalTarget || !trustedGatewayEntityId) {
+  if (!currentEntityInRoute || !nextHop || !finalTarget || !trustedGatewayEntityId || forwardAmount === undefined) {
     throw new Error('TRUSTED_PAYMENT_FORWARD_CONTEXT_MISSING');
   }
   if (
@@ -163,7 +170,7 @@ const buildPaymentForward = (
   return {
     kind: 'directPaymentForward',
     tokenId,
-    amount,
+    amount: forwardAmount,
     route: [...route],
     ...(description ? { description } : {}),
     deliveryMode: 'trusted',

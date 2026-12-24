@@ -93,11 +93,25 @@ describe('persisted EntityTx decoder', () => {
         targetEntityId: counterpartyId,
         tokenId: 1,
         amount: 10n,
+        senderAmount: 11n,
         route: [entityId, gatewayId, counterpartyId],
         deliveryMode: 'trusted',
         trustedGatewayEntityId: gatewayId,
       },
     }, 'WAL_DIRECT_PAYMENT').type).toBe('directPayment');
+
+    // A command of the old format named no fee. It is refused, never read as a free payment.
+    expect(() => validateEntityTx({
+      type: 'directPayment',
+      data: {
+        targetEntityId: counterpartyId,
+        tokenId: 1,
+        amount: 10n,
+        route: [entityId, gatewayId, counterpartyId],
+        deliveryMode: 'trusted',
+        trustedGatewayEntityId: gatewayId,
+      },
+    }, 'WAL_DIRECT_PAYMENT')).toThrow('WAL_DIRECT_PAYMENT_DATA_SENDER_AMOUNT_INVALID');
 
     expect(validateEntityTx({
       type: 'crossJurisdictionFillNotice',

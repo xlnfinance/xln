@@ -677,7 +677,8 @@ export interface DerivedDelta {
 
 // Account transaction types
 export type AccountTx =
-  | { type: 'direct_payment'; data: { tokenId: number; amount: bigint; route: string[]; description?: string; fromEntityId: string; toEntityId: string; deliveryMode: Extract<PaymentDeliveryMode, 'direct' | 'trusted'>; trustedGatewayEntityId?: string } }
+  /** `forwardAmount` is what the hub owes the receiver of a Trusted payment; it keeps the rest. Only the payer's leg names it. */
+  | { type: 'direct_payment'; data: { tokenId: number; amount: bigint; forwardAmount?: bigint; route: string[]; description?: string; fromEntityId: string; toEntityId: string; deliveryMode: Extract<PaymentDeliveryMode, 'direct' | 'trusted'>; trustedGatewayEntityId?: string } }
   | {
       type: 'lending_fund';
       data: {

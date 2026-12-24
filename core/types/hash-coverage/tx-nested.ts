@@ -5,7 +5,7 @@ type AccountTxData<K extends AccountTx['type']> = Extract<AccountTx, { type: K }
 
 export const HASHABLE_ACCOUNT_TX_DATA_FIELDS = {
   direct_payment: [
-    'tokenId', 'amount', 'route', 'description', 'fromEntityId', 'toEntityId',
+    'tokenId', 'amount', 'forwardAmount', 'route', 'description', 'fromEntityId', 'toEntityId',
     'deliveryMode', 'trustedGatewayEntityId',
   ],
   lending_fund: [

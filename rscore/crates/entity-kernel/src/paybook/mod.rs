@@ -550,6 +550,7 @@ pub(crate) fn direct_payment_forward(
         AccountTx::DirectPayment {
             token_id: *token_id,
             amount: amount.clone(),
+            forward_amount: None,
             route: route[1..].to_vec(),
             description: Some(
                 description

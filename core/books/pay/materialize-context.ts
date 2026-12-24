@@ -26,7 +26,7 @@ import { encryptedHtlcLayer, hashEncryptedHtlcLayer } from '../../protocol/htlc/
 import type { EntityState } from '../../entity/types';
 import { findAccountKey } from '../../entity/tx/account-key';
 import { FINANCIAL, resolveHtlcTimingProfile } from '../../config/constants';
-import { calculateDirectionalFeePPM, calculateHopFee, sanitizeBaseFee, sanitizeFeePPM } from '../../pathfinding/fees';
+import { requiredHubFee } from '../../pathfinding/fees';
 import type { Profile } from '../../entity/profile';
 import { assertOriginatedHtlcPayments, hashRawHtlcPaymentTx, materializeOriginatedHtlcPayments } from './payment-admission';
 import type { EntityInfraContext } from '../../types/entity/infra-context';
@@ -43,7 +43,7 @@ import { timePerfPhase } from '../../support/performance/profile';
 import { compareStableText } from '../../protocol/serialization';
 import { canProcessAccountTxForDisputeStatus } from '../../account/consensus/dispute/policy';
 import { UINT256_MAX } from '../../protocol/boundary/integer-ranges';
-import { requireTrustedPaymentGateway } from '../../protocol/payments/delivery';
+import { directPaymentDebit, requireTrustedPaymentGateway } from '../../protocol/payments/delivery';
 import { requireCommittedDirectPaymentRoute } from '../../protocol/payments/route';
 import { createInboundCapacityReader, hopTokenReservationKey } from './outbound-capacity';
 
@@ -286,16 +286,7 @@ const materializeForwardOutcome = (
     normalizedNextHop, binding.tokenId, otherBatchReserved, normalizedHashlock,
   );
   if (available < forwardAmount) return reject(binding, 'insufficient_capacity');
-  const config = input.state.hubRebalanceConfig;
-  const requiredFee = calculateHopFee(
-    binding.amount,
-    calculateDirectionalFeePPM(
-      sanitizeFeePPM(config?.routingFeePPM ?? 1, 1),
-      capacity.outCapacity,
-      capacity.inCapacity,
-    ),
-    sanitizeBaseFee(config?.baseFee ?? 0n),
-  );
+  const requiredFee = requiredHubFee(input.state.hubRebalanceConfig, binding.amount, capacity);
   if (binding.amount - forwardAmount < requiredFee) return reject(binding, 'fee_below_policy');
   const jurisdiction = input.state.config.jurisdiction;
   if (
@@ -363,7 +354,9 @@ const validDirectPaymentReservation = (
   if (deliveryMode !== 'direct' && deliveryMode !== 'trusted') return undefined;
   if (typeof amount !== 'bigint' || amount < FINANCIAL.MIN_PAYMENT_AMOUNT || amount > UINT256_MAX) return undefined;
   let route: string[];
+  let debit: bigint;
   try {
+    debit = directPaymentDebit(tx.data);
     route = requireCommittedDirectPaymentRoute({
       sourceEntityId: state.entityId,
       targetEntityId,
@@ -382,7 +375,7 @@ const validDirectPaymentReservation = (
   const accountKey = findAccountKey(state, nextHop);
   const account = accountKey === null ? undefined : state.accounts.get(accountKey);
   if (!account || !canProcessAccountTxForDisputeStatus(account.status)) return undefined;
-  return { nextHop: accountKey as string, tokenId, amount };
+  return { nextHop: accountKey as string, tokenId, amount: debit };
 };
 
 const reserveIfAvailable = (

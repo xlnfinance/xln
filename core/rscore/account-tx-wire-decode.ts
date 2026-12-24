@@ -79,16 +79,18 @@ const DELIVERY_MODES = ['direct', 'trusted'] as const;
 const HTLC_DELIVERY_MODES = ['instant', 'async'] as const;
 
 const decodeDirectPayment = (row: readonly unknown[]): AccountTx => {
-  const fields = rscoreWireTuple(row, 9, 'tx.directPayment');
+  const fields = rscoreWireTuple(row, 10, 'tx.directPayment');
   const deliveryMode = DELIVERY_MODES[rscoreWireInt(fields[7], 'tx.deliveryMode')];
   if (deliveryMode === undefined) return rscoreWireDecodeFail('tx.deliveryMode:unknown');
   const description = rscoreWireOptionalText(fields[4], 'tx.description');
   const gateway = rscoreWireOptionalText(fields[8], 'tx.trustedGateway');
+  const forwardAmount = fields[9] === null ? null : rscoreWireBig(fields[9], 'tx.forwardAmount');
   return {
     type: 'direct_payment',
     data: {
       tokenId: rscoreWireInt(fields[1], 'tx.tokenId'),
       amount: rscoreWireBig(fields[2], 'tx.amount'),
+      ...(forwardAmount === null ? {} : { forwardAmount }),
       route: rscoreWireList(fields[3], 'tx.route')
         .map(hop => rscoreWireText(hop, 'tx.route.hop')),
       ...(description === null ? {} : { description }),

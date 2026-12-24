@@ -85,7 +85,7 @@ describe.skipIf(!existsSync(BINARY))('a Rust Hub that refuses a stale frame', ()
       const { hub, user, payer } = net;
       const stale = await propose(net, user, hub, [fundTx(net)], START + 1);
       const routed = await local(net.env, payer, [{ type: 'directPayment', data: {
-        targetEntityId: user.id, tokenId: 1, amount: 5n, route: [payer.id, hub.id, user.id], deliveryMode: 'trusted', trustedGatewayEntityId: hub.id,
+        targetEntityId: user.id, tokenId: 1, amount: 5n, senderAmount: 5n, route: [payer.id, hub.id, user.id], deliveryMode: 'trusted', trustedGatewayEntityId: hub.id,
       } }], START + 2);
       const before = balance(hub, user);
       const forwarded = await twin.receive(routed, START + 3, checkRefused);

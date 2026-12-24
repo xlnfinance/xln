@@ -78,10 +78,14 @@ fn optional_envelope(
 }
 
 fn direct(fields: &[AbiValue]) -> Result<AccountTx, AccountWireRestoreError> {
-    let fields = exact(fields, 9, "directPayment")?;
+    let fields = exact(fields, 10, "directPayment")?;
     Ok(AccountTx::DirectPayment {
         token_id: token(&fields[1])?,
         amount: bigint(&fields[2], "amount")?,
+        forward_amount: match &fields[9] {
+            AbiValue::Nil => None,
+            value => Some(bigint(value, "forwardAmount")?),
+        },
         route: text_list(&fields[3])?,
         description: optional_text(&fields[4])?,
         from_entity_id: text(&fields[5])?.to_owned(),

@@ -79,11 +79,12 @@ const payment: Say = (tx, words) => {
 			return `Pay ${money(tokenId, amount)} to ${payee(targetEntityId)}${through(route, words)}. With all fees it takes at most ${money(tokenId, maxSenderDebit)}.${note(description)}`;
 		}
 		case 'directPayment': {
-			const { amount, deliveryMode, description, route, targetEntityId, tokenId, trustedGatewayEntityId } = tx.data;
+			const { amount, deliveryMode, description, route, senderAmount, targetEntityId, tokenId, trustedGatewayEntityId } = tx.data;
 			const trusted = deliveryMode === 'trusted'
 				? ` ${trustedGatewayEntityId ? name(trustedGatewayEntityId) : 'The hub'} takes the money at once and passes it on when the receiver opens the wallet. We cannot take it back.`
 				: '';
-			return `Pay ${money(tokenId, amount)} to ${payee(targetEntityId)}${through(route, words)}.${trusted}${note(description)}`;
+			const total = senderAmount === undefined ? '' : ` With the fee it takes ${money(tokenId, senderAmount)}.`;
+			return `Pay ${money(tokenId, amount)} to ${payee(targetEntityId)}${through(route, words)}.${total}${trusted}${note(description)}`;
 		}
 		case 'resolveHtlcLock':
 			return `Take the payment that ${name(tx.data.counterpartyEntityId)} holds for us.${note(tx.data.description)}`;

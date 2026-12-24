@@ -3036,6 +3036,7 @@ fn collect_failed_intents(
         if let AccountTx::DirectPayment {
             token_id,
             amount,
+            forward_amount,
             route,
             to_entity_id,
             ..
@@ -3045,7 +3046,7 @@ fn collect_failed_intents(
                 entity_id: state.entity_id.clone(),
                 target_entity_id: route.last().unwrap_or(to_entity_id).clone(),
                 token_id: token_id.get(),
-                amount: amount.clone(),
+                amount: forward_amount.as_ref().unwrap_or(amount).clone(),
                 reason: reason.clone(),
             });
         }
@@ -3585,20 +3586,42 @@ fn protect_inbound_payment_timeouts(
     Ok(())
 }
 
-/// Why this hub does not take a Trusted payment (TS `trustedPaymentAdmissionError`). Taken, it
-/// would owe the payee money that it cannot pass on.
+/// Why this hub does not take a Trusted payment (TS `trustedPaymentAdmissionError`): its fee is
+/// higher now, or it would owe the payee money that it cannot pass on.
 fn trusted_payment_refusal(
     accounts: &mut ResidentConsensusEngine,
+    state: &EntityStateSlice,
     payee: &str,
+    (token_id, amount, forward_amount): (
+        xln_rscore_engine::TokenId,
+        &num_bigint::BigInt,
+        &num_bigint::BigInt,
+    ),
     taken: &mut BTreeMap<AccountId, usize>,
 ) -> Result<Option<&'static str>, ResidentEntityError> {
     let payee = account_id(payee)?;
     let Some(status) = accounts
-        .account_status(payee, vec![])?
+        .account_status(payee, vec![token_id])?
         .filter(|status| status.active)
     else {
         return Ok(Some("TRUSTED_PAYEE_ACCOUNT_UNAVAILABLE"));
     };
+    let none = num_bigint::BigInt::from(0);
+    let room = |side: &BTreeMap<xln_rscore_engine::TokenId, num_bigint::BigInt>| {
+        side.get(&token_id).unwrap_or(&none).clone()
+    };
+    let (ppm, base) = crate::hub_rebalance::routing_terms(state)?;
+    let fee = crate::prepared_context::required_hub_fee(
+        (ppm, &base),
+        amount,
+        (
+            &room(&status.owner_out_capacity),
+            &room(&status.owner_in_capacity),
+        ),
+    );
+    if amount - forward_amount < fee {
+        return Ok(Some("TRUSTED_FEE_BELOW_POLICY"));
+    }
     let count = taken.entry(payee).or_default();
     if *count >= status.held_forward_room {
         return Ok(Some("TRUSTED_PAYEE_QUEUE_FULL"));
@@ -3630,10 +3653,28 @@ fn refused_account_frames(
             continue;
         }
         for tx in &frame.frame.txs {
-            if let AccountTx::DirectPayment { route, .. } = tx
+            if let AccountTx::DirectPayment {
+                token_id,
+                amount,
+                forward_amount,
+                route,
+                ..
+            } = tx
                 && tx.is_trusted_payer_leg()
                 && let [_, payee] = route.as_slice()
-                && let Some(reason) = trusted_payment_refusal(accounts, payee, &mut taken)?
+                && let Some(reason) = trusted_payment_refusal(
+                    accounts,
+                    state,
+                    payee,
+                    (
+                        *token_id,
+                        amount,
+                        forward_amount
+                            .as_ref()
+                            .unwrap_or(&num_bigint::BigInt::from(0)),
+                    ),
+                    &mut taken,
+                )?
             {
                 refused.insert(row.operation_index, reason.to_owned());
                 break;
@@ -6357,6 +6398,7 @@ mod tests {
                 tx: AccountTx::DirectPayment {
                     token_id: TokenId::new(1).expect("token 1"),
                     amount: BigInt::from(50),
+                    forward_amount: Some(BigInt::from(50)),
                     // The sender strips itself from the entity route before committing.
                     route: vec![local.clone(), next_hop.clone()],
                     description: None,

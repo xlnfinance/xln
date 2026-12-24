@@ -136,6 +136,7 @@ pub fn payment(pair: &Pair, amount: i64) -> (AccountId, Vec<AccountTx>) {
         vec![AccountTx::DirectPayment {
             token_id: TokenId::new(1).expect("token"),
             amount: BigInt::from(amount),
+            forward_amount: None,
             route: vec![pair.payee.to_string()],
             description: None,
             from_entity_id: pair.payer.to_string(),

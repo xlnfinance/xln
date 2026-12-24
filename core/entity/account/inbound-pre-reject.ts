@@ -1,10 +1,13 @@
 import { accountInputProposal } from '../../account/consensus/flush';
 import { acceptsExternalAccountInput } from '../../account/consensus/dispute/policy';
 import { heldForwardRoom, isTrustedPayerLeg } from '../../account/consensus/held-forward';
+import { deriveDelta } from '../../account/utils';
+import { requiredHubFee } from '../../pathfinding/fees';
+import { isLeftEntity } from '../../protocol/identity/entity-id';
 import { bankSavingsAdmissionError } from '../../books/lend/policy';
 import { inboundPaymentTimeoutError } from '../../books/pay/lifecycle';
 import type { EntityState } from '../types';
-import type { AccountInput, AccountReplica, HtlcLock } from '../../types/account';
+import type { AccountInput, AccountTx, AccountReplica, HtlcLock } from '../../types/account';
 
 /**
  * Single pure pre-rejection gate for inbound Account proposals.
@@ -41,14 +44,20 @@ export const getInboundAccountProposalPreRejectError = (
   return undefined;
 };
 
-/** Why this hub does not take a Trusted payment. Taken, it would owe the payee money that it cannot pass on. */
+/** Why this hub does not take a Trusted payment: its fee is higher now, or it would owe the payee money that it cannot pass on. */
 const trustedPaymentAdmissionError = (
   entityState: EntityState,
   payee: string,
+  { amount, forwardAmount = 0n, tokenId }: Extract<AccountTx, { type: 'direct_payment' }>['data'],
   taken: Map<string, number>,
 ): string | undefined => {
   const account = entityState.accounts.get(payee);
   if (!account || !acceptsExternalAccountInput(account)) return 'TRUSTED_PAYEE_ACCOUNT_UNAVAILABLE';
+  const delta = account.state.deltas.get(tokenId);
+  const room = delta
+    ? deriveDelta(delta, isLeftEntity(entityState.entityId, payee))
+    : { outCapacity: 0n, inCapacity: 0n };
+  if (amount - forwardAmount < requiredHubFee(entityState.hubRebalanceConfig, amount, room)) return 'TRUSTED_FEE_BELOW_POLICY';
   const count = taken.get(payee) ?? 0;
   if (count >= heldForwardRoom(account)) return 'TRUSTED_PAYEE_QUEUE_FULL';
   taken.set(payee, count + 1);
@@ -80,7 +89,7 @@ export const refusedAccountFrames = (
     const effectiveTime = Math.max(entityState.timestamp, frame.timestamp);
     for (const tx of frame.accountTxs) {
       if (tx.type === 'direct_payment' && isTrustedPayerLeg(tx) && tx.data.route.length === 2) {
-        const reason = trustedPaymentAdmissionError(entityState, tx.data.route[1]!.toLowerCase(), taken);
+        const reason = trustedPaymentAdmissionError(entityState, tx.data.route[1]!.toLowerCase(), tx.data, taken);
         if (reason) {
           refused.set(input, reason);
           break;

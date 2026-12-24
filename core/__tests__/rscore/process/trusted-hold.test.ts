@@ -18,10 +18,10 @@ const room = (owner: Party, peer: Party): bigint => {
 };
 const held = ({ hub, user }: Net): bigint[] =>
   accountOf(hub, user).mempool.flatMap(tx => tx.type === 'direct_payment' ? [tx.data.amount] : []);
-const trusted = ({ env, hub, user, payer }: Net, amount: bigint, timestamp: number): Promise<Sent[]> => local(env, payer, [{
+const trusted = ({ env, hub, user, payer }: Net, amount: bigint, timestamp: number, senderAmount = amount): Promise<Sent[]> => local(env, payer, [{
   type: 'directPayment',
   data: {
-    targetEntityId: user.id, tokenId: 1, amount, route: [payer.id, hub.id, user.id],
+    targetEntityId: user.id, tokenId: 1, amount, senderAmount, route: [payer.id, hub.id, user.id],
     deliveryMode: 'trusted', trustedGatewayEntityId: hub.id,
   },
 }], timestamp);
@@ -59,6 +59,32 @@ describe.skipIf(!existsSync(BINARY))('a Rust Hub that holds Trusted payments', (
       await settleTwin(net, twin, await pay(net, user, hub, 1n, START + 4), START + 4);
       expect([balance(payer, hub), balance(user, hub), held(net)]).toEqual([before[0] - 500n, before[1], []]);
     });
+  });
+
+  test.each([
+    { ppm: 0, baseFee: 0n, amount: 100_000_000n, fee: 0n },
+    { ppm: 1, baseFee: 0n, amount: 999_999n, fee: 0n },
+    { ppm: 1, baseFee: 0n, amount: 1_000_000n, fee: 1n },
+    { ppm: 1, baseFee: 0n, amount: 100_000_000n, fee: 100n },
+    { ppm: 1, baseFee: 3n, amount: 1n, fee: 3n },
+    { ppm: 100, baseFee: 0n, amount: 100_000_000n, fee: 15_002n },
+  ])('keeps exactly its fee and refuses one unit less: $ppm ppm + $baseFee of $amount', async ({ ppm, baseFee, amount, fee }) => {
+    for (const userIsLeft of [true, false]) {
+      const net = await openNet(userIsLeft, 2_000_000_000_000n);
+      const { hub, user, payer } = net;
+      await settle(net, await local(net.env, hub, [{ type: 'setHubConfig', data: { routingFeePPM: ppm, baseFee } }], START + 1), START + 1);
+      const before = [balance(payer, hub), balance(user, hub), balance(hub, payer) + balance(hub, user)] as const;
+      await withTwin(net, async twin => {
+        await settleTwin(net, twin, await trusted(net, amount, START + 2, amount + fee), START + 2);
+        const paid = [before[0] - amount - fee, before[1] + amount, before[2] + fee];
+        expect([balance(payer, hub), balance(user, hub), balance(hub, payer) + balance(hub, user)]).toEqual(paid);
+        if (fee === 0n) return;
+        const refused = await twin.receive(await trusted(net, amount, START + 3, amount + fee - 1n), START + 3);
+        expect(proofOf(refused)).toHaveLength(1);
+        await settle(net, await deliver(net, refused, START + 3).then(sent => sent.filter(({ to }) => to !== hub.id)), START + 3);
+        expect([balance(payer, hub), balance(user, hub), balance(hub, payer) + balance(hub, user)]).toEqual(paid);
+      });
+    }
   });
 
   test.each([{ userIsLeft: true }, { userIsLeft: false }])('with a full list it refuses the next one, and the payer loses nothing: %p', async ({ userIsLeft }) => {

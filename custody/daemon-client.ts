@@ -599,7 +599,7 @@ export class DaemonRpcClient {
             data: {
               ...data,
               deliveryMode: mode,
-              ...(mode === 'trusted' ? { trustedGatewayEntityId: route[1]! } : {}),
+              ...(mode === 'trusted' ? { senderAmount: BigInt(maxSenderDebit), trustedGatewayEntityId: route[1]! } : {}),
             },
           };
     const input: RuntimeInput = {

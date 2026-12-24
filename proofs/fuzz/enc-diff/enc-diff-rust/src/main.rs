@@ -251,6 +251,10 @@ fn to_tx(kind: &str, data: &Json) -> Result<AccountTx, String> {
         "direct_payment" => Ok(AccountTx::DirectPayment {
             token_id: token(data, "tokenId")?,
             amount: big(data, "amount")?,
+            forward_amount: data
+                .get("forwardAmount")
+                .map(|_| big(data, "forwardAmount"))
+                .transpose()?,
             route: data["route"]
                 .as_array()
                 .unwrap_or(&vec![])

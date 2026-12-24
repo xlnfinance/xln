@@ -702,6 +702,7 @@ fn wait_for_sibling_routes_required_ack_without_proposing() {
             vec![AccountTx::DirectPayment {
                 token_id: TokenId::new(1).expect("token"),
                 amount: BigInt::from(17),
+                forward_amount: None,
                 route: vec![pair.payer.to_string()],
                 description: None,
                 from_entity_id: pair.payee.to_string(),
@@ -1393,6 +1394,7 @@ fn prepared_account_ignores_a_signed_peer_frame_before_replay_or_commit() {
             vec![AccountTx::DirectPayment {
                 token_id: TokenId::new(1).expect("token"),
                 amount: BigInt::from(17),
+                forward_amount: None,
                 route: vec![pair.payer.to_string()],
                 description: None,
                 from_entity_id: pair.payee.to_string(),
@@ -2040,6 +2042,7 @@ fn create_admit_propose_and_force_ack_share_one_outbound_worker_wave() {
                 vec![AccountTx::DirectPayment {
                     token_id: TokenId::new(1).expect("token"),
                     amount: BigInt::from(17),
+                    forward_amount: None,
                     route: vec![pair.payer.to_string()],
                     description: None,
                     from_entity_id: pair.payee.to_string(),
@@ -2215,6 +2218,7 @@ fn duplicate_predecessor_reacks_only_and_preserves_pending_successor() {
             vec![AccountTx::DirectPayment {
                 token_id: TokenId::new(1).expect("token"),
                 amount: BigInt::from(17),
+                forward_amount: None,
                 route: vec![pair.payer.to_string()],
                 description: None,
                 from_entity_id: pair.payee.to_string(),

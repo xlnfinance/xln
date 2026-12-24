@@ -61,6 +61,7 @@ mod tests {
         let tx = AccountTx::DirectPayment {
             token_id: TokenId::new(7).expect("token"),
             amount: BigInt::from(11),
+            forward_amount: None,
             route: vec!["a".to_owned(), "b".to_owned()],
             description: None,
             from_entity_id: "left".to_owned(),
@@ -82,6 +83,7 @@ mod tests {
                 AbiValue::Text("left".to_owned()),
                 AbiValue::Text("right".to_owned()),
                 AbiValue::Integer(0),
+                AbiValue::Nil,
                 AbiValue::Nil,
             ]),
         );

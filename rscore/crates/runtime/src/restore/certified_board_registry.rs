@@ -355,6 +355,7 @@ mod tests {
                 vec![AccountTx::DirectPayment {
                     token_id: TokenId::new(1).expect("token"),
                     amount: BigInt::from(700),
+                    forward_amount: None,
                     route: vec![format!("0x{}", hex(&owner_entity_id))],
                     description: None,
                     from_entity_id: format!("0x{}", hex(&peer_entity_id)),

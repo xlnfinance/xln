@@ -12,10 +12,10 @@ import {
   type Net, type Party, type Sent,
 } from '../../../helpers/consensus/entity-net';
 
-const trusted = ({ env, hub, user, payer }: Net, amount: bigint, timestamp: number): Promise<Sent[]> => local(env, payer, [{
+const trusted = ({ env, hub, user, payer }: Net, amount: bigint, timestamp: number, senderAmount = amount): Promise<Sent[]> => local(env, payer, [{
   type: 'directPayment',
   data: {
-    targetEntityId: user.id, tokenId: 1, amount, route: [payer.id, hub.id, user.id],
+    targetEntityId: user.id, tokenId: 1, amount, senderAmount, route: [payer.id, hub.id, user.id],
     deliveryMode: 'trusted', trustedGatewayEntityId: hub.id,
   },
 }], timestamp);
@@ -132,7 +132,7 @@ test('a full list refuses the next Trusted payment without loss, and the payer g
       await settle(net, await local(net.env, payer, [
         { type: 'directPayment', data: { targetEntityId: hub.id, tokenId: 1, amount: 3n, route: [payer.id, hub.id], deliveryMode: 'direct' } },
         { type: 'directPayment', data: {
-          targetEntityId: user.id, tokenId: 1, amount: 500n, route: [payer.id, hub.id, user.id],
+          targetEntityId: user.id, tokenId: 1, amount: 500n, senderAmount: 500n, route: [payer.id, hub.id, user.id],
           deliveryMode: 'trusted', trustedGatewayEntityId: hub.id,
         } },
         { type: 'directPayment', data: { targetEntityId: hub.id, tokenId: 1, amount: 4n, route: [payer.id, hub.id], deliveryMode: 'direct' } },
@@ -146,4 +146,62 @@ test('a full list refuses the next Trusted payment without loss, and the payer g
     }
     expect(held(net)).toHaveLength(LIMITS.MAX_HELD_TRUSTED_PAYMENTS);
   }
+});
+
+describe('the fee of the hub', () => {
+  const WIDE = 2_000_000_000_000n;
+  /** Both Accounts hold as much on each side, so the direction adds half to the published rate; one part per million stays one. */
+  const cases = [
+    { ppm: 0, baseFee: 0n, amount: 100_000_000n, fee: 0n },
+    { ppm: undefined, baseFee: undefined, amount: 999_999n, fee: 0n },
+    { ppm: undefined, baseFee: undefined, amount: 1_000_000n, fee: 1n },
+    { ppm: 1, baseFee: 0n, amount: 100_000_000n, fee: 100n },
+    { ppm: 1, baseFee: 3n, amount: 1n, fee: 3n },
+    { ppm: 100, baseFee: 0n, amount: 100_000_000n, fee: 15_002n },
+  ];
+  const openHub = async (userIsLeft: boolean, routingFeePPM?: number, baseFee?: bigint): Promise<Net> => {
+    const net = await openNet(userIsLeft, WIDE);
+    if (routingFeePPM !== undefined && baseFee !== undefined) {
+      await settle(net, await local(net.env, net.hub, [{ type: 'setHubConfig', data: { routingFeePPM, baseFee } }], START + 1), START + 1);
+    }
+    return net;
+  };
+
+  test.each(cases)('is exactly what the hub keeps, also over its restart and with an offline payee: $ppm ppm + $baseFee of $amount', async ({ ppm, baseFee, amount, fee }) => {
+    for (const userIsLeft of [true, false]) {
+      const net = await openHub(userIsLeft, ppm, baseFee);
+      const { hub, user, payer } = net;
+      const before = [balance(payer, hub), balance(user, hub), balance(hub, payer) + balance(hub, user)] as const;
+      const answers = await deliver(net, await trusted(net, amount, START + 2, amount + fee), START + 2);
+      await settle(net, answers.filter(({ to }) => to !== user.id), START + 2);
+      expect([balance(payer, hub), balance(user, hub)]).toEqual([before[0] - amount - fee, before[1]]);
+      restart(hub, user);
+      await settle(net, await resend(net, START + 86_400_000), START + 86_400_000);
+      expect([balance(payer, hub), balance(user, hub), balance(hub, payer) + balance(hub, user)])
+        .toEqual([before[0] - amount - fee, before[1] + amount, before[2] + fee]);
+      expect(told(payer, 'PaymentSent').slice(1)).toEqual([expect.objectContaining({ targetEntityId: user.id, amount, feeAmount: fee })]);
+      expectActive(net);
+    }
+  });
+
+  test.each(cases.filter(({ fee }) => fee > 0n))('one unit below it the hub refuses, and the payer loses nothing: $ppm ppm + $baseFee of $amount', async ({ ppm, baseFee, amount, fee }) => {
+    for (const userIsLeft of [true, false]) {
+      const net = await openHub(userIsLeft, ppm, baseFee);
+      const { hub, user, payer } = net;
+      const before = [balance(payer, hub), balance(user, hub)] as const;
+      const command = (senderAmount: bigint) => ({ type: 'directPayment' as const, data: {
+        targetEntityId: user.id, tokenId: 1, amount, senderAmount, route: [payer.id, hub.id, user.id],
+        deliveryMode: 'trusted' as const, trustedGatewayEntityId: hub.id,
+      } });
+      // The payment before it and the one after it still arrive.
+      await settle(net, await local(net.env, payer, [command(amount + fee), command(amount + fee - 1n), command(amount + fee)], START + 2), START + 2);
+      expect([balance(payer, hub), balance(user, hub)]).toEqual([before[0] - 2n * (amount + fee), before[1] + 2n * amount]);
+      expect(told(payer, 'PaymentFailed')).toEqual([expect.objectContaining({
+        targetEntityId: user.id, amount, reason: 'TRUSTED_PAYMENT_HUB_REFUSED',
+      })]);
+      const { mempool, pendingFrame } = accountOf(payer, hub);
+      expect([mempool, pendingFrame]).toEqual([[], undefined]);
+      expectActive(net);
+    }
+  });
 });

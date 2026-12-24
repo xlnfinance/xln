@@ -7,7 +7,7 @@ export const ACCOUNT_TX_PAYMENT_SCHEMAS = {
       fromEntityId: 'string', toEntityId: 'string',
     },
     optional: {
-      description: 'string', trustedGatewayEntityId: 'string',
+      forwardAmount: 'bigint', description: 'string', trustedGatewayEntityId: 'string',
     },
     literals: { deliveryMode: ['direct', 'trusted'] },
   },

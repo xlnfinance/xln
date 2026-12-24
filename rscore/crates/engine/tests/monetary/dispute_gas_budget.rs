@@ -44,6 +44,7 @@ fn gas_budget_rejects_only_new_over_budget_work_and_keeps_next_payment_live() {
     let payment = AccountTx::DirectPayment {
         token_id: token(1),
         amount: 1.into(),
+        forward_amount: None,
         route: vec![entity_text(0x22)],
         description: None,
         from_entity_id: entity_text(0x11),

@@ -55,6 +55,7 @@ test('fixpay-9 a trusted hub retains the committed upstream payment when its dir
       data: {
         tokenId: 1,
         amount: 100n,
+        forwardAmount: 100n,
         route: [hub, bob],
         fromEntityId: alice,
         toEntityId: hub,

@@ -54,9 +54,9 @@ export const sendPayment = async (
   },
 ): Promise<number> => {
   const route = resolveSimpleRoute(session, args.to, args.hub);
-  const usesHtlc = args.mode === 'instant' || args.mode === 'async';
-  if (usesHtlc) await ensureCliPaymentProfiles(session, route);
-  const senderDebit = usesHtlc
+  const paysHubs = args.mode !== 'direct';
+  if (paysHubs) await ensureCliPaymentProfiles(session, route);
+  const senderDebit = paysHubs
     ? quoteHtlcPaymentRoute(session.env.gossip.getProfiles(), route, args.tokenId, args.amount).senderLockAmount
     : args.amount;
   const input = buildPaymentRuntimeInput({

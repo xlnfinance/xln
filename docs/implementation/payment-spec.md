@@ -38,7 +38,7 @@ An `EntityTx` is not an `AccountTx`: it either produces local `AccountTx[]` admi
 
 ### 3.1 Direct payment
 
-When trusted delivery is selected, the Entity handler validates the route and emits `direct_payment` on the next hop's Account. The Account reducer resolves canonical `Left < Right` orientation, checks available headroom via `deriveDelta`, rejects insufficient capacity before mutation, shifts `offdelta`, and proposes an `AccountFrame`. Downstream forwarding runs only after the upstream child `AccountFrame` commits.
+When trusted delivery is selected, the Entity handler validates the route and emits `direct_payment` on the next hop's Account. The Account reducer resolves canonical `Left < Right` orientation, checks available headroom via `deriveDelta`, rejects insufficient capacity before mutation, shifts `offdelta`, and proposes an `AccountFrame`. Downstream forwarding runs only after the upstream child `AccountFrame` commits. The payer's `senderAmount` covers the published fee of the gateway (`quoteHtlcPaymentRoute`, as for a hashlock payment); the gateway passes on exactly `amount`. What it cannot pass on yet stays in the receiver's Account queue, at most 1,000 payments per receiver.
 
 ### 3.2 Six-edge multi-hop HTLC lock and reveal
 

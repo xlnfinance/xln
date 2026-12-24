@@ -11,11 +11,30 @@ use crate::types::OriginatedHtlcDeliveryMode;
 pub struct DirectPaymentEntityTx {
     pub target_entity_id: String,
     pub token_id: TokenId,
+    /// What the receiver gets.
     pub amount: BigInt,
+    /// What the payer pays, with the fee of the hub. Trusted payments only.
+    pub sender_amount: Option<BigInt>,
     pub route: Vec<String>,
     pub description: Option<String>,
     pub delivery_mode: DeliveryMode,
     pub trusted_gateway_entity_id: Option<String>,
+}
+
+impl DirectPaymentEntityTx {
+    /// What leaves the Account of the payer. Only a Trusted payment passes a hub, so only it
+    /// carries a fee. `None` when the command names it wrongly (TS `directPaymentDebit`).
+    pub fn debit(&self) -> Option<&BigInt> {
+        match (self.delivery_mode, &self.sender_amount) {
+            (DeliveryMode::Direct, None) => Some(&self.amount),
+            (DeliveryMode::Trusted, Some(sender))
+                if sender >= &self.amount && sender.bits() <= 256 =>
+            {
+                Some(sender)
+            }
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -106,7 +106,8 @@ export const committedOutcomeEvents = (
       counterpartyId,
       targetEntityId: data.route.at(-1) ?? data.toEntityId,
       tokenId: data.tokenId,
-      amount: data.amount,
+      amount: data.forwardAmount ?? data.amount,
+      ...(data.forwardAmount === undefined ? {} : { feeAmount: data.amount - data.forwardAmount }),
       deliveryMode: data.deliveryMode,
     },
   }];

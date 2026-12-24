@@ -1339,6 +1339,7 @@ describe('audit fail-fast regressions', () => {
           targetEntityId: target,
           tokenId: 1,
           amount: 100n,
+          senderAmount: 100n,
           route: [source, missingNextHop, target],
           deliveryMode: 'trusted',
           trustedGatewayEntityId: missingNextHop,

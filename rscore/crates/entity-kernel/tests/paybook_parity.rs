@@ -24,6 +24,7 @@ fn canonical_account_outputs_fuse_direct_and_htlc_forward_work() {
     let direct = AccountTx::DirectPayment {
         token_id: token(1),
         amount: BigInt::from(100),
+        forward_amount: Some(BigInt::from(100)),
         route: vec![HUB.to_string(), NEXT.to_string()],
         description: None,
         from_entity_id: MAKER.to_string(),

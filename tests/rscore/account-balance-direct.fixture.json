@@ -7,6 +7,9 @@
     "right-credit",
     "direct",
     "trusted",
+    "trusted-without-forward",
+    "trusted-forward-above",
+    "direct-with-forward",
     "forged-direction",
     "htlc-secret-lock",
     "htlc-secret-resolve",
@@ -20,11 +23,11 @@
     "paymentProfileAccountStateRoot"
   ],
   "request": {
-    "bytes": 2119,
-    "sha256": "f866ee734a4f018b6013d5297dea043c0a0fdd1d086f594f6e76d030654d7ccb"
+    "bytes": 3190,
+    "sha256": "b6c891450b10a08a3a5930ea779aea09129a3cee831dcef833b205ad032c06a4"
   },
   "response": {
-    "bytes": 3505,
-    "sha256": "cecab0ef286b1315f68f162510f685b9075affd98bc75725e9767600da930cb7"
+    "bytes": 4450,
+    "sha256": "2af4ae29d79931572ee552bf04e9c93f568cbdb8fba29c399f5900d0d4b03380"
   }
 }

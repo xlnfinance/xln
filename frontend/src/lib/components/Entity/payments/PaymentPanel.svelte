@@ -1060,7 +1060,7 @@
 
       const eligibleRoutes = quotedRoutes.filter((route) => {
         if (requestedDeliveryMode === 'direct') return route.path.length === 2;
-        if (requestedDeliveryMode === 'trusted') return route.path.length === 3 && route.totalFee === 0n;
+        if (requestedDeliveryMode === 'trusted') return route.path.length === 3;
         return true;
       });
       routes = sortRoutesList(eligibleRoutes).slice(0, MAX_ROUTES);
@@ -1274,7 +1274,7 @@
     !paymentSubmitted &&
     !preflightError &&
     (deliveryMode !== 'direct' || !activeRoute || activeRoute.path.length === 2) &&
-    (deliveryMode !== 'trusted' || !activeRoute || (activeRoute.path.length === 3 && activeRoute.totalFee === 0n)) &&
+    (deliveryMode !== 'trusted' || !activeRoute || activeRoute.path.length === 3) &&
     (!isSelfRecipient || hasSelectedRoute());
 
   $: activeRoute = selectedRouteIndex >= 0 && routes[selectedRouteIndex]
@@ -1420,8 +1420,8 @@
     {/each}
   </div>
 
-  {#if deliveryMode === 'trusted' && activeRoute && (activeRoute.path.length !== 3 || activeRoute.totalFee !== 0n)}
-    <div class="form-error">Trusted delivery requires one fee-free gateway.</div>
+  {#if deliveryMode === 'trusted' && activeRoute && activeRoute.path.length !== 3}
+    <div class="form-error">Trusted delivery requires exactly one hub.</div>
   {/if}
   {#if deliveryMode === 'direct' && activeRoute && activeRoute.path.length !== 2}
     <div class="form-error">Direct delivery requires a bilateral route.</div>

@@ -311,7 +311,7 @@ fn decode_direct_payment(
             "toEntityId",
             "deliveryMode",
         ],
-        &["description", "trustedGatewayEntityId"],
+        &["forwardAmount", "description", "trustedGatewayEntityId"],
         operation_index,
         path,
     )?;
@@ -349,6 +349,10 @@ fn decode_direct_payment(
             operation_index,
             &format!("{path}.amount"),
         )?,
+        forward_amount: value
+            .get("forwardAmount")
+            .map(|value| tagged_bigint(value, operation_index, &format!("{path}.forwardAmount")))
+            .transpose()?,
         route,
         description: optional_text(value, "description", operation_index, path)?,
         from_entity_id: text(

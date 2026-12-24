@@ -229,8 +229,9 @@ const txRandom = (rng: Prng, kind: string): Record<string, unknown> => {
     case 'direct_payment': {
       const [hasDescription, description] = opt(stringPool(rng, rng.int(12)));
       const [hasGateway, gateway] = opt(hex64Id(rng));
+      const [hasForward, forwardAmount] = opt(bigW(rng));
       return {
-        tokenId: u16(rng), amount: bigW(rng), route: Array.from({ length: rng.int(3) }, () => hex64Id(rng)),
+        tokenId: u16(rng), amount: bigW(rng), ...(hasForward ? { forwardAmount } : {}), route: Array.from({ length: rng.int(3) }, () => hex64Id(rng)),
         ...(hasDescription ? { description } : {}), fromEntityId: hex64Id(rng), toEntityId: hex64Id(rng),
         deliveryMode: rng.bool() ? 'direct' : 'trusted',
         ...(hasGateway ? { trustedGatewayEntityId: gateway } : {}),

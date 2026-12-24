@@ -286,15 +286,17 @@ const rowsOf = (self: string, frames: Array<{ txs?: unknown[]; logs?: Array<[str
 
 test('a direct payment ends in its own row: the own leg is signed, or the engine refused it', () => {
   const pay = (targetEntityId: string) => ({
-    type: 'directPayment', data: { targetEntityId, tokenId: 1, amount: 7n, route: [me, hubId, targetEntityId], deliveryMode: 'trusted' },
+    type: 'directPayment', data: { targetEntityId, tokenId: 1, amount: 7n, senderAmount: 9n, route: [me, hubId, targetEntityId], deliveryMode: 'trusted' },
   });
-  const sent = { entityId: me, counterpartyId: hubId, targetEntityId: bob, tokenId: 1, amount: 7n, deliveryMode: 'trusted' };
+  const sent = { entityId: me, counterpartyId: hubId, targetEntityId: bob, tokenId: 1, amount: 7n, feeAmount: 2n, deliveryMode: 'trusted' };
   const failed = { entityId: me, targetEntityId: bob, tokenId: 1, amount: 7n, reason: 'insufficient_capacity' };
   expect(rowsOf(me, [{ txs: [pay(bob)] }])).toMatchObject([{ counterpartyId: bob, viaId: hubId, tone: 'inflight' }]);
   const rows = rowsOf(me, [
     { txs: [pay(bob)] }, { txs: [pay(bob)] }, { logs: [['PaymentSent', sent]] }, { logs: [['PaymentFailed', failed]] },
   ]);
   expect(rows.map(row => [row.tone, row.height])).toEqual([['failed', 4], ['settled', 3]]);
+  // The hub keeps its fee of a Trusted payment, and the payer sees it beside the amount.
+  expect(rows.map(row => [row.amount, row.fee])).toEqual([[7n, null], [7n, { tokenId: 1, amount: 2n }]]);
   expect(rows[0]!.detail).toBe('You do not have that much free in this account. Your money stays where it was.');
   // The payee on the same device has its own record of the money.
   expect(rowsOf(bob, [{ txs: [pay(bob)] }, { logs: [['PaymentSent', sent]] }])).toEqual([]);

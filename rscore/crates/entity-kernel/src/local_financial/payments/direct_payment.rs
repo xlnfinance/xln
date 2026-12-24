@@ -40,6 +40,10 @@ pub(super) fn apply_direct_payment(
         });
         return Ok(());
     }
+    let debit = tx
+        .debit()
+        .ok_or_else(|| EntityKernelError::local("directPayment", "SENDER_AMOUNT"))?
+        .clone();
     match tx.delivery_mode {
         DeliveryMode::Direct if tx.trusted_gateway_entity_id.is_some() || tx.route.len() != 2 => {
             return Err(EntityKernelError::local("directPayment", "DIRECT_ROUTE"));
@@ -87,7 +91,7 @@ pub(super) fn apply_direct_payment(
         view,
         account_txs,
     );
-    if available < tx.amount {
+    if available < debit {
         if atomic_command {
             return Err(EntityKernelError::local(
                 "directPayment",
@@ -111,7 +115,8 @@ pub(super) fn apply_direct_payment(
         next_hop.clone(),
         AccountTx::DirectPayment {
             token_id: tx.token_id,
-            amount: tx.amount.clone(),
+            amount: debit,
+            forward_amount: (tx.delivery_mode == DeliveryMode::Trusted).then(|| tx.amount.clone()),
             route: tx.route[1..].to_vec(),
             description,
             from_entity_id: state.entity_id.clone(),
@@ -184,6 +189,7 @@ mod tests {
                     target_entity_id: peer.clone(),
                     token_id: xln_rscore_engine::TokenId::new(1).unwrap(),
                     amount: BigInt::from(10_u8).pow(31),
+                    sender_amount: None,
                     route: vec![owner.clone(), peer.clone()],
                     description: None,
                     delivery_mode: DeliveryMode::Direct,
@@ -226,6 +232,7 @@ mod tests {
                 target_entity_id: peer.clone(),
                 token_id: xln_rscore_engine::TokenId::new(1).expect("token"),
                 amount: BigInt::from(7),
+                sender_amount: None,
                 route: vec![owner.clone(), peer.clone()],
                 description: Some(String::new()),
                 delivery_mode: DeliveryMode::Direct,
@@ -268,6 +275,7 @@ mod tests {
                     target_entity_id: peer.clone(),
                     token_id: xln_rscore_engine::TokenId::new(1).expect("token"),
                     amount: amount.clone(),
+                    sender_amount: None,
                     route: vec![owner.clone(), peer.clone()],
                     description: None,
                     delivery_mode: DeliveryMode::Direct,
@@ -337,6 +345,7 @@ mod tests {
             target_entity_id: peer.clone(),
             token_id,
             amount: BigInt::from(amount),
+            sender_amount: None,
             route: vec![owner.clone(), peer.clone()],
             description: None,
             delivery_mode: DeliveryMode::Direct,
@@ -455,6 +464,7 @@ mod tests {
             target_entity_id: peer.clone(),
             token_id,
             amount: BigInt::from(amount),
+            sender_amount: None,
             route: vec![owner.clone(), peer.clone()],
             description: None,
             delivery_mode: DeliveryMode::Direct,

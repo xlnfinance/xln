@@ -11,9 +11,9 @@ const strictUtf8Decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: tru
  * migration readers: an incompatible database is rejected and the operator
  * starts a new network instead of replaying ambiguous historical bytes.
  */
-// Version 11 stores no market prices in an Entity: its dollar limits use the
-// committed rate. Earlier formats require a fresh testnet.
-export const STORAGE_SCHEMA_VERSION = 11;
+// Version 12 signs the fee of the hub into a Trusted payment. Earlier formats
+// name no fee and require a fresh testnet.
+export const STORAGE_SCHEMA_VERSION = 12;
 
 export const STORAGE_FRAME_FORMAT = Object.freeze({
   schemaVersion: STORAGE_SCHEMA_VERSION,

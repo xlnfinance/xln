@@ -1116,6 +1116,7 @@ pub struct ResidentAccountStatusView {
     pub held_forward_room: usize,
     pub tokens: BTreeMap<TokenId, Option<xln_rscore_engine::Delta>>,
     pub owner_out_capacity: BTreeMap<TokenId, BigInt>,
+    pub owner_in_capacity: BTreeMap<TokenId, BigInt>,
     pub owner_own_credit_limit: BTreeMap<TokenId, BigInt>,
     pub owner_peer_credit_limit: BTreeMap<TokenId, BigInt>,
 }
@@ -2404,6 +2405,7 @@ impl ResidentConsensusEngine {
                     let owner_side = account.replica().owner_side();
                     let mut tokens = BTreeMap::new();
                     let mut owner_out_capacity = BTreeMap::new();
+                    let mut owner_in_capacity = BTreeMap::new();
                     let mut owner_own_credit_limit = BTreeMap::new();
                     let mut owner_peer_credit_limit = BTreeMap::new();
                     for token_id in token_ids {
@@ -2411,6 +2413,7 @@ impl ResidentConsensusEngine {
                         if let Some(delta) = delta.as_ref() {
                             let perspective = delta.perspective(owner_side);
                             owner_out_capacity.insert(token_id, perspective.out_capacity);
+                            owner_in_capacity.insert(token_id, perspective.in_capacity);
                             owner_own_credit_limit.insert(token_id, perspective.own_credit_limit);
                             owner_peer_credit_limit.insert(token_id, perspective.peer_credit_limit);
                         }
@@ -2439,6 +2442,7 @@ impl ResidentConsensusEngine {
                         held_forward_room: account.held_forward_room(),
                         tokens,
                         owner_out_capacity,
+                        owner_in_capacity,
                         owner_own_credit_limit,
                         owner_peer_credit_limit,
                     })

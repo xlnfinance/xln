@@ -341,7 +341,7 @@ fn direct_payment(tx: &CanonicalEntityTx) -> Result<LocalEntityFinancialTx, Enti
             "route",
             "deliveryMode",
         ],
-        &["description", "trustedGatewayEntityId"],
+        &["senderAmount", "description", "trustedGatewayEntityId"],
         KIND,
     )?;
     let mode = match string(field(data, "deliveryMode", KIND)?, KIND, "DELIVERY_MODE")?.as_str() {
@@ -360,6 +360,9 @@ fn direct_payment(tx: &CanonicalEntityTx) -> Result<LocalEntityFinancialTx, Enti
             target_entity_id: entity_id(field(data, "targetEntityId", KIND)?, KIND, "TARGET")?,
             token_id: token(field(data, "tokenId", KIND)?, KIND)?,
             amount: bigint(field(data, "amount", KIND)?, KIND, "AMOUNT")?,
+            sender_amount: optional_field(data, "senderAmount")
+                .map(|value| bigint(value, KIND, "SENDER_AMOUNT"))
+                .transpose()?,
             route: string_array(field(data, "route", KIND)?, KIND, "ROUTE")?,
             description: optional_string(data, "description", KIND, "DESCRIPTION")?,
             delivery_mode: mode,

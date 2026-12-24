@@ -163,7 +163,7 @@ fn parse_tx(value: &AbiValue) -> Result<AccountTx, Box<dyn Error>> {
             token_id: token(&fields[1])?,
             amount: bigint(&fields[2])?,
         }),
-        2 if fields.len() == 9 => Ok(AccountTx::DirectPayment {
+        2 if fields.len() == 10 => Ok(AccountTx::DirectPayment {
             token_id: token(&fields[1])?,
             amount: bigint(&fields[2])?,
             route: parse_route(&fields[3])?,
@@ -176,6 +176,10 @@ fn parse_tx(value: &AbiValue) -> Result<AccountTx, Box<dyn Error>> {
                 tag => return Err(invalid(format!("DIFFERENTIAL_DELIVERY_TAG:{tag}")).into()),
             },
             trusted_gateway_entity_id: optional_text(&fields[8])?,
+            forward_amount: match &fields[9] {
+                AbiValue::Nil => None,
+                value => Some(bigint(value)?),
+            },
         }),
         3 if fields.len() == 7 => Ok(AccountTx::HtlcLock(HtlcLockTx {
             lock_id: text(&fields[1])?.to_owned(),

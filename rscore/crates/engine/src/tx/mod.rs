@@ -146,6 +146,9 @@ pub enum AccountTx {
     DirectPayment {
         token_id: TokenId,
         amount: BigInt,
+        /// What the hub owes the receiver of a Trusted payment; it keeps the rest. Only the
+        /// payer's leg names it.
+        forward_amount: Option<BigInt>,
         route: Vec<String>,
         description: Option<String>,
         from_entity_id: String,

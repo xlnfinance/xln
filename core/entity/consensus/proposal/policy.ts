@@ -355,8 +355,10 @@ const collectLeafPaymentDebit = (
 ): void => {
   if (tx.type === 'directPayment') {
     const nextHop = tx.data.route?.[1];
-    if (typeof nextHop === 'string' && nextHop && typeof tx.data.amount === 'bigint' && tx.data.amount > 0n) {
-      addPaymentDebit(summary.totals, nextHop, tx.data.tokenId, tx.data.amount);
+    // A command without its debit is refused by its handler and reserves nothing.
+    const debit = tx.data.deliveryMode === 'trusted' ? tx.data.senderAmount : tx.data.amount;
+    if (typeof nextHop === 'string' && nextHop && typeof debit === 'bigint' && debit > 0n) {
+      addPaymentDebit(summary.totals, nextHop, tx.data.tokenId, debit);
     }
     return;
   }

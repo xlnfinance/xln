@@ -36,6 +36,7 @@ fn direct_payment_full_uint256_commits_and_builds_dispute_proof() {
         &AccountTx::DirectPayment {
             token_id: token(1),
             amount: amount.clone(),
+            forward_amount: None,
             route: vec![entity_text(0x22)],
             description: None,
             from_entity_id: entity_text(0x11),

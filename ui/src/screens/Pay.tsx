@@ -767,6 +767,9 @@ export function Pay() {
 							<div><span>Recipient gets</span><span>{exact(chosen.recipientAmount)}</span></div>
 							<div><span>Route fee</span><span>{exact(chosen.totalFee)}</span></div>
 							<div><strong>You pay</strong><strong>{exact(chosen.senderAmount)}</strong></div>
+							{deliveryMode === 'trusted' && <p className="note" data-testid="pay-trusted-hub">
+								{nameOf(chosen.path[1] ?? target)} holds the money until the receiver is online. Its fee is {exact(chosen.totalFee)}.
+							</p>}
 							{hopToken && hopToken.signed < chosen.senderAmount && <p className="note">
 								This payment uses your credit line with {nameOf(chosen.path[1] ?? target)}.
 							</p>}

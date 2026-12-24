@@ -121,6 +121,7 @@ pub enum ValidationRejection {
     PaymentDirection,
     DirectRoute,
     TrustedRoute,
+    TrustedForwardAmount,
     InsufficientCapacity {
         payer_suffix: String,
         required: BigInt,
@@ -214,6 +215,9 @@ impl ValidationRejection {
             }
             Self::DirectRoute => {
                 "Direct payment route must contain only the bilateral recipient".into()
+            }
+            Self::TrustedForwardAmount => {
+                "Only the payer of a trusted payment names what the hub passes on, at most the whole payment".into()
             }
             Self::TrustedRoute => {
                 "Trusted payment must be source → declared gateway → recipient".into()

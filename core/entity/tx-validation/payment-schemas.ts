@@ -6,7 +6,7 @@ export const ENTITY_TX_PAYMENT_SCHEMAS = {
       targetEntityId: 'entityId', tokenId: 'tokenId', amount: 'bigint', route: 'entityIdArray',
       deliveryMode: 'string',
     },
-    optional: { description: 'string', trustedGatewayEntityId: 'entityId' },
+    optional: { senderAmount: 'bigint', description: 'string', trustedGatewayEntityId: 'entityId' },
     literals: { deliveryMode: ['direct', 'trusted'] },
   },
   resolveHtlcLock: {

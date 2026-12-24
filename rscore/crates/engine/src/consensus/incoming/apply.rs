@@ -2265,6 +2265,7 @@ mod rc10_credit_tests {
         let payment = AccountTx::DirectPayment {
             token_id: TokenId::new(1).expect("token"),
             amount: BigInt::from(60),
+            forward_amount: None,
             route: vec![pair.right_entity.as_hex().to_owned()],
             description: None,
             from_entity_id: pair.left_entity.as_hex().to_owned(),
@@ -2421,6 +2422,7 @@ mod rc10_credit_tests {
         let payment = AccountTx::DirectPayment {
             token_id: TokenId::new(1).expect("token"),
             amount: BigInt::from(10),
+            forward_amount: None,
             route: vec![pair.right_entity.as_hex().to_owned()],
             description: None,
             from_entity_id: pair.left_entity.as_hex().to_owned(),

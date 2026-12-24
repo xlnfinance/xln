@@ -146,6 +146,7 @@ describe('direct payment frame integrity', () => {
         data: {
           tokenId: 1,
           amount: 1n,
+          forwardAmount: 1n,
           route: [LEFT, NEXT],
           fromEntityId: RIGHT,
           toEntityId: LEFT,
@@ -196,6 +197,7 @@ describe('direct payment frame integrity', () => {
       data: {
         tokenId: 1,
         amount: 1n,
+        forwardAmount: 1n,
         route: [LEFT.toUpperCase(), NEXT],
         fromEntityId: RIGHT,
         toEntityId: LEFT.toUpperCase(),
@@ -213,11 +215,12 @@ describe('direct payment frame integrity', () => {
 
   test('rejects direct multihop and trusted multi-gateway routes before mutation', async () => {
     const account = await makeAccount();
-    const payment = (deliveryMode: 'direct' | 'trusted', route: string[]) => applyCommittedDirectPayment(account, {
+    const payment = (deliveryMode: 'direct' | 'trusted', route: string[], forwardAmount?: bigint) => applyCommittedDirectPayment(account, {
       type: 'direct_payment',
       data: {
         tokenId: 1,
         amount: 100n,
+        ...(forwardAmount === undefined ? {} : { forwardAmount }),
         route,
         fromEntityId: RIGHT,
         toEntityId: LEFT,
@@ -227,7 +230,10 @@ describe('direct payment frame integrity', () => {
     }, false);
 
     expect(payment('direct', [LEFT, NEXT]).ok).toBe(false);
-    expect(payment('trusted', [LEFT, NEXT, `0x${'44'.repeat(32)}`]).ok).toBe(false);
+    expect(payment('trusted', [LEFT, NEXT, `0x${'44'.repeat(32)}`], 100n).ok).toBe(false);
+    // What the hub passes on is signed by the payer, and never more than the payer paid.
+    for (const forwardAmount of [undefined, 0n, -1n, 101n]) expect(payment('trusted', [LEFT, NEXT], forwardAmount).ok).toBe(false);
+    expect(payment('direct', [LEFT], 100n).ok).toBe(false);
     expect(account.state.deltas.get(1)?.offdelta).toBe(0n);
     expect('pendingForwards' in account).toBe(false);
   });

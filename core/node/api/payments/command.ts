@@ -42,8 +42,8 @@ export const buildPaymentRuntimeInput = (input: Readonly<{
   const trustedGatewayEntityId = input.route.path.length === 3
     ? input.route.path[1]?.toLowerCase()
     : undefined;
-  if (isTrusted && (!trustedGatewayEntityId || input.route.totalFee !== 0n)) {
-    throw new Error('Trusted delivery requires exactly one fee-free gateway');
+  if (isTrusted && !trustedGatewayEntityId) {
+    throw new Error('Trusted delivery requires exactly one gateway');
   }
   if (isDirect && input.route.path.length !== 2) {
     throw new Error('Direct delivery requires a bilateral route');
@@ -61,6 +61,7 @@ export const buildPaymentRuntimeInput = (input: Readonly<{
               targetEntityId: routeTargetEntityId,
               tokenId: input.tokenId,
               amount: input.route.recipientAmount,
+              ...(isTrusted ? { senderAmount: input.route.senderAmount } : {}),
               route: input.route.path.map(id => id.toLowerCase()),
               deliveryMode: isTrusted ? 'trusted' : 'direct',
               ...(isTrusted && trustedGatewayEntityId ? { trustedGatewayEntityId } : {}),

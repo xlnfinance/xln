@@ -82,5 +82,8 @@ export const validateSimpleEntityTxData = (
     if (data['deliveryMode'] === 'direct' && gateway !== undefined) {
       throw new Error(`${code}_DIRECT_GATEWAY_FORBIDDEN`);
     }
+    if ((data['deliveryMode'] === 'trusted') !== (data['senderAmount'] !== undefined)) {
+      throw new Error(`${code}_SENDER_AMOUNT_INVALID`);
+    }
   }
 };

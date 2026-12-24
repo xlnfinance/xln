@@ -614,6 +614,7 @@ mod tests {
         AccountTx::DirectPayment {
             token_id: crate::TokenId::new(1).expect("token"),
             amount: BigInt::from(1),
+            forward_amount: None,
             route: Vec::new(),
             description: None,
             from_entity_id: format!("0x{}", "11".repeat(32)),

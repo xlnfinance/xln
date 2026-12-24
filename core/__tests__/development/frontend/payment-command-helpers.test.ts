@@ -143,15 +143,19 @@ describe('shared payment command helpers', () => {
         deliveryMode: 'direct',
       },
     });
-    expect(() => buildPaymentRuntimeInput({
+    const trusted = (path: string[]) => buildPaymentRuntimeInput({
       entityId: 'alice',
       signerId: 'alice-signer',
       targetEntityId: 'bob',
       tokenId: 1,
       deliveryMode: 'trusted',
       description: '',
-      route: { ...directRoute, path: ['alice', 'hub', 'bob'], totalFee: 1n },
-    })).toThrow('Trusted delivery requires exactly one fee-free gateway');
+      route: { path, recipientAmount: 1_000n, senderAmount: 1_001n, totalFee: 1n },
+    });
+    expect(trusted(['alice', 'hub', 'bob']).entityInputs[0]?.entityTxs?.[0]?.data).toMatchObject({
+      amount: 1_000n, senderAmount: 1_001n, trustedGatewayEntityId: 'hub',
+    });
+    expect(() => trusted(['alice', 'hub', 'hub-2', 'bob'])).toThrow('Trusted delivery requires exactly one gateway');
   });
 
   test('quotes intermediary fees backward and rejects insufficient hop capacity', () => {

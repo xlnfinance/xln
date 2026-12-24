@@ -808,6 +808,9 @@ const eventFromOutcome = (
     amount: bigintText(data['giveAmount'] ?? data['amount']),
     quoteTokenId: numberValue(data['wantTokenId']),
     quoteAmount: bigintText(data['wantAmount']),
+    ...(message === 'PaymentSent' && data['feeAmount'] !== undefined
+      ? { feeTokenId: numberValue(data['tokenId']), feeAmount: bigintText(data['feeAmount']) }
+      : {}),
     ...(typeof orderId === 'string' ? { orderId } : {}),
     ...(reason ? { reason } : {}),
     rawType,

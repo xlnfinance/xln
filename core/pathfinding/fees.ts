@@ -51,6 +51,17 @@ export const calculateDirectionalFeePPM = (
     : base;
 };
 
+/** What a hub takes now to pass `amountIn` on into an Account with this room. Every kind of routed payment pays it. */
+export const requiredHubFee = (
+  terms: Readonly<{ routingFeePPM?: number | undefined; baseFee?: bigint | undefined }> | undefined,
+  amountIn: bigint,
+  room: Readonly<{ outCapacity: bigint; inCapacity: bigint }>,
+): bigint => calculateHopFee(
+  amountIn,
+  calculateDirectionalFeePPM(sanitizeFeePPM(terms?.routingFeePPM ?? 1, 1), room.outCapacity, room.inCapacity),
+  sanitizeBaseFee(terms?.baseFee ?? 0n),
+);
+
 export const calculateHopFee = (amountIn: bigint, feePPM: number, baseFee: bigint): bigint => {
   const amt = clampNonNegative(amountIn);
   const ppm = BigInt(sanitizeFeePPM(feePPM, 1));

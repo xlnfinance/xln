@@ -90,6 +90,7 @@ test('scoring reads real committed account evidence, excludes bank funding, and 
         targetEntityId: borrower.entityId,
         tokenId: 1,
         amount: 1000n,
+        senderAmount: 1000n,
         route: [saver.entityId, bank.entityId, borrower.entityId],
         deliveryMode: 'trusted',
         trustedGatewayEntityId: bank.entityId,

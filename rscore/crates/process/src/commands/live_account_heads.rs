@@ -218,6 +218,7 @@ mod tests {
                 vec![AccountTx::DirectPayment {
                     token_id: token,
                     amount: 25.into(),
+                    forward_amount: None,
                     route: vec![right.to_string()],
                     description: None,
                     from_entity_id: left.to_string(),

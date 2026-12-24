@@ -110,14 +110,15 @@ const RSCORE_ABI_VERSION = 1;
 // 41: both certified authorities carry the second retired board and its own expiry.
 // Entity snapshots include outstanding self-continuation counts.
 // 43: seed offers contain only same-chain fields. Cross-chain orders use Pulls.
-export const RSCORE_PROCESS_ABI_VERSION = 43;
+// 44: a payment row names what the hub passes on, so a Trusted payment carries its fee.
+export const RSCORE_PROCESS_ABI_VERSION = 44;
 export const RSCORE_PROCESS_PROFILE = 'payment-v1';
 const RSCORE_PROTOCOL_VERSION = 2;
 const RSCORE_STORAGE_SCHEMA_VERSION = 1;
 // Reject both pre-integration tag-7 interpretations before decoding checkpoint rows.
-// sha256("xln.rscore.account:v1:protocol=2:storage=1:hanko:payment-v1:wire=43:intents=disburse7,credit8:tx=disburse24,rate25,credit27:subcontract=studio")
+// sha256("xln.rscore.account:v1:protocol=2:storage=1:hanko:payment-v1:wire=44:intents=disburse7,credit8:tx=disburse24,rate25,credit27:subcontract=studio")
 export const RSCORE_PROTOCOL_FINGERPRINT = Buffer.from(
-  '5f4a36bd2b5c11d2f34042e8cbcb9dc77f96f72c7bafa030755122c25ad088f3',
+  'c9ccbf65a8f0f2f49900f497d52897c4dd75f7935244f65043472a0afc49e983',
   'hex',
 );
 

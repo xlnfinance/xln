@@ -776,6 +776,7 @@ fn payment(from: &EntityId, to: &EntityId, amount: i64) -> AccountTx {
     AccountTx::DirectPayment {
         token_id: TokenId::new(1).expect("token"),
         amount: BigInt::from(amount),
+        forward_amount: None,
         route: vec![to.to_string()],
         description: None,
         from_entity_id: from.to_string(),

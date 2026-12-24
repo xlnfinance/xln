@@ -1051,6 +1051,7 @@ fn a_dollar_limit_holds_in_a_live_entity_round() {
         let payment = AccountTx::DirectPayment {
             token_id: TokenId::new(1).expect("token"),
             amount: BigInt::from(amount),
+            forward_amount: None,
             route: vec![owner.to_string()],
             description: None,
             from_entity_id: entity(&identity(debtor)).to_string(),
@@ -1616,6 +1617,7 @@ fn local_direct_and_originated_htlc_join_one_resident_account_proposal() {
                             target_entity_id: peer.to_string(),
                             token_id: TokenId::new(1).expect("token"),
                             amount: BigInt::from(7),
+                            sender_amount: None,
                             route: route.clone(),
                             description: Some(String::new()),
                             delivery_mode: DeliveryMode::Direct,
@@ -1692,6 +1694,7 @@ fn resident_entity_fuses_inbound_paybook_and_outbound_account_visit() {
     let payment = AccountTx::DirectPayment {
         token_id: TokenId::new(1).expect("token"),
         amount: BigInt::from(100),
+        forward_amount: Some(BigInt::from(100)),
         route: vec![hub.to_string(), next.to_string()],
         description: None,
         from_entity_id: payer.to_string(),

@@ -303,6 +303,7 @@ pub(crate) fn apply_to_candidate(
         AccountTx::DirectPayment {
             token_id,
             amount,
+            forward_amount,
             route,
             description,
             from_entity_id,
@@ -314,6 +315,7 @@ pub(crate) fn apply_to_candidate(
             DirectPayment {
                 token_id: *token_id,
                 amount,
+                forward_amount: forward_amount.as_ref(),
                 route,
                 description: description.as_ref(),
                 from_entity_id,

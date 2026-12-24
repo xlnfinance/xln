@@ -1,5 +1,6 @@
 
 import { resolveHtlcTimingProfile } from '../../config/constants';
+import { UINT256_MAX } from '../boundary/integer-ranges';
 import { rejectFailure } from '../errors/failure-taxonomy';
 import {
   paymentExpiryBlocks,
@@ -32,6 +33,20 @@ export const resolvePaymentDeadlineWindow = (input: {
 
 /** Both engines sign this text when the payer wrote no note. It is not a message, so a journal does not show it. */
 export const unwrittenPaymentNote = (targetEntityId: string): string => `Payment to ${targetEntityId}`;
+
+/** What leaves the Account of the payer. Only a Trusted payment passes a hub, so only it carries a fee. */
+export const directPaymentDebit = ({ amount, deliveryMode, senderAmount }: Readonly<{
+  amount: bigint;
+  deliveryMode: PaymentDeliveryMode;
+  senderAmount?: bigint;
+}>): bigint => {
+  if (deliveryMode === 'direct' && senderAmount === undefined) return amount;
+  if (deliveryMode !== 'trusted' || senderAmount === undefined || senderAmount < amount || senderAmount > UINT256_MAX) {
+    throw rejectFailure('DIRECT_PAYMENT_SENDER_AMOUNT_INVALID',
+      `DIRECT_PAYMENT_SENDER_AMOUNT_INVALID:${deliveryMode}:${amount}:${senderAmount ?? ''}`);
+  }
+  return senderAmount;
+};
 
 export const requireTrustedPaymentGateway = (
   route: readonly string[],

@@ -243,7 +243,7 @@ fn valid_direct_payment_reservation(
     if !known_accounts.contains(&next_hop) {
         return None;
     }
-    Some((next_hop, tx.token_id.get(), tx.amount.clone()))
+    Some((next_hop, tx.token_id.get(), tx.debit()?.clone()))
 }
 
 pub(super) fn materialize_inbound_htlc_context(

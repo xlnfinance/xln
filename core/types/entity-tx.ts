@@ -226,7 +226,10 @@ type EntityTxPayload =
       data: {
         targetEntityId: string;
         tokenId: number;
+        /** What the receiver gets. */
         amount: bigint;
+        /** What the payer pays, with the fee of the hub. Trusted payments only. */
+        senderAmount?: bigint;
         route: string[]; // Full path from source to target
         description?: string;
         deliveryMode: Extract<PaymentDeliveryMode, 'direct' | 'trusted'>;

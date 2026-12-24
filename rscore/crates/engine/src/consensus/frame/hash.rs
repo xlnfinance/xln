@@ -150,6 +150,7 @@ fn projected_tx_value(
         AccountTx::DirectPayment {
             token_id,
             amount,
+            forward_amount,
             route,
             description,
             from_entity_id,
@@ -160,11 +161,16 @@ fn projected_tx_value(
             let mut fields = vec![
                 ("tokenId".to_string(), token(*token_id)),
                 ("amount".to_string(), big(amount)),
-                (
-                    "route".to_string(),
-                    CanonicalValue::Array(route.iter().map(|hop| text(hop)).collect()),
-                ),
             ];
+            push_optional(
+                &mut fields,
+                "forwardAmount",
+                forward_amount.as_ref().map(big),
+            );
+            fields.push((
+                "route".to_string(),
+                CanonicalValue::Array(route.iter().map(|hop| text(hop)).collect()),
+            ));
             push_optional(&mut fields, "description", description.as_deref().map(text));
             fields.push(("fromEntityId".to_string(), text(from_entity_id)));
             fields.push(("toEntityId".to_string(), text(to_entity_id)));
@@ -675,6 +681,7 @@ mod tests {
         let tx = AccountTx::DirectPayment {
             token_id: token,
             amount: BigInt::from(5),
+            forward_amount: None,
             route: vec![format!("0x{}", "aa".repeat(32))],
             description: Some("frame-vector".into()),
             from_entity_id: format!("0x{}", "bb".repeat(32)),

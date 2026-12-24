@@ -86,6 +86,10 @@ to either nonce.
 - `trusted`: irrevocable direct payment through the penultimate route entity.
   The declared gateway must equal that hop. The gateway-proposed bilateral frame
   and its Hanko are the receipt; after it commits, refund semantics do not apply.
+  The payer signs `amount` and `forwardAmount`: the gateway owes the receiver the
+  second and keeps the rest. It refuses the frame when the rest is below its fee,
+  the same one as for a hashlock payment, and holds the money in the queue of the
+  receiver's Account until the receiver is online and the Account has room.
 
 A routed inbound refund waits until its downstream obligation is resolved,
 including a retained outbound proposal whose ACK may have been lost. A known

@@ -23,6 +23,7 @@ fn payment() -> AccountTx {
     AccountTx::DirectPayment {
         token_id: token(1),
         amount: 1.into(),
+        forward_amount: None,
         route: vec![entity_text(0x22)],
         description: None,
         from_entity_id: entity_text(0x11),

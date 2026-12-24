@@ -291,6 +291,31 @@ fn delta_parts(delta: &Delta, side: Side) -> (BigInt, BigInt, BigInt) {
     }
 }
 
+/// The published fee of this hub; an Entity without a hub configuration takes the default one.
+pub(crate) fn routing_terms(state: &EntityStateSlice) -> Result<(u32, BigInt), EntityKernelError> {
+    let Some(config) = state.hub_rebalance_config.as_ref() else {
+        return Ok((1, BigInt::from(0)));
+    };
+    let config = object(config, "OBJECT")?;
+    let invalid = |detail: &str| EntityKernelError::HubRebalanceConfigInvalid {
+        detail: detail.into(),
+    };
+    let ppm = match field(config, "routingFeePPM") {
+        None => 1,
+        Some(CanonicalValue::Number(value)) => value
+            .as_str()
+            .parse::<u32>()
+            .map_err(|_| invalid("ROUTING_FEE_PPM"))?,
+        Some(_) => return Err(invalid("ROUTING_FEE_PPM")),
+    };
+    let base = match field(config, "baseFee") {
+        None => BigInt::from(0),
+        Some(CanonicalValue::BigInt(value)) => value.clone(),
+        Some(_) => return Err(invalid("ROUTING_BASE_FEE")),
+    };
+    Ok((ppm, base))
+}
+
 /// The age at which a request without a deposit gets its fee back (TS `rebalanceTimeoutMs`).
 fn refund_timeout_ms(state: &EntityStateSlice) -> Result<Option<u64>, EntityKernelError> {
     let Some(config) = state.hub_rebalance_config.as_ref() else {

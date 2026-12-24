@@ -144,13 +144,14 @@ pub fn encode_resident_entity_round(
 // 41: both certified authorities carry the second retired board and its own expiry.
 // Entity snapshots include outstanding self-continuation counts.
 // 43: seed offers contain only same-chain fields. Cross-chain orders use Pulls.
-pub const PROCESS_ABI_VERSION: u64 = 43;
+// 44: a payment row names what the hub passes on, so a Trusted payment carries its fee.
+pub const PROCESS_ABI_VERSION: u64 = 44;
 pub const PROCESS_PROFILE: &str = "payment-v1";
 pub const PAYMENT_PROFILE_BINDING: xln_rscore_abi::ProtocolBinding =
     xln_rscore_abi::ProtocolBinding {
         protocol_version: 2,
         storage_schema_version: 1,
-        // sha256("xln.rscore.account:v1:protocol=2:storage=1:hanko:payment-v1:wire=43:intents=disburse7,credit8:tx=disburse24,rate25,credit27:subcontract=studio")
+        // sha256("xln.rscore.account:v1:protocol=2:storage=1:hanko:payment-v1:wire=44:intents=disburse7,credit8:tx=disburse24,rate25,credit27:subcontract=studio")
         // wire=36: Entity snapshots carry the exact bounded command nonce
         // fence, so process restart preserves retry/equivocation semantics.
         // wire=35: Account input rows carry full peer/local board authority;
@@ -223,9 +224,9 @@ pub const PAYMENT_PROFILE_BINDING: xln_rscore_abi::ProtocolBinding =
         // reject a binary built for the older shapes at Hello, so it moves
         // with every request/reply shape change.
         protocol_fingerprint: [
-            0x5f, 0x4a, 0x36, 0xbd, 0x2b, 0x5c, 0x11, 0xd2, 0xf3, 0x40, 0x42, 0xe8, 0xcb, 0xcb,
-            0x9d, 0xc7, 0x7f, 0x96, 0xf7, 0x2c, 0x7b, 0xaf, 0xa0, 0x30, 0x75, 0x51, 0x22, 0xc2,
-            0x5a, 0xd0, 0x88, 0xf3,
+            0xc9, 0xcc, 0xbf, 0x65, 0xa8, 0xf0, 0xf2, 0xf4, 0x99, 0x00, 0xf4, 0x97, 0xd5, 0x28,
+            0x97, 0xc4, 0xdd, 0x75, 0xf7, 0x93, 0x52, 0x44, 0xf6, 0x50, 0x43, 0x47, 0x2a, 0x0a,
+            0xfc, 0x49, 0xe9, 0x83,
         ],
     };
 

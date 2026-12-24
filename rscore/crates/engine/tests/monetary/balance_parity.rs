@@ -13,6 +13,7 @@ fn direct_payment(amount: i64) -> AccountTx {
     AccountTx::DirectPayment {
         token_id: token(1),
         amount: amount.into(),
+        forward_amount: None,
         route: vec![entity_text(0xaa)],
         description: Some("integrity-regression".into()),
         from_entity_id: entity_text(0xbb),
@@ -66,6 +67,7 @@ fn proposer_authority_and_atomic_rejection_preserve_base() {
     let forged = AccountTx::DirectPayment {
         token_id: token(1),
         amount: 1.into(),
+        forward_amount: None,
         route: vec![entity_text(0xbb)],
         description: Some("forged".into()),
         from_entity_id: entity_text(0xaa),
@@ -200,6 +202,7 @@ fn trusted_forward_preserves_one_thousand_identical_outputs() {
     let payment = AccountTx::DirectPayment {
         token_id: token(1),
         amount: 1.into(),
+        forward_amount: Some(1.into()),
         route: vec![gateway_upper.clone(), entity_text(0xcc)],
         description: Some("identical-routed-payment".into()),
         from_entity_id: entity_text(0xbb),
