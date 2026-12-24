@@ -1130,30 +1130,7 @@ ensure_production_host_hygiene() {
     crontab -l 2>/dev/null | grep -v '/root/xln/auto-redeploy.sh' | crontab - 2>/dev/null || true
   fi
 
-  mkdir -p /etc/systemd/journald.conf.d
-  cat > /etc/systemd/journald.conf.d/xln-limits.conf <<'EOF'
-[Journal]
-SystemMaxUse=200M
-RuntimeMaxUse=64M
-SystemKeepFree=1G
-RuntimeKeepFree=32M
-MaxFileSec=7day
-EOF
-
-  systemctl restart systemd-journald || true
-  journalctl --vacuum-size=200M || true
-
-  if command -v pm2 >/dev/null 2>&1; then
-    if ! pm2 ls --no-color 2>/dev/null | grep -q 'pm2-logrotate'; then
-      pm2 install pm2-logrotate
-    fi
-    pm2 set pm2-logrotate:max_size 20M >/dev/null
-    pm2 set pm2-logrotate:retain 5 >/dev/null
-    pm2 set pm2-logrotate:compress true >/dev/null
-    pm2 set pm2-logrotate:workerInterval 900 >/dev/null
-    pm2 set pm2-logrotate:rotateInterval '0 0 * * *' >/dev/null
-    pm2 set pm2-logrotate:rotateModule true >/dev/null
-  fi
+  bash "$REPO_ROOT/scripts/lib/limit-host-logs.sh" || return 1
 
   install -d /etc/cron.hourly
   cat > /etc/cron.hourly/xln-log-hygiene <<'EOF'

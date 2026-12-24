@@ -53,6 +53,7 @@ if [ "$(wc -l < "$HOME/free")" -gt 1 ]; then sed 1d "$HOME/free" > "$HOME/free.n
   command(work, 'git', 'config', 'user.email', 'release@example.invalid');
   write(join(work, '.gitignore'), 'frontend/build/\nui/dist/\njurisdictions/build-tron/\n');
   write(join(work, 'scripts/operations/start-mainnet.sh'), `name=start-mainnet.sh\n${record}`);
+  write(join(work, 'scripts/lib/limit-host-logs.sh'), `name=limit-host-logs.sh\n${record}`);
   mkdirSync(join(work, 'scripts/deployment'));
   copyFileSync(join(repoRoot, 'scripts/deployment/web-artifacts.sh'), join(work, 'scripts/deployment/web-artifacts.sh'));
 
@@ -116,13 +117,15 @@ test('an update proves itself before the switch, and the way back is the earlier
     `${commit} pm2 save`,
     `${commit} bun-1.0.${version} scripts/deployment/watch-prod-bootstrap.ts http://127.0.0.1:28080/api/health 900000`,
   ];
-  expect(initial.calls).toEqual([`${first} bun-1.0.1 install --frozen-lockfile`, ...checks(1, first), ...health(1, first)]);
+  // Only an update limits the logs: the way back may lead to a release without the script.
+  const updateChecks = (version: number, commit: string) => checks(version, commit).toSpliced(2, 0, `${commit} limit-host-logs.sh `);
+  expect(initial.calls).toEqual([`${first} bun-1.0.1 install --frozen-lockfile`, ...updateChecks(1, first), ...health(1, first)]);
 
   const second = host.publish(2);
   const update = host.rollout(2, second);
   expect(update.code, update.err).toBe(0);
   expect(update.calls).toEqual([
-    `${second} bun-1.0.2 install --frozen-lockfile`, ...checks(2, second), `${second} pm2 delete xln-mainnet`, ...health(2, second),
+    `${second} bun-1.0.2 install --frozen-lockfile`, ...updateChecks(2, second), `${second} pm2 delete xln-mainnet`, ...health(2, second),
   ]);
   expect(update.out).toContain(`DEPLOY_MAINNET_RELEASE ${second} record2 https://v2.example\n`);
   expect(host.serves(first)).toEqual(['wallet 1', 'wallet 1', 'tron 1']);
@@ -149,7 +152,7 @@ test('whatever refuses an update does so while the old release runs from an unto
   const first = host.publish(1);
   expect(host.rollout(1, first).code).toBe(0);
   const second = host.publish(2);
-  for (const refusal of ['*install --frozen-lockfile', 'start-mainnet.sh --plan*', '*--preflight-jurisdictions*', 'pm2 delete*']) {
+  for (const refusal of ['*install --frozen-lockfile', 'start-mainnet.sh --plan*', '*--preflight-jurisdictions*', 'limit-host-logs.sh*', 'pm2 delete*']) {
     const update = host.rollout(2, second, refusal);
     expect(update.code, refusal).toBe(41);
     expect(update.calls.filter(call => call.includes(' pm2 start ')), refusal).toEqual([]);
@@ -219,4 +222,30 @@ test('a disk below what the next start requires refuses an update and a way back
 
   host.setFree(enough);
   expect(host.rollout(3, third).code).toBe(0);
+}, 30_000);
+
+test('the log limits are written once, and a host that refuses them is named before a rollout ends anything', () => {
+  const home = mkdtempSync(join(tmpdir(), 'xln-log-limits-'));
+  cleanups.push(() => rmSync(home, { recursive: true, force: true }));
+  for (const name of ['systemctl', 'journalctl', 'pm2']) write(join(home, 'bin', name), `#!/bin/sh\necho "${name} $*" >> "$CALLS"\n`, 0o755);
+  // The script of the host with its one absolute folder moved into the test.
+  const script = readFileSync(join(repoRoot, 'scripts/lib/limit-host-logs.sh'), 'utf8').replace('etc=/etc', `etc=${home}/etc`);
+  const run = () => {
+    const calls = join(home, 'calls');
+    writeFileSync(calls, '');
+    const result = Bun.spawnSync({ cmd: ['/bin/bash', '-c', script], stdout: 'pipe', stderr: 'pipe', env: { PATH: `${join(home, 'bin')}:/usr/bin:/bin`, CALLS: calls } });
+    return { code: result.exitCode, err: result.stderr.toString(), calls: readFileSync(calls, 'utf8').split('\n').filter(Boolean) };
+  };
+  writeFileSync(join(home, 'etc'), 'not a folder');
+  const refused = run();
+  expect([refused.code, refused.calls]).toEqual([1, []]);
+  expect(refused.err).toContain('HOST_LOG_LIMIT_NOT_WRITTEN:');
+  rmSync(join(home, 'etc'));
+
+  const first = run();
+  expect(first.code, first.err).toBe(0);
+  expect(readFileSync(join(home, 'etc/systemd/journald.conf.d/xln-limits.conf'), 'utf8')).toStartWith('[Journal]\nSystemMaxUse=200M\n');
+  expect(first.calls).toContain('systemctl restart systemd-journald');
+  expect(first.calls).toContain('pm2 set pm2-logrotate:max_size 20M');
+  expect(run().calls).not.toContain('systemctl restart systemd-journald');
 }, 30_000);

@@ -42,6 +42,7 @@ bash scripts/operations/start-mainnet.sh --plan "$record" "$2" "$3"
 bun core/node/orchestrator/orchestrator.ts --preflight-jurisdictions "$record"
 if [ -n "$EXPECTED_DEPLOY_SHA" ]; then
   bash scripts/deployment/web-artifacts.sh install "$WEB_ARCHIVE"
+  bash scripts/lib/limit-host-logs.sh
 fi
 # The new process would refuse a full disk only after the old one is gone, so the release refuses it first.
 xln_require_free_disk mainnet-release "$HOME" "$STATE_ROOT"

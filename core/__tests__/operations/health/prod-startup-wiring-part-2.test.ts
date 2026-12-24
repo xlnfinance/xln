@@ -448,9 +448,12 @@ describe('production startup wiring', () => {
     expect(deploy).toContain('foundryup --install "$expected_version"');
     expect(deploy).toContain('pm2 stop "$service"');
     expect(deploy).toContain('FOUNDRY_UPGRADE_ANVIL_STOP_TIMEOUT');
-    expect(deploy).toContain('pm2 set pm2-logrotate:max_size 20M');
-    expect(deploy).toContain('pm2 set pm2-logrotate:retain 5');
-    expect(deploy).toContain('pm2 set pm2-logrotate:compress true');
+    expect(deploy).toContain('bash "$REPO_ROOT/scripts/lib/limit-host-logs.sh"');
+    const logLimits = readFileSync(join(repoRoot, 'scripts/lib/limit-host-logs.sh'), 'utf8');
+    expect(logLimits).toContain('SystemMaxUse=200M');
+    expect(logLimits).toContain('pm2 set pm2-logrotate:max_size 20M');
+    expect(logLimits).toContain('pm2 set pm2-logrotate:retain 5');
+    expect(logLimits).toContain('pm2 set pm2-logrotate:compress true');
     expect(deploy).toContain('pause_production_explorer_backend');
     expect(deploy).not.toContain('resume_production_explorer_backend');
     expect(deploy).toContain('com.docker.compose.service=backend');
