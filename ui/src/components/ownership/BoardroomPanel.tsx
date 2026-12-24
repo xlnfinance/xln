@@ -11,6 +11,7 @@ import {
 } from '../../runtime/financial/boardroom';
 import { completeBoardReplacement, proposeBoard } from '../../runtime/financial/ownership';
 import { draftWords } from '../../runtime/financial/board-draft-text';
+import { jurisdictionRef } from '../../runtime/financial/swap';
 import type { PendingBoard } from '@xln/frontend/lib/components/Entity/ownership/ownership-flow';
 import { shortId } from '../../runtime/format';
 import { useApp } from '../../runtime/store';
@@ -69,7 +70,7 @@ export function BoardroomPanel({
 	const batch = wallet.frame?.activeEntity?.core?.jBatchState?.batch;
 	const prepared = batch ? batchItems(batch, entityId, names).map(({ title, detail }) => `${title}, ${detail}`).join('; ') : '';
 	const config = core?.config;
-	const proposals = projectBoardroomProposals(core?.proposals, config, signerId, draftWords(wallet, tokenCatalog, prepared));
+	const proposals = projectBoardroomProposals(core?.proposals, config, signerId, draftWords({ ...wallet, stack: jurisdictionRef(wallet.frame) }, tokenCatalog, prepared));
 	const me = normalize(signerId);
 	const myWeight = config
 		? config.validators.some(v => normalize(v) === me)

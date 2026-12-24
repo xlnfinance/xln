@@ -14,6 +14,8 @@ export type DraftWords = {
 	self: string;
 	/** The network of the company. */
 	here: string;
+	/** The same network as an order names it. An Entity id does not tell a network: another one may have the same number. */
+	stack: string;
 	name: (entityId: string) => string;
 	/** Who gets money is shown with the whole id: a short one can be imitated. */
 	payee: (entityId: string) => string;
@@ -26,7 +28,7 @@ export type DraftWords = {
 };
 
 export function draftWords(
-	wallet: Pick<WalletView, 'entityId' | 'jurisdiction' | 'names' | 'accounts'>,
+	wallet: Pick<WalletView, 'entityId' | 'jurisdiction' | 'names' | 'accounts'> & { stack: string },
 	catalog: readonly TokenCatalogEntry[],
 	prepared: string,
 ): DraftWords {
@@ -36,6 +38,7 @@ export function draftWords(
 	return {
 		self,
 		here: wallet.jurisdiction || 'the chain',
+		stack: wallet.stack,
 		name: id => (id.toLowerCase() === self ? 'our company' : displayEntityName(wallet.names, id, true)),
 		payee: id => {
 			const name = wallet.names.get(id.toLowerCase())?.trim();
@@ -179,9 +182,9 @@ const settlement: Say = (tx, words) => {
 };
 
 /** Token ids belong to one network, so this wallet can name only the tokens of the company's own side. */
-const crossOrder = ({ source, target }: CrossJurisdictionSwapRoute, { here, money, name, payee, self }: DraftWords): string => {
-	const side = ({ amount, counterpartyEntityId, entityId, tokenId }: CrossJurisdictionSwapLeg): string =>
-		[entityId, counterpartyEntityId].some(id => id.toLowerCase() === self)
+const crossOrder = ({ source, target }: CrossJurisdictionSwapRoute, { here, money, name, payee, stack }: DraftWords): string => {
+	const side = ({ amount, jurisdiction, tokenId }: CrossJurisdictionSwapLeg): string =>
+		jurisdiction === stack
 			? `${money(tokenId, amount)} on ${here}`
 			: `${amount} base units of token #${tokenId} on the other network`;
 	return `Swap ${side(source)} for ${side(target)} or more through ${name(source.counterpartyEntityId)}. ${payee(target.counterpartyEntityId)} receives it.`;

@@ -17,7 +17,7 @@ const BOB = '0x2222222222222222222222222222222222222222';
 const CAROL = '0x3333333333333333333333333333333333333333';
 const [COMPANY, HUB, SHOP] = ['11', '22', '33'].map(byte => `0x${byte.repeat(32)}`) as [string, string, string];
 const words = draftWords(
-	{ entityId: COMPANY, jurisdiction: 'Testnet', names: new Map([[HUB, 'H1']]), accounts: [] },
+	{ entityId: COMPANY, jurisdiction: 'Testnet', stack: 'stack:1', names: new Map([[HUB, 'H1']]), accounts: [] },
 	[
 		{ tokenId: 1 as never, symbol: 'USDC', name: 'USD Coin', decimals: asTokenDecimals(6) },
 		{ tokenId: 2 as never, symbol: 'WETH', name: 'Wrapped Ether', decimals: asTokenDecimals(18) },
@@ -113,6 +113,10 @@ describe('TradFi Boardroom projections & 1-15 director slate builder', () => {
 			counterpartyEntityId: HUB, offerId: 'o1', giveTokenId: 1, giveTokenDecimals: 6, giveAmount: 2_500_000_000n, wantTokenId: 2, wantTokenDecimals: 18,
 			wantAmount: 10n ** 18n, maxFee: 10n ** 15n, minNetReceive: 999n * 10n ** 15n, priceTicks: 25_000_000n,
 		} }], ['Swap 2,500.00 USDC (#1) for 1.00 WETH (#2) or more with H1 · 0x2222…2222. Limit price: 2,500.0000. Fee: at most 0.001 WETH (#2), so at least 0.999 WETH (#2) arrives.']],
+		['a swap between networks where the company has the same number', [{ type: 'prepareCrossJurisdictionSwap', data: { route: {
+			source: { jurisdiction: 'stack:1', entityId: COMPANY, counterpartyEntityId: HUB, tokenId: 1, amount: 5_000_000n },
+			target: { jurisdiction: 'stack:2', entityId: HUB, counterpartyEntityId: COMPANY, tokenId: 1, amount: 4_000_000n },
+		} } } as never], ['Swap 5.00 USDC (#1) on Testnet for 4000000 base units of token #1 on the other network or more through H1 · 0x2222…2222. our company receives it.']],
 		['a settlement that pays out', [{ type: 'settle_propose', data: {
 			counterpartyEntityId: HUB, ops: [{ type: 'c2r', tokenId: 1, amount: 9_000_000n }],
 			continuation: { actions: [{ type: 'r2r', toEntityId: SHOP, tokenId: 1, amount: 9_000_000n }], broadcast: true },
