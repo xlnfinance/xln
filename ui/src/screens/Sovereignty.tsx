@@ -5,6 +5,7 @@ import { useNavigate } from 'react-router-dom';
 import { Bar } from '../components/Bars';
 import { CopyId } from '../components/CopyId';
 import { Icon } from '../components/Icons';
+import { Row } from '../components/Row';
 import { Watchtower } from '../components/Watchtower';
 import { PostQuantumShield } from '../components/PostQuantumShield';
 import { getAdapter } from '../runtime/adapter';
@@ -258,26 +259,31 @@ export function Sovereignty() {
 								No accounts yet.
 							</p>
 						) : null}
-						{safety.map((entry, index) => (
-							<button key={entry.counterpartyId} type="button" className={`row tappable${index === 0 ? ' first' : ''}`} onClick={() => navigate(`/accounts/${entry.counterpartyId}`)}>
-								<span className="rt">
-									<span className="avatar">{entry.label.slice(0, 1).toUpperCase()}</span>
-									<span className="tx">
-										<span className="t">
-											{entry.label}
-											{entry.isHub ? <span className="chip hub">hub</span> : null}
-											{entry.disputePhase !== 'none' ? <span className="badge st-dispute">{entry.disputePhase === 'closed' ? 'closed' : 'dispute'}</span> : null}
-										</span>
-										<span className="s">
-											{entry.frameCosigned ? 'co-signed' : 'awaiting their signature'} · {entry.canDisputeAlone ? 'proof on file: you can dispute alone' : 'no proof yet'} · they answer in{' '}
-											{formatDuration(entry.theirResponseSeconds)}, you in {formatDuration(entry.ourResponseSeconds)} · Tap for dispute &amp; limits →
-										</span>
-									</span>
-									<span className="r">
+						{safety.map(entry => (
+							<Row
+								key={entry.counterpartyId}
+								onOpen={() => navigate(`/accounts/${entry.counterpartyId}`)}
+								lead={<span className="avatar">{entry.label.slice(0, 1).toUpperCase()}</span>}
+								title={
+									<>
+										{entry.label}
+										{entry.isHub ? <span className="chip hub">hub</span> : null}
+										{entry.disputePhase !== 'none' ? <span className="badge st-dispute">{entry.disputePhase === 'closed' ? 'closed' : 'dispute'}</span> : null}
+									</>
+								}
+								note={
+									<>
+										{entry.frameCosigned ? 'co-signed' : 'awaiting their signature'} · {entry.canDisputeAlone ? 'proof on file: you can dispute alone' : 'no proof yet'} · they answer in{' '}
+										{formatDuration(entry.theirResponseSeconds)}, you in {formatDuration(entry.ourResponseSeconds)} · Tap for dispute &amp; limits →
+									</>
+								}
+								value={
+									<>
 										<span className={`v num${entry.riskUsd > 0 ? ' st-risk' : ''}`}>{entry.riskUsd > 0 ? `${formatUsd(entry.riskUsd)} at risk` : 'nothing at risk'}</span>
 										<span className="u num">{entry.owedUsd > 0 ? `you owe ${formatUsd(entry.owedUsd)}` : entry.securedUsd > 0 ? `${formatUsd(entry.securedUsd)} secured` : ''}</span>
-									</span>
-								</span>
+									</>
+								}
+							>
 								<span className="rb" style={{ display: 'block' }}>
 									<Bar
 										segments={[
@@ -293,7 +299,7 @@ export function Sovereignty() {
 										Recorded challenge deadline · {new Date(entry.disputeTimeout * 1000).toLocaleString()}
 									</span>
 								) : null}
-							</button>
+							</Row>
 						))}
 					</div>
 				</div>

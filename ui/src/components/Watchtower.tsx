@@ -181,10 +181,10 @@ export function Watchtower({ accountCount }: { accountCount: number }) {
         </button>
       </div>
 
-      {config.towers.map((url, index) => {
+      {config.towers.map(url => {
         const row = coverage.find(entry => entry.url === url);
         return (
-          <div key={url} className={`row${index === 0 ? ' first' : ''}`} data-testid="watchtower-row" data-tower={url}>
+          <div key={url} className="row" data-testid="watchtower-row" data-tower={url}>
             <span className="rt">
               <span className="tx">
                 <span className="t mono">{url}</span>

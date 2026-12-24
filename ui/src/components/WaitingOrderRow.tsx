@@ -26,19 +26,17 @@ export function WaitingOrderRow({
   order,
   wallet,
   networkLabel,
-  first,
 }: {
   order: WaitingOrder;
   wallet: WalletView;
   networkLabel: (stack: string) => string;
-  first: boolean;
 }) {
   const hideOrder = useApp(s => s.hideOrder);
   const give = useOrderSide(order.give, networkLabel(order.give.jurisdiction), wallet);
   const receive = useOrderSide(order.receive, networkLabel(order.receive.jurisdiction), wallet);
   return (
     <div
-      className={`row cross-waiting${first ? ' first' : ''}`}
+      className="row cross-waiting"
       data-testid="cross-order-waiting"
       data-order-id={order.orderId}
       data-ended={order.ended}

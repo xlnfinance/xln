@@ -103,8 +103,8 @@ export function LedgerJournal({ wallet }: { wallet: WalletView }) {
       </div></header>
       {journal.error ? <HistoryError message={journal.error} retry={journal.refresh} />
         : journal.loading && entries.length === 0 ? <p role="status" className="ledger-note">Loading activity…</p>
-        : entries.length > 0 ? <div className="dtable"><ActivityHead />{entries.map((row, i) =>
-          <ActivityRow key={row.id} movement={row} names={wallet.names} first={i === 0} onClick={() => navigate('/activity', { state: { movementId: row.id } })} />
+        : entries.length > 0 ? <div className="dtable"><ActivityHead />{entries.map(row =>
+          <ActivityRow key={row.id} movement={row} names={wallet.names} onClick={() => navigate('/activity', { state: { movementId: row.id } })} />
         )}</div> : <p className="ledger-note">{journal.partial ? 'Earlier activity is unavailable on this device.' : journal.nextBeforeHeight !== null ? 'No matching entries in this window.' : 'No matching entries yet.'}</p>}
       <Link className="ledger-journal-link" to="/activity">All activity <ArrowRight size={16} /></Link>
     </section>

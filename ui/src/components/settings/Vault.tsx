@@ -72,7 +72,7 @@ export function Vault() {
 function VaultIdentity({ vault }: { vault: VaultMeta }) {
   return (
     <>
-      <div className="setting first">
+      <div className="setting">
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
           <img src={hashToAvatar(vault.id, 36)} alt="" width={36} height={36} style={{ borderRadius: 8, flexShrink: 0 }} />
           <div>
@@ -118,7 +118,7 @@ export function ForgetVault() {
     }
   };
   return (
-    <div className="setting first" style={{ marginTop: 40 }}>
+    <div className="setting" style={{ marginTop: 40 }}>
       <div>
         <div className="t">Forget this wallet</div>
         <div className="s">Removes its key and its data from this device. Only your recovery details and a backup bring it back.</div>

@@ -22,7 +22,7 @@ export function Appearance() {
   const setTheme = useApp(s => s.setTheme);
   return (
     <>
-      <div className="setting first">
+      <div className="setting">
         <div>
           <div className="t">Home layout</div>
           {density === 'desk' && <div className="s">Desk uses Overview on small screens.</div>}
@@ -152,7 +152,7 @@ export function Appearance() {
           <span className="btn sm">Receive</span>
         </div>
       </div>
-      <div className="setting first">
+      <div className="setting">
         <div>
           <div className="t">Material</div>
           <div className="s">{MATERIALS.find(entry => entry.id === design.material)?.hint}</div>
@@ -222,7 +222,7 @@ export function TutorialSettings() {
       <div className="sect">
         <h3 className="caps">Tutorial</h3>
       </div>
-      <div className="setting first">
+      <div className="setting">
         <div>
           <div className="t">First steps</div>
           <div className="s">

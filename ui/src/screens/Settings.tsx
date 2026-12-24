@@ -106,7 +106,7 @@ export function SettingsScreen() {
             </div>
             <Networks />
             <StackManager />
-            <div className="setting first">
+            <div className="setting">
               <div className="t">Mode</div>
               <span className="muted">{adapter?.mode ?? '—'}</span>
             </div>

@@ -152,10 +152,10 @@ export function Assets() {
                       ) : null}
                     </span>
                   </div>
-                  {external.rows.map((row, index) => (
+                  {external.rows.map(row => (
                     <div
                       key={row.tokenId}
-                      className={`row${index === 0 ? ' first' : ''}`}
+                      className="row"
                       data-testid={`external-row-${row.symbol}`}
                     >
                       <span className="rt">

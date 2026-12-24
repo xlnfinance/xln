@@ -119,13 +119,12 @@ export function Home() {
               <button type="button" className="more" onClick={() => navigate('/assets')}>Open assets</button>
             </div>
             {testMoney && <TestMoney key={`funding-${wallet.entityId}`} wallet={wallet} />}
-            {totals.map((total, index) => (
+            {totals.map(total => (
               <TokenRow
                 key={total.tokenId}
                 lending={lending.get(total.tokenId) ?? 0n}
                 total={total}
                 wallet={wallet}
-                first={index === 0}
                 open={expanded.get(total.tokenId) ?? proMode}
                 onToggle={() =>
                   setExpanded(previous =>

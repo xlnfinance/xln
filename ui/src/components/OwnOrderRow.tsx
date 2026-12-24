@@ -10,14 +10,12 @@ export function OwnOrderRow({
   order,
   entityId,
   hub,
-  first,
   sending,
   onCancel,
 }: {
   order: OwnOrder;
   entityId: string;
   hub: string;
-  first: boolean;
   sending: boolean;
   onCancel: () => void;
 }) {
@@ -28,7 +26,7 @@ export function OwnOrderRow({
   const give = getTokenMeta(order.giveTokenId);
   const want = getTokenMeta(order.wantTokenId);
   return (
-    <div className={`row${first ? ' first' : ''}`} data-testid="swap-offer-row" data-waiting={waitsSince !== null}>
+    <div className="row" data-testid="swap-offer-row" data-waiting={waitsSince !== null}>
       <div className="rt">
         <span className="ev-ic swap">
           <Icon name="swap" size={15} />

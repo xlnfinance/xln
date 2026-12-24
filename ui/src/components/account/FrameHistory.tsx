@@ -12,8 +12,8 @@ export function FrameHistory({ entityId, counterpartyId }: { entityId: string; c
 
 	return (
 		<div data-testid="account-frames">
-			{frames.map((frame, index) => (
-				<div key={`${frame.height}-${frame.accountStateRoot}`} className={`row${index === 0 ? ' first' : ''}`} data-testid="account-frame-row">
+			{frames.map(frame => (
+				<div key={`${frame.height}-${frame.accountStateRoot}`} className="row" data-testid="account-frame-row">
 					<div className="rt">
 						<span className="tx">
 							<span className="t num">

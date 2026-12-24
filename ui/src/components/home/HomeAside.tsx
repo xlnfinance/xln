@@ -11,11 +11,10 @@ export function ConnectedAccounts({ wallet, onConnect }: { wallet: WalletView; o
     <section className="side-card wallet-connections" data-testid="home-accounts">
       <h3 className="side-title">Connected accounts</h3>
       <div className="side-box">
-        {wallet.accounts.map((account, index) => (
+        {wallet.accounts.map(account => (
           <AccountRow
             key={account.counterpartyId}
             account={account}
-            first={index === 0}
             onClick={() => navigate(`/accounts/${account.counterpartyId}`)}
           />
         ))}

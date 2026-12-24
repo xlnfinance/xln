@@ -144,7 +144,16 @@ export function GraphInspector() {
           {nodes.map(node => {
             const active = node.id === selectedNodeId;
             return (
-              <g key={node.id} style={{ cursor: 'pointer' }} onClick={() => { setSelectedNodeId(node.id); setSelectedAccountId(''); }}>
+              <g
+                key={node.id}
+                role="button"
+                tabIndex={0}
+                aria-label={node.label}
+                aria-pressed={active}
+                style={{ cursor: 'pointer' }}
+                onClick={() => { setSelectedNodeId(node.id); setSelectedAccountId(''); }}
+                onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.dispatchEvent(new MouseEvent('click', { bubbles: true })); }}
+              >
                 <circle
                   cx={node.x}
                   cy={node.y}

@@ -85,7 +85,6 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
 .ledger-filters { gap:3px; flex-wrap:wrap; }
 .ledger-filters button { border:0; border-bottom:2px solid transparent; padding:7px 12px; background:none; color:var(--ledger-muted); font-size:13px; }
 .ledger-filters button[aria-pressed="true"] { border-color:var(--ledger-ink); color:var(--ledger-ink); }
-.ledger-journal .dtable .row { border-radius:0; }
 .ledger-journal-link { margin-top:14px; min-height:40px; }
 @media (max-width:740px) {
   .ledger-mast { height:auto; min-height:65px; flex-wrap:wrap; gap:0 15px; padding:13px 20px; }
@@ -171,7 +170,6 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
 .ledger-app .ledger-money-grid { align-items: start; gap: clamp(24px, 3vw, 44px); }
 .wallet-holdings { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
 .wallet-holdings .wallet-connections { border-top: 1px solid var(--line); padding-top: 20px; }
-.wallet-holdings .wallet-connections .side-box .row { padding-inline: 0; }
 .wallet-holdings .wallet-connections .side-box > .btn { margin: 0; min-height: 44px; }
 .ledger-app .wallet-home .test-money { padding: 0; margin: 0; gap: 4px 12px; }
 .ledger-app .test-money > .btn.primary {
@@ -320,3 +318,11 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
 .page-failure { display:grid; align-content:center; gap:12px; width:min(100%,360px); min-height:100svh; margin:auto; padding:24px; }
 .page-failure h1 { font-size:26px; font-weight:550; line-height:1.2; letter-spacing:-.035em; }
 .page-failure p { color:var(--ink-2); font-size:15px; }
+/* A finger needs 44 px. A button grows; a word in a line keeps its size and answers on a larger area around it. */
+@media (max-width: 840px) {
+  :is(.ledger-app, .ledger-access) :is(.btn, .pill, .icon-btn, .segc button, .chips button, .tabs button, .pay-switch button, .ledger-filters button, .pro-toggle button, .input, .wallet-asset-select, .entity-switch, .mode-card, .ledger-journal-link) { min-height: 44px; }
+  .ledger-app .icon-btn { min-width: 44px; }
+  .field .input:not(.boxed) { margin-block: -6px; }
+  :is(.crumb, .more, .hash.copy, .web-sec-dismiss, .recipient-stamp-clear, .jurisdiction-banner button, .panel-foot > button, .flip button, details > summary) { position: relative; }
+  :is(.crumb, .more, .hash.copy, .web-sec-dismiss, .recipient-stamp-clear, .jurisdiction-banner button, .panel-foot > button, .flip button, details > summary)::after { content: ''; position: absolute; inset: calc(50% - 22px) -6px; }
+}

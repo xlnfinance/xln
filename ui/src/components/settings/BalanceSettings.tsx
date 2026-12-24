@@ -62,7 +62,7 @@ export function BalanceSettings() {
             1 px = ${roundUsd(usdPerPx)}
           </span>
         </summary>
-        <div className="setting first" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 12 }}>
+        <div className="setting" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 12 }}>
           <div>
             <div className="t">What one pixel of bar is worth</div>
             <div className="s">
@@ -109,21 +109,22 @@ export function BalanceSettings() {
       <div className="sect">
         <h3 className="caps">Home</h3>
       </div>
-      {PLACES.map((place, index) => (
-        <div key={place.key} className={`setting${index === 0 ? ' first' : ''}`}>
-          <div>
-            <div className="t">{place.title}</div>
-            <div className="s">{place.detail}</div>
-          </div>
-          <button
-            type="button"
-            className={`switch${places[place.key] ? ' on' : ''}`}
-            role="switch"
-            aria-checked={places[place.key]}
-            aria-label={`Show ${place.title}`}
-            onClick={() => setPlaceVisible(place.key, !places[place.key])}
-          />
-        </div>
+      {PLACES.map(place => (
+        <button
+          key={place.key}
+          type="button"
+          role="switch"
+          className="setting"
+          aria-checked={places[place.key]}
+          aria-label={`Show ${place.title}`}
+          onClick={() => setPlaceVisible(place.key, !places[place.key])}
+        >
+          <span>
+            <span className="t">{place.title}</span>
+            <span className="s">{place.detail}</span>
+          </span>
+          <span className={`switch${places[place.key] ? ' on' : ''}`} />
+        </button>
       ))}
     </>
   );

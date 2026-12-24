@@ -1125,22 +1125,20 @@ export function Swap() {
                   .flatMap(order => [order.give.entityId, order.receive.entityId])
                   .filter(entityId => entityId && !formEntities.includes(entityId))}
               />
-              {waitingRows.map((order, index) => (
+              {waitingRows.map(order => (
                 <WaitingOrderRow
                   key={order.orderId}
                   order={order}
                   wallet={wallet}
                   networkLabel={networkLabel}
-                  first={index === 0}
                 />
               ))}
-              {crossOrders.map((order, index) => (
+              {crossOrders.map(order => (
                 <CrossOrderRow
                   key={order.orderId}
                   order={order}
                   names={wallet.names}
                   networkLabel={networkLabel}
-                  first={index === 0 && waitingRows.length === 0}
                 />
               ))}
             </div>
@@ -1155,13 +1153,12 @@ export function Swap() {
               <p className="note" style={{ padding: '2px 0 8px' }}>
                 A filled order leaves this list. What it traded at is on <Link to="/activity">Activity</Link>.
               </p>
-              {mine.map((order, index) => (
+              {mine.map(order => (
                 <OwnOrderRow
                   key={`${order.counterpartyId}-${order.offerId}`}
                   order={order}
                   entityId={wallet.entityId}
                   hub={wallet.names.get(order.counterpartyId) || 'the hub'}
-                  first={index === 0}
                   sending={cancelingId === order.offerId}
                   onCancel={() => void cancel(order.counterpartyId, order.offerId)}
                 />

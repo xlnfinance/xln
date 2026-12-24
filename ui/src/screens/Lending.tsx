@@ -440,16 +440,14 @@ export function Lending() {
 					{myPools.length > 0 ? (
 						<div className="card">
 							<h3 className="caps">Your offers</h3>
-							{myPools.map((pool, index) => (
-								<div key={pool.positionId}>
-								<div className={`row${index === 0 ? ' first' : ''}`}>
+							{myPools.map(pool => (
+								<div key={pool.positionId} className="row">
 									<span className="rt">
 										<TokenIcon tokenId={pool.tokenId} catalog={tokenCatalog} />
 										<LendingPositionSummary row={pool} catalog={tokenCatalog} />
 									</span>
-								</div>
-								{pool.rateExpiresAt !== null && <p className="note" data-testid="savings-rate-coverage">{pool.rateExpiresAt <= Date.now() ? 'Rate coverage ended. Your principal and earned interest remain owed; further interest needs a signed renewal.' : `Signed rate coverage ends ${new Date(pool.rateExpiresAt).toLocaleString()}. Renewal cannot exceed your accepted risk.`}</p>}
-								<LendingClose pool={pool} wallet={wallet} onSubmitted={() => void refresh()} />
+									{pool.rateExpiresAt !== null && <p className="note" data-testid="savings-rate-coverage">{pool.rateExpiresAt <= Date.now() ? 'Rate coverage ended. Your principal and earned interest remain owed; further interest needs a signed renewal.' : `Signed rate coverage ends ${new Date(pool.rateExpiresAt).toLocaleString()}. Renewal cannot exceed your accepted risk.`}</p>}
+									<LendingClose pool={pool} wallet={wallet} onSubmitted={() => void refresh()} />
 								</div>
 							))}
 						</div>
@@ -457,8 +455,8 @@ export function Lending() {
 					{myLoans.length > 0 ? (
 						<div className="card">
 							<h3 className="caps">Your loans</h3>
-							{myLoans.map((loan, index) => (
-								<div key={loan.loanId} className={`row${index === 0 ? ' first' : ''}`}>
+							{myLoans.map(loan => (
+								<div key={loan.loanId} className="row">
 									<span className="rt">
 										<TokenIcon tokenId={loan.tokenId} catalog={tokenCatalog} />
 										<LendingPositionSummary row={loan} catalog={tokenCatalog} />

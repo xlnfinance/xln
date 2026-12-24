@@ -48,15 +48,13 @@ const readableNote = (note: string): string =>
 export function ActivityRow({
   movement,
   names,
-  first,
   selected,
   onClick,
 }: {
   movement: Movement;
   names: Map<string, string>;
-  first: boolean;
   selected?: boolean;
-  onClick?: () => void;
+  onClick: () => void;
 }) {
   const amount = useMovementAmount(movement);
   const { icon, cls } = movementIcon(movement);
@@ -71,17 +69,9 @@ export function ActivityRow({
     amountInline && amount ? amount : '',
     movement.fee ? (movement.fee.amount === 0n ? 'no fee' : `fee ${feeText(movement.fee.tokenId, movement.fee.amount)}`) : '',
   ].filter(Boolean).join(' · ');
-  const Tag = onClick ? 'button' : 'span';
   return (
-    <div
-      className={`row${onClick ? ' tappable' : ''}${selected ? ' sel' : ''}${first ? ' first' : ''}`}
-      data-testid="activity-row"
-    >
-      <Tag
-        {...(onClick ? { type: 'button' as const, onClick } : {})}
-        className="rt"
-        style={{ width: '100%', textAlign: 'left' }}
-      >
+    <div className={selected ? 'row sel' : 'row'} data-testid="activity-row">
+      <button type="button" className="rt" onClick={onClick}>
         <span className={`ev-ic ${cls}`}>
           <Icon name={icon} size={15} />
         </span>
@@ -98,7 +88,7 @@ export function ActivityRow({
           <span className={stateClass(movement.tone)}>{movement.state}</span>
         </span>
         <span className="ad num">{time}</span>
-      </Tag>
+      </button>
     </div>
   );
 }

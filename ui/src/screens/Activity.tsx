@@ -174,8 +174,8 @@ function EntityActivity({ entityId }: { entityId: string | null }) {
 					{filter !== 'swaps' && (
 						<div className="dtable">
 							{movements.length > 0 ? <ActivityHead /> : null}
-							{movements.map((movement, index) => (
-								<ActivityRow key={movement.id} movement={movement} names={wallet.names} first={index === 0} selected={movement.id === selected?.id} onClick={() => setSelectedId(movement.id)} />
+							{movements.map(movement => (
+								<ActivityRow key={movement.id} movement={movement} names={wallet.names} selected={movement.id === selected?.id} onClick={() => setSelectedId(movement.id)} />
 							))}
 						</div>
 					)}

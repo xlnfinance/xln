@@ -23,12 +23,10 @@ export function CrossOrderRow({
   order,
   names,
   networkLabel,
-  first,
 }: {
   order: CrossOrderView;
   names: Map<string, string>;
   networkLabel: (stack: string) => string;
-  first: boolean;
 }) {
   const { orderId, give, receive } = order;
   const toast = useApp(s => s.toast);
@@ -62,7 +60,7 @@ export function CrossOrderRow({
   };
 
   return (
-    <div className={`row${first ? ' first' : ''}`} data-testid="cross-order-row" data-order-id={orderId}>
+    <div className="row" data-testid="cross-order-row" data-order-id={orderId}>
       <div className="rt">
         <span className="ev-ic swap">
           <Icon name="swap" size={15} />

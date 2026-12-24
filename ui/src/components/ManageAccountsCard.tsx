@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Icon } from './Icons';
+import { Row } from './Row';
 import { getAdapter } from '../runtime/adapter';
 import { projectAccountView, type AccountView, type WalletAccountPage, type WalletView } from '../runtime/views';
 import {
@@ -32,7 +32,7 @@ function projectAccountPageItems(page: WalletAccountPage | null | undefined, wal
 	return out;
 }
 
-function AccountDirectoryRow({ account, index, onOpen }: { account: AccountView; index: number; onOpen: () => void }) {
+function AccountDirectoryRow({ account, onOpen }: { account: AccountView; onOpen: () => void }) {
 	const stateText =
 		account.dispute === 'closed'
 			? 'closed'
@@ -42,23 +42,22 @@ function AccountDirectoryRow({ account, index, onOpen }: { account: AccountView;
 					? 'open'
 					: 'settling';
 	return (
-		<button type="button" className={`row tappable${index === 0 ? ' first' : ''}`} onClick={onOpen} data-testid="manage-account-row">
-			<span className="rt">
-				<span className="avatar">{account.label.slice(0, 1).toUpperCase()}</span>
-				<span className="tx">
-					<span className="t">
-						{account.label}
-						{account.isHub ? <span className="chip hub">hub</span> : null}
-					</span>
-					<span className="s">
-						{account.tokens.length} {account.tokens.length === 1 ? 'lane' : 'lanes'} · {account.frameHeight.toLocaleString('en-US')} frames · {stateText}
-					</span>
-				</span>
-				<span className="chev">
-					<Icon name="chevronRight" size={16} />
-				</span>
-			</span>
-		</button>
+		<Row
+			testId="manage-account-row"
+			onOpen={onOpen}
+			lead={<span className="avatar">{account.label.slice(0, 1).toUpperCase()}</span>}
+			title={
+				<>
+					{account.label}
+					{account.isHub ? <span className="chip hub">hub</span> : null}
+				</>
+			}
+			note={
+				<>
+					{account.tokens.length} {account.tokens.length === 1 ? 'lane' : 'lanes'} · {account.frameHeight.toLocaleString('en-US')} frames · {stateText}
+				</>
+			}
+		/>
 	);
 }
 
@@ -161,11 +160,10 @@ export function ManageAccountsCard({ wallet }: { wallet: WalletView }) {
 					</button>
 				))}
 			</div>
-			{visible.map((account, index) => (
+			{visible.map(account => (
 				<AccountDirectoryRow
 					key={account.counterpartyId}
 					account={account}
-					index={index}
 					onOpen={() => navigate(`/accounts/${account.counterpartyId}`)}
 				/>
 			))}

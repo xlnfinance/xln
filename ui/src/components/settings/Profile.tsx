@@ -60,7 +60,7 @@ function ProfileEditor() {
         <h3 className="caps">Identity</h3>
         <span className="faint">what other entities see</span>
       </div>
-      <div className="setting first" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
+      <div className="setting" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
         <div>
           <div className="t">Published name</div>
           <div className="s">

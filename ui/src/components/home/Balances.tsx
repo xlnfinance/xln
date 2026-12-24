@@ -1,6 +1,7 @@
 import { asTokenId } from '@xln/core/protocol/units';
 import { receiveLane } from '../../runtime/financial/receive-capacity';
 import { Bar } from '../Bars';
+import { Row } from '../Row';
 import { AccountBalance } from './AccountBalance';
 import { Icon } from '../Icons';
 import { TokenIcon } from '../TokenPicker';
@@ -38,7 +39,6 @@ export function TokenRow({
   total,
   lending,
   wallet,
-  first,
   open,
   onToggle,
   onAccount,
@@ -46,7 +46,6 @@ export function TokenRow({
   total: TokenTotals;
   lending: bigint;
   wallet: WalletView;
-  first: boolean;
   open: boolean;
   onToggle: () => void;
   onAccount: (counterpartyId: string) => void;
@@ -73,45 +72,39 @@ export function TokenRow({
   const accounts = wallet.accounts.filter(account => account.tokens.some(token => token.tokenId === total.tokenId));
 
   return (
-    <div className={`row${first ? ' first' : ''}`} data-testid={`token-row-${meta.symbol}`}>
-      <button
-        type="button"
-        className="rt"
-        style={{ width: '100%', textAlign: 'left' }}
-        onClick={onToggle}
-        aria-expanded={open}
-      >
-        <TokenIcon tokenId={total.tokenId} />
-        <span className="tx">
-          <span className="t">{meta.verified === true ? meta.symbol : 'New asset'}</span>
-          <span className="s">
-            {meta.verified === true ? meta.name : 'Reading its name from the chain…'}
-            {places.accounts && owed > 0n ? (
-              <>
-                {' · '}
-                <span className="st-debt num">you owe {money(owed)}</span>
-              </>
-            ) : null}
+    <div className="row" data-testid={`token-row-${meta.symbol}`}>
+      <button type="button" onClick={onToggle} aria-expanded={open}>
+        <span className="rt">
+          <TokenIcon tokenId={total.tokenId} />
+          <span className="tx">
+            <span className="t">{meta.verified === true ? meta.symbol : 'New asset'}</span>
+            <span className="s">
+              {meta.verified === true ? meta.name : 'Reading its name from the chain…'}
+              {places.accounts && owed > 0n ? (
+                <>
+                  {' · '}
+                  <span className="st-debt num">you owe {money(owed)}</span>
+                </>
+              ) : null}
+            </span>
           </span>
-        </span>
-        <span className="r">
-          <span className="v num" data-testid={`token-net-${meta.symbol}`}>
-            {money(visibleNet)}
+          <span className="r">
+            <span className="v num" data-testid={`token-net-${meta.symbol}`}>
+              {money(visibleNet)}
+            </span>
+            <span className="u num">
+              {isUsdStable(total.tokenId) || !hasDollarRate(asTokenId(total.tokenId)) ? '' : `≈ ${formatUsd(usdOf(total.tokenId, visibleNet))}`}
+              {places.reserve && total.pending > 0n ? (
+                <> +{money(total.pending)} pending</>
+              ) : null}
+            </span>
           </span>
-          <span className="u num">
-            {isUsdStable(total.tokenId) || !hasDollarRate(asTokenId(total.tokenId)) ? '' : `≈ ${formatUsd(usdOf(total.tokenId, visibleNet))}`}
-            {places.reserve && total.pending > 0n ? (
-              <> +{money(total.pending)} pending</>
-            ) : null}
-          </span>
-        </span>
-        <span className="chev">
           <Icon name={open ? 'chevronDown' : 'chevronRight'} size={16} />
         </span>
+        <span className="rb">
+          <Bar segments={segments} />
+        </span>
       </button>
-      <div className="rb">
-        <Bar segments={segments} />
-      </div>
       {open && (
         <div className="fade-in">
           {places.onchain &&
@@ -209,7 +202,7 @@ export function TokenRow({
   );
 }
 
-export function AccountRow({ account, first, onClick }: { account: AccountView; first: boolean; onClick: () => void }) {
+export function AccountRow({ account, onClick }: { account: AccountView; onClick: () => void }) {
   const status = account.dispute === 'closed'
     ? 'Closed after dispute'
     : account.disputed
@@ -218,21 +211,13 @@ export function AccountRow({ account, first, onClick }: { account: AccountView; 
       ? 'Settlement in progress'
       : 'Payment connection';
   return (
-    <button
-      type="button"
-      className={`row tappable${first ? ' first' : ''}`}
-      onClick={onClick}
-      data-testid="account-row"
-      data-counterparty-id={account.counterpartyId}
-    >
-      <span className="rt">
-        <span className="avatar">{account.label.slice(0, 1).toUpperCase()}</span>
-        <span className="tx">
-          <span className="t">{account.label}</span>
-          <span className="s">{status}</span>
-        </span>
-        <Icon name="chevronRight" size={16} />
-      </span>
-    </button>
+    <Row
+      testId="account-row"
+      counterpartyId={account.counterpartyId}
+      onOpen={onClick}
+      lead={<span className="avatar">{account.label.slice(0, 1).toUpperCase()}</span>}
+      title={account.label}
+      note={status}
+    />
   );
 }

@@ -165,11 +165,11 @@ export function Desk() {
                   return (
                     <tr
                       key={`${account.counterpartyId}-${token.tokenId}`}
-                      className="tappable"
                       onClick={() => navigate(`/accounts/${account.counterpartyId}`)}
                     >
                       <td>
-                        <span style={{ fontWeight: 500 }}>{account.label}</span>
+                        {/* Its click reaches the row, so the keyboard opens what the pointer opens. */}
+                        <button type="button">{account.label}</button>
                         {account.isHub ? (
                           <span className="chip hub"> hub</span>
                         ) : null}
@@ -260,8 +260,8 @@ export function Desk() {
           <div className="desk-grid">
             <div className="card dtable">
               <h3 className="caps">Recent</h3>
-              {movements.map((movement, index) => (
-                <ActivityRow key={movement.id} movement={movement} names={wallet.names} first={index === 0} />
+              {movements.map(movement => (
+                <ActivityRow key={movement.id} movement={movement} names={wallet.names} onClick={() => navigate('/activity', { state: { movementId: movement.id } })} />
               ))}
               {recent.error ? <p role="alert" className="note">{recent.error}</p> : null}
               {movements.length === 0 && !recent.loading && !recent.error ? (
