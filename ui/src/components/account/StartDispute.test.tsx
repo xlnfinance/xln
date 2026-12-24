@@ -1,0 +1,87 @@
+import { expect, test } from 'bun:test';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router-dom';
+import { asTokenDecimals } from '@xln/core/account/tx/units';
+import { asTokenId } from '@xln/core/protocol/units';
+import type { AccountView, WalletView } from '../../runtime/views';
+
+const ensureDom = () => {
+  const g = globalThis as Record<string, unknown>;
+  g['__XLN_UI_DIAGNOSTICS__'] ??= false;
+  g['window'] ??= globalThis;
+  g['document'] ??= {
+    documentElement: { dataset: {}, style: { setProperty: () => {}, removeProperty: () => {} } },
+    head: { appendChild: () => {} },
+    querySelector: () => null,
+    createElement: () => ({ rel: '', href: '' }),
+  };
+  g['localStorage'] ??= { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+};
+
+const NOW = Date.UTC(2026, 11, 25, 12);
+const HUB = `0x${'db'.repeat(32)}`;
+const ME = `0x${'11'.repeat(32)}`;
+
+const account = (doc: object = {}, dispute: AccountView['dispute'] = 'none'): AccountView =>
+  ({
+    counterpartyId: HUB, label: 'Hub 1', isHub: true, isLeft: true, dispute, disputed: dispute !== 'none', settlement: 'none', frameHeight: 7,
+    tokens: [{ tokenId: 1, signed: 140_000_000n, derived: { outPeerCredit: 100_000_000n } }],
+    doc: {
+      status: 'active', currentFrameHanko: '0x01', counterpartyFrameHanko: '0x02', counterpartyDisputeProofHanko: '0x03',
+      state: { leftEntity: ME, rightEntity: HUB, disputeConfig: { leftResponseSeconds: 86_400, rightResponseSeconds: 86_400 } },
+      ...doc,
+    },
+  }) as unknown as AccountView;
+
+const enoughGas = { native: 10n ** 16n, needed: 2n * 10n ** 15n, sponsored: false };
+
+const render = async (shown: AccountView, gas = enoughGas, core: object = {}): Promise<string> => {
+  ensureDom();
+  const [{ StartDisputeCard }, { useApp }] = await Promise.all([import('./StartDispute'), import('../../runtime/store')]);
+  Object.assign(useApp.getInitialState(), { commandReady: true });
+  useApp.setState({ tokenCatalog: [{ tokenId: asTokenId(1), symbol: 'USDC', name: 'USD Coin', decimals: asTokenDecimals(6) }] });
+  const wallet = {
+    entityId: ME, jurisdiction: 'Testnet', accounts: [shown], loading: false,
+    frame: { activeEntity: { core: { timestamp: NOW, config: { jurisdiction: { chainId: 31337 } }, ...core } } },
+  } as unknown as WalletView;
+  return renderToStaticMarkup(<MemoryRouter><StartDisputeCard wallet={wallet} gas={gas} now={NOW} onOpen={() => {}} /></MemoryRouter>);
+};
+const button = (html: string) => html.match(/<button[^>]*data-testid="dispute-open"[^>]*>([^<]*)</);
+
+test('a row says what is at stake, who signed, how long each side has, and offers the button', async () => {
+  const html = await render(account());
+  for (const words of ['Hub 1', 'Testnet', '$100.00', 'at risk', '$40.00', 'secured', 'you owe', 'Signed by both', 'you can start alone', 'they have 1 day', 'you 1 day'])
+    expect(html).toContain(words);
+  expect(html).toContain('the other side has 1 day to answer, and after 2 days in all the money is paid out');
+  expect(html).toContain(`href="/accounts/${HUB}"`);
+  expect(button(html)?.[1]).toBe('Start a dispute');
+  expect(html).not.toContain('dispute-hurdle');
+});
+
+test('when a dispute cannot start now the row says why, how to change it, and keeps the button', async () => {
+  const poor = await render(account(), { native: 0n, needed: 2n * 10n ** 15n, sponsored: false });
+  expect(poor).toContain('0.002 ETH');
+  expect(poor).toContain('href="/assets"');
+  expect(button(poor)?.[1]).toBe('Start a dispute');
+  // Another key pays for the batches of a test network, so an empty address holds nothing back.
+  expect(await render(account(), { native: 0n, needed: 1n, sponsored: true })).not.toContain('dispute-hurdle');
+  const unsigned = await render(account({ counterpartyDisputeProofHanko: undefined }));
+  expect(unsigned).toContain('Hub 1 has not signed the proof that a dispute needs yet');
+  expect(unsigned).not.toContain('you can start alone');
+  expect(button(unsigned)?.[1]).toBe('Start a dispute');
+});
+
+test('a running dispute names its phase and the time left, and the button leads to it', async () => {
+  const active = (seconds: number) =>
+    account({ activeDispute: { observedOnChain: true, startedByLeft: true, disputeTimeout: NOW / 1_000 + seconds } }, 'active');
+  const open = await render(active(83_520));
+  expect(open).toContain('started by you');
+  expect(open).toContain('23 h 12 min left');
+  expect(button(open)?.[1]).toBe('Open the dispute');
+  expect(await render(active(-60))).toContain('you can end it now');
+  const queued = account({ activeDispute: { observedOnChain: false } }, 'queued');
+  expect(await render(queued, enoughGas, { jBatchState: { batch: { disputeStarts: [{ counterentity: HUB }] } } })).toContain('waits in your batch');
+  const closed = await render(account({ status: 'disputed' }, 'closed'));
+  expect(closed).toContain('Closed for good after a dispute');
+  expect(button(closed)).toBeNull();
+});

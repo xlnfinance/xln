@@ -64,8 +64,6 @@ export function accountSafety(account: AccountView): AccountSafety {
 
 export function formatDuration(seconds: number): string {
 	if (!Number.isFinite(seconds) || seconds <= 0) return '—';
-	if (seconds % 86_400 === 0) return `${seconds / 86_400} d`;
-	if (seconds % 3_600 === 0) return `${seconds / 3_600} h`;
-	if (seconds % 60 === 0) return `${seconds / 60} min`;
-	return `${seconds} s`;
+	const [size, unit] = seconds % 86_400 === 0 ? [86_400, 'day'] : seconds % 3_600 === 0 ? [3_600, 'hour'] : seconds % 60 === 0 ? [60, 'minute'] : [1, 'second'];
+	return `${seconds / size} ${unit}${seconds === size ? '' : 's'}`;
 }

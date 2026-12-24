@@ -1,0 +1,22 @@
+/* One Account per line. The columns belong to the list, so every figure and every button stands under the one above. */
+.stake-card { margin-bottom: 16px; }
+.stake-card h2 { margin: 0 0 4px; font-size: 20px; font-weight: 650; letter-spacing: -0.02em; color: var(--display); }
+.stake-list { display: grid; grid-template-columns: minmax(0, 1fr) repeat(4, auto); column-gap: 28px; margin: 14px 0 0; padding: 0; list-style: none; }
+.stake-row { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; row-gap: 12px; padding: 16px 0; border-top: 1px solid var(--line); }
+.stake-row:last-child { padding-bottom: 4px; }
+.stake-who { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.stake-who > div { min-width: 0; }
+.stake-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; font-size: 15px; }
+.stake-name a { font-weight: 600; color: var(--display); overflow-wrap: anywhere; }
+.stake-row .issue a { text-decoration: underline; text-underline-offset: 3px; }
+.stake-figure { font-size: 12px; color: var(--ink-2); text-align: right; }
+.stake-figure b { display: block; font-size: 15px; font-weight: 600; }
+.stake-row .btn { width: auto; }
+.stake-row .bw { grid-column: 1 / -1; background: var(--surface-3); border-radius: 99px; }
+@media (max-width: 840px) {
+  .stake-list { grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 12px; }
+  .stake-who, .stake-row .btn { grid-column: 1 / -1; }
+  .stake-who { align-items: flex-start; }
+  .stake-row .btn { order: 1; }
+  .stake-figure { text-align: left; }
+}

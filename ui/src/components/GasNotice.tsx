@@ -22,6 +22,10 @@ const deadlineText = (deadline: number): string =>
     ? `The answer or claim in this batch must reach the network before ${formatMoment(deadline)}. Later it does not count.`
     : `The time for the answer or claim in this batch ended at ${formatMoment(deadline)}.`;
 
+/** What the signer still has to add for the network fee. Null when nothing is missing or the network did not say. */
+export const missingGas = ({ native, needed, sponsored }: Pick<JGasCheck, 'native' | 'needed' | 'sponsored'>, paidBy: Props['paidBy']): bigint | null =>
+  (paidBy === 'batch' && sponsored) || native === null || needed === null || native >= needed ? null : needed - native;
+
 /** The coin is compared with the cost before a person signs, and what holds signed work back is named. It never blocks a signature. */
 export function GasNoticeView({ read, entityId, chainId, network, paidBy, why, onLeave }: Props & {
   read: Pick<ReadState<JGasCheck>, 'data' | 'error'>;
@@ -34,14 +38,15 @@ export function GasNoticeView({ read, entityId, chainId, network, paidBy, why, o
   const needed = data?.needed ?? null;
   const failure = paidBy === 'batch' ? data?.failure : null;
   const sponsored = paidBy === 'batch' && data?.sponsored === true;
-  const short = !sponsored && native !== null && needed !== null && native < needed;
+  const missing = data ? missingGas(data, paidBy) : null;
+  const short = missing !== null;
   return (
     <>
       {short ? (
         <p className="note issue" role="alert" data-testid="gas-warning">
           {native === 0n
-            ? `You have no ${gas.symbol} on ${place}. Every transaction there costs a network fee in ${gas.symbol}, so yours will wait until you add about ${formatFee(needed, gas)}.`
-            : `You have ${formatAmount(native, gas.decimals, 6)} ${gas.symbol} on ${place}. The network fee can take up to ${formatFee(needed, gas)}, so add at least ${formatFee(needed - native, gas)}.`}{' '}
+            ? `You have no ${gas.symbol} on ${place}. Every transaction there costs a network fee in ${gas.symbol}, so yours will wait until you add about ${formatFee(missing, gas)}.`
+            : `You have ${formatAmount(native ?? 0n, gas.decimals, 6)} ${gas.symbol} on ${place}. The network fee can take up to ${formatFee(needed ?? 0n, gas)}, so add at least ${formatFee(missing, gas)}.`}{' '}
           {why ? `${why} ` : null}
           <Link
             to="/assets"

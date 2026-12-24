@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { getDesktopBridge, type DesktopRecoveryStatus } from '../runtime/desktop';
 import { MANAGE, PageHead } from '../components/PageHead';
-import { useNavigate } from 'react-router-dom';
 import { Bar } from '../components/Bars';
 import { CopyId } from '../components/CopyId';
 import { Icon } from '../components/Icons';
-import { Row } from '../components/Row';
+import { StartDispute } from '../components/account/StartDispute';
 import { Watchtower } from '../components/Watchtower';
 import { PostQuantumShield } from '../components/PostQuantumShield';
 import { getAdapter } from '../runtime/adapter';
@@ -16,7 +15,7 @@ import { BackupFileCheck } from '../components/home/BackupFileCheck';
 import { useApp } from '../runtime/store';
 import { formatUsd, shortId, timeAgo } from '../runtime/format';
 import { useWallet } from '../runtime/views';
-import { accountSafety, formatDuration } from '../runtime/financial/sovereignty';
+import { accountSafety } from '../runtime/financial/sovereignty';
 
 /**
  * The certainty screen. Not balances: who holds the keys, which state is
@@ -24,7 +23,6 @@ import { accountSafety, formatDuration } from '../runtime/financial/sovereignty'
  * would use. Everything shown is read from signed state, nothing is inferred.
  */
 export function Sovereignty() {
-	const navigate = useNavigate();
 	const entityId = useApp(s => s.activeEntityId);
 	const vaults = useApp(s => s.vaults);
 	const activeVaultId = useApp(s => s.activeVaultId);
@@ -74,6 +72,7 @@ export function Sovereignty() {
 	return (
 		<div className="screen fade-in">
 			<PageHead title="Security and recovery" parent={MANAGE} />
+			<StartDispute wallet={wallet} />
 			{backup ? (
 				<div className={`notice${backup.state === 'current' ? ' calm' : ''}`} role="status" data-testid="backup-notice" style={{ justifyContent: 'space-between', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
 					<span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
@@ -250,56 +249,6 @@ export function Sovereignty() {
 					) : null}
 					<Watchtower accountCount={safety.length} />
 					<PostQuantumShield />
-					<div className="card" data-testid="sovereignty-accounts">
-						<h3 className="caps">Each account</h3>
-						{safety.length === 0 ? (
-							<p className="note" style={{ padding: '6px 0' }}>
-								No accounts yet.
-							</p>
-						) : null}
-						{safety.map(entry => (
-							<Row
-								key={entry.counterpartyId}
-								onOpen={() => navigate(`/accounts/${entry.counterpartyId}`)}
-								lead={<span className="avatar">{entry.label.slice(0, 1).toUpperCase()}</span>}
-								title={
-									<>
-										{entry.label}
-										{entry.isHub ? <span className="chip hub">hub</span> : null}
-										{entry.disputePhase !== 'none' ? <span className="badge st-dispute">{entry.disputePhase === 'closed' ? 'closed' : 'dispute'}</span> : null}
-									</>
-								}
-								note={
-									<>
-										{entry.frameCosigned ? 'signed by both' : 'waiting for their signature'} · {entry.canDisputeAlone ? 'you can dispute alone' : 'you cannot dispute yet'} · time to answer: they{' '}
-										{formatDuration(entry.theirResponseSeconds)}, you {formatDuration(entry.ourResponseSeconds)}
-									</>
-								}
-								value={
-									<>
-										<span className={`v num${entry.riskUsd > 0 ? ' st-risk' : ''}`}>{entry.riskUsd > 0 ? `${formatUsd(entry.riskUsd)} at risk` : 'nothing at risk'}</span>
-										<span className="u num">{entry.owedUsd > 0 ? `you owe ${formatUsd(entry.owedUsd)}` : entry.securedUsd > 0 ? `${formatUsd(entry.securedUsd)} secured` : ''}</span>
-									</>
-								}
-							>
-								<span className="rb" style={{ display: 'block' }}>
-									<Bar
-										segments={[
-											{ usd: entry.securedUsd, kind: 'coll' },
-											{ usd: entry.riskUsd, kind: 'risk' },
-											{ usd: entry.owedUsd, kind: 'debt' },
-										]}
-										height={4}
-									/>
-								</span>
-								{entry.disputeTimeout > 0 ? (
-									<span className="note" style={{ display: 'block', marginTop: 6 }}>
-										Recorded challenge deadline · {new Date(entry.disputeTimeout * 1000).toLocaleString()}
-									</span>
-								) : null}
-							</Row>
-						))}
-					</div>
 				</div>
 			</div>
 		</div>
