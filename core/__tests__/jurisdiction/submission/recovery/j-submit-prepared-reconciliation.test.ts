@@ -2,6 +2,9 @@ import { handleJRebroadcast } from '../../../../entity/tx/handlers/j-batch/j-reb
 import { validateRuntimeAdapterWireMessage } from '../../../../node/api/runtime-adapter/wire-schema';
 import { XLN_PROTOCOL_VERSION } from '../../../../protocol/version';
 import { requestBatchSpeedUp } from '../../../../../ui/src/runtime/financial/batch-fees';
+import { gasFee } from '../../../../../ui/src/components/GasChoice';
+import { createRpcSubmitTx } from '../../../../jurisdiction/adapter/rpc/write/rpc-submission';
+import { createRpcChainIo } from '../../../../jurisdiction/adapter/rpc/rpc-chain-io';
 import type { JFeeQuote } from '../../../../runtime/j-submit/evm/evm-replacement';
 import type { JGasCheck } from '../../../../runtime/j-submit/gas/gas-check';
 import { EmbeddedRuntimeAdapter } from '../../../../node/api/runtime-adapter/embedded';
@@ -10,7 +13,7 @@ import { encodeBuffer, decodeBuffer } from '../../../../node/storage/codec/codec
 import { buildStorageRuntimeMachineSnapshot, restoreDurableRuntimeSnapshot } from '../../../../node/storage/wal/snapshot';
 import { validateDurableRuntimeMachineSnapshot } from '../../../../node/storage/wal/runtime-machine-schema';
 import { validateRuntimeTx } from '../../../../runtime/decode/runtime-tx';
-import { authorizeEvmFeeLimits, authorizedEvmFeeLimits, initialEvmFeeLimits } from '../../../../runtime/j-submit/evm/evm-fee-authorization';
+import { approvedFeeWei, authorizeEvmFeeLimits, authorizedEvmFeeLimits, initialEvmFeeLimits } from '../../../../runtime/j-submit/evm/evm-fee-authorization';
 import { safeParse, safeStringify } from '../../../../protocol/serialization';
 import { prepareEvmFeeReplacement } from '../../../../runtime/j-submit/evm/evm-replacement';
 import { resolveRuntimeAdapterRead } from '../../../../node/api/runtime-adapter/resolve';
@@ -1075,4 +1078,77 @@ test('S3-4: serialized EOA preparation never deadlocks behind-or-after maintenan
     callback({ height: 1, runtimeInput: { runtimeTxs: [queued[0]!], entityInputs: [] } });
   }
   await Promise.all(env.infrastructure!.jPreparationTasks!.values());
+});
+
+/** The production adapter on a node that estimates 500 000 units, so everything from the choice to the signed bytes is real. */
+const signThroughAdapter = async (feeOverrides: { maxFeePerGasWei: string; maxPriorityFeePerGasWei: string }) => {
+  const fixture = await canonicalAttempt();
+  const { env, batch, attempt } = fixture;
+  delete attempt.rawTransaction;
+  delete attempt.evmFeeLimits;
+  batch.data.feeOverrides = feeOverrides;
+  class Node extends ethers.JsonRpcProvider {
+    override async getTransactionCount(): Promise<number> { return 7; }
+    override async getFeeData(): Promise<ethers.FeeData> { return new ethers.FeeData(21n, 21n, 1n); }
+    override async send(method: string): Promise<unknown> {
+      if (method === 'eth_estimateGas') return ethers.toQuantity(500_000n);
+      if (method === 'eth_call') return ethers.toBeHex(1n, 32);
+      if (method === 'eth_getBlockByNumber') return { gasLimit: ethers.toQuantity(30_000_000n), timestamp: '0x64' };
+      throw new Error(`TEST_NODE_UNANSWERED:${method}`);
+    }
+  }
+  const provider = new Node('http://127.0.0.1:1', 31337, { staticNetwork: true });
+  const signer = payer.connect(provider);
+  const depositoryAddress = `0x${'22'.repeat(20)}`;
+  const config = { mode: 'rpc' as const, chainId: 31337, rpcUrl: 'http://127.0.0.1:1' };
+  const adapter = env.infrastructure!.liveJAdapters!.get(jurisdictionName)!;
+  Object.assign(adapter, { signer, submitTx: createRpcSubmitTx({
+    config, provider, signer, watchOnly: false,
+    chainIo: createRpcChainIo(config, provider, signer),
+    stack: { depository: Depository__factory.connect(depositoryAddress, signer), addresses: { depository: depositoryAddress },
+      getDepositoryAddress: async () => depositoryAddress },
+    sequencer: createSignerNonceSequencer(provider, true),
+  } as unknown as Parameters<typeof createRpcSubmitTx>[0]) });
+  const queued: RuntimeTx[] = [];
+  const refused: unknown[] = [];
+  await beginJPreparation(env, adapter, jurisdictionName, batch, { env }, tx => queued.push(tx), async result => { refused.push(result); });
+  expect(refused).toEqual([]);
+  const record = queued[0];
+  if (record?.type !== 'recordJPreparedTransaction') throw new Error('nothing was signed');
+  await applyRuntimeTx(env, record, { isReplay: true });
+  for (const callback of env.infrastructure!.runtimeFrameCommitCallbacks!)
+    callback({ height: 1, runtimeInput: { runtimeTxs: [record], entityInputs: [] } });
+  await Promise.all(env.infrastructure!.jPreparationTasks!.values());
+  provider.destroy();
+  return { ...fixture, adapter, record, signed: ethers.Transaction.from(record.data.rawTransaction) };
+};
+
+test.each([
+  ['Market', { speed: 'normal', perUnit: '', tip: '' }, 21_000_000_000n, 1_000_000_000n],
+  ['High', { speed: 'fast', perUnit: '', tip: '' }, 32_000_000_000n, 2_000_000_000n],
+  ['own value', { speed: 'own', perUnit: '30.5', tip: '0.25' }, 30_500_000_000n, 250_000_000n],
+] as const)('the price that a person approves is the price that is signed, and nothing raises it: %s', async (_name, pick, perUnit, tip) => {
+  const gwei = 1_000_000_000n;
+  const fee = gasFee({ units: 1_000_000n, later: [], perUnit: 21n * gwei, tip: gwei, highest: 200n * gwei }, pick)!;
+  expect(fee).toEqual({ perUnit, tip });
+  const { env, replica, batch, attempt, adapter, signed, record } = await signThroughAdapter({
+    maxFeePerGasWei: String(fee.perUnit), maxPriorityFeePerGasWei: String(fee.tip),
+  });
+  expect(signed).toMatchObject({ maxFeePerGas: perUnit, maxPriorityFeePerGas: tip, gasLimit: 600_000n });
+  expect(record.data.feeAuthorization).toMatchObject({ maxFeePerGasWei: String(perUnit) });
+  // The market passes it and the node asks for more, but only the person can approve more.
+  Object.assign(adapter.provider, { getFeeData: async () => ({ maxFeePerGas: perUnit * 3n, maxPriorityFeePerGas: tip * 3n }),
+    getTransactionReceipt: async () => null });
+  Object.assign(replica.jSubmitState!, { txHash: signed.hash, lastFailure: { message: 'replacement transaction underpriced' } });
+  env.state.timestamp += 3_600_000;
+  expect(await prepareEvmFeeReplacement(env, adapter, jurisdictionName, batch)).toBeNull();
+  expect(attempt.rawTransaction).toBe(record.data.rawTransaction);
+});
+
+test('an approved price binds no work that loses money after a deadline', () => {
+  const feeOverrides = { maxFeePerGasWei: '30' };
+  expect(approvedFeeWei({ batch: createEmptyBatch(), feeOverrides })).toBe('30');
+  expect(approvedFeeWei({ batch: createEmptyBatch() })).toBeUndefined();
+  const secret = { ...createEmptyBatch(), revealSecrets: [{ transformer: ethers.ZeroAddress, secret: ethers.ZeroHash }] };
+  expect(approvedFeeWei({ batch: secret, feeOverrides })).toBeUndefined();
 });

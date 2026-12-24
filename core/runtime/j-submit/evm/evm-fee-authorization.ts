@@ -1,6 +1,6 @@
 import { ethers } from 'ethers';
 import { decodeSignedEvmTransaction, type SignedEvmTransaction } from '../../../protocol/wire/tron-transaction';
-import type { EvmFeeAuthorization, EvmFeeLimits } from '../../../types/jurisdiction-runtime';
+import type { EvmFeeAuthorization, EvmFeeLimits, JTx } from '../../../types/jurisdiction-runtime';
 import {
   requireBoundaryRecord,
   requireExactBoundaryKeys,
@@ -129,6 +129,18 @@ export const authorizeEvmFeeLimits = async (
     data: { jurisdictionName, attemptId, rawTransaction, feeAuthorization },
   });
 };
+
+/**
+ * The most per unit of gas that a person approved with the signature. Without a new approval the payer never offers more,
+ * so the batch may wait for a cheaper block. An answer, a secret or a registration may not: it loses money when it comes
+ * after its deadline, so its fee still rises by itself.
+ */
+export const approvedFeeWei = (
+  { batch, feeOverrides }: Pick<Extract<JTx, { type: 'batch' }>['data'], 'batch' | 'feeOverrides'>,
+): string | undefined =>
+  batch.counterDisputes.length + batch.hashLadderRegistrations.length + batch.revealSecrets.length > 0
+    ? undefined
+    : feeOverrides?.maxFeePerGasWei;
 
 /** One operator ceiling covers both EIP-1559 fields; default allows bounded bumps. */
 export const initialEvmFeeLimits = (raw: string | SignedEvmTransaction, ceilingWei?: string): EvmFeeLimits => {

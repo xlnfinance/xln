@@ -2,6 +2,7 @@ import { prepareDurableTransaction } from './prepared/durable-transaction';
 import { findStuckWire, raiseFees, replacementBumpBps } from './prepared/stuck-wire';
 import { compactHankoForChain } from '../../../../hanko/short';
 import { ethers, type Provider, type Signer } from 'ethers';
+import { approvedFeeWei } from '../../../../runtime/j-submit/evm/evm-fee-authorization';
 import type { RuntimeReplica } from '../../../../runtime/types';
 import type { JTx } from '../../../../types/jurisdiction-runtime';
 import { makeJAdapterFailureResult } from '../../../../protocol/errors/j-adapter-failure';
@@ -390,6 +391,7 @@ const executeBatchSubmission = async (
     }
     if (options.prepareOnly) {
       const payer = submitter ?? context.signer;
+      const highest = BigInt(approvedFeeWei(data) ?? context.chainIo.maxFeePerGasWei);
       await prepareDurableTransaction({
         signer: payer,
         nativeTron: context.config.mode === 'tron',
@@ -399,7 +401,7 @@ const executeBatchSubmission = async (
         sequencer: context.sequencer,
         findStuck: async () => findStuckWire({
           provider: context.provider, payer: await payer.getAddress(), wires: options.competingWires ?? [],
-          minimumBumpBps: Math.max(replacementBumpBps(context.config), 1250), maxFeePerGasWei: context.chainIo.maxFeePerGasWei,
+          minimumBumpBps: Math.max(replacementBumpBps(context.config), 1250), maxFeePerGasWei: highest,
         }),
         buildOverrides: async stuck => ({ gasLimit, ...raiseFees(applyBatchFeeOverrides(
           await context.chainIo.buildFeeOverrides(), data.feeOverrides, context.chainIo.maxFeePerGasWei), stuck) }),

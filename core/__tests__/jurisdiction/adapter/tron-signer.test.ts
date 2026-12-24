@@ -6,6 +6,7 @@ import { createTronSigner } from '../../../jurisdiction/adapter/operations/tron-
 
 import { encodeSignedTronTransaction } from '../../../jurisdiction/adapter/operations/tron-broadcast';
 import { parseNativeTronHeader, assertTronRpcHeaderBinding, readTronExpiryEvidence } from '../../../jurisdiction/adapter/operations/tron-authority';
+import { decodeSignedTronTransaction } from '../../../protocol/wire/tron-transaction';
 import { classifyJAdapterFailure } from '../../../protocol/errors/j-adapter-failure';
 import fixture from '../../../../rscore/fixtures/native-tron-receipts-v1.json';
 import replacement from '../../fixtures/jurisdiction/tron-financial-replacement.json';
@@ -30,6 +31,7 @@ const withTronNode = async (
       const { pathname } = new URL(request.url);
       if (pathname === '/jsonrpc') {
         const { id, method } = await request.json() as { id: number; method: string };
+        if (method === 'eth_getBlockByNumber') return Response.json({ jsonrpc: '2.0', id, result: fixture.solidBlock.result });
         expect(method).toBe('eth_getBalance');
         return Response.json({ jsonrpc: '2.0', id, result: ethers.toQuantity(balanceSun) });
       }
@@ -58,6 +60,13 @@ const PRICED = {
 };
 
 describe('TRON signer boundary', () => {
+  test('the signed fee limit is the gas limit at the energy price, so the network takes no more', async () => {
+    await withTronNode({ ...PRICED, getnowblock: fixture.solid }, 0n, async signer => {
+      const raw = await signer.signTransaction({ ...CALL, gasLimit: 720_000n });
+      expect(decodeSignedTronTransaction(raw).feeLimit).toBe(720_000n * 100n);
+    });
+  });
+
   test('a signer that cannot pay the fee is told so before anything is signed', async () => {
     // 600,000 energy cost 60 TRX and 1,350 bytes of bandwidth cost 1.35 TRX.
     const free = { ...PRICED, getaccountresource: { freeNetLimit: 600 } };

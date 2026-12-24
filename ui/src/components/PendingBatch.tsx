@@ -269,6 +269,8 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 						<BatchStarts />
 					</details>
 					{price ? <GasChoice price={price} pick={pick} onPick={setPick} chainId={chainId} network={wallet.jurisdiction} native={gasNow?.native ?? null} sponsored={gasNow?.sponsored === true} /> : null}
+					{price?.tip != null && draft.counterDisputes.length + draft.revealSecrets.length + draft.hashLadderRegistrations.length > 0
+						? <p className="note">The step with a deadline may raise its own price by itself, so that it arrives in time.</p> : null}
 					{warning ? <p role="alert" className="note issue">{warning}</p> : null}
 					{sentCount > 0 ? null : gas}
 					<div className="batch-actions">
