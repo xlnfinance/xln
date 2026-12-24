@@ -84,12 +84,17 @@ const RETIRED_DEPLOYMENT_STORAGE_PREFIXES = [
   'xln-runtime-recovery-discovery:',
 ];
 
+/** Another tab gets this long to close its databases. A deletion that waits for it goes on by itself. */
+const OTHER_TAB_WAIT_MS = 5_000;
+
 const deleteIndexedDb = (name: string): Promise<void> =>
   new Promise((resolve, reject) => {
     const request = indexedDB.deleteDatabase(name);
     request.onsuccess = () => resolve();
     request.onerror = () => reject(request.error ?? new Error(`RESET_INDEXED_DB_DELETE_FAILED:${name}`));
-    request.onblocked = () => reject(new Error(`RESET_INDEXED_DB_DELETE_BLOCKED:${name}`));
+    request.onblocked = () => {
+      setTimeout(() => reject(new Error(`RESET_INDEXED_DB_DELETE_BLOCKED:${name}`)), OTHER_TAB_WAIT_MS);
+    };
   });
 
 function clearStorageKeys(storage: Storage, names: ReadonlySet<string>, prefixes: readonly string[]): void {

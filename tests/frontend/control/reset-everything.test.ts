@@ -129,16 +129,24 @@ test('a retired testnet deployment clears preferences but keeps vault keys and p
   }
 });
 
-test('browser reset fails loudly when an owned database deletion is blocked', async () => {
+test('browser reset waits for another tab and fails loudly when that tab keeps a database open', async () => {
   const local = storage({ 'xln-vaults': 'keep on failure' });
+  let otherTabCloses = false;
   const restore = [
+    replaceGlobal('setTimeout', (expire: () => void, wait: number) => {
+      expect(wait).toBe(5_000);
+      if (!otherTabCloses) queueMicrotask(expire);
+    }),
     replaceGlobal('localStorage', local),
     replaceGlobal('sessionStorage', storage({})),
     replaceGlobal('indexedDB', {
       databases: async () => [{ name: 'xln-vault-keys-v1' }],
       deleteDatabase: () => {
         const request: Record<string, unknown> = {};
-        queueMicrotask(() => (request['onblocked'] as () => void)());
+        queueMicrotask(() => {
+          (request['onblocked'] as () => void)();
+          if (otherTabCloses) queueMicrotask(request['onsuccess'] as () => void);
+        });
         return request;
       },
     }),
@@ -148,6 +156,9 @@ test('browser reset fails loudly when an owned database deletion is blocked', as
       'RESET_INDEXED_DB_DELETE_BLOCKED:xln-vault-keys-v1',
     );
     expect(local.values.get('xln-vaults')).toBe('keep on failure');
+    otherTabCloses = true;
+    await clearBrowserRuntimeData(RESET_CONFIRMATION);
+    expect(local.values.size).toBe(0);
   } finally {
     restore.reverse().forEach(restoreGlobal => restoreGlobal());
   }
