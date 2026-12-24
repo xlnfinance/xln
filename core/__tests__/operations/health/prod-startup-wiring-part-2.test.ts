@@ -159,12 +159,12 @@ describe('production startup wiring', () => {
     process.env['PWTEST_CACHE_DIR'] = cache;
     try {
       // Cold package discovery must fit the original deadline without warmed transforms.
-      const targets = await expandPlaywrightTargets(['tests/e2e-cross-j-swap.spec.ts', 'ui/tests/e2e-tour.spec.ts']);
+      const targets = await expandPlaywrightTargets(['tests/e2e-cross-j-swap.spec.ts', 'ui/tests/e2e-tutorial-basic.spec.ts']);
       const title = 'market maker prepublishes same-chain and ETH/TRON cross-chain books before user swaps';
       const target = targets.find(entry => entry.title === title);
       expect(target).toBeDefined();
       expect(target?.requireMarketMaker).toBe(true);
-      const tutorial = targets.find(entry => entry.title === 'a fresh wallet finishes all six first steps on a phone');
+      const tutorial = targets.find(entry => entry.title === 'the basic tutorial leads a new person to the end on a phone');
       expect(tutorial?.requireMarketMaker).toBe(true);
     } finally {
       if (priorCache === undefined) delete process.env['PWTEST_CACHE_DIR'];

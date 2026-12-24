@@ -1,3 +1,4 @@
+import { expect, type Page } from '@playwright/test';
 import { JsonRpcProvider } from 'ethers';
 import { Depository__factory } from '../../jurisdictions/typechain-types/factories/Depository.sol/Depository__factory';
 import { ERC20Mock__factory } from '../../jurisdictions/typechain-types/factories/ERC20Mock__factory';
@@ -45,4 +46,25 @@ export async function chainMoney(contract: Depository, owner: string, hub: strin
     disputeHash: account.disputeHash,
     timeout: Number(account.disputeTimeout),
   };
+}
+
+/** Advance the private chain and the wallet's wall clock together. The page must run on an installed clock. */
+export async function passDisputeDeadline(page: Page, provider: JsonRpcProvider, disputeTimeout: number) {
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+  const deadline = disputeTimeout + 1;
+  await provider.send('evm_setNextBlockTimestamp', [deadline]);
+  await provider.send('evm_mine', []);
+  const block = await provider.getBlock('latest');
+  if (!block) throw new Error('Private deadline block unavailable');
+  expect(block.timestamp).toBeGreaterThan(disputeTimeout);
+  const beforeClock = await page.evaluate(() => Date.now());
+  let afterClock: number;
+  try {
+    await page.clock.fastForward(deadline * 1000 - beforeClock);
+    afterClock = await page.evaluate(() => Date.now());
+    expect(afterClock).toBeGreaterThanOrEqual(deadline * 1000);
+  } finally {
+    await page.clock.resume();
+  }
+  return { deadline, beforeClock, afterClock };
 }

@@ -58,9 +58,6 @@ import { PRICE_DECIMALS, amountInputText, formatMoment, formatMoney, formatLimit
 import { getTokenMeta } from '../runtime/token-meta';
 import { useEntityCore, useWallet, type AccountView } from '../runtime/views';
 import { counterpartyFeePolicy } from '../runtime/financial/manage';
-import { getAdapter } from '../runtime/adapter';
-import { tourStepOpen } from '../tour/progress';
-import { useTutorialTrade } from '../tour/trade';
 import { knownTokenIds } from '../runtime/token-meta';
 
 type Mode = 'same' | 'cross';
@@ -489,7 +486,6 @@ export function Swap() {
     if (placing.current || !wallet.frame || !hub || !prepared || !wallet.signerId || marketError()) return;
     placing.current = true;
     setSubmitting(true);
-    let tutorialOfferId: string | null = null;
     try {
       const source = {
         entityId: wallet.entityId,
@@ -527,18 +523,6 @@ export function Swap() {
         expectedWantAmount: prepared.effectiveWant,
         routeValue: target ? `cross:${hub.counterpartyId}>${target.hubEntityId}` : `same:${hub.counterpartyId}`,
       });
-      const app = useApp.getState();
-      const runtimeId = getAdapter()?.runtimeId;
-      if (plan.mode === 'same' && tourStepOpen('trade') && runtimeId) {
-        tutorialOfferId = plan.offerId;
-        useTutorialTrade.getState().setPending({
-          runtimeId,
-          entityId: wallet.entityId,
-          counterpartyId: hub.counterpartyId,
-          offerId: plan.offerId,
-          fromHeight: app.height + 1,
-        });
-      }
       await submitSwapPlan(plan);
       const deal = `${amountInputText(prepared.effectiveGive, giveMeta.decimals)} ${giveMeta.symbol} for ${amountInputText(prepared.effectiveWant, wantMeta.decimals)} ${wantMeta.symbol}`;
       noticeOrderWaits(
@@ -548,9 +532,6 @@ export function Swap() {
       setGiveText('');
       setWantText('');
     } catch (error) {
-      if (tutorialOfferId && useTutorialTrade.getState().pending?.offerId === tutorialOfferId) {
-        useTutorialTrade.getState().setPending(null);
-      }
       toast(error instanceof Error ? error.message : String(error), 'danger');
     } finally {
       placing.current = false;

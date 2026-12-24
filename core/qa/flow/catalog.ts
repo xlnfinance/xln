@@ -69,13 +69,12 @@ export const FLOW_GROUPS: readonly FlowGroup[] = [
       'The first tab says that the wallet is open elsewhere, and starts again only when you ask.',
       'A page that only reads the address directory cannot take the wallet away.',
     ], ['tests/e2e/runtime/e2e-active-tab-lock.spec.ts']),
-    flow('tour', 'Learn the wallet with the guide', [
-      'You start the guide, and it points at one button at a time but never signs for you.',
-      'You get test money, pay a hub, ask for a payment and swap, all as real actions in your hub Account.',
-      'The guide marks a step as done only after the wallet has saved its result.',
-      'You find the payment in the history, then save the backup file and have it checked.',
-      'If you leave the guide, it later continues at the right step.',
-    ], ['ui/tests/e2e-tour.spec.ts']),
+    flow('tour', 'Learn the wallet with the tutorial', [
+      'You start the tutorial, and it lights one real control at a time but never presses or signs for you.',
+      'You get test money, pay, get paid, swap and lock your money, all as real actions in your hub Account.',
+      'You try a dispute as a picture, then start a real one, sign it in the J-batch and see the money in your Reserve.',
+      'A step ends only after the wallet has recorded its result, and a reload brings you back to the same step.',
+    ], ['ui/tests/e2e-tutorial-basic.spec.ts']),
     flow('look', 'Change how the wallet looks', [
       'You change colors, layout or the order of the buttons, and the wallet saves the choice in this browser.',
       'You paste a skin, and the wallet refuses it if it asks for more than a look.',

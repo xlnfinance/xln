@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import type { WalletView } from '../runtime/views';
 import { prepareDom } from '../testing/dom';
-import { owner, wallet } from '../tour/fixtures';
+import { owner, wallet } from '../testing/wallet';
 import { boardDeviceStatus } from './wallet-screen';
 
 test('an invitation never implies the device has caught up to the board', () => {

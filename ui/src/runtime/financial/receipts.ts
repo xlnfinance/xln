@@ -1,4 +1,4 @@
-import { observeTourPayment } from '../../tour/observations';
+import { observeRequestedPayment } from './requested-payment';
 import { useReceipts } from './receipt-state';
 import { settlementRefusedDetail } from './movement-batch';
 import { routeTimings } from './route-timings';
@@ -39,9 +39,6 @@ async function readReceipts(request: PaymentTerminalReadRequest): Promise<Paymen
 	for (const receipt of response.receipts) for (const log of receipt.logs) {
 		if (log.message === 'HtlcInitiated' && log.data) {
 			routeTimings.initiated(request.runtimeId, receipt.height, log.data);
-			observeTourPayment({
-				runtimeId: request.runtimeId, height: receipt.height, name: 'HtlcInitiated', data: log.data,
-			});
 		}
 	}
 	return response;
@@ -60,7 +57,7 @@ export function startPaymentTerminal(): () => void {
 				return;
 			}
 			routeTimings.terminal(event);
-			observeTourPayment(event);
+			observeRequestedPayment(event);
 			if (event.name === 'HtlcFailed') {
 				useApp.getState().toast(`Payment failed. ${paymentFailedDetail(event.data['reason'])}`, 'danger', `failed:${event.height}`);
 				return;

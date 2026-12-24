@@ -1,74 +1,75 @@
 import { create } from 'zustand';
 import { isRecord } from '@xln/core/support/boundary-guards';
 import { useApp } from '../runtime/store';
-import { useTourObservations } from './observations';
-import { FIRST_STEPS } from './first-steps';
-import { TOUR_STEPS } from './steps';
+import { TUTORIALS, tutorialOf } from './tutorials';
+import type { Tutorial } from './step';
 
-/** One wallet's place in the guide. Another wallet starts its own; nothing carries over. */
-type Progress = { step: string; done: string[] };
+/** What the wallet had when the step was opened. It is kept, so that a reload in the middle of a step loses nothing. */
+type Mark = { height: number; value: string };
+export type Place = { step: string; done: string[]; result: string; mark?: Mark | undefined };
+type Progress = { active: boolean; tutorial: Tutorial['id'] | null; places: Partial<Record<Tutorial['id'], Place>> };
 
-const KEY = 'xln-ui-tour-progress';
-const START: Progress = { step: 'faucet', done: [] };
+const KEY = 'xln-ui-tutorial';
+const START: Progress = { active: false, tutorial: null, places: {} };
 
+const isPlace = (value: unknown): value is Place =>
+  isRecord(value) && typeof value['step'] === 'string' && typeof value['result'] === 'string' &&
+  Array.isArray(value['done']) && value['done'].every(step => typeof step === 'string') &&
+  (value['mark'] === undefined || (isRecord(value['mark']) && Number.isSafeInteger(value['mark']['height']) && /^-?\d+$/.test(String(value['mark']['value']))));
 const isProgress = (value: unknown): value is Progress =>
-  isRecord(value) && typeof value['step'] === 'string' && Array.isArray(value['done']) && value['done'].every(step => typeof step === 'string');
-const isProgressByWallet = (value: unknown): value is Record<string, Progress> =>
-  isRecord(value) && Object.values(value).every(isProgress);
-/** Unknown progress starts the guide over: help text must never keep a wallet closed. */
-const readWallets = (): Record<string, Progress> => {
+  isRecord(value) && typeof value['active'] === 'boolean' && (value['tutorial'] === null || TUTORIALS.some(({ id }) => id === value['tutorial'])) &&
+  isRecord(value['places']) && Object.values(value['places']).every(isPlace);
+/** Unknown progress starts the tutorial over: help must never keep a wallet closed. */
+function readWallets(): Record<string, Progress> {
   try {
     const stored: unknown = JSON.parse(localStorage.getItem(KEY) ?? '{}');
-    return isProgressByWallet(stored) ? stored : {};
+    return isRecord(stored) && Object.values(stored).every(isProgress) ? stored as Record<string, Progress> : {};
   } catch {
     return {};
   }
-};
+}
 
-export const useTour = create<{ active: boolean; collapsed: boolean; wallets: Record<string, Progress> }>(() => ({
-  active: false,
-  collapsed: false,
-  wallets: readWallets(),
-}));
+/** Every wallet has its own place in both tutorials. */
+export const useTour = create<{ collapsed: boolean; wallets: Record<string, Progress> }>(() => ({ collapsed: false, wallets: readWallets() }));
 
-const walletKey = (vaultId: string | null): string => vaultId ?? 'none';
-const progressOf = (): Progress => useTour.getState().wallets[walletKey(useApp.getState().activeVaultId)] ?? START;
-
+const progressNow = (): Progress => useTour.getState().wallets[useApp.getState().activeVaultId ?? ''] ?? START;
 export function useTourProgress(): Progress {
-  const key = walletKey(useApp(s => s.activeVaultId));
-  return useTour(s => s.wallets[key]) ?? START;
+  const vaultId = useApp(s => s.activeVaultId) ?? '';
+  return useTour(s => s.wallets[vaultId]) ?? START;
 }
+export const placeIn = (progress: Progress, tutorial: Tutorial): Place =>
+  progress.places[tutorial.id] ?? { step: tutorial.steps[0].id, done: [], result: '' };
 
-/** A link or a file made before a step opened does not complete it. */
-function save(progress: Progress): void {
-  useTourObservations.setState({ sharedLink: undefined, exported: undefined });
-  const wallets = { ...useTour.getState().wallets, [walletKey(useApp.getState().activeVaultId)]: progress };
+function save(change: Partial<Progress>): void {
+  const vaultId = useApp.getState().activeVaultId;
+  if (!vaultId) return;
+  const wallets = { ...useTour.getState().wallets, [vaultId]: { ...progressNow(), ...change } };
   localStorage.setItem(KEY, JSON.stringify(wallets));
-  useTour.setState({ wallets });
+  useTour.setState({ wallets, collapsed: false });
+}
+const savePlace = (tutorial: Tutorial, place: Place): void =>
+  save({ active: true, tutorial: tutorial.id, places: { ...progressNow().places, [tutorial.id]: place } });
+
+export const setTourActive = (active: boolean): void => save({ active });
+export const setTourCollapsed = (collapsed: boolean): void => useTour.setState({ collapsed });
+/** Shows the choice between the tutorials again; the place in each of them stays. */
+export const chooseTutorial = (tutorial: Tutorial['id'] | null): void => save({ active: true, tutorial });
+export const restartTutorial = (tutorial: Tutorial): void => savePlace(tutorial, { step: tutorial.steps[0].id, done: [], result: '' });
+
+export const openTourStep = (tutorial: Tutorial, step: string): void =>
+  savePlace(tutorial, { step, done: placeIn(progressNow(), tutorial).done, result: '' });
+export const markTourStep = (tutorial: Tutorial, mark: Mark): void =>
+  savePlace(tutorial, { ...placeIn(progressNow(), tutorial), mark });
+
+export const FINISH = 'finish';
+/** After a step comes the next one that is still open. A skipped group is skipped as a whole. */
+export function leaveTourStep(tutorial: Tutorial, step: string, completed: boolean, result = ''): void {
+  const { done: before } = placeIn(progressNow(), tutorial);
+  const at = tutorial.steps.findIndex(entry => entry.id === step);
+  const group = completed ? undefined : tutorial.steps[at]?.group;
+  const done = completed && !before.includes(step) ? [...before, step] : before;
+  const next = tutorial.steps.slice(at + 1).find(entry => !done.includes(entry.id) && (!group || entry.group !== group));
+  savePlace(tutorial, { step: next?.id ?? FINISH, done, result });
 }
 
-export const setTourActive = (active: boolean): void => useTour.setState({ active, collapsed: false });
-export const toggleTourCollapsed = (): void => useTour.setState(state => ({ collapsed: !state.collapsed }));
-
-export function openTourStep(step: string): void {
-  save({ ...progressOf(), step });
-  setTourActive(true);
-}
-
-export function restartTour(): void {
-  save(START);
-  setTourActive(true);
-}
-
-export const tourStepOpen = (step: string): boolean => useTour.getState().active && progressOf().step === step;
-
-/** First steps lead to the next one still open, then to the summary. Lessons follow each other. */
-export function leaveTourStep(step: string, completed: boolean): void {
-  const { done: before } = progressOf();
-  const first = FIRST_STEPS.findIndex(entry => entry.id === step);
-  const done = completed && first >= 0 && !before.includes(step) ? [...before, step] : before;
-  const later = first >= 0
-    ? FIRST_STEPS.slice(first + 1).find(entry => !done.includes(entry.id))
-    : TOUR_STEPS[TOUR_STEPS.findIndex(entry => entry.id === step) + 1];
-  save({ step: later?.id ?? 'finish', done });
-}
+export const activeTutorial = (progress: Progress): Tutorial | null => progress.tutorial ? tutorialOf(progress.tutorial) : null;

@@ -1,5 +1,3 @@
-import { getAdapter } from '../runtime/adapter';
-import { useTourObservations } from '../tour/observations';
 import { asTokenDecimals } from '@xln/core/account/tx/units';
 import { Profile } from '../components/settings/Profile';
 import { Charter } from '../components/ownership/Charter';
@@ -139,7 +137,6 @@ export function Ownership() {
 	const [customTakeoverOpen, setCustomTakeoverOpen] = useState(false);
 	const [takeoverDirectors, setTakeoverDirectors] = useState<BoardDirectorDraft[]>([]);
 	const [takeoverThreshold, setTakeoverThreshold] = useState('1');
-	const previousStatus = useRef<TakeoverStatus | null>(null);
 	const sharesRequestId = useRef(0);
 	const status = takeoverStatus?.targetEntityId === targetId ? takeoverStatus : null;
 	const [held, setHeld] = useState<{ owner: string; companies: readonly string[]; error: string }>({ owner: '', companies: [], error: '' });
@@ -171,7 +168,6 @@ export function Ownership() {
 			if (reqId !== sharesRequestId.current) return;
       setShares(tokens);
       setPassport(nextPassport);
-      useTourObservations.setState({ shareTokens: { runtimeId: getAdapter()?.runtimeId ?? '', entityId: wallet.entityId, ids: tokens.flatMap(token => token.internalTokenId === null ? [] : [token.internalTokenId]) } });
 			setSharesError('');
 		} catch (error) {
 			if (reqId !== sharesRequestId.current) return;
@@ -204,11 +200,9 @@ export function Ownership() {
 	useEffect(() => {
 		setTargetId('');
 		setStatus(null);
-		previousStatus.current = null;
 		setCustomTakeoverOpen(false);
 		setTakeoverDirectors(wallet.signerId ? [{ address: wallet.signerId, weight: '1' }] : []);
 		setTakeoverThreshold('1');
-		useTourObservations.setState({ takeover: undefined });
 	}, [wallet.entityId, wallet.signerId]);
 
 	const statusVotingBps = status?.votingShareBps ?? 0;
@@ -217,14 +211,6 @@ export function Ownership() {
 
   const refreshTakeover = async (): Promise<void> => {
     const next = await readTakeoverStatus(wallet.entityId, wallet.signerId, targetId);
-    useTourObservations.setState({ takeover: { runtimeId: getAdapter()?.runtimeId ?? '', entityId: wallet.entityId, targetId,
-      controlMajority: next.controlMajority, pendingBoard: next.pendingBoard } });
-    const old = previousStatus.current;
-    if (old?.targetEntityId === targetId && old.currentBoardHash !== next.currentBoardHash &&
-      old.pendingBoard?.boardHash === next.currentBoardHash) {
-      useTourObservations.setState({ governance: { runtimeId: getAdapter()?.runtimeId ?? '', entityId: wallet.entityId, targetId, oldHash: old.currentBoardHash, newHash: next.currentBoardHash } });
-    }
-    previousStatus.current = next;
     setStatus(next);
   };
 
@@ -396,7 +382,7 @@ export function Ownership() {
 										testId="takeover-target"
 										choices={targets.map(({ entityId, name }) => entityChoice({ entityId, label: name }))}
 										value={targetId}
-										onChange={entityId => { setTargetId(entityId); setStatus(null); useTourObservations.setState({ takeover: undefined }); }}
+										onChange={entityId => { setTargetId(entityId); setStatus(null); }}
 										placeholder="Choose an organization"
 									/>
 								</div>

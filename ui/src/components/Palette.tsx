@@ -68,7 +68,7 @@ function OpenPalette({ onClose }: { onClose: () => void }) {
 			{ id: 'ownership', title: 'Companies', icon: 'shield', run: go('/ownership') },
 			{ id: 'settings', title: 'Settings', icon: 'settings', run: go('/settings') },
 			{ id: 'appearance', title: 'Appearance', icon: 'settings', run: go('/settings#appearance'), keywords: 'layout compact ledger theme colors fonts skins' },
-			{ id: 'tour', title: 'Tutorial', hint: 'six first steps with test money', icon: 'bolt', run: () => setTourActive(true), keywords: 'learn tutorial help' },
+			{ id: 'tour', title: 'Tutorial', hint: 'learn by doing, with test money', icon: 'bolt', run: () => setTourActive(true), keywords: 'learn tutorial help' },
 			{ id: 'theme', title: theme === 'dark' ? 'Light theme' : 'Dark theme', icon: theme === 'dark' ? 'sun' : 'moon', run: () => setTheme(theme === 'dark' ? 'light' : 'dark'), keywords: 'theme appearance' },
 			{ id: 'density', title: density === 'desk' ? 'Overview layout' : 'Desk layout', icon: 'filter', run: () => setDensity(density === 'desk' ? 'comfort' : 'desk'), keywords: 'layout density' },
 		];

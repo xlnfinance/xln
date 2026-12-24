@@ -1,4 +1,3 @@
-import { observeTourRestore } from '../tour/observations';
 import type { RuntimeRecoveryCandidate } from '@xln/core/node/storage/recovery/discovery/types';
 import type { XLNModule, RuntimeReplica } from '@xln/core/node/api/public/runtime-module';
 import { runtimeIdForSeed } from './keys';
@@ -46,8 +45,5 @@ export async function restoreFreshRuntime(xln: XLNModule, seed: string, candidat
 	// same j-catchup fence as a restored Runtime; bootHostedVault opens it.
 	xln.setRuntimeDeliveryReady(env, false);
 	xln.resumeRuntimeAfterPersistenceQuiesce(env);
-	observeTourRestore({
-    runtimeId, entityIds: [...env.state.eReplicas.values()].map(replica => replica.entityId), height: candidate.runtimeHeight,
-  });
 	return env;
 }

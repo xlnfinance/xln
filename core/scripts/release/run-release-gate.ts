@@ -209,11 +209,12 @@ const reactWalletE2eUnits: GateStep[][] = (
       'e2e-wallet-entry.spec.ts,e2e-demo-sync.spec.ts,e2e-tutorial-company.spec.ts,e2e-company-shares.spec.ts',
       'ownership',
     ],
-    // Moves the clock of its stand by a day, so it has a stand of its own.
+    // These two move the clock of their stand by days, so each has a stand of its own.
+    ['React basic tutorial E2E', 'e2e-tutorial-basic.spec.ts', 'tutorial-basic'],
     ['React board replacement E2E', 'e2e-board-replacement.spec.ts', 'board-replacement'],
     [
-      'React home faucet, move and tutorial guide E2E',
-      'e2e-home-faucet.spec.ts,e2e-repeat-faucet.spec.ts,e2e-move.spec.ts,e2e-tour.spec.ts',
+      'React home faucet and move E2E',
+      'e2e-home-faucet.spec.ts,e2e-repeat-faucet.spec.ts,e2e-move.spec.ts',
       'faucet-move',
     ],
     // The exchange and its shop need the custody process, which only this stand starts.

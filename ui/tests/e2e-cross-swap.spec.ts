@@ -13,7 +13,7 @@ import { requantizeRemainingSwapAtPriceForDimensions } from '../../core/books/sw
 import { safeStringify } from '../../core/protocol/serialization';
 import { selectMarketMakerCrossRoutes } from '../../core/scripts/operations/hlt/cross/cross-boundary';
 import { enterStack, fundFromHub, reopenStack } from './stack';
-import { choose, toggleTutorial } from './wallet-ui';
+import { choose } from './wallet-ui';
 
 type DebugWindow = Window & {
   __xln?: { env: () => RuntimeReplica | null; adapter: () => RuntimeAdapter | null; xln: () => Promise<XLNModule> };
@@ -251,12 +251,7 @@ for (const scenario of [
     const sourceHubId = new URL(page.url()).pathname.split('/accounts/')[1];
     if (!sourceHubId || !/^0x[0-9a-f]{64}$/.test(sourceHubId)) throw new Error('Primary hub Account unavailable');
     await page.getByTestId('back').click();
-    await flowStep('Open the cross-swap lesson.');
-    await toggleTutorial(page);
-    await choose(page.getByTestId('tour-chapter'), 'cross');
-    await expect(page.getByTestId('tour-result')).toContainText('source debit AND destination credit');
-    // The whole-tutorial spec owns automatic chapter advancement; keep this financial inspection on Swap.
-    await page.getByTestId('tour-exit').click();
+    await page.getByTestId('home-swap').click();
     const across = page.getByRole('button', { name: 'Across networks', exact: true });
     await flowStep('Choose the network to receive on.');
     await expect(across).toBeEnabled({ timeout: 5_000 });

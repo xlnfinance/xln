@@ -8,9 +8,8 @@ import { PlaceSettings } from './BalanceSettings';
 import { Part } from './Part';
 import { useApp } from '../../runtime/store';
 import { ACCENTS, MATERIALS, NUMBER_FONTS, RISK_COLORS } from '../../runtime/design';
-import { FIRST_STEPS } from '../../tour/first-steps';
-import { openTourStep, restartTour, setTourActive, useTourProgress } from '../../tour/progress';
-import { MORE_LESSONS } from '../../tour/steps';
+import { chooseTutorial, restartTutorial, useTourProgress } from '../../tour/progress';
+import { TUTORIALS } from '../../tour/tutorials';
 
 const bindGlass = (input: HTMLInputElement) => glassSlider(input).destroy;
 
@@ -225,49 +224,29 @@ export function Appearance() {
 
 export function TutorialSettings() {
   const navigate = useNavigate();
-  const tour = useTourProgress();
+  const { places } = useTourProgress();
+  const start = (open: () => void) => () => { open(); navigate('/'); };
   return (
     <>
-      <div className="setting">
-        <div>
-          <div className="t">First steps</div>
-          <div className="s">
-            {tour.done.length > 0
-              ? `${tour.done.length} of ${FIRST_STEPS.length} done in this wallet.`
-              : 'Get test money, pay, ask for money, swap, read a receipt and save a backup.'}
+      {TUTORIALS.map(tutorial => {
+        const done = places[tutorial.id]?.done.length ?? 0;
+        return (
+          <div className="setting" key={tutorial.id}>
+            <div>
+              <div className="t">{tutorial.title}</div>
+              <div className="s">{done > 0 ? `${done} of ${tutorial.steps.length} done in this wallet.` : tutorial.note}</div>
+            </div>
+            <span className="chips">
+              {places[tutorial.id] ? (
+                <button type="button" onClick={start(() => chooseTutorial(tutorial.id))} data-testid={`tour-resume-${tutorial.id}`}>Resume</button>
+              ) : null}
+              <button type="button" onClick={start(() => restartTutorial(tutorial))} data-testid={`tour-replay-${tutorial.id}`}>
+                {places[tutorial.id] ? 'Start again' : 'Start'}
+              </button>
+            </span>
           </div>
-        </div>
-        <span className="chips">
-          {tour.step !== 'faucet' ? (
-            <button type="button" onClick={() => setTourActive(true)} data-testid="tour-resume">
-              Resume
-            </button>
-          ) : null}
-          <button
-            type="button"
-            onClick={() => {
-              restartTour();
-              navigate('/');
-            }}
-            data-testid="tour-replay"
-          >
-            {tour.step !== 'faucet' ? 'Start again' : 'Start'}
-          </button>
-        </span>
-      </div>
-      <div className="setting stacked">
-        <div>
-          <div className="t">More lessons</div>
-          <div className="s">Savings, loans, networks, companies and disputes.</div>
-        </div>
-        <span className="chips tour-chapters">
-          {MORE_LESSONS.map(entry => (
-            <button key={entry.id} type="button" onClick={() => openTourStep(entry.id)} data-testid={`tour-chapter-${entry.id}`}>
-              {entry.title}
-            </button>
-          ))}
-        </span>
-      </div>
+        );
+      })}
     </>
   );
 }

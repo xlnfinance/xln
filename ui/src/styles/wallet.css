@@ -781,11 +781,6 @@ textarea.input.boxed.profile-bio {
 	min-height: 64px;
 }
 
-.chips.tour-chapters {
-	flex-wrap: wrap;
-	overflow: visible;
-}
-
 /* ---------- review pass: shared polish ---------- */
 
 /* Dark theme: the lifted card must be lighter than its tray, never sunken into it. */

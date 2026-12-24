@@ -216,6 +216,10 @@
 	max-height: 340px;
 	padding: 6px;
 	overflow: auto;
+	border: 1px solid var(--line-2);
+	border-radius: 20px;
+	background: var(--surface-solid);
+	box-shadow: var(--shadow-float);
 }
 
 .picker-panel {

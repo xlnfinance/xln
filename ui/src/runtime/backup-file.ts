@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import type { EncryptedRuntimeRecoveryBundleV1 } from '@xln/core/node/api/public/runtime-module';
 import { sha256 } from 'ethers';
-import { useTourObservations } from '../tour/observations';
 import { getEmbeddedEnv } from './adapter';
 import { latestBackup, recordFileBackup } from './backup-records';
 import { encryptTip } from './recovery';
@@ -15,7 +14,8 @@ type PendingFile = {
   digest: string;
   size: number;
   height: number;
-  exported: { runtimeId: string; entityId: string; height: number };
+  runtimeId: string;
+  entityId: string;
 };
 
 /**
@@ -61,7 +61,7 @@ export function useBackupFile(wallet: Pick<WalletView, 'entityId' | 'frameHeight
   const [pending, setPending] = useState<PendingFile | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const current = pending?.vaultId === vaultId && pending?.exported.entityId === wallet.entityId ? pending : null;
+  const current = pending?.vaultId === vaultId && pending?.entityId === wallet.entityId ? pending : null;
   const run = async (work: () => Promise<void>) => {
     setError(null);
     setSaving(true);
@@ -82,16 +82,15 @@ export function useBackupFile(wallet: Pick<WalletView, 'entityId' | 'frameHeight
     const { fileName, size, digest, download } = backupFile(bundle, wallet.entityId);
     setPending({
       vaultId, fileName, size, digest, height: bundle.height,
-      exported: { runtimeId: String(env.runtimeId), entityId: wallet.entityId, height: wallet.frameHeight },
+      runtimeId: String(env.runtimeId), entityId: wallet.entityId,
     });
     download();
   });
   const verify = (file: File) => run(async () => {
     if (!current || !(await isBackupFile(file, current))) throw new Error(WRONG_BACKUP_FILE);
-    if (useApp.getState().activeVaultId !== current.vaultId || String(getEmbeddedEnv()?.runtimeId) !== current.exported.runtimeId)
+    if (useApp.getState().activeVaultId !== current.vaultId || String(getEmbeddedEnv()?.runtimeId) !== current.runtimeId)
       throw new Error('Wallet changed. Start again.');
     acceptBackupFile(current.vaultId, current.height);
-    useTourObservations.setState({ exported: current.exported });
     setPending(null);
   });
   return { saving, error, ready: Boolean(seed && getEmbeddedEnv()), save, verify, fileName: current?.fileName };

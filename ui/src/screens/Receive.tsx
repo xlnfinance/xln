@@ -7,7 +7,7 @@ import {
 	parseXlnInvoice,
 	readInvoiceAmount,
 } from '$lib/utils/xlnInvoice';
-import { useTourObservations } from '../tour/observations';
+import { useRequestedPayment } from '../runtime/financial/requested-payment';
 import { getAdapter } from '../runtime/adapter';
 import { HOME, PageHead } from '../components/PageHead';
 import { CopyId } from '../components/CopyId';
@@ -41,7 +41,7 @@ async function copy(text: string, label: string): Promise<boolean> {
 
 /** The one payment this screen asked for, taken from the committed receipt, never from a balance change. */
 function PaidNotice({ meta }: { meta: Meta }) {
-	const incoming = useTourObservations(s => s.incoming);
+	const incoming = useRequestedPayment(s => s.incoming);
 	if (!incoming) return null;
 	return (
 		<div className="receive-paid fade-in" role="status" data-testid="receive-paid">
@@ -83,7 +83,7 @@ export function Receive() {
 	const tokens = tokenChoices(knownTokenIds(), undefined, (id, { decimals, verified }) => verified ? { fact: `up to ${formatLimit(roomFor(id), decimals)}` } : {});
 
 	useEffect(() => {
-		useTourObservations.setState({
+		useRequestedPayment.setState({
 			invoice: entityId && amount !== null ? {
 				runtimeId: getAdapter()?.runtimeId ?? '', entityId, tokenId, amount,
 				description: parseXlnInvoice(buildXlnInvoiceUri(intent)).description, fromHeight: wallet.frameHeight + 1,
@@ -93,9 +93,8 @@ export function Receive() {
 	}, [intent, amount]);
 
 	const shareLink = async (): Promise<void> => {
-		if (!link || amount === null) return;
+		if (!link) return;
 		setCopyRefused(!await copy(link, 'Payment link'));
-		useTourObservations.setState({ sharedLink: { entityId, amount } });
 	};
 
 	return (

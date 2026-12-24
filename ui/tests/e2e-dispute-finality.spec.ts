@@ -18,10 +18,10 @@ import {
 } from './dispute-wallet';
 import { createUnsecuredClaim } from './dispute-shortfall';
 import { decodeUint512, decodeUint768 } from '../../core/protocol/crypto/abi-money';
-import { privateChain, chainMoney, externalUsdc } from './dispute-chain';
+import { privateChain, chainMoney, externalUsdc, passDisputeDeadline } from './dispute-chain';
 import { confirmWithdrawal } from './move-wallet';
 import { enterStack, reopenStack } from './stack';
-import { batchOperation, choose, openBatch, openSection, signBatch, toggleTutorial } from './wallet-ui';
+import { batchOperation, openBatch, openSection, signBatch } from './wallet-ui';
 
 type DebugWindow = Window & { __xln?: { adapter: () => RuntimeAdapter | null } };
 // The signed dispute window is waited out by moving a private chain's clock,
@@ -78,11 +78,7 @@ for (const shortfall of [false, true])
         expect(funded.ownValue).toBe((shortfall ? 250_000_000n : AMOUNT).toString());
         await flowStep('Open the Account.');
         if (shortfall) expect(fundedChain.peerReserve).toBe(AMOUNT.toString());
-        if (shortfall) await openAccount(page.locator(`[data-testid="account-row"][data-counterparty-id="${hubId}"]`));
-        else {
-          await toggleTutorial(page);
-          await choose(page.getByTestId('tour-chapter'), 'dispute');
-        }
+        await openAccount(page.locator(`[data-testid="account-row"][data-counterparty-id="${hubId}"]`));
         await manageDispute(page);
         await flowStep('Prepare the dispute.');
         await page.getByTestId('dispute-prepare').click();
@@ -178,23 +174,7 @@ for (const shortfall of [false, true])
           });
         }
         await flowStep('Move the chain clock past the dispute period.');
-        // Advance the private chain and the wallet's wall clock together.
-        await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
-        const deadline = active.disputeTimeout + 1;
-        await provider.send('evm_setNextBlockTimestamp', [deadline]);
-        await provider.send('evm_mine', []);
-        const block = await provider.getBlock('latest');
-        if (!block) throw new Error('Private deadline block unavailable');
-        expect(block.timestamp).toBeGreaterThan(active.disputeTimeout);
-        const beforeClock = await page.evaluate(() => Date.now());
-        let afterClock: number;
-        try {
-          await page.clock.fastForward(deadline * 1000 - beforeClock);
-          afterClock = await page.evaluate(() => Date.now());
-          expect(afterClock).toBeGreaterThanOrEqual(deadline * 1000);
-        } finally {
-          await page.clock.resume();
-        }
+        const { deadline, beforeClock, afterClock } = await passDisputeDeadline(page, provider, active.disputeTimeout);
         await expect
           .poll(
             async () =>

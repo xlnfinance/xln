@@ -97,7 +97,7 @@ async function checkDestinations(page: Page, shell: string) {
     if (svelte) await page.getByTestId('tour-chapter').selectOption('pay');
     await expect(page.getByTestId(svelte ? 'account-workspace-tab-send' : 'home-pay')).toBeVisible();
     await expect(grid(page)).toHaveCount(0);
-    await page.getByTestId('tour-exit').click();
+    await page.getByTestId(svelte ? 'tour-exit' : 'tour-later').click();
     await checkOrder(buttons);
     expect(JSON.parse((await installed(page)) ?? 'null')).toEqual(skin);
   }

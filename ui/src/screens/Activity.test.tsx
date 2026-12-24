@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import type { Movement } from '../runtime/financial/movements';
 import { prepareDom } from '../testing/dom';
-import { context, done, owner, wallet } from '../tour/fixtures';
+import { owner, wallet } from '../testing/wallet';
 
 const g = globalThis as Record<string, unknown>;
 prepareDom();
@@ -13,7 +13,7 @@ const movement = (id: string): Movement => ({
 	events: [], note: '', detail: '', amount: null, tokenId: null, timestamp: 1, height: 1,
 }) as unknown as Movement;
 
-/** Whether the guide counts its fifth step as done on this screen. */
+/** Whether this screen shows a receipt. */
 async function receiptFound(wide: boolean, openedId?: string): Promise<boolean> {
 	const { useApp } = await import('../runtime/store');
 	const views = await import('../runtime/views');
@@ -32,9 +32,7 @@ async function receiptFound(wide: boolean, openedId?: string): Promise<boolean> 
 	try {
 		const html = renderToStaticMarkup(
 			<MemoryRouter initialEntries={[{ pathname: '/activity', state: openedId ? { movementId: openedId } : null }]}><ActivityScreen /></MemoryRouter>);
-		const has = (id: string): boolean => html.includes(`data-testid="${id}"`);
-		expect(has('activity-receipt')).toBe(Boolean(openedId));
-		return done('history', context({ pathname: '/activity', dom: { has, value: () => '', text: () => '' } }));
+		return html.includes('data-testid="activity-receipt"');
 	} finally {
 		for (const spy of spies) spy.mockRestore();
 		Object.assign(useApp.getInitialState(), { activeEntityId: null });
@@ -43,7 +41,7 @@ async function receiptFound(wide: boolean, openedId?: string): Promise<boolean> 
 	}
 }
 
-test('a receipt is on the screen only when the person opened it, and then the guide counts it', async () => {
+test('a receipt is on the screen only when the person opened it', async () => {
 	expect(await receiptFound(true)).toBe(false);
 	expect(await receiptFound(true, 'older')).toBe(true);
 	expect(await receiptFound(true, 'latest')).toBe(true);

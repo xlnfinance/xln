@@ -1,84 +1,82 @@
-/* The tutorial card: one fixed height, so text changes never move the page below it. */
-.tour-inline { margin: 2px 20px 10px; }
-.main > .tour-inline { width: calc(100% - 40px); max-width: 1032px; }
-
-.tour-card {
-  display: flex;
-  flex-direction: column;
-  height: 168px;
-  padding: 10px 14px;
-  border-radius: 16px;
-  background: linear-gradient(165deg, rgba(24, 20, 34, 0.96), rgba(15, 13, 23, 0.98));
-  color: #edeaf6;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  box-shadow: 0 14px 36px rgba(6, 5, 14, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-}
-.tour-card.collapsed { height: auto; padding-block: 6px; }
-
-.tour-head { display: flex; align-items: center; gap: 9px; min-width: 0; }
-.tour-mascot-cat { flex: none; line-height: 0; }
-.tour-mascot-cat[data-mood='celebrate'] { animation: tour-cat-hop 460ms var(--ease); }
-@keyframes tour-cat-hop {
-  45% { transform: translateY(-4px) scale(1.04); }
-}
-.tour-title {
+/* The tutorial: a light on the real control and a bubble beside it, both in the top layer of the browser. */
+.tour-light {
+  position: fixed;
+  inset: auto;
   margin: 0;
-  overflow: hidden;
-  font-size: 15px;
-  font-weight: 650;
-  letter-spacing: -0.015em;
-  color: #ffffff;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  padding: 0;
+  border: 2px solid var(--accent);
+  border-radius: 14px;
+  background: transparent;
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 24%, transparent), 0 0 0 200vmax rgba(12, 12, 16, 0.34);
+  overflow: visible;
+  pointer-events: none;
 }
-.tour-kicker {
-  flex: none;
-  padding: 2px 7px;
-  border: 1px solid rgba(52, 211, 153, 0.25);
-  border-radius: var(--radius-pill);
-  background: rgba(43, 168, 118, 0.18);
-  color: #a7f3d0;
-  font-size: 11px;
-  font-weight: 600;
+.tour-light[hidden] { display: none; }
+
+.tour {
+  position: fixed;
+  inset: auto;
+  box-sizing: border-box;
+  width: 372px;
+  margin: 0;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface-solid);
+  color: var(--ink);
+  box-shadow: 0 18px 50px rgba(12, 12, 16, 0.24);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
-.tour-kicker + .tour-skip-btn { margin-left: auto; }
-.tour-skip-btn { flex: none; padding: 6px 8px; border-radius: 6px; color: rgba(237, 234, 246, 0.72); font-size: 12px; }
-.tour-skip-btn:hover { color: #ffffff; background: rgba(255, 255, 255, 0.08); }
+.tour.small { width: auto; padding: 0; border: 0; background: none; box-shadow: none; }
 
-/* Longer lessons scroll inside the card. */
-.tour-text { flex: 1; min-height: 0; margin: 6px 0; overflow-y: auto; }
-.tour-body { margin: 0; font-size: 14px; line-height: 1.5; color: #f4f1fb; }
-.tour-body [data-testid='tour-skip-reason'] { display: block; margin-top: 5px; font-size: 12px; color: #fcd34d; }
-.tour-body [data-testid='tour-company-gas'] { color: #6ee7b7; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
-.tour-value { margin: 6px 0; font-size: 13px; line-height: 1.48; color: rgba(237, 234, 246, 0.78); }
-.tour-alert { margin: 4px 0 8px; font-size: 12.5px; color: #fda4af; }
-.tour-example { font-size: 12px; line-height: 1.5; color: rgba(237, 234, 246, 0.84); }
-.tour-example summary { width: fit-content; cursor: pointer; color: rgba(237, 234, 246, 0.66); }
-.tour-example p { margin: 7px 0; max-width: 680px; }
-.tour-example .note { color: rgba(237, 234, 246, 0.68); }
+.tour-head { display: flex; align-items: flex-start; gap: 4px; }
+.tour-head > div { flex: 1; min-width: 0; }
+.tour-head h2 { margin: 2px 0 0; font-size: 18px; font-weight: 650; line-height: 1.25; letter-spacing: -0.015em; }
+.tour-head .icon-btn { flex: none; margin-top: -6px; }
+.tour-kicker { color: var(--ink-2); font-size: 12px; }
 
-.tour-bottom { display: flex; align-items: center; gap: 8px; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, 0.08); }
-.tour-status { flex: 1; min-width: 0; color: #6ee7b7; font-size: 12px; line-height: 1.3; }
-.tour-bottom .tour-chapters { flex: 0 1 190px; min-width: 0; }
-/* A long name of a step is cut. It must not cover the way to the previous step. */
-.tour-card .tour-chapters > .picker { width: 100%; }
-.tour-card .tour-chapters > .picker > .picker-name { flex: 1 1 0; }
-.tour-actions { display: inline-flex; flex: none; align-items: center; gap: 6px; }
-.tour-card .btn.quiet.sm { background: rgba(255, 255, 255, 0.08); color: #f4f1fb; border: 1px solid rgba(255, 255, 255, 0.12); }
-.tour-card .btn.quiet.sm:hover { background: rgba(255, 255, 255, 0.16); }
+.tour-words { margin-top: 8px; font-size: 15px; line-height: 1.45; }
+.tour-words p { margin: 0; }
+.tour-words p + p { margin-top: 8px; }
+.tour-result { display: flex; align-items: flex-start; gap: 6px; color: var(--accent); font-weight: 600; }
+.tour-result svg { flex: none; margin-top: 3px; }
 
-.tutorial-target {
-  outline: 2px solid var(--accent);
-  outline-offset: 3px;
-  box-shadow:
-    0 0 0 5px color-mix(in srgb, var(--accent) 22%, transparent),
-    0 0 18px color-mix(in srgb, var(--accent) 35%, transparent);
-  scroll-margin-top: 24px;
+.tour-more { margin-top: 6px; color: var(--ink-2); font-size: 14px; line-height: 1.45; }
+.tour-more summary { display: inline-flex; align-items: center; min-height: 32px; cursor: pointer; font-weight: 600; }
+.tour-more p { margin: 0 0 4px; }
+
+.tour-waiting { display: flex; align-items: center; gap: 8px; margin: 6px 0 0; color: var(--ink-2); font-size: 13px; }
+.tour-waiting i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: tour-wait 1.6s ease-in-out infinite; }
+@keyframes tour-wait { 50% { opacity: 0.25; } }
+
+.tour-actions { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+.tour-actions > :first-child { margin-right: auto; }
+
+.tour-choice {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  margin-top: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-m);
+  color: var(--ink);
+  font-size: 14px;
+  text-align: left;
 }
+.tour-choice:hover { border-color: var(--accent); }
+.tour-choice b { font-size: 16px; }
 
-@media (max-width: 600px) {
-  .tour-inline { margin: 2px 12px 10px; }
-  .main > .tour-inline { width: calc(100% - 24px); }
-  .tour-card { height: 172px; }
-  .tour-bottom .tour-chapters { flex-basis: 120px; }
+/* Only for the keyboard: a person who sees the light presses the control itself. */
+.tour-jump { position: absolute; opacity: 0; pointer-events: none; }
+.tour-jump:focus-visible { position: static; margin-top: 10px; opacity: 1; pointer-events: auto; }
+
+@media (max-width: 840px) {
+  .tour { width: calc(100vw - 16px); padding: 14px; }
+  .tour.small { width: auto; padding: 0; }
+  .tour-actions .btn { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tour-waiting i { animation: none; }
 }

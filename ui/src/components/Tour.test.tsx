@@ -1,37 +1,74 @@
-import { afterAll, expect, spyOn, test } from 'bun:test';
-import { renderToStaticMarkup } from 'react-dom/server';
-import { MemoryRouter } from 'react-router-dom';
+import { expect, test } from 'bun:test';
 import { prepareDom } from '../testing/dom';
-import { owner, wallet } from '../tour/fixtures';
+import { owner, wallet } from '../testing/wallet';
+import { BASIC_STEPS } from '../tour/basic';
+import type { TourContext } from '../tour/step';
 
 prepareDom();
 
-const { useApp } = await import('../runtime/store');
-const { useTour } = await import('../tour/progress');
-const views = await import('../runtime/views');
-const { Tour } = await import('./Tour');
+const screen = (shown: string[], changes: Partial<TourContext> = {}): TourContext => ({
+  wallet: wallet(), pathname: '/', openingHub: false, events: [], before: 0n, gas: 1n,
+  dom: { has: id => shown.includes(id), value: () => '', text: () => '', expanded: () => false, pressed: () => false, ready: () => true },
+  ...changes,
+});
+const step = (id: string) => BASIC_STEPS.find(entry => entry.id === id)!;
 
-/** Static markup reads the initial state of the stores. */
-const guide = (openingFirstHub: string[]): string => {
-	Object.assign(useApp.getInitialState(), { openingFirstHub });
-	Object.assign(useTour.getInitialState(), { active: true });
-	const spy = spyOn(views, 'useWallet').mockReturnValue(wallet());
-	try {
-		return renderToStaticMarkup(<MemoryRouter><Tour /></MemoryRouter>);
-	} finally {
-		spy.mockRestore();
-	}
-};
-afterAll(() => {
-	Object.assign(useApp.getInitialState(), { openingFirstHub: [] });
-	Object.assign(useTour.getInitialState(), { active: false });
+test('the tutorial waits for the hub that is being connected instead of asking for a second one', () => {
+  expect(step('account').guide(screen(['home-open-account'], { openingHub: true })).target).toBe('');
+  expect(step('account').guide(screen(['home-open-account'])).target).toBe('home-open-account');
 });
 
-test('the guide waits for the hub that is being connected instead of asking for a second one', () => {
-	const connecting = guide([owner]);
-	expect(connecting).not.toContain('Press Open an Account');
-	expect(connecting).toContain('data-target=""');
-	expect(connecting).toContain('Your account with the hub is being opened.');
-	// Without a hub on the way the person has to open an account.
-	expect(guide([])).toContain('Press Open an Account');
+test('a control on another screen is reached through the entry that this screen shows', () => {
+  expect(step('dispute').guide(screen(['nav-sovereignty'])).target).toBe('nav-sovereignty');
+  expect(step('sign').guide(screen(['nav-more'])).target).toBe('nav-more');
+  expect(step('sign').guide(screen(['nav-more', 'manage-batch'], { pathname: '/more' })).target).toBe('manage-batch');
+  expect(step('pay').guide(screen(['back'], { pathname: '/swap' })).target).toBe('back');
+});
+
+test('a step ends on a record of this wallet, not on a record of another one', () => {
+  const paid = (fromEntity: string) => screen([], { events: [{ height: 3, name: 'HtlcFinalized', data: { fromEntity } }] });
+  expect(step('pay').done!(paid(owner))).toBe(true);
+  expect(step('pay').done!(paid(`0x${'b'.repeat(64)}`))).toBe(false);
+  expect(step('pay').done!(screen([]))).toBe(false);
+});
+
+test('the place is kept for each wallet, and one Skip leaves the whole dispute', async () => {
+  const { useApp } = await import('../runtime/store');
+  const progress = await import('../tour/progress');
+  const { tutorialOf } = await import('../tour/tutorials');
+  const basic = tutorialOf('basic');
+  const at = (): string | undefined => progress.useTour.getState().wallets[useApp.getState().activeVaultId ?? '']?.places.basic?.step;
+  const before = useApp.getState().activeVaultId;
+  try {
+    useApp.setState({ activeVaultId: 'one' });
+    progress.openTourStep(basic, 'start');
+    progress.leaveTourStep(basic, 'start', false);
+    expect(at()).toBe(progress.FINISH);
+    progress.openTourStep(basic, 'start');
+    progress.leaveTourStep(basic, 'start', true);
+    expect(at()).toBe('sign');
+    useApp.setState({ activeVaultId: 'two' });
+    expect(at()).toBeUndefined();
+  } finally {
+    useApp.setState({ activeVaultId: before });
+  }
+});
+
+test('a payment answers the request on Receive only when the token, the amount and the words agree', async () => {
+  const { answers } = await import('../runtime/financial/requested-payment');
+  const invoice = { runtimeId: 'r', entityId: owner, tokenId: 2, amount: 5n, description: 'tea', fromHeight: 4 };
+  const event = { runtimeId: 'r', height: 4, name: 'HtlcReceived' as const, data: { entityId: owner, toEntity: owner, tokenId: 2, amount: '5', description: 'tea' } };
+  expect(answers(invoice, event)).toBe(true);
+  expect(answers({ ...invoice, amount: 0n }, { ...event, data: { ...event.data, amount: '9' } })).toBe(true);
+  for (const change of [{ tokenId: 1 }, { amount: '4' }, { description: '' }, { toEntity: 'x' }]) expect(answers(invoice, { ...event, data: { ...event.data, ...change } })).toBe(false);
+  expect(answers(invoice, { ...event, height: 3 })).toBe(false);
+});
+
+test('every journal page is read, and a page with a gap is refused', async () => {
+  const { readTourEvents } = await import('../tour/use-events');
+  const page = (skip: number) => ({ read: async (_: string, query: { fromHeight: number; toHeight: number }) => ({
+    fromHeight: query.fromHeight + skip, toHeight: Math.min(query.fromHeight + 1, query.toHeight), returned: 1,
+    receipts: [{ height: query.fromHeight, logs: [{ message: 'SwapFilled', data: { entityId: owner } }] }] }) }) as never;
+  expect((await readTourEvents(page(0), owner, 5, 9)).map(event => event.height)).toEqual([5, 7, 9]);
+  expect(readTourEvents(page(1), owner, 5, 9)).rejects.toThrow('TUTORIAL_RECEIPT_RANGE_INVALID');
 });
