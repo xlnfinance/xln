@@ -26,13 +26,15 @@ export type AccountBarSettings = {
   barsMode: 'close' | 'spread';
   /** Model units per minor unit, by token. */
   lengthPerMinor: ReadonlyMap<number, number>;
+  /** A longer part is drawn as a broken bar of this length: still at the one scale, with a gap for what is left out. */
+  longestPart: number;
   /** Side of the square cross-section that every amount of money shares. */
   side: number;
   nodeRadius: number;
   disputed: boolean;
 };
 
-type PlacedPart = AccountPart & { tokenId: number; length: number; x: number; y: number; z: number };
+type PlacedPart = AccountPart & { tokenId: number; broken: boolean; length: number; x: number; y: number; z: number };
 
 /** Where every part of an account goes, measured along the line from its Left bank to its Right bank. */
 export type AccountLayout = {
@@ -76,27 +78,32 @@ export function layOutAccount(
   settings: AccountBarSettings,
   deriveDelta: (delta: Delta, isLeft: boolean) => Parameters<typeof accountParts>[0],
 ): AccountLayout {
-  const { side, nodeRadius } = settings;
+  const { side, nodeRadius, longestPart } = settings;
   const distance = left.position.distanceTo(right.position);
   const layout: AccountLayout = { left, right, distance, settings, parts: [], markers: [] };
   const rows = [...deltas].sort(([a], [b]) => a - b).map(([tokenId, delta]) => {
     const scale = settings.lengthPerMinor.get(tokenId);
     if (scale === undefined) throw new Error(`GRAPH_BAR_SCALE_MISSING:${tokenId}`);
     const row = accountParts(deriveDelta(delta, true), delta);
-    const lengthOf = (parts: readonly AccountPart[]): number => parts.reduce((sum, part) => sum + Number(part.amount) * scale, 0);
-    return { tokenId, scale, row, leftLength: lengthOf(row.left), rightLength: lengthOf(row.right) };
+    const measured = (parts: readonly AccountPart[]) => parts.map((part) => {
+      const length = Number(part.amount) * scale;
+      return { ...part, tokenId, length: Math.min(length, longestPart), broken: length > longestPart };
+    });
+    const [leftParts, rightParts] = [measured(row.left), measured(row.right)];
+    const lengthOf = (parts: typeof leftParts): number => parts.reduce((sum, { length }) => sum + length, 0);
+    return { leftParts, rightParts, leftLength: lengthOf(leftParts), rightLength: lengthOf(rightParts) };
   }).filter(({ leftLength, rightLength }) => leftLength + rightLength >= SMALLEST_DRAWN);
-  rows.forEach(({ tokenId, scale, row, leftLength, rightLength }, index) => {
+  rows.forEach(({ leftParts, rightParts, leftLength, rightLength }, index) => {
     const y = (index - (rows.length - 1) / 2) * side * ROW_PITCH;
     const middle = (distance - leftLength - rightLength) / 2;
     const starts = settings.barsMode === 'spread'
       ? { left: nodeRadius + side / 2, right: distance - nodeRadius - side / 2 - rightLength }
       : { left: middle, right: middle + leftLength };
-    for (const [parts, start] of [[row.left, starts.left], [row.right, starts.right]] as const) {
+    for (const [parts, start] of [[leftParts, starts.left], [rightParts, starts.right]] as const) {
       let edge = start;
       for (const part of parts) {
-        const length = Number(part.amount) * scale;
-        if (length >= SMALLEST_DRAWN) layout.parts.push({ ...part, tokenId, length, x: edge + length / 2, y, z: part.held ? liftOf(length, side) : 0 });
+        const { length } = part;
+        if (length >= SMALLEST_DRAWN) layout.parts.push({ ...part, x: edge + length / 2, y, z: part.held ? liftOf(length, side) : 0 });
         edge += length;
       }
     }
@@ -109,10 +116,22 @@ export function layOutAccount(
 /** Two layouts with the same picture are drawn by the same pieces. */
 export const accountPicture = ({ left, right, settings, parts, markers }: AccountLayout): string => JSON.stringify([
   left.position, right.position, settings.side, settings.nodeRadius, settings.disputed, markers,
-  parts.map(({ kind, held, length, x, y }) => [kind, held, length, x, y]),
+  parts.map(({ kind, held, broken, length, x, y }) => [kind, held, broken, length, x, y]),
 ]);
 
+/** The two pieces of a bar that is longer than drawn, with the gap between them. */
+export const brokenBar = (length: number, side: number): { length: number; places: THREE.Vector3[] } => {
+  const piece = (length - side) / 2;
+  return { length: piece, places: [-1, 1].map((end) => new THREE.Vector3((end * (length - piece)) / 2, 0, 0)) };
+};
+
 function partObject(part: PlacedPart, side: number): THREE.Object3D {
+  if (part.broken) {
+    const { length, places } = brokenBar(part.length, side);
+    const both = new THREE.Group();
+    for (const place of places) both.add(partObject({ ...part, length, broken: false }, side).translateX(place.x));
+    return both;
+  }
   const size = { length: part.length, depth: side, height: side };
   if (part.kind === 'collateral') return solidBlocks(size, [new THREE.Vector3()], GRAPH_PALETTE.secured);
   if (part.kind === 'owed') return hatchedBlock(size, GRAPH_PALETTE.credit);
@@ -164,12 +183,18 @@ export function accountSolids(layout: AccountLayout): GraphSolid[] {
   });
 }
 
+/** The exact amount, and a warning when the bar is not as long as the amount. */
+const amountLines = ({ tokenId, amount, broken }: PlacedPart, words: GraphWords): LabelLine[] => [
+  { text: words.amount(tokenId, amount), tone: 'ink', strong: true },
+  ...(broken ? [{ text: 'longer than drawn', tone: 'quiet' as const }] : []),
+];
+
 function partWords(part: PlacedPart, left: string, right: string, words: GraphWords): LabelLine[] {
-  const amount: LabelLine = { text: words.amount(part.tokenId, part.amount), tone: 'ink', strong: true };
-  if (part.held) return [{ text: 'on hold', tone: 'quiet' }, amount];
-  if (part.kind === 'credit') return [{ text: 'unused credit', tone: 'quiet' }, amount];
-  if (part.kind === 'collateral') return [{ text: `${part.side === 'left' ? left : right}'s, secured`, tone: 'secured' }, amount];
-  return [{ text: part.side === 'left' ? `${right} owes ${left}` : `${left} owes ${right}`, tone: 'quiet' }, amount];
+  const amount = amountLines(part, words);
+  if (part.held) return [{ text: 'on hold', tone: 'quiet' }, ...amount];
+  if (part.kind === 'credit') return [{ text: 'unused credit', tone: 'quiet' }, ...amount];
+  if (part.kind === 'collateral') return [{ text: `${part.side === 'left' ? left : right}'s, secured`, tone: 'secured' }, ...amount];
+  return [{ text: part.side === 'left' ? `${right} owes ${left}` : `${left} owes ${right}`, tone: 'quiet' }, ...amount];
 }
 
 /** `everyPart` writes out all of the account; otherwise its unused credit goes without words, unless the account holds nothing else. */
@@ -192,7 +217,7 @@ export function accountLabels(layout: AccountLayout, words: GraphWords, everyPar
     ...spoken.filter((part) => part.side === 'left' || !twinOf(part)).map((part) => label(
       `${part.tokenId}:${part.side}:${part.kind}:${part.held}`,
       twinOf(part)
-        ? [{ text: 'credit each way', tone: 'quiet' }, { text: words.amount(part.tokenId, part.amount), tone: 'ink', strong: true }]
+        ? [{ text: 'credit each way', tone: 'quiet' }, ...amountLines(part, words)]
         : partWords(part, words.nameOf(left.id), words.nameOf(right.id), words),
       [(part.x + (twinOf(part) ?? part).x) / 2, part.y, 0], outwardPlace(frame, part.y), isRoom(part) ? 3 : 1,
     )),

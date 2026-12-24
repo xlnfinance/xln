@@ -19,7 +19,7 @@ const accountPiece = (collateral = 500_000n): Piece => {
     { id: 'a', position: new THREE.Vector3(0, 0, 0) },
     { id: 'b', position: new THREE.Vector3(40, 0, 0) },
     new Map([[1, delta(collateral)]]),
-    { barsMode: 'close', lengthPerMinor: new Map([[1, 1e-5]]), side: 4, nodeRadius: 4, disputed: false },
+    { barsMode: 'close', lengthPerMinor: new Map([[1, 1e-5]]), longestPart: 144, side: 4, nodeRadius: 4, disputed: false },
     deriveDelta,
   );
   return { id: 'account:a:b', picture: accountPicture(layout), draw: () => createAccountBars(layout) };

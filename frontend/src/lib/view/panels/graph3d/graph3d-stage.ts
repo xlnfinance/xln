@@ -38,6 +38,12 @@ export function moneyScale(tokens: readonly StageToken[], unit: number, recorded
   }));
 }
 
+/**
+ * The longest bar: two and a half million USDC. The live network knows credit of a hundred billion;
+ * its bar would be longer than any picture and, cut into pieces for the words, larger than any memory.
+ */
+export const LONGEST_PART = FULL_LENGTH * 2.5;
+
 /** Length of one full block in the Depository: half a million USDC. */
 export const RESERVE_BLOCK_LENGTH = FULL_LENGTH / 2;
 

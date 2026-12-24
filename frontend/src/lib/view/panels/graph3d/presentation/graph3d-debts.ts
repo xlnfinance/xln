@@ -7,7 +7,7 @@
  */
 
 import * as THREE from 'three';
-import { layAlong, outwardPlace, type BarEndpoint, type GraphWords } from '#lib/network3d/AccountBarRenderer.ts';
+import { brokenBar, layAlong, outwardPlace, type BarEndpoint, type GraphWords } from '#lib/network3d/AccountBarRenderer.ts';
 import type { GraphLabel, GraphSolid } from '#lib/network3d/model/graphLabels.ts';
 import { GRAPH_PALETTE } from '#lib/network3d/model/graphPalette.ts';
 import { solidBlocks } from '#lib/network3d/model/modelParts.ts';
@@ -69,25 +69,27 @@ export function collectGraphDebtEdges(replicas: ReadonlyMap<string, GraphReplica
 }
 
 /** A debt on the table: a red block beside the account of its two banks. */
-export type GraphDebt = AggregatedDebtEdge & { id: string; picture: string; debtor: BarEndpoint; creditor: BarEndpoint; length: number; side: number };
+export type GraphDebt = AggregatedDebtEdge & { id: string; picture: string; debtor: BarEndpoint; creditor: BarEndpoint; length: number; broken: boolean; side: number };
 
 export function placeGraphDebts(options: {
   banks: readonly BarEndpoint[];
   replicas: ReadonlyMap<string, GraphReplicaLike>;
   side: number;
   lengthPerMinor: ReadonlyMap<number, number>;
+  longestPart: number;
 }): GraphDebt[] {
   const { side } = options;
   const bankById = new Map(options.banks.map((bank) => [bank.id, bank]));
   return collectGraphDebtEdges(options.replicas).flatMap((edge): GraphDebt[] => {
     const debtor = bankById.get(edge.debtorId);
     const creditor = bankById.get(edge.creditorId);
-    const length = Number(edge.remaining) * (options.lengthPerMinor.get(edge.tokenId) ?? 0);
+    const wanted = Number(edge.remaining) * (options.lengthPerMinor.get(edge.tokenId) ?? 0);
+    const length = Math.min(wanted, options.longestPart);
     if (!debtor || !creditor || length <= 0.02) return [];
     return [{
-      ...edge, debtor, creditor, length, side,
+      ...edge, debtor, creditor, length, broken: length < wanted, side,
       id: `${edge.debtorId}:${edge.creditorId}:${edge.tokenId}`,
-      picture: JSON.stringify([debtor.position, creditor.position, length, side]),
+      picture: JSON.stringify([debtor.position, creditor.position, length, length < wanted, side]),
     }];
   });
 }
@@ -101,7 +103,8 @@ const debtFrame = ({ debtor, creditor, side }: GraphDebt): { frame: THREE.Group;
 export function drawDebt(debt: GraphDebt): THREE.Object3D {
   const { frame, at } = debtFrame(debt);
   frame.name = 'xln-onchain-debt';
-  const block = solidBlocks({ length: debt.length, depth: debt.side, height: debt.side }, [new THREE.Vector3()], GRAPH_PALETTE.debt);
+  const { length, places } = debt.broken ? brokenBar(debt.length, debt.side) : { length: debt.length, places: [new THREE.Vector3()] };
+  const block = solidBlocks({ length, depth: debt.side, height: debt.side }, places, GRAPH_PALETTE.debt);
   block.position.copy(at);
   frame.add(block);
   return frame;
@@ -127,6 +130,7 @@ export function debtLabel(debt: GraphDebt, words: GraphWords): GraphLabel {
     lines: [
       { text: `${words.nameOf(debt.debtorId)}'s debt to ${words.nameOf(debt.creditorId)}`, tone: 'debt' },
       { text: words.amount(debt.tokenId, debt.remaining), tone: 'debt', strong: true },
+      ...(debt.broken ? [{ text: 'longer than drawn', tone: 'debt' as const }] : []),
     ],
     anchor: at.clone().applyMatrix4(frame.matrix), clear: debt.side * 0.88, place: outwardPlace(frame, at.y), bothSides: true, along, rank: 1,
   };

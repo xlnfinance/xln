@@ -6,9 +6,9 @@ import { accountLabels, layOutAccount } from '../../../../frontend/src/lib/netwo
 import { accountParts } from '../../../../frontend/src/lib/network3d/model/accountParts';
 import { depositorySize, depositorySolids, placeBays, reserveBlockAmount, reserveBlocks } from '../../../../frontend/src/lib/view/panels/graph3d/table/graph3d-depository';
 import { keepBanksApart } from '../../../../frontend/src/lib/view/panels/graph3d/table/graph3d-spacing';
-import { layOutTable, tableLabels, tablePieces, type TableState } from '../../../../frontend/src/lib/view/panels/graph3d/table/graph3d-table';
+import { labelSolids, layOutTable, tableLabels, tablePieces, type TableState } from '../../../../frontend/src/lib/view/panels/graph3d/table/graph3d-table';
 import { createDaylight } from '../../../../frontend/src/lib/view/panels/graph3d/graph3d-renderer';
-import { moneyScale, RESERVE_BLOCK_LENGTH } from '../../../../frontend/src/lib/view/panels/graph3d/graph3d-stage';
+import { LONGEST_PART, moneyScale, RESERVE_BLOCK_LENGTH } from '../../../../frontend/src/lib/view/panels/graph3d/graph3d-stage';
 
 const ALICE = `0x${'a'.repeat(64)}`;
 const HUB = `0x${'b'.repeat(64)}`;
@@ -28,7 +28,7 @@ const layOut = (deltas: Array<ReturnType<typeof delta>>, settings: { barsMode?: 
   { id: ALICE, position: settings.from ?? new THREE.Vector3(-40, 0, 0) },
   { id: HUB, position: settings.to ?? new THREE.Vector3(40, 0, 0) },
   new Map(deltas.map((entry) => [entry.tokenId, entry])),
-  { barsMode: settings.barsMode ?? 'close', lengthPerMinor: scale, side: 4.4, nodeRadius: 4.6, disputed: false },
+  { barsMode: settings.barsMode ?? 'close', lengthPerMinor: scale, longestPart: LONGEST_PART, side: 4.4, nodeRadius: 4.6, disputed: false },
   deriveDelta,
 );
 
@@ -142,7 +142,7 @@ describe('the Depository', () => {
 const bank = (id: string, x: number, y = 0) => ({ id, position: new THREE.Vector3(x, y, 0), profile: { entityId: id }, isFed: false });
 
 const tableState = (fields: Partial<TableState>): TableState => ({
-  banks: [], bankSize: 1, replicas: new Map(), jurisdictions: [], deriveDelta: deriveDelta as never, unit: 1, lengthPerMinor: scale, barsMode: 'close',
+  banks: [], bankSize: 1, replicas: new Map(), jurisdictions: [], deriveDelta: deriveDelta as never, unit: 1, lengthPerMinor: scale, longestPart: LONGEST_PART, barsMode: 'close',
   reserveToken: 1, recorded: true, turned: false, fadeOf: () => 0, subject: null, marks: new Map(), ...fields,
 });
 
@@ -168,6 +168,38 @@ describe('the table', () => {
     expect(tablePieces(table).filter(({ id }) => id.startsWith('debt:'))).toHaveLength(2);
     expect(tableLabels(table, tableWords).filter(({ id }) => id.startsWith('debt:')).map(({ lines }) => lines.map(({ text }) => text).join(' ')))
       .toEqual(["Hub's debt to Alice 200,000", "Hub's debt to Bob 150,000"]);
+  });
+
+  test('a network of five nodes stays within a bound of pieces, whatever credit it carries', () => {
+    // Regression: Custody grants its hubs credit of a hundred billion of each currency. Drawn at the common
+    // scale, the words had seven billion pieces of money to keep off, and the browser tab ran out of memory.
+    const id = (index: number) => `0x${String(index).padStart(2, '0').repeat(32)}`;
+    const [hubs, others] = [[1, 2, 3], Array.from({ length: 14 }, (_, index) => index + 4)];
+    const custody = others[0]!;
+    const accountsOf = (index: number) => new Map(hubs.map((hub) => [id(hub), {
+      state: { deltas: new Map([1, 2].map((tokenId) => {
+        const amount = (index === custody ? 100_000_000_000n : tokenId === 1 ? 2_000_000n : 800n) * 10n ** (tokenId === 1 ? 6n : 18n);
+        return [tokenId, { ...delta({ leftCreditLimit: amount, rightCreditLimit: index === custody ? 0n : amount }), tokenId }];
+      })) },
+    }]));
+    const state = tableState({
+      recorded: false,
+      banks: [...hubs, ...others].map((index) => bank(id(index), index * 200, index < 4 ? 0 : 200)),
+      replicas: new Map(others.map((index) => [`${id(index)}:s`, { entityId: id(index), state: { reserves: new Map(), accounts: accountsOf(index) } }])) as never,
+    });
+    const table = layOutTable(state);
+    expect(table.accounts).toHaveLength(42);
+    for (const { parts } of table.accounts) for (const { tokenId, amount, length, broken } of parts) {
+      // One scale for every account: a bar is as long as its amount, or as long as a bar gets and broken.
+      expect(broken).toBe(length === LONGEST_PART);
+      if (!broken) expect(length).toBeCloseTo(Number(amount) * scale.get(tokenId)!, 9);
+    }
+    expect(labelSolids(table).length).toBeLessThan(4_000);
+
+    // The amount stays exact, and only a broken bar says so.
+    const said = tableLabels(table, { ...tableWords, nameOf: (bankId) => bankId, everyPart: true })
+      .filter(({ id: label }) => label.startsWith('account:') && label.includes(':1:')).map(({ lines }) => lines.map(({ text }) => text).join(' '));
+    expect(new Set(said)).toEqual(new Set(['unused credit 2,000,000', 'unused credit 100,000,000,000 longer than drawn']));
   });
 
   test('every network has a box of its own behind its banks, and two never overlap', () => {

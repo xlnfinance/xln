@@ -17,7 +17,7 @@ import { changedAccounts } from '../../../../frontend/src/lib/network3d/timeline
 import { deriveNetworkStepMotion, reachedChain } from '../../../../frontend/src/lib/network3d/timeline/networkStepMotion';
 import { parseNetworkTrail, trailNetworkTimelineSource } from '../../../../frontend/src/lib/network3d/timeline/networkTimelineSource';
 import { accountsOf } from '../../../../frontend/src/lib/network3d/timeline/presentationStage';
-import { moneyScale, stageUnit } from '../../../../frontend/src/lib/view/panels/graph3d/graph3d-stage';
+import { LONGEST_PART, moneyScale, stageUnit } from '../../../../frontend/src/lib/view/panels/graph3d/graph3d-stage';
 import { interpolateGraphReplicas } from '../../../../frontend/src/lib/view/panels/graph3d/presentation/graph3d-tween';
 import { reserveBlocks } from '../../../../frontend/src/lib/view/panels/graph3d/table/graph3d-depository';
 import { layOutTable, tablePieces, type Table } from '../../../../frontend/src/lib/view/panels/graph3d/table/graph3d-table';
@@ -36,7 +36,7 @@ const draw = (graph: ReturnType<typeof mergeRuntimeGraphProjections>, replicas: 
   });
   const unit = stageUnit(banks.map(({ position }) => position));
   return layOutTable({
-    banks, bankSize: 1, replicas: replicas as never, deriveDelta: deriveDelta as never, unit, lengthPerMinor: moneyScale(TOKENS, unit, true), barsMode: 'close',
+    banks, bankSize: 1, replicas: replicas as never, deriveDelta: deriveDelta as never, unit, lengthPerMinor: moneyScale(TOKENS, unit, true), longestPart: LONGEST_PART * unit, barsMode: 'close',
     jurisdictions: graph.jMachines.map(({ selected }) => ({ name: selected.name, members: banks.map(({ id }) => id), waiting: [] })),
     reserveToken: 1, recorded: true, turned: false, fadeOf: () => 0, subject: null, marks: new Map(),
   });

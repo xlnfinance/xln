@@ -55,7 +55,7 @@ import { LENS_DEGREES, TABLE_UP, advanceCameraTween, aimAtWindow, currentCameraS
 import { computeStageScaleRuler, interpolateGraphReplicas, type StageScaleRuler } from "./presentation/graph3d-tween";
 import { buildRuntimeGraphProjections } from "./graph3d-runtime-projections";
 import { collectGraphTokenIds } from "./graph3d-actions";
-import { MONEY_SIDE, NODE_RADIUS, moneyScale, stageType, stageUnit } from "./graph3d-stage";
+import { MONEY_SIDE, NODE_RADIUS, LONGEST_PART, moneyScale, stageType, stageUnit } from "./graph3d-stage";
 import { formatLedgerAmount, rcpanAccountsFromReplicas, reservesByEntity, type RcpanAccountView } from "#lib/network3d/timeline/presentationStage.ts";
 export let runtimeFrameEnv: Writable<RuntimeReplica | null>;
 export let runtimeFrameHistory: Writable<EnvSnapshot[]>;
@@ -800,6 +800,7 @@ function tableState(): TableState {
     for (const debt of (replica.state as { debts?: Array<{ tokenId: number }> } | null | undefined)?.debts ?? []) tokenIds.add(debt.tokenId);
   }
   const { width, height } = canvasSize();
+  const moneyUnit = isRecorded() ? unit : unit * settings.portfolioScale / 5000;
   return {
     banks,
     bankSize: entitySizeMultiplier,
@@ -807,7 +808,8 @@ function tableState(): TableState {
     jurisdictions: jurisdictionViews(),
     deriveDelta: (delta, isLeft) => XLN!.deriveDelta(delta, isLeft),
     unit,
-    lengthPerMinor: moneyScale([...tokenIds].map((tokenId) => ({ tokenId, ...tokenOf(tokenId) })), isRecorded() ? unit : unit * settings.portfolioScale / 5000, isRecorded()),
+    lengthPerMinor: moneyScale([...tokenIds].map((tokenId) => ({ tokenId, ...tokenOf(tokenId) })), moneyUnit, isRecorded()),
+    longestPart: LONGEST_PART * moneyUnit,
     barsMode,
     reserveToken: selectedTokenId,
     recorded: isRecorded(),

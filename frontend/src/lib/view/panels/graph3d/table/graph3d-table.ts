@@ -36,6 +36,7 @@ export type TableState = {
   /** One stage unit and the money scale (see graph3d-stage). */
   unit: number;
   lengthPerMinor: ReadonlyMap<number, number>;
+  longestPart: number;
   barsMode: AccountBarSettings['barsMode'];
   /** The token whose reserves the Depository shows. */
   reserveToken: number;
@@ -58,7 +59,7 @@ export type Table = { accounts: AccountLayout[]; debts: GraphDebt[]; depositorie
 function layOutAccounts(state: TableState): AccountLayout[] {
   const bankById = new Map(state.banks.map((bank) => [bank.id, bank]));
   const bars = {
-    barsMode: state.barsMode, lengthPerMinor: state.lengthPerMinor,
+    barsMode: state.barsMode, lengthPerMinor: state.lengthPerMinor, longestPart: state.longestPart,
     side: MONEY_SIDE * state.unit, nodeRadius: NODE_RADIUS * state.unit * state.bankSize,
   };
   return state.banks.flatMap((holder) => (
