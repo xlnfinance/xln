@@ -36,6 +36,8 @@ import type { RuntimeEntityInputsEnvelope } from '../../../runtime/types';
 import type { EntityTx } from '../../../types/entity-tx';
 import { startLocalChain } from '../../helpers/jurisdiction/local-chain';
 
+type LocalChain = Awaited<ReturnType<typeof startLocalChain>>;
+
 export const USDC = 1;
 export const usdc = (whole: number): bigint => BigInt(whole) * 1_000_000n;
 export const MINE = usdc(100);
@@ -43,7 +45,7 @@ export const WETH = 2;
 export const milliWeth = (count: number): bigint => BigInt(count) * 10n ** 15n;
 
 /** What the Hub does with a message before it leaves. `undefined` is silence. */
-export type Mischief = (to: RecoveryActor, message: RuntimeEntityInputsEnvelope) => RuntimeEntityInputsEnvelope | undefined;
+type Mischief = (to: RecoveryActor, message: RuntimeEntityInputsEnvelope) => RuntimeEntityInputsEnvelope | undefined;
 
 export const openEvilStand = async () => {
   const root = mkdtempSync(join(tmpdir(), 'xln-evil-hub-'));
@@ -54,10 +56,28 @@ export const openEvilStand = async () => {
   process.env['XLN_REJECT_FAIL_FAST'] = '0';
   process.env['XLN_DB_PATH'] = root;
   process.env['XLN_RDB_ROOT'] = join(root, 'rdb');
-  const chain = await startLocalChain(31337);
+  const release = (): void => {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    }
+    rmSync(root, { recursive: true, force: true });
+  };
+  let chain: LocalChain | undefined;
+  try {
+    chain = await startLocalChain(31337);
+    // The name of the folder is new every time. A port returns, and with it the store of an earlier stand would.
+    return await buildStand(chain, `evil-hub-${basename(root)}`, release);
+  } catch (error) {
+    chain?.process.kill('SIGKILL');
+    release();
+    throw error;
+  }
+};
+
+const buildStand = async (chain: LocalChain, seed: string, release: () => void) => {
   const { env, jadapter, jurisdiction } = await bootScenario({
     name: 'evil-hub', signerIds: ['1'], storageEnabled: true, rpcUrl: chain.rpcUrl,
-    runtimeReplica: createEmptyEnv(`evil-hub-${chain.rpcUrl}`),
+    runtimeReplica: createEmptyEnv(seed),
   });
   env.state.jReplicas.get(jurisdiction.name)!.rpcs = [jurisdiction.address];
   env.state.timestamp = (await readScenarioJurisdictionUnix(jadapter)) * 1_000;
@@ -238,10 +258,7 @@ export const openEvilStand = async () => {
   const close = async (): Promise<void> => {
     await network.close();
     chain.process.kill('SIGKILL');
-    for (const [name, value] of Object.entries(saved)) {
-      if (value === undefined) delete process.env[name]; else process.env[name] = value;
-    }
-    rmSync(root, { recursive: true, force: true });
+    release();
   };
 
   await act(hub, { type: 'setHubConfig', data: { routingFeePPM: 0, baseFee: 0n } });
