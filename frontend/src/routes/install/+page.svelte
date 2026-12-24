@@ -8,6 +8,7 @@
   import FirstPayment from '#lib/install/FirstPayment.svelte';
   import InstallOptions from '#lib/install/InstallOptions.svelte';
   import { GITHUB_RELEASES_URL, MORE_CHANNELS } from '#lib/install/platforms.ts';
+  import { openWallet } from '#lib/install/open-wallet.ts';
   import QrInstallModal from '#lib/install/QrInstallModal.svelte';
   import RunItYourself from '#lib/install/RunItYourself.svelte';
   import SecurityTradeoffs from '#lib/install/SecurityTradeoffs.svelte';
@@ -22,14 +23,6 @@
   onMount(() => {
     void servesOnlyTestnets().then(answer => { testnet = answer; });
   });
-
-  async function openWallet(): Promise<void> {
-    // Loaded with the click: its chunk carries wallet code that this page does not need.
-    const { resolveWalletShellUrl, savePreferredWalletShell } = await import('#lib/wallet-shells/registry.ts');
-    localStorage.setItem('open', 'true');
-    savePreferredWalletShell('react');
-    window.location.assign(resolveWalletShellUrl('react', window.location.origin));
-  }
 </script>
 
 <svelte:head>

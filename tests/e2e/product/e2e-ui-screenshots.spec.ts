@@ -96,7 +96,7 @@ async function captureOnboardingScreens(
   prefix: string,
 ): Promise<void> {
   const platform = platformFromPrefix(prefix);
-  await page.goto(`${APP_BASE_URL}/install`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`${APP_BASE_URL}/`, { waitUntil: 'domcontentloaded' });
   const wallet = page.getByTestId('landing-open-react');
   await expect(wallet).toBeInViewport();
   await expect(wallet).toHaveAccessibleName('Open test wallet');

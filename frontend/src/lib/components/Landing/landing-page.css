@@ -1,21 +1,36 @@
 /* The front page and its second variant. Colours and type come from site.css. */
-.front .hero > .site-wide:first-child {
+.landing .hero {
+  padding-top: clamp(28px, 4.5vw, 60px);
+}
+
+.landing .hero-words {
   display: grid;
-  grid-template-columns: minmax(0, 1.7fr) minmax(320px, 1fr);
-  gap: 28px 72px;
+  grid-template-columns: minmax(0, 1.75fr) minmax(300px, 1fr);
+  gap: 24px 64px;
   align-items: end;
-  padding-top: clamp(40px, 7vw, 104px);
+  margin-bottom: clamp(28px, 4vw, 48px);
 }
 
-.front .hero h1 {
-  font-size: clamp(42px, 6.6vw, 92px);
-  letter-spacing: -0.045em;
-  line-height: 0.98;
-}
-
-.front .lead p {
+.landing .hero-words p {
   color: var(--ink-2);
-  font-size: 18px;
+  font-size: 17px;
+}
+
+.landing .hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 22px;
+}
+
+.site.landing .hero-actions > * {
+  min-height: 46px;
+}
+
+.landing .hero-words .hero-note {
+  margin-top: 12px;
+  color: var(--ink-3);
+  font-size: 14px;
 }
 
 .front .actions {
@@ -31,33 +46,8 @@
   font-size: 16px;
 }
 
-.front .hero > figure {
-  margin: clamp(40px, 5vw, 72px) 0 0;
-  padding-inline: 16px;
-}
-
-.front figcaption {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 20px;
-  margin-top: 14px;
-  color: var(--ink-2);
-  font-size: 14px;
-}
-
-.front figcaption b {
-  display: inline-block;
-  width: 11px;
-  height: 11px;
-  margin-right: 7px;
-  border-radius: 3px;
-}
-
-.front b.owe { background: var(--owe); }
-
-/* The wallet stands directly below the first screen, on both designs. */
-.front .wallet {
+/* On the second design the wallet stands directly below the first screen. */
+.machine .wallet {
   margin-top: clamp(48px, 6vw, 88px);
 }
 
@@ -82,11 +72,15 @@
   font-size: 15px;
 }
 
-.front .block {
+.landing .block {
+  padding-top: clamp(64px, 7.5vw, 108px);
+}
+
+.machine .block {
   padding-top: clamp(88px, 11vw, 168px);
 }
 
-.front h2 {
+.machine h2 {
   font-size: clamp(32px, 4.4vw, 58px);
   letter-spacing: -0.04em;
   line-height: 1.02;
@@ -224,7 +218,7 @@
 }
 
 @media (max-width: 900px) {
-  .front .hero > .site-wide:first-child,
+  .landing .hero-words,
   .front .facts,
   .front .world,
   .front .notes,
@@ -250,15 +244,17 @@
     flex: 1 1 100%;
   }
 
-  .front .hero > figure {
-    padding-inline: 0;
-  }
-
   .front .doors {
     grid-template-columns: minmax(0, 1fr);
   }
 
   .front .doors a {
     min-height: 0;
+  }
+}
+
+@media (max-width: 640px) {
+  .landing .hero-actions > * {
+    flex: 1 1 100%;
   }
 }

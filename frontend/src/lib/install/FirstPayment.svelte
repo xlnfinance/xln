@@ -1,6 +1,8 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte';
+
   /** Null until the server has named its networks. Texts about test money keep their place meanwhile, but nobody sees them. */
-  let { testnet }: { testnet: boolean | null } = $props();
+  let { testnet, children }: { testnet: boolean | null; children?: Snippet } = $props();
 </script>
 
 <section class="site-wide first" aria-labelledby="first-title">
@@ -38,6 +40,7 @@
     <p>Press <strong>Receive</strong> in your wallet to show a payment QR code. To trade from your wallet, press <strong>Swap</strong>, choose two tokens and check how much you’ll receive after fees.</p>
     <p><strong>Exchange</strong> has a separate balance. Log in with your wallet, deposit funds, then trade. Withdraw to move funds back to your wallet.</p>
   </details>
+  {@render children?.()}
 </section>
 
 <style>
@@ -45,7 +48,7 @@
     padding-top: clamp(64px, 7vw, 104px);
   }
 
-  h2 {
+  section > h2 {
     margin-bottom: 28px;
   }
 
@@ -139,10 +142,6 @@
     margin: 6px 0 0;
     color: var(--ink-2);
     font-size: 15px;
-  }
-
-  .more {
-    padding-bottom: 64px;
   }
 
   .more > details > p {

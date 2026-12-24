@@ -44,7 +44,7 @@
     >
       {#if theme === 'dark'}<Sun size={18} />{:else}<Moon size={18} />{/if}
     </button>
-    <a class="site-button" href="/install">Join xln</a>
+    <a class="site-quiet" href="/install">Join xln</a>
     <details>
       <summary class="site-icon" aria-label="Menu"><Menu size={18} /></summary>
       <nav aria-label="Menu">{@render links()}</nav>

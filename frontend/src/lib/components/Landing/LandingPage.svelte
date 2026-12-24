@@ -1,47 +1,49 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import './landing-page.css';
+  import FirstPayment from '#lib/install/FirstPayment.svelte';
+  import { openWallet } from '#lib/install/open-wallet.ts';
+  import { servesOnlyTestnets } from '#lib/install/site-network.ts';
   import AccountBar from './AccountBar.svelte';
-  import AccountField from './AccountField.svelte';
   import ComparisonTable from './ComparisonTable.svelte';
   import { AGE, ECONOMY, UNPROTECTED } from './economy.ts';
   import Entries from './Entries.svelte';
   import Formulas from './Formulas.svelte';
   import SiteFooter from './SiteFooter.svelte';
   import SiteHeader from './SiteHeader.svelte';
-  import Term from './Term.svelte';
   import type { SiteTheme } from './theme.ts';
   import WalletShot from './WalletShot.svelte';
   import { DOORS, LOAD, STEPS } from './story.ts';
 
   let theme = $state<SiteTheme>('light');
+  /** Null until the server has named its networks. */
+  let testnet = $state<boolean | null>(null);
+
+  onMount(() => {
+    void servesOnlyTestnets().then(answer => { testnet = answer; });
+  });
 </script>
 
-<div class="site front" lang="en">
+<div class="site front landing" lang="en">
   <SiteHeader bind:theme />
 
   <main id="content">
-    <section class="hero" aria-labelledby="title">
-      <div class="site-wide">
+    <section class="hero site-wide" aria-labelledby="title">
+      <div class="hero-words">
         <h1 id="title">A financial operating system for civilization</h1>
-        <div class="lead">
-          <p>Money already lives in accounts between two parties, and xln is an open protocol in which both of them sign the balance. Payments run in parallel, Account by Account, so there is no global limit. The exit is guaranteed by a contract, up to the collateral it holds.</p>
-          <div class="actions">
+        <div>
+          <p>A payment is a signature between you and a hub, so it does not wait for the network. If a hub stops answering, your last signed state pays out what is secured to you.</p>
+          <div class="hero-actions">
             <a class="site-button" href="/install">Join xln</a>
-            <a class="site-quiet" href="/docs">Read the protocol</a>
+            <button type="button" class="site-quiet" data-testid="landing-open-react" aria-describedby={testnet ? 'testnet-start first-steps' : 'first-steps'} onclick={openWallet}>{testnet ? 'Open test wallet' : 'Open wallet'}</button>
           </div>
+          {#if testnet !== false}<p class="hero-note" class:unknown={testnet === null} id="testnet-start">Testnet. Test funds have no real value.</p>{/if}
         </div>
       </div>
-      <figure>
-        <AccountField />
-        <figcaption class="site-wide">Every bar is an Account, and none waits for another. <Term of="collateralized" /> <Term of="unsecured" /> <span><b class="owe"></b>Owed</span></figcaption>
-      </figure>
-      <div class="site-wide wallet"><WalletShot {theme} /></div>
-      <dl class="facts site-wide">
-        <div><dt>No global limit</dt><dd>Accounts work in parallel. A chain is needed only to fund them, to rebalance and to settle a dispute. Each hub has a limit of its own.</dd></div>
-        <div><dt>{LOAD.rate}</dt><dd>{LOAD.conditions}</dd></div>
-        <div><dt>Exit without consent</dt><dd>Your last signed state is enough. The contract pays out what the collateral covers and records the rest as a debt.</dd></div>
-      </dl>
+      <WalletShot {theme} />
     </section>
+
+    <FirstPayment {testnet}><Formulas /></FirstPayment>
 
     <section class="block site-wide world" aria-labelledby="world-title">
       <div>
@@ -75,7 +77,11 @@
         <p>Blockchains stay underneath and do what they are best at. They hold the collateral and act as the court. Everyday changes stay between the two sides.</p>
         <p>Why clauses matter: {UNPROTECTED.text} <a href={UNPROTECTED.url} target="_blank" rel="noopener noreferrer">{UNPROTECTED.source}</a></p>
       </div>
-      <Formulas />
+      <dl class="facts">
+        <div><dt>No global limit</dt><dd>Accounts work in parallel. A chain is needed only to fund them, to rebalance and to settle a dispute. Each hub has a limit of its own.</dd></div>
+        <div><dt>{LOAD.rate}</dt><dd>{LOAD.conditions}</dd></div>
+        <div><dt>Exit without consent</dt><dd>Your last signed state is enough. The contract pays out what the collateral covers and records the rest as a debt.</dd></div>
+      </dl>
     </section>
 
     <section class="block site-wide" id="compare" aria-labelledby="compare-title">
