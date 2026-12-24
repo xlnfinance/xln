@@ -61,7 +61,9 @@ export const prepareDispute = (peer: Party): EntityTx => ({
 
 /** Both ends hold the same signed Account and neither has anything left to say. */
 export const accountsAgree = (userSide: Side, user: Party, hubSide: Side, hub: Party): boolean => {
-  if (!account(userSide.env, user, hub) || !account(hubSide.env, hub, user)) return false;
+  // The first signed frame brings the row of the token. Until both ends hold it there is nothing to compare.
+  const ends = [account(userSide.env, user, hub), account(hubSide.env, hub, user)];
+  if (!ends.every(end => end?.state.deltas.has(TOKEN))) return false;
   const pair = [accountSnapshot(userSide.env, user, hub), accountSnapshot(hubSide.env, hub, user)] as const;
   return pair.every(value => value.height >= 1 && !value.pending && !value.queued) && pair[0].root === pair[1].root;
 };
