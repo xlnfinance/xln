@@ -33,6 +33,13 @@ export const FLOW_GROUPS: readonly FlowGroup[] = [
       'You open an Account with a second hub and give it 50 USDC of credit, and both sides sign.',
       'On a new device the encrypted backup file and the phrase bring back both Accounts and the exact balance.',
     ], ['ui/tests/e2e-production-wallet.spec.ts']),
+    flow('live-walk', 'Walk through the wallet as a new person', [
+      'You register with a name and a hub, keep the automatic protection and take no backup tower.',
+      'You get 100 test USDC and pay 1 USDC to a friend who has just registered too.',
+      'You swap USDC to WETH, then USDC and WETH to the other network, and the WETH back.',
+      'Every swap ends: the new balance is there and no order is left waiting.',
+      'After a reload the balances are the same.',
+    ], ['ui/tests/e2e-live-walk.spec.ts']),
     flow('restore-file', 'Restore a wallet from a backup file', [
       'You download the encrypted backup file and open the wallet page on a new device.',
       'The wallet asks for the file and your phrase, and refuses a damaged file before it saves anything.',

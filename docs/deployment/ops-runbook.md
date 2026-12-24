@@ -88,6 +88,23 @@ returning to the current artifact. Preserve process owners and stores throughout
 records the exact candidate, first failed comparison and its complete explanation.
 This is not a backend rollback procedure or authorization for mainnet activation.
 
+## Hourly walk through the hosted wallet
+
+Every hour the testnet server opens the hosted wallet as a new person does: registration, test money, a
+payment, swaps on one network and between two, a reload. `/status` says in one line how the last walk ended,
+and `/qa#live-walk` shows its steps and video. A failed walk is recorded too. Install it once on the server:
+
+```sh
+cd /root/xln
+bun x playwright install --with-deps chromium   # again after every Playwright upgrade
+systemctl link /root/xln/scripts/operations/xln-live-walk.service
+systemctl enable --now /root/xln/scripts/operations/xln-live-walk.timer
+```
+
+Run `systemctl daemon-reload` after a release that changes these two files. `systemctl start xln-live-walk`
+walks at once and `journalctl -u xln-live-walk` shows the output of the earlier walks, because only the last
+record is kept. Stop it, for example before a planned reset, with `systemctl disable --now xln-live-walk.timer`.
+
 ## Regenerating obsolete testnet stores
 
 The owner-authorized October 17 recovery is recorded in

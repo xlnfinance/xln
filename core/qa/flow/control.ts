@@ -15,7 +15,8 @@ import { decodeFlowIndex, decodeFlowTest, type FlowRun, type FlowSummary, type F
 
 type Command = Readonly<{ argv: readonly string[]; env: Readonly<Record<string, string>>; minutes: number }>;
 
-const LOG_CHARS = 20_000;
+/** The end of what a run printed. Anyone may read a record, so secrets go first. */
+export const keepLog = (text: string): string => redactQaSecretText(text).slice(-20_000);
 /** A release check may hold the machine for hours; the queue is patient and Stop always works. */
 const WAIT_FOR_MACHINE_MS = 6 * 60 * 60_000;
 
@@ -72,7 +73,8 @@ export const flowIds = (target: string): string[] => {
   return flows.map(flow => flow.id);
 };
 
-const writeJson = (path: string, value: unknown): void => {
+/** A reader sees the previous file or the whole new one. */
+export const writeJson = (path: string, value: unknown): void => {
   writeFileSync(`${path}.tmp`, safeStringify(value));
   renameSync(`${path}.tmp`, path);
 };
@@ -90,6 +92,15 @@ const alive = (pid: number): boolean => {
 
 const testDirectories = (directory: string): string[] => readdirSync(directory)
   .filter(name => name.startsWith('test-') && existsSync(join(directory, name, 'test.json')));
+
+/** What the recorder wrote into the directory of a run. In a run that has ended nothing goes on any more. */
+export const readTests = (directory: string, ended: boolean): FlowTest[] => testDirectories(directory)
+  .map(name => decodeFlowTest(readJson(join(directory, name, 'test.json'))))
+  .sort((left, right) => left.startedAt - right.startedAt)
+  .map(test => ended && test.status === 'running' ? {
+    ...test, status: 'failed', steps: test.steps.map(step => step.status === 'running'
+      ? { ...step, status: 'failed', error: 'The browser test ended before this step did.' } : step),
+  } : test);
 
 /**
  * Recordings that show anything of a test whose spec switched its video off. The spec itself is read
@@ -186,17 +197,6 @@ export class FlowControl {
     }
   }
 
-  private readTests(run: FlowRun, ended: boolean): FlowTest[] {
-    const directory = this.directory(run.id);
-    return testDirectories(directory)
-      .map(name => decodeFlowTest(readJson(join(directory, name, 'test.json'))))
-      .sort((left, right) => left.startedAt - right.startedAt)
-      .map(test => ended && test.status === 'running' ? {
-        ...test, status: 'failed', steps: test.steps.map(step => step.status === 'running'
-          ? { ...step, status: 'failed', error: 'The browser test ended before this step did.' } : step),
-      } : test);
-  }
-
   private async execute(run: FlowRun, watch: boolean): Promise<void> {
     run.startedAt = Date.now();
     run.status = 'running';
@@ -208,7 +208,7 @@ export class FlowControl {
         exposed = true;
         this.child?.kill('SIGTERM');
       }
-      run.tests = exposed ? [] : this.readTests(run, ended);
+      run.tests = exposed ? [] : readTests(this.directory(run.id), ended);
       // The output of a hidden test quotes its errors, and an error quotes the screen.
       run.log = exposed || run.tests.some(test => test.hidden)
         ? 'The output is not kept, because a test of this flow switched its video off.' : log;
@@ -221,7 +221,7 @@ export class FlowControl {
     let passed = true;
     for (const command of flowCommands(run.flow, work, watch)) {
       const timer = setInterval(() => { show(false); }, 1_000);
-      passed = await this.start(run, command, work, text => { log = redactQaSecretText(log + text).slice(-LOG_CHARS); })
+      passed = await this.start(run, command, work, text => { log = keepLog(log + text); })
         .finally(() => { clearInterval(timer); });
       if (!passed || exposed || this.stopping) break;
     }

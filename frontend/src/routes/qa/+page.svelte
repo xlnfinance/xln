@@ -49,7 +49,9 @@
 
   async function refresh() {
     try {
-      const next = await read('index.json', decodeFlowIndex) ?? [];
+      // The server keeps its own hourly walk apart from the uploaded runs.
+      const walk = await read('walk.json', decodeFlowRun);
+      const next = [...await read('index.json', decodeFlowIndex) ?? [], ...(walk ? [walk] : [])];
       if (JSON.stringify(next) !== JSON.stringify(runs)) runs = next;
       now = Date.now();
       if (!loaded) first = next.find(item => item.status === 'failed')?.flow ?? next[0]?.flow ?? first;

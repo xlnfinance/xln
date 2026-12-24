@@ -1,0 +1,8 @@
+[Unit]
+Description=Start a walk through the hosted XLN wallet every hour
+
+[Timer]
+OnCalendar=hourly
+
+[Install]
+WantedBy=timers.target

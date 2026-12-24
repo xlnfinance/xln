@@ -28,6 +28,8 @@ test('a published page shows every user flow but cannot start a test', { tag: '@
   await panel.getByRole('link', { name: 'Load tests' }).click();
   await expect(page.getByTestId('qa-recordings')).toBeVisible();
   expect(problems).toEqual([]);
+  await page.goto('/status');
+  await expect(page.getByTestId('last-walk')).toContainText('No walk of a new person through the wallet is recorded yet.');
 });
 
 /** Two recorded runs with real pictures and a real video, in the files the recorder writes. */

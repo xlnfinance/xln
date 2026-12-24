@@ -2,6 +2,7 @@
  * What one recorded run of a flow looks like on disk and on the page. Plain JSON files, no database:
  *   index.json            one summary per flow, the newest run
  *   runs/<id>/run.json    the whole run; pictures and videos sit beside it
+ *   walk.json             the whole last walk through the hosted wallet, written on the server itself
  */
 import {
   requireArray, requireBoolean, requireBoundaryInteger, requireBoundaryRecord, requireString, requireStringArray,
@@ -69,7 +70,7 @@ const oneOf = <T extends string>(value: unknown, allowed: readonly T[]): T => {
 const RUN_ID = '[a-z0-9]+(?:-[a-z0-9]+)*';
 const PICTURE_OR_VIDEO = '[a-z0-9]+(?:[-/][a-z0-9]+)*\\.(?:jpg|webm)';
 /** Everything a reader may ask for, relative to the evidence root. */
-export const EVIDENCE_PATH = new RegExp(`^(?:index\\.json|runs/${RUN_ID}/(?:run\\.json|${PICTURE_OR_VIDEO}))$`);
+export const EVIDENCE_PATH = new RegExp(`^(?:(?:index|walk)\\.json|runs/${RUN_ID}/(?:run\\.json|${PICTURE_OR_VIDEO}))$`);
 
 /** Files are named by the recorder; anything else could point outside the run directory. */
 const file = (value: unknown): string => {

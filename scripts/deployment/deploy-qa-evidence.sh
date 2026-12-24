@@ -22,8 +22,9 @@ done
 [ -f "$LOCAL_ROOT/index.json" ] || { echo "[qa-evidence] nothing recorded in $LOCAL_ROOT" >&2; exit 1; }
 
 # Runs first, then the index that names them, then the runs it no longer names.
+# The server writes the hourly walk (walk.json and runs/walk-*) itself, so that record stays.
 ssh "$REMOTE_HOST" "mkdir -p '$REMOTE_ROOT/runs'"
 rsync "${rsync_opts[@]}" "$LOCAL_ROOT/runs/" "$REMOTE_HOST:$REMOTE_ROOT/runs/"
 rsync "${rsync_opts[@]}" "$LOCAL_ROOT/index.json" "$REMOTE_HOST:$REMOTE_ROOT/index.json"
-rsync "${rsync_opts[@]}" --delete "$LOCAL_ROOT/runs/" "$REMOTE_HOST:$REMOTE_ROOT/runs/"
+rsync "${rsync_opts[@]}" --delete --exclude 'walk-*' "$LOCAL_ROOT/runs/" "$REMOTE_HOST:$REMOTE_ROOT/runs/"
 echo "[qa-evidence] open https://xln.finance/qa"

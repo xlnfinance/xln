@@ -184,6 +184,7 @@ const reactWalletE2eUnits: GateStep[][] = (
     ['React swap cancellation E2E', 'e2e-swap-cancel.spec.ts', 'swap-cancel'],
     ['React cross swap E2E', 'e2e-cross-swap.spec.ts,e2e-cross-swap-weth.spec.ts', 'cross-swap'],
     ['React partial cross swap E2E', 'e2e-cross-swap-partial.spec.ts', 'cross-swap-partial'],
+    ['React live walk E2E', 'e2e-live-walk.spec.ts', 'live-walk'],
     ['React dispute E2E', 'e2e-dispute-finality.spec.ts', 'dispute'],
     [
       'React offline protection E2E',

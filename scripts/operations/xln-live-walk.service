@@ -1,0 +1,24 @@
+# One walk of a new person through the hosted wallet. xln-live-walk.timer starts it every hour.
+# How to install, read and stop it: docs/deployment/ops-runbook.md
+
+[Unit]
+Description=Walk through the hosted XLN wallet as a new person
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# Sets HOME, where Playwright keeps its browser.
+User=root
+WorkingDirectory=/root/xln
+Environment=QA_EVIDENCE_ROOT=/root/xln-qa-evidence
+ExecStart=/root/.local/share/xln/toolchains/bun-1.4.3/bun --no-env-file scripts/qa/live-walk.ts https://xln.finance/ui/
+# The runner ends a walk after ten minutes. This limit is for a runner that hangs itself.
+TimeoutStartSec=15min
+# The hubs on this machine go first.
+Nice=10
+CPUWeight=20
+CPUQuota=200%
+MemoryMax=3G
+# A browser without memory is a failed walk, and the runner must stay to record it.
+OOMPolicy=continue

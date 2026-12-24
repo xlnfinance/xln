@@ -22,6 +22,14 @@ export const pidAlive = (pid: number): boolean => {
   }
 };
 
+/** Locks this file until the process ends, however it ends. False when another holder has it. */
+export const lockUntilExit = (path: string): boolean => {
+  const fd = openSync(path, 'a', 0o600);
+  if (native.symbols.flock(fd, 2 | 4) === 0) return true;
+  closeSync(fd);
+  return false;
+};
+
 /** Serialize metadata changes, including reaping and publication. Never unlink
  * this inode: replacing it would let two callers lock different files. The OS
  * drops the advisory lock when a crashed process closes its descriptors. */

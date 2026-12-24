@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
+  import LastWalk from '#lib/components/QA/LastWalk.svelte';
 
   type HealthResponse = {
     systemOk?: boolean;
@@ -179,6 +180,7 @@
         <p class="alert">Telemetry fetch issue: {loadError}</p>
       {/if}
     </section>
+    <LastWalk />
 
     <section class="grid">
       <article class="card">

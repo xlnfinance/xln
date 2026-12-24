@@ -27,13 +27,17 @@ and a pass here does not clear that ledger.
 
 ## Boundary
 
-Only `bun run qa` and `bun run qa:flow` can start tests. The page server accepts requests from
-its own page on `127.0.0.1` and nothing else. A build contains neither the buttons nor the server,
+Only `bun run qa`, `bun run qa:flow` and `bun run qa:walk` can start tests. The page server accepts requests
+from its own page on `127.0.0.1` and nothing else. A build contains neither the buttons nor the server,
 and the financial production servers have no endpoint that starts, stops or changes a test.
 They only hand out recorded files under `/qa-evidence/`. They do not mount `/api/qa/*`.
 
 `bun run deploy:qa` uploads the recorded flows to `/root/xln-qa-evidence/qa/flows`, outside the
 checkout that a deploy resets. `deploy:qa:dry` lists the files.
+
+`qa:walk` runs one flow, `live-walk`, against a hosted wallet. The testnet server starts it
+[every hour](deployment/ops-runbook.md#hourly-walk-through-the-hosted-wallet) and writes the record itself.
+An upload leaves that record alone, and the page shows the newer one of the two.
 
 ## Credentials
 
@@ -65,6 +69,7 @@ diagnostics. The plain release build has none, and those flows show pictures onl
 | `core/qa/flow/catalog.ts` | Flows and their specs |
 | `core/qa/flow/control.ts` | Queue, commands and evidence of a run |
 | `core/qa/flow/serve.ts` | Loopback endpoints of the page |
+| `scripts/qa/live-walk.ts` | One walk through a hosted wallet and its record `walk.json` |
 | `tests/utils/flow/recorder.mts` | Recording of steps, pictures, videos and machines |
 | `.logs/qa/flows/index.json` | Newest run of each flow |
 | `.logs/qa/flows/runs/<id>/` | `run.json` with its pictures and videos |

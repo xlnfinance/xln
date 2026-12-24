@@ -65,7 +65,7 @@ const suites: Group[] = [
   { name: 'qa-selector', ui: 'unit', files: ['core/__tests__/operations/qa/changed.test.ts'],
     paths: [/^scripts\/qa\/changed\.ts$/] },
   { name: 'qa-flows', ui: 'unit', files: ['core/__tests__/operations/qa/flows.test.ts'],
-    paths: [/^(core\/qa\/flow\/|tests\/utils\/flow\/)/] },
+    paths: [/^(core\/qa\/flow\/|tests\/utils\/flow\/|scripts\/(qa\/live-walk\.ts|operations\/xln-live-walk\.))/] },
   { name: 'growth', ui: 'growth', files: [],
     paths: [mesh, stand, /^core\/(node\/(orchestrator|watchtower)\/|.*\/(local-growth|hub-reach))/] },
 ];

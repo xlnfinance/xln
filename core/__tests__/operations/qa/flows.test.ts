@@ -1,15 +1,19 @@
 import { afterEach, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { closeSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { catalogProblems, FLOW_GROUPS, FLOWS, OTHER_SPECS, SVELTE_SPECS } from '../../../qa/flow/catalog';
 import { exposedTests, flowCommands, flowIds } from '../../../qa/flow/control';
-import { decodeFlowIndex, decodeFlowTest, EVIDENCE_PATH } from '../../../qa/flow/evidence';
+import { decodeFlowIndex, decodeFlowRun, decodeFlowTest, EVIDENCE_PATH } from '../../../qa/flow/evidence';
+import { describeLastWalk } from '../../../qa/flow/last-walk';
 import { createQaServer } from '../../../qa/flow/serve';
 import { safeStringify } from '../../../protocol/serialization';
+import { publishWalk, walkRecord } from '../../../../scripts/qa/live-walk';
 import { describeMachines } from '../../../../tests/utils/flow/recorder.mts';
+import { lockUntilExit } from '../../../../tools/stand/metadata';
 
 const cleanup: (() => void)[] = [];
 afterEach(() => { for (const undo of cleanup.splice(0)) undo(); });
@@ -54,7 +58,7 @@ test('every flow has commands that name each of its specs once', () => {
 });
 
 test('evidence paths and records cannot leave the run directory', () => {
-  for (const path of ['index.json', 'runs/pay-1/run.json', 'runs/pay-1/test-1-0/step-1.jpg']) expect(EVIDENCE_PATH.test(path)).toBe(true);
+  for (const path of ['index.json', 'walk.json', 'runs/pay-1/run.json', 'runs/pay-1/test-1-0/step-1.jpg']) expect(EVIDENCE_PATH.test(path)).toBe(true);
   for (const path of ['../index.json', 'runs/../run.json', 'runs/pay-1/test/../../x.jpg', 'runs/pay-1/test.json', 'index.json?x']) {
     expect(EVIDENCE_PATH.test(path)).toBe(false);
   }
@@ -142,4 +146,90 @@ test('the local server answers only its own page and refuses an unknown flow bef
   }
   expect(await request(port, 'POST', '/__qa/run', own, '{"flows":["../x"],"watch":false}')).toContain('FLOW_ORDER_INVALID');
   expect(readFileSync(join(root, 'index.json'), 'utf8')).toBe('{"runs":[]}');
+});
+
+const HOUR = 60 * 60_000;
+const walkSource = { commit: 'abc', dirty: false, startedAt: Date.UTC(2026, 0, 2, 13, 5) };
+const temporary = (): string => {
+  const directory = mkdtempSync(join(tmpdir(), 'xln-walk-'));
+  cleanup.push(() => rmSync(directory, { recursive: true }));
+  return directory;
+};
+/** What the recorder leaves of a walk that got as far as its payment. */
+const recordedWalk = (directory: string, status: 'running' | 'passed' | 'failed', error = ''): string => {
+  const step = { startMs: 0, durationMs: 1, pictures: [], machines: [], consoleErrors: [], gaps: [] };
+  mkdirSync(join(directory, 'test-1-0'), { recursive: true });
+  writeFileSync(join(directory, 'test-1-0/test.json'), safeStringify({
+    file: 'ui/tests/e2e-live-walk.spec.ts', title: 'Walk', hidden: false, startedAt: 1, durationMs: 2, status, videos: [],
+    steps: [{ ...step, title: 'Open the wallet.', status: 'passed', error: '' }, { ...step, title: 'Pay a friend.', status, error }],
+  }));
+  return directory;
+};
+
+test('a walk that passed, failed, was cut off or never opened a browser leaves a record that says so', () => {
+  const root = temporary();
+  const said = 'The last walk of a new person through the wallet, 2026-01-02 13:05 UTC, ';
+  const now = walkSource.startedAt;
+
+  const passed = walkRecord(recordedWalk(join(root, 'passed'), 'passed'), walkSource, { exitCode: 0, log: '1 passed' });
+  expect(passed).toMatchObject({ id: `walk-${now}`, flow: 'live-walk', wallet: 'react', status: 'passed', step: '' });
+  expect(describeLastWalk(passed, now + 2 * HOUR)).toEqual({ ok: true, text: `${said}passed.` });
+  // A good record that nobody replaces is no good news.
+  expect(describeLastWalk(passed, now + 2 * HOUR + 1)).toEqual({ ok: false, text: `No new walk for more than two hours. ${said}passed.` });
+  expect(walkRecord(join(root, 'passed'), walkSource, { exitCode: 1, log: '' })).toMatchObject({ status: 'failed', step: 'Close the browser.' });
+
+  const failed = walkRecord(recordedWalk(join(root, 'failed'), 'failed', 'Error: The wallet refused.\nOn the screen: No route to a friend\nat ui/tests/a.ts:1'),
+    walkSource, { exitCode: 1, log: '1 failed' });
+  expect(describeLastWalk(failed, now)).toEqual({ ok: false, text: `${said}failed at “Pay a friend.” with these words: No route to a friend` });
+
+  const cutOff = walkRecord(recordedWalk(join(root, 'cut-off'), 'running'), walkSource, { exitCode: 124, log: 'The walk was stopped after 10 minutes.' });
+  expect(cutOff).toMatchObject({ status: 'failed', step: 'Pay a friend.', log: 'The walk was stopped after 10 minutes.' });
+  expect(cutOff.tests[0]?.steps.map(step => step.status)).toEqual(['passed', 'failed']);
+  expect(decodeFlowRun(JSON.parse(safeStringify(cutOff)))).toEqual(cutOff);
+
+  mkdirSync(join(root, 'closed'));
+  const closed = walkRecord(join(root, 'closed'), walkSource, { exitCode: 1, log: 'Running 1 test\n    Error: No browser here\n  1 failed' });
+  expect(describeLastWalk(closed, now).text).toBe(`${said}failed at “Open the browser.” with these words: Error: No browser here`);
+  expect(describeLastWalk(null, now).ok).toBe(false);
+});
+
+test('a new walk replaces the last one at once and touches no other run', () => {
+  const root = join(temporary(), 'flows');
+  const publish = (startedAt: number): void => {
+    const directory = recordedWalk(`${root}-walk`, 'passed');
+    publishWalk(root, directory, walkRecord(directory, { ...walkSource, startedAt }, { exitCode: 0, log: '' }));
+  };
+  const last = (): string => decodeFlowRun(JSON.parse(readFileSync(join(root, 'walk.json'), 'utf8'))).id;
+  mkdirSync(join(root, 'runs/pay-react-1'), { recursive: true });
+  publish(1);
+  publish(2);
+  expect(last()).toBe('walk-2');
+  expect(readdirSync(join(root, 'runs')).sort()).toEqual(['pay-react-1', 'walk-2']);
+  // Whatever stops the next one before its last step, readers keep a whole record.
+  writeFileSync(join(root, 'runs/walk-3'), 'in the way');
+  expect(() => publish(3)).toThrow();
+  expect(last()).toBe('walk-2');
+  expect(readdirSync(join(root, 'runs/walk-2')).sort()).toEqual(['run.json', 'test-1-0']);
+});
+
+test('a second walk ends at once and leaves the record of the first alone', () => {
+  const evidence = temporary();
+  mkdirSync(join(evidence, 'qa/flows-walk/record'), { recursive: true });
+  expect(lockUntilExit(join(evidence, 'qa/flows-walk.lock'))).toBe(true);
+  // A file, because Bun can lose the captured output of a nested Bun.
+  const log = openSync(join(evidence, 'second.log'), 'w');
+  const second = spawnSync(process.execPath, ['scripts/qa/live-walk.ts', 'http://127.0.0.1:9/ui/'], {
+    env: { ...process.env, QA_EVIDENCE_ROOT: evidence }, stdio: ['ignore', log, log],
+  });
+  closeSync(log);
+  expect(readFileSync(join(evidence, 'second.log'), 'utf8')).toContain('LIVE_WALK_ALREADY_RUNNING');
+  expect(second.status).toBe(1);
+  expect(readdirSync(join(evidence, 'qa/flows'))).toEqual([]);
+  expect(readdirSync(join(evidence, 'qa/flows-walk'))).toEqual(['record']);
+});
+
+test('the hourly service runs the same command with the pinned Bun', () => {
+  const { packageManager, scripts } = JSON.parse(readFileSync('package.json', 'utf8')) as { packageManager: string; scripts: Record<string, string> };
+  expect(readFileSync('scripts/operations/xln-live-walk.service', 'utf8'))
+    .toContain(`/toolchains/bun-${packageManager.slice('bun@'.length)}/${scripts['qa:walk']} https://`);
 });

@@ -17,6 +17,7 @@
     "qa:probe": "bun run stand:status && bun run stand:run --reason qa-probe --timeout-ms 90000 -- bun --no-env-file scripts/qa/probe.ts",
     "qa:probe:parity": "bun run stand:status && bun run stand:run --reason qa-probe-parity --timeout-ms 360000 -- bun --no-env-file scripts/qa/probe.ts --parity",
     "qa:flow": "bun --no-env-file core/qa/flow/control.ts",
+    "qa:walk": "bun --no-env-file scripts/qa/live-walk.ts",
     "qa": "cd frontend && XLN_VITE_FORCE_HTTP=1 VITE_QA_CONTROL=1 VITE_DEV_PORT=4183 bun run dev -- --host 127.0.0.1 --port 4183 --strictPort",
     "audit:mainnet": "bun scripts/qa/audit-mainnet.ts",
     "test:cli": "bun tools/checks/check-environment.ts && bun test ./cli/__tests__",
