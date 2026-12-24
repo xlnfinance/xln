@@ -69,10 +69,10 @@ test(
     // Lowering the grant creates a real payout-capacity deficit, not a cancelled claim.
     await page.getByTestId('nav-home').locator('visible=true').first().click();
     await openAccount(page.getByTestId('account-row').first());
-    await page.getByRole('button', { name: 'Extend credit', exact: true }).click();
+    await page.getByTestId('account-extend-credit').click();
     const creditDialog = page.getByTestId('extend-credit-inspector');
     await creditDialog.locator('input').fill('1');
-    await creditDialog.getByRole('button', { name: 'Extend credit', exact: true }).click();
+    await creditDialog.getByTestId('extend-credit-submit').click();
     await expect(creditDialog).toHaveCount(0);
     await expect.poll(async () => (await readAccount(page, parties)).credit).toBe('1000000');
     await flowStep('Open the savings again.');

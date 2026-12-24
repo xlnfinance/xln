@@ -87,7 +87,7 @@ test(
     await expect(wethRail).toHaveAccessibleName(/receive (?:≤ )?\$[1-9]/);
     await flowStep('A new credit line counts only when the hub signed it.');
     const inspector = page.getByTestId('extend-credit-inspector');
-    const extend = inspector.getByRole('button', { name: 'Extend credit', exact: true });
+    const extend = inspector.getByTestId('extend-credit-submit');
     await page.getByTestId('account-extend-credit').click();
     await inspector.getByRole('button', { name: '$1,000', exact: true }).click();
     await expect(inspector.locator('input')).toHaveValue('1000');
@@ -97,6 +97,15 @@ test(
     const { accounts, entityId } = await readWalletCheckpoint(page);
     const row = accounts[0]?.balances.find(balance => balance.tokenId === 1);
     expect(entityId.toLowerCase() === accounts[0]?.leftEntity.toLowerCase() ? row?.rightCreditLimit : row?.leftCreditLimit).toBe('150000000');
+    await flowStep('A line above the limit for all tokens raises both, and says so before it is sent.');
+    await page.getByTestId('account-extend-credit').click();
+    await inspector.locator('input').fill('50100');
+    const together = inspector.getByTestId('credit-over-together');
+    await expect(together).toContainText('from $50,000 to $50,100');
+    await expect(together.getByRole('checkbox')).toBeChecked();
+    await extend.click();
+    await expect(page.getByText('Credit limit set to 50,100.00 USDC')).toBeVisible();
+    await expect(usage).toContainText('$100 / $50,100');
     await flowStep('A line above the own cap is explained before it is sent.');
     await edit.click();
     await form.locator('summary').click();

@@ -10,7 +10,7 @@ import { AccountRuler } from '../components/rcpan/AccountRuler';
 import { SettlementCard } from '../components/account/SettlementCard';
 import { DisputeInProgress } from '../components/account/DisputeInProgress';
 import { ManageSheet, type AccountManagePreview, type OpenPart } from '../components/account/ManageSheet';
-import { manageParts, type ManageTab } from '../components/account/manage-parts';
+import { letOwe, manageParts, type ManageTab } from '../components/account/manage-parts';
 import { FrameHistory } from '../components/account/FrameHistory';
 import { useApp } from '../runtime/store';
 import { hasUsdPrice } from '../runtime/financial/prices';
@@ -120,7 +120,7 @@ export function AccountDetail() {
 				</button>
 				<button type="button" className="btn" disabled={!account || paymentsFrozen} onClick={() => open('extend')} data-testid="account-extend-credit">
 					<Icon name="plus" size={18} />
-					Extend credit
+					{letOwe(label)}
 				</button>
 				{account?.isHub ? (
 					<button type="button" className="btn" disabled={paymentsFrozen} onClick={() => navigate(`/swap?hub=${counterpartyId.toLowerCase()}`)}>

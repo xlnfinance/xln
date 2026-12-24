@@ -37,3 +37,18 @@ button.anatomy-cell { width: 100%; border: 0; border-top: 1px solid var(--line);
 .manage-body form { display: grid; gap: 8px; }
 .manage-body form > * { margin: 0; }
 @media (prefers-reduced-motion: reduce) { .manage-part > button > svg { transition: none; } }
+/* Before the signature: what is owed, the limit now and the part that the new limit adds or takes away. */
+.credit-change { display: grid; gap: 12px; }
+.credit-change-bar { position: relative; height: 16px; overflow: hidden; border-radius: 4px; background: var(--surface-2); }
+.credit-change-bar i { position: absolute; inset-block: 0; left: 0; }
+.credit-change-bar [data-part='kept'] { background: color-mix(in srgb, var(--risk) 24%, var(--surface-2)); }
+.credit-change-bar [data-part='more'] { background: color-mix(in srgb, var(--risk) 60%, var(--surface-2)); }
+.credit-change-bar [data-part='less'] { background: repeating-linear-gradient(120deg, var(--ink-3) 0 1px, transparent 1px 6px); }
+.credit-change-bar [data-part='owed'] { background: var(--risk); }
+.credit-change dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; }
+.credit-change dt { color: var(--ink-2); font-size: 12px; }
+.credit-change dd { margin: 2px 0 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.credit-change dd[data-kind='risk'] { color: var(--risk); }
+.credit-add { display: grid; grid-template-columns: 48px minmax(0, 1fr); align-items: center; gap: 8px; }
+.credit-add > .note { margin: 0; }
+.credit-both { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; }

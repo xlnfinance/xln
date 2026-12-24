@@ -98,6 +98,7 @@ rect.vv-owe { fill: var(--vv-owe); }
 .vv-key .vv-room { background: linear-gradient(var(--vv-credit) 0 0) center / 100% 2px no-repeat; }
 .vv-key .vv-moving { background: repeating-linear-gradient(90deg, transparent 0 2px, var(--vv-secured) 2px 4px); }
 .vv-steps { display: flex; }
+.vv-steps svg { display: block; }
 .vv-legend button { min-width: 24px; height: 24px; margin: 0; padding: 0 6px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; cursor: pointer; }
 @media (hover: hover) { .vv-legend button:hover { background: var(--vv-control); color: var(--ink); } }
 .vv-group { display: grid; grid-template-columns: 392px minmax(0, 1fr); align-items: end; min-height: 24px; margin: 40px 0 12px; }

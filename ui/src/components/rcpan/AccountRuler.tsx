@@ -1,6 +1,7 @@
 import { useState, type ComponentProps } from 'react';
 import { Icon } from '../Icons';
 import { TokenMark } from '../Marks';
+import { letOwe } from '../account/manage-parts';
 import { TokenSection } from '../account/TokenSection';
 import { formatAmount } from '../../runtime/format';
 import { useApp } from '../../runtime/store';
@@ -85,8 +86,8 @@ export function AccountRuler({ wallet, account, active, empty, preview, onQuickA
           receive={bounded === null ? 'unknown' : bounded ? 'estimate' : 'exact'} dispute={{ wallet, accounts: [account], catalog }} testId="account-ruler"
           actions={onQuickAction ? (
             <>
-              <button type="button" className="btn" onClick={() => onQuickAction('extend')}>Credit you give</button>
-              <button type="button" className="btn" onClick={() => onQuickAction('credit')}>Credit you get</button>
+              <button type="button" className="btn" onClick={() => onQuickAction('extend')}>{letOwe(account.label)}</button>
+              <button type="button" className="btn" onClick={() => onQuickAction('credit')}>You may owe {account.label}</button>
             </>
           ) : null}>
           <DisputeEstimate wallet={wallet} account={account} tokens={active} weights={scale.weights} format={usdText} />

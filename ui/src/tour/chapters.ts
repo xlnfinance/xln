@@ -95,7 +95,7 @@ const exercises: Record<string, Exercise> = {
     waiting: 'Waiting for the hub to sign the new limit',
     done: creditRaised,
     instruction:
-      'Open Extend credit and raise the USDC limit by 1. Wait until the hub signs it. The hub may then owe you more; your balance stays the same.',
+      'Press “Let … owe you more” and raise the USDC limit by 1. Wait until the hub signs it. The hub may then owe you more; your balance stays the same.',
   },
   move: {
     path: '/move',

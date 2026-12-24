@@ -148,7 +148,7 @@ async function extendCreditToken(
   const dialog = page.getByTestId('extend-credit-inspector');
   await expect(dialog).toContainText(SWAP_TOKEN_METADATA[tokenId].symbol);
   await dialog.getByPlaceholder('0.00', { exact: true }).fill(amountDisplay);
-  await dialog.getByRole('button', { name: 'Extend credit', exact: true }).click();
+  await dialog.getByTestId('extend-credit-submit').click();
   await expect(dialog).toBeHidden();
 }
 

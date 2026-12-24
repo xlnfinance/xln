@@ -1,16 +1,19 @@
 import { useEffect, useMemo, useState } from 'react';
-import { wholeUsdToTokenAmount } from '@xln/core/jurisdiction/machine/config/usd-reference-rate';
+import { resolveTokenUsdAnchor, wholeUsdToTokenAmount } from '@xln/core/jurisdiction/machine/config/usd-reference-rate';
 import { asTokenId } from '@xln/core/protocol/units';
 import { hasDollarRate } from '../../runtime/financial/prices';
-import { amountInputText, formatMoney, parseAmount } from '../../runtime/format';
+import { amountInputText, formatMoney, formatUsdMinor, parseAmount } from '../../runtime/format';
 import { useSubmission } from '../../runtime/hooks';
 import { useApp } from '../../runtime/store';
 import { catalogForDepository, getTokenMeta } from '../../runtime/token-meta';
 import { sendEntityTxs } from '../../runtime/tx';
 import type { AccountView, WalletView } from '../../runtime/views';
 import { tokenChoices } from '../choices';
+import { configuredLimits } from '../rcpan/CreditPolicy';
+import { dollarLimitForLine } from '../rcpan/limits';
 import { OutsideUsdLimit } from '../OutsideUsdLimit';
 import { Picker } from '../Picker';
+import { CreditChange } from './CreditChange';
 import type { AccountManagePreview } from './ManageSheet';
 
 export type SentLimit = { tokenId: number; amount: bigint; text: string };
@@ -30,6 +33,7 @@ export function ExtendCredit({ account, wallet, initialTokenId, onLimits, onSent
   const rawCatalog = useApp(s => s.tokenCatalog);
   const [tokenId, setTokenId] = useState(initialTokenId);
   const [text, setText] = useState('');
+  const [both, setBoth] = useState(true);
   const { busy, submit } = useSubmission<'extend'>();
   const { label, counterpartyId } = account;
   const { chainId, depositoryAddress } = account.doc.state.domain;
@@ -51,13 +55,19 @@ export function ExtendCredit({ account, wallet, initialTokenId, onLimits, onSent
   // A lower line does not take back a debt that exists.
   const loss = line > owed ? line : owed;
   // The own Entity refuses a line above its own cap. Lowering a line is always possible.
-  const lane = account.doc.creditorPolicy?.tokens.find(entry => entry.tokenId === tokenId);
+  const policy = account.doc.creditorPolicy;
+  const lane = policy?.tokens.find(entry => entry.tokenId === tokenId);
   const cap = lane?.hardLimitMinor ?? null;
   const overCap = cap !== null && amount !== null && amount > cap && amount > (lane?.peerCreditLimitMinor ?? 0n);
   // The presets are dollars. A token without a committed rate keeps them as its own amount.
   const inDollars = verified && hasDollarRate(asTokenId(tokenId));
   const presetText = (preset: number): string =>
     inDollars ? amountInputText(wholeUsdToTokenAmount(asTokenId(tokenId), BigInt(preset)), meta.decimals) : String(preset);
+  const added = (preset: number): string =>
+    amountInputText((amount ?? present) + parseAmount(presetText(preset), meta.decimals), meta.decimals);
+  const anchor = resolveTokenUsdAnchor(wallet.frame?.activeEntity?.core?.config.jurisdiction?.usdReferenceTokens, asTokenId(tokenId));
+  const together = policy?.usdCreditLimitMinor ?? null;
+  const newTogether = policy && amount !== null && amount > present ? dollarLimitForLine(policy, tokenId, anchor, amount) : null;
   const money = (value: bigint): string => `${formatMoney(value, meta.decimals)} ${meta.symbol}`;
   const blocked = account.dispute !== 'none';
 
@@ -73,6 +83,13 @@ export function ExtendCredit({ account, wallet, initialTokenId, onLimits, onSent
     const value = parseAmount(text, meta.decimals);
     if (value < 0n) throw new Error('The limit cannot be negative.');
     await sendEntityTxs(wallet.entityId, wallet.signerId, [
+      ...(both && policy && newTogether !== null ? [{
+        type: 'setAccountCreditPolicy' as const,
+        data: {
+          counterpartyEntityId: counterpartyId, ...configuredLimits(policy), usdCreditLimitMinor: newTogether,
+          expectedPolicyFingerprint: policy.policyFingerprint,
+        },
+      }] : []),
       { type: 'extendCredit', data: { counterpartyEntityId: counterpartyId, tokenId, amount: value } },
     ]);
     toast(`Limit of ${money(value)} sent. It counts once ${label} signs it.`);
@@ -81,51 +98,62 @@ export function ExtendCredit({ account, wallet, initialTokenId, onLimits, onSent
 
   return (
     <>
-      <p className="note" data-testid="extend-credit-loss">
-        You let {label} owe you up to {money(line)} without collateral.{' '}
-        {loss > 0n ? `You can lose up to ${money(loss)} if they never pay.` : `You can lose no ${meta.symbol} this way.`}
-      </p>
       <div className="field">
         <span className="field-label">Token</span>
         <Picker label="Token" testId="extend-credit-token" choices={tokenChoices(account.tokens.map(token => token.tokenId), catalog)}
           value={tokenId} onChange={id => { setTokenId(id); setText(''); }} />
       </div>
       <label className="field">
-        <span className="field-head">
-          <span className="field-label">They may owe you up to</span>
-          <span className="note num">now {money(present)}</span>
-        </span>
+        <span className="field-label">New limit without collateral</span>
         <span className="field-row">
           <input className="input big" placeholder="0.00" inputMode="decimal" value={text} onChange={event => setText(event.target.value)} autoFocus />
           <span className="muted">{meta.symbol}</span>
         </span>
       </label>
+      {([['Add', [100, 500, 1_000]], ['Set to', [1_000, 5_000, 10_000]]] as const).map(([what, presets]) => (
+        <div key={what} className="credit-add">
+          <span className="note">{what}</span>
+          <div className="chips">
+            {presets.map(preset => (
+              <button key={preset} type="button" onClick={() => setText(what === 'Add' ? added(preset) : presetText(preset))}>
+                {what === 'Add' ? '+' : ''}{inDollars ? '$' : ''}{preset.toLocaleString('en-US')}
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
+      <CreditChange label={label} owed={owed} present={present} next={amount} money={value => formatMoney(value, meta.decimals)} />
+      <p className="note" data-testid="extend-credit-loss">
+        {loss > 0n ? `You can lose up to ${money(loss)} if ${label} never pays.` : `${label} cannot owe you ${meta.symbol}, so you can lose none here.`}
+      </p>
       {verified ? null : (
         <p className="note issue" role="alert">The network has not confirmed this currency yet. Try again in a moment.</p>
       )}
       {amount !== null && amount < owed ? (
-        <p className="note">{label} already owes you {money(owed)}. That stays owed. A lower line only stops new credit.</p>
+        <p className="note">{label} already owes you {money(owed)}. That stays owed. A lower limit only stops new debt.</p>
       ) : null}
       {overCap && cap !== null ? (
         <p className="note" role="alert" data-testid="credit-over-cap">
           Your own limit for {meta.symbol} in this account is {money(cap)}.{' '}
           <button type="button" className="link" onClick={onLimits}>Change your limits</button>
         </p>
+      ) : newTogether !== null && together !== null ? (
+        <label className="credit-both" data-testid="credit-over-together">
+          <input type="checkbox" checked={both} onChange={event => setBoth(event.target.checked)} />
+          <span>
+            Also raise your limit for all tokens of {label} together from {formatUsdMinor(together)} to {formatUsdMinor(newTogether)}. Without it {label} cannot
+            owe you more than {formatUsdMinor(together)}.
+          </span>
+        </label>
       ) : null}
       <OutsideUsdLimit entityId={wallet.entityId} hubId={counterpartyId} tokenId={tokenId} />
-      <div className="chips">
-        {[1_000, 5_000, 10_000].map(preset => (
-          <button key={preset} type="button" onClick={() => setText(presetText(preset))}>
-            {inDollars ? '$' : ''}{preset.toLocaleString('en-US')}
-          </button>
-        ))}
-      </div>
       <div className="kv">
         <span className="k">Fee</span>
         <span className="v">$0</span>
       </div>
-      <button type="button" className="btn primary wide" disabled={blocked || busy !== null || !commandReady || !verified || !typed || overCap} onClick={() => void extend()}>
-        {busy ? 'Sending…' : 'Extend credit'}
+      <button type="button" className="btn primary wide" disabled={blocked || busy !== null || !commandReady || !verified || !typed || overCap}
+        onClick={() => void extend()} data-testid="extend-credit-submit">
+        {busy ? 'Sending…' : amount === null ? 'Set the new limit' : `${amount < present ? 'Lower the limit to' : 'Raise the limit to'} ${money(amount)}`}
       </button>
     </>
   );

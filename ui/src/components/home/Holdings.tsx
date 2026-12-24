@@ -9,7 +9,7 @@ import { useApp } from '../../runtime/store';
 import { getTokenMeta } from '../../runtime/token-meta';
 import type { AccountView, PlaceRow, WalletView } from '../../runtime/views';
 import { Icon } from '../Icons';
-import { manageHref } from '../account/manage-parts';
+import { letOwe, manageHref } from '../account/manage-parts';
 import { Identicon } from '../Identicon';
 import { CoinMark, TokenMark } from '../Marks';
 import { accountPosition, addPositions, cappedPosition, cashPosition, claimLine, claimPosition, coinPosition, tokenPosition, usdText } from '../rcpan/position';
@@ -109,7 +109,7 @@ export function AccountCard({ wallet, account, sums, shows }: {
           actions={
             <>
               <Link className="btn" to={to} data-testid="account-open">Open {account.label}</Link>
-              {account.dispute === 'none' ? <Link className="btn" to={manageHref(account.counterpartyId, 'extend')} data-testid="account-credit-lines">Credit lines</Link> : null}
+              {account.dispute === 'none' ? <Link className="btn" to={manageHref(account.counterpartyId, 'extend')} data-testid="account-credit-lines">{letOwe(account.label)}</Link> : null}
               <Link className="btn" to={manageHref(account.counterpartyId, 'all')} data-testid="account-manage-open">Manage</Link>
             </>
           }

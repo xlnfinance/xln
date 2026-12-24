@@ -96,9 +96,10 @@ export function ValueLegend() {
     <span className="vv-legend" role="group" aria-label={`Scale of all bars on this screen: this length is ${text}`} data-testid="value-legend">
       <i style={{ width: length(step, perPixel) }} />
       <span className="num" data-testid="value-legend-sum">{text}</span>
+      {/* Magnifiers, not + and −: beside a sum those read as a way to add money. */}
       <span className="vv-steps">
-        <button type="button" aria-label="Shorter bars" title="Shorter bars" onClick={() => setUsdPerPx(nextScale(usdPerPx, true))} data-testid="value-legend-wider">−</button>
-        <button type="button" aria-label="Longer bars" title="Longer bars" onClick={() => setUsdPerPx(nextScale(usdPerPx, false))} data-testid="value-legend-finer">+</button>
+        <button type="button" aria-label="Shorter bars" title="Shorter bars" onClick={() => setUsdPerPx(nextScale(usdPerPx, true))} data-testid="value-legend-wider"><Icon name="zoomOut" size={14} /></button>
+        <button type="button" aria-label="Longer bars" title="Longer bars" onClick={() => setUsdPerPx(nextScale(usdPerPx, false))} data-testid="value-legend-finer"><Icon name="zoomIn" size={14} /></button>
         {scaleMode === 'fixed' ? <button type="button" onClick={() => setScaleMode('auto')} data-testid="value-legend-fit">Fit</button> : null}
       </span>
     </span>

@@ -346,7 +346,7 @@ test(
         .poll(async () => (await directAccountBalance(a, alice.entityId, bob.entityId))?.ownCreditLimit, { ...WAIT, message: 'Alice sees the first credit line' })
         .toBe('50000000');
 
-      await flowStep('Bob opens the line of Alice on Home and presses Credit lines.');
+      await flowStep('Bob opens the line of Alice on Home and presses the button that lets them owe more.');
       await b.getByTestId('nav-home').locator('visible=true').first().click();
       const row = friend(b, alice.entityId);
       await row.locator('.vv-press').first().click();
@@ -355,11 +355,13 @@ test(
       await expect(form.getByTestId('extend-credit-loss')).toContainText('You can lose up to 50.00 USDC');
 
       await flowStep('Bob raises the line to 120 USDC and reads what can be lost.');
+      await form.getByRole('button', { name: '+$100', exact: true }).click();
+      await expect(form.getByTestId('credit-change-new')).toHaveText('150.00');
       await form.locator('input').fill('120');
       await expect(form.getByTestId('extend-credit-loss')).toContainText('You can lose up to 120.00 USDC');
-      await form.getByRole('button', { name: 'Extend credit', exact: true }).click();
+      await form.getByTestId('extend-credit-submit').click();
       await expect(form).toHaveCount(0);
-      await expect(b.getByTestId('manage-tab-extend')).toContainText('120.00 USDC', WAIT);
+      await expect(b.getByTestId('manage-tab-extend')).toContainText('120 USDC', WAIT);
       await expect
         .poll(() => directAccountBalance(b, bob.entityId, alice.entityId), { ...WAIT, message: 'Bob holds the raised line, signed by both' })
         .toMatchObject({ peerCreditLimit: '120000000', signed: '0', pending: false, mempool: 0 });
@@ -368,7 +370,7 @@ test(
       const back = friend(a, bob.entityId);
       await back.locator('.vv-press').first().click();
       await back.getByTestId('account-manage-open').click();
-      await expect(a.getByTestId('manage-tab-credit')).toContainText('120.00 USDC', WAIT);
+      await expect(a.getByTestId('manage-tab-credit')).toContainText('120 USDC', WAIT);
       await a.getByTestId('manage-tab-credit').click();
       await expect(a.getByTestId('credit-ask-person')).toBeVisible();
       expect((await directAccountBalance(a, alice.entityId, bob.entityId))?.ownCreditLimit).toBe('120000000');

@@ -39,6 +39,8 @@ import {
 	Wallet,
 	X,
 	Zap,
+	ZoomIn,
+	ZoomOut,
 } from 'lucide-react';
 
 export const icons = {
@@ -65,6 +67,8 @@ export const icons = {
 	link: Link2,
 	scan: ScanLine,
 	search: Search,
+	zoomIn: ZoomIn,
+	zoomOut: ZoomOut,
 	plus: Plus,
 	arrow: ArrowRight,
 	bolt: Zap,

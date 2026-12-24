@@ -137,7 +137,7 @@ test('a notice of new fees names the asset of its own network, ends on its day a
   }
 });
 
-const wallet = { entityId: '0x11'.padEnd(66, '0'), signerId: '0x11'.padEnd(42, '0'), summaries: [] } as unknown as WalletView;
+const wallet = { name: 'Me', entityId: '0x11'.padEnd(66, '0'), signerId: '0x11'.padEnd(42, '0'), summaries: [] } as unknown as WalletView;
 
 test('an open settlement offers only the step that can still be taken, and names the batch it waits in', async () => {
   ensureDom();
@@ -221,7 +221,7 @@ test('the parts of Manage have the same names for a hub and a person, and the cr
     expect(html).not.toContain('account-inspector');
   }
   const extend = render(person, 'extend');
-  expect(extend).toContain('You let Alice owe you up to 50.00 EURX without collateral. You can lose up to 50.00 EURX if they never pay.');
+  expect(extend).toContain('You can lose up to 50.00 EURX if Alice never pays.');
   // Only the other side can raise the line that it gives, and nobody would see a request in the wallet of a person.
   expect(render(person, 'credit')).toContain('Only Alice can change it');
   expect(render(person, 'credit')).not.toContain('credit-request');

@@ -76,7 +76,7 @@ export function ManageSheet({ account, wallet, part, onPart, startTokenId, onPre
     const first = some[0];
     if (!first) return 'None';
     const meta = getTokenMeta(first.tokenId, catalog);
-    return `${formatMoney(amountOf(first), meta.decimals)} ${meta.symbol}${some.length > 1 ? ` + ${some.length - 1} more` : ''}`;
+    return `${formatMoney(amountOf(first), meta.decimals).replace(/\.00$/, '')} ${meta.symbol}${some.length > 1 ? ` + ${some.length - 1} ${some.length === 2 ? 'token' : 'tokens'}` : ''}`;
   };
   const limit = policy?.usdCreditLimitMinor ?? null;
   const clauses = account.doc.state.subcontracts?.size ?? 0;
@@ -107,7 +107,7 @@ export function ManageSheet({ account, wallet, part, onPart, startTokenId, onPre
     if (id === 'credit') return account.isHub ? <RequestCredit key={tokenId} {...form} initialTokenId={tokenId} /> : (
       <p className="note" data-testid="credit-ask-person">
         This is the most you may owe {label} without collateral. Only {label} can change it. Ask them to open their Account with you and
-        choose “Credit you give” under Manage.
+        choose “{wallet.name} may owe you” under Manage.
       </p>
     );
     if (id === 'limits') return policy ? <CreditPolicy policy={policy} account={account} wallet={wallet} close={close} /> : null;
@@ -231,7 +231,7 @@ function RequestCredit(props: FormProps & {
         style={{ width: '100%' }}
         disabled={account.disputed || busy || !commandReady || meta.verified !== true || !creditText.trim()}
         onClick={() =>
-          void run(`Credit requested. The answer of the bank appears in this account under Manage, Credit ${account.label} gives you`, async () => {
+          void run(`Credit requested. The answer of the bank appears in this account under Manage, You may owe ${account.label}`, async () => {
             if (meta.verified !== true) throw new Error('The network has not confirmed this currency yet. Try again in a moment.');
             const value = parseAmount(creditText, meta.decimals);
             if (value <= 0n) throw new Error('Enter an amount above zero.');

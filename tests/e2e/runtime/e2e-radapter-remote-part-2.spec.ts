@@ -349,7 +349,7 @@ test(
     await page.getByTestId('account-extend-credit').click();
     const creditPanel = page.getByTestId('extend-credit-inspector');
     await creditPanel.getByPlaceholder('0.00').fill('1');
-    await creditPanel.getByRole('button', { name: 'Extend credit', exact: true }).click();
+    await creditPanel.getByTestId('extend-credit-submit').click();
     await expect.poll(() => observed('extendCredit'), { timeout: REMOTE_E2E_WAIT_MS }).toBeDefined();
     const creditCommand = observed('extendCredit');
     if (!creditCommand) throw new Error('CREDIT_COMMAND_NOT_OBSERVED');

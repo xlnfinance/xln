@@ -6,7 +6,7 @@ import type { AccountCreditorEvaluation } from '@xln/core/account/credit-policy/
 import { asTokenId } from '@xln/core/protocol/units';
 import { CreditLimitForm } from './CreditLimitForm';
 import { configuredLimits, isCreditPolicyChangedSinceOpen } from './CreditPolicy';
-import { limitFields, parseLimits, sameLimits } from './limits';
+import { dollarLimitForLine, limitFields, parseLimits, sameLimits } from './limits';
 
 const catalog = [
   { symbol: 'USDC', name: 'USD Coin', tokenId: asTokenId(1), decimals: asTokenDecimals(6) },
@@ -154,4 +154,17 @@ test('the asset caps name the token that the dollar limit does not count', () =>
   expect(html.split('Not counted in your dollar limit')).toHaveLength(2);
   expect(html).toContain('WETH limit');
   expect(html.indexOf('Not counted in your dollar limit')).toBeGreaterThan(html.indexOf('WETH limit'));
+});
+
+test('a higher line needs a higher dollar limit only when the present one would stop it', () => {
+  const usdc = { kind: 'anchored', tokenId: asTokenId(1), decimals: 6, usdMicros: 1_000_000n } as const;
+  const token = (tokenId: number, usdMinor: bigint) =>
+    ({ tokenId, debtMinor: usdMinor, peerCreditLimitMinor: 0n, hardLimitMinor: null, usdMinor });
+  // 100 dollars are owed in the token itself and 250 in another one: only the second stays next to the new line.
+  const policy = { usdCreditLimitMinor: 10_000_000_000n, usdUsedMinor: 350_000_000n, tokens: [token(1, 100_000_000n), token(2, 250_000_000n)] };
+  expect(dollarLimitForLine(policy, 1, usdc, 9_750_000_000n)).toBeNull();
+  expect(dollarLimitForLine(policy, 1, usdc, 9_750_000_001n)).toBe(10_001_000_000n);
+  expect(dollarLimitForLine(policy, 1, usdc, 10_500_000_000n)).toBe(10_750_000_000n);
+  expect(dollarLimitForLine({ ...policy, usdCreditLimitMinor: null }, 1, usdc, 10_500_000_000n)).toBeNull();
+  expect(dollarLimitForLine(policy, 9, { kind: 'unanchored', tokenId: asTokenId(9) }, 10n ** 30n)).toBeNull();
 });

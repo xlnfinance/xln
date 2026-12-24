@@ -75,10 +75,10 @@ test('term loan spends principal, repays partially then fully, and keeps saver m
     await flowStep('The saver leaves no room for incoming money.');
     // Exhaust the saver's incoming capacity without changing the bank's debt.
     await openAccount(page.getByTestId('account-row').first());
-    await page.getByRole('button', { name: 'Extend credit', exact: true }).click();
+    await page.getByTestId('account-extend-credit').click();
     const credit = page.getByTestId('extend-credit-inspector');
     await credit.locator('input').fill('95');
-    await credit.getByRole('button', { name: 'Extend credit', exact: true }).click();
+    await credit.getByTestId('extend-credit-submit').click();
     await expect.poll(async () => (await readAccount(page, lenderIds)).credit).toBe('95000000');
     await home(page);
     await flowStep('The borrower asks for 2 USDC at 2 percent.');
@@ -125,9 +125,9 @@ test('term loan spends principal, repays partially then fully, and keeps saver m
     await home(page);
     await expect(page.getByTestId('home-total')).toContainText('100.00');
     await openAccount(page.getByTestId('account-row').first());
-    await page.getByRole('button', { name: 'Extend credit', exact: true }).click();
+    await page.getByTestId('account-extend-credit').click();
     await credit.locator('input').fill('103');
-    await credit.getByRole('button', { name: 'Extend credit', exact: true }).click();
+    await credit.getByTestId('extend-credit-submit').click();
     await expect.poll(async () => (await readAccount(page, lenderIds)).credit).toBe('103000000');
     // Restored capacity services the original request; no second Close click.
     await expect.poll(async () => (await readPools(page, lenderIds))[0]?.status).toBe('closed');

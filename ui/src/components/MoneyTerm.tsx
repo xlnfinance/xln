@@ -51,10 +51,11 @@ function Meaning({ id, at, text }: { id: string; at: { current: HTMLElement | nu
       const node = box.current;
       const word = at.current?.getBoundingClientRect();
       if (!node || !word) return;
+      // Below the word: what stands over it names the Account that the text is about.
+      const below = word.bottom + 8;
       const { width, height } = node.getBoundingClientRect();
-      const above = word.top - height - 8;
       node.style.left = `${Math.max(12, Math.min(word.left, window.innerWidth - width - 12))}px`;
-      node.style.top = `${above >= 12 ? above : word.bottom + 8}px`;
+      node.style.top = `${below + height + 12 <= window.innerHeight ? below : Math.max(12, word.top - height - 8)}px`;
     };
     place();
     // The browser scrolls to a word that gets the focus, and the explanation follows it.
