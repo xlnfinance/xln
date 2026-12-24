@@ -860,7 +860,7 @@ fn bigint(value: &Value, path: &str) -> Result<BigInt, EntityContextJsonError> {
         }
         text(required(object, "value", path)?, &format!("{path}.value"))?
     };
-    if !canonical_decimal(decimal) {
+    if !xln_rscore_protocol::is_canonical_decimal(decimal) {
         return Err(EntityContextJsonError::InvalidValue(path.into()));
     }
     decimal
@@ -884,21 +884,6 @@ fn positive_bigint(value: &Value, path: &str) -> Result<BigInt, EntityContextJso
     } else {
         Ok(value)
     }
-}
-
-fn canonical_decimal(value: &str) -> bool {
-    value == "0"
-        || value
-            .strip_prefix('-')
-            .unwrap_or(value)
-            .as_bytes()
-            .first()
-            .is_some_and(|first| *first >= b'1' && *first <= b'9')
-            && value
-                .strip_prefix('-')
-                .unwrap_or(value)
-                .bytes()
-                .all(|byte| byte.is_ascii_digit())
 }
 
 fn fixed_hex(value: &Value, bytes: usize, path: &str) -> Result<String, EntityContextJsonError> {

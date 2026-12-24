@@ -1,7 +1,7 @@
 use num_bigint::BigInt;
 use serde_json::{Map, Value};
 use thiserror::Error;
-use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
+use xln_rscore_protocol::{CanonicalNumber, CanonicalValue, is_canonical_decimal};
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum TaggedJsonError {
@@ -23,7 +23,7 @@ const MAX_BIGINT_BITS: u64 = 768;
 const MAX_BIGINT_TEXT: usize = 233;
 
 fn bigint(text: &str) -> Option<BigInt> {
-    if text.len() > MAX_BIGINT_TEXT {
+    if text.len() > MAX_BIGINT_TEXT || !is_canonical_decimal(text) {
         return None;
     }
     let value = text.parse::<BigInt>().ok()?;
@@ -197,6 +197,25 @@ mod tests {
             compute_runtime_component_digest(&canonical).expect("component digest"),
             "0x5fba87ae7a5408467f52d5ed9101e8bce47db5253e624c68cadac676208272bf",
         );
+    }
+
+    /// TS `the amount of a received payment is one canonical decimal text, as in tagged JSON`.
+    #[test]
+    fn a_tagged_bigint_is_one_canonical_decimal_text() {
+        let vectors: Value = serde_json::from_str(include_str!(
+            "../../../../../core/__tests__/rscore/admission-domain-vectors.json"
+        ))
+        .expect("shared vectors");
+        for (name, accepted) in [("canonical", true), ("refused", false)] {
+            for text in vectors["decimal"][name].as_array().expect("texts") {
+                let tagged = serde_json::json!({"__xlnType": "BigInt", "value": text});
+                assert_eq!(
+                    canonical_value_from_tagged_json(&tagged).is_ok(),
+                    accepted,
+                    "{text}"
+                );
+            }
+        }
     }
 
     /// What admission accepts, the storage decoder must read back after a restart.

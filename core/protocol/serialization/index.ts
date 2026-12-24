@@ -75,7 +75,8 @@ const TYPED_ARRAY_CTORS: Record<TypedArrayKind, TypedArrayCtor> = {
 
 const TAGGED_ENVELOPE_KEYS_DEFAULT = ['__xlnType', 'value'] as const;
 const TAGGED_ENVELOPE_KEYS_TYPED_ARRAY = ['__xlnType', 'kind', 'value'] as const;
-const CANONICAL_TAGGED_BIGINT = /^(?:0|-?[1-9][0-9]*)$/;
+/** Two engines hash the same amount, so it has one text: no sign for zero, no leading zero, no hex. */
+export const CANONICAL_DECIMAL = /^(?:0|-?[1-9][0-9]*)$/;
 const CANONICAL_ISO_DATE = /^(?:\d{4}|[+-]\d{6})-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 const hasExactKeys = (record: Record<string, unknown>, allowed: readonly string[]): boolean => {
@@ -219,7 +220,7 @@ const decodeTaggedJson = (value: unknown): unknown => {
   switch (tag) {
     case 'BigInt': {
       const raw = value['value'];
-      if (!hasExactKeys(value, TAGGED_ENVELOPE_KEYS_DEFAULT) || typeof raw !== 'string' || !CANONICAL_TAGGED_BIGINT.test(raw)) {
+      if (!hasExactKeys(value, TAGGED_ENVELOPE_KEYS_DEFAULT) || typeof raw !== 'string' || !CANONICAL_DECIMAL.test(raw)) {
         throw taggedJsonError('BigInt');
       }
       return BigInt(raw);

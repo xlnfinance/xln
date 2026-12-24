@@ -2,7 +2,9 @@ import { describe, expect, test } from 'bun:test';
 
 import { packWireValue, unpackWireValue, type RscoreWireValue } from '../../rscore/client';
 import { decodeEntityOutputForTests } from '../../rscore/entity/round-wire';
+import { deserializeTaggedJson } from '../../protocol/serialization';
 import { decodeWaveOutputForTests, waveOutputRow, waveOutputWireForTests } from '../../rscore/wave-decode';
+import vectors from './admission-domain-vectors.json';
 
 /**
  * Outputs are the part of a wave the runtime acts on outside the account: a
@@ -139,4 +141,20 @@ describe('wave outputs', () => {
       requestedAt: 1_000,
     });
   });
+});
+
+test('the amount of a received payment is one canonical decimal text, as in tagged JSON', () => {
+  const digest = (byte: number) => new Uint8Array(32).fill(byte);
+  const received = (amount: string) => decodeEntityOutputForTests(
+    [2, digest(1), digest(2), digest(1), digest(3), digest(4), 1, amount, null, null, null, 9],
+  );
+  const tagged = (value: string) => deserializeTaggedJson(JSON.stringify({ __xlnType: 'BigInt', value }));
+  for (const text of vectors.decimal.canonical) {
+    expect(received(text)).toMatchObject({ kind: 'htlcReceived', amount: BigInt(text) });
+    expect(tagged(text)).toBe(BigInt(text));
+  }
+  for (const text of vectors.decimal.refused) {
+    expect(() => received(text), text).toThrow('RSCORE_ENTITY_OUTPUT_AMOUNT');
+    expect(() => tagged(text), text).toThrow();
+  }
 });

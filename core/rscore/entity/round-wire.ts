@@ -1,6 +1,7 @@
 /** Closed TypeScript boundary for one resident Rust Entity+Account round. */
 import { getSwapPairOrientation, getSwapPairPolicyForDimensions } from '../../account/utils';
 import type { EntityState } from '../../entity/types';
+import { CANONICAL_DECIMAL } from '../../protocol/serialization';
 import { decodeBase64Bytes } from '../../protocol/serialization/base64';
 import type { EntityInfraContext } from '../../types/entity/infra-context';
 import type { PreparedHtlcEntry } from '../../types/entity/htlc-infra-context';
@@ -173,8 +174,13 @@ const optionalDigest = (value: unknown, length: number, code: string): string | 
 const optionalInteger = (value: unknown, code: string): number | null =>
   value === null ? null : integer(value, code);
 
-const optionalBigint = (value: unknown, code: string): bigint | null =>
-  value === null ? null : BigInt(text(value, code));
+const optionalBigint = (value: unknown, code: string): bigint | null => {
+  if (value === null) return null;
+  const decimal = text(value, code);
+  // `BigInt('')` is 0, so a lost amount would read as a payment of nothing.
+  if (!CANONICAL_DECIMAL.test(decimal)) throw new Error(code);
+  return BigInt(decimal);
+};
 
 const entityOutput = (value: unknown): RscoreEntityOutput => {
   if (!Array.isArray(value) || !Number.isSafeInteger(value[0])) {

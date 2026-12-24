@@ -1,4 +1,8 @@
 {
   "htlcLockTokenZero": "Invalid tokenId: 0",
+  "decimal": {
+    "canonical": ["0", "7", "-7", "1000000000000000000000"],
+    "refused": ["", "-", "+5", "007", "-07", "-0", "1_000", " 5", "0x10"]
+  },
   "gasBumpBps": { "accepted": 9007199254740991, "refused": "9007199254740992" }
 }

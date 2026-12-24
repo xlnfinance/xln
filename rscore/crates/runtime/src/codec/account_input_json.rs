@@ -163,25 +163,12 @@ fn u16_value(
         .map_err(|_| invalid(operation_index, path, "U16_EXCEEDED"))
 }
 
-fn canonical_decimal(value: &str) -> bool {
-    if value == "0" {
-        return true;
-    }
-    let digits = match value.strip_prefix('-') {
-        Some(digits) => digits,
-        None => value,
-    };
-    !digits.is_empty()
-        && !digits.starts_with('0')
-        && digits.bytes().all(|byte| byte.is_ascii_digit())
-}
-
 fn decimal_bigint(
     value: &str,
     operation_index: u64,
     path: &str,
 ) -> Result<BigInt, AccountInputJsonError> {
-    if !canonical_decimal(value) {
+    if !xln_rscore_protocol::is_canonical_decimal(value) {
         return Err(invalid(operation_index, path, "BIGINT_NON_CANONICAL"));
     }
     value

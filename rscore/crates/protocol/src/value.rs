@@ -8,6 +8,16 @@ use crate::rlp::{RlpError, RlpWriter, encode_list, encode_payload};
 /// Largest integer JavaScript can represent without rounding.
 pub const JS_MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
+/// The one text of an integer amount, TS `CANONICAL_DECIMAL`. `str::parse` also reads `+5`, `007` and
+/// `1_000`, which TypeScript refuses.
+pub fn is_canonical_decimal(text: &str) -> bool {
+    let digits = text.strip_prefix('-').unwrap_or(text);
+    text == "0"
+        || (!digits.is_empty()
+            && !digits.starts_with('0')
+            && digits.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
 /// Exact text emitted by JavaScript's canonical Number rendering.
 ///
 /// The text is validated once at the wire boundary and then committed as-is.
