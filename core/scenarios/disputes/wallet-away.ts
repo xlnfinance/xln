@@ -272,21 +272,17 @@ export async function walletAway(runtimeReplica: RuntimeReplica): Promise<Runtim
     await openWallet(alice, aliceClient, await loadEnvFromDB(alice.signer, alice.seed), openedAt * 1_000);
     await openWallet(bob, bobClient, await importRuntimeRecoveryRecording(backup, bob.seed), openedAt * 1_000);
 
-    let timeout = 0;
     for (const [index, { wallet }] of wallets.entries()) {
-      const dispute = () => accountOf(wallet, hub).activeDispute;
-      const staleNonce = kept[index]!.nonce;
-      await runAlone(
-        wallet, () => (dispute()?.selectedCounterNonce ?? 0) > staleNonce, 'the wallet answered with its newer state',
-      );
-      assert(dispute()?.initialNonce === staleNonce, 'the Hub had started with the older state', wallet.env);
-      timeout = Math.max(timeout, dispute()?.disputeTimeout ?? 0);
-    }
-    assert(await readScenarioJurisdictionUnix(hub.adapter) < timeout, 'both answers were in time');
-
-    for (const { wallet } of wallets) {
-      await advanceScenarioPastDisputeTimeout(wallet.env, hub.adapter, timeout + 60);
-      await runAlone(wallet, () => !accountOf(wallet, hub).activeDispute, 'the wallet finished the dispute');
+      const seen = new Map<number, number>();
+      // The Hub signed the newer state as well, and nothing in it waits for a secret: the chain closes on it at once.
+      await runAlone(wallet, () => {
+        const dispute = accountOf(wallet, hub).activeDispute;
+        if (dispute) seen.set(dispute.initialNonce, dispute.disputeTimeout);
+        return !dispute && seen.size > 0;
+      }, 'the wallet ended the dispute with its newer state');
+      const timeout = seen.get(kept[index]!.nonce);
+      if (timeout === undefined) throw new Error(`WALLET_AWAY_OLDER_STATE_NOT_SEEN:${wallet.id}`);
+      assert(await readScenarioJurisdictionUnix(hub.adapter) < timeout, 'the wallet answered in time', wallet.env);
     }
     for (const [index, { wallet }] of wallets.entries()) {
       const received = await hub.adapter.getReserves(wallet.id, TOKEN);

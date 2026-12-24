@@ -167,10 +167,12 @@ export const createRecoveryNetwork = async (
   /** A reopened Runtime takes over the connection of the closed one. */
   const bindPeer = (actor: RecoveryActor, client: RuntimeWsClient) => {
     actor.env.infrastructure ??= {};
-    actor.env.infrastructure.canDeliverEntityInputs = id => id === hub.signer && client.canDeliver();
+    // A wallet that told the Hub it is away sends nothing either: the network is lost in both directions.
+    const connected = (): boolean => client.canDeliver() && route.canDeliver(actor.signer);
+    actor.env.infrastructure.canDeliverEntityInputs = id => id === hub.signer && connected();
     actor.env.infrastructure.directEntityInputsDispatch = (id, envelope, timestamp) => {
       if (id !== hub.signer) throw new Error(`HTLC_RECOVERY_UNEXPECTED_ROUTE:${id}`);
-      return client.sendEntityInputsRaw(id, envelope, timestamp)
+      return connected() && client.sendEntityInputsRaw(id, envelope, timestamp)
         ? deliveryAccepted('P2P_DIRECT_DELIVERED')
         : deliveryDeferred({ outcome: 'deferred', code: 'P2P_DIRECT_RECIPIENT_NOT_READY' });
     };
