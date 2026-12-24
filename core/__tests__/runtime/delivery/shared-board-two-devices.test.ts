@@ -1,13 +1,18 @@
 import { afterEach, expect, setSystemTime, test } from 'bun:test';
+import { computeAddress, getBytes } from 'ethers';
 import * as xln from '../../../runtime';
-import { generateLazyEntityId } from '../../../entity/factory';
 import { createTestEntityImportRuntimeTx } from '../../../qa/entity-creation-fixture';
 import { computeCanonicalEntityConsensusStateHash } from '../../../entity/consensus/state-root';
 import { boardSyncInput, enqueuePeerReadyBoardSync, enqueueRestoredBoardSync } from '../../../runtime/delivery/topology/board-sync';
 import { getEntityLeaderTimeoutMs } from '../../../entity/consensus/leader';
 import { defaultAccountDisputeConfig } from '../../../account/config/dispute-config';
 import { boardNetwork, closeDevices, connect, createDevice, type Device } from '../../helpers/consensus/board-devices';
+import { assertUncoveredAccountParts } from '../../../entity/consensus/authority/account-envelopes';
 import { holdRestoredSeats } from '../../../entity/consensus/authority/member-sync';
+import { encodeBoard, generateLazyEntityId, hashBoard } from '../../../entity/factory';
+import type { EntityState } from '../../../entity/types';
+import { buildSingleSignerHanko } from '../../../hanko/batch';
+import { boardEvent, installEvents, jurisdiction } from '../../helpers/jurisdiction/board-activation';
 import { openBoardBooks, packBoardBooks } from '../../../entity/consensus/authority/board-books';
 import { entityBooksCodec } from '../../../node/storage/recovery/checkpoint';
 import { decodeBinaryPayload, encodeBinaryPayload } from '../../../protocol/serialization/binary-codec';
@@ -371,4 +376,36 @@ test('Account parts that no state root covers must match what the board signed',
   expect(() => open(account => { account.currentFrameHanko = link.frame.hankos![0]!; })).toThrow('BOARD_BOOKS_ACCOUNT_REFUSED:currentFrameHanko');
   expect(() => open(account => { delete account.currentDisputeProofHanko; })).toThrow('BOARD_BOOKS_ACCOUNT_REFUSED:currentDisputeProofHanko');
   expect(() => open(account => { account.currentFrame = { ...account.currentFrame, timestamp: 5 }; })).toThrow('FRAME_HASH');
+}, 60_000);
+
+test('own Hankos of a replaced board count only when the chain named that board', async () => {
+  const { company, desktop } = await signWithoutBackup();
+  const { env } = desktop;
+  const { config, ...state } = replica(desktop, company).state;
+  const account = state.accounts.get(desktop.personal)!;
+  const hash = account.currentFrame.stateHash;
+  const [retired, second, third, madeUp] = [1, 2, 3, 4].map(n => `0x${String(n).repeat(64)}`) as [string, string, string, string];
+  const hashes = [retired, second, third].map(key => {
+    const signer = computeAddress(key).toLowerCase();
+    return hashBoard(encodeBoard({ mode: 'proposer-based', threshold: 1n, validators: [signer], shares: { [signer]: 1n } })).toLowerCase();
+  });
+  const observer: EntityState = { ...state, config: { ...config, jurisdiction } };
+  installEvents(env, observer, [
+    boardEvent('FoundationBootstrapped', hashes[0]!),
+    boardEvent('EntityRegistered', hashes[0]!, { entityId: company }),
+    // Both graces have ended, and the Account still waits for a signature of the latest board.
+    ...[1, 2].map(boardEpoch => boardEvent('BoardActivated', hashes[boardEpoch]!, {
+      entityId: company, height: 2 + boardEpoch, boardEpoch, previousBoardHash: hashes[boardEpoch - 1]!, previousBoardValidUntil: 1,
+    })),
+  ]);
+  const open = (key: string): void => {
+    const { currentDisputeProofHanko: _hanko, currentDisputeHash: _hash, ...rest } = account;
+    assertUncoveredAccountParts(env, { ...observer, accounts: new Map([[desktop.personal, {
+      ...rest,
+      currentFrameHanko: buildSingleSignerHanko(company, hash, getBytes(key)),
+      boardHankoRefreshMigration: { boardEpoch: 2, reason: 'pending' },
+    }]]) } as unknown as EntityState);
+  };
+  open(retired);
+  expect(() => open(madeUp)).toThrow('BOARD_BOOKS_ACCOUNT_REFUSED:currentFrameHanko');
 }, 60_000);

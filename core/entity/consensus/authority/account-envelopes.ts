@@ -9,6 +9,7 @@
  */
 import type { AccountFrame, AccountInput, AccountReplica, AccountTx } from '../../../types/account';
 import type { HankoString } from '../../../types/hanko';
+import type { CertifiedBoardRecord } from '../../../types/entity-board-registry';
 import type { EntityRuntimeContext } from '../../runtime-context';
 import type { EntityState, HashToSign } from '../../types';
 import { assertAccountFrameHash } from '../../../account/consensus/frame/hash';
@@ -21,6 +22,7 @@ import {
 import { accountTxWithoutPostCommitHankos } from '../../../account/settlement/witness-projection';
 import { isValidPeerHankoForHashSync } from '../../../hanko/signing';
 import { verifyCanonicalHanko } from '../../../hanko/claims';
+import { getCertifiedBoardNodeStore, resolveObserverCertifiedBoardRecord } from '../../../jurisdiction/machine/board-registry';
 import { cloneIsolatedAccountInput } from '../../../protocol/state/account-input-clone';
 import { keccakBytesHash } from '../../../protocol/crypto/keccak-text';
 import { compareStableText } from '../../../protocol/serialization';
@@ -129,9 +131,21 @@ const inputHankos = (input: AccountInput): { hanko: HankoString | undefined; has
   ];
 };
 
-const isStructurallyValidOwnHanko = (hanko: HankoString, hash: string, entityId: string): boolean => {
+/** The chain names the last three boards of an Entity. A board before them cannot be checked, only the signatures. */
+const isOwnHankoOfRetiredBoard = (
+  hanko: HankoString,
+  hash: string,
+  entityId: string,
+  record: CertifiedBoardRecord,
+): boolean => {
+  const named = [record.boardHash, record.previousBoardHash, record.previousBoardHash2];
   try {
-    verifyCanonicalHanko({ hanko, digest: hash, expectedTargetEntityId: entityId, validateBoardAuthority: () => true });
+    verifyCanonicalHanko({
+      hanko,
+      digest: hash,
+      expectedTargetEntityId: entityId,
+      validateBoardAuthority: (_, boardHash) => record.boardEpoch >= named.length || named.includes(boardHash),
+    });
     return true;
   } catch {
     return false;
@@ -144,6 +158,7 @@ const isStructurallyValidOwnHanko = (hanko: HankoString, hash: string, entityId:
  * of a board whose grace has ended. Such a Hanko must still be a real one of this Entity.
  */
 export const assertUncoveredAccountParts = (env: EntityRuntimeContext, state: EntityState): void => {
+  const record = resolveObserverCertifiedBoardRecord(state, getCertifiedBoardNodeStore(env), state.entityId);
   for (const [accountId, account] of state.accounts) {
     const refuse = (part: string): never => {
       throw new Error(`BOARD_BOOKS_ACCOUNT_REFUSED:${part}:${accountId}`);
@@ -151,7 +166,7 @@ export const assertUncoveredAccountParts = (env: EntityRuntimeContext, state: En
     const check = (part: string, hanko: HankoString | undefined, hashes: readonly (string | undefined)[], retired: boolean) => {
       if (!hanko || !hashes.some(hash => hash !== undefined && (
         isValidPeerHankoForHashSync(hanko, hash, state.entityId, env, state) ||
-        (retired && isStructurallyValidOwnHanko(hanko, hash, state.entityId))
+        (retired && record !== null && isOwnHankoOfRetiredBoard(hanko, hash, state.entityId, record))
       ))) refuse(part);
     };
     const { currentFrame, pendingFrame, lastOutboundAckFrame, pendingAccountInput } = account;
