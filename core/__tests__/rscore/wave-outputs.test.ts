@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import { packWireValue, unpackWireValue, type RscoreWireValue } from '../../rscore/client';
 import { decodeEntityOutputForTests } from '../../rscore/entity/round-wire';
-import { deserializeTaggedJson } from '../../protocol/serialization';
+import { deserializeTaggedJson, safeStringify } from '../../protocol/serialization';
 import { decodeWaveOutputForTests, waveOutputRow, waveOutputWireForTests } from '../../rscore/wave-decode';
 import vectors from './admission-domain-vectors.json';
 
@@ -148,7 +148,7 @@ test('the amount of a received payment is one canonical decimal text, as in tagg
   const received = (amount: string) => decodeEntityOutputForTests(
     [2, digest(1), digest(2), digest(1), digest(3), digest(4), 1, amount, null, null, null, 9],
   );
-  const tagged = (value: string) => deserializeTaggedJson(JSON.stringify({ __xlnType: 'BigInt', value }));
+  const tagged = (value: string) => deserializeTaggedJson(safeStringify({ __xlnType: 'BigInt', value }));
   for (const text of vectors.decimal.canonical) {
     expect(received(text)).toMatchObject({ kind: 'htlcReceived', amount: BigInt(text) });
     expect(tagged(text)).toBe(BigInt(text));

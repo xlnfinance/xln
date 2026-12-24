@@ -3902,7 +3902,12 @@ mod tests {
         let bump = |value: String| {
             CanonicalValue::Number(CanonicalNumber::parse_js_canonical(&value).expect("number"))
         };
-        let accepted = bump(vectors["gasBumpBps"]["accepted"].to_string());
+        let accepted = bump(
+            vectors["gasBumpBps"]["accepted"]
+                .as_u64()
+                .expect("number")
+                .to_string(),
+        );
         assert!(decoded(vec![("gasBumpBps", accepted)]).is_ok());
         let refused = vectors["gasBumpBps"]["refused"].as_str().expect("text");
         for wrong in [
@@ -3913,6 +3918,18 @@ mod tests {
             ("gasBumpBps", text("5")),
         ] {
             assert!(decoded(vec![wrong.clone()]).is_err(), "{wrong:?}");
+        }
+        // Unsafe, negative, fractional or no number at all: one reason.
+        for wrong in [
+            bump(refused.into()),
+            number(-1),
+            bump("1.5".into()),
+            text("5"),
+        ] {
+            assert_eq!(
+                decoded(vec![("gasBumpBps", wrong)]),
+                Err(invalid("j_broadcast", "gasBumpBps:SAFE_UINT"))
+            );
         }
     }
 

@@ -7,6 +7,8 @@ import {
   commitAccountTransition,
 } from '../../account/state/candidate-overlay';
 import { createDefaultDelta } from '../../account/state/delta';
+import { decodeAccountTx } from '../../account/tx-validation';
+import { LIMITS } from '../../config/constants';
 import { INT512_MAX, INT512_MIN, UINT256_MAX } from '../../protocol/boundary/integer-ranges';
 import { buildAccountProofBody } from '../../protocol/dispute/proof-builder';
 import { hashHtlcSecret } from '../../protocol/htlc/utils';
@@ -135,6 +137,28 @@ describe('storage accepts exactly the Account money domain the live engine commi
     // Whatever admission commits must open again.
     expect(() => validateStorageAccountDocValue(stored!.doc)).not.toThrow();
     expect(result).toMatchObject({ ok: false, rejection: { message: vectors.htlcLockTokenZero } });
+  });
+
+  // Rust twin: a_full_account_still_answers_token_zero_first.
+  test('a full Account still answers token 0 first, and any other token with the limit', async () => {
+    const account = makeAccount(left, right);
+    putTestAccountDelta(account, { ...createDefaultDelta(1), leftCreditLimit: UINT256_MAX, rightCreditLimit: UINT256_MAX });
+    const draft = accountTransitionView(beginAccountTransition(account));
+    const lock = (index: number, tokenId = 1) => {
+      const tx = lockTx(entity(index.toString(16).padStart(2, '0')), tokenId);
+      return handleHtlcLock(draft, { ...tx, data: { ...tx.data, amount: 1n } }, true, ...clock);
+    };
+    for (let index = 1; index <= LIMITS.MAX_ACCOUNT_HTLC_LOCKS; index += 1) expect((await lock(index)).ok).toBe(true);
+    expect(await lock(0x40, 0)).toMatchObject({ ok: false, rejection: { message: vectors.htlcLockTokenZero } });
+    expect(await lock(0x40)).toMatchObject({ ok: false, rejection: { kind: 'htlc_lock_capacity' } });
+  });
+
+  test('every other token outside the domain ends at the reader of a frame', () => {
+    const { tokenId: _, ...data } = lockTx(entity('41')).data;
+    for (const tokenId of [-1, 0.5, 65_536, '1', undefined]) {
+      expect(() => decodeAccountTx({ type: 'htlc_lock', data: { ...data, tokenId } }, 'TX')).toThrow('TX_DATA');
+    }
+    expect(() => decodeAccountTx({ type: 'htlc_lock', data }, 'TX')).toThrow('TX_DATA');
   });
 
   test('one unit past the live domain is still refused as corruption', async () => {

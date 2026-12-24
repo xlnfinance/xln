@@ -200,6 +200,35 @@ fn a_lock_on_token_zero_is_refused_before_it_is_committed() {
     );
 }
 
+/// TS twin: `a full Account still answers token 0 first, and any other token with the limit`.
+#[test]
+fn a_full_account_still_answers_token_zero_first() {
+    let mut full = left_base(100);
+    for index in 1..=32 {
+        let transition = SequentialAccountEngine::apply_with_context(
+            &full,
+            Side::Left,
+            &indexed_lock(index, 1.into()),
+            &execution_context(1_000, 10),
+        )
+        .expect("a lock within the limit");
+        full = transition.candidate().expect("accepted lock").clone();
+    }
+    let mut tx = indexed_lock(33, 1.into());
+    assert_eq!(
+        rejected_message(&full, Side::Left, &tx, 1_000, 10).1,
+        "Too many active HTLC locks: max 32"
+    );
+    let AccountTx::HtlcLock(lock) = &mut tx else {
+        unreachable!("fixture is an HTLC lock")
+    };
+    lock.token_id = TokenId::new(0).expect("wire token");
+    assert_eq!(
+        rejected_message(&full, Side::Left, &tx, 1_000, 10).1,
+        "Invalid tokenId: 0"
+    );
+}
+
 #[test]
 fn lock_amount_rejects_overflow_of_uint256_for_either_direction() {
     let base = left_base(0);
