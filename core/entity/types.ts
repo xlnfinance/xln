@@ -298,6 +298,8 @@ export interface Proposal {
   // Votes: signerId → vote (string for simple votes, object for commented votes)
   votes: Map<string, 'yes' | 'no' | 'abstain' | { choice: 'yes' | 'no' | 'abstain'; comment: string }>;
   created: number; // entity timestamp when proposal was created (deterministic)
+  /** The votes were enough, but the command was refused for this reason. Closed: the next draft of its author replaces it. */
+  refused?: string;
 }
 
 

@@ -25,6 +25,7 @@ import { getAccountPerspective } from '../../account/state/perspective';
 import { queuedTokenDebit } from '../tx/handlers/account/orderbook/same/pass';
 import { getNewPullSlotError, getPullCapacityError } from '../../account/tx/handlers/settlement/pull';
 import { getSignedSettlementWorkspaceTxError } from '../../account/tx/handlers/settlement/transition';
+import { firstSeatSignsAlone } from '../../hanko/codec';
 
 const nestedTxs = (tx: EntityTx): readonly EntityTx[] =>
   tx.type === 'entityCommand'
@@ -346,6 +347,8 @@ export const selectCrossJOpeningAccountProposalTxs = (
  * Registration refuses a leg without room, and the pair's other leg would then wait alone forever.
  * So an intent is materialized only while both legs have capacity and a place beside everything
  * uncommitted and every opening already on its way to registration. The user names the target Hub: an unknown one has no room.
+ * The user's device answers both legs in one step, so that both locks stand or neither does. A board whose first seat
+ * needs another signature cannot: that one comes later, from another device. Such an intent ends unopened, and no Account holds it.
  */
 const createOpeningRoom = (env: EntityRuntimeContext, state: EntityState) => {
   const planned = new Map<string, bigint>();
@@ -367,7 +370,7 @@ const createOpeningRoom = (env: EntityRuntimeContext, state: EntityState) => {
       }
     },
     fits: (route: CrossJurisdictionSwapRoute): boolean => legs(route).every(({ account, payer, tokenId, amount, key, placeKey }) => {
-      if (!account) return false;
+      if (!account || (account.counterpartyFrameHanko && !firstSeatSignsAlone(account.counterpartyFrameHanko))) return false;
       const payerIsLeft = getAccountPerspective(account.state, normalizeEntityRef(payer)).iAmLeft;
       const uncommitted = [...(account.pendingFrame?.accountTxs ?? []), ...account.mempool];
       if (freeOpeningPlaces(account, uncommitted) <= Number(planned.get(placeKey) ?? 0n)) return false;

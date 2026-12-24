@@ -13,6 +13,7 @@ import {
   type CrossJurisdictionSwapSubmitResult,
 } from '../j-submit/api';
 import { assertRuntimeCommandReady } from '../replica/lifecycle';
+import { assertCrossNetworkSwapSigner } from '../../entity/consensus/config-validation';
 import { assertCrossJLocalOwnerCohort, requireCrossJRuntimeTopology } from '../delivery/topology/cross-j-topology';
 
 type RuntimeCommandDependencies = Pick<
@@ -39,6 +40,12 @@ const prepareCrossJurisdictionIntent = (
   }
   const routing = dependencies.getRuntimeOutputRoutingDeps();
   assertCrossJLocalOwnerCohort(env, canonicalRoute, 'user', routing);
+  const { source, target, sourceSignerId: sourceSigner = '', targetSignerId: targetSigner = '' } = canonicalRoute;
+  for (const [entityId, signerId] of [[source.entityId, sourceSigner], [target.counterpartyEntityId, targetSigner]] as const) {
+    const replica = [...env.state.eReplicas.values()].find(candidate =>
+      candidate.entityId.toLowerCase() === entityId.toLowerCase() && candidate.signerId.toLowerCase() === signerId.toLowerCase());
+    if (replica) assertCrossNetworkSwapSigner(replica.state.config, signerId);
+  }
   assertCrossJurisdictionSwapTargetReadyInEnv(env, canonicalRoute);
   // The current cross-chain matcher sizes lots by tokenId alone. Both stacks
   // belong to this wallet, so check their committed units before authorizing.

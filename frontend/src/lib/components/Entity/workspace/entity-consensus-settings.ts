@@ -170,6 +170,7 @@ export const buildEntityConsensusSettingsView = (
     leaderView: state.leaderState?.view ?? 0,
     leaderChangedAtHeight: state.leaderState?.changedAtHeight ?? 0,
     proposals: Array.from(state.proposals.values())
+      .filter(({ refused }) => refused === undefined)
       .map((proposal) => proposalView(proposal, state.config.shares, options))
       .sort((a, b) => b.created - a.created || a.id.localeCompare(b.id)),
     accounts,

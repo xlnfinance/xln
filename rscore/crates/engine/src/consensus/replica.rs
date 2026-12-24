@@ -604,6 +604,14 @@ impl AccountConsensus {
         self.counterparty_frame_hanko.as_deref()
     }
 
+    /// Whether the peer's first seat answers without another signature. An Account without a
+    /// common frame does not tell yet.
+    pub fn peer_signs_alone(&self) -> Result<bool, xln_rscore_hanko::HankoError> {
+        self.counterparty_frame_hanko
+            .as_deref()
+            .map_or(Ok(true), xln_rscore_hanko::first_seat_signs_alone)
+    }
+
     pub fn current_height(&self) -> u64 {
         self.current.as_ref().map_or(0, |frame| frame.frame.height)
     }

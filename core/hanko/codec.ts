@@ -211,6 +211,12 @@ export const decodeHankoEnvelope = (encoded: HankoString): HankoEnvelope => {
   return decodedEnvelopes.set(encoded, decodeHankoEnvelopeUncached(encoded));
 };
 
+/** Whether the first seat of the board that signed decides without another signature. */
+export const firstSeatSignsAlone = (encoded: HankoString): boolean => {
+  const board = decodeHankoEnvelope(encoded).claims.at(-1);
+  return board !== undefined && (board.weights[0] ?? 0n) >= board.threshold;
+};
+
 const decodeHankoEnvelopeUncached = (encoded: HankoString): HankoEnvelope => {
   // One Hanko has one text: hashes and replay checks use it, and Rust prints it in lower case.
   if (typeof encoded !== 'string' || !/^0x(?:[0-9a-f]{2})*$/.test(encoded)) invalidHanko('HANKO_ENVELOPE_HEX_INVALID');

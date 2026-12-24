@@ -1,3 +1,4 @@
+import { BOARD_CHANGE_IS_FINAL } from '../../runtime/financial/ownership-activation';
 import { MAX_BOARD_DIRECTORS, type BoardDirectorDraft } from '../../runtime/financial/boardroom';
 import { shortId } from '../../runtime/format';
 
@@ -106,6 +107,7 @@ export function BoardDraftEditor({
 					</div>
 				))}
 			</div>
+			{onSubmit ? <p className="note" style={{ marginTop: 8 }}>{BOARD_CHANGE_IS_FINAL}</p> : null}
 			<div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 8, flexWrap: 'wrap' }}>
 				<label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
 					<span className="faint">Quorum threshold</span>

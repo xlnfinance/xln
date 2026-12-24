@@ -153,6 +153,29 @@ export const isSingleSignerBoard = (config: ConsensusConfig): boolean => {
   }
 };
 
+/**
+ * Why this signer cannot start a swap between networks for this board, in words for a person, or null.
+ * The device of the signer answers the hub's pair in one step, so that both locks stand or neither does. The hub
+ * writes to the first seat only, and a second signature would come after that step, from another device.
+ */
+export const crossNetworkSwapSignerError = (
+  { shares, threshold, validators: [first = ''] }: ConsensusConfig,
+  signerId: string,
+): string | null => {
+  if ((shares[first] ?? 0n) < threshold) {
+    return 'A swap between networks has to be signed by one person at once. This company needs more than one signature, so it cannot take part in one.';
+  }
+  return first.toLowerCase() === signerId.toLowerCase()
+    ? null
+    : 'Only the first director of a company can sign its swaps between networks.';
+};
+
+/** Refuses before anything is signed or sent. */
+export const assertCrossNetworkSwapSigner = (config: ConsensusConfig, signerId: string): void => {
+  const problem = crossNetworkSwapSignerError(config, signerId);
+  if (problem) throw new Error(problem);
+};
+
 export const calculateQuorumPower = (config: ConsensusConfig, signers: string[]): bigint => {
   const uniqueSigners = new Set<string>();
   return signers.reduce((total, rawSignerId) => {

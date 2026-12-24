@@ -169,6 +169,13 @@ fn finalization() -> FinalDisputeProof {
 }
 
 #[test]
+fn a_step_without_gas_waits_for_a_top_up_like_one_without_a_connection() {
+    assert!(JSubmitError::Transaction("operator-unfunded").is_transient());
+    assert!(JSubmitError::Rpc("timeout".into()).is_transient());
+    assert!(!JSubmitError::Transaction("receipt-reverted").is_transient());
+}
+
+#[test]
 fn finalization_checks_chain_deadline_and_exact_account_identity() {
     use ethabi::Token;
     let finalization = finalization();

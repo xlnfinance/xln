@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { AbiCoder, zeroPadValue } from 'ethers';
 
+import { hashSelfContinuationTx } from '../../../entity/auth/authorization';
+import { assertSignedEntityCommand, buildSignedEntityCommand } from '../../../entity/command';
 import { applyEntityInput } from '../../../entity/consensus';
 import {
   getActivatedFrameConfig,
@@ -11,14 +13,18 @@ import { boardSyncInput } from '../../../runtime/delivery/topology/board-sync';
 import type { ApplyEntityInputContext } from '../../../entity/consensus/input/types';
 import { prepareEntityInputIngress } from '../../../entity/consensus/input/ingress';
 import { encodeBoard, hashBoard } from '../../../entity/factory';
+import { commitEntityFrameCandidateState, createEntityFrameCandidateState } from '../../../entity/state-clone';
 import type { ConsensusConfig, EntityFrame, EntityOutput } from '../../../entity/types';
 import { buildRuntimeRecoveryCheckpointSnapshot } from '../../../node/storage/wal/snapshot';
 import { FailureDispositionError } from '../../../protocol/errors/failure-taxonomy';
 import { closeInfraDb, restoreEnvFromCheckpointSnapshot } from '../../../runtime';
 import { getJEventJurisdictionRef } from '../../../jurisdiction/machine/event-observation';
 import { markLocalJAuthorityRuntimeTx } from '../../../jurisdiction/machine/registration-evidence';
+import { createRuntimeEntityInputBatchContext, type RuntimeEntityInputApplyOptions } from '../../../runtime/admit/entity-input-contract';
+import { drainImmediateCrossJurisdictionOutputs } from '../../../runtime/admit/entity-input-output';
 import { applyRuntimeTx } from '../../../runtime/tx/tx-handlers';
 import type { RuntimeReplica } from '../../../runtime/types';
+import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
 import type { EntityTx } from '../../../types/entity-tx';
 import type { JurisdictionEvent } from '../../../types/jurisdiction-events';
 import {
@@ -59,6 +65,22 @@ const deliverUntilLocked = async (company: Company, labels: string, outputs: rea
 };
 
 const chat = (signerId: string, message: string): EntityTx => ({ type: 'chat', data: { from: signerId, message } });
+
+/** The Runtime of this device hands its seat what an Entity committed for it. Returns what the seat then sends. */
+const handOver = async (
+  node: ReturnType<Company['open']>, sourceEntityId: string, sourceSignerId: string, tx: EntityTx,
+): Promise<EntityOutput[]> => {
+  const { env, replica: { signerId } } = node;
+  const key = `${registeredEntityId}:${signerId}`;
+  env.state.eReplicas.set(key, node.replica);
+  const context = createRuntimeEntityInputBatchContext([]);
+  context.crossJCommandQueue.push({
+    kind: 'entity-txs', sourceEntityId, sourceSignerId, targetEntityId: registeredEntityId, targetSignerId: signerId, entityTxs: [tx],
+  });
+  await drainImmediateCrossJurisdictionOutputs(env, { isReplay: false } as RuntimeEntityInputApplyOptions, context);
+  node.replica = env.state.eReplicas.get(key)!;
+  return context.entityOutbox;
+};
 
 const observeAll = async (company: Company, labels: string, events: readonly JurisdictionEvent[]): Promise<void> => {
   const outputs: EntityOutput[] = [];
@@ -568,6 +590,74 @@ describe('the board of a company comes from its activation on chain', () => {
     expect(c.replica.memberSync).toBeUndefined();
     expect(c.env.state.timestamp).toBe(now + 60_000);
     expectBoard(company, 'C', 1, next);
+  });
+
+  test('after the board grew, the wallet beside the first director still starts the dispute of the other half', async () => {
+    const company = createCompany('activation-sibling-dispute', 1n, { A: 1n });
+    // B leads the new board, so A has to hand the request on.
+    const next = company.board(2n, { B: 1n, A: 1n });
+    const [wallet, sourceHub, targetHub] = [blockHash('41'), blockHash('42'), blockHash('43')];
+    const half = { tokenId: 1, amount: 10n };
+    const pull = { ...half, signedAmount: 10n, fullHash: blockHash('11'), partialRoot: blockHash('22') };
+    const order: CrossJurisdictionSwapRoute = {
+      orderId: 'opened-by-one-director',
+      source: { ...half, jurisdiction: 'source', entityId: wallet, counterpartyEntityId: sourceHub },
+      target: { ...half, jurisdiction: 'target', entityId: targetHub, counterpartyEntityId: registeredEntityId },
+      sourcePull: { ...pull, pullId: 'source' },
+      targetPull: { ...pull, pullId: 'target' },
+      sourceSignerId: company.seat('A'), targetSignerId: company.seat('A'),
+      sourceHubSignerId: company.seat('C'), targetHubSignerId: company.seat('D'),
+      status: 'resting', createdAt: 1, updatedAt: 1,
+    };
+    const [a, b] = (['A', 'B'] as const).map(label => {
+      const node = company.open(label);
+      const state = createEntityFrameCandidateState(node.replica.state);
+      state.crossJurisdictionSwaps!.set(order.orderId, structuredClone(order));
+      node.replica.state = commitEntityFrameCandidateState(state);
+      return node;
+    }) as [ReturnType<Company['open']>, ReturnType<Company['open']>];
+    const request: EntityTx = {
+      type: 'crossJurisdictionForceSiblingDispute', data: { routeId: order.orderId, observedCounterpartyEntityId: sourceHub },
+    };
+
+    const activation = company.activate(company.firstBoard, next);
+    const fromA = await company.observe(a, [activation]);
+    fromA.push(...await handOver(a, wallet, company.seat('A'), request));
+    expect(a.replica.mempool.map(tx => tx.type)).toEqual(['runtimeOutput']);
+    await company.deliver([...fromA, ...await company.observe(b, [activation])]);
+    await company.askAll();
+    await company.say('A', 'the new board is complete');
+
+    for (const { replica: { mempool, state } } of [a, b]) {
+      expect(state.config).toEqual(next);
+      expect(mempool).toEqual([]);
+      // The request and the message: two commands under the signature of A, and none of them was refused.
+      expect(state.entityCommandNonces?.bySigner.get(company.seat('A'))?.nonce).toBe(2n);
+    }
+    // Only the director whom the order names answers for it alone.
+    const byOther = buildSignedEntityCommand(b.env, b.replica.state, company.seat('B'), [request]);
+    expect(() => assertSignedEntityCommand(b.env, b.replica.state, byOther)).toThrow('ENTITY_COMMAND_SIBLING_DISPUTE_AUTHOR_INVALID');
+  });
+
+  test('both seats hold the next work of the company until one frame has done it', async () => {
+    const company = createCompany('activation-next-work', 2n, { A: 1n, B: 1n });
+    const work: EntityTx = { type: 'processHtlcTimeouts', data: {} };
+    const nodes = [company.open('A'), company.open('B')];
+    const outputs: EntityOutput[] = [];
+    for (const node of nodes) {
+      node.replica.state.pendingSelfContinuations = new Map([[hashSelfContinuationTx(work), 1]]);
+      outputs.push(...await company.observe(node, [], 4));
+      outputs.push(...await handOver(node, registeredEntityId, company.seat('A'), work));
+      expect(node.replica.mempool.map(tx => tx.type)).toEqual(['runtimeOutput']);
+    }
+    await company.deliver(outputs);
+    await company.say('B', 'work is done');
+    for (const node of nodes) {
+      // A copy that comes too late is dropped, because the state no longer counts the work.
+      await handOver(node, registeredEntityId, company.seat('A'), work);
+      expect(node.replica.state.pendingSelfContinuations).toBeUndefined();
+      expect(node.replica.mempool).toEqual([]);
+    }
   });
 
   test('a replaced seat refuses a local Cross-swap command instead of stopping its Runtime', async () => {

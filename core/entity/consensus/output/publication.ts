@@ -1,6 +1,7 @@
 import type { EntityTx } from '../../../types/entity-tx';
 import { haltRuntimeFailure } from '../../../protocol/errors/failure-taxonomy';
-import type { EntityOutput } from '../../types';
+import type { EntityOutput, EntityState } from '../../types';
+import { isSelfRuntimeContinuationOutput, runtimeOutputRouteSigner } from '../../auth/authorization';
 import { cloneIsolatedEntityTxs } from '../../state/input-clone';
 import { getAccountOnlyEntityTx } from './envelope';
 
@@ -51,8 +52,6 @@ const requireRawAccountOutput = (
  * AccountInput carries Account Hankos. Every other mutating Entity output is
  * one canonical Runtime output: local targets are applied in this Runtime
  * transition; remote targets enter the committed flat Runtime outbox.
- * One seat of a board sends for all of them. Another seat's device may not even know where
- * the counterparty is, and the leader sends a retained Account frame again when it is needed.
  */
 export const materializeCommittedEntityOutputs = (
   outputs: EntityOutput[],
@@ -92,3 +91,33 @@ export const materializeCommittedEntityOutputs = (
     }],
   }];
 });
+
+/**
+ * What one seat of a board sends after a commit. The emitter sends the Account inputs for all seats: another device may
+ * not even know where the counterparty is, and the leader sends a retained Account frame again when it is needed.
+ * What belongs to an order leaves from the seat that the order names, because the other Entity takes it from no other.
+ * The Entity's next work for itself stays with every seat: a Runtime takes it from nobody but itself, and whoever leads
+ * the next frame must have it.
+ */
+export const materializeSeatOutputs = (
+  outputs: EntityOutput[],
+  state: EntityState,
+  seatId: string,
+  emitterId: string,
+): EntityOutput[] => {
+  const { entityId, config: { validators } } = state;
+  const seat = seatId.trim().toLowerCase();
+  const emitter = emitterId.trim().toLowerCase();
+  if (validators.length === 1) return materializeCommittedEntityOutputs(outputs, entityId, seat, seat === emitter);
+  const onBoard = validators.some(validator => validator.toLowerCase() === seat);
+  return outputs.flatMap((output): EntityOutput[] => {
+    if (isSelfRuntimeContinuationOutput(entityId, output.entityId, output.entityTxs)) {
+      // Every copy has the same bytes, so the frame that does the work takes it out of every queue.
+      return onBoard ? materializeCommittedEntityOutputs([{ ...output, signerId: seat }], entityId, emitter, true) : [];
+    }
+    const { entityTxs } = output;
+    if (!entityTxs?.length) return materializeCommittedEntityOutputs([output], entityId, seat, seat === emitter);
+    const own = entityTxs.filter(tx => (runtimeOutputRouteSigner(state, tx) ?? emitter) === seat);
+    return own.length === 0 ? [] : materializeCommittedEntityOutputs([{ ...output, entityTxs: own }], entityId, seat, true);
+  });
+};

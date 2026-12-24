@@ -497,6 +497,7 @@ test(
       await expect(sheet).toBeHidden({ timeout: 15_000 });
       const account = phone.getByTestId('boardroom-proposal-row');
       await expect(account).toHaveCount(1, { timeout: 20_000 });
+      await expect(account.getByTestId('boardroom-draft-text')).toHaveText(/^Open an account with .*It may owe us up to 500\.00 USDC \(#1\)\.$/);
       await expect(page.getByTestId('account-row')).toHaveCount(0);
       await account.getByTestId('vote-yes').click();
       await phone.getByTestId('nav-home').locator('visible=true').first().click();
@@ -511,8 +512,11 @@ test(
       await page.getByTestId('pay-to').fill(mobile.entityId);
       await page.getByTestId('pay-amount').fill('5');
       await page.getByTestId('pay-submit').click();
-      await openOwnership(phone);
+      await expect(page.getByTestId('board-notice')).toContainText('Your request waits for the yes of other directors. Nothing has been done yet.', { timeout: 20_000 });
+      await phone.getByTestId('board-notice').getByRole('button', { name: 'Read and vote' }).click();
       await expect(account).toHaveCount(1, { timeout: 20_000 });
+      await expect(account.getByTestId('boardroom-draft-text')).toContainText('Pay 5.00 USDC (#1) to ');
+      await expect(account.getByTestId('boardroom-draft-text')).toContainText(mobile.entityId);
       await account.getByTestId('vote-yes').click();
       await phone.getByTestId('nav-home').locator('visible=true').first().click();
       // 2 in reserve and 100 in the Account, minus 5 and the fee of one or two hubs on the way.

@@ -18,7 +18,7 @@ import {
   runLocalPostCommitHooks,
   seedReplicaJHistoryFromCommittedAnchor,
 } from '../j-prefix/prefix-round';
-import { materializeCommittedEntityOutputs } from '../output/publication';
+import { materializeSeatOutputs } from '../output/publication';
 import {
   appendCertifiedEntityFrameLink,
   buildCertifiedEntityFrameLink,
@@ -203,14 +203,7 @@ const attachCommitProofsAndOutputs = async (
       : frame.leader.proposerSignerId;
   const isEmitter =
     emitterId.toLowerCase() === workingReplica.signerId.toLowerCase();
-  entityOutbox.push(
-    ...materializeCommittedEntityOutputs(
-      execution.outputs,
-      execution.state.entityId,
-      workingReplica.signerId,
-      isEmitter,
-    ),
-  );
+  entityOutbox.push(...materializeSeatOutputs(execution.outputs, execution.state, workingReplica.signerId, emitterId));
   if (isEmitter) jOutbox.push(...execution.jOutputs);
 };
 

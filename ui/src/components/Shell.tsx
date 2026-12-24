@@ -16,6 +16,7 @@ import { useExternalWalletSync } from '../runtime/financial/external';
 import { useWallet } from '../runtime/views';
 import { LedgerLayout } from '../Ledger';
 import { boardDeviceStatus, walletScreen } from './wallet-screen';
+import { BoardNotice } from './ownership/BoardNotice';
 import { EntitySwitcher } from './EntitySwitcher';
 import { isNumbered } from '../runtime/financial/ownership';
 import { NetworkRpc } from './Networks';
@@ -109,6 +110,7 @@ export function Shell({ children }: { children: ReactNode }) {
       <WebSecurityBanner chainId={network?.chainId} />
       {config && <JurisdictionBanner wallet={wallet} />}
       <ProtectionNotice />
+      {config && board && <BoardNotice wallet={wallet} board={board} />}
       {/* Asset refresh must not remount the guide and replay its chapter navigation. */}
       <Tour />
       {/* Preserve a flow's draft during refresh/entity changes without showing

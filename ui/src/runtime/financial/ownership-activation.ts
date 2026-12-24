@@ -1,4 +1,16 @@
-import type { PendingBoard } from '@xln/frontend/lib/components/Entity/ownership/ownership-flow';
+import { encodeBoard, hashBoard } from '@xln/core/entity/factory';
+import type { BoardSeats, PendingBoard } from '@xln/frontend/lib/components/Entity/ownership/ownership-flow';
+
+/** The registry cancels a proposal only for a stronger vote than the one that made it, so a board cannot cancel its own. */
+export const BOARD_CHANGE_IS_FINAL =
+	'The board cannot take this change back. Only holders of more than half of the control shares can stop it.';
+
+/** The registry refuses the board that already stands, and the fee is paid by then. */
+export function assertBoardChanges(board: BoardSeats, currentBoardHash: string): void {
+	if (hashBoard(encodeBoard({ mode: 'proposer-based', ...board })) === currentBoardHash.toLowerCase()) {
+		throw new Error('The organization already has exactly this board. Change a person, the votes or their order first.');
+	}
+}
 
 export type TakeoverStatus = {
 	targetEntityId: string;

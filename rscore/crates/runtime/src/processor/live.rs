@@ -1428,7 +1428,7 @@ fn submit_committed_attempt<'tx>(
         Err(error) => {
             let mut result = base();
             result.transaction_hash = broadcast_hash;
-            let transient = matches!(error, JSubmitError::Rpc(_));
+            let transient = error.is_transient();
             let message = truncate_failure(error.to_string());
             result.outcome = if transient {
                 JSubmitResultOutcome::TransientFailure
@@ -1565,7 +1565,7 @@ fn submit_committed_provider_attempt(
         }
         Err(reason) => {
             let mut result = base();
-            let transient = matches!(reason, JSubmitError::Rpc(_));
+            let transient = reason.is_transient();
             let message = truncate_failure(reason.to_string());
             result.outcome = if transient {
                 EntityRegistryActionResultOutcome::TransientFailure
@@ -1699,7 +1699,7 @@ fn submit_committed_governance_attempt(
         }
         Err(reason) => {
             let mut result = base();
-            let transient = matches!(reason, JSubmitError::Rpc(_));
+            let transient = reason.is_transient();
             let message = truncate_failure(reason.to_string());
             result.outcome = if transient {
                 GovernanceResultOutcome::TransientFailure

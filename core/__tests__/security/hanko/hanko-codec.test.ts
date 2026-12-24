@@ -5,6 +5,7 @@ import {
   decodeHankoEnvelope,
   encodeHankoEnvelope,
   encodeSignedHanko,
+  firstSeatSignsAlone,
   packHankoSignatures,
   recoverHankoSignatures,
   unpackHankoSignatures,
@@ -41,6 +42,22 @@ describe('canonical Hanko wire codec', () => {
     });
     expect(entityId).toBe('0xe3d6aa2ac02777d0796e2996d73c3e203011357aff8b877ee86beab827a8e4f0');
     expect(ethers.keccak256(hanko)).toBe('0x2ff6529255ffbfc79b506c9c3dce1a61bf644942ad38b5c1dcbd63617af6173f');
+  });
+
+  test.each([
+    [[1n, 1n], 1n, true],
+    [[1n, 1n], 2n, false],
+    [[1n, 2n], 2n, false],
+    [[2n, 1n], 2n, true],
+  ])('the first seat of a board with votes %p and threshold %p signs alone: %p', (weights, threshold, alone) => {
+    expect(firstSeatSignsAlone(encodeHankoEnvelope({
+      placeholders: [ethers.zeroPadValue('0x01', 32) as `0x${string}`, ethers.zeroPadValue('0x02', 32) as `0x${string}`],
+      packedSignatures: '0x',
+      claims: [{
+        entityId: ethers.zeroPadValue('0x2a', 32) as `0x${string}`, entityIndexes: [0n, 1n], weights, threshold,
+        boardChangeDelay: 0n, controlChangeDelay: 0n, dividendChangeDelay: 0n,
+      }],
+    }))).toBe(alone);
   });
 
   test('round-trips the canonical Solidity tuple including exact Board delays', () => {

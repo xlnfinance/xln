@@ -657,6 +657,48 @@ fn typescript_and_rust_control_board_governance_match_exact_j_intents() {
     }
 }
 
+#[test]
+fn a_person_with_the_majority_of_the_shares_needs_no_record_in_the_registry() {
+    let fixture = fixture();
+    let case = fixture["cases"]
+        .as_array()
+        .expect("cases")
+        .iter()
+        .find(|case| case["name"] == "entityRegistryProposeControlBoard")
+        .expect("governance case");
+    let person = [0x77; 32];
+    let mut state = support::entity_state(2_000);
+    state.entity_id = hex_word(&person);
+    state.certified_board_state = Some(provider_registry(case, true));
+    let kind = EntityTxKind::parse(case["tx"]["type"].as_str().expect("type")).expect("kind");
+    let tx = CanonicalEntityTx::from_frame_projection(kind, canonical(&case["tx"]["data"]))
+        .expect("governance tx");
+    let decoded = decode_local_entity_control_tx(&tx)
+        .expect("decode")
+        .expect("control");
+    let result = apply_local_entity_control_tx(
+        &mut state,
+        decoded,
+        &mut Vec::new(),
+        &authority(case),
+        0,
+        &std::collections::BTreeMap::new(),
+    )
+    .expect("a personal wallet may propose");
+    let EntityJOutput::GovernanceIntent {
+        intent:
+            EntityRegistryGovernanceIntent::ProposeControlBoard {
+                shareholder_entity_id,
+                ..
+            },
+        ..
+    } = &result.j_outputs[0]
+    else {
+        panic!("governance output")
+    };
+    assert_eq!(shareholder_entity_id, &person);
+}
+
 fn activation_batch(event: &Value) -> FinalizedJEventBatch {
     let data = &event["data"];
     let text = |field: &str| data[field].as_str().expect("activation field");

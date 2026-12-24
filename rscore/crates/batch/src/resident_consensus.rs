@@ -1850,6 +1850,8 @@ impl ResidentConsensusEngine {
     }
 
     /// Free places, and what each payer can still lock, once everything uncommitted is taken.
+    /// The user's device answers both legs in one step, so that both locks stand or neither does.
+    /// A board whose first seat needs another signature cannot, so it has no place.
     pub fn cross_j_opening_room(
         &mut self,
         requests: Vec<(AccountId, BTreeSet<(TokenId, Side)>)>,
@@ -1859,7 +1861,14 @@ impl ResidentConsensusEngine {
             let uncommitted = pending
                 .flat_map(|pending| &pending.frame.txs)
                 .chain(account.mempool());
-            let places = free_opening_places(account, uncommitted);
+            let places = if account
+                .peer_signs_alone()
+                .map_err(|error| BatchError::FinancialView(error.to_string()))?
+            {
+                free_opening_places(account, uncommitted)
+            } else {
+                0
+            };
             let room = legs
                 .into_iter()
                 .map(|(token_id, payer)| {

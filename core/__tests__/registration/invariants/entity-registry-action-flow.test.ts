@@ -30,7 +30,7 @@ import {
   applyEntityRegistryActionExecuted,
 } from '../../../entity/tx/j-events-entity-registry-action';
 import { rawEventToJEvents } from '../../../jurisdiction/adapter/events/j-event-payloads';
-import { encodeBoard, hashBoard } from '../../../entity/factory';
+import { encodeBoard, generateLazyEntityId, hashBoard } from '../../../entity/factory';
 import { provisionTestEntityEncryptionKey } from '../../helpers/cross-j';
 import { buildQuorumHanko, verifyHankoForHash } from '../../../hanko/signing';
 import { buildSingleSignerHanko } from '../../../hanko/batch';
@@ -54,6 +54,7 @@ import {
   registerPendingCommittedJOutbox,
   splitJOutboxForDurableSubmit,
 } from '../../../runtime/j-submit/j-submit-state';
+import { classifyJAdapterFailure } from '../../../protocol/errors/j-adapter-failure';
 import { createEmptyEnv } from '../../../runtime';
 import { createJAdapter } from '../../../jurisdiction/adapter';
 import {
@@ -397,6 +398,24 @@ describe('EntityRegistry action flow', () => {
         authority: 'board',
       },
     }, fixture.env)).rejects.toThrow('CONTROL_BOARD_PROPOSAL_BOARD_TARGET_MISMATCH');
+  });
+
+  test('a person who holds most of the CONTROL shares proposes a board as a company does', async () => {
+    const fixture = setup('personal-majority');
+    const { env, signerId, state } = fixture;
+    const targetEntityId = numberedEntityId(3n);
+    installRegisteredTarget(fixture, targetEntityId);
+    // The id of a personal wallet is the hash of its board, so the registry has no record of it.
+    const person = { ...state, entityId: generateLazyEntityId([signerId], 1n).toLowerCase() };
+    const { jOutputs } = await handleEntityRegistryProposeControlBoard(person, {
+      type: 'entityRegistryProposeControlBoard',
+      data: { targetEntityId, board: { threshold: 1n, validators: [signerId], shares: { [signerId]: 1n } }, actionNonce: 1n },
+    }, env);
+    expect(jOutputs?.[0]?.jTxs[0]).toMatchObject({
+      type: 'entityRegistryProposeControlBoard',
+      entityId: person.entityId,
+      data: { targetEntityId, supporterVotes: [{ entityId: person.entityId }], signerId },
+    });
   });
 
   test('restores a pending vote with its comment, rejects a second vote and closes when quorum is unreachable', async () => {
@@ -1105,6 +1124,28 @@ describe('EntityRegistry action flow', () => {
     expect(fixture.replica.entityRegistryActionSubmitState?.terminalFailure?.message)
       .toBe('ERC1155 receiver rejected');
     expect(getNextEntityRegistryActionRetryTimestamp(fixture.env)).toBeNull();
+  });
+
+  test('a release that finds no gas waits for a top-up and is sent again', async () => {
+    const fixture = setup('no-gas');
+    const { env, replica } = fixture;
+    const { pending } = await buildPending(fixture);
+    const [first] = collectDueEntityRegistryActionRuntimeTxs(env, env.state.timestamp);
+    const outbox = applyRetryEntityRegistryActionRuntimeTx(env, first!);
+    registerPendingCommittedJOutbox(env, outbox);
+    const failure = classifyJAdapterFailure(Object.assign(
+      new Error('insufficient funds for intrinsic transaction cost'), { code: 'INSUFFICIENT_FUNDS' },
+    ));
+    expect(failure).toMatchObject({ category: 'transient', code: 'INSUFFICIENT_FUNDS' });
+    expect(classifyJAdapterFailure(new Error('TRON_PREPARED_BROADCAST_FAILED:BANDWITH_ERROR')).category).toBe('transient');
+    applyRecordEntityRegistryActionResultRuntimeTx(env, makeEntityRegistryActionResultRuntimeTx(
+      requireActionJTx(outbox[0]?.jTxs[0]), 'EntityRegistryActions', 'transientFailure',
+      { message: failure.message, adapterFailure: failure },
+    ));
+    expect(replica.entityRegistryActionSubmitState?.terminalFailure).toBeUndefined();
+    const dueAt = getNextEntityRegistryActionRetryTimestamp(env);
+    expect(dueAt).toBe(env.state.timestamp + 60_000);
+    expect(collectDueEntityRegistryActionRuntimeTxs(env, dueAt!).map(tx => tx.data.actionHash)).toEqual([pending.actionHash]);
   });
 
   test('snapshot/restore preserves exact pending intent, local attempt, and durable outbox', async () => {

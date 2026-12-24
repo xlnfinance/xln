@@ -4,6 +4,7 @@ import {
   isSingleSignerBoard,
   isSingleSignerEntity,
 } from '../../../entity/consensus/replica-validation';
+import { crossNetworkSwapSignerError } from '../../../entity/consensus/config-validation';
 import type { ConsensusConfig, EntityState } from '../../../entity/types';
 import { assertRustEngineSingleSignerBoard } from '../../../node/orchestrator/process/hub-engine-plan';
 
@@ -38,6 +39,18 @@ describe('single-signer predicate parity', () => {
 
   test('a validator without a share entry never counts as single-signer', () => {
     expect(isSingleSignerBoard({ ...board({ [A]: 1n }, 1n), shares: {} })).toBe(false);
+  });
+
+  // Both locks of a swap between networks are signed in one step of one device, the one that the hub writes to.
+  test.each<[string, ConsensusConfig, string, RegExp | null]>([
+    ['a person', board({ [A]: 1n }, 1n), A, null],
+    ['the first director who decides alone', board({ [A]: 1n, [B]: 1n }, 1n), A, null],
+    ['the second director', board({ [A]: 1n, [B]: 1n }, 1n), B, /^Only the first director/],
+    ['two signatures', board({ [A]: 1n, [B]: 1n }, 2n), A, /needs more than one signature/],
+  ])('a swap between networks: %s', (_, config, signer, refusal) => {
+    const answer = crossNetworkSwapSignerError(config, signer);
+    if (refusal) expect(answer).toMatch(refusal);
+    else expect(answer).toBeNull();
   });
 
   test('the Rust engine refuses any board that is not single-signer', () => {

@@ -1161,12 +1161,6 @@ fn apply_control_board_proposal(
             "CONTROL_BOARD_PROPOSAL_TARGET_AUTHORITY_MISSING",
         )
     })?;
-    if registry.resolve(&shareholder).is_none() {
-        return Err(invalid(
-            "entityRegistryProposeControlBoard",
-            "CONTROL_BOARD_PROPOSAL_SHAREHOLDER_AUTHORITY_MISSING",
-        ));
-    }
     let chain_id = jurisdiction_chain_id(authority)?;
     let provider = fixed_hex::<20>(
         &jurisdiction_text(authority, "entityRegistryAddress")?,

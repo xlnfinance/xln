@@ -140,6 +140,16 @@ pub fn decode_hanko_envelope(encoded: &[u8]) -> HankoResult<HankoEnvelope> {
     Ok(envelope)
 }
 
+/// Whether the first seat of the board that signed decides without another signature.
+/// TS `firstSeatSignsAlone`.
+pub fn first_seat_signs_alone(encoded: &[u8]) -> HankoResult<bool> {
+    let envelope = decode_hanko_envelope(encoded)?;
+    Ok(envelope.claims.last().is_some_and(|board| {
+        let first = board.weights.first();
+        first.is_some_and(|weight| *weight >= board.threshold)
+    }))
+}
+
 fn assert_canonical_signature(signature: &[u8; 65]) -> HankoResult<()> {
     if signature[64] != 27 && signature[64] != 28 {
         return Err(HankoError::Invalid("HANKO_SIGNATURE_RECOVERY_INVALID"));
@@ -222,4 +232,37 @@ pub fn recover_hanko_signatures(
         });
     }
     Ok(recovered)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::abi::word_from_usize;
+
+    #[test]
+    fn the_first_seat_signs_alone_only_when_its_votes_reach_the_threshold() {
+        for (weights, threshold, alone) in [
+            ([1, 1], 1, true),
+            ([1, 1], 2, false),
+            ([1, 2], 2, false),
+            ([2, 1], 2, true),
+        ] {
+            let encoded = encode_hanko_envelope(&HankoEnvelope {
+                placeholders: vec![word_from_usize(1), word_from_usize(2)],
+                packed_signatures: Vec::new(),
+                claims: vec![WireClaim {
+                    entity_id: word_from_usize(42),
+                    entity_indexes: vec![word_from_usize(0), word_from_usize(1)],
+                    weights: weights.map(word_from_usize).to_vec(),
+                    threshold: word_from_usize(threshold),
+                    board_change_delay: 0,
+                    control_change_delay: 0,
+                    dividend_change_delay: 0,
+                }],
+                member_signatures: Vec::new(),
+            })
+            .expect("board Hanko");
+            assert_eq!(first_seat_signs_alone(&encoded).expect("decoded"), alone);
+        }
+    }
 }

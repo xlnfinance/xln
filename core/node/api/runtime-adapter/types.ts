@@ -326,6 +326,8 @@ export type RuntimeAdapterEntitySummary = {
   label: string;
   height: number;
   isHub?: boolean;
+  /** Drafts of a shared board that this seat has not voted on yet. Absent when there are none. */
+  votesWanted?: number;
   jurisdiction?: {
     name?: string;
     address?: string;

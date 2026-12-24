@@ -54,14 +54,16 @@ const MAX_PENDING_ENTITY_PROPOSALS = LIMITS.MAX_PENDING_PROPOSALS_PER_ENTITY;
 
 export const assertEntityProposalCapacity = (state: EntityState, rawProposer: string): void => {
   const proposer = canonicalEntityBoardSignerId(rawProposer);
+  const existing = Array.from(state.proposals.values())
+    .find(proposal => canonicalEntityBoardSignerId(proposal.proposer) === proposer);
+  // The new draft takes the place of a closed one.
+  if (existing?.refused !== undefined) return;
   if (state.proposals.size >= MAX_PENDING_ENTITY_PROPOSALS) {
     throw rejectFailure(
       'ENTITY_PROPOSAL_PENDING_LIMIT_EXCEEDED',
       `ENTITY_PROPOSAL_PENDING_LIMIT_EXCEEDED:${state.proposals.size}:${MAX_PENDING_ENTITY_PROPOSALS}`,
     );
   }
-  const existing = Array.from(state.proposals.values())
-    .find(proposal => canonicalEntityBoardSignerId(proposal.proposer) === proposer);
   if (existing) {
     throw rejectFailure(
       'ENTITY_PROPOSAL_PROPOSER_PENDING_LIMIT',

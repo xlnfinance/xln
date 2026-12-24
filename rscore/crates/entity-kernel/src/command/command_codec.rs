@@ -25,9 +25,12 @@ fn decode_individual(
     exact_fields(fields, &["type", "data"], "command.tx")?;
     let data = field(fields, "data", "command.tx")?;
     let author_field = match kind {
-        EntityTxKind::Chat => "from",
+        EntityTxKind::Chat => Some("from"),
         EntityTxKind::MaterializeCrossJurisdictionClear
-        | EntityTxKind::MaterializeCrossJurisdictionSwap => "proposerSignerId",
+        | EntityTxKind::MaterializeCrossJurisdictionSwap => Some("proposerSignerId"),
+        // The order names its signer. TypeScript refuses another director
+        // (`assertSiblingDisputeAuthor`), and a board hosted here has one seat.
+        EntityTxKind::CrossJurisdictionForceSiblingDispute => None,
         _ => {
             return Err(invalid(format!(
                 "ENTITY_COMMAND_INDIVIDUAL_TX_UNSUPPORTED:{}",
@@ -35,16 +38,18 @@ fn decode_individual(
             )));
         }
     };
-    let claimed = signer(field(
-        object(data, "command.tx.data")?,
-        author_field,
-        "command.tx.data",
-    )?)?;
-    if claimed != author {
-        return Err(invalid(format!(
-            "ENTITY_COMMAND_AUTHOR_FIELD_MISMATCH:{}.{author_field}:{claimed}:{author}",
-            kind.as_str()
-        )));
+    if let Some(author_field) = author_field {
+        let claimed = signer(field(
+            object(data, "command.tx.data")?,
+            author_field,
+            "command.tx.data",
+        )?)?;
+        if claimed != author {
+            return Err(invalid(format!(
+                "ENTITY_COMMAND_AUTHOR_FIELD_MISMATCH:{}.{author_field}:{claimed}:{author}",
+                kind.as_str()
+            )));
+        }
     }
     let projected = CanonicalEntityTx::from_frame_projection(kind, data.clone())
         .map_err(|error| invalid(error.to_string()))?;

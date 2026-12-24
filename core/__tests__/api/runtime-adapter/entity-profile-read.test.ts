@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import type { Proposal } from '../../../entity/types';
 import { resolveRuntimeAdapterRead } from '../../../node/api/runtime-adapter/resolve';
 import type { RuntimeAdapterEntitySummary } from '../../../node/api/runtime-adapter/types';
 import { createEmptyEnv } from '../../../runtime';
@@ -14,6 +15,25 @@ test('explicit peer lookup rejects malformed and unavailable profiles without in
     'entity profile is unavailable',
   );
   expect(await resolveRuntimeAdapterRead({ env }, 'entities')).toEqual([]);
+});
+
+test('the draft of another director is counted until this seat has voted', async () => {
+  const fixture = createEntityProposalFixture('votes wanted', 2n, ['1', '2']);
+  const { env, replica, signerId } = fixture.createValidator('1');
+  env.state.eReplicas.set(`${fixture.entityId}:${signerId}`, replica);
+  const proposer = replica.state.config.validators.find(seat => seat !== signerId)!;
+  const votes: Proposal['votes'] = new Map([[proposer, 'yes']]);
+  const votesWanted = async () => (await resolveRuntimeAdapterRead<RuntimeAdapterEntitySummary[]>({ env }, 'entities'))
+    .find(({ entityId }) => entityId === fixture.entityId)?.votesWanted;
+  expect(await votesWanted()).toBeUndefined();
+  replica.state.proposals = new Map([['draft', {
+    id: 'draft', proposer, votes, created: 1,
+    boardHash: `0x${'aa'.repeat(32)}`, boardEpoch: 0, actionHash: `0x${'bb'.repeat(32)}`,
+    action: { type: 'collective_message', data: { message: 'Appoint CFO' } },
+  }]]);
+  expect(await votesWanted()).toBe(1);
+  votes.set(signerId, 'yes');
+  expect(await votesWanted()).toBeUndefined();
 });
 
 test('committed local role does not require a network profile; historical lookup stays offline', async () => {

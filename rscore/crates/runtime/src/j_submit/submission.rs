@@ -690,6 +690,11 @@ impl<'a> JSubmitter<'a> {
             board_authority,
         } = proposal;
         let new_board_hash: Word = Keccak256::digest(encoded_board).into();
+        // The contract counts the proposals of the board and those of the shareholders apart.
+        let nonce_getter = match authority {
+            BoardProposalAuthority::Board => "boardActionNonces(bytes32)",
+            BoardProposalAuthority::Control => "controlActionNonces(bytes32)",
+        };
         let authority = ethabi::Token::Uint(U256::from(authority as u8));
         let domain: Word = Keccak256::digest(b"XLN_ENTITY_PROVIDER_BOARD_PROPOSAL_V1").into();
         let encoded = ethabi::encode(&[
@@ -710,7 +715,7 @@ impl<'a> JSubmitter<'a> {
             verify_canonical_hanko(hanko, proposal_hash, Some(supporter), board_authority)
                 .map_err(|reason| JSubmitError::Hanko(reason.to_string()))?;
         }
-        let selector = Keccak256::digest(b"boardActionNonces(bytes32)");
+        let selector = Keccak256::digest(nonce_getter);
         let mut nonce_call = Vec::with_capacity(36);
         nonce_call.extend_from_slice(&selector[..4]);
         nonce_call.extend_from_slice(target_entity_id);

@@ -29,7 +29,9 @@ import {
   publishEntityCandidateEffects,
 } from '../observability/env-events.ts';
 import { captureCommittedEntityParityEvidence } from '../observability/parity-evidence.ts';
+import { isSelfRuntimeContinuationOutput } from '../../entity/auth/authorization';
 import { hasProposableAccount } from '../../entity/consensus/account/work-index';
+import { isOnLatestBoard } from '../../entity/consensus/authority/board-activation';
 import { getEntityLeaderState } from '../../entity/consensus/leader';
 import type { EntityReplica } from '../../entity/types';
 
@@ -328,6 +330,17 @@ const rememberImmediateCommand = (
 type LocalCrossJApplyResult = Awaited<ReturnType<typeof applyEntityInputToReplica>>;
 
 /**
+ * A board that cannot commit at once, because it needs other devices or the chain just changed it, keeps two of these
+ * commands in the queue of its seat: the Entity's next work, which its state already holds, and the dispute of the
+ * other half of a swap, which must start within a day. A seat that lost its place on the board keeps nothing.
+ */
+const mayWaitForBoard = (env: RuntimeReplica, command: CrossJCommand, replica: EntityReplica): boolean =>
+  command.kind === 'entity-txs' &&
+  isOnLatestBoard(env, replica, replica.signerId) &&
+  (isSelfRuntimeContinuationOutput(command.sourceEntityId, command.targetEntityId, command.entityTxs) ||
+    command.entityTxs.every(({ type }) => type === 'crossJurisdictionForceSiblingDispute'));
+
+/**
  * Apply one sibling command in this Runtime. A sibling's typed reject is the
  * outcome a remote sibling gets (271dfd942, 8e91e6070): the command is
  * dropped (null) without a trace, and replay drops it the same way. A throw
@@ -362,6 +375,26 @@ const applyLocalCrossJCommand = async (
       undefined,
       { kind: 'local-event', ordinal: context.localEventCount },
     );
+    if (
+      result.outcome.kind === 'rejected' &&
+      result.outcome.code === 'ENTITY_BOARD_REPLACED' &&
+      mayWaitForBoard(env, command, replica)
+    ) {
+      // Without this lane the command joins the queue, and the board votes on it like on any other.
+      result = await applyEntityInputToReplica(
+        env,
+        replica,
+        replicaKey,
+        input,
+        command.targetSignerId,
+        options.isReplay,
+        true,
+        undefined,
+        false,
+        undefined,
+        { kind: 'local-event', ordinal: context.localEventCount },
+      );
+    }
   } catch (error) {
     if (!(error instanceof RuntimeEntityInputApplyError) || error.failureKind !== 'malformed-ingress') throw error;
     return dropRejected(error.rejectionCode);

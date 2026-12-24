@@ -6,6 +6,7 @@ import { HOME, PageHead } from '../components/PageHead';
 import type { AccountState, RuntimeAdapterEntitySummary } from '@xln/core/node/api/public/runtime-module';
 import { getJurisdictionStackId } from '@xln/core/node/api/public/runtime-module';
 import { prepareSwapOrderForDimensions, requantizeRemainingSwapAtPriceForDimensions } from '@xln/core/books/swap/types';
+import { crossNetworkSwapSignerError } from '@xln/core/entity/consensus/config-validation';
 import { DeltaBar, DeltaCaption } from '../components/Bars';
 import { Orderbook } from '../components/Orderbook';
 import {
@@ -572,6 +573,10 @@ export function Swap() {
   const networkLabel = (stack: string): string =>
     wallet.summaries.find(summary => summary.jurisdiction && getJurisdictionStackId(summary.jurisdiction) === stack)
       ?.jurisdiction?.name || stack;
+  const ownBoard = wallet.frame?.activeEntity?.core?.config;
+  const signerError =
+    (ownBoard && wallet.signerId ? crossNetworkSwapSignerError(ownBoard, wallet.signerId) : null) ??
+    (targetCore && targetEntity ? crossNetworkSwapSignerError(targetCore.config, targetEntity.signerId) : null);
   const disabledReason =
     (sourceTokens.error ||
       receiveTokens.error ||
@@ -581,7 +586,8 @@ export function Swap() {
           ? 'Choose an available token on each network'
           : null)) ??
     (mode === 'cross'
-      ? targetAccountError ||
+      ? signerError ||
+        targetAccountError ||
         (!targetEntity || !targetHub ? 'Choose an available destination on the same hub runtime' : null)
       : null) ??
     amountError ??

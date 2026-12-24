@@ -83,6 +83,7 @@ test(
       await room.getByRole('button', { name: '+ Add seat' }).click();
       await room.getByLabel('Director 2 address').selectOption(partner);
       await shot(page, '05-new-board');
+      await expect(room.getByText('The board cannot take this change back.')).toBeVisible();
       await room.getByTestId('boardroom-rotate-board').click();
       const pending = page.getByTestId('pending-board');
       await expect(pending.getByTestId('pending-board-seat')).toHaveCount(2, { timeout: 30_000 });

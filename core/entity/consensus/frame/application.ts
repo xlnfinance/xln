@@ -43,7 +43,7 @@ import { getAccountPerspective } from '../../../account/state/perspective';
 import { emitScopedEvents } from '../../../support/scoped-events';
 import { addMessages, clearEntityFrameEvents, readEntityFrameEvents } from '../../frame-events';
 import type { AccountInput, AccountReplica, AccountTx, RuntimeOverlayRecord } from '../../../types/account';
-import type { EntityCandidateEffect, EntityFrameEvent, EntityOutput, EntityState, HashType } from '../../types';
+import type { EntityCandidateEffect, EntityFrameEvent, EntityOutput, EntityState, HashType, Proposal } from '../../types';
 import type { EntityRuntimeContext } from '../../runtime-context';
 import type { AccountConsensusContext } from '../../../account/consensus/context';
 import type { JInput } from '../../../jurisdiction/machine/input';
@@ -192,6 +192,7 @@ const applyRuntimeOutput = async (
   if (tx.data.entityTxs.length > 1) {
     return applyStagedEntityTxsAtomically(context, currentEntityState, tx.data.entityTxs, {
       authorizedRuntimeOutput: true,
+      authorizedCollective: undefined,
       atomicCommand: true,
     });
   }
@@ -220,7 +221,7 @@ const applyStagedEntityTxsAtomically = async (
   txs: EntityTx[],
   overrides: Pick<
     ApplyEntityTxsInOrderContext,
-    'authorizedCommand' | 'authorizedCollective' | 'authorizedRuntimeOutput' | 'atomicCommand'
+    'authorizedCommand' | 'authorizedCollective' | 'authorizedRuntimeOutput' | 'atomicCommand' | 'plainTxErrorPolicy'
   >,
 ): Promise<EntityState> => {
   const bookCheckpoint = context.bookIntents.checkpoint();
@@ -337,6 +338,30 @@ const collectEntityTxResult = (context: ApplyEntityTxsInOrderContext, result: Ap
   }
 };
 
+/**
+ * The last vote stands also when its draft can no longer run: the draft closes with the reason, and the directors read
+ * it. Only a typed refusal is such a reason. A plain error stays plain here ('halt'), so every seat sees the same one.
+ */
+const runApprovedDraft = async (
+  context: ApplyEntityTxsInOrderContext,
+  state: EntityState,
+  draft: Proposal,
+  txs: EntityTx[],
+): Promise<EntityState> => {
+  try {
+    return await applyStagedEntityTxsAtomically(context, state, txs, {
+      authorizedCollective: true,
+      atomicCommand: Boolean(context.atomicCommand || txs.length > 1),
+      plainTxErrorPolicy: 'halt',
+    });
+  } catch (error) {
+    if (!(error instanceof FailureDispositionError) || error.disposition !== 'reject') throw error;
+    const reason = error instanceof MalformedEntityFrameInputError ? error.rejection : error.message;
+    state.proposals.set(draft.id, { ...draft, refused: reason.slice(0, 280) });
+    return state;
+  }
+};
+
 const applyRegularEntityTx = async (
   context: ApplyEntityTxsInOrderContext,
   state: EntityState,
@@ -363,7 +388,9 @@ const applyRegularEntityTx = async (
 
   let nextState = result.newState;
   collectEntityTxResult(context, result);
-  if (result.approvedEntityTxs?.length) {
+  if (result.approvedEntityTxs?.length && result.approvedDraft) {
+    nextState = await runApprovedDraft(context, nextState, result.approvedDraft, result.approvedEntityTxs);
+  } else if (result.approvedEntityTxs?.length) {
     const approvedAtomic = Boolean(context.atomicCommand || result.approvedEntityTxs.length > 1);
     nextState = result.approvedEntityTxs.length > 1
       ? await applyStagedEntityTxsAtomically(context, nextState, result.approvedEntityTxs, {

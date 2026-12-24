@@ -3,6 +3,7 @@ import { haltRuntimeFailure } from "../../../protocol/errors/failure-taxonomy";
 import { shortId } from '../../../support/logger';
 import { nodeProcess } from '../../../support/process/runtime-process';
 import type { EntityTx } from '../../../types/entity-tx';
+import { hashSelfContinuationTx, isSelfRuntimeContinuationOutput } from '../../auth/authorization';
 import { prepareLocallyAuthoredEntityTxs } from '../../command';
 import { appendDefaultProposerCrossJMaterializations } from '../../transition/cross-j-proposer-materialization';
 import { assertLocalJRebroadcastAllowed } from '../../tx/handlers/j-batch/j-rebroadcast';
@@ -146,13 +147,56 @@ const addAdmittedTransactions = (
   return [];
 };
 
+/**
+ * The Entity's next work in the queue of a seat may be done already: a seat that took the full state from another one
+ * did not run the frames between. Only what the state still counts stays. When a board change removed the seat that
+ * committed the work, this seat answers for it.
+ */
+const keepOpenNextWork = ({ workingReplica }: ApplyEntityInputContext): void => {
+  const { mempool, signerId, state } = workingReplica;
+  const board = new Set(state.config.validators.map(validator => validator.toLowerCase()));
+  let open = new Map(state.pendingSelfContinuations);
+  workingReplica.mempool = mempool.flatMap((tx): EntityTx[] => {
+    if (tx.type !== 'runtimeOutput') return [tx];
+    const { sourceEntityId, sourceSignerId, targetEntityId, entityTxs } = tx.data;
+    if (!isSelfRuntimeContinuationOutput(sourceEntityId, targetEntityId, entityTxs)) return [tx];
+    const left = new Map(open);
+    for (const hash of entityTxs.map(hashSelfContinuationTx)) {
+      const count = left.get(hash) ?? 0;
+      if (count === 0) return [];
+      left.set(hash, count - 1);
+    }
+    open = left;
+    return [board.has(sourceSignerId) ? tx : { ...tx, data: { ...tx.data, sourceSignerId: signerId.toLowerCase() } }];
+  });
+};
+
+const isSiblingDisputeRequest = (tx: EntityTx): tx is Extract<EntityTx, { type: 'runtimeOutput' }> =>
+  tx.type === 'runtimeOutput' && tx.data.entityTxs.every(({ type }) => type === 'crossJurisdictionForceSiblingDispute');
+
+/**
+ * The wallet beside this seat asks the company to dispute its half of a swap. No other device knows that wallet, and
+ * only a signature travels, so the seat signs the request, and it goes on like any other command of a director.
+ * Each one is a command of its own: a refused one takes no other with it.
+ */
+const signSiblingDisputeRequests = ({ env, workingReplica }: ApplyEntityInputContext): void => {
+  const { mempool, signerId, state } = workingReplica;
+  workingReplica.mempool = mempool.filter(isSiblingDisputeRequest).flatMap(request => request.data.entityTxs).reduce<EntityTx[]>(
+    (queue, tx) => prepareLocallyAuthoredEntityTxs(env, state, signerId, [...queue, tx]),
+    mempool.filter(tx => !isSiblingDisputeRequest(tx)),
+  );
+};
+
 const forwardValidatorMempool = (
   context: ApplyEntityInputContext,
   localCanPropose: boolean,
   authorityReplica: typeof context.workingReplica,
 ): void => {
+  if (localCanPropose) return;
   const { entityInput, entityOutbox, workingReplica } = context;
-  if (localCanPropose || workingReplica.mempool.length === 0) return;
+  // A Runtime takes a raw output from nobody but itself. The Entity's next work is in the queue of every seat.
+  const entityTxs = workingReplica.mempool.filter(tx => tx.type !== 'runtimeOutput');
+  if (entityTxs.length === 0) return;
   const proposerId = getReplicaProposalLeader(authorityReplica).activeValidatorId;
   if (!proposerId) {
     throw new Error(
@@ -163,10 +207,10 @@ const forwardValidatorMempool = (
   entityOutbox.push({
     entityId: entityInput.entityId,
     signerId: proposerId,
-    entityTxs: [...workingReplica.mempool],
+    entityTxs,
   });
   entityLog.debug('mempool.forwarded_to_proposer', {
-    txs: workingReplica.mempool.length,
+    txs: entityTxs.length,
     proposer: shortId(proposerId),
   });
 };
@@ -178,7 +222,7 @@ export const admitEntityTransactions = async (
 ): Promise<EntityTransactionAdmission> => {
   const { env, entityInput, workingReplica } = context;
   const supplied = entityInput.entityTxs ?? [];
-  const { replica: authorityReplica } = getNextAuthority(env, workingReplica);
+  const { replica: authorityReplica, activationHeight, stalled } = getNextAuthority(env, workingReplica);
   const warning = getEntityQuorumSafetyWarning(authorityReplica.state.config);
   if (warning && workingReplica.state.height === 0) {
     entityLog.warn('board.quorum_safety', { warning });
@@ -224,6 +268,13 @@ export const admitEntityTransactions = async (
     });
   }
   if (!accountWorkOnly) {
+    const { config: { validators } } = workingReplica.state;
+    if (validators.length > 1 && workingReplica.mempool.some(tx => tx.type === 'runtimeOutput')) {
+      keepOpenNextWork(context);
+      // A signature for the board that is on its way out would end with it, so a request waits for the new one.
+      const onBoard = validators.some(validator => validator.toLowerCase() === workingReplica.signerId.toLowerCase());
+      if (onBoard && !stalled && activationHeight === null) signSiblingDisputeRequests(context);
+    }
     forwardValidatorMempool(context, localCanPropose, authorityReplica);
   }
   return { localCanPropose, trustedLocalEntityTxs };

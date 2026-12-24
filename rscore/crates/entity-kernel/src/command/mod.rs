@@ -86,6 +86,7 @@ pub const fn is_individual_entity_command_tx_kind(kind: crate::EntityTxKind) -> 
     matches!(
         kind,
         crate::EntityTxKind::Chat
+            | crate::EntityTxKind::CrossJurisdictionForceSiblingDispute
             | crate::EntityTxKind::MaterializeCrossJurisdictionClear
             | crate::EntityTxKind::MaterializeCrossJurisdictionSwap
             | crate::EntityTxKind::Propose

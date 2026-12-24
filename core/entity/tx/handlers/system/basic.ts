@@ -35,6 +35,7 @@ type BasicEntityTxResult = {
   newState: EntityState;
   outputs: EntityInput[];
   approvedEntityTxs?: EntityTx[];
+  approvedDraft?: Proposal;
 };
 
 type EntityTxOf<T extends EntityTx['type']> = Extract<EntityTx, { type: T }>;
@@ -107,6 +108,9 @@ export const handleProposeEntityTx = (
 
   const shouldExecuteImmediately = proposerPower >= entityState.config.threshold;
   let newEntityState = prepareEntityTxState(entityState, mutableFrameState);
+  for (const [id, closed] of newEntityState.proposals) {
+    if (closed.refused !== undefined && closed.proposer === proposer) newEntityState.proposals.delete(id);
+  }
 
   if (shouldExecuteImmediately) {
     newEntityState = executeProposal(newEntityState, proposal);
@@ -151,6 +155,7 @@ export const handleVoteEntityTx = (
   const proposal = entityState.proposals.get(proposalId);
 
   if (!proposal) throw rejectFailure('ENTITY_PROPOSAL_VOTE_TARGET_MISSING', `ENTITY_PROPOSAL_VOTE_TARGET_MISSING:${proposalId}`);
+  if (proposal.refused !== undefined) throw rejectFailure('ENTITY_PROPOSAL_CLOSED', `ENTITY_PROPOSAL_CLOSED:${proposalId}`);
   const shares = resolveCanonicalEntityBoardShares(entityState.config);
   if (!shares.bySigner.has(voter)) throw rejectFailure('ENTITY_PROPOSAL_VOTER_UNKNOWN', `ENTITY_PROPOSAL_VOTER_UNKNOWN:${voter}`);
   const board = resolveEntityCommandBoard(env, entityState);
@@ -207,7 +212,7 @@ export const handleVoteEntityTx = (
       newState: executedState,
       outputs: [],
       ...(updatedProposal.action.type === 'entity_transaction'
-        ? { approvedEntityTxs: structuredClone(updatedProposal.action.data.txs) }
+        ? { approvedEntityTxs: structuredClone(updatedProposal.action.data.txs), approvedDraft: updatedProposal }
         : {}),
     };
   }

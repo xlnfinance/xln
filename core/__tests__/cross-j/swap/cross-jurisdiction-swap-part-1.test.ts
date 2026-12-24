@@ -52,6 +52,7 @@ import {
 import { verifyHashLadderBinary } from '../../../protocol/htlc/hash-ladder';
 
 import { signEntityHashes } from '../../../hanko/signing';
+import { encodeHankoEnvelope } from '../../../hanko/codec';
 
 import { applyMergedEntityInputs } from '../../../runtime/mempool/entity-inputs';
 import { admitAtomicCrossJAccountInputs, markPotentialAtomicCrossJInputPairs } from '../../../runtime/frame/cross-j/atomic-admission';
@@ -602,6 +603,27 @@ describe('cross-jurisdiction hashledger swap', () => {
     const materialized = appendDefaultProposerCrossJMaterializations(proposerEnv, proposerReplica, []);
     expect(materialized).toHaveLength(1);
     expect(materialized[0]?.type).toBe('materializeCrossJurisdictionSwap');
+    // A company that needs two signatures cannot answer both halves in one step, so the hub proposes neither.
+    const signedByTwo = (state: EntityState, user: string): EntityState => {
+      const next = createEntityFrameCandidateState(state);
+      getTestAccountForWrite(next, user).counterpartyFrameHanko = encodeHankoEnvelope({
+        placeholders: [secret('01'), secret('02')] as [`0x${string}`, `0x${string}`],
+        packedSignatures: '0x',
+        claims: [{
+          entityId: user as `0x${string}`, entityIndexes: [0n, 1n], weights: [1n, 1n], threshold: 2n,
+          boardChangeDelay: 0n, controlChangeDelay: 0n, dividendChangeDelay: 0n,
+        }],
+      });
+      return next;
+    };
+    const targetHubKey = `${targetHub}:${targetHubSigner}`;
+    const targetHubReplica = proposerEnv.state.eReplicas.get(targetHubKey) as EntityReplica;
+    expect(appendDefaultProposerCrossJMaterializations(
+      proposerEnv, { ...proposerReplica, state: signedByTwo(proposerRaw.newState, sourceUser) }, [],
+    )).toEqual([]);
+    proposerEnv.state.eReplicas.set(targetHubKey, { ...targetHubReplica, state: signedByTwo(targetHubReplica.state, targetUser) });
+    expect(appendDefaultProposerCrossJMaterializations(proposerEnv, proposerReplica, [])).toEqual([]);
+    proposerEnv.state.eReplicas.set(targetHubKey, targetHubReplica);
     const preparedRoute = (
       materialized[0] as Extract<
         EntityTx,

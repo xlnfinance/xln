@@ -65,6 +65,8 @@ export const isRpcTransportUnavailable = (error: unknown): boolean => {
 
 const TRANSIENT_CODES = new Set([
   'NETWORK_ERROR',
+  // A top-up cures it: the signed step waits and is sent again, it is never dropped.
+  'INSUFFICIENT_FUNDS',
   'SERVER_ERROR',
   'TIMEOUT',
   'NONCE_EXPIRED',
@@ -81,7 +83,6 @@ const TERMINAL_CODES = new Set([
   'CALL_EXCEPTION',
   'INVALID_ARGUMENT',
   'ACTION_REJECTED',
-  'INSUFFICIENT_FUNDS',
   'UNSUPPORTED_OPERATION',
 ]);
 
@@ -133,7 +134,8 @@ const classifyCategory = (code: string, message: string): JAdapterFailureCategor
   if (
     /ECONNREFUSED|ECONNRESET|ETIMEDOUT|EPIPE|ENOTFOUND|Failed to fetch|NetworkError|Load failed/i.test(message) ||
     /transaction was not mined|timeout exceeded|request timeout|gateway timeout|\b503\b|\b504\b|rate limit/i.test(message) ||
-    /TRON_PREPARED_BROADCAST_FAILED:(?:SERVER_BUSY|CONNECTION_ERROR)|SERVER_BUSY/i.test(message) ||
+    // BANDWITH_ERROR (TRON's spelling): the signer has too little TRX, which a top-up cures.
+    /TRON_PREPARED_BROADCAST_FAILED:(?:SERVER_BUSY|CONNECTION_ERROR|BANDWITH_ERROR)|SERVER_BUSY/i.test(message) ||
     /nonce (?:has already been used|too (?:low|high)|expired)|replacement (?:fee too low|transaction underpriced)|replacement underpriced|already known|known transaction/i.test(message)
   ) {
     return 'transient';

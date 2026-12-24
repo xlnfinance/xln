@@ -144,14 +144,6 @@ export const handleEntityRegistryProposeControlBoard = async (
   if (!targetBoard) {
     throw new Error(`CONTROL_BOARD_PROPOSAL_TARGET_AUTHORITY_MISSING:${targetEntityId}`);
   }
-  const shareholderBoard = resolveObserverCertifiedBoardRecord(
-    entityState,
-    nodeStore,
-    shareholderEntityId,
-  );
-  if (!shareholderBoard) {
-    throw new Error(`CONTROL_BOARD_PROPOSAL_SHAREHOLDER_AUTHORITY_MISSING:${shareholderEntityId}`);
-  }
   const proposalHash = hashBoardProposalHankoPayload(
     {
       chainId,

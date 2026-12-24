@@ -5,15 +5,51 @@ import { buildQuorumHanko, verifyHankoForHash } from '@xln/core/hanko/signing';
 import { createEmptyEnv } from '@xln/core/runtime';
 import type { ConsensusConfig, Proposal } from '@xln/core/entity/types';
 import { LIMITS } from '@xln/core/config/constants';
+import type { EntityTx } from '@xln/core/types/entity-tx';
+import { asTokenDecimals } from '@xln/core/account/tx/units';
+import { describeDraft, draftWords } from './board-draft-text';
 import {
-	assertFormationNetwork, MAX_BOARD_DIRECTORS, membersWithFullState, parseBoardDraft, parseFormationBoard, projectBoardroomProposals, withObserver,
+	assertFormationNetwork, boardNotices, MAX_BOARD_DIRECTORS, membersWithFullState, parseBoardDraft, parseFormationBoard, projectBoardroomProposals, withObserver,
 } from './boardroom-view';
 
 const ALICE = '0x1111111111111111111111111111111111111111';
 const BOB = '0x2222222222222222222222222222222222222222';
 const CAROL = '0x3333333333333333333333333333333333333333';
+const [COMPANY, HUB, SHOP] = ['11', '22', '33'].map(byte => `0x${byte.repeat(32)}`) as [string, string, string];
+const words = draftWords(
+	{ entityId: COMPANY, jurisdiction: 'Testnet', names: new Map([[HUB, 'H1']]), accounts: [] },
+	[
+		{ tokenId: 1 as never, symbol: 'USDC', name: 'USD Coin', decimals: asTokenDecimals(6) },
+		{ tokenId: 2 as never, symbol: 'WETH', name: 'Wrapped Ether', decimals: asTokenDecimals(18) },
+	],
+	'',
+);
 
 describe('TradFi Boardroom projections & 1-15 director slate builder', () => {
+	test('the author reads that a request waits, and another director that a vote is wanted', () => {
+		const config: ConsensusConfig = {
+			mode: 'proposer-based', threshold: 2n, validators: [ALICE, BOB], shares: { [ALICE]: 1n, [BOB]: 1n },
+		};
+		const draft: Proposal = {
+			id: 'p', proposer: ALICE, boardHash: `0x${'aa'.repeat(32)}`, boardEpoch: 0,
+			action: { type: 'collective_message', data: { message: 'Appoint CFO' } },
+			actionHash: `0x${'bb'.repeat(32)}`, votes: new Map([[ALICE, 'yes']]), created: 1,
+		};
+		const read = (signerId: string, proposals: Proposal[], votesWanted?: number, board = config): string[] => boardNotices(
+			{ entityId: HUB, signerId, names: new Map([[COMPANY, 'Acme']]), summaries: [{ entityId: COMPANY, ...(votesWanted ? { votesWanted } : {}) }] },
+			{ config: board, proposals: new Map(proposals.map(proposal => [proposal.id, proposal])) },
+		).map(({ text }) => text);
+		const alone = 'Your signature alone is not enough here: what you send is done after other directors have said yes.';
+		expect(read(ALICE, [])).toEqual([alone]);
+		expect(read(ALICE, [draft])).toEqual(['Your request waits for the yes of other directors. Nothing has been done yet.']);
+		expect(read(ALICE, [{ ...draft, refused: 'SETTLEMENT_ACCOUNT_MISSING' }])).toEqual(['Your request was approved, but it could not run. Nothing was done.']);
+		expect(read(BOB, [draft], 1)).toEqual(['Acme: one request waits for your vote.', alone]);
+		// The same words reach a director who looks at another wallet, where one signature is enough.
+		const own = { ...config, threshold: 1n, validators: [BOB], shares: { [BOB]: 1n } };
+		expect(read(BOB, [], 2, own)).toEqual(['Acme: 2 requests wait for your vote.']);
+		expect(read(CAROL, [draft])).toEqual([]);
+	});
+
 	test('projects weighted yes/no/abstain tallies and sorts newest first', () => {
 		const config: ConsensusConfig = {
 			mode: 'proposer-based',
@@ -53,14 +89,40 @@ describe('TradFi Boardroom projections & 1-15 director slate builder', () => {
 			],
 		]);
 
-		const projected = projectBoardroomProposals(proposals, config, BOB);
+		const projected = projectBoardroomProposals(proposals, config, BOB, words);
 		expect(projected.map(item => item.id)).toEqual(['p-newer', 'p-older']);
 		expect(projected[0]?.noWeight).toBe(20n);
+		expect(projected[0]?.steps).toEqual(['Appoint CFO']);
 		expect(projected[0]?.myVote).toBeNull();
 		expect(projected[1]?.yesWeight).toBe(50n);
 		expect(projected[1]?.abstainWeight).toBe(30n);
 		expect(projected[1]?.myVote).toBe('abstain');
 		expect(projected[1]?.votes[1]?.comment).toBe('Recused due to conflict');
+	});
+
+	// A director signs what this text says: action, amount, token, recipient, price or fee, network.
+	test.each<[string, EntityTx[], string[]]>([
+		['a payment', [{ type: 'htlcPayment', data: {
+			targetEntityId: SHOP, tokenId: 1, amount: 5_000_000n, maxSenderDebit: 5_010_000n, route: [COMPANY, HUB, SHOP], description: 'Rent', deliveryMode: 'instant',
+		} }], [`Pay 5.00 USDC (#1) to ${SHOP} through H1 · 0x2222…2222. With all fees it takes at most 5.01 USDC (#1). Note: “Rent”.`]],
+		['a withdrawal', [
+			{ type: 'r2e', data: { receivingEntity: `0x${'00'.repeat(12)}${BOB.slice(2)}`, tokenId: 1, amount: 7_000_000n } },
+			{ type: 'j_broadcast', data: {} },
+		], [`Withdraw 7.00 USDC (#1) from our reserve to the address ${BOB} on Testnet.`, 'Send the prepared transactions to Testnet.']],
+		['a swap', [{ type: 'placeSwapOffer', data: {
+			counterpartyEntityId: HUB, offerId: 'o1', giveTokenId: 1, giveTokenDecimals: 6, giveAmount: 2_500_000_000n, wantTokenId: 2, wantTokenDecimals: 18,
+			wantAmount: 10n ** 18n, maxFee: 10n ** 15n, minNetReceive: 999n * 10n ** 15n, priceTicks: 25_000_000n,
+		} }], ['Swap 2,500.00 USDC (#1) for 1.00 WETH (#2) or more with H1 · 0x2222…2222. Limit price: 2,500.0000. Fee: at most 0.001 WETH (#2), so at least 0.999 WETH (#2) arrives.']],
+		['a settlement that pays out', [{ type: 'settle_propose', data: {
+			counterpartyEntityId: HUB, ops: [{ type: 'c2r', tokenId: 1, amount: 9_000_000n }],
+			continuation: { actions: [{ type: 'r2r', toEntityId: SHOP, tokenId: 1, amount: 9_000_000n }], broadcast: true },
+		} }], [`Propose to H1 · 0x2222…2222: 9.00 USDC (#1) of collateral to your reserve. Then: Send 9.00 USDC (#1) from our reserve on Testnet to ${SHOP}.`]],
+		['terms that the account no longer holds', [{ type: 'settle_approve', data: { counterpartyEntityId: HUB, workspaceHash: '0x01' } }],
+			['Agree to the settlement with H1 · 0x2222…2222: its terms are not in this account any more, so do not approve it.']],
+		['a kind that this wallet does not know', [{ type: 'later', data: { amount: 5n } } as never],
+			['Unusual request, approve it only if you know why it is here: later {"amount":{"__xlnType":"BigInt","value":"5"}}']],
+	])('the text of a draft names %s', (_, txs, texts) => {
+		expect(describeDraft({ type: 'entity_transaction', data: { version: 1, actionHash: '', txs } }, words)).toEqual(texts);
 	});
 
 	test('validates 1..15 unique directors and quorum threshold bounds', () => {

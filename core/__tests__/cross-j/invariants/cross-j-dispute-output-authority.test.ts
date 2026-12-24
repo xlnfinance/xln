@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { assertRuntimeOutputAuthorization, hashSelfContinuationTx } from '../../../entity/auth/authorization';
+import { materializeSeatOutputs } from '../../../entity/consensus/output/publication';
 import { MalformedEntityFrameInputError } from '../../../entity/tx/processing/invariant-errors';
 import { FailureDispositionError } from '../../../protocol/errors/failure-taxonomy';
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
@@ -37,6 +38,32 @@ for (const [source, target, observed] of [[0, 3, 1], [1, 2, 0], [3, 0, 2], [2, 1
     })).toThrow('SIBLING_DISPUTE_OBSERVED_MISMATCH');
   });
 }
+
+test('in a shared board the seat that the order names sends its messages, and every seat keeps the next work', () => {
+  const [leader, director] = [addr('55'), signers[3]];
+  const state = makeState(users[3], director, targetJ);
+  state.config = { ...state.config, validators: [leader, director], shares: { [leader]: 1n, [director]: 1n } };
+  state.crossJurisdictionSwaps!.set(route.orderId, route);
+  const answer: EntityTx = { type: 'crossJurisdictionForceSiblingDispute', data: {
+    routeId: route.orderId, observedCounterpartyEntityId: users[2],
+  } };
+  const work: EntityTx = { type: 'j_broadcast', data: {} };
+  const sentBy = (seat: string) => materializeSeatOutputs([
+    { entityId: users[0], signerId: signers[0], entityTxs: [answer] },
+    { entityId: users[3], signerId: leader, entityTxs: [work] },
+  ], state, seat, leader);
+  const output = (entityId: string, signerId: string, sourceSignerId: string, tx: EntityTx) => ({
+    entityId, signerId, entityTxs: [{ type: 'runtimeOutput', data: {
+      protocol: 'cross-j', sourceEntityId: users[3], sourceSignerId, targetEntityId: entityId, entityTxs: [tx],
+    } }],
+  });
+  expect(sentBy(leader)).toEqual([output(users[3], leader, leader, work)]);
+  expect(sentBy(director)).toEqual([
+    output(users[0], signers[0], director, answer),
+    output(users[3], director, leader, work),
+  ]);
+  expect(sentBy(addr('66'))).toEqual([]);
+});
 
 test('a sibling output that fails its route binding rejects that tx; a self continuation stays fatal', () => {
   // Any peer with a verified profile route can address a hub with a

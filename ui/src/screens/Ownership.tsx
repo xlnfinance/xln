@@ -26,11 +26,13 @@ import {
 	type TakeoverStatus,
 } from '../runtime/financial/ownership';
 import { BoardDraftEditor } from '../components/ownership/BoardDraftEditor';
+import { GasNote } from '../components/ownership/GasNote';
 import { PendingBoardCard } from '../components/ownership/PendingBoardCard';
 import { BoardroomPanel } from '../components/ownership/BoardroomPanel';
 import { Observers } from '../components/ownership/Observers';
 import { membersWithFullState, parseBoardDraft, type BoardDirectorDraft } from '../runtime/financial/boardroom';
 import {
+	BOARD_CHANGE_IS_FINAL,
 	canInitiateControlCampaign,
 	classifyShareholderRole,
 	formatBps,
@@ -119,6 +121,7 @@ export function Ownership() {
 	const numbered = isNumbered(wallet.entityId);
 	const release = releaseState(wallet.frame);
 	const core = wallet.frame?.activeEntity?.core;
+	const gasBalance = useApp(s => s.externalWallet)?.native ?? null;
 	const depository = String(core?.config?.jurisdiction?.depositoryAddress || '').toLowerCase();
 	// A numbered Entity cannot authorize commands until its registration is certified locally.
 	const boardReady = Number(core?.height ?? 0) > 0;
@@ -238,6 +241,9 @@ export function Ownership() {
 					<Profile />
 				</details>}
 			</section>}
+			{core?.isProposer && (numbered || targets.length > 0) ? (
+				<GasNote signerId={wallet.signerId} balance={gasBalance} chainId={core.config?.jurisdiction?.chainId} />
+			) : null}
 			<Formation key={wallet.entityId} />
 			<div className="two-col">
 				<div>
@@ -282,8 +288,7 @@ export function Ownership() {
 
 					<BoardroomPanel
 						key={wallet.entityId}
-						entityId={wallet.entityId}
-						signerId={wallet.signerId}
+						wallet={wallet}
 						core={core}
 						numbered={numbered}
 						pendingBoard={passport?.pendingBoard ?? null}
@@ -424,6 +429,7 @@ export function Ownership() {
 										) : <p className="note" data-testid="takeover-no-pending">No replacement of this board is under way.</p>}
 									</>
 								) : null}
+								{customTakeoverOpen ? null : <p className="note" style={{ marginTop: 8 }}>{BOARD_CHANGE_IS_FINAL}</p>}
 								<div style={{ display: 'grid', gap: 8, marginTop: 10 }}>
 									<button type="button" className="btn ghost" disabled={!targetId || busy !== null} onClick={() => void run('status', 'Target checked', refreshTakeover)}>
 										{busy === 'status' ? 'Reading…' : 'Check the target'}

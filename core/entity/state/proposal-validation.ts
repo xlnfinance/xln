@@ -36,13 +36,14 @@ export const validateEntityProposals = (
       proposal['votes'].size > LIMITS.MAX_VALIDATORS ||
       !Number.isSafeInteger(proposal['created']) ||
       Number(proposal['created']) < 0 ||
+      (Object.hasOwn(proposal, 'refused') && typeof proposal['refused'] !== 'string') ||
       Object.hasOwn(proposal, 'status')
     ) {
       throw new FinancialDataCorruptionError(`${item} invalid`);
     }
     if (pendingByProposer.has(proposer)) {
       throw new FinancialDataCorruptionError(
-        `${context}.proposals has multiple pending entries for ${proposer}`,
+        `${context}.proposals has multiple entries for ${proposer}`,
       );
     }
     pendingByProposer.add(proposer);

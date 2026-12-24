@@ -20,6 +20,7 @@ import { getEmbeddedEnv } from '../adapter';
 import { getXLN, peekXLN } from '../xln-loader';
 import { hostedJAdapter } from './move';
 import {
+	assertBoardChanges,
 	computeCapTable,
 	computeCirculatingMajority,
 	type CorporatePassport,
@@ -206,6 +207,7 @@ export async function proposeBoard(entityId: string, signerId: string, targetEnt
 	const replica = requireTarget(targetEntityId, signerId);
 	const targetId = xln.toEntityId(replica.state.entityId);
 	const { entityRegistry } = await hostedJAdapter(entityId, signerId);
+	assertBoardChanges(board, (await entityRegistry.entities(targetId)).currentBoardHash);
 	const usedNonce = normalize(entityId) === normalize(targetId)
 		? await entityRegistry.boardActionNonces(targetId)
 		: await entityRegistry.controlActionNonces(targetId);

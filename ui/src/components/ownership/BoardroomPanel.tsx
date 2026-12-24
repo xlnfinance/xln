@@ -10,8 +10,13 @@ import {
 	type BoardDirectorDraft,
 } from '../../runtime/financial/boardroom';
 import { completeBoardReplacement, proposeBoard } from '../../runtime/financial/ownership';
+import { draftWords } from '../../runtime/financial/board-draft-text';
 import type { PendingBoard } from '@xln/frontend/lib/components/Entity/ownership/ownership-flow';
 import { shortId } from '../../runtime/format';
+import { useApp } from '../../runtime/store';
+import type { WalletView } from '../../runtime/views';
+import { ErrorText } from '../ErrorText';
+import { batchItems } from '../PendingBatch';
 import { ConnectDevices } from './BoardConsent';
 import { boardDeviceStatus } from '../wallet-screen';
 import { BoardDraftEditor } from './BoardDraftEditor';
@@ -28,8 +33,7 @@ type BoardCoreView = {
 };
 
 type BoardroomPanelProps = {
-	entityId: string;
-	signerId: string;
+	wallet: WalletView;
 	core: BoardCoreView | undefined;
 	numbered: boolean;
 	pendingBoard: PendingBoard | null;
@@ -51,8 +55,7 @@ function draftsFromConfig(config: ConsensusConfig | undefined): BoardDirectorDra
 
 /** Delaware-style Boardroom inside Ownership: seat badge, EntityState resolutions, Yes/No/Abstain votes, and Board Rotation. */
 export function BoardroomPanel({
-	entityId,
-	signerId,
+	wallet,
 	core,
 	numbered,
 	pendingBoard,
@@ -61,8 +64,12 @@ export function BoardroomPanel({
 	busy,
 	onRun,
 }: BoardroomPanelProps) {
+	const { entityId, signerId, names } = wallet;
+	const tokenCatalog = useApp(s => s.tokenCatalog);
+	const batch = wallet.frame?.activeEntity?.core?.jBatchState?.batch;
+	const prepared = batch ? batchItems(batch, entityId, names).map(({ title, detail }) => `${title}, ${detail}`).join('; ') : '';
 	const config = core?.config;
-	const proposals = projectBoardroomProposals(core?.proposals, config, signerId);
+	const proposals = projectBoardroomProposals(core?.proposals, config, signerId, draftWords(wallet, tokenCatalog, prepared));
 	const me = normalize(signerId);
 	const myWeight = config
 		? config.validators.some(v => normalize(v) === me)
@@ -165,7 +172,9 @@ export function BoardroomPanel({
 					proposals.map(proposal => (
 						<div key={proposal.id} style={{ padding: '10px 0', borderTop: '1px solid var(--line-2)' }} data-testid="boardroom-proposal-row">
 							<div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-								<strong style={{ fontSize: 13 }}>{proposal.summary}</strong>
+								<div style={{ display: 'grid', gap: 4, minWidth: 0, overflowWrap: 'anywhere' }} data-testid="boardroom-draft-text">
+									{proposal.steps.map((step, index) => <strong key={index} style={{ fontSize: 13 }}>{step}</strong>)}
+								</div>
 								<span className="mono faint" style={{ fontSize: 11 }}>{shortId(proposal.id, 6, 4)}</span>
 							</div>
 							<div aria-label="Proposal vote tally bar" style={{ display: 'flex', height: 6, borderRadius: 3, overflow: 'hidden', background: 'rgba(255,255,255,0.08)', margin: '6px 0' }}>
@@ -186,7 +195,13 @@ export function BoardroomPanel({
 									))}
 								</div>
 							) : null}
-							{isDirector && proposal.myVote === null ? (
+							{proposal.refused !== undefined ? (
+								<div className="note" style={{ marginTop: 6 }} data-testid="boardroom-refused">
+									Approved, but it could not run. Nothing was done, and this request is closed. Ask again if you still want it.
+									<ErrorText message={proposal.refused} />
+								</div>
+							) : null}
+							{isDirector && proposal.myVote === null && proposal.refused === undefined ? (
 								<div style={{ display: 'grid', gap: 6, marginTop: 8 }}>
 									<input
 										type="text"

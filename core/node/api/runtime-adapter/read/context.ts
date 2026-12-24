@@ -345,6 +345,14 @@ export const readBestHead = async (ctx: RuntimeAdapterResolveContext): Promise<S
   };
 };
 
+const countVotesWanted = ({ signerId, state }: EntityReplica): number => {
+  const seat = signerId.toLowerCase();
+  if (!state.config?.validators.some(validator => validator.toLowerCase() === seat)) return 0;
+  let wanted = 0;
+  for (const { refused, votes } of state.proposals.values()) if (refused === undefined && !votes.has(seat)) wanted += 1;
+  return wanted;
+};
+
 export const listLiveEntitySummaries = (
   ctx: RuntimeAdapterResolveContext,
 ): RuntimeAdapterEntitySummary[] => {
@@ -361,6 +369,7 @@ export const listLiveEntitySummaries = (
         height: Math.max(0, Math.floor(Number(replica.state.height ?? 0))),
         isHub,
         ...withDefinedProp('swapTakerFeeBps', replica.state.hubRebalanceConfig?.swapTakerFeeBps),
+        ...withDefinedProp('votesWanted', countVotesWanted(replica) || undefined),
         ...(jurisdiction ? { jurisdiction } : {}),
       };
     });

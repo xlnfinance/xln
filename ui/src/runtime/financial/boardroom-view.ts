@@ -1,8 +1,12 @@
 import { isAddress, ZeroAddress } from 'ethers';
 import { LIMITS } from '@xln/core/config/constants';
 import { isDemoNetwork } from '@xln/frontend/lib/config/demo-accounts';
-import type { ConsensusConfig, Proposal } from '@xln/core/entity/types';
+import type { ConsensusConfig, EntityState, Proposal } from '@xln/core/entity/types';
+import type { RuntimeAdapterEntitySummary } from '@xln/core/node/api/public/runtime-module';
 import type { BoardSeats } from '@xln/frontend/lib/components/Entity/ownership/ownership-flow';
+import { displayEntityName } from '../format';
+import type { WalletView } from '../views';
+import { describeDraft, type DraftWords } from './board-draft-text';
 
 export const MAX_BOARD_DIRECTORS = 15;
 export const MAX_VOTE_COMMENT_CHARS = 280;
@@ -25,7 +29,8 @@ export type BoardroomProposalView = {
 	id: string;
 	proposer: string;
 	actionType: string;
-	summary: string;
+	/** What a yes makes the company do, one text for every step. */
+	steps: string[];
 	created: number;
 	yesWeight: bigint;
 	noWeight: bigint;
@@ -37,29 +42,11 @@ export type BoardroomProposalView = {
 	abstainPct: number;
 	myVote: VoteChoice | null;
 	votes: BoardroomVoteView[];
+	/** Approved, but refused when it ran: closed. */
+	refused?: string;
 };
 
 const normalize = (value: string): string => value.trim().toLowerCase();
-
-function summarizeProposalAction(action: Proposal['action']): string {
-	if (action.type === 'collective_message') return action.data.message;
-	const firstTx = action.data.txs[0];
-	if (!firstTx) return 'Board action';
-	if (firstTx.type === 'entityRegistryProposeControlBoard') {
-		const { board, authority } = firstTx.data;
-		const total = board.validators.reduce((sum, seat) => sum + (board.shares[seat] ?? 0n), 0n);
-		const seats = board.validators.map(seat => `${seat} (${board.shares[seat]})`).join(', ');
-		return `${authority === 'board' ? 'Replace our board' : 'Replace the board of another company'}: ${seats}. Decisions need ${board.threshold} of ${total} votes.`;
-	}
-	if (firstTx.type === 'entityRegistryActivateBoard') return 'Complete the board replacement';
-	if (firstTx.type === 'setObservers') {
-		const { observers } = firstTx.data;
-		return observers.length > 0 ? `The observers will be: ${observers.join(', ')}` : 'There will be no observers';
-	}
-	return action.data.txs.length === 1
-		? firstTx.type
-		: `${firstTx.type} (+${action.data.txs.length - 1})`;
-}
 
 const pctOf = (part: bigint, total: bigint): number =>
 	total <= 0n ? 0 : Math.min(100, Number((part * 10_000n) / total) / 100);
@@ -69,6 +56,7 @@ export function projectBoardroomProposals(
 	proposals: ReadonlyMap<string, Proposal> | undefined,
 	config: Pick<ConsensusConfig, 'validators' | 'shares' | 'threshold'> | undefined,
 	mySignerId: string,
+	words: DraftWords,
 ): BoardroomProposalView[] {
 	if (!proposals || !config) return [];
 	const normalizedShares = new Map<string, bigint>();
@@ -101,7 +89,7 @@ export function projectBoardroomProposals(
 			id: proposal.id,
 			proposer: normalize(proposal.proposer),
 			actionType: proposal.action.type,
-			summary: summarizeProposalAction(proposal.action),
+			steps: describeDraft(proposal.action, words),
 			created: proposal.created,
 			yesWeight,
 			noWeight,
@@ -113,9 +101,37 @@ export function projectBoardroomProposals(
 			abstainPct: pctOf(abstainWeight, totalWeight),
 			myVote,
 			votes,
+			...(proposal.refused === undefined ? {} : { refused: proposal.refused }),
 		});
 	}
 	return out.sort((left, right) => right.created - left.created);
+}
+
+/** What waits for a vote, for every screen: a draft does nothing until enough directors have said yes. */
+export function boardNotices(
+	{ entityId, signerId, names, summaries }: Pick<WalletView, 'entityId' | 'signerId' | 'names'> & {
+		summaries: readonly Pick<RuntimeAdapterEntitySummary, 'entityId' | 'votesWanted'>[];
+	},
+	{ config, proposals }: Pick<EntityState, 'config' | 'proposals'>,
+): { entityId: string; text: string; button?: string }[] {
+	const lines: { entityId: string; text: string; button?: string }[] = [];
+	for (const { entityId: company, votesWanted } of summaries) {
+		if (votesWanted) lines.push({
+			entityId: company,
+			text: `${displayEntityName(names, company)}: ${votesWanted === 1 ? 'one request waits' : `${votesWanted} requests wait`} for your vote.`,
+			button: 'Read and vote',
+		});
+	}
+	const seat = config.validators.find(validator => normalize(validator) === signerId);
+	if (seat && (config.shares[seat] ?? 0n) < config.threshold) {
+		const own = [...proposals.values()].find(({ proposer }) => normalize(proposer) === signerId);
+		lines.push(own
+			? own.refused === undefined
+				? { entityId, text: 'Your request waits for the yes of other directors. Nothing has been done yet.', button: 'See it' }
+				: { entityId, text: 'Your request was approved, but it could not run. Nothing was done.', button: 'Read why' }
+			: { entityId, text: 'Your signature alone is not enough here: what you send is done after other directors have said yes.' });
+	}
+	return lines;
 }
 
 // Both new and replacement boards are encoded with uint16 votes in the registry.

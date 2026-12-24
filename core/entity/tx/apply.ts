@@ -1,5 +1,5 @@
 import type { AccountInput, RuntimeOverlayRecord } from '../../types/account';
-import type { EntityState, EntityOutput, HashType, EntityCandidateEffect } from '../types';
+import type { EntityState, EntityOutput, HashType, EntityCandidateEffect, Proposal } from '../types';
 import type { EntityRuntimeContext } from '../runtime-context';
 import type { JInput } from '../../jurisdiction/machine/input';
 import type { EntityTx } from '../../types/entity-tx';
@@ -120,6 +120,8 @@ export interface ApplyEntityTxResult {
   hashesToSign?: Array<{ hash: string; type: HashType; context: string }>;
   /** Exact action bytes released only by a real signed proposal quorum. */
   approvedEntityTxs?: EntityTx[];
+  /** The draft whose last vote released `approvedEntityTxs`. It stays, closed, when they are refused. */
+  approvedDraft?: Proposal;
   settlementQueued?: boolean;
   skippedError?: string;
 }

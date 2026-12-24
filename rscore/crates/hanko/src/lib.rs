@@ -21,7 +21,9 @@ pub use claims::{
     BoardDelays, BoardMember, SemanticClaim, VerifiedHanko, hash_hanko_board_claim, lazy_entity_id,
     verify_canonical_hanko,
 };
-pub use codec::{HankoEnvelope, decode_hanko_envelope, encode_hanko_envelope};
+pub use codec::{
+    HankoEnvelope, decode_hanko_envelope, encode_hanko_envelope, first_seat_signs_alone,
+};
 pub use short::{
     chain_hanko_target_entity_id, compact_hanko_for_chain, is_short_hanko,
     lazy_single_signer_entity_id, recover_short_hanko_entity_id,

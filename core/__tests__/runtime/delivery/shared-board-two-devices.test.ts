@@ -245,6 +245,31 @@ test('two of three seats continue when one gave up on the leader and the third n
   expect(pendingResolutions(phone, company)).toBe(0);
 }, 60_000);
 
+test('an approved draft that can no longer run is closed with the reason, and its author may ask again', async () => {
+  const { desktop, phone, company } = await openBoard();
+  const both = [desktop, phone];
+  // The Account of the settlement is gone when the last vote arrives.
+  await submit(desktop, company, {
+    type: 'settle_approve', data: { counterpartyEntityId: desktop.personal, workspaceHash: `0x${'ab'.repeat(32)}` },
+  });
+  await settle(both);
+  await approve(phone, company);
+  await settle(both);
+  expectSame(both, company, 2);
+  for (const device of both) {
+    const { mempool, state } = replica(device, company);
+    const [draft] = [...state.proposals.values()];
+    expect(draft).toMatchObject({ proposer: desktop.signer, refused: 'SETTLEMENT_ACCOUNT_MISSING' });
+    expect([...draft!.votes]).toEqual([[desktop.signer, 'yes'], [phone.signer, 'yes']]);
+    expect(mempool).toEqual([]);
+  }
+  await propose(desktop, company, 'Another request');
+  await settle(both);
+  expectSame(both, company, 3);
+  const open = [...replica(phone, company).state.proposals.values()];
+  expect(open.map(({ action, refused }) => [action.type, refused])).toEqual([['collective_message', undefined]]);
+}, 60_000);
+
 test('only the device of a seat may ask for that seat, and nobody may give it orders', async () => {
   const { desktop, phone, company } = await openBoard();
   await settle([desktop, phone]);

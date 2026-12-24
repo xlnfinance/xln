@@ -78,6 +78,8 @@ const protocolTxTypes = new Set<EntityTx['type']>([
 
 const individualTxTypes = new Set<EntityTx['type']>([
   'chat',
+  // Must start within a day, so one director is enough: the one whom the order names (assertSiblingDisputeAuthor).
+  'crossJurisdictionForceSiblingDispute',
   'materializeCrossJurisdictionClear',
   'materializeCrossJurisdictionSwap',
   'propose',
@@ -497,6 +499,30 @@ const runtimeOutputSemanticRoute = (
     return (tx.data as { route?: CrossJurisdictionSwapRoute }).route;
   }
   return undefined;
+};
+
+/** The seat that the order of this tx names for `state`'s Entity. The other Entity accepts it from that seat alone. */
+export const runtimeOutputRouteSigner = (state: EntityState, tx: EntityTx): string | null => {
+  const route = runtimeOutputSemanticRoute(tx, state);
+  return route ? crossJurisdictionRouteSigner(route, state.entityId) : null;
+};
+
+/**
+ * The director who opened an order is the one whose own wallet holds its other half, so only this director may start
+ * the dispute here without a vote. A board of one seat has nobody else to refuse.
+ */
+export const assertSiblingDisputeAuthor = (state: EntityState, authorSignerId: string, txs: readonly EntityTx[]): void => {
+  if (state.config.validators.length === 1) return;
+  for (const tx of txs) {
+    if (tx.type !== 'crossJurisdictionForceSiblingDispute') continue;
+    const signer = runtimeOutputRouteSigner(state, tx);
+    // The handler answers for an order that this Entity does not hold.
+    if (signer !== null && signer !== authorSignerId) {
+      throw new EntityCommandRejectionError(
+        `ENTITY_COMMAND_SIBLING_DISPUTE_AUTHOR_INVALID:${tx.data.routeId}:${authorSignerId}:${signer}`,
+      );
+    }
+  }
 };
 
 const assertSiblingRuntimeOutputs = (

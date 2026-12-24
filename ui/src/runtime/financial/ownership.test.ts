@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test';
+import { encodeBoard, hashBoard } from '@xln/core/entity/factory';
 import {
+	assertBoardChanges,
 	canInitiateControlCampaign,
 	classifyShareholderRole,
 	computeCapTable,
@@ -39,6 +41,19 @@ describe('DGCL §160(c) / Irish CA s.109 Cap Table & circulating majority', () =
 			hasMajority: false,
 			votingShareBps: 0,
 		});
+	});
+
+	test('the board that already stands is refused before it is sent', () => {
+		const alice = `0x${'11'.repeat(20)}`;
+		const bob = `0x${'22'.repeat(20)}`;
+		const board = { threshold: 1n, validators: [alice, bob], shares: { [alice]: 1n, [bob]: 1n } };
+		const current = hashBoard(encodeBoard({ mode: 'proposer-based', ...board }));
+		expect(() => assertBoardChanges(board, current)).toThrow('already has exactly this board');
+		for (const other of [
+			{ ...board, threshold: 2n },
+			{ ...board, validators: [bob, alice] },
+			{ ...board, shares: { [alice]: 2n, [bob]: 1n } },
+		]) expect(() => assertBoardChanges(other, current)).not.toThrow();
 	});
 
 	test('formats Foundation constitutional delays deterministically', () => {

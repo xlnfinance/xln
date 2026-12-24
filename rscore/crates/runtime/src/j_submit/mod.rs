@@ -110,3 +110,10 @@ pub enum JSubmitError {
     #[error("RSCORE_J_TRANSACTION:{0}")]
     Transaction(&'static str),
 }
+
+impl JSubmitError {
+    /// A lost connection passes and a top-up cures missing gas: the signed step waits and is sent again.
+    pub fn is_transient(&self) -> bool {
+        matches!(self, Self::Rpc(_) | Self::Transaction("operator-unfunded"))
+    }
+}

@@ -38,6 +38,7 @@ import { encodeBoard, hashBoard } from '../factory';
 import { RecencyMemo } from '../../support/collections/recency-memo';
 import {
   assertIndividualEntityCommandTxs,
+  assertSiblingDisputeAuthor,
   buildCollectiveEntityProposalTx,
   isCollectiveEntityActionTx,
   isIndividualEntityCommandTx,
@@ -310,6 +311,7 @@ export const assertSignedEntityCommand = (
   }
   assertEntityCommandAuthorBindings(command.authorSignerId, command.txs);
   assertIndividualEntityCommandTxs(command.txs);
+  assertSiblingDisputeAuthor(state, command.authorSignerId, command.txs);
   if (!verifyAccountSignature(env, author.signer, hashEntityCommand(command), command.signature)) {
     throw new EntityCommandRejectionError(
       `ENTITY_COMMAND_SIGNATURE_MISMATCH:${author.signerId}:${author.signer}`,
