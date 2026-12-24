@@ -2022,108 +2022,208 @@ textarea.input.boxed {
   justify-content: flex-start;
 }
 
-/* ---------- the batch: operations that wait for one signature, or for the network ---------- */
+/* ---------- the J-batch: a dark sheet in both themes, and the only place that signs it ---------- */
 
 .batches {
 	display: grid;
 	gap: var(--gap-block);
 }
-.batch > header {
+.ledger-app section.card.batch {
+	--ink: #fff;
+	--ink-2: #c4c4ca;
+	--ink-3: #c4c4ca;
+	--display: #fff;
+	--line: var(--batch-line);
+	--surface-solid: var(--batch);
+	--surface-2: var(--batch-control);
+	--surface-3: var(--batch-control);
+	--dispute: #f08a98;
 	display: grid;
-	grid-template-columns: 36px minmax(0, 1fr);
-	gap: 12px;
+	gap: 16px;
+	color-scheme: dark;
+	background: var(--batch);
+	color: var(--ink);
 }
-.batch > header > svg {
-	box-sizing: border-box;
-	width: 36px;
-	height: 36px;
-	padding: 9px;
-	border-radius: var(--radius-s);
-	background: var(--surface-3);
+.batch > header > div {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	min-height: 36px;
 }
-.batch h3 {
-	font: 600 16px/24px var(--font-ui);
-}
-.batch h3 > span {
-	margin-left: 6px;
+.batch > header p {
+	margin-top: 4px;
 	color: var(--ink-2);
-	font-weight: 400;
+	font-size: 14px;
+	line-height: 20px;
 }
-.batch header p {
-	margin-top: 2px;
-	color: var(--ink-2);
-	font-size: 13px;
-}
-.batch ul {
-	margin: 12px 0;
+.batch ol {
+	margin: 0;
 	padding: 0;
 	list-style: none;
+	counter-reset: operation;
 }
 .batch li {
-	display: grid;
-	grid-template-columns: 36px minmax(0, 1fr);
-	gap: 12px;
-	padding: 12px 0;
-	border-top: 1px solid var(--batch-line, var(--line));
+	position: relative;
+	padding: 12px 0 12px 44px;
+	overflow-wrap: anywhere;
+	border-bottom: 1px solid var(--line);
+	counter-increment: operation;
 }
-.batch li > svg {
-	margin: 2px auto 0;
+.batch li::before {
+	content: counter(operation);
+	position: absolute;
+	left: 12px;
 	color: var(--ink-2);
+	font-variant-numeric: tabular-nums;
 }
 .batch li b {
-	font-size: 14px;
-	font-weight: 500;
+	font-weight: 600;
 }
 .batch li p {
+	margin-top: 4px;
+	color: var(--ink-2);
+	font-size: 12px;
+	line-height: 16px;
+}
+.batch-more {
+	margin-top: -16px;
+	border-bottom: 1px solid var(--line);
+}
+.batch-more > summary {
 	display: flex;
+	align-items: center;
+	gap: 18px;
+	min-height: 48px;
+	padding-left: 10px;
+	font-weight: 600;
+	list-style: none;
+	cursor: pointer;
+}
+.batch-more > summary::before {
+	content: none;
+}
+.batch-starts {
+	display: grid;
+}
+.batch-starts > a {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	align-items: center;
+	column-gap: 12px;
+	padding: 10px 0;
+	border-top: 1px solid var(--line);
+}
+.batch-starts span {
+	grid-row: 2;
+	color: var(--ink-2);
+	font-size: 14px;
+	line-height: 20px;
+}
+.batch-starts svg {
+	grid-area: 1 / 2 / 3;
+	color: var(--ink-3);
+}
+.batch .batch-starts {
+	padding-left: 44px;
+}
+.batch-waits {
+	display: flex;
+	align-items: center;
 	justify-content: space-between;
 	gap: 16px;
-	margin-top: 2px;
-	color: var(--ink-2);
-	font-size: 13px;
-}
-.batch li p > span {
-	min-width: 0;
-	overflow-wrap: anywhere;
-}
-.batch li p > strong {
-	flex: none;
-	color: var(--ink);
-	font-size: 14px;
-	font-weight: 600;
 }
 .batch-actions {
 	display: flex;
 	flex-wrap: wrap;
 	gap: 8px;
-	margin-top: 12px;
 }
-.batch-actions + .note {
-	margin-top: 12px;
+.gas h4 {
+	margin-bottom: 16px;
+	font: 600 16px/24px var(--font-ui);
 }
-.batch.acts > header > svg,
-.app .batch.acts .btn.primary:not(:disabled) {
-	background: var(--batch);
-	color: var(--batch-ink);
+.gas-speeds {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 8px;
 }
-/* The number of operations in the batch, on the menu entry that opens it. */
+.gas-speeds > button {
+	display: grid;
+	gap: 2px;
+	padding: 12px;
+	border-radius: var(--radius-s);
+	background: var(--batch-control);
+	font-size: 14px;
+	line-height: 20px;
+	text-align: left;
+}
+.gas-speeds span {
+	color: var(--ink-2);
+	font-size: 12px;
+	line-height: 16px;
+}
+.gas-speeds > .active,
+.gas-speeds > .active span {
+	background: #fff;
+	color: #18181b;
+}
+.gas > .more {
+	min-height: 44px;
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}
+.gas-own {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 8px;
+	margin-top: 16px;
+}
+/* This blue signs the J-batch and marks it in the menu. Nothing else in the wallet has it. */
+.app .btn.sign {
+	flex: 1 0 100%;
+	min-height: 44px;
+	background: var(--send);
+	color: #fff;
+}
+.app .btn.sign:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--send) 86%, #fff);
+}
+.app .btn.sign:disabled {
+	background: var(--surface-3);
+	color: var(--ink-3);
+}
+/* What the J-batch waits for, on the menu entry that opens it. */
 .nav-count {
-	min-width: 20px;
-	padding: 0 6px;
-	border-radius: var(--radius-pill);
+	padding: 0 8px;
+	border-radius: 6px;
 	background: var(--surface-3);
 	color: var(--ink);
 	font-size: 12px;
-	font-weight: 700;
-	line-height: 20px;
+	font-weight: 600;
+	line-height: 24px;
+	white-space: nowrap;
 	text-align: center;
 }
 .nav-count.acts {
-	background: var(--batch);
-	color: var(--batch-ink);
+	background: var(--send);
+	color: #fff;
 }
-.tabbar .nav-count {
-	position: absolute;
-	top: 0;
-	left: calc(50% + 8px);
+/* The strip above the bar: the J-batch of a phone, on every other screen. */
+.batch-strip {
+	position: fixed;
+	z-index: 40;
+	right: 0;
+	bottom: calc(var(--tabbar-h, 64px) + env(safe-area-inset-bottom));
+	left: 0;
+	align-items: center;
+	justify-content: space-between;
+	min-height: 44px;
+	padding: 0 16px;
+	background: var(--batch);
+	color: #fff;
+	font-weight: 600;
+}
+@media (max-width: 840px) {
+	.app .batch-strip {
+		display: flex;
+	}
 }

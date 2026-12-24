@@ -18,12 +18,12 @@ const intent = (externalRecipient: string): MoveIntent => ({
 	tokenAddress: '',
 });
 const check = (externalRecipient: string): string | null =>
-	validateMove({ intent: intent(externalRecipient), mode: 'now', self, available: 10n, awaiting: false, sentBatch: false, allowance: null });
+	validateMove({ intent: intent(externalRecipient), self, available: 10n, awaiting: false, sentBatch: false, allowance: null });
 
 test('a TRON Base58 recipient normalized at the canonical boundary pays the same 20-byte EOA as its hex form', () => {
 	const recipient = normalizeMoveRecipient(tron, 'tron');
 	expect(check(recipient)).toBeNull();
-	expect(buildMoveTxs(self, intent(recipient), 'now')).toEqual(buildMoveTxs(self, intent(hex), 'now'));
+	expect(buildMoveTxs(self, intent(recipient))).toEqual(buildMoveTxs(self, intent(hex)));
 });
 
 test('a TRON wallet shows the T address of the same account, every other network keeps hex', () => {
@@ -60,7 +60,6 @@ test('reserve->account funding is rejected until the counterparty signs the acco
 	};
 	expect(validateMove({
 		intent: r2cIntent,
-		mode: 'now',
 		self,
 		available: 10n,
 		awaiting: false,
@@ -70,7 +69,6 @@ test('reserve->account funding is rejected until the counterparty signs the acco
 	})).toBe('Wait for the counterparty to sign this account before funding it');
 	expect(validateMove({
 		intent: r2cIntent,
-		mode: 'now',
 		self,
 		available: 10n,
 		awaiting: false,
@@ -81,7 +79,6 @@ test('reserve->account funding is rejected until the counterparty signs the acco
 	})).toBe('Add this token to the account before funding it');
 	expect(validateMove({
 		intent: r2cIntent,
-		mode: 'now',
 		self,
 		available: 10n,
 		awaiting: false,
@@ -106,7 +103,7 @@ test('external->reserve and account->reserve preserve a remote reserve recipient
 		reserveRecipientId: recipient,
 		externalRecipient: '',
 		tokenAddress: '0x0000000000000000000000000000000000000001',
-	}, 'draft');
+	});
 	expect(extToRemote).toEqual([{
 		type: 'e2r',
 		data: {
@@ -128,7 +125,7 @@ test('external->reserve and account->reserve preserve a remote reserve recipient
 		reserveRecipientId: recipient,
 		externalRecipient: '',
 		tokenAddress: '',
-	}, 'draft');
+	});
 	expect(acctToRemote[0]?.type).toBe('settle_propose');
 	if (acctToRemote[0]?.type === 'settle_propose') {
 		expect(acctToRemote[0].data.continuation?.actions).toEqual([{ type: 'r2r', toEntityId: recipient, tokenId: 1, amount: 25n }]);
@@ -148,18 +145,21 @@ test('direct jurisdiction->jurisdiction transfer sends now without allowance and
 		externalRecipient: hex,
 		tokenAddress: '0x0000000000000000000000000000000000000001',
 	};
-	expect(validateMove({ intent: direct, mode: 'now', self, available: 20n, awaiting: false, sentBatch: false, allowance: 0n })).toBeNull();
-	expect(validateMove({ intent: direct, mode: 'now', self, available: 20n, awaiting: false, sentBatch: true, allowance: 0n })).toBeNull();
-	expect(validateMove({ intent: direct, mode: 'draft', self, available: 20n, awaiting: false, sentBatch: false, allowance: 0n }))
-		.toBe('Direct jurisdiction transfer sends immediately (cannot add to batch)');
-	expect(validateMove({ intent: { ...direct, tokenAddress: '' }, mode: 'now', self, available: 20n, awaiting: false, sentBatch: false, allowance: 0n }))
+	expect(validateMove({ intent: direct, self, available: 20n, awaiting: false, sentBatch: false, allowance: 0n })).toBeNull();
+	expect(validateMove({ intent: direct, self, available: 20n, awaiting: false, sentBatch: true, allowance: 0n })).toBeNull();
+	expect(validateMove({ intent: { ...direct, tokenAddress: '' }, self, available: 20n, awaiting: false, sentBatch: false, allowance: 0n }))
 		.toBe('This token has no contract in this jurisdiction');
 });
 
-test('a pending batch blocks another reserve withdrawal in both modes', () => {
-	for (const mode of ['now', 'draft'] as const) {
-		const error = validateMove({ intent: intent(hex), mode, self, available: 10n, awaiting: false, sentBatch: true, allowance: null });
-		expect(error).toContain('batch');
+test('a sent J-batch blocks another reserve withdrawal, and a move is only ever added', () => {
+	expect(validateMove({ intent: intent(hex), self, available: 10n, awaiting: false, sentBatch: true, allowance: null })).toContain('J-batch');
+	const hub = `0x${'22'.repeat(32)}`;
+	const place = { sourceAccountId: hub, targetHubId: hub, targetEntityId: self, reserveRecipientId: self, tokenAddress: '0x0000000000000000000000000000000000000001' };
+	for (const from of ['external', 'reserve', 'account'] as const) for (const to of ['external', 'reserve', 'account'] as const) {
+		if (from === 'external' && to === 'external') continue;
+		const txs = buildMoveTxs(self, { ...intent(hex), ...place, from, to });
+		expect(txs.length).toBeGreaterThan(0);
+		expect(txs.some(tx => tx.type === 'j_broadcast' || (tx.type === 'settle_propose' && tx.data.continuation?.broadcast))).toBe(false);
 	}
 });
 
@@ -175,7 +175,7 @@ test('a hub that does not answer blocks only its own account', () => {
 	expect(awaitingCounterparty(wallet, 'reserve', silent)).toBe(false);
 	// Waiting never finishes a settlement that an unsent batch holds up: the person must send that batch.
 	const again: MoveIntent = { ...intent(''), from: 'account', to: 'reserve', sourceAccountId: silent, reserveRecipientId: self };
-	expect(validateMove({ intent: again, mode: 'now', self, available: 10n, awaiting: true, sentBatch: false, allowance: null })).toContain('press Sign and send there');
+	expect(validateMove({ intent: again, self, available: 10n, awaiting: true, sentBatch: false, allowance: null })).toContain('sign it there');
 });
 
 test('a transfer to another entity is recognised, and an ID the wallet never saw is reported', () => {
@@ -189,6 +189,6 @@ test('a transfer to another entity is recognised, and an ID the wallet never saw
 	expect(foreignRecipient(self, intent(hex))).toBeNull();
 	expect(isUnknownEntity(wallet, unknown)).toBe(true);
 	expect(isUnknownEntity(wallet, known)).toBe(false);
-	const cut = validateMove({ intent: toReserve(unknown.slice(0, -1)), mode: 'now', self, available: 10n, awaiting: false, sentBatch: false, allowance: null });
+	const cut = validateMove({ intent: toReserve(unknown.slice(0, -1)), self, available: 10n, awaiting: false, sentBatch: false, allowance: null });
 	expect(cut).toContain('not a full entity ID');
 });

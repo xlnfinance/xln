@@ -6,7 +6,7 @@ import { Depository__factory } from '../../jurisdictions/typechain-types/factori
 import { privateChain } from './dispute-chain';
 import { fundThroughAssets, openMove, readRoutes } from './move-wallet';
 import { enterStack } from './stack';
-import { openSection } from './wallet-ui';
+import { openSection, signBatch } from './wallet-ui';
 
 test(
   'reserve funding waits for a real block beyond the old server and browser deadlines',
@@ -67,7 +67,7 @@ test(
   },
 );
 
-test('a withdrawal is reviewed before it is signed and leaves a receipt with its transaction', { tag: '@functional' }, async ({ page, baseURL }) => {
+test('a withdrawal is reviewed, added to the J-batch, signed there and keeps its transaction in Activity', { tag: '@functional' }, async ({ page, baseURL }) => {
   test.setTimeout(90_000);
   const provider = privateChain(baseURL);
   try {
@@ -80,7 +80,7 @@ test('a withdrawal is reviewed before it is signed and leaves a receipt with its
     await page.getByTestId('move-amount').fill('10');
     await page.getByTestId('move-recipient-summary').click();
     await page.getByTestId('move-recipient-entity').fill(stranger);
-    await page.getByTestId('move-now').click();
+    await page.getByTestId('move-draft').click();
     const transfer = page.getByTestId('withdraw-review');
     await expect(transfer).toContainText(stranger);
     await expect(transfer.getByTestId('unknown-entity')).toBeVisible();
@@ -92,23 +92,29 @@ test('a withdrawal is reviewed before it is signed and leaves a receipt with its
     await openMove(page, 'reserve', 'external');
     await page.getByTestId('move-amount').fill('10');
     await page.getByTestId('move-external-recipient').fill(recipient);
-    await page.getByTestId('move-now').click();
+    await page.getByTestId('move-draft').click();
     const review = page.getByTestId('withdraw-review');
     await expect(review).toContainText('10.00 USDC');
     await expect(review).toContainText(recipient);
     await expect(review).toContainText('This cannot be undone.');
     expect((await readRoutes(page, recipient)).foreign).toBe('0');
-    await flowStep('Confirm and read the receipt.');
+    await flowStep('Add it to the J-batch: nothing leaves before the signature there.');
     await page.getByTestId('withdraw-confirm').click();
+    await expect(page.getByTestId('pending-batch')).toContainText(recipient);
+    await expect(page.getByTestId('gas-total')).toContainText('ETH');
+    expect((await readRoutes(page, recipient)).foreign).toBe('0');
+    await signBatch(page);
     await expect.poll(async () => (await readRoutes(page, recipient)).foreign, { timeout: 20_000 }).toBe('10000000');
-    const shown = page.getByTestId('withdraw-receipt').locator('.kv').filter({ hasText: 'Transaction' }).locator('[title^="0x"]');
+    await expect(page.getByTestId('batch-confirmed')).toBeVisible({ timeout: 20_000 });
+    await flowStep('Find the withdrawal and its transaction in Activity.');
+    await page.getByTestId('nav-activity').locator('visible=true').first().click();
+    const row = page.getByTestId('activity-row').filter({ hasText: 'Withdrew' });
+    await expect(row).toHaveCount(1);
+    await row.click();
+    const shown = page.locator('.kv').filter({ hasText: 'Transaction' }).locator('[title^="0x"]');
     await expect(shown).toBeVisible({ timeout: 20_000 });
     const mined = await provider.getTransactionReceipt((await shown.getAttribute('title'))!.slice(0, 66));
     expect(mined?.status).toBe(1);
-    await flowStep('Find the withdrawal in Activity.');
-    await page.getByTestId('withdraw-done').click();
-    await page.getByTestId('nav-activity').locator('visible=true').first().click();
-    await expect(page.getByTestId('activity-row').filter({ hasText: 'Withdrew' })).toHaveCount(1);
   } finally { provider.destroy(); }
 });
 

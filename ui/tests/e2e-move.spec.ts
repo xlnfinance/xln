@@ -8,7 +8,7 @@ import { isLeftEntity } from '../../core/protocol/identity/entity-id';
 import { safeStringify } from '../../core/protocol/serialization';
 import { deriveAddress } from '../src/runtime/keys';
 import { enterStack, firstHubChoices } from './stack';
-import { openSection } from './wallet-ui';
+import { openSection, signBatch } from './wallet-ui';
 
 type DebugWindow = Window & {
   __xln?: {
@@ -115,7 +115,7 @@ test(`Move ${isLeft ? 'LEFT' : 'RIGHT'} refuses an unfunded reserve, then conser
   await page.getByTestId('move-from-reserve').click();
   await page.getByTestId('move-to-account').click();
   await page.getByTestId('move-amount').fill('100');
-  await expect(page.getByTestId('move-now')).toBeDisabled();
+  await expect(page.getByTestId('move-draft')).toBeDisabled();
   await expect(page.getByTestId('move-draft')).toBeDisabled();
   await expect(page.getByText('Amount exceeds what is available here', { exact: true })).toBeVisible();
   const refused = await readMoveState(page, hubId);
@@ -151,8 +151,10 @@ test(`Move ${isLeft ? 'LEFT' : 'RIGHT'} refuses an unfunded reserve, then conser
   await page.getByTestId('move-from-reserve').click();
   await page.getByTestId('move-to-account').click();
   await page.getByTestId('move-amount').fill('100');
-  await expect(page.getByTestId('move-now')).toBeEnabled();
-  await page.getByTestId('move-now').click();
+  await expect(page.getByTestId('move-draft')).toBeEnabled();
+  await page.getByTestId('move-draft').click();
+  await signBatch(page);
+  await page.getByTestId('nav-home').locator('visible=true').first().click();
   await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 15_000 });
   await flowStep('Wait for the chain and check that no money was lost.');
   await expect.poll(async () => {

@@ -4,7 +4,6 @@ import { concat, dataSlice, encodeBase58, isAddress, MaxUint256, sha256 } from '
 import { asTokenDecimals, type TokenDecimals } from '@xln/core/account/tx/units';
 import { isTronChainId, type EntityTx, type RuntimeAdapterViewFrame } from '@xln/core/node/api/public/runtime-module';
 import {
-	buildBroadcastTx,
 	buildExternalToReserveTx,
 	buildMoveSettlementContinuation,
 	buildReserveToCollateralTx,
@@ -72,7 +71,7 @@ export function reserveWarning(preview: ReturnType<typeof reservePreview>): stri
 	if (!preview.issue) return null;
 	return preview.issue.unresolvedDebtIndex !== undefined
 		? 'Cannot verify the debt release. Refresh the debt list before signing.'
-		: 'This batch exceeds the available reserve. Review the draft before signing.';
+		: 'This J-batch takes more than your Reserve has. Remove something before you sign.';
 }
 
 /** What can leave each place right now, for one token. */
@@ -112,8 +111,6 @@ export function hasSentBatch(frame: RuntimeAdapterViewFrame | null): boolean {
 	const sent = frame?.activeEntity?.core?.jBatchState?.sentBatch?.batch;
 	return Boolean(sent && countBatchOps(sent) > 0);
 }
-
-export type MoveMode = 'draft' | 'now';
 
 /**
  * The canonical wallet-boundary recipient: hex lowercased, TRON Base58 only on a TRON
@@ -173,7 +170,6 @@ export function isUnknownEntity(wallet: Pick<WalletView, 'summaries'>, entityId:
 /** Same rules the SvelteKit move workspace enforces before a route is queued. */
 export function validateMove(input: {
 	intent: MoveIntent;
-	mode: MoveMode;
 	self: string;
 	available: bigint;
 	/** The Account the money leaves already has an open settlement. */
@@ -185,14 +181,11 @@ export function validateMove(input: {
 	/** Local target account must already include this tokenId in signed deltas before R2C funding. */
 	targetAccountHasToken?: boolean;
 }): string | null {
-	const { intent, mode } = input;
+	const { intent } = input;
 	if (!isMoveRouteSupported(intent.from, intent.to)) return 'This route is not available';
-	if (isExternalTransferMoveRoute(intent.from, intent.to) && mode === 'draft') {
-		return 'Direct jurisdiction transfer sends immediately (cannot add to batch)';
-	}
-	if (input.awaiting) return 'This account has a settlement that is not finished. Your money stays in the account until it is. If a batch is waiting, press Sign and send there. Otherwise wait, or choose another account.';
+	if (input.awaiting) return 'This account has a settlement that is not finished. Your money stays in the account until it is. If it waits in your J-batch, sign it there. Otherwise wait, or choose another account.';
 	if (input.sentBatch && !isExternalTransferMoveRoute(intent.from, intent.to)) {
-		return 'Wait for your current batch to be confirmed.';
+		return 'Wait until the network confirms your J-batch.';
 	}
 	if (intent.amount <= 0n) return 'Enter an amount';
 	if (intent.amount > input.available) return 'Amount exceeds what is available here';
@@ -217,16 +210,15 @@ export function validateMove(input: {
 	}
 	if (intent.from === 'reserve' && intent.to === 'reserve' && normalizeId(intent.reserveRecipientId) === self) return 'Your reserve to your reserve moves nothing';
 	if (intent.from === 'external' && !intent.tokenAddress) return 'This token has no contract in this jurisdiction';
-	if (mode === 'draft' && routeRequiresExplicitExternalAllowance(intent.from, intent.to) && (input.allowance === null || input.allowance < intent.amount)) {
+	if (routeRequiresExplicitExternalAllowance(intent.from, intent.to) && (input.allowance === null || input.allowance < intent.amount)) {
 		return 'Allow xln to take this token from your wallet first';
 	}
 	return null;
 }
 
-/** The exact entity transactions the SvelteKit workspace queues for a route. */
-export function buildMoveTxs(self: string, intent: MoveIntent, mode: MoveMode): EntityTx[] {
+/** What a route adds to the J-batch. Only the J-batch page signs, so nothing here is ever sent. */
+export function buildMoveTxs(self: string, intent: MoveIntent): EntityTx[] {
 	const selfId = normalizeId(self);
-	const broadcast = mode === 'now';
 	const txs: EntityTx[] = [];
 	const target = normalizeId(intent.targetEntityId) || selfId;
 	switch (getMoveRouteKey(intent.from, intent.to)) {
@@ -272,42 +264,31 @@ export function buildMoveTxs(self: string, intent: MoveIntent, mode: MoveMode): 
 					executorIsLeft: selfId < counterparty,
 					memo: 'asset-c2r',
 					ops: [{ type: 'c2r', tokenId: intent.tokenId, amount: intent.amount }],
-					continuation: buildMoveSettlementContinuation(selfId, intent.tokenId, intent.amount, post, broadcast),
+					continuation: buildMoveSettlementContinuation(selfId, intent.tokenId, intent.amount, post, false),
 				},
 			});
-			// The settlement carries its own broadcast flag; nothing else to queue now.
 			return txs;
 		}
 		default:
 			throw new Error(`MOVE_ROUTE_UNSUPPORTED:${intent.from}->${intent.to}`);
 	}
-	if (broadcast) txs.push(buildBroadcastTx());
 	return txs;
 }
 
-/** A direct transfer has its transaction at once; every other route gets one later, with its batch. */
-export type SentMove = { txHash: string | null };
-
-export async function submitMove(entityId: string, signerId: string, intent: MoveIntent, mode: MoveMode): Promise<SentMove> {
+/** From the own address to another one: a plain transaction of the signer, with its hash at once. */
+export async function sendDirectMove(entityId: string, signerId: string, intent: MoveIntent): Promise<string> {
 	const { withPerfWatchdog } = await import('../perf-watchdog');
-	return withPerfWatchdog(`move_${intent.from}_to_${intent.to}`, async () => {
-		if (isExternalTransferMoveRoute(intent.from, intent.to)) {
-			if (mode === 'draft') throw new Error('DIRECT_JURISDICTION_TRANSFER_NO_DRAFT');
-			const [{ sendDirectTransfer }, { getEmbeddedEnv }] = await Promise.all([import('./direct-transfers'), import('../adapter')]);
-			const jadapter = await hostedJAdapter(entityId, signerId);
-			const txHash = await sendDirectTransfer(jadapter, await signerPrivateKey(entityId, signerId), intent.tokenAddress, {
-				entityId: normalizeId(entityId),
-				signerId,
-				address: normalizeId(intent.externalRecipient),
-				tokenId: intent.tokenId,
-				amount: intent.amount,
-				height: getEmbeddedEnv()?.state.height ?? 0,
-			});
-			return { txHash };
-		}
-		const { sendEntityTxs } = await import('../tx');
-		await sendEntityTxs(entityId, signerId, buildMoveTxs(entityId, intent, mode));
-		return { txHash: null };
+	return withPerfWatchdog('move_external_to_external', async () => {
+		const [{ sendDirectTransfer }, { getEmbeddedEnv }] = await Promise.all([import('./direct-transfers'), import('../adapter')]);
+		const jadapter = await hostedJAdapter(entityId, signerId);
+		return sendDirectTransfer(jadapter, await signerPrivateKey(entityId, signerId), intent.tokenAddress, {
+			entityId: normalizeId(entityId),
+			signerId,
+			address: normalizeId(intent.externalRecipient),
+			tokenId: intent.tokenId,
+			amount: intent.amount,
+			height: getEmbeddedEnv()?.state.height ?? 0,
+		});
 	});
 }
 

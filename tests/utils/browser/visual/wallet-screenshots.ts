@@ -121,8 +121,8 @@ async function captureActions(page: Page, snap: Capture): Promise<void> {
   await page.getByTestId('home-move').click();
   await expect(page.getByTestId('move-amount')).toBeVisible(READY);
   await expect(page.getByTestId('back')).toBeInViewport({ ratio: 1 });
-  await expect(page.getByTestId('move-now')).toBeVisible();
-  await snap('accounts-move', 'On-chain Batch', 'Move between wallet, reserve and account; no transaction submitted.');
+  await expect(page.getByTestId('move-draft')).toBeVisible();
+  await snap('accounts-move', 'J-batch', 'Move between wallet, reserve and account; no transaction submitted.');
   await page.getByTestId('back').click();
   await nav(page, 'activity');
   await expect(page.getByTestId('activity-row').first()).toBeVisible(READY);

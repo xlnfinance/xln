@@ -80,7 +80,7 @@ test('a running dispute names its phase and the time left, and the button leads 
   expect(button(open)?.[1]).toBe('Open the dispute');
   expect(await render(active(-60))).toContain('you can end it now');
   const queued = account({ activeDispute: { observedOnChain: false } }, 'queued');
-  expect(await render(queued, enoughGas, { jBatchState: { batch: { disputeStarts: [{ counterentity: HUB }] } } })).toContain('waits in your batch');
+  expect(await render(queued, enoughGas, { jBatchState: { batch: { disputeStarts: [{ counterentity: HUB }] } } })).toContain('waits in your J-batch');
   const closed = await render(account({ status: 'disputed' }, 'closed'));
   expect(closed).toContain('Closed for good after a dispute');
   expect(button(closed)).toBeNull();

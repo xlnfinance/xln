@@ -25,7 +25,7 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 	const send = (txs: Parameters<typeof sendEntityTxs>[2]) => sendEntityTxs(wallet.entityId, wallet.signerId, txs);
 	const run = async (label: string, work: () => Promise<void>) => {
 		setBusy(true);
-		try { await work(); toast(label); onClose(); }
+		try { await work(); toast(label); onClose(); navigate('/batch'); }
 		catch (error) { toast(error instanceof Error ? error.message : String(error), 'danger'); }
 		finally { setBusy(false); }
 	};
@@ -44,7 +44,7 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 							</p>
 							<DisputeFinalization dispute={dispute} waitsUntil={waitsUntil} finalizationReady={finalizationReady} commandReady={commandReady}
 								commandReadyReason={commandReadyReason} busy={busy}
-								onFinalize={() => void run('Asked to end the dispute. This page shows whether it is in your batch or must wait.', async () => { await send([buildDisputeFinalizeTx(counterpartyId)]); })} />
+								onFinalize={() => void run('Asked to end the dispute', async () => { await send([buildDisputeFinalizeTx(counterpartyId)]); })} />
 						</>
 					) : dispute.phase === 'queued' ? (
 						<>
@@ -52,10 +52,10 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 								The dispute waits for your signature
 							</p>
 							<p className="note">
-								This account is frozen. Sign and send the batch on Home; then the time to answer starts.
+								This account is frozen. Sign the J-batch; then the time to answer starts.
 							</p>
-							<button type="button" className="btn primary" onClick={() => { onClose(); navigate('/'); }} data-testid="dispute-go-batch">
-								Open the batch
+							<button type="button" className="btn primary" onClick={() => { onClose(); navigate('/batch'); }} data-testid="dispute-go-batch">
+								Open the J-batch
 							</button>
 						</>
 					) : dispute.phase === 'sent' ? (
@@ -73,11 +73,13 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 								Preparing the dispute
 							</p>
 							<p className="note">
-								This account is frozen and your open orders are being withdrawn. The dispute joins your batch right after that.
+								This account is frozen and your open orders are being withdrawn. The dispute joins your J-batch right after that.
 							</p>
 						</>
 					) : (() => {
 						const safety = accountSafety(account);
+						const { pulls, locks } = account.doc.state;
+						const expires = (pulls?.size ?? 0) + (locks?.size ?? 0) > 0;
 						const totalWindowSeconds = safety.ourResponseSeconds + safety.theirResponseSeconds;
 						return (
 							<>
@@ -88,7 +90,7 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 									<details className="ux-help">
 										<summary>?</summary>
 										<ol className="note" style={{ margin: '6px 0 0', paddingLeft: 18, display: 'grid', gap: 4 }} data-testid="dispute-window-note">
-											<li>The last balance you both signed goes into your batch on Home. Nothing is sent until you sign the batch.</li>
+											<li>The last balance you both signed goes into your J-batch. {expires ? '' : ' Nothing is sent until you sign it there.'}</li>
 											<li>
 												Then {account.label} has <b>{formatDuration(safety.theirResponseSeconds)}</b> to answer
 												{totalWindowSeconds > safety.theirResponseSeconds
@@ -136,6 +138,12 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 										</div>
 									) : null}
 								</div>
+								{expires ? (
+									<p className="note" role="status" style={{ marginBottom: 12 }} data-testid="dispute-leaves-at-once">
+										A payment or a swap here has a deadline. If your wallet holds its proof, the dispute is sent at once, without waiting for
+										your signature on the J-batch page, and the rest of your J-batch goes out after it.
+									</p>
+								) : null}
 								{!safety.canDisputeAlone ? (
 									<p className="note st-dispute" role="alert" style={{ marginBottom: 12 }} data-testid="dispute-unsigned">
 										{account.label} has not signed this account yet, so there is no signed balance to dispute with. Nothing is frozen and no money moved. Wait for{' '}
@@ -154,7 +162,7 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 												setConfirmDispute(true);
 												return;
 											}
-											void run('Account frozen. The dispute joins your batch on Home.', async () => {
+											void run('Account frozen. The dispute joins your J-batch.', async () => {
 												await send([buildPrepareDisputeTx(counterpartyId)]);
 											});
 										}}
@@ -164,7 +172,7 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 									</HoldConfirmButton>
 								) : (
 									<div className="actions">
-										<button type="button" className="btn danger" disabled={busy || !commandReady || !safety.canDisputeAlone} onClick={() => void run('Account frozen. The dispute joins your batch on Home.', async () => { await send([buildPrepareDisputeTx(counterpartyId)]); })} data-testid="dispute-prepare-confirm">
+										<button type="button" className="btn danger" disabled={busy || !commandReady || !safety.canDisputeAlone} onClick={() => void run('Account frozen. The dispute joins your J-batch.', async () => { await send([buildPrepareDisputeTx(counterpartyId)]); })} data-testid="dispute-prepare-confirm">
 											{busy ? 'Freezing…' : 'Freeze and dispute'}
 										</button>
 										<button type="button" className="btn ghost" disabled={busy} onClick={() => setConfirmDispute(false)}>

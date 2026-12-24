@@ -31,7 +31,7 @@ test('a stuck sent batch can be re-sent while a new draft waits behind it', asyn
   const batch = { ...createEmptyBatch(), revealSecrets: [{ transformer: '0x', secret: '0x' }] };
   const render = (jBatchState: unknown) =>
     renderToStaticMarkup(
-      <MemoryRouter><PendingBatch wallet={{ entityId: '0x11', signerId: '0x22', names: new Map(), frame: { activeEntity: { core: { jBatchState } } } } as unknown as WalletView} /></MemoryRouter>,
+      <MemoryRouter><PendingBatch wallet={{ entityId: '0x11', signerId: '0x22', names: new Map(), accounts: [], frame: { activeEntity: { core: { jBatchState } } } } as unknown as WalletView} /></MemoryRouter>,
     );
   const both = render({ batch, sentBatch: { batch } });
   expect(both).toContain('Re-send');
@@ -44,7 +44,7 @@ test('a stuck sent batch can be re-sent while a new draft waits behind it', asyn
   // The network took another batch instead: re-sending cannot help, only a decision of the person can.
   const replaced = { batch, terminalFailure: { message: 'J_BATCH_NONCE_CONSUMED_BY_DIFFERENT_HASH', failedAt: 1 } };
   for (const quarantined of [render({ batch, sentBatch: replaced }), render({ batch: createEmptyBatch(), sentBatch: replaced })]) {
-    expect(quarantined).toContain('another batch of this wallet');
+    expect(quarantined).toContain('another J-batch of this wallet');
     // The other batch can have done only a part, and a repeated transfer is paid twice.
     expect(quarantined).toContain('signing it again would move that part twice');
     expect(quarantined).toContain('Claim a locked payment');
@@ -66,18 +66,19 @@ test('a stuck sent batch can be re-sent while a new draft waits behind it', asyn
   expect([starts, { ...createEmptyBatch(), ...move }, { ...starts, ...move }, disputes].map(goesInParts)).toEqual([false, false, true, true]);
   const names = new Map([[first, 'Hub 1'], [second, 'Hub 2']]);
   const self = `0x${'44'.repeat(32)}`;
-  const accounts = [{ counterpartyId: first, tokens: [{ tokenId: 1, signed: 5_000_000n }, { tokenId: 3, signed: -2_000_000n }] }] as unknown as WalletView['accounts'];
+  const accounts = [{ counterpartyId: first, doc: { state: {} }, tokens: [{ tokenId: 1, signed: 5_000_000n, derived: { outPeerCredit: 0n } }, { tokenId: 3, signed: -2_000_000n }] }] as unknown as WalletView['accounts'];
   const wallet = { entityId: self, names, accounts };
   const [start, answer, end] = batchItems(disputes, wallet);
-  expect([start?.title, answer?.title, end?.title]).toEqual(['Dispute start with Hub 1', 'Dispute answer to Hub 2', 'Dispute end with 0x333333…3333']);
-  expect(start?.lines.slice(1)).toEqual([{ note: 'Your balance there', amount: '5.00 USDC' }, { note: 'You owe there', amount: '2.00 USDT' }]);
+  expect([start, answer, end].map(item => `${item?.act} ${item?.how}`)).toEqual([
+    'Start a dispute with Hub 1', 'Answer the dispute with Hub 2 with the newer balance that you both signed', `End the dispute with ${third} and pay out`]);
+  expect(start?.notes.slice(1)).toEqual(['Your balance there: 5.00 USDC', 'You owe there: 2.00 USDT']);
   // Both sides read the same settlement: money that changes its place, and a payment inside it.
   const settlement = (leftEntity: string, rightEntity: string) => ({
     ...createEmptyBatch(),
     settlements: [{ leftEntity, rightEntity, sig: '0x', nonce: 1, forgiveDebts: [], diffs: [{ tokenId: 1, leftDiff: 3_000_000n, rightDiff: 0n, collateralDiff: -3_000_000n, ondeltaDiff: -5_000_000n }] }],
   });
-  expect(batchItems(settlement(self, first), wallet)[0]?.lines).toEqual([{ note: 'From the account to your reserve', amount: '3.00 USDC' }, { note: 'You pay Hub 1', amount: '2.00 USDC' }]);
-  expect(batchItems(settlement(first, self), wallet)[0]?.lines).toEqual([{ note: 'From the account to the reserve of Hub 1', amount: '3.00 USDC' }, { note: 'Hub 1 pays you', amount: '2.00 USDC' }]);
+  expect(batchItems(settlement(self, first), wallet)[0]?.notes).toEqual(['3.00 USDC comes to your Reserve', 'You pay Hub 1 2.00 USDC']);
+  expect(batchItems(settlement(first, self), wallet)[0]?.notes).toEqual(['3.00 USDC goes to the Reserve of Hub 1', 'Hub 1 pays you 2.00 USDC']);
   useApp.setState({ tokenCatalog });
 });
 
@@ -85,7 +86,7 @@ test('a missing fee names the coin of the network, the amount, the reason and th
   installBrowser();
   const { FailedSwapClaimView, GasNoticeView } = await import('./GasNotice');
   const render = (chainId: number, paidBy: 'batch' | 'signer', change: Partial<JGasCheck>) => {
-    const data: JGasCheck = { native: 0n, needed: 0n, sponsored: false, chainError: null, failure: null, deadline: null, failedReveals: [], ...change };
+    const data: JGasCheck = { native: 0n, needed: 0n, price: null, sponsored: false, chainError: null, failure: null, deadline: null, failedReveals: [], ...change };
     return renderToStaticMarkup(
       <MemoryRouter><GasNoticeView read={{ data, error: null }} entityId="0x11" chainId={chainId} network="Here" paidBy={paidBy} /></MemoryRouter>,
     );
@@ -95,10 +96,10 @@ test('a missing fee names the coin of the network, the amount, the reason and th
   expect(tron).toContain('You have 5 TRX on Here');
   expect(tron).toContain('add at least 25 TRX');
   expect(tron).toContain('did not go through');
-  expect(tron).toContain('The answer or claim in this batch must reach the network before');
+  expect(tron).toContain('The answer or claim in this J-batch must reach the network before');
   // After a final refusal nothing sends the batch again, so the notice must not promise it.
   const refused = render(1, 'batch', { failure: { ...failure, final: true } });
-  expect(refused).toContain('The network refused this batch');
+  expect(refused).toContain('The network refused this J-batch');
   expect(refused).not.toContain('tries again');
   // A no of the contract can last for ever, and everything else waits behind it.
   expect(render(1, 'batch', { failure: { ...failure, message: 'staticCall revert: E4()', refused: true } })).toContain('If it never passes, remove it');
@@ -118,4 +119,17 @@ test('a missing fee names the coin of the network, the amount, the reason and th
   expect(claim(Date.now() + 60_000)).toContain('It must arrive there before');
   expect(claim(Date.now() - 60_000)).toContain('The time for it ended at');
   expect(claim(Date.now() - 60_000)).not.toContain('It must arrive there before');
+});
+
+test('the menu names what the J-batch waits for, and a refusal of the network comes first', async () => {
+  installBrowser();
+  const { batchMark } = await import('./PendingBatch');
+  const batch = { ...createEmptyBatch(), revealSecrets: [{ transformer: '0x', secret: '0x' }] };
+  const state = (value: object) => value as Parameters<typeof batchMark>[0];
+  const failure = { message: 'E4()', failedAt: 1, final: false, refused: true };
+  expect(batchMark(undefined, null)).toBeNull();
+  expect(batchMark(state({ batch }), null)).toEqual({ text: '1 to sign', acts: true });
+  expect(batchMark(state({ batch: createEmptyBatch(), sentBatch: { batch } }), null)).toEqual({ text: 'sending', acts: false });
+  expect(batchMark(state({ batch, sentBatch: { batch } }), failure)).toEqual({ text: 'refused', acts: true });
+  expect(batchMark(state({ batch, sentBatch: { batch, terminalFailure: failure } }), null)).toEqual({ text: 'refused', acts: true });
 });

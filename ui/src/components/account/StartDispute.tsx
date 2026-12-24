@@ -32,7 +32,7 @@ function progress(account: AccountView, wallet: WalletView, now: number): string
   if (phase === 'none') return null;
   if (phase === 'closed') return 'Closed for good after a dispute.';
   if (phase === 'preparing') return 'Dispute starting. Your open orders here are being withdrawn.';
-  if (phase === 'queued') return 'The dispute waits in your batch for your signature.';
+  if (phase === 'queued') return 'The dispute waits in your J-batch for your signature.';
   if (phase === 'sent') return 'Dispute sent. The network has not confirmed it yet.';
   const opened = `Dispute open, started by ${startedByUs ? 'you' : account.label}`;
   const deadline = timeout * 1000;

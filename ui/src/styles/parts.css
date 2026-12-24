@@ -126,11 +126,6 @@
 	user-select: all;
 }
 
-/* A page of sentences with amounts at the right stays narrow enough to read across. */
-.ledger-app .screen.narrow {
-	max-width: 720px;
-	margin-inline: 0;
-}
 .phone-only {
 	display: none;
 }
@@ -142,9 +137,6 @@
 	padding: var(--edge);
 	border-radius: var(--radius-m);
 	background: var(--surface);
-}
-.ledger-app .card.batch.acts {
-	background: var(--batch-bg);
 }
 .ledger-app .ledger-money-grid .wallet-overview .panel-card {
 	padding: 0;
@@ -350,7 +342,7 @@
 		display: grid;
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 	}
-	.batch-actions > .primary {
+	.batch-actions > :is(.primary, .sign) {
 		grid-column: 1 / -1;
 	}
 	.network {

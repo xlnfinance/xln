@@ -19,8 +19,8 @@ type Props = {
 
 const deadlineText = (deadline: number): string =>
   deadline > Date.now()
-    ? `The answer or claim in this batch must reach the network before ${formatMoment(deadline)}. Later it does not count.`
-    : `The time for the answer or claim in this batch ended at ${formatMoment(deadline)}.`;
+    ? `The answer or claim in this J-batch must reach the network before ${formatMoment(deadline)}. Later it does not count.`
+    : `The time for the answer or claim in this J-batch ended at ${formatMoment(deadline)}.`;
 
 /** What the signer still has to add for the network fee. Null when nothing is missing or the network did not say. */
 export const missingGas = ({ native, needed, sponsored }: Pick<JGasCheck, 'native' | 'needed' | 'sponsored'>, paidBy: Props['paidBy']): bigint | null =>
@@ -68,9 +68,9 @@ export function GasNoticeView({ read, entityId, chainId, network, paidBy, why, o
       {failure ? (
         <div className="note issue" role="alert" data-testid="batch-failure">
           {failure.final
-            ? `The network refused this batch at ${formatMoment(failure.failedAt)}, so none of it was done. Nothing sends it again by itself.`
+            ? `The network refused this J-batch at ${formatMoment(failure.failedAt)}, so none of it was done. Nothing sends it again by itself.`
             : failure.refused
-              ? `The network does not accept this batch, last at ${formatMoment(failure.failedAt)}, so none of it was done. Your wallet tries again while it is open. If it never passes, remove it: other batches wait behind it.`
+              ? `The network does not accept this J-batch, last at ${formatMoment(failure.failedAt)}, so none of it was done. Your wallet tries again while it is open. If it never passes, remove it: other operations wait behind it.`
               : `The last attempt at ${formatMoment(failure.failedAt)} did not go through. Your wallet tries again while it is open.`}
           <ErrorText message={failure.message} />
         </div>

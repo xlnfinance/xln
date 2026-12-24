@@ -23,7 +23,9 @@ import { getEmbeddedEnv } from '../runtime/adapter';
 import { observeFundingBatches } from '../runtime/financial/funding-submission';
 import { useRecoverySync } from '../runtime/recovery-sync';
 import { Loading } from './Loading';
-import { buildPendingBatchState } from '@xln/frontend/lib/components/Entity/move/pending-batch';
+import { useChainRead } from '../runtime/hooks';
+import { batchMark } from './PendingBatch';
+import type { JGasCheck } from '@xln/core/node/api/public/runtime-module';
 
 type Place = { to: string; label: string; icon: IconName; match: (pathname: string) => boolean };
 
@@ -58,7 +60,7 @@ const TABS: Place[] = [
       pathname.startsWith('/desk'),
   },
   { to: '/activity', label: 'Activity', icon: 'activity', match: pathname => pathname.startsWith('/activity') },
-  { to: '/batch', label: 'Batch', icon: 'batch', match: pathname => pathname === '/batch' },
+  { to: '/batch', label: 'J-batch', icon: 'batch', match: pathname => pathname === '/batch' },
   { to: '/settings', label: 'Settings', icon: 'settings', match: pathname => pathname.startsWith('/settings') },
 ];
 
@@ -115,19 +117,17 @@ export function Shell({ children }: { children: ReactNode }) {
       ...(batches?.recoveryBatches ?? []),
     ]);
   }, [wallet.entityId, batches]);
-  const { count, hasDraftBatch } = buildPendingBatchState(batches);
-  const waits = hasDraftBatch || Boolean(batches?.sentBatch?.terminalFailure);
-  const operations = `${count} ${count === 1 ? 'operation' : 'operations'}`;
-  /** The entry of the batch says on every screen that one is there. */
+  const sending = useChainRead<JGasCheck>('j-gas', batches?.sentBatch ? wallet.entityId : null).data;
+  const waiting = batchMark(batches, sending?.failure);
+  /** The entry of the J-batch says on every screen that one is there. */
   const entry = ({ to, label, icon, match }: Place, className: string, size: number): ReactNode => {
-    const marked = to === '/batch' && count > 0;
-    const name = marked ? `${label}, ${operations} ${waits ? 'wait for you' : 'wait for the network'}` : label;
+    const mark = to === '/batch' ? waiting : null;
     return (
       <Link key={to} to={to} className={`${className}${match(pathname) ? ' active' : ''}`} aria-current={match(pathname) ? 'page' : undefined}
-        data-testid={`nav-${to.split('/').pop() || 'home'}`} aria-label={name}>
+        data-testid={`nav-${to.split('/').pop() || 'home'}`}>
         <Icon name={icon} size={size} />
         <span>{label}</span>
-        {marked ? <b className={`nav-count${waits ? ' acts' : ''}`} data-testid="nav-batch-mark" aria-hidden>{count}</b> : null}
+        {mark ? <b className={`nav-count${mark.acts ? ' acts' : ''}`} data-testid="nav-batch-mark">{mark.text}</b> : null}
       </Link>
     );
   };
@@ -199,6 +199,9 @@ export function Shell({ children }: { children: ReactNode }) {
         {content}
       </LedgerLayout>
 
+      {waiting && pathname !== '/batch' ? (
+        <Link className="batch-strip phone-only" to="/batch" data-testid="batch-strip">J-batch: {waiting.text}<Icon name="chevronRight" size={16} /></Link>
+      ) : null}
       <nav className="tabbar" aria-label="Primary">
         {TABS.map(item => entry(item, 'tabbar-item', 20))}
       </nav>

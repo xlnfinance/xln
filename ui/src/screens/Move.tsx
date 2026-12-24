@@ -5,9 +5,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Bar, type BarSegment } from '../components/Bars';
 import { CopyId } from '../components/CopyId';
 import { ErrorText } from '../components/ErrorText';
-import { Icon } from '../components/Icons';
 import { GasNotice } from '../components/GasNotice';
-import { PendingBatch } from '../components/PendingBatch';
 import { UnknownEntityNote, WithdrawSheet } from '../components/WithdrawSheet';
 import { accountChoices, entityChoice, tokenChoices } from '../components/choices';
 import { Picker } from '../components/Picker';
@@ -27,7 +25,6 @@ import {
 	approveDepositoryMax,
 	availableAt,
 	reservePreview,
-	reserveWarning,
 	awaitingCounterparty,
 	buildMoveRouteSteps,
 	foreignRecipient,
@@ -38,14 +35,12 @@ import {
 	normalizeMoveRecipient,
 	resolveMoveJurisdictionMode,
 	routeRequiresExplicitExternalAllowance,
-	submitMove,
+	sendDirectMove,
+	buildMoveTxs,
 	validateMove,
 	type MoveEndpoint,
 	type MoveIntent,
-	type MoveMode,
-	type SentMove,
 } from '../runtime/financial/move';
-import { buildPendingBatchState } from '@xln/frontend/lib/components/Entity/move/pending-batch';
 import { moveTargetCounterparties } from '../runtime/financial/move-targets';
 import { isNumbered, readCorporatePassport, type CorporatePassport } from '../runtime/financial/ownership';
 import { ownControlStays } from '../runtime/financial/ownership-activation';
@@ -85,7 +80,7 @@ export function Move() {
 	const [reserveRecipientId, setReserveRecipientId] = useAnswer('move.reserveRecipientId', '');
 	const [externalRecipient, setExternalRecipient] = useAnswer('move.externalRecipient', '');
 	const [reviewing, setReviewing] = useState(false);
-	const { busy, submit } = useSubmission<MoveMode | 'approve' | 'approve-max' | 'token'>();
+	const { busy, submit } = useSubmission<'move' | 'approve' | 'approve-max' | 'token'>();
 	useSending(busy !== null);
 	const fundingRequest = useMemo(() => {
 		try { return { funding: readPaymentFunding(params), error: '' }; }
@@ -95,7 +90,6 @@ export function Move() {
 	const fundingKey = funding ? fundingSubmissionKey(funding.draft.entityId, funding.accountId, funding.draft.tokenId) : '';
 	const admissionPending = useFundingSubmission(fundingKey);
 	const batches = wallet.frame?.activeEntity?.core?.jBatchState;
-	const batchWaits = buildPendingBatchState(batches).mode !== null;
 	const fundingSubmitted = admissionPending || Boolean(funding && [batches?.batch, batches?.sentBatch?.batch, ...(batches?.recoveryBatches ?? [])].some(batch => batchFundsAccount(batch, funding.draft.entityId, funding.accountId, funding.draft.tokenId)));
 	const [fundingStarted, setFundingStarted] = useState(fundingSubmitted);
 	useEffect(() => { if (fundingSubmitted) setFundingStarted(true); }, [fundingSubmitted]);
@@ -181,10 +175,14 @@ export function Move() {
 	const addsToken = to === 'account' && targetAccountSigned && !targetAccountHasToken;
 	const awaiting = awaitingCounterparty(wallet, from, sourceAccountId);
 	const recipient = foreignRecipient(wallet.entityId, intent);
-	const check = (mode: MoveMode): string | null =>
-		validateMove({
+	const directTransfer = isExternalTransferMoveRoute(from, to);
+	const sameDirectRecipient = directTransfer && Boolean(wallet.signerId && intent.externalRecipient && intent.externalRecipient.toLowerCase() === wallet.signerId.toLowerCase());
+	const issue = fundingRequest.error || controlIssue || (meta.verified ? null : 'The network has not confirmed this currency yet. Try again in a moment.')
+		|| (!fundingOwnerMatches ? 'Switch back to the entity that owns this payment.' : null)
+		|| (funding && hasSentBatch(wallet.frame) ? 'Wait until the network confirms your J-batch.' : null)
+		|| (sameDirectRecipient ? 'This is your own address. The money is already there.' : null)
+		|| validateMove({
 			intent,
-			mode,
 			self: wallet.entityId,
 			available,
 			awaiting,
@@ -193,15 +191,6 @@ export function Move() {
 			targetAccountSigned,
 			targetAccountHasToken,
 		});
-	const draftIssue = controlIssue || check('draft');
-	const directTransfer = isExternalTransferMoveRoute(from, to);
-	const sameDirectRecipient = directTransfer && Boolean(wallet.signerId && intent.externalRecipient && intent.externalRecipient.toLowerCase() === wallet.signerId.toLowerCase());
-	const nowIssue = fundingRequest.error || controlIssue || (meta.verified ? null : 'The network has not confirmed this currency yet. Try again in a moment.')
-		|| (!fundingOwnerMatches ? 'Switch back to the entity that owns this payment.' : null)
-		|| (funding && hasSentBatch(wallet.frame) ? 'Wait until the network confirms your batch.' : null)
-		|| (sameDirectRecipient ? 'This is your own address. The money is already there.' : null)
-		|| (!directTransfer && reserveWarning(preview))
-		|| check('now');
 	const needsAllowance = routeRequiresExplicitExternalAllowance(from, to) && amount > 0n && (externalRow?.allowance ?? 0n) < amount;
 	const destination = to === 'reserve' ? intent.reserveRecipientId : recipientId;
 	const steps = buildMoveRouteSteps(from, to, {
@@ -211,25 +200,27 @@ export function Move() {
 		hasRemoteReserveRecipient: intent.reserveRecipientId !== wallet.entityId,
 	});
 
-	const go = async (mode: MoveMode): Promise<SentMove | null> => {
-		if (!wallet.signerId || fundingSubmitted || !fundingOwnerMatches || fundingRequest.error) return null;
-		if (mode === 'now' ? nowIssue : draftIssue) return null;
-		let sent: SentMove | null = null;
-		await submit(mode, async () => {
+	/** A transfer from the own address has no place in a J-batch and leaves at once. All else is added, and the person signs it on the J-batch page. */
+	const go = async (): Promise<string | null> => {
+		if (!wallet.signerId || fundingSubmitted || issue) return null;
+		let txHash: string | null = null;
+		await submit('move', async () => {
+			if (directTransfer) {
+				txHash = await sendDirectMove(wallet.entityId, wallet.signerId, intent);
+				setAmountText('');
+				return;
+			}
 			if (funding) claimFundingSubmission(fundingKey);
 			try {
-				sent = await submitMove(wallet.entityId, wallet.signerId, intent, mode);
+				await sendEntityTxs(wallet.entityId, wallet.signerId, buildMoveTxs(wallet.entityId, intent));
 			} catch (error) {
 				if (funding) releaseFundingSubmission(fundingKey);
 				throw error;
 			}
-			if (mode === 'draft' || to !== 'external') toast(mode === 'draft' ? 'Added to your batch' : from === 'account' ? 'Sent to the hub to sign' : 'Sent. Waiting for the network to confirm.');
-			if (!funding) {
-				setAmountText('');
-				if (mode === 'now' && to !== 'external') navigate('/');
-			}
+			toast(from === 'account' ? `Asked ${displayEntityName(wallet.names, sourceAccountId)} to sign` : 'Added to your J-batch');
+			navigate('/batch', funding ? { state: { payment: paymentReviewHref(funding.draft) } } : undefined);
 		});
-		return sent;
+		return txHash;
 	};
 	const approve = async (max = false): Promise<void> => {
 		if (!wallet.signerId || !externalRow) return;
@@ -455,12 +446,8 @@ export function Move() {
 								</button>
 							</>
 						) : null}
-						<button type="button" className={`btn ${addsToken ? 'ghost' : 'primary'}`} disabled={busy !== null || !commandReady || fundingSubmitted || Boolean(nowIssue) || needsAllowance} onClick={() => (to === 'external' || recipient ? setReviewing(true) : void go('now'))} data-testid="move-now">
-							<Icon name="check" size={15} />
-							{busy === 'now' ? 'Sending…' : directTransfer || recipient ? 'Review transfer' : to === 'external' ? 'Review withdrawal' : 'Sign and send'}
-						</button>
-						<button type="button" className="btn ghost" disabled={busy !== null || !commandReady || fundingSubmitted || Boolean(draftIssue) || Boolean(fundingRequest.error) || !fundingOwnerMatches} onClick={() => void go('draft')} data-testid="move-draft">
-							{busy === 'draft' ? 'Adding…' : 'Add to batch'}
+						<button type="button" className={`btn ${addsToken ? 'ghost' : 'primary'}`} disabled={busy !== null || !commandReady || fundingSubmitted || Boolean(issue) || needsAllowance} onClick={() => (to === 'external' || recipient ? setReviewing(true) : void go())} data-testid={directTransfer ? 'move-now' : 'move-draft'}>
+							{directTransfer ? 'Review transfer' : busy === 'move' ? 'Adding…' : 'Add to J-batch'}
 						</button>
 					</div>
 					{ownShares?.error ? (
@@ -476,16 +463,12 @@ export function Move() {
 						</p>
 					) : addsToken ? (
 						<p className="note">Your account with {displayEntityName(wallet.names, intent.targetHubId)} does not hold {meta.symbol} yet. Add it once, then send. No chain transaction, no fee.</p>
-					) : (amountText || from === 'external') && (nowIssue || draftIssue) ? (
-						<p className={`note${nowIssue ? ' issue' : ''}`}>{nowIssue ?? draftIssue}</p>
+					) : (amountText || from === 'external') && issue ? (
+						<p className="note issue">{issue}</p>
 					) : null}
 					{awaiting ? <p className="note"><Link to={`/accounts/${sourceAccountId}`} data-testid="move-open-settlement">Open the settlement</Link></p> : null}
 
-					{/* A waiting batch compares its own cost, so the comparison is not shown twice. */}
-					{batchWaits ? null : (
-						<GasNotice entityId={wallet.entityId} chainId={chainId} network={wallet.jurisdiction} paidBy={from === 'external' ? 'signer' : 'batch'} />
-					)}
-					<PendingBatch wallet={wallet} />
+					{directTransfer ? <GasNotice entityId={wallet.entityId} chainId={chainId} network={wallet.jurisdiction} paidBy="signer" /> : null}
 				</div>
 
 				<div className="aside">
@@ -517,8 +500,8 @@ export function Move() {
 				<WithdrawSheet
 					wallet={wallet}
 					intent={intent}
-					busy={busy !== null || !commandReady || Boolean(nowIssue)}
-					onConfirm={() => go('now')}
+					busy={busy !== null || !commandReady || Boolean(issue)}
+					onConfirm={go}
 					onClose={sent => {
 						setReviewing(false);
 						if (sent) navigate('/');

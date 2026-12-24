@@ -35,6 +35,17 @@ export async function chooseFirstHub(sheet: Locator): Promise<void> {
   await sheet.getByTestId('open-account-choice-option').filter({ has: sheet.page().locator('.mark-corner') }).first().click();
 }
 
+/** The J-batch page is the only place that signs. The column leads there, on a phone the strip above the bar. */
+export async function openBatch(page: Page): Promise<void> {
+  if (new URL(page.url()).pathname.endsWith('/batch')) return;
+  await page.locator('[data-testid="nav-batch"]:visible, [data-testid="batch-strip"]:visible').first().click();
+}
+
+export async function signBatch(page: Page): Promise<void> {
+  await openBatch(page);
+  await page.getByTestId('batch-broadcast').click();
+}
+
 /** What a test answers in the setup form. Everything left out stays as the form suggests it, except the hub. */
 export type WalletSetupAnswers = Readonly<{
   /**

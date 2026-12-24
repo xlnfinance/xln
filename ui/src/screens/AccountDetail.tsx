@@ -210,9 +210,9 @@ export function AccountDetail() {
 				<DisputeInProgress board={board?.entityId?.toLowerCase() === wallet.entityId ? board.config : undefined} signerId={wallet.signerId} />
 			) : disputePhase === 'queued' ? (
 				<div className="note st-dispute" style={{ marginBottom: 14, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }} data-testid="account-dispute-state">
-					<span role="status">The dispute waits in your batch until you sign it. Sending and receiving are paused.</span>
-					<button type="button" className="btn sm" onClick={() => navigate('/manage')}>
-						Open the batch
+					<span role="status">The dispute waits in your J-batch until you sign it. Sending and receiving are paused.</span>
+					<button type="button" className="btn sm" onClick={() => navigate('/batch')}>
+						Open the J-batch
 					</button>
 				</div>
 			) : disputePhase === 'sent' ? (
@@ -221,7 +221,7 @@ export function AccountDetail() {
 				</p>
 			) : disputePhase === 'preparing' ? (
 				<p role="status" className="note st-dispute" style={{ marginBottom: 14 }} data-testid="account-dispute-state">
-					Sending and receiving are paused. The dispute joins your batch once your open orders are withdrawn.
+					Sending and receiving are paused. The dispute joins your J-batch once your open orders are withdrawn.
 				</p>
 			) : null}
 			{account ? <SettlementCard account={account} wallet={wallet} /> : null}

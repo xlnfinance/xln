@@ -11,7 +11,7 @@ const MARK_STATUS = new Set(['cleared', 'requeued']);
 /** The Runtime ended a move out of an account. The reason decides where the money is now. */
 export function settlementRefusedDetail(reason: string): string {
 	if (reason === 'workspace_exists') {
-		return 'The money was not moved, because another settlement is still open on this account. It is safe in the account. If a batch is waiting, press Sign and send there. When that settlement has ended, move the money again.';
+		return 'The money was not moved, because another settlement is still open on this account. It is safe in the account. If that one waits in your J-batch, sign it there. When that settlement has ended, move the money again.';
 	}
 	if (reason === 'already_submitted') {
 		return 'The settlement was sent without the next step, so the money goes only to your reserve. It is safe there. When it arrives, move it on from your reserve.';

@@ -2,7 +2,7 @@ import { flowStep } from '../../tests/utils/flow/recorder.mts';
 import { expect, type Page, type Request } from '@playwright/test';
 import type { RuntimeAdapterViewFrame, RuntimeReplica, XLNModule } from '../../core/node/api/public/runtime-module';
 import type { RuntimeAdapter } from '../../core/node/api/runtime-adapter/types';
-import { choose, openSection } from './wallet-ui';
+import { choose, openBatch, openSection, signBatch } from './wallet-ui';
 
 type DebugWindow = Window & {
   __xln?: {
@@ -204,7 +204,9 @@ export async function fundCollateral(page: Page, hubId: string): Promise<void> {
   await page.getByTestId('move-to-account').click();
   await choose(page.getByTestId('move-target-hub'), hubId);
   await page.getByTestId('move-amount').fill('100');
-  await page.getByTestId('move-now').click();
+  await page.getByTestId('move-draft').click();
+  await signBatch(page);
+  await page.getByTestId('nav-home').locator('visible=true').first().click();
   await expect(page.getByTestId('home-total')).toBeVisible(WAIT);
   await expect
     .poll(async () => {
@@ -222,10 +224,11 @@ export async function manageDispute(page: Page): Promise<void> {
 
 export async function broadcast(page: Page, operation: string): Promise<void> {
   await flowStep(`Sign and send to the chain: ${operation}.`);
-  await page.getByTestId('nav-home').locator('visible=true').first().click();
+  await openBatch(page);
   await expect(page.getByTestId('pending-batch')).toContainText(operation, WAIT);
   await page.getByTestId('batch-broadcast').click();
   await expect(page.getByTestId('pending-batch')).toHaveCount(0, WAIT);
+  await page.getByTestId('nav-home').locator('visible=true').first().click();
 }
 
 export async function finishSubmission(page: Page, hubId: string): Promise<void> {
@@ -240,5 +243,5 @@ export async function finishSubmission(page: Page, hubId: string): Promise<void>
     }, WAIT)
     .toBe(true);
   const state = await readState(page, hubId);
-  if (state.batch.finalizations > 0 && !state.batch.sent) await broadcast(page, 'Dispute end');
+  if (state.batch.finalizations > 0 && !state.batch.sent) await broadcast(page, 'End the dispute');
 }

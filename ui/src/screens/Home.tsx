@@ -12,7 +12,6 @@ import { OpenAccountSheet } from '../components/home/OpenAccountSheet';
 import { EntitySwitcher } from '../components/EntitySwitcher';
 import { Icon } from '../components/Icons';
 import { CoinMark } from '../components/Marks';
-import { PendingBatch } from '../components/PendingBatch';
 import { Picker } from '../components/Picker';
 import { tokenChoices } from '../components/choices';
 import { Sheet } from '../components/Sheet';
@@ -118,8 +117,6 @@ export function Home() {
       </header>
       <div className="ledger-money-grid">
         <div className="stack">
-          {/* Money that waits for the network, or that the network refused, is read together with the balance. */}
-          <PendingBatch wallet={wallet} />
           <BalancePanel
             wallet={wallet}
             lending={lending}

@@ -232,7 +232,7 @@ test(
     await restored.getByTestId('dispute-prepare-confirm').click();
     const contract = Depository__factory.connect(funded.depository, provider);
     const initialBlock = await provider.getBlockNumber();
-    await broadcast(restored, 'Dispute start');
+    await broadcast(restored, 'Start a dispute');
     await expect.poll(async () => (await readState(restored, hubId)).dispute?.observedOnChain, WAIT).toBe(true);
     const active = (await readState(restored, hubId)).dispute;
     if (!active) throw new Error('Restored dispute evidence unavailable');

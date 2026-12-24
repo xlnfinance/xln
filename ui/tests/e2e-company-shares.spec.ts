@@ -1,4 +1,5 @@
 import { expect, flowStep, test, type Page } from './test';
+import { signBatch } from './wallet-ui';
 import { fundRegistration, openOwnership, registeredId } from './company-wallet';
 import { enterStack } from './stack';
 import { choose } from './wallet-ui';
@@ -74,8 +75,9 @@ test(
     await page.getByTestId('move-amount').fill(SHARES);
     await shot(page, '05-move');
     await page.getByTestId('move-add-token').click();
-    await expect(page.getByTestId('move-now')).toBeEnabled({ timeout: 20_000 });
-    await page.getByTestId('move-now').click();
+    await expect(page.getByTestId('move-draft')).toBeEnabled({ timeout: 20_000 });
+    await page.getByTestId('move-draft').click();
+    await signBatch(page);
     await shot(page, '06-moved');
 
     await flowStep('Offer the shares for USDC.');
@@ -121,7 +123,7 @@ test(
       await openMove(buyer, share, 'account', 'reserve');
       await buyer.getByTestId('move-amount').fill('400000');
       await expect(buyer.getByTestId('move-credit-note')).toContainText('its operator has to deposit them first');
-      await expect(buyer.getByTestId('move-now')).toBeDisabled();
+      await expect(buyer.getByTestId('move-draft')).toBeDisabled();
     } finally {
       await context.close();
     }
@@ -151,10 +153,12 @@ test(
       await page.getByTestId('move-amount').fill(SHARES);
       await page.getByTestId('move-recipient-summary').click();
       await page.getByTestId('move-recipient-entity').fill(holderId);
-      await page.getByTestId('move-now').click();
+      await page.getByTestId('move-draft').click();
       await expect(page.getByTestId('withdraw-review')).toContainText('500,000');
       await shot(page, '13-to-the-holder');
       await page.getByTestId('withdraw-confirm').click();
+      await signBatch(page);
+      await goHome(page);
       await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 20_000 });
 
       await flowStep('Without a seat on the board the holder finds the company and proposes a new board.');
@@ -182,7 +186,7 @@ test(
       await page.getByTestId('move-recipient-summary').click();
       await page.getByTestId('move-recipient-entity').fill(holderId);
       await expect(page.getByTestId('move-control-stays')).toContainText('only to its reserve or to its treasury');
-      await expect(page.getByTestId('move-now')).toBeDisabled();
+      await expect(page.getByTestId('move-draft')).toBeDisabled();
       await expect(page.getByTestId('move-draft')).toBeDisabled();
       await shot(page, '15-shares-stay');
     } finally {

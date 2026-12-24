@@ -105,6 +105,8 @@ export interface JAdapter {
   readonly chainId: number;
   /** Configure at least the RPC node txpool price-bump percentage, in basis points. */
   readonly replacementMinimumBumpBps?: number;
+  /** A batch that asks for a higher price of gas is never signed. */
+  readonly maxFeePerGasWei?: bigint;
   readonly evmFeeCeilingWei?: string;
   readonly provider: Provider;
   readonly signer: Signer;

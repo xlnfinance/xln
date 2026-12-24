@@ -376,6 +376,7 @@ for (const group of ['reserve-and-own-account', 'remote-and-external', 'round-tr
             }
             await expect(page.getByTestId('move-draft')).toBeEnabled();
             await page.getByTestId('move-draft').click();
+            if (to === 'external' || remote) await page.getByTestId('withdraw-confirm').click();
             await expect(page.getByTestId('batch-broadcast')).toBeVisible(WAIT);
             const drafted = await readPair();
             expect(amounts(drafted)).toEqual(amounts(before));

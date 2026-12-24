@@ -4,7 +4,7 @@ import { JsonRpcProvider } from 'ethers';
 import { Depository__factory } from '../../../jurisdictions/typechain-types/factories/Depository.sol/Depository__factory';
 import { ensureE2EBaseline, API_BASE_URL, APP_BASE_URL } from '../../utils/e2e-baseline';
 import { gotoApp, selectDemoMnemonic } from '../../utils/e2e-demo-users';
-import { createWalletIdentity, openSection } from '../../../ui/tests/wallet-ui';
+import { createWalletIdentity, openBatch, openSection } from '../../../ui/tests/wallet-ui';
 import { connectRuntimeToHub } from '../../utils/e2e-connect';
 import { enqueueEntityTxs } from '../../utils/runtime/e2e-runtime-input';
 import { clickFaucet } from '../../../ui/tests/move-wallet';
@@ -230,8 +230,8 @@ test(
       evidence.drafted = drafted;
       const contract = Depository__factory.connect(paid.depository, provider);
       const fromBlock = await provider.getBlockNumber();
-      await page.getByTestId('nav-home').locator('visible=true').first().click();
-      await expect(page.getByTestId('pending-batch')).toContainText('Dispute start', WAIT);
+      await openBatch(page);
+      await expect(page.getByTestId('pending-batch')).toContainText('Start a dispute', WAIT);
       await page.getByTestId('batch-broadcast').click();
       await expect
         .poll(async () => Boolean((await readBrowser(page, alice.entityId, hubId)).dispute?.observedOnChain), WAIT)

@@ -20,7 +20,7 @@ import { decodeUint512, decodeUint768 } from '../../core/protocol/crypto/abi-mon
 import { privateChain, chainMoney, externalUsdc } from './dispute-chain';
 import { confirmWithdrawal } from './move-wallet';
 import { enterStack, reopenStack } from './stack';
-import { choose, toggleTutorial, openSection } from './wallet-ui';
+import { choose, openBatch, openSection, signBatch, toggleTutorial } from './wallet-ui';
 
 type DebugWindow = Window & { __xln?: { adapter: () => RuntimeAdapter | null } };
 // The signed dispute window is waited out by moving a private chain's clock,
@@ -86,20 +86,23 @@ for (const shortfall of [false, true])
         await flowStep('Prepare the dispute.');
         await page.getByTestId('dispute-prepare').click();
         await page.getByTestId('dispute-prepare-confirm').click();
+        await flowStep('The J-batch opens. Go back to the Account and read its state.');
+        await page.waitForURL('**/batch');
+        await page.goBack();
         const tokenLanes = page.locator('[data-testid^="account-lane-"]');
-        await expect(page.getByRole('status').filter({ hasText: 'The dispute waits in your batch' })).toHaveCount(1, WAIT);
+        await expect(page.getByRole('status').filter({ hasText: 'The dispute waits in your J-batch' })).toHaveCount(1, WAIT);
         const unusedLanes = page.getByTestId('account-unused-lanes');
         if (await unusedLanes.isVisible()) await unusedLanes.click();
         await expect(page.getByTestId('account-lane-USDC')).toBeVisible();
         await expect(tokenLanes.getByRole('status')).toHaveCount(0);
         await flowStep('Clear the batch: the step of the dispute stays in it.');
-        await page.getByTestId('nav-home').locator('visible=true').first().click();
+        await openBatch(page);
         const draft = page.getByTestId('pending-batch');
         await expect(draft).toContainText('Clear removes everything except the steps of an open dispute.', WAIT);
         await draft.getByRole('button', { name: 'Clear', exact: true }).click();
-        await expect(page.getByText('Batch cleared. The steps of the dispute stay.')).toBeVisible(WAIT);
-        await expect(draft).toContainText('Dispute start');
-        await broadcast(page, 'Dispute start');
+        await expect(page.getByText('J-batch cleared. The steps of the dispute stay.')).toBeVisible(WAIT);
+        await expect(draft).toContainText('Start a dispute');
+        await broadcast(page, 'Start a dispute');
         await expect.poll(async () => (await readState(page, hubId)).dispute?.observedOnChain, WAIT).toBe(true);
         const started = await readState(page, hubId);
         await expect(page.getByTestId('token-net-USDC')).toHaveText(shortfall ? '250.00' : '100.00', WAIT);
@@ -399,8 +402,9 @@ for (const shortfall of [false, true])
           await page.getByTestId('move-recipient-summary').click();
           await page.getByPlaceholder('0x… entity id').fill(hubId);
           await page.getByTestId('move-amount').fill('20');
-          await page.getByTestId('move-now').click();
+          await page.getByTestId('move-draft').click();
           await page.getByTestId('withdraw-confirm').click();
+          await signBatch(page);
           await expect.poll(() => contract._reserves(hubId, 1), WAIT).toBe(20_000_000n);
           await expect.poll(async () => (await readState(page, hubId)).batch.sent, WAIT).toBe(false);
           await openAssets();

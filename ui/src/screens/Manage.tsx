@@ -2,7 +2,6 @@ import { Link, useNavigate } from 'react-router-dom';
 import { Icon, type IconName } from '../components/Icons';
 import { ManageAccountsCard } from '../components/ManageAccountsCard';
 import { PageHead } from '../components/PageHead';
-import { PendingBatch } from '../components/PendingBatch';
 import { Row } from '../components/Row';
 import { useApp } from '../runtime/store';
 import { formatMoney, formatUsd } from '../runtime/format';
@@ -41,7 +40,6 @@ export function Manage() {
 		<div className="screen fade-in">
 			<PageHead title="Accounts" actions={<Link className="btn wide-only" to="/move" data-testid="accounts-move"><Icon name="arrow" size={16} />Move</Link>} />
 			<ManageAccountsCard wallet={wallet} />
-			<PendingBatch wallet={wallet} />
 			{hasAttention ? (
 				<div className="card" data-testid="attention">
 					<h3 className="caps">Needs attention</h3>
@@ -61,7 +59,7 @@ export function Manage() {
 							onOpen={() => navigate(`/accounts/${account.counterpartyId}`)}
 							lead={<Identicon id={account.counterpartyId} />}
 							title={`Settlement with ${account.label}`}
-							note={account.settlement === 'awaiting_them' ? 'Waiting for their signature.' : account.settlement === 'submitted' ? 'Both signed. It goes out with the batch, then the network confirms it.' : 'Both signed, on its way to the network.'}
+							note={account.settlement === 'awaiting_them' ? 'Waiting for their signature.' : account.settlement === 'submitted' ? 'Both signed. It goes out with the J-batch, then the network confirms it.' : 'Both signed, on its way to the network.'}
 						/>
 					))}
 					{disputed.map(account => (
@@ -75,7 +73,7 @@ export function Manage() {
 								account.dispute === 'active'
 									? 'The time to answer is running.'
 									: account.dispute === 'queued'
-										? 'It starts when you sign the batch.'
+										? 'It starts when you sign the J-batch.'
 										: account.dispute === 'sent'
 											? 'Sent. Waiting for the network to confirm.'
 											: 'Starting. Your orders here are withdrawn and payments are stopped.'

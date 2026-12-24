@@ -2,7 +2,7 @@ import { flowStep } from '../../tests/utils/flow/recorder.mts';
 import type { Expect, Page } from '@playwright/test';
 import type { RuntimeAdapterViewFrame, RuntimeReplica, XLNModule } from '../../core/node/api/public/runtime-module';
 import type { RuntimeAdapter } from '../../core/node/api/runtime-adapter/types';
-import { openSection } from './wallet-ui';
+import { openSection, signBatch } from './wallet-ui';
 
 type DebugWindow = Window & {
   __xln?: {
@@ -128,10 +128,11 @@ export async function openMove(page: Page, from: 'external' | 'reserve', to: 'ex
   await page.getByTestId(`move-to-${to}`).click();
 }
 
-/** The review names amount and address before the signature; Done leaves the receipt for Home. */
+/** The review names amount and address before the withdrawal joins the J-batch, and the J-batch signs it. */
 export async function confirmWithdrawal(page: Page): Promise<void> {
   await flowStep('Review and confirm the withdrawal.');
-  await page.getByTestId('move-now').click();
+  await page.getByTestId('move-draft').click();
   await page.getByTestId('withdraw-confirm').click();
-  await page.getByTestId('withdraw-done').click();
+  await signBatch(page);
+  await page.getByTestId('nav-home').locator('visible=true').first().click();
 }

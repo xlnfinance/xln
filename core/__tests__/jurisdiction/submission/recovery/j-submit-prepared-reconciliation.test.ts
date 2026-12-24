@@ -510,7 +510,7 @@ test('the wallet learns the balance, the cost and why the sent batch does not ar
   // A transaction that only waits for its block has not failed.
   await fail({ message: 'J_SUBMIT_TRANSACTION_NOT_MINED', code: 'J_SUBMIT_TRANSACTION_NOT_MINED' });
   // The signed wire is exact: 500 000 units at 2 wei.
-  expect(await read()).toEqual({ native: 400_000n, needed: 1_000_000n, sponsored: true, chainError: null,
+  expect(await read()).toEqual({ native: 400_000n, needed: 1_000_000n, price: null, sponsored: true, chainError: null,
     failure: null, deadline: null, failedReveals: [] });
   // Neither has a finalization that waits a few seconds for the clock of the chain, or for the finality of another one.
   for (const code of ['DISPUTE_FINALIZATION_AWAITING_CHAIN_TIME', 'STALE_FINALIZATION_AWAITING_FINALITY']) {
@@ -540,7 +540,12 @@ test('the wallet learns the balance, the cost and why the sent batch does not ar
   // Not signed yet, and the adapter holds no key of its own, so the signer of the Entity pays.
   delete attempt.rawTransaction;
   Object.assign(adapter, { signer: new ethers.VoidSigner(ethers.ZeroAddress) });
-  expect(await read()).toMatchObject({ native: 400_000n, needed: 4_000_000n, sponsored: false, failure });
+  const market = { units: 1_000_000n, perUnit: 4n, tip: 2n, highest: null };
+  expect(await read()).toMatchObject({ native: 400_000n, needed: 4_000_000n, price: market, sponsored: false, failure });
+  // The wallet offers no price that the adapter would refuse to sign.
+  Object.assign(adapter, { maxFeePerGasWei: 1n });
+  expect(await read()).toMatchObject({ needed: 1_000_000n, price: { ...market, perUnit: 1n, tip: 1n, highest: 1n } });
+  Object.assign(adapter, { maxFeePerGasWei: undefined });
   // On a shared board only the director who leads sends and pays, so nobody else is asked for coins.
   const { config } = replica.state;
   const leader = `0x${'42'.repeat(20)}`;

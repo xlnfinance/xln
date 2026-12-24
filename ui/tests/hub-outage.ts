@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { openBatch } from './wallet-ui';
 import { expect, type Page } from '@playwright/test';
 import type { JsonRpcProvider } from 'ethers';
 import type { E2EHealthResponse } from '../../tests/utils/e2e-baseline';
@@ -194,8 +195,8 @@ export const startDisputeFromWallet = async (
   const clickAt = performance.now();
   await page.getByTestId('dispute-prepare').click();
   await page.getByTestId('dispute-prepare-confirm').click();
-  await page.getByTestId('nav-home').locator('visible=true').first().click();
-  await expect(page.getByTestId('pending-batch')).toContainText('Dispute start', WAIT);
+  await openBatch(page);
+  await expect(page.getByTestId('pending-batch')).toContainText('Start a dispute', WAIT);
   await page.getByTestId('batch-broadcast').click();
   return clickAt;
 };

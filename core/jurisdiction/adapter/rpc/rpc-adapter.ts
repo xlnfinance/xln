@@ -151,6 +151,7 @@ export async function createRpcAdapter(
     provider,
     signer,
     replacementMinimumBumpBps: replacementBumpBps(config),
+    maxFeePerGasWei: chainIo.maxFeePerGasWei,
     ...(evmFeeCeilingWei === undefined ? {} : { evmFeeCeilingWei }),
     get account() { return stack.account; },
     get depository() { return stack.depository; },

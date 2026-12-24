@@ -7,7 +7,6 @@ import { Icon } from '../components/Icons';
 import { useWalletSkin } from '../components/home/useWalletSkin';
 import { WalletActions } from '../components/home/WalletActions';
 import { Orderbook } from '../components/Orderbook';
-import { PendingBatch } from '../components/PendingBatch';
 import { useApp } from '../runtime/store';
 import { formatLimit, formatMoney, formatSigned, formatUsd } from '../runtime/format';
 import { getTokenMeta } from '../runtime/token-meta';
@@ -139,7 +138,6 @@ export function Desk() {
 
       <div className="desk-stack">
         <div className="desk-stack">
-          <PendingBatch wallet={wallet} />
           <div className="card" style={{ padding: 0, overflowX: 'auto' }}>
             <table className="desk-table" data-testid="desk-table">
               <thead>

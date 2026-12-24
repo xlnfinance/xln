@@ -12,7 +12,7 @@ import { Wallet } from 'ethers';
 import { timedStep } from './utils/e2e-timing.mts';
 import { APP_BASE_URL, resetProdServer } from './utils/e2e-baseline';
 import { gotoApp as gotoSharedApp } from './utils/e2e-demo-users';
-import { createWalletIdentity, LOCAL_PASSWORD, openSection } from '../ui/tests/wallet-ui';
+import { createWalletIdentity, LOCAL_PASSWORD, openBatch, openSection } from '../ui/tests/wallet-ui';
 import { connectRuntimeToHub } from './utils/e2e-connect';
 import { capturePageScreenshot } from './utils/e2e-screenshots';
 import { getJurisdictionStackId } from '../core/jurisdiction/machine/jurisdiction-stack';
@@ -441,12 +441,12 @@ async function seedDisputePreconditions(
 
 async function broadcastPendingBatchViaUi(page: Page, entityId: string): Promise<void> {
   await ensureEntityWorkspaceVisible(page, entityId);
-  await page.getByTestId('nav-home').locator('visible=true').first().click();
-  await expect(page.getByTestId('pending-batch')).toContainText('Dispute start');
+  await openBatch(page);
+  await expect(page.getByTestId('pending-batch')).toContainText('Start a dispute');
   await page.getByTestId('batch-broadcast').click();
   // Finality can replace the start batch with the scheduler's finalize batch.
   // Observe the submitted operation; later assertions require both exact receipts.
-  await expect(page.getByTestId('pending-batch').filter({ hasText: 'Dispute start' })).toHaveCount(0);
+  await expect(page.getByTestId('pending-batch').filter({ hasText: 'Start a dispute' })).toHaveCount(0);
 }
 
 async function ensureNoSentBatchLatch(page: Page, entityId: string, signerId: string): Promise<void> {

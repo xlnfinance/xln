@@ -1,7 +1,7 @@
 import { expect, flowStep, test, type BrowserContext, type Page } from './test';
 import { chooseFile, completeRestore } from './file-restore-ui';
 import { HDNodeWallet } from 'ethers';
-import { choose, chooseFirstHub, importStackPhraseUi, LOCAL_PASSWORD, openSection } from './wallet-ui';
+import { choose, chooseFirstHub, importStackPhraseUi, LOCAL_PASSWORD, openSection, signBatch } from './wallet-ui';
 
 const WAIT = { timeout: 15_000 };
 // Every main function below gets its own bound; none may borrow time from another.
@@ -144,8 +144,10 @@ test.describe('production wallet imports, funds 100, moves reserve, pays 25 and 
     await page.getByTestId('move-to-account').click();
     await choose(page.getByTestId('move-target-hub'), hub);
     await page.getByTestId('move-amount').fill('100');
-    await expect(page.getByTestId('move-now')).toBeEnabled(WAIT);
-    await page.getByTestId('move-now').click();
+    await expect(page.getByTestId('move-draft')).toBeEnabled(WAIT);
+    await page.getByTestId('move-draft').click();
+    await signBatch(page);
+    await home(page);
     await expect(page.getByTestId('home-total')).toBeVisible(WAIT);
     await flowStep('Check both balances.');
     await assets(page);

@@ -14,12 +14,17 @@ import { earliestResponseDeadline } from '../evm/evm-replacement';
 import { getMatchingJSubmitState } from '../j-submit-state';
 import { getLiveJAdapter } from '../live-jadapters';
 
+/** `tip` is null where the network has one price for everybody. Nothing above `highest` is signed. */
+export type GasPrice = { units: bigint; perUnit: bigint; tip: bigint | null; highest: bigint | null };
+
 /** What a person has to know before signing chain work, and why signed work does not arrive. Amounts are in wei, on TRON in sun. */
 export type JGasCheck = {
   /** The coin that the signer of this Entity has. Null when the network did not answer; `chainError` says why. */
   native: bigint | null;
   /** The most that the next transaction can cost: exact once it is signed, before that a cautious estimate. */
   needed: bigint | null;
+  /** What the next batch costs before it is signed. Null while one is signed or the network did not answer. */
+  price: GasPrice | null;
   /**
    * Another key pays for the batches here: on a shared board its leader, on a local test network the test key.
    * A copied reveal and a direct transfer are always paid by the signer.
@@ -118,15 +123,23 @@ export const collectGasFacts = (env: RuntimeReplica, replica: EntityReplica): Co
 const signedCost = (tx: SignedTransaction): bigint =>
   tx instanceof ethers.Transaction ? tx.gasLimit * (tx.maxFeePerGas ?? tx.gasPrice ?? 0n) + tx.value : tx.feeLimit + tx.value;
 
-const neededFor = async ({ provider }: JAdapter, wires: PreparedJWires | null, gasUnits: bigint): Promise<bigint | null> => {
+const costFor = async (
+  { provider, maxFeePerGasWei }: JAdapter,
+  wires: PreparedJWires | null,
+  units: bigint,
+): Promise<Pick<JGasCheck, 'needed' | 'price'>> => {
   if (wires) {
     const receipts = await Promise.all([wires.active, ...wires.siblings].map(({ hash }) => provider.getTransactionReceipt(hash)));
     // Its cost has left the balance already, so nothing more is needed.
-    return receipts.some(receipt => receipt !== null) ? 0n : signedCost(wires.active);
+    return { needed: receipts.some(receipt => receipt !== null) ? 0n : signedCost(wires.active), price: null };
   }
   const fees = await provider.getFeeData();
-  const price = fees.maxFeePerGas ?? fees.gasPrice;
-  return price === null ? null : gasUnits * price;
+  const highest = maxFeePerGasWei ?? null;
+  const market = fees.maxFeePerGas ?? fees.gasPrice;
+  if (market === null) return { needed: null, price: null };
+  const perUnit = highest !== null && market > highest ? highest : market;
+  const tip = fees.maxPriorityFeePerGas;
+  return { needed: units * perUnit, price: { units, perUnit, tip: tip !== null && tip > perUnit ? perUnit : tip, highest } };
 };
 
 const withinAnswerTime = async <T>(read: Promise<T>): Promise<T | null> => {
@@ -144,22 +157,23 @@ const withinAnswerTime = async <T>(read: Promise<T>): Promise<T | null> => {
 export const readGasCheck = async (
   { adapter, signerId, leads, wires, gasUnits, signerPays, ...known }: CommittedGasFacts,
 ): Promise<JGasCheck> => {
-  const unknown = { ...known, native: null, needed: null, sponsored: false };
+  const unknown = { ...known, native: null, needed: null, price: null, sponsored: false };
   if (!adapter) return { ...unknown, chainError: 'J_GAS_NETWORK_NOT_CONNECTED' };
   try {
     const answer = await withinAnswerTime(Promise.all([
       adapter.provider.getBalance(signerId),
-      neededFor(adapter, wires, gasUnits),
+      costFor(adapter, wires, gasUnits),
       adapter.signer.getAddress(),
     ]));
     if (!answer) return { ...unknown, chainError: 'J_GAS_NETWORK_SILENT' };
-    const [native, needed, adapterPayer] = answer;
+    const [native, { needed, price }, adapterPayer] = answer;
     // An adapter that holds no key of its own answers with the zero address.
     const payer = wires?.active.from ?? (signerPays || adapterPayer === ethers.ZeroAddress ? signerId : adapterPayer);
     return {
       ...known,
       native,
       needed,
+      price,
       sponsored: !leads || payer.toLowerCase() !== signerId.toLowerCase(),
       chainError: needed === null ? 'J_GAS_NETWORK_PRICE_MISSING' : null,
     };

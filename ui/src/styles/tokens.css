@@ -89,11 +89,11 @@
 	--hold-dim: rgba(14, 107, 138, 0.16);
 	--dispute: #b4233b;
 	--dispute-dim: rgba(180, 35, 59, 0.1);
-	/* Yellow says that a batch waits for the person. Nothing else in the wallet may use it. */
-	--batch: #ffdf66;
-	--batch-ink: #1c1a10;
-	--batch-bg: #fff6d6;
-	--batch-line: #f0e4b4;
+	/* Dark grey says J-batch, and the bright blue only ever signs it. */
+	--batch: #2b2b30;
+	--batch-control: #3f3f46;
+	--batch-line: #3b3b41;
+	--send: #2563ff;
 	--btn-ink: #ffffff;
 	--scrim: rgba(10, 16, 26, 0.36);
 	--fade: #f6f6f7;
@@ -136,9 +136,9 @@
 	--hold-dim: rgba(56, 169, 214, 0.22);
 	--dispute: #ee7384;
 	--dispute-dim: rgba(229, 91, 112, 0.17);
-	--batch: #f0d35b;
-	--batch-bg: #2b291d;
-	--batch-line: #3d3a28;
+	--batch: #2f2f34;
+	--batch-control: #424249;
+	--batch-line: #3f3f45;
 	--btn-ink: #ffffff;
 	--scrim: rgba(3, 6, 11, 0.68);
 	--fade: #181818;

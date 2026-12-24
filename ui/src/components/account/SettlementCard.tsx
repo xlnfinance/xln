@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { Icon } from '../Icons';
 import { useApp } from '../../runtime/store';
 import { useSubmission } from '../../runtime/hooks';
@@ -99,7 +100,7 @@ export function SettlementCard({ account, wallet }: { account: AccountView; wall
 			{/* `submitted` means it is in our batch, sent or not; a `ready` one waits until an unsent batch has left. */}
 			{(view.phase === 'ready' || view.phase === 'submitted') && view.weExecute ? (
 				<p className="note" style={{ marginTop: 8 }}>
-					It goes out in your batch. If a batch is waiting on Home, press Sign and send there.
+					It goes out with your <Link to="/batch">J-batch</Link>. Sign it there if it waits.
 				</p>
 			) : null}
 			{view.stepPending ? (
