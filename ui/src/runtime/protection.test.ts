@@ -345,7 +345,7 @@ test('a silent tower or node keeps every appointment, and a changed rule ends on
   const answer = async (url: string, init?: RequestInit): Promise<Response> => {
     const { hostname } = new URL(url);
     if (silent.has(hostname)) throw new TypeError('Failed to fetch');
-    if (hostname.startsWith('tower')) return Response.json({ ok: true, signerAddress, sweep: { enabled: true } });
+    if (hostname.startsWith('tower')) return Response.json({ ok: true, service: 'xln-watchtower', signerAddress, sweep: { enabled: true } });
     const rule = hostname === 'home.example' ? homeRule : 0n;
     const result = String(init?.body).includes('eth_chainId') ? '0x7a69' : `0x${rule.toString(16).padStart(64, '0')}`;
     return Response.json({ jsonrpc: '2.0', id: 1, result });

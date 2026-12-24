@@ -58,7 +58,7 @@ const NO_ENTITY: ReadonlySet<string> = new Set();
 
 /**
  * Entities of the networks that stay behind the j-catchup fence while it is open for the others.
- * Their J state may be days old, so nothing may be signed over it: their commands, peer input,
+ * Their J state may be days old, so nothing may be signed over it: their commands, frames of peers,
  * due hooks and chain submissions wait. No other Entity waits for them.
  */
 export const silentEntityIds = (env: RuntimeReplica): ReadonlySet<string> => {

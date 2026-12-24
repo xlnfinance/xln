@@ -7,7 +7,7 @@ import { createStructuredLogger, shortHash, shortId } from '../../../support/log
 import { isLeftEntity } from '../../utils';
 import { accountInputAck, accountInputProposal } from '../flush';
 import { prependUniqueMempoolTxs } from '../helpers';
-import { endedOpenings as openingsOf } from '../opening-refusal';
+import { endedOpenings } from '../opening-refusal';
 import type {
   AccountCommittedFrame,
   AccountEndedOpening,
@@ -193,7 +193,6 @@ export const evictRefusedPendingFrame = (
   const refusedTransactions: AccountRefusedTransaction[] = [];
   if (!account.pendingFrame) return { failedDirectPayments, failedHtlcLocks, refusedTransactions, endedOpenings: [] };
   const { height, accountTxs } = account.pendingFrame;
-  const endedOpenings = openingsOf(accountTxs, 'refused');
   const restoredTxs: AccountTx[] = [];
   for (const tx of accountTxs) {
     if (tx.type === 'direct_payment') {
@@ -219,7 +218,7 @@ export const evictRefusedPendingFrame = (
   delete account.pendingAccountInput;
   delete account.lastRollbackFrameHash;
   account.rollbackCount += 1;
-  return { failedDirectPayments, failedHtlcLocks, refusedTransactions, endedOpenings };
+  return { failedDirectPayments, failedHtlcLocks, refusedTransactions, endedOpenings: endedOpenings(accountTxs, 'refused') };
 };
 
 export const applySameHeightIncomingFrameRollback = (
