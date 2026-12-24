@@ -3642,6 +3642,19 @@ fn the_proposal_window_defers_a_capacity_rejection() {
 fn the_proposal_window_defers_a_payment_frozen_by_a_signed_settlement() {
     let (mut left, right) = parties_with_signed_workspace();
     let payment = payment(&left.entity_id, &right.entity_id, 1);
+    // Money that the hub holds is no work either until the settlement ends.
+    let mut held = payment.clone();
+    let AccountTx::DirectPayment {
+        delivery_mode,
+        trusted_gateway_entity_id,
+        ..
+    } = &mut held
+    else {
+        unreachable!()
+    };
+    *delivery_mode = DeliveryMode::Trusted;
+    *trusted_gateway_entity_id = Some(left.entity_id.to_string());
+    assert!(left.account.held_forward_waits(&held));
     left.account
         .admit_txs(vec![payment.clone()], "signed-workspace")
         .expect("admit");

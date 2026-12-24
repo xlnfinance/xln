@@ -242,3 +242,44 @@ fn last_four(value: &str) -> String {
     let reversed = value.chars().rev().take(4).collect::<Vec<_>>();
     reversed.into_iter().rev().collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `build_forward` relies on it: only a payer's leg to its gateway has a second hop.
+    #[test]
+    fn a_payer_that_names_itself_as_the_gateway_has_no_second_hop() {
+        let id = |byte: &str| format!("0x{}", byte.repeat(32));
+        let (peer, hub, user) = (id("11"), id("22"), id("33"));
+        let parties = PaymentParties {
+            payer: peer.clone(),
+            recipient: hub.clone(),
+        };
+        let amount = BigInt::from(7);
+        for last in [&user, &hub, &peer] {
+            for forward_amount in [None, Some(&amount)] {
+                let route = [hub.clone(), last.clone()];
+                let payment = DirectPayment {
+                    token_id: TokenId::new(1).expect("token"),
+                    amount: &amount,
+                    forward_amount,
+                    route: &route,
+                    description: None,
+                    from_entity_id: &peer,
+                    to_entity_id: &hub,
+                    delivery_mode: DeliveryMode::Trusted,
+                    trusted_gateway_entity_id: Some(&peer),
+                };
+                assert_eq!(
+                    validate_route(payment, &parties),
+                    Some(if forward_amount.is_some() {
+                        ValidationRejection::TrustedForwardAmount
+                    } else {
+                        ValidationRejection::TrustedRoute
+                    })
+                );
+            }
+        }
+    }
+}

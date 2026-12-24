@@ -3645,7 +3645,7 @@ fn refused_account_frames(
     use crate::lendbook::state::{find, number};
     let mut refused = BTreeMap::new();
     let mut opened = BTreeSet::new();
-    let mut taken = BTreeMap::new();
+    let mut taken: BTreeMap<AccountId, usize> = BTreeMap::new();
     for row in rows {
         let xln_rscore_batch::AccountInputKind::AckFrame { frame, .. } = &row.input.kind else {
             continue;
@@ -3656,6 +3656,9 @@ fn refused_account_frames(
         if frame.frame.height <= status.current_height {
             continue;
         }
+        let mut payees = Vec::new();
+        let mut positions = Vec::new();
+        let mut refusal = None;
         for tx in &frame.frame.txs {
             if let AccountTx::DirectPayment {
                 token_id,
@@ -3666,7 +3669,8 @@ fn refused_account_frames(
             } = tx
                 && tx.is_trusted_payer_leg()
                 && let [_, payee] = route.as_slice()
-                && let Some(reason) = trusted_payment_refusal(
+            {
+                refusal = trusted_payment_refusal(
                     accounts,
                     state,
                     payee,
@@ -3678,10 +3682,11 @@ fn refused_account_frames(
                             .unwrap_or(&num_bigint::BigInt::from(0)),
                     ),
                     &mut taken,
-                )?
-            {
-                refused.insert(row.operation_index, reason.to_owned());
-                break;
+                )?;
+                if refusal.is_some() {
+                    break;
+                }
+                payees.push(account_id(payee)?);
             }
             let AccountTx::LendingFund {
                 position_id,
@@ -3715,7 +3720,7 @@ fn refused_account_frames(
                 .and_then(|b| b.terms.as_ref())
                 .and_then(|t| find(t, &key));
             let max_ts = state.timestamp.max(frame.frame.timestamp);
-            let reason = if opened.contains(position_id)
+            refusal = if opened.contains(position_id)
                 || book.is_some_and(|b| find(&b.savings, position_id).is_some())
             {
                 Some("LENDING_POSITION_ALREADY_EXISTS")
@@ -3734,11 +3739,22 @@ fn refused_account_frames(
                     Some(_) => None,
                 }
             };
-            if let Some(reason) = reason {
-                refused.insert(row.operation_index, reason.to_owned());
+            if refusal.is_some() {
                 break;
             }
             opened.insert(position_id);
+            positions.push(position_id);
+        }
+        let Some(reason) = refusal else {
+            continue;
+        };
+        refused.insert(row.operation_index, reason.to_owned());
+        // Nothing of a refused frame commits, so the places that it asked for are free again.
+        for payee in payees {
+            *taken.entry(payee).or_default() -= 1;
+        }
+        for position in positions {
+            opened.remove(position);
         }
     }
     Ok(refused)

@@ -7,6 +7,7 @@
 import { LIMITS } from '../../config/constants';
 import { isLeftEntity } from '../../protocol/identity/entity-id';
 import type { AccountReplica, AccountTx } from '../../types/account';
+import { getSignedSettlementWorkspaceTxError } from '../tx/handlers/settlement/transition';
 import { deriveDelta } from '../utils';
 
 type DirectPayment = Extract<AccountTx, { type: 'direct_payment' }>;
@@ -41,6 +42,8 @@ export const heldForwardWaits = (account: AccountReplica, tx: AccountTx): boolea
   if (tx.type !== 'direct_payment' || !isHeldTrustedForward(tx)) return false;
   // A dispute closes the Account for good. The payment stays as the record of what the hub owes.
   if ((account.status ?? 'active') !== 'active' || payeeRefusedLast(account)) return true;
+  // Only the end of a signed settlement frees the Account, and the payee may leave it unsent for ever.
+  if (getSignedSettlementWorkspaceTxError(account, tx) !== undefined) return true;
   const delta = account.state.deltas.get(tx.data.tokenId);
   const { fromEntity, toEntity } = account.proofHeader;
   return !delta || tx.data.amount > deriveDelta(delta, isLeftEntity(fromEntity, toEntity)).outCapacity;

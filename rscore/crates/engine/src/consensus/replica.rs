@@ -1490,6 +1490,8 @@ impl AccountConsensus {
         tx.is_held_trusted_forward()
             && (!self.accepts_external_input()
                 || self.payee_refused_last()
+                || crate::tx::handlers::settlement::signed_workspace_freeze(&self.replica, tx)
+                    .is_some()
                 || self.replica.state().delta(*token_id).is_none_or(|delta| {
                     *amount > delta.perspective(self.replica.owner_side()).out_capacity
                 }))

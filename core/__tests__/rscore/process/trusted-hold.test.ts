@@ -8,7 +8,7 @@ import { existsSync } from 'node:fs';
 import { LIMITS } from '../../../config/constants';
 import { deriveDelta } from '../../../account/utils';
 import {
-  accountOf, balance, deliver, local, type Net, openNet, type Party, pay, putAccount, type Sent, settle, START,
+  accountOf, balance, deliver, forged, join, local, type Net, openNet, type Party, pay, putAccount, type Sent, settle, START,
 } from '../../helpers/consensus/entity-net';
 import { BINARY, proofOf, TwinHub } from './twin-hub';
 
@@ -105,6 +105,29 @@ describe.skipIf(!existsSync(BINARY))('a Rust Hub that holds Trusted payments', (
       expect([balance(payer, hub), held(net).length, accountOf(payer, hub).mempool]).toEqual([before - 2n, last, []]);
       await settleTwin(net, twin, await pay(net, payer, hub, 4n, START + 5), START + 5);
       expect(balance(payer, hub)).toBe(before - 6n);
+    });
+  }, 60_000);
+
+  test('a refused frame takes no place in the list from the next payer', async () => {
+    const net = await openNet(true);
+    const { env, hub, user, payer } = net;
+    const second = await join(net, '4', hub);
+    await settle(net, await pay(net, hub, user, room(hub, user), START + 1), START + 1);
+    await settle(net, await trusted(net, 1n, START + 2), START + 2);
+    const [one] = accountOf(hub, user).mempool;
+    const last = LIMITS.MAX_HELD_TRUSTED_PAYMENTS;
+    putAccount(hub, user, { ...accountOf(hub, user), mempool: Array.from({ length: last - 1 }, () => one!) });
+    // One leg that fits and one to a stranger: the whole frame is refused, so nobody is owed anything for it.
+    const both = await forged(net, payer, await trusted(net, 2n, START + 3), txs => txs.flatMap(tx => tx.type !== 'direct_payment' ? [tx]
+      : [tx, { ...tx, data: { ...tx.data, route: [hub.id, `0x${'77'.repeat(32)}`] } }]));
+    const next = await local(env, second, [{ type: 'directPayment', data: {
+      targetEntityId: user.id, tokenId: 1, amount: 3n, senderAmount: 3n, route: [second.id, hub.id, user.id],
+      deliveryMode: 'trusted', trustedGatewayEntityId: hub.id,
+    } }], START + 3);
+    await withTwin(net, async twin => {
+      const answers = await twin.receive([{ to: hub.id, txs: [...both, ...next].flatMap(({ txs }) => txs) }], START + 3);
+      expect(answers.filter(answer => proofOf([answer]).length > 0).map(({ to }) => to)).toEqual([payer.id]);
+      expect(held(net)).toEqual([...Array.from({ length: last - 1 }, () => 1n), 3n]);
     });
   }, 60_000);
 });

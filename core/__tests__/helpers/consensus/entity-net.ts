@@ -2,6 +2,8 @@
  * Single-signer Entities that run full signed consensus against
  * each other. A test owns delivery: it decides which output arrives, and when.
  */
+import { signEntityHashes } from '../../../hanko/signing';
+import { computeFrameHash } from '../../../account/consensus/frame/hash';
 import { expect } from 'bun:test';
 import { hexlify } from 'ethers';
 
@@ -182,6 +184,17 @@ export const propose = (net: Net, from: Party, to: Party, txs: AccountTx[], time
 };
 
 /** `forwards` is what each hub on the way sends on. */
+/** The same message with other work in its frame, signed by its sender: what a changed wallet can send. */
+export const forged = async ({ env }: Net, from: Party, sent: readonly Sent[], change: (txs: AccountTx[]) => AccountTx[]): Promise<Sent[]> =>
+  Promise.all(sent.map(async message => ({ ...message, txs: await Promise.all(message.txs.map(async tx => {
+    if (tx.type !== 'accountInput' || tx.data.kind !== 'ack_frame') return tx;
+    const { proposal } = tx.data;
+    const frame = { ...proposal.frame, accountTxs: change(proposal.frame.accountTxs) };
+    frame.stateHash = computeFrameHash(frame);
+    const [frameHanko] = await signEntityHashes(env, from.id, from.signer, [frame.stateHash]);
+    return { ...tx, data: { ...tx.data, proposal: { ...proposal, frame, frameHanko: frameHanko! } } };
+  })) })));
+
 export const lockTx = async (route: Party[], timelock: number, amount: bigint, ...forwards: bigint[]): Promise<AccountTx> => {
   const data = { lockId: HASHLOCK, hashlock: HASHLOCK, tokenId: 1, amount, timelock: BigInt(timelock), revealBeforeHeight: 1_000 };
   const envelope = await createOnionEnvelopes(

@@ -87,24 +87,29 @@ export const refusedAccountFrames = (
     const account = entityState.accounts.get(input.fromEntityId.toLowerCase());
     if (!account || frame.height <= account.currentHeight) continue;
     const effectiveTime = Math.max(entityState.timestamp, frame.timestamp);
+    const payees: string[] = [];
+    const positions: string[] = [];
+    let reason: string | undefined;
     for (const tx of frame.accountTxs) {
       if (tx.type === 'direct_payment' && isTrustedPayerLeg(tx) && tx.data.route.length === 2) {
-        const reason = trustedPaymentAdmissionError(entityState, tx.data.route[1]!.toLowerCase(), tx.data, taken);
-        if (reason) {
-          refused.set(input, reason);
-          break;
-        }
+        const payee = tx.data.route[1]!.toLowerCase();
+        reason = trustedPaymentAdmissionError(entityState, payee, tx.data, taken);
+        if (reason) break;
+        payees.push(payee);
       }
       if (tx.type !== 'lending_fund' || tx.data.hubEntityId !== entityState.entityId) continue;
-      const reason = opened.has(tx.data.positionId)
+      reason = opened.has(tx.data.positionId)
         ? 'LENDING_POSITION_ALREADY_EXISTS'
         : bankSavingsAdmissionError(entityState, account, tx, effectiveTime);
-      if (reason) {
-        refused.set(input, reason);
-        break;
-      }
+      if (reason) break;
       opened.add(tx.data.positionId);
+      positions.push(tx.data.positionId);
     }
+    if (!reason) continue;
+    refused.set(input, reason);
+    // Nothing of a refused frame commits, so the next payer or saver finds the places that it asked for free.
+    for (const payee of payees) taken.set(payee, taken.get(payee)! - 1);
+    for (const position of positions) opened.delete(position);
   }
   return refused;
 };

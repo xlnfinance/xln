@@ -8,8 +8,10 @@ import { LIMITS } from '../../../../config/constants';
 import { classifyAccountWork } from '../../../../entity/account/account-work-flags';
 import { applyAccountEnvelopeUpdate, type AccountEnvelopeUpdate } from '../../../../account/envelope/entity-update';
 import { deriveDelta } from '../../../../account/utils';
+import { readEntityFrameEventMessages } from '../../../../entity/frame-events';
+import type { AccountReplica } from '../../../../types/account';
 import {
-  accountOf, balance, deliver, expectActive, join, local, openNet, pay, putAccount, resend, restart, settle, START, storedAccount,
+  accountOf, balance, deliver, expectActive, forged, join, local, openNet, pay, putAccount, resend, restart, settle, START, storedAccount,
   type Net, type Party, type Sent,
 } from '../../../helpers/consensus/entity-net';
 
@@ -143,6 +145,42 @@ test.each([{ userIsLeft: true }, { userIsLeft: false }])('the hub still owes the
   // A payment that comes now is refused, so its payer keeps the money.
   await settle(net, await trusted(net, 70n, START + 4), START + 4);
   expect([balance(payer, hub), held(net)]).toEqual([paid, [500n]]);
+});
+
+test('a peer that names itself as the gateway of a longer route ends only its own Account', async () => {
+  for (const forwardAmount of [undefined, 7n]) for (const last of ['user', 'hub', 'payer'] as const) {
+    const net = await openNet(last === 'user');
+    const { hub, user, payer } = net;
+    const before = [balance(hub, payer), balance(user, hub)] as const;
+    const sent = await forged(net, payer, await pay(net, payer, hub, 7n, START + 1), txs => txs.map(tx => tx.type !== 'direct_payment' ? tx : {
+      ...tx, data: {
+        ...tx.data, route: [hub.id, net[last].id], deliveryMode: 'trusted', trustedGatewayEntityId: payer.id,
+        ...(forwardAmount ? { forwardAmount } : {}),
+      },
+    }));
+    // It signed a frame that no rule allows, so the hub closes this Account on the last good state. It does not stop.
+    await settle(net, await deliver(net, sent, START + 1), START + 1);
+    expect(readEntityFrameEventMessages(hub.replica.state).join()).toMatch(/Trusted gateway final leg|Only the payer of a trusted payment/);
+    expect([accountOf(hub, payer).status, balance(hub, payer), held(net)]).toEqual(['disputed', before[0], []]);
+    await settle(net, await pay(net, hub, user, 5n, START + 2), START + 2);
+    expect(balance(user, hub)).toBe(before[1] + 5n);
+  }
+});
+
+test('a payment held behind a signed settlement is no work until the settlement ends', async () => {
+  const net = await openNet(true);
+  const { hub, user, payer } = net;
+  const answers = await deliver(net, await trusted(net, 500n, START + 1), START + 1);
+  await settle(net, answers.filter(({ to }) => to !== user.id), START + 1);
+  const { pendingFrame, pendingAccountInput: _sent, ...account } = accountOf(hub, user);
+  // As before the hub signed it: a proof of its own without a frame would mean that the payee refused.
+  const queued: AccountReplica = {
+    ...account, mempool: pendingFrame!.accountTxs, currentDisputeProofBodyHash: account.counterpartyDisputeProofBodyHash!,
+  };
+  expect(classifyAccountWork(hub.id, user.id, queued)).not.toBe(0 as never);
+  const settlementWorkspace = { settlementHash: `0x${'5e'.repeat(32)}` } as NonNullable<AccountReplica['state']['settlementWorkspace']>;
+  expect(classifyAccountWork(hub.id, user.id, { ...queued, state: { ...queued.state, settlementWorkspace } })).toBe(0 as never);
+  expect(balance(payer, hub)).toBeLessThan(0n);
 });
 
 test('a full list refuses the next Trusted payment without loss, and the payer goes on', async () => {
