@@ -21,7 +21,10 @@ export const tokenMoney = (tokenId: number, catalog?: readonly TokenCatalogEntry
 export const rowMoney = (tokenId: number, catalog?: readonly TokenCatalogEntry[]) => (value: bigint): string => {
   const meta = getTokenMeta(tokenId, catalog);
   if (meta.verified !== true) return '…';
-  return isUsdStable(tokenId, catalog) ? formatMoney(value, meta.decimals) : formatAmount(value, meta.decimals, 6);
+  if (isUsdStable(tokenId, catalog)) return formatMoney(value, meta.decimals);
+  const cut = formatAmount(value, meta.decimals, 6);
+  // An amount that the column cuts away is small, never nothing.
+  return value !== 0n && /^−?0$/.test(cut) ? `${value < 0n ? '−' : ''}<0.000001` : cut;
 };
 
 /** One amount as every row of a list says it: dollars, with the token under them. A token without a rate has only its own unit. */

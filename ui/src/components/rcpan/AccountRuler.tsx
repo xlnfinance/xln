@@ -3,7 +3,8 @@ import { Icon } from '../Icons';
 import { TokenMark } from '../Marks';
 import { letOwe } from '../account/manage-parts';
 import { TokenSection } from '../account/TokenSection';
-import { formatAmount, formatUsdMinor } from '../../runtime/format';
+import { rowAmount, rowMoney } from '../home/money';
+import { formatUsdMinor } from '../../runtime/format';
 import { useApp } from '../../runtime/store';
 import { catalogForDepository, getTokenMeta } from '../../runtime/token-meta';
 import type { AccountTokenView, AccountView, WalletView } from '../../runtime/views';
@@ -135,18 +136,16 @@ function TokenRow({ wallet, account, token, catalog, policy, preview, onQuickAct
   const id = token.tokenId;
   const meta = getTokenMeta(id, catalog);
   const name = meta.verified ? meta.symbol : '#' + id;
-  const format = (value: bigint) => {
-    if (!meta.verified) return value.toString() + ' raw';
-    const amount = formatAmount(value, meta.decimals, 6);
-    return value && (amount === '0' || amount === '−0') ? (value < 0n ? '−' : '') + '<0.000001' : amount;
-  };
+  const format = meta.verified ? rowMoney(id, catalog) : (value: bigint) => `${value} raw`;
+  // The same row as on Home: dollars, with the token and its unit under them.
+  const amount = meta.verified ? rowAmount(id, token.signed, catalog) : { value: format(token.signed) };
   const position = accountScale([token], account.disputed, catalog, policy)?.total ?? null;
   const native = { position: cappedPosition(token, account.disputed, policy), format };
   return (
     <section className="rc-asset" data-testid={`account-lane-${name}`}>
       <VisualValue
         name={name}
-        value={format(token.signed)}
+        {...amount}
         picture={<TokenMark tokenId={id} size={22} catalog={catalog} />}
         position={position}
         native={inDollars && position ? undefined : native}

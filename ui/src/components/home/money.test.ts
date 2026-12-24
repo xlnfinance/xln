@@ -20,5 +20,7 @@ test('an asset without a price shows its amount and no dollar estimate', async (
   expect(dollarEstimate(4, 500_000n)).toBe('');
   // The column cuts the digits that the opened line still says.
   expect(rowMoney(2)(1_234_567_890_123_456_789n)).toBe('1.234567');
+  expect(rowMoney(2)(-1n)).toBe('−<0.000001');
+  expect(rowMoney(2)(0n)).toBe('0');
   expect(tokenMoney(2)(1_234_567_890_123_456_789n)).toBe('1.234567890123456789');
 });
