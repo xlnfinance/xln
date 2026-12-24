@@ -42,7 +42,7 @@ pub(super) fn read_in_parallel<I: Sync, T: Send>(
     let readers = CONCURRENT_READS.min(items.len());
     let mut answers = thread::scope(|scope| {
         let helpers = (1..readers)
-            .map(|_| thread::Builder::new().spawn_scoped(scope, &work))
+            .map(|_| thread::Builder::new().spawn_scoped(scope, work))
             .collect::<Result<Vec<_>, _>>()
             .map_err(|error| JWatcherError::Rpc(error.to_string()))?;
         let mut answers = work();
