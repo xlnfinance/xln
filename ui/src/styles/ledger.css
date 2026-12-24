@@ -6,21 +6,14 @@
 html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--ledger-ink); }
 .ledger-wallet { background:var(--ledger-paper); font-family: 'Instrument Sans', 'Helvetica Neue', Arial, sans-serif; min-height:100svh; color:var(--ledger-ink); }
 .ledger-wallet * { box-sizing:border-box; }
-.ledger-mast { display:flex; justify-content:space-between; align-items:center; gap:24px; height:76px; padding:0 clamp(22px,5vw,88px); border-bottom:1px solid var(--ledger-line); }
-.ledger-brand,
-.ledger-mast nav,
 .ledger-page-title,
 .ledger-money-actions,
 .ledger-assets header,
 .ledger-assets footer,
 .ledger-journal header,
 .ledger-journal-link { display:flex; align-items:center; }
-.ledger-mast a,.ledger-journal a,.ledger-assets a,.ledger-page-title a { color:inherit; }
-.ledger-brand { gap:9px; text-decoration:none; color:var(--ledger-ink); }
-.ledger-mast nav { gap:24px; }
-.ledger-mast nav a,.ledger-page-title>a,.ledger-assets a,.ledger-journal-link { display:inline-flex; align-items:center; gap:7px; font-weight:600; text-decoration:none; }
-.ledger-mast nav a { font-size:14px; min-height:44px; border-bottom:2px solid transparent; }
-.ledger-mast nav a.active { border-color:var(--ledger-ink); }
+.ledger-journal a,.ledger-assets a,.ledger-page-title a { color:inherit; }
+.ledger-page-title>a,.ledger-assets a,.ledger-journal-link { display:inline-flex; align-items:center; gap:7px; font-weight:600; text-decoration:none; }
 .ledger-journal-link:hover,.ledger-page-title a:hover { text-decoration:underline; text-underline-offset:3px; }
 .ledger-liquidity { isolation:isolate; position:relative; overflow:hidden; background:#18191a; color:#faf9f5; }
 .ledger-liquidity>div:not(.ledger-engraving) { z-index:1; position:relative; }
@@ -87,8 +80,6 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
 .ledger-note { color:var(--ledger-muted); font-size:14px; line-height:1.5; margin:15px 0; overflow-wrap:anywhere; }
 .ledger-journal-link { margin-top:14px; min-height:40px; }
 @media (max-width:740px) {
-  .ledger-mast { height:auto; min-height:65px; flex-wrap:wrap; gap:0 15px; padding:13px 20px; }
-  .ledger-mast nav { order:3; flex-basis:100%; justify-content:space-between; margin-top:6px; gap:8px; }
   .ledger-content { padding:16px 18px 44px; }
   .ledger-page-title { align-items:flex-end; margin:24px 0 18px; }
   .ledger-money-grid { grid-template-columns:1fr; gap:12px; }
@@ -105,34 +96,15 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
 /* Both React entry points use the ledger. Honor selected themes and wallet skins. */
 :root[data-wallet-shell] .app.ledger-app { display: block; background: var(--ledger-paper); }
 /* Keep translucent material on navigation, with a solid fallback for Reduce Transparency. */
-.ledger-app .ledger-mast, .ledger-app .tabbar {
+.ledger-app .tabbar {
   background: color-mix(in srgb, var(--bg) calc(100% - 24% * var(--xln-glass)), transparent);
   backdrop-filter: var(--xln-pane-filter);
   -webkit-backdrop-filter: var(--xln-pane-filter);
   border-color: var(--line);
 }
-.ledger-app .ledger-mast {
-  position: sticky;
-  top: 0;
-  z-index: 30;
-  height: 64px;
-}
-.ledger-app .ledger-mast { padding-inline: max(var(--gutter), calc((100% - var(--page)) / 2)); }
-.ledger-app .ledger-primary { gap: 4px; }
-.ledger-app .ledger-primary a {
-  padding: 0 16px;
-  border: 0;
-  border-radius: 9px;
-  color: var(--ink-2);
-  font-weight: 500;
-}
-.ledger-app .ledger-primary a:hover { background: var(--line); }
-.ledger-app .ledger-primary a.active { color: var(--display); background: var(--accent-dim); }
-:root[data-desktop] .ledger-mast { padding-left: 96px; -webkit-app-region: drag; }
-:root[data-desktop] .ledger-mast :is(nav, a, button) { -webkit-app-region: no-drag; }
 :root[data-desktop] .ledger-entrance { padding-top: 56px; }
 :root[data-desktop] .ledger-entrance::before { content: ''; position: fixed; inset: 0 0 auto; height: 44px; -webkit-app-region: drag; }
-.ledger-app .ledger-content { max-width: calc(var(--page) + 2 * var(--gutter)); padding: 24px var(--gutter) 64px; }
+.ledger-app .ledger-content { width: 100%; margin-block: 0; max-width: calc(var(--page) + 2 * var(--gutter)); padding: 24px var(--gutter) 64px; }
 .ledger-app .screen { margin-inline: auto; min-width: 0; }
 .ledger-app .ledger-content :is(.test-money,
   .rcpan-panel, .side-box, .resources, .panel-foot, .sec-chip, .icon-btn, .resource-ic) {
@@ -260,22 +232,4 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
   .field .input:not(.boxed) { margin-block: -6px; }
   :is(.crumb, .more, .hash.copy, .recipient-stamp-clear, .panel-foot > button, .flip button, details > summary) { position: relative; }
   :is(.crumb, .more, .hash.copy, .recipient-stamp-clear, .panel-foot > button, .flip button, details > summary)::after { content: ''; position: absolute; inset: calc(50% - 22px) -6px; }
-}
-
-/* ---------- the network, at the right end of the top bar ---------- */
-.ledger-app .ledger-primary { margin-inline: auto; }
-.network { position: relative; }
-.network-button { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 12px; border: 1px solid var(--line-2); border-radius: var(--radius-s); font-size: 13px; font-weight: 500; }
-.network-button > i { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-2); }
-.network-button > i.late { background: none; border: 2px solid var(--ink-2); }
-.network-menu { position: absolute; top: calc(100% + 8px); right: 0; z-index: 50; display: grid; gap: 12px; width: min(340px, calc(100vw - 32px)); padding: 16px; border: 1px solid var(--line-2); border-radius: var(--radius-m); background: var(--surface-solid); box-shadow: 0 12px 32px rgba(0, 0, 0, .24); }
-.network-menu a { text-decoration: underline; }
-.network-menu dl { margin: 8px 0 0; font-size: 12px; }
-.network-menu dt { margin-top: 8px; color: var(--ink-2); }
-.network-menu dd { margin: 0; overflow-wrap: anywhere; user-select: all; }
-@media (max-width: 840px) {
-  .ledger-app .ledger-mast { min-height: 56px; height: 56px; padding: 0 16px; flex-wrap: nowrap; }
-  .ledger-app .ledger-primary { display: none; }
-  .network { margin-left: auto; }
-  .network-button { min-height: 44px; }
 }

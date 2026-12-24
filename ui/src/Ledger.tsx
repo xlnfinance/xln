@@ -27,9 +27,9 @@ export function LedgerLayout({ children, navigation, network }: { children: Reac
   return <div className="ledger-wallet ledger-live">
     <a className="skip-link" href="#wallet-content">Skip to wallet</a>
     <header className="ledger-mast">
-      <Link className="ledger-brand" to="/" aria-label="XLN"><Logo size={32} /></Link>
-      {navigation}
+      <Link className="ledger-brand" to="/" aria-label="xln"><Logo size={28} /><span>xln</span></Link>
       {network}
+      {navigation}
     </header>
     <main id="wallet-content" tabIndex={-1} className="ledger-content">
       {children}

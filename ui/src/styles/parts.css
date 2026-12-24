@@ -1,5 +1,136 @@
 /* The parts every screen is built from. A screen sets their place, never their look. */
 
+/* ---------- frame: every section in a column at the left, the page beside it ---------- */
+
+.ledger-live {
+	display: grid;
+	grid-template-columns: 232px minmax(0, 1fr);
+}
+.ledger-mast {
+	position: sticky;
+	top: 0;
+	z-index: 30;
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+	height: 100svh;
+	padding: 16px 12px;
+	background: var(--side);
+}
+.ledger-brand {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 4px 8px;
+	color: var(--ink);
+	font-size: 18px;
+	font-weight: 600;
+	text-decoration: none;
+}
+.ledger-primary {
+	display: grid;
+	align-content: start;
+	gap: 12px;
+	margin-inline: -12px;
+	padding-inline: 12px;
+	overflow-y: auto;
+}
+.ledger-primary > div {
+	display: grid;
+	gap: 2px;
+}
+.ledger-primary > div + div {
+	padding-top: 12px;
+	border-top: 1px solid var(--line);
+}
+.place {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-height: 36px;
+	padding: 0 8px;
+	border-radius: var(--radius-s);
+	color: var(--ink-2);
+	font-size: 14px;
+	font-weight: 500;
+	text-decoration: none;
+}
+.place:hover,
+.place.active {
+	background: var(--surface-3);
+	color: var(--ink);
+}
+.place .mark {
+	margin-left: auto;
+}
+:root[data-desktop] .ledger-mast {
+	padding-top: 44px;
+	-webkit-app-region: drag;
+}
+:root[data-desktop] .ledger-mast :is(nav, a, button, .network-menu) {
+	-webkit-app-region: no-drag;
+}
+
+/* ---------- network ---------- */
+
+.network {
+	position: relative;
+}
+.network-button {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	width: 100%;
+	min-height: 40px;
+	padding: 0 12px;
+	border-radius: var(--radius-s);
+	background: var(--surface-3);
+	font-size: 14px;
+	font-weight: 500;
+}
+.network-button > svg {
+	margin-left: auto;
+}
+.network-button > i {
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: var(--ink-2);
+}
+.network-button > i.late {
+	background: none;
+	border: 2px solid var(--ink-2);
+}
+.network-menu {
+	position: absolute;
+	top: calc(100% + 8px);
+	left: 0;
+	z-index: 50;
+	display: grid;
+	gap: 12px;
+	width: min(340px, calc(100vw - 32px));
+	padding: 16px;
+	border-radius: var(--radius-m);
+	background: var(--surface-solid);
+	box-shadow: 0 12px 32px rgba(0, 0, 0, .24);
+}
+.network-menu a {
+	text-decoration: underline;
+}
+.network-menu dl {
+	margin: 8px 0 0;
+	font-size: 12px;
+}
+.network-menu dt {
+	margin-top: 8px;
+	color: var(--ink-2);
+}
+.network-menu dd {
+	margin: 0;
+	overflow-wrap: anywhere;
+	user-select: all;
+}
+
 /* ---------- card ---------- */
 
 /* A card is a lighter surface with space around it, never an outline. A line stands only between rows. */
@@ -131,5 +262,43 @@
 @media (max-width: 840px) {
 	.ledger-app :is(.card, .wallet-overview, .ledger-positions, .wallet-connections, .ledger-journal, .dash-aside > .side-card) {
 		padding: 16px;
+	}
+}
+@media (max-width: 840px) {
+	.ledger-live {
+		display: block;
+	}
+	.ledger-mast {
+		flex-direction: row;
+		align-items: center;
+		height: 56px;
+		padding: 0 16px;
+		background: color-mix(in srgb, var(--bg) calc(100% - 24% * var(--xln-glass)), transparent);
+		backdrop-filter: var(--xln-pane-filter);
+		-webkit-backdrop-filter: var(--xln-pane-filter);
+	}
+	.ledger-primary {
+		display: none;
+	}
+	.network {
+		margin-left: auto;
+	}
+	.network-button {
+		min-height: 44px;
+	}
+	.network-menu {
+		right: 0;
+		left: auto;
+	}
+	:root[data-desktop] .ledger-mast {
+		padding: 0 16px 0 96px;
+	}
+}
+@media print {
+	.ledger-live {
+		display: block;
+	}
+	.ledger-mast {
+		display: none;
 	}
 }

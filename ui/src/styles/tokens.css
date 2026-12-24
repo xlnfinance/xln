@@ -31,6 +31,7 @@
 /* Neutral surfaces keep collateral, exposure and dispute colors distinct. */
 :root,
 :root[data-theme='light'] {
+	--side: var(--surface-solid);
 	color-scheme: light;
 	--bg: #f6f6f7;
 	--surface: rgba(255, 255, 255, calc(1 - .28 * var(--xln-glass, 1)));
@@ -87,6 +88,7 @@
 }
 
 :root[data-theme='dark'] {
+	--side: color-mix(in srgb, var(--bg) 84%, #000);
 	color-scheme: dark;
 	--bg: #181818;
 	--surface: rgba(34, 34, 34, calc(1 - .32 * var(--xln-glass, 1)));

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useState } from 'react';
-import { Link, NavLink, useLocation, useNavigationType } from 'react-router-dom';
+import { Link, useLocation, useNavigationType } from 'react-router-dom';
 import { useApp } from '../runtime/store';
 import type { ReactNode } from 'react';
 import { ErrorText } from './ErrorText';
@@ -25,11 +25,13 @@ import { useRecoverySync } from '../runtime/recovery-sync';
 import { Loading } from './Loading';
 import { buildPendingBatchState } from '@xln/frontend/lib/components/Entity/move/pending-batch';
 
+type Place = { to: string; label: string; icon: IconName; match: (pathname: string) => boolean };
+
 /**
- * Destinations only. Pay, Receive and Swap are flows pushed over Home with a
+ * The four places of the bar on a phone. Pay, Receive and Swap are flows pushed over Home with a
  * back control, so no action is ever offered twice on one screen.
  */
-const NAV: Array<{ to: string; label: string; icon: IconName; match: (pathname: string) => boolean }> = [
+const TABS: Place[] = [
   {
     to: '/',
     label: 'Home',
@@ -49,6 +51,7 @@ const NAV: Array<{ to: string; label: string; icon: IconName; match: (pathname: 
     icon: 'accounts',
     match: pathname =>
       pathname.startsWith('/manage') ||
+      pathname === '/batch' ||
       pathname.startsWith('/inspector') ||
       pathname.startsWith('/assets') ||
       pathname.startsWith('/lend') ||
@@ -57,6 +60,17 @@ const NAV: Array<{ to: string; label: string; icon: IconName; match: (pathname: 
       pathname.startsWith('/desk'),
   },
   { to: '/settings', label: 'Settings', icon: 'settings', match: pathname => pathname.startsWith('/settings') },
+];
+
+const [HOME, ACTIVITY, , SETTINGS] = TABS as [Place, Place, Place, Place];
+const place = (to: string, label: string, icon: IconName): Place => ({ to, label, icon, match: pathname => pathname === to });
+
+/** A wide screen has room to name every section, so nothing hides behind Manage there. */
+const COLUMN: Place[][] = [
+  [HOME, ACTIVITY, place('/batch', 'Batch', 'batch'), place('/manage', 'Manage', 'accounts')],
+  [place('/assets', 'Assets', 'wallet'), place('/lend', 'Lending', 'bank'), place('/ownership', 'Ownership', 'company')],
+  [place('/sovereignty', 'Security', 'shield'), SETTINGS],
+  [place('/desk', 'Trading desk', 'desk'), place('/inspector', 'Inspector', 'graph'), place('/manage/clauses', 'Clause lab', 'lab')],
 ];
 
 export function Shell({ children }: { children: ReactNode }) {
@@ -102,10 +116,18 @@ export function Shell({ children }: { children: ReactNode }) {
   const { count, hasDraftBatch } = buildPendingBatchState(batches);
   const waits = hasDraftBatch || Boolean(batches?.sentBatch?.terminalFailure);
   const operations = `${count} ${count === 1 ? 'operation' : 'operations'}`;
-  /** Manage opens with the batch, so its entry says on every screen that one is there. */
-  const mark = (to: string): { name?: string; badge?: ReactNode } => to !== '/manage' || count === 0 ? {} : {
-    name: `Manage, ${operations} ${waits ? 'wait for you' : 'wait for the network'}`,
-    badge: <b className={`mark${waits ? ' acts' : ''}`} data-testid="nav-batch" aria-hidden>{count}</b>,
+  /** The batch is on its own page and on top of Manage. The entry that leads there says on every screen that one is there. */
+  const entry = ({ to, label, icon, match }: Place, holdsBatch: string, className: string, size: number): ReactNode => {
+    const marked = to === holdsBatch && count > 0;
+    const name = marked ? `${label}, ${operations} ${waits ? 'wait for you' : 'wait for the network'}` : label;
+    return (
+      <Link key={to} to={to} className={`${className}${match(pathname) ? ' active' : ''}`} aria-current={match(pathname) ? 'page' : undefined}
+        data-testid={`nav-${label.toLowerCase().replace(' ', '-')}`} aria-label={name}>
+        <Icon name={icon} size={size} />
+        <span>{label}</span>
+        {marked ? <b className={`mark${waits ? ' acts' : ''}`} data-testid="nav-batch-mark" aria-hidden>{count}</b> : null}
+      </Link>
+    );
   };
   const clearScreenToasts = useApp(s => s.clearScreenToasts);
   useEffect(() => clearScreenToasts(), [pathname, clearScreenToasts]);
@@ -169,39 +191,14 @@ export function Shell({ children }: { children: ReactNode }) {
       <Palette />
       <LedgerLayout network={<NetworkMenu wallet={wallet} />} navigation={
         <nav className="ledger-primary" aria-label="Primary">
-          {NAV.map(item => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              className={item.match(pathname) ? 'active' : ''}
-              data-testid={`nav-${item.label.toLowerCase()}`}
-              aria-label={mark(item.to).name ?? item.label}
-              title={mark(item.to).name ?? item.label}
-            >
-              <Icon name={item.icon} size={18} />
-              <span>{item.label}</span>
-              {mark(item.to).badge}
-            </NavLink>
-          ))}
+          {COLUMN.map(group => <div key={group[0]?.to}>{group.map(item => entry(item, '/batch', 'place', 18))}</div>)}
         </nav>
       }>
         {content}
       </LedgerLayout>
 
       <nav className="tabbar" aria-label="Primary">
-        {NAV.map(item => (
-          <NavLink
-            key={item.to}
-            to={item.to}
-            className={`tabbar-item${item.match(pathname) ? ' active' : ''}`}
-            data-testid={`nav-${item.label.toLowerCase()}`}
-            aria-label={mark(item.to).name ?? item.label}
-          >
-            <Icon name={item.icon} size={20} />
-            <span>{item.label}</span>
-            {mark(item.to).badge}
-          </NavLink>
-        ))}
+        {TABS.map(item => entry(item, '/manage', 'tabbar-item', 20))}
       </nav>
 
       <Guide />

@@ -74,3 +74,15 @@ test('a wallet that was used on another device says so once, above the balance a
   findings.mockRestore();
   close();
 });
+
+test('the column of a wide screen names every section and the bar of a phone keeps four', async () => {
+  const { at, close } = await openShell();
+  const [, column = '', bar = ''] = at('/lend').split('aria-label="Primary"');
+  const ids = (html: string) => [...html.matchAll(/data-testid="nav-([a-z-]+)"/g)].map(match => match[1]);
+  expect(ids(column)).toEqual(['home', 'activity', 'batch', 'manage', 'assets', 'lending', 'ownership', 'security', 'settings', 'trading-desk', 'inspector', 'clause-lab']);
+  expect(ids(bar)).toEqual(['home', 'activity', 'manage', 'settings']);
+  const current = (html: string) => [...html.matchAll(/<a [^>]*aria-current="page"[^>]*>/g)].map(match => /href="([^"]+)"/.exec(match[0])?.[1]);
+  expect(current(column)).toEqual(['/lend']);
+  expect(current(bar)).toEqual(['/manage']);
+  close();
+});
