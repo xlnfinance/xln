@@ -8,6 +8,7 @@ import { getTokenMeta } from '../runtime/token-meta';
 import { availableAt } from '../runtime/financial/move';
 import { paymentFundingHref, type PaymentDraft } from '../runtime/financial/payment-funding';
 import { eligibleRoutes, quotePaymentRoutes, type PaymentRouteQuote } from '../runtime/financial/payments';
+import { Loading } from './Loading';
 
 export function PaymentTopUp({
 	wallet,
@@ -118,11 +119,11 @@ export function PaymentTopUp({
 					</select>
 				</label>
 			) : null}
-			<p className="note">
+			{quotedAmount === null && !quoteError ? <Loading size="line" label="Checking the route and its fees…" /> : <p className="note">
 				{quotedAmount === null
-					? quoteError || 'Checking the route and its fees…'
+					? quoteError
 					: `Move ${formatMoney(plan.requiredDeposit, meta.decimals, meta.decimals)} ${meta.symbol} from ${source === 'reserve' ? 'your reserve' : 'your jurisdiction balance'} into ${account.label}.`}
-			</p>
+			</p>}
 			<p className="note">
 				Includes the current routing fee. You will review the live route and fee again before paying.
 			</p>

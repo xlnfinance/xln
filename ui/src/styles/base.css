@@ -265,3 +265,55 @@ button.hash.copy:hover {
 	color: var(--ink);
 	font-weight: 500;
 }
+
+/* ---------- loading ---------- */
+
+/* The one look of everything that is being read: still grey boxes at the final height. */
+.loading {
+	position: relative;
+	display: grid;
+	gap: 8px;
+}
+.loading > i {
+	height: 48px;
+	border-radius: var(--radius-s);
+	background: var(--surface-3);
+}
+.loading > span {
+	position: absolute;
+	inset: 0 0 auto;
+	padding: 14px 12px;
+	font-size: 13px;
+	line-height: 20px;
+	color: var(--ink-2);
+	animation: fade-scrim var(--dur-slow) 3s both;
+}
+.loading.line {
+	display: inline-grid;
+	min-width: 24ch;
+	vertical-align: middle;
+}
+.loading.line > i {
+	height: 18px;
+}
+.loading.line > span {
+	padding: 0 8px;
+	font-size: 12px;
+	line-height: 18px;
+	white-space: nowrap;
+}
+.loading.amount > i {
+	max-width: 240px;
+	height: 56px;
+}
+.loading.page > i:first-of-type {
+	width: 160px;
+	height: 32px;
+}
+.loading.page > i:nth-of-type(2) {
+	height: 200px;
+	border-radius: var(--radius-m);
+}
+.loading.page > span {
+	top: 40px;
+}

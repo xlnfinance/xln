@@ -18,6 +18,7 @@ import { debtGroups, enforceDebts, openDebtsByDebtor, type DebtGroup } from '../
 import { getAdapter } from '../runtime/adapter';
 import type { DebtEntry } from '@xln/core/types/finance/debt';
 import { accountNetBalance } from '@xln/frontend/lib/utils/ui/accountBalance';
+import { Loading } from '../components/Loading';
 
 /**
  * Money outside the bilateral accounts: the signer's on-chain wallet with
@@ -189,9 +190,7 @@ export function Assets() {
                   </div>
                 </>
               ) : (
-                <p className="note" style={{ marginTop: 8 }}>
-                  Reading the Jurisdiction…
-                </p>
+                <Loading rows={3} label="Reading your Jurisdiction wallet…" />
               )}
             </div>
 

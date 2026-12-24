@@ -8,6 +8,7 @@ import { sendEntityTxs } from '../runtime/tx';
 import { formatAmount, formatMoney } from '../runtime/format';
 import { catalogForDepository, getTokenMeta } from '../runtime/token-meta';
 import { OutsideUsdLimit } from './OutsideUsdLimit';
+import { Loading } from './Loading';
 
 type Props = {
   account: NonNullable<AccountCapacityViewInput['account']>;
@@ -132,7 +133,7 @@ function ReceiveCapacityIntent(props: Props) {
     }
   };
   if (props.onCreditReady) {
-    if (!tokenMetadataVerified || !chainId || !depositoryAddress) return <span role="status">Checking asset…</span>;
+    if (!tokenMetadataVerified || !chainId || !depositoryAddress) return <Loading size="line" label="Checking asset…" />;
     if (plan.status !== 'credit') return <span role="alert">No credit available on {props.accountLabel}.</span>;
     const limit = formatAmount(plan.requiredPeerCreditLimit, meta.decimals, meta.decimals);
     const amount = formatAmount(props.requiredAmount, meta.decimals, meta.decimals);

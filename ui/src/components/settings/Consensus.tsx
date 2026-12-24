@@ -8,6 +8,7 @@ import { getAdapter, getEmbeddedEnv } from '../../runtime/adapter';
 import { useApp } from '../../runtime/store';
 import { useWallet } from '../../runtime/views';
 import './consensus.css';
+import { Loading } from '../Loading';
 
 const short = (value: string | null) => (value ? `${value.slice(0, 12)}…${value.slice(-6)}` : '—');
 const time = (value: number | null) => (value !== null && value > 0 ? new Date(value).toISOString() : '—');
@@ -68,7 +69,7 @@ export function Consensus() {
     };
   }, [owner, wallet.entityId, wallet.signerId, height, status, tokens, revision]);
 
-  if (!snapshot || snapshot.owner !== owner) return <p className="muted">Reading committed consensus state…</p>;
+  if (!snapshot || snapshot.owner !== owner) return <Loading rows={6} label="Reading the consensus state…" />;
   if (snapshot.kind === 'error') return <p role="alert">Consensus inspection failed: {snapshot.message}</p>;
   if (snapshot.kind === 'unavailable')
     return <p className="muted">Detailed consensus inspection needs the selected signer’s local runtime.</p>;

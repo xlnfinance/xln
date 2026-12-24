@@ -1,6 +1,7 @@
 import { PRICE_DECIMALS, formatMoney } from '../runtime/format';
 import { getTokenMeta, type TokenMeta } from '../runtime/token-meta';
 import type { BookLevel, BookView } from '../runtime/financial/orderbook';
+import { Loading } from './Loading';
 
 type BookSide = 'bid' | 'ask';
 
@@ -105,7 +106,7 @@ export function Orderbook({
         <span>Size</span>
         <span />
       </div>
-      {empty ? (
+      {empty && book.status === 'syncing' && !book.error ? <Loading rows={3} label="Waiting for the book…" /> : empty ? (
         <p className="note" style={{ padding: '14px 0' }}>
           {book.status === 'live'
             ? 'No resting orders on this pair yet. Yours would be the first.'

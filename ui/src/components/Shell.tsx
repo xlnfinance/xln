@@ -22,6 +22,7 @@ import { NetworkRpc } from './Networks';
 import { getEmbeddedEnv } from '../runtime/adapter';
 import { observeFundingBatches } from '../runtime/financial/funding-submission';
 import { useRecoverySync } from '../runtime/recovery-sync';
+import { Loading } from './Loading';
 
 /**
  * Destinations only. Pay, Receive and Swap are flows pushed over Home with a
@@ -127,19 +128,16 @@ export function Shell({ children }: { children: ReactNode }) {
       </div>
       {!assets.ready ? (
         <section
-          className="stack"
-          role={assets.error && !assets.sourceAdvance ? 'alert' : 'status'}
+          className={assets.error ? 'screen screen-narrow stack' : 'screen'}
+          role={assets.error && !assets.sourceAdvance ? 'alert' : undefined}
           data-testid="asset-snapshot-status"
         >
-          <p>
-            {assets.sourceAdvance
-              ? 'The Jurisdiction advanced during the balance read. Waiting for a consistent snapshot…'
-              : assets.error
-                ? 'Could not load your assets.'
-                : 'Loading your assets…'}
-          </p>
+          {(!assets.error || assets.sourceAdvance) && (
+            <Loading size="page" rows={6} label={assets.sourceAdvance ? 'A new block arrived during the read. Reading your assets again…' : 'Loading your assets…'} />
+          )}
           {assets.error && (
             <>
+              {!assets.sourceAdvance && <h1>Could not load your assets</h1>}
               <div className="note"><ErrorText message={assets.error} /></div>
               <button className="btn" onClick={assets.retry}>
                 Retry

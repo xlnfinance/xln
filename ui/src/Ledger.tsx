@@ -15,6 +15,7 @@ import { useWallet, type WalletView } from './runtime/views';
 import { formatAmount, formatUsd } from './runtime/format';
 import { getTokenMeta } from './runtime/token-meta';
 import { USER_ACTIVITY_TYPES, useMovements } from './runtime/financial/movements';
+import { Loading } from './components/Loading';
 
 const dateLabel = () => new Intl.DateTimeFormat('en', { month: 'long', day: 'numeric', year: 'numeric' }).format(new Date());
 
@@ -63,8 +64,8 @@ export function CompactOverview() {
     <div className="ledger-money-grid">
       <section className="ledger-liquidity" aria-label="Payment capacity">
         <div className="ledger-engraving" aria-hidden="true" />
-        <div><h2>Available to pay</h2><strong>{hasFrame ? formatUsd(wallet.usd.sendCapacity) : '—'}</strong>
-          <p>{hasFrame ? 'USD estimate, including available credit' : wallet.error ? 'Balance unavailable' : 'Waiting for a confirmed frame'}</p></div>
+        <div><h2>Available to pay</h2>{hasFrame ? <><strong>{formatUsd(wallet.usd.sendCapacity)}</strong><p>USD estimate, including available credit</p></>
+          : wallet.error ? <p>Balance unavailable</p> : <Loading size="amount" label="Loading balance…" />}</div>
         {skin ? <WalletActions skin={skin} blocked={!ready || !hasFrame} /> : (
           <div className="ledger-money-actions">
             <button disabled={!ready || !hasFrame} onClick={() => navigate('/pay')}>Pay <ArrowUpRight size={17} /></button>
@@ -77,7 +78,7 @@ export function CompactOverview() {
         {hasFrame && assets.length > 0 ? <dl>{assets.slice(0, 4).map(total => {
           const meta = getTokenMeta(total.tokenId);
           return <div key={total.tokenId}><dt>{meta.symbol}</dt><dd>{formatAmount(total.net, meta.decimals, meta.decimals)}</dd></div>;
-        })}</dl> : <p className="ledger-note">{hasFrame ? 'No active assets in this wallet.' : wallet.error || 'Waiting for asset positions…'}</p>}
+        })}</dl> : hasFrame || wallet.error ? <p className="ledger-note">{wallet.error || 'No active assets in this wallet.'}</p> : <Loading rows={3} label="Loading assets…" />}
         {!skin && <footer><Link to="/swap">Swap assets <ChevronRight size={15} /></Link><Link to="/lend">Lending <ChevronRight size={15} /></Link></footer>}
       </section>
     </div>
@@ -102,7 +103,7 @@ export function LedgerJournal({ wallet }: { wallet: WalletView }) {
         {FILTERS.map(f => <button key={f} type="button" aria-pressed={filter === f} onClick={() => setFilter(f)}>{f}</button>)}
       </div></header>
       {journal.error ? <HistoryError message={journal.error} retry={journal.refresh} />
-        : journal.loading && entries.length === 0 ? <p role="status" className="ledger-note">Loading activity…</p>
+        : journal.loading && entries.length === 0 ? <Loading rows={6} label="Loading activity…" />
         : entries.length > 0 ? <div className="dtable"><ActivityHead />{entries.map(row =>
           <ActivityRow key={row.id} movement={row} names={wallet.names} onClick={() => navigate('/activity', { state: { movementId: row.id } })} />
         )}</div> : <p className="ledger-note">{journal.partial ? 'Earlier activity is unavailable on this device.' : journal.nextBeforeHeight !== null ? 'No matching entries in this window.' : 'No matching entries yet.'}</p>}

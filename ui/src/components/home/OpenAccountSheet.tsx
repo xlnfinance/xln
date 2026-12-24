@@ -29,6 +29,7 @@ import { resolveSiteBase } from '../../runtime/http';
 import { accountOpenedOrPending } from '../../runtime/hosted';
 import { prepareAccountRoutes } from '../../runtime/account-routes';
 import { getXLN } from '../../runtime/xln-loader';
+import { Loading } from '../Loading';
 
 /** Why a counterparty this wallet already has an Account with cannot be opened. */
 export function existingAccountNote(account: Pick<AccountView, 'label' | 'disputed' | 'dispute'>): string {
@@ -259,11 +260,6 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
     <Sheet title="Open account" onClose={onClose}>
       <div className="field">
         <span className="field-label">Counterparty</span>
-        {directory === null && (
-          <span className="note" role="status">
-            Checking hub availability…
-          </span>
-        )}
         {directory === undefined && (
           <span className="note" role="status">
             Hub availability unknown. Showing local profiles.
@@ -292,6 +288,7 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
             </button>
           );
         })}
+        {directory === null && <Loading label="Checking hub availability…" />}
         <input
           className="input mono"
           placeholder="or paste an entity id, 0x…"
@@ -303,9 +300,7 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
         />
       </div>
       {peerRead.loading ? (
-        <p className="note" role="status">
-          Verifying counterparty profile…
-        </p>
+        <Loading size="line" label="Verifying the profile…" />
       ) : null}
       {peerRead.error ? (
         <p className="note" role="alert">

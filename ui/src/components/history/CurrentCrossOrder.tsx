@@ -2,6 +2,7 @@ import type { RuntimeAdapterCrossOrder } from '@xln/core/node/api/runtime-adapte
 import { OPENING_REFUSALS } from '../../runtime/financial/waiting-orders';
 import { useAdapterRead } from '../../runtime/hooks';
 import { formatClock } from '../../runtime/format';
+import { Loading } from '../Loading';
 
 const labels: Record<RuntimeAdapterCrossOrder['status'], string> = {
   intent: 'Preparing',
@@ -32,11 +33,7 @@ export function CurrentCrossOrder({ entityId, orderId }: { entityId: string; ord
         // A closed order is forgotten after a while. How it ended stays in the entry below.
         ? <p className="note">This order is no longer open. The entry below keeps how it ended.</p>
         : <p role="alert">Order status unavailable: {read.error}</p>)}
-      {read.loading && (
-        <p role="status" className="note">
-          Reading committed order state…
-        </p>
-      )}
+      {read.loading && <Loading label="Reading the order…" />}
       {!read.error && read.data && (
         <>
           <h3 data-testid="cross-order-status" aria-live="polite">

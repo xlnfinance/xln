@@ -561,7 +561,6 @@ export function Swap() {
   const formEntities = mode === 'cross' && targetEntity ? [wallet.entityId, targetEntity.entityId].map(normalizeId) : [];
   const waitingRows = waiting.filter(order => !order.ended || !hiddenOrders.includes(order.orderId));
   const liveCount = crossOrders.length + waiting.filter(order => !order.ended).length;
-  const pulseActive = mode === 'cross' && Boolean(prepared || submitting || liveCount > 0);
   const conduitStatus =
     mode === 'cross' && prepared
       ? `${wallet.jurisdiction || 'Source'} → ${targetEntity?.jurisdiction?.name || 'Target'} · atomic`
@@ -694,9 +693,7 @@ export function Swap() {
                   <span className="cross-sym">{giveMeta.symbol}</span>
                 </span>
                 <div className="cross-rail-wrap">
-                  <div className="cross-rail-line" aria-hidden="true">
-                    <span className={`cross-pulse-dot${pulseActive ? ' active' : ''}`} />
-                  </div>
+                  <div className="cross-rail-line" aria-hidden="true" />
                   <button
                     type="button"
                     className="cross-flip-btn"

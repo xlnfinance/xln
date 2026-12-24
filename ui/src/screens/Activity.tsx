@@ -13,6 +13,7 @@ import { formatUsd } from '../runtime/format';
 import { useWallet } from '../runtime/views';
 import { usdOf } from '../runtime/financial/prices';
 import { USER_ACTIVITY_TYPES, useMovements } from '../runtime/financial/movements';
+import { Loading } from '../components/Loading';
 
 const FILTERS: Array<{ id: string; label: string; types: string[] }> = [
 	{ id: 'all', label: 'All', types: USER_ACTIVITY_TYPES },
@@ -111,7 +112,7 @@ function EntityActivity({ entityId }: { entityId: string | null }) {
 						<span className="num" data-testid="activity-today">
 							Payments today on this page · in {formatUsd(today.received)} · out {formatUsd(today.sent)}
 						</span>
-					) : (
+					) : loading ? null : (
 						`${movements.length} ${movements.length === 1 ? 'movement' : 'movements'} on this page`
 					)
 				}
@@ -179,6 +180,7 @@ function EntityActivity({ entityId }: { entityId: string | null }) {
 							))}
 						</div>
 					)}
+					{filter !== 'swaps' && loading && movements.length === 0 && <Loading rows={8} label="Loading activity…" />}
 					{filter !== 'swaps' && !more && partial && !loading && !error ? (
 						<p className="note faint" style={{ padding: '18px 0' }}>Earlier activity is unavailable on this device.</p>
 					) : filter !== 'swaps' && movements.length === 0 && !loading && !error && (
@@ -195,7 +197,7 @@ function EntityActivity({ entityId }: { entityId: string | null }) {
 								disabled={loading || Boolean(error)}
 								data-testid="activity-more"
 							>
-								{loading ? 'Loading…' : 'Earlier records'}
+								Earlier records
 							</button>
 							<span className="faint" style={{ fontSize: 12, marginLeft: 12 }}>
 								{searching

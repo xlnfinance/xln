@@ -12,6 +12,7 @@ import {
 	normalizeEntityQuery,
 	type AccountFilter,
 } from '../runtime/financial/manage-accounts';
+import { Loading } from './Loading';
 
 const FILTER_LABELS: Array<{ key: AccountFilter; label: string }> = [
 	{ key: 'all', label: 'All' },
@@ -172,7 +173,7 @@ export function ManageAccountsCard({ wallet }: { wallet: WalletView }) {
 					{totalItems === 0 ? 'No accounts yet. Open one from Home.' : 'No loaded account matches that filter.'}
 				</p>
 			) : null}
-			{lookup.loading ? <p className="note" style={{ padding: '6px 0' }}>Looking up account...</p> : null}
+			{lookup.loading ? <Loading label="Looking up the account…" /> : null}
 			{activeCursor ? (
 				<button
 					type="button"
@@ -182,7 +183,7 @@ export function ManageAccountsCard({ wallet }: { wallet: WalletView }) {
 					onClick={() => void loadMore()}
 					data-testid="manage-accounts-load-more"
 				>
-					{loadingMore ? 'Loading more…' : `Load ${MANAGE_ACCOUNTS_PAGE_SIZE} more (${totalItems - merged.length} left)`}
+					{`Load ${MANAGE_ACCOUNTS_PAGE_SIZE} more (${totalItems - merged.length} left)`}
 				</button>
 			) : null}
 		</div>

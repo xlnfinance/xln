@@ -53,6 +53,7 @@ import { isValidMnemonic, runtimeIdForSeed } from '../runtime/keys';
 import { connectRemote, disconnectAdapter, getAdapter, requireAdapter } from '../runtime/adapter';
 import { consumeLocalPairingLink, hasLocalPairingDaemon, hasLocalPairingLink, isLocalWalletOrigin, stripLocalPairingLink } from '../runtime/local-pairing';
 import type { RuntimeAdapterEntitySummary } from '@xln/core/node/api/public/runtime-module';
+import { Loading } from '../components/Loading';
 
 type GateMode = 'landing' | 'create' | 'import' | 'remote' | 'remote-import' | 'checking-local' | 'paired';
 /** A wallet without state on this network: a new one, or a saved one after a testnet reset. Each is asked the same questions first. */
@@ -770,7 +771,7 @@ export function Gate() {
             data-state={stack === undefined ? 'probing' : stack ? 'online' : 'offline'}
           >
             {stack === undefined
-              ? 'Looking for a network at this address…'
+              ? <Loading size="line" label="Looking for a network…" />
               : stack
                 ? `${stack.jurisdiction.name} · Connected`
                 : 'No xln network at this address. Open the wallet from a running stack.'}

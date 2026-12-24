@@ -37,6 +37,7 @@ import {
 	type LendingState,
 	type TermId,
 } from '../runtime/financial/lending';
+import { Loading } from '../components/Loading';
 
 const RATE_INPUT = /^(100|\d{0,2}(\.\d{0,2})?)$/;
 
@@ -333,14 +334,14 @@ export function Lending() {
 									{side === 'borrow' && bankTerms ? <span className="note" data-testid="lending-bank-approval">The bank charges {percentOf(bankTerms.loanInterestBps)} for this term</span> : null}
 								</div>
 								<div className="field-row">
-									<input className="input" inputMode="decimal" readOnly={side === 'lend'} placeholder={bankOffer.kind === 'not-lending' ? 'Not offered' : 'No offer'}
+									<input className="input" inputMode="decimal" readOnly={side === 'lend'} placeholder={!state && !stateError ? '' : bankOffer.kind === 'not-lending' ? 'Not offered' : 'No offer'}
 										value={side === 'borrow' ? rateText : quotedRate && String(Number(quotedRate) / 100)} data-testid="lend-rate"
 										onChange={event => { const next = event.target.value.replace(',', '.'); if (RATE_INPUT.test(next)) setRateText(next); }} />
 									<span className="muted">{termId === 'demand' ? '% per year' : '% for the term'}</span>
 								</div>
 							</div>
 							{bankOfferUnavailable && <p className="note" data-testid="lending-bank-terms">{!state
-								? stateError ? 'The bank does not answer right now, so its offer is not known.' : 'Reading the offer of the bank…'
+								? stateError ? 'The bank does not answer right now, so its offer is not known.' : <Loading size="line" label="Reading the offer of the bank…" />
 								: bankOffer.kind === 'not-lending'
 								? side === 'lend' ? `This bank does not take ${displaySymbol} savings for this term.` : `This bank does not lend ${displaySymbol} for this term.`
 								: 'This bank has not published an offer for this asset and term yet.'}</p>}
@@ -395,7 +396,7 @@ export function Lending() {
 						<div className="sect" style={{ marginTop: 0 }}>
 							<h3 className="caps">{hub ? `${hub.label} pool` : 'Pool'}</h3>
 							<button type="button" className="more" onClick={() => void refresh()} disabled={loading}>
-								{loading ? 'Loading…' : 'Refresh'}
+								Refresh
 							</button>
 						</div>
 						{stateError ? (
@@ -419,10 +420,8 @@ export function Lending() {
 									<span className="v num">{formatPoolTotal(state.totals.activePrincipal)}</span>
 								</div>
 							</>
-						) : stateError ? null : (
-							<p className="note">
-								{loading ? 'Reading the pool…' : 'This hub has published no pool yet, so there is nothing to lend into or borrow from.'}
-							</p>
+						) : stateError ? null : loading ? <Loading rows={2} label="Reading the pool…" /> : (
+							<p className="note">This hub has published no pool yet, so there is nothing to lend into or borrow from.</p>
 						)}
 					</div>
 					{signedPositions.length > 0 && (

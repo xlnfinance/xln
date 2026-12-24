@@ -29,6 +29,7 @@ import { amountInputText, formatExactMoney, formatLimit, parseAmount, shortId, s
 import { getTokenMeta } from '../runtime/token-meta';
 import { LIMITS } from '@xln/core/config/constants';
 import { displayEntityName, useWallet } from '../runtime/views';
+import { Loading } from '../components/Loading';
 
 /** Re-ask a route quote that is retryable or found no route, with doubling delays up to the cap:
  * each attempt re-syncs gossip profiles from the relay, so an unknown target must not poll it at 1 Hz. */
@@ -710,15 +711,14 @@ export function Pay() {
 							routes={usable} timings={timings} selected={selected} manual={Boolean(manualPath)}
 							manualUnavailable={manualUnavailable} onSelect={setManualPath} decimals={meta.decimals}
 							symbol={meta.symbol} nameOf={nameOf} instant={deliveryMode === 'instant'} sending={sending} />
-						{!usable.length && (
+						{!usable.length && (quoting && !amountError && validTarget && parsedAmount && !routeError ? <Loading rows={2} label="Finding routes…" /> : (
 							<p className="note pay-empty" role="status">
 								{amountError ? 'Correct the amount to compare routes.'
 									: !validTarget || !parsedAmount ? 'Enter a recipient and amount to compare routes.'
-									: routeError || (quoting ? 'Finding routes…'
-										: routes?.length && !eligible.length ? 'No route matches this delivery method. Choose another method.'
-											: 'No route has enough available balance and credit for this payment.')}
+									: routeError || (routes?.length && !eligible.length ? 'No route matches this delivery method. Choose another method.'
+										: 'No route has enough available balance and credit for this payment.')}
 							</p>
-						)}
+						))}
 						{routes && quote && usable.length > 0 && (
 							<p className="note pay-stamp">Quoted {quote.at.toLocaleTimeString()} · Capacity can change.</p>
 						)}

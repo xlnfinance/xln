@@ -1,13 +1,14 @@
 import { CopyId } from '../CopyId';
 import { useAdapterRead } from '../../runtime/hooks';
 import type { AccountFrame } from '@xln/core/types/account';
+import { Loading } from '../Loading';
 export function FrameHistory({ entityId, counterpartyId }: { entityId: string; counterpartyId: string }) {
 	const path = entityId && counterpartyId ? `entity/${entityId}/account/${counterpartyId}/frames` : null;
 	const read = useAdapterRead<AccountFrame[]>(path, { limit: 25 });
 	const frames = [...(read.data ?? [])].reverse();
 
 	if (read.error) return <p className="note issue" role="alert">{read.error}</p>;
-	if (read.loading && frames.length === 0) return <p className="note">Reading the signed pages…</p>;
+	if (read.loading && frames.length === 0) return <Loading rows={5} label="Reading the signed pages…" />;
 	if (frames.length === 0) return <p className="note">No page has been co-signed on this account yet.</p>;
 
 	return (

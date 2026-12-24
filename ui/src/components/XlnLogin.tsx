@@ -3,6 +3,7 @@ import type { XlnLoginDecision, XlnLoginRequest } from '../../../custody/login/x
 import { answerBridgeRequest, loadBridgeRequest } from '../runtime/xln-login';
 import { useApp } from '../runtime/store';
 import { Sheet } from './Sheet';
+import { Loading } from './Loading';
 
 const notice = (error: unknown): string =>
   error instanceof Error && error.name === 'Error' ? error.message : 'Could not reach XLN Bridge. Start a new login.';
@@ -181,7 +182,7 @@ export function XlnLogin({ hash, onClose }: { hash: string; onClose: () => void 
           </button>
         </>
       ) : (
-        <div role="status">Verifying XLN Bridge…</div>
+        <Loading rows={3} label="Verifying XLN Bridge…" />
       )}
     </Sheet>
   );

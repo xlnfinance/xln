@@ -17,6 +17,7 @@ import { useOrderbook } from '../runtime/financial/orderbook';
 import { USER_ACTIVITY_TYPES, useMovements } from '../runtime/financial/movements';
 import { usePartialBalance, useWallet } from '../runtime/views';
 import { ActivityRow } from '../components/history/ActivityRow';
+import { Loading } from '../components/Loading';
 
 const USDC = 1;
 const WETH = 2;
@@ -214,10 +215,10 @@ export function Desk() {
                     </tr>
                   );
                 })}
-                {lanes.length === 0 && !wallet.loading ? (
+                {lanes.length === 0 ? (
                   <tr>
                     <td colSpan={8} className="note" style={{ textAlign: 'left' }}>
-                      No accounts yet. Open one from Home.
+                      {wallet.loading ? <Loading rows={3} label="Loading accounts…" /> : 'No accounts yet. Open one from Home.'}
                     </td>
                   </tr>
                 ) : null}
@@ -264,11 +265,8 @@ export function Desk() {
                 <ActivityRow key={movement.id} movement={movement} names={wallet.names} onClick={() => navigate('/activity', { state: { movementId: movement.id } })} />
               ))}
               {recent.error ? <p role="alert" className="note">{recent.error}</p> : null}
-              {movements.length === 0 && !recent.loading && !recent.error ? (
-                <p className="note" style={{ padding: '6px 0' }}>
-                  Quiet so far.
-                </p>
-              ) : null}
+              {movements.length === 0 && !recent.error ? (recent.loading ? <Loading rows={3} label="Loading activity…" />
+                : <p className="note" style={{ padding: '6px 0' }}>Quiet so far.</p>) : null}
             </div>
             <div>
               {hub ? (

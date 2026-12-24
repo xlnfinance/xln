@@ -8,6 +8,7 @@ import { cancelledByOwner, closeReasonText } from '../../runtime/financial/outco
 import { displayEntityName } from '../../runtime/views';
 import { HistoryError } from './HistoryError';
 import { CopyId } from '../CopyId';
+import { Loading } from '../Loading';
 
 type HistoryPage = Omit<RuntimeAdapterSwapHistoryPage, 'nextCursor'> & { nextCursor: string | null };
 type Order = HistoryPage['items'][number];
@@ -47,7 +48,7 @@ function AccountOrders({ entityId, accountId }: { entityId: string; accountId: s
   const read = useAdapterRead<HistoryPage>(`entity/${entityId}/account/${accountId}/swap-history`, query);
   return <div>
     {read.error && <HistoryError message={read.error} retry={read.refresh} />}
-    {read.loading && <p role="status" className="note">Reading account history…</p>}
+    {read.loading && <Loading rows={3} label="Reading account history…" />}
     {!read.loading && !read.error && read.data?.items.length === 0 && <p className="note">No orders on this account.</p>}
     {!read.error && read.data?.items.map(order => <OrderRecord key={order.offerId} order={order} />)}
     <div className="actions">

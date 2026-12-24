@@ -40,7 +40,6 @@
 }
 .guide-toggle .logo-stage {
   display: grid;
-  animation: guide-float 5s ease-in-out infinite;
 }
 .guide-presence {
   position: absolute;
@@ -60,9 +59,7 @@
 .guide-toggle[data-presence='thinking'] .guide-presence {
   background: var(--accent);
 }
-.guide-toggle[data-presence='thinking'] .logo-stage {
-  animation-duration: 1s;
-}
+.guide-toggle[data-presence='thinking'] .logo-stage { animation: guide-float 1s ease-in-out infinite; }
 .guide-chat-position {
   position: fixed;
   display: flex;

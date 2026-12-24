@@ -729,38 +729,6 @@
 	background: var(--line-2);
 	transform: translateY(-50%);
 }
-.cross-pulse-dot {
-	position: absolute;
-	top: 50%;
-	left: 0;
-	width: 6px;
-	height: 6px;
-	border-radius: 50%;
-	background: var(--accent);
-	transform: translate(-50%, -50%);
-	opacity: 0;
-	pointer-events: none;
-}
-@keyframes cross-glide {
-	0% {
-		left: 4%;
-		opacity: 0;
-	}
-	15% {
-		opacity: 1;
-	}
-	85% {
-		opacity: 1;
-	}
-	100% {
-		left: 96%;
-		opacity: 0;
-	}
-}
-.cross-pulse-dot.active {
-	box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 70%, transparent);
-	animation: cross-glide 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
-}
 .cross-flip-btn {
 	position: relative;
 	z-index: 2;

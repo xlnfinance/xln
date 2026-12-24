@@ -15,6 +15,7 @@ import { usePartialBalance, type TokenTotals, type WalletView } from '../../runt
 import { UnifiedCapacityBar } from './UnifiedCapacityBar';
 import { useWalletSkin } from './useWalletSkin';
 import { WalletActions } from './WalletActions';
+import { Loading } from '../Loading';
 
 /** Loans and savings sit outside the account balance; each changes the total, so each is named. */
 function LendingNote({ claims, money }: { claims: ReadonlyArray<[number, bigint]>; money: ((amount: bigint) => string) | null }) {
@@ -115,11 +116,7 @@ export function BalancePanel({
               </p>
             )}
           </>
-        ) : (
-          <p className="hero-label" role="status">
-            {wallet.error ? 'Balance unavailable' : 'Loading balance…'}
-          </p>
-        )}
+        ) : wallet.error ? <p className="hero-label" role="status">Balance unavailable</p> : <Loading size="amount" label="Loading balance…" />}
         {loaded && places.accounts && <LendingNote claims={[...lending].filter(([id]) => !token || id === token.tokenId)} money={token ? money : null} />}
         {loaded && !commandReady && (
           <p className="note" role="status">

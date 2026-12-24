@@ -13,6 +13,7 @@ import { CopyId } from './CopyId';
 import { Icon } from './Icons';
 import { useApp } from '../runtime/store';
 import { shortId } from '../runtime/format';
+import { Loading } from './Loading';
 
 type VerificationResult = Readonly<{
   ok: boolean;
@@ -154,7 +155,7 @@ export function PostQuantumShield() {
           Unlock a local wallet to inspect its deterministic FIPS 204 ML-DSA-65 fingerprint and XMSS-Keccak256 Merkle root.
         </p>
       ) : deriving ? (
-        <p className="note" style={{ marginTop: 8 }}>Deriving post-quantum identity…</p>
+        <Loading rows={3} label="Deriving your post-quantum identity…" />
       ) : deriveError ? (
         <p className="note issue" style={{ marginTop: 8 }}>{deriveError}</p>
       ) : summary ? (

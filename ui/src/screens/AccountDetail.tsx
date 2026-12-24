@@ -21,6 +21,7 @@ import { sendEntityTxs } from '../runtime/tx';
 import { amountInputText, formatMoney, formatUsd, parseAmount } from '../runtime/format';
 import { catalogForDepository, getTokenMeta } from '../runtime/token-meta';
 import { useWallet, type AccountTokenView } from '../runtime/views';
+import { Loading } from '../components/Loading';
 
 export function AccountDetail() {
 	const navigate = useNavigate();
@@ -197,7 +198,7 @@ export function AccountDetail() {
 				) : null}
 			</div>
 
-			{!account && !wallet.loading && <p className="note">No account with this counterparty yet.</p>}
+			{!account && (wallet.loading ? <Loading size="page" rows={5} label="Loading the account…" /> : <p className="note">No account with this counterparty yet.</p>)}
 			{disputePhase === 'closed' ? (
 				<p role="status" className="note" style={{ marginBottom: 14 }} data-testid="account-dispute-state">
 					Dispute finalized. This account is permanently closed.

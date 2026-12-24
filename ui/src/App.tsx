@@ -15,6 +15,7 @@ import { CompactOverview, LedgerEntrance } from './Ledger';
 import { Gate } from './screens/Gate';
 import { invoiceLinkAfterGate } from './screens/invoice-checkout';
 import { stripRemoteRuntimeLink } from '../../frontend/src/lib/utils/runtime/remoteRuntimeLink';
+import { Loading } from './components/Loading';
 
 const Home = lazy(() => import('./screens/Home').then(m => ({ default: m.Home })));
 const AccountDetail = lazy(() => import('./screens/AccountDetail').then(m => ({ default: m.AccountDetail })));
@@ -145,7 +146,7 @@ function WalletApp() {
 
   return (
     <Shell>
-      <Suspense>
+      <Suspense fallback={<div className="screen"><Loading size="page" rows={6} label="Opening the screen…" /></div>}>
         <Routes>
           <Route path="/" element={<HomeOrDesk />} />
           <Route path="/manage/clauses" element={<ClauseLab />} />
