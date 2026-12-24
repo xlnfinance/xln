@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { expect, flowStep, test, type Page } from './test';
+import { completeWalletSetup } from './wallet-ui';
 import { HDNodeWallet } from 'ethers';
 
 const PASSPHRASE = 'Disposable wallet entry E2E 2026!';
@@ -25,14 +26,18 @@ async function createWallet(page: Page): Promise<void> {
   await flowStep('Start creating the wallet and cancel.');
   // Cancelling before the first progress update must also stop the derivation.
   await create.click();
+  await completeWalletSetup(page);
   await page.getByTestId('gate-busy').getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByTestId('setup-accept')).toBeChecked();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await flowStep('Go back to the name and the passphrase, and create the wallet with one shard.');
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(create).toBeEnabled();
-  await expect(page.getByText('Cancelled. You can retry or switch wallets.')).toHaveCount(0);
-  await flowStep('Create the wallet with one shard.');
   await page.getByTestId('create-advanced').locator('summary').click();
   await page.getByLabel('Exact shards', { exact: true }).fill('1');
   await expect(page.getByTestId('create-wallet')).toContainText('Do not put money in this wallet');
   await create.click();
+  await completeWalletSetup(page);
   await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 30_000 });
 }
 
@@ -73,8 +78,11 @@ test('one click starts the new testnet without a confirmation or a second reset'
   await page.goto('/');
   const online = () => expect(page.getByTestId('gate-stack')).toHaveAttribute('data-state', 'online', { timeout: 15_000 });
   await online();
-  await flowStep('Open the test wallet with one click.');
+  await flowStep('Open a test wallet without a hub: the hubs of this stand do not forget their Accounts.');
   await page.getByTestId('gate-learn').click();
+  await page.getByTestId('setup-name').fill('Kept wallet');
+  await page.locator('[data-testid="setup-hub"]:checked').uncheck();
+  await completeWalletSetup(page, { keepHubs: true });
   await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 30_000 });
   await flowStep('Leave settings of a retired testnet in this browser.');
   const vault = await page.evaluate(() => {
@@ -101,10 +109,16 @@ test('one click starts the new testnet without a confirmation or a second reset'
   await page.goto('/');
   await online();
   await expect(page.getByRole('button', { name: 'Continue' })).toHaveCount(0);
-  await flowStep('Open the saved wallet.');
+  await flowStep('Open the saved wallet: it has no state here yet, so it is set up like a new one.');
   await page.getByText('Saved wallets', { exact: false }).click();
   await page.locator('.gate-wallet-row').first().click();
+  await expect(page.getByTestId('setup-name')).toHaveValue('Kept wallet');
+  await expect(page.getByTestId('setup-accept')).not.toBeChecked();
+  const [hubId] = await completeWalletSetup(page);
   await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 30_000 });
+  await flowStep('The Account with the chosen hub is ready for test money.');
+  await expect(page.locator(`[data-testid="account-row"][data-counterparty-id="${hubId}"]`)).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId('home-faucet')).toBeEnabled({ timeout: 30_000 });
   expect(await page.evaluate(() => localStorage.getItem('xln-ui-active-vault'))).toBe(vault);
   expect(await page.evaluate(() => Object.keys(localStorage).some(key => key.startsWith('xln-first-testnet-open:')))).toBe(false);
   expect(dialogs).toEqual([]);
@@ -143,6 +157,7 @@ test('a new wallet shows its level, its missing backup and its own passphrase', 
   await page.reload();
   await expect(page).toHaveURL(/\/settings$/);
   await page.getByTestId('gate-learn').click();
+  await completeWalletSetup(page);
   await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 55_000 });
   await expect(page).toHaveURL(/\/$/);
 

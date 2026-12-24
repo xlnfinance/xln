@@ -8,35 +8,46 @@ type Props = {
   onAddress: (address: string) => void;
 };
 
-/** Automatic encrypted backups, chosen before the wallet exists. The tower's answer appears beside its address. */
+/** Automatic encrypted backups, chosen before the wallet opens. The tower's answer appears beside its address. */
 export function BackupChoice({ enabled, address, error, onToggle, onAddress }: Props) {
   return (
-    <details className="disclosure" open={error !== '' || undefined}>
-      <summary>Backup · {enabled ? 'to a tower, encrypted' : 'this device only'}</summary>
-      <label className="check-row">
-        <input type="checkbox" checked={enabled} onChange={event => onToggle(event.target.checked)} data-testid="create-backup" />
-        Back up this wallet automatically
+    <section>
+      <label className="setup-switch">
+        <span>
+          <strong>Back up my balance</strong>
+          <small>
+            {enabled
+              ? 'An encrypted copy goes to a backup tower, a server that keeps it for you. Only your recovery phrase or passphrase opens it.'
+              : 'Your balance is kept on this device only, until you save a backup yourself.'}
+          </small>
+        </span>
+        <input type="checkbox" role="switch" className={enabled ? 'switch on' : 'switch'} checked={enabled}
+          onChange={event => onToggle(event.target.checked)} data-testid="create-backup" />
       </label>
       {enabled && (
-        <label className="field">
-          <span className="field-label">Backup tower</span>
-          <input
-            className="input"
-            value={address}
-            onChange={event => onAddress(event.target.value)}
-            placeholder="https://tower.example.com"
-            aria-invalid={error !== ''}
-            data-testid="create-tower-url"
-          />
-        </label>
+        <>
+          <label className="field">
+            <span className="field-label">Backup tower</span>
+            <input
+              className="input"
+              value={address}
+              onChange={event => onAddress(event.target.value)}
+              placeholder="https://tower.example.com"
+              aria-invalid={error !== ''}
+              data-testid="create-tower-url"
+            />
+          </label>
+          <TowerError error={error} />
+          {!defaultTowerUrl() && <p className="note">This network has no default tower. Add the address of one you trust.</p>}
+        </>
       )}
-      <TowerError error={error} />
-      <p className="note">Backups restore balances and are encrypted on this device.</p>
-      {!defaultTowerUrl() && <p className="note">This network has no default tower. Add the address of one you trust.</p>}
-    </details>
+    </section>
   );
 }
 
+/** The setup form is longer than a phone screen, so the answer is brought to the person. */
+const reveal = (node: HTMLElement | null): void => node?.scrollIntoView({ block: 'center' });
+
 export function TowerError({ error }: { error: string }) {
-  return error ? <p className="note st-dispute" role="alert" data-testid="tower-error">{error}</p> : null;
+  return error ? <p ref={reveal} className="note st-dispute" role="alert" data-testid="tower-error">{error}</p> : null;
 }

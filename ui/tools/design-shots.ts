@@ -13,6 +13,7 @@ import { HDNodeWallet } from 'ethers';
 import { chromium, type Browser, type Page } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { completeWalletSetup } from '../tests/wallet-ui';
 
 const BASE_URL = process.env['UI_BASE_URL'] || 'http://localhost:5183';
 const OUT_ROOT = resolve(import.meta.dir, '../../design/screenshots/ui');
@@ -48,6 +49,7 @@ async function importFresh(page: Page): Promise<void> {
 	await page.getByRole('button', { name: /Restore a wallet/ }).click();
 	await page.locator('textarea').fill(HDNodeWallet.createRandom().mnemonic?.phrase ?? '');
 	await page.locator('button[type="submit"]').click();
+	await completeWalletSetup(page);
 	await page.getByRole('heading', { name: 'Set a local password' }).waitFor({ timeout: BOOT_TIMEOUT });
 	await page.getByLabel('Password', { exact: true }).fill(SHOT_PASSWORD);
 	await page.getByRole('button', { name: 'Save and open', exact: true }).click();

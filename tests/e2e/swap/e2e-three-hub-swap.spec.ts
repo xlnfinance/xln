@@ -33,7 +33,7 @@ test(
   async ({ page }, info) => {
     test.setTimeout(300_000);
     await ensureE2EBaseline(page, { requireHubMesh: true, requireMarketMaker: true, minHubCount: 3 });
-    const identity = await openHubWallet(page, 'three-book-trader');
+    const identity = await openHubWallet(page, 'three-book-trader', { manualCollateral: true });
     await flowStep('Open Accounts with three hubs.');
     const hubs = await connectBookAccounts(page);
     expect(new Set(hubs.map(h => h.id)).size).toBe(3);

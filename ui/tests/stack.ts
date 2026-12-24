@@ -9,7 +9,7 @@ import type { StorageHead } from '../../core/node/storage/types';
 import type { RuntimeAdapter } from '../../core/node/api/runtime-adapter/types';
 import type { RuntimeAdapterFrameSummary } from '../../core/node/api/runtime-adapter/resolve';
 
-import { BOOT_TIMEOUT, LOCAL_PASSWORD, importStackPhraseUi } from './wallet-ui';
+import { BOOT_TIMEOUT, LOCAL_PASSWORD, importStackPhraseUi, type WalletSetupAnswers } from './wallet-ui';
 export { BOOT_TIMEOUT, LOCAL_PASSWORD, importStackPhraseUi } from './wallet-ui';
 
 type DebugWindow = Window & {
@@ -40,11 +40,6 @@ export async function assertSelectedNativeHub(hubId: string): Promise<void> {
   }
 }
 
-async function importStackPhrase(page: Page, phrase: string): Promise<Omit<StackWallet, 'phrase'>> {
-  await importStackPhraseUi(page, phrase);
-  return readWalletIdentity(page);
-}
-
 async function readWalletIdentity(page: Page): Promise<Omit<StackWallet, 'phrase'>> {
   // The navigation shell renders before asynchronous vault/runtime selection.
   // Observe that selection before reading its identity; Home visibility alone
@@ -65,59 +60,41 @@ async function readWalletIdentity(page: Page): Promise<Omit<StackWallet, 'phrase
   });
 }
 
-/** Rust gates trade with native H1; XLN_E2E_FIRST_HUB pins any other run to one named test hub. */
+/** Rust gates trade with native H1; XLN_E2E_FIRST_HUB runs the same tests with another hub of the stand. */
 const pinnedFirstHub = (): string | undefined => {
   const requested = process.env['XLN_E2E_FIRST_HUB'] ?? (process.env['XLN_HLT_ENGINE'] === 'rust' ? 'H1' : undefined);
   if (requested && !/^H[123]$/.test(requested)) throw new Error('Invalid first test hub');
   return requested;
 };
 
-/** The hubs the gate itself offers a new wallet for its first Account; a pinned hub is the only choice. */
+/** The hubs of this site that the setup form offers a new wallet, by their Entity on the home network; a pinned hub is the only choice. */
 export async function firstHubChoices(page: Page): Promise<string[]> {
   await page.goto('/');
-  await page.locator('[data-testid="gate-stack"][data-state="online"]').waitFor({ state: 'visible', timeout: 20_000 });
-  await page.getByTestId('gate-advanced').locator('summary').click();
+  await page.getByTestId('gate-learn').click();
   const pinned = pinnedFirstHub();
-  const offered = page.getByTestId('gate-first-hub').locator('option:enabled:not([value=""])');
-  const options = pinned ? offered.filter({ hasText: new RegExp('^' + pinned + ' ·') }) : offered;
-  await expect(options.first()).toBeAttached();
-  return options.evaluateAll(nodes => nodes.map(node => (node as HTMLOptionElement).value.toLowerCase()));
+  const offered = page.locator(`[data-testid="setup-hub"][data-site-hub${pinned ? `="${pinned}"` : ''}]:enabled`);
+  await expect(offered.first()).toBeVisible({ timeout: 30_000 });
+  if (process.env['XLN_LOCAL_PROD_SMOKE_GROWTH'] === '1') {
+    await expect(page.locator('.setup-hub').filter({ has: offered }).first()).toContainText('Reaches 2 other hubs, 2 directly.');
+  }
+  return offered.evaluateAll(boxes => boxes.map(box => (box as HTMLElement).dataset['hubIds']!.split(' ')[0]!));
 }
 
-/** Enter the wallet on the running stack with a fresh phrase; the account with the stack hub must exist on our side. */
-export async function enterStack(page: Page, providedPhrase?: string, firstHubId?: string): Promise<StackWallet> {
+/** Enter the wallet on the running stack with a fresh phrase; exactly the Account with the chosen hub, H1 unless told otherwise, must open. */
+export async function enterStack(page: Page, providedPhrase?: string, answers?: WalletSetupAnswers): Promise<StackWallet> {
   await flowStep('Import a new wallet and open its Account with the hub.');
+  const pinned = pinnedFirstHub();
   await page.goto('/');
-  const requested = process.env['XLN_E2E_FIRST_HUB'];
-  let selected = firstHubId;
-  if (requested || selected) {
-    await page.getByTestId('gate-advanced').locator('summary').click();
-    const choices = page.getByTestId('gate-first-hub');
-    if (!selected) {
-      const option = choices.locator('option').filter({ hasText: new RegExp('^' + pinnedFirstHub() + ' ·') });
-      selected = (await option.getAttribute('value')) ?? undefined;
-    }
-    if (!selected) throw new Error('Missing test hub ID');
-    await choices.selectOption(selected);
-    if (process.env['XLN_LOCAL_PROD_SMOKE_GROWTH'] === '1') {
-      await expect(page.getByTestId('gate-hub-reach')).toContainText('2 direct · 2 within two hops', { timeout: 3_000 });
-    }
-  }
   const phrase = providedPhrase ?? HDNodeWallet.createRandom().mnemonic?.phrase;
   if (!phrase) throw new Error('TEST_WALLET_MNEMONIC_MISSING');
-  const identity = await importStackPhrase(page, phrase);
-  await expect(page.getByTestId('account-row').first()).toBeVisible({ timeout: 90_000 });
-  if (selected || process.env['XLN_HLT_ENGINE'] === 'rust') {
-    const checkpoint = await readWalletCheckpoint(page);
-    expect(checkpoint.accounts, 'Fresh wallet must select exactly one hub Account').toHaveLength(1);
-    const account = checkpoint.accounts[0]!;
-    const hubId = account.leftEntity === identity.entityId ? account.rightEntity : account.leftEntity;
-    if (selected) {
-      expect(hubId.toLowerCase()).toBe(selected);
-      console.log('FIRST_HUB_CONFIRMED', requested ?? 'chosen', hubId);
-    }
-    await assertSelectedNativeHub(hubId);
-  }
+  const [hubId] = await importStackPhraseUi(page, phrase, { ...(pinned ? { hub: pinned } : {}), ...answers });
+  if (!hubId) throw new Error('TEST_WALLET_HUB_MISSING');
+  const identity = await readWalletIdentity(page);
+  const accounts = page.getByTestId('account-row');
+  await expect(accounts.first()).toBeVisible({ timeout: 90_000 });
+  await expect(accounts, 'Fresh wallet must open exactly the chosen hub Account').toHaveCount(1);
+  await expect(accounts).toHaveAttribute('data-counterparty-id', hubId);
+  await assertSelectedNativeHub(hubId);
   return { phrase, ...identity };
 }
 

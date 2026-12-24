@@ -101,7 +101,7 @@ test('faucet can fund twice on the same page without duplicate payments', { tag:
 });
 
 test(
-  'faucet survives 5 consecutive clicks across the $500 auto-rebalance threshold without deadlock',
+  'the fifth 100 USDC faucet crosses the $500 soft limit and the hub locks collateral by itself',
   { tag: '@functional' },
   async ({ page }) => {
     test.setTimeout(90_000);
@@ -133,9 +133,10 @@ test(
       console.log('FIVE_CLICK_FAUCET_CONFIRMED', clickCount);
     }
 
-    await flowStep('Check the total after five payments.');
+    await flowStep('The hub locks collateral for everything it owes, without a click.');
     await expect(faucet).toBeEnabled();
     await expect(faucet).toHaveText('Get 100 test USDC');
+    // A plain new wallet: nothing here turns the top-up on. Unsecured must reach zero.
     await expect
       .poll(() =>
         page.evaluate(async owner => {
@@ -151,33 +152,23 @@ test(
           const delta = account?.state.deltas.get(1);
           if (!account || !delta) throw new Error('Wallet USDC Account unavailable');
           const derived = (await debug.xln()).deriveDelta(delta, account.state.leftEntity === owner);
+          const owned = derived.outCollateral + derived.outPeerCredit - derived.inOwnCredit;
           return {
-            owned: Number(derived.outCollateral + derived.outPeerCredit - derived.inOwnCredit),
+            unsecured: String(derived.outPeerCredit),
+            allCollateral: owned === derived.outCollateral,
+            // The only cost is the hub's fee, below the 0.5% cap.
+            feeUnderCap: owned < 500_000_000n && owned > 497_500_000n,
             pending: Boolean(account.pendingFrame),
             mempool: account.mempoolCount,
           };
         }, wallet.entityId),
+        { timeout: 30_000 },
       )
-      .toMatchObject({ pending: false, mempool: 0 });
-
-    const finalOwned = await page.evaluate(async owner => {
-      const debug = (
-        window as Window & {
-          __xln?: { adapter(): RuntimeAdapter | null; xln(): Promise<XLNModule> };
-        }
-      ).__xln;
-      const adapter = debug?.adapter();
-      if (!debug || !adapter) throw new Error('Wallet adapter unavailable');
-      const view = await adapter.read<RuntimeAdapterViewFrame>('view-frame', { entityId: owner });
-      const account = view.activeEntity?.accounts.items[0];
-      const delta = account?.state.deltas.get(1);
-      if (!account || !delta) throw new Error('Wallet USDC Account unavailable');
-      const derived = (await debug.xln()).deriveDelta(delta, account.state.leftEntity === owner);
-      return Number(derived.outCollateral + derived.outPeerCredit - derived.inOwnCredit);
-    }, wallet.entityId);
+      .toEqual({ unsecured: '0', allCollateral: true, feeUnderCap: true, pending: false, mempool: 0 });
+    await page.getByTestId('mode-pro').click();
+    await expect(page.getByTestId('home-risk')).toHaveText('At risk$0.00');
 
     expect(requests).toHaveLength(5);
-    expect(finalOwned, 'the opening account never authorized a paid top-up').toBe(500_000_000);
     expect(consensusWarnings).toEqual([]);
     expect(errors).toEqual([]);
   },

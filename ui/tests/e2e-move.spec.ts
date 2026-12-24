@@ -91,7 +91,7 @@ test(`Move ${isLeft ? 'LEFT' : 'RIGHT'} refuses an unfunded reserve, then conser
     if (message.type() === 'error') console.log(`BROWSER_ERROR: ${message.text().slice(0, 500)}`);
   });
   const selected = await walletForSide(page, isLeft);
-  const wallet = await enterStack(page, selected.phrase, selected.hubId);
+  const wallet = await enterStack(page, selected.phrase, { hub: selected.hubId });
   expect(wallet.entityId).toBe(selected.entityId);
   await flowStep('Look at the new Account.');
   await page.getByTestId('account-row').first().click();

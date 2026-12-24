@@ -1,6 +1,7 @@
 import { flowStep } from '../flow/recorder.mts';
 import { execFileSync } from 'node:child_process';
 import { closeRuntimeContext } from '../runtime/e2e-runtime-shutdown.mts';
+import { completeWalletSetup } from '../../../ui/tests/wallet-ui';
 import { join } from 'node:path';
 import { expect, test, type Page } from '../../global-setup.mts';
 import { spawnBunChild, stopManagedChild } from '../../../core/node/orchestrator/bootstrap/custody-bootstrap';
@@ -84,6 +85,7 @@ async function tradeWithNewWallet(buyer: Page) {
     await seller.locator('#login-button').click();
     const [app] = await Promise.all([context.waitForEvent('page'), seller.locator('#wallet-link').click()]);
     await app.getByTestId('gate-learn').click({ timeout: 20_000 });
+    await completeWalletSetup(app);
     await expect(app.getByTestId('xln-login-origin')).toHaveText(new URL(seller.url()).origin, { timeout: 90_000 });
     await app.screenshot({ path: test.info().outputPath('bridge-consent.png') });
     await app.getByTestId('xln-login-approve').click();

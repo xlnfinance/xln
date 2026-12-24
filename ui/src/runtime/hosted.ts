@@ -16,10 +16,11 @@ import {
   isChainCatchupCancelled,
   openAfterChainCatchup,
 } from './chain-catchup';
-import {
-  getHubOpeningCredit,
-  hydrateJurisdictionPolicyDefaults,
-} from '@xln/frontend/lib/utils/onboarding/onboardingPreferences';
+import { DEFAULT_ACCOUNT_TOKEN_IDS } from '@xln/core/account/config/defaults';
+import { DEFAULT_MAX_REBALANCE_FEE_BPS, USD_CREDIT_MINOR_DECIMALS } from '@xln/core/account/credit-policy/types';
+import { wholeUsdToTokenAmount } from '@xln/core/jurisdiction/machine/config/usd-reference-rate';
+import { collateralPolicyAmounts } from './financial/collateral-policy';
+import { openingCreditUsd, startsEmpty, type WalletSetup } from './wallet-setup';
 import { sendRuntimeInput } from './commands';
 import { getXLN, peekXLN } from './xln-loader';
 import { finalizeHostedBoot, rollbackFailedBoot } from './boot-transaction';
@@ -64,8 +65,6 @@ export type Stack = {
   jurisdictions: StackJurisdiction[];
   hubs: StackHub[];
   jurisdictionsPayload?: Record<string, unknown>;
-  /** The hub the user picked for the first Account; without it only the site operator's own hubs qualify. */
-  firstHubId?: string;
   preflight?: RetiredTestnetPreflight;
 };
 
@@ -237,91 +236,112 @@ export type HostedVaultOptions = {
   signal?: AbortSignal;
   onStep?: (step: string) => void;
   afterOpen?: (isSessionOwned: () => boolean) => Promise<void>;
+  /** What the person chose for a new wallet. Without it no Account opens. */
+  setup?: WalletSetup;
 } & (
   | { stack: Stack; runtimeId?: string }
   /** Offline unlock requires the identity of an existing local wallet, never a new empty wallet. */
   | { stack: null; runtimeId: string; recovery?: never }
 );
 
+/** The chosen hubs on this Entity's network that it has no Account with yet. */
+function hubsToOpen(env: RuntimeReplica, stack: Stack, setup: WalletSetup, entityId: string, signerId: string): StackHub[] {
+  const jurisdiction = env.state.eReplicas.get(`${entityId}:${signerId}`)?.state.config.jurisdiction;
+  return stack.hubs.filter(hub => setup.hubIds.includes(hub.entityId) &&
+    (!jurisdiction || sameJurisdictionIdentity(hub, jurisdiction)) && !accountOpenedOrPending(env, entityId, hub.entityId));
+}
+
 /**
- * The first hub Account is J-dependent admission: it runs after catch-up.
+ * Opening a hub Account is J-dependent admission: it runs after catch-up.
  * Commands go to the current adapter, so every await rechecks that this
  * session still owns the wallet; a replaced session sends and shows nothing.
+ * Only the hubs that the person chose are opened, never another one instead.
  */
-export async function openFirstHubAccount(
+export async function openChosenHubAccounts(
   xln: Awaited<ReturnType<typeof getXLN>>,
   env: RuntimeReplica,
   stack: Stack,
+  setup: WalletSetup,
   entityId: string,
   signerId: string,
   owns: () => boolean,
 ): Promise<void> {
   // importEntity initializes a new profile. Unlock/recovery must preserve the
   // committed profile, including an explicitly published name, bio and website.
-  const entityJurisdiction = env.state.eReplicas.get(`${entityId}:${signerId}`)?.state.config.jurisdiction;
-  const matchingHubs = entityJurisdiction
-    ? stack.hubs.filter(entry => sameJurisdictionIdentity(entry, entityJurisdiction))
-    : stack.hubs;
-  const alreadyStarted = () => Boolean(findReplicaState(env, entityId)?.state.accounts.size) || openAccountPending(env, entityId);
-  if (alreadyStarted()) return;
-  // Anyone may list a hub, so a wallet never extends credit to a stranger's hub on its own.
-  const hub = matchingHubs.find(entry => entry.online && entry.entityId === stack.firstHubId)
-    ?? matchingHubs.find(entry => entry.online && entry.operator);
-  if (hub && (await relayConnected(xln, env, owns))) {
-    // A direct opening needs one verified profile. Fetch the wider graph only on a cache miss.
-    if (env.gossip?.getProfile?.(hub.entityId)) {
-      await xln.getP2P(env)?.bootstrapEntityRoutes?.([hub.entityId], 750);
-    } else {
-      await prepareAccountRoutes(xln, env, [hub.entityId]);
-    }
+  const chosen = hubsToOpen(env, stack, setup, entityId, signerId);
+  if (!chosen.length || !(await relayConnected(xln, env, owns))) return;
+  for (const hub of chosen) {
+    if (hub.online) await openHubAccount(xln, env, setup, hub, entityId, signerId, owns);
+    else useApp.getState().toast(`${hub.name} is offline. Open the account from Home once it is online.`, 'danger');
+  }
+}
+
+async function openHubAccount(
+  xln: Awaited<ReturnType<typeof getXLN>>,
+  env: RuntimeReplica,
+  setup: WalletSetup,
+  hub: StackHub,
+  entityId: string,
+  signerId: string,
+  owns: () => boolean,
+): Promise<void> {
+  // A direct opening needs one verified profile. Fetch the wider graph only on a cache miss.
+  if (env.gossip?.getProfile?.(hub.entityId)) {
+    await xln.getP2P(env)?.bootstrapEntityRoutes?.([hub.entityId], 750);
+  } else {
+    await prepareAccountRoutes(xln, env, [hub.entityId]);
+  }
+  assertSessionOwned(owns);
+  // A hub whose role we cannot establish gets no account and no credit.
+  try {
+    const summaries = await requireAdapter().read<RuntimeAdapterEntitySummary[]>('entities');
     assertSessionOwned(owns);
-    // A hub whose role we cannot establish gets no account and no credit.
-    let roleKnown = false;
-    try {
-      const summaries = await requireAdapter().read<RuntimeAdapterEntitySummary[]>('entities');
-      assertSessionOwned(owns);
-      if (knownHubRole(hub.entityId, summaries) !== true) throw new Error(`ACCOUNT_PARTY_ROLE_UNAVAILABLE:${entityId}:${hub.entityId}`);
-      roleKnown = true;
-    } catch (error) {
-      if (isChainCatchupCancelled(error) || !owns()) throw error;
-      useApp
-        .getState()
-        .toast(
-          `${hub.name} has not published that it is a hub yet. Open the account from Home once it is online. (${error instanceof Error ? error.message : String(error)})`,
-          'danger',
-        );
-    }
-    if (roleKnown) {
-      await hydrateJurisdictionPolicyDefaults(stack.jurisdiction.name, () => assertSessionOwned(owns), stack.jurisdictionsPayload);
-      assertSessionOwned(owns);
-      // The user (or another tab) may have opened this Account while the
-      // automatic open awaited the network; decide in the same turn as sending.
-      if (alreadyStarted()) return;
-      await sendEntity(
-        entityId,
-        signerId,
-        buildVerifiedHubOpeningTxs({
-          hubEntityId: hub.entityId,
-          primaryTokenId: USDC,
-          primaryCreditAmount: getHubOpeningCredit(USDC),
-          extendMultiAssetDefaults: true,
-          disputeConfig: defaultAccountDisputeConfig(),
-        }),
+    if (knownHubRole(hub.entityId, summaries) !== true) throw new Error(`ACCOUNT_PARTY_ROLE_UNAVAILABLE:${entityId}:${hub.entityId}`);
+  } catch (error) {
+    if (isChainCatchupCancelled(error) || !owns()) throw error;
+    useApp
+      .getState()
+      .toast(
+        `${hub.name} has not published that it is a hub yet. Open the account from Home once it is online. (${error instanceof Error ? error.message : String(error)})`,
+        'danger',
       );
-      try {
-        await waitFor(
-          () => {
-            assertSessionOwned(owns);
-            return accountReady(env, entityId, hub.entityId);
-          },
-          `account with ${hub.name}`,
-          60_000,
-        );
-      } catch (error) {
-        if (isChainCatchupCancelled(error) || !owns()) throw error;
-        useApp.getState().toast(`${hub.name} has not answered yet; the account opens when it does.`);
-      }
+    return;
+  }
+  // The user (or another tab) may have opened this Account during those awaits. Decide in the same turn as sending.
+  if (accountOpenedOrPending(env, entityId, hub.entityId)) return;
+  const automatic = setup.collateral.mode === 'autopilot';
+  const creditUsd = BigInt(openingCreditUsd(hub));
+  const txs = buildVerifiedHubOpeningTxs({
+    hubEntityId: hub.entityId,
+    primaryTokenId: USDC,
+    primaryCreditAmount: wholeUsdToTokenAmount(USDC, creditUsd),
+    usdCreditLimitMinor: creditUsd * 10n ** BigInt(USD_CREDIT_MINOR_DECIMALS),
+    extendMultiAssetDefaults: hub.operator,
+    disputeConfig: defaultAccountDisputeConfig(),
+    rebalancePolicy: automatic ? collateralPolicyAmounts(setup.collateral, USDC) : null,
+    maxRebalanceFeeBps: automatic ? DEFAULT_MAX_REBALANCE_FEE_BPS : 0,
+  });
+  // The opening signs limits for its first asset only. The person typed them for every asset.
+  if (automatic && hub.operator) {
+    for (const tokenId of DEFAULT_ACCOUNT_TOKEN_IDS) {
+      if (tokenId === USDC) continue;
+      const limits = collateralPolicyAmounts(setup.collateral, tokenId);
+      txs.push({ type: 'setRebalancePolicy', data: { counterpartyEntityId: hub.entityId, tokenId, ...limits } });
     }
+  }
+  await sendEntity(entityId, signerId, txs);
+  try {
+    await waitFor(
+      () => {
+        assertSessionOwned(owns);
+        return accountReady(env, entityId, hub.entityId);
+      },
+      `account with ${hub.name}`,
+      60_000,
+    );
+  } catch (error) {
+    if (isChainCatchupCancelled(error) || !owns()) throw error;
+    useApp.getState().toast(`${hub.name} has not answered yet; the account opens when it does.`);
   }
 }
 
@@ -332,10 +352,12 @@ export async function openFirstHubAccount(
  */
 export async function resumeWalletChainCatchup(
   env: RuntimeReplica, stack: Stack | null = null,
-  newOwners: readonly { entityId: string; signerId: string }[] = [],
+  newOwners: readonly { entityId: string; signerId: string }[] = [], setup?: WalletSetup,
 ): Promise<void> {
   const owns = claimChainCatchupOwnership(() => getEmbeddedEnv() === env);
-  const opening = stack ? newOwners.map(owner => owner.entityId) : [];
+  const opening = stack && setup
+    ? newOwners.filter(owner => hubsToOpen(env, stack, setup, owner.entityId, owner.signerId).length > 0).map(owner => owner.entityId)
+    : [];
   useApp.getState().setOpeningFirstHub(opening);
   try {
     const xln = await getXLN();
@@ -382,11 +404,11 @@ export async function resumeWalletChainCatchup(
       },
     );
     if (!owns()) return;
-    if (stack) {
+    if (stack && setup) {
       await Promise.all(
         newOwners.map(async owner => {
           try {
-            await openFirstHubAccount(xln, env, stack, owner.entityId, owner.signerId, owns);
+            await openChosenHubAccounts(xln, env, stack, setup, owner.entityId, owner.signerId, owns);
           } catch (error) {
             if (!owns() || isChainCatchupCancelled(error)) return;
             useApp.getState().toast(`Could not open the hub account. ${error instanceof Error ? error.message : String(error)}`, 'danger');
@@ -457,23 +479,18 @@ export function shouldAutoResumeVault(
   );
 }
 
-export async function openFreshTestWallet(options?: {
-  stack?: Stack | null;
-  replaceVaultId?: string;
+export async function openFreshTestWallet(options: {
+  stack: Stack;
+  setup: WalletSetup;
   signal?: AbortSignal;
   onStep?: (step: string) => void;
 }): Promise<string> {
   return withPerfWatchdog('open_test_wallet', async mark => {
     const assertNotAborted = () => {
-      if (options?.signal?.aborted) throw new Error('BOOT_CANCELLED');
+      if (options.signal?.aborted) throw new Error('BOOT_CANCELLED');
     };
-    mark('detectStack');
-    const activeStack = options?.stack ?? (await detectStack());
-    assertNotAborted();
-    if (!activeStack) {
-      throw new Error('No xln network answers at this address. Open the wallet from a running stack (bun run dev, or xln.finance/ui).');
-    }
-    options?.onStep?.('Opening your test wallet');
+    const { stack: activeStack, setup } = options;
+    options.onStep?.('Opening your test wallet');
     mark('generateSeed');
     const seed = newTestWalletPhrase(activeStack.jurisdictions.map(chain => chain.chainId));
     const id = runtimeIdForSeed(seed).toLowerCase();
@@ -484,21 +501,18 @@ export async function openFreshTestWallet(options?: {
     await lockEmbeddedRuntime();
     assertNotAborted();
     const app = useApp.getState();
-    const demoName = nextDemoRuntimeName(app.vaults);
-    if (options?.replaceVaultId) {
-      await app.removeVault(options.replaceVaultId);
-    }
-    app.addVault({ id, name: demoName, kind: 'test', createdAt: Date.now(), deviceProtection });
+    app.addVault({ id, name: setup.name, kind: 'test', createdAt: Date.now(), deviceProtection });
     try {
       mark('bootHostedVault');
       await bootHostedVault(seed, {
         vaultId: id,
-        vaultName: demoName,
+        vaultName: setup.name,
         kind: 'test',
-        selfLabel: demoName,
+        selfLabel: setup.name,
         stack: activeStack,
-        ...(options?.signal ? { signal: options.signal } : {}),
-        ...(options?.onStep ? { onStep: options.onStep } : {}),
+        setup,
+        ...(options.signal ? { signal: options.signal } : {}),
+        ...(options.onStep ? { onStep: options.onStep } : {}),
       });
     } catch (error) {
       await app.removeVault(id, { preservePasswordVault: true }).catch(() => undefined);
@@ -512,8 +526,8 @@ let bootInFlight: Promise<void> | null = null;
 
 /**
  * Boot a personal runtime against the stack: import its jurisdiction over RPC,
- * create the entity, join the relay, publish a profile and open an account with
- * the first hub. Idempotent on a restored runtime. The hub answers over the
+ * create the entity, join the relay, publish a profile and open accounts with
+ * the chosen hubs. Idempotent on a restored runtime. The hub answers over the
  * network, so the account may still be pending when Home opens.
  */
 export async function bootHostedVault(seed: string, options: HostedVaultOptions): Promise<void> {
@@ -535,6 +549,7 @@ async function runBootHostedVault(seed: string, options: HostedVaultOptions): Pr
   const { stack } = options;
   if (options.kind === 'test' && stack) assertDemoNetwork(stack.jurisdictions.map(chain => chain.chainId));
   const step = (text: string): void => {
+    assertNotAborted();
     mark(text);
     options.onStep?.(text);
   };
@@ -582,8 +597,7 @@ async function runBootHostedVault(seed: string, options: HostedVaultOptions): Pr
     if (!env) throw new Error('EMBEDDED_ENV_MISSING');
     const signerId = runtimeId;
     const entityId = String(xln.generateLazyEntityId([signerId], 1n)).toLowerCase();
-    const firstOpenKey = firstTestnetOpenKey(options.vaultId);
-    const freshTestnet = stack?.preflight?.ephemeralTestnet && localStorage.getItem(firstOpenKey) === '1';
+    const freshTestnet = await startsEmpty(options.vaultId, () => stack);
     if (options.requireExistingLocalState && !options.recovery && !freshTestnet) {
       if (!findReplicaState(env, entityId) || !env.state.jReplicas.size) {
         throw new Error(
@@ -649,7 +663,8 @@ async function runBootHostedVault(seed: string, options: HostedVaultOptions): Pr
         .map(chain => ({ chain, primary: chain.key === j.key, ...chainOwner(chain) }))
         .filter(item => !findReplicaState(env, item.entityId));
       const firstMissingEntity = missingEntities[0];
-      if (!options.recovery) newOwners = missingEntities;
+      // A retry finds the Entities of its own failed first boot, and still has to open their chosen Accounts.
+      if (!options.recovery) newOwners = createdNewVault || freshTestnet ? stack.jurisdictions.map(chainOwner) : missingEntities;
       if (firstMissingEntity) {
         step(
           missingEntities.length === 1
@@ -691,9 +706,9 @@ async function runBootHostedVault(seed: string, options: HostedVaultOptions): Pr
         );
       }
     }
-    void resumeWalletChainCatchup(env, stack, newOwners);
-
     step('Ready');
+    void resumeWalletChainCatchup(env, stack, newOwners, options.setup);
+
     clearManualGateFlag();
     const finalized = await finalizeHostedBoot({
       ...(options.afterOpen ? { afterOpen: options.afterOpen } : {}),
@@ -701,7 +716,7 @@ async function runBootHostedVault(seed: string, options: HostedVaultOptions): Pr
       commitSession: () => {
         app.setActiveEntityId(entityId);
         app.setActiveVault(options.vaultId);
-        if (freshTestnet) localStorage.removeItem(firstOpenKey);
+        if (freshTestnet) localStorage.removeItem(firstTestnetOpenKey(options.vaultId));
         app.unlockSeed(options.vaultId, seed);
         const opened = useApp.getState().vaults.find(vault => vault.id === options.vaultId);
         if (opened && options.brainvault) app.addVault({ ...opened, brainvault: options.brainvault });

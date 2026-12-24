@@ -1,6 +1,6 @@
 import { DEFAULT_ACCOUNT_TOKEN_IDS } from '@xln/core/account/config/defaults';
 import type { AccountDisputeConfig } from '@xln/core/account/config/dispute-config';
-import { DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR } from '@xln/core/account/credit-policy/types';
+import { DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR, DEFAULT_MAX_REBALANCE_FEE_BPS } from '@xln/core/account/credit-policy/types';
 import type { EntityTx } from '@xln/core/node/api/public/runtime-module';
 import { asTokenId, type TokenId } from '@xln/core/protocol/units';
 import { getHubOpeningCredit } from '@xln/frontend/lib/utils/onboarding/onboardingPreferences';
@@ -49,15 +49,17 @@ export function resolveOpeningUsdCreditLimitMinor(params: Readonly<{
 
 /**
  * Atomic onboarding batch for a user-selected or operator Hub.
- * Grants the opening credit on every default asset (including WETH) while
- * keeping paid automatic requests off unless the user explicitly selected a fee cap.
+ * Grants the opening credit on every default asset (including WETH). Automatic
+ * collateral is on by default: once the hub owes more than the soft limit, the
+ * wallet asks it to lock collateral, for a fee below the cap. Without that the
+ * whole balance stays an unsecured claim on the hub. Zero turns it off.
  */
 export function buildVerifiedHubOpeningTxs(params: VerifiedHubOpeningParams): EntityTx[] {
   const hubEntityId = params.hubEntityId.trim().toLowerCase();
   const usdCreditLimitMinor = params.usdCreditLimitMinor === undefined
     ? DEFAULT_HUB_USD_CREDIT_LIMIT_MINOR
     : params.usdCreditLimitMinor;
-  const maxRebalanceFeeBps = params.maxRebalanceFeeBps ?? 0;
+  const maxRebalanceFeeBps = params.maxRebalanceFeeBps ?? DEFAULT_MAX_REBALANCE_FEE_BPS;
   const txs: EntityTx[] = [
     {
       type: 'openAccount',

@@ -6,18 +6,58 @@ import type { RuntimeReplica } from '../../core/runtime/types';
 export const BOOT_TIMEOUT = 180_000;
 export const LOCAL_PASSWORD = 'e2e-local-wallet-password';
 
-/** Import through the public wallet UI, including production builds without diagnostics. */
-export async function importStackPhraseUi(page: Page, phrase: string): Promise<void> {
+/** What a test answers in the setup form. Everything left out stays as the form suggests it, except the hub. */
+export type WalletSetupAnswers = Readonly<{
+  /**
+   * The only hub to open Accounts with: a hub of this site by its name, or any hub by the id of its Entity.
+   * The form suggests a hub by its live links, so the suggestion changes from run to run. Routes, fees and
+   * order books depend on the hub, so a test that says nothing opens with H1.
+   */
+  hub?: string;
+  /** Leave the hubs as they are marked now: by the form's own suggestion, or by the test itself. */
+  keepHubs?: true;
+  /** Collateral only by hand: the wallet pays for none by itself. */
+  manualCollateral?: true;
+  /** Back up to this tower. */
+  towerUrl?: string;
+}>;
+
+/** Every new wallet passes this one form before it opens anything. Returns the Entities of the chosen hub, home network first. */
+export async function completeWalletSetup(page: Page, answers: WalletSetupAnswers = {}): Promise<string[]> {
+  await flowStep('Answer how to set up the new wallet and accept the rules.');
+  const form = page.getByTestId('wallet-setup');
+  await form.waitFor({ state: 'visible', timeout: 30_000 });
+  const { hub = 'H1', keepHubs, manualCollateral, towerUrl } = answers;
+  const marked = form.locator('[data-testid="setup-hub"]:checked');
+  if (!keepHubs) {
+    while ((await marked.count()) > 0) await marked.first().uncheck();
+    await form.locator(`[data-site-hub="${hub}"], [data-hub-ids~="${hub}"]`).check();
+  }
+  const hubIds = await marked.evaluateAll(boxes => boxes.flatMap(box => (box as HTMLElement).dataset['hubIds']!.split(' ')));
+  if (manualCollateral) await form.getByTestId('setup-auto-collateral').uncheck();
+  if (towerUrl) {
+    await form.getByTestId('create-backup').check();
+    await form.getByTestId('create-tower-url').fill(towerUrl);
+  }
+  await form.getByTestId('setup-accept').check();
+  await form.getByTestId('setup-open').click();
+  return hubIds;
+}
+
+/** Import through the public wallet UI, including production builds without diagnostics. Returns the Entities of the chosen hub. */
+export async function importStackPhraseUi(page: Page, phrase: string, answers?: WalletSetupAnswers): Promise<string[]> {
   await page.locator('[data-testid="gate-stack"][data-state="online"]').waitFor({ state: 'visible', timeout: 20_000 });
   await page.getByRole('button', { name: /Restore a wallet/ }).click();
   await page.locator('textarea').fill(phrase);
   await page.locator('button[type="submit"]').click();
+  const hubIds = await completeWalletSetup(page, answers);
   await page
     .getByRole('heading', { name: 'Set a local password' })
     .waitFor({ state: 'visible', timeout: BOOT_TIMEOUT });
   await page.getByLabel('Password', { exact: true }).fill(LOCAL_PASSWORD);
   await page.getByRole('button', { name: 'Save and open', exact: true }).click();
   await waitForWalletBoot(page);
+  return hubIds;
 }
 
 /** The caller's scenario deadline also bounds bootstrap after import or unlock. */
@@ -35,9 +75,10 @@ export async function createWalletIdentity(
   page: Page,
   label: string,
   mnemonic: string,
+  answers?: WalletSetupAnswers,
 ): Promise<{ entityId: string; signerId: string; runtimeId: string }> {
   await flowStep(`Create a wallet named ${label}.`);
-  await importStackPhraseUi(page, mnemonic.trim().split(/\s+/).join(' '));
+  await importStackPhraseUi(page, mnemonic.trim().split(/\s+/).join(' '), answers);
   await page.waitForFunction(
     () => {
       const debug = (

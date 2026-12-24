@@ -1651,7 +1651,7 @@ textarea.input.boxed {
 
 .switch.on::after {
 	transform: translateX(16px);
-	background: #fff;
+	background: var(--btn-ink);
 }
 
 .scale-row {

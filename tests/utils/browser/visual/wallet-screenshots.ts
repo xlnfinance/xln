@@ -1,5 +1,6 @@
 import { expect, type Page, type TestInfo } from '@playwright/test';
 import { capturePageScreenshot } from '../../e2e-screenshots';
+import { completeWalletSetup } from '../../../../ui/tests/wallet-ui';
 
 const READY = { timeout: 30_000 };
 const nav = (page: Page, name: string) => page.getByTestId(`nav-${name}`).locator('visible=true').first().click();
@@ -11,6 +12,7 @@ async function openWallet(page: Page, base: string, hubIds: string[]): Promise<v
   const demo = page.getByTestId('gate-learn');
   await expect(demo).toHaveAccessibleName('Open test wallet', READY);
   await demo.click(READY);
+  await completeWalletSetup(page);
   await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 60_000 });
   await expect(page.getByTestId('account-row').first()).toBeVisible(READY);
   await expect(

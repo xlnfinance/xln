@@ -22,7 +22,8 @@ for (const symbol of ['USDC', 'WETH', 'USDT']) {
     test.setTimeout(50_000);
     await ensureE2EBaseline(page, { requireHubMesh: true, requireMarketMaker: needsQuote, minHubCount: 3 });
     await gotoApp(page, { appBaseUrl: APP_BASE_URL });
-    await createWalletIdentity(page, 'alice', selectDemoMnemonic('alice'));
+    // Exact balances above the soft limit: no collateral fee may change them.
+    await createWalletIdentity(page, 'alice', selectDemoMnemonic('alice'), { manualCollateral: true });
     // The rejected grant is an asserted negative path; every other browser issue remains fatal.
     allowBrowserIssue({
       type: 'http',

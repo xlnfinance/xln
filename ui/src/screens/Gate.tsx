@@ -13,6 +13,7 @@ import { BackupChoice } from '../components/gate/BackupChoice';
 import { CreateWallet, EMPTY_DRAFT, type WalletDraft } from '../components/gate/CreateWallet';
 import type { TestnetRestart } from '../runtime/retired-testnet-reset';
 import { DiscoveryError } from '../components/gate/DiscoveryError';
+import { WalletSetup } from '../components/gate/WalletSetup';
 import { PasswordEntry } from '../components/PasswordEntry';
 import { hasPasswordVault, savePasswordVault } from '../../../frontend/src/lib/security/passwordVault';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -26,12 +27,15 @@ import {
   bootHostedVault,
   detectStack,
   isManualGateRequested,
+  nextDemoRuntimeName,
   openFreshTestWallet,
   shouldAutoResumeVault,
   type Stack,
 } from '../runtime/hosted';
 import { warmXLN } from '../runtime/xln-loader';
-import { chooseFirstTestHub, firstTestHubs, settleStackDiscovery } from '../runtime/stack-discovery';
+import { settleStackDiscovery } from '../runtime/stack-discovery';
+import { startsEmpty, suggestedCollateral, type CollateralChoice, type SetupAnswers, type WalletSetup as Setup } from '../runtime/wallet-setup';
+import { writeSavedCollateralPolicy } from '@xln/frontend/lib/utils/onboarding/onboardingPreferences';
 import {
   DEFAULT_BRAINVAULT_SHARDS,
   TEST_NETWORK_SHARDS,
@@ -47,6 +51,12 @@ import { consumeLocalPairingLink, hasLocalPairingDaemon, hasLocalPairingLink, is
 import type { RuntimeAdapterEntitySummary } from '@xln/core/node/api/public/runtime-module';
 
 type GateMode = 'landing' | 'create' | 'import' | 'remote' | 'remote-import' | 'checking-local' | 'paired';
+/** A wallet without state on this network: a new one, or a saved one after a testnet reset. Each is asked the same questions first. */
+type EmptyWallet =
+  | { kind: 'test' }
+  | { kind: 'create'; work: BrainvaultWork }
+  | { kind: 'import'; seed: string }
+  | { kind: 'saved'; vault: VaultMeta };
 
 function openRemoteEntity(endpoint: string, entity: RuntimeAdapterEntitySummary): void {
   const app = useApp.getState();
@@ -84,7 +94,6 @@ export function Gate() {
 
   /** The xln stack serving this page (local orchestrator or xln.finance); null on a static host. */
   const [stack, setStack] = useState<Stack | null | undefined>(undefined);
-  const [testHubId, setTestHubId] = useState('');
   const [failure, setFailure] = useState<Awaited<ReturnType<typeof settleStackDiscovery>> | null>(null);
   const discoveryError = failure?.error;
   const [retry, setRetry] = useState<{ restart: TestnetRestart | undefined } | null>(null);
@@ -122,17 +131,22 @@ export function Gate() {
     setMode(next);
   };
 
+  /** Every visible step is also the point where Cancel takes effect: a cancelled action shows and opens nothing more. */
+  const show = (step: string, signal?: AbortSignal): void => {
+    signal?.throwIfAborted();
+    setBusyStep(step);
+  };
   /** A page left open may have outlived an outage or a redeployed testnet, so an old answer is asked again. */
-  const resolveCurrentStack = (): ReturnType<typeof settleStackDiscovery> => {
-    setBusyStep('Connecting to xln network');
+  const resolveCurrentStack = (signal?: AbortSignal): ReturnType<typeof settleStackDiscovery> => {
+    show('Connecting to xln network', signal);
     const known = discoveryRef.current;
     return known && Date.now() - known.startedAt < 60_000 ? known.result : discover();
   };
   /** Without its network only a wallet already saved on this device opens, from its own state. */
-  const networkFor = async (vaultId: string) => {
-    const { stack: current, error: reason } = await resolveCurrentStack();
-    if (current) return { stack: vaults.some(vault => vault.id === vaultId) ? current : chooseFirstTestHub(current, testHubId) };
-    if (restore || !vaults.some(vault => vault.id === vaultId)) throw new Error(reason ?? NO_STACK);
+  const networkFor = async (vaultId: string, signal?: AbortSignal) => {
+    const { stack: current, error: reason } = await resolveCurrentStack(signal);
+    if (current) return { stack: current };
+    if (restoring || !vaults.some(vault => vault.id === vaultId)) throw new Error(reason ?? NO_STACK);
     return { stack: null, runtimeId: vaultId };
   };
   const [busyStep, setBusyStep] = useState<string | null>(() => {
@@ -146,10 +160,14 @@ export function Gate() {
   const activeVaultId = useApp(s => s.activeVaultId);
   const autoResumedRef = useRef(false);
 
+  /** A wallet without state opens nothing until its owner has answered the setup form. */
+  const [setup, setSetup] = useState<{ wallet: EmptyWallet; stack: Stack; collateral: CollateralChoice } | null>(null);
+  const [answers, setAnswers] = useState<SetupAnswers>({ suggestedName: '', name: '' });
   const [draft, setDraft] = useState<WalletDraft>(EMPTY_DRAFT);
   const editDraft = (patch: Partial<WalletDraft>): void => setDraft(current => ({ ...current, ...patch }));
   const [phrase, setPhrase] = useState('');
   const [restore, setRestore] = useState(false);
+  const restoring = restore && !setup;
   const [restoreSource, setRestoreSource] = useState<'tower' | 'file'>('tower');
   const [restoreFile, setRestoreFile] = useState<File | null>(null);
   const [towerUrl, setTowerUrl] = useState(defaultTowerUrl);
@@ -161,8 +179,7 @@ export function Gate() {
   const [remoteEntities, setRemoteEntities] = useState<RuntimeAdapterEntitySummary[] | null>(null);
   const pairedAdapter = useRef<Awaited<ReturnType<typeof connectRemote>> | null>(null);
   const locationProcessed = useRef(false);
-  const deriveAbort = useRef<AbortController | null>(null);
-  const bootAbort = useRef<AbortController | null>(null);
+  const action = useRef<AbortController | null>(null);
 
   useLayoutEffect(() => {
     if (locationProcessed.current) return;
@@ -219,29 +236,34 @@ export function Gate() {
     });
   }, []);
 
-  const run = async (work: () => Promise<void>): Promise<void> => {
+  /** Only one action runs at a time. Cancel ends it without a message, because the person asked for that. */
+  const run = async (work: (signal: AbortSignal) => Promise<void>): Promise<void> => {
+    const controller = new AbortController();
+    action.current = controller;
     setError(null);
     try {
-      await work();
+      await work(controller.signal);
     } catch (workError) {
       const message = workError instanceof Error ? workError.message : String(workError);
+      if (controller.signal.aborted && !message.includes('rollback failed')) return;
       setError(message);
       setBusyStep(null);
       setProgress(null);
     }
   };
 
-  const recoveryFor = async (seed: string) => {
-    if (!restore) return undefined;
-    setBusyStep('Finding and verifying your encrypted backup');
+  const recoveryFor = async (seed: string, signal: AbortSignal) => {
+    if (!restoring) return undefined;
+    show('Finding and verifying your encrypted backup', signal);
     if (restoreSource === 'file') {
       if (!restoreFile) throw new Error('Choose your encrypted backup file.');
       return discoverFileRestore(seed, restoreFile);
     }
     return discoverTowerRestore(seed, towerUrl);
   };
-  const restoresFromTower = restore && restoreSource === 'tower';
-  const usesTower = restoresFromTower || backupEnabled;
+  const restoresFromTower = restoring && restoreSource === 'tower';
+  // Opening a saved wallet asks nothing about backups, so it changes nothing about them either.
+  const usesTower = restoresFromTower || (Boolean(setup || restoring) && backupEnabled);
   const rememberTower = (vaultId: string): void => {
     if (usesTower) saveRecovery(vaultId, { mode: 'tower', towers: [normalizeTowerUrl(towerUrl)] });
   };
@@ -250,14 +272,15 @@ export function Gate() {
     setTowerError('');
   };
   /** Ask the tower before any long work; its failure belongs beside its address, not on top of the form. */
-  const towerAnswers = async (): Promise<boolean> => {
+  const towerAnswers = async (signal: AbortSignal): Promise<boolean> => {
     setTowerError('');
     if (!usesTower) return true;
-    setBusyStep('Checking your backup tower');
+    show('Checking your backup tower', signal);
     try {
       await towerHealth(normalizeTowerUrl(towerUrl));
       return true;
     } catch (cause) {
+      signal.throwIfAborted();
       setTowerError(walletErrorParts(cause instanceof Error ? cause.message : String(cause)).sentence);
       setBusyStep(null);
       return false;
@@ -269,82 +292,91 @@ export function Gate() {
   // Capability check; bootstrap validates again before opening keys.
   const testNetwork = useMemo(() => isDemoNetwork(stack?.jurisdictions.map(chain => chain.chainId) ?? []), [stack]);
 
+  /** Ask before any long work, so an unanswered question never waits behind a derivation. */
+  const askSetup = async (wallet: EmptyWallet, suggestedName: string, signal: AbortSignal): Promise<void> => {
+    const { stack: current, error: reason } = await resolveCurrentStack(signal);
+    if (!current) throw new Error(reason ?? NO_STACK);
+    const collateral = await suggestedCollateral(current);
+    signal.throwIfAborted();
+    setAnswers(known => known.suggestedName === suggestedName ? known : { ...known, suggestedName, name: suggestedName });
+    setSetup({ wallet, stack: current, collateral });
+    setBusyStep(null);
+  };
+
+  const wasReset = (vault: VaultMeta, signal: AbortSignal): Promise<boolean> =>
+    startsEmpty(vault.id, async () => (await resolveCurrentStack(signal)).stack);
+
   const learn = (): void => {
-    void run(async () => {
-      const controller = new AbortController();
-      bootAbort.current = controller;
-      try {
-        const { stack: activeStack } = await resolveCurrentStack();
-        if (!activeStack) throw new Error(NO_STACK);
-        if (controller.signal.aborted) return;
-        await openFreshTestWallet({
-          stack: chooseFirstTestHub(activeStack, testHubId),
-          signal: controller.signal,
-          onStep: setBusyStep,
-        });
-        if (controller.signal.aborted) return;
-        // Keep an outstanding approval link, including on reload after demo setup.
-        const { hash } = window.location;
-        navigate({ pathname: '/', hash: hash.startsWith('#xln-login?') ? hash : '' }, { replace: true });
-      } catch (err) {
-        if (err instanceof Error && err.message === 'BOOT_CANCELLED') {
-          setBusyStep(null);
-          return;
-        }
-        throw err;
-      } finally {
-        if (bootAbort.current === controller) bootAbort.current = null;
-      }
+    void run(signal => askSetup({ kind: 'test' }, nextDemoRuntimeName(vaults), signal));
+  };
+
+  /** The person has answered. Whatever fails from here on brings them back to their own answers. */
+  const openEmptyWallet = (wallet: EmptyWallet, choice: Setup): void => {
+    if (wallet.kind === 'create') return deriveVault(wallet.work, choice);
+    void run(async signal => {
+      if (!(await towerAnswers(signal))) return;
+      signal.throwIfAborted();
+      if (wallet.kind === 'import') return choosePassword(wallet.seed, choice);
+      if (wallet.kind === 'saved') return openSaved(wallet.vault, choice);
+      const { stack: activeStack } = await resolveCurrentStack(signal);
+      if (!activeStack) throw new Error(NO_STACK);
+      signal.throwIfAborted();
+      rememberTower(await openFreshTestWallet({ stack: activeStack, setup: choice, signal, onStep: setBusyStep }));
+      // Keep an outstanding approval link, including on reload after demo setup.
+      const { hash } = window.location;
+      navigate({ pathname: '/', hash: hash.startsWith('#xln-login?') ? hash : '' }, { replace: true });
     });
   };
 
+  const savedAs = (name: string): VaultMeta | undefined => vaults.find(vault => vault.kind === 'brainvault' && vault.name === name);
   const createVault = (work: BrainvaultWork): void => {
+    if (restoring) return deriveVault(work);
+    const saved = savedAs(draft.name);
+    void run(async signal => {
+      if (saved && !(await wasReset(saved, signal))) return deriveVault(work);
+      return askSetup({ kind: 'create', work }, draft.name.slice(0, 32), signal);
+    });
+  };
+
+  const deriveVault = (work: BrainvaultWork, choice?: Setup): void => {
     const { name, passphrase } = draft;
-    void run(async () => {
-      if (!(await towerAnswers())) return;
-      setBusyStep('Creating your keys');
-      deriveAbort.current = new AbortController();
+    void run(async signal => {
+      if (!(await towerAnswers(signal))) return;
+      show('Creating your keys', signal);
       let lastProgressMs = -Infinity;
-      let result;
-      try {
-        result = await deriveBrainvaultMnemonic(
-          name,
-          passphrase,
-          work,
-          p => {
-            // Show the first shard immediately, then coalesce bursts from parallel workers.
-            if (p.completed !== p.total && p.elapsedMs - lastProgressMs < 200) return;
-            lastProgressMs = p.elapsedMs;
-            setProgress(p);
-          },
-          deriveAbort.current.signal,
-        );
-      } catch (deriveError) {
-        if (deriveError instanceof Error && deriveError.message === 'BRAINVAULT_ABORTED') {
-          setBusyStep(null);
-          setProgress(null);
-          return;
-        }
-        throw deriveError;
-      } finally {
-        deriveAbort.current = null;
-      }
+      const result = await deriveBrainvaultMnemonic(
+        name,
+        passphrase,
+        work,
+        p => {
+          // Show the first shard immediately, then coalesce bursts from parallel workers.
+          if (p.completed !== p.total && p.elapsedMs - lastProgressMs < 200) return;
+          lastProgressMs = p.elapsedMs;
+          setProgress(p);
+        },
+        signal,
+      );
+      signal.throwIfAborted();
       setProgress(null);
       const vaultId = runtimeIdForSeed(result.mnemonic).toLowerCase();
+      // A typo must not open another, empty wallet under a name that is already saved here.
+      if (!restoring && savedAs(name) && !vaults.some(vault => vault.id === vaultId))
+        throw new Error(`This passphrase or level does not open your saved wallet ${name}. Check them, or use another name for a new wallet.`);
       const vaultOptions = {
         vaultId,
         vaultName: name,
         kind: 'brainvault' as const,
         brainvault: { shardCount: result.shardCount, multiplier: result.multiplier },
-        selfLabel: name,
+        selfLabel: choice?.name ?? name,
+        ...(choice ? { setup: choice } : {}),
+        signal,
         onStep: (step: string) => setBusyStep(step),
       };
-      const network = await networkFor(vaultId);
-      const recovery = await recoveryFor(result.mnemonic);
+      const network = await networkFor(vaultId, signal);
+      const recovery = await recoveryFor(result.mnemonic, signal);
       // Intentional owner UX: public addresses are protected globally by full BrainVault
       // shards, while this trusted device caches the wallet under Argon2id (64 MiB, t=3)
       // for fast daily unlock without tying sovereignty to centralized passkey providers.
-      editDraft({ passphrase: '' });
       await bootHostedVault(result.mnemonic, {
         ...vaultOptions,
         ...(network.stack && recovery ? { ...network, recovery } : network),
@@ -359,47 +391,54 @@ export function Gate() {
   };
 
   const importPhrase = (): void => {
-    void run(async () => {
+    void run(async signal => {
       const seed = phrase.trim().toLowerCase().replace(/\s+/g, ' ');
       if (!isValidMnemonic(seed)) throw new Error('These words are not a valid recovery phrase. Check their spelling and order.');
-      if (!(await towerAnswers())) return;
       const vaultId = runtimeIdForSeed(seed).toLowerCase();
-      const vaultOptions = {
-        vaultId,
-        vaultName: 'Imported vault',
-        kind: 'mnemonic' as const,
-        selfLabel: 'Main',
-        onStep: (step: string) => setBusyStep(step),
-      };
-      await networkFor(vaultId);
-      const recovery = await recoveryFor(seed);
-      setPhrase('');
-      setPasswordEntry({
-        id: vaultId,
-        name: vaultOptions.vaultName,
-        seed,
-        open: async (unlocked, _stack, afterOpen) => {
-          const network = await networkFor(vaultId);
-          await bootHostedVault(unlocked, {
-            ...vaultOptions,
-            ...(network.stack && recovery ? { ...network, recovery } : network),
-            ...(afterOpen ? { afterOpen } : {}),
-          });
-          rememberTower(vaultId);
-        },
-      });
-      setBusyStep(null);
+      const saved = vaults.find(vault => vault.id === vaultId);
+      if (!restoring && (!saved || (await wasReset(saved, signal)))) return askSetup({ kind: 'import', seed }, saved?.name ?? 'Main', signal);
+      if (!(await towerAnswers(signal))) return;
+      await networkFor(vaultId, signal);
+      const recovery = await recoveryFor(seed, signal);
+      signal.throwIfAborted();
+      choosePassword(seed, undefined, recovery);
+    });
+  };
+
+  const choosePassword = (seed: string, choice?: Setup, recovery?: Awaited<ReturnType<typeof recoveryFor>>): void => {
+    const vaultId = runtimeIdForSeed(seed).toLowerCase();
+    const name = choice?.name ?? vaults.find(vault => vault.id === vaultId)?.name ?? 'Main';
+    setBusyStep(null);
+    setPasswordEntry({
+      id: vaultId,
+      name,
+      seed,
+      open: async (unlocked, _stack, afterOpen) => {
+        const network = await networkFor(vaultId);
+        await bootHostedVault(unlocked, {
+          vaultId,
+          vaultName: name,
+          kind: 'mnemonic',
+          selfLabel: name,
+          onStep: setBusyStep,
+          ...(choice ? { setup: choice } : {}),
+          ...(network.stack && recovery ? { ...network, recovery } : network),
+          ...(afterOpen ? { afterOpen } : {}),
+        });
+        rememberTower(vaultId);
+      },
     });
   };
 
   const connectRemoteRuntime = (entityId?: string): void => {
-    void run(async () => {
-      setBusyStep('Connecting to runtime');
+    void run(async signal => {
+      show('Connecting to runtime', signal);
       await connectRemote(wsUrl.trim(), authKey.trim() || undefined);
       // Connecting is not opening a wallet: the app stays on this screen until
       // an entity is chosen, so a runtime that offers none has to say so.
-      setBusyStep('Reading the entities it serves');
+      show('Reading the entities it serves', signal);
       const summaries = await requireAdapter().read<RuntimeAdapterEntitySummary[]>('entities');
+      signal.throwIfAborted();
       if (!summaries.length) throw new Error('That runtime serves no entity this key can open.');
       const chosen = entityId ? summaries.find(entry => entry.entityId === entityId) : summaries[0];
       if (summaries.length > 1 && !entityId) {
@@ -422,7 +461,18 @@ export function Gate() {
       setMode('remote');
       return;
     }
+    void run(async signal => {
+      // Without its key on this device a wallet begins with its passphrase or phrase, and is asked after that.
+      const keyIsHere = hasPasswordVault(vault.id) || (vault.kind === 'test' && Boolean(vault.deviceProtection));
+      if (keyIsHere && (await wasReset(vault, signal))) return askSetup({ kind: 'saved', vault }, vault.name, signal);
+      openSaved(vault);
+    });
+  };
+
+  const openSaved = (vault: VaultMeta, choice?: Setup): void => {
+    const start = { selfLabel: choice?.name ?? vault.name, ...(choice ? { setup: choice } : {}) };
     if (hasPasswordVault(vault.id)) {
+      setBusyStep(null);
       setPasswordEntry({
         id: vault.id,
         name: vault.name,
@@ -433,11 +483,12 @@ export function Gate() {
             vaultId: vault.id,
             vaultName: vault.name,
             kind: vault.kind,
-            selfLabel: vault.name,
+            ...start,
             stack: currentStack,
             requireExistingLocalState: true,
             onStep: setBusyStep,
           });
+          if (choice) rememberTower(vault.id);
           // Device authority is revoked only after boot proved this seed is the vault's identity.
           await useApp.getState().finishPasswordEnrollment(vault.id);
         },
@@ -455,23 +506,25 @@ export function Gate() {
       return;
     }
     if (vault.kind === 'test') {
-      void run(async () => {
+      void run(async signal => {
         if (!vault.deviceProtection)
           throw new Error('This device no longer has this test wallet key. Restore with its recovery phrase.');
-        setBusyStep('Opening your test wallet');
+        show('Opening your test wallet', signal);
         const secrets = await unprotectVaultSecrets(vault.id, vault.deviceProtection);
         if (!secrets) throw new Error('Test wallet key unavailable. Restore with its recovery phrase.');
-        const { stack: activeStack } = await resolveCurrentStack();
+        const { stack: activeStack } = await resolveCurrentStack(signal);
         await bootHostedVault(secrets.seed, {
           runtimeId: vault.id,
           vaultId: vault.id,
           vaultName: vault.name,
           kind: 'test',
-          selfLabel: vault.name,
+          ...start,
           stack: activeStack,
           requireExistingLocalState: true,
+          signal,
           onStep: setBusyStep,
         });
+        if (choice) rememberTower(vault.id);
       });
       return;
     }
@@ -479,8 +532,15 @@ export function Gate() {
   };
 
   useEffect(() => {
-    if (autoResumedRef.current || mode !== 'landing' || busyStep || passwordEntry || stack === undefined || discoveryError)
+    if (autoResumedRef.current || mode !== 'landing' || setup || busyStep || passwordEntry || stack === undefined || discoveryError)
       return;
+    // Home asks for this when the hub account of a test wallet is closed for good.
+    if (location.state?.newTestWallet) {
+      autoResumedRef.current = true;
+      navigate(location, { replace: true, state: null });
+      learn();
+      return;
+    }
     const saved = vaults.filter(vault => vault.kind !== 'sandbox');
     const selected = saved.find(vault => vault.id === activeVaultId);
     if (!selected) return;
@@ -496,22 +556,26 @@ export function Gate() {
     unlockVault(selected);
   });
 
-  // Restoring from a tower keeps backing up to the same one, so its address is asked once.
-  const backupChoice = restoresFromTower ? null : (
+  const backupChoice = (
     <BackupChoice enabled={backupEnabled} address={towerUrl} error={towerError} onToggle={setBackupEnabled} onAddress={editTowerUrl} />
   );
   const restoreChoice = (secret: 'words' | 'name, passphrase and level') => (
-    <RestoreChoice
-      enabled={restore}
-      secret={secret}
-      address={towerUrl}
-      towerError={towerError}
-      source={restoreSource}
-      onToggle={setRestore}
-      onAddress={editTowerUrl}
-      onSource={setRestoreSource}
-      onFile={setRestoreFile}
-    />
+    <>
+      <RestoreChoice
+        enabled={restore}
+        secret={secret}
+        address={towerUrl}
+        towerError={towerError}
+        source={restoreSource}
+        fileName={restoreFile?.name}
+        onToggle={setRestore}
+        onAddress={editTowerUrl}
+        onSource={setRestoreSource}
+        onFile={setRestoreFile}
+      />
+      {/* A new wallet is asked in its setup form. Restoring from a tower keeps backing up to the same one. */}
+      {restoring && !restoresFromTower && backupChoice}
+    </>
   );
 
   if (mode === 'remote-import')
@@ -579,13 +643,9 @@ export function Gate() {
               type="button"
               className="gate-link"
               onClick={() => {
-                if (deriveAbort.current) {
-                  deriveAbort.current.abort();
-                  return;
-                }
-                bootAbort.current?.abort();
+                action.current?.abort();
                 setBusyStep(null);
-                setError('Cancelled. You can retry or switch wallets.');
+                setProgress(null);
               }}
             >
               Cancel
@@ -595,6 +655,33 @@ export function Gate() {
       </div>
     );
   }
+
+  if (setup)
+    return (
+      <div className="gate">
+        <div className="gate-sheet">
+          {error ? <div className="gate-error" role="alert"><ErrorText message={error} /></div> : null}
+          <WalletSetup
+            restarted={setup.wallet.kind === 'saved'}
+            stack={setup.stack}
+            suggestedCollateral={setup.collateral}
+            answers={answers}
+            onAnswer={patch => setAnswers(known => ({ ...known, ...patch }))}
+            onDone={choice => {
+              writeSavedCollateralPolicy(choice.collateral);
+              openEmptyWallet(setup.wallet, choice);
+            }}
+            onBack={() => {
+              setError(null);
+              setTowerError('');
+              setSetup(null);
+            }}
+          >
+            {backupChoice}
+          </WalletSetup>
+        </div>
+      </div>
+    );
 
   return (
     <div className="gate">
@@ -643,8 +730,7 @@ export function Gate() {
         ) : null}
 
         {!failure?.restart && mode === 'landing' && (
-          <GateWelcome onMode={switchMode} onUnlock={unlockVault} onLearn={learn} testNetwork={testNetwork}
-            testHubs={stack ? firstTestHubs(stack) : []} testHubId={testHubId} onTestHub={setTestHubId} />
+          <GateWelcome onMode={switchMode} onUnlock={unlockVault} onLearn={learn} testNetwork={testNetwork} />
         )}
 
         {!failure?.restart && mode === 'create' && (
@@ -656,7 +742,6 @@ export function Gate() {
             onSubmit={createVault}
             onBack={() => switchMode('landing')}
           >
-            {backupChoice}
             {restoreChoice('name, passphrase and level')}
           </CreateWallet>
         )}
@@ -681,7 +766,6 @@ export function Gate() {
               />
             </label>
             {restoreChoice('words')}
-            {backupChoice}
             <div className="gate-form-actions">
               <button type="button" className="btn quiet" onClick={() => switchMode('landing')}>
                 Back

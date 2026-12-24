@@ -178,7 +178,7 @@ const reactWalletE2eUnits: GateStep[][] = (
     ['React collateral and signed credit request E2E', 'e2e-collateral.spec.ts', 'credit-request'],
     ['React ordinary swap E2E', 'e2e-swap.spec.ts', 'swap'],
     ['React swap cancellation E2E', 'e2e-swap-cancel.spec.ts', 'swap-cancel'],
-    ['React cross swap E2E', 'e2e-cross-swap.spec.ts', 'cross-swap'],
+    ['React cross swap E2E', 'e2e-cross-swap.spec.ts,e2e-cross-swap-weth.spec.ts', 'cross-swap'],
     ['React partial cross swap E2E', 'e2e-cross-swap-partial.spec.ts', 'cross-swap-partial'],
     ['React dispute E2E', 'e2e-dispute-finality.spec.ts', 'dispute'],
     [
@@ -189,7 +189,11 @@ const reactWalletE2eUnits: GateStep[][] = (
     // Separate real fresh-device restores keep each stand inside its existing
     // budget; the combined four-test group measured 242.5s against 240s.
     ['React file recovery E2E', 'e2e-file-restore.spec.ts', 'file-recovery'],
-    ['React tower recovery E2E', 'e2e-tower-restore.spec.ts,e2e-sovereignty.spec.ts', 'recovery'],
+    [
+      'React wallet setup and tower recovery E2E',
+      'e2e-tower-restore.spec.ts,e2e-sovereignty.spec.ts,e2e-wallet-setup.spec.ts',
+      'recovery',
+    ],
     [
       'React lending E2E',
       'e2e-lending.spec.ts,lending/e2e-bank-policy.spec.ts,lending/e2e-demand.spec.ts,lending/e2e-principal.spec.ts,lending/e2e-unfunded.spec.ts',

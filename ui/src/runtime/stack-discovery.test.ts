@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { decodePublicHubResponse, hubDirectoryLabel, parseHubDirectory } from '../../../frontend/src/lib/utils/onboarding/hub-directory';
 import type { Stack } from './hosted';
-import { chooseFirstTestHub, firstTestHubs, settleStackDiscovery } from './stack-discovery';
+import { settleStackDiscovery } from './stack-discovery';
 
 const jurisdiction = {
   key: 'testnet', name: 'Testnet', chainId: 31337, rpcUrl: 'http://localhost/rpc',
@@ -17,23 +17,6 @@ const stack: Stack = {
   apiBase: 'http://localhost', relayUrl: 'ws://localhost/relay',
   jurisdiction, jurisdictions: [jurisdiction], hubs: [h1, h2],
 };
-
-test('test hubs require the primary chain and depository, and every active chain must be a testnet', () => {
-  for (const wrong of [{ ...h2, chainId: 31338 }, { ...h2, depositoryAddress: `0x${'cd'.repeat(20)}` }]) {
-    const discovered = { ...stack, hubs: [h1, wrong] };
-    expect(firstTestHubs(discovered)).toEqual([h1]);
-    expect(() => chooseFirstTestHub(discovered, h2.entityId)).toThrow('Selected test hub unavailable');
-  }
-  expect(firstTestHubs({ ...stack, jurisdictions: [jurisdiction, { ...jurisdiction, chainId: 1 }] })).toEqual([]);
-});
-
-test('selecting H2 is recorded as an explicit choice and never substitutes H1 on rediscovery', () => {
-  expect(chooseFirstTestHub(stack, h2.entityId)).toEqual({ ...stack, firstHubId: h2.entityId });
-  expect(chooseFirstTestHub(stack, '')).toBe(stack);
-  for (const hubs of [[h1], [h1, { ...h2, online: false }]]) {
-    expect(() => chooseFirstTestHub({ ...stack, hubs }, h2.entityId)).toThrow('Selected test hub unavailable');
-  }
-});
 
 test('discovery rejection ends probing with the original error and no usable stack', async () => {
   expect(await settleStackDiscovery(Promise.reject(new Error('HTTP 503')))).toEqual({

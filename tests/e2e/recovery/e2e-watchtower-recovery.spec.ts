@@ -30,6 +30,7 @@ import { deriveSignerAddressFromMnemonic, gotoApp } from '../../utils/e2e-demo-u
 import { prepareUiPayment } from '../../utils/runtime/e2e-pay-ui';
 import { getPersistedReceiptCursor, waitForPersistedFrameEventMatch } from '../../utils/e2e-runtime-receipts';
 import { closeRuntimeContext, closeRuntimePage } from '../../utils/runtime/e2e-runtime-shutdown.mts';
+import { completeWalletSetup } from '../../../ui/tests/wallet-ui';
 
 type CurrentWalletWindow = Window & {
   __xln?: {
@@ -191,11 +192,6 @@ async function createRuntimeViaUi(
   await page.getByLabel('Passphrase', { exact: true }).fill(passphrase);
   await page.getByTestId('create-advanced').locator('summary').click();
   await page.getByLabel('Exact shards', { exact: true }).fill('1');
-  if (options.towerUrl) {
-    await page.getByText(/Backup · /).click();
-    await page.getByTestId('create-backup').check();
-    await page.getByTestId('create-tower-url').fill(options.towerUrl);
-  }
   if (options.restore) {
     if (!options.towerUrl) throw new Error('RECOVERY_TOWER_REQUIRED');
     await page.getByTestId('restore-from-tower').check();
@@ -204,6 +200,7 @@ async function createRuntimeViaUi(
   await page
     .getByRole('button', { name: options.restore ? 'Restore wallet' : 'Create wallet', exact: true })
     .click();
+  if (!options.restore) await completeWalletSetup(page, options.towerUrl ? { towerUrl: options.towerUrl } : {});
   await page.locator('[data-testid="nav-home"]:visible, [role="alert"]').first().waitFor({ timeout: 20_000 });
   const errors = await page.getByRole('alert').allTextContents();
   if (errors.length) throw new Error(`RECOVERY_WALLET_BOOT_FAILED:${errors.join(';')}`);

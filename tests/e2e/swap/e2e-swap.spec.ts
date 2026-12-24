@@ -163,7 +163,7 @@ test.describe('E2E Swap Flow', () => {
     { tag: '@functional' },
     async ({ page }, testInfo) => {
       await gotoSharedApp(page, { appBaseUrl: APP_BASE_URL, initTimeoutMs: INIT_TIMEOUT, settleMs: 0 });
-      const wallet = await createWalletIdentity(page, 'book-ask', randomMnemonic());
+      const wallet = await createWalletIdentity(page, 'book-ask', randomMnemonic(), { manualCollateral: true });
       await expect(page.getByTestId('account-row').first()).toBeVisible();
       await verifyBookFill(page, testInfo, wallet.entityId, 'ask');
     },
@@ -174,7 +174,7 @@ test.describe('E2E Swap Flow', () => {
     { tag: '@functional' },
     async ({ page }, testInfo) => {
       await gotoSharedApp(page, { appBaseUrl: APP_BASE_URL, initTimeoutMs: INIT_TIMEOUT, settleMs: 0 });
-      const wallet = await createWalletIdentity(page, 'book-bid', randomMnemonic());
+      const wallet = await createWalletIdentity(page, 'book-bid', randomMnemonic(), { manualCollateral: true });
       await expect(page.getByTestId('account-row').first()).toBeVisible();
       await verifyBookFill(page, testInfo, wallet.entityId, 'bid');
     },
@@ -202,7 +202,7 @@ test.describe('E2E Swap Flow', () => {
     { tag: '@functional' },
     async ({ page }, testInfo) => {
       await gotoSharedApp(page, { appBaseUrl: APP_BASE_URL, initTimeoutMs: INIT_TIMEOUT, settleMs: 0 });
-      await createWalletIdentity(page, 'flip-ask', randomMnemonic());
+      await createWalletIdentity(page, 'flip-ask', randomMnemonic(), { manualCollateral: true });
       await expect(page.getByTestId('account-row').first()).toBeVisible();
       await verifySwapFlip(page, testInfo, 'ask');
     },
@@ -213,7 +213,7 @@ test.describe('E2E Swap Flow', () => {
     { tag: '@functional' },
     async ({ page }, testInfo) => {
       await gotoSharedApp(page, { appBaseUrl: APP_BASE_URL, initTimeoutMs: INIT_TIMEOUT, settleMs: 0 });
-      await createWalletIdentity(page, 'flip-bid', randomMnemonic());
+      await createWalletIdentity(page, 'flip-bid', randomMnemonic(), { manualCollateral: true });
       await expect(page.getByTestId('account-row').first()).toBeVisible();
       await verifySwapFlip(page, testInfo, 'bid');
     },
@@ -224,7 +224,7 @@ test.describe('E2E Swap Flow', () => {
     { tag: '@functional' },
     async ({ page }, info) => {
       await gotoSharedApp(page, { appBaseUrl: APP_BASE_URL, initTimeoutMs: INIT_TIMEOUT, settleMs: 0 });
-      const wallet = await createWalletIdentity(page, 'book-roundtrip', randomMnemonic());
+      const wallet = await createWalletIdentity(page, 'book-roundtrip', randomMnemonic(), { manualCollateral: true });
       await expect(page.getByTestId('account-row').first()).toBeVisible();
       const buy = await verifyBookFill(page, info, wallet.entityId, 'ask');
       await page.getByTestId('nav-home').locator('visible=true').first().click();
@@ -255,13 +255,13 @@ test.describe('E2E Swap Flow', () => {
 
   test('swap rejects price beyond 30% from current orderbook', { tag: '@resilience' }, async ({ page }, info) => {
     await gotoSharedApp(page, { appBaseUrl: APP_BASE_URL, initTimeoutMs: INIT_TIMEOUT, settleMs: 0 });
-    await createWalletIdentity(page, 'price-band-ask', randomMnemonic());
+    await createWalletIdentity(page, 'price-band-ask', randomMnemonic(), { manualCollateral: true });
     await verifyPriceBandRejection(page, info, 'ask');
   });
 
   test('swap rejects sell price beyond 30% from current orderbook', { tag: '@resilience' }, async ({ page }, info) => {
     await gotoSharedApp(page, { appBaseUrl: APP_BASE_URL, initTimeoutMs: INIT_TIMEOUT, settleMs: 0 });
-    await createWalletIdentity(page, 'price-band-bid', randomMnemonic());
+    await createWalletIdentity(page, 'price-band-bid', randomMnemonic(), { manualCollateral: true });
     await verifyPriceBandRejection(page, info, 'bid');
   });
 

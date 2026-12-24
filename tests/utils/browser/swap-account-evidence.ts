@@ -54,7 +54,7 @@ export async function readCommittedHistory<T extends { frames: { height: number 
   return result;
 }
 
-/** These fresh wallets never opt in. A published hub tariff is not a collateral request. */
+/** For a wallet set up with manual collateral: a published hub tariff alone must never cause a request. */
 export async function expectManualSwapHistory(
   page: Page,
   entityId: string,

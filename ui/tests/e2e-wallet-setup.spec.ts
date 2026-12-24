@@ -1,0 +1,193 @@
+/**
+ * The one step between a new key and an open wallet. Nothing opens or connects before the person
+ * accepts the rules, and then exactly what they chose opens: name, hubs, networks, limits, backup.
+ */
+import { HDNodeWallet } from 'ethers';
+import { expect, flowStep, test, type Locator, type Page } from './test';
+import type { RuntimeReplica } from '../../core/node/api/public/runtime-module';
+import { wholeUsdToTokenAmount } from '../../core/jurisdiction/machine/config/usd-reference-rate';
+import { asTokenId } from '../../core/protocol/units';
+import { BOOT_TIMEOUT, LOCAL_PASSWORD, completeWalletSetup } from './wallet-ui';
+
+type DebugWindow = Window & {
+  __xln?: { env(): RuntimeReplica | null; store: { getState(): { openingFirstHub: string[] } } };
+};
+
+const TOKENS = [1, 2, 3];
+/** Nothing listens here. */
+const DEAD_TOWER = 'http://127.0.0.1:9';
+
+async function askForTestWallet(page: Page): Promise<Locator> {
+  await page.getByTestId('gate-learn').click();
+  const form = page.getByTestId('wallet-setup');
+  await expect(form).toBeVisible({ timeout: 30_000 });
+  return form;
+}
+
+const markedHub = (form: Locator): Locator => form.locator('[data-testid="setup-hub"]:checked');
+
+/** The Entities of the open wallet, home network first, once every chosen Account had its chance to open. */
+async function readOpened(page: Page) {
+  await expect(page.getByTestId('home-total')).toBeVisible({ timeout: BOOT_TIMEOUT });
+  await expect
+    .poll(() => page.evaluate(() => (window as DebugWindow).__xln?.store.getState().openingFirstHub), { timeout: 60_000 })
+    .toEqual([]);
+  return page.evaluate(tokens => {
+    const env = (window as DebugWindow).__xln?.env();
+    if (!env) throw new Error('WALLET_RUNTIME_MISSING');
+    return [...env.state.eReplicas.values()]
+      .map(({ entityId, state }) => ({
+        entityId,
+        chainId: state.config.jurisdiction?.chainId ?? 0,
+        accounts: [...state.accounts].map(([hubId, account]) => ({
+          hubId,
+          signed: account.currentHeight > 0,
+          feeCapBps: state.accountCreditPolicies?.[hubId]?.maxRebalanceFeeBps,
+          limits: tokens.map(tokenId => {
+            const policy = account.shadow.rebalance.policy.get(tokenId);
+            return policy && [policy.r2cRequestSoftLimit, policy.hardLimit, policy.maxAcceptableFee].map(String);
+          }),
+        })),
+      }))
+      .sort((left, right) => left.chainId - right.chainId);
+  }, TOKENS);
+}
+
+/** What anyone else on the network reads about this Entity. */
+async function publishedName(page: Page, entityId: string): Promise<unknown> {
+  const answer = await page.request.get(`/api/gossip/profile?entityId=${entityId}`);
+  return (await answer.json()).profile?.name;
+}
+
+test('nothing opens before the rules are accepted, and neither Back nor an error loses an answer', { tag: '@functional' }, async ({ page }) => {
+  const relays: string[] = [];
+  page.on('websocket', socket => {
+    if (new URL(socket.url()).pathname === '/relay') relays.push(socket.url());
+  });
+  await flowStep('Ask for a test wallet.');
+  await page.goto('/');
+  const form = await askForTestWallet(page);
+  await expect(markedHub(form)).toHaveCount(1);
+  // The suggestion follows live links, so it can be any hub of the stand. The person takes another one.
+  const suggested = await markedHub(form).getAttribute('data-site-hub');
+  const otherHub = form.locator(`[data-site-hub="${suggested === 'H2' ? 'H1' : 'H2'}"]`);
+  const name = form.getByTestId('setup-name');
+  const secondNetwork = form.getByTestId('setup-network').nth(1);
+  const soft = form.getByTestId('setup-softLimitUsd');
+  const fee = form.getByTestId('setup-maxFeeUsd');
+  const tower = form.getByTestId('create-tower-url');
+  const accept = form.getByTestId('setup-accept');
+  const open = form.getByTestId('setup-open');
+  await expect(form.getByTestId('setup-auto-collateral')).toBeChecked();
+  await expect(accept).not.toBeChecked();
+  await expect(open).toBeDisabled();
+
+  await flowStep('Answer everything except the rules.');
+  await name.fill('Mira');
+  await markedHub(form).uncheck();
+  await otherHub.check();
+  await secondNetwork.uncheck();
+  await form.getByText('Limits', { exact: true }).click();
+  await soft.fill('900');
+  // A zero fee would switch the protection off without a word.
+  await fee.fill('0');
+  await expect(form.getByTestId('setup-problem')).toBeVisible();
+  await fee.fill('20');
+  await expect(form.getByTestId('setup-problem')).toHaveCount(0);
+  await form.getByTestId('create-backup').check();
+  await tower.fill(DEAD_TOWER);
+  await expect(open).toBeDisabled();
+  const expectAnswers = async () => {
+    await expect(name).toHaveValue('Mira');
+    await expect(markedHub(form)).toHaveCount(1);
+    await expect(otherHub).toBeChecked();
+    await expect(secondNetwork).not.toBeChecked();
+    await expect(soft).toHaveValue('900');
+    await expect(fee).toHaveValue('20');
+    await expect(tower).toHaveValue(DEAD_TOWER);
+  };
+
+  await flowStep('Go back and forward again.');
+  await form.getByRole('button', { name: 'Back', exact: true }).click();
+  await askForTestWallet(page);
+  await expectAnswers();
+
+  await flowStep('Accept the rules. The backup tower does not answer, so nothing opens.');
+  await accept.check();
+  await open.click();
+  await expect(form.getByTestId('tower-error')).toBeInViewport();
+  await expectAnswers();
+  await expect(accept).toBeChecked();
+  expect(relays).toEqual([]);
+  expect(await page.evaluate(() => ({
+    wallets: localStorage.getItem('xln-ui-vaults') ?? '[]',
+    runtime: Boolean((window as DebugWindow).__xln?.env()),
+  }))).toEqual({ wallets: '[]', runtime: false });
+});
+
+test('the wallet opens with the typed name and limits, and with the hub only on the chosen network', { tag: '@functional' }, async ({ page }) => {
+  await flowStep('Set up a test wallet with the suggested hub on one network.');
+  await page.goto('/');
+  const form = await askForTestWallet(page);
+  await form.getByTestId('setup-name').fill('Mira of Riga');
+  await form.getByTestId('setup-network').nth(1).uncheck();
+  await form.getByText('Limits', { exact: true }).click();
+  // Above the hard limit that the network publishes. Equal signed limits would mean "by hand".
+  await form.getByTestId('setup-softLimitUsd').fill('12000');
+  await form.getByTestId('setup-maxFeeUsd').fill('20');
+  const [hubId] = await completeWalletSetup(page, { keepHubs: true });
+
+  await flowStep('Check what opened and what others see.');
+  const opened = await readOpened(page);
+  const limits = TOKENS.map(tokenId => [12_000n, 12_001n, 20n].map(usd => String(wholeUsdToTokenAmount(asTokenId(tokenId), usd))));
+  expect(opened.map(entity => entity.accounts)).toEqual([[{ hubId, signed: true, feeCapBps: 50, limits }], []]);
+  await expect.poll(() => publishedName(page, opened[0]!.entityId), { timeout: 15_000 }).toBe('Mira of Riga');
+});
+
+test('without automatic collateral no Account of the wallet allows a fee', { tag: '@functional' }, async ({ page }) => {
+  await flowStep('Set up a test wallet and turn automatic collateral off.');
+  await page.goto('/');
+  await askForTestWallet(page);
+  const hubIds = await completeWalletSetup(page, { keepHubs: true, manualCollateral: true });
+  expect(hubIds).toHaveLength(2);
+
+  await flowStep('Check the Account on each network.');
+  const opened = await readOpened(page);
+  expect(opened.map(entity => entity.accounts.map(({ hubId, signed, feeCapBps }) => ({ hubId, signed, feeCapBps }))))
+    .toEqual(hubIds.map(hubId => [{ hubId, signed: true, feeCapBps: 0 }]));
+});
+
+test('an imported wallet opens under its typed name without a hub and with a backup', { tag: '@functional' }, async ({ page }) => {
+  const tower = process.env['UI_E2E_TOWER_URL'];
+  if (!tower) throw new Error('WALLET_SETUP_TOWER_REQUIRED');
+  const phrase = HDNodeWallet.createRandom().mnemonic!.phrase;
+  await flowStep('Enter a recovery phrase, type a name, and go back once.');
+  await page.goto('/');
+  await page.getByRole('button', { name: /Restore a wallet/ }).click();
+  const words = page.locator('textarea');
+  const next = page.getByRole('button', { name: 'Restore keys', exact: true });
+  const form = page.getByTestId('wallet-setup');
+  await words.fill(phrase);
+  await next.click();
+  await form.getByTestId('setup-name').fill('Mira again');
+  await form.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(words).toHaveValue(phrase);
+  await next.click();
+  await expect(form.getByTestId('setup-name')).toHaveValue('Mira again');
+
+  await flowStep('Choose no hub, and a backup tower.');
+  await markedHub(form).uncheck();
+  await expect(form.getByTestId('setup-hub-result')).toContainText('No account opens now.');
+  await completeWalletSetup(page, { keepHubs: true, towerUrl: tower });
+  await page.getByLabel('Password', { exact: true }).fill(LOCAL_PASSWORD);
+  await page.getByRole('button', { name: 'Save and open', exact: true }).click();
+
+  await flowStep('Check that no Account opened and that the tower holds the backup.');
+  await expect(page.getByTestId('test-money-choose-hub')).toBeVisible({ timeout: BOOT_TIMEOUT });
+  await page.getByTestId('home-sovereignty').click();
+  await expect(page.getByTestId('sovereignty-watchtower')).toHaveAttribute('data-covered', 'yes', { timeout: 30_000 });
+  await page.getByTestId('nav-home').locator('visible=true').first().click();
+  const opened = await readOpened(page);
+  expect(opened.map(entity => entity.accounts)).toEqual([[], []]);
+  await expect.poll(() => publishedName(page, opened[0]!.entityId), { timeout: 15_000 }).toBe('Mira again');
+});

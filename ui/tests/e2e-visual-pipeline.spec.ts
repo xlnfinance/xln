@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
+import { completeWalletSetup } from './wallet-ui';
 
 type ShotRecord = {
   id: string;
@@ -152,9 +153,14 @@ test('entry-to-exit visual audit captures all screens in light, dark, and mobile
   await assertScreenAndCapture(page, auditDir, shots, { id: '02-gate-dark-desktop', title: 'Gate Entry Dark', route: '?gate=1', theme: 'dark', viewport: desktop });
   await assertScreenAndCapture(page, auditDir, shots, { id: '03-gate-light-mobile', title: 'Gate Entry Mobile', route: '?gate=1', theme: 'light', viewport: mobile, fullPage: false });
 
+  await page.getByTestId('gate-learn').click();
+  await expect(page.getByTestId('wallet-setup')).toBeVisible({ timeout: 30_000 });
+  await assertScreenAndCapture(page, auditDir, shots, { id: '03a-setup-light-desktop', title: 'Wallet Setup', route: '/', theme: 'light', viewport: desktop });
+  await assertScreenAndCapture(page, auditDir, shots, { id: '03b-setup-dark-mobile', title: 'Wallet Setup Mobile', route: '/', theme: 'dark', viewport: mobile });
+
   await page.setViewportSize(desktop);
   await setTheme(page, 'light');
-  await page.getByTestId('gate-learn').click();
+  await completeWalletSetup(page);
   await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 90_000 });
   await expect(page.getByTestId('home-faucet')).toBeEnabled({ timeout: 90_000 });
   await assertScreenAndCapture(page, auditDir, shots, { id: '04-home-demo-light', title: 'Home Demo Runtime', route: '/', theme: 'light', viewport: desktop });

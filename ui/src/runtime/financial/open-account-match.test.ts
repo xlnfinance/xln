@@ -81,4 +81,6 @@ test.each([
     disputeConfig: { leftResponseSeconds: 3600, rightResponseSeconds: 86400 },
   });
   expect(txs.some(tx => tx.type === 'extendCredit')).toBe(expected);
+  // Automatic collateral is on unless the caller turns it off.
+  expect(txs.at(-1)).toMatchObject({ type: 'setAccountCreditPolicy', data: { maxRebalanceFeeBps: 50 } });
 });

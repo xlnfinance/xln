@@ -18,3 +18,13 @@ export function collateralPolicyInputs(
     hasTokenUsdRate(tokenId) ? amountInputText(wholeUsdToTokenAmount(tokenId, BigInt(usd)), decimals) : '';
   return { soft: text(policy.softLimitUsd), hard: text(policy.hardLimitUsd), fee: text(policy.maxFeeUsd) };
 }
+
+/** The same dollar policy in the units that the opening signs. */
+export const collateralPolicyAmounts = (
+  policy: Pick<SavedCollateralPolicy, 'softLimitUsd' | 'hardLimitUsd' | 'maxFeeUsd'>,
+  tokenId: TokenId,
+) => ({
+  r2cRequestSoftLimit: wholeUsdToTokenAmount(tokenId, BigInt(policy.softLimitUsd)),
+  hardLimit: wholeUsdToTokenAmount(tokenId, BigInt(policy.hardLimitUsd)),
+  maxAcceptableFee: wholeUsdToTokenAmount(tokenId, BigInt(policy.maxFeeUsd)),
+});

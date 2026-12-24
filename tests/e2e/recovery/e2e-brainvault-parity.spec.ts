@@ -1,7 +1,7 @@
 import { flowStep } from '../../utils/flow/recorder.mts';
 import type { RuntimeAdapterStatus, RuntimeReplica } from '../../../core/node/api/public/runtime-module';
 import type { VaultMeta } from '../../../ui/src/runtime/store';
-import { createWalletIdentity } from '../../../ui/tests/wallet-ui';
+import { completeWalletSetup, createWalletIdentity } from '../../../ui/tests/wallet-ui';
 import { allowBrowserIssue, expect, test, type Page } from '../../global-setup.mts';
 import { connectRuntimeToHub } from '../../utils/e2e-connect';
 import { APP_BASE_URL, deriveSignerAddressFromMnemonic, gotoApp, selectDemoMnemonic } from '../../utils/e2e-demo-users';
@@ -78,6 +78,7 @@ async function deriveBrainvaultInUi(page: Page, name: string, passphrase: string
   await page.getByTestId('create-advanced').locator('summary').click();
   await page.getByLabel('Exact shards', { exact: true }).fill(String(shards));
   await page.getByRole('button', { name: 'Create wallet', exact: true }).click();
+  await completeWalletSetup(page);
   await page.locator('[data-testid="nav-home"]:visible, [role="alert"]').first().waitFor({ timeout: 30_000 });
   const errors = await page.getByRole('alert').allTextContents();
   if (errors.length) throw new Error(`BRAINVAULT_START_FAILED:${errors.join(';')}`);

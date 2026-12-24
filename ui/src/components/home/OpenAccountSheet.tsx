@@ -65,7 +65,7 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
   const [typedCredit, setTypedCredit] = useState<string | null>(null);
   const [extendAllAssets, setExtendAllAssets] = useState(true);
   const [policy] = useState(readSavedCollateralPolicy);
-  const [autoCollateral, setAutoCollateral] = useState(false);
+  const [autoCollateral, setAutoCollateral] = useState(policy.mode === 'autopilot');
   const [edited, setEdited] = useState<Partial<ReturnType<typeof collateralPolicyInputs>>>({});
   const { busy, submit } = useSubmission<'open'>();
   const meta = getTokenMeta(selectedTokenId);
@@ -203,7 +203,7 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
 
   const chooseTarget = (id: string): void => {
     setTargetId(id);
-    setAutoCollateral(false);
+    setAutoCollateral(policy.mode === 'autopilot');
     setTypedCredit(null);
   };
 
@@ -326,7 +326,7 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
       {verifiedHub ? (
         <div className="field">
           <label className="setting" style={{ padding: '6px 0', cursor: 'pointer' }}>
-            <span className="t">Allow automatic collateral fees below 0.5% on this account</span>
+            <span className="t">Automatic collateral from the hub, for a fee below 0.5%</span>
             <input
               type="checkbox"
               checked={autoCollateral}

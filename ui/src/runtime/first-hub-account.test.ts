@@ -1,76 +1,99 @@
 import { afterAll, expect, mock, spyOn, test } from 'bun:test';
+import type { WalletSetup } from './wallet-setup';
 
 // Bun shares one module registry across test files and a mock.module cannot be
 // undone. Only the wallet store, adapter and command bus are replaced: they
 // need a browser (storage, document theme) or Vite build defines to load, so
 // no Bun test can use the real ones. Every other dependency is the real
-// module, spied on, with each spy restored when this file ends.
+// module, spied on, with the spy restored when this file ends.
 const shown: string[] = [];
 mock.module('./store', () => ({
   useApp: { getState: () => ({ toast: (text: string) => shown.push(text), setChainSync: () => {} }) },
 }));
-const sends: unknown[] = [];
+type Sent = { entityInputs: Array<{ entityTxs: Array<{ type: string; data: Record<string, unknown> }> }> };
+const sends: Sent[] = [];
 mock.module('./commands', () => ({
   haltSentence: () => 'halted',
-  sendRuntimeInput: async (input: unknown) => {
+  sendRuntimeInput: async (input: Sent) => {
     sends.push(input);
     return { ok: true };
   },
 }));
+// An answer that the wallet waits for while it prepares an Account. Tests change the world inside it.
+let duringRead: () => void = () => {};
 mock.module('./adapter', () => ({
   getAdapter: () => null,
   getEmbeddedEnv: () => null,
-  requireAdapter: () => ({ read: async () => [] }),
+  requireAdapter: () => ({
+    read: async () => {
+      duringRead();
+      return [];
+    },
+  }),
   connectEmbedded: async () => {},
   lockEmbeddedRuntime: async () => {},
 }));
 const roles = await import('./financial/roles');
-const onboarding = await import('@xln/frontend/lib/utils/onboarding/onboardingPreferences');
-let releaseHydration: () => void = () => {};
-const hydration = spyOn(onboarding, 'hydrateJurisdictionPolicyDefaults').mockImplementation(
-  () => new Promise(resolve => (releaseHydration = () => resolve({ softLimitUsd: 1, hardLimitUsd: 1, maxFeeUsd: 0 }))),
-);
 const hubRole = spyOn(roles, 'knownHubRole').mockImplementation(() => true);
-const spies = [
-  hubRole,
-  spyOn(onboarding, 'getOpenAccountRebalancePolicyData').mockImplementation(() => null),
-  hydration,
-];
-afterAll(() => {
-  for (const spy of spies) spy.mockRestore();
-});
+afterAll(() => hubRole.mockRestore());
 
-const { accountOpenedOrPending, accountReady, openFirstHubAccount } = await import('./hosted');
+const { accountOpenedOrPending, accountReady, openChosenHubAccounts } = await import('./hosted');
 const { isChainCatchupCancelled } = await import('./chain-catchup');
 
+type Xln = Parameters<typeof openChosenHubAccounts>[0];
+type Env = Parameters<typeof openChosenHubAccounts>[1];
+type Stack = Parameters<typeof openChosenHubAccounts>[2];
+
 const hubId = `0x${'ab'.repeat(32)}`;
+const strangerId = `0x${'12'.repeat(32)}`;
 const entityId = `0x${'cd'.repeat(32)}`;
-const stack = {
+const signerId = `0x${'ef'.repeat(20)}`;
+const ownHub = { entityId: hubId, name: 'H1', online: true, operator: true };
+const stranger = { entityId: strangerId, name: 'A', online: true, operator: false };
+const stackWith = (...hubs: Stack['hubs']): Stack => ({
   apiBase: 'http://localhost',
   relayUrl: 'ws://localhost/relay',
   jurisdiction: { name: 'Testnet' },
   jurisdictions: [],
-  hubs: [{ entityId: hubId, name: 'H1', online: true, operator: true }],
-} as unknown as Parameters<typeof openFirstHubAccount>[2];
-const env = { state: { eReplicas: new Map() }, runtimeMempool: { runtimeTxs: [], entityInputs: [] } } as unknown as Parameters<
-  typeof openFirstHubAccount
->[1];
+  hubs,
+}) as unknown as Stack;
+const stack = stackWith(ownHub);
+const env = { state: { eReplicas: new Map() }, runtimeMempool: { runtimeTxs: [], entityInputs: [] } } as unknown as Env;
+const envWith = (replica: object): Env =>
+  ({ ...env, state: { eReplicas: new Map([[`${entityId}:${signerId}`, { mempool: [], ...replica }]]) } }) as unknown as Env;
 const xlnWith = (connected: () => boolean, bootstrapEntityRoutes?: (ids: string[], ms: number) => Promise<boolean>) =>
   ({
     getP2P: () => ({ isConnected: connected, bootstrapEntityRoutes }),
     ensureGossipProfiles: async () => {},
     getTokenInfo: () => ({ decimals: 6 }),
-  }) as unknown as Parameters<typeof openFirstHubAccount>[0];
+  }) as unknown as Xln;
 
-const settle = (promise: Promise<void>) => promise.then(() => null, (error: unknown) => error);
+const setup: WalletSetup = {
+  name: 'Alice',
+  hubIds: [hubId],
+  collateral: { mode: 'autopilot', softLimitUsd: 500, hardLimitUsd: 10_000, maxFeeUsd: 15 },
+};
 
-const absentHub = `0x${'12'.repeat(32)}`;
-const signerId = `0x${'ef'.repeat(20)}`;
+/** Returns the error that ended the opening, or null. Every test starts from an empty record. */
+async function attempt(xln: Xln, onEnv: Env, onStack: Stack, choice: WalletSetup, owns: () => boolean, onRead = () => {}) {
+  sends.length = 0;
+  shown.length = 0;
+  duringRead = onRead;
+  return openChosenHubAccounts(xln, onEnv, onStack, choice, entityId, signerId, owns).then(() => null, (error: unknown) => error);
+}
+
+/** What the wallet signs. The session ends with the send, because the hub's answer is not part of these tests. */
+async function openingTxs(onStack: Stack, choice: WalletSetup) {
+  // A slow handshake leaves the proposal to normal queued delivery.
+  const ended = await attempt(xlnWith(() => true, async () => false), env, onStack, choice, () => sends.length === 0);
+  expect(isChainCatchupCancelled(ended)).toBe(true);
+  expect(sends).toHaveLength(1);
+  return sends[0]!.entityInputs[0]!.entityTxs;
+}
 
 test('a locally opened pair blocks duplicate credit before and after the first signed frame', () => {
   const account = { currentHeight: 0 };
-  const replica = { state: { accounts: new Map([[hubId, account]]) }, mempool: [] };
-  const local = { ...env, state: { eReplicas: new Map([[`${entityId}:${signerId}`, replica]]) } } as unknown as typeof env;
+  const local = envWith({ state: { accounts: new Map([[hubId, account]]) } });
   expect(accountOpenedOrPending(local, entityId, hubId)).toBe(true);
   expect(accountReady(local, entityId, hubId)).toBe(false);
   account.currentHeight = 1;
@@ -79,14 +102,12 @@ test('a locally opened pair blocks duplicate credit before and after the first s
 });
 
 test('a cached hub profile skips the graph fetch but still requires the hub role', async () => {
-  sends.length = 0;
-  shown.length = 0;
-  const cached = { ...env, gossip: { getProfile: () => ({ entityId: hubId }) } } as unknown as typeof env;
+  const cached = { ...env, gossip: { getProfile: () => ({ entityId: hubId }) } } as unknown as Env;
   const ensureGossipProfiles = mock(async () => true);
   const handshake = mock(async () => true);
   const xln = Object.assign(xlnWith(() => true, handshake), { ensureGossipProfiles });
   hubRole.mockImplementationOnce(() => false);
-  await openFirstHubAccount(xln, cached, stack, entityId, signerId, () => true);
+  expect(await attempt(xln, cached, stack, setup, () => true)).toBeNull();
   expect(ensureGossipProfiles).not.toHaveBeenCalled();
   expect(handshake).toHaveBeenCalledWith([hubId], 750);
   expect(shown[0]).toContain('ACCOUNT_PARTY_ROLE_UNAVAILABLE');
@@ -95,46 +116,32 @@ test('a cached hub profile skips the graph fetch but still requires the hub role
 
 test('an operator listing alone does not grant credit to a user or an unknown entity', async () => {
   for (const role of [false, null]) {
-    sends.length = 0;
-    shown.length = 0;
-    hydration.mockClear();
     hubRole.mockImplementationOnce(() => role);
-    await openFirstHubAccount(xlnWith(() => true), env, stack, entityId, signerId, () => true);
-    expect(hydration).not.toHaveBeenCalled();
+    expect(await attempt(xlnWith(() => true), env, stack, setup, () => true)).toBeNull();
     expect(sends).toEqual([]);
     expect(shown[0]).toContain('ACCOUNT_PARTY_ROLE_UNAVAILABLE');
   }
 });
 
-test('an existing account with a hub missing from discovery prevents another automatic credit line', async () => {
-  sends.length = 0;
-  const replica = { state: { config: {}, accounts: new Map([[absentHub, {}]]) }, mempool: [] };
-  const existing = { ...env, state: { eReplicas: new Map([[`${entityId}:${signerId}`, replica]]) } } as unknown as typeof env;
+test('an Account that is already open gets no second credit line and no handshake', async () => {
   const connected = mock(() => true);
-  await openFirstHubAccount(xlnWith(connected), existing, stack, entityId, signerId, () => true);
+  const existing = envWith({ state: { config: {}, accounts: new Map([[hubId, {}]]) } });
+  expect(await attempt(xlnWith(connected), existing, stack, setup, () => true)).toBeNull();
   expect(connected).not.toHaveBeenCalled();
   expect(sends).toEqual([]);
 });
 
-test('an open to another hub queued during policy hydration prevents automatic credit', async () => {
-  sends.length = 0;
-  const input = { entityId, signerId, entityTxs: [{ type: 'openAccount', data: { targetEntityId: absentHub, tokenId: 1 } }] };
+test('an Account that the person opened during the preparation is not opened twice', async () => {
+  const input = { entityId, signerId, entityTxs: [{ type: 'openAccount', data: { targetEntityId: hubId, tokenId: 1 } }] };
   const entityInputs: (typeof input)[] = [];
-  const pending = { ...env, runtimeMempool: { runtimeTxs: [], entityInputs } } as unknown as typeof env;
-  hydration.mockImplementationOnce(async () => {
-    entityInputs.push(input);
-    return { softLimitUsd: 1, hardLimitUsd: 1, maxFeeUsd: 0 };
-  });
-  const jurisdictionsPayload = { jurisdictions: {} };
-  await openFirstHubAccount(xlnWith(() => true), pending, { ...stack, jurisdictionsPayload }, entityId, signerId, () => true);
-  expect(hydration).toHaveBeenCalledWith(stack.jurisdiction.name, expect.any(Function), jurisdictionsPayload);
+  const pending = { ...env, runtimeMempool: { runtimeTxs: [], entityInputs } } as unknown as Env;
+  expect(await attempt(xlnWith(() => true), pending, stack, setup, () => true, () => entityInputs.push(input))).toBeNull();
   expect(entityInputs).toHaveLength(1);
   expect(sends).toEqual([]);
 });
 
-test('only an operator hub opens by itself; a stranger needs an explicit choice', async () => {
-  const stranger = { entityId: absentHub, name: 'A', online: true, operator: false };
-  const routed = async (candidate: typeof stack) => {
+test('only the chosen hubs are opened, never a stranger or another hub by itself', async () => {
+  const routed = async (hubs: Stack['hubs'], hubIds: string[], onEnv = env) => {
     const ids: string[][] = [];
     let session = true;
     const xln = xlnWith(() => true, async requested => {
@@ -142,17 +149,32 @@ test('only an operator hub opens by itself; a stranger needs an explicit choice'
       session = false;
       return true;
     });
-    await settle(openFirstHubAccount(xln, env, candidate, entityId, signerId, () => session));
+    await attempt(xln, onEnv, stackWith(...hubs), { ...setup, hubIds }, () => session);
+    expect(sends).toEqual([]);
     return ids;
   };
-  expect(await routed({ ...stack, hubs: [stranger, ...stack.hubs] })).toEqual([[hubId]]);
-  expect(await routed({ ...stack, hubs: [stranger] })).toEqual([]);
-  expect(await routed({ ...stack, hubs: [stranger, ...stack.hubs], firstHubId: absentHub })).toEqual([[absentHub]]);
+  expect(await routed([stranger, ownHub], [hubId])).toEqual([[hubId]]);
+  expect(await routed([stranger, ownHub], [strangerId])).toEqual([[strangerId]]);
+  expect(await routed([stranger, ownHub], [])).toEqual([]);
+  // A chosen hub that left the directory meanwhile is not replaced by the one that is left.
+  expect(await routed([stranger], [hubId])).toEqual([]);
+  // Hubs of other networks belong to the other Entities of this wallet.
+  const network = { chainId: 31337, depositoryAddress: `0x${'aa'.repeat(20)}` };
+  const elsewhere = { ...network, chainId: 31338 };
+  const owner = envWith({ state: { config: { jurisdiction: network }, accounts: new Map() } });
+  expect(await routed([{ ...ownHub, ...network }], [hubId], owner)).toEqual([[hubId]]);
+  expect(await routed([{ ...ownHub, ...elsewhere }], [hubId], owner)).toEqual([]);
 });
 
-test('a session replaced during the first hub handshake cannot send a proposal', async () => {
-  sends.length = 0;
-  shown.length = 0;
+test('a chosen hub that went offline is named and never replaced', async () => {
+  const offline = { ...ownHub, online: false };
+  const other = { ...ownHub, entityId: `0x${'34'.repeat(32)}`, name: 'H2' };
+  expect(await attempt(xlnWith(() => true), env, stackWith(offline, other), setup, () => true)).toBeNull();
+  expect(sends).toEqual([]);
+  expect(shown).toEqual(['H1 is offline. Open the account from Home once it is online.']);
+});
+
+test('a session replaced during the hub handshake cannot send a proposal', async () => {
   let session = true;
   const handshake = mock(async (ids: string[], ms: number) => {
     expect(ids).toEqual([hubId]);
@@ -161,64 +183,70 @@ test('a session replaced during the first hub handshake cannot send a proposal',
     session = false;
     return true;
   });
-  const xln = xlnWith(() => true, handshake);
-  const result = await settle(openFirstHubAccount(xln, env, stack, entityId, `0x${'ef'.repeat(20)}`, () => session));
+  const ended = await attempt(xlnWith(() => true, handshake), env, stack, setup, () => session);
   expect(handshake).toHaveBeenCalledTimes(1);
-  expect(isChainCatchupCancelled(result)).toBe(true);
+  expect(isChainCatchupCancelled(ended)).toBe(true);
   expect(sends).toEqual([]);
   expect(shown).toEqual([]);
 });
 
-test('a session replaced during policy hydration sends nothing and shows no toast', async () => {
-  sends.length = 0;
-  shown.length = 0;
+test('a session replaced while the hub role is read sends nothing and shows no toast', async () => {
   let session = true;
-  const run = settle(openFirstHubAccount(xlnWith(() => true), env, stack, entityId, `0x${'ef'.repeat(20)}`, () => session));
-  await new Promise(resolve => setTimeout(resolve, 20));
-  session = false;
-  releaseHydration();
-  expect(isChainCatchupCancelled(await run)).toBe(true);
+  const ended = await attempt(xlnWith(() => true), env, stack, setup, () => session, () => { session = false; });
+  expect(isChainCatchupCancelled(ended)).toBe(true);
   expect(sends).toEqual([]);
   expect(shown).toEqual([]);
 });
 
 test('a session replaced while waiting for the relay sends nothing and shows no relay toast', async () => {
-  sends.length = 0;
-  shown.length = 0;
   let session = true;
-  const run = settle(openFirstHubAccount(xlnWith(() => false), env, stack, entityId, `0x${'ef'.repeat(20)}`, () => session));
-  await new Promise(resolve => setTimeout(resolve, 150));
-  session = false;
-  expect(isChainCatchupCancelled(await run)).toBe(true);
+  const disconnected = () => {
+    session = false;
+    return false;
+  };
+  const ended = await attempt(xlnWith(disconnected), env, stack, setup, () => session);
+  expect(isChainCatchupCancelled(ended)).toBe(true);
   expect(sends).toEqual([]);
   expect(shown).toEqual([]);
 });
 
-test('the first hub Account extends the default 50,000 USD multi-asset credit line and policy to the hub', async () => {
-  sends.length = 0;
-  shown.length = 0;
-  let session = true;
-  // A slow handshake leaves the proposal to normal queued delivery.
-  const xln = xlnWith(
-    () => true,
-    async () => false,
-  );
-  const run = settle(openFirstHubAccount(xln, env, stack, entityId, `0x${'ef'.repeat(20)}`, () => session));
-  await new Promise(resolve => setTimeout(resolve, 20));
-  releaseHydration();
-  while (sends.length === 0) await new Promise(resolve => setTimeout(resolve, 5));
-  session = false;
-  expect(isChainCatchupCancelled(await run)).toBe(true);
-  const input = sends[0] as { entityInputs: Array<{ entityTxs: Array<{ type: string; data: Record<string, unknown> }> }> };
-  const txs = input.entityInputs[0]!.entityTxs;
-  expect(txs.map(tx => tx.type)).toEqual(['openAccount', 'extendCredit', 'extendCredit', 'setAccountCreditPolicy']);
-  expect(txs[0]!.data['creditAmount']).toBe(50_000_000_000n);
-  expect(txs[0]!.data['tokenId']).toBe(1);
+test('the site hub gets the default 50,000 USD credit line in every asset, with the typed limits in each', async () => {
+  const typed = { mode: 'autopilot', softLimitUsd: 750, hardLimitUsd: 9_000, maxFeeUsd: 10 } as const;
+  const txs = await openingTxs(stack, { ...setup, collateral: typed });
+  expect(txs.map(tx => tx.type)).toEqual([
+    'openAccount', 'extendCredit', 'extendCredit', 'setAccountCreditPolicy', 'setRebalancePolicy', 'setRebalancePolicy',
+  ]);
+  expect(txs[0]!.data).toMatchObject({
+    targetEntityId: hubId,
+    tokenId: 1,
+    creditAmount: 50_000_000_000n,
+    rebalancePolicy: { r2cRequestSoftLimit: 750_000_000n, hardLimit: 9_000_000_000n, maxAcceptableFee: 10_000_000n },
+  });
   expect(txs[1]!.data).toMatchObject({ counterpartyEntityId: hubId, tokenId: 3, amount: 50_000_000_000n });
   expect(txs[2]!.data).toMatchObject({ counterpartyEntityId: hubId, tokenId: 2, amount: 20_000_000_000_000_000_000n });
-  expect(txs[3]!.data).toMatchObject({
-    counterpartyEntityId: hubId,
-    usdCreditLimitMinor: 50_000_000_000n,
-    maxRebalanceFeeBps: 0,
+  // 50 basis points is the 0.5% that the setup form names.
+  expect(txs[3]!.data).toMatchObject({ counterpartyEntityId: hubId, usdCreditLimitMinor: 50_000_000_000n, maxRebalanceFeeBps: 50 });
+  expect(txs[4]!.data).toEqual({
+    counterpartyEntityId: hubId, tokenId: 3,
+    r2cRequestSoftLimit: 750_000_000n, hardLimit: 9_000_000_000n, maxAcceptableFee: 10_000_000n,
   });
+  // The same dollars in WETH, at the committed 2,500 USD.
+  expect(txs[5]!.data).toEqual({
+    counterpartyEntityId: hubId, tokenId: 2,
+    r2cRequestSoftLimit: 300_000_000_000_000_000n, hardLimit: 3_600_000_000_000_000_000n, maxAcceptableFee: 4_000_000_000_000_000n,
+  });
+});
+
+test('collateral by hand authorizes no fee and signs no limits', async () => {
+  const txs = await openingTxs(stack, { ...setup, collateral: { ...setup.collateral, mode: 'manual' } });
+  expect(txs.map(tx => tx.type)).toEqual(['openAccount', 'extendCredit', 'extendCredit', 'setAccountCreditPolicy']);
+  expect(txs[0]!.data).not.toHaveProperty('rebalancePolicy');
+  expect(txs[3]!.data).toMatchObject({ usdCreditLimitMinor: 50_000_000_000n, maxRebalanceFeeBps: 0 });
+});
+
+test('a hub run by a stranger may owe 10,000 USD in one asset', async () => {
+  const txs = await openingTxs(stackWith(ownHub, stranger), { ...setup, hubIds: [strangerId] });
+  expect(txs.map(tx => tx.type)).toEqual(['openAccount', 'setAccountCreditPolicy']);
+  expect(txs[0]!.data).toMatchObject({ targetEntityId: strangerId, tokenId: 1, creditAmount: 10_000_000_000n });
+  expect(txs[1]!.data).toMatchObject({ counterpartyEntityId: strangerId, usdCreditLimitMinor: 10_000_000_000n, maxRebalanceFeeBps: 50 });
 });

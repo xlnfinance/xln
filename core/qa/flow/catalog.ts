@@ -27,7 +27,7 @@ export const FLOW_GROUPS: readonly FlowGroup[] = [
       'The wallet starts its own Runtime and saves its state in this browser, without touching the chain.',
       'It shows “Not backed up” until you download the encrypted backup file and it has checked that very file.',
       'It refuses a damaged backup file, and shows the recovery phrase only after the right passphrase.',
-    ], { react: ['ui/tests/e2e-wallet-entry.spec.ts'] }),
+    ], { react: ['ui/tests/e2e-wallet-entry.spec.ts', 'ui/tests/e2e-wallet-setup.spec.ts'] }),
     flow('reopen', 'Close the wallet and open it again', [
       'You have test money in an Account with a hub, and you reload the page.',
       'The Runtime reads its last saved state from this browser and replays the frames saved after it.',
@@ -199,7 +199,7 @@ export const FLOW_GROUPS: readonly FlowGroup[] = [
       'Both Accounts then close with the same filled amount, while your wallet stays online.',
       'You see the exact result on both networks, and the trade itself needs no chain transaction.',
     ], {
-      react: ['ui/tests/e2e-cross-swap.spec.ts', 'tests/e2e-cross-j-swap.spec.ts'],
+      react: ['ui/tests/e2e-cross-swap.spec.ts', 'ui/tests/e2e-cross-swap-weth.spec.ts', 'tests/e2e-cross-j-swap.spec.ts'],
       svelte: ['ui/tests/e2e-svelte-cross-tutorial.spec.ts'],
     }),
     flow('cross-swap-partial', 'Close a partly filled cross-swap', [

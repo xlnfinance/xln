@@ -1,5 +1,6 @@
 import { WORK_PRESETS, customWork, deriveBrainvaultMnemonic } from '../runtime/brainvault';
 import { bootHostedVault, detectStack } from '../runtime/hosted';
+import { suggestedSetup } from '../runtime/wallet-setup';
 import { runtimeIdForSeed } from '../runtime/keys';
 import { discoverTowerRestore } from '../runtime/restore';
 import { saveRecovery } from '../runtime/recovery';
@@ -71,7 +72,7 @@ export async function openNativeBrainvault(command: Record<string, unknown>, pub
     publish({ kind: 'brainvaultFinalizing' });
     const displayLabel = name.trim() || name;
     await bootHostedVault(result.mnemonic, { vaultId, vaultName: displayLabel, kind: 'brainvault',
-      selfLabel: displayLabel, stack,
+      selfLabel: displayLabel, stack, setup: await suggestedSetup(stack, displayLabel),
       ...(recovery ? { recovery } : {}), onStep: message => publish({ kind: 'progress', message }) });
     if (recovery) saveRecovery(vaultId, { mode: 'tower', towers: [address] });
     if (creating) {

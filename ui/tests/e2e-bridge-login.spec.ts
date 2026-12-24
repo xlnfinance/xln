@@ -1,6 +1,6 @@
 import { expect, flowStep, test } from './test';
 import { localBridgeOrigin, scanBridgeQr } from './bridge';
-import { readWalletIdentity } from './wallet-ui';
+import { completeWalletSetup, readWalletIdentity } from './wallet-ui';
 
 test('Bridge QR requires wallet consent and preserves the draft payment', { tag: '@functional' }, async ({ page, context }) => {
   test.setTimeout(45_000);
@@ -8,6 +8,7 @@ test('Bridge QR requires wallet consent and preserves the draft payment', { tag:
   await flowStep('Open the test wallet and start a payment.');
   await page.goto('/');
   await page.getByTestId('gate-learn').click();
+  await completeWalletSetup(page);
   await page.getByTestId('home-pay').click();
   await page.getByTestId('pay-amount').fill('7');
   const { runtimeId } = await readWalletIdentity(page);

@@ -1,0 +1,200 @@
+import type { ReactNode } from 'react';
+import { isDemoNetwork } from '@xln/frontend/lib/config/demo-accounts';
+import type { Stack } from '../../runtime/hosted';
+import {
+  chosenHubIds,
+  hubChoices,
+  hubOnline,
+  keepProtection,
+  missingAccounts,
+  openingCreditUsd,
+  setupProblem,
+  suggestedHub,
+  type CollateralChoice,
+  type HubChoice,
+  type SetupAnswers,
+  type WalletSetup as Setup,
+} from '../../runtime/wallet-setup';
+import '../../styles/setup.css';
+
+type Props = {
+  /** A saved wallet that a testnet reset emptied. */
+  restarted: boolean;
+  stack: Stack;
+  suggestedCollateral: CollateralChoice;
+  /** Kept by the caller, so an error or a step back loses nothing. */
+  answers: SetupAnswers;
+  onAnswer: (patch: Partial<SetupAnswers>) => void;
+  /** The backup settings. */
+  children: ReactNode;
+  onDone: (setup: Setup) => void;
+  onBack: () => void;
+};
+
+const usd = (value: number): string => `$${value.toLocaleString('en-US')}`;
+
+const toggled = (set: ReadonlySet<string>, key: string): Set<string> => {
+  const next = new Set(set);
+  if (!next.delete(key)) next.add(key);
+  return next;
+};
+
+function hubFacts(choice: HubChoice): string {
+  const live = choice.hubs.find(hub => hub.online);
+  if (!live) return 'Offline now';
+  const { routing } = live;
+  const reach = !routing ? '' : routing.reachable
+    ? `Reaches ${routing.reachable} other ${routing.reachable === 1 ? 'hub' : 'hubs'}, ${routing.peers} directly.`
+    : 'No links to other hubs yet.';
+  const credit = `May owe you up to ${usd(openingCreditUsd(choice))} in one account.`;
+  return [choice.operator ? 'Run by this site.' : '', reach, credit].filter(Boolean).join(' ');
+}
+
+function HubRow({ choice, checked, onToggle }: { choice: HubChoice; checked: boolean; onToggle: () => void }) {
+  const online = hubOnline(choice);
+  return (
+    <label className={`setup-hub${checked ? ' chosen' : ''}${online ? '' : ' offline'}`}>
+      <input type="checkbox" checked={checked} disabled={!online} onChange={onToggle}
+        data-testid="setup-hub" data-site-hub={choice.operator ? choice.name : undefined} data-hub-ids={choice.hubs.map(hub => hub.entityId).join(' ')} />
+      <span>
+        <strong>{choice.operator ? choice.name : `${choice.name} · ${choice.key.slice(-8)}`}</strong>
+        <small>{hubFacts(choice)}</small>
+      </span>
+    </label>
+  );
+}
+
+/**
+ * The one step between a new key and an open wallet: name, hubs, protection, backup, rules.
+ * Every value is visible and editable here, and nothing is sent before the button.
+ */
+export function WalletSetup({ restarted, stack, suggestedCollateral, answers, onAnswer, children, onDone, onBack }: Props) {
+  const choices = hubChoices(stack);
+  const first = suggestedHub(choices);
+  const { name, accepted = false, collateral = suggestedCollateral } = answers;
+  const hubs = answers.hubs ?? new Set(first ? [first.key] : []);
+  const networks = answers.networks ?? new Set(stack.jurisdictions.map(chain => chain.key));
+
+  const chosen = (choice: HubChoice): boolean => hubs.has(choice.key) && hubOnline(choice);
+  const own = choices.filter(choice => choice.operator);
+  const others = choices.filter(choice => !choice.operator);
+  const hubIds = chosenHubIds(stack, hubs, networks);
+  const problem = setupProblem(name, collateral);
+  const automatic = collateral.mode === 'autopilot';
+  const testNetwork = isDemoNetwork(stack.jurisdictions.map(chain => chain.chainId));
+  const limit = (key: 'softLimitUsd' | 'maxFeeUsd', label: string) => (
+    <label className="field">
+      <span className="field-label">{label}</span>
+      <input className="input" inputMode="numeric" maxLength={9} value={String(collateral[key])} data-testid={`setup-${key}`}
+        onChange={event => onAnswer({ collateral: { ...collateral, [key]: Number(event.target.value.replace(/\D/g, '')) } })} />
+    </label>
+  );
+  const row = (choice: HubChoice) => (
+    <HubRow key={choice.key} choice={choice} checked={chosen(choice)} onToggle={() => onAnswer({ hubs: toggled(hubs, choice.key) })} />
+  );
+
+  return (
+    <form className="gate-form wallet-setup fade-in" data-testid="wallet-setup"
+      onSubmit={event => {
+        event.preventDefault();
+        if (accepted && !problem) onDone({ name: name.trim(), hubIds, collateral: keepProtection(collateral) });
+      }}>
+      <header>
+        <h2>Set up your wallet</h2>
+        <p>
+          {restarted && 'The test network was reset, so this wallet starts empty. Its keys are the same. '}
+          Nothing opens until you press the button below.
+        </p>
+      </header>
+
+      <section>
+        <h3>Your name</h3>
+        <div className="setup-name">
+          <span className="avatar" aria-hidden="true">{([...name.trim()][0] ?? '?').toUpperCase()}</span>
+          <input className="input boxed" aria-label="Your name" value={name} maxLength={32} autoComplete="off"
+            onChange={event => onAnswer({ name: event.target.value })} data-testid="setup-name" />
+        </div>
+        <p className="note">Everyone on the network can see it. You can change it later in Settings.</p>
+      </section>
+
+      <section>
+        <h3>Your hub</h3>
+        <p className="note">A hub carries your payments and swaps. Choose one or more, or none and add one later.</p>
+        {own.map(row)}
+        {others.length > 0 && (
+          <details className="disclosure">
+            <summary>Hubs run by other people</summary>
+            <p className="note">This site does not know who runs them.</p>
+            <div className="setup-hubs">{others.map(row)}</div>
+          </details>
+        )}
+        {stack.jurisdictions.length > 1 && choices.some(chosen) && (
+          <div className="setup-networks" role="group" aria-label="Networks for your accounts">
+            <span className="field-label">Open an account on</span>
+            {stack.jurisdictions.map(chain => (
+              <label key={chain.key} className={networks.has(chain.key) ? 'chosen' : ''}>
+                <input type="checkbox" checked={networks.has(chain.key)} onChange={() => onAnswer({ networks: toggled(networks, chain.key) })}
+                  data-testid="setup-network" data-network={chain.name} />
+                {chain.name}
+              </label>
+            ))}
+          </div>
+        )}
+        <div data-testid="setup-hub-result">
+          {missingAccounts(stack, hubs, networks).map(text => <p key={text} className="note">{text}</p>)}
+          <p className="note">
+            {hubIds.length > 0 ? 'You can change later how much a hub may owe you.' : 'No account opens now. You can open one from Home.'}
+          </p>
+        </div>
+      </section>
+
+      <section>
+        <label className="setup-switch">
+          <span>
+            <strong>Protect my balance automatically</strong>
+            <small>
+              {automatic
+                ? `Once a hub owes you ${usd(collateral.softLimitUsd)} in one asset, your wallet asks it to lock that money for you on the blockchain. Each time costs less than 0.5%, at most ${usd(collateral.maxFeeUsd)}, and is paid without asking you.`
+                : 'What a hub owes you stays its promise until you ask it for collateral yourself.'}
+            </small>
+          </span>
+          <input type="checkbox" role="switch" className={automatic ? 'switch on' : 'switch'} checked={automatic} data-testid="setup-auto-collateral"
+            onChange={event => onAnswer({ collateral: { ...collateral, mode: event.target.checked ? 'autopilot' : 'manual' } })} />
+        </label>
+        {automatic && (
+          <details className="disclosure">
+            <summary>Limits</summary>
+            <div className="setup-limits">
+              {limit('softLimitUsd', 'Lock from, $')}
+              {limit('maxFeeUsd', 'Highest fee, $')}
+            </div>
+          </details>
+        )}
+      </section>
+
+      {children}
+
+      <section className="setup-rules">
+        <h3>The rules</h3>
+        <ul>
+          {testNetwork && <li>This is a test network. The money is not real, and the network can be reset.</li>}
+          <li>Only you hold the keys. Nobody can restore them or your balance without your backup.</li>
+          <li>What a hub owes you without collateral is its promise. If the hub fails, you can lose that part.</li>
+          <li>If a dispute starts, your wallet must come online in time to answer.</li>
+        </ul>
+        <label className="check-row">
+          <input type="checkbox" checked={accepted} onChange={event => onAnswer({ accepted: event.target.checked })} data-testid="setup-accept" />
+          I understand and accept these rules
+        </label>
+      </section>
+
+      {problem && <p className="note st-dispute" data-testid="setup-problem">{problem}</p>}
+      <div className="gate-form-actions">
+        <button type="button" className="btn quiet" onClick={onBack}>Back</button>
+        <button type="submit" className="btn primary" disabled={!accepted || Boolean(problem)} data-testid="setup-open">
+          Open wallet
+        </button>
+      </div>
+    </form>
+  );
+}

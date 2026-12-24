@@ -7,13 +7,15 @@ type Props = {
   address: string;
   towerError: string;
   source: 'tower' | 'file';
+  /** The browser forgets a chosen file when the form is left; the wallet still holds it. */
+  fileName: string | undefined;
   onToggle: (enabled: boolean) => void;
   onAddress: (address: string) => void;
   onSource: (source: 'tower' | 'file') => void;
   onFile: (file: File | null) => void;
 };
 
-export function RestoreChoice({ enabled, secret, address, towerError, source, onToggle, onAddress, onSource, onFile }: Props) {
+export function RestoreChoice({ enabled, secret, address, towerError, source, fileName, onToggle, onAddress, onSource, onFile }: Props) {
   return (
     <div className="field">
       <label className="check-row">
@@ -38,7 +40,8 @@ export function RestoreChoice({ enabled, secret, address, towerError, source, on
           {source === 'file' ? (
             <label className="field">
               <span className="field-label">Encrypted backup file</span>
-              <input className="input" type="file" accept=".json,application/json" required onChange={event => onFile(event.target.files?.[0] ?? null)} data-testid="restore-file" />
+              <input className="input" type="file" accept=".json,application/json" required={!fileName} onChange={event => onFile(event.target.files?.[0] ?? null)} data-testid="restore-file" />
+              {fileName && <span className="note">Using {fileName}</span>}
             </label>
           ) : (
             <>

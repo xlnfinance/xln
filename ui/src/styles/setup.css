@@ -1,0 +1,44 @@
+/* The setup of a new wallet: name, hubs, protection, backup, rules. It has its own title and needs more room than the entry menu. */
+.ledger-access:has(.wallet-setup) { width: min(100%, 440px); }
+.ledger-access:has(.wallet-setup) > h1 { display: none; }
+.gate-form.wallet-setup { gap: 28px; }
+.gate-form > section { display: flex; flex-direction: column; gap: 10px; }
+.wallet-setup header h2 { margin: 0 0 4px; font-size: clamp(26px, 5vw, 30px); font-weight: 550; line-height: 1.2; letter-spacing: -.035em; color: var(--display); }
+.wallet-setup header p { margin: 0; font-size: 14px; color: var(--ink-2); }
+.wallet-setup h3, .setup-switch strong { margin: 0; font-size: 15px; font-weight: 600; color: var(--ink); }
+.wallet-setup .note { margin: 0; font-size: 13px; line-height: 1.45; }
+.wallet-setup .disclosure { padding: 0; border: 0; }
+.wallet-setup .disclosure > .note { margin: 0 0 10px; }
+
+.setup-name { display: flex; align-items: center; gap: 12px; }
+
+.setup-hub input, .setup-networks input, .setup-rules input { flex: none; width: 17px; height: 17px; margin: 0; accent-color: var(--accent-fill); }
+.setup-hubs { display: flex; flex-direction: column; gap: 10px; }
+.setup-hub, .setup-networks label { cursor: pointer; transition: border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease); }
+.setup-hub, .setup-rules { border: 1px solid var(--line-2); border-radius: 12px; }
+.setup-hub { display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; }
+.setup-hub:hover:not(.offline) { border-color: var(--ink-3); }
+.setup-hub.chosen, .setup-networks label.chosen { border-color: var(--accent); background: var(--accent-dim); }
+.setup-hub.offline { cursor: default; border-style: dashed; }
+.setup-hub.offline strong { color: var(--ink-2); }
+.setup-hub input { margin-top: 2px; }
+.setup-hub span { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.setup-hub strong { font-size: 14.5px; font-weight: 600; }
+.setup-hub small, .setup-switch small { font-size: 13px; line-height: 1.45; color: var(--ink-2); }
+
+.setup-networks { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.setup-networks label {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 14px 0 11px;
+  border: 1px solid var(--line-2); border-radius: var(--radius-pill); font-size: 13.5px;
+}
+
+.setup-switch { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; cursor: pointer; }
+.setup-switch span { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.setup-switch .switch { appearance: none; margin: 0; cursor: pointer; }
+.setup-limits { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+
+.setup-rules { padding: 16px; background: var(--surface-2); }
+.setup-rules ul { display: flex; flex-direction: column; gap: 7px; margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.45; color: var(--ink-2); }
+.setup-rules .check-row { margin-top: 4px; font-size: 14px; font-weight: 500; cursor: pointer; }
+
+.wallet-setup .gate-form-actions .btn.primary { flex: 1; min-height: 48px; }

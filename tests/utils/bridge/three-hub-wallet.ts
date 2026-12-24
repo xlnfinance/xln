@@ -8,13 +8,14 @@ import {
   LOCAL_PASSWORD,
   readWalletIdentity,
   waitForWalletBoot,
+  type WalletSetupAnswers,
 } from '../../../ui/tests/wallet-ui';
 
-export async function openHubWallet(page: Page, label: string) {
+export async function openHubWallet(page: Page, label: string, answers?: WalletSetupAnswers) {
   await gotoApp(page, { appBaseUrl: APP_BASE_URL, initTimeoutMs: 30_000, settleMs: 0 });
   const phrase = Wallet.createRandom().mnemonic?.phrase;
   if (!phrase) throw new Error('TEST_WALLET_MNEMONIC_MISSING');
-  const identity = await createWalletIdentity(page, label, phrase);
+  const identity = await createWalletIdentity(page, label, phrase, answers);
   await expect(page.getByTestId('account-row')).toHaveCount(1);
   return identity;
 }

@@ -6,7 +6,7 @@ import { EntityRegistry__factory } from '../../jurisdictions/typechain-types/fac
 import { scanBridgeQr } from './bridge';
 import { boardHead, fundRegistration, openOwnership, registeredId } from './company-wallet';
 import { enterStack } from './stack';
-import { readWalletIdentity } from './wallet-ui';
+import { completeWalletSetup, readWalletIdentity } from './wallet-ui';
 
 // Keep disposable vault credentials, QR signatures and raw approvals out of failure artifacts.
 test.use({ trace: 'off', video: 'off', screenshot: 'off' });
@@ -24,6 +24,7 @@ async function openBrainVault(page: Page) {
   await page.getByLabel('Exact shards', { exact: true }).fill('1');
   await expect(page.getByTestId('create-wallet')).toContainText('Do not put money in this wallet');
   await page.getByRole('button', { name: 'Create wallet', exact: true }).click();
+  await completeWalletSetup(page);
   await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 30_000 });
   return { ...await readWalletIdentity(page), passphrase };
 }

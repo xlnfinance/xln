@@ -77,7 +77,7 @@ const readLeg = (page: Page, leg: Leg, atHeight?: number) =>
 
 type LegSnapshot = Awaited<ReturnType<typeof readLeg>>;
 
-/** A zero fee cap disables automatic requests. Check every signed frame on both legs. */
+/** This swap runs with manual collateral. Check every signed frame on both legs. */
 async function expectManualRebalance(page: Page, leg: Leg, before: LegSnapshot, after: LegSnapshot) {
   expect(after.maxRebalanceFeeBps).toBe(0);
   expect(after.height).toBeGreaterThan(before.height);
@@ -215,7 +215,7 @@ test(
       safeStringify({ hubName, receive, bid, bidWeth, take, ratio, expectedFilledSource, expectedFilledTarget }),
     );
 
-    const wallet = await enterStack(page);
+    const wallet = await enterStack(page, undefined, { manualCollateral: true });
     const source: Leg = { entityId: wallet.entityId, hubId: sourceHubId, tokenId: WETH };
     const opened = (await readWalletCheckpoint(page)).accounts.some(account =>
       [account.leftEntity, account.rightEntity].includes(sourceHubId),

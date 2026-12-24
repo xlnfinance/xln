@@ -19,9 +19,12 @@ import type { RuntimeAdapterFrameSummary } from '../../core/node/api/runtime-ada
 import { safeStringify } from '../../core/protocol/serialization';
 import { HDNodeWallet } from 'ethers';
 import { enterStack, importStackPhraseUi, readWalletCheckpoint, reopenStack } from './stack';
+import { completeWalletSetup } from './wallet-ui';
 import { readCommittedPayment, readUsdcAccount } from './payment-evidence';
 
 const PAYMENT_AMOUNT = '25';
+/** The payments of this file go to H2. From a wallet on H1 the route has a hub in the middle, and its capacity is part of what is checked. */
+const ON_H1 = { hub: 'H1' } as const;
 const CONSENSUS_TIMEOUT = 15_000;
 
 const parseMoney = (text: string): number => Number(text.replace(/[^0-9.\-−]/g, '').replace('−', '-'));
@@ -65,6 +68,7 @@ test.describe('wallet UI payment', () => {
     await flowStep('Open the test wallet and the Pay screen.');
     await page.goto('/');
     await page.getByTestId('gate-learn').click();
+    await completeWalletSetup(page);
     await page.getByTestId('home-pay').click({ timeout: 30_000 });
     await page.getByTestId('pay-amount').fill('7');
     await page.getByTestId('pay-to').click();
@@ -87,7 +91,7 @@ test.describe('wallet UI payment', () => {
 
   test('invalid amounts and recipients cannot admit a payment or retain a revoked quote', { tag: '@functional' }, async ({ page }) => {
     test.setTimeout(90_000);
-    const wallet = await enterStack(page);
+    const wallet = await enterStack(page, undefined, ON_H1);
     const faucet = page.getByTestId('home-faucet');
     await flowStep('Get 100 test USDC.');
     await expect(faucet).toBeEnabled({ timeout: CONSENSUS_TIMEOUT });
@@ -138,7 +142,7 @@ test.describe('wallet UI payment', () => {
         if (response.status() >= 400) process.stdout.write(`[http ${response.status()}] ${response.url()}\n`);
       });
 
-      const wallet = await enterStack(page);
+      const wallet = await enterStack(page, undefined, ON_H1);
       console.log('PAYMENT_HOME_MS', Date.now() - startedAt);
       const faucet = page.getByTestId('home-faucet');
       await flowStep('Get 100 test USDC.');
@@ -356,7 +360,7 @@ test('a stranger pays from the shared link and the payee screen says Paid', { ta
 
 test('payment receipts and recovery dialogs keep keyboard focus inside and restore it on close', { tag: '@functional' }, async ({ page }) => {
   test.setTimeout(90_000);
-  await enterStack(page);
+  await enterStack(page, undefined, ON_H1);
   await flowStep('Open the recovery phrase dialog with the keyboard.');
   await page.getByTestId('nav-settings').first().click();
   const reveal = page.getByRole('button', { name: 'Reveal recovery phrase', exact: true });

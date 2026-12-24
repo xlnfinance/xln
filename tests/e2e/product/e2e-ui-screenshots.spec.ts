@@ -3,6 +3,7 @@ import { ensureE2EBaseline, API_BASE_URL, APP_BASE_URL, waitForNamedHubs } from 
 import { resolveRuntimeImportAppUrl } from '../../utils/runtime/e2e-runtime-import';
 import { capturePageScreenshot } from '../../utils/e2e-screenshots';
 import { captureReactWalletScreens } from '../../utils/browser/visual/wallet-screenshots';
+import { completeWalletSetup } from '../../../ui/tests/wallet-ui';
 
 const LAPTOP_VIEWPORT = { width: 1440, height: 900 } as const;
 const WIDE_VIEWPORT = { width: 2560, height: 1440 } as const;
@@ -114,9 +115,17 @@ async function captureOnboardingScreens(
     fullPage: true,
   });
 
-  // The current wallet opens one discovered account. Additional credit and
-  // collateral policy require explicit user intent in the real Account sheet.
   await openTestWallet.click({ timeout: 30_000 });
+  await expect(page.getByTestId('wallet-setup')).toBeVisible({ timeout: 30_000 });
+  await captureUxPage(page, output, `${prefix}-onboarding-setup.png`, {
+    title: `${prefix} wallet setup`,
+    group: 'Onboarding',
+    description: 'The person chooses a name, hubs, automatic collateral and a backup, and accepts the rules before anything opens.',
+    platform,
+    tags: ['onboarding', 'wallet'],
+    fullPage: true,
+  });
+  await completeWalletSetup(page);
   await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 60_000 });
   await expect(page.getByTestId('account-row')).toHaveCount(1, { timeout: 20_000 });
   await page.getByTestId('home-open-account').click();
@@ -131,8 +140,7 @@ async function captureOnboardingScreens(
   await expect(sheet.getByText('Credit line you extend · optional', { exact: true })).toBeVisible();
   await expect(sheet.getByTestId('open-account-credit')).toHaveValue('50000');
   await expect(sheet.getByTestId('open-multi-asset-defaults')).toBeChecked();
-  await expect(sheet.getByTestId('open-auto-collateral')).not.toBeChecked();
-  await sheet.getByTestId('open-auto-collateral').check();
+  await expect(sheet.getByTestId('open-auto-collateral')).toBeChecked();
   const soft = sheet.getByPlaceholder('Soft limit', { exact: true });
   const hard = sheet.getByPlaceholder('Hard limit', { exact: true });
   const fee = sheet.getByPlaceholder('Max fee', { exact: true });

@@ -59,7 +59,7 @@ test('saved vault unlock fails closed on evicted local state and failed creation
   );
 
   expect(hostedSource).toContain('if (options.requireExistingLocalState && !options.recovery && !freshTestnet)');
-  expect(hostedSource).toContain("stack?.preflight?.ephemeralTestnet && localStorage.getItem(firstOpenKey) === '1'");
+  expect(hostedSource).toContain('const freshTestnet = await startsEmpty(options.vaultId, () => stack);');
   expect(hostedSource).toContain("WALLET_LOCAL_STATE_MISSING: Local wallet state was cleared on this browser.");
   expect(hostedSource).toContain('await finalizeHostedBoot({');
   expect(hostedSource).toContain("isSessionOwned: () => getEmbeddedEnv() === env && useApp.getState().adapterStatus === 'connected',");
@@ -80,7 +80,7 @@ test('saved vault unlock fails closed on evicted local state and failed creation
   expect(gateSource).toContain('setPasswordEntry(null);');
   expect(passwordVaultSource).toContain("if (canCommit && !canCommit()) throw new Error('WALLET_OPEN_IN_OTHER_TAB');");
   const importPhraseSlice = gateSource.slice(gateSource.indexOf('const importPhrase ='));
-  expect(importPhraseSlice).toContain('if (!(await towerAnswers())) return;');
+  expect(importPhraseSlice).toContain('if (!(await towerAnswers(signal))) return;');
   expect(importPhraseSlice).toContain('...(afterOpen ? { afterOpen } : {})');
 });
 

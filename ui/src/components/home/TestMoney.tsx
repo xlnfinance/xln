@@ -1,14 +1,14 @@
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { ReceiveCapacity } from '../ReceiveCapacity';
 import { parseAmount } from '../../runtime/format';
 import { CreditLimitFullError } from '../../runtime/financial/credit-limit';
 import { useApp } from '../../runtime/store';
 import type { WalletView } from '../../runtime/views';
-import { requireAdapter } from '../../runtime/adapter';
+import { lockEmbeddedRuntime, requireAdapter } from '../../runtime/adapter';
 import { faucetHub, needsFaucetCredit, receiveTestMoney } from '../../runtime/financial/test-money';
 import { withPerfWatchdog } from '../../runtime/perf-watchdog';
 import { getTokenMeta } from '../../runtime/token-meta';
-import { openFreshTestWallet } from '../../runtime/hosted';
 import { OpenAccountSheet } from './OpenAccountSheet';
 
 export const formatFaucetError = (raw: string): string =>
@@ -23,7 +23,6 @@ export const shouldOfferFreshTestWallet = (disputedHub: boolean, isTestWallet: b
 export function TestMoney({ wallet }: { wallet: WalletView }) {
   const commandReady = useApp(state => state.commandReady);
   const opening = useApp(state => state.openingFirstHub.includes(wallet.entityId));
-  const activeVaultId = useApp(state => state.activeVaultId);
   const isTestWallet = useApp(state => state.vaults.some(v => v.id === state.activeVaultId && v.kind === 'test'));
   const catalog = useApp(state => state.tokenCatalog);
   const { symbol, decimals, verified } = getTokenMeta(1, catalog);
@@ -58,23 +57,12 @@ export function TestMoney({ wallet }: { wallet: WalletView }) {
       setBusy(false);
     }
   };
-  const spinUpFreshTestWallet = async () => {
-    if (busy) return;
-    setBusy(true);
-    setError('');
-    setStage('Creating fresh wallet…');
-    try {
-      await openFreshTestWallet({
-        ...(activeVaultId ? { replaceVaultId: activeVaultId } : {}),
-        onStep: setStage,
-      });
-      setStage('');
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure));
-      setStage('');
-    } finally {
-      setBusy(false);
-    }
+  const navigate = useNavigate();
+  const toast = useApp(state => state.toast);
+  /** The entrance asks how to set up the new wallet. This one closes and stays among the saved wallets. */
+  const setUpFreshTestWallet = () => {
+    navigate('/', { replace: true, state: { newTestWallet: true } });
+    void lockEmbeddedRuntime().catch(failure => toast(failure instanceof Error ? failure.message : String(failure), 'danger'));
   };
   return (
     <section className="test-money" aria-label="Test money faucet">
@@ -83,10 +71,10 @@ export function TestMoney({ wallet }: { wallet: WalletView }) {
           type="button"
           className="btn primary sm"
           disabled={busy}
-          onClick={() => void spinUpFreshTestWallet()}
+          onClick={setUpFreshTestWallet}
           data-testid="test-money-fresh-wallet"
         >
-          {busy ? stage || 'Creating…' : 'Create a new test wallet'}
+          Create a new test wallet
         </button>
       ) : needsCredit && hub ? (
         <ReceiveCapacity

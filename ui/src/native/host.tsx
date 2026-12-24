@@ -11,6 +11,7 @@ import { useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Mnemonic } from 'ethers';
 import { bootHostedVault, detectStack } from '../runtime/hosted';
+import { suggestedSetup } from '../runtime/wallet-setup';
 import { lockEmbeddedRuntime, requireAdapter } from '../runtime/adapter';
 import { useApp } from '../runtime/store';
 import { useWallet, type WalletView } from '../runtime/views';
@@ -66,6 +67,7 @@ async function boot(entropy: unknown): Promise<void> {
     kind: 'mnemonic',
     selfLabel: 'My wallet',
     stack,
+    setup: await suggestedSetup(stack, 'My wallet'),
     onStep: message => publish({ kind: 'progress', message }),
   });
 }

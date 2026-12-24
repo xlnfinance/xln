@@ -38,7 +38,7 @@ for (const profile of ['ci', 'release']) {
       'e2e-collateral.spec.ts',
       'e2e-swap.spec.ts',
       'e2e-swap-cancel.spec.ts',
-      'e2e-cross-swap.spec.ts',
+      'e2e-cross-swap.spec.ts,e2e-cross-swap-weth.spec.ts',
       'e2e-cross-swap-partial.spec.ts',
     ]) {
       const command = plan.stdout.split('\n').find(line => line.includes(`XLN_LOCAL_PROD_SMOKE_WALLET_TESTS=${file} `));

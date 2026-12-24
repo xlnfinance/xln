@@ -1,5 +1,6 @@
 import { expect, flowStep, test, type Locator, type Page } from './test';
 import { openSvelteWallet } from './svelte-wallet';
+import { completeWalletSetup } from './wallet-ui';
 
 const svelte = process.env['XLN_LOCAL_PROD_SMOKE_WALLET_UI'] === 'svelte';
 // Check the actual destination in each shell independently of the skin registry.
@@ -141,6 +142,7 @@ test(
       await expect(page.getByTestId('gate-learn')).toHaveAccessibleName('Open test wallet');
       await expect(page.getByTestId('gate-learn')).toHaveAccessibleDescription(/Random device key/);
       await page.getByTestId('gate-learn').click();
+      await completeWalletSetup(page);
       await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 30_000 });
       await nav(page, 'settings').click();
       await page.getByTestId('settings-appearance-tab').click();
@@ -211,6 +213,7 @@ if (!svelte)
     await flowStep('Open the test wallet on a phone.');
     await page.goto('/');
     await page.getByTestId('gate-learn').click();
+    await completeWalletSetup(page);
     await flowStep('Get 100 test USDC.');
     await page.getByTestId('home-faucet').click();
     await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received', { timeout: 15_000 });

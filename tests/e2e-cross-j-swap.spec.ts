@@ -77,7 +77,7 @@ import { enqueueEntityTxs } from './utils/runtime/e2e-runtime-input';
 import { hasSilentRelayMarketSubscribe, installSilentRelayWebSocket } from './utils/e2e-silent-relay';
 import { timedStep } from './utils/e2e-timing.mts';
 
-// New wallets do not authorize paid collateral. Only these fixtures opt in.
+// Raise the credit these fixtures need and keep automatic collateral on.
 async function authorizePaidRebalance(
   page: Page,
   { entityId, signerId }: { entityId: string; signerId: string },

@@ -1,4 +1,5 @@
 import { expect, flowStep, test } from './test';
+import { completeWalletSetup } from './wallet-ui';
 
 test('the primary wallet retains funding, journal filters and Pro tools in Ledger', { tag: '@functional' }, async ({ page }, info) => {
   await page.setViewportSize({ width: 1366, height: 960 });
@@ -8,6 +9,7 @@ test('the primary wallet retains funding, journal filters and Pro tools in Ledge
   await page.screenshot({ path: info.outputPath('entrance.png'), animations: 'disabled' });
   await flowStep('Open the test wallet.');
   await page.getByTestId('gate-learn').click();
+  await completeWalletSetup(page);
   await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 30_000 });
   await flowStep('Get 100 test USDC.');
   await page.getByTestId('home-faucet').click();

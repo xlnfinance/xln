@@ -48,7 +48,7 @@ test(
     await flowStep('Set the limit to 75 USD, refuse WETH and set a fee limit.');
     await edit.click();
     await expect(usd).toHaveValue('50000');
-    await expect(fee).toHaveValue('0');
+    await expect(fee).toHaveValue('0.5');
     await usd.fill('75');
     await fee.fill('0.25');
     await form.locator('summary').click();
