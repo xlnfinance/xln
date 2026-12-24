@@ -29,12 +29,30 @@ import { countOp, OP_COUNTERS_ENABLED } from '../../../support/performance/op-co
 import { getPerfMs } from '../../../support/time';
 import type { AccountEnvelopeUpdate } from '../../../account/envelope/entity-update';
 import { acceptsExternalAccountInput } from '../../../account/consensus/dispute/policy';
+import { RefusedInputs } from '../../tx/processing/invariant-errors';
 
 const isPreRejectedInboundProposal = (
   entityState: AccountAuthorityFrameBeginRequest['entityState'],
   account: AccountAuthorityInputRequest['account'],
   input: AccountInput,
 ): boolean => Boolean(getInboundAccountProposalPreRejectError(entityState, account, input));
+
+const inboundGenesisPolicy = (
+  created: ReturnType<AccountAuthorityFrameBeginRequest['createInboundAccount']>,
+): AccountAuthorityInboundGenesisPolicy => {
+  const shadowPolicy = requirePersistentAccountStateMap(created.account.shadow.rebalance.policy, 'rebalanceShadowPolicy');
+  return {
+    expectedDomain: created.account.state.domain,
+    shadowPolicyRoot: shadowPolicy.rootHash(),
+    shadowPolicyRows: [...shadowPolicy.entries()],
+    clauseEvaluator: created.clauseEvaluator,
+    publicPinned: false,
+  };
+};
+
+/** A refusal after a committed ACK keeps that ACK, so its input stays in the frame. */
+const isRefusedWhole = (result: HandleAccountInputResult): boolean =>
+  !result.ok && result.disposition === 'rejected' && (result.committedFrames?.length ?? 0) === 0;
 
 const countFrameApplyPhase = (name: string, startedAt: number): void => {
   if (!OP_COUNTERS_ENABLED) return;
@@ -265,6 +283,7 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
   private inboundPreStates: AccountAuthorityInboundPreState[] = [];
   private inboundResults: HandleAccountInputResult[] = [];
   private inboundCursor = 0;
+  private refused = new RefusedInputs();
   private admissionRequests: AccountAuthorityInputRequest[] = [];
   private admissionCausalOrders: number[] = [];
   private outboundEventSeq = 0;
@@ -332,6 +351,7 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
     this.inboundPreStates = [];
     this.inboundResults = [];
     this.inboundCursor = 0;
+    this.refused = new RefusedInputs();
     this.admissionRequests = [];
     this.admissionCausalOrders = [];
     this.outboundEventSeq = 0;
@@ -371,8 +391,9 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
         // Entity owns the frozen-input drop and pre-worker admission guards
         // before Account consensus. Do not speculatively execute an arrival
         // which prepareAccountConsensusRun will reject on pre-state.
-        if (!acceptsExternalAccountInput(existing)
-          || isPreRejectedInboundProposal(request.entityState, existing, arrival.input)) {
+        if (!acceptsExternalAccountInput(existing)) return [];
+        if (isPreRejectedInboundProposal(request.entityState, existing, arrival.input)) {
+          this.refused.inputs.add(arrival.input);
           return [];
         }
         const refusalReason = refusedFrames.get(arrival.input);
@@ -385,7 +406,9 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
           ...(refusalReason === undefined ? {} : { refusalReason }),
         }];
       }
-      const created = request.createInboundAccount(arrival.input);
+      let created: ReturnType<typeof request.createInboundAccount> | undefined;
+      this.refused.judge(arrival.input, () => { created = request.createInboundAccount(arrival.input); });
+      if (!created) return [];
       const actualAccountId = toEntityId(created.account.proofHeader.toEntity);
       if (actualAccountId !== accountId) {
         throw new Error(`ACCOUNT_AUTHORITY_INBOUND_CREATE_ACCOUNT_MISMATCH:${accountId}:${actualAccountId}`);
@@ -400,21 +423,10 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
         input: arrival.input,
         entityTimestamp: request.entityTimestamp,
         finalizedJHeight: request.finalizedJHeight,
-        genesisPolicy: {
-          expectedDomain: created.account.state.domain,
-          shadowPolicyRoot: requirePersistentAccountStateMap(
-            created.account.shadow.rebalance.policy,
-            'rebalanceShadowPolicy',
-          ).rootHash(),
-          shadowPolicyRows: [...requirePersistentAccountStateMap(
-            created.account.shadow.rebalance.policy,
-            'rebalanceShadowPolicy',
-          ).entries()],
-          clauseEvaluator: created.clauseEvaluator,
-          publicPinned: false,
-        },
+        genesisPolicy: inboundGenesisPolicy(created),
       }];
     });
+    this.refused.throwIfAny();
     // Capture pre-worker Account height & locks before worker execution mutates
     // the Account replica, so prepareAccountConsensusRun sees exact pre-state.
     this.inboundPreStates = this.inboundRequests.map(item => ({
@@ -441,7 +453,9 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
     this.inboundResults = materializers.map((materializeResult, index) => {
       const expected = this.inboundRequests[index];
       if (expected === undefined) throw new Error(`ACCOUNT_AUTHORITY_INBOUND_REQUEST_MISSING:${index}`);
-      return materializeResult(expected);
+      const result = materializeResult(expected);
+      if (isRefusedWhole(result)) this.refused.inputs.add(expected.input);
+      return result;
     });
     countFrameApplyPhase('inbound.materialize', materializeStartedAt);
     executionLedger.authoritativeOperations += this.inboundRequests.length;
@@ -608,6 +622,10 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
     const prepared = this.preparedProposals.get(toEntityId(accountId));
     if (!prepared) throw new Error(`ACCOUNT_AUTHORITY_PROPOSAL_NOT_PREPARED:${accountId}`);
     return prepared.selectedMempoolTxs;
+  }
+
+  refusedAccountInputs(): ReadonlySet<unknown> {
+    return this.refused.inputs;
   }
 
   hasPreparedAccountInput(accountId: string, input: AccountInput): boolean {

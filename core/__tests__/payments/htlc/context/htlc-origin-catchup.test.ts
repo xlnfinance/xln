@@ -442,7 +442,7 @@ test.each(['forged', 'conflicting', 'forged beside a forged payment'] as const)(
     expect((await restart()).state.height).toBe(height);
   }), 60_000);
 
-// One frame refuses eight. The Runtime then wakes the Hub itself, and the ninth leaves the queue in an attempt without a frame.
+// All nine leave the queue in one flush without an Entity frame, and a restart must find it as empty.
 test('a Hub restarts after nine forged HTLC frames from a stranger', () =>
   withHtlcWal('nine-forged', async ({ env, source, hub, restart }) => {
     const signerId = resolveScenarioBoardSigner(env, '3');
@@ -461,8 +461,6 @@ test('a Hub restarts after nine forged HTLC frames from a stranger', () =>
       } },
     } }));
     await commitRuntimeInput(env, { runtimeTxs: [], entityInputs: [{ entityId: hub, signerId, from: `0x${'77'.repeat(20)}`, entityTxs }] });
-    expect(findReplica(env, hub)[1].mempool).toHaveLength(1);
-    await processRuntime(env);
     expect(findReplica(env, hub)[1].mempool).toEqual([]);
     await commitRuntimeInput(env, { runtimeTxs: [], entityInputs: [{ entityId: hub, signerId, entityTxs:
       prepareLocallyAuthoredEntityTxs(env, findReplica(env, hub)[1].state, signerId, [

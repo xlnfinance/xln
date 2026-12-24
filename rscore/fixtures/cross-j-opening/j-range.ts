@@ -44,7 +44,7 @@ type Work = 'open' | 'credit' | 'wake' | 'sourceCredit' | 'propose' | 'approve' 
   | 'pairReply' | 'clearFirst' | 'clearSecond'
   | 'transfer' | 'broadcast' | 'abortForTwoTransfers'
   | 'profile' | 'resend' | 'targetPaysAll' | 'targetReply' | 'targetDispute'
-  | 'forgedSavings' | 'forgedLock' | 'contradictoryLocks' | 'forgedLockAndPayment' | 'forgedNine' | 'badPaymentAndCredit';
+  | 'forgedSavings' | 'forgedLock' | 'contradictoryLocks' | 'forgedLockAndPayment' | 'forgedNine' | 'forgedBurst' | 'badPaymentAndCredit';
 type Frame = Readonly<{ scans?: Partial<Record<Hub, Scan>>; work: readonly Work[] }>;
 type Case = Readonly<{
   name: string;
@@ -117,7 +117,8 @@ const CASES: readonly Case[] = [
   { name: 'a payment is forwarded', throughSource: true, frames: [{ work: ['userPayThrough'] }] },
   { name: 'a reveal on chain marks its payment', frames: [{ work: ['userPay'] }, { scans: { source: 'reveal' }, work: ['profile'] }] },
   { name: 'a forged payment frame is refused beside honest work', frames: [{ work: ['forgedLock', 'sourceCredit'] }, { work: ['reply'] }] },
-  { name: 'a wake that only refuses a frame is journaled', frames: [{ work: ['forgedNine'] }, wake, wake] },
+  { name: 'nine forged frames of one peer leave in one flush', frames: [{ work: ['forgedNine'] }, wake] },
+  { name: 'a burst of forged frames is refused beside honest work', frames: [{ work: ['forgedBurst', 'sourceCredit'] }, { work: ['reply'] }] },
   { name: 'two contradictory payment frames are refused beside honest work', frames: [{ work: ['contradictoryLocks', 'sourceCredit'] }, { work: ['reply'] }] },
   { name: 'a refused frame without a payment leaves the record of one with a payment alone', frames: [{ work: ['forgedLockAndPayment'] }, { work: ['sourceCredit'] }] },
   { name: 'a refused payment command takes the next command of its author along', frames: [{ work: ['badPaymentAndCredit'] }, { work: ['sourceCredit'] }] },
@@ -186,7 +187,7 @@ const shapeHubs = (row: Case) => (source: EntityState, target: EntityState): voi
   account.mempool.push(payment);
 };
 
-const hubState = (hub: FixtureRuntime, entityId: string): EntityState =>
+export const hubState = (hub: FixtureRuntime, entityId: string): EntityState =>
   [...hub.env.state.eReplicas.values()].find(replica => replica.entityId === entityId)!.state;
 
 const observe = (hub: FixtureRuntime, side: Hub, scan: Scan): RuntimeTx => {
@@ -227,7 +228,7 @@ const announceRoute = async (user: FixtureRuntime, route: ReadonlyArray<readonly
 };
 
 /** Account frames of a peer that no Account accepts: the Hub prepares their payments before it verifies them. */
-const forgedInput = (hub: FixtureRuntime, peer: string, ...frames: AccountTx[]): RoutedEntityInput => {
+export const forgedInput = (hub: FixtureRuntime, peer: string, ...frames: AccountTx[]): RoutedEntityInput => {
   const { currentFrame, state } = hubState(hub, hub.sourceEntityId).accounts.get(peer)!;
   hub.env.infrastructure!.observeOnlineEntityIds = ids => new Set(ids);
   return { entityId: hub.sourceEntityId, signerId: hub.sourceSignerId, entityTxs: frames.map(tx => ({ type: 'accountInput', data: {
@@ -237,6 +238,23 @@ const forgedInput = (hub: FixtureRuntime, peer: string, ...frames: AccountTx[]):
       prevFrameHash: currentFrame.stateHash || 'genesis', accountStateRoot: word('forged-root'), stateHash: word('forged-hash'),
     } },
   } })) };
+};
+/** Every way to be refused without a valid signature: a wrong height, a forged frame, contradicting locks and an unknown sender. */
+export const forgedBurst = (hub: FixtureRuntime, peer: string, size: number, strangers: readonly string[] = []): RoutedEntityInput => {
+  const forged = forgedInput(hub, peer, ...Array.from({ length: size }, (_, index): AccountTx => index % 4 === 0
+    ? forgedLock(BigInt(index + 1))
+    : { type: 'direct_payment', data: {
+      tokenId: 1, amount: BigInt(index + 1), route: [peer, hub.sourceEntityId], fromEntityId: peer, toEntityId: hub.sourceEntityId, deliveryMode: 'direct',
+    } }));
+  for (const [index, tx] of forged.entityTxs!.entries()) {
+    if (tx.type !== 'accountInput' || tx.data.kind !== 'ack_frame') throw new Error('FORGED_FRAME_KIND');
+    if (index % 4 === 1 || index % 4 === 2) {
+      tx.data.proposal.frame.height += index;
+      tx.data.proposal.frame.prevFrameHash = word('forged-parent');
+    }
+    if (index % 4 === 2) tx.data.fromEntityId = strangers[index % strangers.length] ?? peer;
+  }
+  return forged;
 };
 const forgedLock = (amount: bigint): AccountTx => ({ type: 'htlc_lock', data: {
   lockId: word('forged-lock'), hashlock: word('forged-lock'), tokenId: 1, amount, timelock: BigInt(TIMESTAMP + 100_000), revealBeforeHeight: 100,
@@ -298,8 +316,8 @@ const buildWork = (hub: FixtureRuntime, user: FixtureRuntime, targetUser: string
         positionId: 'forged', hubEntityId: hub.sourceEntityId, lenderEntityId: sourceUser, tokenId: 1, amount: 1n, termId: '1d', interestBps: 1,
       } })];
       case 'forgedLock': return [forgedInput(hub, sourceUser, forgedLock(10n))];
-      // One flush refuses eight; the ninth waits for the next one.
       case 'forgedNine': return [forgedInput(hub, sourceUser, ...Array.from({ length: 9 }, (_, index) => forgedPayment(BigInt(index + 1))))];
+      case 'forgedBurst': return [forgedBurst(hub, sourceUser, 40)];
       case 'contradictoryLocks': return [forgedInput(hub, sourceUser, forgedLock(10n), forgedLock(11n))];
       case 'forgedLockAndPayment': return [forgedInput(hub, sourceUser, forgedLock(10n), forgedPayment(1n))];
       case 'badPaymentAndCredit': {

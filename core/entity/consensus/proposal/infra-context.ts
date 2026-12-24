@@ -1,5 +1,5 @@
 import { resolveEntityProposalTimestamp } from './clock';
-import { MalformedEntityFrameInputError } from '../../tx/processing/invariant-errors';
+import { isRefusedInput, MalformedEntityFrameInputError } from '../../tx/processing/invariant-errors';
 import type { EntityInfraContext } from '../../../types/entity/infra-context';
 import type { EntityRuntimeContext } from '../../runtime-context';
 import type { EntityReplica } from '../../types';
@@ -55,19 +55,33 @@ export const replayEntityContextsInstalled = (env: EntityRuntimeContext): boolea
 export const proposalNeedsHtlcInfra = (state: EntityReplica['state'], txs: readonly EntityTx[]): boolean =>
   getEffectiveHtlcFrameTxs(state, txs).some(entityTxNeedsHtlcInfra);
 
-/** Keep the outcome of a failed attempt that replay could not derive from State. */
+/** The transactions that a refused attempt takes out, by position; empty when the failure names none of them. */
+export const refusedTxIndexes = (txs: readonly EntityTx[], error: MalformedEntityFrameInputError): number[] =>
+  txs.includes(error.frameTx as EntityTx)
+    ? txs.flatMap((tx, index) => tx === error.frameTx || isRefusedInput(tx, error.refusedInputs) ? [index] : [])
+    : [];
+
+/**
+ * Keep the outcome of a failed attempt that replay could not derive from State, one record for each
+ * transaction that it refused.
+ */
 export const recordFailedEntityProposal = (
   env: EntityRuntimeContext,
   replica: EntityReplica,
   txs: readonly EntityTx[],
   error: unknown,
 ): void => {
-  const rejectedIndex = error instanceof MalformedEntityFrameInputError ? txs.indexOf(error.frameTx as EntityTx) : -1;
-  if (rejectedIndex < 0) return;
-  env.infrastructure?.failedEntityProposals?.recorded.push({
-    entityId: replica.entityId, signerId: replica.signerId, height: replica.state.height + 1,
-    txCount: txs.length, rejectedIndex,
-  });
+  if (!(error instanceof MalformedEntityFrameInputError)) return;
+  let outside = txs.filter(tx => proposalNeedsHtlcInfra(replica.state, [tx])).length;
+  for (const [removed, index] of refusedTxIndexes(txs, error).entries()) {
+    // Replay runs the attempt itself once the rest reads State alone, and refuses the others there.
+    if (removed > 0 && outside === 0) return;
+    env.infrastructure?.failedEntityProposals?.recorded.push({
+      entityId: replica.entityId, signerId: replica.signerId, height: replica.state.height + 1,
+      txCount: txs.length - removed, rejectedIndex: index - removed,
+    });
+    if (proposalNeedsHtlcInfra(replica.state, txs.slice(index, index + 1))) outside -= 1;
+  }
 };
 
 /** Replay: when the journal says that this attempt failed, reject the same transaction without running it. */

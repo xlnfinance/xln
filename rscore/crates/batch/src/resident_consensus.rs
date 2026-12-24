@@ -326,6 +326,40 @@ pub struct ResidentPeerBase {
     pub is_taken: bool,
 }
 
+/// Judges the first input of every unknown Account before any work. Only the first row of an Account
+/// carries its policy, so after a refusal the next row of that stranger is its first.
+fn refuse_strangers(request: &EntityInboundRequest) -> Result<(), BatchError> {
+    let mut refused = BTreeMap::new();
+    let mut operation_indices = Vec::new();
+    let mut first_detail = None;
+    for row in &request.rows {
+        let Some(policy) = row
+            .genesis_policy
+            .as_ref()
+            .or_else(|| refused.get(&row.account_id).copied())
+        else {
+            continue;
+        };
+        match inbound_genesis_refusal(row.account_id, request.owner_entity_id, &row.input, policy) {
+            Some(detail) => {
+                refused.insert(row.account_id, policy);
+                operation_indices.push(row.operation_index);
+                first_detail.get_or_insert(detail);
+            }
+            None => {
+                refused.remove(&row.account_id);
+            }
+        }
+    }
+    match first_detail {
+        Some(detail) => Err(BatchError::InboundGenesisRefused {
+            operation_indices,
+            detail,
+        }),
+        None => Ok(()),
+    }
+}
+
 impl ResidentPeerBase {
     /// Whether this side can sign a frame of the peer at `height` now.
     pub fn takes(&self, height: u64) -> bool {
@@ -2502,17 +2536,7 @@ impl ResidentConsensusEngine {
             self.round_identity_added = None;
         }
         validate_operation_indices(&request.rows)?;
-        for row in &request.rows {
-            let refusal = row.genesis_policy.as_ref().and_then(|policy| {
-                inbound_genesis_refusal(row.account_id, request.owner_entity_id, &row.input, policy)
-            });
-            if let Some(detail) = refusal {
-                return Err(BatchError::InboundGenesisRefused {
-                    operation_index: row.operation_index,
-                    detail,
-                });
-            }
-        }
+        refuse_strangers(&request)?;
         let applied_count = request.rows.len();
         let mut grouped = BTreeMap::<AccountId, Vec<AccountInputRow>>::new();
         for row in request.rows {

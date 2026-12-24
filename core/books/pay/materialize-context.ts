@@ -2,7 +2,7 @@ import { hashHtlcSecret } from '../../protocol/htlc/utils';
 import { paymentRevealHeightDeltaBlocks } from '../../types/finance/payment';
 import { maxHtlcHorizonMs, maxInstantWindowMs } from '../../account/htlc-deadline';
 
-import { MalformedEntityFrameInputError } from '../../entity/tx/processing/invariant-errors';
+import { MalformedEntityFrameInputError, RefusedInputs } from '../../entity/tx/processing/invariant-errors';
 import { deriveDelta } from '../../account/utils';
 import { getAccountPerspective } from '../../account/state/perspective';
 import { accountInputProposal } from '../../account/consensus/flush';
@@ -485,6 +485,7 @@ const canonicalizeInboundEntries = (entries: OwnedInboundEntry[]): PreparedHtlcE
   const decorated = entries.map(owned => ({ key: preparedHtlcBindingKey(owned.entry.binding), ...owned }));
   decorated.sort((left, right) => compareStableText(left.key, right.key));
   const canonical: PreparedHtlcEntry[] = [];
+  const refused = new RefusedInputs();
   for (const { entry, ownerTx } of decorated) {
     const previous = canonical[canonical.length - 1];
     if (
@@ -495,16 +496,35 @@ const canonicalizeInboundEntries = (entries: OwnedInboundEntry[]): PreparedHtlcE
       canonical.push(entry);
       continue;
     }
-    if (!canonicalConsensusValuesEqual(previous, entry)) {
+    if (canonicalConsensusValuesEqual(previous, entry)) continue;
+    refused.judge(ownerTx.data, () => {
       const rejected = new MalformedEntityFrameInputError(
         ownerTx.type,
         `HTLC_PREPARED_BINDING_CONFLICT:${entry.binding.accountFrameHash}:${entry.binding.hashlock}`,
       );
       rejected.frameTx = ownerTx;
       throw rejected;
-    }
+    });
   }
+  refused.throwIfAny();
   return canonical;
+};
+
+/** Peer terms are judged once, for all inputs together; every later read of a binding meets the memo. */
+const refuseInvalidInboundBindings = (proposalTxs: readonly EntityTx[]): void => {
+  const refused = new RefusedInputs();
+  for (const tx of proposalTxs) {
+    const proposal = tx.type === 'accountInput' ? accountInputProposal(tx.data) : undefined;
+    if (tx.type !== 'accountInput' || !proposal) continue;
+    refused.judge(tx.data, () => {
+      for (const accountTx of proposal.frame.accountTxs) {
+        if (accountTx.type === 'htlc_lock' && accountTx.data.envelope !== undefined) {
+          inboundBindingWithContext(tx, proposal, accountTx);
+        }
+      }
+    });
+  }
+  refused.throwIfAny();
 };
 
 /**
@@ -591,6 +611,7 @@ export const materializeHtlcPreparedInfraContext = async (
   // Validate once, outside the attacker-controlled envelope loop, and fail loud.
   assertEntityEncryptionKeypair(input.entityEncryptionPublicKey, input.entityEncryptionPrivateKey);
   const effectiveInput = { ...input, proposalTxs: getEffectiveHtlcFrameTxs(input.state, input.proposalTxs) };
+  refuseInvalidInboundBindings(effectiveInput.proposalTxs);
   const inflight = inflightLayerPriming;
   if (inflight) await timePerfPhase('htlc.materialize.awaitPrime', () => inflight.done);
   // A fitted prefix of the candidate set is already covered by that pass.

@@ -66,6 +66,7 @@ const REAL_CLOCK_TEST_FILES = [
   'jurisdiction/watchers/drain/j-watcher-backlog-drain.test.ts',
   'security/watchtower/watchtower-rpc-last-resort.test.ts',
   'network/jurisdiction/wrapped-native-listing.test.ts',
+  'stand/evil-hub/evil-hub.test.ts',
 ];
 
 // These pools deliberately live until process exit. As in the owning Rust

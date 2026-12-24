@@ -88,6 +88,8 @@ export interface AccountAuthorityEntityStageCapability extends AccountAuthorityE
     input: import('../types/account').AccountInput,
   ): AccountAuthorityInboundPreState | undefined;
   beginEntityAccountFrame(request: AccountAuthorityFrameBeginRequest): Promise<void>;
+  /** The inputs of this Entity frame that the Account batch refused. None of them changed its Account. */
+  refusedAccountInputs?(): ReadonlySet<unknown>;
   executeEntityBooks(request: AccountAuthorityFrameBooksRequest): Promise<void>;
   recordAccountEnvelopeUpdate(
     accountId: string,

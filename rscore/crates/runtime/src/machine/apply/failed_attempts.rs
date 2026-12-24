@@ -10,10 +10,11 @@ use xln_rscore_entity_kernel::EntityConsensusConfig;
 use super::cross_j_commit_phase::CommitPhaseWorkSelection;
 use super::*;
 
-/// One refused transaction. It leaves the mempool, and the others are tried again.
+/// What one attempt refused. It leaves the mempool, and the others are tried again.
 #[derive(Debug)]
 pub(super) struct RefusedWork {
-    pub(super) index: usize,
+    /// Positions in the attempt, ascending.
+    pub(super) indices: Vec<usize>,
     pub(super) kind: &'static str,
     pub(super) detail: String,
 }
@@ -35,16 +36,22 @@ pub(super) fn context_error(
     work: &VecDeque<EntityPendingWork>,
     error: crate::FreshEntityContextError,
 ) -> AttemptError {
-    let crate::FreshEntityContextError::InboundHtlcConflict { row } = error else {
+    let crate::FreshEntityContextError::InboundHtlcConflict { rows } = &error else {
         return RuntimeMachineError::EntityContextMaterialization(error.to_string()).into();
     };
-    let mut rows = work
+    let account_rows = work
         .iter()
         .enumerate()
-        .filter(|(_, work)| matches!(work, EntityPendingWork::Account { .. }));
-    match rows.nth(row) {
-        Some((index, _)) => AttemptError::Refused(RefusedWork {
-            index,
+        .filter(|(_, work)| matches!(work, EntityPendingWork::Account { .. }))
+        .map(|(index, _)| index)
+        .collect::<Vec<_>>();
+    match rows
+        .iter()
+        .map(|row| account_rows.get(*row).copied())
+        .collect()
+    {
+        Some(indices) => AttemptError::Refused(RefusedWork {
+            indices,
             kind: "accountInput",
             detail: error.to_string(),
         }),
@@ -57,7 +64,12 @@ pub(super) fn reads_outside_state(
     board: &EntityConsensusConfig,
     work: &VecDeque<EntityPendingWork>,
 ) -> bool {
-    work.iter().any(|work| match work {
+    work.iter()
+        .any(|work| work_reads_outside_state(board, work))
+}
+
+fn work_reads_outside_state(board: &EntityConsensusConfig, work: &EntityPendingWork) -> bool {
+    match work {
         EntityPendingWork::Account { row, .. } => match &row.input.kind {
             AccountInputKind::AckFrame { frame, .. } => frame
                 .frame
@@ -67,7 +79,7 @@ pub(super) fn reads_outside_state(
             _ => false,
         },
         _ => !started_payments(board, work).is_empty(),
-    })
+    }
 }
 
 /// TS `getEffectiveHtlcFrameTxs`: the payments that one transaction starts.
@@ -218,26 +230,44 @@ impl FailedAttempts {
             )));
         }
         Ok(Some(RefusedWork {
-            index,
+            indices: vec![index],
             kind: "journal",
             detail: "ENTITY_PROPOSAL_REJECTED_IN_JOURNAL".into(),
         }))
     }
 
+    /// One record for each transaction that the attempt refused, as TS `recordFailedEntityProposal`.
     pub(super) fn record(
         &mut self,
         key: &RuntimeEntityKey,
         height: u64,
-        tx_count: usize,
-        rejected_index: usize,
+        board: &EntityConsensusConfig,
+        work: &VecDeque<EntityPendingWork>,
+        refused: &[usize],
     ) {
-        self.recorded.push(FailedEntityProposal {
-            entity_id: key.entity_id,
-            signer_id: key.signer_id.clone(),
-            height,
-            tx_count: tx_count as u64,
-            rejected_index: rejected_index as u64,
-        });
+        let mut outside = work
+            .iter()
+            .filter(|work| work_reads_outside_state(board, work))
+            .count();
+        for (removed, index) in refused.iter().enumerate() {
+            // Replay runs the attempt itself once the rest reads State alone, and refuses the others there.
+            if removed > 0 && outside == 0 {
+                return;
+            }
+            self.recorded.push(FailedEntityProposal {
+                entity_id: key.entity_id,
+                signer_id: key.signer_id.clone(),
+                height,
+                tx_count: (work.len() - removed) as u64,
+                rejected_index: (index - removed) as u64,
+            });
+            if work
+                .get(*index)
+                .is_some_and(|work| work_reads_outside_state(board, work))
+            {
+                outside -= 1;
+            }
+        }
     }
 
     pub(super) fn recorded_count(&self) -> usize {

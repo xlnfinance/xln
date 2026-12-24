@@ -51,9 +51,9 @@ pub enum FreshEntityContextError {
     HtlcInfrastructureInvalid(String),
     #[error("RRS_FRESH_CONTEXT_HTLC_ACCOUNT_READ:{0}")]
     HtlcAccountRead(String),
-    /// Two different locks for one Account frame and hashlock: the frame of this input row is at fault.
-    #[error("HTLC_PREPARED_BINDING_CONFLICT:row={row}")]
-    InboundHtlcConflict { row: usize },
+    /// Two different locks for one Account frame and hashlock: the frames of these input rows are at fault.
+    #[error("HTLC_PREPARED_BINDING_CONFLICT:rows={rows:?}")]
+    InboundHtlcConflict { rows: Vec<usize> },
     #[error(transparent)]
     Htlc(#[from] PreparedContextError),
     #[error(transparent)]

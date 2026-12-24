@@ -68,7 +68,7 @@ import { cumulativeMarksToPhases, snapshotPerfPhases } from '../../../support/pe
 import { assertHtlcPreparedInfraContext, startInboundLayerPriming } from '../../../books/pay/materialize-context';
 import { requireEntityEncryptionPrivateKey } from '../../auth/crypto';
 import { assertEntityInfraContextAuthority } from '../frame/infra-context-validation';
-import { proposalNeedsHtlcInfra, recordFailedEntityProposal, repeatFailedEntityProposal } from './infra-context';
+import { proposalNeedsHtlcInfra, recordFailedEntityProposal, refusedTxIndexes, repeatFailedEntityProposal } from './infra-context';
 import { collectBoardHashes } from '../authority/account-envelopes';
 import { getActivatedFrameConfig, getFrameAuthorityState, getNextAuthority } from '../authority/board-activation';
 import { finalizeCommitNotification } from '../commit/finalization';
@@ -737,11 +737,26 @@ const buildEntityProposal = async (
   return prepared ? certifyEntityProposal(context, selection, prepared, profile) : null;
 };
 
+/** Take the refused transactions out of the attempt; the next one is built from the others. */
+const removeRefusedTxs = (selection: EntityProposalSelection, refused: ReadonlySet<EntityTx>): void => {
+  const required = selection.requiredTxPrefixCount;
+  if (required !== undefined) {
+    selection.requiredTxPrefixCount = selection.proposalTxs.slice(0, required).filter(tx => !refused.has(tx)).length;
+  }
+  selection.proposalTxs = selection.proposalTxs.filter(tx => !refused.has(tx));
+  // The byte meter indexes prefixes of the list it was built for.
+  const { wirePrefixMeter: _staleMeter, ...remainingSelection } = selection.proposalSelection;
+  selection.proposalSelection = remainingSelection;
+};
+
 /**
- * Proposing straight from the mempool: one rejected tx (a peer's invalid
+ * Proposing straight from the mempool: a rejected tx (a peer's invalid
  * certified output, a stale command) must not poison every other tx batched
- * into the same frame — evict exactly that tx and rebuild. Invariant failures
- * keep propagating; only `reject`-disposition frame rejections are evicted.
+ * into the same frame. One attempt takes out all the Account inputs it refused,
+ * so a peer's burst costs one rebuild and the honest Accounts go on in the same
+ * flush. A refused input never changed its Account, so the frame has the bytes
+ * it would have without them. Invariant failures keep propagating; only
+ * `reject`-disposition frame rejections are evicted.
  * The frame prefix is cut before apply (LIMITS.MAX_ENTITY_FRAME_TXS and the
  * canonical byte budget); a frame that still outgrows a byte bound after apply
  * halts, so live and replay derive the same frame from the same FIFO.
@@ -751,40 +766,49 @@ const buildEntityProposalEvictingRejected = async (
   selection: EntityProposalSelection,
   profile: ProposalProfile,
 ): Promise<CertifiedEntityProposal | null> => {
-  // Each round evicts one tx and the last one is rethrown, so the initial
-  // length bounds the loop. Re-reading the shrinking length here stopped after
-  // floor(n/2)+1 evictions and halted with honest txs still untried.
+  // Each round evicts at least one tx and the last one is rethrown, so the
+  // initial length bounds the loop. Re-reading the shrinking length here
+  // stopped after floor(n/2)+1 evictions and halted with honest txs untried.
   const maxRounds = selection.proposalTxs.length;
+  const refusedInputs = new Set<unknown>();
   for (let round = 0; round <= maxRounds; round += 1) {
     try {
       return await buildEntityProposal(context, selection, profile);
     } catch (error) {
       if (!(error instanceof MalformedEntityFrameInputError) || error.frameTx === undefined) throw error;
-      const rejectedTx = error.frameTx as EntityTx;
-      const rejectedIndex = selection.proposalTxs.indexOf(rejectedTx);
-      const inMempool = context.workingReplica.mempool.includes(rejectedTx);
-      const required = selection.requiredTxPrefixCount;
+      const refused = refusedTxIndexes(selection.proposalTxs, error).flatMap(index => selection.proposalTxs[index] ?? []);
+      const last = refused.at(-1);
+      const queue = new Set(context.workingReplica.mempool);
+      if (!last || refused.some(tx => !queue.has(tx))) throw error;
       // The Runtime-required atomic cross-J input is rejected by its pair's
       // atomic path, never dropped from under it here.
-      const isRequired = required !== undefined && rejectedIndex === required - 1;
-      if (rejectedIndex < 0 || !inMempool || isRequired || selection.proposalTxs.length === 1) throw error;
+      const required = selection.proposalTxs[(selection.requiredTxPrefixCount ?? 0) - 1];
+      if (required && refused.includes(required)) {
+        error.frameTx = required;
+        throw error;
+      }
+      for (const tx of refused) if (tx.type === 'accountInput') refusedInputs.add(tx.data);
+      if (refused.length === selection.proposalTxs.length) {
+        // The flush leaves no frame. What the peers sent leaves the queue at once: a retry would refuse it again.
+        error.frameTx = last;
+        error.refusedInputs = refusedInputs;
+        throw error;
+      }
       entityLog.warn('proposal.tx_evicted', {
         entity: shortId(context.workingReplica.entityId),
         txType: error.txType,
         rejection: error.rejection,
-        remaining: selection.proposalTxs.length - 1,
+        evicted: refused.length,
+        remaining: selection.proposalTxs.length - refused.length,
       });
-      context.workingReplica.mempool = context.workingReplica.mempool.filter(tx => tx !== rejectedTx);
-      if (rejectedTx.type === 'entityCommand') {
+      const evicted = new Set(refused);
+      context.workingReplica.mempool = context.workingReplica.mempool.filter(tx => !evicted.has(tx));
+      if (last.type === 'entityCommand') {
         context.candidateEffects.push(
-          ...commandRefusedEvents(context.workingReplica.entityId, rejectedTx, error.rejection),
+          ...commandRefusedEvents(context.workingReplica.entityId, last, error.rejection),
         );
       }
-      selection.proposalTxs = selection.proposalTxs.filter(tx => tx !== rejectedTx);
-      if (required !== undefined && rejectedIndex < required - 1) selection.requiredTxPrefixCount = required - 1;
-      // The byte meter indexes prefixes of the list it was built for.
-      const { wirePrefixMeter: _staleMeter, ...remainingSelection } = selection.proposalSelection;
-      selection.proposalSelection = remainingSelection;
+      removeRefusedTxs(selection, evicted);
     }
   }
   throw new Error('ENTITY_PROPOSAL_EVICTION_LOOP_EXHAUSTED');

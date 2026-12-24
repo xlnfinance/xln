@@ -721,7 +721,7 @@ fn a_frame_without_the_activation_processes_the_counterparty_row_normally() {
         None,
     );
     assert!(
-        matches!(&refused, Err(ResidentEntityError::InboundAdmissionRejected { row_index: 0, detail })
+        matches!(&refused, Err(ResidentEntityError::InboundAdmissionRejected { row_index: 0, detail, .. })
             if detail == "BoardHankoRefreshRejected:ACCOUNT_BOARD_HANKO_REFRESH_HEIGHT_MISMATCH:1:0"),
         "the activation check passed; only the Account frame height rejects: {:?}",
         refused.err()

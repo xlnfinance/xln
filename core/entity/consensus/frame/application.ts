@@ -386,7 +386,13 @@ const applyRegularEntityTx = async (
     ...(context.activatedBoard ? { activatedBoard: context.activatedBoard } : {}),
   });
   if (result.skippedError) {
-    throw new MalformedEntityFrameInputError(String(tx.type), result.skippedError);
+    const refusal = new MalformedEntityFrameInputError(String(tx.type), result.skippedError);
+    // The Account batch judged every input of this frame at once, so its first refusal names them all.
+    const refusedInputs = tx.type === 'accountInput'
+      ? context.env.accountAuthorityEntityStage?.refusedAccountInputs?.()
+      : undefined;
+    if (refusedInputs) refusal.refusedInputs = refusedInputs;
+    throw refusal;
   }
 
   let nextState = result.newState;

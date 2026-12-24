@@ -81,8 +81,8 @@ fn collect_frame(
     }
 }
 
-/// An identical repeat is the same fact. The first contradiction in key order names its input row,
-/// as TS `canonicalizeInboundEntries` does.
+/// An identical repeat is the same fact. Every contradiction names its input row, as TS
+/// `canonicalizeInboundEntries` does.
 pub(super) fn collect_inputs(
     request: &EntityInfraMaterializeRequest<'_>,
 ) -> Result<Vec<(usize, HtlcMaterializeInput)>, FreshEntityContextError> {
@@ -98,16 +98,18 @@ pub(super) fn collect_inputs(
         rows.resize(output.len(), row);
     }
     let mut first = BTreeMap::new();
-    let mut conflicts = BTreeMap::new();
+    let mut conflicts = BTreeSet::new();
     for (input, row) in output.iter().zip(&rows) {
         let binding = &input.binding;
         let key = (&binding.account_frame_hash, &binding.hashlock);
         if first.entry(key).or_insert(binding) != &binding {
-            conflicts.entry(key).or_insert(*row);
+            conflicts.insert(*row);
         }
     }
-    if let Some(row) = conflicts.into_values().next() {
-        return Err(FreshEntityContextError::InboundHtlcConflict { row });
+    if !conflicts.is_empty() {
+        return Err(FreshEntityContextError::InboundHtlcConflict {
+            rows: conflicts.into_iter().collect(),
+        });
     }
     Ok(rows.into_iter().zip(output).collect())
 }

@@ -125,10 +125,10 @@ pub enum BatchError {
         account_id: AccountId,
         detail: String,
     },
-    /// A stranger's first input is refused: its sender's fault, never ours.
-    #[error("RSCORE_BATCH_INBOUND_GENESIS_REFUSED:row={operation_index}:{detail}")]
+    /// The first inputs of strangers are refused: their senders' fault, never ours. The detail is of the first one.
+    #[error("RSCORE_BATCH_INBOUND_GENESIS_REFUSED:rows={operation_indices:?}:{detail}")]
     InboundGenesisRefused {
-        operation_index: u64,
+        operation_indices: Vec<u64>,
         detail: String,
     },
     #[error("RSCORE_BATCH_ENTITY_HEAD_ROOT:{actual}:base={base}:candidate={candidate}")]

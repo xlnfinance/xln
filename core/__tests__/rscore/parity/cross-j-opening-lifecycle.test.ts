@@ -34,7 +34,14 @@ test('two orders with room for one open exactly one on both Hubs', async () => {
 }, 15_000);
 
 test('derived work and due J ranges take the stored frames', async () => {
-  expect(`${safeStringify(await executeJRangeVector(), 2)}\n`).toBe(fixture('j-range-v1.json'));
+  const actual = await executeJRangeVector();
+  expect(`${safeStringify(actual, 2)}\n`).toBe(fixture('j-range-v1.json'));
+  // Forged frames leave no byte behind: the honest work commits the frame that it commits alone.
+  const committed = (name: string) => {
+    const { entityFrames, canonicalRuntimeStateHash, outbox } = actual.cases.find(row => row.name === name)!.frames[0]!;
+    return { entityFrames, canonicalRuntimeStateHash, outbox };
+  };
+  expect(committed('a burst of forged frames is refused beside honest work')).toEqual(committed('a lost frame is sent again'));
 }, 60_000);
 
 const FIXTURES = join(import.meta.dir, '../../../../rscore/fixtures/cross-j-entity-kinds');

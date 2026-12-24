@@ -223,9 +223,12 @@ impl CommitPhaseWorkSelection {
     }
 
     /// The queue after a flush that refused everything it tried. A flush without a frame leaves no
-    /// trace, so only its last refusal counts, and the next one tries the others again.
+    /// trace, so of the commands only its last refusal counts, and the next one tries the others again.
+    /// What the peers sent leaves at once: a retry would refuse it again, at the cost of a whole round each.
     pub(super) fn into_retry(mut self) -> VecDeque<EntityPendingWork> {
         self.refused.pop_back();
+        self.refused
+            .retain(|(_, work)| !matches!(work, EntityPendingWork::Account { .. }));
         self.deferred.extend(self.refused);
         self.deferred
             .make_contiguous()

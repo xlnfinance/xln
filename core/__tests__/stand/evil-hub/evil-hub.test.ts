@@ -419,6 +419,32 @@ test('h: a credit or a payment that the Hub takes for itself changes nothing', a
   expect([account(person, hub).currentFrame.stateHash, money().total]).toEqual([stateHash, MINE]);
 }, LIMIT);
 
+test('i: a thousand invalid frames are refused one by one, and an honest payment still arrives', async () => {
+  const { person, other, hub, account, money, snapshot, signFrame, sendAccountInput, until, agrees } = stand;
+  const honest = await signFrame(snapshot(), [{ type: 'direct_payment', data: {
+    tokenId: USDC, amount: 5n, route: [person.id], fromEntityId: hub.id, toEntityId: person.id, deliveryMode: 'direct' } }]);
+  if (honest.kind !== 'ack_frame') throw new Error('FRAME_KIND');
+  const { stateHash } = account(person, hub).currentFrame;
+  for (let index = 0; index < 1_000; index += 1) {
+    const bad = structuredClone(honest);
+    const { frame } = bad.proposal;
+    if (index % 5 === 0) frame.height += index + 1;
+    if (index % 5 === 1) frame.accountStateRoot = `0x${index.toString(16).padStart(64, '0')}`;
+    if (index % 5 === 2) bad.proposal.frameHanko = `0x${'00'.repeat(index)}`;
+    if (index % 5 === 3) frame.prevFrameHash = `0x${index.toString(16).padStart(64, 'f')}`;
+    if (index % 5 === 4) frame.accountTxs = [{ type: 'no_such_work', data: { index } } as never];
+    // Some carry a valid signature of the Hub, but none of those is the next frame.
+    if (index % 100 === 50) await stand.payFromHub(other, 1_000n);
+    sendAccountInput(index % 2 || index % 5 === 1 || index % 5 === 2 ? bad : await stand.resign(bad, txs => txs));
+  }
+  // The other Account of the same Hub works through it.
+  await until('ten payments to the other customer', () => agrees(other) && money(other).total === 10_000n);
+  expect([account(person, hub).currentFrame.stateHash, money().total, account(person, hub).status]).toEqual([stateHash, MINE, 'active']);
+  await payOther(usdc(10));
+  await until('an honest payment', () => agrees(person) && money(other).total === usdc(10) + 10_000n);
+  expect(money().total).toBe(usdc(90));
+}, LIMIT);
+
 test('i: a next frame that the Hub signed over a false state starts the dispute of the person, who gets everything', async () => {
   const { person, hub, account, snapshot, signFrame, sendAccountInput, resign, until, passTime } = stand;
   const bad = await signFrame(snapshot(), [{ type: 'direct_payment', data: {

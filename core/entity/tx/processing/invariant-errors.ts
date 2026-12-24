@@ -9,12 +9,45 @@ export class MalformedEntityFrameInputError extends FailureDispositionError {
   readonly rejection: string;
   /** Top-level frame transaction that failed; a local proposer may evict it and retry. */
   frameTx?: unknown;
+  /** Every Account input that this attempt refused, `frameTx` included: they leave the queue together. */
+  refusedInputs?: ReadonlySet<unknown>;
 
   constructor(txType: string, rejection: string) {
     super('reject', rejection, `ENTITY_FRAME_TX_FAILED: type=${txType} error=${rejection}`);
     this.name = 'MalformedEntityFrameInputError';
     this.txType = txType;
     this.rejection = rejection;
+  }
+}
+
+export const isRefusedInput = (
+  tx: Readonly<{ type: string; data?: unknown }>,
+  refused: ReadonlySet<unknown> | undefined,
+): boolean => tx.type === 'accountInput' && refused?.has(tx.data) === true;
+
+/**
+ * The Account inputs one attempt refuses. A rebuild for each of them let a customer hold a Hub
+ * with a burst of bad frames, so the attempt judges them all and then stops once.
+ */
+export class RefusedInputs {
+  readonly inputs = new Set<unknown>();
+  private first: MalformedEntityFrameInputError | undefined;
+
+  /** Any other failure is not the sender's fault and passes through. */
+  judge(input: unknown, check: () => void): void {
+    try {
+      check();
+    } catch (error) {
+      if (!(error instanceof MalformedEntityFrameInputError)) throw error;
+      this.first ??= error;
+      this.inputs.add(input);
+    }
+  }
+
+  throwIfAny(): void {
+    if (!this.first) return;
+    this.first.refusedInputs = this.inputs;
+    throw this.first;
   }
 }
 

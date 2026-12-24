@@ -656,7 +656,8 @@ fn reject_user_invalid_financial_control_typed_reject() {
 }
 
 /// A refused ACK changes no Account and names its exact row, so the Runtime
-/// evicts one peer transaction instead of halting.
+/// evicts one peer transaction instead of halting. One round names every row it
+/// refuses: a round for each of them let one customer hold the Hub.
 #[test]
 fn standalone_ack_rejection_is_a_typed_eviction() {
     let hub = entity(&identity(HUB_SIGNER));
@@ -675,14 +676,14 @@ fn standalone_ack_rejection_is_a_typed_eviction() {
         &mut accounts,
         &hub,
         state,
-        vec![ack_row(&hub, &peer)],
+        vec![ack_row(&hub, &peer); 3],
         vec![local(chat("healthy neighbour tx"))],
     );
     assert!(
         matches!(
             &refused,
-            Err(ResidentEntityError::InboundAdmissionRejected { row_index: 0, detail })
-                if detail.starts_with("AckRejected:")
+            Err(ResidentEntityError::InboundAdmissionRejected { row_index: 0, detail, with_rows })
+                if detail.starts_with("AckRejected:") && with_rows == &[1, 2]
         ),
         "{:?}",
         refused.err()
@@ -751,6 +752,26 @@ fn a_strangers_bad_first_input_is_evicted_and_the_next_round_runs() {
         );
         assert_eq!(accounts.accounts_root(), root_before);
     }
+    // Only the first row of a stranger carries the policy; the second becomes its first.
+    let mut other = without_frame();
+    other.account_id = AccountId::from_bytes([0xa1; 32]);
+    other.input.envelope.from_entity_id = [0xa1; 32];
+    let refused = run_round(
+        &mut accounts,
+        &hub,
+        state.clone(),
+        vec![without_frame(), ack_row(&hub, &stranger), other],
+        Vec::new(),
+    );
+    assert!(
+        matches!(
+            &refused,
+            Err(ResidentEntityError::InboundAdmissionRejected { row_index: 0, with_rows, .. })
+                if with_rows == &[1, 2]
+        ),
+        "{:?}",
+        refused.err()
+    );
     run_round(
         &mut accounts,
         &hub,

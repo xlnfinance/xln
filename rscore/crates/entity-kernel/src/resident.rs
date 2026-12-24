@@ -324,8 +324,13 @@ fn commit_book_stage(
 
 #[derive(Debug, Error)]
 pub enum ResidentEntityError {
+    /// `row_index` is the refused row that `detail` describes, `with_rows` the others of the same round.
     #[error("ENTITY_INBOUND_ADMISSION_REJECTED:row={row_index}:{detail}")]
-    InboundAdmissionRejected { row_index: usize, detail: String },
+    InboundAdmissionRejected {
+        row_index: usize,
+        detail: String,
+        with_rows: Vec<usize>,
+    },
     #[error("ENTITY_OUTER_COMMAND_REJECTED:operation={operation_index}:{kind}:{detail}")]
     LocalCommandRejected {
         operation_index: usize,
@@ -431,24 +436,27 @@ fn rejected_inbound_verdict(verdict: &AccountInputVerdict) -> Option<(&'static s
     }
 }
 
-/// The first of a peer's rows the Account stage refused, by its position in
-/// `EntityInboundRequest::rows`. It ends the round before any Entity work: the
-/// Runtime evicts exactly that parent `accountInput` transaction and rebuilds
-/// the frame, like TS `buildEntityProposalEvictingRejected`.
+/// The rows the Account stage refused, by their positions in
+/// `EntityInboundRequest::rows`. They end the round before any Entity work: the
+/// Runtime evicts exactly their parent `accountInput` transactions and rebuilds
+/// the frame once, like TS `buildEntityProposalEvictingRejected`. A round for
+/// each of them let one customer hold the Hub with a burst of bad frames.
 /// A faulted transition leaves the same way: its Account never changed, and a
 /// peer must not be able to stop the Hub with one input.
 fn refuse_rejected_inbound_input(
     rows: &[xln_rscore_batch::AccountInputResult],
 ) -> Result<(), ResidentEntityError> {
-    for (row_index, row) in rows.iter().enumerate() {
-        if let Some((verdict, reason)) = rejected_inbound_verdict(&row.verdict) {
-            return Err(ResidentEntityError::InboundAdmissionRejected {
-                row_index,
-                detail: format!("{verdict}:{reason}"),
-            });
-        }
-    }
-    Ok(())
+    let mut refused = rows.iter().enumerate().filter_map(|(index, row)| {
+        rejected_inbound_verdict(&row.verdict).map(|refusal| (index, refusal))
+    });
+    let Some((row_index, (verdict, reason))) = refused.next() else {
+        return Ok(());
+    };
+    Err(ResidentEntityError::InboundAdmissionRejected {
+        row_index,
+        detail: format!("{verdict}:{reason}"),
+        with_rows: refused.map(|(index, _)| index).collect(),
+    })
 }
 
 /// Runtime-owned facts that surround one Entity transition. Account state is
@@ -1727,6 +1735,11 @@ fn refuse_input_after_status_change(
         return Err(ResidentEntityError::InboundAdmissionRejected {
             row_index: start + index,
             detail,
+            with_rows: refused
+                .keys()
+                .map(|row| usize::try_from(*row))
+                .collect::<Result<_, _>>()
+                .map_err(|_| ResidentEntityError::OperationPlan("ACCOUNT_INDEX_OVERFLOW".into()))?,
         });
     }
     Ok(())
@@ -1909,6 +1922,7 @@ fn inbound_transition_error(error: EntityKernelError) -> ResidentEntityError {
             ResidentEntityError::InboundAdmissionRejected {
                 row_index: position,
                 detail,
+                with_rows: Vec::new(),
             }
         }
         error => ResidentEntityError::Entity(error),
@@ -4016,14 +4030,18 @@ fn apply_resident_entity_round_core_attempt(
     );
     let mut inbound = match inbound {
         Err(BatchError::InboundGenesisRefused {
-            operation_index,
+            operation_indices,
             detail,
         }) => {
+            let mut with_rows = operation_indices
+                .into_iter()
+                .map(usize::try_from)
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|_| ResidentEntityError::OperationPlan("ACCOUNT_INDEX_OVERFLOW".into()))?;
             return Err(ResidentEntityError::InboundAdmissionRejected {
-                row_index: usize::try_from(operation_index).map_err(|_| {
-                    ResidentEntityError::OperationPlan("ACCOUNT_INDEX_OVERFLOW".into())
-                })?,
+                row_index: with_rows.remove(0),
                 detail: format!("ACCOUNT_INPUT_FRAME_GENESIS_INVALID:{detail}"),
+                with_rows,
             });
         }
         inbound => inbound?,
@@ -5134,6 +5152,7 @@ fn apply_resident_entity_round_core_attempt(
                             detail: format!(
                                 "ACCOUNT_MEMPOOL_ADMISSION_REJECTED:{account}:{tx_index}:{maximum}"
                             ),
+                            with_rows: Vec::new(),
                         }
                     }
                     None => {

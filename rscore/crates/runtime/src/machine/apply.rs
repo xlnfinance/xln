@@ -1348,7 +1348,7 @@ fn prepare_entity_prefix<'a>(
                 )
                 .map_err(|error| {
                     AttemptError::Refused(RefusedWork {
-                        index,
+                        indices: vec![index],
                         kind: "entityCommand",
                         detail: error.to_string(),
                     })
@@ -4855,28 +4855,35 @@ fn apply_entity_group(
                     ..
                 }),
             ) => {
-                let (work_index, kind, detail) = match error {
+                let (work_indices, kind, detail) = match error {
                     xln_rscore_entity_kernel::ResidentEntityError::LocalCommandRejected {
                         operation_index,
                         kind,
                         detail,
                     } => (
-                        selected.operation_work_indices.get(operation_index),
+                        selected
+                            .operation_work_indices
+                            .get(operation_index)
+                            .map(|index| vec![*index]),
                         kind,
                         detail,
                     ),
                     xln_rscore_entity_kernel::ResidentEntityError::InboundAdmissionRejected {
                         row_index,
                         detail,
+                        with_rows,
                     } => (
-                        selected.row_work_indices.get(row_index),
+                        BTreeSet::from_iter(with_rows.into_iter().chain([row_index]))
+                            .into_iter()
+                            .map(|row| selected.row_work_indices.get(row).copied())
+                            .collect(),
                         "accountInput",
                         detail,
                     ),
                     _ => unreachable!("matched typed reject"),
                 };
                 break 'attempt RefusedWork {
-                    index: *work_index.ok_or(RuntimeMachineError::InputCountOverflow)?,
+                    indices: work_indices.ok_or(RuntimeMachineError::InputCountOverflow)?,
                     kind,
                     detail,
                 };
@@ -4924,14 +4931,17 @@ fn apply_entity_group(
                 failed_attempts.record(
                     &group_key,
                     next_entity_height,
-                    commit_phase_work.selected.len(),
-                    refused.index,
+                    &slot.replica.entity_consensus.state.authority.config,
+                    &commit_phase_work.selected,
+                    &refused.indices,
                 );
             }
-            commit_phase_work.refuse_selected(refused.index)?;
+            for (removed, index) in refused.indices.iter().enumerate() {
+                commit_phase_work.refuse_selected(index - removed)?;
+            }
             eprintln!(
-                "RSCORE_ENTITY_OUTER_COMMAND_EVICTED:entity={}:work={}:{}:{}",
-                slot.state.entity.entity_id, refused.index, refused.kind, refused.detail
+                "RSCORE_ENTITY_OUTER_COMMAND_EVICTED:entity={}:work={:?}:{}:{}",
+                slot.state.entity.entity_id, refused.indices, refused.kind, refused.detail
             );
             // A local command is refused whole, with the J range it took, and
             // leaves no trace; older queued work was never part of it.
