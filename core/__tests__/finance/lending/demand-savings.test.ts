@@ -166,6 +166,26 @@ for (const saverIsLeft of [true, false]) {
   });
 }
 
+test.each([true, false])('a close after seconds records the sum that was paid, not the year that the bank allowed, saver left=%s', async saverIsLeft => {
+  const account = await funded(saverIsLeft);
+  const [lenderEntityId, hubEntityId] = saverIsLeft ? [SAVER, BANK] : [BANK, SAVER];
+  const position = { positionId: POSITION, hubEntityId, lenderEntityId };
+  expect((await applyAccountTxToMutableReplica(account, { type: 'lending_close_request', data: position }, saverIsLeft, 4_000)).ok).toBe(true);
+  const amount = lendingMaximumAmount(claimOf(account));
+  expect(amount).toBe(10_500n);
+  const paid = await applyAccountTxToMutableReplica(
+    account, { type: 'lending_close_payout', data: { ...position, tokenId: 1, amount } }, !saverIsLeft, 5_000,
+  );
+  expect(paid.ok).toBe(true);
+  expect(account.state.deltas.get(1)?.offdelta).toBe(0n);
+  // This replica belongs to the left side: the saver reads 100.00 back, and the bank has no such row.
+  expect(paid.candidateEffects ?? []).toEqual(saverIsLeft ? [{
+    kind: 'runtimeEvent',
+    eventName: 'LendingSettled',
+    data: { entityId: SAVER, counterpartyId: BANK, txType: 'lending_close_payout', orderId: POSITION, tokenId: 1, amount: 10_000n },
+  }] : []);
+});
+
 test('demand renewal cannot enlarge unsecured exposure above the accepted risk', async () => {
   const account = makeAccount(SAVER, BANK);
   putTestAccountDelta(account, {
