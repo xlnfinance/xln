@@ -474,17 +474,18 @@ test(
       await expect.poll(() => unsignedBoardEvents(page, entityId), { timeout: 15_000 }).toContain('ReserveUpdated');
       await page.goto('/');
       await unlock(page, mac.passphrase);
-      await expect(page.getByTestId('home-entity-id')).toHaveText(mac.entityId, { timeout: 12_000 });
+      // A wallet opens where its owner left it: here in the company. The personal wallet next to it works at once.
+      await expect(page.getByTestId('home-entity-id')).toHaveText(entityId, { timeout: 12_000 });
+      await openOrganization(page, mac.entityId);
+      await expect(page.getByTestId('home-entity-id')).toHaveText(mac.entityId);
       await expect(page.getByTestId('home-pay')).toBeEnabled({ timeout: 10_000 });
       await flowStep('The device returns.');
       // It returns, and both sign again.
       await phone.goto('/');
       await unlock(phone, mobile.passphrase);
-      await expect(phone.getByTestId('home-entity-id')).toHaveText(mobile.entityId, { timeout: 12_000 });
-      for (const device of [page, phone]) {
-        await openOrganization(device, entityId);
-        await openOwnership(device);
-      }
+      await expect(phone.getByTestId('home-entity-id')).toHaveText(entityId, { timeout: 12_000 });
+      await openOrganization(page, entityId);
+      for (const device of [page, phone]) await openOwnership(device);
       await decideTogether(phone, page, 'Approve the first budget');
       await expect.poll(async () => (await boardHead(phone, entityId))?.reserve).toBe('2000000');
 
