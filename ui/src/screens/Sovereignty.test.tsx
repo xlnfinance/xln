@@ -16,6 +16,7 @@ test('the notice about the backup follows the wallet, not the card as the page s
       head: { appendChild: () => {} },
       createElement: () => ({ rel: '', href: '' }),
       querySelector: () => ({ getAttribute: () => 'yes' }),
+      querySelectorAll: () => [],
     },
   });
   // Only the bundler knows the address of the worker file.
