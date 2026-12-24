@@ -87,7 +87,7 @@ export function Observers({ entityId, signerId, directors, observers, confirmed,
 						/>
 					</label>
 					<p className="note" style={{ margin: 0 }}>
-						People find this address in their own wallet under Ownership → Board → Signer.
+						People find this address in their own wallet under Companies → Board → Signer.
 						An observer can read everything. After a removal the device gets nothing new, but it keeps what it has.
 					</p>
 					<button

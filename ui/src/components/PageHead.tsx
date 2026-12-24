@@ -43,4 +43,4 @@ export function PageHead({
 }
 
 export const HOME = { label: 'Home', to: '/' } as const;
-export const MANAGE = { label: 'Manage', to: '/manage' } as const;
+export const MANAGE = { label: 'Accounts', to: '/manage' } as const;

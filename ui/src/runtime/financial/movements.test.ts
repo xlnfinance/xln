@@ -189,7 +189,7 @@ test('a move out of an account that the Runtime ended says where the money is', 
   expect(money([refused(9, 'already_submitted'), move('first', 7)])).toEqual([['first', 'failed', 'stopped in reserve']]);
   // The open settlement can wait in the person's own batch, and then only the person ends the wait.
   const [second] = walletMovements([refused(9, 'workspace_exists'), move('second', 9)], 'self', ['hub']);
-  expect(second?.detail).toContain('press Sign & send there');
+  expect(second?.detail).toContain('press Sign and send there');
 });
 
 test('a settlement that ended with one hub leaves the withdrawal from another hub alone', () => {

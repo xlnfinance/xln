@@ -137,7 +137,7 @@ export function DeviceInvitation({ entityId, signerId }: { entityId: string; sig
       {invitation ? (
         <>
           <p className="note">
-            On that device open Ownership → Join an organization and scan this code. Keep both wallets open until that
+            On that device open Companies → Join an organization and scan this code. Keep both wallets open until that
             device has the full state.
           </p>
           <Transfer value={invitation} title="Device invitation" id="board-device-invite" />
@@ -424,7 +424,7 @@ export function InviteBoard({
       ) : (
         <>
           <p className="note">
-            On the other device open Ownership → Join an organization. Approval expires at{' '}
+            On the other device open Companies → Join an organization. Approval expires at{' '}
             {new Date(approval.request.expiresAt).toLocaleTimeString()}.
           </p>
           <Transfer value={JSON.stringify(approval.request)} title="Board request" id="formation-request-value" />

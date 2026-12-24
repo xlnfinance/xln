@@ -2,6 +2,7 @@ import { flowStep } from '../../tests/utils/flow/recorder.mts';
 import { expect, type Page, type Request } from '@playwright/test';
 import type { RuntimeAdapterViewFrame, RuntimeReplica, XLNModule } from '../../core/node/api/public/runtime-module';
 import type { RuntimeAdapter } from '../../core/node/api/runtime-adapter/types';
+import { openSection } from './wallet-ui';
 
 type DebugWindow = Window & {
   __xln?: {
@@ -193,8 +194,7 @@ export async function faucet(page: Page, kind: 'gas' | 'reserve', amount: string
 
 export async function fundCollateral(page: Page, hubId: string): Promise<void> {
   await flowStep('Get gas and 100 USDC on the chain and lock it as collateral in the Account.');
-  await page.getByTestId('nav-manage').locator('visible=true').first().click();
-  await page.getByTestId('manage-assets').click();
+  await openSection(page, 'assets');
   await faucet(page, 'gas', '0.1');
   await faucet(page, 'reserve', '100');
   await expect.poll(async () => (await readState(page, hubId)).reserve, WAIT).toBe(AMOUNT.toString());

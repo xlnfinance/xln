@@ -175,7 +175,7 @@ test('a hub that does not answer blocks only its own account', () => {
 	expect(awaitingCounterparty(wallet, 'reserve', silent)).toBe(false);
 	// Waiting never finishes a settlement that an unsent batch holds up: the person must send that batch.
 	const again: MoveIntent = { ...intent(''), from: 'account', to: 'reserve', sourceAccountId: silent, reserveRecipientId: self };
-	expect(validateMove({ intent: again, mode: 'now', self, available: 10n, awaiting: true, sentBatch: false, allowance: null })).toContain('press Sign & send there');
+	expect(validateMove({ intent: again, mode: 'now', self, available: 10n, awaiting: true, sentBatch: false, allowance: null })).toContain('press Sign and send there');
 });
 
 test('a transfer to another entity is recognised, and an ID the wallet never saw is reported', () => {

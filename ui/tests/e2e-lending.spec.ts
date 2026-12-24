@@ -3,6 +3,7 @@ import { safeStringify } from '../../core/protocol/serialization';
 import { enterStack, fundFromHub } from './stack';
 import { readAccount, readPools } from './lending/financial-evidence';
 import { setBankPolicy } from './lending/bank-policy';
+import { openSection } from './wallet-ui';
 
 test(
   'lending close prepares incoming capacity before a manual committed payout',
@@ -36,8 +37,7 @@ test(
     await expect.poll(async () => (await readAccount(page, parties)).balance).toBe('100000000');
     const funded = await readAccount(page, parties);
     await flowStep('Look at the loan terms.');
-    await page.getByTestId('nav-manage').locator('visible=true').first().click();
-    await page.getByTestId('manage-lend').click();
+    await openSection(page, 'lend');
     await page.getByTestId('lend-side-borrow').click();
     await expect(page.getByText('The bank pays the loan into your balance once', { exact: false })).toBeVisible();
     await expect(page.getByTestId('receive-spectrum')).toHaveCount(0);
@@ -75,8 +75,7 @@ test(
     await expect(creditDialog).toHaveCount(0);
     await expect.poll(async () => (await readAccount(page, parties)).credit).toBe('1000000');
     await flowStep('Open the savings again.');
-    await page.getByTestId('nav-manage').locator('visible=true').first().click();
-    await page.getByTestId('manage-lend').click();
+    await openSection(page, 'lend');
     const spectrum = page.getByTestId('receive-spectrum');
     const close = page.getByTestId('lending-close');
     await expect(spectrum).toBeVisible();

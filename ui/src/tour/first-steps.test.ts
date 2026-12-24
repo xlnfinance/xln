@@ -48,7 +48,9 @@ test('a payment link, a receipt and a backup each need the real result from this
 
 test('a step goes on from the page that its layout leads to', () => {
   expect(step('faucet').guide(funded({ pathname: '/assets' })).target).toBe('faucet-offchain');
-  expect(step('evidence').guide(funded({ pathname: '/manage' })).target).toBe('manage-sovereignty');
+  // The column of a wide screen names Security. On a phone only the page of the Accounts does.
+  expect(step('evidence').guide(funded({ pathname: '/manage', dom: screen(['nav-sovereignty']) })).target).toBe('nav-sovereignty');
+  expect(step('evidence').guide(funded({ pathname: '/manage', dom: screen(['manage-sovereignty']) })).target).toBe('manage-sovereignty');
 });
 
 test('an unknown payee keeps the guide on the payee, not on the amount', () => {

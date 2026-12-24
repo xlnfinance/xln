@@ -6,6 +6,7 @@ import { Depository__factory } from '../../jurisdictions/typechain-types/factori
 import { privateChain } from './dispute-chain';
 import { fundThroughAssets, openMove, readRoutes } from './move-wallet';
 import { enterStack } from './stack';
+import { openSection } from './wallet-ui';
 
 test(
   'reserve funding waits for a real block beyond the old server and browser deadlines',
@@ -28,8 +29,7 @@ test(
     });
     try {
       await flowStep('Open the faucet on the Assets screen.');
-      await page.getByTestId('nav-manage').locator('visible=true').first().click();
-      await page.getByTestId('manage-assets').click();
+      await openSection(page, 'assets');
       await page.getByTestId('faucet-amount').fill('1');
       expect(await contract._reserves(wallet.entityId, 1)).toBe(0n);
       await provider.send('evm_setAutomine', [false]);

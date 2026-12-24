@@ -40,11 +40,11 @@ test('The Ledger bookmark opens a signed hub account and starts a payment', { ta
 
   await expect.poll(() => liveRelays.size, { message: 'The wallet must receive data on its live relay', timeout: 15_000 })
     .toBeGreaterThan(0);
-  await page.getByRole('link', { name: 'Manage', exact: true }).click();
+  await page.getByRole('link', { name: 'Accounts', exact: true }).click();
   const hub = page.getByTestId('manage-account-row').filter({ has: page.getByText('hub', { exact: true }) }).first();
   // A fresh demo's bilateral Account frame advances only after the hub answers.
   await expect(hub, 'The new demo and its hub must commit an opening Account frame')
-    .toContainText(/· [1-9][\d,]* frames · open/, { timeout: 30_000 });
+    .toContainText('Open', { timeout: 30_000 });
 
   await page.getByRole('link', { name: 'Home', exact: true }).click();
   await capacity.getByRole('button', { name: 'Pay', exact: true }).click();

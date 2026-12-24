@@ -6,6 +6,13 @@ import type { RuntimeReplica } from '../../core/runtime/types';
 export const BOOT_TIMEOUT = 180_000;
 export const LOCAL_PASSWORD = 'e2e-local-wallet-password';
 
+/** A wide screen names the section in its column. On a phone the page of the Accounts leads there. */
+export async function openSection(page: Page, section: 'assets' | 'lend' | 'ownership'): Promise<void> {
+  const phone = (page.viewportSize()?.width ?? 1280) <= 840;
+  if (phone) await page.getByTestId('nav-manage').locator('visible=true').click();
+  await page.getByTestId(`${phone ? 'manage' : 'nav'}-${section}`).locator('visible=true').click();
+}
+
 /** What a test answers in the setup form. Everything left out stays as the form suggests it, except the hub. */
 export type WalletSetupAnswers = Readonly<{
   /**

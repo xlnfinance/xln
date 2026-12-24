@@ -37,7 +37,7 @@ export function existingAccountNote(account: Pick<AccountView, 'label' | 'disput
   if (account.dispute === 'closed') {
     return (
       `Your account with ${account.label} was closed after a dispute and cannot be opened again. ` +
-      'Your money from it went to your reserve. Anything still owed to you is under Debts in Manage → Assets. ' +
+      'Your money from it went to your reserve. Anything still owed to you is under Debts in Assets. ' +
       'Choose another hub or person.'
     );
   }

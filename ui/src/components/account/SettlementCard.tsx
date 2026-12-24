@@ -99,7 +99,7 @@ export function SettlementCard({ account, wallet }: { account: AccountView; wall
 			{/* `submitted` means it is in our batch, sent or not; a `ready` one waits until an unsent batch has left. */}
 			{(view.phase === 'ready' || view.phase === 'submitted') && view.weExecute ? (
 				<p className="note" style={{ marginTop: 8 }}>
-					It goes out in your batch. If a batch is waiting on Home, press Sign &amp; send there.
+					It goes out in your batch. If a batch is waiting on Home, press Sign and send there.
 				</p>
 			) : null}
 			{view.stepPending ? (

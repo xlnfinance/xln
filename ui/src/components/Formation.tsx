@@ -26,7 +26,7 @@ export function FormationError({ error, chainId }: { error: string; chainId: num
   return (
     <div className="note issue" role="alert">
       <ErrorText message={error} />
-      {needsGas(error) ? <Link to="/assets">Add {nativeGasAsset(chainId).symbol} for gas in Manage → Assets</Link> : null}
+      {needsGas(error) ? <Link to="/assets">Add {nativeGasAsset(chainId).symbol} for gas in Assets</Link> : null}
     </div>
   );
 }

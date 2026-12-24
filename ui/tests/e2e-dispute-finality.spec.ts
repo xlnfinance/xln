@@ -20,7 +20,7 @@ import { decodeUint512, decodeUint768 } from '../../core/protocol/crypto/abi-mon
 import { privateChain, chainMoney, externalUsdc } from './dispute-chain';
 import { confirmWithdrawal } from './move-wallet';
 import { enterStack, reopenStack } from './stack';
-import { toggleTutorial } from './wallet-ui';
+import { toggleTutorial, openSection } from './wallet-ui';
 
 type DebugWindow = Window & { __xln?: { adapter: () => RuntimeAdapter | null } };
 // The signed dispute window is waited out by moving a private chain's clock,
@@ -385,8 +385,7 @@ for (const shortfall of [false, true])
           await flowStep('Collect the unpaid part of the claim from the hub.');
           const collect = page.getByTestId('debt-collect-USDC');
           const openAssets = async () => {
-            await page.getByTestId('nav-manage').locator('visible=true').first().click();
-            await page.getByTestId('manage-assets').click();
+            await openSection(page, 'assets');
           };
           await openAssets();
           await collect.click();

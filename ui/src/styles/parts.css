@@ -131,6 +131,15 @@
 	user-select: all;
 }
 
+/* A page of sentences with amounts at the right stays narrow enough to read across. */
+.ledger-app .screen.narrow {
+	max-width: 720px;
+	margin-inline: 0;
+}
+.phone-only {
+	display: none;
+}
+
 /* ---------- card ---------- */
 
 /* A card is a lighter surface with space around it, never an outline. A line stands only between rows. */
@@ -277,8 +286,19 @@
 		backdrop-filter: var(--xln-pane-filter);
 		-webkit-backdrop-filter: var(--xln-pane-filter);
 	}
-	.ledger-primary {
+	.ledger-primary,
+	.app .wide-only {
 		display: none;
+	}
+	.phone-only {
+		display: block;
+	}
+	.batch-actions {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+	.batch-actions > .primary {
+		grid-column: 1 / -1;
 	}
 	.network {
 		margin-left: auto;

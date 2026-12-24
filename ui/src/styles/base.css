@@ -174,9 +174,7 @@ button.hash.copy:hover {
 .st-debt {
 	color: var(--debt);
 }
-.st-dispute {
-	color: var(--dispute);
-}
+.st-dispute { color: var(--ink); }
 /* A badge marks an exception a person must notice. A normal state is a plain word. */
 .badge {
 	display: inline-flex;

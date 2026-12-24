@@ -1,7 +1,7 @@
 import { expect, flowStep, test, type BrowserContext, type Page } from './test';
 import { chooseFile, completeRestore } from './file-restore-ui';
 import { HDNodeWallet } from 'ethers';
-import { importStackPhraseUi, LOCAL_PASSWORD } from './wallet-ui';
+import { importStackPhraseUi, LOCAL_PASSWORD, openSection } from './wallet-ui';
 
 const WAIT = { timeout: 15_000 };
 // Every main function below gets its own bound; none may borrow time from another.
@@ -9,8 +9,7 @@ const FUNCTION_TIMEOUT = 60_000;
 const production = process.env['NODE_ENV'] === 'production';
 const home = (page: Page) => page.getByTestId('nav-home').locator('visible=true').first().click();
 const assets = async (page: Page) => {
-  await page.getByTestId('nav-manage').locator('visible=true').first().click();
-  await page.getByTestId('manage-assets').click();
+  await openSection(page, 'assets');
 };
 const entityIdentity = async (page: Page): Promise<string> => {
   await home(page);

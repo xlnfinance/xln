@@ -127,7 +127,7 @@ export function StartDisputeCard({ wallet, gas, now, onOpen }: { wallet: WalletV
         </ul>
       ) : wallet.loading ? <Loading size="page" rows={2} label="Loading your accounts…" /> : <p className="note">You have no accounts yet, so there is nothing to dispute.</p>}
       {total > wallet.accounts.length ? (
-        <p className="note">These are the first {wallet.accounts.length} of {total} accounts. The others are in <Link to="/manage">Manage</Link>.</p>
+        <p className="note">These are the first {wallet.accounts.length} of {total} accounts. The others are in <Link to="/manage">Accounts</Link>.</p>
       ) : null}
     </section>
   );

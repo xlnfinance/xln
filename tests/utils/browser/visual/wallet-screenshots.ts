@@ -1,6 +1,6 @@
 import { expect, type Page, type TestInfo } from '@playwright/test';
 import { capturePageScreenshot } from '../../e2e-screenshots';
-import { completeWalletSetup } from '../../../../ui/tests/wallet-ui';
+import { completeWalletSetup, openSection } from '../../../../ui/tests/wallet-ui';
 
 const READY = { timeout: 30_000 };
 const nav = (page: Page, name: string) => page.getByTestId(`nav-${name}`).locator('visible=true').first().click();
@@ -155,8 +155,7 @@ export async function captureReactWalletScreens(
     });
   };
   await openWallet(page, base, hubIds);
-  await nav(page, 'manage');
-  await page.getByTestId('manage-assets').click();
+  await openSection(page, 'assets');
   await expect(page.getByTestId('external-balance-USDC')).not.toHaveText('—', READY);
   await expect(page.getByTestId('external-row-USDC').locator('.s')).toContainText('Depository may pull', READY);
   await expect(page.getByTestId('faucet-account-balance')).toHaveText('100.00 USDC', READY);

@@ -3,11 +3,10 @@ import { safeStringify } from '../../../core/protocol/serialization';
 import { enterStack } from '../stack';
 import { readAccount, readPools, setCreditLimit, readRoutingEvidence, type Parties } from './financial-evidence';
 import { setBankPolicy } from './bank-policy';
-import { toggleTutorial } from '../wallet-ui';
+import { toggleTutorial, openSection } from '../wallet-ui';
 
 const lending = async (page: Page) => {
-  await page.getByTestId('nav-manage').locator('visible=true').first().click();
-  await page.getByTestId('manage-lend').click();
+  await openSection(page, 'lend');
 };
 const home = async (page: Page) => {
   await page.getByTestId('nav-home').locator('visible=true').first().click();

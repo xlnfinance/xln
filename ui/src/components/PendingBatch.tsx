@@ -139,6 +139,13 @@ function BatchCard({ title, note, count, batch, wallet, acts, children }: {
 	);
 }
 
+/** What the network accepts in one transaction: an answer in a dispute, a start or an end of one, and moves never share it, and every end goes alone. */
+export const goesInParts = (batch: JBatch): boolean =>
+	Number(batch.counterDisputes.length + batch.hashLadderRegistrations.length + batch.revealSecrets.length > 0) +
+	Math.max(Math.min(batch.disputeStarts.length, 1), batch.disputeFinalizations.length) +
+	Number(batch.externalTokenToReserve.length + batch.reserveToReserve.length + batch.reserveToCollateral.length +
+		batch.collateralToReserve.length + batch.settlements.length + batch.reserveToExternalToken.length > 0) > 1;
+
 type Action = 'clear' | 'broadcast' | 'rebroadcast' | 'sign-again' | 'remove-sent';
 
 /** The queued on-chain batches: the one on its way first, because the one that waits for the signature goes out after it. */
@@ -234,15 +241,16 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 			) : null}
 			{draftCount > 0 ? (
 				<BatchCard title="Batch not sent yet" count={draftCount} batch={draft} wallet={wallet} acts
-					note={<p>Nothing here has reached the network yet. When you sign, all of it goes out in one transaction. Until then you can add more.</p>}>
+					note={<p>Nothing here has reached the network yet. Until you sign, you can add more.{goesInParts(draft)
+						? ' It goes out in several transactions, one after the other, because dispute steps and moves never share one. Keep this wallet open until the last one is confirmed.' : ''}</p>}>
 					{warning ? <p role="alert" className="note issue">{warning}</p> : null}
 					{sentCount > 0 ? null : gas}
 					<div className="batch-actions">
 						<button type="button" className="btn primary" disabled={busy !== null || !canSign} onClick={() => void run('broadcast')} data-testid="batch-broadcast">
 							<Icon name="check" size={15} />
-							{busy === 'broadcast' ? 'Signing…' : 'Sign & send'}
+							{busy === 'broadcast' ? 'Signing…' : 'Sign and send'}
 						</button>
-						{pathname === '/move' ? null : <Link className="btn ghost" to="/move" data-testid="batch-add"><Icon name="plus" size={15} />Add an operation</Link>}
+						{pathname === '/move' ? null : <Link className="btn ghost" to="/move" data-testid="batch-add"><Icon name="plus" size={15} />Add more</Link>}
 						<button type="button" className="btn ghost" disabled={busy !== null || clearBlocked || !commandReady} onClick={() => void run('clear')}>
 							Clear
 						</button>

@@ -6,10 +6,10 @@ import { executeBookFill } from '../../utils/browser/swap-book-fill';
 import { openHubWallet, reopenHubWallet } from '../../utils/bridge/three-hub-wallet';
 import { readAccount, readOrders, expectDeliveryDrained } from '../../../ui/tests/swap-evidence';
 import { safeStringify } from '../../../core/protocol/serialization';
+import { openSection } from '../../../ui/tests/wallet-ui';
 
 async function fundSelectedAccount(page: Page, id: string) {
-  await page.getByTestId('nav-manage').locator('visible=true').first().click();
-  await page.getByTestId('manage-assets').click();
+  await openSection(page, 'assets');
   await page.getByTestId('faucet-hub').selectOption(id);
   await page.getByTestId('faucet-amount').fill('25');
   await expect(page.getByTestId('faucet-offchain')).toBeEnabled();

@@ -4,7 +4,7 @@ import { JsonRpcProvider } from 'ethers';
 import { Depository__factory } from '../../../jurisdictions/typechain-types/factories/Depository.sol/Depository__factory';
 import { ensureE2EBaseline, API_BASE_URL, APP_BASE_URL } from '../../utils/e2e-baseline';
 import { gotoApp, selectDemoMnemonic } from '../../utils/e2e-demo-users';
-import { createWalletIdentity } from '../../../ui/tests/wallet-ui';
+import { createWalletIdentity, openSection } from '../../../ui/tests/wallet-ui';
 import { connectRuntimeToHub } from '../../utils/e2e-connect';
 import { enqueueEntityTxs } from '../../utils/runtime/e2e-runtime-input';
 import { clickFaucet } from '../../../ui/tests/move-wallet';
@@ -212,8 +212,7 @@ test(
 
       await flowStep('Get gas for the chain.');
       // The only faucet here buys transaction gas; the debtor's token reserve stays zero.
-      await page.getByTestId('nav-manage').locator('visible=true').first().click();
-      await page.getByTestId('manage-assets').click();
+      await openSection(page, 'assets');
       await clickFaucet(page, 'gas', expect);
       await flowStep('Start a dispute with the hub.');
       await page.getByTestId('nav-home').locator('visible=true').first().click();
@@ -334,8 +333,7 @@ test(
       expect(final.collateral).toBe('0');
       evidence.final = final;
       await page.screenshot({ path: testInfo.outputPath('dispute-finalized-history.png'), fullPage: true });
-      await page.getByTestId('nav-manage').locator('visible=true').first().click();
-      await page.getByTestId('manage-assets').click();
+      await openSection(page, 'assets');
       const summary = page.getByTestId('debt-group-out-USDC');
       await expect(summary).toContainText('You owe');
       await expect(summary).toContainText('150.00');

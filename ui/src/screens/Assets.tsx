@@ -130,7 +130,7 @@ export function Assets() {
               <p className="note">
                 Money in your own address on the network. The shares in your reserve are in{' '}
                 <button type="button" className="more" onClick={() => navigate('/ownership')}>
-                  Ownership
+                  Companies
                 </button>
                 ; shares and NFTs in this address are not shown.
               </p>

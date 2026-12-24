@@ -6,7 +6,7 @@ import type { RuntimeAdapterViewFrame, RuntimeReplica, XLNModule } from '../../.
 import type { RuntimeAdapter } from '../../../core/node/api/runtime-adapter/types';
 import { Depository__factory } from '../../../jurisdictions/typechain-types/factories/Depository.sol/Depository__factory';
 import { computeAccountKey } from '../../../core/jurisdiction/adapter/events/contract-codec';
-import { createWalletIdentity } from '../../../ui/tests/wallet-ui';
+import { createWalletIdentity, openSection } from '../../../ui/tests/wallet-ui';
 import { exerciseAssetFaucets } from '../../../ui/tests/assets-faucet';
 import { clickFaucet, openMove, readRoutes } from '../../../ui/tests/move-wallet';
 import { fundFromHubUi } from '../../../ui/tests/fund-from-hub';
@@ -162,8 +162,7 @@ async function assertFreshAllowances(page: Page) {
 }
 
 async function seedMoveWallet(page: Page) {
-  await page.getByTestId('nav-manage').locator('visible=true').first().click();
-  await page.getByTestId('manage-assets').click();
+  await openSection(page, 'assets');
   await clickFaucet(page, 'gas', expect);
   await page.getByTestId('faucet-amount').fill('120');
   await clickFaucet(page, 'erc20', expect);

@@ -2,6 +2,7 @@ import { flowStep } from '../../tests/utils/flow/recorder.mts';
 import type { Expect, Page } from '@playwright/test';
 import type { RuntimeAdapterViewFrame, RuntimeReplica, XLNModule } from '../../core/node/api/public/runtime-module';
 import type { RuntimeAdapter } from '../../core/node/api/runtime-adapter/types';
+import { openSection } from './wallet-ui';
 
 type DebugWindow = Window & {
   __xln?: {
@@ -97,8 +98,7 @@ export async function fundThroughAssets(page: Page, kind: 'erc20' | 'reserve', e
   expect(before.reserve).toBe('0');
   expect(before.batch).toEqual({ draftOperations: 0, sent: false });
   await flowStep('Get gas and 100 USDC on the chain from the faucet.');
-  await page.getByTestId('nav-manage').locator('visible=true').first().click();
-  await page.getByTestId('manage-assets').click();
+  await openSection(page, 'assets');
   await expect(page.getByTestId('faucets')).toBeVisible();
   await clickFaucet(page, 'gas', expect);
   await page.getByTestId('faucet-amount').fill('100');

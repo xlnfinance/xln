@@ -24,6 +24,7 @@ import { getSwapLotScaleForDecimals, requantizeRemainingSwapAtPriceForDimensions
 import { safeStringify } from '../../core/protocol/serialization';
 import { enterStack, readWalletCheckpoint } from './stack';
 import { expectBilateralCommit, waitForOpeningHub } from './cross-account';
+import { openSection } from './wallet-ui';
 
 type DebugWindow = Window & {
   __xln?: { env(): RuntimeReplica | null; adapter(): RuntimeAdapter | null; xln(): Promise<XLNModule> };
@@ -163,8 +164,7 @@ async function readBook(page: Page, apiUrl: string, hubId: string, pairId: strin
 /** Receive WETH from the hub over a credit line the wallet grants first. */
 async function faucetWeth(page: Page, hubId: string, amount: string, severalHubs: boolean) {
   await flowStep(`Get ${amount} test WETH.`);
-  await page.getByTestId('nav-manage').locator('visible=true').first().click();
-  await page.getByTestId('manage-assets').click();
+  await openSection(page, 'assets');
   if (severalHubs) await page.getByTestId('faucet-hub').selectOption(hubId);
   await page.getByTestId('faucets').getByRole('button', { name: 'WETH', exact: true }).click();
   await page.getByTestId('faucet-amount').fill(amount);

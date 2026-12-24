@@ -21,7 +21,7 @@ export type DraftWords = {
 	payee: (entityId: string) => string;
 	token: (tokenId: number) => string;
 	money: (tokenId: number, amount: bigint) => string;
-	/** The transactions that wait for "Sign & send". */
+	/** The transactions that wait for "Sign and send". */
 	prepared: string;
 	/** What a settlement moves, when the account still holds it. */
 	terms: (counterpartyId: string, workspaceHash: string) => string;

@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import { buildPendingBatchState } from '@xln/frontend/lib/components/Entity/move/pending-batch';
-import { MANAGE, PageHead } from '../components/PageHead';
+import { PageHead } from '../components/PageHead';
 import { PendingBatch } from '../components/PendingBatch';
 import { useApp } from '../runtime/store';
 import { useWallet } from '../runtime/views';
@@ -10,13 +10,13 @@ export function Batch() {
   const wallet = useWallet(useApp(s => s.activeEntityId));
   const { mode } = buildPendingBatchState(wallet.frame?.activeEntity?.core?.jBatchState);
   return (
-    <div className="screen fade-in">
-      <PageHead title="Batch" parent={MANAGE} sub="Operations that go to the network together, in one transaction." />
+    <div className="screen narrow fade-in">
+      <PageHead title="Batch" sub="What you prepare for the network waits here until you sign it." />
       <PendingBatch wallet={wallet} />
       {mode ? null : (
         <div className="card" data-testid="batch-empty">
           <h3 className="caps">Nothing waits</h3>
-          <p className="note">When you move money or start a dispute, the operation waits here until you sign it.</p>
+          <p className="note">When you move money or start a dispute, it waits here first.</p>
           <div className="batch-actions">
             <Link className="btn" to="/move">Move money</Link>
             <Link className="btn" to="/activity">Earlier operations</Link>

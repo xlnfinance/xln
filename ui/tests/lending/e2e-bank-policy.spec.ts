@@ -3,6 +3,7 @@ import { enterStack } from '../stack';
 import { readBankOwnerConnection } from './bank-policy';
 import { readAccount } from './financial-evidence';
 import { submitLoanRequest } from './loan-request';
+import { openSection } from '../wallet-ui';
 
 test(
   'bank officer publishes prices, approves and revokes a real borrower facility',
@@ -44,8 +45,7 @@ test(
         .click();
       await expect(officer.getByTestId('home-total')).toBeVisible();
       await flowStep('The officer opens the bank administration.');
-      await officer.getByTestId('nav-manage').locator('visible=true').first().click();
-      await officer.getByTestId('manage-lend').click();
+      await openSection(officer, 'lend');
       await officer.getByRole('button', { name: '1 day', exact: true }).click();
       await officer.getByText('Bank administration', { exact: true }).click();
       await officer.getByTestId('bank-borrower').selectOption(wallet.entityId);
@@ -73,8 +73,7 @@ test(
         facilities: expect.arrayContaining([expect.objectContaining({ ...facility, maxPrincipal: '0' })]),
       });
       await flowStep('The borrower opens the loan screen.');
-      await page.getByTestId('nav-manage').locator('visible=true').first().click();
-      await page.getByTestId('manage-lend').click();
+      await openSection(page, 'lend');
       await page.getByRole('button', { name: '1 day', exact: true }).click();
       await expect(page.getByTestId('lend-rate')).toHaveValue('1');
       await expect(page.getByTestId('bank-lending-policy')).toHaveCount(0);

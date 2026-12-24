@@ -8,6 +8,7 @@ import { isLeftEntity } from '../../core/protocol/identity/entity-id';
 import { safeStringify } from '../../core/protocol/serialization';
 import { deriveAddress } from '../src/runtime/keys';
 import { enterStack, firstHubChoices } from './stack';
+import { openSection } from './wallet-ui';
 
 type DebugWindow = Window & {
   __xln?: {
@@ -126,8 +127,7 @@ test(`Move ${isLeft ? 'LEFT' : 'RIGHT'} refuses an unfunded reserve, then conser
   expect(refused.batch).toEqual(unfunded.batch);
 
   await flowStep('Get gas and 100 USDC on the chain from the faucet.');
-  await page.getByTestId('nav-manage').locator('visible=true').first().click();
-  await page.getByTestId('manage-assets').click();
+  await openSection(page, 'assets');
   await page.getByTestId('faucet-amount').fill('0.1');
   const gasResponse = page.waitForResponse(response => new URL(response.url()).pathname === '/api/faucet/gas' && response.request().method() === 'POST');
   await page.getByTestId('faucet-gas').click();

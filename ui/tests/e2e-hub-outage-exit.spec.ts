@@ -18,6 +18,7 @@ import {
   stopTargets,
   walletNetworks,
 } from './hub-outage';
+import { openSection } from './wallet-ui';
 
 // Owner drill: a fully collateral-backed, co-signed user-Hub Account must exit
 // while its Hub, the API that serves the wallet's published `/rpc` gateway and
@@ -55,8 +56,7 @@ test(
       await fundCollateral(page, hubId);
       await flowStep('Get 100 USDC more on the chain.');
       // Control A: a separate own reserve, exited without any Account dispute.
-      await page.getByTestId('nav-manage').locator('visible=true').first().click();
-      await page.getByTestId('manage-assets').click();
+      await openSection(page, 'assets');
       await faucet(page, 'reserve', '100');
       await expect.poll(async () => (await readState(page, hubId)).reserve, WAIT).toBe(AMOUNT.toString());
       await page.getByTestId('nav-home').locator('visible=true').first().click();

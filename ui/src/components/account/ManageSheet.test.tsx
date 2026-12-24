@@ -158,10 +158,10 @@ test('an open settlement offers only the step that can still be taken, and names
   expect(silent).not.toContain('<button');
   const signed = { ...open, status: 'submitted', leftSigned: true, rightSigned: true, cancellable: false };
   for (const status of ['ready_to_submit', 'submitted']) {
-    expect(render(true, { settlement: { ...signed, status } })).toContain('press Sign &amp; send there');
+    expect(render(true, { settlement: { ...signed, status } })).toContain('press Sign and send there');
   }
   expect(render(true, { settlement: signed })).not.toContain('<button');
-  expect(render(false, { settlement: signed })).not.toContain('Sign &amp; send');
+  expect(render(false, { settlement: signed })).not.toContain('Sign and send');
 });
 
 test('load testing exists only for an account signed on a valueless chain, even when opened by tab id', async () => {

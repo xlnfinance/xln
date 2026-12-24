@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Row } from './Row';
+import { asTokenId } from '@xln/core/protocol/units';
+import { formatMoney, formatUsd } from '../runtime/format';
+import { hasDollarRate, usdOf } from '../runtime/financial/prices';
+import { getTokenMeta } from '../runtime/token-meta';
 import { getAdapter } from '../runtime/adapter';
 import { projectAccountView, type AccountView, type WalletAccountPage, type WalletView } from '../runtime/views';
 import {
@@ -37,12 +41,20 @@ function projectAccountPageItems(page: WalletAccountPage | null | undefined, wal
 function AccountDirectoryRow({ account, onOpen }: { account: AccountView; onOpen: () => void }) {
 	const stateText =
 		account.dispute === 'closed'
-			? 'closed'
+			? 'Closed'
 			: account.dispute !== 'none'
-				? 'disputed'
-				: account.settlement === 'none'
-					? 'open'
-					: 'settling';
+				? 'In dispute'
+				: account.settlement !== 'none'
+					? 'Settlement waits'
+					: account.frameHeight === 0
+						? 'Opening'
+						: 'Open';
+	const priced = account.tokens.filter(token => token.signed !== 0n && hasDollarRate(asTokenId(token.tokenId)));
+	const other = account.tokens.filter(token => token.signed !== 0n && !priced.includes(token));
+	const balance = [
+		...(priced.length > 0 || other.length === 0 ? [formatUsd(priced.reduce((sum, token) => sum + usdOf(token.tokenId, token.signed), 0))] : []),
+		...other.map(token => `${formatMoney(token.signed, getTokenMeta(token.tokenId).decimals)} ${getTokenMeta(token.tokenId).symbol}`),
+	];
 	return (
 		<Row
 			testId="manage-account-row"
@@ -54,11 +66,8 @@ function AccountDirectoryRow({ account, onOpen }: { account: AccountView; onOpen
 					{account.isHub ? <span className="chip hub">hub</span> : null}
 				</>
 			}
-			note={
-				<>
-					{account.tokens.length} {account.tokens.length === 1 ? 'lane' : 'lanes'} · {account.frameHeight.toLocaleString('en-US')} frames · {stateText}
-				</>
-			}
+			note={stateText}
+			value={<span className="num">{balance.join(' · ')}</span>}
 		/>
 	);
 }
@@ -140,7 +149,7 @@ export function ManageAccountsCard({ wallet }: { wallet: WalletView }) {
 	return (
 		<div className="card">
 			<div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-				<h3 className="caps" style={{ margin: 0 }}>Accounts</h3>
+				<h3 className="caps" style={{ margin: 0 }}>With hubs and people</h3>
 				<span className="note" data-testid="manage-accounts-count">{countBadge}</span>
 			</div>
 			<div style={{ marginTop: 10 }}>

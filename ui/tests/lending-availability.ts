@@ -7,6 +7,7 @@ import type { RuntimeAdapterFrameSummary } from '../../core/node/api/runtime-ada
 import { safeStringify } from '../../core/protocol/serialization';
 import { fundFromHubUi } from './fund-from-hub';
 import { readCommittedPayment } from './payment-evidence';
+import { openSection } from './wallet-ui';
 
 type DebugWindow = Window & {
   __xln?: { adapter: () => RuntimeAdapter | null; env: () => RuntimeReplica | null; xln: () => Promise<XLNModule> };
@@ -167,9 +168,7 @@ export async function verifyLendingEntryAndPayment(
 
   await flowStep('Enter a zero amount to lend and to borrow: both are refused.');
   // Current lending is visible; invalid zero amounts must never enqueue financial work.
-  await page.getByTestId('nav-manage').locator('visible=true').first().click();
-  await expect(page.getByTestId('manage-lend')).toContainText('Save with a hub or borrow');
-  await page.getByTestId('manage-lend').click();
+  await openSection(page, 'lend');
   await expect(page.getByTestId('lending-unavailable')).toHaveCount(0);
   await expect(page.getByTestId('lending-state')).toBeVisible();
   for (const side of ['lend', 'borrow']) {

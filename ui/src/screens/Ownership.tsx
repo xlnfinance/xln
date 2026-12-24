@@ -241,7 +241,7 @@ export function Ownership() {
 	return (
 		<div className="screen fade-in">
 			<PageHead
-				title="Ownership"
+				title="Companies"
 				parent={MANAGE}
 			/>
 			{numbered && <section className="card organization" data-testid="organization-identity">

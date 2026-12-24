@@ -442,7 +442,7 @@ export function Move() {
 						) : null}
 						<button type="button" className={`btn ${addsToken ? 'ghost' : 'primary'}`} disabled={busy !== null || !commandReady || fundingSubmitted || Boolean(nowIssue) || needsAllowance} onClick={() => (to === 'external' || recipient ? setReviewing(true) : void go('now'))} data-testid="move-now">
 							<Icon name="check" size={15} />
-							{busy === 'now' ? 'Sending…' : directTransfer || recipient ? 'Review transfer' : to === 'external' ? 'Review withdrawal' : 'Sign & send'}
+							{busy === 'now' ? 'Sending…' : directTransfer || recipient ? 'Review transfer' : to === 'external' ? 'Review withdrawal' : 'Sign and send'}
 						</button>
 						<button type="button" className="btn ghost" disabled={busy !== null || !commandReady || fundingSubmitted || Boolean(draftIssue) || Boolean(fundingRequest.error) || !fundingOwnerMatches} onClick={() => void go('draft')} data-testid="move-draft">
 							{busy === 'draft' ? 'Adding…' : 'Add to batch'}

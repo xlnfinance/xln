@@ -1,10 +1,10 @@
 import type { RuntimeReplica } from '../../core/runtime/types';
 import { expect, flowStep, type Page } from './test';
+import { openSection } from './wallet-ui';
 
 export async function fundRegistration(page: Page) {
   await flowStep('Get gas for the registration.');
-  await page.getByTestId('nav-manage').locator('visible=true').first().click();
-  await page.getByTestId('manage-assets').click();
+  await openSection(page, 'assets');
   await page.getByTestId('faucet-gas').click();
   await expect.poll(async () => {
     const text = await page.getByTestId('external-wallet').innerText();
@@ -13,8 +13,7 @@ export async function fundRegistration(page: Page) {
 }
 
 export async function openOwnership(page: Page) {
-  await page.getByTestId('nav-manage').locator('visible=true').first().click();
-  await page.getByTestId('manage-ownership').click();
+  await openSection(page, 'ownership');
 }
 
 export async function registeredId(page: Page) {

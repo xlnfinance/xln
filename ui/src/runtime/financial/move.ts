@@ -190,7 +190,7 @@ export function validateMove(input: {
 	if (isExternalTransferMoveRoute(intent.from, intent.to) && mode === 'draft') {
 		return 'Direct jurisdiction transfer sends immediately (cannot add to batch)';
 	}
-	if (input.awaiting) return 'This account has a settlement that is not finished. Your money stays in the account until it is. If a batch is waiting, press Sign & send there. Otherwise wait, or choose another account.';
+	if (input.awaiting) return 'This account has a settlement that is not finished. Your money stays in the account until it is. If a batch is waiting, press Sign and send there. Otherwise wait, or choose another account.';
 	if (input.sentBatch && !isExternalTransferMoveRoute(intent.from, intent.to)) {
 		return 'Wait for your current batch to be confirmed.';
 	}

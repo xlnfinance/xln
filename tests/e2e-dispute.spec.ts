@@ -12,7 +12,7 @@ import { Wallet } from 'ethers';
 import { timedStep } from './utils/e2e-timing.mts';
 import { APP_BASE_URL, resetProdServer } from './utils/e2e-baseline';
 import { gotoApp as gotoSharedApp } from './utils/e2e-demo-users';
-import { createWalletIdentity, LOCAL_PASSWORD } from '../ui/tests/wallet-ui';
+import { createWalletIdentity, LOCAL_PASSWORD, openSection } from '../ui/tests/wallet-ui';
 import { connectRuntimeToHub } from './utils/e2e-connect';
 import { capturePageScreenshot } from './utils/e2e-screenshots';
 import { getJurisdictionStackId } from '../core/jurisdiction/machine/jurisdiction-stack';
@@ -362,8 +362,7 @@ async function ensureEntityShellVisible(page: Page): Promise<void> {
 }
 
 async function readReserveBalanceUi(page: Page, symbol = 'USDC'): Promise<number> {
-  await page.getByTestId('nav-manage').locator('visible=true').first().click();
-  await page.getByTestId('manage-assets').click();
+  await openSection(page, 'assets');
   const balance = page.getByTestId('faucet-reserve-balance');
   await expect(balance).toContainText(symbol);
   return parseUiAmount(await balance.innerText());

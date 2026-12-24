@@ -2,6 +2,7 @@ import { expect, flowStep, test } from '../test';
 import { enterStack, reopenStack, readWalletCheckpoint } from '../stack';
 import { readAccount, readPools, setCreditLimit } from './financial-evidence';
 import { setBankPolicy } from './bank-policy';
+import { openSection } from '../wallet-ui';
 
 test(
   'demand savings preserve the claim through a rate update, reload and withdrawal',
@@ -24,8 +25,7 @@ test(
     await setCreditLimit(page, ids, '100', '100000000');
     await setBankPolicy(page, ids, { termId: 'demand', savingsInterestBps: 500, loanInterestBps: 0 });
     await flowStep('Lend 5 USDC with withdrawal on demand.');
-    await page.getByTestId('nav-manage').locator('visible=true').first().click();
-    await page.getByTestId('manage-lend').click();
+    await openSection(page, 'lend');
     await expect(page.getByRole('button', { name: 'On demand', exact: true })).toHaveClass(/active/);
     await expect(page.getByTestId('lend-max')).toHaveText('Max 100.00 USDC');
     await page.getByTestId('lend-amount').fill('100.01');
@@ -50,8 +50,7 @@ test(
     await reopenStack(page, wallet);
     await expect.poll(async () => (await readAccount(page, ids)).balance).toBe(before.balance);
     await flowStep('Withdraw the savings.');
-    await page.getByTestId('nav-manage').locator('visible=true').first().click();
-    await page.getByTestId('manage-lend').click();
+    await openSection(page, 'lend');
     await expect(page.getByText(/On demand · 2.00% per year · open/)).toBeVisible();
     await page.screenshot({ path: info.outputPath('demand-savings.png'), fullPage: true, animations: 'disabled' });
     await page.getByTestId('lending-close').click();
