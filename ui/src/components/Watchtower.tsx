@@ -23,7 +23,7 @@ import {
   type TowerCoverage,
 } from '../runtime/recovery';
 
-export function Watchtower({ accountCount }: { accountCount: number }) {
+export function Watchtower({ accountCount, onCovered }: { accountCount: number; onCovered: (covered: boolean) => void }) {
   const activeVaultId = useApp(s => s.activeVaultId);
   const sessionSeeds = useApp(s => s.sessionSeeds);
   const height = useApp(s => s.height);
@@ -77,6 +77,7 @@ export function Watchtower({ accountCount }: { accountCount: number }) {
   const keepsOther = (url: string): boolean => findings.some(finding => finding.url === url);
   const protecting = coverage.filter(row => row.protecting && !keepsOther(row.url));
   const covered = config.mode === 'tower' && protecting.length > 0;
+  useEffect(() => onCovered(covered), [covered, onCovered]);
 
   const changeConfig = (vaultId: string, next: RecoveryConfig): RecoveryConfig => {
     const saved = saveRecovery(vaultId, next);

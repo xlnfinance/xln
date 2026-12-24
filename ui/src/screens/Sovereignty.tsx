@@ -64,6 +64,7 @@ export function Sovereignty() {
 	const backupFile = useBackupFile(wallet);
 
 	const backup = useBackupState();
+	const [towerReady, setTowerReady] = useState(false);
 	const focusTowerInput = () => {
 		const el = document.querySelector<HTMLInputElement>('[data-testid="watchtower-url"]');
 		el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -78,7 +79,7 @@ export function Sovereignty() {
 					<span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
 						<Icon name="shield" size={16} />
 						<span>
-							<strong>{backup.state === 'none' && document.querySelector('[data-testid="sovereignty-watchtower"]')?.getAttribute('data-covered') === 'yes' ? 'The tower is ready, but it keeps no backup yet' : backup.label}.</strong>
+							<strong>{backup.state === 'none' && towerReady ? 'The tower is ready, but it keeps no backup yet' : backup.label}.</strong>
 							{backup.state === 'behind' ? ' Newer changes are on this device only.' : ''}
 							{backup.state === 'none' ? ' Your keys alone do not bring back the balances of your accounts.' : ''}
 						</span>
@@ -247,7 +248,7 @@ export function Sovereignty() {
 							</p>
 						</div>
 					) : null}
-					<Watchtower accountCount={safety.length} />
+					<Watchtower accountCount={safety.length} onCovered={setTowerReady} />
 					<PostQuantumShield />
 				</div>
 			</div>
