@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { installJurisdictions, makeAccount, putTestAccountDelta } from '../../helpers/cross-j';
 import { createParty, local, START } from '../../helpers/consensus/entity-net';
 import { dispatchEntityOutputs, hasDeliverableCommittedOutputs } from '../../../runtime/delivery/dispatch';
+import { flushCommittedNetworkOutputs } from '../../../runtime/frame/dispatch';
 import { notifyRuntimeStateChanged } from '../../../runtime/frame/notifications';
 import { createRuntimeRoutingApi } from '../../../runtime/loop/loop-routing';
 import { buildLocalEntityProfile } from '../../../node/network/p2p/gossip/helper';
@@ -22,7 +23,7 @@ import { createDirectRuntimeWsRoute } from '../../../node/network/p2p/direct-run
 import { deriveSignerAddressSync } from '../../../account/crypto';
 import { deriveEncryptionKeyPair, pubKeyToHex } from '../../../protocol/crypto/p2p-crypto';
 import { validateDeliverableEntityInput } from '../../../runtime/delivery/topology/routing-validation';
-import type { RuntimeEntityInputsEnvelope } from '../../../runtime/types';
+import type { RoutedEntityInput, RuntimeEntityInputsEnvelope, RuntimeReplica } from '../../../runtime/types';
 import { bootstrapHub } from '../../../../scripts/bootstrap-hub';
 import { verifyProfileSignature } from '../../../entity/profile/profile-signing';
 import { parseProfile } from '../../../entity/profile';
@@ -72,7 +73,73 @@ const createHub = (seed: string) => {
   return { runtimeId, route, server, profile, received, failures, announcements, order };
 };
 
+/** An Entity of this Runtime with an Account at the hub and one signed proposal, which also certifies its profile. */
+const openAtHub = async (env: RuntimeReplica, hub: ReturnType<typeof createHub>) => {
+  const owner = createParty(env, '1');
+  const state = owner.replica.state;
+  const jurisdiction = state.config.jurisdiction;
+  if (!jurisdiction?.chainId || !jurisdiction.depositoryAddress) throw new Error('TEST_JURISDICTION_MISSING');
+  if (!(state.accounts instanceof PersistentEntityAccountMap)) throw new Error('TEST_ACCOUNTS_NOT_COMMITTED');
+  state.profile.name = 'Cold outbox owner';
+  installJurisdictions(env, jurisdiction);
+  state.accounts = state.accounts.updated(hub.profile.entityId, makeAccount(owner.id, hub.profile.entityId, {
+    chainId: jurisdiction.chainId, depositoryAddress: jurisdiction.depositoryAddress,
+  }));
+  const [sent] = await local(env, owner, [{
+    type: 'extendCredit', data: { counterpartyEntityId: hub.profile.entityId, tokenId: 1, amount: 25n },
+  }], START);
+  if (!sent || sent.to !== hub.profile.entityId) throw new Error('TEST_PROPOSAL_MISSING');
+  env.state.eReplicas.set(`${owner.id}:${owner.signer}`, owner.replica);
+  return { owner, sent };
+};
+
 describe('cold committed Runtime outbox', () => {
+  test('a saved command between networks waits for the signed profile of its recipient and stops nothing', async () => {
+    const seed = 'cold-command-between-networks';
+    const env = createEmptyEnv(seed, 1);
+    const hub = createHub(seed + '-hub');
+    try {
+      const p2p = startP2P(env, { relayUrls: [], signerId: '1' });
+      if (!p2p || !env.runtimeId || !env.infrastructure) throw new Error('TEST_P2P_MISSING');
+      hub.route.setReady(true);
+      const { owner } = await openAtHub(env, hub);
+      await p2p.getLocalProfilesForEntities([owner.id]);
+      // The wallet was closed right after this frame committed. Profiles are not saved, so the next start knows no hub.
+      const command: RoutedEntityInput = {
+        entityId: hub.profile.entityId, signerId: hub.runtimeId, runtimeId: hub.runtimeId,
+        sourceRuntimeFrame: { height: 1, timestamp: START },
+        entityTxs: [{ type: 'runtimeOutput', data: {
+          protocol: 'cross-j', sourceEntityId: owner.id, sourceSignerId: owner.signer, targetEntityId: hub.profile.entityId,
+          entityTxs: [{ type: 'crossJurisdictionFillNotice', data: {
+            orderId: 'cold-order', fillSeq: 1, cumulativeExecutionSourceAmount: 1n, cumulativeExecutionTargetAmount: 1n,
+          } }],
+        } }],
+      };
+      env.pendingNetworkOutputs = [command];
+      const routing = createRuntimeRoutingApi({ notifyEnvChange: notifyRuntimeStateChanged }).getRuntimeOutputRoutingDeps();
+      await flushCommittedNetworkOutputs(env, routing);
+      expect(env.pendingNetworkOutputs).toEqual([command]);
+      expect(hasDeliverableCommittedOutputs(env)).toBe(false);
+
+      env.infrastructure.wakeRequested = false;
+      await p2p.admitSharedProfiles([hub.profile]);
+      expect(env.infrastructure.wakeRequested).toBe(true);
+      expect(await p2p.bootstrapEntityRoutes([hub.profile.entityId], 2_000)).toBe(true);
+      expect(hasDeliverableCommittedOutputs(env)).toBe(true);
+      await flushCommittedNetworkOutputs(env, routing);
+      await waitFor(() => hub.received.length === 1);
+      expect(env.pendingNetworkOutputs).toEqual([]);
+
+      // A profile that another signer signed proves nothing about this recipient.
+      env.pendingNetworkOutputs = [{ ...command, signerId: `0x${'55'.repeat(20)}` }];
+      expect(hasDeliverableCommittedOutputs(env)).toBe(false);
+    } finally {
+      await stopP2PAndWait(env);
+      await closeInfraDb(env);
+      hub.server.stop(true);
+    }
+  });
+
   test('a missing signed source profile parks only its direct FIFO until certification wakes the writer', async () => {
     const seed = 'direct-source-profile-wake';
     const env = createEmptyEnv(seed, 1);
@@ -87,21 +154,7 @@ describe('cold committed Runtime outbox', () => {
 
       // An Entity joins an already authenticated Runtime. Its signed Account
       // proposal exists before P2P builds the local return route.
-      const owner = createParty(env, '1');
-      const state = owner.replica.state;
-      const jurisdiction = state.config.jurisdiction;
-      if (!jurisdiction?.chainId || !jurisdiction.depositoryAddress) throw new Error('TEST_JURISDICTION_MISSING');
-      if (!(state.accounts instanceof PersistentEntityAccountMap)) throw new Error('TEST_ACCOUNTS_NOT_COMMITTED');
-      state.profile.name = 'Cold outbox owner';
-      installJurisdictions(env, jurisdiction);
-      state.accounts = state.accounts.updated(hub.profile.entityId, makeAccount(owner.id, hub.profile.entityId, {
-        chainId: jurisdiction.chainId, depositoryAddress: jurisdiction.depositoryAddress,
-      }));
-      const [sent] = await local(env, owner, [{
-        type: 'extendCredit', data: { counterpartyEntityId: hub.profile.entityId, tokenId: 1, amount: 25n },
-      }], START);
-      if (!sent || sent.to !== hub.profile.entityId) throw new Error('TEST_PROPOSAL_MISSING');
-      env.state.eReplicas.set(`${owner.id}:${owner.signer}`, owner.replica);
+      const { owner, sent } = await openAtHub(env, hub);
       const input = { entityId: sent.to, signerId: hub.runtimeId, runtimeId: hub.runtimeId, entityTxs: sent.txs };
       const first = { ...input, sourceRuntimeFrame: { height: 1, timestamp: START } };
       const later = { ...input, entityTxs: [], sourceRuntimeFrame: { height: 2, timestamp: START + 1 } };

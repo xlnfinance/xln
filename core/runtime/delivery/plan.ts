@@ -240,29 +240,9 @@ const planRemoteEntityOutput = (
       ' txTypes=' + (output.entityTxs || []).map(tx => tx.type).join(','),
     );
   }
-  const runtimeOutput = output.entityTxs?.length === 1 &&
-    output.entityTxs[0]?.type === 'runtimeOutput'
-    ? output.entityTxs[0]
-    : null;
-  if (runtimeOutput) {
-    // Replay already bound this exact Entity/signer through the hash-verified
-    // WAL frame's outbox. Live profile routes are volatile and cannot replace
-    // that committed evidence; outside replay the signer-bound profile is required.
-    const replayRuntimeId = resolveReplayOutputRuntimeRoute(env, output.entityId, output.signerId);
-    const signerBoundRuntimeId = normalizeRuntimeId(
-      replayRuntimeId ?? deps.resolveRuntimeIdForCrossJurisdictionEntity(
-        env,
-        output.entityId,
-        output.signerId,
-      ) ?? '',
-    );
-    if (!signerBoundRuntimeId || signerBoundRuntimeId !== targetRuntimeId) {
-      throw new Error(
-        `CROSS_J_RUNTIME_OUTPUT_TARGET_UNVERIFIED:${output.entityId}:` +
-          `${output.signerId}:${targetRuntimeId || 'missing'}`,
-      );
-    }
-  } else if (entityInputHasCrossJurisdictionIntraRuntimeTx(output)) {
+  // A `runtimeOutput` waits in the outbox for the profile of its recipient (awaitsRecipientProfile).
+  const isRuntimeOutput = output.entityTxs?.length === 1 && output.entityTxs[0]?.type === 'runtimeOutput';
+  if (!isRuntimeOutput && entityInputHasCrossJurisdictionIntraRuntimeTx(output)) {
     throw new Error(
       'CROSS_J_REMOTE_OUTPUT_FORBIDDEN: entity=' +
       String(output.entityId || '').toLowerCase() + ' targetRuntime=' + targetRuntimeId +

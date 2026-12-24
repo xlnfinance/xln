@@ -23,17 +23,13 @@ test('replay preserves the exact WAL cross-j target without volatile profile aut
       } }],
     } }],
   };
-  expect(() => planEntityOutputs(env, [output], deps)).toThrow('CROSS_J_RUNTIME_OUTPUT_TARGET_UNVERIFIED');
   installReplayOutputRuntimeRoutes(env, [output]);
   try {
     expect(planEntityOutputs(env, [output], deps).remoteOutputs[0]?.output).toEqual(output);
     expect(env.infrastructure?.verifiedProfileRoutes?.size ?? 0).toBe(0);
-    expect(() => planEntityOutputs(env, [{ ...output, signerId: `0x${'55'.repeat(20)}` }], deps))
-      .toThrow('CROSS_J_RUNTIME_OUTPUT_TARGET_UNVERIFIED');
     expect(() => planEntityOutputs(env, [{ ...output, runtimeId: `0x${'66'.repeat(20)}` }], deps))
       .toThrow('REPLAY_OUTPUT_RUNTIME_ROUTE_MISMATCH');
   } finally {
     clearReplayOutputRuntimeRoutes(env);
   }
-  expect(() => planEntityOutputs(env, [output], deps)).toThrow('CROSS_J_RUNTIME_OUTPUT_TARGET_UNVERIFIED');
 });

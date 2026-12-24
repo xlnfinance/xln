@@ -30,7 +30,7 @@ import {
 } from './pending';
 import { enqueueSiblingLegResend } from '../mempool/propose-accounts-now';
 import { planEntityOutputs } from './plan';
-import { canDeliverCommittedOutput, committedOutboxPaused } from './readiness';
+import { awaitsRecipientProfile, canDeliverCommittedOutput, committedOutboxPaused } from './readiness';
 import { createPreparedOutputGraph, type PreparedOutputGraph } from './prepared-output';
 import { LIMITS } from '../../config/constants';
 import { traceAccountDeliveryHop } from '../../support/performance/account-delivery-trace';
@@ -532,7 +532,9 @@ export const dispatchEntityOutputs = (
           outputs: summarizeAccountEnvelopeOutputs(sendable),
         });
       }
-      if (!dispatchOutputEnvelope(env, group, sendable, envelope, deps)) {
+      const waits = awaitsRecipientProfile(sendable, group.targetRuntimeId, (entityId, signerId) =>
+        deps.resolveRuntimeIdForCrossJurisdictionEntity(env, entityId, signerId));
+      if (waits || !dispatchOutputEnvelope(env, group, sendable, envelope, deps)) {
         retainedTargets.set(group.targetRuntimeId, sendable);
         continue;
       }

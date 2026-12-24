@@ -16,6 +16,7 @@ import { getEffectiveEntityInputTxs } from '../../../entity/consensus/output/env
 import { normalizeRuntimeId } from '../../../protocol/identity/runtime-id';
 import { advanceEntityCommandNonce, assertSignedEntityCommand } from '../../../entity/command';
 import { senderAccountForOutput } from '../identity';
+import { resolveSignerBoundRuntime } from '../readiness';
 import { validateDeliverableEntityInput } from './routing-validation';
 import { openAccountProposal } from '../../../account/consensus/dispute/policy';
 import { accountInputAck, accountInputOpeningRefusal, accountInputProposal } from '../../../account/consensus/flush';
@@ -1506,9 +1507,7 @@ const resolveRuntimeIdForCrossJurisdictionEntity = (
 ): string | null => {
   const localRuntimeId = normalizeRuntimeId(String(env.runtimeId || ''));
   if (localRuntimeId && deps.hasLocalSignerForEntitySigner(env, entityId, signerId)) return localRuntimeId;
-  const verified = env.infrastructure?.verifiedProfileRoutes?.get(normalizeEntityKey(entityId));
-  if (normalizeEntityKey(verified?.runtimeSignerId || '') !== normalizeEntityKey(signerId)) return null;
-  return normalizeRuntimeId(String(verified?.runtimeId || '')) || null;
+  return resolveSignerBoundRuntime(env.infrastructure, entityId, signerId);
 };
 
 export const registerEntityRuntimeHintWithDeps = (

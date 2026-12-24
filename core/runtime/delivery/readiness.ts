@@ -1,3 +1,4 @@
+import { normalizeRuntimeId } from '../../protocol/identity/runtime-id';
 import type { RoutedEntityInput, RuntimeReplica } from '../types';
 
 type RuntimeDeliveryInfrastructure = NonNullable<RuntimeReplica['infrastructure']>;
@@ -6,6 +7,26 @@ type RuntimeDeliveryInfrastructure = NonNullable<RuntimeReplica['infrastructure'
 // its wake-up predicate must agree until the durable outbox can drain.
 export const committedOutboxPaused = (state: RuntimeReplica['infrastructure']): boolean =>
   state?.entityInputsReady === false && !state.directEntityInputsDispatch;
+
+/** The Runtime that the recipient's own profile names, signed by that very signer. Null until the profile is here. */
+export const resolveSignerBoundRuntime = (
+  state: RuntimeReplica['infrastructure'], entityId: string, signerId: string,
+): string | null => {
+  const route = state?.verifiedProfileRoutes?.get(entityId.toLowerCase());
+  return route && route.runtimeSignerId.toLowerCase() === signerId.toLowerCase()
+    ? normalizeRuntimeId(route.runtimeId) || null
+    : null;
+};
+
+/**
+ * A command to the other side of an order between networks moves money there, so it leaves only for a Runtime that the
+ * recipient's signed profile names. Profiles live in memory. After a start the command waits in the outbox, as for an
+ * absent peer, until the profile arrives and wakes the writer. It must never stop this Runtime.
+ */
+export const awaitsRecipientProfile = (
+  inputs: readonly RoutedEntityInput[], runtimeId: string, signerBoundRuntime: (entityId: string, signerId: string) => string | null,
+): boolean => inputs.some(({ entityId, signerId, entityTxs }) =>
+  entityTxs?.length === 1 && entityTxs[0]?.type === 'runtimeOutput' && signerBoundRuntime(entityId, signerId) !== runtimeId);
 
 /**
  * One canonical question for the committed network outbox: can this Runtime
@@ -17,9 +38,12 @@ export const canDeliverCommittedOutput = (
   state: RuntimeDeliveryInfrastructure,
   runtimeId: string,
   inputs?: readonly RoutedEntityInput[],
-): boolean =>
-  state.canDeliverEntityInputs
+): boolean => {
+  if (awaitsRecipientProfile(inputs ?? [], runtimeId, (entityId, signerId) =>
+    resolveSignerBoundRuntime(state, entityId, signerId))) return false;
+  return state.canDeliverEntityInputs
     ? state.canDeliverEntityInputs(runtimeId)
     // `canDeliver` is an optional member of the P2P dispatch contract: a
     // Runtime without that capability can never prove a peer is ready.
     : state.p2p?.canDeliver?.(runtimeId, inputs) === true;
+};

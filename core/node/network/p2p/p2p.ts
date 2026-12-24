@@ -875,6 +875,8 @@ export class RuntimeP2P {
     if (isDeliverable !== wasDeliverable || (routeBindingChanged && isDeliverable)) {
       for (const listener of this.readinessListeners) listener(runtimeId, isDeliverable);
     }
+    // A command between networks may have waited in the outbox for exactly this profile.
+    if (this.env.pendingNetworkOutputs?.some(output => output.entityId.toLowerCase() === key)) requestRuntimeLoopWake(this.env);
   }
 
   /** While no relay session is open: the number of tries so far and the time of the next one. */
