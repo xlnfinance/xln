@@ -5,6 +5,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 
+import { LIMITS } from '../../../config/constants';
 import { defaultAccountDisputeConfig } from '../../../account/config/dispute-config';
 import { buildAccountProofBodyFromJurisdictions } from '../../../account/consensus/helpers';
 import { deriveDelta } from '../../../account/utils';
@@ -17,7 +18,7 @@ import { buildRuntimeActivityEvents } from '../../../node/api/public/activity-hi
 import { safeStringify } from '../../../protocol/serialization';
 import type { AccountDisputeHanko, AccountFrame, AccountReplica, AccountTx } from '../../../types/account';
 import {
-  accountOf, balance, createParty, deliver, expectActive, expectBothDirectionsPay, HASHLOCK, heights, hubPolicy, local, lockTx,
+  accountOf, balance, createParty, deliver, expectActive, expectBothDirectionsPay, forged, HASHLOCK, heights, hubPolicy, local, lockTx,
   type Net, openNet, type Party, pay, propose, putAccount, resend, restart, SECRET, type Sent, settle, START, storedAccount, wake,
 } from '../../helpers/consensus/entity-net';
 
@@ -114,6 +115,27 @@ const expectConverged = (net: Net): void => {
   expect([hub.pendingFrame, user.pendingFrame, hub.mempool, user.mempool]).toEqual([undefined, undefined, [], []]);
   expectActive(net);
 };
+
+// The arguments of a dispute have room for every order of one Account, because no Account holds more of them than this.
+test.each(SIDES)('a $side peer cannot sign one order more than an Account may hold', async ({ userIsLeft }) => {
+  const net = await openNet(userIsLeft, 400_000n);
+  const { hub, user } = net;
+  const limit = LIMITS.MAX_ACCOUNT_SAME_J_SWAP_OFFERS;
+  const order = (index: number): AccountTx => ({ type: 'swap_offer', data: {
+    offerId: `order-${index}`, giveTokenId: 1, giveTokenDecimals: 6, giveAmount: 2_500n, wantTokenId: 2, wantTokenDecimals: 18, wantAmount: 10n ** 12n, maxFee: 0n, minNetReceive: 1n,
+  } });
+  await settle(net, await propose(net, user, hub, [
+    { type: 'add_delta', data: { tokenId: 2 } }, { type: 'set_credit_limit', data: { tokenId: 2, amount: 10n ** 15n } },
+    ...Array.from({ length: limit }, (_, index) => order(index)),
+  ], START + 1), START + 1);
+  expect(accountOf(hub, user).state.swapOffers.size).toBe(limit);
+  const { stateHash } = accountOf(hub, user).currentFrame;
+  const sent = await forged(net, user, await pay(net, user, hub, 1n, START + 2), () => [order(limit)]);
+  const outcome = await refusalKind(net, sent, START + 3);
+  const after = accountOf(hub, user);
+  expect([after.state.swapOffers.size, after.currentFrame.stateHash]).toEqual([limit, stateHash]);
+  expect(outcome + safeStringify([after.disputePrepare, hub.events, hub.replica.state])).toContain(`Too many open same-j swap offers: max ${limit}`);
+});
 
 describe.each(SIDES)('a stale frame sent to a $side user', ({ userIsLeft }) => {
   test('is refused one nonce above it, with the same proof after a lost answer', async () => {

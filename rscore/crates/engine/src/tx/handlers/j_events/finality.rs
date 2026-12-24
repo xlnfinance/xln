@@ -227,11 +227,15 @@ mod tests {
     }
 
     fn settled(collateral: i64, nonce: u64) -> JurisdictionEvent {
+        settled_token(1, collateral, nonce)
+    }
+
+    fn settled_token(token: u32, collateral: i64, nonce: u64) -> JurisdictionEvent {
         JurisdictionEvent::AccountSettled(AccountSettledEvent {
             metadata: JEventMetadata::default(),
             left_entity: entity(0x11),
             right_entity: entity(0x22),
-            token_id: TokenId::new(1).expect("token"),
+            token_id: TokenId::new(token).expect("token"),
             left_reserve: 0.into(),
             right_reserve: 0.into(),
             collateral: collateral.into(),
@@ -270,17 +274,17 @@ mod tests {
     }
 
     /// INVARIANT: a `ProofBody` holds neither collateral, ondelta nor the chain nonce, so no deposit
-    /// or withdrawal changes a body that we have already signed.
+    /// or withdrawal changes a body that we have already signed. Token 7 has no row in this Account.
     #[test]
     fn finality_never_changes_the_proof_body() {
-        for (collateral, nonce) in [(125, 0), (5, 1)] {
+        for (token, collateral, nonce) in [(1, 125, 0), (1, 5, 1), (7, 125, 0)] {
             let mut account = replica();
             let body = |account: &AccountReplica| {
                 crate::build_dispute_proof_body(account, &[0x77; 20]).expect("proof body")
             };
             let signed = body(&account);
-            apply_finalized_events(&mut account, &[settled(collateral, nonce)], 44)
-                .expect("finality");
+            let event = settled_token(token, collateral, nonce);
+            apply_finalized_events(&mut account, &[event], 44).expect("finality");
             assert_eq!(account.state().j_nonce(), nonce);
             assert_eq!(body(&account), signed);
         }

@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { ethers } from 'ethers';
 
 import { buildCurrentDisputeArgumentPlan, buildDisputeArgumentsFromState } from '../../../protocol/dispute/arguments';
@@ -241,7 +243,7 @@ describe('frozen AccountState dispute arguments', () => {
     const abi = ethers.AbiCoder.defaultAbiCoder();
     const encodeArguments = (
       swapFillCount: number,
-      canonicalArgumentClauseCount: 1 | 2,
+      canonicalArgumentClauseCount: number,
     ): string => {
       const transformerArgs = abi.encode(
         ['tuple(tuple(uint256 give, uint256 want)[] swapFills)'],
@@ -281,6 +283,15 @@ describe('frozen AccountState dispute arguments', () => {
     // every order the Account can hold, so the shared limit never drops the counter set.
     expect(2 * encodedBytes(maximumSide)).toBeLessThan(J_BATCH_CONTRACT_LIMITS.maxDisputeStarterArgumentsBytes / 4);
     expect(sanitizeOptionalDisputeStarterArgumentPair(maximumSide, maximumSide, 'dispute.max-start').warnings).toEqual([]);
+
+    // Only same-chain orders have fills here: a cross-chain order is a Pull, and its evidence is the hash ladder on
+    // chain. More clauses, up to the most that the court takes, add only empty lists.
+    const court = readFileSync(join(import.meta.dir, '../../../../jurisdictions/solidity/Types.sol'), 'utf8');
+    const maxClauses = Number(/MAX_DISPUTE_TRANSFORMERS = (\d+);/.exec(court)![1]);
+    const [oneClause, empty] = [encodeArguments(maxOffers, 1), encodeArguments(0, 1)].map(encodedBytes);
+    const widest = oneClause! + (maxClauses - 1) * empty!;
+    expect(encodedBytes(encodeArguments(0, maxClauses))).toBeLessThan(maxClauses * empty!);
+    expect(2 * widest).toBeLessThan(J_BATCH_CONTRACT_LIMITS.maxDisputeStarterArgumentsBytes / 2);
   });
 
   test('builds positional swap args from frozen AccountState', () => {

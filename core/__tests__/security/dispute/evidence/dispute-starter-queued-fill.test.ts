@@ -195,16 +195,18 @@ test.each(vectors.cases)('$name takes $takes', ({ final, named, takes }) => {
 // INVARIANT: chain finality changes collateral, ondelta and the chain nonce, and a ProofBody holds none of them. So
 // whatever the chain reports after we signed a proposal, the start can rebuild its body.
 test.each([
-  { event: 'a deposit', collateral: 50_000n, nonce: 0 },
-  { event: 'a withdrawal', collateral: 30_000n, nonce: 1 },
-])('$event after we signed leaves the body of our open proposal as it was', async ({ collateral, nonce }) => {
+  { event: 'a deposit', tokenId: 1, collateral: 50_000n, nonce: 0 },
+  { event: 'a withdrawal', tokenId: 1, collateral: 30_000n, nonce: 1 },
+  // Anyone can put money of any token into any Account. A new row would add a token to every signed body.
+  { event: 'a deposit of a token that this Account does not hold', tokenId: 7, collateral: 50_000n, nonce: 0 },
+])('$event after we signed leaves the body of our open proposal as it was', async ({ tokenId, collateral, nonce }) => {
   const net = await openNet(true);
   const { env, hub, user } = net;
   await pay(net, hub, user, 5n, START + 1);
   const signed = accountOf(hub, user).pendingAccountInput!.proposal.disputeHanko!;
   const { leftEntity, rightEntity } = accountOf(hub, user).state;
   const settled = { type: 'AccountSettled' as const, data: {
-    leftEntity, rightEntity, tokenId: 1, leftReserve: '0', rightReserve: '0', collateral: String(collateral), ondelta: '20000', nonce,
+    leftEntity, rightEntity, tokenId, leftReserve: '0', rightReserve: '0', collateral: String(collateral), ondelta: '20000', nonce,
   } };
   const rebuiltHash = async (account = storedAccount(hub, user)): Promise<string> =>
     buildAccountProofBodyFromJurisdictions(env.state, (await accountAfterOwnProposal(account, createAccountConsensusContext(env)))!).proofBodyHash;
@@ -220,6 +222,7 @@ test.each([
   // Even finality itself, which no Account can commit beside an open frame, moves no field of the body.
   const finalized = storedAccount(hub, user);
   applyFinalizedAccountJEvents(finalized, user.id, [settled], `0x${'d1'.repeat(20)}`);
-  expect(finalized.state.deltas.get(1)!.collateral).toBe(collateral);
+  expect([...finalized.state.deltas.keys()]).toEqual([1]);
+  expect(finalized.state.deltas.get(1)!.collateral).toBe(tokenId === 1 ? collateral : 40_000n);
   expect(await rebuiltHash(finalized)).toBe(signed.proofBodyHash);
 });

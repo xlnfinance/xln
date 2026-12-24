@@ -444,11 +444,7 @@ fn counter_evidence(
     initial_arguments: &[u8],
 ) -> Result<(Vec<u8>, [u8; 32]), EntityKernelError> {
     const NONE: (Vec<u8>, [u8; 32]) = (Vec::new(), ZERO_WORD);
-    let Some((draft, next)) = dispute
-        .pending_dispute
-        .as_ref()
-        .zip(dispute.post_pending.as_ref())
-    else {
+    let Some(draft) = dispute.pending_dispute.as_ref() else {
         return Ok(NONE);
     };
     let rank = (draft.nonce, draft.proposer_is_left);
@@ -458,13 +454,19 @@ fn counter_evidence(
     // Never expected: the candidate is the state that we signed, and chain finality changes only
     // collateral, ondelta and the chain nonce, which no body holds. The start still goes out, because
     // a dispute that never starts loses more than this fill.
-    if hashed_body(&next.proof_body, "disputeStart")?.1 != draft.proof_body_hash {
+    let rebuilt = match dispute.post_pending.as_ref() {
+        Some(next) => Some((next, hashed_body(&next.proof_body, "disputeStart")?.1)),
+        None => None,
+    };
+    let Some((next, _)) = rebuilt.filter(|(_, hash)| *hash == draft.proof_body_hash) else {
         eprintln!(
-            "DISPUTE_COUNTER_ARGUMENTS_UNAVAILABLE:nonce={}",
-            draft.nonce
+            "DISPUTE_COUNTER_ARGUMENTS_UNAVAILABLE:nonce={}:signed={}:rebuilt={}",
+            draft.nonce,
+            hex(&draft.proof_body_hash),
+            rebuilt.map_or_else(|| "none".to_owned(), |(_, hash)| hex(&hash)),
         );
         return Ok(NONE);
-    }
+    };
     let arguments = arguments_after_own_proposal(dispute.owner_is_left, next)?;
     // Optional evidence must never stop a dispute: what does not fit beside the initial arguments
     // is left out. The 32 orders of one Account need a few KB of the 64 KB, so nothing is (TS `sanitizeOptionalDisputeStarterArgumentPair`).

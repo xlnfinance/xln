@@ -1224,6 +1224,10 @@ fn counter_arguments_that_do_not_fit_are_left_out() {
         mempool_swap_fills: case.view.pending_swap_fills.clone(),
     });
     let own = own_arguments(&case.view).expect("own arguments");
+    let mut lost = case.view.clone();
+    lost.post_pending = None;
+    let without = counter_evidence(&lost, (7, false), &[9; 32], &[1]).expect("a start goes out");
+    assert_eq!(without, (Vec::new(), ZERO_WORD));
     let evidence = |bytes: usize| {
         counter_evidence(&case.view, (7, false), &[9; 32], &vec![1; bytes])
             .expect("counter evidence")

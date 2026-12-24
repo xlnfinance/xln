@@ -912,24 +912,86 @@ fn a_refused_trusted_forward_waits_in_the_queue_until_the_payee_takes_it() {
     }
 }
 
+fn swap_market() -> std::sync::Arc<xln_rscore_engine::SwapMarketPolicy> {
+    let token = |token_id, liquid| xln_rscore_engine::SwapToken {
+        token_id,
+        decimals: 6,
+        liquid,
+    };
+    std::sync::Arc::new(xln_rscore_engine::SwapMarketPolicy::new(
+        vec![token(1, true), token(2, false)],
+        vec![],
+    ))
+}
+
+/// The arguments of a dispute have room for every order of one Account, because no Account holds more
+/// than 32. One more is refused at the frame of the peer, whatever the copy of the peer holds.
+#[test]
+fn a_peer_cannot_sign_one_order_more_than_an_account_may_hold() {
+    let order = |index: usize| AccountTx::SwapOffer {
+        offer_id: format!("order-{index}"),
+        give_token_id: 1,
+        give_token_decimals: 6,
+        give_amount: 100.into(),
+        want_token_id: 2,
+        want_token_decimals: 6,
+        want_amount: 100.into(),
+        max_fee: 0.into(),
+        min_net_receive: 100.into(),
+        time_in_force: None,
+        price_ticks: None,
+    };
+    let (mut left, mut right) = parties();
+    let receive = |right: &mut Party, left: &Party, incoming| {
+        let from = left.identity.entity_id();
+        let (account, identity) = (&mut right.account, &right.identity);
+        apply_incoming_frame(account, identity, from, CLOCK, incoming, &swap_market())
+            .expect("verdict")
+    };
+    let token_id = TokenId::new(2).expect("token");
+    let mut txs = vec![
+        AccountTx::AddDelta { token_id },
+        AccountTx::SetCreditLimit {
+            token_id,
+            amount: 10_000.into(),
+        },
+    ];
+    txs.extend((0..32).map(order));
+    left.account.admit_txs(txs, "orders").expect("admit");
+    let ProposalOutcome::Proposed(full) =
+        propose_account_frame(&mut left.account, &left.identity, START, 7, &swap_market())
+            .expect("propose")
+    else {
+        panic!("expected a proposal");
+    };
+    let state_root = full.frame.account_state_root;
+    let committed = receive(&mut right, &left, signed_by_left(&left, full.frame));
+    assert!(matches!(committed, IncomingOutcome::Committed { .. }));
+    assert_eq!(right.account.replica().state().swap_offers().count(), 32);
+
+    let before = right.account.entity_account_leaf().expect("leaf");
+    let frame = xln_rscore_engine::AccountFrame {
+        height: 2,
+        timestamp: START + 1,
+        j_height: 7,
+        txs: vec![order(32)],
+        prev_frame_hash: right.account.prev_frame_hash(),
+        account_state_root: state_root,
+    };
+    let outcome = receive(&mut right, &left, signed_by_left(&left, frame));
+    let IncomingOutcome::DisputeRequired { reason, .. } = outcome else {
+        panic!("expected a refusal, got {outcome:?}");
+    };
+    assert_eq!(
+        reason,
+        "Frame application failed: Too many open same-j swap offers: max 32"
+    );
+    assert_eq!(right.account.entity_account_leaf().expect("leaf"), before);
+}
+
 #[test]
 fn credit_policy_refuses_and_evicts_standalone_swap_offer() {
-    use xln_rscore_engine::{SwapMarketPolicy, SwapToken};
-    let swap_market = std::sync::Arc::new(SwapMarketPolicy::new(
-        vec![
-            SwapToken {
-                token_id: 1,
-                decimals: 6,
-                liquid: true,
-            },
-            SwapToken {
-                token_id: 2,
-                decimals: 6,
-                liquid: false,
-            },
-        ],
-        vec![],
-    ));
+    let swap_market = swap_market();
     let (mut user, mut hub) =
         parties_with_collateral_and_transformer(0, Some([0x77; 20]), false, None);
     certified_recovery_round(&mut user, &mut hub, policy(1, 1));

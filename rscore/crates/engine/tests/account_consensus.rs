@@ -1988,6 +1988,24 @@ fn a_checkpoint_restore_replays_the_pending_frame() {
         restored.entity_account_leaf().expect("restored leaf"),
         left.account.entity_account_leaf().expect("live leaf"),
     );
+    // A dispute start takes the counter arguments from this candidate. It comes back with the frame, and
+    // a later board of ours has no part in it: the restored body is the body that we signed.
+    let body = |account: &AccountConsensus| {
+        let candidate = account.pending().expect("pending").candidate();
+        xln_rscore_engine::proof_body_hash(candidate, &[0x77; 20]).expect("body hash")
+    };
+    let mut replaced = restored.clone();
+    replaced.set_local_board_authority(Some(xln_rscore_engine::CertifiedBoardAuthority {
+        entity_id: *left.identity.entity_id(),
+        registered_board_hash: [0x51; 32],
+        previous_board_hash: *left.identity.entity_id(),
+        previous_board_valid_until: 0,
+        previous_board_hash_2: [0; 32],
+        previous_board_valid_until_2: 0,
+        board_epoch: 1,
+    }));
+    assert_eq!(body(&restored), body(&left.account));
+    assert_eq!(body(&replaced), body(&left.account));
 
     // A state root the replay does not reproduce is a database that disagrees
     // with the signature over it.
