@@ -1,6 +1,9 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
+  import { VALUELESS_CHAIN_IDS } from '@xln/core/jurisdiction/adapter/chain-ids';
   import './landing-page.css';
   import InstallOptions from '#lib/install/InstallOptions.svelte';
+  import { readJsonUnknown, requireUnknownRecord } from '#lib/utils/boundary/index.ts';
   import type { WalletShellId } from '#lib/wallet-shells/registry.ts';
   import SiteFooter from './SiteFooter.svelte';
   import SiteHeader from './SiteHeader.svelte';
@@ -8,6 +11,26 @@
 
   let { onUnlock }: { onUnlock: (shell?: WalletShellId) => void } = $props();
   let theme = $state<SiteTheme>('light');
+  /** Null until the server has named its networks. Texts about test money keep their place meanwhile, but nobody sees them. */
+  let testnet = $state<boolean | null>(null);
+
+  onMount(() => {
+    void readNetwork();
+  });
+
+  async function readNetwork(): Promise<void> {
+    try {
+      const response = await fetch('/api/jurisdictions', { cache: 'no-store', signal: AbortSignal.timeout(8_000) });
+      if (!response.ok) throw new Error('SITE_NETWORKS_UNAVAILABLE');
+      const payload = requireUnknownRecord(await readJsonUnknown(response), 'SITE_NETWORKS_INVALID');
+      const chainIds = Object.values(requireUnknownRecord(payload['jurisdictions'], 'SITE_NETWORKS_INVALID'))
+        .map(entry => requireUnknownRecord(entry, 'SITE_NETWORK_INVALID')['chainId']);
+      testnet = chainIds.length > 0 && chainIds.every(id => typeof id === 'number' && VALUELESS_CHAIN_IDS.has(id));
+    } catch {
+      // Without an answer the page promises no test money.
+      testnet = false;
+    }
+  }
 </script>
 
 <div class="site landing" lang="en">
@@ -21,9 +44,9 @@
           <p>A payment is a signature between you and a hub, so it does not wait for the network. If a hub stops answering, your last signed state pays out what is secured to you.</p>
           <div class="hero-actions">
             <a class="site-button" href="#install">Install testnet</a>
-            <button type="button" class="site-quiet" data-testid="landing-open-react" aria-describedby="testnet-start first-steps" onclick={() => onUnlock('react')}>Open test wallet</button>
+            <button type="button" class="site-quiet" data-testid="landing-open-react" aria-describedby={testnet ? 'testnet-start first-steps' : 'first-steps'} onclick={() => onUnlock('react')}>{testnet ? 'Open test wallet' : 'Open wallet'}</button>
           </div>
-          <p class="hero-note" id="testnet-start">Testnet. Test funds have no real value.</p>
+          {#if testnet !== false}<p class="hero-note" class:unknown={testnet === null} id="testnet-start">Testnet. Test funds have no real value.</p>{/if}
         </div>
       </div>
       <figure class="shot">
@@ -48,9 +71,9 @@
 
     <section class="block site-wide first" aria-labelledby="first-title">
       <h2 id="first-title">Your first payment</h2>
-      <ol id="first-steps">
-        <li class="site-card"><h3>Open a wallet</h3><p>Choose <strong>Open test wallet</strong> for a demo without a password, or <strong>Create a wallet</strong> to come back with a passphrase.</p></li>
-        <li class="site-card"><h3>Take test money</h3><p>On Home, press <strong>Get 100 test USDC</strong>.</p></li>
+      <ol id="first-steps" class:unknown={testnet === null}>
+        <li class="site-card"><h3>Open a wallet</h3><p>{#if testnet !== false}Choose <strong>Open test wallet</strong> for a demo without a password, or <strong>Create a wallet</strong> to come back with a passphrase.{:else}Choose <strong>Create a wallet</strong>. Its name and passphrase bring you back to it.{/if}</p></li>
+        {#if testnet !== false}<li class="site-card"><h3>Take test money</h3><p>On Home, press <strong>Get 100 test USDC</strong>.</p></li>{/if}
         <li class="site-card"><h3>Pay</h3><p>Press <strong>Pay</strong>, scan a friend’s QR code and check the recipient, amount and fee before you send.</p></li>
       </ol>
     </section>
@@ -74,12 +97,12 @@
       <h2 id="more-title">Good to know</h2>
       <details>
         <summary>Which wallet should I use?</summary>
-        <p>Choose <strong>Open test wallet</strong> to try xln. Clearing browser data can erase the demo wallet. For a wallet you can reopen with a passphrase, choose <strong>Create a wallet</strong> on the next screen and save a backup.</p>
+        <p>{#if testnet}Choose <strong>Open test wallet</strong> to try xln. Clearing browser data can erase the demo wallet. {/if}For a wallet you can reopen with a passphrase, choose <strong>Create a wallet</strong> on the next screen and save a backup.</p>
       </details>
       <details>
         <summary>How do I receive money or swap tokens?</summary>
         <p>Press <strong>Receive</strong> in your wallet to show a payment QR code. To trade from your wallet, press <strong>Swap</strong>, choose two tokens and check how much you’ll receive after fees.</p>
-        <p><strong>Exchange</strong> has a separate balance. Log in with your wallet, deposit test funds, then trade. Withdraw to move funds back to your wallet.</p>
+        <p><strong>Exchange</strong> has a separate balance. Log in with your wallet, deposit funds, then trade. Withdraw to move funds back to your wallet.</p>
       </details>
       <details>
         <summary>How xln works, with formulas</summary>

@@ -246,3 +246,8 @@ html[data-site] body {
     scroll-behavior: auto;
   }
 }
+
+/* Keeps the place of a text that waits for an answer of the server, so nothing jumps. */
+.site .unknown {
+  visibility: hidden;
+}
