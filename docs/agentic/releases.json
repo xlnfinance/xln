@@ -1,6 +1,126 @@
 {
   "releases": [
     {
+      "title": "Every order, payment and command ends in an answer",
+      "date": "2026-12-24",
+      "changes": [
+        {
+          "text": "An order between networks always ends. It opens, or your wallet says why it did not and your money is free again.",
+          "commit": "02089b68eaa87d2bdcd7cc26bbb437e6c9ca6e4c"
+        },
+        {
+          "text": "Every order, payment and command ends in something you can see. A refusal is said in plain words.",
+          "commit": "453439b05c3f51c2622781cdf905f0093ef1c2f4"
+        },
+        {
+          "text": "Your wallet returns to the network by itself after a lost connection.",
+          "commit": "221d6a0ebceba9b5726e06f938e2b64e51b1e06b"
+        },
+        {
+          "text": "A new device offers you the newest copy of your wallet. It never replaces the only good one.",
+          "commit": "9624ae62ec518d43d42d552c4cbd5f91015fbdd9"
+        },
+        {
+          "text": "You can ask a bank for a loan or a higher limit, and a person there answers you.",
+          "commit": "f5ff0fc4df5b4bfbd0e6f5c74c774eac1b05e618"
+        },
+        {
+          "text": "When the network fee is missing, the wallet says so before you press and while you wait.",
+          "commit": "6547d955f4f8cc7d27ba08f2c17512d75b6717f8"
+        },
+        {
+          "text": "A future director first follows the company with its full state, and only then can be elected.",
+          "commit": "cd32edd301b23e9d6b3e566e42b186f418a2af4e"
+        },
+        {
+          "text": "Directors see in plain words what they sign.",
+          "commit": "35d507df79bd8bd555b07c27e47d3bde75153b23"
+        },
+        {
+          "text": "Whoever holds most of the CONTROL shares finds the company and proposes a new board.",
+          "commit": "18d2b6bbf553dc7d646e2eb93be7a05034c4af6a"
+        },
+        {
+          "text": "The exchange starts again by itself when it stops.",
+          "commit": "e0df5630b98027d3d053e183b991a163c5baf9fb"
+        },
+        {
+          "text": "The old wallet is switched off. Its address opens the new one.",
+          "commit": "3d4e6bbba86cad4910d9adffc26db446037cff05"
+        }
+      ],
+      "votes": [
+        {
+          "question": "When does an order between two networks open, and when is it over?",
+          "outcome": "Two of five agreed with the third version. The other three found orders without an end, and the release carries their repairs. Only Grok and Opus 5.5 answered about the last version: one agreed, the other asked for a rule that the code already follows.",
+          "record": "docs/agentic/votes/2026-12-24-opening-once.md",
+          "seats": [
+            {
+              "model": "GLM 5.4",
+              "quote": "Every half ends one of three ways"
+            },
+            {
+              "model": "Grok 4.7",
+              "quote": "YES writes both locks and consumes the permission in one disk step"
+            },
+            {
+              "model": "Kimi K3.1 Pro",
+              "quote": "Add an explicit same-open-order replay branch before NO"
+            },
+            {
+              "model": "Claude Opus 5.5",
+              "quote": "No order is lost. After a day the wallet would refuse that lock anyway"
+            },
+            {
+              "model": "Claude Opus 5.6",
+              "quote": "Store a reason only in the step that deletes an existing permission."
+            }
+          ]
+        },
+        {
+          "question": "Which copy of a wallet may replace another one?",
+          "outcome": "All five agreed that an upload names the copy it replaces. Grok refused at first, because a person with an unknown tower could be locked out.",
+          "record": "docs/agentic/votes/2026-12-24-backup-copy.md",
+          "seats": [
+            {
+              "model": "Kimi K3.1 Pro",
+              "quote": "The compare-and-swap permits only one writer over a given tower hash."
+            },
+            {
+              "model": "Claude Opus 5.5",
+              "quote": "The tower refuses because it already holds a copy."
+            },
+            {
+              "model": "Claude Opus 5.6",
+              "quote": "Neither puts an older state over a newer one."
+            },
+            {
+              "model": "GLM 5.4",
+              "quote": "A lying or replaying tower can only serve owner-signed copies"
+            },
+            {
+              "model": "Grok 4.7, first answer",
+              "quote": "The rule can lock a person out of a backup that still exists."
+            },
+            {
+              "model": "Grok 4.7",
+              "quote": "A behind wallet, a fork, an unreadable newer copy, and a bad tower signature all leave the tower copy in place."
+            }
+          ]
+        }
+      ],
+      "problems": [
+        {
+          "text": "Shares bought on the exchange stay in your account with the hub. You can pay and swap them, but they vote only after the hub’s operator has deposited them. The next release changes this.",
+          "link": "https://github.com/xlnfinance/xln/blob/main/todo.md"
+        },
+        {
+          "text": "An order between networks could wait for ever when one of its two halves was lost. The reviewers found four such cases on paper, and each is now a test.",
+          "link": "https://github.com/xlnfinance/xln/blob/main/docs/agentic/votes/2026-12-24-opening-once.md"
+        }
+      ]
+    },
+    {
       "title": "A new wallet asks you first, and swaps between networks open again",
       "date": "2026-12-24",
       "changes": [
