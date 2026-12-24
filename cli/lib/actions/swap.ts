@@ -3,6 +3,7 @@ import {
   planSwapCommand,
   prepareSwapOrder,
 } from '../../../core/runtime.ts';
+import { getStaticSwapTokenDimensions } from '../../../core/books/swap/types';
 import type { CliSession } from '../session';
 import { submitQueued } from '../session';
 import { findAccount } from '../accounts';
@@ -55,6 +56,7 @@ export const placeSwap = async (
     wantTokenId: args.wantTokenId,
     giveAmount: args.giveAmount,
     priceTicks,
+    ...getStaticSwapTokenDimensions(args.giveTokenId, args.wantTokenId),
     ...swapNetAuthorization,
     source: {
       entityId: session.entityId,
@@ -66,5 +68,6 @@ export const placeSwap = async (
     },
   });
 
+  if (plan.mode !== 'same') throw new Error(`CLI_SWAP_PLAN_MODE_MISMATCH:${plan.mode}`);
   return submitQueued(session.env, plan.runtimeInput, 'swap', 45_000);
 };
