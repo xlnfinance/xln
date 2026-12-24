@@ -81,5 +81,6 @@ section > .hold-card:last-child { margin-bottom: 0; }
   /* The shell has its own line for the J-batch on every screen of a phone. */
   .home-batch { display: none; }
 }
+.wallet-home > .vv-key { margin-top: var(--gap-block); padding: 0 var(--edge); }
 /* The page already leaves the gap of a block above each group. */
 .wallet-home > section > .vv-group { margin-top: calc(var(--gap-group) - var(--gap-block)); }

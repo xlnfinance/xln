@@ -55,7 +55,8 @@ function MoneyBar({ position, size = 'token' }: BarProps) {
           </svg>
         </span> : null}
       {arriving > 0 ? <span className="vv-arriving" style={{ width: Math.min(free, Math.max(4, arriving)) }} /> : null}
-      {credit > 0 ? <span className="vv-credit" data-on={credit > free || undefined} style={{ width: Math.min(free, credit) }} /> : null}
+      {/* Without money there is nothing that the line continues, and alone it looks like a control to drag. */}
+      {credit > 0 && shown > 0 ? <span className="vv-credit" data-on={credit > free || undefined} style={{ width: Math.min(free, credit) }} /> : null}
     </span>
   );
 }
@@ -134,8 +135,9 @@ export function ValueHead({ title, mark, sum, legend = false, scale = false }: {
 const KEY = [['secured', MONEY_WORDS.collateralized], ['risk', MONEY_WORDS.unsecured], ['owe', 'You owe'], ['room', 'Unused credit'], ['moving', 'On its way']] as const;
 
 /** What the colours of the bars mean. */
-export function ValueKey() {
-  return <div className="vv-key">{KEY.map(([kind, label]) => <span key={kind}><i className={`vv-${kind}`} />{label}</span>)}</div>;
+export function ValueKey({ secured = MONEY_WORDS.collateralized, moving = true }: { secured?: string; moving?: boolean }) {
+  const shown = KEY.filter(([kind]) => moving || kind !== 'moving').map(([kind, label]) => [kind, kind === 'secured' ? secured : label] as const);
+  return <div className="vv-key">{shown.map(([kind, label]) => <span key={kind}><i className={`vv-${kind}`} />{label}</span>)}</div>;
 }
 
 type Fact = { label: string; amount: bigint; kind?: 'secured' | 'risk' };

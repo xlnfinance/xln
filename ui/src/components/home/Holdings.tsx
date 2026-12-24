@@ -11,7 +11,8 @@ import type { PlaceRow, WalletView } from '../../runtime/views';
 import { Icon } from '../Icons';
 import { CoinMark, TokenMark } from '../Marks';
 import { cashPosition, coinPosition } from '../rcpan/position';
-import { ValueHead, VisualValue } from '../value/VisualValue';
+import { MONEY_WORDS } from '../money-words';
+import { ValueHead, ValueKey, VisualValue } from '../value/VisualValue';
 import { AccountCard, LOGO, nameOf } from './AccountCard';
 import { NetworkAccounts, useOtherNetworks } from './NetworkAccounts';
 import { rowAmount, tokenMoney } from './money';
@@ -90,8 +91,11 @@ export function Holdings({ wallet, showZero, onOpenAccount }: { wallet: WalletVi
   const accountsUsd = wallet.usd.receivable - wallet.usd.owed + claimsUsd(walletLendingBalance(wallet));
   const networks = useOtherNetworks(wallet);
   const legend = places.accounts && wallet.accounts.length > 0 ? 'accounts' : places.reserve ? 'reserve' : places.onchain ? 'onchain' : null;
+  const moving = wallet.usd.pending > 0 || wallet.accounts.some(account => account.tokens.some(token => token.derived.inTotalHold > 0n));
   return (
     <>
+      {/* Reserve and External on-chain are green too, so green has the word that holds for all three. */}
+      {places.accounts && wallet.accounts.length > 0 ? <ValueKey secured={MONEY_WORDS.network} moving={moving} /> : null}
       <Group id="accounts" title="Accounts" sum={places.accounts ? accountsUsd : null} legend={legend === 'accounts'}>
         <div className="hold-card">
           {wallet.accounts.map(account => (

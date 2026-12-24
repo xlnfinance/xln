@@ -84,8 +84,9 @@ test('the balance details keep the total of every token over all accounts', asyn
 test('every line is closed until the person opens it, and one legend stands on the first list', async () => {
   const html = await render(true);
   expect(html).not.toContain('aria-expanded="true"');
-  for (const words of ['may owe', 'Can send', 'Unsecured']) expect(text(html)).not.toContain(words);
+  for (const words of ['may owe', 'Can send', 'Unsecured $']) expect(text(html)).not.toContain(words);
   expect(html.match(/data-testid="value-legend"/g)).toHaveLength(1);
+  expect(html.match(/class="vv-key"/g)).toHaveLength(1);
 });
 
 test('every number of the total is the sum of the rows under it', async () => {
