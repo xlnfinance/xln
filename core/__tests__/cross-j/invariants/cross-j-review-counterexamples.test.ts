@@ -80,11 +80,17 @@ test('review 2: target hub refuses registration of different ladders', async () 
   const route = resting();
   route.targetPull = { ...route.targetPull!, partialRoot: `0x${'ab'.repeat(32)}` };
   const result = await applyEntityTx(env, state, { type: 'registerCrossJurisdictionSwap', data: { route } });
-  expect(result.newState.crossJurisdictionSwaps!.has(route.orderId)).toBe(false);
+  expect(result.newState.crossJurisdictionSwaps!.get(route.orderId)).toMatchObject({ status: 'cancelled', openingRefusal: 'above-limit' });
   expect(result.accountTxs ?? []).toEqual([]);
   expect(result.skippedError).toBeUndefined();
-  expect(result.outputs).toEqual([]);
-  expect(readEntityFrameEvents(result.newState)).toEqual([{ type: 'status', message: `❌ Cross-j register ${route.orderId} rejected before Account queue: Cross-j pull ladders do not match` }]);
+  // The order is over at once, and the source hub takes back the half that may wait there.
+  expect(result.outputs).toEqual([{ entityId: entity('02'), signerId: addr('32'), entityTxs: [
+    { type: 'requestCrossJurisdictionClear', data: { orderId: route.orderId, openingRefusal: 'above-limit' } },
+  ] }]);
+  expect(readEntityFrameEvents(result.newState)).toEqual([
+    { type: 'status', message: `❌ Cross-j register ${route.orderId} rejected before Account queue: Cross-j pull ladders do not match` },
+    { type: 'status', message: `🌉 Cross-j swap ${route.orderId} did not open: above-limit` },
+  ]);
 });
 
 test('an opening counts queued openings, and one that lost its capacity ends and holds back no other work', async () => {
@@ -114,8 +120,10 @@ test('an opening counts queued openings, and one that lost its capacity ends and
   expect((await register(target, entity('04'), 'first')).txs).toEqual(['cross_pull_lock']);
   const second = await register(state, entity('01'), 'second');
   expect(second.txs).toEqual([]);
-  expect(second.events.at(-1)).toEqual({ type: 'status',
-    message: `❌ Cross-j register second rejected before Account queue: Insufficient pull capacity: need ${amount}, available 0` });
+  expect(second.events.slice(-2)).toEqual([
+    { type: 'status', message: `❌ Cross-j register second rejected before Account queue: Insufficient pull capacity: need ${amount}, available 0` },
+    { type: 'status', message: '🌉 Cross-j swap second did not open: no-money' },
+  ]);
 
   // The user revokes the capacity after admission, while both Hub Accounts hold unrelated work.
   const work: AccountTx = { type: 'set_credit_limit', data: { tokenId: 1, amount: 5n } };
