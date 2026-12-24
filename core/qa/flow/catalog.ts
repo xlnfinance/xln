@@ -56,6 +56,12 @@ export const FLOW_GROUPS: readonly FlowGroup[] = [
       'The wallet opens Accounts with three hubs, and your Entity signs your public profile.',
       'After a reload the password opens the same wallet with the same Accounts.',
     ], ['tests/e2e/recovery/e2e-brainvault-parity.spec.ts']),
+    flow('networks', 'Switch between networks', [
+      'You open the list of networks, which names each one and says where you have no wallet yet or that it is not open.',
+      'You press another network, and the wallet opens your wallet there with its own empty balance and batch.',
+      'You come back, and your money, the half-filled payment and the batch are where you left them.',
+      'After a reload the wallet opens on the network that you chose last.',
+    ], ['ui/tests/e2e-network-switch.spec.ts']),
     flow('two-tabs', 'Open the same wallet in two tabs', [
       'You open the wallet in one tab, and only that tab may run the Runtime and sign.',
       'You open it in a second tab, where a wrong password changes nothing.',
