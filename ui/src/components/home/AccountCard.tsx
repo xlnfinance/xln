@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import { formatUsd, formatUsdMinor } from '../../runtime/format';
 import { walletLendingBalance } from '../../runtime/financial/lending-balance';
-import { claimsUsd, usdOf } from '../../runtime/financial/prices';
+import { claimsUsd, isUsdStable, usdOf } from '../../runtime/financial/prices';
 import { useApp } from '../../runtime/store';
 import { getTokenMeta, type TokenCatalogEntry } from '../../runtime/token-meta';
 import type { AccountView, WalletView } from '../../runtime/views';
@@ -45,6 +45,9 @@ function TokenRows({ wallet, account, rows, catalog }: {
   return rows.map(({ tokenId, token, lent }) => {
     const { symbol } = getTokenMeta(tokenId, catalog);
     const money = tokenMoney(tokenId, catalog);
+    const amount = rowAmount(tokenId, (token?.signed ?? 0n) + lent, catalog);
+    // The only token of an Account is the whole Account: its dollars stand one line above.
+    const only = rows.length === 1 && amount.under !== null;
     const line = token ? cappedPosition(token, account.disputed, account.creditorPolicy ?? null) : null;
     const exact = (value: bigint) => `${money(value)} ${symbol}`;
     const parts = [token ? tokenPosition(token, account, catalog) : null, lent === 0n ? null : claimPosition(tokenId, lent, catalog)].filter(part => part !== null);
@@ -52,7 +55,7 @@ function TokenRows({ wallet, account, rows, catalog }: {
       <div key={tokenId} data-testid={`token-row-${symbol}`}>
         <VisualValue
           name={nameOf(tokenId, catalog)} picture={<TokenMark tokenId={tokenId} size={LOGO} catalog={catalog} />}
-          {...rowAmount(tokenId, (token?.signed ?? 0n) + lent, catalog)}
+          {...(only ? { value: amount.under!, written: isUsdStable(tokenId, catalog) } : amount)}
           position={parts.length > 0 ? addPositions(parts) : null}
           native={{
             position: addPositions([...(line ? [line] : []), claimLine(lent)]),

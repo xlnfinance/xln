@@ -147,3 +147,10 @@ test('a row outside Accounts says dollars and the token with its unit, as the he
   expect(text(onchain!)).toContain('USDC $30.00 30.00 USDC');
   expect(text(onchain!)).toMatch(/ETH \$[\d.]+ 0\.01 ETH/);
 });
+
+test('the sum of an Account with one token is written once', async () => {
+  const { VisualValue } = await import('../value/VisualValue');
+  const html = renderToStaticMarkup(<VisualValue name="USDC" value="250.00 USDC" written position={null} />);
+  expect(html).toContain('aria-label="USDC: 250.00 USDC"');
+  expect(text(html)).not.toContain('250.00');
+});
