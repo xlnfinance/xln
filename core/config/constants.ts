@@ -258,12 +258,11 @@ export const BLOCKCHAIN = {
   // chain failover and therefore may stay deliberately cold.
   J_WATCHER_POLL_INTERVAL_MS: 5_000,
 
-  /** An EVM step asks for the whole gap up to the safe head: quiet blocks cost nothing, so its price is the pages of
+  /** A step asks for the whole gap up to the safe head: quiet blocks cost nothing, so its price is the pages of
    * eth_getLogs (receipt/log-pages.ts) and the blocks with events, and both are bounded there. RPC and mempool pressure
-   * still halve the window. Native TRON reads the receipts of every block and keeps a small one.
+   * still halve the window.
    */
   J_WATCHER_MAX_BLOCKS_PER_POLL: Number.MAX_SAFE_INTEGER,
-  J_WATCHER_TRON_MAX_BLOCKS_PER_POLL: 255,
 
   /** Header-only authenticated scan progress commits its own Runtime frame at
    * most once per this many blocks past the replica's recorded contiguous scan.

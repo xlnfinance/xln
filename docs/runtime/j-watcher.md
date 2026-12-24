@@ -1,6 +1,6 @@
 # J watcher
 
-## EVM reads
+## Reads
 
 The watcher queries Depository and EntityRegistry together for each confirmed
 range on a chain. TypeScript shares the result across the active local seats.
@@ -8,8 +8,11 @@ Two additional filters cover watched token owners as senders and recipients.
 A transfer matching both filters contributes one log. A page with no owner
 watches makes no ERC-20 query. Providers serving different chains receive
 separate requests. Only event hits need receipt sets. Headers for the page
-boundaries and shared signing checkpoints are fetched in batches. TRON keeps
-its separate solidified receipt policy.
+boundaries and shared signing checkpoints are fetched in batches.
+
+TRON is read the same way, up to the solidified head. Its nodes send one answer
+per request and expose no receipt root, so the complete receipts of a block with
+events must match its transactions and the list of logs, and no root proves them.
 
 The default trusts one endpoint for log discovery. A self-operated execution
 node is the simplest local setup. An explicit import can require more indexes.

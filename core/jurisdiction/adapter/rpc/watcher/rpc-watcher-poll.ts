@@ -18,7 +18,6 @@ import {
 import { resolveWatcherPollToBlock, rpcLog } from '../../rpc-public';
 import {
   nextWatcherPollWindow,
-  watcherPollWindowLimit,
   shouldAuditCanonicalWatcherState,
 } from '../../watcher/observe/watcher-poll-policy';
 import { startWatcherFromStorageAnchor } from './rpc-watcher-anchor-start';
@@ -257,11 +256,7 @@ export const runWatcherPoll = async (request: PollRequest): Promise<void> => {
   session.scanProgress = { scannedThroughHeight: Math.max(session.scanProgress.scannedThroughHeight, through) };
   session.transientFailures = 0;
   // The logs behind the end of a cut step are listed again by the next one. Its size bounds how many.
-  const grown = nextWatcherPollWindow(
-    through < toBlock ? through - fromBlock + 1 : session.maxBlocksPerPoll,
-    true,
-    watcherPollWindowLimit(services.mode),
-  );
+  const grown = nextWatcherPollWindow(through < toBlock ? through - fromBlock + 1 : session.maxBlocksPerPoll, true);
   // Retained RPC pressure must suppress both retry bursts and window regrowth.
   session.maxBlocksPerPoll = session.rpcCooldown.backoffMs === 0 ? grown : Math.min(session.maxBlocksPerPoll, grown);
 };

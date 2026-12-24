@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { BLOCKCHAIN } from '../../../config/constants';
 
 /** Readers without an index still walk every header, for example the reserve observer. */
 const LONG_HEADER_CHAIN = 8_191;
@@ -254,7 +253,7 @@ describe('authenticated J watcher RPC batching', () => {
     );
   });
 
-  test.each([LONG_HEADER_CHAIN, BLOCKCHAIN.J_WATCHER_TRON_MAX_BLOCKS_PER_POLL, 256, 2048])(
+  test.each([LONG_HEADER_CHAIN, 255, 256, 2048])(
     'reads %i headers in bounded RPC batches with a single-pass header chain and tip reorg fence',
     async rangeSize => {
       let scalarCalls = 0;

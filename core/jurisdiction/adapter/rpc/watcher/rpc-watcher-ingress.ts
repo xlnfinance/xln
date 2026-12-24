@@ -25,7 +25,8 @@ import type { JEvent } from '../../types';
 
 type WatcherReplica = NonNullable<ReturnType<typeof findWatcherJurisdictionReplica>>;
 
-/** How the watcher proves one range. TRON has no receipt root, so its complete solidified receipts are read instead. */
+/** How the watcher reads one range: the node's list of events names the blocks. TRON has no receipt root, so the complete
+ * receipts of those blocks are taken as the node attests them, and only below its solidified head. */
 export const receiptProfile = (
   services: RpcWatcherServices,
   watcherReplica: WatcherReplica,
@@ -34,14 +35,13 @@ export const receiptProfile = (
   indexed: Omit<NonNullable<ReceiptReadProfile['indexedEvents']>, 'quorum'>,
 ): ReceiptReadProfile => {
   const { chainId, rpcUrl, mode } = services;
-  if (mode !== 'tron') {
-    return { chainId, commitment: 'ethereum-trie', indexedEvents: { ...indexed, ...watcherLogSources(watcherReplica, rpcUrl) } };
-  }
+  const indexedEvents = { ...indexed, ...watcherLogSources(watcherReplica, rpcUrl) };
+  if (mode !== 'tron') return { chainId, commitment: 'ethereum-trie', indexedEvents };
   if (!rpcUrl) throw new Error('J_AUTHORITY_NATIVE_RPC_SOURCE_MISSING');
   if (solidifiedThroughHeight === undefined || solidifiedThroughHeight < toBlock) {
     throw new Error('J_AUTHORITY_NATIVE_UNSOLIDIFIED_RANGE');
   }
-  return { chainId, commitment: 'tron-complete-receipts', nativeRpc: { chainId, rpcUrl, solidifiedThroughHeight } };
+  return { chainId, commitment: 'tron-complete-receipts', indexedEvents, nativeRpc: { chainId, rpcUrl, solidifiedThroughHeight } };
 };
 
 export type AuthenticatedWatcherRangeRequest = {
@@ -154,7 +154,7 @@ const commitAuthenticatedRange = (
     request.services.depositoryAddress,
     headers,
     request.services.chainId,
-    request.services.mode === 'tron' ? undefined : request.fromBlock,
+    request.fromBlock,
   );
   if (replicaKeys.scannedReplicaKeys.length > 0) {
     rememberPendingHistoryRange(request.session, {
@@ -223,7 +223,7 @@ export const applyAuthenticatedWatcherRange = async (
       : undefined,
   );
   const currentOwners = buildTrackedExternalOwners(request.activeEnv);
-  if (request.services.mode !== 'tron' && [...currentOwners.keys()].some(owner => !trackedOwners.has(owner))) return null;
+  if ([...currentOwners.keys()].some(owner => !trackedOwners.has(owner))) return null;
   const tokenByAddress = new Map(watchedTokens.map(token => [token.address, token]));
   const inboxEvents: JEvent[] = [];
   const decoded = await decodeAuthenticatedWatcherEvents({
@@ -271,8 +271,7 @@ export const applyAuthenticatedWatcherRange = async (
   // certified prefix may precede this range: admitting 515..770 to a signer
   // anchored at 2 makes pending-history wait forever for missing 3..514.
   // Re-read from the current minimum before publishing any of these inputs.
-  if (request.services.mode !== 'tron' &&
-      [...buildTrackedExternalOwners(request.activeEnv).keys()].some(owner => !trackedOwners.has(owner))) return null;
+  if ([...buildTrackedExternalOwners(request.activeEnv).keys()].some(owner => !trackedOwners.has(owner))) return null;
   const minimumLocalScan = getMinimumScannedSignerJHeight(request.activeEnv, request.watcherReplica);
   if (minimumLocalScan !== null && request.fromBlock > minimumLocalScan + 1) {
     request.emitDebug({

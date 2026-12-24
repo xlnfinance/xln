@@ -4,7 +4,6 @@ import { isRuntimeMempoolCapacityError } from '../../../../runtime/mempool/input
 import {
   nextWatcherPollWindow,
   nextWatcherRpcBackoffMs,
-  watcherPollWindowLimit,
 } from '../../watcher/observe/watcher-poll-policy';
 import { isDebugEventEmitter } from '../../rpc-utils';
 import { FinalizedHistoryConflict } from '../../watcher/observe/watcher-reconciliation';
@@ -84,7 +83,7 @@ const createWatcherSession = (
     transientFailures: 0,
     lastTransientLogAtMs: 0,
     rpcCooldown: { backoffMs: 0, untilMs: 0, releaseWait: null },
-    maxBlocksPerPoll: watcherPollWindowLimit(services.mode),
+    maxBlocksPerPoll: BLOCKCHAIN.J_WATCHER_MAX_BLOCKS_PER_POLL,
     txCounter: { value: 0, _seenLogs: { set: new Set<string>(), order: [] } },
     readWatchedErc20Tokens,
   };

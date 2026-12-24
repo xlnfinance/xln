@@ -34,7 +34,7 @@ type CanonicalRpcBlock = {
 type RpcSend = (method: string, params: unknown[]) => Promise<unknown>;
 
 export type ReceiptReadProfile = {
-  /** Explicit reliance on the configured EVM index for discovery of event heights. `checkpoints` names the quiet
+  /** Explicit reliance on the configured node's index for discovery of event heights. `checkpoints` names the quiet
    * blocks whose headers are wanted as well, given the last block that the range really covers. */
   indexedEvents?: {
     checkpoints: (through: number) => readonly number[];
@@ -211,8 +211,9 @@ const validateReceiptSet = async (
   block: CanonicalRpcBlock,
   unorderedReceipts: readonly CanonicalRpcReceipt[],
 ): Promise<CanonicalRpcReceipt[]> => {
+  // A node behind a balancer can serve the receipts later than the block, or from another branch: read both again.
   if (unorderedReceipts.length !== block.transactions.length) {
-    throw new Error(
+    throw new RpcTransportUnavailableError(
       `J_RECEIPT_COUNT_MISMATCH:expected=${block.transactions.length}:actual=${unorderedReceipts.length}`,
     );
   }
@@ -233,7 +234,7 @@ const validateReceiptSet = async (
         throw new Error(`J_RECEIPT_TRANSACTION_HASH_MISMATCH:${transactionHash}`);
       }
       if (normalizeReceiptHash(receipt.blockHash, 'RECEIPT_BLOCK_HASH') !== blockHash) {
-        throw new Error(`J_RECEIPT_BLOCK_HASH_MISMATCH:${transactionHash}`);
+        throw new RpcTransportUnavailableError(`J_RECEIPT_BLOCK_HASH_MISMATCH:${transactionHash}`);
       }
       if (parseReceiptQuantity(receipt.blockNumber, 'RECEIPT_BLOCK_NUMBER') !== blockNumber) {
         throw new Error(`J_RECEIPT_BLOCK_NUMBER_MISMATCH:${transactionHash}`);
@@ -412,10 +413,10 @@ const normalizeIndexedLogs = (raw: unknown, filters: LogFilter[], fromBlock: num
 };
 
 /**
- * The EVM watcher relies on the chosen indexes for event discovery and checks
- * all matching logs against receipts on each reported block. A matching
- * omission by the indexes is not detectable. Other callers can require the
- * full continuous header chain. TRON's JSON-RPC
+ * With `indexedEvents` the reader relies on the chosen indexes for event
+ * discovery and checks all matching logs against receipts on each reported
+ * block. A matching omission by the indexes is not detectable. Without it the
+ * full continuous header chain is read. TRON's JSON-RPC
  * currently exposes zero receipt roots/blooms, so its explicit profile instead
  * requires a complete ordered receipt set and an exact getLogs response from
  * the configured RPC. Agreement is an RPC attestation, not an execution proof.
@@ -448,9 +449,10 @@ export const readAuthenticatedReceiptRange = async (
   }
   const anchorHeight = fromBlock > 1 ? fromBlock - 1 : fromBlock;
   if (profile.indexedEvents) {
-    if (commitment !== 'ethereum-trie') throw new Error('J_RECEIPT_INDEX_PROFILE_INVALID');
+    const isTron = commitment === 'tron-complete-receipts';
+    // A TRON batch is sent as single requests, 12 at a time. Its chunks go one after another.
     const read = (heights: number[]) => readCanonicalBlocks(
-      send, heights, 8, createLogBloomMatcher([...addresses]), true, profile.chainId, sendBatch,
+      send, heights, isTron ? 1 : 8, createLogBloomMatcher([...addresses]), !isTron, profile.chainId, sendBatch,
     );
     // Fence the query itself. A tip first sampled after getLogs cannot detect
     // an empty response spanning a reorg.
@@ -485,6 +487,7 @@ export const readAuthenticatedReceiptRange = async (
     const tip = blocks.at(-1);
     if (!anchor || !tip) throw new Error('J_RECEIPT_EMPTY_RANGE');
     const logs = (await mapConcurrent(blocks.filter(block => hits.has(block.number)), 4, async block => {
+      if (isTron) return collectWatchedLogs(block, await readTronReceipts(send, block), addresses, undefined, profile.nativeRpc);
       const receipts = await readBlockReceipts(send, block);
       return collectWatchedLogs(block, receipts, addresses, await createCanonicalReceiptProofs(receipts, block.receiptsRoot));
     })).flat().filter(log => filters.some(filter => matchesLogFilter(log, filter)));

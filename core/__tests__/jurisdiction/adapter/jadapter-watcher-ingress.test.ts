@@ -38,10 +38,7 @@ import {
   collectWatcherCanonicalAudit,
   collectTargetedWatcherRewinds,
 } from '../../../jurisdiction/adapter/watcher/observe/watcher-reconciliation';
-import {
-  nextWatcherPollWindow,
-  watcherPollWindowLimit,
-} from '../../../jurisdiction/adapter/watcher/observe/watcher-poll-policy';
+import { nextWatcherPollWindow } from '../../../jurisdiction/adapter/watcher/observe/watcher-poll-policy';
 import { enqueueRuntimeInput, isRuntimeMempoolCapacityError } from '../../../runtime/mempool/input-queue';
 import { findReserveUpdatedEvidence } from '../../../jurisdiction/machine/events/event-evidence';
 import { decodeAuthenticatedWatcherEvents } from '../../../jurisdiction/adapter/rpc-watcher-events';
@@ -504,10 +501,7 @@ describe('JAdapter watcher ingress', () => {
     expect(nextWatcherPollWindow(256, true)).toBe(512);
     expect(nextWatcherPollWindow(512, true)).toBe(1024);
     expect(nextWatcherPollWindow(8192, true)).toBe(16_384);
-    expect(nextWatcherPollWindow(watcherPollWindowLimit('rpc'), true)).toBe(Number.MAX_SAFE_INTEGER);
-    expect(watcherPollWindowLimit('tron')).toBe(255);
-    expect(nextWatcherPollWindow(128, true, watcherPollWindowLimit('tron'))).toBe(255);
-    expect(resolveWatcherPollToBlock(2, 1000, watcherPollWindowLimit('tron'))).toBe(256);
+    expect(nextWatcherPollWindow(Number.MAX_SAFE_INTEGER, true)).toBe(Number.MAX_SAFE_INTEGER);
   });
 
   test('j-event ingress rejects during persistence quiesce before cursor or dedup mutation', () => {
