@@ -14,7 +14,10 @@ import { ValueBar } from '../value/VisualValue';
 import { missingGas } from '../GasNotice';
 import { Loading } from '../Loading';
 import { Sheet } from '../Sheet';
+import { usdOf } from '../../runtime/financial/prices';
+import { CollateralRequest } from './CollateralRequest';
 import { DisputeControls } from './DisputeControls';
+import { PAYOUT_RULE } from './payout-rule';
 import '../../styles/accounts.css';
 import { Identicon } from '../Identicon';
 
@@ -48,11 +51,15 @@ function progress(account: AccountView, wallet: WalletView, now: number): string
 
 type Gas = Pick<JGasCheck, 'native' | 'needed' | 'sponsored'> | null;
 
-function AccountRow({ account, wallet, gas, now, onOpen }: { account: AccountView; wallet: WalletView; gas: Gas; now: number; onOpen: () => void }) {
+function AccountRow({ account, wallet, gas, now, onOpen, onCover }: {
+  account: AccountView; wallet: WalletView; gas: Gas; now: number; onOpen: () => void; onCover: () => void;
+}) {
   const commandReady = useApp(s => s.commandReady);
   const syncing = useApp(s => s.commandReadyReason === 'j-catchup');
   const safety = accountSafety(account);
   const running = progress(account, wallet, now);
+  // Only a hub names a fee and locks money when it is asked.
+  const coverable = account.isHub && running === null && safety.riskUsd > 0;
   const coin = nativeGasAsset(wallet.frame?.activeEntity?.core?.config.jurisdiction?.chainId);
   const missing = gas ? missingGas(gas, 'batch') : null;
   // The button stays in every case: its panel shows the whole way, and a person sees that the way exists.
@@ -83,6 +90,11 @@ function AccountRow({ account, wallet, gas, now, onOpen }: { account: AccountVie
               {` · they have ${formatDuration(safety.theirResponseSeconds)} to answer, you ${formatDuration(safety.ourResponseSeconds)}`}
             </p>
           )}
+          {coverable ? (
+            <p className="note" data-testid="dispute-cover-note">
+              With collateral, {account.label} locks its own money for what it owes you, for a fee, and this Account stays open.
+            </p>
+          ) : null}
           {hurdle ? <p className="note issue" data-testid="dispute-hurdle">{hurdle}</p> : null}
         </div>
       </div>
@@ -93,17 +105,24 @@ function AccountRow({ account, wallet, gas, now, onOpen }: { account: AccountVie
         </span>
       ))}
       {safety.disputePhase === 'closed' ? null : (
-        <button type="button" className="btn" onClick={onOpen} data-testid="dispute-open">
-          <Icon name="shield" size={16} />
-          {running ? 'Open the dispute' : 'Start a dispute'}
-        </button>
+        <div className="stake-acts">
+          {coverable ? (
+            <button type="button" className="btn primary" onClick={onCover} data-testid="dispute-cover">Ask for collateral</button>
+          ) : null}
+          <button type="button" className="btn" onClick={onOpen} data-testid="dispute-open">
+            <Icon name="shield" size={16} />
+            {running ? 'Open the dispute' : 'Start a dispute'}
+          </button>
+        </div>
       )}
       <ValueBar position={accountPosition(account)} size="account" />
     </li>
   );
 }
 
-export function StartDisputeCard({ wallet, gas, now, onOpen }: { wallet: WalletView; gas: Gas; now: number; onOpen: (counterpartyId: string) => void }) {
+export function StartDisputeCard({ wallet, gas, now, onOpen, onCover }: {
+  wallet: WalletView; gas: Gas; now: number; onOpen: (counterpartyId: string) => void; onCover: (counterpartyId: string) => void;
+}) {
   const times = [...new Set(wallet.accounts.map(account => {
     const { theirResponseSeconds, ourResponseSeconds } = accountSafety(account);
     return `the other side has ${formatDuration(theirResponseSeconds)} to answer, and after ${formatDuration(theirResponseSeconds + ourResponseSeconds)} in all`;
@@ -111,14 +130,16 @@ export function StartDisputeCard({ wallet, gas, now, onOpen }: { wallet: WalletV
   const total = wallet.accountsPage?.totalItems ?? 0;
   return (
     <section className="card stake-card" data-testid="sovereignty-accounts">
-      <h2>Start a dispute</h2>
+      <h2>Protect your money or start a dispute</h2>
       <p className="note">
-        Your last signed state goes to the contract, {times.length === 1 ? times[0] : 'the other side has the time below to answer, and then'} the money is paid out to your reserve.
+        A dispute closes an Account for good: your last signed state goes to the contract, {times.length === 1 ? times[0] : 'the other side has the time below to answer, and then'} the
+        contract pays. {PAYOUT_RULE}
       </p>
       {wallet.accounts.length > 0 ? (
         <ul className="stake-list">
           {wallet.accounts.map(account => (
-            <AccountRow key={account.counterpartyId} account={account} wallet={wallet} gas={gas} now={now} onOpen={() => onOpen(account.counterpartyId)} />
+            <AccountRow key={account.counterpartyId} account={account} wallet={wallet} gas={gas} now={now} onOpen={() => onOpen(account.counterpartyId)}
+              onCover={() => onCover(account.counterpartyId)} />
           ))}
         </ul>
       ) : wallet.loading ? <Loading size="page" rows={2} label="Loading your accounts…" /> : <p className="note">You have no accounts yet, so there is nothing to dispute.</p>}
@@ -129,21 +150,33 @@ export function StartDisputeCard({ wallet, gas, now, onOpen }: { wallet: WalletV
   );
 }
 
+/** The token for which the other side owes the most without collateral. */
+const mostAtRisk = ({ tokens }: AccountView): number =>
+  tokens.reduce((most, { tokenId, derived }) => {
+    const usd = usdOf(tokenId, derived.outPeerCredit);
+    return usd > most.usd ? { tokenId, usd } : most;
+  }, { tokenId: tokens[0]?.tokenId ?? 0, usd: 0 }).tokenId;
+
 /** The way out of every Account, on one card, because a person who needs it has no time to look for it. */
 export function StartDispute({ wallet }: { wallet: WalletView }) {
   const gas = useChainRead<JGasCheck>('j-gas', wallet.entityId || null).data;
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [opened, setOpened] = useState<{ id: string; what: 'dispute' | 'collateral' } | null>(null);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), MINUTE_MS / 4);
     return () => clearInterval(timer);
   }, []);
-  const open = wallet.accounts.find(account => account.counterpartyId === openId);
-  const close = () => setOpenId(null);
+  const open = wallet.accounts.find(account => account.counterpartyId === opened?.id);
+  const close = () => setOpened(null);
   return (
     <>
-      <StartDisputeCard wallet={wallet} gas={gas} now={now} onOpen={setOpenId} />
-      {open ? (
+      <StartDisputeCard wallet={wallet} gas={gas} now={now}
+        onOpen={id => setOpened({ id, what: 'dispute' })} onCover={id => setOpened({ id, what: 'collateral' })} />
+      {open && opened?.what === 'collateral' ? (
+        <Sheet title={`Collateral · ${open.label}`} onClose={close} testId="collateral-sheet">
+          <CollateralRequest account={open} wallet={wallet} onClose={close} initialTokenId={mostAtRisk(open)} />
+        </Sheet>
+      ) : open ? (
         <Sheet title={`Dispute · ${open.label}`} onClose={close} testId="dispute-sheet">
           <DisputeControls account={open} wallet={wallet} onClose={close} />
         </Sheet>

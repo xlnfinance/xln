@@ -46,7 +46,7 @@ const render = async (shown: AccountView, gas = enoughGas, core: object = {}): P
     entityId: ME, jurisdiction: 'Testnet', accounts: [shown], loading: false,
     frame: { activeEntity: { core: { timestamp: NOW, config: { jurisdiction: { chainId: 31337 } }, ...core } } },
   } as unknown as WalletView;
-  return renderToStaticMarkup(<MemoryRouter><StartDisputeCard wallet={wallet} gas={gas} now={NOW} onOpen={() => {}} /></MemoryRouter>);
+  return renderToStaticMarkup(<MemoryRouter><StartDisputeCard wallet={wallet} gas={gas} now={NOW} onOpen={() => {}} onCover={() => {}} /></MemoryRouter>);
 };
 const button = (html: string) => html.match(/<button[^>]*data-testid="dispute-open"[^>]*>(?:<svg.*?<\/svg>)?([^<]*)</);
 
@@ -54,10 +54,24 @@ test('a row says what is at stake, who signed, how long each side has, and offer
   const html = await render(account());
   for (const words of ['Hub 1', 'Testnet', '$100.00', 'at risk', '$40.00', 'secured', 'you owe', 'Signed by both', 'you can start alone', 'they have 1 day', 'you 1 day'])
     expect(html).toContain(words);
-  expect(html).toContain('the other side has 1 day to answer, and after 2 days in all the money is paid out');
+  expect(html).toContain('the other side has 1 day to answer, and after 2 days in all the');
+  expect(html).toContain('paid only from what they have in Reserve, and the rest stays their debt to you');
   expect(html).toContain(`href="/accounts/${HUB}"`);
   expect(button(html)?.[1]).toBe('Start a dispute');
   expect(html).not.toContain('dispute-hurdle');
+});
+
+test('money at risk with a hub offers collateral first, and nothing else offers it', async () => {
+  const html = await render(account());
+  expect(html).toContain('locks its own money for what it owes you, for a fee, and this Account stays open');
+  expect(html.indexOf('data-testid="dispute-cover"')).toBeGreaterThan(0);
+  expect(html.indexOf('data-testid="dispute-cover"')).toBeLessThan(html.indexOf('data-testid="dispute-open"'));
+  const without = [
+    { ...account(), isHub: false },
+    account({ activeDispute: { observedOnChain: false } }, 'queued'),
+    { ...account(), tokens: [] },
+  ];
+  for (const shown of without) expect(await render(shown)).not.toContain('data-testid="dispute-cover"');
 });
 
 test('when a dispute cannot start now the row says why, how to change it, and keeps the button', async () => {

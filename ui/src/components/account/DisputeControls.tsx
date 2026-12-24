@@ -10,6 +10,7 @@ import { useApp } from '../../runtime/store';
 import { HoldConfirmButton } from '../HoldConfirmButton';
 import { GasNotice } from '../GasNotice';
 import { DisputeFinalization } from './DisputeFinalization';
+import { PAYOUT_RULE } from './payout-rule';
 
 export function DisputeControls({ account, wallet, onClose }: { account: AccountView; wallet: WalletView; onClose: () => void }) {
 	const navigate = useNavigate();
@@ -86,7 +87,7 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 							<>
 								<div className="field-head" style={{ marginBottom: 10 }}>
 									<span className="note" style={{ margin: 0 }}>
-										Closes this account for good. Payments stop, your open orders here are withdrawn, and the network pays you out.
+										Closes this account for good. Payments stop, your open orders here are withdrawn, and the contract pays. {PAYOUT_RULE}
 									</span>
 									<details className="ux-help">
 										<summary>?</summary>

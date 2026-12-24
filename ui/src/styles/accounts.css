@@ -11,12 +11,14 @@
 .stake-row .issue a { text-decoration: underline; text-underline-offset: 3px; }
 .stake-figure { font-size: 12px; color: var(--ink-2); text-align: right; }
 .stake-figure b { display: block; font-size: 15px; font-weight: 600; }
+.stake-acts { display: flex; justify-content: flex-end; gap: 8px; }
 .stake-row .btn { width: auto; }
 .stake-row .vv-bar { grid-column: 1 / -1; }
 @media (max-width: 840px) {
   .stake-list { grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 12px; }
-  .stake-who, .stake-row .btn { grid-column: 1 / -1; }
+  .stake-who, .stake-acts { grid-column: 1 / -1; }
   .stake-who { align-items: flex-start; }
-  .stake-row .btn { order: 1; }
+  .stake-acts { order: 1; }
+  .stake-acts .btn { flex: 1; }
   .stake-figure { text-align: left; }
 }
