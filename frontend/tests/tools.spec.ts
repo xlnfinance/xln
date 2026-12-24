@@ -59,3 +59,10 @@ test('Tools keeps diagnostics out of wallet navigation on desktop and mobile', {
     await page.screenshot({ path: testInfo.outputPath('tools-mobile.png'), fullPage: true });
     expect(errors).toEqual([]);
   });
+
+test('Releases reads the published files and verifies the Foundation signature', { tag: '@functional' },
+  async ({ page }, testInfo) => {
+    await page.goto('/releases');
+    await expect(page.getByText('Foundation code root verified')).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath('releases.png'), fullPage: true });
+  });

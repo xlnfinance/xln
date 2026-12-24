@@ -20,6 +20,7 @@ import {
   verifyReleaseSnapshot,
   type ReleaseEnvelope,
 } from '../../frontend/src/lib/releases/release-signature.ts';
+import { decodeReleaseManifest, decodeReleaseSnapshot } from '../../frontend/src/lib/releases/release-decode.ts';
 import type { ReleaseManifest, ReleaseSnapshot } from '../../tools/release-snapshot/types.ts';
 import { releaseSnapshotExclusion, resolveReleaseSnapshotDependency } from '../../tools/release-snapshot/collect.ts';
 import { sourceDependencySpecifiers } from '../../tools/frozen-core/core.ts';
@@ -246,6 +247,13 @@ describe('Foundation release Hanko', () => {
       expect(verifyReleaseManifestEntry(entry)).toBe(true);
       expect(verifyReleaseManifestSnapshotBinding(entry, snapshot)).toBe(true);
     }
+  });
+
+  test('the releases page reads and verifies the published files', () => {
+    const page = decodeReleaseManifest(MANIFEST);
+    expect(verifyReleaseManifestPolicy(page)).toBe(true);
+    const latest = page.releases.find((entry) => entry.version === page.latest)!;
+    expect(verifyReleaseManifestSnapshotBinding(latest, decodeReleaseSnapshot(RELEASE_019))).toBe(true);
   });
 
   test('labels mutable release notes outside the verified snapshot boundary', () => {
