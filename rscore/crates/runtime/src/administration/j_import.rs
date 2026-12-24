@@ -41,7 +41,6 @@ pub struct JurisdictionImportRequest {
     pub watcher_log_quorum: Option<u64>,
     pub entity_registry_deployment_block: u64,
     pub block_time_ms: Option<u64>,
-    pub start_at_current_block: Option<bool>,
     pub rpc_policy_single: bool,
     pub contracts: JurisdictionContracts,
 }
@@ -204,7 +203,7 @@ pub(crate) fn decode_import_request(
             "entityRegistryDeploymentBlock",
             "contracts",
         ],
-        &["blockTimeMs", "startAtCurrentBlock", "rpcPolicy"],
+        &["blockTimeMs", "rpcPolicy"],
         "REQUEST",
     )?;
     let name = text(row, "name", "REQUEST")?;
@@ -259,14 +258,6 @@ pub(crate) fn decode_import_request(
     if block_time_ms == Some(0) {
         return Err(err("BLOCK_TIME_ZERO"));
     }
-    let start_at_current_block = row
-        .get("startAtCurrentBlock")
-        .map(|value| {
-            value
-                .as_bool()
-                .ok_or_else(|| err("START_AT_CURRENT_BLOCK_BOOL"))
-        })
-        .transpose()?;
     let (rpc_policy_single, watcher_log_quorum) = match row.get("rpcPolicy") {
         None if rpcs.len() == 1 => (false, None),
         Some(Value::String(value)) if value == "single" && rpcs.len() == 1 => (true, None),
@@ -289,7 +280,6 @@ pub(crate) fn decode_import_request(
         rpcs,
         entity_registry_deployment_block: deployment,
         block_time_ms,
-        start_at_current_block,
         rpc_policy_single,
         watcher_log_quorum,
         contracts: decode_contracts(&row["contracts"], "CONTRACTS")?,
@@ -316,9 +306,6 @@ pub(crate) fn encode_import_request(value: &JurisdictionImportRequest) -> Value 
     ]);
     if let Some(number) = value.block_time_ms {
         row.insert("blockTimeMs".into(), Value::Number(Number::from(number)));
-    }
-    if let Some(flag) = value.start_at_current_block {
-        row.insert("startAtCurrentBlock".into(), Value::Bool(flag));
     }
     if let Some(min) = value.watcher_log_quorum {
         row.insert("rpcPolicy".into(), json!({"mode": "quorum", "min": min}));

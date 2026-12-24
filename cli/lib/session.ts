@@ -232,7 +232,6 @@ const bootstrapFresh = async (
             entityRegistryDeploymentBlock: block,
             blockTimeMs: Math.floor(Number(config.blockTimeMs)),
             contracts: config.contracts,
-            startAtCurrentBlock: false,
           },
         }],
         entityInputs: [],

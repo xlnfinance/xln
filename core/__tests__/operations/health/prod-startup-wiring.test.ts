@@ -449,23 +449,6 @@ describe('production startup wiring', () => {
     expect(receiptHelper).not.toContain('catch {\n      return { cursor: { nextHeight }');
   });
 
-  test('fresh browser runtimes replay EntityRegistry authority from deployment', () => {
-    const vaultStore = readFileSync(join(repoRoot, 'frontend/src/lib/stores/vault/vaultStore.ts'), 'utf8');
-    const primaryImportBlock = extractSourceBlock(
-      vaultStore,
-      'const importJTxs = [',
-      '...secondaryJurisdictionImports.map((secondary) => ({',
-    );
-    const secondaryImportBlock = extractSourceBlock(
-      vaultStore,
-      '...secondaryJurisdictionImports.map((secondary) => ({',
-      "markPerf('import_j_testnet');",
-    );
-
-    expect(primaryImportBlock).toContain('startAtCurrentBlock: false');
-    expect(secondaryImportBlock).toContain('startAtCurrentBlock: false');
-  });
-
   test('wallet entity configs commit the imported jurisdiction block time', () => {
     const vaultStore = readFileSync(join(repoRoot, 'frontend/src/lib/stores/vault/vaultStore.ts'), 'utf8');
     const vaultRecovery = readFileSync(join(repoRoot, 'frontend/src/lib/stores/vault/vault-recovery.ts'), 'utf8');
@@ -946,12 +929,7 @@ describe('production startup wiring', () => {
     );
     expect(mmNode).toContain("crossOverride?: MarketMakerHealth['cross'];");
     expect(mmNode).toContain('if (health) currentHealth = health;');
-    expect(mmNode.match(/startAtCurrentBlock: false/g)).toHaveLength(2);
     expect(runtimeTxHandlers).toContain('applyImportJurisdictionIntent(env, runtimeTx);');
-    expect(jurisdictionImport).toContain('IMPORT_J_CURRENT_BLOCK_UNAVAILABLE');
-    expect(jurisdictionImport).toContain('IMPORT_J_CURRENT_BLOCK_INVALID');
-    expect(jurisdictionImport).toContain('blockNumber: (await resolveInitialBlockNumber(adapter, request, entityRegistryDeploymentBlock)).toString()');
-    expect(jurisdictionImport).toContain('Math.max(0, entityRegistryDeploymentBlock - 1)');
     expect(jadapterTypes).toContain('getCurrentBlockNumber?(): Promise<number>;');
     expect(jadapterTypes).toContain('getFinalityDepth?(): number;');
     expect(rpcAdapter).toContain("send('eth_blockNumber', [])");

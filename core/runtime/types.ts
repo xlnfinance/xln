@@ -72,7 +72,6 @@ export type JurisdictionImportRequest = {
   /** Trusted provisioning receipt height; RPC import never probes pruned historical state. */
   entityRegistryDeploymentBlock?: number;
   blockTimeMs?: number;
-  startAtCurrentBlock?: boolean;
   rpcPolicy?: 'single' | 'failover' | { mode: 'quorum'; min: number };
   contracts?: {
     depository?: string;

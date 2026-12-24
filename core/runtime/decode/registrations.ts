@@ -3,7 +3,6 @@ import { normalizeUsdReferenceTokens } from '../../jurisdiction/machine/config/u
 import {
   requireArray,
   requireBigInt,
-  requireBoolean,
   requireBoundaryInteger,
   requireBoundaryRecord,
   requireExactBoundaryKeys,
@@ -77,7 +76,7 @@ export const validateEntityPosition = (value: unknown, code: string): void => {
 export const validateJurisdictionImportRequest = (value: unknown, code: string): void => {
   const request = requireBoundaryRecord(value, code);
   requireExactBoundaryKeys(request, ['name', 'chainId', 'ticker', 'rpcs'], [
-    'entityRegistryDeploymentBlock', 'blockTimeMs', 'startAtCurrentBlock', 'rpcPolicy', 'contracts', 'tokens',
+    'entityRegistryDeploymentBlock', 'blockTimeMs', 'rpcPolicy', 'contracts', 'tokens',
   ], `${code}_FIELDS`);
   requireString(request['name'], `${code}_NAME`);
   requireBoundaryInteger(request['chainId'], `${code}_CHAIN_ID`);
@@ -86,7 +85,6 @@ export const validateJurisdictionImportRequest = (value: unknown, code: string):
   for (const field of ['entityRegistryDeploymentBlock', 'blockTimeMs']) {
     if (request[field] !== undefined) requireBoundaryInteger(request[field], `${code}_${field.toUpperCase()}`);
   }
-  if (request['startAtCurrentBlock'] !== undefined) requireBoolean(request['startAtCurrentBlock'], `${code}_START_CURRENT`);
   if (request['rpcPolicy'] !== undefined && request['rpcPolicy'] !== 'single' && request['rpcPolicy'] !== 'failover') {
     const policy = requireBoundaryRecord(request['rpcPolicy'], `${code}_RPC_POLICY`);
     requireExactBoundaryKeys(policy, ['mode', 'min'], [], `${code}_RPC_POLICY_FIELDS`);

@@ -586,7 +586,6 @@ export const importJurisdictionIfNeeded = async (
           entityRegistryDeploymentBlock: jurisdiction.entityRegistryDeploymentBlock,
           blockTimeMs: requireJurisdictionBlockTimeMs(jurisdiction),
           contracts: jurisdiction.contracts,
-          startAtCurrentBlock: false,
         },
       },
     ],

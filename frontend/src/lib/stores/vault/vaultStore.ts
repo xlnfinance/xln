@@ -1926,7 +1926,6 @@ export const vaultOperations = {
               ),
               blockTimeMs: primaryBlockTimeMs,
               contracts: primaryConfig.contracts,
-              startAtCurrentBlock: false,
             },
           },
           ...secondaryJurisdictionImports.map((secondary) => ({
@@ -1945,7 +1944,6 @@ export const vaultOperations = {
                 `VaultStore.createRuntime.${secondary.name}`,
               ),
               contracts: secondary.config.contracts,
-              startAtCurrentBlock: false,
             },
           })),
         ];

@@ -91,9 +91,6 @@ export const normalizeJurisdictionImportRequest = (
     raw.blockTimeMs !== undefined &&
     (!Number.isSafeInteger(raw.blockTimeMs) || raw.blockTimeMs <= 0)
   ) throw new Error(`IMPORT_J_BLOCK_TIME_INVALID:${String(raw.blockTimeMs)}`);
-  if (raw.startAtCurrentBlock !== undefined && typeof raw.startAtCurrentBlock !== 'boolean') {
-    throw new Error('IMPORT_J_START_AT_CURRENT_BLOCK_INVALID');
-  }
   if (raw.rpcPolicy !== undefined) {
     if (raw.rpcPolicy === 'failover') {
       throw new Error('IMPORT_J_RPC_POLICY_UNSUPPORTED:failover');
@@ -119,9 +116,6 @@ export const normalizeJurisdictionImportRequest = (
     rpcs,
     ...(!isBrowserVM ? { entityRegistryDeploymentBlock } : {}),
     ...(raw.blockTimeMs !== undefined ? { blockTimeMs: raw.blockTimeMs } : {}),
-    ...(raw.startAtCurrentBlock !== undefined
-      ? { startAtCurrentBlock: raw.startAtCurrentBlock }
-      : {}),
     ...(raw.rpcPolicy !== undefined ? { rpcPolicy: structuredClone(raw.rpcPolicy) } : {}),
     ...(contracts ? { contracts } : {}),
   };
