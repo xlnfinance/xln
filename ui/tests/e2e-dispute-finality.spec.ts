@@ -141,7 +141,7 @@ for (const shortfall of [false, true])
         expect(startedChain.reserve).toBe(fundedChain.reserve);
         await flowStep('Read the running dispute in the Account.');
         await openAccount(page.locator(`[data-testid="account-row"][data-counterparty-id="${hubId}"]`));
-        await expect(page.getByTestId('account-dispute-state')).toContainText('in the Jurisdiction', WAIT);
+        await expect(page.getByTestId('account-dispute-state')).toContainText('Dispute in progress', WAIT);
         await expect(page.getByRole('status').filter({ hasText: 'Sending and receiving are paused' })).toHaveCount(1);
         await expect(tokenLanes.getByRole('status')).toHaveCount(0);
         await expect(page.getByRole('button', { name: 'Pay', exact: true })).toBeDisabled();
@@ -325,7 +325,7 @@ for (const shortfall of [false, true])
         if (shortfall) {
           await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k');
           await page.getByTestId('palette-input').fill('desk');
-          await page.getByRole('option', { name: 'Desk dense console', exact: true }).click();
+          await page.getByRole('option', { name: 'Desk all accounts in one table', exact: true }).click();
           const row = page.getByTestId('desk-table').locator('tbody tr').filter({ hasText: 'USDC' }).filter({ hasText: 'closed' });
           await expect(row.getByRole('cell').nth(5)).toHaveText('0.00 · 0.00');
           await expect(row.getByRole('cell').nth(6)).toHaveText('—');
