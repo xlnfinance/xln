@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
+import { deriveDelta } from '@xln/core/account/utils';
 import { asTokenDecimals } from '@xln/core/account/tx/units';
 import { asTokenId } from '@xln/core/protocol/units';
 import type { AccountView, WalletView } from '../../runtime/views';
@@ -25,7 +26,8 @@ const ME = `0x${'11'.repeat(32)}`;
 const account = (doc: object = {}, dispute: AccountView['dispute'] = 'none'): AccountView =>
   ({
     counterpartyId: HUB, label: 'Hub 1', isHub: true, isLeft: true, dispute, disputed: dispute !== 'none', settlement: 'none', frameHeight: 7,
-    tokens: [{ tokenId: 1, signed: 140_000_000n, derived: { outPeerCredit: 100_000_000n } }],
+    tokens: [{ tokenId: 1, signed: 140_000_000n, derived: deriveDelta({ tokenId: 1, collateral: 40_000_000n, ondelta: 40_000_000n, offdelta: 100_000_000n,
+      leftCreditLimit: 0n, rightCreditLimit: 100_000_000n, leftAllowance: 0n, rightAllowance: 0n, leftHold: 0n, rightHold: 0n }, true) }],
     doc: {
       status: 'active', currentFrameHanko: '0x01', counterpartyFrameHanko: '0x02', counterpartyDisputeProofHanko: '0x03',
       state: { leftEntity: ME, rightEntity: HUB, disputeConfig: { leftResponseSeconds: 86_400, rightResponseSeconds: 86_400 } },
