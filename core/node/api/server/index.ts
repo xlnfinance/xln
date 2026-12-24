@@ -93,6 +93,7 @@ import {
 import {
   buildRuntimeJurisdictionsJson,
   readCanonicalJurisdictionsJson,
+  serverJurisdictionName,
   updateJurisdictionsJson,
 } from './catalog/jurisdictions';
 import { createTokenCatalogController } from './catalog/tokens';
@@ -1363,7 +1364,10 @@ const initializeJurisdictionAdapter = async (env: RuntimeReplica, configured: Co
 
     // Runtime owns the adapter lifecycle; the J-replica is only its deterministic
     // frame/state projection. Register it once, after the contract stack is proven.
-    const jurisdictionName = updatedRuntimeJurisdiction?.key || 'primary';
+    const jurisdictionName = serverJurisdictionName(
+      env, { chainId: detectedChainId, contracts: globalJAdapter.addresses }, updatedRuntimeJurisdiction,
+      Boolean(process.env['XLN_LOCAL_INSTANCE_ID']),
+    );
     await registerServerJurisdiction(env, {
       name: jurisdictionName,
       adapter: globalJAdapter,

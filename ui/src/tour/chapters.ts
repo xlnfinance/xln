@@ -2,6 +2,7 @@ import { WALLET_LESSONS } from '@xln/frontend/lib/tutorial/curriculum';
 import { formatDuration } from '../runtime/financial/sovereignty';
 import type { TourContext, TourStep } from './steps';
 import { walletMoney } from '../runtime/money-asset';
+import { onWalletNetwork } from '../runtime/wallet-network';
 import { wholeUsdToAnchoredAmount } from '@xln/core/jurisdiction/machine/config/usd-reference-rate';
 import {
   claims,
@@ -83,7 +84,7 @@ const exercises: Record<string, Exercise> = {
       !ctx.wallet.summaries.some(
         row =>
           row.isHub &&
-          row.jurisdiction?.name === ctx.wallet.jurisdiction &&
+          onWalletNetwork(row, ctx.wallet) &&
           !ctx.wallet.accounts.some(account => account.counterpartyId === row.entityId),
       )
         ? 'No other hub is online on this network now.'

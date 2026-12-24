@@ -823,7 +823,7 @@ describe('production startup wiring', () => {
     expect(serverJurisdictions).not.toContain('arrakisDisplayName');
     expect(serverJurisdictions).not.toContain('existingArrakis');
     expect(serverJurisdictions).toContain('name: displayName');
-    expect(standaloneServer).toContain("const jurisdictionName = updatedRuntimeJurisdiction?.key || 'primary';");
+    expect(standaloneServer).toContain('const jurisdictionName = serverJurisdictionName(');
     expect(standaloneServer).toContain('env.state.jReplicas.set(registration.name, {');
     expect(standaloneServer).toContain('name: registration.name,');
     expect(standaloneServer).not.toContain('name: jDisplayName,');

@@ -9,7 +9,8 @@ const OFFCHAIN_PATH = '/api/faucet/offchain';
 const OFFCHAIN_UPSTREAM = `https://xln.finance${OFFCHAIN_PATH}`;
 const OFFCHAIN_TIMEOUT_MS = 20_000;
 const HUBS_PATH = '/api/hubs';
-const HUBS_TIMEOUT_MS = 10_000;
+// Shorter than the 8 s that a wallet waits for its networks and hubs together.
+const HUBS_TIMEOUT_MS = 5_000;
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
 
 type FaucetProxyEnv = Readonly<Record<string, string | undefined>>;

@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { buildRuntimeJurisdictionsJson, updateJurisdictionsJson } from '../../../node/api/server/catalog/jurisdictions';
+import { buildRuntimeJurisdictionsJson, serverJurisdictionName, updateJurisdictionsJson } from '../../../node/api/server/catalog/jurisdictions';
 
 const tempRoots: string[] = [];
 
@@ -163,6 +163,8 @@ describe('server jurisdiction writer', () => {
     name: config.name, chainId: config.chainId, blockTimeMs: config.blockTimeMs, contracts,
     entityRegistryDeploymentBlock: 12, rpcs: [config.rpc] }]]) } };
   const result = JSON.parse(String(await buildRuntimeJurisdictionsJson(env as never)));
+  // The key stays the technical one of the network record, whatever name the store shows.
+  expect(Object.keys(result.jurisdictions)).toEqual(['native']);
   expect(Object.values(result.jurisdictions)[0]).toMatchObject({ mode: 'tron', blockTimeMs: 3000,
     tronFullHost: config.tronFullHost, tronSolidityHost: config.tronSolidityHost, currency: 'TRX', explorer: '',
     tokens: config.tokens });
@@ -183,3 +185,16 @@ describe('server jurisdiction writer', () => {
     expect(Object.values(exported.jurisdictions)[0]).toMatchObject({ tronFullHost: '/api/tron/2414086651' });
   } finally { server.stop(true); }
  });
+
+test('an own node shows the published name of its network and keeps it when the site renames the network', () => {
+  const stack = { chainId: 31337, contracts: { depository: `0x${'22'.repeat(20)}` } };
+  const published = { key: 'arrakis', name: 'Testnet' };
+  const empty = { state: { jReplicas: new Map() } } as never;
+  expect(serverJurisdictionName(empty, stack, published, true)).toBe('Testnet');
+  expect(serverJurisdictionName(empty, stack, published, false)).toBe('arrakis');
+  expect(serverJurisdictionName(empty, stack, null, true)).toBe('primary');
+  const running = { state: { jReplicas: new Map([['Testnet', { name: 'Testnet', ...stack }]]) } } as never;
+  expect(serverJurisdictionName(running, stack, { key: 'arrakis', name: 'Ethereum testnet' }, true)).toBe('Testnet');
+  const redeployed = { chainId: 31337, contracts: { depository: `0x${'33'.repeat(20)}` } };
+  expect(serverJurisdictionName(running, redeployed, { key: 'arrakis', name: 'Ethereum testnet' }, true)).toBe('Ethereum testnet');
+});

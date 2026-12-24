@@ -8,6 +8,7 @@ import { computeJurisdictionsNetworkVersion } from '../../../../jurisdiction/ada
 import { toPublicRpcUrl } from '../../../network/p2p/loopback-url';
 import { createStructuredLogger } from '../../../../support/logger';
 import { decodeJurisdictionTransport, validateJurisdictionsDataValue } from '../../../../jurisdiction/adapter/kernel/jurisdiction-loader';
+import { getJReplicaByJurisdictionRef, getJurisdictionIdentityRef } from '../../../../jurisdiction/machine/jurisdiction-runtime';
 import { safeStringify } from '../../../../protocol/serialization';
 import { isRecord } from '../utils';
 
@@ -133,6 +134,20 @@ export const updateJurisdictionsJson = async (
   }
 };
 
+/**
+ * The name under which a new store keeps its network, and which its owner signs into the Entity. A node that a person
+ * installed takes the published name, so the wallet on it reads as the wallet on the site. Other daemons keep the key
+ * that their operator starts them with. A store that knows this contract stack keeps its name, whatever is published later.
+ */
+export const serverJurisdictionName = (
+  env: Pick<RuntimeReplica, 'state'>,
+  stack: { chainId: number; contracts: { depository: string } },
+  published: { key: string; name: string } | null,
+  installedByPerson: boolean,
+): string =>
+  getJReplicaByJurisdictionRef(env as RuntimeReplica, getJurisdictionIdentityRef(stack))?.name
+    ?? (installedByPerson ? published?.name : published?.key) ?? 'primary';
+
 export const readCanonicalJurisdictionsJson = async (): Promise<string> =>
   await readFile(resolveJurisdictionsJsonPath(), 'utf8');
 
@@ -179,10 +194,10 @@ export const buildRuntimeJurisdictionsJson = async (env?: RuntimeReplica | null)
   const version = String(canonical['version']);
   const networkVersion = computeJurisdictionsNetworkVersion(canonical, version);
   const entries = canonical['jurisdictions'] as Record<string, Record<string, unknown>>;
-  const matches = Object.values(entries).filter(entry => entry['chainId'] === replica.chainId &&
+  const matches = Object.entries(entries).filter(([, entry]) => entry['chainId'] === replica.chainId &&
     String((entry['contracts'] as Record<string, unknown>)['depository']).toLowerCase() === depository.toLowerCase());
   if (matches.length > 1) throw new Error('JURISDICTION_TRANSPORT_BINDING_AMBIGUOUS');
-  const configured = matches[0];
+  const [configuredKey, configured] = matches[0] ?? [];
   const blockTimeMs = replica.blockTimeMs ?? configured?.['blockTimeMs'];
   if (typeof blockTimeMs !== 'number' || !Number.isFinite(blockTimeMs) || blockTimeMs <= 0) {
     throw new Error('RUNTIME_JURISDICTION_BLOCK_TIME_INVALID');
@@ -193,7 +208,7 @@ export const buildRuntimeJurisdictionsJson = async (env?: RuntimeReplica | null)
     normalizeJurisdictionDisplayName(replica.name || jurisdictionName) ||
     normalizeJurisdictionDisplayName(jurisdictionName) ||
     'primary';
-  const jurisdictionKey = normalizeJurisdictionKey(jurisdictionName || displayName);
+  const jurisdictionKey = configuredKey ?? normalizeJurisdictionKey(jurisdictionName || displayName);
   const payload = {
     version,
     deployVersion: networkVersion,

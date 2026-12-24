@@ -105,8 +105,19 @@ export function parseHubDirectory(payload: unknown): HubDirectoryEntry[] {
   return hubs.sort((a, b) => Number(b.online) - Number(a.online));
 }
 
+/** An own node works, but the site did not give it the list of hubs. */
+export class HubListUnavailable extends Error {
+  constructor() {
+    super('The testnet did not answer, so its hubs cannot be listed now.');
+  }
+}
+
 export async function loadHubDirectory(apiBase: string, signal: AbortSignal): Promise<HubDirectoryEntry[]> {
   const response = await fetch(new URL('/api/hubs?includeOffline=1', apiBase), { cache: 'no-store', referrerPolicy: 'no-referrer', signal });
+  if (response.status === 502) {
+    const failure = requireUnknownRecord(await response.json(), 'HUB_DIRECTORY_FAILURE_INVALID');
+    if (failure['code'] === 'HUBS_PROXY_FAILED') throw new HubListUnavailable();
+  }
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   return parseHubDirectory(await response.json());
 }

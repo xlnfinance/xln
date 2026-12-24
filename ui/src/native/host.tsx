@@ -15,6 +15,7 @@ import { suggestedSetup } from '../runtime/wallet-setup';
 import { lockEmbeddedRuntime, requireAdapter } from '../runtime/adapter';
 import { useApp } from '../runtime/store';
 import { useWallet, type WalletView } from '../runtime/views';
+import { onWalletNetwork } from '../runtime/wallet-network';
 import { formatAmount } from '../runtime/format';
 import { getTokenMeta } from '../runtime/token-meta';
 import { useOrderbook, type BookView } from '../runtime/financial/orderbook';
@@ -182,7 +183,7 @@ function RuntimeProjection() {
         disputed: account.disputed,
       })),
       recipients: view.summaries
-        .filter(entry => entry.entityId !== view.entityId && entry.jurisdiction?.name === view.jurisdiction)
+        .filter(entry => entry.entityId !== view.entityId && onWalletNetwork(entry, view))
         .map(entry => ({ id: entry.entityId, name: entry.label })),
     });
   }, [view, ready, booting]);

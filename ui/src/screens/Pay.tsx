@@ -33,6 +33,7 @@ import { amountInputText, formatExactMoney, formatLimit, parseAmount, shortId, s
 import { useStartToken, getTokenMeta, knownTokenIds } from '../runtime/token-meta';
 import { LIMITS } from '@xln/core/config/constants';
 import { displayEntityName, useWallet } from '../runtime/views';
+import { onWalletNetwork } from '../runtime/wallet-network';
 import { Loading } from '../components/Loading';
 import { Identicon } from '../components/Identicon';
 import type { RuntimeAdapterActivityPage } from '@xln/core/node/api/runtime-adapter/types';
@@ -207,7 +208,7 @@ export function Pay() {
 		() =>
 			wallet.summaries
 				// Hubs on another chain carry the same labels; a direct payment stays inside our own jurisdiction.
-				.filter(summary => !summary.jurisdiction?.name || !wallet.jurisdiction || summary.jurisdiction.name === wallet.jurisdiction)
+				.filter(summary => onWalletNetwork(summary, wallet))
 				.map(summary => ({
 					entityId: summary.entityId.toLowerCase(),
 					label: summary.label || '',
