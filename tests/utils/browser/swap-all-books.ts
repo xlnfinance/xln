@@ -64,7 +64,7 @@ async function selectPair(page: Page, pair: (typeof pairs)[number]): Promise<voi
     .locator('.field-row')
     .filter({ has: page.getByTestId('swap-want') })
     .getByRole('button');
-  // The real pickers exclude the opposing token. Flip the current pair first
+  // The real pickers refuse the opposing token. Flip the current pair first
   // when that is the requested quote; never mutate React or Runtime state.
   if ((await want.innerText()).includes(pair.quote.symbol)) await page.getByTestId('swap-flip').click();
   if (!(await give.innerText()).includes(pair.quote.symbol)) {

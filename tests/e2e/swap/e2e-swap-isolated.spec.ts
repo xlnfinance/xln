@@ -281,7 +281,7 @@ async function configurePair(page: Page, pairLabel: string, side: 'buy' | 'sell'
     throw new Error(`SWAP_PAIR_INVALID:${pairLabel}`);
   const give = side === 'buy' ? quote : base;
   const want = side === 'buy' ? base : quote;
-  const pill = (input: string) => page.getByTestId(input).locator('..').locator('button.pill');
+  const pill = (input: string) => page.getByTestId(`${input}-token`);
   await timedStep(`swap_pair.${side}.catalog_ready`, () => expect(page.getByTestId('swap-flip')).toBeEnabled());
   // The registry owns these labels; reading before it loads sees "?" and can miss a required Flip.
   if ((await pill('swap-want').innerText()).includes(give)) {

@@ -1,5 +1,5 @@
 import { flowStep } from '../../tests/utils/flow/recorder.mts';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import type { RuntimeReplica } from '../../core/runtime/types';
 
 // No test-framework runtime import: both browser runners use this public UI flow.
@@ -11,6 +11,22 @@ export async function openSection(page: Page, section: 'assets' | 'lend' | 'owne
   const phone = (page.viewportSize()?.width ?? 1280) <= 840;
   if (phone) await page.getByTestId('nav-manage').locator('visible=true').click();
   await page.getByTestId(`${phone ? 'manage' : 'nav'}-${section}`).locator('visible=true').click();
+}
+
+/**
+ * Choose a hub, an Account, a token or a network as a person does: press the picker, then the row. The row is told by its
+ * value, the id of the Entity or token, or by its name. A picker that already shows the value needs no press.
+ */
+export async function choose(picker: Locator, row: string | RegExp): Promise<void> {
+  const page = picker.page();
+  const [shown, option] = typeof row === 'string'
+    ? [page.locator(`[data-value="${row}"]`), page.locator(`[role="option"][data-value="${row}"]`)]
+    : [page.getByRole('button', { name: row }).or(page.getByRole('group', { name: row })), page.getByRole('option', { name: row }).first()];
+  await picker.waitFor();
+  if (await picker.and(shown).isVisible()) return;
+  await picker.click();
+  await option.click();
+  await picker.and(shown).waitFor();
 }
 
 /** What a test answers in the setup form. Everything left out stays as the form suggests it, except the hub. */

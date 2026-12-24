@@ -1276,9 +1276,9 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
       };
       await expectCatalogs('swap-give');
       await expectSwapAssetRoute(page, WETH, 'Tron', USDT, 'Testnet');
-      await expect(page.getByTestId('swap-give').locator('..').getByRole('button')).toHaveAccessibleName('WETH Tron');
+      await expect(page.getByTestId('swap-give').locator('..').getByRole('button')).toHaveAccessibleName(/^WETH Tron,/);
       await expect(page.getByTestId('swap-want').locator('..').getByRole('button')).toHaveAccessibleName(
-        'USDT Testnet',
+        /^USDT Testnet,/,
       );
       await expect(
         visibleOrderbookRow(page, 'bid').locator('.bk-price'),

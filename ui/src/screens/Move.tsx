@@ -9,7 +9,8 @@ import { Icon } from '../components/Icons';
 import { GasNotice } from '../components/GasNotice';
 import { PendingBatch } from '../components/PendingBatch';
 import { UnknownEntityNote, WithdrawSheet } from '../components/WithdrawSheet';
-import { TokenPicker } from '../components/TokenPicker';
+import { tokenChoices } from '../components/choices';
+import { Picker } from '../components/Picker';
 import { useApp } from '../runtime/store';
 import { useSubmission } from '../runtime/hooks';
 import { sendEntityTxs } from '../runtime/tx';
@@ -17,7 +18,7 @@ import { buildAddTokenTx } from '../runtime/financial/manage';
 import { getEmbeddedEnv } from '../runtime/adapter';
 import { peekXLN } from '../runtime/xln-loader';
 import { formatMoney, amountInputText, signableAmount } from '../runtime/format';
-import { getTokenMeta } from '../runtime/token-meta';
+import { getTokenMeta, knownTokenIds } from '../runtime/token-meta';
 import { hasDollarRate, usdOf } from '../runtime/financial/prices';
 import {
 	MOVE_ENDPOINTS,
@@ -243,6 +244,9 @@ export function Move() {
 			toast(`Asked ${displayEntityName(wallet.names, intent.targetHubId)} to accept ${meta.symbol}`);
 		});
 	};
+	// A payment that waits for its top-up has already named the token.
+	const tokens = tokenChoices(funding ? [tokenId] : knownTokenIds(), undefined, (id, { decimals, verified }) => verified
+		? { fact: formatMoney(availableAt(from, wallet, id, sourceAccountId, external, to, preview), decimals) } : {});
 	const accountIdFor = (side: 'from' | 'to'): string =>
 		side === 'from' ? (sourceAccountId || firstAccount) : (intent.targetHubId || firstAccount);
 	const placeAmount = (place: MoveEndpoint, side: 'from' | 'to' = 'from'): bigint =>
@@ -304,7 +308,7 @@ export function Move() {
 			<PageHead
 				title="Move"
 				parent={HOME}
-				actions={funding ? <span>{meta.symbol}</span> : <TokenPicker tokenId={tokenId} onChange={setTokenId} />}
+				actions={<Picker compact label="Token" choices={tokens} value={tokenId} onChange={setTokenId} testId="move-token" />}
 			/>
 
 			<div className="two-col pay">

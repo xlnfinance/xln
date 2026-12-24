@@ -9,6 +9,7 @@ import { fundFromHubUi } from './fund-from-hub';
 import { hubProcess } from './hub-outage';
 import { enterStack } from './stack';
 import { expectDeliveryDrained, ticketAtBestLevel } from './swap-evidence';
+import { choose } from './wallet-ui';
 
 type DebugWindow = Window & { __xln?: { env(): RuntimeReplica | null } };
 
@@ -48,9 +49,7 @@ async function enterWithH1(page: Page) {
 /** Shows Home of the Entity on one network. */
 async function openEntity(page: Page, entityId: string): Promise<void> {
   await visible(page, 'nav-home').click();
-  await visible(page, 'entity-switcher-trigger').click();
-  await page.locator(`[data-testid="entity-switcher-entity"][data-entity-id="${entityId}"]`).click();
-  await expect(visible(page, 'entity-switcher-trigger')).toHaveAttribute('data-entity-id', entityId);
+  await choose(visible(page, 'entity-switcher-trigger'), entityId);
 }
 
 async function openSwap(page: Page): Promise<void> {
@@ -63,12 +62,7 @@ async function openWethTicket(page: Page): Promise<void> {
   await openSwap(page);
   await page.getByRole('button', { name: 'Across networks', exact: true }).click();
   await page.getByTestId('swap-flip').waitFor();
-  for (const field of ['swap-give', 'swap-want']) {
-    const picker = page.locator('.field-row').filter({ has: page.getByTestId(field) }).getByRole('button');
-    if ((await picker.innerText()).includes('WETH')) continue;
-    await picker.click();
-    await page.getByRole('option', { name: /^WETH/ }).click();
-  }
+  for (const picker of ['swap-give-token', 'swap-want-token']) await choose(page.getByTestId(picker), /^WETH/);
 }
 
 /** Pays this much, or everything, at the price of the book. */

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { choose } from './wallet-ui';
 
 /** Real settled-order receipt after WAL recovery; navigation never submits a transaction. */
 export async function expectCrossActivity(
@@ -22,9 +23,7 @@ export async function expectCrossActivity(
       await expect(receipt).toBeHidden();
     }
     await visible('nav-home').click();
-    await visible('entity-switcher-trigger').click();
-    await page.locator(`[data-testid="entity-switcher-entity"][data-entity-id="${order.entityId}"]`).click();
-    await expect(visible('entity-switcher-trigger')).toHaveAttribute('data-entity-id', order.entityId);
+    await choose(visible('entity-switcher-trigger'), order.entityId);
     await visible('nav-activity').click();
     await page.getByRole('button', { name: 'Across networks', exact: true }).click();
     await visible('activity-search').fill(order.orderId);

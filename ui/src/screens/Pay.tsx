@@ -15,7 +15,8 @@ import '../styles/pay.css';
 import { Icon } from '../components/Icons';
 import { HoldConfirmButton } from '../components/HoldConfirmButton';
 import { ScanSheet } from '../components/ScanSheet';
-import { TokenIcon, TokenPicker } from '../components/TokenPicker';
+import { tokenChoices } from '../components/choices';
+import { Picker } from '../components/Picker';
 import { PaymentTopUp } from '../components/PaymentTopUp';
 import { OpenAccountSheet } from '../components/home/OpenAccountSheet';
 import { loadStackJurisdictions } from '../runtime/hosted';
@@ -27,7 +28,7 @@ import { feeText, usdOf } from '../runtime/financial/prices';
 import { useApp } from '../runtime/store';
 import { DELIVERY_OPTIONS, eligibleRoutes, quotePaymentRoutes, routeModeError, submitPayment, type PaymentRouteQuote } from '../runtime/financial/payments';
 import { amountInputText, formatExactMoney, formatLimit, parseAmount, shortId, signableAmount } from '../runtime/format';
-import { getTokenMeta } from '../runtime/token-meta';
+import { getTokenMeta, knownTokenIds } from '../runtime/token-meta';
 import { LIMITS } from '@xln/core/config/constants';
 import { displayEntityName, useWallet } from '../runtime/views';
 import { Loading } from '../components/Loading';
@@ -485,7 +486,7 @@ export function Pay() {
 								<span>Looking for {activeHandle}…</span>
 							) : null}
 						</div>
-						<div className="picker" onBlur={event => {
+						<div className="picker-suggest" onBlur={event => {
 							if (!event.currentTarget.contains(event.relatedTarget)) setToFocused(false);
 						}} onKeyDown={event => {
 							if (event.key === 'Escape') setToFocused(false);
@@ -646,13 +647,14 @@ export function Pay() {
 								wholeBalance.current = false;
 								setAmountText(event.target.value);
 							}} data-testid="pay-amount" />
-							{checkout ? <span className="pill"><TokenIcon tokenId={tokenId} />{meta.symbol}</span> : <TokenPicker
-								tokenId={tokenId}
+							<Picker compact label="Token" testId="pay-token" value={tokenId}
+								choices={tokenChoices(checkout ? [tokenId] : knownTokenIds(), undefined, (id, { decimals, verified }) => verified
+									? { fact: formatLimit(wallet.totals.find(total => total.tokenId === id)?.sendCapacity ?? 0n, decimals) } : {})}
 								onChange={id => {
 									setTokenId(id);
 									setSelectedTokenId(id);
 								}}
-							/>}
+							/>
 						</div>
 
 					</div>

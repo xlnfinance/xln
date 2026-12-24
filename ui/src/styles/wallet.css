@@ -45,7 +45,6 @@ button.crumb:hover {
 	flex: none;
 }
 
-
 /* ---------- underline tabs ---------- */
 
 .tabs {
@@ -712,7 +711,6 @@ button.crumb:hover {
 	}
 }
 
-
 .page-sub .hash {
 	font-size: 12.5px;
 	color: var(--ink-2);
@@ -1046,7 +1044,8 @@ details[open] > summary::before {
 }
 
 /* S3: tab-like segmented controls fill their track evenly; other segmented controls hug their content. */
-.segc[role='tablist'] {
+.segc[role='tablist'],
+.field > .segc {
 	display: grid;
 	grid-auto-flow: column;
 	grid-auto-columns: 1fr;

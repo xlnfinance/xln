@@ -260,24 +260,6 @@
 	font-size: 13px;
 }
 
-.token-icon {
-	width: 34px;
-	height: 34px;
-	border-radius: 50%;
-	display: grid;
-	place-items: center;
-	font-weight: 700;
-	font-size: 13px;
-	color: #fff;
-	flex: none;
-}
-
-.token-icon.sm {
-	width: 22px;
-	height: 22px;
-	font-size: 10px;
-}
-
 /* ---------- hero ---------- */
 
 .hero {
@@ -845,66 +827,10 @@ textarea.input.boxed {
 	color: var(--accent);
 }
 
-.field:has(.picker-menu),
-.card:has(.picker-menu) {
-	position: relative;
-	z-index: 30;
-}
-
-.picker {
-	position: relative;
-}
-
-.picker-menu {
-	position: absolute;
-	top: calc(100% + 6px);
-	left: 0;
-	min-width: 100%;
-	background: var(--surface-solid, var(--surface));
-	border-radius: 12px;
-	padding: 6px;
-	z-index: 40;
-	max-height: 320px;
-	overflow: auto;
-	box-shadow: var(--shadow-float);
-}
-
-.picker-menu.right {
-	left: auto;
-	right: 0;
-}
-
-.picker-option {
-	display: flex;
-	flex-direction: column;
-	gap: 2px;
-	width: 100%;
-	text-align: left;
-	padding: 9px 10px;
-	border-radius: 8px;
-	min-width: 0;
-}
-
-.picker-option:hover,
-.picker-option.active {
-	background: var(--surface-2);
-}
-
-.picker-option.active {
-	box-shadow: inset 0 0 0 1.5px var(--accent);
-}
-
-.picker-option .t {
-	font-size: 13.5px;
-	font-weight: 500;
-	display: flex;
-	align-items: center;
-	gap: 8px;
 }
 
 /* ---------- entity switcher ---------- */
 
-/* The identity block on Home and Desk, opened as a picker over the runtime's entities. */
 .entity-switch {
 	display: flex;
 	align-items: center;
@@ -941,15 +867,6 @@ textarea.input.boxed {
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-}
-
-.entity-switch .caret {
-	color: var(--ink-3);
-	display: inline-flex;
-}
-
-.entity-switcher-menu {
-	min-width: 280px;
 }
 
 .chips {
@@ -2192,7 +2109,7 @@ textarea.input.boxed {
 	color: var(--batch-ink);
 }
 /* The number of operations in the batch, on the menu entry that opens it. */
-.mark {
+.nav-count {
 	min-width: 20px;
 	padding: 0 6px;
 	border-radius: var(--radius-pill);
@@ -2203,11 +2120,11 @@ textarea.input.boxed {
 	line-height: 20px;
 	text-align: center;
 }
-.mark.acts {
+.nav-count.acts {
 	background: var(--batch);
 	color: var(--batch-ink);
 }
-.tabbar .mark {
+.tabbar .nav-count {
 	position: absolute;
 	top: 0;
 	left: calc(50% + 8px);

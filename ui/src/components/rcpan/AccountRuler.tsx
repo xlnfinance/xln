@@ -1,6 +1,6 @@
 import { useState, type ComponentProps, type ReactNode } from 'react';
 import { Icon } from '../Icons';
-import { TokenIcon } from '../TokenPicker';
+import { TokenMark } from '../Marks';
 import { TokenSection } from '../account/TokenSection';
 import { formatAmount } from '../../runtime/format';
 import { useApp } from '../../runtime/store';
@@ -230,7 +230,7 @@ export function AccountRuler({ wallet, account, active, empty, preview, onQuickA
               toggle={() => toggle(id)}
             >
               <span>
-                <TokenIcon tokenId={id} size="sm" catalog={catalog} />
+                <TokenMark tokenId={id} size={22} catalog={catalog} />
                 {name}
               </span>
             </RulerButton>

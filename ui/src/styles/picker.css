@@ -1,0 +1,425 @@
+/* The one control that chooses from a list, and the marks that stand for a token, a person, a hub and a network. */
+
+/* ---------- marks ---------- */
+
+.mark {
+	position: relative;
+	flex: none;
+	display: grid;
+	place-items: center;
+	width: var(--mark);
+	height: var(--mark);
+	border-radius: 50%;
+	color: #fff;
+	font: 650 calc(var(--mark) * 0.38) / 1 var(--font-ui);
+	letter-spacing: -0.01em;
+	user-select: none;
+}
+
+/* The picture of an id, with room for a corner sign. */
+.entity-mark {
+	--mark: 32px;
+	position: relative;
+	flex: none;
+	display: grid;
+}
+
+.mark.square {
+	border-radius: 30%;
+}
+
+/* A coin that is nearly as dark or as light as the page keeps its edge. */
+.mark.ring {
+	box-shadow: 0 0 0 1px var(--line-2);
+}
+
+.mark.letters {
+	background: linear-gradient(150deg, oklch(0.66 0.115 var(--from)), oklch(0.47 0.12 var(--to)));
+}
+
+.mark > svg {
+	width: 100%;
+	height: 100%;
+}
+
+.mark-corner {
+	position: absolute;
+	right: -4px;
+	bottom: -3px;
+	display: grid;
+	place-items: center;
+	width: calc(var(--mark) * 0.5);
+	height: calc(var(--mark) * 0.5);
+	border-radius: 50%;
+	background: var(--surface-solid);
+	color: var(--ink);
+}
+
+/* ---------- closed ---------- */
+
+.picker {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	width: 100%;
+	min-width: 0;
+	min-height: 32px;
+	color: var(--ink);
+	text-align: left;
+}
+
+.picker-name {
+	overflow: hidden;
+	font-size: 16px;
+	font-weight: 600;
+	letter-spacing: -0.012em;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.picker-name[data-empty] {
+	color: var(--ink-3);
+	font-weight: 450;
+}
+
+.picker > .picker-name {
+	flex: 1;
+}
+
+.picker-fact {
+	flex: none;
+	max-width: 50%;
+	overflow: hidden;
+	color: var(--ink-2);
+	font-size: 13.5px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.picker > svg {
+	flex: none;
+	color: var(--ink-2);
+	transition: rotate var(--dur-fast) var(--ease);
+}
+
+.picker[aria-expanded='true'] > svg {
+	rotate: 180deg;
+}
+
+.picker:disabled {
+	cursor: default;
+}
+
+.picker:disabled > svg {
+	visibility: hidden;
+}
+
+/* In a field the whole field opens the list, not only its line of text. */
+.field:has(> .picker) {
+	position: relative;
+}
+
+.field > button.picker::after {
+	content: '';
+	position: absolute;
+	inset: 0;
+	border-radius: inherit;
+}
+
+.field:has(> button.picker:enabled:hover) {
+	border-color: var(--line-2);
+}
+
+.field > button.picker:focus-visible {
+	outline: none;
+}
+
+.field:has(> button.picker:is(:focus-visible, [aria-expanded='true'])) {
+	border-color: var(--ink-3);
+}
+
+.picker.compact {
+	flex: none;
+	width: auto;
+	max-width: 60%;
+	min-height: 40px;
+	padding: 0 12px 0 7px;
+	gap: 8px;
+	border-radius: var(--radius-pill);
+	background: var(--surface-2);
+	box-shadow: inset 0 0 0 1px var(--line-2);
+}
+
+.picker.compact:is(button):enabled:hover {
+	background: var(--surface-3);
+}
+
+.picker-chip {
+	overflow: hidden;
+	color: var(--ink-2);
+	font-size: 12.5px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.picker-pair {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+	gap: 14px;
+}
+
+/* ---------- open ---------- */
+
+/* A field that a person types into, with what the wallet knows under it. */
+.field:has(.picker-menu) {
+	z-index: 30;
+}
+
+.picker-suggest {
+	position: relative;
+}
+
+.picker-menu {
+	position: absolute;
+	inset: calc(100% + 6px) auto auto 0;
+	z-index: 40;
+	min-width: 100%;
+	max-height: 320px;
+	padding: 6px;
+	overflow: auto;
+}
+
+.picker-option {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	width: 100%;
+	min-width: 0;
+	padding: 9px 10px;
+	border-radius: 12px;
+	text-align: left;
+}
+
+.picker-option:hover,
+.picker-option.active {
+	background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+
+.picker-option .t {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	font-size: 14px;
+	font-weight: 600;
+}
+
+.picker-panel {
+	position: fixed;
+	inset: var(--top) auto auto var(--left);
+	width: var(--width);
+	max-height: var(--room);
+	margin: 0;
+	padding: 0;
+	overflow: hidden;
+	border: 1px solid var(--line-2);
+	border-radius: 20px;
+	background: var(--surface-solid);
+	color: var(--ink);
+	box-shadow:
+		0 2px 8px rgba(0, 0, 0, 0.08),
+		0 24px 64px rgba(0, 0, 0, 0.28);
+	font: 400 14px/1.35 var(--font-ui);
+	text-align: left;
+}
+
+.picker-panel[data-up='true'] {
+	inset: auto auto var(--bottom) var(--left);
+}
+
+.picker-panel:popover-open {
+	display: flex;
+	flex-direction: column;
+}
+
+.picker-title,
+.picker-close {
+	display: none;
+}
+
+.picker-search {
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	height: 50px;
+	padding: 0 16px;
+	border-bottom: 1px solid var(--line);
+	color: var(--ink-3);
+}
+
+.picker-search > svg {
+	flex: none;
+}
+
+.picker-search input {
+	flex: 1;
+	min-width: 0;
+	height: 100%;
+	padding: 0;
+	border: 0;
+	outline: none;
+	background: none;
+	color: var(--ink);
+	font: inherit;
+	font-size: 15px;
+}
+
+.picker-search input::placeholder {
+	color: var(--ink-3);
+}
+
+.picker-list {
+	flex: 1;
+	min-height: 0;
+	padding: 6px;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	scrollbar-width: thin;
+}
+
+/* Rows out of sight cost nothing, so a list of hundreds opens as fast as one of three. */
+.picker-row {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	min-height: 54px;
+	padding: 8px 12px 8px 10px;
+	border-radius: 14px;
+	cursor: pointer;
+	content-visibility: auto;
+	contain-intrinsic-size: auto 54px;
+}
+
+.picker-row[data-active] {
+	background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+
+.picker-row[data-active] .mark-corner {
+	background: color-mix(in srgb, var(--ink) 7%, var(--surface-solid));
+}
+
+.picker-row[aria-disabled] {
+	cursor: default;
+}
+
+.picker-row[aria-disabled] > .mark,
+.picker-row[aria-disabled] > .entity-mark,
+.picker-row[aria-disabled] .picker-name,
+.picker-row[aria-disabled] > .picker-fact {
+	opacity: 0.45;
+}
+
+.picker-text {
+	flex: 1;
+	min-width: 0;
+	display: grid;
+	gap: 1px;
+}
+
+.picker-row .picker-name {
+	font-size: 15px;
+}
+
+.picker-note {
+	overflow: hidden;
+	color: var(--ink-2);
+	font-size: 12.5px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.picker-tick {
+	flex: none;
+	display: grid;
+	width: 16px;
+}
+
+.picker-none {
+	margin: 0;
+	padding: 22px 12px;
+	color: var(--ink-2);
+	text-align: center;
+	overflow-wrap: anywhere;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	.picker-panel:popover-open {
+		animation: picker-in var(--dur-fast) var(--ease);
+	}
+
+	@keyframes picker-in {
+		from {
+			opacity: 0;
+			translate: 0 var(--rise, -6px);
+		}
+	}
+}
+
+/* A finger needs 44 px, and a panel beside a thumb is a sheet at the bottom edge, above the keyboard. */
+@media (max-width: 840px) {
+	.picker.compact {
+		min-height: 44px;
+	}
+}
+
+@media (max-width: 640px) {
+	.picker-panel,
+	.picker-panel[data-up='true'] {
+		--rise: 24px;
+		inset: auto 0 var(--keyboard) 0;
+		width: 100%;
+		max-height: calc(var(--seen) * 0.86);
+		padding-bottom: env(safe-area-inset-bottom);
+		border-width: 1px 0 0;
+		border-radius: 24px 24px 0 0;
+	}
+
+	.picker-panel::backdrop {
+		background: var(--scrim);
+	}
+
+	.picker-title {
+		display: block;
+		padding: 18px 20px 6px;
+		font-size: 17px;
+		font-weight: 650;
+		letter-spacing: -0.015em;
+	}
+
+	.picker-search {
+		height: 52px;
+		padding: 0 8px 0 20px;
+	}
+
+	/* A phone zooms the page into a field with smaller letters. */
+	.picker-search input {
+		font-size: 16px;
+	}
+
+	.picker-close {
+		display: grid;
+		place-items: center;
+		width: 44px;
+		height: 44px;
+		color: var(--ink-2);
+	}
+
+	.picker-list {
+		padding: 8px 10px 14px;
+	}
+
+	.picker-row {
+		min-height: 60px;
+		contain-intrinsic-size: auto 60px;
+	}
+}

@@ -8,7 +8,7 @@ import { useApp } from '../../runtime/store';
 import { getTokenMeta } from '../../runtime/token-meta';
 import type { AccountView, PlaceRow, WalletView } from '../../runtime/views';
 import { Bar } from '../Bars';
-import { TokenIcon } from '../TokenPicker';
+import { TokenMark } from '../Marks';
 import { AccountBalance } from './AccountBalance';
 import { AccountRow, GasRow, tokenMoney } from './Balances';
 import '../../styles/accounts.css';
@@ -18,7 +18,7 @@ function Holding({ tokenId, net, note, children }: { tokenId: number; net: bigin
   return (
     <div className="holding" data-testid={`token-row-${meta.symbol}`}>
       <div className="holding-token">
-        <TokenIcon tokenId={tokenId} />
+        <TokenMark tokenId={tokenId} />
         <span>{meta.verified === true ? meta.symbol : 'New asset'}</span>
         <b className="num">{tokenMoney(tokenId)(net)}</b>
         {note ? <p className="note num">{note}</p> : null}

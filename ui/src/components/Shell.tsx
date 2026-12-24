@@ -125,7 +125,7 @@ export function Shell({ children }: { children: ReactNode }) {
         data-testid={`nav-${to.split('/').pop() || 'home'}`} aria-label={name}>
         <Icon name={icon} size={size} />
         <span>{label}</span>
-        {marked ? <b className={`mark${waits ? ' acts' : ''}`} data-testid="nav-batch-mark" aria-hidden>{count}</b> : null}
+        {marked ? <b className={`nav-count${waits ? ' acts' : ''}`} data-testid="nav-batch-mark" aria-hidden>{count}</b> : null}
       </Link>
     );
   };

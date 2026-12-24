@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Icon } from './Icons';
 import { useApp } from '../runtime/store';
 import { switchActiveEntity, useServedEntities } from '../runtime/entities';
 import { shortId } from '../runtime/format';
+import { entityChoice } from './choices';
 import { Identicon } from './Identicon';
+import { Picker } from './Picker';
 
 /**
  * The identity block on Home and Desk, and the way between entities.
@@ -20,89 +21,38 @@ export function EntitySwitcher({ name, status }: { name: string; status: ReactNo
 	const navigate = useNavigate();
 	const [open, setOpen] = useState(false);
 	const entities = useServedEntities(open);
-	const root = useRef<HTMLDivElement>(null);
-
-	useEffect(() => {
-		if (!open) return;
-		const onPointerDown = (event: MouseEvent): void => {
-			if (!root.current?.contains(event.target as Node)) setOpen(false);
-		};
-		const onKey = (event: KeyboardEvent): void => {
-			if (event.key === 'Escape') setOpen(false);
-		};
-		window.addEventListener('mousedown', onPointerDown);
-		window.addEventListener('keydown', onKey);
-		return () => {
-			window.removeEventListener('mousedown', onPointerDown);
-			window.removeEventListener('keydown', onKey);
-		};
-	}, [open]);
-
-	const active = entities.find(entity => entity.entityId === activeEntityId) ?? null;
-	const label = active?.label || name;
-	const pick = (entityId: string): void => {
-		setOpen(false);
-		switchActiveEntity(entityId);
-		navigate('/');
-	};
+	const active = entities.find(entity => entity.entityId === activeEntityId);
 
 	return (
-		<div className="picker entity-switcher" ref={root} data-testid="entity-switcher">
-			<button
-				type="button"
-				className="entity-switch"
-				onClick={() => setOpen(value => !value)}
-				aria-haspopup="listbox"
-				aria-expanded={open}
-				aria-label={`Active entity ${label}. Switch entity`}
-				data-testid="entity-switcher-trigger"
-				data-entity-id={activeEntityId ?? ''}
-			>
-				<Identicon id={activeEntityId ?? ''} />
-				<span className="id">
-					<span className="n">
-						{label}
-						{active?.isHub ? <span className="chip hub">hub</span> : null}
+		<Picker
+			label="Active entity"
+			choices={entities.map(entity => entityChoice(entity, {
+				fact: entity.jurisdiction,
+				note: `${shortId(entity.entityId)} · frame #${entity.height.toLocaleString('en-US')}`,
+			}))}
+			value={activeEntityId}
+			onChange={entityId => {
+				switchActiveEntity(entityId);
+				navigate('/');
+			}}
+			onOpenChange={setOpen}
+			testId="entity-switcher-trigger"
+			optionTestId="entity-switcher-entity"
+			empty="You have no other entity here yet."
+			className="entity-switch"
+			placeholder={name}
+			face={
+				<>
+					<Identicon id={activeEntityId ?? ''} />
+					<span className="id">
+						<span className="n">
+							{active?.label || name}
+							{active?.isHub ? <span className="chip hub">hub</span> : null}
+						</span>
+						{status}
 					</span>
-					{status}
-				</span>
-				<span className="caret">
-					<Icon name="chevronDown" size={14} />
-				</span>
-			</button>
-
-			{open ? (
-				<div className="picker-menu entity-switcher-menu" role="listbox" aria-label="Your entities" data-testid="entity-switcher-menu">
-					{entities.map(entity => (
-						<button
-							key={entity.entityId}
-							type="button"
-							role="option"
-							aria-selected={entity.entityId === activeEntityId}
-							className={`picker-option${entity.entityId === activeEntityId ? ' active' : ''}`}
-							onClick={() => pick(entity.entityId)}
-							data-testid="entity-switcher-entity"
-							data-entity-id={entity.entityId}
-						>
-							<span className="t">
-								<Identicon id={entity.entityId} size="line" />
-								{entity.label}
-								{entity.isHub ? <span className="chip hub">hub</span> : null}
-								{entity.entityId === activeEntityId ? <Icon name="check" size={14} /> : null}
-							</span>
-							<span className="faint" style={{ fontSize: 11.5 }}>
-								{entity.jurisdiction ? `${entity.jurisdiction} · ` : ''}
-								{shortId(entity.entityId)} · frame #{entity.height.toLocaleString('en-US')}
-							</span>
-						</button>
-					))}
-					{entities.length === 0 ? (
-						<p className="note" style={{ padding: '9px 10px' }}>
-							You have no other entity here yet.
-						</p>
-					) : null}
-				</div>
-			) : null}
-		</div>
+				</>
+			}
+		/>
 	);
 }

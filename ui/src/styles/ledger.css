@@ -201,7 +201,6 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
 .ledger-app .panel-card .xln-flow-grid + .actions { margin: 8px 0 0; justify-items: center; }
 .ledger-app .panel-card .xln-flow-grid + .actions .btn { border: 0; box-shadow: none; background: none; color: var(--ink-2); font-size: 13px; min-height: 44px; }
 .ledger-app .panel-foot { padding: 12px 0 0; }
-.ledger-positions .rt > .token-icon { display: none; }
 .ledger-positions .sect { margin: 0 0 8px; }
 .ledger-app .wallet-connections { margin: 0; }
 .ledger-app .recovery-coverage-body .btn { margin-top: 12px; }

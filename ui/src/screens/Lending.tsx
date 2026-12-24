@@ -5,7 +5,9 @@ import { HOME, PageHead } from '../components/PageHead';
 import { BankAnswers, bankAnswerText, keptRequest, loanRequestText } from '../components/BankAnswer';
 import { BankRequests } from '../components/BankRequests';
 import { LendingPositionSummary } from '../components/LendingPositionSummary';
-import { TokenIcon } from '../components/TokenPicker';
+import { accountChoices, tokenChoices } from '../components/choices';
+import { TokenMark } from '../components/Marks';
+import { Picker } from '../components/Picker';
 import { LendingClose } from '../components/LendingClose';
 import { LendingRepay } from '../components/LendingRepay';
 import { LendingRiskConsent } from '../components/LendingRiskConsent';
@@ -115,6 +117,11 @@ export function Lending() {
 	const needsRiskConsent = savingsRisk?.ok === true && savingsRisk.requiredLimit > savingsRisk.currentLimit;
 	const quoteError = borrowPreview?.ok === false || savingsRisk?.ok === false;
 	const needsReceiveCapacity = borrowPreview?.ok === true && borrowPreview.principal > (hub?.tokens.find(token => token.tokenId === tokenId)?.derived.inCapacity ?? 0n);
+
+	const hubChoices = accountChoices(hubs, account => tokenMetadataVerified
+		? { fact: `${formatMoney(ownMoney(account.tokens.find(token => token.tokenId === tokenId)?.derived), meta.decimals)} ${meta.symbol}` } : {});
+	const hubTokens = tokenChoices((hub?.tokens ?? []).map(token => token.tokenId), tokenCatalog, (id, { decimals, verified }) => verified
+		? { fact: formatMoney(ownMoney(hub?.tokens.find(token => token.tokenId === id)?.derived), decimals) } : {});
 
 	useEffect(() => {
 		const firstHub = hubs[0];
@@ -265,28 +272,14 @@ export function Lending() {
 						<p className="note">Lending runs through a hub. Open an account with one first.</p>
 					) : (
 						<>
-							<div className="field">
-								<span className="field-label">Hub</span>
-								<div className="mode-grid">
-									{hubs.map(account => (
-										<button key={account.counterpartyId} type="button" className={`mode-card${hubId === account.counterpartyId ? ' active' : ''}`} onClick={() => setHubId(account.counterpartyId)}>
-											<span className="t">{account.label}</span>
-										</button>
-									))}
+							<div className="picker-pair">
+								<div className="field">
+									<span className="field-label">Hub</span>
+									<Picker label="Hub" choices={hubChoices} value={hubId} onChange={setHubId} testId="lend-hub" />
 								</div>
-							</div>
-							<div className="field">
-								<span className="field-label">Token</span>
-								<div className="mode-grid compact">
-									{(hub?.tokens ?? []).map(token => {
-										const tokenMeta = getTokenMeta(token.tokenId, tokenCatalog);
-										return (
-										<button key={token.tokenId} type="button" className={`mode-card${tokenId === token.tokenId ? ' active' : ''}`} onClick={() => setTokenId(token.tokenId)}>
-											<span className="t">{tokenMeta.verified ? tokenMeta.symbol : `Token #${token.tokenId}`}</span>
-											<span className="s">{tokenMeta.verified ? tokenMeta.name : 'Not confirmed yet'}</span>
-										</button>
-										);
-									})}
+								<div className="field">
+									<span className="field-label">Token</span>
+									<Picker label="Token" choices={hubTokens} value={tokenId} onChange={setTokenId} testId="lend-token" />
 								</div>
 							</div>
 							<div className="segc" style={{ marginBottom: 14 }} role="tablist">
@@ -319,10 +312,10 @@ export function Lending() {
 							</div>
 							<div className="field">
 								<span className="field-label">Term</span>
-								<div className="mode-grid compact">
+								<div className="segc" role="group" aria-label="Term">
 									{LENDING_TERMS.filter(entry => side === 'lend' || entry.id !== 'demand').map(entry => (
-										<button key={entry.id} type="button" className={`mode-card${termId === entry.id ? ' active' : ''}`} onClick={() => setTermId(entry.id)}>
-											<span className="t">{entry.label}</span>
+										<button key={entry.id} type="button" className={termId === entry.id ? 'active' : ''} aria-pressed={termId === entry.id} onClick={() => setTermId(entry.id)}>
+											{entry.label}
 										</button>
 									))}
 								</div>
@@ -431,7 +424,7 @@ export function Lending() {
 							{myPools.map(pool => (
 								<div key={pool.positionId} className="row">
 									<span className="rt">
-										<TokenIcon tokenId={pool.tokenId} catalog={tokenCatalog} />
+										<TokenMark tokenId={pool.tokenId} catalog={tokenCatalog} />
 										<LendingPositionSummary row={pool} catalog={tokenCatalog} />
 									</span>
 									{pool.rateExpiresAt !== null && <p className="note" data-testid="savings-rate-coverage">{pool.rateExpiresAt <= Date.now() ? 'The signed rate has ended. The bank still owes you what you saved and the interest so far. More interest needs a new signed rate.' : `The signed rate ends ${new Date(pool.rateExpiresAt).toLocaleString()}. A new one never makes you risk more than you accepted.`}</p>}
@@ -446,7 +439,7 @@ export function Lending() {
 							{myLoans.map(loan => (
 								<div key={loan.loanId} className="row">
 									<span className="rt">
-										<TokenIcon tokenId={loan.tokenId} catalog={tokenCatalog} />
+										<TokenMark tokenId={loan.tokenId} catalog={tokenCatalog} />
 										<LendingPositionSummary row={loan} catalog={tokenCatalog} />
 									</span>
 									<LendingRepay loan={loan} wallet={wallet} onSubmitted={() => void refresh()} />

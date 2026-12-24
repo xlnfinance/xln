@@ -1,6 +1,6 @@
 import { expect, type Page, type TestInfo } from '@playwright/test';
 import { capturePageScreenshot } from '../../e2e-screenshots';
-import { completeWalletSetup, openSection } from '../../../../ui/tests/wallet-ui';
+import { choose, completeWalletSetup, openSection } from '../../../../ui/tests/wallet-ui';
 
 const READY = { timeout: 30_000 };
 const nav = (page: Page, name: string) => page.getByTestId(`nav-${name}`).locator('visible=true').first().click();
@@ -92,10 +92,7 @@ async function captureSwap(page: Page, snap: Capture): Promise<void> {
   await expect(page.locator('.chips button.active')).toHaveText('H2');
   await expectBook(page, 'H2');
   await snap('swap-hub-selected', 'Swap', 'H2 selected; live bid and ask depth observed.');
-  const give = page.locator('.field-row', { has: page.getByTestId('swap-give') }).locator('button.pill');
-  await give.click();
-  await page.getByRole('option', { name: /USDT/ }).click();
-  await expect(give).toContainText('USDT');
+  await choose(page.getByTestId('swap-give-token'), /^USDT/);
   await expectBook(page, 'H2');
   await expect(page.getByTestId('orderbook').locator('visible=true').first().locator('.bk-head')).toContainText('USDT');
   await snap('swap-token-selected', 'Swap', 'USDT selected with live market depth.');

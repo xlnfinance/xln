@@ -1,6 +1,7 @@
 import { expect, flowStep, test, type Page } from './test';
 import { fundRegistration, openOwnership, registeredId } from './company-wallet';
 import { enterStack } from './stack';
+import { choose } from './wallet-ui';
 
 /** One billion shares are 1% of a class. The company sells half a million for 50 USDC. */
 const SHARES = '500000';
@@ -21,22 +22,15 @@ const shot = async (page: Page, name: string) => {
 async function openMove(page: Page, symbol: string, from: 'reserve' | 'account', to: 'reserve' | 'account') {
   await goHome(page);
   await page.getByTestId('home-move').click();
-  const token = page.locator('.picker').first();
-  await token.locator('button.pill').click();
-  await token.getByRole('option').filter({ hasText: symbol }).click();
+  await choose(page.getByTestId('move-token'), new RegExp(`^${symbol}`));
   await page.getByTestId(`move-from-${from}`).click();
   await page.getByTestId(`move-to-${to}`).click();
 }
 
 /** Choose both sides of a swap by symbol, as a person does. */
 async function chooseMarket(page: Page, pay: string, receive: string) {
-  const pickers = page.getByTestId('swap-screen').locator('.picker');
-  for (const [side, symbol] of [[0, pay], [1, receive]] as const) {
-    const picker = pickers.nth(side);
-    if ((await picker.locator('button.pill').innerText()).includes(symbol)) continue;
-    await picker.locator('button.pill').click();
-    await picker.getByRole('option').filter({ hasText: symbol }).first().click();
-  }
+  await choose(page.getByTestId('swap-give-token'), new RegExp(`^${pay}`));
+  await choose(page.getByTestId('swap-want-token'), new RegExp(`^${receive}`));
 }
 
 /** Register a company and bring its shares into its own reserve. */

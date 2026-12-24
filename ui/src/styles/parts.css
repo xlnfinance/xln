@@ -60,7 +60,7 @@
 	background: color-mix(in srgb, var(--ink) 9%, transparent);
 	color: var(--ink);
 }
-.place .mark {
+.place .nav-count {
 	margin-left: auto;
 }
 :root[data-desktop] .ledger-mast {

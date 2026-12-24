@@ -1,7 +1,7 @@
 import { flowStep } from '../../utils/flow/recorder.mts';
 import { safeStringify } from '../../../core/protocol/serialization';
 import { test, expect, type Page } from '../../global-setup.mts';
-import { createWalletIdentity, LOCAL_PASSWORD, waitForWalletBoot } from '../../../ui/tests/wallet-ui';
+import { choose, createWalletIdentity, LOCAL_PASSWORD, waitForWalletBoot } from '../../../ui/tests/wallet-ui';
 import { gotoApp, selectDemoMnemonic } from '../../utils/e2e-demo-users';
 import { connectRuntimeToHubWithCredit } from '../../utils/e2e-connect';
 import { APP_BASE_URL, API_BASE_URL, ensureE2EBaseline } from '../../utils/e2e-baseline';
@@ -45,12 +45,9 @@ async function cancelRealOffer(page: Page, entityId: string, hubId: string): Pro
   await page.locator(`[data-testid="account-row"][data-counterparty-id="${hubId}"]`).click();
   await page.getByRole('button', { name: 'Swap', exact: true }).click();
   for (const [field, symbol] of [
-    ['swap-give', 'USDC'],
-    ['swap-want', 'WETH'],
-  ] as const) {
-    await page.getByTestId(field).locator('..').locator('button.pill').click();
-    await page.getByRole('option', { name: new RegExp(`^${symbol}\\b`) }).click();
-  }
+    ['swap-give-token', 'USDC'],
+    ['swap-want-token', 'WETH'],
+  ] as const) await choose(page.getByTestId(field), new RegExp(`^${symbol}\\b`));
   await page.getByTestId('swap-give').fill('100');
   await page.getByTestId('swap-want').fill('0.05');
   await expect(page.getByTestId('swap-submit')).toBeEnabled();

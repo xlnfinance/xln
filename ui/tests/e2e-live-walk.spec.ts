@@ -7,7 +7,7 @@
  * Another address: UI_E2E_BASE_URL with the address of the wallet and PW_SKIP_WEBSERVER=1.
  */
 import { expect, test, type Page } from './test';
-import { completeWalletSetup } from './wallet-ui';
+import { choose, completeWalletSetup } from './wallet-ui';
 
 type Asset = 'USDC' | 'WETH';
 /** `refused` breaks as soon as the page shows a refusal, so no step waits for something that cannot come. */
@@ -68,7 +68,7 @@ async function readNetworks(page: Page): Promise<{ here: string; there: string }
   const trigger = visible(page, 'entity-switcher-trigger');
   await trigger.click();
   const read = async (selected: boolean): Promise<string> => {
-    const id = await page.locator(`[data-testid="entity-switcher-entity"][aria-selected="${selected}"]`).first().getAttribute('data-entity-id');
+    const id = await page.locator(`[data-testid="entity-switcher-entity"][aria-selected="${selected}"]`).first().getAttribute('data-value');
     if (!id) throw new Error('The wallet lists a network without an Entity.');
     return id;
   };
@@ -80,10 +80,7 @@ async function readNetworks(page: Page): Promise<{ here: string; there: string }
 /** Shows Home of the wallet on one network. */
 async function openNetwork(page: Page, entityId: string): Promise<void> {
   await visible(page, 'nav-home').click();
-  const trigger = visible(page, 'entity-switcher-trigger');
-  await trigger.click();
-  await page.locator(`[data-testid="entity-switcher-entity"][data-entity-id="${entityId}"]`).click();
-  await expect(trigger).toHaveAttribute('data-entity-id', entityId);
+  await choose(visible(page, 'entity-switcher-trigger'), entityId);
 }
 
 /** What Home shows of one asset. An asset without a row counts as zero once Home lists the others. */
@@ -97,11 +94,9 @@ async function balance(page: Page, asset: Asset): Promise<number> {
 }
 
 async function chooseAsset(page: Page, field: 'swap-give' | 'swap-want', asset: Asset): Promise<void> {
-  const picker = page.locator('.field-row').filter({ has: page.getByTestId(field) }).getByRole('button');
+  const picker = page.getByTestId(`${field}-token`);
   await picker.filter({ hasText: /USDC|WETH/ }).waitFor();
-  if ((await picker.innerText()).includes(asset)) return;
-  await picker.click();
-  await page.getByRole('option', { name: new RegExp(`^${asset}`) }).click();
+  await choose(picker, new RegExp(`^${asset}`));
 }
 
 /** Swaps an asset for the same asset on another network at the price of the book. Without an amount: all of it. */

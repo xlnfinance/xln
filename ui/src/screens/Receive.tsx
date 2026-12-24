@@ -12,13 +12,14 @@ import { getAdapter } from '../runtime/adapter';
 import { HOME, PageHead } from '../components/PageHead';
 import { CopyId } from '../components/CopyId';
 import { Icon } from '../components/Icons';
-import { TokenPicker } from '../components/TokenPicker';
+import { tokenChoices } from '../components/choices';
+import { Picker } from '../components/Picker';
 import { ReceiveCapacity } from '../components/ReceiveCapacity';
 import { useApp } from '../runtime/store';
 import { formatMoney, shortId } from '../runtime/format';
 import { useReceipts } from '../runtime/financial/receipt-state';
 import { jurisdictionRef } from '../runtime/financial/swap';
-import { getTokenMeta } from '../runtime/token-meta';
+import { getTokenMeta, knownTokenIds } from '../runtime/token-meta';
 import { useWallet } from '../runtime/views';
 import { getDesktopBridge } from '../runtime/desktop';
 import { DESKTOP_WALLET_PAYMENT_HINT, WALLET_PAYMENT_HINT } from './invoice-checkout';
@@ -76,7 +77,9 @@ export function Receive() {
 	const qr = useQrCode(link);
 	const accounts = wallet.accounts.filter(account => !account.disputed);
 	const hub = accounts.find(account => account.counterpartyId === accountId) ?? accounts[0];
-	const receivable = hub?.tokens.find(token => token.tokenId === tokenId)?.derived.inCapacity ?? 0n;
+	const roomFor = (id: number): bigint => hub?.tokens.find(token => token.tokenId === id)?.derived.inCapacity ?? 0n;
+	const receivable = roomFor(tokenId);
+	const tokens = tokenChoices(knownTokenIds(), undefined, (id, { decimals, verified }) => verified ? { fact: `up to ${formatMoney(roomFor(id), decimals)}` } : {});
 
 	useEffect(() => {
 		useTourObservations.setState({
@@ -102,7 +105,7 @@ export function Receive() {
 					<div className="field-row">
 						<input className="input big" placeholder="Any amount" aria-label="Amount to receive" aria-invalid={Boolean(error)} inputMode="decimal" value={amountText}
 							onChange={event => setAmountText(event.target.value)} data-testid="receive-amount" />
-						<TokenPicker tokenId={tokenId} onChange={setTokenId} />
+						<Picker compact label="Token" choices={tokens} value={tokenId} onChange={setTokenId} testId="receive-token" />
 					</div>
 					<p className="receive-payee" data-testid="receive-payee">
 						Pays <b>{wallet.name || 'this wallet'}</b> <span className="hash" title={entityId}>{shortId(entityId)}</span>

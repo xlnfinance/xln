@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { CopyId } from '../CopyId';
 import { Icon } from '../Icons';
 import { KineticNumber } from '../KineticNumber';
-import { TokenIcon } from '../TokenPicker';
+import { TokenMark } from '../Marks';
 import { ACCESS_ENDED } from '../../runtime/commands';
 import { useApp } from '../../runtime/store';
 import { formatAmount, formatUsd } from '../../runtime/format';
@@ -93,7 +93,7 @@ export function BalancePanel({
         <div className="ledger-engraving" aria-hidden="true" />
         <div className="panel-head-row">
           <div className="panel-token">
-            {token ? <TokenIcon tokenId={token.tokenId} size="sm" /> : null}
+            {token ? <TokenMark tokenId={token.tokenId} size={22} /> : null}
             {meta && <span>{meta.symbol} · </span>}
             {partial ? 'Partial balance · loaded data only' : all ? 'Total balance' : 'Selected balances'}
           </div>

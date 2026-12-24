@@ -10,6 +10,7 @@ export { aggregateExpectedCrossBookDepth } from './utils/e2e-cross-book-depth';
 import { type E2EHealthResponse } from './utils/e2e-baseline';
 import { requireIsolatedBaseUrl } from './utils/runtime/e2e-isolated-env';
 import { enqueueEntityTxs } from './utils/runtime/e2e-runtime-input';
+import { choose } from '../ui/tests/wallet-ui';
 
 export const INIT_TIMEOUT = 30_000;
 
@@ -1209,14 +1210,7 @@ export async function openSwapWorkspace(page: Page): Promise<void> {
 
 export async function selectSourceChainInSwap(page: Page, sourceEntityId: string): Promise<void> {
   await page.getByTestId('nav-home').locator('visible=true').first().click();
-  const trigger = page.getByTestId('entity-switcher-trigger');
-  if ((await trigger.getAttribute('data-entity-id')) !== sourceEntityId.toLowerCase()) {
-    await trigger.click();
-    await page
-      .locator(`[data-testid="entity-switcher-entity"][data-entity-id="${sourceEntityId.toLowerCase()}"]`)
-      .click();
-  }
-  await expect(trigger).toHaveAttribute('data-entity-id', sourceEntityId.toLowerCase());
+  await choose(page.getByTestId('entity-switcher-trigger'), sourceEntityId.toLowerCase());
   await page.getByTestId('home-swap').click();
 }
 
@@ -1241,7 +1235,7 @@ export async function configureTokens(page: Page, fromTokenId: number, toTokenId
   if (!fromSymbol) throw new Error(`TOKEN_SYMBOL_MISSING:${fromTokenId}`);
   const receiveField = page.getByTestId('swap-want').locator('..');
   await expect(receiveField.getByRole('button')).toBeEnabled();
-  // The same-network picker excludes the opposite token. Reverse through the
+  // The same-network picker refuses the opposite token. Reverse through the
   // actual UI before selecting a token that currently occupies the receive side.
   if (
     (await page.getByTestId('swap-cross-mode').getAttribute('aria-pressed')) !== 'true' &&

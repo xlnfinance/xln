@@ -6,7 +6,7 @@ import { EntityRegistry__factory } from '../../jurisdictions/typechain-types/fac
 import { scanBridgeQr } from './bridge';
 import { boardHead, fundRegistration, openOwnership, registeredId } from './company-wallet';
 import { enterStack } from './stack';
-import { completeWalletSetup, readWalletIdentity, toggleTutorial, openSection } from './wallet-ui';
+import { choose, completeWalletSetup, readWalletIdentity, toggleTutorial, openSection } from './wallet-ui';
 
 // Keep disposable vault credentials, QR signatures and raw approvals out of failure artifacts.
 test.use({ trace: 'off', video: 'off', screenshot: 'off' });
@@ -121,7 +121,7 @@ test(
     await page.getByTestId('nav-home').locator('visible=true').first().click();
     await page.getByTestId('entity-switcher-trigger').click();
     const entry = page.getByTestId('entity-switcher-entity').filter({ hasText: name });
-    await expect(entry).toHaveAttribute('data-entity-id', entityId);
+    await expect(entry).toHaveAttribute('data-value', entityId);
     await entry.click();
     await flowStep('Open the shares lesson and check the board.');
     await page.getByTestId('tour-chapter').selectOption('shares');
@@ -236,8 +236,7 @@ async function unlock(page: Page, passphrase: string) {
 }
 
 async function openOrganization(page: Page, entityId: string) {
-  await page.getByTestId('entity-switcher-trigger').click();
-  await page.locator(`[data-testid="entity-switcher-entity"][data-entity-id="${entityId}"]`).click();
+  await choose(page.getByTestId('entity-switcher-trigger'), entityId);
 }
 
 /** The organizer shows one sealed invitation; the phone scans it and joins with its own wallet. */
@@ -403,22 +402,22 @@ test(
       await page.getByTestId('nav-home').locator('visible=true').first().click();
       const selected = pending.getByTestId('entity-switcher-trigger');
       await expect(selected).toBeVisible();
-      await expect(selected).toHaveAttribute('data-entity-id', entityId);
+      await expect(selected).toHaveAttribute('data-value', entityId);
       await expect(page.getByTestId('home-faucet')).toHaveCount(0);
       await page.getByTestId('nav-manage').locator('visible=true').first().click();
       await expect(page).toHaveURL(/\/manage$/);
-      await expect(selected).toHaveAttribute('data-entity-id', entityId);
+      await expect(selected).toHaveAttribute('data-value', entityId);
       await expect(page.getByTestId('manage-position')).toHaveCount(0);
       await expect(page.getByTestId('manage-assets')).toHaveCount(0);
       await page.keyboard.press('Control+k');
       await page.getByTestId('palette').getByRole('option', { name: /^Receive\b/ }).click();
       await expect(page).toHaveURL(/\/receive$/);
-      await expect(selected).toHaveAttribute('data-entity-id', entityId);
+      await expect(selected).toHaveAttribute('data-value', entityId);
       await expect(page.getByTestId('receive-payment-link-card')).toHaveCount(0);
       await expect(page.getByAltText('Invoice QR')).toHaveCount(0);
       await flowStep('Return to the personal wallet.');
       await selected.click();
-      await pending.locator(`[data-testid="entity-switcher-entity"][data-entity-id="${mac.entityId}"]`).click();
+      await pending.locator(`[data-testid="entity-switcher-entity"][data-value="${mac.entityId}"]`).click();
       await expect(page.getByTestId('home-entity-id')).toHaveText(mac.entityId);
       await expect(page.getByTestId('home-receive')).toBeEnabled();
       await expect(pending).toHaveCount(0);
@@ -450,7 +449,7 @@ test(
       await flowStep('Open the company again.');
       await page.getByTestId('nav-home').locator('visible=true').first().click();
       await openOrganization(page, entityId);
-      await expect(selected).toHaveAttribute('data-entity-id', entityId);
+      await expect(selected).toHaveAttribute('data-value', entityId);
       expect(await unsignedBoardEvents(page, entityId)).toEqual(expect.arrayContaining(['EntityRegistered', 'ReserveUpdated']));
 
       await flowStep('Connect the phone of the second director to the board.');

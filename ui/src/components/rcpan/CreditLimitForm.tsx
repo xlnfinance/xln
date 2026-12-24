@@ -4,7 +4,7 @@ import { automaticCollateralStarts, type AutomaticAsset } from '../../runtime/fi
 import { useSubmission } from '../../runtime/hooks';
 import type { TokenCatalogEntry } from '../../runtime/token-meta';
 import { Icon } from '../Icons';
-import { TokenIcon } from '../TokenPicker';
+import { TokenMark } from '../Marks';
 import { limitFields, parseLimits, sameLimits, type Limits } from './limits';
 
 type Props = {
@@ -86,7 +86,7 @@ export function CreditLimitForm({
           <summary>Limits per currency{count ? ` · ${count}` : ''}</summary>
           {catalog.map(meta => (
             <label key={meta.tokenId} className="field-row">
-              <TokenIcon tokenId={meta.tokenId} catalog={catalog} size="sm" />
+              <TokenMark tokenId={meta.tokenId} catalog={catalog} size={22} />
               {meta.symbol}
               <input
                 className="input"

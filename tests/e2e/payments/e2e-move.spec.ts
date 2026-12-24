@@ -314,7 +314,7 @@ for (const group of ['reserve-and-own-account', 'remote-and-external', 'round-tr
           });
 
         await openMove(page, 'external', 'reserve');
-        await page.getByRole('button', { name: 'USDC', exact: true }).click();
+        await page.getByTestId('move-token').click();
         for (const symbol of ['USDC', 'WETH', 'USDT'])
           await expect(page.getByRole('option', { name: new RegExp(`^${symbol}`) })).toBeVisible();
         await page.getByRole('option', { name: /^USDC/ }).click();

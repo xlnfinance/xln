@@ -40,7 +40,7 @@
 .holdings-place > b { font-size: 15px; font-weight: 600; }
 .holding { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 8px 32px; align-items: center; padding: 14px 0; border-top: 1px solid var(--line); }
 .holding-token { display: grid; grid-template-columns: 34px auto minmax(0, 1fr); align-items: center; column-gap: 12px; align-self: start; }
-.holding-token > .token-icon { justify-self: center; }
+.holding-token > .mark { justify-self: center; }
 .holding-token > b { text-align: right; font-weight: 600; overflow-wrap: anywhere; }
 .holding-token > .note { grid-column: 2 / -1; text-align: right; }
 .holding > .account-funding { margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 34px; }

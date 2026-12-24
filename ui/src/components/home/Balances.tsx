@@ -4,7 +4,7 @@ import { Bar } from '../Bars';
 import { Row } from '../Row';
 import { AccountBalance } from './AccountBalance';
 import { Icon } from '../Icons';
-import { TokenIcon } from '../TokenPicker';
+import { CoinMark, TokenMark } from '../Marks';
 import { useApp } from '../../runtime/store';
 import { formatAmount, formatMoney, formatUsd } from '../../runtime/format';
 import { getTokenMeta } from '../../runtime/token-meta';
@@ -23,6 +23,7 @@ export function GasRow() {
   return (
     <div className="row" data-testid="home-gas">
       <div className="rt">
+        <CoinMark symbol={gas.symbol} />
         <span className="tx">
           <span className="t">{gas.symbol}</span>
           <span className="s">For network fees, in your own address</span>
@@ -88,7 +89,7 @@ export function TokenRow({
     <div className="row" data-testid={`token-row-${meta.symbol}`}>
       <button type="button" onClick={onToggle} aria-expanded={open}>
         <span className="rt">
-          <TokenIcon tokenId={total.tokenId} />
+          <TokenMark tokenId={total.tokenId} />
           <span className="tx">
             <span className="t">{meta.verified === true ? meta.symbol : 'New asset'}</span>
             <span className="s">

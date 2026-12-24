@@ -27,7 +27,8 @@ import { useSwapTokenCatalog } from '../runtime/financial/swap-assets/catalog';
 import { projectSwapTargetAccount } from '../runtime/financial/swap-assets/metadata';
 import { gossipProfile } from '../runtime/financial/roles';
 import { Icon } from '../components/Icons';
-import { TokenPicker } from '../components/TokenPicker';
+import { tokenChoices } from '../components/choices';
+import { Picker } from '../components/Picker';
 import { CrossSwapGas } from '../components/GasNotice';
 import { ManualSwapRoutes } from '../components/ManualSwapRoutes';
 import { OutsideUsdLimit } from '../components/OutsideUsdLimit';
@@ -50,7 +51,7 @@ import {
 } from '../runtime/financial/swap';
 import { PRICE_DECIMALS, amountInputText, formatMoment, formatMoney, formatLimit, parseAmount } from '../runtime/format';
 import { getTokenMeta } from '../runtime/token-meta';
-import { useEntityCore, useWallet } from '../runtime/views';
+import { useEntityCore, useWallet, type AccountView } from '../runtime/views';
 import { counterpartyFeePolicy } from '../runtime/financial/manage';
 import { getAdapter } from '../runtime/adapter';
 import { tourStepOpen } from '../tour/progress';
@@ -245,12 +246,17 @@ export function Swap() {
   const giveToken = hub?.tokens.find(token => token.tokenId === giveTokenId) ?? null;
   // A signed order holds no money until it opens, so the form keeps its part back.
   const waiting = waitingOrders(wallet.frame?.activeEntity?.core);
-  const givePromised = promised(waiting, 'give', {
-    entityId: wallet.entityId,
-    hubId: hub?.counterpartyId ?? '',
-    tokenId: giveTokenId,
-  });
-  const giveSpendable = without(giveToken?.derived.outCapacity ?? 0n, givePromised);
+  const promisedAt = (hubId: string, tokenId: number): bigint => promised(waiting, 'give', { entityId: wallet.entityId, hubId, tokenId });
+  const spendableAt = (account: AccountView | null, tokenId: number): bigint =>
+    account ? without(account.tokens.find(token => token.tokenId === tokenId)?.derived.outCapacity ?? 0n, promisedAt(account.counterpartyId, tokenId)) : 0n;
+  const givePromised = promisedAt(hub?.counterpartyId ?? '', giveTokenId);
+  const giveSpendable = spendableAt(hub, giveTokenId);
+  // Inside one network a token cannot be swapped for itself. Flip turns the two around.
+  const sideOf = (tokenId: number, other: number, reason: string) => mode === 'same' && tokenId === other ? { refused: reason } : {};
+  const giveTokens = tokenChoices(sourceTokens.catalog.map(token => token.tokenId), sourceTokens.catalog, (id, { decimals }) => ({
+    fact: formatLimit(spendableAt(hub, id), decimals), ...sideOf(id, wantTokenId, 'You receive this one'),
+  }));
+  const wantTokens = tokenChoices(receiveTokens.catalog.map(token => token.tokenId), receiveTokens.catalog, id => sideOf(id, giveTokenId, 'You pay with this one'));
   const giveReserve = wallet.reserves.find(row => row.tokenId === giveTokenId)?.amount ?? 0n;
 
   const parsedGive = useMemo(() => {
@@ -673,15 +679,17 @@ export function Swap() {
                 onChange={event => setGiveText(event.target.value)}
                 data-testid="swap-give"
               />
-              <TokenPicker
-                tokenId={giveTokenId}
-                catalog={sourceTokens.catalog}
+              <Picker
+                compact
+                label="Token you pay"
+                testId="swap-give-token"
+                value={giveTokenId}
+                choices={giveTokens}
                 onChange={tokenId => {
-                  if (tokenId !== giveTokenId) setWantText('');
+                  setWantText('');
                   setGiveTokenId(tokenId);
                 }}
-                {...(mode === 'same' ? { exclude: wantTokenId } : {})}
-                {...(wallet.jurisdiction ? { chip: wallet.jurisdiction } : {})}
+                chip={wallet.jurisdiction}
               />
             </div>
           </div>
@@ -757,17 +765,17 @@ export function Swap() {
                 onChange={event => setWantText(event.target.value)}
                 data-testid="swap-want"
               />
-              <TokenPicker
-                tokenId={wantTokenId}
-                catalog={receiveTokens.catalog}
+              <Picker
+                compact
+                label="Token you receive"
+                testId="swap-want-token"
+                value={wantTokenId}
+                choices={wantTokens}
                 onChange={tokenId => {
-                  if (tokenId !== wantTokenId) setWantText('');
+                  setWantText('');
                   setWantTokenId(tokenId);
                 }}
-                {...(mode === 'same' ? { exclude: giveTokenId } : {})}
-                {...(mode === 'cross' && targetEntity?.jurisdiction?.name
-                  ? { chip: targetEntity.jurisdiction.name }
-                  : {})}
+                chip={mode === 'cross' ? targetEntity?.jurisdiction?.name : undefined}
               />
             </div>
             {mode === 'cross' || (giveText.trim() && !wantText.trim()) ? (

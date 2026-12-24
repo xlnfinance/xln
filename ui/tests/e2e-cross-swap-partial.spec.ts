@@ -24,7 +24,7 @@ import { getSwapLotScaleForDecimals, requantizeRemainingSwapAtPriceForDimensions
 import { safeStringify } from '../../core/protocol/serialization';
 import { enterStack, readWalletCheckpoint } from './stack';
 import { expectBilateralCommit, waitForOpeningHub } from './cross-account';
-import { openSection } from './wallet-ui';
+import { choose, openSection } from './wallet-ui';
 
 type DebugWindow = Window & {
   __xln?: { env(): RuntimeReplica | null; adapter(): RuntimeAdapter | null; xln(): Promise<XLNModule> };
@@ -506,9 +506,7 @@ const sellMoreThanTheBid =
     await flowStep('Open the other network: the same order stands there. Cancel the rest.');
     const visible = (id: string) => page.getByTestId(id).locator('visible=true').first();
     await visible('nav-home').click();
-    await visible('entity-switcher-trigger').click();
-    await page.locator(`[data-testid="entity-switcher-entity"][data-entity-id="${targetEntityId}"]`).click();
-    await expect(visible('entity-switcher-trigger')).toHaveAttribute('data-entity-id', targetEntityId);
+    await choose(visible('entity-switcher-trigger'), targetEntityId);
     await page.getByTestId('home-swap').click();
     await expect(row).toHaveAttribute('data-order-id', orderId);
     await expect(row).toContainText(/[\d.]+ WETH on .+ for [\d.]+ \w+ on /);

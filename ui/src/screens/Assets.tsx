@@ -5,7 +5,7 @@ import { Bar } from '../components/Bars';
 import { CopyId } from '../components/CopyId';
 import { ReceiveCapacity } from '../components/ReceiveCapacity';
 import { Icon } from '../components/Icons';
-import { TokenIcon } from '../components/TokenPicker';
+import { TokenMark } from '../components/Marks';
 import { useApp } from '../runtime/store';
 import { formatMoney, parseAmount, shortId } from '../runtime/format';
 import { getTokenMeta, knownTokenIds } from '../runtime/token-meta';
@@ -160,7 +160,7 @@ export function Assets() {
                       data-testid={`external-row-${row.symbol}`}
                     >
                       <span className="rt">
-                        <TokenIcon tokenId={row.tokenId} />
+                        <TokenMark tokenId={row.tokenId} />
                         <span className="tx">
                           <span className="t">{row.symbol}</span>
                           <span className="s">
