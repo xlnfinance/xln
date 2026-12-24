@@ -8,7 +8,7 @@ import { generateLazyEntityId } from '../../../entity/factory';
 import { createTestEntityImportRuntimeTx } from '../../../qa/entity-creation-fixture';
 import {
   closeInfraDb, closeRuntimeDb, createEmptyEnv, enqueueRuntimeInput, getRuntimeWalDb, loadEnvFromDB, processRuntime,
-  listPersistedCheckpointHeights, loadEnvFromStorageByReplay, readPersistedStorageHead, registerRuntimeFrameCommitCallback,
+  listPersistedCheckpointHeights, loadEntityAccountDocFromStorageDb, loadEnvFromStorageByReplay, readPersistedStorageHead, registerRuntimeFrameCommitCallback,
   handleInboundP2PEntityInput, handleInboundP2PEntityInputs, hasRuntimeWork, registerRuntimePublishedCallback,
   resumeRuntimeAfterPersistenceQuiesce, setRuntimeDeliveryReady, startRuntimeLoop, stopRuntimeLoopAndWait,
   validateRuntimeInputAdmission, verifyRuntimeChain,
@@ -22,6 +22,7 @@ import { compareStableText } from '../../../protocol/serialization';
 import { LIMITS } from '../../../config/constants';
 import { isRuntimeMempoolCapacityError } from '../../../runtime/mempool/input-queue';
 import type { RuntimeReplica } from '../../../runtime/types';
+import { tsAccountWorkerPoolStats } from '../../../runtime/workers/account/coordinator/pool';
 import { computeCanonicalEntityHashesFromEnv, computeCanonicalStateHashFromEnv } from '../../../node/storage/canonical-hash';
 import { readStorageFrameRecord } from '../../../node/storage';
 import { encodeBuffer } from '../../../node/storage/codec/codec';
@@ -227,6 +228,20 @@ test('each historical height restores both sides of the Account and the exact or
     ok: true, selectedSnapshotHeight: 1, restoredHeight: height, latestHeight: height,
   });
 }, 30_000);
+
+test('reading a past height a hundred times leaves no Account copies in the worker threads', async () => {
+  await restoreAfterPayments({ materializePeriodFrames: 100 }, 'clean', async (restored, user, hub) => {
+    const { threads, residents } = tsAccountWorkerPoolStats();
+    expect(threads).toBeGreaterThan(0);
+    for (let read = 0; read < 100; read += 1) {
+      const account = await loadEntityAccountDocFromStorageDb(
+        restored, user.entityId, hub.entityId, restored.state.height - 1,
+      );
+      expect(account).not.toBeNull();
+    }
+    expect(tsAccountWorkerPoolStats()).toMatchObject({ threads, residents });
+  });
+}, 60_000);
 
 test('a restored browser runtime holds HTLC admission behind the j-catchup fence', async () => {
   await restoreAfterPayments({ ...BROWSER_RUNTIME_STORAGE_CONFIG }, 'clean', async (restored, user, hub) => {

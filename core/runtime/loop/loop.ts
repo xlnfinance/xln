@@ -93,11 +93,13 @@ const createRuntimeDbCloser = (
       routing.stopP2PAndWait(env, 10_000),
     ]);
     throwSettledErrors(shutdown, 'RUNTIME_DB_CLOSE_QUIESCE_FAILED');
-    await env.accountAuthorityEntityStageProvider?.close?.();
-    delete env.accountAuthorityEntityStageProvider;
-    delete env.accountAuthorityExecutionMode;
     lifecycle.detachRuntimeEnv(env);
   }
+  // Every Runtime installs its own Account executor, a replay too, and the
+  // worker threads outlive it: they keep its Accounts until this close.
+  await env.accountAuthorityEntityStageProvider?.close?.();
+  delete env.accountAuthorityEntityStageProvider;
+  delete env.accountAuthorityExecutionMode;
   const closed = await Promise.allSettled([
     closeStorageDb(env, 'current'),
     closeStorageDb(env, 'previous'),

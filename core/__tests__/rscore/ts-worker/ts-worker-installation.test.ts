@@ -53,7 +53,7 @@ describe('TS Account worker installation', () => {
   });
 });
 
-test('Runtime close releases its Account workers but borrowed replay close preserves the live executor', async () => {
+test('Runtime close releases its own Account workers, also after a failed start, and a replay leaves the live ones', async () => {
   const owner = entity('11');
   const counterparty = entity('22');
   const signer = `0x${'44'.repeat(20)}`;
@@ -73,10 +73,11 @@ test('Runtime close releases its Account workers but borrowed replay close prese
     occurrence: { kind: 'runtime-input' as const, inputIndex: 0 },
     deferProposal: false,
   };
-  const execute = () => authority.provider.executeAccountInboundBatch({
+  const execute = (executor = authority, entityState = state) => executor.provider.executeAccountInboundBatch({
     ...common,
+    ownerEntityId: entityState.entityId,
     expectedAccountsRoot: state.accounts.rootHash(),
-    entityState: state,
+    entityState,
     entityContext: undefined,
     requests: [],
   });
@@ -85,10 +86,19 @@ test('Runtime close releases its Account workers but borrowed replay close prese
     expect((await authority.telemetry()).initializedAccounts).toBe(1);
     const borrowed = createEmptyEnv('worker-runtime-close-borrowed');
     borrowed.infrastructure = { ...borrowed.infrastructure, runtimeWalDbBorrowed: true };
-    borrowed.accountAuthorityEntityStageProvider = authority.provider;
+    createJReplica(borrowed, jurisdiction.name, jurisdiction.depositoryAddress).chainId = jurisdiction.chainId;
+    const replay = new TsAccountWorkerAuthority(borrowed, 1);
+    borrowed.accountAuthorityEntityStageProvider = replay.provider;
     borrowed.accountAuthorityExecutionMode = 'cutover';
+    const { residents } = tsAccountWorkerPoolStats();
+    const broken = { ...state, entityId: counterparty, accounts: new Map([['not-an-entity', undefined]]) as never };
+    await expect(execute(replay, broken)).rejects.toThrow('not-an-entity');
+    await execute(replay);
+    expect(tsAccountWorkerPoolStats().residents).toBe(residents + 1);
     await closeRuntimeDb(borrowed);
-    expect(borrowed.accountAuthorityEntityStageProvider).toBe(authority.provider);
+    expect(borrowed.accountAuthorityEntityStageProvider).toBeUndefined();
+    expect(borrowed.accountAuthorityExecutionMode).toBeUndefined();
+    expect(tsAccountWorkerPoolStats().residents).toBe(residents);
     expect((await authority.telemetry()).initializedAccounts).toBe(1);
     await authority.provider.discardEntityFrameAttempt(common);
     await execute();

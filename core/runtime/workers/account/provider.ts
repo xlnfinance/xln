@@ -972,9 +972,15 @@ export class TsAccountWorkerAuthority {
     };
   }
 
+  /**
+   * A coordinator that failed to start has released its own residents and
+   * failed its frame already; it must not keep the others from closing.
+   */
   async close(): Promise<void> {
-    const coordinators = await Promise.all(this.#coordinators.values());
-    for (const coordinator of coordinators) coordinator.close();
+    const coordinators = await Promise.allSettled(this.#coordinators.values());
+    for (const coordinator of coordinators) {
+      if (coordinator.status === 'fulfilled') coordinator.value.close();
+    }
     this.#coordinators.clear();
   }
 
