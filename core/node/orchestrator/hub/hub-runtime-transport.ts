@@ -197,6 +197,7 @@ const admitDirectEntityInputs = async (
  */
 const wireDirectRuntimeInfrastructure = (env: RuntimeReplica, route: DirectRuntimeRoute): void => {
   env.infrastructure = env.infrastructure ?? {};
+  env.infrastructure.hasOpenDirectSession = route.hasOpenSession;
   env.infrastructure.canDeliverEntityInputs = targetRuntimeId => {
     const p2p = env.infrastructure?.p2p;
     return !route.hasOpenSession(targetRuntimeId) && p2p?.hasDirectPeerEndpoint(targetRuntimeId)

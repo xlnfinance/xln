@@ -626,6 +626,8 @@ interface RuntimeInfrastructure {
   /** Process-local inbound direct sessions that can deliver to verified Entity routes. */
   observeDirectOnlineEntityIds?: (entityIds: readonly string[]) => ReadonlySet<string>;
   observeOnlineEntityIds?: (entityIds: readonly string[]) => ReadonlySet<string>;
+  /** Whether this Runtime dialled our own server and is still connected. */
+  hasOpenDirectSession?: (runtimeId: string) => boolean;
   pendingP2PConfig?: RuntimeP2PConfig | null;
   lastP2PConfig?: RuntimeP2PConfig | null;
   envChangeCallbacks?: Set<(state: RuntimeReplica) => void>;

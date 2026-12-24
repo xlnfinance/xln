@@ -1,0 +1,176 @@
+import { expect, test } from 'bun:test';
+import { rm } from 'node:fs/promises';
+
+import { LIMITS } from '../../../config/constants';
+import type { Profile } from '../../../entity/profile';
+import { loadGossipProfilesFromInfraDb } from '../../../runtime/envelope/gossip-store';
+import { boardSeatEntityId } from '../../../runtime/delivery/topology/board-seat';
+import { ensureRuntimeInfrastructure } from '../../../runtime/envelope/replica-envelope';
+import {
+  drainInfraDbWrites,
+  getRuntimeInfraDb,
+  tryOpenRuntimeInfraDb,
+} from '../../../runtime/loop/loop-envelope';
+import { clearGossip, closeInfraDb, createEmptyEnv, startP2P } from '../../../runtime';
+import { resolveDbPath } from '../../../node/storage/runtime-dbs';
+import type { RuntimeReplica } from '../../../runtime/types';
+import {
+  buildCryptographicProfileFixture,
+  certifySingleSignerProfileFixture,
+  deriveSingleSignerFixtureEntityId,
+} from '../../helpers/cryptographic-profile';
+
+const CAP = LIMITS.MAX_GOSSIP_PROFILES;
+const PER_RUNTIME = LIMITS.MAX_GOSSIP_PROFILES_PER_RUNTIME;
+const INFRA = { tryOpenInfraDb: tryOpenRuntimeInfraDb, getInfraDb: getRuntimeInfraDb };
+
+const template = buildCryptographicProfileFixture({
+  entityId: `0x${'00'.repeat(32)}`, signingSeed: 'gossip-cap-template', name: 'Stranger',
+});
+const hex = (index: number, bytes: number): string => `0x${index.toString(16).padStart(bytes * 2, '0')}`;
+const stranger = (index: number, change: Partial<Profile> = {}): Profile => ({
+  ...template,
+  entityId: hex(index + 1, 32),
+  runtimeId: hex(index + 1, 20),
+  ...change,
+});
+
+/** What a verified announcement stores: the route, then the profile. */
+const hear = (env: RuntimeReplica, profile: Profile): void => {
+  const infrastructure = ensureRuntimeInfrastructure(env);
+  const { runtimeId, runtimeEncPubKey, lastUpdated } = profile;
+  (infrastructure.verifiedProfileRoutes ??= new Map())
+    .set(profile.entityId, { runtimeId, runtimeSignerId: runtimeId, runtimeEncPubKey, lastUpdated });
+  env.gossip.announce(profile);
+};
+
+const countRows = async (env: RuntimeReplica): Promise<number> => {
+  let rows = 0;
+  for await (const _key of getRuntimeInfraDb(env).keys()) rows += 1;
+  return rows;
+};
+
+const OTHER_SEAT = hex(0x5ea7, 20);
+
+/** Only the fields that name another Entity. */
+const nameInState = (env: RuntimeReplica, names: { account: string; route: string; output: string }): void => {
+  env.state.eReplicas.set('own', {
+    entityId: hex(0xabcdef, 32),
+    signerId: env.runtimeId,
+    state: {
+      entityId: hex(0xabcdef, 32),
+      config: { validators: [env.runtimeId, OTHER_SEAT], shares: {}, threshold: 1n },
+      accounts: new Map([[names.account, {}]]),
+      crossJurisdictionSwaps: new Map([['order', { source: { entityId: names.route }, target: {} }]]),
+    },
+  } as never);
+  env.pendingNetworkOutputs = [{ entityId: names.output } as never];
+};
+
+test('60,000 announced profiles stay at the cap in memory and on disk, also after a restart', async () => {
+  const seed = `gossip-cap-${process.pid}-${Date.now()}`;
+  const env = createEmptyEnv(seed, 1);
+  const infraPath = resolveDbPath(env, 'infra');
+  let restarted: RuntimeReplica | null = null;
+  try {
+    expect(await tryOpenRuntimeInfraDb(env)).toBe(true);
+    // The oldest are the ones this Runtime still needs, and a hub that nothing here needs.
+    const [account, route, output, connected] = [0, 1, 2, 3].map(index => stranger(index).entityId) as
+      [string, string, string, string];
+    nameInState(env, { account, route, output });
+    env.infrastructure!.hasOpenDirectSession = runtimeId => runtimeId === stranger(3).runtimeId;
+    const hub = stranger(4, { metadata: { ...template.metadata, isHub: true } });
+    const seat = stranger(5, { entityId: String(boardSeatEntityId(OTHER_SEAT)) });
+    const needed = [account, route, output, connected, hub.entityId, seat.entityId];
+    const announced = 60_000;
+    for (let index = 0; index < announced; index += 1) {
+      hear(env, index === 4 ? hub : index === 5 ? seat : stranger(index));
+      if (index % 2_000 === 0) await drainInfraDbWrites(env);
+    }
+    await drainInfraDbWrites(env);
+
+    expect(env.gossip.profiles.size).toBeLessThanOrEqual(CAP);
+    expect(env.gossip.profiles.size).toBeGreaterThan(CAP - 100);
+    expect(env.infrastructure!.verifiedProfileRoutes!.size).toBe(env.gossip.profiles.size);
+    expect(await countRows(env)).toBe(env.gossip.profiles.size);
+    for (const entityId of needed) {
+      expect(env.gossip.getProfile(entityId)?.entityId).toBe(entityId);
+      expect(env.infrastructure!.verifiedProfileRoutes!.has(entityId)).toBe(true);
+    }
+    // The newest stay, the oldest leave, and the index by Runtime follows.
+    const newest = stranger(announced - 1);
+    const oldest = stranger(6);
+    expect(env.gossip.getProfileByRuntimeId(newest.runtimeId)?.entityId).toBe(newest.entityId);
+    expect(env.gossip.getProfileByRuntimeId(oldest.runtimeId)).toBeUndefined();
+    const held = env.gossip.profiles.size;
+    await closeInfraDb(env);
+
+    restarted = createEmptyEnv(seed, 1);
+    nameInState(restarted, { account, route, output });
+    await loadGossipProfilesFromInfraDb(restarted, INFRA);
+    // A start reads the rows; it writes none of them back.
+    expect(restarted.infrastructure?.infraDbPendingWrites?.size ?? 0).toBe(0);
+    expect(restarted.gossip.profiles.size).toBe(held);
+    for (const entityId of needed) expect(restarted.gossip.getProfile(entityId)?.entityId).toBe(entityId);
+    expect(await countRows(restarted)).toBe(held);
+  } finally {
+    await closeInfraDb(env);
+    if (restarted) await closeInfraDb(restarted);
+    await rm(infraPath, { recursive: true, force: true });
+  }
+}, 60_000);
+
+const ephemeral = (seed: string): RuntimeReplica => {
+  const env = createEmptyEnv(seed, 1);
+  env.runtimeConfig = { ...env.runtimeConfig, storage: { ...env.runtimeConfig?.storage, enabled: false } };
+  return env;
+};
+
+test('strangers with open sessions cannot keep a connected newcomer out of a full list', () => {
+  const env = ephemeral('gossip-cap-newcomer');
+  env.infrastructure!.hasOpenDirectSession = () => true;
+  for (let index = 0; index < CAP; index += 1) {
+    hear(env, stranger(index, { runtimeId: hex(1 + Math.floor(index / PER_RUNTIME), 20) }));
+  }
+  const newcomer = stranger(CAP);
+  const second = stranger(CAP + 1, { runtimeId: newcomer.runtimeId });
+  expect(env.gossip.makeRoom(newcomer)).toBe(true);
+  env.gossip.announce(newcomer);
+  expect(env.gossip.getProfile(newcomer.entityId)).toBeDefined();
+  // Its first route is enough to open an Account, and an Account keeps the rest.
+  expect(env.gossip.makeRoom(second)).toBe(false);
+  expect(env.gossip.profiles.size).toBe(CAP + 1);
+}, 30_000);
+
+test('one Runtime brings at most 1,000 profiles, and a refused one leaves no route', async () => {
+  const env = ephemeral('gossip-cap-per-runtime');
+  const p2p = startP2P(env, { relayUrls: [] });
+  if (!p2p) throw new Error('TEST_REAL_P2P_NOT_STARTED');
+  try {
+    const announcer = hex(0xfeed, 20);
+    for (let index = 0; index < PER_RUNTIME - 1; index += 1) hear(env, stranger(index, { runtimeId: announcer }));
+    const profiles = [1, 2, 3].map(index => {
+      const signingSeed = `gossip-cap-per-runtime-${index}`;
+      return certifySingleSignerProfileFixture(buildCryptographicProfileFixture({
+        entityId: deriveSingleSignerFixtureEntityId(signingSeed), signingSeed, name: 'Many', runtimeId: announcer,
+      }), signingSeed);
+    });
+    await p2p.admitGossipAnnouncement(announcer, { profiles, jurisdictions: [] });
+    expect(env.gossip.profiles.size).toBe(PER_RUNTIME);
+    expect(env.infrastructure!.verifiedProfileRoutes!.size).toBe(PER_RUNTIME);
+  } finally {
+    await p2p.closeAndWait();
+  }
+});
+
+test('a cleared list no longer finds a profile by its Runtime', async () => {
+  const env = ephemeral('gossip-cap-clear');
+  const [moved, other] = [stranger(1), stranger(2)];
+  env.gossip.announce(moved);
+  env.gossip.announce(other);
+  await clearGossip(env, { runtimeId: moved.runtimeId });
+  expect(env.gossip.getProfileByRuntimeId(moved.runtimeId)).toBeUndefined();
+  expect(env.gossip.getProfileByRuntimeId(other.runtimeId)?.entityId).toBe(other.entityId);
+  await clearGossip(env);
+  expect(env.gossip.getProfileByRuntimeId(other.runtimeId)).toBeUndefined();
+});

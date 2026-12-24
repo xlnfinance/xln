@@ -52,6 +52,10 @@ export const LIMITS = {
   /** Maximum canonical bytes in one signed gossip Profile (aggregate frame budget remains separate). */
   MAX_PROFILE_BYTES: 1024 * 1024,
 
+  /** Profiles of other Runtimes that a relay or a Runtime keeps, and how many of them one Runtime may bring. */
+  MAX_GOSSIP_PROFILES: 50_000,
+  MAX_GOSSIP_PROFILES_PER_RUNTIME: 1_000,
+
   /** Strict exclusive limit for every physical mutable-storage value. */
   MAX_STORAGE_VALUE_BYTES: 10_000,
 

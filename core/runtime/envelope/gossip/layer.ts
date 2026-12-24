@@ -6,6 +6,7 @@
  * graph. This direction keeps deterministic Entity admission independent from
  * process-local networking.
  */
+import { LIMITS } from '../../../config/constants';
 import { logDebug } from '../../../support/logger';
 import { buildNetworkGraph } from '../../../pathfinding/graph';
 import { PathFinder, type PaymentRoute } from '../../../pathfinding/pathfinding';
@@ -21,6 +22,15 @@ export interface GossipLayer {
   profiles: Map<string, Profile>;
   jurisdictions: Map<string, JurisdictionGossipAnnouncement>;
   announce: (profile: Profile) => void;
+  /** Installs a profile that is already on disk, so nothing is published or written back. */
+  restoreProfile: (profile: Profile) => void;
+  /**
+   * Whether the list takes this profile; a full list first drops the ones heard from longest ago. Only for
+   * a verified profile, or anyone could push out the others. `announce` skips a profile that has no room.
+   */
+  makeRoom: (profile: Profile) => boolean;
+  /** Forgets the profiles of one Runtime, or all of them, in memory only. */
+  clearProfiles: (runtimeId?: string) => void;
   announceJurisdiction: (announcement: JurisdictionGossipAnnouncement, officialFoundationSignerId?: string) => boolean;
   /** O(1) canonical profile lookup; hot routing must never copy+scan the cache. */
   getProfile: (entityId: string) => Profile | undefined;
@@ -45,6 +55,11 @@ export interface GossipLayer {
 }
 
 type GossipLayerOptions = {
+  /** Takes one view of the state for a pass over the list: Entities that the state or an output still names. */
+  viewReferencedEntities?: () => (entityId: string) => boolean;
+  hasOpenSession?: (runtimeId: string) => boolean;
+  /** The list dropped this profile; its route and its row on disk go with it. */
+  onEvict?: (entityId: string) => void;
   onAnnounce?: (profile: Profile) => void;
   getLiveProfiles?: () => Profile[];
   officialFoundationSignerId?: string;
@@ -53,13 +68,79 @@ type GossipLayerOptions = {
 const normalizeRuntimeIdKey = (value: string): string =>
   String(value || '').trim().toLowerCase();
 
+type ProfileTables = Readonly<{
+  profiles: Map<string, Profile>;
+  /** The same profiles by Runtime. */
+  runtimeProfiles: Map<string, Map<string, Profile>>;
+  /** The same Entities, the one heard from longest ago first. */
+  heard: Set<string>;
+}>;
+
+const removeProfile = ({ profiles, runtimeProfiles, heard }: ProfileTables, entityId: string): void => {
+  const runtimeId = normalizeRuntimeIdKey(profiles.get(entityId)?.runtimeId ?? '');
+  const ofRuntime = runtimeProfiles.get(runtimeId);
+  ofRuntime?.delete(entityId);
+  if (ofRuntime?.size === 0) runtimeProfiles.delete(runtimeId);
+  profiles.delete(entityId);
+  heard.delete(entityId);
+};
+
+/** One pass looks at this many profiles, so a list full of kept ones costs a stranger's profile no full scan. */
+const EVICTION_WINDOW = 64;
+
+/** Drops the oldest profiles that nothing here needs, wallets before hubs. Their Runtimes announce them again. */
+const evictOldestProfiles = (tables: ProfileTables, options: GossipLayerOptions): void => {
+  const isReferenced = options.viewReferencedEntities?.() ?? (() => false);
+  const evict = (entityId: string): void => {
+    removeProfile(tables, entityId);
+    options.onEvict?.(entityId);
+  };
+  let wallets = 0;
+  let oldestHub: string | undefined;
+  const window: string[] = [];
+  for (const entityId of tables.heard) {
+    if (window.push(entityId) === EVICTION_WINDOW) break;
+  }
+  for (const entityId of window) {
+    const profile = tables.profiles.get(entityId);
+    if (!profile) throw new Error(`GOSSIP_PROFILE_ORDER_MISMATCH:${entityId}`);
+    const kept = isReferenced(entityId) || options.hasOpenSession?.(profile.runtimeId) === true;
+    if (!kept && !isHubProfile(profile)) {
+      evict(entityId);
+      wallets += 1;
+      continue;
+    }
+    if (!kept) oldestHub ??= entityId;
+    // The next pass looks further.
+    tables.heard.delete(entityId);
+    tables.heard.add(entityId);
+  }
+  if (wallets === 0 && oldestHub) evict(oldestHub);
+};
+
+const makeRoomForProfile = (tables: ProfileTables, options: GossipLayerOptions, profile: Profile): boolean => {
+  if (tables.profiles.has(profile.entityId)) return true;
+  const isFull = (): boolean => tables.profiles.size >= LIMITS.MAX_GOSSIP_PROFILES;
+  const ofRuntime = tables.runtimeProfiles.get(normalizeRuntimeIdKey(profile.runtimeId))?.size ?? 0;
+  const full = isFull();
+  if (!full && ofRuntime < LIMITS.MAX_GOSSIP_PROFILES_PER_RUNTIME) return true;
+  if (options.viewReferencedEntities?.()(profile.entityId)) {
+    if (full) evictOldestProfiles(tables, options);
+    return true;
+  }
+  if (ofRuntime >= LIMITS.MAX_GOSSIP_PROFILES_PER_RUNTIME) return false;
+  evictOldestProfiles(tables, options);
+  // A connected newcomer always gets its first route: strangers with many sessions cannot close the node to it.
+  return !isFull() || (ofRuntime === 0 && options.hasOpenSession?.(profile.runtimeId) === true);
+};
+
 const installGossipProfile = (
-  profiles: Map<string, Profile>,
-  runtimeProfiles: Map<string, Map<string, Profile>>,
+  tables: ProfileTables,
   options: GossipLayerOptions,
   profile: Profile,
   publish: boolean,
 ): void => {
+  const { profiles, runtimeProfiles, heard } = tables;
   logDebug('GOSSIP', `📢 gossip.announce INPUT: ${profile.entityId.slice(-4)} accounts=${profile.accounts.length}`);
   const normalized = canonicalizeProfile(profile);
   const existing = profiles.get(normalized.entityId);
@@ -76,14 +157,20 @@ const installGossipProfile = (
     logDebug('GOSSIP', `📡 Gossip REJECTED: ${profile.entityId.slice(-4)} ts=${newTimestamp}<=${existingTimestamp}`);
     return;
   }
+  if (!makeRoomForProfile(tables, options, normalized)) {
+    logDebug('GOSSIP', `📡 Gossip FULL: ${profile.entityId.slice(-4)}`);
+    return;
+  }
   if (publish) options.onAnnounce?.(normalized);
-  if (existing?.runtimeId) {
+  if (existing && normalizeRuntimeIdKey(existing.runtimeId) !== normalizeRuntimeIdKey(normalized.runtimeId)) {
     const previousRuntimeId = normalizeRuntimeIdKey(existing.runtimeId);
     const previousRuntimeProfiles = runtimeProfiles.get(previousRuntimeId);
     previousRuntimeProfiles?.delete(existing.entityId);
     if (previousRuntimeProfiles?.size === 0) runtimeProfiles.delete(previousRuntimeId);
   }
   profiles.set(normalized.entityId, normalized);
+  heard.delete(normalized.entityId);
+  heard.add(normalized.entityId);
   if (normalized.runtimeId) {
     const runtimeId = normalizeRuntimeIdKey(normalized.runtimeId);
     const byEntity = runtimeProfiles.get(runtimeId) ?? new Map<string, Profile>();
@@ -100,9 +187,14 @@ export function createGossipLayer(options: GossipLayerOptions = {}): GossipLayer
   const profiles = new Map<string, Profile>();
   const jurisdictions = new Map<string, JurisdictionGossipAnnouncement>();
   const runtimeProfiles = new Map<string, Map<string, Profile>>();
+  const tables: ProfileTables = { profiles, runtimeProfiles, heard: new Set() };
 
-  const announce = (profile: Profile): void =>
-    installGossipProfile(profiles, runtimeProfiles, options, profile, true);
+  const announce = (profile: Profile): void => installGossipProfile(tables, options, profile, true);
+  const restoreProfile = (profile: Profile): void => installGossipProfile(tables, options, profile, false);
+  const clearProfiles = (runtimeId?: string): void => {
+    const cleared = runtimeId ? runtimeProfiles.get(normalizeRuntimeIdKey(runtimeId))?.keys() : profiles.keys();
+    for (const entityId of [...cleared ?? []]) removeProfile(tables, entityId);
+  };
   const getProfiles = (): Profile[] => Array.from(profiles.values());
   const getProfile = (entityId: string): Profile | undefined =>
     profiles.get(normalizeRuntimeIdKey(entityId));
@@ -132,11 +224,11 @@ export function createGossipLayer(options: GossipLayerOptions = {}): GossipLayer
   const getJurisdictions = (): JurisdictionGossipAnnouncement[] => Array.from(jurisdictions.values());
   const getHubs = (): Profile[] => getProfiles().filter(isHubProfile);
   const setProfiles = (incoming: Iterable<Profile>): void => {
-    profiles.clear();
-    runtimeProfiles.clear();
+    const next = [...incoming];
+    clearProfiles();
     // Snapshot hydration reconstructs the live cache. It must not re-publish
     // every already-durable profile through the external persistence callback.
-    for (const profile of incoming) installGossipProfile(profiles, runtimeProfiles, options, profile, false);
+    for (const profile of next) restoreProfile(profile);
   };
   const getNetworkGraph = () => ({
     findPaths: async (
@@ -166,6 +258,9 @@ export function createGossipLayer(options: GossipLayerOptions = {}): GossipLayer
     profiles,
     jurisdictions,
     announce,
+    restoreProfile,
+    makeRoom: profile => makeRoomForProfile(tables, options, profile),
+    clearProfiles,
     announceJurisdiction,
     getProfile,
     getProfileByRuntimeId,

@@ -163,15 +163,6 @@ export const clearRuntimeGossip = async (
 ): Promise<void> => {
   await drainInfraDbWrites(env);
   await clearInfraGossipProfiles(env, infraGossipDbAccess, options);
-  const runtimeId = String(options.runtimeId || '').trim().toLowerCase();
-  if (!runtimeId) {
-    env.gossip?.profiles?.clear();
-  } else {
-    for (const [entityId, profile] of env.gossip?.profiles ?? []) {
-      if (String(profile.runtimeId || '').trim().toLowerCase() === runtimeId) {
-        env.gossip.profiles.delete(entityId);
-      }
-    }
-  }
+  env.gossip?.clearProfiles(options.runtimeId);
   notifyEnvChange(env);
 };

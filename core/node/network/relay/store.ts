@@ -5,6 +5,7 @@
  * and debug events. No WebSocket API, no crypto, no RuntimeReplica.
  */
 
+import { LIMITS } from '../../../config/constants';
 import { normalizeRuntimeId } from '../p2p/auth/runtime-id';
 import { canonicalizeProfile, isHubProfile, type Profile } from '../../../entity/profile';
 import { safeStringify } from '../../../protocol/serialization';
@@ -120,8 +121,6 @@ const MAX_DEBUG_EVENTS = 5000;
 export const MAX_DEBUG_EVENT_BYTES = 64 * 1024;
 export const MAX_DEBUG_TIMELINE_BYTES = 8 * 1024 * 1024;
 const MAX_DEBUG_INCIDENTS = 1000;
-const MAX_GOSSIP_PROFILES = 50_000;
-const MAX_GOSSIP_PROFILES_PER_RUNTIME = 1_000;
 
 export type RelayStoreOptions = {
   maxGossipProfiles?: number;
@@ -142,9 +141,9 @@ export const createRelayStore = (serverId: string, options: RelayStoreOptions = 
     serverId,
     clients: new Map(),
     missedRelayTargets: new Map(),
-    maxGossipProfiles: Math.max(1, Math.floor(Number(options.maxGossipProfiles ?? MAX_GOSSIP_PROFILES))),
+    maxGossipProfiles: Math.max(1, Math.floor(Number(options.maxGossipProfiles ?? LIMITS.MAX_GOSSIP_PROFILES))),
     maxGossipProfilesPerRuntime: Math.max(
-      1, Math.floor(Number(options.maxGossipProfilesPerRuntime ?? MAX_GOSSIP_PROFILES_PER_RUNTIME)),
+      1, Math.floor(Number(options.maxGossipProfilesPerRuntime ?? LIMITS.MAX_GOSSIP_PROFILES_PER_RUNTIME)),
     ),
     gossipProfiles: new Map(),
     gossipSeq: 0,

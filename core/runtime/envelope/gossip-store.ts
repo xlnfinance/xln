@@ -37,6 +37,14 @@ const pruneInfraGossipProfile = async (db: Level<Buffer, Buffer>, entityId: stri
   await batch.write();
 };
 
+export const deleteGossipProfileFromInfraDb = async (
+  env: RuntimeReplica,
+  dbAccess: InfraDbAccess,
+  entityId: string,
+): Promise<void> => {
+  if (await dbAccess.tryOpenInfraDb(env)) await pruneInfraGossipProfile(dbAccess.getInfraDb(env), entityId);
+};
+
 export const persistGossipProfileToInfraDb = async (
   env: RuntimeReplica,
   dbAccess: InfraDbAccess,
@@ -79,7 +87,9 @@ export const loadGossipProfilesFromInfraDb = async (
       await pruneInfraGossipProfile(db, entityId);
       continue;
     }
-    env.gossip.announce(profile);
+    env.gossip.restoreProfile(profile);
+    // A list without room for the row would read it again at every start.
+    if (!env.gossip.getProfile(entityId)) await pruneInfraGossipProfile(db, entityId);
   }
 };
 

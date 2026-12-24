@@ -4,9 +4,10 @@ import { createStructuredLogger } from '../../support/logger';
 import { extractEntityId, extractSignerId } from '../../protocol/identity';
 import { attachEventEmitters } from '../observability/env-events';
 import { requireRuntimeMempool } from '../mempool/input-queue';
-import { persistGossipProfileToInfraDb } from '../envelope/gossip-store';
+import { deleteGossipProfileFromInfraDb, persistGossipProfileToInfraDb } from '../envelope/gossip-store';
 import { ensureRuntimeInfrastructure } from '../envelope/replica-envelope';
 import { createGossipLayer } from '../envelope/gossip/layer';
+import { viewReferencedEntities } from '../envelope/gossip/referenced-entities';
 import type { Profile } from '../../entity/profile';
 import { buildLocalEntityProfile } from '../envelope/gossip/profile';
 import { normalizeDbNamespace } from './db-namespace';
@@ -68,6 +69,15 @@ export const createRuntimeStateApi = (deps: RuntimeStateCreateDeps) => {
         ) return;
         const write = persistGossipProfileToInfraDb(env, deps.infraGossipDbAccess, profile);
         deps.trackInfraDbWrite(env, write);
+      },
+      viewReferencedEntities: () => viewReferencedEntities(env),
+      hasOpenSession: runtimeId =>
+        env.infrastructure?.hasOpenDirectSession?.(runtimeId) === true
+        || env.infrastructure?.p2p?.hasOpenDirectClient?.(runtimeId) === true,
+      onEvict: entityId => {
+        env.infrastructure?.verifiedProfileRoutes?.delete(entityId);
+        if (env.infrastructure?.infraDbClosing || readRuntimeMetadata(env, ENV_REPLAY_MODE_KEY) === true) return;
+        deps.trackInfraDbWrite(env, deleteGossipProfileFromInfraDb(env, deps.infraGossipDbAccess, entityId));
       },
       getLiveProfiles: () => {
         if (!env?.state.eReplicas?.size) return [];

@@ -1231,6 +1231,10 @@ export class RuntimeP2P {
     return resolvedRuntimeIds.every(Boolean) && runtimeIds.every(runtimeId => this.canDeliver(runtimeId));
   }
 
+  hasOpenDirectClient(runtimeId: string): boolean {
+    return this.directClients.get(normalizeRuntimeId(runtimeId))?.isOpen() === true;
+  }
+
   hasDirectPeerEndpoint(runtimeId: string): boolean {
     return !!this.getDirectPeerEndpoint(runtimeId);
   }
@@ -2177,6 +2181,13 @@ export class RuntimeP2P {
           continue;
         }
         if (this.closing || this.closed) return;
+        if (this.env.gossip?.makeRoom?.(sanitized) === false) {
+          refuse('profile.dropped_no_room', {
+            entity: shortId(sanitized.entityId),
+            runtimeId: shortId(sanitized.runtimeId),
+          });
+          continue;
+        }
         if (result.signerId) this.rememberVerifiedProfileRoute(sanitized, result.signerId);
         this.env.gossip?.announce?.(sanitized);
         acceptedProfiles.push(sanitized);
