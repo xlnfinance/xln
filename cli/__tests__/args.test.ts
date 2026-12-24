@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { parseArgs, flagNumber, flagString } from '../lib/args';
-import { parseHumanAmount } from '../lib/presentation/format';
+import { parseAmount } from '../lib/presentation/tokens';
+import { createEmptyEnv } from '../../core/runtime';
+import { createJReplica } from '../../core/scenarios/harness/boot';
 import { assertNoSecretArgv } from '../commands/index';
 
 describe('cli args', () => {
@@ -24,15 +26,22 @@ describe('cli args', () => {
   });
 });
 
-describe('parseHumanAmount', () => {
+describe('parseAmount', () => {
+  const env = createEmptyEnv('cli-amounts');
+  createJReplica(env, 'Net', `0x${'11'.repeat(20)}`).tokenRegistry = [
+    { symbol: 'USDT', name: 'Tether', address: `0x${'22'.repeat(20)}`, decimals: 6, tokenId: 1, tokenType: 0, externalTokenId: 0n },
+  ];
+  const parse = (raw: string, tokenId: number) => parseAmount({ env, jurisdictionName: 'Net' }, raw, tokenId);
+
   test('parses integer and decimal against token decimals', () => {
-    expect(parseHumanAmount('100n', 1)).toBe(100n);
-    expect(parseHumanAmount('1', 1)).toBe(parseHumanAmount('1.0', 1));
-    expect(parseHumanAmount('1', 1)).toBeGreaterThan(1n);
+    expect(parse('100n', 1)).toBe(100n);
+    expect(parse('1', 1)).toBe(parse('1.0', 1));
+    expect(parse('1', 1)).toBe(1_000_000n);
   });
 
   test('rejects fractional precision that cannot be represented exactly', () => {
-    expect(() => parseHumanAmount('1.0000001', 1)).toThrow();
-    expect(() => parseHumanAmount('1.2n', 1)).toThrow('Invalid amount');
+    expect(() => parse('1.0000001', 1)).toThrow();
+    expect(() => parse('1.2n', 1)).toThrow('Invalid amount');
+    expect(() => parse('1', 2)).toThrow('Token #2 is not listed on Net');
   });
 });

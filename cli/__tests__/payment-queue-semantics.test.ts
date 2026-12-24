@@ -4,8 +4,7 @@ import { expect, test } from 'bun:test';
 test('CLI payment success is explicitly queued command acceptance', () => {
   const pay = readFileSync(new URL('../lib/actions/pay.ts', import.meta.url), 'utf8');
   const session = readFileSync(new URL('../lib/session.ts', import.meta.url), 'utf8');
-  const daemon = readFileSync(new URL('../lib/daemon/server.ts', import.meta.url), 'utf8');
-  const commands = readFileSync(new URL('../commands/index.ts', import.meta.url), 'utf8');
+  const operations = readFileSync(new URL('../lib/actions/operations.ts', import.meta.url), 'utf8');
 
   expect(pay).toContain("submitQueued(session.env, input, 'payment'");
   const queuedBody = session.slice(
@@ -15,10 +14,10 @@ test('CLI payment success is explicitly queued command acceptance', () => {
   expect(queuedBody).toContain('waitForRuntimeInputCommitted');
   expect(queuedBody).not.toContain('waitForRuntimeWorkDrained');
   expect(pay).not.toContain('() => true');
-  expect(daemon).toContain("status: 'queued'");
-  expect(daemon).toContain("evidence: 'runtime-input-committed'");
-  expect(commands).toContain('Payment queued');
-  expect(commands).not.toContain('Payment delivered');
+  expect(operations).toContain("status: 'queued'");
+  expect(operations).toContain("evidence: 'runtime-input-committed'");
+  expect(operations).toContain('Payment queued');
+  expect(operations).not.toContain('Payment delivered');
 });
 
 test('noninteractive onboarding consumes the trusted passphrase environment instead of stdin', () => {

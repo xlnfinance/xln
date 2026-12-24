@@ -1,0 +1,84 @@
+import type { CliSession } from '../session';
+import type { WalletOperation } from '../daemon/protocol';
+import { formatAccountsPanel } from '../accounts';
+import { formatHistory } from './history';
+import { parseAmount } from '../presentation/tokens';
+import { formatHubList, listDiscoverableHubs, openHubAccount } from './open-account';
+import { buildReceiveInvoice, parseDeliveryMode, sendPayment } from './pay';
+import { placeSwap } from './swap';
+import { executeMove } from './move';
+import { executeLending, readLendingState } from './lending';
+
+type OperationResult = { text: string; [detail: string]: unknown };
+
+const committed = (text: string, committedHeight: number): OperationResult =>
+  ({ text, accepted: 'runtime-input-committed', committedHeight });
+
+/**
+ * What a command does, whether it runs in this process, in the daemon or from a tab of the TUI. Amounts arrive as the
+ * person wrote them: only the open wallet knows how many decimals the network gives a token.
+ */
+export const runOperation = async (session: CliSession, op: WalletOperation, color = false): Promise<OperationResult> => {
+  switch (op.op) {
+    case 'status': {
+      const accounts = formatAccountsPanel(session, color);
+      return {
+        text: accounts, accounts, runtimeId: session.identity.runtimeId, entityId: session.entityId, jurisdiction: session.jurisdictionName,
+      };
+    }
+    case 'hubs': {
+      const hubs = await listDiscoverableHubs(session);
+      return { text: formatHubList(hubs, session), hubs };
+    }
+    case 'open':
+      return committed(`Opened account with ${op.hubEntityId}`,
+        await openHubAccount(session, op.hubEntityId, parseAmount(session, op.creditText, op.tokenId), op.tokenId));
+    case 'pay':
+      return {
+        text: `Payment queued → ${op.to} (${op.amountText})`,
+        status: 'queued',
+        evidence: 'runtime-input-committed',
+        committedHeight: await sendPayment(session, {
+          to: op.to,
+          amount: parseAmount(session, op.amountText, op.tokenId),
+          tokenId: op.tokenId,
+          mode: parseDeliveryMode(op.mode),
+          hub: op.hub,
+          description: op.description,
+        }),
+      };
+    case 'swap':
+      return committed('Swap offer queued', await placeSwap(session, {
+        hubEntityId: op.hubEntityId,
+        giveTokenId: op.giveTokenId,
+        wantTokenId: op.wantTokenId,
+        giveAmount: parseAmount(session, op.giveAmountText, op.giveTokenId),
+        wantAmount: parseAmount(session, op.wantAmountText, op.wantTokenId),
+      }));
+    case 'move':
+      return committed(`Move ${op.kind} queued`, await executeMove(session, {
+        kind: op.kind,
+        amount: parseAmount(session, op.amountText, op.tokenId),
+        tokenId: op.tokenId,
+        counterpartyId: op.counterpartyId,
+        to: op.to,
+      }));
+    case 'lend':
+      return committed(`Lending ${op.lendOp} queued`, await executeLending(session, {
+        op: op.lendOp,
+        hubEntityId: op.hubEntityId,
+        amount: parseAmount(session, op.amountText, op.tokenId),
+        tokenId: op.tokenId,
+      }));
+    case 'lend-state':
+      return { text: JSON.stringify(await readLendingState(session, op.hubEntityId, op.tokenId), null, 2) };
+    case 'history':
+      return { text: await formatHistory(session) };
+    case 'receive': {
+      const invoice = buildReceiveInvoice(session);
+      return { text: invoice, invoice };
+    }
+    default:
+      throw new Error('Unknown op');
+  }
+};

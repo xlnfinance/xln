@@ -1,28 +1,9 @@
-import { formatTokenAmount, parseTokenAmount } from '../../../core/runtime.ts';
 import { paint } from './theme';
 
 export const shortId = (id: string, head = 6, tail = 4): string => {
   const value = String(id || '');
   if (value.length <= head + tail + 1) return value;
   return `${value.slice(0, head)}…${value.slice(-tail)}`;
-};
-
-export const formatAmount = (amount: bigint, tokenId: number): string => {
-  try {
-    // Canonical "<amount> <symbol>" from the runtime's own token registry, so
-    // CLI output cannot drift from what every other surface prints.
-    return formatTokenAmount(tokenId, amount);
-  } catch {
-    return `${amount.toString()} #${tokenId}`;
-  }
-};
-
-export const parseHumanAmount = (raw: string, tokenId: number): bigint => {
-  const text = String(raw || '').trim();
-  if (!text) throw new Error('Amount is required');
-  if (/^\d+n$/.test(text)) return BigInt(text.slice(0, -1));
-  if (!/^\d+(?:\.\d+)?$/.test(text)) throw new Error(`Invalid amount: ${text}`);
-  return parseTokenAmount(tokenId, text);
 };
 
 export const headerLine = (title: string, width = 72): string => {
@@ -44,8 +25,8 @@ export const helpText = (): string =>
     '  xln open <hubEntityId> [--credit <amt>] [--token <id>]',
     '  xln pay <to> <amount> [--token <id>] [--mode direct|trusted|instant|async]',
     '  xln receive             print receive invoice / entity id',
-    '  xln swap --give <id> --want <id> --amount <amt> --hub <id> [--price <ticks>]',
-    '  xln move r2c|r2r|r2e …  reserve moves',
+    '  xln swap --give <id> --want <id> --amount <give> --want-amount <want> --hub <id>',
+    '  xln move r2c --counterparty <id> | r2r --to <entityId> | r2e --to <address>  --amount <amt> [--token <id>]',
     '  xln lend offer|borrow|repay …',
     '  xln history             recent entity activity',
     '  xln settings [--bars closed|twin] [--api <url>]',

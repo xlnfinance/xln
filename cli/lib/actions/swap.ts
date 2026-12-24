@@ -1,12 +1,12 @@
 import {
   deriveSwapNetAuthorization,
   planSwapCommand,
-  prepareSwapOrder,
 } from '../../../core/runtime.ts';
-import { getStaticSwapTokenDimensions } from '../../../core/books/swap/types';
+import { prepareSwapOrderForDimensions } from '../../../core/books/swap/types';
 import type { CliSession } from '../session';
 import { submitQueued } from '../session';
 import { findAccount } from '../accounts';
+import { requireToken } from '../presentation/tokens';
 import { ensureCliProfiles } from '../profile-barrier';
 
 export const placeSwap = async (
@@ -30,11 +30,16 @@ export const placeSwap = async (
     throw new Error(`CLI_SWAP_HUB_PROFILE_UNAVAILABLE:${hubEntityId}`);
   }
 
-  const preparedOrder = prepareSwapOrder(
+  const dimensions = {
+    giveTokenDecimals: requireToken(session, args.giveTokenId).decimals,
+    wantTokenDecimals: requireToken(session, args.wantTokenId).decimals,
+  };
+  const preparedOrder = prepareSwapOrderForDimensions(
     args.giveTokenId,
     args.wantTokenId,
     args.giveAmount,
     args.wantAmount,
+    dimensions,
   );
   if (!preparedOrder) throw new Error('CLI_SWAP_ORDER_TOO_SMALL');
   const priceTicks = preparedOrder.priceTicks;
@@ -56,7 +61,7 @@ export const placeSwap = async (
     wantTokenId: args.wantTokenId,
     giveAmount: args.giveAmount,
     priceTicks,
-    ...getStaticSwapTokenDimensions(args.giveTokenId, args.wantTokenId),
+    ...dimensions,
     ...swapNetAuthorization,
     source: {
       entityId: session.entityId,

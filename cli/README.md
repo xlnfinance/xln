@@ -33,11 +33,16 @@ XLN_HLT_ENGINE=ts bun run test:cli:orchestration
 | `xln open <hub>` | Open hub account |
 | `xln pay <to> <amt>` | Direct / trusted / HTLC payment |
 | `xln receive` | Invoice / deep link |
-| `xln swap …` | Place same-j swap offer |
+| `xln swap --hub <id> --give <token> --want <token> --amount <give> --want-amount <want>` | Place same-j swap offer |
 | `xln move r2c\|r2r\|r2e` | Reserve moves |
 | `xln lend …` | Lending offer/borrow/repay |
+| `xln history` | Newest events of this wallet, with the reason of every refusal |
 | `xln settings --bars twin` | Closed vs twin ASCII bars |
 | `xln daemon` | Unix-socket daemon for agents |
+
+Amounts are in whole tokens (`12.5`) or in base units with an `n` (`12500000n`). The
+number of decimals comes from the token list of the network, so a token that was
+listed yesterday works, and one that is not listed is refused.
 
 ## Bars
 
@@ -86,6 +91,10 @@ xln daemon                 # holds in-process runtime + ~/.xln/daemon.sock
 xln pay 0x… 1 --token 1    # routes via daemon when socket exists
 xln pay 0x… 1 --local      # force one-shot in-process session
 ```
+
+Every command goes through the daemon while it runs, also `history` and `lend state`.
+The TUI needs the wallet for itself: stop the daemon first. On the socket the amounts
+are text in the same form (`amountText`, `creditText`, `giveAmountText`, `wantAmountText`).
 
 `xln pay` reports `queued` only after the RuntimeInput is durably committed.
 That is command acceptance, not proof that the recipient was paid; inspect the

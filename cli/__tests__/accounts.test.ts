@@ -14,7 +14,7 @@ test('CLI reads canonical persistent Account and delta maps after opening an Acc
   const env = createEmptyEnv('cli-account-view');
   addReplica(env, state, signer);
   expect(findAccount(env, owner, hub)).toBeDefined();
-  const views = listAccountViews(env, owner, 'closed', false);
+  const views = listAccountViews({ env, entityId: owner, jurisdictionName: jurisdiction.name, settings: { barStyle: 'closed' } }, false);
   expect(views).toHaveLength(1);
   expect(views[0]!.counterpartyId).toBe(hub);
   expect(views[0]!.tokens).toHaveLength(1);

@@ -4,12 +4,10 @@ import { formatAccountsPanel } from '../lib/accounts';
 import { headerLine, shortId } from '../lib/presentation/format';
 import { paint } from '../lib/presentation/theme';
 import { saveSettings, type BarStyle } from '../lib/settings';
-import { listDiscoverableHubs, formatHubList, openHubAccount } from '../lib/actions/open-account';
-import { buildReceiveInvoice, parseDeliveryMode, sendPayment } from '../lib/actions/pay';
-import { placeSwap } from '../lib/actions/swap';
-import { executeMove, parseMoveKind } from '../lib/actions/move';
-import { executeLending, parseLendingOp, readLendingState } from '../lib/actions/lending';
-import { parseHumanAmount } from '../lib/presentation/format';
+import { listDiscoverableHubs, formatHubList } from '../lib/actions/open-account';
+import { parseMoveKind } from '../lib/actions/move';
+import { parseLendingOp } from '../lib/actions/lending';
+import { runOperation } from '../lib/actions/operations';
 
 type Tab =
   | 'accounts'
@@ -56,7 +54,7 @@ export const runTui = async (session: CliSession): Promise<void> => {
   let status = '';
 
   const refreshAccounts = (): void => {
-    console.log(formatAccountsPanel(session.env, session.entityId, session.settings.barStyle));
+    console.log(formatAccountsPanel(session));
     console.log('');
     console.log(paint('muted', 'keys: 1-9 tabs · r refresh · q quit'));
   };
@@ -102,12 +100,10 @@ export const runTui = async (session: CliSession): Promise<void> => {
             hubId = hub.entityId;
           }
           if (answer.startsWith('id ')) hubId = answer.slice(3).trim();
-          const creditRaw = (await question(rl, 'credit amount [100]: ')) || '100';
+          const creditText = (await question(rl, 'credit amount [100]: ')) || '100';
           const tokenRaw = (await question(rl, 'token id [1]: ')) || '1';
           const tokenId = Number(tokenRaw);
-          const creditAmount = parseHumanAmount(creditRaw, tokenId);
-          await openHubAccount(session, hubId, creditAmount, tokenId);
-          status = `Opened ${hubId}`;
+          status = (await runOperation(session, { op: 'open', hubEntityId: hubId, creditText, tokenId })).text;
           tab = 'accounts';
         } catch (err) {
           status = err instanceof Error ? err.message : String(err);
@@ -116,26 +112,18 @@ export const runTui = async (session: CliSession): Promise<void> => {
       }
 
       if (tab === 'pay') {
-        console.log(formatAccountsPanel(session.env, session.entityId, session.settings.barStyle));
+        console.log(formatAccountsPanel(session));
         const to = await question(rl, 'to entityId: ');
         if (!to) {
           tab = 'accounts';
           continue;
         }
-        const amountRaw = await question(rl, 'amount: ');
+        const amountText = await question(rl, 'amount: ');
         const tokenId = Number((await question(rl, 'token id [1]: ')) || '1');
-        const modeRaw = (await question(rl, 'mode direct|trusted|instant|async [direct]: ')) || 'direct';
+        const mode = (await question(rl, 'mode direct|trusted|instant|async [direct]: ')) || 'direct';
         const hub = await question(rl, 'hub (optional gateway): ');
         try {
-          const amount = parseHumanAmount(amountRaw, tokenId);
-          await sendPayment(session, {
-            to,
-            amount,
-            tokenId,
-            mode: parseDeliveryMode(modeRaw),
-            hub: hub || undefined,
-          });
-          status = `Payment queued → ${to}`;
+          status = (await runOperation(session, { op: 'pay', to, amountText, tokenId, mode, hub: hub || undefined })).text;
           tab = 'accounts';
         } catch (err) {
           status = err instanceof Error ? err.message : String(err);
@@ -144,14 +132,14 @@ export const runTui = async (session: CliSession): Promise<void> => {
       }
 
       if (tab === 'receive') {
-        console.log(buildReceiveInvoice(session));
+        console.log((await runOperation(session, { op: 'receive' })).text);
         await question(rl, '[enter] back ');
         tab = 'accounts';
         continue;
       }
 
       if (tab === 'swap') {
-        console.log(formatAccountsPanel(session.env, session.entityId, session.settings.barStyle));
+        console.log(formatAccountsPanel(session));
         const hub = await question(rl, 'hub entityId: ');
         if (!hub) {
           tab = 'accounts';
@@ -159,17 +147,12 @@ export const runTui = async (session: CliSession): Promise<void> => {
         }
         const giveTokenId = Number(await question(rl, 'give tokenId: '));
         const wantTokenId = Number(await question(rl, 'want tokenId: '));
-        const giveRaw = await question(rl, 'give amount: ');
-        const wantRaw = await question(rl, 'want amount: ');
+        const giveAmountText = await question(rl, 'give amount: ');
+        const wantAmountText = await question(rl, 'want amount: ');
         try {
-          await placeSwap(session, {
-            hubEntityId: hub,
-            giveTokenId,
-            wantTokenId,
-            giveAmount: parseHumanAmount(giveRaw, giveTokenId),
-            wantAmount: parseHumanAmount(wantRaw, wantTokenId),
-          });
-          status = 'Swap offer queued';
+          status = (await runOperation(session, {
+            op: 'swap', hubEntityId: hub, giveTokenId, wantTokenId, giveAmountText, wantAmountText,
+          })).text;
           tab = 'accounts';
         } catch (err) {
           status = err instanceof Error ? err.message : String(err);
@@ -183,19 +166,12 @@ export const runTui = async (session: CliSession): Promise<void> => {
           tab = 'accounts';
           continue;
         }
-        const amountRaw = await question(rl, 'amount: ');
+        const amountText = await question(rl, 'amount: ');
         const tokenId = Number((await question(rl, 'token id [1]: ')) || '1');
         const counterpartyId = kind === 'r2c' ? await question(rl, 'counterparty: ') : undefined;
         const to = kind !== 'r2c' ? await question(rl, 'to: ') : undefined;
         try {
-          await executeMove(session, {
-            kind: parseMoveKind(kind),
-            amount: parseHumanAmount(amountRaw, tokenId),
-            tokenId,
-            counterpartyId,
-            to,
-          });
-          status = `Move ${kind} queued`;
+          status = (await runOperation(session, { op: 'move', kind: parseMoveKind(kind), amountText, tokenId, counterpartyId, to })).text;
           tab = 'accounts';
         } catch (err) {
           status = err instanceof Error ? err.message : String(err);
@@ -213,17 +189,11 @@ export const runTui = async (session: CliSession): Promise<void> => {
         const tokenId = Number((await question(rl, 'token id [1]: ')) || '1');
         try {
           if (op === 'state') {
-            console.log(JSON.stringify(await readLendingState(session, hub, tokenId), null, 2));
+            console.log((await runOperation(session, { op: 'lend-state', hubEntityId: hub, tokenId })).text);
             await question(rl, '[enter] ');
           } else {
-            const amountRaw = await question(rl, 'amount: ');
-            await executeLending(session, {
-              op: parseLendingOp(op),
-              hubEntityId: hub,
-              amount: parseHumanAmount(amountRaw, tokenId),
-              tokenId,
-            });
-            status = `Lending ${op} queued`;
+            const amountText = await question(rl, 'amount: ');
+            status = (await runOperation(session, { op: 'lend', lendOp: parseLendingOp(op), hubEntityId: hub, amountText, tokenId })).text;
             tab = 'accounts';
           }
         } catch (err) {
@@ -233,8 +203,7 @@ export const runTui = async (session: CliSession): Promise<void> => {
       }
 
       if (tab === 'history') {
-        console.log(`runtimeHeight=${session.env.state.height}`);
-        console.log(formatAccountsPanel(session.env, session.entityId, session.settings.barStyle));
+        console.log((await runOperation(session, { op: 'history' })).text);
         await question(rl, '[enter] back ');
         tab = 'accounts';
         continue;

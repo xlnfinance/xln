@@ -3,12 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { chmod, mkdir, unlink, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { CliSession } from '../session';
-import { formatAccountsPanel } from '../accounts';
-import { listDiscoverableHubs, openHubAccount, formatHubList } from '../actions/open-account';
-import { buildReceiveInvoice, parseDeliveryMode, sendPayment } from '../actions/pay';
-import { placeSwap } from '../actions/swap';
-import { executeMove } from '../actions/move';
-import { executeLending } from '../actions/lending';
+import { runOperation } from '../actions/operations';
 import {
   createFrameDecoder,
   encodeMessage,
@@ -38,81 +33,10 @@ const handleRequest = async (
     switch (req.op) {
       case 'ping':
         return { id: req.id, ok: true, result: { pong: true } };
-      case 'status':
-        return {
-          id: req.id,
-          ok: true,
-          result: {
-            runtimeId: session.identity.runtimeId,
-            entityId: session.entityId,
-            jurisdiction: session.jurisdictionName,
-            accounts: formatAccountsPanel(session.env, session.entityId, session.settings.barStyle, false),
-          },
-        };
-      case 'hubs': {
-        const hubs = await listDiscoverableHubs(session);
-        return { id: req.id, ok: true, result: { text: formatHubList(hubs, session), hubs } };
-      }
-      case 'open':
-        return {
-          id: req.id,
-          ok: true,
-          result: {
-            accepted: 'runtime-input-committed',
-            committedHeight: await openHubAccount(session, req.hubEntityId, BigInt(req.creditAmount), req.tokenId ?? 1),
-          },
-        };
-      case 'pay':
-        return { id: req.id, ok: true, result: {
-          status: 'queued',
-          evidence: 'runtime-input-committed',
-          committedHeight: await sendPayment(session, {
-          to: req.to,
-          amount: BigInt(req.amount),
-          tokenId: req.tokenId ?? 1,
-          mode: parseDeliveryMode(req.mode ?? 'direct'),
-          hub: req.hub,
-          description: req.description,
-          }),
-        } };
-      case 'swap':
-        return { id: req.id, ok: true, result: {
-          accepted: 'runtime-input-committed',
-          committedHeight: await placeSwap(session, {
-          hubEntityId: req.hubEntityId,
-          giveTokenId: req.giveTokenId,
-          wantTokenId: req.wantTokenId,
-          giveAmount: BigInt(req.giveAmount),
-          wantAmount: BigInt(req.wantAmount),
-          }),
-        } };
-      case 'move':
-        return { id: req.id, ok: true, result: {
-          accepted: 'runtime-input-committed',
-          committedHeight: await executeMove(session, {
-          kind: req.kind,
-          amount: BigInt(req.amount),
-          tokenId: req.tokenId ?? 1,
-          counterpartyId: req.counterpartyId,
-          to: req.to,
-          }),
-        } };
-      case 'lend':
-        return { id: req.id, ok: true, result: {
-          accepted: 'runtime-input-committed',
-          committedHeight: await executeLending(session, {
-          op: req.lendOp,
-          hubEntityId: req.hubEntityId,
-          amount: BigInt(req.amount),
-          tokenId: req.tokenId ?? 1,
-          }),
-        } };
-      case 'receive':
-        return { id: req.id, ok: true, result: { invoice: buildReceiveInvoice(session) } };
       case 'shutdown':
         return { id: req.id, ok: true, result: { shutdown: true } };
       default:
-        return { id: (req as DaemonRequest).id, ok: false, error: 'Unknown op' };
+        return { id: req.id, ok: true, result: await runOperation(session, req) };
     }
   } catch (err) {
     return {

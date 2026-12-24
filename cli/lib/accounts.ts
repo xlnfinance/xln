@@ -1,12 +1,9 @@
-import {
-  deriveDelta,
-  getTokenInfo,
-  isLeftEntity,
-} from '../../core/runtime.ts';
+import { deriveDelta, isLeftEntity } from '../../core/runtime.ts';
 import type { AccountReplica, Delta, EntityReplica, RuntimeReplica } from './runtime-types';
 import { renderCapacityBar, formatBarLegend } from './presentation/bars';
-import { formatAmount, shortId } from './presentation/format';
-import type { BarStyle } from './settings';
+import { shortId } from './presentation/format';
+import type { CliSession } from './session';
+import { formatAmount, tokenSymbol } from './presentation/tokens';
 import { paint } from './presentation/theme';
 
 export type AccountTokenRow = {
@@ -35,12 +32,10 @@ const entityReplicaFor = (env: RuntimeReplica, entityId: string): EntityReplica 
   return null;
 };
 
-export const listAccountViews = (
-  env: RuntimeReplica,
-  entityId: string,
-  barStyle: BarStyle,
-  color = true,
-): AccountView[] => {
+type AccountsSession = Pick<CliSession, 'env' | 'entityId' | 'jurisdictionName'> & { settings: Pick<CliSession['settings'], 'barStyle'> };
+
+export const listAccountViews = (session: AccountsSession, color = true): AccountView[] => {
+  const { env, entityId, settings: { barStyle } } = session;
   const replica = entityReplicaFor(env, entityId);
   if (!replica) return [];
   const views: AccountView[] = [];
@@ -50,16 +45,10 @@ export const listAccountViews = (
     const tokens: AccountTokenRow[] = [];
     for (const delta of deltas) {
       const derived = deriveDelta(delta, left);
-      let symbol = `#${delta.tokenId}`;
-      try {
-        symbol = getTokenInfo(delta.tokenId).symbol;
-      } catch {
-        /* keep numeric */
-      }
       tokens.push({
         counterpartyId,
         tokenId: delta.tokenId,
-        symbol,
+        symbol: tokenSymbol(session, delta.tokenId),
         bar: renderCapacityBar(derived, { style: barStyle, color }),
         outCapacity: derived.outCapacity,
         inCapacity: derived.inCapacity,
@@ -76,16 +65,11 @@ export const listAccountViews = (
   return views.sort((a, b) => a.counterpartyId.localeCompare(b.counterpartyId));
 };
 
-export const formatAccountsPanel = (
-  env: RuntimeReplica,
-  entityId: string,
-  barStyle: BarStyle,
-  color = true,
-): string => {
-  const views = listAccountViews(env, entityId, barStyle, color);
+export const formatAccountsPanel = (session: AccountsSession, color = true): string => {
+  const views = listAccountViews(session, color);
   const lines = [
     paint('bold', 'Accounts'),
-    paint('muted', formatBarLegend(barStyle)),
+    paint('muted', formatBarLegend(session.settings.barStyle)),
     '',
   ];
   if (views.length === 0) {
@@ -100,7 +84,7 @@ export const formatAccountsPanel = (
     }
     for (const token of view.tokens) {
       lines.push(
-        `  ${token.symbol.padEnd(6)} ${token.bar}  out=${formatAmount(token.outCapacity, token.tokenId)}  in=${formatAmount(token.inCapacity, token.tokenId)}`,
+        `  ${token.symbol.padEnd(6)} ${token.bar}  out=${formatAmount(session, token.outCapacity, token.tokenId)}  in=${formatAmount(session, token.inCapacity, token.tokenId)}`,
       );
     }
     lines.push('');

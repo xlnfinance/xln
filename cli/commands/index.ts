@@ -1,5 +1,5 @@
 import { parseArgs, flagString, flagBool, flagNumber } from '../lib/args';
-import { helpText, parseHumanAmount } from '../lib/presentation/format';
+import { helpText } from '../lib/presentation/format';
 import { loadSettings, saveSettings, type BarStyle } from '../lib/settings';
 import {
   createDemoMnemonic,
@@ -10,12 +10,10 @@ import {
 } from '../lib/identity';
 import { ask } from '../lib/prompt';
 import { closeSession, openSession, logSessionBanner } from '../lib/session';
-import { formatAccountsPanel } from '../lib/accounts';
-import { listDiscoverableHubs, formatHubList, openHubAccount } from '../lib/actions/open-account';
-import { buildReceiveInvoice, parseDeliveryMode, sendPayment } from '../lib/actions/pay';
-import { placeSwap } from '../lib/actions/swap';
-import { executeMove, parseMoveKind } from '../lib/actions/move';
-import { executeLending, parseLendingOp, readLendingState } from '../lib/actions/lending';
+import { runOperation } from '../lib/actions/operations';
+import type { WalletOperation } from '../lib/daemon/protocol';
+import { parseMoveKind } from '../lib/actions/move';
+import { parseLendingOp } from '../lib/actions/lending';
 import { callDaemon, daemonSocketExists } from '../lib/daemon/client';
 import { startDaemonServer } from '../lib/daemon/server';
 import { runTui } from '../tui/app';
@@ -46,7 +44,7 @@ const withSession = async (
     throw new Error('No wallet. Run: xln onboard');
   }
   if (await daemonSocketExists(settings) && !flagBool(flags, 'local')) {
-    // Caller should prefer daemon path; this helper is for local in-process.
+    throw new Error(`The daemon has this wallet open. Stop it first, or remove ${settings.socketPath} if it no longer runs.`);
   }
   const passphrase = await requirePassphrase();
   const session = await openSession(settings, passphrase);
@@ -67,30 +65,19 @@ const withSession = async (
   if (runError) throw runError;
 };
 
-const runViaDaemonOrLocal = async (
-  flags: Record<string, string | boolean>,
-  daemonOp: Parameters<typeof callDaemon>[1],
-  local: () => Promise<void>,
-): Promise<void> => {
+/** Runs in the daemon when it has the wallet open, otherwise in this process. */
+const runWallet = async (flags: Record<string, string | boolean>, op: WalletOperation): Promise<void> => {
   const settings = await loadSettings();
   if (flagString(flags, 'api')) settings.apiBase = flagString(flags, 'api')!.replace(/\/$/, '');
   if (!flagBool(flags, 'local') && (await daemonSocketExists(settings))) {
-    const response = await callDaemon(settings, daemonOp);
+    const response = await callDaemon(settings, op);
     if (!response.ok) throw new Error(response.error || 'Daemon request failed');
-    if (response.result && typeof response.result === 'object') {
-      const text = (response.result as { text?: string; invoice?: string; accounts?: string }).text
-        || (response.result as { invoice?: string }).invoice
-        || (response.result as { accounts?: string }).accounts;
-      if (text) console.log(text);
-      else console.log(JSON.stringify(response.result, null, 2));
-    } else if (response.result !== undefined) {
-      console.log(String(response.result));
-    } else {
-      console.log(paint('ok', 'ok'));
-    }
+    console.log((response.result as { text: string }).text);
     return;
   }
-  await local();
+  await withSession(flags, async session => {
+    console.log((await runOperation(session, op, true)).text);
+  });
 };
 
 export const runCli = async (argv: string[]): Promise<number> => {
@@ -106,18 +93,11 @@ export const runCli = async (argv: string[]): Promise<number> => {
   }
 
   if (!command) {
-    const settings = await loadSettings();
-    if (!(await walletExists(settings))) {
+    if (!(await walletExists(await loadSettings()))) {
       console.log(paint('warn', 'No wallet found. Starting onboard…'));
       await runOnboard(flags);
     }
-    const passphrase = await requirePassphrase();
-    const session = await openSession(settings, passphrase);
-    try {
-      await runTui(session);
-    } finally {
-      await closeSession(session);
-    }
+    await withSession(flags, runTui);
     return 0;
   }
 
@@ -126,163 +106,76 @@ export const runCli = async (argv: string[]): Promise<number> => {
       await runOnboard(flags);
       return 0;
     case 'status':
-      await runViaDaemonOrLocal(flags, { op: 'status' }, async () => {
-        await withSession(flags, async session => {
-          console.log(formatAccountsPanel(session.env, session.entityId, session.settings.barStyle));
-        });
-      });
-      return 0;
     case 'hubs':
-      await runViaDaemonOrLocal(flags, { op: 'hubs' }, async () => {
-        await withSession(flags, async session => {
-          const hubs = await listDiscoverableHubs(session);
-          console.log(formatHubList(hubs, session));
-        });
-      });
+    case 'receive':
+    case 'history':
+      await runWallet(flags, { op: command });
       return 0;
     case 'open': {
       const hub = positionals[0] || flagString(flags, 'hub');
       if (!hub) throw new Error('Usage: xln open <hubEntityId> [--credit 100] [--token 1]');
-      const tokenId = flagNumber(flags, 'token', 1);
-      const creditRaw = flagString(flags, 'credit') || '100';
-      const creditAmount = parseHumanAmount(creditRaw, tokenId);
-      await runViaDaemonOrLocal(
-        flags,
-        { op: 'open', hubEntityId: hub, creditAmount: creditAmount.toString(), tokenId },
-        async () => {
-          await withSession(flags, async session => {
-            await openHubAccount(session, hub, creditAmount, tokenId);
-            console.log(paint('ok', `Opened account with ${hub}`));
-          });
-        },
-      );
+      await runWallet(flags, {
+        op: 'open', hubEntityId: hub, creditText: flagString(flags, 'credit') || '100', tokenId: flagNumber(flags, 'token', 1),
+      });
       return 0;
     }
     case 'pay': {
       const to = positionals[0] || flagString(flags, 'to');
-      const amountRaw = positionals[1] || flagString(flags, 'amount');
-      if (!to || !amountRaw) throw new Error('Usage: xln pay <to> <amount> [--token 1] [--mode direct]');
-      const tokenId = flagNumber(flags, 'token', 1);
-      const amount = parseHumanAmount(amountRaw, tokenId);
-      const mode = parseDeliveryMode(flagString(flags, 'mode') || 'direct');
-      const hub = flagString(flags, 'hub');
-      const description = flagString(flags, 'description') || flagString(flags, 'memo');
-      await runViaDaemonOrLocal(
-        flags,
-        {
-          op: 'pay',
-          to,
-          amount: amount.toString(),
-          tokenId,
-          mode,
-          hub,
-          description,
-        },
-        async () => {
-          await withSession(flags, async session => {
-            await sendPayment(session, { to, amount, tokenId, mode, hub, description });
-            console.log(paint('ok', `Payment queued → ${to} (${amountRaw})`));
-          });
-        },
-      );
-      return 0;
-    }
-    case 'receive':
-      await runViaDaemonOrLocal(flags, { op: 'receive' }, async () => {
-        await withSession(flags, async session => {
-          console.log(buildReceiveInvoice(session));
-        });
+      const amountText = positionals[1] || flagString(flags, 'amount');
+      if (!to || !amountText) throw new Error('Usage: xln pay <to> <amount> [--token 1] [--mode direct]');
+      await runWallet(flags, {
+        op: 'pay',
+        to,
+        amountText,
+        tokenId: flagNumber(flags, 'token', 1),
+        mode: flagString(flags, 'mode') || 'direct',
+        hub: flagString(flags, 'hub'),
+        description: flagString(flags, 'description') || flagString(flags, 'memo'),
       });
       return 0;
+    }
     case 'swap': {
-      const hub = flagString(flags, 'hub') || positionals[0];
+      const hubEntityId = flagString(flags, 'hub') || positionals[0];
       const giveTokenId = flagNumber(flags, 'give', NaN);
       const wantTokenId = flagNumber(flags, 'want', NaN);
-      const giveRaw = flagString(flags, 'amount') || positionals[1];
-      const wantRaw = flagString(flags, 'want-amount') || positionals[2];
-      if (!hub || !Number.isFinite(giveTokenId) || !Number.isFinite(wantTokenId) || !giveRaw || !wantRaw) {
+      const giveAmountText = flagString(flags, 'amount') || positionals[1];
+      const wantAmountText = flagString(flags, 'want-amount') || positionals[2];
+      if (!hubEntityId || !Number.isFinite(giveTokenId) || !Number.isFinite(wantTokenId) || !giveAmountText || !wantAmountText) {
         throw new Error('Usage: xln swap --hub <id> --give <tokenId> --want <tokenId> --amount <give> --want-amount <want>');
       }
-      const giveAmount = parseHumanAmount(giveRaw, giveTokenId);
-      const wantAmount = parseHumanAmount(wantRaw, wantTokenId);
-      await runViaDaemonOrLocal(
-        flags,
-        {
-          op: 'swap',
-          hubEntityId: hub,
-          giveTokenId,
-          wantTokenId,
-          giveAmount: giveAmount.toString(),
-          wantAmount: wantAmount.toString(),
-        },
-        async () => {
-          await withSession(flags, async session => {
-            await placeSwap(session, { hubEntityId: hub, giveTokenId, wantTokenId, giveAmount, wantAmount });
-            console.log(paint('ok', 'Swap offer queued'));
-          });
-        },
-      );
+      await runWallet(flags, { op: 'swap', hubEntityId, giveTokenId, wantTokenId, giveAmountText, wantAmountText });
       return 0;
     }
     case 'move': {
       const kind = parseMoveKind(positionals[0] || '');
-      const tokenId = flagNumber(flags, 'token', 1);
-      const amountRaw = flagString(flags, 'amount') || positionals[1];
-      if (!amountRaw) throw new Error('move requires --amount');
-      const amount = parseHumanAmount(amountRaw, tokenId);
-      const counterpartyId = flagString(flags, 'counterparty');
-      const to = flagString(flags, 'to');
-      await runViaDaemonOrLocal(
-        flags,
-        { op: 'move', kind, amount: amount.toString(), tokenId, counterpartyId, to },
-        async () => {
-          await withSession(flags, async session => {
-            await executeMove(session, { kind, amount, tokenId, counterpartyId, to });
-            console.log(paint('ok', `Move ${kind} queued`));
-          });
-        },
-      );
+      const amountText = flagString(flags, 'amount') || positionals[1];
+      if (!amountText) throw new Error('move requires --amount');
+      await runWallet(flags, {
+        op: 'move',
+        kind,
+        amountText,
+        tokenId: flagNumber(flags, 'token', 1),
+        counterpartyId: flagString(flags, 'counterparty'),
+        to: flagString(flags, 'to'),
+      });
       return 0;
     }
     case 'lend':
     case 'lending': {
       const lendCommand = positionals[0] || '';
-      const hub = flagString(flags, 'hub') || positionals[1];
-      if (!hub) throw new Error('lend requires --hub');
+      const lendOp = lendCommand === 'state' ? lendCommand : parseLendingOp(lendCommand);
+      const hubEntityId = flagString(flags, 'hub') || positionals[1];
+      if (!hubEntityId) throw new Error('lend requires --hub');
       const tokenId = flagNumber(flags, 'token', 1);
-      if (lendCommand === 'state') {
-        await withSession(flags, async session => {
-          console.log(JSON.stringify(await readLendingState(session, hub, tokenId), null, 2));
-        });
+      if (lendOp === 'state') {
+        await runWallet(flags, { op: 'lend-state', hubEntityId, tokenId });
         return 0;
       }
-      const lendOp = parseLendingOp(lendCommand);
-      const amountRaw = flagString(flags, 'amount') || positionals[2];
-      if (!amountRaw) throw new Error('lend requires --amount');
-      const amount = parseHumanAmount(amountRaw, tokenId);
-      await runViaDaemonOrLocal(
-        flags,
-        { op: 'lend', lendOp, hubEntityId: hub, amount: amount.toString(), tokenId },
-        async () => {
-          await withSession(flags, async session => {
-            await executeLending(session, { op: lendOp, hubEntityId: hub, amount, tokenId });
-            console.log(paint('ok', `Lending ${lendOp} queued`));
-          });
-        },
-      );
+      const amountText = flagString(flags, 'amount') || positionals[2];
+      if (!amountText) throw new Error('lend requires --amount');
+      await runWallet(flags, { op: 'lend', lendOp, hubEntityId, amountText, tokenId });
       return 0;
     }
-    case 'history':
-      await withSession(flags, async session => {
-        const height = session.env.state.height;
-        const entity = [...session.env.state.eReplicas.values()].find(
-          r => String(r.state?.entityId || '').toLowerCase() === session.entityId.toLowerCase(),
-        );
-        console.log(`runtimeHeight=${height}`);
-        console.log(`entityHeight=${entity?.state?.height ?? 0}`);
-        console.log(formatAccountsPanel(session.env, session.entityId, session.settings.barStyle));
-      });
-      return 0;
     case 'settings': {
       const settings = await loadSettings();
       const bars = flagString(flags, 'bars') as BarStyle | undefined;
@@ -313,9 +206,7 @@ export const runCli = async (argv: string[]): Promise<number> => {
       return 0;
     }
     case 'wallet':
-      await withSession(flags, async session => {
-        await runTui(session);
-      });
+      await withSession(flags, runTui);
       return 0;
     default:
       throw new Error(`Unknown command: ${command}\n\n${helpText()}`);

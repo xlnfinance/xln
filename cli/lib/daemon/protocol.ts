@@ -1,19 +1,16 @@
-export type DaemonOperation =
-  | { op: 'ping' }
+/** Amounts are text as the person wrote it: `12.5` in whole tokens, `12500000n` in base units. */
+export type WalletOperation =
   | { op: 'status' }
   | { op: 'hubs' }
-  | {
-      op: 'open';
-      hubEntityId: string;
-      creditAmount: string;
-      tokenId?: number;
-    }
+  | { op: 'receive' }
+  | { op: 'history' }
+  | { op: 'open'; hubEntityId: string; creditText: string; tokenId: number }
   | {
       op: 'pay';
       to: string;
-      amount: string;
-      tokenId?: number;
-      mode?: string;
+      amountText: string;
+      tokenId: number;
+      mode: string;
       hub?: string | undefined;
       description?: string | undefined;
     }
@@ -22,26 +19,21 @@ export type DaemonOperation =
       hubEntityId: string;
       giveTokenId: number;
       wantTokenId: number;
-      giveAmount: string;
-      wantAmount: string;
+      giveAmountText: string;
+      wantAmountText: string;
     }
   | {
       op: 'move';
       kind: 'r2c' | 'r2r' | 'r2e';
-      amount: string;
-      tokenId?: number;
+      amountText: string;
+      tokenId: number;
       counterpartyId?: string | undefined;
       to?: string | undefined;
     }
-  | {
-      op: 'lend';
-      lendOp: 'offer' | 'borrow' | 'repay';
-      hubEntityId: string;
-      amount: string;
-      tokenId?: number;
-    }
-  | { op: 'receive' }
-  | { op: 'shutdown' };
+  | { op: 'lend'; lendOp: 'offer' | 'borrow' | 'repay'; hubEntityId: string; amountText: string; tokenId: number }
+  | { op: 'lend-state'; hubEntityId: string; tokenId: number };
+
+export type DaemonOperation = WalletOperation | { op: 'ping' } | { op: 'shutdown' };
 
 export type DaemonRequest = DaemonOperation & {
   id: string;

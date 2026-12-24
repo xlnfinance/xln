@@ -81,7 +81,7 @@ async function main() {
   const hub = await chooseHub(session, recipient);
   const account = () => findAccount(env, entityId, hub);
   const capacity = (tokenId: number, side: 'outCapacity' | 'inCapacity') =>
-    listAccountViews(env, entityId, 'closed', false)
+    listAccountViews(session, false)
       .find(view => view.counterpartyId.toLowerCase() === hub)
       ?.tokens.find(token => token.tokenId === tokenId)?.[side] ?? 0n;
   const idle = () => {
