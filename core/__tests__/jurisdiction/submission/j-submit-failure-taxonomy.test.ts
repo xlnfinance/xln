@@ -132,7 +132,7 @@ test('a submission waits in the lane of the EOA that sends it', async () => {
 });
 
 test('external wallet transfers take the signer lane and its explicit nonce', async () => {
-  // transferErc20/transferNative skipped the per-signer sequencer, so the
+  // transferNative skipped the per-signer sequencer, so the
   // provider could hand them a nonce a prepared batch was about to use.
   const lane: string[] = [];
   const sent: Array<Record<string, unknown>> = [];
@@ -165,28 +165,4 @@ test('external wallet transfers take the signer lane and its explicit nonce', as
     .toBe(`0x${'cd'.repeat(32)}`);
   expect(lane).toEqual(['enter', 'transferNative', 'exit']);
   expect(sent[0]).toMatchObject({ to: `0x${'34'.repeat(20)}`, value: 5n, nonce: 41, maxFeePerGas: 2n });
-});
-
-test('an ERC-20 transfer names its transaction at the broadcast, even when no receipt comes back', async () => {
-  const txHash = `0x${'cd'.repeat(32)}`;
-  const late = new JBroadcastReceiptError(txHash, new Error('timeout exceeded'));
-  const writes = createRpcWalletWriteMethods({
-    provider: {} as never,
-    signerForPrivateKey: async () => ({ sendTransaction: async () => ({ hash: txHash }) }) as never,
-    runSerializedBatchFor: (_signer, work) => work(),
-    sendSignerTxWithExplicitNonce: async (_signer, _label, send) => {
-      await send(41, {});
-      throw late;
-    },
-  });
-  const broadcast: string[] = [];
-  const transfer = writes.transferErc20(
-    new Uint8Array(32).fill(1),
-    `0x${'56'.repeat(20)}`,
-    `0x${'34'.repeat(20)}`,
-    5n,
-    hash => broadcast.push(hash),
-  );
-  await expect(transfer).rejects.toBe(late);
-  expect(broadcast).toEqual([txHash]);
 });

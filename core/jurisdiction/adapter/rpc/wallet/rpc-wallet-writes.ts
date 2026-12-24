@@ -2,13 +2,12 @@ import { toEntityId, type EntityId } from '../../../../protocol/identity';
 import { ethers, type Provider, type Signer } from 'ethers';
 
 import { resolveApprovalReceiptLogIndex, type ApprovalReceiptLog } from '../../rpc-public';
-import { asRpcTxResponse } from '../rpc-boundary';
 import type { JAdapter, JEvent } from '../../types';
 
 type FeeOverrides = { maxFeePerGas?: bigint; maxPriorityFeePerGas?: bigint };
 type TxOverrides = FeeOverrides & { gasLimit?: bigint; nonce?: number };
 type RpcReceipt = { hash: string; blockNumber: number; blockHash: string; logs: readonly ApprovalReceiptLog[] };
-type WalletMethods = Pick<JAdapter, 'getErc20Allowance' | 'approveErc20' | 'transferErc20' | 'transferNative'>;
+type WalletMethods = Pick<JAdapter, 'getErc20Allowance' | 'approveErc20' | 'transferNative'>;
 type ApprovalDeltaContext = {
   entityId: EntityId | undefined;
   tokenId: number | undefined;
@@ -162,35 +161,6 @@ export const createRpcWalletWriteMethods = (deps: RpcWalletWriteDeps): WalletMet
     // Transfers share the per-signer sequencer and explicit nonce with
     // approvals and prepared batches; a bare send let the provider pick a
     // nonce a queued batch was about to use.
-    async transferErc20(
-      signerPrivateKey: Uint8Array,
-      tokenAddress: string,
-      to: string,
-      amount: bigint,
-      onBroadcast?: (txHash: string) => void,
-    ): Promise<string> {
-      const signerWallet = await signerForPrivateKey(`0x${Buffer.from(signerPrivateKey).toString('hex')}`);
-      const erc20 = new ethers.Contract(
-        tokenAddress,
-        ['function transfer(address to, uint256 amount) returns (bool)'],
-        signerWallet,
-      );
-      const transferFn = erc20.getFunction('transfer') as (
-        recipient: string,
-        transferAmount: bigint,
-        overrides?: FeeOverrides & { nonce: number },
-      ) => Promise<unknown>;
-      const receipt = await runSerializedBatchFor(signerWallet, () =>
-        sendSignerTxWithExplicitNonce(signerWallet, 'transferErc20', async (nonce, feeOverrides) => {
-          const sent = await transferFn(to, amount, { ...feeOverrides, nonce });
-          // The money may be gone from here on, whatever becomes of the receipt.
-          onBroadcast?.(asRpcTxResponse(sent).hash);
-          return sent;
-        }),
-      );
-      return receipt.hash;
-    },
-
     async transferNative(signerPrivateKey: Uint8Array, to: string, amount: bigint): Promise<string> {
       const signerWallet = await signerForPrivateKey(`0x${Buffer.from(signerPrivateKey).toString('hex')}`);
       const receipt = await runSerializedBatchFor(signerWallet, () =>

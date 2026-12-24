@@ -248,7 +248,8 @@ test('a loan payout carried by two records is one row, and two repayments stay t
 
 test('a direct transfer is a row with its transaction, on the one page that covers its height', () => {
   const transfer: DirectTransfer = {
-    txHash: `0x${'ab'.repeat(32)}`, entityId: 'self', signerId: 'own-address', address: `0x${'cd'.repeat(20)}`,
+    txHash: `0x${'ab'.repeat(32)}`, rawTransaction: '0x01', nonce: 0,
+    entityId: 'self', signerId: 'own-address', address: `0x${'cd'.repeat(20)}`,
     tokenId: 1, amount: 10n, height: 7, timestamp: 2000, state: 'sent',
   };
   const history = walletMovements([swap('swap')], 'self', ['remote-entity']);

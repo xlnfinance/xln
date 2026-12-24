@@ -76,7 +76,6 @@ const SEND_SITES: Readonly<Record<string, readonly [count: number, bound: Bound]
   [`${ADAPTER}/rpc/write/rpc-submit-entity-registry.ts#submitBoardActivation#activateBoard`]: [1, 'explicit'],
   // External-wallet transfers and approvals: the signer estimates, the guard bounds.
   [`${ADAPTER}/rpc/wallet/rpc-wallet-writes.ts#transferNative#sendTransaction`]: [1, 'guarded'],
-  [`${ADAPTER}/rpc/wallet/rpc-wallet-writes.ts#transferErc20#transferFn`]: [1, 'guarded'],
   [`${ADAPTER}/rpc/wallet/rpc-wallet-writes.ts#approveErc20#approveFn`]: [2, 'guarded'],
   [`${ADAPTER}/rpc/write/rpc-external-deposit.ts#externalTokenToReserve#approve`]: [2, 'guarded'],
   // The in-process deploy: seven planned creations, then the binding and the dev-chain tokens.

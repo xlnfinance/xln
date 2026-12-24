@@ -46,7 +46,7 @@ const RETIRED_DEPLOYMENT_STORAGE_KEYS = new Set([
   'xln-ui-scale-mode',
   'xln-ui-places',
   'xln-ui-hidden-orders',
-  'xln-ui-direct-transfers',
+  'xln-ui-signed-transfers',
   'xln-ui-design',
   'xln-ui-glass',
   'xln-ui-pro-mode',

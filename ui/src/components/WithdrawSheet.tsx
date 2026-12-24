@@ -46,8 +46,7 @@ function DirectTransferReceipt({ wallet, txHash, onClose }: { wallet: WalletView
 					<p className="note" role="alert">Your transfer was sent, but this device could not save it for Activity. Copy the transaction hash and do not send it again.</p>
 				</>
 			)}
-			{transfer?.state === 'sent' ? <p className="note" role="status">Waiting for the network to confirm. Do not send it again: this transfer stays in Activity.</p> : null}
-			{movement?.detail ? <p className="note" role="alert">{movement.detail}</p> : null}
+			{movement?.detail ? <p className="note" role={transfer?.state === 'sent' ? 'status' : 'alert'}>{movement.detail}</p> : null}
 			<button type="button" className="btn primary" onClick={onClose} data-testid="withdraw-done">Done</button>
 		</>
 	);

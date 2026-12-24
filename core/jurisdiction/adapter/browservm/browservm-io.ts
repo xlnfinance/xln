@@ -27,7 +27,6 @@ type BrowserVmIoMethod =
   | 'debugFundReservesBatch'
   | 'externalTokenToReserve'
   | 'approveErc20'
-  | 'transferErc20'
   | 'transferNative'
   | 'fundSignerWallet'
   | 'getBrowserVM'
@@ -141,11 +140,6 @@ export const createBrowserVmIoMethods = (
       spender,
       amount,
     );
-  },
-  async transferErc20(signerPrivateKey, tokenAddress, to, amount, onBroadcast) {
-    const txHash = await browserVM.transferErc20(signerPrivateKey, tokenAddress, to, amount);
-    onBroadcast?.(txHash);
-    return txHash;
   },
   async transferNative(signerPrivateKey, to, amount) {
     return await browserVM.transferNative(signerPrivateKey, to, amount);
