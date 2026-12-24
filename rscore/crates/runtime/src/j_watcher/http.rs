@@ -18,6 +18,7 @@ pub struct HttpJsonRpc {
     log_quorum: Option<(Vec<HttpJsonRpc>, usize)>,
     log_page_blocks: Arc<AtomicU64>,
     agent: ureq::Agent,
+    every_block: bool,
     tron_solidity_endpoint: Option<String>,
     tron_full_endpoint: Option<String>,
 }
@@ -39,6 +40,7 @@ impl HttpJsonRpc {
             endpoint,
             log_quorum: None,
             log_page_blocks: Arc::new(AtomicU64::new(MAX_SAFE_INTEGER)),
+            every_block: false,
             tron_solidity_endpoint: None,
             tron_full_endpoint: None,
             agent: ureq::Agent::config_builder()
@@ -65,6 +67,11 @@ impl HttpJsonRpc {
             }
             Some(_) => return Err(JWatcherError::RpcResponse("RECEIPT_POLICY_INVALID".into())),
         }
+        rpc.every_block = match row.get("watcherReads") {
+            None => false,
+            Some(Value::String(reads)) if reads == "every-block" => true,
+            Some(_) => return Err(JWatcherError::RpcResponse("READS_INVALID".into())),
+        };
         if let Some(min) = row.get("watcherLogQuorum") {
             let urls = row
                 .get("rpcs")
@@ -145,6 +152,9 @@ impl JsonRpc for HttpJsonRpc {
     }
     fn log_page_blocks(&self) -> Option<&AtomicU64> {
         Some(&self.log_page_blocks)
+    }
+    fn reads_every_block(&self) -> bool {
+        self.every_block || self.tron_rpc_attested()
     }
     fn tron_rpc_attested(&self) -> bool {
         self.tron_solidity_endpoint.is_some()

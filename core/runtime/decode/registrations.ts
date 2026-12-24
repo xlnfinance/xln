@@ -76,7 +76,7 @@ export const validateEntityPosition = (value: unknown, code: string): void => {
 export const validateJurisdictionImportRequest = (value: unknown, code: string): void => {
   const request = requireBoundaryRecord(value, code);
   requireExactBoundaryKeys(request, ['name', 'chainId', 'ticker', 'rpcs'], [
-    'entityRegistryDeploymentBlock', 'blockTimeMs', 'rpcPolicy', 'contracts', 'tokens',
+    'entityRegistryDeploymentBlock', 'blockTimeMs', 'rpcPolicy', 'watcherReads', 'contracts', 'tokens',
   ], `${code}_FIELDS`);
   requireString(request['name'], `${code}_NAME`);
   requireBoundaryInteger(request['chainId'], `${code}_CHAIN_ID`);
@@ -90,6 +90,9 @@ export const validateJurisdictionImportRequest = (value: unknown, code: string):
     requireExactBoundaryKeys(policy, ['mode', 'min'], [], `${code}_RPC_POLICY_FIELDS`);
     if (policy['mode'] !== 'quorum') throw new Error(`${code}_RPC_POLICY_MODE`);
     requireBoundaryInteger(policy['min'], `${code}_RPC_POLICY_MIN`, 1);
+  }
+  if (request['watcherReads'] !== undefined && request['watcherReads'] !== 'event-list' && request['watcherReads'] !== 'every-block') {
+    throw new Error(`${code}_WATCHER_READS`);
   }
   if (request['contracts'] !== undefined) {
     const contracts = requireBoundaryRecord(request['contracts'], `${code}_CONTRACTS`);

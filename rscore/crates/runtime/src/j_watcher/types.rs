@@ -31,6 +31,10 @@ pub trait JsonRpc {
     fn log_page_blocks(&self) -> Option<&AtomicU64> {
         None
     }
+    /// The committed `watcherReads` of the jurisdiction: read each block instead of trusting the list of events.
+    fn reads_every_block(&self) -> bool {
+        self.tron_rpc_attested()
+    }
     /// Native receipt trust is selected from the committed JReplica policy.
     fn tron_rpc_attested(&self) -> bool {
         false

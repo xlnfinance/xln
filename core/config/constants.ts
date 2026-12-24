@@ -263,6 +263,8 @@ export const BLOCKCHAIN = {
    * still halve the window.
    */
   J_WATCHER_MAX_BLOCKS_PER_POLL: Number.MAX_SAFE_INTEGER,
+  /** A step of a watcher that reads every block. TRON sends three requests for each of them. */
+  J_WATCHER_EVERY_BLOCK_MAX_BLOCKS_PER_POLL: 255,
 
   /** Header-only authenticated scan progress commits its own Runtime frame at
    * most once per this many blocks past the replica's recorded contiguous scan.

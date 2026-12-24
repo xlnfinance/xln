@@ -107,6 +107,7 @@ export const applyImportJurisdictionIntent = (
         (typeof request.rpcPolicy === 'object' && safeStringify(existing[1].rpcs) !== safeStringify(request.rpcs))) {
       throw new Error(`IMPORT_J_EXISTING_QUORUM_CONFLICT:${request.name}`);
     }
+    if (existing[1].watcherReads !== request.watcherReads) throw new Error(`IMPORT_J_EXISTING_WATCHER_READS_CONFLICT:${request.name}`);
     assertReplicaMatchesRequest(existing[1], request);
     return;
   }
@@ -189,6 +190,7 @@ const validateImportResult = (
   const request = pending.request;
   if (
     raw.watcherLogQuorum !== (typeof request.rpcPolicy === 'object' ? request.rpcPolicy.min : undefined) ||
+    raw.watcherReads !== request.watcherReads ||
     raw.importId !== pending.importId ||
     raw.requestHash !== pending.requestHash ||
     raw.name !== request.name ||
@@ -254,6 +256,7 @@ const assertReplicaMatchesResult = (
     replica.blockNumber.toString() !== result.blockNumber ||
     Number(replica.watcherConfirmationDepth) !== result.watcherConfirmationDepth ||
     replica.watcherLogQuorum !== result.watcherLogQuorum ||
+    replica.watcherReads !== result.watcherReads ||
     replica.watcherReceiptCommitment !== result.watcherReceiptCommitment ||
     Number(replica.entityRegistryDeploymentBlock) !== result.entityRegistryDeploymentBlock ||
     safeStringify(replica.tokenRegistry) !== safeStringify(result.tokenRegistry) ||
@@ -310,6 +313,7 @@ export const applyCompleteImportJurisdiction = (
       contracts: structuredClone(result.contracts),
       rpcs: [...result.rpcs],
       ...(result.watcherLogQuorum !== undefined ? { watcherLogQuorum: result.watcherLogQuorum } : {}),
+      ...(result.watcherReads ? { watcherReads: result.watcherReads } : {}),
       chainId: result.chainId,
       watcherConfirmationDepth: result.watcherConfirmationDepth,
       ...(result.watcherReceiptCommitment ? { watcherReceiptCommitment: result.watcherReceiptCommitment } : {}),
@@ -461,6 +465,7 @@ const buildPreparedJurisdictionImportResult = async (
     ticker: request.ticker,
     rpcs: [...request.rpcs],
     ...(typeof request.rpcPolicy === 'object' ? { watcherLogQuorum: request.rpcPolicy.min } : {}),
+    ...(request.watcherReads === 'every-block' ? { watcherReads: request.watcherReads } : {}),
     ...(request.blockTimeMs ? { blockTimeMs: request.blockTimeMs } : {}),
     blockNumber: resolveInitialBlockNumber(request).toString(),
     stateRoot: stateRootBytes ? ethers.hexlify(stateRootBytes) : null,

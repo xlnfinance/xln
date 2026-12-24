@@ -30,7 +30,7 @@ use crate::{
 
 const JBLOCK_LIVENESS_INTERVAL: u64 = 100;
 /// A TRON node proves no receipts, so each block of its range is read whole. On EVM one poll asks for the whole gap.
-const J_WATCHER_TRON_MAX_BLOCKS_PER_POLL: u64 = 256;
+const J_WATCHER_EVERY_BLOCK_MAX_BLOCKS_PER_POLL: u64 = 256;
 /// TS `nextWatcherRpcBackoffMs`.
 const MIN_RETRY: Duration = Duration::from_secs(1);
 const MAX_RETRY: Duration = Duration::from_secs(30);
@@ -165,8 +165,8 @@ impl LiveJWatcher {
 }
 
 fn max_blocks_per_poll(rpc: &HttpJsonRpc) -> u64 {
-    if rpc.tron_rpc_attested() {
-        J_WATCHER_TRON_MAX_BLOCKS_PER_POLL
+    if rpc.reads_every_block() {
+        J_WATCHER_EVERY_BLOCK_MAX_BLOCKS_PER_POLL
     } else {
         MAX_SAFE_INTEGER
     }

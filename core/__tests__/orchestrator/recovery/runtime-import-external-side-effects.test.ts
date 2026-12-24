@@ -9,6 +9,7 @@ import { dbRootPath } from '../../../runtime/replica/platform';
 import { bootScenario } from '../../../scenarios/harness/boot';
 import { setScenarioStorageEnabled } from '../../../scenarios/harness/helpers';
 import {
+  applyCompleteImportJurisdiction,
   applyImportJurisdictionIntent,
   buildJurisdictionImportRequestHash,
   getNextJurisdictionImportRetryAt,
@@ -24,6 +25,7 @@ import {
   loadEnvFromDB,
   processRuntime,
 } from '../../../runtime';
+import { buildDurableRuntimeMachineSnapshot, restoreDurableRuntimeSnapshot } from '../../../node/storage/wal/snapshot';
 import { getLiveJAdapter } from '../../../runtime/j-submit/live-jadapters';
 import { createTestEntityImportRuntimeTx } from '../../../qa/entity-creation-fixture';
 
@@ -85,6 +87,41 @@ describe('runtime import external-side-effect atomicity', () => {
       entityRegistryDeploymentBlock: 1,
       contracts,
     })).toThrow('IMPORT_J_MULTIPLE_RPCS_UNSUPPORTED:2');
+  });
+
+  test('keeps the reading of every block through import and restore, and leaves the default out of stored data', () => {
+    const contracts = {
+      depository: `0x${'11'.repeat(20)}`,
+      entityRegistry: `0x${'22'.repeat(20)}`,
+      account: `0x${'33'.repeat(20)}`,
+      clauseEvaluator: `0x${'44'.repeat(20)}`,
+    };
+    const base = {
+      name: 'Local', chainId: 31337, ticker: 'LOC', rpcs: ['http://127.0.0.1:8545/'], entityRegistryDeploymentBlock: 1,
+      rpcPolicy: 'single' as const, contracts,
+    };
+    expect(normalizeJurisdictionImportRequest({ ...base, watcherReads: 'event-list' })).toEqual(normalizeJurisdictionImportRequest(base));
+    expect(() => normalizeJurisdictionImportRequest({ ...base, watcherReads: 'other' as 'event-list' }))
+      .toThrow('IMPORT_J_WATCHER_READS_INVALID:other');
+    expect(() => normalizeJurisdictionImportRequest({ ...base, watcherReads: 'every-block', rpcPolicy: { mode: 'quorum', min: 1 } }))
+      .toThrow('IMPORT_J_WATCHER_READS_UNSUPPORTED');
+
+    const request = normalizeJurisdictionImportRequest({ ...base, watcherReads: 'every-block' });
+    const requestHash = buildJurisdictionImportRequestHash(request);
+    // Rust: request_normalizes_to_typescript_hash.
+    expect(requestHash).toBe('0x63ae395063cff92c18c33197df867241905de1aa0ec51c660dada272c083ad2f');
+    const env = createEmptyEnv('runtime-import-j-watcher-reads');
+    env.infrastructure = { pendingJurisdictionImports: new Map([[requestHash, { importId: requestHash, requestHash, request }]]) };
+    const complete = (watcherReads?: 'every-block') => applyCompleteImportJurisdiction(env, { type: 'completeImportJ', data: {
+      name: request.name, chainId: request.chainId, ticker: request.ticker, rpcs: request.rpcs, importId: requestHash, requestHash,
+      blockNumber: '1', stateRoot: null, watcherConfirmationDepth: 0, entityRegistryDeploymentBlock: 1, contracts,
+      tokenRegistry: [], usdReferenceTokens: [], ...(watcherReads ? { watcherReads } : {}),
+    } });
+    expect(() => complete()).toThrow('IMPORT_J_RESULT_INTENT_MISMATCH');
+    complete('every-block');
+    const restored = createEmptyEnv('runtime-import-j-watcher-reads');
+    restoreDurableRuntimeSnapshot(restored, buildDurableRuntimeMachineSnapshot(env));
+    expect(restored.state.jReplicas.get('Local')!.watcherReads).toBe('every-block');
   });
 
   test('requires trusted EntityRegistry deployment metadata for RPC imports', () => {

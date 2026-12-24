@@ -3,8 +3,11 @@ import { ethers } from 'ethers';
 import { Depository__factory, EntityRegistry__factory } from '../../../../jurisdictions/typechain-types';
 import { createRpcChainIo } from '../../../jurisdiction/adapter/rpc/rpc-chain-io';
 import { createRpcWatcherController } from '../../../jurisdiction/adapter/rpc/watcher/rpc-watcher-controller';
+import { receiptProfile } from '../../../jurisdiction/adapter/rpc/watcher/rpc-watcher-ingress';
+import type { RpcWatcherServices } from '../../../jurisdiction/adapter/rpc/watcher/rpc-watcher-types';
 import { isTransientRpcUnavailableError } from '../../../jurisdiction/adapter/rpc-public';
 import type { JAdapterConfig } from '../../../jurisdiction/adapter/types';
+import { buildLocalJPrefixAttestation } from '../../../jurisdiction/machine/history/j-prefix-consensus';
 import { recordValidatorJHistory } from '../../../jurisdiction/machine/local-history';
 import { createJurisdictionConfig } from '../../../scenarios/harness/boot';
 import { createEntityProposalFixture } from '../../helpers/entity-proposal-fixture';
@@ -18,13 +21,14 @@ afterEach(async () => {
 });
 
 /** The real watcher and the real TRON transport against a counting node, for one Entity that has read up to block 100. */
-const startWatcher = async (events: number[], head: number) => {
-  const { env, replica } = createEntityProposalFixture('tron-event-list', 1n, ['1']).createValidator('1');
+const startWatcher = async (events: number[], head: number, watcherReads?: 'every-block', signers = ['1']) => {
+  const { env, replica } = createEntityProposalFixture('tron-event-list', BigInt(signers.length), signers).createValidator('1');
   const node = startCountingTronNode({ events, head, entityId: replica.entityId });
   env.scenarioMode = true;
   const watcher = createTestJReplica({ name: 'tron', chainId: TRON_CHAIN_ID, blockNumber: 100n, entityRegistryDeploymentBlock: 1,
     contracts: { depository: TRON_DEPOSITORY, entityRegistry: ENTITY_REGISTRY } });
   watcher.watcherReceiptCommitment = 'tron-rpc-attested';
+  if (watcherReads) watcher.watcherReads = watcherReads;
   env.state.jReplicas.set(watcher.name, watcher);
   replica.state.config.jurisdiction = createJurisdictionConfig(watcher.name, TRON_DEPOSITORY, ENTITY_REGISTRY, node.host, TRON_CHAIN_ID);
   const jurisdictionRef = `stack:${TRON_CHAIN_ID}:${TRON_DEPOSITORY}`;
@@ -141,4 +145,33 @@ test('a block that is replaced while the step is read fails the step', async () 
   };
   expect(await poll()).toBe(100);
   expect(heights).toEqual([]);
+});
+
+test('a watcher that reads every block asks for each of them and finds the same events', async () => {
+  const events = [150, 400, 401, 1_500];
+  const { node, poll, heights } = await startWatcher(events, 1_600, 'every-block');
+  expect(await poll()).toBe(355);
+  await pollUntil(poll, 1_600);
+  expect(heights).toEqual(events);
+  expect(node.byMethod['eth_getBlockReceipts']).toBe(1_500);
+});
+
+test('seats of one board sign the same prefix, whichever way each of them reads', async () => {
+  const claims = await Promise.all(([undefined, 'every-block'] as const).map(async watcherReads => {
+    const { env, replica, poll } = await startWatcher([150, 400, 401], 1_230, watcherReads, ['1', '2']);
+    await pollUntil(poll, 1_230);
+    return buildLocalJPrefixAttestation(env, replica, replica.jHistory!);
+  }));
+  expect(claims[0]).toMatchObject({ scannedThroughHeight: 1_230, firstHash: expect.any(String), successorHash: expect.any(String),
+    heartbeatHash: expect.any(String), checkpointHash: expect.any(String) });
+  expect(claims[1]).toEqual(claims[0]!);
+});
+
+test('an EVM jurisdiction has the same choice', () => {
+  const watcher = createTestJReplica({ name: 'evm', chainId: 1 });
+  const services = { chainId: 1, mode: 'rpc', rpcUrl: 'http://127.0.0.1:8545' } as RpcWatcherServices;
+  const profile = () => receiptProfile(services, watcher, 200, undefined, { checkpoints: () => [], widths: new Map() });
+  expect(profile().indexedEvents).toBeDefined();
+  watcher.watcherReads = 'every-block';
+  expect(profile()).toEqual({ chainId: 1, commitment: 'ethereum-trie' });
 });

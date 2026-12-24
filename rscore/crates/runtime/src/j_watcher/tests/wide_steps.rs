@@ -22,6 +22,8 @@ struct WideChain {
     calls: AtomicUsize,
     refused: AtomicUsize,
     pages: Mutex<Vec<(u64, u64)>>,
+    every_block: bool,
+    tron: bool,
 }
 
 fn hash(height: u64) -> String {
@@ -60,6 +62,8 @@ impl WideChain {
             calls: AtomicUsize::new(0),
             refused: AtomicUsize::new(0),
             pages: Mutex::default(),
+            every_block: false,
+            tron: false,
         }
     }
 
@@ -83,8 +87,18 @@ impl WideChain {
     fn catch_up(&self) -> Vec<Vec<u64>> {
         let mut cursor = start();
         let mut steps = Vec::new();
+        // As in the live watcher.
+        let step = if self.every_block {
+            256
+        } else {
+            MAX_SAFE_INTEGER
+        };
         while cursor.scanned_through < self.head {
-            let poll = poll_finalized_j_events(self, &wide(), &cursor).expect("poll");
+            let mut config = JWatcherConfig {
+                max_blocks_per_poll: step,
+                ..config()
+            };
+            let poll = poll_j_range(self, &mut config, &cursor).expect("poll");
             assert!(poll.cursor.scanned_through > cursor.scanned_through);
             steps.push(poll.batches.iter().map(|batch| batch.j_height).collect());
             cursor = poll.cursor;
@@ -96,6 +110,12 @@ impl WideChain {
 impl JsonRpc for WideChain {
     fn log_page_blocks(&self) -> Option<&AtomicU64> {
         Some(&self.page_blocks)
+    }
+    fn reads_every_block(&self) -> bool {
+        self.every_block
+    }
+    fn tron_rpc_attested(&self) -> bool {
+        self.tron
     }
     fn call(&self, method: &str, params: Value) -> Result<Value, JWatcherError> {
         self.calls.fetch_add(1, Ordering::Relaxed);
@@ -109,6 +129,11 @@ impl JsonRpc for WideChain {
                 let hash = params[0].as_str().expect("transaction hash");
                 let low = u64::from_str_radix(&hash[hash.len() - 16..], 16).expect("height");
                 Ok(mined(low))
+            }
+            "eth_getBlockReceipts" => {
+                let height = height(&params[0])?;
+                let receipts = self.events.range(height..=height);
+                Ok(receipts.map(|at| mined(*at)).collect())
             }
             "eth_getLogs" => {
                 let filter = &params[0];
@@ -152,6 +177,22 @@ fn a_million_quiet_blocks_are_one_poll() {
     assert_eq!(*chain.pages.lock().unwrap(), [(43, 1_000_042)]);
     // Chain, head, token registry, tip and logs, then 6 headers, 5 receipts and 7 headers again.
     assert_eq!(chain.calls.load(Ordering::Relaxed), 23);
+}
+
+#[test]
+fn a_watcher_that_reads_every_block_finds_the_same_events() {
+    let events = [43, 300, 301, 1_000];
+    for tron in [false, true] {
+        let mut chain = WideChain::new(1_000, events, u64::MAX);
+        (chain.every_block, chain.tron) = (true, tron);
+        let steps = chain.catch_up();
+        assert_eq!(steps.len(), 4);
+        assert_eq!(steps.concat(), events);
+        // Each header is read before and after the receipts. EVM asks for no list, TRON checks each block against one.
+        assert!(chain.calls.load(Ordering::Relaxed) > 2_000);
+        let lists = chain.pages.lock().unwrap().len();
+        assert_eq!(lists, if tron { 1_000 } else { 0 });
+    }
 }
 
 #[test]

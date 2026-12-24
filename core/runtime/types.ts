@@ -76,6 +76,12 @@ export type JurisdictionImportRequest = {
   entityRegistryDeploymentBlock?: number;
   blockTimeMs?: number;
   rpcPolicy?: 'single' | 'failover' | { mode: 'quorum'; min: number };
+  /**
+   * How the watcher finds our events. 'event-list', the default, trusts the node to list them and reads only their
+   * blocks. 'every-block' reads each block and costs days after a week offline: it is meant for an own node. Nothing
+   * proves that a list is complete: a node can hide a block, and only a second node or 'every-block' shows it.
+   */
+  watcherReads?: 'event-list' | 'every-block';
   contracts?: {
     depository?: string;
     entityRegistry?: string;
@@ -238,6 +244,7 @@ export type JurisdictionImportResult = {
   stateRoot: string | null;
   watcherConfirmationDepth: number;
   watcherLogQuorum?: number;
+  watcherReads?: 'every-block';
   watcherReceiptCommitment?: 'tron-rpc-attested';
   tokenRegistry: import('../jurisdiction/adapter/types').JTokenInfo[];
   /** Signed reference rows of the stack, verified against `tokenRegistry`. */

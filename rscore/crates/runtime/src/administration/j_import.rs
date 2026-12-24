@@ -39,6 +39,7 @@ pub struct JurisdictionImportRequest {
     pub ticker: String,
     pub rpcs: Vec<String>,
     pub watcher_log_quorum: Option<u64>,
+    pub watcher_reads_every_block: bool,
     pub entity_registry_deployment_block: u64,
     pub block_time_ms: Option<u64>,
     pub rpc_policy_single: bool,
@@ -65,6 +66,7 @@ pub struct JurisdictionImportResult {
     pub ticker: String,
     pub rpcs: Vec<String>,
     pub watcher_log_quorum: Option<u64>,
+    pub watcher_reads_every_block: bool,
     pub block_time_ms: Option<u64>,
     pub block_number: BigUint,
     pub watcher_confirmation_depth: u64,
@@ -203,7 +205,7 @@ pub(crate) fn decode_import_request(
             "entityRegistryDeploymentBlock",
             "contracts",
         ],
-        &["blockTimeMs", "rpcPolicy"],
+        &["blockTimeMs", "rpcPolicy", "watcherReads"],
         "REQUEST",
     )?;
     let name = text(row, "name", "REQUEST")?;
@@ -273,7 +275,14 @@ pub(crate) fn decode_import_request(
         }
         _ => return Err(err("RPC_POLICY_UNSUPPORTED")),
     };
+    let watcher_reads_every_block = match row.get("watcherReads").map(Value::as_str) {
+        None | Some(Some("event-list")) => false,
+        // A quorum votes on lists of events, and a reader of every block asks for none.
+        Some(Some("every-block")) if watcher_log_quorum.is_none() => true,
+        Some(_) => return Err(err("WATCHER_READS")),
+    };
     Ok(JurisdictionImportRequest {
+        watcher_reads_every_block,
         name,
         chain_id,
         ticker,
@@ -309,6 +318,9 @@ pub(crate) fn encode_import_request(value: &JurisdictionImportRequest) -> Value 
     }
     if let Some(min) = value.watcher_log_quorum {
         row.insert("rpcPolicy".into(), json!({"mode": "quorum", "min": min}));
+    }
+    if value.watcher_reads_every_block {
+        row.insert("watcherReads".into(), json!("every-block"));
     }
     if value.rpc_policy_single {
         row.insert("rpcPolicy".into(), Value::String("single".into()));
@@ -449,6 +461,7 @@ pub(crate) fn decode_import_result(
             "blockTimeMs",
             "watcherReceiptCommitment",
             "watcherLogQuorum",
+            "watcherReads",
         ],
         "RESULT",
     )?;
@@ -483,7 +496,13 @@ pub(crate) fn decode_import_result(
     if watcher_log_quorum.is_some_and(|n| tron_rpc_attested || n == 0 || n > rpcs.len() as u64) {
         return Err(err("RESULT_LOG_QUORUM"));
     }
+    let watcher_reads_every_block = match row.get("watcherReads").map(Value::as_str) {
+        None => false,
+        Some(Some("every-block")) if watcher_log_quorum.is_none() => true,
+        Some(_) => return Err(err("RESULT_WATCHER_READS")),
+    };
     Ok(JurisdictionImportResult {
+        watcher_reads_every_block,
         watcher_log_quorum,
         tron_rpc_attested,
         import_id: digest(&text(row, "importId", "RESULT")?, "IMPORT_ID")?,
@@ -554,6 +573,9 @@ pub(crate) fn encode_import_result(value: &JurisdictionImportResult) -> Value {
     ]);
     if let Some(min) = value.watcher_log_quorum {
         row.insert("watcherLogQuorum".into(), json!(min));
+    }
+    if value.watcher_reads_every_block {
+        row.insert("watcherReads".into(), json!("every-block"));
     }
     if value.tron_rpc_attested {
         row.insert(
@@ -658,6 +680,7 @@ fn assert_replica_request(
             .and_then(Value::as_u64)
             != Some(request.entity_registry_deployment_block)
         || row.get("contracts") != Some(&encode_contracts(&request.contracts))
+        || row.contains_key("watcherReads") != request.watcher_reads_every_block
     {
         return Err(err(format!("EXISTING_CONFLICT:{}", request.name)));
     }
@@ -724,6 +747,9 @@ pub(crate) fn apply_import_result(
         if let Some(min) = result.watcher_log_quorum {
             replica["watcherLogQuorum"] = json!(min);
         }
+        if result.watcher_reads_every_block {
+            replica["watcherReads"] = json!("every-block");
+        }
         if result.tron_rpc_attested {
             replica["watcherReceiptCommitment"] = json!("tron-rpc-attested");
         }
@@ -768,6 +794,7 @@ fn assert_result_matches_request(
         || result.chain_id != request.chain_id
         || result.ticker != request.ticker
         || result.watcher_log_quorum != request.watcher_log_quorum
+        || result.watcher_reads_every_block != request.watcher_reads_every_block
         || result.rpcs != request.rpcs
         || result.block_time_ms != request.block_time_ms
         || result.contracts != request.contracts
@@ -787,6 +814,10 @@ fn assert_replica_result(
         != result
             .tron_rpc_attested
             .then_some(&json!("tron-rpc-attested"))
+        || row.get("watcherReads")
+            != result
+                .watcher_reads_every_block
+                .then_some(&json!("every-block"))
         || row.get("blockNumber") != Some(&encode_biguint(&result.block_number))
         || row.get("watcherConfirmationDepth").and_then(Value::as_u64)
             != Some(result.watcher_confirmation_depth)
@@ -823,6 +854,15 @@ mod tests {
         assert!(assert_replica_result(&replica, &result).is_err());
         replica["watcherReceiptCommitment"] = json!("tron-rpc-attested");
         assert_replica_result(&replica, &result).unwrap();
+        input["watcherReads"] = json!("every-block");
+        let result = decode_import_result(&input).unwrap();
+        assert_eq!(encode_import_result(&result), input);
+        assert!(assert_replica_result(&replica, &result).is_err());
+        replica["watcherReads"] = json!("every-block");
+        assert_replica_result(&replica, &result).unwrap();
+        input["watcherReads"] = json!("event-list");
+        assert!(decode_import_result(&input).is_err());
+        input.as_object_mut().unwrap().remove("watcherReads");
         input["watcherConfirmationDepth"] = json!(1);
         assert!(decode_import_result(&input).is_err());
         input["watcherConfirmationDepth"] = json!(0);
@@ -847,6 +887,19 @@ mod tests {
             duplicate["rpcs"][1] = json!(alias);
             assert!(decode_import_request(&duplicate).is_err());
         }
+        multi["watcherReads"] = json!("every-block");
+        assert!(decode_import_request(&multi).is_err());
+        multi.as_object_mut().unwrap().remove("watcherReads");
+        let mut reads = encode_import_request(&request);
+        reads["watcherReads"] = json!("event-list");
+        assert_eq!(decode_import_request(&reads).unwrap(), request);
+        reads["watcherReads"] = json!("every-block");
+        let every_block = decode_import_request(&reads).unwrap();
+        assert_eq!(encode_import_request(&every_block), reads);
+        assert_eq!(
+            hex32(&request_hash(&every_block).unwrap()),
+            "0x63ae395063cff92c18c33197df867241905de1aa0ec51c660dada272c083ad2f"
+        );
         multi["rpcPolicy"]["min"] = json!(3);
         assert!(decode_import_request(&multi).is_err());
         assert_eq!(

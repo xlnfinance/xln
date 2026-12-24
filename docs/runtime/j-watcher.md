@@ -34,6 +34,11 @@ configured first endpoint. Quorum checks cost one set of index queries per
 provider per range. Shared accounts may share limits. On rate pressure the
 TypeScript watcher reduces the window and waits before trying again.
 
+`watcherReads: 'every-block'` in the same import reads the header and the
+receipts of every block instead of trusting the list. It needs no quorum and
+allows none. A TRON day is 28,800 blocks and about 87,000 requests, so use it
+with an own node. The default is `'event-list'`.
+
 The receipt root checks returned events at reported heights. Matching
 omissions of entire event blocks are undetectable. The range is not a proof
 of completeness. Provider quorum and Entity signer threshold are independent.

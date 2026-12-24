@@ -189,6 +189,7 @@ export const buildCanonicalJReplicaSnapshot = (jr: JReplica): JReplica => ({
     ? { watcherReceiptCommitment: jr.watcherReceiptCommitment }
     : {}),
   ...(jr.watcherLogQuorum !== undefined ? { watcherLogQuorum: jr.watcherLogQuorum } : {}),
+  ...(jr.watcherReads !== undefined ? { watcherReads: jr.watcherReads } : {}),
   ...(jr.rpcs ? { rpcs: [...jr.rpcs] } : {}),
   ...(jr.chainId !== undefined ? { chainId: jr.chainId } : {}),
   // Same-J matching reads token dimensions from this registry inside the Entity

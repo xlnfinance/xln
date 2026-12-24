@@ -108,6 +108,13 @@ export const normalizeJurisdictionImportRequest = (
       throw new Error(`IMPORT_J_RPC_POLICY_SINGLE_REQUIRES_ONE_RPC:${rpcs.length}`);
     }
   }
+  if (raw.watcherReads !== undefined && raw.watcherReads !== 'event-list' && raw.watcherReads !== 'every-block') {
+    throw new Error(`IMPORT_J_WATCHER_READS_INVALID:${String(raw.watcherReads)}`);
+  }
+  // A quorum votes on lists of events, and a reader of every block asks for none.
+  if (raw.watcherReads === 'every-block' && (isBrowserVM || typeof raw.rpcPolicy === 'object')) {
+    throw new Error('IMPORT_J_WATCHER_READS_UNSUPPORTED');
+  }
   if (rpcs.length > 1 && !raw.rpcPolicy) throw new Error(`IMPORT_J_MULTIPLE_RPCS_UNSUPPORTED:${rpcs.length}`);
   return {
     name,
@@ -117,6 +124,7 @@ export const normalizeJurisdictionImportRequest = (
     ...(!isBrowserVM ? { entityRegistryDeploymentBlock } : {}),
     ...(raw.blockTimeMs !== undefined ? { blockTimeMs: raw.blockTimeMs } : {}),
     ...(raw.rpcPolicy !== undefined ? { rpcPolicy: structuredClone(raw.rpcPolicy) } : {}),
+    ...(raw.watcherReads === 'every-block' ? { watcherReads: raw.watcherReads } : {}),
     ...(contracts ? { contracts } : {}),
   };
 };

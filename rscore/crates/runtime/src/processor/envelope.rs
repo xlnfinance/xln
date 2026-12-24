@@ -50,13 +50,14 @@ const J_REPLICA_REQUIRED_FIELDS: [&str; 7] = [
     "position",
     "stateRoot",
 ];
-const J_REPLICA_OPTIONAL_FIELDS: [&str; 12] = [
+const J_REPLICA_OPTIONAL_FIELDS: [&str; 13] = [
     "disputeReferences",
     "blockTimeMs",
     "blockReady",
     "watcherConfirmationDepth",
     "watcherReceiptCommitment",
     "watcherLogQuorum",
+    "watcherReads",
     "rpcs",
     "chainId",
     "entityRegistryDeploymentBlock",
@@ -740,6 +741,11 @@ fn validate_j_replicas(value: &Value) -> Result<(), RuntimeDurableEnvelopeError>
                     .and_then(Value::as_u64)
                     != Some(0)
                 || replica.get("stateRoot") != Some(&Value::Null))
+        {
+            return Err(RuntimeDurableEnvelopeError::JReplicaRow(index));
+        }
+        if let Some(reads) = replica.get("watcherReads")
+            && (reads.as_str() != Some("every-block") || replica.contains_key("watcherLogQuorum"))
         {
             return Err(RuntimeDurableEnvelopeError::JReplicaRow(index));
         }

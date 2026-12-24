@@ -257,7 +257,7 @@ function assertJReplica(
     'name', 'blockNumber', 'stateRoot', 'mempool', 'blockDelayMs',
     'lastBlockTimestamp', 'position',
   ], [
-    'disputeReferences', 'blockTimeMs', 'blockReady', 'watcherConfirmationDepth', 'watcherReceiptCommitment', 'watcherLogQuorum',
+    'disputeReferences', 'blockTimeMs', 'blockReady', 'watcherConfirmationDepth', 'watcherReceiptCommitment', 'watcherLogQuorum', 'watcherReads',
     'rpcs', 'chainId', 'entityRegistryDeploymentBlock', 'contracts', 'tokenRegistry', 'usdReferenceTokens',
   ], `${code}_FIELDS`);
   const name = requireString(replica['name'], `${code}_NAME`);
@@ -294,6 +294,9 @@ function assertJReplica(
     }
   }
   if (replica['rpcs'] !== undefined) requireStringArray(replica['rpcs'], `${code}_RPCS`);
+  if (replica['watcherReads'] !== undefined && (replica['watcherReads'] !== 'every-block' || replica['watcherLogQuorum'] !== undefined)) {
+    throw new Error(`${code}_WATCHER_READS`);
+  }
   if (replica['watcherLogQuorum'] !== undefined) {
     const min = requireBoundaryInteger(replica['watcherLogQuorum'], `${code}_LOG_QUORUM`, 1);
     const rpcs = replica['rpcs'];

@@ -81,8 +81,10 @@ export interface JReplica {
   chainId?: number;
   /** Trusted watcher finality policy persisted with validator-local receipt evidence. */
   watcherConfirmationDepth?: number;
-  /** Native-only authority policy; absent means receipt MPT is required. */
   watcherLogQuorum?: number;
+  /** Absent: the watcher trusts the node's list of events. See JurisdictionImportRequest. */
+  watcherReads?: 'every-block';
+  /** Native-only authority policy; absent means receipt MPT is required. */
   watcherReceiptCommitment?: 'tron-rpc-attested';
   /** Committed token registry used by authenticated receipt filtering. */
   tokenRegistry?: Array<{

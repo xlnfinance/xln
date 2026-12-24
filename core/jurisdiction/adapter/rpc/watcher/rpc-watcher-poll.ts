@@ -1,3 +1,4 @@
+import { BLOCKCHAIN } from '../../../../config/constants';
 import { refillSigningBoundaries } from './rpc-watcher-checkpoints';
 import { emptyDisputeReferences, referencesThrough } from '../../../../protocol/dispute/reference-state';
 import { maxLogStepBlocks } from '../../receipt/log-pages';
@@ -24,6 +25,11 @@ import { startWatcherFromStorageAnchor } from './rpc-watcher-anchor-start';
 import { auditWatcherCanonicalState } from './rpc-watcher-canonical';
 import { applyAuthenticatedWatcherRange, receiptProfile } from './rpc-watcher-ingress';
 import type { RpcWatcherServices, RpcWatcherSession, RpcWatcherTrace } from './rpc-watcher-types';
+
+const stepLimit = (session: RpcWatcherSession, services: RpcWatcherServices, watcher: JReplica): number =>
+  Math.min(session.maxBlocksPerPoll, watcher.watcherReads === 'every-block'
+    ? BLOCKCHAIN.J_WATCHER_EVERY_BLOCK_MAX_BLOCKS_PER_POLL
+    : maxLogStepBlocks(services.logPageWidths));
 
 type PollRequest = {
   session: RpcWatcherSession;
@@ -204,7 +210,7 @@ export const runWatcherPoll = async (request: PollRequest): Promise<void> => {
       env: session.env, watcherReplica, fromBlock, toBlock: target, tipBlockHash: anchor.hash ?? '', targetFinalized: anchor.finalized,
       isCancelled: () => request.isCancelled() || isIngressPaused(session.env),
       references: referencesThrough(watcherReplica.disputeReferences ?? emptyDisputeReferences(), target),
-      maxBlocksPerPoll: session.maxBlocksPerPoll,
+      maxBlocksPerPoll: stepLimit(session, services, watcherReplica),
       readRange: (from, to) => {
         request.trace.fromBlock = from;
         request.trace.toBlock = to;
@@ -228,8 +234,7 @@ export const runWatcherPoll = async (request: PollRequest): Promise<void> => {
     session.scanProgress = { scannedThroughHeight: safeToBlock };
     return;
   }
-  const window = Math.min(session.maxBlocksPerPoll, maxLogStepBlocks(services.logPageWidths));
-  const toBlock = resolveWatcherPollToBlock(fromBlock, safeToBlock, window);
+  const toBlock = resolveWatcherPollToBlock(fromBlock, safeToBlock, stepLimit(session, services, watcherReplica));
   request.trace.fromBlock = fromBlock;
   request.trace.toBlock = toBlock;
   const parent = resolveExpectedParent(session.env, watcherReplica, fromBlock - 1);

@@ -25,8 +25,9 @@ import type { JEvent } from '../../types';
 
 type WatcherReplica = NonNullable<ReturnType<typeof findWatcherJurisdictionReplica>>;
 
-/** How the watcher reads one range: the node's list of events names the blocks. TRON has no receipt root, so the complete
- * receipts of those blocks are taken as the node attests them, and only below its solidified head. */
+/** How the watcher reads one range: the node's list of events names the blocks, unless the jurisdiction asks for every
+ * block. TRON has no receipt root, so the complete receipts of a block are taken as the node attests them, and only
+ * below its solidified head. */
 export const receiptProfile = (
   services: RpcWatcherServices,
   watcherReplica: WatcherReplica,
@@ -35,13 +36,15 @@ export const receiptProfile = (
   indexed: Omit<NonNullable<ReceiptReadProfile['indexedEvents']>, 'quorum'>,
 ): ReceiptReadProfile => {
   const { chainId, rpcUrl, mode } = services;
-  const indexedEvents = { ...indexed, ...watcherLogSources(watcherReplica, rpcUrl) };
-  if (mode !== 'tron') return { chainId, commitment: 'ethereum-trie', indexedEvents };
+  const discovery = watcherReplica.watcherReads === 'every-block'
+    ? {}
+    : { indexedEvents: { ...indexed, ...watcherLogSources(watcherReplica, rpcUrl) } };
+  if (mode !== 'tron') return { chainId, commitment: 'ethereum-trie', ...discovery };
   if (!rpcUrl) throw new Error('J_AUTHORITY_NATIVE_RPC_SOURCE_MISSING');
   if (solidifiedThroughHeight === undefined || solidifiedThroughHeight < toBlock) {
     throw new Error('J_AUTHORITY_NATIVE_UNSOLIDIFIED_RANGE');
   }
-  return { chainId, commitment: 'tron-complete-receipts', indexedEvents, nativeRpc: { chainId, rpcUrl, solidifiedThroughHeight } };
+  return { chainId, commitment: 'tron-complete-receipts', ...discovery, nativeRpc: { chainId, rpcUrl, solidifiedThroughHeight } };
 };
 
 export type AuthenticatedWatcherRangeRequest = {

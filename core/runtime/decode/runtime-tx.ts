@@ -225,7 +225,7 @@ const validateCompleteImport = (value: unknown, code: string): void => {
     'importId', 'requestHash', 'name', 'chainId', 'ticker', 'rpcs', 'blockNumber', 'stateRoot',
     'watcherConfirmationDepth', 'entityRegistryDeploymentBlock', 'contracts',
     'tokenRegistry', 'usdReferenceTokens',
-  ], ['blockTimeMs', 'browserVMState', 'watcherReceiptCommitment', 'watcherLogQuorum'], `${code}_FIELDS`);
+  ], ['blockTimeMs', 'browserVMState', 'watcherReceiptCommitment', 'watcherLogQuorum', 'watcherReads'], `${code}_FIELDS`);
   for (const field of ['importId', 'requestHash', 'name', 'ticker', 'blockNumber']) {
     requireString(data[field], `${code}_${field.toUpperCase()}`);
   }
@@ -235,6 +235,7 @@ const validateCompleteImport = (value: unknown, code: string): void => {
   if (data['stateRoot'] !== null) requireBytes32(data['stateRoot'], `${code}_STATE_ROOT`);
   requireBoundaryInteger(data['watcherConfirmationDepth'], `${code}_CONFIRMATION_DEPTH`);
   if (data['watcherLogQuorum'] !== undefined) requireBoundaryInteger(data['watcherLogQuorum'], `${code}_LOG_QUORUM`, 1);
+  if (data['watcherReads'] !== undefined && data['watcherReads'] !== 'every-block') throw new Error(`${code}_WATCHER_READS`);
   if (data['watcherReceiptCommitment'] !== undefined && data['watcherReceiptCommitment'] !== 'tron-rpc-attested') {
     throw new Error(`${code}_RECEIPT_COMMITMENT`);
   }

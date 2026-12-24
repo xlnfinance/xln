@@ -405,7 +405,7 @@ fn read_and_authenticate_range(
 ) -> Result<JWatcherPoll, JWatcherError> {
     let anchor = range_anchor(from);
     let fence = read_block(rpc, to)?;
-    let (through, index) = if rpc.tron_rpc_attested() {
+    let (through, index) = if rpc.reads_every_block() {
         (to, None)
     } else {
         let (reached, mut index) = voted_index(rpc, config, from, to, &fence)?;
