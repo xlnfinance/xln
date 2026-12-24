@@ -96,9 +96,15 @@ async function settled(page: Page, hubId: string): Promise<HubLane> {
   return readHubLane(page, hubId);
 }
 
-/** One USDC row of the account's token card ("Collateral", "Their credit line to you", ...). */
-const laneRow = (page: Page, label: string) =>
-  page.locator('section.card').filter({ hasText: 'USDC' }).locator('.kv').filter({ hasText: label }).locator('.v');
+/** Opens the closed USDC line of the Account page and gives one figure behind it ("Their credit line to you", ...). */
+async function openLaneRow(page: Page, label: string) {
+  const lane = page.getByTestId('account-lane-USDC');
+  const press = lane.locator('.vv-press');
+  if ((await press.getAttribute('aria-expanded')) !== 'true') await press.click();
+  const value = lane.locator('.kv').filter({ hasText: label }).locator('.v');
+  await expect(value).toBeVisible();
+  return value;
+}
 
 test(
   'Cover it locks hub collateral for the whole uncovered promise; Home moves risk to secured and it survives reload',
@@ -276,7 +282,7 @@ test(
     expect(credited.signed).toBe(before.signed);
     expect(credited.collateral).toBe(before.collateral);
     expect(credited.ourCreditToThem).toBe(before.ourCreditToThem);
-    await expect(laneRow(page, 'Their credit line to you')).toHaveText('0.00');
+    await expect(await openLaneRow(page, 'Their credit line to you')).toHaveText('0.00');
     expect(httpCreditCalls, 'credit requests never use an HTTP endpoint').toEqual([]);
 
     await flowStep('Reload the page.');
@@ -284,7 +290,7 @@ test(
     await reopenStack(page, wallet);
     await flowStep('Check that the request is kept.');
     await openHubAccount(page);
-    await expect(laneRow(page, 'Their credit line to you')).toHaveText('0.00', { timeout: 30_000 });
+    await expect(await openLaneRow(page, 'Their credit line to you')).toHaveText('0.00', { timeout: 30_000 });
     expect((await readHubLane(page, hubId)).theirCreditToUs).toBe('0');
     await flowStep('The wallet says that a person at the bank decides.');
     await page.getByTestId('account-manage').click();

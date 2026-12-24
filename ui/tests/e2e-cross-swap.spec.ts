@@ -550,7 +550,8 @@ for (const scenario of [
     }
     await flowStep('Reload the page.');
     await page.reload({ waitUntil: 'domcontentloaded' });
-    await reopenStack(page, wallet);
+    // The wallet opens where its owner left it: on the Entity whose Account was open before the reload.
+    await reopenStack(page, { ...wallet, entityId: targetEntityId });
     const recoveredHistory = await readCrossRecoveryProof(
       page,
       parties,
