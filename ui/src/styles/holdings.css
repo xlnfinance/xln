@@ -8,8 +8,10 @@
 .ledger-app .home-total .display { font: 600 32px/40px var(--font-num, var(--font-ui)); font-variant-numeric: tabular-nums; letter-spacing: -.02em; color: var(--display); overflow-wrap: anywhere; min-width: 0; }
 .home-total .sym { color: var(--ink-2); }
 .home-actions { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--gap-button); margin-top: var(--gap-title); }
-.ledger-app .home-actions .wallet-actions { display: flex; flex-wrap: wrap; gap: var(--gap-button); margin: 0; }
+.ledger-app .home-actions .wallet-actions { display: flex; flex-wrap: wrap; gap: var(--gap-button); }
 .ledger-app .home-actions .btn { width: auto; }
+/* The gap alone separates the shortcuts, with a skin as without one. */
+.ledger-app .home-actions > :is(.actions, .xln-flow-grid[data-layout]) { margin: 0; }
 .home-actions > .xln-flow-grid { flex: 1 1 100%; }
 .ledger-app .wallet-home .home-actions .test-money { display: grid; justify-items: end; gap: var(--gap-label); padding: 0; margin: 0; border: 0; max-width: 100%; }
 .ledger-app .home-actions .test-money .btn.primary { background: var(--surface-3); color: var(--ink); min-height: var(--press); font-size: 14px; }

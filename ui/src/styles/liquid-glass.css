@@ -225,7 +225,7 @@
 	.wallet-home .bs-cell:nth-child(3) { border-top: 0; }
 	.wallet-home .bs-cell:nth-child(4) { grid-column: 1 / -1; }
 	.wallet-home .panel-card .actions { margin-top: 10px; }
-	.wallet-home .xln-flow-grid[data-layout="tiles"] { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-block: 10px; gap: 6px; }
+	.wallet-home .xln-flow-grid[data-layout="tiles"] { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 	.wallet-home .xln-flow-grid[data-layout="tiles"] > button { flex-direction: column; gap: 3px; min-height: 46px; padding: 4px 2px; font-size: 12px; }
 }
 
