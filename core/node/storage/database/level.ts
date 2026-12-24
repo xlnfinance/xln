@@ -17,18 +17,22 @@ export type KeyRangeOptions = {
   gte?: Buffer;
   lt?: Buffer;
   reverse?: boolean;
+  limit?: number;
 };
 
-const keyIteratorOptions = (range: KeyRangeOptions): { gte?: Buffer; lt?: Buffer; reverse?: boolean } => {
-  const reverse = range.reverse ? { reverse: true } : {};
+const keyIteratorOptions = (range: KeyRangeOptions): Omit<KeyRangeOptions, 'prefix'> => {
+  const order = {
+    ...(range.reverse ? { reverse: true } : {}),
+    ...(range.limit === undefined ? {} : { limit: range.limit }),
+  };
   if (range.prefix) {
     const upperBound = prefixUpperBound(range.prefix);
-    return upperBound ? { gte: range.prefix, lt: upperBound, ...reverse } : { gte: range.prefix, ...reverse };
+    return upperBound ? { gte: range.prefix, lt: upperBound, ...order } : { gte: range.prefix, ...order };
   }
   return {
     ...(range.gte ? { gte: range.gte } : {}),
     ...(range.lt ? { lt: range.lt } : {}),
-    ...reverse,
+    ...order,
   };
 };
 
@@ -60,6 +64,39 @@ export async function* iterateKeys(db: RuntimeDbLike, range: KeyRangeOptions): A
     yield storageKeyToBuffer(rawKey);
   }
 }
+
+export const firstKey = async (db: RuntimeDbLike, range: KeyRangeOptions): Promise<Buffer | undefined> => {
+  for await (const key of iterateKeys(db, { ...range, limit: 1 })) return key;
+  return undefined;
+};
+
+const READS_PER_PROGRESS_MARK = 256;
+
+/**
+ * The same store for a scan inside a frame commit. The write deadline measures
+ * idle time, so completed reads must reach it: a long scan is not a hung disk.
+ */
+export const withReadProgress = (db: RuntimeDbLike, onProgress: () => void): RuntimeDbLike => {
+  let reads = 0;
+  const completed = (): void => {
+    reads += 1;
+    if (reads % READS_PER_PROGRESS_MARK === 0) onProgress();
+  };
+  return {
+    get: async key => {
+      const value = await db.get(key);
+      completed();
+      return value;
+    },
+    batch: () => db.batch(),
+    async *keys(range) {
+      for await (const key of iterateKeys(db, range ?? {})) {
+        completed();
+        yield key;
+      }
+    },
+  };
+};
 
 /**
  * Every row under `prefix`, in key order. Values are requested together: on

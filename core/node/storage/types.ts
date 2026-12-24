@@ -25,7 +25,7 @@ export type RuntimeDbLike = {
     del: (key: Buffer) => unknown;
     write: (options?: { sync?: boolean }) => Promise<void>;
   };
-  keys?: (options?: { gte?: Buffer; lt?: Buffer; reverse?: boolean }) => AsyncIterable<Buffer | Uint8Array | string>;
+  keys?: (options?: { gte?: Buffer; lt?: Buffer; reverse?: boolean; limit?: number }) => AsyncIterable<Buffer | Uint8Array | string>;
 };
 
 export type PerfDeps = {

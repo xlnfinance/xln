@@ -11,7 +11,7 @@ import {
   boundedStorageRowsBytes,
   prepareBoundedStorageValueRows,
 } from './codec/bounded-value';
-import { readRequiredRaw, deleteKeyRange, iterateKeys, readRawOrNull } from './database/level';
+import { readRequiredRaw, deleteKeyRange, iterateKeys, readRawOrNull, withReadProgress } from './database/level';
 import {
   computeStorageFrameHash,
   computeStoragePostStateHash,
@@ -487,13 +487,14 @@ type StorageSnapshotLifecycleResult = {
 const runStorageSnapshotLifecycle = async (
   options: StorageFrameSaveOptions,
   db: RuntimeDbLike,
-  walDb: RuntimeDbLike,
+  authoritativeDb: RuntimeDbLike,
   config: Required<StorageRuntimeConfig>,
   head: StorageHead,
   nextHead: StorageHead,
   snapshotDue: boolean,
   snapshotRequiredByBytes: boolean,
 ): Promise<StorageSnapshotLifecycleResult> => {
+  const walDb = withReadProgress(authoritativeDb, () => options.onPersistenceProgress?.('snapshot-read'));
   let snapshotMs = 0;
   let snapshotDocs = 0;
   let snapshotBytes = 0;

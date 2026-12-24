@@ -1,5 +1,7 @@
 import { encodeBuffer, writeBatch } from '../codec/codec';
-import { copyKeyRange, copyKeys, deleteKeyRange, deleteKeys, iterateKeys, readValidatedOrNull } from './level';
+import {
+  copyKeyRange, copyKeys, deleteKeyRange, deleteKeys, firstKey, iterateKeys, readValidatedOrNull,
+} from './level';
 import { readSnapshotManifest } from './snapshot-manifest';
 import {
   BOUNDED_STORAGE_DELETE_BATCH_SIZE,
@@ -168,42 +170,51 @@ export const listSnapshotHeights = async (db: RuntimeDbLike): Promise<number[]> 
   return heights.sort((left, right) => left - right);
 };
 
-const snapshotBodyFamilies = [
-  { label: 'entity', prefix: KEY_SNAPSHOT_ENTITY, exactBytes: 41 },
-  { label: 'account', prefix: KEY_SNAPSHOT_ACCOUNT, exactBytes: 73 },
-  { label: 'replica-meta', prefix: KEY_SNAPSHOT_REPLICA_META, exactBytes: 73 },
+const SNAPSHOT_BODY_FAMILIES = [
+  { label: 'entity', tag: KEY_SNAPSHOT_ENTITY, hasExactLength: (key: Buffer) => key.byteLength === 41 },
+  { label: 'account', tag: KEY_SNAPSHOT_ACCOUNT, hasExactLength: (key: Buffer) => key.byteLength === 73 },
+  { label: 'replica-meta', tag: KEY_SNAPSHOT_REPLICA_META, hasExactLength: (key: Buffer) => key.byteLength === 73 },
+  {
+    label: 'book',
+    tag: KEY_SNAPSHOT_BOOK,
+    hasExactLength: (key: Buffer) => key.byteLength >= 43 && key.byteLength === 43 + key.readUInt16BE(41),
+  },
+  { label: 'graph', tag: KEY_SNAPSHOT_GRAPH, hasExactLength: (key: Buffer) => key.byteLength > 10 },
 ] as const;
 
+const snapshotBodyHeight = (family: typeof SNAPSHOT_BODY_FAMILIES[number], key: Buffer): number => {
+  if (!family.hasExactLength(key)) {
+    throw new Error(`STORAGE_SNAPSHOT_BODY_KEY_INVALID: family=${family.label} bytes=${key.byteLength}`);
+  }
+  const height = decodeHeight(key);
+  if (height <= 0) throw new Error(`STORAGE_SNAPSHOT_BODY_HEIGHT_INVALID: family=${family.label} height=${height}`);
+  return height;
+};
+
+/**
+ * Snapshots are kept for good and this runs inside a frame commit. The rows of
+ * one height are adjacent, so one seek per height finds them all: the cost
+ * follows the number of snapshots, never the rows in them.
+ */
 const readSnapshotBodyHeights = async (db: RuntimeDbLike): Promise<Set<number>> => {
   const heights = new Set<number>();
-  for (const family of snapshotBodyFamilies) {
-    for await (const key of iterateKeys(db, { prefix: Buffer.from([family.prefix]) })) {
-      if (key.byteLength !== family.exactBytes) {
-        throw new Error(`STORAGE_SNAPSHOT_BODY_KEY_INVALID: family=${family.label} bytes=${key.byteLength}`);
-      }
-      const height = decodeHeight(key);
-      if (!Number.isSafeInteger(height) || height <= 0) {
-        throw new Error(`STORAGE_SNAPSHOT_BODY_HEIGHT_INVALID: family=${family.label} height=${height}`);
-      }
+  for (const family of SNAPSHOT_BODY_FAMILIES) {
+    const lt = Buffer.from([family.tag + 1]);
+    let gte = Buffer.from([family.tag]);
+    for (let key = await firstKey(db, { gte, lt }); key; key = await firstKey(db, { gte, lt })) {
+      const height = snapshotBodyHeight(family, key);
       heights.add(height);
+      gte = Buffer.concat([Buffer.from([family.tag]), encodeHeight(height + 1)]);
     }
-  }
-  for await (const key of iterateKeys(db, { prefix: Buffer.from([KEY_SNAPSHOT_BOOK]) })) {
-    const pairBytes = key.byteLength >= 43 ? key.readUInt16BE(41) : -1;
-    if (pairBytes < 0 || key.byteLength !== 43 + pairBytes) {
-      throw new Error(`STORAGE_SNAPSHOT_BODY_KEY_INVALID: family=book bytes=${key.byteLength}`);
-    }
-    const height = decodeHeight(key);
-    if (!Number.isSafeInteger(height) || height <= 0) {
-      throw new Error(`STORAGE_SNAPSHOT_BODY_HEIGHT_INVALID: family=book height=${height}`);
-    }
-    heights.add(height);
-  }
-  for await (const key of iterateKeys(db, { prefix: Buffer.from([KEY_SNAPSHOT_GRAPH]) })) {
-    if (key.byteLength <= 10) throw new Error('STORAGE_SNAPSHOT_BODY_KEY_INVALID: family=graph');
-    heights.add(decodeHeight(key));
   }
   return heights;
+};
+
+/** The offline inspection reads every body key, which a frame commit must not. */
+export const assertSnapshotBodyKeys = async (db: RuntimeDbLike): Promise<void> => {
+  for (const family of SNAPSHOT_BODY_FAMILIES) {
+    for await (const key of iterateKeys(db, { prefix: Buffer.from([family.tag]) })) snapshotBodyHeight(family, key);
+  }
 };
 
 const pruneUnpublishedSnapshots = async (

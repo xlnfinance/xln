@@ -28,7 +28,7 @@ import {
   KEY_SNAPSHOT_GRAPH,
 } from '../keys';
 import { readRequiredRaw, iterateKeys, measurePrefixBytes } from '../database/level';
-import { listSnapshotHeights } from '../database/lifecycle';
+import { assertSnapshotBodyKeys, listSnapshotHeights } from '../database/lifecycle';
 import { readStorageHead } from './read';
 import type { NamespaceBytes, RuntimeDbLike, StorageDebugStats } from '../types';
 import { requireStorageDbOpen } from '../commit/availability';
@@ -107,6 +107,7 @@ export const inspectStorage = async (options: {
     measureGroup(db, PREFIX_GROUPS.wal),
     measureBoundedValueChunks(db),
     listSnapshotHeights(db),
+    assertSnapshotBodyKeys(db),
   ]);
   const walBytes = wal.bytes + chunks.bytes + snapshot.bytes;
 
