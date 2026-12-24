@@ -139,6 +139,7 @@ const buildHealthBodies = async (deps: RuntimeHealthDeps): Promise<HealthBodies>
     hubs,
     disk: buildDiskSummary(storage),
     storage,
+    incidentJournal: deps.relayStore.incidentJournal?.health,
     boot: {
       phase: deps.boot.phase,
       startedAt: deps.boot.startedAt || null,

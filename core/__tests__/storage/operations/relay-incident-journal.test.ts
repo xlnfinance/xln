@@ -1,17 +1,19 @@
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, setSystemTime, test } from 'bun:test';
 import { openRelayIncidentJournal } from '../../../node/network/relay/incident-journal';
 import {
   createRelayStore,
   pushDebugEvent,
   setDebugIncidentState,
 } from '../../../node/network/relay/store';
+import { createStructuredLogger, registerStructuredLogSink } from '../../../support/logger';
 
 const roots: string[] = [];
 
 afterEach(() => {
+  setSystemTime();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
@@ -171,4 +173,64 @@ test('a crafted debug event never writes a journal line that blocks restart', ()
     expect(incident.runtimeId?.length ?? 0).toBeLessThanOrEqual(200);
     expect(readFileSync(path, 'utf8')).not.toContain('x'.repeat(20));
   }
+});
+
+test('a journal that cannot be written stops no caller and saves what it missed once it can', () => {
+  const path = journalPath();
+  const { journal, store } = storeFromJournal(path);
+  const report = (reason: string) => pushDebugEvent(store, { event: 'error', reason, status: 'fatal' });
+  report('BEFORE_FAILURE');
+  expect(journal.health).toEqual({ ok: true, failedWrites: 0, lastError: null });
+
+  // A directory in place of the file refuses each write, also for root.
+  renameSync(path, `${path}.aside`);
+  mkdirSync(path);
+  expect(report('DURING_FAILURE')?.code).toBe('DURING_FAILURE');
+  expect(journal.health).toMatchObject({ ok: false, failedWrites: 1 });
+  expect(journal.health.lastError).toContain('EISDIR');
+  for (let index = 0; index < 100; index += 1) report('DURING_FAILURE');
+  // One attempt per pause: a relay under load does not spend its time on a disk that is full.
+  expect(journal.health.failedWrites).toBe(1);
+
+  rmdirSync(path);
+  renameSync(`${path}.aside`, path);
+  setSystemTime(new Date(Date.now() + 11_000));
+  report('AFTER_FAILURE');
+  expect(journal.health).toMatchObject({ ok: true, failedWrites: 1 });
+
+  const restored = openRelayIncidentJournal(path);
+  expect(restored.incidents.map(({ code, count }) => [code, count]).sort()).toEqual([
+    ['AFTER_FAILURE', 1], ['BEFORE_FAILURE', 1], ['DURING_FAILURE', 101],
+  ]);
+  expect(restored.debugId).toBeGreaterThanOrEqual(store.debugId);
+});
+
+test('an event id that could not be reserved on disk is reserved once the disk takes it', () => {
+  const path = journalPath();
+  const { journal, store } = storeFromJournal(path);
+  mkdirSync(path);
+  pushDebugEvent(store, { event: 'gossip' });
+  expect(journal.health.ok).toBe(false);
+
+  rmdirSync(path);
+  setSystemTime(new Date(Date.now() + 11_000));
+  pushDebugEvent(store, { event: 'gossip' });
+  expect(journal.health.ok).toBe(true);
+  expect(openRelayIncidentJournal(path).debugId).toBeGreaterThan(store.debugId);
+});
+
+test('an error line reaches the console before a sink can fail', () => {
+  const lines: string[] = [];
+  const { error } = console;
+  console.error = (line: string) => { lines.push(line); };
+  const unregister = registerStructuredLogSink(() => {
+    throw new Error('SINK_FAILED');
+  });
+  try {
+    expect(() => createStructuredLogger('disk.test').error('original.failure')).toThrow('SINK_FAILED');
+  } finally {
+    unregister();
+    console.error = error;
+  }
+  expect(lines).toEqual(['[ERROR][disk.test] original.failure']);
 });

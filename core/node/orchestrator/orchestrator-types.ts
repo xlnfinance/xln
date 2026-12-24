@@ -7,6 +7,7 @@ import type { RuntimeRefusal } from '../../runtime/types';
 import type { ManagedChild, ManagedIdentity } from './bootstrap/custody-bootstrap';
 import type { ChildFailureHistory } from './process/child-recovery-policy';
 import type { StorageHealth } from '../../support/storage-monitor';
+import type { IncidentJournalHealth } from '../network/relay/incident-journal';
 import type { AttachedRecord } from './j-select/operator-pair';
 import type { HubPairHealth } from './hub/node/hub-node-types';
 import type { ChainFees } from '../watchtower/fee-balance';
@@ -457,6 +458,7 @@ export type AggregatedHealth = {
     usedPct: number;
   };
   storage: StorageHealth;
+  incidentJournal: IncidentJournalHealth;
   hubMesh: {
     ok: boolean;
     hubIds: string[];

@@ -193,7 +193,6 @@ const emitStructuredLog = (
     scope,
     message: redactedMessage,
   };
-  for (const sink of structuredLogSinks) sink(payload);
   const line = runtime.json
     ? safeStringify(payload)
     : `[${level.toUpperCase()}][${scope}] ${redactedMessage}${Object.keys(redactedFields).length ? ` ${safeStringify(redactedFields)}` : ''}`;
@@ -203,6 +202,8 @@ const emitStructuredLog = (
     warnSink(line);
   }
   else console.log(line);
+  // A sink may write to the disk. The line is on the console before that can fail.
+  for (const sink of structuredLogSinks) sink(payload);
 };
 
 export const createStructuredLogger = (scope: string, baseFields: StructuredLogFields = {}) => ({

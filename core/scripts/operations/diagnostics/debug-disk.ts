@@ -14,6 +14,7 @@ type DiskDebugPayload = {
   shortfallGiB: string;
   usedPct: string;
   historyPath: string;
+  historyError: string | null;
   tracked: Array<{
     name: string;
     kind: string;
@@ -76,6 +77,7 @@ const buildPayload = (health: StorageHealth): DiskDebugPayload => {
     shortfallGiB: formatGiB(health.shortfallBytes),
     usedPct,
     historyPath: health.historyPath,
+    historyError: health.historyError,
     tracked: [...health.tracked]
       .sort((left, right) => right.currentBytes - left.currentBytes)
       .map((entry) => ({
@@ -97,7 +99,7 @@ const printHuman = (payload: DiskDebugPayload): void => {
   console.log(
     `ok=${payload.ok} readOnly=${payload.readOnly} freeBytes=${payload.freeBytes} freeGiB=${payload.freeGiB} minFreeBytes=${payload.minFreeBytes} shortfallBytes=${payload.shortfallBytes} shortfallGiB=${payload.shortfallGiB} usedPct=${payload.usedPct}`,
   );
-  console.log(`historyPath=${payload.historyPath}`);
+  console.log(`historyPath=${payload.historyPath}${payload.historyError ? ` historyError=${payload.historyError}` : ''}`);
   for (const entry of payload.tracked.slice(0, 12)) {
     const truncated = entry.scanTruncated ? ' truncated=true' : '';
     console.log(

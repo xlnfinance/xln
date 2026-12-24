@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -21,7 +21,7 @@ afterEach(() => {
   for (const path of tempPaths.splice(0)) rmSync(path, { recursive: true, force: true });
 });
 
-const captureRuntimeLog = (relayStore: ReturnType<typeof createRelayStore>) => {
+const failureRecords = (relayStore: ReturnType<typeof createRelayStore>) => {
   const marketMakerChild: MarketMakerChild = {
     name: 'MM', seed: '', authSeed: '', signerLabel: 'mm-1', apiPort: 0, publicPort: 0, dbPath: '',
     proc: null, startedAt: null, exitedAt: null, exitCode: null, exitSignal: null, restartTimer: null,
@@ -33,10 +33,29 @@ const captureRuntimeLog = (relayStore: ReturnType<typeof createRelayStore>) => {
     childDiagnosticsDir: '', orchestratorCodeFingerprint: null,
     resetState: { inProgress: false, lastError: null, startedAt: null, completedAt: null, failedAt: null },
   });
+  return { marketMakerChild, records };
+};
+
+const captureRuntimeLog = (relayStore: ReturnType<typeof createRelayStore>) => {
+  const { marketMakerChild, records } = failureRecords(relayStore);
   return (payload: object) => records.captureManagedChildErrorLine(
     marketMakerChild, `[ERROR][runtime] apply_input.failed ${safeStringify(payload)}`,
   );
 };
+
+test('a fatal report that only memory holds is never acknowledged as saved', () => {
+  const root = mkdtempSync(join(tmpdir(), 'xln-child-fatal-'));
+  tempPaths.push(root);
+  const path = join(root, 'incidents.jsonl');
+  const store = createRelayStore('child-fatal', { incidentJournal: openRelayIncidentJournal(path) });
+  mkdirSync(path);
+  const { marketMakerChild, records } = failureRecords(store);
+  expect(() => records.persistManagedChildFatalReport(marketMakerChild, {
+    type: 'xln:managed-child-fatal', reportId: 'report-1', runtimeId: 'runtime-1',
+    code: 'RUNTIME_LOOP_ERROR', message: 'boom', height: 7, timestamp: 1,
+  })).toThrow('MANAGED_CHILD_FATAL_INCIDENT_NOT_SAVED');
+  expect([...store.debugIncidents.values()].map(incident => incident.code)).toEqual(['RUNTIME_LOOP_ERROR']);
+});
 
 test('truncated runtime errors retain only an exact leading code', () => {
   const store = createRelayStore('bounded-child-log');

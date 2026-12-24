@@ -5,6 +5,8 @@ import {
   fsyncFileSync,
   writeDurableFileSync,
 } from '../../../support/durable-file-sync';
+import { errorMessage } from '../../../support/boundary-guards';
+import { createStructuredLogger } from '../../../support/logger';
 import { redactTelemetryValue } from '../../../support/telemetry-redaction';
 import {
   compareIncidentRetention,
@@ -16,6 +18,9 @@ const JOURNAL_SCHEMA = 'xln-debug-incident-v1';
 const MAX_RESTORED_INCIDENTS = 1_000;
 const COMPACT_AFTER_BYTES = 16 * 1024 * 1024;
 const DEBUG_ID_RESERVATION_SIZE = 1_000_000;
+const WRITE_RETRY_PAUSE_MS = 10_000;
+
+const journalLog = createStructuredLogger('relay.incident_journal');
 
 type PersistedIncident = Omit<RelayDebugIncident, 'sample'>;
 
@@ -31,8 +36,16 @@ type IncidentCursorRecord = {
   kind: 'cursor';
 };
 
+export type IncidentJournalHealth = {
+  /** False while the file lacks something that this process still holds in memory. */
+  ok: boolean;
+  failedWrites: number;
+  lastError: string | null;
+};
+
 export type RelayIncidentJournal = {
   path: string;
+  readonly health: IncidentJournalHealth;
   debugId: number;
   incidents: RelayDebugIncident[];
   allocateDebugId(): number;
@@ -170,6 +183,12 @@ const readJournal = (path: string): { debugId: number; incidents: PersistedIncid
   return { debugId, incidents: selectRetained(latest.values()) };
 };
 
+const journalLine = (record: IncidentJournalRecord | IncidentCursorRecord): string => `${safeStringify(record)}\n`;
+
+/**
+ * A disk that refuses the journal never stops its caller: these calls run in error handlers of the relay.
+ * The incidents stay in memory, `health` says so, and the next write that succeeds saves all of them.
+ */
 export const openRelayIncidentJournal = (path: string): RelayIncidentJournal => {
   const restored = readJournal(path);
   let debugId = restored.debugId;
@@ -180,36 +199,42 @@ export const openRelayIncidentJournal = (path: string): RelayIncidentJournal => 
     const retained = selectRetained(latest.values());
     latest.clear();
     for (const incident of retained) latest.set(incident.fingerprint, incident);
-    const payload = retained
-      .map(incident => `${safeStringify({
-        schema: JOURNAL_SCHEMA,
-        debugId,
-        incident,
-      } satisfies IncidentJournalRecord)}\n`)
-      .join('');
-    writeDurableFileSync(path, payload);
+    writeDurableFileSync(path, [
+      journalLine({ schema: JOURNAL_SCHEMA, debugId, kind: 'cursor' }),
+      ...retained.map(incident => journalLine({ schema: JOURNAL_SCHEMA, debugId, incident })),
+    ].join(''));
+  };
+  let health: IncidentJournalHealth = { ok: true, failedWrites: 0, lastError: null };
+  let retryAt = 0;
+  /** `debugId` and `latest` already hold the record, so a rewrite of the file saves it too. */
+  const save = (record: IncidentJournalRecord | IncidentCursorRecord): void => {
+    if (!health.ok && Date.now() < retryAt) return;
+    try {
+      if (health.ok) appendDurableFileSync(path, journalLine(record));
+      if (!health.ok || statSync(path).size > COMPACT_AFTER_BYTES) compact();
+      health = { ...health, ok: true };
+    } catch (error) {
+      const lastError = errorMessage(error);
+      // A warning goes to the console alone; an error line would come back here.
+      if (health.ok) journalLog.warn('write_failed', { path, error: lastError });
+      health = { ok: false, failedWrites: health.failedWrites + 1, lastError };
+      retryAt = Date.now() + WRITE_RETRY_PAUSE_MS;
+    }
   };
   return {
     path,
     get debugId() {
       return debugId;
     },
+    get health() {
+      return health;
+    },
     incidents: restored.incidents.map(restoreIncident),
     allocateDebugId(): number {
       if (nextDebugId > reservedThrough) {
-        reservedThrough = Math.max(
-          reservedThrough + DEBUG_ID_RESERVATION_SIZE,
-          nextDebugId + DEBUG_ID_RESERVATION_SIZE - 1,
-        );
-        debugId = reservedThrough;
-        appendDurableFileSync(
-          path,
-          `${safeStringify({
-            schema: JOURNAL_SCHEMA,
-            debugId: reservedThrough,
-            kind: 'cursor',
-          } satisfies IncidentCursorRecord)}\n`,
-        );
+        debugId = nextDebugId + DEBUG_ID_RESERVATION_SIZE - 1;
+        save({ schema: JOURNAL_SCHEMA, debugId, kind: 'cursor' });
+        if (health.ok) reservedThrough = debugId;
       }
       return nextDebugId++;
     },
@@ -217,15 +242,7 @@ export const openRelayIncidentJournal = (path: string): RelayIncidentJournal => 
       const persisted = withoutSample(incident);
       debugId = Math.max(debugId, persisted.lastEventId);
       latest.set(persisted.fingerprint, persisted);
-      appendDurableFileSync(
-        path,
-        `${safeStringify({
-          schema: JOURNAL_SCHEMA,
-          debugId,
-          incident: persisted,
-        } satisfies IncidentJournalRecord)}\n`,
-      );
-      if (statSync(path).size > COMPACT_AFTER_BYTES) compact();
+      save({ schema: JOURNAL_SCHEMA, debugId, incident: persisted });
     },
   };
 };

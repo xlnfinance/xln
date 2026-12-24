@@ -1,6 +1,10 @@
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statfsSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, statfsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+
+import { safeStringify } from '../protocol/serialization';
+import { errorMessage } from './boundary-guards';
+import { writeDurableFileSync } from './durable-file-sync';
 
 type StorageKind = 'db' | 'log' | 'temp';
 
@@ -44,6 +48,8 @@ export type StorageHealth = {
   tracked: StorageTrackedHealth[];
   sampledAt: number;
   historyPath: string;
+  /** Why the history could not be read or written. The disk numbers above do not depend on it. */
+  historyError: string | null;
 };
 
 export const parseStorageLimit = (
@@ -80,6 +86,7 @@ const STORAGE_HEALTH_SCAN_MAX_MS = Math.max(
   parseStorageLimit(process.env['XLN_STORAGE_HEALTH_SCAN_MAX_MS'], 25, 'SCAN_MAX_MS'),
 );
 const STORAGE_HISTORY_WINDOW_MS = 26 * 60 * 60 * 1000;
+const STORAGE_HISTORY_STEP_MS = 10 * 60 * 1000;
 const STORAGE_ONE_HOUR_MS = 60 * 60 * 1000;
 const RDB_ROOT = process.env['XLN_RDB_ROOT'] || join(process.cwd(), 'db');
 const JDB_ROOT = process.env['XLN_JDB_ROOT'] || join(process.cwd(), 'data');
@@ -285,8 +292,11 @@ const readStorageHistory = (): StorageHistoryEntry[] => {
 };
 
 const writeStorageHistory = (entries: StorageHistoryEntry[]): void => {
-  mkdirSync(dirname(STORAGE_HISTORY_PATH), { recursive: true });
-  writeFileSync(STORAGE_HISTORY_PATH, JSON.stringify(entries), 'utf8');
+  try {
+    writeDurableFileSync(STORAGE_HISTORY_PATH, safeStringify(entries));
+  } catch (error) {
+    throw new Error(`STORAGE_HISTORY_WRITE_FAILED:path=${STORAGE_HISTORY_PATH}:${errorMessage(error)}`, { cause: error });
+  }
 };
 
 const buildStorageHealth = (options: { writeHistory: boolean } = { writeHistory: true }): StorageHealth => {
@@ -299,10 +309,19 @@ const buildStorageHealth = (options: { writeHistory: boolean } = { writeHistory:
     Object.entries(scans).map(([name, scan]) => [name, scan.bytes] as const),
   );
 
-  const existingHistory = readStorageHistory().filter((entry) => sampledAt - entry.ts <= STORAGE_HISTORY_WINDOW_MS);
-  const nextHistory = [...existingHistory, { ts: sampledAt, freeBytes: disk.freeBytes, tracked: currentTracked }]
-    .slice(-512);
-  if (options.writeHistory) writeStorageHistory(nextHistory);
+  const nextHistory: StorageHistoryEntry[] = [{ ts: sampledAt, freeBytes: disk.freeBytes, tracked: currentTracked }];
+  let historyError: string | null = null;
+  try {
+    // A point from the future, after the clock was set back, must not hold up the next one.
+    nextHistory.unshift(...readStorageHistory().filter(({ ts }) =>
+      ts <= sampledAt && sampledAt - ts <= STORAGE_HISTORY_WINDOW_MS));
+    const previous = nextHistory.at(-2);
+    if (options.writeHistory && (!previous || sampledAt - previous.ts >= STORAGE_HISTORY_STEP_MS)) {
+      writeStorageHistory(nextHistory);
+    }
+  } catch (error) {
+    historyError = errorMessage(error);
+  }
 
   const tracked = TRACKED_STORAGE_PATHS.map((entry): StorageTrackedHealth => {
     const scan = scans[entry.name] ?? {
@@ -348,6 +367,7 @@ const buildStorageHealth = (options: { writeHistory: boolean } = { writeHistory:
     tracked,
     sampledAt,
     historyPath: STORAGE_HISTORY_PATH,
+    historyError,
   };
 };
 

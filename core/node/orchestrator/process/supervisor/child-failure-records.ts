@@ -114,6 +114,9 @@ const persistManagedChildFatalReport = (
   });
   if (!incident) throw new Error(`MANAGED_CHILD_FATAL_INCIDENT_NOT_CLASSIFIED:${child.name}:${report.code}`);
   managedChildFatalRoot.set(child.name, incident.fingerprint);
+  // The child takes this answer as proof that its fatal error is on disk.
+  const journal = relayStore.incidentJournal?.health;
+  if (journal?.ok === false) throw new Error(`MANAGED_CHILD_FATAL_INCIDENT_NOT_SAVED:${journal.lastError ?? ''}`);
   return incident.fingerprint;
 };
 

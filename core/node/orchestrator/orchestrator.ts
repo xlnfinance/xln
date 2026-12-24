@@ -1373,6 +1373,7 @@ const computeAggregatedHealth = (options: AggregatedHealthInput = {}): Aggregate
     process: buildProcessHealth(),
     disk: buildDiskSummary(storage),
     storage,
+    incidentJournal: debugIncidentJournal.health,
     hubMesh,
     marketMaker: aggregatedMarketMakerHealth,
     bootstrapTimeline,
