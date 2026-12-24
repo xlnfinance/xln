@@ -8,7 +8,7 @@ use std::path::Path;
 const PEER_SEED: &str = "rrs-cold-outbox-peer";
 const PERIOD: u64 = 2;
 
-fn open(directory: &Path) -> NativeRuntimeStore {
+pub(super) fn open(directory: &Path) -> NativeRuntimeStore {
     NativeRuntimeStore::open(
         directory,
         NativeStorageConfig {
@@ -19,7 +19,7 @@ fn open(directory: &Path) -> NativeRuntimeStore {
     .unwrap()
 }
 
-fn start(
+pub(super) fn start(
     mut replica: RuntimeReplica,
     store: NativeRuntimeStore,
     routes: EntityRouteTable,

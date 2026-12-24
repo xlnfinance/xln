@@ -51,6 +51,7 @@ mod storage_chunks;
 mod storage_schema;
 #[path = "test_ws.rs"]
 mod test_ws;
+mod waiting_claim;
 use test_ws::CanonicalWsServer;
 
 const ENTITY_SEED: &str = "0x7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a";
@@ -167,7 +168,7 @@ fn processor_replica_with_peer(
 /// The peer has signed this Account, so a dispute may freeze it.
 fn processor_replica_with_signed_peer() -> RuntimeReplica {
     let peer = EntityId::parse(&format!("0x{}", "ff".repeat(32))).expect("peer");
-    processor_replica_with_account(ENTITY_SEED, SOURCE_SEED, peer, false, true)
+    processor_replica_with_account(ENTITY_SEED, SOURCE_SEED, peer, false, true, vec![])
 }
 
 fn processor_replica_with_pinned_peer(
@@ -176,7 +177,7 @@ fn processor_replica_with_pinned_peer(
     peer_id: EntityId,
     pinned: bool,
 ) -> RuntimeReplica {
-    processor_replica_with_account(entity_seed, runtime_seed, peer_id, pinned, false)
+    processor_replica_with_account(entity_seed, runtime_seed, peer_id, pinned, false, vec![])
 }
 
 fn processor_replica_with_account(
@@ -185,6 +186,7 @@ fn processor_replica_with_account(
     peer_id: EntityId,
     pinned: bool,
     peer_signed: bool,
+    waiting_claims: Vec<(u64, xln_rscore_engine::PendingJClaim)>,
 ) -> RuntimeReplica {
     let private_key = derive_signer_key(entity_seed, ENTITY_KEY_LABEL).expect("entity key");
     let signer_id =
@@ -201,7 +203,7 @@ fn processor_replica_with_account(
     } else {
         (peer_id, owner_id.clone())
     };
-    let account_state = AccountState::new(
+    let mut account_state = AccountState::new(
         AccountIdentity::new(
             AccountDomain::new(
                 31_337,
@@ -231,6 +233,9 @@ fn processor_replica_with_account(
         ],
     )
     .expect("account state");
+    account_state
+        .restore_pending_j_claims(waiting_claims)
+        .expect("waiting claims");
     let mut account = AccountReplica::new(owner_id, account_state).expect("account replica");
     if pinned {
         account.set_envelope(

@@ -18,7 +18,6 @@ pub(super) const PATH_KEY_TAGS: &[u8] = &[
     0x24, // live Account field.
     0x26, // live replica metadata.
     0x2a, // certified-board logical binary path.
-    0x2c, // Account J-claim logical binary path.
     0x2d, // live book branch.
     0x2e, // live book leaf.
     0x2f, // live Account branch.
@@ -66,13 +65,10 @@ pub(crate) fn valid_path_key(key: &[u8]) -> bool {
             let kind = key[66];
             let payload = &key[67..];
             match (namespace, kind) {
-                (1..=6 | 8..=10, 0) => canonical_radix16_path(payload),
-                (1..=6 | 8..=10, 1) => !payload.is_empty(),
-                (7, 0) => {
-                    payload.first().is_some_and(|side| *side <= 1)
-                        && canonical_binary_path(&[vec![0], payload[1..].to_vec()].concat())
-                }
-                (7, 1) => payload.len() == 33 && payload[0] <= 1,
+                (1..=10, 0) => canonical_radix16_path(payload),
+                // A waiting J claim is found by its height.
+                (7, 1) => crate::checkpoint_node_key::height_from_key(payload).is_some(),
+                (1..=10, 1) => !payload.is_empty(),
                 _ => false,
             }
         }
@@ -82,7 +78,6 @@ pub(crate) fn valid_path_key(key: &[u8]) -> bool {
         0x24 => matches!(key.len(), 66 | 70) && key.get(65).is_some_and(|field| *field != 0),
         0x26 => key.len() == 65 && key[33..45].iter().all(|byte| *byte == 0),
         0x2a | 0x2b => key.len() > 33 && canonical_binary_path(&key[33..]),
-        0x2c => key.len() > 66 && key[65] <= 1 && canonical_binary_path(&key[66..]),
         0x2d | 0x2e => canonical_text(&key[33..]).is_some_and(|end| {
             let side = 33 + end;
             key.get(side).is_some_and(|value| *value <= 1)
@@ -179,5 +174,35 @@ mod tests {
                 assert!(!valid_path_key(&key), "tag={tag:#x} length={length}");
             }
         }
+    }
+
+    /// TS writes the same keys: `keyRscoreAccountRadixBranchNode` and `keyRscoreAccountRadixLeafNode`.
+    #[test]
+    fn a_waiting_claim_is_keyed_by_height_in_the_radix_tree() {
+        let valid = |kind: u8, payload: &[u8]| {
+            let mut key = vec![0x11; 65];
+            key[0] = 0x19;
+            key.extend([7, kind]);
+            key.extend(payload);
+            valid_path_key(&key)
+        };
+        let mut height = [0; 32];
+        height[31] = 40;
+        assert!(valid(1, &height));
+        assert!(valid(0, &[0, 3, 0x12, 0x30]));
+
+        assert!(!valid(0, &[0, 3, 0x12, 0x31]), "bits after the path");
+        assert!(!valid(0, &[0, 4, 0x12]), "path cut short");
+        assert!(!valid(1, &height[1..]), "short height");
+        assert!(
+            !valid(1, &[&[0], &height[..]].concat()),
+            "side before the height"
+        );
+        assert!(!valid(1, &[0x11; 32]), "not a height");
+        assert!(!valid(2, &height), "neither branch nor leaf");
+        let old_branch = [&[1, 0, 0][..], &[0; 32]].concat();
+        assert!(!valid(0, &old_branch), "side and binary path");
+        let old_tag = [&[0x2c][..], &[0x11; 64], &[0, 0, 0, 0], &[0; 32]].concat();
+        assert!(!valid_path_key(&old_tag), "retired claim row");
     }
 }
