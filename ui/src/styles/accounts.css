@@ -22,3 +22,14 @@
   .stake-acts .btn { flex: 1; }
   .stake-figure { text-align: left; }
 }
+
+/* Whether a copy of the wallet exists, and beside it the two ways to make one. */
+.backup-notice { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 16px 24px; }
+.backup-notice > div { display: flex; gap: 8px; }
+.backup-notice .btn { width: auto; margin: 0; }
+.backup-notice > .note { grid-column: 2 / -1; display: block; }
+@media (max-width: 840px) {
+  .backup-notice { padding: 16px; }
+  .backup-notice > div { grid-column: 1 / -1; }
+  .backup-notice > div .btn { flex: 1; }
+}
