@@ -20,11 +20,12 @@ import {
   type RpcContractAddresses,
 } from '../bootstrap/contract-readiness';
 import {
-  isRpc2Jurisdiction,
   selectPrimaryHubJurisdiction,
   type HubJurisdictionEntry,
   type PrimaryHubJurisdiction,
 } from './jurisdiction-select';
+
+import { rpcPublicPath, rpcSlotOf, secondaryRpcSlots, type RpcUrls } from './rpc-slots';
 
 type AttachExistingJurisdictions = Readonly<{
   primaryKey: string;
@@ -35,8 +36,8 @@ type AttachExistingJurisdictions = Readonly<{
 
 export type OrchestratorJurisdictionsConfig = {
   shardJurisdictionsPath: string;
-  rpc2Url: string;
-  rpcUrls?: Record<number, string>;
+  /** The address of every network, by its place in the list. */
+  rpcUrls: RpcUrls;
   ephemeralTestnet?: boolean;
   /** Exact keys of an operator-supplied pair. Its record and chains are read-only. */
   attachExisting?: AttachExistingJurisdictions;
@@ -214,12 +215,16 @@ const resetLocalAnvilRpc = async (rawUrl: string): Promise<void> => {
   }
 };
 
+/** Its blocks and contracts belong to its own validators: this server only checks them, never clears or deploys. */
+const keepsItsChain = (jurisdiction: HubJurisdictionEntry): boolean =>
+  jurisdiction.mode === 'tron' || (jurisdiction.chainId !== undefined && !DEV_CHAIN_IDS.has(jurisdiction.chainId));
+
 export const resetLocalAnvilChains = async (
   config: OrchestratorJurisdictionsConfig,
 ): Promise<void> => {
   if (config.attachExisting) throw new Error('ATTACH_EXISTING_RESET_FORBIDDEN');
   const rpcUrls = new Set(
-    [...Object.values(config.rpcUrls ?? {}), config.rpc2Url]
+    Object.values(config.rpcUrls)
       .map(value => String(value || '').trim())
       .filter(Boolean),
   );
@@ -230,20 +235,17 @@ export const resetLocalAnvilChains = async (
   const payload = existsSync(configPath)
     ? parseShardJurisdictions(readFileSync(configPath, 'utf8'), 'LOCAL_ANVIL_RESET_CONFIG_INVALID')
     : {};
-  const nativeUrls = new Set<string>();
+  const foreignUrls = new Set<string>();
   for (const jurisdiction of Object.values(payload.jurisdictions ?? {})) {
-    if (jurisdiction.mode !== 'tron') continue;
-    const configured = { ...config.rpcUrls, ...(config.rpc2Url ? { 2: config.rpc2Url } : {}) };
-    const jurisdictionRpc = String(jurisdiction.rpc || '').trim();
-    for (const [index, rpcUrl] of Object.entries(configured)) {
-      if (jurisdictionRpc === rpcPublicPath(Number(index)) ||
-          normalizeLoopbackUrl(jurisdictionRpc) === normalizeLoopbackUrl(rpcUrl)) {
-        nativeUrls.add(normalizeLoopbackUrl(rpcUrl));
-      }
-    }
+    if (!keepsItsChain(jurisdiction)) continue;
+    const rpcUrl = config.rpcUrls[rpcSlotOf(jurisdiction.rpc, config.rpcUrls) ?? 0];
+    if (!rpcUrl) continue;
+    // Only native TRON may live elsewhere. Any other remote address here is a mistake of the operator and stops the reset.
+    if (jurisdiction.mode !== 'tron') requireLocalAnvilRpcUrl(rpcUrl);
+    foreignUrls.add(normalizeLoopbackUrl(rpcUrl));
   }
   await Promise.all([...rpcUrls]
-    .filter(rpcUrl => !nativeUrls.has(normalizeLoopbackUrl(rpcUrl)))
+    .filter(rpcUrl => !foreignUrls.has(normalizeLoopbackUrl(rpcUrl)))
     .map(resetLocalAnvilRpc));
 };
 
@@ -251,8 +253,6 @@ const resolveRepoJurisdictionsJsonPath = (): string => {
   const repoUrl = new URL('../../../../jurisdictions/jurisdictions.json', import.meta.url);
   return resolve(decodeURIComponent(repoUrl.pathname));
 };
-
-const rpcPublicPath = (index: number): string => index <= 1 ? '/rpc' : `/rpc${index}`;
 
 const resolvePublicRpcPath = (
   config: OrchestratorJurisdictionsConfig,
@@ -263,21 +263,9 @@ const resolvePublicRpcPath = (
   const url = URL.canParse(rpc) ? new URL(rpc) : null;
   const loopback = isLoopbackUrl(rpc);
   if (url && (url.protocol === 'http:' || url.protocol === 'https:') && !loopback) return rpc;
-  const normalizedRpc = normalizeLoopbackUrl(rpc);
-  const rpcUrls = config.rpcUrls ?? {
-    1: '',
-    2: config.rpc2Url,
-  };
-  for (const [rawIndex, rawUrl] of Object.entries(rpcUrls)) {
-    const index = Number(rawIndex);
-    if (!Number.isInteger(index) || index < 1 || index > 8 || !rawUrl) continue;
-    if (rpc === rpcPublicPath(index) ||
-        (loopback && url && (url.protocol === 'http:' || url.protocol === 'https:') &&
-          normalizedRpc === normalizeLoopbackUrl(rawUrl))) {
-      return rpcPublicPath(index);
-    }
-  }
-
+  const slot = rpcSlotOf(rpc, config.rpcUrls);
+  // A network that does not run yet keeps its place in the list, though nobody answers there.
+  if (slot !== null && (config.rpcUrls[slot] || jurisdiction['status'] === 'pending')) return rpcPublicPath(slot);
   throw new Error(`JURISDICTION_PUBLIC_RPC_UNMAPPED:${key}:${rpc}`);
 };
 
@@ -331,27 +319,26 @@ export const readShardJurisdictions = (config: OrchestratorJurisdictionsConfig):
   return shard;
 };
 
-export const hasShardRpc2Jurisdiction = (config: OrchestratorJurisdictionsConfig): boolean => {
+/** The entry that names this place in the list. Two of them would share one chain under two names. */
+const entryOfSlot = (
+  payload: ShardJurisdictionsFile, rpcUrls: RpcUrls, slot: number,
+): [string, HubJurisdictionEntry] => {
+  const found = Object.entries(payload.jurisdictions ?? {}).filter(([, entry]) => rpcSlotOf(entry.rpc, rpcUrls) === slot);
+  if (!found[0] || found[1]) throw new Error(`RPC${slot}_JURISDICTION_${found[0] ? 'AMBIGUOUS' : 'NOT_CONFIGURED'}`);
+  return found[0];
+};
+
+/** True once every network after the first one has its contracts recorded. */
+export const hasSecondaryJurisdictions = (config: OrchestratorJurisdictionsConfig): boolean => {
+  const slots = secondaryRpcSlots(config.rpcUrls);
+  if (slots.length === 0) return true;
   if (!existsSync(config.shardJurisdictionsPath)) return false;
-  try {
-    const payload = parseShardJurisdictions(
-      readFileSync(config.shardJurisdictionsPath, 'utf8'),
-      `SHARD_JURISDICTIONS_INVALID:path=${config.shardJurisdictionsPath}`,
-    );
-    return Object.entries(payload.jurisdictions ?? {}).some(([key, jurisdiction]) =>
-      Boolean(
-        jurisdiction?.contracts?.depository &&
-        jurisdiction?.contracts?.entityRegistry &&
-        isRpc2Jurisdiction(config, key, jurisdiction),
-      ),
-    );
-  } catch (error) {
-    throw new Error(
-      `SHARD_JURISDICTIONS_INVALID:path=${config.shardJurisdictionsPath}:` +
-      `${error instanceof Error ? error.message : String(error)}`,
-      error instanceof Error ? { cause: error } : undefined,
-    );
-  }
+  const code = `SHARD_JURISDICTIONS_INVALID:path=${config.shardJurisdictionsPath}`;
+  const payload = parseShardJurisdictions(readFileSync(config.shardJurisdictionsPath, 'utf8'), code);
+  return slots.every(slot => {
+    const [, entry] = entryOfSlot(payload, config.rpcUrls, slot);
+    return entry['status'] === 'active' && Boolean(entry.contracts?.depository && entry.contracts.entityRegistry);
+  });
 };
 
 export const resolvePrimaryHubJurisdiction = (config: OrchestratorJurisdictionsConfig): PrimaryHubJurisdiction | null => {
@@ -361,7 +348,7 @@ export const resolvePrimaryHubJurisdiction = (config: OrchestratorJurisdictionsC
       readFileSync(config.shardJurisdictionsPath, 'utf8'),
       `SHARD_JURISDICTIONS_INVALID:path=${config.shardJurisdictionsPath}`,
     );
-    return selectPrimaryHubJurisdiction(payload, config);
+    return selectPrimaryHubJurisdiction(payload, config.rpcUrls);
   } catch (error) {
     throw new Error(
       `SHARD_JURISDICTIONS_INVALID:path=${config.shardJurisdictionsPath}:` +
@@ -509,7 +496,7 @@ async function attachExistingRpcStack(
   }
   const key = mode === 'rpc' ? keys.primaryKey : keys.nativeKey;
   const entry = mode === 'rpc' ? primary : native;
-  const rpcUrl = mode === 'rpc' ? config.rpcUrls?.[1] : config.rpc2Url;
+  const rpcUrl = config.rpcUrls[mode === 'rpc' ? 1 : 2];
   if (!rpcUrl) throw new Error(`ATTACH_EXISTING_RPC_URL_MISSING:${key}`);
   const contracts = requireCompleteRpcContracts(entry.contracts, 'ATTACH_EXISTING');
   const entityRegistryDeploymentBlock = requireEntityRegistryDeploymentBlock(entry.entityRegistryDeploymentBlock, 'ATTACH_EXISTING');
@@ -532,13 +519,13 @@ export const provisionPrimaryRpcJurisdictionStack = async (
     readFileSync(config.shardJurisdictionsPath, 'utf8'),
     `PRIMARY_RPC_JURISDICTIONS_INVALID:path=${config.shardJurisdictionsPath}`,
   );
-  const primary = selectPrimaryHubJurisdiction(payload, config);
+  const primary = selectPrimaryHubJurisdiction(payload, config.rpcUrls);
   if (!primary) throw new Error('PRIMARY_RPC_JURISDICTION_UNRESOLVED');
   const jurisdiction = payload.jurisdictions?.[primary.key];
   if (!jurisdiction) throw new Error(`PRIMARY_RPC_JURISDICTION_MISSING:${primary.key}`);
   const blockTimeChanged = jurisdiction['blockTimeMs'] !== LOCAL_TESTNET_BLOCK_TIME_MS;
   jurisdiction['blockTimeMs'] = LOCAL_TESTNET_BLOCK_TIME_MS;
-  const rpcUrl = String(config.rpcUrls?.[1] || '').trim();
+  const rpcUrl = String(config.rpcUrls[1] || '').trim();
   if (!rpcUrl) throw new Error('PRIMARY_RPC_URL_MISSING');
   const chainId = await readRpcChainId(rpcUrl);
   if (jurisdiction.chainId !== undefined && Number(jurisdiction.chainId) !== chainId) {
@@ -588,13 +575,17 @@ export const provisionPrimaryRpcJurisdictionStack = async (
   return { key: primary.key, chainId, contracts, entityRegistryDeploymentBlock, deployed };
 };
 
-export function deployRpc2JurisdictionStack(
+export function deploySecondaryJurisdictionStacks(
   config: OrchestratorJurisdictionsConfig & { attachExisting: AttachExistingJurisdictions },
 ): Promise<PrimaryRpcProvisionResult>;
-export function deployRpc2JurisdictionStack(config: OrchestratorJurisdictionsConfig): Promise<void>;
-export async function deployRpc2JurisdictionStack(config: OrchestratorJurisdictionsConfig): Promise<void | PrimaryRpcProvisionResult> {
+export function deploySecondaryJurisdictionStacks(config: OrchestratorJurisdictionsConfig): Promise<void>;
+export async function deploySecondaryJurisdictionStacks(config: OrchestratorJurisdictionsConfig): Promise<void | PrimaryRpcProvisionResult> {
   if (config.attachExisting) return attachExistingRpcStack(config, config.attachExisting, 'tron');
-  if (!config.rpc2Url) return;
+  // One after another: each one rewrites the same file.
+  for (const slot of secondaryRpcSlots(config.rpcUrls)) await deploySecondaryStack(config, slot, String(config.rpcUrls[slot]));
+}
+
+const deploySecondaryStack = async (config: OrchestratorJurisdictionsConfig, slot: number, rpcUrl: string): Promise<void> => {
   const startedAt = Date.now();
   const current: ShardJurisdictionsFile = existsSync(config.shardJurisdictionsPath)
     ? parseShardJurisdictions(
@@ -603,82 +594,75 @@ export async function deployRpc2JurisdictionStack(config: OrchestratorJurisdicti
       )
     : {};
   const jurisdictions = current.jurisdictions ?? {};
-  const existing = jurisdictions['tron'];
-  const nativeTron = existing?.mode === 'tron';
-  if (nativeTron) {
-    if (existing.chainId === undefined) throw new Error('RPC2_NATIVE_CHAIN_ID_MISSING');
-    requireCompleteRpcContracts(existing.contracts, 'RPC2_NATIVE_CONFIGURED');
-    requireEntityRegistryDeploymentBlock(existing.entityRegistryDeploymentBlock, 'RPC2_NATIVE_CONFIGURED');
-    requirePersistedTokenRegistry(existing['tokenRegistry'], 'RPC2_NATIVE_CONFIGURED_TOKEN_REGISTRY');
+  const configured = Object.entries(jurisdictions).find(([, entry]) => rpcSlotOf(entry.rpc, config.rpcUrls) === slot)?.[1];
+  const keepsChain = configured !== undefined && keepsItsChain(configured);
+  if (keepsChain) {
+    if (configured.chainId === undefined) throw new Error(`RPC${slot}_NATIVE_CHAIN_ID_MISSING`);
+    requireCompleteRpcContracts(configured.contracts, `RPC${slot}_NATIVE_CONFIGURED`);
+    requireEntityRegistryDeploymentBlock(configured.entityRegistryDeploymentBlock, `RPC${slot}_NATIVE_CONFIGURED`);
+    requirePersistedTokenRegistry(configured['tokenRegistry'], `RPC${slot}_NATIVE_CONFIGURED_TOKEN_REGISTRY`);
   }
-  const chainId = await readRpcChainId(config.rpc2Url);
-  const primary = selectPrimaryHubJurisdiction(current, config);
-  if (!primary) throw new Error('RPC2_PRIMARY_JURISDICTION_UNRESOLVED');
+  const chainId = await readRpcChainId(rpcUrl);
+  const primary = selectPrimaryHubJurisdiction(current, config.rpcUrls);
+  if (!primary) throw new Error(`RPC${slot}_PRIMARY_JURISDICTION_UNRESOLVED`);
+  const [key, existing] = entryOfSlot(current, config.rpcUrls, slot);
   const primaryJurisdiction = jurisdictions[primary.key];
   const primaryChainId = Number(primaryJurisdiction?.chainId);
   if (!Number.isSafeInteger(primaryChainId) || primaryChainId <= 0) {
-    throw new Error(`RPC2_PRIMARY_CHAIN_ID_INVALID:${String(primaryJurisdiction?.chainId)}`);
+    throw new Error(`RPC${slot}_PRIMARY_CHAIN_ID_INVALID:${String(primaryJurisdiction?.chainId)}`);
   }
-  if (primaryChainId === chainId) {
-    throw new Error(`RPC2_STACK_DOMAIN_COLLISION:chainId=${chainId}`);
+  // A signature names only the chain, so two networks with one number would accept each other's.
+  if (Object.entries(jurisdictions).some(([other, entry]) => other !== key && entry.chainId === chainId)) {
+    throw new Error(`RPC${slot}_STACK_DOMAIN_COLLISION:chainId=${chainId}`);
   }
-  if (existing?.chainId !== undefined && Number(existing.chainId) !== chainId) {
-    throw new Error(`RPC2_CHAIN_ID_MISMATCH:configured=${String(existing.chainId)}:actual=${chainId}`);
+  if (existing.chainId !== undefined && Number(existing.chainId) !== chainId) {
+    throw new Error(`RPC${slot}_CHAIN_ID_MISMATCH:configured=${String(existing.chainId)}:actual=${chainId}`);
   }
-  const missingCode = await findMissingRpcContractCode(config.rpc2Url, existing?.contracts);
+  const missingCode = await findMissingRpcContractCode(rpcUrl, existing.contracts);
   if (missingCode.length !== 0 && missingCode.length !== REQUIRED_RPC_CONTRACT_KEYS.length) {
-    throw new Error(`RPC2_PARTIAL_STACK_CORRUPTION:${missingCode.join(',')}`);
+    throw new Error(`RPC${slot}_PARTIAL_STACK_CORRUPTION:${missingCode.join(',')}`);
   }
-  if (nativeTron && missingCode.length > 0) {
-    throw new Error(`RPC2_NATIVE_STACK_CODE_MISSING:${missingCode.join(',')}`);
+  if (keepsChain && missingCode.length > 0) {
+    throw new Error(`RPC${slot}_NATIVE_STACK_CODE_MISSING:${missingCode.join(',')}`);
   }
   const provisioned = missingCode.length === 0
     ? {
-        contracts: requireCompleteRpcContracts(existing?.contracts, 'RPC2_CONFIGURED'),
-        entityRegistryDeploymentBlock: existing?.entityRegistryDeploymentBlock === undefined
+        contracts: requireCompleteRpcContracts(existing.contracts, `RPC${slot}_CONFIGURED`),
+        entityRegistryDeploymentBlock: existing.entityRegistryDeploymentBlock === undefined
           ? await findRpcContractDeploymentBlock(
-              config.rpc2Url,
-              String(existing?.contracts?.entityRegistry || ''),
-              'RPC2_ENTITY_REGISTRY_DEPLOYMENT',
+              rpcUrl,
+              String(existing.contracts?.entityRegistry || ''),
+              `RPC${slot}_ENTITY_REGISTRY_DEPLOYMENT`,
             )
           : requireEntityRegistryDeploymentBlock(
               existing.entityRegistryDeploymentBlock,
-              'RPC2_CONFIGURED',
+              `RPC${slot}_CONFIGURED`,
             ),
         tokenRegistry: requirePersistedTokenRegistry(
-          existing?.['tokenRegistry'],
-          'RPC2_CONFIGURED_TOKEN_REGISTRY',
+          existing['tokenRegistry'],
+          `RPC${slot}_CONFIGURED_TOKEN_REGISTRY`,
         ),
       }
-    : await deployRpcStack(config.rpc2Url, chainId);
+    : await deployRpcStack(rpcUrl, chainId);
   const { contracts, entityRegistryDeploymentBlock, tokenRegistry } = provisioned;
   const tokens = 'tokens' in provisioned ? provisioned.tokens : undefined;
-  await assertCanonicalRpcContractStack(config.rpc2Url, contracts, 'RPC2', 2_000, nativeTron ? 'tron' : 'rpc');
+  await assertCanonicalRpcContractStack(rpcUrl, contracts, `RPC${slot}`, 2_000, existing.mode === 'tron' ? 'tron' : 'rpc');
   const primaryContracts = requireCompleteRpcContracts(
     jurisdictions[primary.key]?.contracts as RpcContractAddresses | undefined,
-    'RPC2_PRIMARY_CONFIGURED',
+    `RPC${slot}_PRIMARY_CONFIGURED`,
   );
-  if (!nativeTron) assertDeterministicRpcStackAddresses(primaryContracts, contracts);
+  if (!keepsChain) assertDeterministicRpcStackAddresses(primaryContracts, contracts);
   const updatedAt = new Date().toISOString();
-  jurisdictions['tron'] = {
-    ...(jurisdictions['tron'] ?? {}),
-    name: nativeTron ? String(existing.name || 'Tron') : 'Tron',
+  jurisdictions[key] = {
+    ...existing,
     chainId,
     entityRegistryDeploymentBlock,
     tokenRegistry,
     ...(tokens ? { tokens } : {}),
-    rpc: toPublicRpcUrl(config.rpc2Url, '/rpc2'),
-    blockTimeMs: nativeTron ? 3_000 : LOCAL_TESTNET_BLOCK_TIME_MS,
-    explorer: '',
-    currency: 'TRX',
+    rpc: rpcPublicPath(slot),
+    ...(keepsChain ? {} : { blockTimeMs: LOCAL_TESTNET_BLOCK_TIME_MS }),
     status: 'active',
-    description: nativeTron
-      ? 'Native TVM jurisdiction with verified configured contracts'
-      : 'Second local EVM chain used to simulate Tron cross-jurisdiction swaps',
-    contracts: {
-      ...(jurisdictions['tron']?.contracts ?? {}),
-      ...contracts,
-    },
+    contracts: { ...existing.contracts, ...contracts },
   };
   const nextPayload: ShardJurisdictionsFile = {
     version: String(current.version || '').trim() || '1',
@@ -695,10 +679,10 @@ export async function deployRpc2JurisdictionStack(config: OrchestratorJurisdicti
   nextPayload['networkVersion'] = networkVersion;
   writeJurisdictionsFileAtomic(config.shardJurisdictionsPath, formatJurisdictionsFile(nextPayload));
   console.log(
-    `RPC2_JURISDICTION_READY chainId=${chainId} rpc=${config.rpc2Url} ` +
+    `RPC${slot}_JURISDICTION_READY key=${key} chainId=${chainId} rpc=${rpcUrl} ` +
     `deployed=${missingCode.length > 0 ? 'yes' : 'no'} ms=${Date.now() - startedAt}`,
   );
-}
+};
 
 const assertPublicActiveRpcDeploymentMetadata = (
   key: string,
@@ -793,10 +777,10 @@ export const isolateEphemeralJurisdictions = (
   raw: string,
 ): string => {
   const payload = parseShardJurisdictions(raw, 'EPHEMERAL_JURISDICTIONS_INVALID');
-  const primary = selectPrimaryHubJurisdiction(payload, config);
+  const primary = selectPrimaryHubJurisdiction(payload, config.rpcUrls);
   if (!primary) throw new Error('EPHEMERAL_PRIMARY_JURISDICTION_UNRESOLVED');
   for (const [key, jurisdiction] of Object.entries(payload.jurisdictions ?? {})) {
-    if (key === primary.key || isRpc2Jurisdiction(config, key, jurisdiction)) continue;
+    if (key === primary.key || config.rpcUrls[rpcSlotOf(jurisdiction.rpc, config.rpcUrls) ?? 0]) continue;
     if (String(jurisdiction['status'] ?? 'active').trim().toLowerCase() === 'active') {
       jurisdiction['status'] = 'pending';
     }

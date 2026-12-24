@@ -5,19 +5,21 @@ import { readFileSync } from 'node:fs';
 
 import { toPublicJurisdictionsPayload } from '../../../node/orchestrator/j-select/jurisdictions';
 import { selectPrimaryHubJurisdiction } from '../../../node/orchestrator/j-select/jurisdiction-select';
-import { resolveRpcProxyIndex } from '../../../node/orchestrator/proxy';
+import { rpcSlotOfPublicPath } from '../../../node/orchestrator/j-select/rpc-slots';
 
 describe('orchestrator public RPC routes', () => {
   test('accepts exact public RPC proxy paths for rpc through rpc8', () => {
-    expect(resolveRpcProxyIndex('/rpc')).toBe(1);
-    expect(resolveRpcProxyIndex('/api/rpc')).toBeNull();
+    expect(rpcSlotOfPublicPath('/rpc')).toBe(1);
+    expect(rpcSlotOfPublicPath('/api/rpc')).toBeNull();
     for (let index = 2; index <= 8; index += 1) {
-      expect(resolveRpcProxyIndex(`/rpc${index}`)).toBe(index);
-      expect(resolveRpcProxyIndex(`/api/rpc${index}`)).toBeNull();
+      expect(rpcSlotOfPublicPath(`/rpc${index}`)).toBe(index);
+      expect(rpcSlotOfPublicPath(`/api/rpc${index}`)).toBeNull();
     }
-    expect(resolveRpcProxyIndex('/rpc1')).toBeNull();
-    expect(resolveRpcProxyIndex('/rpc9')).toBeNull();
-    expect(resolveRpcProxyIndex('/rpc2/unsafe')).toBeNull();
+    expect(rpcSlotOfPublicPath('/rpc1')).toBeNull();
+    // The list has no last place.
+    expect(rpcSlotOfPublicPath('/rpc1000')).toBe(1_000);
+    for (const path of ['/rpc0', '/rpc02', '/rpc-2']) expect(rpcSlotOfPublicPath(path)).toBeNull();
+    expect(rpcSlotOfPublicPath('/rpc2/unsafe')).toBeNull();
   });
 
   test('publishes loopback jurisdictions through same-origin rpc slots', () => {
@@ -29,7 +31,6 @@ describe('orchestrator public RPC routes', () => {
     };
     const payload = JSON.parse(toPublicJurisdictionsPayload({
       shardJurisdictionsPath: '/tmp/unused-jurisdictions.json',
-      rpc2Url: 'http://127.0.0.1:8546',
       ephemeralTestnet: true,
       rpcUrls: {
         1: 'http://127.0.0.1:8545',
@@ -93,7 +94,6 @@ describe('orchestrator public RPC routes', () => {
 
   const config = {
     shardJurisdictionsPath: '/tmp/unused-jurisdictions.json',
-    rpc2Url: 'http://127.0.0.1:8546',
     rpcUrls: { 1: 'http://127.0.0.1:20740', 2: 'http://127.0.0.1:8546' },
   };
   const publishRpc = (rpc: string) => JSON.parse(toPublicJurisdictionsPayload(config,
@@ -140,14 +140,13 @@ describe('orchestrator public RPC routes', () => {
   test('rejects malformed jurisdiction JSON instead of publishing it verbatim', () => {
     expect(() => toPublicJurisdictionsPayload({
       shardJurisdictionsPath: '/tmp/unused-jurisdictions.json',
-      rpc2Url: '',
+      rpcUrls: {},
     }, '{')).toThrow('PUBLIC_JURISDICTIONS_JSON_INVALID');
   });
 
   test('rejects an active RPC stack without exact EntityRegistry deployment metadata', () => {
     const config = {
       shardJurisdictionsPath: '/tmp/unused-jurisdictions.json',
-      rpc2Url: '',
       rpcUrls: { 1: 'http://127.0.0.1:8545' },
     };
     const jurisdiction = {
@@ -202,7 +201,6 @@ describe('orchestrator public RPC routes', () => {
   test('rejects every nonempty partial or malformed active RPC contract stack', () => {
     const config = {
       shardJurisdictionsPath: '/tmp/unused-jurisdictions.json',
-      rpc2Url: '',
       rpcUrls: { 1: 'http://127.0.0.1:8545' },
     };
     const base = {
@@ -257,7 +255,7 @@ describe('orchestrator public RPC routes', () => {
           contracts: { depository: '0x5', entityRegistry: '0x6' },
         },
       },
-    }, { rpc2Url: 'http://127.0.0.1:8546' });
+    }, { 2: 'http://127.0.0.1:8546' });
 
     expect(primary).toEqual({
       key: 'base',
@@ -271,7 +269,7 @@ describe('orchestrator public RPC routes', () => {
 
 test('native aggregate metadata publishes the same-origin REST route without exposing direct node hosts', () => {
   const payload = JSON.parse(toPublicJurisdictionsPayload({
-    shardJurisdictionsPath: '/tmp/native-shard.json', rpc2Url: '',
+    shardJurisdictionsPath: '/tmp/native-shard.json',
     rpcUrls: { 1: 'http://127.0.0.1:18545/jsonrpc' },
   }, safeStringify({ version: '1', jurisdictions: { native: {
     name: 'Native TVM', status: 'active', mode: 'tron', chainId: 2414086651,
@@ -303,7 +301,7 @@ test('native aggregate proxy uses its selected shard and the shared bounded HTTP
     // common byte limit. No RPC is sent for an oversized client request.
     const response = await proxyNativeRest(new Request('http://localhost/api/tron/2414086651/walletsolidity/getnowblock', {
       method: 'POST', headers: { 'content-length': String(300 * 1024) }, body: '{}',
-    }), {}, { shardJurisdictionsPath, rpc2Url: '' });
+    }), {}, { shardJurisdictionsPath, rpcUrls: {} });
     expect(response.status).toBe(413);
     expect(await response.json()).toEqual({ error: 'RPC_PROXY_REQUEST_TOO_LARGE' });
   } finally { rmSync(dir, { recursive: true }); }

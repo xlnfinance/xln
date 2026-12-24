@@ -133,7 +133,7 @@ const resolvePrimaryCustodyJurisdictionId = async (): Promise<string> => {
   const response = await fetch(apiUrl('/api/jurisdictions'), { cache: 'no-store' });
   if (!response.ok) throw new Error(`E2E_CUSTODY_JURISDICTIONS_HTTP_${response.status}`);
   const primary = selectPrimaryHubJurisdiction(await response.json(), {
-    rpc2Url: process.env.E2E_ANVIL_RPC2 ?? process.env.RPC_TRON ?? '',
+    2: process.env.E2E_ANVIL_RPC2 ?? process.env.RPC_TRON ?? '',
   });
   if (!primary?.key) throw new Error('E2E_CUSTODY_PRIMARY_JURISDICTION_MISSING');
   return primary.key;

@@ -14,7 +14,7 @@ import {
 import { evaluateBootstrapProgressDeadline } from './bootstrap-progress-deadline';
 import { findMissingRpcContractCode, type RpcContractAddresses } from './contract-readiness';
 import {
-  hasShardRpc2Jurisdiction,
+  hasSecondaryJurisdictions,
   readShardJurisdictions,
   resolvePrimaryHubJurisdiction,
   type OrchestratorJurisdictionsConfig,
@@ -23,7 +23,7 @@ import { evaluateHubBaselineDeadlines, type HubBaselineProgressState } from '../
 import { createBaselineWaitReporter, openDirectHubPairCount } from '../health/orchestrator-health-support';
 
 type ReadinessWaitDeps = Readonly<{
-  args: Pick<Args, 'mmEnabled' | 'rpcUrl' | 'rpc2Url'>;
+  args: Pick<Args, 'mmEnabled' | 'rpcUrl'>;
   jurisdictionsConfig: OrchestratorJurisdictionsConfig;
   hubChildren: readonly HubChild[];
   marketMakerChild: MarketMakerChild;
@@ -230,7 +230,7 @@ const waitForShardJurisdictions = async (deps: ReadinessWaitDeps, child: HubChil
   let progress = { signature: '', lastProgressAt: Date.now() };
   let lastStatus: Record<string, unknown> = {};
   while (true) {
-    const hasRpc2 = !args.rpc2Url || hasShardRpc2Jurisdiction(jurisdictionsConfig);
+    const hasSecondary = hasSecondaryJurisdictions(jurisdictionsConfig);
     const primary = resolvePrimaryHubJurisdiction(jurisdictionsConfig);
     let contracts: RpcContractAddresses | null = null;
     if (primary) {
@@ -267,8 +267,8 @@ const waitForShardJurisdictions = async (deps: ReadinessWaitDeps, child: HubChil
       }
     }
     missingCode = [...missingCode].sort(compareStableText);
-    lastStatus = { hasRpc2, primary: primary?.key ?? null, missingCode, probeError };
-    if (hasRpc2 && missingCode.length === 0 && !probeError) {
+    lastStatus = { hasSecondary, primary: primary?.key ?? null, missingCode, probeError };
+    if (hasSecondary && missingCode.length === 0 && !probeError) {
       return;
     }
     if (!child.recoveryInProgress && (child.proc?.exitCode !== null || child.proc?.signalCode !== null)) {
@@ -277,7 +277,7 @@ const waitForShardJurisdictions = async (deps: ReadinessWaitDeps, child: HubChil
       );
     }
     const signature = safeStringify({
-      hasRpc2,
+      hasSecondary,
       primary: primary?.key ?? null,
       missingCode,
     });

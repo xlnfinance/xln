@@ -128,7 +128,7 @@ import { buildPublicMarketMakerHealth } from './market-maker/health/market-maker
 import { buildPublicHubDiscoveryPayload, shareHubListing } from './hub/public-discovery';
 import { handleResetHttpRequest } from './server/reset-http';
 import {
-  deployRpc2JurisdictionStack,
+  deploySecondaryJurisdictionStacks,
   provisionPrimaryRpcJurisdictionStack,
   readShardJurisdictions,
   resetLocalAnvilChains,
@@ -138,7 +138,8 @@ import {
   toPublicJurisdictionsPayload,
   type OrchestratorJurisdictionsConfig,
 } from './j-select/jurisdictions';
-import { createOrchestratorProxyHandlers, proxyNativeRest, resolveRpcProxyIndex } from './proxy';
+import { rpcSlotOfPublicPath, rpcUrlEnv, rpcUrlFlag, secondaryRpcSlots } from './j-select/rpc-slots';
+import { createOrchestratorProxyHandlers, proxyNativeRest } from './proxy';
 import { createHubApiRoutes } from './hub/hub-api-routes';
 import { maybeHandleOrchestratorDebugApi } from './debug-api';
 import { areHubChildrenReady } from './hub/hub-mesh-readiness';
@@ -258,7 +259,6 @@ const managedRuntimeLeases = createManagedRuntimeLeaseManager({
 });
 const jurisdictionsConfig: OrchestratorJurisdictionsConfig = {
   shardJurisdictionsPath,
-  rpc2Url: args.rpc2Url,
   rpcUrls: args.rpcUrls,
   // Reset authority and network isolation are different capabilities. Dev is
   // resettable but must still expose configured public jurisdictions.
@@ -1054,24 +1054,11 @@ const handleUnexpectedMarketMakerFailure = (
   });
 };
 
-const buildSecondaryRpcArgs = (): string[] => {
-  const result: string[] = [];
-  for (let index = 2; index <= 8; index += 1) {
-    const url = args.rpcUrls[index];
-    if (url) result.push(`--rpc${index}-url`, url);
-  }
-  return result;
-};
+const buildSecondaryRpcArgs = (): string[] =>
+  secondaryRpcSlots(args.rpcUrls).flatMap(slot => [rpcUrlFlag(slot), String(args.rpcUrls[slot])]);
 
-const buildRpcChildEnv = (): Record<string, string> => {
-  const result: Record<string, string> = {};
-  for (let index = 1; index <= 8; index += 1) {
-    const url = args.rpcUrls[index];
-    if (!url) continue;
-    result[index === 1 ? 'ANVIL_RPC' : `ANVIL_RPC${index}`] = url;
-  }
-  return result;
-};
+const buildRpcChildEnv = (): Record<string, string> =>
+  Object.fromEntries([1, ...secondaryRpcSlots(args.rpcUrls)].map(slot => [rpcUrlEnv(slot), String(args.rpcUrls[slot])]));
 
 const resetSupervisedChildForSpawn = (child: HubChild | MarketMakerChild): void => {
   child.startedAt = Date.now();
@@ -1498,7 +1485,7 @@ const prepareTestnetState = async (preserveState: boolean): Promise<void> => {
   if (!preserveState && process.env['USE_ANVIL'] === 'true') {
     await resetLocalAnvilChains(jurisdictionsConfig);
     meshLog.info('local_anvil.reset_complete', {
-      rpcUrls: Object.values(jurisdictionsConfig.rpcUrls ?? {}).filter(Boolean).length,
+      rpcUrls: Object.values(jurisdictionsConfig.rpcUrls).filter(Boolean).length,
     });
   }
   if (preserveState) {
@@ -1520,7 +1507,7 @@ const prepareTestnetState = async (preserveState: boolean): Promise<void> => {
       deployed: primaryProvision.deployed,
       jurisdiction: primaryProvision.key,
     });
-    await deployRpc2JurisdictionStack(jurisdictionsConfig);
+    await deploySecondaryJurisdictionStacks(jurisdictionsConfig);
     syncCanonicalJurisdictionsFromShard(jurisdictionsConfig);
   }
 };
@@ -1529,7 +1516,7 @@ const prepareTestnetState = async (preserveState: boolean): Promise<void> => {
 const verifyAttachedChains = async (attachExisting: NonNullable<OrchestratorJurisdictionsConfig['attachExisting']>): Promise<void> => {
   const stacks = await Promise.all([
     provisionPrimaryRpcJurisdictionStack(jurisdictionsConfig),
-    deployRpc2JurisdictionStack({ ...jurisdictionsConfig, attachExisting }),
+    deploySecondaryJurisdictionStacks({ ...jurisdictionsConfig, attachExisting }),
   ]);
   attachedChainIds = stacks.map(stack => stack.chainId);
   meshLog.info('attached_chains.verified', { chainIds: attachedChainIds });
@@ -1903,7 +1890,7 @@ const server = Bun.serve<OrchestratorWebSocket['data']>({
     if (assistantResponse) return assistantResponse;
 
     if (pathname.startsWith('/api/tron/')) return await proxyNativeRest(request, headers, jurisdictionsConfig);
-    const rpcProxyIndex = resolveRpcProxyIndex(pathname);
+    const rpcProxyIndex = rpcSlotOfPublicPath(pathname);
     if (rpcProxyIndex !== null && request.method === 'POST') {
       return await proxyRpc(request, args.rpcUrls[rpcProxyIndex] || '', operatorAuthorized);
     }

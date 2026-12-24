@@ -13,7 +13,6 @@ export type HubNodeArgs = {
   apiPort: number;
   directWsUrl: string;
   rpcUrl: string;
-  rpc2Url: string;
   rpcUrls: Record<number, string>;
   hubIdentitiesJson: string;
   supportPeerIdentitiesJson: string;

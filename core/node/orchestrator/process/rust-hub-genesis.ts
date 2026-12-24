@@ -1,3 +1,4 @@
+import { rpcSlotOfLocalPath } from '../j-select/rpc-slots';
 import { decodeUsdReferenceTokens } from '../../../jurisdiction/adapter/kernel/jurisdiction-loader';
 import { verifyUsdReferenceTokens } from '../../../jurisdiction/machine/config/usd-reference-rate';
 import { deriveManagedEntityIdentity } from '../daemon-control';
@@ -34,12 +35,11 @@ const requireAddress = (value: unknown, code: string): string => {
 
 const resolveRpcUrl = (raw: unknown, rpcUrls: Readonly<Record<number, string>>): string => {
   const value = String(raw || '').trim();
-  const match = /^\/(?:api\/)?rpc([2-8])?$/.exec(value);
-  if (!match) {
+  const index = rpcSlotOfLocalPath(value);
+  if (index === null) {
     new URL(value);
     return value;
   }
-  const index = match[1] ? Number(match[1]) : 1;
   const resolved = String(rpcUrls[index] || '').trim();
   if (!resolved) throw new Error(`RUST_HUB_GENESIS_RPC_MISSING:${String(index)}`);
   new URL(resolved);

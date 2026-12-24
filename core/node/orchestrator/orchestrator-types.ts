@@ -20,7 +20,6 @@ export type Args = {
   nodeApiPortBase: number;
   nodePublicPortBase: number;
   rpcUrl: string;
-  rpc2Url: string;
   rpcUrls: Record<number, string>;
   dbRoot: string;
   mmEnabled: boolean;

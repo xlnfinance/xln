@@ -39,7 +39,6 @@ const CORS_JSON_HEADERS = {
   'content-type': 'application/json',
 };
 
-const MAX_RPC_PROXY_INDEX = 8;
 const DEFAULT_RPC_PROXY_TIMEOUT_MS = 5_000;
 const DEFAULT_HUB_API_PROXY_TIMEOUT_MS = 5_000;
 const DEFAULT_HUB_FAUCET_PROXY_TIMEOUT_MS = 30_000;
@@ -122,14 +121,6 @@ export const fetchTextWithTimeout = async (
   } finally {
     clearTimeout(timeoutHandle);
   }
-};
-
-export const resolveRpcProxyIndex = (pathname: string): number | null => {
-  const match = String(pathname || '').match(/^\/rpc([2-8])?$/);
-  if (!match) return null;
-  if (!match[1]) return 1;
-  const index = Number(match[1]);
-  return Number.isInteger(index) && index >= 2 && index <= MAX_RPC_PROXY_INDEX ? index : null;
 };
 
 const proxyRpc = async (

@@ -7,7 +7,7 @@ import { safeStringify } from '../../../protocol/serialization';
 import { STACK_ARTIFACTS, checkRuntimeSize } from '../../../jurisdiction/adapter/stack-manager/artifacts';
 import { ensureNativeContractArtifacts } from '../../fixtures/jurisdiction/native-contract-artifacts';
 import {
-  deployRpc2JurisdictionStack, provisionPrimaryRpcJurisdictionStack,
+  deploySecondaryJurisdictionStacks, provisionPrimaryRpcJurisdictionStack,
   readShardJurisdictions, resetLocalAnvilChains, seedShardJurisdictions, syncCanonicalJurisdictionsFromShard,
 } from '../../../node/orchestrator/j-select/jurisdictions';
 import {
@@ -192,7 +192,7 @@ test('attach-existing verifies both operator graphs without provisioning, resett
   const evm = canonicalRpcFixture('rpc', 1, addresses);
   const native = canonicalRpcFixture('tron', 728126428, nativeContracts);
   const dir = mkdtempSync(join(tmpdir(), 'xln-attach-existing-'));
-  const config = { shardJurisdictionsPath: join(dir, 'record.json'), rpcUrls: { 1: evm.url }, rpc2Url: native.url,
+  const config = { shardJurisdictionsPath: join(dir, 'record.json'), rpcUrls: { 1: evm.url, 2: native.url },
     attachExisting: { primaryKey: 'ethereum-mainnet', nativeKey: 'tron-mainnet' } };
   const primary = { status: 'active', mode: 'rpc', chainId: 1, entityRegistryDeploymentBlock: 123, contracts: addresses };
   const secondary = { status: 'active', mode: 'tron', chainId: 728126428, tronFullHost: 'https://unused.invalid',
@@ -206,7 +206,7 @@ test('attach-existing verifies both operator graphs without provisioning, resett
     expect(() => syncCanonicalJurisdictionsFromShard(config)).toThrow('ATTACH_EXISTING_SYNC_FORBIDDEN');
     for (const [fixture, prepare, key, entry] of [
       [evm, provisionPrimaryRpcJurisdictionStack, 'ethereum-mainnet', primary],
-      [native, deployRpc2JurisdictionStack, 'tron-mainnet', secondary],
+      [native, deploySecondaryJurisdictionStacks, 'tron-mainnet', secondary],
     ] as const) {
       // A provider that refuses for now must not end a start. A refusal for good ends it at the first request.
       fixture.gate.refuse = everyOtherRequestLater();
@@ -217,7 +217,7 @@ test('attach-existing verifies both operator graphs without provisioning, resett
       await expect(prepare(config)).rejects.toThrow('RPC_CHAIN_ID_HTTP_401');
       expect(refused).toBe(1);
       fixture.gate.refuse = () => null;
-      const reversed = { ...config, rpcUrls: { 1: native.url }, rpc2Url: evm.url };
+      const reversed = { ...config, rpcUrls: { 1: native.url, 2: evm.url } };
       await expect(prepare(reversed)).rejects.toThrow('ATTACH_EXISTING_CHAIN_ID_MISMATCH');
       for (const [library, byte] of [
         ['hankoVerifier', '66'], ['depositoryOps', '55'], ['hashLadderRegistry', '77'],
@@ -239,7 +239,7 @@ test('attach-existing verifies both operator graphs without provisioning, resett
       'ethereum-mainnet': primary, 'tron-mainnet': { ...secondary, status: 'pending' },
     } }));
     await expect(provisionPrimaryRpcJurisdictionStack(config)).rejects.toThrow('ATTACH_EXISTING_JURISDICTION_PAIR_INVALID');
-    await expect(deployRpc2JurisdictionStack(config)).rejects.toThrow('ATTACH_EXISTING_JURISDICTION_PAIR_INVALID');
+    await expect(deploySecondaryJurisdictionStacks(config)).rejects.toThrow('ATTACH_EXISTING_JURISDICTION_PAIR_INVALID');
   } finally {
     await Promise.all([evm.server.stop(true), native.server.stop(true)]);
     rmSync(dir, { recursive: true, force: true });

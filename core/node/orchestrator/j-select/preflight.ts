@@ -3,7 +3,7 @@ import { ethers } from 'ethers';
 import { providers } from 'tronweb';
 import { readBoundTronSolidHeader } from '../../../jurisdiction/adapter/operations/tron-authority';
 import { retryLater } from '../bootstrap/contract-readiness';
-import { deployRpc2JurisdictionStack, provisionPrimaryRpcJurisdictionStack } from './jurisdictions';
+import { deploySecondaryJurisdictionStacks, provisionPrimaryRpcJurisdictionStack } from './jurisdictions';
 import { readOperatorPair } from './operator-pair';
 
 export async function runJurisdictionPreflight(args: string[]) {
@@ -16,10 +16,10 @@ export async function runJurisdictionPreflight(args: string[]) {
   const full = pair.tronFullHost;
   const solidity = pair.tronSolidityHost;
 
-  const config = { shardJurisdictionsPath: path, rpcUrls: { 1: evmRpc }, rpc2Url: nativeRpc,
+  const config = { shardJurisdictionsPath: path, rpcUrls: { 1: evmRpc, 2: nativeRpc },
     attachExisting: { primaryKey, nativeKey, recordText } };
   const evm = await provisionPrimaryRpcJurisdictionStack(config);
-  const tron = await deployRpc2JurisdictionStack(config);
+  const tron = await deploySecondaryJurisdictionStacks(config);
 
   const timeoutMs = 5_000;
   const request = new ethers.FetchRequest(nativeRpc);

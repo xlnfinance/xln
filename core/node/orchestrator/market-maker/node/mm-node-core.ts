@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 
+import { readRpcUrls, rpcSlotOfLocalPath } from '../../j-select/rpc-slots';
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { keccak256, toUtf8Bytes } from 'ethers';
@@ -105,7 +106,6 @@ type Args = {
   apiPort: number;
   directWsUrl: string;
   rpcUrl: string;
-  rpc2Url: string;
   rpcUrls: Record<number, string>;
   hubIdentities: ConfiguredPeerIdentity[];
   dbPath: string;
@@ -411,29 +411,12 @@ const argsRaw = process.argv.slice(2);
 const getArg = (name: string, defaultValue = ''): string =>
   readCliOption(argsRaw, name, defaultValue);
 
-const readRpcUrls = (): Record<number, string> => {
-  const urls: Record<number, string> = {};
-  for (let index = 1; index <= 8; index += 1) {
-    const flag = index === 1 ? '--rpc-url' : `--rpc${index}-url`;
-    const envName = index === 1 ? 'ANVIL_RPC' : `ANVIL_RPC${index}`;
-    const defaultRpcUrl =
-      index === 1
-        ? process.env['ANVIL_RPC'] || ''
-        : process.env[envName] || '';
-    urls[index] = getArg(
-      flag,
-      index === 2 ? process.env['ANVIL_RPC2'] || process.env['RPC_TRON'] || defaultRpcUrl : defaultRpcUrl,
-    );
-  }
-  return urls;
-};
-
 const parseArgs = (): Args => {
   const apiPort = Number(getArg('--api-port', '0'));
   if (!Number.isFinite(apiPort) || apiPort <= 0) {
     throw new Error(`Invalid --api-port: ${String(apiPort)}`);
   }
-  const rpcUrls = readRpcUrls();
+  const rpcUrls = readRpcUrls(argsRaw, process.env, getArg);
   const childSecrets = readInheritedChildSecrets();
   const radapterAuthSeed = resolveChildSecret(
     childSecrets,
@@ -458,7 +441,6 @@ const parseArgs = (): Args => {
     apiPort,
     directWsUrl: getArg('--direct-ws-url', ''),
     rpcUrl: rpcUrls[1] || '',
-    rpc2Url: rpcUrls[2] || '',
     rpcUrls,
     hubIdentities,
     dbPath: getArg('--db-path', ''),
@@ -475,7 +457,6 @@ const defaultArgsForImport = (): Args => ({
   apiPort: 0,
   directWsUrl: '',
   rpcUrl: '',
-  rpc2Url: '',
   rpcUrls: {},
   hubIdentities: [],
   dbPath: '',
@@ -502,12 +483,8 @@ export const activateMarketMakerProcessArgs = (): void => {
 export const resolveLocalApiUrl = (value: string): string => {
   const raw = String(value || '').trim();
   if (!raw.startsWith('/')) return raw;
-  const match = raw.match(/^\/(?:api\/)?rpc([2-8])?(?:\?.*)?$/);
-  if (match) {
-    const index = match[1] ? Number(match[1]) : 1;
-    const rpc = String(resolvedArgs.rpcUrls[index] || '').trim();
-    if (rpc) return rpc;
-  }
+  const rpc = resolvedArgs.rpcUrls[rpcSlotOfLocalPath(raw) ?? 0]?.trim();
+  if (rpc) return rpc;
   return new URL(raw, apiUrl).toString();
 };
 export const JSON_HEADERS = { 'Content-Type': 'application/json' } as const;

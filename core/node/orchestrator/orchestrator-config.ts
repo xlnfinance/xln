@@ -1,4 +1,5 @@
 import { join, resolve } from 'node:path';
+import { isRpcUrlFlag, readRpcUrls } from './j-select/rpc-slots';
 import { isLoopbackUrl, normalizeLoopbackUrl } from '../network/p2p/loopback-url';
 import { readPositiveIntegerEnv } from '../../config/environment';
 import { hasCliFlag, readCliOption } from '../../config/cli';
@@ -48,7 +49,6 @@ export const RELAY_MARKET_MAX_SUBSCRIPTION_CELLS = readPositiveIntegerEnv('XLN_R
 export const RELAY_MARKET_MAX_SUBSCRIPTIONS_PER_IP = readPositiveIntegerEnv('XLN_RELAY_MARKET_MAX_SUBSCRIPTIONS_PER_IP', 8);
 export const CHILD_LOG_RING_MAX = 200;
 export { HUB_COUNT, HUB_NAMES } from '../../config/constants';
-const RPC_PROXY_INDEXES = [1, 2, 3, 4, 5, 6, 7, 8] as const;
 
 const normalizeWsBaseUrl = (raw: string, defaultHost: string, defaultPort: number): string => {
   const defaultValue = `ws://${defaultHost}:${defaultPort}`;
@@ -80,7 +80,6 @@ const normalizeWsUrl = (raw: string, defaultValue: string, label: string): strin
 // Custody's launcher still builds a development daemon, so it stays off here as well.
 const ATTACHED_FORBIDDEN_FLAGS = [
   '--allow-reset', '--defer-initial-reset', '--manual-dispute-hub', '--custody', '--local-growth',
-  ...RPC_PROXY_INDEXES.map(index => index === 1 ? '--rpc-url' : `--rpc${index}-url`),
 ];
 
 /** The pinned record is the only source of chains; a flag that could replace it or clear state stops the start. */
@@ -88,10 +87,11 @@ const readAttachedArgs = (argv: readonly string[], recordPath: string, recordSha
   if (!recordPath && !recordSha256) return null;
   if (!recordPath || !recordSha256) throw new Error('ATTACHED_RECORD_AND_SHA256_REQUIRED');
   const forbidden = ATTACHED_FORBIDDEN_FLAGS.find(flag => argv.some(arg => arg === flag || arg.startsWith(`${flag}=`)));
-  if (forbidden) throw new Error(`ATTACHED_FORBIDDEN_FLAG:${forbidden}`);
+  const address = argv.find(isRpcUrlFlag)?.split('=')[0];
+  if (forbidden ?? address) throw new Error(`ATTACHED_FORBIDDEN_FLAG:${forbidden ?? address}`);
   const attached = { recordPath: resolve(recordPath), recordSha256 };
   const { primary, native } = buildAttachedPlan(attached, process.env);
-  return { attached, rpcUrl: primary.rpc, rpc2Url: native.rpc, rpcUrls: { 1: primary.rpc, 2: native.rpc } };
+  return { attached, rpcUrl: primary.rpc, rpcUrls: { 1: primary.rpc, 2: native.rpc } };
 };
 
 export const parseArgs = (argv: readonly string[] = process.argv.slice(2)): Args => {
@@ -141,16 +141,9 @@ export const parseArgs = (argv: readonly string[] = process.argv.slice(2)): Args
     .map(value => value.trim())
     .filter(Boolean)
     .map(relayAudienceFromWebUrl);
-  const rpcUrls: Record<number, string> = {};
-  for (const index of RPC_PROXY_INDEXES) {
-    const flag = index === 1 ? '--rpc-url' : `--rpc${index}-url`;
-    const envName = index === 1 ? 'ANVIL_RPC' : `ANVIL_RPC${index}`;
-    const defaultRpcUrl = index === 1
-      ? process.env['ANVIL_RPC'] || 'http://localhost:8545'
-      : process.env[envName] || '';
-    const raw = getArg(flag, index === 2 ? (process.env['ANVIL_RPC2'] || process.env['RPC_TRON'] || defaultRpcUrl) : defaultRpcUrl);
-    rpcUrls[index] = raw ? normalizeLoopbackUrl(raw) : '';
-  }
+  const rpcUrls = Object.fromEntries(Object.entries(readRpcUrls(argv, process.env, getArg))
+    .map(([slot, url]) => [slot, url ? normalizeLoopbackUrl(url) : '']));
+  rpcUrls[1] ||= normalizeLoopbackUrl('http://localhost:8545');
   const attached = readAttachedArgs(argv, getArg('--attached-record'), getArg('--attached-record-sha256'));
   const manualDisputeHub = getArg('--manual-dispute-hub', '');
   if (manualDisputeHub && !HUB_NAMES.includes(manualDisputeHub)) {
@@ -164,8 +157,7 @@ export const parseArgs = (argv: readonly string[] = process.argv.slice(2)): Args
     publicWsBaseUrl,
     nodeApiPortBase,
     nodePublicPortBase,
-    rpcUrl: rpcUrls[1] || normalizeLoopbackUrl(getArg('--rpc-url', process.env['ANVIL_RPC'] || 'http://localhost:8545')),
-    rpc2Url: rpcUrls[2] || '',
+    rpcUrl: rpcUrls[1],
     rpcUrls,
     dbRoot: resolve(dbRoot),
     mmEnabled: hasFlag('--mm'),

@@ -1,4 +1,5 @@
 import { deriveSignerAddressSync } from '../../../account/crypto';
+import { rpcSlotOfLocalPath } from '../j-select/rpc-slots';
 import {
   jurisdictionTokenIds,
   requireJurisdictionBlockTimeMs,
@@ -40,12 +41,8 @@ export const createMarketMakerIdentityResolver = (deps: IdentityResolverDeps) =>
   const resolveLocalRpcUrl = (value: string): string => {
     const raw = String(value || '').trim();
     if (!raw.startsWith('/')) return raw;
-    const match = raw.match(/^\/(?:api\/)?rpc([2-8])?(?:\?.*)?$/);
-    if (match) {
-      const index = match[1] ? Number(match[1]) : 1;
-      const rpc = String(deps.args.rpcUrls[index] || '').trim();
-      if (rpc) return rpc;
-    }
+    const rpc = deps.args.rpcUrls[rpcSlotOfLocalPath(raw) ?? 0]?.trim();
+    if (rpc) return rpc;
     return new URL(raw, `http://${deps.args.host}:${deps.marketMakerChild.apiPort}`).toString();
   };
 

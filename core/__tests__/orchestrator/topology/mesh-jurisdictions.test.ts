@@ -154,6 +154,16 @@ test('an unknown RPC cannot inherit a configured chain identity', () => {
   }), () => expect(() => resolveMeshJurisdictionConfig('https://unknown.invalid')).toThrow('MESH_RPC_OVERRIDE_UNMAPPED'));
 });
 
+test('hubs and the market maker walk every running network of the list, whatever its name', () => {
+  withJurisdictions(jurisdictionsDocument({
+    home: stack('Home', '/rpc', `0x${'11'.repeat(20)}`, `0x${'22'.repeat(20)}`),
+    later: stack('Later', '/rpc3', `0x${'33'.repeat(20)}`, `0x${'44'.repeat(20)}`, { status: 'pending' }),
+    ...Object.fromEntries(Array.from({ length: 20 }, (_, index) => [`n${index}`,
+      stack(`Network ${index}`, `/rpc${index + 4}`, `0x${'55'.repeat(20)}`, `0x${'66'.repeat(20)}`)])),
+  }), () => expect(resolveSecondaryJurisdictions('http://127.0.0.1:8545').map(entry => entry.name))
+    .toEqual(Array.from({ length: 20 }, (_, index) => `Network ${index}`)));
+});
+
 test('selected secondary jurisdiction must have the complete deployed stack', () => {
   withJurisdictions(jurisdictionsDocument({
     tron: stack('Tron', '/rpc2', `0x${'11'.repeat(20)}`, `0x${'22'.repeat(20)}`, {

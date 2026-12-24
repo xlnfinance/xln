@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { safeStringify } from '../../../protocol/serialization';
 import {
-  deployRpc2JurisdictionStack,
+  deploySecondaryJurisdictionStacks,
   parseShardJurisdictions,
   resetLocalAnvilChains,
 } from '../../../node/orchestrator/j-select/jurisdictions';
@@ -45,7 +45,7 @@ test('configured native RPC is never sent an Anvil reset', async () => {
     await writeFile(shardJurisdictionsPath, safeStringify({ jurisdictions: { tron: native } }));
     // This real closed socket makes any accidental network call fail. The
     // configured native chain is outside the Anvil reset authority entirely.
-    await resetLocalAnvilChains({ shardJurisdictionsPath, rpc2Url: 'http://127.0.0.1:1' });
+    await resetLocalAnvilChains({ shardJurisdictionsPath, rpcUrls: { 2: 'http://127.0.0.1:1' } });
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -65,8 +65,8 @@ test('native provisioning rejects incomplete operator metadata before any RPC or
       if (!field || !error) throw new Error('NATIVE_PROVISION_CASE_MISSING');
       delete entry[field];
       await writeFile(shardJurisdictionsPath, safeStringify({ jurisdictions: { tron: entry } }));
-      await expect(deployRpc2JurisdictionStack({
-        shardJurisdictionsPath, rpc2Url: 'http://127.0.0.1:1',
+      await expect(deploySecondaryJurisdictionStacks({
+        shardJurisdictionsPath, rpcUrls: { 2: 'http://127.0.0.1:1' },
       })).rejects.toThrow(error);
     }
   } finally {

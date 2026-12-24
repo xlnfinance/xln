@@ -1,4 +1,4 @@
-import { normalizeLoopbackUrl } from '../../network/p2p/loopback-url';
+import { rpcSlotOf, type RpcUrls } from './rpc-slots';
 import type { JurisdictionTransport } from '../../../jurisdiction/adapter/kernel/jurisdiction-loader';
 
 export type HubJurisdictionEntry = Record<string, unknown> & JurisdictionTransport & {
@@ -24,18 +24,9 @@ export type PrimaryHubJurisdiction = {
   entityRegistryAddress?: string;
 };
 
-export const isRpc2Jurisdiction = (
-  config: { rpc2Url?: string },
-  key: string,
-  jurisdiction: HubJurisdictionEntry,
-): boolean => {
-  const normalizedKey = String(key || '').trim().toLowerCase();
-  if (normalizedKey === 'tron' || normalizedKey === 'rpc2' || normalizedKey === 'localhost2') return true;
-  const name = String(jurisdiction.name || '').trim().toLowerCase();
-  if (name.includes('tron')) return true;
-  const rpc = String(jurisdiction.rpc || '').trim();
-  return Boolean(config.rpc2Url && normalizeLoopbackUrl(rpc) === normalizeLoopbackUrl(config.rpc2Url));
-};
+/** The first network is the home of every hub; an entry with a later place is one more network. */
+const isSecondary = (rpcUrls: RpcUrls, jurisdiction: HubJurisdictionEntry): boolean =>
+  (rpcSlotOf(jurisdiction.rpc, rpcUrls) ?? 1) > 1;
 
 const isPendingJurisdiction = (jurisdiction: HubJurisdictionEntry): boolean =>
   String(jurisdiction['status'] || '').trim().toLowerCase() === 'pending';
@@ -58,11 +49,11 @@ const toPrimaryHubJurisdiction = (
 
 export const selectPrimaryHubJurisdiction = (
   payload: unknown,
-  config: { rpc2Url?: string } = {},
+  rpcUrls: RpcUrls = {},
 ): PrimaryHubJurisdiction | null => {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
   const entries = Object.entries((payload as HubJurisdictionsPayload).jurisdictions ?? {});
-  const localEntries = entries.filter(([key, jurisdiction]) => !isRpc2Jurisdiction(config, key, jurisdiction));
+  const localEntries = entries.filter(([, jurisdiction]) => !isSecondary(rpcUrls, jurisdiction));
   const activeLocalEntries = localEntries.filter(([, jurisdiction]) => !isPendingJurisdiction(jurisdiction));
   const match =
     activeLocalEntries.find(([, jurisdiction]) => jurisdiction['primary'] === true)

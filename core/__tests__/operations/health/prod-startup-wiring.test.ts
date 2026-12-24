@@ -596,7 +596,7 @@ describe('production startup wiring', () => {
     expect(orchestratorConfig).toContain(
       "relayUrl: normalizeWsUrl(getArg('--relay-url', process.env['RELAY_URL'] || '')",
     );
-    expect(orchestratorConfig).toContain('const RPC_PROXY_INDEXES = [1, 2, 3, 4, 5, 6, 7, 8] as const;');
+    expect(orchestratorConfig).toContain('readRpcUrls(argv, process.env, getArg)');
     expect(orchestratorConfig).toContain("readPositiveIntegerEnv('XLN_CHILD_HEALTH_TIMEOUT_MS', 30_000)");
     expect(orchestrator).toContain('const relayUrl = args.relayUrl;');
     expect(orchestrator).not.toContain('XLN_MARKET_MAKER_INFO_TIMEOUT_MS');
@@ -708,7 +708,7 @@ describe('production startup wiring', () => {
     expect(readFileSync(join(repoRoot, 'core/node/orchestrator/j-select/jurisdictions.ts'), 'utf8')).toContain(
       'const seedPath = existsSync(canonicalPath) ? canonicalPath : resolveRepoJurisdictionsJsonPath();',
     );
-    expect(orchestrator).toContain('const rpcProxyIndex = resolveRpcProxyIndex(pathname);');
+    expect(orchestrator).toContain('const rpcProxyIndex = rpcSlotOfPublicPath(pathname);');
     expect(orchestrator).toContain(
       "return await proxyRpc(request, args.rpcUrls[rpcProxyIndex] || '', operatorAuthorized);",
     );
@@ -789,7 +789,7 @@ describe('production startup wiring', () => {
     expect(hubNode).not.toContain("pathname === '/api/lending/borrow'");
     expect(hubNode).not.toContain("pathname === '/api/lending/repay'");
     expect(hubNode).toContain("pathname === '/api/lending/state'");
-    expect(hubNode).toContain('const match = raw.match(/^\\/(?:api\\/)?rpc([2-8])?(?:\\?.*)?$/);');
+    expect(hubNode).toContain('resolvedArgs.rpcUrls[rpcSlotOfLocalPath(raw) ?? 0]');
     expect(hubNode).toContain('configuredSupportPeers');
     expect(hubNode).toMatch(
       /parseConfiguredPeerIdentities\(\s*resolvedArgs\.supportPeerIdentitiesJson,\s*'SUPPORT_PEER_IDENTITIES',?\s*\)/,
@@ -860,7 +860,7 @@ describe('production startup wiring', () => {
     expect(hubNode).not.toContain('prewarmSignerLabels');
     expect(hubNode).toContain('if (!hasLiveJAdapterForJurisdiction(env, name)) {');
     expect(orchestrator).not.toContain('creditAmount: MARKET_MAKER_CREDIT_AMOUNT.toString()');
-    expect(mmNode).toContain('const match = raw.match(/^\\/(?:api\\/)?rpc([2-8])?(?:\\?.*)?$/);');
+    expect(mmNode).toContain('resolvedArgs.rpcUrls[rpcSlotOfLocalPath(raw) ?? 0]');
     expect(mmNode).toContain('buildMarketMakerConsensusConfig(signerId, entityJurisdiction)');
     expect(mmNode).toContain('deriveMarketMakerEntityId(signerId, entityJurisdiction)');
     expect(mmNode).toContain('blockTimeMs: requireJurisdictionBlockTimeMs(jurisdiction)');

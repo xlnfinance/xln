@@ -1,3 +1,4 @@
+import { rpcSlotOfLocalPath, rpcSlotOfPublicPath } from '../../../orchestrator/j-select/rpc-slots';
 import { getJurisdictionIdentityRef } from '../../../../jurisdiction/machine/jurisdiction-runtime';
 import { requireBoundaryRecord } from '../../../../protocol/boundary-validation';
 import { selectPredeployedJurisdiction } from './predeployed-jurisdiction';
@@ -25,11 +26,11 @@ export const buildPredeployedRestoreRpcBindings = (
   for (const [slot, rawRpc] of Object.entries(configuredRpcs)) {
     const rpcUrl = rawRpc?.trim();
     if (!rpcUrl) continue;
-    if (!/^[2-8]$/.test(slot)) throw new Error(`PREDEPLOYED_RESTORE_RPC_SLOT_INVALID:${slot}`);
+    if ((rpcSlotOfPublicPath(`/rpc${slot}`) ?? 1) < 2) throw new Error(`PREDEPLOYED_RESTORE_RPC_SLOT_INVALID:${slot}`);
     const matches = entries.filter(([, entry]) => {
       if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return false;
       const rpc = Reflect.get(entry, 'rpc');
-      return typeof rpc === 'string' && /^\/(?:api\/)?rpc([2-8])(?:\?.*)?$/.exec(rpc.trim())?.[1] === slot;
+      return typeof rpc === 'string' && rpcSlotOfLocalPath(rpc.trim()) === Number(slot);
     });
     if (matches.length > 1) throw new Error(`PREDEPLOYED_RESTORE_RPC_SLOT_AMBIGUOUS:${slot}`);
     const match = matches[0];

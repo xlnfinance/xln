@@ -52,7 +52,7 @@ describe('attached mode refuses every way to reset, fund, mint or replace the ch
   });
 
   test('the record alone decides both chains, and its digest is mandatory', () => {
-    expect(parseArgs([...recordFlags, '--mm'])).toMatchObject({ attached: record, rpcUrl: evm.rpc, rpc2Url: native.rpc,
+    expect(parseArgs([...recordFlags, '--mm'])).toMatchObject({ attached: record, rpcUrl: evm.rpc,
       rpcUrls: { 1: evm.rpc, 2: native.rpc }, resetAllowed: false, deferInitialReset: false, custodyEnabled: false, mmEnabled: true });
     expect(() => parseArgs(recordFlags.slice(0, 2))).toThrow('ATTACHED_RECORD_AND_SHA256_REQUIRED');
     expect(() => parseArgs([...recordFlags.slice(0, 3), '0'.repeat(64)])).toThrow('ATTACHED_HUB_RECORD_CHANGED_SINCE_PREFLIGHT');
@@ -156,7 +156,7 @@ describe('attached watchtower', () => {
 
 test('the public record names only the two pinned chains and hides the operator RPC endpoints', () => {
   const pinned = writeRecord('extra.json', evm, { old: { ...evm, name: 'Old', chainId: 5, status: 'inactive', rpc: 'https://old.example/?key=other-secret' } });
-  const config = { shardJurisdictionsPath: pinned.recordPath, rpc2Url: native.rpc, rpcUrls: { 1: evm.rpc, 2: native.rpc },
+  const config = { shardJurisdictionsPath: pinned.recordPath, rpcUrls: { 1: evm.rpc, 2: native.rpc },
     attachExisting: buildAttachedPlan(pinned, {}).attachExisting };
   // The served bytes are the verified ones even if the file changes afterwards.
   writeFileSync(pinned.recordPath, '{}');

@@ -1,3 +1,5 @@
+import { deriveAnvilDevPrivateKey } from '../../../node/orchestrator/support/anvil-dev-accounts';
+import { createJAdapter } from '../../../jurisdiction/adapter/kernel/factory';
 import { expect, test } from 'bun:test';
 import { spawn } from 'node:child_process';
 import { readdirSync, statSync } from 'node:fs';
@@ -12,7 +14,9 @@ import { normalizeJurisdictionImportRequest } from '../../../runtime/j-submit/ju
 import { findMissingRpcContractCode } from '../../../node/orchestrator/bootstrap/contract-readiness';
 import {
   assertDeterministicRpcStackAddresses,
-  deployRpc2JurisdictionStack,
+  deploySecondaryJurisdictionStacks,
+  toPublicJurisdictionsPayload,
+  hasSecondaryJurisdictions,
   isolateEphemeralJurisdictions,
   provisionPrimaryRpcJurisdictionStack,
   readShardJurisdictions,
@@ -51,9 +55,9 @@ test('RPC chain id rejects malformed or unsafe quantities before selecting a jur
   for (const result of invalid) {
     const payload = encodeURIComponent(safeStringify({ jsonrpc: '2.0', id: 1, result }));
     await expect(
-      deployRpc2JurisdictionStack({
+      deploySecondaryJurisdictionStacks({
         shardJurisdictionsPath: '/unused',
-        rpc2Url: `data:application/json,${payload}`,
+        rpcUrls: { 2: `data:application/json,${payload}` },
       }),
     ).rejects.toThrow('RPC_CHAIN_ID_INVALID');
   }
@@ -63,9 +67,9 @@ test('RPC chain id accepts exact positive safe integers before selecting a juris
   for (const result of ['0x7a69', '31337', 31337, '0x1fffffffffffff', '9007199254740991']) {
     const payload = encodeURIComponent(safeStringify({ jsonrpc: '2.0', id: 1, result }));
     await expect(
-      deployRpc2JurisdictionStack({
+      deploySecondaryJurisdictionStacks({
         shardJurisdictionsPath: '/unused',
-        rpc2Url: `data:application/json,${payload}`,
+        rpcUrls: { 2: `data:application/json,${payload}` },
       }),
     ).rejects.toThrow('RPC2_PRIMARY_JURISDICTION_UNRESOLVED');
   }
@@ -74,7 +78,6 @@ test('RPC chain id accepts exact positive safe integers before selecting a juris
 test('ephemeral shards never import unrelated public RPC jurisdictions', () => {
   const config: OrchestratorJurisdictionsConfig = {
     shardJurisdictionsPath: '/unused',
-    rpc2Url: 'http://127.0.0.1:8546',
     rpcUrls: {
       1: 'http://127.0.0.1:8545',
       2: 'http://127.0.0.1:8546',
@@ -116,7 +119,7 @@ test('malformed shard jurisdiction config fails before version synchronization',
     await writeFile(jurisdictionsPath, '{invalid-json', 'utf8');
     expect(() => readShardJurisdictions({
       shardJurisdictionsPath: jurisdictionsPath,
-      rpc2Url: '',
+      rpcUrls: {},
     })).toThrow('JURISDICTIONS_VERSION_SYNC_INVALID');
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -135,7 +138,7 @@ test('shard and canonical jurisdictions files are replaced atomically, never rew
     const canonicalInode = statSync(canonicalPath).ino;
 
     // The stale shard version is rewritten first, then copied over the canonical file.
-    syncCanonicalJurisdictionsFromShard({ shardJurisdictionsPath: shardPath, rpc2Url: '' });
+    syncCanonicalJurisdictionsFromShard({ shardJurisdictionsPath: shardPath, rpcUrls: {} });
 
     expect(statSync(shardPath).ino).not.toBe(shardInode);
     expect(statSync(canonicalPath).ino).not.toBe(canonicalInode);
@@ -208,14 +211,12 @@ test('local reset clears Anvil history and refuses non-loopback RPCs', async () 
     } } }));
     await resetLocalAnvilChains({
       shardJurisdictionsPath: nativeConfigPath,
-      rpc2Url: 'http://127.0.0.1:1',
       rpcUrls: { 1: rpcUrl },
     });
 
     expect(await rpcCall(rpcUrl, 'eth_blockNumber')).toBe('0x0');
     await expect(resetLocalAnvilChains({
       shardJurisdictionsPath: '/unused',
-      rpc2Url: '',
       rpcUrls: { 1: 'https://ethereum-sepolia-rpc.publicnode.com' },
     })).rejects.toThrow('LOCAL_ANVIL_RESET_RPC_FORBIDDEN');
   } finally {
@@ -232,7 +233,6 @@ test('orchestrator provisions exact primary contracts before RPC import', async 
   const jurisdictionsPath = join(root, 'jurisdictions.json');
   const config: OrchestratorJurisdictionsConfig = {
     shardJurisdictionsPath: jurisdictionsPath,
-    rpc2Url: '',
     rpcUrls: { 1: rpcUrl },
   };
   let importedAdapter: JAdapter | null = null;
@@ -427,7 +427,6 @@ test('fresh RPC import proves deployment origin from receipts after historical s
   const jurisdictionsPath = join(root, 'jurisdictions.json');
   const config: OrchestratorJurisdictionsConfig = {
     shardJurisdictionsPath: jurisdictionsPath,
-    rpc2Url: '',
     rpcUrls: { 1: rpcUrl },
   };
   try {
@@ -506,7 +505,6 @@ test('secondary RPC stack reuses deterministic addresses across reset retries', 
   };
   const config: OrchestratorJurisdictionsConfig = {
     shardJurisdictionsPath: jurisdictionsPath,
-    rpc2Url: secondaryRpc,
     rpcUrls: { 1: primaryRpc, 2: secondaryRpc },
   };
 
@@ -526,7 +524,7 @@ test('secondary RPC stack reuses deterministic addresses across reset retries', 
     }, null, 2)}\n`, 'utf8');
 
     const primary = await provisionPrimaryRpcJurisdictionStack(config);
-    await deployRpc2JurisdictionStack(config);
+    await deploySecondaryJurisdictionStacks(config);
     const first = JSON.parse(await readFile(jurisdictionsPath, 'utf8')) as { version: string; jurisdictions: {
         primary: {
           chainId: number;
@@ -565,7 +563,7 @@ test('secondary RPC stack reuses deterministic addresses across reset retries', 
       },
     }, null, 2)}\n`, 'utf8');
     expect((await provisionPrimaryRpcJurisdictionStack(config)).deployed).toBe(false);
-    await deployRpc2JurisdictionStack(config);
+    await deploySecondaryJurisdictionStacks(config);
     const second = JSON.parse(await readFile(jurisdictionsPath, 'utf8')) as { jurisdictions: {
         primary: { chainId: number; entityRegistryDeploymentBlock: number; contracts: Record<string, string> };
         tron: { chainId: number; entityRegistryDeploymentBlock: number; contracts: Record<string, string> };
@@ -588,7 +586,7 @@ test('secondary RPC stack reuses deterministic addresses across reset retries', 
     await writeFile(jurisdictionsPath, `${JSON.stringify(colliding, null, 2)}\n`, 'utf8');
     const beforeCollision = await readFile(jurisdictionsPath, 'utf8');
     const blockBeforeCollision = await rpcCall(secondaryRpc, 'eth_blockNumber');
-    await expect(deployRpc2JurisdictionStack(config)).rejects.toThrow('RPC2_STACK_DOMAIN_COLLISION');
+    await expect(deploySecondaryJurisdictionStacks(config)).rejects.toThrow('RPC2_STACK_DOMAIN_COLLISION');
     expect(await readFile(jurisdictionsPath, 'utf8')).toBe(beforeCollision);
     expect(await rpcCall(primaryRpc, 'eth_blockNumber')).toBe(primaryBlock);
     expect(await rpcCall(secondaryRpc, 'eth_blockNumber')).toBe(blockBeforeCollision);
@@ -597,3 +595,80 @@ test('secondary RPC stack reuses deterministic addresses across reset retries', 
     await rm(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
   }
 }, 180_000);
+
+test('the list of networks has no fixed length: a later one needs its entry and its address', async () => {
+  // Place 3 is announced and does not run, so the list may have gaps. Place 12 is a chain with its own operator, who has
+  // deployed our contracts there: this server must take them as they are.
+  const OWN_CHAIN = 900_012;
+  const chains = [[1, CHAIN_ID], [2, CHAIN_ID_2], [12, OWN_CHAIN]] as const;
+  const ports = await Promise.all(chains.map(() => reservePort()));
+  const root = await mkdtemp(join(tmpdir(), 'xln-network-list-'));
+  const urls = Object.fromEntries(chains.map(([slot], index) => [slot, `http://127.0.0.1:${ports[index]}`]));
+  const children = chains.map(([slot, chainId], index) => startAnvil(ports[index]!, chainId, root, `${slot}.json`));
+  const path = join(root, 'jurisdictions.json');
+  const contracts = {
+    account: `0x${'11'.repeat(20)}`, depository: `0x${'22'.repeat(20)}`,
+    entityRegistry: `0x${'33'.repeat(20)}`, clauseEvaluator: `0x${'44'.repeat(20)}`,
+  };
+  const entry = (name: string, chainId: number, rpc: string) => ({ name, chainId, rpc, currency: name, status: 'pending', contracts });
+  const config: OrchestratorJurisdictionsConfig = { shardJurisdictionsPath: path, rpcUrls: urls };
+  try {
+    await Promise.all(chains.map(([slot, chainId]) => waitForRpc(urls[slot]!, chainId)));
+    const operator = await createJAdapter({
+      mode: 'rpc', chainId: OWN_CHAIN, rpcUrl: urls[12]!, privateKey: deriveAnvilDevPrivateKey(1),
+    });
+    await operator.deployStack();
+    const own = {
+      contracts: Object.fromEntries((['account', 'depository', 'entityRegistry', 'clauseEvaluator'] as const)
+        .map(key => [key, operator.addresses[key]])),
+      entityRegistryDeploymentBlock: operator.entityRegistryDeploymentBlock,
+      blockTimeMs: 30_000,
+      tokenRegistry: [{ symbol: 'USDC', name: 'USD Coin', address: `0x${'55'.repeat(20)}`, decimals: 6, tokenId: 1, tokenType: 0, externalTokenId: '0' }],
+    };
+    await operator.close();
+    const height = await rpcCall(urls[12]!, 'eth_blockNumber');
+    await writeFile(path, JSON.stringify({ version: '1', jurisdictions: {
+      home: { ...entry('Home', CHAIN_ID, '/rpc'), primary: true, status: 'active' },
+      tron: entry('Tron', CHAIN_ID_2, '/rpc2'),
+      later: entry('Later', 391_337, '/rpc3'),
+      twelfth: { ...entry('Twelfth', OWN_CHAIN, '/rpc12'), ...own },
+    } }));
+    expect(hasSecondaryJurisdictions(config)).toBe(false);
+    const primary = await provisionPrimaryRpcJurisdictionStack(config);
+    await deploySecondaryJurisdictionStacks(config);
+    expect(hasSecondaryJurisdictions(config)).toBe(true);
+    const { jurisdictions } = JSON.parse(await readFile(path, 'utf8')) as {
+      jurisdictions: Record<string, { name: string; status: string; currency: string; rpc: string; contracts: unknown }>;
+    };
+    expect(jurisdictions['twelfth']).toMatchObject({
+      name: 'Twelfth', status: 'active', currency: 'Twelfth', rpc: '/rpc12', blockTimeMs: 30_000, contracts: own.contracts,
+    });
+    expect(jurisdictions['tron']).toMatchObject({ status: 'active', contracts: primary.contracts });
+    expect(await rpcCall(urls[12]!, 'eth_blockNumber')).toBe(height);
+    expect(jurisdictions['later']).toMatchObject({ status: 'pending', contracts });
+    const seen = JSON.parse(toPublicJurisdictionsPayload(config, await readFile(path, 'utf8'))) as { jurisdictions: typeof jurisdictions };
+    expect(Object.values(seen.jurisdictions).map(({ rpc }) => rpc)).toEqual(['/rpc', '/rpc2', '/rpc3', '/rpc12']);
+    await expect(deploySecondaryJurisdictionStacks({ ...config, rpcUrls: { ...urls, 7: urls[2]! } }))
+      .rejects.toThrow('RPC7_JURISDICTION_NOT_CONFIGURED');
+  } finally {
+    await Promise.all(children.map(child => stopProcess(child, 3_000)));
+    await rm(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  }
+}, 180_000);
+
+test('a chain with its own validators is checked and never cleared or deployed to', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'xln-external-network-'));
+  const path = join(root, 'jurisdictions.json');
+  // A closed port: any reset or deployment that is tried fails with another error.
+  const config: OrchestratorJurisdictionsConfig = { shardJurisdictionsPath: path, rpcUrls: { 3: 'http://127.0.0.1:1' } };
+  try {
+    await writeFile(path, JSON.stringify({ version: '1', jurisdictions: {
+      home: { name: 'Home', chainId: CHAIN_ID, rpc: '/rpc', primary: true, status: 'active' },
+      xln: { name: 'XLN', chainId: 391_337, mode: 'rpc', rpc: '/rpc3', status: 'pending', contracts: {} },
+    } }));
+    await resetLocalAnvilChains(config);
+    await expect(deploySecondaryJurisdictionStacks(config)).rejects.toThrow('RPC3_NATIVE_CONFIGURED_CONTRACTS_INVALID');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

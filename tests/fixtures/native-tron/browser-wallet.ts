@@ -23,9 +23,9 @@ const hashes = Object.fromEntries(await Promise.all(evidenceFiles.map(async path
 await Bun.write(`${out}/fixture.json`, JSON.stringify({ data, chainId: graph.chainId, sourceBefore, hashes }));
 // Exercise the aggregate's actual shard-bound HTTP handler against this TVM,
 // independently of the standalone runtime server's process-global config.
-const { proxyNativeRest } = await import('../../../core/node/orchestrator/proxy');
+const { proxyNativeRest } = await import('../../../core/node/orchestrator/j-select/rpc-slots');
 const aggregate = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: request =>
-  proxyNativeRest(request, { 'content-type': 'application/json' }, { shardJurisdictionsPath: jurisdictions, rpc2Url: '' }) });
+  proxyNativeRest(request, { 'content-type': 'application/json' }, { shardJurisdictionsPath: jurisdictions, rpcUrls: {} }) });
 try {
   const response = await fetch(`http://127.0.0.1:${aggregate.port}/api/tron/${graph.chainId}/walletsolidity/getnowblock`,
     { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });

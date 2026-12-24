@@ -1,3 +1,4 @@
+import { rpcSlotOfPublicPath } from '../j-select/rpc-slots';
 import { createRequestSlots } from '../../api/server/network/gossip-admission';
 import { resolveRequestClientIp } from '../../api/server/network/relay-direct';
 import { ORCHESTRATOR_JSON_HEADERS } from '../hub/operator-access';
@@ -16,7 +17,7 @@ export const createOrchestratorAdmission = () => {
     const reserve = authorized ? operator
       : path === '/api/health' && !url.searchParams.has('full') ? health
       : path === '/api/watchtower-proxy' ? recovery
-      : /^\/rpc[2-8]?$/.test(path) || path.startsWith('/api/tron/') ? rpc
+      : rpcSlotOfPublicPath(path) !== null || path.startsWith('/api/tron/') ? rpc
       : path.startsWith('/api/') ? api : web;
     return reserve(resolveRequestClientIp(request, peer), now) ?? Response.json({ error: 'SERVICE_BUSY' }, {
       status: 429, headers: { ...ORCHESTRATOR_JSON_HEADERS, 'Retry-After': '1' },

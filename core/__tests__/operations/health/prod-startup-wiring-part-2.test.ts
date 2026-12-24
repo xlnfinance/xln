@@ -1552,8 +1552,8 @@ describe('production startup wiring', () => {
     );
 
     expect(readiness).toContain('await findMissingRpcContractCode(args.rpcUrl, contracts)');
-    expect(readiness).toContain('if (hasRpc2 && missingCode.length === 0 && !probeError)');
-    expect(readiness).not.toContain('if (hasShardRpc2Jurisdiction(jurisdictionsConfig)) {\n      return;');
+    expect(readiness).toContain('if (hasSecondary && missingCode.length === 0 && !probeError)');
+    expect(readiness).not.toContain('if (hasSecondaryJurisdictions(jurisdictionsConfig)) {\n      return;');
   });
 
   test('hub mesh, market maker, and custody bootstrap behind one parallel readiness barrier', () => {
