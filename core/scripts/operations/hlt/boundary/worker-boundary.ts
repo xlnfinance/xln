@@ -338,6 +338,8 @@ const ACCOUNT_VIEW_REQUIRED = [
 ] as const;
 const ACCOUNT_VIEW_OPTIONAL = [
   'creditorPolicy',
+  'settlement',
+  'settlementPending',
   'publicPinned',
   'pendingFrame',
   'pendingAccountInput',

@@ -449,7 +449,17 @@ test('runtime adapter direct read paths return compact read snapshots', async ()
       collateral: 0n,
     })),
   };
-  account.state.settlementWorkspace = { ops: [], lastModifiedByLeft: true, notes: 'w'.repeat(100_000) };
+  account.state.settlementWorkspace = {
+    workspaceHash: `0x${'5e'.repeat(32)}`,
+    ops: Array.from({ length: 200 }, () => ({ type: 'c2r', tokenId: 1, amount: 1n })),
+    lastModifiedByLeft: true,
+    executorIsLeft: true,
+    status: 'awaiting_counterparty',
+    revision: 1,
+    memo: 'w'.repeat(100_000),
+    createdAt: 1,
+    lastUpdatedAt: 1,
+  };
   account.state.swapOffers = new Map(
     Array.from({ length: 101 }, (_, index) => [`offer-${index}`, { offerId: `offer-${index}` }]),
   );

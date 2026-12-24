@@ -1,6 +1,9 @@
 //! Network-only financial Account projection. Amounts come from committed getters;
 //! perspective/capacity stays in the canonical engine and no signing seed is exposed.
-use xln_rscore_engine::{AccountState, Delta, HtlcLock, Side, StateError};
+use xln_rscore_engine::{
+    AccountState, AccountTx, Delta, HtlcLock, Side, StateError, settlement_is_unsigned,
+    settlement_side_has_signed,
+};
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue as V};
 
 pub(in crate::runtime_adapter) fn number(value: u64) -> Result<V, StateError> {
@@ -204,8 +207,8 @@ pub fn account_state(state: &AccountState) -> Result<V, StateError> {
                 .collect::<Result<Vec<_>, StateError>>()?,
         ),
     ));
-    // This compact DTO intentionally excludes the settlement workspace and witnesses,
-    // matching compactAccountDocForView; financial state remains native-owned.
+    // The settlement workspace and its witnesses stay with the Account; `account_view`
+    // gives the bounded `settlement` instead, as compactAccountDocForView does.
     Ok(V::Object(fields))
 }
 
@@ -279,6 +282,60 @@ fn select_fields(value: &V, names: &[&str]) -> Result<V, StateError> {
     ))
 }
 
+const SETTLEMENT_VIEW_OPS: usize = 64;
+const SETTLEMENT_VIEW_MEMO_UNITS: usize = 512;
+
+/// What a person reads before signing or refusing a settlement. TS `compactSettlementForView`.
+fn settlement(workspace: &V) -> Result<V, StateError> {
+    let V::Object(mut fields) = select_fields(
+        workspace,
+        &[
+            "workspaceHash",
+            "lastModifiedByLeft",
+            "executorIsLeft",
+            "status",
+            "revision",
+        ],
+    )?
+    else {
+        return Err(StateError::Envelope("ACCOUNT_VIEW_OBJECT_INVALID".into()));
+    };
+    let Some(V::Array(ops)) = workspace.field("ops") else {
+        return Err(StateError::Envelope("ACCOUNT_VIEW_SETTLEMENT_OPS".into()));
+    };
+    let mut units = 0;
+    let memo = match workspace.field("memo") {
+        Some(V::String(memo)) => memo
+            .chars()
+            .take_while(|char| {
+                units += char.len_utf16();
+                units <= SETTLEMENT_VIEW_MEMO_UNITS
+            })
+            .collect::<String>(),
+        _ => String::new(),
+    };
+    let signed = |side| {
+        settlement_side_has_signed(workspace, side).map_err(StateError::SettlementWorkspaceCorrupt)
+    };
+    fields.extend([
+        (
+            "ops".into(),
+            V::Array(ops.iter().take(SETTLEMENT_VIEW_OPS).cloned().collect()),
+        ),
+        ("opCount".into(), number(ops.len() as u64)?),
+        ("memo".into(), text(memo)),
+        ("leftSigned".into(), V::Bool(signed(Side::Left)?)),
+        ("rightSigned".into(), V::Bool(signed(Side::Right)?)),
+        (
+            "cancellable".into(),
+            V::Bool(
+                settlement_is_unsigned(workspace).map_err(StateError::SettlementWorkspaceCorrupt)?,
+            ),
+        ),
+    ]);
+    Ok(V::Object(fields))
+}
+
 pub fn account_view(account: &AccountConsensus) -> Result<V, StateError> {
     let envelope = account.checkpoint_envelope()?;
     let mut out = vec![
@@ -291,6 +348,17 @@ pub fn account_view(account: &AccountConsensus) -> Result<V, StateError> {
         ("currentHeight".into(), number(account.current_height())?),
         ("rollbackCount".into(), number(account.rollback_count())?),
     ];
+    if let Some(workspace) = account.replica().state().settlement_workspace() {
+        out.push(("settlement".into(), settlement(workspace)?));
+    }
+    let is_settlement_step = |tx: &AccountTx| matches!(tx, AccountTx::SettleTransition { .. });
+    if account.mempool().iter().any(is_settlement_step)
+        || account
+            .pending()
+            .is_some_and(|pending| pending.frame.txs.iter().any(is_settlement_step))
+    {
+        out.push(("settlementPending".into(), V::Bool(true)));
+    }
     for (name, value) in envelope.fields() {
         // Whitelist DTO fields. Never publish arbitrary recovery envelopes or watch secrets.
         if [
@@ -406,4 +474,45 @@ pub fn account_view(account: &AccountConsensus) -> Result<V, StateError> {
         object([("rebalance", V::Object(rebalance))]),
     ));
     Ok(V::Object(out))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_open_settlement_is_shown_bounded_and_can_be_cleared_only_while_unsigned() {
+        let op = object([
+            ("type", text("c2r")),
+            ("tokenId", token(1)),
+            ("amount", V::BigInt(5.into())),
+        ]);
+        let V::Object(mut fields) = object([
+            ("workspaceHash", text(format!("0x{}", "5e".repeat(32)))),
+            ("ops", V::Array(vec![op; 200])),
+            ("lastModifiedByLeft", V::Bool(true)),
+            ("executorIsLeft", V::Bool(true)),
+            ("status", text("awaiting_counterparty")),
+            ("revision", token(1)),
+            ("memo", text("s".repeat(5_000))),
+        ]) else {
+            panic!("workspace is an object");
+        };
+        let view = settlement(&V::Object(fields.clone())).expect("view");
+        assert!(matches!(view.field("ops"), Some(V::Array(ops)) if ops.len() == 64));
+        assert_eq!(view.field("opCount"), Some(&token(200)));
+        assert_eq!(view.field("memo"), Some(&text("s".repeat(512))));
+        assert_eq!(view.field("leftSigned"), Some(&V::Bool(false)));
+        assert_eq!(view.field("cancellable"), Some(&V::Bool(true)));
+
+        fields.push((
+            "postSettlementDisputeProof".into(),
+            object([("leftHanko", text("0x01"))]),
+        ));
+        let signed = settlement(&V::Object(fields)).expect("signed view");
+        assert_eq!(signed.field("leftSigned"), Some(&V::Bool(true)));
+        assert_eq!(signed.field("rightSigned"), Some(&V::Bool(false)));
+        assert_eq!(signed.field("cancellable"), Some(&V::Bool(false)));
+        assert_eq!(signed.field("postSettlementDisputeProof"), None);
+    }
 }

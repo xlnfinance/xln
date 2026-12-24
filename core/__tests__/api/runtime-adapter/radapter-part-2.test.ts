@@ -343,7 +343,17 @@ test('runtime adapter view-frame excludes unbounded account internals from remot
     type: 'queued_memo',
     data: { index, note: 'z'.repeat(160) },
   }));
-  account.state.settlementWorkspace = { ops: [], lastModifiedByLeft: true, notes: 's'.repeat(500_000) };
+  account.state.settlementWorkspace = {
+    workspaceHash: `0x${'5e'.repeat(32)}`,
+    ops: Array.from({ length: 200 }, () => ({ type: 'c2r', tokenId: 1, amount: 1n })),
+    lastModifiedByLeft: true,
+    executorIsLeft: true,
+    status: 'awaiting_counterparty',
+    revision: 1,
+    memo: 's'.repeat(500_000),
+    createdAt: 1,
+    lastUpdatedAt: 1,
+  };
   prepareAccountFixtureForGraph(account);
 
   const frame = await resolveRuntimeAdapterRead<RuntimeAdapterViewFrame>({ env }, 'view-frame', { entityId, accountsLimit: 1, booksLimit: 1 });
@@ -365,6 +375,14 @@ test('runtime adapter view-frame excludes unbounded account internals from remot
   expect(account.state.deltas.size).toBe(5_000);
   for (const [tokenId, delta] of compact.state.deltas) expect(delta).toEqual(account.state.deltas.get(tokenId));
   expect(compact.state.settlementWorkspace).toBeUndefined();
+  // The person must see what waits for a signature, and whether it can still be cleared.
+  expect(compact.settlement).toMatchObject({
+    workspaceHash: account.state.settlementWorkspace.workspaceHash,
+    opCount: 200, leftSigned: false, rightSigned: false, cancellable: true, revision: 1,
+  });
+  expect(compact.settlement?.ops).toHaveLength(64);
+  expect(compact.settlement?.memo).toHaveLength(512);
+  expect(compact.settlementPending).toBeUndefined();
   expect(compact.state.pendingJClaims.size).toBe(0);
   expect(compact.boardHankoRefreshMigration).toEqual(account.boardHankoRefreshMigration);
 });

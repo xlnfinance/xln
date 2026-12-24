@@ -36,6 +36,11 @@ export function buildDisputeFinalizeTx(counterpartyEntityId: string, description
 	return { type: 'disputeFinalize', data: { counterpartyEntityId, description } };
 }
 
+/** Clears a settlement that nobody has signed; the Account keeps its money as it was. */
+export function buildSettleRejectTx(counterpartyEntityId: string): EntityTx {
+	return { type: 'settle_reject', data: { counterpartyEntityId } };
+}
+
 export function buildSettleApproveTx(counterpartyEntityId: string, workspaceHash: string): EntityTx {
 	return { type: 'settle_approve', data: { counterpartyEntityId, workspaceHash } };
 }
@@ -108,6 +113,8 @@ export type SettlementView = {
 	workspaceHash: string;
 	memo: string;
 	ops: SettlementOp[];
+	/** Operations beyond the ones in `ops`; what is not shown must not be signed. */
+	hiddenOps: number;
 	/** We proposed (or last edited) the workspace. */
 	proposedByUs: boolean;
 	/** We are the side that submits the batch on-chain. */
@@ -115,15 +122,24 @@ export type SettlementView = {
 	signedByUs: boolean;
 	signedByThem: boolean;
 	revision: number;
+	/** Our last step waits for the other side to sign its Account frame; the next one must wait too. */
+	stepPending: boolean;
+	/** Nobody has signed, so either side may still clear it. */
+	cancellable: boolean;
 };
 
 /** Same reading of the workspace as the SvelteKit account preview: sign only when it is our turn. */
-export function settlementView(doc: AccountDoc | null | undefined, isLeft: boolean): SettlementView | null {
-	const workspace = doc?.state?.settlementWorkspace;
-	if (!workspace) return null;
+export function settlementView(doc: Pick<AccountDoc, 'settlement' | 'settlementPending'> | null | undefined, isLeft: boolean): SettlementView | null {
+	const workspace = doc?.settlement;
+	const stepPending = doc?.settlementPending === true;
+	// Our proposal left, but the other side has not signed the Account frame that carries it.
+	if (!workspace) return stepPending ? {
+		phase: 'awaiting_them', label: 'Awaiting counterparty signature', workspaceHash: '', memo: '', ops: [], hiddenOps: 0,
+		proposedByUs: true, weExecute: true, signedByUs: false, signedByThem: false, revision: 0, stepPending, cancellable: false,
+	} : null;
 	const proposedByUs = workspace.lastModifiedByLeft === isLeft;
-	const signedByUs = Boolean(isLeft ? workspace.leftHanko : workspace.rightHanko);
-	const signedByThem = Boolean(isLeft ? workspace.rightHanko : workspace.leftHanko);
+	const signedByUs = isLeft ? workspace.leftSigned : workspace.rightSigned;
+	const signedByThem = isLeft ? workspace.rightSigned : workspace.leftSigned;
 	const status = String(workspace.status || '');
 	let phase: SettlementPhase = 'none';
 	let label = status.replace(/_/g, ' ');
@@ -150,12 +166,15 @@ export function settlementView(doc: AccountDoc | null | undefined, isLeft: boole
 		label,
 		workspaceHash: String(workspace.workspaceHash || ''),
 		memo: String(workspace.memo || ''),
-		ops: workspace.ops ?? [],
+		ops: workspace.ops,
+		hiddenOps: workspace.opCount - workspace.ops.length,
 		proposedByUs,
 		weExecute: workspace.executorIsLeft === isLeft,
 		signedByUs,
 		signedByThem,
 		revision: Number(workspace.revision || 0),
+		stepPending,
+		cancellable: workspace.cancellable,
 	};
 }
 

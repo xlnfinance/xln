@@ -12,6 +12,7 @@ import type {
   RuntimeAdapterFrameReceipt,
   RuntimeAdapterFrameReceiptResponse,
   RuntimeAdapterPaymentRoutesResponse,
+  RuntimeAdapterReadQuery,
   RuntimeAdapterSendOptions,
   RuntimeAdapterSendResult,
 } from '../../../node/api/runtime-adapter/types';
@@ -61,7 +62,7 @@ class MockParticipantAdapter {
     return { height: this.currentHeight };
   }
 
-  async read<T>(path: string): Promise<T> {
+  async read<T>(path: string, query: RuntimeAdapterReadQuery = {}): Promise<T> {
     if (path === 'payment-routes') {
       const response: RuntimeAdapterPaymentRoutesResponse = {
         routes: [{
@@ -91,12 +92,11 @@ class MockParticipantAdapter {
       return doc as T;
     }
     if (path === 'frame-receipts') {
-      const res: RuntimeAdapterFrameReceiptResponse = {
-        fromHeight: 1,
-        toHeight: this.currentHeight,
-        headHeight: this.currentHeight,
-        receipts: this.receipts,
-      };
+      // The same page bounds as readRuntimeFrameReceipts: at most 500 frames, never past the head.
+      const fromHeight = query.fromHeight ?? 1;
+      const toHeight = Math.min(this.currentHeight, query.toHeight ?? this.currentHeight, fromHeight + 499);
+      const receipts = this.receipts.filter(frame => frame.height >= fromHeight && frame.height <= toHeight);
+      const res: RuntimeAdapterFrameReceiptResponse = { fromHeight, toHeight, returned: receipts.length, receipts };
       return res as T;
     }
     throw new Error(`UNEXPECTED_READ:${path}`);
@@ -108,6 +108,7 @@ const makeAdapter = (mock: MockParticipantAdapter): RuntimeAdapter => mock as un
 const createLinkedPair = (failWithReason?: string) => {
   const payerMock = new MockParticipantAdapter();
   const merchantMock = new MockParticipantAdapter();
+  const pair = { payerMock, merchantMock, failWithReason };
 
   payerMock.onSend = (_commandId, description, amount, hashlock) => {
     payerMock.currentHeight += 1;
@@ -133,7 +134,7 @@ const createLinkedPair = (failWithReason?: string) => {
       }],
     });
     payerMock.currentHeight += 1;
-    if (failWithReason) {
+    if (pair.failWithReason) {
       payerMock.receipts.push({
         height: payerMock.currentHeight,
         timestamp: payerMock.currentHeight * 1000,
@@ -144,7 +145,7 @@ const createLinkedPair = (failWithReason?: string) => {
           category: 'runtime',
           message: 'HtlcFailed',
           entityId: payerEntity,
-          data: { entityId: payerEntity, toEntity: hubEntity, hashlock, reason: failWithReason },
+          data: { entityId: payerEntity, toEntity: hubEntity, hashlock, reason: pair.failWithReason },
         }],
       });
       return;
@@ -195,7 +196,7 @@ const createLinkedPair = (failWithReason?: string) => {
     });
   };
 
-  return { payerMock, merchantMock };
+  return pair;
 };
 
 describe('agent-sdk A2A and paid Qwen inference parity', () => {
@@ -315,8 +316,8 @@ describe('agent-sdk A2A and paid Qwen inference parity', () => {
     });
     // Force missing terminal height in mocked frame receipt -> status settled without terminalHeight -> incomplete.
     const origRead = mock.read.bind(mock);
-    mock.read = async <T>(path: string): Promise<T> => {
-      const res = await origRead<T>(path);
+    mock.read = async <T>(path: string, query?: RuntimeAdapterReadQuery): Promise<T> => {
+      const res = await origRead<T>(path, query);
       if (path === 'frame-receipts') {
         const page = res as unknown as RuntimeAdapterFrameReceiptResponse;
         for (const r of page.receipts) {
@@ -339,8 +340,9 @@ describe('agent-sdk A2A and paid Qwen inference parity', () => {
     ).rejects.toThrow('AGENT_PAYMENT_SETTLED_RECEIPT_INCOMPLETE');
   });
 
-  test('A2A payAgent propagates HTLC rejection loudly', async () => {
-    const { payerMock } = createLinkedPair('INSUFFICIENT_ROUTE_LIQUIDITY');
+  test('a refused payment is reported, and the same order can be paid again once it was refunded', async () => {
+    const pair = createLinkedPair('INSUFFICIENT_ROUTE_LIQUIDITY');
+    const { payerMock, merchantMock } = pair;
     const payer = createAgentPayer({
       adapter: makeAdapter(payerMock),
       entityId: payerEntity,
@@ -348,16 +350,65 @@ describe('agent-sdk A2A and paid Qwen inference parity', () => {
       intents: Store.memory<Record<string, StoredAgentIntent>>(),
     });
 
-    await expect(
-      payer.payAgent({
-        commandId: 'a2a-fail-00000001',
-        targetEntityId: merchantEntity,
-        tokenId: 1,
-        amount: '1000',
-        maxDebit: '1050',
-        pollIntervalMs: 5,
-      }),
-    ).rejects.toThrow('AGENT_PAYMENT_FAILED:INSUFFICIENT_ROUTE_LIQUIDITY');
+    const order = {
+      commandId: 'a2a-fail-00000001',
+      targetEntityId: merchantEntity,
+      tokenId: 1,
+      amount: '1000',
+      maxDebit: '1050',
+      pollIntervalMs: 5,
+    };
+    await expect(payer.payAgent(order)).rejects.toThrow('AGENT_PAYMENT_FAILED:INSUFFICIENT_ROUTE_LIQUIDITY');
+    expect(payerMock.sent).toHaveLength(1);
+    pair.failWithReason = undefined;
+    // The refund may be long ago when the agent comes back.
+    payerMock.currentHeight += 20_000;
+    const paid = await payer.payAgent(order);
+    expect(paid.commandId).toBe(order.commandId);
+    expect(payerMock.sent).toHaveLength(2);
+    expect(payerMock.sent[1]?.options?.commandId).not.toBe(payerMock.sent[0]?.options?.commandId);
+    // The merchant recognises the order, not the attempt.
+    expect(merchantMock.receipts[0]?.logs[0]?.data?.['description']).toBe(`xln-agent:${order.commandId}`);
+    expect((await payer.payAgent(order)).hashlock).toBe(paid.hashlock);
+    expect(payerMock.sent).toHaveLength(2);
+  });
+
+  test('an order far older than the merchant head still gives access after it is paid', async () => {
+    const { payerMock, merchantMock } = createLinkedPair();
+    merchantMock.currentHeight = 60_000;
+    const realm = 'old-order.local';
+    const service = createPaidService({
+      adapter: makeAdapter(merchantMock),
+      recipient: merchantEntity,
+      currency,
+      realm,
+      secretKey: 'test-old-order-hmac-secret-32-byte',
+    });
+    const order = service.issueOrder({ orderId: 'merchant-old-order-01', amount: '1000', fromHeight: 1 });
+    const shop = Bun.serve({
+      hostname: '127.0.0.1', port: 0,
+      fetch: request => service.serve(order, request, () => Response.json({ access: true })),
+    });
+    try {
+      const buyer = createAgentPayer({
+        adapter: makeAdapter(payerMock),
+        entityId: payerEntity,
+        signerId,
+        intents: Store.memory<Record<string, StoredAgentIntent>>(),
+      });
+      for (const protocol of ['mpp', 'x402'] as const) {
+        const response = await buyer.fetchPaid(`http://127.0.0.1:${shop.port}/`, {
+          protocol, realm, recipient: merchantEntity, currency, maxDebit: '1050',
+        });
+        expect(response.status).toBe(200);
+        expect(await response.json()).toEqual({ access: true });
+        // The next customer comes much later: the receipt now lies behind many pages.
+        merchantMock.currentHeight += 20_000;
+      }
+      expect(payerMock.sent).toHaveLength(1);
+    } finally {
+      await shop.stop(true);
+    }
   });
 
   test('paid Qwen inference works end-to-end over both MPP and x402 with real HTTP 402 gating and idempotency', async () => {

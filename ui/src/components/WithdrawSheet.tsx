@@ -6,9 +6,9 @@ import { MovementDetail } from './history/MovementDetail';
 import { useApp } from '../runtime/store';
 import { formatAmount, formatExactMoney } from '../runtime/format';
 import { getTokenMeta } from '../runtime/token-meta';
-import { nativeGasAsset, networkAddress, type MoveIntent } from '../runtime/financial/move';
+import { foreignRecipient, isUnknownEntity, nativeGasAsset, networkAddress, type MoveIntent } from '../runtime/financial/move';
 import { useMovements } from '../runtime/financial/movements';
-import type { WalletView } from '../runtime/views';
+import { displayEntityName, type WalletView } from '../runtime/views';
 
 const WITHDRAWAL_TYPES = ['settlement', 'j_event', 'j_batch'];
 
@@ -28,7 +28,12 @@ function WithdrawReceipt({ wallet, recipient, sentAtHeight, onClose }: { wallet:
 	);
 }
 
-/** Everything a person must check before money leaves for an address, then the receipt of what left. */
+/** One wrong character gives another valid entity ID, and nobody can return money sent to it. */
+export function UnknownEntityNote() {
+	return <p className="note" role="alert" style={{ color: 'var(--dispute)' }} data-testid="unknown-entity">This wallet has never seen this entity ID. If it is wrong, your money is lost. Compare every character with the ID that the receiver gave you.</p>;
+}
+
+/** Everything a person must check before money leaves for somebody else, then the receipt of what left to an address. */
 export function WithdrawSheet({ wallet, intent, busy, onConfirm, onClose }: {
 	wallet: WalletView;
 	intent: MoveIntent;
@@ -44,7 +49,13 @@ export function WithdrawSheet({ wallet, intent, busy, onConfirm, onClose }: {
 	const meta = getTokenMeta(reviewed.tokenId);
 	const chainId = wallet.frame?.activeEntity?.core?.config.jurisdiction?.chainId;
 	const gas = nativeGasAsset(chainId);
+	const entity = foreignRecipient(wallet.entityId, reviewed);
 	const confirm = async (): Promise<void> => {
+		// The screen goes Home after a transfer to an entity; only an address has a receipt here.
+		if (entity) {
+			await onConfirm();
+			return;
+		}
 		const height = useApp.getState().height;
 		if (await onConfirm()) setSentAtHeight(height);
 	};
@@ -55,18 +66,27 @@ export function WithdrawSheet({ wallet, intent, busy, onConfirm, onClose }: {
 		</Sheet>
 	);
 	return (
-		<Sheet title={direct ? 'Review transfer' : 'Review withdrawal'} testId="withdraw-review" onClose={() => onClose(false)}>
+		<Sheet title={direct || entity ? 'Review transfer' : 'Review withdrawal'} testId="withdraw-review" onClose={() => onClose(false)}>
 			<div className="kv"><span className="k">Amount</span><span className="v num">{formatExactMoney(reviewed.amount, meta.decimals)} {meta.symbol}</span></div>
-			<div className="kv stack"><span className="k">To address</span><span className="v" style={{ overflowWrap: 'anywhere' }}><CopyId value={networkAddress(reviewed.externalRecipient, chainId)} label="Address" full /></span></div>
+			{entity ? (
+				<>
+					<div className="kv"><span className="k">To</span><span className="v">{reviewed.to === 'reserve' ? 'Reserve' : 'Account'} of {displayEntityName(wallet.names, entity)}</span></div>
+					<div className="kv stack"><span className="k">Entity ID</span><span className="v" style={{ overflowWrap: 'anywhere' }}><CopyId value={entity} label="Entity ID" full /></span></div>
+					{reviewed.to === 'account' ? <div className="kv"><span className="k">Account with</span><span className="v">{displayEntityName(wallet.names, reviewed.targetHubId)}</span></div> : null}
+				</>
+			) : (
+				<div className="kv stack"><span className="k">To address</span><span className="v" style={{ overflowWrap: 'anywhere' }}><CopyId value={networkAddress(reviewed.externalRecipient, chainId)} label="Address" full /></span></div>
+			)}
 			<div className="kv"><span className="k">Jurisdiction</span><span className="v">{wallet.jurisdiction || 'Unknown'}</span></div>
 			<div className="kv">
 				<span className="k">Gas</span>
 				<span className="v">Paid in {gas.symbol}; exact cost known after sending{native === null ? '' : ` · you have ${formatAmount(native, gas.decimals, 6)} ${gas.symbol}`}</span>
 			</div>
 			<GasNotice entityId={wallet.entityId} chainId={chainId} network={wallet.jurisdiction} paidBy={direct ? 'signer' : 'batch'} onLeave={() => onClose(false)} />
-			<p className="note"><b>This cannot be undone.</b> Check that the address is right and that it is in {wallet.jurisdiction || 'this jurisdiction'}.</p>
+			{entity && isUnknownEntity(wallet, entity) ? <UnknownEntityNote /> : null}
+			<p className="note"><b>This cannot be undone.</b> Check that the {entity ? 'entity ID' : 'address'} is right and that it is in {wallet.jurisdiction || 'this jurisdiction'}.</p>
 			<button type="button" className="btn primary" disabled={busy} onClick={() => void confirm()} data-testid="withdraw-confirm">
-				{busy ? 'Signing…' : `${direct ? 'Send' : 'Withdraw'} ${formatExactMoney(reviewed.amount, meta.decimals)} ${meta.symbol}`}
+				{busy ? 'Signing…' : `${direct || entity ? 'Send' : 'Withdraw'} ${formatExactMoney(reviewed.amount, meta.decimals)} ${meta.symbol}`}
 			</button>
 		</Sheet>
 	);

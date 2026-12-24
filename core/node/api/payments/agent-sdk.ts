@@ -8,21 +8,24 @@ import type { RuntimeAdapterEntityCoreDoc } from '../runtime-adapter/read/contex
 import type { RuntimeAdapter } from '../runtime-adapter/types';
 import { prepareAgentPayment } from './agent';
 import {
+  openAgentPaymentAttempt,
   readAgentPaymentStatus,
   waitForAgentPaymentSettlement,
   type AgentPaymentStatus,
   type AgentSettlementReceipt,
 } from './agent-status';
-import { agentPaymentAmount, decodePreparedAgentPayment, type PreparedAgentPayment } from './agent-intent';
+import {
+  agentPaymentAmount,
+  decodePreparedAgentPayment,
+  type PreparedAgentPayment,
+  type StoredAgentIntent,
+} from './agent-intent';
 import { xlnMppClient } from './mpp-client';
 import { xlnMppMethod, type XlnMppRequest } from './mpp-method';
 import { xlnMppServer } from './mpp-server';
 import { xlnX402Client, xlnX402Server } from './x402';
 
-export type StoredAgentIntent = Readonly<{
-  currency: string;
-  payment: PreparedAgentPayment;
-}>;
+export type { StoredAgentIntent } from './agent-intent';
 
 const CURRENCY_CHAIN_RE = /^xln:eip155:([1-9]\d*)\/depository:0x[\da-f]{40}\/token:[1-9]\d*$/;
 const ADDRESS_RE = /^0x[\da-fA-F]{40}$/;
@@ -116,7 +119,8 @@ export function createAgentPayer(options: AgentPayerOptions) {
     ) {
       throw new Error('AGENT_PAYMENT_SAVED_INTENT_MISMATCH');
     }
-    return waitForAgentPaymentSettlement(adapter, payment, {
+    const attempt = await openAgentPaymentAttempt(adapter, intents, currencyTag, payment, validatedMaxDebit);
+    return waitForAgentPaymentSettlement(adapter, attempt, {
       ...(request.timeoutMs !== undefined ? { timeoutMs: request.timeoutMs } : {}),
       ...(request.pollIntervalMs !== undefined ? { pollIntervalMs: request.pollIntervalMs } : {}),
     });

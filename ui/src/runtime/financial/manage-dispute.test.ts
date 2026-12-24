@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { describeSettlementOp, disputeView, finalizeWaitsUntil } from './manage';
+import { describeSettlementOp, disputeView, finalizeWaitsUntil, settlementView } from './manage';
 
 const LEFT = `0x${'11'.repeat(32)}`;
 const RIGHT = `0x${'22'.repeat(32)}`;
@@ -93,4 +93,19 @@ test('describeSettlementOp distinguishes multiple open debts in the same token',
   expect(first).toBe('forgive your debt #0 (seq 1) in token 1');
   expect(second).toBe('forgive their debt #2 (seq 9) in token 1');
   expect(first).not.toBe(second);
+});
+
+test('an open settlement is visible from both sides, and only an unsigned one can be cleared', () => {
+  const settlement = {
+    workspaceHash: `0x${'5e'.repeat(32)}`, ops: [{ type: 'c2r' as const, tokenId: 1, amount: 5n }], opCount: 1,
+    lastModifiedByLeft: true, executorIsLeft: true, status: 'awaiting_counterparty' as const, revision: 1, memo: '',
+    leftSigned: false, rightSigned: false, cancellable: true,
+  };
+  expect(settlementView({ settlement }, true)).toMatchObject({ phase: 'awaiting_them', proposedByUs: true, cancellable: true });
+  expect(settlementView({ settlement }, false)).toMatchObject({ phase: 'awaiting_you', proposedByUs: false, cancellable: true });
+  expect(settlementView({ settlement: { ...settlement, rightSigned: true, cancellable: false } }, true)).toMatchObject({ signedByThem: true, cancellable: false });
+  expect(settlementView({ settlement: { ...settlement, opCount: 70 } }, false)?.hiddenOps).toBe(69);
+  // The hub has not even taken the proposal: the Account is busy, and nothing can be cleared yet.
+  expect(settlementView({ settlementPending: true }, true)).toMatchObject({ phase: 'awaiting_them', stepPending: true, cancellable: false });
+  expect(settlementView({}, true)).toBeNull();
 });

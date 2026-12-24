@@ -32,6 +32,7 @@ import type { WalletView } from '../views';
 export { MOVE_ENDPOINT_LABEL, MOVE_ENDPOINTS, buildMoveRouteSteps, getMoveRouteKey, isMoveRouteSupported, type MoveEndpoint };
 
 const normalizeId = (value: unknown): string => String(value || '').trim().toLowerCase();
+const ENTITY_ID = /^0x[0-9a-f]{64}$/;
 
 /** Same three places Home draws: the signer's on-chain wallet, the Depository reserve, bilateral accounts. */
 export type MoveIntent = {
@@ -101,8 +102,10 @@ export function availableAt(
 	}
 }
 
-export function awaitingCounterparty(frame: RuntimeAdapterViewFrame | null): boolean {
-	return (frame?.activeEntity?.core?.settlementContinuations?.size ?? 0) > 0;
+/** An Account holds one settlement at a time; the Accounts with other hubs are independent of it. */
+export function awaitingCounterparty(wallet: Pick<WalletView, 'accounts'>, from: MoveEndpoint, sourceAccountId: string): boolean {
+	return from === 'account'
+		&& wallet.accounts.some(account => account.counterpartyId === normalizeId(sourceAccountId) && account.settlement !== 'none');
 }
 
 export function hasSentBatch(frame: RuntimeAdapterViewFrame | null): boolean {
@@ -156,12 +159,24 @@ export function normalizeMoveRecipient(input: string, jurisdictionMode: string |
 	}
 }
 
+/** The Entity that receives a move when it is not our own; null when the money stays ours or leaves for an address. */
+export function foreignRecipient(self: string, intent: MoveIntent): string | null {
+	const recipient = intent.to === 'reserve' ? normalizeId(intent.reserveRecipientId) : intent.to === 'account' ? normalizeId(intent.targetEntityId) : '';
+	return recipient && recipient !== normalizeId(self) ? recipient : null;
+}
+
+/** A full entity ID that this wallet has never heard of; an incomplete one is refused by validateMove. */
+export function isUnknownEntity(wallet: Pick<WalletView, 'summaries'>, entityId: string): boolean {
+	return ENTITY_ID.test(entityId) && !wallet.summaries.some(summary => normalizeId(summary.entityId) === entityId);
+}
+
 /** Same rules the SvelteKit move workspace enforces before a route is queued. */
 export function validateMove(input: {
 	intent: MoveIntent;
 	mode: MoveMode;
 	self: string;
 	available: bigint;
+	/** The Account the money leaves already has an open settlement. */
 	awaiting: boolean;
 	sentBatch: boolean;
 	allowance: bigint | null;
@@ -175,7 +190,7 @@ export function validateMove(input: {
 	if (isExternalTransferMoveRoute(intent.from, intent.to) && mode === 'draft') {
 		return 'Direct jurisdiction transfer sends immediately (cannot add to batch)';
 	}
-	if ((intent.from === 'account' || intent.to === 'account') && input.awaiting) return 'Wait for the current account settlement to finish';
+	if (input.awaiting) return 'This account has a settlement that is not finished. Your money stays in the account until it is. If a Depository batch is waiting, press Sign & send there. Otherwise wait, or choose another account.';
 	if (input.sentBatch && !isExternalTransferMoveRoute(intent.from, intent.to)) {
 		return 'Wait for your current batch to be confirmed.';
 	}
@@ -191,6 +206,8 @@ export function validateMove(input: {
 		return 'Add this token to the account before funding it';
 	}
 	if (moveNeedsReserveRecipient(intent.from, intent.to) && !intent.reserveRecipientId) return 'Choose whose reserve receives';
+	const recipient = foreignRecipient(input.self, intent);
+	if (recipient && !ENTITY_ID.test(recipient)) return 'That is not a full entity ID: 0x and 64 characters';
 	if (moveNeedsExternalRecipient(intent.from, intent.to)) {
 		if (!intent.externalRecipient) return 'Enter the receiving wallet address';
 		if (!isAddress(intent.externalRecipient)) return 'That is not a valid wallet address';

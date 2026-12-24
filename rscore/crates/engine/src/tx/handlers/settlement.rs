@@ -753,6 +753,11 @@ pub fn settlement_side_has_signed(workspace: &CanonicalValue, side: Side) -> Res
     side_has_signed(&workspace_view(workspace)?, side)
 }
 
+/// Nobody has signed, so either side may still clear it. TS `isUnsignedSettlementWorkspace`.
+pub fn settlement_is_unsigned(workspace: &CanonicalValue) -> Result<bool, String> {
+    Ok(is_unsigned(&workspace_view(workspace)?))
+}
+
 /// Our own proof already approved this exact frozen workspace; the executor's
 /// proof is what our settlement Hanko was still waiting for.
 pub fn settlement_release_due(workspace: &CanonicalValue, local: Side) -> Result<bool, String> {

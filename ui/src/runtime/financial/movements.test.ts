@@ -2,6 +2,9 @@ import { expect, test } from 'bun:test';
 import type { RuntimeActivityEvent } from '@xln/core/node/api/public/runtime-module';
 import { buildRuntimeActivityEvents } from '@xln/core/node/api/public/activity-history';
 import { PAYMENT_FAILED_DETAIL, walletMovements } from './movement-projection';
+import { asTokenDecimals } from '@xln/core/account/tx/units';
+import { asTokenId } from '@xln/core/protocol/units';
+import { movementsCsv } from './movements-csv';
 
 const swap = (type: 'swap' | 'cross_swap'): RuntimeActivityEvent => ({
   id: 'order-event', height: 7, timestamp: 1000, kind: 'offchain', type,
@@ -19,6 +22,23 @@ test('swap history retains both quoted assets and the order identity', () => {
   expect(result[0]!.quoteTokenId).toBe(2);
   expect(result[0]!.detail).toBe('Order order-7');
   expect(result[0]!.state).toBe('placed'); // A past placement is not evidence the order remains open.
+});
+
+test('the CSV export runs no formula from a foreign note and gives numbers that a spreadsheet can add', () => {
+  const catalog = [{ tokenId: asTokenId(1), symbol: 'USDC', name: 'USD Coin', decimals: asTokenDecimals(6) }];
+  const row = walletMovements([swap('swap')], 'self', ['remote-entity'])[0]!;
+  const [head, first, second, third] = movementsCsv([
+    { ...row, amount: 1_234_567_500_000n, note: '=HYPERLINK("https://evil.example","refund")', fee: { tokenId: 1, amount: 1n } },
+    { ...row, amount: -5_000_000n, note: ' @SUM(A1)' },
+    { ...row, note: 'rent, "May"' },
+  ], catalog).split('\n');
+  expect(head).toContain('date,title,direction,amount,token,');
+  expect(first).toContain(`"'=HYPERLINK(""https://evil.example"",""refund"")"`);
+  expect(first).toContain(',1234567.5,"USDC",');
+  expect(first).toContain(',0.000001,"USDC",');
+  expect(second).toContain(`"' @SUM(A1)"`);
+  expect(second).toContain(',-5,"USDC",');
+  expect(third).toContain('"rent, ""May"""');
 });
 
 test('cross-jurisdiction history retains the remote recipient without a bilateral account', () => {

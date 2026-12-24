@@ -11,6 +11,9 @@ import { compareAscii } from '../../../../support/collections/sorted-map-index';
 import { copyAccountStateDomain } from '../../../../protocol/state/account-input-clone';
 import { accountLendingRisk, type LendingRisk } from '../../../../account/validation/lending-risk';
 import type { AccountCreditorEvaluation } from '../../../../account/credit-policy';
+import { hasPendingSettlementTransition, settlementSideHasSigned } from '../../../../account/tx/handlers/settlement/transition';
+import { isUnsignedSettlementWorkspace } from '../../../../account/tx/handlers/settlement/workspace-views';
+import type { SettlementWorkspace } from '../../../../types/account';
 import { accountLendingBalances } from './lending-balances';
 import {
   emptyPageMeta,
@@ -74,6 +77,18 @@ type RuntimeAdapterActiveDispute = Pick<NonNullable<StorageAccountDoc['activeDis
   | 'observedOnChain' | 'observedBlockNumber' | 'batchNonce' | 'selectedCounterNonce'
   | 'selectedCounterProofbodyHash' | 'selectedCounterProposerIsLeft' | 'finalizeQueued'
 >;
+/** What a person reads before signing or refusing a settlement. Hankos and compiled proofs stay with the Account. */
+type RuntimeAdapterAccountSettlement = Pick<SettlementWorkspace,
+  'workspaceHash' | 'ops' | 'lastModifiedByLeft' | 'executorIsLeft' | 'status' | 'revision'
+> & {
+  memo: string;
+  /** All operations; more than `ops` holds means that this view shows only a part. */
+  opCount: number;
+  leftSigned: boolean;
+  rightSigned: boolean;
+  /** Nobody has signed yet, so either side may still clear it. */
+  cancellable: boolean;
+};
 type RuntimeAdapterAccountDoc = Omit<StorageAccountDoc, 'state' | 'pendingWithdrawals' | 'shadow' | 'activeDispute' | 'disputePrepare'> & {
   state: RuntimeAdapterAccountStateDoc;
   /** Exact current exposure, including every signed claim and settlement hold. */
@@ -82,6 +97,9 @@ type RuntimeAdapterAccountDoc = Omit<StorageAccountDoc, 'state' | 'pendingWithdr
   lendingBalances: ReadonlyMap<number, bigint>;
   /** Local bilateral creditor USD ceiling evaluation (current committed state only). */
   creditorPolicy?: AccountCreditorEvaluation;
+  settlement?: RuntimeAdapterAccountSettlement;
+  /** A settlement step waits for the peer to sign its Account frame. */
+  settlementPending?: true;
   /** Bodies stay redacted; zero here means the live Account queue is actually empty. */
   mempoolCount: number;
   activeDispute?: RuntimeAdapterActiveDispute;
@@ -181,13 +199,30 @@ const compactActiveDisputeForView = (
   ...withDefinedProp('finalizeQueued', dispute.finalizeQueued),
 });
 
+const SETTLEMENT_VIEW_OPS = 64;
+const SETTLEMENT_VIEW_MEMO_CHARS = 512;
+
+const compactSettlementForView = (workspace: SettlementWorkspace): RuntimeAdapterAccountSettlement => ({
+  workspaceHash: workspace.workspaceHash,
+  ops: workspace.ops.slice(0, SETTLEMENT_VIEW_OPS).map(op => ({ ...op })),
+  opCount: workspace.ops.length,
+  lastModifiedByLeft: workspace.lastModifiedByLeft,
+  executorIsLeft: workspace.executorIsLeft,
+  status: workspace.status,
+  revision: workspace.revision,
+  // A cut inside an emoji would leave half a character, which is not valid text.
+  memo: (workspace.memo ?? '').slice(0, SETTLEMENT_VIEW_MEMO_CHARS).replace(/[\uD800-\uDBFF]$/, ''),
+  leftSigned: settlementSideHasSigned(workspace, true),
+  rightSigned: settlementSideHasSigned(workspace, false),
+  cancellable: isUnsignedSettlementWorkspace(workspace),
+});
+
 export const compactAccountDocForView = (
   doc: StorageAccountDoc,
   creditorPolicy?: AccountCreditorEvaluation,
 ): RuntimeAdapterAccountDoc => {
   // Settlement workspaces may contain large transient proof material. They are
-  // consensus data, but aggregate inspection endpoints must expose the compact
-  // settlement status through dedicated views instead of cloning the workspace.
+  // consensus data: a view gets the bounded `settlement` instead of the workspace.
   const {
     settlementWorkspace: _settlementWorkspace,
     deltas: _deltas,
@@ -239,6 +274,8 @@ export const compactAccountDocForView = (
 
   if (doc.publicPinned === true) compact.publicPinned = true;
   if (creditorPolicy !== undefined) compact.creditorPolicy = creditorPolicy;
+  if (doc.state.settlementWorkspace) compact.settlement = compactSettlementForView(doc.state.settlementWorkspace);
+  if (hasPendingSettlementTransition(doc)) compact.settlementPending = true;
   if (doc.activeDispute) compact.activeDispute = compactActiveDisputeForView(doc.activeDispute);
   if (doc.disputePrepare) {
     const { startedAt, readyAfter, reason } = doc.disputePrepare;

@@ -78,9 +78,10 @@ The headless API is:
    `unresolved`, `in_flight`, `settled` or `failed`. Queue acceptance is not payment.
 
 Amounts are integer base-unit strings. No floating-point money. A missing response,
-history gap, or timeout never means “send another payment.” Receipt reads are
-explicit and bounded to 10,000 frames; older evidence needs the underlying paged
-`frame-receipts` API. The client requires a stable owner command lane, not a
+history gap, or timeout never means “send another payment.” Only the committed
+`HtlcFailed` of the last attempt, which returned the money, lets the next request
+for the same order start a new attempt. Receipt reads page through the history from
+the frame of the payment on and read every frame once. The client requires a stable owner command lane, not a
 short-lived capability lane whose replay frontier can expire. Serialize commands
 on that lane; this release does not allocate parallel per-agent lanes.
 
@@ -140,7 +141,8 @@ orders and makes fulfilment idempotent. A payment buys that order; repeated acce
 does not buy additional work. This is not yet a streaming/metered session method.
 
 The payer stores one immutable intent per merchant/order. A fresh challenge does
-not allocate another payment. Saved terms and the trusted host's current debit
+not allocate another payment; only a refunded attempt is followed by a new one with
+its own `attempt` number and command ID. The merchant sees the same order reference. Saved terms and the trusted host's current debit
 cap are checked before retry. Store.memory is suitable only for disposable tests;
 production needs durable atomic storage. Losing this store loses application
 idempotency, even though the Runtime still retains its command frontier.

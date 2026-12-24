@@ -132,9 +132,9 @@ pub use tx::handlers::settlement::{
     PreparedSettlementExecution, SettlementExecutionError, SettlementHankoDraft,
     attach_settlement_hanko_witnesses, build_settlement_hanko_draft,
     can_auto_approve_settlement_ops, can_auto_approve_settlement_workspace,
-    prepare_settlement_execution, settlement_release_due, settlement_side_has_signed,
-    settlement_workspace_body_hash, validate_settlement_ops, verify_settlement_workspace,
-    verify_stored_settlement_workspace,
+    prepare_settlement_execution, settlement_is_unsigned, settlement_release_due,
+    settlement_side_has_signed, settlement_workspace_body_hash, validate_settlement_ops,
+    verify_settlement_workspace, verify_stored_settlement_workspace,
 };
 pub use tx::{ACCOUNT_TX_TYPES, AccountTx, DeliveryMode, LendingTermId, RebalanceRefundReason};
 pub use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};

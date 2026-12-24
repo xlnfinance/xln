@@ -36,6 +36,33 @@ const hubOn = (chainId: number): AccountView =>
   }) as unknown as AccountView;
 const wallet = { entityId: '0x11'.padEnd(66, '0'), signerId: '0x11'.padEnd(42, '0'), summaries: [] } as unknown as WalletView;
 
+test('an open settlement offers only the step that can still be taken, and names the batch it waits in', async () => {
+  ensureDom();
+  const { SettlementCard } = await import('./SettlementCard');
+  const open = {
+    workspaceHash: `0x${'5e'.repeat(32)}`, ops: [{ type: 'c2r', tokenId: 1, amount: 5n }], opCount: 1,
+    lastModifiedByLeft: true, executorIsLeft: true, status: 'awaiting_counterparty', revision: 1, memo: '',
+    leftSigned: false, rightSigned: false, cancellable: true,
+  };
+  const render = (isLeft: boolean, doc: object) =>
+    renderToStaticMarkup(<SettlementCard account={{ ...hubOn(31337), isLeft, doc } as unknown as AccountView} wallet={wallet} />);
+  const ours = render(true, { settlement: open });
+  expect(ours).toContain('Cancel settlement');
+  expect(ours).not.toContain('settlement-sign');
+  const theirs = render(false, { settlement: open });
+  expect(theirs).toContain('Refuse settlement');
+  expect(theirs).toContain('settlement-sign');
+  const silent = render(true, { settlementPending: true });
+  expect(silent).toContain('Hub 1 has not answered your last step yet.');
+  expect(silent).not.toContain('<button');
+  const signed = { ...open, status: 'submitted', leftSigned: true, rightSigned: true, cancellable: false };
+  for (const status of ['ready_to_submit', 'submitted']) {
+    expect(render(true, { settlement: { ...signed, status } })).toContain('press Sign &amp; send there');
+  }
+  expect(render(true, { settlement: signed })).not.toContain('<button');
+  expect(render(false, { settlement: signed })).not.toContain('Sign &amp; send');
+});
+
 test('load testing exists only for an account signed on a valueless chain, even when opened by tab id', async () => {
   ensureDom();
   const { ManageSheet } = await import('./ManageSheet');

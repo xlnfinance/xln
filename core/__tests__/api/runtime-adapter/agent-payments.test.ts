@@ -29,6 +29,7 @@ const payment = decodePreparedAgentPayment({
   ...request,
   runtimeId: `0x${'66'.repeat(20)}`,
   serverFingerprint: `0x${'77'.repeat(32)}`,
+  attempt: 1,
   commandSequence: 3,
   fromHeight: 10,
   senderAmount: request.maxDebit,

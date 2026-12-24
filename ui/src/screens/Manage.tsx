@@ -66,7 +66,7 @@ export function Manage() {
 							<span className="rt">
 								<span className="tx">
 									<span className="t">Settlement with {account.label}</span>
-									<span className="s">{account.settlement === 'awaiting_them' ? 'Waiting for their signature.' : account.settlement === 'submitted' ? 'In the Jurisdiction, waiting for confirmation.' : 'Both signed, going to Jurisdiction.'}</span>
+									<span className="s">{account.settlement === 'awaiting_them' ? 'Waiting for their signature.' : account.settlement === 'submitted' ? 'Both signed. It goes out with the batch, then the Jurisdiction confirms it.' : 'Both signed, going to Jurisdiction.'}</span>
 								</span>
 								<span className="chev">
 									<Icon name="chevronRight" size={16} />

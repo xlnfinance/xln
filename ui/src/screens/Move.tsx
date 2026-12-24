@@ -5,7 +5,7 @@ import { Bar, type BarSegment } from '../components/Bars';
 import { Icon } from '../components/Icons';
 import { GasNotice } from '../components/GasNotice';
 import { PendingBatch } from '../components/PendingBatch';
-import { WithdrawSheet } from '../components/WithdrawSheet';
+import { UnknownEntityNote, WithdrawSheet } from '../components/WithdrawSheet';
 import { TokenPicker } from '../components/TokenPicker';
 import { useApp } from '../runtime/store';
 import { useSubmission } from '../runtime/hooks';
@@ -25,9 +25,11 @@ import {
 	reserveWarning,
 	awaitingCounterparty,
 	buildMoveRouteSteps,
+	foreignRecipient,
 	hasSentBatch,
 	isExternalTransferMoveRoute,
 	isMoveRouteSupported,
+	isUnknownEntity,
 	normalizeMoveRecipient,
 	resolveMoveJurisdictionMode,
 	routeRequiresExplicitExternalAllowance,
@@ -151,13 +153,15 @@ export function Move() {
 	const targetAccountHasToken = recipientId !== wallet.entityId
 		|| Boolean(targetAccount && targetAccount.tokens.some(token => token.tokenId === intent.tokenId));
 	const addsToken = to === 'account' && targetAccountSigned && !targetAccountHasToken;
+	const awaiting = awaitingCounterparty(wallet, from, sourceAccountId);
+	const recipient = foreignRecipient(wallet.entityId, intent);
 	const check = (mode: MoveMode): string | null =>
 		validateMove({
 			intent,
 			mode,
 			self: wallet.entityId,
 			available,
-			awaiting: awaitingCounterparty(wallet.frame),
+			awaiting,
 			sentBatch: hasSentBatch(wallet.frame),
 			allowance: externalRow?.allowance ?? null,
 			targetAccountSigned,
@@ -371,6 +375,7 @@ export function Move() {
 									className="input"
 									list="move-entity-directory"
 									placeholder="0x… entity id"
+									data-testid="move-recipient-entity"
 									value={to === 'reserve' ? reserveRecipientId : targetEntityId}
 									onChange={event => {
 										if (to === 'reserve') setReserveRecipientId(event.target.value);
@@ -386,6 +391,7 @@ export function Move() {
 									))}
 								</datalist>
 							</label>
+							{recipient && isUnknownEntity(wallet, recipient) ? <UnknownEntityNote /> : null}
 						</details>
 					) : null}
 					{to === 'external' ? (
@@ -411,9 +417,9 @@ export function Move() {
 								</button>
 							</>
 						) : null}
-						<button type="button" className={`btn ${addsToken ? 'ghost' : 'primary'}`} disabled={busy !== null || !commandReady || fundingSubmitted || Boolean(nowIssue) || needsAllowance} onClick={() => (to === 'external' ? setReviewing(true) : void go('now'))} data-testid="move-now">
+						<button type="button" className={`btn ${addsToken ? 'ghost' : 'primary'}`} disabled={busy !== null || !commandReady || fundingSubmitted || Boolean(nowIssue) || needsAllowance} onClick={() => (to === 'external' || recipient ? setReviewing(true) : void go('now'))} data-testid="move-now">
 							<Icon name="check" size={15} />
-							{busy === 'now' ? 'Sending…' : directTransfer ? 'Review transfer' : to === 'external' ? 'Review withdrawal' : 'Sign & send'}
+							{busy === 'now' ? 'Sending…' : directTransfer || recipient ? 'Review transfer' : to === 'external' ? 'Review withdrawal' : 'Sign & send'}
 						</button>
 						<button type="button" className="btn ghost" disabled={busy !== null || !commandReady || fundingSubmitted || Boolean(draftIssue) || Boolean(fundingRequest.error) || !fundingOwnerMatches} onClick={() => void go('draft')} data-testid="move-draft">
 							{busy === 'draft' ? 'Adding…' : 'Add to batch'}
@@ -424,6 +430,7 @@ export function Move() {
 					) : (amountText || from === 'external') && (nowIssue || draftIssue) ? (
 						<p className="note" style={{ color: nowIssue ? 'var(--dispute)' : 'var(--ink-2)' }}>{nowIssue ?? draftIssue}</p>
 					) : null}
+					{awaiting ? <p className="note"><Link to={`/accounts/${sourceAccountId}`} data-testid="move-open-settlement">Open the settlement</Link></p> : null}
 
 					{/* A waiting batch compares its own cost, so the comparison is not shown twice. */}
 					{batchWaits ? null : (

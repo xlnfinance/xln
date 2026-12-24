@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { buildMoveTxs, nativeGasAsset, networkAddress, normalizeMoveRecipient, resolveMoveJurisdictionMode, validateMove, type MoveIntent } from './move';
+import { awaitingCounterparty, buildMoveTxs, foreignRecipient, isUnknownEntity, nativeGasAsset, networkAddress, normalizeMoveRecipient, resolveMoveJurisdictionMode, validateMove, type MoveIntent } from './move';
 
 const tron = 'TMVQGm1qAQYVdetCeGRRkTWYYrLXuHK2HC';
 const hex = '0x7e5f4552091a69125d5dfcb7b8c2659029395bdf';
@@ -161,4 +161,34 @@ test('a pending batch blocks another reserve withdrawal in both modes', () => {
 		const error = validateMove({ intent: intent(hex), mode, self, available: 10n, awaiting: false, sentBatch: true, allowance: null });
 		expect(error).toContain('batch');
 	}
+});
+
+test('a hub that does not answer blocks only its own account', () => {
+	const silent = `0x${'22'.repeat(32)}`;
+	const other = `0x${'33'.repeat(32)}`;
+	const wallet = { accounts: [
+		{ counterpartyId: silent, settlement: 'awaiting_them' },
+		{ counterpartyId: other, settlement: 'none' },
+	] } as Parameters<typeof awaitingCounterparty>[0];
+	expect(awaitingCounterparty(wallet, 'account', silent)).toBe(true);
+	expect(awaitingCounterparty(wallet, 'account', other)).toBe(false);
+	expect(awaitingCounterparty(wallet, 'reserve', silent)).toBe(false);
+	// Waiting never finishes a settlement that an unsent batch holds up: the person must send that batch.
+	const again: MoveIntent = { ...intent(''), from: 'account', to: 'reserve', sourceAccountId: silent, reserveRecipientId: self };
+	expect(validateMove({ intent: again, mode: 'now', self, available: 10n, awaiting: true, sentBatch: false, allowance: null })).toContain('press Sign & send there');
+});
+
+test('a transfer to another entity is recognised, and an ID the wallet never saw is reported', () => {
+	const known = `0x${'33'.repeat(32)}`;
+	const unknown = `0x${'44'.repeat(32)}`;
+	const wallet = { summaries: [{ entityId: known }] } as Parameters<typeof isUnknownEntity>[0];
+	const toReserve = (reserveRecipientId: string): MoveIntent => ({ ...intent(''), to: 'reserve', reserveRecipientId });
+	expect(foreignRecipient(self, toReserve(self))).toBeNull();
+	expect(foreignRecipient(self, toReserve(unknown))).toBe(unknown);
+	expect(foreignRecipient(self, { ...intent(''), to: 'account', targetEntityId: known })).toBe(known);
+	expect(foreignRecipient(self, intent(hex))).toBeNull();
+	expect(isUnknownEntity(wallet, unknown)).toBe(true);
+	expect(isUnknownEntity(wallet, known)).toBe(false);
+	const cut = validateMove({ intent: toReserve(unknown.slice(0, -1)), mode: 'now', self, available: 10n, awaiting: false, sentBatch: false, allowance: null });
+	expect(cut).toContain('not a full entity ID');
 });

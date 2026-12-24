@@ -1,6 +1,7 @@
 import type { RuntimeAdapter, RuntimeAdapterPaymentRoutesResponse } from '../runtime-adapter/types';
 import {
   agentPaymentAmount,
+  agentPaymentCommandId,
   agentPaymentInput,
   decodeAgentPaymentRequest,
   decodePreparedAgentPayment,
@@ -25,7 +26,11 @@ const requireOwnerLane = async (adapter: RuntimeAdapter): Promise<void> => {
 };
 
 /** Quote only. No command is enqueued; the caller must persist the returned record before send. */
-export const prepareAgentPayment = async (adapter: RuntimeAdapter, value: unknown): Promise<PreparedAgentPayment> => {
+export const prepareAgentPayment = async (
+  adapter: RuntimeAdapter,
+  value: unknown,
+  attempt = 1,
+): Promise<PreparedAgentPayment> => {
   const request = decodeAgentPaymentRequest(value);
   await requireOwnerLane(adapter);
   const identity = { runtimeId: adapter.runtimeId, serverFingerprint: adapter.serverFingerprint };
@@ -45,6 +50,7 @@ export const prepareAgentPayment = async (adapter: RuntimeAdapter, value: unknow
   const payment = decodePreparedAgentPayment({
     ...request,
     ...identity,
+    attempt,
     commandSequence: adapter.nextCommandSequence,
     fromHeight: adapter.currentHeight + 1,
     senderAmount: best.senderAmount,
@@ -60,7 +66,7 @@ export const sendAgentPayment = async (adapter: RuntimeAdapter, value: unknown) 
   await requireOwnerLane(adapter);
   assertAgentPaymentRuntime(adapter, payment);
   return adapter.send(agentPaymentInput(payment), {
-    commandId: payment.commandId,
+    commandId: agentPaymentCommandId(payment),
     commandSequence: payment.commandSequence,
   });
 };

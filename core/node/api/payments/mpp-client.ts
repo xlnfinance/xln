@@ -1,11 +1,9 @@
 import { Credential, Method, type Store } from 'mppx';
 import type { RuntimeAdapter } from '../runtime-adapter/types';
 import { prepareAgentPayment } from './agent';
-import { waitForAgentPaymentSettlement } from './agent-status';
-import { decodePreparedAgentPayment, type PreparedAgentPayment } from './agent-intent';
+import { openAgentPaymentAttempt, waitForAgentPaymentSettlement } from './agent-status';
+import { decodePreparedAgentPayment, type StoredAgentIntent } from './agent-intent';
 import { requireXlnMppCurrency, xlnMppCommandId, xlnMppMethod } from './mpp-method';
-
-type StoredMppPayment = { currency: string; payment: PreparedAgentPayment };
 
 type XlnMppClientOptions = {
   adapter: RuntimeAdapter;
@@ -17,7 +15,7 @@ type XlnMppClientOptions = {
   currency: string;
   maxDebit: string;
   /** Durable and atomic in production. Serialize use of the Runtime owner's command lane. */
-  intents: Store.AtomicStore<Record<string, StoredMppPayment>>;
+  intents: Store.AtomicStore<Record<string, StoredAgentIntent>>;
 };
 
 /** Register with Mppx.create({ methods: [xlnMppClient(options)], polyfill: false }). */
@@ -61,7 +59,14 @@ export const xlnMppClient = (options: XlnMppClientOptions) =>
       ) {
         throw new Error('MPP_XLN_SAVED_ORDER_MISMATCH');
       }
-      const { hashlock } = await waitForAgentPaymentSettlement(options.adapter, payment, {
+      const attempt = await openAgentPaymentAttempt(
+        options.adapter,
+        options.intents,
+        request.currency,
+        payment,
+        options.maxDebit,
+      );
+      const { hashlock } = await waitForAgentPaymentSettlement(options.adapter, attempt, {
         pollIntervalMs: 250,
         errorPrefix: 'MPP_XLN_PAYMENT',
       });
