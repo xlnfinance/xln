@@ -7,6 +7,7 @@ import type { EntityBftMessage, EntityFrame, EntityOutput } from '../../entity/t
 import { entityBooksCodec } from '../../node/storage/recovery/checkpoint';
 import { decodeBinaryPayload, encodeBinaryPayload } from '../../protocol/serialization/binary-codec';
 import { closeInfraDb } from '../../runtime';
+import { enqueueRestoredBoardSync } from '../../runtime/delivery/topology/board-sync';
 import { createCompany, registeredEntityId as entityId } from '../helpers/jurisdiction/board-activation';
 
 type Company = ReturnType<typeof createCompany>;
@@ -412,31 +413,117 @@ test('a seat released under the old board asks again when its watcher shows the 
   expect(c.replica.state.prevFrameHash).toBe(known);
 });
 
-test('a founder signs for a larger board at once, but one restored from a backup asks first', async () => {
-  const company = createCompany('books:founder', 1n, { A: 1n });
+/** A founder whose company has two frames of its own and then a second director on a 1-of-2 board. */
+const openFounder = async (seed: string) => {
+  const company = createCompany(`books:${seed}`, 1n, { A: 1n });
   companies.push(company);
   const a = company.open('A');
   await company.observe(a, [], 4);
   await signFrames(company, 2);
-  const next = company.board(1n, { A: 1n, B: 1n });
-  const activation = company.activate(company.firstBoard, next, { height: 5 });
-  // The second director has no device yet. The founder does not wait for one.
+  const activation = company.activate(company.firstBoard, company.board(1n, { A: 1n, B: 1n }), { height: 5 });
   await company.deliver(await company.observe(a, [activation]));
+  return { a, activation, company };
+};
+
+test('a founder waits one minute for a second director whose device is silent', async () => {
+  const { a, company } = await openFounder('founder');
+  await company.ask(a);
+  a.env.state.timestamp += 59_999;
+  await say(company, 'A', 'too early');
+  expect(a.replica.state.height).toBe(2);
+  a.env.state.timestamp += 1;
+  await company.ask(a);
   expect(a.replica.memberSync).toBeUndefined();
-  expect(a.replica.state.height).toBe(3);
-  await company.join('B', 1, [activation]);
+  expect(a.replica.state.height).toBeGreaterThanOrEqual(3);
+});
+
+test.each([
+  ['a backup', holdRestoredSeats],
+  ['a recording', enqueueRestoredBoardSync],
+])('a founder restored from %s signs nothing before the watcher shows the second director', async (name, restore) => {
+  const { a, activation, company } = await openFounder(name);
+  await company.join('B', 2, [activation]);
   await company.askAll();
-  expectSame(company, 'AB', 3);
+  const { height } = nodeOf(company, 'B').replica.state;
+  expectSame(company, 'AB', height);
 
   await closeInfraDb(a.env);
   const restored = company.open('A');
   restored.env.state.timestamp = nodeOf(company, 'B').env.state.timestamp;
   restored.env.state.eReplicas.set(`${entityId}:${company.seat('A')}`, restored.replica);
-  holdRestoredSeats(restored.env);
+  restore(restored.env);
+  await company.deliver(restored.env.runtimeMempool?.entityInputs ?? []);
+  // The first pages end before the block that added B.
+  await company.deliver(await company.observe(restored, [], 4));
+  await say(company, 'A', 'too early');
+  expect(restored.replica.state.height).toBe(0);
   await company.deliver(await company.observe(restored, [activation]));
   expect(restored.replica.state.height).toBe(0);
   await company.askAll();
-  expectSame(company, 'AB', 3);
+  expectSame(company, 'AB', nodeOf(company, 'B').replica.state.height);
+  expect(restored.replica.state.height).toBeGreaterThanOrEqual(height);
+});
+
+test('a second hold of the same seat keeps the height that was proven', async () => {
+  const company = await openCompany('hold-twice');
+  const { env, replica } = nodeOf(company, 'C');
+  env.state.eReplicas.set(`${entityId}:${company.seat('C')}`, replica);
+  replica.memberSync = { signsFrom: 7, answers: new Map() };
+  holdRestoredSeats(env);
+  expect(replica.memberSync.signsFrom).toBe(7);
+});
+
+test('a member that reconnects again and again does not make the seat wait longer', async () => {
+  const company = await openCompany('reconnects');
+  const answer = (askedAt: number) => answerOf(company, 'A', 'C', 0, entityBooksCodec, askedAt);
+  await closeInfraDb(nodeOf(company, 'C').env);
+  const c = await company.join('C', 0, [], 4);
+  const lost = ({ signerId }: EntityOutput) => signerId !== company.seat('C');
+  const asked = c.env.state.timestamp;
+  await company.ask(c, { lost });
+  for (let index = 0; index < 5; index++) {
+    c.env.state.timestamp += 10_000;
+    const { workingReplica, outputs } = await applyEntityInput(c.env, c.replica, {
+      entityId, signerId: company.seat('C'), bftMessage: { kind: 'sync', signerId: company.seat('A'), ask: true },
+    });
+    c.replica = workingReplica;
+    await company.deliver(outputs, { lost });
+  }
+  expect(c.replica.memberSync?.askedAt).toBe(asked);
+  await receive(company, 'C', await answer(asked));
+  expect([...c.replica.memberSync!.answers.keys()]).toEqual([company.seat('A')]);
+  c.env.state.timestamp = asked + 60_000;
+  await company.ask(c, { lost });
+  expect(c.replica.memberSync).toBeUndefined();
+});
+
+test('a board that was replaced and came back in one page makes its seats ask', async () => {
+  const company = await openCompany('back-in-one-page');
+  await signFrames(company, 2);
+  const between = company.board(1n, { D: 1n });
+  const first = company.activate(company.firstBoard, between, { height: 5 });
+  const back = company.activate(between, company.firstBoard, { height: 6, boardEpoch: 2 });
+  // Only the watcher of B shows the board between, so B hands it the books.
+  await company.observe(nodeOf(company, 'B'), [first]);
+  const d = await company.join('D', 2, [first]);
+  await company.askAll();
+  await say(company, 'D', 'signed by the board between');
+  expect(d.replica.state.height).toBe(4);
+  await company.observe(d, [back], 7);
+
+  // B and D cannot be reached when the watchers of A and C show both changes at once.
+  const b = nodeOf(company, 'B');
+  for (const label of 'BD') company.nodes.delete(company.seat(label));
+  const outputs = [];
+  for (const label of 'AC') outputs.push(...await company.observe(nodeOf(company, label), [first, back], 7));
+  await company.deliver(outputs);
+  await say(company, 'A', 'would contradict the frame of D');
+  for (const label of 'AC') expect(replicaOf(company, label).state.height).toBe(2);
+  await company.observe(b, [back], 7);
+  for (const node of [b, d]) company.nodes.set(node.replica.signerId, node);
+  await company.askAll();
+  for (const label of 'AC') expect(replicaOf(company, label).state.height).toBeGreaterThanOrEqual(4);
+  expect(replicaOf(company, 'A').state.config).toEqual(company.firstBoard);
 });
 
 test('a restored seat with nobody to ask signs after its first question', async () => {

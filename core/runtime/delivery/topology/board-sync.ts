@@ -4,7 +4,6 @@
  * board with it sends what it still holds and asks for the same in return. The order is an
  * ordinary committed input, so a restart replays it, and nothing here is durable state.
  */
-import { getOtherSeats } from '../../../entity/consensus/authority/member-sync';
 import type { EntityInput } from '../../../entity/types';
 import type { RuntimeReplica } from '../../types';
 import { normalizeRuntimeId } from '../../../protocol/identity/runtime-id';
@@ -24,9 +23,7 @@ const isQueued = (env: RuntimeReplica, { entityId, signerId }: EntityInput, seat
  * into it. These orders are the first inputs of the first new frame instead, before any seat signs there.
  */
 export const enqueueRestoredBoardSync = (env: RuntimeReplica): void => {
-  const inputs = [...env.state.eReplicas.values()]
-    .filter(replica => getOtherSeats(env, replica).length > 0)
-    .map(({ entityId, signerId }) => boardSyncInput(entityId, signerId, signerId));
+  const inputs = [...env.state.eReplicas.values()].map(({ entityId, signerId }) => boardSyncInput(entityId, signerId, signerId));
   if (inputs.length > 0) enqueueLocalMarkers(env, inputs);
 };
 

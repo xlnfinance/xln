@@ -71,7 +71,7 @@ const canSignTogether = (env: EntityRuntimeContext, replica: EntityReplica, othe
 export const holdRestoredSeats = (env: EntityRuntimeContext): void => {
   for (const replica of env.state.eReplicas.values()) {
     // Also a seat that is alone here: the chain may have added others since the backup.
-    replica.memberSync = { signsFrom: replica.state.height, answers: new Map() };
+    replica.memberSync = { signsFrom: Math.max(replica.state.height, replica.memberSync?.signsFrom ?? 0), answers: new Map() };
   }
 };
 
@@ -223,14 +223,16 @@ const askForMissedFrames = async (context: ApplyEntityInputContext, seat: string
   if (seat === normalizeEntityRef(workingReplica.signerId)) {
     if (await endHold(context)) return commitEntityConsensusInput(context);
     const signsFrom = workingReplica.memberSync?.signsFrom ?? workingReplica.state.height;
-    workingReplica.memberSync = { signsFrom, askedAt: now, answers: new Map() };
-    askSeats(context, getOtherSeats(env, workingReplica));
+    const others = getOtherSeats(env, workingReplica);
+    // With nobody to ask, the question stays open: its next wake comes after the catch-up with the chain, which may
+    // show other seats.
+    workingReplica.memberSync = { signsFrom, ...(others.length > 0 ? { askedAt: now } : {}), answers: new Map() };
+    askSeats(context, others);
     return commitEntityConsensusInput(context);
   }
   const { memberSync: sync } = workingReplica;
-  const unheard = sync?.answers.size === 0 && !canSignTogether(env, workingReplica, new Set());
-  // This is the first seat within reach: a new question starts here, and every seat gets it and the full time.
-  const isFirst = sync && (sync.askedAt === undefined || unheard);
+  // A seat that has not asked yet asks every seat now. Later connections do not start its minute again.
+  const isFirst = sync !== undefined && sync.askedAt === undefined;
   if (isFirst) workingReplica.memberSync = { signsFrom: sync.signsFrom, askedAt: now, answers: new Map() };
   sendCertifiedFrame(context, seat);
   sendOpenHeight(context, seat);

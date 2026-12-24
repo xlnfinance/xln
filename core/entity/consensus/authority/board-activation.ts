@@ -117,8 +117,6 @@ export type NextAuthority = Readonly<{
   activationHeight: number | null;
   /** This seat signs nothing: the chain activated a board that this Runtime cannot represent, or the seat still syncs. */
   stalled: boolean;
-  /** The seat still syncs. The board is known, so what other seats sign for it is recorded. */
-  syncing?: true;
 }>;
 
 export const isLeaderCertificateValid = (
@@ -217,7 +215,7 @@ const resolveNextAuthority = (env: EntityRuntimeContext, replica: EntityReplica)
 /** A seat that still asks the others for their last frame signs nothing, whatever board is next. */
 export const getNextAuthority = (env: EntityRuntimeContext, replica: EntityReplica): NextAuthority => {
   const next = resolveNextAuthority(env, replica);
-  return replica.memberSync ? { ...next, stalled: true, ...(next.stalled ? {} : { syncing: true }) } : next;
+  return replica.memberSync ? { ...next, stalled: true } : next;
 };
 
 /**
@@ -269,26 +267,31 @@ export const isRestoredLockValid = (env: EntityRuntimeContext, replica: EntityRe
     (stalled || verifyEntityBftQC(env, config, configHash(env, config), lock, 'prepare'));
 };
 
+/** The activations that the watcher shows, as one text. A board that was replaced and came back is in it twice. */
+const listOpenActivations = (replica: EntityReplica): string =>
+  getOpenActivations(replica).map(({ event, height }) => `${height}:${event.data.boardEpoch}:${event.data.newBoardHash}`).join();
+
 /**
  * Votes and proposals of the replaced board end with it. The seat signs afresh
  * for the incoming board, whose hash every one of its votes carries.
  *
- * Before that it asks the other seats (member-sync.ts): a frame that they certified, or that this seat voted to
- * commit, may exist at the height that the new board would sign. Only a seat that was alone until now and is not
- * held already goes on at once: nobody else could sign, so a new seat without a device costs it no wait.
+ * Before that it asks the other seats (member-sync.ts), whatever board is the last one: a frame that they certified,
+ * or that this seat voted to commit, may exist at the height that the new board would sign. A seat that was alone
+ * asks too, because its wallet may come from a backup that is older than the frames of the others.
  */
 export const recordReplicaJHistory = (
   env: EntityRuntimeContext,
   replica: EntityReplica,
   history: EntityReplica['jHistory'],
 ): void => {
-  const before = resolveNextAuthority(env, replica);
+  const before = listOpenActivations(replica);
   if (history) replica.jHistory = history;
   else delete replica.jHistory;
   const held = getHeldQC(replica);
-  if (held && !hasHeldVoteEnded(env, replica, held)) return;
-  const after = resolveNextAuthority(env, replica);
-  if (!held && before.activationHeight === after.activationHeight && before.stalled === after.stalled) return;
+  const voteEnded = held !== undefined && hasHeldVoteEnded(env, replica, held);
+  if (!voteEnded && listOpenActivations(replica) === before) return;
+  replica.memberSync = { signsFrom: replica.memberSync?.signsFrom ?? replica.state.height, answers: new Map() };
+  if (held && !voteEnded) return;
   delete replica.proposal;
   delete replica.candidate;
   delete replica.lockedFrame;
@@ -301,9 +304,5 @@ export const recordReplicaJHistory = (
   delete replica.pendingLeaderCertificate;
   delete replica.localLeaderTimeoutView;
   delete replica.jPrefixRound;
-  const wasAlone = before.replica.state.config.validators.every(seat => seat.toLowerCase() === replica.signerId.toLowerCase());
-  if (held || replica.memberSync || !wasAlone) {
-    replica.memberSync = { signsFrom: replica.memberSync?.signsFrom ?? replica.state.height, answers: new Map() };
-  }
   replica.lastConsensusProgressAt = env.state.timestamp;
 };

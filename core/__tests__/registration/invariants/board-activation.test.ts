@@ -317,6 +317,9 @@ describe('the board of a company comes from its activation on chain', () => {
 
     const node = company.nodes.get(company.seat(label))!;
     await company.observe(node, [activation], 5);
+    // It asks the others again, with the vote in hand.
+    expect(node.replica.memberSync).toBeDefined();
+    delete node.replica.memberSync;
     expect(getNextAuthority(node.env, node.replica)).toMatchObject({ activationHeight: 3, stalled: false });
     expect(node.replica.lockedQC).toEqual(held!);
   });
@@ -424,7 +427,11 @@ describe('the board of a company comes from its activation on chain', () => {
     // B has asked already.
     delete b.replica.memberSync;
     expect(judge(company, 'B', d.replica.certifiedFrameHead!.frame)?.kind).toBe('deferred');
-    const votes = await company.observe(a, [first, company.activate(middle, company.firstBoard, { height: 5, boardEpoch: 2 })]);
+    const events = [first, company.activate(middle, company.firstBoard, { height: 5, boardEpoch: 2 })];
+    expect(await company.observe(a, events)).toEqual([]);
+    // A has asked too, and nobody told it about the frame of the middle board.
+    delete a.replica.memberSync;
+    const votes = await company.observe(a, events, 6);
     expect(judge(company, 'A', c.replica.certifiedFrameHead!.frame)).toEqual({ kind: 'rejected', code: 'PROPOSAL_OTHER_BOARD' });
     const vote = votes.find(output => output.signerId === company.seat('B') && output.jPrefixAttestations)!;
     const answer = await applyEntityInput(b.env, b.replica, vote);
@@ -478,6 +485,43 @@ describe('the board of a company comes from its activation on chain', () => {
     expect(c.replica.memberSync).toBeUndefined();
     expectBoard(company, 'C', 2, next);
     expect(c.replica.certifiedFrameHead?.frame.parentFrameHash).toBe(committed);
+  });
+
+  test('a seat that takes the frame it voted for asks for later ones before it signs for the new board', async () => {
+    const company = createCompany('activation-lock-next-frame', 2n, { A: 1n, B: 1n, C: 1n });
+    const next = company.board(1n, { C: 1n });
+    const opening = [];
+    for (const label of 'ABC') opening.push(...await company.observe(company.open(label), [], 4));
+    await company.deliver(opening);
+    const lost = ({ signerId }: EntityOutput) =>
+      signerId === company.seat('C') && replicaOf(company, 'C').lockedQC !== undefined;
+    let firstFrame: EntityFrame | undefined;
+    for (const message of ['first', 'second']) {
+      const a = company.nodes.get(company.seat('A'))!;
+      const { outputs, workingReplica } = await applyEntityInput(a.env, a.replica, {
+        entityId: registeredEntityId, signerId: company.seat('A'), entityTxs: [chat(company.seat('A'), message)],
+      });
+      a.replica = workingReplica;
+      await company.deliver(outputs, { lost });
+      firstFrame ??= replicaOf(company, 'A').certifiedFrameHead!.frame;
+    }
+    expectBoard(company, 'A', 2, company.firstBoard);
+    expect(firstFrame?.height).toBe(1);
+    const c = company.nodes.get(company.seat('C'))!;
+    expect(c.replica.lockedQC?.height).toBe(1);
+    const activation = company.activate(company.firstBoard, next, { height: 5 });
+    await company.observe(c, [activation]);
+    expect(c.replica.lockedQC?.height).toBe(1);
+
+    // Its watcher is ahead of the others, and only the first of their two frames arrives.
+    await company.deliver([{ entityId: registeredEntityId, signerId: company.seat('C'), proposedFrame: firstFrame! }]);
+    expect(c.replica.state.height).toBe(1);
+    expect(c.replica.memberSync).toBeDefined();
+    const secondFrame = replicaOf(company, 'A').certifiedFrameHead!.frame.hash;
+    for (const label of 'AB') await company.observe(company.nodes.get(company.seat(label))!, [activation]);
+    await company.askAll();
+    expectBoard(company, 'C', 3, next);
+    expect(c.replica.certifiedFrameHead?.frame.parentFrameHash).toBe(secondFrame);
   });
 
   test('members that stay silent cannot hold that seat for longer than one more minute', async () => {

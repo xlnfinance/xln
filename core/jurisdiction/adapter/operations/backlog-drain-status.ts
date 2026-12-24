@@ -106,11 +106,13 @@ export const relevantReplicas = (
  * needs another device, or is between two leaders, waiting for it would never end and would keep
  * every Entity in this wallet closed. Its chain history stays due and comes first in its next
  * joint frame; its own committed submissions stay behind a fence of their own (j-submit-state.ts).
+ * A held seat (member-sync.ts) signs nothing before other devices answer it, so it does not count here.
  */
 export const needsAnotherDevice = (env: RuntimeReplica, replica: EntityReplica): boolean => {
   const { state } = replica;
   const id = replica.entityId.toLowerCase();
-  const seats = state.config.validators.flatMap(signerId => env.state.eReplicas.get(`${id}:${signerId.toLowerCase()}`) ?? []);
+  const seats = state.config.validators.flatMap(signerId => env.state.eReplicas.get(`${id}:${signerId.toLowerCase()}`) ?? [])
+    .filter(seat => !seat.memberSync);
   const leader = getEntityLeaderState(state).activeValidatorId;
   return !seats.some(isEntityActiveLeader) ||
     seats.some(seat => getReplicaProposalLeader(seat).activeValidatorId !== leader) ||
