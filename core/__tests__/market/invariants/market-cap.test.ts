@@ -132,6 +132,17 @@ test('market cap requires CONTROL and DIVIDEND and marks relay-observed prices s
   expect(missing[0]).toMatchObject({ status: 'no-price', marketCapUsdTicks: null });
 });
 
+test('lists only registered Entities, never the hash of a lazy Entity', () => {
+  const entries = buildEntityMarketCapEntries({
+    profiles: [profile(hubEntityId, 'Lazy Hub'), profile(numberedEntityId(7), 'Seven')],
+    onlineRuntimeIds: new Set(),
+    catalogs: [catalog],
+    markets: [],
+    now: toUnixMs(1_000),
+  });
+  expect(entries.map(entry => entry.name)).toEqual(['Seven']);
+});
+
 test('rejects catalogs that assign the same USDT tokenId to different contracts', () => {
   const divergentCatalog: MarketCapCatalog = {
     ...catalog,

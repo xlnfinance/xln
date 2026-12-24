@@ -4,7 +4,7 @@ import type {
   ProfileEntitySector,
 } from '../../../../../entity/profile';
 import { getJurisdictionStackId } from '../../../../../jurisdiction/machine/jurisdiction-stack';
-import { toEntityId, type EntityId } from '../../../../../protocol/identity';
+import { isNumberedEntity, toEntityId, type EntityId } from '../../../../../protocol/identity';
 import {
   toUnixMs,
   toUsdMarketCapTicks,
@@ -78,15 +78,10 @@ const toMarketCapTicks = (control: UsdPriceTicks, dividend: UsdPriceTicks): UsdM
 const pairId = (left: number, right: number): string =>
   left < right ? `${left}/${right}` : `${right}/${left}`;
 
+/** Only a registered Entity has shares. The id of a lazy Entity is a hash, not a number. */
 export const numberedEntity = (profile: Profile): Readonly<{ entityId: EntityId; entityNumber: bigint }> | null => {
-  let entityNumber: bigint;
-  try {
-    entityNumber = BigInt(profile.entityId);
-  } catch {
-    return null;
-  }
-  if (entityNumber <= 0n || entityNumber >= ENTITY_DIVIDEND_CLASS_BIT) return null;
-  return { entityId: toEntityId(profile.entityId), entityNumber };
+  const entityId = toEntityId(profile.entityId);
+  return isNumberedEntity(entityId) ? { entityId, entityNumber: BigInt(entityId) } : null;
 };
 
 const profileJurisdictionRef = (profile: Profile): string => {
