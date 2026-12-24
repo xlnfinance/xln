@@ -1,9 +1,12 @@
-/** Recovery stays available during an entity switch. Lending can use token IDs without a catalog. */
-export function walletScreen(path: string, boardReady: boolean, pendingBoard: boolean, assetsReady: boolean) {
+/**
+ * Recovery stays available during an entity switch. Lending can use token IDs without a catalog, because a loan
+ * may be due while the network cannot be read. It waits for the first answer only: until then the names are coming.
+ */
+export function walletScreen(path: string, boardReady: boolean, pendingBoard: boolean, assets: 'reading' | 'unavailable' | 'ready') {
   if (path === '/settings' || path === '/sovereignty') return 'ready';
   if (!boardReady) return 'loading';
   if (pendingBoard) return path === '/ownership' || path === '/activity' ? 'ready' : 'quorum';
-  return assetsReady || path === '/lend' ? 'ready' : 'loading';
+  return assets === 'ready' || (path === '/lend' && assets === 'unavailable') ? 'ready' : 'loading';
 }
 
 /** A local height says which state this device has. It cannot prove that it is the latest one. */

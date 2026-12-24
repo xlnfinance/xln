@@ -97,7 +97,9 @@ export function Shell({ children }: { children: ReactNode }) {
   // Without a signed frame there is nothing to show yet, unless this signer is the whole board and starts it alone.
   const pendingBoard = boardReady && isNumbered(wallet.entityId) && !board?.height &&
     (config?.validators.some(validator => validator.toLowerCase() !== wallet.signerId) ?? false);
-  const screen = walletScreen(pathname, boardReady, pendingBoard, assets.ready);
+  // Nothing is read for a wallet that only watches.
+  const assetsState = assets.ready ? 'ready' : assets.error || !wallet.signerId ? 'unavailable' : 'reading';
+  const screen = walletScreen(pathname, boardReady, pendingBoard, assetsState);
   const creator = Boolean(wallet.signerId) && config?.validators?.[0]?.toLowerCase() === wallet.signerId;
   const pending = pendingBoard ? boardDeviceStatus(board?.height, creator) : null;
   const showContent = screen !== 'loading';

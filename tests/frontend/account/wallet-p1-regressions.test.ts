@@ -703,17 +703,18 @@ describe('wallet P1 regressions', () => {
     ];
     expect(catalogTokenSymbol(uniqueCatalog, 3, true, () => 'SIM')).toBe('USDT');
 
-    expect(walletScreen('/lend', true, false, false)).toBe('ready');
-    expect(walletScreen('/pay', true, false, false)).toBe('loading');
-    expect(walletScreen('/pay', true, false, true)).toBe('ready');
-    for (const assetsReady of [false, true]) {
-      expect(walletScreen('/lend', false, false, assetsReady)).toBe('loading');
-      expect(walletScreen('/lend', true, true, assetsReady)).toBe('quorum');
-      expect(walletScreen('/pay', true, true, assetsReady)).toBe('quorum');
-      expect(walletScreen('/ownership', true, true, assetsReady)).toBe('ready');
-      expect(walletScreen('/activity', true, true, assetsReady)).toBe('ready');
-      expect(walletScreen('/settings', false, false, assetsReady)).toBe('ready');
-      expect(walletScreen('/sovereignty', false, false, assetsReady)).toBe('ready');
+    expect(walletScreen('/lend', true, false, 'unavailable')).toBe('ready');
+    expect(walletScreen('/lend', true, false, 'reading')).toBe('loading');
+    expect(walletScreen('/pay', true, false, 'unavailable')).toBe('loading');
+    expect(walletScreen('/pay', true, false, 'ready')).toBe('ready');
+    for (const assets of ['reading', 'unavailable', 'ready'] as const) {
+      expect(walletScreen('/lend', false, false, assets)).toBe('loading');
+      expect(walletScreen('/lend', true, true, assets)).toBe('quorum');
+      expect(walletScreen('/pay', true, true, assets)).toBe('quorum');
+      expect(walletScreen('/ownership', true, true, assets)).toBe('ready');
+      expect(walletScreen('/activity', true, true, assets)).toBe('ready');
+      expect(walletScreen('/settings', false, false, assets)).toBe('ready');
+      expect(walletScreen('/sovereignty', false, false, assets)).toBe('ready');
     }
     const shell = readFileSync('ui/src/components/Shell.tsx', 'utf8');
     expect(shell).toContain('<div hidden={!showContent} inert={!showContent}');

@@ -1,6 +1,8 @@
 import { expect, spyOn, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
+import type { WalletView } from '../runtime/views';
+import { owner, wallet } from '../tour/fixtures';
 import { boardDeviceStatus } from './wallet-screen';
 
 test('an invitation never implies the device has caught up to the board', () => {
@@ -14,8 +16,7 @@ test('an invitation never implies the device has caught up to the board', () => 
   expect(ready.note).toContain('signed frame 7');
 });
 
-/** The shell around one screen, as the first paint shows it. */
-const openShell = async () => {
+const prepareDom = (): void => {
   const g = globalThis as Record<string, unknown>;
   g['__XLN_UI_DIAGNOSTICS__'] ??= false;
   g['document'] ??= { querySelectorAll: () => [],
@@ -25,6 +26,11 @@ const openShell = async () => {
     createElement: () => ({ rel: '', href: '' }),
   };
   g['localStorage'] ??= { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+};
+
+/** The shell around one screen, as the first paint shows it. */
+const openShell = async () => {
+  prepareDom();
   const guide = spyOn(await import('./guide/Guide'), 'Guide').mockReturnValue(null as never); // It measures the window.
   const { Shell } = await import('./Shell');
   const at = (path: string) =>
@@ -85,4 +91,34 @@ test('the column of a wide screen names every section and the bar of a phone kee
   expect(current(column)).toEqual(['/lend']);
   expect(current(bar)).toEqual(['/manage']);
   close();
+});
+
+test('lending waits for the names of the assets, but not for a network that does not answer', async () => {
+  prepareDom();
+  const views = await import('../runtime/views');
+  const external = await import('../runtime/financial/external');
+  const { Shell } = await import('./Shell');
+  const core = {
+    entityId: owner, height: 2, reserves: new Map(),
+    config: { validators: ['signer'], shares: { signer: 1n }, threshold: 1n, jurisdiction: { name: 'Testnet', depositoryAddress: `0x${'dd'.repeat(20)}`, chainId: 31337 } },
+  };
+  const own = wallet({ frame: { activeEntity: { core } } as unknown as NonNullable<WalletView['frame']> });
+  const guide = spyOn(await import('./guide/Guide'), 'Guide').mockReturnValue(null as never);
+  const lendingShown = (assets: Partial<ReturnType<typeof external.useExternalWalletSync>>, signerId = 'signer'): boolean => {
+    const spies = [
+      spyOn(views, 'useWallet').mockReturnValue({ ...own, signerId }),
+      spyOn(external, 'useExternalWalletSync').mockReturnValue({ ready: false, error: '', sourceAdvance: null, retry: () => {}, ...assets }),
+    ];
+    try {
+      return renderToStaticMarkup(<MemoryRouter initialEntries={['/lend']}><Shell><p>screen body</p></Shell></MemoryRouter>).includes('screen body');
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+  };
+  expect(lendingShown({ ready: true })).toBe(true);
+  expect(lendingShown({})).toBe(false);
+  // A loan may be due while the network cannot be read, and nothing is ever read for a wallet that only watches.
+  expect(lendingShown({ error: 'RPC_DOWN' })).toBe(true);
+  expect(lendingShown({}, '')).toBe(true);
+  guide.mockRestore();
 });
