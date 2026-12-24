@@ -1,4 +1,4 @@
-// The static fallback is this same index.html: a prerendered page here would only be overwritten.
+// The build writes one index.html for every address, so a page prerendered here would only be overwritten.
 export const prerender = false;
 export function load() {
   return {
