@@ -47,7 +47,7 @@ function TokenRows({ wallet, account, rows, catalog }: {
     const money = tokenMoney(tokenId, catalog);
     const amount = rowAmount(tokenId, (token?.signed ?? 0n) + lent, catalog);
     // The only token of an Account is the whole Account: its dollars stand one line above.
-    const only = rows.length === 1 && amount.under !== null;
+    const only = rows.length === 1 ? amount.under : null;
     const line = token ? cappedPosition(token, account.disputed, account.creditorPolicy ?? null) : null;
     const exact = (value: bigint) => `${money(value)} ${symbol}`;
     const parts = [token ? tokenPosition(token, account, catalog) : null, lent === 0n ? null : claimPosition(tokenId, lent, catalog)].filter(part => part !== null);
@@ -55,7 +55,7 @@ function TokenRows({ wallet, account, rows, catalog }: {
       <div key={tokenId} data-testid={`token-row-${symbol}`}>
         <VisualValue
           name={nameOf(tokenId, catalog)} picture={<TokenMark tokenId={tokenId} size={LOGO} catalog={catalog} />}
-          {...(only ? { value: amount.under!, written: isUsdStable(tokenId, catalog) } : amount)}
+          {...(only === null ? amount : { value: only, written: isUsdStable(tokenId, catalog) })}
           position={parts.length > 0 ? addPositions(parts) : null}
           native={{
             position: addPositions([...(line ? [line] : []), claimLine(lent)]),
