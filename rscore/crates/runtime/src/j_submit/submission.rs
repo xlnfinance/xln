@@ -423,7 +423,7 @@ impl<'a> JSubmitter<'a> {
             }
             if let Some(bump) = overrides.gas_bump_bps.filter(|value| *value > 0) {
                 let factor = U256::from(
-                    10_000_u32
+                    10_000_u64
                         .checked_add(bump)
                         .ok_or(JSubmitError::Transaction("fee-bump-overflow"))?,
                 );

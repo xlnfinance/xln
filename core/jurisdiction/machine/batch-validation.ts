@@ -93,6 +93,22 @@ export const validateProofBody = (value: unknown, code: string): unknown => {
   return proof;
 };
 
+/** A restart reads the fees of a signed batch through this check, so the command that sets them passes it first. */
+export const validateBatchFeeOverrides = (value: unknown, code: string): void => {
+  const fees = requireBoundaryRecord(value, code);
+  requireExactBoundaryKeys(
+    fees,
+    [],
+    ['gasBumpBps', 'maxFeePerGasWei', 'maxPriorityFeePerGasWei'],
+    `${code}_FIELDS`,
+  );
+  if (fees['gasBumpBps'] !== undefined) requireBoundaryInteger(fees['gasBumpBps'], `${code}_BUMP`);
+  if (fees['maxFeePerGasWei'] !== undefined) requireString(fees['maxFeePerGasWei'], `${code}_MAX_FEE`);
+  if (fees['maxPriorityFeePerGasWei'] !== undefined) {
+    requireString(fees['maxPriorityFeePerGasWei'], `${code}_PRIORITY_FEE`);
+  }
+};
+
 export function validateJBatch(value: unknown, code: string): asserts value is JBatch {
   const batch = requireBoundaryRecord(value, code);
   requireExactBoundaryKeys(

@@ -62,6 +62,20 @@ const waiting = (state: EntityState): number => [
   state.jBatchState!.batch, state.jBatchState!.sentBatch?.batch, ...(state.jBatchState!.recoveryBatches ?? []),
 ].reduce((sum, batch) => sum + (batch ? batchOpCount(batch) : 0), 0);
 
+test('a broadcast signs only fees that a restart can read back, as Rust does', async () => {
+  const broadcastWith = (feeOverrides: object) => {
+    const { env, state } = open(pay(5n));
+    return handleJBroadcast(state, { type: 'j_broadcast', data: { feeOverrides } }, env);
+  };
+  const feeOverrides = { gasBumpBps: 50_000, maxFeePerGasWei: '2' };
+  const { newState, jOutputs } = await broadcastWith(feeOverrides);
+  expect(newState.jBatchState!.sentBatch!.feeOverrides).toEqual(feeOverrides);
+  expect(jOutputs![0]!.jTxs[0]!.data).toMatchObject({ feeOverrides });
+  for (const wrong of [{ gasPrice: '1' }, { maxFeePerGasWei: '' }, { gasBumpBps: -1 }, { gasBumpBps: '5' }]) {
+    await expect(broadcastWith(wrong)).rejects.toThrow('J_BROADCAST_FEES');
+  }
+});
+
 test('a batch mined after its abort is not paid a second time', async () => {
   const { env, state } = open(pay(5n));
   const sent = await broadcast(env, state);

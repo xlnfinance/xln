@@ -77,6 +77,8 @@ fn account_view() -> LocalAccountFinancialView {
             (token(2), BigInt::from(10_000)),
         ]),
         owner_peer_credit_limit: BTreeMap::new(),
+        signed_peer_credit_limit: BTreeMap::new(),
+        public_pinned: false,
         settlement_workspace: None,
         settlement_transition_pending: false,
         settlement_auto_approvable: None,
@@ -274,16 +276,22 @@ fn context_for(expected: &Case) -> DeterministicContext {
 }
 
 fn transaction_for(expected: &Case) -> LocalEntityFinancialTx {
-    if expected.name.starts_with("lending") {
+    let command = || {
         let input = expected.input.as_ref().unwrap();
         let kind = crate::EntityTxKind::parse(&expected.name).unwrap();
-        return LocalEntityFinancialTx::LendingCommand(
-            crate::CanonicalEntityTx::from_frame_projection(
-                kind,
-                crate::lendbook::tests::canonical(&input["data"]),
-            )
-            .unwrap(),
-        );
+        crate::CanonicalEntityTx::from_frame_projection(
+            kind,
+            crate::lendbook::tests::canonical(&input["data"]),
+        )
+        .unwrap()
+    };
+    if expected.name.starts_with("lending") {
+        return LocalEntityFinancialTx::LendingCommand(command());
+    }
+    if ["extendCredit", "setAccountCreditPolicy"].contains(&expected.name.as_str()) {
+        return decode_local_entity_financial_tx(&command())
+            .unwrap()
+            .unwrap();
     }
     if expected.name == "htlcPayment" {
         return LocalEntityFinancialTx::HtlcPayment(
@@ -602,6 +610,8 @@ fn credit_policy_configures_known_peers_only_and_is_restored_without_bilateral_e
         }
         let result = result.unwrap();
         assert!(result.account_txs.is_empty() && result.envelope_mutations.is_empty());
+        let message = "Credit policy updated for 2222: usdLimit=50000000000".into();
+        assert_eq!(result.events, [EntityFrameEvent::Status { message }]);
         let restored = crate::CreditState::from_storage(owner.credit.policies()).unwrap();
         assert_eq!(restored, owner.credit);
         let contexts = restored.contexts(&anchors).unwrap();

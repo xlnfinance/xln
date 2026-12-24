@@ -1303,6 +1303,20 @@ describe('audit fail-fast regressions', () => {
     expect('rebalancePolicy' in result.newState.accounts.get(hubId)!).toBe(false);
   });
 
+  test('a rebalance policy with impossible amounts is refused before the Account is looked up, as Rust does', () => {
+    const state = makeEntityState(`0x${'11'.repeat(32)}`);
+    const setPolicy = (r2cRequestSoftLimit: bigint, hardLimit: bigint, maxAcceptableFee: bigint) =>
+      handleSetRebalancePolicyEntityTx(createEmptyEnv('rebalance-policy-missing-account'), state, {
+        type: 'setRebalancePolicy',
+        data: { counterpartyEntityId: `0x${'ff'.repeat(32)}`, tokenId: 1, r2cRequestSoftLimit, hardLimit, maxAcceptableFee },
+      });
+
+    expect(() => setPolicy(-1n, 2n, 0n)).toThrow('REBALANCE_POLICY_INVALID');
+    expect(() => setPolicy(2n, 1n, 0n)).toThrow('REBALANCE_POLICY_INVALID');
+    expect(() => setPolicy(1n, 2n, -1n)).toThrow('REBALANCE_POLICY_INVALID');
+    expect(setPolicy(1n, 2n, 0n)).toEqual({ newState: state, outputs: [] });
+  });
+
   test('auto-rebalance does not top up pending request fee when liquidity fee grows', () => {
     const usd = 10n ** 18n;
     const previousRequest = 590n * usd;

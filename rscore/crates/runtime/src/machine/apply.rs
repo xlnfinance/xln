@@ -1428,13 +1428,9 @@ fn materialize_local_open_accounts(
         let data = wire["data"]
             .as_object_mut()
             .ok_or_else(|| j_range_error("OPEN_ACCOUNT_DATA"))?;
-        if data
-            .get("accountDomain")
-            .is_some_and(|value| value != &domain)
-        {
-            return Err(j_range_error("OPEN_ACCOUNT_DOMAIN_MISMATCH"));
-        }
-        data.insert("accountDomain".into(), domain);
+        // A foreign domain stays as given: the frame refuses that one command. An error from here
+        // would stop the Runtime.
+        data.entry("accountDomain").or_insert(domain);
         if !data.contains_key("watchSeed") {
             if runtime_seed.is_empty() {
                 return Err(j_range_error("OPEN_ACCOUNT_RUNTIME_SEED"));
@@ -6937,6 +6933,43 @@ mod tests {
                 assert!(groups[0].j_attestation_wire.is_none());
             }
         }
+    }
+
+    #[test]
+    fn an_own_opening_in_a_foreign_domain_is_left_to_the_frame() {
+        let mut runtime = crate::machine::tests::replica(crate::RuntimeLimits::hlt()).unwrap();
+        let entity_id = crate::machine::tests::owner_bytes();
+        let signer_id = crate::machine::tests::entity_signer_id();
+        let (state, mut replica) = runtime.take_entity_slot(&entity_id, &signer_id).unwrap();
+        let domain = |chain_id: u32| {
+            serde_json::json!({
+                "chainId": chain_id, "depositoryAddress": format!("0x{}", "88".repeat(20)),
+            })
+        };
+        let own = crate::canonical_value_from_tagged_json(&domain(31_337)).unwrap();
+        replica.entity_consensus.state.authority.config.jurisdiction = Some(own);
+        let input = RuntimeEntityInput::decode(serde_json::json!({
+            "entityId": super::render_word(&entity_id),
+            "signerId": signer_id,
+            "entityTxs": [{"type":"openAccount","data":{
+                "targetEntityId": format!("0x{}", "33".repeat(32)),
+                "disputeConfig": {"leftResponseSeconds":10,"rightResponseSeconds":10},
+                "accountDomain": domain(1),
+            }}],
+        }))
+        .unwrap();
+        let mut pending = input.into_parts().1;
+        let slot = EntityApplySlot { state, replica };
+        super::materialize_local_open_accounts(&mut pending, &slot, "seed", "runtime").unwrap();
+        let [super::EntityPendingWork::LocalBatch { native, .. }] = pending.as_slice() else {
+            panic!("the opening is one batch");
+        };
+        assert!(matches!(
+            native.as_slice(),
+            [xln_rscore_entity_kernel::LocalEntityTx::Financial(
+                xln_rscore_entity_kernel::LocalEntityFinancialTx::OpenAccount(open)
+            )] if open.account_domain.chain_id() == 1
+        ));
     }
 
     #[test]

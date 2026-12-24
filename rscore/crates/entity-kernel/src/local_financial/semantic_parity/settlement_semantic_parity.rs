@@ -240,6 +240,8 @@ fn account_view(case: &Value) -> LocalAccountFinancialView {
         },
         owner_out_capacity: BTreeMap::new(),
         owner_peer_credit_limit: BTreeMap::new(),
+        signed_peer_credit_limit: BTreeMap::new(),
+        public_pinned: false,
         settlement_workspace: (!view["settlementWorkspace"].is_null())
             .then(|| canonical(&view["settlementWorkspace"])),
         settlement_transition_pending: view["settlementTransitionPending"]

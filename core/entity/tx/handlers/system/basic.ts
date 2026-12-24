@@ -238,6 +238,12 @@ export const handleProfileUpdateEntityTx = (
   if (!profileData || profileData.entityId !== entityState.entityId) {
     throw rejectFailure('PROFILE_UPDATE_INVALID_ENTITY', `PROFILE_UPDATE_INVALID_ENTITY: expected=${entityState.entityId} got=${String(profileData?.entityId || '')}`);
   }
+  for (const field of ['name', 'avatar', 'bio', 'website'] as const) {
+    const text: unknown = profileData[field];
+    if (text !== undefined && typeof text !== 'string') {
+      throw rejectFailure('PROFILE_UPDATE_TEXT_INVALID', `PROFILE_UPDATE_TEXT_INVALID:${field}`);
+    }
+  }
   const entityKind = profileData.entityKind === undefined
     ? entityState.profile.entityKind
     : profileData.entityKind === null
@@ -277,9 +283,9 @@ export const handleProfileUpdateEntityTx = (
     isHub: newState.profile.isHub,
     ...(entityKind ? { entityKind } : {}),
     ...(canonicalSectors.length ? { sectors: canonicalSectors } : {}),
-    avatar: typeof profileData.avatar === 'string' ? profileData.avatar : (newState.profile?.avatar ?? ''),
-    bio: typeof profileData.bio === 'string' ? profileData.bio : (newState.profile?.bio ?? ''),
-    website: typeof profileData.website === 'string' ? profileData.website : (newState.profile?.website ?? ''),
+    avatar: profileData.avatar ?? newState.profile?.avatar ?? '',
+    bio: profileData.bio ?? newState.profile?.bio ?? '',
+    website: profileData.website ?? newState.profile?.website ?? '',
   };
   // Reducer replay must never perform network I/O. The runtime lifecycle observes
   // the committed profile fingerprint and advertises only after quorum commit.
@@ -303,6 +309,11 @@ const rejectInvalidOrderbookProfile = (data: EntityTxOf<'initOrderbookExt'>['dat
   if (!validateSpreadDistribution(spreadDistribution)) {
     const total = spreadDistributionTotal(spreadDistribution);
     throw rejectFailure('ORDERBOOK_SPREAD_DISTRIBUTION_INVALID', `ORDERBOOK_SPREAD_DISTRIBUTION_INVALID:${total}`);
+  }
+  // The five shares are summed above, so any other count means a field that a restart refuses to read.
+  const fields = Object.keys(spreadDistribution).length;
+  if (fields !== 5) {
+    throw rejectFailure('ORDERBOOK_SPREAD_DISTRIBUTION_FIELDS_INVALID', `ORDERBOOK_SPREAD_DISTRIBUTION_FIELDS_INVALID:${fields}`);
   }
   const usdQuoteAuthorityEntityId = normalizeEntityRef(data.usdQuoteAuthorityEntityId);
   if (!/^0x[0-9a-f]{64}$/.test(usdQuoteAuthorityEntityId)) {

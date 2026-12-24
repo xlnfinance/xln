@@ -233,12 +233,7 @@ fn decode_fee_value(value: &Value) -> Result<JBatchFeeOverrides, JSubmitLifecycl
         .ok_or_else(|| error("FEE_OVERRIDES_OBJECT"))?;
     let gas_bump_bps = fees
         .get("gasBumpBps")
-        .map(|value| {
-            value
-                .as_u64()
-                .ok_or_else(|| error("GAS_BUMP_BPS"))
-                .and_then(|value| u32::try_from(value).map_err(|_| error("GAS_BUMP_BPS")))
-        })
+        .map(|value| value.as_u64().ok_or_else(|| error("GAS_BUMP_BPS")))
         .transpose()?;
     let string_field = |name: &'static str| -> Result<Option<String>, JSubmitLifecycleError> {
         fees.get(name)

@@ -12,7 +12,6 @@ import {
   getCertifiedBoardStackKey,
   resolveObserverCertifiedBoardRecord,
 } from '../../jurisdiction/machine/board-registry';
-import { requireCommittedDirectPaymentRoute } from '../../protocol/payments/route';
 import type { EntityCommandNonceState, EntityTx, SignedEntityCommandV1 } from '../../types/entity-tx';
 import type { EntityState } from '../types';
 import type { EntityRuntimeContext } from '../runtime-context';
@@ -380,14 +379,6 @@ const materializeLocallyAuthoredEntityTx = (
   state: EntityState,
   tx: EntityTx,
 ): EntityTx => {
-  if (tx.type === 'directPayment') {
-    const route = requireCommittedDirectPaymentRoute({
-      sourceEntityId: state.entityId,
-      targetEntityId: tx.data.targetEntityId,
-      route: tx.data.route,
-    });
-    return { ...tx, data: { ...tx.data, route } };
-  }
   if (tx.type !== 'openAccount') return tx;
   const jurisdiction = state.config?.jurisdiction;
   if (!jurisdiction) throw new Error(`OPEN_ACCOUNT_SOURCE_JURISDICTION_REQUIRED:${state.entityId}`);
@@ -443,7 +434,19 @@ export const prepareLocallyAuthoredEntityTxs = (
     userRun = [];
     userRunKind = null;
   };
-  const materialized = txs.map(tx => materializeLocallyAuthoredEntityTx(env, state, tx));
+  const materialized = txs.map((tx): EntityTx => {
+    try {
+      return materializeLocallyAuthoredEntityTx(env, state, tx);
+    } catch (error) {
+      // The frame refuses the command of a wrong opening. Thrown from here, the opening would stay
+      // queued and stop the Runtime.
+      entityLog.warn('admission.opening_left_to_the_frame', {
+        entity: canonicalEntityCommandEntityId(state.entityId),
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return tx;
+    }
+  });
   for (const tx of mergeEntityCommandTransactions(materialized)) {
     if (tx.type === 'entityCommand') {
       flushUserRun();

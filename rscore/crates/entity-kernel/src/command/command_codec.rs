@@ -90,20 +90,24 @@ fn decode_native_action_txs(
             field(entries, "type", "proposal.action.tx")?,
             "ENTITY_COLLECTIVE_ACTION_TX_INVALID",
         )?;
-        if matches!(
-            kind_text.as_str(),
-            "entityCommand"
-                | "runtimeOutput"
-                | "scheduledWake"
-                | "j_event"
-                | "j_anchor"
-                | "accountInput"
-        ) {
+        let kind = EntityTxKind::parse(&kind_text).map_err(|error| invalid(error.to_string()))?;
+        // The board approves a proposal, so nothing in it may speak for one member.
+        if is_individual_entity_command_tx_kind(kind)
+            || matches!(
+                kind,
+                EntityTxKind::EntityCommand
+                    | EntityTxKind::RuntimeOutput
+                    | EntityTxKind::ScheduledWake
+                    | EntityTxKind::ProposeAccountsNow
+                    | EntityTxKind::JEvent
+                    | EntityTxKind::JAnchor
+                    | EntityTxKind::AccountInput
+            )
+        {
             return Err(invalid(format!(
                 "ENTITY_COLLECTIVE_ACTION_TX_FORBIDDEN:{kind_text}"
             )));
         }
-        let kind = EntityTxKind::parse(&kind_text).map_err(|error| invalid(error.to_string()))?;
         let tx = CanonicalEntityTx::from_frame_projection(
             kind,
             field(entries, "data", "proposal.action.tx")?.clone(),
@@ -161,7 +165,7 @@ pub(crate) fn decode_collective_action_txs(
         1,
         "ENTITY_PROPOSAL_TRANSACTION_DATA_INVALID",
     )?;
-    let claimed = canonical_hex::<32>(
+    let claimed = string(
         field(data, "actionHash", "proposal.action.data")?,
         "ENTITY_PROPOSAL_ACTION_HASH_INVALID",
     )?;
@@ -176,7 +180,7 @@ pub(crate) fn decode_collective_action_txs(
     let computed = hash_collective_action_txs(txs)?;
     if claimed != computed {
         return Err(invalid(format!(
-            "ENTITY_PROPOSAL_ACTION_HASH_MISMATCH:{claimed}:{computed}"
+            "ENTITY_PROPOSAL_ACTION_HASH_MISMATCH:{computed}"
         )));
     }
     decode_native_action_txs(&CanonicalValue::Array(txs.clone()))
@@ -239,11 +243,24 @@ fn decode_vote(
         )));
     }
     let data = object(field(tx, "data", "command.tx")?, "command.vote")?;
-    if data.len() != 3 && data.len() != 4 {
-        return Err(invalid("ENTITY_PROPOSAL_VOTE_FIELDS_INVALID"));
-    }
-    for required in ["proposalId", "voter", "choice"] {
-        let _ = field(data, required, "command.vote")?;
+    let comment = data
+        .iter()
+        .find_map(|(key, value)| (key == "comment").then_some(value))
+        .map(|value| string(value, "ENTITY_PROPOSAL_VOTE_COMMENT_INVALID"))
+        .transpose()?;
+    let fields = ["proposalId", "voter", "choice", "comment"];
+    exact_fields(
+        data,
+        &fields[..3 + usize::from(comment.is_some())],
+        "command.vote",
+    )?;
+    let comment_units = comment
+        .as_ref()
+        .map_or(0, |text| text.encode_utf16().count());
+    if comment_units > 280 {
+        return Err(invalid(format!(
+            "ENTITY_PROPOSAL_COMMENT_TOO_LONG:{comment_units}"
+        )));
     }
     let voter = signer(field(data, "voter", "command.vote")?)?;
     if voter != author {
@@ -259,13 +276,9 @@ fn decode_vote(
     {
         "yes" => EntityVoteChoice::Yes,
         "no" => EntityVoteChoice::No,
+        "abstain" => EntityVoteChoice::Abstain,
         _ => return Err(invalid("ENTITY_PROPOSAL_VOTE_CHOICE_INVALID")),
     };
-    let comment = data
-        .iter()
-        .find_map(|(key, value)| (key == "comment").then_some(value))
-        .map(|value| string(value, "ENTITY_PROPOSAL_VOTE_COMMENT_INVALID"))
-        .transpose()?;
     Ok(LocalEntityTx::Control(LocalEntityControlTx::Vote(
         EntityVote {
             proposal_id: string(

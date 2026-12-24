@@ -1,3 +1,4 @@
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
 use ethabi::ethereum_types::U256;
@@ -47,7 +48,9 @@ pub(super) struct JEventContext<'a> {
     pub(super) views: BTreeMap<String, xln_rscore_batch::ResidentAccountDisputeView>,
     pub(super) paybook: &'a mut crate::paybook::PaybookChanges,
     pub(super) inbound_locks: InboundLocks<'a>,
-    pub(super) proposals: BTreeMap<String, Vec<AccountTx>>,
+    /// In the order of the events, because the Accounts are visited in this order. `None` is the
+    /// place of a claim: the sorted claims fill these places (TS `mergeJEventClaimOps`).
+    pub(super) account_work: Vec<Option<AccountProposalWork>>,
     pub(super) mutations: Vec<(String, AccountEnvelopeMutation)>,
     /// Outputs of the current event only: each event may ask for one broadcast.
     pub(super) outputs: Vec<LocalEntityOutput>,
@@ -105,16 +108,17 @@ impl JEventContext<'_> {
                 payers
             }
         };
-        for payer in payers {
-            self.proposals
-                .entry(payer)
-                .or_default()
-                .push(AccountTx::HtlcResolve(HtlcResolveTx {
-                    lock_id: hashlock.clone(),
-                    outcome: HtlcResolveOutcome::Secret {
-                        secret: secret.clone(),
-                    },
-                }));
+        for account_id in payers {
+            let resolve = HtlcResolveTx {
+                lock_id: hashlock.clone(),
+                outcome: HtlcResolveOutcome::Secret {
+                    secret: secret.clone(),
+                },
+            };
+            self.account_work.push(Some(AccountProposalWork {
+                account_id,
+                txs: vec![AccountTx::HtlcResolve(resolve)],
+            }));
         }
         push_status(
             &mut self.events,
@@ -1091,7 +1095,7 @@ pub(crate) fn apply_finalized_j_event_batches_in_frame(
         views: dispute_views,
         paybook: paybook_changes,
         inbound_locks,
-        proposals: BTreeMap::new(),
+        account_work: Vec::new(),
         mutations: Vec::new(),
         outputs: Vec::new(),
         orderbook_deltas: Vec::new(),
@@ -1191,10 +1195,13 @@ pub(crate) fn apply_finalized_j_event_batches_in_frame(
                         token_id: value.token_id.get(),
                         j_height,
                     });
-                    grouped
-                        .entry((counterparty, j_height, j_block_hash))
-                        .or_default()
-                        .push(event.clone());
+                    match grouped.entry((counterparty, j_height, j_block_hash)) {
+                        Entry::Occupied(mut claim) => claim.get_mut().push(event.clone()),
+                        Entry::Vacant(claim) => {
+                            claim.insert(vec![event.clone()]);
+                            context.account_work.push(None);
+                        }
+                    }
                 }
                 JurisdictionEvent::ExternalWalletSnapshot(_)
                 | JurisdictionEvent::ExternalWalletDelta(_) => {
@@ -1327,23 +1334,31 @@ pub(crate) fn apply_finalized_j_event_batches_in_frame(
     }
     state.last_finalized_j_height = finalized_through;
 
-    let mut proposals = context.proposals;
-    for ((account_id, j_height, j_block_hash), events) in grouped {
-        let events = canonical_events(&events).map_err(|error| invalid(error.to_string()))?;
-        proposals
-            .entry(account_id)
-            .or_default()
-            .push(AccountTx::JEventClaim(JEventClaimTx {
-                j_height,
-                j_block_hash,
-                events,
-            }));
+    let mut claims = grouped.into_iter();
+    let mut account_work = Vec::with_capacity(context.account_work.len());
+    for place in context.account_work {
+        account_work.push(match place {
+            Some(resolve) => resolve,
+            None => {
+                let ((account_id, j_height, j_block_hash), events) = claims
+                    .next()
+                    .ok_or_else(|| invalid("ACCOUNT_J_CLAIM_SORT_MISMATCH"))?;
+                let claim = JEventClaimTx {
+                    j_height,
+                    j_block_hash,
+                    events: canonical_events(&events).map_err(|error| invalid(error.to_string()))?,
+                };
+                AccountProposalWork {
+                    account_id,
+                    txs: vec![AccountTx::JEventClaim(claim)],
+                }
+            }
+        });
     }
+    let mut proposal_work = Vec::new();
+    crate::resident::merge_proposal_work(&mut proposal_work, account_work);
     Ok(EntityJEventIngress {
-        proposal_work: proposals
-            .into_iter()
-            .map(|(account_id, txs)| AccountProposalWork { account_id, txs })
-            .collect(),
+        proposal_work,
         account_envelope_mutations: context.mutations,
         queued_claims,
         routed_entity_outputs,
@@ -1356,9 +1371,10 @@ pub(crate) fn apply_finalized_j_event_batches_in_frame(
 mod tests {
     use super::super::disputes::tests::entity;
     use super::*;
+    use crate::local_financial::dispute_fixtures::known_payment;
     use xln_rscore_engine::{
-        EntityRegistryActionCancelledEvent, EntityRegistryActionExecutedEvent,
-        HankoBatchProcessedEvent, JEventMetadata,
+        AccountSettledEvent, EntityRegistryActionCancelledEvent, EntityRegistryActionExecutedEvent,
+        HankoBatchProcessedEvent, JEventMetadata, SecretRevealedEvent, TokenId,
     };
 
     fn pending_state() -> EntityStateSlice {
@@ -1385,6 +1401,85 @@ mod tests {
             }),
         });
         state
+    }
+
+    /// TS "orders claims by account and height without moving unrelated account operations".
+    #[test]
+    fn collected_payments_keep_their_place_between_the_sorted_claims() {
+        let [owner, near, far, payer] = [0x11, 0x22, 0x33, 0x44].map(entity);
+        let paid = [(&payer, 0x71), (&near, 0x72)]
+            .map(|(account, secret)| known_payment(account.as_hex(), [secret; 32]));
+        let waiting = paid.clone().map(|route| crate::PaybookEntry {
+            secret: None,
+            ..route
+        });
+        let mut state = EntityStateSlice::empty(owner.as_hex(), 1);
+        state.known_accounts.extend([near.as_hex(), far.as_hex()]);
+        state.paybook =
+            crate::PaybookState::from_entries(waiting, BigInt::from(0)).expect("paybook");
+        let metadata = |log_index| JEventMetadata {
+            block_number: Some(9),
+            block_hash: Some([0x99; 32]),
+            transaction_hash: Some([0x98; 32]),
+            log_index: Some(log_index),
+            event_index: None,
+        };
+        let revealed = |log_index, route: &crate::PaybookEntry| {
+            JurisdictionEvent::SecretRevealed(SecretRevealedEvent {
+                metadata: metadata(log_index),
+                hashlock: route.hashlock.clone(),
+                revealer: payer.as_hex(),
+                secret: route.secret.clone().expect("secret"),
+            })
+        };
+        let settled = |log_index, peer: &EntityId| {
+            JurisdictionEvent::AccountSettled(AccountSettledEvent {
+                metadata: metadata(log_index),
+                left_entity: owner.clone(),
+                right_entity: peer.clone(),
+                token_id: TokenId::new(1).expect("token"),
+                left_reserve: 0.into(),
+                right_reserve: 0.into(),
+                collateral: 0.into(),
+                ondelta: 0.into(),
+                nonce: 0,
+            })
+        };
+        let events = vec![
+            revealed(1, &paid[0]),
+            settled(2, &far),
+            revealed(3, &paid[1]),
+            settled(4, &near),
+        ];
+        let batch = project_finalized_j_event_batch(&owner, 9, [0x99; 32], events, Vec::new())
+            .expect("batch");
+        let work = apply_finalized_j_event_batches(
+            &mut state,
+            9,
+            &[batch],
+            "runtime-seed",
+            None,
+            &BTreeSet::from([near.as_hex(), far.as_hex()]),
+            &BTreeMap::new(),
+        )
+        .expect("range")
+        .proposal_work;
+        let is_claim = |tx: &AccountTx| matches!(tx, AccountTx::JEventClaim(_));
+        let order = work
+            .iter()
+            .map(|work| {
+                let claims = work.txs.iter().map(is_claim).collect::<Vec<_>>();
+                (work.account_id.clone(), claims)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            order,
+            [
+                (payer.as_hex(), vec![false]),
+                (near.as_hex(), vec![true, false]),
+                (far.as_hex(), vec![true]),
+            ]
+        );
     }
 
     #[test]

@@ -21,6 +21,8 @@ test('same-j financial EntityTx kinds match the shared TypeScript semantic vecto
     'proposeCancelSwap',
     'requestCollateral',
     'setRebalancePolicy',
+    'extendCredit',
+    'setAccountCreditPolicy',
     'htlcPayment',
     'resolveHtlcLock',
     'openAccount',

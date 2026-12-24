@@ -545,7 +545,10 @@ pub struct ResidentJEventProjection {
     pub proposer_signature: String,
 }
 
-fn merge_proposal_work(target: &mut Vec<AccountProposalWork>, appended: Vec<AccountProposalWork>) {
+pub(crate) fn merge_proposal_work(
+    target: &mut Vec<AccountProposalWork>,
+    appended: Vec<AccountProposalWork>,
+) {
     let mut positions = target
         .iter()
         .enumerate()
@@ -1003,6 +1006,15 @@ fn local_financial_view_requests(
                     .entry(account_id(counterparty)?)
                     .or_default()
                     .auto_rebalance_at = Some(state.timestamp);
+            }
+            LocalEntityFinancialTx::ExtendCredit(tx)
+                if state.known_accounts.contains(&tx.counterparty_entity_id) =>
+            {
+                requested
+                    .entry(account_id(&tx.counterparty_entity_id)?)
+                    .or_default()
+                    .token_ids
+                    .insert(tx.token_id);
             }
             LocalEntityFinancialTx::CrossJurisdictionForceSiblingDispute(tx) => {
                 // Planning never judges a command: the handler refuses this one.
@@ -2163,6 +2175,21 @@ fn local_account_views(
             requests[index].1.dispute = true;
         }
     }
+    if batch_reads.advertised {
+        let mut advertised = accounts.active_public_pinned_accounts().clone();
+        advertised.extend(opened.keys());
+        for (peer, mutation) in prior_mutations {
+            if matches!(mutation, crate::AccountEnvelopeMutation::PinPublicAccount) {
+                advertised.insert(account_id(peer)?);
+            }
+        }
+        for account in advertised {
+            positions.entry(account).or_insert_with(|| {
+                requests.push((account, Default::default()));
+                requests.len() - 1
+            });
+        }
+    }
     // A deposit reads whether the peer signed this Account with this token.
     for account in batch_reads
         .funded_accounts
@@ -2320,6 +2347,8 @@ fn project_frame_work(
 struct BatchReads {
     all_deltas: bool,
     profile_accounts: BTreeSet<AccountId>,
+    /// An opening counts the Accounts that the signed profile may name already.
+    advertised: bool,
     /// A broadcast, an abort or a clear judges every operation that waits.
     queue: bool,
     /// Accounts of the settlements and deposits that this operation queues itself.
@@ -2346,6 +2375,9 @@ fn collect_account_view_txs(
         crate::LocalEntityTx::Financial(tx) => {
             if let LocalEntityFinancialTx::QuoteBackedR2c(deposit) = tx {
                 batch_reads.funded_accounts.insert(deposit.counterparty);
+            }
+            if let LocalEntityFinancialTx::OpenAccount(open) = tx {
+                batch_reads.advertised |= open.pin_public;
             }
             if let LocalEntityFinancialTx::SettleExecute(settle) = tx {
                 let peer = account_id(&settle.counterparty_entity_id)?;
@@ -3038,6 +3070,7 @@ fn failed_proposal_followups(
 ) -> Result<Vec<FailedHtlcFollowup>, ResidentEntityError> {
     let mut followups = Vec::new();
     for proposal in outbound.proposals() {
+        crate::lendbook::free_refused_draws(state, &proposal.refused_lending_draws)?;
         collect_failed_intents(
             state,
             None,
@@ -5237,6 +5270,28 @@ mod tests {
     }
 
     #[test]
+    fn a_credit_change_reads_the_signed_limit_of_its_own_token() {
+        let peer = format!("0x{}", "22".repeat(32));
+        let mut state = EntityStateSlice::empty(format!("0x{}", "11".repeat(32)), 1000);
+        let token_id = xln_rscore_engine::TokenId::new(7).expect("token");
+        let change = LocalEntityFinancialTx::ExtendCredit(crate::ExtendCreditEntityTx {
+            counterparty_entity_id: peer.clone(),
+            token_id,
+            amount: 1.into(),
+        });
+        let context = DeterministicContext::hlt_default();
+        let requested = |state: &EntityStateSlice| {
+            local_financial_view_requests(state, std::slice::from_ref(&change), &[], &context)
+                .expect("requests")
+        };
+        assert!(requested(&state).is_empty(), "an unknown Account");
+        state.known_accounts.insert(peer);
+        let requests = requested(&state);
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].1.token_ids, [token_id]);
+    }
+
+    #[test]
     fn cross_j_r6_h69_scheduled_collective_partition_preserves_external_and_mixed_outputs() {
         let projected = |kind| {
             crate::LocalEntityOutputTx::Projected(
@@ -5502,6 +5557,38 @@ mod tests {
         assert!(accounts.active_public_pinned_accounts().contains(&peer));
         accounts.complete_entity_round();
         assert!(accounts.active_public_pinned_accounts().contains(&peer));
+
+        // The opening of another Account counts this one, though the command does not name it.
+        enter_setup_barrier_test_round(&mut accounts, &owner, result.accounts_root);
+        let depository = DepositoryAddress::parse(&format!("0x{}", "88".repeat(20))).unwrap();
+        let open = crate::local_financial::OpenAccountEntityTx {
+            target_entity_id: format!("0x{}", "33".repeat(32)),
+            dispute_config: AccountDisputeConfig::new(10, 10).unwrap(),
+            account_domain: AccountDomain::new(31_337, depository).unwrap(),
+            watch_seed: WatchSeed::parse(&format!("0x{}", "99".repeat(32))).unwrap(),
+            credit_amount: None,
+            token_id: TokenId::new(1).unwrap(),
+            pin_public: true,
+            rebalance_policy: None,
+        };
+        let opening = crate::AdmittedLocalEntityTx {
+            signer_id: "owner".into(),
+            board_epoch: 0,
+            tx: crate::LocalEntityTx::Financial(LocalEntityFinancialTx::OpenAccount(open)),
+        };
+        let views = local_account_views(
+            &mut accounts,
+            &[],
+            &EntityStateSlice::empty(owner.to_string(), 0),
+            &[opening],
+            &[],
+            &[],
+            &[],
+            &BTreeMap::new(),
+            &DeterministicContext::hlt_default(),
+        )
+        .unwrap();
+        assert!(views[&account_text(peer)].public_pinned);
     }
 
     #[test]
@@ -5728,7 +5815,7 @@ mod tests {
     }
 
     #[test]
-    fn idle_proposal_records_only_removed_transactions_as_account_changes() {
+    fn an_idle_proposal_signs_nothing_and_records_only_removed_transactions() {
         let row = |disposition| ProposalRow {
             account_id: AccountId::from_bytes([0x66; 32]),
             outbound_input: None,
@@ -5742,12 +5829,27 @@ mod tests {
             }],
             failed_htlc_locks: Vec::new(),
             failed_direct_payments: Vec::new(),
+            refused_lending_draws: Vec::new(),
         };
 
         assert!(!proposal_records_account_change(&row(
             Disposition::Deferred
         )));
         assert!(proposal_records_account_change(&row(Disposition::Removed)));
+
+        // Same rule as TypeScript: an attempt without a frame signs nothing.
+        let outbound = EntityRoundResult {
+            proposals: vec![row(Disposition::Deferred), row(Disposition::Removed)],
+            ..EntityRoundResult::default()
+        };
+        let (events, hashes, presigned) = collect_round_certification(
+            &EntityRoundResult::default(),
+            &outbound,
+            Vec::new(),
+            &mut Vec::new(),
+        )
+        .expect("certification");
+        assert!(events.is_empty() && hashes.is_empty() && presigned.is_empty());
     }
 
     fn pending_route(hash_byte: u8) -> crate::PaybookEntry {
@@ -5974,6 +6076,7 @@ mod tests {
                 proposed: Some(proposed),
                 failed_htlc_locks: Vec::new(),
                 failed_direct_payments: Vec::new(),
+                refused_lending_draws: Vec::new(),
                 dropped: Vec::new(),
             }],
             ..EntityRoundResult::default()

@@ -140,8 +140,7 @@ pub fn apply_j_prepared_replacement(
                 .fee_overrides
                 .as_ref()
                 .and_then(|f| f.gas_bump_bps)
-                .unwrap_or(0)
-                .into(),
+                .unwrap_or(0),
         );
     }
     attempt.raw_transaction = Some(raw.into());

@@ -19,6 +19,7 @@ import { catalogUsdReferenceTokens } from '../../helpers/j-replica';
 import { isLeftEntity } from '../../../entity/id';
 import { applyAccountInputToEntity } from '../../../entity/tx/handlers/account/index';
 import { handleOpenAccountEntityTx } from '../../../entity/tx/handlers/account/lifecycle/open-account';
+import { MAX_PROFILE_ADVERTISED_ACCOUNTS } from '../../../entity/profile/profile-descriptor';
 import { applyAccountSettledJEvent } from '../../../entity/tx/j-events-account-settled';
 import { readEntityFrameEvents } from '../../../entity/frame-events';
 import { createEmptyEnv } from '../../../runtime';
@@ -191,6 +192,54 @@ test('local opening keeps H0 unsigned and admits tokens after seeding the Accoun
     { type: 'add_delta', data: { tokenId: 3 } },
     { type: 'add_delta', data: { tokenId: 2 } },
   ]);
+});
+
+test('an opening takes three exact policy amounts and opens nothing for token 0, as Rust does', async () => {
+  const context = createAccountConsensusContext(createEmptyEnv('opening-policy-fields'));
+  const amounts = { r2cRequestSoftLimit: 20n, hardLimit: 40n, maxAcceptableFee: 1n };
+  const open = (rebalancePolicy: object, tokenId = 1) => handleOpenAccountEntityTx(makeState(), {
+    type: 'openAccount',
+    data: {
+      targetEntityId: counterpartyId,
+      watchSeed,
+      accountDomain: { chainId: jurisdiction.chainId, depositoryAddress: jurisdiction.depositoryAddress },
+      disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
+      rebalancePolicy: rebalancePolicy as typeof amounts,
+      tokenId,
+    },
+  }, context);
+  const account = (await open(amounts, 0)).newState.accounts.get(counterpartyId)!;
+  expect([...account.shadow.rebalance.policy.keys()].sort()).toEqual([1, 2, 3]);
+  expect(account.mempool.map(tx => tx.data)).toEqual([{ tokenId: 1 }, { tokenId: 3 }, { tokenId: 2 }]);
+  for (const wrong of [{ ...amounts, note: 'x' }, { ...amounts, hardLimit: 40 }, { hardLimit: 40n }]) {
+    await expect(open(wrong)).rejects.toThrow('REBALANCE_POLICY_INVALID:token=1');
+  }
+});
+
+test('only advertised Accounts fill the ceiling of the profile, as in Rust', async () => {
+  const env = createEmptyEnv('advertised-ceiling');
+  env.quietRuntimeLogs = true;
+  const context = createAccountConsensusContext(env);
+  let state = makeState();
+  let peers = 0;
+  const open = async (pinPublic: boolean): Promise<boolean> => {
+    peers += 1;
+    const targetEntityId = `0x${peers.toString(16).padStart(64, '0')}`;
+    state = (await handleOpenAccountEntityTx(state, {
+      type: 'openAccount',
+      data: {
+        targetEntityId,
+        watchSeed,
+        accountDomain: { chainId: jurisdiction.chainId, depositoryAddress: jurisdiction.depositoryAddress },
+        disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
+        pinPublic,
+      },
+    }, context)).newState;
+    return state.accounts.get(targetEntityId)?.publicPinned === true;
+  };
+  for (let count = 0; count < MAX_PROFILE_ADVERTISED_ACCOUNTS; count += 1) expect(await open(false)).toBe(false);
+  for (let count = 0; count < MAX_PROFILE_ADVERTISED_ACCOUNTS; count += 1) expect(await open(true)).toBe(true);
+  expect(await open(true)).toBe(false);
 });
 
 test('openAccount rejects identical parties before mutating the candidate', async () => {

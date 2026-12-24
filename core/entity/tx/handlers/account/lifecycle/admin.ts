@@ -350,14 +350,14 @@ export const handleSetRebalancePolicyEntityTx = (
   const newState = prepareEntityTxState(entityState, mutableFrameState);
   const { counterpartyEntityId, tokenId, r2cRequestSoftLimit, hardLimit, maxAcceptableFee } = entityTx.data;
 
+  if (r2cRequestSoftLimit < 0n || hardLimit < r2cRequestSoftLimit || maxAcceptableFee < 0n) {
+    throw rejectFailure('REBALANCE_POLICY_INVALID', `REBALANCE_POLICY_INVALID: token=${tokenId}`);
+  }
   if (!newState.accounts.has(counterpartyEntityId)) {
     log.warn('rebalance_policy.missing_account', { entity: shortId(entityState.entityId), counterparty: shortId(counterpartyEntityId) });
     return { newState: entityState, outputs: [] };
   }
 
-  if (r2cRequestSoftLimit < 0n || hardLimit < r2cRequestSoftLimit || maxAcceptableFee < 0n) {
-    throw rejectFailure('REBALANCE_POLICY_INVALID', `REBALANCE_POLICY_INVALID: token=${tokenId}`);
-  }
   const account = getEntityAccountForWrite(newState.accounts, counterpartyEntityId);
   if (!account) throw new Error(`REBALANCE_POLICY_ACCOUNT_MISSING:${counterpartyEntityId}`);
   applyEntityAccountEnvelopeUpdate(env, counterpartyEntityId, account, {

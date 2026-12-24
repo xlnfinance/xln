@@ -18,7 +18,7 @@ import {
 } from '../../protocol/units';
 import { toBoardProposalHash } from '../../protocol/hashes';
 import { decodeBoard } from '../../entity/factory';
-import { validateJBatch } from '../../jurisdiction/machine/batch-validation';
+import { validateBatchFeeOverrides, validateJBatch } from '../../jurisdiction/machine/batch-validation';
 import {
   requireArray,
   requireBigInt,
@@ -69,19 +69,6 @@ const validateGovernanceAttempt = (value: unknown, code: string): void => {
   requireBoundaryInteger(attempt['attemptNumber'], `${code}_NUMBER`, 1);
   requireBoundaryInteger(attempt['attemptedAt'], `${code}_AT`);
   requireBoundaryInteger(attempt['eligibleAt'], `${code}_ELIGIBLE_AT`);
-};
-
-const validateFeeOverrides = (value: unknown, code: string): void => {
-  const fees = requireBoundaryRecord(value, code);
-  requireExactBoundaryKeys(
-    fees,
-    [],
-    ['gasBumpBps', 'maxFeePerGasWei', 'maxPriorityFeePerGasWei'],
-    `${code}_FIELDS`,
-  );
-  if (fees['gasBumpBps'] !== undefined) requireBoundaryInteger(fees['gasBumpBps'], `${code}_BUMP`);
-  if (fees['maxFeePerGasWei'] !== undefined) requireString(fees['maxFeePerGasWei'], `${code}_MAX_FEE`);
-  if (fees['maxPriorityFeePerGasWei'] !== undefined) requireString(fees['maxPriorityFeePerGasWei'], `${code}_PRIORITY`);
 };
 
 const validateEntityRegistryPayload = (value: unknown, code: string): void => {
@@ -188,7 +175,7 @@ function assertJTx(value: unknown, code: string): asserts value is DecodedJTx {
     for (const key of ['entityNonce', 'batchGeneration']) {
       if (data[key] !== undefined) requireBoundaryInteger(data[key], `${code}_DATA_${key.toUpperCase()}`);
     }
-    if (data['feeOverrides'] !== undefined) validateFeeOverrides(data['feeOverrides'], `${code}_DATA_FEES`);
+    if (data['feeOverrides'] !== undefined) validateBatchFeeOverrides(data['feeOverrides'], `${code}_DATA_FEES`);
     if (data['runtimeSubmitAttempt'] !== undefined) validateAttempt(data['runtimeSubmitAttempt'], `${code}_DATA_ATTEMPT`);
   } else if (tx['type'] === 'mint') {
     requireExactBoundaryKeys(data, ['entityId', 'tokenId', 'amount'], [], `${code}_DATA_FIELDS`);

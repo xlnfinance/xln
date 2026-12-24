@@ -180,6 +180,8 @@ impl PreparedEntityOutbound {
 pub struct ResidentAccountFinancialView {
     pub lending: xln_rscore_engine::lending::LendingAccountView,
     pub active: bool,
+    /// The signed profile may name this Account.
+    pub public_pinned: bool,
     /// Point-read signed Account clocks; this view is transient, never committed.
     pub dispute_config: xln_rscore_engine::AccountDisputeConfig,
     pub owner_side: xln_rscore_engine::Side,
@@ -194,7 +196,10 @@ pub struct ResidentAccountFinancialView {
     /// Exact debits of requested tokens in our own un-ACKed pending frame.
     pub pending_debits: BTreeMap<TokenId, BigInt>,
     pub owner_own_credit_limit: BTreeMap<TokenId, BigInt>,
+    /// The peer's limit after every change that this Account still has to send.
     pub owner_peer_credit_limit: BTreeMap<TokenId, BigInt>,
+    /// The peer's limit that both sides signed.
+    pub signed_peer_credit_limit: BTreeMap<TokenId, BigInt>,
     pub settlement_workspace: Option<CanonicalValue>,
     pub settlement_transition_pending: bool,
     pub settlement_auto_approvable: Option<Result<bool, String>>,
@@ -621,6 +626,7 @@ fn financial_view(
     let mut owner_out_capacity = BTreeMap::new();
     let mut owner_own_credit_limit = BTreeMap::new();
     let mut owner_peer_credit_limit = BTreeMap::new();
+    let mut signed_peer_credit_limit = BTreeMap::new();
     for token_id in token_ids {
         let Some(delta) = account.replica().state().delta(token_id) else {
             continue;
@@ -629,6 +635,7 @@ fn financial_view(
         owner_in_capacity.insert(token_id, perspective.in_capacity);
         owner_out_capacity.insert(token_id, perspective.out_capacity);
         owner_own_credit_limit.insert(token_id, perspective.own_credit_limit);
+        signed_peer_credit_limit.insert(token_id, perspective.peer_credit_limit.clone());
         let mut projected = perspective.peer_credit_limit;
         let project = |txs: &[AccountTx], projected: &mut BigInt| {
             for tx in txs {
@@ -800,6 +807,7 @@ fn financial_view(
             view
         },
         active,
+        public_pinned: account_public_pinned(account),
         dispute_config: state.dispute_config(),
         owner_side,
         owner_in_capacity,
@@ -813,6 +821,7 @@ fn financial_view(
         pending_debits,
         owner_own_credit_limit,
         owner_peer_credit_limit,
+        signed_peer_credit_limit,
         settlement_workspace: account.replica().state().settlement_workspace().cloned(),
         settlement_transition_pending,
         settlement_auto_approvable: account.replica().state().settlement_workspace().map(|_| {
@@ -3589,6 +3598,7 @@ fn apply_outbound_work(
             dropped: Vec::new(),
             failed_htlc_locks: Vec::new(),
             failed_direct_payments: Vec::new(),
+            refused_lending_draws: Vec::new(),
         })
     } else if work.obligation.resend_pending_proposal {
         // `proposeAccountsNow` recovery: an Account that retains nothing owes
@@ -3601,6 +3611,7 @@ fn apply_outbound_work(
             dropped: Vec::new(),
             failed_htlc_locks: Vec::new(),
             failed_direct_payments: Vec::new(),
+            refused_lending_draws: Vec::new(),
         })
     } else {
         None

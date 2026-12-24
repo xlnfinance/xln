@@ -227,20 +227,16 @@ export const assertEntityProposalAction = (value: unknown): ProposalAction => {
     throw new Error('ENTITY_PROPOSAL_TRANSACTION_DATA_INVALID');
   }
   const txData = snapshotOwnDataFields(data, 'ENTITY_PROPOSAL_TRANSACTION_DATA_INVALID');
-  const hashType = typeof txData['actionHash'];
-  if (Object.keys(txData).sort().join(',') !== 'actionHash,txs,version' || txData['version'] !== 1 ||
-    (hashType === 'object' && txData['actionHash'] !== null) || hashType === 'function') {
+  if (Object.keys(txData).sort().join(',') !== 'actionHash,txs,version' || txData['version'] !== 1) {
     throw new Error('ENTITY_PROPOSAL_TRANSACTION_DATA_INVALID');
   }
   // Check and hash the owned clone: cloning can drop own properties of exotic objects.
   const txs = structuredClone(txData['txs']);
   assertTxBatchStructure(txs, 'ENTITY_COLLECTIVE_ACTION');
-  const actionHash = String(txData['actionHash'] ?? '')
-    .trim()
-    .toLowerCase();
-  const computed = hashCollectiveEntityActionTxs(txs);
-  if (actionHash !== computed) {
-    throw new Error(`ENTITY_PROPOSAL_ACTION_HASH_MISMATCH:${actionHash || 'missing'}:${computed}`);
+  const actionHash = hashCollectiveEntityActionTxs(txs);
+  // State keeps one spelling of a hash, so no other spelling is accepted.
+  if (txData['actionHash'] !== actionHash) {
+    throw new Error(`ENTITY_PROPOSAL_ACTION_HASH_MISMATCH:${actionHash}`);
   }
   return { type: 'entity_transaction', data: { version: 1, actionHash, txs } };
 };

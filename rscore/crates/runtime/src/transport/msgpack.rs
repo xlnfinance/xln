@@ -33,6 +33,7 @@ struct Encoder {
     writer: MsgPackWriter,
     shapes: Vec<Vec<String>>,
     shape_hashes: [u64; RECORD_LIMIT],
+    next_shape: usize,
 }
 
 impl Encoder {
@@ -49,6 +50,7 @@ impl Encoder {
             writer,
             shapes: Vec::new(),
             shape_hashes: [0; RECORD_LIMIT],
+            next_shape: 0,
         }
     }
 
@@ -153,16 +155,18 @@ impl Encoder {
         keys: Vec<String>,
         shape_hash: u64,
     ) -> Result<(), RuntimeTransportError> {
-        if self.shapes.len() >= RECORD_LIMIT {
-            return Err(RuntimeTransportError::MessagePack("record-limit".into()));
-        }
-        let index = self.shapes.len();
+        // msgpackr goes round its ids: a new shape takes the oldest one.
+        let index = self.next_shape;
+        self.next_shape = (index + 1) % RECORD_LIMIT;
         let record = RECORD_BASE + index as u8;
         self.writer
             .write_record_def(record, &keys)
             .map_err(map_wire_error)?;
         self.shape_hashes[index] = shape_hash;
-        self.shapes.push(keys);
+        match self.shapes.get_mut(index) {
+            Some(oldest) => *oldest = keys,
+            None => self.shapes.push(keys),
+        }
         Ok(())
     }
 

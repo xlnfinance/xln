@@ -284,6 +284,58 @@
         "0x2222222222222222222222222222222222222222222222222222222222222222"
       ],
       "accountTxDigests": [
+        "0x0bd8ae4cee7981ecedb4a0756265f3196144db94f2a380bef3153ce611b4b8f5"
+      ],
+      "accountTxTypes": [
+        "set_credit_limit"
+      ],
+      "events": [
+        {
+          "message": "💳 Extended credit of 7 to 2222",
+          "type": "status"
+        }
+      ],
+      "input": {
+        "data": {
+          "amount": {
+            "__xlnType": "BigInt",
+            "value": "7"
+          },
+          "counterpartyEntityId": "0x2222222222222222222222222222222222222222222222222222222222222222",
+          "tokenId": 1
+        },
+        "type": "extendCredit"
+      },
+      "name": "extendCredit",
+      "wakeTargets": [
+        "0x1111111111111111111111111111111111111111111111111111111111111111"
+      ]
+    },
+    {
+      "accountIds": [],
+      "accountTxDigests": [],
+      "accountTxTypes": [],
+      "events": [
+        {
+          "message": "Credit policy updated for 2222: usdLimit=none",
+          "type": "status"
+        }
+      ],
+      "input": {
+        "data": {
+          "counterpartyEntityId": "0x2222222222222222222222222222222222222222222222222222222222222222",
+          "usdCreditLimitMinor": null
+        },
+        "type": "setAccountCreditPolicy"
+      },
+      "name": "setAccountCreditPolicy",
+      "wakeTargets": []
+    },
+    {
+      "accountIds": [
+        "0x2222222222222222222222222222222222222222222222222222222222222222"
+      ],
+      "accountTxDigests": [
         "0x2311ff77f40f1a45d72f40e7147a815024b6409288e316df9a0c7d0a7ac65509"
       ],
       "accountTxTypes": [

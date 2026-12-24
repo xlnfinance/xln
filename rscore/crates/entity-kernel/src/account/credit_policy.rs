@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use num_bigint::BigInt;
+use xln_rscore_engine::TokenId;
 use xln_rscore_engine::credit_policy::{
     CreditPolicy, CreditorContext, DEFAULT_MAX_REBALANCE_FEE_BPS,
 };
@@ -175,7 +176,17 @@ impl CreditState {
         Ok(policy.map_or(DEFAULT_MAX_REBALANCE_FEE_BPS, |p| p.max_rebalance_fee_bps))
     }
 
-    pub(crate) fn configure(&mut self, peer: &str, command: &Value, now: u64) -> Checked<u16> {
+    pub(crate) fn token_hard_limit(&self, peer: &str, token: TokenId) -> Checked<Option<BigInt>> {
+        let policy = self.record(peer).map(parse_policy).transpose()?;
+        Ok(policy.and_then(|mut p| p.token_hard_limits.remove(&token.get())))
+    }
+
+    pub(crate) fn configure(
+        &mut self,
+        peer: &str,
+        command: &Value,
+        now: u64,
+    ) -> Checked<CreditPolicy> {
         let limit = match command.field("usdCreditLimitMinor") {
             Some(Value::Null) => Value::Null,
             Some(value) => decimal(value)?,
@@ -213,7 +224,7 @@ impl CreditState {
         }
         records.insert(peer.into(), record);
         self.policies = Some(Arc::new(Value::Object(records.into_iter().collect())));
-        Ok(policy.max_rebalance_fee_bps)
+        Ok(policy)
     }
 
     pub(crate) fn contexts(

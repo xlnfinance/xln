@@ -975,11 +975,11 @@ async function proposePendingAccountFrames(context: ProposePendingAccountFramesC
     // committed work keeps an otherwise empty Entity preview alive, advances
     // Entity height, and immediately schedules the same impossible attempt
     // again. Only an actual Account proposal is causal work worth certifying.
-    if (proposal && isProposedAccountFrame(proposal)) {
-      proposedFrames += 1;
-    }
+    // An attempt without a frame signs nothing, also when an ACK leaves here.
+    const proposed = proposal && isProposedAccountFrame(proposal) ? proposal : undefined;
+    if (proposed) proposedFrames += 1;
 
-    const finalAccountInput = proposal && isProposedAccountFrame(proposal) ? proposal.accountInput : requiredResponse;
+    const finalAccountInput = proposed?.accountInput ?? requiredResponse;
     traceAccountFlushHop('entity-flush-done', currentEntityState.entityId, accountKey, account, requiredResponse, {
       proposalDisposition: proposal === undefined ? 'none' : isProposedAccountFrame(proposal) ? 'proposed' : 'rejected',
       finalInputKind: finalAccountInput?.kind ?? null,
@@ -990,7 +990,7 @@ async function proposePendingAccountFrames(context: ProposePendingAccountFramesC
     if (requiredResponse) {
       assertForcedAccountInputPreserved(accountKey, requiredResponse, finalAccountInput);
     }
-    routeFinalAccountInput(context, accountKey, cpId, finalAccountInput, proposal);
+    routeFinalAccountInput(context, accountKey, cpId, finalAccountInput, proposed);
   }
 
   return proposedFrames;

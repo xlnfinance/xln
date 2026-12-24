@@ -70,6 +70,8 @@ pub(crate) fn view() -> LocalAccountFinancialView {
         owner_side: Side::Left,
         owner_out_capacity: BTreeMap::from([(TokenId::new(1).unwrap(), 20000.into())]),
         owner_peer_credit_limit: BTreeMap::new(),
+        signed_peer_credit_limit: BTreeMap::new(),
+        public_pinned: false,
         settlement_workspace: None,
         settlement_transition_pending: false,
         settlement_auto_approvable: None,
@@ -317,6 +319,36 @@ fn committed_book_lifecycle_matches_typescript() {
         );
     }
     assert!(events.is_empty());
+}
+
+/// TypeScript frees the same loan in `core/__tests__/finance/lending/rejected-draw.test.ts`.
+#[test]
+fn a_refused_draw_frees_only_its_own_opening_loan() {
+    let fixture = lending_oracle::lending_oracle("entity-kernel/lending");
+    let reserved = &fixture["steps"][1];
+    let book: Value = serde_json::from_str(reserved["book"].as_str().unwrap()).unwrap();
+    let draw = &reserved["outputs"][0]["tx"];
+    let id = draw["data"]["loanId"].as_str().unwrap();
+    let binding = Err(err(format!("LENDING_REJECTED_DRAW_BINDING:{id}")));
+    for (field, value, status, expected, loans) in [
+        ("loanId", id, "opening", Ok(()), 0),
+        ("loanId", id, "active", Ok(()), 1),
+        ("loanId", "loan-1111111111111111", "opening", Ok(()), 1),
+        ("requestId", id, "opening", binding.clone(), 1),
+        ("borrowerEntityId", HUB, "opening", binding, 1),
+    ] {
+        let mut state = EntityStateSlice::empty(HUB, 1000);
+        let lending = state
+            .lending
+            .insert(decode_canonical_lending_state(&canonical(&book)).unwrap());
+        assert_eq!(lending.loans.len(), 1);
+        set(&mut lending.loans[0].1, "status", s(status));
+        let mut draw = draw.clone();
+        draw["data"][field] = value.into();
+        let freed = free_refused_draws(&mut state, &[account_tx(&draw)]);
+        assert_eq!(freed, expected, "{field} {status}");
+        assert_eq!(state.lending.unwrap().loans.len(), loans, "{field}");
+    }
 }
 
 #[test]

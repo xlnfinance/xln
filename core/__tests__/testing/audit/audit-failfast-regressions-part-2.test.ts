@@ -1303,6 +1303,22 @@ describe('audit fail-fast regressions', () => {
     );
     expect(state.accounts.size).toBe(0);
 
+    // The frame judges a wrong value. An error before the signature would stop the Runtime.
+    const authored = (tx: EntityTx): string[] =>
+      prepareLocallyAuthoredEntityTxs(proposerEnv, state, author.signerId, [tx]).map(({ type }) => type);
+    const wrongFields: Partial<Extract<EntityTx, { type: 'openAccount' }>['data']>[] = [
+      { accountDomain: { chainId: 1, depositoryAddress: `0x${'01'.repeat(20)}` } },
+      { disputeConfig: { leftResponseSeconds: -1, rightResponseSeconds: 10 } },
+      { watchSeed: 'no seed' },
+    ];
+    for (const wrong of wrongFields) {
+      expect(authored({ type: 'openAccount', data: { ...rawTx.data, ...wrong } })).toEqual(['entityCommand']);
+    }
+    expect(authored({
+      type: 'directPayment',
+      data: { targetEntityId, tokenId: 1, amount: 1n, route: [targetEntityId], deliveryMode: 'direct' },
+    })).toEqual(['entityCommand']);
+
     const [commandTx] = prepareLocallyAuthoredEntityTxs(proposerEnv, state, author.signerId, [rawTx]);
     if (commandTx?.type !== 'entityCommand') throw new Error('TEST_OPEN_ACCOUNT_COMMAND_MISSING');
     const proposalTx = commandTx.data.txs[0];

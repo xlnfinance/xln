@@ -267,6 +267,8 @@ pub struct ProposalRow {
     /// outputs; the parent must not infer them from a digest or log string.
     pub failed_htlc_locks: Vec<FailedHtlcLockRow>,
     pub failed_direct_payments: Vec<(AccountTx, String)>,
+    /// Draws that no frame carries, so the bank must free their loans.
+    pub refused_lending_draws: Vec<AccountTx>,
 }
 
 /// The frame an attempt produced.
@@ -349,6 +351,36 @@ fn failed_direct_payments(dropped: &[xln_rscore_engine::DroppedTx]) -> Vec<(Acco
                 && drop.disposition == xln_rscore_engine::Disposition::Removed
         })
         .map(|drop| (drop.tx.clone(), drop.rejection.message()))
+        .collect()
+}
+
+fn drawn_loan(tx: &AccountTx) -> Option<&str> {
+    match tx {
+        AccountTx::LendingDisburse { loan_id, .. } => Some(loan_id),
+        _ => None,
+    }
+}
+
+/// A second copy of a draw that is claimed or signed frees nothing.
+/// Parity target: `applyRejectedLendingDraws`.
+fn refused_lending_draws(
+    dropped: &[xln_rscore_engine::DroppedTx],
+    account: &AccountConsensus,
+) -> Vec<AccountTx> {
+    let signed = account
+        .pending()
+        .map(|pending| pending.frame.txs.as_slice())
+        .unwrap_or_default();
+    dropped
+        .iter()
+        .filter(|drop| drop.disposition == Disposition::Removed)
+        .filter(|drop| {
+            drawn_loan(&drop.tx).is_some_and(|loan| {
+                account.replica().state().lending_claim(loan).is_none()
+                    && !signed.iter().any(|tx| drawn_loan(tx) == Some(loan))
+            })
+        })
+        .map(|drop| drop.tx.clone())
         .collect()
 }
 
@@ -548,12 +580,14 @@ pub(crate) fn proposal_row(
             proposed: None,
             failed_htlc_locks: failed_htlc_locks(&dropped),
             failed_direct_payments: failed_direct_payments(&dropped),
+            refused_lending_draws: refused_lending_draws(&dropped, account),
             dropped: dropped_rows(account_id, &dropped)?,
         },
         ProposalOutcome::Proposed(proposed) => {
             let proposed = *proposed;
             let failed_htlc_locks = failed_htlc_locks(&proposed.dropped);
             let failed_direct_payments = failed_direct_payments(&proposed.dropped);
+            let refused_lending_draws = refused_lending_draws(&proposed.dropped, account);
             let dropped = dropped_rows(account_id, &proposed.dropped)?;
             let frame_height = proposed.frame.height;
             let outbound_input = Some(outgoing_account_input(
@@ -583,6 +617,7 @@ pub(crate) fn proposal_row(
                 dropped,
                 failed_htlc_locks,
                 failed_direct_payments,
+                refused_lending_draws,
             }
         }
     })

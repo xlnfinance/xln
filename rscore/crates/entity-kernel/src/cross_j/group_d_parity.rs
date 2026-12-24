@@ -202,6 +202,8 @@ fn empty_account_view(owner_is_left: bool) -> LocalAccountFinancialView {
         },
         owner_out_capacity: BTreeMap::new(),
         owner_peer_credit_limit: BTreeMap::new(),
+        signed_peer_credit_limit: BTreeMap::new(),
+        public_pinned: false,
         settlement_workspace: None,
         settlement_transition_pending: false,
         settlement_auto_approvable: None,

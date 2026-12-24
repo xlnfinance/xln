@@ -1334,21 +1334,14 @@ fn submit_committed_attempt<'tx>(
             let now = replica.state.timestamp;
             let urgent = response_deadline
                 .is_some_and(|deadline| deadline > now && deadline - now <= 120000);
-            let manual = u64::from(
-                attempt
-                    .fee_overrides
-                    .as_ref()
-                    .and_then(|f| f.gas_bump_bps)
-                    .unwrap_or(0),
-            ) != attempt.requested_gas_bump_bps.unwrap_or(0);
+            let manual_bump_bps = attempt
+                .fee_overrides
+                .as_ref()
+                .and_then(|f| f.gas_bump_bps)
+                .unwrap_or(0);
+            let manual = manual_bump_bps != attempt.requested_gas_bump_bps.unwrap_or(0);
             let age = now.saturating_sub(attempt.fee_bumped_at.unwrap_or(attempt.attempted_at));
-            let minimum_bump_bps = replacement_bump_bps()?.max(u64::from(
-                attempt
-                    .fee_overrides
-                    .as_ref()
-                    .and_then(|f| f.gas_bump_bps)
-                    .unwrap_or(0),
-            ));
+            let minimum_bump_bps = replacement_bump_bps()?.max(manual_bump_bps);
             if (manual
                 || (node_rejected && response_deadline.is_none_or(|deadline| deadline > now))
                 || (age >= if urgent { 30000 } else { 120000 }

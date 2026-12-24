@@ -6,7 +6,7 @@ pub(crate) mod state;
 use crate::types::TargetedAccountTx;
 use crate::{EntityKernelError, EntityStateSlice};
 pub use codec::decode_canonical_lending_state;
-pub(crate) use committed::apply_committed_lending_followup;
+pub(crate) use committed::{apply_committed_lending_followup, free_refused_draws};
 use num_bigint::BigInt;
 pub use requests::open_lending_requests;
 pub use state::{LendingState, canonical_lending_state};

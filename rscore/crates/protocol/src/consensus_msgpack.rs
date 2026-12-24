@@ -27,8 +27,6 @@ pub enum ConsensusMessagePackError {
     LengthOutOfRange(usize),
     #[error("CONSENSUS_MSGPACK_NUMBER_INVALID:{0}")]
     NumberInvalid(String),
-    #[error("CONSENSUS_MSGPACK_RECORD_SHAPE_LIMIT:{0}")]
-    RecordShapeLimit(usize),
 }
 
 fn map_wire_error(
@@ -48,6 +46,7 @@ fn map_wire_error(
 struct Encoder {
     writer: MsgPackWriter,
     record_shapes: HashMap<Vec<String>, usize>,
+    next_record: usize,
 }
 
 impl Encoder {
@@ -55,6 +54,7 @@ impl Encoder {
         Self {
             writer: MsgPackWriter::new(),
             record_shapes: HashMap::new(),
+            next_record: 0,
         }
     }
 
@@ -137,12 +137,12 @@ impl Encoder {
         if let Some(index) = self.record_shapes.get(&keys) {
             self.writer.push(RECORD_BASE + *index as u8);
         } else {
-            if self.record_shapes.len() >= RECORD_LIMIT {
-                return Err(ConsensusMessagePackError::RecordShapeLimit(
-                    self.record_shapes.len() + 1,
-                ));
+            // msgpackr goes round its ids: a new shape takes the oldest one.
+            let index = self.next_record;
+            self.next_record = (index + 1) % RECORD_LIMIT;
+            if self.record_shapes.len() == RECORD_LIMIT {
+                self.record_shapes.retain(|_, known| *known != index);
             }
-            let index = self.record_shapes.len();
             let record_id = RECORD_BASE + index as u8;
             self.writer
                 .write_record_def(record_id, &keys)
@@ -297,6 +297,16 @@ mod tests {
         assert_eq!(
             hex(CanonicalValue::Array(vec![row(1), row(2)])),
             "92d4724091a178014002"
+        );
+    }
+
+    #[test]
+    fn gives_the_oldest_of_64_record_ids_to_the_next_new_shape_like_msgpackr() {
+        let row = |id: usize| CanonicalValue::Object(vec![(format!("k{id}"), number(1))]);
+        let rows = (10..75).chain([10, 11, 13, 74]).map(row).collect();
+        assert!(
+            hex(CanonicalValue::Array(rows))
+                .ends_with("01d4724091a36b373401d4724191a36b313001d4724291a36b31310143014001")
         );
     }
 

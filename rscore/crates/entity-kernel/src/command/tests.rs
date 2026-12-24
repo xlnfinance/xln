@@ -4,7 +4,12 @@ use num_bigint::BigInt;
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
 
 use super::*;
-use crate::{ConsensusMode, EntityConsensusConfig, EntityFrameAuthority, EntityLeaderState};
+use crate::{
+    ConsensusMode, EntityConsensusConfig, EntityFrameAuthority, EntityLeaderState,
+    EntityVoteChoice, LocalEntityControlTx,
+};
+
+const SIGNER: &str = "0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a";
 
 fn number(value: u64) -> CanonicalValue {
     CanonicalValue::Number(CanonicalNumber::try_from_u64(value).expect("number"))
@@ -20,7 +25,7 @@ fn object(entries: Vec<(&str, CanonicalValue)>) -> CanonicalValue {
 }
 
 fn command_fixture() -> CanonicalValue {
-    let signer = "0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a";
+    let signer = SIGNER;
     let inner = object(vec![
         ("type", CanonicalValue::String("directPayment".into())),
         (
@@ -73,7 +78,7 @@ fn command_fixture() -> CanonicalValue {
 }
 
 fn authority() -> EntityFrameAuthority {
-    let signer = "0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a".to_string();
+    let signer = SIGNER.to_string();
     EntityFrameAuthority {
         config: EntityConsensusConfig {
             mode: ConsensusMode::ProposerBased,
@@ -88,6 +93,132 @@ fn authority() -> EntityFrameAuthority {
             changed_at_height: 0,
         },
     }
+}
+
+fn text(value: &str) -> CanonicalValue {
+    CanonicalValue::String(value.into())
+}
+
+fn typed(kind: &str, data: Vec<(&str, CanonicalValue)>) -> CanonicalValue {
+    object(vec![("type", text(kind)), ("data", object(data))])
+}
+
+/// The command of the fixture with `tx` as its only transaction.
+fn decode_single(tx: CanonicalValue) -> Result<Vec<LocalEntityTx>, EntityCommandError> {
+    let CanonicalValue::Object(mut fields) = command_fixture() else {
+        unreachable!()
+    };
+    let txs = vec![tx];
+    let txs_hash = hash::hash_entity_command_txs(&txs)?;
+    for (key, value) in &mut fields {
+        match key.as_str() {
+            "txsHash" => *value = text(&txs_hash),
+            "txs" => *value = CanonicalValue::Array(txs.clone()),
+            _ => {}
+        }
+    }
+    decode_signed_entity_command(&CanonicalValue::Object(fields)).map(|command| command.native_txs)
+}
+
+/// Parity target: the `vote` rows of `core/entity/tx-validation/index.ts`.
+#[test]
+fn a_vote_knows_three_choices_and_a_short_comment() {
+    let vote = |choice: &str, extra: Option<(&str, String)>| {
+        let mut data = vec![
+            ("proposalId", text("prop_1")),
+            ("voter", text(SIGNER)),
+            ("choice", text(choice)),
+        ];
+        data.extend(extra.map(|(key, value)| (key, CanonicalValue::String(value))));
+        decode_single(typed("vote", data))
+    };
+    for (choice, expected) in [
+        ("yes", EntityVoteChoice::Yes),
+        ("no", EntityVoteChoice::No),
+        ("abstain", EntityVoteChoice::Abstain),
+    ] {
+        let native = vote(choice, None).expect(choice);
+        let [LocalEntityTx::Control(LocalEntityControlTx::Vote(cast))] = &native[..] else {
+            panic!("a vote: {native:?}");
+        };
+        assert_eq!((cast.choice, &cast.comment), (expected, &None));
+    }
+    // The limit counts the units of a JavaScript string. This sign takes two.
+    let comment = |signs: usize| Some(("comment", "\u{1f5f3}".repeat(signs)));
+    assert!(vote("no", comment(140)).is_ok());
+    for (choice, extra, reason) in [
+        ("no", comment(141), "ENTITY_PROPOSAL_COMMENT_TOO_LONG:282"),
+        ("maybe", None, "ENTITY_PROPOSAL_VOTE_CHOICE_INVALID"),
+        (
+            "no",
+            Some(("weight", "9".into())),
+            "ENTITY_COMMAND_FIELDS_INVALID:command.vote",
+        ),
+    ] {
+        let error = vote(choice, extra).expect_err(reason).to_string();
+        assert!(error.contains(reason), "{error}");
+    }
+}
+
+/// Parity target: `isCollectiveEntityActionTx` and `assertEntityProposalAction`.
+#[test]
+fn a_proposal_speaks_for_no_single_member_and_names_its_hash_one_way() {
+    let propose = |inner: CanonicalValue, capitals: bool| {
+        let txs = vec![inner];
+        let mut action_hash = hash::hash_collective_action_txs(&txs)?;
+        if capitals {
+            action_hash = format!("0x{}", action_hash[2..].to_uppercase());
+        }
+        let action = typed(
+            "entity_transaction",
+            vec![
+                ("version", number(1)),
+                ("actionHash", text(&action_hash)),
+                ("txs", CanonicalValue::Array(txs)),
+            ],
+        );
+        decode_single(typed(
+            "propose",
+            vec![("proposer", text(SIGNER)), ("action", action)],
+        ))
+    };
+    let clear_batch = || typed("j_clear_batch", vec![]);
+    assert!(propose(clear_batch(), false).is_ok());
+    let chat = typed(
+        "chat",
+        vec![("from", text(SIGNER)), ("message", text("hi"))],
+    );
+    let clear = typed(
+        "materializeCrossJurisdictionClear",
+        vec![
+            ("proposerSignerId", text(SIGNER)),
+            ("orderId", text("order")),
+            ("binary", text("0x")),
+        ],
+    );
+    for (inner, capitals, reason) in [
+        (chat, false, "ENTITY_COLLECTIVE_ACTION_TX_FORBIDDEN:chat"),
+        (
+            clear,
+            false,
+            "ENTITY_COLLECTIVE_ACTION_TX_FORBIDDEN:materializeCrossJurisdictionClear",
+        ),
+        (clear_batch(), true, "ENTITY_PROPOSAL_ACTION_HASH_MISMATCH"),
+    ] {
+        let error = propose(inner, capitals).expect_err(reason).to_string();
+        assert!(error.contains(reason), "{error}");
+    }
+}
+
+#[test]
+fn a_chat_line_has_no_other_field() {
+    let chat = |extra: &[&str]| {
+        let mut data = vec![("from", text(SIGNER)), ("message", text(""))];
+        data.extend(extra.iter().map(|key| (*key, text("x"))));
+        decode_single(typed("chat", data))
+    };
+    assert!(chat(&[]).is_ok());
+    assert!(chat(&["to"]).is_err());
 }
 
 #[test]

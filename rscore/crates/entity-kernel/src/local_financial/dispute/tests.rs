@@ -679,6 +679,33 @@ fn start_is_queued_once_across_every_batch() {
     assert!(case.mutations.is_empty() && case.batch().dispute_starts.is_empty());
 }
 
+/// Parity target: `keeps given evidence in one spelling, as Rust does` in
+/// `core/__tests__/security/dispute/dispute-arguments.test.ts`.
+#[test]
+fn start_reads_given_evidence_in_capitals() {
+    let evidence = ethabi::encode(&[Token::Array(vec![Token::Bytes(vec![0xab])])]);
+    let capitals = hex(&evidence).to_uppercase().replacen("0X", "0x", 1);
+    let mut case = Case::new(1_000).peer_signed(1, false).preparing(ready());
+    let views = case.views();
+    apply_start(
+        &mut case.state,
+        DisputeStartEntityTx {
+            counterparty_entity_id: PEER.into(),
+            description: None,
+            cross_jurisdiction_route_id: None,
+            starter_initial_arguments: Some(capitals),
+        },
+        &views,
+        None,
+        &mut case.mutations,
+        &mut case.outputs,
+        &mut case.events,
+    )
+    .expect("start");
+    let start = case.batch().dispute_starts.remove(0);
+    assert_eq!(start.starter_initial_arguments, evidence);
+}
+
 /// TS "the secret of a payment that pays us leaves in the batch before the start".
 #[test]
 fn start_publishes_the_secrets_we_know_ahead_of_itself() {

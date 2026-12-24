@@ -30,6 +30,7 @@ import {
   type JBatch,
   type JBatchState,
 } from '../../../../jurisdiction/machine/batch';
+import { validateBatchFeeOverrides } from '../../../../jurisdiction/machine/batch-validation';
 import { dropRefusedOps, hasRefusedSentBatchOps } from '../../dispute-finalize-guards';
 import {
   getJurisdictionConfigName,
@@ -239,6 +240,8 @@ export async function handleJBroadcast(
   env: EntityRuntimeContext,
   mutableFrameState = false,
 ): Promise<EntityTxReducerResult> {
+  const feeOverrides = entityTx.data?.feeOverrides;
+  if (feeOverrides !== undefined) validateBatchFeeOverrides(feeOverrides, 'J_BROADCAST_FEES');
   const newState = prepareEntityTxState(entityState, mutableFrameState);
   const outputs: EntityInput[] = [];
   const jOutputs: JInput[] = [];

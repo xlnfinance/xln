@@ -62,7 +62,7 @@ pub use types::AccountEnvelopeMutation;
 pub use types::LocalAccountFinancialView;
 pub(crate) use types::PrepareDisputeEntityTx;
 #[cfg(test)]
-pub(crate) use types::ProcessHtlcTimeoutsEntityTx;
+pub(crate) use types::{OpenAccountEntityTx, ProcessHtlcTimeoutsEntityTx};
 pub use types::{
     DirectPaymentEntityTx, ExtendCreditEntityTx, HtlcPaymentEntityTx, LocalEntityFinancialTx,
     PlaceSwapOfferEntityTx, ProposeCancelSwapEntityTx, RequestCollateralEntityTx,
@@ -196,6 +196,7 @@ pub(crate) fn apply_local_entity_financial_txs_with_atomicity(
             LocalEntityFinancialTx::ExtendCredit(tx) => extend_credit::apply_extend_credit(
                 state,
                 tx,
+                account_views,
                 &mut account_txs,
                 &mut events,
                 &mut wake_targets,
@@ -210,15 +211,18 @@ pub(crate) fn apply_local_entity_financial_txs_with_atomicity(
                 &mut outputs,
                 &mut events,
             )?,
-            LocalEntityFinancialTx::OpenAccount(tx) => open_account::apply(
-                state,
-                tx,
-                genesis_policy,
-                usd_anchors,
-                &mut account_creates,
-                &mut account_txs,
-                &mut events,
-            )?,
+            LocalEntityFinancialTx::OpenAccount(mut tx) => {
+                tx.pin_public &= open_account::may_advertise(account_views);
+                open_account::apply(
+                    state,
+                    tx,
+                    genesis_policy,
+                    usd_anchors,
+                    &mut account_creates,
+                    &mut account_txs,
+                    &mut events,
+                )?;
+            }
             LocalEntityFinancialTx::PlaceSwapOffer(tx) => {
                 swap_requests::apply_place_swap_offer(
                     state,
@@ -304,16 +308,25 @@ pub(crate) fn apply_local_entity_financial_txs_with_atomicity(
                         format!("ACCOUNT_CREDIT_POLICY_ACCOUNT_MISSING:{counterparty}"),
                     ));
                 }
-                let max_fee_bps = state
+                let policy = state
                     .credit
                     .configure(&counterparty, &data, state.timestamp)
                     .map_err(|detail| {
                         EntityKernelError::rejected("setAccountCreditPolicy", detail)
                     })?;
+                let usd_limit = policy
+                    .usd_limit_minor
+                    .map_or_else(|| "none".into(), |limit| limit.to_string());
+                events.push(EntityFrameEvent::Status {
+                    message: format!(
+                        "Credit policy updated for {}: usdLimit={usd_limit}",
+                        dispute::last4(&counterparty)
+                    ),
+                });
                 recheck_auto_rebalance(
                     state,
                     &counterparty,
-                    max_fee_bps,
+                    policy.max_rebalance_fee_bps,
                     account_views,
                     &envelope_mutations,
                     &mut account_txs,

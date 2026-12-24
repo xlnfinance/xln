@@ -99,11 +99,27 @@ describe('hub settings the Entity document cannot read back are rejected at admi
       }),
       'ORDERBOOK_SPREAD_DISTRIBUTION_INVALID:9999',
     ],
+    // The Entity document refuses a sixth field, so a stored one would stop the next restart.
+    [
+      'spread with a sixth field',
+      orderbookExt(1, 0n, {
+        spreadDistribution: {
+          makerBps: 0, takerBps: 10_000, hubBps: 0, makerReferrerBps: 0, takerReferrerBps: 0, feeBps: 0,
+        } as OrderbookExtData['spreadDistribution'],
+      }),
+      'ORDERBOOK_SPREAD_DISTRIBUTION_FIELDS_INVALID:6',
+    ],
     [
       'invalid quote authority',
       orderbookExt(1, 0n, { usdQuoteAuthorityEntityId: '0x1234' }),
       'ORDERBOOK_USD_QUOTE_AUTHORITY_INVALID:0x1234',
     ],
+    // Rust refuses these while it decodes the command.
+    ...(['name', 'avatar', 'bio', 'website'] as const).map((field): [string, EntityTx, string] => [
+      `profile ${field} that is no text`,
+      { type: 'profile-update', data: { profile: { entityId, [field]: 5 } } } as EntityTx,
+      `PROFILE_UPDATE_TEXT_INVALID:${field}`,
+    ]),
   ];
   for (const [name, tx, code] of signerErrors) {
     test(`${name} is a typed reject, not a Runtime halt`, async () => {

@@ -257,7 +257,7 @@ export const sanitizeOptionalDisputeArgument = (
     return optionalArgumentWarning('DISPUTE_OPTIONAL_ARGUMENT_OVERSIZED', context, size);
   }
   return decodeOptionalArgument(value)
-    ? { value, warnings: [] }
+    ? { value: value.toLowerCase(), warnings: [] }
     : optionalArgumentWarning('DISPUTE_OPTIONAL_ARGUMENT_MALFORMED', context, size);
 };
 

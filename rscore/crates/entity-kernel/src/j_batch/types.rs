@@ -315,7 +315,7 @@ pub struct RebalancePolicyUsd {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct JBatchFeeOverrides {
-    pub gas_bump_bps: Option<u32>,
+    pub gas_bump_bps: Option<u64>,
     pub max_fee_per_gas_wei: Option<String>,
     pub max_priority_fee_per_gas_wei: Option<String>,
 }

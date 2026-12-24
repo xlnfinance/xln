@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use num_bigint::BigInt;
 use xln_rscore_batch::{
     AccountId, AccountSeed, EntityAccountGenesisPolicy, LocalGenesisSeedParams,
@@ -8,13 +10,20 @@ use xln_rscore_protocol::CanonicalValue;
 
 use crate::{EntityFrameEvent, EntityKernelError, EntityStateSlice, EntityTokenUsdAnchors};
 
-use super::types::OpenAccountEntityTx;
+use super::types::{LocalAccountFinancialView, OpenAccountEntityTx};
 
 const DEFAULT_TOKENS: [u32; 3] = [1, 3, 2];
 const MAX_PROFILE_ADVERTISED_ACCOUNTS: usize = 100;
 
 fn invalid(detail: impl Into<String>) -> EntityKernelError {
     EntityKernelError::local("openAccount", detail.into())
+}
+
+/// Reaching the ceiling must not fail the open, so the surplus is opened unadvertised. An Account
+/// that nobody advertises takes no place (TS `resolveOpenAccountPublicPin`).
+pub(super) fn may_advertise(account_views: &BTreeMap<String, LocalAccountFinancialView>) -> bool {
+    let pinned = account_views.values().filter(|view| view.public_pinned);
+    pinned.count() < MAX_PROFILE_ADVERTISED_ACCOUNTS
 }
 
 pub(super) fn apply(
@@ -44,9 +53,11 @@ pub(super) fn apply(
 
     let requested_token_id = u32::from(tx.token_id.get());
     let mut policy_rows = policy.shadow_policy_rows.clone();
-    let has_policy_override = tx.rebalance_policy.is_some();
+    // Token 0 is no token: only the defaults open (TS `seedOpenAccountPolicies`).
+    let rebalance_policy = tx.rebalance_policy.filter(|_| requested_token_id > 0);
+    let has_policy_override = rebalance_policy.is_some();
     let mut extends_default_policy_rows = false;
-    if let Some(override_policy) = tx.rebalance_policy {
+    if let Some(override_policy) = rebalance_policy {
         let value = CanonicalValue::Object(vec![
             (
                 "r2cRequestSoftLimit".into(),
@@ -82,12 +93,6 @@ pub(super) fn apply(
         extends_default_policy_rows = true;
     }
 
-    // Existing pinned Accounts are immutable. The first hundred locally
-    // opened Accounts are the only ones that can be advertised; inbound Hub
-    // users are never pinned. The resident aggregate will replace this
-    // conservative count once the profile projection is native.
-    let public_pinned =
-        tx.pin_public && state.known_accounts.len() < MAX_PROFILE_ADVERTISED_ACCOUNTS;
     let seed = build_local_genesis_seed(LocalGenesisSeedParams {
         owner_entity_id: *owner.as_bytes(),
         account_id: AccountId::from_bytes(*target.as_bytes()),
@@ -95,7 +100,7 @@ pub(super) fn apply(
         watch_seed: tx.watch_seed.clone(),
         dispute_config: tx.dispute_config,
         clause_evaluator: policy.clause_evaluator,
-        public_pinned,
+        public_pinned: tx.pin_public,
         policy_rows: policy.shadow_policy_rows.clone(),
     })
     .map_err(|error| invalid(format!("CREATE:{error}")))?;
@@ -112,7 +117,7 @@ pub(super) fn apply(
             watch_seed: tx.watch_seed,
             dispute_config: tx.dispute_config,
             clause_evaluator: policy.clause_evaluator,
-            public_pinned,
+            public_pinned: tx.pin_public,
             policy_rows,
         })
         .map_err(|error| invalid(format!("CREATE:{error}")))?
@@ -124,11 +129,13 @@ pub(super) fn apply(
 
     // Account outputs are positional protocol data: the requested token, then the
     // defaults in their TypeScript order.
-    let token_ids = std::iter::once(requested_token_id).chain(
-        DEFAULT_TOKENS
-            .into_iter()
-            .filter(|token_id| *token_id != requested_token_id),
-    );
+    let token_ids = std::iter::once(requested_token_id)
+        .filter(|token_id| *token_id > 0)
+        .chain(
+            DEFAULT_TOKENS
+                .into_iter()
+                .filter(|token_id| *token_id != requested_token_id),
+        );
     for token_id in token_ids.clone() {
         let token = TokenId::new(token_id).map_err(|_| invalid("TOKEN_ID"))?;
         account_txs.push((
@@ -178,6 +185,8 @@ pub(super) fn apply(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::local_financial::test_fixtures::account_view;
+    use crate::local_financial::types::CanonicalRebalancePolicy;
     use xln_rscore_engine::{AccountDisputeConfig, AccountDomain, DepositoryAddress, WatchSeed};
 
     fn entity(byte: &str) -> String {
@@ -193,6 +202,24 @@ mod tests {
             ("hardLimit".into(), CanonicalValue::BigInt(10_000.into())),
             ("maxAcceptableFee".into(), CanonicalValue::BigInt(15.into())),
         ])
+    }
+
+    #[test]
+    fn only_advertised_accounts_fill_the_ceiling() {
+        let ceiling = MAX_PROFILE_ADVERTISED_ACCOUNTS;
+        let accounts = |pinned: usize| {
+            (0..ceiling + 5)
+                .map(|index| {
+                    let view = LocalAccountFinancialView {
+                        public_pinned: index < pinned,
+                        ..account_view()
+                    };
+                    (index.to_string(), view)
+                })
+                .collect()
+        };
+        assert!(may_advertise(&accounts(ceiling - 1)));
+        assert!(!may_advertise(&accounts(ceiling)));
     }
 
     #[test]
@@ -260,38 +287,59 @@ mod tests {
             public_pinned: false,
             min_own_response_seconds: 10,
         };
-        let mut state = EntityStateSlice::empty(owner.to_string(), 100);
-        let mut creates = Vec::new();
-        let mut txs = Vec::new();
-        let mut events = Vec::new();
-        apply(
-            &mut state,
-            OpenAccountEntityTx {
-                target_entity_id: peer.to_string(),
-                dispute_config: dispute,
-                account_domain: domain,
-                watch_seed,
-                credit_amount: Some(BigInt::from(7)),
-                token_id: TokenId::new(1).expect("token"),
-                pin_public: true,
-                rebalance_policy: None,
-            },
-            Some(&policy),
-            &EntityTokenUsdAnchors::empty(),
-            &mut creates,
-            &mut txs,
-            &mut events,
-        )
-        .expect("open");
-        assert_eq!(creates.len(), 1);
-        assert!(state.known_accounts.contains(&peer.to_string()));
-        assert_eq!(txs.len(), 4);
-        assert_eq!(events.len(), 2);
-        assert!(matches!(
-            txs.last(),
-            Some((account, AccountTx::SetCreditLimit { amount, .. }))
-                if account == &peer.to_string() && amount == &BigInt::from(7)
-        ));
+        let open = OpenAccountEntityTx {
+            target_entity_id: peer.to_string(),
+            dispute_config: dispute,
+            account_domain: domain,
+            watch_seed,
+            credit_amount: Some(BigInt::from(7)),
+            token_id: TokenId::new(1).expect("token"),
+            pin_public: true,
+            rebalance_policy: None,
+        };
+        let open_token_0 = OpenAccountEntityTx {
+            token_id: TokenId::new(0).expect("token"),
+            rebalance_policy: Some(CanonicalRebalancePolicy {
+                r2c_request_soft_limit: 1.into(),
+                hard_limit: 1.into(),
+                max_acceptable_fee: 0.into(),
+            }),
+            ..open.clone()
+        };
+        for tx in [open, open_token_0] {
+            let mut state = EntityStateSlice::empty(owner.to_string(), 100);
+            let mut creates = Vec::new();
+            let mut txs = Vec::new();
+            let mut events = Vec::new();
+            apply(
+                &mut state,
+                tx,
+                Some(&policy),
+                &EntityTokenUsdAnchors::empty(),
+                &mut creates,
+                &mut txs,
+                &mut events,
+            )
+            .expect("open");
+            assert_eq!(creates.len(), 1);
+            assert_eq!(
+                creates[0].replica.envelope().rebalance_shadow_policy_root(),
+                policy.shadow_policy_root
+            );
+            assert!(state.known_accounts.contains(&peer.to_string()));
+            let opened = txs.iter().filter_map(|(_, tx)| match tx {
+                AccountTx::AddDelta { token_id } => Some(token_id.get()),
+                _ => None,
+            });
+            assert_eq!(opened.collect::<Vec<_>>(), [1, 3, 2]);
+            assert_eq!(txs.len(), 4);
+            assert_eq!(events.len(), 2);
+            assert!(matches!(
+                txs.last(),
+                Some((account, AccountTx::SetCreditLimit { amount, .. }))
+                    if account == &peer.to_string() && amount == &BigInt::from(7)
+            ));
+        }
     }
 
     #[test]

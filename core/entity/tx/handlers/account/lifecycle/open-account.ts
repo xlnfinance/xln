@@ -46,10 +46,14 @@ const assertRequestedRebalancePolicy = (
   tokenId: number,
   policy: NonNullable<OpenAccountEntityTx['data']['rebalancePolicy']>,
 ): void => {
+  const { r2cRequestSoftLimit, hardLimit, maxAcceptableFee, ...extra } = policy;
+  // The Account keeps the record as it came, and Rust reads three amounts and nothing else.
   if (
-    policy.r2cRequestSoftLimit <= 0n ||
-    policy.hardLimit < policy.r2cRequestSoftLimit ||
-    policy.maxAcceptableFee < 0n
+    Object.keys(extra).length > 0 ||
+    [r2cRequestSoftLimit, hardLimit, maxAcceptableFee].some(amount => typeof amount !== 'bigint') ||
+    r2cRequestSoftLimit <= 0n ||
+    hardLimit < r2cRequestSoftLimit ||
+    maxAcceptableFee < 0n
   ) {
     throw new Error(`REBALANCE_POLICY_INVALID:token=${tokenId}`);
   }

@@ -6,13 +6,13 @@ use xln_rscore_engine::{
 };
 
 use super::*;
-use crate::LocalEntityOutput;
 use crate::j_batch::SecretReveal;
 use crate::local_financial::dispute_fixtures::{
     TRANSFORMER, clause, draft, known_payment, messages, signed_amount,
 };
 use crate::local_financial::test_fixtures::dispute_view as base_view;
 use crate::paybook::PaybookChanges;
+use crate::{AccountProposalWork, LocalEntityOutput};
 
 pub(in crate::j_events) fn entity(byte: u8) -> EntityId {
     EntityId::parse(&prefixed_hex(&[byte; 32])).expect("entity")
@@ -24,7 +24,7 @@ pub(in crate::j_events) struct Range {
     pub(in crate::j_events) views: BTreeMap<String, ResidentAccountDisputeView>,
     paybook: PaybookChanges,
     payers: Vec<String>,
-    proposals: BTreeMap<String, Vec<AccountTx>>,
+    account_work: Vec<Option<AccountProposalWork>>,
     mutations: Vec<(String, AccountEnvelopeMutation)>,
     outputs: Vec<LocalEntityOutput>,
     events: Vec<EntityFrameEvent>,
@@ -43,7 +43,7 @@ impl Range {
             views: BTreeMap::from([(peer(), view)]),
             paybook: PaybookChanges::default(),
             payers: Vec::new(),
-            proposals: BTreeMap::new(),
+            account_work: Vec::new(),
             mutations: Vec::new(),
             outputs: Vec::new(),
             events: Vec::new(),
@@ -69,7 +69,7 @@ impl Range {
             views: std::mem::take(&mut self.views),
             paybook: &mut self.paybook,
             inbound_locks: &mut inbound_locks,
-            proposals: std::mem::take(&mut self.proposals),
+            account_work: std::mem::take(&mut self.account_work),
             mutations: Vec::new(),
             outputs: Vec::new(),
             events: Vec::new(),
@@ -77,7 +77,7 @@ impl Range {
         };
         let result = event(&mut self.state, &mut context);
         self.views = context.views;
-        self.proposals = context.proposals;
+        self.account_work = context.account_work;
         self.mutations = context.mutations;
         self.outputs = context.outputs;
         self.events = context.events;
@@ -497,13 +497,17 @@ fn a_registry_reveal_by_anyone_pays_the_forwarder_upstream() {
         assert!(route.revealed_on_chain && route.secret_ack_pending);
         assert_eq!(route.secret_ack_started_at, Some(1_000));
         assert_eq!(range.state.paybook.fees_earned, BigInt::from(13));
-        assert!(matches!(
-            range.proposals.get(&peer()).map(Vec::as_slice),
-            Some([AccountTx::HtlcResolve(HtlcResolveTx {
-                lock_id,
-                outcome: HtlcResolveOutcome::Secret { secret: revealed },
-            })]) if lock_id == &hashlock && revealed == &prefixed_hex(&secret)
-        ));
+        let resolve = HtlcResolveTx {
+            lock_id: hashlock.clone(),
+            outcome: HtlcResolveOutcome::Secret {
+                secret: prefixed_hex(&secret),
+            },
+        };
+        let work = AccountProposalWork {
+            account_id: peer(),
+            txs: vec![AccountTx::HtlcResolve(resolve)],
+        };
+        assert_eq!(range.account_work, [Some(work)]);
     }
 }
 
@@ -518,10 +522,10 @@ fn a_public_preimage_collects_a_lock_without_a_paybook_entry() {
     };
     let mut range = Range::new(1_000);
     reveal(&mut range);
-    assert!(range.proposals.is_empty() && range.events.is_empty());
+    assert!(range.account_work.is_empty() && range.events.is_empty());
     range.payers = vec![peer()];
     reveal(&mut range);
-    assert_eq!(range.proposals[&peer()].len(), 1);
+    assert_eq!(range.account_work.len(), 1);
     assert_eq!(range.events.len(), 1);
 }
 

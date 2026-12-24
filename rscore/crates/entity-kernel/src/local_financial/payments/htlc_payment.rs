@@ -318,6 +318,8 @@ mod tests {
                 owner_side: xln_rscore_engine::Side::Left,
                 owner_out_capacity: BTreeMap::from([(token_id, BigInt::from(1_000))]),
                 owner_peer_credit_limit: BTreeMap::new(),
+                signed_peer_credit_limit: BTreeMap::new(),
+                public_pinned: false,
                 settlement_workspace: None,
                 settlement_transition_pending: false,
                 settlement_auto_approvable: None,

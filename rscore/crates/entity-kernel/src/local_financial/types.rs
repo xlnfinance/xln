@@ -258,6 +258,9 @@ impl AccountEnvelopeMutation {
         if matches!(self, Self::ClearRebalanceActiveQuote) {
             view.rebalance_active_quote = None;
         }
+        if matches!(self, Self::PinPublicAccount) {
+            view.public_pinned = true;
+        }
         if let Some(dispute) = view.dispute.as_mut() {
             self.project_dispute(dispute);
         }
@@ -360,11 +363,13 @@ pub enum LocalEntityFinancialTx {
 pub struct LocalAccountFinancialView {
     pub lending: xln_rscore_engine::lending::LendingAccountView,
     pub active: bool,
+    pub public_pinned: bool,
     pub dispute_config: xln_rscore_engine::AccountDisputeConfig,
     pub owner_side: xln_rscore_engine::Side,
     pub owner_out_capacity: BTreeMap<TokenId, BigInt>,
     pub queued_debits: BTreeMap<TokenId, BigInt>,
     pub owner_peer_credit_limit: BTreeMap<TokenId, BigInt>,
+    pub signed_peer_credit_limit: BTreeMap<TokenId, BigInt>,
     pub settlement_workspace: Option<xln_rscore_protocol::CanonicalValue>,
     pub settlement_transition_pending: bool,
     pub settlement_auto_approvable: Option<Result<bool, String>>,
@@ -427,6 +432,7 @@ impl From<xln_rscore_batch::ResidentAccountFinancialView> for LocalAccountFinanc
         Self {
             lending: view.lending,
             active: view.active,
+            public_pinned: view.public_pinned,
             dispute_config: view.dispute_config,
             owner_side: view.owner_side,
             owner_out_capacity: view.owner_out_capacity,
@@ -438,6 +444,7 @@ impl From<xln_rscore_batch::ResidentAccountFinancialView> for LocalAccountFinanc
                 combined
             },
             owner_peer_credit_limit: view.owner_peer_credit_limit,
+            signed_peer_credit_limit: view.signed_peer_credit_limit,
             settlement_workspace: view.settlement_workspace,
             settlement_transition_pending: view.settlement_transition_pending,
             settlement_auto_approvable: view.settlement_auto_approvable,

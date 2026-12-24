@@ -203,6 +203,13 @@ describe('frozen AccountState dispute arguments', () => {
     ]);
   });
 
+  test('keeps given evidence in one spelling, as Rust does', () => {
+    const evidence = ethers.AbiCoder.defaultAbiCoder().encode(['bytes[]'], [['0xab']]);
+    const capitals = `0x${evidence.slice(2).toUpperCase()}`;
+
+    expect(sanitizeOptionalDisputeArgument(capitals, 'dispute.test')).toEqual({ value: evidence, warnings: [] });
+  });
+
   test('reduces oversized dynamic transformer arguments to empty evidence with a warning', () => {
     const oversized = ethers.AbiCoder.defaultAbiCoder().encode(['bytes[]'], [[`0x${'ab'.repeat(64 * 1024)}`]]);
     const result = sanitizeOptionalDisputeArgument(oversized, 'dispute.test');

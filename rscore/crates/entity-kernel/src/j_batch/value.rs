@@ -484,7 +484,7 @@ fn sent_batch(value: &SentJBatch) -> Result<CanonicalValue, JBatchError> {
     if let Some(overrides) = &value.fee_overrides {
         let mut values = Vec::new();
         if let Some(v) = overrides.gas_bump_bps {
-            values.push(("gasBumpBps", number(u64::from(v), "gasBumpBps")?));
+            values.push(("gasBumpBps", number(v, "gasBumpBps")?));
         }
         if let Some(v) = &overrides.max_fee_per_gas_wei {
             values.push(("maxFeePerGasWei", text(v)));
@@ -1197,10 +1197,7 @@ fn decode_sent(value: &CanonicalValue) -> Result<SentJBatch, JBatchError> {
             Ok(JBatchFeeOverrides {
                 gas_bump_bps: x
                     .optional("gasBumpBps")
-                    .map(|v| {
-                        safe_u64(v, "gasBumpBps")
-                            .and_then(|v| u32::try_from(v).map_err(|_| err("U32:gasBumpBps")))
-                    })
+                    .map(|v| safe_u64(v, "gasBumpBps"))
                     .transpose()?,
                 max_fee_per_gas_wei: x
                     .optional("maxFeePerGasWei")

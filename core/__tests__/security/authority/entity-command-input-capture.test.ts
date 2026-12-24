@@ -6,7 +6,10 @@
  * Human-audit importance: 85/100 — authorization input boundary.
  */
 import { describe, expect, test } from 'bun:test';
-import { assertEntityProposalAction } from '../../../entity/auth/authorization';
+import {
+  assertEntityProposalAction,
+  buildEntityTransactionProposalAction,
+} from '../../../entity/auth/authorization';
 import { normalizeSignedEntityCommand } from '../../../entity/command/command-codec';
 
 const commandFields = (txs: unknown): Record<string, unknown> => ({
@@ -44,6 +47,24 @@ describe('entity command input capture', () => {
       type: 'entity_transaction',
       data: { version: 1, actionHash: `0x${'77'.repeat(32)}`, txs: [exotic] },
     })).toThrow('ENTITY_COLLECTIVE_ACTION_TX_INVALID');
+  });
+
+  test('a proposal speaks for no single member and names its hash one way, as in Rust', () => {
+    const from = `0x${'44'.repeat(20)}`;
+    expect(() => buildEntityTransactionProposalAction([{ type: 'chat', data: { from, message: 'hi' } }]))
+      .toThrow('ENTITY_COLLECTIVE_ACTION_TX_FORBIDDEN:chat');
+    expect(() => buildEntityTransactionProposalAction([{
+      type: 'materializeCrossJurisdictionClear',
+      data: { proposerSignerId: from, orderId: 'order', binary: '0x' },
+    }])).toThrow('ENTITY_COLLECTIVE_ACTION_TX_FORBIDDEN:materializeCrossJurisdictionClear');
+
+    const action = buildEntityTransactionProposalAction([{ type: 'j_clear_batch', data: {} }]);
+    const { actionHash } = action.data;
+    expect(assertEntityProposalAction(action)).toEqual(action);
+    for (const other of [`0x${actionHash.slice(2).toUpperCase()}`, ` ${actionHash}`, null]) {
+      expect(() => assertEntityProposalAction({ ...action, data: { ...action.data, actionHash: other } }))
+        .toThrow('ENTITY_PROPOSAL_ACTION_HASH_MISMATCH');
+    }
   });
 
   test('an own __proto__ key is captured as a field, not dropped by the prototype setter', () => {

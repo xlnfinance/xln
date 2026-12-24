@@ -1,4 +1,4 @@
-use super::{Encoder, FRAMED_CAPACITY, RuntimeTransportError, encode_framed, shape_hash};
+use super::{Encoder, FRAMED_CAPACITY, encode_framed, shape_hash};
 use serde_json::json;
 
 #[test]
@@ -48,19 +48,15 @@ fn hash_collision_does_not_reuse_a_different_record() {
     );
 }
 
+/// Same bytes as msgpackr in `consensus-msgpack-rust-parity.test.ts`.
 #[test]
-fn last_record_id_can_be_reused_but_the_65th_shape_is_rejected() {
-    let mut encoder = Encoder::new();
-    for index in 0..64 {
-        encoder
-            .value(&json!({(format!("k{index}")): 0}))
-            .expect("record");
-    }
-    let start = encoder.writer.len();
-    encoder.value(&json!({"k63": 1})).expect("reuse record");
-    assert!(matches!(
-        encoder.value(&json!({"k64": 2})),
-        Err(RuntimeTransportError::MessagePack(error)) if error == "record-limit"
-    ));
-    assert_eq!(&encoder.writer.as_bytes()[start..], &[0x7f, 1]);
+fn the_oldest_of_64_record_ids_goes_to_the_next_new_shape() {
+    let row = |id: usize| json!({(format!("k{id}")): 1});
+    let rows = (10..75).chain([10, 11, 13, 74]).map(row).collect();
+    let bytes = encode_framed(&rows).expect("encode rows");
+    assert!(
+        hex::encode(&bytes)
+            .ends_with("01d4724091a36b373401d4724191a36b313001d4724291a36b31310143014001")
+    );
+    assert_eq!(super::decode_framed(&bytes).expect("decode rows"), rows);
 }

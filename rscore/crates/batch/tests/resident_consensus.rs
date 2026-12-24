@@ -13,8 +13,8 @@ use xln_rscore_engine::{
     AccountConsensus, AccountDisputeConfig, AccountDomain, AccountEnvelope,
     AccountExecutionContext, AccountIdentity, AccountReplica, AccountState, AccountStateSeed,
     AccountTx, ConsensusSnapshot, Delta, DepositoryAddress, HtlcHashlock, HtlcLockTx,
-    HtlcResolveOutcome, HtlcResolveTx, SequentialAccountEngine, SettlementHankoDraft, Side,
-    TokenId, WatchSeed,
+    HtlcResolveOutcome, HtlcResolveTx, LendingTermId, SequentialAccountEngine,
+    SettlementHankoDraft, Side, TokenId, WatchSeed,
 };
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
 
@@ -248,6 +248,92 @@ fn orderbook_debit_tracks_only_requested_tokens_in_the_pending_frame() {
     assert_eq!(proposed.pending_debit_tokens, [1].into());
     assert!(proposed.queued_debits.is_empty(), "no longer in mempool");
     assert!(view(&mut engine, vec![two]).pending_debit_tokens.is_empty());
+}
+
+#[test]
+fn a_waiting_limit_change_leaves_the_signed_peer_limit() {
+    let token_id = TokenId::new(1).expect("token");
+    let change = AccountTx::SetCreditLimit {
+        token_id,
+        amount: 7.into(),
+    };
+    let (seed, pair) = funded_seed_with_mempool(vec![change]);
+    let mut engine = resident(1, "payer-0", REVISION, fixture::market(), vec![seed]);
+    enter_resident(&mut engine, pair.payer_entity);
+    let request = xln_rscore_batch::ResidentAccountFinancialViewRequest {
+        token_ids: vec![token_id],
+        ..Default::default()
+    };
+    let view = engine
+        .local_financial_views(vec![(pair.payer_account, request)])
+        .expect("read financial view")
+        .remove(0)
+        .1;
+    assert_eq!(view.owner_peer_credit_limit, [(token_id, 7.into())].into());
+    assert_eq!(
+        view.signed_peer_credit_limit,
+        [(token_id, 500_000_000.into())].into()
+    );
+}
+
+/// The bank frees the loan of a refused draw, but not of a second copy of a good one.
+#[test]
+fn a_refused_draw_is_reported_unless_its_loan_is_signed_or_claimed() {
+    let context = AccountExecutionContext::new(TIMESTAMP, TIMESTAMP, 100, 0, 100);
+    let token_id = TokenId::new(1).expect("token");
+    for claimed in [false, true] {
+        let (mut seed, pair) = funded_seed();
+        let bank = seed.replica.owner_side();
+        let request = AccountTx::LendingBorrowRequest {
+            request_id: "borrow-0123456789abcdef".into(),
+            hub_entity_id: pair.payer.to_string(),
+            borrower_entity_id: pair.payee.to_string(),
+            token_id,
+            amount: 10.into(),
+            term_id: LendingTermId::OneHour,
+            max_interest_bps: 100,
+            max_late_ms: 0,
+            expires_at: TIMESTAMP + 1,
+        };
+        let draw = |loan_id: &str| AccountTx::LendingDisburse {
+            loan_id: loan_id.into(),
+            hub_entity_id: pair.payer.to_string(),
+            borrower_entity_id: pair.payee.to_string(),
+            token_id,
+            amount: 10.into(),
+            term_id: LendingTermId::OneHour,
+            interest_bps: 100,
+            request_id: "borrow-0123456789abcdef".into(),
+            max_interest_bps: 100,
+            max_late_ms: 0,
+            late_ms: 0,
+            expires_at: TIMESTAMP + 1,
+        };
+        let good = draw("loan-0000000000000001");
+        let refused = draw("loan-0000000000000002");
+        let mut commit = |side, tx: &AccountTx| {
+            let applied =
+                SequentialAccountEngine::apply_with_context(&seed.replica, side, tx, &context);
+            seed.replica = applied.expect("transition").committed().expect("commit");
+        };
+        commit(bank.opposite(), &request);
+        if claimed {
+            commit(bank, &good);
+        }
+        let mut engine = resident(1, "payer-0", REVISION, fixture::market(), vec![seed]);
+        enter_resident(&mut engine, pair.payer_entity);
+        let result = engine
+            .entity_outbound(outbound_request(
+                pair.payer_entity,
+                pair.payer_account,
+                vec![good.clone(), good, refused.clone()],
+            ))
+            .expect("draw window");
+        let row = &result.proposals[0];
+        assert_eq!(row.proposed.is_some(), !claimed);
+        assert_eq!(row.dropped.len(), if claimed { 3 } else { 2 });
+        assert_eq!(row.refused_lending_draws, [refused], "claimed={claimed}");
+    }
 }
 
 #[test]

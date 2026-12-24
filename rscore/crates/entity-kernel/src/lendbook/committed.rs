@@ -14,6 +14,48 @@ fn update(v: &mut V, status: &str, time: u64) {
     set(v, "status", s(status));
     set(v, "updatedAt", n(time));
 }
+/// No frame carries these draws, so their loans must not use up the facility.
+/// The committed request of the borrower stays consumed.
+/// Parity target: `applyRejectedLendingDraws`.
+pub(crate) fn free_refused_draws(
+    state: &mut EntityStateSlice,
+    draws: &[AccountTx],
+) -> Result<(), E> {
+    let Some(book) = &mut state.lending else {
+        return Ok(());
+    };
+    for draw in draws {
+        let AccountTx::LendingDisburse {
+            loan_id,
+            hub_entity_id,
+            borrower_entity_id,
+            token_id,
+            amount,
+            request_id,
+            ..
+        } = draw
+        else {
+            continue;
+        };
+        let Some(loan) = find(&book.loans, loan_id) else {
+            continue;
+        };
+        if text(loan, "status")? != "opening" {
+            continue;
+        }
+        if text(loan, "hubEntityId")? != state.entity_id
+            || state.entity_id != *hub_entity_id
+            || text(loan, "borrowerEntityId")? != borrower_entity_id
+            || text(loan, "requestId")? != request_id
+            || number(loan, "tokenId")? != u64::from(token_id.get())
+            || big(loan, "principalAmount")? != *amount
+        {
+            return Err(err(format!("LENDING_REJECTED_DRAW_BINDING:{loan_id}")));
+        }
+        book.loans.retain(|(id, _)| id != loan_id);
+    }
+    Ok(())
+}
 pub(crate) fn apply_committed_lending_followup(
     state: &mut EntityStateSlice,
     commit: &OrderedAccountCommit,

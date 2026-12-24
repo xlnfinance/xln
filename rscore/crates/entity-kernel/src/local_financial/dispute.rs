@@ -3,7 +3,9 @@ use std::collections::BTreeMap;
 use ethabi::ethereum_types::U256;
 use sha3::{Digest, Keccak256};
 use xln_rscore_batch::ResidentAccountDisputeView;
-use xln_rscore_protocol::hex_util::{decode_canonical_hex_bytes, encode_hex_prefixed as hex};
+use xln_rscore_protocol::hex_util::{
+    decode_canonical_hex_bytes, decode_hex_bytes_ascii, encode_hex_prefixed as hex,
+};
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
 
 use crate::cross_j::{DisputeBookRemovalPlan, RevealQueueResult, plan_dispute_book_removal};
@@ -569,7 +571,7 @@ pub(super) fn start(
         .as_deref()
         .filter(|value| *value != "0x")
     {
-        Some(value) => sanitized(bytes(value, KIND, "STARTER_ARGUMENTS").unwrap_or_default()),
+        Some(value) => sanitized(decode_hex_bytes_ascii(value).unwrap_or_default()),
         None => own_arguments(dispute)?,
     };
     let (starter_counter_arguments, starter_counter_proof_commitment) = counter_evidence(

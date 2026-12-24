@@ -83,7 +83,7 @@ pub enum LocalEntityControlTx {
         fee_overrides: Option<JBatchFeeOverrides>,
     },
     JRebroadcast {
-        gas_bump_bps: Option<u32>,
+        gas_bump_bps: Option<u64>,
     },
     JAbortSentBatch {
         reason: Option<String>,
@@ -401,14 +401,20 @@ fn fee_overrides(
     entries: &[(String, CanonicalValue)],
     kind: &'static str,
 ) -> Result<Option<JBatchFeeOverrides>, EntityKernelError> {
+    const FIELDS: [&str; 3] = ["gasBumpBps", "maxFeePerGasWei", "maxPriorityFeePerGasWei"];
     let Some(value) = field(entries, "feeOverrides") else {
         return Ok(None);
     };
     let fees = object(value, kind, "feeOverrides")?;
+    // A restart reads the fees of a signed batch and accepts no unknown field and no empty text.
+    if fees.iter().any(|(name, value)| {
+        !FIELDS.contains(&name.as_str()) || *value == CanonicalValue::String(String::new())
+    }) {
+        return Err(invalid(kind, "feeOverrides:FIELDS"));
+    }
     let gas_bump_bps = field(fees, "gasBumpBps")
         .map(|_| safe_u64(fees, "gasBumpBps", kind, 0))
-        .transpose()?
-        .map(|value| u32::try_from(value.min(20_000)).expect("bounded"));
+        .transpose()?;
     Ok(Some(JBatchFeeOverrides {
         gas_bump_bps,
         max_fee_per_gas_wei: optional_string(fees, "maxFeePerGasWei", kind)?,
@@ -468,6 +474,7 @@ pub fn decode_local_entity_control_tx(
     };
     let entries = object(data, kind, "data")?;
     match tx.kind {
+        EntityTxKind::Chat if entries.len() != 2 => Err(invalid(kind, "FIELDS")),
         EntityTxKind::Chat => Ok(Some(LocalEntityControlTx::Chat {
             from: string(entries, "from", "chat")?,
             message: string(entries, "message", "chat")?,
@@ -493,7 +500,7 @@ pub fn decode_local_entity_control_tx(
             gas_bump_bps: field(entries, "gasBumpBps")
                 .map(|_| safe_u64(entries, "gasBumpBps", "j_rebroadcast", 0))
                 .transpose()?
-                .map(|value| u32::try_from(value.min(20_000)).expect("bounded")),
+                .map(|value| value.min(20_000)),
         })),
         EntityTxKind::JAbortSentBatch => Ok(Some(LocalEntityControlTx::JAbortSentBatch {
             reason: optional_string(entries, "reason", "j_abort_sent_batch")?,
@@ -2112,11 +2119,11 @@ fn apply_vote(
             comment: tx.comment,
         },
     );
-    let vote_power = |choice| {
+    let vote_power = |yes: bool| {
         updated
             .votes
             .iter()
-            .filter(|(_, vote)| vote.choice == choice)
+            .filter(|(_, vote)| (vote.choice == crate::EntityVoteChoice::Yes) == yes)
             .map(|(signer, _)| {
                 u64::from(
                     *authority
@@ -2128,8 +2135,9 @@ fn apply_vote(
             })
             .sum::<u64>()
     };
-    let yes = vote_power(crate::EntityVoteChoice::Yes);
-    let no = vote_power(crate::EntityVoteChoice::No);
+    let yes = vote_power(true);
+    // Who abstains can no longer say yes, so it counts against the quorum like a no.
+    let lost = vote_power(false);
     let total = authority
         .config
         .shares
@@ -2141,7 +2149,7 @@ fn apply_vote(
         state.proposals.remove(&tx.proposal_id);
         return execute_proposal(&updated, events);
     }
-    if no > total - threshold {
+    if lost > total - threshold {
         state.proposals.remove(&tx.proposal_id);
         return Ok(Vec::new());
     }
@@ -2303,6 +2311,17 @@ fn apply_provider_action(
     payload: crate::EntityRegistryActionPayload,
     events: &mut Vec<EntityFrameEvent>,
 ) -> Result<LocalEntityControlResult, EntityKernelError> {
+    let entity_id = fixed_hex::<32>(&state.entity_id, "entityRegistryAction", "entityId")?;
+    // The intent names the epoch of the certified board record, so there has to be one.
+    if state.board_authority(&entity_id).is_none() {
+        return Err(invalid(
+            "entityRegistryAction",
+            format!(
+                "ENTITY_REGISTRY_ACTION_BOARD_AUTHORITY_MISSING:{}",
+                state.entity_id
+            ),
+        ));
+    }
     let (next, jurisdiction_name) = next_provider_intent(state, authority, board_epoch, payload)?;
     let intent = next
         .pending
@@ -3715,6 +3734,46 @@ mod tests {
         assert_eq!(remainder.reserve_to_external_token, vec![withdrawal]);
     }
 
+    /// Parity target: `a broadcast signs only fees that a restart can read back, as Rust does` in
+    /// `core/__tests__/entity/tx/j-superseded-batch.test.ts`.
+    #[test]
+    fn a_broadcast_signs_only_fees_that_a_restart_can_read_back() {
+        let number = |value| {
+            CanonicalValue::Number(CanonicalNumber::try_from_i64(value).expect("number"))
+        };
+        let text = |value: &str| CanonicalValue::String(value.into());
+        let decoded = |fees: Vec<(&str, CanonicalValue)>| {
+            let tx = CanonicalEntityTx::from_frame_projection(
+                EntityTxKind::JBroadcast,
+                object(vec![("feeOverrides", object(fees))]),
+            )
+            .expect("tx");
+            decode_local_entity_control_tx(&tx)
+        };
+        assert_eq!(
+            decoded(vec![
+                ("gasBumpBps", number(50_000)),
+                ("maxFeePerGasWei", text("2")),
+            ])
+            .expect("decode"),
+            Some(LocalEntityControlTx::JBroadcast {
+                fee_overrides: Some(JBatchFeeOverrides {
+                    gas_bump_bps: Some(50_000),
+                    max_fee_per_gas_wei: Some("2".into()),
+                    max_priority_fee_per_gas_wei: None,
+                }),
+            })
+        );
+        for wrong in [
+            ("gasPrice", text("1")),
+            ("maxFeePerGasWei", text("")),
+            ("gasBumpBps", number(-1)),
+            ("gasBumpBps", text("5")),
+        ] {
+            assert!(decoded(vec![wrong.clone()]).is_err(), "{wrong:?}");
+        }
+    }
+
     #[test]
     fn broadcast_emits_typescript_status_events_in_canonical_order() {
         let entity = format!("0x{}", "11".repeat(32));
@@ -3952,6 +4011,61 @@ mod tests {
         );
     }
 
+    /// Parity target: the last votes of `restores a pending vote with its comment, rejects a second
+    /// vote and closes when quorum is unreachable` in `entity-registry-action-flow.test.ts`.
+    #[test]
+    fn an_abstaining_share_counts_against_the_quorum() {
+        let mut authority = quorum_authority();
+        authority.config.validators.push("carol".into());
+        authority.config.shares.insert("carol".into(), 1);
+        let board_hash = format!("0x{}", "22".repeat(32));
+        let mut state = EntityStateSlice::empty(format!("0x{}", "11".repeat(32)), 99);
+        let apply = |state: &mut EntityStateSlice, tx| {
+            apply_local_entity_control_tx(
+                state,
+                tx,
+                &mut Vec::new(),
+                &authority,
+                7,
+                &std::collections::BTreeMap::new(),
+            )
+            .expect("governance")
+        };
+        let action = object(vec![
+            ("type", CanonicalValue::String("collective_message".into())),
+            (
+                "data",
+                object(vec![("message", CanonicalValue::String("ship".into()))]),
+            ),
+        ]);
+        apply(
+            &mut state,
+            LocalEntityControlTx::Propose(EntityPropose {
+                proposer: "alice".into(),
+                action,
+                board_hash: board_hash.clone(),
+                board_epoch: 7,
+                command_nonce: BigInt::from(1_u8),
+            }),
+        );
+        let proposal_id = state.proposals.keys().next().expect("pending").clone();
+        for (voter, choice, pending) in [
+            ("bob", crate::EntityVoteChoice::Abstain, 1),
+            ("carol", crate::EntityVoteChoice::No, 0),
+        ] {
+            let vote = EntityVote {
+                proposal_id: proposal_id.clone(),
+                voter: voter.into(),
+                choice,
+                comment: None,
+                board_hash: board_hash.clone(),
+                board_epoch: 7,
+            };
+            apply(&mut state, LocalEntityControlTx::Vote(vote));
+            assert_eq!(state.proposals.len(), pending, "{voter}");
+        }
+    }
+
     #[test]
     fn provider_transfer_commits_one_intent_and_exact_typescript_hash() {
         let entity = format!("0x{}", "11".repeat(32));
@@ -3971,15 +4085,39 @@ mod tests {
             .expect("decode")
             .expect("control");
         let mut state = EntityStateSlice::empty(entity, 99);
-        let result = apply_local_entity_control_tx(
-            &mut state,
-            native,
-            &mut Vec::new(),
-            &provider_authority(),
-            7,
-            &std::collections::BTreeMap::new(),
-        )
-        .expect("apply");
+        let transfer = |state: &mut EntityStateSlice| {
+            apply_local_entity_control_tx(
+                state,
+                native.clone(),
+                &mut Vec::new(),
+                &provider_authority(),
+                7,
+                &std::collections::BTreeMap::new(),
+            )
+        };
+        // Parity target: `requireCertifiedBoardEpoch` in `entity-registry-action.ts`.
+        let refused = transfer(&mut state).expect_err("an Entity without a registered board");
+        assert!(
+            refused.to_string().contains("BOARD_AUTHORITY_MISSING"),
+            "{refused}"
+        );
+        assert_eq!(state.entity_registry_action_state, None);
+        let mut boards = crate::CertifiedBoardState::empty([0x77; 32]);
+        boards
+            .put(crate::CertifiedBoardRecord {
+                stack_key: [0x77; 32],
+                entity_id: [0x11; 32],
+                board_hash: [0x55; 32],
+                board_epoch: 7,
+                previous_board_hash: [0; 32],
+                previous_board_valid_until: 0,
+                previous_board_hash_2: [0; 32],
+                previous_board_valid_until_2: 0,
+                source: crate::CertifiedBoardSource::EntityRegistered,
+            })
+            .expect("board");
+        state.certified_board_state = Some(boards);
+        let result = transfer(&mut state).expect("apply");
         let pending = state
             .entity_registry_action_state
             .as_ref()

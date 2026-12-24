@@ -65,6 +65,10 @@ test('entity j-batch operation handler state transitions are unchanged', async (
   const mintResult = await handleMintReserves(makeEntityState(), mintTx, {} as RuntimeReplica);
   expect(mintResult.jOutputs).toEqual([]);
   expect(readEntityFrameEventMessages(mintResult.newState).at(-1)).toContain('Jurisdiction unavailable for mint');
+  // Rust refuses a negative mint while it decodes the command, so no event may be signed for one here.
+  const negativeMint = { type: 'mintReserves', data: { tokenId: 1, amount: -1n } } satisfies EntityTx;
+  await expect(handleMintReserves(makeEntityState(), negativeMint, {} as RuntimeReplica))
+    .rejects.toThrow('MINT_RESERVES_AMOUNT_NEGATIVE:-1');
 });
 
 function makeDebtorState(): EntityState {

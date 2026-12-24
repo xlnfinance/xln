@@ -7,6 +7,7 @@ import { describe, expect, test } from 'bun:test';
 
 import { lendingCovenantHash, assertLendingCovenant } from '../../../protocol/dispute/lending-covenant';
 import { HTLC, HTLC_ENFORCEMENT_RESERVE_MS } from '../../../config/constants';
+import { readEntityFrameEventMessages } from '../../../entity/frame-events';
 import { safeStringify } from '../../../protocol/serialization';
 import type { AccountTx } from '../../../types/account';
 import type { EntityTx } from '../../../types/entity-tx';
@@ -168,6 +169,24 @@ describe('RIGHT rollback of a signed lock', () => {
     expectLockReleased(net);
     expectSecretKept(net);
     expect([balance(payer, hub), balance(hub, payer)]).toEqual([before, -before]);
+  });
+
+  test('an attempt without a frame signs no reason beside the ACK, and the refund still leaves', async () => {
+    const { net, winning } = await cross();
+    const { hub, user, payer } = net;
+    const cap = 10n ** 30n;
+    // The raise waits for F. The cap set meanwhile keeps it waiting and names a reason.
+    const waiting: EntityTx[] = [
+      { type: 'extendCredit', data: { counterpartyEntityId: user.id, tokenId: 1, amount: cap + 1n } },
+      { type: 'setAccountCreditPolicy', data: { counterpartyEntityId: user.id, usdCreditLimitMinor: null, tokenHardLimits: { 1: cap } } },
+    ];
+    for (const tx of waiting) await local(net.env, hub, [tx], START + 2);
+    const replies = await deliver(net, winning, START + 3);
+    const { mempool, pendingFrame } = accountOf(hub, user);
+    expect([mempool.map(tx => tx.type), pendingFrame]).toEqual([['set_credit_limit'], undefined]);
+    expect(replies.flatMap(({ to, txs }) => to === user.id ? txs.map(tx => tx.type === 'accountInput' && tx.data.kind) : [])).toEqual(['ack']);
+    expect(readEntityFrameEventMessages(hub.replica.state).filter(message => message.includes('ACCOUNT_CREDIT_POLICY'))).toEqual([]);
+    expect(replies.some(message => message.to === payer.id && safeStringify(message.txs).includes('forward_failed'))).toBe(true);
   });
 
   test('a winning frame without that proof opens a dispute and refunds nobody', async () => {

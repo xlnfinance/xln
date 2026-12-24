@@ -22,6 +22,7 @@ import {
   requireRuntimeJurisdictionConfigByName,
 } from '../../../../jurisdiction/machine/jurisdiction-runtime';
 import { createStructuredLogger, shortId } from '../../../../support/logger';
+import { rejectFailure } from '../../../../protocol/errors/failure-taxonomy';
 
 const jBatchActionLog = createStructuredLogger('entity.jbatch');
 
@@ -32,6 +33,7 @@ export async function handleMintReserves(
   mutableFrameState = false,
 ): Promise<{ newState: EntityState; outputs: EntityInput[]; jOutputs: JInput[] }> {
   const { tokenId, amount } = entityTx.data;
+  if (amount < 0n) throw rejectFailure('MINT_RESERVES_AMOUNT_NEGATIVE', `MINT_RESERVES_AMOUNT_NEGATIVE:${amount}`);
   const newState = prepareEntityTxState(entityState, mutableFrameState);
   const outputs: EntityInput[] = [];
 

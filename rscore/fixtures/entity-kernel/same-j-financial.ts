@@ -11,7 +11,9 @@ import { initCrontab } from '../../../core/entity/scheduler';
 import { PersistentEntityAccountMap } from '../../../core/entity/state/persistent-account-map';
 import { computeEntityAccountValueHash } from '../../../core/entity/consensus/state-root';
 import {
+  handleExtendCreditEntityTx,
   handleRequestCollateralEntityTx,
+  handleSetAccountCreditPolicyEntityTx,
   handleSetRebalancePolicyEntityTx,
 } from '../../../core/entity/tx/handlers/account/lifecycle/admin';
 import {
@@ -300,6 +302,12 @@ export const executeSameJFinancialEntitySemanticVector = async () => {
       r2cRequestSoftLimit: 50n, hardLimit: 100n, maxAcceptableFee: 5n,
     },
   };
+  const credit: Extract<EntityTx, { type: 'extendCredit' }> = {
+    type: 'extendCredit', data: { counterpartyEntityId: PEER, tokenId: 1, amount: 7n },
+  };
+  const creditPolicy: Extract<EntityTx, { type: 'setAccountCreditPolicy' }> = {
+    type: 'setAccountCreditPolicy', data: { counterpartyEntityId: PEER, usdCreditLimitMinor: null },
+  };
   const env = runtimeContext();
   return {
     version: 1,
@@ -313,6 +321,8 @@ export const executeSameJFinancialEntitySemanticVector = async () => {
       project('proposeCancelSwap', cancel, handleCancelSwapRequest(state(), cancel)),
       project('requestCollateral', request, handleRequestCollateralEntityTx(state(), request)),
       project('setRebalancePolicy', setPolicy, handleSetRebalancePolicyEntityTx(env, state(), setPolicy)),
+      project('extendCredit', credit, handleExtendCreditEntityTx(state(), credit)),
+      project('setAccountCreditPolicy', creditPolicy, handleSetAccountCreditPolicyEntityTx(state(), creditPolicy)),
       await executeHtlcPayment(),
       executeResolveHtlc(),
       await executeOpenAccount(),

@@ -13,7 +13,6 @@ import { storageFailure } from '../../../protocol/errors/failure-taxonomy';
 import { generateLazyEntityId, generateNumberedEntityId } from '../../../entity/factory';
 import { provisionTestEntityEncryptionKey } from '../../helpers/cross-j';
 import { applyEntityFrameWithMaterializedTestInfraContext } from '../../helpers/entity-frame';
-import { prepareLocallyAuthoredEntityTxs } from '../../../entity/command';
 import {
   buildCrossJurisdictionMarketOffer,
   crossJurisdictionRouteOffer,
@@ -1291,16 +1290,7 @@ describe('audit fail-fast regressions', () => {
     const missingNextHop = `0x${'67'.repeat(32)}`;
     const wrongEnd = `0x${'68'.repeat(32)}`;
     const state = makeEntityState(source);
-    const signerId = installSingleSignerBoard(env, state);
-
-    expect(() =>
-      prepareLocallyAuthoredEntityTxs(env, state, signerId, [
-        {
-          type: 'directPayment',
-          data: { targetEntityId: target, tokenId: 1, amount: 100n, route: [] },
-        },
-      ]),
-    ).toThrow('DIRECT_PAYMENT_ROUTE_REQUIRED');
+    installSingleSignerBoard(env, state);
 
     const expectRejected = async (tx: EntityTx, code: string): Promise<void> => {
       const result = await applyEntityTx(env, state, tx);

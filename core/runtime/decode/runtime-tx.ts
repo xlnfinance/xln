@@ -1,6 +1,7 @@
 import { decodePreparedJTransaction } from './prepared-j-wire';
 import { validateEvmFeeAuthorization } from '../j-submit/evm/evm-fee-authorization';
 import { validateDisputeReferences } from '../../protocol/dispute/reference-state';
+import { validateBatchFeeOverrides } from '../../jurisdiction/machine/batch-validation';
 import { validateRuntimeAdapterCommandMarker } from '../command/frontier';
 import { normalizeJurisdictionImportRequest } from '../j-submit/jurisdiction-import-request';
 import type { JurisdictionImportRequest, RuntimeTx } from '../types';
@@ -50,21 +51,6 @@ const validateAdapterFailure = (value: unknown, code: string): void => {
   }
   requireString(failure['code'], `${code}_CODE`);
   requireString(failure['message'], `${code}_MESSAGE`);
-};
-
-const validateFeeOverrides = (value: unknown, code: string): void => {
-  const fees = requireBoundaryRecord(value, code);
-  requireExactBoundaryKeys(
-    fees,
-    [],
-    ['gasBumpBps', 'maxFeePerGasWei', 'maxPriorityFeePerGasWei'],
-    `${code}_FIELDS`,
-  );
-  if (fees['gasBumpBps'] !== undefined) requireBoundaryInteger(fees['gasBumpBps'], `${code}_BUMP`);
-  if (fees['maxFeePerGasWei'] !== undefined) requireString(fees['maxFeePerGasWei'], `${code}_MAX_FEE`);
-  if (fees['maxPriorityFeePerGasWei'] !== undefined) {
-    requireString(fees['maxPriorityFeePerGasWei'], `${code}_PRIORITY_FEE`);
-  }
 };
 
 const validateNumberedResolution = (value: unknown, code: string): void => {
@@ -151,7 +137,7 @@ const validateJSubmit = (value: unknown, code: string, result: boolean): void =>
   );
   validateJSubmitIdentity(data, code);
   if (!result) {
-    if (data['feeOverrides'] !== undefined) validateFeeOverrides(data['feeOverrides'], `${code}_FEES`);
+    if (data['feeOverrides'] !== undefined) validateBatchFeeOverrides(data['feeOverrides'], `${code}_FEES`);
     return;
   }
   requireString(data['attemptId'], `${code}_ATTEMPT_ID`);
