@@ -188,13 +188,14 @@ export class Exchange {
     });
   }
 
-  /** Replace all quotes of a dedicated maker atomically. A retry of an old
-   * batch never cancels its successor and never extends the original lease. */
+  /** Replace all quotes of a dedicated maker atomically, except the orders named in `keep`: they hold their place
+   * in the queue. A retry of an old batch never cancels its successor and never extends the original lease. */
   replaceQuotes(
     userId: string,
     quotes: readonly OrderInput[],
     expiresAt: number,
     scope?: ReadonlySet<string>,
+    keep?: ReadonlySet<string>,
   ): Order[] {
     requireTrader(userId);
     if (!Number.isSafeInteger(expiresAt)) throw new Error('Quote lease required');
@@ -211,7 +212,7 @@ export class Exchange {
       if (previous.length) throw new Error('Quote batch mixes old and new clientOrderIds');
       const ledger = new Settlement(this.db, now);
       for (const row of this.open(userId)) {
-        if (row.expires_at === null || (scope && !scope.has(row.market))) continue;
+        if (row.expires_at === null || (scope && !scope.has(row.market)) || keep?.has(row.id)) continue;
         if (quotes.length && row.expires_at > expiresAt) throw new Error('Stale quote lease');
         release(books, ledger, row, 'cancelled');
       }

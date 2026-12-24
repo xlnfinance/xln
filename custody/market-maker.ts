@@ -6,15 +6,16 @@ import { Exchange, type OrderInput } from './exchange/exchange';
 import { Books } from './exchange/exchange-books';
 import {
   type Feed,
+  type Ladder,
   ladder,
   makerFeed,
   seedSimulation,
   SIMULATION_ACCOUNT,
   validPlan,
 } from './exchange/exchange-maker-plan';
-import { type OrderRow, orderView, QuoteRefused, reservation } from './exchange/exchange-model';
+import { type OrderRow, QuoteRefused, reservation } from './exchange/exchange-model';
 import { Listing } from './bridge/listing';
-import { ASSETS, getMarket, units } from './bridge/markets';
+import { ASSETS, atoms, getMarket, units } from './bridge/markets';
 import { assertPinnedCustodyLedger } from './identity/claim';
 import { CUSTODY_ENTITY_PIN_KEY } from './identity/pin';
 import { CustodyStore } from './store';
@@ -48,6 +49,7 @@ export class MarketMaker {
     private readonly store: CustodyStore,
     config: BridgeConfig,
     env: Record<string, string | undefined> = process.env,
+    private readonly shape: Ladder = ladder,
   ) {
     this.feed = makerFeed(config, env);
     store.bindMode(config.mode);
@@ -87,29 +89,37 @@ export class MarketMaker {
       funds.set(held.asset.symbol, funds.get(held.asset.symbol)! + held.atoms);
       books.apply(market, { kind: 1, orderId: row.id, ownerId: row.owner });
     }
-    const current = Map.groupBy(open, row => row.market);
+    const level = (side: string, price: bigint, amount: bigint) => [side, price, amount].join('|');
+    // An order that nobody touched and that the new ladder asks for again keeps its place in the queue.
+    const untouched = Map.groupBy(open.filter(row => row.amount === row.remaining), row => row.market);
+    const keep = new Set<string>();
     const replace = new Set<string>();
     const quotes: OrderInput[] = [];
     const markets = new Map(scope && this.cycle?.markets);
     for (const pair of plan.pairs) {
       if (scope && !scope.has(pair.market.id)) continue;
       const book = books.read(pair.market);
+      const { id, base, quote } = pair.market;
       const best = (side: 0 | 1) => {
-        const level = getBookSideLevels(book, side, 1)[0];
-        return level && units(level.priceTicks * pair.market.tick, pair.market.quote);
+        const top = getBookSideLevels(book, side, 1)[0];
+        return top && units(top.priceTicks * pair.market.tick, quote);
       };
-      const next = [...ladder(pair, 'buy', funds, best(1)), ...ladder(pair, 'sell', funds, best(0))];
-      markets.set(pair.market.id, { mid: pair.mid, count: next.length });
-      const previous = current.get(pair.market.id) ?? [];
-      if (previous.length === next.length && previous.every((row, i) => {
-        const order = orderView(row);
-        const quote = next[i]!;
-        return row.amount === row.remaining && order.side === quote.side && order.price === quote.price && order.amount === quote.amount;
-      })) continue;
-      replace.add(pair.market.id);
-      quotes.push(...next);
+      const next = [...this.shape(pair, 'buy', funds, best(1)), ...this.shape(pair, 'sell', funds, best(0))];
+      markets.set(id, { mid: pair.mid, count: next.length });
+      const standing = new Map(
+        untouched.get(id)?.map(row => [level(row.side, BigInt(row.price), BigInt(row.amount)), row.id]),
+      );
+      const fresh = next.filter(order => {
+        const same = standing.get(level(order.side, atoms(order.price, quote), atoms(order.amount, base)));
+        if (same) keep.add(same);
+        return !same;
+      });
+      const kept = next.length - fresh.length;
+      if (!fresh.length && kept === open.filter(row => row.market === id).length) continue;
+      replace.add(id);
+      quotes.push(...fresh);
     }
-    if (replace.size) this.exchange.replaceQuotes(this.owner, quotes, plan.expiresAt, replace);
+    if (replace.size) this.exchange.replaceQuotes(this.owner, quotes, plan.expiresAt, replace, keep);
     return { markets, expiresAt: plan.expiresAt };
   }
 
@@ -174,7 +184,7 @@ export class MarketMaker {
  * that started first (the store was deleted, the server not yet up) would otherwise leave a ledger with a
  * `bridge_mode` row and no pin, which every later Custody start refuses as unpinned.
  */
-function openMakerLedger(config: BridgeConfig): CustodyStore {
+export function openMakerLedger(config: BridgeConfig): CustodyStore {
   if (config.mode === 'simulation') {
     mkdirSync(dirname(config.dbPath), { recursive: true });
     return new CustodyStore(config.dbPath);

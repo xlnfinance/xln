@@ -46,7 +46,7 @@ export function seedSimulation(store: CustodyStore) {
 }
 
 type Limit = { market: Market; limit: bigint };
-type LevelPlan = Limit & { mid: bigint };
+export type LevelPlan = Limit & { mid: bigint };
 type Prices =
   { source: 'simulation'; pairs: LevelPlan[] } | { source: 'custody'; timestamp: number; pairs: LevelPlan[] };
 export type Feed = () => Prices | null;
@@ -99,6 +99,14 @@ export function validPlan(prices: Prices | null, store: CustodyStore, now: numbe
   if (!fresh(poll, now) || !fresh(prices.timestamp, now)) return null;
   return { expiresAt: Math.min(prices.timestamp, poll) + MAX_AGE, pairs: prices.pairs };
 }
+
+/** The orders of one side of one market. `funds` is what the maker still has; what an order takes comes off it. */
+export type Ladder = (
+  plan: LevelPlan,
+  side: OrderInput['side'],
+  funds: Map<string, bigint>,
+  opposite?: string,
+) => OrderInput[];
 
 const offsets = [15n, 23n, 35n, 52n, 80n, 120n];
 const min = (a: bigint, b: bigint) => (a < b ? a : b);

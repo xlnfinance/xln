@@ -146,15 +146,14 @@ The exchange on our own server runs against simulated coin networks (`testnet/`)
 
 The ledger is bound to the networks that it saw first, so a ledger of the testnet can never be connected to real nodes. Real money starts with an empty ledger and `node-gateway` on the socket.
 
-After a deployment that erases the state, the operator opens each of the 36 markets once, with the environment of the service:
+Two ordinary customer accounts keep all 36 markets alive (`testnet/makers/makers.ts`): one places 20 levels on each side with `market-maker.ts`, the other takes a little of them, about every 15 seconds. The page says that a test market maker places the orders. Nobody has to do anything after a deployment that erases the state:
 
-```sh
-bun custody/operator.ts set BTC-USDC phase=full --by alice --note "testnet"
-curl --unix-socket "$BRIDGE_NATIVE_SOCKET" http://localhost/test/pay -d '{"symbol":"BTC","address":"xlntest-btc-…","amount":"0.2"}'
-printf %s 0x… > "$(dirname "$BRIDGE_NATIVE_SOCKET")/maker-runtime" && pm2 restart xln-test-coins
-```
+- The keys of both accounts come from `$XLN_RDB_ROOT/secrets/test-makers.seed`, made on the first start. The accounts sign in through the public login, so their numbers and addresses are like those of any customer.
+- Markets without any decision in the listing log are opened. A decision of an operator always stays.
+- A balance below 85 percent of its target is filled up. Coins come from the simulated networks. USDC, USDT and WETH come from the public faucet: a wallet of its own process asks for them, 100 at a time, and pays the exchange like a customer. Nothing writes a balance directly, so `reconcile.ts` stays clean.
+- A quote that nobody filled is deleted from the ledger an hour after its end, together with its two rows of the exchange ledger. Orders with a fill and orders of other accounts are never deleted. Trades stop at 150,000.
 
-The second command gives coins to the deposit address of the market maker's account. The third names its wallet, which has signed in and deposited USDC, USDT and WETH before.
+`pm2 restart xln-test-coins` starts everything again. To see what it does, read its log.
 
 ## Verification
 

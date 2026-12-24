@@ -1395,7 +1395,7 @@ run_local_deploy() {
       # A killed market maker keeps its lease for 15 s. Without the delay PM2 spends its restarts before that.
       export BRIDGE_NATIVE_ASSETS=BTC,SOL,XRP,ZEC,DOGE,XMR,ADA,XLM,BCH,NEAR,LTC,TRX
       export BRIDGE_NATIVE_SOCKET="$XLN_RDB_ROOT/custody/prod/coins.sock"
-      run_or_fail_deploy "failed to start xln-test-coins via pm2" pm2 start scripts/operations/start-test-coins.sh --name xln-test-coins --interpreter bash --max-memory-restart 256M --restart-delay 5000
+      run_or_fail_deploy "failed to start xln-test-coins via pm2" pm2 start scripts/operations/start-test-coins.sh --name xln-test-coins --interpreter bash --max-memory-restart 512M --restart-delay 5000
 
       export XLN_PROD_DEPLOY_STARTED_AT_MS="$(bun -e 'console.log(Date.now())')"
       start_xln_server

@@ -6,6 +6,8 @@ import { field, object, position } from '../node-gateway/rpc';
 
 const BLOCK_MS = 5_000;
 const CONFIRMATIONS = 3;
+/** After this long the exchange knows about a payment: it asks every 2.5 seconds. */
+export const FIRST_PAYMENT_WAIT = CONFIRMATIONS * BLOCK_MS * 2;
 
 /** What a new address receives: about 20 dollars, enough to try a trade and a withdrawal. */
 const FIRST_PAYMENT: Record<string, string> = {
@@ -92,6 +94,16 @@ export class TestCoins {
         return tx;
       })
       .immediate();
+  }
+
+  /** No payment to this address in the last `ms`. */
+  quiet(symbol: string, address: string, ms: number): boolean {
+    const { last } = this.db
+      .query<{ last: number | null }, [string, string]>(
+        'SELECT MAX(born) AS last FROM payments WHERE symbol=? AND address=? AND transfer IS NULL',
+      )
+      .get(symbol, address)!;
+    return last === null || this.now() - last >= ms;
   }
 
   address(owner: string, symbol: string) {

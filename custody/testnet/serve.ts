@@ -1,15 +1,15 @@
 import { Database } from 'bun:sqlite';
 import { chmodSync, mkdirSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
-import { MARKETS } from '../bridge/markets';
-import { startMarketMaker } from '../market-maker';
 import { claimLedger, clearSocket } from '../node-gateway/process-lock';
 import { TestCoins } from './coins';
+import { readSeed } from './makers/accounts';
+import { runTestMakers } from './makers/makers';
 import { publishPrices } from './prices';
 
 /**
- * Everything that our testnet exchange needs from outside: the simulated coin networks, real prices and one market
- * maker. With real money `node-gateway` with an approver, an own price source and `market-maker.ts` replace it.
+ * Everything that our testnet exchange needs from outside: the simulated coin networks, real prices and two test
+ * accounts that keep every market alive. With real money `node-gateway` with an approver, an own price source and `market-maker.ts` replace it.
  */
 process.umask(0o077);
 const root = process.env['TEST_COINS_ROOT'] ?? '';
@@ -39,18 +39,26 @@ async function prices() {
 const timer = setInterval(prices, 10_000);
 await prices();
 
-if (process.env['BRIDGE_MM_RUNTIME']) {
-  // About 200 dollars on each side of every market.
-  const limits = MARKETS.map(({ id, quote }) => [id, quote.symbol === 'WETH' ? '0.08' : '200']);
-  startMarketMaker({
-    ...process.env,
-    BRIDGE_MM_MARKS: marksFile,
-    BRIDGE_MM_LIMITS: JSON.stringify(Object.fromEntries(limits)),
-  });
-}
+const makers = new AbortController();
+const seedFile = process.env['TEST_MAKER_SEED_FILE'];
+const running = seedFile
+  ? runTestMakers(
+      {
+        coins,
+        marks: marksFile,
+        seedFile,
+        seed: readSeed(seedFile),
+        exchange: process.env['TEST_EXCHANGE_URL'] ?? 'http://127.0.0.1:8087',
+        api: process.env['XLN_API_BASE'] ?? 'http://127.0.0.1:8080',
+      },
+      makers.signal,
+    )
+  : null;
 
 async function stop() {
   clearInterval(timer);
+  makers.abort();
+  await running;
   await server.stop(false);
   db.close();
   lock.close();

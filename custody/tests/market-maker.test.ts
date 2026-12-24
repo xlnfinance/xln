@@ -92,7 +92,7 @@ describe('bridge market maker', () => {
     ).toBe('filled');
     expect(maker.tick()).toBe('quoting');
     expect(exchange.book(pair).asks).toHaveLength(6);
-    expect(count()).toBe(initial! + 1 + 12); // One taker and just the affected pair's ladder.
+    expect(count()).toBe(initial! + 1 + 1); // One taker and the level that it took. The others keep their place.
     maker.stop();
     const inventory = () => ASSETS.map(asset => store.getBalanceAmount(SIMULATION_ACCOUNT, asset.tokenId));
     const previous = inventory();
@@ -197,7 +197,8 @@ describe('bridge market maker', () => {
     // Same mid-price tick, but at this exact boundary all bid levels move down a tick.
     marks('90000');
     expect(maker.tick()).toBe('quoting');
-    expect(count()).toBe(initial.orders.length + 12);
+    expect(count()).toBe(initial.orders.length + 6);
+    expect(exchange.account(owner).orders.filter(o => o.status === 'open' && initial.orders.includes(o.id))).toHaveLength(6);
     maker.stop();
   });
 
