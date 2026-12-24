@@ -1,0 +1,255 @@
+/** What a wallet reads from a bank and sends to it. Every wallet, also the console, uses these shapes. */
+import type { EntityTx } from '../../../types/entity-tx';
+import type { LendingBankTerms, LendingFacility, LendingLoan as CommittedLendingLoan, LendingRequest, LendingTermId } from '../../../types/finance/lending';
+import { decodeLendingBankTerms, decodeLendingFacility } from '../../../books/lend/policy';
+import { decodeLendingRequest } from '../../../books/lend/requests';
+import { lendingLoanMaximumAmount, normalizeInterestBps, normalizeLendingTerm } from '../../../books/lend/state';
+
+/**
+ * A bank's committed stance for one asset and term in this Account's domain.
+ * `not-lending`: terms were published but are withdrawn or expired.
+ * `none`: the bank has never published terms here.
+ */
+type BankOffer = { kind: 'active'; terms: LendingBankTerms } | { kind: 'not-lending' } | { kind: 'none' };
+
+export function bankOfferFor(
+  terms: readonly LendingBankTerms[], domain: { chainId: number; depositoryAddress: string },
+  tokenId: number, termId: LendingTermId, now: number,
+): BankOffer {
+  const committed = terms.find(value => value.tokenId === tokenId && value.termId === termId
+    && value.chainId === domain.chainId && value.depositoryAddress === domain.depositoryAddress);
+  if (!committed) return { kind: 'none' };
+  return committed.expiresAt > now ? { kind: 'active', terms: committed } : { kind: 'not-lending' };
+}
+
+export const percentOf = (bps: number): string => `${(bps / 100).toFixed(2)}%`;
+
+/** The hundredths of a percent that a bank signs. A blank rate is refused: it would sign 0%. */
+export const bpsFromPercent = (text: string): number => {
+  const percent = text.trim().replace(',', '.');
+  const bps = Math.round(Number(percent) * 100);
+  if (!/^\d+(\.\d{1,2})?$/.test(percent) || bps > 10_000) throw new Error('Enter the rate in percent, from 0 to 100, with at most two decimals.');
+  return bps;
+};
+
+export type LendingSavings = {
+	positionId: string;
+	hubEntityId: string;
+	lenderEntityId: string;
+	tokenId: number;
+	principalAmount: bigint;
+	closeAmount: bigint;
+	matured: boolean;
+	/** End of a fixed term. Savings on demand have none. */
+	maturesAt: number | null;
+	rateExpiresAt: number | null;
+	interestBps: number;
+	termId: LendingTermId;
+	status: string;
+	updatedAt: number;
+};
+
+export type LendingLoan = {
+	loanId: string;
+	requestId: string;
+	hubEntityId: string;
+	borrowerEntityId: string;
+	tokenId: number;
+	principalAmount: bigint;
+	accruedAt: number;
+	accruedInterest: bigint;
+	interestRemainder: bigint;
+	repaymentAmount: bigint;
+	repaidAmount: bigint;
+	interestBps: number;
+	termId: LendingTermId;
+	dueAt: number;
+	openedAt: number;
+	termMs: number;
+	lateMs: number;
+	status: string;
+};
+
+export type LendingState = {
+	hubEntityId: string;
+	savings: LendingSavings[];
+	requestId: string | null;
+	/** How far the clock of the bank is ahead of this device. */
+	bankAheadMs: number;
+	loans: LendingLoan[];
+	terms: LendingBankTerms[];
+	facilities: LendingFacility[];
+	requestStatus: CommittedLendingLoan['status'] | 'unseen' | 'not-funded' | null;
+	/** What this wallet asked the bank for, with the answer. Absent when it asked nothing. */
+	requests?: LendingRequest[];
+	totals: { savingsPrincipal: bigint; loanPrincipal: bigint; activePrincipal: bigint };
+};
+
+const money = (value: unknown, field: string): bigint => {
+  if (typeof value !== 'string' || !/^(0|[1-9]\d*)$/.test(value)) {
+    throw new Error(`LENDING_MONEY_INVALID:${field}`);
+  }
+  return BigInt(value);
+};
+
+const record = (value: unknown, field: string): Record<string, unknown> => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`LENDING_RECORD_INVALID:${field}`);
+  return value as Record<string, unknown>;
+};
+
+const clock = (value: unknown, minimum: number): number => {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < minimum)
+    throw new Error('Invalid loan clock');
+  return value;
+};
+
+const interest = (value: unknown): number => {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value))
+    throw new Error('LENDING_INTEREST_INVALID');
+  return normalizeInterestBps(value);
+};
+
+const term = normalizeLendingTerm;
+
+export function decodeLendingState(
+  result: Record<string, unknown>,
+  input: { hubEntityId: string; requestId?: string },
+): LendingState {
+  if (!Array.isArray(result['savings']) || !Array.isArray(result['loans']))
+    throw new Error('Bank lending book schema mismatch');
+  const savings = result['savings'].map(value => record(value, 'savings'));
+  const loans = result['loans'].map(value => record(value, 'loans'));
+  const totals = record(result['totals'], 'totals');
+  if (!Array.isArray(result['terms']) || !Array.isArray(result['facilities']))
+    throw new Error('Bank lending policy unavailable');
+  const requests = result['requests'];
+  if (requests !== undefined && !Array.isArray(requests)) throw new Error('Bank lending requests unavailable');
+  const requestStatus = result['requestStatus'];
+  const requestId = input.requestId ?? null;
+  if (result['requestId'] !== requestId) throw new Error('Borrower request response mismatch');
+  if (
+    requestStatus !== null &&
+    requestStatus !== 'unseen' &&
+    requestStatus !== 'not-funded' &&
+    requestStatus !== 'opening' &&
+    requestStatus !== 'active' &&
+    requestStatus !== 'closing' &&
+    requestStatus !== 'repaid' &&
+    requestStatus !== 'defaulted' &&
+    requestStatus !== 'disputed'
+  )
+    throw new Error('Invalid borrower request status');
+  return {
+    requestId,
+    bankAheadMs: clock(result['now'], 1) - Date.now(),
+    requestStatus,
+    hubEntityId: String(result['hubEntityId'] || input.hubEntityId),
+    terms: result['terms'].map(decodeLendingBankTerms),
+    facilities: result['facilities'].map((value: unknown) => {
+      const facility = record(value, 'facility');
+      return decodeLendingFacility({
+        ...facility,
+        maxPrincipal: money(facility['maxPrincipal'], 'facility.maxPrincipal'),
+      });
+    }),
+    ...(requests === undefined ? {} : { requests: requests.map((value: unknown) => {
+      const request = record(value, 'request');
+      return decodeLendingRequest({ ...request, amount: money(request['amount'], 'request.amount') });
+    }) }),
+    savings: savings.map(pool => ({
+      positionId: String(pool['positionId'] || ''),
+      hubEntityId: String(pool['hubEntityId'] || ''),
+      lenderEntityId: String(pool['lenderEntityId'] || ''),
+      tokenId: Number(pool['tokenId'] || 0),
+      principalAmount: money(pool['principalAmount'], 'pool.principalAmount'),
+      closeAmount: money(pool['closeAmount'], 'pool.closeAmount'),
+      matured: pool['matured'] === true,
+      maturesAt: pool['termId'] === 'demand' ? null : clock(pool['createdAt'], 0) + clock(pool['termMs'], 1),
+      rateExpiresAt:
+        pool['termId'] === 'demand' && (pool['status'] === 'open' || pool['status'] === 'queued')
+          ? clock(pool['rateExpiresAt'], 1)
+          : null,
+      interestBps: interest(pool['interestBps']),
+      termId: term(pool['termId']),
+      status: String(pool['status'] || ''),
+      updatedAt: Number(pool['updatedAt'] || 0),
+    })),
+    loans: loans.map(loan => ({
+      loanId: String(loan['loanId'] || ''),
+      requestId: String(loan['requestId'] || ''),
+      hubEntityId: String(loan['hubEntityId'] || ''),
+      borrowerEntityId: String(loan['borrowerEntityId'] || ''),
+      tokenId: Number(loan['tokenId'] || 0),
+      principalAmount: money(loan['principalAmount'], 'loan.principalAmount'),
+      accruedAt: clock(loan['accruedAt'], 0),
+      accruedInterest: money(loan['accruedInterest'], 'loan.accruedInterest'),
+      interestRemainder: money(loan['interestRemainder'], 'loan.interestRemainder'),
+      repaymentAmount: money(loan['repaymentAmount'], 'loan.repaymentAmount'),
+      repaidAmount: money(loan['repaidAmount'], 'loan.repaidAmount'),
+      interestBps: interest(loan['interestBps']),
+      termId: term(loan['termId']),
+      dueAt: clock(loan['dueAt'], 0),
+      openedAt: clock(loan['openedAt'], 0),
+      termMs: clock(loan['termMs'], 1),
+      lateMs: clock(loan['lateMs'], 0),
+      status: String(loan['status'] || ''),
+    })),
+    totals: {
+      savingsPrincipal: money(totals['savingsPrincipalAmount'], 'totals.savingsPrincipalAmount'),
+      loanPrincipal: money(totals['loanPrincipalAmount'], 'totals.loanPrincipalAmount'),
+      activePrincipal: money(totals['activePrincipalAmount'], 'totals.activePrincipalAmount'),
+    },
+  };
+}
+
+/** 'lend-<16 hex>' / 'borrow-<16 hex>', the frontend's intent id shape. */
+function newIntentId(prefix: 'lend' | 'borrow'): string {
+	const bytes = new Uint8Array(8);
+	crypto.getRandomValues(bytes);
+	return `${prefix}-${Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')}`;
+}
+
+export function buildLendingOfferTx(input: { hubEntityId: string; tokenId: number; amount: bigint; termId: LendingTermId; interestBps: number }): EntityTx {
+	return {
+		type: 'lendingOffer',
+		data: {
+			positionId: newIntentId('lend'),
+			hubEntityId: input.hubEntityId,
+			tokenId: input.tokenId,
+			amount: input.amount,
+			termId: input.termId,
+			interestBps: Math.max(0, Math.floor(Number(input.interestBps) || 0)),
+		},
+	};
+}
+
+/** The bank refuses a loan request that is older than this. */
+export const BORROW_REQUEST_MS = 5 * 60_000;
+
+export function buildLendingBorrowTx(input: { hubEntityId: string; tokenId: number; amount: bigint; termId: LendingTermId; maxInterestBps: number; maxLateMs: number }): EntityTx {
+	return {
+		type: 'lendingBorrow',
+		data: {
+			requestId: newIntentId('borrow'),
+			expiresAt: Date.now() + BORROW_REQUEST_MS,
+			maxLateMs: input.maxLateMs,
+			hubEntityId: input.hubEntityId,
+			tokenId: input.tokenId,
+			amount: input.amount,
+			termId: input.termId,
+			maxInterestBps: Math.max(0, Math.floor(Number(input.maxInterestBps) || 0)),
+		},
+	};
+}
+
+export const isLendingLoanRepayable = (loan: LendingLoan): boolean =>
+	(loan.status === 'active' || loan.status === 'defaulted') && loan.repaymentAmount > loan.repaidAmount;
+
+export function buildLendingRepayTx(loan: LendingLoan, borrowerEntityId: string, amount?: bigint): EntityTx {
+	if (!isLendingLoanRepayable(loan)) throw new Error(`Loan ${loan.loanId} has no repayable claim`);
+	if (loan.borrowerEntityId.trim().toLowerCase() !== borrowerEntityId) throw new Error('Only the borrower repays this loan');
+	// Debit only the committed-time amount due, bounded by the signed covenant.
+	const remaining = amount ?? lendingLoanMaximumAmount(loan);
+	if (remaining <= 0n) throw new Error('Nothing left to repay');
+	return { type: 'lendingRepay', data: { hubEntityId: loan.hubEntityId, loanId: loan.loanId, tokenId: loan.tokenId, amount: remaining } };
+}

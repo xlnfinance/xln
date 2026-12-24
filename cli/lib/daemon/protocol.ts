@@ -31,7 +31,16 @@ export type WalletOperation =
       to?: string | undefined;
     }
   | { op: 'batch'; batchOp: 'show' | 'sign' | 'clear' }
-  | { op: 'lend'; lendOp: 'offer' | 'borrow' | 'repay'; hubEntityId: string; amountText: string; tokenId: number }
+  | {
+      op: 'lend';
+      lendOp: 'offer' | 'borrow' | 'repay';
+      hubEntityId: string;
+      tokenId: number;
+      amountText?: string | undefined;
+      term?: string | undefined;
+      rate?: string | undefined;
+      loanId?: string | undefined;
+    }
   | { op: 'lend-state'; hubEntityId: string; tokenId: number };
 
 export type DaemonOperation = WalletOperation | { op: 'ping' } | { op: 'shutdown' };

@@ -12,7 +12,9 @@
     "core/__tests__/**/*.test.ts",
     "core/__tests__/types/fints/**/*.ts",
     "scripts/**/*.ts",
-    "cli/scripts/agent-payments/*.ts",
+    "cli/*.ts",
+    "cli/__tests__/*.test.ts",
+    "cli/scripts/**/*.ts",
     "tools/*.ts",
     "tools/checks/xlnrs-live-user-hub.ts",
     "tools/advisor/kaizen.ts",
@@ -38,6 +40,7 @@
     "jurisdictions/test/**/*.{ts,mjs}"
   ],
   "project": [
+    "cli/**/*.ts",
     "core/**/*.ts",
     "scripts/**/*.ts",
     "tools/**/*.ts",

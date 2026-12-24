@@ -36,7 +36,8 @@ XLN_HLT_ENGINE=ts bun run test:cli:orchestration
 | `xln swap --hub <id> --give <token> --want <token> --amount <give> --want-amount <want>` | Place same-j swap offer |
 | `xln move r2c\|r2r\|r2e` | Put a move of your Reserve into the batch |
 | `xln batch [show\|sign\|clear]` | What waits for your signature; `sign` sends it to the network |
-| `xln lend …` | Lending offer/borrow/repay |
+| `xln lend offer\|borrow --term … --rate …` | Save with a bank, or borrow from it. Without term and rate it answers with the offers of the bank |
+| `xln lend repay [--loan <id>] [--amount <amt>]` | Repay a loan, by default all that is due |
 | `xln history` | Newest events of this wallet, with the reason of every refusal |
 | `xln settings --bars twin` | Closed vs twin ASCII bars |
 | `xln daemon` | Unix-socket daemon for agents |

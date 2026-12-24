@@ -6,7 +6,7 @@ import type { CliSession } from './session';
 import { formatAmount, tokenSymbol } from './presentation/tokens';
 import { paint } from './presentation/theme';
 
-export type AccountTokenRow = {
+type AccountTokenRow = {
   counterpartyId: string;
   tokenId: number;
   symbol: string;

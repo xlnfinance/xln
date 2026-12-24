@@ -15,10 +15,10 @@ export type CliSettings = {
 
 const DEFAULT_API_BASE = process.env['XLN_API_BASE']?.trim() || 'https://xln.finance';
 
-export const resolveCliHome = (): string =>
+const resolveCliHome = (): string =>
   process.env['XLN_HOME']?.trim() || join(homedir(), '.xln');
 
-export const defaultSettings = (): CliSettings => {
+const defaultSettings = (): CliSettings => {
   const homeDir = resolveCliHome();
   return {
     barStyle: 'closed',

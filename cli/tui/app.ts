@@ -201,8 +201,14 @@ export const runTui = async (session: CliSession): Promise<void> => {
             console.log((await runOperation(session, { op: 'lend-state', hubEntityId: hub, tokenId })).text);
             await question(rl, '[enter] ');
           } else {
-            const amountText = await question(rl, 'amount: ');
-            status = (await runOperation(session, { op: 'lend', lendOp: parseLendingOp(op), hubEntityId: hub, amountText, tokenId })).text;
+            const lendOp = parseLendingOp(op);
+            const amountText = await question(rl, lendOp === 'repay' ? 'amount [all that is due]: ' : 'amount: ');
+            const term = lendOp === 'repay' ? undefined : await question(rl, 'term demand|1h|1d|1m: ');
+            const rate = lendOp === 'repay' ? undefined : await question(rl, 'rate in percent [show the offers]: ');
+            const loanId = lendOp === 'repay' ? await question(rl, 'loan id [the only one]: ') : undefined;
+            status = (await runOperation(session, {
+              op: 'lend', lendOp, hubEntityId: hub, tokenId, amountText, term, rate, loanId,
+            })).text;
             tab = 'accounts';
           }
         } catch (err) {

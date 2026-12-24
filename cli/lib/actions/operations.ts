@@ -70,8 +70,11 @@ export const runOperation = async (session: CliSession, op: WalletOperation, col
       return committed(`Lending ${op.lendOp} queued`, await executeLending(session, {
         op: op.lendOp,
         hubEntityId: op.hubEntityId,
-        amount: parseAmount(session, op.amountText, op.tokenId),
         tokenId: op.tokenId,
+        amountText: op.amountText,
+        term: op.term,
+        rate: op.rate,
+        loanId: op.loanId,
       }));
     case 'lend-state':
       return { text: JSON.stringify(await readLendingState(session, op.hubEntityId, op.tokenId), null, 2) };

@@ -142,7 +142,7 @@ export const saveWallet = async (
   return record;
 };
 
-export const loadWalletRecord = async (settings: CliSettings): Promise<WalletRecord> => {
+const loadWalletRecord = async (settings: CliSettings): Promise<WalletRecord> => {
   const path = walletPath(settings);
   const [homeStat, walletStat] = await Promise.all([lstat(settings.homeDir), lstat(path)]);
   if (!homeStat.isDirectory() || (homeStat.mode & 0o777) !== 0o700) {

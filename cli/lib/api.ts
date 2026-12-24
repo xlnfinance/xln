@@ -47,7 +47,7 @@ const withBust = (url: string): string => {
   return `${url}${joiner}ts=${Date.now()}`;
 };
 
-export const apiUrl = (settings: CliSettings, path: string): string => {
+const apiUrl = (settings: CliSettings, path: string): string => {
   const base = settings.apiBase.replace(/\/$/, '');
   const normalized = path.startsWith('/') ? path : `/${path}`;
   return `${base}${normalized}`;
@@ -75,7 +75,7 @@ export const fetchHubs = async (settings: CliSettings): Promise<HubApiRow[]> => 
 export const fetchLendingState = async (
   settings: CliSettings,
   query: { hubEntityId: string; userEntityId: string; tokenId: number },
-): Promise<unknown> => {
+): Promise<Record<string, unknown>> => {
   const q = new URLSearchParams({
     hubEntityId: query.hubEntityId,
     userEntityId: query.userEntityId,

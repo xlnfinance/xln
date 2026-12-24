@@ -1,4 +1,7 @@
 /** What a console command does to a real Account: a wallet, a Hub and another customer, each a Runtime of its own, on real contracts. */
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { ZeroHash } from 'ethers';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { milliWeth, MINE, openEvilStand, USDC, usdc, WETH, type EvilStand } from '../../core/__tests__/stand/evil-hub/stand';
@@ -6,8 +9,12 @@ import { ERC20Mock__factory } from '../../jurisdictions/typechain-types/index.ts
 import { enqueueRuntimeInput, startRuntimeLoop, stopRuntimeLoopAndWait } from '../../core/runtime';
 import { RuntimeP2P } from '../../core/node/network/p2p/p2p';
 import { runOperation } from '../lib/actions/operations';
+import { decodeLendingState } from '../../core/node/api/lending/wallet';
+import { handleLendingStateRequest } from '../../core/node/api/server/entities/lending';
 import { recoveryReplica } from '../../core/scenarios/payments/htlc-recovery-network';
 import { formatAccountsPanel } from '../lib/accounts';
+import { callDaemon } from '../lib/daemon/client';
+import { startDaemonServer } from '../lib/daemon/server';
 import type { WalletOperation } from '../lib/daemon/protocol';
 import type { CliSession } from '../lib/session';
 
@@ -58,6 +65,11 @@ const run = async (op: WalletOperation): Promise<string> => {
   return (await command).text;
 };
 
+const trustHub = (tokenId: number, amount: bigint): void => enqueueRuntimeInput(stand.person.env, { runtimeTxs: [], entityInputs: [{
+  entityId: stand.person.id, signerId: stand.person.signer,
+  entityTxs: [{ type: 'extendCredit', data: { counterpartyEntityId: stand.hub.id, tokenId, amount } }],
+}] });
+
 test('swap places the order that the Hub then fills', async () => {
   const { hub, person, other, account, agrees, offer, money } = stand;
   await run({
@@ -87,9 +99,7 @@ test('a token listed after genesis is counted by the network list, not by the bu
   })).wait();
   await until('the wallets read the new token', () => [person, hub].every(({ env }) =>
     env.state.jReplicas.get(session.jurisdictionName)?.tokenRegistry?.some(entry => entry.tokenId === LATE)));
-  enqueueRuntimeInput(person.env, { runtimeTxs: [], entityInputs: [{ entityId: person.id, signerId: person.signer, entityTxs: [
-    { type: 'extendCredit', data: { counterpartyEntityId: hub.id, tokenId: LATE, amount: 10n ** 10n } },
-  ] }] });
+  trustHub(LATE, 10n ** 10n);
   await until('credit', () => agrees(person) && account(person, hub).state.deltas.has(LATE));
 
   await run(operation);
@@ -125,4 +135,77 @@ test('move waits in the batch, and only batch sign sends it to the chain', async
   await run({ op: 'batch', batchOp: 'clear' });
   expect(await run({ op: 'batch', batchOp: 'show' })).toBe('The batch is empty.');
   await expect(run({ op: 'batch', batchOp: 'sign' })).rejects.toThrow('nothing to sign');
+}, LIMIT);
+
+test('lend saves, borrows and repays on the terms of the bank', async () => {
+  const { hub, person, act, agrees, account } = stand;
+  const { chainId, depositoryAddress } = account(person, hub).state.domain;
+  const expiresAt = hub.env.state.timestamp + 86_400_000;
+  await act(hub, { type: 'lendingSetTerms', data: {
+    chainId, depositoryAddress, tokenId: USDC, termId: '1h', savingsInterestBps: 100, loanInterestBps: 250, loanLateMs: 3_600_000, expiresAt,
+  } }, { type: 'lendingApprove', data: { borrowerEntityId: person.id, tokenId: USDC, termId: '1h', maxPrincipal: usdc(20), expiresAt } });
+  trustHub(USDC, usdc(500));
+  await until('credit', () => agrees(person) && account(person, hub).mempool.length === 0);
+  const bank = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: req => handleLendingStateRequest({
+    req, env: hub.env, headers: { 'content-type': 'application/json' }, activeHubEntityIds: [hub.id],
+  }) });
+  session.settings.apiBase = `http://127.0.0.1:${bank.port}`;
+  const lend = { op: 'lend', hubEntityId: hub.id, tokenId: USDC } as const;
+  const state = async () => decodeLendingState(JSON.parse(await run({ op: 'lend-state', hubEntityId: hub.id, tokenId: USDC })), { hubEntityId: hub.id });
+  const settled = async (label: string, ready: (now: Awaited<ReturnType<typeof state>>) => boolean) => {
+    await until(label, async () => agrees(person) && ready(await state()));
+    return state();
+  };
+  try {
+    await expect(run({ ...lend, lendOp: 'offer', amountText: '40' })).rejects.toThrow('The bank offers: --term 1h --rate 1.00.');
+    await expect(run({ ...lend, lendOp: 'offer', amountText: '40', term: '1h', rate: '1.5' })).rejects.toThrow('pays only 1.00%');
+    await expect(run({ ...lend, lendOp: 'borrow', amountText: '10', term: '1h', rate: '2' })).rejects.toThrow('charges 2.50%');
+    await expect(run({ ...lend, lendOp: 'repay' })).rejects.toThrow('no loan');
+
+    await run({ ...lend, lendOp: 'offer', amountText: '40', term: '1h', rate: '1' });
+    const saved = await settled('the savings', now => now.savings.some(row => row.status === 'open'));
+    expect(saved.savings[0]).toMatchObject({ principalAmount: usdc(40), interestBps: 100, termId: '1h' });
+
+    await run({ ...lend, lendOp: 'borrow', amountText: '10', term: '1h', rate: '3' });
+    const lent = await settled('the loan', now => now.loans.some(row => row.status === 'active'));
+    expect(lent.loans[0]).toMatchObject({ principalAmount: usdc(10), interestBps: 250 });
+
+    await run({ ...lend, lendOp: 'repay' });
+    await settled('the repayment', now => now.loans.every(row => row.status === 'repaid'));
+  } finally {
+    await bank.stop(true);
+  }
+}, LIMIT);
+
+test('pay, history and status through the daemon do the same as in the console', async () => {
+  const { hub, person, other, agrees, money } = stand;
+  const home = await mkdtemp(join(tmpdir(), 'xln-console-daemon-'));
+  Object.assign(session.settings, { homeDir: home, socketPath: join(home, 'daemon.sock') });
+  const daemon = await startDaemonServer(session);
+  const ask = async (op: WalletOperation) => {
+    const answer = callDaemon(session.settings, op);
+    let ended = false;
+    const end = (): void => { ended = true; };
+    answer.then(end, end);
+    await until(`the daemon answers ${op.op}`, () => ended);
+    return answer;
+  };
+  try {
+    const pay = { op: 'pay', tokenId: USDC, amountText: '3.5' } as const;
+    expect(await ask({ ...pay, to: hub.id, mode: 'direct' })).toMatchObject({ ok: true, result: { status: 'queued' } });
+    expect(await ask({ ...pay, to: other.id, mode: 'instant', hub: hub.id })).toMatchObject({ ok: true });
+    await until('both payments', () => agrees(person) && money(person).total === usdc(93) && money(other).total === usdc(3) + 500_000n);
+
+    expect(await ask({ ...pay, to: hub.id, mode: 'someday' })).toMatchObject({ ok: false, error: expect.stringContaining('Unknown payment mode') });
+    // A client that still sends base units in the old field must not pay a million times more.
+    const old = { op: 'pay', to: hub.id, tokenId: USDC, mode: 'direct', amount: '1000000' } as unknown as WalletOperation;
+    expect(await ask(old)).toMatchObject({ ok: false, error: 'Amount is required' });
+    const texts = await Promise.all((['status', 'history', 'receive'] as const).map(async op => JSON.stringify((await ask({ op })).result)));
+    expect(texts[0]).toContain('out=93.01 USDC');
+    expect(texts[1]).toContain('3.5 USDC');
+    expect(texts[2]).toContain(person.id);
+  } finally {
+    await daemon.close();
+    await rm(home, { recursive: true, force: true });
+  }
 }, LIMIT);

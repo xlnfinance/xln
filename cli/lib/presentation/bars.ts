@@ -60,7 +60,7 @@ const buildSide = (
 };
 
 /** Closed bar: prefer runtime deriveDelta().ascii (canonical), optionally recolor. */
-export const renderClosedBar = (derived: DerivedDelta, color = true): string => {
+const renderClosedBar = (derived: DerivedDelta, color = true): string => {
   const ascii = derived.ascii || '[|]';
   return color ? colorizeBar(ascii) : ascii;
 };

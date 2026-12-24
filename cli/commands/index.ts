@@ -175,9 +175,16 @@ export const runCli = async (argv: string[]): Promise<number> => {
         await runWallet(flags, { op: 'lend-state', hubEntityId, tokenId });
         return 0;
       }
-      const amountText = flagString(flags, 'amount') || positionals[2];
-      if (!amountText) throw new Error('lend requires --amount');
-      await runWallet(flags, { op: 'lend', lendOp, hubEntityId, amountText, tokenId });
+      await runWallet(flags, {
+        op: 'lend',
+        lendOp,
+        hubEntityId,
+        tokenId,
+        amountText: flagString(flags, 'amount') || positionals[2],
+        term: flagString(flags, 'term'),
+        rate: flagString(flags, 'rate'),
+        loanId: flagString(flags, 'loan'),
+      });
       return 0;
     }
     case 'settings': {
