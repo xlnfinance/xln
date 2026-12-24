@@ -7,7 +7,8 @@ import { readPositiveIntegerEnv } from '../../../../config/environment';
 import { HUB_REQUIRED_TOKEN_COUNT } from '../../../../config/constants';
 
 const serverLog = createStructuredLogger('server');
-const TOKEN_CATALOG_TIMEOUT_MS = Math.max(1000, readPositiveIntegerEnv('TOKEN_CATALOG_TIMEOUT_MS', 6_000));
+// A checked read asks the chain about eleven times in a row, which is 6 s on a line with 0.5 s of delay.
+const TOKEN_CATALOG_TIMEOUT_MS = Math.max(1000, readPositiveIntegerEnv('TOKEN_CATALOG_TIMEOUT_MS', 15_000));
 const withTimeout = async <T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> => {
   let timer: ReturnType<typeof setTimeout> | null = null;
   try {

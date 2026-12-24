@@ -16,7 +16,8 @@ import {
   type ExternalWalletReadResult,
 } from './assets/external-wallet-snapshot';
 
-const REQUEST_TIMEOUT_MS = 5_000;
+/** Longer than a node waits for its chain, so that the person reads its answer and not a time-out. */
+const REQUEST_TIMEOUT_MS = 20_000;
 type ExternalWalletState = EntityReplica['state']['externalWallet'];
 
 const normalizeOptionalTokenType = (value: unknown): 0 | 1 | 2 | undefined => {
