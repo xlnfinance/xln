@@ -10,7 +10,6 @@ const CONCURRENT_READS: usize = 8;
 
 /// The answers in order up to the first failure. Nothing above a failure counts, so it is not asked for.
 pub(super) fn read_in_parallel<I: Sync, T: Send>(
-    rpc: &impl JsonRpc,
     items: &[I],
     read: impl Fn(&I) -> Result<T, JWatcherError> + Sync,
 ) -> Result<Vec<Result<T, JWatcherError>>, JWatcherError> {
@@ -30,11 +29,7 @@ pub(super) fn read_in_parallel<I: Sync, T: Send>(
             answers.push((index, answer));
         }
     };
-    let readers = if rpc.tron_rpc_attested() {
-        1
-    } else {
-        CONCURRENT_READS.min(items.len())
-    };
+    let readers = CONCURRENT_READS.min(items.len());
     let mut answers = thread::scope(|scope| {
         let helpers = (1..readers)
             .map(|_| thread::Builder::new().spawn_scoped(scope, &work))
@@ -97,7 +92,7 @@ pub(super) fn read_log_pages<T: Send>(
         let pages = split_pages(through + 1, to, width, count);
         let already_read = complete.len();
         let mut refusal = None;
-        let answers = read_in_parallel(rpc, &pages, |(first, last)| read_page(*first, *last))?;
+        let answers = read_in_parallel(&pages, |(first, last)| read_page(*first, *last))?;
         for ((first, last), answer) in pages.iter().zip(answers) {
             match answer {
                 Ok(page) => {

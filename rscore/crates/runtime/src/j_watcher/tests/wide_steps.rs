@@ -22,6 +22,7 @@ struct WideChain {
     calls: AtomicUsize,
     refused: AtomicUsize,
     pages: Mutex<Vec<(u64, u64)>>,
+    receipt_sets: AtomicUsize,
     every_block: bool,
     tron: bool,
 }
@@ -62,6 +63,7 @@ impl WideChain {
             calls: AtomicUsize::new(0),
             refused: AtomicUsize::new(0),
             pages: Mutex::default(),
+            receipt_sets: AtomicUsize::new(0),
             every_block: false,
             tron: false,
         }
@@ -79,6 +81,8 @@ impl WideChain {
         } else {
             (vec![], EMPTY_ROOT.to_string())
         };
+        // TRON publishes no receipt root.
+        let root = if self.tron { hex_repeat(0, 32) } else { root };
         json!({"number":format!("0x{height:x}"), "hash":hash(height), "parentHash":hash(height - 1),
             "receiptsRoot":root, "transactions":transactions})
     }
@@ -131,6 +135,7 @@ impl JsonRpc for WideChain {
                 Ok(mined(low))
             }
             "eth_getBlockReceipts" => {
+                self.receipt_sets.fetch_add(1, Ordering::Relaxed);
                 let height = height(&params[0])?;
                 let receipts = self.events.range(height..=height);
                 Ok(receipts.map(|at| mined(*at)).collect())
@@ -177,6 +182,49 @@ fn a_million_quiet_blocks_are_one_poll() {
     assert_eq!(*chain.pages.lock().unwrap(), [(43, 1_000_042)]);
     // Chain, head, token registry, tip and logs, then 6 headers, 5 receipts and 7 headers again.
     assert_eq!(chain.calls.load(Ordering::Relaxed), 23);
+}
+
+#[test]
+fn a_tron_gap_costs_its_pages_and_its_blocks_with_events() {
+    let events = [150, 80_000, 80_001, 150_000, 200_042];
+    // The public nodes answer up to 5000 blocks.
+    let mut chain = WideChain::new(200_000, events, 5_000);
+    chain.tron = true;
+    assert_eq!(chain.catch_up().concat(), events);
+    assert_eq!(chain.receipt_sets.load(Ordering::Relaxed), 5);
+    assert!(chain.calls.load(Ordering::Relaxed) < 120);
+    let mut pages = chain.pages.lock().unwrap().clone();
+    pages.sort_unstable();
+    assert_eq!((pages[0].0, pages[pages.len() - 1].1), (43, 200_042));
+    assert!(pages.windows(2).all(|pair| pair[0].1 + 1 == pair[1].0));
+}
+
+#[test]
+fn tron_receipts_that_are_short_or_of_another_branch_are_read_again() {
+    struct Receipts(WideChain, fn(&mut Value));
+    impl JsonRpc for Receipts {
+        fn tron_rpc_attested(&self) -> bool {
+            true
+        }
+        fn call(&self, method: &str, params: Value) -> Result<Value, JWatcherError> {
+            let mut answer = self.0.call(method, params)?;
+            if method == "eth_getBlockReceipts" {
+                self.1(&mut answer);
+            }
+            Ok(answer)
+        }
+    }
+    let spoil: [fn(&mut Value); 3] = [
+        |answer| *answer = json!([]),
+        |answer| answer[0]["blockHash"] = json!(hash(7)),
+        |answer| answer[0]["logs"] = json!([]),
+    ];
+    for spoil in spoil {
+        let mut chain = Receipts(WideChain::new(1_000, [500], u64::MAX), spoil);
+        chain.0.tron = true;
+        let error = poll_finalized_j_events(&chain, &wide(), &start()).expect_err("poll");
+        assert!(error.is_transient(), "{error}");
+    }
 }
 
 #[test]

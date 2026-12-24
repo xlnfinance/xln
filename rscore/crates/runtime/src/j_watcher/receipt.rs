@@ -232,6 +232,8 @@ fn validate_receipt(
     receipt: &RpcReceipt,
     index: usize,
 ) -> Result<(), JWatcherError> {
+    // A node behind a balancer can answer from another branch for a moment, and the range is then read again.
+    assert_receipt_block(block, receipt)?;
     let actual = safe_u64(&receipt.transaction_index, "transactionIndex")?;
     let expected = u64::try_from(index).map_err(|_| JWatcherError::ReceiptIndex {
         expected: index,
@@ -250,7 +252,6 @@ fn validate_receipt(
             receipt.transaction_hash.clone(),
         ));
     }
-    assert_receipt_block(block, receipt)?;
     for log in &receipt.logs {
         assert_log_coordinates(block, receipt, log, index)?;
     }
@@ -262,9 +263,7 @@ fn assert_receipt_block(block: &RpcBlock, receipt: &RpcReceipt) -> Result<(), JW
         != fixed_hex::<32>(&block.hash, "blockHash")?
         || safe_u64(&receipt.block_number, "receiptBlockNumber")? != block_height(block)?
     {
-        return Err(JWatcherError::ReceiptCoordinates(
-            receipt.transaction_hash.clone(),
-        ));
+        return Err(JWatcherError::RangeChanged(block_height(block)?));
     }
     Ok(())
 }

@@ -1,6 +1,6 @@
 //! Native TRON receipts are RPC-attested, never Ethereum receipt-trie proofs.
 //! The committed JReplica policy selects this path; the solidified block range,
-//! complete ordered receipts and an independent getLogs read bind the event set.
+//! complete ordered receipts and the node's list of logs bind the event set.
 use super::abi::hex;
 use super::receipt::{fixed_hex, parse_hex, safe_u64, validate_receipt_set, validate_receipts};
 use super::types::{JWatcherConfig, JWatcherError, JsonRpc, RpcBlock, RpcLog, RpcReceipt};
@@ -34,17 +34,23 @@ pub(super) fn log_key(log: &RpcLog) -> Result<String, JWatcherError> {
     ))
 }
 
-pub(super) fn authenticate_receipts(
+fn authenticate_receipts(
     block: &RpcBlock,
     receipts: &mut [RpcReceipt],
-    logs: &[RpcLog],
-    addresses: &BTreeSet<[u8; 20]>,
 ) -> Result<(), JWatcherError> {
     validate_receipt_set(block, receipts)?;
     // A real nonzero root must still verify, as in the TS native adapter.
     if fixed_hex::<32>(&block.receipts_root, "receiptsRoot")? != [0; 32] {
         validate_receipts(block, receipts)?;
     }
+    Ok(())
+}
+
+fn check_logs(
+    receipts: &[RpcReceipt],
+    logs: &[RpcLog],
+    addresses: &BTreeSet<[u8; 20]>,
+) -> Result<(), JWatcherError> {
     let mut expected = Vec::new();
     for receipt in receipts.iter() {
         for log in &receipt.logs {
@@ -72,13 +78,23 @@ pub(super) fn authenticate_receipts(
 
 pub(super) fn read_receipts(
     rpc: &impl JsonRpc,
-    config: &JWatcherConfig,
     block: &RpcBlock,
 ) -> Result<Vec<RpcReceipt>, JWatcherError> {
     let height = safe_u64(&block.number, "blockNumber")?;
     let mut receipts: Vec<RpcReceipt> =
         serde_json::from_value(rpc.call("eth_getBlockReceipts", json!([format!("0x{height:x}")]))?)
             .map_err(|e| JWatcherError::RpcResponse(e.to_string()))?;
+    authenticate_receipts(block, &mut receipts)?;
+    Ok(receipts)
+}
+
+/// A block that is read without the list of the whole range is compared with a list of its own.
+pub(super) fn check_block_logs(
+    rpc: &impl JsonRpc,
+    config: &JWatcherConfig,
+    height: u64,
+    receipts: &[RpcReceipt],
+) -> Result<(), JWatcherError> {
     let addresses = config
         .erc20_tokens
         .keys()
@@ -93,8 +109,7 @@ pub(super) fn read_receipts(
         }]),
     )?)
     .map_err(|e| JWatcherError::RpcResponse(e.to_string()))?;
-    authenticate_receipts(block, &mut receipts, &logs, &addresses)?;
-    Ok(receipts)
+    check_logs(receipts, &logs, &addresses)
 }
 
 pub(super) fn transport_endpoints(
@@ -241,16 +256,17 @@ mod tests {
             validate_receipts(&block, &mut receipts),
             Err(JWatcherError::ReceiptRootMismatch)
         ));
-        authenticate_receipts(&block, &mut receipts, &logs, &addresses).unwrap();
-        assert!(authenticate_receipts(&block, &mut receipts, &logs[..3], &addresses).is_err());
+        authenticate_receipts(&block, &mut receipts).unwrap();
+        check_logs(&receipts, &logs, &addresses).unwrap();
+        assert!(check_logs(&receipts, &logs[..3], &addresses).is_err());
         let mut doubled = logs.clone();
         doubled.push(logs[0].clone());
-        assert!(authenticate_receipts(&block, &mut receipts, &doubled, &addresses).is_err());
+        assert!(check_logs(&receipts, &doubled, &addresses).is_err());
         let mut altered = logs.clone();
         altered[0].data.push_str("00");
-        assert!(authenticate_receipts(&block, &mut receipts, &altered, &addresses).is_err());
-        assert!(authenticate_receipts(&block, &mut [], &logs, &addresses).is_err());
+        assert!(check_logs(&receipts, &altered, &addresses).is_err());
+        assert!(authenticate_receipts(&block, &mut []).is_err());
         receipts[0].transaction_hash = format!("0x{}", "11".repeat(32));
-        assert!(authenticate_receipts(&block, &mut receipts, &logs, &addresses).is_err());
+        assert!(authenticate_receipts(&block, &mut receipts).is_err());
     }
 }

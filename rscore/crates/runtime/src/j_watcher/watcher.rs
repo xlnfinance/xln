@@ -426,7 +426,7 @@ fn read_and_authenticate_range(
     };
     let heights = heights.into_iter().collect::<Vec<_>>();
     let read_blocks = |heights: &[u64]| {
-        read_in_parallel(rpc, heights, |height| read_block(rpc, *height))?
+        read_in_parallel(heights, |height| read_block(rpc, *height))?
             .into_iter()
             .collect::<Result<Vec<_>, _>>()
     };
@@ -482,7 +482,7 @@ fn authenticate_blocks(
             continue;
         }
         let receipts = if rpc.tron_rpc_attested() {
-            super::tron::read_receipts(rpc, config, block)?
+            super::tron::read_receipts(rpc, block)?
         } else {
             let mut receipts = block
                 .transactions
@@ -490,11 +490,13 @@ fn authenticate_blocks(
                 .map(|hash| read_receipt(rpc, hash))
                 .collect::<Result<Vec<_>, _>>()?;
             validate_receipts(block, &mut receipts)?;
-            if let Some(events) = indexed {
-                check_indexed_block(config, &receipts, events)?;
-            }
             receipts
         };
+        if let Some(events) = indexed {
+            check_indexed_block(config, &receipts, events)?;
+        } else if rpc.tron_rpc_attested() {
+            super::tron::check_block_logs(rpc, config, height, &receipts)?;
+        }
         // Runtime authority is independent of Entity delivery and its
         // last_finalized_j_height fence. Only inspect authenticated receipts.
         if let Some(registrations) = registrations.as_deref_mut() {

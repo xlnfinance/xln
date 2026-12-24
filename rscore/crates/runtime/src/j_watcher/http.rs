@@ -154,7 +154,7 @@ impl JsonRpc for HttpJsonRpc {
         Some(&self.log_page_blocks)
     }
     fn reads_every_block(&self) -> bool {
-        self.every_block || self.tron_rpc_attested()
+        self.every_block
     }
     fn tron_rpc_attested(&self) -> bool {
         self.tron_solidity_endpoint.is_some()
