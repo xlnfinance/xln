@@ -28,6 +28,7 @@ export const wallet = (changes: Partial<WalletView> = {}): WalletView => ({
     receivable: 0,
     accountAvailable: 0,
     inDispute: 0,
+    owedInDispute: 0,
     awaitingRepayment: 0,
     secured: 0,
     risk: 0,

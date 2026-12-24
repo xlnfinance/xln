@@ -90,6 +90,20 @@ describe('wallet ownership from the canonical Account perspective', () => {
 			});
 		}
 	});
+	test('a debt in a disputed Account is named to the debtor, and never as money of the debtor', () => {
+		const value = { ...delta(0n, -150n), leftCreditLimit: 200n };
+		const token = (left: boolean) => {
+			const derived = deriveDelta(value, left);
+			return { tokenId: 1, delta: value, derived, signed: accountNetBalance(derived) };
+		};
+		const totals = (left: boolean, dispute: 'none' | 'active' | 'closed') => walletTokenTotals({
+			accounts: [{ dispute, tokens: [token(left)] }], onchain: [], reserves: [], jurisdiction: 'Ethereum',
+			debtTotals: { incoming: new Map(), outgoing: new Map() },
+		});
+		expect(totals(true, 'active')).toMatchObject([{ owedInDispute: 150n, inDispute: 0n }]);
+		expect(totals(false, 'active')).toMatchObject([{ owedInDispute: 0n, inDispute: 150n }]);
+		for (const phase of ['none', 'closed'] as const) expect(totals(true, phase)).toMatchObject([{ owedInDispute: 0n, inDispute: 0n }]);
+	});
 	test.each([
 		[0n, 0n, 0n, 0n],
 		[100n, 0n, 0n, 100n],

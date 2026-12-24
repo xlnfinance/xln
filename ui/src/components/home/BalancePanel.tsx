@@ -69,8 +69,9 @@ export function BalancePanel({
   const visibleNet = cash + (places.accounts && token ? token.receivable + token.owed + (lending.get(token.tokenId) ?? 0n) : 0n);
   const money = (amount: bigint): string =>
     meta ? `${formatAmount(amount, meta.decimals, meta.decimals)} ${meta.symbol}` : '0';
-  const amount = (field: 'inDispute' | 'awaitingRepayment') =>
+  const amount = (field: 'inDispute' | 'owedInDispute' | 'awaitingRepayment') =>
     token ? money(token[field]) : formatUsd(wallet.usd[field]);
+  const owesInDispute = (token ?? wallet.usd).owedInDispute > 0;
   const partial = usePartialBalance(wallet, places, token?.tokenId);
   const held = wallet.accounts.reduce(
     (sum, account) =>
@@ -107,7 +108,10 @@ export function BalancePanel({
             {places.accounts && <UnifiedCapacityBar wallet={wallet} token={token} />}
             {places.accounts && disputedCount > 0 && (
               <p className="note st-dispute" data-testid="home-in-dispute">
-                In dispute <strong className="num">{amount('inDispute')}</strong>
+                {owesInDispute && <>You owe <strong className="num">{amount('owedInDispute')}</strong> in dispute</>}
+                {(!owesInDispute || (token ?? wallet.usd).inDispute > 0) && (
+                  <>{owesInDispute && ' · '}In dispute <strong className="num">{amount('inDispute')}</strong></>
+                )}
               </p>
             )}
             {places.accounts && (token ?? wallet.usd).awaitingRepayment > 0 && (

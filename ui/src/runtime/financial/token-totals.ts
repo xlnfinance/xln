@@ -1,7 +1,7 @@
 import { receiveLane } from './receive-capacity';
 import type { AccountView, PlaceRow, TokenTotals } from '../views';
 import type { RuntimeAdapterViewFrame } from '@xln/core/node/api/public/runtime-module';
-import { accountFunds } from '@xln/frontend/lib/utils/ui/accountBalance';
+import { accountFunds, accountNetBalance } from '@xln/frontend/lib/utils/ui/accountBalance';
 
 /** Ownership and capacity from one committed wallet projection. */
 export function walletTokenTotals({
@@ -34,6 +34,7 @@ export function walletTokenTotals({
       const awaitingRepayment = debtTotals.incoming.get(tokenId) ?? 0n;
       let accountAvailable = 0n;
       let inDispute = 0n;
+      let owedInDispute = 0n;
       let secured = 0n;
       let risk = 0n;
       let owed = -(debtTotals.outgoing.get(tokenId) ?? 0n);
@@ -47,6 +48,8 @@ export function walletTokenTotals({
           accountAvailable += funds.available;
           // An older winning proof can leave an on-chain balance for a different token.
           if (account.dispute !== 'closed') inDispute += funds.disputed;
+          const net = accountNetBalance(token.derived);
+          if (frozen && account.dispute !== 'closed' && net < 0n) owedInDispute -= net;
           const { outCollateral, outPeerCredit, inOwnCredit } = token.derived;
           secured += outCollateral;
           risk += outPeerCredit;
@@ -75,6 +78,7 @@ export function walletTokenTotals({
         receivable,
         accountAvailable,
         inDispute,
+        owedInDispute,
         awaitingRepayment,
         secured,
         risk,

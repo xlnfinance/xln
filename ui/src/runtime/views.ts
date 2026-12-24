@@ -68,6 +68,8 @@ export type TokenTotals = {
 	receivable: bigint;
 	accountAvailable: bigint;
 	inDispute: bigint;
+	/** The debt in disputed Accounts. `owed` holds it too. */
+	owedInDispute: bigint;
 	awaitingRepayment: bigint;
 	/** The part of `receivable` backed by collateral on-chain. */
 	secured: bigint;
@@ -121,6 +123,7 @@ export type WalletView = {
 		receivable: number;
 		accountAvailable: number;
 		inDispute: number;
+		owedInDispute: number;
 		awaitingRepayment: number;
 		secured: number;
 		risk: number;
@@ -273,6 +276,7 @@ export function useWallet(entityId: string | null): WalletView {
 			receivable: 0,
 			accountAvailable: 0,
 			inDispute: 0,
+			owedInDispute: 0,
 			awaitingRepayment: 0,
 			secured: 0,
 			risk: 0,
@@ -290,6 +294,7 @@ export function useWallet(entityId: string | null): WalletView {
 			usd.receivable += usdOf(total.tokenId, total.receivable);
 			usd.accountAvailable += usdOf(total.tokenId, total.accountAvailable);
 			usd.inDispute += usdOf(total.tokenId, total.inDispute);
+			usd.owedInDispute += usdOf(total.tokenId, total.owedInDispute);
 			usd.awaitingRepayment += usdOf(total.tokenId, total.awaitingRepayment);
 			usd.sendCapacity += usdOf(total.tokenId, total.sendCapacity);
 			usd.secured += usdOf(total.tokenId, total.secured);
