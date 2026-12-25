@@ -430,6 +430,46 @@ library HankoVerifier {
         }
       }
     }
+    if (cLen > 0) {
+      uint256 cBase = t + claimsOff + 0x20;
+      uint256 cAvail = tupleLen - claimsOff - 0x20;
+      if (cLen > cAvail / 0x20) revert InvalidHankoClaimShape();
+      uint256 totalClaimMembers;
+      for (uint256 i = 0; i < cLen; i++) {
+        uint256 claimRelOff;
+        assembly ("memory-safe") {
+          claimRelOff := calldataload(add(cBase, mul(i, 0x20)))
+        }
+        if (claimRelOff > cAvail || cAvail - claimRelOff < 0xe0) revert InvalidHankoClaimShape();
+        uint256 claimPtr = cBase + claimRelOff;
+        uint256 claimAvail = cAvail - claimRelOff;
+        uint256 idxRelOff;
+        uint256 wRelOff;
+        assembly ("memory-safe") {
+          idxRelOff := calldataload(add(claimPtr, 0x20))
+          wRelOff := calldataload(add(claimPtr, 0x40))
+        }
+        if (
+          idxRelOff > claimAvail || claimAvail - idxRelOff < 0x20 ||
+          wRelOff > claimAvail || claimAvail - wRelOff < 0x20
+        ) revert InvalidHankoClaimShape();
+        uint256 idxLen;
+        uint256 wLen;
+        assembly ("memory-safe") {
+          idxLen := calldataload(add(claimPtr, idxRelOff))
+          wLen := calldataload(add(claimPtr, wRelOff))
+        }
+        if (idxLen == 0 || idxLen != wLen || idxLen > MAX_HANKO_MEMBERS_PER_CLAIM) {
+          revert InvalidHankoClaimShape();
+        }
+        if (idxLen > MAX_HANKO_TOTAL_MEMBERS - totalClaimMembers) revert HankoProofTooLarge();
+        if (
+          idxLen > (claimAvail - idxRelOff - 0x20) / 0x20 ||
+          wLen > (claimAvail - wRelOff - 0x20) / 0x20
+        ) revert InvalidHankoClaimShape();
+        totalClaimMembers += idxLen;
+      }
+    }
   }
 
   /// @dev Historical boards verify dispute evidence only (`currentOnly=false`)
