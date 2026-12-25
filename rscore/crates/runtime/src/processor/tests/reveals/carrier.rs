@@ -742,6 +742,9 @@ fn the_end_of_a_target_dispute_never_overtakes_the_fill_that_pays_this_user() {
         user.store(&[(&order, fields)]);
         user.slow.silence(is_silent);
         user.target.silence(row["targetSilent"] == true);
+        if row["sourceBalanced"] == true {
+            user.source.answer_calls_from_an_older_node();
+        }
         user.source
             .set_time((row["sourceBehind"] == true).then_some(FINAL));
         if is_silent {
@@ -811,7 +814,7 @@ fn the_end_is_not_asked_for_before_its_fill_stands() {
     user.close();
 }
 
-/// What cannot be read holds the ends of its own Entity. The frames, the carrier and the round of batches go on.
+/// What cannot be read holds the end of its own dispute. The frames, the carrier and the round of batches go on.
 #[test]
 fn an_entity_that_cannot_be_read_holds_only_its_own_ends() {
     let mut user = User::new("end-unreadable");

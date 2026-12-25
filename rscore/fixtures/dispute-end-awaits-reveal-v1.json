@@ -19,8 +19,10 @@
     { "name": "the side that pays does not wait", "side": "payer", "source": 8738, "target": 0, "waits": false },
     { "name": "the window of another dispute over the same order was over earlier", "side": "payee", "source": 8738, "target": 0, "earlierDispute": true, "waits": true },
     { "name": "the window of the first chain is still open", "side": "payee", "source": 8738, "target": 0, "looked": false, "early": true, "waits": false },
-    { "name": "nothing was sold and the second chain cannot be read", "side": "payee", "source": 0, "target": 0, "targetSilent": true, "waits": false }
+    { "name": "nothing was sold and the second chain cannot be read", "side": "payee", "source": 0, "target": 0, "targetSilent": true, "waits": false },
+    { "name": "the address of the first chain has a second node that is behind", "side": "payee", "source": 8738, "target": 0, "sourceBalanced": true, "waits": true }
   ],
+  "queuedEnd": { "about": "When the end of a dispute with a Target Pull may enter a batch: asked for, and as the exit that waits in the draft for a body that this Entity does not hold. Always after the window of the first chain.", "start": 100, "timeout": 130, "leftResponseSeconds": 10, "rightResponseSeconds": 20, "carryAfter": 172900, "startedByHub": { "asked": 259301, "exit": 259311 }, "startedByUser": { "asked": 259321, "exit": 259321 } },
   "asks": [
     { "name": "by hand", "refused": true, "tx": { "type": "disputeFinalize", "data": { "counterpartyEntityId": "$hub" } } },
     { "name": "by a command that is signed already", "refused": true, "tx": { "type": "entityCommand", "data": { "txs": [{ "type": "disputeFinalize", "data": { "counterpartyEntityId": "$hub" } }] } } },

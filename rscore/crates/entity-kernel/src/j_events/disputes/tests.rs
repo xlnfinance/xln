@@ -668,6 +668,58 @@ fn a_counter_proof_carries_the_reveals_that_its_body_needs() {
     }
 }
 
+/// An end on its way when the window of the first chain closes would keep the copy of the fill behind its nonce.
+#[test]
+fn an_end_that_reads_a_target_pull_enters_no_batch_before_its_day() {
+    use crate::local_control::next_broadcast;
+    let shared: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../fixtures/dispute-end-awaits-reveal-v1.json"
+    ))
+    .unwrap();
+    let shared = |name: &str| {
+        let row = &shared["queuedEnd"];
+        row.pointer(name)
+            .and_then(serde_json::Value::as_u64)
+            .unwrap()
+    };
+    let carry_after = xln_rscore_engine::cross_j_route::carry_after(shared("/start"));
+    assert_eq!(carry_after, shared("/carryAfter"));
+    let pull = Token::Tuple(vec![
+        Token::Uint(U256::zero()),
+        signed_amount(100),
+        Token::Bool(false),
+        Token::FixedBytes(vec![0x55; 32]),
+        Token::FixedBytes(vec![0x66; 32]),
+    ]);
+    let body = engine_body(7, vec![clause(Vec::new(), vec![pull])]);
+    for (sender, at) in [
+        (peer(), "/startedByHub/exit"),
+        (owner(), "/startedByUser/exit"),
+    ] {
+        let submit_at = shared(at);
+        assert!(carry_after < submit_at);
+        let mut range = Range::new(100_000);
+        // Our state is behind this body, so its exit is in the draft from the first day on.
+        let event = started(sender, 3, true, &body);
+        assert_eq!(
+            (event.dispute_start_timestamp, event.dispute_timeout),
+            (shared("/start"), shared("/timeout"))
+        );
+        range.started(&event).expect("certified start");
+        let exits = range.batch().dispute_finalizations;
+        assert_eq!(exits.len(), 1);
+        assert_eq!(exits[0].submit_not_before_timestamp, Some(submit_at));
+        // A signature takes everything but that end.
+        let sent = |now: u64| {
+            let state = range.state.j_batch_state.as_ref().unwrap();
+            let next = next_broadcast(state, now, false).unwrap();
+            next.map_or(0, |next| next.selected.dispute_finalizations.len())
+        };
+        let times = [carry_after, carry_after + 1, submit_at - 1, submit_at];
+        assert_eq!(times.map(sent), [0, 0, 0, 1], "{at}");
+    }
+}
+
 #[test]
 fn broadcast_drops_only_the_expired_answer_and_keeps_the_reveal_and_started_exit() {
     use crate::j_batch::{HashLadderRegistration, HashLadderWitness};

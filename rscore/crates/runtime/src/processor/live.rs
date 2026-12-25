@@ -979,7 +979,8 @@ struct OpenClaim {
 }
 
 impl OpenClaim {
-    /// What cannot be read holds its own dispute and nothing else.
+    /// What cannot be read holds its own dispute and nothing else. Only a route without a hub, which no State takes, holds
+    /// every end of its Entity.
     fn awaits_fill(&self, carrier: &RevealCarrier, now_seconds: u64) -> bool {
         match &self.slot {
             Ok((carry, started_at)) => carrier.awaits_fill(carry, *started_at, now_seconds),

@@ -38,6 +38,9 @@ import type { RuntimeReplica } from '../types';
  *   which has the window of its own dispute, and never for a slot, which claims with other windows can share.
  * - Before the Source window of the claim is over the answer is no. A Target Pull pays a day later at the earliest
  *   (ClauseEvaluator.applyPull), and a state without one may close at once.
+ * - An end that reads a Target Pull enters no batch before that later day: every end is queued with its first second
+ *   (`submitNotBeforeTimestamp`), and `nextBroadcast` leaves it in the draft until then. So none can be on its way when
+ *   the window closes.
  * - After it the answer is yes until one look found the fill final: a final Source block of that time shows no higher
  *   ratio than a final Target block. That is a fact about every window before that Source block and never taken back. A
  *   later raise pays the hub nothing there, and a slot never falls (HashLadderRegistry.registerReveal).
@@ -47,7 +50,12 @@ import type { RuntimeReplica } from '../types';
  *   named, a board approved or a batch took before the window was over, and one that a new process finds there. The
  *   person can sign again.
  * - Only the side that is paid waits, and only with this dispute.
- * - A look needs no key. Only the copy does. A copy that may still land is not paid for again.
+ * - A look reads a slot in the block whose time it takes, and a node without that block settles nothing. TRON takes no
+ *   block in a call, so there its solidity node says first the time and then the ratio.
+ * - A route without a hub never enters a State (`route-shape.ts`). Rust holds every end of such an Entity, and here the
+ *   look at it throws.
+ * - A look needs no key. Only the copy does. One process does not pay again for a copy that may still
+ *   land. A new one may, for one more fee.
  */
 export type RevealCarrier = {
   timer?: ReturnType<typeof setInterval> | undefined;
@@ -213,13 +221,6 @@ const requireLiveStack = (env: RuntimeReplica, stackId: string): JAdapter => {
   return live.adapter;
 };
 
-/** The highest ratio that a block holds, and a block that is not older than its raise: the ratio is read first. */
-const readSlot = async (adapter: JAdapter, ladderHash: string): Promise<{ ratio: number; block: number }> => {
-  if (adapter.readSolidRevealSlot) return adapter.readSolidRevealSlot(ladderHash);
-  const ratio = Number(await adapter.depository.hashLadderReveals(ladderHash, ethers.MaxUint256));
-  return { ratio, block: Number(await adapter.depository.hashLadderRevealBlock(ladderHash)) };
-};
-
 /** The slot keeps a ratio, and the event in the block that raised it keeps the witness. */
 const readHighestReveal = async (
   { addresses, provider }: JAdapter,
@@ -246,24 +247,40 @@ const readFinalHeight = async (adapter: JAdapter): Promise<number> => {
   return await adapter.getCurrentBlockNumber() - adapter.getFinalityDepth();
 };
 
-/** By the clock of the chain: this machine may be right while its node is days behind and still answers zero. */
-const readFinalTime = async (adapter: JAdapter): Promise<number> => {
+type FinalSlot = { height: number; time: number; ratio: number; block: number };
+
+/**
+ * The last final block, its time, and the highest ratio of this slot in it with the block of that raise. The time is the
+ * one of the chain: this machine may be right while its node is days behind and still answers zero. Every read names
+ * the block, because one address can stand for several nodes, and one of them may be older than that block.
+ */
+const readFinalSlot = async (adapter: JAdapter, ladderHash: string): Promise<FinalSlot> => {
   const height = await readFinalHeight(adapter);
-  const block = height < 0 ? null : await adapter.provider.getBlock(height);
-  return block?.timestamp ?? 0;
+  if (height < 0) return { height, time: 0, ratio: 0, block: 0 };
+  const header = await adapter.provider.getBlock(height);
+  if (!header) throw new Error(`REVEAL_CARRIER_BLOCK_UNKNOWN:${height}`);
+  const { timestamp: time } = header;
+  if (adapter.readSolidRevealSlot) return { height, time, ...await adapter.readSolidRevealSlot(ladderHash) };
+  const at = { blockTag: height };
+  const ratio = Number(await adapter.depository.hashLadderReveals(ladderHash, ethers.MaxUint256, at));
+  return { height, time, ratio, block: Number(await adapter.depository.hashLadderRevealBlock(ladderHash, at)) };
 };
 
 /**
- * Whether this transaction may still raise the slot that `readSlot` reads: no block holds it, or on TRON no solid one.
- * Native TRON reports the block of a pending one as "0x", which ethers refuses to decode.
+ * Whether this transaction may still raise the slot: no block holds it, or none that is final. Native TRON reports the
+ * block of a pending one as "0x", which ethers refuses to decode.
  */
-const isOnItsWay = async (adapter: JAdapter, txHash: string): Promise<boolean> => {
+const isOnItsWay = async (adapter: JAdapter, txHash: string, finalHeight: number): Promise<boolean> => {
   const provider = adapter.provider as ethers.JsonRpcProvider;
   const transaction = await provider.send('eth_getTransactionByHash', [txHash]) as { blockNumber?: string | null } | null;
   if (!transaction) return false;
   const block = Number(transaction.blockNumber ?? 0) || 0;
-  return block === 0 || (adapter.readSolidRevealSlot !== undefined && block > await readFinalHeight(adapter));
+  return block === 0 || block > finalHeight;
 };
+
+/** Whether a copy, of this process or another one, only waits for its block to be final. A call on TRON shows pending ones too. */
+const isCopied = async (target: JAdapter, ladderHash: string, ratio: number): Promise<boolean> =>
+  !target.readSolidRevealSlot && ratio <= Number(await target.depository.hashLadderReveals(ladderHash, ethers.MaxUint256));
 
 /** No chain takes this proof, so it can never be copied. */
 class RefusedReveal extends Error {
@@ -292,14 +309,12 @@ const carry = async (env: RuntimeReplica, key: string, slot: DueSlot): Promise<n
   const { sent } = carrierOf(env);
   const source = requireLiveStack(env, slot.source);
   const target = requireLiveStack(env, slot.target);
-  // The clock first, so that the ratio read after it holds every raise that counts.
-  const finalTime = await readFinalTime(source);
-  const { ratio, block } = await readSlot(source, ladderHash);
+  const { time: finalTime, ratio, block } = await readFinalSlot(source, ladderHash);
   if (ratio === 0) return finalTime;
-  const copy = await readSlot(target, ladderHash);
-  if (ratio <= copy.ratio) return copy.block <= await readFinalHeight(target) ? finalTime : 0;
+  const copy = await readFinalSlot(target, ladderHash);
+  if (ratio <= copy.ratio) return finalTime;
   const last = sent.get(key);
-  if (last && await isOnItsWay(target, last)) return 0;
+  if ((last && await isOnItsWay(target, last, copy.height)) || await isCopied(target, ladderHash, ratio)) return 0;
   const witness = await readHighestReveal(source, ladderHash, block);
   try {
     assertRevealOpens(slot, witness);

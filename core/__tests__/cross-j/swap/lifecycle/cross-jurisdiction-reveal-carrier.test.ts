@@ -178,7 +178,7 @@ const addHub = (env: RuntimeReplica, route: CrossJurisdictionSwapRoute, signer: 
 const awaited: { depth: number; rows: Array<{
   name: string; side: string; source: number; target: number; waits: boolean; confirmations?: number;
   looked?: boolean; sourceSilent?: boolean; sourceBehind?: boolean; proofBroken?: boolean; clauses?: boolean;
-  earlierDispute?: boolean; early?: boolean; targetSilent?: boolean;
+  earlierDispute?: boolean; early?: boolean; targetSilent?: boolean; sourceBalanced?: boolean;
 }>; asks: Array<{ name: string; refused: boolean; tx: unknown }> } = awaitedReveals;
 const WAITS = 'transientFailure:DISPUTE_FINALIZATION_AWAITING_OWN_REVEAL';
 /** The first chain has a block of that time, and then the carrier looks. */
@@ -437,16 +437,21 @@ describe('the end of a Target dispute never overtakes the fill that pays this us
       await lookAt(user.env, user.due - 50_000);
       user.dispute(start);
     }
+    const empty = await source.provider.getBlockNumber();
     if (row.source) await disclose(row.source);
     if (row.target) await registerReveal(target, ladder, revealOf(row.target));
     for (let block = 0; block < (row.confirmations ?? 0); block++) await target.provider.send('evm_mine', []);
     const { getFinalityDepth } = target.adapter;
+    const depository = Object.getOwnPropertyDescriptor(source.adapter, 'depository')!;
     const { provider } = source.adapter;
     const { getLogs } = provider;
     target.adapter.getFinalityDepth = () => awaited.depth;
     if (row.proofBroken) provider.getLogs = async filter => (await getLogs.call(provider, filter)).map(log =>
       ({ ...log, data: `${log.data.slice(0, -2)}${log.data.endsWith('00') ? '01' : '00'}` }) as never);
     if (row.sourceSilent) silent.process.kill('SIGSTOP');
+    // A call that names no block may reach a node that knows nothing yet.
+    if (row.sourceBalanced) Object.defineProperty(source.adapter, 'depository', { configurable: true, value: source.adapter.depository.connect(
+      { provider, call: (tx: { blockTag?: unknown }) => provider.call({ ...tx, blockTag: tx.blockTag ?? empty } as never) } as never) });
     if (row.targetSilent) target.adapter.readSolidRevealSlot = () => Promise.reject(new Error('SILENT'));
     try {
       if (row.looked !== false && !row.earlierDispute) await Promise.race([row.sourceSilent || row.sourceBehind ? carryDueReveals(user.env, user.due) : lookAt(user.env, user.due), ...row.sourceSilent ? [Bun.sleep(300)] : []]);
@@ -458,6 +463,7 @@ describe('the end of a Target dispute never overtakes the fill that pays this us
     } finally {
       silent.process.kill('SIGCONT');
       provider.getLogs = getLogs;
+      Object.defineProperty(source.adapter, 'depository', depository);
       delete target.adapter.readSolidRevealSlot;
       target.adapter.getFinalityDepth = getFinalityDepth;
     }
@@ -598,6 +604,9 @@ describe('a Runtime carries the reveals of its own users to the second chain', (
     const elsewhere = { ...unknown.route.source, jurisdiction: `stack:4040:0x${'40'.repeat(20)}` };
     unknown.store({ source: elsewhere });
     for (const swap of [stuck, quick]) await swap.disclose(0x7000);
+    // Only what is final is copied, and the adapter gives a chain that it does not know twelve blocks for that.
+    const { getFinalityDepth } = silent.adapter;
+    silent.adapter.getFinalityDepth = () => 0;
     silent.process.kill('SIGSTOP');
     try {
       const pass = carryDueReveals(user.env, user.due);
@@ -607,6 +616,7 @@ describe('a Runtime carries the reveals of its own users to the second chain', (
       await pass;
     } finally {
       silent.process.kill('SIGCONT');
+      silent.adapter.getFinalityDepth = getFinalityDepth;
     }
     expect(await stuck.paid()).toBe(0x7000);
     expect(await user.transactions()).toBe(2);

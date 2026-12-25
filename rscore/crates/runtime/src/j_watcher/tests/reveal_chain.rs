@@ -24,6 +24,8 @@ pub(super) struct RevealChain {
     shown: BTreeMap<Word, u64>,
     /// How many of the last blocks a TRON node does not call solid yet.
     unsolid: u64,
+    /// A call that names no block is answered by a node that is far behind.
+    is_behind: bool,
 }
 
 impl FakeRpcServer {
@@ -84,6 +86,10 @@ impl FakeRpcServer {
             chain.reveals.unsolid = blocks;
             Keccak256::digest((chain.head - 1).to_be_bytes()).into()
         })
+    }
+
+    pub(crate) fn answer_calls_from_an_older_node(&self) {
+        self.mutate(|chain| chain.reveals.is_behind = true);
     }
 
     pub(crate) fn set_time(&self, seconds: Option<u64>) {
@@ -256,12 +262,19 @@ pub(super) fn answer(chain: &mut FakeChain, method: &str, params: &Value) -> Opt
         "eth_call" => {
             let data = params[0]["data"].as_str().expect("call data");
             let data = hex::decode(data.trim_start_matches("0x")).expect("call hex");
+            // Without a block another node behind the same address may answer.
+            let at = safe_u64(&params[1], "block").unwrap_or(match chain.reveals.is_behind {
+                true => 0,
+                false => chain.head,
+            });
             let slot = |name| {
                 let tokens = arguments(name, &data)?;
                 let ladder = word(&tokens[0]);
                 Some(match chain.reveals.shown.get(&ladder) {
                     Some(ratio) => (*ratio, chain.head + 1),
-                    None => slot_of(chain, ladder),
+                    None => Some(slot_of(chain, ladder))
+                        .filter(|(_, block)| *block <= at)
+                        .unwrap_or_default(),
                 })
             };
             let value = slot("hashLadderReveals").map(|(ratio, _)| ratio);
@@ -271,7 +284,6 @@ pub(super) fn answer(chain: &mut FakeChain, method: &str, params: &Value) -> Opt
                 None => registration(&data).map(|_| Vec::new())?,
             };
             assert_eq!(params[0]["to"], chain.depository);
-            assert_eq!(params[1], "latest");
             Some(json!(hex_text(&answer)))
         }
         "eth_getLogs" => {

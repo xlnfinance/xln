@@ -99,13 +99,13 @@ impl Case {
         self
     }
 
-    fn with_pull(self) -> Self {
+    fn with_pull(self, is_source: bool) -> Self {
         self.with_clause(
             Vec::new(),
             vec![Token::Tuple(vec![
                 Token::Uint(0.into()),
                 amount(1),
-                Token::Bool(true),
+                Token::Bool(is_source),
                 Token::FixedBytes(vec![0x41; 32]),
                 Token::FixedBytes(vec![0x42; 32]),
             ])],
@@ -775,7 +775,7 @@ fn repeated_pull_starts_share_one_kernel_broadcast_or_wait_for_the_receipt() {
     }
     for (pending, manual) in [(false, false), (true, false), (false, true)] {
         let mut case = Case::new(1_000)
-            .with_pull()
+            .with_pull(true)
             .peer_signed(1, false)
             .preparing(ready());
         let mut lane = JBatchState::default();
@@ -882,7 +882,7 @@ fn start_takes_the_proof_that_follows_a_signed_settlement() {
 fn pull_start_joins_a_busy_draft_and_asks_the_active_leader_to_send_it() {
     let busy = || {
         let mut case = Case::new(1_000)
-            .with_pull()
+            .with_pull(true)
             .peer_signed(1, false)
             .preparing(ready());
         let mut lane = JBatchState::default();
@@ -974,9 +974,45 @@ fn a_body_the_chain_chose_and_we_never_committed_waits_for_its_holder() {
     assert_eq!(case.messages(), [expected]);
 }
 
+/// The other way into a batch: `an_end_that_reads_a_target_pull_enters_no_batch_before_its_day`.
+#[test]
+fn nobody_asks_for_an_end_that_reads_a_target_pull_before_its_day() {
+    let shared: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../fixtures/dispute-end-awaits-reveal-v1.json"
+    ))
+    .unwrap();
+    let row = &shared["queuedEnd"];
+    let at = |name: &str| {
+        row.pointer(name)
+            .and_then(serde_json::Value::as_u64)
+            .unwrap()
+    };
+    for (started_by_us, asked) in [
+        (false, "/startedByHub/asked"),
+        (true, "/startedByUser/asked"),
+    ] {
+        for (now, queued) in [
+            (at("/carryAfter") + 1, 0),
+            (at(asked) - 1, 0),
+            (at(asked), 1),
+        ] {
+            let mut case = Case::new(now * 1_000).with_pull(false);
+            let hash = case.body_hash();
+            case = case.disputed(started_by_us, 7, hash, at("/timeout"));
+            case.set_active(
+                "disputeStartTimestamp",
+                number(at("/start"), "test").unwrap(),
+            );
+            case.finalize().expect("an answer");
+            let count = case.batch().dispute_finalizations.len();
+            assert_eq!(count, queued, "{asked} at {now}: {:?}", case.messages());
+        }
+    }
+}
+
 #[test]
 fn an_unregistered_pull_counter_never_finalizes() {
-    let mut case = Case::new(86_402_000).with_pull().peer_signed(8, false);
+    let mut case = Case::new(86_402_000).with_pull(true).peer_signed(8, false);
     let hash = case.body_hash();
     case = case.disputed(false, 7, hash, 100);
     case.set_active("disputeStartTimestamp", number(1, "test").unwrap());

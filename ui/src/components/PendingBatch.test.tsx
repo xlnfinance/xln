@@ -127,6 +127,7 @@ test('a missing fee names the coin of the network, the amount, the reason and th
   // The end of a dispute that waits for the result of a swap did not fail, and the text says what holds the J-batch.
   const waits = render(1, 'batch', { failure: { ...failure, message: 'RSCORE_J_RPC:DISPUTE_FINALIZATION_AWAITING_OWN_REVEAL:swap' } });
   expect(waits).toContain('The whole J-batch waits');
+  // The words of `ErrorText` for this code (frontend/src/lib/utils/ui/walletError.ts).
   expect(waits).toContain('so its end waits');
   expect(waits).toContain('sign again: that step then goes first');
   expect(waits).not.toContain('did not go through');

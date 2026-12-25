@@ -20,7 +20,9 @@ import { createEntityFrameCandidateState } from '../../../../entity/state-clone'
 import type { EntityState } from '../../../../entity/types';
 import type { RuntimeReplica } from '../../../../runtime/types';
 import type { EntityTx } from '../../../../types/entity-tx';
+import { crossJCarryAfter } from '../../../../extensions/cross-j/deadlines';
 import { signEntityHashes } from '../../../../hanko/signing';
+import awaitedReveals from '../../../../../rscore/fixtures/dispute-end-awaits-reveal-v1.json';
 import {
   addReplica,
   addr,
@@ -335,6 +337,54 @@ describe('two-validator replay uses Entity-certified jurisdiction height', () =>
       exitEnv,
     );
     expect(broadcastResult.jOutputs).toHaveLength(1);
+  });
+
+  // An end on its way when the window of the first chain closes would keep the copy of the fill behind its nonce.
+  for (const startedByLeft of [false, true]) test(`shared with Rust: an end that reads a Target Pull enters no batch before its day, started by ${startedByLeft ? 'us' : 'the hub'}`, async () => {
+    const { start, timeout, leftResponseSeconds, rightResponseSeconds, carryAfter, ...ends } = awaitedReveals.queuedEnd;
+    const { asked, exit } = startedByLeft ? ends.startedByUser : ends.startedByHub;
+    expect([crossJCarryAfter(start), carryAfter < Math.min(asked, exit)]).toEqual([carryAfter, true]);
+    const env = envAt(1);
+    const signer = registerTestSigner(env, 'target-pull-end');
+    const state = makeState(entityId, signer, jurisdiction, counterpartyId);
+    Object.assign(state, { crontabState: initCrontab(), lastFinalizedJHeight: 0, timestamp: start * 1_000 });
+    addReplica(env, state, signer);
+    const account = openWritableEntityAccounts(state).getForWrite(counterpartyId)!;
+    account.state.disputeConfig = { leftResponseSeconds, rightResponseSeconds };
+    account.state.pulls = PersistentAccountStateMap.fromEntries('pulls', [['pull', {
+      pullId: 'pull', tokenId: 1, amount: 1n, fullHash: `0x${'cd'.repeat(32)}`, partialRoot: `0x${'ef'.repeat(32)}`,
+      crossJurisdiction: { orderId: 'order', routeHash: `0x${'12'.repeat(32)}`, leg: 'target' }, createdHeight: 1, createdTimestamp: 1,
+    }]]);
+    const { proofBodyHash, proofBodyStruct } = buildAccountProofBody(account, addr('99'));
+    const [sender, counterentity] = startedByLeft ? [entityId, counterpartyId] : [counterpartyId, entityId];
+    const disputed = async () => (await applyJEventRange(createEntityFrameCandidateState(state), {
+      from: signer, jurisdictionRef: 'ethereum', observedAt: 1, blockNumber: 1, blockHash: ZeroHash,
+      event: { type: 'DisputeStarted', data: {
+        sender, counterentity, nonce: '1', proposerIsLeft: true, proofbodyHash: proofBodyHash, initialProofbody: proofBodyStruct,
+        watchSeed: proofBodyStruct.watchSeed, starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofbodyHash: ZeroHash,
+        disputeStartTimestamp: start, disputeTimeout: timeout, leftResponseSeconds, rightResponseSeconds,
+      } },
+    }, env)).newState;
+    const known = await disputed();
+    const askAt = async (seconds: number) => {
+      const next = createEntityFrameCandidateState(known);
+      next.timestamp = seconds * 1_000;
+      const { newState } = await handleDisputeFinalize(next, { type: 'disputeFinalize', data: { counterpartyEntityId: counterpartyId } }, env);
+      return newState.jBatchState?.batch.disputeFinalizations.length ?? 0;
+    };
+    expect([await askAt(carryAfter), await askAt(asked - 1), await askAt(asked)]).toEqual([0, 0, 1]);
+
+    // Our state is behind this body, so its exit is in the draft from the first day on. A signature takes all but that.
+    openWritableEntityAccounts(state).getForWrite(counterpartyId)!.state.pulls = PersistentAccountStateMap.fromEntries('pulls', []);
+    const behind = await disputed();
+    expect(behind.jBatchState?.batch.disputeFinalizations).toMatchObject([{ submitNotBeforeTimestamp: exit }]);
+    const signAt = async (seconds: number) => {
+      const next = createEntityFrameCandidateState(behind);
+      next.timestamp = seconds * 1_000;
+      const { newState } = await handleJBroadcast(next, { type: 'j_broadcast', data: {} }, env);
+      return newState.jBatchState?.sentBatch?.batch.disputeFinalizations.length ?? 0;
+    };
+    expect([await signAt(carryAfter), await signAt(carryAfter + 1), await signAt(exit - 1), await signAt(exit)]).toEqual([0, 0, 0, 1]);
   });
 
   test('boundary Pull window near MAX_SAFE_INTEGER clamps wake target instead of halting runtime', async () => {
