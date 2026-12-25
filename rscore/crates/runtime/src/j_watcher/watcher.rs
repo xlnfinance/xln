@@ -8,7 +8,7 @@ use super::abi::{
 };
 use super::receipt::{block_height, fixed_hex, safe_u64, validate_block, validate_receipts};
 use super::types::{
-    FinalizedWatcherCursor, JWatcherConfig, JWatcherError, JWatcherPoll, JsonRpc, RpcBlock,
+    FinalizedWatcherCursor, JWatcherConfig, JWatcherError, JWatcherPoll, JsonRpc, RpcBlock, RpcLog,
     RpcReceipt,
 };
 use serde_json::json;
@@ -76,7 +76,7 @@ pub(crate) fn reconcile_recovery_frontier(
 }
 
 /// Rebuild the cache lost between Entity certification and shared-cursor fsync.
-/// Authenticate every receipt and link bounded pages to the certified Entity
+/// Authenticate reported events and link bounded pages to the certified Entity
 /// anchor before returning any cache or publishing a cursor. Old events are
 /// remembered but never resolved/delivered, including hash-only finalizations.
 pub(crate) fn recover_dispute_references(
@@ -98,9 +98,8 @@ pub(crate) fn recover_dispute_references(
     let mut result = anchor.clone();
     result.dispute_references = result.dispute_references.through(anchor.scanned_through);
     // A fresh storage anchor with no referenced active starts reads zero receipt
-    // blocks. Otherwise N = max(0, anchor - max(durable+1, earliest_start) + 1),
-    // P = ceil(N/256): <= 2(N+P)+2 header reads and all transactions' receipts
-    // in those N blocks; reconciliation adds at most two header reads.
+    // blocks. On EVM read the index for each page, fencing only event blocks
+    // and boundaries. Native TRON still needs all solidified receipts.
     // The deployment floor is used only by lazy hash-bound reference refill.
     let Some(start) = earliest_start else {
         return Ok(result);
@@ -208,8 +207,97 @@ fn read_receipt(rpc: &impl JsonRpc, tx_hash: &str) -> Result<RpcReceipt, JWatche
     serde_json::from_value(value).map_err(|error| JWatcherError::RpcResponse(error.to_string()))
 }
 
-fn read_blocks(rpc: &impl JsonRpc, from: u64, to: u64) -> Result<Vec<RpcBlock>, JWatcherError> {
-    (from..=to).map(|height| read_block(rpc, height)).collect()
+type Index = BTreeMap<u64, Vec<RpcLog>>;
+
+fn event_index(
+    rpc: &impl JsonRpc,
+    config: &JWatcherConfig,
+    from: u64,
+    to: u64,
+) -> Result<Index, JWatcherError> {
+    let mut queries = vec![json!({
+        "fromBlock":block_parameter(from), "toBlock":block_parameter(to),
+        "address":[hex(&config.depository_address),hex(&config.entity_provider_address)]
+    })];
+    if !config.external_wallets.is_empty() && !config.erc20_tokens.is_empty() {
+        let owners = wallet_topics(config);
+        let tokens = config
+            .erc20_tokens
+            .keys()
+            .map(|v| hex(v))
+            .collect::<Vec<_>>();
+        for topics in [json!([null, owners]), json!([null, null, owners])] {
+            queries.push(
+                json!({"fromBlock":block_parameter(from),"toBlock":block_parameter(to),
+                "address":tokens, "topics":topics}),
+            );
+        }
+    }
+    let mut index = Index::new();
+    let mut seen = BTreeSet::new();
+    for query in queries {
+        let response = rpc.call("eth_getLogs", json!([query]))?;
+        let logs: Vec<RpcLog> = serde_json::from_value(response)
+            .map_err(|error| JWatcherError::RpcResponse(error.to_string()))?;
+        let mut page = BTreeSet::new();
+        for log in logs {
+            let height = safe_u64(&log.block_number, "blockNumber")?;
+            let key = super::tron::log_key(&log)?;
+            if !(from..=to).contains(&height) || !page.insert(key.clone()) {
+                return Err(JWatcherError::RangeChanged(height));
+            }
+            if seen.insert(key) {
+                index.entry(height).or_default().push(log);
+            }
+        }
+    }
+    Ok(index)
+}
+
+fn wallet_topics(config: &JWatcherConfig) -> BTreeSet<String> {
+    config
+        .external_wallets
+        .iter()
+        .map(|wallet| {
+            let mut word = [0; 32];
+            word[12..].copy_from_slice(&wallet.owner);
+            hex(&word)
+        })
+        .collect()
+}
+
+fn check_indexed_block(
+    config: &JWatcherConfig,
+    receipts: &[RpcReceipt],
+    indexed: &[RpcLog],
+) -> Result<(), JWatcherError> {
+    let owners = wallet_topics(config);
+    let mut expected = Vec::new();
+    for log in receipts.iter().flat_map(|receipt| &receipt.logs) {
+        let address = fixed_hex::<20>(&log.address, "address")?;
+        if address == config.depository_address
+            || address == config.entity_provider_address
+            || (config.erc20_tokens.contains_key(&address)
+                && log
+                    .topics
+                    .iter()
+                    .skip(1)
+                    .take(2)
+                    .any(|t| owners.contains(&t.to_lowercase())))
+        {
+            expected.push(super::tron::log_key(log)?);
+        }
+    }
+    let mut actual = indexed
+        .iter()
+        .map(super::tron::log_key)
+        .collect::<Result<Vec<_>, _>>()?;
+    actual.sort();
+    expected.sort();
+    if expected != actual {
+        return Err(JWatcherError::Rpc("LOG_INDEX_MISMATCH".into()));
+    }
+    Ok(())
 }
 
 fn range_anchor(from: u64) -> u64 {
@@ -225,12 +313,35 @@ fn read_and_authenticate_range(
     parent_finalized: bool,
 ) -> Result<JWatcherPoll, JWatcherError> {
     let anchor = range_anchor(from);
-    let before = read_blocks(rpc, anchor, to)?;
-    assert_contiguous(&before)?;
+    let fence = read_block(rpc, to)?;
+    let index = if rpc.tron_rpc_attested() {
+        None
+    } else {
+        Some(event_index(rpc, config, from, to)?)
+    };
+    let heights = match &index {
+        None => (anchor..=to).collect::<BTreeSet<_>>(),
+        Some(events) => events.keys().copied().chain([anchor, to]).collect(),
+    };
+    let mut before = Vec::new();
+    for &height in &heights {
+        if height < to {
+            before.push(read_block(rpc, height)?);
+        }
+    }
+    before.push(fence);
     assert_cursor_anchor(cursor, before.first(), parent_finalized)?;
+    for pair in before.windows(2) {
+        if block_height(&pair[0])? + 1 == block_height(&pair[1])? {
+            assert_contiguous(pair)?;
+        }
+    }
     let mut references = cursor.dispute_references.clone();
-    let batches = authenticate_blocks(rpc, config, &before, from, &mut references)?;
-    let after = read_blocks(rpc, anchor, to)?;
+    let batches = authenticate_blocks(rpc, config, &before, index.as_ref(), from, &mut references)?;
+    let after = heights
+        .into_iter()
+        .map(|height| read_block(rpc, height))
+        .collect::<Result<Vec<_>, _>>()?;
     assert_exact_range(&before, &after)?;
     let tip = before.last().ok_or(JWatcherError::BlockMissing(to))?;
     Ok(JWatcherPoll {
@@ -247,12 +358,15 @@ fn authenticate_blocks(
     rpc: &impl JsonRpc,
     config: &JWatcherConfig,
     blocks: &[RpcBlock],
+    index: Option<&Index>,
     from: u64,
     references: &mut DisputeReferences,
 ) -> Result<Vec<FinalizedJEventBatch>, JWatcherError> {
     let mut batches = Vec::new();
     for block in blocks {
-        if block_height(block)? < from {
+        let height = block_height(block)?;
+        let indexed = index.and_then(|events| events.get(&height));
+        if height < from || (index.is_some() && indexed.is_none()) {
             continue;
         }
         let receipts = if rpc.tron_rpc_attested() {
@@ -264,6 +378,9 @@ fn authenticate_blocks(
                 .map(|hash| read_receipt(rpc, hash))
                 .collect::<Result<Vec<_>, _>>()?;
             validate_receipts(block, &mut receipts)?;
+            if let Some(events) = indexed {
+                check_indexed_block(config, &receipts, events)?;
+            }
             receipts
         };
         super::dispute_reference::read_history(config, &receipts, references)?;

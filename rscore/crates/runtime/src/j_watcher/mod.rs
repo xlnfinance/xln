@@ -1,9 +1,10 @@
 //! Authenticated finalized-J observation for the native Runtime.
 //!
-//! Ethereum reconstructs the complete ordered receipt set and verifies the
+//! On EVM the selected RPC indexes discover event heights. At each hit the
+//! watcher reconstructs the complete ordered receipt set and verifies the
 //! EIP-2718 receipt trie root. Committed native TRON policy instead binds the
 //! SolidityNode head and cross-checks complete receipts against `eth_getLogs`.
-//! Both fence the exact block range before and after the read, and only then turn
+//! Both fence the observed blocks before and after the read, and only then turn
 //! the full canonical contract-event catalog into typed Entity ingress. The
 //! caller commits the returned cursor in the same Runtime WAL frame as the
 //! generated ingress.

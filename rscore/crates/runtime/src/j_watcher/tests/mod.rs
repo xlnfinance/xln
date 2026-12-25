@@ -322,9 +322,32 @@ fn read_http_body(stream: &mut TcpStream) -> std::io::Result<Option<Vec<u8>>> {
     Ok(Some(bytes[header_end..header_end + length].to_vec()))
 }
 
+fn indexed_logs<'a>(receipts: impl Iterator<Item = &'a Value>, filter: &Value) -> Value {
+    let height = |value| receipt::safe_u64(value, "height").expect("fixture height");
+    let span = height(&filter["fromBlock"])..=height(&filter["toBlock"]);
+    let addresses = filter["address"].as_array().expect("watch addresses");
+    let logs = receipts.flat_map(|receipt| receipt["logs"].as_array().expect("receipt logs"));
+    json!(
+        logs.filter(|log| span.contains(&height(&log["blockNumber"]))
+            && addresses.contains(&log["address"])
+            && filter["topics"]
+                .as_array()
+                .is_none_or(|topics| topics.iter().enumerate().all(|(i, topic)| {
+                    topic.is_null()
+                        || topic
+                            .as_array()
+                            .is_some_and(|choices| choices.contains(&log["topics"][i]))
+                })))
+        .collect::<Vec<_>>()
+    )
+}
+
 fn rpc_result(chain: &FakeChain, request: &Value) -> Value {
     if let Some(result) = chain.rpc_overrides.get(request["method"].as_str().unwrap()) {
         return result.clone();
+    }
+    if request["method"] == "eth_getLogs" {
+        return indexed_logs(chain.receipts.values(), &request["params"][0]);
     }
     match request["method"].as_str().expect("rpc method") {
         "eth_sendRawTransaction" => {
