@@ -41,9 +41,9 @@ const getFrameEvents = (env: RuntimeReplica): FrameLogEntry[] => {
   return env.infrastructure.frameEvents;
 };
 
-/** Read a detached copy so callers cannot mutate the active frame buffer. */
+/** Read a detached array view of frame entries (entries are cloned once on append). */
 export const readRuntimeFrameEvents = (env: RuntimeReplica): FrameLogEntry[] =>
-  structuredClone(getFrameEvents(env));
+  getFrameEvents(env).slice();
 
 /**
  * Peers cause warnings and errors, and only a commit empties the two buffers that hold them. A quiet hub commits
@@ -144,11 +144,14 @@ const appendFrameLog = (
   cleanLevel: string,
 ): void => {
   const logState = getLogState(env);
-  getFrameEvents(env).push(structuredClone({
+  // One clone at ingestion so downstream commit, metrics, and disposable activity
+  // view share immutable entries without 5x per-frame structuredClone churn (P0-4).
+  const cloned = structuredClone({
     id: logState.nextId++,
     timestamp: env.state.timestamp,
     ...entry,
-  }));
+  });
+  getFrameEvents(env).push(Object.freeze(cloned));
   addCleanLog(env, cleanLevel, entry.message);
 };
 

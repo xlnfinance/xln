@@ -1403,8 +1403,15 @@ const scheduleDisposableActivityView = (
   options: StorageFrameSaveOptions,
   frame: RuntimeFramePlan,
 ): void => {
-  const events = structuredClone(frame.frameLogs);
-  const height = frame.record.height;
+  // Pass only compact metadata (never full multi-MB frame.record/runtimeInput)
+  // so lag behind WAL commits cannot pin gigabytes in queued closures (P0-4).
+  const frameRef = {
+    height: frame.record.height,
+    timestamp: frame.record.timestamp,
+    ...(frame.record.frameHash === undefined ? {} : { frameHash: frame.record.frameHash }),
+  };
+  const events = frame.frameLogs;
+  const height = frameRef.height;
   const recordFailure = (message: string): void => {
     options.env.infrastructure ??= {};
     const failure = options.env.infrastructure.runtimeActivityViewFailure;
@@ -1412,14 +1419,17 @@ const scheduleDisposableActivityView = (
       options.env.infrastructure.runtimeActivityViewFailure = { height, message };
     }
   };
-  void appendRuntimeActivityViewFrame(options.env, frame.record, events).then(outcome => {
-    if (outcome === 'gap') {
-      // The append runs after the WAL commit and is not awaited, so a restart
-      // can lose the last one. The view is then behind the WAL, which is not a
-      // write failure: the next history read rebuilds it from the WAL.
+  void appendRuntimeActivityViewFrame(options.env, frameRef, events).then(outcome => {
+    if (outcome === 'gap' || outcome === 'dropped') {
       const alreadyBehind = options.env.infrastructure?.runtimeActivityViewFailure !== undefined;
-      recordFailure(`RUNTIME_ACTIVITY_VIEW_GAP:height=${height}`);
-      if (!alreadyBehind) storageLog.info('activity_view.behind_wal', { height });
+      recordFailure(
+        outcome === 'dropped'
+          ? `RUNTIME_ACTIVITY_VIEW_DROPPED:height=${height}`
+          : `RUNTIME_ACTIVITY_VIEW_GAP:height=${height}`,
+      );
+      if (!alreadyBehind) {
+        storageLog.info(outcome === 'dropped' ? 'activity_view.queue_saturated' : 'activity_view.behind_wal', { height });
+      }
       return;
     }
     const failure = options.env.infrastructure?.runtimeActivityViewFailure;

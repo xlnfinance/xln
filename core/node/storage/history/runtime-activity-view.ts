@@ -17,6 +17,17 @@ const VIEW_SCHEMA_VERSION = 1;
 const KEY_VIEW_HEAD = Buffer.from([0x00]);
 const KEY_FRAME_MARKER = 0x01;
 const KEY_FRAME_EVENT = 0x02;
+// Bound disposable `-history-views` queue depth and disk footprint (P0-4 / P0-5a).
+// Authoritative WAL history stays 100% intact; queries repair on demand.
+const MAX_PENDING_ACTIVITY_FRAMES = 64;
+const MAX_ACTIVITY_VIEW_FRAMES = 10_000;
+const ACTIVITY_VIEW_PRUNE_INTERVAL = 500;
+
+export type RuntimeActivityFrameRef = Readonly<{
+  height: number;
+  timestamp: number;
+  frameHash?: string;
+}>;
 
 export type RuntimeActivityViewHead = Readonly<{
   schemaVersion: 1;
@@ -39,6 +50,7 @@ type ActivityViewHandle = Readonly<{
 
 const handles = new Map<string, ActivityViewHandle>();
 const operationTails = new Map<string, Promise<void>>();
+const pendingCounts = new Map<string, number>();
 const repairFlights = new Map<string, Promise<void>>();
 const closingPaths = new Set<string>();
 
@@ -190,11 +202,11 @@ const readRuntimeActivityViewHead = async (db: Level<Buffer, Buffer>): Promise<R
   return value === null ? null : validateHead(value);
 };
 
-const deterministicEvents = (frame: RuntimeFrame, events: readonly FrameLogEntry[]): FrameLogEntry[] =>
+const deterministicEvents = (frame: RuntimeActivityFrameRef, events: readonly FrameLogEntry[]): FrameLogEntry[] =>
   events
     .filter(event => event.level === 'info' && event.category === 'system')
     .map((event, ordinal) => ({
-      ...structuredClone(event),
+      ...event,
       id: ordinal,
       timestamp: frame.timestamp,
     }));
@@ -205,9 +217,31 @@ const assertBounded = (value: Buffer, code: string): void => {
   }
 };
 
+const pruneOldActivityFrames = async (
+  db: Level<Buffer, Buffer>,
+  throughHeight: number,
+  latestHeight: number,
+): Promise<void> => {
+  const markerEnd = heightKey(KEY_FRAME_MARKER, throughHeight + 1);
+  const eventEnd = eventKey(throughHeight + 1, 0);
+  const batch = db.batch();
+  for await (const key of db.keys({ gte: Buffer.from([KEY_FRAME_MARKER]), lt: markerEnd })) batch.del(key);
+  for await (const key of db.keys({ gte: Buffer.from([KEY_FRAME_EVENT]), lt: eventEnd })) batch.del(key);
+  batch.put(
+    KEY_VIEW_HEAD,
+    encodeBuffer({
+      schemaVersion: VIEW_SCHEMA_VERSION,
+      latestHeight,
+      availableFromHeight: throughHeight + 1,
+      unavailableThroughHeight: throughHeight,
+    } satisfies RuntimeActivityViewHead),
+  );
+  await batch.write();
+};
+
 const appendFrame = async (
   db: Level<Buffer, Buffer>,
-  frame: RuntimeFrame,
+  frame: RuntimeActivityFrameRef,
   sourceEvents: readonly FrameLogEntry[],
 ): Promise<'written' | 'idempotent' | 'gap'> => {
   if (!frame.frameHash) throw new Error(`RUNTIME_ACTIVITY_VIEW_FRAME_HASH_MISSING:${frame.height}`);
@@ -246,14 +280,28 @@ const appendFrame = async (
     } satisfies RuntimeActivityViewHead),
   );
   await batch.write();
+  const availableFrom = head?.availableFromHeight || frame.height;
+  if (frame.height % ACTIVITY_VIEW_PRUNE_INTERVAL === 0 && frame.height - availableFrom >= MAX_ACTIVITY_VIEW_FRAMES) {
+    await pruneOldActivityFrames(db, frame.height - MAX_ACTIVITY_VIEW_FRAMES, frame.height);
+  }
   return 'written';
 };
 
 export const appendRuntimeActivityViewFrame = (
   env: RuntimeReplica,
-  frame: RuntimeFrame,
+  frame: RuntimeActivityFrameRef,
   events: readonly FrameLogEntry[],
-): Promise<'written' | 'idempotent' | 'gap'> => withRuntimeActivityViewLock(env, db => appendFrame(db, frame, events));
+): Promise<'written' | 'idempotent' | 'gap' | 'dropped'> => {
+  const path = resolveRuntimeActivityViewPath(env);
+  const queued = pendingCounts.get(path) ?? 0;
+  if (queued >= MAX_PENDING_ACTIVITY_FRAMES) return Promise.resolve('dropped');
+  pendingCounts.set(path, queued + 1);
+  return withRuntimeActivityViewLock(env, db => appendFrame(db, frame, events)).finally(() => {
+    const next = (pendingCounts.get(path) ?? 1) - 1;
+    if (next <= 0) pendingCounts.delete(path);
+    else pendingCounts.set(path, next);
+  });
+};
 
 const resetAtFloor = async (db: Level<Buffer, Buffer>, unavailableThroughHeight: number): Promise<void> => {
   const floor = requireBoundaryInteger(unavailableThroughHeight, 'RUNTIME_ACTIVITY_VIEW_RESET_FLOOR_INVALID');
