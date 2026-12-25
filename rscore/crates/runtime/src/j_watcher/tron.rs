@@ -112,14 +112,44 @@ pub(super) fn check_block_logs(
     check_logs(receipts, &logs, &addresses)
 }
 
-/// One word that a view function returns in the solidified state. The addresses are "0x" text, the parameter is not.
+/// How TRON names a block in a transaction: the last two bytes of its height and eight bytes of its hash.
+#[derive(Clone, Copy)]
+pub(crate) struct NamedBlock {
+    height: [u8; 2],
+    hash: [u8; 8],
+}
+
+impl NamedBlock {
+    fn read(raw: &serde_json::Value) -> Option<Self> {
+        let bytes = |name: &str| hex::decode(raw[name].as_str()?).ok();
+        Some(Self {
+            height: bytes("ref_block_bytes")?.try_into().ok()?,
+            hash: bytes("ref_block_hash")?.try_into().ok()?,
+        })
+    }
+
+    pub(crate) fn height(self, near: u64) -> u64 {
+        let near_end = near.to_be_bytes();
+        let ahead = u16::from_be_bytes(self.height)
+            .wrapping_sub(u16::from_be_bytes([near_end[6], near_end[7]]));
+        near.saturating_add_signed(i16::from_be_bytes(ahead.to_be_bytes()).into())
+    }
+
+    pub(crate) fn is_hash(self, block_hash: &serde_json::Value) -> bool {
+        let hash = block_hash.as_str().and_then(|text| text.get(18..34));
+        hash.is_some_and(|hash| hash == hex::encode(self.hash))
+    }
+}
+
+/// One word that a view function returns in the solidified state, and the block of that state: the node builds the call
+/// as a transaction on top of it. The addresses are "0x" text, the parameter is not.
 pub(crate) fn solid_word(
     rpc: &impl super::JsonRpc,
     owner: &str,
     to: &str,
     selector: &str,
     parameter: &str,
-) -> Result<serde_json::Value, JWatcherError> {
+) -> Result<(serde_json::Value, Option<NamedBlock>), JWatcherError> {
     let result = rpc.tron_solidity_call(
         "triggerconstantcontract",
         serde_json::json!({
@@ -134,7 +164,10 @@ pub(crate) fn solid_word(
     }
     let word = result["constant_result"][0].as_str();
     word.filter(|word| word.len() == 64 && word.bytes().all(|byte| byte.is_ascii_hexdigit()))
-        .map(|word| serde_json::json!(format!("0x{word}")))
+        .map(|word| {
+            let block = NamedBlock::read(&result["transaction"]["raw_data"]);
+            (serde_json::json!(format!("0x{word}")), block)
+        })
         .ok_or_else(|| JWatcherError::RpcResponse("TRON_SOLIDITY_WORD".into()))
 }
 

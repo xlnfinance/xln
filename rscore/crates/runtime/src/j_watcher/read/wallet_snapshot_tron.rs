@@ -54,6 +54,7 @@ pub(super) fn token(
         _ => return Err(error(500, "EXTERNAL_WALLET_SNAPSHOT_SELECTOR")),
     };
     crate::j_watcher::tron::solid_word(rpc, owner, to, selector, &data[10..])
+        .map(|(word, _)| word)
         .map_err(|e| error(500, format!("EXTERNAL_WALLET_SNAPSHOT_SOLIDITY:{e}")))
 }
 

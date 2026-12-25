@@ -152,7 +152,7 @@ const reviews: readonly Review[] = [
   // A refused invitation changes nothing: every check runs before the join becomes a Runtime input.
   ['registration/entity-creation/board-invitation.ts', 'drop', 'registration/board-invitation', '17/082c522228e47754'],
   // The order waits for its next attempt, and with it the end of its own dispute. A request for that end is refused.
-  ['registration/reveal-carrier.ts', 'defer', 'cross-j/swap/lifecycle/cross-jurisdiction-reveal-carrier', '8/d6f7257db45e7a93'],
+  ['registration/reveal-carrier.ts', 'defer', 'cross-j/swap/lifecycle/cross-jurisdiction-reveal-carrier', '9/ac013a7a16b5182e'],
   ['registration/numbered/numbered-registration-codec.ts', 'drop/fatal',
     'registration/numbered/numbered-registration-intent', '27/b006ed007209b38b'],
   ['registration/numbered/numbered-registration-replacement.ts', 'fatal',

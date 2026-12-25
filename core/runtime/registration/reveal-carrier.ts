@@ -38,9 +38,9 @@ import type { RuntimeReplica } from '../types';
  *   which has the window of its own dispute, and never for a slot, which claims with other windows can share.
  * - Before the Source window of the claim is over the answer is no. A Target Pull pays a day later at the earliest
  *   (ClauseEvaluator.applyPull), and a state without one may close at once.
- * - An end that reads a Target Pull enters no batch before that later day: every end is queued with its first second
- *   (`submitNotBeforeTimestamp`), and `nextBroadcast` leaves it in the draft until then. So none can be on its way when
- *   the window closes.
+ * - An end that reads a Target Pull is never broadcast before that later day: it can wait in the draft, but it has its
+ *   first second (`submitNotBeforeTimestamp`), and `nextBroadcast` leaves it there until then. So none can be on its way
+ *   when the window closes.
  * - After it the answer is yes until one look found the fill final: a final Source block of that time shows no higher
  *   ratio than a final Target block. That is a fact about every window before that Source block and never taken back. A
  *   later raise pays the hub nothing there, and a slot never falls (HashLadderRegistry.registerReveal).
@@ -50,9 +50,11 @@ import type { RuntimeReplica } from '../types';
  *   named, a board approved or a batch took before the window was over, and one that a new process finds there. The
  *   person can sign again.
  * - Only the side that is paid waits, and only with this dispute.
- * - A look reads a slot in the block whose time it takes, and a node without that block settles nothing. TRON takes no
- *   block in a call, so there its solidity node says first the time and then the ratio. That address must be one
- *   node: of several, one may be behind the time that another one gave, and its zero would let the end go too early.
+ * - SEND ON ANY EVIDENCE, SETTLE ONLY ON FINAL EVIDENCE. One address can stand for several nodes, and one of them can be
+ *   behind. A copy that was not needed costs a fee, so a ratio that any node shows is enough to send it, and no failed
+ *   read of a final block stops that. An end that goes too early costs the fill, so the answer changes only by ratios
+ *   that belong to a final block whose own time is known: EVM reads the slot in that block, and the solidity node of
+ *   TRON, which takes no block, names the one it answered from.
  * - A route without a hub never enters a State (`route-shape.ts`). Rust holds every end of such an Entity, and here the
  *   look at it throws.
  * - A look needs no key. Only the copy does. One process does not pay again for a copy that may still
@@ -243,49 +245,65 @@ const readHighestReveal = async (
   return highest;
 };
 
+/** On TRON the adapter answers with the solid head of the solidity node, and takes no depth (`rpc-chain-io.ts`, `rpc-finality.ts`). */
 const readFinalHeight = async (adapter: JAdapter): Promise<number> => {
   if (!adapter.getCurrentBlockNumber || !adapter.getFinalityDepth) throw new Error('REVEAL_CARRIER_FINALITY_UNKNOWN');
   return await adapter.getCurrentBlockNumber() - adapter.getFinalityDepth();
 };
 
-type FinalSlot = { height: number; time: number; ratio: number; block: number };
+/** The highest ratio, the block of that raise, and on TRON the block that the answer belongs to. */
+type Slot = { ratio: number; block: number; refBlock?: string | undefined };
 
-/**
- * The last final block, its time, and the highest ratio of this slot in it with the block of that raise. The time is the
- * one of the chain: this machine may be right while its node is days behind and still answers zero. Every read names
- * the block, because one address can stand for several nodes, and one of them may be older than that block.
- */
+/** EVM answers from this block. TRON takes none and answers from the last solid block of that node. */
+const readSlot = async (adapter: JAdapter, ladderHash: string, blockTag: number | 'latest'): Promise<Slot> => {
+  if (adapter.readSolidRevealSlot) return adapter.readSolidRevealSlot(ladderHash);
+  const ratio = Number(await adapter.depository.hashLadderReveals(ladderHash, ethers.MaxUint256, { blockTag }));
+  return { ratio, block: Number(await adapter.depository.hashLadderRevealBlock(ladderHash, { blockTag })) };
+};
+
+/** TRON names a block by the last two bytes of its height and eight bytes of its hash. */
+const namedHeight = (refBlock: string, near: number): number =>
+  near + ((Number.parseInt(refBlock.slice(0, 4), 16) - near) << 16 >> 16);
+
+type FinalSlot = Slot & { height: number; time: number };
+
+/** A slot in a final block, and the time of that block. The clock of this machine says nothing about what a node has seen. */
 const readFinalSlot = async (adapter: JAdapter, ladderHash: string): Promise<FinalSlot> => {
-  const height = await readFinalHeight(adapter);
-  if (height < 0) return { height, time: 0, ratio: 0, block: 0 };
+  const head = await readFinalHeight(adapter);
+  if (head < 0) return { height: head, time: 0, ratio: 0, block: 0 };
+  const slot = await readSlot(adapter, ladderHash, head);
+  const { refBlock } = slot;
+  if (adapter.readSolidRevealSlot && !refBlock) throw new Error('REVEAL_CARRIER_CALL_WITHOUT_BLOCK');
+  const height = refBlock ? namedHeight(refBlock, head) : head;
   const header = await adapter.provider.getBlock(height);
-  if (!header) throw new Error(`REVEAL_CARRIER_BLOCK_UNKNOWN:${height}`);
-  const { timestamp: time } = header;
-  if (adapter.readSolidRevealSlot) return { height, time, ...await adapter.readSolidRevealSlot(ladderHash) };
-  const at = { blockTag: height };
-  const ratio = Number(await adapter.depository.hashLadderReveals(ladderHash, ethers.MaxUint256, at));
-  return { height, time, ratio, block: Number(await adapter.depository.hashLadderRevealBlock(ladderHash, at)) };
+  if (!header || (refBlock && header.hash?.slice(18, 34) !== refBlock.slice(4))) throw new Error(`REVEAL_CARRIER_BLOCK_UNKNOWN:${height}`);
+  return { ...slot, height, time: header.timestamp };
+};
+
+/** Settling: for which Source windows nothing is missing on Target, all that ended before `until`, and the final Source ratio. */
+const readSettled = async (source: JAdapter, target: JAdapter, ladderHash: string): Promise<{ until: number; time: number; ratio: number }> => {
+  const { time, ratio } = await readFinalSlot(source, ladderHash);
+  if (ratio === 0) return { until: time, time, ratio };
+  const copy = await readFinalSlot(target, ladderHash);
+  return { until: ratio <= copy.ratio && copy.block <= copy.height ? time : 0, time, ratio };
 };
 
 /**
  * Whether this transaction may still raise the slot: no block holds it, or none that is final. Native TRON reports the
- * block of a pending one as "0x", which ethers refuses to decode.
+ * block of a pending one as "0x", which ethers refuses to decode. An expired one ends the wait: with its next block the
+ * node checks every pending transaction again, drops that one, and answers null.
  */
-const isOnItsWay = async (adapter: JAdapter, txHash: string, finalHeight: number): Promise<boolean> => {
+const isOnItsWay = async (adapter: JAdapter, txHash: string, { refBlock }: Slot): Promise<boolean> => {
   const provider = adapter.provider as ethers.JsonRpcProvider;
   const transaction = await provider.send('eth_getTransactionByHash', [txHash]) as { blockNumber?: string | null } | null;
   if (!transaction) return false;
   const block = Number(transaction.blockNumber ?? 0) || 0;
-  return block === 0 || block > finalHeight;
+  return block === 0 || block > (refBlock ? namedHeight(refBlock, block) : await readFinalHeight(adapter));
 };
-
-/** Whether a copy, of this process or another one, only waits for its block to be final. A call on TRON shows pending ones too. */
-const isCopied = async (target: JAdapter, ladderHash: string, ratio: number): Promise<boolean> =>
-  !target.readSolidRevealSlot && ratio <= Number(await target.depository.hashLadderReveals(ladderHash, ethers.MaxUint256));
 
 /** No chain takes this proof, so it can never be copied. */
 class RefusedReveal extends Error {
-  constructor(readonly settledUntil: number, cause: unknown) {
+  constructor(readonly ratio: number, cause: unknown) {
     super(cause instanceof Error ? cause.message : String(cause));
   }
 }
@@ -302,27 +320,27 @@ const assertRevealOpens = (pull: Pick<DueSlot, 'fullHash' | 'partialRoot'>, witn
 };
 
 /**
- * One look. It says for which Source windows nothing is missing on Target: all that ended before this second. The two
- * slots are the whole evidence, so a restart or a chain reorganization needs no bookkeeping.
+ * Sending: copies the ratio that a node of Source shows, if a node of Target does not show it. Returns whether a
+ * transaction left. The two slots are the whole evidence, so a restart or a chain reorganization needs no bookkeeping.
  */
-const carry = async (env: RuntimeReplica, key: string, slot: DueSlot): Promise<number> => {
+const sendCopy = async (env: RuntimeReplica, key: string, slot: DueSlot): Promise<boolean> => {
   const { fullHash, partialRoot, ladderHash, signerId } = slot;
   const { sent } = carrierOf(env);
   const source = requireLiveStack(env, slot.source);
   const target = requireLiveStack(env, slot.target);
-  const { time: finalTime, ratio, block } = await readFinalSlot(source, ladderHash);
-  if (ratio === 0) return finalTime;
-  const copy = await readFinalSlot(target, ladderHash);
-  if (ratio <= copy.ratio) return finalTime;
+  const { ratio, block } = await readSlot(source, ladderHash, 'latest');
+  if (ratio === 0) return false;
+  const copy = await readSlot(target, ladderHash, 'latest');
+  if (ratio <= copy.ratio) return false;
   const last = sent.get(key);
-  if ((last && await isOnItsWay(target, last, copy.height)) || await isCopied(target, ladderHash, ratio)) return 0;
+  if (last && await isOnItsWay(target, last, copy)) return false;
   const witness = await readHighestReveal(source, ladderHash, block);
   try {
     assertRevealOpens(slot, witness);
   } catch (error) {
-    throw new RefusedReveal(finalTime, error);
+    throw new RefusedReveal(ratio, error);
   }
-  if (getLocalSignerPrivateKey(env, signerId) === null) return 0;
+  if (getLocalSignerPrivateKey(env, signerId) === null) return false;
   try {
     const txHash = await target.registerHashLadderReveal(
       getSignerPrivateKey(env, signerId), { fullHash, partialRoot, witness },
@@ -333,7 +351,19 @@ const carry = async (env: RuntimeReplica, key: string, slot: DueSlot): Promise<n
     if (error instanceof JBroadcastReceiptError) sent.set(key, error.transactionHash);
     throw error;
   }
-  return 0;
+  return true;
+};
+
+/** One look. The two decisions do not wait for each other: neither a failed read nor a failed copy takes the other away. */
+const look = async (env: RuntimeReplica, key: string, slot: DueSlot): Promise<{ until: number; error?: unknown }> => {
+  const settled = await readSettled(requireLiveStack(env, slot.source), requireLiveStack(env, slot.target), slot.ladderHash)
+    .catch((error: unknown) => ({ until: 0, time: 0, ratio: 0, error }));
+  try {
+    return await sendCopy(env, key, slot) ? { until: settled.until } : settled;
+  } catch (error) {
+    const isRefused = error instanceof RefusedReveal && error.ratio === settled.ratio;
+    return { until: isRefused ? settled.time : settled.until, error };
+  }
 };
 
 /**
@@ -358,17 +388,14 @@ export const carryDueReveals = async (env: RuntimeReplica, now = getWallClockMs(
     busy.add(pair);
     for (const [key, slot] of row) {
       pauses.set(key, now + RETRY_MS);
-      try {
-        const settledUntil = await carry(env, key, slot);
-        settled.set(key, Math.max(settledUntil, settled.get(key) ?? 0));
-        failures.delete(key);
-      } catch (error) {
-        // It does not hold the other swaps of the dispute, and the person sees why.
-        if (error instanceof RefusedReveal) settled.set(key, Math.max(error.settledUntil, settled.get(key) ?? 0));
-        const message = error instanceof Error ? error.message : String(error);
-        failures.set(key, truncateSubmitFailureMessage(message));
-        carrierLog.warn('retry_later', { slot: key, error: message });
-      }
+      const { until, error } = await look(env, key, slot).catch((failed: unknown) => ({ until: 0, error: failed }));
+      settled.set(key, Math.max(until, settled.get(key) ?? 0));
+      failures.delete(key);
+      // It does not hold the other swaps of the dispute, and the person sees why.
+      if (error === undefined) continue;
+      const message = error instanceof Error ? error.message : String(error);
+      failures.set(key, truncateSubmitFailureMessage(message));
+      carrierLog.warn('retry_later', { slot: key, error: message });
     }
     busy.delete(pair);
   }));

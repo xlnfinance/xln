@@ -10,9 +10,9 @@
 //!   claim, which has the window of its own dispute, and never for a slot, which claims with other windows can share.
 //! - Before the Source window of the claim is over the answer is no. A Target Pull pays a day later at the earliest
 //!   (ClauseEvaluator.applyPull), and a state without one may close at once.
-//! - An end that reads a Target Pull enters no batch before that later day: every end is queued with its first second
-//!   (`submit_not_before_timestamp`), and `next_broadcast` leaves it in the draft until then. So none can be on its way
-//!   when the window closes.
+//! - An end that reads a Target Pull is never broadcast before that later day: it can wait in the draft, but it has its
+//!   first second (`submit_not_before_timestamp`), and `next_broadcast` leaves it there until then. So none can be on its
+//!   way when the window closes.
 //! - After it the answer is yes until one look found the fill final: a final Source block of that time shows no higher
 //!   ratio than a final Target block. That is a fact about every window before that Source block and never taken back. A
 //!   later raise pays the hub nothing there, and a slot never falls (HashLadderRegistry.registerReveal).
@@ -23,9 +23,11 @@
 //!   a board approved or a batch took before the window was over, and one that a new process finds there. The person
 //!   can sign again.
 //! - Only the side that is paid waits, and only with this dispute.
-//! - A look reads a slot in the block whose time it takes, and a node without that block settles nothing. TRON takes no
-//!   block in a call, so there its solidity node says first the time and then the ratio. That address must be one
-//!   node: of several, one may be behind the time that another one gave, and its zero would let the end go too early.
+//! - SEND ON ANY EVIDENCE, SETTLE ONLY ON FINAL EVIDENCE. One address can stand for several nodes, and one of them can be
+//!   behind. A copy that was not needed costs a fee, so a ratio that any node shows is enough to send it, and no failed
+//!   read of a final block stops that. An end that goes too early costs the fill, so the answer changes only by ratios
+//!   that belong to a final block whose own time is known: EVM reads the slot in that block, and the solidity node of
+//!   TRON, which takes no block, names the one it answered from.
 //! - A route without a hub never enters a State (TS `route-shape.ts`). Here it holds every end of its Entity, and in
 //!   TypeScript the look at it throws.
 //! - One process does not pay again for a copy that may still land. A new one may, for one more fee.
@@ -43,7 +45,8 @@ use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 use super::{Address, HashLadderRegistration, HashLadderWitness, JSubmitError, Word};
 use crate::j_watcher::{
     HASH_LADDER_REVEAL_REGISTERED_TOPIC, HttpJsonRpc, JWatcherError, JsonRpc, RpcLog,
-    decode_static_words, safe_u64, tron,
+    decode_static_words, safe_u64,
+    tron::{self, NamedBlock},
 };
 
 const SCAN_MS: u64 = 5_000;
@@ -58,49 +61,64 @@ pub(crate) struct RevealRegistry {
 }
 
 impl RevealRegistry {
-    /// Every read names the block, because one address can stand for several nodes, and one of them may be older.
-    fn view(&self, signature: &str, words: &[Word], at: &str) -> Result<u64, JWatcherError> {
+    /// EVM answers from this block. TRON takes none and names the last solid block of that node.
+    fn view(
+        &self,
+        signature: &str,
+        words: &[Word],
+        at: &str,
+    ) -> Result<(u64, Option<NamedBlock>), JWatcherError> {
         // A call to the full node of TRON answers from the pending state, where anybody can show a reveal that no block
         // will ever hold.
         if self.rpc.tron_rpc_attested() {
             let to = hex(&self.depository);
             let parameter = hex(&words.concat());
-            let value = tron::solid_word(&self.rpc, &to, &to, signature, &parameter[2..])?;
-            return safe_u64(&value, "hashLadderSlot");
+            let (value, block) = tron::solid_word(&self.rpc, &to, &to, signature, &parameter[2..])?;
+            return Ok((safe_u64(&value, "hashLadderSlot")?, block));
         }
         let data = [&Keccak256::digest(signature)[..4], &words.concat()].concat();
         let call = json!({"to":hex(&self.depository), "data":hex(&data)});
         let value = self.rpc.call("eth_call", json!([call, at]))?;
-        safe_u64(&value, "hashLadderSlot")
+        Ok((safe_u64(&value, "hashLadderSlot")?, None))
     }
 
-    fn ratio(&self, ladder_hash: Word, at: &str) -> Result<u64, JWatcherError> {
+    fn slot(&self, ladder_hash: Word, at: &str) -> Result<Slot, JWatcherError> {
         let any_time = [0xff; 32];
         let signature = "hashLadderReveals(bytes32,uint256)";
-        self.view(signature, &[ladder_hash, any_time], at)
-    }
-
-    fn final_slot(&self, ladder_hash: Word) -> Result<FinalSlot, JWatcherError> {
-        let Some(height) = self.final_height()? else {
-            return Ok(FinalSlot::default());
-        };
-        let at = format!("0x{height:x}");
-        let header = self.rpc.call("eth_getBlockByNumber", json!([at, false]))?;
-        Ok(FinalSlot {
-            height,
-            time: safe_u64(&header["timestamp"], "revealClock")?,
-            ratio: self.ratio(ladder_hash, &at)?,
-            block: self.view("hashLadderRevealBlock(bytes32)", &[ladder_hash], &at)?,
+        let (ratio, named) = self.view(signature, &[ladder_hash, any_time], at)?;
+        let (block, _) = self.view("hashLadderRevealBlock(bytes32)", &[ladder_hash], at)?;
+        Ok(Slot {
+            ratio,
+            block,
+            named,
         })
     }
 
-    /// Whether a copy, of this process or another one, only waits for its block to be final. A call on TRON shows
-    /// pending ones too.
-    fn is_copied(&self, ladder_hash: Word, ratio: u64) -> Result<bool, JWatcherError> {
-        Ok(!self.rpc.tron_rpc_attested() && ratio <= self.ratio(ladder_hash, "latest")?)
+    /// A slot in a final block, and the time of that block. The clock of this machine says nothing about what a node has
+    /// seen.
+    fn final_slot(&self, ladder_hash: Word) -> Result<FinalSlot, JWatcherError> {
+        let Some(head) = self.final_height()? else {
+            return Ok(FinalSlot::default());
+        };
+        let slot = self.slot(ladder_hash, &format!("0x{head:x}"))?;
+        if self.rpc.tron_rpc_attested() && slot.named.is_none() {
+            return Err(JWatcherError::RpcResponse("REVEAL_CALL_BLOCK".into()));
+        }
+        let height = slot.named.map_or(head, |block| block.height(head));
+        let at = json!([format!("0x{height:x}"), false]);
+        let header = self.rpc.call("eth_getBlockByNumber", at)?;
+        if slot
+            .named
+            .is_some_and(|block| !block.is_hash(&header["hash"]))
+        {
+            let text = format!("REVEAL_BLOCK_UNKNOWN:{height}");
+            return Err(JWatcherError::RpcResponse(text));
+        }
+        let time = safe_u64(&header["timestamp"], "revealClock")?;
+        Ok(FinalSlot { slot, height, time })
     }
 
-    /// On TRON the client answers with the solidified block.
+    /// On TRON `HttpJsonRpc::call` asks the solidity node for this one, and `for_committed_j` takes no depth but 0.
     fn final_height(&self) -> Result<Option<u64>, JWatcherError> {
         let head = self.rpc.call("eth_blockNumber", json!([]))?;
         Ok(safe_u64(&head, "revealHead")?.checked_sub(self.confirmation_depth))
@@ -133,35 +151,54 @@ impl RevealRegistry {
     }
 
     /// Whether this transaction may still raise the slot: no block holds it, or none that is final. Native TRON reports
-    /// the block of a pending one as "0x".
-    fn is_on_its_way(&self, hash: &Word, final_height: u64) -> Result<bool, JWatcherError> {
+    /// the block of a pending one as "0x". An expired one ends the wait: with its next block the node checks every
+    /// pending transaction again, drops that one, and answers null.
+    fn is_on_its_way(&self, hash: &Word, shown: &Slot) -> Result<bool, JWatcherError> {
         let call = json!([hex(hash)]);
         let transaction = self.rpc.call("eth_getTransactionByHash", call)?;
         let block = safe_u64(&transaction["blockNumber"], "revealBlock").unwrap_or(0);
-        Ok(transaction.is_object() && (block == 0 || block > final_height))
+        if !transaction.is_object() || block == 0 {
+            return Ok(transaction.is_object());
+        }
+        let last = match shown.named {
+            Some(named) => Some(named.height(block)),
+            None => self.final_height()?,
+        };
+        Ok(last.is_none_or(|last| block > last))
     }
 }
 
-/// The last final block, its time, and the highest ratio of this slot in it with the block of that raise. The time is
-/// the one of the chain: this machine may be right while its node is days behind and still answers zero.
+/// The highest ratio, the block of that raise, and on TRON the block that the answer belongs to.
 #[derive(Default)]
-struct FinalSlot {
-    height: u64,
-    time: u64,
+struct Slot {
     ratio: u64,
     block: u64,
+    named: Option<NamedBlock>,
 }
 
-/// What one look says about a slot.
-enum Look {
+#[derive(Default)]
+struct FinalSlot {
+    slot: Slot,
+    height: u64,
+    time: u64,
+}
+
+/// For which Source windows nothing is missing on Target, and the final Source ratio with the time of its block.
+#[derive(Default)]
+struct Settled {
+    until: u64,
+    time: u64,
+    ratio: u64,
+}
+
+/// What one look says about a slot. The two decisions do not wait for each other: neither a failed read nor a failed copy
+/// takes the other away.
+struct Look {
     /// Nothing is missing on Target for every Source window that ended before this second.
-    Settled(u64),
-    /// The copy is not in a final block yet.
-    Unconfirmed,
+    settled_until: u64,
     /// To send to the Target registry.
-    Copy(Box<HashLadderRegistration>),
-    /// No chain takes this proof, so it can never be copied and does not hold the other swaps of the dispute.
-    Refused(u64, String),
+    copy: Option<Box<HashLadderRegistration>>,
+    problem: Option<String>,
 }
 
 /// The registry of every chain runs this check and has no other reason to refuse, so a proof that fails here never lands.
@@ -179,48 +216,84 @@ fn check_opens(registration: &HashLadderRegistration) -> Result<u64, String> {
     )
 }
 
-/// The two slots are the whole evidence, so a restart or a chain reorganization needs no bookkeeping.
-fn plan_carry(
+fn settled(
+    ladder_hash: Word,
+    source: &RevealRegistry,
+    target: &RevealRegistry,
+) -> Result<Settled, JWatcherError> {
+    let FinalSlot { slot, time, .. } = source.final_slot(ladder_hash)?;
+    let ratio = slot.ratio;
+    let is_paid = ratio == 0 || {
+        let copy = target.final_slot(ladder_hash)?;
+        ratio <= copy.slot.ratio && copy.slot.block <= copy.height
+    };
+    let until = if is_paid { time } else { 0 };
+    Ok(Settled { until, time, ratio })
+}
+
+/// Copies the ratio that a node of Source shows, if a node of Target does not show it. The two slots are the whole
+/// evidence, so a restart or a chain reorganization needs no bookkeeping.
+fn plan_copy(
     carry: &RevealCarry,
     sent: Option<Word>,
     source: &RevealRegistry,
     target: &RevealRegistry,
-) -> Result<Look, JWatcherError> {
+) -> Result<Option<HashLadderRegistration>, JWatcherError> {
     let ladder_hash = carry.ladder_hash();
-    let FinalSlot {
-        time: final_time,
-        ratio,
-        block,
-        ..
-    } = source.final_slot(ladder_hash)?;
+    let Slot { ratio, block, .. } = source.slot(ladder_hash, "latest")?;
     if ratio == 0 {
-        return Ok(Look::Settled(final_time));
+        return Ok(None);
     }
-    let copy = target.final_slot(ladder_hash)?;
+    let copy = target.slot(ladder_hash, "latest")?;
     if ratio <= copy.ratio {
-        return Ok(Look::Settled(final_time));
+        return Ok(None);
     }
-    // A copy that is not final yet is not paid for again.
     if let Some(hash) = sent
-        && target.is_on_its_way(&hash, copy.height)?
+        && target.is_on_its_way(&hash, &copy)?
     {
-        return Ok(Look::Unconfirmed);
+        return Ok(None);
     }
-    if target.is_copied(ladder_hash, ratio)? {
-        return Ok(Look::Unconfirmed);
-    }
-    let registration = HashLadderRegistration {
+    Ok(Some(HashLadderRegistration {
         full_hash: carry.full_hash,
         partial_root: carry.partial_root,
         witness: source.highest_reveal(ladder_hash, block)?,
-    };
-    Ok(match check_opens(&registration) {
-        Ok(_) => Look::Copy(Box::new(registration)),
-        Err(reason) => Look::Refused(final_time, reason),
-    })
+    }))
 }
 
-type Finding = (RevealCarry, Result<Look, JWatcherError>);
+fn look(
+    carry: &RevealCarry,
+    sent: Option<Word>,
+    source: &RevealRegistry,
+    target: &RevealRegistry,
+) -> Look {
+    let (settled, mut problem) = match settled(carry.ladder_hash(), source, target) {
+        Ok(settled) => (settled, None),
+        Err(error) => (Settled::default(), Some(error.to_string())),
+    };
+    let mut settled_until = settled.until;
+    let mut copy = None;
+    match plan_copy(carry, sent, source, target) {
+        Ok(None) => {}
+        Ok(Some(registration)) => match check_opens(&registration) {
+            Ok(_) => copy = Some(Box::new(registration)),
+            // No chain takes this proof, so it can never be copied and does not hold the other swaps of the dispute.
+            Err(reason) => {
+                if u64::from(registration.witness.fill_ratio) == settled.ratio {
+                    settled_until = settled.time;
+                }
+                problem = Some(format!("REFUSED:{reason}"));
+            }
+        },
+        Err(error) => problem = Some(error.to_string()),
+    }
+    Look {
+        settled_until,
+        copy,
+        problem,
+    }
+}
+
+type Finding = (RevealCarry, Look);
 
 struct Attempt {
     started_at: u64,
@@ -342,15 +415,12 @@ impl RevealCarrier {
     /// The next reveal to send.
     pub(crate) fn next_finding(&mut self) -> Option<(RevealCarry, HashLadderRegistration)> {
         while let Ok((carry, found)) = self.findings.1.try_recv() {
-            match found {
-                Ok(Look::Settled(until)) => self.settle(carry, until),
-                Ok(Look::Refused(until, reason)) => {
-                    log("REFUSED", &carry, reason);
-                    self.settle(carry, until);
-                }
-                Ok(Look::Unconfirmed) => {}
-                Ok(Look::Copy(registration)) => return Some((carry, *registration)),
-                Err(error) => log("RETRY_LATER", &carry, error),
+            self.settle(carry.clone(), found.settled_until);
+            if let Some(problem) = found.problem {
+                log("RETRY_LATER", &carry, problem);
+            }
+            if let Some(registration) = found.copy {
+                return Some((carry, *registration));
             }
         }
         None
@@ -384,7 +454,7 @@ fn read(
     findings: &SyncSender<Finding>,
 ) {
     for (carry, sent) in carries {
-        let found = plan_carry(carry, *sent, source, target);
+        let found = look(carry, *sent, source, target);
         if findings.send((carry.clone(), found)).is_err() {
             // The service is gone.
             return;

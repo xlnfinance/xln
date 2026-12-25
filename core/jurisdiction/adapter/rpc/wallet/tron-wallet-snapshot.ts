@@ -96,16 +96,21 @@ export const assertTronSnapshotSourceUnchanged = (
  */
 export const createTronRevealSlotReader = (config: JAdapterConfig, depository: () => string) => {
   const read = solidityReader(config);
-  const view = async (selector: string, parameter: string): Promise<number> => Number(parseTronConstantUint(JSON.parse(
-    await read('triggerconstantcontract', {
+  const view = async (selector: string, parameter: string) => {
+    const answer = JSON.parse(await read('triggerconstantcontract', {
       owner_address: hexAddress(depository()), contract_address: hexAddress(depository()),
       function_selector: selector, parameter, visible: false,
-    }),
-  )));
-  return async (ladderHash: string): Promise<{ ratio: number; block: number }> => {
+    }));
+    // The node builds the call as a transaction on top of the state that it reads, so the reference of that transaction
+    // is the block of the answer.
+    const { ref_block_bytes: height, ref_block_hash: hash } = answer.transaction?.raw_data ?? {};
+    const refBlock = `${height}${hash}`;
+    return { value: Number(parseTronConstantUint(answer)), refBlock: /^[0-9a-f]{20}$/.test(refBlock) ? refBlock : undefined };
+  };
+  return async (ladderHash: string) => {
     const ladder = ladderHash.slice(2);
-    const ratio = await view('hashLadderReveals(bytes32,uint256)', ladder + 'f'.repeat(64));
-    return { ratio, block: await view('hashLadderRevealBlock(bytes32)', ladder) };
+    const { value: ratio, refBlock } = await view('hashLadderReveals(bytes32,uint256)', ladder + 'f'.repeat(64));
+    return { ratio, refBlock, block: (await view('hashLadderRevealBlock(bytes32)', ladder)).value };
   };
 };
 

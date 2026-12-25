@@ -515,6 +515,67 @@ fn a_final_copy_of_somebody_else_counts_while_the_own_one_is_pending() {
     user.close();
 }
 
+/// What the carrier wants to copy after one look, and whether the end may go.
+fn look_on_tron(
+    carrier: &mut RevealCarrier,
+    order: &RevealCarry,
+    [source, target]: [&FakeRpcServer; 2],
+    now: u64,
+) -> (Option<u16>, bool) {
+    carrier.scan([order.clone()].into(), now, |stack| {
+        let is_target = stack == order.target;
+        let chain = if is_target { target } else { source };
+        Ok(RevealRegistry {
+            rpc: HttpJsonRpc::on_tron(&chain.endpoint),
+            depository: [0x88; 20],
+            confirmation_depth: 0,
+        })
+    });
+    let mut found = None;
+    while !carrier.is_idle() {
+        found = found.or(carrier.next_finding());
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let ratio = found.map(|(_, registration)| registration.witness.fill_ratio);
+    (ratio, !carrier.awaits_fill(order, STARTED, FINAL + 1))
+}
+
+#[test]
+fn a_look_at_tron_takes_the_time_and_the_ratio_from_the_solidity_node() {
+    let shared: Value = serde_json::from_str(SHARED).unwrap();
+    for row in shared["tron"].as_array().unwrap() {
+        let chains = [AWAY_CHAIN, HOME_CHAIN].map(FakeRpcServer::on_tron);
+        let order = swap("swap", AWAY_CHAIN);
+        for (chain, side) in chains.iter().zip(["source", "target"]) {
+            chain.register(&[]);
+            let ratio = u16::try_from(row[side].as_u64().unwrap()).unwrap();
+            if ratio > 0 {
+                chain.register(&[reveal(&order, ratio)]);
+            }
+        }
+        if row["sourceUnsolid"] == true {
+            chains[0].set_unsolid(1);
+            chains[0].set_time(Some(FINAL));
+        }
+        if row["sourceBalanced"] == true {
+            chains[0].answer_calls_from_an_older_node();
+            chains[0].set_time(Some(FINAL));
+        }
+        if row["targetMoves"] == true {
+            chains[1].move_between_calls();
+        }
+        let [source, target] = &chains;
+        let mut carrier = RevealCarrier::new();
+        let (copied, may_go) = look_on_tron(&mut carrier, &order, [source, target], 60_000);
+        assert_eq!(
+            (copied, json!(!may_go)),
+            (None, row["waits"].clone()),
+            "{}",
+            row["name"]
+        );
+    }
+}
+
 /// A pending reveal can expire, and whoever shows it pays nothing. So it neither replaces our copy nor hides a block.
 #[test]
 fn a_reveal_that_tron_only_holds_as_pending_changes_nothing() {
@@ -528,22 +589,7 @@ fn a_reveal_that_tron_only_holds_as_pending_changes_nothing() {
     let mut now = 0;
     let mut look = |carrier: &mut RevealCarrier| {
         now += 60_000;
-        carrier.scan([order.clone()].into(), now, |stack| {
-            let is_target = stack == order.target;
-            let chain = if is_target { &target } else { &source };
-            Ok(RevealRegistry {
-                rpc: HttpJsonRpc::on_tron(&chain.endpoint),
-                depository: [0x88; 20],
-                confirmation_depth: 0,
-            })
-        });
-        let mut found = None;
-        while !carrier.is_idle() {
-            found = found.or(carrier.next_finding());
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        let ratio = found.map(|(_, registration)| registration.witness.fill_ratio);
-        (ratio, !carrier.awaits_fill(&order, STARTED, FINAL + 1))
+        look_on_tron(carrier, &order, [&source, &target], now)
     };
     source.register(&[reveal(&order, 0x2222)]);
     target.show_pending(ladder, 0x2222);
@@ -745,6 +791,9 @@ fn the_end_of_a_target_dispute_never_overtakes_the_fill_that_pays_this_user() {
         if row["sourceBalanced"] == true {
             user.source.answer_calls_from_an_older_node();
         }
+        if row["sourcePatchy"] == true {
+            user.source.miss_every_second_header();
+        }
         user.source
             .set_time((row["sourceBehind"] == true).then_some(FINAL));
         if is_silent {
@@ -753,6 +802,9 @@ fn the_end_of_a_target_dispute_never_overtakes_the_fill_that_pays_this_user() {
             user.carry(FINAL + 1);
         }
         user.target.silence(false);
+        if let Some(copies) = row["copies"].as_u64() {
+            assert_eq!(user.target.transactions() as u64, copies, "{}", row["name"]);
+        }
         let at = FINAL + u64::from(row["early"] != true);
         let answer = end_dispute_at(&mut user, at, [0xff; 32], row["clauses"] != false);
         let waits = "TransientFailure:RSCORE_J_RPC:DISPUTE_FINALIZATION_AWAITING_OWN_REVEAL:";

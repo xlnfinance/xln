@@ -18,7 +18,7 @@ pub(super) struct RevealChain {
     is_stuck: bool,
     is_tron: bool,
     requests: usize,
-    /// The time of every block, after all windows unless a test says otherwise.
+    /// The time of every solid block, after all windows unless a test says otherwise. The others are after them.
     pub(super) time: Option<u64>,
     /// What a TRON node shows in its pending state instead of the slot.
     shown: BTreeMap<Word, u64>,
@@ -26,6 +26,11 @@ pub(super) struct RevealChain {
     unsolid: u64,
     /// A call that names no block is answered by a node that is far behind.
     is_behind: bool,
+    /// Only every second question for a header by its height finds the block.
+    is_patchy: bool,
+    is_missing: bool,
+    /// The block of a raise comes from a later state than its ratio.
+    is_moving: bool,
 }
 
 impl FakeRpcServer {
@@ -90,6 +95,14 @@ impl FakeRpcServer {
 
     pub(crate) fn answer_calls_from_an_older_node(&self) {
         self.mutate(|chain| chain.reveals.is_behind = true);
+    }
+
+    pub(crate) fn miss_every_second_header(&self) {
+        self.mutate(|chain| chain.reveals.is_patchy = true);
+    }
+
+    pub(crate) fn move_between_calls(&self) {
+        self.mutate(|chain| chain.reveals.is_moving = true);
     }
 
     pub(crate) fn set_time(&self, seconds: Option<u64>) {
@@ -211,7 +224,10 @@ fn block_at(chain: &FakeChain, height: u64) -> Option<Value> {
         let hash = block["hash"].as_str().expect("hash")[18..].to_string();
         block["hash"] = json!(format!("0x{height:016x}{hash}"));
     }
-    let time = chain.reveals.time.unwrap_or(u32::MAX.into());
+    let older = u64::from(chain.reveals.is_tron && chain.reveals.is_behind);
+    let is_solid = height + chain.reveals.unsolid + older <= chain.head;
+    let time = chain.reveals.time.filter(|_| is_solid);
+    let time = time.unwrap_or(u32::MAX.into());
     block["timestamp"] = json!(format!("0x{time:x}"));
     Some(block)
 }
@@ -227,6 +243,8 @@ pub(super) fn solidity_answer(chain: &mut FakeChain, request: &Value) -> Value {
         return json!({"blockID":&id[2..], "block_header":{"raw_data":raw}});
     };
     let to = chain.depository.trim_start_matches("0x");
+    // Another node behind the same address, one block back.
+    let solid = solid - u64::from(chain.reveals.is_behind);
     assert_eq!(request["contract_address"], format!("41{to}"));
     let parameter = request["parameter"].as_str().expect("parameter");
     let ladder: Word = hex::decode(&parameter[..64])
@@ -238,10 +256,15 @@ pub(super) fn solidity_answer(chain: &mut FakeChain, request: &Value) -> Value {
         .unwrap_or_default();
     let value = match selector {
         "hashLadderReveals(bytes32,uint256)" => ratio,
-        "hashLadderRevealBlock(bytes32)" => block,
+        "hashLadderRevealBlock(bytes32)" => block + u64::from(chain.reveals.is_moving),
         other => panic!("selector {other}"),
     };
-    json!({"result":{"result":true}, "constant_result":[format!("{value:064x}")]})
+    // The call is a transaction on top of the state that it read.
+    let block = block_at(chain, solid).expect("solid block");
+    let id = block["hash"].as_str().expect("hash");
+    let raw = json!({"ref_block_bytes":&id[14..18], "ref_block_hash":&id[18..34]});
+    json!({"result":{"result":true}, "constant_result":[format!("{value:064x}")],
+        "transaction":{"raw_data":raw}})
 }
 
 /// The answer to a request that the watcher itself never makes.
@@ -257,6 +280,10 @@ pub(super) fn answer(chain: &mut FakeChain, method: &str, params: &Value) -> Opt
         }
         "eth_getBlockByNumber" => {
             let height = safe_u64(&params[0], "block").expect("block parameter");
+            chain.reveals.is_missing ^= chain.reveals.is_patchy;
+            if chain.reveals.is_missing {
+                return Some(Value::Null);
+            }
             block_at(chain, height)
         }
         "eth_call" => {

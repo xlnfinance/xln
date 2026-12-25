@@ -178,7 +178,7 @@ const addHub = (env: RuntimeReplica, route: CrossJurisdictionSwapRoute, signer: 
 const awaited: { depth: number; rows: Array<{
   name: string; side: string; source: number; target: number; waits: boolean; confirmations?: number;
   looked?: boolean; sourceSilent?: boolean; sourceBehind?: boolean; proofBroken?: boolean; clauses?: boolean;
-  earlierDispute?: boolean; early?: boolean; targetSilent?: boolean; sourceBalanced?: boolean;
+  earlierDispute?: boolean; early?: boolean; targetSilent?: boolean; sourceBalanced?: boolean; sourcePatchy?: boolean; copies?: number;
 }>; asks: Array<{ name: string; refused: boolean; tx: unknown }> } = awaitedReveals;
 const WAITS = 'transientFailure:DISPUTE_FINALIZATION_AWAITING_OWN_REVEAL';
 /** The first chain has a block of that time, and then the carrier looks. */
@@ -336,14 +336,18 @@ describe('the end of a Target dispute never overtakes the fill that pays this us
   });
 
   /** The chain answers like TRON: a call from the pending state, and the solidity node from the blocks. */
-  const asTron = ({ adapter, provider, rpcUrl }: RevealChain, unsolid: { blocks: number }) => {
+  const asTron = ({ adapter, provider, rpcUrl }: RevealChain, unsolid: { blocks: number; behind?: number; moves?: boolean }) => {
     const { getCurrentBlockNumber } = adapter;
     adapter.getCurrentBlockNumber = async () => await provider.getBlockNumber() - unsolid.blocks;
     const solidity = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
       expect(new URL(request.url).pathname).toBe('/walletsolidity/triggerconstantcontract');
       const call = await request.json() as { contract_address: string; function_selector: string; parameter: string };
-      const word = await provider.call({ to: `0x${call.contract_address.slice(2)}`, data: id(call.function_selector).slice(0, 10) + call.parameter, blockTag: await adapter.getCurrentBlockNumber!() });
-      return Response.json({ result: { result: true }, constant_result: [word.slice(2)] });
+      // Another node behind the same address can answer from an older block. The answer names its block.
+      const { number, hash } = (await provider.getBlock(await adapter.getCurrentBlockNumber!() - (unsolid.behind ?? 0)))!;
+      const word = await provider.call({ to: `0x${call.contract_address.slice(2)}`, data: id(call.function_selector).slice(0, 10) + call.parameter, blockTag: number });
+      const later = unsolid.moves && call.function_selector.startsWith('hashLadderRevealBlock') ? 1n : 0n;
+      return Response.json({ result: { result: true }, constant_result: [(BigInt(word) + later).toString(16).padStart(64, '0')],
+        transaction: { raw_data: { ref_block_bytes: (number & 0xffff).toString(16).padStart(4, '0'), ref_block_hash: hash!.slice(18, 34) } } });
     } });
     const { depository } = adapter;
     const getter = Object.getOwnPropertyDescriptor(adapter, 'depository')!;
@@ -427,6 +431,25 @@ describe('the end of a Target dispute never overtakes the fill that pays this us
     }
   });
 
+  for (const row of awaitedReveals.tron) test(`shared with Rust, TRON: ${row.name}`, async () => {
+    const user = await makeUser(`end-tron-${row.name}`);
+    const { ladder, revealOf, disclose } = user.openSwap('swap');
+    await disclose(row.source);
+    if (row.target) await registerReveal(target, ladder, revealOf(row.target));
+    // Neither the raise nor the block after the window is solid on the first chain.
+    const restore = [
+      asTron(source, { blocks: row.sourceUnsolid ? 2 : 0, behind: row.sourceBalanced ? 2 : 0 }),
+      asTron(target, { blocks: 0, moves: row.targetMoves === true }),
+    ];
+    try {
+      await lookAt(user.env, user.due);
+      const answer = await endDispute(user.env, user.signer, entity('04'), entity('03'), target);
+      expect([answer.startsWith(WAITS), await user.transactions(), user.failed()]).toEqual([row.waits, 0, []]);
+    } finally {
+      for (const undo of restore) await undo();
+    }
+  });
+
   for (const row of awaited.rows) test(`shared with Rust: ${row.name}`, async () => {
     const user = await makeUser(`end-${row.name}`);
     const from = row.sourceSilent ? silent : source;
@@ -444,7 +467,8 @@ describe('the end of a Target dispute never overtakes the fill that pays this us
     const { getFinalityDepth } = target.adapter;
     const depository = Object.getOwnPropertyDescriptor(source.adapter, 'depository')!;
     const { provider } = source.adapter;
-    const { getLogs } = provider;
+    const { getLogs, getBlock } = provider;
+    let questions = 0;
     target.adapter.getFinalityDepth = () => awaited.depth;
     if (row.proofBroken) provider.getLogs = async filter => (await getLogs.call(provider, filter)).map(log =>
       ({ ...log, data: `${log.data.slice(0, -2)}${log.data.endsWith('00') ? '01' : '00'}` }) as never);
@@ -452,9 +476,11 @@ describe('the end of a Target dispute never overtakes the fill that pays this us
     // A call that names no block may reach a node that knows nothing yet.
     if (row.sourceBalanced) Object.defineProperty(source.adapter, 'depository', { configurable: true, value: source.adapter.depository.connect(
       { provider, call: (tx: { blockTag?: unknown }) => provider.call({ ...tx, blockTag: tx.blockTag ?? empty } as never) } as never) });
+    if (row.sourcePatchy) provider.getBlock = async block => typeof block === 'number' && questions++ % 2 === 0 ? null : getBlock.call(provider, block);
     if (row.targetSilent) target.adapter.readSolidRevealSlot = () => Promise.reject(new Error('SILENT'));
     try {
       if (row.looked !== false && !row.earlierDispute) await Promise.race([row.sourceSilent || row.sourceBehind ? carryDueReveals(user.env, user.due) : lookAt(user.env, user.due), ...row.sourceSilent ? [Bun.sleep(300)] : []]);
+      if (row.copies !== undefined) expect(await user.transactions()).toBe(row.copies);
       if (row.side === 'payer') addHub(user.env, route, user.signer);
       const [side, other] = row.side === 'payer' ? ['03', '04'] : ['04', '03'];
       const answer = await endDispute(user.env, user.signer, entity(side), entity(other), target, { clauses: row.clauses !== false, early: row.early === true });
@@ -462,7 +488,7 @@ describe('the end of a Target dispute never overtakes the fill that pays this us
       if (row.proofBroken) expect(user.failed()).toMatchObject([{ orderId: 'swap', message: expect.stringContaining('CROSS_J_REVEAL_REFUSED') }]);
     } finally {
       silent.process.kill('SIGCONT');
-      provider.getLogs = getLogs;
+      Object.assign(provider, { getLogs, getBlock });
       Object.defineProperty(source.adapter, 'depository', depository);
       delete target.adapter.readSolidRevealSlot;
       target.adapter.getFinalityDepth = getFinalityDepth;
