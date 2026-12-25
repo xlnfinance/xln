@@ -205,6 +205,27 @@ test('a journal that cannot be written stops no caller and saves what it missed 
   expect(restored.debugId).toBeGreaterThanOrEqual(store.debugId);
 });
 
+test('an ordinary event saves an incident that the disk refused, without a second incident', () => {
+  const path = journalPath();
+  const { journal, store } = storeFromJournal(path);
+  pushDebugEvent(store, { event: 'gossip' });
+  renameSync(path, `${path}.aside`);
+  mkdirSync(path);
+  pushDebugEvent(store, { event: 'error', reason: 'DURING_FAILURE', status: 'fatal' });
+  expect(journal.health).toMatchObject({ ok: false, failedWrites: 1 });
+  for (let index = 0; index < 100; index += 1) pushDebugEvent(store, { event: 'gossip' });
+  expect(journal.health.failedWrites).toBe(1);
+
+  rmdirSync(path);
+  renameSync(`${path}.aside`, path);
+  setSystemTime(new Date(Date.now() + 11_000));
+  pushDebugEvent(store, { event: 'gossip' });
+  expect(journal.health).toMatchObject({ ok: true, failedWrites: 1 });
+  const restored = openRelayIncidentJournal(path);
+  expect(restored.incidents.map(({ code }) => code)).toEqual(['DURING_FAILURE']);
+  expect(restored.debugId).toBeGreaterThan(store.debugId);
+});
+
 test('an event id that could not be reserved on disk is reserved once the disk takes it', () => {
   const path = journalPath();
   const { journal, store } = storeFromJournal(path);

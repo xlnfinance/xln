@@ -235,6 +235,9 @@ export const openRelayIncidentJournal = (path: string): RelayIncidentJournal => 
         debugId = nextDebugId + DEBUG_ID_RESERVATION_SIZE - 1;
         save({ schema: JOURNAL_SCHEMA, debugId, kind: 'cursor' });
         if (health.ok) reservedThrough = debugId;
+      } else if (!health.ok) {
+        // The next incident may be days away. Any event saves what the disk refused, at most once per pause.
+        save({ schema: JOURNAL_SCHEMA, debugId, kind: 'cursor' });
       }
       return nextDebugId++;
     },
