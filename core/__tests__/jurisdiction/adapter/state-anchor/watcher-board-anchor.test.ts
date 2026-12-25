@@ -16,6 +16,7 @@ import {
   readEntityProvenValuesFromStorage,
 } from '../../../../jurisdiction/adapter/rpc/state-anchor/rpc-proven-values-root';
 import { assertEntityReservesMatchAnchor } from '../../../../jurisdiction/adapter/rpc/state-anchor/rpc-reserve-anchor';
+import type { RpcBatchRequest } from '../../../../jurisdiction/adapter/rpc-utils';
 import { createEmptyBatch } from '../../../../jurisdiction/machine/batch';
 import {
   getCertifiedBoardNodeStore,
@@ -173,50 +174,53 @@ const captureFatalPoll = async (env: ReturnType<typeof createEmptyEnv>, poll: ()
   return fatal;
 };
 
-// Records, without altering, every header batch the watcher sends: a JSON-RPC
-// array of eth_getBlockByNumber whose ids are the requested heights.
-const observeHeaderBatches = async (run: () => Promise<void>): Promise<number[][]> => {
-  const batches: number[][] = [];
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
-    type BatchItem = { method?: unknown; id?: unknown; params?: unknown[] } | null;
-    const parsed: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : null;
-    const body: BatchItem[] = Array.isArray(parsed) ? parsed as BatchItem[] : [];
-    if (body.length > 0 && body.every(item =>
-      item?.method === 'eth_getBlockByNumber' && item.id === Number(item.params?.[0]))) {
-      batches.push(body.map(item => Number(item?.id)));
+// The watcher opens a cancellable provider per read scope. Observe its actual
+// HTTP requests only during a drain, excluding independent storage checks.
+const observeWatcherReads = (url: string) => {
+  const proofCalls: Array<{ address: string; blockNumber: number; ms: number }> = [];
+  const sequentialCalls = new Map<string, number>();
+  const headerBatches: number[][] = [];
+  const record = (request: RpcBatchRequest | RpcBatchRequest[], ms: number) => {
+    if (Array.isArray(request)) {
+      if (
+        request.length &&
+        request.every(item => item.method === 'eth_getBlockByNumber' && item.id === Number(item.params[0]))
+      )
+        headerBatches.push(request.map(item => item.id));
+      return;
     }
-    return originalFetch(input, init);
-  }) as typeof fetch;
-  try {
-    await run();
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
-  return batches;
+    const { method, params } = request;
+    sequentialCalls.set(method, (sequentialCalls.get(method) ?? 0) + 1);
+    if (method === 'eth_getProof') {
+      proofCalls.push({ address: String(params[0]).toLowerCase(), blockNumber: Number(params[2]), ms });
+    }
+  };
+  const poll = async (env: ReturnType<typeof createEmptyEnv>) => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+      const body = init?.body;
+      if (input !== url || !(typeof body === 'string' || body instanceof Uint8Array)) return originalFetch(input, init);
+      const startedAt = performance.now();
+      const response = await originalFetch(input, init);
+      const ms = performance.now() - startedAt;
+      record(JSON.parse(typeof body === 'string' ? body : new TextDecoder().decode(body)), ms);
+      return response;
+    }) as typeof fetch;
+    try {
+      await processJEvents(env);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  };
+  return { proofCalls, sequentialCalls, headerBatches, poll };
 };
 
 test('watcher canonical audit proves the finalized registry against storage and halts on a forged root', async () => {
   const jAdapter = adapter!;
   const ep = jAdapter.entityProvider;
   const provider = jAdapter.provider as ethers.JsonRpcProvider;
-
-  // Observe, never alter, the watcher's state-proof reads.
-  const proofCalls: Array<{ address: string; blockNumber: number; ms: number }> = [];
-  const sequentialCalls = new Map<string, number>();
   const originalSend = provider.send.bind(provider);
-  provider.send = async (method: string, params: unknown[] | Record<string, unknown>) => {
-    sequentialCalls.set(method, (sequentialCalls.get(method) ?? 0) + 1);
-    if (method !== 'eth_getProof') return originalSend(method, params);
-    const startedAt = performance.now();
-    const result = await originalSend(method, params);
-    proofCalls.push({
-      address: String((params as unknown[])[0]).toLowerCase(),
-      blockNumber: Number((params as unknown[])[2]),
-      ms: performance.now() - startedAt,
-    });
-    return result;
-  };
+  const { proofCalls, sequentialCalls, headerBatches, poll } = observeWatcherReads(provider._getConnection().url);
 
   // A numbered entity rotates A->B with its own signed BOARD Hanko.
   const signerA = ethers.Wallet.createRandom();
@@ -242,7 +246,7 @@ test('watcher canonical audit proves the finalized registry against storage and 
   const { env, jReplica, jurisdiction } = followChain(jAdapter, ['2', '3']);
   jAdapter.startWatching(env);
   const entityId = await importEntity(env, jurisdiction, SIGNER_ID);
-  await processJEvents(env);
+  await poll(env);
   const replica = env.state.eReplicas.get(`${entityId}:${SIGNER_ID}`);
   if (!replica) throw new Error('WATCHER_BOARD_ANCHOR_REPLICA_MISSING');
   const registry = () => replica.state.certifiedBoardState!;
@@ -252,10 +256,9 @@ test('watcher canonical audit proves the finalized registry against storage and 
   // A new head makes the canonical audit due; the finalized registry is proven.
   const auditedHeight = registry().finalizedJHeight;
   const auditedRoot = registry().boardRegistryRoot;
-  const headerBatches = await observeHeaderBatches(async () => {
-    await provider.send('evm_mine', []);
-    await processJEvents(env);
-  });
+  headerBatches.length = 0;
+  await provider.send('evm_mine', []);
+  await poll(env);
   // The audit reads the head (authority check) and its local audit heights in
   // one header batch; the audited height is not read again in this poll.
   const auditHead = await provider.getBlockNumber();
@@ -264,6 +267,7 @@ test('watcher canonical audit proves the finalized registry against storage and 
   expect(auditBatches[0]).toContain(auditHead);
   const proven = proofCalls.filter(call => call.blockNumber === auditedHeight);
   expect(proven.length).toBeGreaterThan(0);
+  expect(proven.some(call => call.address === jAdapter.addresses.entityProvider.toLowerCase())).toBe(true);
   console.log(`[watcher-board-anchor] audit height=${auditedHeight} getProof=${proven.length} ` +
     `ms=${proven.map(call => call.ms.toFixed(1)).join(',')} total=${proofCalls.length}`);
 
@@ -271,7 +275,7 @@ test('watcher canonical audit proves the finalized registry against storage and 
   const beforeIdleAudit = proofCalls.length;
   const unchangedKey = `${registry().finalizedJHeight}:${registry().boardRegistryRoot}`;
   await provider.send('evm_mine', []);
-  await processJEvents(env);
+  await poll(env);
   const reproven = proofCalls.slice(beforeIdleAudit);
   console.log(`[watcher-board-anchor] next audit key=${unchangedKey} newGetProof=${reproven.length} ` +
     `heights=${reproven.map(call => call.blockNumber).join(',')}`);
@@ -294,7 +298,7 @@ test('watcher canonical audit proves the finalized registry against storage and 
   const liveState = () => env.state.eReplicas.get(`${entityId}:${SIGNER_ID}`)!.state;
   for (let attempt = 0; attempt < 10 && Number(liveState().lastFinalizedJHeight) < movedAt; attempt += 1) {
     await provider.send('evm_mine', []);
-    await processJEvents(env);
+    await poll(env);
   }
   expect(Number(liveState().lastFinalizedJHeight)).toBeGreaterThanOrEqual(movedAt);
   expect(liveState().reserves.get(1)).toBe(700n);
@@ -302,7 +306,7 @@ test('watcher canonical audit proves the finalized registry against storage and 
   const reserveHeight = Number(liveState().lastFinalizedJHeight);
   const beforeReserveAudit = proofCalls.length;
   await provider.send('evm_mine', []);
-  await processJEvents(env);
+  await poll(env);
   const reserveProofs = proofCalls.slice(beforeReserveAudit).filter(call => call.blockNumber === reserveHeight);
   const depository = jAdapter.addresses.depository.toLowerCase();
   const reserveProofsAll = proofCalls.filter(call => call.blockNumber === reserveHeight && call.address === depository);
@@ -354,7 +358,7 @@ test('watcher canonical audit proves the finalized registry against storage and 
   // audit proves the non-empty queue and the creditor's in-count in-runtime.
   const creditorId = await importEntity(env, jurisdiction, CREDITOR_SIGNER_ID);
   expect(creditorId > entityId).toBe(true);
-  await processJEvents(env);
+  await poll(env);
   const creditorState = () => replicaState(env, creditorId, CREDITOR_SIGNER_ID);
   expect(creditorState().inDebtsByToken).toBeUndefined();
   const finalizeShortfall = await startShortfallDispute(
@@ -372,7 +376,7 @@ test('watcher canonical audit proves the finalized registry against storage and 
   const debtFinalized = () => Math.min(Number(liveState().lastFinalizedJHeight), Number(creditorState().lastFinalizedJHeight));
   for (let attempt = 0; attempt < 10 && debtFinalized() < debtAt; attempt += 1) {
     await provider.send('evm_mine', []);
-    await processJEvents(env);
+    await poll(env);
   }
   expect(debtFinalized()).toBeGreaterThanOrEqual(debtAt);
   expect(liveState().reserves.get(1)).toBe(0n);
@@ -385,7 +389,7 @@ test('watcher canonical audit proves the finalized registry against storage and 
   expect(creditorState().outDebtsByToken).toBeUndefined();
   const debtHeight = Number(liveState().lastFinalizedJHeight);
   await provider.send('evm_mine', []);
-  await processJEvents(env);
+  await poll(env);
   // The watcher's own per-Entity proven-values roots from this audit.
   const watcherProven = jAdapter.getWatcherProvenValues?.() ?? [];
   const debtProofs = proofCalls.filter(call => call.blockNumber === debtHeight && call.address === depository);
@@ -468,12 +472,15 @@ test('watcher canonical audit proves the finalized registry against storage and 
     });
     const foldSide = buildEntityProvenValuesFromFold(state, anchorJurisdiction, storageSide.tokenCount);
     expect(foldSide).toEqual(storageSide.values);
+    const batchNonce = state.jBatchState?.entityNonce ?? 0;
     const mutants = [
       { ...state, certifiedBoardState: { ...registryAt, boardRegistryRoot: ethers.keccak256(ethers.toUtf8Bytes('forged-registry')) } },
       { ...state, reserves: new Map([[1, 1n]]) },
       { ...state, outDebtsByToken: new Map(), inDebtsByToken: new Map() },
-      // A stale batch nonce, and an action nonce the chain never confirmed.
-      ...(state.jBatchState ? [{ ...state, jBatchState: { ...state.jBatchState, entityNonce: state.jBatchState.entityNonce - 1 } }] : []),
+      // Alter the batch nonce without going negative, then try an unconfirmed action nonce.
+      ...(state.jBatchState
+        ? [{ ...state, jBatchState: { ...state.jBatchState, entityNonce: batchNonce > 0 ? batchNonce - 1 : 1 } }]
+        : []),
       {
         ...state,
         entityProviderActionState: {
@@ -535,12 +542,12 @@ test('watcher canonical audit proves the finalized registry against storage and 
   )));
   for (let attempt = 0; attempt < 10 && Number(liveState().lastFinalizedJHeight) < cancelledAt; attempt += 1) {
     await provider.send('evm_mine', []);
-    await processJEvents(env);
+    await poll(env);
   }
   expect(Number(liveState().lastFinalizedJHeight)).toBeGreaterThanOrEqual(cancelledAt);
   expect(liveState().entityProviderActionState?.confirmedNonce).toBe(1n);
   await provider.send('evm_mine', []);
-  await processJEvents(env);
+  await poll(env);
   const actionProven = (jAdapter.getWatcherProvenValues?.() ?? []).find(values => values.entityId === entityId.toLowerCase());
   if (!actionProven) throw new Error('WATCHER_PROVEN_VALUES_ACTION_MISSING');
   expect(actionProven.blockNumber).toBeGreaterThanOrEqual(cancelledAt);
@@ -645,5 +652,4 @@ test('watcher canonical audit proves the finalized registry against storage and 
     bucket.set(debtId, { ...genuine, createdTxHash: ethers.keccak256(ethers.toUtf8Bytes('forged-created-tx')) });
     return () => { bucket.set(debtId, genuine); };
   })).toContain('DEBT_PROVENANCE_TRANSACTION_NOT_IN_BLOCK');
-  provider.send = originalSend;
 }, 60_000);

@@ -107,7 +107,7 @@ export const createEntityProposalFixture = (
     }
     // Keep the mutation wire-canonical so proposal pre-authentication reaches
     // the intended signature/command checks instead of failing shape decode.
-    command.data.signature = `0x${'55'.repeat(64)}01`;
+    frame.txs[0] = { ...command, data: { ...command.data, signature: `0x${'55'.repeat(64)}01` } };
   };
 
   const bindMutatedFrame = (
