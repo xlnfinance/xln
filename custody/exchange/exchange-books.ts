@@ -145,8 +145,15 @@ export class Books {
 // ledger entry. A competing process invalidates only the markets it touched.
 export class ExchangeTransactions {
   private readonly cache = new Map<string, Snapshot>();
+  private pending: Map<string, Snapshot> | null = null;
   constructor(private readonly db: Database) {
     initExchangeSchema(db);
+  }
+
+  private record(updates: Map<string, Snapshot>, nested: boolean) {
+    const target = nested ? this.pending : this.cache;
+    if (!target) return;
+    for (const [id, snapshot] of updates) target.set(id, snapshot);
   }
 
   /** One consistent snapshot. Public readers never take the writer lock, so they cannot delay a trade. */
@@ -159,7 +166,7 @@ export class ExchangeTransactions {
         return { result, updates: books.snapshots() };
       })
       .deferred();
-    if (!nested) for (const [id, snapshot] of updates) this.cache.set(id, snapshot);
+    this.record(updates, nested);
     return result;
   }
 
@@ -173,8 +180,22 @@ export class ExchangeTransactions {
       })
       .immediate();
     // A savepoint release is not a durable commit. Keep its changes private
-    // until the next revision check observes the outer transaction's result.
-    if (!nested) for (const [id, snapshot] of updates) this.cache.set(id, snapshot);
+    // unless an owning outer transaction publishes them after its commit.
+    this.record(updates, nested);
     return result;
+  }
+
+  /** Runs a multi-step writer transaction and publishes nested book snapshots only after durable commit. */
+  runOuter<T>(work: () => T): T {
+    if (this.db.inTransaction) return this.db.transaction(work).immediate();
+    const staged = new Map<string, Snapshot>();
+    this.pending = staged;
+    try {
+      const result = this.db.transaction(work).immediate();
+      for (const [id, snapshot] of staged) this.cache.set(id, snapshot);
+      return result;
+    } finally {
+      this.pending = null;
+    }
   }
 }

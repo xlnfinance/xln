@@ -85,7 +85,7 @@ function heldBalances(open: OrderRow[]): Record<string, string> {
 /** SQLite owns orders, reservations and trades. The only in-memory projection
  * is the canonical XLN price/time book, rebuilt from committed open orders. */
 export class Exchange {
-  private readonly tx: ExchangeTransactions;
+  readonly tx: ExchangeTransactions;
 
   constructor(
     private readonly db: Database,

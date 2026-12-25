@@ -179,6 +179,62 @@ describe('bridge market maker', () => {
     expect(store.getBalanceAmount(userId, quote.tokenId)).toBe(atoms('500', quote));
   });
 
+  test('a mark past the maker\x27s own manual sell or buy never crosses it, on initial or scoped ticks', () => {
+    const userId = existingAccount();
+    const { quote } = getMarket(pair);
+    const manualSell = exchange.place(userId, {
+      market: pair,
+      side: 'sell',
+      amount: '0.1',
+      price: '110000',
+      postOnly: false,
+      timeInForce: 'GTC',
+      clientOrderId: 'manual-sell',
+    });
+    const maker = new MarketMaker(store, config, env);
+    store.setStateNumber('native_last_poll', now);
+    // Initial unscoped tick past manual sell.
+    marks('111000');
+    expect(maker.tick()).toBe('quoting');
+    const checkNoCrossSell = () => {
+      const leasedBids = exchange.account(userId).orders.filter(o => o.status === 'open' && o.side === 'buy' && o.expiresAt !== null);
+      expect(leasedBids.every(o => atoms(o.price, quote) < atoms(manualSell.price, quote))).toBe(true);
+      expect(exchange.account(userId).orders.find(o => o.id === manualSell.id)?.status).toBe('open');
+    };
+    checkNoCrossSell();
+    // Scoped repricing tick staying past manual sell.
+    now += 1000;
+    marks('112000');
+    expect(maker.tick()).toBe('quoting');
+    checkNoCrossSell();
+    exchange.cancel(userId, manualSell.id);
+    // Mirror: manual buy below a falling mark (unscoped then scoped).
+    const manualBuy = exchange.place(userId, {
+      market: pair,
+      side: 'buy',
+      amount: '0.002',
+      price: '89000',
+      postOnly: false,
+      timeInForce: 'GTC',
+      clientOrderId: 'manual-buy',
+    });
+    const checkNoCrossBuy = () => {
+      const leasedAsks = exchange.account(userId).orders.filter(o => o.status === 'open' && o.side === 'sell' && o.expiresAt !== null);
+      expect(leasedAsks.every(o => atoms(o.price, quote) > atoms(manualBuy.price, quote))).toBe(true);
+      expect(exchange.account(userId).orders.find(o => o.id === manualBuy.id)?.status).toBe('open');
+    };
+    now += 40_000; // force unscoped tick
+    store.setStateNumber('native_last_poll', now);
+    marks('88000');
+    expect(maker.tick()).toBe('quoting');
+    checkNoCrossBuy();
+    now += 1000; // scoped repricing
+    marks('87000');
+    expect(maker.tick()).toBe('quoting');
+    checkNoCrossBuy();
+    maker.stop();
+  });
+
   test('sub-tick marks preserve identical orders and holds but still reprice across a level boundary', () => {
     const owner = existingAccount();
     const maker = new MarketMaker(store, config, env);

@@ -1,9 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { getBookSideLevels } from '../core/books/swap/core';
 import { type BridgeConfig, bridgeConfig } from './bridge/bridge-config';
 import { Exchange, type OrderInput } from './exchange/exchange';
-import { Books } from './exchange/exchange-books';
 import {
   type Feed,
   type Ladder,
@@ -78,16 +76,27 @@ export class MarketMaker {
     // maker must not see its own old ladder as a crossing price.
     if (!scope) this.exchange.replaceQuotes(this.owner, [], 0);
     else this.exchange.sweep();
-    const books = new Books(this.store.db, new Map());
     const funds = new Map(ASSETS.map(asset => [asset.symbol, this.store.getBalanceAmount(this.owner, asset.tokenId)]));
     const open = scope ? this.store.db.query<OrderRow, [string]>(
       "SELECT * FROM exchange_orders WHERE owner=? AND status='open' AND expires_at IS NOT NULL ORDER BY seq",
     ).all(this.owner).filter(row => scope.has(row.market)) : [];
+    const openByMarket = Map.groupBy(open, row => row.market);
     for (const row of open) {
-      const market = getMarket(row.market);
-      const held = reservation(market, row.side, BigInt(row.remaining), BigInt(row.price));
+      const held = reservation(getMarket(row.market), row.side, BigInt(row.remaining), BigInt(row.price));
       funds.set(held.asset.symbol, funds.get(held.asset.symbol)! + held.atoms);
-      books.apply(market, { kind: 1, orderId: row.id, ownerId: row.owner });
+    }
+    // Sweep/release above removed expired orders and our own un-scoped leased quotes. Keep manual orders of the maker
+    // (expires_at IS NULL) alongside other owners' orders so the ladder never crosses them without hydrating a book copy.
+    const bestBid = new Map<string, bigint>();
+    const bestAsk = new Map<string, bigint>();
+    for (const row of this.store.db.query<{ market: string; side: string; price: string }, [string]>(
+      "SELECT market, side, price FROM exchange_orders WHERE status='open' AND (owner<>? OR expires_at IS NULL)",
+    ).all(this.owner)) {
+      if (scope && !scope.has(row.market)) continue;
+      const price = BigInt(row.price);
+      const target = row.side === 'buy' ? bestBid : bestAsk;
+      const prev = target.get(row.market);
+      if (prev === undefined || (row.side === 'buy' ? price > prev : price < prev)) target.set(row.market, price);
     }
     const level = (side: string, price: bigint, amount: bigint) => [side, price, amount].join('|');
     // An order that nobody touched and that the new ladder asks for again keeps its place in the queue.
@@ -98,11 +107,10 @@ export class MarketMaker {
     const markets = new Map(scope && this.cycle?.markets);
     for (const pair of plan.pairs) {
       if (scope && !scope.has(pair.market.id)) continue;
-      const book = books.read(pair.market);
       const { id, base, quote } = pair.market;
       const best = (side: 0 | 1) => {
-        const top = getBookSideLevels(book, side, 1)[0];
-        return top && units(top.priceTicks * pair.market.tick, quote);
+        const top = (side === 0 ? bestBid : bestAsk).get(id);
+        return top !== undefined ? units(top, quote) : undefined;
       };
       const next = [...this.shape(pair, 'buy', funds, best(1)), ...this.shape(pair, 'sell', funds, best(0))];
       markets.set(id, { mid: pair.mid, count: next.length });
@@ -115,7 +123,7 @@ export class MarketMaker {
         return !same;
       });
       const kept = next.length - fresh.length;
-      if (!fresh.length && kept === open.filter(row => row.market === id).length) continue;
+      if (!fresh.length && kept === (openByMarket.get(id)?.length ?? 0)) continue;
       replace.add(id);
       quotes.push(...fresh);
     }
@@ -148,20 +156,19 @@ export class MarketMaker {
   tick() {
     const db = this.store.db;
     const prices = this.feed(); // Never read the external marks file while holding the SQLite writer lock.
-    const quote = db.transaction(() => {
-      const now = Date.now();
-      if (!db.query('UPDATE exchange_maker_lock SET deadline=? WHERE token=?').run(now + LOCK_TTL, this.token).changes)
-        throw new Error('Market maker lease lost');
-      const marks = validPlan(prices, this.store, now);
-      const plan = marks && { ...marks, pairs: marks.pairs.filter(pair => this.listing.quoting(pair.market)) };
-      if (!plan?.pairs.length) {
-        this.exchange.replaceQuotes(this.owner, [], 0);
-        return null;
-      }
-      return this.refresh(plan, now);
-    });
     try {
-      this.cycle = quote.immediate();
+      this.cycle = this.exchange.tx.runOuter(() => {
+        const now = Date.now();
+        if (!db.query('UPDATE exchange_maker_lock SET deadline=? WHERE token=?').run(now + LOCK_TTL, this.token).changes)
+          throw new Error('Market maker lease lost');
+        const marks = validPlan(prices, this.store, now);
+        const plan = marks && { ...marks, pairs: marks.pairs.filter(pair => this.listing.quoting(pair.market)) };
+        if (!plan?.pairs.length) {
+          this.exchange.replaceQuotes(this.owner, [], 0);
+          return null;
+        }
+        return this.refresh(plan, now);
+      });
     } catch (error) {
       if (error instanceof QuoteRefused) return 'waiting';
       throw error;
