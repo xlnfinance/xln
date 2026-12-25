@@ -1665,10 +1665,24 @@ mod settlement_rejection_tests {
                     crate::j_watcher::decode_observe_j_range(&tx["data"]).expect("observation"),
                 )
             });
-            let inputs = expected["canonicalEntityInputs"].as_array().unwrap();
+            let mut inputs = expected["canonicalEntityInputs"]
+                .as_array()
+                .unwrap()
+                .clone();
+            if !exact_replay {
+                // Live this engine has to find every due deadline itself.
+                inputs.retain_mut(|input| {
+                    let Some(txs) = input["entityTxs"].as_array_mut() else {
+                        return true;
+                    };
+                    let before = txs.len();
+                    txs.retain(|tx| tx["type"] != "scheduledWake");
+                    before == txs.len() || !txs.is_empty()
+                });
+            }
             let entity_inputs = inputs
-                .iter()
-                .map(|input| crate::RuntimeEntityInput::decode(input.clone()).expect("input"))
+                .into_iter()
+                .map(|input| crate::RuntimeEntityInput::decode(input).expect("input"))
                 .collect();
             let contexts = expected["entityContexts"]
                 .as_array()
@@ -1780,8 +1794,7 @@ mod settlement_rejection_tests {
             assert_wakes(&mut runtime, last_wakes, &name);
         }
         // Before the last frame a Hub may still owe its range.
-        let alarm = &case["frames"].as_array().unwrap().last().unwrap()["alarmDue"];
-        if !exact_replay && alarm.is_null() && last_wakes.as_array().is_some_and(Vec::is_empty) {
+        if !exact_replay && last_wakes.as_array().is_some_and(Vec::is_empty) {
             idle_pass(runtime, &name);
         }
     }

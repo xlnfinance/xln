@@ -18366,6 +18366,292 @@
               "entityTxs": [
                 {
                   "data": {
+                    "disputeConfig": {
+                      "leftResponseSeconds": 10,
+                      "rightResponseSeconds": 10
+                    },
+                    "domain": {
+                      "chainId": 1,
+                      "depositoryAddress": "0x1111111111111111111111111111111111111111"
+                    },
+                    "fromEntityId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
+                    "kind": "ack_frame",
+                    "proposal": {
+                      "disputeHanko": {
+                        "hanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000412d62c0367a95678b800c699811e60139aeb02606e8e5b014ca2d6a8806a9167d4c7365446399fe315ea7bb1546aab4d78c198f80c31f95ea27fd1ad312b3d25100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000002043a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e00000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000",
+                        "hash": "0x9f3496ee9e90f34ff2d36a3acaa4485aa3389e666acbd602a0835222f6b26d30",
+                        "proofBodyHash": "0xe80571603d3a99ead9790e8a4824d4956b1dbdc295e8e2753acc8b4758cc29ed",
+                        "proofNonce": 1,
+                        "proposerIsLeft": false
+                      },
+                      "frame": {
+                        "accountStateRoot": "0x8956f432f6df9d134b6265c956d7771af86318a398ac5f8dd6122a703384598d",
+                        "accountTxs": [
+                          {
+                            "data": {
+                              "amount": {
+                                "__xlnType": "BigInt",
+                                "value": "5"
+                              },
+                              "deliveryMode": "instant",
+                              "envelope": {
+                                "ciphertext": "dwvePOg4IM4RYn3v+bCm8o7Oz/iCEu4kkheYlYze1jz245C/ivAO20vXaHugZgOAOTv1pG8uflLsWidAIgGaR3H32E2Gkp8DcB+Yp8XJ1uKYeO9JhJjGL4kPL4i7ekw=",
+                                "version": "xln:htlc-opaque:aes-gcm"
+                              },
+                              "hashlock": "0x0988f1b2ad2ccf01e33ee16929edf8348d0b90471e7e24bd8687e4beb9a14593",
+                              "lockId": "0x0988f1b2ad2ccf01e33ee16929edf8348d0b90471e7e24bd8687e4beb9a14593",
+                              "revealBeforeHeight": 1800,
+                              "timelock": {
+                                "__xlnType": "BigInt",
+                                "value": "1210000"
+                              },
+                              "tokenId": 1
+                            },
+                            "type": "htlc_lock"
+                          }
+                        ],
+                        "height": 1,
+                        "jHeight": 0,
+                        "prevFrameHash": "genesis",
+                        "stateHash": "0x9f6f09fabd7967095d1c6fffb1a4f70c5031ecaee3b2a550b5d16c2a1820295e",
+                        "timestamp": 10000
+                      },
+                      "frameHanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000419ff3d7a74b5dc0e6c1000bbabf1e7e1c4c8d44b8a8f9da9ac4b41e77e1f241c046849b9a545df8e73eb200cea37f4412f86a0d3faf30de7fa341ad56b42ddd7300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000002043a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e00000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000"
+                    },
+                    "toEntityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+                    "watchSeed": "0xaafcd12e8c366d6d3a4a51fb5694e68b8e7ae66bac3aa01bd7ab500524052b1e"
+                  },
+                  "type": "accountInput"
+                }
+              ],
+              "from": "0x222d4ceef02e963b2d6362c7fe8c95ec31880e87",
+              "runtimeId": "0x99e9e684e19da9375ff4c2d7b33a825ecc851195",
+              "signerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+              "sourceRuntimeFrame": {
+                "height": 1,
+                "timestamp": 10000
+              }
+            }
+          ],
+          "canonicalRuntimeStateHash": "0xe5d746f6c56f95c900b7bf659c626cb3b7f98f0c2c01a366e7b4c5d74b024c12",
+          "entityContexts": [
+            [
+              "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576:0xa0a25b50382b46a74bd98ecebcba21830e1276ea:1",
+              {
+                "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+                "gossipProfiles": [],
+                "height": 1,
+                "htlc": {
+                  "entries": [
+                    {
+                      "binding": {
+                        "accountFrameHash": "0x9f6f09fabd7967095d1c6fffb1a4f70c5031ecaee3b2a550b5d16c2a1820295e",
+                        "accountHeight": 1,
+                        "amount": {
+                          "__xlnType": "BigInt",
+                          "value": "5"
+                        },
+                        "domain": {
+                          "chainId": 1,
+                          "depositoryAddress": "0x1111111111111111111111111111111111111111"
+                        },
+                        "envelopeHash": "0xb7d7dcf879470bea2e84201c5526a97d196f54096cc27e3444575daeefdbecf1",
+                        "fromEntityId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
+                        "hashlock": "0x0988f1b2ad2ccf01e33ee16929edf8348d0b90471e7e24bd8687e4beb9a14593",
+                        "revealBeforeHeight": 1800,
+                        "timelock": {
+                          "__xlnType": "BigInt",
+                          "value": "1210000"
+                        },
+                        "toEntityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+                        "tokenId": 1
+                      },
+                      "outcome": {
+                        "kind": "final",
+                        "secret": "0x7061796d656e742e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e",
+                        "startedAtMs": 10000
+                      }
+                    }
+                  ],
+                  "originated": [],
+                  "version": 1
+                },
+                "parentFrameHash": "genesis",
+                "peerAssertions": [],
+                "proposerReplicaId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576:0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+                "proposerSignerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+                "version": 1
+              }
+            ]
+          ],
+          "entityFrames": [
+            {
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+              "hash": "0xa0cf5dd96f181f19a1f8174ae8a3bba1932e855d5b70685afe92ea38404f8019",
+              "height": 1,
+              "jPrefix": false,
+              "txTypes": [
+                "accountInput"
+              ]
+            }
+          ],
+          "outbox": {
+            "count": 1,
+            "digest": "0xebc498dfccb2e2341ef7880a5ba06d723694d94468e5343787a2e191abe97bbc"
+          },
+          "refusedAttempts": 0,
+          "replicaMetaDigest": "0x3bf4609c9294506ceb06b3655c845d7d9266160e9cd6fd8c820224c5837e4a94",
+          "runtimeTxs": [],
+          "touchedAccounts": [
+            {
+              "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
+            }
+          ]
+        },
+        {
+          "accountWakes": [],
+          "canonicalEntityInputs": [
+            {
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+              "entityTxs": [
+                {
+                  "data": {
+                    "counterpartyEntityId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
+                    "minCooldownMs": 1000
+                  },
+                  "type": "prepareDispute"
+                }
+              ],
+              "signerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea"
+            }
+          ],
+          "canonicalRuntimeStateHash": "0x77780d22367f6b04ec4f27a08de735a9422be57e3a52caf6cdb8cec501d6a1e1",
+          "entityContexts": [
+            [
+              "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576:0xa0a25b50382b46a74bd98ecebcba21830e1276ea:2",
+              {
+                "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+                "gossipProfiles": [],
+                "height": 2,
+                "htlc": {
+                  "entries": [],
+                  "originated": [],
+                  "version": 1
+                },
+                "parentFrameHash": "0xa0cf5dd96f181f19a1f8174ae8a3bba1932e855d5b70685afe92ea38404f8019",
+                "peerAssertions": [],
+                "proposerReplicaId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576:0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+                "proposerSignerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+                "version": 1
+              }
+            ]
+          ],
+          "entityFrames": [
+            {
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+              "hash": "0x89dc0e3402a76d3f3eb20857704bbc796e2b636beb391d4674645ecd2eef3e7d",
+              "height": 2,
+              "jPrefix": false,
+              "txTypes": [
+                "entityCommand"
+              ]
+            }
+          ],
+          "outbox": {
+            "count": 0,
+            "digest": "0x56cc30822c85fae6a34ca5bd7047a22371f2bc0101275dc7240013b675347827"
+          },
+          "refusedAttempts": 0,
+          "replicaMetaDigest": "0x569b62bb865bb85681d87e3a91ebcc12f926ab5f058cc9c47c6a6d457ff8cd68",
+          "runtimeTxs": [],
+          "touchedAccounts": [
+            {
+              "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
+            }
+          ]
+        },
+        {
+          "accountWakes": [],
+          "canonicalEntityInputs": [
+            {
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+              "entityTxs": [
+                {
+                  "data": {
+                    "dueAt": 10000,
+                    "jobs": [
+                      {
+                        "dueAt": 10000,
+                        "id": "htlc-secret-ack:0x0988f1b2ad2ccf01e33ee16929edf8348d0b90471e7e24bd8687e4beb9a14593",
+                        "kind": "hook"
+                      }
+                    ],
+                    "proposerSignerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+                    "version": 1
+                  },
+                  "type": "scheduledWake"
+                }
+              ],
+              "signerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea"
+            }
+          ],
+          "canonicalRuntimeStateHash": "0xe0c0ad2143af74404228eba58803bfb2249ac37c8420868265291b24973b301c",
+          "entityContexts": [
+            [
+              "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576:0xa0a25b50382b46a74bd98ecebcba21830e1276ea:3",
+              {
+                "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+                "gossipProfiles": [],
+                "height": 3,
+                "htlc": {
+                  "entries": [],
+                  "originated": [],
+                  "version": 1
+                },
+                "parentFrameHash": "0x89dc0e3402a76d3f3eb20857704bbc796e2b636beb391d4674645ecd2eef3e7d",
+                "peerAssertions": [],
+                "proposerReplicaId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576:0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+                "proposerSignerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+                "version": 1
+              }
+            ]
+          ],
+          "entityFrames": [
+            {
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+              "hash": "0x849fa21662e29e4a4eb4cdb8532c216f6933ad0d4ae1b70d7be869ec041a061a",
+              "height": 3,
+              "jPrefix": false,
+              "txTypes": [
+                "scheduledWake"
+              ]
+            }
+          ],
+          "outbox": {
+            "count": 0,
+            "digest": "0x56cc30822c85fae6a34ca5bd7047a22371f2bc0101275dc7240013b675347827"
+          },
+          "refusedAttempts": 0,
+          "replicaMetaDigest": "0x3c348c1bcc6fa440f27c807112a68ba320c72c7f6143718e7a25b3c8d8c9d312",
+          "runtimeTxs": [],
+          "touchedAccounts": []
+        }
+      ],
+      "name": "a dispute over an open payment wakes its Hub",
+      "setup": 9
+    },
+    {
+      "frames": [
+        {
+          "accountWakes": [],
+          "canonicalEntityInputs": [
+            {
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+              "entityTxs": [
+                {
+                  "data": {
                     "authorSigner": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
                     "authorSignerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
                     "boardEpoch": 0,

@@ -9,6 +9,7 @@ import { buildStorageLiveReplicaMetaCommitment, buildStorageReplicaMetaCommitmen
 import { storageRefsFromOverlay } from '../../../core/node/storage/schema/overlay-docs';
 import { prepareRuntimeOutputRows } from '../../../core/node/storage/wal/outbox-payload';
 import { hashHtlcSecret } from '../../../core/protocol/htlc/utils';
+import { createDueScheduledWakeInputs, getNextScheduledWakeTimestamp, settleScheduledWakeIndex } from '../../../core/runtime/mempool/scheduled-wake';
 import { withDeterministicHtlcTestSecret } from '../../../core/protocol/htlc/test-secret-capability';
 import { safeStringify } from '../../../core/protocol/serialization';
 import { admitAtomicCrossJAccountInputs, applyRuntimeInput } from '../../../core/runtime';
@@ -146,6 +147,7 @@ const CASES: readonly Case[] = [
   { name: 'a refused frame without a payment leaves the record of one with a payment alone', frames: [{ work: ['forgedLockAndPayment'] }, { work: ['sourceCredit'] }] },
   { name: 'a signed payment that cannot start leaves before a forged frame', frames: [{ work: ['badPaymentAndCredit', 'forgedSavings'] }, { work: ['sourceCredit'] }] },
   { name: 'forged frames leave before a command with a used number', frames: [{ work: ['oldAck', 'badPaymentAndCredit', 'copiedAck', 'forgedLockAndPayment'] }, { work: ['sourceCredit'] }] },
+  { name: 'a dispute over an open payment wakes its Hub', frames: [{ work: ['userPay'] }, { work: ['dispute'] }] },
   { name: 'a refused payment command takes the next command of its author along', frames: [{ work: ['badPaymentAndCredit'] }, { work: ['sourceCredit'] }] },
   { name: 'two closes stay paired when one Account was busy for the first', twoOrders: true, frames: [
     open, { work: ['pairReply'] }, { work: ['pairReply'] }, { work: ['sourceCredit'] }, { work: ['clearFirst'] }, { work: ['clearSecond'] },
@@ -567,7 +569,8 @@ export const runCase = async (row: Case, watch?: (hub: FixtureRuntime) => () => 
   const lastSent = new Map<string, RoutedEntityInput[]>();
   const sentTo = (entityId: string) => lastSent.get(entityId) ?? [];
   const frames = [];
-  for (const frame of row.frames) {
+  const waiting: Frame[] = [...row.frames];
+  for (let frame = waiting.shift(); frame; frame = waiting.shift()) {
     const runtimeTxs = (['source', 'target'] as const).flatMap(side => frame.scans?.[side] ? [observe(hub, side, frame.scans[side])] : []);
     const heightBefore = hub.env.state.height;
     beginRuntimeParityEvidence(hub.env);
@@ -575,6 +578,8 @@ export const runCase = async (row: Case, watch?: (hub: FixtureRuntime) => () => 
     hub.env.infrastructure!.currentStorageOverlayMarks = written;
     const entityInputs = [];
     for (const kind of frame.work) entityInputs.push(...await work(kind, sentTo));
+    // The Runtime loop wakes for every due deadline. Rust gets no such input live: it finds the same wake itself.
+    entityInputs.push(...createDueScheduledWakeInputs(hub.env, TIMESTAMP));
     let refusedAttempts = 0;
     // What a peer costs the Hub. A refused command of its own owner goes another way in each engine.
     const stopCounting = registerStructuredLogSink(({ message, txType }) => {
@@ -599,9 +604,6 @@ export const runCase = async (row: Case, watch?: (hub: FixtureRuntime) => () => 
         entityId, height: link.frame.height, hash: link.frame.hash, txTypes: link.frame.txs.map(tx => tx.type), jPrefix: Boolean(link.frame.jPrefixCertificate),
       })),
       // Whom the next loop pass wakes: an opening that cannot go yet wakes nobody.
-      // An alarm of the Hub is due now, so the next pass has work without any input.
-      ...([...hub.env.state.eReplicas.values()].some(({ state }) =>
-        [...(state.crontabState?.hooks.values() ?? [])].some(({ triggerAt }) => triggerAt <= TIMESTAMP)) ? { alarmDue: true } : {}),
       accountWakes: collectReplicaMempoolWakeInputs(hub.env).accountInputs.map(({ entityId }) => entityId),
       // The frame record names every Account that the frame wrote, in this order.
       touchedAccounts: [...storageRefsFromOverlay([...written.values()]).touchedAccounts.values()]
@@ -611,6 +613,9 @@ export const runCase = async (row: Case, watch?: (hub: FixtureRuntime) => () => 
       // The first journal frame is a checkpoint and commits whole replicas.
       replicaMetaDigest: (hub.env.state.height === 1 ? buildStorageReplicaMetaCommitment : buildStorageLiveReplicaMetaCommitment)(hub.env).digest,
     });
+    settleScheduledWakeIndex(hub.env);
+    if (frames.length > row.frames.length + 5) throw new Error('FIXTURE_WAKE_NEVER_SETTLES');
+    if (waiting.length === 0 && (getNextScheduledWakeTimestamp(hub.env) ?? Infinity) <= TIMESTAMP) waiting.push({ work: [] });
   }
   watched?.();
   const users = initial.user.entities.map(({ entityId, signerId }) => ({ entityId, signerId }));
