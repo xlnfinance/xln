@@ -49,14 +49,51 @@ export const areStorageCheckpointReplicasConverged = (env: RuntimeReplica): bool
   return true;
 };
 
+const stripUndefinedValues = (value: unknown): unknown => {
+  if (
+    value === null
+    || value === undefined
+    || typeof value === 'boolean'
+    || typeof value === 'number'
+    || typeof value === 'string'
+    || typeof value === 'bigint'
+    || value instanceof Uint8Array
+  ) {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map(stripUndefinedValues);
+  }
+  if (value instanceof Map) {
+    const out = new Map<unknown, unknown>();
+    for (const [k, v] of value) {
+      if (v !== undefined) out.set(stripUndefinedValues(k), stripUndefinedValues(v));
+    }
+    return out;
+  }
+  if (value instanceof Set) {
+    const out = new Set<unknown>();
+    for (const v of value) out.add(stripUndefinedValues(v));
+    return out;
+  }
+  if (typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v !== undefined) out[k] = stripUndefinedValues(v);
+    }
+    return out;
+  }
+  return value;
+};
+
 const safeCheckpointValuesEqual = (left: unknown, right: unknown): boolean => {
   if (left === right) return true;
   // Excluded Account fields are optional and may contain optional nested properties.
-  // canonicalConsensusValuesEqual throws XLN_BINARY_CODEC_UNSUPPORTED on undefined,
-  // which would halt multi-validator checkpoint admission (W1-27 F1).
+  // Strip nested undefined keys before binary canonical comparison so two identical
+  // replicas do not defer checkpoint cutting forever (W1-27 F1).
   if (left === undefined || right === undefined) return false;
   try {
-    return canonicalConsensusValuesEqual(left, right);
+    return canonicalConsensusValuesEqual(stripUndefinedValues(left), stripUndefinedValues(right));
   } catch {
     return false;
   }
