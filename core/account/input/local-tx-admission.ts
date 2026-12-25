@@ -10,6 +10,7 @@ import { assertAccountTxsAdmissible } from '../tx/admission-policy';
 import { ACCOUNT_TX_REJECTION_CODES } from '../tx/apply-types';
 import { canonicalAccountJClaimTx, planAccountJClaimLocalAdmission } from '../j-claims/pending';
 import { isLeftEntity } from '../../protocol/identity/entity-id';
+import { crossJurisdictionLegPull } from '../../extensions/cross-j';
 
 type LocalAdmissionPlan = {
   admitted: AccountTx[];
@@ -27,6 +28,39 @@ type LocalAdmissionPlan = {
  * halt the account. The claim handler repeats the check at proposal, covering
  * state that changed after admission.
  */
+const crossPullLockConflict = (
+  account: AccountReplica,
+  queued: readonly AccountTx[],
+  tx: Extract<AccountTx, { type: 'cross_pull_lock' }>,
+): string | null => {
+  const pull = crossJurisdictionLegPull(tx.data.route, tx.data.leg);
+  if (!pull) return null;
+  const pullId = pull.pullId.toLowerCase();
+  if (account.state.pulls?.has(pull.pullId) || account.state.pulls?.has(pullId)) {
+    return `Cross-j pull ${pullId} already exists`;
+  }
+  for (const existing of account.state.pulls?.values() ?? []) {
+    if (existing.pullId.toLowerCase() === pullId) {
+      return `Cross-j pull ${pullId} already exists`;
+    }
+    if (existing.fullHash === pull.fullHash || existing.partialRoot === pull.partialRoot) {
+      return `Cross-j pull hash material collides with live pull ${existing.pullId}`;
+    }
+  }
+  for (const candidate of queued) {
+    if (candidate.type !== 'cross_pull_lock') continue;
+    const other = crossJurisdictionLegPull(candidate.data.route, candidate.data.leg);
+    if (!other) continue;
+    if (other.pullId.toLowerCase() === pullId) {
+      return `Cross-j pull ${pullId} conflicts with queued opening`;
+    }
+    if (other.fullHash === pull.fullHash || other.partialRoot === pull.partialRoot) {
+      return `Cross-j pull hash material collides with queued pull ${other.pullId}`;
+    }
+  }
+  return null;
+};
+
 export const planLocalAccountTxAdmission = (
   account: AccountReplica,
   txs: readonly AccountTx[],
@@ -61,6 +95,17 @@ export const planLocalAccountTxAdmission = (
           index,
           code: ACCOUNT_TX_REJECTION_CODES.validation,
           message: plan.message,
+        });
+        continue;
+      }
+    }
+    if (tx.type === 'cross_pull_lock') {
+      const conflict = crossPullLockConflict(account, [...queued, ...admitted], tx);
+      if (conflict) {
+        rejections.push({
+          index,
+          code: ACCOUNT_TX_REJECTION_CODES.validation,
+          message: conflict,
         });
         continue;
       }
