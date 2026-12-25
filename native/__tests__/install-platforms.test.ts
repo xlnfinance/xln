@@ -264,7 +264,8 @@ test('an update waits until the old node has closed its store, and a refused one
 		expect(updated.status).toBe(0);
 
 		for (const [log, words] of [
-			['STORAGE_RESTORE_REPLAY_HASH_MISMATCH:height=7:', 'Start that version, stop it, then start this one again'],
+			['[ERROR][runtime] recovery.frame.failed {"height":7}', 'Start that version, stop it, then start this one again'],
+			['STORAGE_RESTORE_REPLAY_HASH_MISMATCH:height=7:', 'computes another checksum'],
 			['STORAGE_SCHEMA_MISMATCH:stored=12:current=13:boundary=storage-head', 'cannot open the store of an older version'],
 			['STORAGE_SCHEMA_MISMATCH:stored=13:current=12:boundary=storage-head', 'was written by a newer version'],
 		] as const) {

@@ -76,7 +76,7 @@ const assertReplayedFrameMatches = (env: RuntimeReplica, frame: RuntimeFrame): v
     }));
   throw new Error(
     `STORAGE_RESTORE_REPLAY_HASH_MISMATCH:height=${frame.height}:` +
-      'after an update: start the previous build, stop it cleanly, then update:' +
+      'this build hashes the saved state differently, or the store is damaged:' +
       `expected=${verification.expectedStateHash}:` +
       `actual=${verification.actualStateHash}:` +
       `expectedCanonical=${verification.expectedCanonicalStateHash}:` +

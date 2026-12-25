@@ -37,9 +37,13 @@ export const isRetiredTestnetStore = (paths, metadata) => {
 /** Why this program could not open the store, or nothing. The store is as it was: a start writes only after it was read. */
 export const refusedStoreReason = (paths, metadata) => {
   const log = lastStartLog(paths, metadata);
-  if (log.includes('STORAGE_RESTORE_REPLAY_HASH_MISMATCH')) {
+  if (log.includes('recovery.frame.failed')) {
     return 'The node did not end with a normal stop, and only the version that wrote them can repeat its last steps. '
       + 'Start that version, stop it, then start this one again.';
+  }
+  if (log.includes('STORAGE_RESTORE_REPLAY_HASH_MISMATCH')) {
+    return 'It computes another checksum of the last saved state. Either it is another version than the one that saved it, '
+      + 'or the store is damaged.';
   }
   const schema = /STORAGE_SCHEMA_MISMATCH:stored=(\d+):current=(\d+)/.exec(log);
   if (!schema) return undefined;

@@ -338,9 +338,12 @@ It goes back one step. For anything older publish a revert commit and update to 
 
 Both commands first stop the running process. A clean stop ends with a checkpoint, so the next build replays nothing;
 pm2 waits 60 s for it. After a crash, or when the old log ends with `shutdown.unclean`, the frames after the last
-checkpoint need the build that wrote them. Another build then reports `STORAGE_RESTORE_REPLAY_HASH_MISMATCH` and has
+checkpoint need the build that wrote them. Another build then logs `recovery.frame.failed` and has
 changed nothing. Start the build that wrote them again (`deploy:mainnet:rollback` after an update, `deploy:mainnet`
 after a rollback), stop it with `pm2 stop xln-mainnet`, read its log, and repeat only after a clean stop.
+
+`STORAGE_RESTORE_REPLAY_HASH_MISMATCH` is another case: the build computes another hash of the same saved state. A clean
+stop does not help. Go back to the build that wrote the store. Such a change needs a new `STORAGE_SCHEMA_VERSION`.
 
 The React wallet keeps an offline copy of itself only in a browser that has opened `/ui/` at least once while this host
 answered. The iPhone wallet has none: without this host it does not open.

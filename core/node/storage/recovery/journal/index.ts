@@ -199,6 +199,7 @@ const replayOneFrame = async (
   } catch (error) {
     runtimeLog.error('recovery.frame.failed', {
       height,
+      afterAnUpdate: 'start the previous build, stop it cleanly, then update',
       error: error instanceof Error ? error.message : String(error),
       ...(error instanceof Error && error.stack !== undefined ? { stack: error.stack } : {}),
     });
