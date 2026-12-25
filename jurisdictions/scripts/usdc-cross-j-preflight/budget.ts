@@ -2,35 +2,55 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { PreparedIdentities } from './identities';
 
-export const candidateSources = (): Record<string, string> => {
-  const commands = [
-    ['git', 'diff', '--name-only', '-z', 'HEAD', '--', 'core', 'jurisdictions'],
-    ['git', 'ls-files', '--others', '--exclude-standard', '-z', '--', 'core', 'jurisdictions'],
-  ] as const;
-  const files = commands.flatMap(command => {
-    const result = Bun.spawnSync([...command], { stdout: 'pipe', stderr: 'pipe' });
-    if (result.exitCode !== 0) throw new Error('USDC_PREFLIGHT_CANDIDATE_DISCOVERY_FAILED');
-    return result.stdout
-      .toString()
-      .split('\0')
-      .filter(path => /\.(ts|cjs|sol)$/.test(path));
+const discover = (...args: string[]): string[] => {
+  const result = Bun.spawnSync(['git', ...args, '-z', '--', 'core', 'jurisdictions'], {
+    stdout: 'pipe',
+    stderr: 'pipe',
   });
+  if (result.exitCode !== 0) throw new Error(`USDC_PREFLIGHT_CANDIDATE_DISCOVERY_FAILED:${result.stderr}`);
+  return result.stdout.toString().split('\0').filter(Boolean);
+};
+
+const requiredFiles = [
+  'package.json',
+  'bun.lock',
+  'tsconfig.json',
+  'tsconfig.runtime.json',
+  'tsconfig.deployment.json',
+  'frozen-core.json',
+];
+
+export const hashCandidateSources = (
+  changes: readonly string[],
+  untracked: readonly string[],
+): Record<string, string> => {
+  const files = new Map(requiredFiles.map(path => [path, 'M']));
+  const source = /\.(ts|cjs|sol)$/;
+  for (let i = 0; i < changes.length; i += 2) {
+    const status = changes[i];
+    const path = changes[i + 1];
+    if (!path || !status || !/^[ADMT]$/.test(status)) throw new Error('USDC_PREFLIGHT_CANDIDATE_STATUS_INVALID');
+    if (source.test(path)) files.set(path, status);
+  }
+  for (const path of untracked) if (source.test(path)) files.set(path, 'A');
+
+  // A grant for HEAD must not authorize a tree with a source removed. Only an explicit
+  // Git deletion replaces a content hash. Other read failures must abort preparation.
   return Object.fromEntries(
-    [
-      ...new Set([
-        ...files,
-        'package.json',
-        'bun.lock',
-        'tsconfig.json',
-        'tsconfig.runtime.json',
-        'tsconfig.deployment.json',
-        'frozen-core.json',
-      ]),
-    ]
+    [...files.keys()]
       .sort()
-      .map(path => [path, createHash('sha256').update(readFileSync(path)).digest('hex')]),
+      .map(path => [
+        path,
+        files.get(path) === 'D' ? 'deleted' : createHash('sha256').update(readFileSync(path)).digest('hex'),
+      ]),
   );
 };
+
+export const candidateSources = (): Record<string, string> =>
+  hashCandidateSources(
+    discover('diff', '--no-renames', '--name-status', 'HEAD'),
+    discover('ls-files', '--others', '--exclude-standard'),
+  );
 
 /** Provisional allocation, never a measurement or spending authority. */
 export const proposeNativeBudget = (identities: PreparedIdentities, funder: string) => {

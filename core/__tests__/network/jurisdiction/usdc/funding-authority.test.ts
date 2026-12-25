@@ -4,9 +4,11 @@ import { generateLazyEntityId } from '../../../../entity/factory';
 import { prepareSignedBatch } from '../../../../hanko/batch';
 import { createEmptyBatch } from '../../../../jurisdiction/machine/batch';
 import { Depository__factory } from '../../../../../jurisdictions/typechain-types';
+import { hashCandidateSources } from '../../../../../jurisdictions/scripts/usdc-cross-j-preflight/budget';
 import {
   candidateHead,
   candidateDigest,
+  fingerprintCandidate,
 } from '../../../../../jurisdictions/scripts/usdc-cross-j-preflight/execution/authority';
 import {
   decodeFundingAuthority,
@@ -17,6 +19,21 @@ import {
   validateFundingWire,
 } from '../../../../../jurisdictions/scripts/usdc-cross-j-preflight/funding/wires';
 import { privateDemoFundingLimits, privateFundingLimits } from '../../../market/startup/usdc-session/funding-limits';
+
+test('a funding grant binds both sides of a source rename and cannot ignore unreadable files', () => {
+  const head = candidateHead();
+  const old = 'core/removed source.ts';
+  const current = 'core/runtime.ts';
+  const removed = hashCandidateSources(['D', old], []);
+  const renamed = hashCandidateSources(['D', old, 'A', current], []);
+  expect(fingerprintCandidate(head, removed)).not.toBe(fingerprintCandidate(head, hashCandidateSources([], [])));
+  expect(renamed).toEqual(hashCandidateSources(['D', old], [current]));
+  expect(renamed[current]).toMatch(/^[a-f0-9]{64}$/);
+  expect(fingerprintCandidate(head, renamed)).not.toBe(fingerprintCandidate(head, hashCandidateSources([], [current])));
+  expect(hashCandidateSources(['D', current], [current])).toEqual(hashCandidateSources([], [current]));
+  expect(() => hashCandidateSources(['M', old], [])).toThrow('ENOENT');
+  expect(() => hashCandidateSources(['U', old], [])).toThrow('USDC_PREFLIGHT_CANDIDATE_STATUS_INVALID');
+});
 
 const wallet = new Wallet(`0x${'11'.repeat(32)}`);
 const entity = (address: string) => generateLazyEntityId([address], 1n).toLowerCase();
