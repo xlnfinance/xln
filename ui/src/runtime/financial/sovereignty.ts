@@ -1,7 +1,7 @@
 /**
  * What makes this wallet sovereign, as facts the runtime can prove: where the
  * keys are, which frames both sides signed, what a counterparty could walk
- * away with, and how long each side has to answer a dispute. Everything here
+ * away with, and how long a dispute can be answered. Everything here
  * is read from the account documents.
  */
 import type { AccountTokenView, AccountView } from '../views';
@@ -16,9 +16,11 @@ export type AccountSafety = {
 	frameCosigned: boolean;
 	/** Their dispute-proof hanko is on file: we can go on-chain without asking them. */
 	canDisputeAlone: boolean;
-	/** Seconds each side gets to answer on-chain, from the signed account config. */
+	/** The two times that both sides signed for this Account, in seconds. */
 	ourResponseSeconds: number;
 	theirResponseSeconds: number;
+	/** Seconds in which a dispute can be answered. The contract adds both signed times and takes an answer until their end. */
+	answerSeconds: number;
 	/** USD they owe us with nothing on-chain behind it. */
 	riskUsd: number;
 	/** USD they owe us that collateral covers. */
@@ -58,6 +60,7 @@ export function accountSafety(account: AccountView): AccountSafety {
 		canDisputeAlone: Boolean(doc.counterpartyDisputeProofHanko),
 		ourResponseSeconds: account.isLeft ? left : right,
 		theirResponseSeconds: account.isLeft ? right : left,
+		answerSeconds: left + right,
 		riskUsd,
 		securedUsd,
 		owedUsd,
@@ -65,6 +68,10 @@ export function accountSafety(account: AccountView): AccountSafety {
 		disputePhase: account.dispute,
 	};
 }
+
+/** The two agreed times in short, beside the time to answer that they add up to. */
+export const agreedTimes = ({ theirResponseSeconds, ourResponseSeconds }: AccountSafety): string =>
+	`${formatDuration(theirResponseSeconds)} theirs, ${formatDuration(ourResponseSeconds)} yours`;
 
 export function formatDuration(seconds: number): string {
 	if (!Number.isFinite(seconds) || seconds <= 0) return '—';

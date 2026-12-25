@@ -222,7 +222,7 @@ export function AccountDetail() {
 									</div>
 									<div className="kv">
 										<span className="k">Exit without their help takes</span>
-										<span className="v num">{formatDuration(safety.ourResponseSeconds + safety.theirResponseSeconds)}</span>
+										<span className="v num">{formatDuration(safety.answerSeconds)}</span>
 									</div>
 								</>
 							);

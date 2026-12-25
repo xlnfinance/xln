@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import type { JGasCheck } from '@xln/core/node/api/public/runtime-module';
 import { nativeGasAsset } from '../../runtime/financial/move';
-import { accountSafety, formatDuration } from '../../runtime/financial/sovereignty';
+import { accountSafety, agreedTimes, formatDuration } from '../../runtime/financial/sovereignty';
 import { formatFee, formatUsd } from '../../runtime/format';
 import { useChainRead } from '../../runtime/hooks';
 import { useApp } from '../../runtime/store';
@@ -63,7 +63,7 @@ function AccountRow({ account, wallet, gas, now, onOpen, onCover }: {
             <p className="note">
               {safety.frameCosigned ? 'Signed by both' : 'Waiting for their signature'}
               {safety.canDisputeAlone ? ' · you can start alone' : ''}
-              {` · they have ${formatDuration(safety.theirResponseSeconds)} to answer, you ${formatDuration(safety.ourResponseSeconds)}`}
+              {` · a dispute can be answered for ${formatDuration(safety.answerSeconds)} (agreed: ${agreedTimes(safety)})`}
             </p>
           )}
           {coverable ? (
@@ -99,16 +99,13 @@ function AccountRow({ account, wallet, gas, now, onOpen, onCover }: {
 export function StartDisputeCard({ wallet, gas, now, onOpen, onCover }: {
   wallet: WalletView; gas: Gas; now: number; onOpen: (counterpartyId: string) => void; onCover: (counterpartyId: string) => void;
 }) {
-  const times = [...new Set(wallet.accounts.map(account => {
-    const { theirResponseSeconds, ourResponseSeconds } = accountSafety(account);
-    return `the other side has ${formatDuration(theirResponseSeconds)} to answer, and after ${formatDuration(theirResponseSeconds + ourResponseSeconds)} in all`;
-  }))];
+  const times = [...new Set(wallet.accounts.map(account => formatDuration(accountSafety(account).answerSeconds)))];
   const total = wallet.accountsPage?.totalItems ?? 0;
   return (
     <section className="card stake-card" data-testid="sovereignty-accounts">
       <h2>Protect your money or start a dispute</h2>
       <p className="note">
-        A dispute closes an Account for good: your last signed state goes to the contract, {times.length === 1 ? times[0] : 'the other side has the time below to answer, and then'} the
+        A dispute closes an Account for good: your last signed state goes to the contract, the other side has {times.length === 1 ? times[0] : 'the time below'} to answer, and then the
         contract pays. {PAYOUT_RULE}
       </p>
       {wallet.accounts.length > 0 ? (

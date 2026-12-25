@@ -91,7 +91,7 @@ const payoutWords = async (session: CliSession, account: AccountReplica, counter
     ...(payments + pulls > 0 ? [`Not counted: ${payments} open payments and ${pulls} cross-network swaps, because nothing is published for them.`] : []),
     ...(orders > 0 ? [`Not counted: ${orders} open orders. They would be withdrawn.`] : []),
     ...(preview.custom > 0 ? [`Not counted: ${preview.custom} other contracts, which only the chain can compute.`] : []),
-    `The other side has ${hours(isLeft ? right : left)} to answer, you have ${hours(isLeft ? left : right)}.`,
+    `The other side has ${hours(left + right)} to answer. Agreed in this Account: ${hours(isLeft ? right : left)} theirs, ${hours(isLeft ? left : right)} yours.`,
   ];
 };
 

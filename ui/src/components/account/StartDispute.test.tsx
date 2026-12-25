@@ -50,11 +50,12 @@ const render = async (shown: AccountView, gas = enoughGas, core: object = {}): P
 };
 const button = (html: string) => html.match(/<button[^>]*data-testid="dispute-open"[^>]*>(?:<svg.*?<\/svg>)?([^<]*)</);
 
-test('a row says what is at stake, who signed, how long each side has, and offers the button', async () => {
+test('a row says what is at stake, who signed, how long an answer is possible, and offers the button', async () => {
   const html = await render(account());
-  for (const words of ['Hub 1', 'Testnet', '$100.00', 'Unsecured', '$40.00', 'Collateralized', 'you owe', 'Signed by both', 'you can start alone', 'they have 1 day', 'you 1 day'])
+  for (const words of ['Hub 1', 'Testnet', '$100.00', 'Unsecured', '$40.00', 'Collateralized', 'you owe', 'Signed by both', 'you can start alone', 'a dispute can be answered for 2 days (agreed: 1 day theirs, 1 day yours)'])
     expect(html).toContain(words);
-  expect(html).toContain('the other side has 1 day to answer, and after 2 days in all the');
+  // Court.sol takes an answer until the start plus both signed times, so nobody has only the own part.
+  expect(html).toContain('the other side has 2 days to answer, and then the');
   expect(html).toContain('paid only from what they have in Reserve, and the rest stays their debt to you');
   expect(html).toContain(`href="/accounts/${HUB}"`);
   expect(button(html)?.[1]).toBe('Start a dispute');

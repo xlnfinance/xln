@@ -70,7 +70,7 @@ export function batchItems(batch: JBatch, { entityId: self, names, accounts }: P
 	(batch.disputeStarts ?? []).forEach((op, index) => {
 		const account = accounts.find(entry => entry.counterpartyId === normalizeId(op.counterentity));
 		add(`ds-${index}`, 'Start a dispute', `with ${who(op.counterentity)}`,
-			`The network gets the last balance you both signed. ${who(op.counterentity)} has ${account ? formatDuration(accountSafety(account).theirResponseSeconds) : 'time'} to answer. This Account closes for good.`,
+			`The network gets the last balance you both signed. ${who(op.counterentity)} has ${account ? formatDuration(accountSafety(account).answerSeconds) : 'time'} to answer. This Account closes for good.`,
 			...balance(op.counterentity));
 	});
 	(batch.counterDisputes ?? []).forEach((op, index) => add(`cd-${index}`,

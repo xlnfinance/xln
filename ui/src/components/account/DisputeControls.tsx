@@ -2,7 +2,7 @@ import { Icon } from '../Icons';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { formatMoment, formatUsd, timeAgo } from '../../runtime/format';
-import { accountSafety, formatDuration } from '../../runtime/financial/sovereignty';
+import { accountSafety, agreedTimes, formatDuration } from '../../runtime/financial/sovereignty';
 import { buildDisputeFinalizeTx, buildPrepareDisputeTx, disputeView, finalizeWaitsUntil } from '../../runtime/financial/manage';
 import type { AccountView, WalletView } from '../../runtime/views';
 import { sendEntityTxs } from '../../runtime/tx';
@@ -80,7 +80,6 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 						const safety = accountSafety(account);
 						const { pulls, locks } = account.doc.state;
 						const expires = (pulls?.size ?? 0) + (locks?.size ?? 0) > 0;
-						const totalWindowSeconds = safety.ourResponseSeconds + safety.theirResponseSeconds;
 						return (
 							<>
 								<div className="field-head" style={{ marginBottom: 10 }}>
@@ -92,10 +91,7 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 										<ol className="note" style={{ margin: '6px 0 0', paddingLeft: 18, display: 'grid', gap: 4 }} data-testid="dispute-window-note">
 											<li>The last balance you both signed goes into your J-batch. {expires ? '' : ' Nothing is sent until you sign it there.'}</li>
 											<li>
-												Then {account.label} has <b>{formatDuration(safety.theirResponseSeconds)}</b> to answer
-												{totalWindowSeconds > safety.theirResponseSeconds
-													? ` (${formatDuration(totalWindowSeconds)} for both sides together)`
-													: ''}.
+												Then {account.label} has <b>{formatDuration(safety.answerSeconds)}</b> to answer.
 											</li>
 											<li>After that you end the dispute and pay the network fee. The collateral is paid out, then the reserve of the side that owes. What is still missing becomes a debt.</li>
 										</ol>
@@ -129,14 +125,12 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 									) : null}
 									<div className="kv">
 										<span className="k">Their time to answer</span>
-										<span className="v num">{formatDuration(safety.theirResponseSeconds)}</span>
+										<span className="v num">{formatDuration(safety.answerSeconds)}</span>
 									</div>
-									{totalWindowSeconds > safety.theirResponseSeconds ? (
-										<div className="kv">
-											<span className="k">Both sides together</span>
-											<span className="v num">{formatDuration(totalWindowSeconds)}</span>
-										</div>
-									) : null}
+									<div className="kv" data-testid="dispute-agreed-times">
+										<span className="k">Agreed in this Account</span>
+										<span className="v num">{agreedTimes(safety)}</span>
+									</div>
 								</div>
 								{expires ? (
 									<p className="note" role="status" style={{ marginBottom: 12 }} data-testid="dispute-leaves-at-once">
