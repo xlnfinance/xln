@@ -313,16 +313,16 @@ describe('the hubs that the exchange opens its Accounts with', () => {
   const testnet = { name: 'Testnet', chainId: 31337, depositoryAddress: `0x${'11'.repeat(20)}` };
   const tron = { name: 'Tron', chainId: 31338, depositoryAddress: `0x${'22'.repeat(20)}` };
   const hubId = (digit: string) => `0x${digit.repeat(64)}`;
-  const child = (digit: string): HubChild => ({
-    name: `H${digit}`,
+  const child = (digit: string, name = `H${digit}`): HubChild => ({
+    name,
     proc: { exitCode: null },
     lastHealth: { entityId: hubId(digit) },
     lastInfo: {
       entityId: hubId(digit),
       runtimeId: `0x${digit.repeat(40)}`,
       hubEntities: [[tron, `${digit}a`], [testnet, digit]].map(([network, id]) => {
-        const { name, chainId, depositoryAddress } = network as typeof testnet;
-        return { entityId: hubId(id as string).slice(0, 66), name: `H${digit}`, jurisdictionName: name, chainId, depositoryAddress };
+        const { name: jurisdictionName, chainId, depositoryAddress } = network as typeof testnet;
+        return { entityId: hubId(id as string).slice(0, 66), name, jurisdictionName, chainId, depositoryAddress };
       }),
     },
   }) as unknown as HubChild;
@@ -339,7 +339,9 @@ describe('the hubs that the exchange opens its Accounts with', () => {
     // The relay sets no limit to the date of a profile, so a stranger can always be the newest. Nor to its name.
     announce(relayStore, 'H1', '9', Number.MAX_SAFE_INTEGER);
     announce(relayStore, 'H0', '8', 1);
-    let hubChildren = ['3', '1'].map(child);
+    // An installation may run more hubs than the exchange uses.
+    const more = [child('4'), child('7', 'H10')];
+    let hubChildren = [...more, child('3'), child('1')];
     const server = Bun.serve({
       hostname: '127.0.0.1', port: 0,
       fetch: async request => {
@@ -352,11 +354,11 @@ describe('the hubs that the exchange opens its Accounts with', () => {
       },
     });
     const discover = (timeoutMs: number) =>
-      discoverHubIds(`http://127.0.0.1:${server.port}`, 3, timeoutMs, { key: 'arrakis', ...testnet });
+      discoverHubIds(`http://127.0.0.1:${server.port}`, timeoutMs, { key: 'arrakis', ...testnet });
     try {
       // H2 has not reported yet: the exchange waits for it and takes nobody else in its place.
-      await expect(discover(100)).rejects.toThrow('Timed out waiting for 3 hub ids');
-      hubChildren = ['3', '1', '2'].map(child);
+      await expect(discover(100)).rejects.toThrow('CUSTODY_HUBS_NOT_READY:missing=H2');
+      hubChildren = [...more, child('3'), child('1'), child('2')];
       expect(await discover(1_000)).toEqual([hubId('1'), hubId('2'), hubId('3')]);
     } finally {
       server.stop(true);

@@ -660,38 +660,38 @@ export const waitForCustodyRouteableState = async (
   );
 };
 
+/** The hubs that hold the Accounts of the exchange. An installation may run more: they do not take a place here. */
+const CUSTODY_HUB_NAMES = ['H1', 'H2', 'H3'] as const;
+
 /**
- * The hubs of this installation on one network, by name. The exchange gives them credit and routes the money of its
- * customers through them, so the directory of gossip must not name them: anybody can publish a hub there, with any
- * name and date. Only a hub process that the orchestrator itself started is listed as `operator-config`.
+ * Those hubs of this installation on one network. The exchange gives them credit and routes the money of its customers
+ * through them, so the directory of gossip must not name them: anybody can publish a hub there, with any name and date.
+ * Only a hub process that the orchestrator itself started is listed as `operator-config`.
  */
 export const discoverHubIds = async (
   apiBaseUrl: string,
-  minCount: number,
   timeoutMs: number,
   network: CustodyJurisdictionTarget,
 ): Promise<string[]> => {
   const deadline = Date.now() + timeoutMs;
-  let known = 0;
+  let missing: string[] = [...CUSTODY_HUB_NAMES];
   while (Date.now() < deadline) {
     const response = await fetch(new URL('/api/hubs?includeOffline=1', apiBaseUrl));
     if (!response.ok) throw new Error(`CUSTODY_HUB_LIST_HTTP:${response.status}`);
     const body = requireBoundaryRecord(deserializeTaggedJson(await response.text()), 'CUSTODY_HUB_LIST_INVALID');
     if (!Array.isArray(body['hubs'])) throw new Error('CUSTODY_HUB_LIST_INVALID');
-    const own = body['hubs']
+    const own = new Map(body['hubs']
       .map(entry => requireBoundaryRecord(entry, 'CUSTODY_HUB_INVALID'))
       .filter(hub => hub['roleSource'] === 'operator-config' && sameJurisdictionIdentity(
         requireBoundaryRecord(hub['metadata'], 'CUSTODY_HUB_METADATA_INVALID')['jurisdiction'], network,
       ))
-      .map(hub => requireExactHex(toLowerId(hub['entityId']), 32, 'CUSTODY_HUB_ENTITY_ID_INVALID'));
-    if (own.length >= minCount) return own.slice(0, minCount);
-    known = own.length;
+      .map(hub => [hub['name'], requireExactHex(toLowerId(hub['entityId']), 32, 'CUSTODY_HUB_ENTITY_ID_INVALID')]));
+    const ids = CUSTODY_HUB_NAMES.flatMap(name => own.get(name) ?? []);
+    if (ids.length === CUSTODY_HUB_NAMES.length) return ids;
+    missing = CUSTODY_HUB_NAMES.filter(name => !own.has(name));
     await sleep(500);
   }
-  throw new Error(
-    `Timed out waiting for ${minCount} hub ids from ${apiBaseUrl} ` +
-    `jurisdiction=${network.name} chainId=${String(network.chainId)} ownHubs=${known}`,
-  );
+  throw new Error(`CUSTODY_HUBS_NOT_READY:missing=${missing.join(',')}:network=${network.name}:chainId=${String(network.chainId)}`);
 };
 
 type CustodyDaemonAuth = Readonly<{ seed: string; audience: string }>;
@@ -868,7 +868,7 @@ export const startCustodySupport = async (
     daemonChild = spawnBunChild('custody-daemon', daemonLaunch.args, daemonLaunch.env, daemonLaunch.secrets);
     const [, hubIds] = await unlessCalledOff(signal, Promise.all([
       waitForHttpReady(`http://127.0.0.1:${options.daemonPort}/api/health`, daemonChild, DEFAULT_CHILD_READY_TIMEOUT_MS, isDaemonHealthReady),
-      discoverHubIds(options.apiBaseUrl, 3, 30_000, jurisdictionTarget),
+      discoverHubIds(options.apiBaseUrl, 30_000, jurisdictionTarget),
     ]));
     const controlResult = await unlessCalledOff(signal, runDaemonControl(
       buildSetupCustodyArgs(options, `http://127.0.0.1:${options.daemonPort}`, hubIds),

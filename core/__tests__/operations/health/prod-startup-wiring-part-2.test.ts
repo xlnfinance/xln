@@ -1578,7 +1578,7 @@ describe('production startup wiring', () => {
     expect(resetStartupSource).toContain('await Promise.all([startup.waitForMesh(), parallel()]);');
     expect(orchestrator).not.toContain('continuing market maker startup before failing reset');
     expect(custodyBootstrapSource).toContain('XLN_PREDEPLOYED_JURISDICTION_KEY: options.jurisdictionId');
-    expect(custodyBootstrapSource).toContain('discoverHubIds(options.apiBaseUrl, 3, 30_000, jurisdictionTarget)');
+    expect(custodyBootstrapSource).toContain('discoverHubIds(options.apiBaseUrl, 30_000, jurisdictionTarget)');
   });
 
   test('custody daemon advertises on relay before opening hub accounts', () => {
