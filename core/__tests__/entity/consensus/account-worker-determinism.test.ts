@@ -516,7 +516,7 @@ test('materializeDeferredSettlementApprovals defers new-token set_credit_limit, 
 
   // Frame 2: after set_credit_limit(99) commits onto account, approval materializes and verifies cleanly.
   const afterCreditState = deferredFrame1.newState;
-  const committedAccount = afterCreditState.accounts.get(USER)!;
+  const committedAccount = openWritableEntityAccounts(afterCreditState).getForWrite(USER)!;
   expect((await applyAccountTxToMutableReplica(committedAccount, newTokenCreditTx, self < USER, 2_001, 0, false, consensusContext)).ok).toBe(true);
   expect(committedAccount.state.deltas.has(99)).toBe(true);
   const frame2Admissions: AccountTx[] = [];
@@ -535,7 +535,8 @@ test('materializeDeferredSettlementApprovals defers new-token set_credit_limit, 
   expect(freshHanko?.type).toBe('settle_transition');
   const freshHashes = frame2.collectedHashes.filter(h => h.type === 'settlement' || h.type === 'dispute');
   const freshSigned = await attachSettlementHankoWitness(env, frame2.newState, USER, freshHanko, freshHashes, 2);
-  expect((await applyAccountTxToMutableReplica(committedAccount, freshSigned, self < USER, 2_003, 0, false, consensusContext)).ok).toBe(true);
+  const frame2Account = openWritableEntityAccounts(frame2.newState).getForWrite(USER)!;
+  expect((await applyAccountTxToMutableReplica(frame2Account, freshSigned, self < USER, 2_003, 0, false, consensusContext)).ok).toBe(true);
 
   // Control: standalone swap_cancel_request does not mutate ProofBody and must not block approval.
   const cancelState = makeState(self, signer, JURISDICTION, USER);
