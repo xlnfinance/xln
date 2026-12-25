@@ -79,10 +79,18 @@ const runtimeAdapterCapabilityMaxTtlMs = (): number => {
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : DEFAULT_CAPABILITY_MAX_TTL_MS;
 };
 
+const TOKEN_FIELD_PATTERN = /^[A-Za-z0-9._-]+$/;
+
 const normalizeTokenField = (value: string, label: string): string => {
   const normalized = String(value || '').trim();
   if (!normalized) throw new Error(`RADAPTER_AUTH_${label}_REQUIRED`);
   if (Buffer.byteLength(normalized, 'utf8') > 256) throw new Error(`RADAPTER_AUTH_${label}_TOO_LONG`);
+  // Delimiter invariant: HMAC preimage fields are separated by `:`. Allowing `:`,
+  // whitespace, NUL, or control chars lets two distinct (audience, keyId, tokenId)
+  // tuples collide on the same MAC input, bypassing revocation and lane isolation.
+  if (!TOKEN_FIELD_PATTERN.test(normalized)) {
+    throw new Error(`RADAPTER_AUTH_${label}_INVALID`);
+  }
   return normalized;
 };
 
@@ -93,7 +101,9 @@ const decodeTokenField = (value: string, label: string): string | null => {
   const raw = String(value || '').trim();
   if (!/^[A-Za-z0-9_-]+$/.test(raw)) return null;
   try {
-    return normalizeTokenField(Buffer.from(raw, 'base64url').toString('utf8'), label);
+    const decoded = Buffer.from(raw, 'base64url');
+    if (decoded.toString('base64url') !== raw) return null;
+    return normalizeTokenField(decoded.toString('utf8'), label);
   } catch {
     return null;
   }

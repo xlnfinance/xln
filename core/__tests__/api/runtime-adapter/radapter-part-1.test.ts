@@ -295,6 +295,27 @@ test('runtime adapter capability tokens are audience scoped and revocable', () =
       revokedTokenIds: new Set(['jti-a']),
     }),
   ).toBe(null);
+  // Delimiter injection (W1-35 F2): reject colons, whitespace, NUL, and non-canonical base64url.
+  expect(() => deriveRuntimeAdapterCapabilityToken('seed', 'read', Date.now() + 60_000, {
+    audience: 'runtime-a',
+    keyId: 'kid:a',
+    tokenId: 'jti-a',
+  })).toThrow('RADAPTER_AUTH_KID_INVALID');
+  expect(() => deriveRuntimeAdapterCapabilityToken('seed', 'read', Date.now() + 60_000, {
+    audience: 'runtime-a',
+    keyId: 'kid-a',
+    tokenId: 'prod:01',
+  })).toThrow('RADAPTER_AUTH_JTI_INVALID');
+  const forged = token.split('.');
+  const forgedKid = Buffer.from('kid:a', 'utf8').toString('base64url');
+  const forgedJti = Buffer.from('b', 'utf8').toString('base64url');
+  const forgedExp = forged[2] || '';
+  const forgedAud = forged[3] || '';
+  const forgedSig = createHmac('sha256', 'seed').update(`xln-radapter-v1:cap:inspect:${forgedExp}:runtime-a:kid:a:b`).digest('hex');
+  expect(verifyRuntimeAdapterAuthCredential('seed', `xlnra1.read.${forgedExp}.${forgedAud}.${forgedKid}.${forgedJti}.${forgedSig}`, { audience: 'runtime-a' })).toBe(null);
+  const parts = token.split('.');
+  const nonCanonicalJti = `${parts[5]?.slice(0, -1)}Z`;
+  expect(verifyRuntimeAdapterAuthCredential('seed', [...parts.slice(0, 5), nonCanonicalJti, parts[6]].join('.'), { audience: 'runtime-a' })).toBe(null);
 });
 
 test('runtime adapter capability token ttl is configurable', () => {
