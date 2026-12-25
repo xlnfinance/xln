@@ -101,8 +101,8 @@ export const createTronRevealSlotReader = (config: JAdapterConfig, depository: (
       owner_address: hexAddress(depository()), contract_address: hexAddress(depository()),
       function_selector: selector, parameter, visible: false,
     }));
-    // The node builds the call as a transaction on top of the state that it reads, so the reference of that transaction
-    // is the block of the answer.
+    // The node builds the call as a transaction, and the block that this transaction refers to was measured to be the one
+    // whose state it read.
     const { ref_block_bytes: height, ref_block_hash: hash } = answer.transaction?.raw_data ?? {};
     const refBlock = `${height}${hash}`;
     return { value: Number(parseTronConstantUint(answer)), refBlock: /^[0-9a-f]{20}$/.test(refBlock) ? refBlock : undefined };
@@ -110,7 +110,8 @@ export const createTronRevealSlotReader = (config: JAdapterConfig, depository: (
   return async (ladderHash: string) => {
     const ladder = ladderHash.slice(2);
     const { value: ratio, refBlock } = await view('hashLadderReveals(bytes32,uint256)', ladder + 'f'.repeat(64));
-    return { ratio, refBlock, block: (await view('hashLadderRevealBlock(bytes32)', ladder)).value };
+    const raise = await view('hashLadderRevealBlock(bytes32)', ladder);
+    return { ratio, block: raise.value, refBlock: raise.refBlock === refBlock ? refBlock : undefined };
   };
 };
 

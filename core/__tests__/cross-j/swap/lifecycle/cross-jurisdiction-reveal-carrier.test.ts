@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { hexlify, id, Wallet } from 'ethers';
+import { dataSlice, hexlify, id, Wallet } from 'ethers';
 
 import { clearSignerKeys, getSignerPrivateKey } from '../../../../account/crypto';
 import { applyEntityTx } from '../../../../entity/tx/apply';
@@ -179,6 +179,7 @@ const awaited: { depth: number; rows: Array<{
   name: string; side: string; source: number; target: number; waits: boolean; confirmations?: number;
   looked?: boolean; sourceSilent?: boolean; sourceBehind?: boolean; proofBroken?: boolean; clauses?: boolean;
   earlierDispute?: boolean; early?: boolean; targetSilent?: boolean; sourceBalanced?: boolean; sourcePatchy?: boolean; copies?: number;
+  then?: number; broken?: number; stale?: string;
 }>; asks: Array<{ name: string; refused: boolean; tx: unknown }> } = awaitedReveals;
 const WAITS = 'transientFailure:DISPUTE_FINALIZATION_AWAITING_OWN_REVEAL';
 /** The first chain has a block of that time, and then the carrier looks. */
@@ -336,16 +337,17 @@ describe('the end of a Target dispute never overtakes the fill that pays this us
   });
 
   /** The chain answers like TRON: a call from the pending state, and the solidity node from the blocks. */
-  const asTron = ({ adapter, provider, rpcUrl }: RevealChain, unsolid: { blocks: number; behind?: number; moves?: boolean }) => {
+  const asTron = ({ adapter, provider, rpcUrl }: RevealChain, unsolid: { blocks: number; behind?: number; moves?: boolean; split?: boolean }) => {
     const { getCurrentBlockNumber } = adapter;
     adapter.getCurrentBlockNumber = async () => await provider.getBlockNumber() - unsolid.blocks;
     const solidity = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
       expect(new URL(request.url).pathname).toBe('/walletsolidity/triggerconstantcontract');
       const call = await request.json() as { contract_address: string; function_selector: string; parameter: string };
       // Another node behind the same address can answer from an older block. The answer names its block.
-      const { number, hash } = (await provider.getBlock(await adapter.getCurrentBlockNumber!() - (unsolid.behind ?? 0)))!;
+      const isBlock = call.function_selector.startsWith('hashLadderRevealBlock');
+      const { number, hash } = (await provider.getBlock(await adapter.getCurrentBlockNumber!() - (unsolid.behind ?? 0) - (unsolid.split && isBlock ? 1 : 0)))!;
       const word = await provider.call({ to: `0x${call.contract_address.slice(2)}`, data: id(call.function_selector).slice(0, 10) + call.parameter, blockTag: number });
-      const later = unsolid.moves && call.function_selector.startsWith('hashLadderRevealBlock') ? 1n : 0n;
+      const later = unsolid.moves && isBlock ? 1n : 0n;
       return Response.json({ result: { result: true }, constant_result: [(BigInt(word) + later).toString(16).padStart(64, '0')],
         transaction: { raw_data: { ref_block_bytes: (number & 0xffff).toString(16).padStart(4, '0'), ref_block_hash: hash!.slice(18, 34) } } });
     } });
@@ -439,7 +441,7 @@ describe('the end of a Target dispute never overtakes the fill that pays this us
     // Neither the raise nor the block after the window is solid on the first chain.
     const restore = [
       asTron(source, { blocks: row.sourceUnsolid ? 2 : 0, behind: row.sourceBalanced ? 2 : 0 }),
-      asTron(target, { blocks: 0, moves: row.targetMoves === true }),
+      asTron(target, { blocks: 0, moves: row.targetMoves === true, split: row.targetSplit === true }),
     ];
     try {
       await lookAt(user.env, user.due);
@@ -462,6 +464,16 @@ describe('the end of a Target dispute never overtakes the fill that pays this us
     }
     const empty = await source.provider.getBlockNumber();
     if (row.source) await disclose(row.source);
+    const { getFinalityDepth: sourceDepth } = source.adapter;
+    let last = await source.provider.getBlockNumber();
+    if (row.then) {
+      // Only the first raise is in a final block, and that block is after the window.
+      await source.provider.send('evm_setNextBlockTimestamp', [Math.floor(user.due / 1_000) + 1]);
+      await source.provider.send('evm_mine', []);
+      last = await source.provider.getBlockNumber() + 1;
+      await disclose(row.then);
+      source.adapter.getFinalityDepth = () => 1;
+    }
     if (row.target) await registerReveal(target, ladder, revealOf(row.target));
     for (let block = 0; block < (row.confirmations ?? 0); block++) await target.provider.send('evm_mine', []);
     const { getFinalityDepth } = target.adapter;
@@ -472,6 +484,11 @@ describe('the end of a Target dispute never overtakes the fill that pays this us
     target.adapter.getFinalityDepth = () => awaited.depth;
     if (row.proofBroken) provider.getLogs = async filter => (await getLogs.call(provider, filter)).map(log =>
       ({ ...log, data: `${log.data.slice(0, -2)}${log.data.endsWith('00') ? '01' : '00'}` }) as never);
+    // The proof of one raise is broken, and one read of the newest state comes from a node that does not have the last raise.
+    if (row.broken) provider.getLogs = async filter => (await getLogs.call(provider, filter)).map(log =>
+      BigInt(dataSlice(log.data, 32, 64)) === BigInt(row.broken!) ? { ...log, blockNumber: log.blockNumber, data: `${log.data.slice(0, -2)}${log.data.endsWith('00') ? '01' : '00'}` } as never : log);
+    if (row.stale) Object.defineProperty(source.adapter, 'depository', { configurable: true, value: source.adapter.depository.connect({ provider, call: (tx: { blockTag?: unknown; data: string }) =>
+      provider.call({ ...tx, blockTag: tx.blockTag === 'latest' && tx.data.startsWith(id(row.stale === 'block' ? 'hashLadderRevealBlock(bytes32)' : 'hashLadderReveals(bytes32,uint256)').slice(0, 10)) ? last - 1 : tx.blockTag } as never) } as never) });
     if (row.sourceSilent) silent.process.kill('SIGSTOP');
     // A call that names no block may reach a node that knows nothing yet.
     if (row.sourceBalanced) Object.defineProperty(source.adapter, 'depository', { configurable: true, value: source.adapter.depository.connect(
@@ -489,6 +506,7 @@ describe('the end of a Target dispute never overtakes the fill that pays this us
     } finally {
       silent.process.kill('SIGCONT');
       Object.assign(provider, { getLogs, getBlock });
+      source.adapter.getFinalityDepth = sourceDepth;
       Object.defineProperty(source.adapter, 'depository', depository);
       delete target.adapter.readSolidRevealSlot;
       target.adapter.getFinalityDepth = getFinalityDepth;

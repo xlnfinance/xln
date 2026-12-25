@@ -113,7 +113,7 @@ pub(super) fn check_block_logs(
 }
 
 /// How TRON names a block in a transaction: the last two bytes of its height and eight bytes of its hash.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct NamedBlock {
     height: [u8; 2],
     hash: [u8; 8],
@@ -142,7 +142,7 @@ impl NamedBlock {
 }
 
 /// One word that a view function returns in the solidified state, and the block of that state: the node builds the call
-/// as a transaction on top of it. The addresses are "0x" text, the parameter is not.
+/// as a transaction, and the block that this transaction refers to was measured to be the one whose state it read. The addresses are "0x" text, the parameter is not.
 pub(crate) fn solid_word(
     rpc: &impl super::JsonRpc,
     owner: &str,

@@ -561,6 +561,9 @@ fn a_look_at_tron_takes_the_time_and_the_ratio_from_the_solidity_node() {
             chains[0].answer_calls_from_an_older_node();
             chains[0].set_time(Some(FINAL));
         }
+        if row["targetSplit"] == true {
+            chains[1].split_calls();
+        }
         if row["targetMoves"] == true {
             chains[1].move_between_calls();
         }
@@ -769,7 +772,7 @@ fn the_end_of_a_target_dispute_never_overtakes_the_fill_that_pays_this_user() {
         }
         if let Some(ratio) = ratio("source").filter(|ratio| *ratio > 0) {
             let mut proof = reveal(&order, ratio);
-            if row["proofBroken"] == true {
+            if row["proofBroken"] == true || row["broken"] == ratio {
                 proof.witness.reveals[0] = [0; 32];
             }
             user.source.register(std::slice::from_ref(&proof));
@@ -784,6 +787,16 @@ fn the_end_of_a_target_dispute_never_overtakes_the_fill_that_pays_this_user() {
         // The first chain is long enough to have a final block.
         for _ in 0..depth {
             user.source.register(&[]);
+        }
+        if let Some(ratio) = ratio("then") {
+            let mut proof = reveal(&order, ratio);
+            if row["broken"] == ratio {
+                proof.witness.reveals[0] = [0; 32];
+            }
+            user.source.register(&[proof]);
+        }
+        if let Some(read) = row["stale"].as_str() {
+            user.source.answer_from_before_the_last_raise(read);
         }
         user.store(&[(&order, fields)]);
         user.slow.silence(is_silent);

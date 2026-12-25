@@ -23,11 +23,22 @@
 //!   a board approved or a batch took before the window was over, and one that a new process finds there. The person
 //!   can sign again.
 //! - Only the side that is paid waits, and only with this dispute.
-//! - SEND ON ANY EVIDENCE, SETTLE ONLY ON FINAL EVIDENCE. One address can stand for several nodes, and one of them can be
-//!   behind. A copy that was not needed costs a fee, so a ratio that any node shows is enough to send it, and no failed
-//!   read of a final block stops that. An end that goes too early costs the fill, so the answer changes only by ratios
-//!   that belong to a final block whose own time is known: EVM reads the slot in that block, and the solidity node of
-//!   TRON, which takes no block, names the one it answered from.
+//! - SEND ON ANY EVIDENCE, SETTLE ONLY ON FINAL EVIDENCE. A copy that was not needed costs a fee. An end that goes too
+//!   early costs the fill. One address can stand for several nodes and one of them can be behind, so any two reads of
+//!   one look may come from different nodes. What each may decide:
+//!   ```text
+//!     final height               where to read, and nothing else
+//!     final ratio, its time      settling. One block: EVM is asked for it by height, TRON names it in the answer (measured on
+//!                                java-tron 4.8.2.1), and its hash is checked. Strictly after the window, so a name that is
+//!                                one block ahead of the answer does no harm
+//!     block of the final copy    settling. The same block, or on TRON the look tries again
+//!     newest ratio               sending, and nothing else
+//!     block of the newest raise  a hint where its proof is. Another node may have named an older or a newer raise
+//!     proof                      sending, if it is of exactly the ratio that was read, else all blocks are searched for that
+//!                                one. A slot rises to a ratio once, so a refused proof settles only the raise that also
+//!                                stands in the final block
+//!   ```
+//!   Neither decision takes the other away. The settling reads go first, and each has the time limit of its client.
 //! - A route without a hub never enters a State (TS `route-shape.ts`). Here it holds every end of its Entity, and in
 //!   TypeScript the look at it throws.
 //! - One process does not pay again for a copy that may still land. A new one may, for one more fee.
@@ -86,7 +97,8 @@ impl RevealRegistry {
         let any_time = [0xff; 32];
         let signature = "hashLadderReveals(bytes32,uint256)";
         let (ratio, named) = self.view(signature, &[ladder_hash, any_time], at)?;
-        let (block, _) = self.view("hashLadderRevealBlock(bytes32)", &[ladder_hash], at)?;
+        let (block, other) = self.view("hashLadderRevealBlock(bytes32)", &[ladder_hash], at)?;
+        let named = named.filter(|_| named == other);
         Ok(Slot {
             ratio,
             block,
@@ -124,30 +136,36 @@ impl RevealRegistry {
         Ok(safe_u64(&head, "revealHead")?.checked_sub(self.confirmation_depth))
     }
 
-    /// The slot keeps a ratio, and the event in the block that raised it keeps the witness.
-    fn highest_reveal(
+    /// The proof of exactly this ratio, and its block. The slot does not keep it, but the event of the raise does. `hint`
+    /// can be the block of another raise.
+    fn raise(
         &self,
         ladder_hash: Word,
-        block: u64,
-    ) -> Result<HashLadderWitness, JWatcherError> {
+        ratio: u64,
+        hint: u64,
+    ) -> Result<(HashLadderWitness, u64), JWatcherError> {
         let ladder_hash = hex(&ladder_hash);
-        let logs = self.rpc.call(
-            "eth_getLogs",
-            json!([{"address":hex(&self.depository),
-                "topics":[HASH_LADDER_REVEAL_REGISTERED_TOPIC, ladder_hash],
-                "fromBlock":format!("0x{block:x}"), "toBlock":format!("0x{block:x}")}]),
-        )?;
-        let logs: Vec<RpcLog> = serde_json::from_value(logs)
-            .map_err(|error| JWatcherError::RpcResponse(error.to_string()))?;
-        logs.iter()
-            .map(|log| Ok(decode_static_words(log, 1, 7)?.hash_ladder_reveal()?.1))
-            .collect::<Result<Vec<_>, JWatcherError>>()?
-            .into_iter()
-            .max_by_key(|witness| witness.fill_ratio)
-            .ok_or_else(|| {
-                let place = format!("{ladder_hash}:block={block}");
-                JWatcherError::RpcResponse(format!("CROSS_J_REVEAL_EVENT_NOT_FOUND:{place}"))
-            })
+        let hint = format!("0x{hint:x}");
+        for (from, to) in [(&hint[..], &hint[..]), ("0x0", "latest")] {
+            let logs = self.rpc.call(
+                "eth_getLogs",
+                json!([{"address":hex(&self.depository),
+                    "topics":[HASH_LADDER_REVEAL_REGISTERED_TOPIC, ladder_hash],
+                    "fromBlock":from, "toBlock":to}]),
+            )?;
+            let logs: Vec<RpcLog> = serde_json::from_value(logs)
+                .map_err(|error| JWatcherError::RpcResponse(error.to_string()))?;
+            for log in &logs {
+                let witness = decode_static_words(log, 1, 7)?.hash_ladder_reveal()?.1;
+                if u64::from(witness.fill_ratio) == ratio {
+                    return Ok((witness, safe_u64(&log.block_number, "revealBlock")?));
+                }
+            }
+        }
+        let place = format!("{ladder_hash}:ratio={ratio}");
+        Err(JWatcherError::RpcResponse(format!(
+            "CROSS_J_REVEAL_EVENT_NOT_FOUND:{place}"
+        )))
     }
 
     /// Whether this transaction may still raise the slot: no block holds it, or none that is final. Native TRON reports
@@ -168,7 +186,8 @@ impl RevealRegistry {
     }
 }
 
-/// The highest ratio, the block of that raise, and on TRON the block that the answer belongs to.
+/// The highest ratio, and what another read says about the block of its raise. On TRON also the block that both answers
+/// name, if it is one.
 #[derive(Default)]
 struct Slot {
     ratio: u64,
@@ -189,10 +208,10 @@ struct Settled {
     until: u64,
     time: u64,
     ratio: u64,
+    height: u64,
 }
 
-/// What one look says about a slot. The two decisions do not wait for each other: neither a failed read nor a failed copy
-/// takes the other away.
+/// What one look says about a slot. Neither a failed read nor a failed copy takes the other decision away.
 struct Look {
     /// Nothing is missing on Target for every Source window that ended before this second.
     settled_until: u64,
@@ -221,14 +240,19 @@ fn settled(
     source: &RevealRegistry,
     target: &RevealRegistry,
 ) -> Result<Settled, JWatcherError> {
-    let FinalSlot { slot, time, .. } = source.final_slot(ladder_hash)?;
+    let FinalSlot { slot, height, time } = source.final_slot(ladder_hash)?;
     let ratio = slot.ratio;
     let is_paid = ratio == 0 || {
         let copy = target.final_slot(ladder_hash)?;
         ratio <= copy.slot.ratio && copy.slot.block <= copy.height
     };
     let until = if is_paid { time } else { 0 };
-    Ok(Settled { until, time, ratio })
+    Ok(Settled {
+        until,
+        time,
+        ratio,
+        height,
+    })
 }
 
 /// Copies the ratio that a node of Source shows, if a node of Target does not show it. The two slots are the whole
@@ -238,7 +262,7 @@ fn plan_copy(
     sent: Option<Word>,
     source: &RevealRegistry,
     target: &RevealRegistry,
-) -> Result<Option<HashLadderRegistration>, JWatcherError> {
+) -> Result<Option<(HashLadderRegistration, u64)>, JWatcherError> {
     let ladder_hash = carry.ladder_hash();
     let Slot { ratio, block, .. } = source.slot(ladder_hash, "latest")?;
     if ratio == 0 {
@@ -253,11 +277,13 @@ fn plan_copy(
     {
         return Ok(None);
     }
-    Ok(Some(HashLadderRegistration {
+    let (witness, block) = source.raise(ladder_hash, ratio, block)?;
+    let registration = HashLadderRegistration {
         full_hash: carry.full_hash,
         partial_root: carry.partial_root,
-        witness: source.highest_reveal(ladder_hash, block)?,
-    }))
+        witness,
+    };
+    Ok(Some((registration, block)))
 }
 
 fn look(
@@ -274,11 +300,12 @@ fn look(
     let mut copy = None;
     match plan_copy(carry, sent, source, target) {
         Ok(None) => {}
-        Ok(Some(registration)) => match check_opens(&registration) {
+        Ok(Some((registration, block))) => match check_opens(&registration) {
             Ok(_) => copy = Some(Box::new(registration)),
             // No chain takes this proof, so it can never be copied and does not hold the other swaps of the dispute.
             Err(reason) => {
-                if u64::from(registration.witness.fill_ratio) == settled.ratio {
+                let ratio = u64::from(registration.witness.fill_ratio);
+                if ratio == settled.ratio && block <= settled.height {
                     settled_until = settled.time;
                 }
                 problem = Some(format!("REFUSED:{reason}"));

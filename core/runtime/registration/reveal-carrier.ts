@@ -50,11 +50,20 @@ import type { RuntimeReplica } from '../types';
  *   named, a board approved or a batch took before the window was over, and one that a new process finds there. The
  *   person can sign again.
  * - Only the side that is paid waits, and only with this dispute.
- * - SEND ON ANY EVIDENCE, SETTLE ONLY ON FINAL EVIDENCE. One address can stand for several nodes, and one of them can be
- *   behind. A copy that was not needed costs a fee, so a ratio that any node shows is enough to send it, and no failed
- *   read of a final block stops that. An end that goes too early costs the fill, so the answer changes only by ratios
- *   that belong to a final block whose own time is known: EVM reads the slot in that block, and the solidity node of
- *   TRON, which takes no block, names the one it answered from.
+ * - SEND ON ANY EVIDENCE, SETTLE ONLY ON FINAL EVIDENCE. A copy that was not needed costs a fee. An end that goes too
+ *   early costs the fill. One address can stand for several nodes and one of them can be behind, so any two reads of
+ *   one look may come from different nodes. What each may decide:
+ *     final height               where to read, and nothing else
+ *     final ratio, its time      settling. One block: EVM is asked for it by height, TRON names it in the answer (measured on
+ *                                java-tron 4.8.2.1), and its hash is checked. Strictly after the window, so a name that is
+ *                                one block ahead of the answer does no harm
+ *     block of the final copy    settling. The same block, or on TRON the look tries again
+ *     newest ratio               sending, and nothing else
+ *     block of the newest raise  a hint where its proof is. Another node may have named an older or a newer raise
+ *     proof                      sending, if it is of exactly the ratio that was read, else all blocks are searched for that
+ *                                one. A slot rises to a ratio once, so a refused proof settles only the raise that also
+ *                                stands in the final block
+ *   Neither decision takes the other away. The settling reads go first, and each has the time limit of its client.
  * - A route without a hub never enters a State (`route-shape.ts`). Rust holds every end of such an Entity, and here the
  *   look at it throws.
  * - A look needs no key. Only the copy does. One process does not pay again for a copy that may still
@@ -224,25 +233,23 @@ const requireLiveStack = (env: RuntimeReplica, stackId: string): JAdapter => {
   return live.adapter;
 };
 
-/** The slot keeps a ratio, and the event in the block that raised it keeps the witness. */
-const readHighestReveal = async (
-  { addresses, provider }: JAdapter,
-  ladderHash: string,
-  block: number,
-): Promise<CrossJurisdictionRevealWitness> => {
+type Raise = CrossJurisdictionRevealWitness & { block: number };
+
+/** The proof of exactly this ratio. The slot does not keep it, but the event of the raise does. `hint` can be the block of another raise. */
+const readRaise = async ({ addresses, provider }: JAdapter, ladderHash: string, ratio: number, hint: number): Promise<Raise> => {
   const topics = DEPOSITORY.encodeFilterTopics(REVEALED, [ladderHash]);
-  let highest: CrossJurisdictionRevealWitness | undefined;
-  for (const log of await provider.getLogs({ address: addresses.depository, topics, fromBlock: block, toBlock: block })) {
-    const parsed = parseKnownDepositoryLog(log);
-    const event = parsed && normalizeJurisdictionEvent({
-      type: parsed.name, data: extractCanonicalDepositoryEventArgs(parsed),
-    });
-    if (event?.type !== REVEALED || event.data.fillRatio <= (highest?.fillRatio ?? 0)) continue;
-    const { fillRatio, fullSecret, reveals } = event.data;
-    highest = { fillRatio, fullSecret, reveals };
+  for (const [fromBlock, toBlock] of [[hint, hint], [0, 'latest']] as const) {
+    for (const log of await provider.getLogs({ address: addresses.depository, topics, fromBlock, toBlock })) {
+      const parsed = parseKnownDepositoryLog(log);
+      const event = parsed && normalizeJurisdictionEvent({
+        type: parsed.name, data: extractCanonicalDepositoryEventArgs(parsed),
+      });
+      if (event?.type !== REVEALED || event.data.fillRatio !== ratio) continue;
+      const { fillRatio, fullSecret, reveals } = event.data;
+      return { fillRatio, fullSecret, reveals, block: log.blockNumber };
+    }
   }
-  if (!highest) throw new Error(`CROSS_J_REVEAL_EVENT_NOT_FOUND:${ladderHash}:block=${block}`);
-  return highest;
+  throw new Error(`CROSS_J_REVEAL_EVENT_NOT_FOUND:${ladderHash}:ratio=${ratio}`);
 };
 
 /** On TRON the adapter answers with the solid head of the solidity node, and takes no depth (`rpc-chain-io.ts`, `rpc-finality.ts`). */
@@ -251,7 +258,7 @@ const readFinalHeight = async (adapter: JAdapter): Promise<number> => {
   return await adapter.getCurrentBlockNumber() - adapter.getFinalityDepth();
 };
 
-/** The highest ratio, the block of that raise, and on TRON the block that the answer belongs to. */
+/** The highest ratio, and what another read says about the block of its raise. On TRON also the block that both answers name, if it is one. */
 type Slot = { ratio: number; block: number; refBlock?: string | undefined };
 
 /** EVM answers from this block. TRON takes none and answers from the last solid block of that node. */
@@ -280,12 +287,14 @@ const readFinalSlot = async (adapter: JAdapter, ladderHash: string): Promise<Fin
   return { ...slot, height, time: header.timestamp };
 };
 
+type Settled = { until: number; time: number; ratio: number; height: number };
+
 /** Settling: for which Source windows nothing is missing on Target, all that ended before `until`, and the final Source ratio. */
-const readSettled = async (source: JAdapter, target: JAdapter, ladderHash: string): Promise<{ until: number; time: number; ratio: number }> => {
-  const { time, ratio } = await readFinalSlot(source, ladderHash);
-  if (ratio === 0) return { until: time, time, ratio };
+const readSettled = async (source: JAdapter, target: JAdapter, ladderHash: string): Promise<Settled> => {
+  const { time, ratio, height } = await readFinalSlot(source, ladderHash);
+  if (ratio === 0) return { until: time, time, ratio, height };
   const copy = await readFinalSlot(target, ladderHash);
-  return { until: ratio <= copy.ratio && copy.block <= copy.height ? time : 0, time, ratio };
+  return { until: ratio <= copy.ratio && copy.block <= copy.height ? time : 0, time, ratio, height };
 };
 
 /**
@@ -303,7 +312,7 @@ const isOnItsWay = async (adapter: JAdapter, txHash: string, { refBlock }: Slot)
 
 /** No chain takes this proof, so it can never be copied. */
 class RefusedReveal extends Error {
-  constructor(readonly ratio: number, cause: unknown) {
+  constructor(readonly raise: Raise, cause: unknown) {
     super(cause instanceof Error ? cause.message : String(cause));
   }
 }
@@ -320,27 +329,28 @@ const assertRevealOpens = (pull: Pick<DueSlot, 'fullHash' | 'partialRoot'>, witn
 };
 
 /**
- * Sending: copies the ratio that a node of Source shows, if a node of Target does not show it. Returns whether a
- * transaction left. The two slots are the whole evidence, so a restart or a chain reorganization needs no bookkeeping.
+ * Sending: copies the ratio that a node of Source shows, if a node of Target does not show it. The two slots are the
+ * whole evidence, so a restart or a chain reorganization needs no bookkeeping.
  */
-const sendCopy = async (env: RuntimeReplica, key: string, slot: DueSlot): Promise<boolean> => {
+const sendCopy = async (env: RuntimeReplica, key: string, slot: DueSlot): Promise<void> => {
   const { fullHash, partialRoot, ladderHash, signerId } = slot;
   const { sent } = carrierOf(env);
   const source = requireLiveStack(env, slot.source);
   const target = requireLiveStack(env, slot.target);
   const { ratio, block } = await readSlot(source, ladderHash, 'latest');
-  if (ratio === 0) return false;
+  if (ratio === 0) return;
   const copy = await readSlot(target, ladderHash, 'latest');
-  if (ratio <= copy.ratio) return false;
+  if (ratio <= copy.ratio) return;
   const last = sent.get(key);
-  if (last && await isOnItsWay(target, last, copy)) return false;
-  const witness = await readHighestReveal(source, ladderHash, block);
+  if (last && await isOnItsWay(target, last, copy)) return;
+  const raise = await readRaise(source, ladderHash, ratio, block);
+  const { block: _, ...witness } = raise;
   try {
     assertRevealOpens(slot, witness);
   } catch (error) {
-    throw new RefusedReveal(ratio, error);
+    throw new RefusedReveal(raise, error);
   }
-  if (getLocalSignerPrivateKey(env, signerId) === null) return false;
+  if (getLocalSignerPrivateKey(env, signerId) === null) return;
   try {
     const txHash = await target.registerHashLadderReveal(
       getSignerPrivateKey(env, signerId), { fullHash, partialRoot, witness },
@@ -351,17 +361,21 @@ const sendCopy = async (env: RuntimeReplica, key: string, slot: DueSlot): Promis
     if (error instanceof JBroadcastReceiptError) sent.set(key, error.transactionHash);
     throw error;
   }
-  return true;
 };
 
-/** One look. The two decisions do not wait for each other: neither a failed read nor a failed copy takes the other away. */
+/** One look. Neither a failed read nor a failed copy takes the other decision away. */
 const look = async (env: RuntimeReplica, key: string, slot: DueSlot): Promise<{ until: number; error?: unknown }> => {
   const settled = await readSettled(requireLiveStack(env, slot.source), requireLiveStack(env, slot.target), slot.ladderHash)
-    .catch((error: unknown) => ({ until: 0, time: 0, ratio: 0, error }));
+    .catch((error: unknown): Settled => {
+      // The end waits, and its J-batch says so. Whether the copy arrives is the other decision.
+      carrierLog.warn('settle_later', { slot: key, error: error instanceof Error ? error.message : String(error) });
+      return { until: 0, time: 0, ratio: 0, height: 0 };
+    });
   try {
-    return await sendCopy(env, key, slot) ? { until: settled.until } : settled;
+    await sendCopy(env, key, slot);
+    return { until: settled.until };
   } catch (error) {
-    const isRefused = error instanceof RefusedReveal && error.ratio === settled.ratio;
+    const isRefused = error instanceof RefusedReveal && error.raise.fillRatio === settled.ratio && error.raise.block <= settled.height;
     return { until: isRefused ? settled.time : settled.until, error };
   }
 };

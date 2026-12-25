@@ -21,12 +21,16 @@
     { "name": "the window of the first chain is still open", "side": "payee", "source": 8738, "target": 0, "looked": false, "early": true, "waits": false },
     { "name": "nothing was sold and the second chain cannot be read", "side": "payee", "source": 0, "target": 0, "targetSilent": true, "waits": false },
     { "name": "the address of the first chain has a second node that is behind", "side": "payee", "source": 8738, "target": 0, "sourceBalanced": true, "waits": true },
-    { "name": "every second question for the final block of the first chain fails", "side": "payee", "source": 8738, "target": 0, "sourcePatchy": true, "copies": 1, "waits": true }
+    { "name": "every second question for the final block of the first chain fails", "side": "payee", "source": 8738, "target": 0, "sourcePatchy": true, "copies": 1, "waits": true },
+    { "name": "the block of the raise always comes from a node that does not have it", "side": "payee", "source": 8738, "target": 0, "stale": "block", "copies": 1, "waits": true },
+    { "name": "the raise in the final block has a broken proof, and its block is named for the newer one", "side": "payee", "source": 8738, "target": 0, "then": 13107, "broken": 8738, "stale": "block", "copies": 1, "waits": true },
+    { "name": "the newer raise has a broken proof, and its block is named for the one in the final block", "side": "payee", "source": 8738, "target": 0, "then": 13107, "broken": 13107, "stale": "ratio", "copies": 1, "waits": true }
   ],
   "tron": [
     { "name": "the full node of the first chain is ahead of its solidity node, which has no block after the window yet", "source": 8738, "target": 0, "sourceUnsolid": true, "waits": true },
     { "name": "a second solidity node of the first chain is behind and answers the call", "source": 8738, "target": 0, "sourceBalanced": true, "waits": true },
     { "name": "the solidity node of the second chain goes on between the ratio and the block of its raise", "source": 8738, "target": 8738, "targetMoves": true, "waits": true },
+    { "name": "the two calls on the second chain are answered by two nodes", "source": 8738, "target": 8738, "targetSplit": true, "waits": true },
     { "name": "the copy is in a solid block", "source": 8738, "target": 8738, "waits": false }
   ],
   "queuedEnd": { "about": "When the end of a dispute with a Target Pull may enter a batch: asked for, and as the exit that waits in the draft for a body that this Entity does not hold. Always after the window of the first chain.", "start": 100, "timeout": 130, "leftResponseSeconds": 10, "rightResponseSeconds": 20, "carryAfter": 172900, "startedByHub": { "asked": 259301, "exit": 259311 }, "startedByUser": { "asked": 259321, "exit": 259321 } },

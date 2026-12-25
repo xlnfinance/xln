@@ -9,8 +9,8 @@ use crate::j_submit::{HashLadderRegistration, HashLadderWitness, Word};
 
 #[derive(Clone, Default)]
 pub(super) struct RevealChain {
-    /// By ladder: the highest reveal and the block that raised it.
-    slots: BTreeMap<Word, (HashLadderWitness, u64)>,
+    /// By ladder: every raise and its block.
+    slots: BTreeMap<Word, Vec<(HashLadderWitness, u64)>>,
     /// The transactions of the payer, by nonce.
     accepted: Vec<Word>,
     /// Those that no block holds yet.
@@ -31,6 +31,10 @@ pub(super) struct RevealChain {
     is_missing: bool,
     /// The block of a raise comes from a later state than its ratio.
     is_moving: bool,
+    /// This read of the newest state comes from a node that does not have the last raise.
+    stale: Option<&'static str>,
+    /// The two calls of a TRON look come from two nodes, the second one a block back.
+    is_split: bool,
 }
 
 impl FakeRpcServer {
@@ -49,7 +53,7 @@ impl FakeRpcServer {
     }
 
     pub(crate) fn highest_reveal(&self, ladder_hash: Word) -> Option<HashLadderWitness> {
-        self.mutate(|chain| Some(chain.reveals.slots.get(&ladder_hash)?.0.clone()))
+        self.mutate(|chain| Some(chain.reveals.slots.get(&ladder_hash)?.last()?.0.clone()))
     }
 
     pub(crate) fn transactions(&self) -> usize {
@@ -99,6 +103,20 @@ impl FakeRpcServer {
 
     pub(crate) fn miss_every_second_header(&self) {
         self.mutate(|chain| chain.reveals.is_patchy = true);
+    }
+
+    /// `read` is what the shared cases call it.
+    pub(crate) fn answer_from_before_the_last_raise(&self, read: &str) {
+        let stale = match read {
+            "ratio" => "hashLadderReveals",
+            "block" => "hashLadderRevealBlock",
+            other => panic!("read {other}"),
+        };
+        self.mutate(|chain| chain.reveals.stale = Some(stale));
+    }
+
+    pub(crate) fn split_calls(&self) {
+        self.mutate(|chain| chain.reveals.is_split = true);
     }
 
     pub(crate) fn move_between_calls(&self) {
@@ -168,8 +186,9 @@ fn registration(data: &[u8]) -> Option<HashLadderRegistration> {
     })
 }
 
-fn slot_of(chain: &FakeChain, ladder_hash: Word) -> (u64, u64) {
-    let highest = chain.reveals.slots.get(&ladder_hash);
+fn slot_of(chain: &FakeChain, ladder_hash: Word, at: u64) -> (u64, u64) {
+    let raises = chain.reveals.slots.get(&ladder_hash);
+    let highest = raises.and_then(|raises| raises.iter().rfind(|(_, block)| *block <= at));
     highest.map_or((0, 0), |(witness, block)| {
         (witness.fill_ratio.into(), *block)
     })
@@ -183,13 +202,15 @@ fn execute(chain: &mut FakeChain, transaction: Word, registrations: &[HashLadder
         let ladder_hash = registration.ladder_hash();
         let witness = &registration.witness;
         let ratio = u64::from(witness.fill_ratio);
-        if ratio <= slot_of(chain, ladder_hash).0 {
+        if ratio <= slot_of(chain, ladder_hash, block).0 {
             continue;
         }
         chain
             .reveals
             .slots
-            .insert(ladder_hash, (witness.clone(), block));
+            .entry(ladder_hash)
+            .or_default()
+            .push((witness.clone(), block));
         let event = depository().event("HashLadderRevealRegistered");
         let topic = event.expect("compiled event").signature();
         let topics = [topic.as_bytes(), &ladder_hash[..]].map(hex_text);
@@ -244,16 +265,16 @@ pub(super) fn solidity_answer(chain: &mut FakeChain, request: &Value) -> Value {
     };
     let to = chain.depository.trim_start_matches("0x");
     // Another node behind the same address, one block back.
-    let solid = solid - u64::from(chain.reveals.is_behind);
+    let is_block = selector == "hashLadderRevealBlock(bytes32)";
+    let solid =
+        solid - u64::from(chain.reveals.is_behind) - u64::from(is_block && chain.reveals.is_split);
     assert_eq!(request["contract_address"], format!("41{to}"));
     let parameter = request["parameter"].as_str().expect("parameter");
     let ladder: Word = hex::decode(&parameter[..64])
         .expect("ladder hash")
         .try_into()
         .expect("32 bytes");
-    let (ratio, block) = Some(slot_of(chain, ladder))
-        .filter(|(_, block)| *block <= solid)
-        .unwrap_or_default();
+    let (ratio, block) = slot_of(chain, ladder, solid);
     let value = match selector {
         "hashLadderReveals(bytes32,uint256)" => ratio,
         "hashLadderRevealBlock(bytes32)" => block + u64::from(chain.reveals.is_moving),
@@ -299,9 +320,14 @@ pub(super) fn answer(chain: &mut FakeChain, method: &str, params: &Value) -> Opt
                 let ladder = word(&tokens[0]);
                 Some(match chain.reveals.shown.get(&ladder) {
                     Some(ratio) => (*ratio, chain.head + 1),
-                    None => Some(slot_of(chain, ladder))
-                        .filter(|(_, block)| *block <= at)
-                        .unwrap_or_default(),
+                    None => {
+                        let is_stale = params[1] == "latest" && chain.reveals.stale == Some(name);
+                        let last = slot_of(chain, ladder, at);
+                        match is_stale {
+                            true => slot_of(chain, ladder, last.1.saturating_sub(1)),
+                            false => last,
+                        }
+                    }
                 })
             };
             let value = slot("hashLadderReveals").map(|(ratio, _)| ratio);
@@ -316,11 +342,18 @@ pub(super) fn answer(chain: &mut FakeChain, method: &str, params: &Value) -> Opt
         "eth_getLogs" => {
             let filter = &params[0];
             assert_eq!(filter["address"], chain.depository);
-            assert_eq!(filter["fromBlock"], filter["toBlock"]);
+            let is_everywhere = filter["toBlock"] == "latest";
+            let from = if is_everywhere {
+                "0x0"
+            } else {
+                filter["toBlock"].as_str()?
+            };
+            assert_eq!(filter["fromBlock"], from);
             let receipts = chain.receipts.values();
             let logs = receipts.flat_map(|receipt| receipt["logs"].as_array().expect("logs"));
             let found = logs.filter(|log| {
-                log["blockNumber"] == filter["fromBlock"] && log["topics"] == filter["topics"]
+                (is_everywhere || log["blockNumber"] == filter["fromBlock"])
+                    && log["topics"] == filter["topics"]
             });
             Some(json!(found.collect::<Vec<_>>()))
         }

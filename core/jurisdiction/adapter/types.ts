@@ -260,8 +260,8 @@ export interface JAdapter {
   getCurrentBlockNumber?(): Promise<number>;
   getFinalityDepth?(): number;
   /**
-   * TRON only, where a call to the contract would answer from the pending state. `refBlock` names the block of the ratio:
-   * the last two bytes of its height and eight bytes of its hash.
+   * TRON only, where a call to the contract would answer from the pending state. `refBlock` names the block of both answers,
+   * if it is one: the last two bytes of its height and eight bytes of its hash.
    */
   readSolidRevealSlot?(ladderHash: string): Promise<{ ratio: number; block: number; refBlock: string | undefined }>;
   syncRuntimeState?(
