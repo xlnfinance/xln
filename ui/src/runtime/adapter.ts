@@ -292,22 +292,31 @@ export async function connectEmbedded(
 
 export async function connectRemote(wsUrl: string, authKey?: string): Promise<RuntimeAdapter> {
   if (useApp.getState().booting) throw new Error('A wallet is still opening on this device. Try again in a moment.');
-  // An embedded Runtime that is only forgotten keeps signing with no way to lock it: close it and clear its keys first.
-  await lockEmbeddedRuntime();
-  const xln = await getXLN();
-  const adapter = new xln.RemoteRuntimeAdapter();
-  const config: RuntimeAdapterConfig = {
-    mode: 'remote',
-    wsUrl,
-    ...(authKey ? { authKey } : {}),
-  };
-  await adapter.connect(config);
-  currentAdapter = adapter;
-  if (authKey && adapter.authLevel === 'admin') {
-    remoteAdmin = { runtimeId: adapter.runtimeId, apiOrigin: runtimeHttpOriginFromWsUrl(wsUrl), capability: authKey };
+  if (connecting) await connecting.catch(() => undefined);
+  const inflight = (async (): Promise<RuntimeAdapter> => {
+    // An embedded Runtime that is only forgotten keeps signing with no way to lock it: close it and clear its keys first.
+    await lockEmbeddedRuntime();
+    const xln = await getXLN();
+    const adapter = new xln.RemoteRuntimeAdapter();
+    const config: RuntimeAdapterConfig = {
+      mode: 'remote',
+      wsUrl,
+      ...(authKey ? { authKey } : {}),
+    };
+    await adapter.connect(config);
+    currentAdapter = adapter;
+    if (authKey && adapter.authLevel === 'admin') {
+      remoteAdmin = { runtimeId: adapter.runtimeId, apiOrigin: runtimeHttpOriginFromWsUrl(wsUrl), capability: authKey };
+    }
+    attach(adapter, wsUrl);
+    return adapter;
+  })();
+  connecting = inflight.then(() => undefined, () => undefined);
+  try {
+    return await inflight;
+  } finally {
+    connecting = null;
   }
-  attach(adapter, wsUrl);
-  return adapter;
 }
 
 function requireRemoteAdmin() {
