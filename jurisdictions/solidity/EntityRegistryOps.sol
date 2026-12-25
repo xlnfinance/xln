@@ -36,6 +36,7 @@ library EntityRegistryOps {
   // HankoVerifier caps total (placeholders + signatures + claims) at 256; reserve 1 slot
   // for the root claim so a max-size board remains provable on chain.
   uint256 internal constant MAX_BOARD_MEMBERS = 255;
+  uint32 internal constant MAX_BOARD_CHANGE_DELAY = 30 days;
 
   function _readUint256(address target, bytes memory request, uint256 gasLimit)
     private view returns (bool ok, uint256 value)
@@ -96,6 +97,7 @@ library EntityRegistryOps {
     uint256 members = board.entityIds.length;
     if (members == 0 || members > MAX_BOARD_MEMBERS || members != board.votingPowers.length) revert InvalidBoard();
     if (board.votingThreshold == 0) revert InvalidBoard();
+    if (board.boardChangeDelay > MAX_BOARD_CHANGE_DELAY) revert InvalidBoard();
     uint256 first = uint256(board.entityIds[0]);
     if (first == 0 || first > type(uint160).max) revert InvalidBoard();
     uint256 total;

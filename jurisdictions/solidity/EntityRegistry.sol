@@ -103,6 +103,10 @@ contract EntityRegistry is ERC1155 {
   mapping(bytes32 => uint32) public boardChangeDelays;
   // Per-counterparty watchtower appointment fence.
   mapping(bytes32 => mapping(bytes32 => uint256)) public watchtowerPairMinSequence;
+  // Slot 21: ER-F1 pending control actions (populated in ER-F1 upgrade).
+  // Slot 22: ER-F2 O(1) retired-board grace expiry map (replaces bounded array).
+  // Anchored slots 3,4,5,7,11 and Entity offsets 0..9 stay byte-for-byte intact.
+  mapping(bytes32 => mapping(bytes32 => uint64)) public retiredBoardValidUntil;
 
   // Fixed token supplies for all entities (immutable and fair)
   uint256 public constant TOTAL_CONTROL_SUPPLY = 100_000_000_000;
@@ -619,18 +623,27 @@ contract EntityRegistry is ERC1155 {
     // may have been permanently renounced via `extendFoundationDelay(0)`).
     _requireAuthorityEnabled(entity.articles, entity.proposerType);
     require(block.timestamp >= entity.activateAt, "Delay period not met");
-    // Two historical boards can verify dispute evidence. Activation only waits
-    // while BOTH retired slots are still inside their seven-day windows, so a
-    // compromised current board can be replaced at once without revoking the
-    // proof window promised to the board it displaced.
-    if (block.timestamp < entity.previousBoardValidUntil2) revert BoardGracePeriodActive();
+    // Two legacy historical slots keep eth_getProof anchors intact and cap
+    // ordinary BOARD/DIVIDEND rotation storms. CONTROL and FOUNDATION rescue
+    // lanes bypass the slot wait so a compromised board can never block a
+    // legitimate rescue; every displaced board keeps its 7-day evidence grace
+    // in O(1) `retiredBoardValidUntil`.
+    if (
+      block.timestamp < entity.previousBoardValidUntil2 &&
+      entity.proposerType != ProposerType.CONTROL &&
+      entity.proposerType != ProposerType.FOUNDATION
+    ) revert BoardGracePeriodActive();
     bytes32 proposedBoardHash = entity.proposedBoardHash;
     bytes32 previousBoardHash = entity.currentBoardHash;
     uint256 previousBoardValidUntil = block.timestamp + BOARD_GRACE_PERIOD;
+    if (entity.previousBoardHash2 != bytes32(0) && block.timestamp < entity.previousBoardValidUntil2) {
+      retiredBoardValidUntil[entityId][entity.previousBoardHash2] = uint64(entity.previousBoardValidUntil2);
+    }
     entity.previousBoardHash2 = entity.previousBoardHash;
     entity.previousBoardValidUntil2 = entity.previousBoardValidUntil;
     entity.previousBoardHash = previousBoardHash;
     entity.previousBoardValidUntil = previousBoardValidUntil;
+    retiredBoardValidUntil[entityId][previousBoardHash] = uint64(previousBoardValidUntil);
     entity.currentBoardHash = proposedBoardHash;
     uint256 boardEpoch = ++boardEpochs[entityId];
     bytes memory encodedBoard = proposedBoards[entityId];
@@ -738,7 +751,7 @@ contract EntityRegistry is ERC1155 {
     bytes calldata hankoData,
     bytes32 hash
   ) external view returns (bytes32 entityId, bool success) {
-    return HankoVerifier.verify(entities, hankoData, hash, false);
+    return HankoVerifier.verify(entities, retiredBoardValidUntil, hankoData, hash, false);
   }
 
   function verifyCurrentHankoSignature(
@@ -752,7 +765,7 @@ contract EntityRegistry is ERC1155 {
     bytes calldata hankoData,
     bytes32 hash
   ) internal view returns (bytes32 entityId, bool success) {
-    return HankoVerifier.verify(entities, hankoData, hash, true);
+    return HankoVerifier.verify(entities, retiredBoardValidUntil, hankoData, hash, true);
   }
 
   // === GOVERNANCE FUNCTIONS ===

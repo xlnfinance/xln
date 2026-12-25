@@ -71,6 +71,7 @@ library HankoVerifier {
   ///      any channel construction. Boards opt in per member.
   function verify(
     mapping(bytes32 => Entity) storage entities,
+    mapping(bytes32 => mapping(bytes32 => uint64)) storage retiredBoardValidUntil,
     bytes calldata hankoData,
     bytes32 hash,
     bool currentOnly
@@ -80,9 +81,12 @@ library HankoVerifier {
       address signer = recoverRaw(hash, hankoData);
       if (signer == address(0)) return (bytes32(0), false);
       entityId = singleSignerEntityId(signer);
-      if (!_boardMatches(entities[entityId], entityId, entityId, currentOnly)) return (bytes32(0), false);
+      if (!_boardMatches(entities[entityId], retiredBoardValidUntil, entityId, entityId, currentOnly)) {
+        return (bytes32(0), false);
+      }
       return (entityId, true);
     }
+    _assertHankoCalldataBounds(hankoData);
     HankoBytes memory hanko = abi.decode(hankoData, (HankoBytes));
     bytes[] memory memberSignatures = hanko.memberSignatures;
     if (memberSignatures.length != 0 && memberSignatures.length != hanko.placeholders.length) {
@@ -118,7 +122,7 @@ library HankoVerifier {
         usedSignatures
       );
       Entity storage entity = entities[claim.entityId];
-      if (!_boardMatches(entity, claim.entityId, boardHash, currentOnly)) {
+      if (!_boardMatches(entity, retiredBoardValidUntil, claim.entityId, boardHash, currentOnly)) {
         return (bytes32(0), false);
       }
       if (votingPower < claim.threshold) return (bytes32(0), false);
@@ -357,11 +361,83 @@ library HankoVerifier {
     })));
   }
 
+  /// @dev Pre-decode calldata bounds guard (fixes A12-04): rejects aliased
+  ///      ABI offsets in compact (<64 KiB) payloads before `abi.decode` can
+  ///      allocate megabytes of memory and OOG.
+  function _assertHankoCalldataBounds(bytes calldata hankoData) private pure {
+    uint256 totalLen = hankoData.length;
+    if (totalLen < 0xa0) revert InvalidHankoClaimShape();
+    uint256 base = hankoData.offset;
+    uint256 tupleOff;
+    uint256 placeholdersOff;
+    uint256 packedOff;
+    uint256 claimsOff;
+    uint256 memberSigsOff;
+    assembly ("memory-safe") {
+      tupleOff := calldataload(base)
+    }
+    if (tupleOff != 0x20) revert InvalidHankoClaimShape();
+    uint256 t = base + 0x20;
+    uint256 tupleLen = totalLen - 0x20;
+    assembly ("memory-safe") {
+      placeholdersOff := calldataload(t)
+      packedOff := calldataload(add(t, 0x20))
+      claimsOff := calldataload(add(t, 0x40))
+      memberSigsOff := calldataload(add(t, 0x60))
+    }
+    if (
+      placeholdersOff > tupleLen || tupleLen - placeholdersOff < 0x20 ||
+      packedOff > tupleLen || tupleLen - packedOff < 0x20 ||
+      claimsOff > tupleLen || tupleLen - claimsOff < 0x20 ||
+      memberSigsOff > tupleLen || tupleLen - memberSigsOff < 0x20
+    ) revert InvalidHankoClaimShape();
+
+    uint256 pLen;
+    uint256 sLen;
+    uint256 cLen;
+    uint256 mLen;
+    assembly ("memory-safe") {
+      pLen := calldataload(add(t, placeholdersOff))
+      sLen := calldataload(add(t, packedOff))
+      cLen := calldataload(add(t, claimsOff))
+      mLen := calldataload(add(t, memberSigsOff))
+    }
+    if (pLen > MAX_HANKO_ENTITIES || sLen > MAX_HANKO_BYTES || cLen > MAX_HANKO_CLAIMS) {
+      revert HankoProofTooLarge();
+    }
+    if (mLen != 0 && mLen != pLen) revert InvalidHankoMemberSignatures();
+    if (mLen > 0) {
+      uint256 mBase = t + memberSigsOff + 0x20;
+      uint256 mAvail = tupleLen - memberSigsOff - 0x20;
+      if (mLen > mAvail / 0x20) revert InvalidHankoMemberSignatures();
+      uint256 nonEmpty;
+      uint256 totalSigBytes;
+      for (uint256 i = 0; i < mLen; i++) {
+        uint256 relOff;
+        assembly ("memory-safe") {
+          relOff := calldataload(add(mBase, mul(i, 0x20)))
+        }
+        if (relOff > mAvail || mAvail - relOff < 0x20) revert InvalidHankoMemberSignatures();
+        uint256 elemLen;
+        assembly ("memory-safe") {
+          elemLen := calldataload(add(mBase, relOff))
+        }
+        if (elemLen > 0) {
+          nonEmpty++;
+          if (nonEmpty > MAX_HANKO_MEMBER_SIGNATURES) revert HankoProofTooLarge();
+          if (elemLen > MAX_HANKO_BYTES - totalSigBytes) revert HankoProofTooLarge();
+          totalSigBytes += elemLen;
+        }
+      }
+    }
+  }
+
   /// @dev Historical boards verify dispute evidence only (`currentOnly=false`)
-  /// and only until their own expiry. Two slots exist so an emergency rotation
-  /// never erases a still-live retired board (see EntityTypes.Entity).
+  /// and only until their own expiry. Legacy slots 1..2 and 8..9 stay primary
+  /// for eth_getProof anchors; overflow rotations check O(1) retiredBoardValidUntil.
   function _boardMatches(
     Entity storage entity,
+    mapping(bytes32 => mapping(bytes32 => uint64)) storage retiredBoardValidUntil,
     bytes32 entityId,
     bytes32 boardHash,
     bool currentOnly
@@ -370,7 +446,8 @@ library HankoVerifier {
     if (boardHash == entity.currentBoardHash) return true;
     if (currentOnly || boardHash == bytes32(0)) return false;
     if (boardHash == entity.previousBoardHash && block.timestamp < entity.previousBoardValidUntil) return true;
-    return boardHash == entity.previousBoardHash2 && block.timestamp < entity.previousBoardValidUntil2;
+    if (boardHash == entity.previousBoardHash2 && block.timestamp < entity.previousBoardValidUntil2) return true;
+    return block.timestamp < retiredBoardValidUntil[entityId][boardHash];
   }
 
   function _assertMinimalProof(
