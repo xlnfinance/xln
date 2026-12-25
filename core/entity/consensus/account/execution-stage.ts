@@ -27,6 +27,7 @@ import { staysThroughFreeze } from '../../../account/consensus/dispute/policy';
 import { isHeldTrustedForward } from '../../../account/consensus/held-forward';
 import { planLocalAccountTxAdmission } from '../../../account/input/local-tx-admission';
 import { assertAccountMempoolAdmission } from '../../../account/input/mempool';
+import { assertAccountTxsAdmissible } from '../../../account/tx/admission-policy';
 import { getInboundAccountProposalPreRejectError, refusedAccountFrames } from '../../account/inbound-pre-reject';
 import { requirePersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import { inboundArrivals, type InboundArrival } from '../../account/inbound-arrivals';
@@ -845,14 +846,25 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
       }
       const stagedId = toEntityId(request.account.proofHeader.toEntity);
       // Enforce deduplication and mempool-size rules before staging so Stage-3 worker replay
-      // never halts on duplicate/overflow. Policy/profile admissibility stays at Stage-3
-      // applyAccountEnqueue so worker apply+discard AggregateError reporting remains intact.
+      // never halts on duplicate/overflow. If a tx is inadmissible, skip Stage-2 fingerprinting
+      // (which throws XLN_BINARY_CODEC_UNSUPPORTED on out-of-range numbers) and let Stage-3
+      // applyAccountEnqueue reject it with the full apply+discard AggregateError.
+      let admissible = true;
+      try {
+        assertAccountTxsAdmissible(request.input.txs);
+      } catch {
+        admissible = false;
+      }
       const existingStaged = this.stagedTxs.get(stagedId) ?? [];
       const virtualAccount = existingStaged.length > 0
         ? { ...request.account, mempool: [...request.account.mempool, ...existingStaged] }
         : request.account;
-      const { admitted, rejections } = planLocalAccountTxAdmission(virtualAccount, request.input.txs);
-      assertAccountMempoolAdmission(virtualAccount, admitted.length, 'account:localInput');
+      const { admitted, rejections } = admissible
+        ? planLocalAccountTxAdmission(virtualAccount, request.input.txs)
+        : { admitted: [...request.input.txs], rejections: [] };
+      if (admissible) {
+        assertAccountMempoolAdmission(virtualAccount, admitted.length, 'account:localInput');
+      }
       if (
         request.account.currentHeight === 0
         && request.account.currentFrame.height === 0

@@ -678,8 +678,9 @@ async function materializeDeferredSettlementApprovals(
   )) {
     const visible = state.accounts.get(accountId);
     if (!visible) throw new Error(`SETTLEMENT_DEFERRED_ACCOUNT_MISSING:${accountId}`);
-    const staged = env.accountAuthorityEntityStage?.stagedAccountTxs(accountId) ?? [];
-    if (visible.pendingFrame || hasPendingSettlementTransition(visible, staged)) continue;
+    // Check Stage-1 mempool only so a same-frame swap_cancel_request in stagedTxs never blocks
+    // a due settlement ("a due settlement goes before the cancel of an offer").
+    if (visible.pendingFrame || hasPendingSettlementTransition(visible)) continue;
     const workspace = visible.state.settlementWorkspace;
     const currentHash = workspace ? assertCanonicalSettlementWorkspace(visible.state, workspace) : undefined;
     if (!workspace || currentHash !== approvedHash) {
@@ -703,8 +704,8 @@ async function materializeDeferredSettlementApprovals(
     // proposeAccountFrame skips them and applies the counter-Hanko unchanged.
     // Work that cannot go now does not drain either: an opening without its sibling (null), a lock
     // past the lock limit. Only an active Account moves at all.
-    if ((visible.mempool.length > 0 || staged.length > 0) && !peerHankoPinsAccountState) {
-      if ((visible.status ?? 'active') !== 'active' || hasAccountWorkNow(env, state, visible, state.timestamp, staged)) continue;
+    if (visible.mempool.length > 0 && !peerHankoPinsAccountState) {
+      if ((visible.status ?? 'active') !== 'active' || hasAccountWorkNow(env, state, visible, state.timestamp)) continue;
     }
     const account = getEntityAccountForWrite(state.accounts, accountId);
     if (!account) throw new Error(`SETTLEMENT_DEFERRED_ACCOUNT_MISSING:${accountId}`);
