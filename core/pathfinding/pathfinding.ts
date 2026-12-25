@@ -3,7 +3,7 @@
  * Finds optimal payment routes through the network
  */
 
-import { getEdge, type NetworkGraph, type AccountEdge } from './graph';
+import type { NetworkGraph, AccountEdge } from './graph';
 import { HTLC } from '../config/constants';
 import { calculateRequiredInboundForDesiredForward } from '../protocol/htlc/utils';
 
@@ -103,8 +103,31 @@ class DeterministicMinHeap<T> {
 const edgeCapacity = (edge: AccountEdge, source: string, firstHopCapacity?: (nextHop: string) => bigint): bigint =>
   edge.from === source && firstHopCapacity ? firstHopCapacity(edge.to) : edge.capacity;
 
+/** The edges of one node that a route to one target may take, in the order of the graph. */
+type RouteEdges = { inOrder: AccountEdge[]; byPeer: Map<string, AccountEdge> };
+
+type PathQuote = { edges: AccountEdge[]; amounts: bigint[]; totalAmount: bigint };
+
 export class PathFinder {
+  /** Of the running search. A hub has thousands of customers: they are passed over once, not at every step. */
+  private routeEdges = new Map<string, RouteEdges>();
+  private target = '';
+
   constructor(private graph: NetworkGraph) {}
+
+  private edgesFrom(node: string, tokenId: number): RouteEdges {
+    const known = this.routeEdges.get(node);
+    if (known) return known;
+    const found: RouteEdges = { inOrder: [], byPeer: new Map() };
+    for (const edge of this.graph.edges.get(node) ?? []) {
+      // Non-hub entities may originate or receive payments, never transit them.
+      if (edge.tokenId !== tokenId || (edge.to !== this.target && this.graph.nonHubNodes?.has(edge.to))) continue;
+      found.inOrder.push(edge);
+      if (!found.byPeer.has(edge.to)) found.byPeer.set(edge.to, edge);
+    }
+    this.routeEdges.set(node, found);
+    return found;
+  }
 
   /**
    * Find payment routes using modified Dijkstra algorithm
@@ -121,6 +144,8 @@ export class PathFinder {
   ): PaymentRoute[] {
     const isSelfRoute = source === target;
     if (!this.graph.nodes.has(source) || !this.graph.nodes.has(target)) return [];
+    this.routeEdges = new Map();
+    this.target = target;
 
     const routes: PaymentRoute[] = [];
     const discoveredTargetRoutes: PaymentRoute[] = [];
@@ -158,9 +183,9 @@ export class PathFinder {
 
       // Found target - build route
       if (current.node === target && current.path.length > 1) {
-        const route = this.buildRoute(current.path, amount, tokenId);
-        if (route && this.capacityFits(route, tokenId, Boolean(fundingAccountId), firstHopCapacity)) {
-          routes.push(route);
+        const quote = this.quotePath(current.path, amount, tokenId);
+        if (quote && this.capacityFits(quote, Boolean(fundingAccountId), firstHopCapacity)) {
+          routes.push(this.buildRoute(current.path, quote, amount));
         }
         continue;
       }
@@ -172,17 +197,14 @@ export class PathFinder {
       if (current.path.length > HTLC.MAX_HOPS) continue;
 
       // Explore neighbors
-      const edges = this.graph.edges.get(current.node) ?? []; // Explicit undefined handling
-      for (const edge of edges) {
+      for (const edge of this.edgesFrom(current.node, tokenId).inOrder) {
         // Funding is a read-only quote for one existing first Account. It never
         // grants credit or permits an alternative first hop to escape admission.
         if (current.node === source && fundingAccountId && edge.to !== fundingAccountId) continue;
-        // Skip if wrong token, disabled, or cannot reach target
-        if (edge.tokenId !== tokenId || edge.disabled) continue;
+        // Skip if disabled or cannot reach target
+        if (edge.disabled) continue;
         const requiredAtNext = settledMinReq.get(edge.to) ?? frontierFloor;
         if (requiredAtNext === null) continue;
-        // Skip non-hub transit intermediates before queueing so hub fanout cannot burn MAX_PATHFINDER_POPS.
-        if (edge.to !== target && this.graph.nonHubNodes?.has(edge.to)) continue;
 
         // The HTLC envelope permits self-pay only with two or more unique
         // intermediates. Close that cycle once; never repeat an intermediate
@@ -197,17 +219,17 @@ export class PathFinder {
         if (!(current.node === source && fundingAccountId)
           && requiredAtNext > edgeCapacity(edge, source, firstHopCapacity)) continue;
         const nextPath = [...current.path, edge.to];
-        const prefix = this.buildRoute(nextPath, requiredAtNext, tokenId);
+        const prefix = this.quotePath(nextPath, requiredAtNext, tokenId);
         if (!prefix) continue;
         const newTotalFee = prefix.totalAmount - amount;
         const nextHops = nextPath.length - 1;
         const score = newTotalFee * HOP_TIE_BREAKER_SCALE + BigInt(nextHops);
-        if (!this.capacityFits(prefix, tokenId, Boolean(fundingAccountId), firstHopCapacity)) continue;
+        if (!this.capacityFits(prefix, Boolean(fundingAccountId), firstHopCapacity)) continue;
         if (edge.to === target && requiredAtNext === amount && nextPath.length > 1) {
           const targetKey = nextPath.join('\0');
           if (!seenTargetPaths.has(targetKey)) {
             seenTargetPaths.add(targetKey);
-            discoveredTargetRoutes.push(prefix);
+            discoveredTargetRoutes.push(this.buildRoute(nextPath, prefix, amount));
           }
         }
 
@@ -239,9 +261,10 @@ export class PathFinder {
 
     // Equal-cost prefixes can consume the forward budget before reaching a target.
     if (routes.length === 0 && maxRoutes > 0 && !isSelfRoute) {
-      const route = this.buildReverseRoute(source, target, nextHop, amount, tokenId);
-      if (route && this.capacityFits(route, tokenId, Boolean(fundingAccountId), firstHopCapacity)) {
-        routes.push(route);
+      const path = this.reversePath(source, target, nextHop);
+      const quote = path && this.quotePath(path, amount, tokenId);
+      if (quote && this.capacityFits(quote, Boolean(fundingAccountId), firstHopCapacity)) {
+        routes.push(this.buildRoute(path, quote, amount));
       }
     }
 
@@ -253,20 +276,14 @@ export class PathFinder {
     });
   }
 
-  private buildReverseRoute(
-    source: string,
-    target: string,
-    nextHop: ReadonlyMap<string, string>,
-    amount: bigint,
-    tokenId: number,
-  ): PaymentRoute | null {
+  private reversePath(source: string, target: string, nextHop: ReadonlyMap<string, string>): string[] | null {
     const path = [source];
     let current = source;
     for (let hop = 0; hop < HTLC.MAX_HOPS; hop++) {
       const next = nextHop.get(current);
       if (!next || path.includes(next)) return null;
       path.push(next);
-      if (next === target) return this.buildRoute(path, amount, tokenId);
+      if (next === target) return path;
       current = next;
     }
     return null;
@@ -340,30 +357,21 @@ export class PathFinder {
   }
 
   private capacityFits(
-    route: PaymentRoute,
-    tokenId: number,
+    { edges, amounts }: PathQuote,
     fundingFirstAccount: boolean,
     firstHopCapacity?: (nextHop: string) => bigint,
   ): boolean {
-    let required = route.totalAmount;
-    for (const [index, hop] of route.hops.entries()) {
-      required -= hop.fee;
-      const edge = getEdge(this.graph, hop.from, hop.to, tokenId);
-      if (!edge) return false;
-      if (index === 0 && fundingFirstAccount) continue;
-      if (required > edgeCapacity(edge, hop.from, index === 0 ? firstHopCapacity : undefined)) return false;
-    }
-    return true;
+    return edges.every((edge, index) => {
+      if (index === 0 && fundingFirstAccount) return true;
+      return amounts[index]! <= edgeCapacity(edge, edge.from, index === 0 ? firstHopCapacity : undefined);
+    });
   }
 
-  private buildRoute(path: string[], amount: bigint, tokenId: number): PaymentRoute | null {
-    if (path.length < 2) return null;
+  /** What every Account of the path must carry for the last one to carry `amount`. Runs at every step of the search. */
+  private quotePath(path: readonly string[], amount: bigint, tokenId: number): PathQuote | null {
     const edges: AccountEdge[] = [];
     for (let i = 0; i < path.length - 1; i++) {
-      const fromNode = path[i];
-      const toNode = path[i + 1];
-      if (!fromNode || !toNode) return null;
-      const edge = getEdge(this.graph, fromNode, toNode, tokenId);
+      const edge = this.edgesFrom(path[i]!, tokenId).byPeer.get(path[i + 1]!);
       if (!edge || !Number.isInteger(edge.feePPM) || edge.feePPM < 0 || edge.feePPM >= 1_000_000) return null;
       edges.push(edge);
     }
@@ -372,28 +380,29 @@ export class PathFinder {
     // The sender does not pay itself a routing fee; the last Account locks
     // exactly the recipient amount, with its hub's fee on the preceding Account.
     for (let i = edges.length - 1; i >= 1; i--) {
-      const edge = edges[i];
-      const desiredForward = amounts[i];
-      if (!edge || desiredForward === undefined) return null;
-      amounts[i - 1] = calculateRequiredInboundForDesiredForward(desiredForward, edge.feePPM, edge.baseFee);
+      const edge = edges[i]!;
+      amounts[i - 1] = calculateRequiredInboundForDesiredForward(amounts[i]!, edge.feePPM, edge.baseFee);
     }
+    return { edges, amounts, totalAmount: amounts[0] ?? amount };
+  }
+
+  private buildRoute(path: string[], { edges, amounts, totalAmount }: PathQuote, amount: bigint): PaymentRoute {
     const hops = edges.map((edge, i) => ({
       from: edge.from,
       to: edge.to,
-      fee: i === 0 ? 0n : (amounts[i - 1] ?? 0n) - (amounts[i] ?? 0n),
+      fee: i === 0 ? 0n : amounts[i - 1]! - amounts[i]!,
       feePPM: edge.feePPM,
     }));
     const probability = edges.reduce(
       (value, edge, i) =>
-        edge.capacity > 0n ? value * Math.exp((-2 * Number(amounts[i] ?? 0n)) / Number(edge.capacity)) : value,
+        edge.capacity > 0n ? value * Math.exp((-2 * Number(amounts[i]!)) / Number(edge.capacity)) : value,
       1,
     );
-    const firstAmount = amounts[0] ?? amount;
     return {
       path,
       hops,
-      totalFee: firstAmount - amount,
-      totalAmount: firstAmount,
+      totalFee: totalAmount - amount,
+      totalAmount,
       probability: Math.max(0.01, Math.min(1, probability)),
     };
   }
