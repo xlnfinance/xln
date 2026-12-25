@@ -470,28 +470,68 @@ if (!gotLock) {
 	});
 }
 
+function assertWalletSender(event) {
+	if (
+		!mainWindow ||
+		mainWindow.isDestroyed() ||
+		event.sender !== mainWindow.webContents ||
+		event.senderFrame !== mainWindow.webContents.mainFrame ||
+		!serverBaseUrl ||
+		!event.senderFrame?.url.startsWith(`${serverBaseUrl}/`)
+	) {
+		throw new Error('DESKTOP_IPC_SENDER_FORBIDDEN');
+	}
+}
+
+function isSecureKeychainAvailable() {
+	if (!safeStorage.isEncryptionAvailable()) return false;
+	// Refuse Linux plaintext backend (W1-34 F2).
+	if (
+		process.platform === 'linux' &&
+		typeof safeStorage.getSelectedStorageBackend === 'function' &&
+		safeStorage.getSelectedStorageBackend() === 'basic_text'
+	) {
+		return false;
+	}
+	return true;
+}
+
 // Each preload captures the selected stack once, including after the Network menu reloads the window.
 ipcMain.on('xln-desktop-stack-origin', event => {
 	event.returnValue = new URL(activeUpstream).origin;
 });
 
-ipcMain.handle('xln-desktop-version', () => app.getVersion());
+ipcMain.handle('xln-desktop-version', event => {
+	assertWalletSender(event);
+	return app.getVersion();
+});
 
-ipcMain.handle('xln-desktop-stack-info', () => ({
-	platform: process.platform,
-	arch: process.arch,
-	upstream: activeUpstream,
-	keychainAvailable: safeStorage.isEncryptionAvailable(),
-}));
+ipcMain.handle('xln-desktop-stack-info', event => {
+	assertWalletSender(event);
+	return {
+		platform: process.platform,
+		arch: process.arch,
+		upstream: activeUpstream,
+		keychainAvailable: isSecureKeychainAvailable(),
+	};
+});
 
-ipcMain.handle('xln-desktop-keychain-status', () => ({
-	available: safeStorage.isEncryptionAvailable(),
-	platform: process.platform,
-}));
+ipcMain.handle('xln-desktop-keychain-status', event => {
+	assertWalletSender(event);
+	return {
+		available: isSecureKeychainAvailable(),
+		platform: process.platform,
+	};
+});
 
-ipcMain.handle('xln-desktop-keychain-encrypt', (_event, plaintext) => {
-	if (!safeStorage.isEncryptionAvailable()) {
-		throw new Error('OS_KEYCHAIN_UNAVAILABLE');
+ipcMain.handle('xln-desktop-keychain-encrypt', (event, plaintext) => {
+	assertWalletSender(event);
+	if (!isSecureKeychainAvailable()) {
+		throw new Error(
+			process.platform === 'linux' && safeStorage.isEncryptionAvailable()
+				? 'OS_KEYCHAIN_PLAINTEXT_BACKEND_FORBIDDEN'
+				: 'OS_KEYCHAIN_UNAVAILABLE',
+		);
 	}
 	if (typeof plaintext !== 'string' || Buffer.byteLength(plaintext, 'utf8') > MAX_KEYCHAIN_BYTES) {
 		throw new Error('OS_KEYCHAIN_PAYLOAD_INVALID');
@@ -499,9 +539,14 @@ ipcMain.handle('xln-desktop-keychain-encrypt', (_event, plaintext) => {
 	return safeStorage.encryptString(plaintext).toString('base64');
 });
 
-ipcMain.handle('xln-desktop-keychain-decrypt', (_event, ciphertextBase64) => {
-	if (!safeStorage.isEncryptionAvailable()) {
-		throw new Error('OS_KEYCHAIN_UNAVAILABLE');
+ipcMain.handle('xln-desktop-keychain-decrypt', (event, ciphertextBase64) => {
+	assertWalletSender(event);
+	if (!isSecureKeychainAvailable()) {
+		throw new Error(
+			process.platform === 'linux' && safeStorage.isEncryptionAvailable()
+				? 'OS_KEYCHAIN_PLAINTEXT_BACKEND_FORBIDDEN'
+				: 'OS_KEYCHAIN_UNAVAILABLE',
+		);
 	}
 	if (typeof ciphertextBase64 !== 'string' || ciphertextBase64.length > MAX_KEYCHAIN_BYTES * 2) {
 		throw new Error('OS_KEYCHAIN_CIPHERTEXT_INVALID');
@@ -552,12 +597,14 @@ function summarizeRecoveryDir(dir) {
 	};
 }
 
-ipcMain.handle('xln-desktop-recovery-status', () => {
+ipcMain.handle('xln-desktop-recovery-status', event => {
+	assertWalletSender(event);
 	const { dir, customDir } = getRecoveryDir();
 	return { dir, customDir, ...summarizeRecoveryDir(dir) };
 });
 
-ipcMain.handle('xln-desktop-pick-recovery-dir', async () => {
+ipcMain.handle('xln-desktop-pick-recovery-dir', async event => {
+	assertWalletSender(event);
 	const { dir } = getRecoveryDir();
 	const result = await dialog.showOpenDialog(mainWindow, {
 		defaultPath: dir,
@@ -571,7 +618,8 @@ ipcMain.handle('xln-desktop-pick-recovery-dir', async () => {
 	return { canceled: false, dir: selected };
 });
 
-ipcMain.handle('xln-desktop-save-recovery-bundle', (_event, payload = {}) => {
+ipcMain.handle('xln-desktop-save-recovery-bundle', (event, payload = {}) => {
+	assertWalletSender(event);
 	const match = typeof payload?.lookupKey === 'string' ? payload.lookupKey.trim().match(RECOVERY_LOOKUP_RE) : null;
 	if (!match) throw new Error('DESKTOP_RECOVERY_LOOKUP_KEY_INVALID');
 	const height = Number(payload?.height);
