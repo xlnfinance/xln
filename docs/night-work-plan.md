@@ -59,7 +59,7 @@ The two release histories joined at `150b91053`. The remaining local histories j
 
 The owner reserved the first half of each response window for direct action. A tower may join in the last half, subject to a shorter delegation. Without a registered response, the starter can still close a reveal-free initial proof at timeout. The new timing rule limits the tower and does not extend the starter's deadline.
 
-Studio passed both React protection and restore scenarios, nine TypeScript credit cases and both Rust repayment tests. The isolated XLNC rehearsal on the production host completed both handovers with nine operator directories. Independent operators and live network timing remain outstanding. See the [verification log](completed-testnet-work.md).
+Studio passed both React protection and restore scenarios, nine TypeScript credit cases and both Rust repayment tests. The isolated XLNC rehearsal on the production host completed both handovers with nine operator directories. Independent operators and live network timing remain outstanding.
 
 Four failures from the earlier core run involved obsolete timing and gas assertions and a generated test directory. The focused checks passed after correction. Use a new complete run for promotion. Earlier review comments remain evidence only. On 20 December the owner authorized the integrator to review this joint public testnet release without external quorum. No external votes are claimed. The exception ends with this rollout and grants no mainnet authority.
 
@@ -67,7 +67,7 @@ Four failures from the earlier core run involved obsolete timing and gas asserti
 
 GitHub main was `035316084f002397bec0977b6969a8c374f51719`. [Push CI #2146](https://github.com/xlnfinance/xln/actions/runs/50515612476) succeeded for that revision. The [public testnet](https://xln.finance/api/health) reported backend `6cc2125e53bf3cd74f11e13d3a3354d49f8f4359`, three hubs online, healthy core, system, custody and market maker. Check again before promotion.
 
-RC11 (`f2c1edeba`) failed the runtime clock and gas send-site checks. The [completed work log](completed-testnet-work.md) records the fixes and focused evidence. Studio exercised the three-hub journey at 1280 and 390 pixels and the two-device board invitation before integration. Earlier results cover only the code executed.
+RC11 (`f2c1edeba`) failed the runtime clock and gas send-site checks; the fixes and focused evidence are recorded in git history. Studio exercised the three-hub journey at 1280 and 390 pixels and the two-device board invitation before integration. Earlier results cover only the code executed.
 
 ## Promotion sequence
 

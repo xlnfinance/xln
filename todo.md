@@ -2,8 +2,6 @@
 
 This is the only live TODO/NEXT file. Testnet uses test funds only. See the [roadmap](https://github.com/xlnfinance/xln/blob/main/docs/roadmap.md) for longer-term plans.
 
-[Completed work and verification references](docs/completed-testnet-work.md)
-
 ## Next on main
 
 - [ ] Exercise the board rotation and revocation flows in the browser. Require fresh authorization after revocation. Verify retention under quota pressure and restore from a clean device before reducing backup data.

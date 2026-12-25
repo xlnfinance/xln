@@ -36,8 +36,9 @@ import type { RuntimeReplica } from '../types';
  * An empty Target slot pays nothing, so the end of a dispute waits for its swaps. INVARIANTS:
  * - There is one question, `awaitsFill`: may the fill of this claim still be missing on Target? It is asked for a claim,
  *   which has the window of its own dispute, and never for a slot, which claims with other windows can share.
- * - Before the Source window of the claim is over the answer is no. A Target Pull pays a day later at the earliest
- *   (ClauseEvaluator.applyPull), and a state without one may close at once.
+ * - Before `carryFrom` (min of claim window end and `S_t + 2d + skew`), `awaitsFill` is no so we skip thousands of 30s wakes;
+ *   Target Pull ends are already blocked until `S_t + 3d + 1` by `ClauseEvaluator.applyPull` / `finalize.ts`.
+ *   Note: when Source dispute `S_s` is late (`S_s > S_t + 2d + skew`), `carryFrom` fires earlier so the copy still lands before `S_t + 3d + 1`.
  * - An end that reads a Target Pull is never broadcast before that later day: it can wait in the draft, but it has its
  *   first second (`submitNotBeforeTimestamp`), and `nextBroadcast` leaves it there until then. So none can be on its way
  *   when the window closes.
