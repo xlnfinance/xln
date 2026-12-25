@@ -66,7 +66,7 @@ export const restoreUndurableRuntimeInput = async (
           originalError,
         );
   const discarded = retainedInput !== null;
-  const retainedWorkingMempool = discarded
+  const retainedWorkingMempool = discarded && !frame.inputDrained
     ? context.discardMalformedRemoteInput(workingMempool, originalError) ?? workingMempool
     : workingMempool;
   if (options.requeue !== false) {
