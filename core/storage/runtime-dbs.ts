@@ -116,7 +116,9 @@ export const resolveStorageWriterLockPath = (env: RuntimeReplica): string => {
   return `${base}-writer.lock`;
 };
 
-const activeStorageWriterLocks = new Set<string>();
+// A value identifies the Runtime pinning a historical read. A null value is an
+// exclusive writer. Never let a second writer pass or wait out another owner.
+const activeStorageWriterLocks = new Map<string, RuntimeReplica | null>();
 const storageWriterIdleWaiters = new Map<string, Set<() => void>>();
 const retainedStorageWriterLocks = new Map<string, StorageWriterLockBody>();
 
@@ -526,15 +528,19 @@ const withStorageWriterLockMode = async <T>(
   env: RuntimeReplica,
   fn: () => Promise<T>,
   options: StorageWriterLockOptions = {},
-  retainAfterUse = false,
+  mode: 'write' | 'retain' | 'read' = 'write',
 ): Promise<T> => {
   if (!nodeProcess) return withBrowserStorageWriterLock(env, fn);
 
   const lockPath = resolveStorageWriterLockPath(env);
-  if (activeStorageWriterLocks.has(lockPath)) {
-    throw storageWriterLockHeldError(lockPath, null);
+  // A Hub WAL inspection can start between two commits. Only this Runtime's
+  // own pinned read may delay its next frame. Never rerun a failed callback.
+  while (activeStorageWriterLocks.has(lockPath)) {
+    if (mode !== 'read' && !(mode === 'retain' && activeStorageWriterLocks.get(lockPath) === env))
+      throw storageWriterLockHeldError(lockPath, null);
+    await waitForLocalStorageWriter(lockPath);
   }
-  activeStorageWriterLocks.add(lockPath);
+  activeStorageWriterLocks.set(lockPath, mode === 'read' ? env : null);
 
   // A live Runtime owns one namespace for its whole process lifetime. Reusing
   // that durable ownership avoids fsyncing a candidate lock and its directory
@@ -602,7 +608,7 @@ const withStorageWriterLockMode = async <T>(
 
     return await fn();
   } finally {
-    if (acquired && retainAfterUse) {
+    if (acquired && mode === 'retain') {
       retainedStorageWriterLocks.set(lockPath, acquired);
     } else if (acquired) {
       await releaseStorageWriterLock(lockPath, acquired, fs);
@@ -615,12 +621,12 @@ export const withStorageWriterLock = <T>(
   env: RuntimeReplica,
   fn: () => Promise<T>,
   options: StorageWriterLockOptions = {},
-): Promise<T> => withStorageWriterLockMode(env, fn, options, false);
+): Promise<T> => withStorageWriterLockMode(env, fn, options);
 
 export const withRetainedStorageWriterLock = <T>(
   env: RuntimeReplica,
   fn: () => Promise<T>,
-): Promise<T> => withStorageWriterLockMode(env, fn, {}, true);
+): Promise<T> => withStorageWriterLockMode(env, fn, {}, 'retain');
 
 export const releaseRetainedStorageWriterLock = async (
   env: RuntimeReplica,
@@ -646,21 +652,7 @@ export const releaseRetainedStorageWriterLock = async (
 export const withStorageConsistentRead = async <T>(
   env: RuntimeReplica,
   fn: () => Promise<T>,
-): Promise<T> => {
-  if (!nodeProcess) return withStorageWriterLock(env, fn);
-  const lockPath = resolveStorageWriterLockPath(env);
-  for (;;) {
-    await waitForLocalStorageWriter(lockPath);
-    try {
-      return await withStorageWriterLock(env, fn);
-    } catch (error) {
-      // A writer may claim the local lock between the idle notification and
-      // this read. Queue behind that same-process writer; an external lease
-      // remains a loud STORAGE_WRITER_LOCK_HELD failure.
-      if (!activeStorageWriterLocks.has(lockPath)) throw error;
-    }
-  }
-};
+): Promise<T> => withStorageWriterLockMode(env, fn, {}, 'read');
 
 const resolveStorageRotationMarkerPath = (env: RuntimeReplica): string => {
   const base = resolveDbPath(env, 'core');

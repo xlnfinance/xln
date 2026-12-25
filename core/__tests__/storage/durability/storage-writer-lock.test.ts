@@ -375,3 +375,33 @@ test('a malformed canonical lock cannot permanently fence the namespace', async 
     rmSync(lockPath, { force: true });
   }
 });
+
+test('Hub frame commit waits for its own WAL inspection but never queues behind a second writer', async () => {
+  const namespace = `storage-hub-inspection-${process.pid}-${Date.now()}`;
+  const env = { dbNamespace: namespace, runtimeId: namespace, state: { height: 1 } } as RuntimeReplica;
+  const order: string[] = [];
+  let release!: () => void;
+  const inspection = new Promise<void>(resolve => { release = resolve; });
+  let opened!: () => void;
+  const entered = new Promise<void>(resolve => { opened = resolve; });
+  await withRetainedStorageWriterLock(env, async () => {});
+  try {
+    const reader = withStorageConsistentRead(env, async () => {
+      opened();
+      await inspection;
+      order.push('read');
+    });
+    await entered;
+    await expect(withRetainedStorageWriterLock({ ...env }, async () => {})).rejects.toThrow('STORAGE_WRITER_LOCK_HELD');
+    const writer = withRetainedStorageWriterLock(env, async () => {
+      order.push('write');
+      await expect(withRetainedStorageWriterLock(env, async () => {})).rejects.toThrow('STORAGE_WRITER_LOCK_HELD');
+    });
+    release();
+    await Promise.all([reader, writer]);
+    expect(order).toEqual(['read', 'write']);
+  } finally {
+    release();
+    await releaseRetainedStorageWriterLock(env);
+  }
+});

@@ -10,6 +10,7 @@ import { ensureRuntimeInfrastructure } from '../../../runtime/envelope/replica-e
 import { withRuntimeCommittedRead } from '../../../runtime/frame/lifecycle/writer-lock';
 import { hasLocalSignerForEntity } from '../../../runtime/loop/loop-identity';
 import {
+  findPersistedRuntimeInputHeight,
   RuntimeInputCommitTimeoutError,
   waitForRuntimeInputCommitted,
 } from '../../../runtime/mempool/input-completion';
@@ -76,9 +77,16 @@ export const certifyHostedFrame = (
 export const waitForHostedFrameCommit = (env: RuntimeReplica, submitted: Parameters<typeof enqueueRuntimeInput>[1], afterHeight: number) =>
   waitForRuntimeInputCommitted({
     env, submitted, afterHeight, readPersistedFrame: height => readPersistedFrameJournal(env, height),
-  }).catch((error: unknown) => {
+  }).catch(async (error: unknown) => {
     if (!(error instanceof RuntimeInputCommitTimeoutError)) throw error;
-    throw new HostedWalletRequestError(503, 'HOSTED_FRAME_COMMIT_PENDING');
+    // An earlier committed reader may still be blocking the queued writer.
+    // Join its barrier once. Only the exact submitted input in the WAL can
+    // acknowledge the frame. Never enqueue it again or accept a sibling ACK.
+    const committed = await withRuntimeCommittedRead(env, () => findPersistedRuntimeInputHeight(
+      height => readPersistedFrameJournal(env, height), submitted, afterHeight, env.state.height,
+    ));
+    if (committed === null) throw new HostedWalletRequestError(503, 'HOSTED_FRAME_COMMIT_PENDING');
+    return committed;
   });
 
 export const commitHostedFrame = async (
