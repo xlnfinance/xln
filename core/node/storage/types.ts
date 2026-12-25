@@ -233,6 +233,7 @@ type EntityPersistenceSplitKeys =
   | 'accounts'
   | 'orderbookExt';
 /**
+ * Never stored: the list names the fields that the check below leaves out.
  * Replica-envelope work is RAM-only. Accepted Runtime inputs are already in
  * the WAL, so persisting these overlays would duplicate replay authority and
  * make an uncommitted candidate affect a durable Runtime root.

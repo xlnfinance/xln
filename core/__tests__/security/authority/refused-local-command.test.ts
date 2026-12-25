@@ -117,6 +117,17 @@ describe('a refused local request', () => {
     expect(commands(replica.mempool)).toEqual([[1, 'setHubConfig'], [2, 'twice'], [3, 'last']]);
   });
 
+  test('keeps an own command its own when a copy from another device came in behind it', () => {
+    const seat = setup();
+    const { env, replica, chat } = seat;
+    signIntoEntityQueue(env, replica, [refused]);
+    const copy = signElsewhere(seat, refused, chat('waits'))[1]!;
+    signIntoEntityQueue(env, replica, [...replica.mempool, chat('waits'), copy]);
+    const [first] = replica.mempool;
+    removeFromEntityQueue(env, replica, tx => tx === first);
+    expect(commands(replica.mempool)).toEqual([[1, 'waits']]);
+  });
+
   test('changes no signature on a board of several signers: the commands have left the device', () => {
     const { env, replica, chat } = setup(2);
     signIntoEntityQueue(env, replica, [refused, chat('waits')]);

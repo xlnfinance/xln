@@ -419,6 +419,7 @@ export const prepareLocallyAuthoredEntityTxs = (
   state: EntityState,
   authorSignerId: string,
   txs: EntityTx[],
+  signed?: Set<EntityTx>,
 ): EntityTx[] => {
   let cursor = state;
   let userRun: EntityTx[] = [];
@@ -430,7 +431,9 @@ export const prepareLocallyAuthoredEntityTxs = (
       ? [buildCollectiveEntityProposalTx(authorSignerId, userRun)]
       : userRun;
     const command = buildSignedEntityCommand(env, cursor, authorSignerId, commandTxs);
-    prepared.push(signedEntityCommandTx(command));
+    const commandTx = signedEntityCommandTx(command);
+    prepared.push(commandTx);
+    signed?.add(commandTx);
     cursor = advanceEntityCommandNonce(cursor, command);
     userRun = [];
     userRunKind = null;
@@ -500,13 +503,12 @@ export const prepareLocallyAuthoredEntityTxs = (
  * the own one stays.
  */
 export const signIntoEntityQueue = (env: EntityRuntimeContext, replica: EntityReplica, queue: readonly EntityTx[]): void => {
-  const signaturesOf = (txs: readonly EntityTx[]) => new Set(txs.flatMap(tx => tx.type === 'entityCommand' ? [tx.data.signature] : []));
   const isOwn = (tx: EntityTx): boolean => replica.ownCommands?.has(tx) === true;
-  const own = signaturesOf(queue.filter(isOwn));
+  const own = new Set(queue.flatMap(tx => tx.type === 'entityCommand' && isOwn(tx) ? [tx.data.signature] : []));
   const distinct = queue.filter(tx => tx.type !== 'entityCommand' || isOwn(tx) || !own.has(tx.data.signature));
-  const brought = signaturesOf(distinct.filter(tx => !isOwn(tx)));
-  replica.mempool = prepareLocallyAuthoredEntityTxs(env, replica.state, replica.signerId, distinct);
-  replica.ownCommands = new Set(replica.mempool.filter(tx => tx.type === 'entityCommand' && !brought.has(tx.data.signature)));
+  const signed = new Set<EntityTx>();
+  replica.mempool = prepareLocallyAuthoredEntityTxs(env, replica.state, replica.signerId, distinct, signed);
+  replica.ownCommands = new Set(replica.mempool.filter(tx => tx.type === 'entityCommand' && (signed.has(tx) || own.has(tx.data.signature))));
 };
 
 /**
@@ -515,7 +517,8 @@ export const signIntoEntityQueue = (env: EntityRuntimeContext, replica: EntityRe
  *
  * On a board of one a command leaves the queue only inside a committed frame, so nobody has seen the first signature.
  * A larger board has sent its commands out. A command that this signer made on another device keeps its bytes: the
- * original could run later, and the request would run twice.
+ * original could run later, and the request would run twice. It keeps its place too, and is refused by name when its
+ * number does not follow: that number means "after what my device saw", and a request put in front is not that.
  */
 export const removeFromEntityQueue = (
   env: EntityRuntimeContext,
