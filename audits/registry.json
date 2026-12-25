@@ -390,7 +390,8 @@
       "sourceGlobs": [
         "core/books/swap/**/*.ts",
         "core/extensions/**/*.ts",
-        "core/books/lend/**/*.ts"
+        "core/books/lend/**/*.ts",
+        "core/node/api/lending/**/*.ts"
       ],
       "testGlobs": [
         "core/__tests__/**/*orderbook*",
@@ -1112,7 +1113,8 @@
         "independentVerification"
       ],
       "sourceGlobs": [
-        "core/books/lend/**/*.ts"
+        "core/books/lend/**/*.ts",
+        "core/node/api/lending/**/*.ts"
       ],
       "testGlobs": [
         "core/__tests__/finance/state/lending.test.ts",

@@ -1,6 +1,6 @@
 /** What a wallet reads from a bank and sends to it. Every wallet, also the console, uses these shapes. */
 import type { EntityTx } from '../../../types/entity-tx';
-import type { LendingBankTerms, LendingFacility, LendingLoan as CommittedLendingLoan, LendingRequest, LendingTermId } from '../../../types/finance/lending';
+import type { LendingBankTerms, LendingFacility, LendingLoanStatus, LendingRequest, LendingTermId } from '../../../types/finance/lending';
 import { decodeLendingBankTerms, decodeLendingFacility } from '../../../books/lend/policy';
 import { decodeLendingRequest } from '../../../books/lend/requests';
 import { computeLendingInterest, lendingLoanMaximumAmount, normalizeInterestBps, normalizeLendingTerm } from '../../../books/lend/state';
@@ -79,7 +79,7 @@ export type LendingState = {
 	loans: LendingLoan[];
 	terms: LendingBankTerms[];
 	facilities: LendingFacility[];
-	requestStatus: CommittedLendingLoan['status'] | 'unseen' | 'not-funded' | null;
+	requestStatus: LendingLoanStatus | 'unseen' | 'not-funded' | null;
 	/** What this wallet asked the bank for, with the answer. Absent when it asked nothing. */
 	requests?: LendingRequest[];
 	totals: { savingsPrincipal: bigint; loanPrincipal: bigint; activePrincipal: bigint };
