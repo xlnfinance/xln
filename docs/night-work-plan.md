@@ -28,6 +28,17 @@ Two things are known and wait for release 4. An order between networks whose ope
 
 All of these changes passed the shared vectors, the Rust checks with parity and the static checks on `d75e14907`. The approval covers the public testnet only and gives no authority for mainnet.
 
+### Red repairs after `0453ed007`
+
+Six red checks on `0453ed007` / GitHub CI `2612763c1` were reproduced at the owning layer and repaired as one commit each:
+
+- `1e25888a9`: rounded advisory probability in `search-golden.test.ts` digest across OS math libraries (M3 1/1 pass).
+- `6e8a4a5a4`: switched `owned-chain.ts` teardown to POSIX `kill -s KILL -- -PGID` for Linux `dash` (Opus 5.5 `APPROVE`, Linux `dash` proven, M3 `core/__tests__/testing` 437/437 pass).
+- `03979f54f`: isolated parallel scenario run folders and made passed-run pruning race-safe for gate step 20 (Opus 5.5 `APPROVE`, Linux 23/23 and M3 23/23 pass).
+- `22280aea8`: kept hub/other clocks on real time in `console-commands.test.ts` via `stand.until(..., advanceMs = 0)` to prevent >30 s clock skew against real-clock `person.env` (Opus 5.5 `APPROVE`, M3 5/5 + `evil-hub` 25/25, Linux 5/5 pass).
+- `21f79a68f`: split pure `direct-transfers-core.ts` from React hook wrapper so CI Frontend Build requires no `ui/node_modules` (Opus 5.6 `APPROVE`, Linux without `ui/node_modules` check + `build:static` pass, M3 33/33 + `ui tsc` + `frontend check` 0 errors).
+- `25e0c2566`: removed temporary `Books` hydration/cancellation from `MarketMaker.quote()` (preserving manual orders with `expires_at IS NULL`) and added `ExchangeTransactions.runOuter()` to publish nested snapshots only after durable commit, fixing the 76 s Linux timeout in `books.test.ts:171` (Opus 5.6 `APPROVE`, M3 `market-maker.test.ts` 10/10 + `books.test.ts` 7/7 in 21.8 s; earlier pre-filter version passed full Linux `check:src` 41/41 + `build`).
+
 ### Later changes, reviewed the same way
 
 The same four models read three more changes under the same rule and with the same limits. The hashes are those of the release. Some commits were read before a rebase that changed no line of them.
