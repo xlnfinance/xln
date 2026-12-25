@@ -1513,9 +1513,10 @@ fn enqueue_proposer_materializations(
     runtime_seed: &str,
     runtime_timestamp: u64,
     opening_room: &xln_rscore_entity_kernel::CrossJOpeningRoom,
+    commit_phase: bool,
     append_to_fresh_individual_run: bool,
 ) -> Result<MaterializationAdmission, RuntimeMachineError> {
-    let admission = materialization_admission(&slot.replica.entity_mempool)?;
+    let mut admission = materialization_admission(&slot.replica.entity_mempool)?;
     let source_pulls = proposer_clear_source_pulls(&slot.state.entity)
         .map_err(RuntimeMachineError::EntityFinancial)?
         .into_iter()
@@ -1547,7 +1548,7 @@ fn enqueue_proposer_materializations(
         &account_views,
         opening_room,
         &admission.pending_keys,
-        admission.commit_phase,
+        commit_phase,
     )
     .map_err(RuntimeMachineError::EntityFinancial)?;
     let mut native_additions = Vec::with_capacity(additions.len());
@@ -1567,6 +1568,7 @@ fn enqueue_proposer_materializations(
         native_additions.push(native);
     }
     if !additions.is_empty() {
+        admission.setup = true;
         // TS prepares one locally authored individual command run. These
         // materializations require the proposer's signature and next command
         // nonce; only already-authenticated Runtime outputs are bare protocol.
@@ -2348,6 +2350,7 @@ fn admit_deferred_entity_inputs(
             before_append += slot.replica.entity_mempool.len();
         }
         let append_started = profile.then(Instant::now);
+        let commit_phase = materialization_admission(&admission.pending)?.commit_phase;
         let taken = numbers_of_waiting_requests(slot, &admission.pending)?;
         let append_to_run =
             append_behind_requests(&mut slot.replica.entity_mempool, admission.pending, taken)?;
@@ -2361,6 +2364,7 @@ fn admit_deferred_entity_inputs(
             &replica.proposer_runtime_seed,
             runtime_timestamp,
             &opening_room,
+            commit_phase,
             append_to_run,
         )?;
         if let Some(start) = materialization_started {
@@ -3984,6 +3988,7 @@ fn apply_runtime_inner(
                         frame.frame.timestamp,
                         &opening_room,
                         false,
+                        false,
                     )?)
                 } else {
                     None
@@ -4541,6 +4546,7 @@ fn apply_entity_group(
         }
     };
     let retained_entity_work = slot.replica.entity_mempool.len();
+    let commit_phase = materialization_admission(&group.pending)?.commit_phase;
     let taken = numbers_of_waiting_requests(&slot, &group.pending)?;
     let append_to_fresh_individual_run =
         append_behind_requests(&mut slot.replica.entity_mempool, group.pending, taken)?;
@@ -4645,6 +4651,7 @@ fn apply_entity_group(
                 proposer_runtime_seed,
                 frame.timestamp,
                 opening_room,
+                commit_phase && refused_flushes == 0,
                 append_to_fresh_individual_run && refused_flushes == 0,
             )?,
         };

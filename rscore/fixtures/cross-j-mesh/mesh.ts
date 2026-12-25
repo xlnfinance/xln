@@ -49,7 +49,8 @@ type Order = Readonly<{ id: string; user: string; from: number; to: number; amou
 type Step = Readonly<{ place?: readonly Order[]; cancel?: readonly string[]; credit?: readonly (readonly [network: number, user: string])[] }>;
 /** A command that the owner of a Hub signed on another device, `skip` numbers after the committed one. */
 type Elsewhere = Readonly<{ frame: number; network: number; skip: number }>;
-export type Mesh = Readonly<{ name: string; networks: number; mix: number; steps: readonly Step[]; elsewhere?: Elsewhere }>;
+/** Before the frame `restart` the Hub forgets the wake that it told itself, as a process that starts again does. */
+export type Mesh = Readonly<{ name: string; networks: number; mix: number; steps: readonly Step[]; elsewhere?: Elsewhere; restart?: number }>;
 type Party = Readonly<{ id: string; signer: string; state: EntityState }>;
 type Lane = { from: RuntimeReplica; to: RuntimeReplica; queue: RoutedEntityInput[] };
 
@@ -80,6 +81,10 @@ export const MESHES: readonly Mesh[] = [
   // One Account of the Hub waits while a command sets up an order in another one.
   { name: 'a setup frame writes no Account that waits', networks: 3, mix: 3369, steps: [
     { place: [order('b', 'u1', 0, 2, 20n), order('aa', 'u1', 0, 1, 30n), order('c', 'u0', 1, 0, 30n)], credit: [[0, 'u1']] },
+  ] },
+  // o1 waits when only the answer of an Account comes in: the Hub prepares o1 beside it.
+  { name: 'a waiting order opens although only an Account input comes', networks: 2, mix: 347, restart: 4, steps: [
+    { place: [order('o0', 'u1', 1, 0, 20n), order('o1', 'u1', 1, 0, 30n)], credit: [[1, 'u1']] },
   ] },
 ];
 
@@ -193,7 +198,7 @@ const replayFrame = async (env: RuntimeReplica, live: RuntimeReplica, result: Aw
 };
 
 export const executeMesh = async (mesh: Mesh, { replay = false } = {}) => {
-  const { name, mix, steps, elsewhere } = mesh;
+  const { name, mix, steps, elsewhere, restart } = mesh;
   let seed = mix;
   const pick = (size: number): number => {
     seed = (Math.imul(seed, 1_664_525) + 1_013_904_223) >>> 0;
@@ -233,6 +238,7 @@ export const executeMesh = async (mesh: Mesh, { replay = false } = {}) => {
   const frame = async (env: RuntimeReplica, arrivals: RoutedEntityInput[]): Promise<void> => {
     const inputs = env === hub.env && elsewhere?.frame === frames.length ? [...arrivals, signElsewhere(elsewhere)] : arrivals;
     const { deferred, own } = queues.get(env)!;
+    if (env === hub.env && restart === frames.length) own.splice(0);
     const entityInputs = [...deferred, ...own, ...inputs];
     const selected = buildRuntimeFrameInput(env, { runtimeTxs: [], entityInputs });
     beginRuntimeParityEvidence(env);

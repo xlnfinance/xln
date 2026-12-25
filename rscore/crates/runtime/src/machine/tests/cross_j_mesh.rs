@@ -83,3 +83,8 @@ fn waiting_orders_open_by_the_text_of_their_ids() {
 fn a_setup_frame_writes_no_account_that_waits() {
     run("a setup frame writes no Account that waits");
 }
+
+#[test]
+fn a_waiting_order_opens_beside_an_account_input() {
+    run("a waiting order opens although only an Account input comes");
+}

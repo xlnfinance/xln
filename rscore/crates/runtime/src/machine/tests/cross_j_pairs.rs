@@ -889,9 +889,8 @@ pub(crate) fn refused_pair_case(
     let credited = run(user, &initial);
     let hub = hub_step(funded, false);
     let acks = relay_openings(&credited, &hub);
-    let funded = run(hub, &acks);
-    let hub = hub_step(funded, false);
-    let opened = apply_fixture_frame(hub, &fixture["frames"][0]).unwrap();
+    // The order waited for this money: the ACK of one half brings the pair of both.
+    let opened = run(hub, &acks);
     let user = user_step(credited, false);
     let pair = relay_openings(&opened, &user);
     assert_eq!(pair.len(), 2);

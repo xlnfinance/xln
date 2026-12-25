@@ -18,7 +18,7 @@ pub(super) struct MaterializationAdmission {
     pub(super) pending_keys: BTreeSet<String>,
     pub(super) commit_phase: bool,
     account_transition: bool,
-    setup: bool,
+    pub(super) setup: bool,
 }
 
 impl MaterializationAdmission {
@@ -125,8 +125,8 @@ fn inspect_work(
     }
 }
 
-pub(super) fn materialization_admission(
-    work: &VecDeque<EntityPendingWork>,
+pub(super) fn materialization_admission<'a>(
+    work: impl IntoIterator<Item = &'a EntityPendingWork>,
 ) -> Result<MaterializationAdmission, RuntimeMachineError> {
     let mut admission = MaterializationAdmission::default();
     for work in work {
