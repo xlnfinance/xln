@@ -159,7 +159,15 @@ contract ClauseEvaluator {
   function decodeTransformerArgumentListStrict(bytes calldata encoded)
     external pure returns (bytes[] memory)
   {
-    return abi.decode(encoded, (bytes[]));
+    bytes[] memory decoded = abi.decode(encoded, (bytes[]));
+    // Reject ABI offset-aliasing expansion (M22 F4/F5): multiple entries can
+    // alias one calldata slice while keeping encoded.length under the byte cap.
+    uint256 totalBytes = 0;
+    for (uint256 i = 0; i < decoded.length; i++) {
+      totalBytes += decoded[i].length;
+      if (totalBytes > MAX_DISPUTE_STARTER_ARGUMENT_BYTES) revert ContextLengthMismatch();
+    }
+    return decoded;
   }
 
 

@@ -1314,12 +1314,14 @@ library Court {
       IEntityRegistry(entityRegistry).verifyCurrentHankoSignature(ownerAuthorizationHanko, ownerHash);
     if (!valid || recoveredEntity != entityId) revert E4();
     if (block.timestamp >= account.disputeTimeout) {
-      // Apply the same owner priority even to a reveal-free rescue with
-      // no registered counter. The direct owner's finalization is unchanged.
-      uint256 starterFloor = _starterMinFinalizeTime(
-        account, _proofBodyMaxRevealDeadline(account, params.finalProofbody, canonicalClauseEvaluator), true
-      );
-      _requireWatchtowerWindow(starterFloor, _nonStarterResponseSeconds(account), lastResortWindowSeconds);
+      // Match prepareDisputeFinalization: when no counter was registered and
+      // no reveal deadline exists, the starter may close at T, so do not trap
+      // the authorized watchtower behind an unapplied non-starter delay (SOL-01).
+      uint256 revealDeadline = _proofBodyMaxRevealDeadline(account, params.finalProofbody, canonicalClauseEvaluator);
+      if (account.disputeCounterNonce != 0 || revealDeadline != 0) {
+        uint256 starterFloor = _starterMinFinalizeTime(account, revealDeadline, true);
+        _requireWatchtowerWindow(starterFloor, _nonStarterResponseSeconds(account), lastResortWindowSeconds);
+      }
       return false;
     }
     _registerCounterDisputeValidated(

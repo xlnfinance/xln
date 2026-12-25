@@ -593,6 +593,9 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     _enforceDebts(entity, params.tokenId, DEBT_ENFORCEMENT_CHUNK);
 
     TokenMetadata storage meta = _tokens[params.tokenId];
+    // Withdrawals execute in the final batch loop, so no later step can repay
+    // a BatchScratch deficit. Require settled reserve before moveToken().
+    if (_reserves[entity][params.tokenId] < params.amount) revert E3();
     _requireSpendable(entity, params.tokenId, params.amount);
     if (params.receivingEntity == bytes32(0) || uint256(params.receivingEntity) > type(uint160).max) revert E2();
     address recipient = address(uint160(uint256(params.receivingEntity)));
