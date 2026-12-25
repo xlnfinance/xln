@@ -90,6 +90,12 @@ export const MESHES: readonly Mesh[] = [
   { name: 'a waiting order opens although only an Account input comes', networks: 2, mix: 347, restart: 4, steps: [
     { place: [order('o0', 'u1', 1, 0, 20n), order('o1', 'u1', 1, 0, 30n)], credit: [[1, 'u1']] },
   ] },
+  // Two Hub Entities have a prepared order in the queue and wake in one frame: the lower id goes first.
+  { name: 'two Entities that wake together go by their ids', networks: 3, mix: 238, steps: [
+    { place: [order('c', 'u1', 2, 1, 10n), order('dd', 'u0', 2, 1, 10n)] },
+    { place: [order('b', 'u0', 0, 2, 30n), order('aa', 'u1', 2, 1, 20n)], credit: [[0, 'u0'], [2, 'u1'], [2, 'u0']] },
+    { credit: [[2, 'u0']] },
+  ] },
   // One frame of the first Hub Entity opens dd and trades b: its sibling hears both, a setup and an Account step.
   { name: 'a sibling hears a setup and a fill of one frame', networks: 2, mix: 4762, restart: 4, steps: [
     { place: [order('b', 'u0', 1, 0, 10n), order('aa', 'u0', 0, 1, 20n), order('c', 'u0', 0, 1, 30n), order('dd', 'u0', 0, 1, 20n)], credit: [[1, 'u0']] },

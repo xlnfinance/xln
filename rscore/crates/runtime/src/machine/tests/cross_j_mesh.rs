@@ -98,3 +98,8 @@ fn a_sibling_hears_a_setup_and_a_fill_of_one_frame() {
 fn a_late_command_from_another_device_makes_no_frame() {
     run("a command from another device that is late makes no frame");
 }
+
+#[test]
+fn two_entities_that_wake_together_go_by_their_ids() {
+    run("two Entities that wake together go by their ids");
+}

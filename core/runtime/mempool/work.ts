@@ -1,3 +1,4 @@
+import { compareStableText } from '../../protocol/serialization';
 import { LIMITS } from '../../config/constants';
 import { hasProposableAccount } from '../../entity/consensus/account/work-index';
 import { isEntityActiveLeader } from '../../entity/consensus/leader';
@@ -126,6 +127,8 @@ const replicaWakeIds = (replica: EntityReplica): { entityId: string; signerId: s
   return { entityId, signerId };
 };
 
+const replicaKeyOf = ({ entityId, signerId }: EntityInput): string => `${entityId}:${signerId}`;
+
 const isReplicaConsensusWakeReady = (replica: EntityReplica): boolean =>
   isEntityActiveLeader(replica) &&
   !replica.proposal &&
@@ -144,7 +147,10 @@ export const collectReplicaMempoolWakeInputs = (env: RuntimeReplica): ReplicaMem
       accountInputs.push({ ...ids, entityTxs: [] });
     }
   }
-  return { entityInputs, accountInputs };
+  // The Map keeps the order of import, or after a restart that of the store. Only the ids are the same everywhere.
+  const byEntity = (left: EntityInput, right: EntityInput): number =>
+    compareStableText(replicaKeyOf(left), replicaKeyOf(right));
+  return { entityInputs: entityInputs.sort(byEntity), accountInputs: accountInputs.sort(byEntity) };
 };
 
 /** The queue and the wakes. An Entity that has an input in the queue gets no wake: its ready Accounts propose after it. */
