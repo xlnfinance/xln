@@ -803,7 +803,7 @@ test('both wallets submit lending through signed Runtime admission', () => {
   const screen = readFileSync('ui/src/screens/Lending.tsx', 'utf8');
   const lendingSubmit = readFileSync('ui/src/runtime/financial/lending-submit.ts', 'utf8');
   const repay = readFileSync('ui/src/components/LendingRepay.tsx', 'utf8');
-  const commands = readFileSync('ui/src/runtime/financial/lending.ts', 'utf8');
+  const commands = readFileSync('core/node/api/lending/wallet.ts', 'utf8');
   expect(screen).toContain('submitLendingOrder({');
   expect(lendingSubmit).toContain('await deps.sendEntityTxs(params.entityId, params.signerId, [tx], { expectedAdapter: capturedAdapter })');
   expect(repay).toContain('await sendEntityTxs(wallet.entityId, wallet.signerId, [buildLendingRepayTx(');
