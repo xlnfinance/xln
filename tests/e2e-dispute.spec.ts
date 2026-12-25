@@ -842,8 +842,10 @@ test.describe('E2E Dispute Flow', () => {
 
     // Reload hard-assert: WAL restore keeps finalized dispute + batch history.
     await timedStep('dispute.reload_page', async () => {
-      // This wallet lives in T, an hour ahead of the relay, which rightly refuses its hello. The restore needs no peer.
+      // This wallet lives in T, ahead of the relay, which rightly refuses its hello. The restore needs no peer.
+      // The transport writes two lines for one refusal: the reason, and that the session is closed.
       allowBrowserIssue({ type: 'console', message: /WS_RELAY_FATAL.*Hello timestamp skew too large/ });
+      allowBrowserIssue({ type: 'console', message: /transport_peer_failure\.dropped .*WS_RELAY_FATAL/ });
       await page.reload({ waitUntil: 'domcontentloaded' });
       await page.getByRole('button', { name: 'Continue', exact: true }).click();
       await page.getByLabel('Password', { exact: true }).fill(LOCAL_PASSWORD);
