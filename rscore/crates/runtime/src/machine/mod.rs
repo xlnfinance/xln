@@ -28,6 +28,8 @@ pub use cross_j_sibling_views::{
     CrossJOpeningRuntimeSlot, collect_cross_j_opening_room, collect_cross_j_opening_sibling_views,
 };
 pub use mempool::{SelectedRuntimeFrame, enqueue_runtime_input, select_runtime_frame};
+#[cfg(test)]
+pub(crate) use types::EntityPendingWork;
 pub(crate) use types::materialization_due;
 pub use types::{
     AccountCommitEvidence, AccountCommitSource, AppliedRuntimeFrame, AppliedRuntimeInput,

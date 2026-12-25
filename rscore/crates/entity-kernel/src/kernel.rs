@@ -869,6 +869,40 @@ impl<'a> FrameAccountViews<'a> {
     }
 }
 
+/// The Accounts whose dispute closed the proposal lane, as the frame has them now.
+#[derive(Clone, Default)]
+pub(crate) struct FrozenAccounts(BTreeSet<String>);
+
+impl FrozenAccounts {
+    pub(crate) fn new(accounts: impl IntoIterator<Item = String>) -> Self {
+        Self(accounts.into_iter().collect())
+    }
+
+    pub(crate) fn observe(&mut self, mutations: &[(String, crate::AccountEnvelopeMutation)]) {
+        for (account, mutation) in mutations {
+            match mutation.active() {
+                Some(true) => drop(self.0.remove(account)),
+                Some(false) => drop(self.0.insert(account.clone())),
+                None => {}
+            }
+        }
+    }
+
+    /// Parity target: `applyLocalAccountEffects`. What a transaction returns is judged after its own
+    /// status write. Work queued in a closed lane would go out if the preparation ends without a dispute.
+    pub(crate) fn drop_work<T>(
+        &self,
+        work: &mut Vec<T>,
+        first: usize,
+        account: impl Fn(&T) -> &String,
+    ) {
+        if !self.0.is_empty() {
+            work.extract_if(first.., |row| self.0.contains(account(row)))
+                .for_each(drop);
+        }
+    }
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "the canonical pure Entity transition keeps all input branches explicit"
@@ -880,6 +914,7 @@ pub(crate) fn apply_entity_transitions(
     created_accounts: &BTreeSet<String>,
     local_txs: Vec<crate::AdmittedLocalEntityTx>,
     local_account_views: &BTreeMap<String, LocalAccountFinancialView>,
+    frozen: &FrozenAccounts,
     local_account_genesis_policy: Option<&xln_rscore_batch::EntityAccountGenesisPolicy>,
     entity_authority: Option<&crate::EntityFrameAuthority>,
     runtime_seed: Option<&str>,
@@ -998,6 +1033,7 @@ pub(crate) fn apply_entity_transitions(
         if let Some(started) = started {
             apply_elapsed = apply_elapsed.saturating_add(started.elapsed());
         }
+        frozen.drop_work(&mut account_txs, account_txs_before, |(account, _)| account);
         for (account_id, _) in &account_txs[account_txs_before..] {
             proposal_tx_origins.push((account_id.clone(), commit.inbound_position));
             if origin_seen.insert(account_id.clone()) {
@@ -1028,11 +1064,13 @@ pub(crate) fn apply_entity_transitions(
         .map(|row| (row, manual, initial_atomic))
         .collect::<std::collections::VecDeque<_>>();
     let mut views = FrameAccountViews::new(local_account_views);
+    let mut frozen = frozen.clone();
     while let Some((admitted, owns_broadcast, atomic_command)) = local_txs.pop_front() {
         let output_start = routed_entity_outputs.len();
         let signer_id = admitted.signer_id;
         let board_epoch = admitted.board_epoch;
         views.catch_up(&account_envelope_mutations, &local_account_txs);
+        let (first_work, first_write) = (local_account_txs.len(), account_envelope_mutations.len());
         match admitted.tx {
             LocalEntityTx::Financial(tx) => {
                 let finalize = matches!(&tx, crate::LocalEntityFinancialTx::DisputeFinalize(_));
@@ -1161,6 +1199,8 @@ pub(crate) fn apply_entity_transitions(
                 account_envelope_mutations.extend(applied.account_envelope_mutations);
                 routed_entity_outputs.extend(applied.outputs);
                 local_events.extend(applied.events);
+                frozen.observe(&account_envelope_mutations[first_write..]);
+                frozen.drop_work(&mut local_account_txs, first_work, |(account, _)| account);
                 for account in applied.resends {
                     let earlier = local_account_txs.iter().map(|(account, _)| account);
                     resends.push((earlier.collect::<BTreeSet<_>>().len(), account));
@@ -1224,6 +1264,8 @@ pub(crate) fn apply_entity_transitions(
                 }
             }
         }
+        frozen.observe(&account_envelope_mutations[first_write..]);
+        frozen.drop_work(&mut local_account_txs, first_work, |(account, _)| account);
         // A final manual broadcast owns only this list's requests. Do not
         // drop a later, independent command after a no-op broadcast.
         if owns_broadcast && routed_entity_outputs.len() > output_start {
@@ -1420,6 +1462,7 @@ pub fn apply_entity_kernel(
         &BTreeSet::new(),
         Vec::new(),
         &BTreeMap::new(),
+        &FrozenAccounts::default(),
         None,
         None,
         None,
@@ -1629,6 +1672,32 @@ mod htlc_timeout_tests {
                 [EntityKernelOutput::HtlcFailed { reason, .. }] if reason == payer
             ));
             assert!(!route_live(&state));
+        }
+    }
+
+    #[test]
+    fn a_downstream_result_queues_nothing_in_a_frozen_upstream_account() {
+        for frozen in [false, true] {
+            let mut hub = forwarding_hub();
+            for account in [INBOUND, OUTBOUND] {
+                hub.known_accounts.insert(account.to_string());
+            }
+            let applied = apply_entity_transitions(
+                hub,
+                PaybookChanges::default(),
+                vec![error_commit(OUTBOUND, Side::Left, "no_capacity")],
+                &BTreeSet::new(),
+                Vec::new(),
+                &BTreeMap::new(),
+                &FrozenAccounts::new(frozen.then(|| INBOUND.to_string())),
+                None,
+                None,
+                None,
+                &DeterministicContext::hlt_default(),
+            )
+            .expect("downstream result");
+            assert_eq!(applied.proposal_work.len(), usize::from(!frozen));
+            assert_eq!(applied.proposal_origins.len(), usize::from(!frozen));
         }
     }
 

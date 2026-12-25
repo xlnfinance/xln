@@ -265,6 +265,7 @@ fn a_cancel_of_a_late_opening_closes_its_pulls_and_one_for_a_same_chain_offer_le
                 &Default::default(),
                 Vec::new(),
                 &BTreeMap::from([(user.clone(), view)]),
+                &Default::default(),
                 None,
                 None,
                 None,

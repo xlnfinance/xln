@@ -1624,6 +1624,112 @@ mod settlement_rejection_tests {
         Value::String(format!("0x{}", hex::encode(bytes)))
     }
 
+    /// Parity target: `waitingWork` in `j-range.ts`.
+    fn waiting_work(runtime: &mut crate::RuntimeReplica) -> Vec<String> {
+        use crate::machine::EntityPendingWork as Work;
+        use sha2::Digest;
+        use xln_rscore_protocol::CanonicalValue;
+        fn kinds(tx: &Value) -> Vec<String> {
+            let nested = match tx["type"].as_str().expect("kind") {
+                "accountInput" => {
+                    let peer = tx["data"]["fromEntityId"].as_str().expect("peer");
+                    return vec![format!("accountInput:{peer}")];
+                }
+                "entityCommand" => &tx["data"]["txs"],
+                "propose" => &tx["data"]["action"]["data"]["txs"],
+                kind => return vec![kind.to_string()],
+            };
+            nested
+                .as_array()
+                .into_iter()
+                .flatten()
+                .flat_map(kinds)
+                .collect()
+        }
+        fn queue(
+            account: &xln_rscore_engine::AccountConsensus,
+        ) -> Result<CanonicalValue, xln_rscore_engine::StateError> {
+            let status = match account.replica().envelope().field("status") {
+                Some(CanonicalValue::String(status)) => status.clone(),
+                _ => "active".to_string(),
+            };
+            let pending = account.pending().map(|pending| pending.frame.height);
+            if account.mempool().is_empty() && pending.is_none() && status == "active" {
+                return Ok(CanonicalValue::Null);
+            }
+            let queued = account
+                .mempool()
+                .iter()
+                .map(|tx| {
+                    let value = xln_rscore_engine::canonical_tx_value(tx)?;
+                    let CanonicalValue::Object(fields) = &value else {
+                        panic!("AccountTx")
+                    };
+                    let Some((_, CanonicalValue::String(kind))) =
+                        fields.iter().find(|(key, _)| key == "type")
+                    else {
+                        panic!("AccountTx kind")
+                    };
+                    let bytes = xln_rscore_protocol::encode_canonical_consensus_bytes(&value)
+                        .expect("canonical");
+                    Ok(format!(
+                        "{kind}:0x{}",
+                        hex::encode(sha2::Sha256::digest(&bytes))
+                    ))
+                })
+                .collect::<Result<Vec<_>, xln_rscore_engine::StateError>>()?;
+            let pending = pending.map_or("-".to_string(), |height| height.to_string());
+            Ok(CanonicalValue::String(format!(
+                "{status} {pending} {}",
+                queued.join(" ")
+            )))
+        }
+        let mut rows = Vec::new();
+        for slot in crate::machine::live_slots(&runtime.state.e_replicas, &mut runtime.e_replicas) {
+            let entity = format!("0x{}", hex::encode(slot.key.entity_id));
+            let units = slot
+                .replica
+                .entity_mempool
+                .iter()
+                .flat_map(|unit| match unit {
+                    Work::Account { projected, .. }
+                    | Work::LocalOpenAccount(projected)
+                    | Work::Command { projected, .. }
+                    | Work::ProposerMaterialized { projected, .. }
+                    | Work::Projected(projected) => vec![projected],
+                    Work::LocalBatch { projected, .. } => projected.iter().collect(),
+                });
+            let queued = units
+                .flat_map(|tx| kinds(&serde_json::json!({
+                    "type": tx.kind.as_str(),
+                    "data": crate::tagged_json_from_canonical_value(&tx.wire_data).expect("wire"),
+                })))
+                .collect::<Vec<_>>();
+            if !queued.is_empty() {
+                rows.push(format!("{entity} queue {}", queued.join(" ")));
+            }
+            let accounts = slot.state.entity.known_accounts.iter().map(|account| {
+                xln_rscore_batch::AccountId::from_bytes(
+                    xln_rscore_protocol::hex_util::decode_hex_array_ascii(account)
+                        .expect("Account id"),
+                )
+            });
+            let accounts = accounts.collect();
+            for (id, row) in slot
+                .replica
+                .accounts
+                .read_account_views(accounts, queue)
+                .expect("Accounts")
+            {
+                if let CanonicalValue::String(row) = row {
+                    rows.push(format!("{entity} 0x{} {row}", hex::encode(id.as_bytes())));
+                }
+            }
+        }
+        rows.sort();
+        rows
+    }
+
     fn assert_wakes(runtime: &mut crate::RuntimeReplica, expected: &Value, name: &str) {
         let slots = crate::machine::live_slots(&runtime.state.e_replicas, &mut runtime.e_replicas);
         let woken = crate::machine::entities_with_account_work(slots, &[], 10_000)
@@ -1731,6 +1837,11 @@ mod settlement_rejection_tests {
             if expected["idle"] == true {
                 assert!(applied.applied_frame.is_none(), "{name}: idle");
                 runtime = applied.replica;
+                assert_eq!(
+                    serde_json::json!(waiting_work(&mut runtime)),
+                    expected["waitingWork"],
+                    "{name}: waiting work"
+                );
                 assert_wakes(&mut runtime, last_wakes, &name);
                 continue;
             }
@@ -1791,6 +1902,11 @@ mod settlement_rejection_tests {
                 "{name}: contexts"
             );
             runtime = actual.replica;
+            assert_eq!(
+                serde_json::json!(waiting_work(&mut runtime)),
+                expected["waitingWork"],
+                "{name}: waiting work"
+            );
             assert_wakes(&mut runtime, last_wakes, &name);
         }
         // Before the last frame a Hub may still owe its range.

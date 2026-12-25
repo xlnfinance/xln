@@ -60,7 +60,7 @@ struct InboundOutcome {
     changed: bool,
     proposable: bool,
     rebalance_work: Option<RebalanceWork>,
-    public_pinned: bool,
+    standing: AccountStanding,
     lock_deadlines: Vec<(String, u64, u64)>,
     stale_settlement_hanko: Option<String>,
 }
@@ -119,7 +119,7 @@ struct OutboundOutcome {
     proposal: Option<ProposalRow>,
     proposable: bool,
     rebalance_work: Option<RebalanceWork>,
-    public_pinned: bool,
+    standing: AccountStanding,
     lock_deadlines: Vec<(String, u64, u64)>,
 }
 
@@ -1173,9 +1173,9 @@ pub struct ResidentConsensusEngine {
     base_lock_deadlines: LockDeadlines,
     inbound_lock_deadlines: Option<LockDeadlines>,
     candidate_lock_deadlines: Option<LockDeadlines>,
-    base_public_pinned: BTreeSet<AccountId>,
-    inbound_public_pinned: Option<BTreeSet<AccountId>>,
-    candidate_public_pinned: Option<BTreeSet<AccountId>>,
+    base_standings: AccountStandings,
+    inbound_standings: Option<AccountStandings>,
+    candidate_standings: Option<AccountStandings>,
     /// RAM-only owner projection of every accepted Account, maintained
     /// incrementally so checkpoint metadata never rescans resident workers.
     /// Owners are written exactly once at genesis and never change, so the
@@ -1292,7 +1292,7 @@ impl ResidentConsensusEngine {
         let base_proposable = proposable_from_entries(&entries)?;
         let base_rebalance_work = rebalance_work_from_entries(&entries)?;
         let base_lock_deadlines = lock_deadlines_from_entries(&entries)?;
-        let base_public_pinned = public_pinned_from_entries(&entries);
+        let base_standings = AccountStandings::of(&entries);
         let signer_owners = entries
             .iter()
             .map(|(account_id, account, _)| (*account_id, *account.replica().owner().as_bytes()))
@@ -1323,9 +1323,9 @@ impl ResidentConsensusEngine {
             base_lock_deadlines,
             inbound_lock_deadlines: None,
             candidate_lock_deadlines: None,
-            base_public_pinned,
-            inbound_public_pinned: None,
-            candidate_public_pinned: None,
+            base_standings,
+            inbound_standings: None,
+            candidate_standings: None,
             signer_owners,
             inbound_owner_adds: BTreeMap::new(),
             candidate_owner_adds: BTreeMap::new(),
@@ -1390,7 +1390,7 @@ impl ResidentConsensusEngine {
         let base_proposable = proposable_from_entries(&entries)?;
         let base_rebalance_work = rebalance_work_from_entries(&entries)?;
         let base_lock_deadlines = lock_deadlines_from_entries(&entries)?;
-        let base_public_pinned = public_pinned_from_entries(&entries);
+        let base_standings = AccountStandings::of(&entries);
         let forest = ResidentAccountForest::restore(worker_count, expected.revision, entries)?;
         if forest.len() != expected.account_count {
             return Err(BatchError::CheckpointIncomplete {
@@ -1440,9 +1440,9 @@ impl ResidentConsensusEngine {
             base_lock_deadlines,
             inbound_lock_deadlines: None,
             candidate_lock_deadlines: None,
-            base_public_pinned,
-            inbound_public_pinned: None,
-            candidate_public_pinned: None,
+            base_standings,
+            inbound_standings: None,
+            candidate_standings: None,
             signer_owners: signer_rows
                 .iter()
                 .map(|(account_id, owner, _)| (*account_id, *owner))
@@ -1477,8 +1477,8 @@ impl ResidentConsensusEngine {
         self.candidate_rebalance_work = None;
         self.inbound_lock_deadlines = None;
         self.candidate_lock_deadlines = None;
-        self.inbound_public_pinned = None;
-        self.candidate_public_pinned = None;
+        self.inbound_standings = None;
+        self.candidate_standings = None;
         self.inbound_owner_adds.clear();
         self.candidate_owner_adds.clear();
         self.round_owner = None;
@@ -2462,11 +2462,19 @@ impl ResidentConsensusEngine {
             .unwrap_or(&self.base_rebalance_work))
     }
 
-    pub fn active_public_pinned_accounts(&self) -> &BTreeSet<AccountId> {
-        self.candidate_public_pinned
+    fn active_standings(&self) -> &AccountStandings {
+        self.candidate_standings
             .as_ref()
-            .or(self.inbound_public_pinned.as_ref())
-            .unwrap_or(&self.base_public_pinned)
+            .or(self.inbound_standings.as_ref())
+            .unwrap_or(&self.base_standings)
+    }
+
+    pub fn active_public_pinned_accounts(&self) -> &BTreeSet<AccountId> {
+        &self.active_standings().public_pinned
+    }
+
+    pub fn frozen_accounts(&self) -> &BTreeSet<AccountId> {
+        &self.active_standings().frozen
     }
 
     fn active_lock_deadlines(&self) -> Result<&LockDeadlines, BatchError> {
@@ -2670,7 +2678,7 @@ impl ResidentConsensusEngine {
                 changed,
                 proposable: proposable(account.as_ref())?,
                 rebalance_work: rebalance_work(account.as_ref())?,
-                public_pinned: account_public_pinned(account.as_ref()),
+                standing: account_standing(account.as_ref()),
                 lock_deadlines: lock_deadlines(account.as_ref())?,
                 stale_settlement_hanko: account.as_ref().stale_settlement_hanko(),
             };
@@ -2767,19 +2775,19 @@ impl ResidentConsensusEngine {
         } else {
             self.base_lock_deadlines.clone()
         };
-        let mut inbound_public_pinned = if continue_inbound {
-            self.inbound_public_pinned
+        let mut inbound_standings = if continue_inbound {
+            self.inbound_standings
                 .take()
                 .ok_or(BatchError::EntityRoundMissing)?
         } else if uses_candidate {
             let promoted = self
-                .candidate_public_pinned
+                .candidate_standings
                 .take()
                 .ok_or(BatchError::EntityRoundMissing)?;
-            self.base_public_pinned = promoted.clone();
+            self.base_standings = promoted.clone();
             promoted
         } else {
-            self.base_public_pinned.clone()
+            self.base_standings.clone()
         };
         let mut result = EntityRoundResult {
             revision: batch_revision,
@@ -2804,11 +2812,7 @@ impl ResidentConsensusEngine {
                 account_id,
                 outcome.rebalance_work,
             );
-            set_work_membership(
-                &mut inbound_public_pinned,
-                account_id,
-                outcome.public_pinned,
-            );
+            inbound_standings.set(account_id, outcome.standing);
             set_lock_deadlines(
                 &mut inbound_lock_deadlines,
                 account_id,
@@ -2881,8 +2885,8 @@ impl ResidentConsensusEngine {
         self.candidate_rebalance_work = None;
         self.inbound_lock_deadlines = Some(inbound_lock_deadlines);
         self.candidate_lock_deadlines = None;
-        self.inbound_public_pinned = Some(inbound_public_pinned);
-        self.candidate_public_pinned = None;
+        self.inbound_standings = Some(inbound_standings);
+        self.candidate_standings = None;
         self.round_owner = Some(owner);
         Ok(result)
     }
@@ -3149,7 +3153,7 @@ impl ResidentConsensusEngine {
         self.candidate_proposable = None;
         self.candidate_rebalance_work = None;
         self.candidate_lock_deadlines = None;
-        self.candidate_public_pinned = None;
+        self.candidate_standings = None;
         self.candidate_owner_adds.clear();
         Ok(())
     }
@@ -3216,13 +3220,13 @@ impl ResidentConsensusEngine {
                 .clone()
                 .ok_or(BatchError::EntityRoundMissing)?
         };
-        let mut next_public_pinned = if continue_candidate {
-            self.candidate_public_pinned
+        let mut next_standings = if continue_candidate {
+            self.candidate_standings
                 .take()
-                .or_else(|| self.inbound_public_pinned.clone())
+                .or_else(|| self.inbound_standings.clone())
                 .ok_or(BatchError::EntityRoundMissing)?
         } else {
-            self.inbound_public_pinned
+            self.inbound_standings
                 .clone()
                 .ok_or(BatchError::EntityRoundMissing)?
         };
@@ -3253,7 +3257,7 @@ impl ResidentConsensusEngine {
                 *account_id,
                 outcome.rebalance_work,
             );
-            set_work_membership(&mut next_public_pinned, *account_id, outcome.public_pinned);
+            next_standings.set(*account_id, outcome.standing);
             set_lock_deadlines(
                 &mut next_lock_deadlines,
                 *account_id,
@@ -3267,7 +3271,7 @@ impl ResidentConsensusEngine {
         self.candidate_proposable = Some(next_proposable);
         self.candidate_rebalance_work = Some(next_rebalance_work);
         self.candidate_lock_deadlines = Some(next_lock_deadlines);
-        self.candidate_public_pinned = Some(next_public_pinned);
+        self.candidate_standings = Some(next_standings);
         Ok(batch)
     }
 
@@ -3604,7 +3608,7 @@ fn apply_outbound_work(
         proposal,
         proposable: proposable(&account)?,
         rebalance_work: rebalance_work(&account)?,
-        public_pinned: account_public_pinned(&account),
+        standing: account_standing(&account),
         lock_deadlines: lock_deadlines(&account)?,
     };
     if changed || work.seal {
@@ -3737,6 +3741,45 @@ fn htlc_deadlines(
     (earliest, due)
 }
 
+/// What the coordinator knows about every Account without asking its worker.
+#[derive(Clone, Default)]
+struct AccountStandings {
+    public_pinned: BTreeSet<AccountId>,
+    /// Accounts whose dispute closed the proposal lane.
+    frozen: BTreeSet<AccountId>,
+}
+
+impl AccountStandings {
+    fn of(entries: &[(AccountId, AccountConsensus, [u8; 32])]) -> Self {
+        let mut standings = Self::default();
+        for (account_id, account, _) in entries {
+            standings.set(*account_id, account_standing(account));
+        }
+        standings
+    }
+
+    fn set(&mut self, account_id: AccountId, standing: AccountStanding) {
+        set_work_membership(&mut self.public_pinned, account_id, standing.public_pinned);
+        set_work_membership(&mut self.frozen, account_id, standing.frozen);
+    }
+}
+
+#[derive(Clone, Copy)]
+struct AccountStanding {
+    public_pinned: bool,
+    frozen: bool,
+}
+
+fn account_standing(account: &AccountConsensus) -> AccountStanding {
+    AccountStanding {
+        public_pinned: account_public_pinned(account),
+        frozen: matches!(
+            account.replica().envelope().field("status"),
+            Some(CanonicalValue::String(status)) if status != "active"
+        ),
+    }
+}
+
 fn account_public_pinned(account: &AccountConsensus) -> bool {
     account
         .replica()
@@ -3744,16 +3787,6 @@ fn account_public_pinned(account: &AccountConsensus) -> bool {
         .fields()
         .iter()
         .any(|(key, value)| key == "publicPinned" && value == &CanonicalValue::Bool(true))
-}
-
-fn public_pinned_from_entries(
-    entries: &[(AccountId, AccountConsensus, [u8; 32])],
-) -> BTreeSet<AccountId> {
-    entries
-        .iter()
-        .filter(|(_, account, _)| account_public_pinned(account))
-        .map(|(account_id, _, _)| *account_id)
-        .collect()
 }
 
 /// The facts by which a Hub decides about one Account; the wake question and the tick read the same ones.

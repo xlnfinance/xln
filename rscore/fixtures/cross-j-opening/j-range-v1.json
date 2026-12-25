@@ -265,6 +265,10 @@
               "counterpartyId": "0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27",
               "entityId": "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 ",
+            "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 active 1 "
           ]
         }
       ],
@@ -540,6 +544,10 @@
               "counterpartyId": "0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27",
               "entityId": "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 ",
+            "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 active 1 "
           ]
         }
       ],
@@ -815,6 +823,10 @@
               "counterpartyId": "0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27",
               "entityId": "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 ",
+            "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 active 1 "
           ]
         }
       ],
@@ -1087,6 +1099,10 @@
               "counterpartyId": "0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27",
               "entityId": "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 ",
+            "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 active 1 "
           ]
         }
       ],
@@ -1401,6 +1417,10 @@
               "counterpartyId": "0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27",
               "entityId": "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 ",
+            "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 active 1 "
           ]
         }
       ],
@@ -1515,6 +1535,10 @@
               "counterpartyId": "0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27",
               "entityId": "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active - direct_payment:0xa8876755d9f3d496414d6d65fd36939baf48b178eeca554df38922ab7591c1a3",
+            "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 active 1 "
           ]
         },
         {
@@ -1570,6 +1594,10 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 ",
+            "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 active 1 "
           ]
         }
       ],
@@ -1680,6 +1708,10 @@
               "counterpartyId": "0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27",
               "entityId": "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active - direct_payment:0xa8876755d9f3d496414d6d65fd36939baf48b178eeca554df38922ab7591c1a3",
+            "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 active 1 "
           ]
         },
         {
@@ -1735,6 +1767,10 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 ",
+            "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 active 1 "
           ]
         }
       ],
@@ -1872,6 +1908,10 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 ",
+            "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 active 1 "
           ]
         }
       ],
@@ -1947,6 +1987,10 @@
               "counterpartyId": "0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27",
               "entityId": "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active - direct_payment:0x05d987cde7db4abdce4f3f90edca3252200449e8c399d6fb3fc6f30d68117dbf",
+            "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 active 1 "
           ]
         },
         {
@@ -2000,6 +2044,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 active 1 "
           ]
         }
       ],
@@ -2110,6 +2157,10 @@
               "counterpartyId": "0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27",
               "entityId": "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active - direct_payment:0x05d987cde7db4abdce4f3f90edca3252200449e8c399d6fb3fc6f30d68117dbf",
+            "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 active 1 "
           ]
         },
         {
@@ -2204,6 +2255,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 active 1 "
           ]
         }
       ],
@@ -2311,6 +2365,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 active 1 "
           ]
         }
       ],
@@ -2504,6 +2561,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active - cross_pull_lock:0xa962234ba017a2563936eb793b9b486dabcbad1fba1e2926c1a9cadd7e128ee7"
           ]
         },
         {
@@ -2572,6 +2632,10 @@
               "counterpartyId": "0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27",
               "entityId": "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active - cross_pull_lock:0xa962234ba017a2563936eb793b9b486dabcbad1fba1e2926c1a9cadd7e128ee7",
+            "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 active 1 "
           ]
         }
       ],
@@ -2726,6 +2790,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active - cross_pull_lock:0xa962234ba017a2563936eb793b9b486dabcbad1fba1e2926c1a9cadd7e128ee7"
           ]
         },
         {
@@ -2748,7 +2815,10 @@
           "refusedAttempts": 0,
           "replicaMetaDigest": "0xa95e5c9397ae2acc8c55bd0977aed080cbd91971c1769e702519d88f5de7d993",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active - cross_pull_lock:0xa962234ba017a2563936eb793b9b486dabcbad1fba1e2926c1a9cadd7e128ee7"
+          ]
         },
         {
           "accountWakes": [],
@@ -2770,7 +2840,10 @@
           "refusedAttempts": 0,
           "replicaMetaDigest": "0xa95e5c9397ae2acc8c55bd0977aed080cbd91971c1769e702519d88f5de7d993",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active - cross_pull_lock:0xa962234ba017a2563936eb793b9b486dabcbad1fba1e2926c1a9cadd7e128ee7"
+          ]
         }
       ],
       "name": "an order whose target user has no Account is no work for its source Hub",
@@ -3024,6 +3097,10 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 cross_pull_lock:0xd3709d985bafc277ccd7ad54298a469dbde8d02db7b01e4707a77f7a1b5bcf02",
+            "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 active 1 cross_pull_lock:0x16599614af46259f4fae8e6c7e5826ddaef259654e731d286c4e74006043142b"
           ]
         },
         {
@@ -3154,6 +3231,10 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active - cross_pull_lock:0xd3709d985bafc277ccd7ad54298a469dbde8d02db7b01e4707a77f7a1b5bcf02",
+            "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 active 1 cross_pull_lock:0x16599614af46259f4fae8e6c7e5826ddaef259654e731d286c4e74006043142b"
           ]
         },
         {
@@ -3176,7 +3257,11 @@
           "refusedAttempts": 0,
           "replicaMetaDigest": "0x1b49185b0973e46386aba8dfd9a4888fe4fc2aa382b073cda7a6fd5c8f077b3d",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active - cross_pull_lock:0xd3709d985bafc277ccd7ad54298a469dbde8d02db7b01e4707a77f7a1b5bcf02",
+            "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 active 1 cross_pull_lock:0x16599614af46259f4fae8e6c7e5826ddaef259654e731d286c4e74006043142b"
+          ]
         },
         {
           "accountWakes": [],
@@ -3273,6 +3358,10 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 2 ",
+            "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 active 1 cross_pull_lock:0x16599614af46259f4fae8e6c7e5826ddaef259654e731d286c4e74006043142b"
           ]
         },
         {
@@ -3295,7 +3384,11 @@
           "refusedAttempts": 0,
           "replicaMetaDigest": "0x2f54155e290a9faa2b93f69d4bb48cdd908b8ee1f5b5c9ae7794b7a577974ab5",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 2 ",
+            "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 active 1 cross_pull_lock:0x16599614af46259f4fae8e6c7e5826ddaef259654e731d286c4e74006043142b"
+          ]
         }
       ],
       "name": "a leg waits while its sibling still has an event to apply",
@@ -3449,6 +3542,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active - cross_pull_lock:0xa962234ba017a2563936eb793b9b486dabcbad1fba1e2926c1a9cadd7e128ee7"
           ]
         },
         {
@@ -3525,6 +3621,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 cross_pull_lock:0xa962234ba017a2563936eb793b9b486dabcbad1fba1e2926c1a9cadd7e128ee7"
           ]
         },
         {
@@ -3616,6 +3715,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active - cross_pull_lock:0xa962234ba017a2563936eb793b9b486dabcbad1fba1e2926c1a9cadd7e128ee7"
           ]
         },
         {
@@ -3768,6 +3870,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 3 cross_pull_lock:0xa962234ba017a2563936eb793b9b486dabcbad1fba1e2926c1a9cadd7e128ee7"
           ]
         },
         {
@@ -3927,6 +4032,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active - cross_pull_lock:0xa962234ba017a2563936eb793b9b486dabcbad1fba1e2926c1a9cadd7e128ee7"
           ]
         },
         {
@@ -3994,6 +4102,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active - cross_pull_lock:0xa962234ba017a2563936eb793b9b486dabcbad1fba1e2926c1a9cadd7e128ee7 set_credit_limit:0xddaaaabcbc4657e7b87201fb65b2e56448c986c4a029ee67e56cc3ec5f7c96d7"
           ]
         },
         {
@@ -4016,7 +4127,10 @@
           "refusedAttempts": 0,
           "replicaMetaDigest": "0xabdcfa8432978535c1ecac390208e656b66265230241ab5021126e094cfca485",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active - cross_pull_lock:0xa962234ba017a2563936eb793b9b486dabcbad1fba1e2926c1a9cadd7e128ee7 set_credit_limit:0xddaaaabcbc4657e7b87201fb65b2e56448c986c4a029ee67e56cc3ec5f7c96d7"
+          ]
         }
       ],
       "name": "a frozen payment beside a waiting opening is no work",
@@ -4170,6 +4284,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active - cross_pull_lock:0xa962234ba017a2563936eb793b9b486dabcbad1fba1e2926c1a9cadd7e128ee7"
           ]
         },
         {
@@ -4246,6 +4363,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 cross_pull_lock:0xa962234ba017a2563936eb793b9b486dabcbad1fba1e2926c1a9cadd7e128ee7"
           ]
         },
         {
@@ -4337,6 +4457,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active - cross_pull_lock:0xa962234ba017a2563936eb793b9b486dabcbad1fba1e2926c1a9cadd7e128ee7"
           ]
         },
         {
@@ -4425,6 +4548,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 2 cross_pull_lock:0xa962234ba017a2563936eb793b9b486dabcbad1fba1e2926c1a9cadd7e128ee7"
           ]
         }
       ],
@@ -4507,6 +4633,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 htlc_lock:0x9a9eeecc3b5b7da809e981a3cccbe64417437ac86b927b800bebb48dca2d34fb"
           ]
         },
         {
@@ -4598,6 +4727,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active - htlc_lock:0x9a9eeecc3b5b7da809e981a3cccbe64417437ac86b927b800bebb48dca2d34fb"
           ]
         },
         {
@@ -4686,6 +4818,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 2 htlc_lock:0x9a9eeecc3b5b7da809e981a3cccbe64417437ac86b927b800bebb48dca2d34fb"
           ]
         }
       ],
@@ -4940,6 +5075,10 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 cross_pull_lock:0xd3709d985bafc277ccd7ad54298a469dbde8d02db7b01e4707a77f7a1b5bcf02",
+            "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 active 1 cross_pull_lock:0x16599614af46259f4fae8e6c7e5826ddaef259654e731d286c4e74006043142b"
           ]
         },
         {
@@ -5012,6 +5151,10 @@
               "counterpartyId": "0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27",
               "entityId": "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 cross_pull_lock:0xd3709d985bafc277ccd7ad54298a469dbde8d02db7b01e4707a77f7a1b5bcf02",
+            "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 active 1 cross_pull_lock:0x16599614af46259f4fae8e6c7e5826ddaef259654e731d286c4e74006043142b direct_payment:0x9c20deb0a073c912dbb5240dffb2e4d84ecc252d6ed7ba828163d78e8a469b68"
           ]
         },
         {
@@ -5142,6 +5285,10 @@
               "counterpartyId": "0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27",
               "entityId": "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 cross_pull_lock:0xd3709d985bafc277ccd7ad54298a469dbde8d02db7b01e4707a77f7a1b5bcf02",
+            "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 active 2 cross_pull_lock:0x16599614af46259f4fae8e6c7e5826ddaef259654e731d286c4e74006043142b"
           ]
         },
         {
@@ -5234,6 +5381,10 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active - cross_pull_lock:0xd3709d985bafc277ccd7ad54298a469dbde8d02db7b01e4707a77f7a1b5bcf02",
+            "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 active 2 cross_pull_lock:0x16599614af46259f4fae8e6c7e5826ddaef259654e731d286c4e74006043142b"
           ]
         }
       ],
@@ -5488,6 +5639,10 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 cross_pull_lock:0xd3709d985bafc277ccd7ad54298a469dbde8d02db7b01e4707a77f7a1b5bcf02",
+            "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 active 1 cross_pull_lock:0x16599614af46259f4fae8e6c7e5826ddaef259654e731d286c4e74006043142b"
           ]
         },
         {
@@ -5579,6 +5734,10 @@
               "counterpartyId": "0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27",
               "entityId": "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 cross_pull_lock:0xd3709d985bafc277ccd7ad54298a469dbde8d02db7b01e4707a77f7a1b5bcf02",
+            "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 active 2 "
           ]
         },
         {
@@ -5642,6 +5801,10 @@
               "counterpartyId": "0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27",
               "entityId": "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 cross_pull_lock:0xd3709d985bafc277ccd7ad54298a469dbde8d02db7b01e4707a77f7a1b5bcf02",
+            "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 dispute_preparing 2 "
           ]
         },
         {
@@ -5733,6 +5896,10 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 2 ",
+            "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 dispute_preparing 2 "
           ]
         }
       ],
@@ -5806,6 +5973,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 "
           ]
         },
         {
@@ -5872,6 +6042,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 "
           ]
         }
       ],
@@ -5987,7 +6160,8 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
-          ]
+          ],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -6053,7 +6227,8 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
-          ]
+          ],
+          "waitingWork": []
         }
       ],
       "name": "a lost ACK is sent again",
@@ -6126,6 +6301,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 "
           ]
         },
         {
@@ -6234,7 +6412,8 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
-          ]
+          ],
+          "waitingWork": []
         }
       ],
       "name": "a frame that its ACK reached first is not sent again",
@@ -6307,6 +6486,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 "
           ]
         },
         {
@@ -6415,7 +6597,8 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
-          ]
+          ],
+          "waitingWork": []
         }
       ],
       "name": "a frame is sent again before its ACK arrives",
@@ -6488,6 +6671,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 "
           ]
         },
         {
@@ -6579,7 +6765,8 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
-          ]
+          ],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -6639,7 +6826,8 @@
           "refusedAttempts": 0,
           "replicaMetaDigest": "0x622d6cb4ef59bdd12a83a0b2621b5fbfa839898da13b8128d074353129d60a9f",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         }
       ],
       "name": "honest work goes beside a payment that never fits",
@@ -6721,6 +6909,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 "
           ]
         },
         {
@@ -6812,7 +7003,8 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
-          ]
+          ],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -6911,6 +7103,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 2 "
           ]
         },
         {
@@ -7002,7 +7197,8 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
-          ]
+          ],
+          "waitingWork": []
         }
       ],
       "name": "an approval does not wait for work of its own frame",
@@ -7075,6 +7271,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 "
           ]
         },
         {
@@ -7166,7 +7365,8 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
-          ]
+          ],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -7242,6 +7442,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 2 "
           ]
         },
         {
@@ -7346,6 +7549,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e dispute_preparing 2 "
           ]
         }
       ],
@@ -7419,6 +7625,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 "
           ]
         },
         {
@@ -7510,7 +7719,8 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
-          ]
+          ],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -7586,6 +7796,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 2 "
           ]
         },
         {
@@ -7693,6 +7906,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e dispute_preparing 2 "
           ]
         },
         {
@@ -7715,7 +7931,10 @@
           "refusedAttempts": 0,
           "replicaMetaDigest": "0xff18987ed71d53556c48579733574c645cb319f6ad9e9d42fedb7bb2ae29d5c9",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e dispute_preparing 2 "
+          ]
         }
       ],
       "name": "a frame that its Hub refuses beforehand is dropped from an Account that froze earlier",
@@ -7788,6 +8007,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 "
           ]
         },
         {
@@ -7879,7 +8101,8 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
-          ]
+          ],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -7942,6 +8165,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e dispute_preparing - "
           ]
         },
         {
@@ -8042,6 +8268,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e dispute_preparing - "
           ]
         }
       ],
@@ -8159,6 +8388,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 "
           ]
         }
       ],
@@ -8235,7 +8467,8 @@
           "refusedAttempts": 0,
           "replicaMetaDigest": "0xdeb5edcc5edfcae84f7d0ca11f3db403e610ed020e4bfe9b62b2133935a6692d",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -8370,7 +8603,8 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
-          ]
+          ],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -8450,6 +8684,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 2 "
           ]
         },
         {
@@ -8541,7 +8778,8 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
-          ]
+          ],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -8699,6 +8937,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 4 swap_resolve:0xe9180f898e2abd6fb662a8057a79ee1ffc628e98bbb2c4510feeac8674a88072"
           ]
         }
       ],
@@ -8807,6 +9048,9 @@
               "counterpartyId": "0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27",
               "entityId": "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930"
             }
+          ],
+          "waitingWork": [
+            "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 active 1 "
           ]
         },
         {
@@ -8958,6 +9202,10 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 2 ",
+            "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 active 1 "
           ]
         }
       ],
@@ -9131,6 +9379,9 @@
               "counterpartyId": "0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 active 1 "
           ]
         }
       ],
@@ -9288,6 +9539,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 2 "
           ]
         },
         {
@@ -9388,7 +9642,10 @@
               "type": "observeJRange"
             }
           ],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 2 "
+          ]
         }
       ],
       "name": "a reveal on chain marks its payment",
@@ -9520,6 +9777,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 "
           ]
         },
         {
@@ -9611,7 +9871,8 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
-          ]
+          ],
+          "waitingWork": []
         }
       ],
       "name": "a forged payment frame is refused beside honest work",
@@ -10053,7 +10314,8 @@
           "refusedAttempts": 1,
           "replicaMetaDigest": "0x1bcfb1dcf34c0ef208b19d936b5b5670073a21781b6b185fa301485bcf4fca63",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -10075,7 +10337,8 @@
           "refusedAttempts": 0,
           "replicaMetaDigest": "0x1bcfb1dcf34c0ef208b19d936b5b5670073a21781b6b185fa301485bcf4fca63",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         }
       ],
       "name": "nine forged frames of one peer leave in one flush",
@@ -10148,6 +10411,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 "
           ]
         },
         {
@@ -10299,7 +10565,8 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
-          ]
+          ],
+          "waitingWork": []
         }
       ],
       "name": "an ACK and the next frame of one Account",
@@ -10372,6 +10639,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 "
           ]
         },
         {
@@ -10897,7 +11167,8 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
-          ]
+          ],
+          "waitingWork": []
         }
       ],
       "name": "an ACK and the next frame before forged ones",
@@ -10970,6 +11241,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 "
           ]
         },
         {
@@ -13401,7 +13675,8 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
-          ]
+          ],
+          "waitingWork": []
         }
       ],
       "name": "an ACK and the next frame after forged ones",
@@ -13474,6 +13749,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 "
           ]
         },
         {
@@ -14367,7 +14645,8 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
-          ]
+          ],
+          "waitingWork": []
         }
       ],
       "name": "forged frames between an ACK and the next frame",
@@ -14523,6 +14802,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 2 "
           ]
         }
       ],
@@ -14696,6 +14978,9 @@
               "counterpartyId": "0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 active 1 "
           ]
         },
         {
@@ -14763,6 +15048,10 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 2 ",
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 active 1 "
           ]
         }
       ],
@@ -14936,6 +15225,9 @@
               "counterpartyId": "0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 active 1 "
           ]
         },
         {
@@ -15095,6 +15387,10 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 2 ",
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 active 1 "
           ]
         }
       ],
@@ -17120,6 +17416,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 "
           ]
         },
         {
@@ -17211,7 +17510,8 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
-          ]
+          ],
+          "waitingWork": []
         }
       ],
       "name": "a burst of forged frames is refused beside honest work",
@@ -17400,6 +17700,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 "
           ]
         },
         {
@@ -17491,7 +17794,8 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
-          ]
+          ],
+          "waitingWork": []
         }
       ],
       "name": "two contradictory payment frames are refused beside honest work",
@@ -17624,7 +17928,8 @@
           "refusedAttempts": 1,
           "replicaMetaDigest": "0x1bcfb1dcf34c0ef208b19d936b5b5670073a21781b6b185fa301485bcf4fca63",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -17691,6 +17996,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 "
           ]
         }
       ],
@@ -17881,7 +18189,8 @@
           "refusedAttempts": 1,
           "replicaMetaDigest": "0x1bcfb1dcf34c0ef208b19d936b5b5670073a21781b6b185fa301485bcf4fca63",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -17948,6 +18257,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 "
           ]
         }
       ],
@@ -18283,7 +18595,8 @@
           "refusedAttempts": 1,
           "replicaMetaDigest": "0x1bcfb1dcf34c0ef208b19d936b5b5670073a21781b6b185fa301485bcf4fca63",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -18350,6 +18663,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 "
           ]
         }
       ],
@@ -18507,6 +18823,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 2 "
           ]
         },
         {
@@ -18570,6 +18889,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e dispute_preparing 2 "
           ]
         },
         {
@@ -18636,7 +18958,10 @@
           "refusedAttempts": 0,
           "replicaMetaDigest": "0x3c348c1bcc6fa440f27c807112a68ba320c72c7f6143718e7a25b3c8d8c9d312",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e dispute_preparing 2 "
+          ]
         }
       ],
       "name": "a dispute over an open payment wakes its Hub",
@@ -18782,7 +19107,8 @@
           "refusedAttempts": 0,
           "replicaMetaDigest": "0x1bcfb1dcf34c0ef208b19d936b5b5670073a21781b6b185fa301485bcf4fca63",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -18849,6 +19175,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 "
           ]
         }
       ],
@@ -19149,6 +19478,10 @@
               "counterpartyId": "0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27",
               "entityId": "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 cross_pull_lock:0x7228e70383faa30828acd6cb54eda144a5e46202f99e07781869b44be2d64e7a",
+            "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 active 1 cross_pull_lock:0x83fce1c02311d6b5136189878debd2d5ceb1626f07e4d9e47cd7ea827cf53695"
           ]
         },
         {
@@ -19370,6 +19703,10 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 2 ",
+            "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 active 2 "
           ]
         },
         {
@@ -19541,7 +19878,8 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
-          ]
+          ],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -19608,6 +19946,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 3 "
           ]
         },
         {
@@ -19702,6 +20043,10 @@
               "counterpartyId": "0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27",
               "entityId": "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 3 cross_pull_close:0x3a452af5ab7078d653f5d3105a783e544c7f1be0d4b46fcdb60ff48f40a625cf",
+            "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 active 3 "
           ]
         },
         {
@@ -19796,6 +20141,10 @@
               "counterpartyId": "0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27",
               "entityId": "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 3 cross_pull_close:0x3a452af5ab7078d653f5d3105a783e544c7f1be0d4b46fcdb60ff48f40a625cf cross_pull_close:0x7a8a2dd249f735ba499f30f3b4116afe9b67192cd4cf5b2825259e2453cf4ccd",
+            "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 active 3 cross_pull_close:0x8372d77b30a75e322f2ae6eeba0d533ce2660d37926bb51717569bf3a49e1ad9"
           ]
         },
         {
@@ -19887,6 +20236,10 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 4 cross_pull_close:0x7a8a2dd249f735ba499f30f3b4116afe9b67192cd4cf5b2825259e2453cf4ccd",
+            "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 active 3 cross_pull_close:0x8372d77b30a75e322f2ae6eeba0d533ce2660d37926bb51717569bf3a49e1ad9"
           ]
         },
         {
@@ -20108,6 +20461,10 @@
               "counterpartyId": "0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27",
               "entityId": "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 5 ",
+            "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 active 4 "
           ]
         },
         {
@@ -20279,7 +20636,8 @@
               "counterpartyId": "0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27",
               "entityId": "0x1da650d1fee68d1451fb4ce5d388d4658a6c924bd03676cb71752842af041930"
             }
-          ]
+          ],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -20301,7 +20659,8 @@
           "refusedAttempts": 0,
           "replicaMetaDigest": "0x045dcf96aa34da6e35ad5da58aae79586a8b00f677dc9099bf5db04d64c9f9b7",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         }
       ],
       "name": "two closes stay paired when one Account was busy for the first",
@@ -20407,7 +20766,8 @@
               "type": "observeJRange"
             }
           ],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -20473,7 +20833,8 @@
           "refusedAttempts": 0,
           "replicaMetaDigest": "0x353e33aeec5865077b798443103ec51f7c50b3e52737d06f98d35ccce65fc242",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -20556,7 +20917,8 @@
           "refusedAttempts": 0,
           "replicaMetaDigest": "0xa1c3b25951ea69c6e301db9b41532a1240a1ad55483cc2ab6aff510db808a320",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -20683,7 +21045,8 @@
               "type": "observeJRange"
             }
           ],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         }
       ],
       "name": "the chain mines a batch that its Hub replaced",
@@ -20839,6 +21202,10 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 2 ",
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 disputed - "
           ]
         },
         {
@@ -20906,6 +21273,10 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 2 set_credit_limit:0xddaaaabcbc4657e7b87201fb65b2e56448c986c4a029ee67e56cc3ec5f7c96d7",
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 disputed - "
           ]
         }
       ],
@@ -21067,6 +21438,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 2 "
           ]
         },
         {
@@ -21134,6 +21508,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 2 set_credit_limit:0xddaaaabcbc4657e7b87201fb65b2e56448c986c4a029ee67e56cc3ec5f7c96d7"
           ]
         }
       ],
@@ -21207,6 +21584,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 "
           ]
         },
         {
@@ -21298,7 +21678,8 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
-          ]
+          ],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -21365,6 +21746,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 2 "
           ]
         },
         {
@@ -21456,7 +21840,8 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
-          ]
+          ],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -21897,6 +22282,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e dispute_preparing - "
           ]
         }
       ],
@@ -21970,6 +22358,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 "
           ]
         },
         {
@@ -22061,7 +22452,8 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
-          ]
+          ],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -22128,6 +22520,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 2 "
           ]
         },
         {
@@ -22219,7 +22614,8 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
-          ]
+          ],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -23143,6 +23539,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e dispute_preparing - "
           ]
         },
         {
@@ -23165,7 +23564,10 @@
           "refusedAttempts": 0,
           "replicaMetaDigest": "0xbd2bca0a9d7ae107a19ff0e241c855d2ac7f6e70c3a66f0f665bd38fa43fabce",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e dispute_preparing - "
+          ]
         }
       ],
       "name": "forged frames leave before the frames of an Account that froze",
@@ -23238,6 +23640,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 "
           ]
         },
         {
@@ -23329,7 +23734,8 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
-          ]
+          ],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -23396,6 +23802,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 2 "
           ]
         },
         {
@@ -23487,7 +23896,8 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
-          ]
+          ],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -23550,6 +23960,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e dispute_preparing - "
           ]
         },
         {
@@ -23991,6 +24404,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e dispute_preparing - "
           ]
         }
       ],
@@ -24522,6 +24938,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 "
           ]
         },
         {
@@ -24613,7 +25032,8 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
-          ]
+          ],
+          "waitingWork": []
         }
       ],
       "name": "payments with impossible terms are refused beside honest work",
@@ -24892,6 +25312,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 2 "
           ]
         }
       ],
@@ -25400,7 +25823,8 @@
           "refusedAttempts": 1,
           "replicaMetaDigest": "0x1bcfb1dcf34c0ef208b19d936b5b5670073a21781b6b185fa301485bcf4fca63",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -25422,7 +25846,8 @@
           "refusedAttempts": 0,
           "replicaMetaDigest": "0x1bcfb1dcf34c0ef208b19d936b5b5670073a21781b6b185fa301485bcf4fca63",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         }
       ],
       "name": "forged frames leave before a command that fails",
@@ -25495,6 +25920,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 "
           ]
         },
         {
@@ -25989,7 +26417,8 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
-          ]
+          ],
+          "waitingWork": []
         }
       ],
       "name": "an ACK stays when the frame beside it is forged",
@@ -26062,6 +26491,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 "
           ]
         },
         {
@@ -26557,7 +26989,10 @@
           "refusedAttempts": 1,
           "replicaMetaDigest": "0x5f7c50d3dbcc462d72477bf1829b1623050a25bb0548ec94a5fe35fa325d5ab9",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 "
+          ]
         },
         {
           "accountWakes": [],
@@ -26695,7 +27130,8 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
-          ]
+          ],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -26711,7 +27147,8 @@
           "refusedAttempts": 0,
           "replicaMetaDigest": "0x94d5db9de70b00372b242a47237f92c731f5ca7c913824eb8bca110c4720e114",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         }
       ],
       "name": "a frame without its predecessor comes again after a reconnect",
@@ -28040,6 +28477,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 "
           ]
         },
         {
@@ -28131,7 +28571,8 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
-          ]
+          ],
+          "waitingWork": []
         }
       ],
       "name": "payments whose layer does not open are refused beside honest work",
@@ -28277,7 +28718,8 @@
           "refusedAttempts": 1,
           "replicaMetaDigest": "0xf0590d7b52763582c36b43372349ef4a225446e41c91e1fea73d61df2f3b9ba9",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -28299,7 +28741,8 @@
           "refusedAttempts": 0,
           "replicaMetaDigest": "0xf0590d7b52763582c36b43372349ef4a225446e41c91e1fea73d61df2f3b9ba9",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         }
       ],
       "name": "a signed payment with lowOrderKey inside, beside honest work",
@@ -28445,7 +28888,8 @@
           "refusedAttempts": 1,
           "replicaMetaDigest": "0xf0590d7b52763582c36b43372349ef4a225446e41c91e1fea73d61df2f3b9ba9",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -28467,7 +28911,8 @@
           "refusedAttempts": 0,
           "replicaMetaDigest": "0xf0590d7b52763582c36b43372349ef4a225446e41c91e1fea73d61df2f3b9ba9",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         }
       ],
       "name": "a signed payment with otherKey inside, beside honest work",
@@ -28613,7 +29058,8 @@
           "refusedAttempts": 1,
           "replicaMetaDigest": "0xf0590d7b52763582c36b43372349ef4a225446e41c91e1fea73d61df2f3b9ba9",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -28635,7 +29081,8 @@
           "refusedAttempts": 0,
           "replicaMetaDigest": "0xf0590d7b52763582c36b43372349ef4a225446e41c91e1fea73d61df2f3b9ba9",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         }
       ],
       "name": "a signed payment with empty inside, beside honest work",
@@ -28781,7 +29228,8 @@
           "refusedAttempts": 1,
           "replicaMetaDigest": "0xf0590d7b52763582c36b43372349ef4a225446e41c91e1fea73d61df2f3b9ba9",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -28803,7 +29251,8 @@
           "refusedAttempts": 0,
           "replicaMetaDigest": "0xf0590d7b52763582c36b43372349ef4a225446e41c91e1fea73d61df2f3b9ba9",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         }
       ],
       "name": "a signed payment with header inside, beside honest work",
@@ -28949,7 +29398,8 @@
           "refusedAttempts": 1,
           "replicaMetaDigest": "0xf0590d7b52763582c36b43372349ef4a225446e41c91e1fea73d61df2f3b9ba9",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -28971,7 +29421,8 @@
           "refusedAttempts": 0,
           "replicaMetaDigest": "0xf0590d7b52763582c36b43372349ef4a225446e41c91e1fea73d61df2f3b9ba9",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         }
       ],
       "name": "a signed payment with unknownKind inside, beside honest work",
@@ -29117,7 +29568,8 @@
           "refusedAttempts": 1,
           "replicaMetaDigest": "0xf0590d7b52763582c36b43372349ef4a225446e41c91e1fea73d61df2f3b9ba9",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -29139,7 +29591,8 @@
           "refusedAttempts": 0,
           "replicaMetaDigest": "0xf0590d7b52763582c36b43372349ef4a225446e41c91e1fea73d61df2f3b9ba9",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         }
       ],
       "name": "a signed payment with otherSecret inside, beside honest work",
@@ -29285,7 +29738,8 @@
           "refusedAttempts": 1,
           "replicaMetaDigest": "0xf0590d7b52763582c36b43372349ef4a225446e41c91e1fea73d61df2f3b9ba9",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -29307,7 +29761,8 @@
           "refusedAttempts": 0,
           "replicaMetaDigest": "0xf0590d7b52763582c36b43372349ef4a225446e41c91e1fea73d61df2f3b9ba9",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         }
       ],
       "name": "a signed payment with unknownFlags inside, beside honest work",
@@ -29453,7 +29908,8 @@
           "refusedAttempts": 1,
           "replicaMetaDigest": "0xf0590d7b52763582c36b43372349ef4a225446e41c91e1fea73d61df2f3b9ba9",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -29475,7 +29931,8 @@
           "refusedAttempts": 0,
           "replicaMetaDigest": "0xf0590d7b52763582c36b43372349ef4a225446e41c91e1fea73d61df2f3b9ba9",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         }
       ],
       "name": "a signed payment with trailing inside, beside honest work",
@@ -29621,7 +30078,8 @@
           "refusedAttempts": 1,
           "replicaMetaDigest": "0xf0590d7b52763582c36b43372349ef4a225446e41c91e1fea73d61df2f3b9ba9",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -29643,7 +30101,8 @@
           "refusedAttempts": 0,
           "replicaMetaDigest": "0xf0590d7b52763582c36b43372349ef4a225446e41c91e1fea73d61df2f3b9ba9",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         }
       ],
       "name": "a signed payment with noTime inside, beside honest work",
@@ -29789,7 +30248,8 @@
           "refusedAttempts": 1,
           "replicaMetaDigest": "0xf0590d7b52763582c36b43372349ef4a225446e41c91e1fea73d61df2f3b9ba9",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -29811,7 +30271,8 @@
           "refusedAttempts": 0,
           "replicaMetaDigest": "0xf0590d7b52763582c36b43372349ef4a225446e41c91e1fea73d61df2f3b9ba9",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         }
       ],
       "name": "a signed payment with hugeTime inside, beside honest work",
@@ -29957,7 +30418,8 @@
           "refusedAttempts": 1,
           "replicaMetaDigest": "0xf0590d7b52763582c36b43372349ef4a225446e41c91e1fea73d61df2f3b9ba9",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -29979,7 +30441,8 @@
           "refusedAttempts": 0,
           "replicaMetaDigest": "0xf0590d7b52763582c36b43372349ef4a225446e41c91e1fea73d61df2f3b9ba9",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         }
       ],
       "name": "a signed payment with note inside, beside honest work",
@@ -30125,7 +30588,8 @@
           "refusedAttempts": 1,
           "replicaMetaDigest": "0xf0590d7b52763582c36b43372349ef4a225446e41c91e1fea73d61df2f3b9ba9",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -30147,7 +30611,8 @@
           "refusedAttempts": 0,
           "replicaMetaDigest": "0xf0590d7b52763582c36b43372349ef4a225446e41c91e1fea73d61df2f3b9ba9",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         }
       ],
       "name": "a signed payment with longNote inside, beside honest work",
@@ -30293,7 +30758,8 @@
           "refusedAttempts": 1,
           "replicaMetaDigest": "0xf0590d7b52763582c36b43372349ef4a225446e41c91e1fea73d61df2f3b9ba9",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -30315,7 +30781,8 @@
           "refusedAttempts": 0,
           "replicaMetaDigest": "0xf0590d7b52763582c36b43372349ef4a225446e41c91e1fea73d61df2f3b9ba9",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         }
       ],
       "name": "a signed payment with markedNote inside, beside honest work",
@@ -30461,7 +30928,8 @@
           "refusedAttempts": 1,
           "replicaMetaDigest": "0xf0590d7b52763582c36b43372349ef4a225446e41c91e1fea73d61df2f3b9ba9",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -30483,7 +30951,8 @@
           "refusedAttempts": 0,
           "replicaMetaDigest": "0xf0590d7b52763582c36b43372349ef4a225446e41c91e1fea73d61df2f3b9ba9",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         }
       ],
       "name": "a signed payment with zeroNote inside, beside honest work",
@@ -30629,7 +31098,8 @@
           "refusedAttempts": 1,
           "replicaMetaDigest": "0xf0590d7b52763582c36b43372349ef4a225446e41c91e1fea73d61df2f3b9ba9",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -30651,7 +31121,8 @@
           "refusedAttempts": 0,
           "replicaMetaDigest": "0xf0590d7b52763582c36b43372349ef4a225446e41c91e1fea73d61df2f3b9ba9",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         }
       ],
       "name": "a signed payment with brokenNote inside, beside honest work",
@@ -30797,7 +31268,8 @@
           "refusedAttempts": 1,
           "replicaMetaDigest": "0xf0590d7b52763582c36b43372349ef4a225446e41c91e1fea73d61df2f3b9ba9",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -30819,7 +31291,8 @@
           "refusedAttempts": 0,
           "replicaMetaDigest": "0xf0590d7b52763582c36b43372349ef4a225446e41c91e1fea73d61df2f3b9ba9",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         }
       ],
       "name": "a signed payment with loneSurrogate inside, beside honest work",
@@ -30965,7 +31438,8 @@
           "refusedAttempts": 1,
           "replicaMetaDigest": "0xf0590d7b52763582c36b43372349ef4a225446e41c91e1fea73d61df2f3b9ba9",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -30987,7 +31461,8 @@
           "refusedAttempts": 0,
           "replicaMetaDigest": "0xf0590d7b52763582c36b43372349ef4a225446e41c91e1fea73d61df2f3b9ba9",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         }
       ],
       "name": "a signed payment with junkHop inside, beside honest work",
@@ -31133,7 +31608,8 @@
           "refusedAttempts": 1,
           "replicaMetaDigest": "0xf0590d7b52763582c36b43372349ef4a225446e41c91e1fea73d61df2f3b9ba9",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -31155,7 +31631,8 @@
           "refusedAttempts": 0,
           "replicaMetaDigest": "0xf0590d7b52763582c36b43372349ef4a225446e41c91e1fea73d61df2f3b9ba9",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         }
       ],
       "name": "a signed payment with upperHop inside, beside honest work",
@@ -31301,7 +31778,8 @@
           "refusedAttempts": 1,
           "replicaMetaDigest": "0xf0590d7b52763582c36b43372349ef4a225446e41c91e1fea73d61df2f3b9ba9",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -31323,7 +31801,8 @@
           "refusedAttempts": 0,
           "replicaMetaDigest": "0xf0590d7b52763582c36b43372349ef4a225446e41c91e1fea73d61df2f3b9ba9",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         }
       ],
       "name": "a signed payment with unknownHop inside, beside honest work",
@@ -31469,7 +31948,8 @@
           "refusedAttempts": 1,
           "replicaMetaDigest": "0xf0590d7b52763582c36b43372349ef4a225446e41c91e1fea73d61df2f3b9ba9",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -31491,7 +31971,8 @@
           "refusedAttempts": 0,
           "replicaMetaDigest": "0xf0590d7b52763582c36b43372349ef4a225446e41c91e1fea73d61df2f3b9ba9",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         }
       ],
       "name": "a signed payment with ownHop inside, beside honest work",
@@ -31637,7 +32118,8 @@
           "refusedAttempts": 1,
           "replicaMetaDigest": "0xf0590d7b52763582c36b43372349ef4a225446e41c91e1fea73d61df2f3b9ba9",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -31659,7 +32141,8 @@
           "refusedAttempts": 0,
           "replicaMetaDigest": "0xf0590d7b52763582c36b43372349ef4a225446e41c91e1fea73d61df2f3b9ba9",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         }
       ],
       "name": "a signed payment with freeForward inside, beside honest work",
@@ -31805,7 +32288,8 @@
           "refusedAttempts": 1,
           "replicaMetaDigest": "0xf0590d7b52763582c36b43372349ef4a225446e41c91e1fea73d61df2f3b9ba9",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -31827,7 +32311,8 @@
           "refusedAttempts": 0,
           "replicaMetaDigest": "0xf0590d7b52763582c36b43372349ef4a225446e41c91e1fea73d61df2f3b9ba9",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         }
       ],
       "name": "a signed payment with junkInner inside, beside honest work",
@@ -31900,6 +32385,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 "
           ]
         },
         {
@@ -32435,7 +32923,8 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
-          ]
+          ],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -32457,7 +32946,8 @@
           "refusedAttempts": 0,
           "replicaMetaDigest": "0x69e21519504df0a5aad9e2680a0044247c7ef249a277032047422561a0a65290",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": []
         }
       ],
       "name": "a dispute signature comes before and after the frame it belongs to",
@@ -32530,6 +33020,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 "
           ]
         },
         {
@@ -32621,7 +33114,8 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
-          ]
+          ],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -32688,6 +33182,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 2 "
           ]
         },
         {
@@ -32779,7 +33276,8 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
-          ]
+          ],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -32846,6 +33344,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 3 "
           ]
         },
         {
@@ -32937,7 +33438,8 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
-          ]
+          ],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -33078,6 +33580,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 4 "
           ]
         },
         {
@@ -33249,7 +33754,8 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
-          ]
+          ],
+          "waitingWork": []
         }
       ],
       "name": "an ACK of an old height does nothing",
@@ -33322,6 +33828,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 "
           ]
         },
         {
@@ -33526,7 +34035,10 @@
           "refusedAttempts": 1,
           "replicaMetaDigest": "0xec4453f4c346ef0772b4cdab54e6b0398a8e21889ab31f1f83b95bf9e2bcc194",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 "
+          ]
         },
         {
           "accountWakes": [],
@@ -33692,7 +34204,8 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
-          ]
+          ],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -33861,7 +34374,8 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
-          ]
+          ],
+          "waitingWork": []
         }
       ],
       "name": "an ACK of a frame that nobody sent takes the frame beside it along",
@@ -33976,7 +34490,8 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
-          ]
+          ],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -34039,6 +34554,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e dispute_preparing - "
           ]
         },
         {
@@ -35843,6 +36361,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e dispute_preparing - "
           ]
         }
       ],
@@ -35916,6 +36437,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 "
           ]
         },
         {
@@ -36007,7 +36531,8 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
-          ]
+          ],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -36997,6 +37522,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e disputed - "
           ]
         },
         {
@@ -37475,10 +38003,1038 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e disputed - "
           ]
         }
       ],
       "name": "a signed frame freezes its Account before the later ones",
+      "setup": 9
+    },
+    {
+      "frames": [
+        {
+          "accountWakes": [],
+          "canonicalEntityInputs": [
+            {
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+              "entityTxs": [
+                {
+                  "data": {
+                    "disputeConfig": {
+                      "leftResponseSeconds": 10,
+                      "rightResponseSeconds": 10
+                    },
+                    "domain": {
+                      "chainId": 1,
+                      "depositoryAddress": "0x1111111111111111111111111111111111111111"
+                    },
+                    "fromEntityId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
+                    "kind": "ack_frame",
+                    "proposal": {
+                      "disputeHanko": {
+                        "hanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000041ee1affbd230a4afc15c187e346a124014012b5abd78c13f787559b891308a9274a3dc557de201cf5acfd00661274914f5aba047a33d84215dc760b71112fb7fb00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000002043a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e00000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000",
+                        "hash": "0x9939c5e434be25b9279df9f59bc977bf0b0b1cb9e2ee4f524abbab8794675ae6",
+                        "proofBodyHash": "0xa70caac669195b60407323b4532d2b6f414f233628e305e6f0b664a4ee233cb1",
+                        "proofNonce": 1,
+                        "proposerIsLeft": false
+                      },
+                      "frame": {
+                        "accountStateRoot": "0x8d016938454c7896c509081932ac16f7166d42c58ccd71a15854f00b942a2438",
+                        "accountTxs": [
+                          {
+                            "data": {
+                              "amount": {
+                                "__xlnType": "BigInt",
+                                "value": "7"
+                              },
+                              "tokenId": 1
+                            },
+                            "type": "set_credit_limit"
+                          }
+                        ],
+                        "height": 1,
+                        "jHeight": 0,
+                        "prevFrameHash": "genesis",
+                        "stateHash": "0x14fcd0f41479023d0f915eee0ea2631a0ca569c3f8125982d1c023ead63ad7d4",
+                        "timestamp": 10000
+                      },
+                      "frameHanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000415d5d7a8f3f40fecb1a6db9ed6168715a31a51de1fce1f5f1ad45ac1d7d00a0ad59bc3f61850cea1ea7284602c54956eb38b2547802624161bea930c37e895e5600000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000002043a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e00000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000"
+                    },
+                    "toEntityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+                    "watchSeed": "0xaafcd12e8c366d6d3a4a51fb5694e68b8e7ae66bac3aa01bd7ab500524052b1e"
+                  },
+                  "type": "accountInput"
+                }
+              ],
+              "from": "0x222d4ceef02e963b2d6362c7fe8c95ec31880e87",
+              "runtimeId": "0x99e9e684e19da9375ff4c2d7b33a825ecc851195",
+              "signerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+              "sourceRuntimeFrame": {
+                "height": 1,
+                "timestamp": 10000
+              }
+            },
+            {
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+              "entityTxs": [
+                {
+                  "data": {
+                    "counterpartyEntityId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
+                    "minCooldownMs": 1000
+                  },
+                  "type": "prepareDispute"
+                }
+              ],
+              "signerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea"
+            }
+          ],
+          "canonicalRuntimeStateHash": "0xce1622f593602fc7abc08470295d108c7df1a1fe630d3f8537ed354c181fd66d",
+          "entityContexts": [
+            [
+              "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576:0xa0a25b50382b46a74bd98ecebcba21830e1276ea:1",
+              {
+                "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+                "gossipProfiles": [],
+                "height": 1,
+                "htlc": {
+                  "entries": [],
+                  "originated": [],
+                  "version": 1
+                },
+                "parentFrameHash": "genesis",
+                "peerAssertions": [],
+                "proposerReplicaId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576:0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+                "proposerSignerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+                "version": 1
+              }
+            ]
+          ],
+          "entityFrames": [
+            {
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+              "hash": "0x6cd9165cecca705496602f0683c5de75c78db5792d3672b0d9fe7254d25f7fc7",
+              "height": 1,
+              "jPrefix": false,
+              "txTypes": [
+                "accountInput",
+                "entityCommand"
+              ]
+            }
+          ],
+          "outbox": {
+            "count": 1,
+            "digest": "0xed84c49e6a0bd9d779e7eba56154d24c699da5b793318ad5423cd144deb9fc99"
+          },
+          "refusedAttempts": 0,
+          "replicaMetaDigest": "0xf24a9e6d727478ada4a2d693b92adbaf28d2ae3cad2818a120127da2bbacbc0b",
+          "runtimeTxs": [],
+          "touchedAccounts": [
+            {
+              "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
+            }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e dispute_preparing - "
+          ]
+        },
+        {
+          "accountWakes": [],
+          "canonicalEntityInputs": [
+            {
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+              "entityTxs": [
+                {
+                  "data": {
+                    "amount": {
+                      "__xlnType": "BigInt",
+                      "value": "7"
+                    },
+                    "counterpartyEntityId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
+                    "tokenId": 1
+                  },
+                  "type": "extendCredit"
+                }
+              ],
+              "signerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea"
+            }
+          ],
+          "canonicalRuntimeStateHash": "0x4dd003d6765494c98c947afb136a136f44280abed7fdc5b0278e560415757c22",
+          "entityContexts": [
+            [
+              "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576:0xa0a25b50382b46a74bd98ecebcba21830e1276ea:2",
+              {
+                "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+                "gossipProfiles": [],
+                "height": 2,
+                "htlc": {
+                  "entries": [],
+                  "originated": [],
+                  "version": 1
+                },
+                "parentFrameHash": "0x6cd9165cecca705496602f0683c5de75c78db5792d3672b0d9fe7254d25f7fc7",
+                "peerAssertions": [],
+                "proposerReplicaId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576:0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+                "proposerSignerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+                "version": 1
+              }
+            ]
+          ],
+          "entityFrames": [
+            {
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+              "hash": "0xdb5506adf2a9f01a2828f50c404a1f6be3a064b34b75c12e3b6162db286b1e60",
+              "height": 2,
+              "jPrefix": false,
+              "txTypes": [
+                "entityCommand"
+              ]
+            }
+          ],
+          "outbox": {
+            "count": 0,
+            "digest": "0x56cc30822c85fae6a34ca5bd7047a22371f2bc0101275dc7240013b675347827"
+          },
+          "refusedAttempts": 0,
+          "replicaMetaDigest": "0x6281a9c0920feece29c64e7ad38b7db838a0e46284a96fce79942806bdb0cd07",
+          "runtimeTxs": [],
+          "touchedAccounts": [],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e dispute_preparing - "
+          ]
+        },
+        {
+          "accountWakes": [],
+          "canonicalEntityInputs": [
+            {
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+              "entityTxs": [
+                {
+                  "data": {
+                    "amount": {
+                      "__xlnType": "BigInt",
+                      "value": "1"
+                    },
+                    "deliveryMode": "direct",
+                    "route": [
+                      "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+                      "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e"
+                    ],
+                    "targetEntityId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
+                    "tokenId": 1
+                  },
+                  "type": "directPayment"
+                }
+              ],
+              "signerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea"
+            }
+          ],
+          "canonicalRuntimeStateHash": "0xe43a7837d022a18fec0a83a4df589d22e7e64f6acce3586384625b7a6eba0ed3",
+          "entityContexts": [
+            [
+              "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576:0xa0a25b50382b46a74bd98ecebcba21830e1276ea:3",
+              {
+                "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+                "gossipProfiles": [],
+                "height": 3,
+                "htlc": {
+                  "entries": [],
+                  "originated": [],
+                  "version": 1
+                },
+                "parentFrameHash": "0xdb5506adf2a9f01a2828f50c404a1f6be3a064b34b75c12e3b6162db286b1e60",
+                "peerAssertions": [],
+                "proposerReplicaId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576:0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+                "proposerSignerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+                "version": 1
+              }
+            ]
+          ],
+          "entityFrames": [
+            {
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+              "hash": "0x355a0ce89f3c19327e821f9d95d66b58384b7ea2b65e4e768ebf20e0b80d7289",
+              "height": 3,
+              "jPrefix": false,
+              "txTypes": [
+                "entityCommand"
+              ]
+            }
+          ],
+          "outbox": {
+            "count": 0,
+            "digest": "0x56cc30822c85fae6a34ca5bd7047a22371f2bc0101275dc7240013b675347827"
+          },
+          "refusedAttempts": 0,
+          "replicaMetaDigest": "0x3fb08683a2aced7673838bbfeacb9c66a5353239cefcee746c1d4a508ae4954d",
+          "runtimeTxs": [],
+          "touchedAccounts": [],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e dispute_preparing - "
+          ]
+        },
+        {
+          "accountWakes": [],
+          "canonicalEntityInputs": [
+            {
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+              "entityTxs": [],
+              "signerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea"
+            }
+          ],
+          "canonicalRuntimeStateHash": "0xe43a7837d022a18fec0a83a4df589d22e7e64f6acce3586384625b7a6eba0ed3",
+          "entityContexts": [],
+          "entityFrames": [],
+          "idle": true,
+          "outbox": {
+            "count": 0,
+            "digest": "0x56cc30822c85fae6a34ca5bd7047a22371f2bc0101275dc7240013b675347827"
+          },
+          "refusedAttempts": 0,
+          "replicaMetaDigest": "0x3fb08683a2aced7673838bbfeacb9c66a5353239cefcee746c1d4a508ae4954d",
+          "runtimeTxs": [],
+          "touchedAccounts": [],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e dispute_preparing - "
+          ]
+        }
+      ],
+      "name": "work for an Account that prepares its dispute is dropped",
+      "setup": 9
+    },
+    {
+      "frames": [
+        {
+          "accountWakes": [],
+          "canonicalEntityInputs": [
+            {
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+              "entityTxs": [
+                {
+                  "data": {
+                    "disputeConfig": {
+                      "leftResponseSeconds": 10,
+                      "rightResponseSeconds": 10
+                    },
+                    "domain": {
+                      "chainId": 1,
+                      "depositoryAddress": "0x1111111111111111111111111111111111111111"
+                    },
+                    "fromEntityId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
+                    "kind": "ack_frame",
+                    "proposal": {
+                      "disputeHanko": {
+                        "hanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000041ee1affbd230a4afc15c187e346a124014012b5abd78c13f787559b891308a9274a3dc557de201cf5acfd00661274914f5aba047a33d84215dc760b71112fb7fb00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000002043a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e00000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000",
+                        "hash": "0x9939c5e434be25b9279df9f59bc977bf0b0b1cb9e2ee4f524abbab8794675ae6",
+                        "proofBodyHash": "0xa70caac669195b60407323b4532d2b6f414f233628e305e6f0b664a4ee233cb1",
+                        "proofNonce": 1,
+                        "proposerIsLeft": false
+                      },
+                      "frame": {
+                        "accountStateRoot": "0x8d016938454c7896c509081932ac16f7166d42c58ccd71a15854f00b942a2438",
+                        "accountTxs": [
+                          {
+                            "data": {
+                              "amount": {
+                                "__xlnType": "BigInt",
+                                "value": "7"
+                              },
+                              "tokenId": 1
+                            },
+                            "type": "set_credit_limit"
+                          }
+                        ],
+                        "height": 1,
+                        "jHeight": 0,
+                        "prevFrameHash": "genesis",
+                        "stateHash": "0x14fcd0f41479023d0f915eee0ea2631a0ca569c3f8125982d1c023ead63ad7d4",
+                        "timestamp": 10000
+                      },
+                      "frameHanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000415d5d7a8f3f40fecb1a6db9ed6168715a31a51de1fce1f5f1ad45ac1d7d00a0ad59bc3f61850cea1ea7284602c54956eb38b2547802624161bea930c37e895e5600000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000002043a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e00000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000"
+                    },
+                    "toEntityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+                    "watchSeed": "0xaafcd12e8c366d6d3a4a51fb5694e68b8e7ae66bac3aa01bd7ab500524052b1e"
+                  },
+                  "type": "accountInput"
+                }
+              ],
+              "from": "0x222d4ceef02e963b2d6362c7fe8c95ec31880e87",
+              "runtimeId": "0x99e9e684e19da9375ff4c2d7b33a825ecc851195",
+              "signerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+              "sourceRuntimeFrame": {
+                "height": 1,
+                "timestamp": 10000
+              }
+            }
+          ],
+          "canonicalRuntimeStateHash": "0x0f1e6d3ab826badd38b78beb84fe80c85ef4163ab476221706070c6100bb9d67",
+          "entityContexts": [
+            [
+              "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576:0xa0a25b50382b46a74bd98ecebcba21830e1276ea:1",
+              {
+                "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+                "gossipProfiles": [],
+                "height": 1,
+                "htlc": {
+                  "entries": [],
+                  "originated": [],
+                  "version": 1
+                },
+                "parentFrameHash": "genesis",
+                "peerAssertions": [],
+                "proposerReplicaId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576:0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+                "proposerSignerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+                "version": 1
+              }
+            ]
+          ],
+          "entityFrames": [
+            {
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+              "hash": "0x2a4429c8c688afaa95669385fd6260bfb9822dcff6312f1b5be9caea97adf827",
+              "height": 1,
+              "jPrefix": false,
+              "txTypes": [
+                "accountInput"
+              ]
+            }
+          ],
+          "outbox": {
+            "count": 1,
+            "digest": "0xed84c49e6a0bd9d779e7eba56154d24c699da5b793318ad5423cd144deb9fc99"
+          },
+          "refusedAttempts": 0,
+          "replicaMetaDigest": "0x9037bc4a0875f316a9f2181484a30edfa82e158264a38e5966aab8ec7f7cf9ed",
+          "runtimeTxs": [],
+          "touchedAccounts": [
+            {
+              "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
+            }
+          ],
+          "waitingWork": []
+        },
+        {
+          "accountWakes": [],
+          "canonicalEntityInputs": [
+            {
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+              "entityTxs": [
+                {
+                  "data": {
+                    "amount": {
+                      "__xlnType": "BigInt",
+                      "value": "7"
+                    },
+                    "counterpartyEntityId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
+                    "tokenId": 1
+                  },
+                  "type": "extendCredit"
+                },
+                {
+                  "data": {
+                    "counterpartyEntityId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
+                    "minCooldownMs": 1000
+                  },
+                  "type": "prepareDispute"
+                },
+                {
+                  "data": {
+                    "amount": {
+                      "__xlnType": "BigInt",
+                      "value": "7"
+                    },
+                    "counterpartyEntityId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
+                    "tokenId": 1
+                  },
+                  "type": "extendCredit"
+                },
+                {
+                  "data": {
+                    "amount": {
+                      "__xlnType": "BigInt",
+                      "value": "1"
+                    },
+                    "deliveryMode": "direct",
+                    "route": [
+                      "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+                      "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e"
+                    ],
+                    "targetEntityId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
+                    "tokenId": 1
+                  },
+                  "type": "directPayment"
+                }
+              ],
+              "signerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea"
+            }
+          ],
+          "canonicalRuntimeStateHash": "0x6b4a9a78a1898a39b552667768dc7e95966d3e302d07fc959efa07dcbcb8485a",
+          "entityContexts": [
+            [
+              "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576:0xa0a25b50382b46a74bd98ecebcba21830e1276ea:2",
+              {
+                "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+                "gossipProfiles": [],
+                "height": 2,
+                "htlc": {
+                  "entries": [],
+                  "originated": [],
+                  "version": 1
+                },
+                "parentFrameHash": "0x2a4429c8c688afaa95669385fd6260bfb9822dcff6312f1b5be9caea97adf827",
+                "peerAssertions": [],
+                "proposerReplicaId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576:0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+                "proposerSignerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+                "version": 1
+              }
+            ]
+          ],
+          "entityFrames": [
+            {
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+              "hash": "0x2caccef5a55b4a51f2c725c947721b48b709355ed4a712b1a8db4662f34fe42f",
+              "height": 2,
+              "jPrefix": false,
+              "txTypes": [
+                "entityCommand"
+              ]
+            }
+          ],
+          "outbox": {
+            "count": 0,
+            "digest": "0x56cc30822c85fae6a34ca5bd7047a22371f2bc0101275dc7240013b675347827"
+          },
+          "refusedAttempts": 0,
+          "replicaMetaDigest": "0x39b3856e9f04930110dd07405241b605909733bc382f1d250de03a7cfb51e97b",
+          "runtimeTxs": [],
+          "touchedAccounts": [
+            {
+              "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
+            }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e dispute_preparing - "
+          ]
+        },
+        {
+          "accountWakes": [],
+          "canonicalEntityInputs": [
+            {
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+              "entityTxs": [],
+              "signerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea"
+            }
+          ],
+          "canonicalRuntimeStateHash": "0x6b4a9a78a1898a39b552667768dc7e95966d3e302d07fc959efa07dcbcb8485a",
+          "entityContexts": [],
+          "entityFrames": [],
+          "idle": true,
+          "outbox": {
+            "count": 0,
+            "digest": "0x56cc30822c85fae6a34ca5bd7047a22371f2bc0101275dc7240013b675347827"
+          },
+          "refusedAttempts": 0,
+          "replicaMetaDigest": "0x39b3856e9f04930110dd07405241b605909733bc382f1d250de03a7cfb51e97b",
+          "runtimeTxs": [],
+          "touchedAccounts": [],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e dispute_preparing - "
+          ]
+        }
+      ],
+      "name": "a dispute empties the queue of its Account for the work before and after it in the frame",
+      "setup": 9
+    },
+    {
+      "frames": [
+        {
+          "accountWakes": [],
+          "canonicalEntityInputs": [
+            {
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+              "entityTxs": [
+                {
+                  "data": {
+                    "amount": {
+                      "__xlnType": "BigInt",
+                      "value": "7"
+                    },
+                    "counterpartyEntityId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
+                    "tokenId": 1
+                  },
+                  "type": "extendCredit"
+                }
+              ],
+              "signerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea"
+            }
+          ],
+          "canonicalRuntimeStateHash": "0xe6596fd087ed4886d594d78a313d146837f66bdf9e14cd0ece1f24424c2277d5",
+          "entityContexts": [
+            [
+              "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576:0xa0a25b50382b46a74bd98ecebcba21830e1276ea:1",
+              {
+                "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+                "gossipProfiles": [],
+                "height": 1,
+                "htlc": {
+                  "entries": [],
+                  "originated": [],
+                  "version": 1
+                },
+                "parentFrameHash": "genesis",
+                "peerAssertions": [],
+                "proposerReplicaId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576:0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+                "proposerSignerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+                "version": 1
+              }
+            ]
+          ],
+          "entityFrames": [
+            {
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+              "hash": "0xf7db67f0c4e220bda0655dc0f10bb48da4a4cad94d40e1cb005aa6dc47dc74bf",
+              "height": 1,
+              "jPrefix": false,
+              "txTypes": [
+                "entityCommand"
+              ]
+            }
+          ],
+          "outbox": {
+            "count": 1,
+            "digest": "0xbbce1b709493911a43d2f1df0d277e64a8414c36cf5af2acd605fb1bdba54952"
+          },
+          "refusedAttempts": 0,
+          "replicaMetaDigest": "0xa8ff390138921d9b7ca28be15902f7705a4b4c60bfe0fb306fe84f0c3b08505b",
+          "runtimeTxs": [],
+          "touchedAccounts": [
+            {
+              "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
+            }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 "
+          ]
+        },
+        {
+          "accountWakes": [],
+          "canonicalEntityInputs": [
+            {
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+              "entityTxs": [
+                {
+                  "data": {
+                    "ack": {
+                      "disputeHanko": {
+                        "hanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000415cc2256237e46fdb1d9d2a63024fe85466300270f5550d3d5f88dbfd472dbc7c199bf0de7eff6efde092fe51a80236b430cd8504927d2cdf6cf7a15b7a6b679e01000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000002043a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e00000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000",
+                        "hash": "0x1123784e2bb63b8fa9b93eb1412fd4952e1df4eaaa0531b883b6a97aa2822c33",
+                        "proofBodyHash": "0xa70caac669195b60407323b4532d2b6f414f233628e305e6f0b664a4ee233cb1",
+                        "proofNonce": 1,
+                        "proposerIsLeft": true
+                      },
+                      "frameHanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000041ebf233f0b79f413c3077428cd4c11a07cfe5084b0a933ccedd0a9ff4a2dbf8d274b9cbe25b48809f8ea2e8c06ad3fe9f8af3b367ef20c9fd4c633eeb38e7be8801000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000002043a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e00000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000",
+                      "frameHash": "0x4d981c17bb96282b0e0f85d07a5f2cfb6cb2145c14548e5fea9cf10bbbc8e939",
+                      "height": 1
+                    },
+                    "disputeConfig": {
+                      "leftResponseSeconds": 10,
+                      "rightResponseSeconds": 10
+                    },
+                    "domain": {
+                      "chainId": 1,
+                      "depositoryAddress": "0x1111111111111111111111111111111111111111"
+                    },
+                    "fromEntityId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
+                    "kind": "ack",
+                    "toEntityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+                    "watchSeed": "0xaafcd12e8c366d6d3a4a51fb5694e68b8e7ae66bac3aa01bd7ab500524052b1e"
+                  },
+                  "type": "accountInput"
+                }
+              ],
+              "from": "0x222d4ceef02e963b2d6362c7fe8c95ec31880e87",
+              "runtimeId": "0x99e9e684e19da9375ff4c2d7b33a825ecc851195",
+              "signerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+              "sourceRuntimeFrame": {
+                "height": 1,
+                "timestamp": 10000
+              }
+            }
+          ],
+          "canonicalRuntimeStateHash": "0x924afa3f7b2a00aa741caf55acfc2116beb406142949f131e4d60cdecd6c57e4",
+          "entityContexts": [
+            [
+              "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576:0xa0a25b50382b46a74bd98ecebcba21830e1276ea:2",
+              {
+                "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+                "gossipProfiles": [],
+                "height": 2,
+                "htlc": {
+                  "entries": [],
+                  "originated": [],
+                  "version": 1
+                },
+                "parentFrameHash": "0xf7db67f0c4e220bda0655dc0f10bb48da4a4cad94d40e1cb005aa6dc47dc74bf",
+                "peerAssertions": [],
+                "proposerReplicaId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576:0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+                "proposerSignerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+                "version": 1
+              }
+            ]
+          ],
+          "entityFrames": [
+            {
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+              "hash": "0x1be3c85c2e9b6d07d9b2ea3b686212a76f8074aa332713875e021bc649f2c941",
+              "height": 2,
+              "jPrefix": false,
+              "txTypes": [
+                "accountInput"
+              ]
+            }
+          ],
+          "outbox": {
+            "count": 0,
+            "digest": "0x56cc30822c85fae6a34ca5bd7047a22371f2bc0101275dc7240013b675347827"
+          },
+          "refusedAttempts": 0,
+          "replicaMetaDigest": "0xc38016f37b60aa2afed369462b53b54b43b8c0575273285512c01aa3f58ffbe9",
+          "runtimeTxs": [],
+          "touchedAccounts": [
+            {
+              "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
+            }
+          ],
+          "waitingWork": []
+        },
+        {
+          "accountWakes": [],
+          "canonicalEntityInputs": [
+            {
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+              "entityTxs": [
+                {
+                  "data": {
+                    "ack": {
+                      "disputeHanko": {
+                        "hanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000415cc2256237e46fdb1d9d2a63024fe85466300270f5550d3d5f88dbfd472dbc7c199bf0de7eff6efde092fe51a80236b430cd8504927d2cdf6cf7a15b7a6b679e01000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000002043a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e00000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000",
+                        "hash": "0x1123784e2bb63b8fa9b93eb1412fd4952e1df4eaaa0531b883b6a97aa2822c33",
+                        "proofBodyHash": "0xa70caac669195b60407323b4532d2b6f414f233628e305e6f0b664a4ee233cb1",
+                        "proofNonce": 1,
+                        "proposerIsLeft": true
+                      },
+                      "frameHanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000041ebf233f0b79f413c3077428cd4c11a07cfe5084b0a933ccedd0a9ff4a2dbf8d274b9cbe25b48809f8ea2e8c06ad3fe9f8af3b367ef20c9fd4c633eeb38e7be8801000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000002043a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e00000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000",
+                      "frameHash": "0x4d981c17bb96282b0e0f85d07a5f2cfb6cb2145c14548e5fea9cf10bbbc8e939",
+                      "height": 1
+                    },
+                    "disputeConfig": {
+                      "leftResponseSeconds": 10,
+                      "rightResponseSeconds": 10
+                    },
+                    "domain": {
+                      "chainId": 1,
+                      "depositoryAddress": "0x1111111111111111111111111111111111111111"
+                    },
+                    "fromEntityId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
+                    "kind": "ack_frame",
+                    "proposal": {
+                      "disputeHanko": {
+                        "hanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000041c78db8605ff4683d797b7d11174aac07b4f8812fa8136a9cd51d4aa2f163d61b3c564e13cb55b4fb5a4090b95c5e71e0dea74fb9eab1116af144620c3fab4f3f01000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000002043a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e00000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000",
+                        "hash": "0x7c62ed9444c64b85cbc84917c627b6bdf1ee675c9d8649ad04bb0642cffa9781",
+                        "proofBodyHash": "0xa70caac669195b60407323b4532d2b6f414f233628e305e6f0b664a4ee233cb1",
+                        "proofNonce": 2,
+                        "proposerIsLeft": false
+                      },
+                      "frame": {
+                        "accountStateRoot": "0x7369676e65642d726f6f742e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e",
+                        "accountTxs": [
+                          {
+                            "data": {
+                              "amount": {
+                                "__xlnType": "BigInt",
+                                "value": "7"
+                              },
+                              "tokenId": 1
+                            },
+                            "type": "set_credit_limit"
+                          }
+                        ],
+                        "height": 2,
+                        "jHeight": 0,
+                        "prevFrameHash": "0x4d981c17bb96282b0e0f85d07a5f2cfb6cb2145c14548e5fea9cf10bbbc8e939",
+                        "stateHash": "0x89fb16e6bcb1bcbd6c4af2a516a7a0445069dfac9b89d2eb1239d461d96633c2",
+                        "timestamp": 10000
+                      },
+                      "frameHanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000041d1870b3a89a524b4c9bd2e97d7206a7788b9bdf6ac9242641a2aad7d5efa6d6d0f064a4d67952c5fa2ed18cf15447eb2b232eb4b4bb84955592820e15fa9f67d00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000002043a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e00000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000"
+                    },
+                    "toEntityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+                    "watchSeed": "0xaafcd12e8c366d6d3a4a51fb5694e68b8e7ae66bac3aa01bd7ab500524052b1e"
+                  },
+                  "type": "accountInput"
+                }
+              ],
+              "from": "0x222d4ceef02e963b2d6362c7fe8c95ec31880e87",
+              "runtimeId": "0x99e9e684e19da9375ff4c2d7b33a825ecc851195",
+              "signerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+              "sourceRuntimeFrame": {
+                "height": 2,
+                "timestamp": 10000
+              }
+            }
+          ],
+          "canonicalRuntimeStateHash": "0x6d76d8c88abcc13c21a15e306e15b6c6ce705eadbb30738ce3870cac3d30933e",
+          "entityContexts": [
+            [
+              "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576:0xa0a25b50382b46a74bd98ecebcba21830e1276ea:3",
+              {
+                "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+                "gossipProfiles": [],
+                "height": 3,
+                "htlc": {
+                  "entries": [],
+                  "originated": [],
+                  "version": 1
+                },
+                "parentFrameHash": "0x1be3c85c2e9b6d07d9b2ea3b686212a76f8074aa332713875e021bc649f2c941",
+                "peerAssertions": [],
+                "proposerReplicaId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576:0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+                "proposerSignerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+                "version": 1
+              }
+            ],
+            [
+              "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576:0xa0a25b50382b46a74bd98ecebcba21830e1276ea:4",
+              {
+                "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+                "gossipProfiles": [],
+                "height": 4,
+                "htlc": {
+                  "entries": [],
+                  "originated": [],
+                  "version": 1
+                },
+                "parentFrameHash": "0xbc883262c2ada1849dc29e2c04032d9c6494d0a2c95c92e42f9daac504478b59",
+                "peerAssertions": [],
+                "proposerReplicaId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576:0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+                "proposerSignerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+                "version": 1
+              }
+            ]
+          ],
+          "entityFrames": [
+            {
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+              "hash": "0xbc883262c2ada1849dc29e2c04032d9c6494d0a2c95c92e42f9daac504478b59",
+              "height": 3,
+              "jPrefix": false,
+              "txTypes": [
+                "accountInput"
+              ]
+            },
+            {
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+              "hash": "0x90c44e05a66b5dcd40476826ba425f0eef2efbdfe8f105933127b25e65ac4cf2",
+              "height": 4,
+              "jPrefix": false,
+              "txTypes": [
+                "runtimeOutput"
+              ]
+            }
+          ],
+          "outbox": {
+            "count": 0,
+            "digest": "0x56cc30822c85fae6a34ca5bd7047a22371f2bc0101275dc7240013b675347827"
+          },
+          "refusedAttempts": 0,
+          "replicaMetaDigest": "0x3d69530112c7e8e46a7dd1f563e88cfa613fc2b17bd87f2a1555be450e55eafa",
+          "runtimeTxs": [],
+          "touchedAccounts": [
+            {
+              "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
+            }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e disputed - "
+          ]
+        },
+        {
+          "accountWakes": [],
+          "canonicalEntityInputs": [
+            {
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+              "entityTxs": [
+                {
+                  "data": {
+                    "amount": {
+                      "__xlnType": "BigInt",
+                      "value": "7"
+                    },
+                    "counterpartyEntityId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
+                    "tokenId": 1
+                  },
+                  "type": "extendCredit"
+                }
+              ],
+              "signerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea"
+            }
+          ],
+          "canonicalRuntimeStateHash": "0x3792c105f5ee65df3d5b2aee16702bb127c2a92912efb87a58bbb666dd96f6db",
+          "entityContexts": [
+            [
+              "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576:0xa0a25b50382b46a74bd98ecebcba21830e1276ea:5",
+              {
+                "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+                "gossipProfiles": [],
+                "height": 5,
+                "htlc": {
+                  "entries": [],
+                  "originated": [],
+                  "version": 1
+                },
+                "parentFrameHash": "0x90c44e05a66b5dcd40476826ba425f0eef2efbdfe8f105933127b25e65ac4cf2",
+                "peerAssertions": [],
+                "proposerReplicaId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576:0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+                "proposerSignerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+                "version": 1
+              }
+            ]
+          ],
+          "entityFrames": [
+            {
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+              "hash": "0x0d0bfb3f154d56b9a451b477bb07eba1f53acd8732d5e74922ea311b097be818",
+              "height": 5,
+              "jPrefix": false,
+              "txTypes": [
+                "entityCommand"
+              ]
+            }
+          ],
+          "outbox": {
+            "count": 0,
+            "digest": "0x56cc30822c85fae6a34ca5bd7047a22371f2bc0101275dc7240013b675347827"
+          },
+          "refusedAttempts": 0,
+          "replicaMetaDigest": "0xecdb155eac96de8cb048cc86820edc574f2b847bd925a202c50733ea00077a0f",
+          "runtimeTxs": [],
+          "touchedAccounts": [],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e disputed - "
+          ]
+        },
+        {
+          "accountWakes": [],
+          "canonicalEntityInputs": [
+            {
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+              "entityTxs": [
+                {
+                  "data": {
+                    "amount": {
+                      "__xlnType": "BigInt",
+                      "value": "1"
+                    },
+                    "deliveryMode": "direct",
+                    "route": [
+                      "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+                      "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e"
+                    ],
+                    "targetEntityId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
+                    "tokenId": 1
+                  },
+                  "type": "directPayment"
+                },
+                {
+                  "data": {
+                    "profile": {
+                      "bio": "hub",
+                      "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
+                    }
+                  },
+                  "type": "profile-update"
+                }
+              ],
+              "signerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea"
+            }
+          ],
+          "canonicalRuntimeStateHash": "0x90538adeecbd82a63f53dc6adf76774b21c27ba3eab896bfeec69d69c28bbcdc",
+          "entityContexts": [
+            [
+              "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576:0xa0a25b50382b46a74bd98ecebcba21830e1276ea:6",
+              {
+                "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+                "gossipProfiles": [],
+                "height": 6,
+                "htlc": {
+                  "entries": [],
+                  "originated": [],
+                  "version": 1
+                },
+                "parentFrameHash": "0x0d0bfb3f154d56b9a451b477bb07eba1f53acd8732d5e74922ea311b097be818",
+                "peerAssertions": [],
+                "proposerReplicaId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576:0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+                "proposerSignerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+                "version": 1
+              }
+            ]
+          ],
+          "entityFrames": [
+            {
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+              "hash": "0x6e0c7825987fa2f2d1fcc1fe3c2a86cfccd13386d6cd21a603ac870122b4f6ff",
+              "height": 6,
+              "jPrefix": false,
+              "txTypes": [
+                "entityCommand"
+              ]
+            }
+          ],
+          "outbox": {
+            "count": 0,
+            "digest": "0x56cc30822c85fae6a34ca5bd7047a22371f2bc0101275dc7240013b675347827"
+          },
+          "refusedAttempts": 0,
+          "replicaMetaDigest": "0x622f48f0046c00488191159fa49d9c4813c9fc83ceb4530b092ea339b6e2d68a",
+          "runtimeTxs": [],
+          "touchedAccounts": [],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e disputed - "
+          ]
+        },
+        {
+          "accountWakes": [],
+          "canonicalEntityInputs": [
+            {
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+              "entityTxs": [],
+              "signerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea"
+            }
+          ],
+          "canonicalRuntimeStateHash": "0x90538adeecbd82a63f53dc6adf76774b21c27ba3eab896bfeec69d69c28bbcdc",
+          "entityContexts": [],
+          "entityFrames": [],
+          "idle": true,
+          "outbox": {
+            "count": 0,
+            "digest": "0x56cc30822c85fae6a34ca5bd7047a22371f2bc0101275dc7240013b675347827"
+          },
+          "refusedAttempts": 0,
+          "replicaMetaDigest": "0x622f48f0046c00488191159fa49d9c4813c9fc83ceb4530b092ea339b6e2d68a",
+          "runtimeTxs": [],
+          "touchedAccounts": [],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e disputed - "
+          ]
+        }
+      ],
+      "name": "work for an Account whose dispute started is dropped",
       "setup": 9
     },
     {
@@ -37557,6 +39113,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 1 "
           ]
         },
         {
@@ -37648,7 +39207,8 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
-          ]
+          ],
+          "waitingWork": []
         },
         {
           "accountWakes": [],
@@ -37715,6 +39275,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 2 "
           ]
         },
         {
@@ -37773,7 +39336,10 @@
           "refusedAttempts": 0,
           "replicaMetaDigest": "0x99372d05254bbedd99c64aa5d230078d350d413e7b0373e52abcb53a62990741",
           "runtimeTxs": [],
-          "touchedAccounts": []
+          "touchedAccounts": [],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 2 "
+          ]
         },
         {
           "accountWakes": [],
@@ -37889,6 +39455,9 @@
               "counterpartyId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
             }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e active 3 "
           ]
         }
       ],

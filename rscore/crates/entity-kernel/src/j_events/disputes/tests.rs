@@ -736,6 +736,7 @@ fn broadcast_drops_only_the_expired_answer_and_keeps_the_reveal_and_started_exit
             &Default::default(),
             vec![broadcast.clone()],
             &accounts,
+            &Default::default(),
             None,
             Some(&board),
             None,

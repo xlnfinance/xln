@@ -2019,6 +2019,7 @@ enum AdmissionOwner {
 
 #[derive(Default)]
 struct EntityTransitionAccumulator {
+    frozen: crate::kernel::FrozenAccounts,
     admission_owners: BTreeMap<String, Vec<Option<AdmissionOwner>>>,
     account_creates: Vec<AccountSeed>,
     proposal_work: Vec<AccountProposalWork>,
@@ -2082,6 +2083,7 @@ impl EntityTransitionAccumulator {
             // The operation took them already: only it knows their place among the touches.
             resends: _,
         } = next;
+        self.frozen.observe(&account_envelope_mutations);
         self.account_creates.append(&mut account_creates);
         merge_proposal_work(&mut self.proposal_work, proposal_work);
         self.proposal_origins.append(&mut proposal_origins);
@@ -4182,7 +4184,12 @@ fn apply_resident_entity_round_core_attempt(
     let mut commits_micros = 0_u128;
     let mut entity_apply_micros = 0_u128;
     let mut book_stage_micros = 0_u128;
-    let mut accumulated = EntityTransitionAccumulator::default();
+    let mut accumulated = EntityTransitionAccumulator {
+        frozen: crate::kernel::FrozenAccounts::new(
+            accounts.frozen_accounts().iter().copied().map(account_text),
+        ),
+        ..Default::default()
+    };
     let mut book_debits = crate::swapbook::OrderbookDebits::default();
     let mut ordered_events = Vec::new();
     let mut ordered_hashes = Vec::new();
@@ -4218,6 +4225,7 @@ fn apply_resident_entity_round_core_attempt(
         .iter()
         .map(|(account, _)| account_id(account))
         .collect::<Result<Vec<_>, _>>()?;
+    accumulated.frozen.observe(&scheduled_envelope_mutations);
     accumulated
         .account_envelope_mutations
         .extend(scheduled_envelope_mutations);
@@ -4396,6 +4404,7 @@ fn apply_resident_entity_round_core_attempt(
         &BTreeSet::new(),
         scheduled_local_txs,
         &scheduled_views,
+        &accumulated.frozen,
         request.local_account_genesis_policy.as_ref(),
         request.entity_authority.as_ref(),
         request.runtime_seed.as_deref(),
@@ -4403,6 +4412,9 @@ fn apply_resident_entity_round_core_attempt(
     )?;
     entity_apply_micros = entity_apply_micros.saturating_add(phase_started.elapsed().as_micros());
     // TS queues the Account work of the wake itself behind the actions that the wake approved.
+    let mut frozen = accumulated.frozen.clone();
+    frozen.observe(&scheduled_transition.account_envelope_mutations);
+    frozen.drop_work(&mut scheduled_refunds, 0, |work| &work.account_id);
     merge_proposal_work(&mut scheduled_transition.proposal_work, scheduled_refunds);
     // Wake is the canonical first EntityTx after physical Account ingress.
     // Keep its evidence before the untouched positional local/Account fold.
@@ -4439,6 +4451,10 @@ fn apply_resident_entity_round_core_attempt(
             .map(|(account, _)| account_id(account))
             .collect::<Result<Vec<_>, _>>()?;
         leading_touches.extend(canonical_entity_tx_account_changes(changed));
+        // The range is one transaction: a settlement may stand in it before the start of a dispute.
+        let mut frozen = accumulated.frozen.clone();
+        frozen.observe(&ingress.account_envelope_mutations);
+        frozen.drop_work(&mut ingress.proposal_work, 0, |work| &work.account_id);
         for work in &ingress.proposal_work {
             let account = account_id(&work.account_id)?;
             leading_touches.push(account);
@@ -4629,6 +4645,7 @@ fn apply_resident_entity_round_core_attempt(
                         },
                         unsafe_effects.local_txs,
                         &views,
+                        &accumulated.frozen,
                         request.local_account_genesis_policy.as_ref(),
                         request.entity_authority.as_ref(),
                         request.runtime_seed.as_deref(),
@@ -4640,6 +4657,9 @@ fn apply_resident_entity_round_core_attempt(
                     evidence_mutations.append(&mut next.account_envelope_mutations);
                     next.account_envelope_mutations = evidence_mutations;
                     let mut evidence_work = unsafe_effects.proposal_work;
+                    let mut frozen = accumulated.frozen.clone();
+                    frozen.observe(&next.account_envelope_mutations);
+                    frozen.drop_work(&mut evidence_work, 0, |work| &work.account_id);
                     merge_proposal_work(&mut evidence_work, next.proposal_work);
                     next.proposal_work = evidence_work;
                     // Account envelopes are written once by the outbound owner below. This
@@ -4690,6 +4710,7 @@ fn apply_resident_entity_round_core_attempt(
                         &created_accounts,
                         Vec::new(),
                         &views,
+                        &accumulated.frozen,
                         request.local_account_genesis_policy.as_ref(),
                         request.entity_authority.as_ref(),
                         request.runtime_seed.as_deref(),
@@ -4753,6 +4774,7 @@ fn apply_resident_entity_round_core_attempt(
                     &BTreeSet::new(),
                     local_txs,
                     &views,
+                    &accumulated.frozen,
                     request.local_account_genesis_policy.as_ref(),
                     request.entity_authority.as_ref(),
                     request.runtime_seed.as_deref(),
@@ -4814,6 +4836,7 @@ fn apply_resident_entity_round_core_attempt(
         &BTreeSet::new(),
         Vec::new(),
         &final_views,
+        &accumulated.frozen,
         request.local_account_genesis_policy.as_ref(),
         request.entity_authority.as_ref(),
         request.runtime_seed.as_deref(),
@@ -4893,6 +4916,7 @@ fn apply_resident_entity_round_core_attempt(
                     &BTreeSet::new(),
                     txs,
                     &views,
+                    &accumulated.frozen,
                     request.local_account_genesis_policy.as_ref(),
                     request.entity_authority.as_ref(),
                     request.runtime_seed.as_deref(),

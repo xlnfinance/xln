@@ -1,4 +1,4 @@
-import { hexlify, toUtf8Bytes } from 'ethers';
+import { hexlify, sha256, toUtf8Bytes } from 'ethers';
 
 import { buildPreparedCrossJurisdictionRoute, withCanonicalCrossJurisdictionRouteHash } from '../../../core/extensions/cross-j';
 import { canonicalJurisdictionEventsHash, getJEventJurisdictionRef } from '../../../core/jurisdiction/machine/event-observation';
@@ -12,6 +12,7 @@ import { hashHtlcSecret } from '../../../core/protocol/htlc/utils';
 import { createDueScheduledWakeInputs, getNextScheduledWakeTimestamp, settleScheduledWakeIndex } from '../../../core/runtime/mempool/scheduled-wake';
 import { withDeterministicHtlcTestSecret } from '../../../core/protocol/htlc/test-secret-capability';
 import { safeStringify } from '../../../core/protocol/serialization';
+import { encodeCanonicalConsensusBytes } from '../../../core/protocol/serialization/binary-codec';
 import { admitAtomicCrossJAccountInputs, applyRuntimeInput } from '../../../core/runtime';
 import { selectPotentialCrossJAccountInputPairs } from '../../../core/runtime/delivery/topology/entity-routing';
 import { createProposeAccountsNowInputs } from '../../../core/runtime/mempool/propose-accounts-now';
@@ -21,6 +22,7 @@ import { buildLocalEntityProfile } from '../../../core/runtime/envelope/gossip/p
 import { clearRuntimeFrameEvents } from '../../../core/runtime/observability/env-events';
 import { beginRuntimeParityEvidence, finishRuntimeParityEvidence } from '../../../core/runtime/observability/parity-evidence';
 import { signAccountFrame } from '../../../core/account/crypto';
+import { canonicalAccountTxForFrameHash } from '../../../core/account/consensus/frame/hash';
 import { PersistentAccountStateMap } from '../../../core/account/state/persistent-state-map';
 import { deriveDelta } from '../../../core/account/utils';
 import { registerStructuredLogSink } from '../../../core/support/logger';
@@ -46,7 +48,7 @@ export type Work = 'open' | 'credit' | 'wake' | 'sourceCredit' | 'propose' | 'ap
   | 'openBook' | 'userOffer' | 'proposeAndSubmit' | 'userApproveAndCancel'
   | 'pairReply' | 'clearFirst' | 'clearSecond'
   | 'transfer' | 'broadcast' | 'abortForTwoTransfers'
-  | 'profile' | 'resend' | 'targetPaysAll' | 'targetReply' | 'targetDispute'
+  | 'hubPay' | 'profile' | 'resend' | 'targetPaysAll' | 'targetReply' | 'targetDispute'
   | 'loseReply' | 'userCreditAlone' | 'userResend' | 'replyWithForged' | 'oldFrames' | 'impossibleLocks' | 'copiedHashlock' | 'badApprove'
   | 'strangers' | 'oldAck' | 'futureAck' | 'wrongAckHeight' | 'openStranger' | 'copiedAck' | 'sealedLocks' | 'signedBadRoot' | 'copiedSeal' | `pay with ${string}`
   | 'forgedSavings' | 'forgedLock' | 'contradictoryLocks' | 'forgedLockAndPayment' | 'forgedNine' | 'forgedBurst' | 'forgedCancelAndPayment' | 'forgedRivals' | 'forgedLater' | 'badPaymentAndCredit';
@@ -187,6 +189,15 @@ const CASES: readonly Case[] = [
   ] },
   { name: 'a signed frame freezes its Account before the later ones', frames: [
     { work: ['sourceCredit'] }, { work: ['reply'] }, { work: ['signedBadRoot', 'forgedSavings', 'forgedNine', 'oldFrames', 'profile'] }, { work: ['forgedNine'] },
+  ] },
+  { name: 'work for an Account that prepares its dispute is dropped', frames: [
+    { work: ['userCredit', 'dispute'] }, { work: ['sourceCredit'] }, { work: ['hubPay'] }, wake,
+  ] },
+  { name: 'a dispute empties the queue of its Account for the work before and after it in the frame', frames: [
+    { work: ['userCredit'] }, { work: ['sourceCredit', 'dispute', 'sourceCredit', 'hubPay'] }, wake,
+  ] },
+  { name: 'work for an Account whose dispute started is dropped', frames: [
+    { work: ['sourceCredit'] }, { work: ['reply'] }, { work: ['signedBadRoot'] }, { work: ['sourceCredit'] }, { work: ['hubPay', 'profile'] }, wake,
   ] },
   { name: 'an approval waits for a proposal in flight', frames: [{ work: ['propose'] }, { work: ['reply'] }, { work: ['sourceCredit'] }, { work: ['approve'] }, { work: ['reply'] }] },
 ];
@@ -438,6 +449,9 @@ const buildWork = (hub: FixtureRuntime, user: FixtureRuntime, targetUser: string
         } });
         return sourceHub(payment, sign(advanceEntityCommandNonce(source(), payment.data), credit(sourceUser)));
       }
+      case 'hubPay': return sourceHub({ type: 'directPayment', data: {
+        targetEntityId: sourceUser, tokenId: 1, amount: 1n, route: [hub.sourceEntityId, sourceUser], deliveryMode: 'direct',
+      } });
       case 'dispute': return sourceHub(dispute(sourceUser));
       case 'profile': return sourceHub({ type: 'profile-update', data: { profile: { entityId: hub.sourceEntityId, bio: 'hub' } } });
       case 'resend':
@@ -561,6 +575,27 @@ const buildWork = (hub: FixtureRuntime, user: FixtureRuntime, targetUser: string
   };
 };
 
+/** The kinds that one unit of an Entity queue carries. TypeScript signs its own requests when they come in and
+ * Rust when it builds the frame, so the wrapper and its number are the only things that may differ here. */
+const queuedKinds = (tx: EntityTx): string[] => {
+  if (tx.type === 'accountInput') return [`accountInput:${tx.data.fromEntityId}`];
+  if (tx.type === 'entityCommand') return tx.data.txs.flatMap(queuedKinds);
+  if (tx.type === 'propose' && tx.data.action.type === 'entity_transaction') return tx.data.action.data.txs.flatMap(queuedKinds);
+  return [tx.type];
+};
+
+/** Work that no frame has taken yet. Neither the state hash nor the outbox names it, so an engine that keeps
+ * what the other one dropped looks equal without this list. */
+const waitingWork = (hub: FixtureRuntime): string[] => [...hub.env.state.eReplicas.values()].flatMap(replica => [
+  ...(replica.mempool.length ? [`${replica.entityId} queue ${replica.mempool.flatMap(queuedKinds).join(' ')}`] : []),
+  ...[...replica.state.accounts].flatMap(([peer, account]) => {
+    const queued = account.mempool.map(tx => `${tx.type}:${sha256(encodeCanonicalConsensusBytes(canonicalAccountTxForFrameHash(tx)))}`);
+    const status = account.status ?? 'active';
+    return queued.length || account.pendingFrame || status !== 'active'
+      ? [`${replica.entityId} ${peer} ${status} ${account.pendingFrame?.height ?? '-'} ${queued.join(' ')}`] : [];
+  }),
+]).sort();
+
 export const runCase = async (row: Case, watch?: (hub: FixtureRuntime) => () => void) => {
   const { hub, user, route, initial } = buildFixtureRuntimes(row.twoOrders && 10n ** 30n, shapeHubs(row));
   if (row.payment === 'locks-full') fillLockTable(getTestAccountForWrite(hubState(user, route.source.entityId), hub.sourceEntityId));
@@ -603,6 +638,7 @@ export const runCase = async (row: Case, watch?: (hub: FixtureRuntime) => () => 
       entityFrames: entityFrames.map(({ entityId, link }) => ({
         entityId, height: link.frame.height, hash: link.frame.hash, txTypes: link.frame.txs.map(tx => tx.type), jPrefix: Boolean(link.frame.jPrefixCertificate),
       })),
+      waitingWork: waitingWork(hub),
       // Whom the next loop pass wakes: an opening that cannot go yet wakes nobody.
       accountWakes: collectReplicaMempoolWakeInputs(hub.env).accountInputs.map(({ entityId }) => entityId),
       // The frame record names every Account that the frame wrote, in this order.
