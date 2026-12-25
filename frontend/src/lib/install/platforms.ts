@@ -72,7 +72,7 @@ export const MORE_CHANNELS = [
     id: 'mobile',
     title: 'iPhone, iPad and Android',
     summary: 'The full xln wallet as an application for the phone.',
-    benefit: 'Biometric protection of the system, push alerts about disputes and payment links.',
+    benefit: 'The wallet’s code is on the phone. Unlocking with a fingerprint or face and alerts about disputes are planned.',
     tradeoff: 'iOS will come through TestFlight, Android as a signed APK or through Google Play.',
   },
   {
@@ -106,9 +106,9 @@ export const SECURITY_TRADEOFF_SURFACES: readonly SecuritySurfaceRow[] = [
       detail: 'Runs after you close the browser while the host stays online and the service is running.',
     },
     verification: {
-      tier: 'high',
+      tier: 'medium',
       badge: 'Check the build',
-      detail: 'Verify checksums against signed manifest on /releases or build from source.',
+      detail: 'The curl line compares a checksum. bunx and npx do not. The source is public, so you can build it yourself.',
     },
   },
   {
@@ -155,12 +155,12 @@ export const SECURITY_TRADEOFF_SURFACES: readonly SecuritySurfaceRow[] = [
     liveness: {
       tier: 'medium',
       badge: 'While Chrome Open',
-      detail: 'Active while Chrome runs; pair with a standalone watchtower when offline.',
+      detail: 'Active while Chrome runs. A watchtower of your own can answer an old state while you are offline.',
     },
     verification: {
       tier: 'medium',
       badge: 'Zip / Web Store',
-      detail: 'Compare unpacked release hash against /releases until Web Store listing is live.',
+      detail: 'No build is published yet. You can build it from the public source.',
     },
   },
   {

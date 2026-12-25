@@ -97,7 +97,7 @@
       <p class="eyebrow">Builder</p>
       <h2 id="stack-builder-title">Predict the gas of a transaction</h2>
       <p>
-        <code>{model.unit}.{model.functionName}</code> is the one entry point for payments, settlements and disputes, and its cost
+        <code>{model.unit}.{model.functionName}</code> is the one entry point for deposits, transfers between reserves, settlements and disputes. Everyday payments stay off the chain. Its cost
         depends on what the batch holds. The prediction is a base plus a measured cost per item; other functions use their measured median.
       </p>
     </div>

@@ -33,7 +33,7 @@
       </div>
       <div>
         <h3>Two devices</h3>
-        <p>At $500,000 or more, consider a 2-of-2 entity. Use independent BrainVaults on a phone and a MacBook. Both keys are required. Testnet currently supports board registration only.</p>
+        <p>At $500,000 or more, consider a 2-of-2 entity. Use independent BrainVaults on a phone and a MacBook. Both keys are required for every payment. You can try such a board on the testnet.</p>
       </div>
       <div>
         <h3>Organization</h3>
