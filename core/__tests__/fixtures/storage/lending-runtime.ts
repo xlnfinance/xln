@@ -61,6 +61,9 @@ export async function fundedLoan(savingsTerm: '1h' | 'demand' = '1h', dbNamespac
   env.state.jReplicas.set(jurisdiction.name, {
     name: jurisdiction.name, chainId: jurisdiction.chainId, blockNumber: 0n,
     stateRoot: new Uint8Array(32), mempool: [], blockDelayMs: 0,
+    tokenRegistry: [['USDC', 1], ['USDT', 3]].map(([symbol, tokenId]) => ({
+      symbol: String(symbol), name: String(symbol), address: `0x${String(tokenId).repeat(40)}`, decimals: 6, tokenId: Number(tokenId), tokenType: 0 as const, externalTokenId: 0n,
+    })),
     lastBlockTimestamp: 1_000, position: { x: 0, y: 0, z: 0 },
     contracts: {
       account: '0x000000000000000000000000000000000000ac01',
