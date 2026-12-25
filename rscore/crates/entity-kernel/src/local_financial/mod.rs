@@ -57,6 +57,7 @@ use crate::{
 };
 
 pub use decode::decode_local_entity_financial_tx;
+pub(crate) use direct_payment::{payment_failed, payments_dropped_by_freeze};
 pub use htlc_payment::htlc_payment_description_valid;
 pub use types::AccountEnvelopeMutation;
 pub use types::LocalAccountFinancialView;
@@ -163,6 +164,7 @@ pub(crate) fn apply_local_entity_financial_txs_with_atomicity(
                     &mut routed_entity_outputs,
                     &mut events,
                     &mut orderbook_deltas,
+                    &mut outputs,
                 )?;
             }
             LocalEntityFinancialTx::DirectPayment(tx) => direct_payment::apply_direct_payment(
@@ -240,6 +242,7 @@ pub(crate) fn apply_local_entity_financial_txs_with_atomicity(
                 &mut routed_entity_outputs,
                 &mut events,
                 &mut orderbook_deltas,
+                &mut outputs,
             )?,
             LocalEntityFinancialTx::ProcessHtlcTimeouts(tx) => {
                 for (account_id, lock_id) in tx.expired_locks {

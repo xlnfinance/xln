@@ -1,3 +1,4 @@
+import { canProcessAccountTxForDisputeStatus } from '../../../../account/consensus/dispute/policy';
 import { committedAvailableOutboundCapacity } from '../../../../books/pay/outbound-capacity';
 import type { BookIntentSlotWriter } from '../../../books/book-intents';
 import { UINT256_MAX } from '../../../../protocol/boundary/integer-ranges';
@@ -140,6 +141,15 @@ export const handleDirectPaymentEntityTx = async (
   const { nextHop, accountTx } = buildNextHopPayment(newState, entityTx, route);
   const account = newState.accounts.get(nextHop);
   if (!account) throw directPaymentRejected('NEXT_HOP_ACCOUNT_MISSING', nextHop);
+  const failed = (reason: string): DirectPaymentResult => {
+    candidateEffects.push({ kind: 'runtimeEvent', eventName: 'PaymentFailed', data: {
+      entityId: newState.entityId, targetEntityId: entityTx.data.targetEntityId,
+      tokenId: entityTx.data.tokenId, amount: entityTx.data.amount, reason,
+    } });
+    return { newState, outputs, accountTxs };
+  };
+  // Refused, it would take the dispute of the same command along.
+  if (!canProcessAccountTxForDisputeStatus(account.status)) return failed('account_in_dispute');
   const available = committedAvailableOutboundCapacity(newState, nextHop, entityTx.data.tokenId, {
     bookIntentSlot,
     hasStage1SettledOutboundLock: env.accountAuthorityEntityStage
@@ -154,11 +164,7 @@ export const handleDirectPaymentEntityTx = async (
         `${nextHop}:${entityTx.data.tokenId}:${debit.toString()}:${available.toString()}`,
       );
     }
-    candidateEffects.push({ kind: 'runtimeEvent', eventName: 'PaymentFailed', data: {
-      entityId: newState.entityId, targetEntityId: entityTx.data.targetEntityId,
-      tokenId: entityTx.data.tokenId, amount: entityTx.data.amount, reason: 'insufficient_capacity',
-    } });
-    return { newState, outputs, accountTxs };
+    return failed('insufficient_capacity');
   }
   bookIntentSlot?.reserveFrameOutboundDebit(nextHop, entityTx.data.tokenId, debit);
   accountTxs.push({ accountId: nextHop, tx: accountTx });

@@ -1461,7 +1461,7 @@ fn prepared_account_ignores_a_signed_peer_frame_before_replay_or_commit() {
     assert_eq!(ignored.accounts_root, frozen_root);
     assert!(matches!(
         ignored.applied[0].verdict,
-        AccountInputVerdict::FrozenDropped { ref event }
+        AccountInputVerdict::FrozenDropped { ref event, .. }
             if event.starts_with("🛑 Frozen account input dropped for ")
                 && event.ends_with("(height=1, txs=[direct_payment], ack=false)")
     ));

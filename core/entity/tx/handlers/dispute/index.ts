@@ -26,6 +26,7 @@ import { liveSourceOrderIds } from '../../../../extensions/cross-j/pull-binding'
 import { normalizeEntityRef } from '../../account-key';
 import { buildCrossJurisdictionBookRemovalOutput } from '../../j-events-htlc/cross-j-outputs';
 import { liveSourceOrderRoute } from '../../j-events-htlc/cross-jurisdiction-helpers';
+import { paymentsDroppedByFreeze } from '../../processing/committed-outcomes';
 import { collectDisputeEvidenceReadinessIssues } from './shared';
 import { handleDisputeStart, type DisputeStartResult } from './start';
 import { validateCrossJurisdictionDisputeRoute } from './start-admission';
@@ -231,6 +232,9 @@ export const handlePrepareDispute = async (
     account,
     storageChanges,
   );
+  const candidateEffects = paymentsDroppedByFreeze(newState.entityId, counterpartyEntityId, [
+    ...account.mempool, ...(env.accountAuthorityEntityStage?.stagedAccountTxs(counterpartyEntityId) ?? []),
+  ]);
   markAccountDisputePreparing(
     env,
     newState,
@@ -241,7 +245,7 @@ export const handlePrepareDispute = async (
     removal.remoteOrderIds,
     buildDisputeStartIntent(entityTx.data),
   );
-  return finishDisputePreparation(
+  const finished = await finishDisputePreparation(
     newState,
     account,
     counterpartyEntityId,
@@ -249,4 +253,5 @@ export const handlePrepareDispute = async (
     env,
     storageChanges,
   );
+  return { ...finished, candidateEffects: [...candidateEffects, ...(finished.candidateEffects ?? [])] };
 };

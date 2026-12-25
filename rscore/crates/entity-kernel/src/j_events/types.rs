@@ -44,5 +44,6 @@ pub struct EntityJEventIngress {
     pub queued_claims: Vec<JEventClaimQueued>,
     pub routed_entity_outputs: Vec<LocalEntityOutput>,
     pub(crate) orderbook_deltas: Vec<crate::swapbook::SameJOutputDelta>,
+    pub(crate) failed_payments: Vec<crate::EntityKernelOutput>,
     pub frame_events: Vec<EntityFrameEvent>,
 }

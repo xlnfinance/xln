@@ -216,6 +216,8 @@ pub enum AccountInputVerdict {
     /// Entity still commits the input and names it in `event`.
     FrozenDropped {
         event: String,
+        /// The same words once a dispute started: its start takes the sent frame, whose work `event` lists.
+        event_after_start: Option<String>,
     },
     /// The account is not in this engine, or its transition faulted. The
     /// runtime decides what to do; the engine never guesses.
@@ -831,22 +833,24 @@ pub(crate) fn frozen_input_verdict(
         .or(frame.map(|frame| frame.height))
         .or(refresh_height)
         .map_or_else(|| "n/a".to_string(), |height| height.to_string());
-    let acked = account.pending().filter(|_| ack_height.is_some());
-    let txs = frame
-        .map(|frame| &frame.txs)
-        .filter(|txs| !txs.is_empty())
-        .or(acked.map(|pending| &pending.frame.txs))
-        .map_or_else(String::new, |txs| {
-            let names = txs.iter().map(AccountTx::wire_name);
-            names.collect::<Vec<_>>().join(",")
-        });
     let peer = xln_rscore_protocol::hex_util::encode_hex_prefixed(&input.envelope.from_entity_id);
-    let event = format!(
-        "🛑 Frozen account input dropped for {} (height={height}, txs=[{txs}], ack={})",
-        &peer[peer.len() - 4..],
-        ack_height.is_some()
-    );
-    AccountInputVerdict::FrozenDropped { event }
+    let event = |txs: &[AccountTx]| {
+        let names = txs.iter().map(AccountTx::wire_name).collect::<Vec<_>>();
+        format!(
+            "🛑 Frozen account input dropped for {} (height={height}, txs=[{}], ack={})",
+            &peer[peer.len() - 4..],
+            names.join(","),
+            ack_height.is_some()
+        )
+    };
+    let sent = frame.map_or(&[][..], |frame| &frame.txs);
+    let acked = account
+        .pending()
+        .filter(|_| ack_height.is_some() && sent.is_empty());
+    AccountInputVerdict::FrozenDropped {
+        event: event(acked.map_or(sent, |pending| &pending.frame.txs)),
+        event_after_start: acked.map(|_| event(sent)),
+    }
 }
 
 fn standalone_dispute_verdict(outcome: StandaloneInputOutcome) -> AccountInputVerdict {

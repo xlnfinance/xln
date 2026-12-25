@@ -1905,6 +1905,27 @@ mod settlement_rejection_tests {
                 assert_wakes(&mut runtime, last_wakes, &name);
                 continue;
             }
+            let failed = applied
+                .outputs
+                .entities
+                .iter()
+                .flat_map(|output| &output.entity_events)
+                .filter_map(|event| match event {
+                    xln_rscore_entity_kernel::EntityKernelOutput::PaymentFailed {
+                        target_entity_id,
+                        amount,
+                        reason,
+                        ..
+                    } => Some(format!("{target_entity_id} {amount} {reason}")),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            let reported = expected.get("failedPayments").cloned();
+            assert_eq!(
+                serde_json::json!(failed),
+                reported.unwrap_or_else(|| serde_json::json!([])),
+                "{name}: failed payments"
+            );
             // The journal stores this hash with a checkpoint only.
             let state = crate::compute_canonical_runtime_state_hash(
                 applied.replica.state.height,

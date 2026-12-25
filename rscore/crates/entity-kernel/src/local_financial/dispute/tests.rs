@@ -260,6 +260,7 @@ impl Case {
             &mut self.outputs,
             &mut self.events,
             &mut Vec::new(),
+            &mut Vec::new(),
         )
     }
 

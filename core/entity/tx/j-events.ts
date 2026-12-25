@@ -1,4 +1,4 @@
-import { paymentsInDoubt } from './processing/committed-outcomes';
+import { paymentsDroppedByFreeze, paymentsInDoubt } from './processing/committed-outcomes';
 import { createDisputeRecorder } from './j-events-observations/dispute-record';
 import {
   buildStartedExitSwapArguments,
@@ -863,7 +863,10 @@ const initializeStartedDispute = async (
       account, callerIsLeft, ownPendingSelected, context.accountConsensusContext,
     );
   const disputeTimeout = toUnixS(Number(data.disputeTimeout));
-  candidateEffects.push(...paymentsInDoubt(newState.entityId, counterpartyId, account));
+  candidateEffects.push(
+    ...paymentsInDoubt(newState.entityId, counterpartyId, account),
+    ...paymentsDroppedByFreeze(newState.entityId, counterpartyId, account.mempool),
+  );
   await applyStartedDisputeAccountInput(context, account, entityIdNorm, senderStr, counterpartyId, data);
 
   syncJBatchEntityNonceFromEvent(newState, senderStr, entityIdNorm, data.batchNonce);

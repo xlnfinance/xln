@@ -55,6 +55,7 @@ pub(super) struct JEventContext<'a> {
     /// Outputs of the current event only: each event may ask for one broadcast.
     pub(super) outputs: Vec<LocalEntityOutput>,
     pub(super) orderbook_deltas: Vec<crate::swapbook::SameJOutputDelta>,
+    pub(super) failed_payments: Vec<crate::EntityKernelOutput>,
     pub(super) events: Vec<EntityFrameEvent>,
 }
 
@@ -1096,6 +1097,7 @@ pub(crate) fn apply_finalized_j_event_batches_in_frame(
         mutations: Vec::new(),
         outputs: Vec::new(),
         orderbook_deltas: Vec::new(),
+        failed_payments: Vec::new(),
         events: Vec::new(),
     };
     for batch in validated {
@@ -1361,6 +1363,7 @@ pub(crate) fn apply_finalized_j_event_batches_in_frame(
         queued_claims,
         routed_entity_outputs,
         orderbook_deltas: context.orderbook_deltas,
+        failed_payments: context.failed_payments,
         frame_events: context.events,
     })
 }

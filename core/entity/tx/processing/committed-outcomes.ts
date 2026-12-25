@@ -2,6 +2,7 @@ import { isHeldTrustedForward } from '../../../account/consensus/held-forward';
 import type { AccountFrame, AccountReplica, AccountTx } from '../../../types/account';
 import { collateralRequestId } from '../../../account/tx/handlers/rebalance/request-collateral';
 import type { EntityCandidateEffect, EntityState } from '../../types';
+import { refusedAccountIntentEvents } from './command-refusal';
 import { isLeftEntity } from '../../../protocol/identity/entity-id';
 
 type RuntimeEvent = Extract<EntityCandidateEffect, { kind: 'runtimeEvent' }>;
@@ -56,6 +57,16 @@ export const paymentsInDoubt = (
     data: { entityId, counterpartyId, tokenId: tx.data.tokenId, amount: tx.data.amount, accountFrameHash },
   }] : []);
 };
+
+/** Read before a dispute freezes the Account, which drops its queue. No open proposal holds these payments, so they failed. */
+export const paymentsDroppedByFreeze = (
+  entityId: string,
+  counterpartyId: string,
+  queued: readonly AccountTx[],
+): RuntimeEvent[] => refusedAccountIntentEvents(entityId, counterpartyId, {
+  failedDirectPayments: queued.flatMap(tx => tx.type === 'direct_payment' && !isHeldTrustedForward(tx)
+    ? [{ data: tx.data, reason: 'account_in_dispute' }] : []),
+});
 
 /**
  * What the other side brought into the Account: the history makes its rows from this event. A received frame is no fact

@@ -2525,7 +2525,9 @@ fn collect_immediate_cross_j_commands(
         // off, so between the two begins the next command.
         let joined = match positions.get(&target) {
             Some(position)
-                if !requires_two_frames(commands[*position].entity_txs.iter().chain(&entity_txs))? =>
+                if !requires_two_frames(
+                    commands[*position].entity_txs.iter().chain(&entity_txs),
+                )? =>
             {
                 Some(*position)
             }
@@ -2842,6 +2844,12 @@ fn enqueue_scheduled_wake(
     Ok(())
 }
 
+/// Opening an Account fails for reasons of the other side, so it shares its command with no other request.
+fn is_opening(run: &[CanonicalEntityTx]) -> bool {
+    run.first()
+        .is_some_and(|tx| tx.kind == EntityTxKind::OpenAccount)
+}
+
 /// Admission to a queue in which no request of this seat waits.
 #[cfg(test)]
 pub(super) fn append_entity_pending_work(
@@ -2899,6 +2907,8 @@ fn append_behind_requests(
                 }),
             ) if open_run
                 && repeat_dropped
+                && !is_opening(run)
+                && !is_opening(&projected)
                 && starts_individual_run(run) == starts_individual_run(&projected) =>
             {
                 run.extend(projected);

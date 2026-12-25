@@ -14,7 +14,7 @@ const WORKS: readonly Work[] = [
 /** What makes a payment wait for its funds, and what lets it go. Every second seed draws from here only. */
 const WAITS: readonly Work[] = [
   'propose', 'pays 10%', 'pays 30%', 'pays 30%', 'pays 60%', 'pays 60%', 'proposesToPay', 'paysBesideBroken', 'otherDevice', 'hubPay',
-  'reply', 'reply', 'reply', 'loseReply', 'userCredit', 'userPay', 'sourceCredit', 'openStranger', 'profile', 'dispute', 'wake',
+  'reply', 'reply', 'reply', 'loseReply', 'userCredit', 'userPay', 'sourceCredit', 'openStranger', 'profile', 'dispute', 'dispute', 'dispute', 'wake',
 ];
 
 /** mulberry32: the same seed makes the same sequence on every machine. */

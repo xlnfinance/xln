@@ -307,6 +307,8 @@ test('a direct payment ends in its own row: the own leg is signed, or the engine
   // The hub keeps its fee of a Trusted payment, and the payer sees it beside the amount.
   expect(rows.map(row => [row.amount, row.fee])).toEqual([[7n, null], [7n, { tokenId: 1, amount: 2n }]]);
   expect(rows[0]!.detail).toBe('You do not have that much free in this account. Your money stays where it was.');
+  expect(rowsOf(me, [{ txs: [pay(bob)] }, { logs: [['PaymentFailed', { ...failed, reason: 'account_in_dispute' }]] }])[0]!.detail)
+    .toBe('The account is closed for a dispute. Your money stays where it was. Pay through another account.');
   // The payee on the same device has its own record of the money.
   expect(rowsOf(bob, [{ txs: [pay(bob)] }, { logs: [['PaymentSent', sent]] }])).toEqual([]);
 });
