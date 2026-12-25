@@ -280,6 +280,17 @@ impl AccountEnvelopeMutation {
         if matches!(self, Self::PinPublicAccount) {
             view.public_pinned = true;
         }
+        // The preparation empties the queue and keeps the sent frame. Its start takes the frame too.
+        // An Account holds one settlement step at a time.
+        let waits_in_queue = view
+            .dispute
+            .as_ref()
+            .is_some_and(|dispute| dispute.queued_settlement);
+        view.settlement_transition_pending &= match self {
+            Self::ReplaceDisputeLifecycle { status, .. } => status == "active" || !waits_in_queue,
+            Self::ApplyDisputeStarted(_) | Self::ApplyDisputeFinality(_) => false,
+            _ => true,
+        };
         if let Some(dispute) = view.dispute.as_mut() {
             self.project_dispute(dispute);
         }

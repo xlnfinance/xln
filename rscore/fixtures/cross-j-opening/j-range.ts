@@ -155,6 +155,10 @@ const OWN_WORK: readonly Case[] = [
   { name: 'requests around a repeated command of another device share one number', frames: [
     { work: ['badPaymentAndCredit', 'badApprove', 'badPaymentAndCredit', 'sourceCredit'] }, wake,
   ] },
+  { name: 'a dispute frees the place of a settlement that only waits', frames: [
+    { work: ['sourceCredit'] }, { work: ['propose'] }, { work: ['dispute', 'propose'] }, wake,
+  ] },
+  { name: 'a dispute keeps the place of a settlement that was sent', frames: [{ work: ['propose'] }, { work: ['dispute', 'propose'] }, wake] },
   { name: 'a refused opening takes no dispute along', frames: [{ work: ['dispute', 'openStranger'] }, wake] },
   { name: 'work for an Account that prepares its dispute is dropped', frames: [
     { work: ['userCredit', 'dispute'] }, { work: ['sourceCredit'] }, { work: ['hubPay'] }, wake,
