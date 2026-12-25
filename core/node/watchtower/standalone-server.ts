@@ -69,10 +69,13 @@ export type StandaloneWatchtowerServer = {
   close: () => Promise<void>;
 };
 
+const PUSH_STATS_CACHE_MS = 2_000;
+
 type StandaloneWatchtowerContext = {
   options: StandaloneWatchtowerOptions;
   store: WatchtowerStore;
   pushStore: PushStore | null;
+  pushStatsCache?: { at: number; value: Awaited<ReturnType<PushStore['getStats']>> };
   pushSender: ReturnType<typeof createPushSender>;
   scheduler: IntervalSweep;
   pushScheduler: IntervalSweep;
@@ -262,7 +265,17 @@ const handleHealth = async (
 ): Promise<Response> => {
   const { store, pushStore, pushSender, scheduler, pushScheduler, feeWatch } = context;
   const stats = await store.getStats();
-  const pushStats = pushStore ? await pushStore.getStats() : null;
+  const nowMs = Date.now();
+  let pushStats: Awaited<ReturnType<PushStore['getStats']>> | null = null;
+  if (pushStore) {
+    // Cache push store full scan for 2s so /healthz polling cannot amplify load (09 P1-7).
+    if (context.pushStatsCache && nowMs - context.pushStatsCache.at < PUSH_STATS_CACHE_MS) {
+      pushStats = context.pushStatsCache.value;
+    } else {
+      pushStats = await pushStore.getStats();
+      context.pushStatsCache = { at: nowMs, value: pushStats };
+    }
+  }
   const sweepHealth = scheduler.health();
   const pushHealth = pushScheduler.health();
   const fees = feeWatch.chains();
@@ -343,19 +356,20 @@ const handleOperatorRoute = async (
   if (pathname === '/api/watchtower/sweep' && request.method === 'POST') {
     if (!operatorAllowed(context, request)) return operatorDenied(context);
     const { store, options, sweepLock } = context;
-    return withCors(await handleWatchtowerSweep(request, lookupKey => sweepLock(() => runWatchtowerSweep(store, {
+    // Never advertise wildcard CORS on authenticated operator endpoints (09 P1-2).
+    return await handleWatchtowerSweep(request, lookupKey => sweepLock(() => runWatchtowerSweep(store, {
       ...(lookupKey ? { lookupKey } : {}),
       ...(options.towerPrivateKey ? { towerPrivateKey: options.towerPrivateKey } : {}),
       ...(options.allowedRpcUrls ? { allowedRpcUrls: options.allowedRpcUrls } : {}),
-    }))));
+    })));
   }
   const receiptMatch = pathname.match(/^\/api\/watchtower\/actions\/([^/]+)$/);
   if (!receiptMatch || request.method !== 'GET') return null;
   if (!operatorAllowed(context, request)) return operatorDenied(context);
-  return withCors(await handleWatchtowerActions(
+  return await handleWatchtowerActions(
     decodeURIComponent(receiptMatch[1] || ''),
     context.store,
-  ));
+  );
 };
 
 const handlePushRoute = async (
