@@ -709,6 +709,7 @@ fn is_ack_verdict(value: &xln_rscore_batch::AccountInputVerdict) -> bool {
             | xln_rscore_batch::AccountInputVerdict::AckAccepted { .. }
             | xln_rscore_batch::AccountInputVerdict::AckStale { .. }
             | xln_rscore_batch::AccountInputVerdict::AckRejected { .. }
+            | xln_rscore_batch::AccountInputVerdict::DisputeApplied { .. }
     )
 }
 

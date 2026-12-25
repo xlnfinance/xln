@@ -68,6 +68,16 @@ pub enum StandaloneInputOutcome {
     },
 }
 
+/// The committed head that a refusal signs once more, for the ACK that our next
+/// frame carries.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SignedHead {
+    pub height: u64,
+    pub state_hash: [u8; 32],
+    pub signature: [u8; 65],
+    pub hanko: Vec<u8>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AckFramePhase {
     Ack,

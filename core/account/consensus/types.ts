@@ -102,10 +102,16 @@ export type HandleAccountInputApplied = Readonly<AccountConsensusOkEffects & {
   endedOpenings?: AccountEndedOpening[];
 }>;
 
+/** What the end of our refused frame leaves for the parent Entity. */
+export type AccountWithdrawal = Pick<
+  HandleAccountInputApplied,
+  'pendingFrameWithdrawn' | 'failedDirectPayments' | 'failedHtlcLocks' | 'refusedTransactions' | 'endedOpenings'
+>;
+
 export type HandleAccountInputRejected = Readonly<
   Pick<
     HandleAccountInputApplied,
-    'committedFrames' | 'candidateEffects' | 'timedOutHashlocks'
+    'committedFrames' | 'candidateEffects' | 'timedOutHashlocks' | keyof AccountWithdrawal
   > & {
     ok: false;
     disposition: 'rejected';
@@ -117,7 +123,7 @@ export type HandleAccountInputRejected = Readonly<
 export type HandleAccountInputDispute = Readonly<
   Pick<
     HandleAccountInputApplied,
-    'committedFrames' | 'candidateEffects' | 'timedOutHashlocks'
+    'committedFrames' | 'candidateEffects' | 'timedOutHashlocks' | keyof AccountWithdrawal
   > & {
     ok: false;
     disposition: 'dispute';

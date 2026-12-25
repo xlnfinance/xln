@@ -245,7 +245,9 @@ type WaveAckVerdict =
       events: string[];
     }
   | { kind: 'ackStale'; height: number }
-  | { kind: 'ackRejected'; reason: string };
+  | { kind: 'ackRejected'; reason: string }
+  /** Alone, or in the ACK of the peer's next frame: its proof refused our pending frame. */
+  | { kind: 'disputeApplied'; events: string[] };
 
 type WaveVerdict =
   | WaveFrameVerdict
@@ -258,7 +260,6 @@ type WaveVerdict =
    */
   | { kind: 'ackFrameApplied'; ackVerdict: WaveAckVerdict; frameVerdict: WaveFrameVerdict }
   | { kind: 'ackFrameRejected'; phase: 'ack' | 'frame'; reason: string }
-  | { kind: 'disputeApplied'; events: string[] }
   | { kind: 'disputeRejected'; reason: string }
   | { kind: 'boardHankoRefreshApplied'; events: string[] }
   | { kind: 'boardHankoRefreshRejected'; reason: string }
@@ -703,6 +704,10 @@ const decodeAckVerdict = (value: unknown, field: string): WaveAckVerdict => {
       const fields = rscoreWireTuple(row, 2, `${field}.ackRejected`);
       return { kind: 'ackRejected', reason: rscoreWireText(fields[1], `${field}.reason`) };
     }
+    case 12: {
+      const fields = rscoreWireTuple(row, 2, `${field}.disputeApplied`);
+      return { kind: 'disputeApplied', events: decodeEvents(fields[1], `${field}.disputeApplied.events`) };
+    }
     default:
       return rscoreWireDecodeFail(`${field}.tag:${tag}:ackDomain`);
   }
@@ -714,7 +719,7 @@ const decodeVerdict = (value: unknown): WaveVerdict => {
   const row = rscoreWireList(value, 'verdict');
   const tag = rscoreWireInt(row[0], 'verdict.tag');
   if ((tag >= 0 && tag <= 4) || tag === 11 || tag === 16) return decodeFrameVerdict(row, 'verdict');
-  if (tag >= 5 && tag <= 7) return decodeAckVerdict(row, 'verdict');
+  if ((tag >= 5 && tag <= 7) || tag === 12) return decodeAckVerdict(row, 'verdict');
   switch (tag) {
     case 8: {
       const fields = rscoreWireTuple(row, 2, 'verdict.failed');
@@ -740,10 +745,6 @@ const decodeVerdict = (value: unknown): WaveVerdict => {
         phase,
         reason: rscoreWireText(fields[2], 'verdict.ackFrameRejected.reason'),
       };
-    }
-    case 12: {
-      const fields = rscoreWireTuple(row, 2, 'verdict.disputeApplied');
-      return { kind: 'disputeApplied', events: decodeEvents(fields[1], 'verdict.disputeApplied.events') };
     }
     case 13: {
       const fields = rscoreWireTuple(row, 2, 'verdict.disputeRejected');
@@ -1124,6 +1125,8 @@ const ackVerdictWire = (verdict: WaveAckVerdict): RscoreWireValue => {
       return [6, verdict.height];
     case 'ackRejected':
       return [7, verdict.reason];
+    case 'disputeApplied':
+      return [12, [...verdict.events]];
   }
 };
 
@@ -1140,6 +1143,7 @@ const verdictWire = (verdict: WaveVerdict): RscoreWireValue => {
     case 'ackCommitted':
     case 'ackStale':
     case 'ackRejected':
+    case 'disputeApplied':
       return ackVerdictWire(verdict);
     case 'ackFrameApplied':
       return [
@@ -1149,8 +1153,6 @@ const verdictWire = (verdict: WaveVerdict): RscoreWireValue => {
       ];
     case 'ackFrameRejected':
       return [10, verdict.phase === 'ack' ? 0 : 1, verdict.reason];
-    case 'disputeApplied':
-      return [12, [...verdict.events]];
     case 'disputeRejected':
       return [13, verdict.reason];
     case 'boardHankoRefreshApplied':

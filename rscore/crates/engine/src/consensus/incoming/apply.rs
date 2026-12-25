@@ -27,7 +27,7 @@ use crate::{AccountExecutionContext, AccountOutput, AccountRejection, AccountTx,
 
 use super::types::{
     AccountInputEnvelope, AckFrameOutcome, AckFramePhase, BoardHankoRefreshInput, IncomingAck,
-    IncomingFrame, StandaloneInputOutcome, validate_account_input_envelope,
+    IncomingFrame, SignedHead, StandaloneInputOutcome, validate_account_input_envelope,
 };
 
 use super::deadline::{
@@ -174,6 +174,7 @@ pub enum IncomingOutcome {
         events: Vec<String>,
         proof: Box<crate::CounterpartyDispute>,
         signature: Box<[u8; 65]>,
+        head: Option<Box<SignedHead>>,
         /// The orders whose lock was in the frame, in its order. They are over.
         ended_openings: Vec<EndedOpening>,
     },
@@ -200,6 +201,11 @@ pub enum AckOutcome {
     /// accepted as a no-op because the frame is already committed.
     Accepted {
         height: u64,
+    },
+    /// That acknowledgement also refused our pending frame.
+    Withdrawn {
+        events: Vec<String>,
+        evicted_txs: Vec<AccountTx>,
     },
     /// Transport may bring an ACK after several newer frames. It names no live
     /// proposal, so nobody checks it further (TS `handleObsoleteAck`).
@@ -381,7 +387,7 @@ pub fn apply_standalone_dispute(
     {
         return Ok(StandaloneInputOutcome::Applied { events: Vec::new() });
     }
-    if let Some(withdrawn) = withdraw_refused_frame(account, &dispute, clock)? {
+    if let Some(withdrawn) = withdraw_refused_frame(account, &dispute, clock, false)? {
         return Ok(withdrawn);
     }
     // Our pending frame and a signed settlement both hold nonces chosen above
@@ -1449,19 +1455,34 @@ fn apply_incoming_ack_with_authority_mode(
         let Some(frame_hanko) = frame_hanko.filter(|hanko| !hanko.is_empty()) else {
             return Ok(ack_rejected("ACCOUNT_INPUT_ACK_HANKO_MISSING"));
         };
-        if account.counterparty_committed_frame_hanko() != Some(frame_hanko.as_slice()) {
-            return Ok(ack_rejected("ACCOUNT_INPUT_ACK_HANKO_CONFLICT"));
-        }
+        // Verified below. A peer that refused our frame may have signed this head once
+        // more, and another quorum of its board gives other bytes.
+        let own_nonce = account
+            .pending()
+            .map(|_| account.dispute().map_or(0, |own| own.nonce));
+        let stored_nonce = account
+            .counterparty_dispute()
+            .map_or(0, |stored| stored.nonce);
+        // The peer signed our head above our pending frame: it refused that frame, and
+        // its answer may be lost.
+        let refusal = dispute.as_ref().filter(|incoming| {
+            proof_by_previous != Some(true)
+                && own_nonce.is_some_and(|own| incoming.nonce > own.max(stored_nonce))
+        });
         // After a refusal we hold a newer proof of this same state. The peer's
         // next frame still carries its older ACK proof: it adds nothing and is
-        // no conflict.
-        if dispute.as_ref().is_some_and(|incoming| {
-            account.counterparty_dispute().is_none_or(|stored| {
-                let superseded = incoming.nonce < stored.nonce
-                    && incoming.proof_body_hash == stored.proof_body_hash;
-                stored != incoming && !superseded
+        // no conflict. Nor is a refusal below our own later one.
+        if refusal.is_none()
+            && dispute.as_ref().is_some_and(|incoming| {
+                account.counterparty_dispute().is_none_or(|stored| {
+                    let superseded = incoming.nonce != stored.nonce
+                        && (incoming.nonce < stored.nonce
+                            || own_nonce.is_some_and(|own| incoming.nonce <= own))
+                        && incoming.proof_body_hash == stored.proof_body_hash;
+                    stored != incoming && !superseded
+                })
             })
-        }) {
+        {
             return Ok(ack_rejected("ACCOUNT_INPUT_ACK_DISPUTE_HANKO_CONFLICT"));
         }
         if let Err(error) = verify_ack_hanko_with_authority(
@@ -1472,6 +1493,21 @@ fn apply_incoming_ack_with_authority_mode(
             clock.entity_timestamp,
         ) {
             return Ok(ack_rejected(error.to_string()));
+        }
+        // First the refusal, then the frame that counts from it.
+        if let Some(refusal) = refusal {
+            return Ok(
+                match withdraw_refused_frame(account, refusal, clock, true)? {
+                    Some(StandaloneInputOutcome::Withdrawn {
+                        events,
+                        evicted_txs,
+                    }) => AckOutcome::Withdrawn {
+                        events,
+                        evicted_txs,
+                    },
+                    _ => ack_rejected("ACCOUNT_INPUT_ACK_DISPUTE_HANKO_CONFLICT"),
+                },
+            );
         }
         return Ok(AckOutcome::Accepted { height });
     }
@@ -2573,6 +2609,7 @@ mod rc10_credit_tests {
                 entity_timestamp: 1_000,
                 finalized_j_height: 10,
             },
+            false,
         )
         .unwrap();
         let Some(super::super::types::StandaloneInputOutcome::Withdrawn { evicted_txs, .. }) =
@@ -2636,6 +2673,7 @@ mod rc10_credit_tests {
                 entity_timestamp: 100_000,
                 finalized_j_height: 10,
             },
+            false,
         )
         .unwrap();
         assert!(

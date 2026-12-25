@@ -6,16 +6,17 @@ import { describe, expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 
 import type { AccountTx } from '../../../types/account';
-import { accountOf, balance, deliver, local, type Net, openNet, propose, type Sent, START } from '../../helpers/consensus/entity-net';
+import { accountOf, balance, deliver, expectActive, local, type Net, openNet, pay, propose, type Sent, settle, START } from '../../helpers/consensus/entity-net';
 import { BINARY, proofOf, TwinHub, type TwinRoundCheck } from './twin-hub';
 
 /** First receiver clock that refuses a lending offer signed at START + 1. */
 const LATE = START + 1 + 30_001;
 
 const checkRefused: TwinRoundCheck = ({ round, replies }) => {
-  expect(round.inbound.applied.flatMap(({ verdict }) =>
-    verdict.kind === 'ackFrameApplied' && verdict.frameVerdict.kind === 'frameRefused' ? [verdict.frameVerdict.hash] : [],
-  )).toEqual(proofOf(replies).map(({ hash }) => hash));
+  expect(round.inbound.applied.flatMap(({ verdict }) => {
+    const frame = verdict.kind === 'ackFrameApplied' ? verdict.frameVerdict : verdict;
+    return frame.kind === 'frameRefused' ? [frame.hash] : [];
+  })).toEqual(proofOf(replies).map(({ hash }) => hash));
 };
 
 describe.skipIf(!existsSync(BINARY))('a Rust Hub that refuses a stale frame', () => {
@@ -49,9 +50,65 @@ describe.skipIf(!existsSync(BINARY))('a Rust Hub that refuses a stale frame', ()
       const { hub, user } = net;
       const refused = await twin.receive(await propose(net, user, hub, [fundTx(net)], START + 1), LATE, checkRefused);
       expect([refused.length, proofOf(refused).length]).toEqual([1, 1]);
-      expect(accountOf(hub, user).currentDisputeProofHanko).toBeUndefined();
+      // The next frame carries this proof, so the Hub keeps its Hanko.
+      expect(accountOf(hub, user).currentDisputeProofHanko).toBe(proofOf(refused)[0]!.hanko!);
       await settleTwin(net, twin, refused, LATE + 1);
       expect(accountOf(hub, user).state.subcontracts?.size).toBe(1);
+    }));
+
+  const routed = ({ env, payer, hub, user }: Net, amount: bigint, timestamp: number): Promise<Sent[]> => local(env, payer, [{ type: 'directPayment', data: {
+    targetEntityId: user.id, tokenId: 1, amount, senderAmount: amount, route: [payer.id, hub.id, user.id], deliveryMode: 'trusted', trustedGatewayEntityId: hub.id,
+  } }], timestamp);
+  const carried = (sent: readonly Sent[]) => sent.flatMap(({ txs }) => txs.flatMap(tx =>
+    tx.type === 'accountInput' && tx.data.kind === 'ack_frame' ? [tx.data.ack?.disputeHanko] : []));
+
+  // A Hub that proposed the head itself holds no ACK of it, and signs it once more.
+  test.each([false, true].flatMap(userIsLeft => [false, true].map(hubSignsHead => ({ userIsLeft, hubSignsHead }))))(
+    'carries its lost answer in the next frame: %p', async ({ userIsLeft, hubSignsHead }) => {
+      const net = await openNet(userIsLeft);
+      const { hub, user, env } = net;
+      if (!hubSignsHead) await settle(net, await pay(net, user, hub, 1n, START), START);
+      const twin = new TwinHub(net);
+      try {
+        await twin.open();
+        const [lost] = proofOf(await twin.receive(await propose(net, user, hub, [fundTx(net)], START + 1), LATE, checkRefused));
+        const sent = await twin.receive(await routed(net, 5n, LATE + 1), LATE + 2);
+        expect(carried(sent)).toEqual([lost]);
+        // LEFT passes over the frame of RIGHT while its own waits.
+        if (!userIsLeft) {
+          await settleTwin(net, twin, sent, LATE + 3);
+          await settleTwin(net, twin, await local(env, user, [{ type: 'chatMessage', data: { message: 'wake', timestamp: LATE + 20 } }], LATE + 20), LATE + 20);
+          expect([accountOf(hub, user).pendingFrame, accountOf(user, hub).pendingFrame]).toEqual([undefined, undefined]);
+          expect(accountOf(hub, user).state.subcontracts?.size).toBe(1);
+        }
+        expectActive(net);
+      } finally {
+        await twin.close();
+      }
+    });
+
+  test.each([{ userIsLeft: false }, { userIsLeft: true }])('takes a lost answer to its own frame out of the next frame of the user: %p', ({ userIsLeft }) =>
+    withTwin(userIsLeft, async (net, twin) => {
+      const { hub, user, env } = net;
+      // Only the user changes, so the Hub of the other engine still holds the same state.
+      const limit = async (amount: bigint, at: number) => settle(net, await local(env, user, [{ type: 'setAccountCreditPolicy', data: {
+        counterpartyEntityId: hub.id, usdCreditLimitMinor: null, tokenHardLimits: { 1: amount },
+      } }], at), at);
+      await limit(0n, START);
+      const forwarded = await twin.receive(await routed(net, 20_500n, START + 1), START + 2);
+      const own = accountOf(hub, user).pendingFrame!;
+      expect(own.accountTxs.map(tx => tx.type)).toEqual(['direct_payment']);
+      const lost = proofOf(await deliver(net, forwarded.filter(({ to }) => to === user.id), START + 3));
+      expect(lost).toHaveLength(1);
+      const next = await pay(net, user, hub, 5n, START + 4);
+      expect(carried(next)).toEqual(lost);
+      const answer = await twin.receive(next, START + 5);
+      expect(accountOf(hub, user).pendingFrame?.stateHash).not.toBe(own.stateHash);
+      expect(accountOf(hub, user).currentFrame.accountTxs.map(tx => tx.type)).toEqual(['direct_payment']);
+      await limit(1_000_000n, START + 5);
+      await settleTwin(net, twin, answer.filter(({ to }) => to === user.id), START + 6);
+      expect(accountOf(hub, user).pendingFrame).toBeUndefined();
+      expectActive(net);
     }));
 
   test.each([{ userIsLeft: false }, { userIsLeft: true }])('answers a deposit at a rate that the bank never published: %p', ({ userIsLeft }) =>

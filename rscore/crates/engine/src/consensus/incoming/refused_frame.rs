@@ -32,7 +32,7 @@ use super::apply::{IncomingOutcome, ReceiverClock, rejected};
 use super::deadline::{
     ACCOUNT_NETWORK_ALLOWANCE_MS, is_clock_refusable, is_credit_refusable, is_opening_lock,
 };
-use super::types::StandaloneInputOutcome;
+use super::types::{SignedHead, StandaloneInputOutcome};
 
 /// `REFUSED_FRAME_MIN_AGE_MS`: a refused frame younger than this by its signer's
 /// clock means that the two clocks disagree. Signing it again would be refused
@@ -154,6 +154,40 @@ pub(super) fn is_pending_below_own_proof(account: &AccountConsensus) -> bool {
     signed.is_some_and(|signed| own.is_some_and(|own| own > signed.rank()))
 }
 
+/// This answer may be lost, and our next frame counts from its nonce. So that frame
+/// carries it, in the ACK of H. When we proposed H ourselves there is no ACK yet:
+/// then we sign H once more, as TypeScript does, which may have lost that Hanko
+/// behind a dropped frame. With a frame of ours on its way there is no next one.
+/// Never sign H beside a stored ACK: H and a refused H+1 may share one Entity frame,
+/// and one hash signed twice there is a `ManifestWitnessDuplicate`.
+fn carry_refusal_in_ack(
+    account: &mut AccountConsensus,
+    identity: &SigningIdentity,
+    draft: DisputeDraft,
+) -> Result<Option<Box<SignedHead>>, StateError> {
+    let height = account.current_height();
+    let retained = account
+        .outbound_ack()
+        .filter(|ack| ack.height == height)
+        .map(|ack| (ack.frame_hash, ack.frame_hanko.clone()));
+    if let Some((frame_hash, frame_hanko)) = retained {
+        account.note_outbound_ack(height, frame_hash, frame_hanko, Some(draft));
+        return Ok(None);
+    }
+    let state_hash = account
+        .current()
+        .map(|current| current.state_hash)
+        .ok_or_else(|| StateError::TransitionFailed("ACCOUNT_REFUSAL_HEAD_MISSING".into()))?;
+    let (signature, hanko) = identity.sign_frame_with_raw(&state_hash)?;
+    account.note_outbound_ack(height, state_hash, hanko.clone(), Some(draft));
+    Ok(Some(Box::new(SignedHead {
+        height,
+        state_hash,
+        signature,
+        hanko,
+    })))
+}
+
 pub(super) fn refuse_stale_frame(
     account: &mut AccountConsensus,
     identity: &SigningIdentity,
@@ -195,14 +229,21 @@ pub(super) fn refuse_stale_frame(
         proposer_is_left: draft.proposer_is_left,
     });
     // A resent F meets our answer, or a frame we signed above it: the same answer
-    // goes out once more and nothing changes. The Hanko leaves only in that
-    // answer, so the Account keeps none for this draft.
+    // goes out once more and nothing changes. With a frame of ours pending the
+    // Hanko leaves only in that answer, so the Account keeps none for this draft.
+    let mut head = None;
     if account
         .dispute()
         .is_none_or(|own| draft.rank() > own.rank())
     {
         let next_nonce = account.next_proof_nonce().max(nonce + 1);
-        account.replace_dispute_draft(draft, next_nonce);
+        account.replace_dispute_draft(draft.clone(), next_nonce);
+        if account.pending().is_none() {
+            head = carry_refusal_in_ack(account, identity, draft)?;
+            if let Some(hanko) = &proof.hanko {
+                account.attach_locally_signed_dispute_hanko(proof.hash, hanko.clone())?;
+            }
+        }
     }
     Ok(IncomingOutcome::Refused {
         events: vec![format!(
@@ -210,6 +251,7 @@ pub(super) fn refuse_stale_frame(
         )],
         proof,
         signature: Box::new(signature),
+        head,
         ended_openings: Vec::new(),
     })
 }
@@ -243,11 +285,13 @@ fn evict_refused(account: &mut AccountConsensus) -> Option<StandaloneInputOutcom
     })
 }
 
-/// `None` when this proof does not refuse our pending frame.
+/// `None` when this proof does not refuse our pending frame. When the next frame of
+/// the peer carries it, that frame counts from this proof, so it cannot wait.
 pub(super) fn withdraw_refused_frame(
     account: &mut AccountConsensus,
     proof: &CounterpartyDispute,
     clock: ReceiverClock,
+    carried_by_frame: bool,
 ) -> Result<Option<StandaloneInputOutcome>, StateError> {
     let Some(frame) = account.pending().map(|pending| &pending.frame) else {
         return Ok(None);
@@ -288,7 +332,7 @@ pub(super) fn withdraw_refused_frame(
     }
     // Nothing resends a frame while both sides stay online, so a refused deposit does not wait.
     // It is signed again once and the second refusal drops it, so it cannot loop.
-    let waits = clock_refusable && !holds_deposit(&frame.txs) && !below_own;
+    let waits = !carried_by_frame && clock_refusable && !holds_deposit(&frame.txs) && !below_own;
     let fresh_until = frame.timestamp.saturating_add(REFUSED_FRAME_MIN_AGE_MS);
     if waits && clock.entity_timestamp < fresh_until {
         let event = format!(

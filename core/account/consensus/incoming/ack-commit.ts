@@ -11,7 +11,7 @@ import {
   storeCounterpartyDisputeHanko,
   type ValidatedCounterpartyDisputeHanko,
 } from '../dispute/hanko';
-import type { AccountCommittedFrame, AccountFailedHtlcLock, HandleAccountInputResult } from '../types';
+import type { AccountCommittedFrame, AccountFailedHtlcLock, AccountWithdrawal, HandleAccountInputResult } from '../types';
 import { accountInputApplied, rejectAccountInput } from '../result';
 import { commitAccountFrameTransition } from '../frame/commit-transition';
 import { preparedCommitKey, takePreparedProposalCommit } from '../proposal/prepared-commit';
@@ -20,13 +20,13 @@ import { assertLiveCommitMatchesFrame } from './commit-root';
 import { countOp } from '../../../support/performance/op-counters';
 import { timePerfPhase } from '../../../support/performance/profile';
 import { installCommittedAccountFrameHead } from '../frame/committed-envelope';
-import { isPendingBelowOwnProof } from './refused-frame';
+import { isPendingBelowOwnProof, withdrawRefusedFrame } from './refused-frame';
 
 const ackLog = createStructuredLogger('account.ack');
 
 export type PendingAckFrameResult =
   | { kind: 'not_applicable' }
-  | { kind: 'fallthrough' }
+  | { kind: 'fallthrough'; withdrawal?: AccountWithdrawal }
   | { kind: 'return'; result: HandleAccountInputResult };
 
 type AccountAckFrame = NonNullable<ReturnType<typeof accountInputAck>>;
@@ -45,6 +45,21 @@ type RepeatedAckMaterial =
   | { ok: true; currentHash: string; frameHanko: string }
   | { ok: false; error: string };
 
+/** The peer signed our committed head above our pending frame: it refused that frame, and its answer may be lost. */
+const refusesPendingFrame = (account: AccountReplica, dispute: ValidatedCounterpartyDisputeHanko): boolean =>
+  account.pendingFrame !== undefined && !dispute.usedPreviousBoard
+  && dispute.nonce > Math.max(Number(account.counterpartyDisputeProofNonce ?? 0), Number(account.currentDisputeProofNonce ?? 0));
+
+const withdrawalOf = ({
+  pendingFrameWithdrawn, failedDirectPayments, failedHtlcLocks, refusedTransactions, endedOpenings,
+}: AccountWithdrawal): AccountWithdrawal => ({
+  ...(pendingFrameWithdrawn ? { pendingFrameWithdrawn } : {}),
+  ...(failedDirectPayments ? { failedDirectPayments } : {}),
+  ...(failedHtlcLocks ? { failedHtlcLocks } : {}),
+  ...(refusedTransactions ? { refusedTransactions } : {}),
+  ...(endedOpenings ? { endedOpenings } : {}),
+});
+
 const repeatedAckMaterial = (
   account: AccountReplica,
   ack: AccountAckFrame,
@@ -54,15 +69,18 @@ const repeatedAckMaterial = (
   if (!currentHash || ack.frameHash.toLowerCase() !== currentHash.toLowerCase()) {
     return { ok: false, error: 'ACK current frameHash mismatch' };
   }
-  if (!ack.frameHanko || ack.frameHanko !== account.counterpartyFrameHanko) {
-    return { ok: false, error: 'ACK current Hanko conflict' };
-  }
+  // The caller verifies it. A peer that refused our frame may have signed this head once more, and
+  // another quorum of its board gives other bytes.
+  if (!ack.frameHanko) return { ok: false, error: 'ACK current Hanko missing' };
   // After a refusal we hold a newer proof of this same state. The peer's next
   // frame still carries its older ACK proof: it adds nothing and is no conflict.
+  // Nor is a refusal below our own later one.
+  const stored = Number(account.counterpartyDisputeProofNonce ?? 0);
   const superseded = dispute
-    && dispute.nonce < Number(account.counterpartyDisputeProofNonce ?? 0)
+    && dispute.nonce !== stored
+    && (dispute.nonce < stored || (account.pendingFrame !== undefined && dispute.nonce <= Number(account.currentDisputeProofNonce ?? 0)))
     && dispute.proofBodyHash.toLowerCase() === account.counterpartyDisputeProofBodyHash?.toLowerCase();
-  if (dispute && !superseded && (
+  if (dispute && !superseded && !refusesPendingFrame(account, dispute) && (
     dispute.hanko !== account.counterpartyDisputeProofHanko
     || dispute.hash.toLowerCase() !== account.counterpartyDisputeHash?.toLowerCase()
     || dispute.proofBodyHash.toLowerCase() !== account.counterpartyDisputeProofBodyHash?.toLowerCase()
@@ -73,6 +91,7 @@ const repeatedAckMaterial = (
 };
 
 const handleRepeatedCurrentAck = async (
+  context: AccountConsensusContext,
   account: AccountReplica,
   input: AccountInput,
   ack: AccountAckFrame,
@@ -104,7 +123,15 @@ const handleRepeatedCurrentAck = async (
       result: rejectAccountInput('ACCOUNT_INPUT_ACK_CERTIFICATE_INVALID', 'ACK current Hanko invalid', events),
     };
   }
-  return { kind: 'fallthrough' };
+  if (!validatedDisputeHanko || !refusesPendingFrame(account, validatedDisputeHanko)) return { kind: 'fallthrough' };
+  // First the refusal, then the frame that counts from it.
+  const withdrawn = withdrawRefusedFrame(
+    context, account, validatedDisputeHanko, securityContext.entityTimestamp, events, true,
+  );
+  return withdrawn?.ok ? { kind: 'fallthrough', withdrawal: withdrawalOf(withdrawn) } : {
+    kind: 'return',
+    result: rejectAccountInput('ACCOUNT_INPUT_ACK_CERTIFICATE_INVALID', 'ACK current dispute Hanko conflict', events),
+  };
 };
 
 const handleObsoleteAck = (
@@ -457,6 +484,7 @@ export const handlePendingAckFrame = async (
   if (obsolete) return obsolete;
   if (ack) {
     const repeated = await handleRepeatedCurrentAck(
+      context,
       account,
       input,
       ack,

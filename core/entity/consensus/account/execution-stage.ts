@@ -54,7 +54,7 @@ const inboundGenesisPolicy = (
 
 /** A refusal after a committed ACK keeps that ACK, so its input stays in the frame. */
 const isRefusedWhole = (result: HandleAccountInputResult): result is HandleAccountInputRejected =>
-  !result.ok && result.disposition === 'rejected' && (result.committedFrames?.length ?? 0) === 0;
+  !result.ok && result.disposition === 'rejected' && (result.committedFrames?.length ?? 0) === 0 && !result.pendingFrameWithdrawn;
 
 const countFrameApplyPhase = (name: string, startedAt: number): void => {
   if (!OP_COUNTERS_ENABLED) return;

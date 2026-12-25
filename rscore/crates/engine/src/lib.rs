@@ -43,7 +43,7 @@ pub use consensus::incoming::deadline::ACCOUNT_NETWORK_ALLOWANCE_MS;
 pub use consensus::incoming::refused_frame::has_signed_settlement;
 pub use consensus::incoming::types::{
     AccountInputEnvelope, AccountInputEnvelopeRejection, AckFrameOutcome, AckFramePhase,
-    BoardHankoRefreshInput, IncomingAck, IncomingFrame, StandaloneInputOutcome,
+    BoardHankoRefreshInput, IncomingAck, IncomingFrame, SignedHead, StandaloneInputOutcome,
     validate_account_input_envelope,
 };
 pub use consensus::proposal::propose::{

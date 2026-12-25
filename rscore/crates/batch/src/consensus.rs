@@ -159,6 +159,8 @@ pub enum AccountInputVerdict {
         events: Vec<String>,
         proof: Box<xln_rscore_engine::CounterpartyDispute>,
         signature: Box<[u8; 65]>,
+        /// The head that this refusal signed once more, for our next frame.
+        head: Option<Box<xln_rscore_engine::SignedHead>>,
         input: Box<AccountInput>,
         /// See `ProposalRow::ended_openings`.
         ended_openings: Vec<EndedOpening>,
@@ -606,8 +608,15 @@ pub(crate) fn response_directive(
         }
         AccountInputVerdict::AckFrameApplied { ack, frame } => {
             response_directive(account, false, frame).or_else(|| {
-                matches!(**ack, AccountInputVerdict::AckCommitted { .. })
-                    .then_some(AccountResponseObligation::NONE)
+                matches!(
+                    **ack,
+                    AccountInputVerdict::AckCommitted { .. }
+                        | AccountInputVerdict::DisputeApplied {
+                            pending_frame_withdrawn: true,
+                            ..
+                        }
+                )
+                .then_some(AccountResponseObligation::NONE)
             })
         }
         _ => None,
@@ -967,10 +976,12 @@ fn incoming_verdict(account: &AccountConsensus, outcome: IncomingOutcome) -> Acc
             events,
             proof,
             signature,
+            head,
             ended_openings,
         } => AccountInputVerdict::FrameRefused {
             events,
             signature,
+            head,
             ended_openings,
             input: Box::new(AccountInput {
                 envelope: outgoing_envelope(account),
@@ -996,6 +1007,13 @@ fn ack_verdict(outcome: AckOutcome) -> AccountInputVerdict {
             committed_frame,
         },
         AckOutcome::Accepted { height } => AccountInputVerdict::AckAccepted { height },
+        AckOutcome::Withdrawn {
+            events,
+            evicted_txs,
+        } => standalone_dispute_verdict(StandaloneInputOutcome::Withdrawn {
+            events,
+            evicted_txs,
+        }),
         AckOutcome::Stale {
             height,
             current_height,

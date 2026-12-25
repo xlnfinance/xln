@@ -577,6 +577,16 @@ describe('rscore staged wave decoder', () => {
     rejects([10, 2, 'bad phase'], 'ackFrameRejected.phase:2');
   });
 
+  test('decodes the refusal that the ACK of the next frame carries', () => {
+    const raw = rawWave();
+    requiredAt(raw[2] as RscoreWireValue[][], 0, 'ACK_FRAME_REFUSAL')[2] = [9, [12, ['withdrawn']], [4, 'frame rejected']];
+    expect(decodeWave(withParityDigest(raw)).applied[0]?.verdict).toEqual({
+      kind: 'ackFrameApplied',
+      ackVerdict: { kind: 'disputeApplied', events: ['withdrawn'] },
+      frameVerdict: { kind: 'frameRejected', reason: 'frame rejected' },
+    });
+  });
+
   test('binds both frame-ACK children into the parity digest', () => {
     const withAckFrame = (ackHeight: number, currentFrameHeight: number): RscoreWireValue[] => {
       const raw = rawWave();

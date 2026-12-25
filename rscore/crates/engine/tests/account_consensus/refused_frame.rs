@@ -132,8 +132,8 @@ fn a_stale_frame_is_withdrawn_by_the_proof_one_nonce_above_it() {
         );
         assert_eq!(fingerprint(&proposer), withdrawn);
 
-        // The peer's next message still carries its ACK proof from before the
-        // refusal. It adds nothing and is no conflict.
+        // The peer's next message carries the same refusal. It adds nothing now and
+        // is no conflict.
         let pay = payment(&receiver.entity_id, &proposer.entity_id, 5);
         let mut answered = receiver.account.clone();
         std::mem::swap(&mut answered, &mut receiver.account);
@@ -147,7 +147,7 @@ fn a_stale_frame_is_withdrawn_by_the_proof_one_nonce_above_it() {
                 .dispute
                 .map(|draft| certify_dispute(&receiver.identity, &draft)),
         };
-        assert!(ack.dispute.as_ref().expect("ACK proof").nonce < proof.nonce);
+        assert_eq!(ack.dispute.as_ref(), Some(&proof));
         let mut peer = proposer.account.clone();
         let outcome = apply_exact_incoming_ack_frame(
             &mut peer,
@@ -257,6 +257,111 @@ fn a_copy_after_the_next_commit_gets_no_second_refusal() {
             // LEFT counts above every proof of RIGHT, whatever RIGHT puts beside its frame.
             assert_eq!(refusal(outcome).nonce, known + 1);
         }
+    }
+}
+
+/// The peer's message with its next frame and the ACK that this frame carries.
+fn receive_with_ack(
+    party: &mut Party,
+    from: &Party,
+    sent: &ProposedFrame,
+    change: impl FnOnce(&mut IncomingAck),
+) -> AckFrameOutcome {
+    let ack = sent.bundled_ack.clone().expect("bundled ACK");
+    let mut ack = IncomingAck {
+        height: ack.height,
+        frame_hash: ack.frame_hash,
+        frame_hanko: Some(ack.frame_hanko),
+        dispute: ack
+            .dispute
+            .map(|draft| certify_dispute(&from.identity, &draft)),
+    };
+    change(&mut ack);
+    let envelope = envelope(&party.account, from.identity.entity_id());
+    apply_exact_incoming_ack_frame(
+        &mut party.account,
+        &party.identity,
+        &envelope,
+        ReceiverClock {
+            entity_timestamp: LATE,
+            ..CLOCK
+        },
+        ack,
+        incoming_with_dispute(sent, &from.identity),
+        &market(),
+        false,
+    )
+    .expect("ACK and frame")
+}
+
+/// The refusal is lost and the refuser signs the first step of a settlement, which
+/// counts from it. The ACK of that frame carries the refusal, so RIGHT drops its own
+/// frame first and then takes the step. LEFT proposed the head itself and signs it
+/// again; a Hanko of anything else is no ACK.
+#[test]
+fn the_next_frame_carries_a_lost_refusal() {
+    for left_proposed_head in [true, false] {
+        let (mut right, mut left) = announced(false);
+        if left_proposed_head {
+            certified_recovery_round(&mut left, &mut right, settlement_upsert());
+            assert!(left.account.outbound_ack().is_none());
+        } else {
+            certified_recovery_round(&mut right, &mut left, settlement_upsert());
+        }
+        let stale = propose(&mut right, vec![policy(2, 9)], START);
+        let stale_hash = stale.state_hash;
+        let stale = incoming_with_dispute(&stale, &right.identity);
+        let lost = refusal(receive(&mut left, &right, stale, LATE));
+        let head = left
+            .account
+            .outbound_ack()
+            .expect("ACK of the head")
+            .clone();
+        assert_eq!(
+            Some(head.frame_hash),
+            left.account.current().map(|now| now.state_hash)
+        );
+        let step = own_settlement_proof(&left);
+        let mut step = propose(&mut left, vec![step], LATE);
+
+        let before = fingerprint(&right);
+        for other in [stale_hash, [0x11; 32]] {
+            let hanko = left.identity.sign_frame(&other).expect("Hanko");
+            let outcome = receive_with_ack(&mut right, &left, &step, |ack| {
+                ack.frame_hanko = Some(hanko);
+            });
+            assert!(
+                matches!(outcome, AckFrameOutcome::Rejected { .. }),
+                "{outcome:?}"
+            );
+            assert_eq!(fingerprint(&right), before);
+        }
+
+        // The refusal stands even when the frame that carries it is rejected.
+        step.frame.timestamp = LATE + 2 * xln_rscore_engine::ACCOUNT_NETWORK_ALLOWANCE_MS;
+        let kept = right.account.clone();
+        let outcome = receive_with_ack(&mut right, &left, &step, |_| {});
+        assert!(
+            matches!(&outcome, AckFrameOutcome::Applied { ack, frame }
+                if matches!(**ack, AckOutcome::Withdrawn { .. })
+                    && matches!(**frame, IncomingOutcome::Rejected { .. })),
+            "{outcome:?}"
+        );
+        assert!(right.account.pending().is_none());
+        right.account = kept;
+        step.frame.timestamp = LATE;
+
+        let outcome = receive_with_ack(&mut right, &left, &step, |ack| {
+            assert_eq!(ack.dispute.as_ref(), Some(&lost));
+        });
+        assert!(
+            matches!(&outcome, AckFrameOutcome::Applied { ack, frame }
+                if matches!(**ack, AckOutcome::Withdrawn { .. })
+                    && matches!(**frame, IncomingOutcome::Committed { .. })),
+            "{outcome:?}"
+        );
+        assert!(right.account.pending().is_none());
+        assert_eq!(right.account.mempool(), [policy(2, 9)]);
     }
 }
 

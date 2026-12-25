@@ -1610,6 +1610,7 @@ fn collect_verdict_certification(
             events: refusal_events,
             proof,
             signature,
+            head,
             ..
         } => {
             append_status_events(events, refusal_events);
@@ -1621,6 +1622,16 @@ fn collect_verdict_certification(
             });
             let hanko = proof.hanko.clone().unwrap_or_default();
             presigned.insert(hash, PresignedManifestEntry::dispute(**signature, hanko));
+            if let Some(head) = head {
+                let hash = encode_hex_prefixed(&head.state_hash);
+                hashes.push(HashToSign {
+                    hash: hash.clone(),
+                    kind: HashType::AccountFrame,
+                    context: account_hash_context(account_id, "ack", head.height),
+                });
+                let witness = PresignedManifestEntry::account(head.signature, head.hanko.clone());
+                presigned.insert(hash, witness);
+            }
         }
         AccountInputVerdict::AckFrameApplied { ack, frame } => {
             let bundled = is_preserved_bundled_ack(ack)

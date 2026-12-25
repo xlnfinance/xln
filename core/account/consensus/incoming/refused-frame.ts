@@ -36,7 +36,7 @@ import {
 } from '../dispute/hanko';
 import { buildAccountProofBodyFromJurisdictions, getAccountStateDomain, type AccountJurisdictionView } from '../helpers';
 import { accountInputApplied, rejectAccountInput } from '../result';
-import type { AccountEndedOpening, HandleAccountInputResult } from '../types';
+import type { AccountConsensusHashToSign, AccountEndedOpening, HandleAccountInputResult } from '../types';
 import { evictRefusedPendingFrame, rollbackPendingFrame } from './collision';
 
 const settlementSteps = (frame: AccountFrame) => frame.accountTxs.flatMap(tx =>
@@ -137,6 +137,31 @@ export const isPendingBelowOwnProof = (account: AccountReplica): boolean => {
   );
 };
 
+/**
+ * This answer may be lost, and our next frame counts from its nonce. So that frame carries it, in the
+ * ACK of H. When we proposed H ourselves there is no ACK yet, and our Hanko of H may be gone behind a
+ * dropped frame: then we sign H once more. With a frame of ours on its way there is no next one.
+ * Never sign H beside a stored ACK: H and a refused H+1 may share one Entity frame, and Rust stops with
+ * `ManifestWitnessDuplicate` on one hash signed twice there.
+ */
+const carryRefusalInAck = (
+  account: AccountReplica,
+  base: Omit<Extract<AccountInput, { kind: 'ack' }>, 'kind' | 'ack'>,
+  disputeHanko: AccountDisputeHanko,
+): AccountConsensusHashToSign[] => {
+  const height = account.currentHeight;
+  const retained = account.lastOutboundAckFrame;
+  if (retained && Number(retained.height) === height) {
+    account.lastOutboundAckFrame = { ...retained, response: { ...retained.response, ack: { ...retained.response.ack, disputeHanko } } };
+    return [];
+  }
+  const frameHash = account.currentFrame.stateHash;
+  account.lastOutboundAckFrame = {
+    height, counterpartyEntityId: base.toEntityId, response: { kind: 'ack', ...base, ack: { height, frameHash, disputeHanko } },
+  };
+  return [{ hash: frameHash, type: 'accountFrame', context: `account:${base.toEntityId.slice(-8)}:ack:${height}` }];
+};
+
 export const refuseStaleFrame = (
   jurisdictions: AccountJurisdictionView,
   account: AccountReplica,
@@ -170,26 +195,28 @@ export const refuseStaleFrame = (
     nonce: Number(account.currentDisputeProofNonce ?? 0),
     proposerIsLeft: account.currentDisputeProofProposerIsLeft,
   };
+  const base = {
+    fromEntityId: account.proofHeader.fromEntity,
+    toEntityId: input.fromEntityId,
+    domain: copyAccountStateDomain(account.state.domain),
+    disputeConfig: copyAccountDisputeConfig(account.state.disputeConfig),
+    watchSeed: account.state.watchSeed,
+  };
+  const disputeHanko = { hash, proofBodyHash, proofNonce: nonce, proposerIsLeft };
+  const signHead: AccountConsensusHashToSign[] = [];
   // A resent F meets our answer, or a frame we signed above it: the same answer
   // goes out once more and nothing changes.
   if (beatsDisputeProof(draft, own)) {
     replaceLocalDisputeDraft(account, draft);
     account.proofHeader.nextProofNonce = Math.max(account.proofHeader.nextProofNonce, nonce + 1);
+    if (!account.pendingFrame) signHead.push(...carryRefusalInAck(account, base, { ...disputeHanko }));
   }
   events.push(`⏳ Refused a frame, signed the committed state again: ${reason}`);
   return accountInputApplied({
     events,
     ...(endedOpenings.length > 0 ? { endedOpenings } : {}),
-    response: {
-      kind: 'dispute',
-      fromEntityId: account.proofHeader.fromEntity,
-      toEntityId: input.fromEntityId,
-      domain: copyAccountStateDomain(account.state.domain),
-      disputeConfig: copyAccountDisputeConfig(account.state.disputeConfig),
-      watchSeed: account.state.watchSeed,
-      disputeHanko: { hash, proofBodyHash, proofNonce: nonce, proposerIsLeft },
-    },
-    hashesToSign: [{ hash, type: 'dispute', context: `account:${input.fromEntityId.slice(-8)}:refusal` }],
+    response: { kind: 'dispute', ...base, disputeHanko },
+    hashesToSign: [{ hash, type: 'dispute', context: `account:${input.fromEntityId.slice(-8)}:refusal` }, ...signHead],
   });
 };
 
@@ -223,6 +250,8 @@ export const withdrawRefusedFrame = (
   proof: ValidatedCounterpartyDisputeHanko,
   entityTimestamp: number,
   events: string[],
+  /** The next frame of the peer counts from this proof, so it cannot wait. */
+  carriedByFrame: boolean,
 ): HandleAccountInputResult | undefined => {
   const pending = account.pendingFrame;
   if (!pending) return undefined;
@@ -251,7 +280,7 @@ export const withdrawRefusedFrame = (
   ) return undefined;
   // Nothing resends a frame while both sides stay online, so a refused deposit does not wait. It is signed again once
   // and the second refusal drops it, so it cannot loop.
-  if (clockRefusable && !holdsDeposit(pending) && !belowOwn && entityTimestamp - pending.timestamp < REFUSED_FRAME_MIN_AGE_MS) {
+  if (!carriedByFrame && clockRefusable && !holdsDeposit(pending) && !belowOwn && entityTimestamp - pending.timestamp < REFUSED_FRAME_MIN_AGE_MS) {
     events.push(`⏳ Frame ${pending.height} refused while fresh: the clocks disagree, waiting for the next resend`);
     return accountInputApplied({ events });
   }

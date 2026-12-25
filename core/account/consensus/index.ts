@@ -49,6 +49,7 @@ import type {
   AccountEndedOpening,
   AccountFailedHtlcLock,
   AccountSwapOfferCreated,
+  AccountWithdrawal,
   HandleAccountInputResult,
 } from './types';
 import { createDisputeProofHashWithNonce } from '../../protocol/dispute/proof-builder';
@@ -1023,6 +1024,8 @@ type AccountInputSession = {
   timedOutHashlocks: AccountFailedHtlcLock[];
   committedFrames: AccountCommittedFrame[];
   candidateEffects: AccountOutput[];
+  /** Our frame that the peer's ACK refused, before the peer's own frame is judged. */
+  withdrawal?: AccountWithdrawal;
 };
 
 const createAccountInputSession = (
@@ -1046,6 +1049,13 @@ const createAccountInputSession = (
   candidateEffects: [],
 });
 
+/** The end of our refused frame stands, whatever becomes of the peer's own frame. That one may end openings too. */
+const withdrawnBefore = (withdrawal: AccountWithdrawal | undefined, result: HandleAccountInputResult): AccountWithdrawal => {
+  if (!withdrawal) return {};
+  const ended = [...withdrawal.endedOpenings ?? [], ...('endedOpenings' in result ? result.endedOpenings : undefined) ?? []];
+  return { ...withdrawal, ...(ended.length > 0 ? { endedOpenings: ended } : {}) };
+};
+
 const finishAccountInput = (
   session: AccountInputSession,
   result: HandleAccountInputResult,
@@ -1064,6 +1074,7 @@ const finishAccountInput = (
     ...(session.committedFrames.length > 0 ? { committedFrames: session.committedFrames } : {}),
     ...(session.timedOutHashlocks.length > 0 ? { timedOutHashlocks: session.timedOutHashlocks } : {}),
     ...(session.candidateEffects.length > 0 ? { candidateEffects: session.candidateEffects } : {}),
+    ...withdrawnBefore(session.withdrawal, result),
   };
 };
 
@@ -1116,6 +1127,7 @@ const handleAccountAckPhase = async (
     candidateEffects,
   );
   if (pending.kind === 'return') return pending;
+  if (pending.kind === 'fallthrough' && pending.withdrawal) session.withdrawal = pending.withdrawal;
   if (accountInputAck(input) && pending.kind !== 'fallthrough') {
     return { kind: 'return', result: refuseUnmatchedAck(account, input, events) };
   }
@@ -1148,7 +1160,7 @@ const handleStandaloneDispute = async (
       || (account.pendingFrame && disputeHanko.nonce <= Number(account.currentDisputeProofNonce ?? 0))
     )) return accountInputApplied({ events });
     const withdrawn = disputeHanko && withdrawRefusedFrame(
-      context, account, disputeHanko, securityContext.entityTimestamp, events,
+      context, account, disputeHanko, securityContext.entityTimestamp, events, false,
     );
     if (withdrawn) return withdrawn;
     // Our pending frame and a signed settlement both hold nonces chosen above the

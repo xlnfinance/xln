@@ -41,13 +41,21 @@ export type Sent = { to: string; txs: EntityTx[] };
 const jurisdiction = makeAnchoredJurisdiction('LateFrame', 31_337, '91', '92');
 const domain = { chainId: jurisdiction.chainId!, depositoryAddress: jurisdiction.depositoryAddress! };
 
-export const createParty = (env: RuntimeReplica, slot: string): Party => {
+/** `others` hold one share each of a board whose first seat can still sign alone: two of them are another quorum. */
+export const createParty = (env: RuntimeReplica, slot: string, others: readonly string[] = []): Party => {
   const seed = env.runtimeSeed;
   if (!seed) throw new Error('TEST_RUNTIME_SEED_REQUIRED');
   const signer = deriveSignerAddressSync(seed, slot).toLowerCase();
   registerSignerKey(env, signer, deriveSignerKeySync(seed, slot));
-  const id = generateLazyEntityId([signer], 1n).toLowerCase();
+  const board = [{ name: signer, weight: others.length > 0 ? 2 : 1 }, ...others.map(other => {
+    const name = deriveSignerAddressSync(seed, other).toLowerCase();
+    registerSignerKey(env, name, deriveSignerKeySync(seed, other));
+    return { name, weight: 1 };
+  })];
+  const threshold = BigInt(board[0]!.weight);
+  const id = generateLazyEntityId(board, threshold).toLowerCase();
   const state = makeState(id, signer, jurisdiction);
+  state.config = { ...state.config, threshold, validators: board.map(({ name }) => name), shares: Object.fromEntries(board.map(({ name, weight }) => [name, BigInt(weight)])) };
   state.timestamp = START;
   state.entityEncryptionPublicKey = provisionTestEntityEncryptionKey(env, id).publicKey;
   commitEntityFrameCandidateState(state);
@@ -137,13 +145,19 @@ export const join = async (net: Net, slot: string, peer: Party): Promise<Party> 
   return party;
 };
 
-export const openNet = async (userIsLeft: boolean, collateral?: bigint): Promise<Net> => {
+export const openNet = async (userIsLeft: boolean, collateral?: bigint, sharedHub = false): Promise<Net> => {
   const env = createEmptyEnv(`late-frame-${userIsLeft}`);
   env.state.timestamp = START;
   installJurisdictions(env, jurisdiction);
   env.infrastructure ??= {};
   env.infrastructure.observeOnlineEntityIds = ids => new Set(ids);
-  const [left, right] = ['1', '2'].map(slot => createParty(env, slot)).sort((a, b) => a.id < b.id ? -1 : 1);
+  const pair = ['1', '2'].map(slot => createParty(env, slot));
+  if (sharedHub) {
+    const hub = createParty(env, '4', ['5', '6']);
+    const user = [...pair, ...['7', '8', '9', '10', '11', '12'].map(slot => createParty(env, slot))].find(({ id }) => id < hub.id === userIsLeft);
+    pair.splice(0, 2, hub, ...(user ? [user] : []));
+  }
+  const [left, right] = pair.sort((a, b) => a.id < b.id ? -1 : 1);
   if (!left || !right) throw new Error('TEST_PARTIES_MISSING');
   const net: Net = { env, hub: userIsLeft ? right : left, user: userIsLeft ? left : right, payer: createParty(env, '3'), joined: [] };
   const { hub, user, payer } = net;

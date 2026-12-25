@@ -2,6 +2,7 @@ import type { AccountInput, AccountReplica } from '../../../../types/account';
 import type { EntityState } from '../../../types';
 import type { EntityRuntimeContext } from '../../../runtime-context';
 import type { AccountConsensusContext } from '../../../../account/consensus/context';
+import type { AccountWithdrawal } from '../../../../account/consensus/types';
 import {
   applyAccountInput,
   type AccountInputSecurityContext,
@@ -79,7 +80,7 @@ const finishCommittedAccountInput = async (
   result: Omit<Extract<Awaited<ReturnType<typeof applyAccountInput>>, { ok: true }>, 'ok'>
     | Pick<
         Extract<Awaited<ReturnType<typeof applyAccountInput>>, { disposition: 'rejected' }>,
-        'committedFrames' | 'candidateEffects' | 'timedOutHashlocks' | 'events'
+        'committedFrames' | 'candidateEffects' | 'timedOutHashlocks' | 'events' | keyof AccountWithdrawal
       >,
 ): Promise<AccountConsensusOutcome> => {
   const { env, state, input, account, counterpartyId, createdAccount, effects, options } = context;
@@ -107,9 +108,9 @@ const finishDisputedAccountInput = async (
   result: Extract<Awaited<ReturnType<typeof applyAccountInput>>, { disposition: 'dispute' }>,
 ): Promise<AccountConsensusOutcome> => {
   const { env, state, input, account, counterpartyId, createdAccount, effects } = context;
-  // Publish the certified ACK prefix through the same financial followup path
-  // before freezing its invalid successor. Never reapply its Account transactions.
-  if (result.committedFrames?.length) await finishCommittedAccountInput(context, result);
+  // Publish the certified ACK prefix, or the end of our refused frame, through the same financial followup
+  // path before freezing the invalid successor. Never reapply its Account transactions.
+  if (result.committedFrames?.length || result.pendingFrameWithdrawn) await finishCommittedAccountInput(context, result);
   const bookIntentSlot = context.options?.bookIntentSlot;
   const unsafe = await handleUnsafeAccountFrame({
     env,
@@ -137,7 +138,7 @@ const finishRejectedAccountInput = async (
   result: Extract<Awaited<ReturnType<typeof applyAccountInput>>, { disposition: 'rejected' }>,
 ): Promise<AccountConsensusOutcome> => {
   const { state, input } = context;
-  if ((result.committedFrames?.length ?? 0) > 0) {
+  if ((result.committedFrames?.length ?? 0) > 0 || result.pendingFrameWithdrawn) {
     // The event is part of the signed frame, and each engine words a bad signature its own way.
     addMessage(state, '❌ Rejected bundled account frame');
     accountHandlerLog.warn('frame.bundled_rejected', { from: shortId(input.fromEntityId), error: accountInputFailureMessage(result) });
