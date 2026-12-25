@@ -40,6 +40,18 @@ export const assertExternalEntityInputAllowed = (
     // identical input remains admissible during deterministic replay.
     return;
   }
+  // j_rebroadcast inspects validator-local jSubmitState and can only be initiated locally.
+  if (entityInput.from && (entityInput.entityTxs ?? []).some(tx => tx.type === 'j_rebroadcast')) {
+    assertRuntimeEntityIngress(
+      false,
+      'RUNTIME_J_REBROADCAST_EXTERNAL_FORBIDDEN',
+      'j_rebroadcast Entity inputs cannot be submitted by external peers',
+      {
+        entityId: entityInput.entityId,
+        from: entityInput.from,
+      },
+    );
+  }
   if (!entityInput.from || !entityInputHasCrossJurisdictionIntraRuntimeTx(entityInput)) return;
   assertRuntimeEntityIngress(
     false,
