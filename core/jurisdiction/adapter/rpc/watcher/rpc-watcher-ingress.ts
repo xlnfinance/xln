@@ -178,9 +178,11 @@ export const applyAuthenticatedWatcherRange = async (
   const currentOwners = buildTrackedExternalOwners(request.activeEnv);
   if (request.services.mode !== 'tron' && [...currentOwners.keys()].some(owner => !trackedOwners.has(owner))) return false;
   const tokenByAddress = new Map(watchedTokens.map(token => [token.address, token]));
+  const inboxEvents: JEvent[] = [];
   const scopeHash = services.mode === 'tron' ? undefined :
     watcherScopeHash(session, services, watcherReplica, watchedTokens, trackedOwners);
   const decoded = await decodeAuthenticatedWatcherEvents({
+    ...(request.services.inboxes?.active() ? { inboxEvents } : {}),
     env: request.activeEnv,
     watcherReplica: request.watcherReplica,
     logs: authenticatedIngress.logs,
@@ -248,6 +250,7 @@ export const applyAuthenticatedWatcherRange = async (
   let enqueued = false;
   try {
     enqueued = ingestAuthenticatedRange(request, decoded, authenticatedIngress, coverage);
+    if (enqueued) request.services.inboxes?.publish(depositoryAddress, request.fromBlock, request.toBlock, inboxEvents);
     return enqueued;
   } finally {
     settleSeenLogs(request.session.txCounter, enqueued);

@@ -1,5 +1,6 @@
 import { watcherLogFilters, matchesLogFilter, approvalTopic, transferTopic } from '../../../../jurisdiction/adapter/receipt/log-filters';
 import { expect, test } from 'bun:test';
+import { createEntityInboxes } from '../../../../jurisdiction/adapter/watcher/entity-inbox';
 import { RpcTransportUnavailableError } from '../../../../jurisdiction/adapter/kernel/failure';
 import { selectLogQuorum, type IndexedLogs } from '../../../../jurisdiction/adapter/receipt/log-quorum';
 import { recordValidatorJHistory } from '../../../../jurisdiction/machine/local-history';
@@ -8,6 +9,23 @@ const sender = `0x${'aa'.repeat(32)}`;
 const counterentity = `0x${'bb'.repeat(32)}`;
 const other = `0x${'cc'.repeat(32)}`;
 const depository = `0x${'dd'.repeat(20)}`;
+
+test('both dispute participants see every phase, even with no local signer', () => {
+  const stream = createEntityInboxes(1);
+  const readers = [sender, counterentity, other].map(stream.follow);
+  const phases = ['DisputeStarted', 'CounterDisputeRegistered', 'DisputeFinalized'];
+  const events = phases.map((name, logIndex) => ({
+    name, args: { sender, counterentity }, blockNumber: 14, blockHash: other, logIndex, transactionHash: sender,
+  }));
+  stream.publish(depository, 1, 14, events);
+  stream.publish(depository, 14, 14, events);
+  expect(readers.map(reader => reader.drain().entries.map(entry => entry.type))).toEqual([phases, phases, []]);
+  const bad = { ...events[0]!, args: { sender, counterentity, get details(): string { throw new Error('decode'); } } };
+  stream.publish(depository, 14, 14, [bad, events[1]!]);
+  expect(readers[0]!.drain()).toMatchObject({ dropped: 1, entries: [{ type: phases[1] }] });
+  readers.forEach(reader => reader.close());
+  expect(stream.active()).toBe(false);
+});
 
 test('a quorum may outvote an offline index but cannot mask an internal failure', async () => {
   const vote = { keys: [], hits: new Set<number>() };

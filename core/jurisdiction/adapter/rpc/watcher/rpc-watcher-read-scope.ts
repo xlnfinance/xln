@@ -52,6 +52,7 @@ export const openRpcWatcherReadScope = (
   profile: WatchProfile,
   signal: AbortSignal,
   isTransientRpcUnavailable: (error: unknown) => boolean,
+  inboxes: NonNullable<RpcWatcherServices['inboxes']>,
 ): RpcWatcherReadScope => {
   const { gatewayReceipts, ...window } = profile;
   // The mandatory canonical audit precedes resume. Pin its Gateway policy
@@ -68,6 +69,7 @@ export const openRpcWatcherReadScope = (
   return {
     close: () => provider.destroy(),
     services: {
+      inboxes,
       provider,
       mode: config.mode,
       chainId: config.chainId,

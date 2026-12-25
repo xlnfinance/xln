@@ -242,6 +242,7 @@ export interface JAdapter {
 
   // === J-Watcher integration ===
   // Starts feeding J-events back to runtime mempool. Same object handles submit + watch.
+  followEntity?(entityId: string): import('./watcher/entity-inbox').EntityInbox;
   startWatching(env: RuntimeReplica): void;
   isWatching(): boolean;
   stopWatching(): void;

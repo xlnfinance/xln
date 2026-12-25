@@ -444,6 +444,8 @@ describe('RPC J-watcher backlog drain', () => {
 
       const provider = adapter.provider as ethers.JsonRpcProvider;
       await provider.send('anvil_mine', [ethers.toQuantity(backlogBlocks)]);
+      const inbox = adapter.followEntity?.(entityId);
+      const otherInbox = adapter.followEntity?.(`0x${'ac'.repeat(32)}`);
       const receiptEvents = await adapter.debugFundReserves(entityId, TOKEN_ID, RESERVE_AMOUNT);
       const reserveEvent = receiptEvents.find(event => event.name === 'ReserveUpdated');
       expect(Number(reserveEvent?.blockNumber ?? 0)).toBeGreaterThan(backlogBlocks);
@@ -608,6 +610,12 @@ describe('RPC J-watcher backlog drain', () => {
         expect(reads.receipts).toBeLessThan(32);
         expect(replica?.jHistory?.blockHashes.size).toBeLessThan(32);
       }
+      const reserves = inbox?.drain().entries.filter(entry => entry.type === 'ReserveUpdated');
+      expect(reserves?.some(entry => entry.blockNumber === reserveEvent?.blockNumber && entry.entityId === entityId.toLowerCase())).toBe(true);
+      expect(otherInbox?.drain().entries.some(entry => entry.type === 'ReserveUpdated')).toBe(false);
+      inbox?.close();
+      otherInbox?.close();
+
       const beforeEmptyTail = await provider.send('evm_snapshot', []);
       await provider.send('anvil_mine', ['0x1']);
       const authenticatedEmptyTail = await provider.getBlockNumber();
