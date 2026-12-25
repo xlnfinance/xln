@@ -3,6 +3,7 @@ import { rm } from 'node:fs/promises';
 
 import { LIMITS } from '../../../config/constants';
 import type { Profile } from '../../../entity/profile';
+import { createGossipLayer } from '../../../runtime/envelope/gossip/layer';
 import { loadGossipProfilesFromInfraDb } from '../../../runtime/envelope/gossip-store';
 import { boardSeatEntityId } from '../../../runtime/delivery/topology/board-seat';
 import { ensureRuntimeInfrastructure } from '../../../runtime/envelope/replica-envelope';
@@ -140,6 +141,34 @@ test('strangers with open sessions cannot keep a connected newcomer out of a ful
   // Its first route is enough to open an Account, and an Account keeps the rest.
   expect(env.gossip.makeRoom(second)).toBe(false);
   expect(env.gossip.profiles.size).toBe(CAP + 1);
+}, 30_000);
+
+test('a newcomer finds room while one stranger can leave, however many needed profiles stand before it', () => {
+  const needed = 30_000;
+  const gossip = createGossipLayer({ viewReferencedEntities: () => entityId => Number(BigInt(entityId)) <= needed });
+  for (let index = 0; index < CAP; index += 1) gossip.announce(stranger(index));
+  for (let index = CAP; index < CAP + 1_000; index += 1) {
+    expect(gossip.makeRoom(stranger(index))).toBe(true);
+    gossip.announce(stranger(index));
+  }
+  expect(gossip.getProfile(stranger(0).entityId)).toBeDefined();
+  expect(gossip.getProfile(stranger(needed).entityId)).toBeUndefined();
+}, 30_000);
+
+test('a list full of needed profiles is read whole once, not for each stranger', () => {
+  let looks = 0;
+  let needed = CAP;
+  const gossip = createGossipLayer({
+    viewReferencedEntities: () => entityId => {
+      looks += 1;
+      return Number(BigInt(entityId)) <= needed;
+    },
+  });
+  for (let index = 0; index < CAP; index += 1) gossip.announce(stranger(index));
+  for (let index = CAP; index < CAP + 100; index += 1) expect(gossip.makeRoom(stranger(index))).toBe(false);
+  expect(looks).toBeLessThan(CAP + 100 * 100);
+  needed = 0;
+  expect(gossip.makeRoom(stranger(CAP))).toBe(true);
 }, 30_000);
 
 test('one Runtime brings at most 1,000 profiles, and a refused one leaves no route', async () => {

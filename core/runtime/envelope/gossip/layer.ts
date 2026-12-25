@@ -68,13 +68,15 @@ type GossipLayerOptions = {
 const normalizeRuntimeIdKey = (value: string): string =>
   String(value || '').trim().toLowerCase();
 
-type ProfileTables = Readonly<{
-  profiles: Map<string, Profile>;
+type ProfileTables = {
+  readonly profiles: Map<string, Profile>;
   /** The same profiles by Runtime. */
-  runtimeProfiles: Map<string, Map<string, Profile>>;
+  readonly runtimeProfiles: Map<string, Map<string, Profile>>;
   /** The same Entities, the one heard from longest ago first. */
-  heard: Set<string>;
-}>;
+  readonly heard: Set<string>;
+  /** The last pass read the whole list and found no room. */
+  allKept: boolean;
+};
 
 const removeProfile = ({ profiles, runtimeProfiles, heard }: ProfileTables, entityId: string): void => {
   const runtimeId = normalizeRuntimeIdKey(profiles.get(entityId)?.runtimeId ?? '');
@@ -85,12 +87,14 @@ const removeProfile = ({ profiles, runtimeProfiles, heard }: ProfileTables, enti
   heard.delete(entityId);
 };
 
-/** One pass looks at this many profiles, so a list full of kept ones costs a stranger's profile no full scan. */
 const EVICTION_WINDOW = 64;
 
-/** Drops the oldest profiles that nothing here needs, wallets before hubs. Their Runtimes announce them again. */
-const evictOldestProfiles = (tables: ProfileTables, options: GossipLayerOptions): void => {
-  const isReferenced = options.viewReferencedEntities?.() ?? (() => false);
+/** Drops from the oldest profiles that nothing here needs, wallets before hubs. Their Runtimes announce them again. */
+const evictFromWindow = (
+  tables: ProfileTables,
+  options: GossipLayerOptions,
+  isReferenced: (entityId: string) => boolean,
+): void => {
   const evict = (entityId: string): void => {
     removeProfile(tables, entityId);
     options.onEvict?.(entityId);
@@ -111,18 +115,30 @@ const evictOldestProfiles = (tables: ProfileTables, options: GossipLayerOptions)
       continue;
     }
     if (!kept) oldestHub ??= entityId;
-    // The next pass looks further.
+    // The next window looks further.
     tables.heard.delete(entityId);
     tables.heard.add(entityId);
   }
   if (wallets === 0 && oldestHub) evict(oldestHub);
 };
 
+const isFull = ({ profiles }: ProfileTables): boolean => profiles.size >= LIMITS.MAX_GOSSIP_PROFILES;
+
+/**
+ * A pass goes on until there is room, so a newcomer is refused only when nothing can leave. After such a refusal
+ * a pass reads one window: a list full of needed profiles costs a stranger's profile no full scan.
+ */
+const evictOldestProfiles = (tables: ProfileTables, options: GossipLayerOptions): void => {
+  const isReferenced = options.viewReferencedEntities?.() ?? (() => false);
+  let unread = tables.allKept ? EVICTION_WINDOW : tables.heard.size;
+  for (; unread > 0 && isFull(tables); unread -= EVICTION_WINDOW) evictFromWindow(tables, options, isReferenced);
+  tables.allKept = isFull(tables);
+};
+
 const makeRoomForProfile = (tables: ProfileTables, options: GossipLayerOptions, profile: Profile): boolean => {
   if (tables.profiles.has(profile.entityId)) return true;
-  const isFull = (): boolean => tables.profiles.size >= LIMITS.MAX_GOSSIP_PROFILES;
   const ofRuntime = tables.runtimeProfiles.get(normalizeRuntimeIdKey(profile.runtimeId))?.size ?? 0;
-  const full = isFull();
+  const full = isFull(tables);
   if (!full && ofRuntime < LIMITS.MAX_GOSSIP_PROFILES_PER_RUNTIME) return true;
   if (options.viewReferencedEntities?.()(profile.entityId)) {
     if (full) evictOldestProfiles(tables, options);
@@ -131,7 +147,7 @@ const makeRoomForProfile = (tables: ProfileTables, options: GossipLayerOptions, 
   if (ofRuntime >= LIMITS.MAX_GOSSIP_PROFILES_PER_RUNTIME) return false;
   evictOldestProfiles(tables, options);
   // A connected newcomer always gets its first route: strangers with many sessions cannot close the node to it.
-  return !isFull() || (ofRuntime === 0 && options.hasOpenSession?.(profile.runtimeId) === true);
+  return !isFull(tables) || (ofRuntime === 0 && options.hasOpenSession?.(profile.runtimeId) === true);
 };
 
 const installGossipProfile = (
@@ -187,7 +203,7 @@ export function createGossipLayer(options: GossipLayerOptions = {}): GossipLayer
   const profiles = new Map<string, Profile>();
   const jurisdictions = new Map<string, JurisdictionGossipAnnouncement>();
   const runtimeProfiles = new Map<string, Map<string, Profile>>();
-  const tables: ProfileTables = { profiles, runtimeProfiles, heard: new Set() };
+  const tables: ProfileTables = { profiles, runtimeProfiles, heard: new Set(), allKept: false };
 
   const announce = (profile: Profile): void => installGossipProfile(tables, options, profile, true);
   const restoreProfile = (profile: Profile): void => installGossipProfile(tables, options, profile, false);
