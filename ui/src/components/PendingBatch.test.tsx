@@ -128,6 +128,7 @@ test('a missing fee names the coin of the network, the amount, the reason and th
   const waits = render(1, 'batch', { failure: { ...failure, message: 'RSCORE_J_RPC:DISPUTE_FINALIZATION_AWAITING_OWN_REVEAL:swap' } });
   expect(waits).toContain('The whole J-batch waits');
   expect(waits).toContain('so its end waits');
+  expect(waits).toContain('sign again: that step then goes first');
   expect(waits).not.toContain('did not go through');
   // The contract reads the proof when the dispute ends, so the text is the same before and after the earliest end.
   const claim = (deadline: number) => renderToStaticMarkup(

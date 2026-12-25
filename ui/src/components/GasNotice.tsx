@@ -65,9 +65,9 @@ export function GasNoticeView({ read, entityId, chainId, network, paidBy, why, o
           <ErrorText message={error ?? data?.chainError ?? 'J_GAS_NETWORK_SILENT'} />
         </div>
       ) : null}
-      {failure?.message.includes('DISPUTE_FINALIZATION_AWAITING_OWN_REVEAL') ? (
+      {failure && awaitsOwnReveal(failure) ? (
         <div className="note" role="status" data-testid="batch-awaits-swap">
-          The whole J-batch waits for the end of a dispute in it.
+          The whole J-batch waits for the end of a dispute in it. If a step with a deadline waits behind it, sign again: that step then goes first.
           <ErrorText message={failure.message} />
         </div>
       ) : failure ? (
@@ -111,6 +111,10 @@ export function CrossSwapGas({ wallet, entityIds }: { wallet: WalletView; entity
     </>
   );
 }
+
+/** The end of a dispute in the J-batch waits for the result of a swap, so the network was not even asked. */
+export const awaitsOwnReveal = (failure: JGasCheck['failure'] | undefined): boolean =>
+  failure?.message.includes('DISPUTE_FINALIZATION_AWAITING_OWN_REVEAL') === true;
 
 /** The proof that pays the person on the second network did not arrive there yet. It counts until the dispute there is ended, and it is shown only until then. */
 export function FailedSwapClaimView({ claim, network }: { claim: JGasCheck['failedReveals'][number]; network: string }) {

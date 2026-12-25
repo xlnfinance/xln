@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { requestBatchSpeedUp } from '../runtime/financial/batch-fees';
 import { requireAdapter } from '../runtime/adapter';
 import { BatchFeeWarning } from './BatchFeeWarning';
-import { GasNoticeView } from './GasNotice';
+import { awaitsOwnReveal, GasNoticeView } from './GasNotice';
 import { Link } from 'react-router-dom';
 import { GasChoice, gasFee, gasOfAll, gasPickIssue, type GasPick, type GasPrice } from './GasChoice';
 import { useChainRead, useSubmission } from '../runtime/hooks';
@@ -177,6 +177,8 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 	// The network said no, for good or at every attempt, so only the person can go on: sign it again or take it away.
 	const failure = gasRead.data?.failure;
 	const refused = sentCount > 0 && Boolean(failure?.final || failure?.refused);
+	/** Signing again sends whatever has a deadline first. */
+	const isHeld = sentCount > 0 && awaitsOwnReveal(failure);
 	// Only the number of the last batch is remembered. Whether it was carried out is read from the Entity.
 	const nonce = state?.sentBatch?.entityNonce;
 	useEffect(() => {
@@ -253,15 +255,15 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 					) : gas}
 					<BatchFeeWarning read={feeRead} />
 					<div className="batch-actions">
+						{replaced || refused || isHeld ? (
+							<button type="button" className="btn sign" disabled={busy !== null || !commandReady} onClick={() => void run('sign-again')} data-testid="batch-sign-again">
+								{busy === 'sign-again' ? 'Signing…' : 'Sign again'}
+							</button>
+						) : null}
 						{replaced || refused ? (
-							<>
-								<button type="button" className="btn sign" disabled={busy !== null || !commandReady} onClick={() => void run('sign-again')} data-testid="batch-sign-again">
-									{busy === 'sign-again' ? 'Signing…' : 'Sign again'}
-								</button>
-								<button type="button" className="btn ghost" disabled={busy !== null || !commandReady} onClick={() => void run('remove-sent')} data-testid="batch-remove-sent">
-									{busy === 'remove-sent' ? 'Removing…' : 'Remove'}
-								</button>
-							</>
+							<button type="button" className="btn ghost" disabled={busy !== null || !commandReady} onClick={() => void run('remove-sent')} data-testid="batch-remove-sent">
+								{busy === 'remove-sent' ? 'Removing…' : 'Remove'}
+							</button>
 						) : (
 							<button type="button" className="btn ghost" disabled={busy !== null || !commandReady || feeRead.loading || Boolean(feeRead.error)} onClick={() => void run('rebroadcast')}>
 								{busy === 'rebroadcast' ? 'Signing…' : feeRead.data ? `Speed up · up to ${speedUpCost}` : 'Re-send'}

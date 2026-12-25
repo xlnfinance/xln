@@ -10,6 +10,7 @@ import { generateLazyEntityId } from '../../../entity/factory';
 import { createEmptyBatch } from '../../../jurisdiction/machine/batch';
 import { hashHtlcSecret } from '../../../protocol/htlc/utils';
 import { handleJAbortSentBatch } from '../../../entity/tx/handlers/j-batch/j-abort-sent-batch';
+import { nextBroadcast } from '../../../entity/tx/handlers/j-batch/j-broadcast';
 import { handleJClearBatch } from '../../../entity/tx/handlers/j-batch/j-clear-batch';
 import type { EntityState } from '../../../entity/types';
 import { applyEntityFrameWithMaterializedTestInfraContext } from '../../helpers/entity-frame';
@@ -161,4 +162,22 @@ test('a frame saves every Account it wrote, also one its handler did not name', 
   expect(applied.newState.accounts.rootHash()).not.toBe(certifiedRoot);
   // A checkpoint writes only the named Accounts. The root above is signed, so the store must hold this one.
   expect(applied.storageChanges).toContainEqual({ family: 'account', entityId: state.entityId, counterpartyId });
+});
+
+// A signed end can wait for the fill of a swap, and nothing passes it. The person signs again, and the answer goes first.
+test('an answer that waits behind a signed end leaves before it once the person signs again', async () => {
+  const { state } = signedBatch();
+  const batches = state.jBatchState!;
+  const end = batches.sentBatch!.batch.disputeFinalizations;
+  batches.sentBatch!.batch = { ...createEmptyBatch(), disputeFinalizations: end };
+  const { counterentity, initialNonce, initialProofbodyHash, finalProofbody: counterProofbody } = end[0]!;
+  batches.batch = { ...createEmptyBatch(), counterDisputes: [{
+    counterentity, initialNonce, initialProofbodyHash, counterNonce: 6, proposerIsLeft: false, counterProofbody, sig: '0x',
+  }] };
+  const aborted = await handleJAbortSentBatch(state, {
+    type: 'j_abort_sent_batch', data: { requeueToCurrent: true, reason: 'sign-again' },
+  }, createEmptyEnv('abort-answer-first'));
+  const next = nextBroadcast(aborted.newState.jBatchState!, 1_700_000_200, true)!;
+  expect([next.selected.counterDisputes.length, next.selected.disputeFinalizations.length]).toEqual([1, 0]);
+  expect(next.draft.disputeFinalizations).toHaveLength(1);
 });
