@@ -125,10 +125,15 @@ const tryHandleQueuedDisputeFinalization = (
     if (hasRefusedSentBatchOps(replica.state, replica.state.jBatchState)) {
       plan.shouldBroadcastQueuedDisputeFinalizations = true;
     }
-    retryDisputeDeadline(replica, hook, 1000);
+    const quarantined = replica.state.jBatchState?.sentBatch?.terminalFailure !== undefined;
+    // Back off quarantined sent batches (60s vs 1s) so a failed batch awaiting
+    // operator action does not spin CPU/WAL indefinitely.
+    const retryMs = quarantined ? 60_000 : 1000;
+    retryDisputeDeadline(replica, hook, retryMs);
     crontabLog.debug('dispute.deferred_sent_batch', {
       account: shortId(accountId),
-      retryMs: 1000,
+      retryMs,
+      ...(quarantined ? { quarantined: true } : {}),
     });
     return true;
   }
