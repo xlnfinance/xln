@@ -47,7 +47,7 @@ pub(super) fn committed_body(account: &AccountConsensus) -> Result<Option<[u8; 3
 
 /// A settlement Hanko in a frame or in the workspace reserves its nonce: with H
 /// signed above it the peer would settle and then dispute with the old balances.
-pub(super) fn has_signed_settlement(account: &AccountConsensus) -> Result<bool, StateError> {
+pub fn has_signed_settlement(account: &AccountConsensus) -> Result<bool, StateError> {
     let in_frame = account
         .pending()
         .is_some_and(|pending| pending.frame.txs.iter().any(is_settlement_hanko));

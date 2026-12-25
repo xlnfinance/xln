@@ -648,7 +648,7 @@ describe('pending outbound payment capacity accounting', () => {
     void signerId;
   });
 
-  test('selectProposableEntityTxs accounts for multi-hop routing fees with and without gossip profiles', async () => {
+  test('selectProposableEntityTxs counts what a payment over a hub may cost at most, with and without gossip profiles', async () => {
     const env = await createEmptyEnv();
     const { hub, target, domain, state } = setupTwoHopState(11n);
     const boardHash = await getEntityConfigBoardHash(env, state.config);
@@ -671,7 +671,7 @@ describe('pending outbound payment capacity accounting', () => {
     }];
 
     // Case A: Without gossip profiles, authorized ceiling uses maxSenderDebit (11n) > localAvail (10n) -> deferred.
-    const multiHopExactMax: EntityTx = {
+    const multiHopExactMax: Extract<EntityTx, { type: 'htlcPayment' }> = {
       type: 'htlcPayment',
       data: {
         targetEntityId: target, tokenId: 1, amount: 10n, maxSenderDebit: 11n,
@@ -699,8 +699,7 @@ describe('pending outbound payment capacity accounting', () => {
     expect(wrappedSelection.reason).toBe('LOCAL_ACCOUNT_QUEUE_CAPACITY_DEFERRED');
     expect(wrappedSelection.txs).toEqual([]);
 
-    // Case B: With live gossip profiles where quote.senderLockAmount === 10n (zero fee) and maxSenderDebit === 20n,
-    // exact quoted fee governs deferral (10n <= localAvail 10n -> selected, NOT blocked by inflated maxSenderDebit).
+    // Case B: a live profile changes nothing. A replay does not have it, and it has to select the same payments.
     const makeProfile = (entityId: string, counterpartyId: string, baseFee: bigint): Profile => ({
       entityId,
       entityEncryptionPublicKey: state.entityEncryptionPublicKey,
@@ -733,34 +732,17 @@ describe('pending outbound payment capacity accounting', () => {
         getProfile: (id: string) => profiles.get(id.toLowerCase()),
       },
     };
-    const inflatedMaxZeroFee: EntityTx = {
-      type: 'htlcPayment',
-      data: {
-        targetEntityId: target, tokenId: 1, amount: 10n, maxSenderDebit: 20n,
-        route: [boardHash, hub, target], deliveryMode: 'instant',
-      },
-    };
-    const trailingOne: EntityTx = {
-      type: 'directPayment',
-      data: { targetEntityId: hub, tokenId: 1, amount: 1n, route: [boardHash, hub], deliveryMode: 'direct' },
-    };
-    const withZeroFeeProfile = await selectProposableEntityTxs(envWithGossip, state, [inflatedMaxZeroFee, trailingOne]);
-    // Exact quote is 10n (not 20n): first fits localAvail 10n and reserves 10n, causing trailingOne to defer
-    // (committedAvail = 1n >= 1n, localAvail = 0n < 1n) — proving quote succeeded rather than falling through.
-    expect(withZeroFeeProfile.reason).toBe('LOCAL_ACCOUNT_QUEUE_CAPACITY_DEFERRED');
-    expect(withZeroFeeProfile.txs).toEqual([inflatedMaxZeroFee]);
-
-    // With baseFee = 1n -> quote.senderLockAmount === 11n > localAvail (10n) -> deferred.
-    profiles.set(hub.toLowerCase(), makeProfile(hub, target, 1n));
-    const withOneFeeProfile = await selectProposableEntityTxs(envWithGossip, state, [inflatedMaxZeroFee]);
-    expect(withOneFeeProfile.reason).toBe('LOCAL_ACCOUNT_QUEUE_CAPACITY_DEFERRED');
-    expect(withOneFeeProfile.txs).toEqual([]);
-
-    // With baseFee = 5n -> quote.senderLockAmount === 15n > committedAvail (11n) -> kept so consensus rejects it.
-    profiles.set(hub.toLowerCase(), makeProfile(hub, target, 5n));
-    const unfundableQuote = await selectProposableEntityTxs(envWithGossip, state, [inflatedMaxZeroFee]);
-    expect(unfundableQuote.reason).toBeUndefined();
-    expect(unfundableQuote.txs).toEqual([inflatedMaxZeroFee]);
+    const aboveAllFunds: EntityTx = { type: 'htlcPayment', data: { ...multiHopExactMax.data, maxSenderDebit: 20n } };
+    for (const fee of [0n, 1n, 5n]) {
+      profiles.set(hub.toLowerCase(), makeProfile(hub, target, fee));
+      const held = await selectProposableEntityTxs(envWithGossip, state, [multiHopExactMax]);
+      expect(held.reason).toBe('LOCAL_ACCOUNT_QUEUE_CAPACITY_DEFERRED');
+      expect(held.txs).toEqual([]);
+      // No ACK can free 20 of 11, so consensus judges this one now.
+      const judged = await selectProposableEntityTxs(envWithGossip, state, [aboveAllFunds]);
+      expect(judged.reason).toBeUndefined();
+      expect(judged.txs).toEqual([aboveAllFunds]);
+    }
   });
 
   test.each([true, false])(
@@ -1258,7 +1240,7 @@ describe('pending outbound payment capacity accounting', () => {
         },
       };
 
-      // Live quote is 15n (amount 10n + baseFee 5n), exceeding maxSenderDebit = 11n.
+      // The hub would ask 15n (amount 10n + baseFee 5n), but only the ceiling of 11n counts here.
       const htlcOverCeiling: EntityTx = {
         type: 'htlcPayment',
         data: {

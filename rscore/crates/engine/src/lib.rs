@@ -40,6 +40,7 @@ pub use consensus::incoming::apply::{
     apply_standalone_dispute, classify_incoming_frame_without_mutation, counterparty_refresh_epoch,
 };
 pub use consensus::incoming::deadline::ACCOUNT_NETWORK_ALLOWANCE_MS;
+pub use consensus::incoming::refused_frame::has_signed_settlement;
 pub use consensus::incoming::types::{
     AccountInputEnvelope, AccountInputEnvelopeRejection, AckFrameOutcome, AckFramePhase,
     BoardHankoRefreshInput, IncomingAck, IncomingFrame, StandaloneInputOutcome,

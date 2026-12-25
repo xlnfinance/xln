@@ -953,6 +953,105 @@ fn queued_debits(account: &AccountConsensus, requested: &[TokenId]) -> BTreeMap<
     queued
 }
 
+/// What the Paybook owes in each token, by hashlock.
+pub type OwedPayments = BTreeMap<TokenId, BTreeMap<String, BigInt>>;
+
+/// What a new payment of the owner meets in this Account.
+#[derive(Clone, Debug)]
+pub struct PaymentLane {
+    /// Neither a dispute nor a signed settlement stops the Account.
+    pub active: bool,
+    /// The time of the frame that waits for its ACK, or of the last one when only the queue waits.
+    pub waits_since: Option<u64>,
+    pub rooms: BTreeMap<TokenId, PaymentRoom>,
+}
+
+#[derive(Clone, Debug)]
+pub struct PaymentRoom {
+    pub committed: BigInt,
+    /// What the uncommitted work takes. `None`: a settlement can take everything.
+    pub queued: Option<BigInt>,
+}
+
+/// TS `localAvailableOutboundCapacity`, before the reservations of the same selection.
+fn payment_lane(
+    account: &AccountConsensus,
+    active: bool,
+    owed: OwedPayments,
+) -> Result<PaymentLane, xln_rscore_engine::StateError> {
+    let replica = account.replica();
+    let owner = replica.owner_side();
+    let locked = |hashlock: &String| {
+        replica
+            .state()
+            .htlc_lock(hashlock)
+            .is_some_and(|lock| lock.sender() == owner)
+    };
+    let pending = account.pending().map(|pending| &pending.frame);
+    let waiting = || {
+        let frame = pending.map_or(&[][..], |frame| &frame.txs[..]);
+        let queue = account.mempool().iter();
+        frame
+            .iter()
+            .chain(queue.filter(|tx| !matches!(tx, AccountTx::CrossPullLock { .. })))
+    };
+    let settles = waiting().any(|tx| matches!(tx, AccountTx::SettleTransition { .. }));
+    let rooms = owed
+        .into_iter()
+        .filter_map(|(token, owed)| {
+            let capacity = replica
+                .state()
+                .delta(token)?
+                .perspective(owner)
+                .out_capacity;
+            let uncommitted = owed
+                .iter()
+                .filter(|(hashlock, _)| !locked(hashlock))
+                .map(|(_, amount)| amount)
+                .sum::<BigInt>();
+            let mut seen = BTreeSet::new();
+            let queued = waiting()
+                .filter(|tx| match tx {
+                    AccountTx::HtlcLock(lock) => {
+                        let hashlock = lock.hashlock.as_str().to_ascii_lowercase();
+                        !owed.contains_key(&hashlock)
+                            && !locked(&hashlock)
+                            && seen.insert(("lock", hashlock))
+                    }
+                    AccountTx::SwapOffer { offer_id, .. } => {
+                        seen.insert(("offer", offer_id.to_string()))
+                    }
+                    AccountTx::SwapResolve { offer_id, .. } => {
+                        seen.insert(("resolve", offer_id.to_string()))
+                    }
+                    _ => true,
+                })
+                .filter_map(|tx| match orderbook_debit(tx, owner == Side::Left)? {
+                    OrderbookDebit::Token(id, amount) if id == u32::from(token.get()) => {
+                        Some(amount.into_owned())
+                    }
+                    _ => None,
+                })
+                .sum::<BigInt>();
+            let room = PaymentRoom {
+                committed: capacity - uncommitted,
+                queued: (!settles).then_some(queued),
+            };
+            Some((token, room))
+        })
+        .collect();
+    let waits_since = match pending {
+        Some(frame) => Some(frame.timestamp),
+        None if account.mempool().is_empty() => None,
+        None => account.current().map(|current| current.frame.timestamp),
+    };
+    Ok(PaymentLane {
+        active: active && !xln_rscore_engine::has_signed_settlement(account)?,
+        waits_since: waits_since.filter(|since| *since > 0),
+        rooms,
+    })
+}
+
 fn has_pending_htlc_lock(account: &AccountConsensus, id: &str) -> bool {
     account.pending().is_some_and(|pending| {
         pending.frame.txs.iter().any(|tx| {
@@ -2028,6 +2127,17 @@ impl ResidentConsensusEngine {
             })?
             .into_iter()
             .collect())
+    }
+
+    /// A lock that the Account holds already is no longer owed.
+    pub fn payment_lanes(
+        &mut self,
+        requests: Vec<(AccountId, OwedPayments)>,
+    ) -> Result<Vec<(AccountId, PaymentLane)>, BatchError> {
+        self.forest.read_head(requests, |id, account, owed| {
+            let active = active(account)?;
+            payment_lane(account, active, owed).map_err(|error| state_error(id, &error))
+        })
     }
 
     pub fn head_htlc_locks(

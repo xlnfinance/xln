@@ -6,11 +6,6 @@ import {
   hopTokenReservationKey,
   localAvailableOutboundCapacity,
 } from '../../../books/pay/outbound-capacity';
-import {
-  buildRoutingProfileIndex,
-  quoteHtlcPaymentRouteWithIndex,
-} from '../../../pathfinding/htlc-quote';
-import type { Profile } from '../../profile';
 import { getEntityConfigBoardHash } from '../../../hanko/signing';
 import { getCertifiedBoardNodeStore, resolveObserverCertifiedBoardRecord } from '../../../jurisdiction/machine/board-registry';
 import { selectEntityTxsWithinJRangeBudget } from '../../../jurisdiction/machine/range-budget';
@@ -261,10 +256,6 @@ export type ProposableEntityTxSelection = {
   wirePrefixMeter?: EntityFrameWirePrefixMeter;
 };
 
-type GossipProfileEnv = EntityRuntimeContext & {
-  gossip?: { getProfile?: (entityId: string) => Profile | undefined } | undefined;
-};
-
 type PaymentDebitEstimate = {
   nextHop: string;
   tokenId: number;
@@ -287,44 +278,17 @@ type TxPaymentDebitSummary = {
   hasUnfundableLeg: boolean;
 };
 
-const resolveHtlcEstimatedDebit = (
-  env: GossipProfileEnv,
-  tx: Extract<EntityTx, { type: 'htlcPayment' }>,
+/**
+ * The most that the payment may take here. The real fee of a hub comes from its live profile, which a replay does not
+ * have: it would select other payments than the journal holds, and the Runtime would not start.
+ */
+const resolveHtlcDebitCeiling = (
+  { data: { amount, maxSenderDebit, route } }: Extract<EntityTx, { type: 'htlcPayment' }>,
 ): bigint | 'unfundable' | undefined => {
-  const { amount, maxSenderDebit, route, tokenId } = tx.data;
   if (typeof amount !== 'bigint' || amount <= 0n) return undefined;
   if (typeof maxSenderDebit === 'bigint' && maxSenderDebit < amount) return 'unfundable';
   if (!Array.isArray(route) || route.length < 2) return undefined;
-  if (route.length === 2) return amount;
-  const ceilingDebit = typeof maxSenderDebit === 'bigint' && maxSenderDebit >= amount ? maxSenderDebit : amount;
-  const gossip = env.gossip;
-  if (typeof gossip?.getProfile !== 'function') return ceilingDebit;
-  const profilesById = new Map<string, Profile>();
-  for (const hopId of route) {
-    if (typeof hopId !== 'string' || !hopId) return undefined;
-    const normalizedHop = hopId.toLowerCase();
-    if (profilesById.has(normalizedHop)) continue;
-    let profile: Profile | undefined;
-    try {
-      profile = gossip.getProfile(normalizedHop);
-    } catch {
-      return ceilingDebit;
-    }
-    if (!profile) return ceilingDebit;
-    profilesById.set(normalizedHop, profile);
-  }
-  try {
-    const quote = quoteHtlcPaymentRouteWithIndex(
-      buildRoutingProfileIndex([...profilesById.values()]),
-      route.map(hopId => hopId.toLowerCase()),
-      tokenId,
-      amount,
-    );
-    if (typeof maxSenderDebit === 'bigint' && quote.senderLockAmount > maxSenderDebit) return 'unfundable';
-    return quote.senderLockAmount;
-  } catch {
-    return 'unfundable';
-  }
+  return route.length === 2 || typeof maxSenderDebit !== 'bigint' ? amount : maxSenderDebit;
 };
 
 const addPaymentDebit = (
@@ -349,7 +313,6 @@ const commandAuthorLaneKey = (tx: EntityTx): string | null =>
     : null;
 
 const collectLeafPaymentDebit = (
-  env: GossipProfileEnv,
   tx: EntityTx,
   summary: TxPaymentDebitSummary,
 ): void => {
@@ -365,7 +328,7 @@ const collectLeafPaymentDebit = (
   if (tx.type === 'htlcPayment') {
     const nextHop = tx.data.route?.[1];
     if (typeof nextHop !== 'string' || !nextHop) return;
-    const amount = resolveHtlcEstimatedDebit(env, tx);
+    const amount = resolveHtlcDebitCeiling(tx);
     if (amount === 'unfundable') {
       summary.hasUnfundableLeg = true;
       return;
@@ -374,12 +337,11 @@ const collectLeafPaymentDebit = (
     return;
   }
   for (const nested of nestedEntityTxs(tx)) {
-    collectLeafPaymentDebit(env, nested, summary);
+    collectLeafPaymentDebit(nested, summary);
   }
 };
 
 const collectTxPaymentDebits = (
-  env: GossipProfileEnv,
   effectiveTxs: readonly EntityTx[],
 ): TxPaymentDebitSummary => {
   const summary: TxPaymentDebitSummary = {
@@ -387,7 +349,7 @@ const collectTxPaymentDebits = (
     hasUnfundableLeg: false,
   };
   for (const effective of effectiveTxs) {
-    collectLeafPaymentDebit(env, effective, summary);
+    collectLeafPaymentDebit(effective, summary);
   }
   return summary;
 };
@@ -553,7 +515,7 @@ const deferPaymentsBlockedByLocalAccountQueues = (
       continue;
     }
     const effectiveTxs = expandCandidateWithStagedVotes(state, tx, stagedProposalVotes);
-    const { totals, hasUnfundableLeg } = collectTxPaymentDebits(env, effectiveTxs);
+    const { totals, hasUnfundableLeg } = collectTxPaymentDebits(effectiveTxs);
     if (totals.size === 0 || hasUnfundableLeg) {
       selected.push(tx);
       recordSelectedVote(state, tx, stagedProposalVotes);

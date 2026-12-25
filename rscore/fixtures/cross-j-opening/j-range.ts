@@ -31,6 +31,7 @@ import { computeProfileHash, signProfileRuntimeRoute } from '../../../core/entit
 import { buildQuorumHanko } from '../../../core/hanko/signing';
 import { getTestAccountForWrite, makeAccount, openWritableEntityAccounts } from '../../../core/__tests__/helpers/cross-j';
 import { advanceEntityCommandNonce, prepareLocallyAuthoredEntityTxs } from '../../../core/entity/command';
+import { buildCollectiveEntityProposalTx } from '../../../core/entity/auth/authorization';
 import { initCrontab } from '../../../core/entity/scheduler';
 import type { EntityState } from '../../../core/entity/types';
 import type { EntityTx } from '../../../core/types/entity-tx';
@@ -52,8 +53,9 @@ export type Work = 'open' | 'credit' | 'wake' | 'sourceCredit' | 'propose' | 'ap
   | 'loseReply' | 'userCreditAlone' | 'userResend' | 'replyWithForged' | 'oldFrames' | 'impossibleLocks' | 'copiedHashlock' | 'badApprove'
   | 'strangers' | 'oldAck' | 'futureAck' | 'wrongAckHeight' | 'openStranger' | 'copiedAck' | 'sealedLocks' | 'signedBadRoot' | 'copiedSeal' | `pay with ${string}`
   | 'forgedSavings' | 'forgedLock' | 'contradictoryLocks' | 'forgedLockAndPayment' | 'forgedNine' | 'forgedBurst' | 'forgedCancelAndPayment' | 'forgedRivals' | 'forgedLater' | 'badPaymentAndCredit'
-  | 'userApproveBelow' | 'userApproveAbove';
-type Frame = Readonly<{ scans?: Partial<Record<Hub, Scan>>; work: readonly Work[] }>;
+  | 'userApproveBelow' | 'userApproveAbove' | `pays ${number}%` | 'proposesToPay';
+/** `later`: how many ms after the frame before it. */
+type Frame = Readonly<{ scans?: Partial<Record<Hub, Scan>>; later?: number; work: readonly Work[] }>;
 export type Case = Readonly<{
   name: string;
   /** Both Hubs certified J height 1 before, so every frame of theirs owes a certificate. */
@@ -159,6 +161,13 @@ const OWN_WORK: readonly Case[] = [
     { work: ['sourceCredit'] }, { work: ['propose'] }, { work: ['dispute', 'propose'] }, wake,
   ] },
   { name: 'a dispute keeps the place of a settlement that was sent', frames: [{ work: ['propose'] }, { work: ['dispute', 'propose'] }, wake] },
+  { name: 'a payment waits for the ACK that frees its funds', frames: [{ work: ['propose'] }, { work: ['pays 10%', 'profile'] }, { work: ['reply'] }, { work: ['reply'] }] },
+  { name: 'a payment that waited for an ACK is refused when the funds are gone', frames: [{ work: ['pays 60%'] }, { work: ['pays 50%'] }, { work: ['reply'] }, wake] },
+  { name: 'a payment waits five seconds for a silent peer', frames: [{ work: ['propose'] }, { work: ['pays 10%'] }, { later: 4_999, ...wake }, { later: 1, ...wake }] },
+  { name: 'a payment does not wait beside a credit of its author', frames: [{ work: ['propose'] }, { work: ['pays 10%', 'sourceCredit'] }] },
+  { name: 'a payment does not wait beside a dispute of its author', frames: [{ work: ['propose'] }, { work: ['pays 10%', 'dispute'] }, wake] },
+  { name: 'only the first of two payments fits beside an open one', frames: [{ work: ['pays 30%'] }, { work: ['pays 60%', 'openStranger', 'pays 20%', 'profile'] }, { work: ['reply'] }, wake] },
+  { name: 'a payment inside a decided proposal waits too', frames: [{ work: ['propose'] }, { work: ['proposesToPay'] }, { work: ['reply'] }, wake] },
   { name: 'a refused opening takes no dispute along', frames: [{ work: ['dispute', 'openStranger'] }, wake] },
   { name: 'work for an Account that prepares its dispute is dropped', frames: [
     { work: ['userCredit', 'dispute'] }, { work: ['sourceCredit'] }, { work: ['hubPay'] }, wake,
@@ -371,6 +380,10 @@ const buildWork = (hub: FixtureRuntime, user: FixtureRuntime, targetUser: string
   const userSigner = [...user.env.state.eReplicas.values()].find(replica => replica.entityId === sourceUser)!.signerId;
   const workspaceHash = () => source().accounts.get(sourceUser)!.state.settlementWorkspace!.workspaceHash;
   const credit = (counterpartyEntityId: string): EntityTx => ({ type: 'extendCredit', data: { counterpartyEntityId, tokenId: 1, amount: 7n } });
+  const funds = deriveDelta(source().accounts.get(sourceUser)!.state.deltas.get(1)!, hub.sourceEntityId < sourceUser).outCapacity;
+  const sends = (amount: bigint): EntityTx => ({ type: 'directPayment', data: {
+    targetEntityId: sourceUser, tokenId: 1, amount, route: [hub.sourceEntityId, sourceUser], deliveryMode: 'direct',
+  } });
   const transfer = (amount: bigint): EntityTx => ({ type: 'r2r', data: { toEntityId: sourceUser, tokenId: 1, amount } });
   const approve = (counterpartyEntityId: string): EntityTx => ({ type: 'settle_approve', data: { counterpartyEntityId, workspaceHash: workspaceHash() } });
   // Only a page that the peer has signed can be disputed. The cooldown keeps the start itself out of these frames.
@@ -394,6 +407,7 @@ const buildWork = (hub: FixtureRuntime, user: FixtureRuntime, targetUser: string
     accounts: new Map([[hub.sourceEntityId, makeAccount(targetUser, hub.sourceEntityId, source().config.jurisdiction)]]),
   }] as const;
   return async (kind: Work, sentTo: (entityId: string) => readonly RoutedEntityInput[]): Promise<RoutedEntityInput[]> => {
+    if (kind.startsWith('pays ')) return sourceHub(sends(funds * BigInt(parseInt(kind.slice('pays '.length), 10)) / 100n));
     if (kind.startsWith('pay with ')) return signAgain(user, hubState(user, sourceUser), await pay(), frame => {
       for (const tx of frame.accountTxs) {
         if (tx.type === 'htlc_lock') tx.data.envelope = sealFor(source(), sourceUser, tx.data, PAYMENT_SECRET, kind.slice('pay with '.length));
@@ -481,9 +495,10 @@ const buildWork = (hub: FixtureRuntime, user: FixtureRuntime, targetUser: string
         } });
         return sourceHub(payment, sign(advanceEntityCommandNonce(source(), payment.data), credit(sourceUser)));
       }
-      case 'hubPay': return sourceHub({ type: 'directPayment', data: {
-        targetEntityId: sourceUser, tokenId: 1, amount: 1n, route: [hub.sourceEntityId, sourceUser], deliveryMode: 'direct',
-      } });
+      case 'hubPay': return sourceHub(sends(1n));
+      case 'proposesToPay': return sourceHub(...prepareLocallyAuthoredEntityTxs(hub.env, source(), hub.sourceSignerId, [
+        buildCollectiveEntityProposalTx(hub.sourceSignerId, [sends(funds / 10n)]),
+      ]));
       case 'dispute': return sourceHub(dispute(sourceUser));
       case 'profile': return sourceHub({ type: 'profile-update', data: { profile: { entityId: hub.sourceEntityId, bio: 'hub' } } });
       case 'resend':
@@ -648,6 +663,7 @@ export const runCase = async (row: Case, watch?: (hub: FixtureRuntime) => () => 
   const waiting: Frame[] = [...row.frames];
   for (let frame = waiting.shift(); frame; frame = waiting.shift()) {
     const runtimeTxs = (['source', 'target'] as const).flatMap(side => frame.scans?.[side] ? [observe(hub, side, frame.scans[side])] : []);
+    hub.env.state.timestamp += frame.later ?? 0;
     const heightBefore = hub.env.state.height;
     beginRuntimeParityEvidence(hub.env);
     const written = new Map<string, RuntimeOverlayRecord>();
@@ -655,7 +671,7 @@ export const runCase = async (row: Case, watch?: (hub: FixtureRuntime) => () => 
     const entityInputs = [];
     for (const kind of frame.work) entityInputs.push(...await work(kind, sentTo));
     // The Runtime loop wakes for every due deadline. Rust gets no such input live: it finds the same wake itself.
-    entityInputs.push(...createDueScheduledWakeInputs(hub.env, TIMESTAMP));
+    entityInputs.push(...createDueScheduledWakeInputs(hub.env, hub.env.state.timestamp));
     let refusedAttempts = 0;
     // What a peer costs the Hub. A refused command of its own owner goes another way in each engine.
     const stopCounting = registerStructuredLogSink(({ message, txType }) => {
@@ -671,7 +687,9 @@ export const runCase = async (row: Case, watch?: (hub: FixtureRuntime) => () => 
     frames.push({
       // A wake that found nothing to do writes no Runtime frame.
       ...(hub.env.state.height === heightBefore ? { idle: true } : {}),
+      ...(frame.later ? { timestamp: hub.env.state.timestamp } : {}),
       refusedAttempts,
+      ...(process.env['DUMP'] ? { dump: entityFrames.map(({ link }) => ({ events: link.frame.events, txs: link.frame.txs, state: link.frame.stateRoot })) } : {}), // TEMP
       runtimeTxs,
       canonicalEntityInputs: result.appliedRuntimeInput.entityInputs,
       ...(result.appliedRuntimeInput.failedEntityProposals ? { failedEntityProposals: result.appliedRuntimeInput.failedEntityProposals } : {}),
@@ -692,7 +710,7 @@ export const runCase = async (row: Case, watch?: (hub: FixtureRuntime) => () => 
     });
     settleScheduledWakeIndex(hub.env);
     if (frames.length > row.frames.length + 5) throw new Error('FIXTURE_WAKE_NEVER_SETTLES');
-    if (waiting.length === 0 && (getNextScheduledWakeTimestamp(hub.env) ?? Infinity) <= TIMESTAMP) waiting.push({ work: [] });
+    if (waiting.length === 0 && (getNextScheduledWakeTimestamp(hub.env) ?? Infinity) <= hub.env.state.timestamp) waiting.push({ work: [] });
   }
   watched?.();
   const users = initial.user.entities.map(({ entityId, signerId }) => ({ entityId, signerId }));

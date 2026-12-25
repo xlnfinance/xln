@@ -52,6 +52,7 @@ mod account_runs;
 mod cross_j_commit_phase;
 mod cross_j_pairs;
 mod failed_attempts;
+mod payment_hold;
 #[cfg(test)]
 pub(crate) use failed_attempts::REFUSED_ATTEMPTS;
 pub(super) mod input_merge;
@@ -4679,6 +4680,28 @@ fn apply_entity_group(
             )?;
         }
         drop_stale_commands(&slot, &mut commit_phase_work)?;
+        let held = payment_hold::hold_payments_behind_account_queues(
+            &mut slot,
+            frame.timestamp,
+            &mut commit_phase_work,
+        )?;
+        // A frame for payments that wait would be empty.
+        if held
+            && commit_phase_work.selected.is_empty()
+            && !super::has_account_work(
+                &slot.state,
+                &mut slot.replica,
+                &cross_j_opening_sibling_views,
+                frame.timestamp,
+            )?
+        {
+            slot.replica.entity_mempool = commit_phase_work.into_remaining();
+            return Ok(AppliedEntityGroup::without_frame(
+                slot,
+                synthetic_input,
+                apply_profile,
+            ));
+        }
         defer_rows_of_credit_policy_changes(
             &slot.state.entity,
             local_author.as_deref(),

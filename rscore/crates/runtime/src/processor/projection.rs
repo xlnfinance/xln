@@ -1558,9 +1558,10 @@ mod settlement_rejection_tests {
 
     fn replay_frame<'a>(
         contexts: impl IntoIterator<Item = (&'a String, &'a Value)>,
+        timestamp: u64,
     ) -> crate::RuntimeFrameContext {
         let mut frame = crate::RuntimeFrameContext {
-            timestamp: 10_000,
+            timestamp,
             entity_contexts: BTreeMap::new(),
             failed_entity_proposals: Vec::new(),
         };
@@ -1604,11 +1605,11 @@ mod settlement_rejection_tests {
         }
     }
 
-    fn idle_pass(runtime: crate::RuntimeReplica, name: &str) {
+    fn idle_pass(runtime: crate::RuntimeReplica, timestamp: u64, name: &str) {
         let idle = crate::RuntimeLiveInput {
             runtime_txs: Vec::new(),
             entity_inputs: Vec::new(),
-            timestamp: 10_000,
+            timestamp,
         };
         let passed = crate::apply_runtime_live(
             runtime,
@@ -1767,7 +1768,9 @@ mod settlement_rejection_tests {
             },
         );
         let mut last_wakes = &Value::Null;
+        let mut now = 10_000;
         for expected in case["frames"].as_array().unwrap() {
+            now = expected["timestamp"].as_u64().unwrap_or(now);
             let runtime_txs = expected["runtimeTxs"].as_array().unwrap().iter().map(|tx| {
                 crate::RuntimeTx::ObserveJRange(
                     crate::j_watcher::decode_observe_j_range(&tx["data"]).expect("observation"),
@@ -1800,7 +1803,7 @@ mod settlement_rejection_tests {
                 .collect::<BTreeMap<_, _>>();
             crate::machine::REFUSED_ATTEMPTS.set(0);
             let applied = if exact_replay {
-                let mut frame = replay_frame(&contexts);
+                let mut frame = replay_frame(&contexts, now);
                 let failed = expected["failedEntityProposals"].as_array();
                 frame.failed_entity_proposals = failed
                     .into_iter()
@@ -1821,7 +1824,7 @@ mod settlement_rejection_tests {
                     crate::RuntimeLiveInput {
                         runtime_txs: runtime_txs.collect(),
                         entity_inputs,
-                        timestamp: 10_000,
+                        timestamp: now,
                     },
                     &mut infra,
                 )
@@ -1913,7 +1916,7 @@ mod settlement_rejection_tests {
         }
         // Before the last frame a Hub may still owe its range.
         if !exact_replay && last_wakes.as_array().is_some_and(Vec::is_empty) {
-            idle_pass(runtime, &name);
+            idle_pass(runtime, now, &name);
         }
     }
 
@@ -1940,7 +1943,7 @@ mod settlement_rejection_tests {
             .expect("unique height contexts");
         // One per certified frame; a failed attempt leaves none.
         assert_eq!(contexts.len(), if reject_last { 2 } else { 3 });
-        let frame = replay_frame(&contexts);
+        let frame = replay_frame(&contexts, 10_000);
         let replay = crate::apply_runtime(
             separated_attempts(reject_last).0,
             crate::RuntimeInput {

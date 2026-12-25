@@ -129,6 +129,16 @@ impl<'a> Deciders<'a> {
         }
     }
 
+    pub(super) fn effective_kinds<'w>(&self, work: &'w EntityPendingWork) -> Vec<&'w str>
+    where
+        'a: 'w,
+    {
+        self.effective_txs(work)
+            .into_iter()
+            .map(|(kind, _)| kind)
+            .collect()
+    }
+
     fn share(&self, signer: &str) -> Option<u16> {
         let signer = signer.trim().to_lowercase();
         self.config.shares.get(&signer).copied()
