@@ -239,6 +239,41 @@ before incompatible writes or consensus activation. Afterwards stop and repair f
 challenges and ordinary Board example remain classical. PQ account guardians and future consensus
 signatures require independent end-to-end work. A signature also cannot make faulty code correct.
 
+## Start your own network
+
+Anybody can start a network of the same kind with their own authorities and use it in xln as an own
+jurisdiction. The scripts, the client, the gas rules and the contracts are those of our testnet.
+Build the client once as [below](xlnc-soft-mainnet.md#reproduce) and set `JAVA_HOME` and `XLNC_BESU_BIN`.
+
+```sh
+bun run jurisdiction:new acme --chain-id 3913370042 --validators 4
+bun run jurisdiction show acme            # authorities, last block, configuration
+bun run jurisdiction stop acme            # start brings it back
+bun run jurisdiction add-authority acme   # a new key, admitted and voted in by the present ones
+bun run jurisdiction test-tokens acme     # test USDC, WETH and USDT of the network's own operator
+```
+
+`jurisdiction:new` makes the keys and the genesis, starts the authorities, deploys the contracts,
+checks their code and prints the configuration entry. With 30-second blocks this takes several minutes.
+`--block-seconds 1` suits a trial, `--currency` names the native coin and `--port` moves the network
+to other local ports. The files are in `~/.xln/networks/<name>`, or in `$XLN_HOME/networks/<name>`.
+The keys there are readable only by the owner and are never printed. Back up that directory: whoever
+holds `wallet.key` holds the genesis balance and the Foundation of this network.
+
+To use the network, set `XLN_JURISDICTIONS_PATH` to the `jurisdictions.json` in that directory, or copy
+the printed entry into the configuration of a hub or into the wallet's form for a new network.
+
+- **The id is from 3913370000 to 3913379999.** The id tells a wallet to check the signatures of the
+  authorities on every block. An id that the configuration or another network here has is refused.
+- **Four authorities are the first useful number.** One of four may be down. With one to three, none may.
+- **All authorities run on this machine.** The nodes listen on loopback only, as on our testnet.
+  Authorities on other machines need an agreed address, firewall and key ceremony first.
+- **The coins have no value that xln assumes.** Test money buttons stay off for an own network.
+- XLNC itself keeps its four pinned authorities. `add-authority` refuses it.
+
+`bun run jurisdiction:proof` runs this whole life with a new name: it imports the printed entry, opens
+an Account, pays with money locked on the network, adds a fifth authority and stops everything.
+
 ## Reproduce on a dedicated test host
 
 Use the repository root with installed dependencies, Bun 1.4.3, JDK 21 and the shared stand free.

@@ -8,7 +8,7 @@ cd "$(dirname "$0")/../.."
 run="$out/core/jurisdiction/adapter/stack-manager"
 art="$out/jurisdictions/artifacts"
 mkdir -p "$run" "$art"
-for task in tools/xlnc/{devnet,deploy,reserve-payments/tokens,reserve-payments/reserve-payments,reserve-payments/credit,governance/operator-set,sync/load,sync/catch-up}; do
+for task in tools/xlnc/{devnet,jurisdiction,deploy,reserve-payments/tokens,reserve-payments/reserve-payments,reserve-payments/credit,governance/operator-set,sync/load,sync/catch-up}; do
   bun build --no-env-file --target=bun --external=classic-level --external=secp256k1 --outfile="$run/${task##*/}.js" "$task.ts"
 done
 cp tools/xlnc/sync/day.sh "$run/"
