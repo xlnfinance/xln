@@ -2,12 +2,14 @@ import { heapSize } from 'bun:jsc';
 import { expect, test } from 'bun:test';
 import { ethers } from 'ethers';
 
+import { sealCommittedAccountValue } from '../../account/state/commitment/value-seal';
 import { getEntityFrameTxByteBudgetError } from '../../entity/consensus/frame';
 import { decodeHankoEnvelope, encodeHankoEnvelope, packHankoSignatures, recoverHankoSignatures } from '../../hanko/codec';
 import { HTLC_OPAQUE_CIPHERTEXT_VERSION, primeDecryptedOpaqueHtlcLayer } from '../../protocol/htlc/multi-recipient';
 import { txFingerprint } from '../../protocol/state/tx-multiset';
 import { MEMO_GENERATION_BYTES, RecencyMemo } from '../../support/collections/recency-memo';
 import type { EntityTx } from '../../types/entity-tx';
+import { makeAccount } from '../helpers/cross-j';
 
 const id = (value: number): string => `0x${value.toString(16).padStart(64, '0')}`;
 const heapMiB = (): number => {
@@ -74,4 +76,8 @@ test('a recovered signature takes less than a kilobyte', () => {
   const count = 4_000;
   const grown = grownBy(count, index => { recoverHankoSignatures(id(index), packed); });
   expect(grown * 1024 / count).toBeLessThan(1);
+});
+
+test('Accounts that newer ones replaced do not fill the memo of sealed values', () => {
+  expect(grownBy(12_000, index => { sealCommittedAccountValue(makeAccount(id(1), id(index + 1))); })).toBeLessThanOrEqual(LIMIT_MIB);
 });

@@ -34,7 +34,7 @@ const requirePersistentCollections = (state: AccountState): void => {
 // whole subtree is frozen). A committed Account keeps most of its graph from
 // the previous commit; re-walking it on every put was ~40 us per Account.
 // Generation ≈ the top-level objects replaced across a few hub frames.
-const sealedGraphs = new RecencySet<object>(65_536);
+const sealedGraphs = new RecencySet<object>(32_768);
 
 const describeSealPath = (trail: readonly (string | object)[]): string =>
   trail.filter((part): part is string => typeof part === 'string').join('.');
