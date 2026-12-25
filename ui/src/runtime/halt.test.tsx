@@ -115,9 +115,9 @@ test('a halt, an ended access, a failed lock and a refused registration read as 
     // The key of a page that shows a remote node has an end; the page says so and how to go on.
     Object.assign(useApp.getInitialState(), { commandReadyReason: 'adapter-access-ended' });
     const ended = renderToStaticMarkup(<MemoryRouter><RuntimeCommandGate /></MemoryRouter>);
-    expect(ended).toContain('Open the wallet again with xlnfinance');
+    expect(ended).toContain('In your terminal, type the line that started this node.');
     expect(ended).not.toContain('adapter-access-ended');
-    expect(new WalletCommandsPausedError('adapter-access-ended').message).toContain('Open the wallet again with xlnfinance');
+    expect(new WalletCommandsPausedError('adapter-access-ended').message).toContain('In your terminal, type the line that started this node.');
 
     const locked: Error = await adapter.lockEmbeddedRuntime().then(() => { throw new Error('LOCK_MUST_FAIL'); }, error => error);
     expect(locked.message).toContain('Reload this page before opening it again.');

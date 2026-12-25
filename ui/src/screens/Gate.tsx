@@ -54,7 +54,7 @@ import {
 import { walletErrorParts } from '@xln/frontend/lib/utils/ui/walletError';
 import { isValidMnemonic, runtimeIdForSeed } from '../runtime/keys';
 import { connectRemote, disconnectAdapter, getAdapter, requireAdapter } from '../runtime/adapter';
-import { consumeLocalPairingLink, hasLocalPairingDaemon, hasLocalPairingLink, isLocalWalletOrigin, readLaunchStage, stripLocalPairingLink } from '../runtime/local-pairing';
+import { OPEN_AGAIN, consumeLocalPairingLink, hasLocalPairingDaemon, hasLocalPairingLink, isLocalWalletOrigin, readLaunchStage, stripLocalPairingLink } from '../runtime/local-pairing';
 import type { RuntimeAdapterEntitySummary } from '@xln/core/node/api/public/runtime-module';
 import { Loading } from '../components/Loading';
 import { BrowserSafety } from '../components/NetworkMenu';
@@ -297,7 +297,7 @@ export function Gate() {
         setBusyStep(null);
         if (hasDaemon) {
           setMode('paired');
-          setError('Open the wallet again with xlnfinance to connect to this node.');
+          setError(OPEN_AGAIN);
           return;
         }
         setMode(startMode(location.state));
@@ -467,7 +467,7 @@ export function Gate() {
     void run(async signal => {
       const adapter = pairedAdapter.current;
       if (!setup || !adapter || adapter !== getAdapter() || adapter.status !== 'connected')
-        throw new Error('The local node disconnected. Open the wallet again with xlnfinance.');
+        throw new Error(`The local node disconnected. ${OPEN_AGAIN}`);
       if (work) {
         show('Creating your keys on this node', signal);
         await deriveNodeOwner(adapter, draft.name, draft.passphrase, work, signal, setProgress);
@@ -1006,7 +1006,7 @@ export function Gate() {
                     return;
                   }
                   setRemoteEntities(null);
-                  setError('The local node disconnected. Open the wallet again with xlnfinance.');
+                  setError(`The local node disconnected. ${OPEN_AGAIN}`);
                 }}
               >
                 <span className="gate-card-icon">
@@ -1032,7 +1032,7 @@ export function Gate() {
               pairedAdapter.current = null;
               setRemoteEntities(null);
               if (isLocalWalletOrigin(new URL(window.location.href))) {
-                setError('Open the wallet again with xlnfinance to connect to this node.');
+                setError(OPEN_AGAIN);
               } else {
                 autoResumedRef.current = true;
                 switchMode('landing');

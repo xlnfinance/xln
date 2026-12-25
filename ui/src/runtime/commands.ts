@@ -7,6 +7,7 @@ import {
 import { isRuntimeCommandJournalUnlocked } from '@xln/frontend/lib/stores/commands/runtimeCommandJournalKeyring';
 import { waitForObservedRemoteCommand } from '@xln/frontend/lib/stores/commands/remote-command-observation';
 import { getAdapter, getEmbeddedEnv, requireAdapter } from './adapter';
+import { OPEN_AGAIN } from './local-pairing';
 
 /** The j-catchup fence admits only chain joins (Runtime isJCatchupBootstrapInput). */
 const isBootstrapOnlyInput = (input: RuntimeInput): boolean =>
@@ -29,7 +30,7 @@ export function haltSentence(): string {
 /** A page opens another wallet's node with a key that has an end. The page cannot renew it. */
 export const ACCESS_ENDED = 'adapter-access-ended';
 export const accessEndedSentence = (): string =>
-  'The access of this page to your node has ended, so what you see here is no longer current. Your node keeps running and your money is safe. Open the wallet again with xlnfinance, or import a new access link from your node.';
+  `The access of this page to your node has ended, so what you see here is no longer current. Your node keeps running and your money is safe. ${OPEN_AGAIN} Or import a new access link from your node.`;
 
 /** A command refused before dispatch; `code` keeps the Runtime readiness reason. */
 export class WalletCommandsPausedError extends Error {

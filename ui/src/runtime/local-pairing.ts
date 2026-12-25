@@ -52,6 +52,9 @@ export function readLaunchStage(url: URL): LaunchStage | null {
   return stage === 'create' || stage === 'formation' ? stage : null;
 }
 
+/** Names no command: the site gives a long line and a short name for it, and the page cannot know which one was typed. */
+export const OPEN_AGAIN = 'In your terminal, type the line that started this node. It opens the wallet again.';
+
 export function readLocalPairingToken(url: URL): string {
   if (!isLocalWalletOrigin(url) || url.pathname !== '/ui/') {
     throw new Error('Open the wallet from the local xlnfinance launcher to pair it.');
@@ -60,7 +63,7 @@ export function readLocalPairingToken(url: URL): string {
   const token = fragment.get(PAIR_PARAM);
   const stage = readLaunchStage(url);
   if (url.search || [...fragment.keys()].length !== (stage ? 2 : 1) || !token || !/^[A-Za-z0-9_-]{43}$/.test(token)) {
-    throw new Error('This pairing link is invalid. Open the wallet again with xlnfinance.');
+    throw new Error(`This pairing link is invalid. ${OPEN_AGAIN}`);
   }
   return token;
 }
@@ -90,8 +93,8 @@ export async function consumeLocalPairingLink(url: URL): Promise<{ wsUrl: string
   });
   if (!response.ok) {
     throw new Error(response.status === 401
-      ? 'This pairing link has expired or already been used. Open the wallet again with xlnfinance.'
-      : `The local node could not pair the wallet (HTTP ${response.status}). Open it again with xlnfinance.`);
+      ? `This pairing link has expired or already been used. ${OPEN_AGAIN}`
+      : `The local node could not pair the wallet (HTTP ${response.status}). ${OPEN_AGAIN}`);
   }
   return readLocalPairingManifest(url, await response.json());
 }
