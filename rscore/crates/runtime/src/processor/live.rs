@@ -123,6 +123,7 @@ struct LiveJWatcher {
     depository_text: String,
     poll_interval: Duration,
     next_poll: Instant,
+    retry_after: Duration,
     pending_scan: Option<PendingJScan>,
     reference_recovery: Option<(u64, Option<u64>)>,
     startup_target: u64,
@@ -135,6 +136,16 @@ struct PendingJScan {
     scanned_through: u64,
     tip_hash: [u8; 32],
     headers: Vec<FinalizedJHeader>,
+}
+
+impl LiveJWatcher {
+    fn retry_later(&mut self, error: &crate::j_watcher::JWatcherError) {
+        self.config.max_blocks_per_poll = (self.config.max_blocks_per_poll / 2).max(1);
+        self.retry_after =
+            (self.retry_after * 2).clamp(Duration::from_secs(1), Duration::from_secs(30));
+        self.next_poll = Instant::now() + self.retry_after;
+        eprintln!("J_WATCHER_RETRY:{}:{error}", self.jurisdiction_ref);
+    }
 }
 
 impl ResidentRuntimeService {
@@ -526,12 +537,21 @@ impl ResidentRuntimeService {
                 } else {
                     None
                 };
-                let rewind = crate::j_watcher::reconcile_recovery_frontier(
+                let rewind = match crate::j_watcher::reconcile_recovery_frontier(
                     &watcher.rpc,
                     &watcher.cursor,
                     frontier,
-                )
-                .map_err(|error| ResidentRuntimeServiceError::JWatcher(error.to_string()))?;
+                ) {
+                    Ok(rewind) => rewind,
+                    Err(error) if error.is_transient() => {
+                        watcher.retry_later(&error);
+                        self.j_watchers.push_back(watcher);
+                        continue;
+                    }
+                    Err(error) => {
+                        return Err(ResidentRuntimeServiceError::JWatcher(error.to_string()));
+                    }
+                };
                 if let Some((height, hash)) = rewind {
                     self.pending_runtime_txs
                         .push_back(RuntimeTx::RewindJHistory(crate::RewindJHistory {
@@ -569,12 +589,8 @@ impl ResidentRuntimeService {
                         watcher.cursor = cursor;
                         watcher.reference_recovery = None;
                     }
-                    Err(crate::j_watcher::JWatcherError::RangeChanged(height)) => {
-                        eprintln!(
-                            "J_DISPUTE_REFERENCE_RETRY:{}:{height}",
-                            watcher.depository_text
-                        );
-                        watcher.next_poll = Instant::now() + watcher.poll_interval;
+                    Err(error) if error.is_transient() => {
+                        watcher.retry_later(&error);
                         self.j_watchers.push_back(watcher);
                         continue;
                     }
@@ -693,17 +709,17 @@ impl ResidentRuntimeService {
             }
             let poll = match poll_finalized_j_events(&watcher.rpc, &watcher.config, &watcher.cursor)
             {
-                Err(crate::j_watcher::JWatcherError::DisputeReferenceUnavailable(reason)) => {
-                    eprintln!(
-                        "J_DISPUTE_REFERENCE_RETRY:{}:{reason}",
-                        watcher.depository_text
-                    );
+                Err(error) if error.is_transient() => {
+                    watcher.retry_later(&error);
                     self.j_watchers.push_back(watcher);
                     continue;
                 }
                 result => result
                     .map_err(|error| ResidentRuntimeServiceError::JWatcher(error.to_string()))?,
             };
+            watcher.retry_after = Duration::ZERO;
+            watcher.config.max_blocks_per_poll =
+                (watcher.config.max_blocks_per_poll * 2).min(J_WATCHER_MAX_BLOCKS_PER_POLL);
             watcher.authenticated_through = poll.cursor.scanned_through;
             if poll.cursor == watcher.cursor {
                 self.j_watchers.push_back(watcher);
@@ -2325,6 +2341,7 @@ fn live_j_watchers(
             depository_text: depository_text.to_ascii_lowercase(),
             poll_interval: Duration::from_millis(block_delay.ceil().min(u64::MAX as f64) as u64),
             next_poll: Instant::now(),
+            retry_after: Duration::ZERO,
             pending_scan: None,
             reference_recovery: Some((
                 durable_watcher_cursor_height(replica, chain_id, &depository_text)?,

@@ -287,3 +287,20 @@ pub enum JWatcherError {
     #[error("J_WATCHER_ACCOUNT:{0}")]
     Account(String),
 }
+
+impl JWatcherError {
+    /// The node failed, fell behind or changed its mind while it was read: the same range is read again. Everything
+    /// else contradicts committed history or the contracts and stops the Runtime.
+    pub(crate) fn is_transient(&self) -> bool {
+        matches!(
+            self,
+            Self::Rpc(_)
+                | Self::RpcResponse(_)
+                | Self::BlockMissing(_)
+                | Self::ReceiptMissing(_)
+                | Self::ParentMismatch(_)
+                | Self::RangeChanged(_)
+                | Self::DisputeReferenceUnavailable(_)
+        )
+    }
+}

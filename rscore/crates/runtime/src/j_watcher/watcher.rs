@@ -119,13 +119,14 @@ pub(crate) fn recover_dispute_references(
         block_hash: read_initial_watcher_anchor(rpc, from - 1)?,
         dispute_references: result.dispute_references,
     };
-    for start in (from..=anchor.scanned_through).step_by(256) {
+    let limit = config.max_blocks_per_poll.min(256);
+    for start in (from..=anchor.scanned_through).step_by(limit as usize) {
         cursor = read_and_authenticate_range(
             rpc,
             &recovery_config,
             &cursor,
             start,
-            anchor.scanned_through.min(start + 255),
+            anchor.scanned_through.min(start + limit - 1),
             false,
         )?
         .cursor;
