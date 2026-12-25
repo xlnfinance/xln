@@ -8,5 +8,5 @@ export const XLN_EXTENSION_ORIGIN = 'chrome-extension://oiclokgelgpkhkenpkfncnje
 export function siteOrigin(): string {
   const shell: unknown = Reflect.get(globalThis, 'xlnExtension');
   if (shell && typeof shell === 'object' && 'site' in shell && typeof shell.site === 'string') return shell.site;
-  return window.location.origin;
+  return typeof window !== 'undefined' && window.location ? window.location.origin : '';
 }

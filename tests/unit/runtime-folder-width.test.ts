@@ -7,6 +7,7 @@ import {
   collectFolderWidths,
   evaluateFolderWidths,
   FOLDER_WIDTH_DEBT,
+  MAX_DIRECT_SOURCE_FILES,
 } from '../../core/scripts/checks/architecture/check-folder-width';
 
 const temporaryRoots: string[] = [];
@@ -29,10 +30,11 @@ afterEach(() => {
 });
 
 describe('repository source folder-width invariant', () => {
-  test('allows ten direct source files and rejects the eleventh', () => {
-    expect(evaluateFolderWidths([{ path: 'core/ten', files: 10 }], {})).toEqual([]);
-    expect(evaluateFolderWidths([{ path: 'core/eleven', files: 11 }], {})).toEqual([
-      'FOLDER_TOO_WIDE core/eleven:11 > 10',
+  test('allows MAX_DIRECT_SOURCE_FILES direct source files and rejects one more', () => {
+    const max = MAX_DIRECT_SOURCE_FILES;
+    expect(evaluateFolderWidths([{ path: 'core/ten', files: max }], {})).toEqual([]);
+    expect(evaluateFolderWidths([{ path: 'core/eleven', files: max + 1 }], {})).toEqual([
+      `FOLDER_TOO_WIDE core/eleven:${max + 1} > ${max}`,
     ]);
   });
 
@@ -51,31 +53,36 @@ describe('repository source folder-width invariant', () => {
   });
 
   test('counts nested directories independently and does not exempt fixtures', () => {
+    const over = MAX_DIRECT_SOURCE_FILES + 1;
     const root = makeRoot();
     addTypeScriptFiles(root, 2);
-    addTypeScriptFiles(join(root, 'fixtures'), 11);
+    addTypeScriptFiles(join(root, 'fixtures'), over);
     expect(collectFolderWidths(root)).toEqual([
       { path: '.', files: 2 },
-      { path: 'fixtures', files: 11 },
+      { path: 'fixtures', files: over },
     ]);
     expect(evaluateFolderWidths(collectFolderWidths(root), {})).toEqual([
-      'FOLDER_TOO_WIDE fixtures:11 > 10',
+      `FOLDER_TOO_WIDE fixtures:${over} > ${MAX_DIRECT_SOURCE_FILES}`,
     ]);
   });
 
   test('requires debt to match exactly and rejects stale allowances', () => {
-    expect(evaluateFolderWidths([{ path: 'core/debt', files: 12 }], { 'core/debt': 12 })).toEqual([]);
-    expect(evaluateFolderWidths([{ path: 'core/debt', files: 13 }], { 'core/debt': 12 })).toEqual([
-      'FOLDER_WIDTH_DEBT_CHANGED core/debt:13 != 12',
+    const max = MAX_DIRECT_SOURCE_FILES;
+    const over2 = max + 2;
+    const over3 = max + 3;
+    const over1 = max + 1;
+    expect(evaluateFolderWidths([{ path: 'core/debt', files: over2 }], { 'core/debt': over2 })).toEqual([]);
+    expect(evaluateFolderWidths([{ path: 'core/debt', files: over3 }], { 'core/debt': over2 })).toEqual([
+      `FOLDER_WIDTH_DEBT_CHANGED core/debt:${over3} != ${over2}`,
     ]);
-    expect(evaluateFolderWidths([{ path: 'core/debt', files: 11 }], { 'core/debt': 12 })).toEqual([
-      'FOLDER_WIDTH_DEBT_CHANGED core/debt:11 != 12',
+    expect(evaluateFolderWidths([{ path: 'core/debt', files: over1 }], { 'core/debt': over2 })).toEqual([
+      `FOLDER_WIDTH_DEBT_CHANGED core/debt:${over1} != ${over2}`,
     ]);
-    expect(evaluateFolderWidths([{ path: 'core/debt', files: 10 }], { 'core/debt': 12 })).toEqual([
-      'STALE_FOLDER_WIDTH_DEBT core/debt:10 <= 10',
+    expect(evaluateFolderWidths([{ path: 'core/debt', files: max }], { 'core/debt': over2 })).toEqual([
+      `STALE_FOLDER_WIDTH_DEBT core/debt:${max} <= ${max}`,
     ]);
-    expect(evaluateFolderWidths([], { 'core/debt': 12 })).toEqual([
-      'STALE_FOLDER_WIDTH_DEBT core/debt:missing allowance=12',
+    expect(evaluateFolderWidths([], { 'core/debt': over2 })).toEqual([
+      `STALE_FOLDER_WIDTH_DEBT core/debt:missing allowance=${over2}`,
     ]);
   });
 
@@ -119,7 +126,7 @@ describe('repository source folder-width invariant', () => {
     expect(evaluateFolderWidths(widths, FOLDER_WIDTH_DEBT)).toEqual([]);
     // The gate table is the single source of truth: every folder above the
     // maximum must be a declared allowance and every allowance must still bind.
-    expect(widths.filter(entry => entry.files > 10).map(entry => entry.path).sort()).toEqual(
+    expect(widths.filter(entry => entry.files > MAX_DIRECT_SOURCE_FILES).map(entry => entry.path).sort()).toEqual(
       Object.keys(FOLDER_WIDTH_DEBT).sort(),
     );
   });
