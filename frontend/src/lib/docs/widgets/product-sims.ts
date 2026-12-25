@@ -1,28 +1,32 @@
 import { el, fmtUsd, makeRangeControl, setStat, svgEl } from './dom.ts';
 
 export function buildHashLadderSimulator(): HTMLElement {
-  const dSource = 1000;
-  const legMargin = 86_400;
-  const dTarget = dSource + legMargin;
+  const sTarget = 1000;
+  const sSource = 1000;
+  const sourceWindowSec = 86_400; // Source reveal cutoff: S_source + 1d
+  const targetWindowSec = 259_200; // Target finalization window: S_target + 3d
+  const eSource = sSource + sourceWindowSec;
+  const carryFrom = Math.min(eSource, sTarget + 172_800 + 300);
+  const eTarget = sTarget + targetWindowSec;
   const targetNotional = 2000;
   let rho = 39321; // ~60% (0x9999)
-  let targetPortSec = 28_600;
+  let revealTimeSec = 28_600;
 
   const root = el('figure', 'xln-sim-widget');
   root.setAttribute('data-sim-kind', 'hashladder-crossj');
 
   const head = el('div', 'xln-sim-head');
   head.append(
-    el('span', 'xln-sim-kicker', 'HASHLADDER.SOL & DEADLINES.TS · 4-NIBBLE WITNESS & 86,400S CROSS-J MARGIN'),
-    el('span', 'xln-sim-formula', 'D_target = D_source + 86,400 s · reveal_i = H^(15 − d_i)(base_i)'),
+    el('span', 'xln-sim-kicker', 'HASHLADDER.SOL & CLAUSEEVALUATOR.SOL · 4-NIBBLE WITNESS & DISPUTE-RELATIVE CLOCKS'),
+    el('span', 'xln-sim-formula', 'E_source = S_source + 86,400 s · E_target = S_target + 259,200 s · Target query = ∞'),
   );
 
   const presetBar = el('div', 'xln-sim-presets');
   const presets = [
-    { label: 'ρ = 0x9999 (60% · Port @ 28,600s)', r: 0x9999, t: 28_600 },
+    { label: 'ρ = 0x9999 (60% · Reveal @ 28,600s)', r: 0x9999, t: 28_600 },
     { label: 'ρ = 0xffff (100% Fast-Path · 1 Hash)', r: 0xffff, t: 23_080 },
-    { label: 'Exact Boundary t = D_target (87,400s · Valid)', r: 0x8000, t: 87_400 },
-    { label: 'Late Target Port t = D_target + 1 (87,401s → 0)', r: 0x8000, t: 87_401 },
+    { label: 'Source Cutoff t = E_source (87,400s · Valid)', r: 0x8000, t: eSource },
+    { label: 'After Source Cutoff t = E_source + 1 (87,401s · Target Still Open)', r: 0x8000, t: eSource + 1 },
   ];
 
   const svgWrap = el('div', 'xln-sim-svg-wrap');
@@ -44,8 +48,8 @@ export function buildHashLadderSimulator(): HTMLElement {
   const dSrcLine = svgEl('line', { x1: '60', y1: '82', x2: '60', y2: '126', stroke: '#fafafa', 'stroke-width': '1.5' });
   const dTgtLine = svgEl('line', { x1: '540', y1: '82', x2: '540', y2: '126', stroke: '#fafafa', 'stroke-width': '1.5' });
   const portMarker = svgEl('line', { x1: '213', y1: '78', x2: '213', y2: '130', stroke: '#ffffff', 'stroke-width': '2.5' });
-  const lSrc = svgEl('text', { x: '60', y: '75', fill: '#d4d4d8', 'font-size': '10', 'font-family': 'ui-monospace, monospace', 'text-anchor': 'middle' }, 'D_src=1000s');
-  const lTgt = svgEl('text', { x: '540', y: '75', fill: '#d4d4d8', 'font-size': '10', 'font-family': 'ui-monospace, monospace', 'text-anchor': 'middle' }, 'D_tgt=87400s (+86400s)');
+  const lSrc = svgEl('text', { x: '60', y: '75', fill: '#d4d4d8', 'font-size': '10', 'font-family': 'ui-monospace, monospace', 'text-anchor': 'middle' }, 'S=1000s');
+  const lTgt = svgEl('text', { x: '540', y: '75', fill: '#d4d4d8', 'font-size': '10', 'font-family': 'ui-monospace, monospace', 'text-anchor': 'middle' }, 'E_src=87400s (+1d) · E_tgt=260200s (+3d)');
   const lCaption = svgEl('text', { x: '340', y: '150', fill: '#e4e4e7', 'font-size': '11', 'font-family': 'ui-monospace, monospace', 'text-anchor': 'middle' });
 
   svg.append(timelineTrack, marginBand, finalityBand, dSrcLine, dTgtLine, portMarker, lSrc, lTgt, lCaption);
@@ -53,7 +57,7 @@ export function buildHashLadderSimulator(): HTMLElement {
 
   const controls = el('div', 'xln-sim-controls is-two');
   const cRho = makeRangeControl('Revealed Ratio ρ (uint16)', 1, 65535, 1, rho, (v) => `0x${v.toString(16).padStart(4, '0')} (${v})`, (v) => { rho = v; render(); });
-  const cTime = makeRangeControl('Target Inclusion Timestamp t', 1000, 94_600, 1, targetPortSec, (v) => `${v} s`, (v) => { targetPortSec = v; render(); });
+  const cTime = makeRangeControl('Source Reveal Timestamp t', 1000, 94_600, 1, revealTimeSec, (v) => `${v} s`, (v) => { revealTimeSec = v; render(); });
   controls.append(cRho.wrap, cTime.wrap);
 
   const readouts = el('div', 'xln-sim-readouts');
@@ -63,8 +67,8 @@ export function buildHashLadderSimulator(): HTMLElement {
   function render(): void {
     cRho.input.value = String(rho);
     cRho.valSpan.textContent = `0x${rho.toString(16).padStart(4, '0')} (${((rho / 65535) * 100).toFixed(2)}%)`;
-    cTime.input.value = String(targetPortSec);
-    cTime.valSpan.textContent = `${targetPortSec} s`;
+    cTime.input.value = String(revealTimeSec);
+    cTime.valSpan.textContent = `${revealTimeSec} s`;
 
     const digits = [(rho >> 12) & 0xf, (rho >> 8) & 0xf, (rho >> 4) & 0xf, rho & 0xf];
     const isFull = rho === 65535;
@@ -81,28 +85,28 @@ export function buildHashLadderSimulator(): HTMLElement {
       }
     }
 
-    const px = Math.min(644, Math.max(28, 60 + ((targetPortSec - dSource) / legMargin) * 480));
+    const px = Math.min(644, Math.max(28, 60 + ((revealTimeSec - sSource) / sourceWindowSec) * 480));
     portMarker.setAttribute('x1', px.toFixed(1));
     portMarker.setAttribute('x2', px.toFixed(1));
-    const timely = targetPortSec <= dTarget;
-    portMarker.setAttribute('stroke', timely ? '#fafafa' : '#71717a');
+    const sourceTimely = revealTimeSec <= eSource;
+    portMarker.setAttribute('stroke', sourceTimely ? '#fafafa' : '#71717a');
 
-    const srcFill = Math.floor((1000 * rho) / 65535);
-    const tgtFill = timely ? Math.floor((targetNotional * rho) / 65535) : 0;
-    lCaption.textContent = timely
-      ? `Target port at t = ${targetPortSec}s ≤ D_target (87,400s): ADMISSIBLE (${dTarget - targetPortSec}s margin left) ⇒ +${tgtFill} Target units`
-      : `Target port at t = ${targetPortSec}s > D_target (87,400s): LATE BY ${targetPortSec - dTarget}s ⇒ Target applyPull = 0`;
+    const srcFill = sourceTimely ? Math.floor((1000 * rho) / 65535) : 0;
+    const tgtFill = sourceTimely ? Math.floor((targetNotional * rho) / 65535) : 0;
+    lCaption.textContent = sourceTimely
+      ? `Source reveal t = ${revealTimeSec}s ≤ E_source (${eSource}s): VALID (${eSource - revealTimeSec}s left) · carryFrom=${carryFrom}s · E_target=${eTarget}s`
+      : `Source reveal t = ${revealTimeSec}s > E_source (${eSource}s): Source expired (0); Target query remains open-ended (type(uint256).max)`;
 
     setStat(sHex, 'Big-Endian Nibbles', `0x${digits.map((d) => d.toString(16)).join(' · 0x')}`);
     setStat(sHashes, 'Verifier Keccak Steps', isFull ? '1 (fullHash fast-path)' : `${verifyHashes} + 1 root`);
-    setStat(sSrcOut, 'Source Pull (≤ D_src)', `−${srcFill} / 1,000`);
-    setStat(sTgtOut, 'Target Pull (≤ D_tgt)', timely ? `+${tgtFill} / 2,000` : '0 (Late > D_target)');
+    setStat(sSrcOut, 'Source Pull (≤ E_src)', sourceTimely ? `−${srcFill} / 1,000` : '0 (Past E_source)');
+    setStat(sTgtOut, 'Target Pull (Open Query)', sourceTimely ? `+${tgtFill} / 2,000` : '0 (No Timely Source Reveal)');
   }
 
   for (const p of presets) {
     const b = el('button', 'xln-sim-preset', p.label);
     b.type = 'button';
-    b.addEventListener('click', () => { rho = p.r; targetPortSec = p.t; render(); });
+    b.addEventListener('click', () => { rho = p.r; revealTimeSec = p.t; render(); });
     presetBar.appendChild(b);
   }
 
