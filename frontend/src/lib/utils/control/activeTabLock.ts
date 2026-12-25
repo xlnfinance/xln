@@ -1,4 +1,4 @@
-import { writable } from 'svelte/store';
+import { writable } from './reactiveStore.ts';
 import { parseJsonUnknown, requireUnknownRecord } from '../boundary/index.ts';
 
 export const ACTIVE_TAB_WEB_LOCK_NAME = 'xln-active-runtime';

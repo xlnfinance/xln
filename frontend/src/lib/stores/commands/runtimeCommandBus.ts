@@ -1,4 +1,4 @@
-import { get, writable } from 'svelte/store';
+import { get, writable } from '#lib/utils/control/reactiveStore.ts';
 import type { RuntimeInput } from '@xln/core/node/api/public/runtime-module';
 import { registerDebugSurface } from '#lib/utils/runtime/debugSurface.ts';
 import {
