@@ -95,7 +95,10 @@ fn collection(rows: &Value) -> EntityCanonicalCollection {
     collection
 }
 
-fn label_for_entity(setup: &Value, entity: &Value) -> &'static str {
+fn label_for_entity<'a>(setup: &Value, entity: &'a Value) -> &'a str {
+    if let Some(label) = entity["label"].as_str() {
+        return label;
+    }
     let route = &setup["route"];
     match text(entity, "entityId") {
         id if id == text(&route["source"], "counterpartyEntityId") => "source-hub",
@@ -451,10 +454,12 @@ pub(crate) fn runtime_from_initial(
         .as_array()
         .expect("initial entities");
     let mut runtime = single_entity_runtime(seed, timestamp, setup, &entities[0])?;
-    merge_second(
-        &mut runtime,
-        single_entity_runtime(seed, timestamp, setup, &entities[1])?,
-    )?;
+    for entity in &entities[1..] {
+        merge_second(
+            &mut runtime,
+            single_entity_runtime(seed, timestamp, setup, entity)?,
+        )?;
+    }
     let entity_hashes = entities
         .iter()
         .map(|entity| CanonicalRuntimeEntityHash {

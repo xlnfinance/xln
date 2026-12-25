@@ -3309,6 +3309,12 @@ fn apply_runtime_inner(
         reject_invalid_remote_commands(&replica, &mut input.entity_inputs)?;
     }
     enqueue_runtime_input(&mut replica.mempool, &mut input, replica.limits)?;
+    let entities_with_input = replica
+        .mempool
+        .entity_inputs
+        .iter()
+        .map(|input| RuntimeEntityKey::new(*input.entity_id(), input.signer_id()))
+        .collect::<Result<BTreeSet<_>, _>>()?;
     let entity_heights = replica
         .state
         .e_replicas
@@ -3700,6 +3706,11 @@ fn apply_runtime_inner(
                     }
                     applied_wakes.push(entity_wake);
                 }
+                continue;
+            }
+            // TS `buildRuntimeFrameInput`: an Entity with an input in the queue gets no bare wake. After that input
+            // every ready Account proposes anyway; a wake behind it would write one more Entity frame.
+            if entity_wake.wake.scheduled.is_none() && entities_with_input.contains(&key) {
                 continue;
             }
             if !admit_wake_budget(

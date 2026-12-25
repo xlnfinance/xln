@@ -147,6 +147,47 @@ export const collectReplicaMempoolWakeInputs = (env: RuntimeReplica): ReplicaMem
   return { entityInputs, accountInputs };
 };
 
+/** The queue and the wakes. An Entity that has an input in the queue gets no wake: its ready Accounts propose after it. */
+export const buildRuntimeFrameInput = (
+  env: RuntimeReplica,
+  mempool: RuntimeInput,
+): RuntimeInput => {
+  const barrierIndex = mempool.runtimeTxs.findIndex(tx => tx.type === 'checkpointBarrier');
+  if (barrierIndex === 0) {
+    const barrier = mempool.runtimeTxs[0];
+    if (barrier) {
+      // Run the barrier strictly solo only once all earlier runtimeTxs have executed.
+      // Draining happens solely in prepareRuntimeFrameInput so a built-and-abandoned
+      // candidate never drops queued transactions or the barrier itself.
+      return { runtimeTxs: [barrier], entityInputs: [] };
+    }
+  }
+  const replicaWakes = collectReplicaMempoolWakeInputs(env);
+  const automaticInputs = [
+    ...replicaWakes.entityInputs,
+    ...replicaWakes.accountInputs,
+  ];
+  const explicitKeys = new Set(
+    mempool.entityInputs.map(input =>
+      `${String(input.entityId || '').toLowerCase()}:${String(input.signerId || '').toLowerCase()}`),
+  );
+  const dedupedAutomaticInputs = automaticInputs.filter(input => {
+    const key = `${input.entityId.toLowerCase()}:${input.signerId.toLowerCase()}`;
+    if (explicitKeys.has(key)) return false;
+    explicitKeys.add(key);
+    return true;
+  });
+  const runtimeTxs = barrierIndex > 0
+    ? mempool.runtimeTxs.slice(0, barrierIndex)
+    : [...mempool.runtimeTxs];
+  const runtimeInput: RuntimeInput = {
+    runtimeTxs,
+    entityInputs: [...mempool.entityInputs, ...dedupedAutomaticInputs],
+    ...(mempool.jInputs?.length ? { jInputs: [...mempool.jInputs] } : {}),
+  };
+  return runtimeInput;
+};
+
 const runtimeWakeDeps = {
   requireRuntimeMempool,
   enqueueRuntimeInputs: (
