@@ -144,6 +144,8 @@ const CASES: readonly Case[] = [
   { name: 'a burst of forged frames is refused beside honest work', frames: [{ work: ['forgedBurst', 'sourceCredit'] }, { work: ['reply'] }] },
   { name: 'two contradictory payment frames are refused beside honest work', frames: [{ work: ['contradictoryLocks', 'sourceCredit'] }, { work: ['reply'] }] },
   { name: 'a refused frame without a payment leaves the record of one with a payment alone', frames: [{ work: ['forgedLockAndPayment'] }, { work: ['sourceCredit'] }] },
+  { name: 'a signed payment that cannot start leaves before a forged frame', frames: [{ work: ['badPaymentAndCredit', 'forgedSavings'] }, { work: ['sourceCredit'] }] },
+  { name: 'forged frames leave before a command with a used number', frames: [{ work: ['oldAck', 'badPaymentAndCredit', 'copiedAck', 'forgedLockAndPayment'] }, { work: ['sourceCredit'] }] },
   { name: 'a refused payment command takes the next command of its author along', frames: [{ work: ['badPaymentAndCredit'] }, { work: ['sourceCredit'] }] },
   { name: 'two closes stay paired when one Account was busy for the first', twoOrders: true, frames: [
     open, { work: ['pairReply'] }, { work: ['pairReply'] }, { work: ['sourceCredit'] }, { work: ['clearFirst'] }, { work: ['clearSecond'] },

@@ -109,9 +109,15 @@ pub(super) fn collect_inputs(
             rows: invalid.into_iter().collect(),
         });
     }
+    Ok(rows.into_iter().zip(output).collect())
+}
+
+pub(super) fn refuse_conflicts(
+    inputs: &[(usize, HtlcMaterializeInput)],
+) -> Result<(), FreshEntityContextError> {
     let mut first = BTreeMap::new();
     let mut conflicts = BTreeSet::new();
-    for (input, row) in output.iter().zip(&rows) {
+    for (row, input) in inputs {
         let binding = &input.binding;
         let key = (&binding.account_frame_hash, &binding.hashlock);
         if first.entry(key).or_insert(binding) != &binding {
@@ -123,7 +129,7 @@ pub(super) fn collect_inputs(
             rows: conflicts.into_iter().collect(),
         });
     }
-    Ok(rows.into_iter().zip(output).collect())
+    Ok(())
 }
 
 fn envelope(value: &OpaqueHtlcCiphertext) -> Result<CanonicalValue, FreshEntityContextError> {

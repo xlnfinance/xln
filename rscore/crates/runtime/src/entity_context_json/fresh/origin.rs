@@ -261,10 +261,13 @@ pub(super) fn materialize(
             .and_then(|()| prepare(&tx, request, &profiles));
         let payment = match prepared {
             Ok(payment) => payment,
-            // Only sender-invalid preparation omits its entry. The canonical
-            // kernel then rejects this exact command without consuming nonce;
-            // replay uses the same missing-entry reject, never fresh entropy.
-            Err(FreshEntityContextError::OriginRejected(_)) => continue,
+            // Refused here as in TS, before the Account inputs run. Replay reads it from the journal.
+            Err(FreshEntityContextError::OriginRejected(reason)) => {
+                return Err(FreshEntityContextError::PaymentRejected {
+                    tx_hash: tx.tx_hash,
+                    reason,
+                });
+            }
             Err(error) => return Err(error),
         };
         selected.extend(payment.route.iter().cloned());

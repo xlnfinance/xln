@@ -5,7 +5,9 @@
 //! depends on State alone, and replay derives it again.
 
 use xln_rscore_engine::AccountTx;
-use xln_rscore_entity_kernel::EntityConsensusConfig;
+use xln_rscore_entity_kernel::{
+    EntityConsensusConfig, EntityProposals, EntityVoteChoice, LocalEntityFinancialTx, LocalEntityTx,
+};
 
 use super::cross_j_commit_phase::CommitPhaseWorkSelection;
 use super::*;
@@ -37,11 +39,25 @@ thread_local! {
     pub(crate) static REFUSED_ATTEMPTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Impossible terms and contradicting locks are their sender's fault.
+/// Impossible terms and contradicting locks are their sender's fault, a payment that cannot start its command's.
 pub(super) fn context_error(
+    deciders: &Deciders<'_>,
     work: &VecDeque<EntityPendingWork>,
     error: crate::FreshEntityContextError,
 ) -> AttemptError {
+    if let crate::FreshEntityContextError::PaymentRejected { tx_hash, .. } = &error
+        && let Some(index) = work.iter().position(|work| {
+            deciders
+                .started_payments(work)
+                .is_ok_and(|hashes| hashes.contains(tx_hash))
+        })
+    {
+        return AttemptError::Refused(RefusedWork {
+            indices: vec![index],
+            kind: "htlcPayment",
+            detail: error.to_string(),
+        });
+    }
     let (crate::FreshEntityContextError::InboundHtlcInvalid { rows }
     | crate::FreshEntityContextError::InboundHtlcConflict { rows }) = &error
     else {
@@ -67,82 +83,166 @@ pub(super) fn context_error(
     }
 }
 
-/// TS `proposalNeedsHtlcInfra`: only these attempts read anything outside of State.
-pub(super) fn reads_outside_state(
-    board: &EntityConsensusConfig,
-    work: &VecDeque<EntityPendingWork>,
-) -> bool {
-    work.iter()
-        .any(|work| work_reads_outside_state(board, work))
+/// Who decides for the Entity, and what waits for a decision.
+pub(super) struct Deciders<'a> {
+    pub(super) config: &'a EntityConsensusConfig,
+    pub(super) proposals: &'a EntityProposals,
+    /// Signs the local work of this seat.
+    pub(super) signer_id: &'a str,
 }
 
-fn work_reads_outside_state(board: &EntityConsensusConfig, work: &EntityPendingWork) -> bool {
-    match work {
-        EntityPendingWork::Account { row, .. } => match &row.input.kind {
-            AccountInputKind::AckFrame { frame, .. } => frame
-                .frame
-                .txs
-                .iter()
-                .any(|tx| matches!(tx, AccountTx::HtlcLock(_) | AccountTx::HtlcResolve(_))),
-            _ => false,
-        },
-        _ => !started_payments(board, work).is_empty(),
-    }
-}
-
-/// TS `getEffectiveHtlcFrameTxs`: the payments that one transaction starts.
-pub(super) fn started_payments<'a>(
-    board: &EntityConsensusConfig,
-    work: &'a EntityPendingWork,
-) -> Vec<&'a CanonicalValue> {
-    match work {
-        EntityPendingWork::LocalBatch { projected, .. } => projected
-            .iter()
-            .flat_map(|tx| payments_of(board, tx.kind.as_str(), &tx.wire_data))
-            .collect(),
-        EntityPendingWork::Command { projected, .. } => {
-            payments_of(board, projected.kind.as_str(), &projected.wire_data)
+impl<'a> Deciders<'a> {
+    pub(super) fn of(slot: &'a EntityApplySlot) -> Self {
+        Self {
+            config: &slot.replica.entity_consensus.state.authority.config,
+            proposals: &slot.state.entity.proposals,
+            signer_id: &slot.replica.signer_id,
         }
-        EntityPendingWork::Account { .. }
-        | EntityPendingWork::LocalOpenAccount(_)
-        | EntityPendingWork::ProposerMaterialized { .. }
-        | EntityPendingWork::Projected(_) => Vec::new(),
     }
-}
 
-/// A payment, also inside a signed command or a collective action that its proposer can decide alone.
-fn payments_of<'a>(
-    board: &EntityConsensusConfig,
-    kind: &str,
-    data: &'a CanonicalValue,
-) -> Vec<&'a CanonicalValue> {
-    let txs = match kind {
-        "htlcPayment" => return vec![data],
-        "entityCommand" => canonical_field(data, "txs"),
-        "propose" => match canonical_field(data, "proposer") {
-            Some(CanonicalValue::String(proposer))
-                if board.shares.get(&proposer.trim().to_lowercase()) >= Some(&board.threshold) =>
+    /// What a transaction does in this frame, also inside a signed command.
+    fn effective_txs<'w>(&self, work: &'w EntityPendingWork) -> Vec<(&'w str, &'w CanonicalValue)>
+    where
+        'a: 'w,
+    {
+        match work {
+            // The seat signs its collective work as one proposal.
+            EntityPendingWork::LocalBatch { projected, .. }
+                if self.share(self.signer_id) < Some(self.config.threshold)
+                    && projected.first().is_some_and(|tx| {
+                        !xln_rscore_entity_kernel::is_individual_entity_command_tx_kind(tx.kind)
+                    }) =>
             {
-                canonical_field(data, "action")
-                    .and_then(|action| canonical_field(action, "data"))
-                    .and_then(|data| canonical_field(data, "txs"))
+                Vec::new()
             }
-            _ => None,
-        },
-        _ => None,
-    };
-    let Some(CanonicalValue::Array(txs)) = txs else {
-        return Vec::new();
-    };
-    txs.iter()
-        .filter_map(
-            |tx| match (canonical_field(tx, "type"), canonical_field(tx, "data")) {
-                (Some(CanonicalValue::String(kind)), Some(data)) => Some((kind, data)),
-                _ => None,
+            EntityPendingWork::LocalBatch { projected, .. } => projected
+                .iter()
+                .flat_map(|tx| self.expand(tx.kind.as_str(), &tx.wire_data))
+                .collect(),
+            EntityPendingWork::Command { projected, .. } => {
+                self.expand(projected.kind.as_str(), &projected.wire_data)
+            }
+            EntityPendingWork::Account { .. }
+            | EntityPendingWork::LocalOpenAccount(_)
+            | EntityPendingWork::ProposerMaterialized { .. }
+            | EntityPendingWork::Projected(_) => Vec::new(),
+        }
+    }
+
+    fn share(&self, signer: &str) -> Option<u16> {
+        let signer = signer.trim().to_lowercase();
+        self.config.shares.get(&signer).copied()
+    }
+
+    /// A collective action counts only when this proposal or vote decides it.
+    fn expand<'w>(
+        &self,
+        kind: &'w str,
+        data: &'w CanonicalValue,
+    ) -> Vec<(&'w str, &'w CanonicalValue)>
+    where
+        'a: 'w,
+    {
+        let text = |name| match canonical_field(data, name) {
+            Some(CanonicalValue::String(value)) => value.as_str(),
+            _ => "",
+        };
+        let action_txs =
+            |action| canonical_field(action, "data").and_then(|data| canonical_field(data, "txs"));
+        let txs = match kind {
+            "entityCommand" => canonical_field(data, "txs"),
+            "propose" if self.share(text("proposer")) >= Some(self.config.threshold) => {
+                canonical_field(data, "action").and_then(action_txs)
+            }
+            "vote" if text("choice") == "yes" => self
+                .proposals
+                .get(text("proposalId"))
+                .filter(|proposal| {
+                    let voter = text("voter").trim().to_lowercase();
+                    let before = proposal
+                        .votes
+                        .iter()
+                        .filter(|(_, vote)| vote.choice == EntityVoteChoice::Yes)
+                        .map(|(signer, _)| signer.as_str());
+                    // A repeated vote adds nothing.
+                    let now = (!proposal.votes.contains_key(&voter)).then_some(voter.as_str());
+                    let power = before
+                        .chain(now)
+                        .map(|signer| u64::from(self.share(signer).unwrap_or(0)))
+                        .sum::<u64>();
+                    power >= u64::from(self.config.threshold)
+                })
+                .and_then(|proposal| action_txs(&proposal.action)),
+            "propose" | "vote" => None,
+            _ => return vec![(kind, data)],
+        };
+        let Some(CanonicalValue::Array(txs)) = txs else {
+            return Vec::new();
+        };
+        txs.iter()
+            .filter_map(
+                |tx| match (canonical_field(tx, "type"), canonical_field(tx, "data")) {
+                    (Some(CanonicalValue::String(kind)), Some(data)) => Some((kind, data)),
+                    _ => None,
+                },
+            )
+            .flat_map(|(kind, data)| self.expand(kind, data))
+            .collect()
+    }
+
+    /// The kernel refuses a transaction that nobody can read, so the context leaves it out. An error
+    /// here would let one director stop the Runtime.
+    pub(super) fn financial_txs(&self, work: &EntityPendingWork) -> Vec<LocalEntityFinancialTx> {
+        self.effective_txs(work)
+            .into_iter()
+            .filter_map(|(kind, data)| {
+                let kind = EntityTxKind::parse(kind).ok()?;
+                let tx = CanonicalEntityTx::from_frame_projection(kind, data.clone()).ok()?;
+                match decode_local_entity_tx(&tx) {
+                    Ok(Some(LocalEntityTx::Financial(tx))) => Some(tx),
+                    _ => None,
+                }
+            })
+            .collect()
+    }
+
+    /// The hashes of the payments that a transaction starts, readable or not.
+    pub(super) fn started_payments(
+        &self,
+        work: &EntityPendingWork,
+    ) -> Result<Vec<String>, RuntimeMachineError> {
+        self.effective_txs(work)
+            .into_iter()
+            .filter(|(kind, _)| *kind == "htlcPayment")
+            .map(|(_, data)| {
+                CanonicalEntityTx::from_frame_projection(EntityTxKind::HtlcPayment, data.clone())
+                    .map(|tx| tx.raw_hash())
+                    .map_err(|error| EntityTransitionError::from(error).into())
+            })
+            .collect()
+    }
+
+    fn work_reads_outside_state(&self, work: &EntityPendingWork) -> bool {
+        match work {
+            EntityPendingWork::Account { row, .. } => match &row.input.kind {
+                AccountInputKind::AckFrame { frame, .. } => frame
+                    .frame
+                    .txs
+                    .iter()
+                    .any(|tx| matches!(tx, AccountTx::HtlcLock(_) | AccountTx::HtlcResolve(_))),
+                _ => false,
             },
-        )
-        .flat_map(|(kind, data)| payments_of(board, kind, data))
-        .collect()
+            _ => self
+                .effective_txs(work)
+                .iter()
+                .any(|(kind, _)| *kind == "htlcPayment"),
+        }
+    }
+
+    /// TS `proposalNeedsHtlcInfra`: only these attempts read anything outside of State.
+    pub(super) fn reads_outside_state(&self, work: &VecDeque<EntityPendingWork>) -> bool {
+        work.iter().any(|work| self.work_reads_outside_state(work))
+    }
 }
 
 /// TS admission drops a repeat, a cancelled nonce slot and a nonce that cannot follow, so none of them
@@ -249,13 +349,13 @@ impl FailedAttempts {
         &mut self,
         key: &RuntimeEntityKey,
         height: u64,
-        board: &EntityConsensusConfig,
+        deciders: &Deciders<'_>,
         work: &VecDeque<EntityPendingWork>,
         refused: &[usize],
     ) {
         let mut outside = work
             .iter()
-            .filter(|work| work_reads_outside_state(board, work))
+            .filter(|work| deciders.work_reads_outside_state(work))
             .count();
         for (removed, index) in refused.iter().enumerate() {
             // Replay runs the attempt itself once the rest reads State alone, and refuses the others there.
@@ -271,7 +371,7 @@ impl FailedAttempts {
             });
             if work
                 .get(*index)
-                .is_some_and(|work| work_reads_outside_state(board, work))
+                .is_some_and(|work| deciders.work_reads_outside_state(work))
             {
                 outside -= 1;
             }

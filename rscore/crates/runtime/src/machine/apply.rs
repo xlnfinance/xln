@@ -60,10 +60,7 @@ use cross_j_commit_phase::{
     MaterializationAdmission, materialization_admission, select_commit_phase_work,
 };
 use cross_j_pairs::{ExpectedLeg, LegRestorePoint, PairAnswer};
-use failed_attempts::{
-    AttemptError, FailedAttempts, RefusedWork, drop_stale_commands, reads_outside_state,
-    started_payments,
-};
+use failed_attempts::{AttemptError, Deciders, FailedAttempts, RefusedWork, drop_stale_commands};
 use input_merge::is_meaningful_entity_input;
 
 struct EntityApplySlot {
@@ -1260,7 +1257,7 @@ struct PreparedEntityPrefix<'a> {
     txs: Vec<PreparedFrameTx<'a>>,
     rows: Vec<&'a xln_rscore_batch::AccountInputRow>,
     local_tx_prefix_by_row: Vec<usize>,
-    local_financial_txs: Vec<&'a xln_rscore_entity_kernel::LocalEntityFinancialTx>,
+    local_financial_txs: Vec<xln_rscore_entity_kernel::LocalEntityFinancialTx>,
     originated_j_heights: BTreeMap<String, u64>,
 }
 
@@ -1269,6 +1266,7 @@ fn prepare_entity_prefix<'a>(
     work: impl Iterator<Item = &'a EntityPendingWork>,
     max_tx_bytes: Option<usize>,
 ) -> Result<PreparedEntityPrefix<'a>, AttemptError> {
+    let deciders = Deciders::of(slot);
     let mut board = None;
     let mut command_nonces = slot.state.entity.entity_command_nonces.clone();
     let mut txs = Vec::new();
@@ -1278,7 +1276,7 @@ fn prepare_entity_prefix<'a>(
     let mut originated_j_heights = BTreeMap::new();
     let mut origin_j_height = slot.state.entity.last_finalized_j_height;
     let mut tx_bytes = 0_usize;
-    for (index, work) in work.enumerate() {
+    for work in work {
         let local_start = local_financial_txs.len();
         // TS `selectEntityFrameTxByteBudgetWithMeter`: the frame prefix is cut by
         // count before bytes, deterministically, ahead of any apply.
@@ -1300,7 +1298,7 @@ fn prepare_entity_prefix<'a>(
                 rows.push(row.as_ref());
                 local_tx_prefix_by_row.push(local_financial_txs.len());
             }
-            EntityPendingWork::LocalBatch { projected, native } => {
+            EntityPendingWork::LocalBatch { projected, .. } => {
                 if board.is_none() {
                     let value = command_board(slot)?;
                     normalize_entity_command_nonce_board(&mut command_nonces, &value)?;
@@ -1322,12 +1320,7 @@ fn prepare_entity_prefix<'a>(
                     break;
                 }
                 txs.push(PreparedFrameTx::Owned(command_projection));
-                local_financial_txs.extend(native.iter().filter_map(|tx| match tx {
-                    xln_rscore_entity_kernel::LocalEntityTx::Financial(tx) => Some(tx),
-                    xln_rscore_entity_kernel::LocalEntityTx::Control(_)
-                    | xln_rscore_entity_kernel::LocalEntityTx::CrossJurisdiction(_)
-                    | xln_rscore_entity_kernel::LocalEntityTx::RuntimeOutput(_) => None,
-                }));
+                local_financial_txs.extend(deciders.financial_txs(work));
                 advance_entity_command_nonce(&mut command_nonces, board, &command)?;
             }
             EntityPendingWork::Command { projected, command } => {
@@ -1341,33 +1334,14 @@ fn prepare_entity_prefix<'a>(
                         "ENTITY_COMMAND_BOARD_CONTEXT_REQUIRED".into(),
                     )
                 })?;
-                assert_signed_entity_command(
-                    &slot.state.entity.entity_id,
-                    &slot.replica.entity_consensus.state.authority,
-                    &board.signer,
-                    board.board_epoch,
-                    &board.stack_key,
-                    command_nonces.as_ref(),
-                    command,
-                )
-                .map_err(|error| {
-                    AttemptError::Refused(RefusedWork {
-                        indices: vec![index],
-                        kind: "entityCommand",
-                        detail: error.to_string(),
-                    })
-                })?;
                 if !accept_entity_tx_bytes(&mut tx_bytes, projected, max_tx_bytes)? {
                     break;
                 }
-                local_financial_txs.extend(command.native_txs.iter().filter_map(|tx| match tx {
-                    xln_rscore_entity_kernel::LocalEntityTx::Financial(tx) => Some(tx),
-                    xln_rscore_entity_kernel::LocalEntityTx::Control(_)
-                    | xln_rscore_entity_kernel::LocalEntityTx::CrossJurisdiction(_)
-                    | xln_rscore_entity_kernel::LocalEntityTx::RuntimeOutput(_) => None,
-                }));
+                local_financial_txs.extend(deciders.financial_txs(work));
                 txs.push(PreparedFrameTx::Borrowed(projected));
-                advance_entity_command_nonce(&mut command_nonces, board, command)?;
+                if command_refusal(slot, board, command_nonces.as_ref(), command).is_none() {
+                    advance_entity_command_nonce(&mut command_nonces, board, command)?;
+                }
             }
             EntityPendingWork::ProposerMaterialized { projected, .. } => {
                 if !accept_entity_tx_bytes(&mut tx_bytes, projected, max_tx_bytes)? {
@@ -1413,6 +1387,25 @@ fn prepare_entity_prefix<'a>(
         local_financial_txs,
         originated_j_heights,
     })
+}
+
+fn command_refusal(
+    slot: &EntityApplySlot,
+    board: &EntityCommandBoard,
+    command_nonces: Option<&xln_rscore_entity_kernel::EntityCommandNonceState>,
+    command: &xln_rscore_entity_kernel::SignedEntityCommandV1,
+) -> Option<String> {
+    assert_signed_entity_command(
+        &slot.state.entity.entity_id,
+        &slot.replica.entity_consensus.state.authority,
+        &board.signer,
+        board.board_epoch,
+        &board.stack_key,
+        command_nonces,
+        command,
+    )
+    .err()
+    .map(|error| error.to_string())
 }
 
 fn accept_entity_tx_bytes(
@@ -1738,19 +1731,14 @@ fn pending_work_kind(work: &EntityPendingWork) -> &'static str {
 
 /// TS `collectHtlcContextKeys`: every fact of the journaled context that this work needs.
 fn pending_htlc_keys(
-    board: &xln_rscore_entity_kernel::EntityConsensusConfig,
+    deciders: &Deciders<'_>,
     work: &EntityPendingWork,
 ) -> Result<std::collections::BTreeSet<String>, RuntimeMachineError> {
     let mut keys = pending_htlc_key_pairs(work)?
         .into_iter()
         .map(|(frame, hashlock)| format!("{frame}:{hashlock}"))
         .collect::<std::collections::BTreeSet<_>>();
-    for payment in started_payments(board, work) {
-        let tx =
-            CanonicalEntityTx::from_frame_projection(EntityTxKind::HtlcPayment, payment.clone())
-                .map_err(EntityTransitionError::from)?;
-        keys.insert(tx.raw_hash());
-    }
+    keys.extend(deciders.started_payments(work)?);
     Ok(keys)
 }
 
@@ -1819,7 +1807,7 @@ fn pending_htlc_key_pairs(
 /// Live measured each prefix with its own context. The journaled one is smaller, so only the facts it
 /// holds can tell where live stopped.
 fn replay_compatible_prefix(
-    board: &xln_rscore_entity_kernel::EntityConsensusConfig,
+    deciders: &Deciders<'_>,
     work: &std::collections::VecDeque<EntityPendingWork>,
     context: &CanonicalValue,
 ) -> Result<(usize, usize), RuntimeMachineError> {
@@ -1829,7 +1817,7 @@ fn replay_compatible_prefix(
     let mut complete = expected.is_empty().then_some(0_usize);
     let mut stop = None;
     for (index, work) in work.iter().enumerate() {
-        let keys = pending_htlc_keys(board, work)?;
+        let keys = pending_htlc_keys(deciders, work)?;
         if let Some(unknown) = keys.iter().find(|key| !expected.contains(*key)) {
             stop = Some(format!(
                 "index={index}:kind={}:key={unknown}",
@@ -1869,11 +1857,8 @@ fn fit_replay_entity_prefix(
     entity_context: &CanonicalValue,
     j_prefix_certificate: Option<&CanonicalValue>,
 ) -> Result<(usize, Vec<u8>), AttemptError> {
-    let (compatible, required) = replay_compatible_prefix(
-        &slot.replica.entity_consensus.state.authority.config,
-        work,
-        entity_context,
-    )?;
+    let (compatible, required) =
+        replay_compatible_prefix(&Deciders::of(slot), work, entity_context)?;
     let mut candidate = compatible.min(MAX_ENTITY_FRAME_TXS);
     let entity_context_bytes = encode_entity_frame_context(entity_context)
         .map_err(EntityTransitionError::from)
@@ -1952,7 +1937,7 @@ fn fit_live_entity_prefix(
             originated_j_heights: &prepared.originated_j_heights,
             timestamp: frame.timestamp,
         })
-        .map_err(|error| failed_attempts::context_error(work, error))?;
+        .map_err(|error| failed_attempts::context_error(&Deciders::of(slot), work, error))?;
     let materialize_elapsed = materialize_started.elapsed();
     let mut measure_elapsed = std::time::Duration::ZERO;
     let mut attempts = 0_usize;
@@ -2149,7 +2134,26 @@ fn take_entity_prefix(
                         "ENTITY_COMMAND_BOARD_CONTEXT_REQUIRED".into(),
                     )
                 })?;
-                selected.admit_command(board, *command)?;
+                let refusal =
+                    command_refusal(slot, board, selected.command_nonces.as_ref(), &command);
+                match refusal {
+                    // The kernel refuses it where TS does: after the Account inputs of this attempt.
+                    Some(detail) => selected
+                        .operations
+                        .push(ResidentEntityOperation::Local(vec![
+                            xln_rscore_entity_kernel::AdmittedLocalEntityTx {
+                                signer_id: command.author_signer_id,
+                                board_epoch: command.board_epoch,
+                                tx: LocalEntityTx::Control(
+                                    xln_rscore_entity_kernel::LocalEntityControlTx::Refused {
+                                        kind: "entityCommand",
+                                        detail,
+                                    },
+                                ),
+                            },
+                        ])),
+                    None => selected.admit_command(board, *command)?,
+                }
                 selected.txs.push(projected);
             }
             EntityPendingWork::ProposerMaterialized { projected, native } => {
@@ -4632,10 +4636,8 @@ fn apply_entity_group(
         loop {
             // Decided before the wire budget cuts the attempt, so live and replay pair the same attempts
             // with the same records.
-            let reads_outside_state = reads_outside_state(
-                &slot.replica.entity_consensus.state.authority.config,
-                &commit_phase_work.selected,
-            );
+            let reads_outside_state =
+                Deciders::of(&slot).reads_outside_state(&commit_phase_work.selected);
             let refused = 'attempt: {
                 if reads_outside_state
                     && let Some(refused) = failed_attempts.repeat(
@@ -4939,7 +4941,7 @@ fn apply_entity_group(
                 failed_attempts.record(
                     &group_key,
                     next_entity_height,
-                    &slot.replica.entity_consensus.state.authority.config,
+                    &Deciders::of(&slot),
                     &commit_phase_work.selected,
                     &refused.indices,
                 );
@@ -6578,7 +6580,8 @@ mod tests {
         .expect("canonical persisted context");
 
         let (compatible, required) =
-            replay_compatible_prefix(&lone_board(), &work, &context).expect("exact replay prefix");
+            replay_compatible_prefix(&lone_deciders(&lone_board()), &work, &context)
+                .expect("exact replay prefix");
         assert_eq!((compatible, required), (3, 3));
     }
 
@@ -6590,6 +6593,18 @@ mod tests {
             validators: vec![signer.clone()],
             shares: [(signer, 1)].into(),
             jurisdiction: None,
+        }
+    }
+
+    static NO_PROPOSALS: xln_rscore_entity_kernel::EntityProposals = BTreeMap::new();
+
+    fn lone_deciders(
+        config: &xln_rscore_entity_kernel::EntityConsensusConfig,
+    ) -> super::Deciders<'_> {
+        super::Deciders {
+            config,
+            proposals: &NO_PROPOSALS,
+            signer_id: &config.validators[0],
         }
     }
 
@@ -6629,11 +6644,87 @@ mod tests {
             let context = crate::canonical_value_from_tagged_json(&serde_json::json!({
                 "htlc": { "entries": [], "originated": originated }
             }));
-            replay_compatible_prefix(&lone_board(), &work, &context.expect("journaled context"))
+            replay_compatible_prefix(
+                &lone_deciders(&lone_board()),
+                &work,
+                &context.expect("journaled context"),
+            )
         };
         assert_eq!(prefix(&[&direct]).expect("deferred tail"), (1, 1));
         assert_eq!(prefix(&[&direct, &collective]).expect("whole work"), (2, 2));
         prefix(&[&collective]).expect_err("the journal holds a payment that its frame never had");
+    }
+
+    #[test]
+    fn a_vote_starts_the_payment_that_it_decides() {
+        use xln_rscore_entity_kernel::{EntityProposal, EntityProposalVote, EntityVoteChoice};
+        let value = |data: serde_json::Value| {
+            crate::canonical_value_from_tagged_json(&data).expect("canonical data")
+        };
+        let payment = serde_json::json!({ "amount": 11 });
+        let payment_hash = CanonicalEntityTx::from_frame_projection(
+            EntityTxKind::HtlcPayment,
+            value(payment.clone()),
+        )
+        .expect("payment")
+        .raw_hash();
+        let proposals = BTreeMap::from([(
+            "p".to_owned(),
+            EntityProposal {
+                id: "p".into(),
+                proposer: "a".into(),
+                board_hash: String::new(),
+                board_epoch: 0,
+                action: value(
+                    serde_json::json!({ "type": "entity_transaction", "data": { "txs": [
+                    { "type": "htlcPayment", "data": payment }
+                ] } }),
+                ),
+                action_hash: String::new(),
+                votes: BTreeMap::from([(
+                    "a".to_owned(),
+                    EntityProposalVote {
+                        choice: EntityVoteChoice::Yes,
+                        comment: None,
+                    },
+                )]),
+                created: 0,
+            },
+        )]);
+        let paid = |threshold, voter: &str, choice: &str| {
+            let config = xln_rscore_entity_kernel::EntityConsensusConfig {
+                threshold,
+                shares: ["a", "b", "c"].map(|signer| (signer.to_owned(), 1)).into(),
+                ..lone_board()
+            };
+            let vote = CanonicalEntityTx::from_frame_projection(
+                EntityTxKind::Vote,
+                value(serde_json::json!({ "proposalId": "p", "voter": voter, "choice": choice })),
+            )
+            .expect("vote");
+            let deciders = super::Deciders {
+                config: &config,
+                proposals: &proposals,
+                signer_id: "a",
+            };
+            deciders
+                .started_payments(&EntityPendingWork::LocalBatch {
+                    projected: vec![vote],
+                    native: Vec::new(),
+                })
+                .expect("payments")
+        };
+        assert_eq!(
+            paid(2, "B", "yes"),
+            [payment_hash],
+            "the second yes decides"
+        );
+        assert!(
+            paid(2, "a", "yes").is_empty(),
+            "a repeated yes adds no power"
+        );
+        assert!(paid(2, "b", "no").is_empty(), "a no pays nothing");
+        assert!(paid(3, "b", "yes").is_empty(), "one more yes is missing");
     }
 
     fn committed_frame(height: u64, root_byte: u8, peer: bool) -> CommittedFrameEvidence {

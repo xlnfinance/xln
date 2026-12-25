@@ -1558,7 +1558,7 @@ fn live_deferred_input_coalesces_with_due_wake_and_replays_identically()
             super::types::EntityPendingWork::LocalBatch { native, .. } => {
                 native.iter().find_map(|tx| match tx {
                     xln_rscore_entity_kernel::LocalEntityTx::Financial(financial) => {
-                        Some(financial)
+                        Some(financial.clone())
                     }
                     _ => None,
                 })

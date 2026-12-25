@@ -20,7 +20,9 @@ use xln_rscore_entity_kernel::{
 };
 use xln_rscore_protocol::{CanonicalNumber, CanonicalValue};
 
-use self::htlc::{canonical_entry, collect_inputs, materialize_inbound_htlc_context};
+use self::htlc::{
+    canonical_entry, collect_inputs, materialize_inbound_htlc_context, refuse_conflicts,
+};
 
 use crate::processor::EntityRouteTable;
 use crate::transport::InboundSessionTable;
@@ -47,6 +49,12 @@ pub enum FreshEntityContextError {
     HtlcOriginRequired,
     #[error("RRS_FRESH_CONTEXT_ORIGIN_REJECTED:{0}")]
     OriginRejected(&'static str),
+    /// The command that starts this payment is at fault.
+    #[error("RRS_FRESH_CONTEXT_PAYMENT_REJECTED:{tx_hash}:{reason}")]
+    PaymentRejected {
+        tx_hash: String,
+        reason: &'static str,
+    },
     #[error("RRS_FRESH_CONTEXT_HTLC_INFRA_INVALID:{0}")]
     HtlcInfrastructureInvalid(String),
     #[error("RRS_FRESH_CONTEXT_HTLC_ACCOUNT_READ:{0}")]
@@ -72,8 +80,8 @@ pub struct EntityInfraMaterializeRequest<'a> {
     pub account_inputs: &'a [&'a AccountInputRow],
     /// Count of `local_financial_txs` emitted strictly before each `account_inputs` row.
     pub local_tx_prefix_by_row: &'a [usize],
-    /// Exact effective local operations after Entity-command expansion.
-    pub local_financial_txs: &'a [&'a LocalEntityFinancialTx],
+    /// What the commands of this frame do in it: signed, proposed and decided work included.
+    pub local_financial_txs: &'a [LocalEntityFinancialTx],
     pub originated_j_heights: &'a BTreeMap<String, u64>,
     pub timestamp: u64,
 }
@@ -416,6 +424,9 @@ fn materialize_fresh_entity_context(
     let total_started = Instant::now();
     let account_rows = request.account_inputs.len();
     let local_txs = request.local_financial_txs.len();
+    // TS `materializeHtlcPreparedInfraContext` refuses impossible terms first, then a payment of
+    // this Entity, then contradicting locks. The journal keeps that order.
+    let inbound_htlc_inputs = collect_inputs(&request)?;
     let origins = if needs_originated_htlc(&request) {
         let (routes, sessions) =
             paybook_reachability.ok_or(FreshEntityContextError::HtlcOriginRequired)?;
@@ -430,11 +441,7 @@ fn materialize_fresh_entity_context(
     } else {
         None
     };
-    // Collect once. The former path first scanned every Account frame merely
-    // to answer `needs_htlc_context`, then scanned them all again inside the
-    // HTLC materializer. Ordinary payment/swap frames also entered that
-    // materializer whenever infrastructure happened to be configured.
-    let inbound_htlc_inputs = collect_inputs(&request)?;
+    refuse_conflicts(&inbound_htlc_inputs)?;
     if !inbound_htlc_inputs.is_empty() && inbound_htlc.is_none() {
         return Err(FreshEntityContextError::HtlcInfrastructureRequired);
     }
