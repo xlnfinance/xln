@@ -74,6 +74,18 @@ describe('release gate ordering', () => {
     expect(expected).not.toContain('brainvault');
   });
 
+  test('only a pushed testnet tag publishes the test builds, and only that job may write', () => {
+    const { on, permissions, jobs } = Bun.YAML.parse(readFileSync('.github/workflows/desktop-testnet.yml', 'utf8')) as {
+      on: unknown; permissions: unknown; jobs: Record<string, { if?: string; needs?: string; permissions?: unknown }>;
+    };
+    expect(on).toEqual({ workflow_dispatch: null, push: { tags: ['testnet-*'] } });
+    expect(permissions).toEqual({ contents: 'read' });
+    expect(jobs['desktop']?.permissions).toBeUndefined();
+    expect(jobs['publish']).toMatchObject({
+      if: "github.event_name == 'push'", needs: 'desktop', permissions: { contents: 'write', actions: 'read' },
+    });
+  });
+
   test('every GitHub workflow action is pinned to an immutable commit', () => {
     const workflows = readdirSync('.github/workflows')
       .filter(name => /\.ya?ml$/.test(name))

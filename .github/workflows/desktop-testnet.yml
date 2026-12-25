@@ -2,6 +2,9 @@ name: Xln Wallet desktop test builds
 
 on:
   workflow_dispatch:
+  # `git push origin testnet-<first nine digits of the commit>` also publishes the files of that commit.
+  push:
+    tags: ['testnet-*']
 
 permissions:
   contents: read
@@ -98,3 +101,24 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 7
+
+  publish:
+    if: github.event_name == 'push'
+    needs: desktop
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Publish the files of this commit, or refuse
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          sha=$(git rev-parse HEAD)
+          [[ "$TAG" == "testnet-${sha:0:9}" ]] || { echo "The tag $TAG does not name its commit $sha"; exit 1; }
+          bash scripts/release/publish-testnet-files.sh "$GITHUB_RUN_ID" --publish
