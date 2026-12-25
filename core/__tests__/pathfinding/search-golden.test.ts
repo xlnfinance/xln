@@ -39,7 +39,8 @@ const drawGraph = (random: () => number, hubs: number, customers: number): Netwo
 
 test('the search returns the routes of the reference search, in its order', () => {
   // The digest was taken from the search that looked up every hop in the full list of a hub. It also covers
-  // a payment to oneself, a funded first Account and known own capacity.
+  // a payment to oneself, a funded first Account and known own capacity. Paths, fees and amounts count exactly.
+  // The probability is an estimate from Math.exp, whose last bit differs between macOS and Linux.
   const digest = createHash('sha256');
   let found = 0;
   for (let index = 0; index < 120; index += 1) {
@@ -51,12 +52,14 @@ test('the search returns the routes of the reference search, in its order', () =
       ] as const) {
         const routes = finder.findRoutes(source, target, 150n, 1, maxRoutes, funded, own);
         found += routes.length;
-        digest.update(safeStringify(routes));
+        digest.update(safeStringify(routes.map(route => ({
+          ...route, probability: route.probability.toPrecision(6),
+        }))));
       }
     }
   }
   expect({ found, digest: digest.digest('hex') }).toEqual({
     found: 18990,
-    digest: '5166c2370ade3171a586fee4be94dfbaaf15ad8ffea2b36018a39076afa4c4d5',
+    digest: '31af3e9c7b7da9fd4fc45c677c78c6609c4b1bea1f6a33a67120c33fcad17952',
   });
 }, 30_000);
