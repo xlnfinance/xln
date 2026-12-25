@@ -105,7 +105,7 @@ Queue behavior:
 
 ## 4. The Unilateral Exit Theorem
 
-Let $W_{\text{own}}$ denote the party's signed response window (`leftResponseSeconds` or `rightResponseSeconds`, defaults in [jea-machines.md §1.2](jea-machines.md#12-the-entity-machine-e)). Let $W_{\text{lastResort}}$ denote `lastResortWindowSeconds`, the trailing slice $[T - W_{\text{lastResort}}, T)$ of the challenge window ($T = S + W_L + W_R$) authorized for Watchtower counter-proof submission (`Court.sol` enforces $0 < W_{\text{lastResort}} \le W_L + W_R$; Runtime policy configures $W_{\text{lastResort}} < W_{\text{own}}$ to preserve a user-exclusive window).
+Let $W_{\text{own}}$ denote the party's signed response window (`leftResponseSeconds` or `rightResponseSeconds`, defaults in [jea-machines.md §1.2](jea-machines.md#12-the-entity-machine-e)). Let $W_{\text{lastResort}}$ denote `lastResortWindowSeconds`, the trailing slice of the challenge window ($T = S + W_L + W_R$) authorized for Watchtower counter-proof submission. `Court._requireWatchtowerWindow` enforces the midpoint cap `shared = duration / 2` (reverts `E2()` before `end - min(authorized, shared)` for both pre-T and post-T windows), so the first half remains strictly owner-exclusive (an odd second goes to the owner).
 
 ### Hypotheses
 

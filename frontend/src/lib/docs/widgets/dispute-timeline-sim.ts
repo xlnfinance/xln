@@ -104,9 +104,9 @@ export function buildDisputeTimelineSimulator(): HTMLElement {
   function render(): void {
     const T = wL + wR;
     const wNonStarter = starterIsLeft ? wR : wL;
-    // Court.sol:1352 enforces 0 < lastResortWindowSeconds <= T - S;
-    // Runtime policy configures W_lastResort < W_own (wNonStarter) so [S, T - W_lastResort) remains user-exclusive.
-    const maxPolicyLR = Math.max(0.5, Math.min(8, wNonStarter > 0.5 ? wNonStarter - 0.5 : T));
+    // Court._requireWatchtowerWindow enforces the midpoint cap `shared = duration / 2`
+    // (odd second goes to the owner) for both pre-T and post-T delegated windows.
+    const maxPolicyLR = Math.max(0.5, Math.min(8, Math.floor((T / 2) * 2) / 2, wNonStarter > 0.5 ? wNonStarter - 0.5 : T / 2));
     wLastResort = Math.min(wLastResort, maxPolicyLR);
     if (hasPull && pullD <= 0) pullD = 1;
 
