@@ -2233,11 +2233,11 @@
   ]
  },
  "measured": {
-  "inputsSha256": "e325ad877eb0198fbc2f3bdbe1f9d0577a26c04d092137f32f69744b1e7cf7ae",
+  "inputsSha256": "0c0e8062a9a6a38208610ba067e3c594f7671e9062dc839a021fb315d2abceb3",
   "chain": "local anvil and forge EVM, Osaka hardfork",
   "toolchain": {
    "forge": "1.7.1",
-   "anvil": "1.7.1"
+   "anvil": "1.10.1"
   },
   "gasReport": {
    "command": "forge test --gas-report",
@@ -2357,7 +2357,7 @@
     "min": 4261,
     "median": 4261,
     "max": 4261,
-    "calls": 7004
+    "calls": 7005
    },
    "EntityRegistry.0x3b527cf7": {
     "min": 3422,
@@ -2393,7 +2393,7 @@
     "min": 2325,
     "median": 2325,
     "max": 2325,
-    "calls": 12148
+    "calls": 12149
    },
    "EntityRegistry.0x2daee174": {
     "min": 7867,
@@ -2435,7 +2435,7 @@
     "min": 8124,
     "median": 8124,
     "max": 8124,
-    "calls": 12233
+    "calls": 12234
    },
    "EntityRegistry.0x57991d30": {
     "min": 908,
@@ -2465,7 +2465,7 @@
     "min": 45388,
     "median": 75971,
     "max": 442180,
-    "calls": 7009
+    "calls": 7010
    },
    "EntityRegistry.0x2c784075": {
     "min": 3136,
@@ -2493,7 +2493,7 @@
    },
    "EntityRegistry.0xc843ffa2": {
     "min": 34064,
-    "median": 257167,
+    "median": 257149,
     "max": 291600,
     "calls": 1634
    },
@@ -2531,13 +2531,13 @@
     "min": 12192,
     "median": 24197,
     "max": 57607,
-    "calls": 252545
+    "calls": 252542
    },
    "EntityRegistry.0x8aad0628": {
     "min": 21096,
     "median": 21096,
     "max": 25435,
-    "calls": 28555
+    "calls": 28550
    },
    "EntityRegistry.0x6b206679": {
     "min": 3073,
@@ -2579,61 +2579,61 @@
     "min": 1486,
     "median": 1990,
     "max": 126636,
-    "calls": 178885
+    "calls": 178840
    },
    "DepositoryOps.0x7ca2c27e": {
     "min": 766,
     "median": 5066,
     "max": 15334,
-    "calls": 73247
+    "calls": 73245
    },
    "Depository.0x3644e515": {
     "min": 513,
     "median": 513,
     "max": 513,
-    "calls": 175701
+    "calls": 175678
    },
    "Depository.0x125c2cc4": {
     "min": 2409,
     "median": 24409,
     "max": 24409,
-    "calls": 121723
+    "calls": 121716
    },
    "Depository.0x0dedd624": {
     "min": 1339,
     "median": 7339,
     "max": 7339,
-    "calls": 1240320
+    "calls": 1240404
    },
    "Depository.0x7508b916": {
     "min": 877,
     "median": 2877,
     "max": 2877,
-    "calls": 27672
+    "calls": 27652
    },
    "Depository.0x88a1cd76": {
     "min": 1752,
     "median": 2938,
     "max": 11752,
-    "calls": 20091
+    "calls": 20039
    },
    "Depository.0xacd6f208": {
     "min": 1053,
     "median": 3053,
     "max": 3053,
-    "calls": 1000908
+    "calls": 1001006
    },
    "Depository.0x0fb3844c": {
     "min": 2362,
     "median": 2362,
     "max": 2362,
-    "calls": 4950
+    "calls": 4951
    },
    "Depository.0x2d28ca63": {
     "min": 612,
     "median": 2612,
     "max": 2612,
-    "calls": 15279
+    "calls": 15274
    },
    "Depository.0x82f437b1": {
     "min": 1159,
@@ -2645,25 +2645,25 @@
     "min": 1266,
     "median": 7266,
     "max": 7266,
-    "calls": 232854
+    "calls": 232842
    },
    "Depository.0x399868c9": {
     "min": 609,
     "median": 2609,
     "max": 2609,
-    "calls": 15171
+    "calls": 15166
    },
    "Depository.0x10340ce3": {
     "min": 34976,
     "median": 35000,
     "max": 1077916,
-    "calls": 12782
+    "calls": 12787
    },
    "Depository.0xedcc1b04": {
     "min": 1052,
     "median": 3052,
     "max": 3052,
-    "calls": 194455
+    "calls": 194432
    },
    "Depository.0x0bb18d3f": {
     "min": 229,
@@ -2693,7 +2693,7 @@
     "min": 722,
     "median": 2722,
     "max": 2722,
-    "calls": 60641
+    "calls": 60621
    },
    "Depository.0x1addb771": {
     "min": 2554,
@@ -2705,13 +2705,13 @@
     "min": 22850,
     "median": 39899,
     "max": 57299,
-    "calls": 48219
+    "calls": 48224
    },
    "Depository.0x28d4bf9e": {
     "min": 78887,
-    "median": 198703,
+    "median": 198710,
     "max": 16669769,
-    "calls": 178831
+    "calls": 178786
    },
    "Depository.0x29040104": {
     "min": 32355,
@@ -2723,7 +2723,7 @@
     "min": 1563,
     "median": 8063,
     "max": 18631,
-    "calls": 73247
+    "calls": 73245
    },
    "Depository.0x60307545": {
     "min": 26893,
@@ -2747,19 +2747,19 @@
     "min": 25997,
     "median": 45909,
     "max": 46269,
-    "calls": 29217
+    "calls": 29235
    },
    "ERC20Mock.0x70a08231": {
     "min": 537,
     "median": 2537,
     "max": 2537,
-    "calls": 184496
+    "calls": 184666
    },
    "ERC20Mock.0x40c10f19": {
     "min": 33866,
     "median": 50966,
     "max": 51074,
-    "calls": 29213
+    "calls": 29231
    },
    "ERC20Mock.0x18160ddd": {
     "min": 2300,
