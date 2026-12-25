@@ -709,6 +709,7 @@ marker = """    location = /app {
         root /root/xln/frontend/build;
         try_files /index.html =404;
         default_type text/html;
+        add_header Cache-Control "no-cache" always;
         add_header Content-Security-Policy "frame-ancestors 'self' https://xln.finance https://app.xln.finance https://custody.xln.finance https://localhost:* http://localhost:*" always;
     }
 
