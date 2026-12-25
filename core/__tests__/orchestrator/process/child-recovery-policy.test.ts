@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { safeStringify } from '../../../protocol/serialization';
 import {
   persistChildFailureReceipt,
   readChildFailureHistory,
@@ -331,6 +332,69 @@ describe('receipts of a crash loop', () => {
       failAfterStart(root, 'JOURNAL_HASH_MISMATCH', start + index * 60_000, String(index)).action);
     expect(actions).toEqual(['recover', 'recover', 'fail-stop']);
     expect(failAfterStart(root, 'JOURNAL_HASH_MISMATCH', start + 3 * 60 * 60_000, 'later').action).toBe('recover');
+  }));
+
+  type StoredCause = { count: number; receipts: { file: string | null; at: number }[] };
+  const storedCauses = (root: string): StoredCause[] =>
+    Object.values(JSON.parse(readFileSync(join(root, 'failure-counts.json'), 'utf8')) as Record<string, StoredCause>);
+  const totalCount = (root: string): number => storedCauses(root).reduce((sum, { count }) => sum + count, 0);
+  const numberOf = (name: string): number => Number(name.split('-').at(-2));
+
+  test('stay bounded when each failure has another text, and lose no failure from the count', () => withRoot(root => {
+    const stopping = 'connect refused on port 5';
+    failAfterStart(root, stopping, start + 5_500, '5-again');
+    for (let index = 0; index < 1_000; index += 1) {
+      failAfterStart(root, `connect refused on port ${index}`, start + index * 1_000, `${index}-port`);
+    }
+    expect(receiptsOf(root, '-port').map(numberOf)).toEqual([
+      0, ...Array.from({ length: 19 }, (_, index) => 981 + index),
+    ]);
+    expect(receiptsOf(root, '-again')).toEqual([]);
+    expect(totalCount(root)).toBe(1_001);
+
+    // Its receipts are gone, but two failures inside the hour still count towards the stop.
+    expect(failAfterStart(root, stopping, start + 1_001_000, '5-third')).toMatchObject({ action: 'fail-stop', count: 3 });
+    expect(receiptsOf(root, '-third')).toHaveLength(1);
+
+    // After the hour no old cause can stop anything, so their counts are folded into one.
+    failAfterStart(root, 'connect refused on port 7777', start + 3 * 60 * 60_000, '7777-late');
+    expect(storedCauses(root)).toHaveLength(21);
+    expect(totalCount(root)).toBe(1_003);
+    expect(readdirSync(root)).toHaveLength(22);
+  }));
+
+  test('of an older version, which no counter names, are counted and bounded too', () => withRoot(root => {
+    const nameOf = (index: number): string =>
+      `${new Date(start + index * 1_000).toISOString().replaceAll(/[^0-9TZ]/g, '')}-H2-${index}-old.json`;
+    for (let index = 0; index < 1_000; index += 1) writeFileSync(join(root, nameOf(index)), '{}');
+    writeFileSync(join(root, 'last-fatal.json'), '{}');
+    writeFileSync(join(root, 'notes.json'), '{}');
+    for (const index of [0, 1]) {
+      failAfterStart(root, 'JOURNAL_HASH_MISMATCH', start + (2_000 + index) * 1_000, `${index}-new`);
+      expect(receiptsOf(root, '-old').map(numberOf)).toEqual([
+        0, ...Array.from({ length: 20 }, (_, last) => 980 + last),
+      ]);
+      expect(totalCount(root)).toBe(1_001 + index);
+    }
+    expect(readdirSync(root)).toContain('last-fatal.json');
+    expect(readdirSync(root)).toContain('notes.json');
+  }));
+
+  test('of more causes than the bound, written before there was one, go with the next failure', () => withRoot(root => {
+    const causes = Array.from({ length: 1_000 }, (_, index) => {
+      const file = `${new Date(start + index).toISOString().replaceAll(/[^0-9TZ]/g, '')}-H2-${index}-old.json`;
+      writeFileSync(join(root, file), '{}');
+      return [`cause-${index}`, {
+        name: 'H2', reasonCode: `port ${index}`, count: 1, firstAt: start + index, receipts: [{ file, at: start + index }],
+      }];
+    });
+    writeFileSync(join(root, 'failure-counts.json'), safeStringify(Object.fromEntries(causes)));
+    failAfterStart(root, 'JOURNAL_HASH_MISMATCH', start + 2 * 60 * 60_000, 'new');
+    expect(receiptsOf(root, '-old').map(numberOf)).toEqual([
+      0, ...Array.from({ length: 18 }, (_, index) => 982 + index),
+    ]);
+    expect(storedCauses(root)).toHaveLength(21);
+    expect(totalCount(root)).toBe(1_001);
   }));
 
   test('a damaged counter file hides no failure and holds up no start', () => withRoot(root => {

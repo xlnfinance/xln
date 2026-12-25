@@ -10,6 +10,10 @@ const IDENTICAL_CHILD_FAILURE_WINDOW_MS = 60 * 60_000;
 // orchestrator. It is always started again, after this pause once it repeats.
 const MARKET_MAKER_REPEATED_FAILURE_PAUSE_MS = 60_000;
 
+/** Whether a failure at `at` can still add up with later ones to a fail-stop. */
+export const isInsideFailureWindow = (at: number, nowMs: number): boolean =>
+  nowMs - at < IDENTICAL_CHILD_FAILURE_WINDOW_MS;
+
 /** Failure times (ms) inside the window, per failure fingerprint. */
 export type ChildFailureHistory = Readonly<Record<string, readonly number[]>>;
 
@@ -89,7 +93,7 @@ const recentFailureHistory = (history: ChildFailureHistory, nowMs: number): Reco
     Object.entries(history)
       .map(
         ([fingerprint, times]) =>
-          [fingerprint, times.filter(at => nowMs - at < IDENTICAL_CHILD_FAILURE_WINDOW_MS)] as const,
+          [fingerprint, times.filter(at => isInsideFailureWindow(at, nowMs))] as const,
       )
       .filter(([, times]) => times.length > 0),
   );

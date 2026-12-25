@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import {
   requireArray, requireBoundaryInteger, requireBoundaryRecord, requireString,
@@ -7,10 +7,18 @@ import { safeStringify } from '../../../protocol/serialization';
 import { errorMessage } from '../../../support/boundary-guards';
 import { writeDurableFileSync } from '../../../support/durable-file-sync';
 import { createStructuredLogger } from '../../../support/logger';
-import type { ChildFailureHistory } from './child-recovery-policy';
+import { isInsideFailureWindow, type ChildFailureHistory } from './child-recovery-policy';
 
 /** The first receipt shows how a cause began, the last ones how it looks now. Between them only the count stays. */
 const LAST_RECEIPTS_PER_CAUSE = 20;
+/**
+ * A text with a changing number makes each failure a cause of its own. The first cause and the newest ones keep their
+ * receipts. Past this bound a cause keeps only its count and times, and these only while they can lead to a fail-stop.
+ */
+const MAX_CAUSES_WITH_RECEIPTS = 20;
+/** Holds the counts of causes that were let go, and receipts that no counter names: those of an older version. */
+const OTHER_CAUSES = 'other-causes';
+const RECEIPT_NAME = /^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)(\d{3})Z-.*\.json$/;
 
 const meshLog = createStructuredLogger('mesh.orchestrator');
 
@@ -38,12 +46,15 @@ export type ChildFailureReceipt = {
   recentStderr: string[];
 };
 
+/** `file` is null once the receipt is deleted and only the time of the failure still counts. */
+type FailureEntry = { file: string | null; at: number };
+
 type FailureCause = {
   name: string;
   reasonCode: string;
   count: number;
   firstAt: number;
-  receipts: { file: string; at: number }[];
+  receipts: FailureEntry[];
 };
 
 const failureCountsPath = (diagnosticsDir: string): string => join(diagnosticsDir, 'failure-counts.json');
@@ -58,7 +69,10 @@ const parseFailureCause = (value: unknown): FailureCause => {
     firstAt: requireBoundaryInteger(cause['firstAt'], code),
     receipts: requireArray(cause['receipts'], code).map(item => {
       const receipt = requireBoundaryRecord(item, code);
-      return { file: basename(requireString(receipt['file'], code)), at: requireBoundaryInteger(receipt['at'], code) };
+      return {
+        file: receipt['file'] === null ? null : basename(requireString(receipt['file'], code)),
+        at: requireBoundaryInteger(receipt['at'], code),
+      };
     }),
   };
 };
@@ -82,21 +96,86 @@ export const readChildFailureHistory = (diagnosticsDir: string): ChildFailureHis
   Object.fromEntries(Object.entries(readFailureCauses(diagnosticsDir)).map(([fingerprint, { receipts }]) =>
     [fingerprint, receipts.map(({ at }) => at)]));
 
-/** Count the failure, and delete the receipt it pushes out before its own takes the space. */
+const deleteReceipts = (diagnosticsDir: string, entries: readonly FailureEntry[]): void => {
+  for (const { file } of entries) if (file !== null) rmSync(join(diagnosticsDir, file), { force: true });
+};
+
+const keepFirstAndLast = (diagnosticsDir: string, entries: readonly FailureEntry[]): FailureEntry[] => {
+  const kept = [...entries];
+  deleteReceipts(diagnosticsDir, kept.splice(1, kept.length - 1 - LAST_RECEIPTS_PER_CAUSE));
+  return kept;
+};
+
+/** Receipts in the directory that no cause names, oldest first. */
+const findUncountedReceipts = (diagnosticsDir: string, causes: Record<string, FailureCause>): FailureEntry[] => {
+  if (!existsSync(diagnosticsDir)) return [];
+  const counted = new Set(Object.values(causes).flatMap(({ receipts }) => receipts.map(({ file }) => file)));
+  return readdirSync(diagnosticsDir)
+    .filter(file => !counted.has(file))
+    .map(file => ({ file, at: Date.parse(file.replace(RECEIPT_NAME, '$1-$2-$3T$4:$5:$6.$7Z')) }))
+    .filter(({ file, at }) => RECEIPT_NAME.test(file) && Number.isSafeInteger(at))
+    .sort((left, right) => left.at - right.at);
+};
+
+const addToOtherCauses = (
+  diagnosticsDir: string,
+  causes: Record<string, FailureCause>,
+  added: Omit<FailureCause, 'name' | 'reasonCode'>,
+): void => {
+  const known = causes[OTHER_CAUSES];
+  causes[OTHER_CAUSES] = {
+    name: 'any',
+    reasonCode: 'OTHER_CAUSES',
+    count: (known?.count ?? 0) + added.count,
+    firstAt: Math.min(known?.firstAt ?? added.firstAt, added.firstAt),
+    receipts: keepFirstAndLast(diagnosticsDir, [...known?.receipts ?? [], ...added.receipts]),
+  };
+};
+
+const lastFailureAt = ({ receipts, firstAt }: FailureCause): number => receipts.at(-1)?.at ?? firstAt;
+
+/** Leaves the receipts of the current cause, of the first one and of the newest others. */
+const boundCauses = (
+  diagnosticsDir: string,
+  causes: Record<string, FailureCause>,
+  current: string,
+  nowMs: number,
+): void => {
+  const pastBound = Object.entries(causes)
+    .filter(([fingerprint]) => fingerprint !== current && fingerprint !== OTHER_CAUSES)
+    .sort(([, left], [, right]) => left.firstAt - right.firstAt)
+    .slice(1)
+    .sort(([, left], [, right]) => lastFailureAt(right) - lastFailureAt(left))
+    .slice(MAX_CAUSES_WITH_RECEIPTS - 2);
+  for (const [fingerprint, cause] of pastBound) {
+    deleteReceipts(diagnosticsDir, cause.receipts);
+    if (isInsideFailureWindow(lastFailureAt(cause), nowMs)) {
+      causes[fingerprint] = { ...cause, receipts: cause.receipts.map(({ at }) => ({ file: null, at })) };
+    } else {
+      delete causes[fingerprint];
+      addToOtherCauses(diagnosticsDir, causes, { ...cause, receipts: [] });
+    }
+  }
+};
+
+/** Count the failure, and delete the receipts it pushes out before its own takes the space. */
 const countFailure = (diagnosticsDir: string, receipt: ChildFailureReceipt, file: string): void => {
   const causes = readFailureCauses(diagnosticsDir);
+  const uncounted = findUncountedReceipts(diagnosticsDir, causes);
+  const [oldest] = uncounted;
+  if (oldest) {
+    addToOtherCauses(diagnosticsDir, causes, { count: uncounted.length, firstAt: oldest.at, receipts: uncounted });
+  }
   const at = Date.parse(receipt.recordedAt);
   const known = causes[receipt.fingerprint];
-  const receipts = [...known?.receipts ?? [], { file, at }];
-  const dropped = receipts.splice(1, receipts.length - 1 - LAST_RECEIPTS_PER_CAUSE);
-  for (const old of dropped) rmSync(join(diagnosticsDir, old.file), { force: true });
   causes[receipt.fingerprint] = {
     name: receipt.name,
     reasonCode: receipt.reasonCode,
     count: (known?.count ?? 0) + 1,
     firstAt: known?.firstAt ?? at,
-    receipts,
+    receipts: keepFirstAndLast(diagnosticsDir, [...known?.receipts ?? [], { file, at }]),
   };
+  boundCauses(diagnosticsDir, causes, receipt.fingerprint, at);
   writeDurableFileSync(failureCountsPath(diagnosticsDir), `${safeStringify(causes)}\n`);
 };
 
