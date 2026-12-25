@@ -171,7 +171,9 @@ function applyLendingRepay(
   loan.repaidAmount += paid.amount;
   loan.repaymentAmount = loan.repaidAmount + lendingLoanRepaymentAmount(loan, context.accountTimestamp);
   if (loan.principalAmount === 0n) loan.status = 'repaid';
-  loan.updatedAt = now;
+  // Use the bilaterally signed Account frame timestamp rather than hub wall-clock
+  // observation time so delayed commits never poison borrower history (A05-02).
+  loan.updatedAt = context.accountTimestamp;
 }
 
 export function applyCommittedLendingFollowup(
