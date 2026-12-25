@@ -29,12 +29,16 @@ test('two Anvil networks reuse authenticated sets across roles and a Gateway res
       for (const { lane, blocks, from, to, reference } of samples) {
         lane.upstream.calls.length = 0;
         const observed = await verify(lane, role, from, to);
-        expect(observed).toEqual(reference);
-        const heights = Array.from({ length: to - from + 2 }, (_, i) => i + from - 1);
+        // Compare events and proofs with an independent, complete receipt read.
+        expect(observed.logs).toEqual(reference.logs);
+        expect(observed.anchor).toEqual(reference.anchor);
+        expect(observed.tipStateRoot).toEqual(reference.tipStateRoot);
+        const heights = new Set([from - 1, to, ...blocks.map(b => b.height)]);
         const headers = lane.headers().map(c => Number(c.params[0]));
-        expect(headers).toHaveLength(2 * heights.length);
-        expect(new Set(headers.slice(0, heights.length))).toEqual(new Set(heights));
-        expect(new Set(headers.slice(heights.length))).toEqual(new Set(heights));
+        expect(headers).toHaveLength(2 * heights.size + 1);
+        expect(new Set(headers)).toEqual(heights);
+        expect(headers.filter(height => height === to)).toHaveLength(3);
+        expect(lane.upstream.calls.filter(c => c.method === 'eth_getLogs')).toHaveLength(1);
         expect(lane.receipts()).toHaveLength(role === 'user' ? blocks.length : 0);
         console.log('REUSE', lane.chain.chainId, role, 'receipts', lane.receipts().length, 'headers', headers.length);
       }

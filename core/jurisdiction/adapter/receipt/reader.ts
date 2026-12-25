@@ -1,4 +1,6 @@
+import { matchesLogFilter, watcherLogFilters, type LogFilter, type WalletFilter } from './log-filters';
 import { replacedBlockError, RpcTransportUnavailableError } from '../kernel/failure';
+import { discoverIndexedLogs, type LogQuorum } from './log-quorum';
 import { sendBatchInChunks, type RpcBatchCall, type RpcBatchSend } from '../rpc-utils';
 export type { RpcBatchCall, RpcBatchSend } from '../rpc-utils';
 import { ethers } from 'ethers';
@@ -10,6 +12,7 @@ import {
   normalizeReceiptHash,
   parseReceiptHex,
   parseReceiptQuantity,
+  ReceiptFieldError,
   type AuthenticatedRpcLog,
   type CanonicalRpcLog,
   type CanonicalRpcReceipt,
@@ -37,6 +40,9 @@ export type RpcReceiptBatch = {
 };
 
 export type ReceiptReadProfile = {
+  /** Explicit reliance on the configured EVM index for discovery of event heights. */
+  indexedEvents?: { checkpoints: readonly number[]; wallet?: WalletFilter; quorum?: LogQuorum };
+  chainId?: number;
   commitment?: 'ethereum-trie' | 'tron-complete-receipts';
   headerBatchCalls?: number;
   readBlockRange?: RpcBlockRangeReader;
@@ -422,8 +428,47 @@ const readBatchedBlockLogs = async (
     : sendBatchInChunks(read, blocks, 1, batch.maxBlocks);
 };
 
+const normalizeIndexedLogs = (raw: unknown, filters: LogFilter[], fromBlock: number, toBlock: number) => {
+  try {
+    return decodeIndexedLogs(raw, filters, fromBlock, toBlock);
+  } catch (cause) {
+    if (!(cause instanceof ReceiptFieldError)) throw cause;
+    throw new RpcTransportUnavailableError('J_LOG_INDEX_UNAVAILABLE', { cause });
+  }
+};
+
+const decodeIndexedLogs = (raw: unknown, filters: LogFilter[], fromBlock: number, toBlock: number) => {
+  if (!Array.isArray(raw) || raw.length !== filters.length) throw new RpcTransportUnavailableError('J_RECEIPT_INDEX_INVALID');
+  const hits = new Set<number>();
+  const keys = new Set<string>();
+  for (const [i, page] of raw.entries()) {
+    const filter = filters[i];
+    if (!filter || !Array.isArray(page)) throw new RpcTransportUnavailableError('J_RECEIPT_INDEX_INVALID');
+    const seen = new Set<string>();
+    for (const value of page) {
+      const log = value as CanonicalRpcLog & { removed?: boolean };
+      if (!log || log.removed || !ethers.isAddress(log.address) || !Array.isArray(log.topics) ||
+          !log.topics.every(topic => typeof topic === 'string') || !matchesLogFilter(log, filter)) {
+        throw new RpcTransportUnavailableError('J_RECEIPT_INDEX_INVALID_LOG');
+      }
+      const height = Number(parseReceiptQuantity(log.blockNumber, 'BLOCK_NUMBER'));
+      if (height < fromBlock || height > toBlock) throw new RpcTransportUnavailableError('J_RECEIPT_INDEX_OUT_OF_RANGE');
+      const key = canonicalLogKey(log);
+      if (seen.has(key)) throw new RpcTransportUnavailableError('J_RECEIPT_INDEX_DUPLICATE');
+      seen.add(key);
+      // A transfer between two tracked wallets matches both filters.
+      keys.add(key);
+      hits.add(height);
+    }
+  }
+  return { keys: [...keys].sort(), hits };
+};
+
 /**
- * Ethereum receipts are authenticated by the block header. TRON's JSON-RPC
+ * The EVM watcher relies on the chosen indexes for event discovery and checks
+ * all matching logs against receipts on each reported block. A matching
+ * omission by the indexes is not detectable. Other callers can require the
+ * full continuous header chain. TRON's JSON-RPC
  * currently exposes zero receipt roots/blooms, so its explicit profile instead
  * requires a complete ordered receipt set and an exact getLogs response from
  * the configured RPC. Agreement is an RPC attestation, not an execution proof.
@@ -459,6 +504,54 @@ export const readAuthenticatedReceiptRange = async (
     throw new Error('J_RECEIPT_NATIVE_SOLIDIFIED_RANGE_INVALID');
   }
   const anchorHeight = fromBlock > 1 ? fromBlock - 1 : fromBlock;
+  if (profile.indexedEvents) {
+    if (commitment !== 'ethereum-trie') throw new Error('J_RECEIPT_INDEX_PROFILE_INVALID');
+    const read = (heights: number[]) => readCanonicalBlocks(
+      send, heights, 8, createLogBloomMatcher([...addresses]), true, sendBatch,
+      profile.headerBatchCalls === undefined ? {} : { headerBatchCalls: profile.headerBatchCalls },
+    );
+    // Fence the query itself. A tip first sampled after getLogs cannot detect
+    // an empty response spanning a reorg.
+    const before = await read([...new Set([anchorHeight, toBlock])]);
+    assertContiguousBlocks(before.slice(0, 1), profile.expectedParent);
+    const filters = watcherLogFilters(addresses, fromBlock, toBlock, profile.indexedEvents.wallet);
+    const beforeTip = before.at(-1);
+    if (!beforeTip) throw new Error('J_RECEIPT_EMPTY_RANGE');
+    if (profile.chainId === undefined) throw new Error('J_RECEIPT_INDEX_CHAIN_REQUIRED');
+    const { keys, hits } = await discoverIndexedLogs(
+      sendBatch ?? (calls => Promise.all(calls.map(call => send(call.method, call.params)))),
+      filters, profile.chainId, beforeTip.hash, raw => normalizeIndexedLogs(raw, filters, fromBlock, toBlock),
+      profile.indexedEvents.quorum,
+    );
+    const heights = [...new Set([...hits, ...profile.indexedEvents.checkpoints,
+      ...(profile.indexedEvents.checkpoints.length ? [...hits].map(height => height + 1) : [])])]
+      .filter(height => height > anchorHeight && height < toBlock).sort((a, b) => a - b);
+    const blocks = [...before, ...(heights.length ? await read(heights) : [])].sort((a, b) => a.number - b.number);
+    const anchor = blocks[0];
+    const tip = blocks.at(-1);
+    if (!anchor || !tip) throw new Error('J_RECEIPT_EMPTY_RANGE');
+    for (const [index, block] of blocks.entries()) {
+      const previous = blocks[index - 1];
+      if (previous && previous.number + 1 === block.number) assertContiguousBlocks([previous, block], undefined);
+    }
+    const selected = blocks.filter(block => hits.has(block.number));
+    const verified = profile.receiptBatch
+      ? await readBatchedBlockLogs(selected, profile.receiptBatch, addresses)
+      : await mapConcurrent(selected, 4, async block =>
+          authenticateBlockReceipts(block, await readBlockReceipts(send, block), addresses));
+    const logs = verified.flat().filter(log => filters.some(filter => matchesLogFilter(log, filter)));
+    assertRangeFenceUnchanged(blocks, await read(blocks.map(block => block.number)));
+    const actual = logs.map(canonicalLogKey).sort();
+    if (keys.length !== actual.length || keys.some((key, i) => key !== actual[i])) {
+      throw new RpcTransportUnavailableError('J_RECEIPT_INDEX_MISMATCH');
+    }
+    return {
+      anchor: canonicalHeader(anchor),
+      headers: blocks.filter(block => block.number >= fromBlock).map(canonicalHeader),
+      tipStateRoot: tip.stateRoot,
+      logs,
+    };
+  }
   const rangeHeights = Array.from({ length: toBlock - anchorHeight + 1 }, (_, index) => anchorHeight + index);
   // Native TRON already fans each chunk out to 12 scalar workers. Keep its
   // chunks sequential; overlap only Ethereum JSON-RPC batches within a pass.

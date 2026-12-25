@@ -55,14 +55,18 @@ export type CanonicalRpcReceipt = {
   depositReceiptVersion?: string | number;
 };
 
+// Distinguish invalid wire fields from failures inside the decoder. Only
+// unauthenticated index reads may discard a malformed answer as a lost vote.
+export class ReceiptFieldError extends Error {}
+
 const validatedReceiptHex = (value: unknown, label: string, bytes?: number): string => {
   const normalized = String(value ?? '').trim();
   if (!/^0x(?:[0-9a-fA-F]{2})*$/.test(normalized)) {
-    throw new Error(`J_RECEIPT_${label}_HEX_INVALID`);
+    throw new ReceiptFieldError(`J_RECEIPT_${label}_HEX_INVALID`);
   }
   const length = (normalized.length - 2) / 2;
   if (bytes !== undefined && length !== bytes) {
-    throw new Error(`J_RECEIPT_${label}_LENGTH_INVALID:${length}`);
+    throw new ReceiptFieldError(`J_RECEIPT_${label}_LENGTH_INVALID:${length}`);
   }
   return normalized;
 };
@@ -81,7 +85,7 @@ export const parseReceiptQuantity = (value: unknown, label: string): bigint => {
     if (parsed < 0n) throw new Error('negative');
     return parsed;
   } catch {
-    throw new Error(`J_RECEIPT_${label}_QUANTITY_INVALID:${String(value)}`);
+    throw new ReceiptFieldError(`J_RECEIPT_${label}_QUANTITY_INVALID:${String(value)}`);
   }
 };
 

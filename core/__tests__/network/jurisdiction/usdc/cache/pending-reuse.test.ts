@@ -19,7 +19,7 @@ test('a later watcher authenticates pending receipts before the first watcher se
       // The surviving MM ticket keeps the exact bytes available to Hosted.
       const observed = await verify(lane, 'user', block.height, block.height);
       expect(observed.logs.length).toBeGreaterThan(0);
-      expect(lane.headers()).toHaveLength(4);
+      expect(lane.headers()).toHaveLength(5);
       expect(lane.receipts()).toHaveLength(1);
       await gateway.wait('completed', i + 1);
       await mm.settle(true);

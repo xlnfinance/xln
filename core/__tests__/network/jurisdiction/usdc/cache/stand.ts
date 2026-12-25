@@ -135,7 +135,7 @@ export const verify = async (
       from,
       to,
       [lane.chain.tokens.USDC.address],
-      { receiptBatch: scope.batch },
+      { chainId: lane.chain.chainId, indexedEvents: { checkpoints: [] }, receiptBatch: scope.batch },
     );
     options.after?.();
     prepareAuthenticatedWatcherIngress(
