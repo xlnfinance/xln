@@ -2,7 +2,7 @@ import type { EntityCandidateEffect, EntityState, HashToSign } from '../../../ty
 import type { EntityRuntimeContext } from '../../../runtime-context';
 import type { EntityTx } from '../../../../types/entity-tx';
 import { executeCrontab } from '../../../scheduler';
-import { assertScheduledWakeMatchesState } from '../../../scheduler/wake/scheduled-wake-validation';
+import { assertScheduledWakeMatchesState, HELD_JOB_SUFFIX } from '../../../scheduler/wake/scheduled-wake-validation';
 import { isExplicitBroadcast } from '../j-batch/automatic-broadcast';
 import { isCollectiveEntityActionTx } from '../../../auth/authorization';
 import type { BookIntentSlotWriter } from '../../../books/book-intents';
@@ -36,6 +36,8 @@ export const handleScheduledWakeEntityTx = async (
     accountChanges,
     candidateEffects,
     accountTxs,
+    heldDeadlines: new Set(tx.data.jobs.flatMap(({ id }) =>
+      id.endsWith(HELD_JOB_SUFFIX) ? [id.slice(0, -HELD_JOB_SUFFIX.length)] : [])),
   });
   const approvedEntityTxs: EntityTx[] = [];
   let broadcast: EntityTx | undefined;

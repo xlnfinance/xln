@@ -53,26 +53,8 @@ pub(super) fn token(
         Some("0xdd62ed3e") => "allowance(address,address)",
         _ => return Err(error(500, "EXTERNAL_WALLET_SNAPSHOT_SELECTOR")),
     };
-    let result = native_call(
-        rpc,
-        "triggerconstantcontract",
-        json!({
-            "owner_address":format!("41{}", &owner[2..]),
-            "contract_address":format!("41{}", &to[2..]),
-            "function_selector":selector,"parameter":&data[10..],"visible":false
-        }),
-    )?;
-    let rows = result["constant_result"].as_array();
-    if result.pointer("/result/result").and_then(Value::as_bool) != Some(true)
-        || rows.is_none_or(|v| v.len() != 1)
-    {
-        return Err(error(500, "EXTERNAL_WALLET_SNAPSHOT_SOLIDITY_CALL"));
-    }
-    let word = result["constant_result"][0]
-        .as_str()
-        .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
-        .ok_or_else(|| error(500, "EXTERNAL_WALLET_SNAPSHOT_ABI_UINT_INVALID"))?;
-    Ok(json!(format!("0x{word}")))
+    crate::j_watcher::tron::solid_word(rpc, owner, to, selector, &data[10..])
+        .map_err(|e| error(500, format!("EXTERNAL_WALLET_SNAPSHOT_SOLIDITY:{e}")))
 }
 
 #[cfg(test)]

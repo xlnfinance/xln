@@ -479,6 +479,66 @@ fn a_transaction_that_waits_for_a_block_is_not_paid_for_again() {
     user.close();
 }
 
+/// Somebody else was faster, so the own transaction that still waits for a block holds nothing.
+#[test]
+fn a_final_copy_of_somebody_else_counts_while_the_own_one_is_pending() {
+    let mut user = User::new("foreign");
+    let order = swap("swap", AWAY_CHAIN);
+    user.source.register(&[reveal(&order, 0x4321)]);
+    user.store(&[(&order, json!({}))]);
+    user.target.hold_blocks();
+    user.carry(FINAL + 1);
+    assert_eq!(user.target.transactions(), 1);
+    user.target.register(&[reveal(&order, 0x4321)]);
+    user.carry(FINAL + 60);
+    assert!(user.service.reveal_carrier.is_settled(&order));
+    user.close();
+}
+
+/// A pending reveal can expire, and whoever shows it pays nothing. So it neither replaces our copy nor hides a block.
+#[test]
+fn a_reveal_that_tron_only_holds_as_pending_changes_nothing() {
+    let (source, target) = (
+        FakeRpcServer::on_tron(AWAY_CHAIN),
+        FakeRpcServer::on_tron(HOME_CHAIN),
+    );
+    let order = swap("swap", AWAY_CHAIN);
+    let ladder = order.ladder_hash();
+    let mut carrier = RevealCarrier::new();
+    let mut now = 0;
+    let mut look = |carrier: &mut RevealCarrier| {
+        now += 60_000;
+        carrier.scan([(order.clone(), FINAL)].into(), now, |stack| {
+            let is_target = stack == order.target;
+            let chain = if is_target { &target } else { &source };
+            Ok(RevealRegistry {
+                rpc: HttpJsonRpc::on_tron(&chain.endpoint),
+                depository: [0x88; 20],
+                confirmation_depth: 0,
+            })
+        });
+        let mut found = None;
+        while !carrier.is_idle() {
+            found = found.or(carrier.next_finding());
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let ratio = found.map(|(_, registration)| registration.witness.fill_ratio);
+        (ratio, carrier.is_settled(&order))
+    };
+    source.register(&[reveal(&order, 0x2222)]);
+    target.show_pending(ladder, 0x2222);
+    source.show_pending(ladder, 0x3333);
+    assert_eq!(look(&mut carrier), (Some(0x2222), false));
+    // The own copy is in a block that is not solid yet, so it is not paid for again.
+    target.register(&[reveal(&order, 0x2222)]);
+    let sent = target.set_unsolid(1);
+    carrier.finish(&order, Ok::<_, String>(sent));
+    assert_eq!(look(&mut carrier), (None, false));
+    target.set_unsolid(0);
+    target.show_pending(ladder, 0x3333);
+    assert_eq!(look(&mut carrier), (None, true));
+}
+
 #[test]
 fn a_signed_batch_goes_before_a_reveal() {
     let mut user = User::new("nonce");
@@ -636,11 +696,17 @@ fn the_end_of_a_target_dispute_never_overtakes_the_fill_that_pays_this_user() {
         for _ in 0..row["confirmations"].as_u64().unwrap_or(0) {
             user.target.register(&[]);
         }
+        // The first chain is long enough to have a final block.
+        for _ in 0..user.depth {
+            user.source.register(&[]);
+        }
         let payer = json!({"target":{"jurisdiction":order.target, "entityId":repeat(0xaa, 32),
             "counterpartyEntityId":repeat(0xff, 32)}});
         let is_payer = row["side"] == "payer";
         user.store(&[(&order, if is_payer { payer } else { json!({}) })]);
         user.slow.silence(is_silent);
+        user.source
+            .set_time((row["sourceBehind"] == true).then_some(FINAL));
         if is_silent {
             user.turn(FINAL + 1);
         } else if row["looked"] != false {
@@ -657,6 +723,85 @@ fn the_end_of_a_target_dispute_never_overtakes_the_fill_that_pays_this_user() {
         user.slow.silence(false);
         user.close();
     }
+}
+
+/// An Entity has one batch in flight, and an answer in another dispute has a deadline of its own. So the end is not even
+/// asked for before its fill stands, neither by the clock of the Entity nor by the person.
+#[test]
+fn the_end_is_not_asked_for_before_its_fill_stands() {
+    let mut user = User::new("end-held");
+    let order = swap("swap", AWAY_CHAIN);
+    user.source.register(&[reveal(&order, 0x2222)]);
+    user.store(&[(&order, json!({}))]);
+    let hook = format!("dispute-deadline:{}", repeat(0xff, 32));
+    let ask = |user: &mut User, now: u64| {
+        user.service.hold_ends(now * 1_000).unwrap();
+        let replica = user.service.processor.replica().unwrap();
+        let (key, entity) = replica.e_replicas.iter().next().unwrap();
+        let held = entity.held_ends.contains(&hook);
+        let end =
+            json!({"type":"disputeFinalize", "data":{"counterpartyEntityId":repeat(0xff, 32)}});
+        let input = crate::RuntimeEntityInput::decode(json!({"entityId":hex_text(&key.entity_id),
+            "signerId":key.signer_id, "entityTxs":[end]}));
+        let answer = user.service.admit_local_entity_inputs(&[input.unwrap()]);
+        assert_eq!(answer.is_err(), held, "{answer:?}");
+        assert!(
+            answer
+                .err()
+                .is_none_or(|text| text.starts_with(AWAITS_OWN_REVEAL))
+        );
+        held
+    };
+    // Until the Source window is over a state without swaps may still close at once.
+    assert!(!ask(&mut user, FINAL));
+    assert!(ask(&mut user, FINAL + 10));
+    user.carry(FINAL + 10);
+    user.carry(FINAL + 60);
+    assert!(!ask(&mut user, FINAL + 60));
+    user.restart();
+    assert!(ask(&mut user, FINAL + 61));
+    user.close();
+}
+
+/// What cannot be read holds the ends of its own Entity. The frames, the carrier and the round of batches go on.
+#[test]
+fn an_entity_that_cannot_be_read_holds_only_its_own_ends() {
+    let mut user = User::new("end-unreadable");
+    let order = swap("swap", AWAY_CHAIN);
+    let broken = json!({"source":{"counterpartyEntityId":repeat(0xf1, 32)}});
+    user.store(&[(&order, broken)]);
+    user.service.hold_ends((FINAL + 10) * 1_000).unwrap();
+    user.carry(FINAL + 10);
+    let answer = end_dispute(&mut user, [0xff; 32], true);
+    assert!(answer.contains(AWAITS_OWN_REVEAL), "{answer}");
+    assert!(answer.contains("CROSS_J_LEG_FIELD_MISSING"), "{answer}");
+    user.close();
+}
+
+/// Without the depth of the watcher no block is known to stay.
+#[test]
+fn a_chain_without_a_known_finality_settles_nothing() {
+    let mut user = User::new("end-depth");
+    let order = swap("swap", AWAY_CHAIN);
+    user.store(&[(&order, json!({}))]);
+    let replica = user.service.processor.replica().unwrap();
+    assert!(reveal_stack(replica, &order.target, OPERATOR_KEY).is_ok());
+    let (mut replica, ..) = unsigned_prepared_attempt();
+    let row = &mut replica.durable.j_replicas_mut()[0][1];
+    let stack = format!(
+        "stack:{}:{}",
+        row["chainId"],
+        row["contracts"]["depository"].as_str().unwrap()
+    );
+    row.as_object_mut()
+        .unwrap()
+        .remove("watcherConfirmationDepth");
+    let answer = reveal_stack(&replica, &stack, OPERATOR_KEY).map(|_| ());
+    assert!(
+        format!("{answer:?}").contains("reveal-chain-finality-unknown"),
+        "{answer:?}"
+    );
+    user.close();
 }
 
 /// The whole way of a user who returns late: every fill of the dispute has to stand, and a restart looks again.

@@ -56,6 +56,15 @@ impl HttpJsonRpc {
         })
     }
 
+    /// A TRON node that serves its three interfaces under one address.
+    #[cfg(test)]
+    pub(crate) fn on_tron(host: &str) -> Self {
+        let mut rpc = Self::new(host).expect("fake host");
+        rpc.tron_full_endpoint = Some(host.into());
+        rpc.tron_solidity_endpoint = Some(format!("{host}/walletsolidity/getnowblock"));
+        rpc
+    }
+
     pub(crate) fn for_committed_j(
         endpoint: &str,
         row: &serde_json::Map<String, Value>,

@@ -3,9 +3,15 @@
 //! and give the user's money away. TS `registration/reveal-carrier`, and the reasons in `extensions/cross-j/deadlines.ts`.
 //!
 //! It is no part of any transition. The committed Target dispute says when to look and the two registry slots say what
-//! is left to do, so nothing goes through a frame or the WAL and a restart loses nothing. A failure belongs to one swap
-//! and delays only that swap and the end of its own dispute: an empty Target slot pays nothing, so this Runtime sends no
-//! such end before the look says that nothing is left to copy (`is_settled`).
+//! is left to do, so nothing goes through a frame or the WAL and a restart loses nothing.
+//!
+//! An empty Target slot pays nothing, so the end of a dispute waits for its swaps. INVARIANTS:
+//! - "Settled" is a fact and never taken back. The Source chain has a final block after its window, so a later raise pays
+//!   the hub nothing there (ClauseEvaluator.applyPull reads the slot at the end of the window). The copy is in a final
+//!   Target block, and a slot never falls (HashLadderRegistry.registerReveal).
+//! - The end is not asked for before that (`hold_ends`), so it enters no batch and holds nothing else. An Entity has one
+//!   batch in flight, and an answer in another dispute has a deadline of its own.
+//! - Only the side that is paid waits, and only with this dispute.
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Display;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
@@ -19,13 +25,13 @@ use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 use super::{Address, HashLadderRegistration, HashLadderWitness, JSubmitError, Word};
 use crate::j_watcher::{
     HASH_LADDER_REVEAL_REGISTERED_TOPIC, HttpJsonRpc, JWatcherError, JsonRpc, RpcLog,
-    decode_static_words, safe_u64,
+    decode_static_words, safe_u64, tron,
 };
 
 const SCAN_MS: u64 = 5_000;
 const RETRY_MS: u64 = 30_000;
 
-/// What a carrier reads from one chain, always at its latest block.
+/// What a carrier reads from one chain: its latest block, or on TRON the latest solid one.
 pub(crate) struct RevealRegistry {
     pub rpc: HttpJsonRpc,
     pub depository: Address,
@@ -35,37 +41,43 @@ pub(crate) struct RevealRegistry {
 
 impl RevealRegistry {
     fn view(&self, signature: &str, words: &[Word]) -> Result<u64, JWatcherError> {
+        // A call to the full node of TRON answers from the pending state, where anybody can show a reveal that no block
+        // will ever hold.
+        if self.rpc.tron_rpc_attested() {
+            let to = hex(&self.depository);
+            let parameter = hex(&words.concat());
+            let value = tron::solid_word(&self.rpc, &to, &to, signature, &parameter[2..])?;
+            return safe_u64(&value, "hashLadderSlot");
+        }
         let data = [&Keccak256::digest(signature)[..4], &words.concat()].concat();
         let call = json!({"to":hex(&self.depository), "data":hex(&data)});
         let value = self.rpc.call("eth_call", json!([call, "latest"]))?;
         safe_u64(&value, "hashLadderSlot")
     }
 
-    fn fill_ratio(&self, ladder_hash: Word) -> Result<u64, JWatcherError> {
+    /// The highest ratio that a block holds, and a block that is not older than its raise: the ratio is read first.
+    fn slot(&self, ladder_hash: Word) -> Result<(u64, u64), JWatcherError> {
         let any_time = [0xff; 32];
         let signature = "hashLadderReveals(bytes32,uint256)";
-        self.view(signature, &[ladder_hash, any_time])
+        let ratio = self.view(signature, &[ladder_hash, any_time])?;
+        let block = self.view("hashLadderRevealBlock(bytes32)", &[ladder_hash])?;
+        Ok((ratio, block))
     }
 
-    fn reveal_block(&self, ladder_hash: Word) -> Result<u64, JWatcherError> {
-        self.view("hashLadderRevealBlock(bytes32)", &[ladder_hash])
-    }
-
-    /// Whether the slot has this ratio in a block that stays, by the finality of the watcher. A TRON node answers a
-    /// call from its pending state, and a pending reveal can still expire, so the event in the final block decides.
-    fn is_ratio_final(&self, ladder_hash: Word, ratio: u64) -> Result<bool, JWatcherError> {
-        let block = self.reveal_block(ladder_hash)?;
-        // On TRON this is the solidified block.
+    /// On TRON the client answers with the solidified block.
+    fn final_height(&self) -> Result<Option<u64>, JWatcherError> {
         let head = self.rpc.call("eth_blockNumber", json!([]))?;
-        let head = safe_u64(&head, "revealHead")?;
-        if head
-            .checked_sub(self.confirmation_depth)
-            .is_none_or(|last| block > last)
-        {
+        Ok(safe_u64(&head, "revealHead")?.checked_sub(self.confirmation_depth))
+    }
+
+    /// By the clock of the chain: this machine may be right while its node is days behind and still answers zero.
+    fn is_over(&self, source_end: u64) -> Result<bool, JWatcherError> {
+        let Some(height) = self.final_height()? else {
             return Ok(false);
-        }
-        let highest = self.highest_reveal(ladder_hash, block)?;
-        Ok(u64::from(highest.fill_ratio) >= ratio)
+        };
+        let place = json!([format!("0x{height:x}"), false]);
+        let block = self.rpc.call("eth_getBlockByNumber", place)?;
+        Ok(safe_u64(&block["timestamp"], "revealClock")? > source_end)
     }
 
     /// The slot keeps a ratio, and the event in the block that raised it keeps the witness.
@@ -94,21 +106,23 @@ impl RevealRegistry {
             })
     }
 
-    /// Whether the node holds this transaction and no block does. Native TRON reports the block of
-    /// a pending one as "0x".
-    fn is_pending(&self, hash: &Word) -> Result<bool, JWatcherError> {
+    /// Whether this transaction may still raise the slot that `view` reads: no block holds it, or on TRON no solid one.
+    /// Native TRON reports the block of a pending one as "0x".
+    fn is_on_its_way(&self, hash: &Word) -> Result<bool, JWatcherError> {
         let call = json!([hex(hash)]);
         let transaction = self.rpc.call("eth_getTransactionByHash", call)?;
         let block = safe_u64(&transaction["blockNumber"], "revealBlock").unwrap_or(0);
-        Ok(transaction.is_object() && block == 0)
+        let is_solid =
+            !self.rpc.tron_rpc_attested() || self.final_height()?.is_some_and(|last| block <= last);
+        Ok(transaction.is_object() && (block == 0 || !is_solid))
     }
 }
 
 /// What one look says about a slot.
 enum Look {
-    /// Nothing is left to copy.
+    /// Nothing is left to copy, for good.
     Settled,
-    /// The copy is on its way and no final block has it.
+    /// The Source window or the copy is not in a final block yet.
     Unconfirmed,
     /// To send to the Target registry.
     Copy(Box<HashLadderRegistration>),
@@ -119,10 +133,11 @@ enum Look {
 /// The registry of every chain runs this check and has no other reason to refuse, so a proof that fails here never lands.
 fn check_opens(registration: &HashLadderRegistration) -> Result<u64, String> {
     let witness = &registration.witness;
-    let binary = match witness.fill_ratio {
-        u16::MAX => witness.full_secret.to_vec(),
-        ratio => [&ratio.to_be_bytes()[..], &witness.reveals.concat()].concat(),
-    };
+    let binary = xln_rscore_engine::encode_hash_ladder_binary(
+        witness.fill_ratio,
+        &witness.full_secret,
+        &witness.reveals,
+    );
     xln_rscore_engine::verify_hash_ladder_binary(
         &hex(&registration.full_hash),
         &hex(&registration.partial_root),
@@ -133,21 +148,30 @@ fn check_opens(registration: &HashLadderRegistration) -> Result<u64, String> {
 /// The two slots are the whole evidence, so a restart or a chain reorganization needs no bookkeeping.
 fn plan_carry(
     carry: &RevealCarry,
+    source_end: u64,
+    sent: Option<Word>,
     source: &RevealRegistry,
     target: &RevealRegistry,
 ) -> Result<Look, JWatcherError> {
     let ladder_hash = carry.ladder_hash();
-    let ratio = source.fill_ratio(ladder_hash)?;
-    if ratio == 0 {
-        return Ok(Look::Settled);
-    }
-    if ratio <= target.fill_ratio(ladder_hash)? {
-        return Ok(match target.is_ratio_final(ladder_hash, ratio)? {
+    // The clock first, so that the ratio read after it holds every raise that counts.
+    let is_over = source.is_over(source_end)?;
+    let (ratio, block) = source.slot(ladder_hash)?;
+    let (copied, copied_at) = target.slot(ladder_hash)?;
+    if ratio <= copied {
+        let is_final = || Ok(target.final_height()?.is_some_and(|last| copied_at <= last));
+        let stands = is_over && (ratio == 0 || is_final()?);
+        return Ok(match stands {
             true => Look::Settled,
             false => Look::Unconfirmed,
         });
     }
-    let block = source.reveal_block(ladder_hash)?;
+    // A copy that still waits for a block is not paid for again.
+    if let Some(hash) = sent
+        && target.is_on_its_way(&hash)?
+    {
+        return Ok(Look::Unconfirmed);
+    }
     let registration = HashLadderRegistration {
         full_hash: carry.full_hash,
         partial_root: carry.partial_root,
@@ -155,6 +179,8 @@ fn plan_carry(
     };
     Ok(match check_opens(&registration) {
         Ok(_) => Look::Copy(Box::new(registration)),
+        // Until its window is over the hub may still show a better proof.
+        Err(_) if !is_over => Look::Unconfirmed,
         Err(reason) => Look::Refused(reason),
     })
 }
@@ -171,8 +197,9 @@ pub(crate) struct RevealCarrier {
     scanned_at: Option<u64>,
     /// The last attempt for every slot that is still due.
     attempts: BTreeMap<RevealCarry, Attempt>,
-    /// The slots of which the last look says that nothing is left to copy. A new process has to look first.
+    /// The slots of which nothing is left to copy, for good. A new process has to look first.
     settled: BTreeSet<RevealCarry>,
+    held_at: Option<u64>,
     /// One for each pair of chains, so a chain that does not answer holds up only its own swaps.
     readers: BTreeMap<(String, String), JoinHandle<()>>,
     /// Without room for one: a reader goes on to its next slot only when the last finding was
@@ -186,6 +213,7 @@ impl RevealCarrier {
             scanned_at: None,
             attempts: BTreeMap::new(),
             settled: BTreeSet::new(),
+            held_at: None,
             readers: BTreeMap::new(),
             findings: sync_channel(0),
         }
@@ -202,18 +230,28 @@ impl RevealCarrier {
         !waits
     }
 
-    /// Starts to read each due slot that was not tried for half a minute.
+    /// Whether the held ends are older than five seconds. No clause can pay before the Source window has been over for a
+    /// day, so a new dispute is seen in time.
+    pub(crate) fn starts_hold(&mut self, now_ms: u64) -> bool {
+        let waits = self.held_at.is_some_and(|at| now_ms.abs_diff(at) < SCAN_MS);
+        if !waits {
+            self.held_at = Some(now_ms);
+        }
+        !waits
+    }
+
+    /// Starts to read each due slot that was not tried for half a minute. Each has the end of its Source window.
     pub(crate) fn scan(
         &mut self,
-        due: BTreeSet<RevealCarry>,
+        due: BTreeMap<RevealCarry, u64>,
         now_ms: u64,
         connect: impl Fn(&str) -> Result<RevealRegistry, JSubmitError>,
     ) {
-        self.attempts.retain(|carry, _| due.contains(carry));
-        self.settled.retain(|carry| due.contains(carry));
+        self.attempts.retain(|carry, _| due.contains_key(carry));
+        self.settled.retain(|carry| due.contains_key(carry));
         self.readers.retain(|_, reader| !reader.is_finished());
         let mut work = BTreeMap::<_, Vec<_>>::new();
-        for carry in due {
+        for (carry, source_end) in due {
             let chains = (carry.source.clone(), carry.target.clone());
             let last = self.attempts.get(&carry);
             if self.readers.contains_key(&chains)
@@ -225,7 +263,9 @@ impl RevealCarrier {
             let started_at = now_ms;
             self.attempts
                 .insert(carry.clone(), Attempt { started_at, sent });
-            work.entry(chains).or_default().push((carry, sent));
+            work.entry(chains)
+                .or_default()
+                .push((carry, source_end, sent));
         }
         for (chains, carries) in work {
             let findings = self.findings.0.clone();
@@ -266,13 +306,8 @@ impl RevealCarrier {
                     log("REFUSED", &carry, reason);
                     self.settled.insert(carry);
                 }
-                Ok(Look::Unconfirmed) => {
-                    self.settled.remove(&carry);
-                }
-                Ok(Look::Copy(registration)) => {
-                    self.settled.remove(&carry);
-                    return Some((carry, *registration));
-                }
+                Ok(Look::Unconfirmed) => {}
+                Ok(Look::Copy(registration)) => return Some((carry, *registration)),
                 Err(error) => log("RETRY_LATER", &carry, error),
             }
         }
@@ -300,19 +335,14 @@ fn log(event: &str, carry: &RevealCarry, detail: impl Display) {
     );
 }
 
-/// A slot whose last transaction still waits for a block is not paid for again.
 fn read(
-    carries: &[(RevealCarry, Option<Word>)],
+    carries: &[(RevealCarry, u64, Option<Word>)],
     source: &RevealRegistry,
     target: &RevealRegistry,
     findings: &SyncSender<Finding>,
 ) {
-    for (carry, sent) in carries {
-        let is_pending = sent.map_or(Ok(false), |hash| target.is_pending(&hash));
-        let found = is_pending.and_then(|is_pending| match is_pending {
-            true => Ok(Look::Unconfirmed),
-            false => plan_carry(carry, source, target),
-        });
+    for (carry, source_end, sent) in carries {
+        let found = plan_carry(carry, *source_end, *sent, source, target);
         if findings.send((carry.clone(), found)).is_err() {
             // The service is gone.
             return;

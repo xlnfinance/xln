@@ -732,11 +732,7 @@ const submitOneJTx = async (
   // batch would keep the reveal itself waiting behind its nonce. In the in-process chain of the simulator nothing carries.
   const awaited = adapter.mode === 'browservm' ? undefined : findAwaitedReveal(env, jTx);
   if (awaited) {
-    const code = 'DISPUTE_FINALIZATION_AWAITING_OWN_REVEAL';
-    const { orderId, source, target } = awaited;
-    await finish(makeJAdapterFailureResult(`${code}:${orderId}:hub=${target.entityId}:from=${source.jurisdiction}`, {
-      category: 'transient', code,
-    }));
+    await finish(makeJAdapterFailureResult(awaited, { category: 'transient', code: 'DISPUTE_FINALIZATION_AWAITING_OWN_REVEAL' }));
     return;
   }
   let result: JSubmitResult;

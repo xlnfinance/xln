@@ -16,7 +16,14 @@ pub(super) struct RevealChain {
     /// Those that no block holds yet.
     pending: Vec<(Word, HashLadderRegistration)>,
     is_stuck: bool,
+    is_tron: bool,
     requests: usize,
+    /// The time of every block, after all windows unless a test says otherwise.
+    pub(super) time: Option<u64>,
+    /// What a TRON node shows in its pending state instead of the slot.
+    shown: BTreeMap<Word, u64>,
+    /// How many of the last blocks a TRON node does not call solid yet.
+    unsolid: u64,
 }
 
 impl FakeRpcServer {
@@ -58,6 +65,29 @@ impl FakeRpcServer {
                 execute(chain, transaction, &[registration]);
             }
         });
+    }
+
+    pub(crate) fn on_tron(chain_id: u64) -> Self {
+        let server = Self::on_chain(chain_id);
+        server.mutate(|chain| chain.reveals.is_tron = true);
+        server
+    }
+
+    /// Somebody keeps a reveal pending that no block will hold.
+    pub(crate) fn show_pending(&self, ladder_hash: Word, ratio: u64) {
+        self.mutate(|chain| chain.reveals.shown.insert(ladder_hash, ratio));
+    }
+
+    /// The transaction of the last block, and how many blocks are not solid yet.
+    pub(crate) fn set_unsolid(&self, blocks: u64) -> Word {
+        self.mutate(|chain| {
+            chain.reveals.unsolid = blocks;
+            Keccak256::digest((chain.head - 1).to_be_bytes()).into()
+        })
+    }
+
+    pub(crate) fn set_time(&self, seconds: Option<u64>) {
+        self.mutate(|chain| chain.reveals.time = seconds);
     }
 
     /// Another branch of the chain, in which nobody registered anything.
@@ -168,6 +198,46 @@ fn transaction_hash(params: &Value) -> Word {
     bytes.try_into().expect("32 bytes")
 }
 
+fn block_at(chain: &FakeChain, height: u64) -> Option<Value> {
+    let mut block = chain.blocks.get(&height)?.clone();
+    if chain.reveals.is_tron {
+        // The first eight bytes of a TRON block id are its height.
+        let hash = block["hash"].as_str().expect("hash")[18..].to_string();
+        block["hash"] = json!(format!("0x{height:016x}{hash}"));
+    }
+    let time = chain.reveals.time.unwrap_or(u32::MAX.into());
+    block["timestamp"] = json!(format!("0x{time:x}"));
+    Some(block)
+}
+
+/// The solidity node of TRON reads the blocks and never the pending state.
+pub(super) fn solidity_answer(chain: &mut FakeChain, request: &Value) -> Value {
+    let solid = chain.head - chain.reveals.unsolid;
+    let Some(selector) = request["function_selector"].as_str() else {
+        let block = block_at(chain, solid).expect("solid block");
+        let id = block["hash"].as_str().expect("hash");
+        let seconds = safe_u64(&block["timestamp"], "time").expect("time");
+        let raw = json!({"number":solid, "timestamp":seconds * 1_000});
+        return json!({"blockID":&id[2..], "block_header":{"raw_data":raw}});
+    };
+    let to = chain.depository.trim_start_matches("0x");
+    assert_eq!(request["contract_address"], format!("41{to}"));
+    let parameter = request["parameter"].as_str().expect("parameter");
+    let ladder: Word = hex::decode(&parameter[..64])
+        .expect("ladder hash")
+        .try_into()
+        .expect("32 bytes");
+    let (ratio, block) = Some(slot_of(chain, ladder))
+        .filter(|(_, block)| *block <= solid)
+        .unwrap_or_default();
+    let value = match selector {
+        "hashLadderReveals(bytes32,uint256)" => ratio,
+        "hashLadderRevealBlock(bytes32)" => block,
+        other => panic!("selector {other}"),
+    };
+    json!({"result":{"result":true}, "constant_result":[format!("{value:064x}")]})
+}
+
 /// The answer to a request that the watcher itself never makes.
 pub(super) fn answer(chain: &mut FakeChain, method: &str, params: &Value) -> Option<Value> {
     chain.reveals.requests += 1;
@@ -179,12 +249,20 @@ pub(super) fn answer(chain: &mut FakeChain, method: &str, params: &Value) -> Opt
         "eth_getBlockByNumber" if params[0] == "latest" => {
             Some(json!({"baseFeePerGas":"0x1", "gasLimit":"0x1c9c380"}))
         }
+        "eth_getBlockByNumber" => {
+            let height = safe_u64(&params[0], "block").expect("block parameter");
+            block_at(chain, height)
+        }
         "eth_call" => {
             let data = params[0]["data"].as_str().expect("call data");
             let data = hex::decode(data.trim_start_matches("0x")).expect("call hex");
             let slot = |name| {
                 let tokens = arguments(name, &data)?;
-                Some(slot_of(chain, word(&tokens[0])))
+                let ladder = word(&tokens[0]);
+                Some(match chain.reveals.shown.get(&ladder) {
+                    Some(ratio) => (*ratio, chain.head + 1),
+                    None => slot_of(chain, ladder),
+                })
             };
             let value = slot("hashLadderReveals").map(|(ratio, _)| ratio);
             let value = value.or_else(|| slot("hashLadderRevealBlock").map(|(_, block)| block));

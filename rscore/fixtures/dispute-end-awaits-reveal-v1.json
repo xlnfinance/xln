@@ -1,6 +1,9 @@
 {
   "about": "When the end of a Target dispute may leave. `source` and `target` are the ratios in the two registries, and `confirmations` counts the blocks after the one that raised the Target slot. The carrier looked once, unless `looked` is false.",
   "depth": 3,
+  "heldJobSuffix": ":awaits-own-reveal",
+  "heldRetryMs": 30000,
+  "revealGasFloor": 80000,
   "rows": [
     { "name": "nothing was sold", "side": "payee", "source": 0, "target": 0, "waits": false },
     { "name": "the fill is not copied", "side": "payee", "source": 8738, "target": 0, "waits": true },
@@ -9,6 +12,7 @@
     { "name": "the copy stands", "side": "payee", "source": 8738, "target": 8738, "confirmations": 3, "waits": false },
     { "name": "the second chain already pays more", "side": "payee", "source": 8738, "target": 13107, "confirmations": 3, "waits": false },
     { "name": "a new process has not looked yet", "side": "payee", "source": 8738, "target": 8738, "confirmations": 3, "looked": false, "waits": true },
+    { "name": "the node of the first chain is behind", "side": "payee", "source": 0, "target": 0, "sourceBehind": true, "waits": true },
     { "name": "the first chain cannot be read", "side": "payee", "source": 8738, "target": 0, "sourceSilent": true, "waits": true },
     { "name": "no chain takes the proof", "side": "payee", "source": 8738, "target": 0, "proofBroken": true, "waits": false },
     { "name": "the final state holds no clause", "side": "payee", "source": 8738, "target": 0, "clauses": false, "waits": false },

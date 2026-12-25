@@ -322,12 +322,20 @@ fn handle_connection(mut stream: TcpStream, state: &Arc<Mutex<FakeChain>>) -> st
         return Ok(());
     };
     let payload: Value = serde_json::from_slice(&request).expect("fake rpc request json");
-    let result = rpc_result(&mut state.lock().expect("fake chain lock"), &payload);
+    let mut chain = state.lock().expect("fake chain lock");
+    let is_native = payload.get("method").is_none();
+    let result = match is_native {
+        true => reveal_chain::solidity_answer(&mut chain, &payload),
+        false => rpc_result(&mut chain, &payload),
+    };
+    drop(chain);
     let status = result
         .get("httpStatus")
         .and_then(Value::as_u64)
         .unwrap_or(200);
-    let response = if let Some(error) = result.get("error") {
+    let response = if is_native {
+        result
+    } else if let Some(error) = result.get("error") {
         json!({"jsonrpc":"2.0","id":1,"error":error})
     } else {
         json!({"jsonrpc":"2.0","id":1,"result":result})

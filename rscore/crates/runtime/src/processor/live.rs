@@ -1,6 +1,6 @@
 //! Single-writer live Runtime service.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::j_watcher::JsonRpc;
@@ -405,7 +405,40 @@ impl ResidentRuntimeService {
         &self,
         entity_inputs: &[RuntimeEntityInput],
     ) -> Result<(), String> {
+        self.assert_ends_may_be_asked(entity_inputs)?;
         outbox_admission(entity_inputs, || self.publication_backlog().rows)
+    }
+
+    /// The person who ends a dispute by hand learns here why it has to wait, before anything is queued. TS
+    /// `assertEndMayBeAsked`.
+    fn assert_ends_may_be_asked(&self, entity_inputs: &[RuntimeEntityInput]) -> Result<(), String> {
+        let replica = self
+            .processor
+            .replica()
+            .map_err(|error| error.to_string())?;
+        for input in entity_inputs {
+            let input = input.canonical();
+            let entity_id = input["entityId"].as_str().unwrap_or_default();
+            let held: BTreeSet<_> = replica
+                .e_replicas
+                .iter()
+                .filter(|(key, _)| {
+                    entity_id.eq_ignore_ascii_case(&format!("0x{}", hex::encode(key.entity_id)))
+                })
+                .flat_map(|(_, entity)| &entity.held_ends)
+                .collect();
+            let mut ends = input["entityTxs"].as_array().into_iter().flatten();
+            let hub = ends.find_map(|tx| {
+                let hub = tx["data"]["counterpartyEntityId"].as_str()?.to_lowercase();
+                (tx["type"] == "disputeFinalize" && held.contains(&end_hook(&hub))).then_some(hub)
+            });
+            if let Some(hub) = hub {
+                return Err(format!(
+                    "DISPUTE_FINALIZATION_AWAITING_OWN_REVEAL:hub={hub}"
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// Barrier over the pipelined committer: returns once every produced
@@ -706,6 +739,7 @@ impl ResidentRuntimeService {
         if let Some(report) = self.processor.retry_publication()? {
             self.deferred_publication.add(report)?;
         }
+        self.hold_ends(now)?;
         let previous = self.processor.replica()?.state.timestamp;
         let queued_at = queued_at.unwrap_or(now);
         let timestamp = resolve_live_timestamp(previous, queued_at, now)?;
@@ -835,6 +869,44 @@ impl ResidentRuntimeService {
         Ok(())
     }
 
+    /// A frame may ask for the end of a dispute, so the ends that would pay too little are marked before it. Until the
+    /// Source window is over nothing is held: the pulls keep their own clock, and a state without them may close at once.
+    /// TS `listHeldEnds`.
+    fn hold_ends(&mut self, now: u64) -> Result<(), ResidentRuntimeServiceError> {
+        if !self.reveal_carrier.starts_hold(now) {
+            return Ok(());
+        }
+        let mut held = BTreeMap::<_, BTreeSet<_>>::new();
+        let open = open_reveal_claims(&mut self.processor)?;
+        for claim in open.claims {
+            if now / 1_000 > carry_after(claim.started_at)
+                && !self.reveal_carrier.is_settled(&claim.carry)
+            {
+                let hook = end_hook(&format!("0x{}", hex::encode(claim.hub)));
+                held.entry(claim.entity_id).or_default().insert(hook);
+            }
+        }
+        for (key, slot) in &self.processor.replica()?.state.e_replicas {
+            let Some(error) = open.unreadable.get(&key.entity_id) else {
+                continue;
+            };
+            eprintln!(
+                "REVEAL_CLAIMS_UNREADABLE:0x{}:{error}",
+                hex::encode(key.entity_id)
+            );
+            let hooks = slot
+                .entity
+                .crontab
+                .iter()
+                .flat_map(|crontab| crontab.hooks.iter());
+            let ends = hooks
+                .map(|(id, _)| id.to_string())
+                .filter(|id| id.starts_with(END_HOOK));
+            held.entry(key.entity_id).or_default().extend(ends);
+        }
+        self.processor.hold_ends(held).map_err(Into::into)
+    }
+
     /// Beside the frame loop: it needs nothing but committed state, so it also runs while a
     /// jurisdiction catches up. Only a fault of this Runtime itself leaves it as an error.
     fn carry_reveals(&mut self, now: u64) -> Result<(), ResidentRuntimeServiceError> {
@@ -877,6 +949,14 @@ impl ResidentRuntimeService {
     }
 }
 
+const AWAITS_OWN_REVEAL: &str = "DISPUTE_FINALIZATION_AWAITING_OWN_REVEAL";
+
+const END_HOOK: &str = "dispute-deadline:";
+
+fn end_hook(hub: &str) -> String {
+    format!("{END_HOOK}{hub}")
+}
+
 /// An open swap that pays a local Entity in a Target dispute.
 struct OpenClaim {
     entity_id: [u8; 32],
@@ -885,27 +965,43 @@ struct OpenClaim {
     started_at: u64,
 }
 
+/// What cannot be read holds the ends of its own Entity and nothing else.
+#[derive(Default)]
+struct OpenClaims {
+    claims: Vec<OpenClaim>,
+    unreadable: BTreeMap<[u8; 32], String>,
+}
+
 /// The hub pays there, so it has none: if the payer waited for a copy too, a user who never copies would keep its
 /// dispute open for ever.
 fn open_reveal_claims(
     processor: &mut DurableRuntimeProcessor,
-) -> Result<Vec<OpenClaim>, ResidentRuntimeServiceError> {
+) -> Result<OpenClaims, ResidentRuntimeServiceError> {
+    let mut found = OpenClaims::default();
     let mut open = Vec::new();
     for (key, slot) in &processor.replica()?.state.e_replicas {
-        let swaps = xln_rscore_entity_kernel::open_target_swaps(&slot.entity)
-            .map_err(|error| ResidentRuntimeServiceError::JSubmit(error.to_string()))?;
-        open.extend(swaps.into_iter().map(|swap| (key.clone(), swap)));
+        match xln_rscore_entity_kernel::open_target_swaps(&slot.entity) {
+            Ok(swaps) => open.extend(swaps.into_iter().map(|swap| (key.clone(), swap))),
+            Err(error) => {
+                found.unreadable.insert(key.entity_id, error.to_string());
+            }
+        }
     }
-    let mut claims = Vec::new();
     for (key, (hub, carry)) in open {
-        let fields = processor.account_envelope_fields(&key, AccountId::from_bytes(hub))?;
+        let fields = match processor.account_envelope_fields(&key, AccountId::from_bytes(hub)) {
+            Ok(fields) => fields,
+            Err(error) => {
+                found.unreadable.insert(key.entity_id, error.to_string());
+                continue;
+            }
+        };
         let start = fields.iter().flatten().find_map(|(name, dispute)| {
             dispute
                 .u64_field("disputeStartTimestamp")
                 .filter(|start| name == "activeDispute" && *start > 0)
         });
         if let Some(started_at) = start {
-            claims.push(OpenClaim {
+            found.claims.push(OpenClaim {
                 entity_id: key.entity_id,
                 hub,
                 carry,
@@ -913,23 +1009,28 @@ fn open_reveal_claims(
             });
         }
     }
-    Ok(claims)
+    Ok(found)
 }
 
-/// The claims whose Source ratio is final.
+/// The claims whose Source window is over by the clock of this machine, each with the end of that window.
 fn due_reveal_carries(
     processor: &mut DurableRuntimeProcessor,
     now_seconds: u64,
-) -> Result<BTreeSet<RevealCarry>, ResidentRuntimeServiceError> {
-    let claims = open_reveal_claims(processor)?.into_iter();
-    let due = claims.filter(|claim| now_seconds > carry_after(claim.started_at));
-    Ok(due.map(|claim| claim.carry).collect())
+) -> Result<BTreeMap<RevealCarry, u64>, ResidentRuntimeServiceError> {
+    let mut due = BTreeMap::new();
+    for claim in open_reveal_claims(processor)?.claims {
+        let source_end = carry_after(claim.started_at);
+        if now_seconds > source_end {
+            let latest = due.entry(claim.carry).or_insert(source_end);
+            *latest = source_end.max(*latest);
+        }
+    }
+    Ok(due)
 }
 
-/// The swap that holds this batch back: the batch ends its Target dispute, and what the swap pays there does not stand
-/// in a final block yet. A body without clauses reads no slot. The time is not asked, because the contract refuses an
-/// earlier end by itself. A slot only rises (HashLadderRegistry.sol), so what was settled once stays enough until the
-/// batch is mined. TS `findAwaitedReveal`.
+/// The last guard, for an end that was queued by another process: the swap that holds this batch back. A body without
+/// clauses reads no slot. The time is not asked, because the contract refuses an earlier end by itself. TS
+/// `findAwaitedReveal`.
 fn awaited_reveal(
     processor: &mut DurableRuntimeProcessor,
     carrier: &RevealCarrier,
@@ -944,7 +1045,11 @@ fn awaited_reveal(
     if ended.is_empty() {
         return Ok(None);
     }
-    let awaited = open_reveal_claims(processor)?.into_iter().find(|claim| {
+    let open = open_reveal_claims(processor)?;
+    if let Some(error) = open.unreadable.get(&attempt.sealed.entity_id) {
+        return Ok(Some(format!("{AWAITS_OWN_REVEAL}:{error}")));
+    }
+    let awaited = open.claims.into_iter().find(|claim| {
         claim.entity_id == attempt.sealed.entity_id
             && ended.contains(&claim.hub)
             && !carrier.is_settled(&claim.carry)
@@ -952,9 +1057,7 @@ fn awaited_reveal(
     Ok(awaited.map(|OpenClaim { hub, carry, .. }| {
         let ladder_hash = hex::encode(carry.ladder_hash());
         let (hub, source) = (hex::encode(hub), carry.source);
-        format!(
-            "DISPUTE_FINALIZATION_AWAITING_OWN_REVEAL:0x{ladder_hash}:hub=0x{hub}:from={source}"
-        )
+        format!("{AWAITS_OWN_REVEAL}:0x{ladder_hash}:hub=0x{hub}:from={source}")
     }))
 }
 
@@ -970,13 +1073,12 @@ fn reveal_stack(
         let depository = chain["contracts"]["depository"].as_str()?;
         let id = format!("stack:{}:{depository}", chain["chainId"]);
         let name = row[0].as_str().filter(|_| id.eq_ignore_ascii_case(stack))?;
-        Some((
-            name,
-            chain["watcherConfirmationDepth"].as_u64().unwrap_or(0),
-        ))
+        Some((name, chain["watcherConfirmationDepth"].as_u64()))
     });
     let (name, confirmation_depth) =
         found.ok_or(JSubmitError::Transaction("reveal-chain-not-connected"))?;
+    let confirmation_depth =
+        confirmation_depth.ok_or(JSubmitError::Transaction("reveal-chain-finality-unknown"))?;
     let (rpc, config, _) = live_submit_context(replica, name, operator_private_key)?;
     Ok((rpc, config, confirmation_depth))
 }

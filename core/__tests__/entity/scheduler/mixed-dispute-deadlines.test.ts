@@ -8,6 +8,7 @@ import { PersistentAccountStateMap } from '../../../account/state/persistent-sta
 import { handleScheduledWakeEntityTx } from '../../../entity/tx/handlers/system/scheduled-wake';
 import { initJBatch } from '../../../jurisdiction/machine/batch';
 import { buildAccountProofBodyFromJurisdictions } from '../../../account/consensus/helpers';
+import awaitedReveals from '../../../../rscore/fixtures/dispute-end-awaits-reveal-v1.json';
 import { addr, entity, installJurisdictions, makeJurisdiction, makeState, openWritableEntityAccounts } from '../../helpers/cross-j';
 
 // Mirrors scheduler_runtime::execute::tests::mixed_dispute_deadlines_*.
@@ -21,7 +22,7 @@ const jurisdiction = makeJurisdiction('mixed-deadlines', 31337, '21', '22');
 
 const finalizePeer = entity('06');
 
-async function runMixedWake(queuedStarts: number, hookAt = 1000, ackAt = 1000, { finalize = false, sentPending = false } = {}) {
+async function runMixedWake(queuedStarts: number, hookAt = 1000, ackAt = 1000, { finalize = false, sentPending = false, held = false } = {}) {
   const env = createEmptyEnv('mixed-deadlines');
   installJurisdictions(env, jurisdiction);
   const state = makeState(owner, signer, jurisdiction, pullPeer);
@@ -70,10 +71,12 @@ async function runMixedWake(queuedStarts: number, hookAt = 1000, ackAt = 1000, {
   const book = createBookIntentProgram().openSlot();
   const result = await handleScheduledWakeEntityTx(env, state, {
     type: 'scheduledWake', data: { version: 1, proposerSignerId: signer,
-      dueAt: Math.min(hookAt, ackAt), jobs: [{ kind: 'hook', id: ackAt < hookAt ? `htlc-secret-ack:${hashlock}` : `dispute-deadline:${pullPeer}`, dueAt: Math.min(hookAt, ackAt) }] },
+      dueAt: Math.min(hookAt, ackAt), jobs: [{ kind: 'hook', id: ackAt < hookAt ? `htlc-secret-ack:${hashlock}` : `dispute-deadline:${pullPeer}`, dueAt: Math.min(hookAt, ackAt) },
+        ...held ? [{ kind: 'hook' as const, id: `dispute-deadline:${finalizePeer}${awaitedReveals.heldJobSuffix}`, dueAt: hookAt }] : []] },
   }, false, book);
   const peers = result.approvedEntityTxs?.flatMap(tx => tx.type === 'prepareDispute' ? [tx.data.counterpartyEntityId] : []) ?? [];
   return { peers, txTypes: result.approvedEntityTxs?.map(tx => tx.type) ?? [],
+    finalizeAgainAt: state.crontabState.hooks.get(`dispute-deadline:${finalizePeer}`)?.triggerAt,
     resumesAfterReceipt: state.jBatchState.autoBroadcastDraft === true,
     deadline: book.getPaybookEntry(state, hashlock)!.secretAckDeadlineAt };
 }
@@ -91,6 +94,13 @@ test('mixed dispute deadlines count the hook prepare before deferring a secret A
 test('a start and a finalization due in one wake share one trailing broadcast', async () => {
   const { txTypes } = await runMixedWake(0, 1000, 1000, { finalize: true });
   expect(txTypes).toEqual(['prepareDispute', 'prepareDispute', 'disputeFinalize', 'j_broadcast']);
+});
+
+// The Runtime of the leader says in the signed wake that the end would pay this Entity too little now.
+test('a held end is not asked for, and everything else that is due leaves', async () => {
+  const { txTypes, finalizeAgainAt } = await runMixedWake(0, 1000, 1000, { finalize: true, held: true });
+  expect(txTypes).toEqual(['prepareDispute', 'prepareDispute', 'j_broadcast']);
+  expect(finalizeAgainAt).toBe(1000 + awaitedReveals.heldRetryMs);
 });
 
 test('a dispute start due behind a pending batch waits for its receipt instead of rejecting the wake', async () => {

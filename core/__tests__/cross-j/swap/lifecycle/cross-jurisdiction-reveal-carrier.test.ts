@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { hexlify, Wallet } from 'ethers';
+import { hexlify, id, Wallet } from 'ethers';
 
 import { clearSignerKeys, getSignerPrivateKey } from '../../../../account/crypto';
 import { applyEntityTx } from '../../../../entity/tx/apply';
@@ -14,6 +14,8 @@ import {
 } from '../../../../extensions/cross-j';
 import { crossJCarryAfter, crossJPullWindowEnd } from '../../../../extensions/cross-j/deadlines';
 import { createEmptyBatch, type HashLadderRegistration } from '../../../../jurisdiction/machine/batch';
+import { HASH_LADDER_REVEAL_GAS_FLOOR } from '../../../../jurisdiction/adapter/rpc-public';
+import { createTronRevealSlotReader } from '../../../../jurisdiction/adapter/rpc/wallet/tron-wallet-snapshot';
 import type { JInput } from '../../../../jurisdiction/machine/input';
 import { buildAccountProofBody } from '../../../../protocol/dispute/proof-builder';
 import { revealWitness } from '../../../../protocol/htlc/registry-slot';
@@ -22,7 +24,8 @@ import { submitRuntimeJOutbox } from '../../../../runtime/j-submit/j-submit';
 import { buildJSubmitAttemptId } from '../../../../runtime/j-submit/j-submit-state';
 import { attachLiveJAdapter, detachLiveJAdapter } from '../../../../runtime/j-submit/live-jadapters';
 import { startJurisdictionWatchers, stopJurisdictionWatchersAndWait } from '../../../../runtime/loop/loop-watchers';
-import { carryDueReveals, listFailedReveals } from '../../../../runtime/registration/reveal-carrier';
+import { createDueScheduledWakeInputs, refreshScheduledWakeIndex } from '../../../../runtime/mempool/scheduled-wake';
+import { assertEndMayBeAsked, carryDueReveals, listFailedReveals } from '../../../../runtime/registration/reveal-carrier';
 import type { RuntimeReplica, RuntimeTx } from '../../../../runtime/types';
 import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
 import type { EntityTx } from '../../../../types/entity-tx';
@@ -170,9 +173,18 @@ const addHub = (env: RuntimeReplica, route: CrossJurisdictionSwapRoute, signer: 
 };
 const awaited: { depth: number; rows: Array<{
   name: string; side: string; source: number; target: number; waits: boolean; confirmations?: number;
-  looked?: boolean; sourceSilent?: boolean; proofBroken?: boolean; clauses?: boolean;
+  looked?: boolean; sourceSilent?: boolean; sourceBehind?: boolean; proofBroken?: boolean; clauses?: boolean;
 }> } = awaitedReveals;
 const WAITS = 'transientFailure:DISPUTE_FINALIZATION_AWAITING_OWN_REVEAL';
+/** The first chain has a block of that time, and then the carrier looks. */
+const lookAt = async (env: RuntimeReplica, at: number, from = source): Promise<void> => {
+  const second = Math.floor(at / 1_000) + 1;
+  if ((await from.provider.getBlock('latest'))!.timestamp < second) {
+    await from.provider.send('evm_setNextBlockTimestamp', [second]);
+    await from.provider.send('evm_mine', []);
+  }
+  await carryDueReveals(env, at);
+};
 
 describe('the end of a Target dispute never overtakes the fill that pays this user', () => {
   test('it leaves only after every fill of that dispute stands in a final block', async () => {
@@ -185,16 +197,16 @@ describe('the end of a Target dispute never overtakes the fill that pays this us
     const depth = target.adapter.getFinalityDepth!;
     target.adapter.getFinalityDepth = () => 3;
     try {
-      await carryDueReveals(user.env, user.due);
+      await lookAt(user.env, user.due);
       for (const swap of swaps) expect(await swap.paid()).toBe(0x2222);
       // Both are paid out if this block stays. It may still go.
-      await carryDueReveals(user.env, user.due + 30_000);
+      await lookAt(user.env, user.due + 30_000);
       expect(await end()).toStartWith(WAITS);
       await target.provider.send('evm_mine', []);
       await target.provider.send('evm_mine', []);
       await target.provider.send('evm_mine', []);
       expect(await end()).toStartWith(WAITS);
-      await carryDueReveals(user.env, user.due + 60_000);
+      await lookAt(user.env, user.due + 60_000);
     } finally {
       target.adapter.getFinalityDepth = depth;
     }
@@ -204,7 +216,7 @@ describe('the end of a Target dispute never overtakes the fill that pays this us
     const raw = await user.payer.signTransaction(await user.payer.populateTransaction({ to: user.signer }));
     const restarted = user.restart();
     expect(await end(restarted, raw)).toStartWith(WAITS);
-    await carryDueReveals(restarted, user.due + 90_000);
+    await lookAt(restarted, user.due + 90_000);
     expect(await end(restarted, raw)).not.toContain('AWAITING_OWN_REVEAL');
   });
 
@@ -235,54 +247,166 @@ describe('the end of a Target dispute never overtakes the fill that pays this us
     expect(await endDispute(user.env, user.signer, entity('04'), entity('03'), target)).toStartWith(WAITS);
   });
 
-  // With the key on another machine that machine sends the end, and the same check runs there. This one has no key to copy
-  // with, but its own id lets it send, so it must not do the one without the other.
-  test('a Runtime that could send the end without the key of the signer waits', async () => {
+  // Only the copy needs the key. The machine that has it sends the end, and the same check runs there.
+  test('a Runtime without the key of the signer copies nothing, and sees when somebody else has done it', async () => {
     const user = await makeUser('end-keyless');
-    await user.openSwap('swap').disclose(0x2222);
+    const { disclose, ladder, revealOf, paid } = user.openSwap('swap');
+    await disclose(0x2222);
     clearSignerKeys(user.env);
     user.env.runtimeId = user.signer;
-    await carryDueReveals(user.env, user.due);
-    expect(user.tried()).toEqual([]);
-    expect(await endDispute(user.env, user.signer, entity('04'), entity('03'), target)).toStartWith(WAITS);
+    const end = () => endDispute(user.env, user.signer, entity('04'), entity('03'), target);
+    await lookAt(user.env, user.due);
+    expect([await paid(), user.failed()]).toEqual([0, []]);
+    expect(await end()).toStartWith(WAITS);
+    await registerReveal(target, ladder, revealOf(0x2222));
+    await lookAt(user.env, user.due + 30_000);
+    expect(await end()).not.toContain('AWAITING_OWN_REVEAL');
   });
 
-  // A TRON node answers calls from its pending state, and what is pending there can still expire.
-  test('a reveal that TRON only holds as pending decides nothing, as the second chain or as the first', async () => {
+  // The clock of this machine says nothing about what the node of the first chain has seen. A node that is days behind
+  // answers zero, and the fill of the hub is in a block that it does not have yet.
+  test('a first chain that has not reached the end of its window decides nothing', async () => {
+    const user = await makeUser('end-behind');
+    const { disclose, paid } = user.openSwap('swap');
+    const end = () => endDispute(user.env, user.signer, entity('04'), entity('03'), target);
+    await carryDueReveals(user.env, user.due);
+    expect(await end()).toStartWith(WAITS);
+    await disclose(0x2222);
+    await lookAt(user.env, user.due + 30_000);
+    expect(await paid()).toBe(0x2222);
+    await lookAt(user.env, user.due + 60_000);
+    expect(await end()).not.toContain('AWAITING_OWN_REVEAL');
+  });
+
+  // What was read after the window is a fact: a later raise pays the hub nothing on the first chain
+  // (HashLadderRegistry.test.ts), and a slot never falls. So no silence and no later raise takes it back.
+  test('what stood after the window stays, whatever the first chain does later', async () => {
+    const user = await makeUser('end-fact');
+    const { disclose } = user.openSwap('swap');
+    const end = () => endDispute(user.env, user.signer, entity('04'), entity('03'), target);
+    await lookAt(user.env, user.due);
+    expect(await end()).not.toContain('AWAITING_OWN_REVEAL');
+    await disclose(0x2222);
+    detachLiveJAdapter(user.env, jurisdictionOf(source).name, source.adapter);
+    await carryDueReveals(user.env, user.due + 30_000);
+    expect(user.failed()).toHaveLength(1);
+    expect(await end()).not.toContain('AWAITING_OWN_REVEAL');
+  });
+
+  // An Entity has one batch in flight, and an answer in another dispute has a deadline of its own.
+  test('the end is not even asked for before, so no batch waits and an answer elsewhere leaves in time', async () => {
+    const user = await makeUser('end-queue');
+    const { disclose } = user.openSwap('swap');
+    await disclose(0x2222);
+    const hook = `dispute-deadline:${entity('03')}`;
+    const payee = [...user.env.state.eReplicas.values()].find(({ entityId }) => entityId === entity('04'))!;
+    const dueAt = user.env.state.timestamp;
+    payee.state.crontabState = {
+      tasks: new Map(), hooks: new Map([[hook, { id: hook, triggerAt: dueAt, type: 'dispute_deadline', data: { accountId: entity('03') } }]]),
+    } as never;
+    const jobs = (at: number) => {
+      refreshScheduledWakeIndex(user.env);
+      const [wake] = createDueScheduledWakeInputs(user.env, at).filter(({ entityId }) => entityId === entity('04'));
+      const tx = wake?.entityTxs?.[0];
+      return tx?.type === 'scheduledWake' ? tx.data.jobs.map(({ id }) => id) : [];
+    };
+    const byHand: EntityTx = { type: 'disputeFinalize', data: { counterpartyEntityId: entity('03') } };
+    const onBoard: EntityTx = { type: 'propose', data: { proposer: user.signer, action: {
+      type: 'entity_transaction', data: { version: 1, actionHash: secret('ac'), txs: [byHand] },
+    } } };
+    const ask = (at: number, tx = byHand) => assertEndMayBeAsked(user.env, entity('04'), [tx], at);
+    // Until the first chain is over the hook has its own work: a state without swaps may close at once.
+    expect(jobs(user.lastRaise)).toEqual([hook]);
+    expect(jobs(user.due)).toEqual([`${hook}${awaitedReveals.heldJobSuffix}`]);
+    for (const tx of [byHand, onBoard]) expect(() => ask(user.due, tx)).toThrow('DISPUTE_FINALIZATION_AWAITING_OWN_REVEAL');
+    await lookAt(user.env, user.due);
+    await lookAt(user.env, user.due + 30_000);
+    expect(jobs(user.due + 30_000)).toEqual([hook]);
+    expect(() => ask(user.due + 30_000)).not.toThrow();
+  });
+
+  /** The chain answers like TRON: a call from the pending state, and the solidity node from the blocks. */
+  const asTron = ({ adapter, provider, rpcUrl }: RevealChain) => {
+    const solidity = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
+      expect(new URL(request.url).pathname).toBe('/walletsolidity/triggerconstantcontract');
+      const call = await request.json() as { contract_address: string; function_selector: string; parameter: string };
+      const word = await provider.call({ to: `0x${call.contract_address.slice(2)}`, data: id(call.function_selector).slice(0, 10) + call.parameter });
+      return Response.json({ result: { result: true }, constant_result: [word.slice(2)] });
+    } });
+    const { depository } = adapter;
+    const getter = Object.getOwnPropertyDescriptor(adapter, 'depository')!;
+    const runner = { provider, call: (tx: object) => provider.call({ ...tx, blockTag: 'pending' }) } as never;
+    Object.defineProperty(adapter, 'depository', { configurable: true, value: depository.connect(runner) });
+    const host = `http://127.0.0.1:${solidity.port}`;
+    adapter.readSolidRevealSlot = createTronRevealSlotReader(
+      { mode: 'tron', chainId: adapter.chainId, rpcUrl, tronSolidityHost: host }, () => adapter.addresses.depository);
+    return async () => {
+      Object.defineProperty(adapter, 'depository', getter);
+      delete adapter.readSolidRevealSlot;
+      await solidity.stop(true);
+    };
+  };
+
+  test('the least gas of a reveal pays for the most expensive one', async () => {
+    const { ladder: { fullHash, partialRoot }, revealOf } = (await makeUser('gas')).openSwap('swap');
+    const needed = await target.adapter.depository.registerHashLadderReveal.estimateGas(
+      { fullHash, partialRoot, witness: revealWitness(revealOf(0xfffe)) });
+    expect(needed).toBeLessThan(HASH_LADDER_REVEAL_GAS_FLOOR);
+    expect(HASH_LADDER_REVEAL_GAS_FLOOR).toBe(BigInt(awaitedReveals.revealGasFloor));
+  });
+
+  // A pending reveal can expire, and whoever shows it pays nothing. So it neither replaces our copy nor hides a block.
+  test('a reveal that TRON only holds as pending changes nothing, on the second chain or on the first', async () => {
     for (const tron of [target, source]) {
       const user = await makeUser(`end-pending-${tron.adapter.chainId}`);
       const { disclose, paid, ladder, revealOf } = user.openSwap('swap');
       const end = () => endDispute(user.env, user.signer, entity('04'), entity('03'), target);
-      const { depository } = tron.adapter;
+      await disclose(0x2222);
+      await lookAt(user.env, user.lastRaise, source);
       const { provider } = tron;
-      const runner = { provider, call: (tx: object) => provider.call({ ...tx, blockTag: 'pending' }) } as never;
-      const getter = Object.getOwnPropertyDescriptor(tron.adapter, 'depository')!;
-      Object.defineProperty(tron.adapter, 'depository', { configurable: true, value: depository.connect(runner) });
-      if (tron === target) await disclose(0x2222);
-      const anyone = Wallet.createRandom(provider);
-      await fund(tron, anyone.address);
-      await provider.send('evm_setAutomine', [false]);
-      try {
-        const { hash } = await depository.connect(anyone).registerHashLadderReveal({
-          fullHash: ladder.fullHash, partialRoot: ladder.partialRoot, witness: revealWitness(revealOf(0x2222)),
-        });
-        expect(await paidRatio(tron, ladder)).toBe(0x2222);
-        await carryDueReveals(user.env, user.due);
-        expect(await end()).toStartWith(WAITS);
-        await provider.send('anvil_dropTransaction', [hash]);
-      } finally {
+      const rival = Wallet.createRandom(provider);
+      await fund(tron, rival.address);
+      const contract = tron.adapter.depository.connect(rival);
+      const restore = asTron(tron);
+      const show = async (ratio: number) => {
+        await provider.send('evm_setAutomine', [false]);
+        const { hash } = await contract.registerHashLadderReveal(
+          { fullHash: ladder.fullHash, partialRoot: ladder.partialRoot, witness: revealWitness(revealOf(ratio)) }, { gasLimit: 500_000 });
+        expect(await paidRatio(tron, ladder)).toBe(ratio);
+        return () => provider.send('anvil_dropTransaction', [hash]);
+      };
+      const mine = async () => {
         await provider.send('evm_setAutomine', [true]);
-        Object.defineProperty(tron.adapter, 'depository', getter);
+        await provider.send('evm_mine', []);
+      };
+      try {
+        if (tron === target) {
+          const drop = await show(0x2222);
+          const copying = carryDueReveals(user.env, user.due);
+          await until('an own copy', async () => await user.transactions('pending') === 1);
+          expect(await end()).toStartWith(WAITS);
+          await drop();
+          await mine();
+          await copying;
+          expect(await paid()).toBe(0x2222);
+          // The block of the copy may not be solid yet, so for a while nobody looks and nothing is paid for again.
+          await carryDueReveals(user.env, user.due + 60_000);
+          expect(await end()).toStartWith(WAITS);
+          await show(0x3333);
+          await carryDueReveals(user.env, user.due + 90_000);
+          expect(await user.transactions('pending')).toBe(1);
+        } else {
+          await show(0x3333);
+          await carryDueReveals(user.env, user.due);
+          expect(await paid()).toBe(0x2222);
+          await carryDueReveals(user.env, user.due + 30_000);
+        }
+        expect(user.failed()).toEqual([]);
+        expect(await end()).not.toContain('AWAITING_OWN_REVEAL');
+      } finally {
+        await mine();
+        await restore();
       }
-      expect(await paidRatio(tron, ladder)).toBe(0);
-      await carryDueReveals(user.env, user.due + 30_000);
-      if (tron === target) {
-        // It expired, so the user pays for another one.
-        expect(await end()).toStartWith(WAITS);
-        expect(await paid()).toBe(0x2222);
-        await carryDueReveals(user.env, user.due + 60_000);
-      }
-      expect(await end()).not.toContain('AWAITING_OWN_REVEAL');
     }
   });
 
@@ -301,7 +425,7 @@ describe('the end of a Target dispute never overtakes the fill that pays this us
       ({ ...log, data: `${log.data.slice(0, -2)}${log.data.endsWith('00') ? '01' : '00'}` }) as never);
     if (row.sourceSilent) silent.process.kill('SIGSTOP');
     try {
-      if (row.looked !== false) await Promise.race([carryDueReveals(user.env, user.due), ...row.sourceSilent ? [Bun.sleep(300)] : []]);
+      if (row.looked !== false) await Promise.race([row.sourceSilent || row.sourceBehind ? carryDueReveals(user.env, user.due) : lookAt(user.env, user.due), ...row.sourceSilent ? [Bun.sleep(300)] : []]);
       if (row.side === 'payer') addHub(user.env, route, user.signer);
       const [side, other] = row.side === 'payer' ? ['03', '04'] : ['04', '03'];
       const answer = await endDispute(user.env, user.signer, entity(side), entity(other), target, { clauses: row.clauses !== false });

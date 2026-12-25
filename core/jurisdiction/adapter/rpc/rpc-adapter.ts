@@ -19,6 +19,7 @@ import { createRpcReadMethods } from './rpc-reads';
 import { createRpcReceiptReaders } from './rpc-receipts';
 import { createRpcSubmitTx } from './write/rpc-submission';
 import { createRpcTransactionSequencer } from './write/rpc-transaction-sequencer';
+import { createTronRevealSlotReader } from './wallet/tron-wallet-snapshot';
 import { createRpcWalletWriteMethods } from './wallet/rpc-wallet-writes';
 import { createRpcWatcherController } from './watcher/rpc-watcher-controller';
 import { createRpcWriteMethods } from './write/rpc-write-methods';
@@ -204,6 +205,7 @@ export async function createRpcAdapter(
     setQuietLogs(quiet: boolean): void { quietLogs = quiet; },
     getCurrentBlockNumber: chainIo.readSafeBlockNumber,
     getFinalityDepth: () => chainIo.resolveFinalityDepth(false),
+    ...config.mode === 'tron' ? { readSolidRevealSlot: createTronRevealSlotReader(config, () => stack.addresses.depository) } : {},
     close(): Promise<void> {
       closePromise ??= (async () => {
         await watcher.stopWatchingAndWait();

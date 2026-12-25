@@ -191,8 +191,8 @@ pub use scheduler::{
     ScheduledHookKind, ScheduledHookMap, cancel_hook, schedule_hook,
 };
 pub use scheduler_runtime::{
-    CrontabExecutionContext, MAX_SCHEDULED_WAKE_DIAGNOSTIC_JOBS, ScheduledWake, ScheduledWakeJob,
-    ScheduledWakeJobKind, SchedulerCommand, SchedulerError, SchedulerExecution,
+    CrontabExecutionContext, HELD_JOB_SUFFIX, MAX_SCHEDULED_WAKE_DIAGNOSTIC_JOBS, ScheduledWake,
+    ScheduledWakeJob, ScheduledWakeJobKind, SchedulerCommand, SchedulerError, SchedulerExecution,
     collect_due_scheduled_wake_jobs, execute_crontab, hub_rebalance_tick, scheduled_wake_entity_tx,
 };
 pub use self_continuation::canonical_pending_self_continuations;

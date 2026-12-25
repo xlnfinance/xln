@@ -66,7 +66,10 @@ export function GasNoticeView({ read, entityId, chainId, network, paidBy, why, o
         </div>
       ) : null}
       {failure?.message.includes('DISPUTE_FINALIZATION_AWAITING_OWN_REVEAL') ? (
-        <div className="note" role="status" data-testid="batch-awaits-swap"><ErrorText message={failure.message} /></div>
+        <div className="note" role="status" data-testid="batch-awaits-swap">
+          The whole J-batch waits for the end of a dispute in it.
+          <ErrorText message={failure.message} />
+        </div>
       ) : failure ? (
         <div className="note issue" role="alert" data-testid="batch-failure">
           {failure.final
@@ -111,13 +114,11 @@ export function CrossSwapGas({ wallet, entityIds }: { wallet: WalletView; entity
 
 /** The proof that pays the person on the second network did not arrive there yet. It counts until the dispute there is ended, and it is shown only until then. */
 export function FailedSwapClaimView({ claim, network }: { claim: JGasCheck['failedReveals'][number]; network: string }) {
-  const until = formatMoment(claim.deadline);
   return (
     <div className="note issue" role="alert" data-testid="cross-claim-failed">
-      Your wallet could not bring the result of this swap to {network} yet.{' '}
-      {claim.deadline > Date.now()
-        ? `It must arrive there before ${until}, or you are not paid there. Keep the wallet open and online: it tries again by itself.`
-        : `Since ${until} the other side can end the dispute there, and what has not arrived by then is not paid. Until it does, the result still counts. Keep the wallet open and online: it tries again by itself.`}
+      Your wallet could not bring the result of this swap to {network} yet. It counts as long as the dispute there is open.
+      The other side can end the dispute from {formatMoment(claim.deadline)} at the earliest, and what has not arrived by
+      then is not paid. Keep the wallet open and online: it tries again by itself.
       <ErrorText message={claim.message} />
     </div>
   );

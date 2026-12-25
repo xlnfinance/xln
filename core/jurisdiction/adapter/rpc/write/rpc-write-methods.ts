@@ -6,6 +6,7 @@ import { decodeJBatch, type JBatch } from '../../../machine/batch';
 import { parseReceiptLogsToJEvents } from '../../../machine/events/log-decoder';
 import { DEV_CHAIN_IDS } from '../../chain-ids';
 import {
+  HASH_LADDER_REVEAL_GAS_FLOOR,
   processBatchGasFloor,
 } from '../../rpc-public';
 import {
@@ -182,7 +183,8 @@ const createCoreWriteMethods = (
   async registerHashLadderReveal(signerPrivateKey, registration) {
     const signer = await context.chainIo.signerForPrivateKey(ethers.hexlify(signerPrivateKey));
     const depository = context.stack.depository.connect(signer);
-    const gasLimit = await context.chainIo.estimateGas(() => depository.registerHashLadderReveal.estimateGas(registration));
+    const gasLimit = await context.chainIo.estimateGas(
+      () => depository.registerHashLadderReveal.estimateGas(registration), HASH_LADDER_REVEAL_GAS_FLOOR);
     const receipt = await context.sequencer.runFor(signer, () =>
       context.sequencer.send(signer, 'registerHashLadderReveal', async (nonce, fees) => {
         // What this payer has signed or sent goes first. A reveal behind it would only wait, and could be paid for twice.

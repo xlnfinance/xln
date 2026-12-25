@@ -112,6 +112,32 @@ pub(super) fn check_block_logs(
     check_logs(receipts, &logs, &addresses)
 }
 
+/// One word that a view function returns in the solidified state. The addresses are "0x" text, the parameter is not.
+pub(crate) fn solid_word(
+    rpc: &impl super::JsonRpc,
+    owner: &str,
+    to: &str,
+    selector: &str,
+    parameter: &str,
+) -> Result<serde_json::Value, JWatcherError> {
+    let result = rpc.tron_solidity_call(
+        "triggerconstantcontract",
+        serde_json::json!({
+            "owner_address":format!("41{}", &owner[2..]),
+            "contract_address":format!("41{}", &to[2..]),
+            "function_selector":selector, "parameter":parameter, "visible":false
+        }),
+    )?;
+    let rows = result["constant_result"].as_array();
+    if result["result"]["result"] != true || rows.is_none_or(|rows| rows.len() != 1) {
+        return Err(JWatcherError::RpcResponse("TRON_SOLIDITY_CALL".into()));
+    }
+    let word = result["constant_result"][0].as_str();
+    word.filter(|word| word.len() == 64 && word.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .map(|word| serde_json::json!(format!("0x{word}")))
+        .ok_or_else(|| JWatcherError::RpcResponse("TRON_SOLIDITY_WORD".into()))
+}
+
 pub(super) fn transport_endpoints(
     row: &serde_json::Map<String, serde_json::Value>,
     rpc: &str,

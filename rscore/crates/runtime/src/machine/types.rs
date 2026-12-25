@@ -1,5 +1,5 @@
 use sha2::Digest as _;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 
 use serde_json::Value;
@@ -1065,6 +1065,8 @@ pub struct RuntimeEntityReplica {
     pub(crate) entity_mempool: VecDeque<EntityPendingWork>,
     /// The last answer about the Hub's task. RAM only.
     pub(crate) rebalance_wake: Option<RebalanceWake>,
+    /// The dispute deadlines at which this Entity must not ask for the end yet, by hook id. RAM only (`hold_ends`).
+    pub(crate) held_ends: BTreeSet<String>,
 }
 
 /// When the Hub's task has work in the state that one certified Entity frame committed.
@@ -1177,6 +1179,7 @@ impl RuntimeEntityReplica {
             last_materialized_height: runtime_height,
             entity_mempool: VecDeque::new(),
             rebalance_wake: None,
+            held_ends: BTreeSet::new(),
         })
     }
 

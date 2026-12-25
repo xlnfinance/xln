@@ -5,6 +5,7 @@ import type { CrontabTaskState } from '../../entity/scheduler/types';
 import { crontabTaskDueAt, hubRebalanceReadsAccounts } from '../../entity/scheduler';
 import { collectDerivedDeadlines, earliestDerivedDeadline } from '../../entity/scheduler/derived-deadlines';
 import {
+  HELD_JOB_SUFFIX,
   MAX_SCHEDULED_WAKE_DIAGNOSTIC_JOBS,
   type ScheduledWakeJob,
   type ScheduledWakeTx,
@@ -25,6 +26,7 @@ import { getNextAuthority } from '../../entity/consensus/authority/board-activat
 import { getMemberSyncDueAt } from '../../entity/consensus/authority/member-sync';
 import { boardSyncInput } from '../delivery/topology/board-sync';
 import { silentEntityIds } from '../replica/lifecycle';
+import { listHeldEnds } from '../registration/reveal-carrier';
 
 type DeadlineEntry = {
   dueAt: number;
@@ -116,6 +118,9 @@ const getIndex = (env: RuntimeReplica): DeadlineIndex => {
   return index;
 };
 
+const compareJobs = (left: ScheduledWakeJob, right: ScheduledWakeJob): number =>
+  left.dueAt - right.dueAt || compareStableText(left.kind, right.kind) || compareStableText(left.id, right.id);
+
 export const collectDueScheduledWakeJobs = (
   state: EntityState,
   now: number,
@@ -133,8 +138,7 @@ export const collectDueScheduledWakeJobs = (
       if (dueAt !== null && dueAt <= now) jobs.push({ kind: 'task', id: task.method, dueAt });
     }
   }
-  return jobs.sort((left, right) =>
-    left.dueAt - right.dueAt || compareStableText(left.kind, right.kind) || compareStableText(left.id, right.id));
+  return jobs.sort(compareJobs);
 };
 
 /**
@@ -373,10 +377,13 @@ export const createDueScheduledWakeInputs = (env: RuntimeReplica, now: number): 
       queued.add(key);
       continue;
     }
-    // Jobs are advisory diagnostics. Execution recomputes and drains the full
+    // Jobs are advisory diagnostics, except the mark of a held end. Execution recomputes and drains the full
     // canonical due set from EntityState at frame timestamp.
+    const held = listHeldEnds(env, replica, now);
     const jobs = collectDueScheduledWakeJobs(replica.state, now, true, task =>
       askHubTask(index, key, replica.state, task, now))
+      .map(job => held.has(job.id) ? { ...job, id: `${job.id}${HELD_JOB_SUFFIX}` } : job)
+      .sort(compareJobs)
       .slice(0, MAX_SCHEDULED_WAKE_DIAGNOSTIC_JOBS);
     const firstJob = jobs[0];
     if (!firstJob) {

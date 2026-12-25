@@ -94,4 +94,6 @@ export type CrontabExecutionContext = {
    * instead of a second Runtime round trip.
    */
   accountTxs?: AccountTxTarget[];
+  /** The dispute deadlines that the signed wake holds, by hook id. */
+  heldDeadlines?: ReadonlySet<string>;
 };

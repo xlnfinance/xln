@@ -126,15 +126,17 @@ test('a missing fee names the coin of the network, the amount, the reason and th
   expect(render(1, 'signer', { native: 10n ** 15n, needed: 10n ** 15n })).toBe('');
   // The end of a dispute that waits for the result of a swap did not fail, and the text says what holds the J-batch.
   const waits = render(1, 'batch', { failure: { ...failure, message: 'RSCORE_J_RPC:DISPUTE_FINALIZATION_AWAITING_OWN_REVEAL:swap' } });
-  expect(waits).toContain('the whole J-batch waits');
+  expect(waits).toContain('The whole J-batch waits');
+  expect(waits).toContain('so its end waits');
   expect(waits).not.toContain('did not go through');
-  // The proof of a swap is asked for only while it still counts.
+  // The contract reads the proof when the dispute ends, so the text is the same before and after the earliest end.
   const claim = (deadline: number) => renderToStaticMarkup(
     <FailedSwapClaimView network="There" claim={{ orderId: 'swap', message: 'insufficient funds', deadline: deadline as JGasCheck['failedReveals'][number]['deadline'] }} />,
   );
-  expect(claim(Date.now() + 60_000)).toContain('It must arrive there before');
-  expect(claim(Date.now() - 60_000)).toContain('the result still counts');
-  expect(claim(Date.now() - 60_000)).not.toContain('It must arrive there before');
+  for (const shift of [60_000, -60_000]) {
+    expect(claim(Date.now() + shift)).toContain('It counts as long as the dispute there is open.');
+    expect(claim(Date.now() + shift)).toContain('at the earliest');
+  }
 });
 
 test('the menu names what the J-batch waits for, and a refusal of the network comes first', async () => {

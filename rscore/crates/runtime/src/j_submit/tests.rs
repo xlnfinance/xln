@@ -458,6 +458,33 @@ fn watchtower_transformer_counter_dispute_uses_capped_protocol_budget() {
     );
 }
 
+/// A node may estimate a reveal against one that only waits in its pool, and the cap of the chain still holds.
+#[test]
+fn a_reveal_asks_for_the_gas_of_a_slot_that_nobody_has_raised() {
+    let shared: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../fixtures/dispute-end-awaits-reveal-v1.json"
+    ))
+    .unwrap();
+    let floor = U256::from(shared["revealGasFloor"].as_u64().unwrap());
+    let data = xln_rscore_entity_kernel::j_batch::register_hash_ladder_reveal_calldata(
+        &HashLadderRegistration {
+            full_hash: [1; 32],
+            partial_root: [2; 32],
+            witness: HashLadderWitness {
+                fill_ratio: 0xfffe,
+                full_secret: [0; 32],
+                reveals: [[3; 32]; 4],
+            },
+        },
+    );
+    let limit = |estimate: u32, cap: Option<U256>| {
+        super::calldata::call_gas_limit(&data, estimate.into(), 10_000, cap).unwrap()
+    };
+    assert_eq!(limit(47_261, None), floor);
+    assert_eq!(limit(90_000, None), 90_000.into());
+    assert_eq!(limit(47_261, Some(60_000.into())), 60_000.into());
+}
+
 /// TS: "rejects multiple transformer finalizations that cannot fit the tx gas cap".
 /// Counterexample: looking at the first finalization only gave a batch whose
 /// second finalization runs a transformer no floor at all.

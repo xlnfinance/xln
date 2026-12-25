@@ -42,6 +42,12 @@ export const processBatchGasFloor = (batch: JBatch): bigint => {
   return transformerFinalizationCount === 1 ? PROCESS_BATCH_TRANSFORMER_GAS_LIMIT : 0n;
 };
 
+/**
+ * The least gas a reveal may ask for. While somebody holds the same ratio pending, a node estimates a call that finds
+ * nothing to raise. If that one is dropped, the reveal has to pay for the slot itself, which takes up to 71 thousand.
+ */
+export const HASH_LADDER_REVEAL_GAS_FLOOR = 80_000n;
+
 export const rpcLog = createStructuredLogger('jadapter.rpc');
 
 export const resolveWatcherPollToBlock = (

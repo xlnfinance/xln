@@ -11,8 +11,8 @@ use xln_rscore_batch::{
 use xln_rscore_entity_kernel::{
     CanonicalEntityTx, EntityCommandBoard, EntityCommandDisposition, EntityFrameAuthority,
     EntityFrameEvent, EntityFrameWireMeasureBody, EntitySingleSigner,
-    EntityTransitionCertificationRequest, EntityTransitionError, EntityTxKind, HashType,
-    JPrefixRangeClaim, LocalEntityOutput, LocalEntityOutputTx, LocalEntityTx,
+    EntityTransitionCertificationRequest, EntityTransitionError, EntityTxKind, HELD_JOB_SUFFIX,
+    HashType, JPrefixRangeClaim, LocalEntityOutput, LocalEntityOutputTx, LocalEntityTx,
     MAX_ENTITY_FRAME_TX_BYTES, MAX_ENTITY_FRAME_TXS, MAX_ENTITY_PROPOSAL_WIRE_BYTES,
     MAX_SCHEDULED_WAKE_DIAGNOSTIC_JOBS, PendingNonMutatingWake, ResidentEntityOperation,
     ResidentEntityRequest, ScheduledWake, ScheduledWakeJob, ScheduledWakeJobKind, SchedulerError,
@@ -1029,8 +1029,7 @@ fn internal_wake(
     let entity_mempool = !replica.entity_mempool.is_empty();
     let rebalance_from = hub_rebalance_work_at(state, replica, frame.timestamp)?;
     let derived = derived_wake_jobs(state, replica, frame.timestamp)?;
-    let scheduled =
-        scheduled_wake_from_state(state, &replica.signer_id, frame, rebalance_from, derived)?;
+    let scheduled = scheduled_wake_from_state(state, replica, frame, rebalance_from, derived)?;
     if !entity_mempool && !account_mempool && scheduled.is_none() {
         return Ok(None);
     }
@@ -1217,7 +1216,7 @@ fn derived_wake_jobs(
 
 fn scheduled_wake_from_state(
     state: &RuntimeEntityState,
-    signer_id: &str,
+    replica: &RuntimeEntityReplica,
     frame: &RuntimeFrameContext,
     rebalance_from: Option<u64>,
     derived: Vec<ScheduledWakeJob>,
@@ -1227,13 +1226,18 @@ fn scheduled_wake_from_state(
         None => Vec::new(),
     };
     jobs.extend(derived);
+    for job in &mut jobs {
+        if replica.held_ends.contains(&job.id) {
+            job.id.push_str(HELD_JOB_SUFFIX);
+        }
+    }
     jobs.sort();
     let scheduled = jobs
         .first()
         .map(|first| first.due_at)
         .map(|due_at| ScheduledWake {
             version: 1,
-            proposer_signer_id: signer_id.to_string(),
+            proposer_signer_id: replica.signer_id.clone(),
             due_at,
             jobs: jobs
                 .into_iter()
@@ -7882,6 +7886,10 @@ mod tests {
             (runtime, input, key)
         };
         let (runtime, input, key) = setup();
+        let (mut runtime, held) = (runtime, "dispute-deadline:due");
+        // The signed wake names the end that this Runtime holds, so a replay does the same.
+        let entity = runtime.e_replicas.get_mut(&key).unwrap();
+        entity.held_ends = [held.to_string()].into();
         let live = super::apply_runtime_live(
             runtime,
             crate::RuntimeLiveInput {
@@ -7895,6 +7903,15 @@ mod tests {
         let accepted = live.applied_frame.as_ref().unwrap();
         assert_eq!(accepted.entity_frame_count, 1);
         assert_eq!(accepted.entity_inputs.len(), 2);
+        let mut txs = accepted
+            .entity_inputs
+            .iter()
+            .filter_map(|input| input["entityTxs"].as_array());
+        let id = txs.find_map(|txs| txs[0]["data"]["jobs"][0]["id"].as_str());
+        assert_eq!(
+            id,
+            Some(format!("{held}{}", super::HELD_JOB_SUFFIX).as_str())
+        );
         let head = &live.replica.e_replicas[&key]
             .entity_consensus
             .certified_frame_head

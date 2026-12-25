@@ -17,6 +17,7 @@ import {
   type RuntimeInboundEntityInputOptions,
   type RuntimeEntityRoutingDeps,
 } from '../delivery/topology/entity-routing.ts';
+import { assertEndMayBeAsked } from '../registration/reveal-carrier.ts';
 import { clearRuntimeGossip, enqueueRuntimeInputs } from './loop-envelope.ts';
 import {
   ensureRuntimeGossipProfiles,
@@ -188,6 +189,7 @@ const validateRuntimeInputAdmission = (
       assertProposeAccountsNowTxAuthorized(tx, false);
     }
     const validated = normalizeRuntimeEntityInput(env, decodeRoutedEntityInput(input), `runtimeInput[${index}]`);
+    assertEndMayBeAsked(env, validated.entityId, validated.entityTxs ?? []);
     const localSignerIds = [
       ...getLocalSignerIdsForEntity(env, validated.entityId),
       ...(importedSigners.get(String(validated.entityId).toLowerCase()) ?? []),

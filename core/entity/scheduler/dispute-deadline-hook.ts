@@ -6,6 +6,7 @@ import type {
 import { createStructuredLogger, shortId } from '../../support/logger';
 import { getEntityAccountForWrite } from '../state/persistent-account-map';
 import { scheduleHook } from './hook-state';
+import { HELD_RETRY_MS } from './wake/scheduled-wake-validation';
 import type { DueHookPlan } from './due-hook-types';
 import {
   MAX_SAFE_UNIX_MS,
@@ -166,6 +167,10 @@ export const processDisputeDeadlineHook = (
   }
   if (!visible?.activeDispute) return;
   if (replica.state.hubRebalanceConfig?.disputeAutoFinalizeMode === 'ignore') return;
+  if (context.heldDeadlines?.has(hook.id)) {
+    retryDisputeDeadline(replica, hook, HELD_RETRY_MS);
+    return;
+  }
   const timeoutSec = Number(visible.activeDispute.disputeTimeout || 0);
   const nowMs = toUnixMs(Number(replica.state.timestamp || 0));
   const nowSec = unixMsToUnixSFloor(nowMs);

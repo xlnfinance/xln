@@ -20,7 +20,7 @@ mod receipt;
 #[path = "read/token_registrations.rs"]
 mod token_registrations;
 mod token_registry;
-mod tron;
+pub(crate) mod tron;
 mod types;
 #[path = "read/wallet_snapshot.rs"]
 mod wallet_snapshot;

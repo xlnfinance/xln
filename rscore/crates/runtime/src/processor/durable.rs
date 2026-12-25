@@ -7,7 +7,7 @@
 //! before a second uncommitted frame can exist, and publication order is the
 //! same FIFO the serial path had.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::mpsc::{Receiver, Sender, SyncSender, TryRecvError};
 use std::time::{Duration, Instant};
 
@@ -902,6 +902,21 @@ impl DurableRuntimeProcessor {
             .account_envelope_fields(account_id)
             .map_err(RuntimeMachineError::Account)
             .map_err(Into::into)
+    }
+
+    /// Which dispute deadlines each Entity holds from now on, by hook id.
+    pub(super) fn hold_ends(
+        &mut self,
+        mut held: BTreeMap<[u8; 32], BTreeSet<String>>,
+    ) -> Result<(), DurableRuntimeProcessorError> {
+        let replica = self
+            .replica
+            .as_mut()
+            .ok_or(DurableRuntimeProcessorError::Poisoned)?;
+        for (key, entity) in &mut replica.e_replicas {
+            entity.held_ends = held.remove(&key.entity_id).unwrap_or_default();
+        }
+        Ok(())
     }
 
     /// Prefer authenticated inbound sessions for committed outbox publication.

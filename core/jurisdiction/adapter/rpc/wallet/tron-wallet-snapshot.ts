@@ -90,6 +90,25 @@ export const assertTronSnapshotSourceUnchanged = (
   throw new Error('TRON_SNAPSHOT_SOURCE_CHANGED');
 };
 
+/**
+ * A slot of the hash-ladder registry as the solidified state has it. The full node answers a call from its pending
+ * state, where anybody can show a reveal that no block will ever hold.
+ */
+export const createTronRevealSlotReader = (config: JAdapterConfig, depository: () => string) => {
+  const read = solidityReader(config);
+  const view = async (selector: string, parameter: string): Promise<number> => Number(parseTronConstantUint(JSON.parse(
+    await read('triggerconstantcontract', {
+      owner_address: hexAddress(depository()), contract_address: hexAddress(depository()),
+      function_selector: selector, parameter, visible: false,
+    }),
+  )));
+  return async (ladderHash: string): Promise<{ ratio: number; block: number }> => {
+    const ladder = ladderHash.slice(2);
+    const ratio = await view('hashLadderReveals(bytes32,uint256)', ladder + 'f'.repeat(64));
+    return { ratio, block: await view('hashLadderRevealBlock(bytes32)', ladder) };
+  };
+};
+
 /** Current SOLIDITY cursor only: prove it stayed at the requested pinned source for the complete read. */
 export const readNativeTronWalletSnapshot = async (
   config: JAdapterConfig,

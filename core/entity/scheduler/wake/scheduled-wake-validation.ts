@@ -6,6 +6,13 @@ import { getEntityLeaderState } from '../../consensus/leader';
 export type ScheduledWakeTx = Extract<EntityTx, { type: 'scheduledWake' }>;
 export type ScheduledWakeJob = ScheduledWakeTx['data']['jobs'][number];
 export const MAX_SCHEDULED_WAKE_DIAGNOSTIC_JOBS = 1_000;
+/**
+ * How the Runtime of the leader holds the end of a dispute that would pay this Entity too little now
+ * (runtime/registration/reveal-carrier.ts). Every other id is advice, and this one is an order: the Entity cannot read
+ * the chain, so the signed wake says it. The hook fires again later and does nothing else.
+ */
+export const HELD_JOB_SUFFIX = ':awaits-own-reveal';
+export const HELD_RETRY_MS = 30_000;
 /** A job id is a fixed prefix before a protocol id, and a protocol id may take 256 characters. */
 const MAX_SCHEDULED_WAKE_JOB_ID_LENGTH = 512;
 

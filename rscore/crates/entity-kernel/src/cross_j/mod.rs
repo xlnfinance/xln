@@ -622,12 +622,6 @@ fn prepared_route(
 }
 
 fn reveal_binary(proof: &HashLadderProof, fill_ratio: u16) -> String {
-    if fill_ratio == 0 {
-        return "0x".into();
-    }
-    if fill_ratio == u16::MAX {
-        return prefixed_hex(&proof.full_secret);
-    }
     let digits = [
         ((fill_ratio >> 12) & 0x0f) as u8,
         ((fill_ratio >> 8) & 0x0f) as u8,
@@ -637,12 +631,11 @@ fn reveal_binary(proof: &HashLadderProof, fill_ratio: u16) -> String {
     let reveals = std::array::from_fn::<_, 4, _>(|index| {
         hash_steps(proof.nibble_bases[index], 15 - digits[index])
     });
-    let mut binary = Vec::with_capacity(130);
-    binary.extend_from_slice(&fill_ratio.to_be_bytes());
-    for reveal in reveals {
-        binary.extend_from_slice(&reveal);
-    }
-    prefixed_hex(&binary)
+    prefixed_hex(&xln_rscore_engine::encode_hash_ladder_binary(
+        fill_ratio,
+        &proof.full_secret,
+        &reveals,
+    ))
 }
 
 pub fn proposer_materialization_key(tx: &CanonicalEntityTx) -> Option<String> {

@@ -259,6 +259,8 @@ export interface JAdapter {
   captureStateRoot?(): Promise<Uint8Array | null>;
   getCurrentBlockNumber?(): Promise<number>;
   getFinalityDepth?(): number;
+  /** TRON only, where a call to the contract would answer from the pending state. */
+  readSolidRevealSlot?(ladderHash: string): Promise<{ ratio: number; block: number }>;
   syncRuntimeState?(
     accountPairs: Array<{ entityId: string; counterpartyId: string }>,
     tokenIds: number[],

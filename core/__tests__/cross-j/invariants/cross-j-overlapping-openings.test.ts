@@ -1300,7 +1300,13 @@ test('a user who returns to a dispute of the Hub starts the other one and claims
     // The Hub has its own seconds to answer after the window. Then the wallet closes the Account.
     const exits = () => stateOf(user.target).jBatchState?.sentBatch?.batch.disputeFinalizations.map(exit => exit.counterentity) ?? [];
     const closeAt = (crossJPullWindowEnd(false, startedAt) + 1 + RESPONSE) * 1_000;
-    for (const [at, closed] of [[closeAt - 1_000, []], [closeAt, [hub.target.id]]] as const) {
+    for (const [at, looks, closed] of [
+      [closeAt - 1_000, false, []],
+      // The copy is there, but nobody has seen it in a final block after the Source window.
+      [closeAt, false, []],
+      [closeAt + 30_000, true, [hub.target.id]],
+    ] as const) {
+      if (looks) await carryDueReveals(user.env, at);
       await wakeAt(wallet.run, [user.env], at);
       await deliverHome(wallet, user.env);
       expect(exits()).toEqual([...closed]);

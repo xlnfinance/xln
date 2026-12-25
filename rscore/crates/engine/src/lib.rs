@@ -122,6 +122,18 @@ pub use tx::handlers::cross_j::{
     PullLockPreflight, cross_j_free_places, is_opening_late, live_source_order,
     pull_lock_preflight, validate_new_pull_slot,
 };
+/// The wire of an opening, as `verify_hash_ladder_binary` reads it.
+pub fn encode_hash_ladder_binary(
+    fill_ratio: u16,
+    full_secret: &[u8; 32],
+    reveals: &[[u8; 32]; 4],
+) -> Vec<u8> {
+    match fill_ratio {
+        0 => Vec::new(),
+        u16::MAX => full_secret.to_vec(),
+        ratio => [&ratio.to_be_bytes()[..], &reveals.concat()].concat(),
+    }
+}
 /// Ratio carried by a hash-ladder wire without re-hashing it (TS
 /// `decodeHashLadderBinary`): the Account layer already verified the reveal.
 pub fn decode_hash_ladder_ratio(binary: &str) -> Result<u64, String> {

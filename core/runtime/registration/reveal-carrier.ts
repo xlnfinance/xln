@@ -5,12 +5,14 @@ import { isCrossJurisdictionTerminalStatus } from '../../extensions/cross-j';
 import { crossJCarryAfter, crossJPullWindowEnd } from '../../extensions/cross-j/deadlines';
 import type { EntityReplica, EntityState } from '../../entity/types';
 import type { JAdapter } from '../../jurisdiction/adapter/types';
+import type { EntityTx } from '../../types/entity-tx';
 import type { JTx } from '../../types/jurisdiction-runtime';
 import {
   extractCanonicalDepositoryEventArgs,
   parseKnownDepositoryLog,
 } from '../../jurisdiction/machine/events/depository-event-codec';
 import { normalizeJurisdictionEvent } from '../../jurisdiction/machine/events/event-normalization';
+import { getJurisdictionConfigName } from '../../jurisdiction/machine/jurisdiction-runtime';
 import { getJurisdictionStackId } from '../../jurisdiction/machine/jurisdiction-stack';
 import { encodeHashLadderPartialBinary, HASHLADDER_MAX_FILL_RATIO, verifyHashLadderBinary } from '../../protocol/htlc/hash-ladder';
 import { ladderHashForPull } from '../../protocol/htlc/registry-slot';
@@ -20,7 +22,7 @@ import { getWallClockMs } from '../../support/time';
 import type { CrossJurisdictionPullLeg, CrossJurisdictionRevealWitness, CrossJurisdictionSwapRoute } from '../../types/cross-jurisdiction';
 import { truncateSubmitFailureMessage } from '../command/submit-identity';
 import { ensureRuntimeInfrastructure } from '../envelope/replica-envelope';
-import { getLiveJAdapterEntries } from '../j-submit/live-jadapters';
+import { getLiveJAdapter, getLiveJAdapterEntries } from '../j-submit/live-jadapters';
 import type { RuntimeReplica } from '../types';
 
 /**
@@ -28,9 +30,16 @@ import type { RuntimeReplica } from '../types';
  * holds the keys of. The user must be online for it. No watchtower does it instead (see extensions/cross-j/deadlines.ts).
  *
  * It is no part of any transition. The committed Target dispute says when to look and the two registry slots say what
- * is left to do, so nothing goes through a frame or the WAL and a restart loses nothing. A failure belongs to one swap
- * and delays only that swap and the end of its own dispute: an empty Target slot pays nothing, so this Runtime sends
- * no such end before the look says that nothing is left to copy (`findAwaitedReveal`).
+ * is left to do, so nothing goes through a frame or the WAL and a restart loses nothing.
+ *
+ * An empty Target slot pays nothing, so the end of a dispute waits for its swaps (`listHeldEnds`). INVARIANTS:
+ * - "Settled" is a fact and never taken back. The Source chain has a final block after its window, so a later raise pays
+ *   the hub nothing there (ClauseEvaluator.applyPull reads the slot at the end of the window). The copy is in a final
+ *   Target block, and a slot never falls (HashLadderRegistry.registerReveal).
+ * - The end is not asked for before that, so it enters no batch and holds nothing else. An Entity has one batch in
+ *   flight, and an answer in another dispute has a deadline of its own.
+ * - Only the side that is paid waits, and only with this dispute.
+ * - A look needs no key. Only the copy does.
  */
 export type RevealCarrier = {
   timer?: ReturnType<typeof setInterval> | undefined;
@@ -40,12 +49,14 @@ export type RevealCarrier = {
   busy: Set<string>;
   /** Why the last attempt for a slot failed, by its key. The person has to act on it, and only this process knows it. */
   failures: Map<string, string>;
-  /** The slots of which the last look says that nothing is left to copy. A new process has to look first. */
+  /** The slots of which nothing is left to copy, for good. A new process has to look first. */
   settled: Set<string>;
 };
 
 const SCAN_MS = 5_000;
 const RETRY_MS = 30_000;
+/** On TRON a transaction is solid after about a minute, or it has expired. Before that the same copy is not paid for again. */
+const SOLID_MS = 90_000;
 const REVEALED = 'HashLadderRevealRegistered';
 const DEPOSITORY = Depository__factory.createInterface();
 
@@ -61,6 +72,8 @@ type DueSlot = Readonly<{
   source: string;
   target: string;
   signerId: string;
+  /** The last second in which the hub could raise its Source ratio. */
+  sourceEnd: number;
 }>;
 
 const slotKey = (
@@ -90,9 +103,10 @@ const listOpenClaims = ({ entityId, state }: EntityReplica): OpenClaim[] =>
 const listDueSlots = (env: RuntimeReplica, nowSeconds: number): ReadonlyMap<string, DueSlot> => {
   const due = new Map<string, DueSlot>();
   for (const replica of env.state.eReplicas.values()) {
-    if (getLocalSignerPrivateKey(env, replica.signerId) === null) continue;
     for (const { route: { source, target }, targetPull, start } of listOpenClaims(replica)) {
-      if (nowSeconds <= crossJCarryAfter(start)) continue;
+      const sourceEnd = crossJCarryAfter(start);
+      if (nowSeconds <= sourceEnd) continue;
+      const key = slotKey({ source, target }, targetPull);
       const slot = {
         fullHash: targetPull.fullHash,
         partialRoot: targetPull.partialRoot,
@@ -100,37 +114,70 @@ const listDueSlots = (env: RuntimeReplica, nowSeconds: number): ReadonlyMap<stri
         source: source.jurisdiction.toLowerCase(),
         target: target.jurisdiction.toLowerCase(),
         signerId: replica.signerId,
+        sourceEnd: Math.max(sourceEnd, due.get(key)?.sourceEnd ?? 0),
       };
-      due.set(slotKey({ source, target }, targetPull), slot);
+      due.set(key, slot);
     }
   }
   return due;
 };
 
+const listAwaited = (env: RuntimeReplica, replica: EntityReplica): OpenClaim[] => {
+  const settled = env.infrastructure?.revealCarrier?.settled;
+  return listOpenClaims(replica).filter(({ route, targetPull }) => !settled?.has(slotKey(route, targetPull)));
+};
+
 /**
- * The swap that holds this batch back: the batch ends its Target dispute, and what the swap pays there does not stand
- * in a final block yet. A body without clauses reads no slot. The time is not asked, because the contract refuses an
- * earlier end by itself. A slot only rises (HashLadderRegistry.sol), so what was settled once stays enough until the
- * batch is mined.
- *
- * No key is asked for either. A signer on another machine is protected there: only the machine with the key sends this
- * batch, and it runs this check and the carrier. One that would send it without the key waits, because it cannot copy.
+ * The dispute deadlines at which this Entity must not ask for the end yet. Before the Source window is over nothing is
+ * held: the pulls keep their own clock, and a state without them may close at once. In the in-process chain of the
+ * simulator nothing carries.
  */
-export const findAwaitedReveal = (env: RuntimeReplica, tx: JTx): CrossJurisdictionSwapRoute | undefined => {
+export const listHeldEnds = (env: RuntimeReplica, replica: EntityReplica, nowMs: number): ReadonlySet<string> => {
+  const now = unixMsToUnixSFloor(toUnixMs(nowMs));
+  const awaited = listAwaited(env, replica).filter(({ start }) => now > crossJCarryAfter(start));
+  const jurisdiction = getJurisdictionConfigName(replica.state.config.jurisdiction);
+  if (awaited.length === 0 || !jurisdiction || getLiveJAdapter(env, jurisdiction)?.mode === 'browservm') return new Set();
+  return new Set(awaited.map(({ route }) => `dispute-deadline:${route.target.entityId.toLowerCase()}`));
+};
+
+const awaitsOwnReveal = ({ orderId, source, target }: CrossJurisdictionSwapRoute): string =>
+  `DISPUTE_FINALIZATION_AWAITING_OWN_REVEAL:${orderId}:hub=${target.entityId}:from=${source.jurisdiction}`;
+
+/** The person who ends the dispute by hand learns here why it has to wait, before anything is queued. */
+export const assertEndMayBeAsked = (
+  env: RuntimeReplica, entityId: string, txs: readonly EntityTx[], nowMs = getWallClockMs(),
+): void => {
+  // On a board the person proposes it, and the others only approve what was final by then.
+  const ends = txs.flatMap(tx => tx.type === 'propose' && tx.data.action.type === 'entity_transaction' ? tx.data.action.data.txs : [tx])
+    .flatMap(tx => tx.type === 'disputeFinalize' ? [tx.data.counterpartyEntityId.toLowerCase()] : []);
+  if (ends.length === 0) return;
+  for (const replica of env.state.eReplicas.values()) {
+    if (replica.entityId.toLowerCase() !== entityId.toLowerCase()) continue;
+    const held = listHeldEnds(env, replica, nowMs);
+    const hub = ends.find(end => held.has(`dispute-deadline:${end}`));
+    const claim = listAwaited(env, replica).find(({ route }) => route.target.entityId.toLowerCase() === hub);
+    if (claim) throw new Error(awaitsOwnReveal(claim.route));
+  }
+};
+
+/**
+ * The last guard, for an end that was queued by another process: the swap that holds this batch back. A body without
+ * clauses reads no slot. The time is not asked, because the contract refuses an earlier end by itself.
+ */
+export const findAwaitedReveal = (env: RuntimeReplica, tx: JTx): string | undefined => {
   if (tx.type !== 'batch') return undefined;
   const ended = new Set(tx.data.batch.disputeFinalizations
     .filter(({ finalProofbody }) => finalProofbody.transformers.length > 0)
     .map(({ counterentity }) => counterentity.toLowerCase()));
   if (ended.size === 0) return undefined;
-  const settled = env.infrastructure?.revealCarrier?.settled;
-  return [...env.state.eReplicas.values()]
+  const claim = [...env.state.eReplicas.values()]
     .filter(({ entityId }) => entityId.toLowerCase() === tx.entityId.toLowerCase())
-    .flatMap(listOpenClaims)
-    .find(({ route, targetPull }) =>
-      ended.has(route.target.entityId.toLowerCase()) && !settled?.has(slotKey(route, targetPull)))?.route;
+    .flatMap(replica => listAwaited(env, replica))
+    .find(({ route }) => ended.has(route.target.entityId.toLowerCase()));
+  return claim && awaitsOwnReveal(claim.route);
 };
 
-/** A reveal that did not reach the Target registry yet, and until when it still counts there. */
+/** A reveal that did not reach the Target registry yet, and after which moment the other side can end the dispute without it. */
 export type FailedReveal = { orderId: string; message: string; deadline: UnixMs };
 
 export const listFailedReveals = (
@@ -155,8 +202,12 @@ const requireLiveStack = (env: RuntimeReplica, stackId: string): JAdapter => {
   return live.adapter;
 };
 
-const readRatio = async ({ depository }: JAdapter, ladderHash: string): Promise<number> =>
-  Number(await depository.hashLadderReveals(ladderHash, ethers.MaxUint256));
+/** The highest ratio that a block holds, and a block that is not older than its raise: the ratio is read first. */
+const readSlot = async (adapter: JAdapter, ladderHash: string): Promise<{ ratio: number; block: number }> => {
+  if (adapter.readSolidRevealSlot) return adapter.readSolidRevealSlot(ladderHash);
+  const ratio = Number(await adapter.depository.hashLadderReveals(ladderHash, ethers.MaxUint256));
+  return { ratio, block: Number(await adapter.depository.hashLadderRevealBlock(ladderHash)) };
+};
 
 /** The slot keeps a ratio, and the event in the block that raised it keeps the witness. */
 const readHighestReveal = async (
@@ -179,18 +230,16 @@ const readHighestReveal = async (
   return highest;
 };
 
-const readRevealBlock = async ({ depository }: JAdapter, ladderHash: string): Promise<number> =>
-  Number(await depository.hashLadderRevealBlock(ladderHash));
-
-/**
- * Whether the slot has this ratio in a block that stays, by the finality of the watcher. A TRON node answers a call from
- * its pending state, and a pending reveal can still expire, so the event in the final block decides.
- */
-const isRatioFinal = async (adapter: JAdapter, ladderHash: string, ratio: number): Promise<boolean> => {
+const readFinalHeight = async (adapter: JAdapter): Promise<number> => {
   if (!adapter.getCurrentBlockNumber || !adapter.getFinalityDepth) throw new Error('REVEAL_CARRIER_FINALITY_UNKNOWN');
-  const block = await readRevealBlock(adapter, ladderHash);
-  if (block > await adapter.getCurrentBlockNumber() - adapter.getFinalityDepth()) return false;
-  return (await readHighestReveal(adapter, ladderHash, block)).fillRatio >= ratio;
+  return await adapter.getCurrentBlockNumber() - adapter.getFinalityDepth();
+};
+
+/** By the clock of the chain: this machine may be right while its node is days behind and still answers zero. */
+const isSourceOver = async (adapter: JAdapter, sourceEnd: number): Promise<boolean> => {
+  const height = await readFinalHeight(adapter);
+  const block = height < 0 ? null : await adapter.provider.getBlock(height);
+  return block !== null && block.timestamp > sourceEnd;
 };
 
 class RefusedReveal extends Error {}
@@ -202,28 +251,39 @@ const assertRevealOpens = (pull: Pick<DueSlot, 'fullHash' | 'partialRoot'>, witn
     verifyHashLadderBinary(pull, fillRatio === HASHLADDER_MAX_FILL_RATIO
       ? fullSecret : encodeHashLadderPartialBinary(fillRatio, reveals));
   } catch (error) {
-    throw new RefusedReveal(`CROSS_J_REVEAL_REFUSED:${error instanceof Error ? error.message : String(error)}`);
+    throw new Error(`CROSS_J_REVEAL_REFUSED:${error instanceof Error ? error.message : String(error)}`);
   }
 };
 
 /**
- * Whether nothing is left to copy. The two slots are the whole evidence, so a restart or a chain reorganization needs
- * no bookkeeping.
+ * One look and what it says: nothing is left to copy, for good, or when to look again. The two slots are the whole
+ * evidence, so a restart or a chain reorganization needs no bookkeeping.
  */
-const carry = async (env: RuntimeReplica, slot: DueSlot): Promise<boolean> => {
-  const { fullHash, partialRoot, ladderHash, signerId } = slot;
+const carry = async (env: RuntimeReplica, slot: DueSlot): Promise<{ settled: boolean; pauseMs: number }> => {
+  const { fullHash, partialRoot, ladderHash, signerId, sourceEnd } = slot;
   const source = requireLiveStack(env, slot.source);
   const target = requireLiveStack(env, slot.target);
-  const ratio = await readRatio(source, ladderHash);
-  if (ratio === 0) return true;
-  if (ratio <= await readRatio(target, ladderHash)) return isRatioFinal(target, ladderHash, ratio);
-  const witness = await readHighestReveal(source, ladderHash, await readRevealBlock(source, ladderHash));
-  assertRevealOpens(slot, witness);
+  // The clock first, so that the ratio read after it holds every raise that counts.
+  const isOver = await isSourceOver(source, sourceEnd);
+  const { ratio, block } = await readSlot(source, ladderHash);
+  if (ratio === 0) return { settled: isOver, pauseMs: RETRY_MS };
+  const copy = await readSlot(target, ladderHash);
+  if (ratio <= copy.ratio) {
+    return { settled: isOver && copy.block <= await readFinalHeight(target), pauseMs: RETRY_MS };
+  }
+  const witness = await readHighestReveal(source, ladderHash, block);
+  try {
+    assertRevealOpens(slot, witness);
+  } catch (error) {
+    // Until its window is over the hub may still show a better proof.
+    throw isOver ? new RefusedReveal(error instanceof Error ? error.message : String(error)) : error;
+  }
+  if (getLocalSignerPrivateKey(env, signerId) === null) return { settled: false, pauseMs: RETRY_MS };
   const txHash = await target.registerHashLadderReveal(
     getSignerPrivateKey(env, signerId), { fullHash, partialRoot, witness },
   );
   carrierLog.info('sent', { ladderHash, target: slot.target, fillRatio: witness.fillRatio, txHash });
-  return false;
+  return { settled: false, pauseMs: target.readSolidRevealSlot ? SOLID_MS : RETRY_MS };
 };
 
 /**
@@ -250,8 +310,9 @@ export const carryDueReveals = async (env: RuntimeReplica, now = getWallClockMs(
     for (const [key, slot] of row) {
       pauses.set(key, now + RETRY_MS);
       try {
-        if (await carry(env, slot)) settled.add(key);
-        else settled.delete(key);
+        const { settled: isSettled, pauseMs } = await carry(env, slot);
+        pauses.set(key, now + pauseMs);
+        if (isSettled) settled.add(key);
         failures.delete(key);
       } catch (error) {
         // What no chain takes can never be copied, so it does not hold the other swaps of the dispute. The person sees why.

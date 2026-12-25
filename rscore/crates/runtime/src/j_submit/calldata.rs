@@ -2,7 +2,8 @@ use ethabi::Token;
 use ethabi::ethereum_types::U256;
 use sha3::{Digest, Keccak256};
 use xln_rscore_entity_kernel::j_batch::{
-    FinalDisputeProof, JBatch, decode_final_dispute_token, decode_j_batch, final_dispute_param,
+    FinalDisputeProof, JBatch, REGISTER_HASH_LADDER_REVEAL_SIGNATURE, decode_final_dispute_token,
+    decode_j_batch, final_dispute_param,
 };
 
 use super::JSubmitError;
@@ -131,6 +132,9 @@ pub(super) fn process_batch_gas_floor(batch: &JBatch, padded: U256) -> Result<U2
     }
 }
 
+/// TS `HASH_LADDER_REVEAL_GAS_FLOOR`: a node may estimate against a pending reveal that no block will hold.
+const HASH_LADDER_REVEAL_GAS_FLOOR: u32 = 80_000;
+
 /// TS `gasLimitWithinCap` with the floor of `processBatchGasFloor`.
 /// Invariant: estimate <= gas limit <= cap. Headroom and the clause floor are
 /// margins above the estimate, so clamping them to the cap is safe. An
@@ -172,6 +176,8 @@ pub(super) fn call_gas_limit(
     let wanted = if calldata.starts_with(&dispute_call_selectors()[0]) {
         let batch = decode_process_batch_calldata(calldata)?.3;
         process_batch_gas_floor(&batch, padded)?
+    } else if calldata.starts_with(&selector(REGISTER_HASH_LADDER_REVEAL_SIGNATURE)) {
+        padded.max(HASH_LADDER_REVEAL_GAS_FLOOR.into())
     } else {
         padded
     };

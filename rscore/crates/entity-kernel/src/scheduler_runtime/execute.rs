@@ -10,6 +10,11 @@ use crate::scheduler::{
 use crate::{CanonicalEntityTx, EntityTxKind, JBatch, JBatchState};
 
 pub const MAX_SCHEDULED_WAKE_DIAGNOSTIC_JOBS: usize = 1_000;
+/// How the Runtime of the leader holds the end of a dispute that would pay this Entity too little now (`carry_reveals`).
+/// Every other id is advice, and this one is an order: the Entity cannot read the chain, so the signed wake says it. The
+/// hook fires again later and does nothing else.
+pub const HELD_JOB_SUFFIX: &str = ":awaits-own-reveal";
+const HELD_RETRY_MS: u64 = 30_000;
 /// A job id is a fixed prefix before a protocol id, and a protocol id may take 256 characters.
 const MAX_SCHEDULED_WAKE_JOB_ID_LENGTH: usize = 512;
 
@@ -55,7 +60,7 @@ pub struct ScheduledWake {
     pub version: u8,
     pub proposer_signer_id: String,
     pub due_at: u64,
-    /// A bounded diagnostic prefix. Execution never trusts this list.
+    /// A bounded diagnostic prefix. Execution takes only the held ends from it.
     pub jobs: Vec<ScheduledWakeJob>,
 }
 
@@ -495,6 +500,14 @@ pub fn execute_crontab(
                     continue;
                 };
                 if !dispute_auto_finalize {
+                    continue;
+                }
+                if wake
+                    .jobs
+                    .iter()
+                    .any(|job| job.id.strip_suffix(HELD_JOB_SUFFIX) == Some(hook.id.as_str()))
+                {
+                    rearm(&mut next, hook, now, HELD_RETRY_MS)?;
                     continue;
                 }
                 let timeout = active.u64_field("disputeTimeout").unwrap_or(0);
@@ -1398,6 +1411,17 @@ mod tests {
         view: xln_rscore_batch::ResidentAccountDisputeView,
         batch: &JBatchState,
     ) -> (SchedulerExecution, Option<u64>) {
+        fire_marked("", kind, now, peer, view, batch)
+    }
+
+    fn fire_marked(
+        mark: &str,
+        kind: ScheduledHookKind,
+        now: u64,
+        peer: &str,
+        view: xln_rscore_batch::ResidentAccountDisputeView,
+        batch: &JBatchState,
+    ) -> (SchedulerExecution, Option<u64>) {
         let mut crontab = state();
         crontab.tasks.clear();
         let hook = ScheduledHook {
@@ -1406,9 +1430,11 @@ mod tests {
             kind,
         };
         add_hook(&mut crontab, hook);
+        let mut jobs = collect_due_scheduled_wake_jobs(&crontab, now, None).expect("due jobs");
+        jobs[0].id.push_str(mark);
         let result = execute_crontab(
             &crontab,
-            &wake(collect_due_scheduled_wake_jobs(&crontab, now, None).expect("due jobs")),
+            &wake(jobs),
             CrontabExecutionContext {
                 owner_entity_id: [0u8; 32],
                 expected_proposer_signer_id: "hub",
@@ -1441,6 +1467,29 @@ mod tests {
                 (vec![], Some(next)),
                 "{timeout}"
             );
+        }
+    }
+
+    /// The Runtime of the leader says in the signed wake that the end would pay this Entity too little now.
+    #[test]
+    fn a_held_end_is_not_asked_for() {
+        let shared: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../fixtures/dispute-end-awaits-reveal-v1.json"
+        ))
+        .unwrap();
+        let mark = shared["heldJobSuffix"].as_str().unwrap();
+        let retry = shared["heldRetryMs"].as_u64().unwrap();
+        let end = SchedulerCommand::AutoFinalizeDispute {
+            counterparty_entity_id: "peer".into(),
+        };
+        for (mark, commands, next) in [("", vec![end], None), (mark, vec![], Some(100_000 + retry))]
+        {
+            let kind = ScheduledHookKind::DisputeDeadline {
+                account_id: "peer".into(),
+            };
+            let (view, idle) = (dispute_view(true, 9), JBatchState::default());
+            let (result, trigger) = fire_marked(mark, kind, 100_000, "peer", view, &idle);
+            assert_eq!((result.commands, trigger), (commands, next), "{mark}");
         }
     }
 

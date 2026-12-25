@@ -19,7 +19,10 @@ pub(crate) use encode::{
     MAX_BATCH_OPS, MAX_COUNTER_DISPUTES, MAX_DISPUTE_STARTS, MAX_HASH_LADDER_REGISTRATIONS,
     MAX_R2C_PAIRS_TOTAL, MAX_SECRET_REVEALS, MAX_SETTLEMENTS, encoded_batch_too_large,
 };
-pub use encode::{encode_j_batch, encode_proof_body, register_hash_ladder_reveal_calldata};
+pub use encode::{
+    REGISTER_HASH_LADDER_REVEAL_SIGNATURE, encode_j_batch, encode_proof_body,
+    register_hash_ladder_reveal_calldata,
+};
 pub(crate) use reserve::draft_free_reserves;
 pub use reserve::{
     DraftBatchReserveIssue, DraftBatchReserveOpType, DraftBatchReserveSimulation, LockedOwnControl,

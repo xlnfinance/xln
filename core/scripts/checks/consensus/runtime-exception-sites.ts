@@ -151,8 +151,8 @@ const reviews: readonly Review[] = [
   ['registration/entity-creation/{crypto,index,mnemonic-seed}.ts', 'drop', 'registration/invariants/entity-creation-boundary', '7/7e244c8f8a176ff3'],
   // A refused invitation changes nothing: every check runs before the join becomes a Runtime input.
   ['registration/entity-creation/board-invitation.ts', 'drop', 'registration/board-invitation', '17/082c522228e47754'],
-  // The order waits for its next attempt, and with it only the end of its own dispute.
-  ['registration/reveal-carrier.ts', 'defer', 'cross-j/swap/lifecycle/cross-jurisdiction-reveal-carrier', '4/ab1b51d1293d687f'],
+  // The order waits for its next attempt, and with it the end of its own dispute. A request for that end is refused.
+  ['registration/reveal-carrier.ts', 'defer', 'cross-j/swap/lifecycle/cross-jurisdiction-reveal-carrier', '6/a65cdc321a7de513'],
   ['registration/numbered/numbered-registration-codec.ts', 'drop/fatal',
     'registration/numbered/numbered-registration-intent', '27/b006ed007209b38b'],
   ['registration/numbered/numbered-registration-replacement.ts', 'fatal',
