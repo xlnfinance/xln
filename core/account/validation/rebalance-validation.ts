@@ -1,5 +1,6 @@
 import { validTermNoticeSeconds } from '../config/term-notice';
 import { TOKENS } from '../../config/constants';
+import { UINT256_MAX } from '../../protocol/boundary/integer-ranges';
 import {
   FinancialDataCorruptionError,
   validateNumber,
@@ -35,6 +36,12 @@ export const validateRequestedRebalanceAmounts = (value: unknown, context: strin
         value: amount,
       });
     }
+    if (amount < 0n || amount > UINT256_MAX) {
+      throw new FinancialDataCorruptionError(`${context}[${String(tokenId)}] out of uint256 range`, {
+        key: String(tokenId),
+        value: amount.toString(),
+      });
+    }
   }
 };
 
@@ -43,12 +50,21 @@ export const validateRequestedRebalanceFeeState = (value: unknown, context: stri
   for (const [tokenId, rawState] of states) {
     const item = `${context}[${String(tokenId)}]`;
     const state = validateObject(rawState, item);
-    validateNumber(state['feeTokenId'], `${item}.feeTokenId`);
+    const feeTokenId = validateNumber(state['feeTokenId'], `${item}.feeTokenId`);
+    if (!Number.isSafeInteger(feeTokenId) || feeTokenId < 0 || feeTokenId > TOKENS.MAX_TOKEN_ID) {
+      throw new FinancialDataCorruptionError(`${item}.feeTokenId out of range`);
+    }
     if (typeof state['feePaidUpfront'] !== 'bigint') {
       throw new FinancialDataCorruptionError(`${item}.feePaidUpfront must be bigint`);
     }
+    if (state['feePaidUpfront'] < 0n || state['feePaidUpfront'] > UINT256_MAX) {
+      throw new FinancialDataCorruptionError(`${item}.feePaidUpfront out of uint256 range`);
+    }
     if (typeof state['requestedAmount'] !== 'bigint') {
       throw new FinancialDataCorruptionError(`${item}.requestedAmount must be bigint`);
+    }
+    if (state['requestedAmount'] < 0n || state['requestedAmount'] > UINT256_MAX) {
+      throw new FinancialDataCorruptionError(`${item}.requestedAmount out of uint256 range`);
     }
     validateNumber(state['policyVersion'], `${item}.policyVersion`);
     validateNumber(state['requestedAt'], `${item}.requestedAt`);
