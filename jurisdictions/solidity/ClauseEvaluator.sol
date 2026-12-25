@@ -2,7 +2,7 @@
 pragma solidity ^0.8.24;
 
 import "./math/WideMath.sol";
-import {readUint256} from "./Types.sol";
+import {readUint256, MAX_DISPUTE_STARTER_ARGUMENT_BYTES} from "./Types.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 
 /// @notice The Depository's hash-ladder reveal registry. The transformer reads
