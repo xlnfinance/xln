@@ -35,7 +35,7 @@ const createGatewayArrayReader = (
       timeoutMs,
       signal,
       'exact',
-      watcher,
+      watcher ? { watcher } : undefined,
     );
     const reply = replies.get(1);
     if (reply?.error?.code === -32090) throw new Error('J_WATCHER_RECEIPT_CACHE_INTEGRITY');

@@ -4,7 +4,7 @@ import { sealedHeader } from './sealed-header';
 import { Depository__factory, EntityProvider__factory } from '../../../../jurisdictions/typechain-types';
 import { createRpcWatcherController } from '../../../jurisdiction/adapter/rpc/watcher/rpc-watcher-controller';
 import type { RpcWatcherServices } from '../../../jurisdiction/adapter/rpc/watcher/rpc-watcher-types';
-import { isRpcWatcherTransientError } from '../../../jurisdiction/adapter/rpc/rpc-adapter';
+import { isTransientRpcUnavailableError } from '../../../jurisdiction/adapter/rpc-public';
 import { createEntityProposalFixture } from '../entity-proposal-fixture';
 import { createTestJReplica } from '../j-replica';
 import { createJurisdictionConfig } from '../../../scenarios/harness/boot';
@@ -102,7 +102,7 @@ export const setup = (certified: number, durable = 41) => {
       }));
     },
     sendAuthenticatedBatch: calls => Promise.all(calls.map(call => provider.send(call.method, call.params))),
-    resolveFinalityDepth: () => 0, isTransientRpcUnavailable: isRpcWatcherTransientError,
+    resolveFinalityDepth: () => 0, isTransientRpcUnavailable: isTransientRpcUnavailableError,
   };
   const controller = createRpcWatcherController(() => ({ services, close() {} }));
   return { env, replica, watcher, key, reads, heights, chain, services, controller, provider };

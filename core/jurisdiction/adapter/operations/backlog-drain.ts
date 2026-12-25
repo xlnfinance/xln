@@ -6,9 +6,10 @@ import { safeStringify } from '../../../protocol/serialization';
 import { scheduler } from 'node:timers/promises';
 import { withRuntimeCommittedRead } from '../../../runtime/frame/lifecycle/writer-lock';
 import { getLiveJAdapterEntries } from '../../../runtime/j-submit/live-jadapters';
-import { rpcLog } from '../rpc-public';
+import { rpcLog, isTransientRpcUnavailableError } from '../rpc-public';
 
 import {
+  J_WATCHER_DRAIN_STALL_TIMEOUT_MS,
   getJWatcherDrainStatus,
   getJWatcherDrainProgressKey,
   observeJWatcherDrainProgress,
@@ -58,6 +59,20 @@ const getUniqueWatcherAdapters = (env: RuntimeReplica): JAdapter[] => {
   return [...adapters];
 };
 
+/** The start reads each head once, outside the watcher's own retries: one HTTP 429 here must not end the process. */
+const readChainHead = async (read: () => Promise<number>, stop?: AbortSignal): Promise<number> => {
+  const deadline = performance.now() + J_WATCHER_DRAIN_STALL_TIMEOUT_MS;
+  for (let delayMs = J_WATCHER_DRAIN_RETRY_DELAY_MS; ; delayMs = Math.min(delayMs * 2, 5_000)) {
+    try {
+      return await read();
+    } catch (error) {
+      if (!isTransientRpcUnavailableError(error)) throw error;
+      if (performance.now() + delayMs >= deadline) throw error;
+      await scheduler.wait(delayMs, stop ? { signal: stop } : {});
+    }
+  }
+};
+
 const captureTrustedJWatcherTargets = async (
   env: RuntimeReplica, stop?: AbortSignal, hostedReplicaKeys?: ReadonlySet<string>,
 ): Promise<CapturedJWatcherTarget[]> => {
@@ -81,7 +96,7 @@ const captureTrustedJWatcherTargets = async (
     ) {
       throw new Error(`J_WATCHER_DRAIN_API_MISSING:${adapter.chainId}:${adapter.addresses.depository}`);
     }
-    const chainHead = requireSafeBlock(await readHead.call(adapter), 'J_WATCHER_CHAIN_HEAD_INVALID');
+    const chainHead = requireSafeBlock(await readChainHead(() => readHead.call(adapter), stop), 'J_WATCHER_CHAIN_HEAD_INVALID');
     const finalityDepth = requireSafeBlock(adapter.getFinalityDepth(), 'J_WATCHER_FINALITY_DEPTH_INVALID');
     targets.push({
       adapter,

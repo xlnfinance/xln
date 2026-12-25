@@ -1,88 +1,166 @@
 import { expect, test } from 'bun:test';
 
 import { isTransientRpcUnavailableError } from '../../../jurisdiction/adapter/rpc-public';
-import { isRpcWatcherTransientError } from '../../../jurisdiction/adapter/rpc/rpc-adapter';
+import { readErc20TokenInfo } from '../../../jurisdiction/adapter/rpc/rpc-reads';
 import { ReceiptAvailabilityError } from '../../../jurisdiction/adapter/receipt-root';
-import { RpcTransportUnavailableError } from '../../../jurisdiction/adapter/kernel/failure';
+import { replacedBlockError, RpcTransportUnavailableError } from '../../../jurisdiction/adapter/kernel/failure';
 import { createRpcChainIo } from '../../../jurisdiction/adapter/rpc/rpc-chain-io';
 import type { JAdapterConfig } from '../../../jurisdiction/adapter/types';
 import { ethers } from 'ethers';
 
+const serve = (answer: (request: Request) => Response | Promise<Response>) => {
+  const server = Bun.serve({ port: 0, fetch: answer });
+  const url = `http://127.0.0.1:${server.port}`;
+  const provider = new ethers.JsonRpcProvider(url, 1, { staticNetwork: true, batchMaxCount: 1 });
+  const chainIo = (mode: 'rpc' | 'tron') => createRpcChainIo(
+    { mode, rpcUrl: url, ...(mode === 'tron' ? { tronFullHost: url } : {}) } as JAdapterConfig,
+    provider,
+    ethers.Wallet.createRandom(),
+  );
+  return { url, provider, chainIo, stop: async () => { provider.destroy(); await server.stop(true); } };
+};
+
+const failureOf = (read: Promise<unknown>): Promise<unknown> => read.then(
+  () => { throw new Error('READ_SUCCEEDED'); },
+  (error: unknown) => error,
+);
+
+const rpcError = (code: number, message: string, data?: string) => async (request: Request) => {
+  const body = await request.json() as { id?: number } | Array<{ id: number }>;
+  const answer = (id: number | undefined) => ({ jsonrpc: '2.0', id, error: { code, message, data } });
+  return Response.json(Array.isArray(body) ? body.map(({ id }) => answer(id)) : answer(body.id));
+};
+
 /**
- * A shared public RPC rate-limits by IP. Classifying that throttle as fatal
- * permanently halted the jurisdiction watcher for the whole adapter instance,
- * and every restart afterwards short-circuited on the recorded fatal error.
+ * One node serves one chain, the Runtime serves many. Whatever a node answers instead of the asked bytes is read again:
+ * a watcher that stopped on an unknown text took down every other chain with it.
  */
-test('HTTP 429 throttling is transient, like the 5xx family already in the list', () => {
-  expect(isTransientRpcUnavailableError(new Error('RPC_BATCH_HTTP_429'))).toBe(true);
-  expect(isTransientRpcUnavailableError(new Error('429 Too Many Requests'))).toBe(true);
-  expect(isTransientRpcUnavailableError(new Error('server response 429'))).toBe(true);
-  expect(isTransientRpcUnavailableError(new Error('responseStatus: 429'))).toBe(true);
-});
-
-test('existing transient classifications still hold', () => {
-  for (const message of [
-    'RPC_BATCH_HTTP_503',
-    'RPC_BATCH_HTTP_502',
-    '504 Gateway Timeout',
-    'ECONNREFUSED',
-    'Failed to fetch',
-    'RPC_BATCH_TIMEOUT:30000',
-  ]) {
-    expect(isTransientRpcUnavailableError(new Error(message))).toBe(true);
+test('no unusable answer of a node stops the watcher', async () => {
+  const answers: Record<string, (request: Request) => Response | Promise<Response>> = {
+    throttle: rpcError(429, 'Your app has exceeded its compute units per second capacity'),
+    limit: rpcError(-32005, 'limit exceeded'),
+    lag: rpcError(-32000, 'header not found'),
+    unauthorized: () => new Response('no key', { status: 401 }),
+    outage: () => new Response('busy', { status: 503 }),
+    html: () => new Response('<html>maintenance</html>'),
+    object: () => Response.json({ jsonrpc: '2.0', id: null, error: { code: 429, message: 'slow down' } }),
+    missing: () => Response.json([]),
+  };
+  for (const [name, answer] of Object.entries(answers)) {
+    const node = serve(answer);
+    try {
+      const io = node.chainIo('rpc');
+      for (const read of [
+        io.sendAuthenticatedBatch([{ method: 'eth_getLogs', params: [{}] }]),
+        io.readBlockHeaders([7]),
+        node.chainIo('tron').sendAuthenticatedBatch([{ method: 'eth_getLogs', params: [{}] }]),
+      ]) {
+        const failure = await failureOf(read);
+        expect(failure, name).toBeInstanceOf(RpcTransportUnavailableError);
+        expect(isTransientRpcUnavailableError(new Error('J_WATCHER_POLL_FAILED', { cause: failure }))).toBe(true);
+      }
+      if (name === 'missing') continue;
+      expect(isTransientRpcUnavailableError(await failureOf(node.provider.send('eth_blockNumber', []))), name).toBe(true);
+    } finally {
+      await node.stop();
+    }
   }
-});
+  const stopped = serve(() => new Response());
+  await stopped.stop();
+  expect(isTransientRpcUnavailableError(await failureOf(stopped.chainIo('rpc').readBlockHeaders([7])))).toBe(true);
+}, 20_000);
 
-test('typed receipt availability failures stay retryable at the watcher controller boundary', () => {
-  expect(isRpcWatcherTransientError(
-    new ReceiptAvailabilityError('J_RECEIPT_BLOCK_MISSING', '123'),
-  )).toBe(true);
-  expect(isRpcWatcherTransientError(
-    new ReceiptAvailabilityError('J_RECEIPT_TRANSACTION_RECEIPT_MISSING', '0x1234'),
-  )).toBe(true);
-  expect(isRpcWatcherTransientError(new Error('J_RECEIPT_ROOT_MISMATCH'))).toBe(false);
-});
-
-test('genuine faults stay fatal so a broken stack still fails loudly', () => {
-  for (const message of [
-    'RPC_BATCH_HTTP_400',
-    'RPC_BATCH_HTTP_401',
-    'RPC_BATCH_HTTP_404',
-    'DEPOSITORY_ENTITY_PROVIDER_BINDING_MISMATCH',
-    'J_RECEIPT_ROOT_MISMATCH',
-  ]) {
-    expect(isTransientRpcUnavailableError(new Error(message))).toBe(false);
-  }
-});
-
-test('the adapter\'s own TRON transport outages are retryable, never a watcher exit', async () => {
-  // TRON_SOLIDIFIED_HEAD_HTTP:503 and TRON_RPC_TIMEOUT matched no transient
-  // pattern, so one flaky TRON response exited the whole process.
-  let status = 503;
-  const server = Bun.serve({ port: 0, fetch: () => new Response('busy', { status }) });
+test('RPC error text cannot turn log discovery into a contract revert or forge a retry', async () => {
+  const node = serve(rpcError(-32000, 'indexing interrupted: block reverted'));
   try {
-    const host = `http://127.0.0.1:${server.port}`;
-    const chainIo = createRpcChainIo(
-      { mode: 'tron', rpcUrl: `${host}/jsonrpc`, tronFullHost: host } as JAdapterConfig,
-      new ethers.JsonRpcProvider(`${host}/jsonrpc`),
-      ethers.Wallet.createRandom(),
-    );
-    const outage = await chainIo.readSafeBlockNumber().catch((error: unknown) => error);
-    expect(outage).toBeInstanceOf(RpcTransportUnavailableError);
-    expect(String((outage as Error).message)).toBe('TRON_SOLIDIFIED_HEAD_HTTP:503');
-    expect(isRpcWatcherTransientError(outage)).toBe(true);
-    expect(isRpcWatcherTransientError(new Error('J_WATCHER_POLL_FAILED', { cause: outage }))).toBe(true);
-
-    status = 400;
-    const rejected = await chainIo.readSafeBlockNumber().catch((error: unknown) => error);
-    expect(String((rejected as Error).message)).toBe('TRON_SOLIDIFIED_HEAD_HTTP:400');
-    expect(isRpcWatcherTransientError(rejected)).toBe(false);
+    const failure = await failureOf(node.chainIo('rpc').sendAuthenticatedBatch([{ method: 'eth_getLogs', params: [{}] }]));
+    expect(isTransientRpcUnavailableError(failure)).toBeTrue();
+    expect(failure).toMatchObject({ method: 'eth_getLogs', rpcCode: -32000 });
   } finally {
-    await server.stop(true);
+    await node.stop();
+  }
+  for (const text of ['RPC_BATCH_HTTP_429', 'Failed to fetch', 'J_RECEIPT_BATCH_CALL_FAILED:3:eth_getLogs:RPC_BATCH_HTTP_503'])
+    expect(isTransientRpcUnavailableError(new Error(text))).toBeFalse();
+});
+
+test('a node that is behind or saw a reorg is read again', () => {
+  for (const error of [
+    new ReceiptAvailabilityError('J_RECEIPT_BLOCK_MISSING', '123'),
+    new ReceiptAvailabilityError('J_RECEIPT_TRANSACTION_RECEIPT_MISSING', '0x1234'),
+    replacedBlockError(null, 'height=5'),
+    new RpcTransportUnavailableError('RPC_BATCH_UNREACHABLE', { cause: new TypeError('Failed to fetch') }),
+  ]) {
+    expect(isTransientRpcUnavailableError(error)).toBe(true);
   }
 });
 
-test('a header audit wider than one proxy batch is split, never a fatal 413', async () => {
+test('a contradiction and a revert still stop the caller', async () => {
+  for (const error of [
+    new Error('DEPOSITORY_ENTITY_PROVIDER_BINDING_MISMATCH'),
+    new Error('J_RECEIPT_ROOT_MISMATCH'),
+    new Error('J_HISTORY_FINALIZED_REORG:34'),
+    new Error('EXTERNAL_WALLET_BASELINE_MISSING'),
+    replacedBlockError('J_RECEIPT_FINALIZED_PARENT_REORG', 'height=5'),
+  ]) {
+    expect(isTransientRpcUnavailableError(error)).toBe(false);
+  }
+  const node = serve(async request => {
+    const { id } = await request.json() as { id: number };
+    return Response.json({ jsonrpc: '2.0', id, error: { code: 3, message: 'execution reverted', data: '0x' } });
+  });
+  try {
+    const revert = await failureOf(node.provider.call({ to: ethers.ZeroAddress, data: '0x' }));
+    expect(isTransientRpcUnavailableError(revert)).toBe(false);
+  } finally {
+    await node.stop();
+  }
+});
+
+test('an execution error code or revert bytes stop eth_call even without a revert message', async () => {
+  for (const error of [{ code: 3, message: 'unavailable' }, { code: -32000, message: 'busy', data: '0x' }]) {
+    const node = serve(rpcError(error.code, error.message, error.data));
+    try {
+      const failure = await failureOf(node.chainIo('rpc').sendAuthenticatedBatch([{ method: 'eth_call', params: [] }]));
+      expect(isTransientRpcUnavailableError(failure)).toBeFalse();
+    } finally { await node.stop(); }
+  }
+});
+
+test('ERC20 metadata reads retry HTTP-200 RPC pressure through provider.call', async () => {
+  const token = new ethers.Interface(['function symbol() view returns (string)', 'function decimals() view returns (uint8)']);
+  const read = async (error: { code: number; message: string; data?: string } | null, name = 'USD Coin') => {
+    const node = serve(async request => {
+      type Call = { id: number; params: [{ data: string }] };
+      const body = await request.json() as Call | [Call];
+      const { id, params } = Array.isArray(body) ? body[0] : body;
+      const reply = (answer: object) => Response.json(Array.isArray(body) ? [answer] : answer);
+      const { data } = params[0];
+      if (data === token.encodeFunctionData('decimals')) {
+        return reply({ jsonrpc: '2.0', id, result: token.encodeFunctionResult('decimals', [6]) });
+      }
+      return reply({ jsonrpc: '2.0', id, ...(error ? { error } : { result: token.encodeFunctionResult('symbol', [name]) }) });
+    });
+    try {
+      return await readErc20TokenInfo(node.provider, 3, `0x${'77'.repeat(20)}`, 0n);
+    } finally {
+      await node.stop();
+    }
+  };
+  for (const error of [
+    { code: 429, message: 'too many requests' },
+    { code: -32016, message: 'over rate limit' },
+    { code: -32000, message: 'missing revert data' },
+    { code: -32000, message: 'header not found' },
+  ]) {
+    const failure = await failureOf(read(error, ''));
+    expect(isTransientRpcUnavailableError(failure)).toBe(true);
+  }
+  expect(isTransientRpcUnavailableError(Object.assign(new Error('invalid bytes'), { code: 'BAD_DATA' }))).toBe(false);
+  expect(await read(null)).toMatchObject({ symbol: 'USD Coin', name: 'USD Coin', decimals: 6 });
+  expect(String(await failureOf(read(null, '   ')))).toContain('TOKEN_METADATA_INVALID:3:symbol');
+});
+
+test('a header audit wider than one proxy batch is split, never answered with 413', async () => {
   const hashAt = (height: number) => ethers.zeroPadValue(ethers.toBeHex(height + 1), 32);
   const batchSizes: number[] = [];
   const server = Bun.serve({

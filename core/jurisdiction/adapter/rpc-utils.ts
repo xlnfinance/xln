@@ -12,11 +12,8 @@ export type RpcBatchSend = (calls: readonly RpcBatchCall[]) => Promise<unknown[]
 /**
  * A JSON-RPC proxy caps how many calls one batch may carry
  * (`MAX_RPC_PROXY_BATCH_CALLS`, core/api/server/rpc/proxy-safety.ts) and
- * answers 413 above it, which the watcher treats as fatal. A poll reads its
- * whole block range at once, so send it as several batches instead of letting
- * the range dictate the batch size. Kept as a local constant because the
- * adapter must not import the server surface; it only has to stay at or below
- * it.
+ * answers 413 above it. Split sparse headers and other bulk reads below
+ * the proxy limit without making the adapter depend on the server.
  */
 export const MAX_RPC_BATCH_CALLS = 128;
 
@@ -72,28 +69,31 @@ export type RpcBatchRequest = {
 export type RpcBatchResponse = {
   id?: number;
   result?: unknown;
-  error?: { code?: number; message?: string };
+  error?: { code?: number; message?: string; data?: string };
 };
 
-const decodeRpcBatchResponse = (value: unknown): RpcBatchResponse => {
+export const decodeRpcResponse = (
+  value: unknown,
+  InvalidReply: ErrorConstructor | typeof RpcTransportUnavailableError = RpcTransportUnavailableError,
+): RpcBatchResponse => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new Error('RPC_BATCH_ITEM_INVALID');
+    throw new InvalidReply('RPC_BATCH_ITEM_INVALID');
   }
   const item = value as Record<string, unknown>;
   const id = item['id'];
   if (id !== undefined && (!Number.isSafeInteger(id) || Number(id) < 0)) {
-    throw new Error('RPC_BATCH_ITEM_ID_INVALID');
+    throw new InvalidReply('RPC_BATCH_ITEM_ID_INVALID');
   }
   const error = item['error'];
   if (error !== undefined && (!error || typeof error !== 'object' || Array.isArray(error))) {
-    throw new Error('RPC_BATCH_ITEM_ERROR_INVALID');
+    throw new InvalidReply('RPC_BATCH_ITEM_ERROR_INVALID');
   }
   const errorRecord =
     error && typeof error === 'object' && !Array.isArray(error) ? (error as Record<string, unknown>) : undefined;
   const errorMessage = typeof errorRecord?.['message'] === 'string' ? errorRecord['message'] : undefined;
   const errorCode = errorRecord?.['code'];
   if (errorCode !== undefined && (typeof errorCode !== 'number' || !Number.isSafeInteger(errorCode)))
-    throw new Error('RPC_BATCH_ITEM_ERROR_CODE_INVALID');
+    throw new InvalidReply('RPC_BATCH_ITEM_ERROR_CODE_INVALID');
   return {
     ...(id === undefined ? {} : { id: Number(id) }),
     ...(Object.hasOwn(item, 'result') ? { result: item['result'] } : {}),
@@ -102,6 +102,7 @@ const decodeRpcBatchResponse = (value: unknown): RpcBatchResponse => {
       : {
           error: {
             ...(errorCode === undefined ? {} : { code: errorCode }),
+            ...(typeof errorRecord?.['data'] === 'string' ? { data: errorRecord['data'] } : {}),
             ...(errorMessage === undefined ? {} : { message: errorMessage }),
           },
         }),
@@ -173,9 +174,10 @@ export const sendRpcBatch = async (
   timeoutMs = DEFAULT_RPC_BATCH_TIMEOUT_MS,
   owner?: AbortSignal,
   replyPolicy?: 'exact',
-  watcher?: string,
+  transport?: { watcher?: string; onHeaders?: (headers: Headers) => void },
 ): Promise<Map<number, RpcBatchResponse>> => {
   if (batch.length === 0) return new Map();
+  const watcher = transport?.watcher;
   const controller = new AbortController();
   const signal = owner ? AbortSignal.any([controller.signal, owner]) : controller.signal;
   const timeoutHandle = timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : null;
@@ -188,6 +190,9 @@ export const sendRpcBatch = async (
           : 'RPC_BATCH_UNREACHABLE',
       { cause: error },
     );
+  // A malformed exact receipt envelope is a protocol violation. Generic
+  // index reads retry unusable responses before publishing a range.
+  const InvalidReply = replyPolicy === 'exact' ? Error : RpcTransportUnavailableError;
   let json: unknown;
   // The timeout covers the body too: a server that sends headers and then
   // stalls the body used to hang the poll forever.
@@ -204,32 +209,29 @@ export const sendRpcBatch = async (
     } catch (error) {
       throw transportFailure(error);
     }
-    if (!response.ok) {
-      const message = `RPC_BATCH_HTTP_${response.status}`;
-      if (TRANSIENT_RPC_HTTP_STATUSES.has(response.status)) throw new RpcTransportUnavailableError(message);
-      throw new Error(message);
-    }
+    if (!response.ok) throw new RpcTransportUnavailableError(`RPC_BATCH_HTTP_${response.status}`);
     try {
       json = await response.json();
     } catch (error) {
       if (signal.aborted || (error as Error)?.name === 'AbortError') throw transportFailure(error);
-      throw new Error('RPC_BATCH_INVALID_RESPONSE', { cause: error });
+      throw new InvalidReply('RPC_BATCH_INVALID_RESPONSE', { cause: error });
     }
+    transport?.onHeaders?.(response.headers);
   } finally {
     if (timeoutHandle !== null) clearTimeout(timeoutHandle);
   }
   if (!Array.isArray(json)) {
-    throw new Error('RPC_BATCH_INVALID_RESPONSE');
+    throw new InvalidReply('RPC_BATCH_INVALID_RESPONSE');
   }
   const byId = new Map<number, RpcBatchResponse>();
   const pending = replyPolicy === 'exact' ? new Set(batch.map(request => request.id)) : undefined;
   for (const rawItem of json) {
-    const item = decodeRpcBatchResponse(rawItem);
+    const item = decodeRpcResponse(rawItem, InvalidReply);
     if (
       pending &&
       (item.id === undefined || !pending.delete(item.id) || Object.hasOwn(item, 'result') === Boolean(item.error))
     )
-      throw new Error('RPC_BATCH_INVALID_RESPONSE');
+      throw new InvalidReply('RPC_BATCH_INVALID_RESPONSE');
     if (item.id !== undefined) {
       byId.set(item.id, item);
     }

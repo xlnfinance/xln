@@ -12,6 +12,7 @@
 import { ethers } from 'ethers';
 import { BLOCKCHAIN } from '../../config/constants';
 import { createStructuredLogger } from '../../support/logger';
+import { isRpcExecutionFailure, isRpcTransportUnavailable, replacedBlockError } from './kernel/failure';
 import type { JBatch } from '../machine/batch';
 import { type AuthenticatedReceiptRange, type ReceiptReadProfile } from './receipt-root';
 import { type RpcBatchResponse } from './rpc-utils';
@@ -119,8 +120,10 @@ export const prepareAuthenticatedWatcherIngress = (
     const actual = replayHashByHeight.get(expectedParent.height);
     const expected = expectedParent.hash.toLowerCase();
     if (actual !== expected) {
-      const code = expectedParent.finalized ? 'J_RECEIPT_FINALIZED_PARENT_REORG' : 'J_RECEIPT_RANGE_REORG';
-      throw new Error(`${code}:height=${expectedParent.height}:expected=${expected}:actual=${actual ?? 'missing'}`);
+      throw replacedBlockError(
+        expectedParent.finalized ? 'J_RECEIPT_FINALIZED_PARENT_REORG' : null,
+        `height=${expectedParent.height}:expected=${expected}:actual=${actual ?? 'missing'}`,
+      );
     }
   }
   const headers = authenticatedHeaders.map(({ jHeight }) => {
@@ -234,16 +237,26 @@ export const decodeStandardSolidityRevertData = (revertData: string, log: Revert
   }
 };
 
-// HTTP 429 is a throttle, not a failed endpoint: a shared public RPC rate-limits
-// by IP and recovers on its own. Treating it as fatal permanently halted the
-// jurisdiction watcher, and every later restart short-circuited on the recorded
-// fatal. It belongs with 503, which already lives in this list.
-// A pending header can be null or reported as block-not-found. Both retry the
-// complete authenticated window; malformed headers and finalized reorgs remain fatal.
-export const isTransientRpcUnavailableError = (error: unknown): boolean =>
-  /J_HISTORY_HEADER_MISSING:height=\d+ error=none(?:$|\s)|(?:J_HISTORY_HEADER_MISSING:height=\d+ error=|J_RECEIPT_BATCH_CALL_FAILED:\d+:eth_getBlockByNumber:)block not found with number 0x[0-9a-f]+(?:$|\s)|J_RECEIPT_RANGE_REORG|J_RECEIPT_RANGE_PARENT_MISMATCH|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EPIPE|ENOTFOUND|Failed to fetch|NetworkError|Load failed|Unexpected end of JSON input|PROXY_UPSTREAM_TIMEOUT|RPC_BATCH_TIMEOUT:\d+|RPC_BATCH_HTTP_429|RPC_BATCH_HTTP_50[0234]|429 Too Many Requests|50[0234] (Bad Gateway|Gateway Timeout|Service Unavailable|Internal Server Error)|server response (429|50[0234])|responseStatus["': ]+(429|50[0234])/i.test(
-    rpcErrorText(error),
-  );
+const UNANSWERED_RPC_CODES: ReadonlySet<unknown> = new Set([
+  'NETWORK_ERROR', 'SERVER_ERROR', 'TIMEOUT', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'EPIPE', 'ENOTFOUND',
+]);
+
+/** Classify the transport or the provider's structured reply. Error messages are diagnostics only. */
+export const isTransientRpcUnavailableError = (error: unknown): boolean => {
+  for (let current = error, depth = 0; current instanceof Error && depth < 8; current = current.cause, depth += 1) {
+    if (isRpcExecutionFailure(current)) return false;
+    const rpc = current as Error & {
+      code?: unknown; operation?: unknown; value?: unknown; error?: { code?: unknown };
+      info?: { payload?: unknown; error?: { code?: unknown } };
+    };
+    if (UNANSWERED_RPC_CODES.has(rpc.code)) return true;
+    if (rpc.code === 'UNKNOWN_ERROR' && Number.isSafeInteger(rpc.error?.code)) return true;
+    if (rpc.code === 'CALL_EXCEPTION') return Number.isSafeInteger(rpc.info?.error?.code);
+    if (rpc.code === 'BAD_DATA' && Array.isArray(rpc.value) && rpc.info?.payload !== undefined) return true;
+    if (rpc.code === 'UNSUPPORTED_OPERATION' && rpc.operation === 'bodyJson') return true;
+  }
+  return isRpcTransportUnavailable(error);
+};
 
 export const shouldEmitExternalWalletBalanceDelta = (
   tracked: Pick<ExternalWalletTrackedOwnerCursor, 'watchAfterBlock' | 'balanceAfterBlockByToken'>,

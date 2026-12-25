@@ -1,3 +1,4 @@
+import { replacedBlockError, RpcTransportUnavailableError } from '../kernel/failure';
 import { sendBatchInChunks, type RpcBatchCall, type RpcBatchSend } from '../rpc-utils';
 export type { RpcBatchCall, RpcBatchSend } from '../rpc-utils';
 import { ethers } from 'ethers';
@@ -58,12 +59,8 @@ export type AuthenticatedReceiptRange = {
 
 export type ReceiptAvailabilityFailureCode = 'J_RECEIPT_BLOCK_MISSING' | 'J_RECEIPT_TRANSACTION_RECEIPT_MISSING';
 
-/**
- * The RPC endpoint has not exposed data that may legitimately appear on a
- * retry. This is transport availability, not authenticated-chain evidence and
- * must never be promoted to a fatal watcher invariant.
- */
-export class ReceiptAvailabilityError extends Error {
+/** The node has not exposed data that may legitimately appear on a retry. */
+export class ReceiptAvailabilityError extends RpcTransportUnavailableError {
   constructor(
     readonly code: ReceiptAvailabilityFailureCode,
     detail: string,
@@ -176,7 +173,7 @@ const assertContiguousBlocks = (
     const parent = canonicalHeader(blocks[index - 1]!);
     const child = canonicalHeader(blocks[index]!);
     if (child.jHeight !== parent.jHeight + 1 || child.parentHash !== parent.jBlockHash) {
-      throw new Error(
+      throw new RpcTransportUnavailableError(
         `J_RECEIPT_RANGE_PARENT_MISMATCH:height=${child.jHeight}:` +
           `expected=${parent.jBlockHash}:actual=${child.parentHash}`,
       );
@@ -186,16 +183,18 @@ const assertContiguousBlocks = (
   const anchor = canonicalHeader(blocks[0]!);
   const expectedHash = normalizeReceiptHash(expectedParent.hash, 'EXPECTED_PARENT_HASH');
   if (anchor.jHeight !== expectedParent.height || anchor.jBlockHash !== expectedHash) {
-    const code = expectedParent.finalized ? 'J_RECEIPT_FINALIZED_PARENT_REORG' : 'J_RECEIPT_RANGE_REORG';
-    throw new Error(`${code}:height=${expectedParent.height}:expected=${expectedHash}:actual=${anchor.jBlockHash}`);
+    throw replacedBlockError(
+      expectedParent.finalized ? 'J_RECEIPT_FINALIZED_PARENT_REORG' : null,
+      `height=${expectedParent.height}:expected=${expectedHash}:actual=${anchor.jBlockHash}`,
+    );
   }
 };
 
 const assertRangeFenceUnchanged = (before: readonly CanonicalRpcBlock[], after: readonly CanonicalRpcBlock[]): void => {
-  if (before.length !== after.length) throw new Error('J_RECEIPT_RANGE_REORG:LENGTH');
-  for (let index = 0; index < before.length; index += 1) {
-    const beforeBlock = before[index]!;
-    const afterBlock = after[index]!;
+  if (before.length !== after.length) throw replacedBlockError(null, 'LENGTH');
+  for (const [index, beforeBlock] of before.entries()) {
+    const afterBlock = after[index];
+    if (!afterBlock) throw replacedBlockError(null, 'LENGTH');
     const expected = canonicalHeader(beforeBlock);
     const actual = canonicalHeader(afterBlock);
     if (
@@ -204,8 +203,9 @@ const assertRangeFenceUnchanged = (before: readonly CanonicalRpcBlock[], after: 
       expected.parentHash !== actual.parentHash ||
       beforeBlock.stateRoot !== afterBlock.stateRoot
     ) {
-      throw new Error(
-        `J_RECEIPT_RANGE_REORG:height=${expected.jHeight}:` +
+      throw replacedBlockError(
+        null,
+        `height=${expected.jHeight}:` +
           `expected=${expected.jBlockHash}:${expected.parentHash}:` +
           `actual=${actual.jBlockHash}:${actual.parentHash}`,
       );

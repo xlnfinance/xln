@@ -9,9 +9,9 @@ export class JBroadcastReceiptError extends Error {
 }
 
 /**
- * A transport-level outage (timeout, connection failure, HTTP 429/5xx) from a
- * request this adapter issued itself. Typed so the watcher never has to guess
- * from message text whether its own TRON/RPC calls failed transiently.
+ * A node gave no usable answer: an outage, a timeout, any HTTP error, a body that is not JSON-RPC, a block that it does
+ * not serve yet or a chain tip that moved between two reads. A watcher reads the same range again. Only bytes that
+ * contradict authenticated history stop it: one bad node must not take down a Runtime that serves other chains.
  */
 export class RpcTransportUnavailableError extends Error {
   constructor(message: string, options?: { cause?: unknown }) {
@@ -20,12 +20,39 @@ export class RpcTransportUnavailableError extends Error {
   }
 }
 
+/** The node answered this one call with a JSON-RPC error. Providers throttle this way under HTTP 200. */
+export class RpcAnswerError extends RpcTransportUnavailableError {
+  readonly rpcCode: number | undefined;
+  readonly data: string | undefined;
+
+  constructor(id: number, readonly method: string, reply: { code?: number; message?: string; data?: string }) {
+    super(`J_RECEIPT_BATCH_CALL_FAILED:${id}:${method}:${reply.message || 'unknown'}`);
+    this.rpcCode = reply.code;
+    this.data = reply.data;
+  }
+}
+
+/** Only an execution request can revert. An index may describe a reorg as
+ * "block reverted", while a real eth_call failure may have no prose at all. */
+export const isRpcExecutionFailure = (error: Error): boolean => {
+  if (error instanceof RpcAnswerError) {
+    return (error.method === 'eth_call' || error.method === 'eth_estimateGas') &&
+      (error.rpcCode === 3 || isRevertData(error.data));
+  }
+  const rpc = error as Error & { code?: unknown; data?: unknown; info?: { error?: { code?: unknown; data?: unknown } } };
+  if (rpc.code !== 'CALL_EXCEPTION') return false;
+  const upstream = rpc.info?.error;
+  return upstream?.code === 3 || isRevertData(rpc.data) || isRevertData(upstream?.data);
+};
+
+const isRevertData = (data: unknown): boolean => typeof data === 'string' && /^0x(?:[\da-fA-F]{2})*$/.test(data);
+
 /** The chain that a node serves replaced a block. Fatal only when an Entity already certified that block. */
 export const replacedBlockError = (finalizedCode: string | null, detail: string): Error =>
   finalizedCode ? new Error(`${finalizedCode}:${detail}`) : new RpcTransportUnavailableError(`J_RECEIPT_RANGE_REORG:${detail}`);
 
 /** Missing hash-bound dispute bytes may become available on a later evidence read. */
-export class DisputeEvidenceUnavailableError extends Error {
+export class DisputeEvidenceUnavailableError extends RpcTransportUnavailableError {
   constructor(
     readonly code: 'J_DISPUTE_EVENT_START_BLOCK_MISSING' | 'J_DISPUTE_EVENT_PROOFBODY_LOG_MISSING' | 'J_DISPUTE_EVENT_STARTER_ARGUMENTS_MISSING' | 'J_DISPUTE_EVENT_REFERENCE_READ_FAILED',
     options?: { cause?: unknown },
@@ -39,7 +66,7 @@ export const TRANSIENT_RPC_HTTP_STATUSES: ReadonlySet<number> = new Set([429, 50
 
 export const isRpcTransportUnavailable = (error: unknown): boolean => {
   for (let current = error, depth = 0; current !== undefined && depth < 8; depth += 1) {
-    if (current instanceof RpcTransportUnavailableError) return true;
+    if (current instanceof RpcTransportUnavailableError) return !isRpcExecutionFailure(current);
     current = current instanceof Error ? current.cause : undefined;
   }
   return false;

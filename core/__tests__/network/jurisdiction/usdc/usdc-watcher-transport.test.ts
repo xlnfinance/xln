@@ -4,10 +4,11 @@ import { readFileSync } from 'node:fs';
 import { safeStringify } from '../../../../protocol/serialization';
 import { readAuthenticatedReceiptRange } from '../../../../jurisdiction/adapter/receipt-root';
 import { receiptSession } from '../../../../../jurisdictions/scripts/usdc-cross-j-preflight/operators/gateway/access';
+import { preflightRpcError } from '../../../../../jurisdictions/scripts/usdc-cross-j-preflight/provider';
 import { ZeroHash, toQuantity } from 'ethers';
 import { createXlnJsonRpcProvider } from '../../../../jurisdiction/adapter';
-import { RpcTransportUnavailableError } from '../../../../jurisdiction/adapter/kernel/failure';
-import { isRpcWatcherTransientError } from '../../../../jurisdiction/adapter/rpc/rpc-adapter';
+import { RpcAnswerError, RpcTransportUnavailableError } from '../../../../jurisdiction/adapter/kernel/failure';
+import { isTransientRpcUnavailableError } from '../../../../jurisdiction/adapter/rpc-public';
 import {
   createRpcReceiptBatch,
   RPC_RECEIPT_BATCH_METHOD,
@@ -16,6 +17,31 @@ import { createUsdcFixture, until } from '../../../market/startup/usdc-session/f
 import { tlsUpstream } from './cache/upstreams';
 
 type Fixture = Awaited<ReturnType<typeof createUsdcFixture>>;
+
+test('indexed reads retry a serialized Gateway throttle but keep malformed replies terminal', () => {
+  const serialized = (code: number) => preflightRpcError({
+    code: 'UNKNOWN_ERROR', error: { code, message: 'Upstream unavailable' },
+  });
+  const failure = (message: string) => new Error('J_WATCHER_POLL_FAILED', {
+    cause: new Error(`J_RECEIPT_BATCH_CALL_FAILED:3:eth_getLogs:${message}`),
+  });
+  for (const code of [429, 500, 502, 503, 504]) {
+    const reply = serialized(code);
+    const { message } = reply;
+    expect(reply.code).toBe(code);
+    for (const method of ['eth_getLogs', 'eth_getProof', 'eth_getBlockByNumber']) {
+      const cause = new RpcAnswerError(3, method, reply);
+      expect(isTransientRpcUnavailableError(new Error('J_WATCHER_POLL_FAILED', { cause }))).toBe(true);
+    }
+    expect(isTransientRpcUnavailableError(failure(message))).toBe(false);
+    expect(isTransientRpcUnavailableError(failure(`${message} in an untrusted reply`))).toBe(false);
+  }
+  const timeout = preflightRpcError({ code: 'TIMEOUT' });
+  expect(isTransientRpcUnavailableError(new RpcAnswerError(3, 'eth_getProof', timeout))).toBe(true);
+  for (const code of [401, 403, -32602]) {
+    expect(isTransientRpcUnavailableError(failure(serialized(code).message))).toBe(false);
+  }
+});
 
 const startGateway = async (fixture: Fixture, network: ReturnType<typeof tlsUpstream>, env: NodeJS.ProcessEnv = {}) => {
   const child = fixture.launch(
@@ -143,7 +169,7 @@ test(
         const transient = fault === 'busy' || fault === 'timeout';
         expect(failure).toBeInstanceOf(Error);
         expect(failure instanceof RpcTransportUnavailableError).toBe(transient);
-        expect(isRpcWatcherTransientError(failure)).toBe(transient);
+        expect(isTransientRpcUnavailableError(failure)).toBe(transient);
       }
       await until('timeout-abort', async () => network.state.cancelled === 1);
       const owner = new AbortController();

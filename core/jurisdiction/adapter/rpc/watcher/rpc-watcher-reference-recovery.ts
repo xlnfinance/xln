@@ -2,6 +2,7 @@ import { readAuthenticatedReceiptRange } from '../../receipt-root';
 import { isEntityReplicaRelevantToWatcher } from '../../watcher/observe/watcher-replica';
 import type { RpcWatcherServices } from './rpc-watcher-types';
 import { Depository__factory } from '../../../../../jurisdictions/typechain-types';
+import { replacedBlockError } from '../../kernel/failure';
 import type { RuntimeReplica } from '../../../../runtime/types';
 import type { JReplica } from '../../../../types/jurisdiction-runtime';
 import { decodeJEventLog } from '../../j-event-log-decoder';
@@ -66,8 +67,10 @@ const readLinkedReferences = async (request: RecoveryRequest, batch?: RpcReceipt
     parentHash = ingress.tipBlockHash;
   }
   if (request.fromBlock <= request.toBlock && parentHash !== request.tipBlockHash.toLowerCase()) {
-    const code = request.targetFinalized ? 'J_DISPUTE_REFERENCE_ANCHOR_MISMATCH' : 'J_RECEIPT_RANGE_REORG';
-    throw new Error(`${code}:${request.toBlock}`);
+    throw replacedBlockError(
+      request.targetFinalized ? 'J_DISPUTE_REFERENCE_ANCHOR_MISMATCH' : null,
+      String(request.toBlock),
+    );
   }
   return references;
 };

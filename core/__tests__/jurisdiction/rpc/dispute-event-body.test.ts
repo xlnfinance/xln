@@ -5,7 +5,7 @@ import { decodeJEventLog, parseReceiptLogsToJEvents } from '../../../jurisdictio
 import { resolveDisputeLogReferences } from '../../../jurisdiction/adapter/events/dispute/log-reference';
 import { PROOF_BODY_ABI } from '../../../protocol/dispute/proof-body';
 import { decodeAuthenticatedWatcherEvents } from '../../../jurisdiction/adapter/rpc-watcher-events';
-import { isRpcWatcherTransientError } from '../../../jurisdiction/adapter/rpc/rpc-adapter';
+import { isTransientRpcUnavailableError } from '../../../jurisdiction/adapter/rpc-public';
 import { createEntityProposalFixture } from '../../helpers/entity-proposal-fixture';
 import { createTestJReplica } from '../../helpers/j-replica';
 import { createJurisdictionConfig } from '../../../scenarios/harness/boot';
@@ -192,7 +192,7 @@ test('served-pair missing proof body and reference RPC errors are retryable thro
       readDisputeReferenceLogs: readLogs,
     }).catch((error: unknown) => error);
     expect(error).toBeInstanceOf(Error);
-    expect(isRpcWatcherTransientError(error)).toBe(true);
+    expect(isTransientRpcUnavailableError(error)).toBe(true);
   }
 });
 
@@ -211,11 +211,11 @@ test('served-pair missing starter arguments are retryable while invalid evidence
   }).catch((error: unknown) => error);
   const missing = await run(values);
   expect(String(missing)).toContain('START_BLOCK_MISSING');
-  expect(isRpcWatcherTransientError(missing)).toBe(true);
+  expect(isTransientRpcUnavailableError(missing)).toBe(true);
   values[4] = ethers.ZeroHash;
   const corrupt = await run(values);
   expect(String(corrupt)).toContain('FINALIZATION_HASH_MISMATCH');
-  expect(isRpcWatcherTransientError(corrupt)).toBe(false);
+  expect(isTransientRpcUnavailableError(corrupt)).toBe(false);
 });
 
 test('only B served retains A receipt nonce for its dispute against B', async () => {

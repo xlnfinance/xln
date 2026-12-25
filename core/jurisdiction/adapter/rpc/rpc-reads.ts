@@ -82,7 +82,7 @@ const readTokenMetadata = async <T>(tokenId: number, field: string, read: () => 
   }
 };
 
-const readErc20TokenInfo = async (
+export const readErc20TokenInfo = async (
   provider: Provider,
   tokenId: number,
   contractAddress: string,

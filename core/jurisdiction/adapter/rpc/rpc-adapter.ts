@@ -11,11 +11,7 @@ import { createRpcChainIo } from './rpc-chain-io';
 import { createRpcContractStack } from './rpc-contract-stack';
 import { createRpcLifecycleMethods } from './rpc-lifecycle';
 import { readAndAssertRpcChainId } from './rpc-network';
-import {
-  isTransientRpcUnavailableError,
-} from '../rpc-public';
-import { ReceiptAvailabilityError } from '../receipt-root';
-import { DisputeEvidenceUnavailableError, isRpcTransportUnavailable } from '../kernel/failure';
+import { isTransientRpcUnavailableError } from '../rpc-public';
 import { createRpcReadMethods } from './rpc-reads';
 import { createRpcReceiptReaders } from './rpc-receipts';
 import { createRpcSubmitTx } from './write/rpc-submission';
@@ -25,14 +21,6 @@ import { createRpcWatcherController } from './watcher/rpc-watcher-controller';
 import { createRpcWriteMethods } from './write/rpc-write-methods';
 import { prepareDurableTransaction } from './write/prepared/durable-transaction';
 import { openRpcWatcherReadScope, readRpcWatcherProfile } from './watcher/rpc-watcher-read-scope';
-
-export const isRpcWatcherTransientError = (error: unknown): boolean => {
-  for (let current = error, depth = 0; current !== undefined && depth < 8; depth += 1) {
-    if (current instanceof ReceiptAvailabilityError || current instanceof DisputeEvidenceUnavailableError) return true;
-    current = current instanceof Error ? current.cause : undefined;
-  }
-  return isRpcTransportUnavailable(error) || isTransientRpcUnavailableError(error);
-};
 
 export async function createRpcAdapter(
   config: JAdapterConfig,
@@ -73,7 +61,7 @@ export async function createRpcAdapter(
     isQuiet: () => quietLogs,
   });
   const watcher = createRpcWatcherController(signal =>
-    openRpcWatcherReadScope(config, openWatcherProvider(signal), signer, stack, watchOptions, signal, isRpcWatcherTransientError),
+    openRpcWatcherReadScope(config, openWatcherProvider(signal), signer, stack, watchOptions, signal, isTransientRpcUnavailableError),
   );
   const lifecycle = createRpcLifecycleMethods({
     provider,

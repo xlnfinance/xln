@@ -51,9 +51,9 @@ type EmitWatcherDebug = (payload: Record<string, unknown>) => void;
 /**
  * The node answered that it no longer serves state at `height` (Anvil beyond its
  * prune-history window): `height` lies strictly below the head it reports. Only
- * this exact answer skips that height's storage observation; a current or
- * future height, malformed proofs, hash/root/value mismatches and every other
- * failure stay fail-stop. The history fold stays authoritative either way.
+ * this exact answer skips that height's storage observation. A malformed proof
+ * or a mismatch of a hash, a root or a value stays fail-stop. The history fold
+ * stays authoritative either way.
  */
 export const isHistoricalStateUnavailable = (error: unknown, height: number): boolean => {
   const message = new RegExp(`^BlockOutOfRangeError: block height is (\\d+) but requested was ${height}$`);
