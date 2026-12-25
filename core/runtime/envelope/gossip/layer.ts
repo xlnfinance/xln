@@ -135,8 +135,11 @@ const isFull = ({ profiles }: ProfileTables): boolean => profiles.size >= LIMITS
 const evictOldestProfiles = (tables: ProfileTables, options: GossipLayerOptions): void => {
   if (!isFull(tables)) return;
   const isReferenced = options.viewReferencedEntities?.() ?? (() => false);
-  const isNeeded: IsNeeded = (entityId, profile) =>
-    isReferenced(entityId) || options.hasOpenSession?.(profile.runtimeId) === true;
+  // A session needs one route of its Runtime. All of them would let a few strangers own the list.
+  const isFirstRoute = (entityId: string, { runtimeId }: Profile): boolean =>
+    tables.runtimeProfiles.get(normalizeRuntimeIdKey(runtimeId))?.keys().next().value === entityId;
+  const isNeeded: IsNeeded = (entityId, profile) => isReferenced(entityId)
+    || (isFirstRoute(entityId, profile) && options.hasOpenSession?.(profile.runtimeId) === true);
   for (const [entityId, profile] of readWindow(tables, tables.kept)) {
     tables.kept.delete(entityId);
     (isNeeded(entityId, profile) ? tables.kept : tables.heard).add(entityId);

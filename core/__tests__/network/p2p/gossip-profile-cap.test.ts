@@ -127,12 +127,36 @@ const ephemeral = (seed: string): RuntimeReplica => {
   return env;
 };
 
+test('strangers with open sessions keep one route each, not the whole list', () => {
+  const env = ephemeral('gossip-cap-sessions');
+  const crowd = (index: number): string => hex(0xc0de00 + Math.floor(index / PER_RUNTIME), 20);
+  const connected = hex(0xa11ce, 20);
+  const sessions = new Set([connected]);
+  env.infrastructure!.hasOpenDirectSession = runtimeId => sessions.has(runtimeId);
+  // Three wallets and a hub without a session, and the first Entity of a connected wallet.
+  const honest = [0, 1, 2, 3].map(index => stranger(index, { metadata: { ...template.metadata, isHub: index === 3 } }));
+  const wallet = [4, 5, 6, 7].map(index => stranger(index, { runtimeId: connected }));
+  for (const profile of [...honest, wallet[0]!]) hear(env, profile);
+  for (let index = 0; index < CAP; index += 1) {
+    sessions.add(crowd(index));
+    hear(env, stranger(100 + index, { runtimeId: crowd(index) }));
+  }
+  expect(env.gossip.getProfile(wallet[0]!.entityId)).toBeDefined();
+  for (const profile of [...honest, ...wallet.slice(1)]) {
+    expect(env.gossip.makeRoom(profile)).toBe(true);
+    hear(env, profile);
+  }
+  for (const profile of [...honest, ...wallet]) expect(env.gossip.getProfile(profile.entityId)).toBeDefined();
+  for (let index = 0; index < CAP; index += PER_RUNTIME) {
+    expect(env.gossip.getProfileByRuntimeId(crowd(index))).toBeDefined();
+  }
+  expect(env.gossip.profiles.size).toBeLessThanOrEqual(CAP);
+}, 30_000);
+
 test('strangers with open sessions cannot keep a connected newcomer out of a full list', () => {
   const env = ephemeral('gossip-cap-newcomer');
   env.infrastructure!.hasOpenDirectSession = () => true;
-  for (let index = 0; index < CAP; index += 1) {
-    hear(env, stranger(index, { runtimeId: hex(1 + Math.floor(index / PER_RUNTIME), 20) }));
-  }
+  for (let index = 0; index < CAP; index += 1) hear(env, stranger(index));
   const newcomer = stranger(CAP);
   const second = stranger(CAP + 1, { runtimeId: newcomer.runtimeId });
   expect(env.gossip.makeRoom(newcomer)).toBe(true);
