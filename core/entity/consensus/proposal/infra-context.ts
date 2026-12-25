@@ -196,8 +196,8 @@ const materializeFreshEntityInfraContext = async (
   const htlcTxs = getEffectiveHtlcFrameTxs(replica.state, proposalTxs).filter(entityTxNeedsHtlcInfra);
   const needsHtlcInfra = htlcTxs.length > 0;
   const gossip = (env as ProposerInfraContext).gossip;
-  const getProfiles = gossip?.getProfiles;
-  const getProfile = gossip?.getProfile;
+  const getProfiles = gossip?.getProfiles?.bind(gossip);
+  const getProfile = gossip?.getProfile?.bind(gossip);
   if (needsHtlcInfra && (!getProfiles || !getProfile)) throw new Error('ENTITY_INFRA_GOSSIP_UNAVAILABLE');
   const needsRouteResolution = htlcTxs.some(
     tx => tx.type === 'htlcPayment' && tx.data.route.length === 0,

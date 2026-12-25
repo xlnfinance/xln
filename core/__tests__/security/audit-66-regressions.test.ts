@@ -1,3 +1,4 @@
+import { materializeEntityInfraContext } from '../../entity/consensus/proposal/infra-context';
 import { describe, expect, test } from 'bun:test';
 import { ethers } from 'ethers';
 
@@ -977,6 +978,34 @@ describe('Audit 66-item closing regressions', () => {
     const selected = await selectProposableEntityTxs(env, state, mempool as never);
     expect(calls).toBe(0);
     expect(selected.txs.length).toBe(1);
+  });
+
+  test('HTLC preparation keeps the receiver of the gossip methods', async () => {
+    const signerId = addrHex(0x01);
+    const env = createEmptyEnv(TEST_MNEMONIC);
+    const state = makeEntityState(entityHex(0x11), signerId);
+    const hop = entityHex(0x22);
+    const asked: string[] = [];
+    env.gossip = {
+      profiles: new Map<string, never>(),
+      getProfiles() {
+        asked.push('all');
+        return [...this.profiles.values()];
+      },
+      getProfile(id: string) {
+        asked.push(id);
+        return this.profiles.get(id);
+      },
+    } as never;
+    const payment = (route: string[]) => ({
+      type: 'htlcPayment' as const,
+      data: { amount: 50n, maxSenderDebit: 60n, tokenId: 1, route, targetEntityId: hop, deliveryMode: 'instant' as const },
+    });
+    for (const route of [[], [state.entityId, hop]]) await expect(materializeEntityInfraContext(
+      env, { entityId: state.entityId, signerId, state } as never, [payment(route)] as never, { usePersistedReplayContext: false },
+    )).rejects.toThrow('ENTITY_INFRA_LIVENESS_OBSERVER_UNAVAILABLE');
+    expect(asked).toContain('all');
+    expect(asked).toContain(hop);
   });
 
   test('RC4: history rewind evicts conflicting queued observeJRange for carried replica', () => {
