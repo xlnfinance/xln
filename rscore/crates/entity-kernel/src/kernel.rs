@@ -1033,6 +1033,7 @@ pub(crate) fn apply_entity_transitions(
         if let Some(started) = started {
             apply_elapsed = apply_elapsed.saturating_add(started.elapsed());
         }
+        // A committed Account frame never opens or closes a lane: only Entity transactions write that status.
         frozen.drop_work(&mut account_txs, account_txs_before, |(account, _)| account);
         for (account_id, _) in &account_txs[account_txs_before..] {
             proposal_tx_origins.push((account_id.clone(), commit.inbound_position));

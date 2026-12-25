@@ -1605,6 +1605,61 @@ mod settlement_rejection_tests {
         }
     }
 
+    /// Random sequences of honest and hostile work, one for each seed, executed
+    /// by TypeScript first. Any difference is a finding: add it to `j-range.ts`.
+    #[test]
+    fn random_sequences_match_typescript() {
+        const SEEDS: usize = 400;
+        const SHARDS: usize = 4;
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let shard = |shard: usize| {
+            let output = std::process::Command::new("bun")
+                .current_dir(&root)
+                .arg("rscore/fixtures/cross-j-opening/random.ts")
+                .args([shard, shard + 1].map(|end| (end * SEEDS / SHARDS).to_string()))
+                .output()
+                .expect("run the TypeScript Runtime");
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let lines = String::from_utf8(output.stdout).expect("UTF-8");
+            let cases = lines.lines().filter_map(|line| line.strip_prefix("CASE "));
+            let mut different = Vec::new();
+            let mut count = 0;
+            for line in cases {
+                let row: Value = serde_json::from_str(line).expect("case");
+                for exact_replay in [true, false] {
+                    if std::panic::catch_unwind(|| {
+                        derived_work_case(&row["case"], &row["setup"], exact_replay)
+                    })
+                    .is_err()
+                    {
+                        different.push(format!("{} replay={exact_replay}", row["case"]["name"]));
+                    }
+                }
+                count += 1;
+            }
+            (count, different)
+        };
+        let done = std::thread::scope(|scope| {
+            let running = (0..SHARDS)
+                .map(|index| scope.spawn(move || shard(index)))
+                .collect::<Vec<_>>();
+            running
+                .into_iter()
+                .map(|thread| thread.join().expect("shard"))
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(done.iter().map(|(count, _)| count).sum::<usize>(), SEEDS);
+        let different = done
+            .iter()
+            .flat_map(|(_, names)| names.clone())
+            .collect::<Vec<_>>();
+        assert!(different.is_empty(), "{}", different.join("\n"));
+    }
+
     fn idle_pass(runtime: crate::RuntimeReplica, timestamp: u64, name: &str) {
         let idle = crate::RuntimeLiveInput {
             runtime_txs: Vec::new(),

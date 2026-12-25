@@ -121,6 +121,9 @@ const OWN_WORK: readonly Case[] = [
   ] },
   { name: 'a lost frame is sent again', frames: [{ work: ['sourceCredit'] }, { work: ['resend'] }] },
   { name: 'a lost ACK is sent again', frames: [{ work: ['userCredit'] }, { work: ['resend'] }] },
+  { name: 'our unanswered frame with the ACK stays when both sides reconnect at once', frames: [
+    { work: ['userCredit', 'sourceCredit'] }, { work: ['resend', 'userResend'] }, { work: ['reply'] }, { work: ['userCredit'] },
+  ] },
   { name: 'a frame that its ACK reached first is not sent again', frames: [{ work: ['sourceCredit'] }, { work: ['reply', 'resend'] }] },
   { name: 'a frame is sent again before its ACK arrives', frames: [{ work: ['sourceCredit'] }, { work: ['resend', 'reply'] }] },
   { name: 'honest work goes beside a payment that never fits', payment: 'never-fits', frames: [{ work: ['sourceCredit'] }, { work: ['reply'] }, { work: ['profile'] }] },
@@ -168,6 +171,9 @@ const OWN_WORK: readonly Case[] = [
   { name: 'a payment does not wait beside a dispute of its author', frames: [{ work: ['propose'] }, { work: ['pays 10%', 'dispute'] }, wake] },
   { name: 'only the first of two payments fits beside an open one', frames: [{ work: ['pays 30%'] }, { work: ['pays 60%', 'openStranger', 'pays 20%', 'profile'] }, { work: ['reply'] }, wake] },
   { name: 'a payment inside a decided proposal waits too', frames: [{ work: ['propose'] }, { work: ['proposesToPay'] }, { work: ['reply'] }, wake] },
+  { name: 'a dispute refuses both inputs of its Account behind it in one attempt, not the one of another Account', throughSource: 'open', frames: [
+    { work: ['userPayThrough'] }, { work: ['sourceCredit'] }, { work: ['dispute', 'reply', 'userCredit', 'targetReply'] }, wake,
+  ] },
   { name: 'a refused opening takes no dispute along', frames: [{ work: ['dispute', 'openStranger'] }, wake] },
   { name: 'work for an Account that prepares its dispute is dropped', frames: [
     { work: ['userCredit', 'dispute'] }, { work: ['sourceCredit'] }, { work: ['hubPay'] }, wake,
@@ -655,6 +661,13 @@ export const runCase = async (row: Case, watch?: (hub: FixtureRuntime) => () => 
   const seed = row.rightHub ? RIGHT_HUB_SEED : SEED;
   const { hub, user, route, initial } = buildFixtureRuntimes(row.twoOrders && 10n ** 30n, shapeHubs(row), seed);
   if (row.payment === 'locks-full') fillLockTable(getTestAccountForWrite(hubState(user, route.source.entityId), hub.sourceEntityId));
+  if (row.throughSource === 'open') {
+    // The recipient holds the other side of that Account, so it can answer.
+    const recipient = route.target.counterpartyEntityId;
+    const account = makeAccount(recipient, hub.sourceEntityId, hubState(hub, hub.sourceEntityId).config.jurisdiction);
+    account.proofHeader.nextProofNonce = 1;
+    openWritableEntityAccounts(hubState(user, recipient)).set(hub.sourceEntityId, account);
+  }
   const watched = watch?.(hub);
   const work = buildWork(hub, user, route.target.counterpartyEntityId);
   const lastSent = new Map<string, RoutedEntityInput[]>();
