@@ -11,22 +11,24 @@ export const ask = (question: string, hidden = false): Promise<string> =>
       return;
     }
     const stdout = process.stdout;
-    stdout.write(question);
     let value = '';
+    const stop = (): void => {
+      process.stdin.off('data', onData);
+      process.stdin.setRawMode(false);
+      // An open terminal input keeps the process alive after the command is done.
+      process.stdin.pause();
+      stdout.write('\n');
+    };
     const onData = (chunk: Buffer) => {
       const text = chunk.toString('utf8');
       for (const ch of text) {
         if (ch === '\n' || ch === '\r') {
-          process.stdin.off('data', onData);
-          if (process.stdin.isTTY) process.stdin.setRawMode(false);
-          stdout.write('\n');
+          stop();
           resolve(value.trim());
           return;
         }
         if (ch === '\u0003') {
-          process.stdin.off('data', onData);
-          if (process.stdin.isTTY) process.stdin.setRawMode(false);
-          stdout.write('\n');
+          stop();
           process.exit(130);
         }
         if (ch === '\u007f' || ch === '\b') {
@@ -36,7 +38,9 @@ export const ask = (question: string, hidden = false): Promise<string> =>
         value += ch;
       }
     };
-    if (process.stdin.isTTY) process.stdin.setRawMode(true);
+    process.stdin.setRawMode(true);
     process.stdin.resume();
     process.stdin.on('data', onData);
+    // Only now, when the terminal no longer shows what is typed.
+    stdout.write(question);
   });
