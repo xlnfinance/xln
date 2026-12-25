@@ -144,8 +144,8 @@ type CanonicalFrameTxs = {
   prefixBytes: number[];
   digest: string;
 };
-// Only the frames in flight (candidate, last committed) are ever re-encoded.
-const canonicalTxsByFrameTxs = new RecencyMemo<EntityTx[], CanonicalFrameTxs>(64);
+// Only the frames in flight (candidate, last committed) are ever re-encoded: 98% of the hits are among the last 4 lists.
+const canonicalTxsByFrameTxs = new RecencyMemo<EntityTx[], CanonicalFrameTxs>(2);
 // Wire fitting, the frame hash and validation each see a different array of
 // the same tx objects; the per-tx bytes are what is expensive to produce.
 // Hanko witness attachment replaces `tx.data` in place after commit

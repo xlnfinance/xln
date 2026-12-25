@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 
 import { applyEntityInput } from '../../../entity/consensus';
+import { getEntityFrameTxByteBudgetError } from '../../../entity/consensus/frame';
 import { appendEntityMempoolTransactions } from '../../../entity/consensus/input/admission';
 import {
   buildEntityProfileDescriptor,
@@ -16,10 +17,11 @@ const FRAMES = 60;
 /** The current one, the one before, and what the collector still sees on the stack. */
 const FEW = 10;
 
-test('an Entity that commits frames keeps no past state alive', async () => {
+test('an Entity that commits frames keeps no past state or frame alive', async () => {
   const fixture = createEntityProposalFixture('memory-follows-wallets', 1n, ['1']);
   const { env, replica: genesis, signerId } = fixture.createValidator('1');
   const states: WeakRef<object>[] = [];
+  const frames: WeakRef<object>[] = [];
   let replica: EntityReplica = genesis;
   for (let height = 1; height <= FRAMES; height += 1) {
     env.state.timestamp += 1_000;
@@ -30,9 +32,11 @@ test('an Entity that commits frames keeps no past state alive', async () => {
     }));
     expect(replica.state.height).toBe(height);
     states.push(new WeakRef(replica.state));
+    frames.push(new WeakRef(replica.certifiedFrameHead!.frame));
   }
 
   expect(await countAlive(states)).toBeLessThanOrEqual(FEW);
+  expect(await countAlive(frames)).toBeLessThanOrEqual(FEW);
 });
 
 test('the profile hash of any state of an Entity is the hash without the memo, in any order', () => {
@@ -55,4 +59,15 @@ test('a queue that a frame has taken is not kept for its replay index', async ()
   }
 
   expect(await countAlive(queues)).toBeLessThanOrEqual(FEW);
+});
+
+test('only the transaction lists of the frames in work are kept with their encoded size', async () => {
+  const lists: WeakRef<object>[] = [];
+  for (let round = 0; round < FRAMES; round += 1) {
+    const txs = [{ type: 'chat', data: { from: 'sender', message: `round ${round}` } }] as EntityTx[];
+    expect(getEntityFrameTxByteBudgetError(txs)).toBeNull();
+    lists.push(new WeakRef(txs));
+  }
+
+  expect(await countAlive(lists)).toBeLessThanOrEqual(FEW);
 });

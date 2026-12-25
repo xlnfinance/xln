@@ -21,7 +21,7 @@ import { assertEntityFrameTotalByteBudget } from '../frame';
 import { LIMITS } from '../../../config/constants';
 import { packTransportValue } from '../../../protocol/serialization/binary-codec';
 import { toFrameHash, toStateHash, type FrameHash, type StateHash } from '../../../protocol/hashes';
-import { RecencySet } from '../../../support/collections/recency-memo';
+import { RecencyMemo } from '../../../support/collections/recency-memo';
 import {
   toEntityHeight,
   toUnixMs,
@@ -440,20 +440,20 @@ export const assertEstimatedCertifiedEntityFrameWire = (
  * Frames this process certified itself (commitment, hash, signatures and wire
  * budget all verified by the transition that produced them). Storage re-ran
  * the full structural + byte-budget validator on every one of them before put;
- * data read back from disk or received from peers never enters this set.
+ * data read back from disk or received from peers never enters this memo.
+ * Storage writes only the head, so it holds the last own frame of each Entity.
  */
-const locallyCertifiedFrames = new RecencySet<object>(256);
+const locallyCertifiedFrames = new RecencyMemo<string, EntityFrame>(256);
 export const trustLocallyCertifiedEntityFrame = (frame: EntityFrame): void => {
-  locallyCertifiedFrames.add(frame);
+  locallyCertifiedFrames.set(frame.entityContext.entityId, frame);
 };
 
 export const validateProposedEntityFrame = (
   value: unknown,
   context: string,
 ): DecodedEntityFrame => {
-  if (value !== null && typeof value === 'object' && locallyCertifiedFrames.has(value)) {
-    return value as DecodedEntityFrame;
-  }
+  const entityId = (value as Partial<EntityFrame> | null | undefined)?.entityContext?.entityId;
+  if (entityId !== undefined && locallyCertifiedFrames.get(entityId) === value) return value as DecodedEntityFrame;
   const frame = validateObject(value, context);
   assertProposedEntityFrame(frame, context);
   try {
