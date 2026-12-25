@@ -14,7 +14,7 @@ export const WALLET_LESSONS = [
   {
     id: 'pay',
     prerequisite: 'Keep at least 25 USDC available. Choose H2 in the same jurisdiction.',
-    value: 'Pay through signed accounts, without a blockchain transaction for every payment.',
+    value: 'Pay through signed accounts, without a jurisdiction transaction for every payment.',
     outcome: 'The receipt says Paid, shows 25 USDC and identifies H2. Your balance reflects the payment and any fee.',
     title: 'Send a payment',
     route: 'accounts/send',
@@ -49,7 +49,7 @@ export const WALLET_LESSONS = [
   {
     id: 'jurisdiction',
     prerequisite: 'Use the network banner on every screen; a network change does not transfer funds.',
-    value: 'Choose which blockchain enforces your accounts and which contract stack you use.',
+    value: 'Choose which jurisdiction enforces your accounts and which contract stack you use.',
     outcome:
       'The banner, chain ID and contract addresses identify the selected entity’s jurisdiction and stack. Switching networks does not move money.',
     title: 'Know your jurisdiction',
@@ -109,7 +109,7 @@ export const WALLET_LESSONS = [
   {
     id: 'move',
     prerequisite: 'Get test gas and reserve USDC from Assets. Credit from the Account faucet is not reserve money.',
-    value: 'Choose where funds sit: your blockchain wallet, reserve or payment account.',
+    value: 'Choose where funds sit: your external wallet, reserve or payment account.',
     outcome:
       'The confirmed account collateral increases by 5 USDC and reserve decreases accordingly. Check gas separately.',
     title: 'Move and settle money',
@@ -122,8 +122,8 @@ export const WALLET_LESSONS = [
   {
     id: 'withdraw',
     prerequisite: 'Keep test gas and at least 5 USDC in reserve. If funds are on an account, settle collateral back to reserve first.',
-    value: 'Return funds to a blockchain address you control.',
-    outcome: 'The reserve falls by 5 USDC and the receiving blockchain wallet gains 5 USDC after confirmation.',
+    value: 'Return funds to a jurisdiction address you control.',
+    outcome: 'The reserve falls by 5 USDC and the receiving external wallet gains 5 USDC after confirmation.',
     title: 'Withdraw to your wallet',
     route: 'accounts/move',
     example: 'A hub promise is not a token in reserve. First obtain an agreed settlement, or enforce collateral through a dispute. Withdrawing your own reserve then pays tokens to the selected external address.',
@@ -224,7 +224,7 @@ export const WALLET_LESSONS = [
   {
     id: 'dispute',
     prerequisite: 'Switch back to your original disposable personal wallet with funded collateral. A new company may have no accounts.',
-    value: 'Ask the blockchain to enforce signed account evidence if cooperation stops.',
+    value: 'Ask the jurisdiction to enforce signed account evidence if cooperation stops.',
     outcome:
       'After the challenge window and finalization, check the reserve receipt. This enforces collateral; it cannot guarantee an unsecured debt.',
     title: 'Exit through a dispute',

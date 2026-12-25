@@ -81,7 +81,7 @@
         {/each}
       </ol>
       <div class="notes">
-        <p>Blockchains stay underneath and do what they are best at. They hold the collateral and act as the court. Everyday changes stay between the two sides.</p>
+        <p>Jurisdictions stay underneath and do what they are best at. They hold the collateral and act as the court. Everyday changes stay between the two sides.</p>
         <p>Why clauses matter: {UNPROTECTED.text} <a href={UNPROTECTED.url} target="_blank" rel="noopener noreferrer">{UNPROTECTED.source}</a></p>
       </div>
     </section>
@@ -96,7 +96,7 @@
     </dl>
 
     <section class="block site-wide" id="compare" aria-labelledby="compare-title">
-      <h2 id="compare-title">The reach of a bank, the exit of a blockchain</h2>
+      <h2 id="compare-title">The reach of a bank, the exit of a jurisdiction</h2>
       <p class="lede">The same questions, put to each design. Ethereum, TRON and other chains also work for xln: they are the jurisdictions that hold its collateral.</p>
       <ComparisonTable measured={[{ title: LOAD.rate, text: LOAD.conditions }]} />
     </section>

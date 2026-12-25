@@ -37,7 +37,7 @@
 </div>
 
 <table class:split data-testid="comparison">
-  <caption class="hidden">How xln, traditional finance and blockchain systems answer the same {ROW_COUNT} questions</caption>
+  <caption class="hidden">How xln, traditional finance and other jurisdictions answer the same {ROW_COUNT} questions</caption>
   <thead>
     {#if !split}
       <tr class="over"><td></td><th colspan="3" scope="colgroup">Traditional world</th><td class="mine"></td><th colspan="4" scope="colgroup">DeFi and scaling</th></tr>

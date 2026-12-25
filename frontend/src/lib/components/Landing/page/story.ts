@@ -24,7 +24,7 @@ export const DOORS = [
 export const PAPERS = [
   ['intro', '5-minute overview', 'What xln is, before the details'],
   ['core/uft', 'Unified Financial Theory', 'J / E / A decomposition, finality boundaries, and secured vs. unsecured slices'],
-  ['core/jea-machines', 'J / E / A Machines', 'Central banks, RTGS, CSDs, blockchains, hubs, and bilateral accounts'],
+  ['core/jea-machines', 'J / E / A Machines', 'Central banks, RTGS, CSDs, jurisdictions, hubs, and bilateral accounts'],
   ['core/invariant', 'RCPAN Invariant', 'Int512 / Int768 domain bounds, unilateral R2C, and the Unilateral Exit Theorem'],
   ['core/clauses-and-books', 'Clauses & Books', 'WideMath.fill, SwapFill, Entity Books, and resting-order option bounds'],
   ['core/rjea-architecture', 'R → E → A → J Cascade', 'Three-stage Runtime transitions, WAL commit, and external finality'],

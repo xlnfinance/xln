@@ -189,7 +189,7 @@ export function WalletSetup({ restarted, stack, suggestedCollateral, answers, on
             <strong>Protect my balance automatically</strong>
             <small>
               {!automatic ? 'What a hub owes you stays its promise until you ask it for collateral yourself.'
-                : asks ? `Once a hub owes you ${wholeUsd(asks.from)} in one asset, your wallet asks it to lock that money for you on the blockchain. Each time costs less than 0.5%, at most ${usd(collateral.maxFeeUsd)}, and is paid without asking you.`
+                : asks ? `Once a hub owes you ${wholeUsd(asks.from)} in one asset, your wallet asks it to lock that money for you in the jurisdiction. Each time costs less than 0.5%, at most ${usd(collateral.maxFeeUsd)}, and is paid without asking you.`
                 : limitsNote}
             </small>
           </span>

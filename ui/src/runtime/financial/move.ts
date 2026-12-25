@@ -125,7 +125,7 @@ export function nativeGasAsset(chainId: number | undefined): { symbol: string; d
 	return { symbol: network?.currency ?? (native ? 'TRX' : 'ETH'), decimals: asTokenDecimals(native ? 6 : 18) };
 }
 
-/** The form of a blockchain address its own network accepts: exchanges and wallets send TRC-20 only to a T address. */
+/** The form of a jurisdiction address its own network accepts: exchanges and wallets send TRC-20 only to a T address. */
 export function networkAddress(address: string, chainId: number | undefined): string {
 	if (!isTronChainId(Number(chainId ?? 0)) || !isAddress(address)) return address;
 	const payload = concat(['0x41', address]);
