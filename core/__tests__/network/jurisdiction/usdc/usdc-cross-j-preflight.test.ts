@@ -10,7 +10,7 @@ import {
 import { prepareIdentities } from '../../../../../jurisdictions/scripts/usdc-cross-j-preflight/identities';
 import { proposeNativeBudget } from '../../../../../jurisdictions/scripts/usdc-cross-j-preflight/budget';
 import { safeStringify } from '../../../../protocol/serialization';
-import { isTransientRpcUnavailableError } from '../../../../jurisdiction/adapter/rpc-public';
+import { RpcReadHttpError } from '../../../../jurisdiction/adapter/rpc-utils';
 import {
   readSessionConfig,
   sessionArgs,
@@ -20,7 +20,11 @@ import {
   HeaderReadCancelled,
   requireLiveHeaderClient,
 } from '../../../../../jurisdictions/scripts/usdc-cross-j-preflight/operators/header-read-queue';
-import { createReadPacer } from '../../../../../jurisdictions/scripts/usdc-cross-j-preflight/operators/read-pacing';
+import { RpcTransportUnavailableError } from '../../../../jurisdiction/adapter/kernel/failure';
+import {
+  createReadPacer,
+  retryThrottledRead,
+} from '../../../../../jurisdictions/scripts/usdc-cross-j-preflight/operators/read-pacing';
 import {
   createArbitrumHeaderRouter,
   parseSecondaryHeaderRpc,
@@ -174,9 +178,6 @@ test('captured upstream capacity rejection reaches watcher backoff without leaki
   };
   const reply = preflightRpcError(captured);
   expect(reply).toEqual({ code: 429, message: 'RPC_BATCH_HTTP_429' });
-  expect(
-    isTransientRpcUnavailableError(new Error(`J_RECEIPT_BATCH_CALL_FAILED:73:eth_getBlockByNumber:${reply.message}`)),
-  ).toBe(true);
   expect(safeStringify(reply)).not.toContain(captured.error.message);
 });
 
@@ -184,9 +185,6 @@ test('upstream transient statuses stay transport failures while malformed and au
   for (const code of [429, 500, 502, 503, 504]) {
     const reply = preflightRpcError({ code: 'UNKNOWN_ERROR', error: { code, message: 'Upstream unavailable' } });
     expect(reply.code).toBe(code);
-    expect(
-      isTransientRpcUnavailableError(new Error(`J_RECEIPT_BATCH_CALL_FAILED:1:eth_getProof:${reply.message}`)),
-    ).toBe(true);
   }
   for (const failure of [
     new Error('RPC_BATCH_HTTP_429 in an untrusted protocol error'),
@@ -197,7 +195,6 @@ test('upstream transient statuses stay transport failures while malformed and au
   ]) {
     const reply = preflightRpcError(failure);
     expect(reply).toEqual({ code: -32000, message: 'USDC_PREFLIGHT_RPC_REJECTED' });
-    expect(isTransientRpcUnavailableError(new Error(reply.message))).toBe(false);
   }
 });
 
@@ -206,7 +203,19 @@ test('captured provider request timeout stays retryable after gateway serializat
   const reply = preflightRpcError(captured);
   expect(reply).toEqual({ code: 504, message: 'RPC_BATCH_TIMEOUT:10000' });
   expect(preflightRpcError({ code: -32000, message: reply.message }).code).toBe(-32000);
-  expect(isTransientRpcUnavailableError(new Error(reply.message))).toBe(true);
+});
+
+test('state reads only retry a typed HTTP 429 and never retry a financial submission', () => {
+  const failure = new RpcReadHttpError(429);
+  for (const method of ['eth_getTransactionCount', 'eth_getBalance', 'eth_gasPrice', 'eth_maxPriorityFeePerGas']) {
+    expect(retryThrottledRead(method, new RpcTransportUnavailableError('RPC_READ_HTTP_429'))).toBeFalse();
+    expect(retryThrottledRead(method, failure)).toBeTrue();
+    expect(retryThrottledRead(method, new Error(failure.message))).toBeFalse();
+    expect(retryThrottledRead(method, new RpcReadHttpError(503))).toBeFalse();
+  }
+  for (const method of ['eth_sendRawTransaction', 'eth_sendTransaction', 'xln_executionAuthority']) {
+    expect(retryThrottledRead(method, failure)).toBeFalse();
+  }
 });
 
 test('ethers call wrappers preserve an upstream throttle while actual contract reverts stay terminal', () => {

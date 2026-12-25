@@ -4,8 +4,6 @@ import { readFileSync } from 'node:fs';
 import { safeStringify } from '../../../../protocol/serialization';
 import { readAuthenticatedReceiptRange } from '../../../../jurisdiction/adapter/receipt-root';
 import { receiptSession } from '../../../../../jurisdictions/scripts/usdc-cross-j-preflight/operators/gateway/access';
-import { decodeHyperSyncPage } from '../../../../../jurisdictions/scripts/usdc-cross-j-preflight/operators/hypersync-headers';
-import { preflightRpcError } from '../../../../../jurisdictions/scripts/usdc-cross-j-preflight/provider';
 import { ZeroHash, toQuantity } from 'ethers';
 import { createXlnJsonRpcProvider } from '../../../../jurisdiction/adapter';
 import { RpcTransportUnavailableError } from '../../../../jurisdiction/adapter/kernel/failure';
@@ -18,30 +16,6 @@ import { createUsdcFixture, until } from '../../../market/startup/usdc-session/f
 import { tlsUpstream } from './cache/upstreams';
 
 type Fixture = Awaited<ReturnType<typeof createUsdcFixture>>;
-
-test('HyperSync only retries an empty page at an unindexed Arbitrum height', () => {
-  // Captured HTTP 200 from Arbitrum Sepolia. A page at the archive boundary
-  // cannot advance the cursor. A stalled page inside the archive is invalid.
-  const from = 337745945;
-  const page = { data: [], archive_height: 337745891, next_block: from, total_execution_time: 0, rollback_guard: null };
-  const reject = (reply: unknown) => {
-    try {
-      decodeHyperSyncPage(reply, from, from + 1);
-    } catch (error) {
-      return preflightRpcError(error);
-    }
-    throw new Error('Empty HyperSync page advanced the cursor');
-  };
-  expect(reject(page)).toEqual({ code: 503, message: 'RPC_BATCH_HTTP_503' });
-  for (const change of [
-    { archive_height: from }, { archive_height: from + 1 }, { archive_height: -1 },
-    { archive_height: undefined }, { archive_height: '337745891' }, { archive_height: 0.5 },
-    { next_block: from - 1 }, { next_block: from + 1 }, { next_block: from + 2 },
-    { data: [{}] }, { data: null }, { rollback_guard: {} }, { error: 'invalid request' },
-  ]) {
-    expect(reject({ ...page, ...change }).code).toBe(-32000);
-  }
-});
 
 const startGateway = async (fixture: Fixture, network: ReturnType<typeof tlsUpstream>, env: NodeJS.ProcessEnv = {}) => {
   const child = fixture.launch(

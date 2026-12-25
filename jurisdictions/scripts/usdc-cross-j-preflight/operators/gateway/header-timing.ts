@@ -10,13 +10,16 @@ export const beginHeaderTiming = (
   lane: { queue: ReturnType<typeof createHeaderReadQueue> },
   signal: AbortSignal,
 ) => {
-  if (!traceHeaderTiming || !calls.length || !calls.every(call => call.method === 'eth_getBlockByNumber')) return;
+  if (!traceHeaderTiming || !calls.length) return;
+  const indexed = calls.some(call => call.method === 'eth_getLogs');
+  if (!indexed && !calls.every(call => call.method === 'eth_getBlockByNumber')) return;
   const id = ++headerBatchSequence;
   const startedAt = performance.now();
   const { active, waiting } = lane.queue.size();
   const meta = {
     id,
     chainId,
+    indexed,
     rpcHost: new URL(rpc).host,
     items: calls.length,
     positionIds: calls.every((call, index) => call.id === index + 1),

@@ -4,7 +4,6 @@ import { completeLogLines } from './progress-log';
 
 const headerMarker = 'USDC_PREFLIGHT_HEADER_TIMING:';
 const receiptMarker = 'USDC_HYPERRPC_RECEIPTS:';
-const rangeMarker = 'USDC_HYPERSYNC_RANGE_TIMING:';
 const integer = (value: unknown) => requireBoundaryInteger(value, 'PROGRESS_INVALID_RPC_TIMING', 0);
 type Timing = Readonly<{ queueMs: number; upstreamMs: number }>;
 type HeaderTiming = { queueMs?: number; sentAt?: number };
@@ -27,7 +26,7 @@ const addHeaderTiming = (
   if (phase === 'upstream-replied' && sample.queueMs !== undefined && sample.sentAt !== undefined) {
     const chain = networks.find(chain => chain.chainId === event['chainId']);
     if (chain)
-      latest.set(`${chain.name} headers`, {
+      latest.set(`${chain.name} ${event['indexed'] === true ? 'eth_getLogs' : 'headers'}`, {
         queueMs: sample.queueMs,
         upstreamMs: integer(integer(event['elapsedMs']) - sample.sentAt),
       });
@@ -39,16 +38,15 @@ export const readRpcTimings = (log: string): Map<string, Timing> => {
   const latest = new Map<string, Timing>();
   const header = new Map<number, HeaderTiming>();
   for (const line of completeLogLines(log)) {
-    const marker = [headerMarker, receiptMarker, rangeMarker].find(prefix => line.startsWith(prefix));
+    const marker = [headerMarker, receiptMarker].find(prefix => line.startsWith(prefix));
     if (!marker) continue;
     const event = requireBoundaryRecord(JSON.parse(line.slice(marker.length)), 'PROGRESS_INVALID_RPC_TIMING');
     if (marker === headerMarker) {
       addHeaderTiming(event, header, latest);
     } else if (event['queueMs'] !== undefined) {
-      const receipts = marker === receiptMarker;
-      latest.set(receipts ? 'HyperRPC receipts' : 'HyperSync range', {
+      latest.set('HyperRPC receipts', {
         queueMs: integer(event['queueMs']),
-        upstreamMs: integer(event[receipts ? 'ms' : 'upstreamMs']),
+        upstreamMs: integer(event['ms']),
       });
     }
   }

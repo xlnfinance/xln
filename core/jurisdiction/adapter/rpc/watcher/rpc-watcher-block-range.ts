@@ -3,7 +3,7 @@ import type { RpcBlockRangeReader, RpcReceiptBatch } from '../../receipt/reader'
 import { sendRpcBatch } from '../../rpc-utils';
 import { createStructuredLogger } from '../../../../support/logger';
 
-export const RPC_BLOCK_RANGE_METHOD = 'xln_getBlockRange';
+const RPC_BLOCK_RANGE_METHOD = 'xln_getBlockRange';
 export const RPC_RECEIPT_BATCH_METHOD = 'xln_getReceiptBatch';
 export const RPC_RECEIPT_SETTLE_METHOD = 'xln_settleReceipts';
 // The gateway deadline includes admission, provider pacing and the response.

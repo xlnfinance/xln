@@ -11,18 +11,13 @@ import { openExecutionWriters } from './execution-writer';
 import { hostedGate } from './gateway/hosted/rpc';
 import { sendRpcBatch, type RpcBatchRequest } from '../../../../core/jurisdiction/adapter/rpc-utils';
 import { createHeaderReadQueue, HeaderReadCancelled, requireLiveHeaderClient } from './header-read-queue';
-import { createReadPacer, waitForReadDelay } from './read-pacing';
-import { readBooleanEnv, readPositiveIntegerEnv } from '../../../../core/config/environment';
-import {
-  RPC_BLOCK_RANGE_METHOD,
-  RPC_RECEIPT_BATCH_METHOD,
-  RPC_RECEIPT_SETTLE_METHOD,
-} from '../../../../core/jurisdiction/adapter/rpc/watcher/rpc-watcher-block-range';
-import { createHyperSyncHeaderReader } from './hypersync-headers';
+import { createReadPacer, readPacedState, waitForReadDelay } from './read-pacing';
+import { readPositiveIntegerEnv } from '../../../../core/config/environment';
+import { RPC_RECEIPT_BATCH_METHOD, RPC_RECEIPT_SETTLE_METHOD } from '../../../../core/jurisdiction/adapter/rpc/watcher/rpc-watcher-block-range';
 import { beginHeaderTiming } from './gateway/header-timing';
 import { CacheIntegrityError } from './gateway/cache/rows';
 import { createWatcherReceiptReader } from './gateway/watcher-receipts';
-import { createArbitrumHeaderRouter, parseSecondaryHeaderRpc, verifySecondaryHeaderRpc } from './arbitrum-header-rpc';
+import { createArbitrumHeaderRouter, parseSecondaryHeaderRpc, resolveLogIndex, verifySecondaryHeaderRpc } from './arbitrum-header-rpc';
 
 const requestedApi = readCliOption(process.argv.slice(2), '--api-base', 'http://localhost:8080');
 const endpoint = new URL(requestedApi);
@@ -39,12 +34,16 @@ if (
 const apiBase = endpoint.origin;
 const catalogPath = process.env['XLN_JURISDICTIONS_PATH'] ?? '';
 const providers = new Map<string, ReturnType<typeof preflightProvider>>();
+const logSources = new Map<number, Awaited<ReturnType<typeof resolveLogIndex>>>();
 for (const chain of networks) {
   const archive = process.env[chain.env];
   if (!archive) throw new Error(`USDC_EXECUTION_HISTORY_RPC_REQUIRED:${chain.env}`);
-  providers.set(chain.path, preflightProvider(runtimeRpc(chain), chain.chainId));
+  const { chainId } = chain;
+  const source = await resolveLogIndex(chainId, runtimeRpc(chain), process.env[`POC_LOG_INDEX_RPC_${chainId}`]);
+  logSources.set(chainId, source);
+  providers.set(chain.path, preflightProvider(source.primary, chainId));
   providers.set('/current' + chain.path, providers.get(chain.path)!);
-  providers.set('/history' + chain.path, preflightProvider(archive, chain.chainId));
+  providers.set('/history' + chain.path, preflightProvider(archive, chainId));
 }
 const configuredSecondary = process.env['POC_ARBITRUM_SECONDARY_HEADER_RPC'];
 const secondaryHeaderRpc = configuredSecondary === undefined ? undefined
@@ -56,22 +55,23 @@ const executionWriters = await openExecutionWriters(process.argv.slice(2), apiBa
 export const hostedPublication = hostedGate(executionWriters.size);
 
 const reported = new Set<string>();
-const watcherMethods = new Set<string>([RPC_BLOCK_RANGE_METHOD, RPC_RECEIPT_BATCH_METHOD, RPC_RECEIPT_SETTLE_METHOD]);
+const watcherMethods = new Set<string>([RPC_RECEIPT_BATCH_METHOD, RPC_RECEIPT_SETTLE_METHOD]);
 const currentHeaderMethods = new Set(['eth_chainId', 'eth_blockNumber', 'eth_getBlockByNumber', 'eth_getBlockByHash']);
-const readArbitrumRange = readBooleanEnv('POC_HYPERSYNC_ARBITRUM_HEADERS', false)
-  ? createHyperSyncHeaderReader(process.env['POC_HYPERSYNC_TOKEN'] ?? '')
-  : undefined;
 type GatewayCall = { id: unknown; method: string; params: unknown[] };
 const primaryHeaderLane = { queue: createHeaderReadQueue(), cooldownUntilMs: 0 };
 const secondaryHeaderLane = { queue: createHeaderReadQueue(), cooldownUntilMs: 0 };
+const logIndexLane = { queue: createHeaderReadQueue(), cooldownUntilMs: 0 };
 const paceRead = process.env['POC_RPC_READ_PACING'] === '1' ? createReadPacer() : null;
 const headerIntervalMs = readPositiveIntegerEnv('POC_RPC_HEADER_INTERVAL_MS', 500);
 const receiptIntervalMs = readPositiveIntegerEnv('POC_RPC_RECEIPT_INTERVAL_MS', 1_000);
 
-const readHeaderBatch = async (calls: GatewayCall[], primaryRpc: string, chainId: number, signal: AbortSignal) => {
-  const secondary = secondaryHeaderRpc !== undefined && useSecondaryHeaderRpc?.(chainId, calls) === true;
-  const rpc = secondary ? secondaryHeaderRpc : primaryRpc;
-  const lane = secondary ? secondaryHeaderLane : primaryHeaderLane;
+const readHeaderBatch = async (calls: GatewayCall[], chainId: number, signal: AbortSignal) => {
+  const { primary: primaryRpc, index } = logSources.get(chainId)!;
+  const indexed = calls.some(call => call.method === 'eth_getLogs');
+  const logIndex = indexed ? index : undefined;
+  const secondary = !indexed && secondaryHeaderRpc !== undefined && useSecondaryHeaderRpc?.(chainId, calls) === true;
+  const rpc = logIndex ?? (secondary ? secondaryHeaderRpc : primaryRpc);
+  const lane = logIndex !== undefined ? logIndexLane : secondary ? secondaryHeaderLane : primaryHeaderLane;
   const timing = beginHeaderTiming(calls, chainId, rpc, lane, signal);
   let release: (() => void) | undefined;
   try {
@@ -100,6 +100,10 @@ const readHeaderBatch = async (calls: GatewayCall[], primaryRpc: string, chainId
       const reply = responses.get(call.id);
       if (!reply || (!reply.error && !Object.hasOwn(reply, 'result')))
         throw new Error('USDC_PREFLIGHT_HEADER_RESPONSE_MISSING');
+      // A provider's JSON-RPC refusal inside HTTP 200 (range limits, pruning)
+      // reaches the watcher as a typed error; record the evidence here too.
+      if (reply.error)
+        process.stderr.write(`USDC_PREFLIGHT_HEADER_CALL_ERROR:${new URL(rpc).host}:${call.method}:${reply.error.code ?? 'rpc-error'}\n`);
       return {
         jsonrpc: '2.0',
         id: call.id,
@@ -214,20 +218,17 @@ const relay = startStandaloneRelayServer({
       return Response.json(Array.isArray(payload) ? rejected : rejected[0]);
     }
     const replies =
-      chain && calls.every(call => currentHeaderMethods.has(call.method))
-        ? await readHeaderBatch(calls, runtimeRpc(chain), chain.chainId, request.signal)
+      // The index, chain id and tip vote travel to the same endpoint.
+      chain && calls.every(call => currentHeaderMethods.has(call.method) || call.method === 'eth_getLogs')
+        ? await readHeaderBatch(calls, chain.chainId, request.signal)
         : await Promise.all(
             calls.map(async call => {
               try {
                 if (watcherMethods.has(call.method)) {
                   if (calls.length !== 1 || !chain) throw new Error('USDC_PREFLIGHT_WATCHER_READ_NOT_CONFIGURED');
-                  if (call.method !== RPC_BLOCK_RANGE_METHOD) {
-                    const result = await readWatcherReceipts.handle(chain, call.params, request, call.method === RPC_RECEIPT_SETTLE_METHOD);
-                    return { jsonrpc: '2.0', id: call.id, result };
-                  }
-                  if (chain.chainId !== 421614 || !readArbitrumRange)
-                    throw new Error('USDC_PREFLIGHT_WATCHER_READ_NOT_CONFIGURED');
-                  const result = await readArbitrumRange(call.params, request.signal);
+                  const result = await readWatcherReceipts.handle(
+                    chain, call.params, request, call.method === RPC_RECEIPT_SETTLE_METHOD,
+                  );
                   return { jsonrpc: '2.0', id: call.id, result };
                 }
                 if (writer && call.method === 'xln_executionAuthority')
@@ -237,12 +238,8 @@ const relay = startStandaloneRelayServer({
                     throw new Error('USDC_EXECUTION_SIGNED_WIRE_REQUIRED');
                   return { jsonrpc: '2.0', id: call.id, result: await writer.submit(call.params[0]) };
                 }
-                // Deployment receipts and fixed-block state need archive capability;
-                // bulk headers use the explicitly selected current RPC. Header roots
-                // still authenticate every receipt and proof returned by the archive.
-                const liveNonce =
-                  chain &&
-                  call.method === 'eth_getTransactionCount' &&
+                // Archive receipts and proofs remain authenticated by the selected live header roots.
+                const liveNonce = chain && call.method === 'eth_getTransactionCount' &&
                   (call.params[1] === 'latest' || call.params[1] === 'pending');
                 const reader =
                   !observation && !liveNonce && !currentHeaderMethods.has(call['method'])
@@ -253,7 +250,9 @@ const relay = startStandaloneRelayServer({
                   const reply = await readPacedReceipt(call, process.env[receiptChain.env]!, receiptChain.chainId, request.signal, paceRead);
                   return { jsonrpc: '2.0', id: call.id, ...(reply.error ? { error: preflightRpcError(reply.error) } : { result: reply.result }) };
                 }
-                const result = await reader.readForRequest(call.method, call.params, readChain.chainId, request.signal);
+                const result = paceRead
+                  ? await readPacedState(reader, call.method, call.params, readChain.chainId, request.signal, paceRead)
+                  : await reader.readForRequest(call.method, call.params, readChain.chainId, request.signal);
                 return { jsonrpc: '2.0', id: call.id, result };
               } catch (error) {
                 if (error instanceof CacheIntegrityError)
@@ -277,7 +276,7 @@ const relay = startStandaloneRelayServer({
             }),
           );
     return new Response(safeStringify(Array.isArray(payload) ? replies : replies[0]), {
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'x-xln-log-source': logSources.get(readChain.chainId)!.scope },
     });
   },
 });

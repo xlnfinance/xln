@@ -110,6 +110,12 @@ const decodeRpcBatchResponse = (value: unknown): RpcBatchResponse => {
 
 const DEFAULT_RPC_BATCH_TIMEOUT_MS = 5_000;
 
+export class RpcReadHttpError extends RpcTransportUnavailableError {
+  constructor(readonly status: number) {
+    super(`RPC_READ_HTTP_${status}`);
+  }
+}
+
 /** Keep the provider's RPC codecs while a read owner controls the HTTP lifetime. */
 export const bindRpcReadCancellation = (
   connection: ethers.FetchRequest,
@@ -136,7 +142,7 @@ export const bindRpcReadCancellation = (
       });
       if (TRANSIENT_RPC_HTTP_STATUSES.has(response.status)) {
         await response.body?.cancel();
-        throw new RpcTransportUnavailableError(`RPC_READ_HTTP_${response.status}`);
+        throw new RpcReadHttpError(response.status);
       }
       return {
         statusCode: response.status,

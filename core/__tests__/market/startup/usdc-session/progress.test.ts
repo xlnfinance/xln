@@ -65,7 +65,10 @@ test('reports supervised deadline, RPC timing and slot evidence and stops watch 
         'USDC_PREFLIGHT_HEADER_TIMING:{"id":1,"chainId":11155111,"phase":"sent","elapsedMs":800}',
         'USDC_PREFLIGHT_HEADER_TIMING:{"id":1,"chainId":11155111,"phase":"upstream-replied","elapsedMs":931}',
         'USDC_HYPERRPC_RECEIPTS:{"queueMs":200,"ms":90}',
-        'USDC_HYPERSYNC_RANGE_TIMING:{"queueMs":300,"upstreamMs":110}',
+        'USDC_PREFLIGHT_HEADER_TIMING:{"id":2,"chainId":421614,"indexed":true,"phase":"queued","elapsedMs":0}',
+        'USDC_PREFLIGHT_HEADER_TIMING:{"id":2,"chainId":421614,"indexed":true,"phase":"admitted","elapsedMs":300}',
+        'USDC_PREFLIGHT_HEADER_TIMING:{"id":2,"chainId":421614,"indexed":true,"phase":"sent","elapsedMs":310}',
+        'USDC_PREFLIGHT_HEADER_TIMING:{"id":2,"chainId":421614,"indexed":true,"phase":"upstream-replied","elapsedMs":420}',
       ].join('\n') +
         '\n' +
         slot('approval', 'submitted') +
@@ -87,7 +90,7 @@ test('reports supervised deadline, RPC timing and slot evidence and stops watch 
     expect(output).toContain(`Run demo-01 | authority expires ${new Date(expiresAt).toISOString()}`);
     expect(output).toContain('Ethereum Sepolia headers  queue 700 ms | upstream 131 ms');
     expect(output).toContain('HyperRPC receipts  queue 200 ms | upstream 90 ms');
-    expect(output).toContain('HyperSync range  queue 300 ms | upstream 110 ms');
+    expect(output).toContain('Arbitrum Sepolia eth_getLogs  queue 300 ms | upstream 110 ms');
     expect(output).toContain('approval nonce 0  confirmed');
     expect(output).toContain('deposit nonce 1  attempted, acceptance unknown');
     expect(output).toContain('collateral nonce 2  accepted by RPC | receipt evidence unavailable');
