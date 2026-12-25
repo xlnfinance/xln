@@ -1,11 +1,22 @@
 #!/bin/bash
 # Install the published Mac app in the current user's Applications folder.
 set -euo pipefail
+terminal_path=${PATH:-}
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 umask 077
 
 fail() { printf 'XLN: %s\n' "$*" >&2; exit 1; }
 field() { plutil -extract "$1" raw -expect string -o - "$staging/release.json" 2>/dev/null; }
+
+# A new Mac does not search ~/.local/bin. This only prints: the files of the person's shell stay as they are.
+tell_how_to_open() {
+  [[ ":$terminal_path:" != *":$HOME/.local/bin:"* ]] || return 0
+  local profile='~/.zshrc'
+  [[ ${SHELL:-} != */bash ]] || profile='~/.bash_profile'
+  printf '\nYour terminal does not find xln by its short name yet. Open the wallet with:\n  ~/.local/bin/xln\n'
+  printf 'To use the short name xln in new terminals, type this line once:\n'
+  printf '  echo '\''export PATH="$HOME/.local/bin:$PATH"'\'' >> %s\n' "$profile"
+}
 
 install_xln() {
   [[ $(uname -s) == Darwin && $(sysctl -n hw.optional.arm64 2>/dev/null) == 1 ]] ||
@@ -71,6 +82,7 @@ install_xln() {
     cli=$("$resources/daemon/bun" "$resources/native/desktop/cli.cjs") || fail 'Could not install the xln command.'
     printf 'CLI installed at %s\n' "$cli"
     if [[ $mode == --browser ]]; then "$cli" open; fi
+    tell_how_to_open
   elif [[ $mode == --browser ]]; then
     fail 'This build has no bundled node.'
   fi

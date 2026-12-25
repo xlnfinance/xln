@@ -91,6 +91,38 @@ test('a testnet installer only accepts a same-origin download bound to the compl
 	expect(isMacRelease({})).toBe(false);
 });
 
+test('the Mac installer tells how to open the wallet when a terminal would not find xln', () => {
+	const home = mkdtempSync(join(tmpdir(), "Xln René's "));
+	try {
+		const bin = join(home, '.local/bin');
+		mkdirSync(bin, { recursive: true });
+		writeFileSync(join(bin, 'xln'), '#!/bin/sh\necho wallet opens\n', { mode: 0o755 });
+		// The script as published, without its download: its last line starts the installation.
+		const script = readFileSync(join(REPOSITORY, 'frontend/static/install.sh'), 'utf8');
+		expect(script).toEndWith('\ninstall_xln\n');
+		const say = (path: string, shell: string) => {
+			const result = spawnSync('/bin/bash', ['-c', script.replace(/install_xln\n$/, 'tell_how_to_open\n')], {
+				encoding: 'utf8', env: { HOME: home, PATH: path, SHELL: shell },
+			});
+			expect([result.status, result.stderr]).toEqual([0, '']);
+			return result.stdout;
+		};
+		const system = '/usr/bin:/bin:/usr/sbin:/sbin';
+		expect(say(`${system}:${bin}`, '/bin/zsh')).toBe('');
+		expect(say(system, '/bin/zsh')).toContain(`echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc\n`);
+		const commands = say(system, '/bin/bash').split('\n').filter(line => line.startsWith('  ')).map(line => line.trim());
+		expect(commands).toHaveLength(2);
+		expect(existsSync(join(home, '.zshrc')) || existsSync(join(home, '.bash_profile'))).toBe(false);
+		const type = (line: string) => spawnSync('/bin/bash', ['-lc', line], { encoding: 'utf8', env: { HOME: home, PATH: system } });
+		expect(type(commands[0] ?? '').stdout).toBe('wallet opens\n');
+		expect(type('xln').status).toBe(127);
+		expect(type(commands[1] ?? '').status).toBe(0);
+		expect(type('xln').stdout).toBe('wallet opens\n');
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
+});
+
 test('CLI install is idempotent, preserves arguments and never replaces an unrelated command', () => {
 	const home = mkdtempSync(join(tmpdir(), "Xln René's "));
 	try {
