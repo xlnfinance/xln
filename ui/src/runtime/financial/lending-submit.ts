@@ -290,7 +290,8 @@ async function runSubmitLendingOrder(
 
   const amount = parseAmount(params.amountText, params.meta.decimals);
   if (amount <= 0n) throw new Error('Enter a positive amount');
-  const rawRate = Number(params.quotedRate);
+  const rateText = String(params.quotedRate ?? '').trim();
+  const rawRate = rateText === '' ? Number.NaN : Number(rateText);
   if (!Number.isFinite(rawRate) || !Number.isInteger(rawRate) || rawRate < 0) {
     throw new Error('Invalid quoted interest rate');
   }

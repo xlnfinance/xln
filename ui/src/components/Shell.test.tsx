@@ -54,6 +54,35 @@ test('an offline wallet says so, and what becomes of a payment that is already s
   close();
 });
 
+test('a persistent RPC error keeps the alert, Retry and RPC recovery visible even after a verified snapshot', async () => {
+  const { nextExternalWalletSnapshotOnError } = await import('../runtime/financial/external');
+  const firstFail = nextExternalWalletSnapshotOnError({ scopeKey: '', error: '', sourceAdvance: null }, 'scope-a', new Error('RPC_DOWN'));
+  expect(firstFail.scopeKey).toBe('');
+  const staleScopeFail = nextExternalWalletSnapshotOnError({ scopeKey: 'scope-other', error: '', sourceAdvance: null }, 'scope-a', new Error('RPC_DOWN'));
+  expect(staleScopeFail.scopeKey).toBe('');
+  const transientFail = nextExternalWalletSnapshotOnError({ scopeKey: 'scope-a', error: '', sourceAdvance: null }, 'scope-a', new Error('RPC_DOWN'));
+  expect(transientFail.scopeKey).toBe('scope-a');
+
+  const { at, close } = await openShell();
+  const assets = spyOn(await import('../runtime/financial/external'), 'useExternalWalletSync')
+    .mockReturnValue({ ready: true, error: 'RPC_DOWN', sourceAdvance: null, retry: () => {} });
+  const html = at('/');
+  expect(html).toContain('data-testid="asset-snapshot-status"');
+  expect(html).toContain('role="alert"');
+  expect(html).toContain('Could not load your assets');
+  expect(html).toContain('Retry');
+  expect(html).toContain('screen body');
+  assets.mockReturnValue({
+    ready: true,
+    error: 'stale block',
+    sourceAdvance: { code: 'TRON_SNAPSHOT_SOURCE_ADVANCED', previousHeight: 41, currentHeight: 42 },
+    retry: () => {},
+  });
+  expect(at('/')).not.toContain('data-testid="asset-snapshot-status"');
+  assets.mockRestore();
+  close();
+});
+
 test('a wallet that was used on another device says so once, above the balance and above Pay', async () => {
   const { at, close } = await openShell();
   const findings = spyOn(await import('../runtime/backup-state'), 'useTowerFindings')

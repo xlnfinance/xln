@@ -283,6 +283,28 @@ export function requestExternalWalletRefresh(): void {
   window.dispatchEvent(new Event(EXTERNAL_WALLET_REFRESH));
 }
 
+export type ExternalWalletSnapshotState = Readonly<{
+  scopeKey: string;
+  error: string;
+  sourceAdvance: WalletSnapshotSourceAdvance | null;
+}>;
+
+/**
+ * Preserve the last verified snapshot for this scope across transient 3s RPC blips,
+ * but NEVER mark an unverified scope ready if the first read failed.
+ */
+export function nextExternalWalletSnapshotOnError(
+  prev: ExternalWalletSnapshotState,
+  scopeKey: string,
+  error: unknown,
+): ExternalWalletSnapshotState {
+  return {
+    scopeKey: prev.scopeKey === scopeKey ? scopeKey : '',
+    error: error instanceof Error ? error.message : String(error),
+    sourceAdvance: walletSnapshotSourceAdvance(error),
+  };
+}
+
 export function useExternalWalletSync(entityId: string, signerId: string, knownDepository?: string, knownChainId?: number) {
   const setExternalWallet = useApp(s => s.setExternalWallet);
   const scopeKey = entityId && signerId ? `${entityId}:${signerId}:${normalize(knownDepository ?? '')}:${knownChainId ?? ''}` : '';
@@ -335,12 +357,7 @@ export function useExternalWalletSync(entityId: string, signerId: string, knownD
           getAdapter() === startedAdapter &&
           normalize(useApp.getState().activeEntityId) === normalize(entityId)
         ) {
-          // Preserve the last valid externalWallet & tokenCatalog across transient 3s RPC blips.
-          setSnapshot({
-            scopeKey,
-            error: error instanceof Error ? error.message : String(error),
-            sourceAdvance: walletSnapshotSourceAdvance(error),
-          });
+          setSnapshot(prev => nextExternalWalletSnapshotOnError(prev, scopeKey, error));
         }
       } finally {
         reading = false;

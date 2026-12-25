@@ -128,7 +128,7 @@ export function Shell({ children }: { children: ReactNode }) {
           </section>
         ) : contentMounted || showContent ? children : null}
       </div>
-      {!assets.ready ? (
+      {!assets.ready || (assets.error && !assets.sourceAdvance) ? (
         <section
           className="screen"
           role={assets.error && !assets.sourceAdvance ? 'alert' : undefined}
