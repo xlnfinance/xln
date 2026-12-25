@@ -192,9 +192,12 @@ impl CanonicalEntityTx {
         &self.frame_payload
     }
 
-    /// TS `hashRawHtlcPaymentTx`.
+    /// TS `hashRawHtlcPaymentTx`: without the format byte in front of the payload.
     pub fn raw_hash(&self) -> String {
-        format!("0x{}", hex::encode(Keccak256::digest(&self.frame_payload)))
+        format!(
+            "0x{}",
+            hex::encode(Keccak256::digest(&self.frame_payload[1..]))
+        )
     }
 }
 
