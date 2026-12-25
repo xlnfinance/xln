@@ -512,29 +512,30 @@ export const signIntoEntityQueue = (env: EntityRuntimeContext, replica: EntityRe
 };
 
 /**
- * Take refused work out of the queue. Its number stays free, so the later requests of this seat move up and are signed
- * again; otherwise the Entity would refuse them for the fault of another one. Returns what each moved command became.
+ * Sign the waiting commands of this seat again when another one took their number, or left its own free. Otherwise the
+ * Entity would drop them for the fault of another one. Returns what each moved command became.
  *
  * On a board of one a command leaves the queue only inside a committed frame, so nobody has seen the first signature.
  * A larger board has sent its commands out. A command that this signer made on another device keeps its bytes: the
- * original could run later, and the request would run twice. It keeps its place too, and is refused by name when its
- * number does not follow: that number means "after what my device saw", and a request put in front is not that.
+ * original could run later, and the request would run twice. It keeps its place too. A number that is taken drops it,
+ * and one that does not follow is refused by name: it means "after what my device saw", which is not the case here.
+ * Parity: Rust `numbers_of_waiting_requests` states the rule.
  */
-export const removeFromEntityQueue = (
+export const renumberEntityQueue = (
   env: EntityRuntimeContext,
   replica: EntityReplica,
-  refused: (tx: EntityTx) => boolean,
 ): ReadonlyMap<EntityTx, EntityTx> => {
   const became = new Map<EntityTx, EntityTx>();
-  const { ownCommands: own, state } = replica;
-  replica.mempool = replica.mempool.filter(tx => !refused(tx));
-  if (!own?.size || !isSingleSignerBoard(state.config)) return became;
+  const { state } = replica;
+  const own = replica.ownCommands ?? new Set<EntityTx>();
+  if (!isSingleSignerBoard(state.config)) return became;
   let cursor = state;
-  replica.mempool = replica.mempool.map((tx): EntityTx => {
+  replica.mempool = replica.mempool.flatMap((tx): EntityTx | EntityTx[] => {
     if (tx.type !== 'entityCommand') return tx;
     const { authorSignerId, boardEpoch, boardHash, nonce, txs } = tx.data;
-    const fits = nonce === nextEntityCommandNonce(cursor, boardHash, boardEpoch, authorSignerId);
-    if (!fits && !own.has(tx)) return tx;
+    const expected = nextEntityCommandNonce(cursor, boardHash, boardEpoch, authorSignerId);
+    const fits = nonce === expected;
+    if (!fits && !own.has(tx)) return nonce < expected ? [] : tx;
     const command = fits ? tx.data : buildSignedEntityCommand(env, cursor, authorSignerId, txs);
     cursor = advanceEntityCommandNonce(cursor, command);
     if (fits) return tx;
@@ -545,4 +546,14 @@ export const removeFromEntityQueue = (
   const queued = new Set(replica.mempool);
   replica.ownCommands = new Set([...own].map(tx => became.get(tx) ?? tx).filter(tx => queued.has(tx)));
   return became;
+};
+
+/** Take refused work out of the queue. Its number stays free, so the later requests of this seat move up. */
+export const removeFromEntityQueue = (
+  env: EntityRuntimeContext,
+  replica: EntityReplica,
+  refused: (tx: EntityTx) => boolean,
+): ReadonlyMap<EntityTx, EntityTx> => {
+  replica.mempool = replica.mempool.filter(tx => !refused(tx));
+  return renumberEntityQueue(env, replica);
 };

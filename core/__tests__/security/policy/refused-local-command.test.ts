@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../../account/crypto';
-import { advanceEntityCommandNonce, buildSignedEntityCommand, removeFromEntityQueue, signIntoEntityQueue } from '../../../entity/command';
+import { advanceEntityCommandNonce, buildSignedEntityCommand, removeFromEntityQueue, renumberEntityQueue, signIntoEntityQueue } from '../../../entity/command';
 import { signedEntityCommandTx } from '../../../entity/command/command-codec';
 import { computeEntityAccountValueHash } from '../../../entity/consensus/state-root';
 import { encodeBoard, hashBoard } from '../../../entity/factory';
@@ -134,6 +134,41 @@ describe('a refused local request', () => {
     const [first, second] = replica.mempool;
     removeFromEntityQueue(env, replica, tx => tx === first);
     expect(replica.mempool).toEqual([second!]);
+  });
+});
+
+describe('a command that ran ahead of the queue', () => {
+  const runAhead = ({ env, replica, signerId, chat }: ReturnType<typeof setup>): void => {
+    replica.state = advanceEntityCommandNonce(replica.state, buildSignedEntityCommand(env, replica.state, signerId, [chat('ahead')]));
+  };
+
+  test('moves the waiting commands of this seat up, each once', () => {
+    const seat = setup();
+    signIntoEntityQueue(seat.env, seat.replica, [seat.chat('one'), refused, seat.chat('two')]);
+    const waiting = commands(seat.replica.mempool);
+    runAhead(seat);
+    runAhead(seat);
+    renumberEntityQueue(seat.env, seat.replica);
+    expect(commands(seat.replica.mempool)).toEqual(waiting.map(([nonce, ...content]) => [Number(nonce) + 2, ...content]));
+    expect(seat.replica.ownCommands).toEqual(new Set(seat.replica.mempool));
+  });
+
+  test('changes no command from another device: one with a used number is late, the next one still runs', () => {
+    const seat = setup();
+    const [late, next] = signElsewhere(seat, seat.chat('late'), seat.chat('next'));
+    seat.replica.mempool = [late!, next!];
+    runAhead(seat);
+    renumberEntityQueue(seat.env, seat.replica);
+    expect(seat.replica.mempool).toEqual([next!]);
+  });
+
+  test('changes nothing on a board of several signers', () => {
+    const seat = setup(2);
+    signIntoEntityQueue(seat.env, seat.replica, [seat.chat('waits')]);
+    const waiting = [...seat.replica.mempool];
+    runAhead(seat);
+    renumberEntityQueue(seat.env, seat.replica);
+    expect(seat.replica.mempool).toEqual(waiting);
   });
 });
 

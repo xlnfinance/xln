@@ -63,3 +63,13 @@ fn an_entity_with_an_input_gets_no_wake_behind_it() {
 fn a_sibling_command_runs_before_a_waiting_account_input() {
     run("a sibling command runs before an Account input that waits");
 }
+
+#[test]
+fn a_waiting_command_moves_up_when_a_sibling_takes_its_number() {
+    run("a sibling command takes the number of one that waits");
+}
+
+#[test]
+fn a_command_from_another_device_never_moves_up() {
+    run("a command from another device keeps its number and is late");
+}

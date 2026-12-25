@@ -13,6 +13,8 @@ import {
 } from '../../../core/entity/consensus/state-root';
 import { generateLazyEntityId } from '../../../core/entity/factory';
 import type { EntityState } from '../../../core/entity/types';
+import { advanceEntityCommandNonce, buildSignedEntityCommand } from '../../../core/entity/command';
+import { signedEntityCommandTx } from '../../../core/entity/command/command-codec';
 import { withCanonicalCrossJurisdictionRouteHash } from '../../../core/extensions/cross-j';
 import { computeCanonicalStateHashFromEnv } from '../../../core/node/storage/canonical-hash';
 import { storageRefsFromOverlay } from '../../../core/node/storage/schema/overlay-docs';
@@ -29,8 +31,10 @@ import { buildRuntimeFrameInput, collectReplicaMempoolWakeInputs } from '../../.
 import { clearRuntimeFrameEvents } from '../../../core/runtime/observability/env-events';
 import { beginRuntimeParityEvidence, finishRuntimeParityEvidence } from '../../../core/runtime/observability/parity-evidence';
 import type { RoutedEntityInput, RuntimeReplica } from '../../../core/runtime/types';
+import { ENV_REPLAY_MODE_KEY, writeRuntimeMetadata } from '../../../core/runtime/replica/environment';
 import { TsAccountWorkerAuthority } from '../../../core/runtime/workers/account/provider';
 import type { EntityTx } from '../../../core/types/entity-tx';
+import { safeStringify } from '../../../core/protocol/serialization';
 import {
   addReplica, installJurisdictions, jref, makeAccount, makeJurisdiction, makeState, openWritableEntityAccounts,
   registerTestSigner,
@@ -43,7 +47,9 @@ const TIMESTAMP = 10_000;
 type Order = Readonly<{ id: string; user: string; from: number; to: number; amount: bigint }>;
 /** What users order, and what the Hub does in the next frame: it cancels orders and extends credit to a user. */
 type Step = Readonly<{ place?: readonly Order[]; cancel?: readonly string[]; credit?: readonly (readonly [network: number, user: string])[] }>;
-export type Mesh = Readonly<{ name: string; networks: number; mix: number; steps: readonly Step[] }>;
+/** A command that the owner of a Hub signed on another device, `skip` numbers after the committed one. */
+type Elsewhere = Readonly<{ frame: number; network: number; skip: number }>;
+export type Mesh = Readonly<{ name: string; networks: number; mix: number; steps: readonly Step[]; elsewhere?: Elsewhere }>;
 type Party = Readonly<{ id: string; signer: string; state: EntityState }>;
 type Lane = { from: RuntimeReplica; to: RuntimeReplica; queue: RoutedEntityInput[] };
 
@@ -59,6 +65,14 @@ export const MESHES: readonly Mesh[] = [
   { name: 'a sibling command runs before an Account input that waits', networks: 2, mix: 134, steps: [
     { place: [order('o0', 'u1', 0, 1, 20n)], credit: [[1, 'u1']] },
   ] },
+  // The Hub signed the opening of o1, and its sibling's close of o0 took that number first.
+  { name: 'a sibling command takes the number of one that waits', networks: 3, mix: 370, steps: [
+    { place: [order('o0', 'u0', 2, 0, 10n), order('o1', 'u0', 2, 1, 10n), order('o2', 'u0', 0, 2, 10n)], credit: [[1, 'u0'], [2, 'u0']] },
+  ] },
+  // The same, and behind o1 stands a command from another device. Now o1 has its number, so that one is late.
+  { name: 'a command from another device keeps its number and is late', networks: 3, mix: 370, steps: [
+    { place: [order('o0', 'u0', 2, 0, 10n), order('o1', 'u0', 2, 1, 10n), order('o2', 'u0', 0, 2, 10n)], credit: [[1, 'u0'], [2, 'u0']] },
+  ], elsewhere: { frame: 4, network: 2, skip: 1 } },
 ];
 
 const runtime = (name: string, networks: readonly ReturnType<typeof makeJurisdiction>[]) => {
@@ -109,12 +123,8 @@ const projectHub = (env: RuntimeReplica) => ({
   })),
 });
 
-export const executeMesh = async ({ name, networks, mix, steps }: Mesh) => {
-  let seed = mix;
-  const pick = (size: number): number => {
-    seed = (Math.imul(seed, 1_664_525) + 1_013_904_223) >>> 0;
-    return Math.floor((seed / 2 ** 32) * size);
-  };
+/** Both Runtimes at their start, with the Accounts that the orders need. */
+const openWorld = ({ networks, steps }: Mesh) => {
   const byte = (value: number): string => value.toString(16);
   const jurisdictions = Array.from({ length: networks }, (_, index) =>
     makeJurisdiction(`Net${index}`, index + 1, byte(0x11 + 2 * index), byte(0x12 + 2 * index)));
@@ -158,20 +168,62 @@ export const executeMesh = async ({ name, networks, mix, steps }: Mesh) => {
       [id, { runtimeId, runtimeSignerId: signer, runtimeEncPubKey: '', lastUpdated: TIMESTAMP }]));
     applyCertifiedEntityHeadPlan(own.env, buildCertifiedEntityHeadPlan(own.env));
   }
+  return { jurisdictions, hub, user, hubs, userAt, orders };
+};
+
+/** A process that starts again reads the journal, so it must get the same state and the same waiting commands. */
+const replayFrame = async (env: RuntimeReplica, live: RuntimeReplica, result: Awaited<ReturnType<typeof applyRuntimeInput>>): Promise<void> => {
+  writeRuntimeMetadata(env, ENV_REPLAY_MODE_KEY, true);
+  env.infrastructure!.replayEntityContexts = structuredClone(result.entityContexts);
+  const { entityOutbox } = await applyRuntimeInput(env, structuredClone(result.appliedRuntimeInput));
+  clearRuntimeFrameEvents(env);
+  const seen = (from: RuntimeReplica, outbox: RoutedEntityInput[]): string => safeStringify([
+    computeCanonicalStateHashFromEnv(from), outbox,
+    [...from.state.eReplicas.values()].map(({ mempool, ownCommands }) => mempool.map(tx => [tx, ownCommands?.has(tx) ?? false])),
+  ]);
+  if (seen(env, entityOutbox) !== seen(live, result.entityOutbox)) throw new Error(`MESH_REPLAY_DIFFERS:${live.state.height}`);
+};
+
+export const executeMesh = async (mesh: Mesh, { replay = false } = {}) => {
+  const { name, mix, steps, elsewhere } = mesh;
+  let seed = mix;
+  const pick = (size: number): number => {
+    seed = (Math.imul(seed, 1_664_525) + 1_013_904_223) >>> 0;
+    return Math.floor((seed / 2 ** 32) * size);
+  };
+  const { jurisdictions, hub, user, hubs, userAt, orders } = openWorld(mesh);
+  const again = replay ? openWorld(mesh) : undefined;
   const setup = {
     seed: SEED,
     timestamp: TIMESTAMP,
     initial: { hub: projectHub(hub.env) },
   };
 
-  const frames: unknown[] = [];
+  const frames: {
+    inputs: RoutedEntityInput[];
+    entityFrames: { entityId: string; height: number; hash: string; events: string[] }[];
+    writtenAccounts: string[][];
+  }[] = [];
   /** What waits for the next frame of a Runtime: inputs that the last one left, and what it tells itself. */
   const queues = new Map([hub.env, user.env].map(env =>
     [env, { deferred: [] as RoutedEntityInput[], own: [] as RoutedEntityInput[] }]));
   const lanes = [hub.env, user.env].flatMap(from => [hub.env, user.env].map((to): Lane => ({ from, to, queue: [] })));
   const owns = (env: RuntimeReplica, entityId: string): boolean =>
     [...env.state.eReplicas.values()].some(replica => replica.entityId === entityId);
-  const frame = async (env: RuntimeReplica, inputs: RoutedEntityInput[]): Promise<void> => {
+  const signElsewhere = ({ network, skip }: Elsewhere): RoutedEntityInput => {
+    const { id, signer } = hubs[network]!;
+    const chat: EntityTx = { type: 'chat', data: { from: signer, message: 'elsewhere' } };
+    let { state } = hub.env.state.eReplicas.get(`${id}:${signer}`)!;
+    for (let used = 0; used < skip; used += 1) {
+      state = advanceEntityCommandNonce(state, buildSignedEntityCommand(hub.env, state, signer, [chat]));
+    }
+    return {
+      entityId: id, signerId: signer, entityTxs: [signedEntityCommandTx(buildSignedEntityCommand(hub.env, state, signer, [chat]))],
+      from: user.env.runtimeId!, runtimeId: hub.env.runtimeId!, sourceRuntimeFrame: { height: 1, timestamp: TIMESTAMP },
+    };
+  };
+  const frame = async (env: RuntimeReplica, arrivals: RoutedEntityInput[]): Promise<void> => {
+    const inputs = env === hub.env && elsewhere?.frame === frames.length ? [...arrivals, signElsewhere(elsewhere)] : arrivals;
     const { deferred, own } = queues.get(env)!;
     const entityInputs = [...deferred, ...own, ...inputs];
     const selected = buildRuntimeFrameInput(env, { runtimeTxs: [], entityInputs });
@@ -180,9 +232,11 @@ export const executeMesh = async ({ name, networks, mix, steps }: Mesh) => {
     env.infrastructure!.currentStorageOverlayMarks = written;
     // The other engine keeps the inputs that it left itself.
     const given = structuredClone([...own, ...inputs]);
+    const { height } = env.state;
     const result = await applyRuntimeInput(env, selected);
     const { entityFrames } = finishRuntimeParityEvidence(env);
     clearRuntimeFrameEvents(env);
+    if (again && env === hub.env && env.state.height > height) await replayFrame(again.hub.env, env, result);
     if (env === hub.env) {
       frames.push({
         inputs: given,
@@ -287,6 +341,8 @@ export const executeMesh = async ({ name, networks, mix, steps }: Mesh) => {
   }
   await hub.workers.close();
   await user.workers.close();
+  await again?.hub.workers.close();
+  await again?.user.workers.close();
   return { name, setup, frames };
 };
 

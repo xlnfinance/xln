@@ -6,6 +6,7 @@ import { haltRuntimeFailure } from "../../../protocol/errors/failure-taxonomy";
  */
 
 import { shortHash } from '../../../support/logger';
+import { renumberEntityQueue } from '../../command';
 import { nodeProcess } from '../../../support/process/runtime-process';
 import type { EntityInput, EntityReplica } from '../../types';
 import type { EntityRuntimeContext } from '../../runtime-context';
@@ -394,7 +395,11 @@ export const applyEntityInput = async (
     localCanPropose,
     profile,
   );
-  if (proposalResult) return proposalResult;
+  if (proposalResult) {
+    // This command ran before what waits and took the next number, which a waiting one of this seat may carry.
+    if (trustedLocalCrossJurisdiction) renumberEntityQueue(env, workingReplica);
+    return proposalResult;
+  }
 
   if (trustedLocalCrossJurisdiction) {
     throw haltRuntimeFailure("CROSS_J_LOCAL_COMMAND_NOT_FINALIZED", `CROSS_J_LOCAL_COMMAND_NOT_FINALIZED:${workingReplica.entityId}:` +
