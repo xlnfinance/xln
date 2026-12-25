@@ -61,7 +61,10 @@ use cross_j_commit_phase::{
     MaterializationAdmission, materialization_admission, select_commit_phase_work,
 };
 use cross_j_pairs::{ExpectedLeg, LegRestorePoint, PairAnswer};
-use failed_attempts::{AttemptError, Deciders, FailedAttempts, RefusedWork, drop_stale_commands};
+use failed_attempts::{
+    AttemptError, Deciders, FailedAttempts, RefusedWork, drop_stale_commands,
+    numbers_of_waiting_requests,
+};
 use input_merge::is_meaningful_entity_input;
 
 struct EntityApplySlot {
@@ -2341,8 +2344,9 @@ fn admit_deferred_entity_inputs(
             before_append += slot.replica.entity_mempool.len();
         }
         let append_started = profile.then(Instant::now);
+        let taken = numbers_of_waiting_requests(slot, &admission.pending)?;
         let append_to_run =
-            append_entity_pending_work(&mut slot.replica.entity_mempool, admission.pending)?;
+            append_behind_requests(&mut slot.replica.entity_mempool, admission.pending, taken)?;
         if let Some(start) = append_started {
             append_elapsed += start.elapsed();
             after_append += slot.replica.entity_mempool.len();
@@ -2805,10 +2809,21 @@ fn enqueue_scheduled_wake(
     Ok(())
 }
 
-/// Returns whether the queue ends in new individual requests of this seat, which later ones may join.
+/// Admission to a queue in which no request of this seat waits.
+#[cfg(test)]
 pub(super) fn append_entity_pending_work(
     mempool: &mut VecDeque<EntityPendingWork>,
     pending: Vec<EntityPendingWork>,
+) -> Result<bool, RuntimeMachineError> {
+    append_behind_requests(mempool, pending, BTreeSet::new())
+}
+
+/// Returns whether the queue ends in new individual requests of this seat, which later ones may join.
+/// `numbers`: what the waiting requests of this seat will take.
+fn append_behind_requests(
+    mempool: &mut VecDeque<EntityPendingWork>,
+    pending: Vec<EntityPendingWork>,
+    mut numbers: BTreeSet<CommandNumber>,
 ) -> Result<bool, RuntimeMachineError> {
     if pending.is_empty() {
         return Ok(false);
@@ -2824,10 +2839,7 @@ pub(super) fn append_entity_pending_work(
         .collect::<BTreeSet<_>>();
     // TS `mergeEntityCommandTransactions`: the first command with a number wins. It drops the repeat before it
     // signs, so the requests of this seat around the repeat still share one command.
-    let mut numbers = mempool
-        .iter()
-        .filter_map(command_number)
-        .collect::<BTreeSet<_>>();
+    numbers.extend(mempool.iter().filter_map(command_number));
     let mut open_run = false;
     let mut repeat_dropped = false;
     for work in pending {
@@ -2872,10 +2884,11 @@ pub(super) fn append_entity_pending_work(
             if starts_individual_run(projected)))
 }
 
+/// Entity, stack, board hash, board epoch, signer and number of a command.
+type CommandNumber = (String, String, String, u64, String, num_bigint::BigInt);
+
 /// Who signed a command and which of their numbers it takes.
-fn command_number(
-    work: &EntityPendingWork,
-) -> Option<(String, String, String, u64, String, num_bigint::BigInt)> {
+fn command_number(work: &EntityPendingWork) -> Option<CommandNumber> {
     let EntityPendingWork::Command { command, .. } = work else {
         return None;
     };
@@ -4512,8 +4525,9 @@ fn apply_entity_group(
         }
     };
     let retained_entity_work = slot.replica.entity_mempool.len();
+    let taken = numbers_of_waiting_requests(&slot, &group.pending)?;
     let append_to_fresh_individual_run =
-        append_entity_pending_work(&mut slot.replica.entity_mempool, group.pending)?;
+        append_behind_requests(&mut slot.replica.entity_mempool, group.pending, taken)?;
     let mut synthetic_input = None;
     if let Some(scheduled) = group.wake.as_ref().and_then(|wake| wake.scheduled.as_ref()) {
         if !group.recorded_scheduled_wake {

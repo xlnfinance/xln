@@ -176,6 +176,9 @@ const OWN_WORK: readonly Case[] = [
   { name: 'a repeated command that comes later joins no request that waits', frames: [
     { work: ['propose'] }, { work: ['pays 10%', 'profile'] }, { work: ['otherDevice', 'profile'] }, { work: ['otherDevice', 'profile'] }, { work: ['reply'] }, { work: ['reply'] }, wake,
   ] },
+  { name: 'a repeat of a request that waits parts no later requests', frames: [
+    { work: ['propose'] }, { work: ['pays 10%'] }, { work: ['profile', 'otherDevice', 'profile'] }, { work: ['reply'] }, { work: ['reply'] }, wake,
+  ] },
   { name: 'a payment inside a decided proposal waits too', frames: [{ work: ['propose'] }, { work: ['proposesToPay'] }, { work: ['reply'] }, wake] },
   { name: 'a dispute refuses both inputs of its Account behind it in one attempt, not the one of another Account', throughSource: 'open', frames: [
     { work: ['userPayThrough'] }, { work: ['sourceCredit'] }, { work: ['dispute', 'reply', 'userCredit', 'targetReply'] }, wake,
@@ -699,6 +702,8 @@ export const runCase = async (row: Case, watch?: (hub: FixtureRuntime) => () => 
     for (const kind of frame.work) entityInputs.push(...await work(kind, sentTo));
     // The Runtime loop wakes for every due deadline. Rust gets no such input live: it finds the same wake itself.
     entityInputs.push(...createDueScheduledWakeInputs(hub.env, hub.env.state.timestamp));
+    // It wakes a seat with a queue too, when nothing else comes.
+    if (entityInputs.length === 0) entityInputs.push(...collectReplicaMempoolWakeInputs(hub.env).entityInputs);
     let refusedAttempts = 0;
     // What a peer costs the Hub. A refused command of its own owner goes another way in each engine.
     const stopCounting = registerStructuredLogSink(({ message, txType }) => {
@@ -716,7 +721,6 @@ export const runCase = async (row: Case, watch?: (hub: FixtureRuntime) => () => 
       ...(hub.env.state.height === heightBefore ? { idle: true } : {}),
       ...(frame.later ? { timestamp: hub.env.state.timestamp } : {}),
       refusedAttempts,
-      ...(process.env['DUMP'] ? { dump: entityFrames.map(({ link }) => ({ events: link.frame.events, txs: link.frame.txs, state: link.frame.stateRoot })) } : {}), // TEMP
       runtimeTxs,
       canonicalEntityInputs: result.appliedRuntimeInput.entityInputs,
       ...(result.appliedRuntimeInput.failedEntityProposals ? { failedEntityProposals: result.appliedRuntimeInput.failedEntityProposals } : {}),

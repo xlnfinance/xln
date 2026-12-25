@@ -4,6 +4,7 @@
 //! committed frame only, so replay repeats the recorded outcome of such an attempt. Every other failure
 //! depends on State alone, and replay derives it again.
 
+use num_bigint::BigInt;
 use xln_rscore_engine::AccountTx;
 use xln_rscore_entity_kernel::{
     EntityConsensusConfig, EntityProposals, EntityVoteChoice, LocalEntityFinancialTx, LocalEntityTx,
@@ -299,6 +300,54 @@ pub(super) fn drop_stale_commands(
         }
     }
     Ok(())
+}
+
+/// The numbers that the waiting requests of this seat hold.
+///
+/// On a board of one, a waiting request holds the number that follows the committed one and every command in front of
+/// it in the queue. That number is final only when its frame commits, because no signature has left the device before:
+/// - a command that commits without passing the queue takes the next number, and the waiting requests move up;
+/// - a refused request leaves the queue, and those behind it move down;
+/// - a command signed on another device never changes. One that arrives with a number that a request holds already is
+///   a repeat and is dropped. One whose number another command has committed is dropped as late.
+///
+/// TypeScript signs at admission (`signIntoEntityQueue`, `removeFromEntityQueue`), this engine at selection.
+pub(super) fn numbers_of_waiting_requests(
+    slot: &EntityApplySlot,
+    pending: &[EntityPendingWork],
+) -> Result<BTreeSet<CommandNumber>, RuntimeMachineError> {
+    let mut numbers = BTreeSet::new();
+    let queue = &slot.replica.entity_mempool;
+    let own = |work: &EntityPendingWork| matches!(work, EntityPendingWork::LocalBatch { .. });
+    if !pending.iter().any(|work| command_number(work).is_some()) || !queue.iter().any(own) {
+        return Ok(numbers);
+    }
+    let board = command_board(slot)?;
+    let mut nonces = slot.state.entity.entity_command_nonces.clone();
+    normalize_entity_command_nonce_board(&mut nonces, &board)?;
+    let mut next: BigInt = nonces
+        .as_ref()
+        .and_then(|state| state.by_signer.get(&board.signer_id))
+        .map_or_else(BigInt::default, |latest| latest.nonce.clone())
+        + 1;
+    let entity_id = render_word(&slot.replica.entity_id);
+    for work in queue {
+        let number = (
+            entity_id.clone(),
+            board.stack_key.clone(),
+            board.board_hash.clone(),
+            board.board_epoch,
+            board.signer_id.clone(),
+            next.clone(),
+        );
+        if own(work) {
+            numbers.insert(number);
+        } else if command_number(work).as_ref() != Some(&number) {
+            continue;
+        }
+        next += 1;
+    }
+    Ok(numbers)
 }
 
 /// Failed attempts of one Runtime frame, in execution order.

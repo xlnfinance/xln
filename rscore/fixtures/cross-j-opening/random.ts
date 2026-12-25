@@ -11,6 +11,12 @@ const WORKS: readonly Work[] = [
   'sealedLocks', 'signedBadRoot', 'copiedSeal', ...LAYER_NAMES.map((name): Work => `pay with ${name}`).filter((_, index) => index % 4 === 0),
 ];
 
+/** What makes a payment wait for its funds, and what lets it go. Every second seed draws from here only. */
+const WAITS: readonly Work[] = [
+  'propose', 'pays 10%', 'pays 30%', 'pays 30%', 'pays 60%', 'pays 60%', 'proposesToPay', 'paysBesideBroken', 'otherDevice', 'hubPay',
+  'reply', 'reply', 'reply', 'loseReply', 'userCredit', 'userPay', 'sourceCredit', 'openStranger', 'profile', 'dispute', 'wake',
+];
+
 /** mulberry32: the same seed makes the same sequence on every machine. */
 const numbersFrom = (seed: number) => (below: number): number => {
   seed = (seed + 0x6d2b79f5) | 0;
@@ -21,8 +27,15 @@ const numbersFrom = (seed: number) => (below: number): number => {
 
 const caseOf = (seed: number): Case => {
   const next = numbersFrom(seed);
-  const frames = Array.from({ length: 2 + next(3) }, () => ({ work: Array.from({ length: 1 + next(6) }, () => WORKS[next(WORKS.length)]!) }));
-  return { name: `seed ${seed}: ${frames.map(({ work }) => work.join('+')).join(' | ')}`, frames };
+  const works = seed % 2 === 0 ? WORKS : WAITS;
+  // Five seconds end the wait of a payment for a silent peer.
+  const frames = Array.from({ length: 2 + next(3) }, () => ({
+    work: Array.from({ length: 1 + next(6) }, () => works[next(works.length)]!),
+    ...(next(4) === 0 ? { later: 5_000 } : {}),
+  }));
+  // Whatever still waits goes out here, so an idle pass after it writes nothing.
+  frames.push({ work: ['wake'], later: 5_000 });
+  return { name: `seed ${seed}: ${frames.map(({ work, later }) => [...work, ...(later ? ['5s'] : [])].join('+')).join(' | ')}`, frames };
 };
 
 // One line for each seed from the first up to the second argument, between the lines of the log.
