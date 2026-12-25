@@ -12,6 +12,7 @@ import { getPerfMs, getWallClockMs } from '../../support/time';
 import { nowMicros, recordPerfUs } from '../../support/diagnostics/perf-ring';
 import { createStructuredLogger } from '../../support/logger';
 import { ensureRuntimeInfrastructure } from '../envelope/replica-envelope';
+import { encodeCanonicalConsensusBytes } from '../../protocol/serialization/binary-codec';
 
 const runtimeInputQueueLog = createStructuredLogger('runtime.input_queue');
 
@@ -111,6 +112,54 @@ export const assertRuntimeMempoolCapacity = (
       `RUNTIME_MEMPOOL_CAPACITY_EXCEEDED:${exceeded[0]}:${exceeded[1]}:${exceeded[2]}`,
     );
   }
+};
+
+const peerInputSizes = new WeakMap<EntityInput, number>();
+
+/** Work of this Runtime has no `from` and costs no peer budget. A copy that a frame deferred is measured again. */
+const peerInputSize = (input: EntityInput & { from?: string }): number => {
+  if (input.from === undefined) return 0;
+  const known = peerInputSizes.get(input);
+  if (known !== undefined) return known;
+  const size = encodeCanonicalConsensusBytes(input).byteLength;
+  peerInputSizes.set(input, size);
+  return size;
+};
+
+const sumPeerInputSizes = (inputs: readonly EntityInput[]): number =>
+  inputs.reduce((sum, input) => sum + peerInputSize(input), 0);
+
+/**
+ * Admits the inputs of one peer message whole or not at all. The bytes stay charged until the frame that runs
+ * the inputs ends, so a slow frame cannot hide what it holds.
+ */
+export const withPeerInputBudget = <T>(
+  env: RuntimeReplica,
+  inputs: readonly EntityInput[],
+  wireBytes: number | undefined,
+  admit: () => T,
+): T => {
+  if (wireBytes !== undefined) for (const input of inputs) peerInputSizes.set(input, wireBytes / inputs.length);
+  const infrastructure = ensureRuntimeInfrastructure(env);
+  const charged = infrastructure.peerInputBytes ?? 0;
+  const next = charged + sumPeerInputSizes(inputs);
+  if (charged > 0 && next > LIMITS.MAX_RUNTIME_MEMPOOL_PEER_BYTES) {
+    throw new RuntimeMempoolCapacityError(
+      `RUNTIME_MEMPOOL_CAPACITY_EXCEEDED:peerBytes:${Math.ceil(next)}:${LIMITS.MAX_RUNTIME_MEMPOOL_PEER_BYTES}`,
+    );
+  }
+  const result = admit();
+  infrastructure.peerInputBytes = next;
+  return result;
+};
+
+/** A frame ended: only what still waits stays charged. */
+export const settlePeerInputBytes = (env: RuntimeReplica): void => {
+  const infrastructure = env.infrastructure;
+  if (!infrastructure?.peerInputBytes) return;
+  infrastructure.peerInputBytes = sumPeerInputSizes(requireRuntimeMempool(env).entityInputs)
+    + (infrastructure.fencedInboundEntityInputs?.entries ?? [])
+      .reduce((sum, entry) => sum + sumPeerInputSizes(entry.inputs ?? []), 0);
 };
 
 /**

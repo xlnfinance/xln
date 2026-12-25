@@ -13,6 +13,7 @@ import { getClockStepUs } from '../../../../support/diagnostics/perf-ring';
 import { dbRootPath } from '../../../../runtime/replica/platform';
 ensureErrorFeedRegistered();
 import { drainJWatcherBacklog } from '../../../../jurisdiction/adapter/operations/backlog-drain';
+import { createHubAdmission } from '../../../../runtime/admit/hub-pressure';
 import { createDirectRuntimeWsRoute } from '../../../network/p2p/direct-runtime-bun';
 import { assertRuntimeEntityInputsEnvelopeSource } from '../../../../runtime/admit/entity-input-envelope-auth.ts';
 import { compareStableText, safeStringify } from '../../../../protocol/serialization';
@@ -2152,6 +2153,7 @@ const admitMarketMakerDirectEntityInputs = (
   envelope: RuntimeEntityInputsEnvelope,
   ingressTimestamp: number | undefined,
   sessionAuthenticated: boolean,
+  wireBytes: number | undefined,
 ): void => {
   if (!isIngressReady()) throw new Error('RUNTIME_STARTUP_J_CATCHUP_PENDING');
   const entry: DirectEntityInputDebug = {
@@ -2167,6 +2169,7 @@ const admitMarketMakerDirectEntityInputs = (
   handleInboundP2PEntityInputs(env, from, envelope, ingressTimestamp, {
     envelopeSourceVerified: true,
     entityInputsValidated: true,
+    ...(wireBytes === undefined ? {} : { wireBytes }),
   });
 };
 
@@ -2185,13 +2188,14 @@ export const createMarketMakerDirectRuntimeRoute = (
   const route: ReturnType<typeof createDirectRuntimeWsRoute> = createDirectRuntimeWsRoute({
     runtimeId: String(env.runtimeId || ''),
     runtimeSeed,
+    hub: createHubAdmission(env),
     onRecoveryBundleRequest: async (_from, lookupKey) =>
       resolveRuntimeAdapterRead({ env }, `recovery/bundles/${encodeURIComponent(lookupKey)}`),
     onDeliveryFailure: failure => handleDirectDeliveryFailure(env, debug, () => route, failure),
     onSessionClose: failure => handleDirectSessionClose(env, failure),
-    onEntityInputs: async (from, envelope, ingressTimestamp, sessionAuthenticated) =>
+    onEntityInputs: async (from, envelope, ingressTimestamp, sessionAuthenticated, wireBytes) =>
       admitMarketMakerDirectEntityInputs(
-        env, isIngressReady, debug, from, envelope, ingressTimestamp, sessionAuthenticated === true,
+        env, isIngressReady, debug, from, envelope, ingressTimestamp, sessionAuthenticated === true, wireBytes,
       ),
   });
   return route;

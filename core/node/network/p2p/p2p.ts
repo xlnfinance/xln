@@ -230,6 +230,7 @@ export type P2PConfig = {
 type InboundEntityInputsOptions = {
   envelopeSourceVerified?: boolean;
   entityInputsValidated?: boolean;
+  wireBytes?: number;
 };
 
 type RuntimeP2POptions = {
@@ -660,9 +661,9 @@ export class RuntimeP2P {
         for (const listener of this.readinessListeners) listener(peerRuntimeId, ready);
       },
       signEnvelope: (to, envelope) => signRuntimeEntityInputsEnvelope(this.env, to, envelope),
-      onEntityInputs: async (from, envelope, timestamp, sessionAuthenticated) => {
+      onEntityInputs: async (from, envelope, timestamp, sessionAuthenticated, wireBytes) => {
         if (!this.clients.includes(client)) throw new Error('P2P_RELAY_CLIENT_OWNERSHIP_LOST');
-        await this.acceptInboundEntityInputs('relay', from, envelope, timestamp, sessionAuthenticated === true);
+        await this.acceptInboundEntityInputs('relay', from, envelope, timestamp, sessionAuthenticated === true, wireBytes);
       },
       onGossipRequest: (from, payload) => {
         if (!this.closing && !this.closed && this.clients.includes(client)) {
@@ -1408,7 +1409,8 @@ export class RuntimeP2P {
     from: string,
     envelope: RuntimeEntityInputsEnvelope,
     timestamp: number | undefined,
-    sessionAuthenticated = false,
+    sessionAuthenticated: boolean,
+    wireBytes: number | undefined,
   ): Promise<void> {
     if (this.closing || this.closed) {
       throw new Error('P2P_INBOUND_RUNTIME_CLOSING:before-admission');
@@ -1431,6 +1433,7 @@ export class RuntimeP2P {
     await this.onEntityInputs(from, envelope, timestamp, {
       envelopeSourceVerified: true,
       entityInputsValidated: true,
+      ...(wireBytes === undefined ? {} : { wireBytes }),
     });
   }
 
@@ -2424,11 +2427,11 @@ export class RuntimeP2P {
         for (const listener of this.readinessListeners) listener(normalizedTargetRuntimeId, ready);
       },
       signEnvelope: (to, envelope) => signRuntimeEntityInputsEnvelope(this.env, to, envelope),
-      onEntityInputs: async (from, envelope, timestamp, sessionAuthenticated) => {
+      onEntityInputs: async (from, envelope, timestamp, sessionAuthenticated, wireBytes) => {
         if (this.directClients.get(normalizedTargetRuntimeId) !== client) {
           throw new Error(`P2P_DIRECT_CLIENT_OWNERSHIP_LOST:${normalizedTargetRuntimeId}`);
         }
-        await this.acceptInboundEntityInputs('direct', from, envelope, timestamp, sessionAuthenticated === true);
+        await this.acceptInboundEntityInputs('direct', from, envelope, timestamp, sessionAuthenticated === true, wireBytes);
       },
       onGossipAnnounce: async (from, payload) => {
         if (this.directClients.get(normalizedTargetRuntimeId) !== client) {

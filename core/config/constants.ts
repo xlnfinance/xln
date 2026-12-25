@@ -116,6 +116,8 @@ export const LIMITS = {
   MAX_RUNTIME_MEMPOOL_ENTITY_INPUTS: 10_000,
   MAX_RUNTIME_MEMPOOL_J_INPUTS: 10_000,
   MAX_RUNTIME_MEMPOOL_TOTAL_ITEMS: 30_000,
+  /** Wire bytes of inputs from peers that wait or run in the current frame. One larger input still enters when none do. */
+  MAX_RUNTIME_MEMPOOL_PEER_BYTES: 256 * 1024 * 1024,
 
   /** One externally submitted RuntimeInput before it joins the Runtime FIFO. */
   MAX_RUNTIME_INPUT_RUNTIME_TXS: 10_000,

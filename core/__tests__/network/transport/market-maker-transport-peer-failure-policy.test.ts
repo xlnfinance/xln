@@ -112,7 +112,7 @@ const connectMarketMaker = async (options: { ingressReady: boolean }) => {
   await client.connect();
   await waitFor(() => client.canDeliver() && route.hasOpenSession(PEER_ID));
   const halted = () => env.infrastructure?.operatorStatus === 'HALTED_REQUIRES_OPERATOR';
-  return { env, route, debug, client, errors, warnings, peerErrors, forced, halted };
+  return { env, route, debug, client, url: `ws://127.0.0.1:${server.port}${route.path}`, errors, warnings, peerErrors, forced, halted };
 };
 
 describe('market maker direct route reject policy', () => {
@@ -136,6 +136,21 @@ describe('market maker direct route reject policy', () => {
     expect(h.errors).toEqual(['DIRECT_INBOUND_REJECTED']);
     await waitFor(() => h.peerErrors.some(error => error.includes('RUNTIME_STARTUP_J_CATCHUP_PENDING')));
   });
+
+  test('the MM closes a socket that never says hello, and a session that sends more frames than a Hub takes', async () => {
+    const h = await connectMarketMaker({ ingressReady: true });
+    const closed = Promise.withResolvers<string>();
+    const silent = new WebSocket(h.url);
+    silent.onclose = event => closed.resolve(event.reason);
+    const since = performance.now();
+    for (let index = 0; index < 2_100 && h.route.hasOpenSession(PEER_ID); index += 1) {
+      h.client.sendEntityInputsRaw(MM_ID, peerInput());
+    }
+    await waitFor(() => !h.route.hasOpenSession(PEER_ID));
+    expect(await closed.promise).toBe('hello-timeout');
+    expect(performance.now() - since).toBeLessThan(11_000);
+    expect(h.halted()).toBe(false);
+  }, 20_000);
 
   test('a peer closing with bytes still buffered is an audit line, not an MM halt', async () => {
     const h = await connectMarketMaker({ ingressReady: true });

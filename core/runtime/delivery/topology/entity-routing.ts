@@ -1,5 +1,10 @@
 import type { AccountInput, AccountFrame, AccountReplica, AccountTx } from '../../../types/account';
-import { assertRuntimeMempoolCapacity, requireRuntimeMempool, type RuntimeInputQueueOptions } from '../../mempool/input-queue';
+import {
+  assertRuntimeMempoolCapacity,
+  requireRuntimeMempool,
+  withPeerInputBudget,
+  type RuntimeInputQueueOptions,
+} from '../../mempool/input-queue';
 import { isInboundReleaseStopped, silentEntityIds, touchesSilentEntity } from '../../replica/lifecycle';
 import type { EntityInput, EntityReplica } from '../../../entity/types';
 import type { DeliverableEntityInput, RuntimeReplica, RoutedEntityInput, RuntimeEntityInputsEnvelope, RuntimeTx } from '../../types';
@@ -42,6 +47,8 @@ export type RuntimeInboundEntityInputOptions = {
   envelopeSourceVerified?: boolean;
   /** Caller already ran validateDeliverableEntityInput on every envelope input. */
   entityInputsValidated?: boolean;
+  /** Size of the received message; without it the inputs are measured. */
+  wireBytes?: number;
 };
 
 export type RuntimeEntityRoutingDeps = {
@@ -1842,14 +1849,16 @@ export const routeInboundP2PEntityInput = (
   // Transport admission only appends authenticated bytes. Reliable frontier
   // registration is a Runtime-frame mutation and must happen inside isolation.
   // `from` is trusted transport provenance. Never retain a peer-supplied value.
-  admitInboundEntityInputs(env, deps, [{ ...input, from }], (admitted, release) => deps.enqueueRuntimeInputs(
-    env,
-    admitted,
-    undefined,
-    undefined,
-    ingressTimestamp,
-    { ...options, ...release },
-  ));
+  const inputs = [{ ...input, from }];
+  withPeerInputBudget(env, inputs, options.wireBytes, () =>
+    admitInboundEntityInputs(env, deps, inputs, (admitted, release) => deps.enqueueRuntimeInputs(
+      env,
+      admitted,
+      undefined,
+      undefined,
+      ingressTimestamp,
+      { ...options, ...release },
+    )));
   env.info('network', 'INBOUND_ENTITY_INPUT', { fromRuntimeId: from, entityId: input.entityId }, input.entityId);
   return { kind: 'queued' };
 };
@@ -2001,8 +2010,9 @@ export const routeInboundP2PEntityInputs = (
   const inputs = validateInboundP2PEntityInputsEnvelope(env, from, envelope, deps, options);
   if (inputs.length > 0) {
     const ingressTimestamp = env.scenarioMode ? envelope.sourceRuntimeTimestamp : undefined;
-    const outcome = admitInboundEntityInputs(env, deps, inputs, (admitted, release) =>
-      deps.enqueueRuntimeInputs(env, admitted, undefined, undefined, ingressTimestamp, { ...options, ...release }));
+    const outcome = withPeerInputBudget(env, inputs, options.wireBytes, () =>
+      admitInboundEntityInputs(env, deps, inputs, (admitted, release) =>
+        deps.enqueueRuntimeInputs(env, admitted, undefined, undefined, ingressTimestamp, { ...options, ...release })));
     // An envelope with a held input has not fully reached the mempool; no
     // runtime-mempool hop is traced for it, here or at release.
     if (outcome === 'enqueued') {

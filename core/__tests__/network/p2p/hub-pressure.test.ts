@@ -1,8 +1,9 @@
 import { expect, test } from 'bun:test';
-import { createEmptyEnv } from '../../../runtime';
+import { createEmptyEnv, handleInboundP2PEntityInputs, processRuntime, setRuntimeDeliveryReady } from '../../../runtime';
 import { LIMITS } from '../../../config/constants';
 import { deriveSignerAddressSync } from '../../../account/crypto';
 import { deriveEncryptionKeyPair } from '../../../protocol/crypto/p2p-crypto';
+import { isRuntimeMempoolCapacityError } from '../../../runtime/mempool/input-queue';
 import { createHubAdmission } from '../../../runtime/admit/hub-pressure';
 import { createDirectRuntimeWsRoute } from '../../../node/network/p2p/direct-runtime-bun';
 import { createDirectAdmission } from '../../../node/network/p2p/direct-admission';
@@ -60,6 +61,53 @@ const returningUser = () => {
   return env;
 };
 
+const BYTES = 256 * 1024 * 1024;
+
+test('large peer inputs stop at the byte limit far below the count limit and pass again after the frame', async () => {
+  for (const fenced of [false, true]) {
+    const env = returningUser();
+    env.runtimeConfig = { ...env.runtimeConfig, storage: { ...env.runtimeConfig?.storage, enabled: false } };
+    const { underPressure } = createHubAdmission(env);
+    const peer = deriveSignerAddressSync(peerSeed, '1').toLowerCase();
+    const send = (height: number, wireBytes?: number): unknown => {
+      try {
+        return handleInboundP2PEntityInputs(env, peer, decodeRuntimeEntityInputsEnvelope({
+          sourceRuntimeId: peer, sourceRuntimeHeight: height, sourceRuntimeTimestamp: height,
+          entityInputs: [{
+            entityId: deriveSingleSignerFixtureEntityId(hubSeed), runtimeId: env.runtimeId, signerId: env.runtimeId, entityTxs: [],
+          }],
+        }), undefined, { envelopeSourceVerified: true, entityInputsValidated: true, ...(wireBytes === undefined ? {} : { wireBytes }) }).kind;
+      } catch (error) {
+        return isRuntimeMempoolCapacityError(error) ? 'full' : error;
+      }
+    };
+    if (fenced) setRuntimeDeliveryReady(env, false);
+    // One input above the limit enters when nothing waits, and then nothing else does.
+    expect(send(1, BYTES + 1_000_000)).toBe('queued');
+    expect(send(2, 1)).toBe('full');
+    expect(underPressure()).toBe(true);
+    if (fenced) setRuntimeDeliveryReady(env, true);
+    expect(send(2, 1)).toBe('full');
+    const running = processRuntime(env);
+    // The frame took the input out of the queue, and still holds it.
+    for (let turn = 0; turn < 1_000 && !env.infrastructure!.inFlightEntityInputs; turn++) await Promise.resolve();
+    expect(env.infrastructure!.inFlightEntityInputs).toBe(1);
+    expect(env.runtimeMempool.entityInputs).toHaveLength(0);
+    expect(send(2, 1)).toBe('full');
+    await running;
+    expect(env.infrastructure!.peerInputBytes).toBe(0);
+    expect(underPressure()).toBe(false);
+    expect(send(2, BYTES / 2)).toBe('queued');
+    expect(send(3, BYTES / 4)).toBe('queued');
+    expect(send(4, BYTES / 2)).toBe('full');
+    expect(env.runtimeMempool.entityInputs).toHaveLength(2);
+    // An input that came without its wire size is measured.
+    const before = env.infrastructure!.peerInputBytes!;
+    expect(send(5)).toBe('queued');
+    expect(env.infrastructure!.peerInputBytes! - before).toBeGreaterThan(100);
+  }
+});
+
 const until = async (done: () => boolean) => {
   for (let i = 0; i < 200 && !done(); i++) await Bun.sleep(5);
   expect(done()).toBe(true);
@@ -69,12 +117,14 @@ const openHub = () => {
   const env = returningUser();
   const runtimeId = env.runtimeId!;
   const received: number[] = [];
+  const sizes: (number | undefined)[] = [];
   const resume = Promise.withResolvers<void>();
   let queued = 0;
   const route = createDirectRuntimeWsRoute({
     runtimeId, runtimeSeed: hubSeed,
     hub: createHubAdmission(env),
-    onEntityInputs: async (_from, envelope) => {
+    onEntityInputs: async (_from, envelope, _timestamp, _authenticated, wireBytes) => {
+      sizes.push(wireBytes);
       received.push(envelope.sourceRuntimeHeight);
       await resume.promise;
     },
@@ -102,7 +152,7 @@ const openHub = () => {
     encryptionKeyPair: deriveEncryptionKeyPair(seed),
     getTargetEncryptionKey: () => deriveEncryptionKeyPair(hubSeed).publicKey,
   });
-  return { env, runtimeId, route, client, received, resume, server };
+  return { env, runtimeId, route, client, received, sizes, resume, server };
 };
 
 test('a busy hub admits an authenticated returning user before reopening to new users', async () => {
@@ -145,7 +195,7 @@ test('handshakes and unknown peers cannot spend the account frame reserve', () =
 });
 
 test('1013 close drains both authenticated frames in order while the first handler waits', async () => {
-  const { runtimeId, route, client, received, resume, server } = openHub();
+  const { runtimeId, route, client, received, sizes, resume, server } = openHub();
   const existing = client(peerSeed);
   try {
     await existing.connect();
@@ -163,6 +213,7 @@ test('1013 close drains both authenticated frames in order while the first handl
     resume.resolve();
     await until(() => received.length === 2);
     expect(received).toEqual([1, 2]);
+    expect(sizes.every(size => size !== undefined && size > 100)).toBe(true);
   } finally {
     resume.resolve();
     await existing.closeAndWait();

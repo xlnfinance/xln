@@ -64,13 +64,14 @@ type DirectRuntimeWsOptions = {
   runtimeSeed: Uint8Array | string;
   path?: string;
   helloSkewMs?: number;
-  /** Hub-only, after proof of Runtime identity and before advertising readiness. */
+  /** Hubs and market makers, after proof of Runtime identity and before advertising readiness. */
   hub?: { underPressure: () => boolean; hasAccount: (runtimeId: string) => boolean };
   onEntityInputs: (
     from: string,
     envelope: RuntimeEntityInputsEnvelope,
     timestamp?: number,
     sessionAuthenticated?: boolean,
+    wireBytes?: number,
   ) => Promise<void> | void;
   /**
    * Public, separately Hanko-authenticated directory data admitted over the
@@ -951,6 +952,7 @@ const handleEntityInputs = async (
       envelope,
       typeof msg.timestamp === 'number' ? msg.timestamp : undefined,
       Boolean(sessionKeys && msg.encSeq !== undefined),
+      msg.payload.byteLength,
     );
     countOp('socket.directServer.in.onEntityInputs', 0, OP_COUNTERS_ENABLED ? Math.round((getPerfMs() - admitAt) * 1_000) : 0);
     traceAccountDeliveryHop('direct-admitted', envelope, {

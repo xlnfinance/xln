@@ -1198,7 +1198,7 @@ describe('production startup wiring', () => {
       'const wireDirectRuntimeInfrastructure =',
     );
     expect(hubTransport).toMatch(
-      /admitDirectEntityInputs\(\s*env,\s*isIngressReady,\s*debug,\s*from,\s*envelope,\s*ingressTimestamp,\s*sessionAuthenticated === true,?\s*\)/,
+      /admitDirectEntityInputs\(\s*env,\s*isIngressReady,\s*debug,\s*from,\s*envelope,\s*ingressTimestamp,\s*sessionAuthenticated === true,\s*wireBytes,?\s*\)/,
     );
     const sourceVerified = directInput.indexOf(
       'assertRuntimeEntityInputsEnvelopeSource(env, from, envelope, sessionAuthenticated);',

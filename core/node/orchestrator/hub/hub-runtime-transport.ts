@@ -158,6 +158,7 @@ const admitDirectEntityInputs = async (
   envelope: import('../../../runtime/types').RuntimeEntityInputsEnvelope,
   ingressTimestamp: number | undefined,
   sessionAuthenticated: boolean,
+  wireBytes: number | undefined,
 ): Promise<void> => {
   if (!isIngressReady()) throw new Error('RUNTIME_STARTUP_J_CATCHUP_PENDING');
   const entry: DirectEntityInputDebug = {
@@ -177,6 +178,7 @@ const admitDirectEntityInputs = async (
     const admission = handleInboundP2PEntityInputs(env, from, envelope, ingressTimestamp, {
       envelopeSourceVerified: true,
       entityInputsValidated: true,
+      ...(wireBytes === undefined ? {} : { wireBytes }),
     });
     entry.stage = admission.kind;
     entry.queuedInputs = admission.queuedInputs.length;
@@ -252,7 +254,7 @@ export const createHubDirectRuntimeRoute = (
       resolveRuntimeAdapterRead({ env }, `recovery/bundles/${encodeURIComponent(lookupKey)}`),
     onDeliveryFailure: failure => handleDirectDeliveryFailure(env, debug, () => route, failure),
     onSessionClose: failure => handleDirectSessionClose(env, failure),
-    onEntityInputs: async (from, envelope, ingressTimestamp, sessionAuthenticated) =>
+    onEntityInputs: async (from, envelope, ingressTimestamp, sessionAuthenticated, wireBytes) =>
       admitDirectEntityInputs(
         env,
         isIngressReady,
@@ -261,6 +263,7 @@ export const createHubDirectRuntimeRoute = (
         envelope,
         ingressTimestamp,
         sessionAuthenticated === true,
+        wireBytes,
       ),
   });
   route.setReady(isIngressReady());

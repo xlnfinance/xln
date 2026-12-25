@@ -138,6 +138,7 @@ export type RuntimeWsClientOptions = {
     envelope: RuntimeEntityInputsEnvelope,
     timestamp?: number,
     sessionAuthenticated?: boolean,
+    wireBytes?: number,
   ) => Promise<void> | void;
   /** Signs an envelope for sealed-box (relay) delivery; keyed sessions send unsigned. */
   signEnvelope?: (to: string, envelope: RuntimeEntityInputsEnvelope) => RuntimeEntityInputsEnvelope;
@@ -816,6 +817,7 @@ export class RuntimeWsClient {
         envelope,
         typeof msg.timestamp === 'number' ? msg.timestamp : undefined,
         Boolean(sessionKeys && msg.encSeq !== undefined),
+        (msg.payload as Uint8Array).byteLength,
       );
       traceAccountDeliveryHop('direct-admitted', envelope, {
         runtimeId: this.options.runtimeId,

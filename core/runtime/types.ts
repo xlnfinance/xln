@@ -616,6 +616,8 @@ interface RuntimeInfrastructure {
   stateMutationInFlight?: boolean;
   /** Entity inputs detached from the live mempool and owned by the active runtime frame. */
   inFlightEntityInputs?: number;
+  /** Wire bytes of inputs from peers: in the mempool, behind the fence and in the current frame. */
+  peerInputBytes?: number;
   /**
    * Newest header-only authenticated J scan page per Entity replica key, waiting
    * for a Runtime frame with an Entity input for that replica. Never WAL State: after a crash
@@ -770,7 +772,7 @@ interface RuntimeInfrastructure {
     count: number;
     entries: Array<{
       count: number;
-      inputs?: readonly { entityId: string }[];
+      inputs?: readonly RoutedEntityInput[];
       enqueue: (options: { localContinuation: true }) => void;
     }>;
   };

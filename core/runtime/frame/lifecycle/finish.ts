@@ -1,5 +1,5 @@
 import type { RuntimeReplica } from '../../types';
-import { requireRuntimeMempool } from '../../mempool/input-queue';
+import { requireRuntimeMempool, settlePeerInputBytes } from '../../mempool/input-queue';
 import { haltRuntimeRequiresOperator } from '../../replica/lifecycle';
 import { RuntimeInputDiscardedError } from '../intake/discard';
 import {
@@ -95,6 +95,7 @@ export const finishRuntimeFrame = (
   if (profile.outcome === 'unknown') profile.outcome = 'thrown';
   profile.finish(env);
   state.inFlightEntityInputs = 0;
+  settlePeerInputBytes(liveEnv);
   delete liveEnv.activeProcessProgressAt;
   delete liveEnv.activeProcessProgressStep;
   releaseWriter();
