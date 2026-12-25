@@ -79,6 +79,8 @@ type BrainVaultNativeResult = Readonly<{
 type BrainVaultNativeOptions = Readonly<{
   signal?: AbortSignal;
   onProgress?: (progress: BrainVaultNativeProgress) => void;
+  /** Optional synchronous zero-copy access to the 32-byte Argon2id root before wipe (W1-08 PQ-01). */
+  onMasterKey?: (masterKey: Uint8Array) => void;
   /** Bundled distributions pass their built worker; source runs use the TS file. */
   workerPath?: string;
 }>;
@@ -279,6 +281,9 @@ export const deriveBrainVaultNative = async (
     requireNotAborted(options.signal);
     const masterKey = await combineShardsWithParams(finalizeShards(shards), factor, { algId, shardMemoryKb });
     try {
+      // Optional zero-copy hook lets PQ derivation read the 32-byte Argon2id root
+      // directly before wipe instead of re-deriving from mnemonic24 (W1-08 PQ-01).
+      if (typeof options.onMasterKey === 'function') options.onMasterKey(masterKey);
       const entropy24 = await deriveKey(masterKey, 'bip39/entropy/v1.0', 32);
       try {
         const mnemonic24 = await entropyToMnemonic(entropy24);
