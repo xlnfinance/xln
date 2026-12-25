@@ -152,6 +152,9 @@ const OWN_WORK: readonly Case[] = [
   // A refused request keeps no number, so the one behind it still fits.
   { name: 'a refused opening takes no later request along', frames: [{ work: ['openStranger', 'profile'] }, wake] },
   { name: 'a refused payment takes no later request along', frames: [{ work: ['badPaymentAndCredit', 'profile'] }, wake] },
+  { name: 'requests around a repeated command of another device share one number', frames: [
+    { work: ['badPaymentAndCredit', 'badApprove', 'badPaymentAndCredit', 'sourceCredit'] }, wake,
+  ] },
   { name: 'a refused opening takes no dispute along', frames: [{ work: ['dispute', 'openStranger'] }, wake] },
   { name: 'work for an Account that prepares its dispute is dropped', frames: [
     { work: ['userCredit', 'dispute'] }, { work: ['sourceCredit'] }, { work: ['hubPay'] }, wake,

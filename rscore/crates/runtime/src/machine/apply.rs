@@ -2290,10 +2290,9 @@ fn flush_deferred_entity_groups(
     Ok(())
 }
 
-fn pending_ends_in_individual_run(pending: &[EntityPendingWork]) -> bool {
-    matches!(pending.last(), Some(EntityPendingWork::LocalBatch { projected, .. })
-        if projected.first().is_some_and(|tx|
-            xln_rscore_entity_kernel::is_individual_entity_command_tx_kind(tx.kind)))
+fn starts_individual_run(run: &[CanonicalEntityTx]) -> bool {
+    run.first()
+        .is_some_and(|tx| xln_rscore_entity_kernel::is_individual_entity_command_tx_kind(tx.kind))
 }
 
 fn admit_deferred_entity_inputs(
@@ -2336,13 +2335,13 @@ fn admit_deferred_entity_inputs(
             &replica.proposer_runtime_seed,
             replica.durable.runtime_id(),
         )?;
-        let append_to_run = pending_ends_in_individual_run(&admission.pending);
         if profile {
             runs += 1;
             before_append += slot.replica.entity_mempool.len();
         }
         let append_started = profile.then(Instant::now);
-        append_entity_pending_work(&mut slot.replica.entity_mempool, admission.pending)?;
+        let append_to_run =
+            append_entity_pending_work(&mut slot.replica.entity_mempool, admission.pending)?;
         if let Some(start) = append_started {
             append_elapsed += start.elapsed();
             after_append += slot.replica.entity_mempool.len();
@@ -2805,12 +2804,13 @@ fn enqueue_scheduled_wake(
     Ok(())
 }
 
+/// Returns whether the queue ends in new individual requests of this seat, which later ones may join.
 pub(super) fn append_entity_pending_work(
     mempool: &mut VecDeque<EntityPendingWork>,
     pending: Vec<EntityPendingWork>,
-) -> Result<(), RuntimeMachineError> {
+) -> Result<bool, RuntimeMachineError> {
     if pending.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
     // Validators may forward one retained AccountInput several times before
     // its Entity frame commits. Compare the complete canonical child input,
@@ -2821,20 +2821,71 @@ pub(super) fn append_entity_pending_work(
         .iter()
         .filter_map(account_input_wire_digest)
         .collect::<BTreeSet<_>>();
+    // TS `mergeEntityCommandTransactions`: the first command with a number wins. It drops the repeat before it
+    // signs, so the requests of this seat around the repeat still share one command.
+    let mut numbers = mempool
+        .iter()
+        .filter_map(command_number)
+        .collect::<BTreeSet<_>>();
+    let mut open_run = false;
+    let mut repeat_dropped = false;
     for work in pending {
         if work.scheduled_wake().is_some() {
             enqueue_scheduled_wake(mempool, work)?;
+            open_run = false;
             continue;
         }
-        let Some(wire) = account_input_wire_digest(&work) else {
-            mempool.push_back(work);
+        if command_number(&work).is_some_and(|number| !numbers.insert(number)) {
+            repeat_dropped = true;
             continue;
+        }
+        if let Some(wire) = account_input_wire_digest(&work)
+            && !seen.insert(wire)
+        {
+            continue;
+        }
+        let work = match (work, mempool.back_mut()) {
+            (
+                EntityPendingWork::LocalBatch { projected, native },
+                Some(EntityPendingWork::LocalBatch {
+                    projected: run,
+                    native: run_native,
+                }),
+            ) if open_run
+                && repeat_dropped
+                && starts_individual_run(run) == starts_individual_run(&projected) =>
+            {
+                run.extend(projected);
+                run_native.extend(native);
+                repeat_dropped = false;
+                continue;
+            }
+            (work, _) => work,
         };
-        if seen.insert(wire) {
-            mempool.push_back(work);
-        }
+        open_run = matches!(work, EntityPendingWork::LocalBatch { .. });
+        repeat_dropped = false;
+        mempool.push_back(work);
     }
-    Ok(())
+    Ok(open_run
+        && matches!(mempool.back(), Some(EntityPendingWork::LocalBatch { projected, .. })
+            if starts_individual_run(projected)))
+}
+
+/// Who signed a command and which of their numbers it takes.
+fn command_number(
+    work: &EntityPendingWork,
+) -> Option<(String, String, String, u64, String, num_bigint::BigInt)> {
+    let EntityPendingWork::Command { command, .. } = work else {
+        return None;
+    };
+    Some((
+        command.entity_id.clone(),
+        command.stack_key.clone(),
+        command.board_hash.clone(),
+        command.board_epoch,
+        command.author_signer_id.clone(),
+        command.nonce.clone(),
+    ))
 }
 
 fn push_pending_entity_input(
@@ -4459,9 +4510,9 @@ fn apply_entity_group(
             return Ok(AppliedEntityGroup::without_frame(slot, None, apply_profile));
         }
     };
-    let append_to_fresh_individual_run = pending_ends_in_individual_run(&group.pending);
     let retained_entity_work = slot.replica.entity_mempool.len();
-    append_entity_pending_work(&mut slot.replica.entity_mempool, group.pending)?;
+    let append_to_fresh_individual_run =
+        append_entity_pending_work(&mut slot.replica.entity_mempool, group.pending)?;
     let mut synthetic_input = None;
     if let Some(scheduled) = group.wake.as_ref().and_then(|wake| wake.scheduled.as_ref()) {
         if !group.recorded_scheduled_wake {
