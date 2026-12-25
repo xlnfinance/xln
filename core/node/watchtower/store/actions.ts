@@ -61,6 +61,17 @@ export const appendActionReceipt = async (
     const latest = await readLatestActionReceipt(context, receipt.lookupKey);
     if (latest?.status === 'skipped' && latest.appointmentSequence === receipt.appointmentSequence) return;
   }
+  // Deduplicate repeated identical no-txHash error receipts for the same
+  // appointment sequence so a persistent RPC/revert error cannot fill disk (09 P1-5).
+  if (receipt.status === 'error' && !receipt.txHash) {
+    const latest = await readLatestActionReceipt(context, receipt.lookupKey);
+    if (
+      latest?.status === 'error'
+      && !latest.txHash
+      && latest.appointmentSequence === receipt.appointmentSequence
+      && latest.error === receipt.error
+    ) return;
+  }
   // Replace a pending tx in place, including a mined transaction that reverted.
   // A separate error row would leave its pending receipt eligible for every sweep.
   const minedError = receipt.status === 'error' && Number(receipt.blockNumber) > 0;
