@@ -6,6 +6,7 @@ import { buildAccountProofBody } from '../../../../protocol/dispute/proof-builde
 import { createSettlementDeltaValue } from '../../../settlement/settlement-projection';
 import { commitDeltaDraft } from '../../delta-utils';
 import { assertSettlementTokenId } from '../../../../protocol/settlement/operations';
+import { INT512_MAX, INT512_MIN, UINT256_MAX } from '../../../../protocol/boundary/integer-ranges';
 
 const normalizedEntityId = (value: unknown): string => String(value ?? '').trim().toLowerCase();
 
@@ -61,10 +62,18 @@ const applyAccountSettledEvent = (account: AccountDraftReplica, event: Jurisdict
   // add_delta / an agreed settlement reserves the row before it can be funded.
   if (!account.state.deltas.has(tokenIdNum)) return;
   const delta = createSettlementDeltaValue(account, tokenIdNum);
+  const nextCollateral = BigInt(collateral);
+  const nextOndelta = BigInt(ondelta);
+  if (nextCollateral < 0n || nextCollateral > UINT256_MAX) {
+    throw new Error(`ACCOUNT_SETTLED_COLLATERAL_OUT_OF_RANGE:${tokenIdNum}:${nextCollateral.toString()}`);
+  }
+  if (nextOndelta < INT512_MIN || nextOndelta > INT512_MAX) {
+    throw new Error(`ACCOUNT_SETTLED_ONDELTA_OUT_OF_RANGE:${tokenIdNum}:${nextOndelta.toString()}`);
+  }
   const previousCollateral = delta.collateral;
   const previousOndelta = delta.ondelta;
-  delta.collateral = BigInt(collateral);
-  delta.ondelta = BigInt(ondelta);
+  delta.collateral = nextCollateral;
+  delta.ondelta = nextOndelta;
   commitDeltaDraft(account.state, delta);
   creditServedRebalance(account, tokenIdNum, delta.collateral - previousCollateral, delta.ondelta - previousOndelta);
 };
