@@ -5,12 +5,19 @@
  * Human-audit importance: 100/100 — these rows are the recovery checkpoint.
  */
 import type { EntityState } from '../../../entity/types';
-import { prepareAccountStorageDelete, prepareAccountStorageLayout } from '../schema/account-layout';
-import { prepareEntityStorageDelete, prepareEntityStorageLayout } from '../schema/entity/layout';
+import {
+  prepareAccountStorageDelete,
+  prepareAccountStorageLayout,
+  type PersistedAccountSnapshot,
+} from '../schema/account-layout';
+import {
+  prepareEntityStorageDelete,
+  prepareEntityStorageLayout,
+  type PersistedEntitySnapshot,
+} from '../schema/entity/layout';
 import { liveKeyForRef } from '../schema/doc-refs';
 import type {
   RuntimeDbLike,
-  StorageAccountDoc,
   StorageDoc,
   StorageDocRef,
 } from '../types';
@@ -18,9 +25,9 @@ import type {
 export type PreparedLiveStateGraph = Readonly<{
   puts: readonly Readonly<{ key: Buffer; value: Buffer }>[];
   dels: readonly Buffer[];
-  accountCachePuts: readonly (readonly [string, StorageAccountDoc])[];
+  accountCachePuts: readonly (readonly [string, PersistedAccountSnapshot])[];
   accountCacheDels: readonly string[];
-  entityCachePuts: readonly (readonly [string, EntityState])[];
+  entityCachePuts: readonly (readonly [string, PersistedEntitySnapshot])[];
   entityCacheDels: readonly string[];
 }>;
 
@@ -37,8 +44,8 @@ export const prepareLiveStateGraph = async (options: {
   puts: readonly StorageDoc[];
   entityStates: readonly EntityState[];
   dels: readonly StorageDocRef[];
-  previousAccounts?: ReadonlyMap<string, StorageAccountDoc>;
-  previousEntities?: ReadonlyMap<string, EntityState>;
+  previousAccounts?: ReadonlyMap<string, PersistedAccountSnapshot>;
+  previousEntities?: ReadonlyMap<string, PersistedEntitySnapshot>;
 }): Promise<PreparedLiveStateGraph> => {
   const effectivePuts = new Map<string, StorageDoc>();
   for (const doc of options.puts) {
@@ -53,9 +60,9 @@ export const prepareLiveStateGraph = async (options: {
 
   const puts: Array<{ key: Buffer; value: Buffer }> = [];
   const dels: Buffer[] = [];
-  const accountCachePuts: Array<readonly [string, StorageAccountDoc]> = [];
+  const accountCachePuts: Array<readonly [string, PersistedAccountSnapshot]> = [];
   const accountCacheDels: string[] = [];
-  const entityCachePuts: Array<readonly [string, EntityState]> = [];
+  const entityCachePuts: Array<readonly [string, PersistedEntitySnapshot]> = [];
   const entityCacheDels: string[] = [];
 
   for (const state of options.entityStates) {
@@ -68,7 +75,7 @@ export const prepareLiveStateGraph = async (options: {
     );
     puts.push(...layout.puts);
     dels.push(...layout.dels);
-    entityCachePuts.push([entityId, state]);
+    entityCachePuts.push([entityId, layout.snapshot]);
   }
 
   for (const doc of effectivePuts.values()) {
@@ -86,7 +93,7 @@ export const prepareLiveStateGraph = async (options: {
     );
     puts.push(...layout.puts);
     dels.push(...layout.dels);
-    accountCachePuts.push([cacheKey, doc.value]);
+    accountCachePuts.push([cacheKey, layout.snapshot]);
   }
 
   for (const ref of effectiveDels.values()) {

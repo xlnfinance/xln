@@ -8,9 +8,16 @@ import { assertCertifiedRegistrationEvidenceStore } from '../../../jurisdiction/
 import { restoreJPrefixRound } from '../../../jurisdiction/machine/history/j-prefix-consensus';
 import { isRestoredLockValid } from '../../../entity/consensus/authority/board-activation';
 import type { EntityState } from '../../../entity/types';
-import type { AccountReplica } from '../../../types/account';
 import type { BookState } from '../../../books/swap/core';
 import type { RuntimeReplica } from '../../../runtime/types';
+import {
+  snapshotAccountStorageManifest,
+  type PersistedAccountSnapshot,
+} from '../schema/account-layout';
+import {
+  snapshotEntityStorageManifest,
+  type PersistedEntitySnapshot,
+} from '../schema/entity/layout';
 import {
   applyCertifiedEntityHeadPlan,
   buildCertifiedEntityHeadPlan,
@@ -127,14 +134,17 @@ const installPersistedEntityReplicas = async (
  * every path that installs or replaces that graph seeds it with these roots.
  */
 export const seedPersistedStorageRoots = (env: RuntimeReplica, states: Iterable<EntityState>): void => {
-  const entities = new Map<string, EntityState>();
-  const accounts = new Map<string, AccountReplica>();
+  const entities = new Map<string, PersistedEntitySnapshot>();
+  const accounts = new Map<string, PersistedAccountSnapshot>();
   const books = new Map<string, BookState>();
   for (const state of states) {
     const entityId = state.entityId.toLowerCase();
-    entities.set(entityId, state);
+    entities.set(entityId, snapshotEntityStorageManifest(entityId, state));
     for (const [counterpartyId, account] of state.accounts) {
-      accounts.set(`${entityId}\u0000${counterpartyId.toLowerCase()}`, account);
+      accounts.set(
+        `${entityId}\u0000${counterpartyId.toLowerCase()}`,
+        snapshotAccountStorageManifest(entityId, counterpartyId, account),
+      );
     }
     for (const [pairId, book] of state.orderbookExt?.books ?? []) books.set(`${entityId}\u0000${pairId}`, book);
   }

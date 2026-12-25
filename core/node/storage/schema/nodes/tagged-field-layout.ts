@@ -29,6 +29,13 @@ type TaggedFieldDescriptor = Readonly<{
   chunkCount: number;
 }>;
 
+/** Compact prior-state entry retained in RAM for O(dirty-field) deletions without re-encoding. */
+export type TaggedFieldManifestEntry = Readonly<{
+  tag: number;
+  valueHash: string;
+  chunkCount: number;
+}>;
+
 type TaggedField = Readonly<{ descriptor: TaggedFieldDescriptor; rows: readonly RadixStorageRow[] }>;
 
 export type TaggedLayoutChanges = Readonly<{
@@ -36,6 +43,14 @@ export type TaggedLayoutChanges = Readonly<{
   puts: readonly RadixStorageRow[];
   dels: readonly Buffer[];
 }>;
+
+export const taggedFieldManifest = (fields: readonly TaggedField[]): readonly TaggedFieldManifestEntry[] =>
+  fields.map(({ descriptor: { tag, valueHash, chunkCount } }) => ({ tag, valueHash, chunkCount }));
+
+const priorFieldRowKeys = (keys: FieldKeys, { tag, chunkCount }: TaggedFieldManifestEntry): Buffer[] =>
+  chunkCount === 0
+    ? [keys.field(tag)]
+    : Array.from({ length: chunkCount }, (_, index) => keys.chunk(tag, index));
 
 /** Zero chunks means that the value is stored whole under its field key. */
 const chunkCountFor = (byteLength: number): number =>
@@ -63,11 +78,16 @@ export const taggedLayoutChanges = (options: Readonly<{
   version: Readonly<Record<string, number>>;
   rootKey: Buffer;
   fields: readonly TaggedField[];
-  priorFields: readonly TaggedField[];
+  priorFields?: readonly TaggedField[];
+  priorManifest?: readonly TaggedFieldManifestEntry[];
+  priorKeys?: FieldKeys;
   trees: readonly OwnedTreeDescriptor<string>[];
   treeChanges: Readonly<{ puts: readonly RadixStorageRow[]; dels: readonly Buffer[] }>;
 }>): TaggedLayoutChanges => {
-  const { fields, priorFields, treeChanges } = options;
+  const { fields, priorFields = [], priorManifest, priorKeys, treeChanges } = options;
+  if (priorManifest && !priorKeys) {
+    throw new Error(`STORAGE_${options.label}_PRIOR_KEYS_REQUIRED`);
+  }
   const rootValue = encodeBuffer({
     ...options.version,
     fields: fields.map(field => field.descriptor),
@@ -76,19 +96,24 @@ export const taggedLayoutChanges = (options: Readonly<{
   if (rootValue.byteLength >= MAX_STORAGE_TREE_ROW_BYTES) {
     throw new Error(`STORAGE_${options.label}_MANIFEST_TOO_LARGE:${rootValue.byteLength}`);
   }
-  const priorHash = new Map(priorFields.map(({ descriptor }) => [descriptor.tag, descriptor.valueHash]));
+  const priorEntries: readonly TaggedFieldManifestEntry[] = priorManifest ?? taggedFieldManifest(priorFields);
+  const priorHash = new Map(priorEntries.map(entry => [entry.tag, entry.valueHash]));
   const nextTags = new Set(fields.map(field => field.descriptor.tag));
   const changed = fields.filter(({ descriptor }) => priorHash.get(descriptor.tag) !== descriptor.valueHash);
   const changedTags = new Set(changed.map(field => field.descriptor.tag));
   const written = new Set(changed.flatMap(field => field.rows.map(row => row.key.toString('hex'))));
+  const obsoleteKeys = priorManifest && priorKeys
+    ? priorManifest
+        .filter(({ tag }) => !nextTags.has(tag) || changedTags.has(tag))
+        .flatMap(entry => priorFieldRowKeys(priorKeys, entry))
+    : priorFields
+        .filter(({ descriptor: { tag } }) => !nextTags.has(tag) || changedTags.has(tag))
+        .flatMap(field => field.rows.map(row => row.key));
   return {
     rootValue,
     puts: [{ key: options.rootKey, value: rootValue }, ...changed.flatMap(field => field.rows), ...treeChanges.puts],
     dels: [
-      ...priorFields
-        .filter(({ descriptor: { tag } }) => !nextTags.has(tag) || changedTags.has(tag))
-        .flatMap(field => field.rows.map(row => row.key))
-        .filter(key => !written.has(key.toString('hex'))),
+      ...obsoleteKeys.filter(key => !written.has(key.toString('hex'))),
       ...treeChanges.dels,
     ],
   };

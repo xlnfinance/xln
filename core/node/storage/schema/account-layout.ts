@@ -15,7 +15,9 @@ import {
 } from './account-field-tags';
 import {
   ACCOUNT_STATE_MAP_NAMESPACES,
+  type AccountStateMapKey,
   type AccountStateMapNamespace,
+  type PersistentAccountStateMap,
 } from '../../../account/state/persistent-state-map';
 import { accountTreeCodec, accountTreeFromReplica } from './account-graph-codec';
 import { validateStorageAccountDocValue } from './schema-state-docs';
@@ -31,10 +33,28 @@ import {
   readTaggedManifest,
   encodeTaggedField,
   readTaggedField,
+  taggedFieldManifest,
   taggedLayoutChanges,
   taggedLayoutKeys,
+  type TaggedFieldManifestEntry,
   type TaggedLayoutChanges,
 } from './nodes/tagged-field-layout';
+
+type AccountTree = PersistentAccountStateMap<AccountStateMapKey, unknown>;
+
+/**
+ * Compact persisted baseline for one Account: scalar field hashes/chunk counts
+ * plus only the persistent Patricia map roots needed by `nodeChangesSince`.
+ * Never retain the full `AccountReplica` envelope in the storage diff cache.
+ */
+export type PersistedAccountSnapshot = Readonly<{
+  fields: readonly TaggedFieldManifestEntry[];
+  trees: Readonly<Partial<Record<AccountStateMapNamespace, AccountTree>>>;
+}>;
+
+export type AccountLayoutChanges = TaggedLayoutChanges & Readonly<{
+  snapshot: PersistedAccountSnapshot;
+}>;
 
 const LAYOUT = { label: 'ACCOUNT', version: { version: 4 } } as const;
 
@@ -104,24 +124,60 @@ export const decodeAccountGraphManifest = (value: Buffer) => readTaggedManifest(
   namespaces: ACCOUNT_STATE_MAP_NAMESPACES,
 });
 
+const accountTreesSnapshot = (doc: StorageAccountDoc): Readonly<Partial<Record<AccountStateMapNamespace, AccountTree>>> => {
+  const trees: Partial<Record<AccountStateMapNamespace, AccountTree>> = {};
+  for (const namespace of ACCOUNT_STATE_MAP_NAMESPACES) {
+    const tree = accountTreeFromReplica(doc, namespace);
+    if (tree !== undefined) trees[namespace] = tree;
+  }
+  return trees;
+};
+
+const isPersistedAccountSnapshot = (
+  value: PersistedAccountSnapshot | StorageAccountDoc,
+): value is PersistedAccountSnapshot => !('state' in value);
+
+export const snapshotAccountStorageManifest = (
+  entityId: string,
+  counterpartyId: string,
+  doc: StorageAccountDoc,
+): PersistedAccountSnapshot => ({
+  fields: taggedFieldManifest(encodedAccountFields(entityId, counterpartyId, doc)),
+  trees: accountTreesSnapshot(doc),
+});
+
 export const prepareAccountStorageLayout = (
   entityId: string,
   counterpartyId: string,
   rootKey: Buffer,
   doc: StorageAccountDoc,
-  previous?: StorageAccountDoc,
-): TaggedLayoutChanges => taggedLayoutChanges({
-  ...LAYOUT,
-  rootKey,
-  fields: encodedAccountFields(entityId, counterpartyId, doc),
-  priorFields: previous ? encodedAccountFields(entityId, counterpartyId, previous) : [],
-  trees: accountTreeCodec.descriptors(namespace => accountTreeFromReplica(doc, namespace)),
-  treeChanges: accountTreeCodec.changes(
-    [entityId, counterpartyId],
-    namespace => accountTreeFromReplica(doc, namespace),
-    previous && (namespace => accountTreeFromReplica(previous, namespace)),
-  ),
-});
+  previous?: PersistedAccountSnapshot | StorageAccountDoc,
+): AccountLayoutChanges => {
+  const fields = encodedAccountFields(entityId, counterpartyId, doc);
+  const snapshot: PersistedAccountSnapshot = {
+    fields: taggedFieldManifest(fields),
+    trees: accountTreesSnapshot(doc),
+  };
+  const prior = previous === undefined
+    ? undefined
+    : isPersistedAccountSnapshot(previous)
+      ? previous
+      : snapshotAccountStorageManifest(entityId, counterpartyId, previous);
+  const layout = taggedLayoutChanges({
+    ...LAYOUT,
+    rootKey,
+    fields,
+    priorManifest: prior?.fields ?? [],
+    priorKeys: fieldKeys(entityId, counterpartyId),
+    trees: accountTreeCodec.descriptors(namespace => snapshot.trees[namespace]),
+    treeChanges: accountTreeCodec.changes(
+      [entityId, counterpartyId],
+      namespace => snapshot.trees[namespace],
+      prior && (namespace => prior.trees[namespace]),
+    ),
+  });
+  return { ...layout, snapshot };
+};
 
 export const prepareAccountStorageDelete = (
   db: RuntimeDbLike,

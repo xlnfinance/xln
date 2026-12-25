@@ -2,7 +2,7 @@ import type { EvmFeeEvidence } from './j-submit/evm/evm-fees';
 import type { TronExpiryEvidence } from '../jurisdiction/adapter/operations/tron-authority';
 import type { Level } from 'level';
 import type { RuntimeP2P } from '../node/network/p2p/p2p';
-import type { AccountReplica, RuntimeOverlayRecord } from '../types/account';
+import type { RuntimeOverlayRecord } from '../types/account';
 import type { FrameLogEntry, LogCategory } from '../types/logging';
 import type {
   EvmFeeAuthorization,
@@ -37,9 +37,9 @@ import type { RuntimeP2PConfig } from './envelope/p2p-types';
 import type { RevealCarrier } from './registration/reveal-carrier';
 import type { BookState } from '../books/swap/core';
 
-import type {
-  RuntimeSecurityIncident,
-} from '../protocol/errors/security-incident';
+import type { RuntimeSecurityIncident } from '../protocol/errors/security-incident';
+import type { PersistedAccountSnapshot } from '../node/storage/schema/account-layout';
+import type { PersistedEntitySnapshot } from '../node/storage/schema/entity/layout';
 
 export interface RuntimeInput {
   runtimeTxs: RuntimeTx[];
@@ -653,12 +653,15 @@ interface RuntimeInfrastructure {
   /** Last physically committed Book roots; identity enables O(dirty-path) storage diffs. */
   storagePersistedBooks?: Map<string, BookState>;
   /**
-   * Last physically committed Account roots. Values are immutable committed
-   * replicas; the cache itself changes only after the atomic storage batch.
+   * Compact field-hash manifests plus persistent Patricia map handles for the
+   * last physically committed Accounts. Never pin full AccountReplica objects.
    */
-  storagePersistedAccounts?: Map<string, AccountReplica>;
-  /** Last materialized Entity roots; retained only to emit O(dirty-path) graph deltas. */
-  storagePersistedEntities?: Map<string, EntityState>;
+  storagePersistedAccounts?: Map<string, PersistedAccountSnapshot>;
+  /**
+   * Compact field-hash manifests plus persistent collection handles for the
+   * last materialized Entities. Excludes accounts, orderbookExt, and scalars.
+   */
+  storagePersistedEntities?: Map<string, PersistedEntitySnapshot>;
   /** Last materialized auxiliary path-tree fingerprint and WAL DB handle identity. */
   storageAuxiliaryRootsState?: Readonly<{ walDb: unknown; fingerprint: string }>;
   /** Content-addressed board nodes. Authority is the root in EntityState. */
