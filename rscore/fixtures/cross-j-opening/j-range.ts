@@ -92,7 +92,8 @@ export const FROZEN_BURST: Case = { name: 'old frames of an Account that froze e
   { work: ['sourceCredit'] }, { work: ['reply'] }, { work: ['sourceCredit'] }, { work: ['reply'] }, { work: ['dispute', 'oldFrames', 'profile'] },
 ] };
 
-const CASES: readonly Case[] = [
+/** What the Hub does with honest work: due J ranges, waiting payments, repeats and disputes. */
+const OWN_WORK: readonly Case[] = [
   { name: 'a header alone is no range before certification', frames: [{ scans: { source: 'header', target: 'header' }, ...open }] },
   { name: 'the ordinary frame takes its event', frames: [{ scans: { source: 'event' }, ...open }] },
   { name: 'the sibling command takes the event of its Hub', frames: [{ scans: { target: 'event' }, ...open }] },
@@ -125,33 +126,15 @@ const CASES: readonly Case[] = [
   { name: 'a reply to an Account that froze earlier in the frame is refused', frames: [
     { work: ['sourceCredit'] }, { work: ['reply'] }, { work: ['propose'] }, { work: ['dispute', 'reply'] },
   ] },
-  { name: 'a frame that its Hub refuses beforehand is dropped from an Account that froze earlier', frames: [
-    { work: ['sourceCredit'] }, { work: ['reply'] }, { work: ['propose'] }, { work: ['dispute', 'forgedSavings'] }, wake,
-  ] },
-  { name: 'a frame that its Hub refuses beforehand is dropped from an Account that is frozen', frames: [
-    { work: ['sourceCredit'] }, { work: ['reply'] }, { work: ['dispute'] }, { work: ['forgedSavings'] },
-  ] },
-  { name: 'a frame that its Hub refuses beforehand is refused beside honest work', frames: [{ work: ['forgedSavings', 'sourceCredit'] }] },
   { name: 'a due settlement goes before the cancel of an offer', frames: [
     { work: ['openBook'] }, { work: ['userOffer'] }, { work: ['reply', 'proposeAndSubmit'] }, { work: ['reply'] }, { work: ['userApproveAndCancel'] },
   ] },
   { name: 'a payment deadline counts the chain of its own Hub', certified: true, targetHeight: 1_000_000, frames: [{ scans: { source: 'base', target: 'base' }, work: ['credit'] }, { work: ['userPay'] }] },
   { name: 'a payment is forwarded', throughSource: 'open', frames: [{ work: ['userPayThrough'] }] },
   { name: 'a reveal on chain marks its payment', frames: [{ work: ['userPay'] }, { scans: { source: 'reveal' }, work: ['profile'] }] },
-  { name: 'a forged payment frame is refused beside honest work', frames: [{ work: ['forgedLock', 'sourceCredit'] }, { work: ['reply'] }] },
-  { name: 'nine forged frames of one peer leave in one flush', frames: [{ work: ['forgedNine'] }, wake] },
   { name: 'an ACK and the next frame of one Account', frames: [{ work: ['sourceCredit'] }, { work: ['reply', 'userCredit'] }] },
-  { name: 'an ACK and the next frame before forged ones', frames: [{ work: ['sourceCredit'] }, { work: ['reply', 'userCredit', 'forgedLater'] }] },
-  { name: 'an ACK and the next frame after forged ones', frames: [{ work: ['sourceCredit'] }, { work: ['forgedBurst', 'forgedRivals', 'reply', 'userCredit'] }] },
-  { name: 'forged frames between an ACK and the next frame', frames: [{ work: ['sourceCredit'] }, { work: ['reply', 'forgedRivals', 'forgedLater', 'userCredit'] }] },
   { name: 'a payment through the Hub to somebody without an Account there', frames: [{ work: ['userPayThrough'] }] },
   { name: 'a payment through the Hub, then honest work', throughSource: 'open', frames: [{ work: ['userPayThrough'] }, { work: ['sourceCredit'] }] },
-  { name: 'a cancel that must wait for the recipient, beside a forged payment', throughSource: 'open', frames: [{ work: ['userPayThrough'] }, { work: ['forgedCancelAndPayment', 'sourceCredit'] }] },
-  { name: 'a burst of forged frames is refused beside honest work', frames: [{ work: ['forgedBurst', 'sourceCredit'] }, { work: ['reply'] }] },
-  { name: 'two contradictory payment frames are refused beside honest work', frames: [{ work: ['contradictoryLocks', 'sourceCredit'] }, { work: ['reply'] }] },
-  { name: 'a refused frame without a payment leaves the record of one with a payment alone', frames: [{ work: ['forgedLockAndPayment'] }, { work: ['sourceCredit'] }] },
-  { name: 'a signed payment that cannot start leaves before a forged frame', frames: [{ work: ['badPaymentAndCredit', 'forgedSavings'] }, { work: ['sourceCredit'] }] },
-  { name: 'forged frames leave before a command with a used number', frames: [{ work: ['oldAck', 'badPaymentAndCredit', 'copiedAck', 'forgedLockAndPayment'] }, { work: ['sourceCredit'] }] },
   { name: 'a dispute over an open payment wakes its Hub', frames: [{ work: ['userPay'] }, { work: ['dispute'] }] },
   { name: 'a refused payment command takes the next command of its author along', frames: [{ work: ['badPaymentAndCredit'] }, { work: ['sourceCredit'] }] },
   { name: 'two closes stay paired when one Account was busy for the first', twoOrders: true, frames: [
@@ -164,6 +147,47 @@ const CASES: readonly Case[] = [
   ...(['closed', 'without the token'] as const).map((throughSource): Case => ({
     name: `a payment through the Hub to an Account that is ${throughSource}`, throughSource, frames: [{ work: ['userPayThrough'] }, { work: ['sourceCredit'] }],
   })),
+  // The queue goes nowhere after the freeze, so nothing else carries the ACK.
+  { name: 'an owed ACK leaves although a dispute empties the queue', frames: [{ work: ['userPay', 'sourceCredit', 'dispute'] }, wake] },
+  // A refused request keeps no number, so the one behind it still fits.
+  { name: 'a refused opening takes no later request along', frames: [{ work: ['openStranger', 'profile'] }, wake] },
+  { name: 'a refused payment takes no later request along', frames: [{ work: ['badPaymentAndCredit', 'profile'] }, wake] },
+  { name: 'a refused opening takes no dispute along', frames: [{ work: ['dispute', 'openStranger'] }, wake] },
+  { name: 'work for an Account that prepares its dispute is dropped', frames: [
+    { work: ['userCredit', 'dispute'] }, { work: ['sourceCredit'] }, { work: ['hubPay'] }, wake,
+  ] },
+  { name: 'a dispute empties the queue of its Account for the work before and after it in the frame', frames: [
+    { work: ['userCredit'] }, { work: ['sourceCredit', 'dispute', 'sourceCredit', 'hubPay'] }, wake,
+  ] },
+  { name: 'a signed settlement beats an ordinary frame of the same height', rightHub: true, frames: [
+    { work: ['propose'] }, { work: ['reply'] }, { work: ['sourceCredit'] }, { work: ['userApprove'] }, { work: ['reply'] }, { work: ['resend'] }, { work: ['reply'] }, wake,
+  ] },
+  { name: 'two signatures of one settlement meet at the same height', rightHub: true, frames: [
+    { work: ['propose'] }, { work: ['reply'] }, { work: ['approve'] }, { work: ['userApprove'] }, { work: ['reply'] }, { work: ['reply'] }, wake,
+  ] },
+  { name: 'an approval waits for a proposal in flight', frames: [{ work: ['propose'] }, { work: ['reply'] }, { work: ['sourceCredit'] }, { work: ['approve'] }, { work: ['reply'] }] },
+];
+
+/** What a peer can send wrongly. */
+const PEER_INPUTS: readonly Case[] = [
+  { name: 'a frame that its Hub refuses beforehand is dropped from an Account that froze earlier', frames: [
+    { work: ['sourceCredit'] }, { work: ['reply'] }, { work: ['propose'] }, { work: ['dispute', 'forgedSavings'] }, wake,
+  ] },
+  { name: 'a frame that its Hub refuses beforehand is dropped from an Account that is frozen', frames: [
+    { work: ['sourceCredit'] }, { work: ['reply'] }, { work: ['dispute'] }, { work: ['forgedSavings'] },
+  ] },
+  { name: 'a frame that its Hub refuses beforehand is refused beside honest work', frames: [{ work: ['forgedSavings', 'sourceCredit'] }] },
+  { name: 'a forged payment frame is refused beside honest work', frames: [{ work: ['forgedLock', 'sourceCredit'] }, { work: ['reply'] }] },
+  { name: 'nine forged frames of one peer leave in one flush', frames: [{ work: ['forgedNine'] }, wake] },
+  { name: 'an ACK and the next frame before forged ones', frames: [{ work: ['sourceCredit'] }, { work: ['reply', 'userCredit', 'forgedLater'] }] },
+  { name: 'an ACK and the next frame after forged ones', frames: [{ work: ['sourceCredit'] }, { work: ['forgedBurst', 'forgedRivals', 'reply', 'userCredit'] }] },
+  { name: 'forged frames between an ACK and the next frame', frames: [{ work: ['sourceCredit'] }, { work: ['reply', 'forgedRivals', 'forgedLater', 'userCredit'] }] },
+  { name: 'a cancel that must wait for the recipient, beside a forged payment', throughSource: 'open', frames: [{ work: ['userPayThrough'] }, { work: ['forgedCancelAndPayment', 'sourceCredit'] }] },
+  { name: 'a burst of forged frames is refused beside honest work', frames: [{ work: ['forgedBurst', 'sourceCredit'] }, { work: ['reply'] }] },
+  { name: 'two contradictory payment frames are refused beside honest work', frames: [{ work: ['contradictoryLocks', 'sourceCredit'] }, { work: ['reply'] }] },
+  { name: 'a refused frame without a payment leaves the record of one with a payment alone', frames: [{ work: ['forgedLockAndPayment'] }, { work: ['sourceCredit'] }] },
+  { name: 'a signed payment that cannot start leaves before a forged frame', frames: [{ work: ['badPaymentAndCredit', 'forgedSavings'] }, { work: ['sourceCredit'] }] },
+  { name: 'forged frames leave before a command with a used number', frames: [{ work: ['oldAck', 'badPaymentAndCredit', 'copiedAck', 'forgedLockAndPayment'] }, { work: ['sourceCredit'] }] },
   FROZEN_BURST,
   { name: 'forged frames leave before the frames of an Account that froze', frames: [
     { work: ['sourceCredit'] }, { work: ['reply'] }, { work: ['sourceCredit'] }, { work: ['reply'] },
@@ -174,12 +198,6 @@ const CASES: readonly Case[] = [
   ] },
   { name: 'payments with impossible terms are refused beside honest work', frames: [{ work: ['impossibleLocks', 'contradictoryLocks', 'sourceCredit'] }, { work: ['reply'] }] },
   { name: 'contradicting payments copy the hashlock of an honest one', frames: [{ work: ['copiedHashlock', 'userPay'] }] },
-  // The queue goes nowhere after the freeze, so nothing else carries the ACK.
-  { name: 'an owed ACK leaves although a dispute empties the queue', frames: [{ work: ['userPay', 'sourceCredit', 'dispute'] }, wake] },
-  // A refused request keeps no number, so the one behind it still fits.
-  { name: 'a refused opening takes no later request along', frames: [{ work: ['openStranger', 'profile'] }, wake] },
-  { name: 'a refused payment takes no later request along', frames: [{ work: ['badPaymentAndCredit', 'profile'] }, wake] },
-  { name: 'a refused opening takes no dispute along', frames: [{ work: ['dispute', 'openStranger'] }, wake] },
   { name: 'forged frames leave before a command that fails', frames: [{ work: ['badApprove', 'forgedLock', 'forgedNine'] }, wake] },
   { name: 'an ACK stays when the frame beside it is forged', frames: [{ work: ['sourceCredit'] }, { work: ['replyWithForged', 'forgedRivals'] }] },
   LOST_ACK,
@@ -199,27 +217,14 @@ const CASES: readonly Case[] = [
   { name: 'a signed frame freezes its Account before the later ones', frames: [
     { work: ['sourceCredit'] }, { work: ['reply'] }, { work: ['signedBadRoot', 'forgedSavings', 'forgedNine', 'oldFrames', 'profile'] }, { work: ['forgedNine'] },
   ] },
-  { name: 'work for an Account that prepares its dispute is dropped', frames: [
-    { work: ['userCredit', 'dispute'] }, { work: ['sourceCredit'] }, { work: ['hubPay'] }, wake,
-  ] },
-  { name: 'a dispute empties the queue of its Account for the work before and after it in the frame', frames: [
-    { work: ['userCredit'] }, { work: ['sourceCredit', 'dispute', 'sourceCredit', 'hubPay'] }, wake,
-  ] },
   { name: 'work for an Account whose dispute started is dropped', frames: [
     { work: ['sourceCredit'] }, { work: ['reply'] }, { work: ['signedBadRoot'] }, { work: ['sourceCredit'] }, { work: ['hubPay', 'profile'] }, wake,
-  ] },
-  { name: 'a signed settlement beats an ordinary frame of the same height', rightHub: true, frames: [
-    { work: ['propose'] }, { work: ['reply'] }, { work: ['sourceCredit'] }, { work: ['userApprove'] }, { work: ['reply'] }, { work: ['resend'] }, { work: ['reply'] }, wake,
-  ] },
-  { name: 'two signatures of one settlement meet at the same height', rightHub: true, frames: [
-    { work: ['propose'] }, { work: ['reply'] }, { work: ['approve'] }, { work: ['userApprove'] }, { work: ['reply'] }, { work: ['reply'] }, wake,
   ] },
   ...(['userApproveBelow', 'userApproveAbove'] as const).map((approval): Case => ({
     name: `a settlement with a wrong number does not beat a frame of the same height: ${approval}`, rightHub: true, frames: [
       { work: ['propose'] }, { work: ['reply'] }, { work: ['sourceCredit'] }, { work: [approval] }, { work: ['resend'] }, wake,
     ],
   })),
-  { name: 'an approval waits for a proposal in flight', frames: [{ work: ['propose'] }, { work: ['reply'] }, { work: ['sourceCredit'] }, { work: ['approve'] }, { work: ['reply'] }] },
 ];
 
 const word = (text: string): string => hexlify(toUtf8Bytes(text.padEnd(32, '.')));
@@ -691,14 +696,17 @@ export const runCase = async (row: Case, watch?: (hub: FixtureRuntime) => () => 
   return { name: row.name, setup, frames };
 };
 
-/** A due J range against the work that one Runtime frame derives: sibling commands and Account-only frames. */
-export const executeJRangeVector = async () => {
+const execute = async (canonicalSource: string, rows: readonly Case[]) => {
   const setups: Awaited<ReturnType<typeof runCase>>['setup'][] = [];
   const cases = [];
-  for (const row of CASES) {
+  for (const row of rows) {
     const { setup, ...executed } = await runCase(row);
     const known = setups.findIndex(candidate => safeStringify(candidate) === safeStringify(setup));
     cases.push({ ...executed, setup: known < 0 ? setups.push(setup) - 1 : known });
   }
-  return { version: 1, canonicalSource: 'TypeScript Runtime: due J range and derived local work', setups, cases };
+  return { version: 1, canonicalSource, setups, cases };
 };
+
+/** A due J range against the work that one Runtime frame derives: sibling commands and Account-only frames. */
+export const executeJRangeVector = () => execute('TypeScript Runtime: due J range and derived local work', OWN_WORK);
+export const executePeerInputVector = () => execute('TypeScript Runtime: hostile, lost and repeated peer inputs', PEER_INPUTS);

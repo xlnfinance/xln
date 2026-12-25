@@ -78,6 +78,7 @@ const CROSS_J_OPENING_LIFECYCLE_EVIDENCE = [
   'rscore/fixtures/cross-j-opening/lifecycle-v1.json',
   'rscore/fixtures/cross-j-opening/contested-v1.json',
   'rscore/fixtures/cross-j-opening/j-range-v1.json',
+  'rscore/fixtures/cross-j-opening/peer-inputs-v1.json',
 ] as const;
 const CROSS_J_ENTITY_KINDS_EVIDENCE = [
   'core/__tests__/rscore/parity/cross-j-opening-lifecycle.test.ts',

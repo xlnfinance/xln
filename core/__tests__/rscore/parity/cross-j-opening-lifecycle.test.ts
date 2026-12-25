@@ -7,7 +7,7 @@ import {
   executeCrossJContestedOpeningVector,
   executeCrossJOpeningLifecycleVector,
 } from '../../../../rscore/fixtures/cross-j-opening/lifecycle';
-import { executeJRangeVector } from '../../../../rscore/fixtures/cross-j-opening/j-range';
+import { executeJRangeVector, executePeerInputVector } from '../../../../rscore/fixtures/cross-j-opening/j-range';
 import { executeCrossJEntityKindsGroupD } from '../../../../rscore/fixtures/cross-j-entity-kinds/group-d';
 import { executeCrossJRefusals } from '../../../../rscore/fixtures/cross-j-entity-kinds/refusals';
 
@@ -33,12 +33,15 @@ test('two orders with room for one open exactly one on both Hubs', async () => {
   expect(actual.cases.every(row => row.frames[0]!.outbox.count === 2)).toBe(true);
 }, 15_000);
 
-test('derived work and due J ranges take the stored frames', async () => {
-  const actual = await executeJRangeVector();
-  expect(`${safeStringify(actual, 2)}\n`).toBe(fixture('j-range-v1.json'));
+test('derived work, due J ranges and hostile inputs take the stored frames', async () => {
+  const own = await executeJRangeVector();
+  expect(`${safeStringify(own, 2)}\n`).toBe(fixture('j-range-v1.json'));
+  const peers = await executePeerInputVector();
+  expect(`${safeStringify(peers, 2)}\n`).toBe(fixture('peer-inputs-v1.json'));
+  const cases = [...own.cases, ...peers.cases];
   // Forged frames leave no byte behind: the honest work commits the frame that it commits alone.
   const committed = (name: string, frame = 0) => {
-    const { entityFrames, canonicalRuntimeStateHash, outbox } = actual.cases.find(row => row.name === name)!.frames[frame]!;
+    const { entityFrames, canonicalRuntimeStateHash, outbox } = cases.find(row => row.name === name)!.frames[frame]!;
     return { entityFrames, canonicalRuntimeStateHash, outbox };
   };
   expect(committed('a burst of forged frames is refused beside honest work')).toEqual(committed('a lost frame is sent again'));

@@ -3,7 +3,7 @@ import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 
-import { createTestEntityImportRuntimeTx } from '../../../qa/entity-creation-fixture';
+import { createTestEntityImportRuntimeTx } from '../../../../qa/entity-creation-fixture';
 import {
   closeInfraDb,
   closeRuntimeDb,
@@ -12,15 +12,15 @@ import {
   getRuntimeWalDb,
   loadEnvFromDB,
   processRuntime,
-} from '../../../runtime.ts';
-import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../../account/crypto';
-import { generateLazyEntityId } from '../../../entity/factory';
-import { createTestJReplica } from '../../helpers/j-replica';
-import { readStorageFrameRecord, readStorageHead } from '../../../node/storage';
-import { readEntityFrameEventMessages } from '../../../entity/frame-events';
-import { safeStringify } from '../../../protocol/serialization';
-import type { EntityTx } from '../../../types/entity-tx';
-import type { RuntimeReplica } from '../../../runtime/types';
+} from '../../../../runtime.ts';
+import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../../../account/crypto';
+import { generateLazyEntityId } from '../../../../entity/factory';
+import { createTestJReplica } from '../../../helpers/j-replica';
+import { readStorageFrameRecord, readStorageHead } from '../../../../node/storage';
+import { readEntityFrameEventMessages } from '../../../../entity/frame-events';
+import { safeStringify } from '../../../../protocol/serialization';
+import type { EntityTx } from '../../../../types/entity-tx';
+import type { RuntimeReplica } from '../../../../runtime/types';
 
 const cleanupRuntimeStorage = (dbRoot: string, runtimeId: string): void => {
   const namespacePath = join(dbRoot, runtimeId);

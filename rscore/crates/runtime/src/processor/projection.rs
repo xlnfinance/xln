@@ -1588,16 +1588,18 @@ mod settlement_rejection_tests {
     /// already has work, which this engine then also wakes for.
     #[test]
     fn derived_work_and_due_j_ranges_match_typescript() {
-        let fixture: Value = serde_json::from_str(include_str!(
-            "../../../../fixtures/cross-j-opening/j-range-v1.json"
-        ))
-        .unwrap();
-        for case in fixture["cases"].as_array().unwrap() {
-            let setup = &fixture["setups"][case["setup"].as_u64().unwrap() as usize];
-            derived_work_case(case, setup, true);
-            let hubs = &setup["initial"]["hub"]["entities"];
-            if hubs[0]["accounts"][0].get("mempool").is_none() {
-                derived_work_case(case, setup, false);
+        for fixture in [
+            include_str!("../../../../fixtures/cross-j-opening/j-range-v1.json"),
+            include_str!("../../../../fixtures/cross-j-opening/peer-inputs-v1.json"),
+        ] {
+            let fixture: Value = serde_json::from_str(fixture).unwrap();
+            for case in fixture["cases"].as_array().unwrap() {
+                let setup = &fixture["setups"][case["setup"].as_u64().unwrap() as usize];
+                derived_work_case(case, setup, true);
+                let hubs = &setup["initial"]["hub"]["entities"];
+                if hubs[0]["accounts"][0].get("mempool").is_none() {
+                    derived_work_case(case, setup, false);
+                }
             }
         }
     }
