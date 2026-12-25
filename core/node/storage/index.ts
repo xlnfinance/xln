@@ -1199,7 +1199,8 @@ const buildStorageRuntimeFrame = (
   };
 };
 
-const WAL_SYNC_ENABLED = process.env['XLN_STORAGE_WAL_SYNC'] !== '0';
+const rawWalSync = String(process.env['XLN_STORAGE_WAL_SYNC'] ?? '').trim().toLowerCase();
+const WAL_SYNC_ENABLED = !['0', 'false', 'off', 'no'].includes(rawWalSync);
 
 /** Stage durations become op-counters so a load run can split save time. */
 const countStorageStages = (

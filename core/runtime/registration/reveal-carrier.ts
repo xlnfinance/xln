@@ -474,8 +474,20 @@ const look = async (
   slot: DueSlot,
   nowSeconds: number,
 ): Promise<{ until: number; unread?: string | undefined; preWindow?: boolean; error?: unknown }> => {
-  const sourceAdapter = requireLiveStack(env, slot.source);
-  const targetAdapter = requireLiveStack(env, slot.target);
+  let sourceAdapter: JAdapter;
+  let targetAdapter: JAdapter;
+  try {
+    sourceAdapter = requireLiveStack(env, slot.source);
+    targetAdapter = requireLiveStack(env, slot.target);
+  } catch (error) {
+    if (nowSeconds <= slot.earliestSlotWindowEnd) {
+      const unread = truncateSubmitFailureMessage(
+        `REVEAL_CARRIER_PREWINDOW_ADAPTER_UNREAD:${error instanceof Error ? error.message : String(error)}`,
+      );
+      return { until: 0, unread, preWindow: true };
+    }
+    throw error;
+  }
   const settled = await readSettled(sourceAdapter, targetAdapter, slot.ladderHash)
     .catch((error: unknown): Settled => {
       // The end waits, and its dispute says so. Whether the copy arrives is the other decision.
@@ -527,30 +539,33 @@ export const carryDueReveals = async (env: RuntimeReplica, now = getWallClockMs(
   }
   await Promise.all([...rows].map(async ([pair, row]) => {
     busy.add(pair);
-    for (const [key, slot] of row) {
-      const seen = await look(env, key, slot, nowSeconds).catch((error: unknown) => ({
-        until: 0,
-        unread: undefined,
-        preWindow: false,
-        error,
-      }));
-      if (seen.preWindow === true) {
-        preWindowPolls.set(key, now + RETRY_MS);
-      } else {
-        pauses.set(key, now + RETRY_MS);
+    try {
+      for (const [key, slot] of row) {
+        const seen = await look(env, key, slot, nowSeconds).catch((error: unknown) => ({
+          until: 0,
+          unread: undefined,
+          preWindow: false,
+          error,
+        }));
+        if (seen.preWindow === true) {
+          preWindowPolls.set(key, now + RETRY_MS);
+        } else {
+          pauses.set(key, now + RETRY_MS);
+        }
+        const { until, error } = seen;
+        settled.set(key, Math.max(until, settled.get(key) ?? 0));
+        if (seen.unread === undefined) unread.delete(key);
+        else unread.set(key, seen.unread);
+        failures.delete(key);
+        // It does not hold the other swaps of the dispute, and the person sees why.
+        if (error === undefined) continue;
+        const message = error instanceof Error ? error.message : String(error);
+        failures.set(key, truncateSubmitFailureMessage(message));
+        carrierLog.warn('retry_later', { slot: key, error: message });
       }
-      const { until, error } = seen;
-      settled.set(key, Math.max(until, settled.get(key) ?? 0));
-      if (seen.unread === undefined) unread.delete(key);
-      else unread.set(key, seen.unread);
-      failures.delete(key);
-      // It does not hold the other swaps of the dispute, and the person sees why.
-      if (error === undefined) continue;
-      const message = error instanceof Error ? error.message : String(error);
-      failures.set(key, truncateSubmitFailureMessage(message));
-      carrierLog.warn('retry_later', { slot: key, error: message });
+    } finally {
+      busy.delete(pair);
     }
-    busy.delete(pair);
   }));
 };
 

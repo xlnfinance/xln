@@ -1382,6 +1382,11 @@ describe('storage frame journal retention', () => {
       await expect(loadEnvFromDB(runtimeId, seed)).rejects.toThrow(
         'STORAGE_SAFETY_OVERRIDE_FORBIDDEN_IN_PRODUCTION: flags=XLN_STORAGE_WAL_SYNC',
       );
+      // Unset NODE_ENV must also deny safety overrides (default-deny).
+      delete process.env['NODE_ENV'];
+      await expect(loadEnvFromDB(runtimeId, seed)).rejects.toThrow(
+        'STORAGE_SAFETY_OVERRIDE_FORBIDDEN_IN_PRODUCTION: flags=XLN_STORAGE_WAL_SYNC',
+      );
     } finally {
       if (previousWalSync === undefined) delete process.env['XLN_STORAGE_WAL_SYNC'];
       else process.env['XLN_STORAGE_WAL_SYNC'] = previousWalSync;

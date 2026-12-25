@@ -7,7 +7,9 @@ const truthyEnv = (name: string): boolean => {
 
 export const assertStorageSafetyOverridesAllowed = (): void => {
   const nodeEnv = String(runtimeProcessEnv?.['NODE_ENV'] ?? '').trim().toLowerCase();
-  if (nodeEnv !== 'production') return;
+  // Default-deny when NODE_ENV is unset or unknown so a misconfigured production
+  // process can never silently disable WAL fsync or startup verification.
+  if (nodeEnv === 'test' || nodeEnv === 'development') return;
 
   const blockedFlags = [
     'XLN_STORAGE_SKIP_VERIFY_ON_OPEN',

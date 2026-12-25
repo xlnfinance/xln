@@ -53,21 +53,33 @@ describe('recoverDigestSignerAddress', () => {
 
   test('rejects EIP-2 high-s signatures even when bit 255 is clear (s in (n/2, 2^255 - 1])', () => {
     const SECP256K1_N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
-    const key = new ethers.SigningKey(ethers.hexlify(ethers.randomBytes(32)));
-    const digest = ethers.hexlify(ethers.randomBytes(32));
-    const signed = key.sign(digest);
-    // Construct canonical low-s malleated twin: s' = n - s > n/2.
-    const highS = SECP256K1_N - BigInt(signed.s);
-    const highSHex = `0x${highS.toString(16).padStart(64, '0')}`;
-    const flippedV = ethers.toBeHex(signed.v === 27 ? 1 : 0, 1);
-    const highSSig = ethers.concat([signed.r, highSHex, flippedV]);
-    expect(recoverDigestSignerAddress(digest, highSSig)).toBeNull();
-    // EIP-2098 form encoding high-s must also be rejected.
-    const compact2098HighS = Buffer.from(ethers.getBytes(ethers.concat([signed.r, highSHex])));
-    if ((compact2098HighS[32]! & 0x80) === 0) {
-      compact2098HighS[32] = compact2098HighS[32]! | ((signed.v === 27 ? 1 : 0) << 7);
-      expect(recoverDigestSignerAddress(digest, ethers.hexlify(compact2098HighS))).toBeNull();
+    const HALF_256 = 1n << 255n;
+    const key = new ethers.SigningKey(`0x${'11'.repeat(32)}`);
+    // Deterministically find a digest whose low-s malleated twin fits in 255 bits (bit 255 clear).
+    let found: { digest: string; r: string; highSHex: string; flippedV: number } | null = null;
+    for (let i = 1; i <= 64; i += 1) {
+      const digest = ethers.keccak256(ethers.toBeHex(i, 32));
+      const signed = key.sign(digest);
+      const highS = SECP256K1_N - BigInt(signed.s);
+      if (highS > SECP256K1_N / 2n && highS < HALF_256) {
+        found = {
+          digest,
+          r: signed.r,
+          highSHex: `0x${highS.toString(16).padStart(64, '0')}`,
+          flippedV: signed.v === 27 ? 1 : 0,
+        };
+        break;
+      }
     }
+    expect(found).not.toBeNull();
+    const { digest, r, highSHex, flippedV } = found!;
+    const highSSig = ethers.concat([r, highSHex, ethers.toBeHex(flippedV, 1)]);
+    expect(recoverDigestSignerAddress(digest, highSSig)).toBeNull();
+    // EIP-2098 compact form encoding high-s with clear bit 255 must also be rejected.
+    const compact2098HighS = Buffer.from(ethers.getBytes(ethers.concat([r, highSHex])));
+    expect(compact2098HighS[32]! & 0x80).toBe(0);
+    compact2098HighS[32] = compact2098HighS[32]! | (flippedV << 7);
+    expect(recoverDigestSignerAddress(digest, ethers.hexlify(compact2098HighS))).toBeNull();
   });
 });
 
