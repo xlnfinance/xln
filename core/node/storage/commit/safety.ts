@@ -19,7 +19,8 @@ export const assertStorageSafetyOverridesAllowed = (): void => {
   }
   // The frame WAL fsync itself (storage/index.ts WAL_SYNC_ENABLED); load-test
   // user Runtimes turn it off, a production Runtime never may.
-  if (String(runtimeProcessEnv?.['XLN_STORAGE_WAL_SYNC'] ?? '').trim() === '0') {
+  const walSync = String(runtimeProcessEnv?.['XLN_STORAGE_WAL_SYNC'] ?? '').trim().toLowerCase();
+  if (walSync === '0' || walSync === 'false' || walSync === 'off' || walSync === 'no') {
     blockedFlags.push('XLN_STORAGE_WAL_SYNC');
   }
 

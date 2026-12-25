@@ -5,7 +5,8 @@ import { Icon } from '../Icons';
 import { useApp, type VaultKind, type VaultMeta } from '../../runtime/store';
 import { lockEmbeddedRuntime } from '../../runtime/adapter';
 import { workLabel } from '../../runtime/brainvault';
-import { forgetBackups } from '../../runtime/backup-records';
+import { backedUpHeight, forgetBackups } from '../../runtime/backup-records';
+import { activeTowers } from '../../runtime/recovery';
 import { forgetProtection } from '../../runtime/protection-session';
 import { setManualGateFlag } from '../../runtime/hosted';
 import { hasPasswordVault } from '../../../../frontend/src/lib/security/passwordVault';
@@ -97,11 +98,15 @@ function VaultIdentity({ vault }: { vault: VaultMeta }) {
 /** Forgetting destroys the only local copy of the keys, so it never sits next to Lock. */
 export function ForgetVault() {
   const vault = useApp(s => s.vaults.find(entry => entry.id === s.activeVaultId));
+  const currentHeight = useApp(s => s.height);
   const removeVault = useApp(s => s.removeVault);
   const toast = useApp(s => s.toast);
   const navigate = useNavigate();
   const [asking, setAsking] = useState(false);
   if (!vault || vault.kind === 'sandbox') return null;
+  const towers = activeTowers(vault.id);
+  const hasCurrentTowerBackup = towers.some(url => backedUpHeight(vault.id, url) >= currentHeight && currentHeight > 0);
+  const backupMissingOrStale = currentHeight > 0 && towers.length > 0 && !hasCurrentTowerBackup;
   const forget = async (): Promise<void> => {
     setManualGateFlag();
     try {
@@ -129,6 +134,11 @@ export function ForgetVault() {
             This removes its key and its data from this device. Save your recovery phrase and a backup first; you need both
             to get your balances back.
           </p>
+          {backupMissingOrStale && (
+            <p className="note issue" data-testid="vault-forget-backup-warning">
+              Your configured backup tower does not hold frame #{currentHeight} yet. Wait for sync before forgetting this wallet.
+            </p>
+          )}
           <button type="button" className="btn danger" onClick={() => void forget()} data-testid="vault-forget-confirm">
             I saved my recovery details · Forget wallet
           </button>
