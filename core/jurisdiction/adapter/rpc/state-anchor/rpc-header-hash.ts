@@ -1,5 +1,5 @@
 import { ethers } from 'ethers';
-import { XLNC_CHAIN_ID, XLNC_GAS_LIMIT } from '../../chain-ids';
+import { isXlncKindChainId, XLNC_CHAIN_ID, XLNC_GAS_LIMIT } from '../../chain-ids';
 import { UnfitRpcAnswerError } from '../../../../protocol/errors/j-adapter-failure';
 import { raisePrefixedError } from '../../../../support/boundary-guards';
 
@@ -79,7 +79,7 @@ type JurisdictionHeaderHashOptions = Readonly<{
 }>;
 
 const normalizeContractValidators = (validators: readonly string[] | undefined): Set<string> => {
-  if (!Array.isArray(validators) || validators.length === 0 || validators.length > 31) {
+  if (!Array.isArray(validators) || validators.length === 0 || validators.length > MAX_VALIDATORS) {
     throw new Error('XLNC_HEADER_QBFT');
   }
   const normalized = new Set<string>();
@@ -99,6 +99,12 @@ const xlncGasLimitValid = (raw: unknown, contractMode: boolean): boolean => {
   return gasLimit >= BigInt(XLNC_GAS_LIMIT) && gasLimit % 2n === 0n;
 };
 
+const MAX_VALIDATORS = 31;
+
+/** A proposer's vote to add (0xff) or drop (0x00) one authority. */
+const isMembershipVote = (vote: readonly unknown[]): boolean =>
+  vote.length === 2 && ethers.isHexString(vote[0], 20) && (vote[1] === '0xff' || vote[1] === '0x00');
+
 // The trusted jurisdiction selects the codec. A node's header cannot opt another chain into QBFT.
 // Besu BftBlockHashing commits the real round in the signed digest but zeroes it in the block ID.
 // The certified parent/anchor or pinned FULL node still owns validator membership and finality.
@@ -107,10 +113,13 @@ export function jurisdictionHeaderHash(
   chainId?: number,
   options?: JurisdictionHeaderHashOptions,
 ): string {
-  if (chainId !== XLNC_CHAIN_ID) return ethereumHeaderHash(header);
+  if (chainId === undefined || !isXlncKindChainId(chainId)) return ethereumHeaderHash(header);
+  // XLNC pins its four authorities. A network of its kind has its own number of them and changes it by vote.
+  const ownNetwork = chainId !== XLNC_CHAIN_ID;
   const contractMode = options?.contractMode === true;
   const extra = bytes(header['extraData'], 'extraData');
-  const maxExtraLen = contractMode ? 2 + 2300 * 2 : 1026;
+  // 31 addresses, 31 commit signatures, one vote and the list prefixes fit 3,000 bytes.
+  const maxExtraLen = contractMode ? 2 + 2300 * 2 : ownNetwork ? 2 + 3000 * 2 : 1026;
   if (
     header['mixHash'] !== '0x63746963616c2062797a616e74696e65206661756c7420746f6c6572616e6365' ||
     !xlncGasLimitValid(header['gasLimit'], contractMode) ||
@@ -127,7 +136,7 @@ export function jurisdictionHeaderHash(
     !ethers.isHexString(vanity, 32) ||
     !Array.isArray(headerValidators) ||
     !Array.isArray(vote) ||
-    vote.length !== 0 ||
+    (vote.length !== 0 && !(ownNetwork && isMembershipVote(vote))) ||
     typeof round !== 'string' ||
     !/^0x(?:[0-9a-f]{2}){0,4}$/.test(round) ||
     round.startsWith('0x00') ||
@@ -141,9 +150,11 @@ export function jurisdictionHeaderHash(
     expectedValidators = normalizeContractValidators(options?.validators);
   } else {
     if (
-      headerValidators.length !== 4 ||
+      (ownNetwork
+        ? headerValidators.length < 1 || headerValidators.length > MAX_VALIDATORS
+        : headerValidators.length !== 4) ||
       !headerValidators.every(v => ethers.isHexString(v, 20)) ||
-      new Set(headerValidators).size !== 4
+      new Set(headerValidators).size !== headerValidators.length
     ) {
       throw new Error('XLNC_HEADER_QBFT');
     }

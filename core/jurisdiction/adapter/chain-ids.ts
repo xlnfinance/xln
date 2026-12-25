@@ -3,6 +3,14 @@ import type { JAdapterConfig } from './types';
 /** XLNC QBFT test network uses the production contract stack and explicit signing. */
 export const XLNC_CHAIN_ID = 391337;
 /**
+ * Chain ids of the networks that anybody starts with the same scripts (`bun run jurisdiction:new`).
+ * The id is the one fact about a chain that every wallet, hub and signed record already holds, so it
+ * also says which header rules apply: no node can choose them, and no stored format needs a new field.
+ */
+export const XLNC_NETWORK_IDS = { first: 3_913_370_000, last: 3_913_379_999 } as const;
+export const isXlncKindChainId = (chainId: number): boolean =>
+  chainId === XLNC_CHAIN_ID || (chainId >= XLNC_NETWORK_IDS.first && chainId <= XLNC_NETWORK_IDS.last);
+/**
  * Constitutional block gas limit. The XLNC client rejects every header that carries another value
  * (ops/xlnc/client/consensus.patch); the growth rule is in docs/xlnc-soft-mainnet.md.
  */
