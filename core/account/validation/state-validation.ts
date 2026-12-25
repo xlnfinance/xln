@@ -200,7 +200,7 @@ function assertAccountReplica(
     account as Pick<AccountReplica, 'mempool'>,
     `${context}.mempool`,
   );
-  decodeAccountFrame(account['currentFrame'], `${context}.currentFrame`);
+  const currentFrame = decodeAccountFrame(account['currentFrame'], `${context}.currentFrame`);
   const deltas = validateAccountStateCollection(state['deltas'], `${context}.state.deltas`);
   assertAccountDeltaCapacity(deltas.size, `${context}.deltas`);
   validateSwapOffers(state['swapOffers'], `${context}.state.swapOffers`);
@@ -211,7 +211,12 @@ function assertAccountReplica(
     ...(state['subcontracts'] === undefined ? {} : { subcontracts: validateAccountStateCollection(state['subcontracts'], `${context}.state.subcontracts`) }),
     ...(state['lendingIntents'] === undefined ? {} : { lendingIntents: validateAccountStateCollection(state['lendingIntents'], `${context}.state.lendingIntents`) }),
   });
-  requireBoundaryInteger(account['currentHeight'], `${context}.currentHeight`);
+  const currentHeight = requireBoundaryInteger(account['currentHeight'], `${context}.currentHeight`);
+  if (currentHeight !== currentFrame.height) {
+    throw new FinancialDataCorruptionError(
+      `${context}.currentHeight (${currentHeight}) must equal currentFrame.height (${currentFrame.height})`,
+    );
+  }
   validatePendingAccountProposal(account, context);
   requireBoundaryInteger(account['rollbackCount'], `${context}.rollbackCount`);
   validateDisputeProofMetadata(account, context);
@@ -222,7 +227,12 @@ function assertAccountReplica(
   );
   validateRebalanceState(state, account, context);
   for (const [tokenId, delta] of deltas) {
-    validateDelta(delta, `${context}.deltas[${String(tokenId)}]`);
+    const validated = validateDelta(delta, `${context}.deltas[${String(tokenId)}]`);
+    if (validated.tokenId !== tokenId) {
+      throw new FinancialDataCorruptionError(
+        `${context}.deltas key (${String(tokenId)}) must equal delta.tokenId (${validated.tokenId})`,
+      );
+    }
   }
 }
 
