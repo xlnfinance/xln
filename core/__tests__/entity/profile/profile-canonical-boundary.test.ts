@@ -294,3 +294,21 @@ test('profile decoding rejects missing topology and fees instead of inventing ze
     expect(() => canonicalizeProfile(malformed)).toThrow('GOSSIP_PROFILE_BASE_FEE_INVALID');
   }
 });
+
+test('verifyProfileSignature accepts canonical route signatures with both 00 and 01 recovery bytes', async () => {
+  const seed = 'profile-route-sig-parity';
+  const entityId = deriveSingleSignerFixtureEntityId(seed);
+  const seen = new Map<string, Awaited<ReturnType<typeof verifyProfileSignature>>>();
+  for (let lastUpdated = 1; lastUpdated <= 128 && seen.size < 2; lastUpdated += 1) {
+    const certified = certifySingleSignerProfileFixture(
+      buildCryptographicProfileFixture({ entityId, signingSeed: seed, name: 'parity', lastUpdated }),
+      seed,
+    );
+    const recovery = certified.runtimeSignature?.slice(-2).toLowerCase();
+    if ((recovery === '00' || recovery === '01') && !seen.has(recovery)) {
+      seen.set(recovery, await verifyProfileSignature(certified));
+    }
+  }
+  expect(seen.get('00')?.valid).toBe(true);
+  expect(seen.get('01')?.valid).toBe(true);
+});

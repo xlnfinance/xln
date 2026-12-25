@@ -1201,3 +1201,116 @@ test('sending again without a new approval keeps the signed price', async () => 
   expect(await again({})).toEqual(feeOverrides);
   expect(await again({ gasBumpBps: 1250 })).toEqual({ gasBumpBps: 1250 });
 });
+
+test('A09-06: in-flight preparation only defers non-prepared submits on the same jurisdiction/adapter', async () => {
+  const { env, batch, attempt, raw } = await canonicalAttempt();
+  delete attempt.rawTransaction;
+  delete attempt.evmFeeLimits;
+  const adapterA = env.infrastructure!.liveJAdapters!.get(jurisdictionName)!;
+  const otherJurisdiction = 'other-jurisdiction';
+  const submittedB: string[] = [];
+  const broadcastedA: string[] = [];
+  const submittedA: string[] = [];
+  Object.assign(adapterA, {
+    broadcastPreparedTransaction: async (wire: string) => {
+      broadcastedA.push(wire);
+      return ethers.keccak256(wire);
+    },
+    submitTx: async (tx: import('../../../../types/jurisdiction-runtime').JTx, options?: Parameters<JAdapter['submitTx']>[1]) => {
+      submittedA.push(tx.type);
+      if (options?.prepareOnly) {
+        const decision = await options.prepareOnly({
+          rawTransaction: raw,
+          transactionHash: ethers.keccak256(raw),
+          transactionNonce: 7,
+        });
+        return { success: decision === 'accepted', txHash: ethers.keccak256(raw) };
+      }
+      return { success: true, txHash: `0x${'89'.repeat(32)}` };
+    },
+  });
+  const adapterB = {
+    mode: 'rpc',
+    pollNow: async () => {},
+    submitTx: async (tx: import('../../../../types/jurisdiction-runtime').JTx) => {
+      submittedB.push(tx.type);
+      return { success: true, txHash: `0x${'77'.repeat(32)}` };
+    },
+  } as unknown as JAdapter;
+  env.state.jReplicas.set(otherJurisdiction, {
+    ...env.state.jReplicas.get(jurisdictionName)!,
+    name: otherJurisdiction,
+  });
+  env.infrastructure!.liveJAdapters!.set(otherJurisdiction, adapterB);
+
+  const queued: RuntimeTx[] = [];
+  const deps = {
+    enqueueRuntimeInputs: (_env: unknown, _inputs: unknown, runtimeTxs?: RuntimeTx[]) => {
+      if (runtimeTxs) queued.push(...runtimeTxs);
+    },
+  };
+  const debtTx: import('../../../../types/jurisdiction-runtime').JTx = {
+    type: 'debtEnforcement',
+    entityId: batch.entityId,
+    data: { tokenId: 1, maxIterations: 10n },
+    timestamp: 1_000,
+  };
+  const preparedWire = await signedWire();
+  const preparedBatch: import('../../../../types/jurisdiction-runtime').JTx = {
+    ...batch,
+    data: {
+      ...batch.data,
+      runtimeSubmitAttempt: {
+        ...attempt,
+        attemptNumber: attempt.attemptNumber + 1,
+        attemptId: buildJSubmitAttemptId({
+          jurisdictionName,
+          entityId: batch.entityId,
+          signerId: batch.data.signerId!,
+          entityNonce: batch.data.entityNonce!,
+          batchGeneration: batch.data.batchGeneration!,
+          batchHash: batch.data.batchHash!,
+          attemptNumber: attempt.attemptNumber + 1,
+        }),
+        rawTransaction: preparedWire.raw,
+        evmFeeLimits: initialEvmFeeLimits(preparedWire.raw),
+      },
+    },
+  };
+
+  // Start an in-flight preparation on jurisdiction A (awaits next-frame WAL commit).
+  await submitRuntimeJOutbox(env, [{ jurisdictionName, jTxs: [batch] }], deps as never);
+  expect(env.infrastructure?.jPreparationTasks?.size).toBe(1);
+
+  // Same-jurisdiction non-prepared maintenance still defers to avoid EOA sequencer deadlock.
+  await submitRuntimeJOutbox(env, [{ jurisdictionName, jTxs: [debtTx] }], deps as never);
+  expect(submittedA).toEqual(['batch']);
+
+  // Different jurisdiction/adapter non-prepared submit proceeds immediately.
+  await submitRuntimeJOutbox(env, [{ jurisdictionName: otherJurisdiction, jTxs: [debtTx] }], deps as never);
+  expect(submittedB).toEqual(['debtEnforcement']);
+
+  // Already-prepared batch on jurisdiction A itself broadcasts without acquiring the EOA sequencer.
+  await submitRuntimeJOutbox(env, [{ jurisdictionName, jTxs: [preparedBatch] }], deps as never);
+  expect(broadcastedA).toEqual([preparedWire.raw]);
+
+  // Complete preparation A and verify same-jurisdiction maintenance unblocks cleanly.
+  await applyRuntimeTx(env, queued[0]!, { isReplay: true });
+  for (const callback of env.infrastructure!.runtimeFrameCommitCallbacks!) {
+    callback({ height: 1, runtimeInput: { runtimeTxs: [queued[0]!], entityInputs: [] } });
+  }
+  await Promise.all(env.infrastructure!.jPreparationTasks!.values());
+  expect(env.infrastructure?.jPreparationTasks?.size).toBe(0);
+
+  await submitRuntimeJOutbox(env, [{ jurisdictionName, jTxs: [debtTx] }], deps as never);
+  expect(submittedA).toEqual(['batch', 'debtEnforcement']);
+
+  // Unknown owner (inserted directly outside beginJPreparation) still fails closed for non-prepared submits,
+  // while already-prepared wires continue broadcasting.
+  env.infrastructure!.jPreparationTasks!.set('unknown-attempt', new Promise<void>(() => {}));
+  broadcastedA.length = 0;
+  await submitRuntimeJOutbox(env, [{ jurisdictionName, jTxs: [debtTx] }], deps as never);
+  expect(submittedA).toEqual(['batch', 'debtEnforcement']);
+  await submitRuntimeJOutbox(env, [{ jurisdictionName, jTxs: [preparedBatch] }], deps as never);
+  expect(broadcastedA).toEqual([preparedWire.raw]);
+});

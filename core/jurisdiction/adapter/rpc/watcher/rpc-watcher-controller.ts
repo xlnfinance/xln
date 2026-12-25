@@ -26,8 +26,8 @@ import type {
 // With the pauses of 1, 2, 4, 8 and 16 s between them, an answer has about 30 s to fit.
 const MAX_UNFIT_POLLS = 6;
 
-const emitWatcherDebug = (session: RpcWatcherSession, payload: Record<string, unknown>): void => {
-  const p2p = session.env.infrastructure?.p2p;
+const emitWatcherDebug = (env: RuntimeReplica, payload: Record<string, unknown>): void => {
+  const p2p = env.infrastructure?.p2p;
   if (!isDebugEventEmitter(p2p)) return;
   p2p.sendDebugEvent({
     level: 'info',
@@ -58,7 +58,7 @@ const createWatcherSession = (
   const readWatchedErc20Tokens = createWatchedErc20TokenReader(
     services.getDepository(),
     calls => services.sendAuthenticatedBatch(calls),
-    payload => emitWatcherDebug(session, payload),
+    payload => emitWatcherDebug(session.env, payload),
   );
   session = {
     env,
@@ -135,7 +135,7 @@ const handleTransientFailure = (
   const now = Date.now();
   if (session.transientFailures !== 1 && session.transientFailures !== 3 && now - session.lastTransientLogAtMs < 10_000) return;
   session.lastTransientLogAtMs = now;
-  emitWatcherDebug(session, {
+  emitWatcherDebug(session.env, {
     event: 'j_watch_transient_rpc_unavailable',
     message,
     chainId: services.chainId,
@@ -164,7 +164,7 @@ const handlePollFailure = (
 ): void => {
   const message = watcherErrorMessage(error);
   if (state.session !== session || state.generation !== session.generation) {
-    emitWatcherDebug(session, {
+    emitWatcherDebug(session.env, {
       event: 'j_watch_shutdown_poll_aborted',
       message,
       chainId: services.chainId,
@@ -197,15 +197,15 @@ const handlePollFailure = (
     return;
   }
   const fatalPayload = buildFailurePayload(services, session, trace, message, error);
-  emitWatcherDebug(session, fatalPayload);
+  emitWatcherDebug(session.env, fatalPayload);
   state.fatalError = error instanceof FinalizedHistoryConflict
-    ? { message, finalizedHistoryConflictHeight: error.blockHeight }
-    : { message };
+    ? { message, finalizedHistoryConflictHeight: error.blockHeight, lastSyncedBlock: session.lastSyncedBlock }
+    : { message, lastSyncedBlock: session.lastSyncedBlock };
   if (session.interval) clearTimeout(session.interval);
   session.interval = null;
   state.lastScanProgress = session.scanProgress;
   state.session = null;
-  emitWatcherDebug(session, { ...fatalPayload, event: 'j_watch_fatal_halt' });
+  emitWatcherDebug(session.env, { ...fatalPayload, event: 'j_watch_fatal_halt' });
   rpcLog.error('watcher.fatal_exit', fatalPayload);
   state.halted.resolve();
   haltProcessForFatalWatcherError(fatalPayload);
@@ -249,7 +249,7 @@ const pollOnce = (state: RpcWatcherControllerState, services: RpcWatcherServices
           services,
           trace,
           isCancelled,
-          emitDebug: payload => emitWatcherDebug(session, payload),
+          emitDebug: payload => emitWatcherDebug(session.env, payload),
         });
       } finally {
         recordPerfUs('jWatch', nowMicros() - watchStartedUs);
@@ -316,21 +316,21 @@ export const createRpcWatcherController = (services: RpcWatcherServices): RpcWat
         rpcLog.debug('watcher.already_running', { chainId: services.chainId });
         return;
       }
+      if (state.fatalError) {
+        emitWatcherDebug(env, {
+          event: 'j_watch_fatal_already_halted',
+          message: state.fatalError.message,
+          lastSyncedBlock: state.fatalError.lastSyncedBlock ?? state.lastScanProgress.scannedThroughHeight,
+        });
+        rpcLog.error('watcher.already_halted', { error: state.fatalError.message });
+        return;
+      }
       services.getDepository().removeAllListeners();
       services.getEntityRegistry().removeAllListeners();
       state.generation += 1;
       const session = createWatcherSession(env, state.generation, services);
       state.lastScanProgress = session.scanProgress;
       state.session = session;
-      if (state.fatalError) {
-        emitWatcherDebug(session, {
-          event: 'j_watch_fatal_already_halted',
-          message: state.fatalError.message,
-          lastSyncedBlock: session.lastSyncedBlock,
-        });
-        rpcLog.error('watcher.already_halted', { error: state.fatalError.message });
-        return;
-      }
       rpcLog.info('watcher.start', {
         chainId: services.chainId,
         pollMs: session.pollMs,

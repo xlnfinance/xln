@@ -317,3 +317,48 @@ test('S4-3: rpc watcher debug payloads strip credentials, path, and query tokens
     await f.provider.destroy();
   }
 });
+
+test('startWatching on a fatal-halted watcher refuses to install a zombie session', async () => {
+  const f = setup(42);
+  const events: Array<Record<string, unknown>> = [];
+  f.env.infrastructure = {
+    ...f.env.infrastructure,
+    p2p: { sendDebugEvent: payload => events.push(payload) } as never,
+  };
+  let depositoryListenerClears = 0;
+  let registryListenerClears = 0;
+  const depository = f.services.getDepository();
+  const entityRegistry = f.services.getEntityRegistry();
+  const origDepClear = depository.removeAllListeners.bind(depository);
+  const origRegClear = entityRegistry.removeAllListeners.bind(entityRegistry);
+  depository.removeAllListeners = (...args) => { depositoryListenerClears += 1; return origDepClear(...args); };
+  entityRegistry.removeAllListeners = (...args) => { registryListenerClears += 1; return origRegClear(...args); };
+  const exit = spyOn(process, 'exit').mockImplementation(() => { throw new Error('FATAL_EXIT'); });
+  try {
+    f.controller.startWatching(f.env);
+    await expect(f.controller.pollNow()).rejects.toThrow('FATAL_EXIT');
+    expect(f.controller.isWatching()).toBe(false);
+    expect(f.controller.getHeadMovedAtMs()).toBeNull();
+    const haltedProgress = f.controller.getWatcherScanProgress();
+    const readsBeforeRestart = f.reads.length;
+    const clearsBeforeRestart = [depositoryListenerClears, registryListenerClears];
+
+    // Calling startWatching repeatedly must not reinstall a session, clear listeners, or reset progress.
+    f.controller.startWatching(f.env);
+    f.controller.startWatching(f.env);
+    expect(f.controller.isWatching()).toBe(false);
+    expect(f.controller.getHeadMovedAtMs()).toBeNull();
+    expect(f.controller.getWatcherScanProgress()).toBe(haltedProgress);
+    expect([depositoryListenerClears, registryListenerClears]).toEqual(clearsBeforeRestart);
+    const alreadyHalted = events.filter(event => event['event'] === 'j_watch_fatal_already_halted');
+    expect(alreadyHalted).toHaveLength(2);
+    expect(alreadyHalted[0]).toMatchObject({ lastSyncedBlock: 42 });
+    await f.controller.pollNow();
+    expect(f.reads).toHaveLength(readsBeforeRestart);
+    expect(exit).toHaveBeenCalledTimes(1);
+  } finally {
+    await f.controller.stopWatchingAndWait();
+    exit.mockRestore();
+    await f.provider.destroy();
+  }
+});

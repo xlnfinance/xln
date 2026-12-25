@@ -10,10 +10,51 @@ import type { JAdapter, JPreparedTransactionAcceptance, JSubmitResult } from '..
 import type { JTx } from '../../types/jurisdiction-runtime';
 import { registerRuntimeFrameCommitCallback } from '../replica/environment';
 import { haltRuntimeRequiresOperator } from '../replica/lifecycle';
+import { normalizeSubmitId } from '../command/submit-identity';
 import { markLocalJSubmitRuntimeTx } from './j-submit-state';
 import { validatePreparedJBatch } from './prepared-transaction';
 
 type Batch = Extract<JTx, { type: 'batch' }>;
+type PreparationTaskOwner = { jurisdictionName: string; adapter: JAdapter };
+
+const preparationTaskOwners = new WeakMap<
+  Map<string, Promise<void>>,
+  Map<string, PreparationTaskOwner>
+>();
+
+const taskOwnersFor = (tasks: Map<string, Promise<void>>): Map<string, PreparationTaskOwner> => {
+  let owners = preparationTaskOwners.get(tasks);
+  if (!owners) {
+    owners = new Map();
+    preparationTaskOwners.set(tasks, owners);
+  }
+  return owners;
+};
+
+/**
+ * Count in-flight preparations that may hold this jurisdiction/adapter EOA lock.
+ * Entries inserted directly into `jPreparationTasks` without owner metadata are
+ * counted conservatively so callers never deadlock on an unknown lock owner.
+ */
+export const countInFlightJPreparationsForAdapter = (
+  env: RuntimeReplica,
+  jurisdictionName: string,
+  adapter: JAdapter,
+): number => {
+  const tasks = env.infrastructure?.jPreparationTasks;
+  if (!tasks || tasks.size === 0) return 0;
+  const owners = preparationTaskOwners.get(tasks);
+  if (!owners) return tasks.size;
+  const normalized = normalizeSubmitId(jurisdictionName);
+  let count = 0;
+  for (const attemptId of tasks.keys()) {
+    const owner = owners.get(attemptId);
+    if (!owner || owner.jurisdictionName === normalized || owner.adapter === adapter) {
+      count += 1;
+    }
+  }
+  return count;
+};
 
 /** The caller waits only for queued preparation, never for the next frame it must drive. */
 export const beginJPreparation = async (
@@ -28,6 +69,7 @@ export const beginJPreparation = async (
   env.infrastructure ??= {};
   const tasks = env.infrastructure.jPreparationTasks ??= new Map();
   if (tasks.has(attempt.attemptId)) return;
+  const owners = taskOwnersFor(tasks);
   // Another preparation may hold this EOA queue until the next frame commits.
   // Waiting for that second task here would prevent precisely that frame.
   const waitForPreparation = tasks.size === 0;
@@ -79,7 +121,11 @@ export const beginJPreparation = async (
   }).catch(error => {
     if (waitForPreparation) fail(error);
     haltRuntimeRequiresOperator(env, error);
-  }).finally(() => { tasks.delete(attempt.attemptId); });
+  }).finally(() => {
+    tasks.delete(attempt.attemptId);
+    owners.delete(attempt.attemptId);
+  });
   tasks.set(attempt.attemptId, task);
+  owners.set(attempt.attemptId, { jurisdictionName: normalizeSubmitId(jurisdictionName), adapter });
   if (waitForPreparation) await started;
 };

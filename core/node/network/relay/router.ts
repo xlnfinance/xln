@@ -327,6 +327,7 @@ const handleHello = (context: RelayRouteContext): boolean => {
       reason: 'HELLO_AUTH_INVALID',
       error: errorMessage,
       details: { authError: errorMessage },
+      persistIncident: false,
     });
     return true;
   }

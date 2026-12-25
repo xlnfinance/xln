@@ -15,6 +15,7 @@ import { routeRelayMessage } from './route-relay-message';
 import {
   createRelayStore,
   getProfileBatchPage,
+  pushDebugEvent,
   storeVerifiedGossipProfile,
   storeVerifiedJurisdictionAnnouncement,
 } from '../../../node/network/relay/store';
@@ -1343,5 +1344,50 @@ describe('relay-router gossip fanout', () => {
     });
     expect(closedBySocket.get(wsHonest) ?? []).toEqual([]);
     expect(store.missedRelayTargets.size).toBe(1);
+  });
+
+  test('unauthenticated HELLO_AUTH_INVALID failures never persist or evict real incidents', async () => {
+    const store = createRelayStore(SERVER_RUNTIME_ID);
+    const recorded: string[] = [];
+    store.incidentJournal = {
+      path: 'memory',
+      health: { ok: true, failedWrites: 0, lastError: null },
+      debugId: 0,
+      incidents: [],
+      allocateDebugId: () => store.debugId + 1,
+      record: incident => { recorded.push(incident.fingerprint); },
+    };
+    const real = pushDebugEvent(store, {
+      event: 'error',
+      runtimeId: RUNTIME_A,
+      reason: 'REAL_RELAY_FAILURE',
+      details: { message: 'real incident' },
+    });
+    expect(real).not.toBeNull();
+    recorded.length = 0;
+
+    const sent: unknown[] = [];
+    const config = {
+      store,
+      send: (_ws: FakeWs, raw: Uint8Array) => {
+        sent.push(deserializeWsMessage(raw));
+        return 1;
+      },
+    };
+    for (let i = 1; i <= 5; i += 1) {
+      const attackerId = `0x${i.toString(16).padStart(40, '0')}`;
+      await routeRelayMessage(config, { label: `bad-${i}` }, {
+        type: 'hello',
+        from: attackerId,
+        fromEncryptionPubKey: KEY_A,
+        timestamp: Date.now(),
+        auth: { nonce: `bad-${i}`, timestamp: Date.now(), signature: `0x${'00'.repeat(65)}` },
+      });
+    }
+
+    expect(recorded).toEqual([]);
+    expect([...store.debugIncidents.keys()]).toEqual([real!.fingerprint]);
+    expect(sent).toHaveLength(5);
+    expect(store.debugEvents.filter(event => event.reason === 'HELLO_AUTH_INVALID')).toHaveLength(5);
   });
 });

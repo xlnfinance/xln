@@ -1,7 +1,7 @@
 import { EvmFeeReadError, prepareEvmFeeReplacement } from './evm/evm-replacement';
 import { ethers } from 'ethers';
 import { parseReceiptLogsToJEvents, eventCarriers, type JEventCarrier } from '../../jurisdiction/machine/events/log-decoder';
-import { beginJPreparation } from './preparation-driver';
+import { beginJPreparation, countInFlightJPreparationsForAdapter } from './preparation-driver';
 import { decodePreparedJWires, InvalidPreparedWireError, type PreparedJWires } from '../decode/prepared-j-wire';
 import { findSubmitReplica, normalizeSubmitId } from '../command/submit-identity';
 import type { EntityInput } from '../../entity/types';
@@ -757,14 +757,17 @@ const submitOneJTx = async (
         tx => deps.enqueueRuntimeInputs(env, undefined, [tx], undefined, env.state.timestamp), finish, replacement ?? undefined);
       return;
     }
-    if ((env.infrastructure?.jPreparationTasks?.size ?? 0) > 0) {
-      jSubmitLog.debug('tx.deferred_for_in_flight_preparation', {
-        type: jTx.type,
-        entityId: shortId(jTx.entityId),
-        jurisdictionName,
-        inFlightCount: env.infrastructure?.jPreparationTasks?.size ?? 0,
-      });
-      return;
+    if (!wires) {
+      const inFlightCount = countInFlightJPreparationsForAdapter(env, jurisdictionName, adapter);
+      if (inFlightCount > 0) {
+        jSubmitLog.debug('tx.deferred_for_in_flight_preparation', {
+          type: jTx.type,
+          entityId: shortId(jTx.entityId),
+          jurisdictionName,
+          inFlightCount,
+        });
+        return;
+      }
     }
     result = await submitJTxToAdapter(env, adapter, jTx, wires);
   } catch (error) {

@@ -100,7 +100,7 @@ export type RpcWatcherSession = {
 export type RpcWatcherControllerState = {
   session: RpcWatcherSession | null;
   inFlight: Promise<void> | null;
-  fatalError: { message: string; finalizedHistoryConflictHeight?: number } | null;
+  fatalError: { message: string; finalizedHistoryConflictHeight?: number; lastSyncedBlock?: number } | null;
   generation: number;
   lastScanProgress: RpcWatcherScanProgress;
   halted: { promise: Promise<void>; resolve: () => void };
