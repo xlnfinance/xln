@@ -6,7 +6,12 @@ type Position = { height: number; sent: readonly string[] };
 
 type PortableReplica = {
   state: {
-    core: { height: number; config: { validators: readonly unknown[] } };
+    core: {
+      height: number;
+      config: { validators: readonly unknown[] };
+      jBatchState?: { entityNonce?: number; sentBatch?: { batchHash?: string } };
+      entityRegistryActionState?: { confirmedNonce?: bigint | number; pending?: { actionNonce?: bigint | number } };
+    };
     accounts: Iterable<readonly [string, { currentHeight: number; pendingFrame?: { stateHash: string } }]>;
   };
   bftVotedViews?: { height: number; prepare: ReadonlyMap<number, string>; commit: ReadonlyMap<number, string> };
@@ -25,6 +30,22 @@ const positionsIn = (bundle: RuntimeRecoveryBundleV1): Map<string, Position> => 
         ...Array.from(votes.commit, ([view, hash]) => `commit:${view}:${hash}`),
       ] : [],
     });
+    // Track single-owner on-chain J-batch and EntityRegistry action progress so
+    // stale backups cannot silently overwrite pending or confirmed nonces (W1-33 F1).
+    const jBatch = state.core.jBatchState;
+    if (jBatch) {
+      positions.set(`${key}/jbatch`, {
+        height: Number(jBatch.entityNonce ?? 0),
+        sent: jBatch.sentBatch?.batchHash ? [String(jBatch.sentBatch.batchHash)] : [],
+      });
+    }
+    const registry = state.core.entityRegistryActionState;
+    if (registry) {
+      positions.set(`${key}/registry`, {
+        height: Number(registry.confirmedNonce ?? 0),
+        sent: registry.pending?.actionNonce !== undefined ? [String(registry.pending.actionNonce)] : [],
+      });
+    }
     for (const [counterpartyId, account] of state.accounts) {
       positions.set(`${key}/${counterpartyId}`, {
         height: account.currentHeight,
