@@ -8,7 +8,7 @@ const priceAt = (level, pair) => (level ? px(level.price, pair) : '—');
 
 export function renderPair(pair) {
   text('pair', pair.base.symbol + ' / ' + pair.quote.symbol);
-  document.title = pair.base.symbol + '/' + pair.quote.symbol + ' · xln Bridge';
+  document.title = pair.base.symbol + '/' + pair.quote.symbol + ' · Bridge';
   byId('pair-icon').innerHTML = mark(pair.base.symbol);
   each('[data-base]', node => {
     node.textContent = pair.base.symbol;
