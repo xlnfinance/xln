@@ -112,7 +112,10 @@ contract EntityRegistry is ERC1155 {
   uint256 public constant TOTAL_CONTROL_SUPPLY = 100_000_000_000;
   uint256 public constant TOTAL_DIVIDEND_SUPPLY = 100_000_000_000;
   uint256 public constant BOARD_GRACE_PERIOD = 7 days;
-  uint32 public constant DEFAULT_FOUNDATION_DELAY = 10 days;
+  // Owner ruling: Foundation override is strictly opt-in (0 = sovereign by default).
+  // Entities that choose offline recovery opt in to >= 60 days (OPT_IN_FOUNDATION_DELAY).
+  uint32 public constant DEFAULT_FOUNDATION_DELAY = 0;
+  uint32 public constant OPT_IN_FOUNDATION_DELAY = 60 days;
   uint256 public constant MAX_SHARE_SUPPORTERS = 256;
   uint256 public constant MAX_SHARE_DEPOSITORIES = 8;
   // HankoVerifier caps total (placeholders + signatures + claims) at 256; reserve 1 slot
@@ -367,6 +370,7 @@ contract EntityRegistry is ERC1155 {
       FOUNDATION_ACTION_DOMAIN,
       block.chainid,
       address(this),
+      boardEpochs[bytes32(FOUNDATION_ENTITY)],
       actionType,
       argumentsHash,
       actionNonce
@@ -398,8 +402,8 @@ contract EntityRegistry is ERC1155 {
 
   /**
    * @notice Register a new numbered entity with automatic governance setup.
-   * @dev Entity #1 Foundation sits at the apex with the default 10-day rescue
-   *      horizon unless the registrant explicitly opts into a longer or zero delay.
+   * @dev Sovereign by default (`foundationDelay == 0`); entities opt into
+   *      Foundation recovery via `registerNumberedEntityWithDelay(board, 60 days)`.
    * @param encodedBoard abi.encode(Board) of the initial board; validated on chain
    * @return entityNumber The assigned entity number
    */
@@ -409,15 +413,13 @@ contract EntityRegistry is ERC1155 {
 
   /**
    * @notice Register a numbered entity choosing a custom Foundation rescue delay
-   *         (`0` = permanently sovereign, or `>= DEFAULT_FOUNDATION_DELAY`).
-   * @dev Registrants may strengthen sovereignty at birth without lowering the
-   *      Foundation safety horizon below the 10-day constitutional floor.
+   *         (`0` = sovereign/off, or `>= OPT_IN_FOUNDATION_DELAY` = 60 days).
    */
   function registerNumberedEntityWithDelay(
     bytes calldata encodedBoard,
     uint32 foundationDelay
   ) external returns (uint256 entityNumber) {
-    if (foundationDelay != 0 && foundationDelay < DEFAULT_FOUNDATION_DELAY) {
+    if (foundationDelay != 0 && foundationDelay < OPT_IN_FOUNDATION_DELAY) {
       revert InvalidFoundationDelay();
     }
     EntityArticles memory articles = _defaultArticles();

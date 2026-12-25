@@ -22,11 +22,11 @@ const foundationActionDomain = (ethers) =>
 const foundationRegisterTokenAction = (ethers) =>
   ethers.keccak256(ethers.toUtf8Bytes('REGISTER_EXTERNAL_TOKEN'));
 
-/** keccak256(abi.encodePacked(domain, chainId, entityRegistry, actionType, argumentsHash, actionNonce)). */
-const computeFoundationActionHash = (ethers, { chainId, entityRegistryAddress, actionType, argumentsHash, actionNonce }) =>
+/** keccak256(abi.encodePacked(domain, chainId, entityRegistry, foundationBoardEpoch, actionType, argumentsHash, actionNonce)). */
+const computeFoundationActionHash = (ethers, { chainId, entityRegistryAddress, boardEpoch = 0n, actionType, argumentsHash, actionNonce }) =>
   ethers.keccak256(ethers.solidityPacked(
-    ['bytes32', 'uint256', 'address', 'bytes32', 'bytes32', 'uint256'],
-    [foundationActionDomain(ethers), BigInt(chainId), entityRegistryAddress, actionType, argumentsHash, BigInt(actionNonce)],
+    ['bytes32', 'uint256', 'address', 'uint256', 'bytes32', 'bytes32', 'uint256'],
+    [foundationActionDomain(ethers), BigInt(chainId), entityRegistryAddress, BigInt(boardEpoch), actionType, argumentsHash, BigInt(actionNonce)],
   ));
 
 /** keccak256(abi.encode(depository, tokenType, contractAddress, externalTokenId)). */
@@ -236,6 +236,7 @@ const buildFoundationTokenListing = (ethers, {
   chainId,
   entityRegistryAddress,
   foundationNonce,
+  boardEpoch = 0n,
   depository,
   tokenType,
   contractAddress,
@@ -249,6 +250,7 @@ const buildFoundationTokenListing = (ethers, {
   const actionHash = computeFoundationActionHash(ethers, {
     chainId,
     entityRegistryAddress,
+    boardEpoch,
     actionType: foundationRegisterTokenAction(ethers),
     argumentsHash,
     actionNonce,
