@@ -2677,6 +2677,19 @@ fn external_entity_group_has_no_admitted_work(
     Ok(true)
 }
 
+/// TS `assertCascadeEnds`. The cascade of one input ends before the next one is read, so a cycle can only run
+/// inside one cascade. Never add up the cascades of a frame: every cross-market pair has its own, and several
+/// hundred users who answer at once would stop the Hub.
+fn next_cascade_round(round: usize, replica_count: usize) -> Result<usize, RuntimeMachineError> {
+    let round = round + 1;
+    if round <= 64 + replica_count {
+        return Ok(round);
+    }
+    Err(RuntimeMachineError::EntityStateMap(format!(
+        "RUNTIME_CROSS_J_EVENT_CASCADE_LIMIT:rounds={round}"
+    )))
+}
+
 fn enqueue_derived_groups(
     segments: &mut VecDeque<PendingEntitySegment>,
     groups: Vec<PendingEntityGroup>,
@@ -3813,7 +3826,6 @@ fn apply_runtime_inner(
     let mut prefix_wakes = BTreeMap::new();
     let mut segments = VecDeque::from(segments);
     let mut cascade_round = 0_usize;
-    let mut local_event_count = 0_usize;
     let mut cascade_fingerprints = BTreeSet::<Vec<u8>>::new();
     let mut last_output_by_entity = BTreeMap::<RuntimeEntityKey, usize>::new();
     let mut withdrawn = 0_usize;
@@ -3838,19 +3850,7 @@ fn apply_runtime_inner(
             }
         };
         if segment.derived {
-            cascade_round = cascade_round
-                .checked_add(1)
-                .ok_or(RuntimeMachineError::InputCountOverflow)?;
-            local_event_count = local_event_count
-                .checked_add(1)
-                .ok_or(RuntimeMachineError::InputCountOverflow)?;
-            let replica_count = local_keys.len();
-            if cascade_round > 64 + replica_count || local_event_count > 1_000 + 64 * replica_count
-            {
-                return Err(RuntimeMachineError::EntityStateMap(format!(
-                    "RUNTIME_CROSS_J_EVENT_CASCADE_LIMIT:rounds={cascade_round}:events={local_event_count}"
-                )));
-            }
+            cascade_round = next_cascade_round(cascade_round, local_keys.len())?;
         } else {
             cascade_round = 0;
             cascade_fingerprints.clear();
@@ -6071,6 +6071,31 @@ mod deadline_actionability;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_frame_holds_the_cascades_of_many_pairs_and_a_cycle_stops() {
+        let vector: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../fixtures/cross-j-cascade-v1.json"))
+                .unwrap();
+        for case in vector["cases"].as_array().unwrap() {
+            let number = |field: &str| case[field].as_u64().unwrap();
+            let replicas = usize::try_from(number("replicas")).unwrap();
+            let frame = (0..number("drains")).try_for_each(|_| {
+                (0..number("eventsPerDrain"))
+                    .try_fold(0, |round, _| super::next_cascade_round(round, replicas))
+                    .map(|_| ())
+            });
+            let stopped = frame.err().map(|error| error.to_string());
+            match case["stopsAtRound"].as_u64() {
+                Some(round) => assert!(stopped.is_some_and(|error| {
+                    error.ends_with(&format!(
+                        "RUNTIME_CROSS_J_EVENT_CASCADE_LIMIT:rounds={round}"
+                    ))
+                })),
+                None => assert_eq!(stopped, None, "{}", case["name"]),
+            }
+        }
+    }
+
     #[test]
     fn entity_encryption_seed_allows_absence_but_rejects_malformed_present_map() {
         use serde_json::json;

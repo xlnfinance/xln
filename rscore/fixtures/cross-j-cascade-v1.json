@@ -1,0 +1,9 @@
+{
+  "canonicalSource": "TypeScript drainImmediateCrossJurisdictionOutputs: local events of one Runtime frame, drain by drain",
+  "cases": [
+    { "name": "1129 cross-market pairs, one event each", "replicas": 2, "drains": 1129, "eventsPerDrain": 1, "stopsAtRound": null },
+    { "name": "300 matched pairs, eight events each", "replicas": 2, "drains": 300, "eventsPerDrain": 8, "stopsAtRound": null },
+    { "name": "the longest cascade of one input", "replicas": 2, "drains": 1, "eventsPerDrain": 66, "stopsAtRound": null },
+    { "name": "a cycle", "replicas": 2, "drains": 1, "eventsPerDrain": 67, "stopsAtRound": 67 }
+  ]
+}

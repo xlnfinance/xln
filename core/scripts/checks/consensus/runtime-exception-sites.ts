@@ -25,7 +25,7 @@ const reviews: readonly Review[] = [
   ['swap-cmd/solvency.ts', 'fatal', 'testing/scenarios/solvency-check', '5/50732e6b68c486d2'],
   ['admit/entity-context-collection.ts', 'fatal', 'runtime/ingress/runtime-entity-context-collection', '2/5bcccfff33e41dd5'],
   ['{frame/cross-j/*,admit/entity-input-atomic,admit/entity-input-output}.ts',
-    'fatal', 'cross-j/invariants/cross-j-boundary', '19/fa51398fad244b4d', site => site.expression.startsWith('throw new Error(')],
+    'fatal', 'cross-j/invariants/cross-j-boundary', '19/7d96afcd27207530', site => site.expression.startsWith('throw new Error(')],
   ['admit/entity-input-atomic.ts', 'drop', 'testing/audit/audit-failfast-regressions-part-3', '1/e8a481b7e0ef07a4',
     site => site.owner === 'requiredAtomicAccountInputIndex'],
   ['{frame/process,frame/lifecycle/storage-failure,frame/lifecycle/writer-lock,frame/intake/reducer}.ts',

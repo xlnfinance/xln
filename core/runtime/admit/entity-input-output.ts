@@ -295,20 +295,13 @@ export const collectCommittedEntityResult = (
   context.jOutbox.push(...result.jOutputs);
 };
 
-const assertImmediateCascadeWithinBudget = (
-  env: RuntimeReplica,
-  context: RuntimeEntityInputBatchContext,
-  round: number,
-): void => {
-  // One touched replica may queue one account-work command per input; this
-  // bounds runaway cycles without imposing a fixed hub-size limit.
-  const replicaCount = env.state.eReplicas.size;
-  const roundsWithinBudget = round <= 64 + replicaCount;
-  const eventsWithinBudget = context.localEventCount <= 1_000 + 64 * replicaCount;
-  if (roundsWithinBudget && eventsWithinBudget) return;
-  throw new Error(
-    `RUNTIME_CROSS_J_EVENT_CASCADE_LIMIT:rounds=${round}:events=${context.localEventCount}`,
-  );
+/**
+ * A drain ends with an empty queue, so a cycle can only run inside one drain. Never add up the drains of a frame: every
+ * cross-market pair has its own, and several hundred users who answer at once would stop the Hub.
+ */
+const assertCascadeEnds = (env: RuntimeReplica, round: number): void => {
+  if (round <= 64 + env.state.eReplicas.size) return;
+  throw new Error(`RUNTIME_CROSS_J_EVENT_CASCADE_LIMIT:rounds=${round}`);
 };
 
 const rememberImmediateCommand = (
@@ -423,7 +416,7 @@ export const drainImmediateCrossJurisdictionOutputs = async (
     if (!command) break;
     round += 1;
     context.localEventCount += 1;
-    assertImmediateCascadeWithinBudget(env, context, round);
+    assertCascadeEnds(env, round);
     const signerId = command.targetSignerId;
     const input = commandToEntityInput(command);
     rememberImmediateCommand(fingerprints, command, round, input.entityId);
