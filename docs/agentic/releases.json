@@ -54,59 +54,59 @@
       "changes": [
         {
           "text": "The new Home shows the sum first and then every account in a list. Every bar is drawn once, on one common ruler.",
-          "commit": null
+          "commit": "9f326db6112a4263e38ed2976139282410e00b95"
         },
         {
           "text": "Any account and token can be opened to see how a dispute would end for it.",
-          "commit": null
+          "commit": "4fde498ecb6720c0a431f3704d13e467a1417d7b"
         },
         {
           "text": "Security offers to ask for collateral before it offers a dispute.",
-          "commit": null
+          "commit": "d38c0f3c56ae82a430b0e5ced5f14948bca3cf79"
         },
         {
           "text": "Manage stands open in every account. One button lets a hub owe you more, and it shows the limit now and after.",
-          "commit": null
+          "commit": "43dff406bfd565bc9bcbf2b37558a5ebb9042555"
         },
         {
           "text": "Money is called collateralized or unsecured, and both words explain themselves.",
-          "commit": null
+          "commit": "02bf54636bd161de929658a4ac2d37739878a387"
         },
         {
           "text": "A finished swap has a receipt, and a payment receipt carries the full ID of the other side.",
-          "commit": null
+          "commit": "dcb3fadca5bf2442a83a1318156102c880d6c609"
         },
         {
           "text": "The start, the answer and the payout of a dispute are in Activity.",
-          "commit": null
+          "commit": "aede78cd280e70fb471f31b459fc1ba9e1172fb4"
         },
         {
           "text": "The menu groups your entities by network.",
-          "commit": null
+          "commit": "9a04ffb848456d8a117de2b4ef6c88e5c51a7fd0"
         },
         {
           "text": "A company may let one signer decide alone, and everybody sees it before signing.",
-          "commit": null
+          "commit": "163006ef378c61a1273e5a5e3831af04930d3bd1"
         },
         {
           "text": "Your own node starts from one line in the console, opens an account and pays.",
-          "commit": null
+          "commit": "a9163b6cc0a4619f16aee148b6eb1d63415c10e9"
         },
         {
           "text": "A wallet follows a network by its list of events and does not download every block.",
-          "commit": null
+          "commit": "5b98f14b2b6f0371c4110d8cd19ed3c0313f6f0d"
         },
         {
           "text": "The map of the network draws very large balances without freezing.",
-          "commit": null
+          "commit": "72cea0b80208e72f241bec0fe02d7e026c1f913b"
         },
         {
           "text": "The exchange has full order books in all 36 markets, kept by a test market maker.",
-          "commit": null
+          "commit": "496b4d3ebd345dd927f23d5973278e4700094e33"
         },
         {
           "text": "The front page is made again, with a dispute that you can play step by step.",
-          "commit": null
+          "commit": "a1cb6a7757b9f1272c89058678e9369a3cdc0f67"
         },
         {
           "text": "New Mac application, and all release files on GitHub.",

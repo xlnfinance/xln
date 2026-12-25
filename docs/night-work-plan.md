@@ -1,5 +1,33 @@
 # Release handoff
 
+## Integrator review of release 3 on 25 December 2026
+
+This is an integrator review under the exception for the current public testnet in [AGENTS.md](../AGENTS.md). This handoff limited the exception to the rollout of 20 December. The integrator uses it again for release 3 on the same testnet, because the owner ordered this release to be finished and put out. It is not a quorum and no quorum is claimed. No fresh Claude, Gemini or Astra reviewed it, and no model read the complete release or its final commit. Kimi K3.1 Pro, GLM 5.3, Grok 4.7 and DeepSeek V4 Pro read single changes from a text without tools: they saw the diff and our description of the tests, and ran nothing.
+
+| Change | Answers | Objection and what closed it |
+|---|---|---|
+| Orders between networks on a Hub with two Entities, ten commits up to `9d44cf3a8` | Kimi and GLM agree, Grok and DeepSeek object | DeepSeek: the Rust round counter could overflow after 2^64 rounds. Not reachable in practice, no change. Grok: a command of a second device whose number is already used is dropped. True in both engines. The person is not told, only a log line says it. Open for release 4. |
+| A Hub stopped itself on a setup and a fill in one command, `d70f0f5de` | GLM agrees, three object | One output could still hold both. `69836da33` now splits by single items. In round two three agree. Grok expects two commands of another kind to be joined. The decoder in front of this code makes only one kind. |
+| Payments and orders beside a dispute, `b2ac003bf` `79892ca20` `1db8dcc40` `e1ceddd1c` | GLM agrees with all, Kimi and DeepSeek object to one each, Grok gave no verdict | Kimi: a waiting payment with a lock ended without a report. Closed by `5b5f64ff6`. DeepSeek: the two engines word a dropped answer differently after a dispute. Refuted from the code: the second wording exists exactly for that case. |
+| A lock or an order beside a dispute, `1b7712010` `30eb26819` `5b5f64ff6` | All agree with the first two and object to the third | Five objections, below. |
+| Wake order of the Entities of a Hub, `82e2225ac` | All four agree | None. |
+| A freeze and a waiting settlement in Rust, `cd049fb50` | Kimi and DeepSeek agree, GLM and Grok object, one round | Both say that a stale mark can make a settlement pending again. The projection only clears that flag and never sets it, and a disputed Account does not return to preparation. Grok also names a settlement sent earlier in the same Entity frame. The integrator answers both from the code and with a case: a proposal, a dispute and a second proposal are committed without a difference between the engines. The two reviewers did not confirm the answer in another round. |
+
+The five objections to `5b5f64ff6` had a second round:
+
+- A lock reported as ended could still be sent, and the rollback guard could miss it. All four call both closed. `d75e14907` has the cases in both engines.
+- A lock in the same command as a dispute could vanish. Three call it closed. Grok asks for proof that the payer keeps the money. The cases for a lock in front of and behind the dispute are in `d75e14907`.
+- The forced dispute of the other leg could stop on a missing slot. Kimi calls it closed, the other three ask for a case. The dispatcher passes the slot, and `d75e14907` runs that forced dispute. Seven further cases have a lock waiting in that other leg, own locks by replay only. All end as they should.
+- Rust could end an opening between networks that TypeScript keeps. DeepSeek calls it closed, the other three ask for a case. The two have different transaction types in both engines. In 70 further cases such an opening or a held Trusted payment waits at the freeze. The held payment stays and no opening is signed.
+
+Not reviewed by another model: `ccc2fc897`, the late command of a second device in Rust, and the tests of `d75e14907`. The interface, the exchange, the installation and the release scripts are not covered by this table.
+
+The integrator ran the further cases on `d75e14907` in both engines, after the reviews. So did 30,000 random sequences (seeds 21,000 to 50,999) and 600 random lives across networks, live and by replay. The engines never differed. These runs are not in the repository yet. They follow as a commit with tests only.
+
+Two things are known and wait for release 4. An order between networks whose opening met a freeze can stay in the book for up to a day, and no money is locked by it. Rust takes a wake that comes without its vote on the chain event, and TypeScript waits for the vote. The watcher always queues the vote beside its event, and in that form 120 of 120 runs agree.
+
+All of these changes passed the shared vectors, the Rust checks with parity and the static checks on `d75e14907`. The approval covers the public testnet only and gives no authority for mainnet.
+
 ## Local integration on 20 December 2026
 
 The two release histories joined at `150b91053`. The remaining local histories joined at `7cd38f36f` and `e6d5252ec`. Court sources are pinned to `ec26e5147` in the generated stack interface. Regenerate measurements only after committing any further Solidity source changes. No network contract was replaced.
