@@ -1254,7 +1254,9 @@ require_free_disk_after_reset() {
   name_reset_state "$1" "$2"
   for place in / "$1" "$2"; do
     if [ ! -e "$place" ]; then continue; fi
-    read -r volume free_kb <<< "$(df -Pk "$place" | awk 'NR == 2 { print $1, $4 }')"
+    # INVARIANT(deploy-platform-ifs): Line 66 sets IFS=$'\n\t' (no space), while awk prints space-separated fields.
+    # Bind IFS=' ' explicitly so free_kb is never read as empty/0 under the script's top-level IFS.
+    IFS=' ' read -r volume free_kb <<< "$(df -Pk "$place" | awk 'NR == 2 { print $1, $4 }')"
     doomed=()
     for path in "${RESET_STATE[@]}"; do
       if [ -e "$path" ] && [ "$(df -Pk "$path" | awk 'NR == 2 { print $1 }')" = "$volume" ]; then doomed+=("$path"); fi

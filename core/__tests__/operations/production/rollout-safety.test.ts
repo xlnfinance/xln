@@ -482,7 +482,7 @@ test('a rollout asks for the disk space of the next start before the host change
   writeFileSync(join(dir, 'jdb/anvil-state.json'), '{}');
   const functions = deployFunctions('prove_custody_identity', 'end_pm2_process', 'end_production_services', 'name_reset_state',
     'require_free_disk_after_reset', 'end_production_stack');
-  const end = (free: number, reset = '0') => startLibrary('source "$FUNCTIONS"; PRODUCTION_SERVICE_PORTS=(1); end_production_stack 30', {
+  const end = (free: number, reset = '0') => startLibrary('IFS=$\'\\n\\t\'; source "$FUNCTIONS"; PRODUCTION_SERVICE_PORTS=(1); end_production_stack 30', {
     FUNCTIONS: functions, CALLS: calls, PATH: `${dir}:${process.env['PATH']}`, XLN_START_BUN: process.execPath,
     XLN_RDB_ROOT: join(dir, 'rdb'), XLN_JDB_ROOT: join(dir, 'jdb'), RESET_PRODUCTION_MESH: reset, STORE_FREE: String(free),
   });
