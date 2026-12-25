@@ -8,7 +8,7 @@ use xln_rscore_entity_kernel::{
 use super::{EntityPendingWork, RuntimeMachineError};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct CrossJWorkFlags {
+pub(super) struct CrossJWorkFlags {
     account_transition: bool,
     setup: bool,
 }
@@ -19,6 +19,17 @@ pub(super) struct MaterializationAdmission {
     pub(super) commit_phase: bool,
     account_transition: bool,
     pub(super) setup: bool,
+}
+
+impl CrossJWorkFlags {
+    /// What both hold together, unless that is a setup and an Account step: these never share a frame.
+    pub(super) fn in_one_frame(self, next: Self) -> Option<Self> {
+        let both = Self {
+            account_transition: self.account_transition || next.account_transition,
+            setup: self.setup || next.setup,
+        };
+        (!(both.account_transition && both.setup)).then_some(both)
+    }
 }
 
 impl MaterializationAdmission {
@@ -135,14 +146,10 @@ pub(super) fn materialization_admission<'a>(
     Ok(admission)
 }
 
-pub(super) fn requires_two_frames<'a>(
-    txs: impl IntoIterator<Item = &'a CanonicalEntityTx>,
-) -> Result<bool, RuntimeMachineError> {
-    let mut admission = MaterializationAdmission::default();
-    for tx in txs {
-        inspect_entity_tx(tx, &mut admission)?;
-    }
-    Ok(admission.requires_commit_phase_selection())
+pub(super) fn cross_j_flags(
+    tx: &CanonicalEntityTx,
+) -> Result<CrossJWorkFlags, RuntimeMachineError> {
+    inspect_entity_tx(tx, &mut MaterializationAdmission::default())
 }
 
 fn command_author(command: &xln_rscore_entity_kernel::SignedEntityCommandV1) -> String {

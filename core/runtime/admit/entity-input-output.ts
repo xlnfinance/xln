@@ -30,7 +30,7 @@ import {
 } from '../observability/env-events.ts';
 import { captureCommittedEntityParityEvidence } from '../observability/parity-evidence.ts';
 import { isSelfRuntimeContinuationOutput } from '../../entity/auth/authorization';
-import { selectCrossJCommitPhaseTxs } from '../../entity/transition/cross-j-proposer-materialization';
+import { entityTxContainsAccountTransition, entityTxContainsCrossJSetup } from '../../entity/transition/cross-j-proposer-materialization';
 import { hasProposableAccount } from '../../entity/consensus/account/work-index';
 import { isOnLatestBoard } from '../../entity/consensus/authority/board-activation';
 import { getEntityLeaderState } from '../../entity/consensus/leader';
@@ -187,7 +187,7 @@ const routeCommittedEntityOutputs = (
   // Coalesce only inside one Entity frame; crossing it breaks causality. A setup and an Account step never share a
   // frame, and a sibling's command is never put off, so between the two begins the next command.
   const commands: CrossJCommand[] = [];
-  const indexes = new Map<string, number>();
+  const open = new Map<string, { entityTxs: EntityTx[]; setup: boolean; step: boolean }>();
   for (const output of outputs) {
     if (isCrossJCommandEnvelope(output)) {
       const targetIsLocal = findEntityReplicaKey(
@@ -202,16 +202,18 @@ const routeCommittedEntityOutputs = (
       const command = decodeCrossJCommand(env, output);
       const key = `${command.kind}\0${command.sourceEntityId}\0${command.sourceSignerId}\0` +
         `${command.targetEntityId}\0${command.targetSignerId}`;
-      const index = indexes.get(key);
-      const existing = index === undefined ? undefined : commands[index];
-      if (existing && existing.kind !== 'entity-txs') {
-        throw new Error('RUNTIME_CROSS_J_COMMAND_KIND_COLLISION');
-      }
-      if (existing && !selectCrossJCommitPhaseTxs([...existing.entityTxs, ...command.entityTxs]).deferredCrossJSetup) {
-        existing.entityTxs.push(...command.entityTxs);
-      } else {
-        indexes.set(key, commands.length);
-        commands.push(command);
+      for (const tx of command.entityTxs) {
+        const setup = entityTxContainsCrossJSetup(tx);
+        const step = entityTxContainsAccountTransition(tx);
+        let last = open.get(key);
+        if (!last || (last.setup && step) || (last.step && setup)) {
+          last = { entityTxs: [], setup, step };
+          open.set(key, last);
+          commands.push({ ...command, entityTxs: last.entityTxs });
+        }
+        last.entityTxs.push(tx);
+        last.setup ||= setup;
+        last.step ||= step;
       }
     } else {
       context.entityOutbox.push(output);

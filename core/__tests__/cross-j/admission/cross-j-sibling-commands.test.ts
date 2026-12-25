@@ -14,13 +14,13 @@ test.each(vector.cases)('one frame tells its sibling $name', async ({ said, comm
   const at = ({ id, signer }: typeof source) => env.state.eReplicas.get(`${id}:${signer}`)!;
   const [route] = at(source).state.crossJurisdictionSwaps!.values();
   signIntoEntityQueue(env, at(target), [{ type: 'chat', data: { from: target.signer, message: 'waits' } }]);
-  const txs = said.map((kind, index): EntityTx => kind === 'setup'
-    ? { type: 'registerCrossJurisdictionSwap', data: { route: { ...route!, orderId: `order-${index}` } } }
+  let index = 0;
+  const outputs = said.map(kinds => kinds.map((kind): EntityTx => kind === 'setup'
+    ? { type: 'registerCrossJurisdictionSwap', data: { route: { ...route!, orderId: `order-${index += 1}` } } }
     : { type: 'crossJurisdictionFillNotice', data: {
-        orderId: `order-${index}`, fillSeq: 1, cumulativeExecutionSourceAmount: 1n, cumulativeExecutionTargetAmount: 1n,
-      } });
-  const outputs = txs.map((tx): EntityOutput => ({ entityId: target.id, signerId: target.signer, entityTxs: [{ type: 'runtimeOutput', data: {
-    protocol: 'cross-j', sourceEntityId: source.id, sourceSignerId: source.signer, targetEntityId: target.id, entityTxs: [tx],
+        orderId: `order-${index += 1}`, fillSeq: 1, cumulativeExecutionSourceAmount: 1n, cumulativeExecutionTargetAmount: 1n,
+      } })).map((entityTxs): EntityOutput => ({ entityId: target.id, signerId: target.signer, entityTxs: [{ type: 'runtimeOutput', data: {
+    protocol: 'cross-j', sourceEntityId: source.id, sourceSignerId: source.signer, targetEntityId: target.id, entityTxs,
   } }] }));
   const context = createRuntimeEntityInputBatchContext([]);
   collectCommittedEntityResult(env, `${source.id}:${source.signer}`, {
@@ -28,7 +28,7 @@ test.each(vector.cases)('one frame tells its sibling $name', async ({ said, comm
   } as unknown as Parameters<typeof collectCommittedEntityResult>[2], context);
   const told = context.crossJCommandQueue.flatMap(command => command.kind === 'entity-txs' ? [command.entityTxs] : []);
   expect(told.map(({ length }) => length)).toEqual(commands);
-  expect(told.flat()).toEqual(txs);
+  expect(told.flat()).toEqual(outputs.flatMap(({ entityTxs }) => entityTxs!.flatMap(tx => tx.type === 'runtimeOutput' ? tx.data.entityTxs : [])));
   // These orders are unknown to the sibling, so it refuses each command by name. A part that is put off would stop the Runtime.
   await drainImmediateCrossJurisdictionOutputs(env, { isReplay: false } as RuntimeEntityInputApplyOptions, context);
   expect(context.localEventCount).toBe(commands.length);

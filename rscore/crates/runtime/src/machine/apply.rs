@@ -58,7 +58,7 @@ pub(crate) use failed_attempts::REFUSED_ATTEMPTS;
 pub(super) mod input_merge;
 
 use cross_j_commit_phase::{
-    MaterializationAdmission, materialization_admission, requires_two_frames,
+    CrossJWorkFlags, MaterializationAdmission, cross_j_flags, materialization_admission,
     select_commit_phase_work,
 };
 use cross_j_pairs::{ExpectedLeg, LegRestorePoint, PairAnswer};
@@ -2486,7 +2486,7 @@ fn collect_immediate_cross_j_commands(
 ) -> Result<Vec<ImmediateCrossJCommand>, RuntimeMachineError> {
     let mut retained = Vec::with_capacity(outputs.len());
     let mut commands = Vec::<ImmediateCrossJCommand>::new();
-    let mut positions = BTreeMap::<RuntimeEntityKey, usize>::new();
+    let mut positions = BTreeMap::<RuntimeEntityKey, (usize, CrossJWorkFlags)>::new();
     for output in std::mem::take(outputs) {
         let all_projected = !output.entity_txs.is_empty()
             && output
@@ -2523,26 +2523,23 @@ fn collect_immediate_cross_j_commands(
             .collect::<Result<Vec<_>, _>>()?;
         // A setup and an Account step never share a frame, and a sibling's command is never put
         // off, so between the two begins the next command.
-        let joined = match positions.get(&target) {
-            Some(position)
-                if !requires_two_frames(
-                    commands[*position].entity_txs.iter().chain(&entity_txs),
-                )? =>
-            {
+        for tx in entity_txs {
+            let flags = cross_j_flags(&tx)?;
+            let last = positions.get_mut(&target).and_then(|(position, held)| {
+                *held = held.in_one_frame(flags)?;
                 Some(*position)
-            }
-            _ => None,
-        };
-        if let Some(position) = joined {
-            commands[position].entity_txs.extend(entity_txs);
-        } else {
-            positions.insert(target.clone(), commands.len());
-            commands.push(ImmediateCrossJCommand {
-                source_entity_id: source_entity_id.to_string(),
-                source_signer_id: source_signer_id.to_string(),
-                target,
-                entity_txs,
             });
+            if let Some(position) = last {
+                commands[position].entity_txs.push(tx);
+            } else {
+                positions.insert(target.clone(), (commands.len(), flags));
+                commands.push(ImmediateCrossJCommand {
+                    source_entity_id: source_entity_id.to_string(),
+                    source_signer_id: source_signer_id.to_string(),
+                    target: target.clone(),
+                    entity_txs: vec![tx],
+                });
+            }
         }
     }
     *outputs = retained;
@@ -6428,18 +6425,27 @@ mod tests {
         for case in vector["cases"].as_array().expect("cases") {
             let target = key(0x22, "target-signer");
             let said = case["said"].as_array().expect("said").iter();
-            let txs = said
-                .map(|kind| match kind.as_str() {
-                    Some("setup") => register_opening(),
-                    _ => fill_notice("order"),
+            let groups = said
+                .map(|kinds| {
+                    let kinds = kinds.as_array().expect("kinds").iter();
+                    kinds
+                        .map(|kind| match kind.as_str() {
+                            Some("setup") => register_opening(),
+                            _ => fill_notice("order"),
+                        })
+                        .collect::<Vec<_>>()
                 })
                 .collect::<Vec<_>>();
-            let mut outputs = txs
+            let mut outputs = groups
                 .iter()
-                .map(|tx| LocalEntityOutput {
+                .map(|txs| LocalEntityOutput {
                     entity_id: super::render_word(&target.entity_id),
                     target_signer_id: Some(target.signer_id.clone()),
-                    entity_txs: vec![LocalEntityOutputTx::Projected(tx.clone())],
+                    entity_txs: txs
+                        .iter()
+                        .cloned()
+                        .map(LocalEntityOutputTx::Projected)
+                        .collect(),
                 })
                 .collect();
             let commands = collect_immediate_cross_j_commands(
@@ -6455,7 +6461,7 @@ mod tests {
                 case["commands"]
             );
             let told = commands.into_iter().flat_map(|command| command.entity_txs);
-            assert_eq!(told.collect::<Vec<_>>(), txs);
+            assert_eq!(told.collect::<Vec<_>>(), groups.concat());
         }
     }
 
