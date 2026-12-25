@@ -623,8 +623,10 @@ const buildStorageCheckpointRequest = (
   const appliedRuntimeInputBytes = finiteEpochByteBudget
     ? encodeBufferPrepared(appliedRuntimeInput, { omitSymbolKeys: true }).byteLength
     : 0;
+  // Retry initial snapshot/materialization every frame while floor is still 0 (W1-27 F2).
+  // Testing `height === 1` left a non-quiescent frame 1 without a durable floor until height 100/10,000.
   const snapshotRequested =
-    height === 1 || height - head.latestSnapshotHeight >= config.snapshotPeriodFrames;
+    head.latestSnapshotHeight === 0 || height - head.latestSnapshotHeight >= config.snapshotPeriodFrames;
   const snapshotRequiredByBytesRequested =
     finiteEpochByteBudget &&
     head.epochReplayBytes + appliedRuntimeInputBytes >= config.epochMaxBytes;
@@ -633,7 +635,7 @@ const buildStorageCheckpointRequest = (
     snapshotRequiredByBytesRequested,
     materializationRequested:
       checkpointBarrierRequested ||
-      height === 1 ||
+      head.latestMaterializedHeight === 0 ||
       height - head.latestMaterializedHeight >= config.materializePeriodFrames ||
       snapshotRequested ||
       snapshotRequiredByBytesRequested,
