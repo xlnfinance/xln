@@ -41,26 +41,54 @@ export const callDaemon = async (
   return new Promise((resolve, reject) => {
     const socket = connect(settings.socketPath);
     const decoder = createFrameDecoder();
-    const timer = setTimeout(() => {
+    let settled = false;
+    const finishResolve = (response: DaemonResponse): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket.end();
+      resolve(response);
+    };
+    const finishReject = (err: Error): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
       socket.destroy();
-      reject(new Error(`Daemon timeout for ${payload.op}`));
+      reject(err);
+    };
+    const timer = setTimeout(() => {
+      finishReject(new Error(`Daemon timeout for ${payload.op}`));
     }, timeoutMs);
 
     socket.on('connect', () => {
-      socket.write(encodeMessage(payload));
-    });
-    socket.on('data', chunk => {
-      for (const message of decoder.push(chunk)) {
-        const response = message as DaemonResponse;
-        if (response.id !== id) continue;
-        clearTimeout(timer);
-        socket.end();
-        resolve(response);
+      try {
+        socket.write(encodeMessage(payload));
+      } catch (err) {
+        finishReject(err instanceof Error ? err : new Error(String(err)));
       }
     });
+    socket.on('data', chunk => {
+      let messages: unknown[];
+      try {
+        messages = decoder.push(chunk);
+      } catch (err) {
+        finishReject(err instanceof Error ? err : new Error(String(err)));
+        return;
+      }
+      for (const message of messages) {
+        const response = message as DaemonResponse;
+        if (response.id !== id) continue;
+        finishResolve(response);
+      }
+    });
+    socket.on('end', () => {
+      finishReject(new Error(`Daemon closed connection before responding to ${payload.op}`));
+    });
+    socket.on('close', () => {
+      finishReject(new Error(`Daemon closed connection before responding to ${payload.op}`));
+    });
     socket.on('error', err => {
-      clearTimeout(timer);
-      reject(err);
+      finishReject(err);
     });
   });
 };

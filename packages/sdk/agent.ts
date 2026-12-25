@@ -1,8 +1,20 @@
 import { createInvoiceLink, parseInvoiceLink, type XlnInvoiceParams, type XlnParsedInvoice } from './index';
-import { buildHttp402Challenge, withXlnHttp402, type Http402GateConfig } from './http402';
+import { buildHttp402Challenge, RECEIPT_ID_RE, withXlnHttp402, type Http402GateConfig } from './http402';
 
 const RECEIPT_HEADER = 'x-xln-receipt';
 const AMOUNT_SCALE = 1_000_000n; // 6-decimal stablecoin minor units (micro-USD)
+const ENTITY_ID_RE = /^0x[0-9a-f]{64}$/i;
+const DEFAULT_RECEIPT_TTL_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_RECEIPT_MAX_ENTRIES = 100_000;
+
+export type ReceiptRegistryOptions = Readonly<{
+  /** Retention window for issued and consumed receipt entries (defaults to 24h; 0 disables TTL pruning). */
+  ttlMs?: number;
+  /** Maximum tracked issued/consumed entries before oldest entries are evicted (defaults to 100_000). */
+  maxEntries?: number;
+  /** Optional deterministic clock for tests/simulations. */
+  nowMs?: () => number;
+}>;
 
 export type AgentReceiptRecord = Readonly<{
   receiptId: string;
@@ -92,15 +104,78 @@ export const formatDecimalMicro = (minor: bigint, decimals = 6): string => {
  * Single-use, replay-protected receipt registry for HTTP 402 & MCP merchants.
  * Binds each receipt to `(recipientEntityId, tokenId, amountMinor, resource)`.
  */
-export const createReceiptRegistry = () => {
-  const issued = new Map<string, AgentReceiptRecord>();
-  const consumed = new Set<string>();
+export const createReceiptRegistry = (options?: ReceiptRegistryOptions) => {
+  const ttlMs = options?.ttlMs ?? DEFAULT_RECEIPT_TTL_MS;
+  const maxEntries = options?.maxEntries ?? DEFAULT_RECEIPT_MAX_ENTRIES;
+  if (!Number.isSafeInteger(ttlMs) || ttlMs < 0) {
+    throw new Error(`XLN_RECEIPT_TTL_INVALID:${String(ttlMs)}`);
+  }
+  if (!Number.isSafeInteger(maxEntries) || maxEntries <= 0) {
+    throw new Error(`XLN_RECEIPT_MAX_ENTRIES_INVALID:${String(maxEntries)}`);
+  }
+  const now = options?.nowMs ?? (() => Date.now());
+  const issued = new Map<string, { record: AgentReceiptRecord; insertedAtMs: number }>();
+  const consumed = new Map<string, number>();
+
+  const prune = (): void => {
+    if (ttlMs > 0) {
+      const cutoff = now() - ttlMs;
+      for (const [id, entry] of issued) {
+        if (entry.insertedAtMs > cutoff) break;
+        issued.delete(id);
+      }
+      for (const [id, consumedAtMs] of consumed) {
+        if (consumedAtMs > cutoff) break;
+        if (!issued.has(id)) consumed.delete(id);
+      }
+    }
+    while (issued.size > maxEntries) {
+      const oldest = issued.keys().next().value;
+      if (oldest === undefined) break;
+      issued.delete(oldest);
+    }
+    while (consumed.size > maxEntries) {
+      const oldest = consumed.keys().next().value;
+      if (oldest === undefined) break;
+      consumed.delete(oldest);
+      // Never leave an evicted consumed receipt ID active in `issued` where it could be replayed.
+      issued.delete(oldest);
+    }
+  };
 
   const issue = (record: AgentReceiptRecord): string => {
-    if (issued.has(record.receiptId)) {
+    if (typeof record.receiptId !== 'string' || !RECEIPT_ID_RE.test(record.receiptId)) {
+      throw new Error(`XLN_RECEIPT_ID_INVALID:${String(record.receiptId)}`);
+    }
+    const payerEntityId = typeof record.payerEntityId === 'string' ? record.payerEntityId.trim().toLowerCase() : '';
+    if (!ENTITY_ID_RE.test(payerEntityId)) {
+      throw new Error(`XLN_RECEIPT_PAYER_INVALID:${String(record.payerEntityId)}`);
+    }
+    const recipientEntityId = typeof record.recipientEntityId === 'string' ? record.recipientEntityId.trim().toLowerCase() : '';
+    if (!ENTITY_ID_RE.test(recipientEntityId)) {
+      throw new Error(`XLN_RECEIPT_RECIPIENT_INVALID:${String(record.recipientEntityId)}`);
+    }
+    if (!Number.isSafeInteger(record.tokenId) || record.tokenId <= 0) {
+      throw new Error(`XLN_RECEIPT_TOKEN_ID_INVALID:${String(record.tokenId)}`);
+    }
+    if (typeof record.amountMinor !== 'bigint' || record.amountMinor <= 0n) {
+      throw new Error(`XLN_RECEIPT_AMOUNT_INVALID:${String(record.amountMinor)}`);
+    }
+    if (typeof record.resource !== 'string' || record.resource.trim().length === 0) {
+      throw new Error(`XLN_RECEIPT_RESOURCE_INVALID:${String(record.resource)}`);
+    }
+    if (!Number.isSafeInteger(record.paidAtMs) || record.paidAtMs <= 0) {
+      throw new Error(`XLN_RECEIPT_PAID_AT_INVALID:${String(record.paidAtMs)}`);
+    }
+    prune();
+    if (issued.has(record.receiptId) || consumed.has(record.receiptId)) {
       throw new Error(`XLN_RECEIPT_DUPLICATE:${record.receiptId}`);
     }
-    issued.set(record.receiptId, record);
+    issued.set(record.receiptId, {
+      record: { ...record, payerEntityId, recipientEntityId },
+      insertedAtMs: now(),
+    });
+    prune();
     return record.receiptId;
   };
 
@@ -108,14 +183,18 @@ export const createReceiptRegistry = () => {
     receiptId: string,
     expected: Readonly<{ recipientEntityId: string; tokenId: number; minAmountMinor: bigint; resource?: string }>,
   ): boolean => {
+    if (typeof receiptId !== 'string' || !RECEIPT_ID_RE.test(receiptId)) return false;
+    prune();
     if (consumed.has(receiptId)) return false;
-    const record = issued.get(receiptId);
-    if (!record) return false;
-    if (record.recipientEntityId.toLowerCase() !== expected.recipientEntityId.toLowerCase()) return false;
+    const entry = issued.get(receiptId);
+    if (!entry) return false;
+    const { record } = entry;
+    if (record.recipientEntityId !== expected.recipientEntityId.trim().toLowerCase()) return false;
     if (record.tokenId !== expected.tokenId) return false;
     if (record.amountMinor < expected.minAmountMinor) return false;
     if (expected.resource && record.resource !== expected.resource) return false;
-    consumed.add(receiptId);
+    consumed.set(receiptId, now());
+    prune();
     return true;
   };
 
@@ -127,13 +206,15 @@ export const createReceiptRegistry = () => {
     return withXlnHttp402(
       {
         ...config,
-        verifyReceipt: (receiptId, request) =>
-          verifyAndConsume(receiptId, {
+        verifyReceipt: (receiptId, request) => {
+          const url = new URL(request.url);
+          return verifyAndConsume(receiptId, {
             recipientEntityId: config.recipientEntityId,
             tokenId: config.tokenId,
             minAmountMinor,
-            resource: `${request.method} ${new URL(request.url).pathname}`,
-          }),
+            resource: `${request.method.toUpperCase()} ${url.pathname}${url.search}`,
+          });
+        },
       },
       handler,
     );
@@ -143,8 +224,14 @@ export const createReceiptRegistry = () => {
     issue,
     verifyAndConsume,
     createHttp402Gate,
-    size: () => issued.size,
-    consumedCount: () => consumed.size,
+    size: () => {
+      prune();
+      return issued.size;
+    },
+    consumedCount: () => {
+      prune();
+      return consumed.size;
+    },
   };
 };
 
@@ -193,23 +280,45 @@ export const createMcpPaywallTool = <TInput, TOutput>(
  * Automatically pays HTTP 402 & MCP paywall challenges within strict per-call and session caps.
  */
 export const connectAgent = (config: AgentClientConfig) => {
+  const normalizedEntityId = typeof config.entityId === 'string' ? config.entityId.trim().toLowerCase() : '';
+  if (!ENTITY_ID_RE.test(normalizedEntityId)) {
+    throw new Error(`XLN_AGENT_ENTITY_ID_INVALID:${String(config.entityId)}`);
+  }
+  if (!Number.isSafeInteger(config.tokenId) || config.tokenId <= 0) {
+    throw new Error(`XLN_AGENT_TOKEN_ID_INVALID:${String(config.tokenId)}`);
+  }
   const decimals = config.decimals ?? 6;
   const maxPerCallMinor = parseDecimalMicro(config.maxPerCall, 'XLN_AGENT_MAX_PER_CALL_INVALID', decimals);
   const sessionBudgetMinor = parseDecimalMicro(config.sessionBudget, 'XLN_AGENT_SESSION_BUDGET_INVALID', decimals);
+  if (maxPerCallMinor > sessionBudgetMinor) {
+    throw new Error(`XLN_AGENT_MAX_PER_CALL_EXCEEDS_BUDGET:${config.maxPerCall}:${config.sessionBudget}`);
+  }
   const allowedRecipients = config.allowedRecipients
-    ? new Set(config.allowedRecipients.map(id => id.trim().toLowerCase()))
+    ? new Set(
+        config.allowedRecipients.map(raw => {
+          const id = raw.trim().toLowerCase();
+          if (!ENTITY_ID_RE.test(id)) {
+            throw new Error(`XLN_AGENT_ALLOWED_RECIPIENT_INVALID:${raw}`);
+          }
+          return id;
+        }),
+      )
     : null;
   const runFetch = config.fetchImpl ?? fetch;
   const now = config.nowMs ?? (() => Date.now());
 
   let spentMinor = 0n;
+  let pendingReservedMinor = 0n;
   const records: AgentReceiptRecord[] = [];
 
   const payInvoice = async (invoice: XlnParsedInvoice, resource: string): Promise<string> => {
     if (invoice.tokenId !== config.tokenId) {
       throw new Error(`XLN_AGENT_TOKEN_MISMATCH:${invoice.tokenId}:${config.tokenId}`);
     }
-    const recipient = invoice.recipientEntityId.toLowerCase();
+    const recipient = invoice.recipientEntityId.trim().toLowerCase();
+    if (!ENTITY_ID_RE.test(recipient)) {
+      throw new Error(`XLN_AGENT_RECIPIENT_INVALID:${invoice.recipientEntityId}`);
+    }
     if (allowedRecipients && !allowedRecipients.has(recipient)) {
       throw new Error(`XLN_AGENT_RECIPIENT_NOT_ALLOWED:${recipient}`);
     }
@@ -217,18 +326,31 @@ export const connectAgent = (config: AgentClientConfig) => {
     if (amountMinor > maxPerCallMinor) {
       throw new Error(`XLN_AGENT_PER_CALL_CAP_EXCEEDED:${invoice.amount}:${config.maxPerCall}`);
     }
-    if (spentMinor + amountMinor > sessionBudgetMinor) {
-      throw new Error(`XLN_AGENT_SESSION_BUDGET_EXCEEDED:${formatDecimalMicro(spentMinor + amountMinor, decimals)}:${config.sessionBudget}`);
+    const projectedMinor = spentMinor + pendingReservedMinor + amountMinor;
+    if (projectedMinor > sessionBudgetMinor) {
+      throw new Error(
+        `XLN_AGENT_SESSION_BUDGET_EXCEEDED:${formatDecimalMicro(projectedMinor, decimals)}:${config.sessionBudget}`,
+      );
     }
-    const receiptId = await config.pay(invoice, {
-      payerEntityId: config.entityId,
-      amountMinor,
-      resource,
-    });
-    spentMinor += amountMinor;
+    // Reserve synchronously before awaiting pay() to prevent concurrent TOCTOU budget overruns.
+    pendingReservedMinor += amountMinor;
+    let receiptId: string;
+    try {
+      receiptId = await config.pay(invoice, {
+        payerEntityId: normalizedEntityId,
+        amountMinor,
+        resource,
+      });
+      if (typeof receiptId !== 'string' || !RECEIPT_ID_RE.test(receiptId)) {
+        throw new Error(`XLN_AGENT_RECEIPT_ID_INVALID:${String(receiptId)}`);
+      }
+      spentMinor += amountMinor;
+    } finally {
+      pendingReservedMinor -= amountMinor;
+    }
     records.push({
       receiptId,
-      payerEntityId: config.entityId,
+      payerEntityId: normalizedEntityId,
       recipientEntityId: recipient,
       tokenId: invoice.tokenId,
       amountMinor,
@@ -251,13 +373,19 @@ export const connectAgent = (config: AgentClientConfig) => {
 
     const invoiceHeader = first.headers.get('X-XLN-Invoice')?.trim() ?? '';
     let invoiceUrl = invoiceHeader;
-    if (!invoiceUrl) {
+    if (invoiceHeader) {
+      if (first.body && !first.bodyUsed) await first.body.cancel();
+    } else {
       const payload = (await first.json()) as { invoiceUrl?: unknown };
       if (typeof payload.invoiceUrl === 'string') invoiceUrl = payload.invoiceUrl;
     }
     if (!invoiceUrl) throw new Error(`XLN_AGENT_402_INVOICE_MISSING:${urlStr}`);
+    if (typeof ReadableStream !== 'undefined' && init?.body instanceof ReadableStream) {
+      throw new Error('XLN_AGENT_STREAM_BODY_NOT_REPLAYABLE');
+    }
 
-    const resource = `${method} ${new URL(urlStr).pathname}`;
+    const parsedUrl = new URL(urlStr);
+    const resource = `${method} ${parsedUrl.pathname}${parsedUrl.search}`;
     const receiptId = await payInvoice(parseInvoiceLink(invoiceUrl), resource);
     const retryHeaders = new Headers(init?.headers);
     retryHeaders.set(RECEIPT_HEADER, receiptId);
@@ -277,13 +405,13 @@ export const connectAgent = (config: AgentClientConfig) => {
   };
 
   return {
-    entityId: config.entityId,
+    entityId: normalizedEntityId,
     tokenId: config.tokenId,
     fetch: fetch402,
     pay,
     callTool,
     spentMinor: () => spentMinor,
-    remainingBudgetMinor: () => sessionBudgetMinor - spentMinor,
+    remainingBudgetMinor: () => sessionBudgetMinor - spentMinor - pendingReservedMinor,
     history: (): readonly AgentReceiptRecord[] => [...records],
   };
 };

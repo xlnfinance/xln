@@ -32,7 +32,7 @@ export type Http402Challenge = Readonly<{
 }>;
 
 const RECEIPT_HEADER = 'x-xln-receipt';
-const RECEIPT_ID_RE = /^[a-zA-Z0-9:._-]{8,160}$/;
+export const RECEIPT_ID_RE = /^[a-zA-Z0-9:._-]{8,160}$/;
 
 /** Keep only Fetch-safe printable ASCII (excluding quotes/backslashes) to prevent header injection and TypeErrors. */
 const sanitizeHeaderParam = (raw: string): string =>

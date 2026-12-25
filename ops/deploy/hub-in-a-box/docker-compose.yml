@@ -3,16 +3,27 @@ services:
     image: oven/bun:1.4.3
     container_name: xln-hub
     working_dir: /app
+    user: "1000:1000"
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 2g
+    cpus: "2.0"
     restart: unless-stopped
     # The node ends with a checkpoint, so that another version can open its store.
     stop_grace_period: 30s
     volumes:
-      - ../../../:/app:ro
+      - ../../../ops/deploy/hub-in-a-box/start-hub.js:/app/ops/deploy/hub-in-a-box/start-hub.js:ro
+      - ../../../packages/npm/xlnfinance:/app/packages/npm/xlnfinance:ro
       - xln_hub_data:/data/hub
     ports:
-      - "${XLN_HUB_PORT:-8080}:8080"
-      # The node serves its relay on the port of its API.
-      - "${XLN_RELAY_PORT:-8090}:8080"
+      # Bind host ports to loopback by default; route /relay via TLS reverse proxy.
+      - "${XLN_BIND_HOST:-127.0.0.1}:${XLN_HUB_PORT:-8080}:8080"
     environment:
       XLNFINANCE_STATE_DIR: /data/hub
       XLN_JURISDICTIONS_PATH: ${XLN_JURISDICTIONS_PATH:-}
@@ -35,17 +46,34 @@ services:
     image: oven/bun:1.4.3
     container_name: xln-watchtower
     working_dir: /app
+    user: "1000:1000"
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    cpus: "1.0"
     restart: unless-stopped
     depends_on:
       xln-hub:
         condition: service_healthy
     volumes:
-      - ../../../:/app:ro
+      - ../../../core:/app/core:ro
+      - ../../../jurisdictions:/app/jurisdictions:ro
+      - ../../../node_modules:/app/node_modules:ro
+      - ../../../package.json:/app/package.json:ro
+      - ../../../tsconfig.json:/app/tsconfig.json:ro
       - xln_tower_data:/data/tower
     ports:
-      - "${XLN_TOWER_PORT:-8095}:8095"
+      # Bind host ports to loopback by default; place TLS termination in front before exposing.
+      - "${XLN_BIND_HOST:-127.0.0.1}:${XLN_TOWER_PORT:-8095}:8095"
     environment:
       NODE_ENV: production
+      # Listen on all container interfaces so Docker's loopback host binding can reach it.
       XLN_WATCHTOWER_HOST: 0.0.0.0
       XLN_WATCHTOWER_PORT: "8095"
       XLN_WATCHTOWER_DB_PATH: /data/tower/store

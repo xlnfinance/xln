@@ -192,6 +192,10 @@ export const createOtcQuoteRequest = (input: OtcQuoteRequestInput): OtcQuoteRequ
   }
   const ttlMs = requirePositiveInt(input.ttlMs, 'XLN_SDK_OTC_TTL_INVALID');
   const createdAtMs = requirePositiveInt(input.nowMs, 'XLN_SDK_OTC_NOW_INVALID');
+  const expiresAtMs = createdAtMs + ttlMs;
+  if (!Number.isSafeInteger(expiresAtMs) || expiresAtMs <= createdAtMs) {
+    throw new Error(`XLN_SDK_OTC_EXPIRES_AT_INVALID:${String(expiresAtMs)}`);
+  }
   return {
     requestId,
     makerEntityId,
@@ -203,7 +207,7 @@ export const createOtcQuoteRequest = (input: OtcQuoteRequestInput): OtcQuoteRequ
     sellAmountMinor,
     maxSlippageBps: input.maxSlippageBps,
     createdAtMs,
-    expiresAtMs: createdAtMs + ttlMs,
+    expiresAtMs,
   };
 };
 
@@ -287,6 +291,11 @@ export const signOtcAccept = async (params: {
   const clientOrderId = requireId(params.clientOrderId, ORDER_ID_RE, 'XLN_SDK_OTC_CLIENT_ORDER_ID_INVALID');
   const minReceiveMinor = requirePositiveBigInt(params.minReceiveMinor, 'XLN_SDK_OTC_MIN_RECEIVE_INVALID');
   const acceptedAtMs = requirePositiveInt(params.acceptedAtMs, 'XLN_SDK_OTC_ACCEPTED_AT_INVALID');
+  const expectedDigest = await sha256Hex(buildCanonicalQuoteString(params.quote));
+  if (!HEX_SHA256_RE.test(params.quote.quoteDigest) || params.quote.quoteDigest !== expectedDigest) {
+    throw new Error('XLN_SDK_OTC_QUOTE_DIGEST_MISMATCH');
+  }
+  if (acceptedAtMs < params.quote.issuedAtMs) throw new Error('XLN_SDK_OTC_ACCEPTED_BEFORE_ISSUE');
   if (acceptedAtMs > params.quote.expiresAtMs) throw new Error('XLN_SDK_OTC_QUOTE_EXPIRED');
   if (minReceiveMinor > params.quote.buyAmountMinor) {
     throw new Error('XLN_SDK_OTC_MIN_RECEIVE_EXCEEDS_QUOTE');
@@ -322,14 +331,27 @@ export const verifyOtcAccept = async (params: {
   verify: OtcMessageVerifier;
 }): Promise<void> => {
   const expectedDigest = await sha256Hex(buildCanonicalQuoteString(params.quote));
+  if (!HEX_SHA256_RE.test(params.quote.quoteDigest) || params.quote.quoteDigest !== expectedDigest) {
+    throw new Error('XLN_SDK_OTC_QUOTE_DIGEST_MISMATCH');
+  }
   if (!HEX_SHA256_RE.test(params.accept.quoteDigest) || params.accept.quoteDigest !== expectedDigest) {
     throw new Error('XLN_SDK_OTC_QUOTE_DIGEST_MISMATCH');
+  }
+  const clientOrderId = requireId(params.accept.clientOrderId, ORDER_ID_RE, 'XLN_SDK_OTC_CLIENT_ORDER_ID_INVALID');
+  if (params.accept.clientOrderId !== clientOrderId) {
+    throw new Error(`XLN_SDK_OTC_CLIENT_ORDER_ID_INVALID:${params.accept.clientOrderId}`);
   }
   if (params.accept.quoteId !== params.quote.quoteId) throw new Error('XLN_SDK_OTC_QUOTE_ID_MISMATCH');
   if (params.accept.takerEntityId !== params.quote.takerEntityId) throw new Error('XLN_SDK_OTC_TAKER_MISMATCH');
   if (params.accept.makerEntityId !== params.quote.makerEntityId) throw new Error('XLN_SDK_OTC_MAKER_MISMATCH');
-  if (params.accept.acceptedAtMs > params.quote.expiresAtMs) throw new Error('XLN_SDK_OTC_QUOTE_EXPIRED');
-  if (params.accept.minReceiveMinor <= 0n || params.accept.minReceiveMinor > params.quote.buyAmountMinor) {
+  const acceptedAtMs = requirePositiveInt(params.accept.acceptedAtMs, 'XLN_SDK_OTC_ACCEPTED_AT_INVALID');
+  if (acceptedAtMs < params.quote.issuedAtMs) throw new Error('XLN_SDK_OTC_ACCEPTED_BEFORE_ISSUE');
+  if (acceptedAtMs > params.quote.expiresAtMs) throw new Error('XLN_SDK_OTC_QUOTE_EXPIRED');
+  if (
+    typeof params.accept.minReceiveMinor !== 'bigint' ||
+    params.accept.minReceiveMinor <= 0n ||
+    params.accept.minReceiveMinor > params.quote.buyAmountMinor
+  ) {
     throw new Error('XLN_SDK_OTC_MIN_RECEIVE_EXCEEDS_QUOTE');
   }
   const expectedMessage = buildOtcAcceptMessage(params.accept);
@@ -344,10 +366,52 @@ export const verifyOtcAccept = async (params: {
  * affiliated entities or unsettled fills.
  */
 export const buildOtcReconciliationReceipt = (input: OtcReconciliationInput): OtcReconciliationReceipt => {
-  if (input.accept.quoteId !== input.quote.quoteId || input.accept.quoteDigest !== input.quote.quoteDigest) {
+  if (
+    !HEX_SHA256_RE.test(input.quote.quoteDigest) ||
+    input.accept.quoteId !== input.quote.quoteId ||
+    input.accept.quoteDigest !== input.quote.quoteDigest
+  ) {
     throw new Error('XLN_SDK_OTC_RECONCILIATION_QUOTE_MISMATCH');
   }
-  if (input.notionalUsdCents < 0n) throw new Error('XLN_SDK_OTC_NOTIONAL_INVALID');
+  if (input.accept.takerEntityId !== input.quote.takerEntityId) throw new Error('XLN_SDK_OTC_TAKER_MISMATCH');
+  if (input.accept.makerEntityId !== input.quote.makerEntityId) throw new Error('XLN_SDK_OTC_MAKER_MISMATCH');
+  const clientOrderId = requireId(input.accept.clientOrderId, ORDER_ID_RE, 'XLN_SDK_OTC_CLIENT_ORDER_ID_INVALID');
+  if (input.accept.clientOrderId !== clientOrderId) {
+    throw new Error(`XLN_SDK_OTC_CLIENT_ORDER_ID_INVALID:${input.accept.clientOrderId}`);
+  }
+  if (
+    typeof input.accept.minReceiveMinor !== 'bigint' ||
+    input.accept.minReceiveMinor <= 0n ||
+    input.accept.minReceiveMinor > input.quote.buyAmountMinor
+  ) {
+    throw new Error('XLN_SDK_OTC_MIN_RECEIVE_EXCEEDS_QUOTE');
+  }
+  if (input.sourceLeg.jurisdictionId !== input.quote.sourceJurisdictionId) {
+    throw new Error('XLN_SDK_OTC_SOURCE_JURISDICTION_MISMATCH');
+  }
+  if (input.sourceLeg.tokenId !== input.quote.sellTokenId) {
+    throw new Error('XLN_SDK_OTC_SOURCE_TOKEN_MISMATCH');
+  }
+  const sourceAmountMinor = requirePositiveBigInt(input.sourceLeg.amountMinor, 'XLN_SDK_OTC_SOURCE_AMOUNT_INVALID');
+  if (sourceAmountMinor !== input.quote.sellAmountMinor) {
+    throw new Error('XLN_SDK_OTC_SOURCE_AMOUNT_MISMATCH');
+  }
+  if (input.targetLeg.jurisdictionId !== input.quote.targetJurisdictionId) {
+    throw new Error('XLN_SDK_OTC_TARGET_JURISDICTION_MISMATCH');
+  }
+  if (input.targetLeg.tokenId !== input.quote.buyTokenId) {
+    throw new Error('XLN_SDK_OTC_TARGET_TOKEN_MISMATCH');
+  }
+  const targetAmountMinor = requirePositiveBigInt(input.targetLeg.amountMinor, 'XLN_SDK_OTC_TARGET_AMOUNT_INVALID');
+  if (targetAmountMinor < input.accept.minReceiveMinor) {
+    throw new Error('XLN_SDK_OTC_TARGET_SHORTFALL');
+  }
+  if (typeof input.bilateralNetBeforeMinor !== 'bigint') {
+    throw new Error('XLN_SDK_OTC_BILATERAL_NET_INVALID');
+  }
+  if (typeof input.notionalUsdCents !== 'bigint' || input.notionalUsdCents < 0n) {
+    throw new Error('XLN_SDK_OTC_NOTIONAL_INVALID');
+  }
   const settledAtMs = requirePositiveInt(input.settledAtMs, 'XLN_SDK_OTC_SETTLED_AT_INVALID');
   const status: OtcReconciliationReceipt['status'] =
     input.sourceLeg.status === 'failed' || input.targetLeg.status === 'failed'
@@ -356,7 +420,7 @@ export const buildOtcReconciliationReceipt = (input: OtcReconciliationInput): Ot
         ? 'settled'
         : 'pending';
   const bilateralNetAfterMinor =
-    status === 'settled' ? input.bilateralNetBeforeMinor + input.sourceLeg.amountMinor : input.bilateralNetBeforeMinor;
+    status === 'settled' ? input.bilateralNetBeforeMinor + sourceAmountMinor : input.bilateralNetBeforeMinor;
   const mmlEligibleObligationUsdCents =
     status === 'settled' && !input.counterpartiesAffiliated ? input.notionalUsdCents : 0n;
   return {

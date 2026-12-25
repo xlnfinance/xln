@@ -485,7 +485,20 @@ describe('release gate ordering', () => {
 
   test('the Docker kit for a hub and a tower names only files, commands and variables that exist', () => {
     type Service = {
-      command: string[]; environment: Record<string, string>; image: string; ports: string[]; volumes: string[]; working_dir: string;
+      cap_drop: string[];
+      command: string[];
+      cpus: string;
+      environment: Record<string, string>;
+      image: string;
+      init: boolean;
+      mem_limit: string;
+      ports: string[];
+      read_only: boolean;
+      security_opt: string[];
+      tmpfs: string[];
+      user: string;
+      volumes: string[];
+      working_dir: string;
     };
     const kit = 'ops/deploy/hub-in-a-box';
     const text = readFileSync(join(kit, 'docker-compose.yml'), 'utf8');
@@ -499,10 +512,28 @@ describe('release gate ordering', () => {
     expect(Object.keys(services)).toEqual(Object.keys(sources));
     for (const [name, service] of Object.entries(services)) {
       expect(service.image).toBe(`oven/${packageManager.replace('@', ':')}`);
-      // Compose resolves a mount from the folder of its file: it has to be the checkout, which holds the command.
-      const [host, container] = service.volumes[0]!.split(':');
-      expect(join(kit, host!)).toBe('./');
-      expect(container).toBe(service.working_dir);
+      expect(service.user).toBe('1000:1000');
+      expect(service.init).toBe(true);
+      expect(service.read_only).toBe(true);
+      expect(service.cap_drop).toEqual(['ALL']);
+      expect(service.security_opt).toEqual(['no-new-privileges:true']);
+      expect(service.tmpfs.some(entry => entry.startsWith('/tmp:'))).toBe(true);
+      expect(service.mem_limit).toBeTruthy();
+      expect(service.cpus).toBeTruthy();
+      // Neither container may mount the repository root or .env containing watchtower secrets.
+      for (const volume of service.volumes) {
+        if (!volume.startsWith('.')) continue;
+        const [host, container, mode] = volume.split(':');
+        expect(join(kit, host!)).not.toBe('./');
+        expect(host!).not.toContain('.env');
+        expect(container!.startsWith(`${service.working_dir}/`)).toBe(true);
+        expect(mode).toBe('ro');
+      }
+      // Every published host port defaults to loopback, never 0.0.0.0.
+      for (const port of service.ports) {
+        expect(port.startsWith('${XLN_BIND_HOST:-127.0.0.1}:')).toBe(true);
+        expect(port).not.toContain('0.0.0.0');
+      }
       const [program, script] = service.command;
       expect(program).toBe('bun');
       expect(script).toBe(sources[name]![0]!);
@@ -511,9 +542,20 @@ describe('release gate ordering', () => {
         if (variable !== 'NODE_ENV') expect(source).toContain(`process.env['${variable}']`);
       }
     }
-    // The node answers on one port only, its relay included.
-    for (const port of services['xln-hub']!.ports) expect(port).toEndWith(':8080');
+    // xln-hub mounts only start-hub.js and the built xlnfinance package (plus its data volume).
+    const hubBindTargets = services['xln-hub']!.volumes
+      .filter(volume => volume.startsWith('.'))
+      .map(volume => volume.split(':')[1]);
+    expect(hubBindTargets).toEqual([
+      '/app/ops/deploy/hub-in-a-box/start-hub.js',
+      '/app/packages/npm/xlnfinance',
+    ]);
+    // The node answers on one port only (no duplicate 8090:8080 full-API exposure).
+    expect(services['xln-hub']!.ports).toHaveLength(1);
+    expect(services['xln-hub']!.ports[0]).toEndWith(':8080');
     expect(services['xln-watchtower']!.ports[0]).toEndWith(`:${services['xln-watchtower']!.environment['XLN_WATCHTOWER_PORT']}`);
+    // start-hub.js must fail loudly if the watchtower private key ever leaks into xln-hub env.
+    expect(readFileSync(join(kit, 'start-hub.js'), 'utf8')).toContain('XLN_HUB_FORBIDS_WATCHTOWER_PRIVATE_KEY');
     for (const [, variable] of text.matchAll(/\$\{([A-Z_]+)/g)) expect(readme).toContain(variable!);
     for (const [path] of readme.matchAll(/(?:packages|scripts|ops|jurisdictions)\/[\w./-]+\.(?:json|js|ts|yml|md)/g)) {
       expect(existsSync(path)).toBe(true);

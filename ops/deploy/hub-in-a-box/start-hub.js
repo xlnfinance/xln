@@ -6,10 +6,15 @@ import { launchDaemon } from '../../../packages/npm/xlnfinance/lib/process.js';
 import { ensureJurisdictionsConfig, TESTNET_PATHS } from '../../../packages/npm/xlnfinance/lib/state.js';
 import packageJson from '../../../packages/npm/xlnfinance/package.json' with { type: 'json' };
 
+if (process.env['XLN_WATCHTOWER_PRIVATE_KEY']) {
+  throw new Error('XLN_HUB_FORBIDS_WATCHTOWER_PRIVATE_KEY');
+}
+
 const rpcUrl = process.env['XLN_EVM_RPC_URL'];
 const tronUrl = process.env['XLN_TRON_RPC_URL']?.replace(/\/$/, '');
 const relayUrl = process.env['XLN_RELAY_URL'];
 const ownList = process.env['XLN_JURISDICTIONS_PATH'];
+const host = process.env['XLN_HUB_HOST']?.trim() || '0.0.0.0';
 
 const env = {};
 // Behind a TLS proxy the relay of this node accepts only the address that is named as public.
@@ -44,8 +49,8 @@ if (ownList || tronUrl) {
 const node = await launchDaemon({
   version: String(packageJson.version),
   paths: TESTNET_PATHS,
-  // A published port does not reach the loopback address of a container.
-  foreground: { host: '0.0.0.0', env, jurisdictions },
+  // A published port does not reach the loopback address of a container; host binding stays on loopback.
+  foreground: { host, env, jurisdictions },
 });
 
 let stopping = false;

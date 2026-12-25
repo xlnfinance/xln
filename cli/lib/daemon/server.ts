@@ -1,4 +1,4 @@
-import { createServer, type Socket } from 'node:net';
+import { connect, createServer, type Socket } from 'node:net';
 import { randomBytes } from 'node:crypto';
 import { chmod, mkdir, unlink, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
@@ -13,7 +13,49 @@ import {
 import { daemonTokenPath } from './client';
 
 const respond = (socket: Socket, response: DaemonResponse): void => {
-  socket.write(encodeMessage(response));
+  if (socket.destroyed || !socket.writable) return;
+  let encoded: Buffer;
+  try {
+    encoded = encodeMessage(response);
+  } catch (err) {
+    encoded = encodeMessage({
+      id: response.id,
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+  if (socket.destroyed || !socket.writable) return;
+  try {
+    socket.write(encoded);
+  } catch {
+    socket.destroy();
+  }
+};
+
+const assertNoLiveDaemon = async (socketPath: string): Promise<void> => {
+  await new Promise<void>((resolve, reject) => {
+    const probe = connect(socketPath);
+    let settled = false;
+    const finish = (err?: Error): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      probe.destroy();
+      if (err) reject(err);
+      else resolve();
+    };
+    const timer = setTimeout(() => {
+      finish(new Error(`DAEMON_SOCKET_PROBE_TIMEOUT:${socketPath}`));
+    }, 1_000);
+    probe.once('connect', () => {
+      finish(new Error(`DAEMON_ALREADY_RUNNING:${socketPath}`));
+    });
+    probe.once('error', error => {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT' || code === 'ECONNREFUSED') finish();
+      else finish(error);
+    });
+  });
 };
 
 const normalizedApiBase = (value: string): string => value.trim().replace(/\/$/, '');
@@ -54,6 +96,7 @@ export const startDaemonServer = async (
   const tokenPath = daemonTokenPath(session.settings);
   await mkdir(parent, { recursive: true, mode: 0o700 });
   await chmod(parent, 0o700);
+  await assertNoLiveDaemon(session.settings.socketPath);
   try {
     await unlink(session.settings.socketPath);
   } catch (error) {
@@ -75,28 +118,72 @@ export const startDaemonServer = async (
 
   const server = createServer(socket => {
     sockets.add(socket);
+    socket.on('error', () => {
+      sockets.delete(socket);
+    });
     socket.once('close', () => sockets.delete(socket));
     const decoder = createFrameDecoder();
+    let frameFailed = false;
+    const failFrame = (id: string, error: string): void => {
+      if (frameFailed) return;
+      frameFailed = true;
+      if (!socket.destroyed && socket.writable) {
+        try {
+          socket.end(encodeMessage({ id, ok: false, error } satisfies DaemonResponse));
+        } catch {
+          socket.destroy();
+        }
+      } else {
+        socket.destroy();
+      }
+      socket.once('finish', () => socket.destroy());
+    };
     socket.on('data', chunk => {
-      for (const message of decoder.push(chunk)) {
-        const req = message as DaemonRequest;
+      if (frameFailed) {
+        socket.destroy();
+        return;
+      }
+      let messages: unknown[];
+      try {
+        messages = decoder.push(chunk);
+      } catch (err) {
+        failFrame('frame-error', err instanceof Error ? err.message : String(err));
+        return;
+      }
+      for (const message of messages) {
+        if (!message || typeof message !== 'object' || Array.isArray(message)) {
+          failFrame('frame-error', 'DAEMON_FRAME_INVALID');
+          return;
+        }
+        const candidate = message as Partial<DaemonRequest>;
+        const id = typeof candidate.id === 'string' && candidate.id.length > 0 ? candidate.id : null;
+        if (!id || typeof candidate.op !== 'string' || candidate.op.length === 0) {
+          failFrame(id ?? 'frame-error', 'DAEMON_FRAME_INVALID');
+          return;
+        }
+        const req = candidate as DaemonRequest;
         // One unlocked CliSession is one financial command lane. Socket data
         // callbacks may overlap across clients, so serialize at process scope;
         // per-socket ordering alone still permits pay/pay and pay/shutdown races.
-        requestQueue = requestQueue.then(async () => {
-          const response = shuttingDown
-            ? { id: req.id, ok: false, error: 'DAEMON_SHUTTING_DOWN' }
-            : await handleRequest(session, req, authToken);
-          respond(socket, response);
-          if (req.op === 'shutdown' && response.ok) {
-            // Every command admitted before this shutdown has completed. Stop
-            // new connections now; requests already decoded after shutdown are
-            // rejected by the same queue instead of racing session teardown.
-            shuttingDown = true;
-            server.close();
-            endSocketsAfterQueueDrain();
-          }
-        });
+        requestQueue = requestQueue
+          .then(async () => {
+            const response = shuttingDown
+              ? { id: req.id, ok: false, error: 'DAEMON_SHUTTING_DOWN' }
+              : await handleRequest(session, req, authToken);
+            respond(socket, response);
+            if (req.op === 'shutdown' && response.ok) {
+              // Every command admitted before this shutdown has completed. Stop
+              // new connections now; requests already decoded after shutdown are
+              // rejected by the same queue instead of racing session teardown.
+              shuttingDown = true;
+              server.close();
+              endSocketsAfterQueueDrain();
+            }
+          })
+          .catch(() => {
+            // Keep the serialized command lane alive even if a client socket broke mid-response.
+            sockets.delete(socket);
+          });
       }
     });
   });

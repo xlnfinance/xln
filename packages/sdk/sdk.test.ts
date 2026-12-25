@@ -391,4 +391,289 @@ describe('@xln/sdk', () => {
     // Buyers/hub/merchants sum to 0 on payments; MM spread is earned against external tron hub leg
     expect(totalPnl).toBeGreaterThanOrEqual(0n);
   });
+
+  test('connectAgent prevents concurrent TOCTOU budget overrun, rolls back failed pays, and rejects stream retries', async () => {
+    const { connectAgent } = await import('./index');
+    const merchantId = `0x${'cc'.repeat(32)}`;
+    const buyerId = `0x${'dd'.repeat(32)}`;
+
+    // Eager config validation
+    expect(() =>
+      connectAgent({ entityId: 'bad', tokenId: 1, maxPerCall: '0.1', sessionBudget: '1', pay: () => 'rcpt_12345678' }),
+    ).toThrow('XLN_AGENT_ENTITY_ID_INVALID');
+    expect(() =>
+      connectAgent({ entityId: buyerId, tokenId: 0, maxPerCall: '0.1', sessionBudget: '1', pay: () => 'rcpt_12345678' }),
+    ).toThrow('XLN_AGENT_TOKEN_ID_INVALID');
+    expect(() =>
+      connectAgent({ entityId: buyerId, tokenId: 1, maxPerCall: '2.0', sessionBudget: '1.0', pay: () => 'rcpt_12345678' }),
+    ).toThrow('XLN_AGENT_MAX_PER_CALL_EXCEEDS_BUDGET');
+
+    // Concurrent Promise.all budget enforcement (sessionBudget 0.50, three 0.25 calls -> exactly 2 succeed)
+    let releasePay!: () => void;
+    const gate = new Promise<void>(resolve => { releasePay = resolve; });
+    let payCalls = 0;
+    const concurrentAgent = connectAgent({
+      entityId: buyerId,
+      tokenId: 1,
+      maxPerCall: '0.30',
+      sessionBudget: '0.50',
+      pay: async () => {
+        const n = ++payCalls;
+        await gate;
+        return `xln_conc_rcpt_000${n}`;
+      },
+    });
+    const invoice = createInvoiceLink({ recipientEntityId: merchantId, tokenId: 1, amount: '0.25' });
+    const pending = [
+      concurrentAgent.pay(invoice, 'req1'),
+      concurrentAgent.pay(invoice, 'req2'),
+      concurrentAgent.pay(invoice, 'req3'),
+    ];
+    expect(concurrentAgent.remainingBudgetMinor()).toBe(0n);
+    releasePay();
+    const settled = await Promise.allSettled(pending);
+    expect(settled.filter(r => r.status === 'fulfilled')).toHaveLength(2);
+    const rejected = settled.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+    expect(rejected).toHaveLength(1);
+    expect(String(rejected[0]!.reason)).toContain('XLN_AGENT_SESSION_BUDGET_EXCEEDED');
+    expect(payCalls).toBe(2);
+    expect(concurrentAgent.spentMinor()).toBe(500_000n);
+    expect(concurrentAgent.remainingBudgetMinor()).toBe(0n);
+
+    // Failing pay() and invalid returned receiptId roll back reservation cleanly
+    let attempt = 0;
+    const rollbackAgent = connectAgent({
+      entityId: buyerId,
+      tokenId: 1,
+      maxPerCall: '0.50',
+      sessionBudget: '0.50',
+      pay: async () => {
+        attempt += 1;
+        if (attempt === 1) throw new Error('HUB_TEMPORARY_ERROR');
+        if (attempt === 2) return 'bad';
+        return 'xln_valid_rcpt_0003';
+      },
+    });
+    const half = createInvoiceLink({ recipientEntityId: merchantId, tokenId: 1, amount: '0.50' });
+    await expect(rollbackAgent.pay(half)).rejects.toThrow('HUB_TEMPORARY_ERROR');
+    expect(rollbackAgent.spentMinor()).toBe(0n);
+    expect(rollbackAgent.remainingBudgetMinor()).toBe(500_000n);
+    await expect(rollbackAgent.pay(half)).rejects.toThrow('XLN_AGENT_RECEIPT_ID_INVALID');
+    expect(rollbackAgent.spentMinor()).toBe(0n);
+    expect(rollbackAgent.remainingBudgetMinor()).toBe(500_000n);
+    expect(await rollbackAgent.pay(half)).toBe('xln_valid_rcpt_0003');
+    expect(rollbackAgent.spentMinor()).toBe(500_000n);
+
+    // fetch402 cancels response body when X-XLN-Invoice is present and refuses ReadableStream retries before paying
+    let bodyCancelled = false;
+    let streamPayCount = 0;
+    const streamAgent = connectAgent({
+      entityId: buyerId,
+      tokenId: 1,
+      maxPerCall: '0.50',
+      sessionBudget: '1.00',
+      pay: () => {
+        streamPayCount += 1;
+        return 'xln_stream_rcpt_01';
+      },
+      fetchImpl: () => {
+        const body = new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('{}'));
+          },
+          cancel() {
+            bodyCancelled = true;
+          },
+        });
+        return Promise.resolve(new Response(body, { status: 402, headers: { 'X-XLN-Invoice': half } }));
+      },
+    });
+    const oneShotBody = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('payload'));
+        controller.close();
+      },
+    });
+    await expect(
+      streamAgent.fetch('https://merchant.example/v1/upload', { method: 'POST', body: oneShotBody }),
+    ).rejects.toThrow('XLN_AGENT_STREAM_BODY_NOT_REPLAYABLE');
+    expect(bodyCancelled).toBe(true);
+    expect(streamPayCount).toBe(0);
+    expect(streamAgent.spentMinor()).toBe(0n);
+  });
+
+  test('createReceiptRegistry validates issue(), binds query strings, and bounds memory via TTL/maxEntries', async () => {
+    const { connectAgent, createReceiptRegistry } = await import('./index');
+    const merchantId = `0x${'ee'.repeat(32)}`;
+    const buyerId = `0x${'ff'.repeat(32)}`;
+    let now = 1_760_000_000_000;
+    const registry = createReceiptRegistry({ ttlMs: 1_000, maxEntries: 2, nowMs: () => now });
+
+    // issue() validation
+    const baseRecord = {
+      receiptId: 'xln_rcpt_valid_001',
+      payerEntityId: buyerId,
+      recipientEntityId: merchantId,
+      tokenId: 1,
+      amountMinor: 100_000n,
+      resource: 'GET /v1/data?item=1',
+      paidAtMs: now,
+    };
+    expect(() => registry.issue({ ...baseRecord, receiptId: 'short' })).toThrow('XLN_RECEIPT_ID_INVALID');
+    expect(() => registry.issue({ ...baseRecord, payerEntityId: '0x1234' })).toThrow('XLN_RECEIPT_PAYER_INVALID');
+    expect(() => registry.issue({ ...baseRecord, recipientEntityId: '0x1234' })).toThrow('XLN_RECEIPT_RECIPIENT_INVALID');
+    expect(() => registry.issue({ ...baseRecord, tokenId: 0 })).toThrow('XLN_RECEIPT_TOKEN_ID_INVALID');
+    expect(() => registry.issue({ ...baseRecord, amountMinor: 0n })).toThrow('XLN_RECEIPT_AMOUNT_INVALID');
+    expect(() => registry.issue({ ...baseRecord, resource: '  ' })).toThrow('XLN_RECEIPT_RESOURCE_INVALID');
+    expect(() => registry.issue({ ...baseRecord, paidAtMs: 0 })).toThrow('XLN_RECEIPT_PAID_AT_INVALID');
+
+    // Query-string-distinct endpoints cannot cross-consume receipts
+    const gate = registry.createHttp402Gate(
+      { recipientEntityId: merchantId, tokenId: 1, pricePerCall: '0.10' },
+      req => new Response(new URL(req.url).search, { status: 200 }),
+    );
+    registry.issue(baseRecord);
+    const crossQuery = await gate(
+      new Request('https://merchant.example/v1/data?item=2', { headers: { 'x-xln-receipt': baseRecord.receiptId } }),
+    );
+    expect(crossQuery.status).toBe(402);
+    const exactQuery = await gate(
+      new Request('https://merchant.example/v1/data?item=1', { headers: { 'x-xln-receipt': baseRecord.receiptId } }),
+    );
+    expect(exactQuery.status).toBe(200);
+    expect(await exactQuery.text()).toBe('?item=1');
+    // Duplicate issue of already-consumed receipt must fail
+    expect(() => registry.issue(baseRecord)).toThrow('XLN_RECEIPT_DUPLICATE');
+
+    // connectAgent.fetch binds query string accurately
+    const agent = connectAgent({
+      entityId: buyerId,
+      tokenId: 1,
+      maxPerCall: '0.20',
+      sessionBudget: '0.50',
+      fetchImpl: (input, init) => gate(new Request(typeof input === 'string' ? input : input.toString(), init)),
+      nowMs: () => now,
+      pay: (invoice, ctx) =>
+        registry.issue({
+          receiptId: 'xln_rcpt_valid_002',
+          payerEntityId: ctx.payerEntityId,
+          recipientEntityId: invoice.recipientEntityId,
+          tokenId: invoice.tokenId,
+          amountMinor: ctx.amountMinor,
+          resource: ctx.resource,
+          paidAtMs: now,
+        }),
+    });
+    const paidRes = await agent.fetch('https://merchant.example/v1/data?item=2');
+    expect(paidRes.status).toBe(200);
+    expect(await paidRes.text()).toBe('?item=2');
+
+    // maxEntries cap keeps issued and consumed bounded and never resurrects consumed IDs
+    registry.issue({ ...baseRecord, receiptId: 'xln_rcpt_valid_003' });
+    expect(registry.size()).toBe(2);
+    expect(registry.verifyAndConsume('xln_rcpt_valid_001', {
+      recipientEntityId: merchantId,
+      tokenId: 1,
+      minAmountMinor: 100_000n,
+      resource: baseRecord.resource,
+    })).toBe(false);
+    expect(registry.verifyAndConsume('xln_rcpt_valid_003', {
+      recipientEntityId: merchantId,
+      tokenId: 1,
+      minAmountMinor: 100_000n,
+      resource: baseRecord.resource,
+    })).toBe(true);
+    expect(registry.consumedCount()).toBe(2);
+
+    // TTL pruning clears expired entries
+    now += 1_500;
+    expect(registry.size()).toBe(0);
+    expect(registry.consumedCount()).toBe(0);
+  });
+
+  test('OTC checks reject overflow expiry, tampered quoteDigest, pre-issue accept, and mismatched/shortfall legs', async () => {
+    const MAKER = `0x${'22'.repeat(32)}`;
+    const quoteBase = {
+      requestId: 'req-otc-sec-1',
+      makerEntityId: MAKER,
+      takerEntityId: ALICE,
+      sourceJurisdictionId: 'tron-mainnet',
+      targetJurisdictionId: 'ethereum-mainnet',
+      sellTokenId: 2,
+      buyTokenId: 1,
+      sellAmountMinor: 10_000_000n,
+    };
+    expect(() =>
+      createOtcQuoteRequest({ ...quoteBase, maxSlippageBps: 10n, ttlMs: 1_000, nowMs: Number.MAX_SAFE_INTEGER }),
+    ).toThrow('XLN_SDK_OTC_EXPIRES_AT_INVALID');
+
+    const quote = await createOtcFirmQuote({
+      ...quoteBase,
+      quoteId: 'q-otc-sec-1',
+      buyAmountMinor: 9_990_000n,
+      feeBps: 10n,
+      issuedAtMs: 1_735_000_001_000,
+      expiresAtMs: 1_735_000_031_000,
+    });
+    const sign = (msg: string) => `sig:${ALICE}:${msg.length}`;
+    const verify = (msg: string, sig: string, signer: string) => sig === `sig:${signer}:${msg.length}`;
+
+    const tamperedQuote = { ...quote, quoteDigest: `0x${'aa'.repeat(32)}` };
+    await expect(
+      signOtcAccept({ quote: tamperedQuote, clientOrderId: 'ord-sec-1', minReceiveMinor: 9_980_000n, acceptedAtMs: quote.issuedAtMs, sign }),
+    ).rejects.toThrow('XLN_SDK_OTC_QUOTE_DIGEST_MISMATCH');
+    await expect(
+      signOtcAccept({ quote, clientOrderId: 'ord-sec-1', minReceiveMinor: 9_980_000n, acceptedAtMs: quote.issuedAtMs - 1, sign }),
+    ).rejects.toThrow('XLN_SDK_OTC_ACCEPTED_BEFORE_ISSUE');
+
+    const accept = await signOtcAccept({
+      quote,
+      clientOrderId: 'ord-sec-1',
+      minReceiveMinor: 9_980_000n,
+      acceptedAtMs: quote.issuedAtMs + 100,
+      sign,
+    });
+    await expect(verifyOtcAccept({ quote: tamperedQuote, accept, verify })).rejects.toThrow('XLN_SDK_OTC_QUOTE_DIGEST_MISMATCH');
+    await expect(verifyOtcAccept({ quote, accept: { ...accept, clientOrderId: ' ord-sec-1 ' }, verify })).rejects.toThrow(
+      'XLN_SDK_OTC_CLIENT_ORDER_ID_INVALID',
+    );
+    await expect(verifyOtcAccept({ quote, accept: { ...accept, acceptedAtMs: quote.issuedAtMs - 1 }, verify })).rejects.toThrow(
+      'XLN_SDK_OTC_ACCEPTED_BEFORE_ISSUE',
+    );
+
+    const validInput = {
+      accept,
+      quote,
+      sourceLeg: { jurisdictionId: 'tron-mainnet', tokenId: 2, amountMinor: 10_000_000n, status: 'settled' as const },
+      targetLeg: { jurisdictionId: 'ethereum-mainnet', tokenId: 1, amountMinor: 9_980_000n, status: 'settled' as const },
+      bilateralNetBeforeMinor: 0n,
+      notionalUsdCents: 1_000n,
+      counterpartiesAffiliated: false,
+      settledAtMs: quote.issuedAtMs + 500,
+    };
+    expect(() =>
+      buildOtcReconciliationReceipt({ ...validInput, accept: { ...accept, takerEntityId: MAKER } }),
+    ).toThrow('XLN_SDK_OTC_TAKER_MISMATCH');
+    expect(() =>
+      buildOtcReconciliationReceipt({ ...validInput, accept: { ...accept, makerEntityId: ALICE } }),
+    ).toThrow('XLN_SDK_OTC_MAKER_MISMATCH');
+    expect(() =>
+      buildOtcReconciliationReceipt({ ...validInput, sourceLeg: { ...validInput.sourceLeg, tokenId: 99 } }),
+    ).toThrow('XLN_SDK_OTC_SOURCE_TOKEN_MISMATCH');
+    expect(() =>
+      buildOtcReconciliationReceipt({ ...validInput, sourceLeg: { ...validInput.sourceLeg, amountMinor: 9_999_999n } }),
+    ).toThrow('XLN_SDK_OTC_SOURCE_AMOUNT_MISMATCH');
+    expect(() =>
+      buildOtcReconciliationReceipt({ ...validInput, targetLeg: { ...validInput.targetLeg, jurisdictionId: 'polygon' } }),
+    ).toThrow('XLN_SDK_OTC_TARGET_JURISDICTION_MISMATCH');
+    expect(() =>
+      buildOtcReconciliationReceipt({ ...validInput, targetLeg: { ...validInput.targetLeg, amountMinor: 9_979_999n } }),
+    ).toThrow('XLN_SDK_OTC_TARGET_SHORTFALL');
+    expect(() =>
+      buildOtcReconciliationReceipt({
+        ...validInput,
+        bilateralNetBeforeMinor: 123 as unknown as bigint,
+      }),
+    ).toThrow('XLN_SDK_OTC_BILATERAL_NET_INVALID');
+  });
 });
