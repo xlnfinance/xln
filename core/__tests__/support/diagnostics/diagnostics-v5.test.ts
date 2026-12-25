@@ -266,6 +266,17 @@ describe('SPEC-DEBUG-BENCH-V5 acceptance suite', () => {
       rawBlob: SECRET_HEX,
       labeledSecret: `secret=${SECRET_HEX}`,
       codeWithSensitiveHex: `HTLC_SECRET_MISMATCH:${SECRET_HEX}`,
+      chainedSecretCode: `X_SECRET:CODE:${SECRET_HEX}`,
+      chainedPublicCode: `msg:ENTITY_ID:${PUBLIC_ID}`,
+      controlToken: 'ctrl-secret-123',
+      resetToken: 'reset-secret-456',
+      authToken: 'auth-secret-789',
+      sessionToken: 'sess-secret-012',
+      importToken: 'imp-secret-345',
+      tokenText: 'controlToken=ctrl-inline resetToken=reset-inline authToken=auth-inline sessionToken=sess-inline importToken=imp-inline',
+      quoteToken: 'USDC',
+      baseToken: 'WETH',
+      tokens: 4,
       sigInCode: `ERROR_CODE:0x${'ab'.repeat(65)}`,
     }) as Record<string, unknown>;
     expect(scrubbed['textA']).not.toContain('supersecretvalue12345');
@@ -277,6 +288,19 @@ describe('SPEC-DEBUG-BENCH-V5 acceptance suite', () => {
     expect(scrubbed['rawBlob']).toBe('0xababab…abab');
     expect(String(scrubbed['labeledSecret'])).not.toContain('ababab');
     expect(scrubbed['codeWithSensitiveHex']).toBe('HTLC_SECRET_MISMATCH:0xababab…abab');
+    expect(scrubbed['chainedSecretCode']).toBe('X_SECRET:CODE:0xababab…abab');
+    expect(scrubbed['chainedPublicCode']).toBe(`msg:ENTITY_ID:${PUBLIC_ID}`);
+    expect(scrubbed['controlToken']).toBe('[REDACTED]');
+    expect(scrubbed['resetToken']).toBe('[REDACTED]');
+    expect(scrubbed['authToken']).toBe('[REDACTED]');
+    expect(scrubbed['sessionToken']).toBe('[REDACTED]');
+    expect(scrubbed['importToken']).toBe('[REDACTED]');
+    for (const leaked of ['ctrl-inline', 'reset-inline', 'auth-inline', 'sess-inline', 'imp-inline']) {
+      expect(String(scrubbed['tokenText'])).not.toContain(leaked);
+    }
+    expect(scrubbed['quoteToken']).toBe('USDC');
+    expect(scrubbed['baseToken']).toBe('WETH');
+    expect(scrubbed['tokens']).toBe(4);
     expect(scrubbed['sigInCode']).toBe('ERROR_CODE:0xababab…abab');
   });
 

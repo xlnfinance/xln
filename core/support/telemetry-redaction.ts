@@ -3,7 +3,7 @@ const REDACTED = '[REDACTED]';
 /** Names of values that open something. `XLN_QA_ADMIN_TOKEN`, `admin-token` and `adminToken` are one name. */
 export const CREDENTIAL_NAME_PATTERN = String.raw`(?:[A-Za-z0-9]+_)*(?:` + [
   'authorization', 'pass(?:word|phrase)', 'mnemonic', 'secret', '(?:api|auth|private|priv)[ _-]?key',
-  '(?:(?:admin|access|refresh|read|bearer)[ _-]?)?token', '(?:(?:runtime|watch|(?:radapter[ _-]?)?auth)[ _-]?)?seed',
+  '(?:(?:admin|access|refresh|read|write|bearer|auth|control|reset|session|import|csrf|operator|owner|spend)[ _-]?)?token', '(?:(?:runtime|watch|(?:radapter[ _-]?)?auth)[ _-]?)?seed',
 ].join('|') + ')';
 
 /** `https://user:pass@host` and `https://token@host`: whatever stands before the host is a credential. */
@@ -48,7 +48,7 @@ const isSensitiveKey = (key: string): boolean => {
   const norm = normalizeKey(key);
   if (SENSITIVE_PAYLOAD_KEYS.has(norm)) return true;
   if (SENSITIVE_NAME.test(key)) return true;
-  return /(?:hanko|secret|preimage|mnemonic|passphrase|password|priv(?:ate)?key|funderkey|seed|signature|ciphertext|encrypted|rawtransaction|rawinput|rawpayload|authkey|authorization|bearer|apikey|cookie|operatortoken|sessionkeys|xlncontroltoken)/.test(norm);
+  return /(?:hanko|secret|preimage|mnemonic|passphrase|password|priv(?:ate)?key|funderkey|seed|signature|ciphertext|encrypted|rawtransaction|rawinput|rawpayload|authkey|authorization|bearer|apikey|cookie|operatortoken|sessionkeys|xlncontroltoken|(?:admin|access|refresh|read|write|bearer|auth|control|reset|session|import|csrf|operator|owner|spend)token)/.test(norm);
 };
 
 /**
@@ -72,7 +72,7 @@ const PLAIN_FIELD = new RegExp(
 const MNEMONIC_PHRASE = /\b(mnemonic|seed|passphrase)\s*[:=]\s*(?:"[^"]*(?:"|\\?$)|'[^']*(?:'|\\?$)|[a-z]+(?:\s+[a-z]+){2,23})/gi;
 const LONG_HEX = /\b0x[0-9a-fA-F]{64,}\b/g;
 
-const PUBLIC_HEX_PREFIX_CODE = /(?:^|[\s,:;([{'"=])([A-Z][A-Z0-9_]{2,}):$/;
+const PUBLIC_HEX_PREFIX_CODE = /(?:^|[\s,;([{'"=]|[^A-Z0-9_]:)([A-Z][A-Z0-9_]{2,}(?::[A-Z][A-Z0-9_]{2,}){0,8}):$/;
 const SENSITIVE_HEX_CODE = /(?:SECRET|SEED|PREIMAGE|KEY)/;
 const PUBLIC_HEX_PREFIX_LABEL = /(?:^|[\s,:;([{'"])(?:entity(?:Id)?|account(?:Id)?|counterparty(?:Id|EntityId)?|hub(?:EntityId)?|owner(?:EntityId)?|source(?:EntityId)?|target(?:EntityId)?|from(?:EntityId)?|to(?:EntityId)?|peer(?:RuntimeId)?|runtimeId|hash|frameHash|txHash|stateHash|boardHash|profileHash|root|offerId|lockId|orderId|routeId)\s*[:=]\s*$/i;
 

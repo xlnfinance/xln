@@ -27,7 +27,7 @@ import { acceptsExternalAccountInput, staysThroughFreeze } from '../../../accoun
 import { isHeldTrustedForward } from '../../../account/consensus/held-forward';
 import { planLocalAccountTxAdmission } from '../../../account/input/local-tx-admission';
 import { assertAccountMempoolAdmission } from '../../../account/input/mempool';
-import { assertAccountTxsAdmissible } from '../../../account/tx/admission-policy';
+import { accountTxAdmissionError } from '../../../account/tx/admission-policy';
 import { getInboundAccountProposalPreRejectError, refusedAccountFrames } from '../../account/inbound-pre-reject';
 import { requirePersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import { inboundArrivals, type InboundArrival } from '../../account/inbound-arrivals';
@@ -844,12 +844,7 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
       // never halts on duplicate/overflow. If a tx is inadmissible, skip Stage-2 fingerprinting
       // (which throws XLN_BINARY_CODEC_UNSUPPORTED on out-of-range numbers) and let Stage-3
       // applyAccountEnqueue reject it with the full apply+discard AggregateError.
-      let admissible = true;
-      try {
-        assertAccountTxsAdmissible(request.input.txs);
-      } catch {
-        admissible = false;
-      }
+      const admissible = !request.input.txs.some(tx => accountTxAdmissionError(tx) !== undefined);
       const existingStaged = this.stagedTxs.get(stagedId) ?? [];
       const virtualAccount = existingStaged.length > 0
         ? { ...request.account, mempool: [...request.account.mempool, ...existingStaged] }

@@ -11,9 +11,10 @@ import {
   addr,
 } from '../../helpers/cross-j';
 import { applyEntityFrameWithMaterializedTestInfraContext } from '../../helpers/entity-frame';
-import { installProofStack } from '../../helpers/consensus/settlement-transition';
+import { attachSettlementHankoWitness, installProofStack } from '../../helpers/consensus/settlement-transition';
+import { createAccountConsensusContext } from '../../../entity/account/account-consensus-context';
+import { buildSettlementHankoDraft, handleSettleApprove } from '../../../entity/tx/handlers/payments/settle';
 import { generateLazyEntityId } from '../../../entity/factory';
-import { handleSettleApprove } from '../../../entity/tx/handlers/payments/settle';
 import { PersistentEntityCollectionMap } from '../../../entity/state/persistent-collection-map';
 import { hasQueuedWork } from '../../../account/consensus/held-forward';
 import { hasPendingSettlementTransition } from '../../../account/tx/handlers/settlement/transition';
@@ -45,8 +46,8 @@ const settleTx: AccountTx = {
 };
 
 const creditTx: AccountTx = {
-  type: 'credit_limit',
-  data: { tokenId: 1, amount: 500n, side: 'left' },
+  type: 'set_credit_limit',
+  data: { tokenId: 1, amount: 500n },
 };
 
 test('hasQueuedWork, hasPendingSettlementTransition, accountHasProposableMempool, and hasAccountWorkNow see stagedTxs', () => {
@@ -365,7 +366,8 @@ test('materializeDeferredSettlementApprovals waits for staged ProofBody-mutating
   expect(deferredWithResolve.newState.deferredAccountProposals?.get(USER)).toBe(workspaceHash);
   expect(deferredWithResolve.newState.accounts.get(USER)?.mempool ?? []).toHaveLength(0);
 
-  // Sanity: a request-only staged tx (set_credit_limit) does not alter ProofBody and must not block approval.
+  // Sanity: a request-only staged tx (set_credit_limit on EXISTING token 1) does not alter
+  // ProofBody and must not block approval.
   const approved = await handleSettleApprove(
     state,
     { type: 'settle_approve', data: { counterpartyEntityId: USER, workspaceHash } },
@@ -383,4 +385,222 @@ test('materializeDeferredSettlementApprovals waits for staged ProofBody-mutating
     () => applyEntityFrameWithMaterializedTestInfraContext(env, approved.newState, [], 2_001),
   );
   expect(proceededWithMetadata.newState.deferredAccountProposals?.has(USER)).toBe(false);
+  const existingTokenState = proceededWithMetadata.newState;
+  const existingTokenHanko = existingTokenState.accounts.get(USER)!.mempool.at(-1)!;
+  expect(existingTokenHanko.type).toBe('settle_transition');
+  const existingTokenWitnessed = await attachSettlementHankoWitness(
+    env,
+    existingTokenState,
+    USER,
+    existingTokenHanko as Extract<AccountTx, { type: 'settle_transition' }>,
+    proceededWithMetadata.collectedHashes,
+    2,
+  );
+  const existingReplay = makeAccount(self, USER, JURISDICTION);
+  expect((await applyAccountTxToMutableReplica(
+    existingReplay,
+    {
+      type: 'settle_transition',
+      data: { kind: 'upsert', revision: 1, ops: [{ type: 'r2r', tokenId: 1, amount: 4n }], executorIsLeft: true },
+    },
+    self < USER,
+    1_000,
+  )).ok).toBe(true);
+  const consensusContext = createAccountConsensusContext(env);
+  expect((await applyAccountTxToMutableReplica(existingReplay, creditTx, self < USER, 2_001, 0, false, consensusContext)).ok).toBe(true);
+  expect((await applyAccountTxToMutableReplica(existingReplay, existingTokenWitnessed, self < USER, 2_002, 0, false, consensusContext)).ok).toBe(true);
+});
+
+test('materializeDeferredSettlementApprovals defers new-token set_credit_limit, allows standalone swap_cancel_request, and fails closed on unknown tx', async () => {
+  const env = createEmptyEnv('worker-det-deferred-credit-proofbody');
+  const signer = registerTestSigner(env, 'worker-det-deferred-credit-proofbody', '1');
+  const self = generateLazyEntityId([signer], 1n).toLowerCase();
+  const state = makeState(self, signer, JURISDICTION, USER);
+  addReplica(env, state, signer);
+  installProofStack(env, state);
+  const consensusContext = createAccountConsensusContext(env);
+  const account = makeAccount(self, USER, JURISDICTION);
+  expect((await applyAccountTxToMutableReplica(
+    account,
+    {
+      type: 'settle_transition',
+      data: { kind: 'upsert', revision: 1, ops: [{ type: 'r2r', tokenId: 1, amount: 4n }], executorIsLeft: true },
+    },
+    self < USER,
+    1_000,
+  )).ok).toBe(true);
+  expect(account.state.deltas.has(99)).toBe(false);
+  openWritableEntityAccounts(state).set(USER, account);
+  const workspaceHash = account.state.settlementWorkspace!.workspaceHash;
+  state.deferredAccountProposals = PersistentEntityCollectionMap.from(new Map([[USER, workspaceHash]]));
+
+  const newTokenCreditTx: AccountTx = {
+    type: 'set_credit_limit',
+    data: { tokenId: 99, amount: 500n },
+  };
+  const makeProvider = (targetAccount: typeof account, txsToStageInBooks: AccountTx[]) => ({
+    mode: 'ts-worker' as const,
+    async executeAccountInboundBatch() {
+      return [];
+    },
+    async executeEntityBooksBatch() {
+      const stage = env.accountAuthorityEntityStage!;
+      const enq = await stage.executeAccountInput({
+        account: targetAccount,
+        input: { kind: 'enqueue', txs: txsToStageInBooks },
+        timestamp: state.timestamp,
+        jHeight: 0,
+      });
+      expect(enq?.ok).toBe(true);
+    },
+    async executeAccountOutboundBatch() {
+      return { proposals: [], generatedAdmissions: [] };
+    },
+    async discardEntityFrameAttempt() {},
+  });
+
+  // Counterexample proof: signing before set_credit_limit(99) and applying [set_credit_limit(99), hanko]
+  // breaks ProofBody hash verification.
+  const staleDraft = buildSettlementHankoDraft(account, state, USER, env);
+  const staleSigned = await attachSettlementHankoWitness(env, state, USER, staleDraft.tx, staleDraft.hashesToSign, 1);
+  const counterexampleAccount = makeAccount(self, USER, JURISDICTION);
+  expect((await applyAccountTxToMutableReplica(
+    counterexampleAccount,
+    {
+      type: 'settle_transition',
+      data: { kind: 'upsert', revision: 1, ops: [{ type: 'r2r', tokenId: 1, amount: 4n }], executorIsLeft: true },
+    },
+    self < USER,
+    1_000,
+  )).ok).toBe(true);
+  expect((await applyAccountTxToMutableReplica(counterexampleAccount, newTokenCreditTx, self < USER, 2_000, 0, false, consensusContext)).ok).toBe(true);
+  await expect(
+    applyAccountTxToMutableReplica(counterexampleAccount, staleSigned, self < USER, 2_001, 0, false, consensusContext),
+  ).rejects.toThrow('POST_SETTLEMENT_PROOF_BODY_HASH_MISMATCH');
+  // Restore clean account without the temporary mempool tx pushed by attachSettlementHankoWitness.
+  state.accounts.get(USER)!.mempool.pop();
+
+  // Frame 1 (worker mode): staged set_credit_limit for NEW token 99 must defer approval.
+  const deferredFrame1 = await runAccountAuthorityEntityStage(
+    env,
+    {
+      ownerEntityId: self,
+      ownerSignerId: signer,
+      provider: makeProvider(account, [newTokenCreditTx]) as never,
+      occurrence: { kind: 'runtime-input', inputIndex: 0 },
+    } as never,
+    () => applyEntityFrameWithMaterializedTestInfraContext(env, state, [], 2_000),
+  );
+  expect(deferredFrame1.newState.deferredAccountProposals?.get(USER)).toBe(workspaceHash);
+  expect(deferredFrame1.newState.accounts.get(USER)?.mempool ?? []).toHaveLength(0);
+
+  // Frame 2: after set_credit_limit(99) commits onto account, approval materializes and verifies cleanly.
+  const afterCreditState = deferredFrame1.newState;
+  const committedAccount = afterCreditState.accounts.get(USER)!;
+  expect((await applyAccountTxToMutableReplica(committedAccount, newTokenCreditTx, self < USER, 2_001, 0, false, consensusContext)).ok).toBe(true);
+  expect(committedAccount.state.deltas.has(99)).toBe(true);
+  const frame2 = await runAccountAuthorityEntityStage(
+    env,
+    {
+      ownerEntityId: self,
+      ownerSignerId: signer,
+      provider: makeProvider(committedAccount, []) as never,
+      occurrence: { kind: 'runtime-input', inputIndex: 1 },
+    } as never,
+    () => applyEntityFrameWithMaterializedTestInfraContext(env, afterCreditState, [], 2_002),
+  );
+  expect(frame2.newState.deferredAccountProposals?.has(USER)).toBe(false);
+  const freshHanko = frame2.newState.accounts.get(USER)!.mempool.at(-1)! as Extract<AccountTx, { type: 'settle_transition' }>;
+  const freshSigned = await attachSettlementHankoWitness(env, frame2.newState, USER, freshHanko, frame2.collectedHashes, 2);
+  expect((await applyAccountTxToMutableReplica(committedAccount, freshSigned, self < USER, 2_003, 0, false, consensusContext)).ok).toBe(true);
+
+  // Control: standalone swap_cancel_request does not mutate ProofBody and must not block approval.
+  const cancelState = makeState(self, signer, JURISDICTION, USER);
+  addReplica(env, cancelState, signer);
+  const cancelAccount = makeAccount(self, USER, JURISDICTION);
+  cancelAccount.state.swapOffers = cancelAccount.state.swapOffers.updated('resting-offer-1', {
+    offerId: 'resting-offer-1',
+    fromEntity: self,
+    toEntity: USER,
+    makerIsLeft: self < USER,
+    createdHeight: 1,
+    giveTokenId: 1,
+    wantTokenId: 1,
+    giveAmount: 10n,
+    wantAmount: 10n,
+    priceTicks: 1n,
+    maxFee: 0n,
+    minNetReceive: 10n,
+    timeInForce: 0,
+  } as never);
+  expect((await applyAccountTxToMutableReplica(
+    cancelAccount,
+    {
+      type: 'settle_transition',
+      data: { kind: 'upsert', revision: 1, ops: [{ type: 'r2r', tokenId: 1, amount: 4n }], executorIsLeft: true },
+    },
+    self < USER,
+    1_000,
+  )).ok).toBe(true);
+  openWritableEntityAccounts(cancelState).set(USER, cancelAccount);
+  const cancelWsHash = cancelAccount.state.settlementWorkspace!.workspaceHash;
+  cancelState.deferredAccountProposals = PersistentEntityCollectionMap.from(new Map([[USER, cancelWsHash]]));
+  const cancelTx: AccountTx = { type: 'swap_cancel_request', data: { offerId: 'resting-offer-1' } };
+  const cancelFrame = await runAccountAuthorityEntityStage(
+    env,
+    {
+      ownerEntityId: self,
+      ownerSignerId: signer,
+      provider: makeProvider(cancelAccount, [cancelTx]) as never,
+      occurrence: { kind: 'runtime-input', inputIndex: 2 },
+    } as never,
+    () => applyEntityFrameWithMaterializedTestInfraContext(env, cancelState, [], 3_000),
+  );
+  expect(cancelFrame.newState.deferredAccountProposals?.has(USER)).toBe(false);
+  const cancelHanko = cancelFrame.newState.accounts.get(USER)!.mempool.at(-1)! as Extract<AccountTx, { type: 'settle_transition' }>;
+  const cancelSigned = await attachSettlementHankoWitness(env, cancelFrame.newState, USER, cancelHanko, cancelFrame.collectedHashes, 3);
+  const cancelReplay = makeAccount(self, USER, JURISDICTION);
+  cancelReplay.state.swapOffers = cancelAccount.state.swapOffers;
+  expect((await applyAccountTxToMutableReplica(
+    cancelReplay,
+    {
+      type: 'settle_transition',
+      data: { kind: 'upsert', revision: 1, ops: [{ type: 'r2r', tokenId: 1, amount: 4n }], executorIsLeft: true },
+    },
+    self < USER,
+    1_000,
+  )).ok).toBe(true);
+  expect((await applyAccountTxToMutableReplica(cancelReplay, cancelTx, self < USER, 3_001, 0, false, consensusContext)).ok).toBe(true);
+  expect((await applyAccountTxToMutableReplica(cancelReplay, cancelSigned, self < USER, 3_002, 0, false, consensusContext)).ok).toBe(true);
+
+  // Fail-closed guard: unknown AccountTx.type must throw instead of silently returning falsy.
+  const badState = makeState(self, signer, JURISDICTION, USER);
+  addReplica(env, badState, signer);
+  const badAccount = makeAccount(self, USER, JURISDICTION);
+  expect((await applyAccountTxToMutableReplica(
+    badAccount,
+    {
+      type: 'settle_transition',
+      data: { kind: 'upsert', revision: 1, ops: [{ type: 'r2r', tokenId: 1, amount: 4n }], executorIsLeft: true },
+    },
+    self < USER,
+    1_000,
+  )).ok).toBe(true);
+  openWritableEntityAccounts(badState).set(USER, badAccount);
+  badState.deferredAccountProposals = PersistentEntityCollectionMap.from(
+    new Map([[USER, badAccount.state.settlementWorkspace!.workspaceHash]]),
+  );
+  const bogusTx = { type: 'credit_limit', data: { tokenId: 1, amount: 500n } } as unknown as AccountTx;
+  await expect(
+    runAccountAuthorityEntityStage(
+      env,
+      {
+        ownerEntityId: self,
+        ownerSignerId: signer,
+        provider: makeProvider(badAccount, [bogusTx]) as never,
+        occurrence: { kind: 'runtime-input', inputIndex: 3 },
+      } as never,
+      () => applyEntityFrameWithMaterializedTestInfraContext(env, badState, [], 4_000),
+    ),
+  ).rejects.toThrow('ACCOUNT_TX_TYPE_UNSUPPORTED:credit_limit');
 });

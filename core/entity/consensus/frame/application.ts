@@ -663,13 +663,19 @@ type ProposePendingAccountFramesContext = {
   storageChanges: RuntimeOverlayRecord[];
 };
 
-// Exhaustive classification of AccountTxs that can mutate the Account ProofBody
-// (offdelta, locks, offers, pulls, lending, or settlementWorkspace).
-// Metadata/request-only txs (set_credit_limit, swap_cancel_request alone, etc.)
-// do not alter ProofBody and must not block a due unsigned settlement approval.
-const mutatesAccountProofBody = (tx: AccountTx): boolean => {
+// Exhaustive classification of all 23 AccountTx variants against ProofBody
+// (watchSeed, disputeConfig, deltas keys + offdelta, locks, swapOffers, pulls, subcontracts).
+// - set_credit_limit mutates ProofBody ONLY when !deltas.has(tokenId) (handleSetCreditLimit
+//   inserts a new Delta row via createDeltaDraft, shifting ProofBody.tokenIds/offdeltas and
+//   halting Stage-3 workers with POST_SETTLEMENT_PROOF_BODY_HASH_MISMATCH if a Hanko was
+//   signed before it). For an existing tokenId it changes only left/rightCreditLimit.
+// - credit_request, rebalance_policy, swap_cancel_request, lending_borrow_request, and
+//   lending_close_request never insert deltas or alter any ProofBody / settlement-hash field.
+// - All other 17 variants mutate ProofBody; unknown tx types fail closed.
+const mutatesAccountProofBody = (account: AccountReplica, tx: AccountTx): boolean => {
   switch (tx.type) {
     case 'set_credit_limit':
+      return !account.state.deltas.has(tx.data.tokenId);
     case 'credit_request':
     case 'rebalance_policy':
     case 'swap_cancel_request':
@@ -694,6 +700,11 @@ const mutatesAccountProofBody = (tx: AccountTx): boolean => {
     case 'settle_transition':
     case 'j_event_claim':
       return true;
+    default: {
+      const unsupported: never = tx;
+      const type = typeof unsupported === 'object' && unsupported !== null ? Reflect.get(unsupported, 'type') : undefined;
+      throw new Error(`ACCOUNT_TX_TYPE_UNSUPPORTED:${String(type ?? 'missing')}`);
+    }
   }
 };
 
@@ -743,7 +754,7 @@ async function materializeDeferredSettlementApprovals(
       const mempoolBlocks =
         visible.mempool.length > 0 &&
         ((visible.status ?? 'active') !== 'active' || hasAccountWorkNow(env, state, visible, state.timestamp));
-      if (mempoolBlocks || staged.some(mutatesAccountProofBody)) continue;
+      if (mempoolBlocks || staged.some(tx => mutatesAccountProofBody(visible, tx))) continue;
     }
     const account = getEntityAccountForWrite(state.accounts, accountId);
     if (!account) throw new Error(`SETTLEMENT_DEFERRED_ACCOUNT_MISSING:${accountId}`);
