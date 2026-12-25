@@ -1,4 +1,5 @@
 import { toEntityId, toSignerId, type EntityId, type SignerId } from '../../../protocol/identity';
+import { nowMicros, recordPerfUs } from '../../../support/diagnostics/perf-ring';
 import type {
   AccountAuthorityInputRequest,
   AccountAuthorityProposalRequest,
@@ -271,6 +272,7 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
   readonly ownerEntityId: EntityId;
   readonly ownerSignerId: SignerId;
   private readonly options: AccountAuthorityEntityStageOptions;
+  private readonly nestedPerfUs?: { value: number } | undefined;
   private readonly occurrence: AccountAuthorityEntityOccurrence;
   private unsupportedEntityTxTypes: EntityTx['type'][] | null = null;
   private discarded = false;
@@ -315,9 +317,10 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
     this.frameFinished = false;
   }
 
-  constructor(options: AccountAuthorityEntityStageOptions) {
+  constructor(options: AccountAuthorityEntityStageOptions, nestedPerfUs?: { value: number }) {
     assertOccurrence(options.occurrence);
     this.options = options;
+    this.nestedPerfUs = nestedPerfUs;
     this.ownerEntityId = toEntityId(options.ownerEntityId);
     this.ownerSignerId = toSignerId(options.ownerSignerId.trim().toLowerCase());
     this.occurrence = options.occurrence.kind === 'runtime-input'
@@ -370,6 +373,17 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
   }
 
   async beginEntityAccountFrame(request: AccountAuthorityFrameBeginRequest): Promise<void> {
+    const startedUs = nowMicros();
+    try {
+      await this.beginEntityAccountFrameInner(request);
+    } finally {
+      const elapsedUs = nowMicros() - startedUs;
+      recordPerfUs('accountStep', elapsedUs);
+      if (this.nestedPerfUs) this.nestedPerfUs.value += elapsedUs;
+    }
+  }
+
+  private async beginEntityAccountFrameInner(request: AccountAuthorityFrameBeginRequest): Promise<void> {
     if (toEntityId(request.ownerEntityId) !== this.ownerEntityId) {
       throw new Error(`ACCOUNT_AUTHORITY_FRAME_OWNER_MISMATCH:${this.ownerEntityId}:${request.ownerEntityId}`);
     }
@@ -942,7 +956,8 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
 
 const createAccountAuthorityEntityStage = (
   options: AccountAuthorityEntityStageOptions,
-): AccountAuthorityEntityStage => new AccountAuthorityEntityStageImpl(options);
+  nestedPerfUs?: { value: number },
+): AccountAuthorityEntityStage => new AccountAuthorityEntityStageImpl(options, nestedPerfUs);
 
 type AccountAuthorityStageHost = EntityRuntimeContext & {
   accountAuthorityEntityStage?: AccountAuthorityEntityStageCapability | undefined;
@@ -958,7 +973,7 @@ export const runAccountAuthorityEntityStage = async <T>(
     throw new Error('ACCOUNT_AUTHORITY_ENTITY_STAGE_LEAKED');
   }
   if (options === null) return apply();
-  const stage = createAccountAuthorityEntityStage(options);
+  const stage = createAccountAuthorityEntityStage(options, env.nestedPerfUs);
   env.accountAuthorityEntityStage = stage;
   let outcome: Readonly<{ ok: true; value: T }> | Readonly<{ ok: false; error: unknown }>;
   try {

@@ -87,10 +87,29 @@ export type StructuredLogEvent = StructuredLogFields & {
 
 type StructuredLogSink = (event: StructuredLogEvent) => void;
 const structuredLogSinks = new Set<StructuredLogSink>();
+const unfilteredLogSinks = new Set<StructuredLogSink>();
+let onSinkFailure: (() => void) | null = null;
 
 export const registerStructuredLogSink = (sink: StructuredLogSink): (() => void) => {
   structuredLogSinks.add(sink);
   return () => structuredLogSinks.delete(sink);
+};
+
+export const registerUnfilteredLogSink = (sink: StructuredLogSink): (() => void) => {
+  unfilteredLogSinks.add(sink);
+  return () => unfilteredLogSinks.delete(sink);
+};
+
+export const registerLogSinkFailureHandler = (handler: (() => void) | null): void => {
+  onSinkFailure = handler;
+};
+
+const invokeSinkSafe = (sink: StructuredLogSink, payload: StructuredLogEvent): void => {
+  try {
+    sink(payload);
+  } catch {
+    onSinkFailure?.();
+  }
 };
 
 const LOG_LEVEL_ORDER: Record<LogLevel, number> = {
@@ -182,8 +201,9 @@ const emitStructuredLog = (
   message: string,
   fields: StructuredLogFields = {},
 ): void => {
-  if (!canEmitStructuredLog(level, scope)) return;
-  const runtime = readStructuredLogRuntime();
+  const needsUnfiltered = (level === 'warn' || level === 'error') && unfilteredLogSinks.size > 0;
+  const allowed = canEmitStructuredLog(level, scope);
+  if (!allowed && !needsUnfiltered) return;
   const redactedFields = redactTelemetryValue(fields) as StructuredLogFields;
   const redactedMessage = redactTelemetryValue(message) as string;
   const payload: StructuredLogEvent = {
@@ -193,6 +213,11 @@ const emitStructuredLog = (
     scope,
     message: redactedMessage,
   };
+  if (needsUnfiltered) {
+    for (const sink of unfilteredLogSinks) invokeSinkSafe(sink, payload);
+  }
+  if (!allowed) return;
+  const runtime = readStructuredLogRuntime();
   const line = runtime.json
     ? safeStringify(payload)
     : `[${level.toUpperCase()}][${scope}] ${redactedMessage}${Object.keys(redactedFields).length ? ` ${safeStringify(redactedFields)}` : ''}`;
@@ -203,7 +228,7 @@ const emitStructuredLog = (
   }
   else console.log(line);
   // A sink may write to the disk. The line is on the console before that can fail.
-  for (const sink of structuredLogSinks) sink(payload);
+  for (const sink of structuredLogSinks) invokeSinkSafe(sink, payload);
 };
 
 export const createStructuredLogger = (scope: string, baseFields: StructuredLogFields = {}) => ({
@@ -220,11 +245,11 @@ export const createStructuredLogger = (scope: string, baseFields: StructuredLogF
     emitStructuredLog('info', scope, message, { ...baseFields, ...fields });
   },
   warn: (message: string, fields: StructuredLogFields = {}) => {
-    if (!canEmitStructuredLog('warn', scope)) return;
+    if (!canEmitStructuredLog('warn', scope) && unfilteredLogSinks.size === 0) return;
     emitStructuredLog('warn', scope, message, { ...baseFields, ...fields });
   },
   error: (message: string, fields: StructuredLogFields = {}) => {
-    if (!canEmitStructuredLog('error', scope)) return;
+    if (!canEmitStructuredLog('error', scope) && unfilteredLogSinks.size === 0) return;
     emitStructuredLog('error', scope, message, { ...baseFields, ...fields });
   },
 });

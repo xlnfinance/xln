@@ -10,6 +10,10 @@ import { REMOTE_RUNTIME } from '../../config/constants';
 import { readBooleanEnv, readPositiveIntegerEnv } from '../../config/environment';
 import { errorMessage, isRecord } from '../../support/boundary-guards';
 import { createStructuredLogger, registerStructuredLogSink } from '../../support/logger';
+import { ensureErrorFeedRegistered } from '../../support/diagnostics/error-feed';
+import { handleOrchestratorDiagnosticsRequest, normalizeLoopbackHost, startDiagnosticsJournal, stopDiagnosticsJournalCleanly } from '../diagnostics/http-journal';
+import { getClockStepUs } from '../../support/diagnostics/perf-ring';
+import { dbRootPath } from '../../runtime/replica/platform';
 import { createHubSpawner } from './process/spawn/hub';
 import { createMarketMakerSpawner } from './process/spawn/market-maker';
 import { createWatchtowerChild } from './process/spawn/watchtower';
@@ -275,6 +279,9 @@ const relayStore: RelayStore = createRelayStore('mesh-relay', {
   clientReportJournal,
 });
 const syncManagedRuntimeSecurityTelemetry = createManagedRuntimeSecurityTelemetrySync(relayStore);
+ensureErrorFeedRegistered();
+const childApiHost = normalizeLoopbackHost(args.host);
+startDiagnosticsJournal(join(dbRootPath, 'diagnostics', 'orchestrator'), getClockStepUs());
 registerStructuredLogSink((entry) => {
   if (entry.level !== 'error') return;
   pushDebugEvent(relayStore, {
@@ -294,7 +301,7 @@ const routerConfig: RelayRouterConfig = {
   send: sendRelayPayload,
   consumeHelloChallenge: (ws, challenge) => relayHelloChallenges.consume(ws, challenge),
   verifyProfile: profile => verifyDuringHubStartup(
-    () => verifyManagedHubProfile(selectManagedProfileAuthority(hubChildren), args.host, profile),
+    () => verifyManagedHubProfile(selectManagedProfileAuthority(hubChildren), normalizeLoopbackHost(args.host), profile),
     () => resetState.inProgress && !orchestratorShutdownStarted,
   ),
 };
@@ -629,19 +636,19 @@ const fetchHubMarketSnapshots = async (
   pairIds: string[],
   depth: number,
 ): Promise<MarketSnapshotPayload[]> => fetchMarketSnapshotsFromHub(
-  { host: args.host, apiPort: child.apiPort, hubEntityId }, pairIds, depth,
+  { host: childApiHost, apiPort: child.apiPort, hubEntityId }, pairIds, depth,
 );
 
 const fetchHubMarketPairCatalog = async (hubEntityId: string) => {
   const child = getHubChildByEntityId(hubEntityId);
   if (!child) throw new Error(`MARKET_CAP_UNKNOWN_HUB:${hubEntityId}`);
-  return fetchMarketPairCatalogFromHub({ host: args.host, apiPort: child.apiPort, hubEntityId });
+  return fetchMarketPairCatalogFromHub({ host: childApiHost, apiPort: child.apiPort, hubEntityId });
 };
 
 const fetchHubMarketTokens = async (hubEntityId: string) => {
   const child = getHubChildByEntityId(hubEntityId);
   if (!child) throw new Error(`MARKET_CAP_UNKNOWN_HUB:${hubEntityId}`);
-  return fetchMarketTokensFromHub({ host: args.host, apiPort: child.apiPort, hubEntityId });
+  return fetchMarketTokensFromHub({ host: childApiHost, apiPort: child.apiPort, hubEntityId });
 };
 
 const marketSubscriptionStack = createMarketSubscriptionStack<OrchestratorWebSocket>({
@@ -685,7 +692,7 @@ const reportMarketCapFailure = (event: 'warn' | 'error', reason: string, message
 const pollHubHealth = async (child: HubChild): Promise<void> => {
   const proc = child.proc;
   if (!proc || child.exitCode !== null || child.exitSignal !== null || proc.exitCode !== null || proc.signalCode !== null) return;
-  const apiBase = `http://${args.host}:${child.apiPort}`;
+  const apiBase = `http://${normalizeLoopbackHost(args.host)}:${child.apiPort}`;
   const infoUrl = `${apiBase}/api/info`;
   const healthUrl = `${apiBase}/api/health`;
   const awaitingFirstHealth = child.lastInfo === null && child.lastHealth === null;
@@ -758,7 +765,7 @@ const readHubListing = shareHubListing(async includeOffline => {
 
 const marketMakerPoller = createMarketMakerChildPoller({
   child: marketMakerChild,
-  host: args.host,
+  host: childApiHost,
   healthTimeoutMs: CHILD_HEALTH_TIMEOUT_MS,
   fullHealthTimeoutMs: MARKET_MAKER_FULL_HEALTH_TIMEOUT_MS,
   fetchJson: (url: string, timeoutMs?: number) =>
@@ -774,7 +781,7 @@ const pollMarketMakerHealth = async (): Promise<void> => {
     }
   } catch (error) {
     // As for a Hub, a wrong answer is recorded. Thrown from here it would fail a reset of the whole stack.
-    recordFetchFailure(`http://${args.host}:${marketMakerChild.apiPort}/api/health`, 'payload', errorMessage(error));
+    recordFetchFailure(`http://${childApiHost}:${marketMakerChild.apiPort}/api/health`, 'payload', errorMessage(error));
   }
 };
 const fetchMarketMakerFullHealthForResponse = marketMakerPoller.fetchFullHealthForResponse;
@@ -1145,8 +1152,8 @@ const stopAllChildren = async (options: StopAllChildrenOptions = {}): Promise<st
   const quiesceTimeoutMs = options.quiesceTimeoutMs ?? CHILD_RESET_QUIESCE_TIMEOUT_MS;
   const quiescePauseMs = options.quiescePauseMs ?? 150;
   const quiesceUrls = [
-    ...ownedLiveChildren.map((child) => `http://${args.host}:${child.apiPort}/api/control/core/quiesce`),
-    ...(ownedLiveMarketMaker ? [`http://${args.host}:${ownedLiveMarketMaker.apiPort}/api/control/core/quiesce`] : []),
+    ...ownedLiveChildren.map((child) => `http://${normalizeLoopbackHost(args.host)}:${child.apiPort}/api/control/core/quiesce`),
+    ...(ownedLiveMarketMaker ? [`http://${normalizeLoopbackHost(args.host)}:${ownedLiveMarketMaker.apiPort}/api/control/core/quiesce`] : []),
   ];
   // Initial reset often has no owned children yet. Do not probe random old listeners on the same ports.
   for (let round = 0; round < quiesceRounds && quiesceUrls.length > 0; round += 1) {
@@ -1261,7 +1268,7 @@ const computeAggregatedHealth = (options: AggregatedHealthInput = {}): Aggregate
   const hubs = buildAggregatedHubHealth(
     hubChildren,
     new Set(normalizedRelayClientIds),
-    args.host,
+    childApiHost,
   );
   const hubIds = hubs
     .map(hub => hub.entityId.toLowerCase())
@@ -1639,7 +1646,7 @@ const runReset = async (options: OrchestratorResetOptions = configuredResetOptio
       finishTiming('reset_custody', custodyStartedAt);
     };
 
-    await completeResetStartup({ h1, host: args.host, shouldStartMarketMaker, preserveState, waitForMesh,
+    await completeResetStartup({ h1, host: childApiHost, shouldStartMarketMaker, preserveState, waitForMesh,
       driveH1Bootstrap: () => driveH1Bootstrap(h1, shouldStartMarketMaker),
       startMarketMaker: startConfiguredMarketMaker, startCustody: startConfiguredCustody });
 
@@ -1675,14 +1682,14 @@ const {
   proxyRpc,
 } = createOrchestratorProxyHandlers({
   clientIp,
-  host: args.host,
+  host: childApiHost,
   defaultRpcUrl: args.rpcUrl,
   pollAllHubHealth,
   getHubChildByEntityId,
   getHealthyHub: getHealthyHubChild,
 });
 const { handleHubApiRequest, handleHubAccountRequest } = createHubApiRoutes({
-  host: args.host,
+  host: childApiHost,
   getHubChildByEntityId,
   pollAllHubHealth,
   proxyHubApi,
@@ -1842,6 +1849,16 @@ const handleChildApiRequest = async (
   return handleHubAccountRequest(request, url, headers, operatorAuthorized);
 };
 
+const tryOrchestratorDiagnostics = (
+  request: Request,
+  pathname: string,
+  operatorAuthorized: boolean,
+): Promise<Response | null> => handleOrchestratorDiagnosticsRequest(
+  request, pathname,
+  { authorized: operatorAuthorized, source: !operatorAuthorized ? 'none' : request.headers.has('authorization') ? 'bearer' : 'loopback' },
+  childApiHost, [...hubChildren, { name: marketMakerChild.name, apiPort: marketMakerChild.apiPort, engine: 'ts' }],
+);
+
 const admitHttp = createOrchestratorAdmission();
 const server = Bun.serve<OrchestratorWebSocket['data']>({
   hostname: args.host,
@@ -1873,6 +1890,8 @@ const server = Bun.serve<OrchestratorWebSocket['data']>({
     const bodyError = await enforceApiBodyLimit(request);
     if (bodyError) return bodyError;
     const headers = ORCHESTRATOR_JSON_HEADERS;
+    const diagnostics = await tryOrchestratorDiagnostics(request, pathname, operatorAuthorized);
+    if (diagnostics) return diagnostics;
     const preflightResponse = operatorPreflightResponse(request, url, operatorAuthorized);
     if (preflightResponse) return preflightResponse;
 
@@ -1947,7 +1966,7 @@ const server = Bun.serve<OrchestratorWebSocket['data']>({
       pathname,
       url,
       headers,
-      hubApiHost: args.host,
+      hubApiHost: childApiHost,
       relayStore,
       hubChildren,
       marketMakerChild,
@@ -2003,6 +2022,7 @@ const server = Bun.serve<OrchestratorWebSocket['data']>({
 
 const shutdown = async (): Promise<void> => {
   dumpOpCounters('orchestrator', 'shutdown');
+  stopDiagnosticsJournalCleanly();
   await stopServerGracefully(server, httpDrain, 'orchestrator', 5_000);
   const unclean = await stopAllChildren({
     quiesceRounds: 1,

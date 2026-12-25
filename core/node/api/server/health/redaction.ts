@@ -72,6 +72,35 @@ const isLoopbackBrowserOrigin = (request: Request): boolean => {
   }
 };
 
+const isLoopbackHostname = (rawHost: string): boolean => {
+  const trimmed = rawHost.trim().toLowerCase();
+  if (!trimmed || trimmed.includes(',') || /\s/.test(trimmed)) return false;
+  if (trimmed.startsWith('[')) {
+    const closeIdx = trimmed.indexOf(']');
+    if (closeIdx < 0) return false;
+    return isLoopbackPeerAddress(normalizePeerAddress(trimmed.slice(1, closeIdx)));
+  }
+  const hostname = trimmed.replace(/:\d+$/, '');
+  return hostname === 'localhost' || isLoopbackPeerAddress(normalizePeerAddress(hostname));
+};
+
+export const hasStrictLoopbackDiagnosticsHost = (request: Request): boolean => {
+  const hostHeader = request.headers.get('host');
+  if (hostHeader !== null) return isLoopbackHostname(hostHeader);
+  try {
+    return isLoopbackHostname(new URL(request.url).hostname);
+  } catch {
+    return false;
+  }
+};
+
+const isLoopbackHostHeaderAllowed = (request: Request): boolean => {
+  const hostHeader = request.headers.get('host');
+  // Synthetic Request objects in unit tests may omit Host; reject only explicit non-loopback Host.
+  if (hostHeader === null) return true;
+  return isLoopbackHostname(hostHeader);
+};
+
 /**
  * Local operator authority is bound to Bun's socket peer, never HTTP headers.
  * Any forwarding header means the request crossed a proxy and therefore needs
@@ -82,6 +111,7 @@ const isLoopbackBrowserOrigin = (request: Request): boolean => {
 export const isLocalOperatorRequest = (request: Request, peerAddress?: string | null): boolean =>
   isLoopbackPeerAddress(normalizePeerAddress(peerAddress))
   && !hasProxyForwardingHeaders(request)
+  && isLoopbackHostHeaderAllowed(request)
   && isLoopbackBrowserOrigin(request);
 
 export const resolveSocketPeerAddress = (server: unknown, request: Request): string | null => {

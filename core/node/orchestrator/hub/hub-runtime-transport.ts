@@ -122,7 +122,7 @@ export const handleDirectDeliveryFailure = (
     entityIds: failure.envelope?.entityIds ?? [],
     signerIds: failure.envelope?.signerIds ?? [],
     txTypes: failure.envelope?.txTypes ?? [],
-    error: `${code}:${safeStringify(failure)}`,
+    error: `${code}:${String((failure as { reason?: unknown }).reason ?? (failure as { error?: unknown }).error ?? 'rejected')}`,
   };
   // An inbound failure is a rejected Account input: the session already got the
   // typed rejection, and genuine internal contradictions halt through their own

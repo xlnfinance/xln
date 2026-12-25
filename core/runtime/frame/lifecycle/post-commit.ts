@@ -5,6 +5,7 @@ import { ensureRuntimeInfrastructure } from '../../envelope/replica-envelope';
 import type { RuntimeReplica, RuntimeInput, RuntimeTx } from '../../types';
 import type { JInput } from '../../../jurisdiction/machine/input';
 import { getWallClockMs } from '../../../support/time';
+import { nowMicros, recordPerfUs } from '../../../support/diagnostics/perf-ring';
 import { dispatchCommittedEntityOutputs, runCommittedRecoveryBarrier } from '../dispatch';
 import type { RuntimeFrameOutputPlan } from '../plan';
 import type { RuntimeProcessProfile } from '../process-profile';
@@ -83,9 +84,20 @@ export const runCommittedRuntimeEffects = async (
   // validates it and it carries no Entity authority over stale J state.
   const submittable = effects.jOutbox.filter(input => input.jTxs.every(isMaintenanceJTx) ||
     (state.entityInputsReady !== false && !isBoardInputFenced(env, input)));
-  await submitRuntimeJOutbox(env, submittable, {
-    enqueueRuntimeInputs: enqueueInputs,
-  });
+  if (submittable.length > 0) {
+    const submitStartedUs = nowMicros();
+    try {
+      await submitRuntimeJOutbox(env, submittable, {
+        enqueueRuntimeInputs: enqueueInputs,
+      });
+    } finally {
+      recordPerfUs('jSubmit', nowMicros() - submitStartedUs);
+    }
+  } else {
+    await submitRuntimeJOutbox(env, submittable, {
+      enqueueRuntimeInputs: enqueueInputs,
+    });
+  }
   profile.mark('jOutbox');
 
   if (effects.frameStartedAt !== undefined) state.lastFrameStartedAt = effects.frameStartedAt;

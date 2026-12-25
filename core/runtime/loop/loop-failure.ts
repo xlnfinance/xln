@@ -37,15 +37,16 @@ export const reportFatalLoopError = async (
 ): Promise<string> => {
   const message = error instanceof Error ? error.message : String(error);
   const stack = error instanceof Error ? error.stack : undefined;
+  const failureCode = normalizeRuntimeFailureCode(
+    error instanceof FailureDispositionError || error instanceof CodedError ? error.code : message,
+  );
   haltRuntimeRequiresOperator(env, error);
   if (config?.onFatal) {
     try {
       await config.onFatal({
         // The loop already halted. A message prefix is a diagnostic label
         // only for errors without a machine code, never a retry decision.
-        code: normalizeRuntimeFailureCode(
-          error instanceof FailureDispositionError || error instanceof CodedError ? error.code : message,
-        ),
+        code: failureCode,
         message,
         height: Math.max(0, env.state.height ?? 0),
         timestamp: Math.max(0, env.state.timestamp ?? 0),
@@ -56,7 +57,13 @@ export const reportFatalLoopError = async (
       });
     }
   }
-  failureLog.error('error', { message, ...(stack ? { stack } : {}) });
+  failureLog.error('error', {
+    severity: 'fatal',
+    failureCode,
+    runtimeId: env.runtimeId,
+    detail: message,
+    ...(stack ? { stack } : {}),
+  });
   emitRuntimeLoopError(env, 'RUNTIME_LOOP_ERROR', { message, ...(stack ? { stack } : {}) });
   return message;
 };

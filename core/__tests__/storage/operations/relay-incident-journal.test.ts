@@ -8,7 +8,11 @@ import {
   pushDebugEvent,
   setDebugIncidentState,
 } from '../../../node/network/relay/store';
-import { createStructuredLogger, registerStructuredLogSink } from '../../../support/logger';
+import {
+  createStructuredLogger,
+  registerLogSinkFailureHandler,
+  registerStructuredLogSink,
+} from '../../../support/logger';
 
 const roots: string[] = [];
 
@@ -247,9 +251,13 @@ test('an error line reaches the console before a sink can fail', () => {
   const unregister = registerStructuredLogSink(() => {
     throw new Error('SINK_FAILED');
   });
+  let failures = 0;
+  registerLogSinkFailureHandler(() => { failures += 1; });
   try {
-    expect(() => createStructuredLogger('disk.test').error('original.failure')).toThrow('SINK_FAILED');
+    expect(() => createStructuredLogger('disk.test').error('original.failure')).not.toThrow();
+    expect(failures).toBe(1);
   } finally {
+    registerLogSinkFailureHandler(null);
     unregister();
     console.error = error;
   }

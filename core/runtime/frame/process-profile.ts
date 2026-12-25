@@ -5,6 +5,7 @@ import { createStructuredLogger } from '../../support/logger';
 import type { EntityInput } from '../../entity/types';
 import type { RuntimeReplica } from '../types';
 import { getPerfMs } from '../../support/time';
+import { recordSlowFrame } from '../../support/diagnostics/perf-ring';
 import { nodeProcess } from '../../support/process/runtime-process';
 import {
   OP_COUNTERS_ENABLED,
@@ -237,10 +238,14 @@ const finishRuntimeProcessProfile = (
 ): void => {
   state.metrics.heightAfter = env.state.height;
   state.metrics.timestampAfter = env.state.timestamp;
-  const elapsedMs = Math.round(getPerfMs() - state.startedAt);
+  const rawElapsedMs = getPerfMs() - state.startedAt;
+  const elapsedMs = Math.round(rawElapsedMs);
+  if (state.metrics.frameAdvanced) {
+    recordSlowFrame(state.metrics.heightAfter, rawElapsedMs * 1_000);
+  }
   finishProfileCounters(state);
   logRuntimeFrameProfile(env, state.metrics, elapsedMs);
-  if ((!state.enabled || !profileHasWork(state.metrics)) && elapsedMs < slowThresholdMs()) return;
+  if ((!state.enabled || !profileHasWork(state.metrics)) && rawElapsedMs < slowThresholdMs()) return;
   const fields = {
     outcome: profile.outcome,
     elapsedMs,

@@ -8,6 +8,7 @@ import type {
 import { createStructuredLogger, shortId } from '../../support/logger';
 import { normalizeRuntimeId } from '../../protocol/identity/runtime-id';
 import { getWallClockMs } from '../../support/time';
+import { nowMicros, recordPerfUs } from '../../support/diagnostics/perf-ring';
 import { validateDeliverableEntityInput } from '../delivery/topology/routing-validation';
 import {
   isDeliveryDelivered,
@@ -451,14 +452,19 @@ const dispatchOutputEnvelope = (
   envelope: RuntimeEntityInputsEnvelope,
   deps: RuntimeOutputRoutingDeps,
 ): boolean => {
-  const state = deps.ensureRuntimeInfrastructure(env);
-  if (state.directEntityInputsDispatch) {
-    // A Runtime that owns a duplex direct server has one authoritative peer
-    // socket map. Falling through to relay after a direct miss forks transport
-    // ordering and can erase Account ACKs after synchronous outbox retirement.
-    return dispatchDirectOutputEnvelope(env, group, sendable, envelope, state.directEntityInputsDispatch);
+  const startedUs = nowMicros();
+  try {
+    const state = deps.ensureRuntimeInfrastructure(env);
+    if (state.directEntityInputsDispatch) {
+      // A Runtime that owns a duplex direct server has one authoritative peer
+      // socket map. Falling through to relay after a direct miss forks transport
+      // ordering and can erase Account ACKs after synchronous outbox retirement.
+      return dispatchDirectOutputEnvelope(env, group, sendable, envelope, state.directEntityInputsDispatch);
+    }
+    return dispatchP2POutputEnvelope(env, group, sendable, envelope, deps);
+  } finally {
+    recordPerfUs('p2pSend', nowMicros() - startedUs);
   }
-  return dispatchP2POutputEnvelope(env, group, sendable, envelope, deps);
 };
 
 /**

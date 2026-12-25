@@ -1,5 +1,7 @@
 #!/usr/bin/env bun
 import { readRpcUrls, rpcSlotOfLocalPath } from '../network/rpc-slots';
+import { ensureErrorFeedRegistered } from '../../support/diagnostics/error-feed';
+ensureErrorFeedRegistered();
 import { toEntityId } from '../../protocol/identity';
 import { canDeployHubDefaultTokens, ensureTokenCatalog, waitForTokenCatalog } from './hub/node/token-catalog';
 import { importJurisdiction } from './hub/node/import-jurisdiction';
@@ -15,7 +17,10 @@ import { createHubAdmission } from '../../runtime/admit/hub-pressure';
 import { configureCryptoPoolEntry } from '../../protocol/crypto/crypto-pool';
 import { ethers } from 'ethers';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
+import { startDiagnosticsJournal, stopDiagnosticsJournalCleanly } from '../diagnostics/http-journal';
+import { getClockStepUs } from '../../support/diagnostics/perf-ring';
+import { dbRootPath } from '../../runtime/replica/platform';
 import { createExternalWalletApi } from '../api/public/external-wallet-api';
 import { createBrainVaultOwnerController, type BrainVaultOwnerController } from '../api/server/ownership/brainvault';
 import { PROFILE_CONTROL_BODY_MAX_BYTES } from '../api/server/control/gossip/profile-verification';
@@ -1162,7 +1167,10 @@ const startHubHttpSurface = (
         }
         const directUpgrade = directRuntimeWs.maybeUpgrade(request, serverRef);
         if (directUpgrade.handled) return directUpgrade.response;
-        return await handleHubHttpRequest(context, request, url, slot.operatorAuthorized);
+        const authSource: 'bearer' | 'loopback' | 'none' = !slot.operatorAuthorized
+          ? 'none'
+          : request.headers.has('authorization') ? 'bearer' : 'loopback';
+        return await handleHubHttpRequest(context, request, url, slot.operatorAuthorized, authSource);
       } finally {
         if (!rpcUpgraded) slot.release();
         releaseHttp();
@@ -1358,6 +1366,7 @@ const installHubShutdownHandlers = (
     shutdownStarted = true;
     dumpRuntimeSamplingProfile('shutdown');
     dumpOpCounters(resolvedArgs.name, 'shutdown');
+    stopDiagnosticsJournalCleanly();
     live.shuttingDown = true;
     const failures: string[] = [];
     const runCleanup = async (label: string, cleanup: () => Promise<unknown>): Promise<void> => {
@@ -1408,6 +1417,7 @@ const run = async (): Promise<void> => {
   if (resolvedArgs.dbPath) {
     process.env['XLN_DB_PATH'] = resolvedArgs.dbPath;
   }
+  startDiagnosticsJournal(join(resolvedArgs.dbPath ? dirname(resolvedArgs.dbPath) : dbRootPath, 'diagnostics', resolvedArgs.name), getClockStepUs());
   if (process.env['XLN_JURISDICTIONS_SHA256'] === undefined) {
     process.env['JADAPTER_DEV_PRIVATE_KEY'] = deriveAnvilDevPrivateKey(resolveHubSignerIndex(resolvedArgs.name));
   } else if (resolvedArgs.deployTokens) {

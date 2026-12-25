@@ -51,6 +51,7 @@ import type { EntityRuntimeContext } from '../../runtime-context';
 import type { AccountConsensusContext } from '../../../account/consensus/context';
 import type { JInput } from '../../../jurisdiction/machine/input';
 import type { EntityTx } from '../../../types/entity-tx';
+import { nowMicros, recordPerfUs } from '../../../support/diagnostics/perf-ring';
 import { getPerfMs } from '../../../support/time';
 import {
   assertRuntimeOutputAuthorization,
@@ -854,7 +855,6 @@ const routeFinalAccountInput = (
         inputSourceEntityId,
         targetEntityId: input.toEntityId,
         accountKey,
-        input,
       })}`,
     );
   }
@@ -1171,11 +1171,19 @@ async function applyOrderbookMatching(context: ApplyOrderbookMatchingContext): P
   if (!registry) {
     throw haltRuntimeFailure('ORDERBOOK_TOKEN_REGISTRY_MISSING', `ORDERBOOK_TOKEN_REGISTRY_MISSING:${stack}`);
   }
-  const matchResult = processOrderbookSwaps(currentEntityState, offersToMatch, {
-    tokenRegistry: registry,
-    resumeSamePairIds,
-    stagedAccountTxs: accountId => env.accountAuthorityEntityStage?.stagedAccountTxs(accountId) ?? [],
-  });
+  const matchStartedUs = nowMicros();
+  let matchResult: ReturnType<typeof processOrderbookSwaps>;
+  try {
+    matchResult = processOrderbookSwaps(currentEntityState, offersToMatch, {
+      tokenRegistry: registry,
+      resumeSamePairIds,
+      stagedAccountTxs: accountId => env.accountAuthorityEntityStage?.stagedAccountTxs(accountId) ?? [],
+    });
+  } finally {
+    const matchElapsedUs = nowMicros() - matchStartedUs;
+    recordPerfUs('books', matchElapsedUs);
+    if (env.nestedPerfUs) env.nestedPerfUs.value += matchElapsedUs;
+  }
   stats.orderbookMatched = true;
   stats.orderbookMempoolOps = matchResult.accountTxs.length;
   stats.orderbookBookUpdates = matchResult.bookUpdates.length;
@@ -1787,15 +1795,22 @@ const applyEntityFrameWithIsolation = async (
   working.markFrameProfile('entityTxLoop');
   markRuntimeEntityFramePhase(env, 'apply.entity.frame.books');
   const accountStage = working.context.env.accountAuthorityEntityStage;
-  if (accountStage) {
-    await accountStage.executeEntityBooks({
-      entityState: working.currentEntityState,
-      slots: working.context.bookIntents.slots(),
-    });
-  } else {
-    // Standalone reducer tests and sovereign inline Runtimes retain the pure
-    // oracle. Production H1 installation rejects this path before frame apply.
-    applyBookIntentProgram(working.currentEntityState, working.context.bookIntents);
+  const booksStartedUs = nowMicros();
+  try {
+    if (accountStage) {
+      await accountStage.executeEntityBooks({
+        entityState: working.currentEntityState,
+        slots: working.context.bookIntents.slots(),
+      });
+    } else {
+      // Standalone reducer tests and sovereign inline Runtimes retain the pure
+      // oracle. Production H1 installation rejects this path before frame apply.
+      applyBookIntentProgram(working.currentEntityState, working.context.bookIntents);
+    }
+  } finally {
+    const booksElapsedUs = nowMicros() - booksStartedUs;
+    recordPerfUs('books', booksElapsedUs);
+    if (env.nestedPerfUs) env.nestedPerfUs.value += booksElapsedUs;
   }
   working.markFrameProfile('books');
   const authorityOnlyResult = await finishAuthorityTransitionOnly(working, entityTxs, entityContext);

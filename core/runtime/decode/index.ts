@@ -3,6 +3,7 @@ import {
   requireBoundaryRecord,
   requireExactBoundaryKeys,
 } from '../../protocol/boundary-validation';
+import { nowMicros, recordPerfUs } from '../../support/diagnostics/perf-ring';
 import type { RuntimeInput } from '../types';
 import type { FailedEntityProposal } from '../../types/entity/infra-context';
 import { toEntityId } from '../../protocol/identity';
@@ -65,7 +66,7 @@ const decodeFailedEntityProposal = (value: unknown, code: string): FailedEntityP
   };
 };
 
-export const decodeRuntimeInput = (
+const decodeRuntimeInputCore = (
   value: unknown,
   code: string,
 ): DecodedRuntimeInput => {
@@ -125,6 +126,18 @@ export const decodeRuntimeInput = (
   };
 };
 
+export const decodeRuntimeInput = (
+  value: unknown,
+  code: string,
+): DecodedRuntimeInput => {
+  const startedUs = nowMicros();
+  try {
+    return decodeRuntimeInputCore(value, code);
+  } finally {
+    recordPerfUs('decode', nowMicros() - startedUs);
+  }
+};
+
 /**
  * Local API ingress (RAdapter send, control runtime-input) runs the exact
  * EntityTx and JInput decoders, as P2P transport does: a malformed body is
@@ -135,10 +148,15 @@ export const decodeLocalRuntimeInput = (
   value: unknown,
   code: string,
 ): DecodedRuntimeInput => {
-  const input = decodeRuntimeInput(value, code);
-  if (input.failedEntityProposals) throw new Error(`${code}_FAILED_PROPOSALS_FORBIDDEN`);
-  input.entityInputs.forEach((entityInput, index) =>
-    assertWireEntityInput(entityInput, `${code}_ENTITY_INPUT_${index}`));
-  if (input.jInputs) validateJInputs(input.jInputs, `${code}_J_INPUTS`);
-  return input;
+  const startedUs = nowMicros();
+  try {
+    const input = decodeRuntimeInputCore(value, code);
+    if (input.failedEntityProposals) throw new Error(`${code}_FAILED_PROPOSALS_FORBIDDEN`);
+    input.entityInputs.forEach((entityInput, index) =>
+      assertWireEntityInput(entityInput, `${code}_ENTITY_INPUT_${index}`));
+    if (input.jInputs) validateJInputs(input.jInputs, `${code}_J_INPUTS`);
+    return input;
+  } finally {
+    recordPerfUs('decode', nowMicros() - startedUs);
+  }
 };

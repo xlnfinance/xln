@@ -8,6 +8,7 @@ import { decodeEntityOutput } from '../delivery/topology/routing-validation.ts';
 import { DEBUG } from '../../support/debug-flags.ts';
 import { logError, shortId } from '../../support/logger.ts';
 import { getPerfMs } from '../../support/time';
+import { nowMicros, recordPerfUs } from '../../support/diagnostics/perf-ring';
 import {
   entityInputLog,
   entityInputProfileEnabled,
@@ -243,18 +244,28 @@ export const applyEntityInputToReplica = async (
     ...(requiredEntityTxIndex === undefined ? {} : { requiredEntityTxIndex }),
   });
   const applyStartedAt = getPerfMs();
+  const entityStartedUs = nowMicros();
+  const prevNestedPerf = env.nestedPerfUs;
+  const nestedPerf = { value: 0 };
+  env.nestedPerfUs = nestedPerf;
   if (env.infrastructure) env.infrastructure.runtimeFramePhase = 'apply.entity.transition';
-  const applied = await executeNormalizedEntityInput(
-    env,
-    entityReplica,
-    normalizedInput,
-    entityInput,
-    authorityOptions,
-    promoteCandidateState,
-    trustedLocalRuntimeProtocol,
-    deferProposal,
-    requiredEntityTxIndex,
-  );
+  let applied: Awaited<ReturnType<typeof executeNormalizedEntityInput>>;
+  try {
+    applied = await executeNormalizedEntityInput(
+      env,
+      entityReplica,
+      normalizedInput,
+      entityInput,
+      authorityOptions,
+      promoteCandidateState,
+      trustedLocalRuntimeProtocol,
+      deferProposal,
+      requiredEntityTxIndex,
+    );
+  } finally {
+    env.nestedPerfUs = prevNestedPerf;
+    recordPerfUs('entityStep', Math.max(0, (nowMicros() - entityStartedUs) - nestedPerf.value));
+  }
   const applyEntityInputMs = Math.round(getPerfMs() - applyStartedAt);
 
   const committed = isCommittedEntityInput(applied.outcome);

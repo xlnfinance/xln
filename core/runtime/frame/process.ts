@@ -4,6 +4,7 @@
  * Key entrypoint: applyAndCommitRuntimeFrame. Human-audit importance: 100/100.
  */
 import { recordOpEvent, runWithOpScopes } from '../../support/performance/op-counters';
+import { recordPerfUs } from '../../support/diagnostics/perf-ring';
 import { TIMING } from '../../config/constants';
 import { requireBoundaryInteger } from '../../protocol/boundary-validation';
 import { recordRuntimeTraceForTesting } from '../observability/runtime-trace';
@@ -326,6 +327,7 @@ const commitRuntimeFrame = async (
     profile.metrics.storageMs = outcome.persistencePerfMs;
     if (outcome.persistencePerfMs) {
       profile.metrics.walMs = outcome.persistencePerfMs.authoritativeWrite;
+      recordPerfUs('walFsync', outcome.persistencePerfMs.authoritativeWrite * 1_000);
     }
     if (outcome.staleWriterStopped) {
       return haltStaleRuntimeWriter(liveEnv, frame, options.frameHeightBeforeTick, profile);

@@ -800,6 +800,8 @@ export interface RuntimeReplica {
   accountAuthorityEntityStageProvider?: import('../entity/consensus/account/execution-stage').AccountAuthorityEntityStageProvider | undefined;
   /** Active for one EntityInput and always cleared before returning to Runtime. */
   accountAuthorityEntityStage?: import('../entity/runtime-context').AccountAuthorityEntityStageCapability | undefined;
+  /** Process-local diagnostics accumulator for non-double-counted entityStep timing; never State/WAL. */
+  nestedPerfUs?: { value: number } | undefined;
   /**
    * Last durable Runtime graph materialization known by this live replica.
    * This is a storage cursor, not consensus state; recovery derives it from

@@ -2,7 +2,6 @@ import { createStructuredLogger } from '../../../support/logger';
 import type { RoutedEntityInput, RuntimeInput, RuntimeReplica } from '../../types';
 import { RuntimeEntityInputApplyError } from '../../mempool/entity-inputs';
 import { ENV_REPLAY_MODE_KEY, readRuntimeMetadata } from '../../replica/environment.ts';
-import { safeStringify } from '../../../protocol/serialization';
 import { haltRuntimeFailure } from '../../../protocol/errors/failure-taxonomy';
 import { rejectFailFast } from '../../../support/process/runtime-process';
 
@@ -150,7 +149,7 @@ export const discardRejectedEntityInput = (
     discardedInputs: rejected.length,
     txTypes: rejected.flatMap(candidate => candidate.entityTxs?.map(tx => tx.type) ?? []),
     cause,
-    rejectedInputsDump: safeStringify(rejected),
+    rejectedInputs: rejected,
   };
   // Rejected ingress has no WAL row: this evidence must survive quiet mode.
   // It is the audit trail of hostile/buggy peers (docs/reject-policy.md).

@@ -1,6 +1,12 @@
 #!/usr/bin/env bun
 
 import { createHash } from 'node:crypto';
+import { dirname, join } from 'node:path';
+import { handleLocalDiagnosticsRequest, startDiagnosticsJournal, stopDiagnosticsJournalCleanly } from '../../../diagnostics/http-journal';
+import { ensureErrorFeedRegistered } from '../../../../support/diagnostics/error-feed';
+import { getClockStepUs } from '../../../../support/diagnostics/perf-ring';
+import { dbRootPath } from '../../../../runtime/replica/platform';
+ensureErrorFeedRegistered();
 import { drainJWatcherBacklog } from '../../../../jurisdiction/adapter/operations/backlog-drain';
 import { createDirectRuntimeWsRoute } from '../../../network/p2p/direct-runtime-bun';
 import { assertRuntimeEntityInputsEnvelopeSource } from '../../../../runtime/admit/entity-input-envelope-auth.ts';
@@ -779,6 +785,11 @@ const createMarketMakerHttpHandler =
       }
       const directUpgrade = deps.directRuntimeWs.maybeUpgrade(request, server);
       if (directUpgrade.handled) return directUpgrade.response;
+      const diagnosticsResponse = handleLocalDiagnosticsRequest(request, pathname, {
+        authorized: operatorAuthorized,
+        source: operatorAuthorized ? 'loopback' : 'none',
+      });
+      if (diagnosticsResponse) return diagnosticsResponse;
       if (requiresLocalNodeOperator(url) && !operatorAuthorized) {
         return new Response(safeStringify({ error: 'Operator access required' }), {
           status: 403,
@@ -1271,6 +1282,7 @@ const createMarketMakerShutdown = (deps: MarketMakerShutdownDeps): ((code?: numb
   return async (code = 0) => {
     if (started) return;
     started = true;
+    stopDiagnosticsJournalCleanly();
     deps.stopRuntimeLoops();
     const failures: string[] = [];
     const runCleanup = async (label: string, cleanup: () => Promise<unknown>): Promise<void> => {
@@ -2446,6 +2458,7 @@ const startMarketMakerBootstrapWorker = (
 export const runMarketMakerNode = async (): Promise<void> => {
   activateMarketMakerProcessArgs();
   if (resolvedArgs.dbPath) process.env['XLN_DB_PATH'] = resolvedArgs.dbPath;
+  startDiagnosticsJournal(join(resolvedArgs.dbPath ? dirname(resolvedArgs.dbPath) : dbRootPath, 'diagnostics', resolvedArgs.name), getClockStepUs());
 
   const localSignerLabels = buildLocalMarketMakerSignerLabels();
   const env = await main(resolvedArgs.seed, {

@@ -1,4 +1,5 @@
 import { consumeToken, createTokenBucket, type TokenBucket } from '../../api/runtime-adapter/security/rate-limit';
+import { nowMicros, recordPerfUs } from '../../../support/diagnostics/perf-ring';
 import { createDirectAdmission } from './direct-admission';
 import { retryFailure } from '../../../protocol/errors/failure-taxonomy';
 import type { RuntimeEntityInputsEnvelope } from '../../../runtime/types';
@@ -916,12 +917,14 @@ const handleEntityInputs = async (
   }
   let envelope: RuntimeEntityInputsEnvelope | undefined;
   try {
+    const decodePerfStartUs = nowMicros();
     const decryptAt = OP_COUNTERS_ENABLED ? getPerfMs() : 0;
     const plaintext = sessionKeys && msg.encSeq !== undefined
       ? decryptSessionPayload(msg.payload, sessionKeys.c2s, msg.encSeq)
       : decryptPayload(msg.payload, context.keyPair.privateKey);
     const decodeAt = OP_COUNTERS_ENABLED ? getPerfMs() : 0;
     envelope = decodeRuntimeEntityInputsEnvelope(plaintext);
+    recordPerfUs('decode', nowMicros() - decodePerfStartUs);
     if (OP_COUNTERS_ENABLED) {
       countOp('socket.directServer.in.decrypt', msg.payload.byteLength, Math.round((decodeAt - decryptAt) * 1_000));
       countOp('socket.directServer.in.decodeEnvelope', 0, Math.round((getPerfMs() - decodeAt) * 1_000));

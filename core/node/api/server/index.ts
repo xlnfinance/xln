@@ -1,4 +1,8 @@
 import { getEntityJAdapter } from '../../../runtime/j-submit/api';
+import { handleLocalDiagnosticsRequest, startDiagnosticsJournal } from '../../diagnostics/http-journal';
+import { ensureErrorFeedRegistered } from '../../../support/diagnostics/error-feed';
+import { getClockStepUs } from '../../../support/diagnostics/perf-ring';
+import { join } from 'node:path';
 /**
  * XLN Unified Server
  *
@@ -335,6 +339,7 @@ const resolveConfiguredRelayUrl = (port?: number): string => {
 };
 
 let relayStore = createRelayStore(DEFAULT_OPTIONS.serverId ?? 'xln-server');
+ensureErrorFeedRegistered();
 registerStructuredLogSink(entry => {
   if (entry.level !== 'error') return;
   const severity = entry['severity'] === 'fatal' ? 'fatal' : 'error';
@@ -870,6 +875,12 @@ const handleApi = async (
   operatorAuthorized: boolean,
   server: Server<RelaySocketData>,
 ): Promise<Response> => {
+  const diagnosticsResponse = handleLocalDiagnosticsRequest(req, pathname, {
+    authorized: operatorAuthorized,
+    source: operatorAuthorized ? 'bearer' : 'none',
+    unavailable: env === null,
+  });
+  if (diagnosticsResponse) return diagnosticsResponse;
   if (req.method === 'OPTIONS') return new Response(null, { headers: JSON_HEADERS });
   if (requiresLocalNodeOperator(new URL(req.url)) && !operatorAuthorized) {
     return new Response(safeStringify({ error: 'Operator access required' }), {
@@ -1469,6 +1480,7 @@ const configureServerRelayRouter = (
 
 async function startXlnServer(opts: Partial<XlnServerOptions> = {}): Promise<void> {
   const options = { ...DEFAULT_OPTIONS, ...opts };
+  startDiagnosticsJournal(join(dbRootPath, 'diagnostics'), getClockStepUs());
   const bound = bindServerSession(options);
   let env: RuntimeReplica | null = null;
 

@@ -2,6 +2,7 @@ import type { JAdapter } from '../../../../jurisdiction/adapter';
 import { closeInfraDb, closeRuntimeDb } from '../../../../runtime';
 import type { RuntimeReplica } from '../../../../runtime/types';
 import { createStructuredLogger } from '../../../../support/logger';
+import { stopDiagnosticsJournalCleanly } from '../../../diagnostics/http-journal';
 import { armShutdownDeadline } from '../../../../support/process/parent-watch';
 import { quiesceNodeRuntime } from './node-runtime-quiesce';
 
@@ -22,6 +23,7 @@ const stopReadyServer = async ({ env, jAdapter, server }: ReadyServer): Promise<
     ['jurisdiction', async () => jAdapter?.close()],
     ['runtime_db', () => closeRuntimeDb(env)],
     ['infra_db', () => closeInfraDb(env)],
+    ['diagnostics', async () => stopDiagnosticsJournalCleanly()],
     ['server', async () => server.stop(true)],
   ] as const) {
     try {

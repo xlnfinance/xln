@@ -8,6 +8,8 @@ import type {
 } from '@xln/core/node/api/runtime-adapter/types';
 import type { RuntimeReplica } from '@xln/core/node/api/public/runtime-module';
 import { silentEntityIds } from '@xln/core/runtime/replica/lifecycle';
+import { ensureErrorFeedRegistered } from '@xln/core/support/diagnostics/error-feed';
+ensureErrorFeedRegistered();
 import { getXLN } from './xln-loader';
 import { useApp } from './store';
 import { restoreFreshRuntime, type RuntimeRecoveryCandidate } from './restore';

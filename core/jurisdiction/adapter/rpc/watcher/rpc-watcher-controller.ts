@@ -13,6 +13,7 @@ import { rpcLog } from '../../rpc-public';
 import { getMinimumScannedSignerJHeight, getWatcherStartBlock } from '../../watcher';
 import { requireWatcherJurisdictionReplica } from '../../watcher/observe/watcher-replica';
 import { runWatcherPoll } from './rpc-watcher-poll';
+import { nowMicros, recordPerfUs } from '../../../../support/diagnostics/perf-ring';
 import { createWatchedErc20TokenReader } from '../../rpc-watcher-inputs';
 import type {
   RpcWatcherControllerState,
@@ -241,13 +242,18 @@ const pollOnce = (state: RpcWatcherControllerState, services: RpcWatcherServices
     .then(async () => {
       if (isCancelled()) return;
       const before = session.lastSyncedBlock;
-      await runWatcherPoll({
-        session,
-        services,
-        trace,
-        isCancelled,
-        emitDebug: payload => emitWatcherDebug(session, payload),
-      });
+      const watchStartedUs = nowMicros();
+      try {
+        await runWatcherPoll({
+          session,
+          services,
+          trace,
+          isCancelled,
+          emitDebug: payload => emitWatcherDebug(session, payload),
+        });
+      } finally {
+        recordPerfUs('jWatch', nowMicros() - watchStartedUs);
+      }
       const height = session.scanProgress.scannedThroughHeight;
       if (height > session.readHead.height) session.readHead = { height, movedAtMs: Date.now() };
       if (!isCancelled() && session.lastSyncedBlock > before) {

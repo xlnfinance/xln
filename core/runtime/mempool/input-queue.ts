@@ -9,6 +9,7 @@ import type { EntityInput } from '../../entity/types';
 import type { RuntimeReplica, RuntimeInput, RuntimeTx } from '../types';
 import type { JInput } from '../../jurisdiction/machine/input';
 import { getPerfMs, getWallClockMs } from '../../support/time';
+import { nowMicros, recordPerfUs } from '../../support/diagnostics/perf-ring';
 import { createStructuredLogger } from '../../support/logger';
 import { ensureRuntimeInfrastructure } from '../envelope/replica-envelope';
 
@@ -125,6 +126,8 @@ export const enqueueRuntimeInputsWithDeps = (
   explicitTimestamp?: number,
   options: RuntimeInputQueueOptions = {},
 ): void => {
+  const perfStartedUs = nowMicros();
+  try {
   const mempool = requireRuntimeMempool(env);
   const state = deps.ensureRuntimeInfrastructure(env);
   const hasIncomingWork = Boolean(
@@ -195,6 +198,9 @@ export const enqueueRuntimeInputsWithDeps = (
         ? targetQueuedAt
         : Math.max(mempool.queuedAt, targetQueuedAt);
     deps.requestRuntimeLoopWake(env);
+  }
+  } finally {
+    recordPerfUs('ingress', nowMicros() - perfStartedUs);
   }
 };
 

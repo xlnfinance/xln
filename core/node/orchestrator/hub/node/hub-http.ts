@@ -1,4 +1,5 @@
 import { proxyCreditOfficer } from '../../credit-officer/proxy';
+import { handleLocalDiagnosticsRequest } from '../../../diagnostics/http-journal';
 import { isAbsolute } from 'node:path';
 import type { createExternalWalletApi } from '../../../api/public/external-wallet-api';
 import { handleGossipProfilesSendReady } from '../../../api/server/control/gossip-send-ready';
@@ -523,7 +524,13 @@ export const handleHubHttpRequest = async (
   request: Request,
   url: URL,
   operatorAuthorized: boolean,
+  operatorAuthSource: 'bearer' | 'loopback' | 'none' = operatorAuthorized ? 'loopback' : 'none',
 ): Promise<Response> => {
+  const diagnosticsResponse = handleLocalDiagnosticsRequest(request, url.pathname, {
+    authorized: operatorAuthorized,
+    source: operatorAuthSource,
+  });
+  if (diagnosticsResponse) return diagnosticsResponse;
   if (request.method === 'OPTIONS') {
     return new Response(null, { headers: JSON_HEADERS });
   }

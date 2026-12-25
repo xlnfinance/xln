@@ -1,4 +1,9 @@
 import type { RuntimeInput, RuntimeReplica } from '../types';
+import { CodedError } from '../../protocol/errors/coded-error';
+import { FailureDispositionError, normalizeRuntimeFailureCode } from '../../protocol/errors/failure-taxonomy';
+import { createStructuredLogger } from '../../support/logger';
+
+const lifecycleLog = createStructuredLogger('runtime.lifecycle');
 
 export type RuntimeLifecyclePhase = 'booting' | 'running' | 'quiescing' | 'stopped' | 'halted';
 
@@ -50,8 +55,25 @@ export const haltRuntimeRequiresOperator = (
     height: Math.max(0, env.state.height ?? 0),
     timestamp: Math.max(0, env.state.timestamp ?? 0),
   };
+  const failureCode = normalizeRuntimeFailureCode(
+    error instanceof FailureDispositionError || error instanceof CodedError ? error.code : cause.message,
+  );
+  try {
+    lifecycleLog.error('runtime.halted', {
+      severity: 'fatal',
+      failureCode,
+      runtimeId: env.runtimeId,
+      height: Math.max(0, env.state.height ?? 0),
+      detail: cause.message,
+      ...(cause.stack ? { stack: cause.stack } : {}),
+    });
+  } catch {
+    // Logging must never block stopping a halted Runtime.
+  }
   state.stopLoop?.();
-  for (const callback of state.runtimeHaltCallbacks ?? []) callback();
+  for (const callback of state.runtimeHaltCallbacks ?? []) {
+    try { callback(); } catch { /* isolate halt callback failures */ }
+  }
 };
 
 const NO_ENTITY: ReadonlySet<string> = new Set();

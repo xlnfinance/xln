@@ -126,6 +126,8 @@ export interface EntityRuntimeContext {
   runtimeId?: string | undefined;
   /** Active only during one EntityInput; never State, WAL, or recovery data. */
   accountAuthorityEntityStage?: AccountAuthorityEntityStageCapability | undefined;
+  /** Process-local diagnostics accumulator for non-double-counted entityStep timing; never State/WAL. */
+  nestedPerfUs?: { value: number } | undefined;
   activeJurisdiction?: string | undefined;
   quietRuntimeLogs?: boolean | undefined;
   runtimeConfig?: {

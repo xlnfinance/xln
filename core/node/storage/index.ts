@@ -426,6 +426,7 @@ type StoragePersistencePerf = {
   prepare: number;
   prepareStages: Record<string, number>;
   authoritativeWrite: number;
+  walSync?: boolean;
   currentCacheWrite: number;
   postCommit: number;
   snapshot: number;
@@ -1519,6 +1520,7 @@ const finishStorageFrameSave = (
     prepare: committed.prepareMs,
     prepareStages: committed.prepareStages,
     authoritativeWrite: committed.authoritativeWriteMs,
+    walSync: WAL_SYNC_ENABLED,
     currentCacheWrite: committed.currentCacheWriteMs,
     postCommit: committed.postCommitMs,
     snapshot: snapshot.snapshotMs,

@@ -1,5 +1,6 @@
 import { encodeCanonicalConsensusBytes } from '../../protocol/serialization/binary-codec';
 import { keccakBytesHash } from '../../protocol/crypto/keccak-text';
+import { redactTelemetryValue } from '../../support/telemetry-redaction';
 /**
  * XLN Event Emission System (EVM-style)
  *
@@ -112,14 +113,15 @@ const addCleanLog = (env: RuntimeReplica, level: string, msg: string): void => {
   if (buffer.length > MAX_CLEAN_LOGS) buffer.shift();
 };
 
-const forwardDebugEvent = (env: RuntimeReplica, payload: Record<string, unknown>): void => {
+const forwardDebugEvent = (env: RuntimeReplica, payload: Record<string, unknown>): boolean => {
   const p2p = env.infrastructure?.p2p as { sendDebugEvent?: (data: unknown) => boolean } | undefined;
   try {
-    p2p?.sendDebugEvent?.(payload);
+    return p2p?.sendDebugEvent?.(payload) === true;
   } catch (error) {
     console.warn('[runtime-audit] debug event delivery failed', {
       error: error instanceof Error ? error.message : String(error),
     });
+    return false;
   }
 };
 
@@ -171,15 +173,17 @@ const queueStructuredAuditEvent = (
 const attachStructuredLogger =
   (env: RuntimeReplica, level: 'info' | 'warn' | 'error', cleanLevel: 'INFO' | 'WARN' | 'ERR') =>
   (category: LogCategory, message: string, data?: Record<string, unknown>, entityId?: string): void => {
-    if (level === 'warn') console.warn(`[${category}]`, message, data || '');
-    if (level === 'error') console.error(`[${category}]`, message, data || '');
-    const entry = { level, category, message, ...(entityId && { entityId }), ...(data && { data }) };
+    const safeData = data ? (redactTelemetryValue(data) as Record<string, unknown>) : undefined;
+    const safeMessage = redactTelemetryValue(message) as string;
+    if (level === 'warn') console.warn(`[${category}]`, safeMessage, safeData || '');
+    if (level === 'error') console.error(`[${category}]`, safeMessage, safeData || '');
+    const entry = { level, category, message: safeMessage, ...(entityId && { entityId }), ...(safeData && { data: safeData }) };
     if (level === 'info' || !keepDiagnostic(env, entry)) {
-      addCleanLog(env, cleanLevel, message);
+      addCleanLog(env, cleanLevel, safeMessage);
       return;
     }
     appendFrameLog(env, entry, cleanLevel);
-    queueStructuredAuditEvent(env, level, category, message, data, entityId);
+    queueStructuredAuditEvent(env, level, category, safeMessage, safeData, entityId);
   };
 
 export const flushPendingAuditEvents = (env: RuntimeReplica): void => {
@@ -187,9 +191,9 @@ export const flushPendingAuditEvents = (env: RuntimeReplica): void => {
   if (dropped) queueStructuredAuditEvent(env, 'warn', 'system', 'DIAGNOSTICS_DROPPED', { dropped });
   const pending = env.infrastructure?.pendingAuditEvents;
   if (!(pending instanceof Map) || pending.size === 0) return;
-  // One signed relay frame per Runtime frame; the relay only meters these.
-  forwardDebugEvent(env, { code: 'RUNTIME_AUDIT_BATCH', events: [...pending.values()] });
-  pending.clear();
+  // One signed relay frame per Runtime frame; keep queued items if delivery did not return true.
+  const delivered = forwardDebugEvent(env, { code: 'RUNTIME_AUDIT_BATCH', events: [...pending.values()] });
+  if (delivered) pending.clear();
 };
 
 export const clearPendingAuditEvents = (env: RuntimeReplica): void => {
