@@ -11,11 +11,19 @@ import {
 import type { EntityReplica, EntityState } from '../../../entity/types';
 import type { EntityTx } from '../../../types/entity-tx';
 import { createEntityProposalFixture } from '../../helpers/entity-proposal-fixture';
-import { countAlive } from '../../helpers/heap';
 
 const FRAMES = 60;
 /** The current one, the one before, and what the collector still sees on the stack. */
 const FEW = 10;
+
+/** How many objects something still holds after a full collection. A `WeakRef` keeps its target until the turn ends. */
+const countAlive = async (refs: readonly WeakRef<object>[]): Promise<number> => {
+  for (let round = 0; round < 3; round += 1) {
+    await new Promise(resolve => setTimeout(resolve, 0));
+    Bun.gc(true);
+  }
+  return refs.filter(ref => ref.deref() !== undefined).length;
+};
 
 test('an Entity that commits frames keeps no past state or frame alive', async () => {
   const fixture = createEntityProposalFixture('memory-follows-wallets', 1n, ['1']);
