@@ -515,8 +515,8 @@ export class DaemonRpcClient {
     },
   ): Promise<{ hashlock: string; startedAtMs?: number }> {
     const height = Math.floor(Number(accepted.height || 0));
-    // A fresh daemon accepts at height 0 and may start the payment in frame 1.
-    let cursor = Math.max(1, accepted.status === 'observed' ? height : height + 1);
+    // A fresh daemon accepts at height 0 and may emit HtlcInitiated in frame height itself.
+    let cursor = Math.max(1, height);
     const deadline = Date.now() + COMMIT_WAIT_MS;
     while (Date.now() < deadline) {
       const page = await this.getFrameReceipts({

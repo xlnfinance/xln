@@ -1024,17 +1024,21 @@ export class CustodyStore {
 
   /** Returns the whole debit of payments absent at a height the journal has now reached without seeing them start. */
   refundAbsentWithdrawals(through: number): void {
-    const absent = this.db
-      .query<{ id: string }, [number]>(
-        `SELECT id FROM withdrawals WHERE status = 'failed' AND hashlock IS NULL
-          AND command_sequence IS NOT NULL AND frame_height <= ?`,
-      )
-      .all(through);
-    for (const { id } of absent) {
-      const withdrawal = this.getWithdrawalById(id)!;
-      moveAvailable(this.db, withdrawal.userId, withdrawal.tokenId, withdrawal.amountMinor);
-      this.db.run('UPDATE withdrawals SET command_sequence = NULL, updated_at = ? WHERE id = ?', [now(), id]);
-    }
+    this.db
+      .transaction(() => {
+        const absent = this.db
+          .query<{ id: string }, [number]>(
+            `SELECT id FROM withdrawals WHERE status = 'failed' AND hashlock IS NULL
+              AND command_sequence IS NOT NULL AND frame_height <= ?`,
+          )
+          .all(through);
+        for (const { id } of absent) {
+          const withdrawal = this.getWithdrawalById(id)!;
+          moveAvailable(this.db, withdrawal.userId, withdrawal.tokenId, withdrawal.amountMinor);
+          this.db.run('UPDATE withdrawals SET command_sequence = NULL, updated_at = ? WHERE id = ?', [now(), id]);
+        }
+      })
+      .immediate();
   }
 
   finalizeWithdrawalByHashlock(params: { hashlock: string; frameHeight: number; updatedAt: number }): void {
