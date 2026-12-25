@@ -52,6 +52,8 @@ mod account_runs;
 mod cross_j_commit_phase;
 mod cross_j_pairs;
 mod failed_attempts;
+#[cfg(test)]
+pub(crate) use failed_attempts::REFUSED_ATTEMPTS;
 pub(super) mod input_merge;
 
 use cross_j_commit_phase::{
@@ -4927,6 +4929,10 @@ fn apply_entity_group(
                     prior_orderbook_digest,
                 );
             };
+            #[cfg(test)]
+            if refused.kind == "accountInput" {
+                REFUSED_ATTEMPTS.set(REFUSED_ATTEMPTS.get() + 1);
+            }
             if reads_outside_state {
                 failed_attempts.record(
                     &group_key,

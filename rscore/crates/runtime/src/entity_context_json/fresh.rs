@@ -483,10 +483,6 @@ fn materialize_fresh_entity_context(
             .collect();
     }
     let inbound_done = total_started.elapsed();
-    let entries = prepared_entries
-        .iter()
-        .map(canonical_entry)
-        .collect::<Result<Vec<_>, _>>()?;
     let prepared_entry_count = prepared_entries.len();
     let mut prepared_htlcs = std::collections::BTreeMap::new();
     for entry in prepared_entries {
@@ -502,6 +498,11 @@ fn materialize_fresh_entity_context(
             ));
         }
     }
+    // The frame commits them in the order of their keys, as TS `canonicalizeInboundEntries`.
+    let entries = prepared_htlcs
+        .values()
+        .map(canonical_entry)
+        .collect::<Result<Vec<_>, _>>()?;
     let typed_done = total_started.elapsed();
     let replica = &request.replica;
     let height = request

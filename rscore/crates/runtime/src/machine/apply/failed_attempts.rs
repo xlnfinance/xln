@@ -31,6 +31,12 @@ impl<E: Into<RuntimeMachineError>> From<E> for AttemptError {
     }
 }
 
+// The attempts of a Runtime frame that refused a peer, also those that the journal leaves to replay.
+#[cfg(test)]
+thread_local! {
+    pub(crate) static REFUSED_ATTEMPTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Impossible terms and contradicting locks are their sender's fault.
 pub(super) fn context_error(
     work: &VecDeque<EntityPendingWork>,

@@ -22,6 +22,7 @@ import { beginRuntimeParityEvidence, finishRuntimeParityEvidence } from '../../.
 import { signAccountFrame } from '../../../core/account/crypto';
 import { PersistentAccountStateMap } from '../../../core/account/state/persistent-state-map';
 import { deriveDelta } from '../../../core/account/utils';
+import { registerStructuredLogSink } from '../../../core/support/logger';
 import { LIMITS } from '../../../core/config/constants';
 import { computeProfileHash, signProfileRuntimeRoute } from '../../../core/entity/profile/profile-signing';
 import { buildQuorumHanko } from '../../../core/hanko/signing';
@@ -33,21 +34,23 @@ import type { EntityTx } from '../../../core/types/entity-tx';
 import type { JurisdictionEvent } from '../../../core/types/jurisdiction-events';
 import type { AccountReplica, AccountTx, RuntimeOverlayRecord } from '../../../core/types/account';
 import type { RoutedEntityInput, RuntimeTx } from '../../../core/runtime/types';
+import { LAYER_NAMES, sealFor, signAgain } from './sealed';
 import { bindOutputsForWal, buildFixtureRuntimes, materializeInput, SEED, TIMESTAMP, withSourceFrame, type FixtureRuntime } from './lifecycle';
 
 type Hub = 'source' | 'target';
 /** What one watcher saw: nothing above the certified base, a header, or in it an event, the secret of `userPay` or the first signed batch. */
 type Scan = 'base' | 'header' | 'event' | 'reveal' | 'mined';
 /** The target Hub gives `credit`; the source Hub does the rest, or its user replies to the last frame or approves. */
-type Work = 'open' | 'credit' | 'wake' | 'sourceCredit' | 'propose' | 'approve' | 'approveAndCredit' | 'reply' | 'userApprove' | 'userCredit' | 'userPay' | 'userPayThrough' | 'dispute'
+export type Work = 'open' | 'credit' | 'wake' | 'sourceCredit' | 'propose' | 'approve' | 'approveAndCredit' | 'reply' | 'userApprove' | 'userCredit' | 'userPay' | 'userPayThrough' | 'dispute'
   | 'openBook' | 'userOffer' | 'proposeAndSubmit' | 'userApproveAndCancel'
   | 'pairReply' | 'clearFirst' | 'clearSecond'
   | 'transfer' | 'broadcast' | 'abortForTwoTransfers'
   | 'profile' | 'resend' | 'targetPaysAll' | 'targetReply' | 'targetDispute'
   | 'loseReply' | 'userCreditAlone' | 'userResend' | 'replyWithForged' | 'oldFrames' | 'impossibleLocks' | 'copiedHashlock' | 'badApprove'
+  | 'strangers' | 'oldAck' | 'openStranger' | 'copiedAck' | 'sealedLocks' | 'signedBadRoot' | 'copiedSeal' | `pay with ${string}`
   | 'forgedSavings' | 'forgedLock' | 'contradictoryLocks' | 'forgedLockAndPayment' | 'forgedNine' | 'forgedBurst' | 'forgedCancelAndPayment' | 'forgedRivals' | 'forgedLater' | 'badPaymentAndCredit';
 type Frame = Readonly<{ scans?: Partial<Record<Hub, Scan>>; work: readonly Work[] }>;
-type Case = Readonly<{
+export type Case = Readonly<{
   name: string;
   /** Both Hubs certified J height 1 before, so every frame of theirs owes a certificate. */
   certified?: true;
@@ -165,6 +168,15 @@ const CASES: readonly Case[] = [
   { name: 'forged frames leave before a command that fails', frames: [{ work: ['badApprove', 'forgedLock', 'forgedNine'] }, wake] },
   { name: 'an ACK stays when the frame beside it is forged', frames: [{ work: ['sourceCredit'] }, { work: ['replyWithForged', 'forgedRivals'] }] },
   LOST_ACK,
+  { name: 'payments whose layer does not open are refused beside honest work', frames: [{ work: ['sealedLocks', 'sourceCredit'] }, { work: ['reply'] }] },
+  ...LAYER_NAMES.map((name): Case => ({ name: `a signed payment with ${name} inside, beside honest work`, frames: [{ work: ['profile', `pay with ${name}`] }, wake] })),
+  { name: 'a dispute signature comes before and after the frame it belongs to', frames: [{ work: ['sourceCredit'] }, { work: ['copiedSeal', 'forgedNine'] }, wake] },
+  { name: 'payments of a frozen Account stand in the context in the order of their keys', frames: [
+    { work: ['userCredit'] }, { work: ['dispute'] }, { work: ['sealedLocks', 'profile'] },
+  ] },
+  { name: 'a signed frame freezes its Account before the later ones', frames: [
+    { work: ['sourceCredit'] }, { work: ['reply'] }, { work: ['signedBadRoot', 'forgedSavings', 'forgedNine', 'oldFrames', 'profile'] }, { work: ['forgedNine'] },
+  ] },
   { name: 'an approval waits for a proposal in flight', frames: [{ work: ['propose'] }, { work: ['reply'] }, { work: ['sourceCredit'] }, { work: ['approve'] }, { work: ['reply'] }] },
 ];
 
@@ -316,7 +328,23 @@ const buildWork = (hub: FixtureRuntime, user: FixtureRuntime, targetUser: string
   const fromUser = async (entityInputs: RoutedEntityInput[]): Promise<RoutedEntityInput[]> =>
     withSourceFrame((await applyRuntimeInput(user.env, { runtimeTxs: [], entityInputs })).entityOutbox.filter(output => !isTriggerOnlyOutput(output)), user.env, hub.env);
   const toUser = (outputs: readonly RoutedEntityInput[]) => withSourceFrame(outputs, hub.env, user.env);
+  const pay = async (): Promise<RoutedEntityInput[]> => {
+    await announceRoute(user, [[user, sourceUser], [hub, hub.sourceEntityId]]);
+    return fromUser([{ entityId: sourceUser, signerId: userSigner, entityTxs: [withDeterministicHtlcTestSecret({ type: 'htlcPayment', data: {
+      targetEntityId: hub.sourceEntityId, tokenId: 1, amount: 5n, maxSenderDebit: 5n, route: [sourceUser, hub.sourceEntityId], deliveryMode: 'instant',
+    } }, PAYMENT_SECRET)] }]);
+  };
+  // The target user as somebody with an Account on the source chain too.
+  const stranger = () => [user, targetUser, {
+    config: { ...hubState(user, targetUser).config, jurisdiction: source().config.jurisdiction! },
+    accounts: new Map([[hub.sourceEntityId, makeAccount(targetUser, hub.sourceEntityId, source().config.jurisdiction)]]),
+  }] as const;
   return async (kind: Work, sentTo: (entityId: string) => readonly RoutedEntityInput[]): Promise<RoutedEntityInput[]> => {
+    if (kind.startsWith('pay with ')) return signAgain(user, hubState(user, sourceUser), await pay(), frame => {
+      for (const tx of frame.accountTxs) {
+        if (tx.type === 'htlc_lock') tx.data.envelope = sealFor(source(), sourceUser, tx.data, PAYMENT_SECRET, kind.slice('pay with '.length));
+      }
+    });
     switch (kind) {
       case 'open': return [materializeInput(hub, [...source().crossJurisdictionSwaps!.values()]
         .map(intent => buildPreparedCrossJurisdictionRoute(intent, { runtimeSeed: SEED, now: TIMESTAMP })))];
@@ -409,12 +437,45 @@ const buildWork = (hub: FixtureRuntime, user: FixtureRuntime, targetUser: string
       case 'loseReply':
         await fromUser(toUser(sentTo(sourceUser)));
         return [];
+      // Somebody without an Account sends its first frames, or the Hub opens the Account in the same flush.
+      case 'openStranger':
+        await announceRoute(hub, [stranger()]);
+        return sourceHub({ type: 'openAccount', data: {
+        targetEntityId: targetUser, accountDomain: source().accounts.get(sourceUser)!.state.domain,
+        disputeConfig: source().accounts.get(sourceUser)!.state.disputeConfig, watchSeed: word('watch'),
+      } });
+      case 'strangers': {
+        const forged = forgedInput(hub, sourceUser, forgedPayment(1n), forgedLock(3n), forgedPayment(2n));
+        for (const tx of forged.entityTxs!) {
+          if (tx.type !== 'accountInput' || tx.data.kind !== 'ack_frame') throw new Error('FORGED_FRAME_KIND');
+          tx.data.fromEntityId = targetUser;
+          tx.data.watchSeed = word('watch');
+          tx.data.proposal.frame.height = 1;
+          tx.data.proposal.frame.prevFrameHash = 'genesis';
+        }
+        return [forged];
+      }
+      // An ACK of a frame that the Hub never sent, alone and beside a forged frame. `oldAck` is of the first frame.
+      case 'oldAck':
+      case 'copiedAck': {
+        const [first, second] = forgedInput(hub, sourceUser, forgedPayment(1n), forgedPayment(2n)).entityTxs!;
+        if (first?.type !== 'accountInput' || second?.type !== 'accountInput' || first.data.kind !== 'ack_frame') throw new Error('FORGED_FRAME_KIND');
+        const ack = { height: kind === 'oldAck' ? 1 : Math.max(1, first.data.proposal.frame.height - 1), frameHash: word('never-sent'), frameHanko: word('forged') };
+        const { proposal: _dropped, ...alone } = first.data;
+        first.data.proposal.frame.height = ack.height + 1;
+        first.data.proposal.frame.prevFrameHash = ack.frameHash;
+        return [{ entityId: hub.sourceEntityId, signerId: hub.sourceSignerId, entityTxs: [
+          { ...first, data: { ...alone, kind: 'ack', ack } }, { ...first, data: { ...first.data, ack } },
+        ] }];
+      }
       case 'replyWithForged': {
         const [reply] = await fromUser(toUser(sentTo(sourceUser)));
+        // The Hub sent nothing, so there is no ACK to spoil.
+        if (reply?.entityTxs?.[0]?.type !== 'accountInput' || reply.entityTxs[0].data.kind !== 'ack') return reply ? [reply] : [];
         const [ack] = reply!.entityTxs!;
         const [forged] = forgedInput(hub, sourceUser, forgedPayment(1n)).entityTxs!;
         if (ack?.type !== 'accountInput' || forged?.type !== 'accountInput' || ack.data.kind !== 'ack' || forged.data.kind !== 'ack_frame') throw new Error('FORGED_FRAME_KIND');
-        forged.data.proposal.frame.height += 1;
+        forged.data.proposal.frame.height = ack.data.ack.height + 1;
         forged.data.proposal.frame.prevFrameHash = ack.data.ack.frameHash;
         return [{ ...reply!, entityTxs: [{ ...forged, data: { ...forged.data, ack: ack.data.ack } }] }];
       }
@@ -448,17 +509,29 @@ const buildWork = (hub: FixtureRuntime, user: FixtureRuntime, targetUser: string
         const { ack: _lost, ...alone } = tx.data;
         return [{ ...sent!, entityTxs: [{ ...tx, data: alone }] }];
       }
-      case 'userPay':
-        await announceRoute(user, [[user, sourceUser], [hub, hub.sourceEntityId]]);
-        return fromUser([{ entityId: sourceUser, signerId: userSigner, entityTxs: [withDeterministicHtlcTestSecret({ type: 'htlcPayment', data: {
-          targetEntityId: hub.sourceEntityId, tokenId: 1, amount: 5n, maxSenderDebit: 5n, route: [sourceUser, hub.sourceEntityId], deliveryMode: 'instant',
-        } }, PAYMENT_SECRET)] }]);
+      case 'userPay': return pay();
+      // A signed frame that no rule can accept is the evidence that freezes the Account.
+      case 'signedBadRoot': return signAgain(user, hubState(user, sourceUser),
+        await fromUser([{ entityId: sourceUser, signerId: userSigner, entityTxs: [credit(hub.sourceEntityId)] }]),
+        frame => { frame.accountStateRoot = word('signed-root'); });
+      // The dispute signature of the last reply comes again alone.
+      case 'copiedSeal': {
+        const [reply] = await fromUser(toUser(sentTo(sourceUser)));
+        const tx = reply?.entityTxs?.[0];
+        if (tx?.type !== 'accountInput' || (tx.data.kind !== 'ack' && tx.data.kind !== 'ack_frame') || !tx.data.ack?.disputeHanko) return reply ? [reply] : [];
+        const { fromEntityId, toEntityId, domain, disputeConfig } = tx.data;
+        const seal: EntityTx = { type: 'accountInput', data: { kind: 'dispute', fromEntityId, toEntityId, domain, disputeConfig, disputeHanko: tx.data.ack.disputeHanko } };
+        return [{ ...reply!, entityTxs: [seal, tx, seal] }];
+      }
+      // Every layer that no door can read, each in a forged frame of its own.
+      case 'sealedLocks': return [forgedInput(hub, sourceUser, ...LAYER_NAMES.map((name): AccountTx => {
+        const hashlock = hashHtlcSecret(word(name));
+        const { data } = forgedLock(10n);
+        const lock = { ...data, lockId: hashlock, hashlock };
+        return { type: 'htlc_lock', data: { ...lock, envelope: sealFor(source(), sourceUser, lock, word(name), name) } };
+      }))];
       case 'userPayThrough': {
-        // The target user has an Account on the source chain too.
-        const recipient = [user, targetUser, {
-          config: { ...hubState(user, targetUser).config, jurisdiction: source().config.jurisdiction! },
-          accounts: new Map([[hub.sourceEntityId, makeAccount(targetUser, hub.sourceEntityId, source().config.jurisdiction)]]),
-        }] as const;
+        const recipient = stranger();
         await announceRoute(hub, [recipient]);
         await announceRoute(user, [[user, sourceUser], [hub, hub.sourceEntityId], recipient]);
         return fromUser([{ entityId: sourceUser, signerId: userSigner, entityTxs: [withDeterministicHtlcTestSecret({ type: 'htlcPayment', data: {
@@ -486,7 +559,13 @@ export const runCase = async (row: Case, watch?: (hub: FixtureRuntime) => () => 
     hub.env.infrastructure!.currentStorageOverlayMarks = written;
     const entityInputs = [];
     for (const kind of frame.work) entityInputs.push(...await work(kind, sentTo));
-    const result = await applyRuntimeInput(hub.env, { runtimeTxs, entityInputs });
+    let refusedAttempts = 0;
+    // What a peer costs the Hub. A refused command of its own owner goes another way in each engine.
+    const stopCounting = registerStructuredLogSink(({ message, txType }) => {
+      if (!['proposal.tx_evicted', 'entity_input.batch_tx_evicted'].includes(message)) return;
+      if (txType === 'accountInput') refusedAttempts += 1;
+    });
+    const result = await applyRuntimeInput(hub.env, { runtimeTxs, entityInputs }).finally(stopCounting);
     // A bare wake of the own Entity stays in memory (`planEntityOutputs`).
     const outputs = result.entityOutbox.filter(output => !isTriggerOnlyOutput(output));
     for (const { entityId } of outputs) lastSent.set(entityId, outputs.filter(output => output.entityId === entityId));
@@ -495,6 +574,7 @@ export const runCase = async (row: Case, watch?: (hub: FixtureRuntime) => () => 
     frames.push({
       // A wake that found nothing to do writes no Runtime frame.
       ...(hub.env.state.height === heightBefore ? { idle: true } : {}),
+      refusedAttempts,
       runtimeTxs,
       canonicalEntityInputs: result.appliedRuntimeInput.entityInputs,
       ...(result.appliedRuntimeInput.failedEntityProposals ? { failedEntityProposals: result.appliedRuntimeInput.failedEntityProposals } : {}),
@@ -503,6 +583,9 @@ export const runCase = async (row: Case, watch?: (hub: FixtureRuntime) => () => 
         entityId, height: link.frame.height, hash: link.frame.hash, txTypes: link.frame.txs.map(tx => tx.type), jPrefix: Boolean(link.frame.jPrefixCertificate),
       })),
       // Whom the next loop pass wakes: an opening that cannot go yet wakes nobody.
+      // An alarm of the Hub is due now, so the next pass has work without any input.
+      ...([...hub.env.state.eReplicas.values()].some(({ state }) =>
+        [...(state.crontabState?.hooks.values() ?? [])].some(({ triggerAt }) => triggerAt <= TIMESTAMP)) ? { alarmDue: true } : {}),
       accountWakes: collectReplicaMempoolWakeInputs(hub.env).accountInputs.map(({ entityId }) => entityId),
       // The frame record names every Account that the frame wrote, in this order.
       touchedAccounts: [...storageRefsFromOverlay([...written.values()]).touchedAccounts.values()]
@@ -515,7 +598,8 @@ export const runCase = async (row: Case, watch?: (hub: FixtureRuntime) => () => 
   }
   watched?.();
   const users = initial.user.entities.map(({ entityId, signerId }) => ({ entityId, signerId }));
-  const setup = { seed: SEED, timestamp: TIMESTAMP, route, initial: { hub: initial.hub, user: { entities: users } }, hubRuntimeId: hub.env.runtimeId, userRuntimeId: user.env.runtimeId };
+  const jReplicas = [...hub.env.state.jReplicas].map(([name, { chainId, contracts }]) => [name, { chainId, contracts }]);
+  const setup = { jReplicas, seed: SEED, timestamp: TIMESTAMP, route, initial: { hub: initial.hub, user: { entities: users } }, hubRuntimeId: hub.env.runtimeId, userRuntimeId: user.env.runtimeId };
   await hub.accountAuthority.close();
   await user.accountAuthority.close();
   return { name: row.name, setup, frames };

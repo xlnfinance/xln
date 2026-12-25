@@ -1642,6 +1642,7 @@ mod settlement_rejection_tests {
         let scoped = serde_json::json!({ "setup": setup });
         let routes = route_table(&scoped);
         let mut runtime = runtime_from_initial(&scoped, "hub").expect("fixture hubs");
+        *runtime.durable.j_replicas_mut() = setup["jReplicas"].clone();
         let source_hub = setup["initial"]["hub"]["entities"][0]["entityId"].as_str();
         let mut infra = crate::CanonicalEntityInfraMaterializer::with_inbound_htlc(inbound_htlc(
             source_hub.unwrap(),
@@ -1675,6 +1676,7 @@ mod settlement_rejection_tests {
                 .iter()
                 .map(|row| (row[0].as_str().unwrap().to_string(), row[1].clone()))
                 .collect::<BTreeMap<_, _>>();
+            crate::machine::REFUSED_ATTEMPTS.set(0);
             let applied = if exact_replay {
                 let mut frame = replay_frame(&contexts);
                 let failed = expected["failedEntityProposals"].as_array();
@@ -1703,6 +1705,14 @@ mod settlement_rejection_tests {
                 )
             }
             .unwrap_or_else(|error| panic!("{name}: {error}"));
+            // The journal repeats only the attempts that read something outside of State.
+            if !exact_replay {
+                assert_eq!(
+                    Value::from(crate::machine::REFUSED_ATTEMPTS.get()),
+                    expected["refusedAttempts"],
+                    "{name}: refused attempts"
+                );
+            }
             last_wakes = &expected["accountWakes"];
             if expected["idle"] == true {
                 assert!(applied.applied_frame.is_none(), "{name}: idle");
@@ -1770,7 +1780,8 @@ mod settlement_rejection_tests {
             assert_wakes(&mut runtime, last_wakes, &name);
         }
         // Before the last frame a Hub may still owe its range.
-        if !exact_replay && last_wakes.as_array().is_some_and(Vec::is_empty) {
+        let alarm = &case["frames"].as_array().unwrap().last().unwrap()["alarmDue"];
+        if !exact_replay && alarm.is_null() && last_wakes.as_array().is_some_and(Vec::is_empty) {
             idle_pass(runtime, &name);
         }
     }

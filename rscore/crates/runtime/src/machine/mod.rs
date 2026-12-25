@@ -15,13 +15,13 @@ mod types;
 #[cfg(test)]
 pub(crate) mod tests;
 
+#[cfg(test)]
+pub(crate) use apply::{REFUSED_ATTEMPTS, input_merge::tests::signed_commands, live_slots};
 pub use apply::{apply_runtime, apply_runtime_live};
 pub(crate) use apply::{
     build_local_j_prefix_entity_input, build_pending_local_j_prefix_entity_input,
     inbound_command_error,
 };
-#[cfg(test)]
-pub(crate) use apply::{input_merge::tests::signed_commands, live_slots};
 pub(crate) use cross_j_sibling_views::entities_with_account_work;
 use cross_j_sibling_views::{AccountWorkView, has_account_work};
 pub use cross_j_sibling_views::{
