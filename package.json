@@ -44,6 +44,7 @@
     "test-env:status": "bun tools/stand/test-env.ts",
     "jurisdiction": "bun --no-env-file tools/xlnc/jurisdiction.ts",
     "jurisdiction:new": "bun --no-env-file tools/xlnc/jurisdiction.ts new",
+    "jurisdiction:deploy": "bun --no-env-file tools/xlnc/existing-chain.ts",
     "jurisdiction:proof": "bun tools/stand-lock.ts run --reason=jurisdiction-proof --timeout-ms=180000 -- bun --no-env-file tools/xlnc/jurisdiction-proof.ts",
     "xlnc:prototype": "bun tools/stand-lock.ts run --reason=xlnc-prototype --timeout-ms=60000 -- bun tools/xlnc/prototype.ts",
     "xlnc:solo": "bun tools/stand-lock.ts run --reason=xlnc-solo --timeout-ms=180000 -- bun --no-env-file tools/xlnc/governance/solo.ts",
