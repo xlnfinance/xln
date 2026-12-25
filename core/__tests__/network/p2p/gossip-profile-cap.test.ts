@@ -2,9 +2,11 @@ import { expect, test } from 'bun:test';
 import { rm } from 'node:fs/promises';
 
 import { LIMITS } from '../../../config/constants';
-import type { Profile } from '../../../entity/profile';
+import { canonicalizeProfile, type Profile } from '../../../entity/profile';
+import { HANKO_MAX_BYTES } from '../../../hanko/codec';
 import { createGossipLayer } from '../../../runtime/envelope/gossip/layer';
 import { loadGossipProfilesFromInfraDb } from '../../../runtime/envelope/gossip-store';
+import { encodeCanonicalConsensusBytes } from '../../../protocol/serialization/binary-codec';
 import { boardSeatEntityId } from '../../../runtime/delivery/topology/board-seat';
 import { ensureRuntimeInfrastructure } from '../../../runtime/envelope/replica-envelope';
 import {
@@ -232,6 +234,76 @@ test('a list full of needed profiles is read whole once, not for each stranger',
   expect(looks).toBeLessThan(CAP + 100 * 100);
   needed = 0;
   expect(gossip.makeRoom(stranger(CAP))).toBe(true);
+}, 30_000);
+
+/** The largest profiles that the parser accepts: 1,000 Accounts of 16 tokens each. */
+const large = (index: number, change: Partial<Profile> = {}): Profile => stranger(index, {
+  accounts: Array.from({ length: 1_000 }, (_, account) => ({
+    counterpartyId: hex(account + 1, 32),
+    domain: { chainId: 1, depositoryAddress: hex(1, 20) },
+    tokenCapacities: Object.fromEntries(Array.from({ length: 16 }, (__, token) => [
+      token + 1, { inCapacity: 10n ** 18n + BigInt(token), outCapacity: 10n ** 18n },
+    ])),
+  })) as never,
+  publicAccounts: Array.from({ length: 1_000 }, (_, account) => hex(account + 1, 32)),
+  ...change,
+});
+const bytesOf = (profile: Profile): number => encodeCanonicalConsensusBytes(profile).byteLength;
+
+test('one Runtime brings a bounded number of bytes, also with later versions of its profiles', () => {
+  const gossip = createGossipLayer({ viewReferencedEntities: () => entityId => entityId === stranger(500).entityId });
+  const announcer = hex(0xfeed, 20);
+  const size = bytesOf(large(0, { runtimeId: announcer }));
+  expect(size).toBeGreaterThan(400_000);
+  const fits = Math.floor(LIMITS.MAX_GOSSIP_PROFILE_BYTES_PER_RUNTIME / size);
+  for (let index = 0; index < fits + 20; index += 1) {
+    const profile = index % 2 ? large(index, { runtimeId: announcer }) : stranger(index, { runtimeId: announcer });
+    gossip.announce(profile);
+    if (index % 2 === 0) gossip.announce(large(index, { runtimeId: announcer, lastUpdated: 2 }));
+  }
+  const held = gossip.getProfiles().reduce((sum, profile) => sum + bytesOf(profile), 0);
+  expect(held).toBeLessThanOrEqual(LIMITS.MAX_GOSSIP_PROFILE_BYTES_PER_RUNTIME);
+  expect(gossip.getProfiles().filter(profile => profile.accounts.length > 0)).toHaveLength(fits);
+  // A refused version leaves the last one in place, a smaller version frees its bytes, and the state's Entities stay.
+  expect(gossip.getProfile(stranger(2 * Math.floor((fits + 19) / 2)).entityId)?.lastUpdated).toBe(1);
+  expect(gossip.makeRoom(large(499, { runtimeId: announcer }))).toBe(false);
+  expect(gossip.makeRoom(large(500, { runtimeId: announcer }))).toBe(true);
+  gossip.announce(stranger(0, { runtimeId: announcer, lastUpdated: 3 }));
+  expect(gossip.makeRoom(large(499, { runtimeId: announcer }))).toBe(true);
+  expect(gossip.makeRoom(large(499))).toBe(true);
+  // The Entity of the state goes over the limit. The others still replace what they hold.
+  gossip.announce(large(500, { runtimeId: announcer }));
+  gossip.announce(large(500, { runtimeId: announcer, lastUpdated: 2 }));
+  gossip.announce(large(499, { runtimeId: announcer }));
+  expect(gossip.getProfile(stranger(499).entityId)).toBeUndefined();
+  gossip.announce(large(1, { runtimeId: announcer, lastUpdated: 9 }));
+  expect(gossip.getProfile(stranger(1).entityId)?.lastUpdated).toBe(9);
+}, 30_000);
+
+test('the parser forgets large profiles before it holds too many bytes of them', () => {
+  const first = large(0);
+  const canonical = canonicalizeProfile(first);
+  expect(canonicalizeProfile(first)).toBe(canonical);
+  const others = Math.ceil(32 * 1024 * 1024 / bytesOf(first));
+  for (let index = 1; index <= others; index += 1) canonicalizeProfile(large(index));
+  expect(canonicalizeProfile(first)).not.toBe(canonical);
+}, 30_000);
+
+test('large profiles of many Runtimes push out the oldest before the list holds too many bytes', () => {
+  const gossip = createGossipLayer();
+  const profileHanko = `0x${'ab'.repeat(HANKO_MAX_BYTES)}`;
+  const heavy = (index: number): Profile => stranger(index, { metadata: { ...template.metadata, profileHanko } });
+  const fits = Math.floor(LIMITS.MAX_GOSSIP_PROFILE_BYTES / bytesOf(heavy(0)));
+  for (let index = 0; index < fits + 10; index += 1) {
+    expect(gossip.makeRoom(heavy(index))).toBe(true);
+    gossip.announce(heavy(index));
+  }
+  expect(gossip.profiles.size).toBeLessThanOrEqual(fits);
+  expect(gossip.getProfile(stranger(0).entityId)).toBeUndefined();
+  expect(gossip.getProfile(stranger(fits + 9).entityId)).toBeDefined();
+  gossip.clearProfiles();
+  for (let index = 0; index < fits; index += 1) gossip.announce(heavy(index));
+  expect(gossip.profiles.size).toBe(fits);
 }, 30_000);
 
 test('one Runtime brings at most 1,000 profiles, and a refused one leaves no route', async () => {

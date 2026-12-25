@@ -167,11 +167,12 @@ const normalizeX25519Key = (raw: unknown): string | null => {
   return /^0x[0-9a-fA-F]{64}$/.test(prefixed) ? prefixed.toLowerCase() : null;
 };
 
-const assertProfileByteLimit = (value: unknown, entityId: string): void => {
+const assertProfileByteLimit = (value: unknown, entityId: string): number => {
   const bytes = encodeCanonicalConsensusBytes(value).byteLength;
   if (bytes > LIMITS.MAX_PROFILE_BYTES) {
     throw new Error(`GOSSIP_PROFILE_BYTE_LIMIT_EXCEEDED:entity=${entityId || 'unknown'}:bytes=${bytes}:max=${LIMITS.MAX_PROFILE_BYTES}`);
   }
+  return bytes;
 };
 
 const assertOnlyAllowedKeys = (
@@ -566,9 +567,9 @@ export const parseProfile = (raw: unknown): DecodedProfile => {
   // below is reached only after the complete strict parse succeeds, so doing
   // that parse again cannot add authority; it only re-encodes the whole
   // profile for its byte limit and rebuilds every nested collection.
-  if (immutableCanonicalProfiles.has(raw as Profile)) return raw as DecodedProfile;
+  if (immutableCanonicalProfiles.entries.has(raw as Profile)) return raw as DecodedProfile;
   const rawEntityId = typeof raw['entityId'] === 'string' ? raw['entityId'].trim() : '';
-  assertProfileByteLimit(raw, rawEntityId);
+  const bytes = assertProfileByteLimit(raw, rawEntityId);
   if (!/^0x[0-9a-f]{64}$/.test(rawEntityId)) {
     throw new Error('GOSSIP_PROFILE_ENTITY_ID_REQUIRED');
   }
@@ -629,7 +630,7 @@ export const parseProfile = (raw: unknown): DecodedProfile => {
     metadata,
     accounts: parseProfileAccounts(raw['accounts'], entityId),
   };
-  return rememberCanonicalProfile(result, result) as DecodedProfile;
+  return rememberCanonicalProfile(result, result, bytes) as DecodedProfile;
 };
 
 const canonicalizeProfileMetadata = (
@@ -684,9 +685,32 @@ const canonicalizeProfileAccounts = (
   tokenCapacities: parseProfileTokenCapacities(account.tokenCapacities, entityId, account.counterpartyId),
 }));
 
+type CachedProfile = Readonly<{ canonical: Profile; bytes: number }>;
+type ProfileCache = { readonly entries: Map<Profile, CachedProfile>; bytes: number };
+
+/** Strangers choose what passes here, so each cache is limited in canonical bytes too, not only in profiles. */
 const CANONICAL_PROFILE_CACHE_MAX = 4_096;
-const canonicalProfileCache = new Map<Profile, { canonical: Profile }>();
-const immutableCanonicalProfiles = new Set<Profile>();
+const CANONICAL_PROFILE_CACHE_MAX_BYTES = 32 * 1024 * 1024;
+const canonicalProfileCache: ProfileCache = { entries: new Map(), bytes: 0 };
+const immutableCanonicalProfiles: ProfileCache = { entries: new Map(), bytes: 0 };
+
+const forgetProfile = (cache: ProfileCache, profile: Profile): void => {
+  cache.bytes -= cache.entries.get(profile)?.bytes ?? 0;
+  cache.entries.delete(profile);
+};
+
+const cacheProfile = (cache: ProfileCache, profile: Profile, entry: CachedProfile): void => {
+  forgetProfile(cache, profile);
+  for (const oldest of cache.entries.keys()) {
+    if (
+      cache.entries.size < CANONICAL_PROFILE_CACHE_MAX &&
+      cache.bytes + entry.bytes <= CANONICAL_PROFILE_CACHE_MAX_BYTES
+    ) break;
+    forgetProfile(cache, oldest);
+  }
+  cache.entries.set(profile, entry);
+  cache.bytes += entry.bytes;
+};
 
 const freezeCanonicalProfileValue = (value: unknown, seen: Set<object>): void => {
   if (value === null || typeof value !== 'object' || seen.has(value)) return;
@@ -700,28 +724,13 @@ const freezeCanonicalProfileValue = (value: unknown, seen: Set<object>): void =>
   Object.freeze(value);
 };
 
-const freezeCanonicalProfile = (profile: Profile): Profile => {
-  freezeCanonicalProfileValue(profile, new Set());
-  if (immutableCanonicalProfiles.size >= CANONICAL_PROFILE_CACHE_MAX) {
-    const oldest = immutableCanonicalProfiles.values().next();
-    if (!oldest.done) immutableCanonicalProfiles.delete(oldest.value);
+const rememberCanonicalProfile = (profile: Profile, canonical: Profile, bytes: number): Profile => {
+  if (!immutableCanonicalProfiles.entries.has(canonical)) {
+    freezeCanonicalProfileValue(canonical, new Set());
+    cacheProfile(immutableCanonicalProfiles, canonical, { canonical, bytes });
   }
-  immutableCanonicalProfiles.add(profile);
-  return profile;
-};
-
-const rememberCanonicalProfile = (profile: Profile, canonical: Profile): Profile => {
-  if (canonicalProfileCache.size >= CANONICAL_PROFILE_CACHE_MAX) {
-    const oldest = canonicalProfileCache.keys().next();
-    if (!oldest.done) canonicalProfileCache.delete(oldest.value);
-  }
-  const immutable = immutableCanonicalProfiles.has(canonical)
-    ? canonical
-    : freezeCanonicalProfile(canonical);
-  canonicalProfileCache.set(profile, {
-    canonical: immutable,
-  });
-  return immutable;
+  cacheProfile(canonicalProfileCache, profile, { canonical, bytes });
+  return canonical;
 };
 
 export const canonicalizeProfile = (
@@ -730,16 +739,16 @@ export const canonicalizeProfile = (
 ): Profile =>
   timePerfPhase('profile.canonicalize', () => {
     observePerfCount('profile.canonicalize');
-    if (immutableCanonicalProfiles.has(profile)) return profile;
-    const cached = canonicalProfileCache.get(profile);
+    if (immutableCanonicalProfiles.entries.has(profile)) return profile;
+    const cached = canonicalProfileCache.entries.get(profile);
     if (cached && canonicalConsensusValuesEqual(profile, cached.canonical)) {
       return cached.canonical;
     }
-    if (cached) canonicalProfileCache.delete(profile);
     const canonical = canonicalizeProfileUncached(profile);
     // Cache both the caller and the canonical result. Gossip retains the
     // latter, so steady-state hash/authority checks return it by identity.
-    rememberCanonicalProfile(profile, canonical);
+    const known = immutableCanonicalProfiles.entries.get(canonical)?.bytes;
+    rememberCanonicalProfile(profile, canonical, known ?? assertProfileByteLimit(canonical, canonical.entityId));
     return canonical;
   });
 

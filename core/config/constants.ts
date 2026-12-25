@@ -56,6 +56,13 @@ export const LIMITS = {
   MAX_GOSSIP_PROFILES: 50_000,
   MAX_GOSSIP_PROFILES_PER_RUNTIME: 1_000,
 
+  /**
+   * The same two limits in canonical bytes, for a Runtime. In memory a large profile takes about six times as much.
+   * An ordinary wallet's profile has one or two thousand bytes, so only unusually large ones meet these first.
+   */
+  MAX_GOSSIP_PROFILE_BYTES: 256 * 1024 * 1024,
+  MAX_GOSSIP_PROFILE_BYTES_PER_RUNTIME: 16 * 1024 * 1024,
+
   /** Strict exclusive limit for every physical mutable-storage value. */
   MAX_STORAGE_VALUE_BYTES: 10_000,
 

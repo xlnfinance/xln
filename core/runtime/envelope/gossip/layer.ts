@@ -8,6 +8,7 @@
  */
 import { LIMITS } from '../../../config/constants';
 import { logDebug } from '../../../support/logger';
+import { encodeCanonicalConsensusBytes } from '../../../protocol/serialization/binary-codec';
 import { buildNetworkGraph } from '../../../pathfinding/graph';
 import { PathFinder, type PaymentRoute } from '../../../pathfinding/pathfinding';
 import { canonicalizeProfile, isHubProfile, type Profile } from '../../../entity/profile';
@@ -72,17 +73,33 @@ type ProfileTables = {
   readonly profiles: Map<string, Profile>;
   /** The same profiles by Runtime. */
   readonly runtimeProfiles: Map<string, Map<string, Profile>>;
+  /** Their canonical sizes: each one, the sum of each Runtime, and the sum of all. */
+  readonly sizes: Map<string, number>;
+  readonly runtimeBytes: Map<string, number>;
+  bytes: number;
   /** The Entities that may leave, the one heard from longest ago first. */
   readonly heard: Set<string>;
   /** The Entities that were still needed when a pass read them. No list holds an Entity twice. */
   readonly kept: Set<string>;
 };
 
-const removeProfile = ({ profiles, runtimeProfiles, heard, kept }: ProfileTables, entityId: string): void => {
-  const runtimeId = normalizeRuntimeIdKey(profiles.get(entityId)?.runtimeId ?? '');
+const runtimeKeyOf = (profile: Profile | undefined): string => normalizeRuntimeIdKey(profile?.runtimeId ?? '');
+
+const addBytes = (tables: ProfileTables, runtimeId: string, change: number): void => {
+  tables.bytes += change;
+  const ofRuntime = (tables.runtimeBytes.get(runtimeId) ?? 0) + change;
+  if (ofRuntime > 0) tables.runtimeBytes.set(runtimeId, ofRuntime);
+  else tables.runtimeBytes.delete(runtimeId);
+};
+
+const removeProfile = (tables: ProfileTables, entityId: string): void => {
+  const { profiles, runtimeProfiles, sizes, heard, kept } = tables;
+  const runtimeId = runtimeKeyOf(profiles.get(entityId));
   const ofRuntime = runtimeProfiles.get(runtimeId);
   ofRuntime?.delete(entityId);
   if (ofRuntime?.size === 0) runtimeProfiles.delete(runtimeId);
+  addBytes(tables, runtimeId, -(sizes.get(entityId) ?? 0));
+  sizes.delete(entityId);
   profiles.delete(entityId);
   heard.delete(entityId);
   kept.delete(entityId);
@@ -125,40 +142,62 @@ const evictFromWindow = (tables: ProfileTables, options: GossipLayerOptions, isN
   if (wallets === 0 && oldestHub) evict(oldestHub);
 };
 
-const isFull = ({ profiles }: ProfileTables): boolean => profiles.size >= LIMITS.MAX_GOSSIP_PROFILES;
+type Newcomer = Readonly<{ entityId: string; runtimeId: string; bytes: number }>;
+
+/** Whether the list goes over a limit with this profile, or with this new version of a profile that it holds. */
+const isFull = ({ profiles, sizes, bytes }: ProfileTables, newcomer: Newcomer): boolean =>
+  profiles.size + (profiles.has(newcomer.entityId) ? 0 : 1) > LIMITS.MAX_GOSSIP_PROFILES
+  || bytes - (sizes.get(newcomer.entityId) ?? 0) + newcomer.bytes > LIMITS.MAX_GOSSIP_PROFILE_BYTES;
+
+/** The same for the share of one Runtime. */
+const isRuntimeFull = (tables: ProfileTables, { entityId, runtimeId, bytes }: Newcomer): boolean => {
+  const known = tables.profiles.get(entityId);
+  const replaced = runtimeKeyOf(known) === runtimeId ? tables.sizes.get(entityId) ?? 0 : 0;
+  return (!known && (tables.runtimeProfiles.get(runtimeId)?.size ?? 0) >= LIMITS.MAX_GOSSIP_PROFILES_PER_RUNTIME)
+    || (tables.runtimeBytes.get(runtimeId) ?? 0) - replaced + bytes > LIMITS.MAX_GOSSIP_PROFILE_BYTES_PER_RUNTIME;
+};
 
 /**
  * A pass goes on until there is room, so a newcomer is refused only when nothing is known to be able to leave.
  * A needed profile leaves the order when a pass reads it, and each newcomer asks about one window of the needed
  * ones again. So a long pass is paid once, and a stranger's profile costs a few windows however full the list is.
  */
-const evictOldestProfiles = (tables: ProfileTables, options: GossipLayerOptions): void => {
-  if (!isFull(tables)) return;
+const evictOldestProfiles = (tables: ProfileTables, options: GossipLayerOptions, newcomer: Newcomer): void => {
+  if (!isFull(tables, newcomer)) return;
   const isReferenced = options.viewReferencedEntities?.() ?? (() => false);
   // A session needs one route of its Runtime. All of them would let a few strangers own the list.
   const isFirstRoute = (entityId: string, { runtimeId }: Profile): boolean =>
     tables.runtimeProfiles.get(normalizeRuntimeIdKey(runtimeId))?.keys().next().value === entityId;
-  const isNeeded: IsNeeded = (entityId, profile) => isReferenced(entityId)
+  const isNeeded: IsNeeded = (entityId, profile) => entityId === newcomer.entityId || isReferenced(entityId)
     || (isFirstRoute(entityId, profile) && options.hasOpenSession?.(profile.runtimeId) === true);
   for (const [entityId, profile] of readWindow(tables, tables.kept)) {
     tables.kept.delete(entityId);
     (isNeeded(entityId, profile) ? tables.kept : tables.heard).add(entityId);
   }
-  while (tables.heard.size > 0 && isFull(tables)) evictFromWindow(tables, options, isNeeded);
+  while (tables.heard.size > 0 && isFull(tables, newcomer)) evictFromWindow(tables, options, isNeeded);
 };
 
-const makeRoomForProfile = (tables: ProfileTables, options: GossipLayerOptions, profile: Profile): boolean => {
-  if (tables.profiles.has(profile.entityId)) return true;
-  const ofRuntime = tables.runtimeProfiles.get(normalizeRuntimeIdKey(profile.runtimeId))?.size ?? 0;
-  if (!isFull(tables) && ofRuntime < LIMITS.MAX_GOSSIP_PROFILES_PER_RUNTIME) return true;
-  if (options.viewReferencedEntities?.()(profile.entityId)) {
-    evictOldestProfiles(tables, options);
+const toNewcomer = (profile: Profile): Newcomer => ({
+  entityId: profile.entityId,
+  runtimeId: runtimeKeyOf(profile),
+  bytes: encodeCanonicalConsensusBytes(profile).byteLength,
+});
+
+const makeRoomForProfile = (tables: ProfileTables, options: GossipLayerOptions, newcomer: Newcomer): boolean => {
+  const { entityId, runtimeId, bytes } = newcomer;
+  // A version that takes no more than the last one always passes, so a full list never holds back a changed route.
+  if (bytes <= (tables.sizes.get(entityId) ?? 0) && runtimeKeyOf(tables.profiles.get(entityId)) === runtimeId) return true;
+  const runtimeFull = isRuntimeFull(tables, newcomer);
+  if (!runtimeFull && !isFull(tables, newcomer)) return true;
+  if (options.viewReferencedEntities?.()(entityId)) {
+    evictOldestProfiles(tables, options, newcomer);
     return true;
   }
-  if (ofRuntime >= LIMITS.MAX_GOSSIP_PROFILES_PER_RUNTIME) return false;
-  evictOldestProfiles(tables, options);
+  if (runtimeFull) return false;
+  evictOldestProfiles(tables, options, newcomer);
   // A connected newcomer always gets its first route: strangers with many sessions cannot close the node to it.
-  return !isFull(tables) || (ofRuntime === 0 && options.hasOpenSession?.(profile.runtimeId) === true);
+  return !isFull(tables, newcomer)
+    || (!tables.runtimeProfiles.has(runtimeId) && options.hasOpenSession?.(runtimeId) === true);
 };
 
 const installGossipProfile = (
@@ -167,7 +206,7 @@ const installGossipProfile = (
   profile: Profile,
   publish: boolean,
 ): void => {
-  const { profiles, runtimeProfiles, heard, kept } = tables;
+  const { profiles, runtimeProfiles, sizes, heard, kept } = tables;
   logDebug('GOSSIP', `📢 gossip.announce INPUT: ${profile.entityId.slice(-4)} accounts=${profile.accounts.length}`);
   const normalized = canonicalizeProfile(profile);
   const existing = profiles.get(normalized.entityId);
@@ -184,7 +223,8 @@ const installGossipProfile = (
     logDebug('GOSSIP', `📡 Gossip REJECTED: ${profile.entityId.slice(-4)} ts=${newTimestamp}<=${existingTimestamp}`);
     return;
   }
-  if (!makeRoomForProfile(tables, options, normalized)) {
+  const newcomer = toNewcomer(normalized);
+  if (!makeRoomForProfile(tables, options, newcomer)) {
     logDebug('GOSSIP', `📡 Gossip FULL: ${profile.entityId.slice(-4)}`);
     return;
   }
@@ -195,6 +235,9 @@ const installGossipProfile = (
     previousRuntimeProfiles?.delete(existing.entityId);
     if (previousRuntimeProfiles?.size === 0) runtimeProfiles.delete(previousRuntimeId);
   }
+  if (existing) addBytes(tables, runtimeKeyOf(existing), -(sizes.get(existing.entityId) ?? 0));
+  addBytes(tables, newcomer.runtimeId, newcomer.bytes);
+  sizes.set(normalized.entityId, newcomer.bytes);
   profiles.set(normalized.entityId, normalized);
   kept.delete(normalized.entityId);
   heard.delete(normalized.entityId);
@@ -215,7 +258,9 @@ export function createGossipLayer(options: GossipLayerOptions = {}): GossipLayer
   const profiles = new Map<string, Profile>();
   const jurisdictions = new Map<string, JurisdictionGossipAnnouncement>();
   const runtimeProfiles = new Map<string, Map<string, Profile>>();
-  const tables: ProfileTables = { profiles, runtimeProfiles, heard: new Set(), kept: new Set() };
+  const tables: ProfileTables = {
+    profiles, runtimeProfiles, sizes: new Map(), runtimeBytes: new Map(), bytes: 0, heard: new Set(), kept: new Set(),
+  };
 
   const announce = (profile: Profile): void => installGossipProfile(tables, options, profile, true);
   const restoreProfile = (profile: Profile): void => installGossipProfile(tables, options, profile, false);
@@ -287,7 +332,7 @@ export function createGossipLayer(options: GossipLayerOptions = {}): GossipLayer
     jurisdictions,
     announce,
     restoreProfile,
-    makeRoom: profile => makeRoomForProfile(tables, options, profile),
+    makeRoom: profile => makeRoomForProfile(tables, options, toNewcomer(profile)),
     clearProfiles,
     announceJurisdiction,
     getProfile,
