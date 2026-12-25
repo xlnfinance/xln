@@ -300,6 +300,9 @@ export const installWorkerCommittedHankos = (
     accountIds,
   );
   worker.accounts = commitEntityAccountCandidate(candidateAccounts);
+  // Frame is durably committed once Hanko witnesses install; release the rollback
+  // snapshot so the prior radix tree generation can be collected immediately (P0-3).
+  worker.candidateBaseAccounts = null;
   worker.outboundBaseAccounts = null;
   worker.outboundBaseTouchedAccountIds.clear();
   const accountsRoot = worker.accounts.rootHash();
