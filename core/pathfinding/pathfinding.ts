@@ -363,15 +363,21 @@ export class PathFinder {
   ): boolean {
     return edges.every((edge, index) => {
       if (index === 0 && fundingFirstAccount) return true;
-      return amounts[index]! <= edgeCapacity(edge, edge.from, index === 0 ? firstHopCapacity : undefined);
+      const carried = amounts[index];
+      return carried !== undefined
+        && carried <= edgeCapacity(edge, edge.from, index === 0 ? firstHopCapacity : undefined);
     });
   }
 
   /** What every Account of the path must carry for the last one to carry `amount`. Runs at every step of the search. */
   private quotePath(path: readonly string[], amount: bigint, tokenId: number): PathQuote | null {
     const edges: AccountEdge[] = [];
-    for (let i = 0; i < path.length - 1; i++) {
-      const edge = this.edgesFrom(path[i]!, tokenId).byPeer.get(path[i + 1]!);
+    let from: string | undefined;
+    for (const node of path) {
+      const last = from;
+      from = node;
+      if (last === undefined) continue;
+      const edge = this.edgesFrom(last, tokenId).byPeer.get(node);
       if (!edge || !Number.isInteger(edge.feePPM) || edge.feePPM < 0 || edge.feePPM >= 1_000_000) return null;
       edges.push(edge);
     }
@@ -379,23 +385,26 @@ export class PathFinder {
     // Same fee inversion and intermediary ownership as quoteHtlcPaymentRoute.
     // The sender does not pay itself a routing fee; the last Account locks
     // exactly the recipient amount, with its hub's fee on the preceding Account.
+    let carried = amount;
     for (let i = edges.length - 1; i >= 1; i--) {
-      const edge = edges[i]!;
-      amounts[i - 1] = calculateRequiredInboundForDesiredForward(amounts[i]!, edge.feePPM, edge.baseFee);
+      const edge = edges[i];
+      if (!edge) return null;
+      carried = calculateRequiredInboundForDesiredForward(carried, edge.feePPM, edge.baseFee);
+      amounts[i - 1] = carried;
     }
-    return { edges, amounts, totalAmount: amounts[0] ?? amount };
+    return { edges, amounts, totalAmount: carried };
   }
 
   private buildRoute(path: string[], { edges, amounts, totalAmount }: PathQuote, amount: bigint): PaymentRoute {
     const hops = edges.map((edge, i) => ({
       from: edge.from,
       to: edge.to,
-      fee: i === 0 ? 0n : amounts[i - 1]! - amounts[i]!,
+      fee: i === 0 ? 0n : (amounts[i - 1] ?? 0n) - (amounts[i] ?? 0n),
       feePPM: edge.feePPM,
     }));
     const probability = edges.reduce(
       (value, edge, i) =>
-        edge.capacity > 0n ? value * Math.exp((-2 * Number(amounts[i]!)) / Number(edge.capacity)) : value,
+        edge.capacity > 0n ? value * Math.exp((-2 * Number(amounts[i] ?? 0n)) / Number(edge.capacity)) : value,
       1,
     );
     return {
