@@ -249,9 +249,17 @@ describe('the end of a Target dispute never overtakes the fill that pays this us
     const { getBlock } = provider;
     const wait = globalThis.setTimeout;
     const ends = () => [...user.env.state.eReplicas.values()].flatMap(replica => listAwaitedEnds(user.env, replica, user.due));
-    provider.getBlock = async () => new Promise(() => undefined);
-    // Only the limit of a read comes sooner.
-    globalThis.setTimeout = ((run: () => void, ms?: number) => wait(run, ms === 10_000 ? 50 : ms)) as typeof setTimeout;
+    let unanswered = false;
+    provider.getBlock = async () => {
+      unanswered = true;
+      return new Promise(() => undefined);
+    };
+    // This read is given up at once. The others keep their ten seconds, however busy this machine is.
+    globalThis.setTimeout = ((run: () => void, ms?: number) => {
+      const soon = unanswered && ms === 10_000;
+      if (soon) unanswered = false;
+      return wait(run, soon ? 0 : ms);
+    }) as typeof setTimeout;
     try {
       await carryDueReveals(user.env, user.due);
       expect(await paid()).toBe(8_738);
