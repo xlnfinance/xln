@@ -10,7 +10,9 @@ const request = (path: string, amount?: unknown): Request =>
 
 describe('public faucet policy', () => {
   test('is deny-by-default for anonymous callers and permits local operators', async () => {
-    expect((await enforceFaucetPolicy(request('/api/faucet/offchain'), false, {}))?.status).toBe(404);
+    const denied = await enforceFaucetPolicy(request('/api/faucet/offchain'), false, {});
+    expect(denied?.status).toBe(404);
+    expect(await denied!.json()).toMatchObject({ code: 'PUBLIC_FAUCET_DISABLED', error: 'This network has no test money to give.' });
     expect(await enforceFaucetPolicy(request('/api/faucet/offchain', '2000'), true, {})).toBeNull();
     expect(await enforceFaucetPolicy(request('/api/faucet/offchain'), false, {
       XLN_PUBLIC_FAUCET: '1',

@@ -115,7 +115,7 @@ import { handleLendingStateRequest } from './entities/lending';
 import { handleWatchtowerProxy } from './rpc/watchtower-proxy';
 import { withApiBodyLimit, WATCHTOWER_PROXY_BODY_MAX_BYTES } from './http-body-limit';
 import { handleOffchainFaucet } from './faucet/offchain';
-import { maybeHandlePublicTestnetHubs, maybeHandlePublicTestnetOffchainFaucet } from './faucet/public-testnet-proxy';
+import { maybeHandlePublicTestnetHubs, maybeHandlePublicTestnetFaucet } from './faucet/public-testnet-proxy';
 import { handleReserveFaucet } from './faucet/reserve';
 import { handleRuntimeHealth, type RuntimeHealthCacheEntry } from './health/api';
 import { handleRuntimeRpcProxy } from './rpc/proxy';
@@ -877,10 +877,8 @@ const handleApi = async (
       headers: JSON_HEADERS,
     });
   }
-  if (pathname === '/api/faucet/offchain' && req.method === 'POST') {
-    const proxied = await maybeHandlePublicTestnetOffchainFaucet(req, resolveSocketPeerAddress(server, req));
-    if (proxied) return proxied;
-  }
+  const testMoney = await maybeHandlePublicTestnetFaucet(req, resolveSocketPeerAddress(server, req));
+  if (testMoney) return testMoney;
   const siteHubs = await maybeHandlePublicTestnetHubs(req, resolveSocketPeerAddress(server, req));
   if (siteHubs) return siteHubs;
   const upstreamResponse = await maybeHandleUpstreamApi(req, pathname, clientId);

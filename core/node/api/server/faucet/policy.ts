@@ -10,6 +10,9 @@ const FAUCET_PATHS = new Set([
   '/api/faucet/offchain',
 ]);
 
+/** A person reads this in the wallet when nobody gives test money on the network. */
+export const NO_TEST_MONEY = 'This network has no test money to give.';
+
 const exceeds = (value: PositiveDecimal, maximum: PositiveDecimal): boolean => {
   const scale = Math.max(value.scale, maximum.scale);
   return value.coefficient * 10n ** BigInt(scale - value.scale)
@@ -46,7 +49,7 @@ export const enforceFaucetPolicy = async (
     return errorResponse(403, 'ATTACHED_FAUCET_FORBIDDEN', 'This deployment has no faucet', headers);
   }
   if (!operatorAuthorized && env['XLN_PUBLIC_FAUCET'] !== '1') {
-    return errorResponse(404, 'PUBLIC_FAUCET_DISABLED', 'Not found', headers);
+    return errorResponse(404, 'PUBLIC_FAUCET_DISABLED', NO_TEST_MONEY, headers);
   }
   if (operatorAuthorized) return null;
 
