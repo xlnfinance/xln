@@ -58,7 +58,8 @@ pub(crate) use failed_attempts::REFUSED_ATTEMPTS;
 pub(super) mod input_merge;
 
 use cross_j_commit_phase::{
-    MaterializationAdmission, materialization_admission, select_commit_phase_work,
+    MaterializationAdmission, materialization_admission, requires_two_frames,
+    select_commit_phase_work,
 };
 use cross_j_pairs::{ExpectedLeg, LegRestorePoint, PairAnswer};
 use failed_attempts::{
@@ -2520,7 +2521,17 @@ fn collect_immediate_cross_j_commands(
                 )),
             })
             .collect::<Result<Vec<_>, _>>()?;
-        if let Some(position) = positions.get(&target).copied() {
+        // A setup and an Account step never share a frame, and a sibling's command is never put
+        // off, so between the two begins the next command.
+        let joined = match positions.get(&target) {
+            Some(position)
+                if !requires_two_frames(commands[*position].entity_txs.iter().chain(&entity_txs))? =>
+            {
+                Some(*position)
+            }
+            _ => None,
+        };
+        if let Some(position) = joined {
             commands[position].entity_txs.extend(entity_txs);
         } else {
             positions.insert(target.clone(), commands.len());

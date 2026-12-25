@@ -135,6 +135,16 @@ pub(super) fn materialization_admission<'a>(
     Ok(admission)
 }
 
+pub(super) fn requires_two_frames<'a>(
+    txs: impl IntoIterator<Item = &'a CanonicalEntityTx>,
+) -> Result<bool, RuntimeMachineError> {
+    let mut admission = MaterializationAdmission::default();
+    for tx in txs {
+        inspect_entity_tx(tx, &mut admission)?;
+    }
+    Ok(admission.requires_commit_phase_selection())
+}
+
 fn command_author(command: &xln_rscore_entity_kernel::SignedEntityCommandV1) -> String {
     format!(
         "{}:{}:{}",

@@ -86,6 +86,10 @@ export const MESHES: readonly Mesh[] = [
   { name: 'a waiting order opens although only an Account input comes', networks: 2, mix: 347, restart: 4, steps: [
     { place: [order('o0', 'u1', 1, 0, 20n), order('o1', 'u1', 1, 0, 30n)], credit: [[1, 'u1']] },
   ] },
+  // One frame of the first Hub Entity opens dd and trades b: its sibling hears both, a setup and an Account step.
+  { name: 'a sibling hears a setup and a fill of one frame', networks: 2, mix: 4762, restart: 4, steps: [
+    { place: [order('b', 'u0', 1, 0, 10n), order('aa', 'u0', 0, 1, 20n), order('c', 'u0', 0, 1, 30n), order('dd', 'u0', 0, 1, 20n)], credit: [[1, 'u0']] },
+  ] },
 ];
 
 const runtime = (name: string, networks: readonly ReturnType<typeof makeJurisdiction>[]) => {

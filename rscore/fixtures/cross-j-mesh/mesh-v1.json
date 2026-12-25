@@ -8170,6 +8170,1473 @@
     "seed": "rt1",
     "timestamp": 10000
    }
+  },
+  {
+   "frames": [
+    {
+     "entityFrames": [
+      {
+       "entityId": "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f",
+       "events": [],
+       "hash": "0x8187931c1039ed0990137e95fcc0a110faa23bb468fa3eac9f1b78ef37675550",
+       "height": 1
+      },
+      {
+       "entityId": "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+       "events": [],
+       "hash": "0x8559815e095e6621217f854cda9758d482a29abe3983e9697118297a52626f54",
+       "height": 1
+      }
+     ],
+     "inputs": [
+      {
+       "entityId": "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f",
+       "entityTxs": [
+        {
+         "data": {
+          "minTradeSize": {
+           "__xlnType": "BigInt",
+           "value": "0"
+          },
+          "name": "x",
+          "referenceTokenId": 1,
+          "spreadDistribution": {
+           "hubBps": 0,
+           "makerBps": 0,
+           "makerReferrerBps": 0,
+           "takerBps": 10000,
+           "takerReferrerBps": 0
+          },
+          "usdQuoteAuthorityEntityId": "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f"
+         },
+         "type": "initOrderbookExt"
+        }
+       ],
+       "signerId": "0x6ef597ab49cac42807064e371be4a2c2bdc9b53c"
+      },
+      {
+       "entityId": "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+       "entityTxs": [
+        {
+         "data": {
+          "minTradeSize": {
+           "__xlnType": "BigInt",
+           "value": "0"
+          },
+          "name": "x",
+          "referenceTokenId": 1,
+          "spreadDistribution": {
+           "hubBps": 0,
+           "makerBps": 0,
+           "makerReferrerBps": 0,
+           "takerBps": 10000,
+           "takerReferrerBps": 0
+          },
+          "usdQuoteAuthorityEntityId": "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337"
+         },
+         "type": "initOrderbookExt"
+        }
+       ],
+       "signerId": "0x0c7f757d7906b60ea936a20e85203048509f209e"
+      }
+     ],
+     "writtenAccounts": []
+    },
+    {
+     "entityFrames": [
+      {
+       "entityId": "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+       "events": [
+        "💳 Extended credit of 1000000000000000000000000 to 1326",
+        "🚀 Proposed frame 1 with 1 transactions"
+       ],
+       "hash": "0x3f1909792e92f1b02a011e4b7b42e5a659e29300e562ef67f89bf4f9e88f8282",
+       "height": 2
+      }
+     ],
+     "inputs": [
+      {
+       "entityId": "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+       "entityTxs": [
+        {
+         "data": {
+          "amount": {
+           "__xlnType": "BigInt",
+           "value": "1000000000000000000000000"
+          },
+          "counterpartyEntityId": "0x91dc8bcc23336f73bc20b4a31e48585e2fa06e3922b3468e8fc11b6488de1326",
+          "tokenId": 1
+         },
+         "type": "extendCredit"
+        }
+       ],
+       "signerId": "0x0c7f757d7906b60ea936a20e85203048509f209e"
+      }
+     ],
+     "writtenAccounts": [
+      [
+       "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+       "0x91dc8bcc23336f73bc20b4a31e48585e2fa06e3922b3468e8fc11b6488de1326"
+      ]
+     ]
+    },
+    {
+     "entityFrames": [
+      {
+       "entityId": "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f",
+       "events": [
+        "🌉 Cross-j swap aa awaiting source-hub proposer commitments",
+        "🌉 Cross-j swap c awaiting source-hub proposer commitments"
+       ],
+       "hash": "0xd8087958582abd4c39aeca7691dd0926c373bd6ec77691c1f8da67127151fd9c",
+       "height": 2
+      }
+     ],
+     "inputs": [
+      {
+       "entityId": "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+       "entityTxs": [],
+       "signerId": "0x0c7f757d7906b60ea936a20e85203048509f209e"
+      },
+      {
+       "entityId": "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f",
+       "entityTxs": [
+        {
+         "data": {
+          "entityTxs": [
+           {
+            "data": {
+             "route": {
+              "createdAt": 10000,
+              "orderId": "aa",
+              "routeHash": "0x79fdbc11100acfa39500538c4c867f0a3667b94a6b0950811d4e320398e2e256",
+              "source": {
+               "amount": {
+                "__xlnType": "BigInt",
+                "value": "20000000"
+               },
+               "counterpartyEntityId": "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f",
+               "entityId": "0x0d97899fecae15447f48bef8ba8e195f2e7a19f62cf61d7ecc73df08d95bd6ce",
+               "jurisdiction": "stack:1:0x1111111111111111111111111111111111111111",
+               "tokenId": 1
+              },
+              "sourceHubSignerId": "0x6ef597ab49cac42807064e371be4a2c2bdc9b53c",
+              "sourceSignerId": "0xfef367e9cde23129b436a4091e9bacab5d33c606",
+              "status": "intent",
+              "target": {
+               "amount": {
+                "__xlnType": "BigInt",
+                "value": "20000000"
+               },
+               "counterpartyEntityId": "0x91dc8bcc23336f73bc20b4a31e48585e2fa06e3922b3468e8fc11b6488de1326",
+               "entityId": "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+               "jurisdiction": "stack:2:0x1313131313131313131313131313131313131313",
+               "tokenId": 1
+              },
+              "targetHubSignerId": "0x0c7f757d7906b60ea936a20e85203048509f209e",
+              "targetSignerId": "0x788ec81d55d784cc17e1d9f349ae1233f2640f22",
+              "updatedAt": 10000
+             }
+            },
+            "type": "prepareCrossJurisdictionSwap"
+           }
+          ],
+          "protocol": "cross-j",
+          "sourceEntityId": "0x0d97899fecae15447f48bef8ba8e195f2e7a19f62cf61d7ecc73df08d95bd6ce",
+          "sourceSignerId": "0xfef367e9cde23129b436a4091e9bacab5d33c606",
+          "targetEntityId": "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f"
+         },
+         "type": "runtimeOutput"
+        }
+       ],
+       "from": "0x969e55bd3399cb9f7dc3328eed4ab29b7321b539",
+       "runtimeId": "0x5b5b63aeb48b594353ecb42f52176d4810681602",
+       "signerId": "0x6ef597ab49cac42807064e371be4a2c2bdc9b53c",
+       "sourceRuntimeFrame": {
+        "height": 1,
+        "timestamp": 10000
+       }
+      },
+      {
+       "entityId": "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f",
+       "entityTxs": [
+        {
+         "data": {
+          "entityTxs": [
+           {
+            "data": {
+             "route": {
+              "createdAt": 10000,
+              "orderId": "c",
+              "routeHash": "0xaa54a3a4ccff22d9895c9f43feb0c4a9ad3b342fd38a24b1b98d125f30c4e013",
+              "source": {
+               "amount": {
+                "__xlnType": "BigInt",
+                "value": "30000000"
+               },
+               "counterpartyEntityId": "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f",
+               "entityId": "0x0d97899fecae15447f48bef8ba8e195f2e7a19f62cf61d7ecc73df08d95bd6ce",
+               "jurisdiction": "stack:1:0x1111111111111111111111111111111111111111",
+               "tokenId": 1
+              },
+              "sourceHubSignerId": "0x6ef597ab49cac42807064e371be4a2c2bdc9b53c",
+              "sourceSignerId": "0xfef367e9cde23129b436a4091e9bacab5d33c606",
+              "status": "intent",
+              "target": {
+               "amount": {
+                "__xlnType": "BigInt",
+                "value": "30000000"
+               },
+               "counterpartyEntityId": "0x91dc8bcc23336f73bc20b4a31e48585e2fa06e3922b3468e8fc11b6488de1326",
+               "entityId": "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+               "jurisdiction": "stack:2:0x1313131313131313131313131313131313131313",
+               "tokenId": 1
+              },
+              "targetHubSignerId": "0x0c7f757d7906b60ea936a20e85203048509f209e",
+              "targetSignerId": "0x788ec81d55d784cc17e1d9f349ae1233f2640f22",
+              "updatedAt": 10000
+             }
+            },
+            "type": "prepareCrossJurisdictionSwap"
+           }
+          ],
+          "protocol": "cross-j",
+          "sourceEntityId": "0x0d97899fecae15447f48bef8ba8e195f2e7a19f62cf61d7ecc73df08d95bd6ce",
+          "sourceSignerId": "0xfef367e9cde23129b436a4091e9bacab5d33c606",
+          "targetEntityId": "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f"
+         },
+         "type": "runtimeOutput"
+        }
+       ],
+       "from": "0x969e55bd3399cb9f7dc3328eed4ab29b7321b539",
+       "runtimeId": "0x5b5b63aeb48b594353ecb42f52176d4810681602",
+       "signerId": "0x6ef597ab49cac42807064e371be4a2c2bdc9b53c",
+       "sourceRuntimeFrame": {
+        "height": 1,
+        "timestamp": 10000
+       }
+      }
+     ],
+     "writtenAccounts": []
+    },
+    {
+     "entityFrames": [
+      {
+       "entityId": "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f",
+       "events": [
+        "🌉 Cross-j swap aa paired source and target proposals requested by hub",
+        "🌉 Cross-j swap c paired source and target proposals requested by hub",
+        "🌉 Cross-j swap dd awaiting source-hub proposer commitments"
+       ],
+       "hash": "0x680d1ca4ceca11ae2b239ebb4387e9f3852553584d4994c44f2c97529717eeac",
+       "height": 3
+      },
+      {
+       "entityId": "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f",
+       "events": [
+        "🌉 Cross-j swap aa registered",
+        "🌉 Cross-j swap c registered"
+       ],
+       "hash": "0x7a9a7bab8584f5625fbbaf95ca840fe4d88153285990ef2278f101fd39763785",
+       "height": 4
+      },
+      {
+       "entityId": "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+       "events": [
+        "🌉 Cross-j swap aa registered",
+        "🌉 Cross-j swap c registered"
+       ],
+       "hash": "0xf13fedc3c5be384fc550a060b9de866fc7f4e97e729ec4329ca762d5de97c586",
+       "height": 3
+      },
+      {
+       "entityId": "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f",
+       "events": [
+        "🚀 Proposed frame 1 with 1 transactions"
+       ],
+       "hash": "0xec0b2faf455e84f6161b55258cb1776a49faac6b513842fbcaac98ae0efb11a0",
+       "height": 5
+      }
+     ],
+     "inputs": [
+      {
+       "entityId": "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f",
+       "entityTxs": [],
+       "signerId": "0x6ef597ab49cac42807064e371be4a2c2bdc9b53c"
+      },
+      {
+       "entityId": "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f",
+       "entityTxs": [],
+       "signerId": "0x6ef597ab49cac42807064e371be4a2c2bdc9b53c"
+      },
+      {
+       "entityId": "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f",
+       "entityTxs": [
+        {
+         "data": {
+          "entityTxs": [
+           {
+            "data": {
+             "route": {
+              "createdAt": 10000,
+              "orderId": "dd",
+              "routeHash": "0xa012c57e2f0fd7c105ce70bd1eb65837bec955bd9d51e4f3c1359e7fa57fff59",
+              "source": {
+               "amount": {
+                "__xlnType": "BigInt",
+                "value": "20000000"
+               },
+               "counterpartyEntityId": "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f",
+               "entityId": "0x0d97899fecae15447f48bef8ba8e195f2e7a19f62cf61d7ecc73df08d95bd6ce",
+               "jurisdiction": "stack:1:0x1111111111111111111111111111111111111111",
+               "tokenId": 1
+              },
+              "sourceHubSignerId": "0x6ef597ab49cac42807064e371be4a2c2bdc9b53c",
+              "sourceSignerId": "0xfef367e9cde23129b436a4091e9bacab5d33c606",
+              "status": "intent",
+              "target": {
+               "amount": {
+                "__xlnType": "BigInt",
+                "value": "20000000"
+               },
+               "counterpartyEntityId": "0x91dc8bcc23336f73bc20b4a31e48585e2fa06e3922b3468e8fc11b6488de1326",
+               "entityId": "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+               "jurisdiction": "stack:2:0x1313131313131313131313131313131313131313",
+               "tokenId": 1
+              },
+              "targetHubSignerId": "0x0c7f757d7906b60ea936a20e85203048509f209e",
+              "targetSignerId": "0x788ec81d55d784cc17e1d9f349ae1233f2640f22",
+              "updatedAt": 10000
+             }
+            },
+            "type": "prepareCrossJurisdictionSwap"
+           }
+          ],
+          "protocol": "cross-j",
+          "sourceEntityId": "0x0d97899fecae15447f48bef8ba8e195f2e7a19f62cf61d7ecc73df08d95bd6ce",
+          "sourceSignerId": "0xfef367e9cde23129b436a4091e9bacab5d33c606",
+          "targetEntityId": "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f"
+         },
+         "type": "runtimeOutput"
+        }
+       ],
+       "from": "0x969e55bd3399cb9f7dc3328eed4ab29b7321b539",
+       "runtimeId": "0x5b5b63aeb48b594353ecb42f52176d4810681602",
+       "signerId": "0x6ef597ab49cac42807064e371be4a2c2bdc9b53c",
+       "sourceRuntimeFrame": {
+        "height": 1,
+        "timestamp": 10000
+       }
+      }
+     ],
+     "writtenAccounts": [
+      [
+       "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f",
+       "0x0d97899fecae15447f48bef8ba8e195f2e7a19f62cf61d7ecc73df08d95bd6ce"
+      ],
+      [
+       "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+       "0x91dc8bcc23336f73bc20b4a31e48585e2fa06e3922b3468e8fc11b6488de1326"
+      ]
+     ]
+    },
+    {
+     "entityFrames": [
+      {
+       "entityId": "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+       "events": [
+        "🌉 Cross-j swap b awaiting source-hub proposer commitments",
+        "✅ Frame 1 confirmed and committed",
+        "🚀 Proposed frame 2 with 1 transactions"
+       ],
+       "hash": "0x0bac0567d3c157c31ed8ac551a95bd37f1f1910ac01716d1b62b66360afd5c1c",
+       "height": 4
+      }
+     ],
+     "inputs": [
+      {
+       "entityId": "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+       "entityTxs": [
+        {
+         "data": {
+          "entityTxs": [
+           {
+            "data": {
+             "route": {
+              "createdAt": 10000,
+              "orderId": "b",
+              "routeHash": "0x5827e4f44ba11030c648ccd322c95afa5e85e9a04383f3f225076a7b6034c11d",
+              "source": {
+               "amount": {
+                "__xlnType": "BigInt",
+                "value": "10000000"
+               },
+               "counterpartyEntityId": "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+               "entityId": "0x91dc8bcc23336f73bc20b4a31e48585e2fa06e3922b3468e8fc11b6488de1326",
+               "jurisdiction": "stack:2:0x1313131313131313131313131313131313131313",
+               "tokenId": 1
+              },
+              "sourceHubSignerId": "0x0c7f757d7906b60ea936a20e85203048509f209e",
+              "sourceSignerId": "0x788ec81d55d784cc17e1d9f349ae1233f2640f22",
+              "status": "intent",
+              "target": {
+               "amount": {
+                "__xlnType": "BigInt",
+                "value": "10000000"
+               },
+               "counterpartyEntityId": "0x0d97899fecae15447f48bef8ba8e195f2e7a19f62cf61d7ecc73df08d95bd6ce",
+               "entityId": "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f",
+               "jurisdiction": "stack:1:0x1111111111111111111111111111111111111111",
+               "tokenId": 1
+              },
+              "targetHubSignerId": "0x6ef597ab49cac42807064e371be4a2c2bdc9b53c",
+              "targetSignerId": "0xfef367e9cde23129b436a4091e9bacab5d33c606",
+              "updatedAt": 10000
+             }
+            },
+            "type": "prepareCrossJurisdictionSwap"
+           }
+          ],
+          "protocol": "cross-j",
+          "sourceEntityId": "0x91dc8bcc23336f73bc20b4a31e48585e2fa06e3922b3468e8fc11b6488de1326",
+          "sourceSignerId": "0x788ec81d55d784cc17e1d9f349ae1233f2640f22",
+          "targetEntityId": "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337"
+         },
+         "type": "runtimeOutput"
+        }
+       ],
+       "from": "0x969e55bd3399cb9f7dc3328eed4ab29b7321b539",
+       "runtimeId": "0x5b5b63aeb48b594353ecb42f52176d4810681602",
+       "signerId": "0x0c7f757d7906b60ea936a20e85203048509f209e",
+       "sourceRuntimeFrame": {
+        "height": 1,
+        "timestamp": 10000
+       }
+      },
+      {
+       "entityId": "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+       "entityTxs": [
+        {
+         "data": {
+          "ack": {
+           "disputeHanko": {
+            "hanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000041329e5ac8c1ff81e756baf0600b5b30c865d939ff7a27e7d666898c22951ba94a783d2e46d6d1e148800bbd67c16b7353ba4cd57c7247ab4ed97a430f1955723401000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000002091dc8bcc23336f73bc20b4a31e48585e2fa06e3922b3468e8fc11b6488de132600000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000",
+            "hash": "0x078698716a09d1b90945adef53e6d15e475e43c9bfc261fcf6385281d69e923e",
+            "proofBodyHash": "0x106c63e048b91a406c9b1b7d85ea8410ce56645a56893f98dfc386444627f7f6",
+            "proofNonce": 1,
+            "proposerIsLeft": false
+           },
+           "frameHanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004138cb2b1228b80e0fb228978c1f54d20afb97f693b5a74a65a6a9a79c6fb9b864418ea0f2602748887af0329283c01a5838585a18a33a251a1f1e3f2f45e0167101000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000002091dc8bcc23336f73bc20b4a31e48585e2fa06e3922b3468e8fc11b6488de132600000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000",
+           "frameHash": "0xe772844074b8c55fc3faa7df473331845236ed79469d967ac9e08fcc5687a439",
+           "height": 1
+          },
+          "disputeConfig": {
+           "leftResponseSeconds": 10,
+           "rightResponseSeconds": 10
+          },
+          "domain": {
+           "chainId": 2,
+           "depositoryAddress": "0x1313131313131313131313131313131313131313"
+          },
+          "fromEntityId": "0x91dc8bcc23336f73bc20b4a31e48585e2fa06e3922b3468e8fc11b6488de1326",
+          "kind": "ack",
+          "toEntityId": "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+          "watchSeed": "0xfb5010571d55f6b23a378b4ab4fdb26fecbd8a975f59f1361657f99671ae032c"
+         },
+         "type": "accountInput"
+        }
+       ],
+       "from": "0x969e55bd3399cb9f7dc3328eed4ab29b7321b539",
+       "runtimeId": "0x5b5b63aeb48b594353ecb42f52176d4810681602",
+       "signerId": "0x0c7f757d7906b60ea936a20e85203048509f209e",
+       "sourceRuntimeFrame": {
+        "height": 2,
+        "timestamp": 10000
+       }
+      }
+     ],
+     "writtenAccounts": [
+      [
+       "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+       "0x91dc8bcc23336f73bc20b4a31e48585e2fa06e3922b3468e8fc11b6488de1326"
+      ]
+     ]
+    },
+    {
+     "entityFrames": [
+      {
+       "entityId": "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+       "events": [
+        "🌉 Cross-j swap b paired source and target proposals requested by hub"
+       ],
+       "hash": "0xe0b298432a0177596d55eb6a09717748e1e2bdddd54606e33e44c596ffa6e9e3",
+       "height": 5
+      },
+      {
+       "entityId": "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+       "events": [
+        "🌉 Cross-j swap b registered"
+       ],
+       "hash": "0x2df607b01764e9b437b598d8451532d2165a204f4401e97c22a9bf5d7546e4ca",
+       "height": 6
+      },
+      {
+       "entityId": "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f",
+       "events": [
+        "🌉 Cross-j swap b registered"
+       ],
+       "hash": "0xbdfabef8c9d086753ff09971d2ed5b0c44f5655cba62f0d2de01e7bdb2f52786",
+       "height": 6
+      },
+      {
+       "entityId": "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+       "events": [
+        "✅ Frame 2 confirmed and committed"
+       ],
+       "hash": "0x2fe63a74f365e2016969a172ad4e15a2ff4bdb0a85920a85e84352aad7968739",
+       "height": 7
+      },
+      {
+       "entityId": "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f",
+       "events": [
+        "✅ Frame 1 confirmed and committed",
+        "🌉 Cross-j swap aa committed by both Account legs"
+       ],
+       "hash": "0x615be1c7a03c5036ba219d747e6462c3ec45b44f908a6e21513aa3a2b0df5837",
+       "height": 7
+      },
+      {
+       "entityId": "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f",
+       "events": [
+        "🚀 Proposed frame 2 with 1 transactions"
+       ],
+       "hash": "0x42f51a81a88413d0b96fcebfd9b62e90ee20158a262fe6e9c5fc1dfb3b7af4b1",
+       "height": 8
+      },
+      {
+       "entityId": "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+       "events": [
+        "🚀 Proposed frame 3 with 1 transactions"
+       ],
+       "hash": "0x1d046e4daf426df6a1ee34d65702ef767fbccc1118bc3754b81c5f45a580bd00",
+       "height": 8
+      }
+     ],
+     "inputs": [
+      {
+       "entityId": "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+       "entityTxs": [],
+       "signerId": "0x0c7f757d7906b60ea936a20e85203048509f209e"
+      },
+      {
+       "atomicCrossJurisdictionPair": {
+        "pairKey": "ack\u0000open\u0000aa\u00000x79fdbc11100acfa39500538c4c867f0a3667b94a6b0950811d4e320398e2e256",
+        "phase": "ack"
+       },
+       "entityId": "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+       "entityTxs": [
+        {
+         "data": {
+          "ack": {
+           "disputeHanko": {
+            "hanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000041d088463e9bb1b00bb50ae745f8ccb42a283df6034629cc5fe5b575cce5fd20850bd4369bec543bee10f29634d8c3fba9590ae7cc555b15a5bbe8f3fa2e765b4201000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000002091dc8bcc23336f73bc20b4a31e48585e2fa06e3922b3468e8fc11b6488de132600000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000",
+            "hash": "0xd61bc286d3b0ae6b58f50464d01d97574440f29ef72a852f57b3283055cfd284",
+            "proofBodyHash": "0x3ce6b15b55dd576eb935b3806d50d016d39465820b7076d51bc68f9e0979453f",
+            "proofNonce": 2,
+            "proposerIsLeft": false
+           },
+           "frameHanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000418b221079299f4ad029a41d151f401e9aa3cdaf3ca2fa5249235dd1b074a073da75bdb51cfffc7c19d2be977637e368522fa7955a16d231a0855b920aa2f2a1ca00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000002091dc8bcc23336f73bc20b4a31e48585e2fa06e3922b3468e8fc11b6488de132600000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000",
+           "frameHash": "0x644cfd7002e61519bf8de1a679828e4418dbddbb483e64face9e978db4fda929",
+           "height": 2
+          },
+          "disputeConfig": {
+           "leftResponseSeconds": 10,
+           "rightResponseSeconds": 10
+          },
+          "domain": {
+           "chainId": 2,
+           "depositoryAddress": "0x1313131313131313131313131313131313131313"
+          },
+          "fromEntityId": "0x91dc8bcc23336f73bc20b4a31e48585e2fa06e3922b3468e8fc11b6488de1326",
+          "kind": "ack",
+          "toEntityId": "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+          "watchSeed": "0xfb5010571d55f6b23a378b4ab4fdb26fecbd8a975f59f1361657f99671ae032c"
+         },
+         "type": "accountInput"
+        }
+       ],
+       "from": "0x969e55bd3399cb9f7dc3328eed4ab29b7321b539",
+       "runtimeId": "0x5b5b63aeb48b594353ecb42f52176d4810681602",
+       "signerId": "0x0c7f757d7906b60ea936a20e85203048509f209e",
+       "sourceRuntimeFrame": {
+        "height": 3,
+        "timestamp": 10000
+       }
+      },
+      {
+       "atomicCrossJurisdictionPair": {
+        "pairKey": "ack\u0000open\u0000aa\u00000x79fdbc11100acfa39500538c4c867f0a3667b94a6b0950811d4e320398e2e256",
+        "phase": "ack"
+       },
+       "entityId": "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f",
+       "entityTxs": [
+        {
+         "data": {
+          "ack": {
+           "disputeHanko": {
+            "hanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000414301c1fcdc33cab7c4c4ac6e5b2b0b0776fcef2c824aadc1d078d14a7a6fdc1123ba03db811ac84dda4cf5621d01284d31917901ae3aac47b3300512428128ff0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000200d97899fecae15447f48bef8ba8e195f2e7a19f62cf61d7ecc73df08d95bd6ce00000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000",
+            "hash": "0x5b13f1274f2b606bbbb8059930a808e837523b09fa32959df9bbfb83a02b7566",
+            "proofBodyHash": "0xbdd7923b557ffc27028c09f8f3611b00efa72a2a0785dfc4a64efdbf657c4621",
+            "proofNonce": 1,
+            "proposerIsLeft": false
+           },
+           "frameHanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000412909ccd35cbc628ae8dc0e4109d4544520976999986c0a723b15d81820bd84e87ff783e63330480a5df4e16ce316e47f67292b88a5b941b146e4273a856cb4a00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000200d97899fecae15447f48bef8ba8e195f2e7a19f62cf61d7ecc73df08d95bd6ce00000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000",
+           "frameHash": "0x06e0b8f5f8576706577c9a60ff13cbc55283933255dbde9507bd641c4dfb6e76",
+           "height": 1
+          },
+          "disputeConfig": {
+           "leftResponseSeconds": 10,
+           "rightResponseSeconds": 10
+          },
+          "domain": {
+           "chainId": 1,
+           "depositoryAddress": "0x1111111111111111111111111111111111111111"
+          },
+          "fromEntityId": "0x0d97899fecae15447f48bef8ba8e195f2e7a19f62cf61d7ecc73df08d95bd6ce",
+          "kind": "ack",
+          "toEntityId": "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f",
+          "watchSeed": "0xaba1e259586c416c9eff96b2d97f5a2085ab43a85e0bb8ef2cd7aaa9c4d58bcd"
+         },
+         "type": "accountInput"
+        }
+       ],
+       "from": "0x969e55bd3399cb9f7dc3328eed4ab29b7321b539",
+       "runtimeId": "0x5b5b63aeb48b594353ecb42f52176d4810681602",
+       "signerId": "0x6ef597ab49cac42807064e371be4a2c2bdc9b53c",
+       "sourceRuntimeFrame": {
+        "height": 3,
+        "timestamp": 10000
+       }
+      }
+     ],
+     "writtenAccounts": [
+      [
+       "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+       "0x91dc8bcc23336f73bc20b4a31e48585e2fa06e3922b3468e8fc11b6488de1326"
+      ],
+      [
+       "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f",
+       "0x0d97899fecae15447f48bef8ba8e195f2e7a19f62cf61d7ecc73df08d95bd6ce"
+      ]
+     ]
+    },
+    {
+     "entityFrames": [
+      {
+       "entityId": "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f",
+       "events": [
+        "✅ Frame 2 confirmed and committed"
+       ],
+       "hash": "0x7c76e6256160c94958445cdc40d417a8dbfeb54858bde747ac3d4eff96d059e6",
+       "height": 9
+      },
+      {
+       "entityId": "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+       "events": [
+        "✅ Frame 3 confirmed and committed",
+        "🌉 Cross-j swap b committed by both Account legs"
+       ],
+       "hash": "0xbe84cc4743a8dbf8308c64656423cc5ff05b70547bb9315b826a337d16eea034",
+       "height": 9
+      },
+      {
+       "entityId": "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f",
+       "events": [
+        "🌉 Cross-j book admit b",
+        "🌉 Cross-j swap dd paired source and target proposals requested by hub"
+       ],
+       "hash": "0x060438abb9a7eba4b80438c867264bf4fa1901a1043b97b44cb03617ed7d6a4b",
+       "height": 10
+      },
+      {
+       "entityId": "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f",
+       "events": [
+        "🚀 Proposed frame 3 with 1 transactions"
+       ],
+       "hash": "0x3e959ae89724fd0af8dc2b9c854cbf2748cb9663f34f9f4899345371a3e291f7",
+       "height": 11
+      },
+      {
+       "entityId": "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+       "events": [
+        "🚀 Proposed frame 4 with 1 transactions"
+       ],
+       "hash": "0xac4cbafb2f83585b5bbd2e9338c2b85cbff79969858cbcffc872f7914e6b9a7b",
+       "height": 10
+      },
+      {
+       "entityId": "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f",
+       "events": [
+        "🌉 Cross-j swap dd registered"
+       ],
+       "hash": "0x8fc545c1d418d83941af01c9af5f0e82cacb718b4b2ff2d15f717d11f3eb8b88",
+       "height": 12
+      },
+      {
+       "entityId": "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+       "events": [
+        "🌉 Cross-j swap dd registered"
+       ],
+       "hash": "0xe93ec2be5463c25693ca8f0eab10c7a9ac532e61ba5f33d7c71600ce2c79f949",
+       "height": 11
+      },
+      {
+       "entityId": "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+       "events": [
+        "🌉 Cross-j fill notice b applied seq 1"
+       ],
+       "hash": "0x6724384fa508daea9417b3bb29b6a299d64f728ec9aedad52ba46a8c13976702",
+       "height": 12
+      },
+      {
+       "entityId": "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+       "events": [
+        "🌉 Cross-j clear b awaiting proposer reveal ratio=65535/65535",
+        "🌉 Cross-j clear b queued atomic Hub source+target close ratio=65535/65535"
+       ],
+       "hash": "0x2d5bf38d414e00a49980b310da2c9d3d592765cf569a04e13937471a8f50c2b3",
+       "height": 13
+      },
+      {
+       "entityId": "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f",
+       "events": [],
+       "hash": "0x4936947469e446d1367c283c9bc711eefaddee7a12935b6e2c9ea850f6cd442e",
+       "height": 13
+      }
+     ],
+     "inputs": [
+      {
+       "atomicCrossJurisdictionPair": {
+        "pairKey": "ack\u0000open\u0000b\u00000x5827e4f44ba11030c648ccd322c95afa5e85e9a04383f3f225076a7b6034c11d",
+        "phase": "ack"
+       },
+       "entityId": "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f",
+       "entityTxs": [
+        {
+         "data": {
+          "ack": {
+           "disputeHanko": {
+            "hanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000041402e1eee607617a7d734ea4db870da218c85200a0bd0e344cfc19a0502ff7a66467b85dca551906f767f6db8d60dfc00a6a82713dc9b58c9176f840d7420eb250000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000200d97899fecae15447f48bef8ba8e195f2e7a19f62cf61d7ecc73df08d95bd6ce00000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000",
+            "hash": "0xc768f69b4f3e81d55f5808cf38f544b5ad88533aa1de8d1a5a5a174bc6d696c5",
+            "proofBodyHash": "0x89cc14f2b44ebbd702ebfd009eea693abded461a8449e58bcecb6e02a26d72f5",
+            "proofNonce": 2,
+            "proposerIsLeft": false
+           },
+           "frameHanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000041d0c48276c0b356e4b8e8fa797454a4a9d2acad4104c6ae1ba996f91c7f3eb01b4f4fb1dbd093c5bc00144c604365a6a202e8e13bfc72a087bf527d37f04c2aee0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000200d97899fecae15447f48bef8ba8e195f2e7a19f62cf61d7ecc73df08d95bd6ce00000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000",
+           "frameHash": "0x8443726ed90203e5245de1949c79d6666d8d18890276e9b7db34095237c17c0e",
+           "height": 2
+          },
+          "disputeConfig": {
+           "leftResponseSeconds": 10,
+           "rightResponseSeconds": 10
+          },
+          "domain": {
+           "chainId": 1,
+           "depositoryAddress": "0x1111111111111111111111111111111111111111"
+          },
+          "fromEntityId": "0x0d97899fecae15447f48bef8ba8e195f2e7a19f62cf61d7ecc73df08d95bd6ce",
+          "kind": "ack",
+          "toEntityId": "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f",
+          "watchSeed": "0xaba1e259586c416c9eff96b2d97f5a2085ab43a85e0bb8ef2cd7aaa9c4d58bcd"
+         },
+         "type": "accountInput"
+        }
+       ],
+       "from": "0x969e55bd3399cb9f7dc3328eed4ab29b7321b539",
+       "runtimeId": "0x5b5b63aeb48b594353ecb42f52176d4810681602",
+       "signerId": "0x6ef597ab49cac42807064e371be4a2c2bdc9b53c",
+       "sourceRuntimeFrame": {
+        "height": 4,
+        "timestamp": 10000
+       }
+      },
+      {
+       "atomicCrossJurisdictionPair": {
+        "pairKey": "ack\u0000open\u0000b\u00000x5827e4f44ba11030c648ccd322c95afa5e85e9a04383f3f225076a7b6034c11d",
+        "phase": "ack"
+       },
+       "entityId": "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+       "entityTxs": [
+        {
+         "data": {
+          "ack": {
+           "disputeHanko": {
+            "hanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000041b9b04b74d43b611deb1ee81860860c814a4e1c64e3367bc5ccf9033cc313bd9014961a84030ef0a64cde6e2dc1aebdca3eefe1bde4cd937c59b8de4aae3f59f800000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000002091dc8bcc23336f73bc20b4a31e48585e2fa06e3922b3468e8fc11b6488de132600000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000",
+            "hash": "0x73d11070e763e8e63d6c684392b584befee130b75b3591dda5b94a32fde4d10c",
+            "proofBodyHash": "0xc90a0aab85fc233cf5ef07ec06d1e9419b6b9d2bf36bbe9096c466a833bdd7b8",
+            "proofNonce": 3,
+            "proposerIsLeft": false
+           },
+           "frameHanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000041724e29b7edcb55554f53a20ba8b496bf012ced8ab19a624fa449260cb01d12b714a0e9f14a13773773594d49d226b34dba69c20bb3c12974b7b70b8f6e094fd201000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000002091dc8bcc23336f73bc20b4a31e48585e2fa06e3922b3468e8fc11b6488de132600000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000",
+           "frameHash": "0x60387a6cf1e66f745b8e1734520796c3130bc6eb260ad1456202870b5d1b5ba6",
+           "height": 3
+          },
+          "disputeConfig": {
+           "leftResponseSeconds": 10,
+           "rightResponseSeconds": 10
+          },
+          "domain": {
+           "chainId": 2,
+           "depositoryAddress": "0x1313131313131313131313131313131313131313"
+          },
+          "fromEntityId": "0x91dc8bcc23336f73bc20b4a31e48585e2fa06e3922b3468e8fc11b6488de1326",
+          "kind": "ack",
+          "toEntityId": "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+          "watchSeed": "0xfb5010571d55f6b23a378b4ab4fdb26fecbd8a975f59f1361657f99671ae032c"
+         },
+         "type": "accountInput"
+        }
+       ],
+       "from": "0x969e55bd3399cb9f7dc3328eed4ab29b7321b539",
+       "runtimeId": "0x5b5b63aeb48b594353ecb42f52176d4810681602",
+       "signerId": "0x0c7f757d7906b60ea936a20e85203048509f209e",
+       "sourceRuntimeFrame": {
+        "height": 4,
+        "timestamp": 10000
+       }
+      }
+     ],
+     "writtenAccounts": [
+      [
+       "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f",
+       "0x0d97899fecae15447f48bef8ba8e195f2e7a19f62cf61d7ecc73df08d95bd6ce"
+      ],
+      [
+       "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+       "0x91dc8bcc23336f73bc20b4a31e48585e2fa06e3922b3468e8fc11b6488de1326"
+      ]
+     ]
+    },
+    {
+     "entityFrames": [],
+     "inputs": [
+      {
+       "entityId": "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+       "entityTxs": [],
+       "signerId": "0x0c7f757d7906b60ea936a20e85203048509f209e"
+      },
+      {
+       "entityId": "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+       "entityTxs": [],
+       "signerId": "0x0c7f757d7906b60ea936a20e85203048509f209e"
+      },
+      {
+       "entityId": "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f",
+       "entityTxs": [],
+       "signerId": "0x6ef597ab49cac42807064e371be4a2c2bdc9b53c"
+      }
+     ],
+     "writtenAccounts": []
+    },
+    {
+     "entityFrames": [
+      {
+       "entityId": "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+       "events": [
+        "✅ Frame 4 confirmed and committed"
+       ],
+       "hash": "0xea9852ac8d3d4a8a6fab1d940ad96db31ab3592144ede3bc313c384537e20ba5",
+       "height": 14
+      },
+      {
+       "entityId": "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f",
+       "events": [
+        "✅ Frame 3 confirmed and committed",
+        "🌉 Cross-j swap c committed by both Account legs"
+       ],
+       "hash": "0x8158e483e044a325f059a466cbef8034f40ec779d2a0cefd4a1e71ecb47f438f",
+       "height": 14
+      },
+      {
+       "entityId": "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f",
+       "events": [
+        "🚀 Proposed frame 4 with 1 transactions"
+       ],
+       "hash": "0xf73732268335d4bc1bd51902c38a91f844db74e660b476b9070512e7810ea1ea",
+       "height": 15
+      },
+      {
+       "entityId": "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+       "events": [
+        "🚀 Proposed frame 5 with 1 transactions"
+       ],
+       "hash": "0xccbce8ff39f1f1805fcc708ae26c58e0d902734b13cd728faad43f561d369928",
+       "height": 15
+      }
+     ],
+     "inputs": [
+      {
+       "atomicCrossJurisdictionPair": {
+        "pairKey": "ack\u0000open\u0000c\u00000xaa54a3a4ccff22d9895c9f43feb0c4a9ad3b342fd38a24b1b98d125f30c4e013",
+        "phase": "ack"
+       },
+       "entityId": "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+       "entityTxs": [
+        {
+         "data": {
+          "ack": {
+           "disputeHanko": {
+            "hanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000041b8bbfb4cfc4faa7be15ebf103b3e23896dcabc0cb2020677637b1e4ed305629028b7fa8c3289f434d6106de6409942d48d58abb457015be3c28e04e9a57ea23e00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000002091dc8bcc23336f73bc20b4a31e48585e2fa06e3922b3468e8fc11b6488de132600000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000",
+            "hash": "0x2afddc85088e551d0c6d927c8d85d30ea497babcafaa884e9950d56abaeb48b2",
+            "proofBodyHash": "0xe78293638290b4b2dbd595df08bcc930e57c578d1abd29f643f36f22897464a0",
+            "proofNonce": 4,
+            "proposerIsLeft": false
+           },
+           "frameHanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000041821ed7995d4fa94ed7d4bc1fd2aba646d7cba26fa8ebcd5e97d1780b6d94de72093a6866e511c2eb441945e98b98f8210ecce0b7c0150537bb7b210a56fb2f7300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000002091dc8bcc23336f73bc20b4a31e48585e2fa06e3922b3468e8fc11b6488de132600000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000",
+           "frameHash": "0x957442033f364a7bbaf74cef528331f8fc1f19a14a482e71f768f1d6ee5d7b98",
+           "height": 4
+          },
+          "disputeConfig": {
+           "leftResponseSeconds": 10,
+           "rightResponseSeconds": 10
+          },
+          "domain": {
+           "chainId": 2,
+           "depositoryAddress": "0x1313131313131313131313131313131313131313"
+          },
+          "fromEntityId": "0x91dc8bcc23336f73bc20b4a31e48585e2fa06e3922b3468e8fc11b6488de1326",
+          "kind": "ack",
+          "toEntityId": "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+          "watchSeed": "0xfb5010571d55f6b23a378b4ab4fdb26fecbd8a975f59f1361657f99671ae032c"
+         },
+         "type": "accountInput"
+        }
+       ],
+       "from": "0x969e55bd3399cb9f7dc3328eed4ab29b7321b539",
+       "runtimeId": "0x5b5b63aeb48b594353ecb42f52176d4810681602",
+       "signerId": "0x0c7f757d7906b60ea936a20e85203048509f209e",
+       "sourceRuntimeFrame": {
+        "height": 5,
+        "timestamp": 10000
+       }
+      },
+      {
+       "atomicCrossJurisdictionPair": {
+        "pairKey": "ack\u0000open\u0000c\u00000xaa54a3a4ccff22d9895c9f43feb0c4a9ad3b342fd38a24b1b98d125f30c4e013",
+        "phase": "ack"
+       },
+       "entityId": "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f",
+       "entityTxs": [
+        {
+         "data": {
+          "ack": {
+           "disputeHanko": {
+            "hanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004112de8b5965e5a65b32527e4e9e190c18cf5b0ab19d821d957d314c3b00effa0554d635f77c2089a3dce3ca9ce17a1a69134ae50bf8a06b71e9c42f2b312348760100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000200d97899fecae15447f48bef8ba8e195f2e7a19f62cf61d7ecc73df08d95bd6ce00000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000",
+            "hash": "0xbc47596b969ad9eb2ab293f6b35df8c53b137759665f0e1bbfe9fa942f6ab291",
+            "proofBodyHash": "0xdd822b865467060b97935ea19fc27c8247c0be21ab623f4d4abdadf6728675cf",
+            "proofNonce": 3,
+            "proposerIsLeft": false
+           },
+           "frameHanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000417f60517d785a1bb635abe48adbc0754dec70c49f3e8bb72472f8ac55cc566b78668b2909e471fd8c190206e17a6933ef7bcd34ffd4f17289914838ca18a5aecc0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000200d97899fecae15447f48bef8ba8e195f2e7a19f62cf61d7ecc73df08d95bd6ce00000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000",
+           "frameHash": "0xb91917c71125c874863f96cf00315eb3276fa82672c149d3468eda86b8256db3",
+           "height": 3
+          },
+          "disputeConfig": {
+           "leftResponseSeconds": 10,
+           "rightResponseSeconds": 10
+          },
+          "domain": {
+           "chainId": 1,
+           "depositoryAddress": "0x1111111111111111111111111111111111111111"
+          },
+          "fromEntityId": "0x0d97899fecae15447f48bef8ba8e195f2e7a19f62cf61d7ecc73df08d95bd6ce",
+          "kind": "ack",
+          "toEntityId": "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f",
+          "watchSeed": "0xaba1e259586c416c9eff96b2d97f5a2085ab43a85e0bb8ef2cd7aaa9c4d58bcd"
+         },
+         "type": "accountInput"
+        }
+       ],
+       "from": "0x969e55bd3399cb9f7dc3328eed4ab29b7321b539",
+       "runtimeId": "0x5b5b63aeb48b594353ecb42f52176d4810681602",
+       "signerId": "0x6ef597ab49cac42807064e371be4a2c2bdc9b53c",
+       "sourceRuntimeFrame": {
+        "height": 5,
+        "timestamp": 10000
+       }
+      }
+     ],
+     "writtenAccounts": [
+      [
+       "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+       "0x91dc8bcc23336f73bc20b4a31e48585e2fa06e3922b3468e8fc11b6488de1326"
+      ],
+      [
+       "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f",
+       "0x0d97899fecae15447f48bef8ba8e195f2e7a19f62cf61d7ecc73df08d95bd6ce"
+      ]
+     ]
+    },
+    {
+     "entityFrames": [
+      {
+       "entityId": "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f",
+       "events": [
+        "✅ Frame 4 confirmed and committed"
+       ],
+       "hash": "0x6946c1be1b10c4f6d329e1cbff28ef6482941312e62d5c880442752668e40b7e",
+       "height": 16
+      },
+      {
+       "entityId": "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+       "events": [
+        "✅ Frame 5 confirmed and committed"
+       ],
+       "hash": "0xe46f128aee6d5499d0e1172b9981e7a5132703a81bbc1aa7f7510025a9e32b58",
+       "height": 16
+      },
+      {
+       "entityId": "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f",
+       "events": [
+        "🚀 Proposed frame 5 with 1 transactions"
+       ],
+       "hash": "0x34e405fd68607eed9463aba6f8fd1e66ffea589d987b1fafbafa25e268547c33",
+       "height": 17
+      },
+      {
+       "entityId": "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+       "events": [
+        "🚀 Proposed frame 6 with 1 transactions"
+       ],
+       "hash": "0xad30e6ad3077d2929004cc78177550631b883b0956e467910c7064e38cad33a7",
+       "height": 17
+      }
+     ],
+     "inputs": [
+      {
+       "atomicCrossJurisdictionPair": {
+        "pairKey": "ack\u0000close\u0000b\u00000x5827e4f44ba11030c648ccd322c95afa5e85e9a04383f3f225076a7b6034c11d\u00000x44e7d7457db4ed1f30cece8bfa1bbdae51113b4a6bd5b0ec449716de71061bc0",
+        "phase": "ack"
+       },
+       "entityId": "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f",
+       "entityTxs": [
+        {
+         "data": {
+          "ack": {
+           "disputeHanko": {
+            "hanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000041151a75f17658ca6d40afb735a38a95355a80bc27db7d989ef297e3645205119e6a257c6de35e6d0e69ccd354bbf33cbb3948314dd0a86bd022c53c0a0f9d6a440100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000200d97899fecae15447f48bef8ba8e195f2e7a19f62cf61d7ecc73df08d95bd6ce00000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000",
+            "hash": "0x31d9b1cc4220558d22a91366f31dae864144af6b4a9510f37328f1b4a11919ba",
+            "proofBodyHash": "0xc910e1d4e806a50128101edefed092a8f1a02b8432415fd5aced2b4bb2c4b03c",
+            "proofNonce": 4,
+            "proposerIsLeft": false
+           },
+           "frameHanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004145bf662e179a27fe232ed318e8fc69fda245542cd3d6591395a80ecb8cfafba32aee63cc9d6ebee97097bfbdf03ae33b381d01473b5c69941c9cdbb3e79034930000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000200d97899fecae15447f48bef8ba8e195f2e7a19f62cf61d7ecc73df08d95bd6ce00000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000",
+           "frameHash": "0x36d6c0504e61c133e91ba139fa5d619b0e982ae3cb02553693a333815adae32a",
+           "height": 4
+          },
+          "disputeConfig": {
+           "leftResponseSeconds": 10,
+           "rightResponseSeconds": 10
+          },
+          "domain": {
+           "chainId": 1,
+           "depositoryAddress": "0x1111111111111111111111111111111111111111"
+          },
+          "fromEntityId": "0x0d97899fecae15447f48bef8ba8e195f2e7a19f62cf61d7ecc73df08d95bd6ce",
+          "kind": "ack",
+          "toEntityId": "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f",
+          "watchSeed": "0xaba1e259586c416c9eff96b2d97f5a2085ab43a85e0bb8ef2cd7aaa9c4d58bcd"
+         },
+         "type": "accountInput"
+        }
+       ],
+       "from": "0x969e55bd3399cb9f7dc3328eed4ab29b7321b539",
+       "runtimeId": "0x5b5b63aeb48b594353ecb42f52176d4810681602",
+       "signerId": "0x6ef597ab49cac42807064e371be4a2c2bdc9b53c",
+       "sourceRuntimeFrame": {
+        "height": 6,
+        "timestamp": 10000
+       }
+      },
+      {
+       "atomicCrossJurisdictionPair": {
+        "pairKey": "ack\u0000close\u0000b\u00000x5827e4f44ba11030c648ccd322c95afa5e85e9a04383f3f225076a7b6034c11d\u00000x44e7d7457db4ed1f30cece8bfa1bbdae51113b4a6bd5b0ec449716de71061bc0",
+        "phase": "ack"
+       },
+       "entityId": "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+       "entityTxs": [
+        {
+         "data": {
+          "ack": {
+           "disputeHanko": {
+            "hanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000415bdc0b7e2cdb8ebaa8d7fbc44794de4d82a2eb5528503ad7055205fb048e687e61d6873dd0946831d0aca90652982d02b4a947fba8bf365789b55910e7364c0501000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000002091dc8bcc23336f73bc20b4a31e48585e2fa06e3922b3468e8fc11b6488de132600000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000",
+            "hash": "0x9bad20d8a6067050e5c21abceca2c8075ebd168973cdc21dca3de1814f52126e",
+            "proofBodyHash": "0xd2d49c13fa7391b7d4deff9c67124842e619b41bb97f28a67f3813dd467fd761",
+            "proofNonce": 5,
+            "proposerIsLeft": false
+           },
+           "frameHanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000412dcfa6b2497af2be446b5088a441d48c2bec16000d7dd729be94ab3abb19a3e710697d313c5f0a6ae1399e8446a2d8cc1cdac5aa4651a08492ce04453c7b0bca00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000002091dc8bcc23336f73bc20b4a31e48585e2fa06e3922b3468e8fc11b6488de132600000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000",
+           "frameHash": "0xa11166e5436f6b5b68defcc499ff9fae5a1d476b2368a043e2e1f13c9066258a",
+           "height": 5
+          },
+          "disputeConfig": {
+           "leftResponseSeconds": 10,
+           "rightResponseSeconds": 10
+          },
+          "domain": {
+           "chainId": 2,
+           "depositoryAddress": "0x1313131313131313131313131313131313131313"
+          },
+          "fromEntityId": "0x91dc8bcc23336f73bc20b4a31e48585e2fa06e3922b3468e8fc11b6488de1326",
+          "kind": "ack",
+          "toEntityId": "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+          "watchSeed": "0xfb5010571d55f6b23a378b4ab4fdb26fecbd8a975f59f1361657f99671ae032c"
+         },
+         "type": "accountInput"
+        }
+       ],
+       "from": "0x969e55bd3399cb9f7dc3328eed4ab29b7321b539",
+       "runtimeId": "0x5b5b63aeb48b594353ecb42f52176d4810681602",
+       "signerId": "0x0c7f757d7906b60ea936a20e85203048509f209e",
+       "sourceRuntimeFrame": {
+        "height": 6,
+        "timestamp": 10000
+       }
+      }
+     ],
+     "writtenAccounts": [
+      [
+       "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f",
+       "0x0d97899fecae15447f48bef8ba8e195f2e7a19f62cf61d7ecc73df08d95bd6ce"
+      ],
+      [
+       "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+       "0x91dc8bcc23336f73bc20b4a31e48585e2fa06e3922b3468e8fc11b6488de1326"
+      ]
+     ]
+    },
+    {
+     "entityFrames": [
+      {
+       "entityId": "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+       "events": [
+        "✅ Frame 6 confirmed and committed"
+       ],
+       "hash": "0x604be754cf0ba959aa07a9e6c42a76b3de30fa0b156877838a206a56881ee3fc",
+       "height": 18
+      },
+      {
+       "entityId": "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f",
+       "events": [
+        "✅ Frame 5 confirmed and committed",
+        "🌉 Cross-j swap dd committed by both Account legs"
+       ],
+       "hash": "0x4dffb058ce6496fde862038d8713f4509726348a49242aba3bf6d5747ddd78c7",
+       "height": 18
+      }
+     ],
+     "inputs": [
+      {
+       "atomicCrossJurisdictionPair": {
+        "pairKey": "ack\u0000open\u0000dd\u00000xa012c57e2f0fd7c105ce70bd1eb65837bec955bd9d51e4f3c1359e7fa57fff59",
+        "phase": "ack"
+       },
+       "entityId": "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+       "entityTxs": [
+        {
+         "data": {
+          "ack": {
+           "disputeHanko": {
+            "hanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000418d021c8e3b1cadb1a5f0892dbf92491c53af03c53576fbcc07aa31fa0369f3bd66275caa1a8c0075e52941aeb08b318aafec6d5c78e21530f17ae2159152c92501000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000002091dc8bcc23336f73bc20b4a31e48585e2fa06e3922b3468e8fc11b6488de132600000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000",
+            "hash": "0x3ee6c15b7ec0f6f7199b03f2e19323b58bd88ad1e90741bccc14b89d25547505",
+            "proofBodyHash": "0x826947f9673f2e587cb2b1ebac930fe4243f6bbd79e95a6353b734543aad4400",
+            "proofNonce": 6,
+            "proposerIsLeft": false
+           },
+           "frameHanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000041628edcb344032d5dabd2d2434389431279df35c056ca19f3a75eef2e9f6e33a154e3f3f7afd4cc2d50f7f2ad72152eb589c9d6606c6ba2a25fa89cc47141b57f01000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000002091dc8bcc23336f73bc20b4a31e48585e2fa06e3922b3468e8fc11b6488de132600000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000",
+           "frameHash": "0xc77ea097b309879f6e13ca844f6d5ec80741885b17521e1134e944c33c73779f",
+           "height": 6
+          },
+          "disputeConfig": {
+           "leftResponseSeconds": 10,
+           "rightResponseSeconds": 10
+          },
+          "domain": {
+           "chainId": 2,
+           "depositoryAddress": "0x1313131313131313131313131313131313131313"
+          },
+          "fromEntityId": "0x91dc8bcc23336f73bc20b4a31e48585e2fa06e3922b3468e8fc11b6488de1326",
+          "kind": "ack",
+          "toEntityId": "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+          "watchSeed": "0xfb5010571d55f6b23a378b4ab4fdb26fecbd8a975f59f1361657f99671ae032c"
+         },
+         "type": "accountInput"
+        }
+       ],
+       "from": "0x969e55bd3399cb9f7dc3328eed4ab29b7321b539",
+       "runtimeId": "0x5b5b63aeb48b594353ecb42f52176d4810681602",
+       "signerId": "0x0c7f757d7906b60ea936a20e85203048509f209e",
+       "sourceRuntimeFrame": {
+        "height": 7,
+        "timestamp": 10000
+       }
+      },
+      {
+       "atomicCrossJurisdictionPair": {
+        "pairKey": "ack\u0000open\u0000dd\u00000xa012c57e2f0fd7c105ce70bd1eb65837bec955bd9d51e4f3c1359e7fa57fff59",
+        "phase": "ack"
+       },
+       "entityId": "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f",
+       "entityTxs": [
+        {
+         "data": {
+          "ack": {
+           "disputeHanko": {
+            "hanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000041c06beba69c24af3793475b9b7ba581a9d437073845f34446251f74b3c1248e2015da89f76bba067389b1a30d0cdbe42bb5f897281e074b59ce5674dfd23549440000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000200d97899fecae15447f48bef8ba8e195f2e7a19f62cf61d7ecc73df08d95bd6ce00000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000",
+            "hash": "0xfe85811521535d7eb6cc4f1757dc90cc704bfa458942f22deb5bf4135b1fed2e",
+            "proofBodyHash": "0x6b2e004cc7d9842d4c56ad3fd0eefbc8d5ff9df3b078efa636f93e21fce75d73",
+            "proofNonce": 5,
+            "proposerIsLeft": false
+           },
+           "frameHanko": "0x0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000a0000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000002c000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000041211e9f73672a96e5617e2fbb74c9c9c16c7aa66782a5e7e675494deb696bb68c2cb655f2ce0c363bc614507e46faeb873fd53e46266ed2970af089c1684c63ac0100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000200d97899fecae15447f48bef8ba8e195f2e7a19f62cf61d7ecc73df08d95bd6ce00000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000",
+           "frameHash": "0x1e21f5f65721fcd0c2cc4e7e29e8ae39c3bb49076692e8264afc71d777246852",
+           "height": 5
+          },
+          "disputeConfig": {
+           "leftResponseSeconds": 10,
+           "rightResponseSeconds": 10
+          },
+          "domain": {
+           "chainId": 1,
+           "depositoryAddress": "0x1111111111111111111111111111111111111111"
+          },
+          "fromEntityId": "0x0d97899fecae15447f48bef8ba8e195f2e7a19f62cf61d7ecc73df08d95bd6ce",
+          "kind": "ack",
+          "toEntityId": "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f",
+          "watchSeed": "0xaba1e259586c416c9eff96b2d97f5a2085ab43a85e0bb8ef2cd7aaa9c4d58bcd"
+         },
+         "type": "accountInput"
+        }
+       ],
+       "from": "0x969e55bd3399cb9f7dc3328eed4ab29b7321b539",
+       "runtimeId": "0x5b5b63aeb48b594353ecb42f52176d4810681602",
+       "signerId": "0x6ef597ab49cac42807064e371be4a2c2bdc9b53c",
+       "sourceRuntimeFrame": {
+        "height": 7,
+        "timestamp": 10000
+       }
+      }
+     ],
+     "writtenAccounts": [
+      [
+       "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+       "0x91dc8bcc23336f73bc20b4a31e48585e2fa06e3922b3468e8fc11b6488de1326"
+      ],
+      [
+       "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f",
+       "0x0d97899fecae15447f48bef8ba8e195f2e7a19f62cf61d7ecc73df08d95bd6ce"
+      ]
+     ]
+    }
+   ],
+   "name": "a sibling hears a setup and a fill of one frame",
+   "setup": {
+    "initial": {
+     "hub": {
+      "canonicalRuntimeStateHash": "0xb051890ecec2375c38d8e1521a0c25cf3960900371fa37cf43f027b30aec58c5",
+      "entities": [
+       {
+        "accounts": [
+         {
+          "chainId": 1,
+          "clauseEvaluatorAddress": "0x9999999999999999999999999999999999999999",
+          "counterpartyEntityId": "0x0d97899fecae15447f48bef8ba8e195f2e7a19f62cf61d7ecc73df08d95bd6ce",
+          "depositoryAddress": "0x1111111111111111111111111111111111111111",
+          "entityLeaf": "0x9b1b790ce3dfc4b19ecbb12ea316ec8eab8d778626803fb46ccbbeb41e1942e3",
+          "root": "0x36255434a48781143a38602d9a7ccd501adc5edf15edbe7d7870f8082b08bfa6",
+          "watchSeed": "0xaba1e259586c416c9eff96b2d97f5a2085ab43a85e0bb8ef2cd7aaa9c4d58bcd"
+         }
+        ],
+        "accountsRoot": "0x358855027c804fab68b9f05f66bcaa3b2bc341f155bb124eb47570d1f9bbe567",
+        "crossJurisdictionAuthorizations": [],
+        "crossJurisdictionSwaps": [],
+        "entityEncryptionPublicKey": "0xe24fe7bc1313940f65a28e0dc71b2ff82c609d1d870dc8ef414e9513f16cc65d",
+        "entityId": "0x7be669ea344e3b94e3e5f216fcc1fa568bbfdddd99982c17f18322627bcb099f",
+        "entityRoot": "0x793b6a7eb2c6e6198e4503ff90ee1c78f9a9411b99814e49abe7b9dbdea6e4db",
+        "isHub": true,
+        "jurisdiction": {
+         "address": "rpc://Net0",
+         "blockTimeMs": 1000,
+         "chainId": 1,
+         "depositoryAddress": "0x1111111111111111111111111111111111111111",
+         "entityRegistryAddress": "0x1212121212121212121212121212121212121212",
+         "name": "Net0"
+        },
+        "label": "hub-0",
+        "sectionDigests": [
+         {
+          "digest": "0x852fbeb9bcf787b33d55f6a94783f452ae828e7b51b63af01f27c49ab36f4310",
+          "field": "accounts"
+         },
+         {
+          "digest": "0x01905b46681b33eb4118e96dec301f971f6452093eb03201e23ff04ac1c2a9f3",
+          "field": "config"
+         },
+         {
+          "digest": "0x5e65d3813e8e3d52d7c18b0d27f1c8e6cd0ab26b12c4ac64e1440a6fed7906da",
+          "field": "crontabState"
+         },
+         {
+          "digest": "0xc08654373fee96202b643a4796daec66720ea1054d35e96c2d6cc344aa848758",
+          "field": "crossJurisdictionSwaps"
+         },
+         {
+          "digest": "0xb19f172e90f5ade9cefa440a9c89ce1fd73668c0bb013356282bbeb3c78d779c",
+          "field": "entityEncryptionPublicKey"
+         },
+         {
+          "digest": "0xea67c2538a23b3bcf572934aa21da90ac80b3a820bc2d0e18e56fe21d197be30",
+          "field": "entityId"
+         },
+         {
+          "digest": "0x6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d",
+          "field": "height"
+         },
+         {
+          "digest": "0x6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d",
+          "field": "lastFinalizedJHeight"
+         },
+         {
+          "digest": "0x76be8b528d0075f7aae98d6fa57a6d3c83ae480a8469e668d7b0af968995ac71",
+          "field": "nonces"
+         },
+         {
+          "digest": "0x102e542f25cf8b52ee024185deb49b2d140bc3033ffc1dd798e94faf771585e4",
+          "field": "paybook"
+         },
+         {
+          "digest": "0xdb21b2bc740a30e90a9c6752c74d85369d4e74760582c19f112da48c128a367a",
+          "field": "profile"
+         },
+         {
+          "digest": "0x76be8b528d0075f7aae98d6fa57a6d3c83ae480a8469e668d7b0af968995ac71",
+          "field": "proposals"
+         },
+         {
+          "digest": "0x76be8b528d0075f7aae98d6fa57a6d3c83ae480a8469e668d7b0af968995ac71",
+          "field": "reserves"
+         },
+         {
+          "digest": "0x9e076ceaf246b6003d9c2680a2b4cf0bffd069805902b0b5edeebf49039fe4bd",
+          "field": "swapTradingPairs"
+         },
+         {
+          "digest": "0x24d8d2f50d118c35b885179a875d7c945e47fb2db3860d8284f5456b70410246",
+          "field": "timestamp"
+         }
+        ],
+        "signerId": "0x6ef597ab49cac42807064e371be4a2c2bdc9b53c",
+        "timestamp": 1000
+       },
+       {
+        "accounts": [
+         {
+          "chainId": 2,
+          "clauseEvaluatorAddress": "0x9999999999999999999999999999999999999999",
+          "counterpartyEntityId": "0x91dc8bcc23336f73bc20b4a31e48585e2fa06e3922b3468e8fc11b6488de1326",
+          "depositoryAddress": "0x1313131313131313131313131313131313131313",
+          "entityLeaf": "0x438491f07f6d9a401f5247dbe00967af8240a9016b941a1c99cc5ff63d7ab8f9",
+          "root": "0xa5b7f1c426dc3ee773f156de8e3c081c4d488ffc0f98605b1a0abda608a3801b",
+          "watchSeed": "0xfb5010571d55f6b23a378b4ab4fdb26fecbd8a975f59f1361657f99671ae032c"
+         }
+        ],
+        "accountsRoot": "0x384fdd4ac93c7358f8aa29c075ca7f776b59bcd36c2c26ae323a670fd24cf779",
+        "crossJurisdictionAuthorizations": [],
+        "crossJurisdictionSwaps": [],
+        "entityEncryptionPublicKey": "0xc4331c8e138f696f11aa6dd99ceedde3485c71ec3aef05527aa8bb13dfc08a13",
+        "entityId": "0xd6d5a553297346b947551f62bbd2eaf9b565f7513e43a494d14ad2e41e0a0337",
+        "entityRoot": "0xf8d3b4955beef112ec28feca90b2cc596886c9440ea71fcdf2629bb0ccdc9684",
+        "isHub": true,
+        "jurisdiction": {
+         "address": "rpc://Net1",
+         "blockTimeMs": 1000,
+         "chainId": 2,
+         "depositoryAddress": "0x1313131313131313131313131313131313131313",
+         "entityRegistryAddress": "0x1414141414141414141414141414141414141414",
+         "name": "Net1"
+        },
+        "label": "hub-1",
+        "sectionDigests": [
+         {
+          "digest": "0x50a9f9812380934103b0a8b6771f8d23fccf4d566489dbdbfb3785b6d5aafcca",
+          "field": "accounts"
+         },
+         {
+          "digest": "0xe11e977297a065bdcca371fbdb864e9347e50751f29ed79c1e2c5928a68474aa",
+          "field": "config"
+         },
+         {
+          "digest": "0x5e65d3813e8e3d52d7c18b0d27f1c8e6cd0ab26b12c4ac64e1440a6fed7906da",
+          "field": "crontabState"
+         },
+         {
+          "digest": "0xc08654373fee96202b643a4796daec66720ea1054d35e96c2d6cc344aa848758",
+          "field": "crossJurisdictionSwaps"
+         },
+         {
+          "digest": "0x67eee83a5289b4e41278edfd3615a73c37092d5c8de21dc8fb36645c6aca87f0",
+          "field": "entityEncryptionPublicKey"
+         },
+         {
+          "digest": "0x7555a402637ea397f70a37a6942c975290d50976318d56b8e0c9a6c1c0ebf98e",
+          "field": "entityId"
+         },
+         {
+          "digest": "0x6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d",
+          "field": "height"
+         },
+         {
+          "digest": "0x6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d",
+          "field": "lastFinalizedJHeight"
+         },
+         {
+          "digest": "0x76be8b528d0075f7aae98d6fa57a6d3c83ae480a8469e668d7b0af968995ac71",
+          "field": "nonces"
+         },
+         {
+          "digest": "0x102e542f25cf8b52ee024185deb49b2d140bc3033ffc1dd798e94faf771585e4",
+          "field": "paybook"
+         },
+         {
+          "digest": "0xdb21b2bc740a30e90a9c6752c74d85369d4e74760582c19f112da48c128a367a",
+          "field": "profile"
+         },
+         {
+          "digest": "0x76be8b528d0075f7aae98d6fa57a6d3c83ae480a8469e668d7b0af968995ac71",
+          "field": "proposals"
+         },
+         {
+          "digest": "0x76be8b528d0075f7aae98d6fa57a6d3c83ae480a8469e668d7b0af968995ac71",
+          "field": "reserves"
+         },
+         {
+          "digest": "0x9e076ceaf246b6003d9c2680a2b4cf0bffd069805902b0b5edeebf49039fe4bd",
+          "field": "swapTradingPairs"
+         },
+         {
+          "digest": "0x24d8d2f50d118c35b885179a875d7c945e47fb2db3860d8284f5456b70410246",
+          "field": "timestamp"
+         }
+        ],
+        "signerId": "0x0c7f757d7906b60ea936a20e85203048509f209e",
+        "timestamp": 1000
+       }
+      ]
+     }
+    },
+    "seed": "rt1",
+    "timestamp": 10000
+   }
   }
  ],
  "schema": "xln.cross-j-mesh.v1"

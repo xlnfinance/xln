@@ -88,3 +88,8 @@ fn a_setup_frame_writes_no_account_that_waits() {
 fn a_waiting_order_opens_beside_an_account_input() {
     run("a waiting order opens although only an Account input comes");
 }
+
+#[test]
+fn a_sibling_hears_a_setup_and_a_fill_of_one_frame() {
+    run("a sibling hears a setup and a fill of one frame");
+}
