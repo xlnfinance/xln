@@ -265,6 +265,7 @@
       "criticality": "critical",
       "structuralDebt": 4,
       "sourceGlobs": [
+        "core/node/api/disputes/**/*.ts",
         "core/node/api/public/**/*.ts",
         "core/presentation/**/*.ts"
       ],
