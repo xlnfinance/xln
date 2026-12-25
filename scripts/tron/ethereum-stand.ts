@@ -5,6 +5,7 @@ import { keccak256 } from 'ethers';
 import { createJAdapter, createXlnJsonRpcProvider } from '../../core/jurisdiction/adapter';
 import { readStandLockHolder, standLockCapacity, standLockRoot } from '../../tools/stand-lock';
 import { safeStringify } from '../../core/protocol/serialization';
+import { endWithParent } from '../../core/support/process/owned-chain';
 
 const token = process.env['XLN_STAND_LOCK_TOKEN'];
 assert(token && Array.from({ length: standLockCapacity() }, (_, slot) =>
@@ -22,10 +23,11 @@ const rpcUrl = 'http://127.0.0.1:18546';
 const provider = createXlnJsonRpcProvider(rpcUrl, 31337);
 const node = Bun.spawn(['anvil', '--host', '127.0.0.1', '--port', '18546', '--chain-id', '31337',
   '--mixed-mining', '--block-time', '1', '--block-gas-limit', '60000000',
-  '--state', `${path}/state.json`, '--preserve-historical-states', '--quiet',
+  '--state', `${path}/state.json`, '--cache-path', path, '--preserve-historical-states', '--quiet',
   '--disable-default-create2-deployer'], {
   cwd: path, stdout: Bun.file(`${path}/node.stdout.log`), stderr: Bun.file(`${path}/node.stderr.log`),
 });
+endWithParent(node);
 let stopped = false;
 void node.exited.then(() => { stopped = true; });
 try {

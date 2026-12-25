@@ -1,9 +1,12 @@
+import type { ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { ethers } from 'ethers';
 import { createXlnJsonRpcProvider, DEFAULT_PRIVATE_KEY } from '../../../jurisdiction/adapter/kernel/factory';
 import { createRpcChainIo } from '../../../jurisdiction/adapter/rpc/rpc-chain-io';
+import { spawnChain } from '../../../support/process/owned-chain';
 
-let anvil: Bun.Subprocess;
+let anvil: ChildProcess;
 let rpcUrl: string;
 
 beforeAll(async () => {
@@ -11,9 +14,8 @@ beforeAll(async () => {
   rpcUrl = `http://127.0.0.1:${reservation.port}`;
   const port = reservation.port;
   await reservation.stop(true);
-  anvil = Bun.spawn(['anvil', '--host', '127.0.0.1', '--port', String(port), '--quiet'], {
-    stdout: 'ignore',
-    stderr: 'inherit',
+  anvil = spawnChain(['--host', '127.0.0.1', '--port', String(port), '--quiet'], {
+    stdio: ['ignore', 'ignore', 'inherit'],
   });
   for (let attempt = 0; attempt < 100; attempt += 1) {
     try {
@@ -32,8 +34,9 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  const ended = once(anvil, 'exit');
   anvil.kill('SIGTERM');
-  await anvil.exited;
+  await ended;
 });
 
 test('closing waits for an in-flight real RPC read before destroying its provider', async () => {

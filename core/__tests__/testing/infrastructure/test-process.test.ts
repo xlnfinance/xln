@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { text } from 'node:stream/consumers';
@@ -102,7 +102,7 @@ test('a failing test leaves no Anvil child, even before startup returns', async 
       "import { writeFileSync } from 'node:fs';",
       `import { spawnTestProcess } from ${safeStringify(helperPath)};`,
       "test('Anvil readiness fails', async () => {",
-      `const child = spawnTestProcess('anvil', ['--host', '127.0.0.1', '--port', '0', '--state', ${safeStringify(join(root, 'state.json'))}]);`,
+      `const child = spawnTestProcess('anvil', ['--host', '127.0.0.1', '--port', '0', '--state', ${safeStringify(join(root, 'state.json'))}, '--cache-path', ${safeStringify(root)}]);`,
       'child.stderr.pipe(process.stderr);',
       // Wait for a real listening Anvil; an early bind error must not pass this regression.
       "await new Promise((resolve, reject) => { child.on('error', reject); child.on('exit', code => reject(new Error(`ANVIL_START_FAILED:${code}`))); child.stdout.on('data', chunk => { if (chunk.toString().includes('Listening on')) resolve(); }); });",
@@ -127,3 +127,34 @@ test('a failing test leaves no Anvil child, even before startup returns', async 
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('a chain ends with its parent and takes its state along, also after SIGKILL', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'xln-chain-parent-'));
+  const chainPath = resolve(import.meta.dir, '../../helpers/jurisdiction/local-chain.ts');
+  const parent = spawnTestProcess(process.execPath, ['-e', [
+    `const { startLocalChain } = await import(${safeStringify(chainPath)});`,
+    'const chain = await startLocalChain(31337);',
+    'console.log(`CHAIN=${chain.process.pid}`);',
+    'await new Promise(() => setInterval(() => {}, 1_000));',
+  ].join('\n')], { env: { ...process.env, TMPDIR: root } });
+  let chainPid = 0;
+  try {
+    chainPid = await new Promise<number>((done, reject) => {
+      let output = '';
+      parent.stdout.on('data', chunk => {
+        output += String(chunk);
+        const pid = /CHAIN=(\d+)/.exec(output)?.[1];
+        if (pid) done(Number(pid));
+      });
+      parent.once('exit', code => reject(new Error(`CHAIN_PARENT_EXITED:${code}`)));
+    });
+    expect(readdirSync(root).filter(name => name.startsWith('xln-chain-'))).toHaveLength(1);
+    parent.kill('SIGKILL');
+    await expectPidGone(chainPid);
+    for (let wait = 0; readdirSync(root).length > 0 && wait < 100; wait += 1) await Bun.sleep(20);
+    expect(readdirSync(root)).toEqual([]);
+  } finally {
+    if (chainPid) try { process.kill(chainPid, 'SIGKILL'); } catch { /* It has ended, as it should. */ }
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 30_000);

@@ -1,7 +1,6 @@
 import { deriveAnvilDevPrivateKey } from '../../../node/orchestrator/support/anvil-dev-accounts';
 import { createJAdapter } from '../../../jurisdiction/adapter/kernel/factory';
 import { expect, test } from 'bun:test';
-import { spawn } from 'node:child_process';
 import { readdirSync, statSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -30,6 +29,7 @@ import { createEmptyEnv, enqueueRuntimeInput, processRuntime } from '../../../ru
 import { setScenarioStorageEnabled } from '../../../scenarios/harness/helpers';
 import { stopProcess, type ManagedChildProcess } from '../../../scripts/e2e/harness/e2e-managed-process';
 import { reservePort } from '../../helpers/process/free-port';
+import { spawnChain } from '../../../support/process/owned-chain';
 
 const CHAIN_ID = 31_337;
 const CHAIN_ID_2 = 31_338;
@@ -186,8 +186,7 @@ const waitForRpc = async (rpcUrl: string, chainId = CHAIN_ID): Promise<void> => 
   throw new Error(`PRIMARY_RPC_TEST_NOT_READY:${lastError}`);
 };
 
-const startAnvil = (port: number, chainId: number, root: string, stateFile: string): ManagedChildProcess => spawn(
-  'anvil',
+const startAnvil = (port: number, chainId: number, root: string, stateFile: string): ManagedChildProcess => spawnChain(
   [
     '--host', '127.0.0.1', '--port', String(port), '--chain-id', String(chainId),
     '--block-gas-limit', '60000000', '--prune-history', '256', '--silent',

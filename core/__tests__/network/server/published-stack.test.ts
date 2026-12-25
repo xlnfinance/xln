@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { spawn, type ChildProcess } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { closeSync, fstatSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -12,6 +12,7 @@ import { createJAdapter, createXlnJsonRpcProvider, type JAdapter } from '../../.
 import { DEFAULT_PRIVATE_KEY } from '../../../jurisdiction/adapter/kernel/factory';
 import { assertPublishedChain, assertPublishedContractStack } from '../../../node/api/server/rpc/stack-probe';
 import { reservePort } from '../../helpers/process/free-port';
+import { spawnChain } from '../../../support/process/owned-chain';
 
 const REPOSITORY = resolve(import.meta.dir, '../../../..');
 const template = await Bun.file(join(REPOSITORY, 'packages/npm/xlnfinance/config/jurisdictions.json')).json();
@@ -24,7 +25,7 @@ let operator: JAdapter;
 beforeAll(async () => {
   const port = await reservePort();
   rpcUrl = `http://127.0.0.1:${port}`;
-  anvil = spawn('anvil', ['--host', '127.0.0.1', '--port', String(port), '--chain-id', '31337', '--block-gas-limit', '60000000', '--silent'],
+  anvil = spawnChain(['--host', '127.0.0.1', '--port', String(port), '--chain-id', '31337', '--block-gas-limit', '60000000', '--silent'],
     { stdio: 'ignore' });
   const provider = createXlnJsonRpcProvider(rpcUrl);
   for (let attempt = 0; attempt < 100; attempt += 1) {

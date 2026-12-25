@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { spawn, type ChildProcess } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { ethers, getIndexedAccountPath, HDNodeWallet, Mnemonic } from 'ethers';
 
 import { deriveSignerKeySync } from '../../../account/crypto';
@@ -9,6 +9,7 @@ import { createJAdapter } from '../../../jurisdiction/adapter';
 import { verifyGetProofResponse, type GetProofResponse } from '../../../jurisdiction/adapter/rpc/state-anchor/rpc-state-proof';
 import type { JAdapter } from '../../../jurisdiction/adapter/types';
 import { reservePort } from '../../helpers/process/free-port';
+import { spawnChain } from '../../../support/process/owned-chain';
 
 const FAUCET_TARGET = ethers.parseEther('1');
 const anvilDevKey = (index: number): string =>
@@ -43,7 +44,7 @@ const expectProofMatchesHeader = async (address: string, height: number): Promis
 beforeAll(async () => {
   const port = await reservePort();
   // Production Anvil flags (scripts/operations/start-anvil.sh).
-  anvil = spawn('anvil', [
+  anvil = spawnChain([
     '--host', '127.0.0.1', '--port', String(port), '--chain-id', '31337', '--silent',
     '--mixed-mining', '--block-time', '10', '--prune-history', '128',
   ], { stdio: 'ignore' });

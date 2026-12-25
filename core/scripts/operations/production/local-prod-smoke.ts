@@ -85,6 +85,7 @@ import {
   decodeRuntimeManifestEntries,
   type LoadFrame,
 } from '../hlt/boundary/worker-boundary';
+import { endWithParent } from '../../../support/process/owned-chain';
 
 type ManagedProcess = {
   name: string;
@@ -625,6 +626,7 @@ const startManaged = (
     stdio: ['ignore', out, out],
   });
   closeSync(out);
+  endWithParent(proc, { group: true });
   const managed = { name, proc, command, args: [...args], env: { ...env } };
   children.push(managed);
   return managed;

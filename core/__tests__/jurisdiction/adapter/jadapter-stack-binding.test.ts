@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -30,6 +30,7 @@ import { getLiveJAdapter } from '../../../runtime/j-submit/live-jadapters';
 import { buildReplayVerifiableRuntimePostStateView } from '../../../node/storage/wal/snapshot';
 import { computeRuntimePostStateComponentDigests } from '../../../node/storage/hashes';
 import { reservePort } from '../../helpers/process/free-port';
+import { spawnChain } from '../../../support/process/owned-chain';
 
 const CHAIN_ID = 31_337;
 
@@ -61,7 +62,7 @@ const startAnvil = async (): Promise<ManagedAnvil> => {
   const port = await reservePort();
   const tmpRoot = await mkdtemp(join(tmpdir(), 'xln-j-stack-binding-'));
   const managed: ManagedAnvil = {
-    child: spawn('anvil', [
+    child: spawnChain([
       '--host', '127.0.0.1',
       '--port', String(port),
       '--chain-id', String(CHAIN_ID),

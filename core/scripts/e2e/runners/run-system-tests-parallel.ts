@@ -14,6 +14,7 @@
 
 import { assertCheckEnvironment } from '../../../../tools/checks/check-environment';
 import { spawn, type ChildProcessByStdio } from 'node:child_process';
+import { spawnChain } from '../../../support/process/owned-chain';
 import { mkdirSync, createWriteStream, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { Readable } from 'node:stream';
@@ -163,8 +164,7 @@ function spawnAnvil(
   stream: boolean,
   prefix: string,
 ): PipedChildProcess {
-  const proc = spawn(
-    anvilBin,
+  const proc = spawnChain(
     [
       '--host',
       '127.0.0.1',
@@ -183,6 +183,7 @@ function spawnAnvil(
       stdio: ['ignore', 'pipe', 'pipe'],
       env: sanitizeChildProcessEnv(process.env),
     },
+    anvilBin,
   );
 
   proc.stdout.on('data', chunk => {

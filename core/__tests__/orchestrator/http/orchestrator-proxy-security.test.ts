@@ -1,3 +1,4 @@
+import { once } from 'node:events';
 import { describe, expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -6,14 +7,15 @@ import { HDNodeWallet, JsonRpcProvider, Mnemonic, Wallet, getIndexedAccountPath,
 import { createOrchestratorProxyHandlers } from '../../../node/orchestrator/proxy';
 import { safeStringify } from '../../../protocol/serialization';
 import { reservePort } from '../../helpers/process/free-port';
+import { spawnChain } from '../../../support/process/owned-chain';
 
 /** One real node behind the public bridge, so signature, nonce and chain stay its checks. */
 const withAnvil = async (run: (rpcUrl: string) => Promise<void>): Promise<void> => {
   const port = await reservePort();
   const rpcUrl = `http://127.0.0.1:${port}`;
   const root = await mkdtemp(join(tmpdir(), 'xln-rpc-bridge-'));
-  const child = Bun.spawn(['anvil', '--host', '127.0.0.1', '--port', String(port), '--chain-id', '31337'], {
-    stdout: 'ignore', stderr: 'ignore', env: { ...process.env, TMPDIR: root },
+  const child = spawnChain(['--host', '127.0.0.1', '--port', String(port), '--chain-id', '31337'], {
+    stdio: 'ignore', env: { ...process.env, TMPDIR: root },
   });
   try {
     const provider = new JsonRpcProvider(rpcUrl, 31_337, { staticNetwork: true });
@@ -26,8 +28,9 @@ const withAnvil = async (run: (rpcUrl: string) => Promise<void>): Promise<void> 
     provider.destroy();
     await run(rpcUrl);
   } finally {
+    const ended = once(child, 'exit');
     child.kill('SIGTERM');
-    await child.exited;
+    await ended;
     await rm(root, { recursive: true, force: true });
   }
 };

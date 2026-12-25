@@ -9,6 +9,7 @@ import { HDNodeWallet, keccak256, Wallet } from 'ethers';
 import { safeStringify } from '../../../protocol/serialization';
 import { stopProcess, type ManagedChildProcess } from '../../../scripts/e2e/harness/e2e-managed-process';
 import { acquireLocalTestPortLease } from '../../../scripts/e2e/harness/local-test-port-lease';
+import { spawnChain } from '../../../support/process/owned-chain';
 
 const CORE_ROOT = join(import.meta.dir, '../../..');
 const REPO_ROOT = join(CORE_ROOT, '..');
@@ -33,7 +34,7 @@ const rpcCall = async (rpcUrl: string, method: string, params: unknown[] = []): 
 
 // Same persistence flags as scripts/operations/start-anvil.sh.
 const startAnvil = async (port: number, root: string): Promise<ManagedChildProcess> => {
-  const child = spawn('anvil', [
+  const child = spawnChain([
     '--host', '127.0.0.1', '--port', String(port), '--chain-id', '31337', '--silent',
     '--block-gas-limit', '60000000', '--prune-history', '128',
     '--state', join(root, 'anvil-state.json'), '--state-interval', '60', NO_CREATE2_INJECTION,
@@ -160,6 +161,9 @@ test('a chain reset with anvil_reset reloads from --state without gaining the CR
   });
 });
 
+const testSources = (dir: string): string[] =>
+  readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter(name => name.endsWith('.ts')).map(name => join(dir, name));
+
 const listSources = (dir: string): string[] =>
   readdirSync(dir).flatMap(name => {
     const path = join(dir, name);
@@ -168,7 +172,7 @@ const listSources = (dir: string): string[] =>
     return /\.(ts|sh)$/.test(name) ? [path] : [];
   });
 
-const ANVIL_SPAWN = /spawn\(\s*(?:\[\s*)?(?:['"]anvil['"]|(?:args\.)?anvilBin)\s*,|\banvil --(?:host|port|silent|quiet)\b/;
+const ANVIL_SPAWN = /spawnChain\(\s*\[|spawn\(\s*(?:\[\s*)?(?:['"]anvil['"]|(?:args\.)?anvilBin)\s*,|\banvil --(?:host|port|silent|quiet)\b/;
 
 test('every non-test Anvil start disables CREATE2 deployer injection', () => {
   const spawners = [
@@ -196,6 +200,15 @@ test('every non-test Anvil start disables CREATE2 deployer injection', () => {
     const starts = source.split(ANVIL_SPAWN).length - 1;
     expect({ path, flags: source.split(NO_CREATE2_INJECTION).length - 1 >= starts }).toEqual({ path, flags: true });
   }
+});
+
+test('every chain of a test or a stand ends with its parent and keeps its state in its own folder', () => {
+  const starts = (path: string): string[] => readFileSync(path, 'utf8').split(/\bspawn(?:TestProcess)?\(\s*\[?\s*(?=['"]anvil['"],|\[?anvil,)/).slice(1);
+  const loose = [
+    ...testSources(join(CORE_ROOT, '__tests__')),
+    ...[CORE_ROOT, ...['scripts', 'cli', 'tools', 'jurisdictions/scripts', 'tests'].map(dir => join(REPO_ROOT, dir))].flatMap(listSources),
+  ].filter(path => starts(path).some(start => !start.slice(0, 700).includes('--cache-path')));
+  expect(loose.map(path => relative(REPO_ROOT, path))).toEqual([]);
 });
 
 test('a chain with its own mnemonic gives the public test accounts nothing and listens on loopback only', async () => {

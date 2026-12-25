@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { createServer } from 'node:net';
 import { MaxUint256, type ContractTransactionResponse, type JsonRpcProvider, type Overrides } from 'ethers';
 
@@ -9,6 +9,7 @@ import { getJurisdictionStackId } from '../../../jurisdiction/machine/jurisdicti
 import type { HashLadderReveal } from '../../../protocol/htlc/hash-ladder';
 import { ladderHashForPull, revealWitness } from '../../../protocol/htlc/registry-slot';
 import type { CrossJurisdictionPullLeg } from '../../../types/cross-jurisdiction';
+import { spawnChain } from '../../../support/process/owned-chain';
 
 /** What both legs of a swap share. */
 type Ladder = Pick<CrossJurisdictionPullLeg, 'fullHash' | 'partialRoot'>;
@@ -42,7 +43,7 @@ export const until = async (label: string, done: () => Promise<boolean>, timeout
 export const startRevealChain = async (chainId: number, temporaryRoot: string): Promise<RevealChain> => {
   const port = await freePort();
   const rpcUrl = `http://127.0.0.1:${port}`;
-  const child = spawn('anvil', [
+  const child = spawnChain([
     '--host', '127.0.0.1', '--port', String(port), '--chain-id', String(chainId), '--block-gas-limit', '60000000',
   ], { stdio: 'ignore', env: { ...process.env, TMPDIR: temporaryRoot } });
   const provider = createXlnJsonRpcProvider(rpcUrl, chainId);

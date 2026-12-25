@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -41,6 +41,7 @@ import type { JAdapter } from '../../../jurisdiction/adapter/types';
 import type { JReplica } from '../../../types/jurisdiction-runtime';
 import { canonicalEntitySeed } from '../../../runtime/registration/entity-creation';
 import { reservePort } from '../../helpers/process/free-port';
+import { spawnChain } from '../../../support/process/owned-chain';
 
 const CHAIN_ID = 31_337;
 
@@ -55,7 +56,7 @@ const startAnvil = async (): Promise<ManagedAnvil> => {
   const port = await reservePort();
   const root = await mkdtemp(join(tmpdir(), 'xln-numbered-registration-rpc-'));
   const managed: ManagedAnvil = {
-    child: spawn('anvil', [
+    child: spawnChain([
       '--host', '127.0.0.1',
       '--port', String(port),
       '--chain-id', String(CHAIN_ID),

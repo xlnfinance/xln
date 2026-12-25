@@ -184,10 +184,10 @@ const startManagedAnvil = async (rpcUrl: string, chainId: number): Promise<void>
   if (existing && existing.exitCode === null) return;
   await stopManagedScenarioAnvil(3_000, rpcUrl);
   console.warn(`[Boot] RPC ${rpcUrl} unavailable, auto-starting local anvil (chainId=${chainId}, port=${port})`);
-  const { spawn } = await import('node:child_process');
+  const { spawnChain } = await import('../../support/process/owned-chain');
   // Keep scenario auto-start aligned with the E2E/dev stack. If this diverges,
   // scenarios can fail on contract deployment while the rest of the system passes.
-  const child = spawn('anvil', [
+  const child = spawnChain([
     '--host', '127.0.0.1',
     '--port', String(port),
     '--chain-id', String(chainId),

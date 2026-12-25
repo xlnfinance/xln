@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { safeStringify } from '../../../protocol/serialization';
+import { endWithParent } from '../../../support/process/owned-chain';
 import { acquireLocalTestPortLease, LOCAL_TEST_STACK_BASES } from '../../../scripts/e2e/harness/local-test-port-lease';
 
 const repo = resolve(import.meta.dir, '../../../..');
@@ -173,12 +174,15 @@ test('launcher shutdown preserves Anvil code and the exact mined block across re
         '--no-mining',
         '--state',
         state,
+        '--cache-path',
+        data,
       ],
       {
         stdout: Bun.file(join(data, 'restored.log')),
         stderr: Bun.file(join(data, 'restored-error.log')),
       },
     );
+    endWithParent(restored);
     await waitReady(async () => (await rpc(port, 'eth_chainId')) === '0x7a69', 'restored-chain', 5_000);
     expect(await rpc(port, 'eth_getCode', [address, 'latest'])).toBe(code);
     const after = await rpc(port, 'eth_getBlockByNumber', [before.number, false]);

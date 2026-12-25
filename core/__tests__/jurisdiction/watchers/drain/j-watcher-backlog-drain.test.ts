@@ -111,6 +111,8 @@ const startAnvil = async (): Promise<ManagedAnvil> => {
       '--silent',
       '--state',
       join(tmpRoot, 'state.json'),
+      '--cache-path',
+      tmpRoot,
     ],
     { env: { ...process.env, TMPDIR: tmpRoot } },
   );

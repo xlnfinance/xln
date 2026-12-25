@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -20,6 +20,7 @@ import { computeBatchHankoHash, createEmptyBatch, encodeJBatch } from '../../../
 import { createSettlementHashWithNonce } from '../../../../protocol/dispute/proof-builder';
 import { createEmptyEnv } from '../../../../runtime';
 import { reservePort } from '../../../helpers/process/free-port';
+import { spawnChain } from '../../../../support/process/owned-chain';
 
 const CHAIN_A = 31_337;
 const CHAIN_B = 31_338;
@@ -62,7 +63,7 @@ const startAnvil = async (chainId: number): Promise<ManagedAnvil> => {
   const port = await reservePort();
   const rpcUrl = `http://127.0.0.1:${port}`;
   const tmpRoot = await mkdtemp(join(tmpdir(), `xln-hanko-domain-${chainId}-`));
-  const child = spawn('anvil', [
+  const child = spawnChain([
     '--host', '127.0.0.1',
     '--port', String(port),
     '--chain-id', String(chainId),

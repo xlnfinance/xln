@@ -1,11 +1,12 @@
 import { expect, test } from 'bun:test';
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 import { createXlnJsonRpcProvider } from '../../../../jurisdiction/adapter';
 import { reservePort } from '../../../helpers/process/free-port';
+import { spawnChain } from '../../../../support/process/owned-chain';
 
 const CHAIN_ID = 31_337;
 const fixture = join(import.meta.dir, '../../../fixtures/jurisdiction/j-submit-real-rpc-crash-child.ts');
@@ -70,7 +71,7 @@ const startAnvil = async (): Promise<ManagedAnvil> => {
   const port = await reservePort();
   const root = await mkdtemp(join(tmpdir(), 'xln-j-submit-real-rpc-anvil-'));
   const managed: ManagedAnvil = {
-    child: spawn('anvil', [
+    child: spawnChain([
       '--host', '127.0.0.1',
       '--port', String(port),
       '--chain-id', String(CHAIN_ID),

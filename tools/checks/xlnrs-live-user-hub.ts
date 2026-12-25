@@ -25,6 +25,7 @@ import { buildRustNodeGenesisConfig } from '../../core/node/orchestrator/process
 import { safeStringify } from '../../core/protocol/serialization';
 import { canonicalEntitySeed } from '../../core/runtime/registration/entity-creation';
 import { deriveEntityEncryptionPrivateKey } from '../../core/runtime/registration/entity-creation/crypto';
+import { endWithParent } from '../../core/support/process/owned-chain';
 
 const host = '127.0.0.1';
 const chainId = 31337;
@@ -58,6 +59,7 @@ function spawn(command: string[], cwd: string, credentials?: object) {
     env: { TMPDIR: cwd, ...(credentials ? { XLN_CHILD_SECRET_FD: '0' } : {}) },
     stdin: credentials ? new Blob([JSON.stringify(credentials)]) : 'ignore',
   });
+  endWithParent(child);
   children.add(child);
   return child;
 }
@@ -105,7 +107,7 @@ async function deploy(root: string, port: number) {
   const anvil = Bun.which('anvil');
   assert(anvil, 'Anvil is required for the native J watcher');
   spawn([anvil, '--host', host, '--port', String(port), '--chain-id', String(chainId), '--accounts', '0',
-    '--block-gas-limit', '60000000', '--disable-default-create2-deployer', '--quiet'], root);
+    '--block-gas-limit', '60000000', '--disable-default-create2-deployer', '--quiet', '--cache-path', root], root);
   const rpc = async (method: string, params: unknown[] = []) => {
     const reply = await request<{ result?: unknown; error?: unknown }>(rpcUrl, { jsonrpc: '2.0', id: 1, method, params });
     assert(!reply.error, safeStringify(reply.error));

@@ -20,6 +20,7 @@ import {
 } from '../../core/scripts/e2e/harness/local-test-port-lease.ts';
 import { collectHltRunProvenance } from '../../core/scripts/operations/hlt/boundary/environment-manifest';
 import { stopProcessGroup } from '../../core/scripts/e2e/runners/process-group.ts';
+import { endWithParent } from '../../core/support/process/owned-chain';
 
 const repoRoot = process.cwd();
 const inheritedProcessEnv = stripLocalTestLeaseEnv(process.env);
@@ -206,6 +207,7 @@ const main = async (): Promise<void> => {
       stdio: ['ignore', out, out],
     });
     closeSync(out);
+    endWithParent(proc, { group: true });
     children.push({ name, proc });
     return proc;
   };

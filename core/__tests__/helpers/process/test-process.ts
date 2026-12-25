@@ -1,6 +1,7 @@
 import { afterEach } from 'bun:test';
 import { spawn, type SpawnOptionsWithoutStdio } from 'node:child_process';
 import { signalProcessGroup, stopProcessGroup } from '../../../scripts/e2e/runners/process-group';
+import { endWithParent } from '../../../support/process/owned-chain';
 
 const ownedPids = new Set<number>();
 
@@ -9,6 +10,7 @@ const ownedPids = new Set<number>();
 export const spawnTestProcess = (command: string, args: readonly string[], options: SpawnOptionsWithoutStdio = {}) => {
   const child = spawn(command, args, { ...options, detached: true });
   if (child.pid) ownedPids.add(child.pid);
+  endWithParent(child, { group: true });
   return child;
 };
 

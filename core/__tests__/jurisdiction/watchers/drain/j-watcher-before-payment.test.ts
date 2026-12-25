@@ -46,7 +46,7 @@ test('a wallet that slept reads the chain before it pays, next to its running lo
   const port = await reservePort();
   folder = await mkdtemp(join(tmpdir(), 'xln-before-payment-'));
   const args = ['--host', '127.0.0.1', '--port', String(port), '--chain-id', String(CHAIN_ID)];
-  const anvil = spawnTestProcess('anvil', [...args, '--block-gas-limit', '60000000', '--silent'], {
+  const anvil = spawnTestProcess('anvil', [...args, '--block-gas-limit', '60000000', '--silent', '--cache-path', folder], {
     env: { ...process.env, TMPDIR: folder },
   });
   anvil.stdout.resume();

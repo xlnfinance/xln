@@ -72,6 +72,7 @@ import {
   parseJsonStrict,
   readPlaywrightFailureReport,
 } from '../harness/e2e-failure-capsule';
+import { spawnChain } from '../../../support/process/owned-chain';
 import { cleanupTestArtifactsBeforeRun } from '../harness/test-artifact-cleanup';
 import {
   assertE2ESelectionMayStart,
@@ -1735,8 +1736,7 @@ const runShard = async (
       throwIfAborted();
 
       const anvilStart = Date.now();
-      anvil = spawn(
-        args.anvilBin,
+      anvil = spawnChain(
         [
           '--host',
           '127.0.0.1',
@@ -1758,11 +1758,11 @@ const runShard = async (
           stdio: ['ignore', 'pipe', 'pipe'],
           env: sanitizeChildProcessEnv({ ...process.env, TMPDIR: anvilTmpDir }),
         },
+        args.anvilBin,
       );
       anvil.stdout.on('data', c => log.write(`[anvil] ${c.toString()}`));
       anvil.stderr.on('data', c => log.write(`[anvil:err] ${c.toString()}`));
-      anvil2 = spawn(
-        args.anvilBin,
+      anvil2 = spawnChain(
         [
           '--host',
           '127.0.0.1',
@@ -1783,6 +1783,7 @@ const runShard = async (
           stdio: ['ignore', 'pipe', 'pipe'],
           env: sanitizeChildProcessEnv({ ...process.env, TMPDIR: anvil2TmpDir }),
         },
+        args.anvilBin,
       );
       anvil2.stdout.on('data', c => log.write(`[anvil2] ${c.toString()}`));
       anvil2.stderr.on('data', c => log.write(`[anvil2:err] ${c.toString()}`));

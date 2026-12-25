@@ -6,10 +6,12 @@
  *  - model points: the isolated StackGasModelTest logs.
  * Nothing here estimates: a failed command or an unexpected test failure aborts.
  */
+import { once } from 'node:events';
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join, relative } from 'node:path';
+import { spawnChain } from '../../../core/support/process/owned-chain';
 
 export type FunctionGas = { min: number; median: number; max: number; calls: number };
 export type GasReport = { functions: Record<string, Record<string, FunctionGas>>; deployments: Record<string, number> };
@@ -101,8 +103,8 @@ export const deploymentReceiptGas = async (
 ): Promise<Record<string, number>> => {
   const port = await freePort();
   const chainId = 31337;
-  const anvil = Bun.spawn(['anvil', '--port', String(port), '--hardfork', 'osaka', '--chain-id', String(chainId), '--silent'], {
-    stdout: 'ignore', stderr: 'inherit',
+  const anvil = spawnChain(['--port', String(port), '--hardfork', 'osaka', '--chain-id', String(chainId), '--silent'], {
+    stdio: ['ignore', 'ignore', 'inherit'],
   });
   const rpc = async <T>(method: string, params: unknown[]): Promise<T> => {
     const response = await fetch(`http://127.0.0.1:${port}`, {
@@ -135,8 +137,9 @@ export const deploymentReceiptGas = async (
     }
     return gas;
   } finally {
+    const ended = once(anvil, 'exit');
     anvil.kill();
-    await anvil.exited;
+    await ended;
   }
 };
 

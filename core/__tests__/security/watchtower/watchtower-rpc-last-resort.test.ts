@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Contract, ContractFactory, HDNodeWallet, JsonRpcProvider, Wallet, ethers } from 'ethers';
@@ -26,6 +26,7 @@ import { encodeTowerCounterDisputeRemedy, runWatchtowerSweep } from '../../../no
 import { startStandaloneWatchtowerServer, type StandaloneWatchtowerServer } from '../../../node/watchtower/standalone-server';
 import type { StoredTowerActionReceipt } from '../../../node/watchtower/store';
 import { reservePort } from '../../helpers/process/free-port';
+import { spawnChain } from '../../../support/process/owned-chain';
 
 const DEFAULT_HARDHAT_MNEMONIC = 'test test test test test test test test test test test junk';
 const DISPUTE_PROOF = 1;
@@ -129,7 +130,7 @@ const startAnvil = async (port: number, blockTimeSeconds = 0): Promise<{ child: 
   const rpcUrl = `http://127.0.0.1:${port}`;
   const anvilTmpRoot = await mkdtemp(join(tmpdir(), 'xln-watchtower-anvil-'));
   tempRoots.push(anvilTmpRoot);
-  const child = spawn('anvil', [
+  const child = spawnChain([
     '--host', '127.0.0.1',
     '--port', String(port),
     '--chain-id', '31337',

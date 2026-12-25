@@ -1,6 +1,7 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 
 import { createJAdapter, createXlnJsonRpcProvider } from '../../../jurisdiction/adapter';
+import { spawnChain } from '../../../support/process/owned-chain';
 
 type Args = {
   name: string;
@@ -108,7 +109,7 @@ const main = async (): Promise<void> => {
 
   if (args.spawnAnvil) {
     log(verbose, `[dev-anvil-stack] starting anvil on ${rpcUrl}`);
-    anvil = spawn('anvil', [
+    anvil = spawnChain([
       '--host', args.host,
       '--port', String(args.port),
       '--chain-id', String(args.chainId),

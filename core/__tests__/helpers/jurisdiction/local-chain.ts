@@ -1,6 +1,7 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 
 import { createXlnJsonRpcProvider } from '../../../jurisdiction/adapter';
+import { spawnChain } from '../../../support/process/owned-chain';
 import { reservePort } from '../process/free-port';
 
 const READY_ATTEMPTS = 100;
@@ -13,7 +14,7 @@ export const startLocalChain = async (
 ): Promise<{ process: ChildProcess; rpcUrl: string }> => {
   const port = await reservePort();
   const rpcUrl = `http://127.0.0.1:${port}`;
-  const child = spawn('anvil', [
+  const child = spawnChain([
     '--host', '127.0.0.1', '--port', String(port), '--chain-id', String(chainId),
     '--block-gas-limit', '60000000', '--silent', ...extraArgs,
   ], { stdio: 'ignore' });

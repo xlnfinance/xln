@@ -6,12 +6,13 @@
  * a temp directory shared with another live anvil.
  */
 
-import { spawn, type ChildProcess } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { createXlnJsonRpcProvider } from '../../../jurisdiction/adapter';
+import { spawnChain } from '../../../support/process/owned-chain';
 
 export type ManagedAnvil = {
   child: ChildProcess;
@@ -53,7 +54,7 @@ const waitForAnvilExit = async (child: ChildProcess, timeoutMs: number): Promise
 
 export const startAnvil = async (options: AnvilSpawnOptions): Promise<ManagedAnvil> => {
   const anvilTmpRoot = await mkdtemp(join(tmpdir(), 'xln-rpc-settlement-anvil-'));
-  const child = spawn('anvil', [
+  const child = spawnChain([
     '--host', '127.0.0.1',
     '--port', String(options.port),
     '--chain-id', String(options.chainId),

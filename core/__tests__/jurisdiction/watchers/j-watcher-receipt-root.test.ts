@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -22,6 +22,7 @@ import { createLogBloomMatcher, normalizeReceiptHash, parseReceiptHex } from '..
 import { ERC20Mock__factory } from '../../../../jurisdictions/typechain-types';
 import { sealedHeader } from '../../helpers/jurisdiction/sealed-header';
 import { reservePort } from '../../helpers/process/free-port';
+import { spawnChain } from '../../../support/process/owned-chain';
 
 const zeroBloom = `0x${'00'.repeat(256)}`;
 
@@ -91,7 +92,7 @@ let provider: ethers.JsonRpcProvider;
 beforeAll(async () => {
   const port = await reservePort();
   anvilRoot = await mkdtemp(join(tmpdir(), 'xln-receipt-root-'));
-  anvil = spawn('anvil', [
+  anvil = spawnChain([
     '--port', String(port),
     '--chain-id', '31337',
     '--silent',

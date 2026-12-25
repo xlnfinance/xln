@@ -1,3 +1,5 @@
+import type { ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { ContractFactory, JsonRpcProvider, Wallet, getBytes, keccak256 } from 'ethers';
 import { copyFile, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -9,9 +11,10 @@ import { decodeDeployJurisdictionStackRequest } from '../../jurisdiction/adapter
 import { validateJurisdictionsDataValue } from '../../jurisdiction/adapter/kernel/jurisdiction-loader';
 import { readCompilerBytecodeEvidence } from '../../jurisdiction/adapter/stack-manager/compiler-bytecode';
 import { safeStringify } from '../../protocol/serialization';
+import { spawnChain } from '../../support/process/owned-chain';
 
 const ANVIL_PRIVATE_KEY = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
-const anvilProcesses: Bun.Subprocess[] = [];
+const anvilProcesses: ChildProcess[] = [];
 
 const reservePort = async (): Promise<number> => {
   const reservation = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('reserved') });
@@ -39,14 +42,12 @@ const waitForAnvil = async (rpcUrl: string): Promise<void> => {
 };
 
 const startAnvil = async () => {
-  const anvil = Bun.which('anvil');
-  if (!anvil) throw new Error('ANVIL_BINARY_REQUIRED');
   const port = await reservePort();
   const rpcUrl = `http://127.0.0.1:${port}`;
-  const child = Bun.spawn([
-    anvil, '--host', '127.0.0.1', '--port', String(port), '--chain-id', '31337',
+  const child = spawnChain([
+    '--host', '127.0.0.1', '--port', String(port), '--chain-id', '31337',
     '--block-gas-limit', '60000000', '--silent',
-  ], { stdout: 'ignore', stderr: 'pipe' });
+  ], { stdio: 'ignore' });
   anvilProcesses.push(child);
   await waitForAnvil(rpcUrl);
   return { port, rpcUrl };
@@ -54,8 +55,9 @@ const startAnvil = async () => {
 
 afterEach(async () => {
   for (const child of anvilProcesses.splice(0)) {
+    const ended = once(child, 'exit');
     child.kill('SIGTERM');
-    await child.exited;
+    await ended;
   }
 });
 
