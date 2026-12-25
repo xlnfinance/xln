@@ -13,6 +13,22 @@
   let embedMode = $derived(
     browser && (page.url.searchParams.get('embed') === '1' || page.url.searchParams.has('e'))
   );
+  // Owner ruling (2026-12-26): retire the Svelte wallet shell in favor of unified
+  // React `/ui/`, while keeping `?observer=1`, `?locktest=1`, and `?embed=1` active
+  // until the observer Playwright specs migrate to `/ui/`.
+  let legacyToolMode = $derived(
+    embedMode ||
+      (browser &&
+        (page.url.searchParams.get('observer') === '1' ||
+          page.url.searchParams.get('locktest') === '1'))
+  );
+  let redirectingToReact = $derived(browser && !legacyToolMode);
+
+  $effect(() => {
+    if (redirectingToReact) {
+      window.location.replace(`/ui/${window.location.search}${window.location.hash}`);
+    }
+  });
 
   const WEB_BANNER_DISMISS_KEY = 'xln-web-security-banner-dismissed';
   let webBannerDismissed = $state(
@@ -38,6 +54,11 @@
 
 </script>
 
+{#if redirectingToReact}
+  <main style="padding: 32px; font-family: system-ui, sans-serif;">
+    <p>Redirecting to the Xln wallet at <a href="/ui/">/ui/</a>…</p>
+  </main>
+{:else}
 {#if !embedMode}
   {#if !webBannerDismissed}
     <aside class="svelte-web-sec-banner" aria-label="Web wallet security notice" data-testid="web-security-banner">
@@ -50,7 +71,7 @@
   {/if}
   <nav class="svelte-shell-bar" aria-label="Wallet shell switcher" data-testid="svelte-shell-bar" data-bridge-version={WALLET_RUNTIME_BRIDGE.version}>
     <a class="svelte-shell-home" href="/">xln</a>
-    <span class="svelte-shell-meta">Shared Runtime · Classic Shell (Svelte)</span>
+    <span class="svelte-shell-meta">Shared Runtime · Observer View (Legacy)</span>
     <div class="svelte-shell-actions">
       {#each WALLET_SHELLS.filter(shell => shell.framework === 'React') as shell (shell.id)}
         <a class="svelte-shell-link" href={shell.path} data-sveltekit-reload onclick={() => savePreferredWalletShell(shell.id)} data-testid={`shell-switch-${shell.id}`}>{shell.name} ↗</a>
@@ -68,6 +89,7 @@
   userMode={!embedMode && page.url.searchParams.get('observer') !== '1'}
   requestedPanelId={$appState.requestedDockPanel}
 />
+{/if}
 
 <style>
   .svelte-web-sec-banner {

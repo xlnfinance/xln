@@ -76,7 +76,7 @@
     </div>
     <div class="demo-grid">
       {#each DEMO_ACCOUNTS as account}
-        <a class="demo-account" href={`/app?demo=${encodeURIComponent(account.label)}`}>
+        <a class="demo-account" href={`/ui/?demo=${encodeURIComponent(account.label)}`}>
           <strong>{account.label}</strong>
           <span>Open disposable wallet</span>
         </a>
