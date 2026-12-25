@@ -1007,6 +1007,656 @@
         "right": "0xefea05ebb3bb7207a4a5507969dca86bcb6e4a4d97eb366a867caabdad542fc2",
         "watchSeed": "0x4f8629c622cf11d9a4d5ca8de81706cb0f09a070bce36b7ad9bc9edd78ef461e"
       },
+      "name": "collateral-requests",
+      "steps": [
+        {
+          "accountStateRoot": "0xe729f0da5677cf650021e4c406b8cb4d400e3569f78a80a69b844e2c80f41754",
+          "byLeft": true,
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "300"
+              },
+              "tokenId": 3
+            },
+            "type": "set_credit_limit"
+          }
+        },
+        {
+          "accountStateRoot": "0x2737e91827b3b7095b5595c23581d2c59ad429e4f45990b6517e46bde801ae8e",
+          "byLeft": false,
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "300"
+              },
+              "tokenId": 3
+            },
+            "type": "set_credit_limit"
+          }
+        },
+        {
+          "accountStateRoot": "0x2737e91827b3b7095b5595c23581d2c59ad429e4f45990b6517e46bde801ae8e",
+          "byLeft": true,
+          "refused": "request_collateral: hub has no committed fee policy for token 1",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "feeAmount": {
+                "__xlnType": "BigInt",
+                "value": "13"
+              },
+              "feeTokenId": 1,
+              "policyVersion": 1,
+              "tokenId": 1
+            },
+            "type": "request_collateral"
+          }
+        },
+        {
+          "accountStateRoot": "0x2737e91827b3b7095b5595c23581d2c59ad429e4f45990b6517e46bde801ae8e",
+          "byLeft": true,
+          "refused": "request_collateral: feeTokenId 3 must match tariff token 1",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "feeAmount": {
+                "__xlnType": "BigInt",
+                "value": "13"
+              },
+              "feeTokenId": 3,
+              "policyVersion": 1,
+              "tokenId": 1
+            },
+            "type": "request_collateral"
+          }
+        },
+        {
+          "accountStateRoot": "0x2737e91827b3b7095b5595c23581d2c59ad429e4f45990b6517e46bde801ae8e",
+          "byLeft": true,
+          "refused": "request_collateral: no delta for token 2",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "feeAmount": {
+                "__xlnType": "BigInt",
+                "value": "13"
+              },
+              "feeTokenId": 1,
+              "policyVersion": 1,
+              "tokenId": 2
+            },
+            "type": "request_collateral"
+          }
+        },
+        {
+          "accountStateRoot": "0x669d38fd219faeaa905ff8a51181b134084102547447b945bbc405318dd46482",
+          "byLeft": false,
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "baseFee": {
+                "__xlnType": "BigInt",
+                "value": "10"
+              },
+              "gasFee": {
+                "__xlnType": "BigInt",
+                "value": "1"
+              },
+              "liquidityFeeBps": {
+                "__xlnType": "BigInt",
+                "value": "100"
+              },
+              "policyVersion": 1,
+              "tokenId": 1
+            },
+            "type": "rebalance_policy"
+          }
+        },
+        {
+          "accountStateRoot": "0xbbc65a5bfac43bee2224c4de778ace05ac5f687a1cd437fe208b2d778096cd3f",
+          "byLeft": false,
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "baseFee": {
+                "__xlnType": "BigInt",
+                "value": "0"
+              },
+              "gasFee": {
+                "__xlnType": "BigInt",
+                "value": "0"
+              },
+              "liquidityFeeBps": {
+                "__xlnType": "BigInt",
+                "value": "0"
+              },
+              "policyVersion": 1,
+              "tokenId": 3
+            },
+            "type": "rebalance_policy"
+          }
+        },
+        {
+          "accountStateRoot": "0xbbc65a5bfac43bee2224c4de778ace05ac5f687a1cd437fe208b2d778096cd3f",
+          "byLeft": true,
+          "refused": "request_collateral: feeTokenId 3 must match tariff token 1",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "feeAmount": {
+                "__xlnType": "BigInt",
+                "value": "13"
+              },
+              "feeTokenId": 3,
+              "policyVersion": 1,
+              "tokenId": 1
+            },
+            "type": "request_collateral"
+          }
+        },
+        {
+          "accountStateRoot": "0xbbc65a5bfac43bee2224c4de778ace05ac5f687a1cd437fe208b2d778096cd3f",
+          "byLeft": true,
+          "refused": "request_collateral: feeTokenId 3 must match tariff token 1",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "feeAmount": {
+                "__xlnType": "BigInt",
+                "value": "13"
+              },
+              "feeTokenId": 3,
+              "policyVersion": 2,
+              "tokenId": 1
+            },
+            "type": "request_collateral"
+          }
+        },
+        {
+          "accountStateRoot": "0xbbc65a5bfac43bee2224c4de778ace05ac5f687a1cd437fe208b2d778096cd3f",
+          "byLeft": true,
+          "refused": "request_collateral: feeTokenId 3 must match tariff token 1",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "feeAmount": {
+                "__xlnType": "BigInt",
+                "value": "12"
+              },
+              "feeTokenId": 3,
+              "policyVersion": 1,
+              "tokenId": 1
+            },
+            "type": "request_collateral"
+          }
+        },
+        {
+          "accountStateRoot": "0xbbc65a5bfac43bee2224c4de778ace05ac5f687a1cd437fe208b2d778096cd3f",
+          "byLeft": true,
+          "refused": "request_collateral: feeTokenId 3 must match tariff token 1",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "feeAmount": {
+                "__xlnType": "BigInt",
+                "value": "0"
+              },
+              "feeTokenId": 3,
+              "policyVersion": 1,
+              "tokenId": 1
+            },
+            "type": "request_collateral"
+          }
+        },
+        {
+          "accountStateRoot": "0xbbc65a5bfac43bee2224c4de778ace05ac5f687a1cd437fe208b2d778096cd3f",
+          "byLeft": true,
+          "refused": "request_collateral: feeTokenId 3 must match tariff token 1",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "13"
+              },
+              "feeAmount": {
+                "__xlnType": "BigInt",
+                "value": "13"
+              },
+              "feeTokenId": 3,
+              "policyVersion": 1,
+              "tokenId": 1
+            },
+            "type": "request_collateral"
+          }
+        },
+        {
+          "accountStateRoot": "0xbbc65a5bfac43bee2224c4de778ace05ac5f687a1cd437fe208b2d778096cd3f",
+          "byLeft": true,
+          "refused": "request_collateral: feeTokenId 3 must match tariff token 1",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "5000"
+              },
+              "feeAmount": {
+                "__xlnType": "BigInt",
+                "value": "600"
+              },
+              "feeTokenId": 3,
+              "policyVersion": 1,
+              "tokenId": 1
+            },
+            "type": "request_collateral"
+          }
+        },
+        {
+          "accountStateRoot": "0xbbc65a5bfac43bee2224c4de778ace05ac5f687a1cd437fe208b2d778096cd3f",
+          "byLeft": true,
+          "refused": "request_collateral: feeTokenId 2 must match tariff token 1",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "feeAmount": {
+                "__xlnType": "BigInt",
+                "value": "13"
+              },
+              "feeTokenId": 2,
+              "policyVersion": 1,
+              "tokenId": 1
+            },
+            "type": "request_collateral"
+          }
+        },
+        {
+          "accountStateRoot": "0xbbc65a5bfac43bee2224c4de778ace05ac5f687a1cd437fe208b2d778096cd3f",
+          "byLeft": true,
+          "refused": "request_collateral: feeTokenId 2 must match tariff token 1",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "feeAmount": {
+                "__xlnType": "BigInt",
+                "value": "13"
+              },
+              "feeTokenId": 2,
+              "policyVersion": 2,
+              "tokenId": 1
+            },
+            "type": "request_collateral"
+          }
+        },
+        {
+          "accountStateRoot": "0xbbc65a5bfac43bee2224c4de778ace05ac5f687a1cd437fe208b2d778096cd3f",
+          "byLeft": true,
+          "refused": "request_collateral: feeTokenId 2 must match tariff token 1",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "feeAmount": {
+                "__xlnType": "BigInt",
+                "value": "12"
+              },
+              "feeTokenId": 2,
+              "policyVersion": 1,
+              "tokenId": 1
+            },
+            "type": "request_collateral"
+          }
+        },
+        {
+          "accountStateRoot": "0xbbc65a5bfac43bee2224c4de778ace05ac5f687a1cd437fe208b2d778096cd3f",
+          "byLeft": true,
+          "refused": "request_collateral: feeTokenId 2 must match tariff token 1",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "feeAmount": {
+                "__xlnType": "BigInt",
+                "value": "0"
+              },
+              "feeTokenId": 2,
+              "policyVersion": 1,
+              "tokenId": 1
+            },
+            "type": "request_collateral"
+          }
+        },
+        {
+          "accountStateRoot": "0xbbc65a5bfac43bee2224c4de778ace05ac5f687a1cd437fe208b2d778096cd3f",
+          "byLeft": true,
+          "refused": "request_collateral: feeTokenId 2 must match tariff token 1",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "13"
+              },
+              "feeAmount": {
+                "__xlnType": "BigInt",
+                "value": "13"
+              },
+              "feeTokenId": 2,
+              "policyVersion": 1,
+              "tokenId": 1
+            },
+            "type": "request_collateral"
+          }
+        },
+        {
+          "accountStateRoot": "0xbbc65a5bfac43bee2224c4de778ace05ac5f687a1cd437fe208b2d778096cd3f",
+          "byLeft": true,
+          "refused": "request_collateral: feeTokenId 2 must match tariff token 1",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "5000"
+              },
+              "feeAmount": {
+                "__xlnType": "BigInt",
+                "value": "600"
+              },
+              "feeTokenId": 2,
+              "policyVersion": 1,
+              "tokenId": 1
+            },
+            "type": "request_collateral"
+          }
+        },
+        {
+          "accountStateRoot": "0xbbc65a5bfac43bee2224c4de778ace05ac5f687a1cd437fe208b2d778096cd3f",
+          "byLeft": true,
+          "refused": "request_collateral: amount must be > 0",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "0"
+              },
+              "feeAmount": {
+                "__xlnType": "BigInt",
+                "value": "13"
+              },
+              "feeTokenId": 1,
+              "policyVersion": 1,
+              "tokenId": 1
+            },
+            "type": "request_collateral"
+          }
+        },
+        {
+          "accountStateRoot": "0xbbc65a5bfac43bee2224c4de778ace05ac5f687a1cd437fe208b2d778096cd3f",
+          "byLeft": true,
+          "refused": "request_collateral: policyVersion 2 does not match hub policy v1",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "feeAmount": {
+                "__xlnType": "BigInt",
+                "value": "13"
+              },
+              "feeTokenId": 1,
+              "policyVersion": 2,
+              "tokenId": 1
+            },
+            "type": "request_collateral"
+          }
+        },
+        {
+          "accountStateRoot": "0xbbc65a5bfac43bee2224c4de778ace05ac5f687a1cd437fe208b2d778096cd3f",
+          "byLeft": true,
+          "refused": "request_collateral: feeAmount 12 below hub policy fee 13",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "feeAmount": {
+                "__xlnType": "BigInt",
+                "value": "12"
+              },
+              "feeTokenId": 1,
+              "policyVersion": 1,
+              "tokenId": 1
+            },
+            "type": "request_collateral"
+          }
+        },
+        {
+          "accountStateRoot": "0xbbc65a5bfac43bee2224c4de778ace05ac5f687a1cd437fe208b2d778096cd3f",
+          "byLeft": true,
+          "refused": "request_collateral: insufficient fee capacity in token 1 (500 < 501)",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "5000"
+              },
+              "feeAmount": {
+                "__xlnType": "BigInt",
+                "value": "501"
+              },
+              "feeTokenId": 1,
+              "policyVersion": 1,
+              "tokenId": 1
+            },
+            "type": "request_collateral"
+          }
+        },
+        {
+          "accountStateRoot": "0xbbc65a5bfac43bee2224c4de778ace05ac5f687a1cd437fe208b2d778096cd3f",
+          "byLeft": true,
+          "events": [
+            "ℹ️ Collateral request skipped: prepaid fee consumes the full request (fee=13, token=1)"
+          ],
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "13"
+              },
+              "feeAmount": {
+                "__xlnType": "BigInt",
+                "value": "13"
+              },
+              "feeTokenId": 1,
+              "policyVersion": 1,
+              "tokenId": 1
+            },
+            "type": "request_collateral"
+          }
+        },
+        {
+          "accountStateRoot": "0xbbc65a5bfac43bee2224c4de778ace05ac5f687a1cd437fe208b2d778096cd3f",
+          "byLeft": true,
+          "events": [
+            "ℹ️ Collateral request skipped: prepaid fee consumes the full request (fee=13, token=1)"
+          ],
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "12"
+              },
+              "feeAmount": {
+                "__xlnType": "BigInt",
+                "value": "13"
+              },
+              "feeTokenId": 1,
+              "policyVersion": 1,
+              "tokenId": 1
+            },
+            "type": "request_collateral"
+          }
+        },
+        {
+          "accountStateRoot": "0xa2192193291af1d5d6c6f4f95dad24cbba367cdf5fad83707c9cb6b1d28f7a62",
+          "byLeft": true,
+          "events": [
+            "🔄 Collateral requested: 187 token 1, prepaidFee=13 (hub will deposit R→C)"
+          ],
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "feeAmount": {
+                "__xlnType": "BigInt",
+                "value": "13"
+              },
+              "feeTokenId": 1,
+              "policyVersion": 1,
+              "tokenId": 1
+            },
+            "type": "request_collateral"
+          }
+        },
+        {
+          "accountStateRoot": "0xa2192193291af1d5d6c6f4f95dad24cbba367cdf5fad83707c9cb6b1d28f7a62",
+          "byLeft": true,
+          "events": [
+            "ℹ️ request_collateral skipped: pending request is immutable token=1 amount=187"
+          ],
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "300"
+              },
+              "feeAmount": {
+                "__xlnType": "BigInt",
+                "value": "20"
+              },
+              "feeTokenId": 1,
+              "policyVersion": 1,
+              "tokenId": 1
+            },
+            "type": "request_collateral"
+          }
+        },
+        {
+          "accountStateRoot": "0xa2192193291af1d5d6c6f4f95dad24cbba367cdf5fad83707c9cb6b1d28f7a62",
+          "byLeft": true,
+          "refused": "request_collateral: feeTokenId 3 must match tariff token 1",
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "200"
+              },
+              "feeAmount": {
+                "__xlnType": "BigInt",
+                "value": "13"
+              },
+              "feeTokenId": 3,
+              "policyVersion": 1,
+              "tokenId": 1
+            },
+            "type": "request_collateral"
+          }
+        },
+        {
+          "accountStateRoot": "0xcdb968a4ba8bfc984edfcd40a8f04a99ed07ecdd9533f9bc98fd0b0f6e558bda",
+          "byLeft": true,
+          "events": [
+            "🔄 Collateral requested: 50 token 3 (hub will deposit R→C)"
+          ],
+          "timestamp": 1000,
+          "tx": {
+            "data": {
+              "amount": {
+                "__xlnType": "BigInt",
+                "value": "50"
+              },
+              "feeAmount": {
+                "__xlnType": "BigInt",
+                "value": "0"
+              },
+              "policyVersion": 1,
+              "tokenId": 3
+            },
+            "type": "request_collateral"
+          }
+        }
+      ]
+    },
+    {
+      "account": {
+        "chainId": 31337,
+        "clauseEvaluator": "0x9999999999999999999999999999999999999999",
+        "depository": "0xa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "left": "0x55f060fe9d3a152d65b77c067f2654509e40f485e6354e1348ef3cc21d21d3d2",
+        "right": "0xefea05ebb3bb7207a4a5507969dca86bcb6e4a4d97eb366a867caabdad542fc2",
+        "watchSeed": "0x4f8629c622cf11d9a4d5ca8de81706cb0f09a070bce36b7ad9bc9edd78ef461e"
+      },
       "name": "longest-lock-dev-chain",
       "steps": [
         {

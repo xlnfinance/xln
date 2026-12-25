@@ -83,6 +83,7 @@ const applyStep = async (parties: Parties, tx: AccountTx, byLeft: boolean, times
     byLeft,
     timestamp,
     ...(result.ok ? {} : { refused: accountTxFailureMessage(result) }),
+    ...(result.ok && tx.type === 'request_collateral' ? { events: result.events } : {}),
     accountStateRoot: computeAccountStateRootCold(parties.left.account.state),
     ...(parties.left.account.state.settlementWorkspace
       ? { next: { left: nextSignatures(parties, 'left'), right: nextSignatures(parties, 'right') } }
@@ -272,6 +273,50 @@ const swapOfferRefusals = async () => {
   return { name: 'swap-offer-refusals', account: describeAccount(parties), steps };
 };
 
+/** The tariff is priced in the requested token, so only that token may pay it. A refused or skipped request takes no fee. */
+const collateralRequests = async () => {
+  const parties = makeParties(DEV_CHAIN);
+  const request = (changes: Partial<Extract<AccountTx, { type: 'request_collateral' }>['data']> = {}): AccountTx =>
+    ({ type: 'request_collateral', data: { tokenId: 1, amount: 200n, feeTokenId: 1, feeAmount: 13n, policyVersion: 1, ...changes } });
+  const policy = (tokenId: number, baseFee: bigint, liquidityFeeBps: bigint, gasFee: bigint): AccountTx =>
+    ({ type: 'rebalance_policy', data: { tokenId, policyVersion: 1, baseFee, liquidityFeeBps, gasFee } });
+  const credit: AccountTx = { type: 'set_credit_limit', data: { tokenId: 3, amount: 300n } };
+  const otherToken = [{ feeTokenId: 3 }, { feeTokenId: 2 }] as const;
+  const steps = [];
+  const add = async (tx: AccountTx, byLeft = true) => {
+    const step = await applyStep(parties, tx, byLeft, 1_000);
+    steps.push(step);
+    return step;
+  };
+  const refuse = async (tx: AccountTx) => {
+    if ((await add(tx)).refused === undefined) throw new Error('REFUSAL_VECTOR_COLLATERAL_REQUEST_ACCEPTED');
+  };
+  const accept = async (tx: AccountTx, byLeft = true) => {
+    if ((await add(tx, byLeft)).refused !== undefined) throw new Error('REFUSAL_VECTOR_COLLATERAL_REQUEST_REFUSED');
+  };
+  await accept(credit);
+  await accept(credit, false);
+  // Before the hub has a tariff, a foreign fee token is still the first fault named.
+  for (const changes of [{}, { feeTokenId: 3 }, { tokenId: 2 }]) await refuse(request(changes));
+  await accept(policy(1, 10n, 100n, 1n), false);
+  await accept(policy(3, 0n, 0n, 0n), false);
+  for (const fee of otherToken) {
+    for (const changes of [
+      {}, { policyVersion: 2 }, { feeAmount: 12n }, { feeAmount: 0n }, { amount: 13n }, { amount: 5_000n, feeAmount: 600n },
+    ]) await refuse(request({ ...changes, ...fee }));
+  }
+  for (const changes of [
+    { amount: 0n }, { policyVersion: 2 }, { feeAmount: 12n }, { amount: 5_000n, feeAmount: 501n },
+  ]) await refuse(request(changes));
+  // The fee takes the whole request: nothing is stored and nothing is paid.
+  for (const changes of [{ amount: 13n }, { amount: 12n }]) await accept(request(changes));
+  await accept(request());
+  await accept(request({ amount: 300n, feeAmount: 20n }));
+  await refuse(request({ feeTokenId: 3 }));
+  await accept({ type: 'request_collateral', data: { tokenId: 3, amount: 50n, feeAmount: 0n, policyVersion: 1 } });
+  return { name: 'collateral-requests', account: describeAccount(parties), steps };
+};
+
 /** A public chain needs minutes, not seconds, per hop; the longest signed lock grows with it. */
 const longestLock = async (name: string, chainId: number, horizonMs: number) => {
   const parties = makeParties(chainId);
@@ -354,6 +399,7 @@ export const executeAccountRefusalSemanticVector = async () => ({
   cases: [
     await peerRefusals(),
     await swapOfferRefusals(),
+    await collateralRequests(),
     await longestLock('longest-lock-dev-chain', DEV_CHAIN, 87_440_000),
     await longestLock('longest-lock-public-chain', PUBLIC_CHAIN, 117_300_000),
     await releaseOrder(),

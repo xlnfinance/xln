@@ -60,6 +60,8 @@ struct Step {
     by_left: bool,
     timestamp: u64,
     refused: Option<String>,
+    /// What the owner reads; recorded for collateral requests only.
+    events: Option<Vec<String>>,
     account_state_root: String,
     next: Option<NextSignatures>,
 }
@@ -177,6 +179,9 @@ fn peer_refusals_and_settlement_release_order_match_typescript() {
                     AccountVerdict::Rejected(rejection) => Some(rejection.message()),
                 };
                 assert_eq!(refused, step.refused, "{label}");
+                if let Some(events) = &step.events {
+                    assert_eq!(applied.events(), events, "{label}");
+                }
                 if let Some(committed) = applied.committed() {
                     *side = committed;
                 }

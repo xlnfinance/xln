@@ -48,6 +48,15 @@ pub(crate) fn apply_request_collateral(
             "request_collateral: no delta for token {token_id}"
         )));
     }
+    // The hub's tariff is priced in the requested token. Another fee token would
+    // pay that number in raw units of a cheaper or differently scaled asset.
+    if let Some(fee_token) = fee_token_id
+        && fee_token != token_id
+    {
+        return Ok(reject(format!(
+            "request_collateral: feeTokenId {fee_token} must match tariff token {token_id}"
+        )));
+    }
     let hub_side = if proposer == Side::Left {
         Side::Right
     } else {
@@ -84,23 +93,22 @@ pub(crate) fn apply_request_collateral(
             "ℹ️ request_collateral skipped: pending request is immutable token={token_id} amount={existing}"
         )]));
     }
-    let fee_token = fee_token_id.unwrap_or(token_id);
     let effective_request = (amount - fee_amount).max(BigInt::from(0));
     if effective_request <= BigInt::from(0) {
         return Ok(MutationDecision::applied(vec![format!(
-            "ℹ️ Collateral request skipped: prepaid fee consumes the full request (fee={fee_amount}, token={fee_token})"
+            "ℹ️ Collateral request skipped: prepaid fee consumes the full request (fee={fee_amount}, token={token_id})"
         )]));
     }
     if fee_amount > &BigInt::from(0) {
-        let Some(fee_delta) = replica.state().delta(fee_token) else {
+        let Some(fee_delta) = replica.state().delta(token_id) else {
             return Ok(reject(format!(
-                "request_collateral: no delta for fee token {fee_token}"
+                "request_collateral: no delta for fee token {token_id}"
             )));
         };
         let available = fee_delta.perspective(proposer).out_capacity;
         if fee_amount > &available {
             return Ok(reject(format!(
-                "request_collateral: insufficient fee capacity in token {fee_token} ({available} < {fee_amount})"
+                "request_collateral: insufficient fee capacity in token {token_id} ({available} < {fee_amount})"
             )));
         }
         let mut next_delta = fee_delta.clone();
@@ -128,7 +136,7 @@ pub(crate) fn apply_request_collateral(
                 },
                 current_height + 1
             ),
-            fee_token_id: fee_token,
+            fee_token_id: token_id,
             fee_paid_upfront: fee_amount.clone(),
             requested_amount: effective_request.clone(),
             policy_version,
@@ -137,9 +145,14 @@ pub(crate) fn apply_request_collateral(
             refund: None,
         },
     )?;
+    let prepaid = if fee_amount > &BigInt::from(0) {
+        format!(", prepaidFee={fee_amount}")
+    } else {
+        String::new()
+    };
     Ok(MutationDecision::with_outputs(
         vec![format!(
-            "🔄 Collateral requested: {effective_request} token {token_id}, prepaidFee={fee_amount} (hub will deposit R→C)"
+            "🔄 Collateral requested: {effective_request} token {token_id}{prepaid} (hub will deposit R→C)"
         )],
         vec![AccountOutput::RequestCollateralCommitted {
             entity_id: replica.owner().to_string(),
