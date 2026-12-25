@@ -618,6 +618,8 @@ interface RuntimeInfrastructure {
   inFlightEntityInputs?: number;
   /** Wire bytes of inputs from peers in the mempool and in the current frame. */
   peerInputBytes?: number;
+  /** Its parts. The end of each frame replaces the map, so it holds no input that ran. */
+  queuedPeerInputSizes?: Map<EntityInput, number>;
   /** Wire bytes of the inputs in `fencedInboundEntityInputs`. */
   heldPeerInputBytes?: number;
   /**

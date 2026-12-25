@@ -2,10 +2,9 @@ import type { AccountInput, AccountFrame, AccountReplica, AccountTx } from '../.
 import {
   assertPeerInputBytes,
   assertRuntimeMempoolCapacity,
-  chargeHeldPeerInputs,
   chargeQueuedPeerInputs,
+  peerInputShare,
   requireRuntimeMempool,
-  setPeerInputSizes,
   type RuntimeInputQueueOptions,
 } from '../../mempool/input-queue';
 import { isInboundReleaseStopped, silentEntityIds, touchesSilentEntity } from '../../replica/lifecycle';
@@ -1804,16 +1803,16 @@ const admitInboundEntityInputs = (
   wireBytes: number | undefined,
   enqueueInputs: (admitted: RoutedEntityInput[], release: { localContinuation?: true }) => void,
 ): 'enqueued' | 'held' => {
-  setPeerInputSizes(inputs, wireBytes);
+  const share = peerInputShare(inputs, wireBytes);
   const enqueue: typeof enqueueInputs = (admitted, release) => {
     enqueueInputs(admitted, release);
-    chargeQueuedPeerInputs(env, admitted);
+    chargeQueuedPeerInputs(env, admitted, share);
   };
   const infrastructure = deps.ensureRuntimeInfrastructure(env);
   const silent = silentEntityIds(env);
   const closed = infrastructure.entityInputsReady === false || isInboundReleaseStopped(env);
   if (env.scenarioMode || (!closed && silent.size === 0)) {
-    assertPeerInputBytes(env, inputs, []);
+    assertPeerInputBytes(env, share * inputs.length, 0);
     enqueue(inputs, {});
     return 'enqueued';
   }
@@ -1823,8 +1822,8 @@ const admitInboundEntityInputs = (
     if (closed || touchesSilentEntity(silent, unit)) waiting.push(unit);
     else open.push(...unit);
   }
-  assertPeerInputBytes(env, open, waiting.flat());
   const count = inputs.length - open.length;
+  assertPeerInputBytes(env, share * open.length, share * count);
   const held = infrastructure.fencedInboundEntityInputs ?? { count: 0, entries: [] };
   if (count > 0) {
     assertRuntimeMempoolCapacity(requireRuntimeMempool(env), {
@@ -1837,13 +1836,13 @@ const admitInboundEntityInputs = (
   if (open.length > 0) enqueue(open, {});
   if (count === 0) return 'enqueued';
   held.count += count;
-  chargeHeldPeerInputs(env, waiting.flat(), 1);
+  infrastructure.heldPeerInputBytes = (infrastructure.heldPeerInputBytes ?? 0) + share * count;
   held.entries.push(...waiting.map(unit => ({
     count: unit.length,
     inputs: unit,
     enqueue: (release: { localContinuation: true }) => {
       enqueue(unit, release);
-      chargeHeldPeerInputs(env, unit, -1);
+      infrastructure.heldPeerInputBytes = (infrastructure.heldPeerInputBytes ?? 0) - share * unit.length;
     },
   })));
   infrastructure.fencedInboundEntityInputs = held;

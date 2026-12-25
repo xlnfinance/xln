@@ -114,43 +114,20 @@ export const assertRuntimeMempoolCapacity = (
   }
 };
 
-const peerInputSizes = new WeakMap<EntityInput, number>();
-
 /**
- * Work of this Runtime has no `from` and costs no peer budget. A copy that a frame deferred is measured again, with
- * the encoder that takes every value the network intake accepts, an explicit `undefined` too.
+ * The size of a received message is shared equally among its inputs. A copy that a frame deferred has no wire size and
+ * is measured, with the encoder that takes every value the network intake accepts, an explicit `undefined` too.
  */
-const peerInputSize = (input: EntityInput & { from?: string }): number => {
-  if (input.from === undefined) return 0;
-  const known = peerInputSizes.get(input);
-  if (known !== undefined) return known;
-  const size = encodeBinaryPayload(input).byteLength;
-  peerInputSizes.set(input, size);
-  return size;
-};
-
-const sumPeerInputSizes = (inputs: readonly EntityInput[]): number =>
-  inputs.reduce((sum, input) => sum + peerInputSize(input), 0);
-
-/** The size of a received message is shared equally among its inputs. */
-export const setPeerInputSizes = (inputs: readonly EntityInput[], wireBytes: number | undefined): void => {
-  if (wireBytes !== undefined) for (const input of inputs) peerInputSizes.set(input, Math.ceil(wireBytes / inputs.length));
-};
+export const peerInputShare = (inputs: readonly EntityInput[], wireBytes?: number): number =>
+  Math.ceil((wireBytes ?? encodeBinaryPayload(inputs).byteLength) / inputs.length);
 
 /**
  * The limit for bytes follows the one for counts: input that can run is refused only for what runs, so a silent
  * network never blocks an open one; input that must wait is refused for all. Both together stay under twice the limit.
  */
-export const assertPeerInputBytes = (
-  env: RuntimeReplica,
-  open: readonly EntityInput[],
-  waiting: readonly EntityInput[],
-): void => {
+export const assertPeerInputBytes = (env: RuntimeReplica, openBytes: number, waitingBytes: number): void => {
   const { peerInputBytes: running = 0, heldPeerInputBytes: held = 0 } = ensureRuntimeInfrastructure(env);
-  for (const [charged, incoming] of [
-    [running, sumPeerInputSizes(open)],
-    [running + held, sumPeerInputSizes(waiting)],
-  ] as const) {
+  for (const [charged, incoming] of [[running, openBytes], [running + held, waitingBytes]] as const) {
     if (charged > 0 && incoming > 0 && charged + incoming > LIMITS.MAX_RUNTIME_MEMPOOL_PEER_BYTES) {
       throw new RuntimeMempoolCapacityError(
         `RUNTIME_MEMPOOL_CAPACITY_EXCEEDED:peerBytes:${charged + incoming}:${LIMITS.MAX_RUNTIME_MEMPOOL_PEER_BYTES}`,
@@ -160,21 +137,23 @@ export const assertPeerInputBytes = (
 };
 
 /** Queued bytes stay charged until the frame that runs them ends, so a slow frame cannot hide what it holds. */
-export const chargeQueuedPeerInputs = (env: RuntimeReplica, inputs: readonly EntityInput[]): void => {
+export const chargeQueuedPeerInputs = (env: RuntimeReplica, inputs: readonly EntityInput[], share: number): void => {
   const infrastructure = ensureRuntimeInfrastructure(env);
-  infrastructure.peerInputBytes = (infrastructure.peerInputBytes ?? 0) + sumPeerInputSizes(inputs);
+  const sizes = infrastructure.queuedPeerInputSizes ??= new Map();
+  for (const input of inputs) sizes.set(input, share);
+  infrastructure.peerInputBytes = (infrastructure.peerInputBytes ?? 0) + share * inputs.length;
 };
 
-/** Held bytes leave this charge when their network opens and the queue takes them. */
-export const chargeHeldPeerInputs = (env: RuntimeReplica, inputs: readonly EntityInput[], sign: 1 | -1): void => {
-  const infrastructure = ensureRuntimeInfrastructure(env);
-  infrastructure.heldPeerInputBytes = (infrastructure.heldPeerInputBytes ?? 0) + sign * sumPeerInputSizes(inputs);
-};
-
-/** A frame ended: of the queued bytes only what still waits in the queue stays charged. */
+/** A frame ended: only what still waits in the queue stays charged. Work of this Runtime has no `from` and is free. */
 export const settlePeerInputBytes = (env: RuntimeReplica): void => {
-  if (!env.infrastructure?.peerInputBytes) return;
-  env.infrastructure.peerInputBytes = sumPeerInputSizes(requireRuntimeMempool(env).entityInputs);
+  const infrastructure = env.infrastructure;
+  const known = infrastructure?.queuedPeerInputSizes;
+  if (!infrastructure || !known?.size) return;
+  const inputs: readonly (EntityInput & { from?: string })[] = requireRuntimeMempool(env).entityInputs;
+  const waiting = new Map(inputs.filter(input => input.from !== undefined)
+    .map(input => [input, known.get(input) ?? peerInputShare([input])]));
+  infrastructure.queuedPeerInputSizes = waiting;
+  infrastructure.peerInputBytes = [...waiting.values()].reduce((sum, size) => sum + size, 0);
 };
 
 /**
