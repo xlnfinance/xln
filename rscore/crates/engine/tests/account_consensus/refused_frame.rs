@@ -697,7 +697,8 @@ fn right_refuses_above_the_dispute_proof_of_its_first_settlement_step() {
     let (mut left, mut right) = announced(true);
     certified_recovery_round(&mut left, &mut right, settlement_upsert());
     let step = own_settlement_proof(&right);
-    propose(&mut right, vec![step], START);
+    let step = propose(&mut right, vec![step], START);
+    let step = incoming_with_dispute(&step, &right.identity);
     let stale = propose(&mut left, vec![policy(2, 9)], START);
     let stale = incoming_with_dispute(&stale, &left.identity);
     let nonce = stale.dispute.as_ref().expect("proof").nonce;
@@ -713,6 +714,24 @@ fn right_refuses_above_the_dispute_proof_of_its_first_settlement_step() {
     }
     assert!(submit(&mut left, &right, &answer, LATE).1);
     assert!(left.account.pending().is_none());
+
+    // LEFT has no frame of its own to send. It refuses the step that RIGHT sends behind
+    // its answer, and that frees RIGHT to sign the step again above both.
+    let freed = refusal(receive(&mut left, &right, step, LATE));
+    assert_eq!(freed.nonce, answer.nonce + 1);
+    assert!(submit(&mut right, &left, &freed, LATE).1);
+    assert!(right.account.pending().is_none());
+    assert!(right.account.stale_settlement_hanko().is_some());
+    right.account.drop_stale_settlement_hankos();
+    assert!(right.account.mempool().is_empty());
+    let again = own_settlement_proof(&right);
+    let again = propose(&mut right, vec![again], LATE);
+    let again = incoming_with_dispute(&again, &right.identity);
+    let outcome = receive(&mut left, &right, again, LATE);
+    assert!(
+        matches!(outcome, IncomingOutcome::Committed { .. }),
+        "{outcome:?}"
+    );
 }
 
 /// RIGHT refused first and signed its step above the refusal. A repeat gets that same
