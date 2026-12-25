@@ -80,17 +80,7 @@ export type FolderWidth = Readonly<{
   files: number;
 }>;
 
-export const FOLDER_WIDTH_DEBT: Readonly<Record<string, number>> = {
-  'core/node/orchestrator/process': 11,
-  'core/runtime/workers/account': 12,
-  'core/scripts/e2e/harness': 11,
-  'core/scripts/operations/hlt': 11,
-  'frontend/src/lib/stores': 11,
-  'jurisdictions/solidity': 16,
-  'rscore/crates/entity-kernel/src': 11,
-  'rscore/crates/entity-kernel/src/consensus': 11,
-  'rscore/crates/entity-kernel/tests': 11,
-};
+export const FOLDER_WIDTH_DEBT: Readonly<Record<string, number>> = {};
 
 const normalizeRelativePath = (root: string, path: string): string =>
   relative(root, path).replaceAll('\\', '/') || '.';
