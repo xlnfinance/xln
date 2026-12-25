@@ -54,8 +54,11 @@ const coalesceExactAtomicProposalRetries = (
     if (!sourceLeg || !targetLeg) continue;
     const legs = [sourceLeg, targetLeg] as const;
     const markers = legs.map(leg => leg.atomicCrossJurisdictionPair);
-    if (!markers.every(marker =>
-      marker?.phase === 'proposal' && marker.pairKey === pair.pairKey)) continue;
+    const firstPhase = markers[0]?.phase;
+    if (
+      (firstPhase !== 'proposal' && firstPhase !== 'ack')
+      || !markers.every(marker => marker?.phase === firstPhase && marker.pairKey === pair.pairKey)
+    ) continue;
     const frame = sourceLeg.sourceRuntimeFrame;
     if (!frame) continue;
     const semanticKey = safeStringify(legs.map(leg => {
