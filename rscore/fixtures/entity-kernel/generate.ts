@@ -821,14 +821,16 @@ applyHtlcSecretFollowups(
   [{ secret: FINAL_SECRET, hashlock: FINAL_HASHLOCK }],
 );
 applyBookIntentProgram(finalWorkingState, finalBookIntents);
-const finalReceivedEffect = finalCandidateEffects.find(
-  effect => effect.kind === 'runtimeEvent' && effect.eventName === 'HtlcReceived',
+// The frame that brought the lock also leaves its record for the history. That record moves no money.
+const finalMoneyEffects = finalCandidateEffects.filter(
+  effect => effect.kind !== 'runtimeEvent' || effect.eventName !== 'AccountFrameReceived',
 );
+const finalReceivedEffect = finalMoneyEffects[0];
 if (
   !finalReceivedEffect ||
   finalReceivedEffect.kind !== 'runtimeEvent' ||
   finalReceivedEffect.eventName !== 'HtlcReceived' ||
-  finalCandidateEffects.length !== 1 ||
+  finalMoneyEffects.length !== 1 ||
   finalPostAccountTxs.length !== 0 ||
   finalWorkingState.paybook.entries.size !== 0
 )
