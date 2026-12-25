@@ -18,9 +18,12 @@ const MAX_HOLD_MS: u64 = 5_000;
 
 type Debits = BTreeMap<(String, TokenId), BigInt>;
 
+/// Board hash, board epoch and signer. TS `commandAuthorLaneKey`: a new board starts a new lane.
+type Author = (String, u64, String);
+
 struct Candidate {
     /// Requests of one author run in the order of their numbers.
-    author: Option<String>,
+    author: Option<Author>,
     /// `None`: the frame refuses it, so it need not wait.
     debits: Option<Debits>,
     disputes: bool,
@@ -29,38 +32,59 @@ struct Candidate {
 }
 
 fn debits_of(txs: &[LocalEntityFinancialTx]) -> Option<Debits> {
+    let zero = BigInt::from(0);
     let mut debits = Debits::new();
     for tx in txs {
-        let (route, token, amount) = match tx {
-            LocalEntityFinancialTx::DirectPayment(tx) => (&tx.route, tx.token_id, tx.debit()),
+        let (route, token) = match tx {
+            LocalEntityFinancialTx::DirectPayment(tx) => (&tx.route, tx.token_id),
+            LocalEntityFinancialTx::HtlcPayment(tx) => (&tx.route, tx.token_id),
+            _ => continue,
+        };
+        // The handler refuses a payment without a next hop, and it reserves nothing.
+        let Some(hop) = route.get(1) else { continue };
+        let amount = match tx {
+            LocalEntityFinancialTx::DirectPayment(tx) => tx.debit(),
             LocalEntityFinancialTx::HtlcPayment(tx) if tx.max_sender_debit < tx.amount => {
                 return None;
             }
-            LocalEntityFinancialTx::HtlcPayment(tx) => {
-                let hops = tx.route.len();
-                // The fee of a hub comes from its live profile, which replay does not have.
-                let debit = if hops == 2 {
-                    &tx.amount
-                } else {
-                    &tx.max_sender_debit
-                };
-                (&tx.route, tx.token_id, Some(debit))
-            }
-            _ => continue,
+            LocalEntityFinancialTx::HtlcPayment(tx) if route.len() == 2 => Some(&tx.amount),
+            // The fee of a hub comes from its live profile, which replay does not have.
+            LocalEntityFinancialTx::HtlcPayment(tx) => Some(&tx.max_sender_debit),
+            _ => None,
         };
-        if let (Some(hop), Some(amount)) = (route.get(1), amount)
-            && *amount > BigInt::from(0)
-        {
+        if let Some(amount) = amount.filter(|amount| **amount > zero) {
             *debits.entry((hop.to_lowercase(), token)).or_default() += amount;
         }
     }
     Some(debits)
 }
 
-fn candidates(slot: &EntityApplySlot, work: &CommitPhaseWorkSelection) -> Vec<Candidate> {
+fn candidates(
+    slot: &EntityApplySlot,
+    work: &CommitPhaseWorkSelection,
+) -> Result<Vec<Candidate>, RuntimeMachineError> {
     let deciders = Deciders::of(slot);
-    let own = slot.replica.signer_id.to_lowercase();
-    work.selected
+    // This seat signs its requests for the board of now.
+    let own = work
+        .selected
+        .iter()
+        .any(|work| {
+            matches!(
+                work,
+                EntityPendingWork::LocalBatch { .. } | EntityPendingWork::LocalOpenAccount(_)
+            )
+        })
+        .then(|| command_board(slot))
+        .transpose()?
+        .map(|board| {
+            (
+                board.board_hash.to_lowercase(),
+                board.board_epoch,
+                slot.replica.signer_id.to_lowercase(),
+            )
+        });
+    Ok(work
+        .selected
         .iter()
         .map(|work| {
             let kinds = deciders.effective_kinds(work);
@@ -89,11 +113,13 @@ fn candidates(slot: &EntityApplySlot, work: &CommitPhaseWorkSelection) -> Vec<Ca
                 });
             Candidate {
                 author: match work {
-                    EntityPendingWork::Command { command, .. } => {
-                        Some(command.author_signer_id.trim().to_lowercase())
-                    }
+                    EntityPendingWork::Command { command, .. } => Some((
+                        command.board_hash.to_lowercase(),
+                        command.board_epoch,
+                        command.author_signer_id.trim().to_lowercase(),
+                    )),
                     EntityPendingWork::LocalBatch { .. }
-                    | EntityPendingWork::LocalOpenAccount(_) => Some(own.clone()),
+                    | EntityPendingWork::LocalOpenAccount(_) => own.clone(),
                     _ => None,
                 },
                 debits: debits_of(&deciders.financial_txs(work)),
@@ -101,7 +127,7 @@ fn candidates(slot: &EntityApplySlot, work: &CommitPhaseWorkSelection) -> Vec<Ca
                 lifts,
             }
         })
-        .collect()
+        .collect())
 }
 
 /// The Accounts that these payments leave from, with what the Paybook owes there already.
@@ -172,23 +198,23 @@ pub(super) fn hold_payments_behind_account_queues(
     timestamp: u64,
     work: &mut CommitPhaseWorkSelection,
 ) -> Result<bool, RuntimeMachineError> {
-    let candidates = candidates(slot, work);
+    let candidates = candidates(slot, work)?;
     let lanes = read_lanes(slot, &candidates)?;
     if lanes.is_empty() {
         return Ok(false);
     }
-    let mut last_lift = BTreeMap::<&str, usize>::new();
+    let mut last_lift = BTreeMap::<&Author, usize>::new();
     for (index, candidate) in candidates.iter().enumerate() {
-        if let Some(author) = candidate.author.as_deref().filter(|_| candidate.lifts) {
+        if let Some(author) = candidate.author.as_ref().filter(|_| candidate.lifts) {
             last_lift.insert(author, index);
         }
     }
     let now = timestamp.max(slot.state.entity.timestamp);
     let mut reserved = Debits::new();
-    let mut held_authors = BTreeSet::<&str>::new();
+    let mut held_authors = BTreeSet::<&Author>::new();
     let mut held = Vec::new();
     for (index, candidate) in candidates.iter().enumerate() {
-        let author = candidate.author.as_deref();
+        let author = candidate.author.as_ref();
         if author.is_some_and(|author| held_authors.contains(author)) {
             held.push(index);
             continue;

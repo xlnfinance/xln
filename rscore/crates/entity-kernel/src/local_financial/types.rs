@@ -287,7 +287,7 @@ impl AccountEnvelopeMutation {
             .as_ref()
             .is_some_and(|dispute| dispute.queued_settlement);
         view.settlement_transition_pending &= match self {
-            Self::ReplaceDisputeLifecycle { status, .. } => status == "active" || !waits_in_queue,
+            Self::ReplaceDisputeLifecycle { .. } => !waits_in_queue,
             Self::ApplyDisputeStarted(_) | Self::ApplyDisputeFinality(_) => false,
             _ => true,
         };

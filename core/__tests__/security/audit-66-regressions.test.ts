@@ -940,7 +940,7 @@ describe('Audit 66-item closing regressions', () => {
     expect(localAvailableOutboundCapacity(state, peerId, 1)).toBe(60n);
   });
 
-  test('RC4: HTLC proposal selection preserves env.gossip method receiver', async () => {
+  test('HTLC proposal selection asks no live profile, because a replay has none', async () => {
     const hop1 = entityHex(0x22);
     const hop2 = entityHex(0x33);
     const target = entityHex(0x44);
@@ -975,7 +975,7 @@ describe('Audit 66-item closing regressions', () => {
       },
     }];
     const selected = await selectProposableEntityTxs(env, state, mempool as never);
-    expect(calls).toBeGreaterThan(0);
+    expect(calls).toBe(0);
     expect(selected.txs.length).toBe(1);
   });
 

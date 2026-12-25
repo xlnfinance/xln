@@ -53,7 +53,7 @@ export type Work = 'open' | 'credit' | 'wake' | 'sourceCredit' | 'propose' | 'ap
   | 'loseReply' | 'userCreditAlone' | 'userResend' | 'replyWithForged' | 'oldFrames' | 'impossibleLocks' | 'copiedHashlock' | 'badApprove'
   | 'strangers' | 'oldAck' | 'futureAck' | 'wrongAckHeight' | 'openStranger' | 'copiedAck' | 'sealedLocks' | 'signedBadRoot' | 'copiedSeal' | `pay with ${string}`
   | 'forgedSavings' | 'forgedLock' | 'contradictoryLocks' | 'forgedLockAndPayment' | 'forgedNine' | 'forgedBurst' | 'forgedCancelAndPayment' | 'forgedRivals' | 'forgedLater' | 'badPaymentAndCredit'
-  | 'userApproveBelow' | 'userApproveAbove' | `pays ${number}%` | 'proposesToPay';
+  | 'userApproveBelow' | 'userApproveAbove' | `pays ${number}%` | 'proposesToPay' | 'paysBesideBroken' | 'otherDevice';
 /** `later`: how many ms after the frame before it. */
 type Frame = Readonly<{ scans?: Partial<Record<Hub, Scan>>; later?: number; work: readonly Work[] }>;
 export type Case = Readonly<{
@@ -163,6 +163,7 @@ const OWN_WORK: readonly Case[] = [
   { name: 'a dispute frees the place of a settlement that only waits', frames: [
     { work: ['sourceCredit'] }, { work: ['propose'] }, { work: ['dispute', 'propose'] }, wake,
   ] },
+  { name: 'a dispute frees the place of a settlement asked for in the same command', frames: [{ work: ['sourceCredit'] }, { work: ['propose', 'dispute', 'propose'] }, wake] },
   { name: 'a dispute keeps the place of a settlement that was sent', frames: [{ work: ['propose'] }, { work: ['dispute', 'propose'] }, wake] },
   { name: 'a payment waits for the ACK that frees its funds', frames: [{ work: ['propose'] }, { work: ['pays 10%', 'profile'] }, { work: ['reply'] }, { work: ['reply'] }] },
   { name: 'a payment that waited for an ACK is refused when the funds are gone', frames: [{ work: ['pays 60%'] }, { work: ['pays 50%'] }, { work: ['reply'] }, wake] },
@@ -170,6 +171,11 @@ const OWN_WORK: readonly Case[] = [
   { name: 'a payment does not wait beside a credit of its author', frames: [{ work: ['propose'] }, { work: ['pays 10%', 'sourceCredit'] }] },
   { name: 'a payment does not wait beside a dispute of its author', frames: [{ work: ['propose'] }, { work: ['pays 10%', 'dispute'] }, wake] },
   { name: 'only the first of two payments fits beside an open one', frames: [{ work: ['pays 30%'] }, { work: ['pays 60%', 'openStranger', 'pays 20%', 'profile'] }, { work: ['reply'] }, wake] },
+  { name: 'a later request of the same owner waits behind the payment', frames: [{ work: ['propose'] }, { work: ['pays 10%', 'openStranger'] }, { work: ['reply'] }, wake] },
+  { name: 'a payment without a next hop does not free the one beside it', frames: [{ work: ['propose'] }, { work: ['paysBesideBroken'] }, { work: ['reply'] }, wake] },
+  { name: 'a repeated command that comes later joins no request that waits', frames: [
+    { work: ['propose'] }, { work: ['pays 10%', 'profile'] }, { work: ['otherDevice', 'profile'] }, { work: ['otherDevice', 'profile'] }, { work: ['reply'] }, { work: ['reply'] }, wake,
+  ] },
   { name: 'a payment inside a decided proposal waits too', frames: [{ work: ['propose'] }, { work: ['proposesToPay'] }, { work: ['reply'] }, wake] },
   { name: 'a dispute refuses both inputs of its Account behind it in one attempt, not the one of another Account', throughSource: 'open', frames: [
     { work: ['userPayThrough'] }, { work: ['sourceCredit'] }, { work: ['dispute', 'reply', 'userCredit', 'targetReply'] }, wake,
@@ -502,6 +508,14 @@ const buildWork = (hub: FixtureRuntime, user: FixtureRuntime, targetUser: string
         return sourceHub(payment, sign(advanceEntityCommandNonce(source(), payment.data), credit(sourceUser)));
       }
       case 'hubPay': return sourceHub(sends(1n));
+      // One command: a payment that fits, and one without a next hop whose ceiling is below its amount.
+      case 'paysBesideBroken':
+        await announceRoute(hub, [[hub, hub.sourceEntityId], [user, sourceUser]]);
+        return sourceHub(sends(funds / 10n), { type: 'htlcPayment', data: {
+        targetEntityId: sourceUser, tokenId: 1, amount: 5n, maxSenderDebit: 1n, route: [hub.sourceEntityId], deliveryMode: 'instant', hashlock: word('broken'),
+      } });
+      // The same signer on another device: always the first command that its Entity expects now.
+      case 'otherDevice': return sourceHub(...prepareLocallyAuthoredEntityTxs(hub.env, source(), hub.sourceSignerId, [credit(sourceUser)]));
       case 'proposesToPay': return sourceHub(...prepareLocallyAuthoredEntityTxs(hub.env, source(), hub.sourceSignerId, [
         buildCollectiveEntityProposalTx(hub.sourceSignerId, [sends(funds / 10n)]),
       ]));
