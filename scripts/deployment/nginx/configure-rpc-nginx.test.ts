@@ -63,7 +63,7 @@ test('rejects ambiguous ownership, conflicting locations, direct-chain routing a
 test('bounds short HTTP requests per IP below the shared short-request ceiling', async () => {
   const zones = await Bun.file(new URL('./edge-zones.conf', import.meta.url)).text();
   const server = await Bun.file(new URL('./edge-server.conf', import.meta.url)).text();
-  expect(zones).toContain('map $xln_service $xln_short_ip');
+  expect(zones).toContain('map $xln_short_service $xln_short_ip');
   expect(zones).toContain('limit_conn_zone $xln_short_ip zone=xln_short_ip_open:8m;');
   const sharedMatch = server.match(/limit_conn xln_request_open (\d+);/);
   const perIpMatch = server.match(/limit_conn xln_short_ip_open (\d+);/);
@@ -107,6 +107,14 @@ test('files with a hash in their name never use up the request slots of the API'
   expect(lookup('xln_short_ip', 'api')).toContain('$binary_remote_addr');
   // An open stream of the exchange is no short request, so many customers behind one address keep theirs.
   for (const map of ['xln_short_ip', 'xln_short_requests']) expect(lookup(map, 'incoming')).toBe('""');
+  // An upgraded /rpc is an open socket of a wallet, as /relay is. A chain request is a POST, whatever headers its sender adds.
+  const socket = new RegExp(zones.match(/map "\$xln_service \$request_method \$http_upgrade" \$xln_short_service \{\n    default \$xln_service;\n    "~\*([^"]+)" "";\n\}/)?.[1] ?? '^$', 'i');
+  const sockets = ['rpc GET websocket', 'rpc GET WebSocket', 'rpc GET ', 'rpc POST websocket', 'rpc POST ', 'api GET websocket'];
+  expect(sockets.filter(request => socket.test(request))).toEqual(['rpc GET websocket', 'rpc GET WebSocket']);
+  for (const map of ['xln_short_ip', 'xln_short_requests']) {
+    expect(lookup(map, '""')).toBe('""');
+    expect(lookup(map, 'rpc')).toContain('$xln_service');
+  }
   expect(lookup('xln_asset_ip', 'asset')).toContain('$binary_remote_addr');
   expect(zones).toContain('limit_conn_zone $xln_asset_ip zone=xln_asset_ip_open:8m;');
   const ceiling = (zone: string): number =>

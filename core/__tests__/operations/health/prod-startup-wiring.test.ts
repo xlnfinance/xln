@@ -86,9 +86,17 @@ describe('production startup wiring', () => {
 
   test('public direct runtime ports expose only websocket transport routes', () => {
     const deploy = readPlatformDeploy();
-    for (const name of ['direct-ports', 'edge-server', 'edge-zones']) {
+    for (const name of ['direct-ports', 'edge-server', 'edge-side', 'edge-zones']) {
       expect(deploy).toContain(`"$SCRIPT_DIR/nginx/${name}.conf"`);
     }
+    // The site names the second snippet, so it lies on the host before the site is written. It only leads to the first
+    // one: an older release replaces that and leaves the second alone, and both stay valid together.
+    expect(deploy).toContain('install -Dm644 "$SCRIPT_DIR/nginx/edge-side.conf" /etc/nginx/snippets/xln-edge-side.conf || return 1');
+    const steps = ['" ensure_production_direct_hub_ports', '" ensure_production_nginx_site_consistency'].map(step => deploy.indexOf(step));
+    expect(steps[0]).toBeGreaterThan(0);
+    expect(steps[1]).toBeGreaterThan(steps[0]!);
+    const side = readFileSync(join(repoRoot, 'scripts/deployment/nginx/edge-side.conf'), 'utf8');
+    expect(side.split('\n').filter(line => line && !line.startsWith('#'))).toEqual(['include /etc/nginx/snippets/xln-edge.conf;']);
     // A request that the rate limit refused or never counted adds no byte to a log: no access line, and a level that the
     // error log leaves out. `return` answers before the limit, which leaves `$limit_req_status` empty.
     const [edge, zones] = ['edge-server', 'edge-zones'].map(name => readFileSync(join(repoRoot, `scripts/deployment/nginx/${name}.conf`), 'utf8'));

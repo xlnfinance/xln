@@ -30,17 +30,21 @@ export function configureWalletNginx(source: string, fragment: string): string {
 /**
  * Every server of the site that a stranger can reach takes the edge file: the application, the custody host and the
  * redirect of port 80. One without it would log to the same disk without a bound.
+ *
+ * A rollback runs the rule of an older release on this site. That rule wants the include of the application exactly once
+ * and right behind its name, so the other servers take the same limits through a file of another name.
  */
 export function configurePublicEdge(source: string): string {
-  const include = '    include /etc/nginx/snippets/xln-edge.conf;';
   const application = '    server_name xln.finance app.xln.finance;';
-  const owners = [application, '    server_name custody.xln.finance;', 'return 301 https://$host$request_uri;'];
+  const others = ['    server_name custody.xln.finance;', 'return 301 https://$host$request_uri;'];
   if (source.split(application).length !== 2) throw new Error('NGINX_EDGE_CANONICAL_SITE_REQUIRED');
   return source.split(/^(?=server \{$)/m).map(server => {
-    const owned = server.startsWith('server {\n') && owners.some(owner => server.includes(owner));
-    const present = server.split(include).length - 1;
-    if (present > (owned ? 1 : 0)) throw new Error('NGINX_EDGE_WRONG_OWNER');
-    return owned && !present ? server.replace('server {\n', `server {\n${include}\n`) : server;
+    const owner = server.includes(application) ? application
+      : server.startsWith('server {\n') && others.some(line => server.includes(line)) ? 'server {' : null;
+    const include = `    include /etc/nginx/snippets/xln-edge${owner === application ? '' : '-side'}.conf;`;
+    const bare = owner ? server.replace(`${owner}\n${include}\n`, `${owner}\n`) : server;
+    if (bare.includes('/etc/nginx/snippets/xln-edge')) throw new Error('NGINX_EDGE_WRONG_OWNER');
+    return owner ? bare.replace(owner, `${owner}\n${include}`) : server;
   }).join('');
 }
 

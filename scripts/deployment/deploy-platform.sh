@@ -1101,6 +1101,7 @@ ensure_production_direct_hub_ports() {
   fi
   install -Dm644 "$SCRIPT_DIR/nginx/edge-zones.conf" /etc/nginx/conf.d/00-xln-edge.conf || return 1
   install -Dm644 "$SCRIPT_DIR/nginx/edge-server.conf" /etc/nginx/snippets/xln-edge.conf || return 1
+  install -Dm644 "$SCRIPT_DIR/nginx/edge-side.conf" /etc/nginx/snippets/xln-edge-side.conf || return 1
   sed "s/__H1_DIRECT_UPSTREAM__/${h1_direct_upstream}/" "$SCRIPT_DIR/nginx/direct-ports.conf" \
     > /etc/nginx/conf.d/xln-direct-ports.conf || return 1
 
