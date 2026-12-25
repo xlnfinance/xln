@@ -669,7 +669,14 @@ export function recoverDigestSignerAddress(digestHex: string, signatureHex: stri
     if (recovery !== 0 && recovery !== 1) return null;
     if ((sHighByte & 0x80) !== 0) return null;
   }
-  return recoverAddressFromDigestSignature(Buffer.from(digestHex.slice(2), 'hex'), bytes.subarray(0, 64), recovery);
+  const compact = bytes.subarray(0, 64);
+  try {
+    // EIP-2 low-S enforcement: the high-bit mask alone admits s in (n/2, 2^255 - 1].
+    if (secp256k1.Signature.fromBytes(compact, 'compact').hasHighS()) return null;
+  } catch {
+    return null;
+  }
+  return recoverAddressFromDigestSignature(Buffer.from(digestHex.slice(2), 'hex'), compact, recovery);
 }
 
 type CanonicalDigestSignature = {

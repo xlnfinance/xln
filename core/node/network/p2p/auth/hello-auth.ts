@@ -1,3 +1,4 @@
+import * as secp256k1 from '@noble/secp256k1';
 import { recoverAddressFromDigestSignature, signDigest } from '../../../../account/crypto';
 import {
   hashHelloMessage,
@@ -19,7 +20,16 @@ const recoverHelloAddress = (digestHex: string, signatureHex: string): string =>
   const bytes = Buffer.from(body, 'hex');
   const v = bytes.readUInt8(64);
   const recovery = v === 0 || v === 1 ? v : v === 27 || v === 28 ? v - 27 : -1;
-  const recovered = recoverAddressFromDigestSignature(Buffer.from(digestHex.slice(2), 'hex'), bytes.subarray(0, 64), recovery);
+  const compact = bytes.subarray(0, 64);
+  // Strict EIP-2 low-S prevents malleable P2P hello/frame signatures.
+  try {
+    if (secp256k1.Signature.fromBytes(compact, 'compact').hasHighS()) {
+      throw new Error('Signature must use canonical low-s');
+    }
+  } catch (error) {
+    throw error instanceof Error ? error : new Error('Signature is invalid');
+  }
+  const recovered = recoverAddressFromDigestSignature(Buffer.from(digestHex.slice(2), 'hex'), compact, recovery);
   if (!recovered) throw new Error('Signature does not recover');
   return recovered;
 };
