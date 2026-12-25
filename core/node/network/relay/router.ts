@@ -18,7 +18,7 @@ import {
   registerClient,
   unregisterClient,
 } from './store';
-import { createReadBudgets, GOSSIP_READS_PER_SOCKET, gossipReadFloor, type ReadBudget } from './reads/read-budget';
+import { createReadBudgets, GOSSIP_READS_PER_SOCKET, gossipReadFloor, gossipReadPrice, type ReadBudget } from './reads/read-budget';
 import { parseProfile, type Profile } from '../../../entity/profile';
 import { verifyProfileSignature, type ProfileVerifyResult } from '../../../entity/profile/profile-signing';
 import { verifyHelloAuth, verifyRuntimeWsFrameAuth } from '../p2p/auth/hello-auth';
@@ -562,7 +562,7 @@ const handleSimpleRelayMessage = (context: RelayRouteContext): boolean => {
     const page = getProfileBatchPage(config.store, request, now);
     const { profiles } = page;
     const jurisdictions = request.includeJurisdictions === true ? getAllGossipJurisdictions(config.store) : [];
-    const price = Math.max(requestCost, profiles.length + jurisdictions.length);
+    const price = gossipReadPrice(requestCost, profiles.length + jurisdictions.length, page.searchSteps);
     for (const budget of budgets) budget.charge(price, now);
     pushDebugEvent(config.store, {
       event: 'gossip_request',

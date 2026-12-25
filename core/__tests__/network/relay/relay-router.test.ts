@@ -427,6 +427,38 @@ describe('the price of a gossip read', () => {
     }
   });
 
+  test('a route search is charged by the steps it took', async () => {
+    const relay = openReader();
+    const domain = { chainId: 31_337, depositoryAddress: '0x1111111111111111111111111111111111111111' };
+    const template = buildProfile(ENTITY_B, RUNTIME_B, KEY_B);
+    const ids = Array.from({ length: 22 }, (_, index) => `0x${(index + 1).toString(16).padStart(64, '0')}`);
+    const hubs = ids.slice(2);
+    for (const [index, entityId] of ids.entries()) {
+      const isHub = index >= 2;
+      relay.store.gossipSeq += 1;
+      relay.store.gossipProfiles.set(entityId, {
+        timestamp: 1,
+        seq: relay.store.gossipSeq,
+        profile: {
+          ...template,
+          entityId,
+          metadata: { ...template.metadata, isHub, routingFeePPM: 1 + (index % 7), jurisdiction: { name: 'test', ...domain } },
+          accounts: (isHub ? hubs.filter(hub => hub !== entityId) : hubs.slice(index, index + 1)).map(counterpartyId => ({
+            counterpartyId, domain, tokenCapacities: { 1: { outCapacity: 10n ** 12n, inCapacity: 10n ** 12n } },
+          })),
+        },
+      });
+    }
+    const socket = await relay.connect(null);
+    // Between 20 linked hubs one search costs more than the floor, which alone would allow 50 of them.
+    for (let index = 0; index < 50; index += 1) {
+      await socket.ask({ routeTo: { source: ids[0], target: ids[1], amount: '1000' } });
+    }
+    expect(relay.seen().answered).toBeGreaterThan(1);
+    expect(relay.seen().answered).toBeLessThan(40);
+    expect(relay.seen().answered + relay.seen().refused).toBe(50);
+  }, 20_000);
+
   test('a first read of a directory above 10,000 profiles fits into one minute', async () => {
     const relay = openReader();
     fillDirectory(relay.store, 500);

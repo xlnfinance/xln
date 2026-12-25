@@ -512,6 +512,8 @@ export type GossipProfileBatchPage = Readonly<{
   profiles: Profile[];
   cursor?: number;
   hasMore?: boolean;
+  /** Steps of the route search behind this page. */
+  searchSteps?: number;
 }>;
 
 /**
@@ -526,17 +528,14 @@ export const getProfileBatchPage = (
 ): GossipProfileBatchPage => {
   const explicitLookup = request.ids !== undefined || request.routeTo !== undefined || request.prefix !== undefined;
   if (explicitLookup) {
-    return {
-      profiles: selectFromDirectory(
-        {
-          all: () => getAllGossipProfiles(store),
-          get: entityId => store.gossipProfiles.get(entityId)?.profile,
-          graph: routeTo => routeGraph(store, routeTo, now),
-        },
-        request,
-        DEFAULT_GOSSIP_BATCH_LIMIT,
-      ),
-    };
+    let searchSteps: number | undefined;
+    const profiles = selectFromDirectory({
+      all: () => getAllGossipProfiles(store),
+      get: entityId => store.gossipProfiles.get(entityId)?.profile,
+      graph: routeTo => routeGraph(store, routeTo, now),
+      searched: steps => { searchSteps = steps; },
+    }, request, DEFAULT_GOSSIP_BATCH_LIMIT);
+    return { profiles, ...(searchSteps === undefined ? {} : { searchSteps }) };
   }
 
   const sinceSeq = Math.min(request.sinceSeq ?? 0, store.gossipSeq);

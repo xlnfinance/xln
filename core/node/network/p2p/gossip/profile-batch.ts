@@ -116,6 +116,8 @@ export type ProfileDirectory = {
   all: () => readonly Profile[];
   get: (entityId: string) => Profile | undefined;
   graph: (routeTo: GossipRouteToRequest) => NetworkGraph;
+  /** Told how many steps a route search took, for a responder that charges them. */
+  searched?: (steps: number) => void;
 };
 
 export const buildRouteGraph = (profiles: readonly Profile[], tokenId: number): NetworkGraph =>
@@ -132,13 +134,15 @@ const selectRouteProfiles = (
   const selected = new Map<string, Profile>();
   if (target) selected.set(routeTo.target, target);
   if (!source || !target) return Array.from(selected.values());
-  const routes = new PathFinder(directory.graph(routeTo)).findRoutes(
+  const finder = new PathFinder(directory.graph(routeTo));
+  const routes = finder.findRoutes(
     source.entityId,
     target.entityId,
     routeTo.amount ?? 1n,
     tokenId,
     Math.min(MAX_GOSSIP_ROUTE_TO_ROUTES, routeTo.maxRoutes ?? DEFAULT_GOSSIP_ROUTE_TO_ROUTES),
   );
+  directory.searched?.(finder.steps);
   for (const route of routes) {
     for (const entityId of route.path) {
       const normalized = normalizeEntityId(entityId);

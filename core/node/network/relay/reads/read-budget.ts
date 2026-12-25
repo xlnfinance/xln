@@ -24,11 +24,14 @@ const WALK_PRICE = 20;
 const LOOKED_AT_PER_UNIT = 500;
 /**
  * Searching the full directory for a prefix, a route or the newest profiles; 50 of them a minute.
- * A route search between many hubs that all link to each other costs more: 14 ms at 10 hubs, 0.5 s at 50.
+ * A route search between many linked hubs costs more and is charged afterwards, by its steps.
  */
 const SCAN_PRICE = 1_200;
 /** To build a route graph takes up to 5 us per profile of the directory: 0.25 s at 50,000. */
 const GRAPH_PRICE_PER_PROFILE = 0.5;
+
+/** One step of a route search takes about 0.4 us; 50 hubs that all link to each other need 200,000 of them. */
+const SEARCH_STEPS_PER_UNIT = 25;
 
 /** Known before any work is done, so that a spent budget is refused for free. */
 export const gossipReadFloor = (
@@ -48,9 +51,13 @@ export const gossipReadFloor = (
   return WALK_PRICE + Math.floor(unread / LOOKED_AT_PER_UNIT);
 };
 
+/** What the read did, once it is known. The floor stays paid: it covers a search of up to 30,000 steps. */
+export const gossipReadPrice = (floor: number, returned: number, searchSteps = 0): number =>
+  floor + Math.max(0, returned - floor, Math.ceil(searchSteps / SEARCH_STEPS_PER_UNIT) - SCAN_PRICE);
+
 export type ReadBudget = Readonly<{
   admits: (floor: number, now: number) => boolean;
-  /** The size of an answer is known only afterwards: the last one may overdraw, by at most one page. */
+  /** The size of an answer is known only afterwards: the last one may overdraw, by one page or one search. */
   charge: (price: number, now: number) => void;
 }>;
 

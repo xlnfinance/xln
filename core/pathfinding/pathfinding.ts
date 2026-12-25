@@ -112,6 +112,8 @@ export class PathFinder {
   /** Of the running search. A hub has thousands of customers: they are passed over once, not at every step. */
   private routeEdges = new Map<string, RouteEdges>();
   private target = '';
+  /** Paths that all searches of this finder have quoted: what they cost, by a count that is equal on every machine. */
+  steps = 0;
 
   constructor(private graph: NetworkGraph) {}
 
@@ -219,6 +221,7 @@ export class PathFinder {
         if (!(current.node === source && fundingAccountId)
           && requiredAtNext > edgeCapacity(edge, source, firstHopCapacity)) continue;
         const nextPath = [...current.path, edge.to];
+        this.steps += 1;
         const prefix = this.quotePath(nextPath, requiredAtNext, tokenId);
         if (!prefix) continue;
         const newTotalFee = prefix.totalAmount - amount;
