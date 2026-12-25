@@ -126,6 +126,7 @@ contract EntityRegistry is ERC1155 {
   bytes32 public constant FOUNDATION_REGISTER_ENTITY = keccak256("REGISTER_ENTITY");
   bytes32 public constant FOUNDATION_REGISTER_TOKEN = keccak256("REGISTER_EXTERNAL_TOKEN");
   bytes32 public constant FOUNDATION_ADD_SHARE_DEPOSITORY = keccak256("ADD_SHARE_DEPOSITORY");
+  bytes32 public constant FOUNDATION_SET_BATCH_FEE = keccak256("SET_BATCH_FEE");
 
   // Foundation entity (always #1)
   uint256 public constant FOUNDATION_ENTITY = 1;
@@ -328,6 +329,27 @@ contract EntityRegistry is ERC1155 {
       }
     }
     emit ExternalTokenListed(depository, tokenType, contractAddress, externalTokenId, tokenId);
+  }
+
+  /// @notice Queue or immediately reduce the 1-slot Foundation processBatch fee on a Depository.
+  /// @dev Timelock (7d) applies to hikes or token changes inside DepositoryOps; reductions and 0 are immediate.
+  function foundationQueueBatchFee(
+    address depository,
+    uint16 tokenId,
+    uint88 amount,
+    bytes calldata hankoData,
+    uint256 actionNonce
+  ) external {
+    _authorizeFoundation(
+      FOUNDATION_SET_BATCH_FEE,
+      keccak256(abi.encode(depository, tokenId, amount)),
+      hankoData,
+      actionNonce
+    );
+    if (depository.code.length == 0 || IEntityShareDepository(depository).entityRegistry() != address(this)) {
+      revert ShareDepositoryBindingInvalid();
+    }
+    IEntityShareDepository(depository).setBatchFee(tokenId, amount);
   }
 
   // ========== BOARD PREIMAGES ==========

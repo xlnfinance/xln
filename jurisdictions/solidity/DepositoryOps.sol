@@ -28,6 +28,19 @@ library DepositoryOps {
   event DebtForgiven(bytes32 indexed debtor, bytes32 indexed creditor, uint256 indexed tokenId, Uint512 amountForgiven, uint256 debtIndex);
   event ReserveUpdated(bytes32 indexed entity, uint indexed tokenId, uint newBalance);
   event TokenRegistered(uint256 indexed tokenId, uint8 tokenType, address indexed contractAddress, uint256 externalTokenId);
+  event BatchFeeUpdated(uint16 indexed tokenId, uint88 amount);
+  event BatchFeeQueued(uint16 indexed tokenId, uint88 amount, uint48 effectiveAt);
+
+  uint88 public constant MAX_BATCH_FEE = 10_000_000;
+  uint48 public constant BATCH_FEE_TIMELOCK = 7 days;
+
+  struct BatchFeeConfig {
+    uint16 feeTokenId;
+    uint88 feeAmount;
+    uint16 pendingTokenId;
+    uint88 pendingAmount;
+    uint48 effectiveAt;
+  }
 
   uint256 private constant MAX_BATCH_SETTLEMENTS = 32;
   uint256 private constant MAX_BATCH_DISPUTE_STARTS = 8;
@@ -518,5 +531,67 @@ library DepositoryOps {
       activeDebts[debtor]++;
       inActiveDebts[creditor]++;
     }
+  }
+
+  function _materializeBatchFee(BatchFeeConfig storage cfg) private {
+    if (cfg.effectiveAt != 0 && block.timestamp >= cfg.effectiveAt) {
+      cfg.feeTokenId = cfg.pendingAmount == 0 ? 0 : cfg.pendingTokenId;
+      cfg.feeAmount = cfg.pendingAmount;
+      cfg.pendingTokenId = 0;
+      cfg.pendingAmount = 0;
+      cfg.effectiveAt = 0;
+      emit BatchFeeUpdated(cfg.feeTokenId, cfg.feeAmount);
+    }
+  }
+
+  /// @notice Configure the 1-slot fixed processBatch fee.
+  /// @dev Reductions (including disabling to 0) apply immediately; hikes or
+  ///      token changes are timelocked together for 7 days. Governance share
+  ///      tokens are rejected because issuer outflows can be locked.
+  function queueOrApplyBatchFee(
+    BatchFeeConfig storage cfg,
+    uint256 tokensLength,
+    uint16 tokenId,
+    uint88 amount
+  ) external {
+    if (amount > MAX_BATCH_FEE) revert E10();
+    if (amount != 0 && (tokenId == 0 || tokenId >= tokensLength || GovReserveCheckpoints.isGovShareToken(tokenId))) {
+      revert E11();
+    }
+    _materializeBatchFee(cfg);
+    bool isReduction = amount == 0 || (tokenId == cfg.feeTokenId && amount <= cfg.feeAmount);
+    if (isReduction) {
+      cfg.feeTokenId = amount == 0 ? 0 : tokenId;
+      cfg.feeAmount = amount;
+      cfg.pendingTokenId = 0;
+      cfg.pendingAmount = 0;
+      cfg.effectiveAt = 0;
+      emit BatchFeeUpdated(cfg.feeTokenId, cfg.feeAmount);
+    } else {
+      uint48 effectiveAt = uint48(block.timestamp) + BATCH_FEE_TIMELOCK;
+      cfg.pendingTokenId = tokenId;
+      cfg.pendingAmount = amount;
+      cfg.effectiveAt = effectiveAt;
+      emit BatchFeeQueued(tokenId, amount, effectiveAt);
+    }
+  }
+
+  /// @notice Charge the Foundation processBatch fee after flash-check settlement.
+  /// @dev Strictly skips Entity #1 and non-chargeable batches (disputes, reveals, E2R, R2E).
+  function chargeBatchFee(
+    BatchFeeConfig storage cfg,
+    mapping(bytes32 => mapping(uint256 => uint256)) storage reserves,
+    mapping(bytes32 => mapping(uint256 => Uint768)) storage debtOutstanding,
+    bytes32 payer
+  ) external {
+    if (cfg.effectiveAt == 0 && cfg.feeAmount == 0) return;
+    _materializeBatchFee(cfg);
+    uint88 fee = cfg.feeAmount;
+    uint16 tokenId = cfg.feeTokenId;
+    if (fee == 0 || tokenId == 0) return;
+    uint256 spendable = WideMath.spendable(debtOutstanding[payer][tokenId], reserves[payer][tokenId]);
+    if (spendable < fee) revert E3();
+    _decreaseReserve(reserves, payer, tokenId, fee);
+    _increaseReserve(reserves, bytes32(uint256(1)), tokenId, fee);
   }
 }

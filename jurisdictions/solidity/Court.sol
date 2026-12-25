@@ -428,8 +428,32 @@ library Court {
   /// Signed state (body/hash/nonce) and transformer execution are strict. Only
   /// a malformed dynamic argument wrapper decodes to empty evidence; the signed
   /// transformer then decides whether that evidence is sufficient.
+  /// @notice Calibrated block-time floor in ms for halted-chain dispute safety (0 = disabled).
+  /// @dev Arbitrum block.number tracks L1 (~12s), never L2 block time (~250ms).
+  function blockFloorMs() public view returns (uint256) {
+    uint256 cid = block.chainid;
+    if (cid == 1 || cid == 11155111 || cid == 42161 || cid == 421614) return 12_000;
+    if (cid == 10 || cid == 8453 || cid == 84532 || cid == 11155420) return 2_000;
+    if (cid == 728126428 || cid == 3448148188 || cid == 2494104990) return 3_000;
+    return 0;
+  }
+
+  function _minBlocksFor(uint256 durationSeconds) private view returns (uint256) {
+    uint256 floorMs = blockFloorMs();
+    if (durationSeconds == 0 || floorMs == 0) return 0;
+    uint256 blocks = (durationSeconds * 1000) / floorMs;
+    return blocks == 0 ? 1 : blocks;
+  }
+
+  function _clockReached(uint256 startTs, uint256 startBlock, uint256 targetTs) private view returns (bool) {
+    if (block.timestamp < targetTs) return false;
+    if (startBlock == 0 || targetTs <= startTs) return true;
+    return block.number >= startBlock + _minBlocksFor(targetTs - startTs);
+  }
+
   function prepareDisputeFinalization(
     mapping(bytes => AccountInfo) storage _accounts,
+    mapping(bytes => uint64) storage _disputeStartBlocks,
     bytes32 entityId,
     FinalDisputeProof memory params,
     address entityRegistry,
@@ -496,6 +520,7 @@ library Court {
       if (!senderIsCounterparty && params.otherArguments.length != 0) revert E2();
       bytes32 expectedStarterArgumentsCommitment;
       bool hasSelectedCounterProof = account.disputeCounterNonce != 0;
+      uint256 startBlock = _disputeStartBlocks[acct_key];
       if (hasSelectedCounterProof) {
         // A registered response wins state selection before T. Starting from
         // the earliest executable second (T, or max(T, D) + 1 when Payments or Pulls
@@ -509,7 +534,7 @@ library Court {
               true
             )
           : account.disputeTimeout;
-        if (block.timestamp < minFinalizeTime) revert E2();
+        if (!_clockReached(account.disputeStartTimestamp, startBlock, minFinalizeTime)) revert E2();
         if (params.finalNonce != account.disputeCounterNonce) revert E2();
         if (params.proposerIsLeft != account.disputeCounterProposerIsLeft) {
           revert IDepositoryDelegateErrorAbi.E9();
@@ -570,7 +595,7 @@ library Court {
         uint256 minFinalizeTime = !senderIsCounterparty
           ? _starterMinFinalizeTime(account, revealDeadline, false)
           : (revealDeadline != 0 ? account.disputeTimeout : 0);
-        if (block.timestamp < minFinalizeTime) revert E2();
+        if (!_clockReached(account.disputeStartTimestamp, startBlock, minFinalizeTime)) revert E2();
         expectedStarterArgumentsCommitment = account.starterInitialArgumentsCommitment;
       }
 
@@ -611,6 +636,7 @@ library Court {
     account.starterCounterArgumentsCommitment = bytes32(0);
     account.starterCounterProofbodyHash = bytes32(0);
     account.disputeStartedByLeft = false;
+    delete _disputeStartBlocks[acct_key];
   }
 
   function _starterMinFinalizeTime(
@@ -634,9 +660,15 @@ library Court {
 
   // Reserve the first half for the owner, including any odd second.
   // A shorter signed appointment narrows the shared tail further.
-  function _requireWatchtowerWindow(uint256 end, uint256 duration, uint256 authorized) private view {
+  function _requireWatchtowerWindow(
+    uint256 startTs,
+    uint256 startBlock,
+    uint256 end,
+    uint256 duration,
+    uint256 authorized
+  ) private view {
     uint256 shared = duration / 2;
-    if (block.timestamp < end - (authorized < shared ? authorized : shared)) revert E2();
+    if (!_clockReached(startTs, startBlock, end - (authorized < shared ? authorized : shared))) revert E2();
   }
 
   /// @dev A reveal deadline is a protocol semantic of the immutable canonical
@@ -1123,28 +1155,26 @@ library Court {
   /// @notice Process dispute starts only
   function processDisputeStarts(
     mapping(bytes => AccountInfo) storage _accounts,
+    mapping(bytes => uint64) storage _disputeStartBlocks,
     bytes32 entityId,
     InitialDisputeProof[] memory disputeStarts,
     address entityRegistry
   ) external {
     for (uint i = 0; i < disputeStarts.length; i++) {
-      _disputeStart(_accounts, entityId, disputeStarts[i], entityRegistry);
+      _disputeStart(_accounts, _disputeStartBlocks, entityId, disputeStarts[i], entityRegistry);
     }
   }
 
   /// @notice Lock the highest mutually signed counter-proof before T.
-  /// @dev This is deliberately separate from finalization. Pull settlement
-  /// cannot execute before its reveal window closes, but rejecting the newer
-  /// proof until T would let the starter race an obsolete proof at T. The
-  /// compact nonce+hash lock removes that race without extending the dispute.
   function processCounterDisputes(
     mapping(bytes => AccountInfo) storage _accounts,
+    mapping(bytes => uint64) storage _disputeStartBlocks,
     bytes32 entityId,
     CounterDisputeProof[] memory counterDisputes,
     address entityRegistry
   ) external {
     for (uint256 i = 0; i < counterDisputes.length; i++) {
-      _registerCounterDispute(_accounts, entityId, counterDisputes[i], entityRegistry);
+      _registerCounterDispute(_accounts, _disputeStartBlocks, entityId, counterDisputes[i], entityRegistry);
     }
   }
 
@@ -1166,6 +1196,7 @@ library Court {
   /// already-selected proof instead of registering it.
   function registerWatchtowerCounterDispute(
     mapping(bytes => AccountInfo) storage _accounts,
+    mapping(bytes => uint64) storage _disputeStartBlocks,
     bytes32 watchtowerDomainSeparator,
     address tower,
     bytes32 entityId,
@@ -1180,10 +1211,13 @@ library Court {
     AccountInfo storage account = _accounts[acctKey];
     if (account.disputeHash == bytes32(0)) revert IDepositoryDelegateErrorAbi.E5();
     if (params.cooperative || params.sig.length == 0) revert E2();
-    uint256 duration = account.disputeTimeout - account.disputeStartTimestamp;
+    uint256 startTs = account.disputeStartTimestamp;
+    uint256 startBlock = _disputeStartBlocks[acctKey];
+    uint256 duration = account.disputeTimeout - startTs;
     if (lastResortWindowSeconds == 0 || lastResortWindowSeconds > duration) revert E2();
-    if (block.timestamp < account.disputeTimeout) {
-      _requireWatchtowerWindow(account.disputeTimeout, duration, lastResortWindowSeconds);
+    bool timeoutReached = _clockReached(startTs, startBlock, account.disputeTimeout);
+    if (!timeoutReached) {
+      _requireWatchtowerWindow(startTs, startBlock, account.disputeTimeout, duration, lastResortWindowSeconds);
     }
     bool ownerIsNonstarter = account.disputeStartedByLeft != (entityId < params.counterentity);
     if (!ownerIsNonstarter) revert E2();
@@ -1212,19 +1246,20 @@ library Court {
     (bytes32 recoveredEntity, bool valid) =
       IEntityRegistry(entityRegistry).verifyCurrentHankoSignature(ownerAuthorizationHanko, ownerHash);
     if (!valid || recoveredEntity != entityId) revert E4();
-    if (block.timestamp >= account.disputeTimeout) {
+    if (timeoutReached) {
       // Match prepareDisputeFinalization: when no counter was registered and
       // no reveal deadline exists, the starter may close at T, so do not trap
       // the authorized watchtower behind an unapplied non-starter delay (SOL-01).
       uint256 revealDeadline = _proofBodyMaxRevealDeadline(account, params.finalProofbody, canonicalClauseEvaluator);
       if (account.disputeCounterNonce != 0 || revealDeadline != 0) {
         uint256 starterFloor = _starterMinFinalizeTime(account, revealDeadline, true);
-        _requireWatchtowerWindow(starterFloor, _nonStarterResponseSeconds(account), lastResortWindowSeconds);
+        _requireWatchtowerWindow(startTs, startBlock, starterFloor, _nonStarterResponseSeconds(account), lastResortWindowSeconds);
       }
       return false;
     }
     _registerCounterDisputeValidated(
       _accounts,
+      _disputeStartBlocks,
       entityId,
       CounterDisputeProof({
         counterentity: params.counterentity,
@@ -1244,16 +1279,18 @@ library Court {
 
   function _registerCounterDispute(
     mapping(bytes => AccountInfo) storage _accounts,
+    mapping(bytes => uint64) storage _disputeStartBlocks,
     bytes32 entityId,
     CounterDisputeProof memory params,
     address entityRegistry
   ) private {
     (bytes32 bodyHash, bytes memory encodedProofbody) = _validateProofBody(params.counterProofbody);
-    _registerCounterDisputeValidated(_accounts, entityId, params, entityRegistry, bodyHash, encodedProofbody);
+    _registerCounterDisputeValidated(_accounts, _disputeStartBlocks, entityId, params, entityRegistry, bodyHash, encodedProofbody);
   }
 
   function _registerCounterDisputeValidated(
     mapping(bytes => AccountInfo) storage _accounts,
+    mapping(bytes => uint64) storage _disputeStartBlocks,
     bytes32 entityId,
     CounterDisputeProof memory params,
     address entityRegistry,
@@ -1265,7 +1302,7 @@ library Court {
     bytes memory acctKey = orderedAccountKey(entityId, params.counterentity);
     AccountInfo storage account = _accounts[acctKey];
     if (account.disputeHash == bytes32(0)) revert IDepositoryDelegateErrorAbi.E5();
-    if (block.timestamp >= account.disputeTimeout) revert E2();
+    if (_clockReached(account.disputeStartTimestamp, _disputeStartBlocks[acctKey], account.disputeTimeout)) revert E2();
     if (params.initialNonce != account.nonce) revert E2();
     if (params.initialProofbodyHash != account.disputeInitialProofbodyHash) {
       revert IDepositoryDelegateErrorAbi.E9();
@@ -1532,6 +1569,7 @@ library Court {
 
   function _disputeStart(
     mapping(bytes => AccountInfo) storage _accounts,
+    mapping(bytes => uint64) storage _disputeStartBlocks,
     bytes32 entityId,
     InitialDisputeProof memory params,
     address entityRegistry
@@ -1647,6 +1685,7 @@ library Court {
     if (timeout > type(uint64).max) revert E10();
     _accounts[acct_key].disputeTimeout = uint64(timeout);
     _accounts[acct_key].disputeStartTimestamp = uint64(startTimestamp);
+    _disputeStartBlocks[acct_key] = uint64(block.number);
     _accounts[acct_key].leftResponseSeconds = leftResponseSeconds;
     _accounts[acct_key].rightResponseSeconds = rightResponseSeconds;
     _accounts[acct_key].disputeInitialProofbodyHash = params.proofbodyHash;

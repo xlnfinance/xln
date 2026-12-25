@@ -255,6 +255,12 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
   ///      CALLs to transformer code during `_status == 2`.
   mapping (bytes32 => uint256) public secretReveals;
 
+  /// @notice Slot 15: 1-slot Foundation processBatch fee configuration (starts at 0).
+  DepositoryOps.BatchFeeConfig public batchFeeConfig;
+
+  /// @notice Slot 16: Dispute start block for halted-chain `max(time, blocks)` clock floor.
+  mapping (bytes => uint64) public disputeStartBlocks;
+
   /// @notice Domain separator used when hashing Hanko payloads for verification.
   bytes32 public constant DOMAIN_SEPARATOR = keccak256("XLN_DEPOSITORY_HANKO_V1");
   bytes32 public constant WATCHTOWER_COUNTER_DISPUTE_DOMAIN_SEPARATOR =
@@ -268,6 +274,19 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     uint256 finalNonce,
     uint256 appointmentSequence
   );
+  event BatchFeeUpdated(uint16 indexed tokenId, uint88 amount);
+  event BatchFeeQueued(uint16 indexed tokenId, uint88 amount, uint48 effectiveAt);
+
+  /// @notice Queue or immediately reduce the Foundation processBatch fee (EntityRegistry only).
+  function setBatchFee(uint16 tokenId, uint88 amount) external nonReentrant {
+    if (msg.sender != entityRegistry) revert E2();
+    DepositoryOps.queueOrApplyBatchFee(batchFeeConfig, _tokens.length, tokenId, amount);
+  }
+
+  /// @notice Calibrated block-time floor in milliseconds for halted-chain dispute safety (0 = disabled).
+  function blockFloorMs() external view returns (uint256) {
+    return Court.blockFloorMs();
+  }
 
   /// @notice Process a batch authorized by entity Hanko.
   /// @dev This is the canonical production write path.
@@ -352,6 +371,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     // settlement entrypoint remains deployable under EIP-170.
     if (Court.registerWatchtowerCounterDispute(
       _accounts,
+      disputeStartBlocks,
       WATCHTOWER_COUNTER_DISPUTE_DOMAIN_SEPARATOR,
       msg.sender,
       entityId,
@@ -452,14 +472,14 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     }
 
     if (batch.disputeStarts.length > 0) {
-      Court.processDisputeStarts(_accounts, entityId, batch.disputeStarts, entityRegistry);
+      Court.processDisputeStarts(_accounts, disputeStartBlocks, entityId, batch.disputeStarts, entityRegistry);
     }
 
     // Counter-proofs are state-selection responses, not early settlement.
     // Lock them before reveal/finalization processing so an obsolete initial
     // proof can never win a same-batch race once a newer state is selected.
     if (batch.counterDisputes.length > 0) {
-      Court.processCounterDisputes(_accounts, entityId, batch.counterDisputes, entityRegistry);
+      Court.processCounterDisputes(_accounts, disputeStartBlocks, entityId, batch.counterDisputes, entityRegistry);
     }
 
     // HTLC secret reveals (must run before dispute finalizations).
@@ -504,6 +524,18 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     }
     delete scratch.tokens;
     scratch.initiator = bytes32(0);
+
+    // Charge Foundation fee strictly AFTER flash check & initiator clear.
+    // Only voluntary operations are chargeable; disputes, reveals, E2R, and R2E are free.
+    if (
+      entityId != bytes32(uint256(1)) &&
+      (batch.reserveToReserve.length > 0 ||
+        batch.reserveToCollateral.length > 0 ||
+        batch.collateralToReserve.length > 0 ||
+        batch.settlements.length > 0)
+    ) {
+      DepositoryOps.chargeBatchFee(batchFeeConfig, _reserves, debtOutstanding, entityId);
+    }
   }
 
   function _addDebt(bytes32 debtor, uint256 tokenId, bytes32 creditor, Uint512 memory amount) internal {
@@ -704,6 +736,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
       uint32 rightResponseSeconds
     ) = Court.prepareDisputeFinalization(
       _accounts,
+      disputeStartBlocks,
       entityId,
       params,
       entityRegistry,
