@@ -12,7 +12,7 @@ export const ENTRIES = {
 export const ECONOMY = [
   { kind: 'Held', trillions: '567', text: 'of financial assets sit on the books of banks, funds, insurers and central banks.',
     note: 'End of 2025, 21 economies and the euro area. Gross: claims between institutions are counted more than once.', source: 'FSB, December 2026', url: 'https://www.fsb.org/uploads/2026-Underlying-data-for-dashboard.xlsx' },
-  { kind: 'Moved in a year', trillions: '1,148', text: 'went through one US payment system, which only changes the balances of accounts.',
+  { kind: 'Moved in a year', trillions: '1,148', text: 'went through one US settlement system, which only changes the balances of accounts.',
     note: 'Fedwire Funds Service in 2025.', source: 'Federal Reserve, January 2026', url: 'https://www.frbservices.org/resources/financial-services/wires/volume-value-stats/fedwire-funds-service-annual-statistics/' },
 ] as const;
 

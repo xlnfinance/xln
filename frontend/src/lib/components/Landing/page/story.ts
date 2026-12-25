@@ -1,10 +1,10 @@
 /** The words that every variant of the front page shares. */
 export const STEPS = [
-  { name: 'Proofs', title: 'Both sides sign', text: 'Every change carries two signatures, and each side keeps the latest one. A contract accepts it as evidence, so you can leave without asking.',
+  { name: 'Proofs', title: 'Both sides sign', text: 'Every change makes a new balance, signed by both sides. Each side keeps the latest one, and a contract accepts it as evidence.',
     bar: { promise: 100 }, label: 'An Account that is signed by both sides and unsecured in full', caption: 'Signed by both, still unsecured' },
-  { name: 'Collateral', title: 'Money stands behind it', text: 'Collateral is locked in a contract for this one Account. It pays out by the signed state, up to the locked amount, whatever the other side has left.',
+  { name: 'Collateral', title: 'Money stands behind it', text: 'Money locked in the contract for this one Account. It pays out by the signed balance, up to the locked amount, whatever the other side has left.',
     bar: { own: 72, promise: 28 }, label: 'An Account that is mostly collateralized, the rest is unsecured', caption: 'Green is collateralized' },
-  { name: 'Clauses', title: 'Terms live inside', text: 'A payment, a swap or a loan is a signed term in the Account. If the other side goes silent halfway, the contract applies that same term.',
+  { name: 'Clauses', title: 'Terms live inside', text: 'A deal that is still open can sit in the Account as a signed condition. If somebody goes silent halfway, the contract applies that same condition.',
     bar: { own: 46, clause: 30, promise: 24 }, label: 'An Account with a swap in motion inside it', caption: 'Striped is a swap in motion' },
 ] as const;
 

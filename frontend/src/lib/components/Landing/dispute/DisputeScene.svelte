@@ -191,7 +191,7 @@
 
   <div class="foot">
     <div><Term of="collateralized" /><Term of="unsecured" /></div>
-    <p>An example, compressed. The wait of 48 hours is the default. It is longer if a payment or a cross-chain swap is still open in the Account, or if the hub shows a newer balance. A dispute costs a network fee. The part above the collateral depends on what the hub has.</p>
+    <p>An example, compressed. The wait of 48 hours is the default. It can be longer if a deal is still open in the Account, or if the hub shows a newer balance. A dispute costs a network fee. The part above the collateral depends on what the hub has.</p>
   </div>
 </section>
 

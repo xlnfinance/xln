@@ -7,13 +7,18 @@
   display: grid;
   grid-template-columns: minmax(0, 1.75fr) minmax(300px, 1fr);
   gap: 24px 64px;
-  align-items: end;
+  align-items: start;
   margin-bottom: clamp(28px, 4vw, 48px);
 }
 
 .landing .hero-words p {
   color: var(--ink-2);
   font-size: 17px;
+}
+
+/* Beside the headline the lead begins on its first line. */
+.landing .hero-words > div {
+  padding-top: 0.5em;
 }
 
 .landing .hero-actions {
@@ -72,6 +77,11 @@
   font-size: 15px;
 }
 
+.landing .facts {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: 0;
+}
+
 .landing .block {
   padding-top: clamp(64px, 7.5vw, 108px);
 }
@@ -97,6 +107,18 @@
   margin-top: 22px;
   color: var(--ink-2);
   font-size: 18px;
+}
+
+.front .world > div > .close {
+  color: var(--display);
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  line-height: 1.25;
+}
+
+.front .world .close span {
+  white-space: nowrap;
 }
 
 .front .world ul {
@@ -217,9 +239,20 @@
   opacity: 0.8;
 }
 
+@media (max-width: 1100px) {
+  .landing .hero-words {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .landing .hero-words > div {
+    max-width: 680px;
+    padding-top: 0;
+  }
+}
+
 @media (max-width: 900px) {
-  .landing .hero-words,
   .front .facts,
+  .landing .facts,
   .front .world,
   .front .notes,
   .front .steps {

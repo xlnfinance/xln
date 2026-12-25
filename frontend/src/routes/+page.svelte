@@ -4,7 +4,7 @@
 
 <!-- The description and the preview of shared links stand in app.html. -->
 <svelte:head>
-  <title>xln, a financial operating system for civilization</title>
+  <title>xln makes accounts provable</title>
 </svelte:head>
 
 <LandingPage />

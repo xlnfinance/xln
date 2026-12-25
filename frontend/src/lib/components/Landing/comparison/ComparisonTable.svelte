@@ -2,7 +2,8 @@
   import { COSTS, darkGreen, GROUPS, ROW_COUNT, SOURCES, SOURCES_READ, SYSTEMS, type SystemId } from './comparison.ts';
 
   /** `split` shows one of the two worlds at a time, with wider cells. Otherwise all systems stand side by side. */
-  let { split = false }: { split?: boolean } = $props();
+  /** What was measured stands beside what xln asks in return. */
+  let { split = false, measured = [] }: { split?: boolean; measured?: ReadonlyArray<{ title: string; text: string }> } = $props();
   let world = $state<'traditional' | 'defi'>('traditional');
   // A phone has room for xln and one other system.
   let pick = $state<SystemId>('bank');
@@ -89,7 +90,7 @@
 <div class="costs" data-testid="comparison-costs">
   <h3>What xln asks in return</h3>
   <dl>
-    {#each COSTS as cost}<div><dt>{cost.title}</dt><dd>{cost.text}</dd></div>{/each}
+    {#each [...COSTS, ...measured] as cost}<div><dt>{cost.title}</dt><dd>{cost.text}</dd></div>{/each}
   </dl>
 </div>
 
@@ -336,7 +337,7 @@
 
   dl {
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 28px;
     margin: 20px 0 0;
   }

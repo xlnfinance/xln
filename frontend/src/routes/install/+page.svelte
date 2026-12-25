@@ -5,7 +5,9 @@
   import SiteHeader from '#lib/components/Landing/SiteHeader.svelte';
   import type { SiteTheme } from '#lib/components/Landing/theme.ts';
   import WalletShot from '#lib/components/Landing/page/WalletShot.svelte';
+  import BalanceColours from '#lib/install/BalanceColours.svelte';
   import FirstPayment from '#lib/install/FirstPayment.svelte';
+  import GoodToKnow from '#lib/install/GoodToKnow.svelte';
   import InstallOptions from '#lib/install/InstallOptions.svelte';
   import { GITHUB_RELEASES_URL, MORE_CHANNELS } from '#lib/install/platforms.ts';
   import { openWallet } from '#lib/install/open-wallet.ts';
@@ -49,6 +51,8 @@
     </section>
 
     <FirstPayment {testnet} />
+    <BalanceColours />
+    <GoodToKnow {testnet} />
 
     <section class="site-wide" aria-labelledby="more-title">
       <h2 id="more-title">Phone, extension and your own servers</h2>

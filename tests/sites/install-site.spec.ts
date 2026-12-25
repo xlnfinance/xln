@@ -41,7 +41,7 @@ const assertInstallContent = async (page: Page): Promise<void> => {
   await expect(page.getByTestId('install-channel-extension')).toContainText('Developer mode');
   await expect(page.getByTestId('run-jurisdiction')).toContainText('soon');
   await expect(page.getByTestId('install-run-it-yourself').getByRole('link')).toHaveAttribute('href', '/releases');
-  await expect(page.getByRole('heading', { name: 'Your first payment' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Try it on the testnet' })).toBeVisible();
   await expect(page.getByTestId('landing-open-react')).toBeVisible();
   await assertNoHorizontalOverflow(page);
 };
