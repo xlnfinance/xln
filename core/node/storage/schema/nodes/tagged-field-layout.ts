@@ -50,7 +50,9 @@ export const encodeTaggedField = (keys: FieldKeys, tag: number, fieldValue: unkn
       ? [{ key: keys.field(tag), value }]
       : Array.from({ length: chunkCount }, (_, index) => ({
           key: keys.chunk(tag, index),
-          value: value.subarray(index * CHUNK_BYTES, (index + 1) * CHUNK_BYTES),
+          // Allocate an owned copy per chunk: subarray() shares the full backing
+          // ArrayBuffer, which IndexedDB structured-clones per chunk (O(n^2) bloat, 02 P1-4).
+          value: Buffer.from(value.subarray(index * CHUNK_BYTES, (index + 1) * CHUNK_BYTES)),
         })),
   };
 };
