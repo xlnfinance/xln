@@ -123,6 +123,11 @@ test('the Mac installer tells how to open the wallet when a terminal would not f
 	}
 });
 
+test('the Mac installer names itself xln in what it prints', () => {
+	const result = spawnSync('/bin/bash', [join(REPOSITORY, 'frontend/static/install.sh'), '--unknown'], { encoding: 'utf8' });
+	expect([result.status, result.stdout, result.stderr]).toEqual([1, '', 'xln: Usage: install.sh [--browser]\n']);
+});
+
 test('CLI install is idempotent, preserves arguments and never replaces an unrelated command', () => {
 	const home = mkdtempSync(join(tmpdir(), "Xln René's "));
 	try {

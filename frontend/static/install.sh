@@ -5,7 +5,7 @@ terminal_path=${PATH:-}
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 umask 077
 
-fail() { printf 'XLN: %s\n' "$*" >&2; exit 1; }
+fail() { printf 'xln: %s\n' "$*" >&2; exit 1; }
 field() { plutil -extract "$1" raw -expect string -o - "$staging/release.json" 2>/dev/null; }
 
 # A new Mac does not search ~/.local/bin. This only prints: the files of the person's shell stay as they are.
