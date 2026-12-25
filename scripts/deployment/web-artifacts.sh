@@ -66,9 +66,27 @@ case "$mode" in
     find "$stage/frontend/build" "$stage/ui/dist" -type f -exec chmod 644 {} +
     # Reject incomplete/old artifacts before replacing either generated build.
     mkdir -p frontend ui
-    rm -rf frontend/build ui/dist
+    prev="$(mktemp -d "$PWD/.xln-web-prev.XXXXXX")"
+    trap 'rm -rf "$stage" "$prev"' EXIT
+    frontend_moved=0
+    ui_moved=0
+    restore_prev() {
+      if [ "$ui_moved" -eq 1 ]; then
+        rm -rf ui/dist
+        [ -d "$prev/ui-dist" ] && mv "$prev/ui-dist" ui/dist
+      fi
+      if [ "$frontend_moved" -eq 1 ]; then
+        rm -rf frontend/build
+        [ -d "$prev/frontend-build" ] && mv "$prev/frontend-build" frontend/build
+      fi
+    }
+    trap 'rc=$?; if [ "$rc" -ne 0 ]; then restore_prev; fi; rm -rf "$stage" "$prev"' EXIT
+    [ -d frontend/build ] && mv frontend/build "$prev/frontend-build"
     mv "$stage/frontend/build" frontend/build
+    frontend_moved=1
+    [ -d ui/dist ] && mv ui/dist "$prev/ui-dist"
     mv "$stage/ui/dist" ui/dist
+    ui_moved=1
     ;;
   *) echo "WEB_ARTIFACT_MODE_INVALID:$mode" >&2; exit 1 ;;
 esac

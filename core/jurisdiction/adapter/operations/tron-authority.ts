@@ -52,7 +52,7 @@ export const createNativeTronClient = async (config: JAdapterConfig): Promise<Tr
   if (config.mode !== 'tron') throw new Error('TRON_NATIVE_POLICY_REQUIRED');
   const { TronWeb } = await import('tronweb');
   const fullHost = String(config.tronFullHost || config.rpcUrl).replace(/\/jsonrpc\/?$/i, '').replace(/\/$/, '');
-  const apiKey = config.tronApiKey || process.env['TRONGRID_API_KEY'];
+  const apiKey = config.tronApiKey || (typeof process !== 'undefined' ? (process.env['TRONGRID_API_KEY'] || process.env['TRON_PRO_API_KEY']) : undefined);
   return new TronWeb({ fullHost, ...(config.tronSolidityHost ? { solidityNode: config.tronSolidityHost } : {}),
     ...(apiKey ? { headers: { 'TRON-PRO-API-KEY': apiKey } } : {}) });
 };

@@ -245,7 +245,7 @@ function auditFlows(db: Database, bucket: (id: number) => Totals, post: Post, fe
   for (const { symbol, amount: value } of db
     .query<{ symbol: string; amount: string }, []>(
       `SELECT symbol, json_extract(event,'$.amount') AS amount FROM bridge_unmatched
-        WHERE reason IN ('DEPOSIT_ROUTE_MISSING','DEPOSIT_BEFORE_ROUTE') AND json_extract(event,'$.finalized')
+        WHERE reason IN ('DEPOSIT_ROUTE_MISSING','DEPOSIT_BEFORE_ROUTE') AND json_extract(event,'$.finalized') = 1
           AND id NOT IN (SELECT id FROM bridge_transfers)`,
     )
     .iterate())

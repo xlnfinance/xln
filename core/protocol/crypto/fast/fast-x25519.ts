@@ -93,11 +93,18 @@ const assertKeyLength = (bytes: Uint8Array, label: string): void => {
   if (!(bytes instanceof Uint8Array) || bytes.length !== 32) throw new Error(`X25519_${label}_INVALID`);
 };
 
+const assertNonZeroSharedSecret = (shared: Uint8Array): Uint8Array => {
+  let acc = 0;
+  for (let i = 0; i < shared.length; i += 1) acc |= shared[i] ?? 0;
+  if (acc === 0) throw new Error('X25519_LOW_ORDER_POINT');
+  return shared;
+};
+
 /** RFC 7748 X25519(k, u): identical bytes on both backends. */
 export const x25519SharedSecret = (privateKey: Uint8Array, publicKey: Uint8Array): Uint8Array => {
   assertKeyLength(privateKey, 'PRIVATE_KEY');
   assertKeyLength(publicKey, 'PUBLIC_KEY');
-  if (!nodeCrypto) return x25519.getSharedSecret(privateKey, publicKey);
+  if (!nodeCrypto) return assertNonZeroSharedSecret(x25519.getSharedSecret(privateKey, publicKey));
   const shared = nodeCrypto.diffieHellman({
     privateKey: privateKeyObject(nodeCrypto, privateKey),
     publicKey: nodeCrypto.createPublicKey({
@@ -106,7 +113,7 @@ export const x25519SharedSecret = (privateKey: Uint8Array, publicKey: Uint8Array
       type: 'spki',
     }),
   });
-  return new Uint8Array(shared.buffer, shared.byteOffset, shared.byteLength);
+  return assertNonZeroSharedSecret(new Uint8Array(shared.buffer, shared.byteOffset, shared.byteLength));
 };
 
 /** X25519 public key for a 32-byte private scalar. */

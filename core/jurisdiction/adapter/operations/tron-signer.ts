@@ -133,7 +133,7 @@ export class TronSigner extends ethers.AbstractSigner<ethers.JsonRpcProvider> {
     const data = String(await tx.data || '0x');
     if (!ethers.isHexString(data)) throw new Error('TRON_CALLDATA_INVALID');
     const value = BigInt(await tx.value || 0n);
-    if (value > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error(`TRON_CALL_VALUE_UNSAFE:${value}`);
+    if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error(`TRON_CALL_VALUE_UNSAFE:${value}`);
     const tronHex = `41${to.slice(2)}`;
     return {
       to: this.#tronWeb.address.fromHex(tronHex),
@@ -185,12 +185,13 @@ export class TronSigner extends ethers.AbstractSigner<ethers.JsonRpcProvider> {
         this.#tronWeb.trx.getAccountResources(this.#owner),
         this.provider.getBalance(this.#wallet.address),
       ]);
+      const headroomEnergy = Math.ceil(energy * 1.2);
       const cost = (paidEnergy: number): bigint => BigInt(call.callValue) + tronCallCostSun({
         energy: paidEnergy, calldataBytes: ethers.dataLength(call.data), resources, prices,
       });
-      if (balance >= cost(energy)) return null;
+      if (balance >= cost(headroomEnergy)) return null;
       // Only a signer that cannot pay everything has to know what the deployer pays.
-      const needed = cost(energy - await this.#readSponsoredEnergy(call.to, energy));
+      const needed = cost(headroomEnergy - await this.#readSponsoredEnergy(call.to, headroomEnergy));
       return balance >= needed ? null : tronShortfallMessage(needed, balance);
     });
     if (shortfall !== null) throw new RpcTransportUnavailableError(shortfall);

@@ -249,7 +249,8 @@ const createNetworkAdapter = async (config: JAdapterConfig, privateKey: string |
   const rpcUrl = config.mode === 'tron' || config.chainId === XLNC_CHAIN_ID ? config.rpcUrl : normalizeLoopbackUrl(config.rpcUrl);
   const provider = createXlnJsonRpcProvider(rpcUrl, config.chainId);
   configureRpcPolling(provider, config.chainId);
-  const tronApiKey = config.mode === 'tron' ? config.tronApiKey || process.env['TRONGRID_API_KEY'] : undefined;
+  const envTronKey = typeof process !== 'undefined' ? (process.env['TRONGRID_API_KEY'] || process.env['TRON_PRO_API_KEY']) : undefined;
+  const tronApiKey = config.mode === 'tron' ? config.tronApiKey || envTronKey : undefined;
   const signer =
     config.mode === 'tron' && privateKey
       ? await (

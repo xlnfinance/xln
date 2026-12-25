@@ -219,12 +219,15 @@ export const deriveSameOrderbookMaterialization = (
     };
   }
 
-  if (minTradeSize > 0n && quoteAmount < minTradeSize) {
+  const effectiveMinTradeSize = minTradeSize >= 10n ** 15n && quoteTokenDecimals < 18
+    ? minTradeSize / 10n ** BigInt(18 - quoteTokenDecimals)
+    : minTradeSize;
+  if (effectiveMinTradeSize > 0n && quoteAmount < effectiveMinTradeSize) {
     return {
       kind: 'reject',
       reason: `below-minTradeSize:${quoteAmount.toString()}`,
       message:
-        `ORDERBOOK_REJECT: below minTradeSize=${minTradeSize.toString()} ` +
+        `ORDERBOOK_REJECT: below minTradeSize=${effectiveMinTradeSize.toString()} ` +
         `quote=${quoteAmount.toString()} offer=${offer.offerId}`,
     };
   }

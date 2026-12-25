@@ -50,7 +50,7 @@ const solidityReader = (config: JAdapterConfig) => {
   const host = String(config.tronSolidityHost || config.tronFullHost || config.rpcUrl)
     .replace(/\/jsonrpc\/?$/i, '')
     .replace(/\/$/, '');
-  const apiKey = config.tronApiKey || process.env['TRONGRID_API_KEY'];
+  const apiKey = config.tronApiKey || (typeof process !== 'undefined' ? (process.env['TRONGRID_API_KEY'] || process.env['TRON_PRO_API_KEY']) : undefined);
   return async (method: string, body: unknown): Promise<string> => {
     const response = await fetch(`${host}/walletsolidity/${method}`, {
       method: 'POST',

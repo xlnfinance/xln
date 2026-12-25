@@ -116,7 +116,7 @@ const createSignerFactory = (
     rpcUrl: String(config.rpcUrl || ''),
     fullHost: config.tronFullHost,
     solidityHost: config.tronSolidityHost,
-    apiKey: config.tronApiKey || process.env['TRONGRID_API_KEY'],
+    apiKey: config.tronApiKey || (typeof process !== 'undefined' ? (process.env['TRONGRID_API_KEY'] || process.env['TRON_PRO_API_KEY']) : undefined),
   });
 };
 

@@ -32,13 +32,40 @@ const requireDomain = (data: Record<string, unknown>, env: RuntimeReplica | null
   if (!rpcUrl) throw new Error('CLAUSE_RPC_UNAVAILABLE');
   return { chainId, depositoryAddress, rpcUrl };
 };
+const INT_STR_RE = /^-?(?:0|[1-9][0-9]*)$/;
+const isLoopbackRequestUrl = (rawUrl: string): boolean => {
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
+  } catch {
+    return false;
+  }
+};
 const simulationInput = (row: Record<string, unknown>, env: RuntimeReplica | null): Omit<ClauseSimulationInput, 'artifact'> => {
   const data = requireBoundaryRecord(row['simulation'], 'CLAUSE_SIMULATION');
   const { chainId, depositoryAddress, rpcUrl } = requireDomain(data, env);
-  if (!Array.isArray(data['tokenIds']) || !Array.isArray(data['deltas']) || data['tokenIds'].length > 128) throw new Error('CLAUSE_TOKEN_INPUT_INVALID');
+  if (
+    !Array.isArray(data['tokenIds']) || !Array.isArray(data['deltas'])
+    || data['tokenIds'].length > 128 || data['deltas'].length !== data['tokenIds'].length
+  ) throw new Error('CLAUSE_TOKEN_INPUT_INVALID');
+  const timestamp = Number(data['timestamp']);
+  if (!Number.isSafeInteger(timestamp) || timestamp < 0) throw new Error('CLAUSE_TIMESTAMP_INVALID');
+  const tokenIds = data['tokenIds'].map(value => {
+    const id = Number(value);
+    if (!Number.isSafeInteger(id) || id < 0 || id > 65_535) throw new Error('CLAUSE_TOKEN_INPUT_INVALID');
+    return id;
+  });
+  const deltas = data['deltas'].map(value => {
+    if (typeof value !== 'bigint' && typeof value !== 'string' && typeof value !== 'number') {
+      throw new Error('CLAUSE_TOKEN_INPUT_INVALID');
+    }
+    const text = String(value);
+    if (!INT_STR_RE.test(text)) throw new Error('CLAUSE_TOKEN_INPUT_INVALID');
+    return BigInt(text);
+  });
   return { chainId, depositoryAddress, rpcUrl, transformerAddress: String(data['transformerAddress']),
-    leftEntity: String(data['leftEntity']), rightEntity: String(data['rightEntity']), timestamp: Number(data['timestamp']),
-    tokenIds: data['tokenIds'].map(Number), deltas: data['deltas'].map(value => BigInt(String(value))),
+    leftEntity: String(data['leftEntity']), rightEntity: String(data['rightEntity']), timestamp,
+    tokenIds, deltas,
     encodedBatch: String(data['encodedBatch']), leftArguments: String(data['leftArguments']), rightArguments: String(data['rightArguments']) };
 };
 
@@ -48,7 +75,10 @@ export const handleCustomContractsApi = async (req: Request, path: string, env: 
     headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
   if (path === '/api/clause-lab/templates' && req.method === 'GET') return reply({ success: true, templates: CUSTOM_CONTRACT_TEMPLATES });
   if (req.method !== 'POST' || !['/api/clause-lab/compile', '/api/clause-lab/simulate'].includes(path)) return reply({ error: 'CLAUSE_ROUTE_INVALID' }, 404);
-  if (!isSameOriginAssistantRequest(req)) return reply({ error: 'CLAUSE_ORIGIN_REJECTED' }, 403);
+  const hasOriginSignal = Boolean(req.headers.get('origin') || req.headers.get('sec-fetch-site'));
+  if (!isSameOriginAssistantRequest(req) || (!hasOriginSignal && !isLoopbackRequestUrl(req.url))) {
+    return reply({ error: 'CLAUSE_ORIGIN_REJECTED' }, 403);
+  }
   if (compilerBusy) return reply({ error: 'CLAUSE_COMPILER_BUSY' }, 429);
   compilerBusy = true;
   try {

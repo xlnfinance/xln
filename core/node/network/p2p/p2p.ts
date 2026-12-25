@@ -2065,15 +2065,22 @@ export class RuntimeP2P {
 
   private handleGossipRequest(from: string, payload: unknown) {
     if (!this.env.gossip?.getProfiles) return;
-    const request = decodeGossipProfileBatchRequest(payload);
-    const profiles = this.getLocalProfileBatch(request);
+    try {
+      const request = decodeGossipProfileBatchRequest(payload);
+      const profiles = this.getLocalProfileBatch(request);
 
-    const client = this.getActiveClient();
-    if (!client) return;
-    const jurisdictions = request.includeJurisdictions
-      ? this.env.gossip.getJurisdictions()
-      : [];
-    client.sendGossipResponse(from, { profiles, jurisdictions } satisfies GossipResponsePayload);
+      const client = this.getActiveClient();
+      if (!client) return;
+      const jurisdictions = request.includeJurisdictions
+        ? this.env.gossip.getJurisdictions()
+        : [];
+      client.sendGossipResponse(from, { profiles, jurisdictions } satisfies GossipResponsePayload);
+    } catch (error) {
+      this.env.warn('network', 'P2P_GOSSIP_REQUEST_REJECTED', {
+        from,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
 
   private getLocalProfileBatch(request: GossipProfileBatchRequest = {}): Profile[] {

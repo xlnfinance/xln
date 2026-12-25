@@ -282,8 +282,18 @@ const tronRuntimeCodeHash = (contractName, contractInfo) => {
 const tronAddressInfo = (tronWeb, address) => {
   const raw = String(address || '').trim();
   if (!raw) throw new Error('TRON deployment returned empty address');
-  const hex41 = raw.startsWith('T') ? tronWeb.address.toHex(raw) : stripHexPrefix(raw);
-  const normalizedHex41 = hex41.startsWith('41') ? hex41 : `41${hex41}`;
+  let normalizedHex41;
+  if (raw.startsWith('T')) {
+    normalizedHex41 = String(tronWeb.address.toHex(raw)).toLowerCase();
+  } else {
+    const stripped = stripHexPrefix(raw).toLowerCase();
+    if (/^41[0-9a-f]{40}$/.test(stripped)) normalizedHex41 = stripped;
+    else if (/^[0-9a-f]{40}$/.test(stripped)) normalizedHex41 = `41${stripped}`;
+    else throw new Error(`TRON deployment returned invalid address hex: ${raw}`);
+  }
+  if (!/^41[0-9a-f]{40}$/.test(normalizedHex41)) {
+    throw new Error(`TRON deployment returned invalid 41-prefixed address: ${normalizedHex41}`);
+  }
   return {
     base58: tronWeb.address.fromHex(normalizedHex41),
     hex41: `0x${normalizedHex41}`,

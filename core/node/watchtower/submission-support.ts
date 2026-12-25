@@ -88,7 +88,7 @@ export const createWatchtowerSigner = async (
   }
   const fullHost = params.tronFullHost ?? process.env['XLN_WATCHTOWER_TRON_FULL_HOST'];
   const solidityHost = params.tronSolidityHost ?? process.env['XLN_WATCHTOWER_TRON_SOLIDITY_HOST'];
-  const apiKey = params.tronApiKey ?? process.env['TRON_PRO_API_KEY'];
+  const apiKey = params.tronApiKey ?? (typeof process !== 'undefined' ? (process.env['TRONGRID_API_KEY'] || process.env['TRON_PRO_API_KEY']) : undefined);
   return createTronSigner({
     provider: params.provider,
     privateKey: params.towerWallet.privateKey,

@@ -109,11 +109,17 @@ export async function handleNativeRestProxy(
     }
     const body = req.method === 'POST' ? await readBoundedProxyRequest(req) : undefined;
     if (body !== undefined) validateNativeRestBody(url.pathname, body);
+    const tronApiKey = typeof process !== 'undefined'
+      ? (process.env['TRONGRID_API_KEY'] || process.env['TRON_PRO_API_KEY'])
+      : undefined;
     const result = await fetchRpcProxyText(
       upstream,
       {
         method: req.method,
-        headers: { 'content-type': 'application/json' },
+        headers: {
+          'content-type': 'application/json',
+          ...(tronApiKey ? { 'TRON-PRO-API-KEY': tronApiKey } : {}),
+        },
         ...(body === undefined ? {} : { body }),
         redirect: 'error',
       },
