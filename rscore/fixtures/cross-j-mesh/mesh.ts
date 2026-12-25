@@ -55,6 +55,10 @@ export const MESHES: readonly Mesh[] = [
   { name: 'an Entity with an input in the queue gets no wake behind it', networks: 2, mix: 347, steps: [
     { place: [order('o0', 'u1', 1, 0, 20n), order('o1', 'u1', 1, 0, 30n)], credit: [[1, 'u1']] },
   ] },
+  // The answer of the user waits in the queue of an Entity while its sibling tells it to register the order.
+  { name: 'a sibling command runs before an Account input that waits', networks: 2, mix: 134, steps: [
+    { place: [order('o0', 'u1', 0, 1, 20n)], credit: [[1, 'u1']] },
+  ] },
 ];
 
 const runtime = (name: string, networks: readonly ReturnType<typeof makeJurisdiction>[]) => {

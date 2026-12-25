@@ -242,7 +242,15 @@ pub(super) fn select_commit_phase_work(
     admission: &MaterializationAdmission,
     local_author: Option<&str>,
 ) -> Result<CommitPhaseWorkSelection, RuntimeMachineError> {
-    if !admission.requires_commit_phase_selection() {
+    // `admission` covers the whole queue. A sibling command runs alone, before what waits there, so only the work
+    // offered now can force a split: with an Account input still waiting the command itself would be put off.
+    let mut offered = MaterializationAdmission::default();
+    if admission.requires_commit_phase_selection() {
+        for item in &work {
+            inspect_work(item, &mut offered)?;
+        }
+    }
+    if !offered.requires_commit_phase_selection() {
         return Ok(CommitPhaseWorkSelection {
             selected_positions: (0..work.len()).collect(),
             selected: work,

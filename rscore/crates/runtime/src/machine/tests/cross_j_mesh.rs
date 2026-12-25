@@ -26,7 +26,11 @@ fn run(name: &str) {
             .unwrap_or_else(|error| panic!("{name}: frame {index}: {error}"));
         let hash = |bytes: &[u8]| format!("0x{}", hex::encode(bytes));
         let frames = applied.outputs.entities.iter().map(|entity| {
-            json!([hash(&entity.entity_id), entity.entity_frame_height, entity.entity_frame_hash])
+            json!([
+                hash(&entity.entity_id),
+                entity.entity_frame_height,
+                entity.entity_frame_hash
+            ])
         });
         let expected = frame["entityFrames"].as_array().unwrap().iter();
         let expected = expected.map(|row| json!([row["entityId"], row["height"], row["hash"]]));
@@ -41,7 +45,11 @@ fn run(name: &str) {
             .collect::<Vec<_>>();
         let mut seen = std::collections::BTreeSet::new();
         written.retain(|row| seen.insert(row.to_string()));
-        assert_eq!(json!(written), frame["writtenAccounts"], "{name}: written Accounts of {index}");
+        assert_eq!(
+            json!(written),
+            frame["writtenAccounts"],
+            "{name}: written Accounts of {index}"
+        );
         runtime = applied.replica;
     }
 }
@@ -49,4 +57,9 @@ fn run(name: &str) {
 #[test]
 fn an_entity_with_an_input_gets_no_wake_behind_it() {
     run("an Entity with an input in the queue gets no wake behind it");
+}
+
+#[test]
+fn a_sibling_command_runs_before_a_waiting_account_input() {
+    run("a sibling command runs before an Account input that waits");
 }
