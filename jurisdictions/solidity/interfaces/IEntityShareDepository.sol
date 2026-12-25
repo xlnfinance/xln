@@ -8,5 +8,6 @@ interface IEntityShareDepository {
   function setBatchFee(uint16 tokenId, uint88 amount) external;
   function _reserves(bytes32 entityId, uint256 tokenId) external view returns (uint256);
   function reserveBalanceAt(bytes32 entityId, uint256 tokenId, uint48 timestamp) external view returns (uint256);
+  function collateralBalanceAt(bytes32 a, bytes32 b, uint256 tokenId, uint48 timestamp) external view returns (uint256);
   function _status() external view returns (uint256);
 }

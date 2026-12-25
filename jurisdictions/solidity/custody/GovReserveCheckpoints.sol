@@ -19,6 +19,9 @@ struct GovReserveCheckpointStore {
   uint256 govShareMask;
   mapping(uint256 => bool) isGovShareToken;
   mapping(bytes32 => mapping(uint256 => GovCheckpoint[])) traces;
+  // Appended inside the namespaced slot (zero impact on DEPOSITORY_SLOTS 0..16):
+  // historical bilateral Account collateral keyed by keccak256(orderedAccountKey(a, b)).
+  mapping(bytes32 => mapping(uint256 => GovCheckpoint[])) collateralTraces;
 }
 
 bytes32 constant GOV_RESERVE_CHECKPOINTS_SLOT =
@@ -51,13 +54,8 @@ library GovReserveCheckpoints {
     return s.isGovShareToken[tokenId];
   }
 
-  /// @notice Append or overwrite-in-place the checkpoint at `block.timestamp` when
-  ///         `tokenId` is a CONTROL or DIVIDEND share.
-  /// @dev No-op for all non-governance tokens (single warm bitmask SLOAD, zero SSTORE).
-  function record(bytes32 entity, uint256 tokenId, uint256 newBalance) internal {
-    if (!isGovShareToken(tokenId)) return;
+  function _recordCheckpoint(GovCheckpoint[] storage arr, uint256 newBalance) private {
     if (newBalance > type(uint208).max) revert E3();
-    GovCheckpoint[] storage arr = _store().traces[entity][tokenId];
     uint256 len = arr.length;
     uint48 nowTs = uint48(block.timestamp);
     if (len > 0 && arr[len - 1].ts == nowTs) {
@@ -67,12 +65,7 @@ library GovReserveCheckpoints {
     }
   }
 
-  /// @notice Historical settled reserve of `entity` for `tokenId` as of `timestamp`.
-  /// @dev Returns 0 for non-governance tokens or before the first checkpoint.
-  ///      Uses exact upper-bound binary search over monotonically non-decreasing `ts`.
-  function balanceAt(bytes32 entity, uint256 tokenId, uint48 timestamp) internal view returns (uint256) {
-    if (!isGovShareToken(tokenId)) return 0;
-    GovCheckpoint[] storage arr = _store().traces[entity][tokenId];
+  function _lookupCheckpoint(GovCheckpoint[] storage arr, uint48 timestamp) private view returns (uint256) {
     uint256 len = arr.length;
     if (len == 0 || arr[0].ts > timestamp) return 0;
     if (arr[len - 1].ts <= timestamp) return arr[len - 1].value;
@@ -87,5 +80,34 @@ library GovReserveCheckpoints {
       }
     }
     return arr[lo].value;
+  }
+
+  /// @notice Append or overwrite-in-place the checkpoint at `block.timestamp` when
+  ///         `tokenId` is a CONTROL or DIVIDEND share.
+  /// @dev No-op for all non-governance tokens (single warm bitmask SLOAD, zero SSTORE).
+  function record(bytes32 entity, uint256 tokenId, uint256 newBalance) internal {
+    if (!isGovShareToken(tokenId)) return;
+    _recordCheckpoint(_store().traces[entity][tokenId], newBalance);
+  }
+
+  /// @notice Historical settled reserve of `entity` for `tokenId` as of `timestamp`.
+  function balanceAt(bytes32 entity, uint256 tokenId, uint48 timestamp) internal view returns (uint256) {
+    if (!isGovShareToken(tokenId)) return 0;
+    return _lookupCheckpoint(_store().traces[entity][tokenId], timestamp);
+  }
+
+  /// @notice Checkpoint bilateral Account collateral for CONTROL/DIVIDEND share tokens.
+  /// @dev Must be called at ALL 4 collateral mutation sites (processR2C, processC2R,
+  ///      _settleDiffs, and DepositoryOps.applyAccountDelta). No-op for non-gov tokens.
+  function recordCollateral(bytes memory acctKey, uint256 tokenId, uint256 newBalance) internal {
+    if (!isGovShareToken(tokenId)) return;
+    _recordCheckpoint(_store().collateralTraces[keccak256(acctKey)][tokenId], newBalance);
+  }
+
+  /// @notice Historical bilateral Account collateral of ordered pair `(a, b)` at `timestamp`.
+  function collateralBalanceAt(bytes32 a, bytes32 b, uint256 tokenId, uint48 timestamp) internal view returns (uint256) {
+    if (!isGovShareToken(tokenId)) return 0;
+    bytes32 keyHash = keccak256(orderedAccountKey(a, b));
+    return _lookupCheckpoint(_store().collateralTraces[keyHash][tokenId], timestamp);
   }
 }

@@ -1048,6 +1048,7 @@ library Court {
       // Reuse the exact values just stored for this pair's event, avoiding
       // rereads while preserving the intermediate custody/allocation snapshot.
       uint256 collateral = _increaseCollateral(col, amount);
+      GovReserveCheckpoints.recordCollateral(acct_key, tokenId, collateral);
       Int512 memory ondelta = col.ondelta;
       bool receiverIsLeft = receivingEntity < counterentity;
       if (receiverIsLeft) {
@@ -1126,6 +1127,7 @@ library Court {
 
     _increaseReserve(_reserves, entityId, tokenId, amount);
     _decreaseCollateral(col, amount);
+    GovReserveCheckpoints.recordCollateral(acct_key, tokenId, col.collateral);
     if (isLeft) {
       col.ondelta = WideMath.addAmount(col.ondelta, negative);
     }
@@ -1488,6 +1490,9 @@ library Court {
         _decreaseCollateral(col, diff.collateralDiff.magnitude);
       } else if (diff.collateralDiff.magnitude != 0) {
         _increaseCollateral(col, diff.collateralDiff.magnitude);
+      }
+      if (diff.collateralDiff.magnitude != 0) {
+        GovReserveCheckpoints.recordCollateral(acct_key, tokenId, col.collateral);
       }
       col.ondelta = WideMath.addAmount(col.ondelta, diff.ondeltaDiff);
     }

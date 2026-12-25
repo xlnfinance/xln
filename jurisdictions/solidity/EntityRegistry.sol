@@ -117,6 +117,7 @@ contract EntityRegistry is ERC1155 {
   uint32 public constant DEFAULT_FOUNDATION_DELAY = 0;
   uint32 public constant OPT_IN_FOUNDATION_DELAY = 60 days;
   uint256 public constant MAX_SHARE_SUPPORTERS = 256;
+  uint256 public constant MAX_VOTE_HUBS = 5;
   uint256 public constant MAX_SHARE_DEPOSITORIES = 8;
   // HankoVerifier caps total (placeholders + signatures + claims) at 256; reserve 1 slot
   // for the root claim so a max-size board remains provable on chain.
@@ -126,6 +127,7 @@ contract EntityRegistry is ERC1155 {
   bytes32 public constant FOUNDATION_ACTION_DOMAIN = keccak256("XLN_ENTITY_PROVIDER_FOUNDATION_ACTION_V1");
   bytes32 public constant EXTEND_FOUNDATION_DELAY_DOMAIN = keccak256("XLN_ENTITY_PROVIDER_EXTEND_FOUNDATION_DELAY_V1");
   bytes32 public constant CONTROL_RELEASE_SHARES_DOMAIN = keccak256("XLN_ENTITY_PROVIDER_CONTROL_RELEASE_SHARES_V1");
+  bytes32 public constant HUB_COLLATERAL_VOTE_DOMAIN = keccak256("XLN_HUB_COLLATERAL_VOTE_V1");
   bytes32 public constant FOUNDATION_REGISTER_ENTITY = keccak256("REGISTER_ENTITY");
   bytes32 public constant FOUNDATION_REGISTER_TOKEN = keccak256("REGISTER_EXTERNAL_TOKEN");
   bytes32 public constant FOUNDATION_ADD_SHARE_DEPOSITORY = keccak256("ADD_SHARE_DEPOSITORY");
@@ -438,11 +440,33 @@ contract EntityRegistry is ERC1155 {
     uint32 newFoundationDelay,
     bytes[] calldata controlHankos
   ) external {
+    _extendFoundationDelay(entityId, newFoundationDelay, controlHankos, _emptyHubAttestations());
+  }
+
+  function extendFoundationDelayWithCollateral(
+    bytes32 entityId,
+    uint32 newFoundationDelay,
+    bytes[] calldata controlHankos,
+    HubVoteAttestation[] calldata hubAttestations
+  ) external {
+    _extendFoundationDelay(entityId, newFoundationDelay, controlHankos, hubAttestations);
+  }
+
+  function _extendFoundationDelay(
+    bytes32 entityId,
+    uint32 newFoundationDelay,
+    bytes[] calldata controlHankos,
+    HubVoteAttestation[] calldata hubAttestations
+  ) private {
     Entity storage entity = entities[entityId];
     if (entity.currentBoardHash == bytes32(0)) revert EntityDoesNotExist();
     uint32 oldDelay = entity.articles.foundationDelay;
-    if (oldDelay == 0) revert InvalidFoundationDelay();
-    if (newFoundationDelay != 0 && newFoundationDelay <= oldDelay) revert InvalidFoundationDelay();
+    if (oldDelay == 0) {
+      // Owner ruling: Foundation override starts at 0 (off); entities may opt in to >= 60 days.
+      if (newFoundationDelay < OPT_IN_FOUNDATION_DELAY) revert InvalidFoundationDelay();
+    } else if (newFoundationDelay != 0 && newFoundationDelay <= oldDelay) {
+      revert InvalidFoundationDelay();
+    }
     uint256 actionNonce = controlActionNonces[entityId] + 1;
     bytes32 digest = keccak256(abi.encode(
       EXTEND_FOUNDATION_DELAY_DOMAIN,
@@ -453,12 +477,9 @@ contract EntityRegistry is ERC1155 {
       newFoundationDelay,
       actionNonce
     ));
-    _requireReserveControlMajority(entityId, digest, controlHankos, uint48(block.timestamp - 1));
+    _requireReserveControlMajority(entityId, digest, controlHankos, hubAttestations, uint48(block.timestamp - 1));
     controlActionNonces[entityId] = actionNonce;
     entity.articles.foundationDelay = newFoundationDelay;
-    // Permanently renouncing Foundation rescue (`newFoundationDelay == 0`) immediately
-    // cancels any pending Foundation board proposal so it can neither activate later
-    // nor linger as a zombie proposal.
     if (
       newFoundationDelay == 0 &&
       entity.proposedBoardHash != bytes32(0) &&
@@ -600,6 +621,26 @@ contract EntityRegistry is ERC1155 {
     ProposerType proposerType,
     bytes[] calldata authorizations
   ) external {
+    _proposeBoard(entityId, encodedBoard, proposerType, authorizations, _emptyHubAttestations());
+  }
+
+  function proposeBoardWithCollateral(
+    bytes32 entityId,
+    bytes calldata encodedBoard,
+    ProposerType proposerType,
+    bytes[] calldata authorizations,
+    HubVoteAttestation[] calldata hubAttestations
+  ) external {
+    _proposeBoard(entityId, encodedBoard, proposerType, authorizations, hubAttestations);
+  }
+
+  function _proposeBoard(
+    bytes32 entityId,
+    bytes calldata encodedBoard,
+    ProposerType proposerType,
+    bytes[] calldata authorizations,
+    HubVoteAttestation[] calldata hubAttestations
+  ) private {
     Entity storage entity = entities[entityId];
     if (entity.currentBoardHash == bytes32(0)) revert EntityDoesNotExist();
     (bytes32 newBoardHash, bytes memory canonicalBoard) = _validatedBoard(encodedBoard);
@@ -614,7 +655,7 @@ contract EntityRegistry is ERC1155 {
     uint256 actionNonce = (isControlLane ? controlActionNonces[entityId] : boardActionNonces[entityId]) + 1;
     uint48 snapshotTs = uint48(block.timestamp - 1);
     bytes32 proposalHash = computeBoardProposalHash(entityId, newBoardHash, proposerType, actionNonce);
-    _requireBoardAuthority(entityId, proposerType, proposalHash, authorizations, snapshotTs);
+    _requireBoardAuthority(entityId, proposerType, proposalHash, authorizations, hubAttestations, snapshotTs);
 
     uint32 delay = _authorityDelay(articles, proposerType);
     if (proposerType == ProposerType.BOARD) {
@@ -695,6 +736,24 @@ contract EntityRegistry is ERC1155 {
     ProposerType proposerType,
     bytes[] calldata authorizations
   ) external {
+    _cancelBoardProposal(entityId, proposerType, authorizations, _emptyHubAttestations());
+  }
+
+  function cancelBoardProposalWithCollateral(
+    bytes32 entityId,
+    ProposerType proposerType,
+    bytes[] calldata authorizations,
+    HubVoteAttestation[] calldata hubAttestations
+  ) external {
+    _cancelBoardProposal(entityId, proposerType, authorizations, hubAttestations);
+  }
+
+  function _cancelBoardProposal(
+    bytes32 entityId,
+    ProposerType proposerType,
+    bytes[] calldata authorizations,
+    HubVoteAttestation[] calldata hubAttestations
+  ) private {
     Entity storage entity = _pendingProposal(entityId);
     EntityArticles memory articles = entity.articles;
     ProposerType proposedBy = entity.proposerType;
@@ -710,7 +769,7 @@ contract EntityRegistry is ERC1155 {
       actionNonce
     );
     uint48 snapshotTs = uint48(block.timestamp - 1);
-    _requireBoardAuthority(entityId, proposerType, cancelHash, authorizations, snapshotTs);
+    _requireBoardAuthority(entityId, proposerType, cancelHash, authorizations, hubAttestations, snapshotTs);
 
     bytes32 proposedBoardHash = entity.proposedBoardHash;
     _clearProposal(entityId);
@@ -884,12 +943,46 @@ contract EntityRegistry is ERC1155 {
     );
   }
 
-  /// @dev Class A CONTROL lane over historical settled Depository reserves.
+  function _emptyHubAttestations() private pure returns (HubVoteAttestation[] calldata empty) {
+    assembly ("memory-safe") {
+      empty.offset := 0
+      empty.length := 0
+    }
+  }
+
+  function _verifyHubAttestations(
+    bytes32 targetEntityId,
+    bytes32 digest,
+    HubVoteAttestation[] calldata hubAttestations
+  ) private view {
+    if (hubAttestations.length > MAX_VOTE_HUBS) revert TooManyShareSupporters();
+    for (uint256 h = 0; h < hubAttestations.length; h++) {
+      HubVoteAttestation calldata att = hubAttestations[h];
+      if (att.expiresAt < block.timestamp || att.expiresAt > block.timestamp + 1 hours) {
+        revert InvalidShareSupportSignature();
+      }
+      bytes32 hubDigest = keccak256(abi.encode(
+        HUB_COLLATERAL_VOTE_DOMAIN,
+        block.chainid,
+        address(this),
+        targetEntityId,
+        digest,
+        att.hubEntityId,
+        att.expiresAt,
+        keccak256(abi.encode(att.allocations))
+      ));
+      (bytes32 recoveredHub, bool valid) = _verifyCurrentHankoSignature(att.hubHanko, hubDigest);
+      if (!valid || recoveredHub != att.hubEntityId) revert InvalidShareSupportSignature();
+    }
+  }
+
+  /// @dev Class A CONTROL lane over historical settled Depository reserves + attested collateral.
   ///      Signatures are verified here so all HankoVerifier calls stay in EntityRegistry.
   function _requireReserveControlMajority(
     bytes32 targetEntityId,
     bytes32 digest,
     bytes[] calldata hankos,
+    HubVoteAttestation[] calldata hubAttestations,
     uint48 snapshotTs
   ) internal view {
     bytes32[] memory shareholders = new bytes32[](hankos.length);
@@ -898,6 +991,7 @@ contract EntityRegistry is ERC1155 {
       if (!valid || shareholderEntityId == bytes32(0)) revert InvalidShareSupportSignature();
       shareholders[i] = shareholderEntityId;
     }
+    _verifyHubAttestations(targetEntityId, digest, hubAttestations);
     EntityRegistryOps.checkReserveControlMajority(
       _shareDepositories,
       controlReserveTokenIds,
@@ -905,6 +999,7 @@ contract EntityRegistry is ERC1155 {
       _depositoryControlCheckpoints,
       targetEntityId,
       shareholders,
+      hubAttestations,
       snapshotTs
     );
   }
@@ -936,10 +1031,11 @@ contract EntityRegistry is ERC1155 {
     ProposerType authority,
     bytes32 digest,
     bytes[] calldata authorizations,
+    HubVoteAttestation[] calldata hubAttestations,
     uint48 snapshotTs
   ) internal view {
     if (authority == ProposerType.CONTROL) {
-      _requireReserveControlMajority(entityId, digest, authorizations, snapshotTs);
+      _requireReserveControlMajority(entityId, digest, authorizations, hubAttestations, snapshotTs);
       return;
     }
     if (authority == ProposerType.DIVIDEND) {
@@ -1310,6 +1406,38 @@ contract EntityRegistry is ERC1155 {
     string calldata purpose,
     bytes[] calldata controlHankos
   ) external {
+    _releaseControlSharesByControl(
+      entityNumber, recipient, beneficiaryEntity, controlAmount, dividendAmount, purpose,
+      controlHankos, _emptyHubAttestations()
+    );
+  }
+
+  function releaseControlSharesByControlWithCollateral(
+    uint256 entityNumber,
+    address recipient,
+    bytes32 beneficiaryEntity,
+    uint256 controlAmount,
+    uint256 dividendAmount,
+    string calldata purpose,
+    bytes[] calldata controlHankos,
+    HubVoteAttestation[] calldata hubAttestations
+  ) external {
+    _releaseControlSharesByControl(
+      entityNumber, recipient, beneficiaryEntity, controlAmount, dividendAmount, purpose,
+      controlHankos, hubAttestations
+    );
+  }
+
+  function _releaseControlSharesByControl(
+    uint256 entityNumber,
+    address recipient,
+    bytes32 beneficiaryEntity,
+    uint256 controlAmount,
+    uint256 dividendAmount,
+    string calldata purpose,
+    bytes[] calldata controlHankos,
+    HubVoteAttestation[] calldata hubAttestations
+  ) private {
     _validateShareRelease(recipient, controlAmount, dividendAmount);
     bytes32 entityId = bytes32(entityNumber);
     if (entities[entityId].currentBoardHash == bytes32(0)) revert EntityDoesNotExist();
@@ -1328,7 +1456,7 @@ contract EntityRegistry is ERC1155 {
       keccak256(bytes(purpose)),
       actionNonce
     ));
-    _requireReserveControlMajority(entityId, digest, controlHankos, uint48(block.timestamp - 1));
+    _requireReserveControlMajority(entityId, digest, controlHankos, hubAttestations, uint48(block.timestamp - 1));
     controlActionNonces[entityId] = actionNonce;
     emit ControlSharesReleasedByControl(
       entityId,

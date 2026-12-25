@@ -3,6 +3,18 @@ pragma solidity ^0.8.24;
 
 enum ProposerType { BOARD, CONTROL, DIVIDEND, FOUNDATION }
 
+struct CollateralAllocation {
+  bytes32 voterEntityId;
+  uint256 amount;
+}
+
+struct HubVoteAttestation {
+  bytes32 hubEntityId;
+  uint48 expiresAt;
+  bytes hubHanko;
+  CollateralAllocation[] allocations;
+}
+
 /// @notice Governance reaction windows in jurisdiction SECONDS, never blocks.
 /// @dev Block times differ per chain (250 ms L2s, L1-numbered Arbitrum blocks,
 ///      12 s Ethereum). A block count is a different security horizon on every

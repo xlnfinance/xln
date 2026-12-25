@@ -224,6 +224,14 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     return DepositoryOps.govReserveBalanceAt(entity, tokenId, timestamp);
   }
 
+  /// @notice Historical bilateral Account collateral balance of a CONTROL or
+  ///         DIVIDEND share at `timestamp` (unix seconds).
+  function collateralBalanceAt(bytes32 a, bytes32 b, uint256 tokenId, uint48 timestamp)
+    external view returns (uint256)
+  {
+    return DepositoryOps.govCollateralBalanceAt(a, b, tokenId, timestamp);
+  }
+
   /// @notice True when `tokenId` is a checkpointed CONTROL or DIVIDEND share token.
   function isGovShareToken(uint256 tokenId) external view returns (bool) {
     return GovReserveCheckpoints.isGovShareToken(tokenId);
@@ -572,6 +580,14 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
       Settlement memory settlement = settlements[i];
       for (uint256 j = 0; j < settlement.diffs.length; j++) {
         SettlementDiff memory diff = settlement.diffs[j];
+        // A12-02b: an issuer may never place its own Class A CONTROL shares into Account collateral.
+        if (
+          !diff.collateralDiff.negative &&
+          diff.collateralDiff.magnitude != 0 &&
+          GovReserveCheckpoints.isGovShareToken(diff.tokenId) &&
+          (DepositoryOps.isIssuerControlToken(settlement.leftEntity, _tokens[diff.tokenId], entityRegistry) ||
+            DepositoryOps.isIssuerControlToken(settlement.rightEntity, _tokens[diff.tokenId], entityRegistry))
+        ) revert E4();
         if (diff.leftDiff.negative) {
           _requireGovOutflowAllowed(settlement.leftEntity, diff.tokenId, bytes32(0));
           _enforceDebts(settlement.leftEntity, diff.tokenId, DEBT_ENFORCEMENT_CHUNK);
@@ -679,6 +695,16 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     bytes32 receivingEntity = params.receivingEntity;
     if (receivingEntity == bytes32(0) || params.pairs.length == 0) revert E7();
     _requireGovOutflowAllowed(entity, tokenId, bytes32(0));
+    // A12-02b: unconditionally forbid placing an issuer's own CONTROL shares into
+    // Account collateral (even when funded by a third party), preventing issuer
+    // self-voting through ER-F4 collateral attestations.
+    if (GovReserveCheckpoints.isGovShareToken(tokenId)) {
+      TokenMetadata storage meta = _tokens[tokenId];
+      if (DepositoryOps.isIssuerControlToken(receivingEntity, meta, entityRegistry)) revert E4();
+      for (uint256 i = 0; i < params.pairs.length; i++) {
+        if (DepositoryOps.isIssuerControlToken(params.pairs[i].entity, meta, entityRegistry)) revert E4();
+      }
+    }
    
     // debts must be paid before any transfers from reserve 
     _enforceDebts(entity, tokenId, DEBT_ENFORCEMENT_CHUNK);

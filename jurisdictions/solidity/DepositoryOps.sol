@@ -208,6 +208,26 @@ library DepositoryOps {
     return GovReserveCheckpoints.balanceAt(entity, tokenId, timestamp);
   }
 
+  /// @notice Historical bilateral Account collateral balance of a CONTROL or DIVIDEND share at `timestamp`.
+  function govCollateralBalanceAt(bytes32 a, bytes32 b, uint256 tokenId, uint48 timestamp)
+    external view returns (uint256)
+  {
+    return GovReserveCheckpoints.collateralBalanceAt(a, b, tokenId, timestamp);
+  }
+
+  /// @notice True when `meta` is `entity`'s own Class A CONTROL share token (A12-02b).
+  function isIssuerControlToken(
+    bytes32 entity,
+    TokenMetadata storage meta,
+    address entityRegistry
+  ) public view returns (bool) {
+    return meta.tokenType == TypeERC1155
+      && meta.contractAddress == entityRegistry
+      && meta.externalTokenId != 0
+      && (meta.externalTokenId >> 255) == 0
+      && uint256(entity) == meta.externalTokenId;
+  }
+
   /// @notice True when moving `entity`'s own Class A CONTROL reserve must be
   ///         blocked because external CONTROL shares circulate (either now or
   ///         at the prior-second checkpoint in EntityRegistry).
@@ -222,13 +242,7 @@ library DepositoryOps {
     address entityRegistry,
     bytes32 receivingEntity
   ) public view returns (bool) {
-    if (
-      meta.tokenType != TypeERC1155 ||
-      meta.contractAddress != entityRegistry ||
-      meta.externalTokenId == 0 ||
-      (meta.externalTokenId >> 255) != 0 ||
-      uint256(entity) != meta.externalTokenId
-    ) return false;
+    if (!isIssuerControlToken(entity, meta, entityRegistry)) return false;
     if (
       receivingEntity != bytes32(0) &&
       receivingEntity == bytes32(uint256(uint160(entityTreasury(meta.externalTokenId))))
@@ -494,6 +508,7 @@ library DepositoryOps {
     }
     col.collateral = 0;
     delete col.ondelta;
+    GovReserveCheckpoints.recordCollateral(acct_key, tokenId, 0);
   }
 
   function _settleShortfall(
