@@ -136,6 +136,18 @@ export function parseReserveCutoverHeight(rawValue: string | null | undefined): 
   return parsed;
 }
 
+export function readUnassignedDeposits(db: Database): { id: string; reason: string; event: string; created: number }[] {
+  return db
+    .query<{ id: string; reason: string; event: string; created: number }, []>(
+      `SELECT event_key AS id, 'DEPOSIT_OWNER_MISSING' AS reason, created_at AS created, json_object(
+         'tokenId', token_id, 'amountMinor', amount_minor, 'description', description,
+         'attributionHanko', attribution_hanko, 'fromEntityId', from_entity_id,
+         'hashlock', hashlock, 'reserve', json(reserve_transfer)) AS event
+       FROM deposits WHERE credited = 0 AND user_id IS NULL ORDER BY created_at, event_key`,
+    )
+    .all();
+}
+
 export class CustodyStore {
   readonly db: Database;
   private readonly maxSessions: number;
@@ -632,15 +644,7 @@ export class CustodyStore {
 
   /** XLN deposits whose reference names no known user. They wait for `assignDeposit`. */
   unassignedDeposits(): { id: string; reason: string; event: string; created: number }[] {
-    return this.db
-      .query<{ id: string; reason: string; event: string; created: number }, []>(
-        `SELECT event_key AS id, 'DEPOSIT_OWNER_MISSING' AS reason, created_at AS created, json_object(
-           'tokenId', token_id, 'amountMinor', amount_minor, 'description', description,
-           'attributionHanko', attribution_hanko, 'fromEntityId', from_entity_id,
-           'hashlock', hashlock, 'reserve', json(reserve_transfer)) AS event
-         FROM deposits WHERE credited = 0 AND user_id IS NULL ORDER BY created_at, event_key`,
-      )
-      .all();
+    return readUnassignedDeposits(this.db);
   }
 
   /** Operator decision. A deposit gets an owner once and is then credited by the same rules as any other. */

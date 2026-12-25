@@ -1,6 +1,10 @@
-import { bridgeConfig } from './bridge/bridge-config';
+import { Database } from 'bun:sqlite';
+import { bridgeConfig, type BridgeConfig } from './bridge/bridge-config';
+import { Listing } from './bridge/listing';
 import { ASSETS, MARKETS } from './bridge/markets';
-import { Rails } from './bridge/rails';
+import { Rails, readUnmatched } from './bridge/rails';
+import { assertPinnedCustodyLedger } from './identity/claim';
+import { CUSTODY_ENTITY_PIN_KEY } from './identity/pin';
 import { CustodyStore } from './store';
 
 const USAGE = `Usage, next to the running service and with its environment:
@@ -21,21 +25,38 @@ function takeFlag(args: string[], name: string) {
   return at < 0 ? undefined : args.splice(at, 2)[1];
 }
 
+function showRules(listing: Listing, subject?: string) {
+  const all = [
+    ...ASSETS.map(asset => ({ subject: asset.symbol, rule: listing.asset(asset) })),
+    ...MARKETS.map(market => ({ subject: market.id, rule: listing.market(market) })),
+  ];
+  return all
+    .filter(row => !subject || row.subject === subject)
+    .map(row => ({ ...row, upcoming: listing.upcoming(row.subject) }));
+}
+
+function openReadOnlyLedger(dbPath: string): Database {
+  let db: Database;
+  try {
+    db = new Database(dbPath, { readwrite: true, strict: true });
+  } catch (error) {
+    if ((error as { code?: unknown }).code === 'SQLITE_CANTOPEN') {
+      throw new Error(`CUSTODY_LEDGER_MISSING:path=${dbPath}: the orchestrator creates and pins the ledger`, { cause: error });
+    }
+    throw error;
+  }
+  db.exec('PRAGMA query_only = ON; PRAGMA busy_timeout = 5000;');
+  return db;
+}
+
 export function operate(rails: Rails, input: readonly string[]): unknown {
   const { listing } = rails;
   const args = [...input];
   const [actor, note, at] = [takeFlag(args, 'by'), takeFlag(args, 'note'), takeFlag(args, 'at')];
   const [command, subject, ...rest] = args;
   switch (command) {
-    case 'show': {
-      const all = [
-        ...ASSETS.map(asset => ({ subject: asset.symbol, rule: listing.asset(asset) })),
-        ...MARKETS.map(market => ({ subject: market.id, rule: listing.market(market) })),
-      ];
-      return all
-        .filter(row => !subject || row.subject === subject)
-        .map(row => ({ ...row, upcoming: listing.upcoming(row.subject) }));
-    }
+    case 'show':
+      return showRules(listing, subject);
     case 'set': {
       const starts = at === undefined ? undefined : Date.parse(at);
       if (!subject || !rest.length || !actor || !note || Number.isNaN(starts)) throw new Error(USAGE);
@@ -56,15 +77,43 @@ export function operate(rails: Rails, input: readonly string[]): unknown {
   }
 }
 
-if (import.meta.main) {
-  const config = bridgeConfig();
-  const store = new CustodyStore(config.dbPath, { create: false });
+export function operateCli(config: BridgeConfig, input: readonly string[]): unknown {
+  const args = [...input];
+  takeFlag(args, 'by');
+  takeFlag(args, 'note');
+  takeFlag(args, 'at');
+  const [command, subject] = args;
+  if (command !== 'show' && command !== 'unmatched' && command !== 'set' && command !== 'assign') {
+    throw new Error(USAGE);
+  }
+  if (config.mode === 'custody') assertPinnedCustodyLedger(config.dbPath);
+  if (command === 'show' || command === 'unmatched') {
+    const db = openReadOnlyLedger(config.dbPath);
+    try {
+      const mode = db.query<{ value: string }, []>("SELECT value FROM service_state WHERE key='bridge_mode'").get()?.value;
+      if (mode !== undefined && mode !== config.mode) throw new Error('BRIDGE_DATABASE_MODE_MISMATCH');
+      return command === 'show' ? showRules(new Listing(db, config.mode === 'simulation'), subject) : readUnmatched(db);
+    } finally {
+      db.close();
+    }
+  }
+  const store = new CustodyStore(config.dbPath, {
+    create: false,
+    requireReserveCutover: config.mode === 'custody',
+  });
   try {
-    console.log(JSON.stringify(operate(new Rails(store, config), process.argv.slice(2)), null, 2));
+    if (config.mode === 'custody') store.requireBound(CUSTODY_ENTITY_PIN_KEY);
+    return operate(new Rails(store, config), input);
+  } finally {
+    store.close();
+  }
+}
+
+if (import.meta.main) {
+  try {
+    console.log(JSON.stringify(operateCli(bridgeConfig(), process.argv.slice(2)), null, 2));
   } catch (error) {
     console.error(error instanceof Error ? error.message : error);
     process.exitCode = 1;
-  } finally {
-    store.close();
   }
 }

@@ -66,16 +66,21 @@ export class CreditOfficer {
     const now = Date.now();
     // Nobody hears an answer after the proxy gave up, and an approval ends with the day of its proof.
     if (now - askedAt > TURN_WAIT_MS || request.day !== creditDay(now)) throw new Error('OFFICER_BUSY');
+    // Fail before reading or recording when the Hub cannot accept commands, so quota and PoW nonce are never burned.
+    if (!adapter.commandReady || adapter.nextCommandSequence === null) throw new Error('HUB_COMMAND_UNAVAILABLE');
     const evidence = await readCreditEvidence(adapter, request, now, this.ledger);
+    const decidedAt = Date.now();
+    if (decidedAt - askedAt > TURN_WAIT_MS || request.day !== creditDay(decidedAt)) throw new Error('OFFICER_BUSY');
+    if (evidence.terms.expiresAt <= decidedAt) throw new Error('BANK_TERMS_UNAVAILABLE');
+    const commandSequence = adapter.nextCommandSequence;
+    if (!adapter.commandReady || commandSequence === null) throw new Error('HUB_COMMAND_UNAVAILABLE');
     const { spentUsd } = evidence;
     const score = scoreCredit(request, evidence.facts, spentUsd);
-    const audit = { request, now, ...evidence, score };
+    const audit = { request, now: decidedAt, ...evidence, score };
     const facilityUsd = creditUsd(request.tokenId, evidence.maxPrincipal);
     this.ledger.record(request, { approved: score.approved, usd, facilityUsd, spentUsd }, audit);
     this.ledger.audit({ creditOfficer: 'decision', ...audit });
     if (!score.approved) return { success: true, approved: false, reason: score.reason };
-    const commandSequence = adapter.nextCommandSequence;
-    if (!adapter.commandReady || commandSequence === null) throw new Error('HUB_COMMAND_UNAVAILABLE');
     const expiresAt = Math.min(evidence.terms.expiresAt, Date.parse(`${request.day}T00:00:00Z`) + 86_400_000);
     const data = {
       borrowerEntityId: request.borrowerEntityId,

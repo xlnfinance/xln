@@ -7,6 +7,8 @@
  */
 const PPM_DENOM = 1_000_000n;
 export const MAX_ROUTING_FEE_PPM = 999_999;
+/** Ceiling for gossiped base fees accepted by pathfinding; prevents BigInt blowup without underquoting consensus hubs. */
+export const MAX_ROUTING_BASE_FEE = (1n << 128n) - 1n;
 const DIRECTIONAL_UTIL_STEP_PPM = 50_000n; // 5% utilization buckets
 const DIRECTIONAL_UTIL_CAP_PPM = 500_000n; // cap uplift at +50% (1.5x base fee)
 

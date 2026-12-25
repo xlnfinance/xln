@@ -3,7 +3,17 @@ import type { BridgeConfig } from './bridge-config';
 import { FEE_ACCOUNT } from '../exchange/exchange-model';
 import { depositFloor, Listing } from './listing';
 import { ASSETS, getAsset, atoms, atomsOrZero, units, type Asset } from './markets';
-import { CustodyStore } from '../store';
+import type { Database } from 'bun:sqlite';
+import { CustodyStore, readUnassignedDeposits } from '../store';
+
+export function readUnmatched(db: Database): { id: string; reason: string; event: string; created: number }[] {
+  return db
+    .query<{ id: string; reason: string; event: string; created: number }, []>(
+      'SELECT id,reason,event,created FROM bridge_unmatched ORDER BY created',
+    )
+    .all()
+    .concat(readUnassignedDeposits(db));
+}
 
 const DAY = 86_400_000;
 const FRESH = 30_000;
@@ -428,12 +438,7 @@ export class Rails {
 
   /** Payments of both rails that wait for an operator to name their owner. */
   unmatched() {
-    return this.db
-      .query<{ id: string; reason: string; event: string; created: number }, []>(
-        'SELECT id,reason,event,created FROM bridge_unmatched ORDER BY created',
-      )
-      .all()
-      .concat(this.store.unassignedDeposits());
+    return readUnmatched(this.db);
   }
 
   /** How much waits for an operator, on both rails: the numbers his alarm watches. */

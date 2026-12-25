@@ -541,8 +541,11 @@ export function reconcile(db: Database) {
 }
 
 export function reconcileFile(path: string) {
-  const db = new Database(path, { readonly: true, strict: true });
+  // Open readwrite with query_only instead of readonly: SQLite cannot open a WAL-mode DB with readonly
+  // once its -shm file is gone (the state left by every clean stop).
+  const db = new Database(path, { readwrite: true, strict: true });
   try {
+    db.exec('PRAGMA query_only = ON; PRAGMA busy_timeout = 5000;');
     return reconcile(db);
   } finally {
     db.close();

@@ -6,6 +6,18 @@
 import type { NetworkGraph, AccountEdge } from './graph';
 import { HTLC } from '../config/constants';
 import { calculateRequiredInboundForDesiredForward } from '../protocol/htlc/utils';
+import { MAX_ROUTING_BASE_FEE, MAX_ROUTING_FEE_PPM } from './fees';
+
+const MAX_PATHFINDER_POPS = 4_096;
+const MAX_PATHFINDER_QUEUE_SIZE = 4_096;
+const MAX_REVERSE_POPS = 16_384;
+const MAX_REQUESTED_ROUTES = 1_000;
+const MAX_NODE_EXPANSIONS_FLOOR = 16;
+const MAX_NODE_EXPANSIONS_CEILING = 256;
+const HOP_TIE_BREAKER_SCALE = 1_024n;
+const MAX_QUOTE_AMOUNT = (1n << 256n) - 1n;
+const PROBABILITY_SCALE = 1_000_000_000n;
+const PROBABILITY_MAX_RATIO = 100n;
 
 export interface PaymentRoute {
   path: string[]; // Array of entity IDs from source to target
@@ -20,13 +32,23 @@ export interface PaymentRoute {
   probability: number; // Success probability estimate (0-1)
 }
 
+/** Persistent path step so queued neighbors share prefixes in O(1) memory instead of cloning full arrays. */
+interface PathStep {
+  node: string;
+  edge: AccountEdge | null;
+  prev: PathStep | null;
+  hops: number;
+}
+
 /**
  * Priority queue entry for Dijkstra
  */
 interface QueueEntry {
   cost: bigint;
   node: string;
-  path: string[];
+  step: PathStep;
+  terminalReq: bigint;
+  totalAmount: bigint;
   totalFee: bigint;
 }
 
@@ -40,6 +62,8 @@ class DeterministicMinHeap<T> {
   private readonly items: Array<MinHeapItem<T>> = [];
   private nextSeq = 0;
 
+  constructor(private readonly maxSize: number = Number.POSITIVE_INFINITY) {}
+
   get size(): number {
     return this.items.length;
   }
@@ -48,6 +72,11 @@ class DeterministicMinHeap<T> {
     if (a.key < b.key) return true;
     if (a.key > b.key) return false;
     return a.seq < b.seq;
+  }
+
+  private compact(): void {
+    this.items.sort((a, b) => (this.isLess(a, b) ? -1 : this.isLess(b, a) ? 1 : 0));
+    this.items.length = this.maxSize;
   }
 
   push(key: bigint, value: T): void {
@@ -63,6 +92,7 @@ class DeterministicMinHeap<T> {
       this.items[idx] = parentItem;
       idx = parent;
     }
+    if (this.items.length >= this.maxSize * 2) this.compact();
   }
 
   pop(): T | undefined {
@@ -102,6 +132,42 @@ class DeterministicMinHeap<T> {
  */
 const edgeCapacity = (edge: AccountEdge, source: string, firstHopCapacity?: (nextHop: string) => bigint): bigint =>
   edge.from === source && firstHopCapacity ? firstHopCapacity(edge.to) : edge.capacity;
+
+const isAdmissibleEdgeFee = (edge: AccountEdge): boolean =>
+  Number.isSafeInteger(edge.feePPM)
+  && edge.feePPM >= 0
+  && edge.feePPM <= MAX_ROUTING_FEE_PPM
+  && edge.baseFee >= 0n
+  && edge.baseFee <= MAX_ROUTING_BASE_FEE;
+
+const materializePath = (step: PathStep): string[] => {
+  const path = new Array<string>(step.hops + 1);
+  let cursor: PathStep | null = step;
+  for (let i = step.hops; i >= 0 && cursor; i -= 1) {
+    path[i] = cursor.node;
+    cursor = cursor.prev;
+  }
+  return path;
+};
+
+const pathContains = (step: PathStep, targetNode: string): boolean => {
+  let cursor: PathStep | null = step;
+  while (cursor) {
+    if (cursor.node === targetNode) return true;
+    cursor = cursor.prev;
+  }
+  return false;
+};
+
+const probabilityRatio = (carried: bigint, capacity: bigint): number => {
+  if (capacity <= 0n || carried <= 0n) return 0;
+  // exp(-2 * 100) < 1e-86, far below the 0.01 floor, so capping the ratio at 100 preserves every finite estimate.
+  if (carried >= capacity * PROBABILITY_MAX_RATIO) return Number(PROBABILITY_MAX_RATIO);
+  const ratio = Number(carried) / Number(capacity);
+  if (Number.isFinite(ratio)) return ratio;
+  // Exact BigInt division avoids Infinity/Infinity => NaN when amounts or capacities exceed Number.MAX_VALUE.
+  return Number((carried * PROBABILITY_SCALE) / capacity) / Number(PROBABILITY_SCALE);
+};
 
 /** The edges of one node that a route to one target may take, in the order of the graph. */
 type RouteEdges = { inOrder: AccountEdge[]; byPeer: Map<string, AccountEdge> };
@@ -145,6 +211,10 @@ export class PathFinder {
     firstHopCapacity?: (nextHop: string) => bigint,
   ): PaymentRoute[] {
     const isSelfRoute = source === target;
+    const effectiveMaxRoutes = Number.isFinite(maxRoutes)
+      ? Math.max(0, Math.min(Math.floor(maxRoutes), MAX_REQUESTED_ROUTES))
+      : 0;
+    if (effectiveMaxRoutes === 0 || amount <= 0n || amount > MAX_QUOTE_AMOUNT) return [];
     if (!this.graph.nodes.has(source) || !this.graph.nodes.has(target)) return [];
     this.routeEdges = new Map();
     this.target = target;
@@ -152,11 +222,11 @@ export class PathFinder {
     const routes: PaymentRoute[] = [];
     const discoveredTargetRoutes: PaymentRoute[] = [];
     const seenTargetPaths = new Set<string>();
-    // Prune dead-end subgraphs exactly via reverse fee-aware min-inbound Dijkstra;
-    // keep the global MAX_PATHFINDER_POPS bound without per-node caps that can
-    // drop valid routes when many cheaper prefixes traverse the same hub.
-    const MAX_PATHFINDER_POPS = 4_096;
-    const HOP_TIE_BREAKER_SCALE = 1_024n;
+    const nodeExpansions = new Map<string, number>();
+    const maxNodeExpansions = Math.min(
+      MAX_NODE_EXPANSIONS_CEILING,
+      Math.max(MAX_NODE_EXPANSIONS_FLOOR, effectiveMaxRoutes * 4),
+    );
     const { settledMinReq, frontierFloor, nextHop } = this.buildTargetMinInbound(
       source,
       target,
@@ -168,26 +238,30 @@ export class PathFinder {
     if (!isSelfRoute && frontierFloor === null && !settledMinReq.has(source)) return [];
     let pops = 0;
 
-    // Priority queue: (cost, FIFO seq) deterministic binary min-heap.
-    const queue = new DeterministicMinHeap<QueueEntry>();
+    // Priority queue: (cost, FIFO seq) deterministic bounded binary min-heap.
+    const queue = new DeterministicMinHeap<QueueEntry>(MAX_PATHFINDER_QUEUE_SIZE);
+    const rootStep: PathStep = { node: source, edge: null, prev: null, hops: 0 };
     queue.push(0n, {
       cost: 0n,
       node: source,
-      path: [source],
+      step: rootStep,
+      terminalReq: amount,
+      totalAmount: amount,
       totalFee: 0n,
     });
 
-    while (queue.size > 0 && routes.length < maxRoutes) {
+    while (queue.size > 0 && routes.length < effectiveMaxRoutes) {
       pops += 1;
       if (pops > MAX_PATHFINDER_POPS) break;
       const current = queue.pop();
       if (!current) break;
 
       // Found target - build route
-      if (current.node === target && current.path.length > 1) {
-        const quote = this.quotePath(current.path, amount, tokenId);
+      if (current.node === target && current.step.hops > 0) {
+        const path = materializePath(current.step);
+        const quote = this.quotePath(path, amount, tokenId);
         if (quote && this.capacityFits(quote, Boolean(fundingAccountId), firstHopCapacity)) {
-          routes.push(this.buildRoute(current.path, quote, amount));
+          routes.push(this.buildRoute(path, quote, amount));
         }
         continue;
       }
@@ -196,23 +270,29 @@ export class PathFinder {
       if (current.node !== source && current.node !== target && this.graph.nonHubNodes?.has(current.node)) continue;
 
       // Respect the HTLC hop ceiling so pathfinding never emits un-admittable >MAX_HOPS routes.
-      if (current.path.length > HTLC.MAX_HOPS) continue;
+      if (current.step.hops >= HTLC.MAX_HOPS) continue;
+
+      const expansions = nodeExpansions.get(current.node) ?? 0;
+      if (expansions >= maxNodeExpansions) continue;
+      nodeExpansions.set(current.node, expansions + 1);
 
       // Explore neighbors
       for (const edge of this.edgesFrom(current.node, tokenId).inOrder) {
         // Funding is a read-only quote for one existing first Account. It never
         // grants credit or permits an alternative first hop to escape admission.
         if (current.node === source && fundingAccountId && edge.to !== fundingAccountId) continue;
-        // Skip if disabled or cannot reach target
-        if (edge.disabled) continue;
+        // Skip if disabled, inadmissible fee, or cannot reach target
+        if (edge.disabled || !isAdmissibleEdgeFee(edge)) continue;
         const requiredAtNext = settledMinReq.get(edge.to) ?? frontierFloor;
-        if (requiredAtNext === null) continue;
+        if (requiredAtNext === null || requiredAtNext <= 0n || requiredAtNext > MAX_QUOTE_AMOUNT) continue;
 
         // The HTLC envelope permits self-pay only with two or more unique
         // intermediates. Close that cycle once; never repeat an intermediate
         // or advertise a zero-hop / same-Account round trip as a payment.
-        const closesSelfRoute = isSelfRoute && edge.to === target && current.path.length >= 3;
-        if (current.path.includes(edge.to) && !closesSelfRoute) continue;
+        const closesSelfRoute = isSelfRoute && edge.to === target && current.step.hops >= 2;
+        if (pathContains(current.step, edge.to) && !closesSelfRoute) continue;
+
+        if (edge.to !== target && (nodeExpansions.get(edge.to) ?? 0) >= maxNodeExpansions) continue;
 
         // Prune prefixes that cannot carry even the minimum feasible downstream
         // inbound required at edge.to (computed by backward fee-aware Dijkstra).
@@ -220,19 +300,34 @@ export class PathFinder {
         // the incoming hop into u, so edge (u -> v) itself carries requiredAtNext.
         if (!(current.node === source && fundingAccountId)
           && requiredAtNext > edgeCapacity(edge, source, firstHopCapacity)) continue;
-        const nextPath = [...current.path, edge.to];
         this.steps += 1;
-        const prefix = this.quotePath(nextPath, requiredAtNext, tokenId);
-        if (!prefix) continue;
-        const newTotalFee = prefix.totalAmount - amount;
-        const nextHops = nextPath.length - 1;
+        const quotedEdge = this.edgesFrom(current.node, tokenId).byPeer.get(edge.to);
+        if (!quotedEdge || !isAdmissibleEdgeFee(quotedEdge)) continue;
+        if (quotedEdge !== edge
+          && !(current.node === source && fundingAccountId)
+          && requiredAtNext > edgeCapacity(quotedEdge, source, firstHopCapacity)) continue;
+        const totalAmount = this.quotePrefixTotal(
+          current,
+          quotedEdge,
+          requiredAtNext,
+          source,
+          Boolean(fundingAccountId),
+          firstHopCapacity,
+        );
+        if (totalAmount === null) continue;
+        const newTotalFee = totalAmount - amount;
+        const nextHops = current.step.hops + 1;
+        const nextStep: PathStep = { node: edge.to, edge: quotedEdge, prev: current.step, hops: nextHops };
         const score = newTotalFee * HOP_TIE_BREAKER_SCALE + BigInt(nextHops);
-        if (!this.capacityFits(prefix, Boolean(fundingAccountId), firstHopCapacity)) continue;
-        if (edge.to === target && requiredAtNext === amount && nextPath.length > 1) {
+        if (edge.to === target && requiredAtNext === amount && nextHops >= 1) {
+          const nextPath = materializePath(nextStep);
           const targetKey = nextPath.join('\0');
           if (!seenTargetPaths.has(targetKey)) {
-            seenTargetPaths.add(targetKey);
-            discoveredTargetRoutes.push(this.buildRoute(nextPath, prefix, amount));
+            const quote = this.quotePath(nextPath, amount, tokenId);
+            if (quote && this.capacityFits(quote, Boolean(fundingAccountId), firstHopCapacity)) {
+              seenTargetPaths.add(targetKey);
+              discoveredTargetRoutes.push(this.buildRoute(nextPath, quote, amount));
+            }
           }
         }
 
@@ -240,13 +335,15 @@ export class PathFinder {
         queue.push(score, {
           cost: score,
           node: edge.to,
-          path: nextPath,
+          step: nextStep,
+          terminalReq: requiredAtNext,
+          totalAmount,
           totalFee: newTotalFee,
         });
       }
     }
 
-    if (routes.length < maxRoutes && discoveredTargetRoutes.length > 0) {
+    if (routes.length < effectiveMaxRoutes && discoveredTargetRoutes.length > 0) {
       const includedPaths = new Set(routes.map(route => route.path.join('\0')));
       const sortedDiscovered = discoveredTargetRoutes.sort((a, b) => {
         if (a.totalFee < b.totalFee) return -1;
@@ -254,7 +351,7 @@ export class PathFinder {
         return a.hops.length - b.hops.length;
       });
       for (const route of sortedDiscovered) {
-        if (routes.length >= maxRoutes) break;
+        if (routes.length >= effectiveMaxRoutes) break;
         const key = route.path.join('\0');
         if (includedPaths.has(key)) continue;
         includedPaths.add(key);
@@ -263,7 +360,7 @@ export class PathFinder {
     }
 
     // Equal-cost prefixes can consume the forward budget before reaching a target.
-    if (routes.length === 0 && maxRoutes > 0 && !isSelfRoute) {
+    if (routes.length === 0 && effectiveMaxRoutes > 0 && !isSelfRoute) {
       const path = this.reversePath(source, target, nextHop);
       const quote = path && this.quotePath(path, amount, tokenId);
       if (quote && this.capacityFits(quote, Boolean(fundingAccountId), firstHopCapacity)) {
@@ -301,10 +398,10 @@ export class PathFinder {
     firstHopCapacity?: (nextHop: string) => bigint,
   ): { settledMinReq: Map<string, bigint>; frontierFloor: bigint | null; nextHop: Map<string, string> } {
     const incoming = new Map<string, AccountEdge[]>();
+    const maxIncomingCap = new Map<string, bigint>();
     for (const edges of this.graph.edges.values()) {
       for (const edge of edges) {
-        if (edge.tokenId !== tokenId || edge.disabled) continue;
-        if (!Number.isInteger(edge.feePPM) || edge.feePPM < 0 || edge.feePPM >= 1_000_000) continue;
+        if (edge.tokenId !== tokenId || edge.disabled || !isAdmissibleEdgeFee(edge)) continue;
         if (edge.to !== target && this.graph.nonHubNodes?.has(edge.to)) continue;
         if (edge.from === source) {
           if (fundingAccountId && edge.to !== fundingAccountId) continue;
@@ -316,13 +413,17 @@ export class PathFinder {
         const list = incoming.get(edge.to);
         if (list) list.push(edge);
         else incoming.set(edge.to, [edge]);
+        if (!(edge.from === source && fundingAccountId)) {
+          const cap = edgeCapacity(edge, source, firstHopCapacity);
+          const prevMax = maxIncomingCap.get(edge.to);
+          if (prevMax === undefined || cap > prevMax) maxIncomingCap.set(edge.to, cap);
+        }
       }
     }
-    const MAX_REVERSE_POPS = 16_384;
     const minReq = new Map<string, bigint>([[target, amount]]);
     const settledMinReq = new Map<string, bigint>();
     const nextHop = new Map<string, string>();
-    const queue = new DeterministicMinHeap<{ node: string; req: bigint }>();
+    const queue = new DeterministicMinHeap<{ node: string; req: bigint }>(MAX_REVERSE_POPS);
     queue.push(amount, { node: target, req: amount });
     let reversePops = 0;
     let frontierFloor: bigint | null = null;
@@ -348,6 +449,11 @@ export class PathFinder {
         const upstreamReq = edge.from === source
           ? current.req
           : calculateRequiredInboundForDesiredForward(current.req, edge.feePPM, edge.baseFee);
+        if (upstreamReq > MAX_QUOTE_AMOUNT) continue;
+        if (edge.from !== source && edge.from !== fundingAccountId) {
+          const maxCap = maxIncomingCap.get(edge.from);
+          if (maxCap === undefined || upstreamReq > maxCap) continue;
+        }
         const known = minReq.get(edge.from);
         if (known === undefined || upstreamReq < known) {
           minReq.set(edge.from, upstreamReq);
@@ -357,6 +463,41 @@ export class PathFinder {
       }
     }
     return { settledMinReq, frontierFloor, nextHop };
+  }
+
+  /**
+   * Incremental prefix quote: reuses `current.totalAmount` in O(1) whenever the new hop's
+   * required inbound matches `current.terminalReq`, and stops immediately on capacity or
+   * `MAX_QUOTE_AMOUNT` overflow instead of running full binary-search quotes over all hops.
+   */
+  private quotePrefixTotal(
+    current: QueueEntry,
+    edge: AccountEdge,
+    requiredAtNext: bigint,
+    source: string,
+    fundingFirstAccount: boolean,
+    firstHopCapacity?: (nextHop: string) => bigint,
+  ): bigint | null {
+    if (current.step.hops === 0) return requiredAtNext;
+    let carried = calculateRequiredInboundForDesiredForward(requiredAtNext, edge.feePPM, edge.baseFee);
+    if (carried > MAX_QUOTE_AMOUNT) return null;
+    if (carried === current.terminalReq) return current.totalAmount;
+    let cursor: PathStep | null = current.step;
+    while (cursor && cursor.prev !== null) {
+      const hopEdge = cursor.edge;
+      if (!hopEdge || !isAdmissibleEdgeFee(hopEdge)) return null;
+      const isFirstHop = cursor.hops === 1;
+      if (!(isFirstHop && fundingFirstAccount)
+        && carried > edgeCapacity(hopEdge, source, isFirstHop ? firstHopCapacity : undefined)) {
+        return null;
+      }
+      if (!isFirstHop) {
+        carried = calculateRequiredInboundForDesiredForward(carried, hopEdge.feePPM, hopEdge.baseFee);
+        if (carried > MAX_QUOTE_AMOUNT) return null;
+      }
+      cursor = cursor.prev;
+    }
+    return carried;
   }
 
   private capacityFits(
@@ -381,9 +522,10 @@ export class PathFinder {
       from = node;
       if (last === undefined) continue;
       const edge = this.edgesFrom(last, tokenId).byPeer.get(node);
-      if (!edge || !Number.isInteger(edge.feePPM) || edge.feePPM < 0 || edge.feePPM >= 1_000_000) return null;
+      if (!edge || !isAdmissibleEdgeFee(edge)) return null;
       edges.push(edge);
     }
+    if (amount <= 0n || amount > MAX_QUOTE_AMOUNT) return null;
     const amounts = new Array<bigint>(edges.length).fill(amount);
     // Same fee inversion and intermediary ownership as quoteHtlcPaymentRoute.
     // The sender does not pay itself a routing fee; the last Account locks
@@ -393,6 +535,7 @@ export class PathFinder {
       const edge = edges[i];
       if (!edge) return null;
       carried = calculateRequiredInboundForDesiredForward(carried, edge.feePPM, edge.baseFee);
+      if (carried > MAX_QUOTE_AMOUNT) return null;
       amounts[i - 1] = carried;
     }
     return { edges, amounts, totalAmount: carried };
@@ -407,7 +550,7 @@ export class PathFinder {
     }));
     const probability = edges.reduce(
       (value, edge, i) =>
-        edge.capacity > 0n ? value * Math.exp((-2 * Number(amounts[i] ?? 0n)) / Number(edge.capacity)) : value,
+        edge.capacity > 0n ? value * Math.exp(-2 * probabilityRatio(amounts[i] ?? 0n, edge.capacity)) : value,
       1,
     );
     return {
@@ -415,7 +558,7 @@ export class PathFinder {
       hops,
       totalFee: totalAmount - amount,
       totalAmount,
-      probability: Math.max(0.01, Math.min(1, probability)),
+      probability: Number.isFinite(probability) ? Math.max(0.01, Math.min(1, probability)) : 0.01,
     };
   }
 }

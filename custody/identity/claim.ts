@@ -235,19 +235,35 @@ export const claimCustodyStoreIdentity = (ledgerPath: string, seedPin: string): 
   }
 };
 
+export type CheckCustodyIdentityOptions = {
+  /** Refuse a missing dedicated custody seed instead of falling back to mesh-root.seed. */
+  requireCustodySeed?: boolean;
+  /** Compare against this target jurisdiction instead of reading the jurisdiction from the ledger pin. */
+  expectedJurisdictionId?: string;
+};
+
 /**
  * Invariant I1, rollout side: a rollout asks this before it ends the stack that still serves, so a forgotten,
  * swapped or damaged seed file is found while there is something to keep running. It makes the seed the start
- * would make (the dedicated file, or without it the Custody child of the mesh root) and compares the entity and
- * the owner that seed gives with the ledger's pin, through the connection that refuses writes. The jurisdiction
- * is not a property of the seed; it is taken from the pin, and the start compares it. A ledger that is absent or
- * holds nothing has no pin to disagree with: the start will pin it. This program reads the seed files itself,
- * under the rule of `readSeedFile`; the shell that calls it holds paths only.
+ * would make (the dedicated file, or without it when `requireCustodySeed` is false the Custody child of the
+ * mesh root) and compares the entity and the owner that seed gives with the ledger's pin, through the
+ * connection that refuses writes. When `expectedJurisdictionId` is omitted, the jurisdiction is taken from the
+ * pin and the start compares it. A ledger that is absent or holds nothing has no pin to disagree with: the
+ * start will pin it. This program reads the seed files itself, under the rule of `readSeedFile`; the shell
+ * that calls it holds paths only.
  */
-export const checkCustodyStoreIdentity = async (ledgerPath: string, seedFile: string, meshRootSeedFile: string): Promise<void> => {
+export const checkCustodyStoreIdentity = async (
+  ledgerPath: string,
+  seedFile: string,
+  meshRootSeedFile: string,
+  options: CheckCustodyIdentityOptions = {},
+): Promise<void> => {
   try {
     // First, whatever the ledger is: a seed file the start would refuse stops the rollout too.
     const overrides = withCustodySeedFile({}, seedFile, false);
+    if (options.requireCustodySeed && !overrides['CUSTODY']) {
+      throw new Error(`CUSTODY_SEED_MISSING:${seedFile}`);
+    }
     const remnant = ledgerRemnant(ledgerPath);
     if (inodeOf(ledgerPath) === null) {
       if (remnant === null) return;
@@ -259,8 +275,9 @@ export const checkCustodyStoreIdentity = async (ledgerPath: string, seedFile: st
     if (meshRoot === null) throw new Error(`CUSTODY_SEED_MISSING:${seedFile}:${meshRootSeedFile}`);
     // Loaded here: the claim of every start does not need the code that derives an entity from a seed.
     const { custodySeedPin } = await import('../../core/node/orchestrator/bootstrap/custody-bootstrap');
+    const jurisdictionId = options.expectedJurisdictionId ?? held.slice(0, held.indexOf(':'));
     const seedPin = custodySeedPin({
-      jurisdictionId: held.slice(0, held.indexOf(':')), profileName: 'Custody',
+      jurisdictionId, profileName: 'Custody',
       seed: resolveMeshRuntimeSeed(meshRoot, overrides, 'CUSTODY'), signerLabel: CUSTODY_SIGNER_LABEL,
     });
     if (held !== seedPin) throw mismatch(held, seedPin, ledgerPath);
@@ -269,16 +286,35 @@ export const checkCustodyStoreIdentity = async (ledgerPath: string, seedFile: st
   }
 };
 
+const USAGE = 'CUSTODY_CLAIM_USAGE: claim.ts <ledger path> <pin> | claim.ts --check [--require-custody-seed] [--jurisdiction <id>] <ledger path> <seed file> <mesh root seed file>';
+
 // Run as a program: SQLite exists only in Bun, and the Custody browser test runs `startCustodySupport` in Node.
 // `claim.ts <ledger path> <pin>` is the claim of a start; the seed never reaches this process.
-// `claim.ts --check <ledger path> <seed file> <mesh root seed file>` is the comparison a rollout asks for.
-// Both end with status 0 or print one line of codes, public ids and paths.
+// `claim.ts --check [--require-custody-seed] [--jurisdiction <id>] <ledger path> <seed file> <mesh root seed file>`
+// is the comparison a rollout asks for. Both end with status 0 or print one line of codes, public ids and paths.
 if (import.meta.main) {
   const [first, ...rest] = process.argv.slice(2);
   try {
-    if (first === '--check' && rest.length === 3) await checkCustodyStoreIdentity(rest[0]!, rest[1]!, rest[2]!);
-    else if (first && first !== '--check' && rest.length === 1) claimCustodyStoreIdentity(first, rest[0]!);
-    else throw new Error('CUSTODY_CLAIM_USAGE: claim.ts <ledger path> <pin> | claim.ts --check <ledger path> <seed file> <mesh root seed file>');
+    if (first === '--check') {
+      const options: CheckCustodyIdentityOptions = {};
+      const positional: string[] = [];
+      for (let i = 0; i < rest.length; i += 1) {
+        const arg = rest[i]!;
+        if (arg === '--require-custody-seed') {
+          options.requireCustodySeed = true;
+        } else if (arg === '--jurisdiction') {
+          const id = rest[i + 1];
+          if (!id || id.startsWith('--')) throw new Error(USAGE);
+          options.expectedJurisdictionId = id;
+          i += 1;
+        } else {
+          positional.push(arg);
+        }
+      }
+      if (positional.length !== 3) throw new Error(USAGE);
+      await checkCustodyStoreIdentity(positional[0]!, positional[1]!, positional[2]!, options);
+    } else if (first && rest.length === 1) claimCustodyStoreIdentity(first, rest[0]!);
+    else throw new Error(USAGE);
   } catch (error) {
     console.error((error as Error).message);
     process.exit(1);

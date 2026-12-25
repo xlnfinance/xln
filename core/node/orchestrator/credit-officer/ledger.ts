@@ -19,7 +19,7 @@ export class CreditLedger {
   private db: Database;
   constructor(path: string) {
     this.db = new Database(path, { create: true });
-    this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;');
+    this.db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;');
     this.db.exec(`CREATE TABLE IF NOT EXISTS decisions (
       id INTEGER PRIMARY KEY, hub TEXT NOT NULL, borrower TEXT NOT NULL, day TEXT NOT NULL,
       nonce TEXT NOT NULL, usd TEXT NOT NULL, facility TEXT NOT NULL, facilityUsd TEXT NOT NULL,
@@ -74,12 +74,12 @@ export class CreditLedger {
   record(r: CreditRequest, decision: CreditReservation, evidence: unknown): void {
     this.db
       .transaction(() => {
-        // Another process reserved since the decision was made, so its limits no longer hold.
-        if (decision.approved && this.spent(r) !== decision.spentUsd) throw new Error('OFFICER_BUSY');
         const prior = this.db
           .query('SELECT id FROM decisions WHERE hub=? AND borrower=? AND day=? AND nonce=?')
           .get(r.hubEntityId, r.borrowerEntityId, r.day, r.nonce);
         if (prior) throw new Error('PROOF_REUSED');
+        // Another process reserved since the decision was made, so its limits no longer hold.
+        if (decision.approved && this.spent(r) !== decision.spentUsd) throw new Error('OFFICER_BUSY');
         this.db
           .query(
             'INSERT INTO decisions(hub,borrower,day,nonce,usd,facility,facilityUsd,reserved,evidence) VALUES(?,?,?,?,?,?,?,?,?)',
