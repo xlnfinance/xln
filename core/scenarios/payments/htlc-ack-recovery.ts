@@ -323,17 +323,33 @@ export async function htlcAckRecovery(runtimeReplica: RuntimeReplica): Promise<R
       for (const actor of actors) await processRuntime(actor.env);
       await new Promise(resolve => setTimeout(resolve, 5));
     }
-    // Her own dispute start lost to the Hub's. The newer proof queued in its place must still reach the chain.
-    const aliceDispute = () => recoveryReplica(alice).state.accounts.get(hub.id)?.activeDispute;
-    for (let i = 0; i < 25 && aliceDispute()?.selectedCounterNonce === undefined; i++) {
+    // Her own dispute start lost to the Hub's. An ACK signs exactly the proof that it accepts, so she holds the very
+    // proof that the Hub started with: nothing newer exists to register, and nothing of hers may stay queued.
+    const aliceAccount = () => recoveryReplica(alice).state.accounts.get(hub.id);
+    for (let i = 0; i < 25 && aliceAccount()?.activeDispute?.observedOnChain !== true; i++) {
       await alice.adapter.pollNow?.();
       for (const actor of actors) await processRuntime(actor.env);
       await new Promise(resolve => setTimeout(resolve, 100));
     }
-    const answered = aliceDispute();
+    const answered = aliceAccount();
+    const dispute = answered?.activeDispute;
     assert(
-      answered !== undefined && (answered.selectedCounterNonce ?? 0) > answered.initialNonce,
-      "Alice's newer proof must be registered on the real J",
+      dispute?.observedOnChain === true && dispute.startedByLeft === isLeftEntity(hub.id, alice.id),
+      "Alice must record the Hub's dispute start from the real J",
+      alice.env,
+    );
+    assert(
+      answered?.counterpartyDisputeProofNonce === dispute.initialNonce &&
+        answered.counterpartyDisputeProofProposerIsLeft === dispute.initialProposerIsLeft &&
+        answered.counterpartyDisputeProofBodyHash?.toLowerCase() === dispute.initialProofbodyHash.toLowerCase(),
+      'the ACK that Alice holds must sign the very proof that the Hub started with',
+      alice.env,
+    );
+    const aliceBatch = recoveryReplica(alice).state.jBatchState;
+    assert(
+      dispute.selectedCounterNonce === undefined && !aliceBatch?.sentBatch &&
+        (aliceBatch?.batch.disputeStarts.length ?? 0) === 0 && (aliceBatch?.batch.counterDisputes.length ?? 0) === 0,
+      "Alice's lost start must leave neither a counter-proof nor an unsent operation",
       alice.env,
     );
     assertDownstreamPaid('After chain reveal and reconnect');
