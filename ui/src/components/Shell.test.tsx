@@ -64,23 +64,36 @@ test('a persistent RPC error keeps the alert, Retry and RPC recovery visible eve
   expect(transientFail.scopeKey).toBe('scope-a');
 
   const { at, close } = await openShell();
+  const views = await import('../runtime/views');
+  const core = {
+    entityId: owner, height: 2, reserves: new Map(),
+    config: { validators: ['signer'], shares: { signer: 1n }, threshold: 1n, jurisdiction: { name: 'Testnet', depositoryAddress: `0x${'dd'.repeat(20)}`, chainId: 31337 } },
+  };
+  const walletSpy = spyOn(views, 'useWallet').mockReturnValue({
+    ...wallet({ frame: { activeEntity: { core } } as unknown as NonNullable<WalletView['frame']> }),
+    signerId: 'signer',
+  });
   const assets = spyOn(await import('../runtime/financial/external'), 'useExternalWalletSync')
     .mockReturnValue({ ready: true, error: 'RPC_DOWN', sourceAdvance: null, retry: () => {} });
-  const html = at('/');
-  expect(html).toContain('data-testid="asset-snapshot-status"');
-  expect(html).toContain('role="alert"');
-  expect(html).toContain('Could not load your assets');
-  expect(html).toContain('Retry');
-  expect(html).toContain('screen body');
-  assets.mockReturnValue({
-    ready: true,
-    error: 'stale block',
-    sourceAdvance: { code: 'TRON_SNAPSHOT_SOURCE_ADVANCED', previousHeight: 41, currentHeight: 42 },
-    retry: () => {},
-  });
-  expect(at('/')).not.toContain('data-testid="asset-snapshot-status"');
-  assets.mockRestore();
-  close();
+  try {
+    const html = at('/');
+    expect(html).toContain('data-testid="asset-snapshot-status"');
+    expect(html).toContain('role="alert"');
+    expect(html).toContain('Could not load your assets');
+    expect(html).toContain('Retry');
+    expect(html).toContain('screen body');
+    assets.mockReturnValue({
+      ready: true,
+      error: 'stale block',
+      sourceAdvance: { code: 'TRON_SNAPSHOT_SOURCE_ADVANCED', previousHeight: 41, currentHeight: 42 },
+      retry: () => {},
+    });
+    expect(at('/')).not.toContain('data-testid="asset-snapshot-status"');
+  } finally {
+    assets.mockRestore();
+    walletSpy.mockRestore();
+    close();
+  }
 });
 
 test('a wallet that was used on another device says so once, above the balance and above Pay', async () => {
