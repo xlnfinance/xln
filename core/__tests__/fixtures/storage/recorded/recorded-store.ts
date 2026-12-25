@@ -2,6 +2,12 @@
  * The store that a fixed sequence of real frames leaves behind, recorded with the storage format number of its day.
  * Three Entities, two Accounts, payments, a hub, a loan and a resting swap offer, all through the production commit.
  *
+ * A green test says nothing about what the sequence does not contain:
+ * - encrypted (HTLC) payments: their bytes hold random numbers and differ in every run;
+ * - events of a chain: deposits, withdrawals, disputes, registrations;
+ * - stores written by the Rust engine: only TypeScript writes and opens the rows here.
+ * A change of the format in one of these needs the same decision about the number, made by hand.
+ *
  *   bun core/__tests__/fixtures/storage/recorded/recorded-store.ts record
  *
  * `record` never decides about the number. With the number of the recording it first opens that recording and
