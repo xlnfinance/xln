@@ -164,22 +164,25 @@ describe('test money outside of an Account', () => {
     }
   });
 
-  test('says in plain words that a network of the person has no test money', async () => {
-    const answers = [
-      { status: 400, body: { code: 'FAUCET_JURISDICTION_UNKNOWN', error: 'Unknown jurisdiction: acme' } },
-      { status: 500, body: { error: 'FAUCET_JURISDICTION_UNAVAILABLE:acme' } },
-    ];
+  test('tells a network without test money from one that is not reachable', async () => {
+    const cases = [
+      { endpoint: '/api/faucet/reserve', given: 400, body: { code: 'FAUCET_JURISDICTION_UNKNOWN', error: 'Unknown jurisdiction: acme' },
+        status: 404, error: 'This network has no test money to give.' },
+      { endpoint: '/api/faucet/gas', given: 500, body: { error: 'FAUCET_JURISDICTION_UNAVAILABLE:acme' },
+        status: 503, error: 'The test network is not reachable right now. Try again in a minute.' },
+    ] as const;
+    let current: (typeof cases)[number] = cases[0];
     const site = spyOn(globalThis, 'fetch').mockImplementation((async () => {
-      const next = answers.shift()!;
-      return Response.json(next.body, { status: next.status });
+      return Response.json(current.body, { status: current.given });
     }) as unknown as typeof fetch);
     try {
-      for (const endpoint of ['/api/faucet/reserve', '/api/faucet/gas'] as const) {
+      for (current of cases) {
+        const { endpoint, status, error } = current;
         const answer = await maybeHandlePublicTestnetFaucet(
           press(endpoint, { ...buttons[endpoint], jurisdiction: 'acme' }), '127.0.0.1', testnetEnv,
         );
-        expect(answer!.status).toBe(404);
-        expect(await answer!.json()).toMatchObject({ error: 'This network has no test money to give.' });
+        expect(answer!.status).toBe(status);
+        expect(await answer!.json()).toMatchObject({ error });
       }
     } finally {
       site.mockRestore();

@@ -31,8 +31,6 @@ const FAUCETS: Readonly<Record<string, { timeoutMs: number; fields: Readonly<Rec
   '/api/faucet/erc20': { timeoutMs: 35_000, fields: { userAddress: address, tokenSymbol: symbol, amount, jurisdiction } },
   '/api/faucet/gas': { timeoutMs: 35_000, fields: { userAddress: address, jurisdiction } },
 };
-/** The site does not serve a network that the person added to the own node. */
-const UNKNOWN_NETWORK = /FAUCET_JURISDICTION_UN(?:KNOWN|AVAILABLE)/;
 const HUBS_PATH = '/api/hubs';
 // Shorter than the 8 s that a wallet waits for its networks and hubs together.
 const HUBS_TIMEOUT_MS = 5_000;
@@ -98,7 +96,10 @@ export async function maybeHandlePublicTestnetFaucet(
     if (!response.headers.get('content-type')?.toLowerCase().includes('application/json')) {
       return failure(502, 'FAUCET_PROXY_FAILED', 'The public testnet faucet returned an invalid response');
     }
-    if (!response.ok && UNKNOWN_NETWORK.test(text)) return failure(404, 'FAUCET_JURISDICTION_UNKNOWN', NO_TEST_MONEY);
+    if (!response.ok && text.includes('FAUCET_JURISDICTION_UNKNOWN')) return failure(404, 'FAUCET_JURISDICTION_UNKNOWN', NO_TEST_MONEY);
+    if (!response.ok && text.includes('FAUCET_JURISDICTION_UNAVAILABLE')) {
+      return failure(503, 'FAUCET_JURISDICTION_UNAVAILABLE', 'The test network is not reachable right now. Try again in a minute.');
+    }
     const headers = new Headers(JSON_HEADERS);
     const retryAfter = response.headers.get('retry-after');
     if (response.status === 429 && retryAfter) headers.set('retry-after', retryAfter);
