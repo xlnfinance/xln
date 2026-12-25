@@ -300,7 +300,7 @@ test('materializeDeferredSettlementApprovals waits for staged ProofBody-mutating
   const state = makeState(self, signer, JURISDICTION, USER);
   addReplica(env, state, signer);
   installProofStack(env, state);
-  const account = state.accounts.get(USER)!;
+  const account = makeAccount(self, USER, JURISDICTION);
   const upserted = await applyAccountTxToMutableReplica(
     account,
     {
@@ -311,6 +311,7 @@ test('materializeDeferredSettlementApprovals waits for staged ProofBody-mutating
     1_000,
   );
   expect(upserted.ok).toBe(true);
+  openWritableEntityAccounts(state).set(USER, account);
   const workspaceHash = account.state.settlementWorkspace!.workspaceHash;
   state.deferredAccountProposals = PersistentEntityCollectionMap.from(new Map([[USER, workspaceHash]]));
 

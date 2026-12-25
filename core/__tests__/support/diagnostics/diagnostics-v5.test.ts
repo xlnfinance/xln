@@ -265,7 +265,7 @@ describe('SPEC-DEBUG-BENCH-V5 acceptance suite', () => {
       err: `RUNTIME_ENTITY_INPUT_APPLY_FAILED:entity=${PUBLIC_ID}`,
       rawBlob: SECRET_HEX,
       labeledSecret: `secret=${SECRET_HEX}`,
-      secretInCode: `HTLC_SECRET_MISMATCH:${SECRET_HEX}`,
+      codeWithSensitiveHex: `HTLC_SECRET_MISMATCH:${SECRET_HEX}`,
       sigInCode: `ERROR_CODE:0x${'ab'.repeat(65)}`,
     }) as Record<string, unknown>;
     expect(scrubbed['textA']).not.toContain('supersecretvalue12345');
@@ -276,7 +276,7 @@ describe('SPEC-DEBUG-BENCH-V5 acceptance suite', () => {
     expect(scrubbed['err']).toBe(`RUNTIME_ENTITY_INPUT_APPLY_FAILED:entity=${PUBLIC_ID}`);
     expect(scrubbed['rawBlob']).toBe('0xababab…abab');
     expect(String(scrubbed['labeledSecret'])).not.toContain('ababab');
-    expect(scrubbed['secretInCode']).toBe('HTLC_SECRET_MISMATCH:0xababab…abab');
+    expect(scrubbed['codeWithSensitiveHex']).toBe('HTLC_SECRET_MISMATCH:0xababab…abab');
     expect(scrubbed['sigInCode']).toBe('ERROR_CODE:0xababab…abab');
   });
 
