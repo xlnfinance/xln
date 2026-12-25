@@ -18,7 +18,7 @@ import {
   getRenderedOutboundForAccount,
   waitForRenderedOutboundForAccountDelta,
 } from '../../utils/runtime/e2e-account-ui';
-import { connectRuntimeToHub, waitForReceiveReadyGossipProfiles } from '../../utils/e2e-connect';
+import { connectRuntimeToHub, waitForReceiveReadyGossipProfiles, walletHubs } from '../../utils/e2e-connect';
 import { gotoApp, selectDemoMnemonic } from '../../utils/e2e-demo-users';
 import {
   getPersistedReceiptCursor,
@@ -162,39 +162,6 @@ async function waitForEntityAdvertised(page: Page, entityId: string, timeoutMs =
       { timeout: timeoutMs },
     )
     .toBe(true);
-}
-
-async function discoverHubs(page: Page): Promise<string[]> {
-  let hubs: string[] = [];
-  await expect
-    .poll(
-      async () => {
-        hubs = await page.evaluate(async () => {
-          const debug = (window as TestWindow).__xln;
-          const env = debug?.env();
-          const entityId = debug?.store.getState().activeEntityId;
-          if (!debug || !env || !entityId) throw new Error('CURRENT_WALLET_RUNTIME_MISSING');
-          const entity = [...env.state.eReplicas.values()].find(replica => replica.entityId === entityId);
-          const jurisdiction = entity?.state.config.jurisdiction;
-          if (!jurisdiction) throw new Error('CURRENT_WALLET_JURISDICTION_MISSING');
-          (await debug.xln()).refreshGossip(env);
-          return env.gossip
-            .getProfiles()
-            .filter(
-              profile =>
-                profile.metadata?.isHub === true &&
-                profile.metadata.jurisdiction?.chainId === jurisdiction.chainId &&
-                profile.metadata.jurisdiction?.depositoryAddress.toLowerCase() ===
-                  jurisdiction.depositoryAddress.toLowerCase(),
-            )
-            .map(profile => profile.entityId);
-        });
-        return hubs.length;
-      },
-      { timeout: 15_000 },
-    )
-    .toBeGreaterThan(0);
-  return hubs;
 }
 
 async function getHubFeeConfig(page: Page, hubId: string): Promise<HubFeeConfig> {
@@ -573,11 +540,8 @@ test.describe('E2E: Alice ↔ Hub ↔ Bob across isolated pages', () => {
         console.log(`[E2E] Alice entity=${alice.entityId.slice(0, 16)} runtime=${alice.runtimeId.slice(0, 12)}`);
         console.log(`[E2E] Bob entity=${bob.entityId.slice(0, 16)} runtime=${bob.runtimeId.slice(0, 12)}`);
 
-        const aliceHubs = await discoverHubs(alicePage);
-        const bobHubs = await discoverHubs(bobPage);
-        expect(aliceHubs.length, 'alice must discover at least one hub').toBeGreaterThan(0);
-        const hubId = aliceHubs[0]!;
-        expect(bobHubs.includes(hubId), 'bob must discover the same primary hub').toBe(true);
+        const { h1: hubId } = await walletHubs(alicePage, alice.entityId, ['h1']);
+        expect((await walletHubs(bobPage, bob.entityId, ['h1'])).h1, 'bob must discover the same primary hub').toBe(hubId);
 
         console.log(`[E2E] connect both runtimes to hub ${hubId.slice(0, 16)}`);
         await connectRuntimeToHub(alicePage, alice, hubId);

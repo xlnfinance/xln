@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { isHubAccountReady } from '../../../../tests/utils/e2e-connect';
+import { hubsOnNetwork, isHubAccountReady } from '../../../../tests/utils/e2e-connect';
 
 const committed = {
   success: true,
@@ -32,5 +32,21 @@ describe('hub connect commitment before credit', () => {
     expect(
       isHubAccountReady({ ...funded, tokens: [{ tokenId: 1, hasDelta: false, hubOutCapacity: '1' }] }, [1], 'funded'),
     ).toBe(false);
+  });
+});
+
+describe('the hub that a browser test chooses for a wallet', () => {
+  const ethereum = { chainId: 31_337, depositoryAddress: `0x${'01'.repeat(20)}` };
+  const tron = { chainId: 31_338, depositoryAddress: ethereum.depositoryAddress };
+  const hub = (name: string, digit: string, jurisdiction: object) =>
+    ({ entityId: `0x${digit.repeat(64)}`, name, isHub: true, online: true, metadata: { jurisdiction } });
+
+  test('is on the network of the wallet, whatever comes first in the directory', () => {
+    const directory = [hub('H3', 'a', tron), hub('H1', 'b', tron), hub('H3', 'c', ethereum), hub('H1', 'd', ethereum)];
+    const own = { h1: `0x${'d'.repeat(64)}`, h3: `0x${'c'.repeat(64)}` };
+    expect(hubsOnNetwork(directory, ethereum)).toEqual(own);
+    expect(hubsOnNetwork(directory.toReversed(), ethereum)).toEqual(own);
+    expect(hubsOnNetwork(directory, { ...ethereum, depositoryAddress: `0x${'02'.repeat(20)}` })).toEqual({});
+    expect(() => hubsOnNetwork([...directory, hub('H1', 'e', ethereum)], ethereum)).toThrow('HUB_NAME_TAKEN_TWICE');
   });
 });

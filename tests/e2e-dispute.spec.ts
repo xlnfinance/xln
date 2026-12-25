@@ -14,7 +14,7 @@ import { timedStep } from './utils/e2e-timing.mts';
 import { APP_BASE_URL, resetProdServer } from './utils/e2e-baseline';
 import { gotoApp as gotoSharedApp } from './utils/e2e-demo-users';
 import { createWalletIdentity, LOCAL_PASSWORD, batchOperation, openBatch, openSection } from '../ui/tests/wallet-ui';
-import { connectRuntimeToHub } from './utils/e2e-connect';
+import { connectRuntimeToHub, walletHubs } from './utils/e2e-connect';
 import { capturePageScreenshot } from './utils/e2e-screenshots';
 import { getJurisdictionStackId } from '../core/jurisdiction/machine/jurisdiction-stack';
 
@@ -59,25 +59,8 @@ async function ensureHubAccountOpen(
   identity: { entityId: string; signerId: string },
   disputeMode: 'auto' | 'manual' = 'auto',
 ): Promise<{ entityId: string; signerId: string; counterpartyId: string }> {
-  const apiBase = await getActiveApiBase();
-  const response = await page.request.get(`${apiBase}/api/debug/entities`);
-  expect(response.ok(), 'debug entities endpoint must be available').toBe(true);
-  const body = (await response.json()) as {
-    entities?: Array<{ entityId?: string; isHub?: boolean; name?: string; metadata?: { name?: string } }>;
-  };
-  const hubs = (Array.isArray(body.entities) ? body.entities : []).filter(
-    entity => entity.isHub === true && typeof entity.entityId === 'string',
-  );
-  const preferredHub = hubs.find(entity => {
-    const name = String(entity.name || entity.metadata?.name || '')
-      .trim()
-      .toUpperCase();
-    return disputeMode === 'manual' ? name === 'H2' : name !== 'H2';
-  });
-  const hubId = preferredHub?.entityId;
-  expect(typeof hubId === 'string' && hubId.length > 0, `${disputeMode} dispute hub must be available`).toBe(true);
-
-  if (!hubId) throw new Error('DISPUTE_HUB_UNAVAILABLE');
+  const hubs = await walletHubs(page, identity.entityId, ['h1', 'h2']);
+  const hubId = disputeMode === 'manual' ? hubs.h2 : hubs.h1;
   const hubIsLeft = hubId.toLowerCase() < identity.entityId.toLowerCase();
   await connectRuntimeToHub(
     page,

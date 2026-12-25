@@ -11,7 +11,7 @@ import {
 } from '../../utils/runtime/e2e-account-ui';
 import { requireApiBaseUrl } from '../../utils/e2e-base-url';
 import { ensureE2EBaseline } from '../../utils/e2e-baseline';
-import { connectRuntimeToHub, waitForReceiveReadyGossipProfiles } from '../../utils/e2e-connect';
+import { connectRuntimeToHub, waitForReceiveReadyGossipProfiles, walletHubs } from '../../utils/e2e-connect';
 import { APP_BASE_URL, gotoApp } from '../../utils/e2e-demo-users';
 import { submitUiPayment } from '../../utils/runtime/e2e-pay-ui';
 import { getPersistedReceiptCursor, waitForPersistedFrameEventMatch } from '../../utils/e2e-runtime-receipts';
@@ -24,13 +24,6 @@ const USDC_DECIMALS = 6n;
 const PAYMENT_AMOUNT = 7n * 10n ** USDC_DECIMALS;
 const USE_BASELINE = Boolean(process.env.E2E_RESET_BASE_URL);
 const HISTORY_SCREENSHOT_PATH = String(process.env.E2E_HISTORY_SCREENSHOT_PATH || '').trim();
-
-type HubDirectoryEntry = {
-  entityId?: string;
-  isHub?: boolean;
-  online?: boolean;
-  name?: string;
-};
 
 type ActivityApiEvent = {
   type?: string;
@@ -122,30 +115,6 @@ async function readJWatcherDiagnostics(page: Page): Promise<unknown> {
       })),
     };
   });
-}
-
-async function discoverPrimaryHub(page: Page): Promise<string> {
-  const response = await page.request.get(`${API_BASE_URL}/api/debug/entities?limit=5000`);
-  expect(response.ok(), 'debug entities endpoint must be reachable').toBe(true);
-  const body = (await response.json()) as { entities?: HubDirectoryEntry[] };
-  const hubs = (Array.isArray(body.entities) ? body.entities : [])
-    .filter(entry => entry.isHub === true && entry.online !== false)
-    .sort((a, b) => {
-      const rank = (name: string | undefined): number => {
-        const normalized = String(name || '')
-          .trim()
-          .toUpperCase();
-        if (normalized === 'H3') return 0;
-        if (normalized === 'H2') return 1;
-        if (normalized === 'H1') return 2;
-        return 3;
-      };
-      return rank(a.name) - rank(b.name);
-    });
-
-  const hubId = String(hubs[0]?.entityId || '').trim();
-  expect(hubId, 'at least one online hub must be discoverable').toMatch(/^0x[0-9a-f]{64}$/i);
-  return hubId;
 }
 
 async function waitForEntityAdvertised(page: Page, entityId: string, timeoutMs = CONSENSUS_TIMEOUT_MS): Promise<void> {
@@ -401,7 +370,7 @@ test.describe('Payment Smoke', () => {
         const recipient = await createWalletIdentity(recipientPage, randomLabel('prodpay-b'), randomMnemonic());
         expect(sender.entityId).not.toBe(recipient.entityId);
 
-        const hubId = await discoverPrimaryHub(senderPage);
+        const { h3: hubId } = await walletHubs(senderPage, sender.entityId, ['h3']);
         process.stdout.write(
           `[PAY-SMOKE] baseline=${USE_BASELINE ? 'yes' : 'no'} sender=${sender.entityId} recipient=${recipient.entityId} hub=${hubId}\n`,
         );

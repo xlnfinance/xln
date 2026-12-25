@@ -21,7 +21,7 @@ import { computeBatchHankoHash, decodeJBatch } from '../../../core/jurisdiction/
 import { computeAccountKey } from '../../../core/jurisdiction/adapter/events/contract-codec';
 import { ethers } from 'ethers';
 import { timedStep } from '../../utils/e2e-timing.mts';
-import { APP_BASE_URL, API_BASE_URL, getHealth, resetProdServer, waitForNamedHubs } from '../../utils/e2e-baseline';
+import { APP_BASE_URL, API_BASE_URL, getHealth, resetProdServer } from '../../utils/e2e-baseline';
 import {
   gotoApp as gotoSharedApp,
   selectDemoMnemonic,
@@ -30,6 +30,7 @@ import {
   connectRuntimeToHub as connectRuntimeToSharedHub,
   ensureRuntimeOnline,
   connectRuntimeToHubWithCredit,
+  walletHubs,
 } from '../../utils/e2e-connect';
 import {
   getPersistedReceiptCursor,
@@ -417,21 +418,6 @@ async function createLiveRuntimePage(
   return { context, page: runtimePage, entity };
 }
 
-async function discoverHub(page: Page): Promise<string> {
-  const hubs = await waitForNamedHubs(page, ['h3'], { apiBaseUrl: API_BASE_URL });
-  if (!hubs.h3) throw new Error('REBALANCE_H3_UNAVAILABLE');
-  return hubs.h3;
-}
-
-async function discoverPrimaryHub(page: Page): Promise<string> {
-  // H1 performs Testnet bootstrap/maintenance batches before user traffic, so
-  // its Entity nonce is already non-zero when the first user rebalance starts.
-  // This is the production-shaped lazy-jBatch nonce lifecycle.
-  const hubs = await waitForNamedHubs(page, ['h1'], { apiBaseUrl: API_BASE_URL });
-  if (!hubs.h1) throw new Error('REBALANCE_H1_UNAVAILABLE');
-  return hubs.h1;
-}
-
 async function waitForHubProfile(page: Page, hubId: string) {
   await expect
     .poll(
@@ -507,19 +493,6 @@ async function connectHubWithCredit(
   }
   await expect.poll(() => readPairState(page, hubId, entityId), { timeout: 20_000 })
     .toMatchObject({ inCapacity: amount.toString(), pendingHeight: 0, mempoolLen: 0 });
-}
-
-
-async function discoverNamedHubs(page: Page): Promise<{ h1: string; h3: string }> {
-  const hubs = await waitForNamedHubs(page, ['h1', 'h3'], { apiBaseUrl: API_BASE_URL });
-  if (!hubs.h1 || !hubs.h3) throw new Error('REBALANCE_H1_H3_UNAVAILABLE');
-  return { h1: hubs.h1, h3: hubs.h3 };
-}
-
-async function discoverH1H2(page: Page): Promise<{ h1: string; h2: string }> {
-  const hubs = await waitForNamedHubs(page, ['h1', 'h2'], { apiBaseUrl: API_BASE_URL });
-  if (!hubs.h1 || !hubs.h2) throw new Error('REBALANCE_H1_H2_UNAVAILABLE');
-  return { h1: hubs.h1, h2: hubs.h2 };
 }
 
 async function setRebalancePolicy(
@@ -1342,7 +1315,10 @@ test.describe('Rebalance E2E', () => {
     await timedStep('rebalance.ensure_runtime_online', () => ensureRuntimeOnline(page, 'post-create'));
 
     const { entityId, signerId } = await timedStep('rebalance.get_local_entity', () => getLocalEntity(page));
-    const hubId = await timedStep('rebalance.discover_hub', () => discoverPrimaryHub(page));
+    // H1 performs Testnet bootstrap/maintenance batches before user traffic, so
+    // its Entity nonce is already non-zero when the first user rebalance starts.
+    // This is the production-shaped lazy-jBatch nonce lifecycle.
+    const { h1: hubId } = await timedStep('rebalance.discover_hub', () => walletHubs(page, entityId, ['h1']));
     await timedStep('rebalance.wait_hub_profile', () => waitForHubProfile(page, hubId));
     await timedStep('rebalance.connect_hub', () => connectHub(page, entityId, signerId, hubId));
     // Start collection window after reset/bootstrap to avoid cross-test bleed.
@@ -1720,7 +1696,7 @@ test.describe('Rebalance E2E', () => {
     await timedStep('rebalance_persist.ensure_runtime_online', () => ensureRuntimeOnline(page, 'rebalance-persist-post-create'));
 
     const { entityId, signerId } = await timedStep('rebalance_persist.get_local_entity', () => getLocalEntity(page));
-    const hubId = await timedStep('rebalance_persist.discover_hub', () => discoverPrimaryHub(page));
+    const { h1: hubId } = await timedStep('rebalance_persist.discover_hub', () => walletHubs(page, entityId, ['h1']));
     await timedStep('rebalance_persist.wait_hub_profile', () => waitForHubProfile(page, hubId));
     await timedStep('rebalance_persist.connect_hub', () => connectHub(page, entityId, signerId, hubId));
     const cycleCursor = await getPersistedReceiptCursor(page);
@@ -1967,7 +1943,7 @@ test.describe('Rebalance E2E', () => {
       );
 
       const { entityId, signerId } = await timedStep('rebalance_edge.get_local_entity', () => getLocalEntity(page));
-      const hubId = await timedStep('rebalance_edge.discover_hub', () => discoverHub(page));
+      const { h3: hubId } = await timedStep('rebalance_edge.discover_hub', () => walletHubs(page, entityId, ['h3']));
       await timedStep('rebalance_edge.wait_hub_profile', () => waitForHubProfile(page, hubId));
       await timedStep('rebalance_edge.connect_hub', () => connectHub(page, entityId, signerId, hubId));
       // Start collection window after reset/bootstrap to avoid cross-test bleed.
@@ -2158,7 +2134,7 @@ test.describe('Rebalance E2E', () => {
     await createWalletIdentity(page, `rebalance-cycle-${Date.now()}`, nextRebalanceMnemonic());
     await ensureRuntimeOnline(page, 'cycle-post-create');
     const { entityId, signerId } = await getLocalEntity(page);
-    const hubId = await discoverHub(page);
+    const { h3: hubId } = await walletHubs(page, entityId, ['h3']);
     await waitForHubProfile(page, hubId);
     await connectHub(page, entityId, signerId, hubId);
     const scenarioStartedAt = Date.now();
@@ -2350,7 +2326,7 @@ test.describe('Rebalance E2E', () => {
         const rt1 = sender.entity;
         const rt2 = recipient.entity;
         expect(rt1.entityId.toLowerCase()).not.toBe(rt2.entityId.toLowerCase());
-        const { h1, h2 } = await discoverH1H2(recipientPage);
+        const { h1, h2 } = await walletHubs(recipientPage, rt2.entityId, ['h1', 'h2']);
         const route = [rt1.entityId, h1, h2, rt2.entityId];
         await Promise.all([
           waitForHubProfile(senderPage, h1),
@@ -2621,7 +2597,7 @@ test.describe('Rebalance E2E', () => {
         const rt2 = recipient.entity;
         expect(rt1.entityId.toLowerCase()).not.toBe(rt2.entityId.toLowerCase());
 
-        const { h1, h3 } = await discoverNamedHubs(recipientPage);
+        const { h1, h3 } = await walletHubs(recipientPage, rt2.entityId, ['h1', 'h3']);
         await Promise.all([
           waitForHubProfile(senderPage, h1),
           waitForHubProfile(senderPage, h3),

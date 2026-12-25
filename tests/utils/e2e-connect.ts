@@ -2,6 +2,7 @@ import { flowStep } from './flow/recorder.mts';
 import type { RuntimeReplica, XLNModule } from '../../core/node/api/public/runtime-module';
 import { expect, type Page } from '@playwright/test';
 import { getTokenInfo } from '../../core/account/utils';
+import { sameJurisdictionIdentity } from '../../core/jurisdiction/machine/jurisdiction-runtime';
 import { requireApiBaseUrl } from './e2e-base-url';
 import { enqueueEntityTxs } from './runtime/e2e-runtime-input';
 
@@ -49,6 +50,66 @@ type CurrentRuntimeWindow = Window & {
     store: { getState(): { activeEntityId: string | null; openingFirstHub: readonly string[] } };
   };
 };
+
+type DirectoryEntry = {
+  entityId: string;
+  name: string;
+  isHub: boolean;
+  online: boolean;
+  metadata: { jurisdiction?: unknown };
+};
+
+/**
+ * The hubs of one network by name, in lower case. A hub has an Entity on every network under the same name, and
+ * the order of the directory means nothing: neither tells a test which of them its wallet can use.
+ */
+export function hubsOnNetwork(directory: readonly DirectoryEntry[], jurisdiction: unknown): Record<string, string> {
+  const hubs: Record<string, string> = {};
+  for (const { entityId, name, isHub, metadata } of directory) {
+    if (!isHub || !sameJurisdictionIdentity(metadata.jurisdiction, jurisdiction)) continue;
+    const key = name.trim().toLowerCase();
+    if (hubs[key]) throw new Error(`HUB_NAME_TAKEN_TWICE_ON_ONE_NETWORK:${name}`);
+    hubs[key] = entityId.toLowerCase();
+  }
+  return hubs;
+}
+
+async function readWalletHubs(page: Page, entityId: string, onlineOnly = false): Promise<Record<string, string>> {
+  const jurisdiction = await page.evaluate(entityId => {
+    const env = (window as CurrentRuntimeWindow).__xln?.env();
+    if (!env) throw new Error('CURRENT_WALLET_RUNTIME_MISSING');
+    const owner = [...env.state.eReplicas.values()].find(replica => replica.entityId === entityId);
+    const { chainId, depositoryAddress } = owner?.state.config.jurisdiction ?? {};
+    return { chainId, depositoryAddress };
+  }, entityId.toLowerCase());
+  if (!jurisdiction.depositoryAddress) throw new Error(`WALLET_ENTITY_JURISDICTION_MISSING:${entityId}`);
+  const response = await page.request.get(`${requireApiBaseUrl()}/api/debug/entities?limit=5000`);
+  if (!response.ok()) throw new Error(`HUB_DIRECTORY_HTTP:${response.status()}`);
+  const { entities } = (await response.json()) as { entities: DirectoryEntry[] };
+  return hubsOnNetwork(onlineOnly ? entities.filter(entry => entry.online) : entities, jurisdiction);
+}
+
+/** The named hubs that are online on the network of this Entity of the wallet. The one way to choose a hub for it. */
+export async function walletHubs<Name extends string>(
+  page: Page,
+  entityId: string,
+  names: readonly Name[],
+): Promise<Record<Name, string>> {
+  let hubs: Record<string, string> = {};
+  await expect
+    .poll(
+      async () => {
+        hubs = await readWalletHubs(page, entityId, true);
+        return names.filter(name => !hubs[name]);
+      },
+      {
+        timeout: 15_000,
+        message: `hubs ${names.join(', ')} must be online on the network of ${entityId.slice(0, 10)}`,
+      },
+    )
+    .toEqual([]);
+  return hubs as Record<Name, string>;
+}
 
 export async function ensureRuntimeOnline(page: Page, tag: string): Promise<void> {
   await expect
@@ -255,8 +316,7 @@ async function enqueueOpenAccount(
       type: 'openAccount',
       data: {
         targetEntityId: hubId,
-        disputeConfig:
-          disputeConfig ?? { leftResponseSeconds: 86_400, rightResponseSeconds: 86_400 },
+        disputeConfig: disputeConfig ?? { leftResponseSeconds: 86_400, rightResponseSeconds: 86_400 },
         creditAmount: 10_000n * 10n ** BigInt(getTokenInfo(1).decimals),
         tokenId: 1,
       },
@@ -582,6 +642,8 @@ export async function connectRuntimeToHubWithCredit(
   options: ConnectRuntimeOptions = {},
 ): Promise<void> {
   await flowStep('Open an Account with the hub.');
+  if (!Object.values(await readWalletHubs(page, identity.entityId)).includes(hubId.toLowerCase()))
+    throw new Error(`HUB_NOT_ON_THE_NETWORK_OF_THE_WALLET:hub=${hubId}:entity=${identity.entityId}`);
   if (options.requireOnline !== false) {
     await ensureRuntimeOnline(page, 'connect-runtime-to-hub');
   } else {
