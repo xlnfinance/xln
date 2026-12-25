@@ -47,7 +47,7 @@ export type Work = 'open' | 'credit' | 'wake' | 'sourceCredit' | 'propose' | 'ap
   | 'transfer' | 'broadcast' | 'abortForTwoTransfers'
   | 'profile' | 'resend' | 'targetPaysAll' | 'targetReply' | 'targetDispute'
   | 'loseReply' | 'userCreditAlone' | 'userResend' | 'replyWithForged' | 'oldFrames' | 'impossibleLocks' | 'copiedHashlock' | 'badApprove'
-  | 'strangers' | 'oldAck' | 'openStranger' | 'copiedAck' | 'sealedLocks' | 'signedBadRoot' | 'copiedSeal' | `pay with ${string}`
+  | 'strangers' | 'oldAck' | 'futureAck' | 'wrongAckHeight' | 'openStranger' | 'copiedAck' | 'sealedLocks' | 'signedBadRoot' | 'copiedSeal' | `pay with ${string}`
   | 'forgedSavings' | 'forgedLock' | 'contradictoryLocks' | 'forgedLockAndPayment' | 'forgedNine' | 'forgedBurst' | 'forgedCancelAndPayment' | 'forgedRivals' | 'forgedLater' | 'badPaymentAndCredit';
 type Frame = Readonly<{ scans?: Partial<Record<Hub, Scan>>; work: readonly Work[] }>;
 export type Case = Readonly<{
@@ -174,6 +174,9 @@ const CASES: readonly Case[] = [
   { name: 'an ACK of an old height does nothing', frames: [
     { work: ['sourceCredit'] }, { work: ['reply'] }, { work: ['sourceCredit'] }, { work: ['reply'] }, { work: ['sourceCredit'] }, { work: ['reply'] },
     { work: ['oldAck', 'sourceCredit'] }, { work: ['oldAck', 'reply'] },
+  ] },
+  { name: 'an ACK of a frame that nobody sent takes the frame beside it along', frames: [
+    { work: ['sourceCredit'] }, { work: ['futureAck', 'copiedAck', 'profile'] }, { work: ['wrongAckHeight', 'profile'] }, { work: ['futureAck', 'reply'] },
   ] },
   { name: 'payments of a frozen Account stand in the context in the order of their keys', frames: [
     { work: ['userCredit'] }, { work: ['dispute'] }, { work: ['sealedLocks', 'profile'] },
@@ -459,15 +462,16 @@ const buildWork = (hub: FixtureRuntime, user: FixtureRuntime, targetUser: string
         }
         return [forged];
       }
-      // An ACK of a frame that the Hub never sent, alone and beside a forged frame. `oldAck` is of the first frame.
+      // An ACK of a frame that the Hub never sent, alone and beside a forged frame. `oldAck` is of the first frame, `futureAck` of one far ahead.
       case 'oldAck':
+      case 'futureAck':
       case 'copiedAck': {
         const [first, second] = forgedInput(hub, sourceUser, forgedPayment(1n), forgedPayment(2n)).entityTxs!;
         if (first?.type !== 'accountInput' || second?.type !== 'accountInput' || first.data.kind !== 'ack_frame') throw new Error('FORGED_FRAME_KIND');
-        const ack = { height: kind === 'oldAck' ? 1 : Math.max(1, first.data.proposal.frame.height - 1), frameHash: word('never-sent'), frameHanko: word('forged') };
+        const ack = { height: kind === 'oldAck' ? 1 : kind === 'futureAck' ? first.data.proposal.frame.height + 5 : Math.max(1, first.data.proposal.frame.height - 1), frameHash: word('never-sent'), frameHanko: word('forged') };
         const { proposal: _dropped, ...alone } = first.data;
-        first.data.proposal.frame.height = ack.height + 1;
-        first.data.proposal.frame.prevFrameHash = ack.frameHash;
+        if (kind !== 'futureAck') first.data.proposal.frame.height = ack.height + 1;
+        if (kind !== 'futureAck') first.data.proposal.frame.prevFrameHash = ack.frameHash;
         return [{ entityId: hub.sourceEntityId, signerId: hub.sourceSignerId, entityTxs: [
           { ...first, data: { ...alone, kind: 'ack', ack } }, { ...first, data: { ...first.data, ack } },
         ] }];
@@ -518,6 +522,12 @@ const buildWork = (hub: FixtureRuntime, user: FixtureRuntime, targetUser: string
       case 'signedBadRoot': return signAgain(user, hubState(user, sourceUser),
         await fromUser([{ entityId: sourceUser, signerId: userSigner, entityTxs: [credit(hub.sourceEntityId)] }]),
         frame => { frame.accountStateRoot = word('signed-root'); });
+      // The ACK is good, and its own frame comes with it, but it names another height.
+      case 'wrongAckHeight': {
+        const answer = [...await fromUser(toUser(sentTo(sourceUser))), ...await fromUser([{ entityId: sourceUser, signerId: userSigner, entityTxs: [credit(hub.sourceEntityId)] }])];
+        return answer.map(input => ({ ...input, entityTxs: input.entityTxs?.map(tx =>
+          tx.type === 'accountInput' && tx.data.kind === 'ack_frame' && tx.data.ack ? { ...tx, data: { ...tx.data, ack: { ...tx.data.ack, height: tx.data.ack.height + 1 } } } : tx) }));
+      }
       // The dispute signature of the last reply comes again alone.
       case 'copiedSeal': {
         const [reply] = await fromUser(toUser(sentTo(sourceUser)));

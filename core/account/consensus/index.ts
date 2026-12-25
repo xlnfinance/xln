@@ -76,7 +76,7 @@ import {
   handleReplayOrObsoleteAccountInput,
   normalizeAccountInputHeight,
 } from './incoming/replay';
-import { applySameHeightIncomingFrameRollback, handleUnmatchedAck, resolveAccountAckTarget } from './incoming/collision';
+import { applySameHeightIncomingFrameRollback, refuseUnmatchedAck } from './incoming/collision';
 import { preflightIncomingAccountFrame } from './incoming/preflight';
 import { hasSignedSettlement, refuseStaleFrame, withdrawRefusedFrame } from './incoming/refused-frame';
 import { endedOpenings, openingWithoutRoom } from './opening-refusal';
@@ -1049,7 +1049,7 @@ const finishAccountInput = (
 
 const handleAccountAckPhase = async (
   session: AccountInputSession,
-): Promise<{ kind: 'continue'; ackProcessed: boolean } | { kind: 'return'; result: HandleAccountInputResult }> => {
+): Promise<{ kind: 'continue' } | { kind: 'return'; result: HandleAccountInputResult }> => {
   const {
     context,
     account,
@@ -1083,12 +1083,11 @@ const handleAccountAckPhase = async (
     events,
   );
   if (predecessor) return { kind: 'return', result: predecessor };
-  const { ackHeight } = resolveAccountAckTarget(account, input, normalizedInputHeight);
   const pending = await handlePendingAckFrame(
     context,
     account,
     input,
-    ackHeight,
+    normalizedInputHeight,
     disputeHanko,
     events,
     timedOutHashlocks,
@@ -1097,16 +1096,10 @@ const handleAccountAckPhase = async (
     candidateEffects,
   );
   if (pending.kind === 'return') return pending;
-  const ackProcessed = pending.kind === 'fallthrough';
-  const unmatched = handleUnmatchedAck(
-    account,
-    input,
-    normalizedInputHeight,
-    ackProcessed,
-    events,
-    'before_frame',
-  );
-  return unmatched ? { kind: 'return', result: unmatched } : { kind: 'continue', ackProcessed };
+  if (accountInputAck(input) && pending.kind !== 'fallthrough') {
+    return { kind: 'return', result: refuseUnmatchedAck(account, input, events) };
+  }
+  return { kind: 'continue' };
 };
 
 const handleStandaloneDispute = async (
@@ -1181,7 +1174,6 @@ const handleStandaloneDispute = async (
 
 const handleAccountProposalPhase = async (
   session: AccountInputSession,
-  ackProcessed: boolean,
 ): Promise<HandleAccountInputResult | null> => {
   const {
     context,
@@ -1220,10 +1212,7 @@ const handleAccountProposalPhase = async (
     candidateEffects,
   );
   if (incoming.kind === 'return') return incoming.result;
-  return (
-    handleUnmatchedAck(account, input, normalizedInputHeight, ackProcessed, events, 'after_frame') ??
-    null
-  );
+  return null;
 };
 
 /**
@@ -1355,7 +1344,7 @@ const applyAccountConsensusInput = async (
   if (ack.kind === 'return') return finishAccountInput(session, ack.result);
   const proposalResult = await timePerfPhase(
     'account.input.proposalPhase',
-    () => handleAccountProposalPhase(session, ack.ackProcessed),
+    () => handleAccountProposalPhase(session),
   );
   if (proposalResult) return finishAccountInput(session, proposalResult);
   if (HEAVY_LOGS) accountLog.debug('return.no_response');

@@ -23,82 +23,19 @@ import { computeFrameHash } from '../frame/hash';
 
 const collisionLog = createStructuredLogger('account.collision');
 
-export type AccountAckTarget = {
-  ackHeight: number | undefined;
-};
-
-export const resolveAccountAckTarget = (
+/**
+ * An ACK names a frame that we hold: the one in flight, the current one or one before it. Any other
+ * is refused with the frame beside it, as Rust does, whatever that frame says.
+ */
+export const refuseUnmatchedAck = (
   account: AccountReplica,
   input: AccountInput,
-  normalizedInputHeight: number | undefined,
-): AccountAckTarget => {
-  const ack = accountInputAck(input);
-  const proposal = accountInputProposal(input);
-  const pendingHeight = Number(account.pendingFrame?.height ?? 0);
-  const bundledNewFrameHeight =
-    proposal?.frame === undefined || proposal.frame === null ? undefined : Number(proposal.frame.height);
-  const ackTargetsPendingFrame =
-    Boolean(ack) &&
-    Boolean(account.pendingFrame) &&
-    (normalizedInputHeight === pendingHeight ||
-      (bundledNewFrameHeight !== undefined && bundledNewFrameHeight === pendingHeight + 1));
-  return {
-    ackHeight: ackTargetsPendingFrame ? pendingHeight : normalizedInputHeight,
-  };
-};
-
-const isSameHeightSimultaneousProposalAck = (
-  account: AccountReplica,
-  input: AccountInput,
-  normalizedInputHeight: number | undefined,
-): boolean => {
-  const ack = accountInputAck(input);
-  const proposal = accountInputProposal(input);
-  const pendingHeight = Number(account.pendingFrame?.height ?? 0);
-  return (
-    Boolean(ack) &&
-    Boolean(proposal) &&
-    pendingHeight > 0 &&
-    Number(proposal?.frame.height ?? 0) === pendingHeight &&
-    Number(normalizedInputHeight ?? 0) === pendingHeight - 1
-  );
-};
-
-export const handleUnmatchedAck = (
-  account: AccountReplica,
-  input: AccountInput,
-  normalizedInputHeight: number | undefined,
-  ackProcessed: boolean,
   events: string[],
-  phase: 'before_frame' | 'after_frame',
-): HandleAccountInputResult | undefined => {
-  const ack = accountInputAck(input);
-  const proposal = accountInputProposal(input);
-  if (!ack || ackProcessed) return undefined;
-
-  if (phase === 'before_frame') {
-    if (!account.pendingFrame || isSameHeightSimultaneousProposalAck(account, input, normalizedInputHeight)) {
-      return undefined;
-    }
-    const pending = account.pendingFrame.height;
-    return rejectAccountInput(
-      'ACCOUNT_INPUT_ACK_UNMATCHED',
-      `Unmatched ACK with pending frame: ` +
-        `inputHeight=${String(normalizedInputHeight ?? 'none')} ` +
-        `pending=${pending} ` +
-        `newFrame=${String(proposal?.frame.height ?? 'none')}`,
-      events,
-    );
-  }
-
-  if (proposal) return undefined;
-  const pending = account.pendingFrame?.height ?? 'none';
-  return rejectAccountInput(
-    'ACCOUNT_INPUT_ACK_UNMATCHED',
-    `Unmatched ACK: height=${String(normalizedInputHeight ?? 'none')} ` + `pending=${String(pending)}`,
-    events,
-  );
-};
+): HandleAccountInputResult => rejectAccountInput(
+  'ACCOUNT_INPUT_ACK_UNMATCHED',
+  `Unmatched ACK: height=${accountInputAck(input)?.height ?? 'none'} pending=${account.pendingFrame?.height ?? 'none'}`,
+  events,
+);
 
 export const resolveSameHeightIncomingFrame = (
   account: AccountReplica,
