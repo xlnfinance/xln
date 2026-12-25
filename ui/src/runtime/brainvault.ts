@@ -111,7 +111,7 @@ export type BrainvaultResult = {
 };
 
 type WorkerMessage = {
-	type: 'ready' | 'probe_result' | 'shard_complete' | 'error';
+	type: 'ready' | 'probe_result' | 'shard_complete' | 'wiped' | 'error';
 	id: number;
 	data: Record<string, unknown>;
 };

@@ -66,6 +66,7 @@ self.onmessage = async function(e: MessageEvent) {
 
       case 'wipe':
         wipeSession();
+        self.postMessage({ type: 'wiped', id, data: {} });
         break;
 
       case 'probe': {

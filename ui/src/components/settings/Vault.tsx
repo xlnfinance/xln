@@ -105,7 +105,7 @@ export function ForgetVault() {
   const [asking, setAsking] = useState(false);
   if (!vault || vault.kind === 'sandbox') return null;
   const towers = activeTowers(vault.id);
-  const hasCurrentTowerBackup = towers.some(url => backedUpHeight(vault.id, url) >= currentHeight && currentHeight > 0);
+  const hasCurrentTowerBackup = towers.some(url => (backedUpHeight(vault.id, url) ?? 0) >= currentHeight && currentHeight > 0);
   const backupMissingOrStale = currentHeight > 0 && towers.length > 0 && !hasCurrentTowerBackup;
   const forget = async (): Promise<void> => {
     setManualGateFlag();
