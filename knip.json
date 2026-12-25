@@ -13,7 +13,7 @@
     "core/__tests__/types/fints/**/*.ts",
     "scripts/**/*.ts",
     "cli/*.ts",
-    "cli/__tests__/*.test.ts",
+    "cli/__tests__/**/*.test.ts",
     "cli/scripts/**/*.ts",
     "tools/*.ts",
     "tools/checks/xlnrs-live-user-hub.ts",

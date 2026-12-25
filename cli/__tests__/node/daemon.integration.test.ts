@@ -4,11 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { connect } from 'node:net';
 
-import { createEmptyEnv } from '../../core/runtime';
-import { callDaemon, daemonTokenPath } from '../lib/daemon/client';
-import { startDaemonServer } from '../lib/daemon/server';
-import { createFrameDecoder, encodeMessage, type DaemonRequest, type DaemonResponse } from '../lib/daemon/protocol';
-import type { CliSession } from '../lib/session';
+import { createEmptyEnv } from '../../../core/runtime';
+import { callDaemon, daemonTokenPath } from '../../lib/daemon/client';
+import { startDaemonServer } from '../../lib/daemon/server';
+import { createFrameDecoder, encodeMessage, type DaemonRequest, type DaemonResponse } from '../../lib/daemon/protocol';
+import type { CliSession } from '../../lib/session';
 
 const callRawDaemon = (
   socketPath: string,

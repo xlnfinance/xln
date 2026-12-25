@@ -1,11 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import { ensureCliPaymentProfiles } from '../lib/actions/pay';
-import { buildPaymentRuntimeInput } from '../../core/node/api/payments/command';
-import { buildMoveInput } from '../lib/actions/move';
-import { buildReceiveInvoice } from '../lib/actions/pay';
-import { normalizeNativeDeepLinkPath } from '../../frontend/src/lib/native/deeplink';
-import { parseXlnInvoice } from '../../frontend/src/lib/utils/xlnInvoice';
-import { buildOpenHubAccountInput, requireCliHub } from '../lib/hub-account';
+import { ensureCliPaymentProfiles } from '../../lib/actions/pay';
+import { buildPaymentRuntimeInput } from '../../../core/node/api/payments/command';
+import { buildMoveInput } from '../../lib/actions/move';
+import { buildReceiveInvoice } from '../../lib/actions/pay';
+import { normalizeNativeDeepLinkPath } from '../../../frontend/src/lib/native/deeplink';
+import { parseXlnInvoice } from '../../../frontend/src/lib/utils/xlnInvoice';
+import { buildOpenHubAccountInput, requireCliHub } from '../../lib/hub-account';
 
 describe('cli action builders', () => {
   test('a hub is a committed one, a verified gossip one or an authorized public one', () => {

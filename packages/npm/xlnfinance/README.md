@@ -99,7 +99,7 @@ From a prepared source checkout with dependencies, compiled contracts and
 `frontend/build` available, run the short BrowserVM test and build the archive.
 
 ```sh
-bun test cli/__tests__/hub-launcher.test.ts
+bun test cli/__tests__/node/hub-launcher.test.ts
 bun scripts/release/build-xlnfinance-package.ts --skip-build --pack
 ```
 

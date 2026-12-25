@@ -1,17 +1,17 @@
-import { startStandaloneRelayServer } from '../../core/node/network/relay/standalone-server';
-import { RuntimeP2P } from '../../core/node/network/p2p/p2p';
-import { buildHubDiscoveryPayload } from '../../core/node/api/server/network/hub-discovery';
-import { buildPublicHubDiscoveryPayload } from '../../core/node/orchestrator/hub/public-discovery';
-import { fundEntities } from '../../core/scenarios/harness/boot';
+import { startStandaloneRelayServer } from '../../../core/node/network/relay/standalone-server';
+import { RuntimeP2P } from '../../../core/node/network/p2p/p2p';
+import { buildHubDiscoveryPayload } from '../../../core/node/api/server/network/hub-discovery';
+import { buildPublicHubDiscoveryPayload } from '../../../core/node/orchestrator/hub/public-discovery';
+import { fundEntities } from '../../../core/scenarios/harness/boot';
 import { expect, test } from 'bun:test';
-import { bootSimulationEconomy, createLazyEntityParty, commitEntityTxs, findReplica, assertAllAccountsCertified, USDC } from '../../core/__tests__/finance/simulation/economy-harness';
-import { startOfficerRpc } from '../../core/__tests__/orchestrator/credit-officer/rpc-fixture';
-import { RemoteRuntimeAdapter } from '../../core/node/api/runtime-adapter/remote';
-import { deriveRuntimeAdapterCapabilityToken } from '../../core/node/api/runtime-adapter/security/auth';
-import { processRuntime } from '../../core/runtime';
-import { transitionRuntimeLifecycle } from '../../core/runtime/replica/lifecycle';
-import { converge } from '../../core/scenarios/harness/helpers';
-import { parseHubCommand, runHubCommand } from '../../packages/npm/xlnfinance/src/hub';
+import { bootSimulationEconomy, createLazyEntityParty, commitEntityTxs, findReplica, assertAllAccountsCertified, USDC } from '../../../core/__tests__/finance/simulation/economy-harness';
+import { startOfficerRpc } from '../../../core/__tests__/orchestrator/credit-officer/rpc-fixture';
+import { RemoteRuntimeAdapter } from '../../../core/node/api/runtime-adapter/remote';
+import { deriveRuntimeAdapterCapabilityToken } from '../../../core/node/api/runtime-adapter/security/auth';
+import { processRuntime } from '../../../core/runtime';
+import { transitionRuntimeLifecycle } from '../../../core/runtime/replica/lifecycle';
+import { converge } from '../../../core/scenarios/harness/helpers';
+import { parseHubCommand, runHubCommand } from '../../../packages/npm/xlnfinance/src/hub';
 
 test('hub commands separate planning and startup from registration of a named local entity', () => {
   const entity = '0x' + '12'.repeat(32);

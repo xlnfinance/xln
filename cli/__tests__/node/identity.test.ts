@@ -8,10 +8,10 @@ import {
   saveWallet,
   unlockWallet,
   walletExists,
-} from '../lib/identity';
-import type { CliSettings } from '../lib/settings';
-import { resolveJurisdictionRpc } from '../lib/api';
-import { resolveCliRelayUrl } from '../lib/session';
+} from '../../lib/identity';
+import type { CliSettings } from '../../lib/settings';
+import { resolveJurisdictionRpc } from '../../lib/api';
+import { resolveCliRelayUrl } from '../../lib/session';
 
 const tempSettings = async (): Promise<CliSettings> => {
   const homeDir = await mkdtemp(join(tmpdir(), 'xln-cli-id-'));

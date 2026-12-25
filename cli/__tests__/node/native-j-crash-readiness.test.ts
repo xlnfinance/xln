@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { isNativeCrashProofReady } from '../scripts/native-j-submit-crash-proof';
+import { isNativeCrashProofReady } from '../../scripts/native-j-submit-crash-proof';
 
 test('crash injection waits for the whole orchestrator bootstrap, not only bilateral mesh', () => {
   expect(isNativeCrashProofReady({ hubMesh: { ok: true }, systemOk: false,

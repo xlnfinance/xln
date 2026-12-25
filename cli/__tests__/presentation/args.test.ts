@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'bun:test';
-import { parseArgs, flagNumber, flagString } from '../lib/args';
-import { parseAmount } from '../lib/presentation/tokens';
-import { createEmptyEnv } from '../../core/runtime';
-import { createJReplica } from '../../core/scenarios/harness/boot';
-import { assertNoSecretArgv } from '../commands/index';
+import { parseArgs, flagNumber, flagString } from '../../lib/args';
+import { parseAmount } from '../../lib/presentation/tokens';
+import { createEmptyEnv } from '../../../core/runtime';
+import { createJReplica } from '../../../core/scenarios/harness/boot';
+import { assertNoSecretArgv } from '../../commands/index';
 
 describe('cli args', () => {
   test('parses command positionals and flags', () => {

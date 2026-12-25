@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
-import { createEmptyEnv, deriveDelta } from '../../core/runtime';
-import { addReplica, entity, makeAccount, makeJurisdiction, makeState, openWritableEntityAccounts } from '../../core/__tests__/helpers/cross-j';
-import { findAccount, listAccountViews } from '../lib/accounts';
+import { createEmptyEnv, deriveDelta } from '../../../core/runtime';
+import { addReplica, entity, makeAccount, makeJurisdiction, makeState, openWritableEntityAccounts } from '../../../core/__tests__/helpers/cross-j';
+import { findAccount, listAccountViews } from '../../lib/accounts';
 
 test('CLI reads canonical persistent Account and delta maps after opening an Account', () => {
   const owner = entity('11');
