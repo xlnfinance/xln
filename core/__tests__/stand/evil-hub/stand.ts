@@ -119,12 +119,13 @@ const buildStand = async (chain: LocalChain, seed: string, release: () => void) 
   const act = (actor: RecoveryActor, ...entityTxs: EntityTx[]) =>
     processRuntime(actor.env, [{ entityId: actor.id, signerId: actor.signer, entityTxs }]);
   /** Every named side works, reads the chain and lets a second pass, until `ready`. */
-  const until = async (label: string, ready: () => boolean | Promise<boolean>, working = actors, rounds = 150): Promise<void> => {
+  const until = async (label: string, ready: () => boolean | Promise<boolean>, working = actors, rounds = 150, advanceMs = 250): Promise<void> => {
     for (let round = 0; !(await ready()); round += 1) {
       if (round === rounds) throw new Error(`EVIL_HUB_TIMEOUT:${label}`);
       for (const actor of working) {
         await actor.adapter.pollNow?.();
-        actor.env.state.timestamp += 250;
+        // When another actor runs on the real clock (advanceMs === 0), advancing synthetically drifts past the 30 s skew limit.
+        actor.env.state.timestamp = advanceMs === 0 ? Math.max(actor.env.state.timestamp, Date.now()) : actor.env.state.timestamp + advanceMs;
         await processRuntime(actor.env);
       }
       await Bun.sleep(5);

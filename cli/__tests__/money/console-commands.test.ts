@@ -59,7 +59,7 @@ const until = (label: string, ready: () => boolean | Promise<boolean>): Promise<
   stand.until(label, async () => {
     await stand.person.adapter.pollNow?.();
     return ready();
-  }, hubIsGone ? [stand.other] : [stand.hub, stand.other], 2_000);
+  }, hubIsGone ? [stand.other] : [stand.hub, stand.other], 2_000, 0);
 
 const run = async (op: WalletOperation): Promise<string> => {
   const command = runOperation(session, op);
