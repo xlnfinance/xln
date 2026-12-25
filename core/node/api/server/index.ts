@@ -128,7 +128,7 @@ import { handleRuntimeInputControl } from './control/runtime-input';
 import { handleSignerRegistration } from './control/signer';
 import { createStackManagerController } from './control/stack-manager';
 import { encodeUsdReferenceTokensRecord, getConfiguredOfficialFoundationSignerId, loadJurisdictionsAsync } from '../../../jurisdiction/adapter/kernel/jurisdiction-loader';
-import { configuredNativeServerJurisdiction } from './native-jurisdiction';
+import { configuredNativeServerJurisdiction, serverRpcAdapterConfig } from './native-jurisdiction';
 import { assertPublishedChain, assertPublishedContractStack, fetchRpcCode } from './rpc/stack-probe';
 import { handleRuntimeActivityRequest } from './health/activity';
 import {
@@ -1315,15 +1315,9 @@ const initializeJurisdictionAdapter = async (env: RuntimeReplica, configured: Co
 
     await assertPredeployedStackCode(anvilRpc, fromReplica);
 
-    const rpcAdapterConfig: JAdapterConfig = {
-      mode: 'rpc',
-      chainId: detectedChainId,
-      rpcUrl: anvilRpc,
-    };
-    if (fromReplica) {
-      rpcAdapterConfig.fromReplica = fromReplica;
-    }
-    globalJAdapter = await withStartupStepTimeout('createJAdapter(rpc)', createJAdapter(rpcAdapterConfig));
+    globalJAdapter = await withStartupStepTimeout(
+      'createJAdapter(rpc)', createJAdapter(serverRpcAdapterConfig(detectedChainId, anvilRpc, fromReplica)),
+    );
 
     let deployedDevCatalogHere = false;
     if (fromReplica) {

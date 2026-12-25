@@ -1,3 +1,4 @@
+import { serverRpcAdapterConfig } from '../../../node/api/server/native-jurisdiction';
 import { describe, expect, test } from 'bun:test';
 import { createRequire } from 'node:module';
 import { ethers } from 'ethers';
@@ -144,6 +145,16 @@ describe('TRON signer boundary', () => {
     expect(resolveJAdapterPrivateKey({ ...devChain, rpcUrl: 'https://xln.finance/rpc', watchOnly: true })).toBeUndefined();
     expect(resolveJAdapterPrivateKey({ ...devChain, chainId: 31338, rpcUrl: 'https://xln.finance/rpc2', watchOnly: true }))
       .toBeUndefined();
+  });
+
+  test('a node on the published testnet pays with its own Entity key, and a local stack keeps its sponsor', () => {
+    const published = {} as NonNullable<Parameters<typeof serverRpcAdapterConfig>[2]>;
+    const payer = (chainId: number, rpcUrl: string, stack?: typeof published) =>
+      resolveJAdapterPrivateKey(serverRpcAdapterConfig(chainId, rpcUrl, stack));
+    expect(payer(31337, 'https://xln.finance/rpc', published)).toBeUndefined();
+    expect(payer(31338, 'https://xln.finance/rpc2', published)).toBeUndefined();
+    expect(payer(31337, 'http://127.0.0.1:8545', published)).toBeDefined();
+    expect(payer(31337, 'http://127.0.0.1:8545')).toBeDefined();
   });
 
   test('derives the same EVM caller from Ethereum and TRON address formats', async () => {

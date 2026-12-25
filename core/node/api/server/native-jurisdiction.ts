@@ -25,3 +25,12 @@ export function configuredNativeServerJurisdiction(data: JurisdictionsData, key:
   };
   return { ...config, key: name, rpcUrl: config.rpc, adapterConfig };
 }
+
+/**
+ * A published stack is somebody else's chain, so the Entity of this node signs and pays there. Without this the public
+ * development key had to pay, which holds nothing on the testnet: no transaction of a person's own node could land.
+ * A stack on loopback keeps that key, see sponsorsWithPublicDevKey.
+ */
+export const serverRpcAdapterConfig = (
+  chainId: number, rpcUrl: string, fromReplica: JAdapterConfig['fromReplica'],
+): JAdapterConfig => ({ mode: 'rpc', chainId, rpcUrl, ...(fromReplica ? { fromReplica, watchOnly: true } : {}) });
