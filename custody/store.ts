@@ -848,13 +848,12 @@ export class CustodyStore {
     if (withdrawal.commandSequence === null) requireWithdrawals(this.db, xlnAsset(withdrawal.tokenId));
     // Until the previous command is observed, the daemon can still advertise
     // its sequence as next. Only its original intent may retry in that window.
-    // A failed withdrawal with hashlock IS NULL and a non-null command_sequence
-    // is in review and still owns that sequence until refundAbsentWithdrawals clears it (08 P1-1).
+    // A `failed` withdrawal with `hashlock IS NULL` intentionally may share its
+    // `command_sequence` with a replacement (tested in withdrawal-sequence.test.ts):
+    // the partial unique index guarantees at most one acquires a `hashlock`.
     const prepared = this.db
       .query<{ id: string }, []>(
-        `SELECT id FROM withdrawals
-         WHERE (status = 'submitting' OR (status = 'failed' AND hashlock IS NULL))
-           AND command_sequence IS NOT NULL
+        `SELECT id FROM withdrawals WHERE status = 'submitting' AND command_sequence IS NOT NULL
          ORDER BY command_sequence LIMIT 1`,
       )
       .get();
