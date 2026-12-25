@@ -149,13 +149,14 @@ const canonicalTxsByFrameTxs = new RecencyMemo<EntityTx[], CanonicalFrameTxs>(2)
 // Wire fitting, the frame hash and validation each see a different array of
 // the same tx objects; the per-tx bytes are what is expensive to produce.
 // Hanko witness attachment replaces `tx.data` in place after commit
-// (hanko-witness.ts); the memo is valid only for the exact body it encoded.
-const canonicalTxBytes = new RecencyMemo<EntityTx, { data: unknown; bytes: Uint8Array }>(65_536, MEMO_GENERATION_BYTES);
+// (hanko-witness.ts), so the body is the key and a replaced one is encoded anew.
+// Only the main thread fills this memo. It has to hold the frame in work: about 5,000 transactions of a busy hub.
+const canonicalTxBytes = new RecencyMemo<EntityTx['data'], { type: string; bytes: Uint8Array }>(65_536, 2 * MEMO_GENERATION_BYTES);
 const encodeCanonicalFrameTx = (tx: EntityTx): Uint8Array => {
-  const hit = canonicalTxBytes.get(tx);
-  if (hit && hit.data === tx.data) return hit.bytes;
+  const hit = canonicalTxBytes.get(tx.data);
+  if (hit?.type === tx.type) return hit.bytes;
   const bytes = encodeBinaryPayload(canonicalEntityTxForFrameHash(tx));
-  canonicalTxBytes.set(tx, { data: tx.data, bytes });
+  canonicalTxBytes.set(tx.data, { type: tx.type, bytes });
   return bytes;
 };
 const canonicalFrameTxs = (txs: EntityTx[]): CanonicalFrameTxs => {

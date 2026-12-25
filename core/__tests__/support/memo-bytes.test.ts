@@ -48,7 +48,7 @@ test('large Account transactions do not fill the fingerprint memo by their numbe
 test('large Entity transactions do not fill the memo of their frame bytes by their number', () => {
   expect(grownBy(12_000, index => {
     getEntityFrameTxByteBudgetError([{ type: 'chat', data: { from: id(index), message: text(index, 8_000) } } as EntityTx]);
-  })).toBeLessThanOrEqual(LIMIT_MIB);
+  })).toBeLessThanOrEqual(2 * LIMIT_MIB);
 });
 
 test('large Hankos do not fill the memo of decoded envelopes by their number', () => {
