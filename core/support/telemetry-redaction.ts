@@ -72,16 +72,18 @@ const PLAIN_FIELD = new RegExp(
 const MNEMONIC_PHRASE = /\b(mnemonic|seed|passphrase)\s*[:=]\s*(?:"[^"]*(?:"|\\?$)|'[^']*(?:'|\\?$)|[a-z]+(?:\s+[a-z]+){2,23})/gi;
 const LONG_HEX = /\b0x[0-9a-fA-F]{64,}\b/g;
 
-const PUBLIC_HEX_PREFIX_CODE = /(?:^|[\s,:;([{'"=])[A-Z][A-Z0-9_]{2,}:$/;
+const PUBLIC_HEX_PREFIX_CODE = /(?:^|[\s,:;([{'"=])([A-Z][A-Z0-9_]{2,}):$/;
+const SENSITIVE_HEX_CODE = /(?:SECRET|SEED|PREIMAGE|KEY)/;
 const PUBLIC_HEX_PREFIX_LABEL = /(?:^|[\s,:;([{'"])(?:entity(?:Id)?|account(?:Id)?|counterparty(?:Id|EntityId)?|hub(?:EntityId)?|owner(?:EntityId)?|source(?:EntityId)?|target(?:EntityId)?|from(?:EntityId)?|to(?:EntityId)?|peer(?:RuntimeId)?|runtimeId|hash|frameHash|txHash|stateHash|boardHash|profileHash|root|offerId|lockId|orderId|routeId)\s*[:=]\s*$/i;
 
 const scrubHex = (value: string): string =>
   value.replace(LONG_HEX, (hex, offset: number, full: string) => {
-    // Preserve exact 32-byte public IDs/digests directly following an uppercase error code
-    // or safe public field label; never preserve >32-byte blobs (signatures, hankos, raw txs).
+    // Preserve exact 32-byte public IDs/digests directly following a safe uppercase error code
+    // or safe public field label; never preserve SECRET/SEED/PREIMAGE/KEY codes or >32-byte blobs.
     if (hex.length === 66) {
       const before = full.slice(Math.max(0, offset - 64), offset);
-      if (PUBLIC_HEX_PREFIX_CODE.test(before) || PUBLIC_HEX_PREFIX_LABEL.test(before)) return hex;
+      const codeMatch = PUBLIC_HEX_PREFIX_CODE.exec(before);
+      if ((codeMatch && !SENSITIVE_HEX_CODE.test(codeMatch[1]!)) || PUBLIC_HEX_PREFIX_LABEL.test(before)) return hex;
     }
     return `${hex.slice(0, 8)}…${hex.slice(-4)}`;
   });

@@ -663,6 +663,40 @@ type ProposePendingAccountFramesContext = {
   storageChanges: RuntimeOverlayRecord[];
 };
 
+// Exhaustive classification of AccountTxs that can mutate the Account ProofBody
+// (offdelta, locks, offers, pulls, lending, or settlementWorkspace).
+// Metadata/request-only txs (set_credit_limit, swap_cancel_request alone, etc.)
+// do not alter ProofBody and must not block a due unsigned settlement approval.
+const mutatesAccountProofBody = (tx: AccountTx): boolean => {
+  switch (tx.type) {
+    case 'set_credit_limit':
+    case 'credit_request':
+    case 'rebalance_policy':
+    case 'swap_cancel_request':
+    case 'lending_borrow_request':
+    case 'lending_close_request':
+      return false;
+    case 'add_delta':
+    case 'direct_payment':
+    case 'htlc_lock':
+    case 'htlc_resolve':
+    case 'cross_pull_lock':
+    case 'cross_pull_close':
+    case 'swap_offer':
+    case 'swap_resolve':
+    case 'lending_fund':
+    case 'lending_rate':
+    case 'lending_repay':
+    case 'lending_disburse':
+    case 'lending_close_payout':
+    case 'request_collateral':
+    case 'rebalance_refund':
+    case 'settle_transition':
+    case 'j_event_claim':
+      return true;
+  }
+};
+
 async function materializeDeferredSettlementApprovals(
   env: EntityRuntimeContext,
   accountConsensusContext: AccountConsensusContext,
@@ -680,7 +714,6 @@ async function materializeDeferredSettlementApprovals(
     if (!visible) throw new Error(`SETTLEMENT_DEFERRED_ACCOUNT_MISSING:${accountId}`);
     // Check stagedTxs for settle_transition so a same-frame settle_update/settle_reject
     // never lets materializeDeferredSettlementApprovals queue a stale Hanko for the old workspace.
-    // Ordinary mempool work stays Stage-1 below so swap_cancel_request never blocks a due settlement.
     const staged = env.accountAuthorityEntityStage?.stagedAccountTxs(accountId) ?? [];
     if (visible.pendingFrame || hasPendingSettlementTransition(visible, staged)) continue;
     const workspace = visible.state.settlementWorkspace;
@@ -698,16 +731,19 @@ async function materializeDeferredSettlementApprovals(
     const peerHankoPinsAccountState = Boolean(
       workspace.settlementHash || workspace.leftHanko || workspace.rightHanko || workspace.postSettlementDisputeProof,
     );
-    // An unsigned workspace must wait for ordinary Account work to drain: that
-    // work can change the post-settlement proof we are about to sign. Once a
-    // peer Hanko pins the proof, however, ordinary financial txs are frozen and
-    // cannot drain. Waiting for an empty mempool then deadlocks the only exact
-    // counter-Hanko that can finalize the settlement. Keep those txs queued;
-    // proposeAccountFrame skips them and applies the counter-Hanko unchanged.
-    // Work that cannot go now does not drain either: an opening without its sibling (null), a lock
-    // past the lock limit. Only an active Account moves at all.
-    if (visible.mempool.length > 0 && !peerHankoPinsAccountState) {
-      if ((visible.status ?? 'active') !== 'active' || hasAccountWorkNow(env, state, visible, state.timestamp)) continue;
+    // An unsigned workspace must wait for ordinary Account work in mempool AND
+    // ProofBody-mutating stagedTxs (e.g. same-frame swap_resolve / htlc_resolve)
+    // to drain: signing a Hanko over a ProofBody before a staged swap_resolve
+    // commits halts Stage-3 workers with POST_SETTLEMENT_PROOF_BODY_HASH_MISMATCH.
+    // Once a peer Hanko pins the proof, ordinary financial txs are frozen and
+    // cannot drain; waiting would deadlock the counter-Hanko.
+    // Request-only staged txs (e.g. swap_cancel_request without swap_resolve)
+    // do not alter ProofBody and must not block a due settlement.
+    if (!peerHankoPinsAccountState) {
+      const mempoolBlocks =
+        visible.mempool.length > 0 &&
+        ((visible.status ?? 'active') !== 'active' || hasAccountWorkNow(env, state, visible, state.timestamp));
+      if (mempoolBlocks || staged.some(mutatesAccountProofBody)) continue;
     }
     const account = getEntityAccountForWrite(state.accounts, accountId);
     if (!account) throw new Error(`SETTLEMENT_DEFERRED_ACCOUNT_MISSING:${accountId}`);

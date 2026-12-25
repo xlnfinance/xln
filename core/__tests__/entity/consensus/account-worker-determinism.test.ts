@@ -1,13 +1,20 @@
 import { expect, test } from 'bun:test';
 import {
+  addReplica,
   entity,
   makeAccount,
   makeState,
   makeJurisdiction,
   openWritableEntityAccounts,
   putTestAccountDelta,
+  registerTestSigner,
   addr,
 } from '../../helpers/cross-j';
+import { applyEntityFrameWithMaterializedTestInfraContext } from '../../helpers/entity-frame';
+import { installProofStack } from '../../helpers/consensus/settlement-transition';
+import { generateLazyEntityId } from '../../../entity/factory';
+import { handleSettleApprove } from '../../../entity/tx/handlers/payments/settle';
+import { PersistentEntityCollectionMap } from '../../../entity/state/persistent-collection-map';
 import { hasQueuedWork } from '../../../account/consensus/held-forward';
 import { hasPendingSettlementTransition } from '../../../account/tx/handlers/settlement/transition';
 import { accountHasProposableMempool } from '../../../entity/consensus/account/mempool-eligibility';
@@ -284,4 +291,123 @@ test('processOrderbookSwaps skips duplicate swap_resolve when stagedAccountTxs a
     stagedAccountTxs: id => (id === USER ? [stagedResolve] : []),
   });
   expect(withStaged.accountTxs).toHaveLength(0);
+});
+
+test('materializeDeferredSettlementApprovals waits for staged ProofBody-mutating swap_resolve in worker mode', async () => {
+  const env = createEmptyEnv('worker-det-deferred-swap-resolve');
+  const signer = registerTestSigner(env, 'worker-det-deferred-swap-resolve', '1');
+  const self = generateLazyEntityId([signer], 1n).toLowerCase();
+  const state = makeState(self, signer, JURISDICTION, USER);
+  addReplica(env, state, signer);
+  installProofStack(env, state);
+  const account = state.accounts.get(USER)!;
+  const upserted = await applyAccountTxToMutableReplica(
+    account,
+    {
+      type: 'settle_transition',
+      data: { kind: 'upsert', revision: 1, ops: [{ type: 'r2r', tokenId: 1, amount: 4n }], executorIsLeft: true },
+    },
+    self < USER,
+    1_000,
+  );
+  expect(upserted.ok).toBe(true);
+  const workspaceHash = account.state.settlementWorkspace!.workspaceHash;
+  state.deferredAccountProposals = PersistentEntityCollectionMap.from(new Map([[USER, workspaceHash]]));
+
+  const stagedSwapResolve: AccountTx = {
+    type: 'swap_resolve',
+    data: {
+      offerId: 'staged-cancel-offer',
+      giveTokenId: 2,
+      wantTokenId: 1,
+      expectedRestingGiveAmount: 10n ** 18n,
+      giveAmount: 0n,
+      wantAmount: 0n,
+      feeAmount: 0n,
+      cancelRemainder: true,
+      comment: 'cancel_request',
+    },
+  };
+  const makeProvider = () => ({
+    mode: 'ts-worker' as const,
+    async executeAccountInboundBatch() {
+      return [];
+    },
+    async executeEntityBooksBatch() {},
+    async executeAccountOutboundBatch() {
+      return { proposals: [], generatedAdmissions: [] };
+    },
+    async discardEntityFrameAttempt() {},
+  });
+
+  // With a staged swap_resolve (ProofBody-mutating), deferred approval must stay waiting:
+  // signing Hanko over the pre-swap_resolve ProofBody halts Stage-3 workers on mismatch.
+  const deferredWithResolve = await runAccountAuthorityEntityStage(
+    env,
+    {
+      ownerEntityId: self,
+      ownerSignerId: signer,
+      provider: makeProvider() as never,
+      occurrence: { kind: 'runtime-input', inputIndex: 0 },
+    } as never,
+    async () => {
+      const stage = env.accountAuthorityEntityStage!;
+      await stage.beginEntityAccountFrame({
+        ownerEntityId: self,
+        entityState: state,
+        entityContext: { timestamp: state.timestamp, finalizedJHeight: 0 },
+        entityHeight: state.height,
+        entityTxs: [],
+        accounts: state.accounts,
+        accountForWrite: (id: string) => state.accounts.get(id),
+      } as never);
+      const enq = await stage.executeAccountInput({
+        account,
+        input: { kind: 'enqueue', txs: [stagedSwapResolve] },
+        timestamp: state.timestamp,
+        jHeight: 0,
+      });
+      expect(enq?.ok).toBe(true);
+      return applyEntityFrameWithMaterializedTestInfraContext(env, state, [], 2_000);
+    },
+  );
+  expect(deferredWithResolve.newState.deferredAccountProposals?.get(USER)).toBe(workspaceHash);
+  expect(deferredWithResolve.newState.accounts.get(USER)?.mempool ?? []).toHaveLength(0);
+
+  // Sanity: a request-only staged tx (set_credit_limit) does not alter ProofBody and must not block approval.
+  const approved = await handleSettleApprove(
+    state,
+    { type: 'settle_approve', data: { counterpartyEntityId: USER, workspaceHash } },
+    env,
+  );
+  expect(approved.newState.deferredAccountProposals?.get(USER)).toBe(workspaceHash);
+  const proceededWithMetadata = await runAccountAuthorityEntityStage(
+    env,
+    {
+      ownerEntityId: self,
+      ownerSignerId: signer,
+      provider: makeProvider() as never,
+      occurrence: { kind: 'runtime-input', inputIndex: 1 },
+    } as never,
+    async () => {
+      const stage = env.accountAuthorityEntityStage!;
+      await stage.beginEntityAccountFrame({
+        ownerEntityId: self,
+        entityState: approved.newState,
+        entityContext: { timestamp: approved.newState.timestamp, finalizedJHeight: 0 },
+        entityHeight: approved.newState.height,
+        entityTxs: [],
+        accounts: approved.newState.accounts,
+        accountForWrite: (id: string) => approved.newState.accounts.get(id),
+      } as never);
+      await stage.executeAccountInput({
+        account: approved.newState.accounts.get(USER)!,
+        input: { kind: 'enqueue', txs: [creditTx] },
+        timestamp: approved.newState.timestamp,
+        jHeight: 0,
+      });
+      return applyEntityFrameWithMaterializedTestInfraContext(env, approved.newState, [], 2_001);
+    },
+  );
+  expect(proceededWithMetadata.newState.deferredAccountProposals?.has(USER)).toBe(false);
 });
