@@ -409,6 +409,7 @@ export const applyEntityInput = async (
     profile,
   );
   if (proposalResult) {
+    delete workingReplica.paymentHoldWake;
     // This command ran before what waits and took the next number, which a waiting one of this seat may carry.
     if (trustedLocalCrossJurisdiction) renumberEntityQueue(env, workingReplica);
     return proposalResult;
@@ -417,6 +418,24 @@ export const applyEntityInput = async (
   if (trustedLocalCrossJurisdiction) {
     throw haltRuntimeFailure("CROSS_J_LOCAL_COMMAND_NOT_FINALIZED", `CROSS_J_LOCAL_COMMAND_NOT_FINALIZED:${workingReplica.entityId}:` +
         `proposal=${workingReplica.proposal?.hash ?? 'none'}:txs=${trustedLocalEntityTxs.length}`);
+  }
+
+  if (
+    !accountWorkOnly
+    && workingReplica.mempool.length > 0
+    && !workingReplica.proposal
+    && !workingReplica.lockedFrame
+    && proposalSelection.proposalTxs.length === 0
+    && proposalSelection.proposalSelection.reason === 'LOCAL_ACCOUNT_QUEUE_CAPACITY_DEFERRED'
+    && proposalSelection.proposalSelection.nextHoldRetryAt !== undefined
+  ) {
+    workingReplica.paymentHoldWake = {
+      retryAt: proposalSelection.proposalSelection.nextHoldRetryAt,
+      entityHeight: workingReplica.state.height,
+      mempoolLength: workingReplica.mempool.length,
+    };
+  } else {
+    delete workingReplica.paymentHoldWake;
   }
 
   return accountWorkOnly && !workingReplica.proposal ? untracedAccountWorkResult(entityReplica) : currentEntityInputResult(phaseContext);

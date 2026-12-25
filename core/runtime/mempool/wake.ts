@@ -1,3 +1,5 @@
+import type { EntityReplica } from '../../entity/types';
+import { isEntityActiveLeader } from '../../entity/consensus/leader';
 import type { RuntimeReplica, RoutedEntityInput, RuntimeInput, RuntimeTx } from '../types';
 import type { JInput } from '../../jurisdiction/machine/input';
 import {
@@ -44,6 +46,28 @@ export const hasDueEntityHooksWithDeps = (env: RuntimeReplica, deps: RuntimeWake
     (governanceDueAt !== null && governanceDueAt <= now);
 };
 
+/**
+ * Active payment-hold wake deadline for a leader replica whose queued payments
+ * are all waiting for `MAX_PENDING_FRAME_DEFERRAL_MS`. Invalidated as soon as
+ * height, mempool length, or proposal/lock state changes.
+ */
+export const activePaymentHoldRetryAt = (replica: EntityReplica): number | null => {
+  const hold = replica.paymentHoldWake;
+  if (
+    !hold
+    || replica.memberSync
+    || !isEntityActiveLeader(replica)
+    || replica.proposal
+    || replica.lockedFrame
+    || replica.mempool.length === 0
+    || hold.entityHeight !== replica.state.height
+    || hold.mempoolLength !== replica.mempool.length
+  ) {
+    return null;
+  }
+  return hold.retryAt;
+};
+
 export const getNextWallClockWakeTimestamp = (env: RuntimeReplica): number | null => {
   const due = [
     getNextScheduledWakeTimestamp(env),
@@ -53,6 +77,10 @@ export const getNextWallClockWakeTimestamp = (env: RuntimeReplica): number | nul
     getNextJurisdictionImportRetryAt(env),
   ]
     .filter((value): value is number => value !== null);
+  for (const replica of env.state.eReplicas.values()) {
+    const holdRetryAt = activePaymentHoldRetryAt(replica);
+    if (holdRetryAt !== null) due.push(holdRetryAt);
+  }
   return due.length > 0 ? Math.min(...due) : null;
 };
 

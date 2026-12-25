@@ -265,6 +265,7 @@ export type ProposableEntityTxSelection = {
   currentAuthorityReady: boolean;
   reason?: string;
   wirePrefixMeter?: EntityFrameWirePrefixMeter;
+  nextHoldRetryAt?: number;
 };
 
 type PaymentDebitEstimate = {
@@ -451,9 +452,10 @@ const evaluateCandidateLocalCapacity = (
   batchReserved: ReadonlyMap<string, bigint>,
   proposalTimestamp: number,
   authorHasDisputeEscape: boolean,
-): { shouldDefer: boolean; committedByKey: Map<string, bigint> } => {
+): { shouldDefer: boolean; committedByKey: Map<string, bigint>; nextHoldRetryAt: number | null } => {
   let allCommittedSufficient = true;
   let hasLocalBlock = false;
+  let nextHoldRetryAt: number | null = null;
   const committedByKey = new Map<string, bigint>();
   for (const [key, estimate] of totals.entries()) {
     const reserved = batchReserved.get(key) ?? 0n;
@@ -485,16 +487,29 @@ const evaluateCandidateLocalCapacity = (
       && localAvail < estimate.amount
     ) {
       hasLocalBlock = true;
+      const blockingTimestamp = typeof account?.pendingFrame?.timestamp === 'number' && account.pendingFrame.timestamp > 0
+        ? account.pendingFrame.timestamp
+        : (!account?.pendingFrame
+            && (account?.mempool?.length ?? 0) > 0
+            && typeof account?.currentFrame?.timestamp === 'number'
+            && account.currentFrame.timestamp > 0)
+          ? account.currentFrame.timestamp
+          : null;
+      if (blockingTimestamp !== null) {
+        const retryAt = blockingTimestamp + MAX_PENDING_FRAME_DEFERRAL_MS;
+        if (nextHoldRetryAt === null || retryAt < nextHoldRetryAt) nextHoldRetryAt = retryAt;
+      }
     }
   }
-  return { shouldDefer: allCommittedSufficient && hasLocalBlock, committedByKey };
+  const shouldDefer = allCommittedSufficient && hasLocalBlock;
+  return { shouldDefer, committedByKey, nextHoldRetryAt: shouldDefer ? nextHoldRetryAt : null };
 };
 
 const deferPaymentsBlockedByLocalAccountQueues = (
   env: EntityRuntimeContext,
   state: EntityState,
   txs: EntityTx[],
-): { txs: EntityTx[]; deferredCount: number } => {
+): { txs: EntityTx[]; deferredCount: number; nextHoldRetryAt: number | null } => {
   const candidates = txs.map(tx => ({
     tx,
     authorKey: commandAuthorLaneKey(tx),
@@ -517,6 +532,7 @@ const deferPaymentsBlockedByLocalAccountQueues = (
   const stagedProposalVotes = new Map<string, Set<string>>();
   const selected: EntityTx[] = [];
   let deferredCount = 0;
+  let nextHoldRetryAt: number | null = null;
   for (let index = 0; index < candidates.length; index += 1) {
     const candidate = candidates[index];
     if (!candidate) continue;
@@ -536,7 +552,7 @@ const deferPaymentsBlockedByLocalAccountQueues = (
       containsDisputeRecoveryTx(state, tx)
       || effectiveTxs.some(effective => containsDisputeRecoveryTx(state, effective))
       || (authorKey !== null && (lastDisputeEscapeIndexByAuthor.get(authorKey) ?? -1) >= index);
-    const { shouldDefer, committedByKey } = evaluateCandidateLocalCapacity(
+    const { shouldDefer, committedByKey, nextHoldRetryAt: candidateRetryAt } = evaluateCandidateLocalCapacity(
       state,
       totals,
       batchReserved,
@@ -546,6 +562,9 @@ const deferPaymentsBlockedByLocalAccountQueues = (
     if (shouldDefer) {
       if (authorKey !== null) deferredAuthors.add(authorKey);
       deferredCount += 1;
+      if (candidateRetryAt !== null && (nextHoldRetryAt === null || candidateRetryAt < nextHoldRetryAt)) {
+        nextHoldRetryAt = candidateRetryAt;
+      }
       continue;
     }
     selected.push(tx);
@@ -557,7 +576,7 @@ const deferPaymentsBlockedByLocalAccountQueues = (
       }
     }
   }
-  return { txs: selected, deferredCount };
+  return { txs: selected, deferredCount, nextHoldRetryAt };
 };
 
 const applyJRangeBudgetToSelection = (selection: ProposableEntityTxSelection): ProposableEntityTxSelection => {
@@ -635,6 +654,14 @@ export const selectProposableEntityTxs = async (
   const capacitySelection = deferPaymentsBlockedByLocalAccountQueues(env, state, phaseSelection.txs);
   const withoutPolicyConflicts = withoutCounterpartyCreditPolicyConflicts(state, capacitySelection.txs);
   const deferredForCounterpartyPolicy = withoutPolicyConflicts.length !== capacitySelection.txs.length;
+  const holdRetryAt =
+    withoutPolicyConflicts.length === 0
+    && capacitySelection.deferredCount > 0
+    && !deferredForCounterpartyBoard
+    && !phaseSelection.deferredCrossJSetup
+    && capacitySelection.nextHoldRetryAt !== null
+      ? capacitySelection.nextHoldRetryAt
+      : undefined;
   return applyJRangeBudgetToSelection({
     txs: withoutPolicyConflicts,
     currentAuthorityReady: true,
@@ -647,6 +674,7 @@ export const selectProposableEntityTxs = async (
           : deferredForCounterpartyPolicy
             ? { reason: 'COUNTERPARTY_CREDIT_POLICY_PRIORITY' }
             : {}),
+    ...(holdRetryAt !== undefined ? { nextHoldRetryAt: holdRetryAt } : {}),
   });
 };
 

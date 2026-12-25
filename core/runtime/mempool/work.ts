@@ -11,9 +11,10 @@ import {
   hasSignedCurrentRoundJPrefixAttestation,
   isFrozenBaseJPrefixRollAuthorized,
 } from '../../jurisdiction/machine/history/j-prefix-consensus.ts';
-import { getPerfMs } from '../../support/time.ts';
+import { getPerfMs, getWallClockMs } from '../../support/time.ts';
 import { createStructuredLogger } from '../../support/logger.ts';
 import {
+  activePaymentHoldRetryAt,
   generateHookPingsWithDeps,
   getNextWallClockWakeTimestamp,
   hasDueEntityHooksWithDeps,
@@ -88,17 +89,22 @@ const logSuppressedEntityMempoolWake = (replica: EntityReplica, reason: string):
  * Work that cannot start a frame now must not wake the Runtime: each pass would change nothing and leave
  * no turn for the network that brings the missing vote.
  */
-const replicaNeedsWake = (replica: EntityReplica, accountWork: boolean): boolean => {
+const replicaNeedsWake = (replica: EntityReplica, accountWork: boolean, nowMs: number): boolean => {
   if (!isEntityActiveLeader(replica)) return false;
+  const hasJPrefixCertificate = Boolean(
+    replica.jPrefixRound?.certificate &&
+    replica.jPrefixRound.certificate.selected.scannedThroughHeight >
+      replica.state.lastFinalizedJHeight,
+  );
+  const frozenBaseAuthorized = isFrozenBaseJPrefixRollAuthorized(
+    replica,
+    replica.jPrefixRound?.certificate,
+  );
   const hasWork =
     accountWork ||
     replica.mempool.length > 0 ||
-    Boolean(
-      replica.jPrefixRound?.certificate &&
-      replica.jPrefixRound.certificate.selected.scannedThroughHeight >
-        replica.state.lastFinalizedJHeight,
-    ) ||
-    isFrozenBaseJPrefixRollAuthorized(replica, replica.jPrefixRound?.certificate);
+    hasJPrefixCertificate ||
+    frozenBaseAuthorized;
   if (!hasWork) return false;
   if (!entityJPrefixReadyForWake(replica)) {
     logSuppressedEntityMempoolWake(replica, 'j-prefix-round-incomplete');
@@ -111,6 +117,13 @@ const replicaNeedsWake = (replica: EntityReplica, accountWork: boolean): boolean
   if (replica.lockedFrame) {
     logSuppressedEntityMempoolWake(replica, 'locked-frame');
     return false;
+  }
+  if (!accountWork && !hasJPrefixCertificate && !frozenBaseAuthorized) {
+    const holdRetryAt = activePaymentHoldRetryAt(replica);
+    if (holdRetryAt !== null && nowMs < holdRetryAt) {
+      logSuppressedEntityMempoolWake(replica, 'payment-hold-backoff');
+      return false;
+    }
   }
   return true;
 };
@@ -138,11 +151,14 @@ const isReplicaConsensusWakeReady = (replica: EntityReplica): boolean =>
 export const collectReplicaMempoolWakeInputs = (env: RuntimeReplica): ReplicaMempoolWakeInputs => {
   const entityInputs: EntityInput[] = [];
   const accountInputs: EntityInput[] = [];
+  const nowMs = env.scenarioMode
+    ? (env.state.timestamp ?? 0)
+    : Math.max(env.state.timestamp ?? 0, getWallClockMs());
   for (const replica of env.state.eReplicas.values()) {
     const ids = replicaWakeIds(replica);
     // A held seat signs nothing, so its queue waits. Its own wake ends the hold (member-sync.ts).
     if (!ids || replica.memberSync) continue;
-    if (replicaNeedsWake(replica, false)) entityInputs.push({ ...ids, entityTxs: [] });
+    if (replicaNeedsWake(replica, false, nowMs)) entityInputs.push({ ...ids, entityTxs: [] });
     if (isReplicaConsensusWakeReady(replica) && hasProposableAccount(env, replica.state)) {
       accountInputs.push({ ...ids, entityTxs: [] });
     }

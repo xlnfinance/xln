@@ -640,6 +640,12 @@ export interface EntityReplica {
   memberSync?: MemberSync;
   /** When this device last asked each observer who then answered that it has the same state (RAM-only). */
   confirmedObservers?: ReadonlyMap<string, number>;
+  /**
+   * Local RAM-only wake suppression while all queued payments wait for a local
+   * Account queue deferral deadline (`MAX_PENDING_FRAME_DEFERRAL_MS`). Never
+   * serialized, never hashed, and invalidated on any height or mempool change.
+   */
+  paymentHoldWake?: Readonly<{ retryAt: number; entityHeight: number; mempoolLength: number }>;
   /** One validator-local speculative frame; commits never trust proposer-supplied post-state. */
   candidate?: EntityCandidate;
   /** Current finalized certificate only; older frames are available only while retained in the Runtime WAL. */

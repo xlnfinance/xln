@@ -247,6 +247,7 @@ type ReplicaPersistenceSplitKeys =
   | 'candidate'
   | 'localLeaderTimeoutView'
   | 'confirmedObservers'
+  | 'paymentHoldWake'
   | 'bftRound'
   | 'pendingPrepareQC'
   | 'commitQC';

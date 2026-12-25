@@ -78,6 +78,7 @@ export const forkEntityReplicaForInput = (
     ...(replica.ownCommands && { ownCommands: replica.ownCommands }),
     ...(replica.memberSync && { memberSync: replica.memberSync }),
     ...(replica.confirmedObservers && { confirmedObservers: replica.confirmedObservers }),
+    ...(replica.paymentHoldWake && { paymentHoldWake: replica.paymentHoldWake }),
     isProposer: replica.isProposer,
     ...(replica.position && { position: { ...replica.position } }),
     ...(replica.candidate && { candidate: replica.candidate }),
