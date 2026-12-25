@@ -83,7 +83,8 @@ const scrubHex = (value: string): string =>
     if (hex.length === 66) {
       const before = full.slice(Math.max(0, offset - 64), offset);
       const codeMatch = PUBLIC_HEX_PREFIX_CODE.exec(before);
-      if ((codeMatch && !SENSITIVE_HEX_CODE.test(codeMatch[1]!)) || PUBLIC_HEX_PREFIX_LABEL.test(before)) return hex;
+      const code = codeMatch?.[1];
+      if ((code !== undefined && !SENSITIVE_HEX_CODE.test(code)) || PUBLIC_HEX_PREFIX_LABEL.test(before)) return hex;
     }
     return `${hex.slice(0, 8)}…${hex.slice(-4)}`;
   });
