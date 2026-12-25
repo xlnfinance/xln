@@ -2,7 +2,7 @@ import { canProcessAccountTxForDisputeStatus } from '../../../../account/consens
 import { committedAvailableOutboundCapacity } from '../../../../books/pay/outbound-capacity';
 import type { BookIntentSlotWriter } from '../../../books/book-intents';
 import { UINT256_MAX } from '../../../../protocol/boundary/integer-ranges';
-import { FINANCIAL } from '../../../../config/constants';
+import { FINANCIAL, LIMITS } from '../../../../config/constants';
 import type { AccountTx } from '../../../../types/account';
 import type { EntityCandidateEffect, EntityInput, EntityState } from '../../../types';
 import type { EntityRuntimeContext } from '../../../runtime-context';
@@ -13,6 +13,7 @@ import { addMessage } from '../../../frame-events';
 import type { AccountTxTarget } from '../account';
 import { directPaymentDebit, requireTrustedPaymentGateway, unwrittenPaymentNote } from '../../../../protocol/payments/delivery';
 import { requireCommittedDirectPaymentRoute } from '../../../../protocol/payments/route';
+import { isWellFormed } from '../../../../protocol/crypto/keccak-text';
 import { rejectFailure } from '../../../../protocol/errors/failure-taxonomy';
 
 type DirectPaymentEntityTx = Extract<EntityTx, { type: 'directPayment' }>;
@@ -44,9 +45,20 @@ const validateEntityPayment = (
   outputs: EntityInput[],
   atomicCommand = false,
 ): DirectPaymentResult | undefined => {
-  const { amount, deliveryMode, targetEntityId, trustedGatewayEntityId } = tx.data;
+  const { amount, deliveryMode, description, targetEntityId, trustedGatewayEntityId } = tx.data;
   if (deliveryMode !== 'direct' && deliveryMode !== 'trusted') {
     throw directPaymentRejected('DELIVERY_MODE_INVALID', String(deliveryMode));
+  }
+  // Match HTLC payment note invariant (W1-35 F5): peer-supplied directPayment
+  // descriptions must be well-formed UTF-16, trimmed, and bounded in UTF-8 bytes
+  // so malformed surrogates or oversized text cannot poison logs or AI prompts.
+  if (description !== undefined && (
+    typeof description !== 'string'
+    || description !== description.trim()
+    || !isWellFormed(description)
+    || new TextEncoder().encode(description).byteLength > LIMITS.MAX_ENTITY_HTLC_NOTE_LENGTH
+  )) {
+    throw directPaymentRejected('DESCRIPTION_INVALID', 'directPayment description must be trimmed well-formed UTF-8 <= 256 bytes');
   }
   if (amount < FINANCIAL.MIN_PAYMENT_AMOUNT || amount > UINT256_MAX) {
     if (atomicCommand) {
