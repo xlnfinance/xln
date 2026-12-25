@@ -5,6 +5,7 @@
 import { expect, test } from 'bun:test';
 import type { AccountTx } from '../../../../types/account';
 import type { EntityTx } from '../../../../types/entity-tx';
+import { safeStringify } from '../../../../protocol/serialization';
 import {
   accountOf, deliver, expectActive, local, type Net, openNet, type Party, pay, propose, restart, type Sent, settle, START,
 } from '../../../helpers/consensus/entity-net';
@@ -130,4 +131,60 @@ test.each(frames.flatMap(frame => arrivals.map(arrival => ({ frame, arrival })))
     const own = step?.type === 'settle_transition' && step.data.kind === 'hanko' ? step.data.postProof.nonce : NaN;
     expect(refusals(answers[0]!)).toEqual([own + 1]);
   }
+}, 60_000);
+
+// The refused frame and the next committed frame share one height and one parent. So once another frame commits,
+// no copy of the refused one is judged again, and one number never signs two states.
+test.each(frames.flatMap(frame => [false, true].flatMap(userIsLeft => [false, true].map(restarted => ({ frame, userIsLeft, restarted })))))(
+  'a copy that comes after the next commit gets no second refusal: %o', async ({ frame, userIsLeft, restarted }) => {
+    const { net, sent, lost, own } = await open(userIsLeft, frame, arrivals[0], 'a payment');
+    const { hub, user, env } = net;
+    const parent = accountOf(hub, user).currentHeight;
+    // The user drops its frame. RIGHT then takes the payment that the Hub signed above its refusal. LEFT signs its
+    // deposit again at the same height and wins, or takes the payment too when its frame ended for good.
+    const again = await deliver(net, lost, LATE + 2);
+    const [pending] = own.flatMap(({ txs }) => txs.flatMap(tx => tx.type === 'accountInput' && tx.data.kind === 'ack_frame' ? [tx.data.proposal.frame] : []));
+    await settle(net, [...again, ...await deliver(net, own, LATE + 3)], LATE + 3);
+    await settle(net, await local(env, user, [message(LATE + 4)], LATE + 4), LATE + 4);
+    expect(accountOf(hub, user).currentHeight).toBeGreaterThan(parent);
+    expect(pending?.height).toBe(parent + 1);
+    if (restarted) restart(hub, user);
+    const before = safeStringify(accountOf(hub, user));
+    for (const at of [LATE + 5, LATE + 6]) {
+      const answer = await deliver(net, sent, at).catch((error: Error) => {
+        expect(error.message).toMatch(/Frame chain broken/);
+        return [] as Sent[];
+      });
+      expect(refusals(answer)).toEqual([]);
+      expect(safeStringify(accountOf(hub, user))).toBe(before);
+    }
+    await expectBothGoOn(net, 'a payment', LATE + 30);
+  }, 60_000);
+
+test('an old proof beside a new late frame gets no answer, because its number already signed another state', async () => {
+  const net = await openNet(true);
+  const { hub, user } = net;
+  const terms = (policyVersion: number): AccountTx =>
+    ({ type: 'rebalance_policy', data: { tokenId: 1, policyVersion, baseFee: BigInt(policyVersion ** 2), liquidityFeeBps: 0n, gasFee: 0n, noticePeriodSeconds: 86_400 } });
+  const proposalOf = (sent: readonly Sent[]) => sent.flatMap(({ txs }) => txs.flatMap(tx =>
+    tx.type === 'accountInput' && tx.data.kind === 'ack_frame' ? [tx.data.proposal] : []))[0]!;
+  await settle(net, await propose(net, user, hub, [terms(1)], START + 1), START + 1);
+  const stale = await propose(net, user, hub, [terms(2)], START + 2);
+  const lost = await deliver(net, stale, LATE);
+  expect(refusals(lost)).toEqual([proposalOf(stale).disputeHanko!.proofNonce + 1]);
+  // The Hub pays above its refusal, so the state changes. LEFT signs its terms again, and they come late too.
+  const own = await pay(net, hub, user, 5n, LATE + 1);
+  const again = await deliver(net, lost, LATE + 2);
+  await settle(net, [...again, ...await deliver(net, own, LATE + 3)], LATE + 3);
+  await settle(net, await local(net.env, hub, [message(LATE + 4)], LATE + 4), LATE + 4);
+  const late = await propose(net, user, hub, [terms(3)], LATE + 5);
+  const old = proposalOf(stale).disputeHanko!;
+  const forged = late.map(({ to, txs }) => ({ to, txs: txs.map((tx): EntityTx =>
+    tx.type === 'accountInput' && tx.data.kind === 'ack_frame'
+      ? { ...tx, data: { ...tx.data, proposal: { ...tx.data.proposal, disputeHanko: old } } } : tx) }));
+  const before = safeStringify(accountOf(hub, user));
+  await expect(deliver(net, forged, LATE + 600_000)).rejects.toThrow('REBALANCE_POLICY_NOTICE_TOO_SHORT');
+  expect(safeStringify(accountOf(hub, user))).toBe(before);
+  // The honest message with the same frame still gets its refusal.
+  expect(refusals(await deliver(net, late, LATE + 600_000))).toEqual([proposalOf(late).disputeHanko!.proofNonce + 1]);
 }, 60_000);

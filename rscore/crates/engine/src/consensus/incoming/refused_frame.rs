@@ -174,6 +174,18 @@ pub(super) fn refuse_stale_frame(
     let nonce = refusal_nonce(account, txs, frame_proof.nonce, proposer);
     let parties = account.replica().state().identity();
     let draft = DisputeDraft::unsigned(parties, body, nonce, proposer == Side::Left);
+    // LEFT signed a later proof than this one, so it waits for no answer. Only the one
+    // we still hold goes out again: a new Hanko at this old number could sign a second
+    // state there.
+    let outrun = proposer == Side::Left
+        && account
+            .counterparty_dispute()
+            .is_some_and(|known| frame_proof.nonce < known.nonce);
+    if outrun && account.dispute().is_none_or(|own| own.hash != draft.hash) {
+        return Ok(rejected(format!(
+            "ACCOUNT_INPUT_FRAME_DEADLINE_INVALID:{reason}"
+        )));
+    }
     let (signature, hanko) = identity.sign_frame_with_raw(&draft.hash)?;
     let proof = Box::new(CounterpartyDispute {
         hanko: Some(hanko),

@@ -160,6 +160,11 @@ export const refuseStaleFrame = (
   const hash = createDisputeProofHashWithNonce(
     account.state, proofBodyHash, getAccountStateDomain(account.state), nonce, proposerIsLeft,
   );
+  // LEFT signed a later proof than this one, so it waits for no answer. Only the one we still hold goes out
+  // again: a new Hanko at this old number could sign a second state there.
+  if (proposerIsLeft && frameProof.nonce < Number(account.counterpartyDisputeProofNonce ?? 0) && hash !== account.currentDisputeHash) {
+    return rejectAccountInput('ACCOUNT_INPUT_FRAME_DEADLINE_INVALID', fault, events);
+  }
   const draft = { hash, nonce, proofBodyHash, proposerIsLeft };
   const own = {
     nonce: Number(account.currentDisputeProofNonce ?? 0),

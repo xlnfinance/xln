@@ -182,6 +182,84 @@ fn a_stale_frame_is_withdrawn_by_the_proof_one_nonce_above_it() {
     }
 }
 
+/// The refused frame and the next committed one share a height and a parent. So once
+/// another frame commits, no copy of the refused one is judged again, and one number
+/// never signs two states.
+#[test]
+fn a_copy_after_the_next_commit_gets_no_second_refusal() {
+    for proposer_is_left in [true, false] {
+        let (mut proposer, mut receiver) = announced(proposer_is_left);
+        let stale = propose(&mut proposer, vec![policy(2, 9)], START);
+        let stale = incoming_with_dispute(&stale, &proposer.identity);
+        let proof = refusal(receive(&mut receiver, &proposer, stale.clone(), LATE));
+
+        let pay = payment(&receiver.entity_id, &proposer.entity_id, 5);
+        let next = propose(&mut receiver, vec![pay], LATE);
+        assert_eq!(next.frame.height, stale.frame.height);
+        assert!(submit(&mut proposer, &receiver, &proof, LATE).1);
+        let next = incoming_with_dispute(&next, &receiver.identity);
+        let (height, state_hash) = (next.frame.height, next.state_hash);
+        let committed = receive(&mut proposer, &receiver, next, LATE);
+        let IncomingOutcome::Committed { ack_hanko, .. } = committed else {
+            panic!("{committed:?}");
+        };
+        let ack = proposer
+            .account
+            .outbound_ack()
+            .expect("ACK")
+            .dispute
+            .clone();
+        let ack = ack.map(|draft| certify_dispute(&proposer.identity, &draft));
+        let from = proposer.identity.entity_id();
+        let outcome = apply_incoming_ack(
+            &mut receiver.account,
+            from,
+            height,
+            &state_hash,
+            &ack_hanko,
+            ack,
+        )
+        .expect("ACK");
+        assert!(
+            matches!(outcome, AckOutcome::Committed { .. }),
+            "{outcome:?}"
+        );
+
+        let before = fingerprint(&receiver);
+        for at in [LATE + 1, LATE + 2] {
+            let outcome = receive(&mut receiver, &proposer, stale.clone(), at);
+            assert!(
+                matches!(&outcome, IncomingOutcome::Rejected { reason, .. }
+                    if reason.starts_with("ACCOUNT_INPUT_FRAME_HEIGHT_GAP")),
+                "{outcome:?}"
+            );
+            assert_eq!(fingerprint(&receiver), before);
+        }
+
+        // A changed peer signs a new late frame and puts its old proof beside it. An
+        // answer would sign the new state at a number that already signed the old one.
+        let forged = propose(&mut proposer, Vec::new(), START);
+        let mut forged = incoming_with_dispute(&forged, &proposer.identity);
+        forged.dispute = stale.dispute.clone();
+        let known = receiver
+            .account
+            .counterparty_dispute()
+            .expect("proof")
+            .nonce;
+        let outcome = receive(&mut receiver, &proposer, forged, 2 * LATE);
+        if proposer_is_left {
+            assert!(
+                matches!(outcome, IncomingOutcome::Rejected { .. }),
+                "{outcome:?}"
+            );
+            assert_eq!(fingerprint(&receiver), before);
+        } else {
+            // LEFT counts above every proof of RIGHT, whatever RIGHT puts beside its frame.
+            assert_eq!(refusal(outcome).nonce, known + 1);
+        }
+    }
+}
+
 /// Signing a refused frame again at once would be refused again, at network speed.
 #[test]
 fn a_fresh_frame_waits_for_the_next_resend() {
