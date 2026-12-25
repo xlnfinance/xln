@@ -921,6 +921,7 @@
       "title": "Public balances, activities, identities, and statuses preserve their committed protocol meaning.",
       "importance": 18,
       "sourceGlobs": [
+        "core/node/api/disputes/**/*.ts",
         "core/node/api/public/activity-history.ts",
         "core/node/api/public/external-wallet/snapshot-handler.ts",
         "core/node/api/public/external-wallet/tokens-handler.ts",
