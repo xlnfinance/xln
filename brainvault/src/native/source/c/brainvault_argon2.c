@@ -147,9 +147,9 @@ int main(int argc, char **argv) {
     if (read_exact(password, password_len) != 0 || read_exact(salts, salt_length) != 0) goto cleanup;
     if (fgetc(stdin) != EOF || ferror(stdin)) goto cleanup;
 
-    /* Always clear internal Argon2 memory so password pre-hash state never lingers on stack/heap. */
-    (void)flags;
-    FLAG_clear_internal_memory = 1;
+    /* Reused memory is fully overwritten by every t=1 invocation. Wipe once at
+       thread shutdown unless the comparison mode requests a wipe per shard. */
+    FLAG_clear_internal_memory = (flags & 1u) != 0u;
     memset(&shared, 0, sizeof(shared));
     shared.shard_count = shard_count;
     shared.password = password;

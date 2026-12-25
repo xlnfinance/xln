@@ -23,7 +23,7 @@ TypeScript, byte encodings, Unicode normalization, Argon2id, and BLAKE3 domain
 separation. They import no CLI, filesystem, network, clock, scheduler, wallet, or
 native accelerator code.
 
-## 2. Wallet projection — 797 total lines
+## 2. Wallet projection — 800 total lines
 
 Add:
 
@@ -34,7 +34,7 @@ Add:
 
 Required skills: BIP-39 (24-word 256-bit) with an empty optional passphrase, BIP-32, secp256k1,
 Ethereum address derivation, and the `ethers` API. The root and wallet layer
-together total 797 physical lines.
+together total 800 physical lines.
 
 ## 3. Execution paths
 
@@ -45,13 +45,13 @@ foreign results before the canonical fold.
 
 | Path | Review | Physical lines | Skills |
 | --- | --- | ---: | --- |
-| WASM compatibility | `../src/native/workers/wasm.ts`, collector, native orchestrator | included in 1,215 native lines | Web Workers, hash-wasm, transfer buffers |
-| Portable native | `../src/native/workers/native.ts`, collector, native orchestrator | included in 1,215 native lines | Bun workers, @node-rs/argon2 |
+| WASM compatibility | `../src/native/workers/wasm.ts`, collector, native orchestrator | included in 1,217 native lines | Web Workers, hash-wasm, transfer buffers |
+| Portable native | `../src/native/workers/native.ts`, collector, native orchestrator | included in 1,217 native lines | Bun workers, @node-rs/argon2 |
 | Apple C/NEON | native boundary + `../src/native/source/c/brainvault_argon2.c` | 192 first-party C | C11, stdin/stdout framing, memory erasure |
 | M3 Ultra / M5 Max Metal hybrid | `hybrid.ts`, collector, children, binary integrity, Metal host/kernel, C bridge | 1,358 Metal + 192 C bridge | Objective-C, Metal, GPU buffers, subprocess isolation |
 
 The complete first-party native orchestration layer outside `source/` and
-`prebuilds/` is 1,215 physical TypeScript lines. The Metal host and kernel are
+`prebuilds/` is 1,217 physical TypeScript lines. The Metal host and kernel are
 1,358 lines. The C build additionally compiles 13,274 lines of pinned upstream
 Argon2/SSE2NEON code. Review vendor hashes/provenance and diff those directories
 against upstream; do not treat them as authored BrainVault semantics.
