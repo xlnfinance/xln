@@ -711,20 +711,35 @@ describe('an old copy between a refusal and the next frame', () => {
   });
 });
 
-// Counterexample: LEFT submits the settlement and then disputes with the old
-// balances that RIGHT signed above it.
-test('RIGHT never signs the old state above its own settlement Hanko', async () => {
-  const net = await openNet(false);
-  const { hub, user } = net;
-  const sent = await announce(net);
-  await pay(net, user, hub, 5n, START + 2);
-  const account = accountOf(user, hub);
-  putAccount(user, hub, { ...account, pendingFrame: { ...account.pendingFrame!, accountTxs: [{ type: 'settle_transition', data: {
-    kind: 'hanko', revision: 1, workspaceHash: `0x${'11'.repeat(32)}`, settlementNonce: account.currentDisputeProofNonce!,
-  } } as unknown as AccountTx] } });
-  const before = safeStringify(accountOf(user, hub));
-  expect(await refusalKind(net, sent, LATE)).toMatch(/^malformed-ingress:.*ACCOUNT_INPUT_FRAME_DEADLINE_INVALID/);
-  expect(safeStringify(accountOf(user, hub))).toBe(before);
+describe('RIGHT waits with a settlement Hanko in its frame and gets a late frame of LEFT', () => {
+  const withStep = async (step: { settlementHash?: string }) => {
+    const net = await openNet(false);
+    const { hub, user } = net;
+    const sent = await announce(net);
+    await pay(net, user, hub, 5n, START + 2);
+    const account = accountOf(user, hub);
+    putAccount(user, hub, { ...account, pendingFrame: { ...account.pendingFrame!, accountTxs: [{ type: 'settle_transition', data: {
+      kind: 'hanko', revision: 1, workspaceHash: `0x${'11'.repeat(32)}`, settlementNonce: account.currentDisputeProofNonce!, ...step,
+    } } as unknown as AccountTx] } });
+    return { net, sent };
+  };
+
+  // Counterexample: LEFT submits the settlement and then disputes with the old
+  // balances that RIGHT signed above it.
+  test('RIGHT never signs the old state above its own settlement Hanko', async () => {
+    const { net, sent } = await withStep({ settlementHash: `0x${'22'.repeat(32)}` });
+    const before = safeStringify(accountOf(net.user, net.hub));
+    expect(await refusalKind(net, sent, LATE)).toMatch(/^malformed-ingress:.*ACCOUNT_INPUT_FRAME_DEADLINE_INVALID/);
+    expect(safeStringify(accountOf(net.user, net.hub))).toBe(before);
+  });
+
+  // The first step hands over nothing to submit. Without an answer both sides wait for ever.
+  // settlement-after-refusal-chain.test.ts takes every paper of this case to the contract.
+  test('RIGHT refuses above the dispute proof that its first step carries', async () => {
+    const { net, sent } = await withStep({});
+    const own = accountOf(net.user, net.hub).currentDisputeProofNonce!;
+    expect(refusals(await deliver(net, sent, LATE)).map(({ proofNonce }) => proofNonce)).toEqual([own + 2]);
+  });
 });
 
 const forgeProof = async (

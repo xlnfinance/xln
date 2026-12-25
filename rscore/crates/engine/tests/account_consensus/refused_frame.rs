@@ -473,10 +473,30 @@ fn no_ack_commits_a_frame_below_our_refusal() {
 fn right_never_signs_the_old_state_above_its_settlement_hanko() {
     let (mut left, mut right) = announced(true);
     certified_recovery_round(&mut left, &mut right, settlement_upsert());
-    let step = own_settlement_proof(&right);
-    propose(&mut right, vec![step], START);
-    let stale = propose(&mut left, vec![policy(2, 9)], START);
-    let stale = incoming_with_dispute(&stale, &left.identity);
+    let first = own_settlement_proof(&left);
+    certified_recovery_round(&mut left, &mut right, first);
+    let draft = right.account.settlement_hanko_draft().expect("draft");
+    let sign = |hash: [u8; 32]| right.identity.sign_frame(&hash).expect("signature");
+    let settlement = sign(
+        draft
+            .settlement_hash
+            .expect("RIGHT releases the settlement"),
+    );
+    let proof = draft.dispute_hash.map(sign);
+    let release = xln_rscore_engine::attach_settlement_hanko_witnesses(
+        draft,
+        Some(&settlement),
+        proof.as_deref(),
+    )
+    .expect("signed settlement");
+    propose(&mut right, vec![release], START);
+    // An honest LEFT signs no terms now. A lying one puts old terms into another frame.
+    let claim = deferred_j_claim(&left.entity_id, &right.entity_id);
+    let stale = propose(&mut left, vec![claim], START);
+    let mut stale = incoming_with_dispute(&stale, &left.identity);
+    stale.frame.txs = vec![policy(2, 9)];
+    stale.state_hash = stale.frame.hash().expect("frame hash");
+    stale.frame_hanko = Some(left.identity.sign_frame(&stale.state_hash).expect("sign"));
     let before = fingerprint(&right);
     let outcome = receive(&mut right, &left, stale, LATE);
     assert!(
@@ -485,6 +505,48 @@ fn right_never_signs_the_old_state_above_its_settlement_hanko() {
         "{outcome:?}"
     );
     assert_eq!(fingerprint(&right), before);
+}
+
+/// The first step hands over nothing to submit, so RIGHT answers, above the dispute
+/// proof that the step carries. Repeats raise no number. LEFT withdraws its frame.
+#[test]
+fn right_refuses_above_the_dispute_proof_of_its_first_settlement_step() {
+    let (mut left, mut right) = announced(true);
+    certified_recovery_round(&mut left, &mut right, settlement_upsert());
+    let step = own_settlement_proof(&right);
+    propose(&mut right, vec![step], START);
+    let stale = propose(&mut left, vec![policy(2, 9)], START);
+    let stale = incoming_with_dispute(&stale, &left.identity);
+    let nonce = stale.dispute.as_ref().expect("proof").nonce;
+    let answer = refusal(receive(&mut right, &left, stale.clone(), LATE));
+    assert_eq!(answer.nonce, nonce + 2);
+    let before = fingerprint(&right);
+    for _ in 0..3 {
+        assert_eq!(
+            refusal(receive(&mut right, &left, stale.clone(), LATE)),
+            answer
+        );
+        assert_eq!(fingerprint(&right), before);
+    }
+    assert!(submit(&mut left, &right, &answer, LATE).1);
+    assert!(left.account.pending().is_none());
+}
+
+/// RIGHT refused first and signed its step above the refusal. A repeat gets that same
+/// refusal, below the step, and LEFT withdraws its frame by it.
+#[test]
+fn a_repeat_below_a_first_settlement_step_gets_the_first_refusal_again() {
+    let (mut left, mut right) = announced(true);
+    certified_recovery_round(&mut left, &mut right, settlement_upsert());
+    let stale = propose(&mut left, vec![policy(2, 9)], START);
+    let stale = incoming_with_dispute(&stale, &left.identity);
+    let lost = refusal(receive(&mut right, &left, stale.clone(), LATE));
+    let step = own_settlement_proof(&right);
+    propose(&mut right, vec![step], LATE);
+    let before = fingerprint(&right);
+    assert_eq!(refusal(receive(&mut right, &left, stale, LATE)), lost);
+    assert_eq!(fingerprint(&right), before);
+    assert!(submit(&mut left, &right, &lost, LATE).1);
 }
 
 /// An old copy is refused again. That must never take the nonce of a frame that the
@@ -752,6 +814,34 @@ fn a_stale_first_frame_is_only_refused() {
             == &format!("ACCOUNT_INPUT_FRAME_DEADLINE_INVALID:ACCOUNT_CLOCK_BACKDATED_FOR_TERMS: type=request_collateral frame={START} receiver={LATE}")),
         "{outcome:?}"
     );
+}
+
+/// The refusal is lost and RIGHT signs a payment above it. A repeat then gets the same
+/// refusal, not a dispute, and LEFT drops the payment that the limit forbids.
+#[test]
+fn a_lost_credit_refusal_is_repeated_below_the_next_frame_of_right() {
+    let (mut user, mut hub) =
+        parties_with_collateral_and_transformer(0, Some([0x77; 20]), false, None);
+    hub.account.set_creditor_context(Some(creditor(100)));
+    let owed = payment(&user.entity_id, &hub.entity_id, 100);
+    certified_recovery_round(&mut user, &mut hub, owed);
+    hub.account.set_creditor_context(Some(creditor(0)));
+    let over = payment(&user.entity_id, &hub.entity_id, 1);
+    let over = propose(&mut user, vec![over], START + 1);
+    let over = incoming_with_dispute(&over, &user.identity);
+    let lost = refusal(receive(&mut hub, &user, over.clone(), START + 1));
+    let repayment = payment(&hub.entity_id, &user.entity_id, 1);
+    propose(&mut hub, vec![repayment], START + 2);
+    let before = fingerprint(&hub);
+    for _ in 0..3 {
+        assert_eq!(
+            refusal(receive(&mut hub, &user, over.clone(), START + 3)),
+            lost
+        );
+        assert_eq!(fingerprint(&hub), before);
+    }
+    assert!(submit(&mut user, &hub, &lost, START + 4).1);
+    assert!(user.account.mempool().is_empty());
 }
 
 #[test]

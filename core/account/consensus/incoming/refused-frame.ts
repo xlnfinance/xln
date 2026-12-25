@@ -39,13 +39,59 @@ import { accountInputApplied, rejectAccountInput } from '../result';
 import type { AccountEndedOpening, HandleAccountInputResult } from '../types';
 import { evictRefusedPendingFrame, rollbackPendingFrame } from './collision';
 
-/**
- * A settlement Hanko in a frame or in the workspace reserves its nonce: with H
- * signed above it the peer would settle and then dispute with the old balances.
- */
+const settlementSteps = (frame: AccountFrame) => frame.accountTxs.flatMap(tx =>
+  tx.type === 'settle_transition' && tx.data.kind === 'hanko' ? [tx.data] : []);
+
+/** The Account is busy with a settlement: its Hanko is in our frame, or pinned in the workspace. */
 export const hasSignedSettlement = (account: AccountReplica): boolean =>
   account.state.settlementWorkspace?.nonceAtSign !== undefined
-  || Boolean(account.pendingFrame?.accountTxs.some(tx => tx.type === 'settle_transition' && tx.data.kind === 'hanko'));
+  || account.pendingFrame !== undefined && settlementSteps(account.pendingFrame).length > 0;
+
+/**
+ * Once a side can hand over the settlement itself, H signed above it would let the peer settle and
+ * then dispute with the old balances. The first step is not that: it holds only the dispute proof
+ * for the time after, and nobody can settle with it. It never forbids a refusal.
+ */
+export const handsOverSettlement = (account: AccountReplica): boolean =>
+  account.state.settlementWorkspace?.nonceAtSign !== undefined
+  || account.pendingFrame !== undefined
+    && settlementSteps(account.pendingFrame).some(step => step.settlementHash !== undefined);
+
+/**
+ * The highest nonce that the proposer signed with this frame. The dispute proof in a settlement step
+ * is exactly one above the frame. It is counted, not read: nobody has checked a refused frame's content.
+ */
+const highestSignedNonce = (frame: AccountFrame, proofNonce: number): number =>
+  proofNonce + (settlementSteps(frame).length > 0 ? 1 : 0);
+
+const pendingProof = (account: AccountReplica): AccountDisputeHanko | undefined =>
+  account.pendingAccountInput && accountInputProposal(account.pendingAccountInput)?.disputeHanko;
+
+/**
+ * The nonce that refuses F. It depends on nothing that a repeat of F changes, so every repeat gets
+ * the same Hanko and repeats alone never raise a number.
+ *
+ * Above F. A RIGHT frame may be older than RIGHT's own refusal: then above that one too. A late copy
+ * of a LEFT frame must not raise the nonce: LEFT may have signed its next frame already. A first
+ * settlement step that we signed before F came also has a dispute proof above F: then above that one.
+ * A step above F we signed after refusing F, and the peer still needs that first refusal below it.
+ */
+export const refusalNonce = (
+  account: AccountReplica,
+  frame: AccountFrame,
+  frameProofNonce: number,
+  proposerIsLeft: boolean,
+): number => {
+  const own = pendingProof(account)?.proofNonce;
+  const ownFrame = own !== undefined && own <= frameProofNonce && account.pendingFrame
+    ? highestSignedNonce(account.pendingFrame, own)
+    : 0;
+  return 1 + Math.max(
+    highestSignedNonce(frame, frameProofNonce),
+    proposerIsLeft ? 0 : Number(account.counterpartyDisputeProofNonce ?? 0),
+    ownFrame,
+  );
+};
 
 /** A bank refuses a savings deposit for its terms, not for its clock. */
 const holdsDeposit = (frame: AccountFrame): boolean => frame.accountTxs.some(tx => tx.type === 'lending_fund');
@@ -84,7 +130,7 @@ export const isBelowRefusal = (
  * Hanko above H may end G: without one the peer still enforces G on chain.
  */
 export const isPendingBelowOwnProof = (account: AccountReplica): boolean => {
-  const signed = account.pendingAccountInput && accountInputProposal(account.pendingAccountInput)?.disputeHanko;
+  const signed = pendingProof(account);
   return signed !== undefined && beatsDisputeProof(
     { nonce: Number(account.currentDisputeProofNonce ?? 0), proposerIsLeft: account.currentDisputeProofProposerIsLeft === true },
     { nonce: signed.proofNonce, proposerIsLeft: signed.proposerIsLeft },
@@ -104,14 +150,12 @@ export const refuseStaleFrame = (
   fault = reason,
 ): HandleAccountInputResult => {
   // No signed state exists before H=1.
-  if (account.currentHeight === 0 || hasSignedSettlement(account) || !frameProof) {
+  const frame = accountInputProposal(input)?.frame;
+  if (account.currentHeight === 0 || handsOverSettlement(account) || !frameProof || !frame) {
     return rejectAccountInput('ACCOUNT_INPUT_FRAME_DEADLINE_INVALID', fault, events);
   }
 
-  // Above F. A RIGHT frame may be older than RIGHT's own refusal: then above that
-  // one too. A late copy of a LEFT frame must not raise the nonce: LEFT may have
-  // signed its next frame already.
-  const nonce = 1 + Math.max(frameProof.nonce, proposerIsLeft ? 0 : Number(account.counterpartyDisputeProofNonce ?? 0));
+  const nonce = refusalNonce(account, frame, frameProof.nonce, proposerIsLeft);
   const { proofBodyHash } = buildAccountProofBodyFromJurisdictions(jurisdictions, account);
   const hash = createDisputeProofHashWithNonce(
     account.state, proofBodyHash, getAccountStateDomain(account.state), nonce, proposerIsLeft,
@@ -182,16 +226,21 @@ export const withdrawRefusedFrame = (
   const creditRefusable = !opensOrder && pending.accountTxs.some(isCreditRefusableAccountTx);
   const belowOwn = isPendingBelowOwnProof(account);
   const retriedAfterRefusal = wasRetriedAfterRefusal(account);
-  const pendingNonce = account.pendingAccountInput
-    ? accountInputProposal(account.pendingAccountInput)?.disputeHanko?.proofNonce
-    : undefined;
+  const pendingNonce = pendingProof(account)?.proofNonce;
+  // An honest refusal is the next nonce after all that we signed, or one more when the peer had
+  // signed the first step of a settlement before our frame came.
+  const refusalStep = proof.nonce - Math.max(
+    Number(account.currentDisputeProofNonce ?? 0),
+    highestSignedNonce(pending, pendingNonce ?? 0),
+  );
   // RIGHT may lose any frame to LEFT at any time, so it can drop any. An honest
   // RIGHT refuses only openings, clock-priced and local credit-policy frames of LEFT.
   const localIsLeft = account.proofHeader.fromEntity.toLowerCase() === account.state.leftEntity.toLowerCase();
   if (
     (localIsLeft && !belowOwn && !clockRefusable && !creditRefusable && !opensOrder)
-    || hasSignedSettlement(account)
-    || proof.nonce !== Number(account.currentDisputeProofNonce ?? 0) + 1
+    || handsOverSettlement(account)
+    || refusalStep < 1
+    || refusalStep > 2
     || proof.proofBodyHash.toLowerCase()
       !== buildAccountProofBodyFromJurisdictions(jurisdictions, account).proofBodyHash.toLowerCase()
   ) return undefined;

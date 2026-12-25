@@ -80,7 +80,7 @@ import {
 import { restoreOwnProposalProofCursors, rewindLosingProposalProofCursors } from './frame/commit-transition';
 import { applySameHeightIncomingFrameRollback, refuseUnmatchedAck } from './incoming/collision';
 import { preflightIncomingAccountFrame } from './incoming/preflight';
-import { hasSignedSettlement, refuseStaleFrame, withdrawRefusedFrame } from './incoming/refused-frame';
+import { handsOverSettlement, refusalNonce, refuseStaleFrame, withdrawRefusedFrame } from './incoming/refused-frame';
 import { endedOpenings, openingWithoutRoom } from './opening-refusal';
 import {
   accountInputApplied,
@@ -399,22 +399,25 @@ const evaluateIncomingLocalCreditorPolicy = (
       nonce: Number(account.currentDisputeProofNonce ?? 0),
       proposerIsLeft: account.currentDisputeProofProposerIsLeft,
     }));
-  // RIGHT keeps its pending frame after signing a refusal at n+1. On
-  // redelivery LEFT must still outrank the original pending proposal.
-  const pendingProof = account.pendingAccountInput && accountInputProposal(account.pendingAccountInput)?.disputeHanko;
+  // RIGHT keeps its pending frame beside a refusal, so it can meet the refused frame again. Either
+  // the refusal is our last proof and LEFT outranks the frame that we signed before it, or we have
+  // signed our frame above the refusal: then the same refusal goes out again below that frame.
+  const ownProof = account.pendingAccountInput && accountInputProposal(account.pendingAccountInput)?.disputeHanko;
+  const answer = validatedCounterpartyDisputeHanko
+    && refusalNonce(account, receivedFrame, validatedCounterpartyDisputeHanko.nonce, proposerIsLeft);
   const repeatsRefusal = unprovenCollision
-    && pendingProof !== undefined
+    && ownProof !== undefined
     && validatedCounterpartyDisputeHanko !== undefined
-    && account.currentDisputeProofNonce === validatedCounterpartyDisputeHanko.nonce + 1
-    && account.currentDisputeProofProposerIsLeft === validatedCounterpartyDisputeHanko.proposerIsLeft
-    && beatsDisputeProof(validatedCounterpartyDisputeHanko, {
-      nonce: pendingProof.proofNonce,
-      proposerIsLeft: pendingProof.proposerIsLeft,
-    });
+    && answer !== undefined
+    && (ownProof.proofNonce > answer || (
+      account.currentDisputeProofNonce === answer
+      && account.currentDisputeProofProposerIsLeft === validatedCounterpartyDisputeHanko.proposerIsLeft
+      && beatsDisputeProof(validatedCounterpartyDisputeHanko, { nonce: ownProof.proofNonce, proposerIsLeft: ownProof.proposerIsLeft })
+    ));
   const canRefuseCreditFrame =
     (!unprovenCollision || repeatsRefusal)
     && account.currentHeight > 0
-    && !hasSignedSettlement(account)
+    && !handsOverSettlement(account)
     && validatedCounterpartyDisputeHanko !== undefined
     && !receivedFrame.accountTxs.some(tx => tx.type === 'settle_transition' && tx.data.kind === 'hanko')
     && !receivedFrame.accountTxs.some(isCrossJOpeningAccountTx);

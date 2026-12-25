@@ -163,6 +163,13 @@ pub(crate) fn is_settlement_hanko(tx: &AccountTx) -> bool {
         if optional_nonempty_string(fields, "kind") == Some("hanko"))
 }
 
+/// Whether that Hanko is the settlement itself, which the peer can submit.
+pub(crate) fn releases_settlement(tx: &AccountTx) -> bool {
+    is_settlement_hanko(tx)
+        && matches!(tx, AccountTx::SettleTransition { data: CanonicalValue::Object(fields) }
+            if field(fields, "settlementHash").is_some())
+}
+
 /// The settlement nonce of a Hanko transition for exactly this workspace.
 fn hanko_nonce_for(tx: &AccountTx, workspace: &WorkspaceView<'_>) -> Option<u64> {
     let AccountTx::SettleTransition {

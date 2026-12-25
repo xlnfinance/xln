@@ -23,7 +23,9 @@ use crate::consensus::signing::SigningIdentity;
 use crate::cross_j_route::OpeningRefusal;
 use crate::dispute::proof_body_hash;
 use crate::error::StateError;
-use crate::tx::handlers::settlement::{is_settlement_hanko, signed_settlement_tokens};
+use crate::tx::handlers::settlement::{
+    is_settlement_hanko, releases_settlement, signed_settlement_tokens,
+};
 use crate::{AccountTx, CounterpartyDispute, Side};
 
 use super::apply::{IncomingOutcome, ReceiverClock, rejected};
@@ -45,16 +47,68 @@ pub(super) fn committed_body(account: &AccountConsensus) -> Result<Option<[u8; 3
         .transpose()
 }
 
-/// A settlement Hanko in a frame or in the workspace reserves its nonce: with H
-/// signed above it the peer would settle and then dispute with the old balances.
-pub fn has_signed_settlement(account: &AccountConsensus) -> Result<bool, StateError> {
+fn settlement_in(
+    account: &AccountConsensus,
+    counts: fn(&AccountTx) -> bool,
+) -> Result<bool, StateError> {
     let in_frame = account
         .pending()
-        .is_some_and(|pending| pending.frame.txs.iter().any(is_settlement_hanko));
+        .is_some_and(|pending| pending.frame.txs.iter().any(counts));
     let in_workspace = signed_settlement_tokens(account.replica())
         .map_err(StateError::TransitionFailed)?
         .is_some();
     Ok(in_frame || in_workspace)
+}
+
+/// The Account is busy with a settlement: its Hanko is in our frame, or pinned in
+/// the workspace.
+pub fn has_signed_settlement(account: &AccountConsensus) -> Result<bool, StateError> {
+    settlement_in(account, is_settlement_hanko)
+}
+
+/// Once a side can hand over the settlement itself, H signed above it would let the
+/// peer settle and then dispute with the old balances. The first step is not that:
+/// it holds only the dispute proof for the time after, and nobody can settle with
+/// it. It never forbids a refusal.
+pub(super) fn hands_over_settlement(account: &AccountConsensus) -> Result<bool, StateError> {
+    settlement_in(account, releases_settlement)
+}
+
+/// The highest nonce that the proposer signed with this frame. The dispute proof in
+/// a settlement step is exactly one above the frame. It is counted, not read:
+/// nobody has checked a refused frame's content.
+fn highest_signed_nonce(txs: &[AccountTx], proof_nonce: u64) -> u64 {
+    proof_nonce + u64::from(txs.iter().any(is_settlement_hanko))
+}
+
+/// The nonce that refuses F. It depends on nothing that a repeat of F changes, so
+/// every repeat gets the same Hanko and repeats alone never raise a number.
+///
+/// Above F. A RIGHT frame may be older than RIGHT's own refusal: then above that one
+/// too. A late copy of a LEFT frame must not raise the nonce: LEFT may have signed
+/// its next frame already. A first settlement step that we signed before F came also
+/// has a dispute proof above F: then above that one. A step above F we signed after
+/// refusing F, and the peer still needs that first refusal below it.
+pub(super) fn refusal_nonce(
+    account: &AccountConsensus,
+    txs: &[AccountTx],
+    frame_nonce: u64,
+    proposer: Side,
+) -> u64 {
+    let stored = account
+        .counterparty_dispute()
+        .filter(|_| proposer == Side::Right)
+        .map_or(0, |proof| proof.nonce);
+    let own_frame = account
+        .pending()
+        .and_then(|pending| Some((pending, pending.proposal_dispute()?.nonce)))
+        .filter(|(_, nonce)| *nonce <= frame_nonce)
+        .map_or(0, |(pending, nonce)| {
+            highest_signed_nonce(&pending.frame.txs, nonce)
+        });
+    1 + highest_signed_nonce(txs, frame_nonce)
+        .max(stored)
+        .max(own_frame)
 }
 
 /// A bank refuses a savings deposit for its terms, not for its clock.
@@ -105,10 +159,11 @@ pub(super) fn refuse_stale_frame(
     identity: &SigningIdentity,
     proposer: Side,
     frame_proof: Option<&CounterpartyDispute>,
+    txs: &[AccountTx],
     reason: String,
 ) -> Result<IncomingOutcome, StateError> {
     // No signed state exists before H=1.
-    let refusable = account.current_height() > 0 && !has_signed_settlement(account)?;
+    let refusable = account.current_height() > 0 && !hands_over_settlement(account)?;
     let (Some(frame_proof), Some(body)) =
         (frame_proof.filter(|_| refusable), committed_body(account)?)
     else {
@@ -116,14 +171,7 @@ pub(super) fn refuse_stale_frame(
             "ACCOUNT_INPUT_FRAME_DEADLINE_INVALID:{reason}"
         )));
     };
-    // Above F. A RIGHT frame may be older than RIGHT's own refusal: then above that
-    // one too. A late copy of a LEFT frame must not raise the nonce: LEFT may have
-    // signed its next frame already.
-    let stored = account
-        .counterparty_dispute()
-        .filter(|_| proposer == Side::Right)
-        .map_or(0, |proof| proof.nonce);
-    let nonce = 1 + frame_proof.nonce.max(stored);
+    let nonce = refusal_nonce(account, txs, frame_proof.nonce, proposer);
     let parties = account.replica().state().identity();
     let draft = DisputeDraft::unsigned(parties, body, nonce, proposer == Side::Left);
     let (signature, hanko) = identity.sign_frame_with_raw(&draft.hash)?;
@@ -164,7 +212,7 @@ pub(super) fn refuse_opening(
     txs: &[AccountTx],
 ) -> Result<IncomingOutcome, StateError> {
     let text = reason.as_str().to_string();
-    let mut outcome = refuse_stale_frame(account, identity, proposer, frame_proof, text)?;
+    let mut outcome = refuse_stale_frame(account, identity, proposer, frame_proof, txs, text)?;
     if let IncomingOutcome::Refused { ended_openings, .. } = &mut outcome {
         *ended_openings = txs
             .iter()
@@ -204,6 +252,15 @@ pub(super) fn withdraw_refused_frame(
         .pending()
         .and_then(|pending| pending.proposal_dispute.as_ref())
         .map(|proof| proof.nonce);
+    // An honest refusal is the next nonce after all that we signed, or one more when
+    // the peer had signed the first step of a settlement before our frame came.
+    let highest = account
+        .dispute()
+        .map_or(0, |own| own.nonce)
+        .max(highest_signed_nonce(
+            &frame.txs,
+            pending_nonce.unwrap_or_default(),
+        ));
     // RIGHT may lose any frame to LEFT at any time, so it can drop any. An honest
     // RIGHT refuses only an opening, a clock-priced or a local credit-policy frame of LEFT.
     if (account.replica().owner_side() == Side::Left
@@ -211,8 +268,8 @@ pub(super) fn withdraw_refused_frame(
         && !clock_refusable
         && !credit_refusable
         && !opening)
-        || has_signed_settlement(account)?
-        || proof.nonce != account.dispute().map_or(0, |own| own.nonce) + 1
+        || hands_over_settlement(account)?
+        || !(highest + 1..=highest + 2).contains(&proof.nonce)
         || committed_body(account)? != Some(proof.proof_body_hash)
     {
         return Ok(None);

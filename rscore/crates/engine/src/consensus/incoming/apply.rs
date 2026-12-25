@@ -36,8 +36,8 @@ use super::deadline::{
 };
 pub use super::deadline::{HtlcEvidenceSecret, IncomingDeadlineViolation};
 use super::refused_frame::{
-    committed_body, has_signed_settlement, is_below_refusal, is_pending_below_own_proof,
-    refuse_opening, refuse_stale_frame, withdraw_refused_frame,
+    committed_body, hands_over_settlement, is_below_refusal, is_pending_below_own_proof,
+    refusal_nonce, refuse_opening, refuse_stale_frame, withdraw_refused_frame,
 };
 
 /// `MAX_ACCOUNT_FRAME_TXS` (core/account/consensus/frame/hash.ts), which is
@@ -907,7 +907,14 @@ pub fn apply_incoming_frame_after_precheck(
         return Ok(answer);
     }
     if let Some(reason) = stale {
-        return refuse_stale_frame(account, identity, proposer, dispute.as_ref(), reason);
+        return refuse_stale_frame(
+            account,
+            identity,
+            proposer,
+            dispute.as_ref(),
+            &frame.txs,
+            reason,
+        );
     }
 
     // The committed clock is the peer's — it is what they signed — but
@@ -1066,20 +1073,25 @@ pub fn apply_incoming_frame_after_precheck(
     // Only unsolicited credit-gated proposals trigger local creditor checks, and
     // colliding lower-or-equal-rank proposals must never elicit a refusal proof.
     if let Some(message) = credit_breach {
-        // RIGHT may have sent a refusal at n+1 while keeping its pending
-        // frame. Repeat that answer only if LEFT still outranks that frame.
+        // RIGHT keeps its pending frame beside a refusal, so it can meet the refused
+        // frame again. Either the refusal is our last proof and LEFT outranks the frame
+        // that we signed before it, or we have signed our frame above the refusal: then
+        // the same refusal goes out again below that frame.
         let repeats_refusal = unproven
             && dispute.as_ref().is_some_and(|proof| {
-                proof.nonce.checked_add(1) == Some(own_rank.0)
-                    && own_rank.1 == proof.proposer_is_left
-                    && account
-                        .pending()
-                        .and_then(|pending| pending.proposal_dispute())
-                        .is_some_and(|pending| proof.rank() > pending.rank())
+                let answer = refusal_nonce(account, &frame.txs, proof.nonce, proposer);
+                account
+                    .pending()
+                    .and_then(|pending| pending.proposal_dispute())
+                    .is_some_and(|pending| {
+                        pending.nonce > answer
+                            || (own_rank == (answer, proof.proposer_is_left)
+                                && proof.rank() > pending.rank())
+                    })
             });
         let can_refuse = (!unproven || repeats_refusal)
             && account.current_height() > 0
-            && !has_signed_settlement(account)?
+            && !hands_over_settlement(account)?
             && expected_proof_body_hash.is_some()
             && dispute.is_some()
             && !frame
@@ -1096,7 +1108,14 @@ pub fn apply_incoming_frame_after_precheck(
             ) {
                 return disputed(frame, frame_hanko, reason);
             }
-            return refuse_stale_frame(account, identity, proposer, dispute.as_ref(), message);
+            return refuse_stale_frame(
+                account,
+                identity,
+                proposer,
+                dispute.as_ref(),
+                &frame.txs,
+                message,
+            );
         }
         if let Some(reason) = requirement {
             return disputed(frame, frame_hanko, reason);
