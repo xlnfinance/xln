@@ -4,7 +4,7 @@ import { deriveDelta } from '@xln/core/account/utils';
 import { asTokenId } from '@xln/core/protocol/units';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { TokenCatalogEntry } from '../../runtime/token-meta';
-import type { AccountView } from '../../runtime/views';
+import type { AccountView, EntityCore } from '../../runtime/views';
 import { prepareDom } from '../../testing/dom';
 
 prepareDom();
@@ -35,8 +35,8 @@ const account = (requested: bigint, { at = NOW - 60_000, byLeft = true, refund =
     },
   } as unknown as AccountView;
 };
-const waitsOf = async (view: AccountView, now = NOW) =>
-  (await import('./waits')).accountWaits(view, catalog, now);
+const waitsOf = async (view: AccountView, core: EntityCore | null = null, now = NOW) =>
+  (await import('./waits')).accountWaits(view, core, catalog, now, undefined);
 
 test('a collateral request moves exactly its own amount and says what, from whom and since when', async () => {
   const { USD_UNIT } = await import('../rcpan/position');
@@ -55,6 +55,15 @@ test('without a request, or when its fee goes back, nothing moves', async () => 
 test('after the usual time the bar stands still and names since when', async () => {
   expect((await waitsOf(account(usdc(320), { at: NOW - 40 * 60_000 })))[0])
     .toMatchObject({ still: true, text: 'Not collateral yet: 320.00 USDC. H1 has not locked it since 13:30.' });
+});
+
+test('a dispute moves the whole bar with the words of the dispute window, and a closed one moves nothing', async () => {
+  const { disputeProgress } = await import('../account/dispute-progress');
+  const open = account(usdc(320), { dispute: 'active', doc: { activeDispute: { observedOnChain: true, startedByLeft: false, disputeTimeout: NOW / 1000 + 5400 } } });
+  const waits = await waitsOf(open);
+  expect(waits).toEqual([{ part: 'all', amount: 0n, still: false, text: disputeProgress(open, null, NOW, undefined)! }]);
+  expect(waits[0]!.text).toBe('Dispute open, started by H1 · 1 h 30 min left to answer, until 15:40');
+  expect(await waitsOf(account(usdc(320), { dispute: 'closed', doc: { status: 'disputed' } }))).toEqual([]);
 });
 
 test('the stripes lie on the awaited part only', async () => {

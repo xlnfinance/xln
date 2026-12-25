@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react';
+import type { JGasCheck } from '@xln/core/node/api/public/runtime-module';
+import { useChainRead } from '../../runtime/hooks';
 import { formatMoment } from '../../runtime/format';
 import { getTokenMeta, type TokenCatalogEntry } from '../../runtime/token-meta';
-import type { AccountView } from '../../runtime/views';
+import type { AccountView, EntityCore } from '../../runtime/views';
+import { awaitedEnd, disputeProgress } from '../account/dispute-progress';
 import { tokenMoney } from '../home/money';
 import { usdWeight } from '../rcpan/position';
 
@@ -40,16 +43,22 @@ function collateralWaits({ doc: { state }, isLeft, label }: AccountView, now: nu
   });
 }
 
-/** Everything that an Account waits for. A dispute stops all of it. */
-export const accountWaits = (account: AccountView, catalog: readonly TokenCatalogEntry[], now: number): Wait[] =>
-  account.disputed ? [] : collateralWaits(account, now, catalog);
+/** Everything that an Account waits for. A dispute stops all the rest, so it stands alone. */
+export function accountWaits(
+  account: AccountView, core: EntityCore | null | undefined, catalog: readonly TokenCatalogEntry[], now: number, awaited: Parameters<typeof disputeProgress>[3],
+): Wait[] {
+  if (account.dispute === 'closed') return [];
+  const dispute = disputeProgress(account, core, now, awaited);
+  return dispute === null ? collateralWaits(account, now, catalog) : [{ part: 'all', amount: 0n, text: dispute, still: false }];
+}
 
 /** How often the time that is left is counted again. The clock changes only words and the end of a usual time. */
 const TICK_MS = 15_000;
 
-export function useAccountWaits(account: AccountView, catalog: readonly TokenCatalogEntry[]): Wait[] {
+export function useAccountWaits(account: AccountView, entityId: string, core: EntityCore | null | undefined, catalog: readonly TokenCatalogEntry[]): Wait[] {
+  const gas = useChainRead<JGasCheck>('j-gas', account.dispute === 'active' ? entityId : null).data;
   const [, tick] = useState(0);
-  const waits = accountWaits(account, catalog, Date.now());
+  const waits = accountWaits(account, core, catalog, Date.now(), awaitedEnd(gas, account));
   const running = waits.length > 0;
   useEffect(() => {
     if (!running) return;

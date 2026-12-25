@@ -4,7 +4,7 @@ import { walletLendingBalance } from '../../runtime/financial/lending-balance';
 import { claimsUsd, isUsdStable, usdOf } from '../../runtime/financial/prices';
 import { useApp } from '../../runtime/store';
 import { getTokenMeta, type TokenCatalogEntry } from '../../runtime/token-meta';
-import type { AccountView, WalletView } from '../../runtime/views';
+import type { AccountView, EntityCore, WalletView } from '../../runtime/views';
 import { Icon } from '../Icons';
 import { letOwe, manageHref } from '../account/manage-parts';
 import { Identicon } from '../Identicon';
@@ -76,13 +76,13 @@ function TokenRows({ wallet, account, rows, catalog, waits }: {
 type Owner = Pick<WalletView, 'entityId' | 'signerId' | 'jurisdiction'>;
 
 /** Another network brings its own tokens, and `enter` makes its Entity the active one before a link opens its page. */
-export function AccountCard({ wallet, account, sums, shows, elsewhere }: {
-  wallet: Owner; account: AccountView; sums: boolean; shows: (tokenId: number) => boolean;
+export function AccountCard({ wallet, core, account, sums, shows, elsewhere }: {
+  wallet: Owner; core: EntityCore | null | undefined; account: AccountView; sums: boolean; shows: (tokenId: number) => boolean;
   elsewhere?: { catalog: readonly TokenCatalogEntry[]; enter: () => void };
 }) {
   const active = useApp(s => s.tokenCatalog);
   const catalog = elsewhere?.catalog ?? active;
-  const waits = useAccountWaits(account, catalog);
+  const waits = useAccountWaits(account, wallet.entityId, core, catalog);
   const claims = walletLendingBalance({ accounts: [account] });
   const saved = claimsUsd([...claims].filter(([, amount]) => amount > 0n), catalog);
   const borrowed = claimsUsd([...claims].filter(([, amount]) => amount < 0n), catalog);

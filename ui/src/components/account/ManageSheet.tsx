@@ -93,7 +93,7 @@ export function ManageSheet({ account, wallet, part, onPart, startTokenId, onPre
     'load-testing': '',
   };
   const gas = useChainRead<JGasCheck>('j-gas', dispute === 'active' ? wallet.entityId : null).data;
-  const progress = disputeProgress(account, wallet, Date.now(), awaitedEnd(gas, account));
+  const progress = disputeProgress(account, wallet.frame?.activeEntity?.core, Date.now(), awaitedEnd(gas, account));
   const loadTestable = account.isHub && proMode && loadTestAllowed(account.doc);
   const parts = [...manageParts(account), ...(loadTestable ? [{ id: 'load-testing' as const, label: 'Load testing' }] : [])];
   const shut = (id: ManageTab): boolean =>

@@ -56,7 +56,7 @@ export function NetworkAccounts({ wallet, network, showZero }: { wallet: WalletV
       <div className="hold-card">
         {accounts.map(account => (
           <AccountCard
-            key={account.counterpartyId} wallet={{ entityId, signerId, jurisdiction: name }} account={account} sums={sums} shows={() => showZero}
+            key={account.counterpartyId} wallet={{ entityId, signerId, jurisdiction: name }} core={core} account={account} sums={sums} shows={() => showZero}
             elsewhere={{ catalog: tokens.catalog, enter: () => switchTo(entityId) }}
           />
         ))}

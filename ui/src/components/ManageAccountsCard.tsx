@@ -136,7 +136,7 @@ export function ManageAccountsCard({ wallet }: { wallet: WalletView }) {
 				<div className="hold-card">
 					{visible.map(account => (
 						<div key={account.counterpartyId} data-testid="manage-account-row">
-							<AccountCard wallet={wallet} account={account} sums shows={() => false} />
+							<AccountCard wallet={wallet} core={wallet.frame?.activeEntity?.core} account={account} sums shows={() => false} />
 						</div>
 					))}
 				</div>

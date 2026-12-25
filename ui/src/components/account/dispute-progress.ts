@@ -1,7 +1,7 @@
 import type { JGasCheck } from '@xln/core/node/api/public/runtime-module';
 import { disputeView, finalizeWaitsUntil } from '../../runtime/financial/manage';
 import { formatMoment } from '../../runtime/format';
-import type { AccountView, WalletView } from '../../runtime/views';
+import type { AccountView, EntityCore } from '../../runtime/views';
 
 type Awaited = JGasCheck['awaitedEnds'][number];
 
@@ -18,9 +18,8 @@ const timeLeft = (ms: number): string => {
   return days > 0 ? `${days} d ${hours} h` : hours > 0 ? `${hours} h ${minutes % 60} min` : `${minutes} min`;
 };
 
-/** How far the dispute of this Account is, or null while there is none. Security and Manage say the same words. */
-export function disputeProgress(account: AccountView, wallet: WalletView, now: number, awaited: Awaited | undefined): string | null {
-  const core = wallet.frame?.activeEntity?.core;
+/** How far the dispute of this Account is, or null while there is none. Security, Manage and the bars say the same words. */
+export function disputeProgress(account: AccountView, core: EntityCore | null | undefined, now: number, awaited: Awaited | undefined): string | null {
   const { phase, startedByUs, timeout, finalizeQueued } = disputeView(account.doc, account.isLeft, core?.jBatchState?.batch ?? null);
   if (phase === 'none') return null;
   if (phase === 'closed') return 'Closed for good after a dispute.';

@@ -31,7 +31,7 @@ export function AccountRuler({ wallet, account, active, empty, preview, onQuickA
   const { depositoryAddress, chainId } = account.doc.state.domain;
   const catalog = catalogForDepository(external, metadata, depositoryAddress, chainId);
   const snapshot = account.doc.creditorPolicy;
-  const waits = useAccountWaits(account, catalog);
+  const waits = useAccountWaits(account, wallet.entityId, wallet.frame?.activeEntity?.core, catalog);
   const policy =
     snapshot?.entityId === wallet.entityId && snapshot.counterpartyId === account.counterpartyId ? snapshot : null;
   const bounded = policy && policy.status !== 'unconfigured';

@@ -99,7 +99,7 @@ export function Holdings({ wallet, showZero, onOpenAccount }: { wallet: WalletVi
       <Group id="accounts" title="Accounts" sum={places.accounts ? accountsUsd : null} legend={legend === 'accounts'}>
         <div className="hold-card">
           {wallet.accounts.map(account => (
-            <AccountCard key={account.counterpartyId} wallet={wallet} account={account} sums={places.accounts} shows={shows} />
+            <AccountCard key={account.counterpartyId} wallet={wallet} core={wallet.frame?.activeEntity?.core} account={account} sums={places.accounts} shows={shows} />
           ))}
           <button type="button" className="hold-add" onClick={onOpenAccount} data-testid="home-open-account">
             <Icon name="plus" size={16} />Open an Account

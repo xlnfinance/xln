@@ -33,7 +33,7 @@ function AccountRow({ account, wallet, gas, now, onOpen, onCover }: {
   const commandReady = useApp(s => s.commandReady);
   const syncing = useApp(s => s.commandReadyReason === 'j-catchup');
   const safety = accountSafety(account);
-  const running = disputeProgress(account, wallet, now, awaitedEnd(gas, account));
+  const running = disputeProgress(account, wallet.frame?.activeEntity?.core, now, awaitedEnd(gas, account));
   // Only a hub names a fee and locks money when it is asked.
   const coverable = account.isHub && running === null && safety.riskUsd > 0;
   const coin = nativeGasAsset(wallet.frame?.activeEntity?.core?.config.jurisdiction?.chainId);

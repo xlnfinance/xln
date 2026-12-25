@@ -32,7 +32,7 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 	const gas = useChainRead<JGasCheck>('j-gas', dispute.phase === 'active' ? wallet.entityId : null).data;
 	const awaited = awaitedEnd(gas, account);
 	const now = Date.now();
-	const progress = disputeProgress(account, wallet, now, awaited);
+	const progress = disputeProgress(account, core, now, awaited);
 	const send = (txs: Parameters<typeof sendEntityTxs>[2]) => sendEntityTxs(wallet.entityId, wallet.signerId, txs);
 	const run = async (label: string, work: () => Promise<void>) => {
 		setBusy(true);
