@@ -35,10 +35,10 @@ pub(crate) mod settlement_rejection;
 #[path = "tests/cross_j_lifecycle_fixture.rs"]
 pub(crate) mod cross_j_lifecycle_fixture;
 
-#[path = "tests/cross_j_pairs.rs"]
-pub(crate) mod cross_j_pairs;
 #[path = "tests/cross_j_mesh.rs"]
 mod cross_j_mesh;
+#[path = "tests/cross_j_pairs.rs"]
+pub(crate) mod cross_j_pairs;
 
 #[path = "tests/inbound_reject_eviction.rs"]
 mod inbound_reject_eviction;
