@@ -24,8 +24,8 @@ const executableDrafts = packet => {
     return { drafts: [packet], pendingListings: 0 };
   }
   if (!Array.isArray(drafts)) throw new Error('EVM_DRAFT_SCOPE_INVALID');
-  if (scope === 'first_three_evm_creates' && drafts.length === 3 && listings === undefined) return { drafts, pendingListings: 0 };
-  if (scope !== 'evm_stack_and_binding' || ![8, 9].includes(drafts.length) || !Array.isArray(listings) ||
+  if (scope === 'first_four_evm_creates' && drafts.length === 4 && listings === undefined) return { drafts, pendingListings: 0 };
+  if (scope !== 'evm_stack_and_binding' || ![9, 10].includes(drafts.length) || !Array.isArray(listings) ||
       !listings.length || !listings.every(entry => entry.status === 'foundation_hanko_required')) {
     throw new Error('EVM_DRAFT_SCOPE_INVALID');
   }

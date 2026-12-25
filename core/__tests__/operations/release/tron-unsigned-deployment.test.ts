@@ -168,7 +168,7 @@ describe('native graph operator CLI', () => {
     const input = { ...publicInput, board };
     const packet = prepareViaCli(input);
     expect(prepareViaCli(input)).toEqual(packet);
-    expect(packet.scope).toBe('seven_unsigned_native_creates');
+    expect(packet.scope).toBe('eight_unsigned_native_creates');
     expect(packet.inputSha256).toBe(ethers.sha256(ethers.toUtf8Bytes(safeStringify(input))).slice(2));
     expect(packet.network).toBe('tron-nile');
     expect(packet.chainId).toBe(3448148188);

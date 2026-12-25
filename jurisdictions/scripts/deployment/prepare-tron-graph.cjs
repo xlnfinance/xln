@@ -55,7 +55,7 @@ const prepareTronGraph = async (chain, input, { createTronStack, prepareTronCont
   };
   const graph = await createTronStack(build, owner.base58, genesisBoard);
   return {
-    scope: 'seven_unsigned_native_creates', network: chain.id, chainId: chain.chainId,
+    scope: 'eight_unsigned_native_creates', network: chain.id, chainId: chain.chainId,
     referenceBlock: native, blockHeader, resources, deployer: owner,
     genesis: { foundationRecipient: owner, board, boardHash: ethers.keccak256(genesisBoard) },
     drafts: Object.values(graph),
