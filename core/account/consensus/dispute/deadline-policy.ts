@@ -300,6 +300,7 @@ const inspectClockPricedTx = (
   if (tx.type === 'lending_disburse' && context.entityTimestamp >= tx.data.expiresAt) {
     return rejectedDeadline(
       `LENDING_BORROW_AUTHORIZATION_EXPIRED_AT_RECEIVER: receiver=${context.entityTimestamp} expiresAt=${tx.data.expiresAt}`,
+      'stale',
     );
   }
   return undefined;

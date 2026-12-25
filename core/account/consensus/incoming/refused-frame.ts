@@ -305,12 +305,13 @@ export const withdrawRefusedFrame = (
   } else if (
     clockRefusable
     && !belowOwn
-    && pending.accountTxs.some(isClockCreditRefusableAccountTx)
+    && pending.accountTxs.some(tx => isClockCreditRefusableAccountTx(tx) || tx.type === 'lending_disburse')
     && (pendingNonce === undefined || proof.nonce > pendingNonce)
   ) {
     if (retriedAfterRefusal) return evictPeerRefusedFrame(account, events);
     // First refusal may be clock skew; persist the proof hash so a second
-    // refusal after re-signing evicts request_collateral instead of looping.
+    // refusal after re-signing evicts request_collateral / lending_fund /
+    // lending_disburse instead of looping (W1-23 LEND-1).
     account.lastRollbackFrameHash = proof.hash;
   }
   rollbackPendingFrame(account, events);
