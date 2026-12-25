@@ -266,18 +266,18 @@ export const computeEntityProfileDescriptorHash = (descriptor: EntityProfileDesc
   keccakBytesHash(encodeCanonicalConsensusBytes(descriptor));
 
 /**
- * The descriptor walks every Account; the hub rebuilt it four times per
- * R-frame (before/after apply, dispatch witness check, gossip). Committed
- * Account maps are immutable, so the hash is memoized by the exact inputs the
- * descriptor reads; a live candidate map is never cached.
+ * The descriptor walks every Account. Of all committed states only the current one of an Entity is asked for again: at
+ * dispatch and by its next frame. So the memo holds one per Entity and lets go of the Accounts that a frame replaced.
+ * Committed Account maps are immutable, so the exact inputs the descriptor reads prove the hash; a live candidate map
+ * is never cached.
  */
 type ProfileHashMemo = { accounts: unknown; profile: unknown; hubConfig: unknown; config: unknown; key: unknown; hash: string };
-const profileHashMemos = new RecencyMemo<EntityState, ProfileHashMemo>(256);
+const profileHashMemos = new RecencyMemo<string, ProfileHashMemo>(256);
 
 export const computeEntityProfileHash = (state: EntityState): string => {
   const accounts = state.accounts;
   const cacheable = accounts instanceof PersistentEntityAccountMap;
-  const memo = cacheable ? profileHashMemos.get(state) : undefined;
+  const memo = cacheable ? profileHashMemos.get(state.entityId) : undefined;
   if (
     memo &&
     memo.accounts === accounts &&
@@ -288,7 +288,7 @@ export const computeEntityProfileHash = (state: EntityState): string => {
   ) return memo.hash;
   const hash = computeEntityProfileDescriptorHash(buildEntityProfileDescriptor(state));
   if (cacheable) {
-    profileHashMemos.set(state, {
+    profileHashMemos.set(state.entityId, {
       accounts,
       profile: state.profile,
       hubConfig: state.hubRebalanceConfig,
