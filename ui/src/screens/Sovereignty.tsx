@@ -35,7 +35,9 @@ export function Sovereignty() {
 		if (!desktop?.getRecoveryStatus) return;
 		try {
 			setDesktopStatus(await desktop.getRecoveryStatus());
-		} catch {}
+		} catch (error) {
+			useApp.getState().toast(error instanceof Error ? error.message : 'Could not read desktop backup status', 'danger');
+		}
 	}, [desktop]);
 	useEffect(() => {
 		void refreshDesktopBackup();
