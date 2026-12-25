@@ -2,6 +2,7 @@ import { once } from 'node:events';
 import { scheduler } from 'node:timers/promises';
 import { errorMessage } from '../../../../support/boundary-guards';
 import { createStructuredLogger } from '../../../../support/logger';
+import { SHUTDOWN_HARD_DEADLINE_MS } from '../../../../support/process/parent-watch';
 import { hasManagedChildExited, stopManagedChild, type ManagedChild } from '../../bootstrap/custody-bootstrap';
 import type { CustodySupportState } from '../../orchestrator-types';
 import { decideChildFailure, selectChildFailureReason, type ChildFailureHistory } from '../child-recovery-policy';
@@ -10,6 +11,15 @@ const meshLog = createStructuredLogger('mesh.orchestrator');
 
 /** The pause between starts once the same failure keeps coming back. Health stays red all that time. */
 const REPEATED_FAILURE_PAUSE_MS = 60_000;
+
+/**
+ * 21 s: both processes end themselves 20 s after SIGTERM and say so in the log. The second on top lets that happen
+ * before SIGKILL, which would cut a last checkpoint without a word.
+ * The whole stop still fits into the 60 s of pm2 (scripts/deployment/deploy-platform.sh), because the exchange stops
+ * next to the hubs: HTTP drain 5 s + quiesce 5 s + pause 0.15 s + the longer of a hub (20 s + 20 s after SIGKILL)
+ * and the exchange (21 s + 5 s after SIGKILL) = about 50 s.
+ */
+const EXCHANGE_STOP_MS = SHUTDOWN_HARD_DEADLINE_MS + 1_000;
 
 type CustodyFailure = { name: string; code: number | null; signal: NodeJS.Signals | null; reason: string };
 
@@ -48,7 +58,7 @@ export const createCustodySupervisor = (onRestarted: () => void) => {
     let counts: ChildFailureHistory = {};
     // A child that did not end keeps its ports and its database, so the next start waits until it is gone.
     const stopChildren = async (): Promise<void> => {
-      await Promise.all(children.map(child => stopManagedChild(child)));
+      await Promise.all(children.map(child => stopManagedChild(child, { terminateTimeoutMs: EXCHANGE_STOP_MS })));
       children = [];
     };
     for (let attempt = 1; !signal.aborted; attempt += 1) {

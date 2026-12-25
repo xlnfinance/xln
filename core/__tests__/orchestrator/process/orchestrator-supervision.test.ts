@@ -310,8 +310,9 @@ test('a reset ends without a market maker that stands still or is down, but not 
 });
 
 /** The two processes of the exchange. SIGUSR2 ends one the way a halted Runtime ends. */
-const startExchangeChildren = async (): Promise<CustodySupportState> => {
+const startExchangeChildren = async (onStop = ''): Promise<CustodySupportState> => {
   const code = [
+    onStop,
     "process.on('SIGUSR2', () => { console.error('[ERROR][runtime] loop.error {}'); process.exit(1); });",
     'setInterval(() => {}, 1_000);',
     "console.log('ready');",
@@ -350,6 +351,18 @@ test('an exchange whose daemon dies is started again as a whole, also when the n
   expect(supervisor.support()).toBeNull();
   expect([second.daemonChild, second.custodyChild].map(hasManagedChildExited)).toEqual([true, true]);
   expect(attempts).toBe(3);
+}, 20_000);
+
+test('an exchange that needs longer than five seconds for its last checkpoint is not killed', async () => {
+  const supervisor = createCustodySupervisor(() => {});
+  let started: CustodySupportState | null = null;
+  await supervisor.start(async () => {
+    started = await startExchangeChildren("process.on('SIGTERM', () => setTimeout(() => process.exit(0), 5_500));");
+    return started;
+  });
+  await supervisor.stop();
+  const { daemonChild, custodyChild } = started!;
+  expect([daemonChild, custodyChild].map(({ proc }) => [proc.exitCode, proc.signalCode])).toEqual([[0, null], [0, null]]);
 }, 20_000);
 
 test('an exchange that never starts neither fails the start of the hubs nor delays their stop', async () => {
