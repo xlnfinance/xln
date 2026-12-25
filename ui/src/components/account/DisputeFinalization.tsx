@@ -1,3 +1,5 @@
+import type { JGasCheck } from '@xln/core/node/api/public/runtime-module';
+import { ErrorText } from '../ErrorText';
 import { PAYOUT_RULE } from './payout-rule';
 import { formatMoment } from '../../runtime/format';
 import type { DisputeView } from '../../runtime/financial/manage';
@@ -6,6 +8,8 @@ type Props = {
   dispute: Pick<DisputeView, 'timeout' | 'finalizeQueued'>;
   /** Unix milliseconds until which the contract refuses our finalization, once the challenge window is over. */
   waitsUntil: number | null;
+  /** The end waits for the result of a swap that this dispute pays. */
+  awaited: JGasCheck['awaitedEnds'][number] | undefined;
   finalizationReady: boolean;
   commandReady: boolean;
   commandReadyReason: string | null;
@@ -13,7 +17,7 @@ type Props = {
   onFinalize: () => void;
 };
 
-export function DisputeFinalization({ dispute, waitsUntil, finalizationReady, commandReady, commandReadyReason, busy, onFinalize }: Props) {
+export function DisputeFinalization({ dispute, waitsUntil, awaited, finalizationReady, commandReady, commandReadyReason, busy, onFinalize }: Props) {
   const label = dispute.finalizeQueued ? 'Already in your batch' : !commandReady ? 'The wallet is paused'
     : waitsUntil !== null ? 'The contract waits longer' : !finalizationReady ? 'The time to answer is running' : busy ? 'Sending…' : 'End the dispute';
   return <>
@@ -23,6 +27,10 @@ export function DisputeFinalization({ dispute, waitsUntil, finalizationReady, co
       locked payment or swap may still be claimed. You can end it from{' '}
       {formatMoment(waitsUntil)}. Your money stays safe in the contract until then.
     </p>}
+    {awaited && <div className="note" role="status" data-testid="dispute-awaits-swap">
+      <ErrorText message={awaited.message} />
+      {awaited.unread ? <ErrorText message={awaited.unread} /> : null}
+    </div>}
     <p className="note">
       {commandReady
         ? 'Keep this wallet open and online, with money for the network fee, so that it can end the dispute by itself after that.'

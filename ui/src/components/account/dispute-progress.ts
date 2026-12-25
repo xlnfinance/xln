@@ -12,7 +12,7 @@ const timeLeft = (ms: number): string => {
 };
 
 /** How far the dispute of this Account is, or null while there is none. Security and Manage say the same words. */
-export function disputeProgress(account: AccountView, wallet: WalletView, now: number): string | null {
+export function disputeProgress(account: AccountView, wallet: WalletView, now: number, awaitsSwap = false): string | null {
   const core = wallet.frame?.activeEntity?.core;
   const { phase, startedByUs, timeout, finalizeQueued } = disputeView(account.doc, account.isLeft, core?.jBatchState?.batch ?? null);
   if (phase === 'none') return null;
@@ -26,6 +26,7 @@ export function disputeProgress(account: AccountView, wallet: WalletView, now: n
   const waitsUntil = finalizeWaitsUntil(core, account.counterpartyId, timeout);
   const next = finalizeQueued ? 'its end waits in your batch'
     : waitsUntil !== null ? `the contract waits until ${formatMoment(waitsUntil)}`
+    : awaitsSwap ? 'its end waits for the result of a swap'
     : Number(core?.timestamp ?? 0) >= deadline ? 'you can end it now' : null;
   return [opened, 'the time to answer is over', next].filter(Boolean).join(' · ');
 }

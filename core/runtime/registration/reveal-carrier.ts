@@ -44,6 +44,7 @@ import type { RuntimeReplica } from '../types';
  * - After it the answer is yes until one look found the fill final: a final Source block of that time shows no higher
  *   ratio than a final Target block. That is a fact about every window before that Source block and never taken back. A
  *   later raise pays the hub nothing there, and a slot never falls (HashLadderRegistry.registerReveal).
+ * - An end that waits says so on its dispute (`listAwaitedEnds`), also when no batch holds it yet, and why the last look failed.
  * - No news is no permission: neither a chain that cannot be read, nor a new process, nor a wake that does not name the end.
  * - Every door asks it: the wake (`listHeldEnds`), the person and the board (`assertEndMayBeAsked`), and every
  *   signature and broadcast (`findAwaitedReveal`). Two ends can still reach a batch and hold it: one that a wake
@@ -53,17 +54,20 @@ import type { RuntimeReplica } from '../types';
  * - SEND ON ANY EVIDENCE, SETTLE ONLY ON FINAL EVIDENCE. A copy that was not needed costs a fee. An end that goes too
  *   early costs the fill. One address can stand for several nodes and one of them can be behind, so any two reads of
  *   one look may come from different nodes. What each may decide:
- *     final height               where to read, and nothing else
+ *     final height               where to read, and which raises are final: that of a copy (settling), and on
+ *                                EVM that of the last transaction (sending)
  *     final ratio, its time      settling. One block: EVM is asked for it by height, TRON names it in the answer (measured on
  *                                java-tron 4.8.2.1), and its hash is checked. Strictly after the window, so a name that is
  *                                one block ahead of the answer does no harm
  *     block of the final copy    settling. The same block, or on TRON the look tries again
- *     newest ratio               sending, and nothing else
+ *     newest Source ratio        sending: what to copy
+ *     newest Target ratio        sending: whether anything is missing there
+ *     the last transaction       sending: whether it may still bring the copy
  *     block of the newest raise  a hint where its proof is. Another node may have named an older or a newer raise
  *     proof                      sending, if it is of exactly the ratio that was read, else all blocks are searched for that
  *                                one. A slot rises to a ratio once, so a refused proof settles only the raise that also
  *                                stands in the final block
- *   Neither decision takes the other away. The settling reads go first, and each has the time limit of its client.
+ *   Neither decision takes the other away. The settling reads go first, and each read has a time limit.
  * - A route without a hub never enters a State (`route-shape.ts`). Rust holds every end of such an Entity, and here the
  *   look at it throws.
  * - A look needs no key. Only the copy does. One process does not pay again for a copy that may still
@@ -81,17 +85,21 @@ export type RevealCarrier = {
   sent: Map<string, string>;
   /** For which Source windows nothing is missing on Target: all that ended before this second, by the key of the slot. */
   settled: Map<string, number>;
+  /** Why the last look could not read a final block, by the key of the slot. The person can choose another node. */
+  unread: Map<string, string>;
 };
 
 const SCAN_MS = 5_000;
 const RETRY_MS = 30_000;
+/** The same as `RPC_TIMEOUT` in Rust. The client itself would wait five minutes for a node that never answers. */
+const READ_MS = 10_000;
 const REVEALED = 'HashLadderRevealRegistered';
 const DEPOSITORY = Depository__factory.createInterface();
 
 const carrierLog = createStructuredLogger('runtime.reveal-carrier');
 
 const carrierOf = (env: RuntimeReplica): RevealCarrier =>
-  (ensureRuntimeInfrastructure(env).revealCarrier ??= { pauses: new Map(), busy: new Set(), failures: new Map(), sent: new Map(), settled: new Map() });
+  (ensureRuntimeInfrastructure(env).revealCarrier ??= { pauses: new Map(), busy: new Set(), failures: new Map(), sent: new Map(), settled: new Map(), unread: new Map() });
 
 type DueSlot = Readonly<{
   fullHash: string;
@@ -158,16 +166,26 @@ const listDueSlots = (env: RuntimeReplica, nowSeconds: number): ReadonlyMap<stri
 const listAwaited = (env: RuntimeReplica, replica: EntityReplica, nowMs: number): OpenClaim[] =>
   listOpenClaims(replica).filter(claim => awaitsFill(env, claim, unixMsToUnixSFloor(toUnixMs(nowMs))));
 
-/** The dispute deadlines at which this Entity must not ask for the end yet. In the in-process chain of the simulator nothing carries. */
-export const listHeldEnds = (env: RuntimeReplica, replica: EntityReplica, nowMs: number): ReadonlySet<string> => {
-  const awaited = listAwaited(env, replica, nowMs);
-  const jurisdiction = getJurisdictionConfigName(replica.state.config.jurisdiction);
-  if (awaited.length === 0 || !jurisdiction || getLiveJAdapter(env, jurisdiction)?.mode === 'browservm') return new Set();
-  return new Set(awaited.map(({ route }) => `dispute-deadline:${route.target.entityId.toLowerCase()}`));
-};
-
 const awaitsOwnReveal = ({ orderId, source, target }: CrossJurisdictionSwapRoute): string =>
   `DISPUTE_FINALIZATION_AWAITING_OWN_REVEAL:${orderId}:hub=${target.entityId}:from=${source.jurisdiction}`;
+
+/** An end that has to wait. `unread` is there if the last look could not read a final block. */
+export type AwaitedEnd = { hubId: string; message: string; unread?: string };
+
+/** The ends that this Entity must not ask for yet. In the in-process chain of the simulator nothing carries. */
+export const listAwaitedEnds = (env: RuntimeReplica, replica: EntityReplica, nowMs = getWallClockMs()): AwaitedEnd[] => {
+  const awaited = listAwaited(env, replica, nowMs);
+  const jurisdiction = getJurisdictionConfigName(replica.state.config.jurisdiction);
+  if (awaited.length === 0 || !jurisdiction || getLiveJAdapter(env, jurisdiction)?.mode === 'browservm') return [];
+  return awaited.map(({ route, targetPull }) => {
+    const unread = carrierOf(env).unread.get(slotKey(route, targetPull));
+    return { hubId: route.target.entityId.toLowerCase(), message: awaitsOwnReveal(route), ...(unread === undefined ? {} : { unread }) };
+  });
+};
+
+/** The dispute deadlines at which this Entity must not ask for the end yet. */
+export const listHeldEnds = (env: RuntimeReplica, replica: EntityReplica, nowMs: number): ReadonlySet<string> =>
+  new Set(listAwaitedEnds(env, replica, nowMs).map(({ hubId }) => `dispute-deadline:${hubId}`));
 
 /** The disputes that a request ends. On a board the person proposes it, and the others only approve what was final by then. */
 const listAskedEnds = (tx: EntityTx): string[] => {
@@ -184,10 +202,8 @@ export const assertEndMayBeAsked = (
   if (ends.length === 0) return;
   for (const replica of env.state.eReplicas.values()) {
     if (replica.entityId.toLowerCase() !== entityId.toLowerCase()) continue;
-    const held = listHeldEnds(env, replica, nowMs);
-    const hub = ends.find(end => held.has(`dispute-deadline:${end}`));
-    const claim = listAwaited(env, replica, nowMs).find(({ route }) => route.target.entityId.toLowerCase() === hub);
-    if (claim) throw new Error(awaitsOwnReveal(claim.route));
+    const awaited = listAwaitedEnds(env, replica, nowMs).find(({ hubId }) => ends.includes(hubId));
+    if (awaited) throw new Error(awaited.message);
   }
 };
 
@@ -233,13 +249,25 @@ const requireLiveStack = (env: RuntimeReplica, stackId: string): JAdapter => {
   return live.adapter;
 };
 
+const inTime = async <T>(read: Promise<T>): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`REVEAL_CARRIER_NO_ANSWER_IN_TIME:${READ_MS}`)), READ_MS);
+  });
+  try {
+    return await Promise.race([read, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
 type Raise = CrossJurisdictionRevealWitness & { block: number };
 
 /** The proof of exactly this ratio. The slot does not keep it, but the event of the raise does. `hint` can be the block of another raise. */
 const readRaise = async ({ addresses, provider }: JAdapter, ladderHash: string, ratio: number, hint: number): Promise<Raise> => {
   const topics = DEPOSITORY.encodeFilterTopics(REVEALED, [ladderHash]);
   for (const [fromBlock, toBlock] of [[hint, hint], [0, 'latest']] as const) {
-    for (const log of await provider.getLogs({ address: addresses.depository, topics, fromBlock, toBlock })) {
+    for (const log of await inTime(provider.getLogs({ address: addresses.depository, topics, fromBlock, toBlock }))) {
       const parsed = parseKnownDepositoryLog(log);
       const event = parsed && normalizeJurisdictionEvent({
         type: parsed.name, data: extractCanonicalDepositoryEventArgs(parsed),
@@ -255,7 +283,7 @@ const readRaise = async ({ addresses, provider }: JAdapter, ladderHash: string, 
 /** On TRON the adapter answers with the solid head of the solidity node, and takes no depth (`rpc-chain-io.ts`, `rpc-finality.ts`). */
 const readFinalHeight = async (adapter: JAdapter): Promise<number> => {
   if (!adapter.getCurrentBlockNumber || !adapter.getFinalityDepth) throw new Error('REVEAL_CARRIER_FINALITY_UNKNOWN');
-  return await adapter.getCurrentBlockNumber() - adapter.getFinalityDepth();
+  return await inTime(adapter.getCurrentBlockNumber()) - adapter.getFinalityDepth();
 };
 
 /** The highest ratio, and what another read says about the block of its raise. On TRON also the block that both answers name, if it is one. */
@@ -264,8 +292,8 @@ type Slot = { ratio: number; block: number; refBlock?: string | undefined };
 /** EVM answers from this block. TRON takes none and answers from the last solid block of that node. */
 const readSlot = async (adapter: JAdapter, ladderHash: string, blockTag: number | 'latest'): Promise<Slot> => {
   if (adapter.readSolidRevealSlot) return adapter.readSolidRevealSlot(ladderHash);
-  const ratio = Number(await adapter.depository.hashLadderReveals(ladderHash, ethers.MaxUint256, { blockTag }));
-  return { ratio, block: Number(await adapter.depository.hashLadderRevealBlock(ladderHash, { blockTag })) };
+  const ratio = Number(await inTime(adapter.depository.hashLadderReveals(ladderHash, ethers.MaxUint256, { blockTag })));
+  return { ratio, block: Number(await inTime(adapter.depository.hashLadderRevealBlock(ladderHash, { blockTag }))) };
 };
 
 /** TRON names a block by the last two bytes of its height and eight bytes of its hash. */
@@ -282,12 +310,12 @@ const readFinalSlot = async (adapter: JAdapter, ladderHash: string): Promise<Fin
   const { refBlock } = slot;
   if (adapter.readSolidRevealSlot && !refBlock) throw new Error('REVEAL_CARRIER_CALL_WITHOUT_BLOCK');
   const height = refBlock ? namedHeight(refBlock, head) : head;
-  const header = await adapter.provider.getBlock(height);
+  const header = await inTime(adapter.provider.getBlock(height));
   if (!header || (refBlock && header.hash?.slice(18, 34) !== refBlock.slice(4))) throw new Error(`REVEAL_CARRIER_BLOCK_UNKNOWN:${height}`);
   return { ...slot, height, time: header.timestamp };
 };
 
-type Settled = { until: number; time: number; ratio: number; height: number };
+type Settled = { until: number; time: number; ratio: number; height: number; unread?: string };
 
 /** Settling: for which Source windows nothing is missing on Target, all that ended before `until`, and the final Source ratio. */
 const readSettled = async (source: JAdapter, target: JAdapter, ladderHash: string): Promise<Settled> => {
@@ -304,7 +332,7 @@ const readSettled = async (source: JAdapter, target: JAdapter, ladderHash: strin
  */
 const isOnItsWay = async (adapter: JAdapter, txHash: string, { refBlock }: Slot): Promise<boolean> => {
   const provider = adapter.provider as ethers.JsonRpcProvider;
-  const transaction = await provider.send('eth_getTransactionByHash', [txHash]) as { blockNumber?: string | null } | null;
+  const transaction = await inTime(provider.send('eth_getTransactionByHash', [txHash])) as { blockNumber?: string | null } | null;
   if (!transaction) return false;
   const block = Number(transaction.blockNumber ?? 0) || 0;
   return block === 0 || block > (refBlock ? namedHeight(refBlock, block) : await readFinalHeight(adapter));
@@ -364,19 +392,20 @@ const sendCopy = async (env: RuntimeReplica, key: string, slot: DueSlot): Promis
 };
 
 /** One look. Neither a failed read nor a failed copy takes the other decision away. */
-const look = async (env: RuntimeReplica, key: string, slot: DueSlot): Promise<{ until: number; error?: unknown }> => {
+const look = async (env: RuntimeReplica, key: string, slot: DueSlot): Promise<{ until: number; unread?: string | undefined; error?: unknown }> => {
   const settled = await readSettled(requireLiveStack(env, slot.source), requireLiveStack(env, slot.target), slot.ladderHash)
     .catch((error: unknown): Settled => {
-      // The end waits, and its J-batch says so. Whether the copy arrives is the other decision.
-      carrierLog.warn('settle_later', { slot: key, error: error instanceof Error ? error.message : String(error) });
-      return { until: 0, time: 0, ratio: 0, height: 0 };
+      // The end waits, and its dispute says so. Whether the copy arrives is the other decision.
+      const unread = truncateSubmitFailureMessage(`REVEAL_CARRIER_FINAL_BLOCK_UNREAD:${error instanceof Error ? error.message : String(error)}`);
+      carrierLog.warn('settle_later', { slot: key, error: unread });
+      return { until: 0, time: 0, ratio: 0, height: 0, unread };
     });
   try {
     await sendCopy(env, key, slot);
-    return { until: settled.until };
+    return { until: settled.until, unread: settled.unread };
   } catch (error) {
     const isRefused = error instanceof RefusedReveal && error.raise.fillRatio === settled.ratio && error.raise.block <= settled.height;
-    return { until: isRefused ? settled.time : settled.until, error };
+    return { until: isRefused ? settled.time : settled.until, unread: settled.unread, error };
   }
 };
 
@@ -386,10 +415,10 @@ const look = async (env: RuntimeReplica, key: string, slot: DueSlot): Promise<{ 
  * whole row of them.
  */
 export const carryDueReveals = async (env: RuntimeReplica, now = getWallClockMs()): Promise<void> => {
-  const { pauses, busy, failures, sent, settled } = carrierOf(env);
+  const { pauses, busy, failures, sent, settled, unread } = carrierOf(env);
   for (const [key, until] of pauses) if (until <= now) pauses.delete(key);
   const due = listDueSlots(env, unixMsToUnixSFloor(toUnixMs(now)));
-  for (const memory of [failures, sent, settled]) for (const key of memory.keys()) if (!due.has(key)) memory.delete(key);
+  for (const memory of [failures, sent, settled, unread]) for (const key of memory.keys()) if (!due.has(key)) memory.delete(key);
   const rows = new Map<string, [string, DueSlot][]>();
   for (const [key, slot] of due) {
     const pair = `${slot.source}|${slot.target}`;
@@ -402,8 +431,11 @@ export const carryDueReveals = async (env: RuntimeReplica, now = getWallClockMs(
     busy.add(pair);
     for (const [key, slot] of row) {
       pauses.set(key, now + RETRY_MS);
-      const { until, error } = await look(env, key, slot).catch((failed: unknown) => ({ until: 0, error: failed }));
+      const seen = await look(env, key, slot).catch((error: unknown) => ({ until: 0, unread: undefined, error }));
+      const { until, error } = seen;
       settled.set(key, Math.max(until, settled.get(key) ?? 0));
+      if (seen.unread === undefined) unread.delete(key);
+      else unread.set(key, seen.unread);
       failures.delete(key);
       // It does not hold the other swaps of the dispute, and the person sees why.
       if (error === undefined) continue;

@@ -27,18 +27,21 @@
 //!   early costs the fill. One address can stand for several nodes and one of them can be behind, so any two reads of
 //!   one look may come from different nodes. What each may decide:
 //!   ```text
-//!     final height               where to read, and nothing else
+//!     final height               where to read, and which raises are final: that of a copy (settling), and on
+//!                                EVM that of the last transaction (sending)
 //!     final ratio, its time      settling. One block: EVM is asked for it by height, TRON names it in the answer (measured on
 //!                                java-tron 4.8.2.1), and its hash is checked. Strictly after the window, so a name that is
 //!                                one block ahead of the answer does no harm
 //!     block of the final copy    settling. The same block, or on TRON the look tries again
-//!     newest ratio               sending, and nothing else
+//!     newest Source ratio        sending: what to copy
+//!     newest Target ratio        sending: whether anything is missing there
+//!     the last transaction       sending: whether it may still bring the copy
 //!     block of the newest raise  a hint where its proof is. Another node may have named an older or a newer raise
 //!     proof                      sending, if it is of exactly the ratio that was read, else all blocks are searched for that
 //!                                one. A slot rises to a ratio once, so a refused proof settles only the raise that also
 //!                                stands in the final block
 //!   ```
-//!   Neither decision takes the other away. The settling reads go first, and each has the time limit of its client.
+//!   Neither decision takes the other away. The settling reads go first, and each read has a time limit.
 //! - A route without a hub never enters a State (TS `route-shape.ts`). Here it holds every end of its Entity, and in
 //!   TypeScript the look at it throws.
 //! - One process does not pay again for a copy that may still land. A new one may, for one more fee.

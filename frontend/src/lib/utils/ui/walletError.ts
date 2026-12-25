@@ -88,6 +88,7 @@ const explanations: Array<[string, string | ((message: string) => string)]> = [
   ['insufficient funds', 'You do not have enough of the coin of this network (ETH, or TRX on Tron) for the fee. Add some, then it can go through.'],
   ['TRON_TRANSACTION_FEE_LIMIT_EXCEEDED', 'The network asks a higher fee than this wallet may offer. Nothing was sent. Wait until the fee falls.'],
   ['REVEAL_CARRIER_CHAIN_NOT_CONNECTED', 'This wallet is not connected to one of the two networks of the swap. Connect that network.'],
+  ['REVEAL_CARRIER_FINAL_BLOCK_UNREAD', 'Your wallet asked the two networks of this swap for its final result, and one of them did not give it. Your wallet asks again by itself. If this lasts, choose another node for that network in Settings.'],
   ['DISPUTE_FINALIZATION_AWAITING_OWN_REVEAL', 'This dispute pays you for a swap between networks, and the result of that swap is not confirmed here yet. If the dispute ended now, you would get nothing for the swap, so its end waits. Your wallet brings the result by itself: keep it open and online.'],
   ['CROSS_J_REVEAL_REFUSED', 'The other network returned a proof of this swap that no network accepts, so it was not sent. The rest of the dispute goes on without it.'],
   ['REVEAL_WAITS_FOR_EARLIER_TRANSACTIONS', 'An earlier transaction of this wallet on that network goes first. This one follows by itself.'],

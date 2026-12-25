@@ -8,7 +8,7 @@ import type { JBatch } from '../../../jurisdiction/machine/batch';
 import type { UnixMs } from '../../../protocol/units';
 import type { SignedTransaction } from '../../../protocol/wire/tron-transaction';
 import { decodePreparedJWires, type PreparedJWires } from '../../decode/prepared-j-wire';
-import { listFailedReveals, type FailedReveal } from '../../registration/reveal-carrier';
+import { listAwaitedEnds, listFailedReveals, type AwaitedEnd, type FailedReveal } from '../../registration/reveal-carrier';
 import type { RuntimeReplica } from '../../types';
 import { evidenceDeadlines } from '../evm/evidence-deadline';
 import { earliestResponseDeadline } from '../evm/evm-replacement';
@@ -44,9 +44,11 @@ export type JGasCheck = {
   /** When the first answer, secret or reveal that waits in a batch stops counting. */
   deadline: UnixMs | null;
   failedReveals: FailedReveal[];
+  /** The disputes whose end waits for the result of a swap, also while no batch holds it. */
+  awaitedEnds: AwaitedEnd[];
 };
 
-type CommittedGasFacts = Pick<JGasCheck, 'failure' | 'deadline' | 'failedReveals'> & {
+type CommittedGasFacts = Pick<JGasCheck, 'failure' | 'deadline' | 'failedReveals' | 'awaitedEnds'> & {
   adapter: JAdapter | undefined;
   signerId: string;
   leads: boolean;
@@ -136,6 +138,7 @@ export const collectGasFacts = (env: RuntimeReplica, replica: EntityReplica): Co
     } : null,
     deadline: firstDeadline(state, batches),
     failedReveals: listFailedReveals(env, state),
+    awaitedEnds: listAwaitedEnds(env, replica),
   };
 };
 

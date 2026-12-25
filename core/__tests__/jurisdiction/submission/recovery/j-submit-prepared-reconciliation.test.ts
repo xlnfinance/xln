@@ -518,7 +518,7 @@ test('the wallet learns the balance, the cost and why the sent batch does not ar
   await fail({ message: 'J_SUBMIT_TRANSACTION_NOT_MINED', code: 'J_SUBMIT_TRANSACTION_NOT_MINED' });
   // The signed wire is exact: 500 000 units at 2 wei.
   expect(await read()).toEqual({ native: 400_000n, needed: 1_000_000n, price: null, sponsored: true, chainError: null,
-    failure: null, deadline: null, failedReveals: [] });
+    failure: null, deadline: null, failedReveals: [], awaitedEnds: [] });
   // Neither has a finalization that waits a few seconds for the clock of the chain, or for the finality of another one.
   for (const code of ['DISPUTE_FINALIZATION_AWAITING_CHAIN_TIME', 'STALE_FINALIZATION_AWAITING_FINALITY']) {
     replica.jSubmitState!.lastFailure = { ...replica.jSubmitState!.lastFailure!, message: code,

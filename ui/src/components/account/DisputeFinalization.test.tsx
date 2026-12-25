@@ -4,9 +4,9 @@ import { formatMoment } from '../../runtime/format';
 import { DisputeFinalization } from './DisputeFinalization';
 
 const deadline = 1_800_000_000;
-const render = (reason: string | null, finalizationReady = true, finalizeQueued = false, waitsUntil: number | null = null) =>
+const render = (reason: string | null, finalizationReady = true, finalizeQueued = false, waitsUntil: number | null = null, awaited?: Parameters<typeof DisputeFinalization>[0]['awaited']) =>
   renderToStaticMarkup(<DisputeFinalization dispute={{ timeout: deadline, finalizeQueued }}
-    commandReady={reason === null} commandReadyReason={reason} waitsUntil={waitsUntil} finalizationReady={finalizationReady}
+    commandReady={reason === null} commandReadyReason={reason} waitsUntil={waitsUntil} awaited={awaited} finalizationReady={finalizationReady}
     busy={false} onFinalize={() => { throw new Error('Unexpected submission during render'); }} />);
 
 test('a history pause keeps the recorded deadline, disables finalization and preserves an already queued status', () => {
@@ -36,4 +36,15 @@ test('after the window a starter that must wait longer reads until when, and can
   expect(waiting).toContain(formatMoment(opensAt));
   expect(waiting).toMatch(/<button[^>]*disabled=""[^>]*>The contract waits longer<\/button>/);
   expect(render(null)).not.toContain('dispute-waits-until');
+});
+
+test('an end that waits for a swap says so on the dispute, and that a network does not give the result', () => {
+  const awaited = { hubId: '0x11', message: 'DISPUTE_FINALIZATION_AWAITING_OWN_REVEAL:swap' };
+  const waits = render(null, true, false, null, awaited);
+  expect(waits).toContain('so its end waits');
+  expect(waits).not.toContain('one of them did not give it');
+  const unread = render(null, true, false, null, { ...awaited, unread: 'REVEAL_CARRIER_FINAL_BLOCK_UNREAD:REVEAL_CARRIER_BLOCK_UNKNOWN:7' });
+  expect(unread).toContain('so its end waits');
+  expect(unread).toContain('choose another node for that network in Settings');
+  expect(render(null)).not.toContain('dispute-awaits-swap');
 });

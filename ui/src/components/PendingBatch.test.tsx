@@ -98,7 +98,7 @@ test('a missing fee names the coin of the network, the amount, the reason and th
   installBrowser();
   const { FailedSwapClaimView, GasNoticeView } = await import('./GasNotice');
   const render = (chainId: number, paidBy: 'batch' | 'signer', change: Partial<JGasCheck>) => {
-    const data: JGasCheck = { native: 0n, needed: 0n, price: null, sponsored: false, chainError: null, failure: null, deadline: null, failedReveals: [], ...change };
+    const data: JGasCheck = { native: 0n, needed: 0n, price: null, sponsored: false, chainError: null, failure: null, deadline: null, failedReveals: [], awaitedEnds: [], ...change };
     return renderToStaticMarkup(
       <MemoryRouter><GasNoticeView read={{ data, error: null }} entityId="0x11" chainId={chainId} network="Here" paidBy={paidBy} /></MemoryRouter>,
     );

@@ -25,7 +25,7 @@ import { buildJSubmitAttemptId } from '../../../../runtime/j-submit/j-submit-sta
 import { attachLiveJAdapter, detachLiveJAdapter } from '../../../../runtime/j-submit/live-jadapters';
 import { startJurisdictionWatchers, stopJurisdictionWatchersAndWait } from '../../../../runtime/loop/loop-watchers';
 import { createDueScheduledWakeInputs, refreshScheduledWakeIndex } from '../../../../runtime/mempool/scheduled-wake';
-import { assertEndMayBeAsked, carryDueReveals, listFailedReveals } from '../../../../runtime/registration/reveal-carrier';
+import { assertEndMayBeAsked, carryDueReveals, listAwaitedEnds, listFailedReveals } from '../../../../runtime/registration/reveal-carrier';
 import type { RuntimeReplica, RuntimeTx } from '../../../../runtime/types';
 import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
 import type { EntityTx } from '../../../../types/entity-tx';
@@ -239,6 +239,31 @@ describe('the end of a Target dispute never overtakes the fill that pays this us
     } finally {
       silent.process.kill('SIGCONT');
     }
+  });
+
+  test('a node that never gives the final block holds back only the end, and the dispute says so', async () => {
+    const user = await makeUser('end-unread');
+    const { disclose, paid } = user.openSwap('swap');
+    await disclose(8_738);
+    const { provider } = source.adapter;
+    const { getBlock } = provider;
+    const wait = globalThis.setTimeout;
+    const ends = () => [...user.env.state.eReplicas.values()].flatMap(replica => listAwaitedEnds(user.env, replica, user.due));
+    provider.getBlock = async () => new Promise(() => undefined);
+    // Only the limit of a read comes sooner.
+    globalThis.setTimeout = ((run: () => void, ms?: number) => wait(run, ms === 10_000 ? 50 : ms)) as typeof setTimeout;
+    try {
+      await carryDueReveals(user.env, user.due);
+      expect(await paid()).toBe(8_738);
+      expect(user.failed()).toEqual([]);
+      expect(ends()).toEqual([{ hubId: entity('03'), message: expect.stringContaining('DISPUTE_FINALIZATION_AWAITING_OWN_REVEAL:swap'),
+        unread: expect.stringContaining('REVEAL_CARRIER_FINAL_BLOCK_UNREAD:REVEAL_CARRIER_NO_ANSWER_IN_TIME') }]);
+    } finally {
+      provider.getBlock = getBlock;
+      globalThis.setTimeout = wait;
+    }
+    await lookAt(user.env, user.due + 30_000);
+    expect(ends()).toEqual([]);
   });
 
   test('neither the side that pays there nor an end on the first chain waits', async () => {
