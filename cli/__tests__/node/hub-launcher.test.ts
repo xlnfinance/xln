@@ -29,7 +29,7 @@ test('hub commands separate planning and startup from registration of a named lo
   expect(parseHubCommand(['status', '--dev'])).toMatchObject({ action: 'status', dev: true, derive: false });
   for (const args of [
     ['status', '--derive-cli'], ['register'], ['register', entity], ['register', entity, ' '],
-    ['register', 'bad', 'name'], ['register', entity, 'name', '--yes'], ['register', entity, 'name', '--derive-cli'],
+    ['register', 'bad', 'name'], ['register', entity, 'name', '--yes'], ['register', entity, 'name', '--derive-cli'], ['status', '--first'],
     ['register', entity, '€'.repeat(43)], ['connect', entity, entity, '1.01'], ['connect', entity, entity, '-1'],
     ['publish', entity], ['publish', entity, entity], ['publish', entity, 'peer'], ['publish', entity, entity, '1'],
   ]) expect(() => parseHubCommand(args)).toThrow();
@@ -60,6 +60,7 @@ test('actual hub registration needs reserves and a bilateral hub account, and co
     const hub = (...args: string[]) => run(adapter, parse(args, PROGRAM), PROGRAM);
     expect(await hub('status', applicant.id)).not.toContain('xlnfinance hub');
     const register = (id: string) => hub('register', id, 'NewHub');
+    const registerFirst = (id: string) => hub('register', id, 'Peer', '--first');
     const connect = (token = '1') => hub('connect', applicant.id, peer.id, token);
     const publish = (owner: string, other: string) => hub('publish', owner, other);
     const commit = async (action: Promise<string>) => {
@@ -75,9 +76,12 @@ test('actual hub registration needs reserves and a bilateral hub account, and co
     await expect(register(peer.id)).rejects.toThrow('HUB_RESERVE_REQUIRED');
     await expect(register(applicant.id)).rejects.toThrow('HUB_PEER_REQUIRED');
     await expect(connect()).rejects.toThrow('HUB_PEER_REQUIRED');
-    await commitEntityTxs(env, peer, [{ type: 'setHubConfig', data: { hubName: 'Peer' } }]);
+    await expect(registerFirst(peer.id)).rejects.toThrow('HUB_RESERVE_REQUIRED');
+    await fundEntities(env, sim.jadapter, [{ id: peer.id, tokenId: USDC, amount: 5n }]);
+    expect(await commit(registerFirst(peer.id))).toContain('Hub role committed locally');
+    await expect(registerFirst(applicant.id)).rejects.toThrow('HUB_NOT_FIRST');
     await expect(connect('2')).rejects.toThrow('HUB_RESERVE_REQUIRED');
-    expect(adapter.nextCommandSequence).toBe(1);
+    expect(adapter.nextCommandSequence).toBe(2);
     expect(await hub('status', applicant.id)).toContain(`Next: ${PROGRAM} hub connect ${applicant.id}`);
     expect(await commit(connect())).toContain('Bilateral hub account confirmed');
     await expect(connect()).rejects.toThrow(`You already have an Account with a hub. Next: ${PROGRAM} hub register ${applicant.id} "<name>"`);
@@ -94,7 +98,7 @@ test('actual hub registration needs reserves and a bilateral hub account, and co
     expect(env.gossip.getHubs().some(row => row.entityId === applicant.id && row.metadata.hubName === 'NewHub')).toBe(true);
     await expect(register(applicant.id)).rejects.toThrow('HUB_ROLE_ALREADY_ACTIVE_OR_UNKNOWN');
     await expect(publish(applicant.id, peer.id)).rejects.toThrow('HUB_ACCOUNT_ALREADY_PINNED');
-    expect(adapter.nextCommandSequence).toBe(3);
+    expect(adapter.nextCommandSequence).toBe(4);
     expect(outcome).toContain('token #1 out=0 in=0');
     await commitEntityTxs(env, peer, [{
       type: 'extendCredit', data: { counterpartyEntityId: applicant.id, tokenId: USDC, amount: 3201n },
@@ -106,7 +110,7 @@ test('actual hub registration needs reserves and a bilateral hub account, and co
     expect(await commit(publish(peer.id, applicant.id))).toContain('Public pin committed locally');
     expect(await status(peer.id)).toContain('local pin on');
     await expect(publish(peer.id, applicant.id)).rejects.toThrow('HUB_ACCOUNT_ALREADY_PINNED');
-    expect(adapter.nextCommandSequence).toBe(4);
+    expect(adapter.nextCommandSequence).toBe(5);
     const relay = startStandaloneRelayServer({ host: '127.0.0.1', port: 0, serverId: 'hub-launcher-test' });
     const p2p = new RuntimeP2P({
       env, runtimeId: env.runtimeId, relayUrls: [`ws://127.0.0.1:${relay.server.port}`],

@@ -14,6 +14,7 @@ export const hubUsage = (program: string): string => [
   'hub status [entityId]             Inspect the running node without starting it.',
   'hub connect <entityId> <hubId> <tokenId>   Open and pin a public routing account without extending credit.',
   'hub register <entityId> "<name>"  Publish the hub role with the default fee policy.',
+  'hub register <entityId> "<name>" --first   The same for the first hub of an own network, which has no other hub.',
   'hub publish <entityId> <hubId>    Pin an existing signed account in your public routing profile.',
   'open                              Manage funds locally (dev for simulation).',
   'Add --dev for an isolated simulation. Use the same mode and port for every command.',
@@ -24,9 +25,11 @@ export const hubUsage = (program: string): string => [
 export function parseHubCommand(args: string[], program: string) {
   const dev = args.includes('--dev');
   const derive = args.includes('--derive-cli');
-  const [action = 'start', id, arg, token, ...rest] = args.filter(arg => arg !== '--dev' && arg !== '--derive-cli');
+  const first = args.includes('--first');
+  const flags = ['--dev', '--derive-cli', '--first'];
+  const [action = 'start', id, arg, token, ...rest] = args.filter(arg => !flags.includes(arg));
   const entityId = id?.toLowerCase();
-  if (rest.length || (derive && action !== 'start') || (id !== undefined && !/^0x[0-9a-f]{64}$/.test(entityId ?? ''))) {
+  if (rest.length || (derive && action !== 'start') || (first && action !== 'register') || (id !== undefined && !/^0x[0-9a-f]{64}$/.test(entityId ?? ''))) {
     throw new Error(hubUsage(program));
   }
   if (action === 'connect' && entityId && arg && /^0x[0-9a-f]{64}$/i.test(arg) &&
@@ -40,7 +43,7 @@ export function parseHubCommand(args: string[], program: string) {
   const hubName = arg?.trim();
   if (action === 'register' && entityId && hubName && !hubName.startsWith('-') &&
       !/[\x00-\x1f\x7f]/.test(hubName) && Buffer.byteLength(hubName) <= 128) {
-    return { action, dev, derive, entityId, hubName } as const;
+    return { action, dev, derive, entityId, hubName, first } as const;
   }
   if ((action === 'status' && arg === undefined) || ((action === 'start' || action === 'plan') && id === undefined)) {
     return { action, dev, derive, entityId } as const;
@@ -101,10 +104,12 @@ function hubConnectionInput(state: HubState, peerId: string, tokenId: number, ne
   return buildOpenHubAccountInput({ sourceEntityId: state.entityId, signerId: state.signerId, hubEntityId: peerId, tokenId });
 }
 
-function hubRegistrationInput(state: HubState, hubName: string): RuntimeInput {
+/** Every hub starts connected to another one. Only the first hub of a network cannot, and its owner says so. */
+function hubRegistrationInput(state: HubState, hubName: string, first: boolean): RuntimeInput {
   if (state.role !== false) throw new Error('HUB_ROLE_ALREADY_ACTIVE_OR_UNKNOWN');
   if (!state.reserves.size) throw new Error('HUB_RESERVE_REQUIRED: deposit a reserve first');
-  if (!state.hasReservePair) throw new Error(state.partial ? 'HUB_ACCOUNT_PAGE_INCOMPLETE' :
+  if (first && state.hubs.size) throw new Error('HUB_NOT_FIRST: this network has a hub, open an account with it');
+  if (!first && !state.hasReservePair) throw new Error(state.partial ? 'HUB_ACCOUNT_PAGE_INCOMPLETE' :
     'HUB_PEER_REQUIRED: open a funded-token account with another hub first');
   return {
     runtimeTxs: [],
@@ -146,7 +151,7 @@ export async function runHubCommand(adapter: RuntimeAdapter, command: ReturnType
   if (command.action === 'register' || command.action === 'connect' || command.action === 'publish') {
     const input = command.action === 'connect' ? hubConnectionInput(state, command.peerId, command.tokenId, registerLine(state, program, modeFlag))
       : command.action === 'publish' ? hubPublicationInput(state, command.peerId)
-      : hubRegistrationInput(state, command.hubName);
+      : hubRegistrationInput(state, command.hubName, command.first);
     const commandSequence = adapter.nextCommandSequence;
     if (!commandSequence) throw new Error('HUB_COMMAND_SEQUENCE_REQUIRED');
     const commandId = `hub-${command.action}:${crypto.randomUUID()}`;
@@ -180,7 +185,8 @@ export async function runHubCommand(adapter: RuntimeAdapter, command: ReturnType
     }),
     state.role ? `Hub role committed locally · ${JSON.stringify(state.name)}. Check visibility on a separate relay.`
       : !state.reserves.size ? 'Deposit funds into the reserve in your wallet.'
-      : !state.hubs.size ? 'Waiting for a hub profile on this contract stack.'
+      : !state.hubs.size ? 'Waiting for a hub profile on this contract stack. '
+        + `The first hub of an own network: ${program} hub register ${entityId} "<name>" --first${modeFlag}`
       : !state.hasReservePair ? `Next: ${program} hub connect ${entityId} <hubId> <tokenId>${modeFlag}`
       : registerLine(state, program, modeFlag),
   ].join('\n');

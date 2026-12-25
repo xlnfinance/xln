@@ -71,6 +71,10 @@ bunx --no-install --bun xlnfinance hub register <entityId> "My hub"
 bunx --no-install --bun xlnfinance hub status <entityId>
 ```
 
+The first hub of an own network has no other hub to connect to. Add `--first` to
+`hub register` for that one hub; it still needs a reserve, and the command
+refuses once the network already has a hub.
+
 Registration waits for the committed local hub role. Verify discovery from
 a separate relay before announcing service. A signed account alone guarantees
 no spendable routing capacity. Fund collateral or agree credit separately in
