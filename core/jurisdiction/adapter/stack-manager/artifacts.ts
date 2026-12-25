@@ -12,6 +12,7 @@ export const STACK_ARTIFACTS = {
   depositoryOps: artifact('DepositoryOps'),
   hashLadderRegistry: artifact('HashLadderRegistry'),
   hankoVerifier: artifact('HankoVerifier'),
+  entityRegistryOps: artifact('EntityRegistryOps'),
   entityRegistry: artifact('EntityRegistry'),
   depository: artifact('Depository'),
   clauseEvaluator: artifact('ClauseEvaluator'),

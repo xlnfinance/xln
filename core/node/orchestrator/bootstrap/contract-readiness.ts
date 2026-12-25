@@ -336,14 +336,39 @@ export const assertCanonicalRpcContractStack = async (
     entityRegistryCode,
     'HankoVerifier',
   );
-  const hankoVerifierCode = await readRpcCodeAt(
-    rpcUrl,
-    hankoVerifierAddress,
-    `${context}_HANKO_VERIFIER`,
-    timeoutMs,
+  const entityRegistryOpsAddress = readLinkedLibraryAddress(
+    artifacts.entityRegistry,
+    entityRegistryCode,
+    'EntityRegistryOps',
   );
+  const [hankoVerifierCode, entityRegistryOpsCode] = await Promise.all([
+    readRpcCodeAt(
+      rpcUrl,
+      hankoVerifierAddress,
+      `${context}_HANKO_VERIFIER`,
+      timeoutMs,
+    ),
+    readRpcCodeAt(
+      rpcUrl,
+      entityRegistryOpsAddress,
+      `${context}_ENTITY_REGISTRY_OPS`,
+      timeoutMs,
+    ),
+  ]);
   if (hankoVerifierCode.toLowerCase() !== artifacts.hankoVerifier.deployedBytecode.toLowerCase()) {
     throw new Error(`${context}_CODE_MISMATCH:hankoVerifier`);
+  }
+  const expectedEntityRegistryOpsCode = materializeImmutableReferences(
+    'entityRegistryOps',
+    artifacts.entityRegistryOps,
+    artifacts.entityRegistryOps.deployedBytecode,
+    entityRegistryOpsCode,
+    contracts,
+    context,
+    entityRegistryOpsAddress,
+  );
+  if (entityRegistryOpsCode.toLowerCase() !== expectedEntityRegistryOpsCode.toLowerCase()) {
+    throw new Error(`${context}_CODE_MISMATCH:entityRegistryOps`);
   }
   // Linked addresses are part of the deployed runtime bytecode, so recover
   // them from that exact code instead of adding mutable configuration. Each
@@ -404,6 +429,7 @@ export const assertCanonicalRpcContractStack = async (
       Court: String(contracts.account),
       DepositoryOps: depositoryOpsAddress,
       HankoVerifier: hankoVerifierAddress,
+      EntityRegistryOps: entityRegistryOpsAddress,
       HashLadderRegistry: hashLadderRegistryAddress,
     });
     const expected = materializeImmutableReferences(key, artifacts[key], linkedExpected, actual, contracts, context);

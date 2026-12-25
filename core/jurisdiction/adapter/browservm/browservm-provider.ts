@@ -28,6 +28,7 @@ import { ethers } from 'ethers';
 import {
   Court__factory,
   EntityRegistry__factory,
+  EntityRegistryOps__factory,
   HankoVerifier__factory,
   ClauseEvaluator__factory,
   ERC20Mock__factory,
@@ -223,6 +224,7 @@ export class BrowserVMProvider {
   private depositoryAddress: Address | null = null;
   private entityRegistryAddress: Address | null = null;
   private hankoVerifierAddress: Address | null = null;
+  private entityRegistryOpsAddress: Address | null = null;
   private entityRegistryDeploymentBlock = 0;
   private clauseEvaluatorAddress: Address | null = null;
   private depositoryOpsAddress: Address | null = null;
@@ -355,6 +357,7 @@ export class BrowserVMProvider {
     // Deploy contracts in dependency order.
     await this.deployAccount();
     await this.deployHankoVerifier();
+    await this.deployEntityRegistryOps();
     await this.deployEntityRegistry();
     await this.deployClauseEvaluator();
     await this.deployDepositoryOps();
@@ -375,6 +378,7 @@ export class BrowserVMProvider {
     this.depositoryAddress = null;
     this.entityRegistryAddress = null;
     this.hankoVerifierAddress = null;
+    this.entityRegistryOpsAddress = null;
     this.entityRegistryDeploymentBlock = 0;
     this.clauseEvaluatorAddress = null;
     this.depositoryOpsAddress = null;
@@ -494,11 +498,12 @@ export class BrowserVMProvider {
   /** Deploy EntityRegistry contract */
   private async deployEntityRegistry(): Promise<void> {
     console.log('[BrowserVM] Deploying EntityRegistry...');
-    if (!this.hankoVerifierAddress) {
-      throw new Error('HankoVerifier library must be deployed before EntityRegistry');
+    if (!this.hankoVerifierAddress || !this.entityRegistryOpsAddress) {
+      throw new Error('HankoVerifier and EntityRegistryOps libraries must be deployed before EntityRegistry');
     }
     const linkedBytecode = EntityRegistry__factory.linkBytecode({
       'project/solidity/HankoVerifier.sol:HankoVerifier': this.hankoVerifierAddress.toString(),
+      'project/solidity/EntityRegistryOps.sol:EntityRegistryOps': this.entityRegistryOpsAddress.toString(),
     });
     const deployerAddress = this.deployerAddress.toString();
     const constructorArgs = ethers.AbiCoder.defaultAbiCoder().encode(
@@ -585,6 +590,13 @@ export class BrowserVMProvider {
       throw new Error(`${label} deployment failed: ${String(result.execResult.exceptionError)}`);
     }
     return result.createdAddress;
+  }
+
+  private async deployEntityRegistryOps(): Promise<void> {
+    this.entityRegistryOpsAddress = await this.deployLibrary(
+      'EntityRegistryOps',
+      EntityRegistryOps__factory.bytecode,
+    );
   }
 
   private async deployDepositoryOps(): Promise<void> {

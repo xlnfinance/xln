@@ -22,10 +22,11 @@ const LIBRARY_ADDRESSES: Readonly<Record<string, StackContractName>> = {
   DepositoryOps: 'depositoryOps',
   HashLadderRegistry: 'hashLadderRegistry',
   HankoVerifier: 'hankoVerifier',
+  EntityRegistryOps: 'entityRegistryOps',
 };
 
 const SOLIDITY_LIBRARY_NAMES = new Set<StackContractName>([
-  'account', 'depositoryOps', 'hashLadderRegistry', 'hankoVerifier',
+  'account', 'depositoryOps', 'hashLadderRegistry', 'hankoVerifier', 'entityRegistryOps',
 ]);
 
 /**

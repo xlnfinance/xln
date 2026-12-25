@@ -35,6 +35,7 @@ export type StackContractName =
   | 'depositoryOps'
   | 'hashLadderRegistry'
   | 'hankoVerifier'
+  | 'entityRegistryOps'
   | 'entityRegistry'
   | 'depository'
   | 'clauseEvaluator';

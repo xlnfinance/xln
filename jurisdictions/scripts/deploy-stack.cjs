@@ -149,14 +149,15 @@ async function main() {
   // their planned addresses and estimated before the first one is sent.
   const Account = courtFactory(await artifacts.readArtifact(COURT_ARTIFACT), deployer);
   const HankoVerifier = await ethers.getContractFactory('HankoVerifier');
+  const EntityRegistryOps = await ethers.getContractFactory('EntityRegistryOps');
   const EntityRegistry = await ethers.getContractFactory('EntityRegistry', {
-    libraries: { HankoVerifier: planned(1) },
+    libraries: { HankoVerifier: planned(1), EntityRegistryOps: planned(2) },
   });
   const ClauseEvaluator = await ethers.getContractFactory('ClauseEvaluator');
   const DepositoryOps = await ethers.getContractFactory('DepositoryOps');
   const HashLadderRegistry = await ethers.getContractFactory('HashLadderRegistry');
   const Depository = await ethers.getContractFactory('Depository', {
-    libraries: { Court: planned(0), DepositoryOps: planned(4), HashLadderRegistry: planned(5) },
+    libraries: { Court: planned(0), DepositoryOps: planned(5), HashLadderRegistry: planned(6) },
   });
   const creation = async (unit, factory, ...args) => ({
     unit,
@@ -178,11 +179,12 @@ async function main() {
     [
       await creation('Court', Account),
       await creation('HankoVerifier', HankoVerifier),
+      await creation('EntityRegistryOps', EntityRegistryOps),
       await creation('EntityRegistry', EntityRegistry, foundationRecipient, initialFoundationBoard),
       await creation('ClauseEvaluator', ClauseEvaluator),
       await creation('DepositoryOps', DepositoryOps),
       await creation('HashLadderRegistry', HashLadderRegistry),
-      await creation('Depository', Depository, planned(2), planned(3)),
+      await creation('Depository', Depository, planned(3), planned(4)),
       ...(TestStablecoin ? [await creation('TestStablecoin', TestStablecoin, ...stablecoinArgs)] : []),
     ],
     data => deployer.estimateGas({ data }),
@@ -234,10 +236,19 @@ async function main() {
     'HANKO_VERIFIER',
     planned(1),
   );
+  const entityRegistryOps = await EntityRegistryOps.deploy(await creationSend(2));
+  await entityRegistryOps.waitForDeployment();
+  const entityRegistryOpsAddr = await entityRegistryOps.getAddress();
+  const entityRegistryOpsDeployment = await deploymentEvidence(
+    entityRegistryOps,
+    entityRegistryOpsAddr,
+    'ENTITY_REGISTRY_OPS',
+    planned(2),
+  );
   const entityRegistry = await EntityRegistry.deploy(
     foundationRecipient,
     initialFoundationBoard,
-    await creationSend(2),
+    await creationSend(3),
   );
   await entityRegistry.waitForDeployment();
   const entityRegistryAddr = await entityRegistry.getAddress();
@@ -245,55 +256,56 @@ async function main() {
     entityRegistry,
     entityRegistryAddr,
     'ENTITY_REGISTRY',
-    planned(2),
+    planned(3),
   );
   console.log(`   EntityRegistry: ${entityRegistryAddr}`);
+  console.log(`   EntityRegistryOps: ${entityRegistryOpsAddr}`);
   console.log(`   HankoVerifier: ${hankoVerifierAddr}`);
   console.log(`   Foundation recipient: ${foundationRecipient}`);
 
   // 3. Deploy the immutable canonical transformer and both code-size libraries.
   console.log('3️⃣ Deploying ClauseEvaluator + Depository libraries...');
-  const clauseEvaluator = await ClauseEvaluator.deploy(await creationSend(3));
+  const clauseEvaluator = await ClauseEvaluator.deploy(await creationSend(4));
   await clauseEvaluator.waitForDeployment();
   const clauseEvaluatorAddr = await clauseEvaluator.getAddress();
   const clauseEvaluatorDeployment = await deploymentEvidence(
     clauseEvaluator,
     clauseEvaluatorAddr,
     'CLAUSE_EVALUATOR',
-    planned(3),
+    planned(4),
   );
-  const depositoryOps = await DepositoryOps.deploy(await creationSend(4));
+  const depositoryOps = await DepositoryOps.deploy(await creationSend(5));
   await depositoryOps.waitForDeployment();
   const depositoryOpsAddr = await depositoryOps.getAddress();
   const depositoryOpsDeployment = await deploymentEvidence(
     depositoryOps,
     depositoryOpsAddr,
     'DEPOSITORY_OPS',
-    planned(4),
+    planned(5),
   );
-  const hashLadderRegistry = await HashLadderRegistry.deploy(await creationSend(5));
+  const hashLadderRegistry = await HashLadderRegistry.deploy(await creationSend(6));
   await hashLadderRegistry.waitForDeployment();
   const hashLadderRegistryAddr = await hashLadderRegistry.getAddress();
   const hashLadderRegistryDeployment = await deploymentEvidence(
     hashLadderRegistry,
     hashLadderRegistryAddr,
     'HASH_LADDER_REGISTRY',
-    planned(5),
+    planned(6),
   );
 
   // 4. Deploy Depository with one immutable transformer and all linked logic.
   console.log('4️⃣ Deploying Depository...');
-  const depository = await Depository.deploy(entityRegistryAddr, clauseEvaluatorAddr, await creationSend(6));
+  const depository = await Depository.deploy(entityRegistryAddr, clauseEvaluatorAddr, await creationSend(7));
   await depository.waitForDeployment();
   const depositoryAddr = await depository.getAddress();
-  const depositoryDeployment = await deploymentEvidence(depository, depositoryAddr, 'DEPOSITORY', planned(6));
+  const depositoryDeployment = await deploymentEvidence(depository, depositoryAddr, 'DEPOSITORY', planned(7));
   console.log(`   Depository: ${depositoryAddr}`);
 
   console.log(`   ClauseEvaluator: ${clauseEvaluatorAddr}`);
 
   const bindReceipt = await (await entityRegistry.bindShareDepository(
     depositoryAddr,
-    await cappedSend(fees => entityRegistry.bindShareDepository.estimateGas(depositoryAddr, fees), 7),
+    await cappedSend(fees => entityRegistry.bindShareDepository.estimateGas(depositoryAddr, fees), 8),
   )).wait();
   if (!bindReceipt || bindReceipt.status !== 1) {
     throw new Error('SHARE_DEPOSITORY_BINDING_RECEIPT_INVALID');
@@ -306,11 +318,11 @@ async function main() {
   // A public testnet may deploy its own USDT; mainnet must name the real one.
   let stablecoinDeployment;
   if (tokens[0].deployTestToken) {
-    // A presigned listing is scoped to planned(8), so this send keeps that nonce.
-    const stablecoin = await TestStablecoin.deploy(...stablecoinArgs, await creationSend(7, 8));
+    // A presigned listing is scoped to planned(9), so this send keeps that nonce.
+    const stablecoin = await TestStablecoin.deploy(...stablecoinArgs, await creationSend(8, 9));
     await stablecoin.waitForDeployment();
     tokens[0].address = await stablecoin.getAddress();
-    stablecoinDeployment = await deploymentEvidence(stablecoin, tokens[0].address, 'TEST_STABLECOIN', planned(8));
+    stablecoinDeployment = await deploymentEvidence(stablecoin, tokens[0].address, 'TEST_STABLECOIN', planned(9));
   }
   // Depository.registerExternalToken is callable only by the EntityRegistry.
   // Listing goes through EntityRegistry.foundationRegisterExternalToken under a
@@ -364,6 +376,7 @@ async function main() {
       depositoryOps: depositoryOpsAddr,
       hashLadderRegistry: hashLadderRegistryAddr,
       hankoVerifier: hankoVerifierAddr,
+      entityRegistryOps: entityRegistryOpsAddr,
       entityRegistry: entityRegistryAddr,
       depository: depositoryAddr,
       clauseEvaluator: clauseEvaluatorAddr,
@@ -373,6 +386,7 @@ async function main() {
       depositoryOps: depositoryOpsDeployment,
       hashLadderRegistry: hashLadderRegistryDeployment,
       hankoVerifier: hankoVerifierDeployment,
+      entityRegistryOps: entityRegistryOpsDeployment,
       entityRegistry: entityRegistryDeployment,
       depository: depositoryDeployment,
       clauseEvaluator: clauseEvaluatorDeployment,

@@ -13,6 +13,7 @@ const {
 
 const COURT_ARTIFACT = 'solidity/Court.sol:Court';
 const HANKO_ARTIFACT = 'solidity/HankoVerifier.sol:HankoVerifier';
+const REGISTRY_OPS_ARTIFACT = 'solidity/EntityRegistryOps.sol:EntityRegistryOps';
 const REGISTRY_ARTIFACT = 'solidity/EntityRegistry.sol:EntityRegistry';
 
 // The live deployer and the offline draft use the same unlinked, zero-argument library factory.
@@ -107,12 +108,17 @@ const prepareFoundationDeployments = async ({ chainId, from, nonce, foundation, 
   const court = await prepareCourtDeployment(inputs);
   const hanko = await prepareCreate({ ...inputs, nonce: start + 1n }, HANKO_ARTIFACT,
     artifact => new ContractFactory(artifact.abi, artifact.bytecode));
-  const registry = await prepareCreate({ ...inputs, nonce: start + 2n }, REGISTRY_ARTIFACT,
-    artifact => linkedFactory(artifact, { ['project/' + HANKO_ARTIFACT]: hanko.predictedAddress }), [recipient, encodedBoard]);
+  const registryOps = await prepareCreate({ ...inputs, nonce: start + 2n }, REGISTRY_OPS_ARTIFACT,
+    artifact => new ContractFactory(artifact.abi, artifact.bytecode));
+  const registry = await prepareCreate({ ...inputs, nonce: start + 3n }, REGISTRY_ARTIFACT,
+    artifact => linkedFactory(artifact, {
+      ['project/' + HANKO_ARTIFACT]: hanko.predictedAddress,
+      ['project/' + REGISTRY_OPS_ARTIFACT]: registryOps.predictedAddress,
+    }), [recipient, encodedBoard]);
   return {
-    scope: 'first_three_evm_creates',
+    scope: 'first_four_evm_creates',
     genesis: { foundationRecipient: recipient, board, boardHash: keccak256(encodedBoard) },
-    drafts: [court, hanko, registry],
+    drafts: [court, hanko, registryOps, registry],
   };
 };
 
@@ -153,7 +159,7 @@ const prepareStackDeployment = async inputs => {
     drafts.push(draft);
     return draft.predictedAddress;
   };
-  const registry = drafts[2].predictedAddress;
+  const registry = drafts[3].predictedAddress;
   const evaluator = await create('solidity/ClauseEvaluator.sol:ClauseEvaluator');
   const libraries = { ['project/' + COURT_ARTIFACT]: drafts[0].predictedAddress };
   for (const contract of [

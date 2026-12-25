@@ -5,29 +5,13 @@ import "@openzeppelin/contracts/token/ERC1155/ERC1155.sol";
 import "./HankoEncoding.sol";
 import "./EntityTypes.sol";
 import "./HankoVerifier.sol";
+import "./EntityRegistryOps.sol";
 import {Checkpoints} from "@openzeppelin/contracts/utils/structs/Checkpoints.sol";
 import "./interfaces/IEntityShareDepository.sol";
 
 contract EntityRegistry is ERC1155 {
   using Checkpoints for Checkpoints.Trace208;
 
-  error InvalidHankoWeight();
-  error InvalidHankoThreshold();
-  error DuplicateHankoSigner();
-  error DuplicateHankoEntityIndex();
-  error DuplicateHankoBoardMember();
-  error DuplicateHankoClaimEntity();
-  error DuplicateHankoPlaceholder();
-  error InvalidHankoClaimOrder();
-  error InvalidHankoClaimShape();
-  error InvalidHankoFirstMember();
-  error InvalidHankoPackedSignatureLength();
-  error InvalidHankoPackedSignaturePadding();
-  error InvalidHankoMemberSignatures();
-  error NonCanonicalHankoPlaceholder();
-  error UnusedHankoPlaceholder();
-  error UnusedHankoSignature();
-  error UnusedHankoClaim();
   error DuplicateShareSupporter();
   error ShareSupportersNotSorted();
   error InvalidShareSupportSignature();
@@ -38,7 +22,6 @@ contract EntityRegistry is ERC1155 {
   error DividendAuthorityDisabled();
   error FoundationAuthorityDisabled();
   error InvalidHankoAuthorizationCount();
-  error HankoProofTooLarge();
   error MissingShareSupport();
   error TooManyShareSupporters();
   error InsufficientShareSupport();
@@ -345,59 +328,8 @@ contract EntityRegistry is ERC1155 {
 
   // ========== BOARD PREIMAGES ==========
 
-  /// @dev HankoVerifier checks member/weight/threshold ranges at proof time but
-  ///      not reachability; a board whose threshold exceeds the weight sum would
-  ///      brick the entity. Every ingress (registration, proposal) decodes the
-  ///      board here and keeps only its canonical encoding.
   function _validatedBoard(bytes memory encodedBoard) private returns (bytes32 boardHash, bytes memory canonicalBoard) {
-    Board memory board = abi.decode(encodedBoard, (Board));
-    _validateBoard(board);
-    canonicalBoard = abi.encode(board);
-    boardHash = keccak256(canonicalBoard);
-    if (board.boardChangeDelay != 0) boardChangeDelays[boardHash] = board.boardChangeDelay;
-  }
-
-  /// @dev Mirrors HankoVerifier's per-claim rules plus reachability:
-  ///      1..256 members, equal array lengths, nonzero unique ids, weights in
-  ///      1..65535, threshold in 1..65535, first member address-shaped.
-  ///      HankoVerifier lets member 0 vote only as a direct key (EOA signature
-  ///      or ERC-1271 contract), never through a nested entity claim. A numbered
-  ///      entity id is address-shaped but nobody holds its key, so if member 0
-  ///      is an already-registered numbered entity its weight can never count;
-  ///      reachability must then hold without it. A real key is a ~160-bit
-  ///      random value and never falls below nextNumber.
-  function _validateBoard(Board memory board) private view {
-    uint256 members = board.entityIds.length;
-    if (members == 0 || members > MAX_BOARD_MEMBERS || members != board.votingPowers.length) revert InvalidBoard();
-    if (board.votingThreshold == 0) revert InvalidBoard();
-    uint256 first = uint256(board.entityIds[0]);
-    if (first == 0 || first > type(uint160).max) revert InvalidBoard();
-    uint256 total;
-    uint256[MAX_HANKO_MEMBER_SIGNATURES] memory topContractPowers;
-    for (uint256 i = 0; i < members; i++) {
-      bytes32 id = board.entityIds[i];
-      uint256 power = board.votingPowers[i];
-      if (id == bytes32(0) || power == 0) revert InvalidBoard();
-      for (uint256 j = 0; j < i; j++) {
-        if (board.entityIds[j] == id) revert InvalidBoard();
-      }
-      uint256 raw = uint256(id);
-      if (raw < (uint256(1) << 64) && raw >= nextNumber) revert InvalidBoard();
-      if (i == 0 && raw < nextNumber) continue; // numbered entity at slot 0 cannot sign
-      if (raw <= type(uint160).max && address(uint160(raw)).code.length > 0) {
-        // HankoVerifier accepts at most MAX_HANKO_MEMBER_SIGNATURES contract signatures per proof.
-        // Insert into the descending list and discard any power below the top eight.
-        for (uint256 k = 0; k < topContractPowers.length; k++) {
-          if (power > topContractPowers[k]) (power, topContractPowers[k]) = (topContractPowers[k], power);
-        }
-      } else {
-        total += power;
-      }
-    }
-    for (uint256 k = 0; k < topContractPowers.length; k++) {
-      total += topContractPowers[k];
-    }
-    if (total < board.votingThreshold) revert InvalidBoard();
+    return EntityRegistryOps.validatedBoard(boardChangeDelays, encodedBoard, nextNumber);
   }
 
   function computeFoundationActionHash(
@@ -523,12 +455,15 @@ contract EntityRegistry is ERC1155 {
     address depository,
     uint256 internalTokenId
   ) private {
-    controlReserveTokenIds[entityId][depository] = internalTokenId;
-    uint256 depBal = balanceOf(depository, controlTokenId);
-    if (depBal > 0 && _depositoryControlCheckpoints[controlTokenId][depository].length() == 0) {
-      _depositoryControlCheckpoints[controlTokenId][depository].push(uint48(block.timestamp), uint208(depBal));
-    }
-    emit ControlReserveTokenSynced(entityId, depository, internalTokenId);
+    EntityRegistryOps.recordControlReserveToken(
+      controlReserveTokenIds,
+      _depositoryControlCheckpoints,
+      entityId,
+      controlTokenId,
+      depository,
+      internalTokenId,
+      balanceOf(depository, controlTokenId)
+    );
   }
 
   function syncControlReserveToken(bytes32 entityId, address depository) external returns (uint256 internalTokenId) {
@@ -883,197 +818,75 @@ contract EntityRegistry is ERC1155 {
     emit GovernanceEnabled(entityId, controlTokenId, dividendTokenId);
   }
 
-  function _depositoryIdle(address depository) private view returns (bool) {
-    (bool ok, uint256 status) = readUint256(depository, abi.encodeCall(IEntityShareDepository._status, ()), gasleft());
-    return ok && status != 2;
-  }
-
-  function _reserveAt(address depository, bytes32 entityId, uint256 tokenId, uint48 snapshotTs)
-    private view returns (bool, uint256)
-  {
-    return readUint256(depository,
-      abi.encodeCall(IEntityShareDepository.reserveBalanceAt, (entityId, tokenId, snapshotTs)), gasleft());
-  }
-
-  /// @dev DIVIDEND lane. Each authorization is either a 65-byte EOA signature
-  ///      over `digest` or a current-board Hanko of a NUMBERED entity (companies
-  ///      hold dividend shares in their treasuries). The voter address is the
-  ///      EOA or the entity treasury; weight is its checkpointed dividend
-  ///      balance at `snapshotTs` (`block.timestamp - 1`), so a same-transaction
-  ///      flash borrow carries zero weight.
-  ///      STATUTORY INVARIANT (DGCL §160(c) / Irish CA 2014 s.109):
-  ///      The target entity's own treasury (`entityTreasury(N)`) is strictly
-  ///      forbidden from voting and subtracted from the circulating denominator.
-  function _dividendOwnReserveAtSnapshot(
-    bytes32 entityId,
-    uint256 dividendTokenId,
-    uint48 snapshotTs
-  ) private view returns (uint256 ownReserve) {
-    uint256 depositoryCount = _shareDepositories.length;
-    for (uint256 d = 0; d < depositoryCount; d++) {
-      address depository = _shareDepositories[d];
-      uint256 internalTokenId = dividendReserveTokenIds[entityId][depository];
-      if (internalTokenId == 0) continue;
-      if (!_depositoryIdle(depository)) continue;
-      uint256 heldAtSnapshot = _dividendCheckpoints[dividendTokenId][depository].upperLookupRecent(snapshotTs);
-      if (heldAtSnapshot == 0) continue;
-      (bool ownOk, uint256 ownDep) = _reserveAt(depository, entityId, internalTokenId, snapshotTs);
-      if (!ownOk) continue;
-      ownReserve += ownDep < heldAtSnapshot ? ownDep : heldAtSnapshot;
-    }
-  }
-
-  function _circulatingShares(uint256 supply, uint256 excluded) private pure returns (uint256) {
-    if (excluded >= supply) revert NoCirculatingShares();
-    return supply - excluded;
-  }
-
   function _requireDividendShareMajority(
     bytes32 entityId,
     bytes32 digest,
     bytes[] calldata authorizations,
     uint48 snapshotTs
   ) internal view {
-    if (authorizations.length == 0) revert MissingShareSupport();
-    if (authorizations.length > MAX_SHARE_SUPPORTERS) revert TooManyShareSupporters();
-    uint256 targetNumber = uint256(entityId);
-    address selfTreasury = entityTreasury(targetNumber);
-    (, uint256 tokenId) = getTokenIds(targetNumber);
-    uint256 excluded = _dividendCheckpoints[tokenId][selfTreasury].upperLookupRecent(snapshotTs)
-      + _dividendOwnReserveAtSnapshot(entityId, tokenId, snapshotTs);
-    uint256 circulating = _circulatingShares(TOTAL_DIVIDEND_SUPPLY, excluded);
-    uint256 totalSupport = 0;
-    address previousVoter = address(0);
+    (, uint256 tokenId) = getTokenIds(uint256(entityId));
+    address[] memory voters = new address[](authorizations.length);
     for (uint256 i = 0; i < authorizations.length; i++) {
-      address voter;
       if (authorizations[i].length == 65) {
-        voter = HankoVerifier.recoverRaw(digest, authorizations[i]);
+        voters[i] = HankoVerifier.recoverRaw(digest, authorizations[i]);
       } else {
         (bytes32 voterEntityId, bool valid) = _verifyCurrentHankoSignature(authorizations[i], digest);
         uint256 voterNumber = uint256(voterEntityId);
         if (!valid || voterNumber == 0 || voterNumber >= nextNumber) revert InvalidShareSupportSignature();
-        voter = entityTreasury(voterNumber);
+        voters[i] = entityTreasury(voterNumber);
       }
-      if (voter == address(0)) revert InvalidShareSupportSignature();
-      if (voter == selfTreasury) revert TreasuryCannotVote();
-      if (voter == previousVoter) revert DuplicateShareSupporter();
-      if (voter < previousVoter) revert ShareSupportersNotSorted();
-      uint256 balance = _dividendCheckpoints[tokenId][voter].upperLookupRecent(snapshotTs);
-      if (balance == 0) revert ShareSupporterHasNoShares();
-      totalSupport += balance;
-      previousVoter = voter;
     }
-
-    if (totalSupport <= circulating / 2) revert InsufficientShareSupport();
+    EntityRegistryOps.checkDividendShareMajority(
+      _shareDepositories,
+      dividendReserveTokenIds,
+      _dividendCheckpoints,
+      entityId,
+      tokenId,
+      voters,
+      snapshotTs
+    );
   }
 
   /// @dev Class A CONTROL lane over historical settled Depository reserves.
-  ///      SECURITY INVARIANTS:
-  ///      1. Anti-Flash-Loan: reads `Depository.reserveBalanceAt(holder, id, snapshotTs)`
-  ///         with `snapshotTs == block.timestamp - 1`. Single-tx `E2R -> propose -> R2E`
-  ///         has strictly 0 voting weight.
-  ///      2. Statutory Treasury Exclusion (DGCL §160(c) / Irish CA 2014 s.109):
-  ///         BOTH `entityTreasury(targetNumber)` AND the issuer's own reserve
-  ///         (`Depository.reserveBalanceAt(targetEntityId, id, snapshotTs)`) are
-  ///         excluded from voting AND subtracted from the circulating denominator.
-  ///         When zero shares circulate externally, CONTROL voting reverts loudly.
+  ///      Signatures are verified here so all HankoVerifier calls stay in EntityRegistry.
   function _requireReserveControlMajority(
     bytes32 targetEntityId,
     bytes32 digest,
     bytes[] calldata hankos,
     uint48 snapshotTs
   ) internal view {
-    uint256 depositoryCount = _shareDepositories.length;
-    if (depositoryCount == 0) revert ShareDepositoryRequired();
-    if (hankos.length == 0) revert MissingShareSupport();
-    if (hankos.length > MAX_SHARE_SUPPORTERS) revert TooManyShareSupporters();
-    (uint256 controlTokenId, ) = getTokenIds(uint256(targetEntityId));
     bytes32[] memory shareholders = new bytes32[](hankos.length);
-    bytes32 previousShareholder = bytes32(0);
     for (uint256 i = 0; i < hankos.length; i++) {
       (bytes32 shareholderEntityId, bool valid) = _verifyCurrentHankoSignature(hankos[i], digest);
       if (!valid || shareholderEntityId == bytes32(0)) revert InvalidShareSupportSignature();
-      if (shareholderEntityId == targetEntityId) revert TreasuryCannotVote();
-      if (shareholderEntityId == previousShareholder) revert DuplicateShareSupporter();
-      if (shareholderEntityId < previousShareholder) revert ShareSupportersNotSorted();
       shareholders[i] = shareholderEntityId;
-      previousShareholder = shareholderEntityId;
     }
-    uint256 totalSupport = 0;
-    uint256 ownReserveAtSnapshot = 0;
-    bool anyRegistered = false;
-    for (uint256 d = 0; d < depositoryCount; d++) {
-      address depository = _shareDepositories[d];
-      uint256 internalTokenId = controlReserveTokenIds[targetEntityId][depository];
-      if (internalTokenId == 0) continue;
-      anyRegistered = true;
-      // The append-only Depository list cannot let one failed reader veto all CONTROL actions.
-      // Unreadable or mid-batch reserves contribute no weight; a strict majority is still required.
-      if (!_depositoryIdle(depository)) continue;
-      // CRIT-1 + Overflow-Safe Custody Cap: compute historical custody ceiling
-      // `heldAtSnapshot` and `ownDep` FIRST, then saturate per-voter additions against
-      // `remainingHeld` so one buggy Depository can never overflow and DoS other Depositories.
-      uint256 heldAtSnapshot = _depositoryControlCheckpoints[controlTokenId][depository].upperLookupRecent(snapshotTs);
-      if (heldAtSnapshot == 0) continue;
-      (bool ownOk, uint256 ownDep) = _reserveAt(depository, targetEntityId, internalTokenId, snapshotTs);
-      if (!ownOk) continue;
-      if (ownDep > heldAtSnapshot) ownDep = heldAtSnapshot;
-      uint256 remainingHeld = heldAtSnapshot - ownDep;
-      uint256 depositorySupport = 0;
-      bool readOk = true;
-      for (uint256 i = 0; i < shareholders.length && depositorySupport < remainingHeld; i++) {
-        (bool ok, uint256 bal) = _reserveAt(depository, shareholders[i], internalTokenId, snapshotTs);
-        if (!ok) { readOk = false; break; }
-        uint256 room = remainingHeld - depositorySupport;
-        depositorySupport += bal < room ? bal : room;
-      }
-      if (!readOk) continue;
-      ownReserveAtSnapshot += ownDep;
-      totalSupport += depositorySupport;
-    }
-    if (!anyRegistered) revert ShareDepositoryRequired();
-    uint256 treasuryAtSnapshot = _controlTreasuryCheckpoints[controlTokenId].upperLookupRecent(snapshotTs);
-    uint256 excluded = treasuryAtSnapshot + ownReserveAtSnapshot;
-    uint256 circulating = _circulatingShares(TOTAL_CONTROL_SUPPLY, excluded);
-    if (totalSupport == 0) revert ShareSupporterHasNoShares();
-    if (totalSupport <= circulating / 2) revert InsufficientShareSupport();
+    EntityRegistryOps.checkReserveControlMajority(
+      _shareDepositories,
+      controlReserveTokenIds,
+      _controlTreasuryCheckpoints,
+      _depositoryControlCheckpoints,
+      targetEntityId,
+      shareholders,
+      snapshotTs
+    );
   }
 
   /// @notice True once at least 1 Class A CONTROL share circulates outside both
   ///         `entityTreasury(entityNumber)` and the issuer's own Depository reserves
   ///         either now or at the prior-second checkpoint.
-  ///         An unregistered entity has no circulating shares.
   function hasExternalCirculatingControl(uint256 entityNumber) external view returns (bool) {
     return _hasExternalCirculatingControl(entityNumber);
   }
 
-  /// @dev True once at least 1 Class A CONTROL share circulates outside both
-  ///      `entityTreasury(entityNumber)` and the issuer's own Depository reserves
-  ///      either now or at the prior-second checkpoint (blocks same-block flash-loan bypass).
   function _hasExternalCirculatingControl(uint256 entityNumber) internal view returns (bool) {
-    bytes32 entityId = bytes32(entityNumber);
-    // Before its first checkpoint an entity has no shares at all, which is not circulation. Compare seconds,
-    // not blocks: fast chains put several blocks into the registration second.
-    Checkpoints.Trace208 storage treasury = _controlTreasuryCheckpoints[entityNumber];
-    if (treasury.length() == 0) return false;
-    uint256 passes = block.timestamp > treasury.at(0)._key ? 2 : 1;
-    uint256 depositoryCount = _shareDepositories.length;
-    for (uint256 pass = 0; pass < passes; pass++) {
-      uint48 snapshotTs = uint48(block.timestamp - pass);
-      uint256 heldInternally = treasury.upperLookupRecent(snapshotTs);
-      for (uint256 d = 0; d < depositoryCount; d++) {
-        address depository = _shareDepositories[d];
-        uint256 internalTokenId = controlReserveTokenIds[entityId][depository];
-        if (internalTokenId == 0) continue;
-        (bool ok, uint256 ownRes) = _reserveAt(depository, entityId, internalTokenId, snapshotTs);
-        if (ok) {
-          uint256 cap = _depositoryControlCheckpoints[entityNumber][depository].upperLookupRecent(snapshotTs);
-          heldInternally += ownRes < cap ? ownRes : cap;
-        }
-      }
-      if (heldInternally < TOTAL_CONTROL_SUPPLY) return true;
-    }
-    return false;
+    return EntityRegistryOps.hasExternalCirculatingControl(
+      _shareDepositories,
+      controlReserveTokenIds,
+      _controlTreasuryCheckpoints,
+      _depositoryControlCheckpoints,
+      entityNumber
+    );
   }
 
   function _requireCurrentEntityHanko(bytes32 entityId, bytes calldata hankoData, bytes32 digest) private view {
@@ -1358,8 +1171,7 @@ contract EntityRegistry is ERC1155 {
   }
 
   function _validateShareRelease(address recipient, uint256 controlAmount, uint256 dividendAmount) private view {
-    if (recipient == address(0) || !_isApprovedDepository[recipient]) revert ShareDepositoryRequired();
-    require(controlAmount > 0 || dividendAmount > 0, "Must release some tokens");
+    EntityRegistryOps.validateShareRelease(_isApprovedDepository, recipient, controlAmount, dividendAmount);
   }
 
   function _executeShareRelease(

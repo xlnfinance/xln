@@ -23,7 +23,10 @@ library DepositoryOps {
     bytes proofbody,
     DisputeFinalizationData finalization
   );
+  event DebtCreated(bytes32 indexed debtor, bytes32 indexed creditor, uint256 indexed tokenId, Uint512 amount, uint256 debtIndex, uint256 debtSeq);
+  event DebtEnforced(bytes32 indexed debtor, bytes32 indexed creditor, uint256 indexed tokenId, uint256 amountPaid, Uint512 remainingAmount, uint256 newDebtIndex);
   event DebtForgiven(bytes32 indexed debtor, bytes32 indexed creditor, uint256 indexed tokenId, Uint512 amountForgiven, uint256 debtIndex);
+  event ReserveUpdated(bytes32 indexed entity, uint indexed tokenId, uint newBalance);
   event TokenRegistered(uint256 indexed tokenId, uint8 tokenType, address indexed contractAddress, uint256 externalTokenId);
 
   uint256 private constant MAX_BATCH_SETTLEMENTS = 32;
@@ -205,7 +208,7 @@ library DepositoryOps {
     TokenMetadata storage meta,
     address entityRegistry,
     bytes32 receivingEntity
-  ) external view returns (bool) {
+  ) public view returns (bool) {
     if (
       meta.tokenType != TypeERC1155 ||
       meta.contractAddress != entityRegistry ||
@@ -283,6 +286,237 @@ library DepositoryOps {
       }
     } else if (debtIndex == head) {
       debtIndices[debtor][tokenId] = head + 1;
+    }
+  }
+
+  function _increaseReserve(
+    mapping(bytes32 => mapping(uint256 => uint256)) storage reserves,
+    bytes32 entity,
+    uint256 tokenId,
+    uint256 amount
+  ) private {
+    if (amount == 0) return;
+    BatchScratch storage scratch = BatchScratchLib.get();
+    if (entity == scratch.initiator) {
+      Uint512 memory owed = scratch.deficit[tokenId];
+      if (!WideMath.isZero(owed)) {
+        uint256 repaid = WideMath.payableAmount(owed, amount);
+        scratch.deficit[tokenId] = WideMath.subtract(owed, repaid);
+        amount -= repaid;
+        if (amount == 0) return;
+      }
+    }
+    uint256 next = reserves[entity][tokenId] + amount;
+    reserves[entity][tokenId] = next;
+    GovReserveCheckpoints.record(entity, tokenId, next);
+    emit ReserveUpdated(entity, tokenId, next);
+  }
+
+  function _decreaseReserve(
+    mapping(bytes32 => mapping(uint256 => uint256)) storage reserves,
+    bytes32 entity,
+    uint256 tokenId,
+    uint256 amount
+  ) private {
+    if (amount == 0) return;
+    uint256 current = reserves[entity][tokenId];
+    if (current >= amount) {
+      uint256 next = current - amount;
+      reserves[entity][tokenId] = next;
+      GovReserveCheckpoints.record(entity, tokenId, next);
+      emit ReserveUpdated(entity, tokenId, next);
+      return;
+    }
+    BatchScratch storage scratch = BatchScratchLib.get();
+    if (entity == bytes32(0) || entity != scratch.initiator) revert E3();
+    uint256 shortfall = amount - current;
+    Uint512 memory owed = scratch.deficit[tokenId];
+    if (WideMath.isZero(owed)) scratch.tokens.push(tokenId);
+    scratch.deficit[tokenId] = WideMath.add(owed, Uint512(0, shortfall));
+    reserves[entity][tokenId] = 0;
+    GovReserveCheckpoints.record(entity, tokenId, 0);
+    emit ReserveUpdated(entity, tokenId, 0);
+  }
+
+  function addDebt(
+    mapping(bytes32 => mapping(uint256 => Debt[])) storage debts,
+    mapping(bytes32 => mapping(uint256 => uint256)) storage debtIndex,
+    mapping(bytes32 => mapping(uint256 => Uint768)) storage debtOutstanding,
+    bytes32 debtor,
+    uint256 tokenId,
+    bytes32 creditor,
+    Uint512 memory amount,
+    uint256 createdSeq
+  ) public {
+    if (WideMath.isZero(amount)) return;
+    if (block.number > type(uint64).max || createdSeq > type(uint192).max) revert E8();
+    Uint768 memory outstanding = debtOutstanding[debtor][tokenId];
+    debts[debtor][tokenId].push(Debt({
+      amount: amount,
+      creditor: creditor,
+      createdBlock: uint64(block.number),
+      createdSeq: uint192(createdSeq)
+    }));
+    uint256 index = debts[debtor][tokenId].length - 1;
+    if (index == 0) debtIndex[debtor][tokenId] = 0;
+    debtOutstanding[debtor][tokenId] = WideMath.add(outstanding, WideMath.expand(amount));
+    emit DebtCreated(debtor, creditor, tokenId, amount, index, createdSeq);
+  }
+
+  /// @notice Enforce one debtor/token FIFO queue in Depository storage via DELEGATECALL.
+  function enforceDebts(
+    mapping(bytes32 => mapping(uint256 => uint256)) storage reserves,
+    mapping(bytes32 => mapping(uint256 => Debt[])) storage debts,
+    mapping(bytes32 => mapping(uint256 => uint256)) storage debtIndex,
+    mapping(bytes32 => mapping(uint256 => Uint768)) storage debtOutstanding,
+    mapping(bytes32 => uint256) storage activeDebts,
+    mapping(bytes32 => uint256) storage inActiveDebts,
+    bytes32 entity,
+    uint256 tokenId,
+    uint256 maxIterations
+  ) external {
+    Debt[] storage queue = debts[entity][tokenId];
+    uint256 length = queue.length;
+    if (length == 0) {
+      debtIndex[entity][tokenId] = 0;
+      return;
+    }
+
+    uint256 cursor = debtIndex[entity][tokenId];
+    if (cursor >= length) cursor = 0;
+    uint256 available = reserves[entity][tokenId];
+    uint256 iterationCap = maxIterations == 0 ? type(uint256).max : maxIterations;
+    uint256 steps;
+
+    while (cursor < length && steps < iterationCap) {
+      steps++;
+      Debt storage debt = queue[cursor];
+      Uint512 memory amount = debt.amount;
+      if (WideMath.isZero(amount)) {
+        cursor++;
+        continue;
+      }
+      if (available == 0) break;
+
+      bytes32 creditor = debt.creditor;
+      uint256 payableAmount = WideMath.payableAmount(amount, available);
+      _decreaseReserve(reserves, entity, tokenId, payableAmount);
+      _increaseReserve(reserves, creditor, tokenId, payableAmount);
+      debtOutstanding[entity][tokenId] = WideMath.sub(
+        debtOutstanding[entity][tokenId], Uint768(0, 0, payableAmount)
+      );
+      available -= payableAmount;
+      amount = WideMath.subtract(amount, payableAmount);
+
+      if (WideMath.isZero(amount)) {
+        delete debt.amount;
+        emit DebtEnforced(entity, creditor, tokenId, payableAmount, amount, cursor + 1);
+        activeDebts[entity]--;
+        inActiveDebts[creditor]--;
+        delete queue[cursor];
+        cursor++;
+      } else {
+        debt.amount = amount;
+        emit DebtEnforced(entity, creditor, tokenId, payableAmount, amount, cursor);
+      }
+    }
+
+    if (cursor >= length || WideMath.isZero(debtOutstanding[entity][tokenId])) {
+      debtIndex[entity][tokenId] = 0;
+      assembly ("memory-safe") {
+        sstore(queue.slot, 0)
+      }
+    } else {
+      debtIndex[entity][tokenId] = cursor;
+    }
+  }
+
+  /// @notice Apply finalization delta to collateral, reserves and unsecured debt.
+  /// @dev Moved from Depository to keep both Depository and Court comfortably under EIP-170.
+  function applyAccountDelta(
+    mapping(bytes32 => mapping(uint256 => uint256)) storage reserves,
+    mapping(bytes => mapping(uint256 => AccountCollateral)) storage collaterals,
+    mapping(bytes32 => mapping(uint256 => Debt[])) storage debts,
+    mapping(bytes32 => mapping(uint256 => uint256)) storage debtIndices,
+    mapping(bytes32 => mapping(uint256 => Uint768)) storage debtOutstanding,
+    mapping(bytes32 => uint256) storage activeDebts,
+    mapping(bytes32 => uint256) storage inActiveDebts,
+    TokenMetadata[] storage tokens,
+    address entityRegistry,
+    uint256 currentDebtSeq,
+    bytes calldata acct_key,
+    uint256 tokenId,
+    bytes32 leftEntity,
+    bytes32 rightEntity,
+    bool negativeDelta,
+    Uint512 calldata deltaMagnitude
+  ) external returns (uint256 nextDebtSeq) {
+    nextDebtSeq = currentDebtSeq;
+    AccountCollateral storage col = collaterals[acct_key][tokenId];
+    uint256 collateral = col.collateral;
+
+    if (negativeDelta || WideMath.isZero(deltaMagnitude)) {
+      if (collateral > 0) _increaseReserve(reserves, rightEntity, tokenId, collateral);
+      if (!WideMath.isZero(deltaMagnitude)) {
+        nextDebtSeq = _settleShortfall(
+          reserves, debts, debtIndices, debtOutstanding, activeDebts, inActiveDebts,
+          tokens, entityRegistry, nextDebtSeq, leftEntity, rightEntity, tokenId, deltaMagnitude
+        );
+      }
+    } else {
+      Uint512 memory desired = deltaMagnitude;
+      if (desired.high != 0 || desired.low >= collateral) {
+        if (collateral > 0) _increaseReserve(reserves, leftEntity, tokenId, collateral);
+        Uint512 memory shortfall = WideMath.subtract(desired, collateral);
+        if (!WideMath.isZero(shortfall)) {
+          nextDebtSeq = _settleShortfall(
+            reserves, debts, debtIndices, debtOutstanding, activeDebts, inActiveDebts,
+            tokens, entityRegistry, nextDebtSeq, rightEntity, leftEntity, tokenId, shortfall
+          );
+        }
+      } else {
+        _increaseReserve(reserves, leftEntity, tokenId, desired.low);
+        _increaseReserve(reserves, rightEntity, tokenId, collateral - desired.low);
+      }
+    }
+    col.collateral = 0;
+    delete col.ondelta;
+  }
+
+  function _settleShortfall(
+    mapping(bytes32 => mapping(uint256 => uint256)) storage reserves,
+    mapping(bytes32 => mapping(uint256 => Debt[])) storage debts,
+    mapping(bytes32 => mapping(uint256 => uint256)) storage debtIndices,
+    mapping(bytes32 => mapping(uint256 => Uint768)) storage debtOutstanding,
+    mapping(bytes32 => uint256) storage activeDebts,
+    mapping(bytes32 => uint256) storage inActiveDebts,
+    TokenMetadata[] storage tokens,
+    address entityRegistry,
+    uint256 currentDebtSeq,
+    bytes32 debtor,
+    bytes32 creditor,
+    uint256 tokenId,
+    Uint512 memory amount
+  ) private returns (uint256 nextDebtSeq) {
+    nextDebtSeq = currentDebtSeq;
+    uint256 payAmount = 0;
+    if (reserves[debtor][tokenId] > 0) {
+      bool locked = GovReserveCheckpoints.isGovShareToken(tokenId)
+        && isBlockedGovReserveOutflow(debtor, tokens[tokenId], entityRegistry, bytes32(0));
+      uint256 available = locked ? 0 : WideMath.spendable(debtOutstanding[debtor][tokenId], reserves[debtor][tokenId]);
+      payAmount = WideMath.payableAmount(amount, available);
+      if (payAmount > 0) {
+        _decreaseReserve(reserves, debtor, tokenId, payAmount);
+        _increaseReserve(reserves, creditor, tokenId, payAmount);
+      }
+    }
+    Uint512 memory remaining = WideMath.subtract(amount, payAmount);
+    if (!WideMath.isZero(remaining)) {
+      if (creditor == bytes32(0) || debtor == creditor) revert E2();
+      nextDebtSeq++;
+      addDebt(debts, debtIndices, debtOutstanding, debtor, tokenId, creditor, remaining, nextDebtSeq);
+      activeDebts[debtor]++;
+      inActiveDebts[creditor]++;
     }
   }
 }

@@ -6,6 +6,7 @@ import {
   DepositoryOps__factory,
   ERC20Mock__factory,
   EntityRegistry__factory,
+  EntityRegistryOps__factory,
   HankoVerifier__factory,
   HashLadderRegistry__factory,
   type Court,
@@ -68,7 +69,7 @@ const requireContract = <T>(label: string, contract: T | undefined): T => {
 type CreationSend = Readonly<{ gasLimit: bigint; nonce: number }>;
 type PlannedUnit = Readonly<{ unit: string; send: CreationSend; address: string }>;
 type StackDeployPlan = Readonly<Record<
-  'account' | 'hankoVerifier' | 'entityRegistry' | 'clauseEvaluator' | 'depositoryOps' | 'hashLadderRegistry' | 'depository',
+  'account' | 'hankoVerifier' | 'entityRegistryOps' | 'entityRegistry' | 'clauseEvaluator' | 'depositoryOps' | 'hashLadderRegistry' | 'depository',
   PlannedUnit
 >>;
 
@@ -96,11 +97,15 @@ const deployAccount = async (
 // local project root from dependency source roots). solc derives each
 // __$...$__ placeholder from this exact string, so the prefix must match here
 // for manual bytecode linking to find it.
-const entityRegistryFactory = (signer: Signer, hankoVerifier: string): ethers.ContractFactory =>
+const entityRegistryFactory = (
+  signer: Signer,
+  libraries: Readonly<{ hankoVerifier: string; entityRegistryOps: string }>,
+): ethers.ContractFactory =>
   new ethers.ContractFactory(
     EntityRegistry__factory.abi,
     linkArtifactBytecode(EntityRegistry__factory.bytecode, {
-      'project/solidity/HankoVerifier.sol:HankoVerifier': hankoVerifier,
+      'project/solidity/HankoVerifier.sol:HankoVerifier': libraries.hankoVerifier,
+      'project/solidity/EntityRegistryOps.sol:EntityRegistryOps': libraries.entityRegistryOps,
     }),
     signer,
   );
@@ -154,9 +159,10 @@ const preflightStackDeployGas = async (
     [
       await creation('Court', new Court__factory(signer)),
       await creation('HankoVerifier', new HankoVerifier__factory(signer)),
+      await creation('EntityRegistryOps', new EntityRegistryOps__factory(signer)),
       await creation(
         'EntityRegistry',
-        entityRegistryFactory(signer, planned(1)),
+        entityRegistryFactory(signer, { hankoVerifier: planned(1), entityRegistryOps: planned(2) }),
         from,
         encodeSingleSignerFoundationBoardPayload(from),
       ),
@@ -165,9 +171,9 @@ const preflightStackDeployGas = async (
       await creation('HashLadderRegistry', new HashLadderRegistry__factory(signer)),
       await creation(
         'Depository',
-        depositoryFactory(signer, { account: planned(0), depositoryOps: planned(4), hashLadderRegistry: planned(5) }),
-        planned(2),
+        depositoryFactory(signer, { account: planned(0), depositoryOps: planned(5), hashLadderRegistry: planned(6) }),
         planned(3),
+        planned(4),
       ),
     ],
     data => signer.estimateGas({ data }),
@@ -181,11 +187,12 @@ const preflightStackDeployGas = async (
   return {
     account: send(0),
     hankoVerifier: send(1),
-    entityRegistry: send(2),
-    clauseEvaluator: send(3),
-    depositoryOps: send(4),
-    hashLadderRegistry: send(5),
-    depository: send(6),
+    entityRegistryOps: send(2),
+    entityRegistry: send(3),
+    clauseEvaluator: send(4),
+    depositoryOps: send(5),
+    hashLadderRegistry: send(6),
+    depository: send(7),
   };
 };
 
@@ -199,8 +206,14 @@ const deployEntityRegistry = async (
   const verifier = await new HankoVerifier__factory(signer).deploy(plan.hankoVerifier.send);
   await verifier.waitForDeployment();
   const verifierAddress = assertPlannedAddress(plan.hankoVerifier, await verifier.getAddress());
+  const registryOps = await new EntityRegistryOps__factory(signer).deploy(plan.entityRegistryOps.send);
+  await registryOps.waitForDeployment();
+  const registryOpsAddress = assertPlannedAddress(plan.entityRegistryOps, await registryOps.getAddress());
   const foundationRecipient = await signer.getAddress();
-  const deployedContract = await entityRegistryFactory(signer, verifierAddress).deploy(
+  const deployedContract = await entityRegistryFactory(signer, {
+    hankoVerifier: verifierAddress,
+    entityRegistryOps: registryOpsAddress,
+  }).deploy(
     foundationRecipient,
     encodeSingleSignerFoundationBoardPayload(foundationRecipient),
     plan.entityRegistry.send,

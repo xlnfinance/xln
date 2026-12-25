@@ -504,7 +504,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
 
   function _addDebt(bytes32 debtor, uint256 tokenId, bytes32 creditor, Uint512 memory amount) internal {
     if (creditor == bytes32(0) || debtor == creditor) revert E2();
-    Court.addDebt(
+    DepositoryOps.addDebt(
       _debts,
       _debtIndex,
       debtOutstanding,
@@ -625,7 +625,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
 
   function _enforceDebts(bytes32 entity, uint256 tokenId, uint256 maxIterations) internal {
     if (_isOwnLockedControl(entity, tokenId, bytes32(0))) return;
-    Court.enforceDebts(
+    DepositoryOps.enforceDebts(
       _reserves,
       _debts,
       _debtIndex,
@@ -788,7 +788,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     // Nonce update is handled by _disputeFinalizeInternal (caller).
   }
 
-  /// @notice Apply delta to account collateral and reserves
+  /// @notice Apply delta to account collateral and reserves (delegated to DepositoryOps)
   function _applyAccountDelta(
     bytes memory acct_key,
     uint256 tokenId,
@@ -797,67 +797,24 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     bool negativeDelta,
     Uint512 memory deltaMagnitude
   ) private {
-    AccountCollateral storage col = _collaterals[acct_key][tokenId];
-    uint256 collateral = col.collateral;
-
-    // Δ is LEFT's allocation (ondelta + offdelta), bounded by RCPAN:
-    //   −leftCreditLimit ≤ Δ ≤ collateral + rightCreditLimit
-    //
-    // Credit limits are deliberately NOT known to the jurisdiction. Both parties
-    // sign offdelta; Δ = stored ondelta + that signed offdelta settles as-is,
-    // however large the implied debt. Signing the offdelta IS the consent to it;
-    // the runtime enforces RCPAN before it signs. An on-chain limit would be a
-    // second source of truth that can only disagree with the signature.
-    //
-    // Collateral only exists on the right side of 0. Therefore:
-    // - If Δ ≤ 0: LEFT gets 0, RIGHT gets all collateral, and LEFT owes −Δ (credit/debt).
-    // - If 0 < Δ < collateral: split collateral (LEFT = Δ, RIGHT = collateral − Δ).
-    // - If Δ ≥ collateral: LEFT gets all collateral and RIGHT owes Δ − collateral (credit/debt).
-    if (negativeDelta || WideMath.isZero(deltaMagnitude)) {
-      if (collateral > 0) _increaseReserve(rightEntity, tokenId, collateral);
-      if (!WideMath.isZero(deltaMagnitude)) {
-        _settleShortfall(leftEntity, rightEntity, tokenId, deltaMagnitude);
-      }
-    } else {
-      Uint512 memory desired = deltaMagnitude;
-      if (desired.high != 0 || desired.low >= collateral) {
-        if (collateral > 0) _increaseReserve(leftEntity, tokenId, collateral);
-        Uint512 memory shortfall = WideMath.subtract(desired, collateral);
-        if (!WideMath.isZero(shortfall)) _settleShortfall(rightEntity, leftEntity, tokenId, shortfall);
-      } else {
-        _increaseReserve(leftEntity, tokenId, desired.low);
-        _increaseReserve(rightEntity, tokenId, collateral - desired.low);
-      }
-    }
-    col.collateral = 0;
-    delete col.ondelta;
-  }
-
-  /// @notice Settle shortfall via reserves, then debt
-  /// @dev The debt booked here is unsecured by construction. It carries no
-  ///      interest, no external claim and no seizure right: the jurisdiction can
-  ///      only intercept this debtor's FUTURE reserve inflows of the same token
-  ///      at this Depository (enforceDebts runs before every outflow and
-  ///      _spendableReserve nets outstanding debt). Nothing else is possible
-  ///      without an off-chain legal wrapper. The economic meaning of a credit
-  ///      line is therefore exactly: "I trust this counterparty's future J-reserve
-  ///      inflows and reputation up to this amount." Hubs must size credit by
-  ///      that, not by any assumption of on-chain recourse.
-  function _settleShortfall(bytes32 debtor, bytes32 creditor, uint256 tokenId, Uint512 memory amount) private {
-    uint256 payAmount = 0;
-    if (_reserves[debtor][tokenId] > 0) {
-      uint256 available = _isOwnLockedControl(debtor, tokenId, bytes32(0)) ? 0 : _spendableReserve(debtor, tokenId);
-      payAmount = WideMath.payableAmount(amount, available);
-      if (payAmount > 0) {
-        _decreaseReserve(debtor, tokenId, payAmount);
-        _increaseReserve(creditor, tokenId, payAmount);
-      }
-    }
-
-    Uint512 memory remaining = WideMath.subtract(amount, payAmount);
-    if (!WideMath.isZero(remaining)) {
-      _addDebt(debtor, tokenId, creditor, remaining);
-    }
+    debtSeq = DepositoryOps.applyAccountDelta(
+      _reserves,
+      _collaterals,
+      _debts,
+      _debtIndex,
+      debtOutstanding,
+      activeDebts,
+      inActiveDebts,
+      _tokens,
+      entityRegistry,
+      debtSeq,
+      acct_key,
+      tokenId,
+      leftEntity,
+      rightEntity,
+      negativeDelta,
+      deltaMagnitude
+    );
   }
 
   /// @dev Single ERC1155 custody is required for registered external assets.
