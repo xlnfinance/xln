@@ -167,7 +167,7 @@ export const processDisputeDeadlineHook = (
   }
   if (!visible?.activeDispute) return;
   if (replica.state.hubRebalanceConfig?.disputeAutoFinalizeMode === 'ignore') return;
-  if (context.heldDeadlines?.has(hook.id)) {
+  if (context.namedHooks?.has(hook.id) === false) {
     retryDisputeDeadline(replica, hook, HELD_RETRY_MS);
     return;
   }

@@ -6,12 +6,21 @@
 //! is left to do, so nothing goes through a frame or the WAL and a restart loses nothing.
 //!
 //! An empty Target slot pays nothing, so the end of a dispute waits for its swaps. INVARIANTS:
-//! - "Settled" is a fact and never taken back. The Source chain has a final block after its window, so a later raise pays
-//!   the hub nothing there (ClauseEvaluator.applyPull reads the slot at the end of the window). The copy is in a final
-//!   Target block, and a slot never falls (HashLadderRegistry.registerReveal).
-//! - The end is not asked for before that (`hold_ends`), so it enters no batch and holds nothing else. An Entity has one
-//!   batch in flight, and an answer in another dispute has a deadline of its own.
+//! - There is one question, `awaits_fill`: may the fill of this claim still be missing on Target? It is asked for a
+//!   claim, which has the window of its own dispute, and never for a slot, which claims with other windows can share.
+//! - Before the Source window of the claim is over the answer is no. A Target Pull pays a day later at the earliest
+//!   (ClauseEvaluator.applyPull), and a state without one may close at once.
+//! - After it the answer is yes until one look found the fill final: a final Source block of that time shows no higher
+//!   ratio than a final Target block. That is a fact about every window before that Source block and never taken back. A
+//!   later raise pays the hub nothing there, and a slot never falls (HashLadderRegistry.registerReveal).
+//! - No news is no permission: neither a chain that cannot be read, nor a new process, nor a wake that does not name the
+//!   end.
+//! - Every door asks it: the wake (`hold_ends`), the person and the board (`assert_ends_may_be_asked`), and every
+//!   signature and broadcast (`awaited_reveal`). Two ends can still reach a batch and hold it: one that a wake named,
+//!   a board approved or a batch took before the window was over, and one that a new process finds there. The person
+//!   can sign again.
 //! - Only the side that is paid waits, and only with this dispute.
+//! - A copy that may still land is not paid for again.
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Display;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
@@ -19,6 +28,7 @@ use std::thread::{Builder, JoinHandle};
 
 use serde_json::json;
 use sha3::{Digest, Keccak256};
+use xln_rscore_engine::cross_j_route::carry_after;
 use xln_rscore_entity_kernel::RevealCarry;
 use xln_rscore_protocol::hex_util::encode_hex_prefixed as hex;
 
@@ -71,13 +81,13 @@ impl RevealRegistry {
     }
 
     /// By the clock of the chain: this machine may be right while its node is days behind and still answers zero.
-    fn is_over(&self, source_end: u64) -> Result<bool, JWatcherError> {
+    fn final_time(&self) -> Result<u64, JWatcherError> {
         let Some(height) = self.final_height()? else {
-            return Ok(false);
+            return Ok(0);
         };
         let place = json!([format!("0x{height:x}"), false]);
         let block = self.rpc.call("eth_getBlockByNumber", place)?;
-        Ok(safe_u64(&block["timestamp"], "revealClock")? > source_end)
+        safe_u64(&block["timestamp"], "revealClock")
     }
 
     /// The slot keeps a ratio, and the event in the block that raised it keeps the witness.
@@ -120,14 +130,14 @@ impl RevealRegistry {
 
 /// What one look says about a slot.
 enum Look {
-    /// Nothing is left to copy, for good.
-    Settled,
-    /// The Source window or the copy is not in a final block yet.
+    /// Nothing is missing on Target for every Source window that ended before this second.
+    Settled(u64),
+    /// The copy is not in a final block yet.
     Unconfirmed,
     /// To send to the Target registry.
     Copy(Box<HashLadderRegistration>),
     /// No chain takes this proof, so it can never be copied and does not hold the other swaps of the dispute.
-    Refused(String),
+    Refused(u64, String),
 }
 
 /// The registry of every chain runs this check and has no other reason to refuse, so a proof that fails here never lands.
@@ -148,21 +158,22 @@ fn check_opens(registration: &HashLadderRegistration) -> Result<u64, String> {
 /// The two slots are the whole evidence, so a restart or a chain reorganization needs no bookkeeping.
 fn plan_carry(
     carry: &RevealCarry,
-    source_end: u64,
     sent: Option<Word>,
     source: &RevealRegistry,
     target: &RevealRegistry,
 ) -> Result<Look, JWatcherError> {
     let ladder_hash = carry.ladder_hash();
     // The clock first, so that the ratio read after it holds every raise that counts.
-    let is_over = source.is_over(source_end)?;
+    let final_time = source.final_time()?;
     let (ratio, block) = source.slot(ladder_hash)?;
+    if ratio == 0 {
+        return Ok(Look::Settled(final_time));
+    }
     let (copied, copied_at) = target.slot(ladder_hash)?;
     if ratio <= copied {
-        let is_final = || Ok(target.final_height()?.is_some_and(|last| copied_at <= last));
-        let stands = is_over && (ratio == 0 || is_final()?);
+        let stands = target.final_height()?.is_some_and(|last| copied_at <= last);
         return Ok(match stands {
-            true => Look::Settled,
+            true => Look::Settled(final_time),
             false => Look::Unconfirmed,
         });
     }
@@ -179,9 +190,7 @@ fn plan_carry(
     };
     Ok(match check_opens(&registration) {
         Ok(_) => Look::Copy(Box::new(registration)),
-        // Until its window is over the hub may still show a better proof.
-        Err(_) if !is_over => Look::Unconfirmed,
-        Err(reason) => Look::Refused(reason),
+        Err(reason) => Look::Refused(final_time, reason),
     })
 }
 
@@ -197,8 +206,8 @@ pub(crate) struct RevealCarrier {
     scanned_at: Option<u64>,
     /// The last attempt for every slot that is still due.
     attempts: BTreeMap<RevealCarry, Attempt>,
-    /// The slots of which nothing is left to copy, for good. A new process has to look first.
-    settled: BTreeSet<RevealCarry>,
+    /// For which Source windows nothing is missing on Target: all that ended before this second.
+    settled: BTreeMap<RevealCarry, u64>,
     held_at: Option<u64>,
     /// One for each pair of chains, so a chain that does not answer holds up only its own swaps.
     readers: BTreeMap<(String, String), JoinHandle<()>>,
@@ -212,7 +221,7 @@ impl RevealCarrier {
         Self {
             scanned_at: None,
             attempts: BTreeMap::new(),
-            settled: BTreeSet::new(),
+            settled: BTreeMap::new(),
             held_at: None,
             readers: BTreeMap::new(),
             findings: sync_channel(0),
@@ -240,18 +249,18 @@ impl RevealCarrier {
         !waits
     }
 
-    /// Starts to read each due slot that was not tried for half a minute. Each has the end of its Source window.
+    /// Starts to read each due slot that was not tried for half a minute.
     pub(crate) fn scan(
         &mut self,
-        due: BTreeMap<RevealCarry, u64>,
+        due: BTreeSet<RevealCarry>,
         now_ms: u64,
         connect: impl Fn(&str) -> Result<RevealRegistry, JSubmitError>,
     ) {
-        self.attempts.retain(|carry, _| due.contains_key(carry));
-        self.settled.retain(|carry| due.contains_key(carry));
+        self.attempts.retain(|carry, _| due.contains(carry));
+        self.settled.retain(|carry, _| due.contains(carry));
         self.readers.retain(|_, reader| !reader.is_finished());
         let mut work = BTreeMap::<_, Vec<_>>::new();
-        for (carry, source_end) in due {
+        for carry in due {
             let chains = (carry.source.clone(), carry.target.clone());
             let last = self.attempts.get(&carry);
             if self.readers.contains_key(&chains)
@@ -263,9 +272,7 @@ impl RevealCarrier {
             let started_at = now_ms;
             self.attempts
                 .insert(carry.clone(), Attempt { started_at, sent });
-            work.entry(chains)
-                .or_default()
-                .push((carry, source_end, sent));
+            work.entry(chains).or_default().push((carry, sent));
         }
         for (chains, carries) in work {
             let findings = self.findings.0.clone();
@@ -290,21 +297,30 @@ impl RevealCarrier {
         self.readers.values().all(JoinHandle::is_finished)
     }
 
-    /// Whether the end of the Target dispute may leave as far as this slot goes.
-    pub(crate) fn is_settled(&self, carry: &RevealCarry) -> bool {
-        self.settled.contains(carry)
+    /// The one question: may the fill of a claim on this slot still be missing on Target? The claim has the window of its
+    /// own dispute. TS `awaitsFill`.
+    pub(crate) fn awaits_fill(&self, carry: &RevealCarry, started_at: u64, now: u64) -> bool {
+        let source_end = carry_after(started_at);
+        now > source_end
+            && self
+                .settled
+                .get(carry)
+                .is_none_or(|until| *until <= source_end)
+    }
+
+    fn settle(&mut self, carry: RevealCarry, until: u64) {
+        let known = self.settled.entry(carry).or_default();
+        *known = until.max(*known);
     }
 
     /// The next reveal to send.
     pub(crate) fn next_finding(&mut self) -> Option<(RevealCarry, HashLadderRegistration)> {
         while let Ok((carry, found)) = self.findings.1.try_recv() {
             match found {
-                Ok(Look::Settled) => {
-                    self.settled.insert(carry);
-                }
-                Ok(Look::Refused(reason)) => {
+                Ok(Look::Settled(until)) => self.settle(carry, until),
+                Ok(Look::Refused(until, reason)) => {
                     log("REFUSED", &carry, reason);
-                    self.settled.insert(carry);
+                    self.settle(carry, until);
                 }
                 Ok(Look::Unconfirmed) => {}
                 Ok(Look::Copy(registration)) => return Some((carry, *registration)),
@@ -336,13 +352,13 @@ fn log(event: &str, carry: &RevealCarry, detail: impl Display) {
 }
 
 fn read(
-    carries: &[(RevealCarry, u64, Option<Word>)],
+    carries: &[(RevealCarry, Option<Word>)],
     source: &RevealRegistry,
     target: &RevealRegistry,
     findings: &SyncSender<Finding>,
 ) {
-    for (carry, source_end, sent) in carries {
-        let found = plan_carry(carry, *source_end, *sent, source, target);
+    for (carry, sent) in carries {
+        let found = plan_carry(carry, *sent, source, target);
         if findings.send((carry.clone(), found)).is_err() {
             // The service is gone.
             return;

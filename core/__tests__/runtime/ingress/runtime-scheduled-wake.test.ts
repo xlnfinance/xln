@@ -35,7 +35,7 @@ import type { RuntimeInput } from '../../../runtime/types';
 import { buildCanonicalRuntimeStateSnapshot, restoreDurableRuntimeSnapshot } from '../../../node/storage/wal/snapshot';
 import { buildLocalEntityProfile } from '../../../node/network/p2p/gossip/helper';
 import { computeProfileHash } from '../../../entity/profile/profile-signing';
-import { makeAccount } from '../../helpers/cross-j';
+import { makeAccount, openWritableEntityAccounts } from '../../helpers/cross-j';
 import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
 import { computeEntityAccountValueHash } from '../../../entity/consensus/state-root';
 import { hubRebalanceTaskAlreadyRanAtTimestamp } from '../../../entity/tx/handlers/account/committed-input';
@@ -750,6 +750,26 @@ describe('runtime scheduled wake', () => {
       env.state.timestamp,
     );
     expect(result.newState.crontabState?.hooks.size).toBe(0);
+  });
+
+  // The list has room for a thousand jobs, so what it does not say must never be permission to end a dispute.
+  test('the end of a dispute that found no room in the list of the wake is not asked for', async () => {
+    const env = createEmptyEnv('scheduled-wake-cut-end-test');
+    env.state.timestamp = 100_000;
+    env.scenarioMode = true;
+    const [id, peer, proposer] = [entityId('75'), entityId('77'), signerId('76')];
+    const state = makeState(id, proposer, env.state.timestamp);
+    const account = makeAccount(id, peer);
+    account.activeDispute = { disputeTimeout: 1, observedOnChain: true } as never;
+    openWritableEntityAccounts(state).set(peer, account);
+    const hook = { id: `dispute-deadline:${peer}`, triggerAt: 90_000, type: 'dispute_deadline' as const, data: { accountId: peer } };
+    scheduleHook(state.crontabState!, hook);
+    const jobs = Array.from({ length: MAX_SCHEDULED_WAKE_DIAGNOSTIC_JOBS }, (_, index) =>
+      ({ kind: 'hook' as const, id: `due:${String(index).padStart(4, '0')}`, dueAt: 80_000 }));
+    const wake: ScheduledWakeTx = { type: 'scheduledWake', data: { version: 1, proposerSignerId: proposer, dueAt: 80_000, jobs } };
+    const { newState } = await applyEntityFrameWithMaterializedTestInfraContext(env, state, [wake], env.state.timestamp);
+    expect(newState.crontabState?.hooks.get(hook.id)?.triggerAt).toBe(130_000);
+    expect(newState.jBatchState?.batch.disputeFinalizations ?? []).toEqual([]);
   });
 
   test('scheduled wakes remain derivable from durable Entity crontab after restore, while pending wake and chat Runtime input are discarded', () => {

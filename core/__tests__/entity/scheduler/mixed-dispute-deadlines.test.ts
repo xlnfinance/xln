@@ -72,7 +72,7 @@ async function runMixedWake(queuedStarts: number, hookAt = 1000, ackAt = 1000, {
   const result = await handleScheduledWakeEntityTx(env, state, {
     type: 'scheduledWake', data: { version: 1, proposerSignerId: signer,
       dueAt: Math.min(hookAt, ackAt), jobs: [{ kind: 'hook', id: ackAt < hookAt ? `htlc-secret-ack:${hashlock}` : `dispute-deadline:${pullPeer}`, dueAt: Math.min(hookAt, ackAt) },
-        ...held ? [{ kind: 'hook' as const, id: `dispute-deadline:${finalizePeer}${awaitedReveals.heldJobSuffix}`, dueAt: hookAt }] : []] },
+        ...finalize ? [{ kind: 'hook' as const, id: `dispute-deadline:${finalizePeer}${held ? awaitedReveals.heldJobSuffix : ''}`, dueAt: hookAt }] : []] },
   }, false, book);
   const peers = result.approvedEntityTxs?.flatMap(tx => tx.type === 'prepareDispute' ? [tx.data.counterpartyEntityId] : []) ?? [];
   return { peers, txTypes: result.approvedEntityTxs?.map(tx => tx.type) ?? [],

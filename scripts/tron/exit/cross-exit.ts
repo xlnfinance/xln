@@ -117,11 +117,9 @@ try {
   const ladder = ladderHashForPull(pull);
   const evmChain = chainOf(wallet, alice), tronChain = chainOf(wallet, aliceTron);
   // A TRON node answers calls from its pending state, and a pending reveal expires when the clock moves.
-  const ratioOn = async (chain: typeof evmChain): Promise<number> => {
-    const ratio = Number(await chain.depository.hashLadderReveals(ladder, MaxUint256));
-    assert(chain.getCurrentBlockNumber);
-    return Number(await chain.depository.hashLadderRevealBlock(ladder)) <= await chain.getCurrentBlockNumber() ? ratio : 0;
-  };
+  const ratioOn = async (chain: typeof evmChain): Promise<number> => chain.readSolidRevealSlot
+    ? (await chain.readSolidRevealSlot(ladder)).ratio
+    : Number(await chain.depository.hashLadderReveals(ladder, MaxUint256));
   const firstTronBlock = (await tronChain.provider.getBlockNumber()) + 1;
   const trxBefore = await tronChain.provider.getBalance(aliceTron.signerId);
 

@@ -54,13 +54,13 @@ type Edit = fn(&mut crate::RuntimeEntityState, &mut crate::RuntimeEntityReplica)
 /// One Entity on the home chain, a Runtime that knows three chains, and the routes that this frame
 /// left. The Entity is the user of both of their legs, and its Account with the Hub is in dispute.
 fn frame(
-    name: &str,
-    frame: usize,
+    directory: PathBuf,
     chains: [&FakeRpcServer; 3],
     routes: &[Value],
     disputed_at: Option<u64>,
     depth: Option<u64>,
     edit: Edit,
+    now: u64,
 ) -> DurableRuntimeProcessor {
     let depository = repeat(0x88, 20);
     let entity_registry = repeat(0x12, 20);
@@ -76,6 +76,7 @@ fn frame(
             seed
         })
         .unwrap();
+    replica.state.timestamp = replica.state.timestamp.max(now * 1_000);
     let key = replica.state.e_replicas.keys().next().unwrap().clone();
     let live = replica.e_replicas.get_mut(&key).unwrap();
     live.entity_consensus.state.authority.config.jurisdiction = Some(
@@ -120,7 +121,6 @@ fn frame(
     let state = replica.state.e_replicas.get_mut(&key).unwrap();
     state.entity.cross_jurisdiction_swaps = Some(stored);
     edit(state, replica.e_replicas.get_mut(&key).unwrap());
-    let directory = directory(&format!("{name}-{frame}"));
     DurableRuntimeProcessor::new(
         replica,
         NativeRuntimeStore::open(directory, NativeStorageConfig::default()).unwrap(),
@@ -154,6 +154,8 @@ struct User {
     disputed_at: Option<u64>,
     depth: Option<u64>,
     edit: Edit,
+    /// The time of the last committed frame.
+    now: u64,
     source: FakeRpcServer,
     slow: FakeRpcServer,
     target: FakeRpcServer,
@@ -242,13 +244,13 @@ impl User {
         let chains = [&target, &source, &slow];
         let edit: Edit = |_, _| {};
         let service = start(frame(
-            name,
-            frames,
+            directory(&format!("{name}-{frames}")),
             chains,
             &routes,
             disputed_at,
             Some(0),
             edit,
+            0,
         ));
         Self {
             name,
@@ -257,6 +259,7 @@ impl User {
             disputed_at,
             depth: Some(0),
             edit,
+            now: 0,
             source,
             slow,
             target,
@@ -268,13 +271,13 @@ impl User {
         self.frames += 1;
         let chains = [&self.target, &self.source, &self.slow];
         frame(
-            self.name,
-            self.frames,
+            directory(&format!("{}-{}", self.name, self.frames)),
             chains,
             &self.routes,
             self.disputed_at,
             self.depth,
             self.edit,
+            self.now,
         )
     }
 
@@ -503,7 +506,12 @@ fn a_final_copy_of_somebody_else_counts_while_the_own_one_is_pending() {
     assert_eq!(user.target.transactions(), 1);
     user.target.register(&[reveal(&order, 0x4321)]);
     user.carry(FINAL + 60);
-    assert!(user.service.reveal_carrier.is_settled(&order));
+    assert!(
+        !user
+            .service
+            .reveal_carrier
+            .awaits_fill(&order, STARTED, FINAL + 60)
+    );
     user.close();
 }
 
@@ -520,7 +528,7 @@ fn a_reveal_that_tron_only_holds_as_pending_changes_nothing() {
     let mut now = 0;
     let mut look = |carrier: &mut RevealCarrier| {
         now += 60_000;
-        carrier.scan([(order.clone(), FINAL)].into(), now, |stack| {
+        carrier.scan([order.clone()].into(), now, |stack| {
             let is_target = stack == order.target;
             let chain = if is_target { &target } else { &source };
             Ok(RevealRegistry {
@@ -535,7 +543,7 @@ fn a_reveal_that_tron_only_holds_as_pending_changes_nothing() {
             std::thread::sleep(Duration::from_millis(1));
         }
         let ratio = found.map(|(_, registration)| registration.witness.fill_ratio);
-        (ratio, carrier.is_settled(&order))
+        (ratio, !carrier.awaits_fill(&order, STARTED, FINAL + 1))
     };
     source.register(&[reveal(&order, 0x2222)]);
     target.show_pending(ladder, 0x2222);
@@ -630,6 +638,12 @@ fn a_running_runtime_carries_without_being_asked() {
 
 /// What the Runtime answers when it is told to send the end of the dispute with the hub `counterentity`.
 fn end_dispute(user: &mut User, counterentity: [u8; 32], has_clauses: bool) -> String {
+    end_dispute_at(user, FINAL + 1, counterentity, has_clauses)
+}
+
+fn end_dispute_at(user: &mut User, now: u64, counterentity: [u8; 32], has_clauses: bool) -> String {
+    user.now = now;
+    user.service.processor = user.next_frame();
     let (_, mut attempt, ..) = unsigned_prepared_attempt();
     let replica = user.service.processor.replica().unwrap();
     attempt.sealed.entity_id = replica.state.e_replicas.keys().next().unwrap().entity_id;
@@ -677,13 +691,12 @@ fn end_dispute(user: &mut User, counterentity: [u8; 32], has_clauses: bool) -> S
     }
 }
 
-/// The rows that TypeScript runs too.
+/// What TypeScript runs too.
+const SHARED: &str = include_str!("../../../../../../fixtures/dispute-end-awaits-reveal-v1.json");
+
 #[test]
 fn the_end_of_a_target_dispute_never_overtakes_the_fill_that_pays_this_user() {
-    let shared: Value = serde_json::from_str(include_str!(
-        "../../../../../../fixtures/dispute-end-awaits-reveal-v1.json"
-    ))
-    .unwrap();
+    let shared: Value = serde_json::from_str(SHARED).unwrap();
     for row in shared["rows"].as_array().unwrap() {
         let mut user = User::new("end");
         let depth = shared["depth"].as_u64().unwrap();
@@ -695,6 +708,19 @@ fn the_end_of_a_target_dispute_never_overtakes_the_fill_that_pays_this_user() {
                 .as_u64()
                 .and_then(|ratio| u16::try_from(ratio).ok())
         };
+        let payer = json!({"target":{"jurisdiction":order.target, "entityId":repeat(0xaa, 32),
+            "counterpartyEntityId":repeat(0xff, 32)}});
+        let is_payer = row["side"] == "payer";
+        let is_earlier = row["earlierDispute"] == true;
+        let fields = if is_payer { payer } else { json!({}) };
+        if is_earlier {
+            user.source.register(&[]);
+            user.source.set_time(Some(FINAL - 50));
+            user.disputed_at = Some(STARTED - 100);
+            user.store(&[(&order, fields.clone())]);
+            user.carry(FINAL - 50);
+            user.disputed_at = Some(STARTED);
+        }
         if let Some(ratio) = ratio("source").filter(|ratio| *ratio > 0) {
             let mut proof = reveal(&order, ratio);
             if row["proofBroken"] == true {
@@ -713,19 +739,19 @@ fn the_end_of_a_target_dispute_never_overtakes_the_fill_that_pays_this_user() {
         for _ in 0..depth {
             user.source.register(&[]);
         }
-        let payer = json!({"target":{"jurisdiction":order.target, "entityId":repeat(0xaa, 32),
-            "counterpartyEntityId":repeat(0xff, 32)}});
-        let is_payer = row["side"] == "payer";
-        user.store(&[(&order, if is_payer { payer } else { json!({}) })]);
+        user.store(&[(&order, fields)]);
         user.slow.silence(is_silent);
+        user.target.silence(row["targetSilent"] == true);
         user.source
             .set_time((row["sourceBehind"] == true).then_some(FINAL));
         if is_silent {
             user.turn(FINAL + 1);
-        } else if row["looked"] != false {
+        } else if row["looked"] != false && !is_earlier {
             user.carry(FINAL + 1);
         }
-        let answer = end_dispute(&mut user, [0xff; 32], row["clauses"] != false);
+        user.target.silence(false);
+        let at = FINAL + u64::from(row["early"] != true);
+        let answer = end_dispute_at(&mut user, at, [0xff; 32], row["clauses"] != false);
         let waits = "TransientFailure:RSCORE_J_RPC:DISPUTE_FINALIZATION_AWAITING_OWN_REVEAL:";
         assert_eq!(
             json!(answer.starts_with(waits)),
@@ -735,6 +761,15 @@ fn the_end_of_a_target_dispute_never_overtakes_the_fill_that_pays_this_user() {
         );
         user.slow.silence(false);
         user.close();
+    }
+}
+
+#[test]
+fn a_request_ends_what_it_names_however_it_is_wrapped() {
+    let shared: Value = serde_json::from_str(SHARED).unwrap();
+    for ask in shared["asks"].as_array().unwrap() {
+        let is_end = asked_ends(&ask["tx"]) == ["$hub"];
+        assert_eq!(json!(is_end), ask["refused"], "{}", ask["name"]);
     }
 }
 
@@ -788,6 +823,22 @@ fn an_entity_that_cannot_be_read_holds_only_its_own_ends() {
     let answer = end_dispute(&mut user, [0xff; 32], true);
     assert!(answer.contains(AWAITS_OWN_REVEAL), "{answer}");
     assert!(answer.contains("CROSS_J_LEG_FIELD_MISSING"), "{answer}");
+    // A dispute with another side has no open swap here.
+    let answer = end_dispute(&mut user, [0xee; 32], true);
+    assert!(!answer.contains(AWAITS_OWN_REVEAL), "{answer}");
+    let held = |user: &User| {
+        let replica = user.service.processor.replica().unwrap();
+        replica
+            .e_replicas
+            .values()
+            .next()
+            .unwrap()
+            .held_ends
+            .clone()
+    };
+    let hook = format!("dispute-deadline:{}", repeat(0xff, 32));
+    user.service.hold_ends((FINAL + 60) * 1_000).unwrap();
+    assert_eq!(held(&user), [hook].into());
     user.close();
 }
 

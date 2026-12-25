@@ -201,7 +201,9 @@ fn only_the_target_user_carries_and_one_ladder_is_one_carry() {
     collection(&mut state.cross_jurisdiction_swaps)
         .insert("order-2".into(), with(&route, "orderId", string("order-2")))
         .unwrap();
-    let open = open_target_swaps(&state).unwrap();
+    let open = open_target_swaps(&state).into_iter();
+    let open = open.map(|(hub, carry)| (hub.unwrap(), carry.unwrap()));
+    let open = open.collect::<Vec<_>>();
     let slots = open.iter().cloned().collect::<BTreeSet<_>>();
     assert_eq!((open.len(), slots.len()), (2, 1));
     let (hub, carry) = &open[0];
@@ -217,21 +219,13 @@ fn only_the_target_user_carries_and_one_ladder_is_one_carry() {
         [SOURCE_STACK, TARGET_STACK]
     );
     for entity_id in [SOURCE_USER, SOURCE_HUB, TARGET_HUB] {
-        assert!(
-            open_target_swaps(&party(entity_id, &route))
-                .unwrap()
-                .is_empty()
-        );
+        assert!(open_target_swaps(&party(entity_id, &route)).is_empty());
     }
     let mut unagreed = route.clone();
     remove(&mut unagreed, "targetPull").unwrap();
     let over = with(&route, "status", string("settled"));
     for closed in [unagreed, over] {
-        assert!(
-            open_target_swaps(&party(TARGET_USER, &closed))
-                .unwrap()
-                .is_empty()
-        );
+        assert!(open_target_swaps(&party(TARGET_USER, &closed)).is_empty());
     }
 }
 

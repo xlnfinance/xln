@@ -15,6 +15,7 @@ import { normalizeJurisdictionEvent } from '../../jurisdiction/machine/events/ev
 import { getJurisdictionConfigName } from '../../jurisdiction/machine/jurisdiction-runtime';
 import { getJurisdictionStackId } from '../../jurisdiction/machine/jurisdiction-stack';
 import { encodeHashLadderPartialBinary, HASHLADDER_MAX_FILL_RATIO, verifyHashLadderBinary } from '../../protocol/htlc/hash-ladder';
+import { JBroadcastReceiptError } from '../../protocol/errors/j-adapter-failure';
 import { ladderHashForPull } from '../../protocol/htlc/registry-slot';
 import { toUnixMs, toUnixS, unixMsToUnixSFloor, unixSToUnixMs, type UnixMs } from '../../protocol/units';
 import { createStructuredLogger } from '../../support/logger';
@@ -32,14 +33,21 @@ import type { RuntimeReplica } from '../types';
  * It is no part of any transition. The committed Target dispute says when to look and the two registry slots say what
  * is left to do, so nothing goes through a frame or the WAL and a restart loses nothing.
  *
- * An empty Target slot pays nothing, so the end of a dispute waits for its swaps (`listHeldEnds`). INVARIANTS:
- * - "Settled" is a fact and never taken back. The Source chain has a final block after its window, so a later raise pays
- *   the hub nothing there (ClauseEvaluator.applyPull reads the slot at the end of the window). The copy is in a final
- *   Target block, and a slot never falls (HashLadderRegistry.registerReveal).
- * - The end is not asked for before that, so it enters no batch and holds nothing else. An Entity has one batch in
- *   flight, and an answer in another dispute has a deadline of its own.
+ * An empty Target slot pays nothing, so the end of a dispute waits for its swaps. INVARIANTS:
+ * - There is one question, `awaitsFill`: may the fill of this claim still be missing on Target? It is asked for a claim,
+ *   which has the window of its own dispute, and never for a slot, which claims with other windows can share.
+ * - Before the Source window of the claim is over the answer is no. A Target Pull pays a day later at the earliest
+ *   (ClauseEvaluator.applyPull), and a state without one may close at once.
+ * - After it the answer is yes until one look found the fill final: a final Source block of that time shows no higher
+ *   ratio than a final Target block. That is a fact about every window before that Source block and never taken back. A
+ *   later raise pays the hub nothing there, and a slot never falls (HashLadderRegistry.registerReveal).
+ * - No news is no permission: neither a chain that cannot be read, nor a new process, nor a wake that does not name the end.
+ * - Every door asks it: the wake (`listHeldEnds`), the person and the board (`assertEndMayBeAsked`), and every
+ *   signature and broadcast (`findAwaitedReveal`). Two ends can still reach a batch and hold it: one that a wake
+ *   named, a board approved or a batch took before the window was over, and one that a new process finds there. The
+ *   person can sign again.
  * - Only the side that is paid waits, and only with this dispute.
- * - A look needs no key. Only the copy does.
+ * - A look needs no key. Only the copy does. A copy that may still land is not paid for again.
  */
 export type RevealCarrier = {
   timer?: ReturnType<typeof setInterval> | undefined;
@@ -49,21 +57,21 @@ export type RevealCarrier = {
   busy: Set<string>;
   /** Why the last attempt for a slot failed, by its key. The person has to act on it, and only this process knows it. */
   failures: Map<string, string>;
-  /** The slots of which nothing is left to copy, for good. A new process has to look first. */
-  settled: Set<string>;
+  /** The last transaction for a slot, by its key. */
+  sent: Map<string, string>;
+  /** For which Source windows nothing is missing on Target: all that ended before this second, by the key of the slot. */
+  settled: Map<string, number>;
 };
 
 const SCAN_MS = 5_000;
 const RETRY_MS = 30_000;
-/** On TRON a transaction is solid after about a minute, or it has expired. Before that the same copy is not paid for again. */
-const SOLID_MS = 90_000;
 const REVEALED = 'HashLadderRevealRegistered';
 const DEPOSITORY = Depository__factory.createInterface();
 
 const carrierLog = createStructuredLogger('runtime.reveal-carrier');
 
 const carrierOf = (env: RuntimeReplica): RevealCarrier =>
-  (ensureRuntimeInfrastructure(env).revealCarrier ??= { pauses: new Map(), busy: new Set(), failures: new Map(), settled: new Set() });
+  (ensureRuntimeInfrastructure(env).revealCarrier ??= { pauses: new Map(), busy: new Set(), failures: new Map(), sent: new Map(), settled: new Map() });
 
 type DueSlot = Readonly<{
   fullHash: string;
@@ -72,8 +80,6 @@ type DueSlot = Readonly<{
   source: string;
   target: string;
   signerId: string;
-  /** The last second in which the hub could raise its Source ratio. */
-  sourceEnd: number;
 }>;
 
 const slotKey = (
@@ -99,42 +105,42 @@ const listOpenClaims = ({ entityId, state }: EntityReplica): OpenClaim[] =>
     return start ? [{ route, targetPull, start }] : [];
   });
 
-/** The claims whose Source ratio is final. Two routes with one slot are one entry. */
+const isWindowOver = ({ start }: OpenClaim, nowSeconds: number): boolean => nowSeconds > crossJCarryAfter(start);
+
+/** The one question: may the fill of this claim still be missing on Target? */
+const awaitsFill = (env: RuntimeReplica, claim: OpenClaim, nowSeconds: number): boolean => isWindowOver(claim, nowSeconds)
+  && (env.infrastructure?.revealCarrier?.settled.get(slotKey(claim.route, claim.targetPull)) ?? 0) <= crossJCarryAfter(claim.start);
+
+/** The claims whose Source window is over. Two routes with one slot are one entry. */
 const listDueSlots = (env: RuntimeReplica, nowSeconds: number): ReadonlyMap<string, DueSlot> => {
   const due = new Map<string, DueSlot>();
   for (const replica of env.state.eReplicas.values()) {
-    for (const { route: { source, target }, targetPull, start } of listOpenClaims(replica)) {
-      const sourceEnd = crossJCarryAfter(start);
-      if (nowSeconds <= sourceEnd) continue;
+    for (const claim of listOpenClaims(replica)) {
+      if (!isWindowOver(claim, nowSeconds)) continue;
+      const { route: { source, target }, targetPull } = claim;
       const key = slotKey({ source, target }, targetPull);
-      const slot = {
+      // Several members of one board can live here, and one key is enough.
+      const known = due.get(key);
+      if (known && getLocalSignerPrivateKey(env, known.signerId) !== null) continue;
+      due.set(key, {
         fullHash: targetPull.fullHash,
         partialRoot: targetPull.partialRoot,
         ladderHash: ladderHashForPull(targetPull),
         source: source.jurisdiction.toLowerCase(),
         target: target.jurisdiction.toLowerCase(),
         signerId: replica.signerId,
-        sourceEnd: Math.max(sourceEnd, due.get(key)?.sourceEnd ?? 0),
-      };
-      due.set(key, slot);
+      });
     }
   }
   return due;
 };
 
-const listAwaited = (env: RuntimeReplica, replica: EntityReplica): OpenClaim[] => {
-  const settled = env.infrastructure?.revealCarrier?.settled;
-  return listOpenClaims(replica).filter(({ route, targetPull }) => !settled?.has(slotKey(route, targetPull)));
-};
+const listAwaited = (env: RuntimeReplica, replica: EntityReplica, nowMs: number): OpenClaim[] =>
+  listOpenClaims(replica).filter(claim => awaitsFill(env, claim, unixMsToUnixSFloor(toUnixMs(nowMs))));
 
-/**
- * The dispute deadlines at which this Entity must not ask for the end yet. Before the Source window is over nothing is
- * held: the pulls keep their own clock, and a state without them may close at once. In the in-process chain of the
- * simulator nothing carries.
- */
+/** The dispute deadlines at which this Entity must not ask for the end yet. In the in-process chain of the simulator nothing carries. */
 export const listHeldEnds = (env: RuntimeReplica, replica: EntityReplica, nowMs: number): ReadonlySet<string> => {
-  const now = unixMsToUnixSFloor(toUnixMs(nowMs));
-  const awaited = listAwaited(env, replica).filter(({ start }) => now > crossJCarryAfter(start));
+  const awaited = listAwaited(env, replica, nowMs);
   const jurisdiction = getJurisdictionConfigName(replica.state.config.jurisdiction);
   if (awaited.length === 0 || !jurisdiction || getLiveJAdapter(env, jurisdiction)?.mode === 'browservm') return new Set();
   return new Set(awaited.map(({ route }) => `dispute-deadline:${route.target.entityId.toLowerCase()}`));
@@ -143,26 +149,31 @@ export const listHeldEnds = (env: RuntimeReplica, replica: EntityReplica, nowMs:
 const awaitsOwnReveal = ({ orderId, source, target }: CrossJurisdictionSwapRoute): string =>
   `DISPUTE_FINALIZATION_AWAITING_OWN_REVEAL:${orderId}:hub=${target.entityId}:from=${source.jurisdiction}`;
 
+/** The disputes that a request ends. On a board the person proposes it, and the others only approve what was final by then. */
+const listAskedEnds = (tx: EntityTx): string[] => {
+  if (tx.type === 'entityCommand') return tx.data.txs.flatMap(listAskedEnds);
+  if (tx.type === 'propose' && tx.data.action.type === 'entity_transaction') return tx.data.action.data.txs.flatMap(listAskedEnds);
+  return tx.type === 'disputeFinalize' ? [tx.data.counterpartyEntityId.toLowerCase()] : [];
+};
+
 /** The person who ends the dispute by hand learns here why it has to wait, before anything is queued. */
 export const assertEndMayBeAsked = (
   env: RuntimeReplica, entityId: string, txs: readonly EntityTx[], nowMs = getWallClockMs(),
 ): void => {
-  // On a board the person proposes it, and the others only approve what was final by then.
-  const ends = txs.flatMap(tx => tx.type === 'propose' && tx.data.action.type === 'entity_transaction' ? tx.data.action.data.txs : [tx])
-    .flatMap(tx => tx.type === 'disputeFinalize' ? [tx.data.counterpartyEntityId.toLowerCase()] : []);
+  const ends = txs.flatMap(listAskedEnds);
   if (ends.length === 0) return;
   for (const replica of env.state.eReplicas.values()) {
     if (replica.entityId.toLowerCase() !== entityId.toLowerCase()) continue;
     const held = listHeldEnds(env, replica, nowMs);
     const hub = ends.find(end => held.has(`dispute-deadline:${end}`));
-    const claim = listAwaited(env, replica).find(({ route }) => route.target.entityId.toLowerCase() === hub);
+    const claim = listAwaited(env, replica, nowMs).find(({ route }) => route.target.entityId.toLowerCase() === hub);
     if (claim) throw new Error(awaitsOwnReveal(claim.route));
   }
 };
 
 /**
- * The last guard, for an end that was queued by another process: the swap that holds this batch back. A body without
- * clauses reads no slot. The time is not asked, because the contract refuses an earlier end by itself.
+ * The last guard: the swap that holds this batch back. A body without clauses reads no slot. The time is the one that the
+ * batch was made at, so an end that reads the slot is never taken for one inside the window.
  */
 export const findAwaitedReveal = (env: RuntimeReplica, tx: JTx): string | undefined => {
   if (tx.type !== 'batch') return undefined;
@@ -172,7 +183,7 @@ export const findAwaitedReveal = (env: RuntimeReplica, tx: JTx): string | undefi
   if (ended.size === 0) return undefined;
   const claim = [...env.state.eReplicas.values()]
     .filter(({ entityId }) => entityId.toLowerCase() === tx.entityId.toLowerCase())
-    .flatMap(replica => listAwaited(env, replica))
+    .flatMap(replica => listAwaited(env, replica, env.state.timestamp))
     .find(({ route }) => ended.has(route.target.entityId.toLowerCase()));
   return claim && awaitsOwnReveal(claim.route);
 };
@@ -236,13 +247,30 @@ const readFinalHeight = async (adapter: JAdapter): Promise<number> => {
 };
 
 /** By the clock of the chain: this machine may be right while its node is days behind and still answers zero. */
-const isSourceOver = async (adapter: JAdapter, sourceEnd: number): Promise<boolean> => {
+const readFinalTime = async (adapter: JAdapter): Promise<number> => {
   const height = await readFinalHeight(adapter);
   const block = height < 0 ? null : await adapter.provider.getBlock(height);
-  return block !== null && block.timestamp > sourceEnd;
+  return block?.timestamp ?? 0;
 };
 
-class RefusedReveal extends Error {}
+/**
+ * Whether this transaction may still raise the slot that `readSlot` reads: no block holds it, or on TRON no solid one.
+ * Native TRON reports the block of a pending one as "0x", which ethers refuses to decode.
+ */
+const isOnItsWay = async (adapter: JAdapter, txHash: string): Promise<boolean> => {
+  const provider = adapter.provider as ethers.JsonRpcProvider;
+  const transaction = await provider.send('eth_getTransactionByHash', [txHash]) as { blockNumber?: string | null } | null;
+  if (!transaction) return false;
+  const block = Number(transaction.blockNumber ?? 0) || 0;
+  return block === 0 || (adapter.readSolidRevealSlot !== undefined && block > await readFinalHeight(adapter));
+};
+
+/** No chain takes this proof, so it can never be copied. */
+class RefusedReveal extends Error {
+  constructor(readonly settledUntil: number, cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause));
+  }
+}
 
 /** The registry of every chain runs this check and has no other reason to refuse, so a proof that fails here never lands. */
 const assertRevealOpens = (pull: Pick<DueSlot, 'fullHash' | 'partialRoot'>, witness: CrossJurisdictionRevealWitness): void => {
@@ -256,34 +284,40 @@ const assertRevealOpens = (pull: Pick<DueSlot, 'fullHash' | 'partialRoot'>, witn
 };
 
 /**
- * One look and what it says: nothing is left to copy, for good, or when to look again. The two slots are the whole
- * evidence, so a restart or a chain reorganization needs no bookkeeping.
+ * One look. It says for which Source windows nothing is missing on Target: all that ended before this second. The two
+ * slots are the whole evidence, so a restart or a chain reorganization needs no bookkeeping.
  */
-const carry = async (env: RuntimeReplica, slot: DueSlot): Promise<{ settled: boolean; pauseMs: number }> => {
-  const { fullHash, partialRoot, ladderHash, signerId, sourceEnd } = slot;
+const carry = async (env: RuntimeReplica, key: string, slot: DueSlot): Promise<number> => {
+  const { fullHash, partialRoot, ladderHash, signerId } = slot;
+  const { sent } = carrierOf(env);
   const source = requireLiveStack(env, slot.source);
   const target = requireLiveStack(env, slot.target);
   // The clock first, so that the ratio read after it holds every raise that counts.
-  const isOver = await isSourceOver(source, sourceEnd);
+  const finalTime = await readFinalTime(source);
   const { ratio, block } = await readSlot(source, ladderHash);
-  if (ratio === 0) return { settled: isOver, pauseMs: RETRY_MS };
+  if (ratio === 0) return finalTime;
   const copy = await readSlot(target, ladderHash);
-  if (ratio <= copy.ratio) {
-    return { settled: isOver && copy.block <= await readFinalHeight(target), pauseMs: RETRY_MS };
-  }
+  if (ratio <= copy.ratio) return copy.block <= await readFinalHeight(target) ? finalTime : 0;
+  const last = sent.get(key);
+  if (last && await isOnItsWay(target, last)) return 0;
   const witness = await readHighestReveal(source, ladderHash, block);
   try {
     assertRevealOpens(slot, witness);
   } catch (error) {
-    // Until its window is over the hub may still show a better proof.
-    throw isOver ? new RefusedReveal(error instanceof Error ? error.message : String(error)) : error;
+    throw new RefusedReveal(finalTime, error);
   }
-  if (getLocalSignerPrivateKey(env, signerId) === null) return { settled: false, pauseMs: RETRY_MS };
-  const txHash = await target.registerHashLadderReveal(
-    getSignerPrivateKey(env, signerId), { fullHash, partialRoot, witness },
-  );
-  carrierLog.info('sent', { ladderHash, target: slot.target, fillRatio: witness.fillRatio, txHash });
-  return { settled: false, pauseMs: target.readSolidRevealSlot ? SOLID_MS : RETRY_MS };
+  if (getLocalSignerPrivateKey(env, signerId) === null) return 0;
+  try {
+    const txHash = await target.registerHashLadderReveal(
+      getSignerPrivateKey(env, signerId), { fullHash, partialRoot, witness },
+    );
+    sent.set(key, txHash);
+    carrierLog.info('sent', { ladderHash, target: slot.target, fillRatio: witness.fillRatio, txHash });
+  } catch (error) {
+    if (error instanceof JBroadcastReceiptError) sent.set(key, error.transactionHash);
+    throw error;
+  }
+  return 0;
 };
 
 /**
@@ -292,11 +326,10 @@ const carry = async (env: RuntimeReplica, slot: DueSlot): Promise<{ settled: boo
  * whole row of them.
  */
 export const carryDueReveals = async (env: RuntimeReplica, now = getWallClockMs()): Promise<void> => {
-  const { pauses, busy, failures, settled } = carrierOf(env);
+  const { pauses, busy, failures, sent, settled } = carrierOf(env);
   for (const [key, until] of pauses) if (until <= now) pauses.delete(key);
   const due = listDueSlots(env, unixMsToUnixSFloor(toUnixMs(now)));
-  for (const key of failures.keys()) if (!due.has(key)) failures.delete(key);
-  for (const key of settled) if (!due.has(key)) settled.delete(key);
+  for (const memory of [failures, sent, settled]) for (const key of memory.keys()) if (!due.has(key)) memory.delete(key);
   const rows = new Map<string, [string, DueSlot][]>();
   for (const [key, slot] of due) {
     const pair = `${slot.source}|${slot.target}`;
@@ -310,13 +343,12 @@ export const carryDueReveals = async (env: RuntimeReplica, now = getWallClockMs(
     for (const [key, slot] of row) {
       pauses.set(key, now + RETRY_MS);
       try {
-        const { settled: isSettled, pauseMs } = await carry(env, slot);
-        pauses.set(key, now + pauseMs);
-        if (isSettled) settled.add(key);
+        const settledUntil = await carry(env, key, slot);
+        settled.set(key, Math.max(settledUntil, settled.get(key) ?? 0));
         failures.delete(key);
       } catch (error) {
-        // What no chain takes can never be copied, so it does not hold the other swaps of the dispute. The person sees why.
-        if (error instanceof RefusedReveal) settled.add(key);
+        // It does not hold the other swaps of the dispute, and the person sees why.
+        if (error instanceof RefusedReveal) settled.set(key, Math.max(error.settledUntil, settled.get(key) ?? 0));
         const message = error instanceof Error ? error.message : String(error);
         failures.set(key, truncateSubmitFailureMessage(message));
         carrierLog.warn('retry_later', { slot: key, error: message });

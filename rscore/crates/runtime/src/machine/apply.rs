@@ -1226,6 +1226,9 @@ fn scheduled_wake_from_state(
         None => Vec::new(),
     };
     jobs.extend(derived);
+    // Only a dispute that the wake names may end, so a held end gives its room to the others.
+    jobs.sort_by_cached_key(|job| (replica.held_ends.contains(&job.id), job.clone()));
+    jobs.truncate(MAX_SCHEDULED_WAKE_DIAGNOSTIC_JOBS);
     for job in &mut jobs {
         if replica.held_ends.contains(&job.id) {
             job.id.push_str(HELD_JOB_SUFFIX);
@@ -1239,10 +1242,7 @@ fn scheduled_wake_from_state(
             version: 1,
             proposer_signer_id: replica.signer_id.clone(),
             due_at,
-            jobs: jobs
-                .into_iter()
-                .take(MAX_SCHEDULED_WAKE_DIAGNOSTIC_JOBS)
-                .collect(),
+            jobs,
         });
     Ok(scheduled)
 }

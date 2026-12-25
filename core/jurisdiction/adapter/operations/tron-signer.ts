@@ -2,7 +2,7 @@ import { askTronNode, readBoundTronBlockHeader } from './tron-authority';
 import { tronCallCostSun, tronShortfallMessage, tronSponsoredEnergy } from './tron-call-cost';
 import { ethers } from 'ethers';
 import type { TronWeb, Types } from 'tronweb';
-import { RpcTransportUnavailableError } from '../../../protocol/errors/j-adapter-failure';
+import { JBroadcastReceiptError, RpcTransportUnavailableError } from '../../../protocol/errors/j-adapter-failure';
 import { safeStringify } from '../../../protocol/serialization';
 import { broadcastTronTransaction, encodeSignedTronTransaction } from './tron-broadcast';
 import { tronFeeLimit } from '../../../protocol/wire/tron-transaction';
@@ -253,7 +253,8 @@ export class TronSigner extends ethers.AbstractSigner<ethers.JsonRpcProvider> {
       }
       await wait(DEFAULT_TRON_BROADCAST_POLL_MS);
     }
-    throw new Error(`TRON_TRANSACTION_RESPONSE_TIMEOUT:${hash}:${DEFAULT_TRON_BROADCAST_VISIBILITY_MS}`);
+    // The node took it, so it may still land.
+    throw new JBroadcastReceiptError(hash, new Error(`TRON_TRANSACTION_RESPONSE_TIMEOUT:${hash}:${DEFAULT_TRON_BROADCAST_VISIBILITY_MS}`));
   }
 
   async #buildSignedTransaction(tx: ethers.TransactionRequest): Promise<Types.SignedTransaction> {

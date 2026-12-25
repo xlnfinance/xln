@@ -907,14 +907,14 @@ impl DurableRuntimeProcessor {
     /// Which dispute deadlines each Entity holds from now on, by hook id.
     pub(super) fn hold_ends(
         &mut self,
-        mut held: BTreeMap<[u8; 32], BTreeSet<String>>,
+        held: BTreeMap<[u8; 32], BTreeSet<String>>,
     ) -> Result<(), DurableRuntimeProcessorError> {
         let replica = self
             .replica
             .as_mut()
             .ok_or(DurableRuntimeProcessorError::Poisoned)?;
         for (key, entity) in &mut replica.e_replicas {
-            entity.held_ends = held.remove(&key.entity_id).unwrap_or_default();
+            entity.held_ends = held.get(&key.entity_id).cloned().unwrap_or_default();
         }
         Ok(())
     }

@@ -427,11 +427,10 @@ impl ResidentRuntimeService {
                 })
                 .flat_map(|(_, entity)| &entity.held_ends)
                 .collect();
-            let mut ends = input["entityTxs"].as_array().into_iter().flatten();
-            let hub = ends.find_map(|tx| {
-                let hub = tx["data"]["counterpartyEntityId"].as_str()?.to_lowercase();
-                (tx["type"] == "disputeFinalize" && held.contains(&end_hook(&hub))).then_some(hub)
-            });
+            let txs = input["entityTxs"].as_array().into_iter().flatten();
+            let hub = txs
+                .flat_map(asked_ends)
+                .find(|hub| held.contains(&end_hook(hub)));
             if let Some(hub) = hub {
                 return Err(format!(
                     "DISPUTE_FINALIZATION_AWAITING_OWN_REVEAL:hub={hub}"
@@ -869,40 +868,34 @@ impl ResidentRuntimeService {
         Ok(())
     }
 
-    /// A frame may ask for the end of a dispute, so the ends that would pay too little are marked before it. Until the
-    /// Source window is over nothing is held: the pulls keep their own clock, and a state without them may close at once.
-    /// TS `listHeldEnds`.
+    /// A frame may ask for the end of a dispute, so the ends that would pay too little are marked before it. TS
+    /// `listHeldEnds`.
     fn hold_ends(&mut self, now: u64) -> Result<(), ResidentRuntimeServiceError> {
         if !self.reveal_carrier.starts_hold(now) {
             return Ok(());
         }
         let mut held = BTreeMap::<_, BTreeSet<_>>::new();
-        let open = open_reveal_claims(&mut self.processor)?;
-        for claim in open.claims {
-            if now / 1_000 > carry_after(claim.started_at)
-                && !self.reveal_carrier.is_settled(&claim.carry)
-            {
-                let hook = end_hook(&format!("0x{}", hex::encode(claim.hub)));
-                held.entry(claim.entity_id).or_default().insert(hook);
-            }
-        }
-        for (key, slot) in &self.processor.replica()?.state.e_replicas {
-            let Some(error) = open.unreadable.get(&key.entity_id) else {
+        for claim in open_reveal_claims(&mut self.processor)? {
+            if !claim.awaits_fill(&self.reveal_carrier, now / 1_000) {
                 continue;
-            };
-            eprintln!(
-                "REVEAL_CLAIMS_UNREADABLE:0x{}:{error}",
-                hex::encode(key.entity_id)
-            );
-            let hooks = slot
-                .entity
-                .crontab
-                .iter()
-                .flat_map(|crontab| crontab.hooks.iter());
-            let ends = hooks
-                .map(|(id, _)| id.to_string())
-                .filter(|id| id.starts_with(END_HOOK));
-            held.entry(key.entity_id).or_default().extend(ends);
+            }
+            if let Err(error) = &claim.slot {
+                let entity_id = hex::encode(claim.entity_id);
+                eprintln!("REVEAL_CLAIM_UNREADABLE:0x{entity_id}:{error}");
+            }
+            let ends = held.entry(claim.entity_id).or_default();
+            if let Some(hub) = claim.hub {
+                ends.insert(end_hook(&format!("0x{}", hex::encode(hub))));
+                continue;
+            }
+            // It could belong to any dispute of this Entity.
+            for (key, slot) in &self.processor.replica()?.state.e_replicas {
+                let crontab = slot.entity.crontab.iter();
+                let hooks = crontab.flat_map(|crontab| crontab.hooks.iter());
+                let all = hooks
+                    .filter(|(id, _)| key.entity_id == claim.entity_id && id.starts_with(END_HOOK));
+                ends.extend(all.map(|(id, _)| id.to_string()));
+            }
         }
         self.processor.hold_ends(held).map_err(Into::into)
     }
@@ -957,80 +950,104 @@ fn end_hook(hub: &str) -> String {
     format!("{END_HOOK}{hub}")
 }
 
+/// The disputes that a request ends. On a board the person proposes it, and the others only approve what was final by
+/// then. TS `listAskedEnds`.
+fn asked_ends(tx: &Value) -> Vec<String> {
+    let data = &tx["data"];
+    let inner = match tx["type"].as_str() {
+        Some("disputeFinalize") => {
+            let hub = data["counterpartyEntityId"].as_str();
+            return hub.map(str::to_lowercase).into_iter().collect();
+        }
+        Some("entityCommand") => &data["txs"],
+        Some("propose") if data["action"]["type"] == "entity_transaction" => {
+            &data["action"]["data"]["txs"]
+        }
+        _ => return Vec::new(),
+    };
+    let inner = inner.as_array().into_iter().flatten();
+    inner.flat_map(asked_ends).collect()
+}
+
 /// An open swap that pays a local Entity in a Target dispute.
 struct OpenClaim {
     entity_id: [u8; 32],
-    hub: [u8; 32],
-    carry: RevealCarry,
-    started_at: u64,
+    /// None if its route cannot name it.
+    hub: Option<[u8; 32]>,
+    /// What to copy, and when the dispute started.
+    slot: Result<(RevealCarry, u64), String>,
 }
 
-/// What cannot be read holds the ends of its own Entity and nothing else.
-#[derive(Default)]
-struct OpenClaims {
-    claims: Vec<OpenClaim>,
-    unreadable: BTreeMap<[u8; 32], String>,
+impl OpenClaim {
+    /// What cannot be read holds its own dispute and nothing else.
+    fn awaits_fill(&self, carrier: &RevealCarrier, now_seconds: u64) -> bool {
+        match &self.slot {
+            Ok((carry, started_at)) => carrier.awaits_fill(carry, *started_at, now_seconds),
+            Err(_) => true,
+        }
+    }
 }
 
 /// The hub pays there, so it has none: if the payer waited for a copy too, a user who never copies would keep its
 /// dispute open for ever.
 fn open_reveal_claims(
     processor: &mut DurableRuntimeProcessor,
-) -> Result<OpenClaims, ResidentRuntimeServiceError> {
-    let mut found = OpenClaims::default();
+) -> Result<Vec<OpenClaim>, ResidentRuntimeServiceError> {
     let mut open = Vec::new();
     for (key, slot) in &processor.replica()?.state.e_replicas {
-        match xln_rscore_entity_kernel::open_target_swaps(&slot.entity) {
-            Ok(swaps) => open.extend(swaps.into_iter().map(|swap| (key.clone(), swap))),
-            Err(error) => {
-                found.unreadable.insert(key.entity_id, error.to_string());
-            }
-        }
+        let swaps = xln_rscore_entity_kernel::open_target_swaps(&slot.entity);
+        open.extend(swaps.into_iter().map(|swap| (key.clone(), swap)));
     }
+    let mut claims = Vec::new();
     for (key, (hub, carry)) in open {
-        let fields = match processor.account_envelope_fields(&key, AccountId::from_bytes(hub)) {
-            Ok(fields) => fields,
-            Err(error) => {
-                found.unreadable.insert(key.entity_id, error.to_string());
-                continue;
-            }
+        let started_at = match hub {
+            Some(hub) => dispute_start(processor, &key, hub),
+            None => Err("CROSS_J_TARGET_HUB".into()),
         };
-        let start = fields.iter().flatten().find_map(|(name, dispute)| {
-            dispute
-                .u64_field("disputeStartTimestamp")
-                .filter(|start| name == "activeDispute" && *start > 0)
+        let slot = match (carry, started_at) {
+            (_, Ok(None)) => continue,
+            (Ok(carry), Ok(Some(started_at))) => Ok((carry, started_at)),
+            (Err(error), _) => Err(error.to_string()),
+            (_, Err(error)) => Err(error),
+        };
+        claims.push(OpenClaim {
+            entity_id: key.entity_id,
+            hub,
+            slot,
         });
-        if let Some(started_at) = start {
-            found.claims.push(OpenClaim {
-                entity_id: key.entity_id,
-                hub,
-                carry,
-                started_at,
-            });
-        }
     }
-    Ok(found)
+    Ok(claims)
 }
 
-/// The claims whose Source window is over by the clock of this machine, each with the end of that window.
+fn dispute_start(
+    processor: &mut DurableRuntimeProcessor,
+    key: &crate::RuntimeEntityKey,
+    hub: [u8; 32],
+) -> Result<Option<u64>, String> {
+    let fields = processor
+        .account_envelope_fields(key, AccountId::from_bytes(hub))
+        .map_err(|error| error.to_string())?;
+    Ok(fields.iter().flatten().find_map(|(name, dispute)| {
+        dispute
+            .u64_field("disputeStartTimestamp")
+            .filter(|start| name == "activeDispute" && *start > 0)
+    }))
+}
+
+/// The claims whose Source window is over by the clock of this machine.
 fn due_reveal_carries(
     processor: &mut DurableRuntimeProcessor,
     now_seconds: u64,
-) -> Result<BTreeMap<RevealCarry, u64>, ResidentRuntimeServiceError> {
-    let mut due = BTreeMap::new();
-    for claim in open_reveal_claims(processor)?.claims {
-        let source_end = carry_after(claim.started_at);
-        if now_seconds > source_end {
-            let latest = due.entry(claim.carry).or_insert(source_end);
-            *latest = source_end.max(*latest);
-        }
-    }
-    Ok(due)
+) -> Result<BTreeSet<RevealCarry>, ResidentRuntimeServiceError> {
+    let claims = open_reveal_claims(processor)?.into_iter();
+    let due = claims
+        .filter_map(|claim| claim.slot.ok())
+        .filter(|(_, started_at)| now_seconds > carry_after(*started_at));
+    Ok(due.map(|(carry, _)| carry).collect())
 }
 
-/// The last guard, for an end that was queued by another process: the swap that holds this batch back. A body without
-/// clauses reads no slot. The time is not asked, because the contract refuses an earlier end by itself. TS
-/// `findAwaitedReveal`.
+/// The last guard: the swap that holds this batch back. A body without clauses reads no slot. The time is the one that
+/// the batch was made at, so an end that reads the slot is never taken for one inside the window. TS `findAwaitedReveal`.
 fn awaited_reveal(
     processor: &mut DurableRuntimeProcessor,
     carrier: &RevealCarrier,
@@ -1045,19 +1062,21 @@ fn awaited_reveal(
     if ended.is_empty() {
         return Ok(None);
     }
-    let open = open_reveal_claims(processor)?;
-    if let Some(error) = open.unreadable.get(&attempt.sealed.entity_id) {
-        return Ok(Some(format!("{AWAITS_OWN_REVEAL}:{error}")));
-    }
-    let awaited = open.claims.into_iter().find(|claim| {
+    let now_seconds = processor.replica()?.state.timestamp / 1_000;
+    let awaited = open_reveal_claims(processor)?.into_iter().find(|claim| {
         claim.entity_id == attempt.sealed.entity_id
-            && ended.contains(&claim.hub)
-            && !carrier.is_settled(&claim.carry)
+            && claim.hub.is_none_or(|hub| ended.contains(&hub))
+            && claim.awaits_fill(carrier, now_seconds)
     });
-    Ok(awaited.map(|OpenClaim { hub, carry, .. }| {
-        let ladder_hash = hex::encode(carry.ladder_hash());
-        let (hub, source) = (hex::encode(hub), carry.source);
-        format!("{AWAITS_OWN_REVEAL}:0x{ladder_hash}:hub=0x{hub}:from={source}")
+    Ok(awaited.map(|OpenClaim { hub, slot, .. }| {
+        let hub = hub.map(hex::encode).unwrap_or_default();
+        match slot {
+            Ok((carry, _)) => {
+                let (ladder_hash, source) = (hex::encode(carry.ladder_hash()), carry.source);
+                format!("{AWAITS_OWN_REVEAL}:0x{ladder_hash}:hub=0x{hub}:from={source}")
+            }
+            Err(error) => format!("{AWAITS_OWN_REVEAL}:{error}:hub=0x{hub}"),
+        }
     }))
 }
 

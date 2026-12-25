@@ -47,31 +47,39 @@ pub fn source_accounts_of_reveals(
     Ok(accounts)
 }
 
-/// Every open swap that pays this Entity, with the Hub of its Target Account. TS `listDueSlots` before it reads the dispute.
-pub fn open_target_swaps(
-    state: &EntityStateSlice,
-) -> Result<Vec<([u8; 32], RevealCarry)>, EntityKernelError> {
-    let mut open = Vec::new();
-    for route in routes_as(state, "target", "counterpartyEntityId") {
-        let Some(pull) = field(route, "targetPull").filter(|_| !terminal_route(route)) else {
-            continue;
-        };
-        let (full_hash, partial_root) = pull_ladder(pull)?;
-        let of_leg = |leg, name| {
-            nested_text(route, leg, name)
-                .map(str::to_ascii_lowercase)
-                .ok_or_else(|| {
-                    cross_j_event_invalid(format!("CROSS_J_LEG_FIELD_MISSING:{leg}:{name}"))
-                })
-        };
-        let carry = RevealCarry {
-            full_hash,
-            partial_root,
-            source: of_leg("source", "jurisdiction")?,
-            target: of_leg("target", "jurisdiction")?,
-        };
-        let hub = canonical_hex32(&of_leg("target", "entityId")?, "CROSS_J_TARGET_HUB")?;
-        open.push((hub, carry));
-    }
-    Ok(open)
+/// An open swap that pays this Entity: the Hub of its Target Account, if the route can name it, and what to copy.
+pub type OpenTargetSwap = (Option<[u8; 32]>, Result<RevealCarry, EntityKernelError>);
+
+/// Every open swap that pays this Entity. One that cannot be read says nothing about the others. TS `listOpenClaims`
+/// before it reads the dispute.
+pub fn open_target_swaps(state: &EntityStateSlice) -> Vec<OpenTargetSwap> {
+    routes_as(state, "target", "counterpartyEntityId")
+        .filter(|route| !terminal_route(route))
+        .filter_map(|route| Some((route, field(route, "targetPull")?)))
+        .map(|(route, pull)| {
+            let hub = nested_text(route, "target", "entityId")
+                .and_then(|hub| canonical_hex32(hub, "CROSS_J_TARGET_HUB").ok());
+            (hub, reveal_carry(route, pull))
+        })
+        .collect()
+}
+
+fn reveal_carry(
+    route: &CanonicalValue,
+    pull: &CanonicalValue,
+) -> Result<RevealCarry, EntityKernelError> {
+    let (full_hash, partial_root) = pull_ladder(pull)?;
+    let chain_of = |leg| {
+        nested_text(route, leg, "jurisdiction")
+            .map(str::to_ascii_lowercase)
+            .ok_or_else(|| {
+                cross_j_event_invalid(format!("CROSS_J_LEG_FIELD_MISSING:{leg}:jurisdiction"))
+            })
+    };
+    Ok(RevealCarry {
+        full_hash,
+        partial_root,
+        source: chain_of("source")?,
+        target: chain_of("target")?,
+    })
 }

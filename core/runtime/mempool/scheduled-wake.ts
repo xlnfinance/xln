@@ -377,14 +377,15 @@ export const createDueScheduledWakeInputs = (env: RuntimeReplica, now: number): 
       queued.add(key);
       continue;
     }
-    // Jobs are advisory diagnostics, except the mark of a held end. Execution recomputes and drains the full
-    // canonical due set from EntityState at frame timestamp.
+    // Jobs are advisory diagnostics, except that only a named dispute may end. Execution recomputes and drains the full
+    // canonical due set from EntityState at frame timestamp. A held end gives its room to the others.
     const held = listHeldEnds(env, replica, now);
-    const jobs = collectDueScheduledWakeJobs(replica.state, now, true, task =>
-      askHubTask(index, key, replica.state, task, now))
-      .map(job => held.has(job.id) ? { ...job, id: `${job.id}${HELD_JOB_SUFFIX}` } : job)
-      .sort(compareJobs)
-      .slice(0, MAX_SCHEDULED_WAKE_DIAGNOSTIC_JOBS);
+    const due = collectDueScheduledWakeJobs(replica.state, now, true, task =>
+      askHubTask(index, key, replica.state, task, now));
+    const jobs = [
+      ...due.filter(({ id }) => !held.has(id)),
+      ...due.filter(({ id }) => held.has(id)).map(job => ({ ...job, id: `${job.id}${HELD_JOB_SUFFIX}` })),
+    ].slice(0, MAX_SCHEDULED_WAKE_DIAGNOSTIC_JOBS).sort(compareJobs);
     const firstJob = jobs[0];
     if (!firstJob) {
       refreshReplica(env, replica, now, authorityReplica.state === replica.state);

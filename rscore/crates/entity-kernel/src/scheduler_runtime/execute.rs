@@ -10,9 +10,10 @@ use crate::scheduler::{
 use crate::{CanonicalEntityTx, EntityTxKind, JBatch, JBatchState};
 
 pub const MAX_SCHEDULED_WAKE_DIAGNOSTIC_JOBS: usize = 1_000;
-/// How the Runtime of the leader holds the end of a dispute that would pay this Entity too little now (`carry_reveals`).
-/// Every other id is advice, and this one is an order: the Entity cannot read the chain, so the signed wake says it. The
-/// hook fires again later and does nothing else.
+/// The Entity cannot read a chain, so the signed wake says which disputes may end now: those whose hook it names by its
+/// own id. The Runtime of the leader puts this behind the id of an end that would pay this Entity too little
+/// (`carry_reveals`). A hook that is not named fires again later and does nothing else, so an end that found no room in
+/// the list waits too.
 pub const HELD_JOB_SUFFIX: &str = ":awaits-own-reveal";
 const HELD_RETRY_MS: u64 = 30_000;
 /// A job id is a fixed prefix before a protocol id, and a protocol id may take 256 characters.
@@ -60,7 +61,7 @@ pub struct ScheduledWake {
     pub version: u8,
     pub proposer_signer_id: String,
     pub due_at: u64,
-    /// A bounded diagnostic prefix. Execution takes only the held ends from it.
+    /// A bounded diagnostic prefix. Execution takes from it only which disputes may end.
     pub jobs: Vec<ScheduledWakeJob>,
 }
 
@@ -502,11 +503,7 @@ pub fn execute_crontab(
                 if !dispute_auto_finalize {
                     continue;
                 }
-                if wake
-                    .jobs
-                    .iter()
-                    .any(|job| job.id.strip_suffix(HELD_JOB_SUFFIX) == Some(hook.id.as_str()))
-                {
+                if wake.jobs.iter().all(|job| job.id != hook.id) {
                     rearm(&mut next, hook, now, HELD_RETRY_MS)?;
                     continue;
                 }
@@ -1482,8 +1479,12 @@ mod tests {
         let end = SchedulerCommand::AutoFinalizeDispute {
             counterparty_entity_id: "peer".into(),
         };
-        for (mark, commands, next) in [("", vec![end], None), (mark, vec![], Some(100_000 + retry))]
-        {
+        // An end that the list has no room for has any other id there.
+        for (mark, commands, next) in [
+            ("", vec![end], None),
+            (mark, vec![], Some(100_000 + retry)),
+            (":of-another", vec![], Some(100_000 + retry)),
+        ] {
             let kind = ScheduledHookKind::DisputeDeadline {
                 account_id: "peer".into(),
             };

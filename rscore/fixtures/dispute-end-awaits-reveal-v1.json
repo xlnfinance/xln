@@ -1,5 +1,5 @@
 {
-  "about": "When the end of a Target dispute may leave. `source` and `target` are the ratios in the two registries, and `confirmations` counts the blocks after the one that raised the Target slot. The carrier looked once, unless `looked` is false.",
+  "about": "When the end of a Target dispute may leave. `source` and `target` are the ratios in the two registries, and `confirmations` counts the blocks after the one that raised the Target slot. The carrier looked once, unless `looked` is false. `earlierDispute`: it looked when an earlier dispute over the same order was past its window and this one was not, and the hub raised its ratio after that look. `asks` is what a person can send, and whether it is refused while the end waits. `$hub` stands for the other side.",
   "depth": 3,
   "heldJobSuffix": ":awaits-own-reveal",
   "heldRetryMs": 30000,
@@ -16,6 +16,15 @@
     { "name": "the first chain cannot be read", "side": "payee", "source": 8738, "target": 0, "sourceSilent": true, "waits": true },
     { "name": "no chain takes the proof", "side": "payee", "source": 8738, "target": 0, "proofBroken": true, "waits": false },
     { "name": "the final state holds no clause", "side": "payee", "source": 8738, "target": 0, "clauses": false, "waits": false },
-    { "name": "the side that pays does not wait", "side": "payer", "source": 8738, "target": 0, "waits": false }
+    { "name": "the side that pays does not wait", "side": "payer", "source": 8738, "target": 0, "waits": false },
+    { "name": "the window of another dispute over the same order was over earlier", "side": "payee", "source": 8738, "target": 0, "earlierDispute": true, "waits": true },
+    { "name": "the window of the first chain is still open", "side": "payee", "source": 8738, "target": 0, "looked": false, "early": true, "waits": false },
+    { "name": "nothing was sold and the second chain cannot be read", "side": "payee", "source": 0, "target": 0, "targetSilent": true, "waits": false }
+  ],
+  "asks": [
+    { "name": "by hand", "refused": true, "tx": { "type": "disputeFinalize", "data": { "counterpartyEntityId": "$hub" } } },
+    { "name": "by a command that is signed already", "refused": true, "tx": { "type": "entityCommand", "data": { "txs": [{ "type": "disputeFinalize", "data": { "counterpartyEntityId": "$hub" } }] } } },
+    { "name": "on a board", "refused": true, "tx": { "type": "propose", "data": { "proposer": "0x01", "action": { "type": "entity_transaction", "data": { "version": 1, "actionHash": "0xacacacacacacacacacacacacacacacacacacacacacacacacacacacacacacacac", "txs": [{ "type": "disputeFinalize", "data": { "counterpartyEntityId": "$hub" } }] } } } } },
+    { "name": "another request to the same side on a board", "refused": false, "tx": { "type": "propose", "data": { "proposer": "0x01", "action": { "type": "entity_transaction", "data": { "version": 1, "actionHash": "0xacacacacacacacacacacacacacacacacacacacacacacacacacacacacacacacac", "txs": [{ "type": "disputeStart", "data": { "counterpartyEntityId": "$hub" } }] } } } } }
   ]
 }
