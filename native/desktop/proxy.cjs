@@ -13,10 +13,32 @@ function dropIdleConnections(agents = [http.globalAgent, https.globalAgent]) {
 	}
 }
 
+// Reject absolute-URL, protocol-relative, backslash, and header-splitting targets
+// so `new URL(req.url, activeUpstream)` can never escape `activeUpstream` (W1-34 F1).
+function resolveProxyTarget(req, activeUpstream) {
+	const rawUrl = req.url || '/';
+	if (typeof rawUrl !== 'string' || !rawUrl.startsWith('/') || rawUrl.startsWith('//') || /[\\\r\n\0]/.test(rawUrl)) {
+		throw new Error('DESKTOP_PROXY_URL_INVALID');
+	}
+	const base = new URL(activeUpstream);
+	const upstream = new URL(rawUrl, base);
+	if (upstream.origin !== base.origin) {
+		throw new Error('DESKTOP_PROXY_ORIGIN_MISMATCH');
+	}
+	return upstream;
+}
+
 // The UI has per-action deadlines (up to 120s for compilation). Bound idle
 // traffic as well, including callers that do not pass an AbortSignal.
 function proxyHttpRequest(req, res, activeUpstream, idleMs = 120_000) {
-	const upstream = new URL(req.url || '/', activeUpstream);
+	let upstream;
+	try {
+		upstream = resolveProxyTarget(req, activeUpstream);
+	} catch (err) {
+		res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+		res.end(JSON.stringify({ ok: false, error: err.message }));
+		return;
+	}
 	const transport = upstream.protocol === 'https:' ? https : http;
 	const headers = { ...req.headers, host: upstream.host, origin: upstream.origin };
 	delete headers['accept-encoding'];
@@ -49,7 +71,13 @@ function proxyHttpRequest(req, res, activeUpstream, idleMs = 120_000) {
 }
 
 function proxyWebSocketUpgrade(req, clientSocket, head, activeUpstream, handshakeMs = 10_000) {
-	const upstream = new URL(req.url || '/', activeUpstream);
+	let upstream;
+	try {
+		upstream = resolveProxyTarget(req, activeUpstream);
+	} catch {
+		clientSocket.destroy();
+		return;
+	}
 	const isTls = upstream.protocol === 'https:';
 	const port = Number(upstream.port || (isTls ? 443 : 80));
 	const connectOptions = isTls
@@ -87,4 +115,4 @@ function proxyWebSocketUpgrade(req, clientSocket, head, activeUpstream, handshak
 	}
 }
 
-module.exports = { proxyHttpRequest, proxyWebSocketUpgrade, dropIdleConnections };
+module.exports = { resolveProxyTarget, proxyHttpRequest, proxyWebSocketUpgrade, dropIdleConnections };
