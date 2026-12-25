@@ -94,6 +94,13 @@ export const requireLowerHex = (value: unknown, bytes: number, code: string): st
   return text;
 };
 
+/** A Hanko is hashed into the Account leaf as text, so it has one spelling too. */
+export const requireHanko = (value: unknown, code: string): string => {
+  const text = requireString(value, code);
+  if (!/^0x(?:[0-9a-f]{2})+$/.test(text)) throw new Error(code);
+  return text;
+};
+
 export const requireBoolean = (value: unknown, code: string): boolean => {
   if (typeof value !== 'boolean') throw new Error(code);
   return value;

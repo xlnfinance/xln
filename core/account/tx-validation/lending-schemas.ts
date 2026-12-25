@@ -39,7 +39,7 @@ export const ACCOUNT_TX_LENDING_SCHEMAS = {
     required: { positionId: 'string', hubEntityId: 'entityId', lenderEntityId: 'entityId' },
   },
   credit_request: {
-    required: { requestId: 'string', requesterEntityId: 'string', tokenId: 'tokenId', amount: 'bigint' },
+    required: { requestId: 'string', requesterEntityId: 'entityId', tokenId: 'tokenId', amount: 'bigint' },
   },
   lending_close_payout: {
     required: {

@@ -18,9 +18,7 @@ use xln_rscore_engine::{
     IncomingAck, IncomingFrame, JEventClaimTx, JEventMetadata, JurisdictionEvent, LendingTermId,
     OpaqueHtlcCiphertext, RebalanceRefundReason, TokenId, WatchSeed,
 };
-use xln_rscore_protocol::hex_util::{
-    decode_canonical_hex_array, decode_canonical_hex_bytes, decode_hex_array_ascii,
-};
+use xln_rscore_protocol::hex_util::{decode_canonical_hex_array, decode_canonical_hex_bytes};
 
 use super::tagged_json::canonical_value_from_tagged_json;
 
@@ -216,7 +214,8 @@ fn fixed_hex<const N: usize>(
     if payload.len() != N * 2 {
         return Err(invalid(operation_index, path, "HEX_LENGTH_INVALID"));
     }
-    decode_hex_array_ascii(&value).ok_or_else(|| invalid(operation_index, path, "HEX_INVALID"))
+    // TypeScript compares a hash as text, so it has one spelling.
+    decode_canonical_hex_array(&value).ok_or_else(|| invalid(operation_index, path, "HEX_INVALID"))
 }
 
 /// One Hanko has one text: the leaf of an Account hashes it in lower case.
@@ -248,7 +247,7 @@ fn token_number(
     token_id(value, operation_index, path).map(|token| token.get().into())
 }
 
-/// One identity has one spelling in every signed lending message.
+/// One identity has one spelling in every signed message.
 fn entity_id_text(
     value: &Value,
     operation_index: u64,
@@ -307,7 +306,9 @@ fn decode_direct_payment(
         .ok_or_else(|| invalid(operation_index, format!("{path}.route"), "ARRAY_REQUIRED"))?
         .iter()
         .enumerate()
-        .map(|(index, value)| text(value, operation_index, &format!("{path}.route[{index}]")))
+        .map(|(index, value)| {
+            entity_id_text(value, operation_index, &format!("{path}.route[{index}]"))
+        })
         .collect::<Result<Vec<_>, _>>()?;
     let delivery = text(
         field(value, "deliveryMode", operation_index, path)?,
@@ -342,23 +343,27 @@ fn decode_direct_payment(
             .transpose()?,
         route,
         description: optional_text(value, "description", operation_index, path)?,
-        from_entity_id: text(
+        from_entity_id: entity_id_text(
             field(value, "fromEntityId", operation_index, path)?,
             operation_index,
             &format!("{path}.fromEntityId"),
         )?,
-        to_entity_id: text(
+        to_entity_id: entity_id_text(
             field(value, "toEntityId", operation_index, path)?,
             operation_index,
             &format!("{path}.toEntityId"),
         )?,
         delivery_mode,
-        trusted_gateway_entity_id: optional_text(
-            value,
-            "trustedGatewayEntityId",
-            operation_index,
-            path,
-        )?,
+        trusted_gateway_entity_id: value
+            .get("trustedGatewayEntityId")
+            .map(|value| {
+                entity_id_text(
+                    value,
+                    operation_index,
+                    &format!("{path}.trustedGatewayEntityId"),
+                )
+            })
+            .transpose()?,
     })
 }
 
@@ -1027,7 +1032,7 @@ fn decode_credit_request(
             operation_index,
             &format!("{path}.requestId"),
         )?,
-        requester_entity_id: text(
+        requester_entity_id: entity_id_text(
             field(value, "requesterEntityId", operation_index, path)?,
             operation_index,
             &format!("{path}.requesterEntityId"),
@@ -1615,6 +1620,18 @@ fn decode_frame(
             "PEER_FRAME_HEIGHT_ZERO",
         ));
     }
+    let timestamp = unsigned(
+        field(frame, "timestamp", operation_index, path)?,
+        operation_index,
+        &format!("{path}.timestamp"),
+    )?;
+    if timestamp == 0 {
+        return Err(invalid(
+            operation_index,
+            format!("{path}.timestamp"),
+            "PEER_FRAME_TIMESTAMP_ZERO",
+        ));
+    }
     let previous = text(
         field(frame, "prevFrameHash", operation_index, path)?,
         operation_index,
@@ -1659,11 +1676,7 @@ fn decode_frame(
     Ok((
         AccountFrame {
             height,
-            timestamp: unsigned(
-                field(frame, "timestamp", operation_index, path)?,
-                operation_index,
-                &format!("{path}.timestamp"),
-            )?,
+            timestamp,
             j_height: unsigned(
                 field(frame, "jHeight", operation_index, path)?,
                 operation_index,
@@ -2048,12 +2061,12 @@ pub fn decode_account_input_row(
             operation_index,
             "accountInput.ack",
         )?),
-        "ack_frame" => AccountInputKind::AckFrame {
-            ack: input
+        "ack_frame" => {
+            let ack = input
                 .get("ack")
                 .map(|value| decode_ack(value, operation_index, "accountInput.ack"))
-                .transpose()?,
-            frame: Box::new(IncomingFrame {
+                .transpose()?;
+            let frame = Box::new(IncomingFrame {
                 opening_refusal: input
                     .get("openingRefusal")
                     .map(|value| decode_opening_refusal(value, operation_index))
@@ -2063,8 +2076,9 @@ pub fn decode_account_input_row(
                     operation_index,
                     "accountInput.proposal",
                 )?
-            }),
-        },
+            });
+            AccountInputKind::AckFrame { ack, frame }
+        }
         "dispute" => AccountInputKind::Dispute(decode_dispute(
             field(input, "disputeHanko", operation_index, path)?,
             operation_index,

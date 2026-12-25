@@ -19,7 +19,8 @@ import {
   type UnixMs,
 } from '../../protocol/units';
 
-const isBytes32 = (value: string): boolean => /^0x[0-9a-fA-F]{64}$/.test(value);
+/** One hash has one spelling: this engine compares it as text, Rust as bytes. */
+const isBytes32 = (value: string): boolean => /^0x[0-9a-f]{64}$/.test(value);
 
 function decodeFrameHash(
   value: unknown,
@@ -75,7 +76,7 @@ export const decodeAccountFrame = (
     frame['accountStateRoot'],
     `${context}.accountStateRoot`,
   );
-  if (!/^0x[0-9a-fA-F]{64}$/.test(accountStateRoot)) {
+  if (!isBytes32(accountStateRoot)) {
     throw new FinancialDataCorruptionError(
       `${context}.accountStateRoot must be bytes32 hex`,
     );

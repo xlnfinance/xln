@@ -9,6 +9,7 @@ import { executeCrossJRouteHashAccountSemanticVector } from './cross-j-route-has
 import { executeRebalanceSettlementAccountSemanticVector } from './rebalance-settlement';
 import { executeSwapOfferIdAccountSemanticVector } from './swap-offer-id';
 import { executeAccountRefusalSemanticVector } from './refusals';
+import { executeAccountDoorVector } from './door';
 
 const fixtures = [
   ['lending-v1.json', await executeLendingAccountSemanticVector()],
@@ -18,6 +19,7 @@ const fixtures = [
   ['rebalance-settlement-v1.json', await executeRebalanceSettlementAccountSemanticVector()],
   ['swap-offer-id-v1.json', await executeSwapOfferIdAccountSemanticVector()],
   ['refusals-v1.json', await executeAccountRefusalSemanticVector()],
+  ['door-v1.json', executeAccountDoorVector()],
 ] as const;
 for (const [name, fixture] of fixtures) {
   const target = join(import.meta.dir, name);

@@ -12,7 +12,7 @@ use xln_rscore_engine::{
     SettlementExecutionContext, Side, SwapMarketPolicy, SwapToken, TokenId, WatchSeed,
     build_settlement_hanko_draft,
 };
-use xln_rscore_runtime::decode_account_tx_json;
+use xln_rscore_runtime::{decode_account_input_row, decode_account_tx_json};
 
 const FIXTURE: &str = include_str!("../../../fixtures/account-semantics/refusals-v1.json");
 const SETTLEMENT: SettlementExecutionContext = SettlementExecutionContext {
@@ -198,4 +198,76 @@ fn peer_refusals_and_settlement_release_order_match_typescript() {
             }
         }
     }
+}
+
+#[derive(Deserialize)]
+struct Door {
+    samples: Vec<DoorSample>,
+}
+
+#[derive(Deserialize)]
+struct DoorSample {
+    name: String,
+    input: Value,
+    fields: Vec<DoorField>,
+}
+
+#[derive(Deserialize)]
+struct DoorField {
+    path: Vec<Value>,
+    junk: Vec<Junk>,
+}
+
+#[derive(Deserialize)]
+struct Junk {
+    value: Option<Value>,
+    accepted: bool,
+}
+
+fn with_junk(input: &Value, path: &[Value], junk: Option<&Value>) -> Value {
+    let mut copy = input.clone();
+    let (last, parents) = path.split_last().expect("a field");
+    let index = |key: &Value| usize::try_from(key.as_u64().expect("index")).expect("index");
+    let parent = parents
+        .iter()
+        .fold(&mut copy, |value, key| match key.as_str() {
+            Some(key) => &mut value[key],
+            None => &mut value[index(key)],
+        });
+    match (parent, junk) {
+        (Value::Object(fields), Some(junk)) => {
+            fields.insert(last.as_str().expect("name").into(), junk.clone());
+        }
+        (Value::Object(fields), None) => {
+            fields.remove(last.as_str().expect("name"));
+        }
+        (Value::Array(rows), Some(junk)) => rows[index(last)] = junk.clone(),
+        (Value::Array(rows), None) => {
+            rows.remove(index(last));
+        }
+        _ => panic!("a field stands in an object or an array"),
+    }
+    copy
+}
+
+#[test]
+fn every_field_of_a_peer_meets_the_same_door_as_in_typescript() {
+    let door: Door = serde_json::from_str(include_str!(
+        "../../../fixtures/account-semantics/door-v1.json"
+    ))
+    .expect("shared fixture");
+    let mut different = Vec::new();
+    for sample in &door.samples {
+        let owner = sample.input["toEntityId"].as_str().expect("owner");
+        let accepts = |input: &Value| decode_account_input_row(owner, 0, input).is_ok();
+        assert!(accepts(&sample.input), "{}", sample.name);
+        for DoorField { path, junk } in &sample.fields {
+            for Junk { value, accepted } in junk {
+                if accepts(&with_junk(&sample.input, path, value.as_ref())) != *accepted {
+                    different.push(format!("{} {path:?} {value:?} TS={accepted}", sample.name));
+                }
+            }
+        }
+    }
+    assert!(different.is_empty(), "{}", different.join("\n"));
 }

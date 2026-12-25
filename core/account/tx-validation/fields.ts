@@ -9,6 +9,7 @@ import { rejectFailure } from '../../protocol/errors/failure-taxonomy';
 
 type AccountTxFieldKind =
   | 'entityId'
+  | 'entityIdArray'
   | 'array'
   | 'bigint'
   | 'boolean'
@@ -16,7 +17,6 @@ type AccountTxFieldKind =
   | 'record'
   | 'recordOrString'
   | 'string'
-  | 'stringArray'
   | 'tokenId';
 
 export type AccountTxDataSchema = Readonly<{
@@ -31,6 +31,10 @@ const validateField = (value: unknown, kind: AccountTxFieldKind, code: string): 
     if (typeof value !== 'string' || !/^0x[0-9a-f]{64}$/.test(value)) {
       throw rejectFailure('ACCOUNT_TX_ENTITY_ID_NON_CANONICAL', code);
     }
+    return;
+  }
+  if (kind === 'entityIdArray' && Array.isArray(value)) {
+    Array.from(value).forEach((entry, index) => validateField(entry, 'entityId', `${code}_${index}`));
     return;
   }
   if (kind === 'array' && Array.isArray(value)) return;
@@ -57,11 +61,6 @@ const validateField = (value: unknown, kind: AccountTxFieldKind, code: string): 
     return;
   }
   if (kind === 'string' && typeof value === 'string') return;
-  if (
-    kind === 'stringArray' &&
-    Array.isArray(value) &&
-    value.every(entry => typeof entry === 'string')
-  ) return;
   throw new Error(code);
 };
 

@@ -3,11 +3,11 @@ import type { AccountTxDataSchema } from './fields';
 export const ACCOUNT_TX_PAYMENT_SCHEMAS = {
   direct_payment: {
     required: {
-      tokenId: 'tokenId', amount: 'bigint', route: 'stringArray', deliveryMode: 'string',
-      fromEntityId: 'string', toEntityId: 'string',
+      tokenId: 'tokenId', amount: 'bigint', route: 'entityIdArray', deliveryMode: 'string',
+      fromEntityId: 'entityId', toEntityId: 'entityId',
     },
     optional: {
-      forwardAmount: 'bigint', description: 'string', trustedGatewayEntityId: 'string',
+      forwardAmount: 'bigint', description: 'string', trustedGatewayEntityId: 'entityId',
     },
     literals: { deliveryMode: ['direct', 'trusted'] },
   },
