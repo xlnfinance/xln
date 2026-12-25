@@ -1,8 +1,9 @@
 import { heapSize } from 'bun:jsc';
 import { expect, test } from 'bun:test';
+import { ethers } from 'ethers';
 
 import { getEntityFrameTxByteBudgetError } from '../../entity/consensus/frame';
-import { decodeHankoEnvelope, encodeHankoEnvelope } from '../../hanko/codec';
+import { decodeHankoEnvelope, encodeHankoEnvelope, packHankoSignatures, recoverHankoSignatures } from '../../hanko/codec';
 import { HTLC_OPAQUE_CIPHERTEXT_VERSION, primeDecryptedOpaqueHtlcLayer } from '../../protocol/htlc/multi-recipient';
 import { txFingerprint } from '../../protocol/state/tx-multiset';
 import { MEMO_GENERATION_BYTES, RecencyMemo } from '../../support/collections/recency-memo';
@@ -65,4 +66,12 @@ test('large payment layers do not fill the memo of decrypted layers by their num
   expect(grownBy(12_000, index => {
     primeDecryptedOpaqueHtlcLayer({ version: HTLC_OPAQUE_CIPHERTEXT_VERSION, ciphertext: text(index, 4_000) }, id(1), id(2), new Uint8Array(4_000));
   })).toBeLessThanOrEqual(LIMIT_MIB);
+});
+
+test('a recovered signature takes less than a kilobyte', () => {
+  const signed = new ethers.SigningKey(id(1)).sign(id(1));
+  const packed = packHankoSignatures([ethers.getBytes(ethers.concat([signed.r, signed.s, ethers.toBeHex(signed.v, 1)]))]);
+  const count = 4_000;
+  const grown = grownBy(count, index => { recoverHankoSignatures(id(index), packed); });
+  expect(grown * 1024 / count).toBeLessThan(1);
 });

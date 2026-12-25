@@ -373,7 +373,7 @@ const recoverHankoSignaturesUncached = (
     const signerEntityId = ethers.zeroPadValue(address, 32).toLowerCase() as HankoHex;
     if (signerIds.has(signerEntityId)) invalidHanko(`HANKO_DUPLICATE_SIGNER:${signerEntityId}`);
     signerIds.add(signerEntityId);
-    return Object.freeze({ signerEntityId, signature: bytesToLowerHex(signature) as HankoHex });
+    return Object.freeze({ signerEntityId });
   }));
 };
 
@@ -426,14 +426,14 @@ export const primeRecoveredHankoSignatures = async (
     if (recoveredSignatures.has(plan.key)) continue;
     const signerIds = new Set<string>();
     let valid = true;
-    const recovered = plan.signatures.map((signature, index) => {
+    const recovered = plan.signatures.map((_, index) => {
       const offset = (plan.first + index) * ECDSA_RECOVER_RESULT_BYTES;
       const address = addresses.subarray(offset, offset + ECDSA_RECOVER_RESULT_BYTES);
       if (address.every(byte => byte === 0)) valid = false;
       const signerEntityId = ethers.zeroPadValue(address, 32).toLowerCase() as HankoHex;
       if (signerIds.has(signerEntityId)) valid = false;
       signerIds.add(signerEntityId);
-      return Object.freeze({ signerEntityId, signature: bytesToLowerHex(signature) as HankoHex });
+      return Object.freeze({ signerEntityId });
     });
     if (!valid) continue;
     recoveredSignatures.set(plan.key, Object.freeze(recovered));

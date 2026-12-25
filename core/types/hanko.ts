@@ -35,7 +35,6 @@ export type HankoEnvelopeInput = Omit<HankoEnvelope, 'memberSignatures'> & {
 
 export interface HankoRecoveredSignature {
   readonly signerEntityId: HankoHex;
-  readonly signature: HankoHex;
 }
 
 interface HankoBoardMemberClaim {
