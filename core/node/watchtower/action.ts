@@ -522,11 +522,17 @@ export const assertWatchtowerDepositoryAllowed = (
   chainId: number,
   depositoryAddress: string,
   allowedDepositories?: Readonly<Record<number, string>>,
+  requireAllowlist = false,
 ): string => {
   const normalized = normalizeAddress(depositoryAddress, 'DEPOSITORY');
   const configured = allowedDepositories ?? parseAllowedDepositoriesEnv();
   const entries = Object.entries(configured);
-  if (entries.length === 0) return normalized;
+  if (entries.length === 0) {
+    if (requireAllowlist) {
+      throw new Error(`WATCHTOWER_ALLOWED_DEPOSITORIES_REQUIRED:${chainId}:${normalized}`);
+    }
+    return normalized;
+  }
   const expected = configured[chainId]?.toLowerCase();
   if (!expected || expected !== normalized) {
     throw new Error(`WATCHTOWER_DEPOSITORY_NOT_ALLOWED:${chainId}:${normalized}`);
