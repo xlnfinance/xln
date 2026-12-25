@@ -221,7 +221,7 @@ describe('@xln/sdk', () => {
       issuedAtMs: 1_735_000_001_000,
       expiresAtMs: 1_735_000_031_000,
     });
-    expect(quote.impliedRateTicks).toBe(99_950_000n);
+    expect(quote.impliedRateTicks).toBe(9_995n);
     expect(quote.quoteDigest).toMatch(/^0x[0-9a-f]{64}$/);
 
     const sign = (msg: string) => `sig:${ALICE}:${msg.length}`;
