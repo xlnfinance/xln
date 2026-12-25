@@ -74,6 +74,10 @@ export const MESHES: readonly Mesh[] = [
   { name: 'a command from another device keeps its number and is late', networks: 3, mix: 370, steps: [
     { place: [order('o0', 'u0', 2, 0, 10n), order('o1', 'u0', 2, 1, 10n), order('o2', 'u0', 0, 2, 10n)], credit: [[1, 'u0'], [2, 'u0']] },
   ], elsewhere: { frame: 4, network: 2, skip: 1 } },
+  // It waits alone in the queue when a sibling command takes its number. A frame for it would be empty.
+  { name: 'a command from another device that is late makes no frame', networks: 3, mix: 370, steps: [
+    { place: [order('o0', 'u0', 2, 0, 10n), order('o1', 'u0', 2, 1, 10n), order('o2', 'u0', 0, 2, 10n)], credit: [[1, 'u0'], [2, 'u0']] },
+  ], elsewhere: { frame: 6, network: 0, skip: 0 } },
   // The Hub opens aa first, although b came first and has the shorter id.
   { name: 'waiting orders open by the text of their ids', networks: 3, mix: 3741, steps: [
     { place: [order('b', 'u0', 1, 2, 20n), order('aa', 'u0', 1, 2, 20n)] },

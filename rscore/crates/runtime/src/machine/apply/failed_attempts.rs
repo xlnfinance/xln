@@ -257,21 +257,22 @@ impl<'a> Deciders<'a> {
 }
 
 /// TS admission drops a repeat, a cancelled nonce slot and a nonce that cannot follow, so none of them
-/// is ever part of an attempt.
+/// is ever part of an attempt. Returns whether one was here.
 pub(super) fn drop_stale_commands(
     slot: &EntityApplySlot,
     work: &mut CommitPhaseWorkSelection,
-) -> Result<(), RuntimeMachineError> {
+) -> Result<bool, RuntimeMachineError> {
     if !work
         .selected
         .iter()
         .any(|work| matches!(work, EntityPendingWork::Command { .. }))
     {
-        return Ok(());
+        return Ok(false);
     }
     let board = command_board(slot)?;
     let mut nonces = slot.state.entity.entity_command_nonces.clone();
     normalize_entity_command_nonce_board(&mut nonces, &board)?;
+    let mut dropped = false;
     let mut index = 0;
     while let Some(next) = work.selected.get(index) {
         let current = match next {
@@ -297,9 +298,10 @@ pub(super) fn drop_stale_commands(
             index += 1;
         } else {
             work.remove_selected(index)?;
+            dropped = true;
         }
     }
-    Ok(())
+    Ok(dropped)
 }
 
 /// The numbers that the waiting requests of this seat hold.

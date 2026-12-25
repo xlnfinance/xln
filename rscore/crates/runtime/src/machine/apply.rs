@@ -4734,14 +4734,14 @@ fn apply_entity_group(
                 &mut commit_phase_work,
             )?;
         }
-        drop_stale_commands(&slot, &mut commit_phase_work)?;
+        let late = drop_stale_commands(&slot, &mut commit_phase_work)?;
         let held = payment_hold::hold_payments_behind_account_queues(
             &mut slot,
             frame.timestamp,
             &mut commit_phase_work,
         )?;
-        // A frame for payments that wait would be empty.
-        if held
+        // A frame for payments that wait, or for a command that came too late, would be empty.
+        if (held || late)
             && commit_phase_work.selected.is_empty()
             && !super::has_account_work(
                 &slot.state,

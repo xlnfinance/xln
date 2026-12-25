@@ -93,3 +93,8 @@ fn a_waiting_order_opens_beside_an_account_input() {
 fn a_sibling_hears_a_setup_and_a_fill_of_one_frame() {
     run("a sibling hears a setup and a fill of one frame");
 }
+
+#[test]
+fn a_late_command_from_another_device_makes_no_frame() {
+    run("a command from another device that is late makes no frame");
+}
