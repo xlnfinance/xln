@@ -5291,7 +5291,6 @@ fn standalone_ack_replay_boundaries_match_typescript_certificate_gates() {
     );
 
     for (height, frame_hash, frame_hanko) in [
-        (0, first.state_hash, Some(delayed_predecessor_hanko)),
         (1, [0x55; 32], Some(vec![0])),
         (2, second.state_hash, Some(vec![0])),
     ] {

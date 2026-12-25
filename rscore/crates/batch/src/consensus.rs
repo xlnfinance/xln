@@ -177,6 +177,10 @@ pub enum AccountInputVerdict {
     AckAccepted {
         height: u64,
     },
+    AckStale {
+        height: u64,
+        current_height: u64,
+    },
     AckRejected {
         reason: String,
     },
@@ -964,6 +968,13 @@ fn ack_verdict(outcome: AckOutcome) -> AccountInputVerdict {
             committed_frame,
         },
         AckOutcome::Accepted { height } => AccountInputVerdict::AckAccepted { height },
+        AckOutcome::Stale {
+            height,
+            current_height,
+        } => AccountInputVerdict::AckStale {
+            height,
+            current_height,
+        },
         AckOutcome::Rejected { reason } => AccountInputVerdict::AckRejected { reason },
     }
 }
@@ -997,6 +1008,7 @@ fn verdict_changes_account(verdict: &AccountInputVerdict) -> bool {
         | AccountInputVerdict::FrameDisputeRequired { .. }
         | AccountInputVerdict::FrameRejected { .. }
         | AccountInputVerdict::AckAccepted { .. }
+        | AccountInputVerdict::AckStale { .. }
         | AccountInputVerdict::AckRejected { .. }
         | AccountInputVerdict::AckFrameRejected { .. }
         | AccountInputVerdict::DisputeRejected { .. }
@@ -1019,6 +1031,7 @@ pub(crate) fn verdict_commits_genesis(verdict: &AccountInputVerdict) -> bool {
         | AccountInputVerdict::FrameRejected { .. }
         | AccountInputVerdict::AckCommitted { .. }
         | AccountInputVerdict::AckAccepted { .. }
+        | AccountInputVerdict::AckStale { .. }
         | AccountInputVerdict::AckRejected { .. }
         | AccountInputVerdict::AckFrameRejected { .. }
         | AccountInputVerdict::DisputeApplied { .. }

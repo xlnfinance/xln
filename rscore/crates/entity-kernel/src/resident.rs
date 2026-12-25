@@ -432,6 +432,7 @@ fn rejected_inbound_verdict(verdict: &AccountInputVerdict) -> Option<(&'static s
         | AccountInputVerdict::FrameRefused { .. }
         | AccountInputVerdict::AckCommitted { .. }
         | AccountInputVerdict::AckAccepted { .. }
+        | AccountInputVerdict::AckStale { .. }
         | AccountInputVerdict::DisputeApplied { .. }
         | AccountInputVerdict::BoardHankoRefreshApplied { .. }
         | AccountInputVerdict::FrozenDropped { .. } => None,
@@ -1506,6 +1507,12 @@ fn collect_verdict_certification(
         AccountInputVerdict::FrozenDropped { event } => {
             append_status_events(events, std::slice::from_ref(event));
         }
+        AccountInputVerdict::AckStale {
+            height,
+            current_height,
+        } => events.push(EntityFrameEvent::Status {
+            message: format!("ℹ️ Ignored stale ACK {height} (current={current_height})"),
+        }),
         AccountInputVerdict::FrameDuplicate { height, .. } => {
             events.push(EntityFrameEvent::Status {
                 message: format!("↩️ Re-sent ACK for duplicate committed frame {height}"),
@@ -1627,6 +1634,17 @@ fn collect_verdict_certification(
             collect_verdict_certification(
                 account_id, ack, events, hashes, presigned, collisions, position,
             )?;
+            // Alone such a frame leaves no event. TS answers it before it looks for an ACK.
+            if let AccountInputVerdict::FrameStale {
+                height,
+                current_height,
+            } = frame.as_ref()
+                && height < current_height
+            {
+                events.push(EntityFrameEvent::Status {
+                    message: format!("ℹ️ Ignored stale frame {height} (current={current_height})"),
+                });
+            }
             if !bundled {
                 collect_verdict_certification(
                     account_id, frame, events, hashes, presigned, collisions, position,
@@ -1900,6 +1918,7 @@ fn account_input_succeeded(verdict: &AccountInputVerdict) -> bool {
         | AccountInputVerdict::FrameRefused { .. }
         | AccountInputVerdict::AckCommitted { .. }
         | AccountInputVerdict::AckAccepted { .. }
+        | AccountInputVerdict::AckStale { .. }
         | AccountInputVerdict::DisputeApplied { .. }
         | AccountInputVerdict::BoardHankoRefreshApplied { .. } => true,
         AccountInputVerdict::AckFrameApplied { ack, frame } => {

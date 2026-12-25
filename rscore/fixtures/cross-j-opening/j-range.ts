@@ -171,6 +171,10 @@ const CASES: readonly Case[] = [
   { name: 'payments whose layer does not open are refused beside honest work', frames: [{ work: ['sealedLocks', 'sourceCredit'] }, { work: ['reply'] }] },
   ...LAYER_NAMES.map((name): Case => ({ name: `a signed payment with ${name} inside, beside honest work`, frames: [{ work: ['profile', `pay with ${name}`] }, wake] })),
   { name: 'a dispute signature comes before and after the frame it belongs to', frames: [{ work: ['sourceCredit'] }, { work: ['copiedSeal', 'forgedNine'] }, wake] },
+  { name: 'an ACK of an old height does nothing', frames: [
+    { work: ['sourceCredit'] }, { work: ['reply'] }, { work: ['sourceCredit'] }, { work: ['reply'] }, { work: ['sourceCredit'] }, { work: ['reply'] },
+    { work: ['oldAck', 'sourceCredit'] }, { work: ['oldAck', 'reply'] },
+  ] },
   { name: 'payments of a frozen Account stand in the context in the order of their keys', frames: [
     { work: ['userCredit'] }, { work: ['dispute'] }, { work: ['sealedLocks', 'profile'] },
   ] },

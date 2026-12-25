@@ -577,7 +577,9 @@ impl AccountInputOutcomeProfile {
     fn observe_ack(&mut self, verdict: &AccountInputVerdict) {
         match verdict {
             AccountInputVerdict::AckCommitted { .. } => self.ack_committed += 1,
-            AccountInputVerdict::AckAccepted { .. } => self.ack_accepted += 1,
+            AccountInputVerdict::AckAccepted { .. } | AccountInputVerdict::AckStale { .. } => {
+                self.ack_accepted += 1;
+            }
             AccountInputVerdict::AckRejected { .. } => self.ack_rejected += 1,
             _ => self.outcome_other += 1,
         }

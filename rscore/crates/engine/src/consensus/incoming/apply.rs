@@ -199,6 +199,12 @@ pub enum AckOutcome {
     Accepted {
         height: u64,
     },
+    /// Transport may bring an ACK after several newer frames. It names no live
+    /// proposal, so nobody checks it further (TS `handleObsoleteAck`).
+    Stale {
+        height: u64,
+        current_height: u64,
+    },
     Rejected {
         reason: String,
     },
@@ -1399,6 +1405,12 @@ fn apply_incoming_ack_with_authority_mode(
         return Ok(AckOutcome::Accepted { height });
     }
 
+    if height + 1 < current_height {
+        return Ok(AckOutcome::Stale {
+            height,
+            current_height,
+        });
+    }
     let pending_height = account.pending().map(|pending| pending.frame.height);
     if height == current_height && height > 0 {
         let Some(current) = account.current() else {
