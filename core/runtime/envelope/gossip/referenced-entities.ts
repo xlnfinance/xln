@@ -7,7 +7,7 @@ import type { RuntimeReplica } from '../../types';
  * counterparties (their same-network orders live in those Accounts), other devices of a shared Entity, parties
  * of a cross-network order, and receivers of outputs that wait for delivery.
  */
-export const viewReferencedEntities = (env: RuntimeReplica): ((entityId: string) => boolean) => {
+const readReferencedEntities = (env: RuntimeReplica): ((entityId: string) => boolean) => {
   const replicas = [...env.state.eReplicas.values()];
   const others = new Set((env.pendingNetworkOutputs ?? []).map(output => output.entityId.toLowerCase()));
   for (const replica of replicas) {
@@ -20,4 +20,22 @@ export const viewReferencedEntities = (env: RuntimeReplica): ((entityId: string)
     }
   }
   return entityId => others.has(entityId) || replicas.some(replica => replica.state.accounts.has(entityId));
+};
+
+/**
+ * One view serves every profile heard until a frame commits or the outbox changes: to build it reads every order
+ * and every waiting output, too much for each profile of a stranger. Accounts are always read live.
+ */
+export const createReferencedEntitiesView = (
+  readEnv: () => RuntimeReplica,
+): (() => (entityId: string) => boolean) => {
+  let built: { source: readonly unknown[]; isReferenced: (entityId: string) => boolean } | undefined;
+  return () => {
+    const env = readEnv();
+    const source = [env.state.eReplicas, env.state.height, env.pendingNetworkOutputs];
+    if (!built?.source.every((part, index) => part === source[index])) {
+      built = { source, isReferenced: readReferencedEntities(env) };
+    }
+    return built.isReferenced;
+  };
 };

@@ -72,52 +72,55 @@ type ProfileTables = {
   readonly profiles: Map<string, Profile>;
   /** The same profiles by Runtime. */
   readonly runtimeProfiles: Map<string, Map<string, Profile>>;
-  /** The same Entities, the one heard from longest ago first. */
+  /** The Entities that may leave, the one heard from longest ago first. */
   readonly heard: Set<string>;
-  /** The last pass read the whole list and found no room. */
-  allKept: boolean;
+  /** The Entities that were still needed when a pass read them. No list holds an Entity twice. */
+  readonly kept: Set<string>;
 };
 
-const removeProfile = ({ profiles, runtimeProfiles, heard }: ProfileTables, entityId: string): void => {
+const removeProfile = ({ profiles, runtimeProfiles, heard, kept }: ProfileTables, entityId: string): void => {
   const runtimeId = normalizeRuntimeIdKey(profiles.get(entityId)?.runtimeId ?? '');
   const ofRuntime = runtimeProfiles.get(runtimeId);
   ofRuntime?.delete(entityId);
   if (ofRuntime?.size === 0) runtimeProfiles.delete(runtimeId);
   profiles.delete(entityId);
   heard.delete(entityId);
+  kept.delete(entityId);
 };
 
 const EVICTION_WINDOW = 64;
 
+const readWindow = ({ profiles }: ProfileTables, order: ReadonlySet<string>): [string, Profile][] => {
+  const window: [string, Profile][] = [];
+  for (const entityId of order) {
+    const profile = profiles.get(entityId);
+    if (!profile) throw new Error(`GOSSIP_PROFILE_ORDER_MISMATCH:${entityId}`);
+    if (window.push([entityId, profile]) === EVICTION_WINDOW) break;
+  }
+  return window;
+};
+
+type IsNeeded = (entityId: string, profile: Profile) => boolean;
+
 /** Drops from the oldest profiles that nothing here needs, wallets before hubs. Their Runtimes announce them again. */
-const evictFromWindow = (
-  tables: ProfileTables,
-  options: GossipLayerOptions,
-  isReferenced: (entityId: string) => boolean,
-): void => {
+const evictFromWindow = (tables: ProfileTables, options: GossipLayerOptions, isNeeded: IsNeeded): void => {
   const evict = (entityId: string): void => {
     removeProfile(tables, entityId);
     options.onEvict?.(entityId);
   };
   let wallets = 0;
   let oldestHub: string | undefined;
-  const window: string[] = [];
-  for (const entityId of tables.heard) {
-    if (window.push(entityId) === EVICTION_WINDOW) break;
-  }
-  for (const entityId of window) {
-    const profile = tables.profiles.get(entityId);
-    if (!profile) throw new Error(`GOSSIP_PROFILE_ORDER_MISMATCH:${entityId}`);
-    const kept = isReferenced(entityId) || options.hasOpenSession?.(profile.runtimeId) === true;
-    if (!kept && !isHubProfile(profile)) {
+  for (const [entityId, profile] of readWindow(tables, tables.heard)) {
+    const needed = isNeeded(entityId, profile);
+    if (!needed && !isHubProfile(profile)) {
       evict(entityId);
       wallets += 1;
       continue;
     }
-    if (!kept) oldestHub ??= entityId;
+    if (!needed) oldestHub ??= entityId;
     // The next window looks further.
     tables.heard.delete(entityId);
-    tables.heard.add(entityId);
+    (needed ? tables.kept : tables.heard).add(entityId);
   }
   if (wallets === 0 && oldestHub) evict(oldestHub);
 };
@@ -125,23 +128,28 @@ const evictFromWindow = (
 const isFull = ({ profiles }: ProfileTables): boolean => profiles.size >= LIMITS.MAX_GOSSIP_PROFILES;
 
 /**
- * A pass goes on until there is room, so a newcomer is refused only when nothing can leave. After such a refusal
- * a pass reads one window: a list full of needed profiles costs a stranger's profile no full scan.
+ * A pass goes on until there is room, so a newcomer is refused only when nothing is known to be able to leave.
+ * A needed profile leaves the order when a pass reads it, and each newcomer asks about one window of the needed
+ * ones again. So a long pass is paid once, and a stranger's profile costs a few windows however full the list is.
  */
 const evictOldestProfiles = (tables: ProfileTables, options: GossipLayerOptions): void => {
+  if (!isFull(tables)) return;
   const isReferenced = options.viewReferencedEntities?.() ?? (() => false);
-  let unread = tables.allKept ? EVICTION_WINDOW : tables.heard.size;
-  for (; unread > 0 && isFull(tables); unread -= EVICTION_WINDOW) evictFromWindow(tables, options, isReferenced);
-  tables.allKept = isFull(tables);
+  const isNeeded: IsNeeded = (entityId, profile) =>
+    isReferenced(entityId) || options.hasOpenSession?.(profile.runtimeId) === true;
+  for (const [entityId, profile] of readWindow(tables, tables.kept)) {
+    tables.kept.delete(entityId);
+    (isNeeded(entityId, profile) ? tables.kept : tables.heard).add(entityId);
+  }
+  while (tables.heard.size > 0 && isFull(tables)) evictFromWindow(tables, options, isNeeded);
 };
 
 const makeRoomForProfile = (tables: ProfileTables, options: GossipLayerOptions, profile: Profile): boolean => {
   if (tables.profiles.has(profile.entityId)) return true;
   const ofRuntime = tables.runtimeProfiles.get(normalizeRuntimeIdKey(profile.runtimeId))?.size ?? 0;
-  const full = isFull(tables);
-  if (!full && ofRuntime < LIMITS.MAX_GOSSIP_PROFILES_PER_RUNTIME) return true;
+  if (!isFull(tables) && ofRuntime < LIMITS.MAX_GOSSIP_PROFILES_PER_RUNTIME) return true;
   if (options.viewReferencedEntities?.()(profile.entityId)) {
-    if (full) evictOldestProfiles(tables, options);
+    evictOldestProfiles(tables, options);
     return true;
   }
   if (ofRuntime >= LIMITS.MAX_GOSSIP_PROFILES_PER_RUNTIME) return false;
@@ -156,7 +164,7 @@ const installGossipProfile = (
   profile: Profile,
   publish: boolean,
 ): void => {
-  const { profiles, runtimeProfiles, heard } = tables;
+  const { profiles, runtimeProfiles, heard, kept } = tables;
   logDebug('GOSSIP', `📢 gossip.announce INPUT: ${profile.entityId.slice(-4)} accounts=${profile.accounts.length}`);
   const normalized = canonicalizeProfile(profile);
   const existing = profiles.get(normalized.entityId);
@@ -185,6 +193,7 @@ const installGossipProfile = (
     if (previousRuntimeProfiles?.size === 0) runtimeProfiles.delete(previousRuntimeId);
   }
   profiles.set(normalized.entityId, normalized);
+  kept.delete(normalized.entityId);
   heard.delete(normalized.entityId);
   heard.add(normalized.entityId);
   if (normalized.runtimeId) {
@@ -203,7 +212,7 @@ export function createGossipLayer(options: GossipLayerOptions = {}): GossipLayer
   const profiles = new Map<string, Profile>();
   const jurisdictions = new Map<string, JurisdictionGossipAnnouncement>();
   const runtimeProfiles = new Map<string, Map<string, Profile>>();
-  const tables: ProfileTables = { profiles, runtimeProfiles, heard: new Set(), allKept: false };
+  const tables: ProfileTables = { profiles, runtimeProfiles, heard: new Set(), kept: new Set() };
 
   const announce = (profile: Profile): void => installGossipProfile(tables, options, profile, true);
   const restoreProfile = (profile: Profile): void => installGossipProfile(tables, options, profile, false);

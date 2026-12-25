@@ -7,7 +7,7 @@ import { requireRuntimeMempool } from '../mempool/input-queue';
 import { deleteGossipProfileFromInfraDb, persistGossipProfileToInfraDb } from '../envelope/gossip-store';
 import { ensureRuntimeInfrastructure } from '../envelope/replica-envelope';
 import { createGossipLayer } from '../envelope/gossip/layer';
-import { viewReferencedEntities } from '../envelope/gossip/referenced-entities';
+import { createReferencedEntitiesView } from '../envelope/gossip/referenced-entities';
 import type { Profile } from '../../entity/profile';
 import { buildLocalEntityProfile } from '../envelope/gossip/profile';
 import { normalizeDbNamespace } from './db-namespace';
@@ -70,7 +70,7 @@ export const createRuntimeStateApi = (deps: RuntimeStateCreateDeps) => {
         const write = persistGossipProfileToInfraDb(env, deps.infraGossipDbAccess, profile);
         deps.trackInfraDbWrite(env, write);
       },
-      viewReferencedEntities: () => viewReferencedEntities(env),
+      viewReferencedEntities: createReferencedEntitiesView(() => env),
       hasOpenSession: runtimeId =>
         env.infrastructure?.hasOpenDirectSession?.(runtimeId) === true
         || env.infrastructure?.p2p?.hasOpenDirectClient?.(runtimeId) === true,

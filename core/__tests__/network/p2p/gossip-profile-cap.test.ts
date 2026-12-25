@@ -155,6 +155,45 @@ test('a newcomer finds room while one stranger can leave, however many needed pr
   expect(gossip.getProfile(stranger(needed).entityId)).toBeUndefined();
 }, 30_000);
 
+test('a newcomer does not read the needed profiles again to find the only one that can leave', () => {
+  let looks = 0;
+  const gossip = createGossipLayer({
+    viewReferencedEntities: () => entityId => {
+      looks += 1;
+      return Number(BigInt(entityId)) < CAP;
+    },
+  });
+  for (let index = 0; index < CAP; index += 1) gossip.announce(stranger(index));
+  for (let index = CAP; index < CAP + 100; index += 1) {
+    expect(gossip.makeRoom(stranger(index))).toBe(true);
+    gossip.announce(stranger(index));
+  }
+  expect(gossip.profiles.size).toBe(CAP);
+  expect(gossip.getProfile(stranger(0).entityId)).toBeDefined();
+  expect(looks).toBeLessThan(CAP + 100 * 200);
+}, 30_000);
+
+test('strangers do not make a full list read every waiting output again until the outbox changes', () => {
+  const env = ephemeral('gossip-cap-view');
+  let reads = 0;
+  const output = (entityId: string) => ({
+    get entityId() {
+      reads += 1;
+      return entityId;
+    },
+  }) as never;
+  env.pendingNetworkOutputs = Array.from({ length: 1_000 }, (_, index) => output(stranger(index).entityId));
+  for (let index = 0; index < CAP + 100; index += 1) env.gossip.announce(stranger(index));
+  expect(env.gossip.getProfile(stranger(0).entityId)).toBeDefined();
+  expect(reads).toBe(1_000);
+  // A changed outbox is read again: what it no longer names may leave in its turn.
+  env.pendingNetworkOutputs = [output(stranger(999).entityId)];
+  for (let index = CAP + 100; index < CAP * 2 + 5_000; index += 1) env.gossip.announce(stranger(index));
+  expect(env.gossip.getProfile(stranger(0).entityId)).toBeUndefined();
+  expect(env.gossip.getProfile(stranger(999).entityId)).toBeDefined();
+  expect(reads).toBe(1_001);
+}, 30_000);
+
 test('a list full of needed profiles is read whole once, not for each stranger', () => {
   let looks = 0;
   let needed = CAP;
