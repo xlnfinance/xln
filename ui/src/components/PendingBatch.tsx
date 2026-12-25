@@ -153,8 +153,13 @@ export function batchMark(state: WalletBatches, failure: JGasCheck['failure'] | 
 	const { draftCount, sentCount } = buildPendingBatchState(state);
 	if (sentCount > 0 && (state?.sentBatch?.terminalFailure || failure?.final || failure?.refused)) return { text: 'refused', acts: true };
 	if (draftCount > 0) return { text: `${draftCount} to sign`, acts: true };
-	return sentCount > 0 ? { text: 'sending', acts: false } : null;
+	return sentCount > 0 ? { text: awaitsOwnReveal(failure ?? undefined) ? 'waiting' : 'sending', acts: false } : null;
 }
+
+/** What is true of a signed J-batch that waits here: without a transaction nothing of it has left this wallet. */
+export const heldBatch = (signed: boolean, network: string): { title: string; note: string; act: string } => signed
+	? { title: 'waiting', note: `An earlier copy may have reached ${network}, which has not confirmed it yet.`, act: 'Re-send' }
+	: { title: 'waiting in this wallet', note: `It has not left this wallet, so ${network} does not have it yet.`, act: 'Try now' };
 
 type Action = 'clear' | 'broadcast' | 'rebroadcast' | 'sign-again' | 'remove-sent';
 
@@ -179,6 +184,7 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 	const refused = sentCount > 0 && Boolean(failure?.final || failure?.refused);
 	/** Signing again sends whatever has a deadline first. */
 	const isHeld = sentCount > 0 && awaitsOwnReveal(failure);
+	const held = isHeld ? heldBatch(failure?.signed === true, wallet.jurisdiction || 'the network') : null;
 	// Only the number of the last batch is remembered. Whether it was carried out is read from the Entity.
 	const nonce = state?.sentBatch?.entityNonce;
 	useEffect(() => {
@@ -243,8 +249,9 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 			{confirmed}
 			{sentCount > 0 && sentBatch ? (
 				<BatchCard batch={sentBatch.batch} wallet={wallet}
-					title={replaced ? 'Another J-batch went out instead' : refused ? `The network refused ${sentCount === 1 ? 'this operation' : `these ${sentCount} operations`}` : `${operations(sentCount)} sent`}
-					note={replaced || refused ? null : <p>Sent at {formatMoment(sentBatch.firstSubmittedAt)}{hurries ? ' already, because a payment, a swap or an answer in it expires' : ''}. {wallet.jurisdiction || 'The network'} has not confirmed it yet. Speed it up only if it stalls.</p>}>
+					title={replaced ? 'Another J-batch went out instead' : refused ? `The network refused ${sentCount === 1 ? 'this operation' : `these ${sentCount} operations`}` : held ? `${operations(sentCount)} ${held.title}` : `${operations(sentCount)} sent`}
+					note={replaced || refused ? null : <p>{held ? 'Signed' : 'Sent'} at {formatMoment(sentBatch.firstSubmittedAt)}{hurries ? ' already, because a payment, a swap or an answer in it expires' : ''}. {held ? held.note
+						: <>{wallet.jurisdiction || 'The network'} has not confirmed it yet. Speed it up only if it stalls.</>}</p>}>
 					{replaced ? (
 						<p role="alert" className="note issue" data-testid="batch-replaced">
 							The network carried out another J-batch of this wallet instead of this one, most likely sent from another device. This one can no
@@ -266,7 +273,7 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 							</button>
 						) : (
 							<button type="button" className="btn ghost" disabled={busy !== null || !commandReady || feeRead.loading || Boolean(feeRead.error)} onClick={() => void run('rebroadcast')}>
-								{busy === 'rebroadcast' ? 'Signing…' : feeRead.data ? `Speed up · up to ${speedUpCost}` : 'Re-send'}
+								{busy === 'rebroadcast' ? 'Signing…' : feeRead.data ? `Speed up · up to ${speedUpCost}` : held?.act ?? 'Re-send'}
 							</button>
 						)}
 					</div>

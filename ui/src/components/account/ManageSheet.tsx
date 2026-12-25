@@ -5,7 +5,9 @@ import { Icon } from '../Icons';
 import { BankCreditAnswer } from '../BankAnswer';
 import { CollateralRequest } from './CollateralRequest';
 import { ClausesPanel } from './ClausesPanel';
-import { disputeProgress } from './dispute-progress';
+import type { JGasCheck } from '@xln/core/node/api/public/runtime-module';
+import { useChainRead } from '../../runtime/hooks';
+import { awaitedEnd, disputeProgress } from './dispute-progress';
 import { DisputeControls } from './DisputeControls';
 import { ExtendCredit, type SentLimit } from './ExtendCredit';
 import { manageParts, type ManageTab } from './manage-parts';
@@ -90,7 +92,8 @@ export function ManageSheet({ account, wallet, part, onPart, startTokenId, onPre
     dispute: dispute === 'none' ? 'Not started' : dispute === 'closed' ? 'Closed for good' : 'Running',
     'load-testing': '',
   };
-  const progress = disputeProgress(account, wallet, Date.now());
+  const gas = useChainRead<JGasCheck>('j-gas', dispute === 'active' ? wallet.entityId : null).data;
+  const progress = disputeProgress(account, wallet, Date.now(), awaitedEnd(gas, account));
   const loadTestable = account.isHub && proMode && loadTestAllowed(account.doc);
   const parts = [...manageParts(account), ...(loadTestable ? [{ id: 'load-testing' as const, label: 'Load testing' }] : [])];
   const shut = (id: ManageTab): boolean =>

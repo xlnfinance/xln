@@ -10,6 +10,8 @@ type Props = {
   waitsUntil: number | null;
   /** The end waits for the result of a swap that this dispute pays. */
   awaited: JGasCheck['awaitedEnds'][number] | undefined;
+  /** The time to answer is over. */
+  isOver: boolean;
   finalizationReady: boolean;
   commandReady: boolean;
   commandReadyReason: string | null;
@@ -17,20 +19,19 @@ type Props = {
   onFinalize: () => void;
 };
 
-export function DisputeFinalization({ dispute, waitsUntil, awaited, finalizationReady, commandReady, commandReadyReason, busy, onFinalize }: Props) {
+export function DisputeFinalization({ dispute, waitsUntil, awaited, isOver, finalizationReady, commandReady, commandReadyReason, busy, onFinalize }: Props) {
   const label = dispute.finalizeQueued ? 'Already in your batch' : !commandReady ? 'The wallet is paused'
     : waitsUntil !== null ? 'The contract waits longer' : !finalizationReady ? 'The time to answer is running' : busy ? 'Sending…' : 'End the dispute';
   return <>
-    {dispute.timeout > 0 && <p className="note">The time to answer ends · {formatMoment(dispute.timeout * 1000)}</p>}
+    {awaited && <div className="notice" role="status" data-testid="dispute-awaits-swap">
+      <ErrorText message={awaited.message} cause={awaited.unread} />
+    </div>}
+    {dispute.timeout > 0 && <p className="note">The time to answer {isOver ? 'ended' : 'ends'} · {formatMoment(dispute.timeout * 1000)}</p>}
     {waitsUntil !== null && !dispute.finalizeQueued && <p className="note" data-testid="dispute-waits-until">
       The time to answer is over, but the contract waits longer: the other side may still end the dispute, or a
       locked payment or swap may still be claimed. You can end it from{' '}
       {formatMoment(waitsUntil)}. Your money stays safe in the contract until then.
     </p>}
-    {awaited && <div className="note" role="status" data-testid="dispute-awaits-swap">
-      <ErrorText message={awaited.message} />
-      {awaited.unread ? <ErrorText message={awaited.unread} /> : null}
-    </div>}
     <p className="note">
       {commandReady
         ? 'Keep this wallet open and online, with money for the network fee, so that it can end the dispute by itself after that.'

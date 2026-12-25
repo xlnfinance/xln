@@ -529,7 +529,7 @@ test('the wallet learns the balance, the cost and why the sent batch does not ar
   replica.jSubmitState!.lastFailure = { ...replica.jSubmitState!.lastFailure!,
     message: 'insufficient funds for gas * price + value',
     adapterFailure: { category: 'transient', code: 'INSUFFICIENT_FUNDS', message: 'insufficient funds for gas * price + value' } };
-  expect(await read()).toMatchObject({ failure: { final: false, refused: false } });
+  expect(await read()).toMatchObject({ failure: { final: false, refused: false, signed: true } });
   // The contract itself said no. A node may lie, so nothing is final, but the person may take the batch away.
   const refused = { ...replica.jSubmitState!, lastFailure: { ...replica.jSubmitState!.lastFailure!, message: 'staticCall revert: E4()',
     adapterFailure: { category: 'transient' as const, code: 'CALL_EXCEPTION', message: 'staticCall revert: E4()' } } };
@@ -548,7 +548,7 @@ test('the wallet learns the balance, the cost and why the sent batch does not ar
   delete attempt.rawTransaction;
   Object.assign(adapter, { signer: new ethers.VoidSigner(ethers.ZeroAddress) });
   const market = { units: 1_000_000n, later: [], perUnit: 4n, tip: 2n, highest: null };
-  expect(await read()).toMatchObject({ native: 400_000n, needed: 4_000_000n, price: market, sponsored: false, failure });
+  expect(await read()).toMatchObject({ native: 400_000n, needed: 4_000_000n, price: market, sponsored: false, failure: { ...failure, signed: false } });
   // What still waits leaves after it, a dispute and a move never together, and each one costs its own fee.
   const queue = replica.state.jBatchState!;
   const counterentity = `0x${'55'.repeat(32)}`;

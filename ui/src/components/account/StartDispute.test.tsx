@@ -35,7 +35,7 @@ const account = (doc: object = {}, dispute: AccountView['dispute'] = 'none'): Ac
     },
   }) as unknown as AccountView;
 
-const enoughGas = { native: 10n ** 16n, needed: 2n * 10n ** 15n, sponsored: false };
+const enoughGas = { native: 10n ** 16n, needed: 2n * 10n ** 15n, sponsored: false, awaitedEnds: [] as { hubId: string; message: string }[] };
 
 const render = async (shown: AccountView, gas = enoughGas, core: object = {}): Promise<string> => {
   ensureDom();
@@ -75,12 +75,12 @@ test('unsecured money with a hub offers collateral first, and nothing else offer
 });
 
 test('when a dispute cannot start now the row says why, how to change it, and keeps the button', async () => {
-  const poor = await render(account(), { native: 0n, needed: 2n * 10n ** 15n, sponsored: false });
+  const poor = await render(account(), { ...enoughGas, native: 0n, needed: 2n * 10n ** 15n, sponsored: false });
   expect(poor).toContain('0.002 ETH');
   expect(poor).toContain('href="/assets"');
   expect(button(poor)?.[1]).toBe('Start a dispute');
   // Another key pays for the batches of a test network, so an empty address holds nothing back.
-  expect(await render(account(), { native: 0n, needed: 1n, sponsored: true })).not.toContain('dispute-hurdle');
+  expect(await render(account(), { ...enoughGas, native: 0n, needed: 1n, sponsored: true })).not.toContain('dispute-hurdle');
   const unsigned = await render(account({ counterpartyDisputeProofHanko: undefined }));
   expect(unsigned).toContain('Hub 1 has not signed the proof that a dispute needs yet');
   expect(unsigned).not.toContain('you can start alone');
@@ -95,6 +95,9 @@ test('a running dispute names its phase and the time left, and the button leads 
   expect(open).toContain('23 h 12 min left');
   expect(button(open)?.[1]).toBe('Open the dispute');
   expect(await render(active(-60))).toContain('you can end it now');
+  const waits = await render(active(-60), { ...enoughGas, awaitedEnds: [{ hubId: HUB, message: 'waits' }] });
+  expect(waits).toContain('its end waits for the result of a swap');
+  expect(waits).not.toContain('you can end it now');
   const queued = account({ activeDispute: { observedOnChain: false } }, 'queued');
   expect(await render(queued, enoughGas, { jBatchState: { batch: { disputeStarts: [{ counterentity: HUB }] } } })).toContain('waits in your J-batch');
   const closed = await render(account({ status: 'disputed' }, 'closed'));

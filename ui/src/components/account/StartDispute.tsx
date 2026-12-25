@@ -15,7 +15,7 @@ import { Loading } from '../Loading';
 import { Sheet } from '../Sheet';
 import { usdOf } from '../../runtime/financial/prices';
 import { CollateralRequest } from './CollateralRequest';
-import { disputeProgress } from './dispute-progress';
+import { awaitedEnd, disputeProgress } from './dispute-progress';
 import { DisputeControls } from './DisputeControls';
 import { PAYOUT_RULE } from './payout-rule';
 import '../../styles/accounts.css';
@@ -25,7 +25,7 @@ import { Identicon } from '../Identicon';
 /** How often the time that is left is counted again. */
 const TICK_MS = 15_000;
 
-type Gas = Pick<JGasCheck, 'native' | 'needed' | 'sponsored'> | null;
+type Gas = Pick<JGasCheck, 'native' | 'needed' | 'sponsored' | 'awaitedEnds'> | null;
 
 function AccountRow({ account, wallet, gas, now, onOpen, onCover }: {
   account: AccountView; wallet: WalletView; gas: Gas; now: number; onOpen: () => void; onCover: () => void;
@@ -33,7 +33,7 @@ function AccountRow({ account, wallet, gas, now, onOpen, onCover }: {
   const commandReady = useApp(s => s.commandReady);
   const syncing = useApp(s => s.commandReadyReason === 'j-catchup');
   const safety = accountSafety(account);
-  const running = disputeProgress(account, wallet, now);
+  const running = disputeProgress(account, wallet, now, awaitedEnd(gas, account));
   // Only a hub names a fee and locks money when it is asked.
   const coverable = account.isHub && running === null && safety.riskUsd > 0;
   const coin = nativeGasAsset(wallet.frame?.activeEntity?.core?.config.jurisdiction?.chainId);

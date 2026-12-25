@@ -38,9 +38,10 @@ export type JGasCheck = {
   /**
    * The last answer to the batch that is sent now, unless it only waits for the chain. After a final one nothing sends
    * the batch again. `refused` is a no of the contract that one node reports: it may lie, so the wallet goes on trying,
-   * and it may last for ever, so the person can take the batch away.
+   * and it may last for ever, so the person can take the batch away. `signed` says that a transaction for it exists, so
+   * that the network may already have it.
    */
-  failure: { message: string; failedAt: number; final: boolean; refused: boolean } | null;
+  failure: { message: string; failedAt: number; final: boolean; refused: boolean; signed: boolean } | null;
   /** When the first answer, secret or reveal that waits in a batch stops counting. */
   deadline: UnixMs | null;
   failedReveals: FailedReveal[];
@@ -88,22 +89,14 @@ const gasOfEach = ({ jBatchState, timestamp }: EntityState): bigint[] => {
   }
 };
 
-const signedWires = (
-  env: RuntimeReplica,
-  { entityId, state }: EntityReplica,
-  adapter: JAdapter,
-): PreparedJWires | null => {
+/** The attempt for the sent batch that holds a signed transaction. The outbox keeps it until the batch is over. */
+const signedAttempt = (env: RuntimeReplica, { entityId, state }: EntityReplica) => {
   const hash = state.jBatchState?.sentBatch?.batchHash;
-  if (!hash) return null;
-  for (const { jTxs } of env.infrastructure?.pendingCommittedJOutbox ?? []) {
-    for (const tx of jTxs) {
-      if (tx.type !== 'batch' || tx.data.batchHash !== hash || tx.entityId.toLowerCase() !== entityId.toLowerCase()) continue;
-      const attempt = tx.data.runtimeSubmitAttempt;
-      const wires = decodePreparedJWires(attempt?.rawTransaction, attempt?.competingTransactions, adapter.mode === 'tron');
-      if (wires) return wires;
-    }
-  }
-  return null;
+  if (!hash) return undefined;
+  return (env.infrastructure?.pendingCommittedJOutbox ?? []).flatMap(({ jTxs }) => jTxs)
+    .flatMap(tx => tx.type === 'batch' && tx.data.batchHash === hash && tx.entityId.toLowerCase() === entityId.toLowerCase()
+      ? [tx.data.runtimeSubmitAttempt] : [])
+    .find(attempt => attempt?.rawTransaction !== undefined);
 };
 
 const firstDeadline = (state: EntityState, batches: readonly JBatch[]): UnixMs | null => {
@@ -121,13 +114,14 @@ export const collectGasFacts = (env: RuntimeReplica, replica: EntityReplica): Co
   const batches = [sent, draft].flatMap(batch => batch ? [batch] : []);
   const local = getMatchingJSubmitState(replica);
   const failure = local?.terminalFailure ?? local?.lastFailure;
+  const signed = signedAttempt(env, replica);
   const onlyWaits = ORDINARY_WAITS.has(failure?.adapterFailure?.code ?? '');
   return {
     adapter,
     signerId,
     leads: isEntityActiveLeader(replica),
     // Without its network a signed transaction cannot be read, and the reason and the deadline are needed most then.
-    wires: adapter ? signedWires(env, replica, adapter) : null,
+    wires: adapter ? decodePreparedJWires(signed?.rawTransaction, signed?.competingTransactions, adapter.mode === 'tron') : null,
     gasUnits: gasOfEach(state),
     signerPays: ((sent ?? draft)?.externalTokenToReserve.length ?? 0) > 0,
     failure: failure && !onlyWaits ? {
@@ -135,6 +129,7 @@ export const collectGasFacts = (env: RuntimeReplica, replica: EntityReplica): Co
       failedAt: failure.failedAt,
       final: failure === local?.terminalFailure,
       refused: failure.adapterFailure?.code === 'CALL_EXCEPTION' && !/missing revert data/i.test(failure.message),
+      signed: signed !== undefined,
     } : null,
     deadline: firstDeadline(state, batches),
     failedReveals: listFailedReveals(env, state),

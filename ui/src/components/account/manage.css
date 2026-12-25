@@ -30,6 +30,11 @@
 .manage-part > button:is(:hover, :focus):not(:disabled) { background: var(--surface-2); }
 .manage-body { display: grid; gap: 12px; padding: 8px 0 20px; }
 .manage-body > * { min-width: 0; margin: 0; }
+.dispute-steps { display: grid; gap: 12px; }
+.dispute-steps > * { min-width: 0; margin: 0; }
+.dispute-steps > .btn { justify-self: start; }
+/* A notice has the color of a card, and this one stands on a card. */
+.dispute-steps > .notice { background: var(--surface-2); }
 .manage-body .btn.wide { width: 100%; }
 .anatomy-cell .link, .manage-body .link { padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-size: 12px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 button.anatomy-cell { width: 100%; border: 0; border-top: 1px solid var(--line); font: inherit; text-align: left; }

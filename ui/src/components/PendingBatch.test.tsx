@@ -103,7 +103,7 @@ test('a missing fee names the coin of the network, the amount, the reason and th
       <MemoryRouter><GasNoticeView read={{ data, error: null }} entityId="0x11" chainId={chainId} network="Here" paidBy={paidBy} /></MemoryRouter>,
     );
   };
-  const failure = { message: 'insufficient funds for gas', failedAt: 1, final: false, refused: false };
+  const failure = { message: 'insufficient funds for gas', failedAt: 1, final: false, refused: false, signed: true };
   const tron = render(728126428, 'batch', { native: 5_000_000n, needed: 30_000_000n, failure, deadline: (Date.now() + 60_000) as JGasCheck['deadline'] });
   expect(tron).toContain('You have 5 TRX on Here');
   expect(tron).toContain('add at least 25 TRX');
@@ -146,10 +146,19 @@ test('the menu names what the J-batch waits for, and a refusal of the network co
   const { batchMark } = await import('./PendingBatch');
   const batch = { ...createEmptyBatch(), revealSecrets: [{ transformer: '0x', secret: '0x' }] };
   const state = (value: object) => value as Parameters<typeof batchMark>[0];
-  const failure = { message: 'E4()', failedAt: 1, final: false, refused: true };
+  const failure = { message: 'E4()', failedAt: 1, final: false, refused: true, signed: true };
   expect(batchMark(undefined, null)).toBeNull();
   expect(batchMark(state({ batch }), null)).toEqual({ text: '1 to sign', acts: true });
   expect(batchMark(state({ batch: createEmptyBatch(), sentBatch: { batch } }), null)).toEqual({ text: 'sending', acts: false });
+  expect(batchMark(state({ batch: createEmptyBatch(), sentBatch: { batch } }), { ...failure, refused: false, message: 'DISPUTE_FINALIZATION_AWAITING_OWN_REVEAL:swap' }))
+    .toEqual({ text: 'waiting', acts: false });
   expect(batchMark(state({ batch, sentBatch: { batch } }), failure)).toEqual({ text: 'refused', acts: true });
   expect(batchMark(state({ batch, sentBatch: { batch, terminalFailure: failure } }), null)).toEqual({ text: 'refused', acts: true });
+});
+
+test('a J-batch that waits here is never called sent', async () => {
+  installBrowser();
+  const { heldBatch } = await import('./PendingBatch');
+  expect(heldBatch(false, 'Ethereum')).toEqual({ title: 'waiting in this wallet', note: 'It has not left this wallet, so Ethereum does not have it yet.', act: 'Try now' });
+  expect(heldBatch(true, 'Ethereum').note).toContain('An earlier copy may have reached Ethereum');
 });

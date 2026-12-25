@@ -11,10 +11,11 @@ import { HoldConfirmButton } from '../HoldConfirmButton';
 import { awaitsOwnReveal, GasNotice } from '../GasNotice';
 import { useChainRead } from '../../runtime/hooks';
 import type { JGasCheck } from '@xln/core/node/api/public/runtime-module';
-import { disputeProgress } from './dispute-progress';
+import { awaitedEnd, disputeProgress } from './dispute-progress';
 import { DisputeFinalization } from './DisputeFinalization';
 import { MoneyTerm } from '../MoneyTerm';
 import { PAYOUT_RULE } from './payout-rule';
+import './manage.css';
 
 export function DisputeControls({ account, wallet, onClose }: { account: AccountView; wallet: WalletView; onClose: () => void }) {
 	const navigate = useNavigate();
@@ -29,8 +30,9 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 	const waitsUntil = finalizeWaitsUntil(core, counterpartyId, dispute.timeout);
 	const finalizationReady = dispute.observedOnChain && dispute.timeout > 0 && Number(core?.timestamp ?? 0) >= dispute.timeout * 1000 && waitsUntil === null;
 	const gas = useChainRead<JGasCheck>('j-gas', dispute.phase === 'active' ? wallet.entityId : null).data;
-	const awaited = gas?.awaitedEnds.find(({ hubId }) => hubId === counterpartyId.toLowerCase());
-	const progress = disputeProgress(account, wallet, Date.now(), awaited !== undefined);
+	const awaited = awaitedEnd(gas, account);
+	const now = Date.now();
+	const progress = disputeProgress(account, wallet, now, awaited);
 	const send = (txs: Parameters<typeof sendEntityTxs>[2]) => sendEntityTxs(wallet.entityId, wallet.signerId, txs);
 	const run = async (label: string, work: () => Promise<void>) => {
 		setBusy(true);
@@ -39,7 +41,7 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 		finally { setBusy(false); }
 	};
 	return (
-				<div className="fade-in">
+				<div className={dispute.phase === 'active' ? 'fade-in dispute-steps' : 'fade-in'}>
 					{dispute.phase !== 'closed' ? (
 						<GasNotice entityId={wallet.entityId} chainId={wallet.frame?.activeEntity?.core?.config.jurisdiction?.chainId} network={wallet.jurisdiction}
 							paidBy="batch" why="Without it a dispute cannot start, be answered or end." onLeave={onClose} />
@@ -49,7 +51,7 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 						<p className="note" data-testid="dispute-closed">Dispute finalized. This account is permanently closed.</p>
 					) : dispute.phase === 'active' ? (
 						<>
-							<DisputeFinalization dispute={dispute} waitsUntil={waitsUntil} awaited={awaitsOwnReveal(gas?.failure) && !awaited?.unread ? undefined : awaited} finalizationReady={finalizationReady} commandReady={commandReady}
+							<DisputeFinalization dispute={dispute} waitsUntil={waitsUntil} isOver={now >= dispute.timeout * 1000} awaited={awaitsOwnReveal(gas?.failure) && !awaited?.unread ? undefined : awaited} finalizationReady={finalizationReady} commandReady={commandReady}
 								commandReadyReason={commandReadyReason} busy={busy}
 								onFinalize={() => void run('Asked to end the dispute', async () => { await send([buildDisputeFinalizeTx(counterpartyId)]); })} />
 						</>

@@ -2003,6 +2003,7 @@ textarea.input.boxed {
 	justify-content: space-between;
 	gap: 16px;
 }
+.batch .note > .error-text { margin-top: 8px; }
 .batch-actions {
 	display: flex;
 	flex-wrap: wrap;
