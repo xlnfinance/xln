@@ -5,7 +5,10 @@ import { applyCertifiedEntityHeadPlan, buildCertifiedEntityHeadPlan } from '../.
 import { buildEntityBftVoteBody } from '../../entity/consensus/leader/bft-votes';
 import { generateLazyEntityId } from '../../entity/factory';
 import { computeCanonicalStateHashFromEnv } from '../../node/storage/canonical-hash';
-import { applyRuntimeInput, createEmptyEnv } from '../../runtime';
+import { applyRuntimeInput, createEmptyEnv, handleInboundP2PEntityInputs, processRuntime } from '../../runtime';
+import { decodeRuntimeEntityInputsEnvelope } from '../../node/network/p2p/auth/entity-input-envelope';
+import { deliveryDeferred } from '../../protocol/payments/delivery-result';
+import { packTransportValue, unpackTransportValue } from '../../protocol/serialization/binary-codec';
 import { signRuntimeEntityInputsEnvelope } from '../../runtime/admit/entity-input-envelope-auth';
 import { validateInboundP2PEntityInputsEnvelope } from '../../runtime/delivery/topology/entity-routing';
 import { notifyRuntimeStateChanged } from '../../runtime/frame/notifications';
@@ -44,6 +47,7 @@ const makeRuntime = (seed: string, owned: readonly Party[], peers: readonly Part
   for (const self of owned) {
     registerSignerKey(env, self.signer, deriveSignerKeySync('ignored-vote-replay', self.slot));
     const state = makeState(self.id, self.signer, chain);
+    state.profile = { ...state.profile, name: 'Party' };
     for (const peer of peers) {
       const account = makeAccount(self.id, peer.id, domain);
       account.proofHeader.nextProofNonce = 1;
@@ -64,6 +68,23 @@ const learnRoutes = (env: RuntimeReplica, runtimeId: string, peers: readonly Par
 
 const hubState = (env: RuntimeReplica) => env.state.eReplicas.get(`${hub.id}:${hub.signer}`)!.state;
 
+/** An Account proposal of `from` to the Hub. */
+const propose = async (
+  env: RuntimeReplica, from: Party, runtimeId: string,
+): Promise<DeliverableEntityInput> => {
+  const { entityOutbox } = await applyRuntimeInput(env, {
+    runtimeTxs: [],
+    entityInputs: [{
+      entityId: from.id,
+      signerId: from.signer,
+      entityTxs: [{ type: 'extendCredit', data: { counterpartyEntityId: hub.id, tokenId: 1, amount: 5n } }],
+    }],
+  });
+  const toHub = entityOutbox.filter(output => output.entityTxs?.some(tx => tx.type === 'accountInput'));
+  expect(toHub.map(output => output.entityId)).toEqual([hub.id]);
+  return { ...structuredClone(toHub[0]!), signerId: hub.signer, runtimeId };
+};
+
 /**
  * A frame of the Hub reads [B1, C1, ...ignored, B2]. C sends the ignored inputs, and the Hub accepts none of them.
  * Recovery must still rebuild the Entity frame that the Hub signed, whatever a stranger put between two inputs of B.
@@ -79,19 +100,6 @@ const replayAround = async (ignored: (runtimeId: string) => DeliverableEntityInp
   }
   for (const env of [b, c]) learnRoutes(env, live.runtimeId!, [hub]);
 
-  const propose = async (env: RuntimeReplica, from: Party): Promise<DeliverableEntityInput> => {
-    const { entityOutbox } = await applyRuntimeInput(env, {
-      runtimeTxs: [],
-      entityInputs: [{
-        entityId: from.id,
-        signerId: from.signer,
-        entityTxs: [{ type: 'extendCredit', data: { counterpartyEntityId: hub.id, tokenId: 1, amount: 5n } }],
-      }],
-    });
-    const toHub = entityOutbox.filter(output => output.entityTxs?.some(tx => tx.type === 'accountInput'));
-    expect(toHub.map(output => output.entityId)).toEqual([hub.id]);
-    return { ...structuredClone(toHub[0]!), signerId: hub.signer, runtimeId: live.runtimeId! };
-  };
   const receive = (from: RuntimeReplica, entityInputs: DeliverableEntityInput[]) => {
     // The shape checks of the network intake.
     for (const input of entityInputs) assertWireEntityInput(validateDeliverableEntityInput(input), 'IGNORED_INPUT');
@@ -112,9 +120,9 @@ const replayAround = async (ignored: (runtimeId: string) => DeliverableEntityInp
   const selected: RuntimeInput = {
     runtimeTxs: [],
     entityInputs: [
-      ...receive(b, [await propose(b, b1)]),
-      ...receive(c, [await propose(c, c1), ...strangerInputs]),
-      ...receive(b, [await propose(b, b2)]),
+      ...receive(b, [await propose(b, b1, live.runtimeId!)]),
+      ...receive(c, [await propose(c, c1, live.runtimeId!), ...strangerInputs]),
+      ...receive(b, [await propose(b, b2, live.runtimeId!)]),
     ],
   };
   expect(selected.entityInputs).toHaveLength(3 + strangerInputs.length);
@@ -157,39 +165,78 @@ test.each([0, 2])('replay rebuilds the Hub frame around %i ignored votes of a st
   })))).toBe(1);
 });
 
+/** The Hub refuses this output of C after the merge, for the J vote attached to it, and the frame ends there. */
+const refusedOutput = (runtimeId: string, index: number): DeliverableEntityInput => ({
+  entityId: hub.id,
+  signerId: hub.signer,
+  runtimeId,
+  entityTxs: [{
+    type: 'runtimeOutput',
+    data: {
+      protocol: 'cross-j',
+      sourceEntityId: c1.id,
+      sourceSignerId: c1.signer,
+      targetEntityId: hub.id,
+      entityTxs: [{ type: 'chat', data: { from: c1.signer, message: `refused ${index}` } }],
+    },
+  }],
+  jPrefixAttestations: new Map([[c1.signer, {
+    version: 1,
+    entityId: c1.id,
+    targetEntityHeight: 2,
+    parentFrameHash: frameHash,
+    validatorId: c1.signer,
+    jurisdictionRef: 'stranger',
+    baseHeight: 0,
+    scannedThroughHeight: 0,
+    tipBlockHash: frameHash,
+    eventHistoryRoot: frameHash,
+    rangeHash: frameHash,
+    blocks: [],
+    signature: `0x${'11'.repeat(65)}`,
+  }]]),
+});
+
 /**
- * A Runtime output starts a new merge window. The Hub refuses these after the merge, for the J vote that C attached.
- * However many a stranger sends in a row, the work of B behind them waits for one frame.
+ * A Runtime output starts a new merge window. However many a stranger sends in a row, the work of B behind them
+ * waits for one frame.
  */
 test.each([1, 3])('replay rebuilds the Hub frame around %i refused Runtime outputs of a stranger', async outputCount => {
-  expect(await replayAround(runtimeId => Array.from({ length: outputCount }, (_, index): DeliverableEntityInput => ({
-    entityId: hub.id,
-    signerId: hub.signer,
-    runtimeId,
-    entityTxs: [{
-      type: 'runtimeOutput',
-      data: {
-        protocol: 'cross-j',
-        sourceEntityId: c1.id,
-        sourceSignerId: c1.signer,
-        targetEntityId: hub.id,
-        entityTxs: [{ type: 'chat', data: { from: c1.signer, message: `refused ${index}` } }],
-      },
-    }],
-    jPrefixAttestations: new Map([[c1.signer, {
-      version: 1,
-      entityId: c1.id,
-      targetEntityHeight: 2,
-      parentFrameHash: frameHash,
-      validatorId: c1.signer,
-      jurisdictionRef: 'stranger',
-      baseHeight: 0,
-      scannedThroughHeight: 0,
-      tipBlockHash: frameHash,
-      eventHistoryRoot: frameHash,
-      rangeHash: frameHash,
-      blocks: [],
-      signature: `0x${'11'.repeat(65)}`,
-    }]]),
-  })))).toBe(2);
+  expect(await replayAround(runtimeId =>
+    Array.from({ length: outputCount }, (_, index) => refusedOutput(runtimeId, index)))).toBe(2);
+});
+
+/** The wire keeps an explicit `undefined`, the intake accepts it, and a deferred input is a copy without a known size. */
+test('a deferred input of a stranger with an undefined field does not stop the Runtime', async () => {
+  const live = makeRuntime('ignored-vote-replay-hub', [hub], [b1, c1]);
+  live.runtimeConfig = { ...live.runtimeConfig, storage: { ...live.runtimeConfig?.storage, enabled: false } };
+  live.infrastructure!.directEntityInputsDispatch = () =>
+    deliveryDeferred({ outcome: 'deferred', code: 'ROUTE_RECIPIENT_NOT_READY' });
+  live.infrastructure!.canDeliverEntityInputs = () => false;
+  const b = makeRuntime('ignored-vote-replay-b', [b1], [hub]);
+  const c = makeRuntime('ignored-vote-replay-c', [c1], [hub]);
+  learnRoutes(live, b.runtimeId!, [b1]);
+  learnRoutes(live, c.runtimeId!, [c1]);
+  learnRoutes(b, live.runtimeId!, [hub]);
+  const send = (from: RuntimeReplica, entityInputs: DeliverableEntityInput[]): void => {
+    const message = packTransportValue({
+      sourceRuntimeId: from.runtimeId, sourceRuntimeHeight: 1, sourceRuntimeTimestamp: START, entityInputs,
+    });
+    handleInboundP2PEntityInputs(
+      live, from.runtimeId!, decodeRuntimeEntityInputsEnvelope(unpackTransportValue(message)), undefined,
+      { envelopeSourceVerified: true, entityInputsValidated: true, wireBytes: message.byteLength },
+    );
+  };
+  const runtimeId = live.runtimeId!;
+  send(b, [await propose(b, b1, runtimeId)]);
+  send(c, [
+    refusedOutput(runtimeId, 0),
+    { entityId: hub.id, signerId: hub.signer, runtimeId, entityTxs: [], proposedFrame: undefined } as never,
+  ]);
+  await processRuntime(live);
+  expect(live.runtimeMempool.entityInputs).toHaveLength(1);
+  expect(live.infrastructure!.peerInputBytes).toBeGreaterThan(100);
+  await processRuntime(live);
+  expect(live.runtimeMempool.entityInputs).toHaveLength(0);
+  expect(live.infrastructure!.peerInputBytes).toBe(0);
 });

@@ -95,8 +95,9 @@ export const finishRuntimeFrame = (
   if (profile.outcome === 'unknown') profile.outcome = 'thrown';
   profile.finish(env);
   state.inFlightEntityInputs = 0;
-  settlePeerInputBytes(liveEnv);
   delete liveEnv.activeProcessProgressAt;
   delete liveEnv.activeProcessProgressStep;
   releaseWriter();
+  // Last: accounting never decides whether the next frame can run.
+  settlePeerInputBytes(liveEnv);
 };

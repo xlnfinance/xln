@@ -12,7 +12,7 @@ import { getPerfMs, getWallClockMs } from '../../support/time';
 import { nowMicros, recordPerfUs } from '../../support/diagnostics/perf-ring';
 import { createStructuredLogger } from '../../support/logger';
 import { ensureRuntimeInfrastructure } from '../envelope/replica-envelope';
-import { encodeCanonicalConsensusBytes } from '../../protocol/serialization/binary-codec';
+import { encodeBinaryPayload } from '../../protocol/serialization/binary-codec';
 
 const runtimeInputQueueLog = createStructuredLogger('runtime.input_queue');
 
@@ -116,12 +116,15 @@ export const assertRuntimeMempoolCapacity = (
 
 const peerInputSizes = new WeakMap<EntityInput, number>();
 
-/** Work of this Runtime has no `from` and costs no peer budget. A copy that a frame deferred is measured again. */
+/**
+ * Work of this Runtime has no `from` and costs no peer budget. A copy that a frame deferred is measured again, with
+ * the encoder that takes every value the network intake accepts, an explicit `undefined` too.
+ */
 const peerInputSize = (input: EntityInput & { from?: string }): number => {
   if (input.from === undefined) return 0;
   const known = peerInputSizes.get(input);
   if (known !== undefined) return known;
-  const size = encodeCanonicalConsensusBytes(input).byteLength;
+  const size = encodeBinaryPayload(input).byteLength;
   peerInputSizes.set(input, size);
   return size;
 };
