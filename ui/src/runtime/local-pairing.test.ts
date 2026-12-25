@@ -55,3 +55,8 @@ test('paired manifests can only open the issuing daemon RPC', () => {
   }
   expect(() => readLocalPairingManifest(launch, manifest('ws://localhost:8080/rpc', 'ws://localhost:8080/rpc'))).toThrow();
 });
+
+test('no page tells a person to type xlnfinance, a command that nobody has', async () => {
+  for (const file of ['local-pairing.ts', 'commands.ts', '../screens/Gate.tsx'])
+    expect(await Bun.file(new URL(file, import.meta.url)).text()).not.toMatch(/with xlnfinance/);
+});

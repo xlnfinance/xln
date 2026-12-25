@@ -277,7 +277,7 @@ export function Gate() {
             return;
           }
           if (stage === 'formation' && first) return await askSetup({ kind: 'node', wsUrl: entry.wsUrl, work: null }, '', signal);
-          if (!first) throw new Error('The local node has no wallet to open. Complete its setup with xlnfinance.');
+          if (!first) throw new Error(`The local node has no wallet to open. ${OPEN_AGAIN}`);
           setWsUrl(entry.wsUrl);
           if (owned.length === 1) openRemoteEntity(entry.wsUrl, first);
           else setRemoteEntities(owned);
