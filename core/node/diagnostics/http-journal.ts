@@ -248,7 +248,8 @@ export const handleLocalDiagnosticsRequest = (
 
 export const normalizeLoopbackHost = (host: string): string => {
   const trimmed = host.trim();
-  return trimmed === '0.0.0.0' || trimmed === '::' || !trimmed ? '127.0.0.1' : trimmed;
+  if (trimmed === '0.0.0.0' || trimmed === '::' || !trimmed) return '127.0.0.1';
+  return trimmed.includes(':') && !trimmed.startsWith('[') ? `[${trimmed}]` : trimmed;
 };
 
 export type OrchestratorDiagnosticsChild = Readonly<{

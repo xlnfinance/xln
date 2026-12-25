@@ -1,4 +1,5 @@
 import { encodeCanonicalConsensusBytes } from '../../protocol/serialization/binary-codec';
+import { safeStringify } from '../../protocol/serialization';
 import { keccakBytesHash } from '../../protocol/crypto/keccak-text';
 import { redactTelemetryValue } from '../../support/telemetry-redaction';
 /**
@@ -187,6 +188,7 @@ const attachStructuredLogger =
   };
 
 const MAX_AUDIT_RETRY_EVENTS = 256;
+const MAX_AUDIT_RETRY_BYTES = 256 * 1024;
 
 const getAuditRetryEvents = (env: RuntimeReplica): Map<string, Record<string, unknown>> => {
   if (!env.infrastructure) env.infrastructure = {};
@@ -194,17 +196,35 @@ const getAuditRetryEvents = (env: RuntimeReplica): Map<string, Record<string, un
   return env.infrastructure.auditRetryEvents;
 };
 
+const estimateAuditEntryBytes = (entry: Record<string, unknown>): number => {
+  try {
+    return safeStringify(entry).length;
+  } catch {
+    return 1024;
+  }
+};
+
 const enqueueAuditRetryBounded = (
   env: RuntimeReplica,
   pending: ReadonlyMap<string, Record<string, unknown>>,
 ): void => {
   const retry = getAuditRetryEvents(env);
+  let totalBytes = 0;
+  for (const existing of retry.values()) totalBytes += estimateAuditEntryBytes(existing);
   for (const [key, value] of pending.entries()) {
-    if (retry.has(key)) retry.delete(key);
+    const existing = retry.get(key);
+    if (existing !== undefined) {
+      totalBytes -= estimateAuditEntryBytes(existing);
+      retry.delete(key);
+    }
+    const addedBytes = estimateAuditEntryBytes(value);
     retry.set(key, value);
-    while (retry.size > MAX_AUDIT_RETRY_EVENTS) {
+    totalBytes += addedBytes;
+    while (retry.size > MAX_AUDIT_RETRY_EVENTS || (retry.size > 1 && totalBytes > MAX_AUDIT_RETRY_BYTES)) {
       const oldest = retry.keys().next().value;
       if (oldest === undefined) break;
+      const oldestEntry = retry.get(oldest);
+      if (oldestEntry !== undefined) totalBytes -= estimateAuditEntryBytes(oldestEntry);
       retry.delete(oldest);
     }
   }

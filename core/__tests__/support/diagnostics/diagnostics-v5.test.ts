@@ -156,6 +156,7 @@ describe('SPEC-DEBUG-BENCH-V5 acceptance suite', () => {
     expect(isLocalOperatorRequest(new Request('http://evil.example/api/lending/state', { headers: { host: 'evil.example' } }), '127.0.0.1')).toBe(false);
 
     expect(normalizeLoopbackHost('0.0.0.0')).toBe('127.0.0.1');
+    expect(normalizeLoopbackHost('::1')).toBe('[::1]');
     const orch = await handleOrchestratorDiagnosticsRequest(
       new Request('http://127.0.0.1:8080/api/diagnostics/errors'),
       '/api/diagnostics/errors',
@@ -290,5 +291,17 @@ describe('SPEC-DEBUG-BENCH-V5 acceptance suite', () => {
     flushPendingAuditEvents(env);
     expect(deliveredBatches).toEqual([256]);
     expect(env.infrastructure!.auditRetryEvents!.size).toBe(0);
+
+    // Byte cap evicts oldest entries even below 256 count (10 x 64 KiB > 256 KiB).
+    allowSend = false;
+    const bigPayload = 'x'.repeat(64 * 1024);
+    for (let i = 0; i < 10; i += 1) {
+      env.infrastructure!.pendingAuditEvents!.set(`big-${i}`, { payload: bigPayload });
+      flushPendingAuditEvents(env);
+      clearPendingAuditEvents(env);
+    }
+    expect(env.infrastructure!.auditRetryEvents!.size).toBeLessThan(5);
+    expect(env.infrastructure!.auditRetryEvents!.has('big-9')).toBe(true);
+    expect(env.infrastructure!.auditRetryEvents!.has('big-0')).toBe(false);
   });
 });
