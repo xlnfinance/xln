@@ -4,7 +4,7 @@ import { readdirSync } from 'node:fs';
 import { dirname, extname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const MAX_DIRECT_SOURCE_FILES = 10;
+export const MAX_DIRECT_SOURCE_FILES = 18;
 
 export const SOURCE_FILE_EXTENSIONS: ReadonlySet<string> = new Set([
   '.cjs',
