@@ -14,7 +14,7 @@ import { safeParse, safeStringify } from '../../../core/protocol/serialization';
 import { EntityRegistry__factory, type EntityRegistry } from '../../../jurisdictions/typechain-types';
 import { validatorProviders } from '../deploy';
 import { agreedBlock } from '../deployment-evidence';
-import { CHAIN_ID, generatorConfig, VALIDATOR_COUNT } from '../network';
+import { CHAIN_ID, generatorConfig, VALIDATOR_COUNT, XLNC } from '../network';
 import { fields, header, requireFact, votedHead } from '../sync/catch-up-proof';
 import { readVerifiedDeployment } from '../reserve-payments/tokens';
 
@@ -115,7 +115,7 @@ async function inspect(root: string, mode?: Mode, path?: string) {
       const current = await provider.send('qbft_getValidatorsByBlockNumber', [toQuantity(height)]);
       requireFact(keys(current).join() === validators.join(), 'VALIDATOR_SET_CHANGED');
     }
-    const period = generatorConfig(stack.deployer, 'devnet').genesis.config.qbft.epochlength;
+    const period = generatorConfig(stack.deployer, XLNC).genesis.config.qbft.epochlength;
     const snapshot = { genesisHash: stack.genesisHash, height, validators, epoch: Math.floor(height / period) };
     const registry = stack.contracts.entityRegistry;
     let result: Awaited<ReturnType<typeof boardBindings>> | undefined;

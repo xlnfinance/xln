@@ -17,9 +17,9 @@ import { decodeVerifiedReserveTransfer, reserveAttributionDigest } from '../../.
 import { receiveReservePayment } from '../../../custody/onchain/ledger';
 import { localAnchor, verifyHankoBatchReceipt } from '../../../custody/onchain/receipt';
 import { CustodyStore } from '../../../custody/store';
-import { validatorProviders } from '../deploy';
+import { jurisdictionsFile, validatorProviders } from '../deploy';
 import { agreedBlock } from '../deployment-evidence';
-import { BLOCK_PERIOD_SECONDS, CHAIN_ID, GAS_LIMIT, RPC_PORTS, readLocalSigner } from '../network';
+import { BLOCK_PERIOD_SECONDS, CHAIN_ID, RPC_PORTS, readLocalSigner } from '../network';
 import { participants, verifyListing } from './reserve-payments';
 
 type Validators = ReturnType<typeof validatorProviders>;
@@ -145,29 +145,9 @@ async function run(root: string, nodes: Validators) {
   // Give the standard transport loader only the verified local test deployment.
   const dir = await mkdtemp(join(root, 'reserve-credit-'));
   const config = join(dir, 'jurisdictions.json');
-  const { entityRegistry, account, clauseEvaluator, hankoVerifier } = stack.contracts;
   await writeFile(
     config,
-    safeStringify({
-      version: stack.genesisHash,
-      lastUpdated: new Date().toISOString(),
-      defaults: { timeout: 30000, retryAttempts: 3, gasLimit: GAS_LIMIT },
-      jurisdictions: {
-        [name]: {
-          name,
-          chainId: CHAIN_ID,
-          blockTimeMs,
-          rpc,
-          mode: 'rpc',
-          primary: true,
-          currency: 'XLN',
-          explorer: rpc,
-          status: 'active',
-          entityRegistryDeploymentBlock: stack.entityRegistryDeploymentBlock,
-          contracts: { entityRegistry, depository, account, clauseEvaluator, hankoVerifier },
-        },
-      },
-    }),
+    safeStringify(jurisdictionsFile({ name, chainId: CHAIN_ID, blockTimeMs, rpc, currency: 'XLN' }, stack.genesisHash, stack)),
     { mode: 0o600, flag: 'wx' },
   );
   process.env['XLN_JURISDICTIONS_PATH'] = config;

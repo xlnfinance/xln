@@ -18,8 +18,10 @@ import {
   generatorConfig,
   localRpc,
   MIN_PRIORITY_FEE,
-  P2P_PORTS,
+  p2pPort,
   RPC_PORTS,
+  XLNC,
+  XLNC_SMOKE,
 } from '../network';
 import { fields, requireFact } from '../sync/catch-up-proof';
 import { localNodes } from '../sync/local-nodes';
@@ -35,7 +37,8 @@ async function solo(besu: string, root: string, profile: 'devnet' | 'smoke') {
   const create = (nonce: number) => getCreateAddress({ from: founder.address, nonce });
   const governance = create(2);
   const transition = profile === 'devnet' ? 4 : 15;
-  const base = generatorConfig(founder.address, profile).genesis;
+  const network = { ...(profile === 'devnet' ? XLNC : XLNC_SMOKE), validators: 1 };
+  const base = generatorConfig(founder.address, network).genesis;
   const validators = [validator.address.toLowerCase()];
   const genesis = {
     ...base,
@@ -50,7 +53,7 @@ async function solo(besu: string, root: string, profile: 'devnet' | 'smoke') {
     extraData: encodeRlp([ZeroHash, validators, [], '0x', []]),
   };
   const data = join(root, 'validator-1');
-  const enode = 'enode://' + validator.signingKey.publicKey.slice(4) + '@127.0.0.1:' + P2P_PORTS[0];
+  const enode = 'enode://' + validator.signingKey.publicKey.slice(4) + '@127.0.0.1:' + p2pPort(network, 0);
   await mkdir(root, { mode: 0o700 });
   await mkdir(join(root, 'network'), { mode: 0o700 });
   await mkdir(data, { mode: 0o700 });
@@ -67,9 +70,9 @@ async function solo(besu: string, root: string, profile: 'devnet' | 'smoke') {
     (await registry.getDeployTransaction(founder.address, payload)).data,
     (await authority.getDeployTransaction(create(1), operator.address, validator.address)).data,
   ];
-  const nodes = localNodes(root, besu);
+  const nodes = localNodes(root, besu, network);
   try {
-    await nodes.start(0, ['--sync-min-peers=0']);
+    await nodes.start(0);
     await nodes.waitForRpc(0, 20000);
     requireFact(fields(await rpc('admin_nodeInfo'))['id'] === validator.signingKey.publicKey.slice(4), 'SOLO_ID');
     requireFact(

@@ -1,32 +1,37 @@
 import { writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { computeAddress, isHexString, toQuantity, type Wallet, type JsonRpcProvider } from 'ethers';
+import { isHexString, toQuantity, type Wallet, type JsonRpcProvider } from 'ethers';
 import { createJAdapter, createXlnJsonRpcProvider } from '../../core/jurisdiction/adapter';
 import { safeStringify } from '../../core/protocol/serialization';
 import { isRecord } from '../../core/support/boundary-guards';
 import {
   BESU_VERSION,
-  BLOCK_PERIOD_SECONDS,
-  CHAIN_ID,
   GAS_LIMIT,
   GENESIS_BALANCE,
   QBFT_MODULE_SHA256,
-  RPC_PORTS,
+  enodeSigner,
   readGenesis,
   readLocalSigner,
-  type Profile,
-  type ValidatorIndex,
+  rpcPort,
+  XLNC,
+  type Network,
 } from './network';
 import { verifyPrototypeFoundation } from './foundation';
-import { agreedBlock, readDeploymentEvidence } from './deployment-evidence';
+import { agreedBlock, readDeploymentEvidence, type Providers } from './deployment-evidence';
 
-const rpc = (i: ValidatorIndex) => `http://127.0.0.1:${RPC_PORTS[i]}`;
-const providerFor = (i: ValidatorIndex) => createXlnJsonRpcProvider(rpc(i), CHAIN_ID);
-export const validatorProviders = () => [providerFor(0), providerFor(1), providerFor(2), providerFor(3)] as const;
+export const rpcUrl = (network: Network, node: number) => `http://127.0.0.1:${rpcPort(network, node)}`;
+export const providerFor = (network: Network, node: number) =>
+  createXlnJsonRpcProvider(rpcUrl(network, node), network.chainId);
+export const validatorProviders = () =>
+  [providerFor(XLNC, 0), providerFor(XLNC, 1), providerFor(XLNC, 2), providerFor(XLNC, 3)] as const;
+export const genesisProviders = (network: Network): Providers => [
+  providerFor(network, 0),
+  ...Array.from({ length: network.validators - 1 }, (_, i) => providerFor(network, i + 1)),
+];
 type Genesis = Awaited<ReturnType<typeof readGenesis>>;
 type Signer = Pick<Wallet, 'address' | 'privateKey'>;
 
-async function preflight(provider: JsonRpcProvider, genesis: Genesis) {
+async function preflight(network: Network, provider: JsonRpcProvider, genesis: Genesis) {
   const [chain, block, info, validators]: unknown[] = await Promise.all([
     provider.send('eth_chainId', []),
     provider.send('eth_getBlockByNumber', ['0x0', false]),
@@ -34,7 +39,7 @@ async function preflight(provider: JsonRpcProvider, genesis: Genesis) {
     provider.send('qbft_getValidatorsByBlockNumber', ['latest']),
   ]);
   if (
-    chain !== toQuantity(CHAIN_ID) ||
+    chain !== toQuantity(network.chainId) ||
     !isRecord(block) ||
     !isHexString(block['hash'], 32) ||
     block['extraData'] !== genesis.extraData ||
@@ -49,10 +54,8 @@ async function preflight(provider: JsonRpcProvider, genesis: Genesis) {
     typeof info['enode'] !== 'string'
   )
     throw new Error('XLNC_RPC_CLIENT_MISMATCH');
-  const key = /^enode:\/\/([a-f0-9]{128})@/i.exec(info['enode'])?.[1];
-  const validator = key && computeAddress('0x04' + key).toLowerCase();
+  const validator = enodeSigner(info['enode']);
   if (
-    !validator ||
     !genesis.validators.includes(validator) ||
     !Array.isArray(validators) ||
     validators.length !== genesis.validators.length ||
@@ -62,8 +65,8 @@ async function preflight(provider: JsonRpcProvider, genesis: Genesis) {
   return { hash: block['hash'], validator };
 }
 
-export async function verifyValidators(providers: ReturnType<typeof validatorProviders>, genesis: Genesis) {
-  const nodes = await Promise.all(providers.map(p => preflight(p, genesis)));
+export async function verifyValidators(providers: Providers, genesis: Genesis, network: Network = XLNC) {
+  const nodes = await Promise.all(providers.map(p => preflight(network, p, genesis)));
   const genesisHash = nodes[0]?.hash;
   if (
     !genesisHash ||
@@ -74,11 +77,11 @@ export async function verifyValidators(providers: ReturnType<typeof validatorPro
   return genesisHash;
 }
 
-async function deploy(signer: Signer) {
+async function deploy(network: Network, signer: Signer) {
   const adapter = await createJAdapter({
     mode: 'rpc',
-    chainId: CHAIN_ID,
-    rpcUrl: rpc(0),
+    chainId: network.chainId,
+    rpcUrl: rpcUrl(network, 0),
     privateKey: signer.privateKey,
   });
   try {
@@ -95,37 +98,43 @@ async function deploy(signer: Signer) {
 // Local disposable networks only. Leave a marker even on partial failure to prevent a second sequence of CREATEs.
 export async function deployOnce(
   root: string,
-  profile: Profile,
-  providers: ReturnType<typeof validatorProviders>,
+  network: Network,
+  providers: Providers,
   signer: Signer,
 ) {
-  const genesis = await readGenesis(root, profile);
+  const genesis = await readGenesis(root, network);
   if (signer.address !== genesis.deployer) throw new Error('XLNC_WRONG_DEPLOYER');
   const output = join(root, 'deployment.json');
   if (await Bun.file(output).exists()) throw new Error('XLNC_ALREADY_DEPLOYED');
-  const genesisHash = await verifyValidators(providers, genesis);
+  const genesisHash = await verifyValidators(providers, genesis, network);
   await Promise.all(providers.map(async p => {
     if ((await p.getTransactionCount(signer.address, 'pending')) !== 0) throw new Error('XLNC_SIGNER_ALREADY_USED');
   }));
   const first = (await providers[0].getBlockNumber()) + 1;
   await writeFile(join(root, 'deployment.started'), genesisHash, { flag: 'wx', mode: 0o600 });
-  const addresses = await deploy(signer);
+  const addresses = await deploy(network, signer);
   const height = await providers[0].getBlockNumber();
   const identity = await agreedBlock(providers, height);
-  const evidence = await readDeploymentEvidence(providers, first, height, signer.address);
-  const foundation = await verifyPrototypeFoundation(providers[0], height, addresses, signer.address);
+  const evidence = await readDeploymentEvidence(network, providers, first, height, signer.address);
+  const foundation = await verifyPrototypeFoundation(
+    providers[0],
+    height,
+    addresses,
+    signer.address,
+    network.chainId,
+  );
   if (
     foundation.entityRegistry !== evidence.contracts.entityRegistry ||
     foundation.depository !== evidence.contracts.depository
   )
     throw new Error('XLNC_STACK_BINDING_MISMATCH');
   const manifest = {
-    network: `xlnc-local-${profile}`,
+    network: network.name,
     genesisHash,
     qbftModuleSha256: QBFT_MODULE_SHA256,
     validators: genesis.validators,
     blockGasLimit: GAS_LIMIT,
-    blockPeriodSeconds: profile === 'devnet' ? BLOCK_PERIOD_SECONDS : 1,
+    blockPeriodSeconds: network.blockPeriodSeconds,
     height,
     ...identity,
     ...evidence,
@@ -136,6 +145,36 @@ export async function deployOnce(
   return manifest;
 }
 
+type DeployedStack = Pick<
+  Awaited<ReturnType<typeof readDeploymentEvidence>>,
+  'contracts' | 'entityRegistryDeploymentBlock'
+>;
+
+/** The configuration file of a wallet or a hub with exactly this network in it. */
+export function jurisdictionsFile(
+  settings: Readonly<{ name: string; chainId: number; blockTimeMs: number; rpc: string; currency: string }>,
+  version: string,
+  { contracts, entityRegistryDeploymentBlock }: DeployedStack,
+) {
+  const { entityRegistry, depository, account, clauseEvaluator, hankoVerifier } = contracts;
+  return {
+    version,
+    lastUpdated: new Date().toISOString(),
+    defaults: { timeout: 30000, retryAttempts: 3, gasLimit: GAS_LIMIT },
+    jurisdictions: {
+      [settings.name]: {
+        ...settings,
+        mode: 'rpc',
+        primary: true,
+        explorer: settings.rpc,
+        status: 'active',
+        entityRegistryDeploymentBlock,
+        contracts: { entityRegistry, depository, account, clauseEvaluator, hankoVerifier },
+      },
+    },
+  };
+}
+
 if (import.meta.main) {
   const directory = Bun.argv[2];
   if (!directory || Bun.argv.length !== 3)
@@ -144,7 +183,7 @@ if (import.meta.main) {
   const signer = await readLocalSigner(root);
   const providers = validatorProviders();
   try {
-    await deployOnce(root, 'devnet', providers, signer);
+    await deployOnce(root, XLNC, providers, signer);
     console.log(`XLNC_DEPLOYMENT_VERIFIED:${join(root, 'deployment.json')}`);
   } finally {
     providers.forEach(p => p.destroy());

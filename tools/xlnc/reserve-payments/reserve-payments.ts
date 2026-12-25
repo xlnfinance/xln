@@ -154,7 +154,7 @@ async function run(root: string, validators: Validators) {
   const start = await validators[0].getBlockNumber();
   if (start < height) throw new Error('XLNC_PAYMENT_STALE');
   await agreedBlock(validators, start);
-  await verifyPrototypeFoundation(validators[0], start, contracts, deployer);
+  await verifyPrototypeFoundation(validators[0], start, contracts, deployer, CHAIN_ID);
   const initial = await balances('start', start, 1n);
   const adapter = await createJAdapter({
     mode: 'rpc',

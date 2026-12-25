@@ -51,6 +51,7 @@ async function verifyFoundation(
   addresses: Stack,
   expectedDeployer: string,
   expectedBoardHash: string,
+  chainId: number,
 ) {
   const recipient = getAddress(expectedDeployer);
   const entityRegistry = getAddress(addresses.entityRegistry);
@@ -70,7 +71,7 @@ async function verifyFoundation(
     !block?.hash ||
     block.number !== height ||
     block.gasLimit !== BigInt(XLNC_GAS_LIMIT) ||
-    (await provider.send('eth_chainId', [])) !== toQuantity(XLNC_CHAIN_ID)
+    (await provider.send('eth_chainId', [])) !== toQuantity(chainId)
   )
     throw new Error('XLNC_FOUNDATION_CHAIN_MISMATCH');
 
@@ -130,8 +131,21 @@ async function verifyFoundation(
 }
 
 /** Only the disposable prototype uses a single deployer as its genesis board. */
-export const verifyPrototypeFoundation = (provider: JsonRpcProvider, height: number, stack: Stack, deployer: string) =>
-  verifyFoundation(provider, height, stack, deployer, keccak256(encodeSingleSignerFoundationBoardPayload(deployer)));
+export const verifyPrototypeFoundation = (
+  provider: JsonRpcProvider,
+  height: number,
+  stack: Stack,
+  deployer: string,
+  chainId: number,
+) =>
+  verifyFoundation(
+    provider,
+    height,
+    stack,
+    deployer,
+    keccak256(encodeSingleSignerFoundationBoardPayload(deployer)),
+    chainId,
+  );
 
 if (import.meta.main) {
   const [url, height, entityRegistry, depository, deployer, hash] = Bun.argv.slice(2);
@@ -140,7 +154,9 @@ if (import.meta.main) {
   const provider = createXlnJsonRpcProvider(url, XLNC_CHAIN_ID);
   try {
     console.log(
-      safeStringify(await verifyFoundation(provider, Number(height), { entityRegistry, depository }, deployer, hash)),
+      safeStringify(
+        await verifyFoundation(provider, Number(height), { entityRegistry, depository }, deployer, hash, XLNC_CHAIN_ID),
+      ),
     );
   } finally {
     provider.destroy();

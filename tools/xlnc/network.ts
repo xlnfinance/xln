@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { chmod, lstat, mkdir, readdir, realpath, rename, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import {
   computeAddress,
   decodeRlp,
@@ -23,12 +23,37 @@ import { safeParse, safeStringify } from '../../core/protocol/serialization';
 export { CHAIN_ID, GAS_LIMIT, RPC_PORTS };
 export const VALIDATOR_INDEXES = [0, 1, 2, 3] as const;
 export type ValidatorIndex = (typeof VALIDATOR_INDEXES)[number];
-export const OBSERVER = 4;
-type NodeIndex = ValidatorIndex | typeof OBSERVER;
+export const OBSERVER = 'observer';
+type Node = number | typeof OBSERVER;
 export const VALIDATOR_COUNT = VALIDATOR_INDEXES.length;
 export const QUORUM = Math.ceil((2 * VALIDATOR_COUNT) / 3);
-export const P2P_PORTS = [29451, 29452, 29453, 29454, 29455] as const;
+const P2P_OFFSET = 10_000;
 export const BLOCK_PERIOD_SECONDS = 30;
+
+/** What differs between two networks of the XLNC kind. The client, the gas rules and the contracts are the same. */
+export type Network = Readonly<{
+  name: string;
+  chainId: number;
+  /** Authorities in the genesis. Later ones join by vote. */
+  validators: number;
+  blockPeriodSeconds: number;
+  /** Validator 1. The next nodes follow; their peer ports are P2P_OFFSET higher. */
+  rpcPort: number;
+}>;
+export const XLNC: Network = {
+  name: 'xlnc-local-devnet',
+  chainId: CHAIN_ID,
+  validators: VALIDATOR_COUNT,
+  blockPeriodSeconds: BLOCK_PERIOD_SECONDS,
+  rpcPort: RPC_PORTS[0],
+};
+/** The same network with one-second blocks, for short tests. */
+export const XLNC_SMOKE: Network = { ...XLNC, name: 'xlnc-local-smoke', blockPeriodSeconds: 1 };
+
+/** The observer owns the slot after the genesis authorities, so an authority that joins later skips it. */
+export const rpcPort = (network: Network, node: Node): number =>
+  network.rpcPort + (node === OBSERVER ? network.validators : node < network.validators ? node : node + 1);
+export const p2pPort = (network: Network, node: Node): number => rpcPort(network, node) + P2P_OFFSET;
 export const BESU_VERSION = 'besu/v25.9.0/';
 // Built from the two verified archives in ops/xlnc/client/build.sh. A stock Besu banner is identical.
 export const QBFT_MODULE_SHA256 = 'd572208c11d6a353670a8f048002e26f8b6c930f5f06c8ca749119a6aca36c20';
@@ -56,14 +81,13 @@ export function nextBaseFee(parentBaseFee: bigint, parentGasUsed: number, parent
 }
 export const GENESIS_BALANCE = 10n ** 24n;
 export const REQUEST_TIMEOUT_SECONDS = 2 * BLOCK_PERIOD_SECONDS;
-export type Profile = 'devnet' | 'smoke';
 
-export function generatorConfig(deployer: string, profile: Profile) {
-  const blockperiodseconds = profile === 'smoke' ? 1 : BLOCK_PERIOD_SECONDS;
+export function generatorConfig(deployer: string, network: Network) {
+  const blockperiodseconds = network.blockPeriodSeconds;
   return {
     genesis: {
       config: {
-        chainId: CHAIN_ID,
+        chainId: network.chainId,
         londonBlock: 0,
         shanghaiTime: 0,
         cancunTime: 0,
@@ -79,18 +103,18 @@ export function generatorConfig(deployer: string, profile: Profile) {
       coinbase: ZeroAddress,
       alloc: { [deployer.slice(2)]: { balance: toBeHex(GENESIS_BALANCE) } },
     },
-    blockchain: { nodes: { generate: true, count: VALIDATOR_COUNT } },
+    blockchain: { nodes: { generate: true, count: network.validators } },
   };
 }
 
-export function validateGenesis(value: unknown, profile: Profile) {
+export function validateGenesis(value: unknown, network: Network) {
   if (!isRecord(value) || !isRecord(value['alloc']) || !isHexString(value['extraData']))
     throw new Error('XLNC_INVALID_GENESIS');
   const [key] = Object.keys(value['alloc']);
   if (!key) throw new Error('XLNC_GENESIS_DEPLOYER_MISSING');
   const deployer = getAddress('0x' + key);
   const extraData = value['extraData'];
-  const expected = { ...generatorConfig(deployer, profile).genesis, extraData };
+  const expected = { ...generatorConfig(deployer, network).genesis, extraData };
   if (safeStringify(value) !== safeStringify(expected)) throw new Error('XLNC_GENESIS_PROFILE_MISMATCH');
   const rlp = decodeRlp(extraData);
   if (!Array.isArray(rlp) || !Array.isArray(rlp[1])) throw new Error('XLNC_GENESIS_QBFT_INVALID');
@@ -99,8 +123,8 @@ export function validateGenesis(value: unknown, profile: Profile) {
     return address.toLowerCase();
   });
   if (
-    validators.length !== VALIDATOR_COUNT ||
-    new Set([...validators, deployer.toLowerCase()]).size !== VALIDATOR_COUNT + 1 ||
+    validators.length !== network.validators ||
+    new Set([...validators, deployer.toLowerCase()]).size !== network.validators + 1 ||
     encodeRlp([ZeroHash, validators, [], '0x', []]) !== extraData
   )
     throw new Error('XLNC_GENESIS_VALIDATOR_SET');
@@ -110,11 +134,61 @@ export function validateGenesis(value: unknown, profile: Profile) {
 const networkIdentity = (genesis: string) =>
   [QBFT_MODULE_SHA256, createHash('sha256').update(genesis).digest('hex')].join(' ');
 
-export async function readGenesis(root: string, profile: Profile = 'devnet') {
+async function readIdentifiedGenesis(root: string): Promise<unknown> {
   const raw = await Bun.file(join(root, 'network/genesis.json')).text();
   const expected = await Bun.file(join(root, 'network/identity')).text();
   if (expected !== networkIdentity(raw)) throw new Error('XLNC_NETWORK_IDENTITY_MISMATCH');
-  return validateGenesis(safeParse(raw), profile);
+  return safeParse(raw);
+}
+
+export async function readGenesis(root: string, network: Network = XLNC) {
+  return validateGenesis(await readIdentifiedGenesis(root), network);
+}
+
+/**
+ * The settings of an existing network, read from its own files. The genesis and the peer address of
+ * validator 1 already hold all of them, so a second settings file could only disagree with them.
+ */
+export async function readNetwork(root: string): Promise<Network> {
+  const genesis = await readIdentifiedGenesis(root);
+  const config = isRecord(genesis) && isRecord(genesis['config']) ? genesis['config'] : {};
+  const { chainId, qbft } = config;
+  const period = isRecord(qbft) ? qbft['blockperiodseconds'] : undefined;
+  const port = Number(/^enode:\/\/[a-f0-9]{128}@127\.0\.0\.1:([1-9][0-9]{4})$/i.exec(await readEnode(root, 0))?.[1]);
+  const extra = isRecord(genesis) && isHexString(genesis['extraData']) ? decodeRlp(genesis['extraData']) : [];
+  const validators = Array.isArray(extra) && Array.isArray(extra[1]) ? extra[1].length : 0;
+  if (!Number.isSafeInteger(chainId) || !Number.isSafeInteger(period) || !Number.isSafeInteger(port) || !validators)
+    throw new Error('XLNC_NETWORK_SETTINGS_INVALID');
+  const known = [XLNC, XLNC_SMOKE].find(n => n.chainId === chainId && n.blockPeriodSeconds === period);
+  const network: Network = known ?? {
+    name: basename(root),
+    chainId: Number(chainId),
+    validators,
+    blockPeriodSeconds: Number(period),
+    rpcPort: port - P2P_OFFSET,
+  };
+  validateGenesis(genesis, network);
+  return network;
+}
+
+/** Authorities with files here: those of the genesis and those that joined later, in order. */
+export async function validatorNodes(root: string): Promise<number[]> {
+  const numbers = (await readdir(root))
+    .flatMap(name => /^validator-([1-9][0-9]?)$/.exec(name)?.[1] ?? [])
+    .map(Number)
+    .sort((a, b) => a - b);
+  if (!numbers.length || numbers.some((n, i) => n !== i + 1)) throw new Error('XLNC_VALIDATOR_DIRECTORIES');
+  return numbers.map(n => n - 1);
+}
+
+export const readEnode = async (root: string, node: Node): Promise<string> =>
+  (await Bun.file(join(nodeDir(root, node), 'enode.txt')).text()).trim();
+
+/** The address that signs blocks for this node. */
+export function enodeSigner(enode: string): string {
+  const key = /^enode:\/\/([a-f0-9]{128})@/i.exec(enode)?.[1];
+  if (!key) throw new Error('XLNC_ENODE_INVALID');
+  return computeAddress('0x04' + key).toLowerCase();
 }
 
 export async function readLocalSigner(root: string) {
@@ -141,27 +215,28 @@ export async function localRpc(port: number, method: string, params: unknown[] =
   return body['result'];
 }
 
-const nodeDir = (root: string, index: NodeIndex) =>
-  join(root, index === OBSERVER ? 'observer' : `validator-${index + 1}`);
+export const nodeDir = (root: string, node: Node) =>
+  join(root, node === OBSERVER ? 'observer' : `validator-${node + 1}`);
 
-export function fullNodeArgs(root: string, index: NodeIndex): string[] {
-  const data = nodeDir(root, index);
+export function fullNodeArgs(network: Network, root: string, node: Node): string[] {
+  const data = nodeDir(root, node);
   return [
     `--data-path=${data}`,
     `--node-private-key-file=${join(data, 'key')}`,
     `--genesis-file=${join(root, 'network/genesis.json')}`,
     `--target-gas-limit=${GAS_LIMIT}`,
     '--sync-mode=FULL',
-    '--sync-min-peers=1',
+    // The only authority of a network has nobody to wait for.
+    `--sync-min-peers=${network.validators === 1 ? 0 : 1}`,
     '--data-storage-format=FOREST',
     '--discovery-enabled=false',
     '--permissions-nodes-config-file-enabled',
     '--p2p-host=127.0.0.1',
-    `--p2p-port=${P2P_PORTS[index]}`,
+    `--p2p-port=${p2pPort(network, node)}`,
     '--rpc-http-enabled',
     '--rpc-http-host=127.0.0.1',
-    `--rpc-http-port=${RPC_PORTS[index]}`,
-    '--rpc-http-api=ETH,NET,WEB3,ADMIN,QBFT',
+    `--rpc-http-port=${rpcPort(network, node)}`,
+    '--rpc-http-api=ETH,NET,WEB3,ADMIN,QBFT,PERM',
     '--host-allowlist=localhost,127.0.0.1',
     '--min-gas-price=0',
     `--min-priority-fee=${MIN_PRIORITY_FEE}`,
@@ -205,7 +280,7 @@ async function checkBesuModule(besu: string, expected: string, signal?: AbortSig
   return version;
 }
 
-async function installValidator(root: string, address: string, index: ValidatorIndex): Promise<string> {
+async function installValidator(network: Network, root: string, address: string, index: number): Promise<string> {
   const from = join(root, 'network/keys', address);
   const pub = (await Bun.file(join(from, 'key.pub')).text()).trim().replace(/^0x/, '');
   if (!/^[a-f0-9]{128}$/i.test(pub) || computeAddress(`0x04${pub}`).toLowerCase() !== address.toLowerCase()) {
@@ -215,42 +290,51 @@ async function installValidator(root: string, address: string, index: ValidatorI
   await mkdir(data, { mode: 0o700 });
   await rename(join(from, 'key'), join(data, 'key'));
   await chmod(join(data, 'key'), 0o600);
-  return `enode://${pub}@127.0.0.1:${P2P_PORTS[index]}`;
+  return `enode://${pub}@127.0.0.1:${p2pPort(network, index)}`;
 }
 
 const writeNew = (path: string, text: string) => writeFile(path, text, { mode: 0o600, flag: 'wx' });
 
-async function configurePeers(root: string, profile: Profile) {
+async function writePeers(root: string, node: Node, enode: string, peers: string[], allowed: string[]) {
+  const data = nodeDir(root, node);
+  await writeNew(join(data, 'enode.txt'), enode);
+  await writeNew(join(data, 'static-nodes.json'), safeStringify(peers));
+  await writeNew(join(data, 'permissions_config.toml'), `nodes-allowlist=${safeStringify(allowed)}\n`);
+}
+
+async function createNode(network: Network, root: string, node: Node): Promise<string> {
+  const identity = Wallet.createRandom();
+  const dir = nodeDir(root, node);
+  await mkdir(dir, { mode: 0o700 });
+  await writeNew(join(dir, 'key'), identity.privateKey);
+  return `enode://${identity.signingKey.publicKey.slice(4)}@127.0.0.1:${p2pPort(network, node)}`;
+}
+
+/** Files of one more authority. It signs nothing until the present ones vote for it. */
+export async function addValidatorNode(network: Network, root: string): Promise<number> {
+  const present = await validatorNodes(root);
+  const enodes = await Promise.all(present.map(node => readEnode(root, node)));
+  const node = present.length;
+  const enode = await createNode(network, root, node);
+  await writePeers(root, node, enode, enodes, [...enodes, enode]);
+  return node;
+}
+
+async function configurePeers(root: string, network: Network) {
   const addresses = (await readdir(join(root, 'network/keys'))).sort();
-  if (addresses.length !== VALIDATOR_COUNT) throw new Error('XLNC_REQUIRES_FOUR_VALIDATOR_KEYS');
+  if (addresses.length !== network.validators) throw new Error('XLNC_VALIDATOR_KEY_COUNT');
   const enodes: string[] = [];
-  const indexes: NodeIndex[] = [...VALIDATOR_INDEXES];
-  for (const i of VALIDATOR_INDEXES) {
-    const address = addresses[i];
-    if (!address) throw new Error('XLNC_MISSING_VALIDATOR');
-    enodes.push(await installValidator(root, address, i));
-  }
-  if (profile === 'devnet') {
-    const observer = Wallet.createRandom();
-    const dir = nodeDir(root, OBSERVER);
-    await mkdir(dir, { mode: 0o700 });
-    await writeNew(join(dir, 'key'), observer.privateKey);
-    enodes.push(`enode://${observer.signingKey.publicKey.slice(4)}@127.0.0.1:${P2P_PORTS[OBSERVER]}`);
-    indexes.push(OBSERVER);
-  }
-  for (const i of indexes) {
-    const data = nodeDir(root, i);
-    const peers = enodes.filter((_, j) => j !== i && j !== OBSERVER);
-    const enode = enodes[i];
-    if (!enode) throw new Error('XLNC_MISSING_ENODE');
-    await writeNew(join(data, 'enode.txt'), enode);
-    await writeNew(join(data, 'static-nodes.json'), safeStringify(peers));
-    await writeNew(join(data, 'permissions_config.toml'), `nodes-allowlist=${safeStringify(enodes)}\n`);
-  }
+  for (const [i, address] of addresses.entries()) enodes.push(await installValidator(network, root, address, i));
+  // Only XLNC itself measures how a sleeping device catches up (sync/catch-up.ts).
+  const observer = network === XLNC ? [await createNode(network, root, OBSERVER)] : [];
+  const allowed = [...enodes, ...observer];
+  for (const [i, enode] of enodes.entries())
+    await writePeers(root, i, enode, enodes.filter(peer => peer !== enode), allowed);
+  for (const enode of observer) await writePeers(root, OBSERVER, enode, enodes, allowed);
   return addresses;
 }
 
-export async function initializeNetwork(root: string, besu: string, profile: Profile) {
+export async function initializeNetwork(root: string, besu: string, network: Network) {
   await mkdir(root, { recursive: true, mode: 0o700 });
   if (!(await lstat(root)).isDirectory() || (await readdir(root)).length) {
     throw new Error('XLNC_REQUIRES_FRESH_OUTPUT_DIRECTORY');
@@ -258,7 +342,7 @@ export async function initializeNetwork(root: string, besu: string, profile: Pro
   await chmod(root, 0o700);
   const clientVersion = await assertBesuVersion(besu);
   const wallet = Wallet.createRandom();
-  const config = generatorConfig(wallet.address, profile);
+  const config = generatorConfig(wallet.address, network);
   await writeNew(join(root, 'wallet.key'), wallet.privateKey);
   await writeNew(join(root, 'generator.json'), safeStringify(config));
   await runBesu(besu, [
@@ -269,9 +353,9 @@ export async function initializeNetwork(root: string, besu: string, profile: Pro
     '--private-key-file-name=key',
   ]);
   const raw = await Bun.file(join(root, 'network/genesis.json')).text();
-  const genesis = validateGenesis(safeParse(raw), profile);
+  const genesis = validateGenesis(safeParse(raw), network);
   await writeNew(join(root, 'network/identity'), networkIdentity(raw));
-  const validators = await configurePeers(root, profile);
+  const validators = await configurePeers(root, network);
   if (
     wallet.address !== genesis.deployer ||
     validators.some(address => !genesis.validators.includes(address.toLowerCase()))

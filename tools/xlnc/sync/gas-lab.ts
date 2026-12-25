@@ -11,6 +11,7 @@ import {
   GAS_TARGET,
   MIN_PRIORITY_FEE,
   VALIDATOR_INDEXES,
+  XLNC_SMOKE,
   initializeNetwork,
   nextBaseFee,
 } from '../network';
@@ -33,7 +34,7 @@ const DEVIATING_TARGET = 10_500_000;
 const LAB_ARGS = ['--rpc-tx-feecap=0'];
 const LATE = 3; // validator 4: first the deviating proposer, later the node that replays the burst
 const providers = validatorProviders();
-const nodes = localNodes(root, besu);
+const nodes = localNodes(root, besu, XLNC_SMOKE);
 const rpc = providers[0];
 
 type Block = { number: number; miner: string; gasLimit: number; gasUsed: number; baseFee: bigint; hash: string };
@@ -197,11 +198,11 @@ async function footprint() {
 }
 
 try {
-  const { wallet, validators } = await initializeNetwork(root, besu, 'smoke');
+  const { wallet, validators } = await initializeNetwork(root, besu, XLNC_SMOKE);
   const rejection = await rejectedProposer(validators);
   console.log(`XLNC_LAB:deviating-proposer-rejected:${safeStringify(rejection)}`);
 
-  const deployment = await deployOnce(root, 'smoke', providers, wallet);
+  const deployment = await deployOnce(root, XLNC_SMOKE, providers, wallet);
   const stack = deployment.deploymentReceipts.map((r, i) => ({
     unit: creationOrder[i], gasUsed: Number(r.gasUsed), percentOfBlock: Math.round((Number(r.gasUsed) / GAS_LIMIT) * 1000) / 10,
   }));

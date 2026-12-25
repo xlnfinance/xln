@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { toQuantity } from 'ethers';
 import { isTransientRpcError, loadCall, loadCount, rpcWithFailover } from './load';
 import { saveMarker } from './catch-up';
-import { BLOCK_PERIOD_SECONDS, fullNodeArgs, GAS_LIMIT, OBSERVER } from '../network';
+import { BLOCK_PERIOD_SECONDS, fullNodeArgs, GAS_LIMIT, OBSERVER, XLNC } from '../network';
 import {
   anchorFields,
   checkFull,
@@ -163,7 +163,7 @@ describe('XLNC synthetic catch-up invariants', () => {
   });
 
   test('only one explicit FULL sync mode may be launched', () => {
-    const args = fullNodeArgs('/tmp/xlnc-fixture', OBSERVER);
+    const args = fullNodeArgs(XLNC, '/tmp/xlnc-fixture', OBSERVER);
     checkFull(args);
     for (const other of ['SNAP', 'LIGHT', 'CHECKPOINT', 'FAST']) {
       expect(() => checkFull([...args, '--sync-mode=' + other])).toThrow('FULL_ONLY');

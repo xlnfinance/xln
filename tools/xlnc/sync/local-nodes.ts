@@ -4,10 +4,38 @@ import { join } from 'node:path';
 import { toQuantity } from 'ethers';
 import { safeStringify } from '../../../core/protocol/serialization';
 import { signalProcessGroup, stopProcessGroup } from '../../../core/scripts/e2e/runners/process-group';
-import { CHAIN_ID, RPC_PORTS, VALIDATOR_INDEXES, fullNodeArgs, type ValidatorIndex } from '../network';
+import { fullNodeArgs, rpcPort, type Network } from '../network';
 
-/** Own the four validator processes of one disposable local network. */
-export function localNodes(root: string, besu: string) {
+/** False until the node answers. A node of another chain on this port is an error, not a reason to wait. */
+export async function rpcReady(network: Network, index: number): Promise<boolean> {
+  const response = await fetch(`http://127.0.0.1:${rpcPort(network, index)}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: safeStringify({ jsonrpc: '2.0', id: 1, method: 'eth_chainId', params: [] }),
+  }).catch(error => {
+    if (
+      error instanceof Error &&
+      'code' in error &&
+      (error.code === 'ECONNREFUSED' || error.code === 'ConnectionRefused')
+    )
+      return null;
+    throw error;
+  });
+  if (!response) return false;
+  if (!response.ok) throw new Error(`XLNC_RPC_HTTP:${response.status}`);
+  const payload: unknown = await response.json();
+  if (
+    !payload ||
+    typeof payload !== 'object' ||
+    !('result' in payload) ||
+    payload.result !== toQuantity(network.chainId)
+  )
+    throw new Error('XLNC_RPC_CHAIN_MISMATCH');
+  return true;
+}
+
+/** Own the validator processes of one disposable local network. */
+export function localNodes(root: string, besu: string, network: Network) {
   const children: ChildProcess[] = [];
   let startError: Error | undefined;
   for (const signal of ['SIGTERM', 'SIGINT'] as const) {
@@ -19,11 +47,11 @@ export function localNodes(root: string, besu: string) {
   }
 
   // `replace` swaps arguments by option name: a test can start one validator with a deviating setting.
-  const start = async (index: ValidatorIndex, replace: string[] = []): Promise<void> => {
+  const start = async (index: number, replace: string[] = []): Promise<void> => {
     const log = await open(join(root, `validator-${index + 1}.log`), 'a');
     try {
       const names = replace.map(arg => arg.split('=')[0]);
-      const args = [...fullNodeArgs(root, index).filter(arg => !names.includes(arg.split('=')[0])), ...replace];
+      const args = [...fullNodeArgs(network, root, index).filter(arg => !names.includes(arg.split('=')[0])), ...replace];
       const child = spawn(besu, args, { detached: true, stdio: ['ignore', log.fd, log.fd] });
       child.on('error', error => {
         startError = error;
@@ -46,34 +74,10 @@ export function localNodes(root: string, besu: string) {
     throw new Error(`XLNC_TIMEOUT:${label}:logs=${root}`);
   };
 
-  const waitForRpc = (index: ValidatorIndex, timeoutMs?: number): Promise<void> =>
-    waitFor(
-      async () => {
-        const response = await fetch(`http://127.0.0.1:${RPC_PORTS[index]}`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: safeStringify({ jsonrpc: '2.0', id: 1, method: 'eth_chainId', params: [] }),
-        }).catch(error => {
-          if (
-            error instanceof Error &&
-            'code' in error &&
-            (error.code === 'ECONNREFUSED' || error.code === 'ConnectionRefused')
-          )
-            return null;
-          throw error;
-        });
-        if (!response) return false;
-        if (!response.ok) throw new Error(`XLNC_RPC_HTTP:${response.status}`);
-        const payload: unknown = await response.json();
-        if (!payload || typeof payload !== 'object' || !('result' in payload) || payload.result !== toQuantity(CHAIN_ID))
-          throw new Error('XLNC_RPC_CHAIN_MISMATCH');
-        return true;
-      },
-      `rpc-${index}`,
-      timeoutMs,
-    );
+  const waitForRpc = (index: number, timeoutMs?: number): Promise<void> =>
+    waitFor(() => rpcReady(network, index), `rpc-${index}`, timeoutMs);
 
-  const stop = async (index: ValidatorIndex): Promise<void> => {
+  const stop = async (index: number): Promise<void> => {
     const child = children[index];
     if (child?.pid && child.exitCode === null && child.signalCode === null) {
       await stopProcessGroup({
@@ -88,9 +92,9 @@ export function localNodes(root: string, besu: string) {
   };
 
   const shutdown = async (): Promise<void> => {
-    const results = await Promise.allSettled(VALIDATOR_INDEXES.map(stop));
+    const results = await Promise.allSettled(children.map((_, index) => stop(index)));
     for (const result of results) if (result.status === 'rejected') throw result.reason;
   };
 
-  return { start, stop, waitFor, waitForRpc, shutdown, pid: (index: ValidatorIndex) => children[index]?.pid };
+  return { start, stop, waitFor, waitForRpc, shutdown, pid: (index: number) => children[index]?.pid };
 }

@@ -84,11 +84,18 @@ function sealed(count: number, signatures: number, vote: string[] = []) {
 
 test('a wallet checks blocks of an own network by its quorum, also while a new authority is voted in', () => {
   const vote = [toBeHex(5, 20), '0xff'];
-  for (const [count, quorum] of [[1, 1], [4, 3], [5, 4], [31, 21]] as const) {
+  for (const [count, quorum] of [
+    [1, 1],
+    [4, 3],
+    [5, 4],
+    [31, 21],
+  ] as const) {
     for (const cast of [[], vote]) {
       const block = sealed(count, quorum, cast);
       expect(jurisdictionHeaderHash(block.header, OWN_ID)).toBe(block.digest);
-      expect(() => jurisdictionHeaderHash(sealed(count, quorum - 1, cast).header, OWN_ID)).toThrow('XLNC_HEADER_QUORUM');
+      expect(() => jurisdictionHeaderHash(sealed(count, quorum - 1, cast).header, OWN_ID)).toThrow(
+        'XLNC_HEADER_QUORUM',
+      );
     }
   }
   expect(() => jurisdictionHeaderHash(sealed(32, 22).header, OWN_ID)).toThrow('XLNC_HEADER');
@@ -98,7 +105,9 @@ test('a wallet checks blocks of an own network by its quorum, also while a new a
 
 test('XLNC itself keeps its four pinned authorities, and an id outside the kind keeps the Ethereum rule', () => {
   expect(() => jurisdictionHeaderHash(sealed(5, 4).header, CHAIN_ID)).toThrow('XLNC_HEADER_QBFT');
-  expect(() => jurisdictionHeaderHash(sealed(4, 3, [toBeHex(5, 20), '0xff']).header, CHAIN_ID)).toThrow('XLNC_HEADER_QBFT');
+  expect(() => jurisdictionHeaderHash(sealed(4, 3, [toBeHex(5, 20), '0xff']).header, CHAIN_ID)).toThrow(
+    'XLNC_HEADER_QBFT',
+  );
   const block = sealed(4, 3);
   for (const id of [1, 11_155_111, XLNC_NETWORK_IDS.first - 1, XLNC_NETWORK_IDS.last + 1])
     expect(jurisdictionHeaderHash(block.header, id)).toBe(ethereumHeaderHash(block.header));

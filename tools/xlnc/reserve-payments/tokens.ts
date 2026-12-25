@@ -1,4 +1,4 @@
-/** Isolated XLNC devnet only. Exercise the same listing and deposit paths used on a non-dev EVM. */
+/** Test tokens of one network of the XLNC kind. Exercise the same listing and deposit paths used on a non-dev EVM. */
 import { writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
@@ -26,10 +26,10 @@ import { safeParse, safeStringify } from '../../../core/protocol/serialization';
 import { isRecord } from '../../../core/support/boundary-guards';
 import mock from '../../../frontend/static/contracts/ERC20Mock.json';
 import { ERC20Mock__factory } from '../../../jurisdictions/typechain-types';
-import { validatorProviders } from '../deploy';
-import { agreedBlock } from '../deployment-evidence';
+import { rpcUrl, validatorProviders } from '../deploy';
+import { agreedBlock, type Providers } from '../deployment-evidence';
 import { verifyPrototypeFoundation } from '../foundation';
-import { BLOCK_PERIOD_SECONDS, CHAIN_ID, GAS_LIMIT, QBFT_MODULE_SHA256, RPC_PORTS } from '../network';
+import { BLOCK_PERIOD_SECONDS, CHAIN_ID, GAS_LIMIT, QBFT_MODULE_SHA256, XLNC, type Network } from '../network';
 import { readGenesis, readLocalSigner } from '../network';
 
 const FOUNDATION = toBeHex(1n, 32);
@@ -37,7 +37,6 @@ const WAIT_MS = 4 * BLOCK_PERIOD_SECONDS * 1000;
 const FIRST_NONCE = 8; // Seven stack CREATEs and bindShareDepository.
 const LISTING_NONCE = FIRST_NONCE + 3;
 const stage = (name: string) => console.log(`XLNC_TOKENS_STAGE:${name}`);
-type Validators = ReturnType<typeof validatorProviders>;
 export const catalog = defaultTokensForJurisdiction({ chainId: CHAIN_ID }).map(({ name, symbol, decimals }, i) => ({
   tokenId: i + 1,
   name,
@@ -47,18 +46,18 @@ export const catalog = defaultTokensForJurisdiction({ chainId: CHAIN_ID }).map((
   deposit: 10n ** BigInt(decimals),
 }));
 
-export async function readVerifiedDeployment(root: string, providers: Validators) {
-  const genesis = await readGenesis(root);
+export async function readVerifiedDeployment(root: string, providers: Providers, network: Network = XLNC) {
+  const genesis = await readGenesis(root, network);
   const raw = safeParse(await Bun.file(join(root, 'deployment.json')).text());
   const stack = decodeStackProtocolManifest(raw);
   if (
     !isRecord(raw) ||
-    raw['network'] !== 'xlnc-local-devnet' ||
-    raw['blockPeriodSeconds'] !== BLOCK_PERIOD_SECONDS ||
+    raw['network'] !== network.name ||
+    raw['blockPeriodSeconds'] !== network.blockPeriodSeconds ||
     raw['capitalAuthorized'] !== 0 ||
     raw['blockGasLimit'] !== GAS_LIMIT ||
     raw['qbftModuleSha256'] !== QBFT_MODULE_SHA256 ||
-    stack.chainId !== CHAIN_ID ||
+    stack.chainId !== network.chainId ||
     stack.deployer !== genesis.deployer ||
     stack.foundationRecipient !== genesis.deployer
   )
@@ -75,15 +74,15 @@ export async function readVerifiedDeployment(root: string, providers: Validators
   )
     throw new Error('XLNC_TOKENS_WRONG_CHAIN');
   for (const provider of providers) {
-    if ((await provider.send('eth_chainId', [])) !== toQuantity(CHAIN_ID))
+    if ((await provider.send('eth_chainId', [])) !== toQuantity(network.chainId))
       throw new Error('XLNC_TOKENS_FRESH_STACK_REQUIRED');
   }
   await verifyStackProtocolBytecode(providers[0], stack, 1);
   return { ...stack, genesisHash: origin.hash, height, validators: genesis.validators };
 }
 
-async function preflight(root: string, providers: Validators, signer: Wallet) {
-  const stack = await readVerifiedDeployment(root, providers);
+async function preflight(network: Network, root: string, providers: Providers, signer: Wallet) {
+  const stack = await readVerifiedDeployment(root, providers, network);
   if (signer.address !== stack.deployer) throw new Error('XLNC_TOKENS_DEVNET_ONLY');
   const next = await providers[0].getTransactionCount(signer.address, 'latest');
   if (next !== FIRST_NONCE && next !== LISTING_NONCE) throw new Error(`XLNC_TOKENS_UNEXPECTED_NONCE:${next}`);
@@ -94,7 +93,13 @@ async function preflight(root: string, providers: Validators, signer: Wallet) {
     )
       throw new Error('XLNC_TOKENS_FRESH_STACK_REQUIRED');
   }
-  await verifyPrototypeFoundation(providers[0], await providers[0].getBlockNumber(), stack.contracts, signer.address);
+  await verifyPrototypeFoundation(
+    providers[0],
+    await providers[0].getBlockNumber(),
+    stack.contracts,
+    signer.address,
+    network.chainId,
+  );
   if (await Bun.file(join(root, 'tokens.json')).exists()) throw new Error('XLNC_TOKENS_ALREADY_COMPLETE');
   const resume = next === LISTING_NONCE;
   if (resume && (await Bun.file(join(root, 'tokens.started')).text()) !== stack.genesisHash)
@@ -154,7 +159,7 @@ export function expectedRuntime(decimals: number) {
   return bindCompilerImmutables(mock.deployedBytecode, mock, { [slot]: toBeHex(decimals) }, 'ERC20Mock');
 }
 
-async function issue(adapter: JAdapter, providers: Validators, owner: string, start: number, resume: boolean) {
+async function issue(adapter: JAdapter, providers: Providers, owner: string, start: number, resume: boolean) {
   const factory = new ERC20Mock__factory(adapter.signer);
   const provider = providers[0];
   const hashes = new Map<string, string>();
@@ -197,7 +202,7 @@ async function issue(adapter: JAdapter, providers: Validators, owner: string, st
         tx.from !== owner ||
         tx.to !== null ||
         tx.nonce !== FIRST_NONCE + i ||
-        tx.chainId !== BigInt(CHAIN_ID) ||
+        tx.chainId !== BigInt(adapter.chainId) ||
         tx.value !== 0n ||
         tx.data !== init.data ||
         tx.blockHash !== receipt.blockHash ||
@@ -301,7 +306,7 @@ async function deposit(adapter: JAdapter, signer: Wallet, tokens: Approved[]) {
     state.batch,
     FOUNDATION,
     signer.privateKey,
-    BigInt(CHAIN_ID),
+    BigInt(adapter.chainId),
     adapter.addresses.depository,
     await adapter.depository.entityNonces(FOUNDATION),
   );
@@ -369,7 +374,7 @@ async function verifyBalances(adapter: JAdapter, owner: string, token: Approved,
   };
 }
 
-async function bootstrap(root: string, providers: Validators) {
+export async function deployTestTokens(network: Network, root: string, providers: Providers) {
   stage('preflight');
   // Core loads this native signer from the host's working directory on the first Foundation authorization.
   // Check it before deploying anything. The JS bundle alone does not include a native addon.
@@ -383,14 +388,14 @@ async function bootstrap(root: string, providers: Validators) {
     deployer,
     resume,
     height: start,
-  } = await preflight(root, providers, signer);
+  } = await preflight(network, root, providers, signer);
   const { entityRegistry, depository } = contracts;
   const adapter = await createJAdapter({
     mode: 'rpc',
-    chainId: CHAIN_ID,
-    rpcUrl: `http://127.0.0.1:${RPC_PORTS[0]}`,
+    chainId: network.chainId,
+    rpcUrl: rpcUrl(network, 0),
     privateKey: signer.privateKey,
-    fromReplica: { chainId: CHAIN_ID, contracts, entityRegistryDeploymentBlock },
+    fromReplica: { chainId: network.chainId, contracts, entityRegistryDeploymentBlock },
     txWaitTimeoutMs: WAIT_MS,
   });
   try {
@@ -417,8 +422,8 @@ async function bootstrap(root: string, providers: Validators) {
     if (identity.hash !== batchReceipt.blockHash) throw new Error('XLNC_TOKEN_DEPOSIT_BLOCK');
     const tokens = await Promise.all(approved.map(token => verifyBalances(adapter, deployer, token, height)));
     const report = {
-      network: 'xlnc-local-devnet',
-      chainId: CHAIN_ID,
+      network: network.name,
+      chainId: network.chainId,
       genesisHash,
       deployer,
       entityRegistry,
@@ -442,7 +447,7 @@ if (import.meta.main) {
   if (Bun.argv.length !== 3 || !directory) throw new Error('Usage: bun --no-env-file tools/xlnc/reserve-payments/tokens.ts <dir>');
   const providers = validatorProviders();
   try {
-    await bootstrap(resolve(directory), providers);
+    await deployTestTokens(XLNC, resolve(directory), providers);
   } finally {
     await Promise.all(providers.map(provider => provider.destroy()));
   }

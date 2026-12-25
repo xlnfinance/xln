@@ -28,7 +28,7 @@ import {
   type Vote,
 } from './catch-up-proof';
 
-const observer = network.RPC_PORTS[network.OBSERVER];
+const observer = network.rpcPort(network.XLNC, network.OBSERVER);
 
 const rpc = network.localRpc;
 
@@ -217,7 +217,7 @@ async function run(root: string, mode: Mode) {
   );
   const local = address((await Bun.file(join(data, 'enode.txt')).text()).trim());
   requireFact(new Set([...validators, local]).size === network.VALIDATOR_COUNT + 1, 'DUPLICATE_NODE');
-  const args = network.fullNodeArgs(root, network.OBSERVER);
+  const args = network.fullNodeArgs(network.XLNC, root, network.OBSERVER);
   checkFull(args);
   await checkStoppedPort();
   const previous = mode === 'anchor' ? undefined : readAnchor(await Bun.file(marker).json());

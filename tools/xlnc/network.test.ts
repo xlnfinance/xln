@@ -12,17 +12,19 @@ import {
   MIN_PRIORITY_FEE,
   nextBaseFee,
   OBSERVER,
-  P2P_PORTS,
+  p2pPort,
   QUORUM,
   REQUEST_TIMEOUT_SECONDS,
-  RPC_PORTS,
+  rpcPort,
   validateGenesis,
   VALIDATOR_COUNT,
   VALIDATOR_INDEXES,
+  XLNC,
+  XLNC_SMOKE,
 } from './network';
 
 test('XLNC devnet fixes four validators, a 3/4 quorum, a 10M gas limit and a floating base fee', () => {
-  const { genesis, blockchain } = generatorConfig('0x0000000000000000000000000000000000000001', 'devnet');
+  const { genesis, blockchain } = generatorConfig('0x0000000000000000000000000000000000000001', XLNC);
   expect([VALIDATOR_COUNT, QUORUM, CHAIN_ID, GAS_LIMIT, GAS_TARGET]).toEqual([4, 3, 391337, 10_000_000, 5_000_000]);
   expect(VALUELESS_CHAIN_IDS.has(CHAIN_ID)).toBe(true);
   expect(DEV_CHAIN_IDS.has(CHAIN_ID)).toBe(false);
@@ -73,46 +75,44 @@ test('genesis pins QBFT encoding, four distinct validators, a separate deployer 
   const deployer = toBeHex(5, 20);
   const validators = [1, 2, 3, 4].map(i => toBeHex(i, 20));
   const make = (set: string[]) => ({
-    ...generatorConfig(deployer, 'devnet').genesis,
+    ...generatorConfig(deployer, XLNC).genesis,
     extraData: encodeRlp([ZeroHash, set, [], '0x', []]),
   });
   const genesis = make(validators);
-  expect({ validators, deployer, extraData: genesis.extraData }).toEqual(validateGenesis(genesis, 'devnet'));
-  expect(() => validateGenesis(genesis, 'smoke')).toThrow('XLNC_GENESIS_PROFILE_MISMATCH');
-  expect(() => validateGenesis(make([...validators.slice(1), deployer]), 'devnet')).toThrow(
-    'XLNC_GENESIS_VALIDATOR_SET',
-  );
-  expect(() => validateGenesis(make([...validators].fill(toBeHex(1, 20))), 'devnet')).toThrow(
-    'XLNC_GENESIS_VALIDATOR_SET',
-  );
+  expect({ validators, deployer, extraData: genesis.extraData }).toEqual(validateGenesis(genesis, XLNC));
+  expect(() => validateGenesis(genesis, XLNC_SMOKE)).toThrow('XLNC_GENESIS_PROFILE_MISMATCH');
+  expect(() => validateGenesis(make([...validators.slice(1), deployer]), XLNC)).toThrow('XLNC_GENESIS_VALIDATOR_SET');
+  expect(() => validateGenesis(make([...validators].fill(toBeHex(1, 20))), XLNC)).toThrow('XLNC_GENESIS_VALIDATOR_SET');
   genesis.config.blobSchedule.cancun.max = 1;
-  expect(() => validateGenesis(genesis, 'devnet')).toThrow('XLNC_GENESIS_PROFILE_MISMATCH');
+  expect(() => validateGenesis(genesis, XLNC)).toThrow('XLNC_GENESIS_PROFILE_MISMATCH');
   for (const pin of ['fixedBaseFee', 'zeroBaseFee']) {
     const pinned = make(validators);
-    expect(() => validateGenesis({ ...pinned, config: { ...pinned.config, [pin]: true } }, 'devnet')).toThrow(
+    expect(() => validateGenesis({ ...pinned, config: { ...pinned.config, [pin]: true } }, XLNC)).toThrow(
       'XLNC_GENESIS_PROFILE_MISMATCH',
     );
   }
-  expect(() => validateGenesis({ ...make(validators), gasLimit: '0x5b8d80' }, 'devnet')).toThrow(
+  expect(() => validateGenesis({ ...make(validators), gasLimit: '0x5b8d80' }, XLNC)).toThrow(
     'XLNC_GENESIS_PROFILE_MISMATCH',
   );
 });
 
 test('smoke timing never changes validator count, fork rules, target gas or allocation', () => {
   const deployer = '0x0000000000000000000000000000000000000001';
-  const devnet = generatorConfig(deployer, 'devnet');
-  const smoke = generatorConfig(deployer, 'smoke');
+  const devnet = generatorConfig(deployer, XLNC);
+  const smoke = generatorConfig(deployer, XLNC_SMOKE);
   devnet.genesis.config.qbft.blockperiodseconds = 1;
   devnet.genesis.config.qbft.requesttimeoutseconds = 2;
   expect(smoke).toEqual(devnet);
 });
 
 test('all five nodes have isolated local state, explicit peer permissioning and only FULL sync', () => {
-  const ports = new Set([...RPC_PORTS, ...P2P_PORTS]);
+  const ports = new Set(
+    ([...VALIDATOR_INDEXES, OBSERVER] as const).flatMap(node => [rpcPort(XLNC, node), p2pPort(XLNC, node)]),
+  );
   expect(ports.size).toBe(10);
   for (const i of [...VALIDATOR_INDEXES, OBSERVER] as const) {
     const dir = i === OBSERVER ? '/chain/observer' : `/chain/validator-${i + 1}`;
-    const args = fullNodeArgs('/chain', i);
+    const args = fullNodeArgs(XLNC, '/chain', i);
     expect(args.filter(arg => arg.startsWith('--sync-mode'))).toEqual(['--sync-mode=FULL']);
     expect(args).toEqual(
       expect.arrayContaining([
@@ -127,8 +127,8 @@ test('all five nodes have isolated local state, explicit peer permissioning and 
         '--permissions-nodes-config-file-enabled',
         '--p2p-host=127.0.0.1',
         '--rpc-http-host=127.0.0.1',
-        `--p2p-port=${P2P_PORTS[i]}`,
-        `--rpc-http-port=${RPC_PORTS[i]}`,
+        `--p2p-port=${p2pPort(XLNC, i)}`,
+        `--rpc-http-port=${rpcPort(XLNC, i)}`,
       ]),
     );
   }

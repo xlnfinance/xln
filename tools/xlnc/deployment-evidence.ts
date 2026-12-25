@@ -7,7 +7,7 @@ import {
 import { decodeStackProtocolManifest } from '../../core/jurisdiction/adapter/stack-manager/validation';
 import { verifyStackProtocolBytecode } from '../../core/jurisdiction/adapter/stack-manager/verification';
 import { EntityRegistry__factory } from '../../jurisdictions/typechain-types';
-import { CHAIN_ID, GAS_LIMIT } from './network';
+import { GAS_LIMIT, type Network } from './network';
 
 // Besu QBFT can omit blobGasUsed. Require full transactions and inspect every type in either case.
 export function executionBlock(block: unknown, number: number) {
@@ -44,7 +44,7 @@ async function readExecutionBlock(provider: JsonRpcProvider, height: number) {
   return executionBlock(await provider.send('eth_getBlockByNumber', [toQuantity(height), true]), height);
 }
 
-type Providers = readonly [JsonRpcProvider, ...JsonRpcProvider[]];
+export type Providers = readonly [JsonRpcProvider, ...JsonRpcProvider[]];
 
 export async function agreedBlock(providers: readonly JsonRpcProvider[], height: number) {
   const deadline = performance.now() + 12000;
@@ -106,11 +106,17 @@ const creationOrder = [
   'depository',
 ] as const satisfies readonly StackContractName[];
 
-export async function readDeploymentEvidence(providers: Providers, first: number, height: number, deployer: string) {
+export async function readDeploymentEvidence(
+  { chainId }: Network,
+  providers: Providers,
+  first: number,
+  height: number,
+  deployer: string,
+) {
   const deploymentReceipts = await readReceipts(providers, first, height, deployer);
   const stack = decodeStackProtocolManifest({
     stackVersion: JURISDICTION_STACK_VERSION,
-    chainId: CHAIN_ID,
+    chainId,
     deployer,
     foundationRecipient: deployer,
     entityRegistryDeploymentBlock: deploymentReceipts[2]?.blockNumber,
@@ -134,7 +140,7 @@ export async function readDeploymentEvidence(providers: Providers, first: number
     call.nonce !== 7 ||
     call.data !== expected ||
     call.value !== 0n ||
-    call.chainId !== BigInt(CHAIN_ID)
+    call.chainId !== BigInt(chainId)
   )
     throw new Error('XLNC_INVALID_BINDING');
   const verified = await verifyStackProtocolBytecode(providers[0], stack, 1);

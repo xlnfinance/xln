@@ -11,6 +11,7 @@ import {
   VALIDATOR_COUNT,
   VALIDATOR_INDEXES as NODE_INDEXES,
   initializeNetwork,
+  XLNC_SMOKE,
   type ValidatorIndex as NodeIndex,
 } from './network';
 
@@ -22,7 +23,7 @@ if (!besu || !rootArg || !process.env['JAVA_HOME']) {
 }
 const root = resolve(rootArg);
 const providers = validatorProviders();
-const { start: startNode, stop: stopNode, waitFor, waitForRpc, shutdown } = localNodes(root, besu);
+const { start: startNode, stop: stopNode, waitFor, waitForRpc, shutdown } = localNodes(root, besu, XLNC_SMOKE);
 const verifyRoots = (height: number, indexes: readonly NodeIndex[] = NODE_INDEXES) =>
   agreedBlock(
     indexes.map(i => providers[i]),
@@ -56,7 +57,7 @@ const verifyQuorumLoss = async (signer: Signer, timeoutSeconds: number) => {
 };
 
 try {
-  const { wallet, clientVersion, qbft } = await initializeNetwork(root, besu, 'smoke');
+  const { wallet, clientVersion, qbft } = await initializeNetwork(root, besu, XLNC_SMOKE);
   await Promise.all(NODE_INDEXES.map(i => startNode(i)));
   await Promise.all(NODE_INDEXES.map(i => waitForRpc(i)));
   console.log('XLNC_STAGE:four-validators-ready');
@@ -65,7 +66,7 @@ try {
   if (feeData.maxFeePerGas === null || feeData.maxPriorityFeePerGas !== BigInt(MIN_PRIORITY_FEE)) {
     throw new Error(`XLNC_PRIORITY_FEE_QUOTE:${feeData.maxPriorityFeePerGas}`);
   }
-  const deployment = await deployOnce(root, 'smoke', providers, wallet);
+  const deployment = await deployOnce(root, XLNC_SMOKE, providers, wallet);
   const { height } = deployment;
   console.log(`XLNC_STAGE:contracts-and-roots-verified:height=${height}`);
   await stopNode(3);
