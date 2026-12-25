@@ -318,6 +318,7 @@ pub(super) fn numbers_of_waiting_requests(
 ) -> Result<BTreeSet<CommandNumber>, RuntimeMachineError> {
     let mut numbers = BTreeSet::new();
     let queue = &slot.replica.entity_mempool;
+    // An opening is a batch of its own here: `materialize_local_open_accounts` runs before the queue.
     let own = |work: &EntityPendingWork| matches!(work, EntityPendingWork::LocalBatch { .. });
     if !pending.iter().any(|work| command_number(work).is_some()) || !queue.iter().any(own) {
         return Ok(numbers);

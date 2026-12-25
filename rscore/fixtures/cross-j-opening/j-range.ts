@@ -53,7 +53,7 @@ export type Work = 'open' | 'credit' | 'wake' | 'sourceCredit' | 'propose' | 'ap
   | 'loseReply' | 'userCreditAlone' | 'userResend' | 'replyWithForged' | 'oldFrames' | 'impossibleLocks' | 'copiedHashlock' | 'badApprove'
   | 'strangers' | 'oldAck' | 'futureAck' | 'wrongAckHeight' | 'openStranger' | 'copiedAck' | 'sealedLocks' | 'signedBadRoot' | 'copiedSeal' | `pay with ${string}`
   | 'forgedSavings' | 'forgedLock' | 'contradictoryLocks' | 'forgedLockAndPayment' | 'forgedNine' | 'forgedBurst' | 'forgedCancelAndPayment' | 'forgedRivals' | 'forgedLater' | 'badPaymentAndCredit'
-  | 'userApproveBelow' | 'userApproveAbove' | `pays ${number}%` | 'proposesToPay' | 'paysBesideBroken' | 'otherDevice';
+  | 'userApproveBelow' | 'userApproveAbove' | `pays ${number}%` | 'proposesToPay' | 'paysBesideBroken' | 'otherDevice' | 'otherDeviceTwoAhead';
 /** `later`: how many ms after the frame before it. */
 type Frame = Readonly<{ scans?: Partial<Record<Hub, Scan>>; later?: number; work: readonly Work[] }>;
 export type Case = Readonly<{
@@ -179,6 +179,12 @@ const OWN_WORK: readonly Case[] = [
   { name: 'a repeat of a request that waits parts no later requests', frames: [
     { work: ['propose'] }, { work: ['pays 10%'] }, { work: ['profile', 'otherDevice', 'profile'] }, { work: ['reply'] }, { work: ['reply'] }, wake,
   ] },
+  // The opening takes a number like every other request.
+  { name: 'a repeat of a request behind an opening that waits parts no later requests', frames: [
+    { work: ['propose'] }, { work: ['pays 10%', 'openStranger', 'hubPay'] }, { work: ['profile', 'otherDeviceTwoAhead', 'profile'] }, { work: ['reply'] }, { work: ['reply'] }, wake,
+  ] },
+  { name: 'an opening before a repeated command stays alone', frames: [{ work: ['otherDevice', 'openStranger', 'otherDevice', 'profile'] }, wake] },
+  { name: 'an opening after a repeated command stays alone', frames: [{ work: ['otherDevice', 'profile', 'otherDevice', 'openStranger'] }, wake] },
   { name: 'a payment inside a decided proposal waits too', frames: [{ work: ['propose'] }, { work: ['proposesToPay'] }, { work: ['reply'] }, wake] },
   { name: 'a dispute refuses both inputs of its Account behind it in one attempt, not the one of another Account', throughSource: 'open', frames: [
     { work: ['userPayThrough'] }, { work: ['sourceCredit'] }, { work: ['dispute', 'reply', 'userCredit', 'targetReply'] }, wake,
@@ -519,6 +525,11 @@ const buildWork = (hub: FixtureRuntime, user: FixtureRuntime, targetUser: string
       } });
       // The same signer on another device: always the first command that its Entity expects now.
       case 'otherDevice': return sourceHub(...prepareLocallyAuthoredEntityTxs(hub.env, source(), hub.sourceSignerId, [credit(sourceUser)]));
+      case 'otherDeviceTwoAhead': {
+        let state = source();
+        for (let ahead = 0; ahead < 2; ahead += 1) state = advanceEntityCommandNonce(state, prepareLocallyAuthoredEntityTxs(hub.env, state, hub.sourceSignerId, [credit(sourceUser)])[0]!.data as Parameters<typeof advanceEntityCommandNonce>[1]);
+        return sourceHub(...prepareLocallyAuthoredEntityTxs(hub.env, state, hub.sourceSignerId, [credit(sourceUser)]));
+      }
       case 'proposesToPay': return sourceHub(...prepareLocallyAuthoredEntityTxs(hub.env, source(), hub.sourceSignerId, [
         buildCollectiveEntityProposalTx(hub.sourceSignerId, [sends(funds / 10n)]),
       ]));

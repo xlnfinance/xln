@@ -68,12 +68,7 @@ fn candidates(
     let own = work
         .selected
         .iter()
-        .any(|work| {
-            matches!(
-                work,
-                EntityPendingWork::LocalBatch { .. } | EntityPendingWork::LocalOpenAccount(_)
-            )
-        })
+        .any(|work| matches!(work, EntityPendingWork::LocalBatch { .. }))
         .then(|| command_board(slot))
         .transpose()?
         .map(|board| {
@@ -118,8 +113,7 @@ fn candidates(
                         command.board_epoch,
                         command.author_signer_id.trim().to_lowercase(),
                     )),
-                    EntityPendingWork::LocalBatch { .. }
-                    | EntityPendingWork::LocalOpenAccount(_) => own.clone(),
+                    EntityPendingWork::LocalBatch { .. } => own.clone(),
                     _ => None,
                 },
                 debits: debits_of(&deciders.financial_txs(work)),
