@@ -21,29 +21,6 @@ import {
 import { entityLog } from '../entity-log';
 import { getNextAuthority } from '../authority/board-activation';
 import { AccountInputReplayIndex } from './account-replays';
-import { RecencyMemo } from '../../../support/collections/recency-memo';
-
-type MempoolIndex = Readonly<{
-  length: number;
-  fingerprints: AccountInputReplayIndex;
-}>;
-
-// Bounded identity memo for immutable EntityReplica.mempool snapshots.
-// Ownership of the index transfers on append (old key deleted before mutating),
-// so repeated calls on the same snapshot stay pure while steady Hub ingress
-// drops from O(N^2) index rebuilds to O(1) per admitted tx.
-const mempoolIndexMemo = new RecencyMemo<readonly EntityTx[], MempoolIndex>(1_024);
-
-const takeAccountInputIndex = (mempool: readonly EntityTx[]): AccountInputReplayIndex => {
-  const cached = mempoolIndexMemo.get(mempool);
-  if (cached && cached.length === mempool.length) {
-    mempoolIndexMemo.delete(mempool);
-    return cached.fingerprints;
-  }
-  const fingerprints = new AccountInputReplayIndex();
-  for (const tx of mempool) if (tx.type === 'accountInput') fingerprints.admit(tx);
-  return fingerprints;
-};
 
 export type EntityTransactionAdmission = {
   localCanPropose: boolean;
@@ -65,19 +42,9 @@ export const appendEntityMempoolTransactions = (
 ): EntityTx[] => {
   if (admitted.length === 0) return [...mempool];
   if (mempool.length === 0 && admitted.length === 1) return [...admitted];
-  if (!admitted.some(tx => tx.type === 'accountInput')) {
-    const appended = [...mempool, ...admitted];
-    const cached = mempoolIndexMemo.get(mempool);
-    if (cached && cached.length === mempool.length) {
-      mempoolIndexMemo.delete(mempool);
-      mempoolIndexMemo.set(appended, {
-        length: appended.length,
-        fingerprints: cached.fingerprints,
-      });
-    }
-    return appended;
-  }
-  const seen = takeAccountInputIndex(mempool);
+  if (!admitted.some(tx => tx.type === 'accountInput')) return [...mempool, ...admitted];
+  const seen = new AccountInputReplayIndex();
+  for (const tx of mempool) if (tx.type === 'accountInput') seen.admit(tx);
   const appended = [...mempool];
   for (const tx of admitted) {
     if (tx.type !== 'accountInput') {
@@ -86,7 +53,6 @@ export const appendEntityMempoolTransactions = (
     }
     if (seen.admit(tx)) appended.push(tx);
   }
-  mempoolIndexMemo.set(appended, { length: appended.length, fingerprints: seen });
   return appended;
 };
 
