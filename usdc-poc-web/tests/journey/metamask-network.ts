@@ -4,7 +4,7 @@ import { confirmInMetaMask } from '../../../.scratch/usdc-poc-metamask-only/appr
 import type { Wallet } from '../metamask-browser';
 import { timeout } from '../metamask-browser';
 
-export async function selectSepoliaRpc(wallet: Wallet, page: Page, rpc: string) {
+export async function selectSepoliaRpc(wallet: Wallet, page: Page, rpc: string, name = 'XLN Local Anvil') {
   const settings = await wallet.context.newPage();
   try {
     await settings.goto(`${wallet.origin}/home.html#/`);
@@ -23,16 +23,16 @@ export async function selectSepoliaRpc(wallet: Wallet, page: Page, rpc: string) 
     await settings.getByTestId('test-add-rpc-drop-down').click({ timeout });
     await settings.getByText('Add RPC URL', { exact: true }).click({ timeout });
     await settings.getByTestId('rpc-url-input-test').fill(rpc, { timeout });
-    await settings.locator('#rpcName').fill('XLN Local Anvil', { timeout });
+    await settings.locator('#rpcName').fill(name, { timeout });
     await settings.getByRole('button', { name: 'Add URL', exact: true }).click({ timeout });
     const rpcSelector = settings.getByTestId('test-add-rpc-drop-down');
     await rpcSelector.waitFor({ timeout });
-    if (!(await rpcSelector.innerText()).includes('XLN Local Anvil')) {
+    if (!(await rpcSelector.innerText()).includes(name)) {
       await rpcSelector.click({ timeout });
-      await settings.getByTestId('network-form-rpc-option-XLN Local Anvil').click({ timeout });
+      await settings.getByTestId('network-form-rpc-option-' + name).click({ timeout });
     }
     await settings.getByRole('button', { name: 'Save', exact: true }).click({ timeout });
-    await expect(row.getByTestId(/^network-rpc-name-button-/)).toContainText('XLN Local Anvil', {
+    await expect(row.getByTestId(/^network-rpc-name-button-/)).toContainText(name, {
       timeout,
     });
     await confirmInMetaMask(

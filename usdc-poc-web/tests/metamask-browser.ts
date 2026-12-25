@@ -23,12 +23,12 @@ const connectButton = (page: Page) => page.getByRole('button', { name: 'Connect 
 export const signButton = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 export const isEndpoint = (url: string, endpoint: string) => new URL(url).pathname === api + endpoint;
 
-export async function selectAnvil(page: Page, wallet: Wallet, stand: Pick<Stand, 'rpc' | 'chainId'>) {
+export async function selectAnvil(page: Page, wallet: Wallet, stand: Pick<Stand, 'rpc' | 'chainId'>, name = 'XLN Local Anvil') {
   await page.waitForFunction(() => 'ethereum' in window);
   await confirmInMetaMask(
     wallet,
     page.evaluate(
-      async ({ rpc, chainId }) => {
+      async ({ rpc, chainId, name }) => {
         const { ethereum } = window as Window &
           typeof globalThis & {
             ethereum: { request(input: { method: string; params?: unknown[] }): Promise<unknown> };
@@ -40,7 +40,7 @@ export async function selectAnvil(page: Page, wallet: Wallet, stand: Pick<Stand,
             params: [
               {
                 chainId: chain,
-                chainName: `XLN Local Anvil ${chainId}`,
+                chainName: `${name} ${chainId}`,
                 rpcUrls: [rpc],
                 nativeCurrency: { name: 'Test Ether', symbol: 'ETH', decimals: 18 },
               },
@@ -54,7 +54,7 @@ export async function selectAnvil(page: Page, wallet: Wallet, stand: Pick<Stand,
           throw new Error(`MetaMask chain ${chainId}: ${error.code} ${error.message}`);
         }
       },
-      { rpc: stand.rpc, chainId: stand.chainId },
+      { rpc: stand.rpc, chainId: stand.chainId, name },
     ),
   );
 }

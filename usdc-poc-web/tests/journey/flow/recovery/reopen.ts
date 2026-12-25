@@ -10,6 +10,7 @@ import { isEndpoint, openReact, timeout, type Wallet } from '../../../metamask-b
 import { expectedJourneyProbeFailure } from './status';
 import type { Stand, Status } from './status';
 
+type ReopenStand = Pick<Stand,"runId"|"wallet"|"chainId"|"origin"|"rpc"|"entityId"|"evidence">;
 type VisibleStatus = { at: number; heights: number[] };
 type Timings = {
   status: VisibleStatus | null;
@@ -78,7 +79,7 @@ function recordTimings({ runId, savedStep, minimumHeights }: WarmScope) {
 }
 
 export async function openTimedReopen(
-  wallet: Wallet, stand: Stand, paused: Status, { fresh = false, continuesJourney = false, trace = false } = {},
+  wallet: Wallet, stand: ReopenStand, paused: Status, { fresh = false, continuesJourney = false, trace = false } = {},
 ) {
   const responses: Response[] = [];
   const jCatchup: string[] = [];
@@ -99,7 +100,7 @@ export async function openTimedReopen(
   return { ...opened, responses, jCatchup, fresh, trace, httpTimings };
 }
 
-async function assertWalletContext(page: Page, stand: Stand) {
+async function assertWalletContext(page: Page, stand: ReopenStand) {
   const wallet = await page.evaluate(async () => {
     const { ethereum } = window as Window & { ethereum?: { request(input: object): Promise<unknown> } };
     if (!ethereum) throw new Error('MetaMask provider was not injected');
@@ -113,7 +114,7 @@ async function assertWalletContext(page: Page, stand: Stand) {
   assert.equal(Number(wallet.chain), stand.chainId);
 }
 
-async function assertPreparedCommand(response: Response, paused: Status, stand: Stand, digest: string) {
+async function assertPreparedCommand(response: Response, paused: Status, stand: ReopenStand, digest: string) {
   const { source } = paused.targets;
   assert.deepEqual(response.request().postDataJSON(), {
     entityId: source.entityId,
@@ -150,7 +151,7 @@ async function assertPreparedCommand(response: Response, paused: Status, stand: 
   );
 }
 
-async function checkResponses(responses: Response[], fresh: boolean, paused: Status, stand: Stand, digest: string) {
+async function checkResponses(responses: Response[], fresh: boolean, paused: Status, stand: ReopenStand, digest: string) {
   const matching = (path: string) => responses.filter(response => isEndpoint(response.url(), path));
   const sessions = matching('session');
   assert(sessions.some(response => response.status() === (fresh ? 401 : 200)));
@@ -167,7 +168,7 @@ async function checkResponses(responses: Response[], fresh: boolean, paused: Sta
   await assertPreparedCommand(prepare, paused, stand, digest);
 }
 
-export async function measureReopen(reopen: Awaited<ReturnType<typeof openTimedReopen>>, paused: Status, stand: Stand) {
+export async function measureReopen(reopen: Awaited<ReturnType<typeof openTimedReopen>>, paused: Status, stand: ReopenStand) {
   const { page, audit, responses, jCatchup, fresh, trace, httpTimings } = reopen;
   await page.waitForFunction(
     isFresh => {
