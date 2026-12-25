@@ -25,30 +25,33 @@ import { observeFundingBatches } from '../runtime/financial/funding-submission';
 import { useRecoverySync } from '../runtime/recovery-sync';
 import { Loading } from './Loading';
 import { useBatchMark } from './PendingBatch';
+import type { TranslationKey } from '../i18n';
+import { useI18n } from '../i18n/useI18n';
 
-type Place = { to: string; label: string; icon: IconName; match: (pathname: string) => boolean };
+type Place = { to: string; labelKey: TranslationKey; icon: IconName; match: (pathname: string) => boolean };
 
-const place = (to: string, label: string, icon: IconName, ...under: string[]): Place =>
-  ({ to, label, icon, match: pathname => pathname === to || under.some(path => pathname.startsWith(path)) });
+const place = (to: string, labelKey: TranslationKey, icon: IconName, ...under: string[]): Place =>
+  ({ to, labelKey, icon, match: pathname => pathname === to || under.some(path => pathname.startsWith(path)) });
 // Pay, Receive and Swap are flows pushed over Home with a back control, so no action is offered twice on one screen.
-const HOME = place('/', 'Home', 'home', '/pay', '/receive', '/swap', '/move');
-const ACCOUNTS = place('/manage', 'Accounts', 'accounts', '/accounts');
-const ACTIVITY = place('/activity', 'Activity', 'activity');
-const SECURITY = place('/sovereignty', 'Security', 'shield');
+const HOME = place('/', 'nav.home', 'home', '/pay', '/receive', '/swap', '/move');
+const ACCOUNTS = place('/manage', 'nav.accounts', 'accounts', '/accounts');
+const ACTIVITY = place('/activity', 'nav.activity', 'activity');
+const SECURITY = place('/sovereignty', 'nav.security', 'shield');
 
 /** The bar of a phone holds five places. More names every other one. */
 const TABS: Place[] = [HOME, ACCOUNTS, ACTIVITY, SECURITY,
-  place('/more', 'More', 'more', '/batch', '/assets', '/lend', '/ownership', '/settings', '/desk', '/inspector', '/manage/clauses')];
+  place('/more', 'nav.more', 'more', '/batch', '/assets', '/lend', '/ownership', '/settings', '/desk', '/inspector', '/manage/clauses')];
 
 /** A wide screen has room to name every section. */
 const COLUMN: Place[][] = [
-  [HOME, ACCOUNTS, ACTIVITY, place('/batch', 'J-batch', 'batch')],
-  [place('/assets', 'Assets', 'wallet'), place('/lend', 'Lending', 'bank'), place('/ownership', 'Companies', 'company')],
-  [SECURITY, place('/settings', 'Settings', 'settings')],
-  [place('/desk', 'Trading desk', 'desk'), place('/inspector', 'Inspector', 'graph'), place('/manage/clauses', 'Clause lab', 'lab')],
+  [HOME, ACCOUNTS, ACTIVITY, place('/batch', 'nav.jBatch', 'batch')],
+  [place('/assets', 'nav.assets', 'wallet'), place('/lend', 'nav.lending', 'bank'), place('/ownership', 'nav.companies', 'company')],
+  [SECURITY, place('/settings', 'nav.settings', 'settings')],
+  [place('/desk', 'nav.tradingDesk', 'desk'), place('/inspector', 'nav.inspector', 'graph'), place('/manage/clauses', 'nav.clauseLab', 'lab')],
 ];
 
 export function Shell({ children }: { children: ReactNode }) {
+  const { t } = useI18n();
   const { pathname, hash } = useLocation();
   const navigation = useNavigationType();
   useLayoutEffect(() => {
@@ -92,13 +95,13 @@ export function Shell({ children }: { children: ReactNode }) {
   }, [wallet.entityId, batches]);
   const waiting = useBatchMark(wallet);
   /** The entry of the J-batch says on every screen that one is there. */
-  const entry = ({ to, label, icon, match }: Place, className: string, size: number): ReactNode => {
+  const entry = ({ to, labelKey, icon, match }: Place, className: string, size: number): ReactNode => {
     const mark = to === '/batch' ? waiting : null;
     return (
       <Link key={to} to={to} className={`${className}${match(pathname) ? ' active' : ''}`} aria-current={match(pathname) ? 'page' : undefined}
         data-testid={`nav-${to.split('/').pop() || 'home'}`}>
         <Icon name={icon} size={size} />
-        <span>{label}</span>
+        <span>{t(labelKey)}</span>
         {mark ? <b className={`nav-count${mark.acts ? ' acts' : ''}`} data-testid="nav-batch-mark">{mark.text}</b> : null}
       </Link>
     );
@@ -123,7 +126,7 @@ export function Shell({ children }: { children: ReactNode }) {
             <div className="card">
               <h2>{pending.title}</h2>
               <p>{pending.note}</p>
-              <Link className="btn" to="/ownership">{creator ? 'Connect devices' : 'View governance'}</Link>
+              <Link className="btn" to="/ownership">{creator ? t('nav.connectDevices') : t('nav.viewGovernance')}</Link>
             </div>
           </section>
         ) : contentMounted || showContent ? children : null}
@@ -135,22 +138,19 @@ export function Shell({ children }: { children: ReactNode }) {
           data-testid="asset-snapshot-status"
         >
           {(!assets.error || assets.sourceAdvance) && (
-            <Loading size="page" rows={6} label={assets.sourceAdvance ? 'A new block arrived during the read. Reading your assets again…' : 'Loading your assets…'} />
+            <Loading size="page" rows={6} label={assets.sourceAdvance ? t('common.newBlockReloading') : t('common.loadingAssets')} />
           )}
           {assets.error && (
             <>
-              {!assets.sourceAdvance && <h1>{navigator.onLine === false ? 'You are offline' : 'Could not load your assets'}</h1>}
+              {!assets.sourceAdvance && <h1>{navigator.onLine === false ? t('common.youAreOffline') : t('errors.loadAssetsFailed')}</h1>}
               {navigator.onLine === false && (
-                <p>
-                  A payment that you already sent is saved on this device. It goes through or comes back by itself once you
-                  are online again, so do not send it a second time.
-                </p>
+                <p>{t('common.offlinePaymentNote')}</p>
               )}
               <div className="note"><ErrorText message={assets.error} /></div>
               <button className="btn" onClick={assets.retry}>
-                Retry
+                {t('common.retry')}
               </button>
-              <Link className="btn quiet" to="/sovereignty">Security and recovery</Link>
+              <Link className="btn quiet" to="/sovereignty">{t('nav.securityAndRecovery')}</Link>
               <AssetRpcRecovery name={wallet.jurisdiction} onReplaced={assets.retry} />
             </>
           )}
@@ -165,7 +165,7 @@ export function Shell({ children }: { children: ReactNode }) {
       <LedgerLayout wallet={
         <EntitySwitcher name={wallet.name} status={<span className="note">{moneyKind(network?.chainId)}</span>} />
       } network={<NetworkMenu wallet={wallet} />} foot={<TutorialButton className="place" />} navigation={
-        <nav className="ledger-primary" aria-label="Primary">
+        <nav className="ledger-primary" aria-label={t('nav.primary')}>
           {COLUMN.map(group => <div key={group[0]?.to}>{group.map(item => entry(item, 'place', 18))}</div>)}
         </nav>
       }>
@@ -173,9 +173,9 @@ export function Shell({ children }: { children: ReactNode }) {
       </LedgerLayout>
 
       {waiting && pathname !== '/batch' ? (
-        <Link className="batch-bar phone-only" to="/batch" data-testid="batch-strip"><Icon name="batch" size={18} />J-batch <b className={`nav-count${waiting.acts ? ' acts' : ''}`}>{waiting.text}</b><Icon name="chevronRight" size={16} /></Link>
+        <Link className="batch-bar phone-only" to="/batch" data-testid="batch-strip"><Icon name="batch" size={18} />{t('nav.jBatch')} <b className={`nav-count${waiting.acts ? ' acts' : ''}`}>{waiting.text}</b><Icon name="chevronRight" size={16} /></Link>
       ) : null}
-      <nav className="tabbar" aria-label="Primary">
+      <nav className="tabbar" aria-label={t('nav.primary')}>
         {TABS.map(item => entry(item, 'tabbar-item', 20))}
       </nav>
 

@@ -10,6 +10,8 @@ import { useApp } from '../../runtime/store';
 import { ACCENTS, MATERIALS, NUMBER_FONTS, RISK_COLORS } from '../../runtime/design';
 import { chooseTutorial, restartTutorial, useTourProgress } from '../../tour/progress';
 import { TUTORIALS } from '../../tour/tutorials';
+import { LOCALE_LABELS, SUPPORTED_LOCALES, type Locale } from '../../i18n';
+import { useI18n } from '../../i18n/useI18n';
 
 const bindGlass = (input: HTMLInputElement) => glassSlider(input).destroy;
 
@@ -24,9 +26,25 @@ export function Appearance() {
   const setTheme = useApp(s => s.setTheme);
   const plainBars = useApp(s => s.plainBars);
   const setPlainBars = useApp(s => s.setPlainBars);
+  const { locale, setLocale } = useI18n();
   return (
     <>
       <Part title="Look">
+        <label className="setting">
+          <div className="t">Language</div>
+          <select
+            className="input"
+            style={{ width: 'auto', minWidth: 140 }}
+            value={locale}
+            onChange={event => void setLocale(event.target.value as Locale)}
+            aria-label="Language"
+            data-testid="settings-language"
+          >
+            {SUPPORTED_LOCALES.map(code => (
+              <option key={code} value={code}>{LOCALE_LABELS[code]}</option>
+            ))}
+          </select>
+        </label>
         <div className="setting">
           <div className="t">Theme</div>
           <span className="segc">

@@ -12,6 +12,7 @@
     "build:hosted": "XLN_UI_BASE=/ui/ bun run build && XLN_UI_BASE=/ui2/ vite build --mode ui2",
     "preview": "vite preview",
     "check": "tsc --noEmit -p tsconfig.json --checkers 4",
+    "check:i18n": "bun ./tools/check-i18n.ts",
     "test:unit": "bun test --isolate ./src",
     "test:e2e": "bunx playwright test -c playwright.config.ts",
     "ui:visual-audit": "PW_SKIP_WEBSERVER=1 UI_E2E_BASE_URL=http://localhost:8080/ui/ bunx playwright test -c playwright.config.ts tests/e2e-visual-pipeline.spec.ts"
