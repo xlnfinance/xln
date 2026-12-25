@@ -20,8 +20,9 @@ describe('install page', () => {
 	const file = { sha256: 'e'.repeat(64), bytes: 21_000_000 };
 
 	test('offers only the published files of one commit, and always from the addresses of xln', () => {
-		expect(readTestnetRelease({ sha, files: { launcher: file, linux: { ...file, url: 'https://example.com/x' } } })).toEqual({
+		expect(readTestnetRelease({ sha, files: { launcher: file, macos: file, linux: { ...file, url: 'https://example.com/x' } } })).toEqual({
 			launcher: { ...file, url: `https://github.com/xlnfinance/xln/releases/download/testnet-${sha.slice(0, 9)}/xlnfinance.tgz` },
+			macos: { ...file, url: `https://github.com/xlnfinance/xln/releases/download/testnet-${sha.slice(0, 9)}/xln-wallet-mac-arm64.zip` },
 			linux: { ...file, url: `https://github.com/xlnfinance/xln/releases/download/testnet-${sha.slice(0, 9)}/xln-wallet-linux-x64.tar.gz` },
 		});
 	});

@@ -1,10 +1,11 @@
 /**
  * The files of the current testnet release that a stranger can download. `/testnet-release.json` is `{}` until the
- * release is published, and a file that is not listed there is shown as "soon". The Mac has its own record, because
- * install.sh reads that one: see macos-release.ts.
+ * release is published, and a file that is not listed there is shown as "soon". The Mac file is a copy of the build that
+ * the site offers: the page and install.sh take that one from the site, by its own record. See macos-release.ts.
  */
 export const RELEASE_FILES = {
   launcher: 'xlnfinance.tgz',
+  macos: 'xln-wallet-mac-arm64.zip',
   windows: 'xln-wallet-windows-x64.zip',
   linux: 'xln-wallet-linux-x64.tar.gz',
 } as const;
@@ -21,7 +22,7 @@ export function readTestnetRelease(value: unknown): TestnetRelease {
   const { sha, files } = value as Record<string, unknown>;
   if (typeof sha !== 'string' || !/^[\da-f]{40}$/.test(sha) || !files || typeof files !== 'object') return {};
   const release: Partial<Record<keyof typeof RELEASE_FILES, ReleaseFile>> = {};
-  for (const id of ['launcher', 'windows', 'linux'] as const) {
+  for (const id of ['launcher', 'macos', 'windows', 'linux'] as const) {
     const file = (files as Record<string, unknown>)[id];
     if (!file || typeof file !== 'object') continue;
     const { sha256, bytes } = file as Record<string, unknown>;

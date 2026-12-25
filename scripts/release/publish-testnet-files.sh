@@ -1,7 +1,8 @@
 #!/bin/bash
-# Turns one finished run of desktop-testnet.yml into the files that the page offers.
+# Turns one finished run of desktop-testnet.yml, and the Mac build that the site offers, into one GitHub release.
 #   publish-testnet-files.sh <run id>             collects and checks the files, publishes nothing
 #   publish-testnet-files.sh <run id> --publish   also creates the GitHub release of this commit
+# The site has to offer the Mac build of the same commit first (pack-mac-testnet.sh): its bytes are published as they are.
 # After that, testnet-release.json from the same folder goes to the root of the site: it makes the page offer them.
 set -euo pipefail
 run=${1:?run id of desktop-testnet.yml}
@@ -24,10 +25,18 @@ take 'xln-wallet-*-win32-x64.zip' xln-wallet-windows-x64.zip
 take 'xln-wallet-*-linux-x64.tar.gz' xln-wallet-linux-x64.tar.gz
 grep -Fq "/$tag/xlnfinance.tgz" <(tar -xzOf "$out/files/xlnfinance.tgz" package/dist/source.json) ||
   { echo 'The launcher was packed for another commit' >&2; exit 1; }
+mac=$(curl -fsS --max-time 30 https://xln.finance/macos-release.json)
+path="/downloads/xln-testnet-$sha-mac-arm64.zip"
+[[ $mac == *'"channel":"testnet"'* && $mac == *"\"sha\":\"$sha\""* && $mac == *"\"url\":\"$path\""* ]] ||
+  { echo "The site offers the Mac build of another commit: $mac" >&2; exit 1; }
+curl -fsS --max-time 900 -o "$out/files/xln-wallet-mac-arm64.zip" "https://xln.finance$path"
+[[ $mac == *"\"sha256\":\"$(shasum -a 256 "$out/files/xln-wallet-mac-arm64.zip" | cut -d ' ' -f 1)\""* ]] ||
+  { echo 'The Mac build differs from the checksum on the site' >&2; exit 1; }
 cd "$out/files"
 shasum -a 256 -- * > SHA256SUMS
 entry() { printf '"%s":{"sha256":"%s","bytes":%s}' "$1" "$(shasum -a 256 "$2" | cut -d ' ' -f 1)" "$(wc -c < "$2" | tr -d ' ')"; }
-printf '{"sha":"%s","files":{%s,%s,%s}}\n' "$sha" "$(entry launcher xlnfinance.tgz)" \
+printf '{"sha":"%s","files":{%s,%s,%s,%s}}\n' "$sha" "$(entry launcher xlnfinance.tgz)" \
+  "$(entry macos xln-wallet-mac-arm64.zip)" \
   "$(entry windows xln-wallet-windows-x64.zip)" "$(entry linux xln-wallet-linux-x64.tar.gz)" > "$out/testnet-release.json"
 cat SHA256SUMS
 echo "Record for the page: $out/testnet-release.json"
