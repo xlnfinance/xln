@@ -501,9 +501,9 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
   }
 
   checkpoint(): AccountAuthorityEntityStageCheckpoint {
-    const stagedTxLengths = new Map<string, number>();
+    const stagedTxs = new Map<string, readonly AccountTx[]>();
     for (const [accountId, txs] of this.stagedTxs.entries()) {
-      stagedTxLengths.set(accountId, txs.length);
+      stagedTxs.set(accountId, [...txs]);
     }
     return {
       inboundCursor: this.inboundCursor,
@@ -511,7 +511,7 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
       admissionCausalOrdersLen: this.admissionCausalOrders.length,
       outboundEventSeq: this.outboundEventSeq,
       outboundGenesisKeys: new Set(this.outboundGenesisAccounts.keys()),
-      stagedTxLengths,
+      stagedTxs,
       envelopeUpdatesLen: this.envelopeUpdates.length,
       generatedAdmissionCursor: this.generatedAdmissionCursor,
     };
@@ -525,13 +525,9 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
     for (const key of this.outboundGenesisAccounts.keys()) {
       if (!cp.outboundGenesisKeys.has(key)) this.outboundGenesisAccounts.delete(key);
     }
-    for (const [accountId, txs] of this.stagedTxs.entries()) {
-      const len = cp.stagedTxLengths.get(accountId);
-      if (len === undefined) {
-        this.stagedTxs.delete(accountId);
-      } else {
-        txs.length = len;
-      }
+    this.stagedTxs.clear();
+    for (const [id, txs] of cp.stagedTxs) {
+      this.stagedTxs.set(id, [...txs]);
     }
     this.envelopeUpdates.length = cp.envelopeUpdatesLen;
     this.generatedAdmissionCursor = cp.generatedAdmissionCursor;

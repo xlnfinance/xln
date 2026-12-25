@@ -71,7 +71,7 @@ export type AccountAuthorityEntityStageCheckpoint = Readonly<{
   admissionCausalOrdersLen: number;
   outboundEventSeq: number;
   outboundGenesisKeys: ReadonlySet<string>;
-  stagedTxLengths: ReadonlyMap<string, number>;
+  stagedTxs: ReadonlyMap<string, readonly import('../types/account').AccountTx[]>;
   envelopeUpdatesLen: number;
   generatedAdmissionCursor: number;
 }>;

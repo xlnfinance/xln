@@ -3,12 +3,11 @@ import { haltRuntimeFailure } from '../../../../../protocol/errors/failure-taxon
 import type { EntityState } from '../../../../types';
 import { type BookState, type OrderbookExtState } from '../../../../../books/swap';
 import { createStructuredLogger } from '../../../../../support/logger';
-import { type WorkingOrderbookOffer } from '../../../../../books/swap/swap-execution';
+import { sortSwapOffersForOrderbook, swapKey, type WorkingOrderbookOffer } from '../../../../../books/swap/swap-execution';
 import { type CrossJurisdictionFillInstruction } from '../../../../../extensions/cross-j/orderbook';
 import { CATALOG_TOKENS } from '../../../../../jurisdiction/machine/config/default-tokens';
 import { type AccountTxTarget } from './queue';
 import type { MatchResult } from './offers';
-import { sortSwapOffersForOrderbook } from '../../../../../books/swap/swap-execution';
 import { splitWorkingOrderbookOffers, type OrderbookProcessOptions } from './helpers';
 import { finalizeCrossOrderbookFills } from './cross/fills';
 import { processCrossOrderbookOffer } from './cross/offer';
@@ -141,7 +140,11 @@ export function processOrderbookSwaps(
       bookCache,
       bookUpdates,
       accountTxs,
-      queuedSwapResolutions: new Set(),
+      // Seed resolutions already staged in Stage 2 (e.g. same-frame swap_cancel_request)
+      // so matching never queues a duplicate swap_resolve that halts Stage-3 workers.
+      queuedSwapResolutions: new Set(sameAccountSwapOffers.flatMap(({ accountId }) =>
+        (options.stagedAccountTxs?.(accountId) ?? []).flatMap(tx =>
+          tx.type === 'swap_resolve' ? [swapKey(accountId, tx.data.offerId)] : []))),
       stagedAccountTxs: options.stagedAccountTxs ?? (() => []),
     },
     options.resumeSamePairIds ?? [],

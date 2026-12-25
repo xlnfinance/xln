@@ -678,9 +678,11 @@ async function materializeDeferredSettlementApprovals(
   )) {
     const visible = state.accounts.get(accountId);
     if (!visible) throw new Error(`SETTLEMENT_DEFERRED_ACCOUNT_MISSING:${accountId}`);
-    // Check Stage-1 mempool only so a same-frame swap_cancel_request in stagedTxs never blocks
-    // a due settlement ("a due settlement goes before the cancel of an offer").
-    if (visible.pendingFrame || hasPendingSettlementTransition(visible)) continue;
+    // Check stagedTxs for settle_transition so a same-frame settle_update/settle_reject
+    // never lets materializeDeferredSettlementApprovals queue a stale Hanko for the old workspace.
+    // Ordinary mempool work stays Stage-1 below so swap_cancel_request never blocks a due settlement.
+    const staged = env.accountAuthorityEntityStage?.stagedAccountTxs(accountId) ?? [];
+    if (visible.pendingFrame || hasPendingSettlementTransition(visible, staged)) continue;
     const workspace = visible.state.settlementWorkspace;
     const currentHash = workspace ? assertCanonicalSettlementWorkspace(visible.state, workspace) : undefined;
     if (!workspace || currentHash !== approvedHash) {

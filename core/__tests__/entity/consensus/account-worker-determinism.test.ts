@@ -20,6 +20,10 @@ import { lendingTermsKey } from '../../../books/lend/policy';
 import { applyAccountTxToMutableReplica } from '../../../account/tx/apply';
 import { LIMITS } from '../../../config/constants';
 import { createEmptyEnv } from '../../../runtime';
+import { processOrderbookSwaps } from '../../../entity/tx/handlers/account/orderbook';
+import { createOrderbookExtState, getStaticSwapTokenDimensions } from '../../../books/swap/types';
+import { markWorkingOrderbookOffer, normalizeSwapOfferForOrderbook } from '../../../books/swap/swap-execution';
+import { catalogTokenRegistry } from '../../helpers/j-replica';
 import type { AccountTx } from '../../../types/account';
 
 const HUB = entity('22');
@@ -182,4 +186,102 @@ test('AccountAuthorityEntityStage deduplicates lifecycle txs and enforces ACCOUN
       })).rejects.toThrow('ACCOUNT_MEMPOOL_LIMIT_EXCEEDED');
     },
   );
+});
+
+test('checkpoint and rollbackTo restore full stagedTxs across replaceDisputeLifecycle', async () => {
+  const env = createEmptyEnv('worker-det-cp');
+  const state = makeState(HUB, SIGNER, JURISDICTION, USER);
+  const account = state.accounts.get(USER)!;
+  const provider = {
+    mode: 'ts-worker' as const,
+    async executeAccountInboundBatch() {
+      return [];
+    },
+    async executeAccountOutboundBatch() {
+      return { proposals: [], generatedAdmissions: [] };
+    },
+    async discardEntityFrameAttempt() {},
+  };
+  await runAccountAuthorityEntityStage(
+    env,
+    {
+      ownerEntityId: HUB,
+      ownerSignerId: SIGNER,
+      provider: provider as never,
+      occurrence: { kind: 'runtime-input', inputIndex: 0 },
+    } as never,
+    async () => {
+      const stage = env.accountAuthorityEntityStage!;
+      await stage.beginEntityAccountFrame({
+        ownerEntityId: HUB,
+        entityState: state,
+        entityContext: { timestamp: state.timestamp, finalizedJHeight: 0 },
+        entityHeight: state.height,
+        entityTxs: [],
+        accounts: state.accounts,
+        accountForWrite: (id: string) => state.accounts.get(id),
+      } as never);
+      const first = await stage.executeAccountInput({
+        account,
+        input: { kind: 'enqueue', txs: [creditTx] },
+        timestamp: state.timestamp,
+        jHeight: 0,
+      });
+      expect(first?.ok).toBe(true);
+      expect(stage.stagedAccountTxs(USER)).toEqual([creditTx]);
+
+      const cp = stage.checkpoint();
+      stage.recordAccountEnvelopeUpdate(USER, { type: 'replaceDisputeLifecycle', status: 'dispute_preparing' });
+      expect(stage.stagedAccountTxs(USER)).toEqual([]);
+
+      stage.rollbackTo(cp);
+      expect(stage.stagedAccountTxs(USER)).toEqual([creditTx]);
+    },
+  );
+});
+
+test('processOrderbookSwaps skips duplicate swap_resolve when stagedAccountTxs already stages one', () => {
+  const state = makeState(HUB, SIGNER, JURISDICTION, USER);
+  state.orderbookExt = createOrderbookExtState({
+    entityId: HUB,
+    name: 'Hub',
+    minTradeSize: 0n,
+    referenceTokenId: 1,
+    usdQuoteAuthorityEntityId: HUB,
+    spreadDistribution: { makerBps: 0, takerBps: 10000, hubBps: 0, makerReferrerBps: 0, takerReferrerBps: 0 },
+  });
+  const unknownOffer = markWorkingOrderbookOffer(
+    normalizeSwapOfferForOrderbook(
+      {
+        offerId: 'staged-cancel-offer',
+        fromEntity: HUB,
+        toEntity: USER,
+        makerIsLeft: false,
+        createdHeight: 1,
+        giveTokenId: 9999,
+        wantTokenId: 1,
+        ...getStaticSwapTokenDimensions(2, 1),
+        giveTokenDecimals: 18,
+        giveAmount: 10n ** 18n,
+        wantAmount: 2500_000000n,
+        priceTicks: 25000000n,
+        maxFee: 0n,
+        minNetReceive: 2500_000000n,
+        timeInForce: 0,
+      },
+      USER,
+    ),
+  );
+  // Without stagedAccountTxs, the invalid offer queues one swap_resolve cancellation.
+  const withoutStaged = processOrderbookSwaps(state, [unknownOffer], { tokenRegistry: catalogTokenRegistry });
+  expect(withoutStaged.accountTxs).toHaveLength(1);
+  expect(withoutStaged.accountTxs[0]?.tx.type).toBe('swap_resolve');
+
+  // With a staged swap_resolve for the same offerId, no duplicate swap_resolve may be emitted.
+  const stagedResolve = withoutStaged.accountTxs[0]!.tx;
+  const withStaged = processOrderbookSwaps(state, [unknownOffer], {
+    tokenRegistry: catalogTokenRegistry,
+    stagedAccountTxs: id => (id === USER ? [stagedResolve] : []),
+  });
+  expect(withStaged.accountTxs).toHaveLength(0);
 });
