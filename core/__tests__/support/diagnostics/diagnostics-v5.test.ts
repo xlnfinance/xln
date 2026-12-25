@@ -259,9 +259,23 @@ describe('SPEC-DEBUG-BENCH-V5 acceptance suite', () => {
     const scrubbed = redactTelemetryValue({
       textA: 'entitySeed=supersecretvalue12345',
       textB: 'body {"htlcSecret":"dontleakme9999"}',
-    }) as Record<string, string>;
+      routeTo: { source: PUBLIC_ID, target: PUBLIC_ID },
+      envelope: { hash: PUBLIC_ID },
+      rejection: `LENDING_HUB_ACCOUNT_MISSING:${PUBLIC_ID}`,
+      err: `RUNTIME_ENTITY_INPUT_APPLY_FAILED:entity=${PUBLIC_ID}`,
+      rawBlob: SECRET_HEX,
+      labeledSecret: `secret=${SECRET_HEX}`,
+      sigInCode: `ERROR_CODE:0x${'ab'.repeat(65)}`,
+    }) as Record<string, unknown>;
     expect(scrubbed['textA']).not.toContain('supersecretvalue12345');
     expect(scrubbed['textB']).not.toContain('dontleakme9999');
+    expect(scrubbed['routeTo']).toEqual({ source: PUBLIC_ID, target: PUBLIC_ID });
+    expect(scrubbed['envelope']).toEqual({ hash: PUBLIC_ID });
+    expect(scrubbed['rejection']).toBe(`LENDING_HUB_ACCOUNT_MISSING:${PUBLIC_ID}`);
+    expect(scrubbed['err']).toBe(`RUNTIME_ENTITY_INPUT_APPLY_FAILED:entity=${PUBLIC_ID}`);
+    expect(scrubbed['rawBlob']).toBe('0xababab…abab');
+    expect(String(scrubbed['labeledSecret'])).not.toContain('ababab');
+    expect(scrubbed['sigInCode']).toBe('ERROR_CODE:0xababab…abab');
   });
 
   test('audit retry buffer survives clearPendingAuditEvents and stays bounded at 256', () => {

@@ -29,6 +29,9 @@ const SAFE_KEY_NAMES = new Set([
   'inputindex', 'inputcount', 'hashlock', 'accountsroot', 'accountstateroot', 'entitystatehash',
   'runtimestatehash', 'boardhash', 'profilehash', 'prestatehash', 'statehash', 'prevframehash',
   'framehash', 'txhash', 'offerid', 'lockid', 'payloaddigest', 'codehash', 'githead',
+  'source', 'target', 'hash', 'counterparty', 'entity', 'account', 'from', 'to',
+  'runtimeid', 'peerruntimeid', 'sourceruntimeid', 'batchhash', 'proofbodyhash', 'disputehash',
+  'settlementhash', 'workspacehash', 'ladderhash', 'orderid', 'routeid', 'positionid',
 ]);
 const PLURAL_PARENT_KEY: Record<string, string> = {
   entityids: 'entityid',
@@ -69,8 +72,19 @@ const PLAIN_FIELD = new RegExp(
 const MNEMONIC_PHRASE = /\b(mnemonic|seed|passphrase)\s*[:=]\s*(?:"[^"]*(?:"|\\?$)|'[^']*(?:'|\\?$)|[a-z]+(?:\s+[a-z]+){2,23})/gi;
 const LONG_HEX = /\b0x[0-9a-fA-F]{64,}\b/g;
 
+const PUBLIC_HEX_PREFIX_CODE = /(?:^|[\s,:;([{'"=])[A-Z][A-Z0-9_]{2,}:$/;
+const PUBLIC_HEX_PREFIX_LABEL = /(?:^|[\s,:;([{'"])(?:entity(?:Id)?|account(?:Id)?|counterparty(?:Id|EntityId)?|hub(?:EntityId)?|owner(?:EntityId)?|source(?:EntityId)?|target(?:EntityId)?|from(?:EntityId)?|to(?:EntityId)?|peer(?:RuntimeId)?|runtimeId|hash|frameHash|txHash|stateHash|boardHash|profileHash|root|offerId|lockId|orderId|routeId)\s*[:=]\s*$/i;
+
 const scrubHex = (value: string): string =>
-  value.replace(LONG_HEX, hex => `${hex.slice(0, 8)}…${hex.slice(-4)}`);
+  value.replace(LONG_HEX, (hex, offset: number, full: string) => {
+    // Preserve exact 32-byte public IDs/digests directly following an uppercase error code
+    // or safe public field label; never preserve >32-byte blobs (signatures, hankos, raw txs).
+    if (hex.length === 66) {
+      const before = full.slice(Math.max(0, offset - 64), offset);
+      if (PUBLIC_HEX_PREFIX_CODE.test(before) || PUBLIC_HEX_PREFIX_LABEL.test(before)) return hex;
+    }
+    return `${hex.slice(0, 8)}…${hex.slice(-4)}`;
+  });
 
 const redactText = (value: string, allowExactPublicHex = false): string => {
   if (allowExactPublicHex && /^0x[0-9a-fA-F]{64}$/.test(value)) return value;
