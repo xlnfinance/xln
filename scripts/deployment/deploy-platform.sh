@@ -1240,14 +1240,44 @@ prove_custody_identity() {
   return 1
 }
 
+# Everything that a reset deletes: the stores of the mesh, custody and the watchtower, and the states of both chains.
+name_reset_state() {
+  local rdb_root="$1" jdb_root="$2"
+  RESET_STATE=("$rdb_root/core/prod-main" "$rdb_root/core/prod-mesh" "$rdb_root/custody/prod" "$rdb_root/custody-tmp"
+    "$rdb_root/watchtower/prod-main" "$rdb_root/watchtower/push-main" "$jdb_root/anvil-state.json" "$jdb_root/anvil2-state.json")
+}
+
+# Each volume of the next start must have the space once the state of the reset that lies on it is gone.
+require_free_disk_after_reset() {
+  local required_kb="$((${XLN_MIN_DISK_FREE_BYTES:-5368709120} / 1024))" place path volume free_kb freed_kb doomed
+  name_reset_state "$1" "$2"
+  for place in / "$1" "$2"; do
+    if [ ! -e "$place" ]; then continue; fi
+    read -r volume free_kb <<< "$(df -Pk "$place" | awk 'NR == 2 { print $1, $4 }')"
+    doomed=()
+    for path in "${RESET_STATE[@]}"; do
+      if [ -e "$path" ] && [ "$(df -Pk "$path" | awk 'NR == 2 { print $1 }')" = "$volume" ]; then doomed+=("$path"); fi
+    done
+    freed_kb=0
+    # One call, so a file with two names counts once. The old release still writes, and a file may vanish meanwhile.
+    if [ "${#doomed[@]}" -gt 0 ]; then freed_kb="$(du -skc "${doomed[@]}" 2>/dev/null | awk 'END { print $1 + 0 }')" || true; fi
+    if [ "$((${free_kb:-0} + freed_kb))" -lt "$required_kb" ]; then
+      echo "[deploy] INSUFFICIENT_DISK_FREE place=$place available_kb=${free_kb:-0} freed_by_reset_kb=$freed_kb required_kb=$required_kb" >&2
+      return 1
+    fi
+  done
+}
+
 # The stack that serves is ended only after the next start is known to find its own ledger and enough free disk: a
 # rollout that would leave Custody refused at its claim, or the server refused at its disk check, stops here with every
-# process still running. A reset deletes that ledger and the stores that may be what fills the disk, so it is asked for
-# the space only after that.
+# process still running. A reset deletes that ledger and the stores that may be what fills the disk, so the space they
+# take counts as free.
 end_production_stack() {
-  local rdb_root="${XLN_RDB_ROOT:-${XLN_STATE_ROOT:-/var/lib/xln}/rdb}"
-  if [ "$RESET_PRODUCTION_MESH" != "1" ]; then
-    xln_require_free_disk deploy / "$rdb_root" "${XLN_JDB_ROOT:-${XLN_STATE_ROOT:-/var/lib/xln}/jdb}" || return 1
+  local rdb_root="${XLN_RDB_ROOT:-${XLN_STATE_ROOT:-/var/lib/xln}/rdb}" jdb_root="${XLN_JDB_ROOT:-${XLN_STATE_ROOT:-/var/lib/xln}/jdb}"
+  if [ "$RESET_PRODUCTION_MESH" = "1" ]; then
+    require_free_disk_after_reset "$rdb_root" "$jdb_root" || return 1
+  else
+    xln_require_free_disk deploy / "$rdb_root" "$jdb_root" || return 1
     prove_custody_identity || return 1
   fi
   end_production_services "$1"
@@ -1372,13 +1402,15 @@ run_local_deploy() {
         run_or_fail_deploy "PM2 still runs the primary chain" end_pm2_process anvil
         run_or_fail_deploy "PM2 still runs the secondary chain" end_pm2_process anvil2
         run_or_fail_deploy "another process holds a chain port" xln_wait_ports_released deploy 60 "${PRODUCTION_CHAIN_PORTS[@]}"
-        rm -rf "$XLN_RDB_ROOT/core/prod-main" "$XLN_RDB_ROOT/core/prod-mesh" "$XLN_RDB_ROOT/custody/prod" "$XLN_RDB_ROOT/custody-tmp" "$XLN_RDB_ROOT/watchtower/prod-main" "$XLN_RDB_ROOT/watchtower/push-main"
-        rm -f "$XLN_JDB_ROOT/anvil-state.json" "$XLN_JDB_ROOT/anvil2-state.json"
-        run_or_fail_deploy "the disk is too full to start again, even without the old stores" xln_require_free_disk deploy / "$XLN_RDB_ROOT" "$XLN_JDB_ROOT"
+        name_reset_state "$XLN_RDB_ROOT" "$XLN_JDB_ROOT"
+        rm -rf "${RESET_STATE[@]}"
         install -d -m 700 "$XLN_RDB_ROOT/core"
         rm -f "$XLN_RDB_ROOT/core/.mesh-reset-once" "$XLN_RDB_ROOT/core/.mesh-reset-once.claimed"
         install -m 600 /dev/null "$XLN_RDB_ROOT/core/.mesh-reset-once"
         run_or_fail_deploy "failed to create the chain keys" create_production_chain_mnemonic
+        # Asked again now that the space is really free. The new keys and the marker exist by now, so after a refusal here
+        # an ordinary rollout finishes this reset and never starts new chains with the keys of the old ones.
+        run_or_fail_deploy "the disk is too full to start again, even without the old stores" xln_require_free_disk deploy / "$XLN_RDB_ROOT" "$XLN_JDB_ROOT"
         start_production_anvil anvil scripts/operations/start-anvil.sh
         start_production_anvil anvil2 scripts/operations/start-anvil2.sh
       else
@@ -1490,7 +1522,7 @@ if [ -n "$REMOTE_HOST" ]; then
     exit 1
   fi
   # The checkout and the web files change before the host runs its own script; a full disk must refuse before that.
-  # A reset may be what frees the disk: see end_production_stack.
+  # A reset may be what frees the disk, so the host asks for it before it ends the stack: see end_production_stack.
   remote_disk_check=""
   if [ "$FRONTEND_ONLY" = "0" ] && [ "$RPC_PROXY_ONLY" = "0" ] && [ "$RESET_PRODUCTION_MESH" = "0" ]; then
     remote_disk_check="$(declare -f xln_require_free_disk)

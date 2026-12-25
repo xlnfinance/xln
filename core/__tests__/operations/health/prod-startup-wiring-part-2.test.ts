@@ -470,9 +470,8 @@ describe('production startup wiring', () => {
     expect(deploy).not.toContain('migrate_production_path');
     expect(deploy).not.toContain('.checkout-state-migrated');
     expect(deploy).toContain('chmod -R go-rwx "$XLN_STATE_ROOT"');
-    expect(deploy).toContain('rm -rf "$XLN_RDB_ROOT/core/prod-main"');
-    expect(deploy).toContain('"$XLN_RDB_ROOT/watchtower/prod-main"');
-    expect(deploy).toContain('"$XLN_RDB_ROOT/watchtower/push-main"');
+    expect(deploy).toContain('name_reset_state "$XLN_RDB_ROOT" "$XLN_JDB_ROOT"\n        rm -rf "${RESET_STATE[@]}"');
+    for (const store of ['core/prod-main', 'watchtower/prod-main', 'watchtower/push-main']) expect(deploy).toContain(`"$rdb_root/${store}"`);
     expect(deploy).not.toContain('-- --reset');
     expect(deploy).toContain('--kill-timeout 60000 --restart-delay 2000');
     const startAnvil = deploy.slice(
@@ -1644,13 +1643,13 @@ describe('production startup wiring', () => {
   test('fresh deploy stops runtime processes before deleting runtime state', () => {
     const deploy = readPlatformDeploy();
     const stopIndex = deploy.indexOf('end_production_stack 60');
-    const deleteIndex = deploy.indexOf('rm -rf "$XLN_RDB_ROOT/core/prod-main"');
+    const deleteIndex = deploy.indexOf('rm -rf "${RESET_STATE[@]}"');
     expect(stopIndex).toBeGreaterThan(0);
     expect(deleteIndex).toBeGreaterThan(0);
     expect(stopIndex).toBeLessThan(deleteIndex);
     // A running chain writes its state every minute and would restore what was just deleted.
     const reset = deploy.slice(deploy.indexOf('resetting production anvil + runtime'));
-    const order = ['end_pm2_process anvil2', 'xln_wait_ports_released deploy 60 "${PRODUCTION_CHAIN_PORTS[@]}"', 'anvil2-state.json"', 'create_production_chain_mnemonic', 'start_production_anvil anvil2']
+    const order = ['end_pm2_process anvil2', 'xln_wait_ports_released deploy 60 "${PRODUCTION_CHAIN_PORTS[@]}"', 'rm -rf "${RESET_STATE[@]}"', 'create_production_chain_mnemonic', 'start_production_anvil anvil2']
       .map(step => reset.indexOf(step));
     expect(order).toEqual([...order].sort((left, right) => left - right));
     expect(order[0]).toBeGreaterThan(0);

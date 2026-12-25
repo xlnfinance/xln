@@ -417,7 +417,8 @@ test('I1: a rollout whose seed files do not make the entity the ledger holds sto
     }
     return { rdb, ledgerPath };
   };
-  const functions = deployFunctions('prove_custody_identity', 'end_pm2_process', 'end_production_services', 'end_production_stack');
+  const functions = deployFunctions('prove_custody_identity', 'end_pm2_process', 'end_production_services', 'name_reset_state',
+    'require_free_disk_after_reset', 'end_production_stack');
   const rollout = (rdb: string, reset = '0') => {
     writeFileSync(calls, '');
     // Traced, so the proof covers what xtrace would print as well as the messages.
@@ -475,10 +476,15 @@ test('a rollout asks for the disk space of the next start before the host change
   stub(dir, 'pm2', 'echo "$*" >> "$CALLS"\nif [ "$1" = jlist ]; then echo "[]"; fi');
   // The store volume is the short one; the system volume has space.
   stub(dir, 'df', 'echo Filesystem; echo "$*" | grep -q "$XLN_RDB_ROOT" && echo "/dev/b 9 9 $STORE_FREE 9% /b"; echo "/dev/a 9 9 9999999 9% /"');
-  const functions = deployFunctions('prove_custody_identity', 'end_pm2_process', 'end_production_services', 'end_production_stack');
+  // The mesh stores take 3 GiB and the watchtower 1 GiB. The chain states lie on the other volume and free nothing here.
+  stub(dir, 'du', 'total=0; for path in "$@"; do case "$path" in */prod-mesh) total=$((total + 3145728)) ;; */push-main) total=$((total + 1048576)) ;; *.json) total=$((total + 9999999)) ;; esac; done; echo "$total total"');
+  for (const store of ['rdb/core/prod-mesh', 'rdb/watchtower/push-main', 'jdb']) mkdirSync(join(dir, store), { recursive: true });
+  writeFileSync(join(dir, 'jdb/anvil-state.json'), '{}');
+  const functions = deployFunctions('prove_custody_identity', 'end_pm2_process', 'end_production_services', 'name_reset_state',
+    'require_free_disk_after_reset', 'end_production_stack');
   const end = (free: number, reset = '0') => startLibrary('source "$FUNCTIONS"; PRODUCTION_SERVICE_PORTS=(1); end_production_stack 30', {
     FUNCTIONS: functions, CALLS: calls, PATH: `${dir}:${process.env['PATH']}`, XLN_START_BUN: process.execPath,
-    XLN_RDB_ROOT: join(dir, 'rdb'), RESET_PRODUCTION_MESH: reset, STORE_FREE: String(free),
+    XLN_RDB_ROOT: join(dir, 'rdb'), XLN_JDB_ROOT: join(dir, 'jdb'), RESET_PRODUCTION_MESH: reset, STORE_FREE: String(free),
   });
   const low = end(5 * 1024 * 1024 - 1);
   expect(low.code).not.toBe(0);
@@ -487,15 +493,15 @@ test('a rollout asks for the disk space of the next start before the host change
   const enough = end(5 * 1024 * 1024);
   expect(enough.code, enough.stderr).toBe(0);
   expect(readFileSync(calls, 'utf8')).toStartWith('delete xln-server\n');
-  // The stores that a reset deletes can be what fills the disk, so it is asked after that and before it starts anything.
+  // The stores that a reset deletes can be what fills the disk: their space counts, and nothing ends when it is not enough.
   writeFileSync(calls, '');
-  const reset = end(1, '1');
+  const short = end(1024 * 1024 - 1, '1');
+  expect(short.code).not.toBe(0);
+  expect(short.stderr).toContain('available_kb=1048575 freed_by_reset_kb=4194304 required_kb=5242880');
+  expect(readFileSync(calls, 'utf8')).toBe('');
+  const reset = end(1024 * 1024, '1');
   expect(reset.code, reset.stderr).toBe(0);
   expect(readFileSync(calls, 'utf8')).toStartWith('delete xln-server\n');
-  const resetSteps = ['"$XLN_RDB_ROOT/watchtower/push-main"', 'xln_require_free_disk deploy / "$XLN_RDB_ROOT" "$XLN_JDB_ROOT"', '"failed to create the chain keys"']
-    .map(step => deploy.indexOf(step));
-  expect(resetSteps[0]).toBeGreaterThan(0);
-  expect(resetSteps).toEqual([...resetSteps].sort((left, right) => left - right));
 
   // Web files and the checkout change before the host runs its own script, so the first question comes earlier.
   for (const [name, asks] of [['deploy:prod', true], ['deploy:prod:runtime', true], ['deploy:prod:reset-mesh', false], ['deploy:prod:frontend', false]] as const) {
@@ -504,6 +510,32 @@ test('a rollout asks for the disk space of the next start before the host change
     expect(question > 0, name).toBe(asks);
     expect(question, name).toBeLessThan(host.indexOf('git fetch --no-tags origin main'));
   }
+}, 30_000);
+
+test('a reset that finds the disk full after the deletion leaves new chain keys and the reset marker to the next rollout', () => {
+  const dir = tempDir();
+  const rdb = join(dir, 'rdb');
+  const jdb = join(dir, 'jdb');
+  const keys = join(rdb, 'secrets/chain.mnemonic');
+  for (const path of ['rdb/core/prod-mesh/h1', 'rdb/secrets', 'rdb/hub-evidence', 'jdb']) mkdirSync(join(dir, path), { recursive: true });
+  writeFileSync(keys, 'old keys\n');
+  writeFileSync(join(jdb, 'anvil-state.json'), '{}');
+  stub(dir, 'df', 'echo Filesystem; echo "/dev/a 9 9 1 9% /"');
+  stub(dir, 'pm2', 'if [ "$1" = jlist ]; then echo "[]"; else echo "$*" >> "$CALLS"; fi');
+  writeFileSync(join(dir, 'calls'), '');
+  // The steps of the reset as the rollout runs them, from the end of the services to the end of its branch.
+  const steps = /echo "\[deploy\] resetting production anvil[^\n]*\n([\s\S]*?)\n      else\n/.exec(deploy)![1]!;
+  const result = startLibrary(`source "$FUNCTIONS"; fail_deploy_with_debug() { echo "$1" >&2; exit 1; }; PRODUCTION_CHAIN_PORTS=(1)\n${steps}`, {
+    FUNCTIONS: deployFunctions('run_or_fail_deploy', 'end_pm2_process', 'create_production_chain_mnemonic', 'start_production_anvil',
+      ...(deploy.includes('name_reset_state()') ? ['name_reset_state'] : [])),
+    CALLS: join(dir, 'calls'), PATH: `${dir}:${process.env['PATH']}`, XLN_RDB_ROOT: rdb, XLN_JDB_ROOT: jdb, XLN_CHAIN_MNEMONIC_FILE: keys,
+  });
+  expect(result.code).not.toBe(0);
+  expect(result.stderr).toContain('the disk is too full to start again, even without the old stores');
+  expect(readFileSync(join(dir, 'calls'), 'utf8')).not.toContain('start ');
+  expect(['rdb/core/prod-mesh', 'jdb/anvil-state.json', 'rdb/hub-evidence'].map(path => existsSync(join(dir, path)))).toEqual([false, false, true]);
+  expect(readFileSync(keys, 'utf8')).not.toBe('old keys\n');
+  expect(existsSync(join(rdb, 'core/.mesh-reset-once'))).toBe(true);
 }, 30_000);
 
 test('a healthy testnet rollout keeps the files and the closed state of two releases and touches nothing it did not record', () => {
