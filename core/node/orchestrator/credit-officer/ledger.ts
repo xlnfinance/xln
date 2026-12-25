@@ -10,6 +10,8 @@ export type CreditReservation = {
   facilityUsd: bigint;
   /** The day's sum that the decision was made with. */
   spentUsd: bigint;
+  /** Global per-Hub day sum that the decision was made with (W1-35 F1). */
+  hubSpentUsd?: bigint;
 };
 
 /** Officer-owned reservations are not financial state. Persist BEFORE sending:
@@ -57,6 +59,14 @@ export class CreditLedger {
       .all(r.hubEntityId, r.borrowerEntityId, r.day);
     return rows.reduce((sum, row) => sum + BigInt(row.usd), 0n);
   }
+  hubSpent(r: CreditRequest): bigint {
+    const rows = this.db
+      .query<{ usd: string }, [string, string]>(
+        'SELECT usd FROM decisions WHERE hub=? AND day=? AND reserved=1',
+      )
+      .all(r.hubEntityId, r.day);
+    return rows.reduce((sum, row) => sum + BigInt(row.usd), 0n);
+  }
   /** The largest facility reserved this day per asset and term. The bank may not have committed the last one yet. */
   facilities(r: CreditRequest): Map<string, bigint> {
     const rows = this.db
@@ -79,7 +89,10 @@ export class CreditLedger {
           .get(r.hubEntityId, r.borrowerEntityId, r.day, r.nonce);
         if (prior) throw new Error('PROOF_REUSED');
         // Another process reserved since the decision was made, so its limits no longer hold.
-        if (decision.approved && this.spent(r) !== decision.spentUsd) throw new Error('OFFICER_BUSY');
+        if (decision.approved && (
+          this.spent(r) !== decision.spentUsd ||
+          (decision.hubSpentUsd !== undefined && this.hubSpent(r) !== decision.hubSpentUsd)
+        )) throw new Error('OFFICER_BUSY');
         this.db
           .query(
             'INSERT INTO decisions(hub,borrower,day,nonce,usd,facility,facilityUsd,reserved,evidence) VALUES(?,?,?,?,?,?,?,?,?)',

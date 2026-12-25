@@ -75,10 +75,11 @@ export class CreditOfficer {
     const commandSequence = adapter.nextCommandSequence;
     if (!adapter.commandReady || commandSequence === null) throw new Error('HUB_COMMAND_UNAVAILABLE');
     const { spentUsd } = evidence;
-    const score = scoreCredit(request, evidence.facts, spentUsd);
-    const audit = { request, now: decidedAt, ...evidence, score };
+    const hubSpentUsd = this.ledger.hubSpent(request);
+    const score = scoreCredit(request, evidence.facts, spentUsd, hubSpentUsd);
+    const audit = { request, now: decidedAt, ...evidence, hubSpentUsd, score };
     const facilityUsd = creditUsd(request.tokenId, evidence.maxPrincipal);
-    this.ledger.record(request, { approved: score.approved, usd, facilityUsd, spentUsd }, audit);
+    this.ledger.record(request, { approved: score.approved, usd, facilityUsd, spentUsd, hubSpentUsd }, audit);
     this.ledger.audit({ creditOfficer: 'decision', ...audit });
     if (!score.approved) return { success: true, approved: false, reason: score.reason };
     const expiresAt = Math.min(evidence.terms.expiresAt, Date.parse(`${request.day}T00:00:00Z`) + 86_400_000);
