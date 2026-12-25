@@ -209,6 +209,43 @@ fn read_receipt(rpc: &impl JsonRpc, tx_hash: &str) -> Result<RpcReceipt, JWatche
 
 type Index = BTreeMap<u64, Vec<RpcLog>>;
 
+fn voted_index(
+    rpc: &impl JsonRpc,
+    config: &JWatcherConfig,
+    from: u64,
+    to: u64,
+    tip: &RpcBlock,
+) -> Result<Index, JWatcherError> {
+    let Some((peers, min)) = rpc.log_quorum() else {
+        return event_index(rpc, config, from, to);
+    };
+    let peer_vote = |url: &String| {
+        let peer = super::HttpJsonRpc::new(url.clone())?;
+        assert_chain_id(&peer, config.chain_id)?;
+        super::receipt::assert_same_block(tip, &read_block(&peer, to)?)?;
+        event_index(&peer, config, from, to)
+    };
+    let mut groups = BTreeMap::new();
+    let primary = std::iter::once(event_index(rpc, config, from, to));
+    for vote in primary.chain(peers.iter().map(peer_vote)).flatten() {
+        let keys = vote
+            .values()
+            .flatten()
+            .map(super::tron::log_key)
+            .collect::<Result<Vec<_>, _>>();
+        if let Ok(mut keys) = keys {
+            keys.sort();
+            let (_, count) = groups.entry(keys).or_insert((vote, 0_usize));
+            *count += 1;
+        }
+    }
+    let mut winners = groups.into_values().filter(|(_, count)| *count >= min);
+    match (winners.next(), winners.next()) {
+        (Some((vote, _)), None) => Ok(vote),
+        _ => Err(JWatcherError::Rpc("LOG_QUORUM_UNAVAILABLE".into())),
+    }
+}
+
 fn event_index(
     rpc: &impl JsonRpc,
     config: &JWatcherConfig,
@@ -317,7 +354,7 @@ fn read_and_authenticate_range(
     let index = if rpc.tron_rpc_attested() {
         None
     } else {
-        Some(event_index(rpc, config, from, to)?)
+        Some(voted_index(rpc, config, from, to, &fence)?)
     };
     let heights = match &index {
         None => (anchor..=to).collect::<BTreeSet<_>>(),
