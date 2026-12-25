@@ -3,21 +3,21 @@ import { requireAdapter } from '../runtime/adapter';
 import { formatExactMoney, formatMoney } from '../runtime/format';
 import { getTokenMeta } from '../runtime/token-meta';
 import { walletMovements } from '../runtime/financial/movement-projection';
-import { USER_ACTIVITY_TYPES } from '../runtime/financial/movements';
+import { USER_ACTIVITY_TYPES, wholeFrames } from '../runtime/financial/movements';
 import type { WalletView } from '../runtime/views';
 
-type Page = { events: RuntimeActivityEvent[]; nextBeforeHeight: number | null; availability: 'complete' | 'partial' };
+type Page = { events: RuntimeActivityEvent[]; nextBeforeHeight: number | null; availability: 'complete' | 'partial'; limit: number };
 /** History is read on demand with the canonical cursor, never scanned during settlement. */
 export async function walletHistory(wallet: WalletView, before: unknown) {
   if (before !== null && (!Number.isSafeInteger(before) || Number(before) <= 0))
     throw new Error('Invalid history cursor.');
-  const page = await requireAdapter().read<Page>('activity', {
+  const page = wholeFrames(await requireAdapter().read<Page>('activity', {
     entityId: wallet.entityId,
     types: USER_ACTIVITY_TYPES,
     limit: 200,
     scanLimit: 1000,
     ...(before === null ? {} : { beforeHeight: Number(before) }),
-  });
+  }));
   return {
     nextBeforeHeight: page.nextBeforeHeight,
     availability: page.availability,

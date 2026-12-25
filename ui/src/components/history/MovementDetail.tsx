@@ -6,6 +6,7 @@ import { getTokenMeta } from '../../runtime/token-meta';
 import { useApp } from '../../runtime/store';
 import { stateClass, stateWord, useMovementAmount } from './ActivityRow';
 import type { Movement } from '../../runtime/financial/movements';
+import type { BatchRow } from '../../runtime/financial/batches';
 import { Identicon } from '../Identicon';
 
 const feeLine = ({ fee, kind, direction, events }: Movement): string | null => {
@@ -51,6 +52,22 @@ function ProofRows({ movement }: { movement: Movement }) {
 	);
 }
 
+/** What a batch did, one line for each thing, and where the network keeps it. */
+function BatchRows({ batch }: Pick<BatchRow, 'batch'>) {
+	const rows = [['Network', batch.network], ['Block', batch.block?.toLocaleString('en-US')], ['Number', batch.nonce === null ? undefined : String(batch.nonce)]] as const;
+	return (
+		<>
+			{batch.lines.length > 0 ? (
+				<div className="kv stack">
+					<span className="k">Inside</span>
+					<ul className="v batch-inside" data-testid="batch-inside">{batch.lines.map((line, index) => <li key={index}>{line}</li>)}</ul>
+				</div>
+			) : null}
+			{rows.map(([label, value]) => (value ? <div className="kv" key={label}><span className="k">{label}</span><span className="v num">{value}</span></div> : null))}
+		</>
+	);
+}
+
 function copyText(movement: Movement, party: string, amount: string | null, fee: string | null): void {
 	const lines = [
 		`${movement.title}${party ? ` ${party}` : ''}${amount ? ` · ${amount}` : ''}`,
@@ -67,12 +84,13 @@ function copyText(movement: Movement, party: string, amount: string | null, fee:
 	void navigator.clipboard?.writeText(lines.join('\n'));
 }
 
-export function MovementDetail({ movement, names, entityId }: { movement: Movement; names: Map<string, string>; entityId: string }) {
+export function MovementDetail({ movement, names, entityId }: { movement: Movement | BatchRow; names: Map<string, string>; entityId: string }) {
 	const proMode = useApp(s => s.proMode);
 	const orderId = movement.events.find(event => event.type === 'cross_swap' && event.orderId)?.orderId;
 	const amount = useMovementAmount(movement, true);
 	const party = movementParty(movement, names);
-	const fee = feeLine(movement);
+	const batch = 'batch' in movement ? movement.batch : null;
+	const fee = batch ? 'Not recorded' : feeLine(movement);
 	return (
 		<div data-testid="activity-receipt" data-movement-id={movement.id}>
 			{orderId && <CurrentCrossOrder key={`${entityId}:${orderId}`} entityId={entityId} orderId={orderId} />}
@@ -90,6 +108,7 @@ export function MovementDetail({ movement, names, entityId }: { movement: Moveme
 						<span className="v" style={{ fontWeight: 400, overflowWrap: 'anywhere' }} data-testid="movement-reason">{movement.detail}</span>
 					</div>
 				) : null}
+				{batch ? <BatchRows batch={batch} /> : null}
 				{movement.counterpartyId ? (
 					<div className="kv">
 						<span className="k">{partyLabel(movement)}</span>
@@ -110,7 +129,7 @@ export function MovementDetail({ movement, names, entityId }: { movement: Moveme
 						<span className="v"><Identicon id={movement.viaId} size="line" /> {displayEntityName(names, movement.viaId)}</span>
 					</div>
 				) : null}
-				{movement.note ? (
+				{movement.note && !batch ? (
 					<div className="kv">
 						<span className="k">Note</span>
 						<span className="v" style={{ fontWeight: 400, overflowWrap: 'anywhere' }}>{movement.note}</span>

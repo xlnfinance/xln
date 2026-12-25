@@ -55,6 +55,7 @@ export function ActivityRow({
   names,
   selected,
   byDay = false,
+  testId = 'activity-row',
   onClick,
 }: {
   movement: Movement;
@@ -62,6 +63,7 @@ export function ActivityRow({
   selected?: boolean;
   /** The day stands above the row, so the row itself says only the hour. */
   byDay?: boolean;
+  testId?: string;
   onClick: () => void;
 }) {
   const amount = useMovementAmount(movement);
@@ -78,7 +80,7 @@ export function ActivityRow({
     movement.fee ? (movement.fee.amount === 0n ? 'no fee' : `fee ${feeText(movement.fee.tokenId, movement.fee.amount)}`) : '',
   ].filter(Boolean).join(' · ');
   return (
-    <div className={selected ? 'row sel' : 'row'} data-testid="activity-row">
+    <div className={selected ? 'row sel' : 'row'} data-testid={testId}>
       <button type="button" className="rt" onClick={onClick}>
         <span className={`ev-ic ${cls}`}>
           <Icon name={icon} size={15} />

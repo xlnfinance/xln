@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import type { RuntimeAdapterReadQuery, RuntimeActivityEvent } from '@xln/core/node/api/public/runtime-module';
+import type { RuntimeAdapterActivityPage } from '@xln/core/node/api/runtime-adapter/types';
 import { useAdapterRead } from '../hooks';
 
 /** Record types read for this wallet; `movement.technical` separates money from protocol records. */
@@ -10,13 +11,20 @@ export type { Movement } from './movement-projection';
 import { walletMovements, type Movement } from './movement-projection';
 import { useDirectTransfers, withDirectTransfers } from './direct-transfers';
 
-type ActivityPage = {
-	events?: RuntimeActivityEvent[];
-	latestHeight?: number;
-	nextBeforeHeight?: number | null;
-	availability?: 'complete' | 'partial';
-	unavailableThroughHeight?: number;
-};
+type ActivityPage = RuntimeAdapterActivityPage & { availability: 'complete' | 'partial'; unavailableThroughHeight: number };
+type Cursored = { events: RuntimeActivityEvent[]; limit: number; nextBeforeHeight: number | null };
+
+/**
+ * A full page can end in the middle of a frame, and the next page starts below that frame, so the rest of it would be
+ * in neither. The cut frame goes to the next page whole.
+ */
+export function wholeFrames<T extends Cursored>(page: T): T {
+	const cut = page.events.at(-1)?.height;
+	if (cut === undefined || page.events.length < page.limit) return page;
+	const events = page.events.filter(event => event.height > cut);
+	// One frame alone fills the page, so there is nothing to keep back.
+	return events.length === 0 ? page : { ...page, events, nextBeforeHeight: cut };
+}
 
 export function useMovements(
 	entityId: string | null,
@@ -36,23 +44,24 @@ export function useMovements(
 } {
 	const query = useMemo(() => ({ ...filters, limit, types: [...types], ...(entityId ? { entityId } : {}) }), [entityId, limit, types, filters]);
 	const page = useAdapterRead<ActivityPage>(entityId ? 'activity' : null, query);
+	const data = useMemo(() => page.data && wholeFrames(page.data), [page.data]);
 	const accountsKey = accountIds.join(',');
 	const recorded = useMemo(
-		() => walletMovements(page.data?.events ?? [], entityId, accountsKey ? accountsKey.split(',') : []),
-		[page.data, entityId, accountsKey],
+		() => walletMovements(data?.events ?? [], entityId, accountsKey ? accountsKey.split(',') : []),
+		[data, entityId, accountsKey],
 	);
 	const direct = useDirectTransfers(types.includes('j_batch') ? entityId : null);
 	const movements = useMemo(
-		() => (page.data ? withDirectTransfers(recorded, direct, query, page.data.nextBeforeHeight ?? null) : recorded),
-		[page.data, recorded, direct, query],
+		() => (data ? withDirectTransfers(recorded, direct, query, data.nextBeforeHeight) : recorded),
+		[data, recorded, direct, query],
 	);
 	return {
 		movements,
 		loading: page.loading,
 		error: page.error,
 		refresh: page.refresh,
-		nextBeforeHeight: page.data?.nextBeforeHeight ?? null,
-		unavailableThroughHeight: page.data?.unavailableThroughHeight ?? 0,
-		partial: page.data?.availability === 'partial',
+		nextBeforeHeight: data?.nextBeforeHeight ?? null,
+		unavailableThroughHeight: data?.unavailableThroughHeight ?? 0,
+		partial: data?.availability === 'partial',
 	};
 }

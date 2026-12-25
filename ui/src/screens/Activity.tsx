@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { ActivityRow } from '../components/history/ActivityRow';
 import { HistoryError } from '../components/history/HistoryError';
+import { OnChain, useChainHistory } from '../components/history/OnChain';
 import { MovementDetail } from '../components/history/MovementDetail';
 import { SwapHistory } from '../components/history/SwapHistory';
 import { exportCsv } from '../components/history/export';
@@ -60,15 +61,16 @@ function EntityActivity({ entityId }: { entityId: string | null }) {
 
   const now = new Date();
   const today = now.toDateString();
+  const time = useMemo(() => timeRange(filters, new Date(today)), [filters.time, filters.from, filters.until, today]);
   const query = useMemo(() => {
     const beforeHeight = cursors.at(-1) ?? null;
     return {
       ...(beforeHeight !== null ? { beforeHeight } : {}),
       ...(filters.q ? { q: filters.q } : {}),
-      ...timeRange(filters, new Date(today)),
+      ...time,
       scanLimit: 1000,
     };
-  }, [cursors, filters, today]);
+  }, [cursors, filters.q, time]);
   // A link with Technical in it opens the same list in Simple; the choice itself belongs to Pro.
   const kinds = proMode || filters.kind === 'technical' ? KINDS : KINDS.filter(kind => !kind.technical);
   const orders = filters.kind === 'orders';
@@ -84,7 +86,9 @@ function EntityActivity({ entityId }: { entityId: string | null }) {
     media.addEventListener('change', changed);
     return () => media.removeEventListener('change', changed);
   }, []);
-  const opened = orders ? undefined : movements.find(movement => movement.id === selectedId);
+  const chain = useChainHistory(orders ? null : entityId, wallet, accountIds, filters, time);
+  const [side, setSide] = useState<'accounts' | 'chain'>('accounts');
+  const opened = orders ? undefined : movements.find(movement => movement.id === selectedId) ?? chain.rows.find(row => row.id === selectedId);
   const receipt = opened && entityId ? <MovementDetail movement={opened} names={wallet.names} entityId={entityId} /> : null;
 
   // What came in and what went out, for whoever closes the till. With Time on Today it is the day.
@@ -95,6 +99,7 @@ function EntityActivity({ entityId }: { entityId: string | null }) {
   }, [movements]);
   const filtered = writeFilters(filters).size > 0;
   const paged = more || cursors.length > 1;
+  const onChain = <OnChain history={chain} names={wallet.names} selectedId={opened?.id ?? null} filtered={filtered} onOpen={setSelectedId} />;
 
   return (
     <div className="screen fade-in activity-page">
@@ -150,8 +155,14 @@ function EntityActivity({ entityId }: { entityId: string | null }) {
       </div>
       {orders && entityId ? <SwapHistory key={entityId} entityId={entityId} accountIds={accountIds} names={wallet.names} /> : null}
       {orders ? null : (
-        <div className={receipt && desktop ? 'two-col activity' : undefined}>
-          <div>
+        <div className={desktop ? 'two-col activity' : undefined}>
+          {desktop ? null : (
+            <div className="segc" role="group" aria-label="Which history">
+              <button type="button" aria-pressed={side === 'accounts'} onClick={() => setSide('accounts')} data-testid="activity-side-accounts">Accounts</button>
+              <button type="button" aria-pressed={side === 'chain'} onClick={() => setSide('chain')} data-testid="activity-side-chain">On-chain</button>
+            </div>
+          )}
+          {!desktop && side === 'chain' ? onChain : <div>
             {cursors.length > 1 && (
               <button type="button" className="btn" onClick={() => setCursors(value => value.slice(0, -1))}>Newer records</button>
             )}
@@ -189,13 +200,13 @@ function EntityActivity({ entityId }: { entityId: string | null }) {
               </button>
             )}
             {error && <HistoryError message={error} retry={refresh} />}
-          </div>
-          {receipt && desktop ? (
+          </div>}
+          {desktop ? (
             <div className="aside">
-              <div className="card activity-receipt">
+              {receipt ? <div className="card activity-receipt">
                 <button type="button" className="icon-btn" aria-label="Close the receipt" onClick={() => setSelectedId(null)}><Icon name="close" size={16} /></button>
                 {receipt}
-              </div>
+              </div> : onChain}
             </div>
           ) : null}
         </div>

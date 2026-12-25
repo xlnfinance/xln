@@ -50,3 +50,42 @@ test('a receipt is on the screen only when the person opened it, and then the gu
 	expect(await receiptFound(false)).toBe(false);
 	expect(await receiptFound(false, 'latest')).toBe(true);
 });
+
+test('the on-chain history stands beside the movements, and on a phone a switch leads to it', async () => {
+	const { useApp } = await import('../runtime/store');
+	const views = await import('../runtime/views');
+	const movements = await import('../runtime/financial/movements');
+	const { ActivityScreen } = await import('./Activity');
+	const processed = {
+		...movement('processed'), kind: 'onchain', technical: true, txHash: `0x${'ab'.repeat(32)}`, counterpartyId: null,
+		events: [{ rawType: 'HankoBatchProcessed', subtitle: 'system/info, J#77', status: 'recorded' }],
+	} as unknown as Movement;
+	const before = g['window'];
+	Object.assign(useApp.getInitialState(), { activeEntityId: owner });
+	const spies = [
+		spyOn(views, 'useWallet').mockReturnValue(wallet()),
+		spyOn(movements, 'useMovements').mockReturnValue({
+			movements: [movement('latest'), processed], loading: false, error: null, refresh: () => {},
+			nextBeforeHeight: null, unavailableThroughHeight: 0, partial: false,
+		}),
+	];
+	const html = (wide: boolean): string => {
+		g['window'] = { matchMedia: () => ({ matches: wide }) };
+		return renderToStaticMarkup(<MemoryRouter initialEntries={['/activity']}><ActivityScreen /></MemoryRouter>);
+	};
+	try {
+		const wide = html(true);
+		expect(wide.match(/data-testid="activity-row"/g)).toHaveLength(1);
+		expect(wide.match(/data-testid="onchain-row"/g)).toHaveLength(1);
+		expect(wide).toContain('Testnet · block 77');
+		expect(wide).not.toContain('activity-side-chain');
+		const phone = html(false);
+		expect(phone).toContain('activity-side-chain');
+		expect(phone).not.toContain('onchain-row');
+	} finally {
+		for (const spy of spies) spy.mockRestore();
+		Object.assign(useApp.getInitialState(), { activeEntityId: null });
+		if (before === undefined) delete g['window'];
+		else g['window'] = before;
+	}
+});
