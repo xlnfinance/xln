@@ -13,6 +13,14 @@ import type { RuntimeReplica } from '../../../runtime/types';
 export function beginWatcherStartup(env: RuntimeReplica): void {
   setRuntimeDeliveryReady(env, false);
   const nonce = process.env['XLN_STARTUP_HOLD'];
+  const funding = process.env['XLN_FUNDING_HOLD'];
+  if (funding !== undefined) {
+    if (nonce !== undefined || !/^[0-9a-f]{64}$/.test(funding) || !process.send || !env.runtimeId)
+      throw new Error('FUNDING_HOLD_REQUIRES_SUPERVISOR');
+    if (!env.infrastructure?.hostedWalletSignerId && env.state.eReplicas.size)
+      throw new Error('FUNDING_HOLD_REQUIRES_NEW_OPERATOR');
+    return;
+  }
   if (nonce === undefined) return;
   if (!/^[0-9a-f]{64}$/.test(nonce) || !process.send || !env.runtimeId || !env.state.eReplicas.size) {
     throw new Error('STARTUP_HOLD_REQUIRES_SUPERVISED_RESTORE');
@@ -71,8 +79,19 @@ async function inspectStartup(env: RuntimeReplica, sample: Sample) {
 export async function drainStartupWatchers(...args: Parameters<typeof drainJWatcherBacklog>) {
   const [env, , stop] = args;
   const state = env.infrastructure;
+  const funding = process.env['XLN_FUNDING_HOLD'];
+  if (funding) {
+    // Bootstrap imports and first wallet anchors must commit under the original
+    // catch-up fence. Never open delivery between that drain and funding.
+    if (!state || state.entityInputsReady !== false || !env.state.eReplicas.size)
+      throw new Error('FUNDING_HOLD_BOOTSTRAP_MISSING');
+    await drainJWatcherBacklog(...args);
+    if (stop?.aborted) return [];
+    state.supervisedObservation = true;
+    console.log('FUNDING_OBSERVATION_READY');
+  }
   if (!state?.supervisedObservation) return drainJWatcherBacklog(...args);
-  const expected = 'resume:' + env.runtimeId + ':' + process.env['XLN_STARTUP_HOLD'];
+  const expected = 'resume:' + env.runtimeId + ':' + (funding ?? process.env['XLN_STARTUP_HOLD']);
   let released = false;
   let sampling = false;
   let covered = false;

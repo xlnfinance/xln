@@ -141,7 +141,6 @@ const requireGasBacking = (terms: HostedJourneyTerms, { sourceState, targetGas, 
 const requireGasScope = (bound: HostedJourneyTerms, live: JourneyEconomics) => {
   const { sourceGas, targetGas, coverGas } = live;
   if (
-    Date.now() >= bound.expiresAt ||
     !gasWithinBound(sourceGas, bound.sourceGas) ||
     !gasWithinBound(targetGas, bound.targetGas) ||
     !gasWithinBound(coverGas, bound.coverGas) ||
@@ -149,6 +148,7 @@ const requireGasScope = (bound: HostedJourneyTerms, live: JourneyEconomics) => {
   )
     holdJourney('HOSTED_JOURNEY_QUOTE_OR_TARIFF_CHANGED');
   requireGasBacking(bound, live);
+  if (Date.now() >= bound.expiresAt) holdJourney('HOSTED_JOURNEY_AUTHORITY_EXPIRED');
 };
 
 export const createHostedJourney = (operator: HostedJourneyOperator, wallet: string, runId: string) => {

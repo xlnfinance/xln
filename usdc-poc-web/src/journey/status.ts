@@ -41,8 +41,14 @@ type HostedProgress = {
 
 export type JourneyProgress = Omit<HostedProgress, 'targets'> & { targets: Targets };
 
-export async function readJourneyProgress(session: HostedSession, signal?: AbortSignal): Promise<JourneyProgress> {
-  const view = await hosted<HostedProgress>('journey/status', {}, signal);
+type Preparing = { runId: string; runtimeId: string; status: 'preparing-market' };
+export async function readJourneyProgress(session: HostedSession, signal?: AbortSignal): Promise<JourneyProgress | Preparing> {
+  const view = await hosted<HostedProgress | Preparing>('journey/status', {}, signal);
+  if ('status' in view) {
+    if (view.status !== 'preparing-market' || view.runId !== session.runId || view.runtimeId !== session.runtimeId)
+      throw new Error('Unexpected hosted market status.');
+    return view;
+  }
   if (
     view.runId !== session.runId ||
     view.runtimeId !== session.runtimeId ||

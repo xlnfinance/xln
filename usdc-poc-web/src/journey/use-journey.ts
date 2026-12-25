@@ -11,7 +11,7 @@ import {
 } from './cross-j';
 import type { CrossDraft } from './cross-j';
 import { CrossJRouteExpired } from './signing/cross-j-deadline';
-import { HostedError } from '../hosted';
+import { HostedError, sessionRequired } from '../hosted';
 import type { HostedSession } from '../hosted';
 import { authorizeJourney, readOffer, verifyJourneyWire } from './terms';
 import type { Offer, Targets } from './terms';
@@ -29,6 +29,7 @@ const openingDraft = (draft: CrossDraft | null | void) =>
   Boolean(draft && (draft.kind === 'commands' || draft.expiresAt !== null));
 
 export function useJourney(session: HostedSession | null, wallet: Wallet | null, busy: boolean) {
+  const [waiting, setWaiting] = useState<HostedSession | null>(null);
   const [progress, setProgress] = useState<JourneyProgress | null>(null);
   const lastProgress = useRef<JourneyProgress | null>(null);
   const [offer, setOffer] = useState<Offer | null>(null);
@@ -56,7 +57,8 @@ export function useJourney(session: HostedSession | null, wallet: Wallet | null,
     busy,
     setOffer,
   );
-  const visibleError = statusError ?? r2cRequest?.error;
+  const failure = statusError ?? r2cRequest?.error;
+  const visibleError = sessionRequired(failure) ? null : failure;
   const signingOpening = openingDraft(crossDraft);
 
   useEffect(() => {
@@ -68,7 +70,10 @@ export function useJourney(session: HostedSession | null, wallet: Wallet | null,
       try {
         const snapshot = await readJourneyProgress(activeSession, controller.signal);
         if (!controller.signal.aborted) {
-          applyProgress(snapshot);
+          if ('status' in snapshot) {
+            if (lastProgress.current?.runId === activeSession.runId) throw new Error('Hosted market is no longer ready.');
+            setWaiting(activeSession);
+          } else applyProgress(snapshot);
         }
       } catch (reason) {
         if (!controller.signal.aborted) {
@@ -94,6 +99,7 @@ export function useJourney(session: HostedSession | null, wallet: Wallet | null,
     assertProgressOrder(lastProgress.current, next);
     lastProgress.current = next;
     if (next.cross.accountPairExpired) setCrossDraft(null);
+    setWaiting(null);
     setProgress(next);
     setStatusFailure(null);
     return next;
@@ -101,7 +107,9 @@ export function useJourney(session: HostedSession | null, wallet: Wallet | null,
 
   async function refresh() {
     if (!session) throw new Error('Sign in to resume the hosted run.');
-    return applyProgress(await readJourneyProgress(session));
+    const snapshot = await readJourneyProgress(session);
+    if ('status' in snapshot) throw new Error('Hosted market is no longer ready.');
+    return applyProgress(snapshot);
   }
 
   async function requireOffer(session: HostedSession, targets: Targets, visible: Offer) {
@@ -233,7 +241,16 @@ export function useJourney(session: HostedSession | null, wallet: Wallet | null,
         },
       };
     if (currentOffer.terms.expiresAt <= Date.now()) {
-      return { label: 'Review updated run terms', run: async () => setOffer(await readOffer(session, targets)) };
+      return { label: 'Review updated run terms', run: async () => {
+        const next = await readOffer(session, targets);
+        // A new grant cannot authenticate a draft that names the old digest.
+        // Preserve transaction attempts. Source commands check the WAL before signing.
+        if (next.digest !== currentOffer.digest) {
+          e2r.clearDraft();
+          r2c.clearDraft();
+        }
+        setOffer(next);
+      } };
     }
     if (active.r2c.status === 'certified')
       return (
@@ -270,6 +287,18 @@ export function useJourney(session: HostedSession | null, wallet: Wallet | null,
 
   return {
     action: getAction(),
+    // ACK and command drafts belong to one Hosted session. A new SIWE
+    // for the same run must read committed progress before preparing again.
+    // Keep lastProgress for the monotonicity check and all submitted hashes.
+    forgetSessionDrafts() {
+      setProgress(null);
+      setAccountDraft(null);
+      setCrossDraft(null);
+      setOffer(null);
+      payout.clearDraft();
+      e2r.clearDraft();
+      r2c.clearDraft();
+    },
     async advance() {
       const current = getAction();
       if (!current || !session) return;
@@ -286,8 +315,9 @@ export function useJourney(session: HostedSession | null, wallet: Wallet | null,
       }
     },
     offer: currentOffer,
+    preparing: waiting !== null && waiting === session && !visibleError,
     statusError: visibleError?.message,
-    sessionExpired: visibleError instanceof HostedError && visibleError.status === 401,
+    sessionExpired: sessionRequired(failure),
     refresh,
     snapshot: active,
     approvalHash: active?.receipts.approval?.hash ?? e2r.approvalHash,

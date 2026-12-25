@@ -1,3 +1,4 @@
+import { expiredPayoutRead, needsBatchReview } from './signing/payout-deadline';
 import { useState } from 'react';
 import { HostedError } from '../hosted';
 import type { HostedSession } from '../hosted';
@@ -39,11 +40,21 @@ export function usePayout(
     const frame = draft?.runId === session.runId ? draft : null;
     if (frame && (frame.lane === 'ack' || nextAction === frame.step)) {
       const role = frame.frame.binding.entityId === target.entityId ? 'target' : 'source';
+      const proof = frame.frame.proofs[frame.frame.submission.signatures.length]?.typedData.primaryType;
+      const review = () => needsBatchReview(proof, active.authorization, Date.now());
+      if (review()) {
+        if (role !== 'target' || !payoutPlan || active.receipts.withdrawal || active.savedStep !== 'withdrawal-prepared')
+          return null;
+        return authorizationAction(session, wallet, active, offer, setOffer);
+      }
       return {
         label: frameActionLabel(frame.frame, `${role} ${frame.lane === 'ack' ? 'Account ACK' : frame.step}`),
         run: async () => {
           if (frame.frame.submission.signatures.length < frame.frame.proofs.length) {
-            setDraft({ ...frame, frame: await signFrame(wallet, frame.frame) });
+            const signed = await signFrame(wallet, frame.frame, () => {
+              if (review()) throw new Error('Review the payout terms again before signing the withdrawal batch.');
+            });
+            setDraft({ ...frame, frame: signed });
           } else {
             await commitAccountFrame(frame.lane, frame.frame);
             setDraft(null);
@@ -77,10 +88,14 @@ export function usePayout(
       label: sending ? 'Withdraw to MetaMask' : nextAction === 'cover' ? 'Fund Hub cover' : 'Prepare target withdrawal',
       run: async () => {
         const terms = await readOffer(session, targets);
-        setOffer(terms);
-        if (terms.status !== 'authorized' || terms.stage !== nextAction || terms.terms.expiresAt <= Date.now()) {
+        const now = Date.now();
+        if (expiredPayoutRead(nextAction, active.authorization, terms, now)) {
+          throw new HostedError(409, 'The payout grant expired.', 'HOSTED_JOURNEY_AUTHORITY_EXPIRED');
+        }
+        if (terms.status !== 'authorized' || terms.stage !== nextAction || terms.terms.expiresAt <= now) {
           throw new HostedError(409, 'Review and authorize the updated payout terms.');
         }
+        setOffer(terms);
         if (sending) return sendWithdrawal(wallet, target, terms);
         const proof = await signPayoutCommand(wallet, target, nextAction, terms);
         const frame = await verifyPayoutCommand(wallet, target, targetPrefix, nextAction, proof, payoutPlan);

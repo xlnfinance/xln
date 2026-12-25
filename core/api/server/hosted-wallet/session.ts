@@ -19,7 +19,7 @@ export type HostedWalletOptions = Readonly<{
 }>;
 
 export class HostedWalletRequestError extends Error {
-  constructor(readonly status: number, code: string) {
+  constructor(readonly status: number, readonly code: string) {
     super(code);
   }
 }

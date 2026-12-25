@@ -63,9 +63,14 @@ export class HostedError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    readonly code?: string,
   ) {
     super(message);
   }
+}
+
+export function sessionRequired(reason: unknown) {
+  return reason instanceof HostedError && reason.status === 401 && reason.code === 'HOSTED_WALLET_SESSION_REQUIRED';
 }
 
 export async function hosted<T>(route: string, body?: object, signal?: AbortSignal): Promise<T> {
@@ -77,10 +82,11 @@ export async function hosted<T>(route: string, body?: object, signal?: AbortSign
   });
   if (!response.ok) {
     const body = await response.text();
-    const message = response.headers.get('content-type')?.includes('application/json')
+    const code: unknown = response.headers.get('content-type')?.includes('application/json')
       ? JSON.parse(body).error
-      : `Hosted Runtime HTTP ${response.status}`;
-    throw new HostedError(response.status, message);
+      : undefined;
+    if (typeof code === 'string') throw new HostedError(response.status, code, code);
+    throw new HostedError(response.status, `Hosted Runtime HTTP ${response.status}`);
   }
   return deserializeTaggedJson(await response.text()) as T;
 }

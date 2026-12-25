@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { commitDeposit, hosted, HostedError, readDeposit } from './hosted';
+import { commitDeposit, hosted, HostedError, readDeposit, sessionRequired } from './hosted';
 import type { DepositView, FrameSubmission, HostedSession, Receipt } from './hosted';
 import { connectMetaMask, restoreMetaMask, signTyped, switchChain } from './metamask';
 import type { Wallet } from './metamask';
@@ -56,15 +56,16 @@ export function useDeposit() {
   }
 
   function forgetSession() {
+    journey.forgetSessionDrafts();
     setSession(null);
     setView(null);
     setDraft(null);
   }
 
   function showError(reason: unknown) {
-    if (reason instanceof HostedError && reason.status === 401) {
+    if (sessionRequired(reason)) {
       forgetSession();
-      setError('Sign in with Ethereum to resume the hosted run.');
+      setNotice('Sign in with Ethereum to resume the hosted run.');
     } else {
       setError(messageOf(reason));
     }
@@ -77,7 +78,7 @@ export function useDeposit() {
         setSession(result);
       })
       .catch(reason => {
-        if (!controller.signal.aborted && !(reason instanceof HostedError && reason.status === 401)) showError(reason);
+        if (!controller.signal.aborted && !sessionRequired(reason)) showError(reason);
       })
       .finally(() => {
         if (!controller.signal.aborted) setBusy(false);
@@ -99,9 +100,9 @@ export function useDeposit() {
   }, [session, wallet]);
 
   useEffect(() => {
-    if (journey.sessionExpired || (anchors.error instanceof HostedError && anchors.error.status === 401)) {
+    if (journey.sessionExpired || sessionRequired(anchors.error)) {
       forgetSession();
-      setError('Sign in with Ethereum to resume the hosted run.');
+      setNotice('Sign in with Ethereum to resume the hosted run.');
     }
   }, [journey.sessionExpired, anchors.error]);
 
@@ -162,10 +163,14 @@ export function useDeposit() {
         setSubmission(current => (current?.receipt ? current : null));
         try {
           await refreshView(session);
-          if (session.crossJ) showError(reason);
+          if (session.crossJ && reason.code === 'HOSTED_JOURNEY_AUTHORITY_EXPIRED')
+            setNotice('The grant expired. Review the remaining operations before signing.');
+          else if (session.crossJ) showError(reason);
           else setNotice('Signing request changed. Hosted state refreshed.');
         } catch (refreshError) {
           setView(null);
+          if (session.crossJ && sessionRequired(refreshError) && reason.code !== 'HOSTED_JOURNEY_AUTHORITY_EXPIRED')
+            showError(reason);
           showError(refreshError);
         }
       } else {

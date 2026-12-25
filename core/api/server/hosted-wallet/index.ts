@@ -24,6 +24,7 @@ import { readHostedJourneyHubCommits } from './journey/market';
 import { hostedR2CStatus, requireHostedCertifiedDeposit, requireHostedR2C } from './r2c/status';
 import type { HostedFrameLane } from './receipt';
 import { prepareHostedRoute, publishHostedRoute } from './route';
+import { getRuntimeCommandReadiness } from '../../../runtime/replica/lifecycle';
 import { createHostedWalletSessions, HostedWalletRequestError, type HostedWalletOptions, type HostedFrameDraft, type Session } from './session';
 
 const root = '/api/hosted-wallet';
@@ -182,7 +183,16 @@ export const createHostedWalletApi = (options: HostedWalletOptions) => {
     if (hostedAnchorBootstrapPending(env, walletAddress) && !anchorStatusPaths.has(path)) {
       throw new HostedWalletRequestError(409, 'HOSTED_J_ANCHOR_REQUIRED');
     }
-    if (journey && path === 'journey/status') return json(await journey.status(env, session, body));
+    if (journey && path === 'journey/status') {
+      // Fresh operators publish their first maker order only after funding.
+      // No quote exists during catch-up. Existing Accounts must still reconcile.
+      if (getRuntimeCommandReadiness(env).reason === 'j-catchup' && !Object.keys(body).length) {
+        const bindings = getHostedWalletBindings(env, walletAddress);
+        if (bindings.length === 2 && bindings.every(b => b.replica.state.accounts.size === 0))
+          return json({ runId, runtimeId, status: 'preparing-market' }, 202);
+      }
+      return json(await journey.status(env, session, body));
+    }
     if (journey && path === 'withdrawal/transaction')
       return json(await prepareHostedIngressTransaction(env, walletAddress, session, body, 'withdrawal', journey));
     if (journey && payoutPaths.has(path))
@@ -265,7 +275,7 @@ export const createHostedWalletApi = (options: HostedWalletOptions) => {
       return await withRuntimeCommittedRead(env, () => dispatch(request, path, env, runtimeId, body));
     } catch (error) {
       if (!(error instanceof HostedWalletRequestError)) throw error;
-      return json({ error: error.message }, error.status);
+      return json({ error: error.code }, error.status);
     }
   };
   return Object.assign(handle, { resumeApprovals: approval.resume });

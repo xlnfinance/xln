@@ -162,6 +162,7 @@ export function JourneyCard({
   return (
     <section className="card" aria-labelledby="journey-title">
       <h2 id="journey-title">Cross-J transfer</h2>
+      {journey.preparing && <p role="status" data-testid="market-pending">Waiting for the Hub and market maker to get ready.</p>}
       {offer && <TermsCard terms={offer.terms} feeEstimates={offer.feeEstimates} />}
       {r2cHash && (
         <dl>
