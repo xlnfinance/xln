@@ -23,9 +23,10 @@ import type {
   EntityRuntimeContext,
 } from '../../runtime-context';
 import { accountInputApplied } from '../../../account/consensus/result';
+import { staysThroughFreeze } from '../../../account/consensus/dispute/policy';
+import { isHeldTrustedForward } from '../../../account/consensus/held-forward';
 import { planLocalAccountTxAdmission } from '../../../account/input/local-tx-admission';
 import { assertAccountMempoolAdmission } from '../../../account/input/mempool';
-import { assertAccountTxsAdmissible } from '../../../account/tx/admission-policy';
 import { getInboundAccountProposalPreRejectError, refusedAccountFrames } from '../../account/inbound-pre-reject';
 import { requirePersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import { inboundArrivals, type InboundArrival } from '../../account/inbound-arrivals';
@@ -555,6 +556,20 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
       causalOrder: this.outboundEventSeq,
     });
     this.outboundEventSeq += 1;
+    // Mirror applyAccountEnvelopeUpdate's freeze filter on same-frame stagedTxs so a
+    // dispute transition clears non-surviving staged proposals before later Stage-2 checks.
+    if (update.type === 'replaceDisputeLifecycle') {
+      const staged = this.stagedTxs.get(normalizedId);
+      if (staged && staged.length > 0) {
+        const filtered = update.status === 'dispute_preparing'
+          ? staged.filter(staysThroughFreeze)
+          : update.status === 'disputed'
+          ? staged.filter(isHeldTrustedForward)
+          : staged;
+        if (filtered.length === 0) this.stagedTxs.delete(normalizedId);
+        else if (filtered.length !== staged.length) this.stagedTxs.set(normalizedId, filtered);
+      }
+    }
   }
 
   async prepareEntityAccountOutbound(request: AccountAuthorityFrameOutboundRequest): Promise<void> {
@@ -829,9 +844,9 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
         return prepared.result;
       }
       const stagedId = toEntityId(request.account.proofHeader.toEntity);
-      // Enforce the exact same admission, deduplication, and mempool-size rules as workers === 0
-      // before staging so Stage-3 worker replay never halts with ADMISSION_REJECTED.
-      assertAccountTxsAdmissible(request.input.txs);
+      // Enforce deduplication and mempool-size rules before staging so Stage-3 worker replay
+      // never halts on duplicate/overflow. Policy/profile admissibility stays at Stage-3
+      // applyAccountEnqueue so worker apply+discard AggregateError reporting remains intact.
       const existingStaged = this.stagedTxs.get(stagedId) ?? [];
       const virtualAccount = existingStaged.length > 0
         ? { ...request.account, mempool: [...request.account.mempool, ...existingStaged] }

@@ -183,13 +183,11 @@ export const buildSettlementHankoDraft = (
 
 type AccountTxTarget = { accountId: string; tx: import('../../../../types/account').AccountTx };
 
-const assertNoPendingSettlementTransition = (
-  account: AccountReplica,
-  env: EntityRuntimeContext,
-  counterpartyEntityId: string,
-): void => {
-  const staged = env.accountAuthorityEntityStage?.stagedAccountTxs(counterpartyEntityId) ?? [];
-  if (hasPendingSettlementTransition(account, staged)) throw rejectFailure('SETTLEMENT_TRANSITION_ALREADY_PENDING');
+// Check only the Stage-1 Account snapshot (mempool + pendingFrame), NOT same-frame Stage-2 stagedTxs.
+// Both Rust (settlement.rs / settlement_ready.rs) and TS cutover keep same-frame settle_execute idempotent
+// and allow [propose, dispute, propose] in one command because Stage-3 deduplicates/filters in causal order.
+const assertNoPendingSettlementTransition = (account: AccountReplica): void => {
+  if (hasPendingSettlementTransition(account)) throw rejectFailure('SETTLEMENT_TRANSITION_ALREADY_PENDING');
 };
 
 /** The stored workspace is judged before the request: a corrupt one stops the Runtime whatever the request says. */
@@ -230,7 +228,7 @@ export async function handleSettlePropose(
     } });
     return { newState, outputs, accountTxs };
   }
-  assertNoPendingSettlementTransition(account, _env, counterpartyEntityId);
+  assertNoPendingSettlementTransition(account);
 
   const isLeft = isLeftEntity(entityState.entityId, counterpartyEntityId);
 
@@ -311,7 +309,7 @@ export async function handleSettleUpdate(
   const committed = committedWorkspace(account);
   if (!committed) throw rejectFailure('SETTLEMENT_WORKSPACE_MISSING');
   const { workspace, workspaceHash: previousWorkspaceHash } = committed;
-  assertNoPendingSettlementTransition(account, _env, counterpartyEntityId);
+  assertNoPendingSettlementTransition(account);
 
   // Guard 2: Cannot update after any post-upsert field is populated
   if (!isUnsignedSettlementWorkspace(workspace)) throw rejectFailure('SETTLEMENT_WORKSPACE_ALREADY_SIGNED');
@@ -371,7 +369,7 @@ export async function handleSettleApprove(
   const committed = committedWorkspace(account);
   if (!committed) throw rejectFailure('SETTLEMENT_WORKSPACE_MISSING');
   const canonicalWorkspaceHash = committed.workspaceHash;
-  assertNoPendingSettlementTransition(account, _env, counterpartyEntityId);
+  assertNoPendingSettlementTransition(account);
   if (committed.workspace.status === 'submitted') {
     addMessage(newState, `⏭️ settle_execute skipped: workspace already submitted`);
     settleLog.debug('execute.skip_already_submitted', { counterparty: shortId(counterpartyEntityId) });
@@ -687,7 +685,7 @@ export async function handleSettleExecute(
   const { workspace, workspaceHash } = committed;
   // User execution can race the hub scheduler after observing ready_to_submit.
   // Reject before batch or workspace mutation; the existing signed work wins.
-  assertNoPendingSettlementTransition(account, env, counterpartyEntityId);
+  assertNoPendingSettlementTransition(account);
   if (workspace.status === 'submitted') {
     addMessage(newState, `⏭️ settle_execute skipped: settlement already submitted`);
     settleLog.warn('execute.skip_already_submitted', { counterparty: shortId(counterpartyEntityId) });
@@ -777,7 +775,7 @@ export async function handleSettleReject(
     return { newState, outputs, accountTxs };
   }
   const { workspace, workspaceHash } = committed;
-  assertNoPendingSettlementTransition(account, _env, counterpartyEntityId);
+  assertNoPendingSettlementTransition(account);
   if (
     workspace.settlementHash ||
     workspace.leftHanko ||
