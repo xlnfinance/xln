@@ -798,7 +798,8 @@ const FRAME_ENCODE_SUBSTAGE_PROFILE =
 // The frame this process just wrote is the parent of the next one. Its hash and
 // outbox index are remembered per WAL db: decoding a multi-megabyte Hub frame
 // costs ~27 ms, and the index would otherwise be walked back on every frame.
-const lastWrittenFrame = new Map<RuntimeDbLike, { height: number; hash: string; outputIndex: RuntimeOutputIndex }>();
+// WeakMap lets closed WAL DB handles be garbage-collected automatically (A06-04).
+const lastWrittenFrame = new WeakMap<RuntimeDbLike, { height: number; hash: string; outputIndex: RuntimeOutputIndex }>();
 
 const resolveParentOutputIndex = async (
   walDb: RuntimeDbLike,
