@@ -7,6 +7,7 @@ export type DecodedBlob = {
   preview: string;
   pretty: string | null;
   byteLength: number;
+  valid?: boolean;
 };
 
 const decoder = new TextDecoder();
@@ -115,7 +116,111 @@ export const decodeStorageKeyLabel = (bytes: Uint8Array): string | null => {
   return null;
 };
 
-export const decodeBlob = (raw: unknown, isKey: boolean): DecodedBlob => {
+const startsWith = (bytes: Uint8Array, prefix: readonly number[]): boolean =>
+  bytes.byteLength >= prefix.length && prefix.every((byte, index) => bytes[index] === byte);
+
+const ACCOUNT_FIELDS_MAGIC = [0x58, 0x4c, 0x4e, 0x41, 0x46, 0x01] as const; // "XLNAF\x01"
+const REBRANCH_MANIFEST_MAGIC = [0x58, 0x4c, 0x4e, 0x52, 0x42, 0x01] as const; // "XLNRB\x01"
+
+const decodeStorageEnvelope = (bytes: Uint8Array, keyLabel?: string): DecodedBlob | null => {
+  if (startsWith(bytes, ACCOUNT_FIELDS_MAGIC)) {
+    const logicalBytes = readU32(bytes, 6);
+    const fieldCount = readU16(bytes, 42);
+    const valid = logicalBytes !== null && fieldCount !== null && bytes.byteLength === 44 + fieldCount * 33;
+    const fields = valid
+      ? Array.from({ length: fieldCount }, (_, index) => {
+          const offset = 44 + index * 33;
+          const tag = bytes[offset] ?? -1;
+          return {
+            tag,
+            field: STORAGE_ACCOUNT_FIELD_BY_TAG.get(tag) ?? `unknown-${tag}`,
+            hash: `0x${hexOf(bytes.subarray(offset + 1, offset + 33))}`,
+          };
+        })
+      : [];
+    const value = {
+      format: 'typed Account fields',
+      valid,
+      logicalBytes,
+      logicalHash: `0x${hexOf(bytes.subarray(10, 42))}`,
+      fieldCount,
+      fields,
+    };
+    return {
+      label: valid ? 'xln/account-fields' : 'CORRUPT account-fields',
+      preview: `logical=${formatBytes(logicalBytes ?? 0)} fields=${fieldCount ?? '?'} valid=${valid}`,
+      pretty: safeStringify(value, 2),
+      byteLength: bytes.byteLength,
+      valid,
+    };
+  }
+
+  if (startsWith(bytes, REBRANCH_MANIFEST_MAGIC)) {
+    const totalBytes = readU32(bytes, 6);
+    const leafCount = readU32(bytes, 10);
+    const rootKind = bytes[14] === 1 ? 'leaf' : bytes[14] === 2 ? 'branch' : 'invalid';
+    const pathBytes = bytes[15] ?? 0xff;
+    const hashOffset = 16 + pathBytes;
+    const valid = pathBytes <= 4 && rootKind !== 'invalid' && bytes.byteLength === hashOffset + 48;
+    const value = {
+      format: 'mutable rebranch manifest',
+      valid,
+      totalBytes,
+      leafCount,
+      rootKind,
+      rootPath: hexOf(bytes.subarray(16, hashOffset)),
+      rootHash: `0x${hexOf(bytes.subarray(hashOffset, hashOffset + 32))}`,
+      checksum: `0x${hexOf(bytes.subarray(hashOffset + 32, hashOffset + 48))}`,
+    };
+    return {
+      label: valid ? 'xln/rebranch-manifest' : 'CORRUPT rebranch-manifest',
+      preview: `${formatBytes(totalBytes ?? 0)} leaves=${leafCount ?? '?'} root=${rootKind} valid=${valid}`,
+      pretty: safeStringify(value, 2),
+      byteLength: bytes.byteLength,
+      valid,
+    };
+  }
+
+  if (keyLabel?.startsWith('rebranch/') && keyLabel.includes('/branch/')) {
+    const pathBytes = bytes[1] ?? 0xff;
+    const childCount = readU16(bytes, 2 + pathBytes);
+    const valid = bytes[0] === 1 && pathBytes <= 4 && childCount !== null;
+    const value = {
+      format: 'mutable rebranch branch',
+      valid,
+      path: hexOf(bytes.subarray(2, 2 + pathBytes)),
+      childCount,
+      physicalBytes: bytes.byteLength,
+    };
+    return {
+      label: valid ? 'xln/rebranch-branch' : 'CORRUPT rebranch-branch',
+      preview: `path=${value.path || 'root'} children=${childCount ?? '?'} valid=${valid}`,
+      pretty: safeStringify(value, 2),
+      byteLength: bytes.byteLength,
+      valid,
+    };
+  }
+
+  return null;
+};
+
+const withoutKeyDerivedFields = (value: unknown, keyLabel?: string): unknown => {
+  if (!keyLabel || !value || typeof value !== 'object' || Array.isArray(value)) return value;
+  const redundant = keyLabel.startsWith('frame-db/account-by-core/')
+    ? ['coreHeight', 'entityId', 'counterpartyId', 'accountHeight']
+    : keyLabel.startsWith('frame-db/account/')
+      ? ['entityId', 'counterpartyId', 'accountHeight']
+      : [];
+  if (redundant.length === 0) return value;
+  const record = value as Record<string, unknown>;
+  const filtered: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(record)) {
+    if (!redundant.includes(k)) filtered[k] = v;
+  }
+  return filtered;
+};
+
+export const decodeBlob = (raw: unknown, isKey: boolean, keyLabel?: string): DecodedBlob => {
   const bytes = toBytes(raw);
   if (!bytes) {
     const text = typeof raw === 'string' ? raw : safeStringify(raw, 2);
@@ -138,8 +243,10 @@ export const decodeBlob = (raw: unknown, isKey: boolean): DecodedBlob => {
       byteLength: bytes.byteLength,
     };
   }
+  const envelope = decodeStorageEnvelope(bytes, keyLabel);
+  if (envelope) return envelope;
   try {
-    const decoded = decodeBinaryPayload(bytes);
+    const decoded = withoutKeyDerivedFields(decodeBinaryPayload(bytes), keyLabel);
     const pretty = safeStringify(decoded, 2);
     return {
       label: 'xln/codec',

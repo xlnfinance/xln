@@ -13,7 +13,7 @@ type KindFilter = 'all' | 'core' | 'infra';
 
 const PAGE_SIZE = 50;
 const classifyDb = (name: string): 'core' | 'infra' =>
-  /(frame|wal|runtime|entity|account|level-js-db-)/i.test(name) ? 'core' : 'infra';
+  name.endsWith('-infra') ? 'infra' : /(frame|wal|runtime|entity|account|level-js-db-)/i.test(name) ? 'core' : 'infra';
 
 const readStoreNames = (name: string): Promise<string[]> =>
   new Promise((resolve, reject) => {
@@ -45,10 +45,11 @@ const readPage = (dbName: string, storeName: string, offset: number): Promise<{ 
         if (!cursor) { db.close(); resolve({ rows, hasMore: false }); return; }
         if (skipped < offset) { skipped += 1; cursor.continue(); return; }
         if (rows.length >= PAGE_SIZE) { hasMore = true; db.close(); resolve({ rows, hasMore }); return; }
+        const key = decodeBlob(cursor.key, true);
         rows.push({
           index: offset + rows.length,
-          key: decodeBlob(cursor.key, true),
-          value: decodeBlob(cursor.value, false),
+          key,
+          value: decodeBlob(cursor.value, false, key.label),
         });
         cursor.continue();
       };
@@ -256,7 +257,9 @@ export function DatabaseInspector() {
             <div key={row.index} className="inspector-row">
               <button type="button" className="inspector-row-head" onClick={() => setExpanded(expanded === row.index ? null : row.index)}>
                 <span className="mono">{row.key.preview}</span>
-                <span className="faint num">{row.value.label} · {formatBytes(row.value.byteLength)}</span>
+                <span className={row.value.valid === false ? 'issue num' : 'faint num'}>
+                  {row.value.label} · {formatBytes(row.value.byteLength)}
+                </span>
               </button>
               {expanded === row.index ? (
                 <div className="inspector-row-body">
