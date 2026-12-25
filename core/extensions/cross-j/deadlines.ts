@@ -29,6 +29,8 @@ const DAY_MS = 24 * 60 * 60 * 1_000;
  */
 const CROSS_J_SOURCE_REVEAL_SECONDS = RESPONSE_SECONDS;
 const CROSS_J_TARGET_OPEN_SECONDS = 3 * RESPONSE_SECONDS;
+/** Bounded allowance for local wall-clock drift when Source dispute start is unobserved (fits inside 1-day Source window). */
+export const MAX_CLOCK_SKEW_SECONDS = 300;
 
 /** When a Pull of that leg takes no more evidence, in seconds. Parity target: ClauseEvaluator._pullWindowEnd. */
 export const crossJPullWindowEnd = (isSource: boolean, disputeStartTimestamp: number): number =>

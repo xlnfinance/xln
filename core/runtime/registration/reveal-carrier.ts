@@ -2,7 +2,7 @@ import { ethers } from 'ethers';
 import { Depository__factory } from '../../../jurisdictions/typechain-types/index.ts';
 import { getLocalSignerPrivateKey, getSignerPrivateKey } from '../../account/crypto';
 import { isCrossJurisdictionTerminalStatus } from '../../extensions/cross-j';
-import { crossJCarryAfter, crossJPullWindowEnd } from '../../extensions/cross-j/deadlines';
+import { crossJCarryAfter, crossJPullWindowEnd, MAX_CLOCK_SKEW_SECONDS } from '../../extensions/cross-j/deadlines';
 import type { EntityReplica, EntityState } from '../../entity/types';
 import type { JAdapter } from '../../jurisdiction/adapter/types';
 import type { EntityTx } from '../../types/entity-tx';
@@ -75,8 +75,10 @@ import type { RuntimeReplica } from '../types';
  */
 export type RevealCarrier = {
   timer?: ReturnType<typeof setInterval> | undefined;
-  /** When a slot may be looked at again, by its key. */
+  /** When a slot may be looked at again after a real look, by its key. */
   pauses: Map<string, number>;
+  /** Lightweight poll throttle strictly before `earliestSlotWindowEnd`; never arms `pauses` so crossing fires immediately. */
+  preWindowPolls: Map<string, number>;
   /** The pairs of chains it works on now. */
   busy: Set<string>;
   /** Why the last attempt for a slot failed, by its key. The person has to act on it, and only this process knows it. */
@@ -99,7 +101,15 @@ const DEPOSITORY = Depository__factory.createInterface();
 const carrierLog = createStructuredLogger('runtime.reveal-carrier');
 
 const carrierOf = (env: RuntimeReplica): RevealCarrier =>
-  (ensureRuntimeInfrastructure(env).revealCarrier ??= { pauses: new Map(), busy: new Set(), failures: new Map(), sent: new Map(), settled: new Map(), unread: new Map() });
+  (ensureRuntimeInfrastructure(env).revealCarrier ??= {
+    pauses: new Map(),
+    preWindowPolls: new Map(),
+    busy: new Set(),
+    failures: new Map(),
+    sent: new Map(),
+    settled: new Map(),
+    unread: new Map(),
+  });
 
 type DueSlot = Readonly<{
   fullHash: string;
@@ -108,6 +118,7 @@ type DueSlot = Readonly<{
   source: string;
   target: string;
   signerId: string;
+  earliestSlotWindowEnd: number;
 }>;
 
 const slotKey = (
@@ -115,41 +126,99 @@ const slotKey = (
   pull: CrossJurisdictionPullLeg,
 ): string => [ladderHashForPull(pull), source.jurisdiction.toLowerCase(), target.jurisdiction.toLowerCase()].join('|');
 
-type OpenClaim = { route: CrossJurisdictionSwapRoute; targetPull: CrossJurisdictionPullLeg; start: number };
+type OpenClaim = {
+  route: CrossJurisdictionSwapRoute;
+  targetPull: CrossJurisdictionPullLeg;
+  start: number;
+  claimWindowEnd: number;
+  carryFrom: number;
+};
+
+const resolveConfirmedSourceDisputeStart = (env: RuntimeReplica, route: CrossJurisdictionSwapRoute): number | undefined => {
+  const sourceEntity = route.source.entityId.toLowerCase();
+  const sourceHub = route.source.counterpartyEntityId.toLowerCase();
+  const sourceStack = route.source.jurisdiction.toLowerCase();
+  for (const replica of env.state.eReplicas.values()) {
+    if (replica.entityId.toLowerCase() !== sourceEntity) continue;
+    const { jurisdiction } = replica.state.config;
+    if (getJurisdictionStackId(jurisdiction).toLowerCase() !== sourceStack) continue;
+    const dispute = replica.state.accounts.get(sourceHub)?.activeDispute;
+    if (dispute && dispute.observedOnChain !== false && dispute.disputeStartTimestamp && dispute.disputeStartTimestamp > 0) {
+      return dispute.disputeStartTimestamp;
+    }
+  }
+  return undefined;
+};
+
+const disputeEndHasNoTransformers = (state: EntityState, counterpartyEntityId: string): boolean => {
+  const counter = counterpartyEntityId.toLowerCase();
+  const batches = [state.jBatchState?.batch, state.jBatchState?.sentBatch?.batch];
+  for (const batch of batches) {
+    if (!batch) continue;
+    const finalization = batch.disputeFinalizations.find(
+      entry => entry.counterentity.toLowerCase() === counter,
+    );
+    if (finalization && finalization.finalProofbody.transformers.length === 0) return true;
+  }
+  return false;
+};
 
 /**
  * Every open swap that pays this Entity in a Target dispute. The hub pays there, so it has none: if the payer waited for
  * a copy too, a user who never copies would keep its dispute open for ever.
+ *
+ * Intentionally does NOT filter on `targetAccount.state.pulls?.has(targetPull.pullId)`: local pull maps can lag after
+ * recovery while the Target dispute still settles against the signed Pull evidence.
  */
-const listOpenClaims = ({ entityId, state }: EntityReplica): OpenClaim[] =>
+const listOpenClaims = (env: RuntimeReplica, { entityId, state }: EntityReplica): OpenClaim[] =>
   [...state.crossJurisdictionSwaps?.values() ?? []].flatMap(route => {
     const { target, targetPull, status } = route;
     if (
       !targetPull
+      || status === 'intent'
       || isCrossJurisdictionTerminalStatus(status)
       || target.counterpartyEntityId.toLowerCase() !== entityId.toLowerCase()
     ) return [];
-    const start = state.accounts.get(target.entityId.toLowerCase())?.activeDispute?.disputeStartTimestamp;
-    return start ? [{ route, targetPull, start }] : [];
+    const targetAccount = state.accounts.get(target.entityId.toLowerCase());
+    const start = targetAccount?.activeDispute?.disputeStartTimestamp;
+    if (!start) return [];
+    if (disputeEndHasNoTransformers(state, target.entityId)) return [];
+    const sourceStart = resolveConfirmedSourceDisputeStart(env, route);
+    const fallbackWindowEnd = crossJCarryAfter(start) + MAX_CLOCK_SKEW_SECONDS;
+    const claimWindowEnd = sourceStart !== undefined
+      ? crossJPullWindowEnd(true, sourceStart)
+      : fallbackWindowEnd;
+    // Cap carryFrom at S_t + 2d + skew so a late Source dispute (S_s > S_t + 2d) still copies before S_t + 3d + 1.
+    const carryFrom = Math.min(claimWindowEnd, fallbackWindowEnd);
+    return [{ route, targetPull, start, claimWindowEnd, carryFrom }];
   });
 
-const isWindowOver = ({ start }: OpenClaim, nowSeconds: number): boolean => nowSeconds > crossJCarryAfter(start);
+/**
+ * The one question: may the fill of this claim still be missing on Target?
+ * Before `carryFrom` returns false to avoid thousands of 30s wakes (finalize.ts already blocks early ends);
+ * after `carryFrom`, only finalized Source block time past `claimWindowEnd` clears it — local wall clock never does.
+ */
+const awaitsFill = (env: RuntimeReplica, claim: OpenClaim, nowSeconds: number): boolean => {
+  if (nowSeconds <= claim.carryFrom) return false;
+  return (env.infrastructure?.revealCarrier?.settled.get(slotKey(claim.route, claim.targetPull)) ?? 0) <= claim.claimWindowEnd;
+};
 
-/** The one question: may the fill of this claim still be missing on Target? */
-const awaitsFill = (env: RuntimeReplica, claim: OpenClaim, nowSeconds: number): boolean => isWindowOver(claim, nowSeconds)
-  && (env.infrastructure?.revealCarrier?.settled.get(slotKey(claim.route, claim.targetPull)) ?? 0) <= crossJCarryAfter(claim.start);
-
-/** The claims whose Source window is over. Two routes with one slot are one entry. */
-const listDueSlots = (env: RuntimeReplica, nowSeconds: number): ReadonlyMap<string, DueSlot> => {
+/** All open claims regardless of local clock so lagging clocks still scan Source and retain slot state. */
+const listDueSlots = (env: RuntimeReplica): ReadonlyMap<string, DueSlot> => {
   const due = new Map<string, DueSlot>();
   for (const replica of env.state.eReplicas.values()) {
-    for (const claim of listOpenClaims(replica)) {
-      if (!isWindowOver(claim, nowSeconds)) continue;
-      const { route: { source, target }, targetPull } = claim;
+    for (const claim of listOpenClaims(env, replica)) {
+      const { route: { source, target }, targetPull, carryFrom } = claim;
       const key = slotKey({ source, target }, targetPull);
       // Several members of one board can live here, and one key is enough.
       const known = due.get(key);
-      if (known && getLocalSignerPrivateKey(env, known.signerId) !== null) continue;
+      const earliestSlotWindowEnd = known ? Math.min(known.earliestSlotWindowEnd, carryFrom) : carryFrom;
+      if (known && getLocalSignerPrivateKey(env, known.signerId) !== null) {
+        if (earliestSlotWindowEnd !== known.earliestSlotWindowEnd) {
+          due.set(key, { ...known, earliestSlotWindowEnd });
+        }
+        continue;
+      }
       due.set(key, {
         fullHash: targetPull.fullHash,
         partialRoot: targetPull.partialRoot,
@@ -157,6 +226,7 @@ const listDueSlots = (env: RuntimeReplica, nowSeconds: number): ReadonlyMap<stri
         source: source.jurisdiction.toLowerCase(),
         target: target.jurisdiction.toLowerCase(),
         signerId: replica.signerId,
+        earliestSlotWindowEnd,
       });
     }
   }
@@ -164,7 +234,7 @@ const listDueSlots = (env: RuntimeReplica, nowSeconds: number): ReadonlyMap<stri
 };
 
 const listAwaited = (env: RuntimeReplica, replica: EntityReplica, nowMs: number): OpenClaim[] =>
-  listOpenClaims(replica).filter(claim => awaitsFill(env, claim, unixMsToUnixSFloor(toUnixMs(nowMs))));
+  listOpenClaims(env, replica).filter(claim => awaitsFill(env, claim, unixMsToUnixSFloor(toUnixMs(nowMs))));
 
 const awaitsOwnReveal = ({ orderId, source, target }: CrossJurisdictionSwapRoute): string =>
   `DISPUTE_FINALIZATION_AWAITING_OWN_REVEAL:${orderId}:hub=${target.entityId}:from=${source.jurisdiction}`;
@@ -391,15 +461,35 @@ const sendCopy = async (env: RuntimeReplica, key: string, slot: DueSlot): Promis
   }
 };
 
+const readLatestSourceTime = async (adapter: JAdapter): Promise<number> => {
+  const block = await inTime(adapter.provider.getBlock('latest')).catch(() => null);
+  return typeof block?.timestamp === 'number' ? block.timestamp : 0;
+};
+
 /** One look. Neither a failed read nor a failed copy takes the other decision away. */
-const look = async (env: RuntimeReplica, key: string, slot: DueSlot): Promise<{ until: number; unread?: string | undefined; error?: unknown }> => {
-  const settled = await readSettled(requireLiveStack(env, slot.source), requireLiveStack(env, slot.target), slot.ladderHash)
+const look = async (
+  env: RuntimeReplica,
+  key: string,
+  slot: DueSlot,
+  nowSeconds: number,
+): Promise<{ until: number; unread?: string | undefined; preWindow?: boolean; error?: unknown }> => {
+  const sourceAdapter = requireLiveStack(env, slot.source);
+  const targetAdapter = requireLiveStack(env, slot.target);
+  const settled = await readSettled(sourceAdapter, targetAdapter, slot.ladderHash)
     .catch((error: unknown): Settled => {
       // The end waits, and its dispute says so. Whether the copy arrives is the other decision.
       const unread = truncateSubmitFailureMessage(`REVEAL_CARRIER_FINAL_BLOCK_UNREAD:${error instanceof Error ? error.message : String(error)}`);
       carrierLog.warn('settle_later', { slot: key, error: unread });
       return { until: 0, time: 0, ratio: 0, height: 0, unread };
     });
+  // Unified slot-scoped sendCopy gate: finalized Source time, local clock fallback (handles halted Source),
+  // or latest Source block time (handles lagging local clock).
+  const canSend = settled.time > slot.earliestSlotWindowEnd
+    || nowSeconds > slot.earliestSlotWindowEnd
+    || (await readLatestSourceTime(sourceAdapter)) > slot.earliestSlotWindowEnd;
+  if (!canSend) {
+    return { until: settled.until, unread: settled.unread, preWindow: true };
+  }
   try {
     await sendCopy(env, key, slot);
     return { until: settled.until, unread: settled.unread };
@@ -415,14 +505,21 @@ const look = async (env: RuntimeReplica, key: string, slot: DueSlot): Promise<{ 
  * whole row of them.
  */
 export const carryDueReveals = async (env: RuntimeReplica, now = getWallClockMs()): Promise<void> => {
-  const { pauses, busy, failures, sent, settled, unread } = carrierOf(env);
+  const { pauses, preWindowPolls, busy, failures, sent, settled, unread } = carrierOf(env);
+  const nowSeconds = unixMsToUnixSFloor(toUnixMs(now));
   for (const [key, until] of pauses) if (until <= now) pauses.delete(key);
-  const due = listDueSlots(env, unixMsToUnixSFloor(toUnixMs(now)));
-  for (const memory of [failures, sent, settled, unread]) for (const key of memory.keys()) if (!due.has(key)) memory.delete(key);
+  for (const [key, until] of preWindowPolls) if (until <= now) preWindowPolls.delete(key);
+  const due = listDueSlots(env);
+  for (const memory of [failures, sent, settled, unread, preWindowPolls]) {
+    for (const key of memory.keys()) if (!due.has(key)) memory.delete(key);
+  }
   const rows = new Map<string, [string, DueSlot][]>();
   for (const [key, slot] of due) {
     const pair = `${slot.source}|${slot.target}`;
-    if (pauses.has(key) || busy.has(pair)) continue;
+    if (nowSeconds > slot.earliestSlotWindowEnd) preWindowPolls.delete(key);
+    if (busy.has(pair) || pauses.has(key) || (nowSeconds <= slot.earliestSlotWindowEnd && preWindowPolls.has(key))) {
+      continue;
+    }
     const row = rows.get(pair) ?? [];
     row.push([key, slot]);
     rows.set(pair, row);
@@ -430,8 +527,17 @@ export const carryDueReveals = async (env: RuntimeReplica, now = getWallClockMs(
   await Promise.all([...rows].map(async ([pair, row]) => {
     busy.add(pair);
     for (const [key, slot] of row) {
-      pauses.set(key, now + RETRY_MS);
-      const seen = await look(env, key, slot).catch((error: unknown) => ({ until: 0, unread: undefined, error }));
+      const seen = await look(env, key, slot, nowSeconds).catch((error: unknown) => ({
+        until: 0,
+        unread: undefined,
+        preWindow: false,
+        error,
+      }));
+      if (seen.preWindow === true) {
+        preWindowPolls.set(key, now + RETRY_MS);
+      } else {
+        pauses.set(key, now + RETRY_MS);
+      }
       const { until, error } = seen;
       settled.set(key, Math.max(until, settled.get(key) ?? 0));
       if (seen.unread === undefined) unread.delete(key);

@@ -12,7 +12,7 @@ import {
   cloneCrossJurisdictionRoute,
   deriveCrossJurisdictionPrivateSeed,
 } from '../../../../extensions/cross-j';
-import { crossJCarryAfter, crossJPullWindowEnd } from '../../../../extensions/cross-j/deadlines';
+import { crossJCarryAfter, crossJPullWindowEnd, MAX_CLOCK_SKEW_SECONDS } from '../../../../extensions/cross-j/deadlines';
 import { createEmptyBatch, type HashLadderRegistration } from '../../../../jurisdiction/machine/batch';
 import { HASH_LADDER_REVEAL_GAS_FLOOR } from '../../../../jurisdiction/adapter/rpc-public';
 import { createTronRevealSlotReader } from '../../../../jurisdiction/adapter/rpc/wallet/tron-wallet-snapshot';
@@ -92,7 +92,7 @@ const makeUser = async (seed: string) => {
     else account.activeDispute = { disputeStartTimestamp } as never;
   };
   dispute(now / 1_000);
-  const lastRaise = crossJCarryAfter(now / 1_000) * 1_000 + 999;
+  const lastRaise = (crossJCarryAfter(now / 1_000) + MAX_CLOCK_SKEW_SECONDS) * 1_000 + 999;
 
   const openSwap = (orderId: string, on = source) => {
     const leg = { tokenId: 1, amount: 1_000n };
@@ -145,7 +145,7 @@ const endDispute = async (
   { rawTransaction, clauses = true, early = false }: { rawTransaction?: string; clauses?: boolean; early?: boolean } = {},
 ): Promise<string> => {
   const { timestamp } = env.state;
-  if (!early) env.state.timestamp = crossJCarryAfter(timestamp / 1_000) * 1_000 + 1_000;
+  if (!early) env.state.timestamp = (crossJCarryAfter(timestamp / 1_000) + MAX_CLOCK_SKEW_SECONDS) * 1_000 + 1_000;
   const { name } = jurisdictionOf(chain);
   const answers: RuntimeTx[] = [];
   const attempt = { batchHash: secret('e1'), entityNonce: 1, batchGeneration: 1 };
@@ -414,7 +414,11 @@ describe('the end of a Target dispute never overtakes the fill that pays this us
       const { disclose, paid, ladder, revealOf } = user.openSwap('swap');
       const end = () => endDispute(user.env, user.signer, entity('04'), entity('03'), target);
       await disclose(0x2222);
-      await lookAt(user.env, user.lastRaise, source);
+      const second = Math.floor(user.lastRaise / 1_000) + 1;
+      if ((await source.provider.getBlock('latest'))!.timestamp < second) {
+        await source.provider.send('evm_setNextBlockTimestamp', [second]);
+        await source.provider.send('evm_mine', []);
+      }
       const { provider } = tron;
       const rival = Wallet.createRandom(provider);
       await fund(tron, rival.address);
@@ -816,8 +820,8 @@ describe('a Runtime carries the reveals of its own users to the second chain', (
     const user = await makeUser('running');
     const { disclose, paid } = user.openSwap('swap');
     await disclose(0x0abc);
-    // Two days and a minute ago.
-    user.dispute(Math.floor(Date.now() / 1_000) - crossJCarryAfter(0) - 60);
+    // Two days, clock skew allowance, and a minute ago.
+    user.dispute(Math.floor(Date.now() / 1_000) - crossJCarryAfter(0) - MAX_CLOCK_SKEW_SECONDS - 60);
     startJurisdictionWatchers(user.env);
     try {
       await until('carried reveal', async () => await paid() === 0x0abc);
@@ -825,5 +829,56 @@ describe('a Runtime carries the reveals of its own users to the second chain', (
       await stopJurisdictionWatchersAndWait(user.env);
     }
     expect(user.env.infrastructure?.revealCarrier?.timer).toBeUndefined();
+  });
+
+  test('halted Source after reveal still sends copy via wall clock while keeping dispute end waiting until finalized Source', async () => {
+    const user = await makeUser('halted-source-fallback');
+    const { disclose, paid } = user.openSwap('swap', silent);
+    await disclose(0x1357);
+    const getBlock = silent.provider.getBlock;
+    silent.provider.getBlock = async () => null;
+    try {
+      await carryDueReveals(user.env, user.due);
+      expect(await paid()).toBe(0x1357);
+      const answer = await endDispute(user.env, user.signer, entity('04'), entity('03'), target);
+      expect(answer).toStartWith(WAITS);
+    } finally {
+      silent.provider.getBlock = getBlock;
+    }
+  });
+
+  test('late confirmed Source dispute copies before Target day 3 and waits for finalized Source window', async () => {
+    const user = await makeUser('late-source-dispute');
+    const targetStart = user.env.state.timestamp / 1_000;
+    const sourceStart = targetStart + 2 * 86_400 + 3_600;
+    const { disclose, paid } = user.openSwap('swap');
+    const sourceReplica = [...user.env.state.eReplicas.values()].find(({ entityId }) => entityId === entity('01'))!;
+    getTestAccountForWrite(sourceReplica.state, entity('02')).activeDispute = {
+      disputeStartTimestamp: sourceStart,
+      observedOnChain: true,
+    } as never;
+    await disclose(0x2468);
+    // Before carryFrom (S_t + 2d + skew): zero copy sent and no pause armed.
+    await carryDueReveals(user.env, user.lastRaise);
+    expect(await user.transactions()).toBe(0);
+    expect(user.tried()).toEqual([]);
+    // Immediately at carryFrom (before S_t + 3d): copy fires even though S_s window is still open.
+    await carryDueReveals(user.env, user.due);
+    expect(await paid()).toBe(0x2468);
+    // Dispute end still waits until finalized Source passes S_s + 1d.
+    const answer = await endDispute(user.env, user.signer, entity('04'), entity('03'), target);
+    expect(answer).toStartWith(WAITS);
+  });
+
+  test('pre-window poll never arms pauses and fires immediately 1 ms after carryFrom', async () => {
+    const user = await makeUser('pre-window-immediate');
+    const { disclose, paid } = user.openSwap('swap');
+    await disclose(0x0fed);
+    await carryDueReveals(user.env, user.lastRaise);
+    expect(await user.transactions()).toBe(0);
+    expect(user.tried()).toEqual([]);
+    expect(user.env.infrastructure?.revealCarrier?.preWindowPolls.size).toBe(1);
+    await carryDueReveals(user.env, user.due);
+    expect(await paid()).toBe(0x0fed);
   });
 });

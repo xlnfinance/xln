@@ -28,7 +28,7 @@ import { crossJurisdictionBookOwnerRef } from '../../../extensions/cross-j/marke
 import { createProposeAccountsNowInputs } from '../../../runtime/mempool/propose-accounts-now';
 import type { EntityTx } from '../../../types/entity-tx';
 import type { RoutedEntityInput, RuntimeReplica } from '../../../runtime/types';
-import { closeRevealChain, fund, jurisdictionOf, paidRatio, startRevealChain, type RevealChain } from '../../fixtures/jurisdiction/reveal-chains';
+import { chainTime, closeRevealChain, fund, jurisdictionOf, paidRatio, startRevealChain, type RevealChain } from '../../fixtures/jurisdiction/reveal-chains';
 import { makeAnchoredJurisdiction } from '../../helpers/cross-j';
 import {
   AMOUNT, START, YEARS_LATER, accountStatuses, answers, clear, committedPulls, createWire, dispatch, dispatchPair, extendCredit, fillHalf,
@@ -1207,11 +1207,13 @@ test('a user who returns to a dispute of the Hub starts the other one and claims
   const chains: RevealChain[] = [];
   const userSeed = `returning-user-${process.pid}-${Date.now()}`;
   const RESPONSE = 10;
-  const startedAt = START / 1_000;
+  let startedAt = START / 1_000;
   let opened: ReturnType<typeof setup> | undefined;
   try {
     for (const chainId of [31_337, 31_338]) chains.push(await startRevealChain(chainId, root));
     const [source, target] = chains as [RevealChain, RevealChain];
+    // Align dispute start with Anvil's chain clock so latestSourceTime does not overtake claimWindowEnd before claimAt.
+    startedAt = Math.max(START / 1_000, await chainTime(source, target));
     const stacks = [jurisdictionOf(source), jurisdictionOf(target)] as const;
     const { hub, user } = opened = setup(0, AMOUNT, ['first'], {
       stacks, userSeed, cohost: { hub: makeEnv('returning-hub', ...stacks), user: makeEnv(userSeed, ...stacks) },
@@ -1291,9 +1293,14 @@ test('a user who returns to a dispute of the Hub starts the other one and claims
     ]);
     expect(disputeOf(user.target, hub.target)?.observedOnChain).toBe(true);
     expect(stateOf(user.target).jBatchState?.sentBatch).toBeUndefined();
-    const claimAt = crossJCarryAfter(startedAt) * 1_000 + 1_000;
+    const claimAt = crossJPullWindowEnd(true, startedAt) * 1_000 + 1_000;
     await carryDueReveals(user.env, claimAt - 1);
     expect(await paidRatio(target, pull)).toBe(0);
+    const sourceWindowPast = Math.floor(claimAt / 1_000) + 1;
+    if ((await source.provider.getBlock('latest'))!.timestamp < sourceWindowPast) {
+      await source.provider.send('evm_setNextBlockTimestamp', [sourceWindowPast]);
+      await source.provider.send('evm_mine', []);
+    }
     await carryDueReveals(user.env, claimAt);
     expect(await paidRatio(target, pull)).toBe(ratio);
 
