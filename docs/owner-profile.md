@@ -56,6 +56,14 @@ to MML; counting accounts or gross turnover does not replace GDP attribution.
   - **Quorum**: fast 2/2 independent review quorum (`Gemini Neon XHigh + Claude Opus 5.6`) for code/spec changes and committed SHA receipts.
   - **Delegated testnet ops**: testnet resets (balances zero, keys preserved) and Solidity contract redeployments are authorized. Mainnet, real funds, key replacement, and force-push remain owner-only.
   - **Design defaults**: non-intersecting quorums (`2t <= W`, e.g. `1-of-N`) are intentional in core (stricter policies belong in UI guardrails); zero orphan cross-Jurisdiction swap inputs (cancel/ignore unsynchronized halves with clear log); 60-day Foundation board override is strictly opt-in (off by default); H1 publishes all hub-to-hub links rounded to `$100`/`$1,000` keeping hub accounts open.
+  - **Overnight rulings, 2026-12-26 06:50 UTC+7 (full React migration, i18n, testnet fee, AI copilot, Bridge CEX, single `main`)**:
+    1. **Full React transfer (3–5× better, then retire Svelte)**: migrate ALL inspectors, developer tools, Graph 3D, Time Machine, and routes to React `ui/` — NOT 1:1 clones, redesigned to be 3–5× better and reviewed by quorum — so `frontend/src/` Svelte code can be cleanly deleted once parity is verified.
+    2. **10-locale external JSON i18n**: English (`en`) is canonical everywhere; all 10 languages (`en, ru, zh, ja, ko, es, fr, de, pt, tr`) live in external, easily editable JSON files covering the entire React wallet (lazy-loaded so the main bundle stays lean).
+    3. **Minimal testnet Foundation batch fee**: enable a minimal non-zero testnet `processBatch` fee (paid by hubs from reserve; disputes/reveals/E2R/R2E remain strictly free; Foundation `#1` exempt) to exercise the live fee path.
+    4. **Autonomous R4 redeploy**: authorized to change, verify, quorum-review, and redeploy R4 on testnet overnight while preserving keys and hard stops (no mainnet/real funds/force-push/data loss).
+    5. **Foldable AI Treasury Copilot**: dedicated full-page IDE-style chat screen that folds into a resizable side mini-chat on ANY wallet page (and expands back to full page), reading live page/Entity context, highlighting/pointing at page controls to guide the user, and preparing drafts/simulations for explicit human sign-off.
+    6. **Bridge (`bridge.xln.finance`) IS the integrated CEX + Runtime**: verify all assets are present, every EVM↔EVM token settles natively inside the XLN protocol (`same-J` / `cross-J`), and non-protocol assets route cleanly through Custody web.
+    7. **Commit/merge all into one clean `main`**: no rush on release cadence; ensure zero stray sibling clones/worktrees remain after absorbing any unique commits or edits (preserving `/Users/ra/xln-improve`, `/Users/ra/xln-git-backup-20261202.git`, transcripts, snapshots, DB, outbox, and parity oracle).
 
 ## Product priorities
 
