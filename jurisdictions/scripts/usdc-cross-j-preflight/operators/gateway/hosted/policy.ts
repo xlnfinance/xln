@@ -126,7 +126,7 @@ function checkSignedCall(terms: HostedJourneyTerms, slot: Slot, tx: Transaction)
   return checkCall(terms, slot, tx);
 }
 
-export async function inspectMinedSource(
+export async function inspectMinedStep(
   terms: HostedJourneyTerms,
   slot: Slot,
   hash: string,
@@ -188,6 +188,43 @@ export async function checkSourcePosition(
   } else {
     assert(allowance === 0n && latest === 3 && entityNonce === 2n && position.collateral === amount);
   }
+}
+
+export async function checkBeforeSend(
+  provider: JsonRpcProvider,
+  wire: { hash: string; payer: string; nonce: number },
+  slot: { maximumWei: string; call: Slot['call'] | { to: string; entityId: string; entityNonce: string } },
+) {
+  const [known, latest, pending, native] = await Promise.all([
+    provider.getTransaction(wire.hash),
+    provider.getTransactionCount(wire.payer, 'latest'),
+    provider.getTransactionCount(wire.payer, 'pending'),
+    provider.getBalance(wire.payer),
+  ]);
+  assert.equal(known, null);
+  assert.equal(latest, wire.nonce);
+  assert.equal(pending, wire.nonce);
+  assert(native >= BigInt(slot.maximumWei));
+  if ('entityId' in slot.call && slot.call.entityId) {
+    const contract = Depository__factory.connect(slot.call.to, provider);
+    assert.equal(String((await contract.entityNonces(slot.call.entityId)) + 1n), slot.call.entityNonce);
+  }
+}
+
+export async function checkCoveredPosition(t: HostedJourneyTerms, rpc: JsonRpcProvider) {
+  const { target, recipient, coverPayer, coverGas, targetGas, expectedPayout } = t;
+  const contract = Depository__factory.connect(target.depositoryAddress, rpc);
+  const token = ERC20Mock__factory.connect(target.tokenAddress, rpc);
+  const key = computeAccountKey(target.entityId, target.hubEntityId);
+  const [wallet, pending, hub, hubPending, nonce, hubNonce, position, balance, reserve] = await Promise.all([
+    rpc.getTransactionCount(recipient, 'latest'), rpc.getTransactionCount(recipient, 'pending'),
+    rpc.getTransactionCount(coverPayer, 'latest'), rpc.getTransactionCount(coverPayer, 'pending'),
+    contract.entityNonces(target.entityId), contract.entityNonces(target.hubEntityId),
+    contract._collaterals(key, target.tokenId), token.balanceOf(recipient), contract._reserves(target.entityId, target.tokenId),
+  ]);
+  assert(wallet === targetGas.nonce && pending === wallet && hub === coverGas.nonce + 1 && hubPending === hub);
+  assert(hubNonce === 1n && nonce + 1n === t.calls.withdrawal.entityNonce);
+  assert(balance === 0n && reserve === 0n && position.collateral === expectedPayout);
 }
 
 export async function inspectBoundWire(terms: HostedJourneyTerms, slot: Slot, raw: string, provider: JsonRpcProvider) {

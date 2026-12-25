@@ -1,5 +1,8 @@
+import { awaitingTargetObservation } from '../../../api/server/hosted-wallet/journey/view';
 import { expect, test } from 'bun:test';
-import { keccak256, getAddress, zeroPadValue } from 'ethers';
+import { startRuntimeAdapterRpc } from '../../helpers/runtime-jadapter';
+import { payoutLogPages, readMinedWithdrawal } from '../../../api/server/hosted-wallet/payout/logs';
+import { JsonRpcProvider, keccak256, getAddress, zeroPadValue } from 'ethers';
 import { readHostedEvmBatchOperation } from '../../../runtime/j-submit/evm/hosted-wallet-batch';
 import { readJourneyFeeCeilings, withinJourneyFees } from '../../../api/server/hosted-wallet/journey/fees';
 import { createEmptyBatch, encodeJBatch } from '../../../jurisdiction/machine/batch';
@@ -7,6 +10,8 @@ import { safeStringify } from '../../../protocol/serialization';
 import {
   authorizedSlots,
   checkDepositRecovery,
+  checkRenewal,
+  recoveryPrefix,
   sepoliaCeilings,
 } from '../../../../jurisdictions/scripts/usdc-cross-j-preflight/operators/gateway/hosted/authority';
 import {
@@ -137,6 +142,14 @@ test('Source recovery binds the original calls and only the unspent slots at eac
       withdrawal: { to, entityNonce: 1n },
     },
   };
+  const input = { terms: original, approvalHash: owner, depositHash: hub, collateralHash: '0x' + 'ef'.repeat(32) };
+  const recover = (coverHash: string) => recoveryPrefix({ stage: 'cross-j', input: { ...input, coverHash } });
+  expect(() => recover(input.collateralHash)).toThrow('Duplicate recovery transaction');
+  expect(() => recover('0x' + '12'.repeat(32))).toThrow('Covered recovery requires both Account closes');
+  expect(recoveryPrefix({ stage: 'cross-j', input })).toEqual({
+    hashes: [owner, hub, input.collateralHash],
+    settlement: undefined,
+  });
   const terms = { ...original, expiresAt: 400, sourceGas: { ...original.sourceGas, approvalGasLimit: 0n } };
   const plan = orderedSlots(original, 1n);
   const approval = {
@@ -151,6 +164,13 @@ test('Source recovery binds the original calls and only the unspent slots at eac
   expect(() => authorizedSlots(terms, { ...approval, slots: plan.slice(2) }, 1n)).toThrow();
   const reserve = { ...approval, stage: 'r2c' as const, slots: plan.slice(2) };
   expect(authorizedSlots(terms, reserve, 1n).slice(2)).toEqual(plan.slice(2));
+  // 13-09 rechecked nonce zero after restoring the deposited reserve, publishing
+  // R2C and renewing for Cross-J. Only the original slot carries its mined gas.
+  expect(authorizedSlots(terms, reserve, 1n)[0]!.gasLimit).toBe('0');
+  expect(authorizedSlots(terms, reserve, 1n, original)).toEqual(plan);
+  expect(authorizedSlots(terms, reserve, 1n, original)[0]!.gasLimit).toBe('280036');
+  expect(() => authorizedSlots(terms, { ...reserve, slots: plan }, 1n, original)).toThrow();
+  expect(() => authorizedSlots(terms, reserve, 1n, { ...original, recipient: to })).toThrow();
   for (const skip of [0, 1, 3, 4]) {
     expect(() => authorizedSlots(terms, { ...reserve, slots: plan.slice(skip) }, 1n)).toThrow();
   }
@@ -159,6 +179,19 @@ test('Source recovery binds the original calls and only the unspent slots at eac
   for (const skip of [0, 1, 2, 4]) {
     expect(() => authorizedSlots(terms, { ...collateral, slots: plan.slice(skip) }, 1n)).toThrow();
   }
+  const cover = { ...collateral, stage: 'cover' as const };
+  expect(() => authorizedSlots(terms, cover, 1n, original)).toThrow('COVER_REQUIRES_SETTLED_PREFIX');
+  expect(() => authorizedSlots(terms, cover, 1n)).toThrow('COVER_REQUIRES_SETTLED_PREFIX');
+  // A stopped Hub already owns the mined cover nonce. Only the wallet's
+  // original withdrawal can follow, even if the opening deadline has passed.
+  const closed = { makerRouteHash: hub, makerExpiresAt: 350 };
+  const payout = { ...terms, ...closed, coverGas: { ...gas, nonce: 1 } };
+  const last = { ...approval, stage: 'withdrawal' as const, slots: plan.slice(4) };
+  checkRenewal(original, payout, closed);
+  expect(authorizedSlots(payout, last, 1n).slice(4)).toEqual(last.slots);
+  expect(() => authorizedSlots(payout, { ...last, slots: plan.slice(3) }, 1n)).toThrow();
+  for (const change of [{ coverGas: gas }, { targetGas: { ...gas, nonce: 1 } }, { makerRouteHash: owner }])
+    expect(() => checkRenewal(original, { ...payout, ...change }, closed)).toThrow();
   checkDepositRecovery(original, terms);
   for (const change of [
     { sourceGas: original.sourceGas },
@@ -170,3 +203,92 @@ test('Source recovery binds the original calls and only the unspent slots at eac
   ])
     expect(() => checkDepositRecovery(original, { ...terms, ...change })).toThrow();
 });
+
+test('13-09 payout bounds every log query and preserves competing sends across the full deployment history', () => {
+  const first = 336046997;
+  const head = 339105992;
+  expect(payoutLogPages(first, head, 0).next()).toEqual({ done: true, value: [] });
+  const sends = [first, first + 9, first + 10, head - 181, head - 10, head - 9, head, head];
+  const scan = payoutLogPages(first, head, sends.length);
+  let page = scan.next();
+  let probes = 0;
+  while (!page.done) {
+    const at = page.value;
+    expect(at).toBeGreaterThanOrEqual(first);
+    expect(at).toBeLessThan(head);
+    expect(++probes).toBeLessThan(200);
+    page = scan.next(sends.filter(block => block <= at).length);
+  }
+  const pages = page.value;
+  for (const [i, range] of pages.entries()) {
+    expect(range.fromBlock).toBeGreaterThan(i ? pages[i - 1]!.toBlock : first - 1);
+    expect(range.toBlock - range.fromBlock).toBeLessThan(10);
+  }
+  for (const block of sends)
+    expect(pages.filter(p => p.fromBlock <= block && p.toBlock >= block)).toHaveLength(1);
+  const moved = payoutLogPages(first, head, 1);
+  expect(moved.next().value).toBe(head - 10);
+  expect(() => moved.next(2)).toThrow('HOSTED_PAYOUT_LOG_NONCE_CHANGED');
+});
+
+test('a certified cover height shortens payout lookup without masking an additional send', () => {
+  const block = 339111089;
+  const tip = block + 55100;
+  for (const sends of [[block], [block, tip - 1], [block - 50, block], [tip]]) {
+    const scan = payoutLogPages(block - 3000000, tip, sends.length, block);
+    let result = scan.next();
+    let probes = 0;
+    while (!result.done) {
+      const height = result.value;
+      probes++;
+      result = scan.next(sends.filter(n => n <= height).length);
+    }
+    const pages = result.value;
+    for (const n of sends) expect(pages.filter(p => p.fromBlock <= n && n <= p.toBlock)).toHaveLength(1);
+    if (sends.length === 1 && sends[0] === block) expect(probes).toBe(2);
+  }
+  const bad = payoutLogPages(block - 10, tip, 1, block);
+  expect(bad.next().value).toBe(block);
+  expect(() => bad.next(2)).toThrow('HOSTED_PAYOUT_LOG_NONCE_CHANGED');
+});
+
+test('a pending Hub cover must not solicit a base ACK vote before its J event at block 914', () => {
+  expect(awaitingTargetObservation(false, undefined, null, undefined, 900)).toBe(false);
+  expect(awaitingTargetObservation(true, undefined, null, undefined, 900)).toBe(true);
+  expect(awaitingTargetObservation(true, 914, null, undefined, 913)).toBe(true);
+  expect(awaitingTargetObservation(true, 914, null, undefined, 914)).toBe(false);
+  const withdrawal = '0x' + 'ab'.repeat(32);
+  expect(awaitingTargetObservation(true, 914, withdrawal, undefined, 915)).toBe(true);
+  expect(awaitingTargetObservation(true, 914, withdrawal, 920, 919)).toBe(true);
+  expect(awaitingTargetObservation(true, 914, withdrawal, 920, 920)).toBe(false);
+});
+
+test('a later pending or mined wallet send cannot hide an earlier withdrawal receipt', async () => {
+  const node = await startRuntimeAdapterRpc();
+  const provider = new JsonRpcProvider(node.rpcUrl, 31337, { staticNetwork: true, cacheTimeout: -1 });
+  try {
+    await provider.send('anvil_setIntervalMining', [0]);
+    await provider.send('evm_setAutomine', [true]);
+    const signer = await provider.getSigner(0);
+    const wallet = signer.address.toLowerCase();
+    const first = await signer.sendTransaction({ to: wallet, value: 0n });
+    const mined = await provider.getTransaction(first.hash);
+    if (!mined?.blockNumber) throw new Error('EXPECTED_MINED_TRANSACTION');
+    const height = mined.blockNumber;
+    const inspect = () => readMinedWithdrawal(provider, wallet, mined, height);
+    expect((await inspect()).hash).toBe(first.hash);
+    await provider.send('evm_setAutomine', [false]);
+    await signer.sendTransaction({ to: wallet, value: 0n });
+    expect(await provider.getTransactionCount(wallet, 'pending')).toBe(mined.nonce + 2);
+    expect((await inspect()).hash).toBe(first.hash);
+    await provider.send('evm_mine', []);
+    expect(await provider.getTransactionCount(wallet, 'latest')).toBe(mined.nonce + 2);
+    expect((await inspect()).hash).toBe(first.hash);
+    await expect(readMinedWithdrawal(provider, (await provider.getSigner(1)).address.toLowerCase(), mined, height))
+      .rejects.toThrow('WITHDRAWAL_RECEIPT_INVALID');
+    await expect(readMinedWithdrawal(provider, wallet, mined, height + 1)).rejects.toThrow('WITHDRAWAL_RECEIPT_INVALID');
+  } finally {
+    provider.destroy();
+    await node.close();
+  }
+}, 30_000);

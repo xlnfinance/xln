@@ -16,7 +16,7 @@ import { RuntimeInputCommitTimeoutError, waitForRuntimeInputCommitted } from '..
 import type { RuntimeReplica } from '../../../runtime/types';
 import { evmAttemptSlot, readEvmAttemptHistory } from '../../../storage/queries/evm-attempts';
 import { withStorageConsistentRead } from '../../../storage/runtime-dbs';
-import { sleep } from '../../../support/boundary-guards';
+import { observeCommittedWire } from './journey/publication';
 import { readRpcProxyRequest, RpcProxyError, type RpcProxyCall } from '../rpc/proxy-safety';
 import { requireHostedCommandReady, requireHostedWalletHash } from './command';
 import type { HostedIngress } from './e2r';
@@ -166,7 +166,7 @@ const enqueueE2RWire = async (
   } });
   const submitted = { runtimeTxs: [record], entityInputs: [] };
   if (!existing) enqueueRuntimeInput(env, submitted);
-  return { submitted, afterHeight: env.state.height };
+  return { submitted, afterHeight: env.state.height, expiresAt: grant?.expiresAt };
 });
 
 const hasRecordedE2RWire = async (env: RuntimeReplica, chainId: number, wallet: string, nonce: number, hash: string): Promise<boolean> => {
@@ -196,12 +196,7 @@ const acceptHostedE2RWire = async (
       throw new HostedWalletRequestError(503, 'HOSTED_E2R_WAL_PENDING');
     });
   }
-  const deadline = Date.now() + 8_000;
-  while (Date.now() < deadline) {
-    if (await provider.getTransaction(hash)) return hash;
-    await sleep(50);
-  }
-  throw new HostedWalletRequestError(503, 'HOSTED_E2R_PUBLICATION_PENDING');
+  return observeCommittedWire(provider, raw, queued?.expiresAt);
 };
 
 const rpcHeaders = {

@@ -72,6 +72,17 @@ const savedPayoutStep = (progress: Progress) => {
   return progress.requested ? 'cover-requested' : 'cross-j-settled';
 };
 
+// An ACK signed against the old base would freeze the only validator's vote
+// just as its own settlement event becomes due. Certify the incoming range
+// before asking for an ordinary target frame. The Account ACK stays queued.
+export const awaitingTargetObservation = (
+  requested: boolean, coverBlock: number | undefined, withdrawalHash: string | undefined | null,
+  withdrawalBlock: number | undefined, certifiedThrough: number,
+): boolean => {
+  if (withdrawalHash) return withdrawalBlock === undefined || certifiedThrough < withdrawalBlock;
+  return requested && (coverBlock === undefined || certifiedThrough < coverBlock);
+};
+
 type Prefix = ReturnType<typeof prepareHostedJPrefix>;
 type Targets = Awaited<ReturnType<typeof targetsView>>;
 const nextPayoutAction = (progress: Progress, targets: Targets, prefixes: readonly [Prefix, Prefix], authorized: boolean, ready: boolean) => {
@@ -82,7 +93,10 @@ const nextPayoutAction = (progress: Progress, targets: Targets, prefixes: readon
   if (progress.complete && !sourceAccount.ackPending && !targetAccount.ackPending &&
       !sourceAccount.outboundPending && !targetAccount.outboundPending) return 'complete';
   if (source.pending || source.pendingJEvent || targets.accounts.source.ackPending) return 'certify-source';
-  if (target.pending || target.pendingJEvent || targets.accounts.target.ackPending) return 'certify-target';
+  if (target.pending || target.pendingJEvent) return 'certify-target';
+  if (awaitingTargetObservation(progress.requested, progress.cover?.blockNumber, progress.withdrawalHash,
+    progress.withdrawal?.blockNumber, target.certifiedThroughHeight)) return 'wait';
+  if (targetAccount.ackPending) return 'certify-target';
   const stage = payoutStage(progress);
   if (!ready || !stage || (stage === 'withdrawal' && progress.settlementPending && !progress.awaitingWire)) return 'wait';
   return authorized ? stage : 'authorize-payout';

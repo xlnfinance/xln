@@ -27,6 +27,7 @@ type Leg = {
   verifier: string;
 };
 export type Scope = {
+  continuous?: Pick<HostedJourneyTerms, 'expectedPayout' | 'hubFee' | 'targetGross'>;
   runId: string;
   runtimeId: string;
   owner: string;
@@ -42,7 +43,7 @@ export type Grant = ReturnType<typeof authorizationView>;
 export type Approval = Readonly<{
   runId: string;
   digest: string;
-  stage: 'approval' | 'e2r' | 'r2c' | 'cross-j' | 'withdrawal';
+  stage: 'approval' | 'e2r' | 'r2c' | 'cross-j' | 'cover' | 'withdrawal';
   expiresAt: number;
   slots: readonly Slot[];
 }>;
@@ -68,9 +69,12 @@ export function checkBinding(scope: Scope, t: HostedJourneyTerms) {
     assert.equal(leg.tokenId, 1);
   }
   assert.equal(t.amount, 1000000n);
-  assert.equal(t.targetGross, 999900n);
-  assert.equal(t.expectedPayout, 899801n);
-  assert.equal(t.hubFee, 100099n);
+  const reviewed = scope.continuous ?? { targetGross: 999900n, expectedPayout: 899801n, hubFee: 100099n };
+  assert.equal(t.targetGross, reviewed.targetGross);
+  assert.equal(t.expectedPayout, reviewed.expectedPayout);
+  assert.equal(t.hubFee, reviewed.hubFee);
+  assert(t.hubFee > 0n && t.expectedPayout + t.hubFee === t.targetGross);
+  assert(t.expectedPayout >= t.minimumPayout && t.expectedPayout <= t.amount);
   assert.equal(t.minimumPayout, 850000n);
 }
 
@@ -82,7 +86,9 @@ export function checkGrant(scope: Scope, approval: Approval, grant: Grant, signa
   assert.equal(approval.stage, stage);
   assert(Number.isSafeInteger(approval.expiresAt) && approval.expiresAt > now && approval.expiresAt <= terms.expiresAt);
   assert(Number.isSafeInteger(terms.expiresAt) && terms.expiresAt <= now + 300000);
-  if (stage !== 'withdrawal') assert(terms.expiresAt <= terms.makerExpiresAt);
+  // A payout grant names an already settled route. Its opening deadline is historical.
+  // The writer separately requires both close certificates before either payout.
+  if (stage !== 'withdrawal' && stage !== 'cover') assert(terms.expiresAt <= terms.makerExpiresAt);
   checkBinding(scope, terms);
   assert.deepEqual(grant, authorizationView(terms, stage, true, feeEstimates));
   const { domain, types, message } = typedAuthorization(terms);
@@ -114,6 +120,24 @@ export function checkSepoliaSlots(plan: readonly Slot[]) {
 }
 
 export type Close = Awaited<ReturnType<typeof readCrossJEvidence>>;
+export type DepositRecovery = { terms: Grant['terms']; approvalHash: string; depositHash: string };
+export type CollateralRecovery = DepositRecovery & { collateralHash: string; close?: Close; coverHash?: string };
+export type Recovery = { stage: 'e2r' | 'r2c'; input: DepositRecovery } | { stage: 'cross-j'; input: CollateralRecovery };
+
+// A rejected four-slot restore must leave no settlement behind for a three-slot retry.
+// The writer adopts this candidate only after verifying all WAL slots and mined positions.
+export function recoveryPrefix(request: Recovery) {
+  const { terms, approvalHash, depositHash } = request.input;
+  const hashes = [approvalHash, depositHash];
+  const collateral = request.stage === 'cross-j' ? request.input : undefined;
+  if (collateral) hashes.push(collateral.collateralHash);
+  if (collateral?.coverHash !== undefined) hashes.push(collateral.coverHash);
+  assert.equal(new Set(hashes).size, hashes.length, 'Duplicate recovery transaction');
+  if (collateral?.coverHash === undefined) return { hashes, settlement: undefined };
+  assert(collateral.close && collateral.coverHash, 'Covered recovery requires both Account closes');
+  return { hashes, settlement: checkSettlement(terms, collateral.close) };
+}
+
 export function checkSettlement(t: HostedJourneyTerms, close: Close) {
   const { route, hubCommits, remaining } = close;
   assert(route && route.routeHash && route.status === 'settled' && hubCommits && remaining);
@@ -170,10 +194,26 @@ export function checkDepositRecovery(initial: HostedJourneyTerms, terms: HostedJ
   });
 }
 
-export function authorizedSlots(t: HostedJourneyTerms, approved: Approval, coverNonce: bigint) {
+export function authorizedSlots(
+  t: HostedJourneyTerms,
+  approved: Approval,
+  coverNonce: bigint,
+  recovered?: HostedJourneyTerms,
+  close?: Close,
+) {
   const plan = orderedSlots(t, coverNonce);
-  const first = { approval: 0, e2r: 1, r2c: 2, 'cross-j': 3, withdrawal: 4 }[approved.stage];
+  const first = { approval: 0, e2r: 1, r2c: 2, 'cross-j': 3, cover: 3, withdrawal: 4 }[approved.stage];
   assert(Number.isInteger(first));
   assert.deepEqual(plan.slice(first), approved.slots);
-  return plan;
+  if (approved.stage === 'cover') assert(recovered && close, 'COVER_REQUIRES_SETTLED_PREFIX');
+  else assert(!close);
+  if (!recovered) return plan;
+  // Recovery signs only the unused suffix. Its zero approval budget cannot
+  // validate a mined approval when the next grant rechecks the spent prefix.
+  assert(first > 0 && first <= 3);
+  const expected = close ? { ...recovered, ...checkSettlement(recovered, close) } : recovered;
+  checkDepositRecovery(expected, t);
+  const original = orderedSlots(recovered, coverNonce);
+  assert.deepEqual(original.slice(first), approved.slots);
+  return original;
 }
