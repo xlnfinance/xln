@@ -2679,8 +2679,8 @@ fn external_entity_group_has_no_admitted_work(
 
 /// TS `assertCascadeEnds`. The cascade of one input ends before the next one is read, so a cycle can only run
 /// inside one cascade. Never add up the cascades of a frame: every cross-market pair has its own, and several
-/// hundred users who answer at once would stop the Hub. One step can touch every local Entity, so the limit
-/// multiplies by them.
+/// hundred users who answer at once would stop the Hub. The rounds level off with the orders of an Account and
+/// grow with the local Entities, so the limit multiplies by them.
 fn next_cascade_round(round: usize, replica_count: usize) -> Result<usize, RuntimeMachineError> {
     let round = round + 1;
     if round <= 64 * replica_count {

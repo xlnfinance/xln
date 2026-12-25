@@ -298,8 +298,8 @@ export const collectCommittedEntityResult = (
 /**
  * A drain ends with an empty queue, so a cycle can only run inside one drain. Never add up the drains of a frame: every
  * cross-market pair has its own, and several hundred users who answer at once would stop the Hub.
- * One step of a cascade can touch every local Entity, however many orders it moves: with n of them, cancelling one order
- * to each other one takes 4n - 3 rounds. So the limit multiplies by the Entities.
+ * The rounds of one drain level off with the orders of an Account (1, 5, 10 and 18 take 8, 10, 10 and 10) and grow with
+ * the local Entities: with n of them, cancelling one order to each other one takes 4n - 3. So the limit multiplies by them.
  */
 const assertCascadeEnds = (env: RuntimeReplica, round: number): void => {
   if (round <= 64 * env.state.eReplicas.size) return;
