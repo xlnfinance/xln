@@ -159,15 +159,19 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     HashLadderRegistry.registerReveal(_hashLadderSlots, registration);
   }
 
-  /// @return Highest fill ratio proven for this ladder, or 0 if it last rose after `latest`. A Pull is paid by it.
+  /// @return Highest fill ratio proven at or before `latest`. A late 0xFFFF raise
+  ///         never voids an earlier timely partial reveal on Source.
   function hashLadderReveals(bytes32 ladderHash, uint256 latest) external view returns (uint16) {
     HashLadderSlot storage slot = _hashLadderSlots[ladderHash];
-    return slot.raisedAt > latest ? 0 : slot.fillRatio;
+    if (slot.fullRaisedAt != 0 && slot.fullRaisedAt <= latest) return type(uint16).max;
+    if (slot.partialRaisedAt != 0 && slot.partialRaisedAt <= latest) return slot.partialRatio;
+    return 0;
   }
 
-  /// @return Block with the HashLadderRevealRegistered event that proved this ratio, or 0.
+  /// @return Block with the HashLadderRevealRegistered event that proved the latest ratio, or 0.
   function hashLadderRevealBlock(bytes32 ladderHash) external view returns (uint48) {
-    return _hashLadderSlots[ladderHash].raisedInBlock;
+    HashLadderSlot storage slot = _hashLadderSlots[ladderHash];
+    return slot.fullRaisedInBlock != 0 ? slot.fullRaisedInBlock : slot.partialRaisedInBlock;
   }
 
   /// @notice Permissionless HTLC secret reveal without a processBatch nonce dependency.
