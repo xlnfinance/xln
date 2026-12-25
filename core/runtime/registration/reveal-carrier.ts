@@ -51,7 +51,8 @@ import type { RuntimeReplica } from '../types';
  *   person can sign again.
  * - Only the side that is paid waits, and only with this dispute.
  * - A look reads a slot in the block whose time it takes, and a node without that block settles nothing. TRON takes no
- *   block in a call, so there its solidity node says first the time and then the ratio.
+ *   block in a call, so there its solidity node says first the time and then the ratio. That address must be one
+ *   node: of several, one may be behind the time that another one gave, and its zero would let the end go too early.
  * - A route without a hub never enters a State (`route-shape.ts`). Rust holds every end of such an Entity, and here the
  *   look at it throws.
  * - A look needs no key. Only the copy does. One process does not pay again for a copy that may still
