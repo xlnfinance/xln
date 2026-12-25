@@ -16,6 +16,7 @@ import {
   resolveJurisdictionsJsonPath,
 } from '../../core/jurisdiction/adapter/jurisdictions-path';
 import { safeParse, safeStringify } from '../../core/protocol/serialization';
+import type { Providers } from './deployment-evidence';
 import { deployOnce, genesisProviders, jurisdictionsFile, rpcUrl } from './deploy';
 import {
   addValidatorNode,
@@ -33,12 +34,15 @@ import {
   validatorNodes,
   type Network,
 } from './network';
+import { fundEntity, sendCoins } from './reserve-payments/fund';
 import { deployTestTokens } from './reserve-payments/tokens';
 import { fields, quantity, requireFact } from './sync/catch-up-proof';
 import { rpcReady } from './sync/local-nodes';
 
 const USAGE = `bun run jurisdiction:new <name> --chain-id N [--validators 4] [--block-seconds 30] [--currency XLN] [--port N]
 bun run jurisdiction <start|stop|show|add-authority|test-tokens> <name>
+bun run jurisdiction fund <name> <entityId> <USDC> [--account <hubId>]
+bun run jurisdiction fund <name> <address> <coins>
 N is a free id from ${XLNC_NETWORK_IDS.first} to ${XLNC_NETWORK_IDS.last}.`;
 const MAX_AUTHORITIES = 31;
 /** One network owns this many ports from its first one, so every authority it may ever have fits. */
@@ -316,14 +320,16 @@ async function addAuthority(network: Network, root: string): Promise<void> {
   await show(network, root);
 }
 
-async function testTokens(network: Network, root: string): Promise<void> {
+async function withProviders(network: Network, work: (providers: Providers) => Promise<void>): Promise<void> {
   const providers = genesisProviders(network);
   try {
-    await deployTestTokens(network, root, providers);
+    await work(providers);
   } finally {
     providers.forEach(provider => provider.destroy());
   }
 }
+const testTokens = (network: Network, root: string) =>
+  withProviders(network, providers => deployTestTokens(network, root, providers));
 
 const ACTIONS: Record<string, (network: Network, root: string) => Promise<void>> = {
   start,
@@ -337,12 +343,22 @@ async function main(): Promise<void> {
   const text = { type: 'string' } as const;
   const { values, positionals } = parseArgs({
     allowPositionals: true,
-    options: { 'chain-id': text, validators: text, 'block-seconds': text, currency: text, port: text },
+    options: { account: text, 'chain-id': text, validators: text, 'block-seconds': text, currency: text, port: text },
   });
-  const [action, name, extra] = positionals;
-  if (action === 'new' && extra === undefined) return create(networkName(name), values);
-  const run = action === undefined ? undefined : ACTIONS[action];
-  if (!run || extra !== undefined || Object.keys(values).length) throw new Error(USAGE);
+  const [action, name, extra, amount, rest] = positionals;
+  const { account, ...creation } = values;
+  if (action === 'new' && extra === undefined && account === undefined) return create(networkName(name), creation);
+  const fund = action === 'fund';
+  const run = fund
+    ? (network: Network, root: string) =>
+        extra?.length === 42 && account === undefined
+          ? sendCoins(network, root, extra, amount)
+          : withProviders(network, providers =>
+              fundEntity(network, root, providers, { entityId: extra, amount, account }),
+            )
+    : ACTIONS[action ?? ''];
+  if (!run || rest !== undefined || Object.keys(creation).length) throw new Error(USAGE);
+  if (!fund && (extra !== undefined || account !== undefined)) throw new Error(USAGE);
   const root = rootOf(name);
   requireFact(existsSync(root), `NO_SUCH_NETWORK: ${root}`);
   return run(await readNetwork(root), root);

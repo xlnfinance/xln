@@ -160,7 +160,13 @@ export function jurisdictionsFile(
   return {
     version,
     lastUpdated: new Date().toISOString(),
-    defaults: { timeout: 30000, retryAttempts: 3, gasLimit: GAS_LIMIT },
+    defaults: {
+      timeout: 30000,
+      retryAttempts: 3,
+      gasLimit: GAS_LIMIT,
+      // The same policy as in our own configuration. Without one a wallet keeps payments paused after sign-up.
+      rebalancePolicyUsd: { r2cRequestSoftLimit: 500, hardLimit: 10_000, maxFee: 15 },
+    },
     jurisdictions: {
       [settings.name]: {
         ...settings,

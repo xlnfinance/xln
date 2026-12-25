@@ -1,62 +1,113 @@
 /**
- * The whole life of an own network, through the same commands a person types: start it with a new name
- * and four authorities, import what the command printed, open an Account, pay with money that is locked
- * on that network, add a fifth authority under the open wallet, stop, start again, and leave nothing behind.
+ * The whole life of an own network, only through the commands a person types, from an empty folder: start the
+ * network, deploy the contracts, start a hub on it, open an Account from the wallet, pay, run a watchtower, add
+ * an authority, stop everything, start it again and find the same balance. Nothing is left running.
  */
 import { mkdtemp, readdir, rm, stat } from 'node:fs/promises';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomInt } from 'node:crypto';
-import { hexlify, randomBytes, toBeHex } from 'ethers';
-import { defaultAccountDisputeConfig } from '../../core/account/config/dispute-config';
-import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../core/account/crypto';
-import { deriveDelta } from '../../core/account/utils';
-import { createLazyEntity, generateLazyEntityId } from '../../core/entity/factory';
-import { getEntityReplicaById } from '../../core/entity/replica/replica-lookup';
-import { prepareSignedBatch } from '../../core/hanko/batch';
-import { createJAdapter } from '../../core/jurisdiction/adapter';
+import { hexlify, randomBytes } from 'ethers';
 import { XLNC_NETWORK_IDS } from '../../core/jurisdiction/adapter/chain-ids';
-import { getAvailableJurisdictions } from '../../core/jurisdiction/adapter/kernel/config';
-import { drainJWatcherBacklog } from '../../core/jurisdiction/adapter/operations/backlog-drain';
-import { batchAddReserveToCollateral, initJBatch } from '../../core/jurisdiction/machine/batch';
-import { safeParse } from '../../core/protocol/serialization';
-import { createEmptyEnv, enqueueRuntimeInput, processRuntime } from '../../core/runtime';
-import { ensureLiveJAdapterForReplica } from '../../core/runtime/recovery/j-adapter-restore';
-import { importEntity } from '../../core/runtime/registration/entity-creation';
-import type { EntityTx } from '../../core/types/entity-tx';
-import { readLocalSigner } from './network';
 import { fields, requireFact } from './sync/catch-up-proof';
-
-const FOUNDATION = toBeHex(1n, 32);
-const USDC = 1;
-const LOCKED = 200_000n;
-const PAID = 150_000n;
 
 const name = `proof-${hexlify(randomBytes(3)).slice(2)}`;
 const chainId = randomInt(XLNC_NETWORK_IDS.first, XLNC_NETWORK_IDS.last + 1);
 const home = await mkdtemp(join(tmpdir(), 'xln-network-proof-'));
 const root = join(home, 'networks', name);
+const secrets = [hexlify(randomBytes(12)), hexlify(randomBytes(12))] as const;
+const [passphrase, ownerPassword] = secrets;
+const towerKey = hexlify(randomBytes(32));
+const started = performance.now();
 let printed = '';
 
-async function command(script: string, ...args: string[]): Promise<{ code: number; text: string }> {
-  const child = Bun.spawn([process.execPath, 'run', script, ...args], {
-    env: { ...process.env, XLN_HOME: home },
-    stdout: 'pipe',
-    stderr: 'pipe',
+const freePort = () =>
+  new Promise<number>((done, fail) => {
+    const server = createServer().once('error', fail);
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      server.close(() => (address && typeof address === 'object' ? done(address.port) : fail(new Error('PORT'))));
+    });
   });
-  const [out, err, code] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
+const [hubPort, towerPort] = [await freePort(), await freePort()];
+const api = `http://127.0.0.1:${hubPort}`;
+const env = {
+  ...process.env,
+  XLN_HOME: home,
+  XLN_API_BASE: api,
+  XLN_PASSPHRASE: passphrase,
+  XLNFINANCE_PORT: String(hubPort),
+  XLNFINANCE_STATE_DIR: join(home, 'hub'),
+};
+const own = { XLN_JURISDICTIONS_PATH: join(root, 'jurisdictions.json') };
+const LAUNCHER = 'packages/npm/xlnfinance/bin/xln.js';
+
+const stage = (text: string) => console.log(`[${((performance.now() - started) / 1000).toFixed(0)} s] ${text}`);
+type Answers = readonly (readonly [prompt: string, answer: string])[];
+
+async function command(args: string[], answers: Answers = []): Promise<{ code: number; text: string }> {
+  const child = Bun.spawn([process.execPath, ...args], { env, stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' });
+  let out = '';
+  let answered = 0;
+  const reading = (async () => {
+    const decoder = new TextDecoder();
+    for await (const chunk of child.stdout) {
+      out += decoder.decode(chunk, { stream: true });
+      const next = answers[answered];
+      if (next && out.includes(next[0])) {
+        answered++;
+        child.stdin.write(`${next[1]}\n`);
+        await child.stdin.flush();
+      }
+    }
+  })();
+  const [err, code] = await Promise.all([new Response(child.stderr).text(), child.exited, reading]);
+  await child.stdin.end();
   printed += out + err;
-  console.log(`$ bun run ${[script, ...args].join(' ')}\n${out}${code === 0 ? '' : err}`);
   return { code, text: out + err };
 }
-async function run(script: string, ...args: string[]): Promise<string> {
-  const { code, text } = await command(script, ...args);
-  requireFact(code === 0, `PROOF_COMMAND: ${script} ${args.join(' ')}`);
+async function run(args: string[], options: { answers?: Answers; quiet?: boolean } = {}): Promise<string> {
+  const { code, text } = await command(args, options.answers);
+  stage(`$ bun ${args.join(' ')}`);
+  // A failed quiet command may have shown its secret already, so only its last line is repeated.
+  if (!options.quiet) console.log(text.trimEnd());
+  else if (code !== 0) console.log(text.trimEnd().split('\n').at(-1));
+  requireFact(code === 0, `PROOF_COMMAND: ${args.slice(0, 3).join(' ')}`);
   return text;
+}
+const network = (...args: string[]) => run(['run', 'jurisdiction', ...args]);
+const hub = (...args: string[]) => run([LAUNCHER, 'hub', ...args]);
+const wallet = (...args: string[]) => run(['cli/xln.ts', ...args]);
+
+async function until(done: () => Promise<boolean>, label: string, seconds = 60): Promise<void> {
+  const deadline = performance.now() + seconds * 1000;
+  while (!(await done())) {
+    requireFact(performance.now() < deadline, `PROOF_TIMEOUT: ${label}`);
+    await Bun.sleep(500);
+  }
+  stage(label);
+}
+const answers = (url: string) =>
+  fetch(url).then(
+    response => response.ok,
+    () => false,
+  );
+
+const services = new Map<string, ReturnType<typeof Bun.spawn>>();
+/** A person keeps each of these open in a terminal of its own. */
+function service(label: string, args: string[], extra: Record<string, string>): void {
+  const log = Bun.file(join(home, `${label}.log`));
+  services.set(label, Bun.spawn([process.execPath, ...args], { env: { ...env, ...extra }, stdout: log, stderr: log }));
+}
+async function stopServices(): Promise<void> {
+  for (const [label, child] of [...services].reverse()) {
+    child.kill('SIGTERM');
+    const timer = setTimeout(() => child.kill('SIGKILL'), 15_000);
+    await child.exited;
+    clearTimeout(timer);
+    services.delete(label);
+  }
 }
 
 const liveNodes = (): number[] =>
@@ -69,6 +120,7 @@ const liveNodes = (): number[] =>
 for (const signal of ['SIGTERM', 'SIGINT'] as const)
   process.on(signal, () => {
     for (const pid of liveNodes()) process.kill(pid, 'SIGTERM');
+    for (const child of services.values()) child.kill('SIGTERM');
     process.exit(1);
   });
 
@@ -81,211 +133,111 @@ async function assertKeysPrivate(authorities: number): Promise<void> {
     const key = (await Bun.file(file).text()).trim().replace(/^0x/, '');
     requireFact(key.length === 64 && !printed.toLowerCase().includes(key.toLowerCase()), 'PROOF_KEY_PRINTED');
   }
+  requireFact(![...secrets, towerKey].some(secret => printed.includes(secret)), 'PROOF_SECRET_PRINTED');
 }
 
-async function wallet() {
-  process.env['XLN_JURISDICTIONS_PATH'] = join(root, 'jurisdictions.json');
-  const [network, extra] = await getAvailableJurisdictions();
-  requireFact(network && !extra && network.chainId === chainId, 'PROOF_CONFIGURATION');
-  const file = fields(fields(safeParse(await Bun.file(join(root, 'jurisdictions.json')).text()))['jurisdictions']);
-  const entry = fields(file[name]);
-  const contracts = fields(entry['contracts']) as Record<
-    'account' | 'depository' | 'entityRegistry' | 'clauseEvaluator',
-    string
-  >;
-  const entityRegistryDeploymentBlock = Number(entry['entityRegistryDeploymentBlock']);
-  const seed = hexlify(randomBytes(32));
-  const env = createEmptyEnv(seed, 2);
-  env.quietRuntimeLogs = true;
-  env.runtimeConfig.storage = { enabled: false };
-  enqueueRuntimeInput(env, {
-    entityInputs: [],
-    runtimeTxs: [
-      {
-        type: 'importJ',
-        data: {
-          name,
-          ticker: String(entry['currency']),
-          chainId,
-          rpcs: [network.address],
-          contracts,
-          blockTimeMs: Number(entry['blockTimeMs']),
-          entityRegistryDeploymentBlock,
-        },
-      },
-    ],
+const entityIn = (text: string, pattern: RegExp): string => {
+  const id = pattern.exec(text)?.[1];
+  requireFact(id, 'PROOF_ENTITY');
+  return id.toLowerCase();
+};
+const startHub = async () => {
+  service('hub', ['ops/deploy/hub-in-a-box/start-hub.js'], {
+    ...own,
+    XLN_RELAY_URL: `ws://127.0.0.1:${hubPort}/relay`,
   });
-  // importJ, its local completion and reconciliation are independent runtime frames.
-  for (let frame = 0; frame < 3; frame++) await processRuntime(env);
-  const adapter = await ensureLiveJAdapterForReplica(env, name);
-  requireFact(adapter, 'PROOF_IMPORT');
-
-  const jurisdiction = { ...network, entityRegistryDeploymentBlock };
-  const party = (index: string) => {
-    const signerId = deriveSignerAddressSync(seed, index).toLowerCase();
-    registerSignerKey(env, signerId, deriveSignerKeySync(seed, index));
-    return { signerId, entityId: generateLazyEntityId([signerId], 1n).toLowerCase() };
-  };
-  const alice = party('1');
-  const bob = party('2');
-  enqueueRuntimeInput(env, {
-    entityInputs: [],
-    runtimeTxs: [alice, bob].map(({ signerId, entityId }, i) =>
-      importEntity({
-        entityId,
-        signerId,
-        entitySeed: seed,
-        data: {
-          config: createLazyEntity(`Party ${i}`, [signerId], 1n, jurisdiction, env).config,
-          isProposer: true,
-          profileName: `Party ${i}`,
-        },
-      }),
-    ),
+  await until(async () => (await command([LAUNCHER, 'status'])).text.includes('runtime ready'), 'the hub answers');
+};
+const startWallet = async () => {
+  service('wallet', ['cli/xln.ts', 'daemon'], {});
+  await until(async () => (await readdir(home)).includes('daemon.sock'), 'the wallet is open');
+};
+const startTower = async () => {
+  service('tower', ['core/node/watchtower/standalone-server.ts', '--host', '127.0.0.1', '--port', String(towerPort)], {
+    XLN_WATCHTOWER_DB_PATH: join(home, 'tower'),
+    XLN_WATCHTOWER_ENABLE_LAST_RESORT: '1',
+    XLN_WATCHTOWER_PRIVATE_KEY: towerKey,
+    XLN_WATCHTOWER_ALLOWED_RPC_URLS: rpc,
+    XLN_WATCHTOWER_FEE_RPCS: `${chainId}=${rpc}`,
   });
-  await processRuntime(env);
-  if (!adapter.isWatching()) adapter.startWatching(env);
-
-  const balance = (owner: typeof alice, peer: typeof alice) => {
-    const account = getEntityReplicaById(env, owner.entityId)?.state.accounts.get(peer.entityId);
-    const delta = account?.state.deltas.get(USDC);
-    return account && delta && !account.pendingFrame && account.mempool.length === 0
-      ? { ...deriveDelta(delta, account.state.leftEntity === owner.entityId), locked: delta.collateral }
-      : undefined;
-  };
-  const until = async (done: () => boolean, label: string) => {
-    const deadline = performance.now() + 60_000;
-    while (!done()) {
-      requireFact(performance.now() < deadline, `PROOF_TIMEOUT: ${label}`);
-      await drainJWatcherBacklog(env, processRuntime);
-      await processRuntime(env);
-      await Bun.sleep(200);
-    }
-  };
-  const send = (from: typeof alice, tx: EntityTx) =>
-    enqueueRuntimeInput(env, {
-      runtimeTxs: [],
-      entityInputs: [{ entityId: from.entityId, signerId: from.signerId, entityTxs: [tx] }],
-    });
-  const observed = () => Number(env.state.jReplicas.get(name)?.blockNumber ?? 0n);
-  const close = async () => {
-    await adapter.close();
-    await adapter.provider.destroy();
-  };
-  return {
-    alice,
-    bob,
-    balance,
-    until,
-    send,
-    observed,
-    close,
-    contracts,
-    entityRegistryDeploymentBlock,
-    rpc: network.address,
-  };
-}
-
-type Wallet = Awaited<ReturnType<typeof wallet>>;
-
-/** The operator of the network locks its own test money in the Account of its first customer. */
-async function lockMoney({ alice, bob, contracts, entityRegistryDeploymentBlock, rpc }: Wallet): Promise<void> {
-  const signer = await readLocalSigner(root);
-  const adapter = await createJAdapter({
-    mode: 'rpc',
-    chainId,
-    rpcUrl: rpc,
-    privateKey: signer.privateKey,
-    fromReplica: { chainId, contracts, entityRegistryDeploymentBlock },
-  });
-  try {
-    const state = initJBatch();
-    batchAddReserveToCollateral(state, alice.entityId, bob.entityId, USDC, LOCKED);
-    const nonce = await adapter.depository.entityNonces(FOUNDATION);
-    const batch = prepareSignedBatch(
-      state.batch,
-      FOUNDATION,
-      signer.privateKey,
-      BigInt(chainId),
-      contracts.depository,
-      nonce,
-    );
-    await adapter.processBatch(FOUNDATION, batch.encodedBatch, batch.hankoData, batch.nextNonce);
-  } finally {
-    await adapter.close();
-    await adapter.provider.destroy();
-  }
-}
+  await until(
+    () =>
+      fetch(`http://127.0.0.1:${towerPort}/healthz`).then(
+        () => true,
+        () => false,
+      ),
+    'the tower answers',
+  );
+};
+/** What the person can send, as the wallet shows it. */
+const canPay = async () => /USDC .*out=([\d.,]+)/.exec((await command(['cli/xln.ts', 'status'])).text)?.[1];
+const shows = (amount: string, label: string) => until(async () => (await canPay()) === amount, label);
+let rpc = '';
 
 try {
-  await run('jurisdiction:new', name, '--chain-id', String(chainId), '--validators', '4', '--block-seconds', '1');
-  const again = await command('jurisdiction:new', `${name}-2`, '--chain-id', String(chainId));
+  await network('new', name, '--chain-id', String(chainId), '--validators', '4', '--block-seconds', '1');
+  const again = await command(['run', 'jurisdiction', 'new', `${name}-2`, '--chain-id', String(chainId)]);
   requireFact(again.code === 1 && again.text.includes('XLNC_CHAIN_ID_TAKEN'), 'PROOF_DUPLICATE_ID');
   requireFact((await readdir(join(home, 'networks'))).join() === name, 'PROOF_DUPLICATE_FILES');
-  await run('jurisdiction', 'test-tokens', name);
+  rpc = String(fields(fields(fields(await Bun.file(own.XLN_JURISDICTIONS_PATH).json())['jurisdictions'])[name])['rpc']);
+  await network('test-tokens', name);
 
-  const w = await wallet();
-  const { alice, bob, balance, until, send } = w;
-  try {
-    send(alice, {
-      type: 'openAccount',
-      data: {
-        targetEntityId: bob.entityId,
-        tokenId: USDC,
-        creditAmount: 0n,
-        disputeConfig: defaultAccountDisputeConfig(),
-      },
-    });
-    await until(() => Boolean(balance(alice, bob) && balance(bob, alice)), 'open the Account');
-    console.log('PROOF_ACCOUNT_OPEN');
-    await lockMoney(w);
-    await until(
-      () => balance(alice, bob)?.locked === LOCKED && balance(bob, alice)?.locked === LOCKED,
-      'see the locked money',
-    );
-    requireFact(balance(alice, bob)?.outCapacity === LOCKED, 'PROOF_CAPACITY');
-    console.log(`PROOF_MONEY_LOCKED: ${LOCKED}`);
-    const pay = (amount: bigint) =>
-      send(alice, {
-        type: 'directPayment',
-        data: {
-          targetEntityId: bob.entityId,
-          tokenId: USDC,
-          amount,
-          route: [alice.entityId, bob.entityId],
-          deliveryMode: 'direct',
-        },
-      });
-    const paid = (total: bigint) => () =>
-      balance(alice, bob)?.outCapacity === LOCKED - total && balance(bob, alice)?.outCapacity === total;
-    pay(PAID);
-    await until(paid(PAID), 'pay');
-    console.log(`PROOF_PAID: ${PAID}`);
+  await startHub();
+  const owner = await run([LAUNCHER, 'hub', '--derive-cli'], {
+    answers: [
+      ['username: ', 'owner'],
+      ['password: ', ownerPassword],
+    ],
+  });
+  const hubId = entityIn(owner, /^Entity (0x[0-9a-f]{64})/m);
+  await network('fund', name, hubId, '1000');
+  await until(
+    async () => (await command([LAUNCHER, 'hub', 'status'])).text.includes('token #1 = '),
+    'the hub sees its reserve',
+  );
+  await hub('register', hubId, 'Proof hub', '--first');
 
-    // The wallet stays open while the vote changes the headers it checks.
-    const five = await run('jurisdiction', 'add-authority', name);
-    requireFact(five.includes('5 authorities sign, 4 are enough'), 'PROOF_FIVE');
-    const voted = Number(/^authority 5 .* block (\d+)$/m.exec(five)?.[1]);
-    requireFact(voted > 0, 'PROOF_FIFTH_HEIGHT');
-    await until(() => w.observed() > voted, 'follow the five authorities');
-    pay(LOCKED - PAID);
-    await until(paid(LOCKED), 'pay after the vote');
-    console.log(`PROOF_PAID_AFTER_VOTE: wallet at block ${w.observed()}`);
-  } finally {
-    await w.close();
-  }
+  // The new wallet prints its recovery words once, so its output stays out of this log.
+  await run(['cli/xln.ts', 'onboard', '--mode', 'demo'], { quiet: true });
+  await startWallet();
+  const person = entityIn(await wallet('receive'), /entity:\s*(0x[0-9a-f]{64})/i);
+  await wallet('hubs');
+  await wallet('open', hubId);
+  await network('fund', name, person, '10', '--account', hubId);
+  await shows('10', 'the wallet can pay 10 USDC');
+  await wallet('pay', hubId, '2.5');
+  await shows('7.5', 'the wallet paid 2.5 USDC');
 
-  await run('jurisdiction', 'stop', name);
+  await startTower();
+  const health = async () => fields(await (await fetch(`http://127.0.0.1:${towerPort}/healthz`)).json());
+  const towerAddress = String((await health())['signerAddress']);
+  requireFact(!(await answers(`http://127.0.0.1:${towerPort}/healthz`)), 'PROOF_TOWER_WITHOUT_COINS');
+  await network('fund', name, towerAddress, '1');
+  await until(() => answers(`http://127.0.0.1:${towerPort}/healthz`), 'the tower can pay for its answers', 90);
+
+  const five = await network('add-authority', name);
+  requireFact(five.includes('5 authorities sign, 4 are enough'), 'PROOF_FIVE');
+  await wallet('pay', hubId, '0.5');
+  await shows('7', 'the wallet paid 0.5 USDC after the vote');
+
+  await stopServices();
+  await network('stop', name);
   requireFact(liveNodes().length === 0, 'PROOF_STILL_RUNNING');
-  await run('jurisdiction', 'start', name);
-  requireFact((await run('jurisdiction', 'show', name)).includes('5 authorities sign'), 'PROOF_RESTART');
+  await network('start', name);
+  requireFact((await network('show', name)).includes('5 authorities sign'), 'PROOF_RESTART');
+  await startHub();
+  await startWallet();
+  await shows('7', 'the same balance after the restart');
+  requireFact((await hub('status', hubId)).includes('"Proof hub"'), 'PROOF_HUB_RESTART');
+  await wallet('pay', hubId, '1');
+  await shows('6', 'the wallet pays again');
   await assertKeysPrivate(5);
-  console.log('PROOF_KEYS_PRIVATE');
 } finally {
-  if (liveNodes().length) await command('jurisdiction', 'stop', name);
+  await stopServices();
+  if (liveNodes().length) await command(['run', 'jurisdiction', 'stop', name]);
   requireFact(liveNodes().length === 0, `PROOF_LEFT_RUNNING: ${home}`);
 }
-// A failed run keeps its files: the logs of the authorities say why.
+// A failed run keeps its files: the logs say why.
 await rm(home, { recursive: true });
-console.log('PROOF_OK: nothing is left running');
+stage('PROOF_OK: nothing is left running');
 process.exit(0);
