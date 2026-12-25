@@ -226,7 +226,8 @@ const waitForRpcCooldown = (session: RpcWatcherSession): Promise<void> => {
 
 const pollOnce = (state: RpcWatcherControllerState, services: RpcWatcherServices): Promise<void> => {
   const session = state.session;
-  if (!session) return Promise.resolve();
+  // The loop gives a stopped watcher a session again. It must not come back to life through an explicit poll.
+  if (!session || state.fatalError) return Promise.resolve();
   if (state.inFlight) return state.inFlight;
   const trace: RpcWatcherTrace = {
     step: 'start',

@@ -525,3 +525,19 @@ for (const order of [['halted', 'history-conflict'], ['history-conflict', 'halte
     expect(published.at(-1)).toEqual([views['history-conflict']]);
   });
 }
+
+test('the notice of a stopped watcher ends when the wallet opens the network again', async () => {
+  const { published, open } = twoNetworks();
+  const nodes = (view: ChainSyncView | null) => ({
+    capture: async (name: string, show: (view: ChainSyncView | null) => void) => {
+      if (name === 'Tron') show(view);
+      return () => true;
+    },
+    opened: async () => {},
+    pause: async () => {},
+  });
+  await open(nodes({ state: 'halted', jurisdiction: 'Tron' }));
+  expect(published.at(-1)).toEqual([{ state: 'halted', jurisdiction: 'Tron' }]);
+  await open(nodes(null));
+  expect(published.at(-1)).toEqual([]);
+});

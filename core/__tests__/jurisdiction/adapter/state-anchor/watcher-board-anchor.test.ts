@@ -24,6 +24,8 @@ import {
 import { safeStringify } from '../../../../protocol/serialization';
 import { createEmptyEnv } from '../../../../runtime';
 import { attachLiveJAdapter } from '../../../../runtime/j-submit/live-jadapters';
+import { reconnectJurisdiction } from '../../../../runtime/recovery/j-adapter-restore';
+import { replaceJurisdictionRpc } from '../../../../runtime/recovery/j-rpc-replace';
 import { createTestEntityImportRuntimeTx } from '../../../../qa/entity-creation-fixture';
 import { createJReplica, createJurisdictionConfig } from '../../../../scenarios/harness/boot';
 import {
@@ -802,6 +804,44 @@ test('a node whose proof never fits stops the watcher loudly after the sixth pol
       await chain.watcherHalted!();
     } finally {
       clock.mockRestore();
+    }
+  });
+}, 60_000);
+
+test('a stopped watcher reads nothing more, and only another RPC brings a new one that follows the chain', async () => {
+  await followThroughUnfitNode(async ({ env, adapter: chain, finalized, nextEvent, answer }) => {
+    const before = finalized();
+    answer('broken block');
+    await nextEvent();
+    await captureFatalPoll(env, () => chain.pollNow!());
+    await chain.watcherHalted!();
+    // The Runtime loop starts every watcher that does not run, and a payment polls it. Its node is well again.
+    answer('fitting');
+    expect(await reconnectJurisdiction(env, JURISDICTION_NAME)).toBe(chain);
+    chain.startWatching(env);
+    const send = spyOn(chain.provider as ethers.JsonRpcProvider, 'send');
+    for (let poll = 0; poll < 3; poll += 1) {
+      await chain.pollNow!();
+      await commitRuntimeInput(env, { runtimeTxs: [], entityInputs: [] });
+    }
+    expect(send).not.toHaveBeenCalled();
+    expect(finalized()).toBe(before);
+
+    env.state.jReplicas.get(JURISDICTION_NAME)!.entityRegistryDeploymentBlock = adapter!.entityRegistryDeploymentBlock;
+    // An owner changes the RPC only while the Runtime stores its frames.
+    setScenarioStorageEnabled(env, true);
+    await replaceJurisdictionRpc(env, JURISDICTION_NAME, rpcUrl);
+    setScenarioStorageEnabled(env, false);
+    const next = (await reconnectJurisdiction(env, JURISDICTION_NAME))!;
+    try {
+      expect(next).not.toBe(chain);
+      next.startWatching(env);
+      await processJEvents(env);
+      expect(finalized()).toBeGreaterThan(before);
+      expect(await Promise.race([next.watcherHalted!().then(() => 'halted'), Bun.sleep(50).then(() => 'follows')])).toBe('follows');
+    } finally {
+      await next.stopWatchingAndWait();
+      await next.close();
     }
   });
 }, 60_000);
