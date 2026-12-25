@@ -843,13 +843,13 @@ pub(crate) fn frozen_input_verdict(
             ack_height.is_some()
         )
     };
-    let sent = frame.map_or(&[][..], |frame| &frame.txs);
+    let arriving = frame.map_or(&[][..], |frame| &frame.txs);
     let acked = account
         .pending()
-        .filter(|_| ack_height.is_some() && sent.is_empty());
+        .filter(|_| ack_height.is_some() && arriving.is_empty());
     AccountInputVerdict::FrozenDropped {
-        event: event(acked.map_or(sent, |pending| &pending.frame.txs)),
-        event_after_start: acked.map(|_| event(sent)),
+        event: event(acked.map_or(arriving, |pending| &pending.frame.txs)),
+        event_after_start: acked.map(|_| event(arriving)),
     }
 }
 
