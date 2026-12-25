@@ -184,12 +184,12 @@ const listOpenClaims = (env: RuntimeReplica, { entityId, state }: EntityReplica)
     if (!start) return [];
     if (disputeEndHasNoTransformers(state, target.entityId)) return [];
     const sourceStart = resolveConfirmedSourceDisputeStart(env, route);
-    const fallbackWindowEnd = crossJCarryAfter(start) + MAX_CLOCK_SKEW_SECONDS;
+    const unconfirmedWindowEnd = crossJCarryAfter(start) + MAX_CLOCK_SKEW_SECONDS;
     const claimWindowEnd = sourceStart !== undefined
       ? crossJPullWindowEnd(true, sourceStart)
-      : fallbackWindowEnd;
+      : unconfirmedWindowEnd;
     // Cap carryFrom at S_t + 2d + skew so a late Source dispute (S_s > S_t + 2d) still copies before S_t + 3d + 1.
-    const carryFrom = Math.min(claimWindowEnd, fallbackWindowEnd);
+    const carryFrom = Math.min(claimWindowEnd, unconfirmedWindowEnd);
     return [{ route, targetPull, start, claimWindowEnd, carryFrom }];
   });
 
@@ -482,7 +482,7 @@ const look = async (
       carrierLog.warn('settle_later', { slot: key, error: unread });
       return { until: 0, time: 0, ratio: 0, height: 0, unread };
     });
-  // Unified slot-scoped sendCopy gate: finalized Source time, local clock fallback (handles halted Source),
+  // Unified slot-scoped sendCopy gate: finalized Source time, local clock bound (handles halted Source),
   // or latest Source block time (handles lagging local clock).
   const canSend = settled.time > slot.earliestSlotWindowEnd
     || nowSeconds > slot.earliestSlotWindowEnd

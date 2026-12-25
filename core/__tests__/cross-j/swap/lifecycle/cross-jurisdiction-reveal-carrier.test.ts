@@ -832,7 +832,7 @@ describe('a Runtime carries the reveals of its own users to the second chain', (
   });
 
   test('halted Source after reveal still sends copy via wall clock while keeping dispute end waiting until finalized Source', async () => {
-    const user = await makeUser('halted-source-fallback');
+    const user = await makeUser('halted-source-local-clock');
     const { disclose, paid } = user.openSwap('swap', silent);
     await disclose(0x1357);
     const getBlock = silent.provider.getBlock;
