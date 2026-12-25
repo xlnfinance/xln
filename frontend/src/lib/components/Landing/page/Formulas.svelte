@@ -20,7 +20,7 @@
         <div><dt>Routed payments (Paybook)</dt><dd>Onion-encrypted HTLC transfers across hubs in O(hops) bilateral frames unlocked by one preimage.</dd></div>
         <div><dt>Swaps in one network and across networks (Orderbook)</dt><dd>Price-time matching inside one Jurisdiction and Ethereum ↔ TRON partial fills via HashLadder.</dd></div>
         <div><dt>Credit and term loans (Lendbook)</dt><dd>Separate saver and borrower Clauses with integer interest accrual frozen at dispute start.</dd></div>
-        <div><dt>Unilateral exit</dt><dd>Exit on-chain with your co-signed state proof. A Watchtower can dispute for you without holding custody.</dd></div>
+        <div><dt>Unilateral exit</dt><dd>Exit on-chain with your co-signed state proof. While you are offline, a Watchtower can answer an old state for you. It cannot start a dispute, and it never holds your money.</dd></div>
       </dl>
       <h3>Architecture and specifications</h3>
       <ul>

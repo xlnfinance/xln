@@ -26,7 +26,7 @@
 
   <section data-testid="run-watchtower">
     <h4>Run your own watchtower</h4>
-    <p>It keeps an encrypted copy of your wallet and answers disputes while you are offline. Needs Git and Bun 1.4.</p>
+    <p>It keeps an encrypted copy of your wallet. While you are offline, it answers a dispute that uses an old state. It cannot start a dispute, and it takes no part in swaps between two networks. Needs Git and Bun 1.4.</p>
     {@render lines(WATCHTOWER_LINES, true)}
     <p>The second line makes the tower’s own key. The last one shows its address: send it a little test ETH for network fees. Put HTTPS in front of port 9100, and enter that address when you create a wallet.</p>
   </section>
@@ -38,7 +38,7 @@
     <p>It will print the entry that a hub or a wallet needs to use your network.</p>
   </section>
 
-  <p class="sums">You look after the computer yourself. <a href="/releases">Verify checksums</a></p>
+  <p class="sums">You look after the computer yourself. <a href="/releases">Signed releases</a></p>
 </article>
 
 <style>
