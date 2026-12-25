@@ -13,14 +13,14 @@ export const boardNetwork = {
   depositoryAddress: `0x${'d0'.repeat(20)}`,
   entityRegistryAddress: `0x${'e0'.repeat(20)}`,
 };
-const boardContracts = { account: `0x${'ac'.repeat(20)}`, clauseEvaluator: `0x${'de'.repeat(20)}` };
+export const boardContracts = { account: `0x${'ac'.repeat(20)}`, clauseEvaluator: `0x${'de'.repeat(20)}` };
 
 export type Device = { env: RuntimeReplica; seed: string; signer: string; personal: string; online: boolean; lost: number;
   /** What a relay loses on its way to this device. */
   misses: (input: RoutedEntityInput) => boolean };
 const opened: Device[] = [];
 
-export const createDevice = (label: string, network = boardNetwork, contracts = boardContracts): Device => {
+export const createDeviceOn = (label: string, network: typeof boardNetwork, contracts: typeof boardContracts): Device => {
   // Test files run in parallel processes and share one database directory, so a clock is not unique enough.
   const seed = `two devices ${label} ${crypto.randomUUID()}`;
   const signer = prewarmNumericSigners(seed, ['1'])[0]!.toLowerCase();
@@ -35,6 +35,9 @@ export const createDevice = (label: string, network = boardNetwork, contracts = 
   opened.push(device);
   return device;
 };
+
+/** One argument only: tests hand this to `map`. */
+export const createDevice = (label: string): Device => createDeviceOn(label, boardNetwork, boardContracts);
 
 /** A relay accepts a message for an absent device and loses it, exactly like the live one. */
 export const connect = (devices: readonly Device[]): void => {

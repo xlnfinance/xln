@@ -5,7 +5,7 @@ import { defaultAccountDisputeConfig } from '../../../account/config/dispute-con
 import { enqueuePeerReadyProposeAccountsNow } from '../../../runtime/mempool/propose-accounts-now';
 import type { EntityTx } from '../../../types/entity-tx';
 import { shareCertifiedProfilesAcrossRuntimes } from '../../finance/simulation/economy-harness';
-import { boardNetwork, connect, createDevice, type Device } from './board-devices';
+import { boardContracts, boardNetwork, connect, createDeviceOn, type Device } from './board-devices';
 
 export const state = (device: Device) => device.env.state.eReplicas.get(`${device.personal}:${device.signer}`)!.state;
 export const submit = (device: Device, tx: EntityTx) =>
@@ -61,8 +61,8 @@ export const restart = async (device: Device): Promise<void> => {
   device.env = restored;
 };
 
-export const openPair = async (network = boardNetwork, contracts?: Parameters<typeof createDevice>[2]) => {
-  const pair = [createDevice('one', network, contracts), createDevice('two', network, contracts)] as const;
+export const openPair = async (network = boardNetwork, contracts = boardContracts) => {
+  const pair = [createDeviceOn('one', network, contracts), createDeviceOn('two', network, contracts)] as const;
   const [left, right] = pair[0].personal < pair[1].personal ? pair : [pair[1], pair[0]] as const;
   const devices = [left, right] as const;
   connect(devices);
