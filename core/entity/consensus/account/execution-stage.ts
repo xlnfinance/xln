@@ -23,7 +23,7 @@ import type {
   EntityRuntimeContext,
 } from '../../runtime-context';
 import { accountInputApplied } from '../../../account/consensus/result';
-import { staysThroughFreeze } from '../../../account/consensus/dispute/policy';
+import { acceptsExternalAccountInput, staysThroughFreeze } from '../../../account/consensus/dispute/policy';
 import { isHeldTrustedForward } from '../../../account/consensus/held-forward';
 import { planLocalAccountTxAdmission } from '../../../account/input/local-tx-admission';
 import { assertAccountMempoolAdmission } from '../../../account/input/mempool';
@@ -35,7 +35,6 @@ import { safeStringify } from '../../../protocol/serialization';
 import { countOp, OP_COUNTERS_ENABLED } from '../../../support/performance/op-counters';
 import { getPerfMs } from '../../../support/time';
 import type { AccountEnvelopeUpdate } from '../../../account/envelope/entity-update';
-import { acceptsExternalAccountInput } from '../../../account/consensus/dispute/policy';
 import { RefusedInputs } from '../../tx/processing/invariant-errors';
 import { refusedAccountInput } from '../../account/refused-input';
 
