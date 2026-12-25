@@ -12,6 +12,7 @@ import { buildExternalToReserveTx, buildReserveToCollateralTx, buildMoveSettleme
   from '../../../frontend/src/lib/components/Entity/account/entity-action-txs';
 import { hubSeed, userSeed, hubs, users, amount, credit, replica, walletFor, account,
   accountSnapshot, allAccounts, waitFor, dumpFailure, startCrossTransport } from '../cross-swap-context';
+import { sendTestTokens } from '../flows/test-tokens';
 
 const data = resolve(process.env['XLN_TRON_STAND_PATH'] || resolve(import.meta.dir, '../../../db/native-tron-release-20260918'));
 assert.equal(process.env['XLN_DB_PATH'], `${data}/cross-runtime`);
@@ -91,7 +92,7 @@ try {
       funding.push({ kind: `gas-${owner.name}`, transactionHash });
       await save(`gas-funded-${owner.name}`);
     }
-    const transactionHash = await adapter.transferErc20(foundationKey, token.evm, hub.signerId, amount);
+    const transactionHash = await sendTestTokens(adapter, foundationKey, token.evm, hub.signerId, amount);
     funding.push({ kind: 'hub-token-funding', transactionHash });
     assert.equal(await adapter.getErc20Balance(token.evm, hub.signerId), amount);
     await save('hub-tokens-funded');

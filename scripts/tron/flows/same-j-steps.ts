@@ -17,6 +17,7 @@ import { getLiveJAdapter } from '../../../core/runtime/j-submit/live-jadapters';
 import { buildBroadcastTx, buildExternalToReserveTx } from '../../../frontend/src/lib/components/Entity/account/entity-action-txs';
 import { hubSeed, hubs, users, replica, account, waitFor, type Party } from '../cross-swap-context';
 import { STAND_KEY } from './watchtower-stand-guard';
+import { sendTestTokens } from './test-tokens';
 
 // Same-jurisdiction launch flows on the native TVM hub: Pay, Swap, Lending and Collateral.
 // Every party is bound to the native TVM Depository domain; nothing here is
@@ -241,7 +242,7 @@ export const collateral = async (envs: Envs) => {
   assert(token, 'TVM token 1 is not listed');
   const foundation = getBytes(`0x${STAND_KEY}`);
   await adapter.transferNative(foundation, hub.signerId, HUB_TRX);
-  await adapter.transferErc20(foundation, token.address, hub.signerId, HUB_RESERVE);
+  await sendTestTokens(adapter, foundation, token.address, hub.signerId, HUB_RESERVE);
   await adapter.approveErc20(deriveSignerKeySync(hubSeed, hub.name), token.address, adapter.addresses.depository, HUB_RESERVE);
   const reserve = () => replica(envs.hubEnv, hub).state.reserves.get(1) ?? 0n;
   const mined = () => !replica(envs.hubEnv, hub).state.jBatchState?.sentBatch;

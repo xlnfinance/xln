@@ -14,6 +14,7 @@ import {
   buildReserveToCollateralTx,
 } from '../../../frontend/src/lib/components/Entity/account/entity-action-txs';
 import { account, accountSnapshot, connectChains, credit, replica, waitFor, walletFor, type Party } from '../cross-swap-context';
+import { sendTestTokens } from '../flows/test-tokens';
 import { verifyTronTransactionInfo } from '../flows/watchtower-evidence';
 import { LOCAL_STAND, STAND_KEY } from '../flows/watchtower-stand-guard';
 
@@ -91,7 +92,7 @@ export const fundTronSigner = async (side: Side, owner: Party, tokenAddress: str
   assert.equal(adapter.mode, 'tron');
   await adapter.transferNative(foundation, owner.signerId, SIGNER_TRX);
   if (tokens === 0n) return;
-  await adapter.transferErc20(foundation, tokenAddress, owner.signerId, tokens);
+  await sendTestTokens(adapter, foundation, tokenAddress, owner.signerId, tokens);
   await adapter.approveErc20(
     deriveSignerKeySync(side.seed, owner.name), tokenAddress, adapter.addresses.depository, tokens,
   );
