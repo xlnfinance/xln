@@ -67,7 +67,7 @@
           {#each order as system}
             {@const [grade, text, source] = row.cells[system.id]}
             <td class="g{grade}" class:mine={system.id === 'xln'} class:unpicked={system.id !== 'xln' && system.id !== pick} class:away={split && system.id !== 'xln' && system.world !== world}>
-              {text}{#if source}<a href={SOURCES[source - 1]?.url} target="_blank" rel="noopener noreferrer" aria-label="Source {source}">{source}</a>{/if}
+              {text}{#each source ? [source].flat() : [] as number}<a href={SOURCES[number - 1]?.url} target="_blank" rel="noopener noreferrer" aria-label="Source {number}">{number}</a>{/each}
             </td>
           {/each}
         </tr>
@@ -95,7 +95,7 @@
 
 <details class="sources">
   <summary>Sources, and how we graded</summary>
-  <p>We chose the questions and gave the grades, from the view of the person who holds the account. Each column stands for the design named under it, and others of its kind may differ. Tell us on <a href="https://github.com/xlnfinance/xln/issues" target="_blank" rel="noopener noreferrer">GitHub</a> if a cell is unfair. The sources were read on {SOURCES_READ}.</p>
+  <p>We chose the questions and gave the grades, from the view of the person who holds the account. Each column stands for the design named under it, and others of its kind may differ. Tell us on <a href="https://github.com/xlnfinance/xln/issues" target="_blank" rel="noopener noreferrer">GitHub</a> if a cell is unfair. The sources were read on {SOURCES_READ}. A cell without a number rests on the general source of its column: {#each others as { name, general }, index}{#if general}{index ? ', ' : ''}{name} <a href={SOURCES[general - 1]?.url} target="_blank" rel="noopener noreferrer">{general}</a>{/if}{/each}.</p>
   <ol>
     {#each SOURCES as source}<li><a href={source.url} target="_blank" rel="noopener noreferrer">{source.text}</a></li>{/each}
   </ol>

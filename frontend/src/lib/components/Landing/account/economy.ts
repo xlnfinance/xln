@@ -4,7 +4,7 @@ export const ENTRIES = {
   sources: [
     { name: 'Federal Reserve, November 2026', url: 'https://www.federalreserve.gov/releases/h6/current/default.htm' },
     { name: 'ECB, October 2026', url: 'https://ecb.europa.eu/press/stats/md/html/ecb.md2610~4bad1d63b5.en.html' },
-    { name: 'China Daily for China, November 2026', url: 'https://global.chinadaily.com.cn/a/202612/22/WS6b29d884e4b03ebf851a3b55.html' },
+    { name: 'Guangming Online for China, in Chinese, November 2026', url: 'https://m.gmw.cn/2026-12/14/content_1304595079.htm' },
   ],
 } as const;
 
