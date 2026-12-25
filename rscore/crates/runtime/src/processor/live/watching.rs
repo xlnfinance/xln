@@ -591,7 +591,7 @@ pub(super) fn live_j_watchers(
         let confirmation_depth = j_replica
             .get("watcherConfirmationDepth")
             .and_then(Value::as_u64)
-            .unwrap_or(0);
+            .ok_or_else(|| fault("CONFIRMATION_DEPTH_MISSING"))?;
         let block_delay = j_replica
             .get("blockDelayMs")
             .and_then(Value::as_f64)

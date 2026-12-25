@@ -59,7 +59,7 @@ fn frame(
     chains: [&FakeRpcServer; 3],
     routes: &[Value],
     disputed_at: Option<u64>,
-    depth: u64,
+    depth: Option<u64>,
     edit: Edit,
 ) -> DurableRuntimeProcessor {
     let depository = repeat(0x88, 20);
@@ -88,11 +88,15 @@ fn frame(
     let ids = [HOME_CHAIN, AWAY_CHAIN, SLOW_CHAIN];
     let rows = ids.iter().zip(chains).map(|(chain_id, chain)| {
         let name = format!("chain-{chain_id}");
-        json!([name, {"chainId":chain_id, "rpcs":[chain.endpoint], "name":name,
+        let mut row = json!({"chainId":chain_id, "rpcs":[chain.endpoint], "name":name,
             "blockDelayMs":1, "lastBlockTimestamp":0, "mempool":[], "stateRoot":null,
             "position":{"x":0,"y":0,"z":0}, "entityRegistryDeploymentBlock":1,
             "contracts":{"depository":depository, "entityRegistry":entity_registry},
-            "blockNumber":{"__xlnType":"BigInt", "value":"0"}, "watcherConfirmationDepth":depth}])
+            "blockNumber":{"__xlnType":"BigInt", "value":"0"}});
+        if let Some(depth) = depth {
+            row["watcherConfirmationDepth"] = json!(depth);
+        }
+        json!([name, row])
     });
     let runtime_id = derive_local_runtime_id(SEED, LABEL).unwrap();
     replica.durable = RuntimeDurableEnvelope::decode(
@@ -148,7 +152,7 @@ struct User {
     routes: Vec<Value>,
     frames: usize,
     disputed_at: Option<u64>,
-    depth: u64,
+    depth: Option<u64>,
     edit: Edit,
     source: FakeRpcServer,
     slow: FakeRpcServer,
@@ -237,13 +241,21 @@ impl User {
         let (routes, frames, disputed_at) = (Vec::new(), 0, Some(STARTED));
         let chains = [&target, &source, &slow];
         let edit: Edit = |_, _| {};
-        let service = start(frame(name, frames, chains, &routes, disputed_at, 0, edit));
+        let service = start(frame(
+            name,
+            frames,
+            chains,
+            &routes,
+            disputed_at,
+            Some(0),
+            edit,
+        ));
         Self {
             name,
             routes,
             frames,
             disputed_at,
-            depth: 0,
+            depth: Some(0),
             edit,
             source,
             slow,
@@ -674,7 +686,8 @@ fn the_end_of_a_target_dispute_never_overtakes_the_fill_that_pays_this_user() {
     .unwrap();
     for row in shared["rows"].as_array().unwrap() {
         let mut user = User::new("end");
-        user.depth = shared["depth"].as_u64().unwrap();
+        let depth = shared["depth"].as_u64().unwrap();
+        user.depth = Some(depth);
         let is_silent = row["sourceSilent"] == true;
         let order = swap("swap", if is_silent { SLOW_CHAIN } else { AWAY_CHAIN });
         let ratio = |chain: &str| {
@@ -697,7 +710,7 @@ fn the_end_of_a_target_dispute_never_overtakes_the_fill_that_pays_this_user() {
             user.target.register(&[]);
         }
         // The first chain is long enough to have a final block.
-        for _ in 0..user.depth {
+        for _ in 0..depth {
             user.source.register(&[]);
         }
         let payer = json!({"target":{"jurisdiction":order.target, "entityId":repeat(0xaa, 32),

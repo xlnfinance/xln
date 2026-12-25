@@ -1,6 +1,6 @@
 //! What a live Runtime does while a jurisdiction is slow, wrong or silent.
 use super::*;
-use crate::processor::live::watching::LiveJWatcher;
+use crate::processor::live::watching::{LiveJWatcher, live_j_watchers};
 use xln_rscore_entity_kernel::{ExternalWalletBalanceRecord, ExternalWalletState};
 
 const OWNER: [u8; 20] = [0x55; 20];
@@ -104,5 +104,20 @@ fn a_seat_that_left_its_board_no_longer_holds_back_the_others() {
     user.store(&[]);
     user.service.process_next(Duration::from_millis(1)).unwrap();
     assert!(user.service.j_watchers.is_empty());
+    user.close();
+}
+
+/// Zero is a real depth, of a local chain and of TRON. A lost one is not zero: the newest block may still go.
+#[test]
+fn a_chain_without_a_known_finality_is_not_watched() {
+    let mut user = User::new("depthless");
+    let open = |user: &mut User| live_j_watchers(&mut user.next_frame(), &BTreeSet::new());
+    assert_eq!(open(&mut user).unwrap().len(), 1);
+    user.depth = None;
+    let error = open(&mut user).map(|watchers| watchers.len()).unwrap_err();
+    assert!(
+        error.to_string().contains("CONFIRMATION_DEPTH_MISSING"),
+        "{error}"
+    );
     user.close();
 }
