@@ -28,6 +28,20 @@ Two things are known and wait for release 4. An order between networks whose ope
 
 All of these changes passed the shared vectors, the Rust checks with parity and the static checks on `d75e14907`. The approval covers the public testnet only and gives no authority for mainnet.
 
+### Later changes, reviewed the same way
+
+The same four models read three more changes under the same rule and with the same limits. The hashes are those of the release. Some commits were read before a rebase that changed no line of them.
+
+| Change | Answers | Objection and what closed it |
+|---|---|---|
+| The watcher asks a node again when its answer belongs to another state or block, `d64d3f1d3` `84292b986` | Three rounds, all four agree in the last | Round one: Kimi objects, GLM and DeepSeek agree, Grok gave no answer. A header with broken bytes was asked for again, and a general notice could cover the block of a history conflict. Both are repaired in `d64d3f1d3`. Round two: Grok objects, a notice could stay after a reconnect. The code refutes it: the same RPC gives back the same stopped watcher, another RPC a new one. The check of this found that a stopped watcher could still read when a payment polled it. `84292b986` closes that. |
+| Test money of an own node and the texts of the hub commands, `49a628665` `ff297c903` | GLM, DeepSeek and Grok agree, Kimi objects, one round | Kimi: `fetch` may send a payment again when a reused connection breaks. Not accepted: the request sets `keepalive: false`, which in Bun turns the reuse off, and it is test money within the limits of the site. What Bun does on a real broken socket is not proven. |
+| The owner of an own node pays the network fee on the testnet, `01374b95d` | All four agree | None. |
+
+DeepSeek gave only its verdict, without reasons, in round one of the watcher and for the other two changes. Only the integrator read `e745d4909`, `5e089b701` and `cf5ecac8a`, which change sentences. No other model read `42cbd784e`, a repair of a test, or `a65ec55ad`, the last lines that the Mac installer prints.
+
+Two own nodes with a hub were tried on a local copy of the testnet with the change of `01374b95d`. One moved money between its Reserve, an Account and its own address, then started and ended a dispute with its own key. 30 USDC came back to its Reserve on the chain. The other moved money into an Account with the first and paid a customer of it. The two days of the dispute were passed by moving the clock of the local chain and of the node. This ran before the rebase, without the two watcher commits. The record is not in the repository.
+
 ## Local integration on 20 December 2026
 
 The two release histories joined at `150b91053`. The remaining local histories joined at `7cd38f36f` and `e6d5252ec`. Court sources are pinned to `ec26e5147` in the generated stack interface. Regenerate measurements only after committing any further Solidity source changes. No network contract was replaced.
