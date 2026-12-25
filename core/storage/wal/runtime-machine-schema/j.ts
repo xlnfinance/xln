@@ -1,3 +1,5 @@
+import { normalizeJurisdictionRpcs } from '../../../runtime/j-submit/jurisdiction-import-request';
+import { isTronChainId } from '../../../jurisdiction/adapter/chain-ids';
 import { validateEvmFeeLimits } from '../../../runtime/j-submit/evm/evm-fee-authorization';
 import { validateDisputeReferences } from '../../../jurisdiction/adapter/events/dispute/reference-state';
 import { validateTargetRevealData } from './target-reveal';
@@ -266,7 +268,7 @@ function assertJReplica(
     'name', 'blockNumber', 'stateRoot', 'mempool', 'blockDelayMs',
     'lastBlockTimestamp', 'position',
   ], [
-    'disputeReferences', 'blockTimeMs', 'blockReady', 'watcherConfirmationDepth', 'watcherReceiptCommitment',
+    'disputeReferences', 'blockTimeMs', 'blockReady', 'watcherConfirmationDepth', 'watcherReceiptCommitment', 'watcherLogQuorum',
     'rpcs', 'chainId', 'entityProviderDeploymentBlock', 'contracts',
   ], `${code}_FIELDS`);
   const name = requireString(replica['name'], `${code}_NAME`);
@@ -302,7 +304,17 @@ function assertJReplica(
       requireBoundaryInteger(replica[field], `${code}_${field.toUpperCase()}`);
     }
   }
-  if (replica['rpcs'] !== undefined) requireStringArray(replica['rpcs'], `${code}_RPCS`);
+  const rpcs = replica['rpcs'] === undefined ? [] : requireStringArray(replica['rpcs'], `${code}_RPCS`);
+  if (replica['watcherLogQuorum'] === undefined) {
+    if (rpcs.length > 1) throw new Error(`${code}_LOG_QUORUM_REQUIRED`);
+  } else {
+    normalizeJurisdictionRpcs(rpcs);
+    const min = requireBoundaryInteger(replica['watcherLogQuorum'], `${code}_LOG_QUORUM`, 1);
+    const chainId = requireBoundaryInteger(replica['chainId'], `${code}_CHAINID`, 1);
+    if (min > rpcs.length || isTronChainId(chainId) || replica['watcherReceiptCommitment']) {
+      throw new Error(`${code}_LOG_QUORUM_INVALID`);
+    }
+  }
   if (replica['contracts'] !== undefined) {
     const contracts = requireBoundaryRecord(replica['contracts'], `${code}_CONTRACTS`);
     requireExactBoundaryKeys(

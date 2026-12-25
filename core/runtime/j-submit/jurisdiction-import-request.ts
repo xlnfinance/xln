@@ -1,3 +1,4 @@
+import { isTronChainId, rpcEndpointIdentity } from '../../jurisdiction/adapter/chain-ids';
 import { ethers } from 'ethers';
 import type { JurisdictionImportRequest, JurisdictionImportResult } from '../types';
 
@@ -39,19 +40,9 @@ export const normalizeJurisdictionImportContracts = (
   };
 };
 
-export const normalizeJurisdictionImportRequest = (
-  raw: JurisdictionImportRequest,
-): JurisdictionImportRequest => {
-  const name = String(raw.name ?? '').trim();
-  const ticker = String(raw.ticker ?? '').trim().toUpperCase();
-  const chainId = Number(raw.chainId);
-  if (!name || name.length > 128) throw new Error('IMPORT_J_NAME_INVALID');
-  if (!ticker || ticker.length > 16) throw new Error('IMPORT_J_TICKER_INVALID');
-  if (!Number.isSafeInteger(chainId) || chainId <= 0) {
-    throw new Error(`IMPORT_J_CHAIN_ID_INVALID:${String(raw.chainId)}`);
-  }
-  if (!Array.isArray(raw.rpcs)) throw new Error('IMPORT_J_RPCS_INVALID');
-  const rpcs = raw.rpcs.map((value, index) => {
+export const normalizeJurisdictionRpcs = (values: readonly string[]): string[] => {
+  if (!Array.isArray(values)) throw new Error('IMPORT_J_RPCS_INVALID');
+  const rpcs = values.map((value, index) => {
     const rpc = String(value ?? '').trim();
     if (!rpc) throw new Error(`IMPORT_J_RPC_INVALID:${index}`);
     let url: URL;
@@ -63,10 +54,26 @@ export const normalizeJurisdictionImportRequest = (
     if (url.protocol !== 'http:' && url.protocol !== 'https:') {
       throw new Error(`IMPORT_J_RPC_PROTOCOL_INVALID:${index}:${url.protocol}`);
     }
+    if (url.hash || url.username || url.password) throw new Error(`IMPORT_J_RPC_INVALID:${index}`);
     return url.toString();
   });
-  if (new Set(rpcs).size !== rpcs.length) throw new Error('IMPORT_J_RPC_DUPLICATED');
-  if (rpcs.length > 8) throw new Error(`IMPORT_J_RPC_LIMIT_EXCEEDED:${rpcs.length}`);
+  if (new Set(rpcs.map(rpcEndpointIdentity)).size !== rpcs.length) throw new Error('IMPORT_J_RPC_DUPLICATED');
+  if (rpcs.length > 4) throw new Error(`IMPORT_J_RPC_LIMIT_EXCEEDED:${rpcs.length}`);
+  return rpcs;
+};
+
+export const normalizeJurisdictionImportRequest = (
+  raw: JurisdictionImportRequest,
+): JurisdictionImportRequest => {
+  const name = String(raw.name ?? '').trim();
+  const ticker = String(raw.ticker ?? '').trim().toUpperCase();
+  const chainId = Number(raw.chainId);
+  if (!name || name.length > 128) throw new Error('IMPORT_J_NAME_INVALID');
+  if (!ticker || ticker.length > 16) throw new Error('IMPORT_J_TICKER_INVALID');
+  if (!Number.isSafeInteger(chainId) || chainId <= 0) {
+    throw new Error(`IMPORT_J_CHAIN_ID_INVALID:${String(raw.chainId)}`);
+  }
+  const rpcs = normalizeJurisdictionRpcs(raw.rpcs);
   const isBrowserVM = rpcs.length === 0;
   const contracts = normalizeJurisdictionImportContracts(raw.contracts, !isBrowserVM);
   const entityProviderDeploymentBlock = Number(raw.entityProviderDeploymentBlock);
@@ -96,18 +103,8 @@ export const normalizeJurisdictionImportRequest = (
     if (raw.rpcPolicy === 'failover') {
       throw new Error('IMPORT_J_RPC_POLICY_UNSUPPORTED:failover');
     }
-    if (
-      typeof raw.rpcPolicy === 'object' &&
-      raw.rpcPolicy !== null &&
-      raw.rpcPolicy.mode === 'quorum' &&
-      Number.isSafeInteger(raw.rpcPolicy.min) &&
-      raw.rpcPolicy.min > 0 &&
-      raw.rpcPolicy.min <= rpcs.length
-    ) {
-      throw new Error('IMPORT_J_RPC_POLICY_UNSUPPORTED:quorum');
-    }
     if (raw.rpcPolicy !== 'single' && (
-      !raw.rpcPolicy ||
+      isTronChainId(chainId) || !raw.rpcPolicy ||
       raw.rpcPolicy.mode !== 'quorum' ||
       !Number.isSafeInteger(raw.rpcPolicy.min) ||
       raw.rpcPolicy.min <= 0 ||
@@ -119,7 +116,7 @@ export const normalizeJurisdictionImportRequest = (
       throw new Error(`IMPORT_J_RPC_POLICY_SINGLE_REQUIRES_ONE_RPC:${rpcs.length}`);
     }
   }
-  if (rpcs.length > 1) throw new Error(`IMPORT_J_MULTIPLE_RPCS_UNSUPPORTED:${rpcs.length}`);
+  if (rpcs.length > 1 && !raw.rpcPolicy) throw new Error(`IMPORT_J_MULTIPLE_RPCS_UNSUPPORTED:${rpcs.length}`);
   return {
     name,
     chainId,

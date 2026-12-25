@@ -1,3 +1,4 @@
+import { validateJReplicas } from '../../../storage/wal/runtime-machine-schema/j';
 import { normalizeJurisdictionImportRequest } from '../../../runtime/j-submit/jurisdiction-import-request';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { rmSync } from 'fs';
@@ -47,6 +48,23 @@ const signerAddress = (
 ): string => computeAddress(hexlify(getSignerPrivateKey(env, signerSlot))).toLowerCase();
 
 describe('runtime import external-side-effect atomicity', () => {
+  test('restoring a multi-RPC snapshot cannot silently discard the watcher quorum', () => {
+    const replica = {
+      name: 'EVM', chainId: 31337, blockNumber: 1n, stateRoot: null, mempool: [], blockDelayMs: 1,
+      lastBlockTimestamp: 0, position: { x: 0, y: 0, z: 0 },
+      rpcs: ['http://127.0.0.1:8545/', 'http://127.0.0.1:9545/'],
+    };
+    const restore = (fields: object) => validateJReplicas([['EVM', { ...replica, ...fields }]], 'SNAPSHOT');
+    expect(restore({ watcherLogQuorum: 2 })[0]?.[1].watcherLogQuorum).toBe(2);
+    expect(restore({ rpcs: replica.rpcs.slice(0, 1) })[0]?.[1].watcherLogQuorum).toBeUndefined();
+    expect(restore({ rpcs: ['rpc://entity-hub-profile'] })[0]?.[1].watcherLogQuorum).toBeUndefined();
+    expect(() => restore({})).toThrow('LOG_QUORUM_REQUIRED');
+    expect(() => restore({ watcherLogQuorum: 3 })).toThrow('LOG_QUORUM_INVALID');
+    expect(() => restore({ watcherLogQuorum: 2, chainId: 728126428 })).toThrow('LOG_QUORUM_INVALID');
+    expect(() => restore({ watcherLogQuorum: 2, rpcs: [replica.rpcs[0], 'http://localhost:8545'] }))
+      .toThrow('RPC_DUPLICATED');
+  });
+
   test('rejects RPC policies that the importer does not actually execute', () => {
     const contracts = {
       depository: `0x${'11'.repeat(20)}`,
@@ -63,6 +81,20 @@ describe('runtime import external-side-effect atomicity', () => {
       rpcPolicy: 'failover',
       contracts,
     })).toThrow('IMPORT_J_RPC_POLICY_UNSUPPORTED:failover');
+    const quorum = {
+      name: 'EVM', chainId: 31337, ticker: 'ETH', entityProviderDeploymentBlock: 1, contracts,
+      rpcs: [8545, 9545, 7545, 6545].map(port => `http://127.0.0.1:${port}`),
+      rpcPolicy: { mode: 'quorum' as const, min: 3 },
+    };
+    expect(normalizeJurisdictionImportRequest(quorum).rpcPolicy).toEqual(quorum.rpcPolicy);
+    expect(() => normalizeJurisdictionImportRequest({
+      ...quorum, rpcs: ['http://127.0.0.1:8545', 'http://localhost:8545'], rpcPolicy: { mode: 'quorum', min: 2 },
+    })).toThrow('IMPORT_J_RPC_DUPLICATED');
+    expect(() => normalizeJurisdictionImportRequest({ ...quorum, chainId: 728126428 }))
+      .toThrow('IMPORT_J_RPC_POLICY_INVALID');
+    expect(() => normalizeJurisdictionImportRequest({
+      ...quorum, rpcs: [...quorum.rpcs, 'http://127.0.0.1:5545'],
+    })).toThrow('IMPORT_J_RPC_LIMIT_EXCEEDED');
     expect(() => normalizeJurisdictionImportRequest({
       name: 'Unimplemented multi RPC',
       chainId: 31337,

@@ -107,6 +107,10 @@ export const applyImportJurisdictionIntent = (
   }
   const existing = findJurisdictionReplica(env, request.name);
   if (existing) {
+    if (existing[1].watcherLogQuorum !== (typeof request.rpcPolicy === 'object' ? request.rpcPolicy.min : undefined) ||
+        (typeof request.rpcPolicy === 'object' && safeStringify(existing[1].rpcs) !== safeStringify(request.rpcs))) {
+      throw new Error(`IMPORT_J_EXISTING_QUORUM_CONFLICT:${request.name}`);
+    }
     assertReplicaMatchesRequest(existing[1], request);
     return;
   }
@@ -150,6 +154,7 @@ const validateImportResult = (
 ): JurisdictionImportResult => {
   const request = pending.request;
   if (
+    raw.watcherLogQuorum !== (typeof request.rpcPolicy === 'object' ? request.rpcPolicy.min : undefined) ||
     raw.importId !== pending.importId ||
     raw.requestHash !== pending.requestHash ||
     raw.name !== request.name ||
@@ -166,6 +171,7 @@ const validateImportResult = (
     throw new Error(`IMPORT_J_RESULT_BLOCK_NUMBER_INVALID:${raw.blockNumber}`);
   }
   const isBrowserVM = request.rpcs.length === 0;
+  if (raw.watcherLogQuorum && raw.watcherReceiptCommitment) throw new Error('IMPORT_J_NATIVE_QUORUM_UNSUPPORTED');
   if (raw.watcherReceiptCommitment !== undefined &&
     (raw.watcherReceiptCommitment !== 'tron-rpc-attested' || isBrowserVM || raw.watcherConfirmationDepth !== 0)) {
     throw new Error('IMPORT_J_RESULT_RECEIPT_COMMITMENT_INVALID');
@@ -222,6 +228,7 @@ const assertReplicaMatchesResult = (
   if (
     replica.blockNumber.toString() !== result.blockNumber ||
     Number(replica.watcherConfirmationDepth) !== result.watcherConfirmationDepth ||
+    replica.watcherLogQuorum !== result.watcherLogQuorum ||
     replica.watcherReceiptCommitment !== result.watcherReceiptCommitment ||
     Number(replica.entityProviderDeploymentBlock) !== result.entityProviderDeploymentBlock ||
     safeStringify(replica.tokenRegistry) !== safeStringify(result.tokenRegistry)
@@ -276,6 +283,7 @@ export const applyCompleteImportJurisdiction = (
       entityProviderDeploymentBlock: result.entityProviderDeploymentBlock,
       contracts: structuredClone(result.contracts),
       rpcs: [...result.rpcs],
+      ...(result.watcherLogQuorum !== undefined ? { watcherLogQuorum: result.watcherLogQuorum } : {}),
       chainId: result.chainId,
       watcherConfirmationDepth: result.watcherConfirmationDepth,
       ...(result.watcherReceiptCommitment ? { watcherReceiptCommitment: result.watcherReceiptCommitment } : {}),
@@ -413,6 +421,7 @@ const buildPreparedJurisdictionImportResult = async (
     chainId: request.chainId,
     ticker: request.ticker,
     rpcs: [...request.rpcs],
+    ...(typeof request.rpcPolicy === 'object' ? { watcherLogQuorum: request.rpcPolicy.min } : {}),
     ...(request.blockTimeMs ? { blockTimeMs: request.blockTimeMs } : {}),
     blockNumber: (await resolveInitialBlockNumber(adapter, request)).toString(),
     stateRoot: stateRootBytes ? ethers.hexlify(stateRootBytes) : null,

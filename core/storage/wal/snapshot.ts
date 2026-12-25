@@ -173,6 +173,7 @@ export const buildCanonicalJReplicaSnapshot = (jr: JReplica): JReplica => ({
   ...(jr.watcherReceiptCommitment !== undefined
     ? { watcherReceiptCommitment: jr.watcherReceiptCommitment }
     : {}),
+  ...(jr.watcherLogQuorum !== undefined ? { watcherLogQuorum: jr.watcherLogQuorum } : {}),
   ...(jr.rpcs ? { rpcs: [...jr.rpcs] } : {}),
   ...(jr.chainId !== undefined ? { chainId: jr.chainId } : {}),
   position: requireFinitePosition(jr.position),
