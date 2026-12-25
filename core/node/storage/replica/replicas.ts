@@ -49,6 +49,19 @@ export const areStorageCheckpointReplicasConverged = (env: RuntimeReplica): bool
   return true;
 };
 
+const safeCheckpointValuesEqual = (left: unknown, right: unknown): boolean => {
+  if (left === right) return true;
+  // Excluded Account fields are optional and may contain optional nested properties.
+  // canonicalConsensusValuesEqual throws XLN_BINARY_CODEC_UNSUPPORTED on undefined,
+  // which would halt multi-validator checkpoint admission (W1-27 F1).
+  if (left === undefined || right === undefined) return false;
+  try {
+    return canonicalConsensusValuesEqual(left, right);
+  } catch {
+    return false;
+  }
+};
+
 /** Cold checkpoint admission only; no historical reads or second durable graph. */
 const accountCheckpointEnvelopesEqual = (left: EntityState, right: EntityState): boolean => {
   if (left.accounts === right.accounts) return true;
@@ -58,7 +71,7 @@ const accountCheckpointEnvelopesEqual = (left: EntityState, right: EntityState):
     if (!other) return false;
     if (account === other) continue;
     for (const field of ACCOUNT_ENTITY_EXCLUDED_FIELDS) {
-      if (account[field] !== other[field] && !canonicalConsensusValuesEqual(account[field], other[field])) return false;
+      if (!safeCheckpointValuesEqual(account[field], other[field])) return false;
     }
   }
   return true;
