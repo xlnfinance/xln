@@ -46,6 +46,7 @@ export async function readJson(response: Response): Promise<Record<string, unkno
 		const parsed: unknown = JSON.parse(text);
 		return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
 	} catch {
+		if (response.ok) throw new Error('Invalid JSON response from server');
 		return { error: text.slice(0, 200) };
 	}
 }
