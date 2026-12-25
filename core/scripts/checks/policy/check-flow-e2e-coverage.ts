@@ -171,9 +171,14 @@ const requirements: CoverageRequirement[] = [
     file: 'tests/e2e-cross-j-swap-helpers-a.ts',
     patterns: [
       "page.getByTestId('swap-cross-mode').click()",
-      "hasText: 'Your other account'",
-      'await expect(routeSelect).toHaveValue(targetEntityId.toLowerCase());',
+      "await choose(page.getByTestId('swap-other-account'), targetEntityId.toLowerCase());",
     ],
+  },
+  {
+    area: 'cross-j',
+    file: 'ui/tests/wallet-ui.ts',
+    // The list has taken the choice only when its own control shows it.
+    patterns: ['await option.click();\n  await picker.and(shown).waitFor();'],
   },
   {
     area: 'cross-j',
