@@ -4,7 +4,8 @@
 //!
 //! It is no part of any transition. The committed Target dispute says when to look and the two registry slots say what
 //! is left to do, so nothing goes through a frame or the WAL and a restart loses nothing. A failure belongs to one swap
-//! and only delays it.
+//! and delays only that swap and the end of its own dispute: an empty Target slot pays nothing, so this Runtime sends no
+//! such end before the look says that nothing is left to copy (`is_settled`).
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Display;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
@@ -28,6 +29,8 @@ const RETRY_MS: u64 = 30_000;
 pub(crate) struct RevealRegistry {
     pub rpc: HttpJsonRpc,
     pub depository: Address,
+    /// What the watcher of this chain waits for before it calls a block final.
+    pub confirmation_depth: u64,
 }
 
 impl RevealRegistry {
@@ -44,9 +47,33 @@ impl RevealRegistry {
         self.view(signature, &[ladder_hash, any_time])
     }
 
+    fn reveal_block(&self, ladder_hash: Word) -> Result<u64, JWatcherError> {
+        self.view("hashLadderRevealBlock(bytes32)", &[ladder_hash])
+    }
+
+    /// Whether the slot has this ratio in a block that stays, by the finality of the watcher. A TRON node answers a
+    /// call from its pending state, and a pending reveal can still expire, so the event in the final block decides.
+    fn is_ratio_final(&self, ladder_hash: Word, ratio: u64) -> Result<bool, JWatcherError> {
+        let block = self.reveal_block(ladder_hash)?;
+        // On TRON this is the solidified block.
+        let head = self.rpc.call("eth_blockNumber", json!([]))?;
+        let head = safe_u64(&head, "revealHead")?;
+        if head
+            .checked_sub(self.confirmation_depth)
+            .is_none_or(|last| block > last)
+        {
+            return Ok(false);
+        }
+        let highest = self.highest_reveal(ladder_hash, block)?;
+        Ok(u64::from(highest.fill_ratio) >= ratio)
+    }
+
     /// The slot keeps a ratio, and the event in the block that raised it keeps the witness.
-    fn highest_reveal(&self, ladder_hash: Word) -> Result<HashLadderWitness, JWatcherError> {
-        let block = self.view("hashLadderRevealBlock(bytes32)", &[ladder_hash])?;
+    fn highest_reveal(
+        &self,
+        ladder_hash: Word,
+        block: u64,
+    ) -> Result<HashLadderWitness, JWatcherError> {
         let ladder_hash = hex(&ladder_hash);
         let logs = self.rpc.call(
             "eth_getLogs",
@@ -77,25 +104,62 @@ impl RevealRegistry {
     }
 }
 
-/// What is left to copy: `None`, or the registration to send to the Target registry. The two slots are the whole
-/// evidence, so a restart or a chain reorganization needs no bookkeeping.
+/// What one look says about a slot.
+enum Look {
+    /// Nothing is left to copy.
+    Settled,
+    /// The copy is on its way and no final block has it.
+    Unconfirmed,
+    /// To send to the Target registry.
+    Copy(Box<HashLadderRegistration>),
+    /// No chain takes this proof, so it can never be copied and does not hold the other swaps of the dispute.
+    Refused(String),
+}
+
+/// The registry of every chain runs this check and has no other reason to refuse, so a proof that fails here never lands.
+fn check_opens(registration: &HashLadderRegistration) -> Result<u64, String> {
+    let witness = &registration.witness;
+    let binary = match witness.fill_ratio {
+        u16::MAX => witness.full_secret.to_vec(),
+        ratio => [&ratio.to_be_bytes()[..], &witness.reveals.concat()].concat(),
+    };
+    xln_rscore_engine::verify_hash_ladder_binary(
+        &hex(&registration.full_hash),
+        &hex(&registration.partial_root),
+        &hex(&binary),
+    )
+}
+
+/// The two slots are the whole evidence, so a restart or a chain reorganization needs no bookkeeping.
 fn plan_carry(
     carry: &RevealCarry,
     source: &RevealRegistry,
     target: &RevealRegistry,
-) -> Result<Option<HashLadderRegistration>, JWatcherError> {
+) -> Result<Look, JWatcherError> {
     let ladder_hash = carry.ladder_hash();
-    if source.fill_ratio(ladder_hash)? <= target.fill_ratio(ladder_hash)? {
-        return Ok(None);
+    let ratio = source.fill_ratio(ladder_hash)?;
+    if ratio == 0 {
+        return Ok(Look::Settled);
     }
-    Ok(Some(HashLadderRegistration {
+    if ratio <= target.fill_ratio(ladder_hash)? {
+        return Ok(match target.is_ratio_final(ladder_hash, ratio)? {
+            true => Look::Settled,
+            false => Look::Unconfirmed,
+        });
+    }
+    let block = source.reveal_block(ladder_hash)?;
+    let registration = HashLadderRegistration {
         full_hash: carry.full_hash,
         partial_root: carry.partial_root,
-        witness: source.highest_reveal(ladder_hash)?,
-    }))
+        witness: source.highest_reveal(ladder_hash, block)?,
+    };
+    Ok(match check_opens(&registration) {
+        Ok(_) => Look::Copy(Box::new(registration)),
+        Err(reason) => Look::Refused(reason),
+    })
 }
 
-type Finding = (RevealCarry, Result<HashLadderRegistration, JWatcherError>);
+type Finding = (RevealCarry, Result<Look, JWatcherError>);
 
 struct Attempt {
     started_at: u64,
@@ -107,6 +171,8 @@ pub(crate) struct RevealCarrier {
     scanned_at: Option<u64>,
     /// The last attempt for every slot that is still due.
     attempts: BTreeMap<RevealCarry, Attempt>,
+    /// The slots of which the last look says that nothing is left to copy. A new process has to look first.
+    settled: BTreeSet<RevealCarry>,
     /// One for each pair of chains, so a chain that does not answer holds up only its own swaps.
     readers: BTreeMap<(String, String), JoinHandle<()>>,
     /// Without room for one: a reader goes on to its next slot only when the last finding was
@@ -119,6 +185,7 @@ impl RevealCarrier {
         Self {
             scanned_at: None,
             attempts: BTreeMap::new(),
+            settled: BTreeSet::new(),
             readers: BTreeMap::new(),
             findings: sync_channel(0),
         }
@@ -143,6 +210,7 @@ impl RevealCarrier {
         connect: impl Fn(&str) -> Result<RevealRegistry, JSubmitError>,
     ) {
         self.attempts.retain(|carry, _| due.contains(carry));
+        self.settled.retain(|carry| due.contains(carry));
         self.readers.retain(|_, reader| !reader.is_finished());
         let mut work = BTreeMap::<_, Vec<_>>::new();
         for carry in due {
@@ -182,11 +250,29 @@ impl RevealCarrier {
         self.readers.values().all(JoinHandle::is_finished)
     }
 
+    /// Whether the end of the Target dispute may leave as far as this slot goes.
+    pub(crate) fn is_settled(&self, carry: &RevealCarry) -> bool {
+        self.settled.contains(carry)
+    }
+
     /// The next reveal to send.
-    pub(crate) fn next_finding(&self) -> Option<(RevealCarry, HashLadderRegistration)> {
+    pub(crate) fn next_finding(&mut self) -> Option<(RevealCarry, HashLadderRegistration)> {
         while let Ok((carry, found)) = self.findings.1.try_recv() {
             match found {
-                Ok(registration) => return Some((carry, registration)),
+                Ok(Look::Settled) => {
+                    self.settled.insert(carry);
+                }
+                Ok(Look::Refused(reason)) => {
+                    log("REFUSED", &carry, reason);
+                    self.settled.insert(carry);
+                }
+                Ok(Look::Unconfirmed) => {
+                    self.settled.remove(&carry);
+                }
+                Ok(Look::Copy(registration)) => {
+                    self.settled.remove(&carry);
+                    return Some((carry, *registration));
+                }
                 Err(error) => log("RETRY_LATER", &carry, error),
             }
         }
@@ -223,13 +309,11 @@ fn read(
 ) {
     for (carry, sent) in carries {
         let is_pending = sent.map_or(Ok(false), |hash| target.is_pending(&hash));
-        let plan = is_pending.and_then(|is_pending| match is_pending {
-            true => Ok(None),
+        let found = is_pending.and_then(|is_pending| match is_pending {
+            true => Ok(Look::Unconfirmed),
             false => plan_carry(carry, source, target),
         });
-        if let Some(found) = plan.transpose()
-            && findings.send((carry.clone(), found)).is_err()
-        {
+        if findings.send((carry.clone(), found)).is_err() {
             // The service is gone.
             return;
         }

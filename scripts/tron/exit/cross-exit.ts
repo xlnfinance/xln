@@ -19,12 +19,19 @@ import {
 
 // Alice sells on an EVM chain and buys on TRON. Two fifths of her order trade, then she disputes. The hub publishes the
 // traded part on the EVM chain and disappears. Her wallet alone copies it to TRON and ends both disputes.
+// `cross-jurisdiction-dispute-exit.test.ts` runs the same story with an EVM chain in the place of TRON.
 const data = resolve(process.env['XLN_TRON_STAND_PATH'] ?? '');
 assert.equal(process.env['XLN_DB_PATH'], `${data}/cross-exit/runtime`);
 assert.equal(process.env['XLN_JURISDICTIONS_PATH'], `${data}/dual-jurisdictions.json`);
 const evidencePath = `${data}/cross-exit.json`;
 assert.equal(await Bun.file(evidencePath).exists(), false, 'The exit needs a stand that has not run it yet');
-const token = await Bun.file(`${data}/token.json`).json();
+const entries: Array<{ name: string; mode: string; chainId: number; rpc: string }> = Object.values(
+  (await Bun.file(`${data}/dual-jurisdictions.json`).json()).jurisdictions);
+const openEvm = (network: string) => {
+  const entry = entries.find(({ name }) => name === network);
+  assert(entry, `Missing network ${network}`);
+  return entry.mode === 'tron' ? null : createXlnJsonRpcProvider(entry.rpc, entry.chainId);
+};
 const [evmHub, tronHub] = hubs;
 const [alice, aliceTron, bob, bobTron] = users;
 const order = 30_000_000n;
@@ -33,8 +40,10 @@ const TRADED_RATIO = 26_214; // Two fifths of 65,535.
 const aliceOrder = 'native-cross-exit-alice';
 const bobOrder = 'native-cross-exit-bob';
 
-const evm = createXlnJsonRpcProvider('http://127.0.0.1:18546', 31337);
-const clock = await openChainClock(data, LOCAL_STAND.solidityHost, evm);
+const evm = openEvm(alice.network), second = openEvm(aliceTron.network);
+assert(evm);
+const evmNodes = second ? [evm, second] : [evm];
+const clock = await openChainClock(data, second ? null : LOCAL_STAND.solidityHost, evmNodes);
 let hubSide: Side | null = null;
 let userSide: Side | null = null;
 let transport: ReturnType<typeof startCrossTransport> | null = null;
@@ -62,12 +71,19 @@ try {
   // Real money stands behind both Accounts of Alice: her own on the EVM chain, the hub's on TRON.
   await fundEvmSigner(evm, alice);
   await fundEvmSigner(evm, evmHub);
-  await fundTronSigner(wallet, aliceTron, token.evm);
-  await fundTronSigner(hub, tronHub, token.evm, order);
   await chainOf(wallet, alice).debugFundReserves(alice.entityId, TOKEN, order);
   await waitFor('reserve Alice', () => reserveOf(wallet, alice) === order, 60_000);
   await fundAccount(wallet, alice, hub, evmHub, order);
-  await depositTokens(hub, tronHub, token.evm, order);
+  if (second) {
+    for (const owner of [aliceTron, tronHub]) await fundEvmSigner(second, owner);
+    await chainOf(hub, tronHub).debugFundReserves(tronHub.entityId, TOKEN, order);
+    await waitFor('reserve of the hub', () => reserveOf(hub, tronHub) === order, 60_000);
+  } else {
+    const token = await Bun.file(`${data}/token.json`).json();
+    await fundTronSigner(wallet, aliceTron, token.evm);
+    await fundTronSigner(hub, tronHub, token.evm, order);
+    await depositTokens(hub, tronHub, token.evm, order);
+  }
   await fundAccount(hub, tronHub, wallet, aliceTron, order);
 
   const submit = async (
@@ -100,7 +116,12 @@ try {
   assert(pull);
   const ladder = ladderHashForPull(pull);
   const evmChain = chainOf(wallet, alice), tronChain = chainOf(wallet, aliceTron);
-  const ratioOn = async (chain: typeof evmChain) => Number(await chain.depository.hashLadderReveals(ladder, MaxUint256));
+  // A TRON node answers calls from its pending state, and a pending reveal expires when the clock moves.
+  const ratioOn = async (chain: typeof evmChain): Promise<number> => {
+    const ratio = Number(await chain.depository.hashLadderReveals(ladder, MaxUint256));
+    assert(chain.getCurrentBlockNumber);
+    return Number(await chain.depository.hashLadderRevealBlock(ladder)) <= await chain.getCurrentBlockNumber() ? ratio : 0;
+  };
   const firstTronBlock = (await tronChain.provider.getBlockNumber()) + 1;
   const trxBefore = await tronChain.provider.getBalance(aliceTron.signerId);
 
@@ -124,8 +145,11 @@ try {
   transport.close();
   transport = null;
 
-  await clock.advanceTo(tronStart + 2 * RESPONSE_SECONDS + 1);
-  await waitForRatio('wallet copied the traded part to TRON', () => ratioOn(tronChain), 120_000);
+  // On the EVM chains she comes back only after every window, when the copy and the end are due at one moment.
+  if (!second) {
+    await clock.advanceTo(tronStart + 2 * RESPONSE_SECONDS + 1);
+    await waitForRatio('wallet copied the traded part to TRON', () => ratioOn(tronChain), 120_000);
+  }
 
   // The side that started a dispute over an open order may end it one day after the last reveal window closed.
   await clock.advanceTo(Math.max(evmStart + 3 * RESPONSE_SECONDS, tronStart + 4 * RESPONSE_SECONDS) + 2);
@@ -147,22 +171,22 @@ try {
     evm: { ratio: TRADED_RATIO, userReserve: order - traded, hubReserve: traded, collateral: 0n },
     tron: { ratio: TRADED_RATIO, userReserve: traded, hubReserve: order - traded, collateral: 0n },
   }, 'Both chains must pay the same traded part');
-  const fees = await readTronFees(tronChain, aliceTron, firstTronBlock, trxBefore);
-  assert.equal(fees.transactions.length, 3, 'Start, copied reveal and end');
+  const fees = second ? null : await readTronFees(tronChain, aliceTron, firstTronBlock, trxBefore);
+  if (fees) assert.equal(fees.transactions.length, 3, 'Start, copied reveal and end');
 
   await Bun.write(evidencePath, safeStringify({
-    kind: 'EVM_TRON_SWAP_ENDED_BY_TWO_DISPUTES',
+    kind: second ? 'EVM_EVM_SWAP_ENDED_BY_TWO_DISPUTES' : 'EVM_TRON_SWAP_ENDED_BY_TWO_DISPUTES',
     order, traded, starts: { evm: evmStart, tron: tronStart }, onchain, fees,
     scope: 'Private EVM chain and native TVM whose clocks were moved over the dispute periods; no public release claim',
   }, 2));
-  console.log('NATIVE_CROSS_EXIT_VERIFIED', safeStringify({ onchain, feeSun: fees.feeSun }));
+  console.log('NATIVE_CROSS_EXIT_VERIFIED', safeStringify({ onchain, feeSun: fees?.feeSun }));
 } catch (error) {
   await dumpFailure(`${data}/cross-exit-failure.json`, [hubSide, userSide].flatMap(side => side ? [side.env] : []), error);
   throw error;
 } finally {
   for (const side of [hubSide, userSide]) if (side) await stopSide(side);
   transport?.close();
-  await evm.destroy();
+  for (const node of evmNodes) await node.destroy();
   clock.close();
 }
 process.exit(0);

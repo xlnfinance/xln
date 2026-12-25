@@ -3,8 +3,9 @@
 use super::*;
 use crate::canonical_value_from_tagged_json as canonical;
 use crate::j_submit::{
-    Eip1559Transaction, HashLadderRegistration, HashLadderWitness, JPreparedTransactionData,
-    apply_j_prepared_transaction, unsigned_prepared_attempt,
+    Eip1559Transaction, FinalDisputeProof, HashLadderRegistration, HashLadderWitness,
+    JPreparedTransactionData, ProofBody, TransformerClause, apply_j_prepared_transaction,
+    unsigned_prepared_attempt,
 };
 use crate::j_watcher::tests::FakeRpcServer;
 use crate::processor::{EntityRouteTable, RuntimeDurableEnvelope, RuntimeSignerLabel};
@@ -58,6 +59,7 @@ fn frame(
     chains: [&FakeRpcServer; 3],
     routes: &[Value],
     disputed_at: Option<u64>,
+    depth: u64,
     edit: Edit,
 ) -> DurableRuntimeProcessor {
     let depository = repeat(0x88, 20);
@@ -90,7 +92,7 @@ fn frame(
             "blockDelayMs":1, "lastBlockTimestamp":0, "mempool":[], "stateRoot":null,
             "position":{"x":0,"y":0,"z":0}, "entityRegistryDeploymentBlock":1,
             "contracts":{"depository":depository, "entityRegistry":entity_registry},
-            "blockNumber":{"__xlnType":"BigInt", "value":"0"}, "watcherConfirmationDepth":0}])
+            "blockNumber":{"__xlnType":"BigInt", "value":"0"}, "watcherConfirmationDepth":depth}])
     });
     let runtime_id = derive_local_runtime_id(SEED, LABEL).unwrap();
     replica.durable = RuntimeDurableEnvelope::decode(
@@ -104,7 +106,10 @@ fn frame(
     for route in routes {
         let mut route = route.clone();
         route["source"]["entityId"] = json!(user);
-        route["target"]["counterpartyEntityId"] = json!(user);
+        // A route that names its payee is seen from the side that pays.
+        if route["target"]["counterpartyEntityId"].is_null() {
+            route["target"]["counterpartyEntityId"] = json!(user);
+        }
         let order_id = route["orderId"].as_str().unwrap().to_string();
         stored.insert(order_id, canonical(&route).unwrap()).unwrap();
     }
@@ -143,6 +148,7 @@ struct User {
     routes: Vec<Value>,
     frames: usize,
     disputed_at: Option<u64>,
+    depth: u64,
     edit: Edit,
     source: FakeRpcServer,
     slow: FakeRpcServer,
@@ -152,23 +158,37 @@ struct User {
 
 fn swap(name: &str, source_chain: u64) -> RevealCarry {
     RevealCarry {
-        full_hash: Keccak256::digest(name).into(),
-        partial_root: Keccak256::digest(format!("{name}-root")).into(),
+        full_hash: Keccak256::digest(Keccak256::digest(name)).into(),
+        partial_root: Keccak256::digest([hashed(DIGIT, 15); 4].concat()).into(),
         source: stack(source_chain),
         target: stack(HOME_CHAIN),
     }
 }
 
+/// The secret below each digit of a ratio. The orders differ by the secret of the whole amount.
+const DIGIT: [u8; 32] = [0x5d; 32];
+
+fn hashed(secret: [u8; 32], times: u16) -> [u8; 32] {
+    (0..times).fold(secret, |node, _| Keccak256::digest(node).into())
+}
+
 /// What the Source Hub registers to take this part of the order.
 fn reveal(order: &RevealCarry, fill_ratio: u16) -> HashLadderRegistration {
-    let digit = |digit: u8| Keccak256::digest([&[digit], &fill_ratio.to_be_bytes()[..]].concat());
+    let is_whole = fill_ratio == u16::MAX;
+    let digit = |shift: u16| hashed(DIGIT, 15 - (fill_ratio >> shift & 15));
     HashLadderRegistration {
         full_hash: order.full_hash,
         partial_root: order.partial_root,
         witness: HashLadderWitness {
             fill_ratio,
-            full_secret: [0; 32],
-            reveals: [0, 1, 2, 3].map(|index| digit(index).into()),
+            full_secret: match is_whole {
+                true => Keccak256::digest("swap").into(),
+                false => [0; 32],
+            },
+            reveals: match is_whole {
+                true => [[0; 32]; 4],
+                false => [12, 8, 4, 0].map(digit),
+            },
         },
     }
 }
@@ -217,12 +237,13 @@ impl User {
         let (routes, frames, disputed_at) = (Vec::new(), 0, Some(STARTED));
         let chains = [&target, &source, &slow];
         let edit: Edit = |_, _| {};
-        let service = start(frame(name, frames, chains, &routes, disputed_at, edit));
+        let service = start(frame(name, frames, chains, &routes, disputed_at, 0, edit));
         Self {
             name,
             routes,
             frames,
             disputed_at,
+            depth: 0,
             edit,
             source,
             slow,
@@ -240,6 +261,7 @@ impl User {
             chains,
             &self.routes,
             self.disputed_at,
+            self.depth,
             self.edit,
         )
     }
@@ -531,5 +553,135 @@ fn a_running_runtime_carries_without_being_asked() {
         (user.paid(&order), user.target.transactions()),
         (Some(0x0abc), 1)
     );
+    user.close();
+}
+
+/// What the Runtime answers when it is told to send the end of the dispute with the hub `counterentity`.
+fn end_dispute(user: &mut User, counterentity: [u8; 32], has_clauses: bool) -> String {
+    let (_, mut attempt, ..) = unsigned_prepared_attempt();
+    let replica = user.service.processor.replica().unwrap();
+    attempt.sealed.entity_id = replica.state.e_replicas.keys().next().unwrap().entity_id;
+    let clause = TransformerClause {
+        transformer_address: [0x77; 20],
+        encoded_batch: Vec::new(),
+        allowances: Vec::new(),
+    };
+    attempt
+        .sealed
+        .batch
+        .dispute_finalizations
+        .push(FinalDisputeProof {
+            counterentity,
+            initial_nonce: 1.into(),
+            final_nonce: 1.into(),
+            proposer_is_left: true,
+            initial_proofbody_hash: [0; 32],
+            final_proofbody: ProofBody {
+                watch_seed: [0; 32],
+                left_response_seconds: 0,
+                right_response_seconds: 0,
+                offdeltas: Vec::new(),
+                token_ids: Vec::new(),
+                transformers: has_clauses.then_some(clause).into_iter().collect(),
+            },
+            starter_arguments: Vec::new(),
+            other_arguments: Vec::new(),
+            sig: Vec::new(),
+            started_by_left: true,
+            cooperative: false,
+            submit_not_before_timestamp: None,
+        });
+    let attempts = vec![attempt.into()];
+    user.service.execute_committed_j_attempts(attempts).unwrap();
+    match user.service.pending_runtime_txs.pop_back() {
+        Some(RuntimeTx::RecordJSubmitResult(result)) => {
+            format!(
+                "{:?}:{}",
+                result.outcome,
+                result.message.unwrap_or_default()
+            )
+        }
+        other => panic!("one answer: {other:?}"),
+    }
+}
+
+/// The rows that TypeScript runs too.
+#[test]
+fn the_end_of_a_target_dispute_never_overtakes_the_fill_that_pays_this_user() {
+    let shared: Value = serde_json::from_str(include_str!(
+        "../../../../../../fixtures/dispute-end-awaits-reveal-v1.json"
+    ))
+    .unwrap();
+    for row in shared["rows"].as_array().unwrap() {
+        let mut user = User::new("end");
+        user.depth = shared["depth"].as_u64().unwrap();
+        let is_silent = row["sourceSilent"] == true;
+        let order = swap("swap", if is_silent { SLOW_CHAIN } else { AWAY_CHAIN });
+        let ratio = |chain: &str| {
+            row[chain]
+                .as_u64()
+                .and_then(|ratio| u16::try_from(ratio).ok())
+        };
+        if let Some(ratio) = ratio("source").filter(|ratio| *ratio > 0) {
+            let mut proof = reveal(&order, ratio);
+            if row["proofBroken"] == true {
+                proof.witness.reveals[0] = [0; 32];
+            }
+            user.source.register(std::slice::from_ref(&proof));
+            user.slow.register(&[proof]);
+        }
+        if let Some(ratio) = ratio("target").filter(|ratio| *ratio > 0) {
+            user.target.register(&[reveal(&order, ratio)]);
+        }
+        for _ in 0..row["confirmations"].as_u64().unwrap_or(0) {
+            user.target.register(&[]);
+        }
+        let payer = json!({"target":{"jurisdiction":order.target, "entityId":repeat(0xaa, 32),
+            "counterpartyEntityId":repeat(0xff, 32)}});
+        let is_payer = row["side"] == "payer";
+        user.store(&[(&order, if is_payer { payer } else { json!({}) })]);
+        user.slow.silence(is_silent);
+        if is_silent {
+            user.turn(FINAL + 1);
+        } else if row["looked"] != false {
+            user.carry(FINAL + 1);
+        }
+        let answer = end_dispute(&mut user, [0xff; 32], row["clauses"] != false);
+        let waits = "TransientFailure:RSCORE_J_RPC:DISPUTE_FINALIZATION_AWAITING_OWN_REVEAL:";
+        assert_eq!(
+            json!(answer.starts_with(waits)),
+            row["waits"],
+            "{}: {answer}",
+            row["name"]
+        );
+        user.slow.silence(false);
+        user.close();
+    }
+}
+
+/// The whole way of a user who returns late: every fill of the dispute has to stand, and a restart looks again.
+#[test]
+fn the_end_leaves_after_the_last_fill_of_its_dispute_stands() {
+    let mut user = User::new("end-late");
+    let orders = ["one", "two"].map(|name| swap(name, AWAY_CHAIN));
+    user.source.register(&[reveal(&orders[0], 0x2222)]);
+    user.store(&[&orders[0], &orders[1]].map(|order| (order, json!({}))));
+    let waits = |user: &mut User| {
+        end_dispute(user, [0xff; 32], true).contains("DISPUTE_FINALIZATION_AWAITING_OWN_REVEAL")
+    };
+    assert!(waits(&mut user));
+    // The copy leaves, and the node only holds it as pending. It is no evidence yet.
+    user.target.hold_blocks();
+    user.carry(FINAL + 1);
+    user.carry(FINAL + 60);
+    assert!(waits(&mut user));
+    user.target.release_blocks();
+    assert!(waits(&mut user));
+    user.carry(FINAL + 120);
+    assert!(!waits(&mut user));
+    user.restart();
+    assert!(waits(&mut user));
+    user.carry(FINAL + 121);
+    assert!(!waits(&mut user));
     user.close();
 }

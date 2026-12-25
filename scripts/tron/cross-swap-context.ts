@@ -63,30 +63,31 @@ export const startCrossTransport = (
   assert(hubEnv.runtimeId && userEnv.runtimeId);
   const relay = startStandaloneRelayServer({
     host: '127.0.0.1',
-    port: 18987,
+    port: 0,
     serverId: 'native-cross',
   });
   const route = createHubDirectRuntimeRoute(hubEnv, hubSeed, () => true, { lastSeen: null, lastError: null });
   const direct = Bun.serve<{ type: 'direct-runtime' }>({
     hostname: '127.0.0.1',
-    port: 18988,
+    port: 0,
     fetch(request, server) {
       const upgraded = route.maybeUpgrade(request, server);
       return upgraded.handled ? upgraded.response : new Response('Not found', { status: 404 });
     },
     websocket: route.websocket,
   });
+  const relayUrls = [`ws://127.0.0.1:${relay.server.port}`];
   assert(
     runtime.startP2P(hubEnv, {
-      relayUrls: ['ws://127.0.0.1:18987'],
-      wsUrl: 'ws://127.0.0.1:18988/ws',
+      relayUrls,
+      wsUrl: `ws://127.0.0.1:${direct.port}/ws`,
       advertiseEntityIds: owners.hubs.map(hub => hub.entityId),
       gossipPollMs: 250,
     }),
   );
   assert(
     runtime.startP2P(userEnv, {
-      relayUrls: ['ws://127.0.0.1:18987'],
+      relayUrls,
       seedRuntimeIds: [hubEnv.runtimeId],
       advertiseEntityIds: owners.users.map(user => user.entityId),
       gossipPollMs: 250,

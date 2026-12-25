@@ -1810,7 +1810,7 @@ test.describe('E2E Cross-J Swap Isolated Flow', () => {
         );
 
         // A disputed-fill route stays recoverable with the counterparty browser gone. How a reveal
-        // reaches the second chain is proven on real chains in cross-jurisdiction-reveal-carrier.test.ts.
+        // reaches the second chain and both disputes end is proven on real chains in cross-jurisdiction-dispute-exit.test.ts.
       } finally {
         await Promise.all([
           aliceContext ? aliceContext.close().catch(() => {}) : Promise.resolve(),

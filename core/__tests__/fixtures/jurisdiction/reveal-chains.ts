@@ -40,11 +40,14 @@ export const until = async (label: string, done: () => Promise<boolean>, timeout
 };
 
 /** `temporaryRoot` holds what the node writes, so the caller deletes it together with its own files. */
-export const startRevealChain = async (chainId: number, temporaryRoot: string): Promise<RevealChain> => {
+export const startRevealChain = async (
+  chainId: number, temporaryRoot: string, nodeOptions: readonly string[] = [],
+): Promise<RevealChain> => {
   const port = await freePort();
   const rpcUrl = `http://127.0.0.1:${port}`;
   const child = spawnChain([
     '--host', '127.0.0.1', '--port', String(port), '--chain-id', String(chainId), '--block-gas-limit', '60000000',
+    ...nodeOptions,
   ], { stdio: 'ignore', env: { ...process.env, TMPDIR: temporaryRoot } });
   const provider = createXlnJsonRpcProvider(rpcUrl, chainId);
   await until(`chain ${chainId}`, async () => Number(await provider.send('eth_chainId', [])) === chainId);

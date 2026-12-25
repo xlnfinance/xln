@@ -783,12 +783,15 @@ impl ResidentRuntimeService {
                         ResidentRuntimeServiceError::JSubmit("OPERATOR_KEY_MISSING".into())
                     })?;
                     let response_deadline = next_response_deadline(&mut self.processor, &attempt)?;
+                    let awaited =
+                        awaited_reveal(&mut self.processor, &self.reveal_carrier, &attempt)?;
                     let result = submit_committed_attempt(
                         self.processor.replica()?,
                         operator_key,
                         &attempt,
                         &self.pending_runtime_txs,
                         response_deadline,
+                        awaited,
                     );
                     self.pending_runtime_txs.push_back(result);
                 }
@@ -845,7 +848,7 @@ impl ResidentRuntimeService {
             }
             let replica = self.processor.replica()?;
             let sent = reveal_stack(replica, &carry.target, operator_key).and_then(|chain| {
-                let (rpc, config) = chain;
+                let (rpc, config, _) = chain;
                 let queued = &self.pending_runtime_txs;
                 let signed = signed_nonces(replica, queued, config.chain_id, &operator_key)?;
                 JSubmitter::new(&rpc, config)?.submit_target_reveal(&registration, &signed)
@@ -858,9 +861,12 @@ impl ResidentRuntimeService {
         let due = due_reveal_carries(&mut self.processor, now / 1_000)?;
         let replica = self.processor.replica()?;
         self.reveal_carrier.scan(due, now, |stack| {
-            let (rpc, config) = reveal_stack(replica, stack, operator_key)?;
-            let depository = config.depository_address;
-            Ok(RevealRegistry { rpc, depository })
+            let (rpc, config, confirmation_depth) = reveal_stack(replica, stack, operator_key)?;
+            Ok(RevealRegistry {
+                rpc,
+                depository: config.depository_address,
+                confirmation_depth,
+            })
         });
         Ok(())
     }
@@ -871,18 +877,26 @@ impl ResidentRuntimeService {
     }
 }
 
-/// Every open swap that pays a local Entity in a Target dispute, once its Source ratio is final.
-fn due_reveal_carries(
+/// An open swap that pays a local Entity in a Target dispute.
+struct OpenClaim {
+    entity_id: [u8; 32],
+    hub: [u8; 32],
+    carry: RevealCarry,
+    started_at: u64,
+}
+
+/// The hub pays there, so it has none: if the payer waited for a copy too, a user who never copies would keep its
+/// dispute open for ever.
+fn open_reveal_claims(
     processor: &mut DurableRuntimeProcessor,
-    now_seconds: u64,
-) -> Result<BTreeSet<RevealCarry>, ResidentRuntimeServiceError> {
+) -> Result<Vec<OpenClaim>, ResidentRuntimeServiceError> {
     let mut open = Vec::new();
     for (key, slot) in &processor.replica()?.state.e_replicas {
         let swaps = xln_rscore_entity_kernel::open_target_swaps(&slot.entity)
             .map_err(|error| ResidentRuntimeServiceError::JSubmit(error.to_string()))?;
         open.extend(swaps.into_iter().map(|swap| (key.clone(), swap)));
     }
-    let mut due = BTreeSet::new();
+    let mut claims = Vec::new();
     for (key, (hub, carry)) in open {
         let fields = processor.account_envelope_fields(&key, AccountId::from_bytes(hub))?;
         let start = fields.iter().flatten().find_map(|(name, dispute)| {
@@ -890,11 +904,58 @@ fn due_reveal_carries(
                 .u64_field("disputeStartTimestamp")
                 .filter(|start| name == "activeDispute" && *start > 0)
         });
-        if start.is_some_and(|start| now_seconds > carry_after(start)) {
-            due.insert(carry);
+        if let Some(started_at) = start {
+            claims.push(OpenClaim {
+                entity_id: key.entity_id,
+                hub,
+                carry,
+                started_at,
+            });
         }
     }
-    Ok(due)
+    Ok(claims)
+}
+
+/// The claims whose Source ratio is final.
+fn due_reveal_carries(
+    processor: &mut DurableRuntimeProcessor,
+    now_seconds: u64,
+) -> Result<BTreeSet<RevealCarry>, ResidentRuntimeServiceError> {
+    let claims = open_reveal_claims(processor)?.into_iter();
+    let due = claims.filter(|claim| now_seconds > carry_after(claim.started_at));
+    Ok(due.map(|claim| claim.carry).collect())
+}
+
+/// The swap that holds this batch back: the batch ends its Target dispute, and what the swap pays there does not stand
+/// in a final block yet. A body without clauses reads no slot. The time is not asked, because the contract refuses an
+/// earlier end by itself. A slot only rises (HashLadderRegistry.sol), so what was settled once stays enough until the
+/// batch is mined. TS `findAwaitedReveal`.
+fn awaited_reveal(
+    processor: &mut DurableRuntimeProcessor,
+    carrier: &RevealCarrier,
+    attempt: &DurableJSubmitAttempt,
+) -> Result<Option<String>, ResidentRuntimeServiceError> {
+    let ends = &attempt.sealed.batch.dispute_finalizations;
+    let ended: BTreeSet<_> = ends
+        .iter()
+        .filter(|end| !end.final_proofbody.transformers.is_empty())
+        .map(|end| end.counterentity)
+        .collect();
+    if ended.is_empty() {
+        return Ok(None);
+    }
+    let awaited = open_reveal_claims(processor)?.into_iter().find(|claim| {
+        claim.entity_id == attempt.sealed.entity_id
+            && ended.contains(&claim.hub)
+            && !carrier.is_settled(&claim.carry)
+    });
+    Ok(awaited.map(|OpenClaim { hub, carry, .. }| {
+        let ladder_hash = hex::encode(carry.ladder_hash());
+        let (hub, source) = (hex::encode(hub), carry.source);
+        format!(
+            "DISPUTE_FINALIZATION_AWAITING_OWN_REVEAL:0x{ladder_hash}:hub=0x{hub}:from={source}"
+        )
+    }))
 }
 
 /// The chain that a hash-ladder route names.
@@ -902,17 +963,22 @@ fn reveal_stack(
     replica: &crate::RuntimeReplica,
     stack: &str,
     operator_private_key: [u8; 32],
-) -> Result<(HttpJsonRpc, JSubmitConfig), JSubmitError> {
+) -> Result<(HttpJsonRpc, JSubmitConfig, u64), JSubmitError> {
     let rows = replica.durable.j_replicas().as_array();
-    let name = rows.into_iter().flatten().find_map(|row| {
+    let found = rows.into_iter().flatten().find_map(|row| {
         let chain = &row[1];
         let depository = chain["contracts"]["depository"].as_str()?;
         let id = format!("stack:{}:{depository}", chain["chainId"]);
-        row[0].as_str().filter(|_| id.eq_ignore_ascii_case(stack))
+        let name = row[0].as_str().filter(|_| id.eq_ignore_ascii_case(stack))?;
+        Some((
+            name,
+            chain["watcherConfirmationDepth"].as_u64().unwrap_or(0),
+        ))
     });
-    let name = name.ok_or(JSubmitError::Transaction("reveal-chain-not-connected"))?;
+    let (name, confirmation_depth) =
+        found.ok_or(JSubmitError::Transaction("reveal-chain-not-connected"))?;
     let (rpc, config, _) = live_submit_context(replica, name, operator_private_key)?;
-    Ok((rpc, config))
+    Ok((rpc, config, confirmation_depth))
 }
 
 /// The nonces that this payer has signed for its batches on this chain. The node may not know them
@@ -1262,6 +1328,7 @@ fn submit_committed_attempt<'tx>(
     attempt: &DurableJSubmitAttempt,
     queued: impl IntoIterator<Item = &'tx RuntimeTx>,
     response_deadline: Option<u64>,
+    awaited_reveal: Option<String>,
 ) -> RuntimeTx {
     let base = || JSubmitResultData {
         entity_id: format!("0x{}", hex::encode(attempt.sealed.entity_id)),
@@ -1282,6 +1349,11 @@ fn submit_committed_attempt<'tx>(
     let mut prepared_record = None;
     let mut broadcast_hash = None;
     let submit = || -> Result<crate::j_submit::JSubmitPreparation, JSubmitError> {
+        // Before every signature and every broadcast, so also for a higher fee, after an expiry and after a restart. A
+        // signed batch would keep the reveal itself waiting behind its nonce.
+        if let Some(awaited) = awaited_reveal {
+            return Err(JSubmitError::Rpc(awaited));
+        }
         let (rpc, config, _) =
             live_submit_context(replica, &attempt.jurisdiction_name, operator_private_key)?;
         let chain_id = config.chain_id;

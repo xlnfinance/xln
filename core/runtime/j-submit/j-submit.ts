@@ -38,6 +38,7 @@ import {
   type GovernanceJTx,
 } from '../registration/governance-submit-state';
 import { isEntityActiveLeader } from '../../entity/consensus/leader';
+import { findAwaitedReveal } from '../registration/reveal-carrier';
 import { requireRuntimeMempool } from '../mempool/input-queue';
 import { waitForPromiseBeforeTimeout } from '../loop/loop-drain';
 import { haltRuntimeRequiresOperator } from '../replica/lifecycle';
@@ -695,6 +696,8 @@ const recordFailedSubmit = async (
     jSubmitLog.info('tx.competing_finalization_awaiting_finality', fields);
   } else if (failure.code === 'DISPUTE_FINALIZATION_AWAITING_CHAIN_TIME') {
     jSubmitLog.info('tx.dispute_finalization_awaiting_chain_time', fields);
+  } else if (failure.code === 'DISPUTE_FINALIZATION_AWAITING_OWN_REVEAL') {
+    jSubmitLog.info('tx.dispute_finalization_awaiting_own_reveal', fields);
   } else if (failure.code === 'J_SUBMIT_TRANSACTION_NOT_MINED') {
     jSubmitLog.info('tx.broadcast_awaiting_inclusion', { ...fields, txHash: result.txHash ?? null });
   } else {
@@ -725,6 +728,17 @@ const submitOneJTx = async (
     if (result.success) await recordSuccessfulSubmit(env, deps, jurisdictionName, adapter, jTx, result);
     else await recordFailedSubmit(env, deps, jurisdictionName, adapter, jTx, result);
   };
+  // Before every signature and every broadcast, so also for a higher fee, after an expiry and after a restart. A signed
+  // batch would keep the reveal itself waiting behind its nonce. In the in-process chain of the simulator nothing carries.
+  const awaited = adapter.mode === 'browservm' ? undefined : findAwaitedReveal(env, jTx);
+  if (awaited) {
+    const code = 'DISPUTE_FINALIZATION_AWAITING_OWN_REVEAL';
+    const { orderId, source, target } = awaited;
+    await finish(makeJAdapterFailureResult(`${code}:${orderId}:hub=${target.entityId}:from=${source.jurisdiction}`, {
+      category: 'transient', code,
+    }));
+    return;
+  }
   let result: JSubmitResult;
   try {
     const raw = wires?.raw;

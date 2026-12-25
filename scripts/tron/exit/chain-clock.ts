@@ -57,21 +57,21 @@ const moveEvmChain = async (provider: JsonRpcProvider): Promise<void> => {
 };
 
 type ChainClock = Readonly<{
-  /** Moves every clock of the stand to that second, and returns when both chains have a block after it. */
+  /** Moves every clock of the stand to that second, and returns when its chains have a block after it. */
   advanceTo: (unixSeconds: number) => Promise<void>;
   close: () => void;
 }>;
 
-/** Puts this process, and the EVM node when there is one, on the time of the stand. */
+/** Puts this process and the EVM nodes on the time of the stand. */
 export const openChainClock = async (
   stand: string,
-  solidityHost: string,
-  evm?: JsonRpcProvider,
+  solidityHost: string | null,
+  evmNodes: readonly JsonRpcProvider[] = [],
 ): Promise<ChainClock> => {
   let shift = readClockShiftSeconds(stand);
   const file = openSync(clockFile(stand), 'r+');
   Date.now = () => realNow() + shift * 1_000;
-  if (evm) await moveEvmChain(evm);
+  for (const node of evmNodes) await moveEvmChain(node);
   return {
     advanceTo: async unixSeconds => {
       const step = unixSeconds - Math.floor(Date.now() / 1_000);
@@ -79,9 +79,9 @@ export const openChainClock = async (
       // The node maps this file, so it is changed in place and never replaced.
       assert.equal(writeSync(file, secondsBytes(shift + step), 0, SHIFT_BYTES, 0), SHIFT_BYTES);
       shift += step;
-      if (evm) await moveEvmChain(evm);
+      for (const node of evmNodes) await moveEvmChain(node);
       const deadline = realNow() + 60_000;
-      while ((await tronHeadSeconds(solidityHost)) < unixSeconds) {
+      while (solidityHost && (await tronHeadSeconds(solidityHost)) < unixSeconds) {
         if (realNow() > deadline) throw new Error(`CHAIN_CLOCK_TRON_STOPPED:${unixSeconds}`);
         await Bun.sleep(500);
       }

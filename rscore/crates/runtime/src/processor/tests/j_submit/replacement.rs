@@ -25,7 +25,7 @@ fn rejected_replacement_hash_survives_result_commit_restore_and_next_retry() {
         .unwrap();
     replica.state.timestamp = 100;
     let RuntimeTx::RecordJSubmitResult(original_result) =
-        submit_committed_attempt(&replica, key, &original, None, None)
+        submit_committed_attempt(&replica, key, &original, None, None, None)
     else {
         panic!("initial broadcast")
     };
@@ -35,7 +35,7 @@ fn rejected_replacement_hash_survives_result_commit_restore_and_next_retry() {
         .unwrap()
         .unwrap();
     let RuntimeTx::ReplaceJPreparedTransaction(replacement) =
-        submit_committed_attempt(&replica, key, &current, None, None)
+        submit_committed_attempt(&replica, key, &current, None, None, None)
     else {
         panic!("market replacement")
     };
@@ -53,7 +53,7 @@ fn rejected_replacement_hash_survives_result_commit_restore_and_next_retry() {
     );
     server.reject_underpriced();
     let RuntimeTx::RecordJSubmitResult(failure) =
-        submit_committed_attempt(&replica, key, &replaced, None, None)
+        submit_committed_attempt(&replica, key, &replaced, None, None, None)
     else {
         panic!("rejected replacement")
     };
@@ -88,7 +88,7 @@ fn rejected_replacement_hash_survives_result_commit_restore_and_next_retry() {
         .unwrap()
         .unwrap();
     let RuntimeTx::ReplaceJPreparedTransaction(next) =
-        submit_committed_attempt(&replica, key, &successor, None, None)
+        submit_committed_attempt(&replica, key, &successor, None, None, None)
     else {
         panic!("rejection must force next bump without a market increase")
     };

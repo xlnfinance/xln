@@ -65,7 +65,9 @@ export function GasNoticeView({ read, entityId, chainId, network, paidBy, why, o
           <ErrorText message={error ?? data?.chainError ?? 'J_GAS_NETWORK_SILENT'} />
         </div>
       ) : null}
-      {failure ? (
+      {failure?.message.includes('DISPUTE_FINALIZATION_AWAITING_OWN_REVEAL') ? (
+        <div className="note" role="status" data-testid="batch-awaits-swap"><ErrorText message={failure.message} /></div>
+      ) : failure ? (
         <div className="note issue" role="alert" data-testid="batch-failure">
           {failure.final
             ? `The network refused this J-batch at ${formatMoment(failure.failedAt)}, so none of it was done. Nothing sends it again by itself.`
@@ -107,7 +109,7 @@ export function CrossSwapGas({ wallet, entityIds }: { wallet: WalletView; entity
   );
 }
 
-/** The proof that pays the person on the second network did not arrive there yet. */
+/** The proof that pays the person on the second network did not arrive there yet. It counts until the dispute there is ended, and it is shown only until then. */
 export function FailedSwapClaimView({ claim, network }: { claim: JGasCheck['failedReveals'][number]; network: string }) {
   const until = formatMoment(claim.deadline);
   return (
@@ -115,7 +117,7 @@ export function FailedSwapClaimView({ claim, network }: { claim: JGasCheck['fail
       Your wallet could not bring the result of this swap to {network} yet.{' '}
       {claim.deadline > Date.now()
         ? `It must arrive there before ${until}, or you are not paid there. Keep the wallet open and online: it tries again by itself.`
-        : `The time for it ended at ${until}. What did not arrive by then is not paid there.`}
+        : `Since ${until} the other side can end the dispute there, and what has not arrived by then is not paid. Until it does, the result still counts. Keep the wallet open and online: it tries again by itself.`}
       <ErrorText message={claim.message} />
     </div>
   );

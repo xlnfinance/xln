@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { hexlify, Wallet } from 'ethers';
 
-import { getSignerPrivateKey } from '../../../../account/crypto';
+import { clearSignerKeys, getSignerPrivateKey } from '../../../../account/crypto';
 import { applyEntityTx } from '../../../../entity/tx/apply';
 import {
   buildCrossJurisdictionPullReveal,
@@ -13,15 +13,17 @@ import {
   deriveCrossJurisdictionPrivateSeed,
 } from '../../../../extensions/cross-j';
 import { crossJCarryAfter, crossJPullWindowEnd } from '../../../../extensions/cross-j/deadlines';
-import type { HashLadderRegistration } from '../../../../jurisdiction/machine/batch';
+import { createEmptyBatch, type HashLadderRegistration } from '../../../../jurisdiction/machine/batch';
 import type { JInput } from '../../../../jurisdiction/machine/input';
 import { buildAccountProofBody } from '../../../../protocol/dispute/proof-builder';
 import { revealWitness } from '../../../../protocol/htlc/registry-slot';
 import { createEmptyEnv } from '../../../../runtime';
+import { submitRuntimeJOutbox } from '../../../../runtime/j-submit/j-submit';
+import { buildJSubmitAttemptId } from '../../../../runtime/j-submit/j-submit-state';
 import { attachLiveJAdapter, detachLiveJAdapter } from '../../../../runtime/j-submit/live-jadapters';
 import { startJurisdictionWatchers, stopJurisdictionWatchersAndWait } from '../../../../runtime/loop/loop-watchers';
 import { carryDueReveals, listFailedReveals } from '../../../../runtime/registration/reveal-carrier';
-import type { RuntimeReplica } from '../../../../runtime/types';
+import type { RuntimeReplica, RuntimeTx } from '../../../../runtime/types';
 import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
 import type { EntityTx } from '../../../../types/entity-tx';
 import type { JurisdictionEvent } from '../../../../types/jurisdiction-events';
@@ -31,6 +33,7 @@ import {
 import {
   addr, addReplica, entity, getTestAccountForWrite, installJurisdictions, makeState, putTestCrossPull, registerTestSigner, secret,
 } from '../../../helpers/cross-j';
+import awaitedReveals from '../../../../../rscore/fixtures/dispute-end-awaits-reveal-v1.json';
 import { applyJEventRange } from '../../../helpers/j-history';
 
 /**
@@ -131,6 +134,186 @@ const makeUser = async (seed: string) => {
     tried: (on = env) => [...on.infrastructure?.revealCarrier?.pauses.keys() ?? []],
   };
 };
+
+/** What a Runtime answers when it is told to send the end of the dispute of `entityId` with `counterentity`. */
+const endDispute = async (
+  env: RuntimeReplica, signerId: string, entityId: string, counterentity: string, chain: RevealChain,
+  { rawTransaction, clauses = true }: { rawTransaction?: string; clauses?: boolean } = {},
+): Promise<string> => {
+  const { name } = jurisdictionOf(chain);
+  const answers: RuntimeTx[] = [];
+  const attempt = { batchHash: secret('e1'), entityNonce: 1, batchGeneration: 1 };
+  const attemptId = buildJSubmitAttemptId({ ...attempt, jurisdictionName: name, entityId, signerId, attemptNumber: 1 });
+  const jTxs = [{ type: 'batch', entityId, timestamp: env.state.timestamp, data: {
+    batch: { ...createEmptyBatch(), disputeFinalizations: [{ counterentity, finalProofbody: { transformers: clauses ? [{}] : [] } }] },
+    ...attempt, encodedBatch: '0x12', hankoSignature: '0x12', signerId, batchSize: 1,
+    runtimeSubmitAttempt: { attemptId, attemptNumber: 1, attemptedAt: env.state.timestamp, batchGeneration: 1,
+      ...(rawTransaction ? { rawTransaction } : {}) },
+  } }];
+  for (const { entityId: id, state } of env.state.eReplicas.values()) {
+    if (id === entityId) state.jBatchState = { broadcastCount: 1, sentBatch: attempt } as never;
+  }
+  await submitRuntimeJOutbox(env, [{ jurisdictionName: name, jTxs }] as unknown as JInput[], {
+    enqueueRuntimeInputs: (_env, _inputs, runtimeTxs) => answers.push(...runtimeTxs ?? []),
+  });
+  await until('the answer', async () => answers.length > 0);
+  const [answer] = answers;
+  if (answer?.type !== 'recordJSubmitResult') throw new Error(`UNEXPECTED_ANSWER:${answer?.type}`);
+  return `${answer.data.outcome}:${answer.data.message}`;
+};
+/** The hub of the second leg on the same Runtime, in the same dispute. */
+const addHub = (env: RuntimeReplica, route: CrossJurisdictionSwapRoute, signer: string): void => {
+  const hub = makeState(entity('03'), signer, jurisdictionOf(target), entity('04'));
+  hub.crossJurisdictionSwaps!.set(route.orderId, cloneCrossJurisdictionRoute(route));
+  getTestAccountForWrite(hub, entity('04')).activeDispute = { disputeStartTimestamp: env.state.timestamp / 1_000 } as never;
+  addReplica(env, hub, signer);
+};
+const awaited: { depth: number; rows: Array<{
+  name: string; side: string; source: number; target: number; waits: boolean; confirmations?: number;
+  looked?: boolean; sourceSilent?: boolean; proofBroken?: boolean; clauses?: boolean;
+}> } = awaitedReveals;
+const WAITS = 'transientFailure:DISPUTE_FINALIZATION_AWAITING_OWN_REVEAL';
+
+describe('the end of a Target dispute never overtakes the fill that pays this user', () => {
+  test('it leaves only after every fill of that dispute stands in a final block', async () => {
+    const user = await makeUser('end');
+    const swaps = ['one', 'two'].map(orderId => user.openSwap(orderId));
+    for (const swap of swaps) await swap.disclose(0x2222);
+    const end = (env = user.env, raw?: string) => endDispute(env, user.signer, entity('04'), entity('03'), target, raw ? { rawTransaction: raw } : {});
+    expect(await end()).toStartWith(WAITS);
+
+    const depth = target.adapter.getFinalityDepth!;
+    target.adapter.getFinalityDepth = () => 3;
+    try {
+      await carryDueReveals(user.env, user.due);
+      for (const swap of swaps) expect(await swap.paid()).toBe(0x2222);
+      // Both are paid out if this block stays. It may still go.
+      await carryDueReveals(user.env, user.due + 30_000);
+      expect(await end()).toStartWith(WAITS);
+      await target.provider.send('evm_mine', []);
+      await target.provider.send('evm_mine', []);
+      await target.provider.send('evm_mine', []);
+      expect(await end()).toStartWith(WAITS);
+      await carryDueReveals(user.env, user.due + 60_000);
+    } finally {
+      target.adapter.getFinalityDepth = depth;
+    }
+    expect(await end()).not.toContain('AWAITING_OWN_REVEAL');
+
+    // Another process remembers nothing: a signed batch waits there too, until the chain was read once.
+    const raw = await user.payer.signTransaction(await user.payer.populateTransaction({ to: user.signer }));
+    const restarted = user.restart();
+    expect(await end(restarted, raw)).toStartWith(WAITS);
+    await carryDueReveals(restarted, user.due + 90_000);
+    expect(await end(restarted, raw)).not.toContain('AWAITING_OWN_REVEAL');
+  });
+
+  test('it waits while the first chain is silent, and says for which swap and network', async () => {
+    const user = await makeUser('end-silent');
+    user.openSwap('swap', silent);
+    silent.process.kill('SIGSTOP');
+    try {
+      await Promise.race([carryDueReveals(user.env, user.due), Bun.sleep(300)]);
+      const answer = await endDispute(user.env, user.signer, entity('04'), entity('03'), target);
+      expect(answer).toStartWith(WAITS);
+      expect(answer).toContain('swap');
+      expect(answer).toContain(silent.stackId);
+    } finally {
+      silent.process.kill('SIGCONT');
+    }
+  });
+
+  test('neither the side that pays there nor an end on the first chain waits', async () => {
+    const user = await makeUser('end-free');
+    const { disclose, route } = user.openSwap('swap');
+    await disclose(0x2222);
+    // The hub pays by this fill. If it waited for the copy, a user who never copies would hold its dispute open for ever.
+    addHub(user.env, route, user.signer);
+    expect(await endDispute(user.env, user.signer, entity('03'), entity('04'), target)).not.toContain('AWAITING_OWN_REVEAL');
+    // On the first chain the ratio counts by its time, so waiting there would change nothing.
+    expect(await endDispute(user.env, user.signer, entity('01'), entity('02'), source)).not.toContain('AWAITING_OWN_REVEAL');
+    expect(await endDispute(user.env, user.signer, entity('04'), entity('03'), target)).toStartWith(WAITS);
+  });
+
+  // With the key on another machine that machine sends the end, and the same check runs there. This one has no key to copy
+  // with, but its own id lets it send, so it must not do the one without the other.
+  test('a Runtime that could send the end without the key of the signer waits', async () => {
+    const user = await makeUser('end-keyless');
+    await user.openSwap('swap').disclose(0x2222);
+    clearSignerKeys(user.env);
+    user.env.runtimeId = user.signer;
+    await carryDueReveals(user.env, user.due);
+    expect(user.tried()).toEqual([]);
+    expect(await endDispute(user.env, user.signer, entity('04'), entity('03'), target)).toStartWith(WAITS);
+  });
+
+  // A TRON node answers calls from its pending state, and what is pending there can still expire.
+  test('a reveal that TRON only holds as pending decides nothing, as the second chain or as the first', async () => {
+    for (const tron of [target, source]) {
+      const user = await makeUser(`end-pending-${tron.adapter.chainId}`);
+      const { disclose, paid, ladder, revealOf } = user.openSwap('swap');
+      const end = () => endDispute(user.env, user.signer, entity('04'), entity('03'), target);
+      const { depository } = tron.adapter;
+      const { provider } = tron;
+      const runner = { provider, call: (tx: object) => provider.call({ ...tx, blockTag: 'pending' }) } as never;
+      const getter = Object.getOwnPropertyDescriptor(tron.adapter, 'depository')!;
+      Object.defineProperty(tron.adapter, 'depository', { configurable: true, value: depository.connect(runner) });
+      if (tron === target) await disclose(0x2222);
+      const anyone = Wallet.createRandom(provider);
+      await fund(tron, anyone.address);
+      await provider.send('evm_setAutomine', [false]);
+      try {
+        const { hash } = await depository.connect(anyone).registerHashLadderReveal({
+          fullHash: ladder.fullHash, partialRoot: ladder.partialRoot, witness: revealWitness(revealOf(0x2222)),
+        });
+        expect(await paidRatio(tron, ladder)).toBe(0x2222);
+        await carryDueReveals(user.env, user.due);
+        expect(await end()).toStartWith(WAITS);
+        await provider.send('anvil_dropTransaction', [hash]);
+      } finally {
+        await provider.send('evm_setAutomine', [true]);
+        Object.defineProperty(tron.adapter, 'depository', getter);
+      }
+      expect(await paidRatio(tron, ladder)).toBe(0);
+      await carryDueReveals(user.env, user.due + 30_000);
+      if (tron === target) {
+        // It expired, so the user pays for another one.
+        expect(await end()).toStartWith(WAITS);
+        expect(await paid()).toBe(0x2222);
+        await carryDueReveals(user.env, user.due + 60_000);
+      }
+      expect(await end()).not.toContain('AWAITING_OWN_REVEAL');
+    }
+  });
+
+  for (const row of awaited.rows) test(`shared with Rust: ${row.name}`, async () => {
+    const user = await makeUser(`end-${row.name}`);
+    const from = row.sourceSilent ? silent : source;
+    const { route, ladder, revealOf, disclose } = user.openSwap('swap', from);
+    if (row.source) await disclose(row.source);
+    if (row.target) await registerReveal(target, ladder, revealOf(row.target));
+    for (let block = 0; block < (row.confirmations ?? 0); block++) await target.provider.send('evm_mine', []);
+    const { getFinalityDepth } = target.adapter;
+    const { provider } = source.adapter;
+    const { getLogs } = provider;
+    target.adapter.getFinalityDepth = () => awaited.depth;
+    if (row.proofBroken) provider.getLogs = async filter => (await getLogs.call(provider, filter)).map(log =>
+      ({ ...log, data: `${log.data.slice(0, -2)}${log.data.endsWith('00') ? '01' : '00'}` }) as never);
+    if (row.sourceSilent) silent.process.kill('SIGSTOP');
+    try {
+      if (row.looked !== false) await Promise.race([carryDueReveals(user.env, user.due), ...row.sourceSilent ? [Bun.sleep(300)] : []]);
+      if (row.side === 'payer') addHub(user.env, route, user.signer);
+      const [side, other] = row.side === 'payer' ? ['03', '04'] : ['04', '03'];
+      const answer = await endDispute(user.env, user.signer, entity(side), entity(other), target, { clauses: row.clauses !== false });
+      expect(answer.startsWith(WAITS)).toBe(row.waits);
+      if (row.proofBroken) expect(user.failed()).toMatchObject([{ orderId: 'swap', message: expect.stringContaining('CROSS_J_REVEAL_REFUSED') }]);
+    } finally {
+      silent.process.kill('SIGCONT');
+      provider.getLogs = getLogs;
+      target.adapter.getFinalityDepth = getFinalityDepth;
+    }
+  });
+});
 
 describe('a Runtime carries the reveals of its own users to the second chain', () => {
   test('three hundred small raises cost one transaction, and the last of them is what the user is paid by', async () => {
