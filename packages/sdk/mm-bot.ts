@@ -1,14 +1,15 @@
 /**
  * Deterministic external Market Maker quoting helper for XLN orderbooks.
- * Uses exact BigInt fixed-point integer arithmetic (1e8 price ticks, bps spread)
- * so external bots never introduce float rounding drift against hub books.
+ * Uses exact BigInt fixed-point integer arithmetic (1e4 price ticks matching
+ * canonical `ORDERBOOK_PRICE_SCALE`, bps spread) so external bots never
+ * introduce float or scale rounding drift against hub books.
  */
 
-export const PRICE_TICK_SCALE = 100_000_000n;
+export const PRICE_TICK_SCALE = 10_000n;
 const BPS_DENOMINATOR = 10_000n;
 
 export type MmQuotePolicy = Readonly<{
-  /** Mid-market reference price in 1e8 integer ticks (e.g., 1.00000000 = 100_000_000n). */
+  /** Mid-market reference price in 1e4 integer ticks (e.g., 1.0000 = 10_000n). */
   midPriceTicks: bigint;
   /** Half-spread in basis points (1..5_000). */
   halfSpreadBps: bigint;

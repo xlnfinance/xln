@@ -22,6 +22,8 @@ export type AgentPaymentExecutor = (
 export type AgentClientConfig = Readonly<{
   entityId: string;
   tokenId: number;
+  /** Token decimal places used for exact fixed-point parsing (defaults to 6 for USDC/USDT). */
+  decimals?: number;
   /** Maximum per-request spend in decimal units (e.g. `"0.50"`). */
   maxPerCall: string;
   /** Maximum cumulative spend across this session in decimal units (e.g. `"25.00"`). */
@@ -54,24 +56,35 @@ export type McpPaywallTool<TInput, TOutput> = (
   receiptId?: string,
 ) => Promise<McpToolOutcome<TOutput>>;
 
-/** Parse a positive decimal amount string into exact 6-decimal minor units without floats. */
-export const parseDecimalMicro = (raw: string, code = 'XLN_AGENT_AMOUNT_INVALID'): bigint => {
+const scaleForDecimals = (decimals: number): bigint => {
+  if (!Number.isInteger(decimals) || decimals < 0 || decimals > 36) {
+    throw new Error(`XLN_AGENT_DECIMALS_INVALID:${decimals}`);
+  }
+  return 10n ** BigInt(decimals);
+};
+
+/** Parse a positive decimal amount string into exact minor units without floats. */
+export const parseDecimalMicro = (raw: string, code = 'XLN_AGENT_AMOUNT_INVALID', decimals = 6): bigint => {
+  const scale = decimals === 6 ? AMOUNT_SCALE : scaleForDecimals(decimals);
   const trimmed = raw.trim();
-  if (!/^(?:0|[1-9]\d*)(?:\.\d{1,6})?$/.test(trimmed)) {
+  const pattern = decimals === 0 ? /^(?:0|[1-9]\d*)$/ : new RegExp(`^(?:0|[1-9]\\d*)(?:\\.\\d{1,${decimals}})?$`);
+  if (!pattern.test(trimmed)) {
     throw new Error(`${code}:${raw}`);
   }
   const [wholePart, fracPart = ''] = trimmed.split('.');
-  const minor = BigInt(wholePart ?? '0') * AMOUNT_SCALE + BigInt(fracPart.padEnd(6, '0'));
+  const minor = BigInt(wholePart ?? '0') * scale + (decimals === 0 ? 0n : BigInt(fracPart.padEnd(decimals, '0')));
   if (minor <= 0n) throw new Error(`${code}:${raw}`);
   return minor;
 };
 
-/** Format 6-decimal minor units as a canonical trimmed decimal string. */
-export const formatDecimalMicro = (minor: bigint): string => {
+/** Format minor units as a canonical trimmed decimal string. */
+export const formatDecimalMicro = (minor: bigint, decimals = 6): string => {
+  const scale = decimals === 6 ? AMOUNT_SCALE : scaleForDecimals(decimals);
   const negative = minor < 0n;
   const abs = negative ? -minor : minor;
-  const whole = abs / AMOUNT_SCALE;
-  const frac = (abs % AMOUNT_SCALE).toString().padStart(6, '0').replace(/0+$/, '');
+  const whole = abs / scale;
+  if (decimals === 0) return `${negative ? '-' : ''}${whole.toString()}`;
+  const frac = (abs % scale).toString().padStart(decimals, '0').replace(/0+$/, '');
   return `${negative ? '-' : ''}${whole.toString()}${frac ? `.${frac}` : ''}`;
 };
 
@@ -107,10 +120,10 @@ export const createReceiptRegistry = () => {
   };
 
   const createHttp402Gate = (
-    config: Omit<Http402GateConfig, 'verifyReceipt'>,
+    config: Omit<Http402GateConfig, 'verifyReceipt'> & { decimals?: number },
     handler: (request: Request) => Promise<Response> | Response,
   ) => {
-    const minAmountMinor = parseDecimalMicro(config.pricePerCall, 'XLN_GATE_PRICE_INVALID');
+    const minAmountMinor = parseDecimalMicro(config.pricePerCall, 'XLN_GATE_PRICE_INVALID', config.decimals ?? 6);
     return withXlnHttp402(
       {
         ...config,
@@ -142,12 +155,13 @@ export const createMcpPaywallTool = <TInput, TOutput>(
     recipientEntityId: string;
     tokenId: number;
     pricePerCall: string;
+    decimals?: number;
     verifyReceipt: (receiptId: string, tool: string, minAmountMinor: bigint) => Promise<boolean> | boolean;
     baseUrl?: string;
   }>,
   execute: (input: TInput) => Promise<TOutput> | TOutput,
 ): McpPaywallTool<TInput, TOutput> => {
-  const minAmountMinor = parseDecimalMicro(config.pricePerCall, 'XLN_MCP_PRICE_INVALID');
+  const minAmountMinor = parseDecimalMicro(config.pricePerCall, 'XLN_MCP_PRICE_INVALID', config.decimals ?? 6);
   const challenge = buildHttp402Challenge(
     {
       recipientEntityId: config.recipientEntityId,
@@ -179,8 +193,9 @@ export const createMcpPaywallTool = <TInput, TOutput>(
  * Automatically pays HTTP 402 & MCP paywall challenges within strict per-call and session caps.
  */
 export const connectAgent = (config: AgentClientConfig) => {
-  const maxPerCallMinor = parseDecimalMicro(config.maxPerCall, 'XLN_AGENT_MAX_PER_CALL_INVALID');
-  const sessionBudgetMinor = parseDecimalMicro(config.sessionBudget, 'XLN_AGENT_SESSION_BUDGET_INVALID');
+  const decimals = config.decimals ?? 6;
+  const maxPerCallMinor = parseDecimalMicro(config.maxPerCall, 'XLN_AGENT_MAX_PER_CALL_INVALID', decimals);
+  const sessionBudgetMinor = parseDecimalMicro(config.sessionBudget, 'XLN_AGENT_SESSION_BUDGET_INVALID', decimals);
   const allowedRecipients = config.allowedRecipients
     ? new Set(config.allowedRecipients.map(id => id.trim().toLowerCase()))
     : null;
@@ -198,12 +213,12 @@ export const connectAgent = (config: AgentClientConfig) => {
     if (allowedRecipients && !allowedRecipients.has(recipient)) {
       throw new Error(`XLN_AGENT_RECIPIENT_NOT_ALLOWED:${recipient}`);
     }
-    const amountMinor = parseDecimalMicro(invoice.amount, 'XLN_AGENT_INVOICE_AMOUNT_INVALID');
+    const amountMinor = parseDecimalMicro(invoice.amount, 'XLN_AGENT_INVOICE_AMOUNT_INVALID', decimals);
     if (amountMinor > maxPerCallMinor) {
       throw new Error(`XLN_AGENT_PER_CALL_CAP_EXCEEDED:${invoice.amount}:${config.maxPerCall}`);
     }
     if (spentMinor + amountMinor > sessionBudgetMinor) {
-      throw new Error(`XLN_AGENT_SESSION_BUDGET_EXCEEDED:${formatDecimalMicro(spentMinor + amountMinor)}:${config.sessionBudget}`);
+      throw new Error(`XLN_AGENT_SESSION_BUDGET_EXCEEDED:${formatDecimalMicro(spentMinor + amountMinor, decimals)}:${config.sessionBudget}`);
     }
     const receiptId = await config.pay(invoice, {
       payerEntityId: config.entityId,

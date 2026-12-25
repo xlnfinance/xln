@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { parseXlnInvoice } from '../../frontend/src/lib/utils/xlnInvoice';
+import { ORDERBOOK_PRICE_SCALE } from '../../core/books/swap/types';
+import { formatDecimalMicro, parseDecimalMicro } from './agent';
 import {
   PRICE_TICK_SCALE,
   buildHttp402Challenge,
@@ -145,7 +147,9 @@ describe('@xln/sdk', () => {
     expect(await paid.json()).toEqual({ ok: true, answer: 42 });
   });
 
-  test('computeTwoSidedQuote maintains strict BigInt spread, inventory skew, and position pause', () => {
+  test('PRICE_TICK_SCALE matches canonical ORDERBOOK_PRICE_SCALE (1e4) and computeTwoSidedQuote stays exact', () => {
+    expect(PRICE_TICK_SCALE).toBe(ORDERBOOK_PRICE_SCALE);
+    expect(PRICE_TICK_SCALE).toBe(10_000n);
     const neutral = computeTwoSidedQuote({
       midPriceTicks: PRICE_TICK_SCALE,
       halfSpreadBps: 10n,
@@ -154,8 +158,8 @@ describe('@xln/sdk', () => {
       maxInventoryMinor: 100_000_000n,
       quoteSizeMinor: 5_000_000n,
     });
-    expect(neutral.bidPriceTicks).toBe(99_900_000n);
-    expect(neutral.askPriceTicks).toBe(100_100_000n);
+    expect(neutral.bidPriceTicks).toBe(9_990n);
+    expect(neutral.askPriceTicks).toBe(10_010n);
     expect(neutral.bidSizeMinor).toBe(5_000_000n);
     expect(neutral.askSizeMinor).toBe(5_000_000n);
     expect(neutral.skewBps).toBe(0n);
@@ -173,6 +177,13 @@ describe('@xln/sdk', () => {
     expect(longCap.askSizeMinor).toBe(5_000_000n);
     expect(longCap.askPriceTicks).toBeLessThan(neutral.askPriceTicks);
     expect(longCap.askPriceTicks).toBeGreaterThan(longCap.bidPriceTicks);
+
+    // 18-decimal WETH round-trips without 10^12 scaling drift.
+    const oneWei = parseDecimalMicro('0.000000000000000001', 'XLN_TEST', 18);
+    expect(oneWei).toBe(1n);
+    expect(formatDecimalMicro(oneWei, 18)).toBe('0.000000000000000001');
+    expect(parseDecimalMicro('1.25', 'XLN_TEST', 6)).toBe(1_250_000n);
+    expect(formatDecimalMicro(1_250_000n, 6)).toBe('1.25');
   });
 
   test('OTC commercial flow signs/verifies firm quotes, rejects tampering/expiry, and enforces unaffiliated MML accounting', async () => {
