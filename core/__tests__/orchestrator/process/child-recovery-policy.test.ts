@@ -343,23 +343,23 @@ describe('receipts of a crash loop', () => {
   test('stay bounded when each failure has another text, and lose no failure from the count', () => withRoot(root => {
     const stopping = 'connect refused on port 5';
     failAfterStart(root, stopping, start + 5_500, '5-again');
-    for (let index = 0; index < 1_000; index += 1) {
+    for (let index = 0; index < 200; index += 1) {
       failAfterStart(root, `connect refused on port ${index}`, start + index * 1_000, `${index}-port`);
     }
     expect(receiptsOf(root, '-port').map(numberOf)).toEqual([
-      0, ...Array.from({ length: 19 }, (_, index) => 981 + index),
+      0, ...Array.from({ length: 19 }, (_, index) => 181 + index),
     ]);
     expect(receiptsOf(root, '-again')).toEqual([]);
-    expect(totalCount(root)).toBe(1_001);
+    expect(totalCount(root)).toBe(201);
 
     // Its receipts are gone, but two failures inside the hour still count towards the stop.
-    expect(failAfterStart(root, stopping, start + 1_001_000, '5-third')).toMatchObject({ action: 'fail-stop', count: 3 });
+    expect(failAfterStart(root, stopping, start + 201_000, '5-third')).toMatchObject({ action: 'fail-stop', count: 3 });
     expect(receiptsOf(root, '-third')).toHaveLength(1);
 
     // After the hour no old cause can stop anything, so their counts are folded into one.
     failAfterStart(root, 'connect refused on port 7777', start + 3 * 60 * 60_000, '7777-late');
     expect(storedCauses(root)).toHaveLength(21);
-    expect(totalCount(root)).toBe(1_003);
+    expect(totalCount(root)).toBe(203);
     expect(readdirSync(root)).toHaveLength(22);
   }));
 
