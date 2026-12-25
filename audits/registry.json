@@ -462,6 +462,7 @@
       "structuralDebt": 3,
       "sourceGlobs": [
         "core/node/orchestrator/**/*.ts",
+        "core/node/diagnostics/**/*.ts",
         "scripts/deployment/**/*.sh",
         "core/node/api/server/health/*.ts"
       ],
@@ -1197,6 +1198,7 @@
       ],
       "sourceGlobs": [
         "core/node/orchestrator/**/*.ts",
+        "core/node/diagnostics/**/*.ts",
         "scripts/deployment/**/*.sh",
         "core/node/api/server/health/*.ts"
       ],
