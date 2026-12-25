@@ -14,6 +14,9 @@ use crate::tagged_json_from_canonical_value;
 
 use super::JWatcherError;
 
+mod empty_rpc_ranges;
+pub use empty_rpc_ranges::EmptyRpcRange;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FinalizedJHeader {
     pub j_height: u64,
@@ -32,6 +35,8 @@ pub struct ObserveJRange {
     pub covered_from: Option<u64>,
     /// Blocks named without an event. Absent and empty differ in the recorded bytes.
     pub headers: Option<Vec<FinalizedJHeader>>,
+    /// Scope-bound evidence stays in the WAL and validator-local history only.
+    pub empty_rpc_ranges: Vec<EmptyRpcRange>,
     pub batches: Vec<FinalizedJEventBatch>,
 }
 
@@ -539,6 +544,7 @@ fn decode_evidence(
 }
 
 pub fn encode_observe_j_range(value: &ObserveJRange) -> Result<Value, JWatcherError> {
+    value.validate_empty_rpc_ranges()?;
     let blocks =
         canonical_j_event_blocks(&value.batches).map_err(|error| invalid(error.to_string()))?;
     let blocks = blocks
@@ -600,6 +606,7 @@ pub fn encode_observe_j_range(value: &ObserveJRange) -> Result<Value, JWatcherEr
     if let Some(covered_from) = value.covered_from {
         encoded.insert("coveredFrom".into(), Value::from(covered_from));
     }
+    EmptyRpcRange::write(&mut encoded, &value.empty_rpc_ranges);
     if let Some(headers) = &value.headers {
         encoded.insert(
             "headers".into(),
@@ -631,7 +638,7 @@ pub fn decode_observe_j_range(value: &Value) -> Result<ObserveJRange, JWatcherEr
             "tipBlockHash",
             "blocks",
         ],
-        &["headers", "coveredFrom"],
+        &["headers", "coveredFrom", "emptyRpcRanges"],
         "observeJRange",
     )?;
     let entity_id = EntityId::parse(&text(&data["entityId"], "entityId")?)
@@ -772,7 +779,7 @@ pub fn decode_observe_j_range(value: &Value) -> Result<ObserveJRange, JWatcherEr
             return Err(invalid(format!("BLOCK_HASH_CONFLICT:{height}")));
         }
     }
-    Ok(ObserveJRange {
+    let observation = ObserveJRange {
         entity_id,
         signer_id,
         jurisdiction_ref,
@@ -780,8 +787,11 @@ pub fn decode_observe_j_range(value: &Value) -> Result<ObserveJRange, JWatcherEr
         tip_block_hash,
         covered_from,
         headers,
+        empty_rpc_ranges: EmptyRpcRange::read(data)?,
         batches,
-    })
+    };
+    observation.validate_empty_rpc_ranges()?;
+    Ok(observation)
 }
 
 #[cfg(test)]
@@ -799,6 +809,63 @@ mod tests {
             "tipBlockHash": format!("0x{}", "44".repeat(32)),
             "blocks": [],
         })
+    }
+
+    fn range(from: u64, to: u64) -> Value {
+        json!({"from": from, "to": to, "scopeHash": format!("0x{}", "ab".repeat(32))})
+    }
+
+    #[test]
+    fn empty_rpc_ranges_require_coverage_from_the_same_page() {
+        let mut data = wire();
+        data["emptyRpcRanges"] = json!([range(5, 6), range(7, 7)]);
+        let decoded =
+            |v: &Value| decode_observe_j_range(v).and_then(|r| encode_observe_j_range(&r));
+        assert!(decoded(&data).is_err());
+        data["coveredFrom"] = json!(6);
+        assert!(decoded(&data).is_err());
+        data["coveredFrom"] = json!(5);
+        assert_eq!(decoded(&data).unwrap(), data);
+        data.as_object_mut().unwrap().remove("coveredFrom");
+        let header = |h| json!({"jHeight": h, "jBlockHash": data["tipBlockHash"]});
+        let headers = json!([header(5), header(5), header(6), header(7)]);
+        data["headers"] = headers;
+        assert_eq!(decoded(&data).unwrap(), data);
+        data["headers"].as_array_mut().unwrap().pop();
+        assert!(decoded(&data).is_err(), "tip cannot replace a dense header");
+    }
+
+    #[test]
+    fn malformed_empty_rpc_ranges_are_rejected() {
+        let mut data = wire();
+        data["coveredFrom"] = json!(1);
+        for ranges in [
+            Value::Null,
+            json!([]),
+            json!({}),
+            json!([range(0, 3)]),
+            json!([range(2, 1)]),
+            json!([range(1, 8)]),
+            json!([range(1, 2), range(2, 3)]),
+            json!([range(2, 2), range(1, 1)]),
+        ] {
+            data["emptyRpcRanges"] = ranges;
+            assert!(decode_observe_j_range(&data).is_err(), "{data}");
+        }
+        for (field, value) in [
+            ("to", json!(1.5)),
+            ("from", json!("1")),
+            ("extra", json!(true)),
+            ("scopeHash", json!("0xf")),
+            ("scopeHash", json!(format!("0x{}", "AB".repeat(32)))),
+        ] {
+            data["emptyRpcRanges"] = json!([range(1, 2)]);
+            data["emptyRpcRanges"][0][field] = value;
+            assert!(decode_observe_j_range(&data).is_err(), "{data}");
+        }
+        data["scannedThroughHeight"] = json!(9_007_199_254_740_992_u64);
+        data["emptyRpcRanges"] = json!([range(1, 7)]);
+        assert!(decode_observe_j_range(&data).is_err());
     }
 
     #[test]

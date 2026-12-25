@@ -45,6 +45,7 @@ use super::{
 };
 
 mod cross_j_commit_phase;
+mod empty_rpc_ranges;
 
 use cross_j_commit_phase::{
     MaterializationAdmission, materialization_admission, select_commit_phase_work,
@@ -5000,6 +5001,9 @@ fn prune_finalized_j_history(
         .max(finalized_through_height);
     let mut blocks = tagged_height_map(history.get("eventBlocks"), "eventBlocks")?;
     let mut hashes = tagged_height_map(history.get("blockHashes"), "blockHashes")?;
+    let ranges = empty_rpc_ranges::stored(Some(history), scanned_through_height, &hashes, &blocks)?;
+    let retained = empty_rpc_ranges::record(ranges, &[], finalized_through_height, &blocks);
+    crate::EmptyRpcRange::write(history, &retained);
     blocks.retain(|height, _| *height > finalized_through_height);
     hashes.retain(|height, _| *height >= finalized_through_height);
     history.insert(
@@ -5179,6 +5183,7 @@ fn record_j_observation(
         previous.and_then(|value| value.get("eventBlocks")),
         "eventBlocks",
     )?;
+    let ranges = empty_rpc_ranges::stored(previous, prior_scanned, &hashes, &blocks)?;
     hashes.retain(|height, _| *height >= base_height);
     blocks.retain(|height, _| *height > base_height);
     if let Some(finality) = state.entity.j_history_finality.as_ref() {
@@ -5268,14 +5273,18 @@ fn record_j_observation(
             })?
             .to_owned()
     };
-    source.insert("jHistory".into(), serde_json::json!({
+    let retained =
+        empty_rpc_ranges::record(ranges, &observation.empty_rpc_ranges, base_height, &blocks);
+    let mut history = serde_json::json!({
         "jurisdictionRef": observation.jurisdiction_ref,
         "scannedThroughHeight": next_scanned,
         "contiguousThroughHeight": contiguous,
         "tipBlockHash": tip,
         "eventBlocks": {"__xlnType":"Map","value": blocks.into_iter().map(|(height,value)|serde_json::json!([height,value])).collect::<Vec<_>>()},
         "blockHashes": {"__xlnType":"Map","value": hashes.into_iter().map(|(height,value)|serde_json::json!([height,value])).collect::<Vec<_>>()},
-    }));
+    });
+    crate::EmptyRpcRange::write(history.as_object_mut().expect("history object"), &retained);
+    source.insert("jHistory".into(), history);
     Ok(true)
 }
 
@@ -6176,6 +6185,7 @@ mod tests {
             tip_block_hash: tip,
             covered_from: None,
             headers: None,
+            empty_rpc_ranges: Vec::new(),
             batches: vec![],
         };
         assert!(super::record_j_observation(&mut state, &mut replica, &observation).unwrap());
@@ -6222,6 +6232,7 @@ mod tests {
             tip_block_hash: [0x22; 32],
             covered_from: Some(21),
             headers: None,
+            empty_rpc_ranges: Vec::new(),
             batches: Vec::new(),
         };
         let signed = super::build_local_j_prefix_entity_input(&runtime, &observation)
@@ -6287,6 +6298,7 @@ mod tests {
                 tip_block_hash: [through; 32],
                 covered_from: Some(covered_from),
                 headers: None,
+                empty_rpc_ranges: Vec::new(),
                 batches: Vec::new(),
             };
             super::record_j_observation(&mut state, &mut replica, &observation)
@@ -6353,6 +6365,7 @@ mod tests {
             tip_block_hash: block_hash,
             covered_from: Some(36),
             headers: None,
+            empty_rpc_ranges: Vec::new(),
             batches: vec![FinalizedJEventBatch {
                 j_height: 36,
                 j_block_hash: block_hash,
@@ -6373,6 +6386,15 @@ mod tests {
                 account_claims: Vec::new(),
             }],
         };
+        let mut conflicting = crate::encode_observe_j_range(&observation).unwrap();
+        conflicting["emptyRpcRanges"] = serde_json::json!([{
+            "from": 36, "to": 36, "scopeHash": super::render_word(&[1; 32])
+        }]);
+        let error = crate::decode_observe_j_range(&conflicting).unwrap_err();
+        assert!(
+            error.to_string().contains("J_HISTORY_RPC_RANGE_EVENT:36"),
+            "{error}"
+        );
         let prepared = prepare_j_prefix_range(&EntityApplySlot { state, replica }, &observation)
             .expect("prepared J range");
         assert_eq!(prepared.tx.kind, EntityTxKind::JEvent);
@@ -6429,6 +6451,11 @@ mod tests {
             tip_block_hash: [0x44; 32],
             covered_from: Some(1),
             headers: None,
+            empty_rpc_ranges: vec![crate::EmptyRpcRange {
+                from: 1,
+                to: 1,
+                scope_hash: [7; 32],
+            }],
             batches: Vec::new(),
         };
         assert!(
@@ -6458,10 +6485,18 @@ mod tests {
             .replica
             .entity_slot(&entity_id, &crate::machine::tests::entity_signer_id())
             .expect("observed entity slot");
+        assert_eq!(
+            live.replica_metadata["jHistory"]["emptyRpcRanges"][0]["scopeHash"],
+            super::render_word(&[7; 32])
+        );
         let cached = super::complete_local_j_prefix_observation(state, live, None, true)
             .expect("cached header claim")
             .expect("contiguous header range");
         assert_eq!(cached.scanned_through_height, 1);
+        assert!(
+            cached.empty_rpc_ranges.is_empty(),
+            "local scope is not signed"
+        );
         assert!(cached.batches.is_empty());
         let next_input = RuntimeEntityInput::decode(serde_json::json!({
             "entityId": super::render_word(&entity_id),
@@ -6482,6 +6517,11 @@ mod tests {
             .entity_slot(&entity_id, &crate::machine::tests::entity_signer_id())
             .expect("certified entity slot");
         assert_eq!(state.entity.last_finalized_j_height, 1);
+        assert!(
+            live.replica_metadata["jHistory"]
+                .get("emptyRpcRanges")
+                .is_none()
+        );
         let head = &live
             .entity_consensus
             .certified_frame_head
@@ -6543,6 +6583,7 @@ mod tests {
             tip_block_hash: block_hash,
             covered_from: Some(1),
             headers: None,
+            empty_rpc_ranges: Vec::new(),
             batches: vec![
                 xln_rscore_entity_kernel::project_finalized_j_event_batch(
                     &EntityId::parse(&super::render_word(&entity_id)).expect("entity id"),
@@ -6675,6 +6716,7 @@ mod tests {
             tip_block_hash: block_hash,
             covered_from: Some(36),
             headers: None,
+            empty_rpc_ranges: Vec::new(),
             batches: vec![
                 xln_rscore_entity_kernel::project_finalized_j_event_batch(
                     &EntityId::parse(&super::render_word(&entity_id)).expect("entity id"),
@@ -6877,6 +6919,7 @@ mod tests {
             tip_block_hash: [0x35; 32],
             covered_from: None,
             headers: None,
+            empty_rpc_ranges: Vec::new(),
             batches: Vec::new(),
         };
         let (state, replica) = committed

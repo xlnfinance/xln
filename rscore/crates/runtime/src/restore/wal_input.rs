@@ -568,6 +568,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn typescript_empty_rpc_range_survives_wal_restore() {
+        // Captured from the TypeScript RPC watcher at its first empty page.
+        let data = json!({
+            "blocks": [],
+            "coveredFrom": 42,
+            "emptyRpcRanges": [{
+                "from": 42,
+                "scopeHash": "0x017bde2992d12099b93547282571d11400412a38e23b4430c07afd2a1b07d79c",
+                "to": 42,
+            }],
+            "entityId": "0xb0a4b3f653a7acb9613134ef8d416a2a3b61412b55ba6df7b9fd10f1e612c856",
+            "jurisdictionRef": "stack:31337:0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "scannedThroughHeight": 42,
+            "signerId": "0x1d631707d27789a2279ff67b100997b1d7d62174",
+            "tipBlockHash": "0xe50b93553e714c6147bdba7f5c3f517fd78a8e5f39e0d75f23689306c4017fd5",
+        });
+        let tx = json!({"type": "observeJRange", "data": data});
+        let RuntimeTx::ObserveJRange(range) = decode_runtime_tx(&tx, 0).unwrap() else {
+            panic!("expected watcher observation");
+        };
+        assert_eq!(crate::encode_observe_j_range(&range).unwrap(), data);
+    }
+
+    #[test]
     fn jurisdiction_only_wal_has_explicit_empty_entity_roots() {
         assert_eq!(
             expected_entity_roots(&json!({"canonicalEntityHashes": []}))

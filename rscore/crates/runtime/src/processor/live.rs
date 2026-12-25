@@ -756,6 +756,7 @@ impl ResidentRuntimeService {
             tip_block_hash: pending.tip_hash,
             covered_from: Some(pending.base_height + 1),
             headers: None,
+            empty_rpc_ranges: Vec::new(),
             batches: poll.batches,
         };
         let prefix_input = crate::machine::build_local_j_prefix_entity_input(
@@ -1377,6 +1378,7 @@ fn ordered_j_observation_txs(observation: &crate::j_watcher::ObserveJRange) -> V
                 tip_block_hash: batch.j_block_hash,
                 covered_from: None,
                 headers: None,
+                empty_rpc_ranges: Vec::new(),
                 batches: vec![batch.clone()],
                 ..observation.clone()
             })
@@ -3307,6 +3309,11 @@ mod tests {
             tip_block_hash: [24; 32],
             covered_from: Some(1),
             headers: None,
+            empty_rpc_ranges: vec![crate::EmptyRpcRange {
+                from: 1,
+                to: 21,
+                scope_hash: [7; 32],
+            }],
             batches: vec![batch(22), batch(24)],
         };
         let txs = ordered_j_observation_txs(&observation);
@@ -3317,6 +3324,7 @@ mod tests {
                     value.scanned_through_height,
                     value.covered_from,
                     value.headers.is_some(),
+                    value.empty_rpc_ranges.clone(),
                     value
                         .batches
                         .iter()
@@ -3329,9 +3337,9 @@ mod tests {
         assert_eq!(
             observed,
             vec![
-                (22, None, false, vec![22]),
-                (24, None, false, vec![24]),
-                (24, Some(1), false, Vec::new()),
+                (22, None, false, vec![], vec![22]),
+                (24, None, false, vec![], vec![24]),
+                (24, Some(1), false, observation.empty_rpc_ranges, Vec::new()),
             ],
         );
     }

@@ -83,10 +83,10 @@ pub use j_import::{
     JurisdictionTokenInfo,
 };
 pub use j_watcher::{
-    FinalizedJEventBatch, FinalizedJHeader, FinalizedWatcherCursor, HttpJsonRpc, JClaimIngress,
-    JReserveUpdate, JWatcherConfig, JWatcherError, JWatcherPoll, JsonRpc, ObserveJRange,
-    WalletSnapshotError, WatchedExternalWallet, WatchedHashLadder, decode_observe_j_range,
-    encode_observe_j_range, poll_finalized_j_events, read_wallet_snapshot,
+    EmptyRpcRange, FinalizedJEventBatch, FinalizedJHeader, FinalizedWatcherCursor, HttpJsonRpc,
+    JClaimIngress, JReserveUpdate, JWatcherConfig, JWatcherError, JWatcherPoll, JsonRpc,
+    ObserveJRange, WalletSnapshotError, WatchedExternalWallet, WatchedHashLadder,
+    decode_observe_j_range, encode_observe_j_range, poll_finalized_j_events, read_wallet_snapshot,
 };
 pub use leveldb::{
     RawConcreteWalRows, RuntimeLevelDbError, RuntimeWalReader, StoredRscoreCheckpoint,

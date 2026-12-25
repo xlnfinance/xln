@@ -25,7 +25,7 @@ pub use wallet_snapshot::{WalletSnapshotError, read_wallet_snapshot};
 
 pub use http::HttpJsonRpc;
 pub use observation::{
-    FinalizedJHeader, ObserveJRange, decode_observe_j_range, encode_observe_j_range,
+    EmptyRpcRange, FinalizedJHeader, ObserveJRange, decode_observe_j_range, encode_observe_j_range,
 };
 pub(crate) use token_registry::{hydrate_live_catalogs, read_erc20_token_registry};
 pub use types::{
