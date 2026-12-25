@@ -52,8 +52,14 @@ export const deployEntityRegistry = async (
   const HankoVerifier = await ethers.getContractFactory('HankoVerifier');
   const hankoVerifier = await HankoVerifier.deploy();
   await hankoVerifier.waitForDeployment();
+  const EntityRegistryOps = await ethers.getContractFactory('EntityRegistryOps');
+  const entityRegistryOps = await EntityRegistryOps.deploy();
+  await entityRegistryOps.waitForDeployment();
   const EntityRegistry = await ethers.getContractFactory('EntityRegistry', {
-    libraries: { HankoVerifier: await hankoVerifier.getAddress() },
+    libraries: {
+      HankoVerifier: await hankoVerifier.getAddress(),
+      EntityRegistryOps: await entityRegistryOps.getAddress(),
+    },
   });
   const entityRegistry = await EntityRegistry.deploy(foundationRecipient, initialFoundationBoard);
   await entityRegistry.waitForDeployment();

@@ -329,8 +329,8 @@ export const checkOnchainHankoAst = (): void => {
     }
   }
   for (const [consumer, hashCall] of [
-    ['proposeBoard', 'computeBoardProposalHash'],
-    ['cancelBoardProposal', 'computeBoardProposalCancelHash'],
+    ['_proposeBoard', 'computeBoardProposalHash'],
+    ['_cancelBoardProposal', 'computeBoardProposalCancelHash'],
   ]) {
     const fn = namedFunction(contracts.EntityRegistry, consumer!);
     const calls = calledNames(fn);
@@ -366,6 +366,7 @@ export const checkOnchainHankoAst = (): void => {
     // CONTROL lane: each shareholder Entity proves its vote with a current-board
     // Hanko over the proposal digest (reserve-weighted in Depository).
     '_requireReserveControlMajority',
+    '_verifyHubAttestations',
     // DIVIDEND lane: a numbered entity votes its treasury's dividend shares
     // with a current-board Hanko (EOAs use a raw 65-byte signature).
     '_requireDividendShareMajority',

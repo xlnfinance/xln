@@ -37,7 +37,7 @@ const address = (byte: string): string => `0x${byte.repeat(40)}`;
 const transactionHash = (byte: string): string => `0x${byte.repeat(64)}`;
 const names = [
   'account', 'depositoryOps', 'hashLadderRegistry',
-  'hankoVerifier', 'entityRegistry', 'depository', 'clauseEvaluator',
+  'hankoVerifier', 'entityRegistryOps', 'entityRegistry', 'depository', 'clauseEvaluator',
 ] as const;
 const signerPrivateKey = `0x${'11'.repeat(32)}`;
 

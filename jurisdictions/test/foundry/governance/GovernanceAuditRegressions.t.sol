@@ -316,10 +316,9 @@ contract GovernanceAuditRegressionsTest is XlnFixture {
 
   // ─────────── A12-04: Aliased calldata offsets in HankoVerifier.abi.decode ───────────
 
-  /// @notice Characterizes A12-04: aliasing 64 `memberSignatures` offsets inside a
-  ///         compact (< 64 KiB) ABI-encoded `HankoBytes` payload triggers amplified
-  ///         memory allocation & copying in `abi.decode` before `MAX_HANKO_MEMBER_SIGNATURES = 8`
-  ///         is checked.
+  /// @notice Verifies A12-04 fix: aliasing 512 `memberSignatures` offsets inside a
+  ///         compact (< 64 KiB) ABI-encoded `HankoBytes` payload reverts loudly
+  ///         in pre-decode bounds checks instead of burning 5M gas in `abi.decode`.
   function test_A12_04_aliasedHankoMemberSignaturesAmplifiesDecodeGas() public view {
     uint256 n = 512;
     uint256 sliceLen = 4096;
@@ -357,12 +356,9 @@ contract GovernanceAuditRegressionsTest is XlnFixture {
     uint256 before = gasleft();
     (bool ok, bytes memory ret) = address(ep).staticcall{gas: 5_000_000}(callData);
     uint256 gasUsed = before - gasleft();
-    console.log("A12-04 payload bytes:", payload.length);
-    console.log("A12-04 expanded bytes:", n * sliceLen);
-    console.log("A12-04 decode gas:", gasUsed);
-    assertFalse(ok, "5M gas staticcall hits OOG inside abi.decode before bounds check");
-    assertEq(ret.length, 0, "empty returndata confirms OOG rather than HankoProofTooLarge revert");
-    assertGt(gasUsed, 4_900_000, "aliased 37 KiB -> 2 MiB decode exhausts ~5M gas");
+    assertFalse(ok, "pre-decode bounds guard must reject aliased payload");
+    assertEq(bytes4(ret), HankoVerifier.HankoProofTooLarge.selector, "reverts HankoProofTooLarge before abi.decode");
+    assertLt(gasUsed, 100_000, "pre-decode rejection stays cheap");
   }
 
   // ─────────── A12-05: computeFoundationActionHash omits boardEpochs[1] ───────────
@@ -377,10 +373,10 @@ contract GovernanceAuditRegressionsTest is XlnFixture {
     ep.activateBoard(fId);
   }
 
-  /// @notice Characterizes A12-05: `computeFoundationActionHash` omits
-  ///         `boardEpochs[FOUNDATION_ENTITY]`, so an action signature from epoch 0
-  ///         remains executable after F0 -> F1 -> F0 rotation (epoch 2).
-  function test_A12_05_foundationActionDigestUnchangedAcrossEpochRotation() public {
+  /// @notice Verifies A12-05 fix: `computeFoundationActionHash` binds
+  ///         `boardEpochs[FOUNDATION_ENTITY]`, so an epoch-0 action signature
+  ///         cannot replay after F0 -> F1 -> F0 rotation (epoch 2).
+  function test_A12_05_foundationActionDigestChangesAcrossEpochRotation() public {
     bytes32 fId = bytes32(uint256(1));
     uint256 epoch0 = ep.boardEpochs(fId);
     uint256 actionNonce = ep.entityActionNonces(fId) + 1;
@@ -397,11 +393,10 @@ contract GovernanceAuditRegressionsTest is XlnFixture {
     assertEq(ep.boardEpochs(fId), epoch0 + 2);
 
     bytes32 digestEpoch2 = ep.computeFoundationActionHash(ep.FOUNDATION_REGISTER_ENTITY(), argsHash, actionNonce);
-    assertEq(digestEpoch2, digestEpoch0, "foundation digest omits boardEpochs[1]");
+    assertNotEq(digestEpoch2, digestEpoch0, "foundation digest must bind boardEpochs[1]");
 
-    // Pre-rotation epoch-0 signature still succeeds at epoch 2.
-    uint256 newNum = ep.foundationRegisterEntity(customBoard, arts, staleSig, actionNonce);
-    assertGt(newNum, 1);
+    vm.expectRevert(EntityRegistry.InvalidFoundationAuthorization.selector);
+    ep.foundationRegisterEntity(customBoard, arts, staleSig, actionNonce);
   }
 
   // ─────────── A12-06: foundationRegisterEntity bypasses delay floor ───────────

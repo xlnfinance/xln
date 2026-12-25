@@ -278,8 +278,8 @@ describe('mainnet chain deployment wiring', () => {
     expect(script).toContain('TRON_MAINNET_USDT');
     expect(script).toContain("base58: 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t'");
     expect(script).toContain("base58: 'TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf'");
-    expect(script).toContain("'ClauseEvaluator', 'HankoVerifier']");
-    expect(script).toContain('{ HankoVerifier: hankoVerifier }');
+    expect(script).toContain("'ClauseEvaluator', 'HankoVerifier', 'EntityRegistryOps']");
+    expect(script).toContain('{ HankoVerifier: hankoVerifier, EntityRegistryOps: entityRegistryOps }');
     expect(script).toContain('hankoVerifier: hankoVerifier.evm');
     expect(script).toContain('hankoVerifier,');
     expect(script).toContain('[entityRegistry.base58, clauseEvaluator.base58]');

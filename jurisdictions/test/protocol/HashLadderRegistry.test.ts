@@ -515,20 +515,9 @@ describe('HashLadderRegistry (cross-j pull settlement authority)', function () {
     expect(await paidTo(dispute, dispute.right)).to.equal(0x0234n);
   });
 
-  it('a stranger cannot block a fill: a lower first write is replaced by the higher one', async function () {
-    const dispute = await openPullDispute({ label: 'griefer-first', fillRatio: 0x0234 });
-    await publish(dispute.depository, revealOf(dispute, 0x0123));
-    await expect(publishInBatch(dispute, dispute.right, revealOf(dispute)))
-      .to.emit(dispute.depository, 'HashLadderRevealRegistered');
-    await minePastStarterPullTimeout(dispute.depository, dispute.acctKey, dispute.windowEnd);
-    await finalizeDispute(dispute, dispute.right);
-    expect(await paidTo(dispute, dispute.right)).to.equal(0x0234n);
-  });
-
-  it('a higher raise past the Source day pays nothing there: it voids the slot for the Source Pull', async function () {
-    // The hub knows the whole ladder, so only the window stops it from raising
-    // its own Source fill after the user can no longer mirror it. The slot
-    // keeps the last raise only, so a late one leaves nothing to pay out.
+  it('a higher raise past the Source day preserves the earlier timely partial reveal on Source', async function () {
+    // Independent partial and full (0xFFFF) slots: a late 0xFFFF raise never
+    // voids a timely partial reveal on Source, and Target still sees 0xFFFF.
     const dispute = await openPullDispute({ label: 'hub-raises-late', fillRatio: 0x0123 });
     await publishInBatch(dispute, dispute.right, revealOf(dispute));
     expect(await slotOf(dispute)).to.equal(0x0123n);
@@ -538,10 +527,21 @@ describe('HashLadderRegistry (cross-j pull settlement authority)', function () {
     await expect(publish(dispute.depository, revealOf(dispute, 0xffff)))
       .to.not.emit(dispute.depository, 'HashLadderRevealRegistered');
     expect(await slotOf(dispute, dispute.windowEnd + 1)).to.equal(0xffffn);
-    expect(await slotOf(dispute)).to.equal(0n);
+    expect(await slotOf(dispute)).to.equal(0x0123n);
     await minePastStarterPullTimeout(dispute.depository, dispute.acctKey, dispute.windowEnd);
     await finalizeDispute(dispute, dispute.right);
-    expect(await paidTo(dispute, dispute.right)).to.equal(0n);
+    expect(await paidTo(dispute, dispute.right)).to.equal(0x0123n);
+  });
+
+  it('ignores a second partial ratio (single-shot partial prevents 4-nibble recombination)', async function () {
+    const dispute = await openPullDispute({ label: 'griefer-first', fillRatio: 0x0234 });
+    await publish(dispute.depository, revealOf(dispute, 0x0123));
+    await expect(publishInBatch(dispute, dispute.right, revealOf(dispute)))
+      .to.not.emit(dispute.depository, 'HashLadderRevealRegistered');
+    expect(await slotOf(dispute)).to.equal(0x0123n);
+    await minePastStarterPullTimeout(dispute.depository, dispute.acctKey, dispute.windowEnd);
+    await finalizeDispute(dispute, dispute.right);
+    expect(await paidTo(dispute, dispute.right)).to.equal(0x0123n);
   });
 
   it('evidence for another ladder settles nothing', async function () {

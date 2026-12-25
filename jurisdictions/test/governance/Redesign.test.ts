@@ -210,13 +210,13 @@ describe('EntityRegistry deploy-once redesign', function () {
       expect((await provider.entities(entityId)).activateAt).to.equal(0n);
     });
 
-    it('installs 1 day / 3 days / 10 days default articles on plain registration', async function () {
+    it('installs 1 day / 3 days / 0 (opt-in off) default articles on plain registration', async function () {
       const { provider, signers } = await loadFixture(fixture);
       const entityNumber = await registerSingleSignerEntity(provider, signers[1]!.address);
       const articles = (await provider.entities(entityIdOf(entityNumber))).articles;
       expect(articles.controlDelay).to.equal(BigInt(ONE_DAY));
       expect(articles.dividendDelay).to.equal(BigInt(3 * ONE_DAY));
-      expect(articles.foundationDelay).to.equal(BigInt(10 * ONE_DAY));
+      expect(articles.foundationDelay).to.equal(0n);
     });
   });
 

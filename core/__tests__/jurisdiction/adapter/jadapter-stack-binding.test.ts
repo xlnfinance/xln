@@ -9,6 +9,7 @@ import { encodeSingleSignerFoundationBoardPayload } from '../../../hanko/onchain
 import {
   Depository__factory,
   EntityRegistry__factory,
+  EntityRegistryOps__factory,
   HankoVerifier__factory,
   ERC721Mock__factory,
   SupplyLivenessHarness__factory,
@@ -37,9 +38,12 @@ const CHAIN_ID = 31_337;
 const deployEntityRegistry = async (signer: ethers.Signer) => {
   const verifier = await new HankoVerifier__factory(signer).deploy({ gasLimit: 15_000_000n });
   await verifier.waitForDeployment();
+  const registryOps = await new EntityRegistryOps__factory(signer).deploy({ gasLimit: 15_000_000n });
+  await registryOps.waitForDeployment();
   // Hardhat 3 prefixes project sources with "project/" in link references.
   const bytecode = EntityRegistry__factory.linkBytecode({
     'project/solidity/HankoVerifier.sol:HankoVerifier': await verifier.getAddress(),
+    'project/solidity/EntityRegistryOps.sol:EntityRegistryOps': await registryOps.getAddress(),
   });
   const recipient = await signer.getAddress();
   const provider = await new ethers.ContractFactory(

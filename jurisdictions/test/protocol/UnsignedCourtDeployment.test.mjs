@@ -85,21 +85,27 @@ describe('unsigned EVM deployment through the Foundation registry', function () 
           board.boardChangeDelay, board.controlChangeDelay, board.dividendChangeDelay,
         ]]);
       const hash = ethers.keccak256(boardBytes);
-      expect(packet.scope).to.equal('first_three_evm_creates');
+      expect(packet.scope).to.equal('first_four_evm_creates');
       expect(packet.genesis.foundationRecipient).to.equal(recipient.address);
       expect(packet.genesis.boardHash).to.equal(hash);
-      expect(packet.drafts).to.have.length(3);
+      expect(packet.drafts).to.have.length(4);
       const court = await (await ethers.getContractFactory('Court', deployer)).deploy();
       await court.waitForDeployment();
       const verifier = await (await ethers.getContractFactory('HankoVerifier', deployer)).deploy();
       await verifier.waitForDeployment();
+      const registryOps = await (await ethers.getContractFactory('EntityRegistryOps', deployer)).deploy();
+      await registryOps.waitForDeployment();
       const factory = await ethers.getContractFactory('EntityRegistry', {
-        libraries: { HankoVerifier: await verifier.getAddress() }, signer: deployer,
+        libraries: {
+          HankoVerifier: await verifier.getAddress(),
+          EntityRegistryOps: await registryOps.getAddress(),
+        },
+        signer: deployer,
       });
       const registry = await factory.deploy(recipient.address, boardBytes);
       await registry.waitForDeployment();
 
-      for (const [index, contract] of [court, verifier, registry].entries()) {
+      for (const [index, contract] of [court, verifier, registryOps, registry].entries()) {
         const draft = packet.drafts[index];
         const tx = contract.deploymentTransaction();
         expect(draft.transaction).to.deep.equal({
@@ -162,9 +168,9 @@ describe('unsigned full EVM graph matches the ordinary deployment CLI', function
         const packet = JSON.parse(execFileSync(process.execPath, [
           cli, '--chain-id', '31337', '--from', from, '--nonce', String(start), '--foundation', from, '--full-stack', tokensFile,
         ], { env: {}, encoding: 'utf8', maxBuffer: 1024 * 1024 }));
-        expect(packet.drafts).to.have.length(testStable ? 9 : 8);
-        expect(packet.drafts[4].contract).to.equal('solidity/DepositoryOps.sol:DepositoryOps');
-        expect(packet.drafts[7].method).to.equal('bindShareDepository');
+        expect(packet.drafts).to.have.length(testStable ? 10 : 9);
+        expect(packet.drafts[5].contract).to.equal('solidity/DepositoryOps.sol:DepositoryOps');
+        expect(packet.drafts[8].method).to.equal('bindShareDepository');
         expect(packet.listings).to.have.length(tokens.length);
 
         // Use unlocked EDR accounts and an isolated port. Run the actual Hardhat entry point in a clean process.
@@ -182,7 +188,7 @@ export default { ...base, paths: { artifacts: ${JSON.stringify(join(root, 'artif
           },
         });
         const result = JSON.parse(readFileSync(record, 'utf8'));
-        const stack = ['account', 'hankoVerifier', 'entityRegistry', 'clauseEvaluator', 'depositoryOps', 'hashLadderRegistry', 'depository'];
+        const stack = ['account', 'hankoVerifier', 'entityRegistryOps', 'entityRegistry', 'clauseEvaluator', 'depositoryOps', 'hashLadderRegistry', 'depository'];
         expect(result.contracts).to.deep.equal(
           Object.fromEntries(stack.map((name, i) => [name, packet.drafts[i].predictedAddress])),
         );

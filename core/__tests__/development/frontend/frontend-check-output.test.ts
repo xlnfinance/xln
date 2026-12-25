@@ -58,6 +58,7 @@ describe('frontend check output', () => {
         'Depository',
         'DepositoryOps',
         'EntityRegistry',
+        'EntityRegistryOps',
         'HankoVerifier',
         'HashLadderRegistry',
         'ClauseEvaluator',

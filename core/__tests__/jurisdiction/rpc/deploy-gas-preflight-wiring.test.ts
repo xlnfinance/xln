@@ -11,6 +11,7 @@ import {
   Depository__factory,
   ERC20Mock__factory,
   EntityRegistry__factory,
+  EntityRegistryOps__factory,
   HankoVerifier__factory,
   HashLadderRegistry__factory,
 } from '../../../../jurisdictions/typechain-types/index.ts';
@@ -66,10 +67,12 @@ const LATEST_BLOCK = {
 const UNITS = [
   { unit: 'Court', code: Court__factory.bytecode, gas: 1_000_000n },
   { unit: 'HankoVerifier', code: HankoVerifier__factory.bytecode, gas: 1_100_000n },
+  { unit: 'EntityRegistryOps', code: EntityRegistryOps__factory.bytecode, gas: 1_200_000n },
   {
     unit: 'EntityRegistry',
     code: linkArtifactBytecode(EntityRegistry__factory.bytecode, {
       'project/solidity/HankoVerifier.sol:HankoVerifier': planned(1),
+      'project/solidity/EntityRegistryOps.sol:EntityRegistryOps': planned(2),
     }),
     gas: 5_600_000n,
   },
@@ -81,9 +84,9 @@ const UNITS = [
     // The whole creation: the constructor takes the planned EntityRegistry and ClauseEvaluator.
     code: linkArtifactBytecode(Depository__factory.bytecode, {
       'project/solidity/Court.sol:Court': planned(0),
-      'project/solidity/DepositoryOps.sol:DepositoryOps': planned(4),
-      'project/solidity/HashLadderRegistry.sol:HashLadderRegistry': planned(5),
-    }) + AbiCoder.defaultAbiCoder().encode(['address', 'address'], [planned(2), planned(3)]).slice(2),
+      'project/solidity/DepositoryOps.sol:DepositoryOps': planned(5),
+      'project/solidity/HashLadderRegistry.sol:HashLadderRegistry': planned(6),
+    }) + AbiCoder.defaultAbiCoder().encode(['address', 'address'], [planned(3), planned(4)]).slice(2),
     // 15M + 20% is over the cap: the headroom is cut to the cap, the estimate fits.
     gas: 15_000_000n,
   },
@@ -92,11 +95,11 @@ const UNITS = [
   // The one call both paths send after the creations, recognised by its selector and argument.
   {
     unit: 'bindShareDepository',
-    code: EntityRegistry__factory.createInterface().encodeFunctionData('bindShareDepository', [planned(6)]),
+    code: EntityRegistry__factory.createInterface().encodeFunctionData('bindShareDepository', [planned(7)]),
     gas: 60_000n,
   },
 ].map(row => ({ ...row, code: row.code.toLowerCase() }));
-const CREATIONS = UNITS.slice(0, 7);
+const CREATIONS = UNITS.slice(0, 8);
 
 const unitOf = (data: unknown): (typeof UNITS)[number] | undefined =>
   typeof data === 'string' ? UNITS.find(({ code }) => data.toLowerCase().startsWith(code)) : undefined;

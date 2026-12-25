@@ -108,6 +108,8 @@ for (const [path, source] of [
 
 assertFunctionAllowlist(depository, depositoryPath, [
   'adminRegisterExternalToken',
+  'blockFloorMs',
+  'collateralBalanceAt',
   'computeWatchtowerCounterDisputeHash',
   'enforceDebts',
   'getTokensLength',
@@ -121,6 +123,7 @@ assertFunctionAllowlist(depository, depositoryPath, [
   'registerHashLadderReveal',
   'reserveBalanceAt',
   'revealSecret',
+  'setBatchFee',
   'watchtowerCounterDispute',
 ]);
 
@@ -136,9 +139,11 @@ assertFunctionAllowlist(entityRegistry, entityRegistryPath, [
   'activateBoard',
   'bindShareDepository',
   'cancelBoardProposal',
+  'cancelBoardProposalWithCollateral',
   'depositoryControlBalanceAt',
   'dividendBalanceAt',
   'foundationAddShareDepository',
+  'foundationQueueBatchFee',
   'foundationRegisterExternalToken',
   'shareDepositories',
   'shareDepository',
@@ -160,16 +165,19 @@ assertFunctionAllowlist(entityRegistry, entityRegistryPath, [
   'encodeReleaseControlSharesHankoPayload',
   'computeReleaseControlSharesHankoHash',
   'extendFoundationDelay',
+  'extendFoundationDelayWithCollateral',
   'foundationRegisterEntity',
   'getEntityInfo',
   'getTokenIds',
   'hasExternalCirculatingControl',
   'proposeBoard',
+  'proposeBoardWithCollateral',
   'registerNumberedEntitiesBatch',
   'registerNumberedEntity',
   'registerNumberedEntityWithDelay',
   'releaseControlShares',
   'releaseControlSharesByControl',
+  'releaseControlSharesByControlWithCollateral',
   'syncControlReserveToken',
   'verifyHankoSignature',
   'verifyCurrentHankoSignature',
@@ -189,13 +197,13 @@ assertFunctionHeaderIncludes(depository, depositoryPath, 'processBatch', 'extern
 assertFunctionHeaderIncludes(depository, depositoryPath, 'registerHashLadderReveal', 'external nonReentrant');
 assertFunctionHeaderIncludes(depository, depositoryPath, 'revealSecret', 'external nonReentrant');
 assertFunctionHeaderIncludes(depository, depositoryPath, 'watchtowerCounterDispute', 'external nonReentrant');
-// Anyone may write a hash-ladder reveal, so the registry itself must keep a slot
-// from falling and must tell when it last rose.
+// Anyone may write a hash-ladder reveal, so partial is single-shot (no nibble
+// recombination) and full (0xFFFF) tracks an independent timestamp/block.
 assertIncludes(depository, 'mapping (bytes32 => HashLadderSlot) private _hashLadderSlots;', depositoryPath);
 const reveal = getFunctionBody(hashLadderRegistry, 'registerReveal', hashLadderRegistryPath);
 for (const rule of [
-  'if (witness.fillRatio <= slots[ladderHash].fillRatio) return;',
-  'slots[ladderHash] = HashLadderSlot(witness.fillRatio, uint48(block.timestamp), uint48(block.number));',
+  'if (slot.fullRaisedAt != 0) return;',
+  'if (slot.partialRatio != 0 || slot.fullRaisedAt != 0) return;',
 ]) assertOccurrenceCount(reveal, rule, 1, `${hashLadderRegistryPath}:registerReveal`);
 assertFunctionHeaderIncludes(depository, depositoryPath, 'mintToReserve', 'external onlyLocalDevAdmin');
 assertFunctionHeaderIncludes(depository, depositoryPath, 'adminRegisterExternalToken', 'external onlyLocalDevAdmin nonReentrant');
@@ -235,12 +243,12 @@ assertIncludes(
 );
 const towerWindow = getFunctionBody(account, '_requireWatchtowerWindow', accountPath);
 assertIncludes(towerWindow, 'uint256 shared = duration / 2;', accountPath);
-assertIncludes(towerWindow, 'if (block.timestamp < end - (authorized < shared ? authorized : shared)) revert E2();', accountPath);
+assertIncludes(towerWindow, 'if (!_clockReached(startTs, startBlock, end - (authorized < shared ? authorized : shared))) revert E2();', accountPath);
 for (const rule of [
-  'uint256 duration = account.disputeTimeout - account.disputeStartTimestamp;',
+  'uint256 duration = account.disputeTimeout - startTs;',
   'if (lastResortWindowSeconds == 0 || lastResortWindowSeconds > duration) revert E2();',
-  '_requireWatchtowerWindow(account.disputeTimeout, duration, lastResortWindowSeconds);',
-  '_requireWatchtowerWindow(starterFloor, _nonStarterResponseSeconds(account), lastResortWindowSeconds);',
+  '_requireWatchtowerWindow(startTs, startBlock, account.disputeTimeout, duration, lastResortWindowSeconds);',
+  '_requireWatchtowerWindow(startTs, startBlock, starterFloor, _nonStarterResponseSeconds(account), lastResortWindowSeconds);',
 ]) {
   assertIncludes(watchtowerRegistration, rule, accountPath);
 }
@@ -270,6 +278,7 @@ for (const name of [
   'foundationRegisterEntity',
   'foundationRegisterExternalToken',
   'foundationAddShareDepository',
+  'foundationQueueBatchFee',
 ] as const) {
   assertIncludes(
     getFunctionBody(entityRegistry, name, entityRegistryPath),
@@ -278,16 +287,16 @@ for (const name of [
   );
 }
 for (const [name, requiredText] of [
-  ['proposeBoard', '_requireBoardAuthority(entityId, proposerType, proposalHash, authorizations, snapshotTs);'],
-  ['cancelBoardProposal', '_requireBoardAuthority(entityId, proposerType, cancelHash, authorizations, snapshotTs);'],
+  ['_proposeBoard', '_requireBoardAuthority(entityId, proposerType, proposalHash, authorizations, hubAttestations, snapshotTs);'],
+  ['_cancelBoardProposal', '_requireBoardAuthority(entityId, proposerType, cancelHash, authorizations, hubAttestations, snapshotTs);'],
   ['_requireCurrentEntityHanko', '(bytes32 recoveredEntityId, bool valid) = _verifyCurrentHankoSignature(hankoData, digest);'],
   ['_requireCurrentEntityHanko', 'require(valid && recoveredEntityId == entityId, "Invalid entity signature");'],
   ['entityTransferTokens', '_requireCurrentEntityHanko(entityId, hankoData, transferHash);'],
   ['releaseControlShares', '_requireCurrentEntityHanko(entityId, hankoData, releaseHash);'],
   ['setWatchtowerMinSequence', '_requireCurrentEntityHanko(entityId, hankoData, actionHash);'],
   ['setWatchtowerPairMinSequence', '_requireCurrentEntityHanko(entityId, hankoData, actionHash);'],
-  ['releaseControlSharesByControl', '_requireReserveControlMajority(entityId, digest, controlHankos, uint48(block.timestamp - 1));'],
-  ['extendFoundationDelay', '_requireReserveControlMajority(entityId, digest, controlHankos, uint48(block.timestamp - 1));'],
+  ['_releaseControlSharesByControl', '_requireReserveControlMajority(entityId, digest, controlHankos, hubAttestations, uint48(block.timestamp - 1));'],
+  ['_extendFoundationDelay', '_requireReserveControlMajority(entityId, digest, controlHankos, hubAttestations, uint48(block.timestamp - 1));'],
   ['cancelEntityRegistryAction', '_requireCurrentEntityHanko(entityId, hankoData, cancelHash);'],
 ] as const) {
   assertIncludes(getFunctionBody(entityRegistry, name, entityRegistryPath), requiredText, `${entityRegistryPath}:${name}`);

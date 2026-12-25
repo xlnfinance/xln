@@ -17,8 +17,14 @@ async function entityRegistryFactory() {
   const HankoVerifier = await ethers.getContractFactory("HankoVerifier");
   const verifier = await HankoVerifier.deploy();
   await verifier.waitForDeployment();
+  const EntityRegistryOps = await ethers.getContractFactory("EntityRegistryOps");
+  const registryOps = await EntityRegistryOps.deploy();
+  await registryOps.waitForDeployment();
   return ethers.getContractFactory("EntityRegistry", {
-    libraries: { HankoVerifier: await verifier.getAddress() },
+    libraries: {
+      HankoVerifier: await verifier.getAddress(),
+      EntityRegistryOps: await registryOps.getAddress(),
+    },
   });
 }
 

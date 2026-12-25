@@ -96,6 +96,7 @@ function canonicalRpcFixture(mode: 'rpc' | 'tron', chainId: number, graph: RpcCo
     Court: String(graph.account),
     DepositoryOps: `0x${'55'.repeat(20)}`,
     HankoVerifier: `0x${'66'.repeat(20)}`,
+    EntityRegistryOps: `0x${'88'.repeat(20)}`,
     HashLadderRegistry: `0x${'77'.repeat(20)}`,
   };
   const materialize = (name: string, selfAddress?: string): string => {
@@ -130,6 +131,7 @@ function canonicalRpcFixture(mode: 'rpc' | 'tron', chainId: number, graph: RpcCo
     [String(graph.clauseEvaluator).toLowerCase(), materialize('ClauseEvaluator')],
     [String(libAddresses['DepositoryOps']).toLowerCase(), materialize('DepositoryOps', libAddresses['DepositoryOps'])],
     [String(libAddresses['HankoVerifier']).toLowerCase(), materialize('HankoVerifier')],
+    [String(libAddresses['EntityRegistryOps']).toLowerCase(), materialize('EntityRegistryOps', libAddresses['EntityRegistryOps'])],
     [String(libAddresses['HashLadderRegistry']).toLowerCase(), materialize('HashLadderRegistry', libAddresses['HashLadderRegistry'])],
   ]);
   const callResults = new Map<string, string>([
@@ -220,7 +222,7 @@ test('attach-existing verifies both operator graphs without provisioning, resett
       const reversed = { ...config, rpcUrls: { 1: native.url, 2: evm.url } };
       await expect(prepare(reversed)).rejects.toThrow('ATTACH_EXISTING_CHAIN_ID_MISMATCH');
       for (const [library, byte] of [
-        ['hankoVerifier', '66'], ['depositoryOps', '55'], ['hashLadderRegistry', '77'],
+        ['hankoVerifier', '66'], ['entityRegistryOps', '88'], ['depositoryOps', '55'], ['hashLadderRegistry', '77'],
       ] as const) {
         const address = `0x${byte.repeat(20)}`;
         const originalCode = fixture.codeByAddress.get(address)!;

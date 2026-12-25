@@ -87,12 +87,14 @@ describe('canonical unsigned TRON deployment', () => {
   test('links the predicted library and encodes the Foundation owner without signing', async () => {
     const client = publicClient();
     const library = await prepareTronContract(client, 'HankoVerifier', [], {}, header);
+    const registryOps = await prepareTronContract(client, 'EntityRegistryOps', [], {}, header);
     const evm = `0x${library.contract_address.slice(2)}`;
+    const opsEvm = `0x${registryOps.contract_address.slice(2)}`;
     const transaction = await prepareTronContract(
       client,
       'EntityRegistry',
       [owner, initialFoundationBoard],
-      { HankoVerifier: { evm } },
+      { HankoVerifier: { evm }, EntityRegistryOps: { evm: opsEvm } },
       header,
     );
     const code = creation(transaction).parameter.value.new_contract.bytecode;
@@ -114,12 +116,16 @@ describe('canonical unsigned TRON deployment', () => {
       'unresolved library link placeholders',
     );
     const library = await prepareTronContract(client, 'HankoVerifier', [], {}, header);
+    const registryOps = await prepareTronContract(client, 'EntityRegistryOps', [], {}, header);
     await expect(
       prepareTronContract(
         client,
         'EntityRegistry',
         [],
-        { HankoVerifier: { evm: `0x${library.contract_address.slice(2)}` } },
+        {
+          HankoVerifier: { evm: `0x${library.contract_address.slice(2)}` },
+          EntityRegistryOps: { evm: `0x${registryOps.contract_address.slice(2)}` },
+        },
         header,
       ),
     ).rejects.toThrow('constructor needs 2 but 0 provided');
@@ -170,7 +176,7 @@ describe('native graph operator CLI', () => {
     expect(packet.remaining).toEqual(['confirm_create_receipts_and_runtime', 'bind_share_depository', 'list_USDT_with_foundation_hankos']);
     expect(packet.blockHeader).toEqual({ ...header, ref_block_bytes: '2345', expiration: input.expiration });
     expect(packet.drafts.map(d => d.contract)).toEqual([
-      'Court', 'DepositoryOps', 'HashLadderRegistry', 'ClauseEvaluator', 'HankoVerifier', 'EntityRegistry', 'Depository',
+      'Court', 'DepositoryOps', 'HashLadderRegistry', 'ClauseEvaluator', 'HankoVerifier', 'EntityRegistryOps', 'EntityRegistry', 'Depository',
     ]);
     const coder = ethers.AbiCoder.defaultAbiCoder();
     const boardBytes = coder.encode(['tuple(uint16,bytes32[],uint16[],uint32,uint32,uint32)'], [[

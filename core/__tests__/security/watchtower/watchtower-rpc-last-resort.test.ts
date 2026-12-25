@@ -164,6 +164,7 @@ const deployWatchtowerContracts = async (
   const registryArtifact = await artifact('HashLadderRegistry.sol/HashLadderRegistry.json');
   const transformerArtifact = await artifact('ClauseEvaluator.sol/ClauseEvaluator.json');
   const hankoVerifierArtifact = await artifact('HankoVerifier.sol/HankoVerifier.json');
+  const entityRegistryOpsArtifact = await artifact('EntityRegistryOps.sol/EntityRegistryOps.json');
   const entityRegistryArtifact = await artifact('EntityRegistry.sol/EntityRegistry.json');
   const depositoryArtifact = await artifact('Depository.sol/Depository.json');
 
@@ -183,10 +184,12 @@ const deployWatchtowerContracts = async (
   const registry = await deploy(registryArtifact, registryArtifact.bytecode);
   const transformer = await deploy(transformerArtifact, transformerArtifact.bytecode);
   const hankoVerifier = await deploy(hankoVerifierArtifact, hankoVerifierArtifact.bytecode);
+  const entityRegistryOps = await deploy(entityRegistryOpsArtifact, entityRegistryOpsArtifact.bytecode);
   const entityRegistry = await deploy(
     entityRegistryArtifact,
     linkArtifactBytecode(entityRegistryArtifact.bytecode, {
       'project/solidity/HankoVerifier.sol:HankoVerifier': await hankoVerifier.getAddress(),
+      'project/solidity/EntityRegistryOps.sol:EntityRegistryOps': await entityRegistryOps.getAddress(),
     }),
     [deployer.address, encodeSingleSignerFoundationBoardPayload(deployer.address)],
   );
