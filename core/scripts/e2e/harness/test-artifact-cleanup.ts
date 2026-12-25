@@ -579,6 +579,10 @@ const readPassedRun = (path: string): PassedRun | null => {
  *
  * Several processes may finish beside each other. Each needs a folder of its own, because the first mark releases the
  * whole folder; and each removes only runs that passed before it, so that two of them never remove each other.
+ *
+ * Invariant: publish `.passed` via temp-file + `renameSync` so its `mtimeNs` is frozen before any sibling can observe
+ * it. Direct `writeFileSync` creates the inode at T1 and updates `mtimeNs` on write/truncate at T3; a sibling finishing
+ * at T2 (T1 < T2 < T3) would see T1 < T2 and delete A while A sees T2 < T3 and deletes B (mutual annihilation).
  */
 export const keepLastPassedRuns = (
   run: string,
@@ -586,13 +590,20 @@ export const keepLastPassedRuns = (
   { argv = process.argv.slice(2), env = process.env, release = '' }: Pick<CleanupOptions, 'argv' | 'env'> & { release?: string } = {},
 ): void => {
   const current = resolve(run);
-  writeFileSync(join(current, PASSED_RUN_MARKER), release);
+  const marker = join(current, PASSED_RUN_MARKER);
+  const tempMarker = `${marker}.${process.pid}.${++runLockSequence}.tmp`;
+  writeFileSync(tempMarker, release);
+  try {
+    renameSync(tempMarker, marker);
+  } finally {
+    rmSync(tempMarker, { force: true });
+  }
   if (shouldKeepArtifacts(argv, env)) return;
   const own = readPassedRun(current);
   if (!own) return; // A run that passed later has already removed this one.
   const older = readdirSync(dirname(current))
     .map(name => readPassedRun(join(dirname(current), name)))
-    .filter((other): other is PassedRun => other !== null && other.passedAt < own.passedAt)
+    .filter((other): other is PassedRun => other !== null && other.path !== current && other.passedAt < own.passedAt)
     .sort((left, right) => (left.passedAt < right.passedAt ? 1 : -1));
   const kept = new Set([release]);
   for (const { path, release: from } of older) {
