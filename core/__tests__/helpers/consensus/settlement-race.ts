@@ -22,7 +22,7 @@ export const settle = async (devices: readonly Device[]): Promise<void> => {
 };
 
 /** Holds every message between the devices until the returned call. */
-const holdMessages = (devices: readonly Device[]): (() => void) => {
+export const holdMessages = (devices: readonly Device[]): (() => void) => {
   const held: (() => void)[] = [];
   const originals = devices.map(({ env }) => env.infrastructure!.directEntityInputsDispatch!);
   devices.forEach(({ env }, index) => {
@@ -109,9 +109,11 @@ export const credit = (device: Device, peer: Device, amount: bigint) =>
 export const pay = (device: Device, peer: Device, amount: bigint) => submit(device, { type: 'directPayment', data: {
   targetEntityId: peer.personal, tokenId: 1, amount, route: [device.personal, peer.personal], deliveryMode: 'direct',
 } });
-export const propose = async ({ left, right, devices }: Pair, amount = 4n): Promise<void> => {
-  await submit(right, { type: 'settle_propose', data: {
-    counterpartyEntityId: left.personal, executorIsLeft: false,
+/** RIGHT proposes a settlement and carries it out, or LEFT does both. */
+export const propose = async ({ left, right, devices }: Pair, amount = 4n, byLeft = false): Promise<void> => {
+  const [proposer, signer] = byLeft ? [left, right] : [right, left];
+  await submit(proposer, { type: 'settle_propose', data: {
+    counterpartyEntityId: signer.personal, executorIsLeft: byLeft,
     ops: [{ type: 'rawDiff', tokenId: 1, leftDiff: amount, rightDiff: -amount, collateralDiff: 0n, ondeltaDiff: 0n }],
   } });
   await settle(devices);

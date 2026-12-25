@@ -5,6 +5,7 @@ import {
 } from '../settlement/j-finality';
 import { freezeAccountForDisputePreparation, freezeDisputedAccount } from '../consensus/dispute/policy';
 import { adoptPostSettlementProof } from '../tx/handlers/j-events/finality';
+import { dropStaleSettlementHankos } from '../settlement/stale-hanko';
 import { requirePersistentAccountStateMap } from '../state/persistent-state-map';
 import type {
   AccountBoardHankoRefreshMigration,
@@ -23,7 +24,7 @@ type DisputeFinality = Extract<
   { kind: 'dispute_finalized' }
 >;
 
-/** Exact TS mirror of Rust `AccountEnvelopeUpdate`. */
+/** TS mirror of Rust `AccountEnvelopeUpdate`. Rust drops a stale Hanko itself on the next Account visit. */
 export type AccountEnvelopeUpdate =
   | Readonly<{ type: 'pinPublicAccount' }>
   | Readonly<{ type: 'clearRebalanceActiveQuote' }>
@@ -44,6 +45,7 @@ export type AccountEnvelopeUpdate =
       migration?: AccountBoardHankoRefreshMigration;
     }>
   | Readonly<{ type: 'adoptPostSettlementProof' }>
+  | Readonly<{ type: 'dropStaleSettlementHankos' }>
   | Readonly<{
       type: 'replaceDisputeLifecycle';
       status: AccountReplica['status'];
@@ -101,6 +103,10 @@ export const applyAccountEnvelopeUpdate = (
   }
   if (update.type === 'adoptPostSettlementProof') {
     adoptPostSettlementProof(account);
+    return undefined;
+  }
+  if (update.type === 'dropStaleSettlementHankos') {
+    dropStaleSettlementHankos(account);
     return undefined;
   }
   if (update.type === 'replaceDisputeLifecycle') {

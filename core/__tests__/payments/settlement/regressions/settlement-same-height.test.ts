@@ -9,7 +9,7 @@ import { safeStringify } from '../../../../protocol/serialization';
 import type { AccountInput, AccountReplica, AccountTx } from '../../../../types/account';
 import { closeDevices } from '../../../helpers/consensus/board-devices';
 import {
-  link, openPair, pendingKinds, race, reconnect, restart, settle, state, type Pair,
+  approve, credit, holdMessages, link, openPair, pendingKinds, propose, race, reconnect, restart, settle, state, type Pair,
 } from '../../../helpers/consensus/settlement-race';
 
 afterEach(closeDevices);
@@ -45,6 +45,56 @@ test('two signatures of one settlement at the same height finish it', async () =
   release();
   await settle(pair.devices);
   expectAgreed(pair, 'ready_to_submit', []);
+}, 60_000);
+
+/** Every frame that the two sides send, in order: who, height, contents and number of a settlement step. */
+const recordFrames = ({ left, devices }: Pair): string[] => {
+  const frames: string[] = [];
+  for (const device of devices) {
+    const { infrastructure } = device.env;
+    const dispatch = infrastructure!.directEntityInputsDispatch!;
+    infrastructure!.directEntityInputsDispatch = (target, envelope, context) => {
+      for (const tx of envelope.entityInputs.flatMap(input => input.entityTxs ?? [])) {
+        if (tx.type !== 'accountInput' || tx.data.kind !== 'ack_frame') continue;
+        const { height, accountTxs } = tx.data.proposal.frame;
+        const contents = accountTxs.map(own => own.type === 'settle_transition' && own.data.kind === 'hanko' ? `hanko#${own.data.settlementNonce}` : own.type);
+        frames.push(`${device === left ? 'LEFT' : 'RIGHT'} ${height} ${contents}`);
+      }
+      return dispatch(target, envelope, context);
+    };
+  }
+  return frames;
+};
+
+/**
+ * RIGHT gets its signature back from the lost tie and signs again with the next number. The Account
+ * worker kept the old one too, proposed it after the new one had committed, and RIGHT's Runtime stopped.
+ */
+test('a settlement that RIGHT signs loses to an ordinary frame of LEFT, and is signed again once', async () => {
+  const configured = process.env['XLN_TS_ACCOUNT_WORKERS'];
+  const runs: string[][] = [];
+  try {
+    for (const workers of ['0', '1', '4']) {
+      process.env['XLN_TS_ACCOUNT_WORKERS'] = workers;
+      const pair = await openPair();
+      await propose(pair, 4n, true);
+      const frames = recordFrames(pair);
+      const release = holdMessages(pair.devices);
+      await approve(pair.right, pair.left);
+      await credit(pair.left, pair.right, 900n);
+      expect(pendingKinds(pair)).toEqual([['set_credit_limit'], ['hanko']]);
+      release();
+      await settle(pair.devices);
+      expectAgreed(pair, 'ready_to_submit', []);
+      runs.push(frames);
+    }
+  } finally {
+    if (configured === undefined) delete process.env['XLN_TS_ACCOUNT_WORKERS'];
+    else process.env['XLN_TS_ACCOUNT_WORKERS'] = configured;
+  }
+  expect(runs[0]).toEqual(['RIGHT 4 hanko#4', 'LEFT 4 set_credit_limit', 'RIGHT 5 hanko#5', 'LEFT 6 hanko#5', 'RIGHT 7 hanko#5']);
+  expect(runs[1]).toEqual(runs[0]!);
+  expect(runs[2]).toEqual(runs[0]!);
 }, 60_000);
 
 /** Before this rule RIGHT dropped the frame of LEFT without a trace: both wait, and only a repeat can come. */

@@ -32,6 +32,8 @@ import { crossJurisdictionBookOwnerRef } from '../../../extensions/cross-j/marke
 import { normalizeSwapOfferForOrderbook, swapKey, type WorkingOrderbookOffer } from '../../../books/swap/swap-execution';
 import { mergeStorageOverlayRecords } from '../../../protocol/state/overlay';
 import { compareStableText, safeStringify } from '../../../protocol/serialization';
+import { staleSettlementHankos } from '../../../account/settlement/stale-hanko';
+import { applyEntityAccountEnvelopeUpdate } from '../../account-envelope-update';
 import { getNextSettlementNonce } from '../../../protocol/settlement/operations';
 import { getScheduledWakeFrameOrderError } from '../../scheduler/wake/scheduled-wake-validation';
 import { planSecretAcks } from '../../scheduler/wake/secret-ack-plan';
@@ -716,53 +718,23 @@ async function materializeDeferredSettlementApprovals(
   }
 }
 
-type SettlementTransitionTx = Extract<AccountTx, { type: 'settle_transition' }>;
-type SettlementHankoTx = Omit<SettlementTransitionTx, 'data'> & {
-  data: Extract<SettlementTransitionTx['data'], { kind: 'hanko' }>;
-};
-
-const isStaleUncommittedSettlementHanko = (
-  tx: AccountTx,
-  revision: number,
-  workspaceHash: string,
-  expectedNonce: number,
-): tx is SettlementHankoTx =>
-  tx.type === 'settle_transition' &&
-  tx.data.kind === 'hanko' &&
-  tx.data.revision === revision &&
-  tx.data.workspaceHash.toLowerCase() === workspaceHash &&
-  tx.data.settlementNonce !== expectedNonce;
-
-function refreshStaleUncommittedSettlementHankos(state: EntityState, storageChanges: RuntimeOverlayRecord[]): void {
+function refreshStaleUncommittedSettlementHankos(
+  env: EntityRuntimeContext,
+  state: EntityState,
+  storageChanges: RuntimeOverlayRecord[],
+): void {
   for (const accountId of [...getQueuedAccountIds(state)].sort(compareStableText)) {
     const visible = state.accounts.get(accountId);
     if (!visible) throw new Error(`QUEUED_ACCOUNT_INDEX_STALE:${accountId}`);
     const workspace = visible.state.settlementWorkspace;
-    if (!workspace || workspace.nonceAtSign !== undefined || visible.pendingFrame) continue;
+    const stale = staleSettlementHankos(visible);
+    if (!workspace || stale.length === 0) continue;
     const workspaceHash = assertCanonicalSettlementWorkspace(visible.state, workspace);
-    const expectedNonce = getNextSettlementNonce(visible);
-    if (
-      !visible.mempool.some(tx =>
-        isStaleUncommittedSettlementHanko(tx, workspace.revision, workspaceHash, expectedNonce),
-      )
-    ) {
-      continue;
-    }
 
-    // A same-height Account tiebreaker can restore our uncommitted Hanko after
-    // the winning peer frame has advanced the exact proof frontier. Never
-    // mutate or tolerate that signed Hanko: discard only the local intent and
-    // deterministically request a fresh Entity-quorum witness for this exact
-    // workspace at the new nonce. Filter by Hanko fields, not object identity:
-    // getForWrite clones mempool txs.
     const account = getEntityAccountForWrite(state.accounts, accountId);
     if (!account) throw new Error(`QUEUED_ACCOUNT_INDEX_STALE:${accountId}`);
-    const staleNonces: number[] = [];
-    account.mempool = account.mempool.filter(tx => {
-      if (!isStaleUncommittedSettlementHanko(tx, workspace.revision, workspaceHash, expectedNonce)) return true;
-      staleNonces.push(tx.data.settlementNonce);
-      return false;
-    });
+    // The Account worker holds this queue too, and its copy replaces ours after the proposal.
+    applyEntityAccountEnvelopeUpdate(env, accountId, account, { type: 'dropStaleSettlementHankos' });
     recordFrameAccountChange(storageChanges, state.entityId, accountId);
     state.deferredAccountProposals = ensureEntityCollectionCandidate(state.deferredAccountProposals, value => value);
     const existing = state.deferredAccountProposals.get(accountId);
@@ -772,8 +744,8 @@ function refreshStaleUncommittedSettlementHankos(state: EntityState, storageChan
     state.deferredAccountProposals.set(accountId, workspaceHash);
     entityLog.info('settlement.stale_hanko_refreshed', {
       account: shortId(accountId),
-      expectedNonce,
-      staleNonces: staleNonces.sort((left, right) => left - right),
+      expectedNonce: getNextSettlementNonce(account),
+      staleNonces: stale.map(({ nonce }) => nonce).sort((left, right) => left - right),
     });
   }
 }
@@ -1569,7 +1541,7 @@ const drainPostOrderbookAccountWork = async (
   context: ApplyEntityTxsInOrderContext,
   currentEntityState: EntityState,
 ): Promise<void> => {
-  refreshStaleUncommittedSettlementHankos(currentEntityState, context.storageChanges);
+  refreshStaleUncommittedSettlementHankos(context.env, currentEntityState, context.storageChanges);
   await materializeDeferredSettlementApprovals(
     context.env,
     context.accountConsensusContext,

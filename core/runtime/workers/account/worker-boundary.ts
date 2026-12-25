@@ -255,6 +255,7 @@ const decodeOutboundEnvelopeUpdates = (
       'setRebalanceSubmittedAt',
       'replaceBoardHankoRefreshMigration',
       'adoptPostSettlementProof',
+      'dropStaleSettlementHankos',
       'replaceDisputeLifecycle',
       'applyDisputeStarted',
       'applyDisputeFinality',
