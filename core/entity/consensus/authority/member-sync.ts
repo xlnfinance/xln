@@ -36,6 +36,7 @@ import { clearCommittedRoundEnvelope } from '../commit/finalization';
 import { entityLog } from '../entity-log';
 import { getPrevFrameHash } from '../frame/lineage';
 import { isFollowedFrame } from '../frame/phase-views';
+import { pruneExecutedCommands } from '../../command';
 import { signWaitingCommands } from '../input/admission';
 import {
   commitEntityConsensusInput,
@@ -211,6 +212,7 @@ const installFullState = (
   const { env, storageChanges, workingReplica } = context;
   const { entityId } = state;
   workingReplica.state = state;
+  pruneExecutedCommands(state, workingReplica);
   workingReplica.certifiedFrameHead = link;
   workingReplica.hankoWitness = hankoWitness;
   clearCommittedRoundEnvelope(workingReplica, link.frame);

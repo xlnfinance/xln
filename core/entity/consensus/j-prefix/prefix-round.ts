@@ -102,7 +102,11 @@ export const validateFrameJRange = (
   const rangeError = getReplicaJRangeValidationError(env, workingReplica, frame.txs, expectedProposerId);
   const prefixError = rangeError ? null : getFrameJPrefixValidationError(env, workingReplica, frame);
   if (!rangeError && !prefixError) return null;
-  if (rangeError === 'J_RANGE_LOCAL_HISTORY_BEHIND' || prefixError?.code === 'J_PREFIX_LOCAL_HISTORY_BEHIND') {
+  if (
+    rangeError === 'J_RANGE_LOCAL_HISTORY_BEHIND' ||
+    (stage === 'COMMIT' && rangeError === 'J_RANGE_LOCAL_HISTORY_MISSING' && !workingReplica.jHistory) ||
+    prefixError?.code === 'J_PREFIX_LOCAL_HISTORY_BEHIND'
+  ) {
     return deferEntityConsensusInput(context, `${stage}_J_PREFIX_HISTORY_WAIT`);
   }
   const localAhead = prefixError?.disposition === 'retry';

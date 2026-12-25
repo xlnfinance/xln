@@ -521,6 +521,30 @@ export const signIntoEntityQueue = (env: EntityRuntimeContext, replica: EntityRe
  * and one that does not follow is refused by name: it means "after what my device saw", which is not the case here.
  * Parity: Rust `numbers_of_waiting_requests` states the rule.
  */
+/**
+ * INVARIANT(member-sync-prune-commands): Full-state catch-up skips intermediate frames, so
+ * removeCommittedTxsFromMempool never ran for them. Drop entityCommands whose nonce is already
+ * at or below the installed frontier for the exact same boardHash/boardEpoch so stale commands
+ * cannot keep hasEntityLeaderWork true or re-arm pendingLeaderTimeout.
+ */
+export const pruneExecutedCommands = (state: EntityState, replica: EntityReplica): void => {
+  const stored = state.entityCommandNonces;
+  if (!stored || replica.mempool.length === 0) return;
+  const kept = replica.mempool.filter(tx => {
+    if (tx.type !== 'entityCommand') return true;
+    const cmd = tx.data;
+    if (cmd.boardHash !== stored.boardHash || cmd.boardEpoch !== stored.boardEpoch) return true;
+    const latest = stored.bySigner.get(cmd.authorSignerId);
+    return latest === undefined || cmd.nonce > latest.nonce;
+  });
+  if (kept.length === replica.mempool.length) return;
+  replica.mempool = kept;
+  if (replica.ownCommands) {
+    const keptSet = new Set(kept);
+    replica.ownCommands = new Set([...replica.ownCommands].filter(tx => keptSet.has(tx)));
+  }
+};
+
 export const renumberEntityQueue = (
   env: EntityRuntimeContext,
   replica: EntityReplica,

@@ -131,7 +131,20 @@ async function handleCommitNotification(context: ApplyEntityInputContext): Promi
   }
 
   const executionResolution = await resolveCommitExecution(context, proposedFrame);
-  if (executionResolution.kind === 'result') return executionResolution.result;
+  if (executionResolution.kind === 'result') {
+    // INVARIANT(certified-commit-prevents-fork): A proposedFrame that already passed
+    // preauthentication + quorum signature checks at height+1 is final. Waiting for local
+    // J-history must raise memberSync.signsFrom so pendingLeaderTimeout cannot certify a
+    // conflicting frame at the same height (e.g. on a 1-of-2 board).
+    if (
+      executionResolution.result.outcome.kind === 'deferred' &&
+      executionResolution.result.outcome.reason === 'COMMIT_J_PREFIX_HISTORY_WAIT' &&
+      holdForMissedFrames(context, proposedFrame)
+    ) {
+      return commitEntityConsensusInput(context);
+    }
+    return executionResolution.result;
+  }
   return finalizeCommitNotification(
     context,
     proposedFrame,

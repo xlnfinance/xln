@@ -913,7 +913,7 @@ export const startEntityProposalIfReady = async (
     context.entityOutbox.push({
       entityId: context.entityInput.entityId,
       signerId: validatorId,
-      proposedFrame: frame,
+      proposedFrame: cloneIsolatedProposedEntityFrame(frame),
     });
   }
   const boardHash = computeAuthorityBoardHash(context.env, candidate.state.config);
