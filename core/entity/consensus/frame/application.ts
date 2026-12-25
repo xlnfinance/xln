@@ -282,6 +282,14 @@ const assertEntityTxAuthorization = (context: ApplyEntityTxsInOrderContext, tx: 
   }
 };
 
+/**
+ * After a reconnect our unanswered proposal goes out again, and the peer repeats its last frame because our ACK was
+ * lost. Our proposal carries that ACK: the bare ACK must not take its place, or the peer never sees the proposal.
+ * Parity: Rust `owed_response`.
+ */
+const alreadyCarriesAck = (owed: AccountInput | undefined, response: AccountInput): boolean =>
+  owed?.kind === 'ack_frame' && response.kind === 'ack' && owed.ack?.height === response.ack.height;
+
 const collectEntityTxResult = (context: ApplyEntityTxsInOrderContext, result: ApplyEntityTxResult): void => {
   context.storageChanges.push(...result.storageChanges);
   context.candidateEffects.push(...result.candidateEffects);
@@ -298,7 +306,9 @@ const collectEntityTxResult = (context: ApplyEntityTxsInOrderContext, result: Ap
       if (response === undefined) {
         throw new Error(`ACCOUNT_FORCED_RESPONSE_BYTES_MISSING:${accountId}`);
       }
-      context.forcedAccountInputs.set(accountId, response);
+      if (!alreadyCarriesAck(context.forcedAccountInputs.get(accountId), response)) {
+        context.forcedAccountInputs.set(accountId, response);
+      }
     } else {
       context.forcedAccountInputs.delete(accountId);
     }

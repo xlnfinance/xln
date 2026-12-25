@@ -23,9 +23,9 @@ use crate::consensus::{
     AccountAdmissionResult, AccountAdmissionVerdict, AccountInputResult, AccountInputRow,
     ProposalRow, RebalanceWork, UpstreamHtlcResolutionRow, active, apply_one_without_mutation,
     build_signing_identity, frozen_input_verdict, inbound_genesis_account, inbound_genesis_refusal,
-    leaf_root, outbound_ack_input, proposable, proposal_row, rebalance_work, response_directive,
-    restore_checkpoint_account, restore_seed_account, retained_recovery_input, runnable,
-    settlement_frozen, state_error, validate_genesis_seed, verdict_commits_genesis,
+    leaf_root, owed_response, proposable, proposal_row, rebalance_work, response_directive,
+    restore_checkpoint_account, restore_seed_account, runnable, settlement_frozen, state_error,
+    validate_genesis_seed, verdict_commits_genesis,
 };
 use crate::parallel::{OutboundContinuationKind, ResidentAccountAction, ResidentAccountForest};
 use crate::round::{
@@ -3541,14 +3541,11 @@ fn apply_outbound_work(
         let outcome = outcome_result.map_err(|error| state_error(account_id, &error))?;
         changed = true;
         let mut row = proposal_row(account_id, outcome, &account)?;
-        if work.obligation.ack && row.outbound_input.is_none() {
-            row.outbound_input =
-                Some(
-                    outbound_ack_input(&account).ok_or_else(|| BatchError::AccountsTree {
-                        account_id,
-                        detail: "ACCOUNT_FORCE_ACK_STATE_MISSING".to_string(),
-                    })?,
-                );
+        // A frame proposed in this very round supersedes any retained
+        // recovery bytes, exactly as the TypeScript flush prefers its fresh
+        // `proposal.accountInput` over the forced response.
+        if row.outbound_input.is_none() {
+            row.outbound_input = owed_response(account_id, &account, work.obligation)?;
         }
         if work.obligation.ack
             && !row.outbound_input.as_ref().is_some_and(|input| {
@@ -3564,34 +3561,12 @@ fn apply_outbound_work(
                 detail: "ACCOUNT_FORCE_ACK_NOT_BUNDLED".to_string(),
             });
         }
-        // A frame proposed in this very round supersedes any retained
-        // recovery bytes, exactly as the TypeScript flush prefers its fresh
-        // `proposal.accountInput` over the forced response.
-        if work.obligation.resend_pending_proposal && row.outbound_input.is_none() {
-            row.outbound_input = retained_recovery_input(&account);
-        }
         Some(row)
-    } else if work.obligation.ack {
-        Some(ProposalRow {
-            account_id,
-            outbound_input: Some(outbound_ack_input(&account).ok_or_else(|| {
-                BatchError::AccountsTree {
-                    account_id,
-                    detail: "ACCOUNT_FORCE_ACK_STATE_MISSING".to_string(),
-                }
-            })?),
-            proposed: None,
-            dropped: Vec::new(),
-            failed_htlc_locks: Vec::new(),
-            failed_direct_payments: Vec::new(),
-            refused_lending_draws: Vec::new(),
-            ended_openings: Vec::new(),
-        })
-    } else if work.obligation.resend_pending_proposal {
+    } else {
         // `proposeAccountsNow` recovery: an Account that retains nothing owes
         // nothing. TS logs the skip and emits no work; a missing retained
         // proposal is never an error here either.
-        retained_recovery_input(&account).map(|input| ProposalRow {
+        owed_response(account_id, &account, work.obligation)?.map(|input| ProposalRow {
             account_id,
             outbound_input: Some(input),
             proposed: None,
@@ -3601,8 +3576,6 @@ fn apply_outbound_work(
             refused_lending_draws: Vec::new(),
             ended_openings: Vec::new(),
         })
-    } else {
-        None
     };
     let result = OutboundOutcome {
         proposal,

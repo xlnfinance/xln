@@ -551,6 +551,34 @@ pub(crate) fn retained_recovery_input(account: &AccountConsensus) -> Option<Acco
     pending.or_else(|| ack.and_then(|_| outbound_ack_input(account)))
 }
 
+/// What the Account sends when it has no new frame. After a reconnect our unanswered proposal goes
+/// out again, and the peer repeats its last frame because our ACK was lost. Our proposal carries
+/// that ACK: the bare ACK must not take its place, or the peer never sees the proposal.
+/// Parity: TS `alreadyCarriesAck`.
+pub(crate) fn owed_response(
+    account_id: AccountId,
+    account: &AccountConsensus,
+    owed: AccountResponseObligation,
+) -> Result<Option<AccountInput>, BatchError> {
+    let retained = owed
+        .resend_pending_proposal
+        .then(|| retained_recovery_input(account))
+        .flatten();
+    if !owed.ack {
+        return Ok(retained);
+    }
+    let current = account.current_height();
+    let carries_ack = |input: &AccountInput| matches!(&input.kind, AccountInputKind::AckFrame { ack: Some(ack), .. } if ack.height == current);
+    retained
+        .filter(carries_ack)
+        .or_else(|| outbound_ack_input(account))
+        .map(Some)
+        .ok_or_else(|| BatchError::AccountsTree {
+            account_id,
+            detail: "ACCOUNT_FORCE_ACK_STATE_MISSING".to_string(),
+        })
+}
+
 /// Parity target: the result of `applyCommittedAccountInput`
 /// (core/entity/tx/handlers/account/committed-input.ts).
 pub(crate) fn response_directive(

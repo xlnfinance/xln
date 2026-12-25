@@ -2337,6 +2337,18 @@ fn duplicate_predecessor_reacks_only_and_preserves_pending_successor() {
         _ => panic!("duplicate predecessor must emit its retained ACK only"),
     }
 
+    // A reconnect in the same round asks for H2 again. H2 carries the ACK, so it goes instead of the bare ACK.
+    let mut reconnect = force_ack_request(pair.payer_entity, pair.payer_account, Vec::new());
+    reconnect.proposal_work[0].3.resend_pending_proposal = true;
+    let resent = payer
+        .entity_outbound(reconnect)
+        .expect("resend H2")
+        .proposals
+        .remove(0)
+        .outbound_input
+        .expect("H2 again");
+    assert_eq!(format!("{resent:?}"), format!("{original_bundle:?}"));
+
     let delayed_predecessor = receive(
         &mut payee,
         pair.payee_entity,

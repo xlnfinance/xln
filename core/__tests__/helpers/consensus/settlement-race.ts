@@ -38,6 +38,16 @@ const holdMessages = (devices: readonly Device[]): (() => void) => {
   };
 };
 
+/** Everything that these devices send is lost until the returned call. */
+export const loseMessages = (devices: readonly Device[]): (() => void) => {
+  const originals = devices.map(({ env }) => env.infrastructure!.directEntityInputsDispatch!);
+  devices.forEach(({ env }, index) => {
+    env.infrastructure!.directEntityInputsDispatch = (target, envelope, context) =>
+      originals[index]!(target, { ...envelope, entityInputs: [] }, context);
+  });
+  return () => devices.forEach(({ env }, index) => { env.infrastructure!.directEntityInputsDispatch = originals[index]!; });
+};
+
 export const link = async (devices: readonly Device[]): Promise<void> => {
   connect(devices);
   for (const { env } of devices) env.infrastructure!.observeOnlineEntityIds = ids => new Set(ids);
@@ -94,7 +104,7 @@ export type Pair = Awaited<ReturnType<typeof openPair>>;
 export const approve = (device: Device, peer: Device) => submit(device, { type: 'settle_approve', data: {
   counterpartyEntityId: peer.personal, workspaceHash: state(device).accounts.get(peer.personal)!.state.settlementWorkspace!.workspaceHash,
 } });
-const credit = (device: Device, peer: Device, amount: bigint) =>
+export const credit = (device: Device, peer: Device, amount: bigint) =>
   submit(device, { type: 'extendCredit', data: { counterpartyEntityId: peer.personal, tokenId: 1, amount } });
 export const pay = (device: Device, peer: Device, amount: bigint) => submit(device, { type: 'directPayment', data: {
   targetEntityId: peer.personal, tokenId: 1, amount, route: [device.personal, peer.personal], deliveryMode: 'direct',
