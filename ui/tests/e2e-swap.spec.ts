@@ -26,7 +26,8 @@ async function expectSharedCredit(page: Page, hub: string) {
       item.creditorPolicy?.counterpartyId === hubId)?.creditorPolicy;
     if (!policy || policy.entityId !== entityId || policy.usdCreditLimitMinor !== 50_000_000_000n)
       throw new Error('Expected a shared fifty-thousand dollar hub policy');
-    return policy.reduceOnly ? 0 : Number(policy.usdRemainingMinor ?? 0n) / 1_000_000;
+    // Dollars that can be received are shown down to the cent.
+    return policy.reduceOnly ? 0 : Number((policy.usdRemainingMinor ?? 0n) / 10_000n) / 100;
   }, hub);
   const amount = page.getByTestId('home-receive-capacity');
   const open = page.getByTestId('home-balance-open');
