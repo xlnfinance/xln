@@ -14,6 +14,7 @@ pub(crate) fn account_view() -> LocalAccountFinancialView {
         public_pinned: false,
         settlement_workspace: None,
         settlement_transition_pending: false,
+        settlement_sent: false,
         settlement_auto_approvable: None,
         queued_debits: Default::default(),
         settlement_execution: Err("no settlement".into()),

@@ -199,6 +199,17 @@ const OWN_WORK: readonly Case[] = [
   { name: 'a lock for an Account that this frame froze goes back to its payer', throughSource: 'open', frames: [
     { work: ['paysTargetUser'] }, { work: ['targetReply'] }, { work: ['disputeTargetUser', 'userPayThrough'] }, wake,
   ] },
+  // The freeze takes the waiting settlement out of the queue, and the start the sent one too, so later work of the frame finds no settlement.
+  { name: 'a bad frame frees the place of a settlement that waits', frames: [{ work: ['userPay'] }, { work: ['propose'] }, { work: ['reply', 'propose', 'pay with freeForward'] }, wake] },
+  { name: 'a bad frame behind another one of ours frees the place of a settlement', frames: [
+    { work: ['userPay'] }, { work: ['reply'] }, { work: ['sourceCredit'] }, { work: ['propose'] }, { work: ['reply', 'signedBadRoot', 'proposeAndSubmit'] }, wake,
+  ] },
+  { name: 'the submission of a settlement that waits ends with a bad frame', frames: [
+    { work: ['userPay'] }, { work: ['reply'] }, { work: ['sourceCredit'] }, { work: ['proposeAndSubmit'] }, { work: ['reply', 'signedBadRoot', 'propose'] }, wake,
+  ] },
+  { name: 'the submission of a settlement that was sent ends with the start of a dispute', frames: [
+    { work: ['userPay'] }, { work: ['reply'] }, { work: ['proposeAndSubmit'] }, { work: ['dispute'] }, { work: ['dispute'], later: 5_000 }, wake,
+  ] },
   { name: 'orders on both sides of a dispute leave it in place', frames: [{ work: ['userPay'] }, { work: ['reply'] }, { work: ['order', 'dispute', 'order'] }, wake] },
   { name: 'an order that waits in the Account goes when a dispute freezes it', frames: [{ work: ['userPay'] }, { work: ['order'] }, { work: ['dispute'] }, wake] },
   { name: 'an answer after the start of its dispute names no work', frames: [{ work: ['userPay'] }, { work: ['dispute'] }, { work: ['wake'], later: 5_000 }, { work: ['dispute', 'reply'] }, wake] },

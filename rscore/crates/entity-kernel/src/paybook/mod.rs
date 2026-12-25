@@ -1454,6 +1454,7 @@ mod key_tests {
             public_pinned: false,
             settlement_workspace: None,
             settlement_transition_pending: false,
+            settlement_sent: false,
             settlement_auto_approvable: None,
             settlement_execution: Err("not requested".into()),
             auto_rebalance: Vec::new(),

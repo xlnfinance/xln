@@ -247,6 +247,7 @@ fn account_view(case: &Value) -> LocalAccountFinancialView {
         settlement_transition_pending: view["settlementTransitionPending"]
             .as_bool()
             .expect("settlementTransitionPending"),
+        settlement_sent: false,
         settlement_auto_approvable: None,
         queued_debits: BTreeMap::new(),
         settlement_execution: settlement_execution(view),

@@ -202,6 +202,8 @@ pub struct ResidentAccountFinancialView {
     pub signed_peer_credit_limit: BTreeMap<TokenId, BigInt>,
     pub settlement_workspace: Option<CanonicalValue>,
     pub settlement_transition_pending: bool,
+    /// That step is in the frame that was sent, not in the queue.
+    pub settlement_sent: bool,
     pub settlement_auto_approvable: Option<Result<bool, String>>,
     pub settlement_execution: Result<
         xln_rscore_engine::PreparedSettlementExecution,
@@ -644,16 +646,18 @@ fn financial_view(
                 .map(|lock| (lock_id, lock))
         })
         .collect();
-    let settlement_transition_pending = account.pending().is_some_and(|pending| {
+    let settlement_sent = account.pending().is_some_and(|pending| {
         pending
             .frame
             .txs
             .iter()
             .any(|tx| matches!(tx, AccountTx::SettleTransition { .. }))
-    }) || account
-        .mempool()
-        .iter()
-        .any(|tx| matches!(tx, AccountTx::SettleTransition { .. }));
+    });
+    let settlement_transition_pending = settlement_sent
+        || account
+            .mempool()
+            .iter()
+            .any(|tx| matches!(tx, AccountTx::SettleTransition { .. }));
     let pending_debit_tokens = pending_debit_tokens(account, &token_ids);
     let queued_debits = queued_debits(account, &token_ids);
     let pending_debits = {
@@ -887,6 +891,7 @@ fn financial_view(
         signed_peer_credit_limit,
         settlement_workspace: account.replica().state().settlement_workspace().cloned(),
         settlement_transition_pending,
+        settlement_sent,
         settlement_auto_approvable: account.replica().state().settlement_workspace().map(|_| {
             xln_rscore_engine::can_auto_approve_settlement_workspace(
                 account.replica(),

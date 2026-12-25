@@ -289,17 +289,13 @@ impl AccountEnvelopeMutation {
         if matches!(self, Self::PinPublicAccount) {
             view.public_pinned = true;
         }
-        // The preparation empties the queue and keeps the sent frame. Its start takes the frame too.
+        // The preparation empties the queue and keeps the sent frame. The start takes the frame too.
         // An Account holds one settlement step at a time.
-        let waits_in_queue = view
-            .dispute
-            .as_ref()
-            .is_some_and(|dispute| dispute.queued_settlement);
-        view.settlement_transition_pending &= match self {
-            Self::ReplaceDisputeLifecycle { .. } => !waits_in_queue,
-            Self::ApplyDisputeStarted(_) | Self::ApplyDisputeFinality(_) => false,
-            _ => true,
-        };
+        if self.starts_dispute() {
+            view.settlement_transition_pending = false;
+        } else if matches!(self, Self::ReplaceDisputeLifecycle { .. }) {
+            view.settlement_transition_pending &= view.settlement_sent;
+        }
         if let Some(dispute) = view.dispute.as_mut() {
             self.project_dispute(dispute);
         }
@@ -414,6 +410,8 @@ pub struct LocalAccountFinancialView {
     pub signed_peer_credit_limit: BTreeMap<TokenId, BigInt>,
     pub settlement_workspace: Option<xln_rscore_protocol::CanonicalValue>,
     pub settlement_transition_pending: bool,
+    /// That step is in the frame that was sent, not in the queue.
+    pub settlement_sent: bool,
     pub settlement_auto_approvable: Option<Result<bool, String>>,
     pub settlement_execution: Result<
         xln_rscore_engine::PreparedSettlementExecution,
@@ -489,6 +487,7 @@ impl From<xln_rscore_batch::ResidentAccountFinancialView> for LocalAccountFinanc
             signed_peer_credit_limit: view.signed_peer_credit_limit,
             settlement_workspace: view.settlement_workspace,
             settlement_transition_pending: view.settlement_transition_pending,
+            settlement_sent: view.settlement_sent,
             settlement_auto_approvable: view.settlement_auto_approvable,
             settlement_execution: view.settlement_execution,
             auto_rebalance: view.auto_rebalance,

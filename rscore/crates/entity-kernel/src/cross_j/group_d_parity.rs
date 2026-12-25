@@ -206,6 +206,7 @@ fn empty_account_view(owner_is_left: bool) -> LocalAccountFinancialView {
         public_pinned: false,
         settlement_workspace: None,
         settlement_transition_pending: false,
+        settlement_sent: false,
         settlement_auto_approvable: None,
         queued_debits: Default::default(),
         settlement_execution: Err("group-d fixture has no settlement".into()),
