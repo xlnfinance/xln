@@ -99,6 +99,20 @@ test('predeploy runs every path except live health and cannot certify a release'
   expect(() => completedMainnetPreflightVerdict(false, { gitHead, layer: null }, results)).toThrow();
 });
 
+test('ts-first flag skips only rscore parity and emits its own verdict, never MAINNET_PREFLIGHT_PASS', () => {
+  const args = parseMainnetPreflightArgs(['--ts-first']);
+  expect(args.tsFirst).toBe(true);
+  const options = { gitHead, layer: args.layer, tsFirst: args.tsFirst };
+  const plan = buildMainnetPreflightSteps(options);
+  expect(plan).toHaveLength(10);
+  expect(plan.some(step => step.category === 'parity')).toBe(false);
+  expect(plan.some(step => step.command === 'bun run rscore:check')).toBe(false);
+  expect(plan.some(step => step.command === 'bun run check')).toBe(true);
+  const results = plan.map(step => ({ ...step, status: 'pass' as const, code: 0 }));
+  expect(completedMainnetPreflightVerdict(false, options, results)).toBe('TS_FIRST_PREFLIGHT_PASS');
+  expect(() => completedMainnetPreflightVerdict(false, { gitHead, layer: null }, results)).toThrow();
+});
+
 test('a red stage lets the rest of its layer run and stops the gate before the next layer', async () => {
   const steps = buildMainnetPreflightSteps({ gitHead, layer: null });
   const firstOf = (layer: string) => steps.find(step => step.layer === layer)!;
@@ -255,6 +269,7 @@ test('mainnet preflight arg parser supports dry-run reports and one named layer'
     dryRun: true,
     allowDirty: true,
     layer: 'paths',
+    tsFirst: false,
     keepTestArtifacts: false,
     outPath: 'out.json',
   });

@@ -32,6 +32,8 @@ export type MainnetPreflightArgs = {
   allowDirty: boolean;
   /** One layer to run; null runs all three. */
   layer: GateLayer | 'predeploy' | null;
+  /** Owner ruling (2026-12-25): TS-first pass skips only `rscore:check` and emits `TS_FIRST_PREFLIGHT_PASS`. */
+  tsFirst: boolean;
   keepTestArtifacts: boolean;
   outPath: string;
 };
@@ -60,6 +62,7 @@ export const parseMainnetPreflightArgs = (argv = process.argv.slice(2)): Mainnet
   let dryRun = false;
   let allowDirty = false;
   let layer: MainnetPreflightArgs['layer'] = null;
+  let tsFirst = false;
   let keepTestArtifacts = false;
   // The watchtower stage cleans .logs/gates before the final native manifest verification.
   let outPath = join('.logs', `mainnet-preflight-${timestampForPath()}.json`);
@@ -82,6 +85,10 @@ export const parseMainnetPreflightArgs = (argv = process.argv.slice(2)): Mainnet
       layer = known;
       continue;
     }
+    if (arg === '--ts-first') {
+      tsFirst = true;
+      continue;
+    }
     if (arg === '--keep-test-artifacts' || arg === '--no-cleanup') {
       keepTestArtifacts = true;
       continue;
@@ -98,7 +105,7 @@ export const parseMainnetPreflightArgs = (argv = process.argv.slice(2)): Mainnet
     throw new Error(`Unknown mainnet preflight argument: ${arg}`);
   }
 
-  return { dryRun, allowDirty, layer, keepTestArtifacts, outPath };
+  return { dryRun, allowDirty, layer, tsFirst, keepTestArtifacts, outPath };
 };
 
 // Pay, same-J Swap, Lending and automatic Collateral (--same-j) plus Cross-swap on genuine TVM. Each phase
@@ -116,7 +123,7 @@ const NATIVE_TRON_FOUR_FLOWS = [
   ),
 ].join(' && ');
 
-type MainnetPreflightPlanOptions = Pick<MainnetPreflightArgs, 'layer'> & { gitHead: string };
+type MainnetPreflightPlanOptions = Pick<MainnetPreflightArgs, 'layer'> & { gitHead: string; tsFirst?: boolean };
 
 /** The one stage table: every stage, its layer and its budget, in release order. */
 export const buildMainnetPreflightSteps = (
@@ -162,8 +169,9 @@ export const buildMainnetPreflightSteps = (
       timeoutMs: 2_400_000,
     },
   ];
-  if (options.layer === 'predeploy') return steps.filter(step => step.layer === 'paths' && step.category !== 'health');
-  return options.layer ? steps.filter(step => step.layer === options.layer) : steps;
+  const filtered = options.tsFirst ? steps.filter(step => step.category !== 'parity') : steps;
+  if (options.layer === 'predeploy') return filtered.filter(step => step.layer === 'paths' && step.category !== 'health');
+  return options.layer ? filtered.filter(step => step.layer === options.layer) : filtered;
 };
 
 /** A layer's budget is the sum of its stage budgets. */
@@ -188,6 +196,7 @@ export const completedMainnetPreflightVerdict = (
       result.status !== 'pass' || result.code !== 0;
   })) throw new Error('MAINNET_PREFLIGHT_STEP_EVIDENCE_INVALID');
   if (releasePathsDirty) return 'MAINNET_PREFLIGHT_DIAGNOSTIC_ONLY';
+  if (options.tsFirst) return options.layer === null ? 'TS_FIRST_PREFLIGHT_PASS' : 'TS_FIRST_PREFLIGHT_PARTIAL';
   return options.layer === null ? 'MAINNET_PREFLIGHT_PASS' : 'MAINNET_PREFLIGHT_PARTIAL';
 };
 
@@ -228,7 +237,7 @@ const main = async (): Promise<void> => {
     assertMinDiskFree();
   }
 
-  const planOptions = { layer: args.layer, gitHead };
+  const planOptions = { layer: args.layer, gitHead, tsFirst: args.tsFirst };
   const steps = buildMainnetPreflightSteps(planOptions);
   const report = {
     verdict: args.dryRun ? 'DRY_RUN' : 'RUNNING',
