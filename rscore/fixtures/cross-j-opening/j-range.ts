@@ -171,6 +171,8 @@ const CASES: readonly Case[] = [
   ] },
   { name: 'payments with impossible terms are refused beside honest work', frames: [{ work: ['impossibleLocks', 'contradictoryLocks', 'sourceCredit'] }, { work: ['reply'] }] },
   { name: 'contradicting payments copy the hashlock of an honest one', frames: [{ work: ['copiedHashlock', 'userPay'] }] },
+  // The queue goes nowhere after the freeze, so nothing else carries the ACK.
+  { name: 'an owed ACK leaves although a dispute empties the queue', frames: [{ work: ['userPay', 'sourceCredit', 'dispute'] }, wake] },
   // A refused request keeps no number, so the one behind it still fits.
   { name: 'a refused opening takes no later request along', frames: [{ work: ['openStranger', 'profile'] }, wake] },
   { name: 'a refused payment takes no later request along', frames: [{ work: ['badPaymentAndCredit', 'profile'] }, wake] },

@@ -522,8 +522,9 @@ const commitStagedContinuationEffects = (
   parent.allSwapCancelRequests.push(...staged.allSwapCancelRequests);
   parent.allSwapOffersCancelled.push(...staged.allSwapOffersCancelled);
   for (const [id, hash] of staged.acknowledgedBookFrames) parent.acknowledgedBookFrames.set(id, hash);
+  // The stage knows only its own work: the frame can owe the peer an ACK already.
   for (const [accountId, force] of staged.proposableAccounts) {
-    setProposableAccountForce(parent.proposableAccounts, accountId, force);
+    markProposableAccount(parent.proposableAccounts, accountId, force);
   }
   for (const [accountId, response] of staged.forcedAccountInputs) {
     parent.forcedAccountInputs.set(accountId, response);
