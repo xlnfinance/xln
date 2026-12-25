@@ -22,7 +22,7 @@ test('a crash loses carried coverage even if the same header was already durable
     expect(f.env.infrastructure?.carriedJScanTips?.get(f.key)?.data.emptyRpcRanges).toHaveLength(1);
     expect(f.replica.jHistory?.emptyRpcRanges).toBeUndefined();
     await restart(f);
-    expect(f.heights).toEqual([41, 42, 41, 42]);
+    expect(f.heights).toEqual([41, 42, 42, 41, 42]);
     expect(f.watcher.blockNumber).toBe(41n);
   } finally { await f.controller.stopWatchingAndWait(); await f.provider.destroy(); }
 });
@@ -42,7 +42,7 @@ test('both current signers need durable coverage and the lagging signer bounds t
     const carried = f.env.infrastructure!.carriedJScanTips!;
     f.replica.jHistory = recordValidatorJHistory(f.replica.jHistory, carried.get(f.key)!.data, f.replica.state);
     await restart(f);
-    expect(f.heights).toEqual([41, 42, 41, 42]);
+    expect(f.heights).toEqual([41, 42, 42, 41, 42]);
     replica.jHistory = recordValidatorJHistory(undefined, carried.get(key)!.data, replica.state);
     await restart(f);
     expect(f.heights).toEqual([]);
@@ -81,7 +81,7 @@ test('a local event after a covered page requires reauthentication from certific
     expect(f.replica.jHistory?.emptyRpcRanges).toMatchObject([{ from: 42, to: 42 }]);
     inputs.length = 0;
     await restart(f);
-    expect(f.heights).toEqual([41, 42, 43, 41, 42, 43]);
+    expect(f.heights).toEqual([41, 43, 43, 41, 43]);
     expect(f.watcher.blockNumber).toBe(41n);
   } finally { await f.controller.stopWatchingAndWait(); await f.provider.destroy(); }
 });
@@ -99,15 +99,15 @@ test('a registry change during receipt authentication invalidates the recovered 
     const batch = f.services.sendAuthenticatedBatch;
     f.services.sendAuthenticatedBatch = async calls => {
       const result = await batch(calls);
-      if (f.heights.length === 4) f.chain.listed = true;
+      if (f.heights.length === 5) f.chain.listed = true;
       return result;
     };
     await restart(f);
-    expect(f.heights).toEqual([42, 43, 42, 43]);
+    expect(f.heights).toEqual([42, 43, 43, 42, 43]);
     expect(f.controller.getWatcherScanProgress().scannedThroughHeight).toBe(0);
     expect(f.env.runtimeMempool?.runtimeTxs ?? []).toEqual([]);
     await f.controller.pollNow();
-    expect(f.heights.slice(4)).toEqual([41, 42, 43, 41, 42, 43]);
+    expect(f.heights.slice(5)).toEqual([41, 43, 43, 41, 43]);
     expect(f.controller.getWatcherScanProgress().scannedThroughHeight).toBe(43);
   } finally { await f.controller.stopWatchingAndWait(); await f.provider.destroy(); }
 });

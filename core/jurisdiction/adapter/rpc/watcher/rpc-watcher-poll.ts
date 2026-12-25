@@ -1,5 +1,6 @@
 import { restoreWatcherReferences } from './rpc-watcher-reference-recovery';
 import { compareStableText } from '../../../../protocol/serialization';
+import { refillSigningBoundaries } from '../../watcher/observe/signing-boundaries';
 import { getEntityCertifiedJAnchor, getValidatorJExpectedBlockHash } from '../../../machine/local-history';
 import type { RuntimeReplica } from '../../../../runtime/types';
 import { getJScanHistory } from '../../../../runtime/mempool/j-scan-carry';
@@ -160,8 +161,7 @@ const resolveExpectedParent = (
 };
 
 /**
- * Executes one watcher poll. Every return before applyAuthenticatedWatcherRange
- * is read-only; that function owns the final cancellation/quiesce fences.
+ * Execute a poll. Both point refills and range ingress fence cancellation before enqueue.
  */
 export const runWatcherPoll = async (request: PollRequest): Promise<void> => {
   const { session, services } = request;
@@ -203,6 +203,8 @@ export const runWatcherPoll = async (request: PollRequest): Promise<void> => {
   const restored = session.disputeReferences ? null : snapshot();
   if (await auditCanonicalStateWhenDue(request, currentBlock, nextFromBlock(), safeToBlock)) return;
   if (request.isCancelled() || isIngressPaused(session.env) || waitForPendingHistory(request)) return;
+  if (await refillSigningBoundaries(session.env, watcherReplica, services,
+    () => request.isCancelled() || isIngressPaused(session.env))) return;
   let filters: Awaited<ReturnType<typeof readWatcherFilters>> | undefined;
   const resumeStillValid = () => !!restored && !!filters &&
     snapshot()?.audit === restored.audit &&
@@ -211,7 +213,7 @@ export const runWatcherPoll = async (request: PollRequest): Promise<void> => {
     const durableHeight = Number(watcherReplica.blockNumber);
     const target = getMinimumCommittedSignerJHeight(session.env, watcherReplica) ?? durableHeight;
     const references = await restoreWatcherReferences({
-      env: session.env, services, watcherReplica, target, safeHead,
+      env: session.env, services, watcherReplica, target, safeHead, maxBlocksPerPoll: session.maxBlocksPerPoll,
       anchor: resolveExpectedParent(session.env, watcherReplica, target),
       isCancelled: () => request.isCancelled() || isIngressPaused(session.env),
     });

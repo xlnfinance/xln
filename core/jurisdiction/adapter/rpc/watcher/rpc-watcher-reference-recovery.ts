@@ -1,3 +1,4 @@
+import { receiptProfile } from './rpc-watcher-read-scope';
 import { readAuthenticatedReceiptRange } from '../../receipt-root';
 import { isEntityReplicaRelevantToWatcher } from '../../watcher/observe/watcher-replica';
 import type { RpcWatcherServices } from './rpc-watcher-types';
@@ -19,6 +20,7 @@ type RecoveryRequest = {
   env: RuntimeReplica;
   watcherReplica: JReplica;
   references: DisputeReferenceState;
+  maxBlocksPerPoll?: number;
   fromBlock: number;
   toBlock: number;
   tipBlockHash: string;
@@ -49,9 +51,10 @@ export const rebuildWatcherDisputeReferences = async (
 const readLinkedReferences = async (request: RecoveryRequest, batch?: RpcReceiptBatch) => {
   const references = structuredClone(request.references);
   let parentHash: string | undefined;
-  for (let from = request.fromBlock; from <= request.toBlock; from += 256) {
+  const limit = Math.max(1, Math.min(256, request.maxBlocksPerPoll ?? 256));
+  for (let from = request.fromBlock; from <= request.toBlock; from += limit) {
     if (request.isCancelled?.()) return null;
-    const to = Math.min(from + 255, request.toBlock);
+    const to = Math.min(from + limit - 1, request.toBlock);
     const range = await request.readRange(from, to, batch);
     if (request.isCancelled?.()) return null;
     const ingress = prepareAuthenticatedWatcherIngress(
@@ -101,6 +104,7 @@ export const restoreWatcherReferences = (input: {
   target: number;
   anchor: { hash?: string; finalized: boolean };
   safeHead: number;
+  maxBlocksPerPoll: number;
   isCancelled(): boolean;
 }) => {
   const { env, services, watcherReplica, target, anchor, safeHead, isCancelled } = input;
@@ -108,19 +112,12 @@ export const restoreWatcherReferences = (input: {
   if (fromBlock <= target && !anchor.hash) throw new Error(`J_DISPUTE_REFERENCE_ANCHOR_MISSING:${target}`);
   return rebuildWatcherDisputeReferences({
     env, watcherReplica, fromBlock, toBlock: target, tipBlockHash: anchor.hash ?? '', targetFinalized: anchor.finalized,
-    isCancelled,
+    isCancelled, maxBlocksPerPoll: input.maxBlocksPerPoll,
     references: referencesThrough(watcherReplica.disputeReferences ?? emptyDisputeReferences(), target),
     ...(services.receiptBatch ? { receiptBatch: services.receiptBatch } : {}),
     readRange: (from, to, receiptBatch) => readAuthenticatedReceiptRange(
       (method, params) => services.provider.send(method, params), from, to, [services.depositoryAddress],
-      services.mode === 'tron'
-        ? { commitment: 'tron-complete-receipts', nativeRpc: { chainId: services.chainId,
-            rpcUrl: services.rpcUrl ?? '', solidifiedThroughHeight: safeHead } }
-        : {
-            commitment: 'ethereum-trie',
-            ...(services.headerBatchCalls === undefined ? {} : { headerBatchCalls: services.headerBatchCalls }),
-            ...(services.readReceiptBlockRange ? { readBlockRange: services.readReceiptBlockRange } : {}),
-            ...(receiptBatch ? { receiptBatch } : {}),
-          }, services.sendAuthenticatedBatch),
+      { ...receiptProfile(services, watcherReplica, to, safeHead, { checkpoints: [] }),
+        ...(receiptBatch ? { receiptBatch } : {}) }, services.sendAuthenticatedBatch),
   });
 };

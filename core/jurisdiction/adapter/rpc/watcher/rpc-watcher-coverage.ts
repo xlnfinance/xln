@@ -39,7 +39,10 @@ export const watcherScopeHash = (
   tokens: readonly WatchedErc20Token[],
   owners = buildTrackedExternalOwners(session.env),
 ): string => ethers.id(safeStringify({
-  source: 'xln.rpc.ethereum-trie.empty.1',
+  source: 'xln.rpc.indexed-logs.empty.1',
+  endpoints: watcher.watcherLogQuorum ? watcher.rpcs : [services.rpcUrl],
+  ...(services.logSource ? { logSource: services.logSource } : {}),
+  quorum: watcher.watcherLogQuorum ?? 1,
   mode: services.mode,
   chain: services.chainId,
   depository: services.depositoryAddress.toLowerCase(),

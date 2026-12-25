@@ -88,6 +88,7 @@ type RpcGateProxy = {
   armBlockNumberGate(): RpcGateControl;
   armHeaderBatchGate(status?: 429 | 'missing-header'): RpcGateControl;
   takeHeaderBlocks(): number[];
+  takeReadCounts(): { headers: number; ranges: number; receipts: number };
   waitForHeaderBlockCount(count: number): Promise<void>;
   /** Heights every sparse canonical audit batch must contain; such batches stay out of range gates and counts. */
   setAuthorityAuditHeights(heights: readonly number[] | null): void;
@@ -179,6 +180,7 @@ const startRpcGateProxy = (upstreamUrl: string): RpcGateProxy => {
   let releasePromise: Promise<void> | null = null;
   let releaseResolve: (() => void) | null = null;
   const headerBlocks: number[] = [];
+  let counts = { headers: 0, ranges: 0, receipts: 0 };
   let authorityAuditHeights: ReadonlySet<number> | null = null;
   let authorityAuditBatchCount = 0;
   const armGate =(target: 'block-number' | 'headers', status?: 429 | 'missing-header'): RpcGateControl => {
@@ -211,6 +213,11 @@ const startRpcGateProxy = (upstreamUrl: string): RpcGateProxy => {
       type RpcCall = { id: number; method?: string; params?: unknown[] };
       const payload = JSON.parse(body) as RpcCall | RpcCall[];
       const methods = Array.isArray(payload) ? payload.map(entry => entry.method) : [payload.method];
+      for (const method of methods) {
+        if (method === 'eth_getBlockByNumber') counts.headers++;
+        if (method === 'eth_getLogs') counts.ranges++;
+        if (method === 'eth_getBlockReceipts') counts.receipts++;
+      }
       let headerBatch =
         Array.isArray(payload) && payload.length > 1 && payload.every(entry => entry.method === 'eth_getBlockByNumber');
       if (headerBatch && Array.isArray(payload)) {
@@ -264,6 +271,11 @@ const startRpcGateProxy = (upstreamUrl: string): RpcGateProxy => {
     armBlockNumberGate: () => armGate('block-number'),
     armHeaderBatchGate: status => armGate('headers', status),
     takeHeaderBlocks: () => headerBlocks.splice(0),
+    takeReadCounts() {
+      const observed = counts;
+      counts = { headers: 0, ranges: 0, receipts: 0 };
+      return observed;
+    },
     async waitForHeaderBlockCount(count: number): Promise<void> {
       const deadline = performance.now() + 5_000;
       while (headerBlocks.length < count) {
@@ -379,7 +391,9 @@ describe('RPC J-watcher backlog drain', () => {
       jReplica.contracts = { ...jReplica.contracts, entityProvider: adapter.addresses.entityProvider };
       jReplica.chainId = CHAIN_ID;
       jReplica.watcherConfirmationDepth = 0;
-      jReplica.rpcs = [managedAnvil.rpcUrl];
+      // Compare two independently transported indexes against one real chain.
+      jReplica.rpcs = pressure ? [managedAnvil.rpcUrl] : [rpcProxy.rpcUrl, managedAnvil.rpcUrl];
+      if (!pressure) jReplica.watcherLogQuorum = 2;
       jReplica.contracts = { ...adapter.addresses };
       attachLiveJAdapter(env, jurisdictionName, adapter);
       adapter.startWatching(env);
@@ -434,6 +448,7 @@ describe('RPC J-watcher backlog drain', () => {
       const reserveEvent = receiptEvents.find(event => event.name === 'ReserveUpdated');
       expect(Number(reserveEvent?.blockNumber ?? 0)).toBeGreaterThan(backlogBlocks);
 
+      rpcProxy.takeReadCounts();
       const pollWatcher = adapter.pollNow?.bind(adapter);
       const readScanProgress = adapter.getWatcherScanProgress?.bind(adapter);
       if (!pollWatcher || !readScanProgress) throw new Error('J_WATCHER_BACKLOG_POLL_API_MISSING');
@@ -503,13 +518,13 @@ describe('RPC J-watcher backlog drain', () => {
           const missingHeaderGate = rpcProxy.armHeaderBatchGate('missing-header');
           const missingHeaderPoll = pollWatcher();
           await waitForGate(`missing-header-${readBlocks}`, missingHeaderGate, missingHeaderPoll);
-          await rpcProxy.waitForHeaderBlockCount(readBlocks);
+          await rpcProxy.waitForHeaderBlockCount(2);
           missingHeaderGate.release();
           await missingHeaderPoll;
           expect(failureState()).toEqual(beforeFailures);
           expect(adapter.isWatching()).toBe(true);
           expect(rpcProxy.takeHeaderBlocks().sort((left, right) => left - right)).toEqual(
-            Array.from({ length: readBlocks }, (_, index) => fromBlock + index),
+            [Math.max(1, fromBlock - 1), fromBlock + readBlocks - 1],
           );
           window = Math.floor(readBlocks / 2);
         }
@@ -531,7 +546,7 @@ describe('RPC J-watcher backlog drain', () => {
         expect(failureState()).toEqual(beforeFailures);
         expect(adapter.isWatching()).toBe(true);
         // The retry still begins at block 1, which has no preceding anchor.
-        expect(rpcProxy.takeHeaderBlocks()).toHaveLength(window);
+        expect(rpcProxy.takeHeaderBlocks()).toHaveLength(2);
 
         // All four failures halve the actual poll; the recovered page stays
         // below the liveness interval. Every successful response is forwarded
@@ -541,9 +556,9 @@ describe('RPC J-watcher backlog drain', () => {
         await pollWatcher();
         const readHeights = [...new Set(rpcProxy.takeHeaderBlocks())].sort((left, right) => left - right);
         const anchorHeight = Math.max(1, fromBlock - 1);
-        expect(readHeights).toEqual(
-          Array.from({ length: fromBlock + recoveredWindow - anchorHeight }, (_, index) => anchorHeight + index),
-        );
+        expect(readHeights).toContain(anchorHeight);
+        expect(readHeights).toContain(fromBlock + recoveredWindow - 1);
+        expect(readHeights.length).toBeLessThan(recoveredWindow);
         expect(readScanProgress().scannedThroughHeight).toBe(fromBlock + recoveredWindow - 1);
 
         const successfulRetryAt = performance.now();
@@ -584,6 +599,15 @@ describe('RPC J-watcher backlog drain', () => {
       );
       expect(replica?.state.lastFinalizedJHeight).toBeGreaterThanOrEqual(Number(reserveEvent?.blockNumber ?? 0));
 
+      if (!pressure) {
+        const reads = rpcProxy.takeReadCounts();
+        console.log('J_WATCHER_INDEX_READS', { backlogBlocks, ...reads });
+        expect(reads.ranges).toBeGreaterThan(0);
+        expect(reads.ranges).toBeLessThan(16);
+        expect(reads.headers).toBeLessThan(100);
+        expect(reads.receipts).toBeLessThan(32);
+        expect(replica?.jHistory?.blockHashes.size).toBeLessThan(32);
+      }
       const beforeEmptyTail = await provider.send('evm_snapshot', []);
       await provider.send('anvil_mine', ['0x1']);
       const authenticatedEmptyTail = await provider.getBlockNumber();
@@ -661,9 +685,7 @@ describe('RPC J-watcher backlog drain', () => {
       const restartHeaders = [...new Set(rpcProxy.takeHeaderBlocks())].sort((left, right) => left - right);
       expect(restartHeaders).toContain(durableSemanticHeight);
       expect(restartHeaders).toContain(irrelevantLogHeight);
-      expect(restartHeaders.filter(height => height > durableSemanticHeight)).toEqual(
-        Array.from({ length: irrelevantLogHeight - durableSemanticHeight }, (_, i) => durableSemanticHeight + i + 1),
-      );
+      expect(restartHeaders.filter(height => height > durableSemanticHeight)).toEqual([irrelevantLogHeight]);
       expect(restored.state.eReplicas.get(replicaKey)?.jHistory?.scannedThroughHeight).toBe(durableSemanticHeight);
       expect(readScanProgress().scannedThroughHeight).toBe(irrelevantLogHeight);
       await adapter.stopWatchingAndWait();

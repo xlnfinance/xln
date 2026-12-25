@@ -63,6 +63,11 @@ export const setup = (certified: number, durable = 41) => {
     override async send(method: string, params: unknown[]): Promise<unknown> {
       reads.push(method);
       if (method === 'eth_chainId') return '0x7a69';
+      if (method === 'eth_getLogs') {
+        const { fromBlock, toBlock, address } = params[0] as { fromBlock: string; toBlock: string; address: string[] };
+        return chain.next && address.includes(depositoryAddress) && Number(fromBlock) <= 43 && Number(toBlock) >= 43
+          ? chain.next.receipts.flatMap(receipt => receipt.logs) : [];
+      }
       if (method === 'eth_call') {
         if (!chain.listed) return hash(1);
         const data = (params[0] as { data: string }).data;
@@ -73,7 +78,7 @@ export const setup = (certified: number, durable = 41) => {
       if (method === 'eth_getBlockByNumber') {
         const height = Number(params[0]);
         heights.push(height);
-        if (height === 43 && chain.changeFence && heights.filter(n => n === 43).length === 2)
+        if (height === 43 && chain.changeFence && heights.filter(n => n === 43).length === 3)
           return sealedHeader({ number: 43, parentHash: block42.hash, stateRoot: hash(1) });
         if (height === 43 && chain.next) return chain.next.header;
         if (height === 41) return block41;

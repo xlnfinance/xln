@@ -1,9 +1,33 @@
+import { rpcEndpointIdentity } from '../chain-ids';
 import type { LogFilter } from './log-filters';
 import { ethers } from 'ethers';
+import type { JReplica } from '../../../types/jurisdiction-runtime';
 import { isRpcTransportUnavailable, RpcTransportUnavailableError } from '../kernel/failure';
 import { sendRpcBatch, type RpcBatchSend } from '../rpc-utils';
 
 export type LogQuorum = { peers: string[]; min: number; chainId: number };
+
+export const watcherLogSources = (replica: JReplica, primary?: string): { quorum?: LogQuorum } => {
+  const min = replica.watcherLogQuorum;
+  if (min === undefined) return {};
+  const peers = replica.rpcs?.slice(1) ?? [];
+  const chainId = replica.chainId;
+  if (!primary || !chainId || !Number.isSafeInteger(min) || min < 1 || min > peers.length + 1 || peers.length > 3) {
+    throw new Error('J_LOG_QUORUM_CONFIG_INVALID');
+  }
+  if (!replica.rpcs?.[0] || rpcEndpointIdentity(replica.rpcs[0]) !== rpcEndpointIdentity(primary)) {
+    throw new Error('J_LOG_QUORUM_PRIMARY_MISMATCH');
+  }
+  const urls = [primary, ...peers].map(value => {
+    const url = new URL(value);
+    if (!['https:', 'http:'].includes(url.protocol) || url.hash || url.username || url.password) {
+      throw new Error('J_LOG_QUORUM_URL_INVALID');
+    }
+    return rpcEndpointIdentity(url.href);
+  });
+  if (new Set(urls).size !== urls.length) throw new Error('J_LOG_QUORUM_DUPLICATE');
+  return { quorum: { peers, min, chainId } };
+};
 
 export type IndexedLogs = { keys: string[]; hits: Set<number> };
 

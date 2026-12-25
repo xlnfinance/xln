@@ -32,7 +32,6 @@ type CanonicalRpcBlock = {
 };
 
 type RpcSend = (method: string, params: unknown[]) => Promise<unknown>;
-export type RpcBlockRangeReader = (from: number, to: number) => Promise<unknown[]>;
 export type ReceiptBlock = { height: number; blockHash: string };
 export type RpcReceiptBatch = {
   maxBlocks: number | 'individual';
@@ -45,7 +44,6 @@ export type ReceiptReadProfile = {
   chainId?: number;
   commitment?: 'ethereum-trie' | 'tron-complete-receipts';
   headerBatchCalls?: number;
-  readBlockRange?: RpcBlockRangeReader;
   receiptBatch?: RpcReceiptBatch;
   nativeRpc?: { chainId: number; rpcUrl: string; solidifiedThroughHeight: number };
   expectedParent?: {
@@ -147,18 +145,14 @@ const readCanonicalBlocks = async (
   sendBatch?: RpcBatchSend,
   profile: ReceiptReadProfile = {},
 ): Promise<CanonicalRpcBlock[]> => {
-  const first = heights[0];
-  const last = heights.at(-1);
-  if (first === undefined || last === undefined) throw new Error('J_RECEIPT_RANGE_EMPTY');
-  const calls = profile.readBlockRange ? [] : heights.map((height): RpcBatchCall => ({
+  if (!heights.length) throw new Error('J_RECEIPT_RANGE_EMPTY');
+  const calls = heights.map((height): RpcBatchCall => ({
     method: 'eth_getBlockByNumber',
     params: [ethers.toQuantity(height), false],
   }));
-  const rawBlocks = profile.readBlockRange
-    ? await profile.readBlockRange(first, last)
-    : sendBatch
-      ? await sendBatchInChunks(sendBatch, calls, concurrentChunks, profile.headerBatchCalls)
-      : await mapConcurrent(calls, 16, call => send(call.method, call.params));
+  const rawBlocks = sendBatch
+    ? await sendBatchInChunks(sendBatch, calls, concurrentChunks, profile.headerBatchCalls)
+    : await mapConcurrent(calls, 16, call => send(call.method, call.params));
   if (rawBlocks.length !== heights.length) {
     throw new Error(`J_RECEIPT_BATCH_LENGTH_MISMATCH:expected=${heights.length}:actual=${rawBlocks.length}`);
   }
@@ -489,9 +483,6 @@ export const readAuthenticatedReceiptRange = async (
   if (addresses.size === 0) throw new Error('J_RECEIPT_WATCH_ADDRESS_EMPTY');
   if (addresses.size !== watchedAddresses.length) throw new Error('J_RECEIPT_WATCH_ADDRESS_DUPLICATE');
   const commitment = profile.commitment ?? 'ethereum-trie';
-  if (profile.readBlockRange && commitment !== 'ethereum-trie') {
-    throw new Error('J_RECEIPT_BLOCK_RANGE_REQUIRES_EVM');
-  }
   if (profile.receiptBatch && commitment !== 'ethereum-trie') throw new Error('J_RECEIPT_BATCH_REQUIRES_EVM');
   if (
     profile.nativeRpc &&

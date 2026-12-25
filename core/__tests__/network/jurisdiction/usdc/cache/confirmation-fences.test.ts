@@ -49,11 +49,13 @@ const reads = (lane: Lane, fromBlock: number) => {
         expectedParentFinalized: wrongParent === true,
         isPaused: () => false,
         isCancelled: () => {
-          if (cancelAfterFence && lane.headers().length - before === 2 * (toBlock - fromBlock + 2)) abort.abort();
+          if (cancelAfterFence && lane.headers().length - before === 5) abort.abort();
           return abort.signal.aborted;
         },
       },
       addresses,
+      createTestJReplica({ name: lane.chain.name, chainId, contracts }),
+      { checkpoints: [] },
     );
   };
   return { poll, provider, addresses, sendAuthenticatedBatch };
@@ -104,7 +106,7 @@ const rejectRecovery = async (lane: Lane, fromBlock: number, client: ReturnType<
           start,
           end,
           client.addresses,
-          { receiptBatch, headerBatchCalls: 32 },
+          { chainId, indexedEvents: { checkpoints: [] }, receiptBatch, headerBatchCalls: 32 },
           client.sendAuthenticatedBatch,
         );
         if (start === fromBlock) {
@@ -159,6 +161,26 @@ test('unverified or cancelled ranges leave no disk hits on either chain after re
       }
     }
     await reopened.wait('completed', 2);
+    for (const lane of session.lanes) {
+      const first = (await lane.direct.getBlockNumber()) + 1;
+      const gap = 4_700;
+      await lane.direct.send('anvil_mine', [toQuantity(gap)]);
+      const tip = first + gap - 1;
+      const client = reads(lane, first);
+      const start = lane.upstream.calls.length;
+      try {
+        expect((await client.poll(tip))?.logs).toEqual([]);
+        const calls = lane.upstream.calls.slice(start);
+        const logs = calls.filter(c => c.method === 'eth_getLogs');
+        expect(logs).toHaveLength(1);
+        expect(logs[0]?.params[0]).toMatchObject({ fromBlock: toQuantity(first), toBlock: toQuantity(tip) });
+        expect(calls.filter(c => c.method === 'eth_getBlockByNumber').map(c => Number(c.params[0])))
+          .toEqual([first - 1, tip, tip, first - 1, tip]);
+        expect(calls.filter(c => c.method === 'eth_getBlockReceipts')).toHaveLength(0);
+      } finally {
+        client.provider.destroy();
+      }
+    }
     expect(reopened.events('lookup').map(record => record.outcome)).toEqual(['miss', 'miss']);
   } finally {
     await session.close();

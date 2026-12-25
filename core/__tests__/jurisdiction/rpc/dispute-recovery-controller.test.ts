@@ -1,3 +1,5 @@
+import { readAuthenticatedReceiptRange } from '../../../jurisdiction/adapter/receipt-root';
+import { isTransientRpcUnavailableError } from '../../../jurisdiction/adapter/rpc-public';
 import { expect, spyOn, test } from 'bun:test';
 import { applyEntityInput } from '../../../entity/consensus';
 import { runWatcherPoll } from '../../../jurisdiction/adapter/rpc/watcher/rpc-watcher-poll';
@@ -96,6 +98,29 @@ test('anchor-commit poll retains only cache through its anchor and performs no a
 });
 
 
+test('a malformed or stale single-node index retries the same range before accepting an empty page', async () => {
+  const f = setup(41);
+  f.chain.replacement = block42.hash;
+  const read = (tip: string, logs: unknown) => readAuthenticatedReceiptRange(
+    (method, params) => f.provider.send(method, params), 42, 42, [f.services.depositoryAddress],
+    { chainId: 31337, indexedEvents: { checkpoints: [] } },
+    async calls => {
+      if (!calls.some(call => call.method === 'eth_getLogs')) {
+        return Promise.all(calls.map(call => f.provider.send(call.method, call.params)));
+      }
+      expect(calls.map(call => call.method)).toEqual(['eth_chainId', 'eth_getBlockByNumber', 'eth_getLogs']);
+      return ['0x7a69', { number: '0x2a', hash: tip }, logs];
+    },
+  );
+  try {
+    for (const result of [() => read(fork42.hash, []), () => read(block42.hash, [null])]) {
+      const failure = await result().then(() => undefined, error => error);
+      expect(isTransientRpcUnavailableError(failure)).toBe(true);
+    }
+    expect((await read(block42.hash, [])).logs).toEqual([]);
+  } finally { await f.provider.destroy(); }
+});
+
 test('canonical unfinalized suffix is reauthenticated before its lost cache can advance the cursor', async () => {
   const f = setup(41);
   f.chain.replacement = block42.hash;
@@ -103,6 +128,7 @@ test('canonical unfinalized suffix is reauthenticated before its lost cache can 
     f.controller.startWatching(f.env);
     await f.controller.pollNow();
     expect(f.reads).toContain('eth_getBlockByNumber');
+    expect(f.reads).toContain('eth_getLogs');
     expect(f.controller.isWatching()).toBe(true);
     expect(f.watcher.blockNumber).toBe(41n);
     expect(f.env.runtimeMempool?.runtimeTxs.some(tx => tx.type === 'advanceJWatcherCursor') ?? false).toBe(false);
@@ -147,7 +173,7 @@ test('restart authenticates the first new receipt once with both fences bound to
     f.chain.next = await reserveEventBlock(f.replica.entityId);
     f.chain.head = 43;
     await f.controller.pollNow();
-    expect(f.heights).toEqual([42, 43, 42, 43]);
+    expect(f.heights).toEqual([42, 43, 43, 42, 43]);
     expect(f.reads.filter(r => r === 'eth_getBlockReceipts')).toHaveLength(1);
     const blocks = f.env.runtimeMempool?.runtimeTxs.flatMap(tx => tx.type === 'observeJRange' ? tx.data.blocks : []);
     expect(blocks).toMatchObject([{ jHeight: 43, events: [{ type: 'ReserveUpdated' }] }]);
@@ -156,7 +182,7 @@ test('restart authenticates the first new receipt once with both fences bound to
   } finally { await f.controller.stopWatchingAndWait(); await f.provider.destroy(); }
 });
 
-test('a wallet added since authentication forces both header passes over the old suffix', async () => {
+test('a wallet added since authentication forces fresh log discovery over the old suffix', async () => {
   const f = setup(41);
   try {
     await restartAfterEmptyRead(f);
@@ -164,7 +190,7 @@ test('a wallet added since authentication forces both header passes over the old
       [f.replica.entityId, new Map([[`0x${'66'.repeat(20)}`, 41]])],
     ]);
     await f.controller.pollNow();
-    expect(f.heights).toEqual([41, 42, 41, 42]);
+    expect(f.heights).toEqual([41, 42, 42, 41, 42]);
     expect(f.watcher.blockNumber).toBe(41n);
   } finally { await f.controller.stopWatchingAndWait(); await f.provider.destroy(); }
 });
@@ -185,10 +211,10 @@ test('a signer imported during the safe-head audit reads its own missing height'
       return headers;
     };
     await f.controller.pollNow();
-    expect(f.heights).toEqual([41, 42, 41, 42]);
-    expect(f.env.infrastructure?.carriedJScanTips?.get(key)?.data.headers).toEqual([
-      { jHeight: 42, jBlockHash: block42.hash },
-    ]);
+    expect(f.heights).toEqual([41, 42, 42, 41, 42]);
+    expect(f.env.infrastructure?.carriedJScanTips?.get(key)?.data).toMatchObject({
+      coveredFrom: 42, scannedThroughHeight: 42, tipBlockHash: block42.hash,
+    });
     expect(f.controller.getWatcherScanProgress().replicaScannedThrough[key]).toBe(42);
     expect(f.watcher.blockNumber).toBe(41n);
   } finally { await f.controller.stopWatchingAndWait(); await f.provider.destroy(); }
@@ -216,7 +242,7 @@ test('a newly listed token invalidates saved empty coverage even with no tracked
     await restartAfterEmptyRead(f);
     f.chain.listed = true;
     await f.controller.pollNow();
-    expect(f.heights).toEqual([41, 42, 41, 42]);
+    expect(f.heights).toEqual([41, 42, 42, 41, 42]);
     const replacement = f.env.infrastructure?.carriedJScanTips?.get(f.key);
     expect(replacement?.data.emptyRpcRanges?.[0]?.from).toBe(42);
     expect(replacement?.data.emptyRpcRanges).not.toEqual(f.replica.jHistory!.emptyRpcRanges);
@@ -243,7 +269,7 @@ test('a second-pass fork after the restored boundary publishes no receipt or sca
     f.chain.head = 43;
     f.chain.changeFence = true;
     await f.controller.pollNow();
-    expect(f.heights).toEqual([42, 43, 42, 43]);
+    expect(f.heights).toEqual([42, 43, 43, 42, 43]);
     expect(f.controller.getWatcherScanProgress().scannedThroughHeight).toBe(0);
     expect(f.env.runtimeMempool?.runtimeTxs ?? []).toEqual([]);
     expect(f.controller.isWatching()).toBe(true);
@@ -259,7 +285,7 @@ test('a pending prefix round forces recovery and remains reserved for its signer
       jurisdictionRef: f.replica.jHistory!.jurisdictionRef, baseHeight: 41, attestations: new Map() };
     f.replica.jPrefixRound = round;
     await f.controller.pollNow();
-    expect(f.heights).toEqual([41, 42, 41, 42]);
+    expect(f.heights).toEqual([41, 42, 42, 41, 42]);
     expect(f.replica.jPrefixRound).toBe(round);
     expect(round.attestations.size).toBe(0);
     expect(f.env.runtimeMempool?.runtimeTxs ?? []).toEqual([]);

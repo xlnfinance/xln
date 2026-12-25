@@ -26,15 +26,14 @@ describe('authenticated J watcher RPC batching', () => {
     const forbidden = async () => { throw new Error('UNEXPECTED_HEADER_TRANSPORT'); };
     const result = readAuthenticatedReceiptRange(forbidden, 2, 4, ['0x000000000000000000000000000000000000dEaD'], {
       expectedParent: { height: 1, hash: hashFor(1), finalized: true },
-      readBlockRange: async (from, to) => {
-        observed.push([from, to]);
-        const heights = missing && observed.length === 2 ? [1, 2, 4] : [1, 2, 3, 4];
-        return heights.map(blockFor);
-      },
-    }, forbidden);
+    }, async calls => {
+      const heights = calls.map(call => Number(call.params[0]));
+      observed.push(heights);
+      return heights.filter(height => !(missing && observed.length === 2 && height === 3)).map(blockFor);
+    });
     if (missing) await expect(result).rejects.toThrow('J_RECEIPT_BATCH_LENGTH_MISMATCH');
     else expect((await result).headers.map(header => header.jBlockHash)).toEqual([2, 3, 4].map(hashFor));
-    expect(observed).toEqual([[1, 4], [1, 4]]);
+    expect(observed).toEqual([[1, 2, 3, 4], [1, 2, 3, 4]]);
   });
 
   test('a 127-block EVM range authenticates both passes with one 32-header batch at a time', async () => {

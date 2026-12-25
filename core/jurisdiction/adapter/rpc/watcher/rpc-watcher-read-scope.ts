@@ -1,3 +1,7 @@
+import type { JReplica } from '../../../../types/jurisdiction-runtime';
+import type { ReceiptReadProfile } from '../../receipt-root';
+import { watcherLogSources } from '../../receipt/log-quorum';
+import { RpcTransportUnavailableError } from '../../kernel/failure';
 import type { Signer, ethers } from 'ethers';
 import { readBooleanEnv, readPositiveIntegerEnv } from '../../../../config/environment';
 import { MAX_RPC_BATCH_CALLS } from '../../rpc-utils';
@@ -5,7 +9,7 @@ import type { JAdapterConfig } from '../../types';
 import { watcherPollWindowLimit } from '../../watcher/observe/watcher-poll-policy';
 import { createRpcChainIo } from '../rpc-chain-io';
 import type { RpcContractStack } from '../rpc-contract-stack';
-import { createRpcBlockRangeReader, createRpcReceiptBatch } from './rpc-watcher-block-range';
+import { createRpcReceiptBatch } from './rpc-watcher-block-range';
 import type { RpcReceiptBatch } from '../../receipt/reader';
 import { readAuthenticatedReceiptRange } from '../../receipt-root';
 import { prepareAuthenticatedWatcherIngress } from '../../rpc-public';
@@ -14,7 +18,6 @@ import type { RpcWatcherReadScope, RpcWatcherServices } from './rpc-watcher-type
 type WatchProfile = {
   pollWindowLimit?: number;
   headerBatchCalls?: number;
-  blockRange?: boolean;
   gatewayReceipts?: number | 'individual';
 };
 
@@ -38,7 +41,6 @@ export const readRpcWatcherProfile = (config: JAdapterConfig): WatchProfile => {
     ...(configuredLimit === undefined ? {} : { pollWindowLimit: watcherPollWindowLimit(config.mode, configuredLimit) }),
     ...(headerBatchCalls === undefined ? {} : { headerBatchCalls }),
     ...(gateway ? { gatewayReceipts: receiptBatchCalls ?? 'individual' } : {}),
-    blockRange: readBooleanEnv(`XLN_J_WATCHER_RPC_BLOCK_RANGE_${config.chainId}`, false),
   };
 };
 
@@ -51,18 +53,28 @@ export const openRpcWatcherReadScope = (
   signal: AbortSignal,
   isTransientRpcUnavailable: (error: unknown) => boolean,
 ): RpcWatcherReadScope => {
-  const { blockRange, gatewayReceipts, ...window } = profile;
-  const chainIo = createRpcChainIo(config, provider, signer, window.headerBatchCalls, signal);
+  const { gatewayReceipts, ...window } = profile;
+  // The mandatory canonical audit precedes resume. Pin its Gateway policy
+  // across every header and index batch until this watcher is closed.
+  let logSource: string | null | undefined;
+  const chainIo = createRpcChainIo(config, provider, signer, window.headerBatchCalls, signal, headers => {
+    const source = headers.get('x-xln-log-source');
+    if (source === null ? gatewayReceipts !== undefined : !/^0x[0-9a-f]{64}$/.test(source))
+      throw new RpcTransportUnavailableError('J_WATCHER_LOG_SOURCE_INVALID');
+    if (logSource !== undefined && logSource !== source)
+      throw new RpcTransportUnavailableError('J_WATCHER_LOG_SOURCE_CHANGED');
+    logSource = source;
+  });
   return {
     close: () => provider.destroy(),
     services: {
       provider,
       mode: config.mode,
       chainId: config.chainId,
+      get logSource() { return logSource ?? undefined; },
       ...(config.rpcUrl ? { rpcUrl: config.rpcUrl } : {}),
       ...(config.watchPollMs === undefined ? {} : { watchPollMs: config.watchPollMs }),
       ...window,
-      ...(blockRange ? { readReceiptBlockRange: createRpcBlockRangeReader(config.rpcUrl ?? '', signal) } : {}),
       ...(gatewayReceipts === undefined
         ? {}
         : {
@@ -97,17 +109,8 @@ export const openRpcWatcherReadScope = (
 };
 
 type PollRead = {
-  services: Pick<
-    RpcWatcherServices,
-    | 'provider'
-    | 'mode'
-    | 'chainId'
-    | 'rpcUrl'
-    | 'headerBatchCalls'
-    | 'readReceiptBlockRange'
-    | 'receiptBatch'
-    | 'sendAuthenticatedBatch'
-  >;
+  services: Pick<RpcWatcherServices, 'provider' | 'mode' | 'chainId' | 'rpcUrl' | 'headerBatchCalls' |
+    'receiptBatch' | 'sendAuthenticatedBatch'>;
   fromBlock: number;
   toBlock: number;
   expectedParentHash?: string;
@@ -117,48 +120,55 @@ type PollRead = {
   isPaused(): boolean;
 };
 
-const requireNativeRpcUrl = (services: PollRead['services']): string => {
-  if (!services.rpcUrl) throw new Error('J_AUTHORITY_NATIVE_RPC_SOURCE_MISSING');
-  return services.rpcUrl;
+/** How the watcher proves one range. TRON has no receipt root, so its complete solidified receipts are read instead. */
+export const receiptProfile = (
+  services: PollRead['services'],
+  watcherReplica: JReplica,
+  toBlock: number,
+  solidifiedThroughHeight: number | undefined,
+  indexed: Omit<NonNullable<ReceiptReadProfile['indexedEvents']>, 'quorum'>,
+): ReceiptReadProfile => {
+  const { chainId, rpcUrl, mode } = services;
+  if (mode !== 'tron') {
+    return {
+      chainId, commitment: 'ethereum-trie',
+      ...(services.headerBatchCalls === undefined ? {} : { headerBatchCalls: services.headerBatchCalls }),
+      indexedEvents: { ...indexed, ...watcherLogSources(watcherReplica, rpcUrl) },
+    };
+  }
+  if (!rpcUrl) throw new Error('J_AUTHORITY_NATIVE_RPC_SOURCE_MISSING');
+  if (solidifiedThroughHeight === undefined || solidifiedThroughHeight < toBlock) {
+    throw new Error('J_AUTHORITY_NATIVE_UNSOLIDIFIED_RANGE');
+  }
+  return { chainId, commitment: 'tron-complete-receipts', nativeRpc: { chainId, rpcUrl, solidifiedThroughHeight } };
 };
 
-const requireNativeSolidifiedHeight = (request: PollRead): number => {
-  const height = request.nativeSolidifiedThroughHeight;
-  if (height === undefined || height < request.toBlock) throw new Error('J_AUTHORITY_NATIVE_UNSOLIDIFIED_RANGE');
-  return height;
-};
-
-const readPollRange = (request: PollRead, addresses: string[], receiptBatch?: RpcReceiptBatch) =>
+const readPollRange = (
+  request: PollRead, addresses: string[], profile: ReceiptReadProfile, receiptBatch?: RpcReceiptBatch,
+) =>
   readAuthenticatedReceiptRange(
     (method, params) => request.services.provider.send(method, params),
     request.fromBlock,
     request.toBlock,
     addresses,
     {
-      ...(request.services.headerBatchCalls === undefined
-        ? {}
-        : { headerBatchCalls: request.services.headerBatchCalls }),
-      ...(request.services.readReceiptBlockRange ? { readBlockRange: request.services.readReceiptBlockRange } : {}),
+      ...profile,
       ...(receiptBatch ? { receiptBatch } : {}),
-      commitment: request.services.mode === 'tron' ? 'tron-complete-receipts' : 'ethereum-trie',
-      ...(request.services.mode === 'tron'
-        ? {
-            nativeRpc: {
-              chainId: request.services.chainId,
-              rpcUrl: requireNativeRpcUrl(request.services),
-              solidifiedThroughHeight: requireNativeSolidifiedHeight(request),
-            },
-          }
-        : {}),
     },
     request.services.sendAuthenticatedBatch,
   );
 
-export const readPollIngress = async (request: PollRead, addresses: string[]) => {
+export const readPollIngress = async (
+  request: PollRead,
+  addresses: string[],
+  replica: JReplica,
+  indexed: Omit<NonNullable<ReceiptReadProfile['indexedEvents']>, 'quorum'>,
+) => {
+  const profile = receiptProfile(request.services, replica, request.toBlock, request.nativeSolidifiedThroughHeight, indexed);
   const scope = request.services.receiptBatch?.openRange?.();
   let verified = false;
   try {
-    const range = await readPollRange(request, addresses, scope?.batch ?? request.services.receiptBatch);
+    const range = await readPollRange(request, addresses, profile, scope?.batch ?? request.services.receiptBatch);
     if (request.isCancelled()) return null;
     const ingress = prepareAuthenticatedWatcherIngress(
       range,

@@ -3,7 +3,77 @@ import { toQuantity } from 'ethers';
 import { startReceiptCache } from '../../../../../../jurisdictions/scripts/usdc-cross-j-preflight/operators/gateway/cache/supervisor';
 import { expect, test } from 'bun:test';
 import { readAuthenticatedReceiptRange } from '../../../../../jurisdiction/adapter/receipt-root';
-import { stand, positions, verify } from './stand';
+import { createJAdapter } from '../../../../../jurisdiction/adapter';
+import { readJHistoryAnchorStartFromStorage } from '../../../../../jurisdiction/adapter/rpc/state-anchor/rpc-proven-values-root';
+import { buildJAnchorTx, applyJAnchor } from '../../../../../entity/tx/j-anchor/j-anchor-finality';
+import { createJurisdictionConfig } from '../../../../../scenarios/harness/boot';
+import { recordValidatorJHistory } from '../../../../../jurisdiction/machine/local-history';
+import { createEntityProposalFixture } from '../../../../helpers/entity-proposal-fixture';
+import { createTestJReplica } from '../../../../helpers/j-replica';
+import { stand, positions, verify, trace, type Lane } from './stand';
+
+const emptyScan = async ({ chain, direct }: Lane) => {
+  const { chainId, contracts, rpc, name, entityProviderDeploymentBlock } = chain;
+  const { env, replica } = createEntityProposalFixture('gateway-index', 1n, ['1']).createValidator('1');
+  env.scenarioMode = true;
+  const tip = await direct.getBlock('latest');
+  if (!tip?.hash) throw new Error('TIP_MISSING');
+  const watcher = createTestJReplica({ name, chainId, contracts, entityProviderDeploymentBlock });
+  watcher.blockNumber = BigInt(tip.number);
+  env.state.jReplicas.set(name, watcher);
+  const jurisdiction = createJurisdictionConfig(name, contracts.depository, contracts.entityProvider, rpc, chainId);
+  replica.state.config.jurisdiction = jurisdiction;
+  const start = await readJHistoryAnchorStartFromStorage({
+    send: (method, params) => direct.send(method, params),
+    jurisdiction, entityId: replica.entityId, blockNumber: tip.number, authenticatedBlockHash: tip.hash,
+  });
+  if (start.kind !== 'anchor') throw new Error('INDEX_TEST_ANCHOR_MISSING');
+  const tx = buildJAnchorTx(env, replica.state, replica.signerId, start.header, start.values);
+  replica.state = applyJAnchor(replica.state, tx.data, env);
+  const key = `${replica.entityId}:${replica.signerId}`;
+  env.state.eReplicas.set(key, replica);
+  await direct.send('anvil_mine', ['0x3']);
+  const poll = async () => {
+    const adapter = await createJAdapter({ mode: 'rpc', chainId, rpcUrl: rpc, watchOnly: true, fromReplica: watcher });
+    try {
+      adapter.startWatching(env);
+      await adapter.pollNow!();
+      expect(adapter.getWatcherScanProgress!().scannedThroughHeight).toBe(tip.number + 3);
+    } finally { await adapter.close(); }
+  };
+  await poll();
+  const carried = env.infrastructure!.carriedJScanTips!;
+  const page = carried.get(key)!.data;
+  expect(page.emptyRpcRanges).toHaveLength(1);
+  replica.jHistory = recordValidatorJHistory(replica.jHistory, page, replica.state);
+  carried.clear();
+  return poll;
+};
+
+test('a different log index behind the same Gateway forces a fresh scan at the same tip', async () => {
+  const s = await stand();
+  const lane = s.lanes[0]!;
+  const index = trace(s.fixture.rpcUpstreams.get('/rpc')!);
+  try {
+    await lane.direct.send('evm_setIntervalMining', [0]);
+    let gateway = await s.launch();
+    const poll = await emptyScan(lane);
+    expect(lane.upstream.calls.some(c => c.method === 'eth_getLogs')).toBe(true);
+    await gateway.stop();
+    gateway = await s.launch();
+    lane.upstream.calls.length = 0;
+    await poll();
+    expect(lane.upstream.calls.filter(c => c.method === 'eth_getLogs')).toHaveLength(0);
+    await gateway.stop();
+    gateway = await s.launch({ POC_LOG_INDEX_RPC_11155111: index.url });
+    await poll();
+    expect(index.calls.some(c => c.method === 'eth_getLogs')).toBe(true);
+    await gateway.stop();
+  } finally {
+    index.stop();
+    await s.close();
+  }
+}, 60_000);
 
 test('two Anvil networks reuse authenticated sets across roles and a Gateway restart', async () => {
   const s = await stand();

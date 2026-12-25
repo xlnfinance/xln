@@ -1,9 +1,8 @@
 import { RpcTransportUnavailableError, TRANSIENT_RPC_HTTP_STATUSES } from '../../kernel/failure';
-import type { RpcBlockRangeReader, RpcReceiptBatch } from '../../receipt/reader';
+import type { RpcReceiptBatch } from '../../receipt/reader';
 import { sendRpcBatch } from '../../rpc-utils';
 import { createStructuredLogger } from '../../../../support/logger';
 
-const RPC_BLOCK_RANGE_METHOD = 'xln_getBlockRange';
 export const RPC_RECEIPT_BATCH_METHOD = 'xln_getReceiptBatch';
 export const RPC_RECEIPT_SETTLE_METHOD = 'xln_settleReceipts';
 // The gateway deadline includes admission, provider pacing and the response.
@@ -47,11 +46,6 @@ const createGatewayArrayReader = (
     }
     return reply.result;
   };
-};
-
-export const createRpcBlockRangeReader = (rpcUrl: string, signal?: AbortSignal): RpcBlockRangeReader => {
-  const read = createGatewayArrayReader(rpcUrl, RPC_BLOCK_RANGE_METHOD, signal);
-  return (from, to) => read([from, to]);
 };
 
 // A scope spans one poll range or every linked recovery page. Only the

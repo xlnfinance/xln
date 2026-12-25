@@ -18,6 +18,7 @@ import { buildJAnchorTx, applyJAnchor } from '../../../../entity/tx/j-anchor/j-a
 import { commitEntityFrameCandidateState } from '../../../../entity/state-clone';
 import { createJurisdictionConfig } from '../../../../scenarios/harness/boot';
 import { createEntityProposalFixture } from '../../../helpers/entity-proposal-fixture';
+import { ensureRuntimeInfrastructure } from '../../../../runtime/envelope/replica-envelope';
 import { createTestJReplica } from '../../../helpers/j-replica';
 import { entity, makeAccount, openWritableEntityAccounts } from '../../../helpers/cross-j';
 import { createUsdcFixture, stopFixtureChildren, until } from '../../../market/startup/usdc-session/fixture';
@@ -25,6 +26,8 @@ import { traceRpc } from './cache/upstreams';
 
 type Fixture = Awaited<ReturnType<typeof createUsdcFixture>>;
 type Chain = Fixture['chains'][number];
+
+const recipient = '0x000000000000000000000000000000000000dead';
 
 const recovery = async (chain: Chain, provider: JsonRpcProvider, height: number, blockHash: string) => {
   const { env, replica } = createEntityProposalFixture('gateway-recovery', 1n, ['1']).createValidator('1');
@@ -70,6 +73,11 @@ const recovery = async (chain: Chain, provider: JsonRpcProvider, height: number,
   openWritableEntityAccounts(replica.state).set(other, account);
   commitEntityFrameCandidateState(replica.state);
   env.state.eReplicas.set(`${replica.entityId}:${replica.signerId}`, replica);
+  // Indexed polling requests token receipts only for watched owners. Include
+  // the recipient in the normal poll and in the throttled/reorg retry.
+  ensureRuntimeInfrastructure(env).externalWalletWatchOwners = new Map([
+    [replica.entityId, new Map([[recipient, height]])],
+  ]);
   return { env, watcher };
 };
 
@@ -81,7 +89,7 @@ const retryRange = async (chain: Chain, provider: JsonRpcProvider, upstream: Ret
   const snapshot = await provider.send('evm_snapshot', []);
   const signer = Wallet.fromPhrase('test test test test test test test test test test test junk').connect(provider);
   const token = ERC20Mock__factory.connect(chain.tokens.USDC.address, signer);
-  await (await token.transfer('0x000000000000000000000000000000000000dEaD', 1n)).wait();
+  await (await token.transfer(recipient, 1n)).wait();
   await provider.send('anvil_mine', ['0x7']);
   const adapter = await createJAdapter({
     mode: 'rpc',
@@ -121,7 +129,7 @@ const transferBlocks = async (provider: JsonRpcProvider, address: string) => {
   const transfers = [];
   for (let i = 0; i < 5; i++) {
     await provider.send('evm_mine', []);
-    const receipt = await (await token.transfer('0x000000000000000000000000000000000000dEaD', 1n)).wait();
+    const receipt = await (await token.transfer(recipient, 1n)).wait();
     if (!receipt) throw new Error('GATEWAY_TRANSFER_MISSING');
     transfers.push({ height: receipt.blockNumber, blockHash: receipt.blockHash });
   }

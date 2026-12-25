@@ -1,3 +1,5 @@
+import { heartbeat } from '../../../machine/history/j-prefix-anchors';
+import { isEntityReplicaRelevantToWatcher, needsSigningBoundaries } from '../../watcher/observe/watcher-replica';
 import { disputeReferenceFilter } from '../../events/dispute/log-reference';
 import type { RuntimeReplica, RuntimeInput } from '../../../../runtime/types';
 import {
@@ -128,6 +130,7 @@ const commitAuthenticatedRange = (
     headers,
     request.services.chainId,
     emptyRpcRange,
+    request.services.mode === 'tron' ? undefined : request.fromBlock,
   );
   rememberPendingWatcherJBlock(request.session.pendingBlocks, request.toBlock, replicaKeys.finalityReplicaKeys);
   if (replicaKeys.scannedReplicaKeys.length > 0) {
@@ -153,14 +156,28 @@ export const applyAuthenticatedWatcherRange = async (
   const { depositoryAddress, entityProviderAddress, watchedTokens } =
     request.filters ?? await readWatcherFilters(session, services, request.setStep);
   request.setStep('authenticatedReceipts');
+  const trackedOwners = buildTrackedExternalOwners(request.activeEnv);
+  const checkpoints = new Set<number>();
+  for (const replica of request.activeEnv.state.eReplicas.values()) {
+    if (!needsSigningBoundaries(replica) ||
+        !isEntityReplicaRelevantToWatcher(request.activeEnv, replica, request.watcherReplica)) continue;
+    const base = replica.state.lastFinalizedJHeight;
+    checkpoints.add(base + 1);
+    checkpoints.add(base + heartbeat);
+    checkpoints.add(request.toBlock - request.toBlock % heartbeat);
+  }
   const authenticatedIngress = await readPollIngress(request, [
     depositoryAddress,
     entityProviderAddress,
     ...watchedTokens.map(token => token.address),
-  ]);
+  ], watcherReplica, {
+    checkpoints: [...checkpoints],
+    wallet: { tokens: watchedTokens.map(token => token.address), owners: [...trackedOwners.keys()] },
+  });
   if (!authenticatedIngress || request.isCancelled()) return false;
+  const currentOwners = buildTrackedExternalOwners(request.activeEnv);
+  if (request.services.mode !== 'tron' && [...currentOwners.keys()].some(owner => !trackedOwners.has(owner))) return false;
   const tokenByAddress = new Map(watchedTokens.map(token => [token.address, token]));
-  const trackedOwners = buildTrackedExternalOwners(request.activeEnv);
   const scopeHash = services.mode === 'tron' ? undefined :
     watcherScopeHash(session, services, watcherReplica, watchedTokens, trackedOwners);
   const decoded = await decodeAuthenticatedWatcherEvents({
@@ -175,7 +192,7 @@ export const applyAuthenticatedWatcherRange = async (
     depositoryAddress,
     entityProviderAddress,
     tokenByAddress,
-    trackedOwners,
+    trackedOwners: currentOwners,
     observedThroughHeight: request.toBlock,
     observedTipBlockHash: authenticatedIngress.tipBlockHash,
     observedHeadHeight: request.currentBlock,
@@ -186,7 +203,6 @@ export const applyAuthenticatedWatcherRange = async (
       event: 'j_watch_shutdown_poll_aborted',
       message: 'watcher cancellation observed before J-event ingress',
       chainId: request.services.chainId,
-      rpcUrl: request.services.rpcUrl,
       step: 'before-process-event-batch',
       fromBlock: request.fromBlock,
       toBlock: request.toBlock,
@@ -207,6 +223,8 @@ export const applyAuthenticatedWatcherRange = async (
   // certified prefix may precede this range: admitting 515..770 to a signer
   // anchored at 2 makes pending-history wait forever for missing 3..514.
   // Re-read from the current minimum before publishing any of these inputs.
+  if (request.services.mode !== 'tron' &&
+      [...buildTrackedExternalOwners(request.activeEnv).keys()].some(owner => !trackedOwners.has(owner))) return false;
   const minimumLocalScan = getMinimumScannedSignerJHeight(request.activeEnv, request.watcherReplica);
   if (minimumLocalScan !== null && request.fromBlock > minimumLocalScan + 1) {
     request.emitDebug({
