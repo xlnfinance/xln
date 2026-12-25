@@ -62,6 +62,7 @@ pub(crate) fn dispute_view() -> xln_rscore_batch::ResidentAccountDisputeView {
         )
         .unwrap(),
         settlement_workspace: false,
+        queued_payments: Vec::new(),
         queued_settlement: false,
     }
 }

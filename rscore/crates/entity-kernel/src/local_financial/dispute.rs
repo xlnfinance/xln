@@ -692,6 +692,7 @@ pub(super) fn apply_prepare(
     routed_outputs: &mut Vec<LocalEntityOutput>,
     events: &mut Vec<EntityFrameEvent>,
     orderbook_deltas: &mut Vec<SameJOutputDelta>,
+    outputs: &mut Vec<crate::EntityKernelOutput>,
 ) -> Result<(), EntityKernelError> {
     const KIND: &str = "prepareDispute";
     let counterparty = tx.counterparty_entity_id.as_str();
@@ -804,6 +805,13 @@ pub(super) fn apply_prepare(
     // possible yet leaves this exact preparation in place, so the next retry keeps its intent.
     let mut prepared = dispute.clone();
     prepared.status = "dispute_preparing".into();
+    let staged = account_views
+        .get(counterparty)
+        .map_or(&[][..], |view| &view.staged);
+    outputs.extend(super::payments_dropped_by_freeze(
+        &state.entity_id,
+        dispute.queued_payments.iter().chain(staged),
+    ));
     prepared.dispute_prepare = Some(CanonicalValue::Object(preparation));
     mutations.push((
         counterparty.to_string(),

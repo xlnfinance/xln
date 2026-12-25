@@ -318,11 +318,13 @@ impl AccountEnvelopeMutation {
                 active_dispute,
             } => {
                 view.status.clone_from(status);
+                view.queued_payments.clear();
                 view.dispute_prepare.clone_from(dispute_prepare);
                 view.active_dispute.clone_from(active_dispute);
             }
             Self::ApplyDisputeStarted(started) => {
                 view.status = "disputed".into();
+                view.queued_payments.clear();
                 view.dispute_prepare = None;
                 view.active_dispute = Some(started.active_dispute.clone());
                 view.j_nonce = view.j_nonce.max(started.j_nonce);
@@ -331,6 +333,7 @@ impl AccountEnvelopeMutation {
             }
             Self::ApplyDisputeFinality(finality) => {
                 view.status = "disputed".into();
+                view.queued_payments.clear();
                 view.dispute_prepare = None;
                 view.active_dispute = None;
                 view.j_nonce = finality.finalized_j_nonce;

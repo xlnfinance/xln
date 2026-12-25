@@ -7,6 +7,47 @@ use super::types::DirectPaymentEntityTx;
 
 const MAX_ROUTE_HOPS: usize = 100;
 
+const ACCOUNT_IN_DISPUTE: &str = "account_in_dispute";
+
+/// How a payment that sat in an Account queue ended.
+pub(crate) fn payment_failed(
+    entity_id: &str,
+    tx: &AccountTx,
+    reason: &str,
+) -> Option<crate::EntityKernelOutput> {
+    let AccountTx::DirectPayment {
+        token_id,
+        amount,
+        forward_amount,
+        route,
+        to_entity_id,
+        ..
+    } = tx
+    else {
+        return None;
+    };
+    Some(crate::EntityKernelOutput::PaymentFailed {
+        entity_id: entity_id.to_string(),
+        target_entity_id: route.last().unwrap_or(to_entity_id).clone(),
+        token_id: token_id.get(),
+        amount: forward_amount.as_ref().unwrap_or(amount).clone(),
+        reason: reason.into(),
+    })
+}
+
+/// A freeze drops the queue. No open proposal holds these payments, so they failed.
+/// Parity target: `paymentsDroppedByFreeze` (core/entity/tx/processing/committed-outcomes.ts).
+pub(crate) fn payments_dropped_by_freeze<'a>(
+    entity_id: &str,
+    queued: impl IntoIterator<Item = &'a AccountTx>,
+) -> Vec<crate::EntityKernelOutput> {
+    queued
+        .into_iter()
+        .filter(|tx| !tx.is_held_trusted_forward())
+        .filter_map(|tx| payment_failed(entity_id, tx, ACCOUNT_IN_DISPUTE))
+        .collect()
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "direct payment keeps paybook overlay and output sinks explicit"
@@ -83,6 +124,18 @@ pub(super) fn apply_direct_payment(
     let view = account_views
         .get(&next_hop)
         .ok_or_else(|| EntityKernelError::local("directPayment", "ACCOUNT_VIEW_MISSING"))?;
+    let failed = |reason: &str| crate::EntityKernelOutput::PaymentFailed {
+        entity_id: state.entity_id.clone(),
+        target_entity_id: tx.target_entity_id.clone(),
+        token_id: tx.token_id.get(),
+        amount: tx.amount.clone(),
+        reason: reason.into(),
+    };
+    // Refused, it would take the dispute of the same command along.
+    if !view.active {
+        outputs.push(failed(ACCOUNT_IN_DISPUTE));
+        return Ok(());
+    }
     let available = crate::paybook::committed_available_outbound_capacity(
         state,
         Some(paybook),
@@ -98,13 +151,7 @@ pub(super) fn apply_direct_payment(
                 "OUTBOUND_CAPACITY_INSUFFICIENT",
             ));
         }
-        outputs.push(crate::EntityKernelOutput::PaymentFailed {
-            entity_id: state.entity_id.clone(),
-            target_entity_id: tx.target_entity_id,
-            token_id: tx.token_id.get(),
-            amount: tx.amount,
-            reason: "insufficient_capacity".into(),
-        });
+        outputs.push(failed("insufficient_capacity"));
         return Ok(());
     }
     let description = Some(match tx.description {

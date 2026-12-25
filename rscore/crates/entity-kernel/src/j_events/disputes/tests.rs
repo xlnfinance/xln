@@ -74,6 +74,7 @@ impl Range {
             outputs: Vec::new(),
             events: Vec::new(),
             orderbook_deltas: Vec::new(),
+            failed_payments: Vec::new(),
         };
         let result = event(&mut self.state, &mut context);
         self.views = context.views;

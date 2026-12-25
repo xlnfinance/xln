@@ -21,6 +21,7 @@ const explanations: Array<[string, string | ((message: string) => string)]> = [
   ['Insufficient receive capacity', 'You cannot receive that much in this account yet. Raise the limit or enter a smaller amount.'],
   ['Insufficient capacity', 'You do not have that much free in this account. Your money stays where it was.'],
   ['insufficient_capacity', 'You do not have that much free in this account. Your money stays where it was.'],
+  ['account_in_dispute', 'The account is closed for a dispute. Your money stays where it was. Pay through another account.'],
   ['HTLC_PAYMENT_DESCRIPTION_INVALID', 'The note is too long. Shorten it and pay again. Your money stays where it was.'],
   ['ACCOUNT_DISPUTE_GAS_BUDGET_EXCEEDED', 'This account has reached its dispute gas budget. Wait for pending payments to finish or close swap orders before adding more obligations, or use another account. The limit keeps newly signed proofs within the 5 million gas budget.'],
   ['LENDING_FUND_OWNED_BALANCE_INSUFFICIENT', 'You can save only your own money. Credit from the bank does not count. Nothing was saved.'],

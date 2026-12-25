@@ -3147,25 +3147,9 @@ fn collect_failed_intents(
     outputs: &mut Vec<EntityKernelOutput>,
     followups: &mut Vec<FailedHtlcFollowup>,
 ) -> Result<(), ResidentEntityError> {
-    for (tx, reason) in failed_direct_payments {
-        if let AccountTx::DirectPayment {
-            token_id,
-            amount,
-            forward_amount,
-            route,
-            to_entity_id,
-            ..
-        } = tx
-        {
-            outputs.push(EntityKernelOutput::PaymentFailed {
-                entity_id: state.entity_id.clone(),
-                target_entity_id: route.last().unwrap_or(to_entity_id).clone(),
-                token_id: token_id.get(),
-                amount: forward_amount.as_ref().unwrap_or(amount).clone(),
-                reason: reason.clone(),
-            });
-        }
-    }
+    outputs.extend(failed_direct_payments.iter().filter_map(|(tx, reason)| {
+        crate::local_financial::payment_failed(&state.entity_id, tx, reason)
+    }));
     for failed in failed_htlc_locks {
         let hashlock = encode_hex_prefixed(&failed.hashlock);
         if failed.lock_id != hashlock {
@@ -4503,6 +4487,7 @@ fn apply_resident_entity_round_core_attempt(
         next.account_envelope_mutations = ingress.account_envelope_mutations;
         next.routed_entity_outputs = ingress.routed_entity_outputs;
         next.orderbook_deltas = ingress.orderbook_deltas;
+        next.outputs = ingress.failed_payments;
         state = accumulated.merge(next, None);
     }
     let j_ingress_micros = j_ingress_started.elapsed().as_micros();

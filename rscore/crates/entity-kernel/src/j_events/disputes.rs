@@ -638,6 +638,12 @@ pub(super) fn apply_dispute_started(
             event.dispute_start_timestamp,
         )?;
     }
+    context
+        .failed_payments
+        .extend(crate::local_financial::payments_dropped_by_freeze(
+            &state.entity_id,
+            &view.queued_payments,
+        ));
     context.mutate(
         &counterparty,
         AccountEnvelopeMutation::ApplyDisputeStarted(AccountDisputeStartedFinality {

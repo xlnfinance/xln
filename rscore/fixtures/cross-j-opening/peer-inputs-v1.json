@@ -26161,7 +26161,7 @@
           "entityFrames": [
             {
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
-              "hash": "0x6e0c7825987fa2f2d1fcc1fe3c2a86cfccd13386d6cd21a603ac870122b4f6ff",
+              "hash": "0x84226d40a7fd9e6223f603b0b17faad379ddbe8ff59d5dbfa3af10ad9a310ecf",
               "height": 6,
               "jPrefix": false,
               "txTypes": [
@@ -26169,12 +26169,15 @@
               ]
             }
           ],
+          "failedPayments": [
+            "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e 1 account_in_dispute"
+          ],
           "outbox": {
             "count": 0,
             "digest": "0x56cc30822c85fae6a34ca5bd7047a22371f2bc0101275dc7240013b675347827"
           },
           "refusedAttempts": 0,
-          "replicaMetaDigest": "0x622f48f0046c00488191159fa49d9c4813c9fc83ceb4530b092ea339b6e2d68a",
+          "replicaMetaDigest": "0x98e967a9199f5fff3d1d8179ff552fad84e2122f74d58edd173b8c004b21aea4",
           "runtimeTxs": [],
           "touchedAccounts": [],
           "waitingWork": [
@@ -26199,7 +26202,7 @@
             "digest": "0x56cc30822c85fae6a34ca5bd7047a22371f2bc0101275dc7240013b675347827"
           },
           "refusedAttempts": 0,
-          "replicaMetaDigest": "0x622f48f0046c00488191159fa49d9c4813c9fc83ceb4530b092ea339b6e2d68a",
+          "replicaMetaDigest": "0x98e967a9199f5fff3d1d8179ff552fad84e2122f74d58edd173b8c004b21aea4",
           "runtimeTxs": [],
           "touchedAccounts": [],
           "waitingWork": [

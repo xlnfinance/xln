@@ -19,7 +19,7 @@ import { createProposeAccountsNowInputs } from '../../../core/runtime/mempool/pr
 import { collectReplicaMempoolWakeInputs } from '../../../core/runtime/mempool/work';
 import { isTriggerOnlyOutput } from '../../../core/runtime/delivery/pending';
 import { buildLocalEntityProfile } from '../../../core/runtime/envelope/gossip/profile';
-import { clearRuntimeFrameEvents } from '../../../core/runtime/observability/env-events';
+import { clearRuntimeFrameEvents, readRuntimeFrameEvents } from '../../../core/runtime/observability/env-events';
 import { beginRuntimeParityEvidence, finishRuntimeParityEvidence } from '../../../core/runtime/observability/parity-evidence';
 import { signAccountFrame } from '../../../core/account/crypto';
 import { canonicalAccountTxForFrameHash } from '../../../core/account/consensus/frame/hash';
@@ -53,7 +53,7 @@ export type Work = 'open' | 'credit' | 'wake' | 'sourceCredit' | 'propose' | 'ap
   | 'loseReply' | 'userCreditAlone' | 'userResend' | 'replyWithForged' | 'oldFrames' | 'impossibleLocks' | 'copiedHashlock' | 'badApprove'
   | 'strangers' | 'oldAck' | 'futureAck' | 'wrongAckHeight' | 'openStranger' | 'copiedAck' | 'sealedLocks' | 'signedBadRoot' | 'copiedSeal' | `pay with ${string}`
   | 'forgedSavings' | 'forgedLock' | 'contradictoryLocks' | 'forgedLockAndPayment' | 'forgedNine' | 'forgedBurst' | 'forgedCancelAndPayment' | 'forgedRivals' | 'forgedLater' | 'badPaymentAndCredit'
-  | 'userApproveBelow' | 'userApproveAbove' | `pays ${number}%` | 'proposesToPay' | 'paysBesideBroken' | 'otherDevice' | 'otherDeviceTwoAhead';
+  | 'userApproveBelow' | 'userApproveAbove' | `pays ${number}%` | 'proposesToPay' | 'paysBesideBroken' | 'otherDevice' | 'otherDeviceTwoAhead' | 'paysTargetUser';
 /** `later`: how many ms after the frame before it. */
 type Frame = Readonly<{ scans?: Partial<Record<Hub, Scan>>; later?: number; work: readonly Work[] }>;
 export type Case = Readonly<{
@@ -183,6 +183,13 @@ const OWN_WORK: readonly Case[] = [
   { name: 'a repeat of a request behind an opening that waits parts no later requests', frames: [
     { work: ['propose'] }, { work: ['pays 10%', 'openStranger', 'hubPay'] }, { work: ['profile', 'otherDeviceTwoAhead', 'profile'] }, { work: ['reply'] }, { work: ['reply'] }, wake,
   ] },
+  { name: 'payments behind a dispute fail and leave it in place', frames: [{ work: ['userPay'] }, { work: ['reply'] }, { work: ['dispute', 'pays 60%', 'pays 60%'] }, wake] },
+  { name: 'payments on both sides of a dispute fail and leave it in place', frames: [{ work: ['userPay'] }, { work: ['reply'] }, { work: ['pays 60%', 'dispute', 'pays 60%'] }, wake] },
+  { name: 'a payment for the disputed Account fails, the one for another Account of the same command leaves', throughSource: 'open', frames: [
+    { work: ['userPay'] }, { work: ['reply'] }, { work: ['pays 60%', 'dispute', 'paysTargetUser'] }, wake,
+  ] },
+  { name: 'a payment that waits in the Account fails when a dispute freezes it', frames: [{ work: ['userPay'] }, { work: ['pays 10%'] }, { work: ['dispute'] }, wake] },
+  { name: 'a payment that waits in the Account fails when a broken frame freezes it', frames: [{ work: ['userPay'] }, { work: ['hubPay'] }, { work: ['reply', 'pay with noTime'] }, wake] },
   { name: 'an answer after the start of its dispute names no work', frames: [{ work: ['userPay'] }, { work: ['dispute'] }, { work: ['wake'], later: 5_000 }, { work: ['dispute', 'reply'] }, wake] },
   { name: 'an opening before a repeated command stays alone', frames: [{ work: ['otherDevice', 'openStranger', 'otherDevice', 'profile'] }, wake] },
   { name: 'an opening after a repeated command stays alone', frames: [{ work: ['otherDevice', 'profile', 'otherDevice', 'openStranger'] }, wake] },
@@ -531,6 +538,9 @@ const buildWork = (hub: FixtureRuntime, user: FixtureRuntime, targetUser: string
         for (let ahead = 0; ahead < 2; ahead += 1) state = advanceEntityCommandNonce(state, prepareLocallyAuthoredEntityTxs(hub.env, state, hub.sourceSignerId, [credit(sourceUser)])[0]!.data as Parameters<typeof advanceEntityCommandNonce>[1]);
         return sourceHub(...prepareLocallyAuthoredEntityTxs(hub.env, state, hub.sourceSignerId, [credit(sourceUser)]));
       }
+      case 'paysTargetUser': return sourceHub({ type: 'directPayment', data: {
+        targetEntityId: targetUser, tokenId: 1, amount: 7n, route: [hub.sourceEntityId, targetUser], deliveryMode: 'direct',
+      } });
       case 'proposesToPay': return sourceHub(...prepareLocallyAuthoredEntityTxs(hub.env, source(), hub.sourceSignerId, [
         buildCollectiveEntityProposalTx(hub.sourceSignerId, [sends(funds / 10n)]),
       ]));
@@ -727,12 +737,15 @@ export const runCase = async (row: Case, watch?: (hub: FixtureRuntime) => () => 
     const outputs = result.entityOutbox.filter(output => !isTriggerOnlyOutput(output));
     for (const { entityId } of outputs) lastSent.set(entityId, outputs.filter(output => output.entityId === entityId));
     const { entityFrames } = finishRuntimeParityEvidence(hub.env);
+    const failedPayments = readRuntimeFrameEvents(hub.env)
+      .flatMap(({ message, data }) => message === 'PaymentFailed' ? [`${data?.['targetEntityId']} ${data?.['amount']} ${data?.['reason']}`] : []);
     clearRuntimeFrameEvents(hub.env);
     frames.push({
       // A wake that found nothing to do writes no Runtime frame.
       ...(hub.env.state.height === heightBefore ? { idle: true } : {}),
       ...(frame.later ? { timestamp: hub.env.state.timestamp } : {}),
       refusedAttempts,
+      ...(failedPayments.length > 0 ? { failedPayments } : {}),
       runtimeTxs,
       canonicalEntityInputs: result.appliedRuntimeInput.entityInputs,
       ...(result.appliedRuntimeInput.failedEntityProposals ? { failedEntityProposals: result.appliedRuntimeInput.failedEntityProposals } : {}),

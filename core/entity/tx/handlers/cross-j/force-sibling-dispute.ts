@@ -2,19 +2,15 @@ import { rejectFailure } from "../../../../protocol/errors/failure-taxonomy";
 
 import { prepareEntityTxState } from '../../../state-clone';
 import { handlePrepareDispute } from '../dispute';
+import type { DisputeStartResult } from '../dispute/start';
 import { normalizeEntityRef } from '../../account-key';
 import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
 import type { RuntimeOverlayRecord } from '../../../../types/account';
-import type { EntityInput, EntityState } from '../../../types';
+import type { EntityState } from '../../../types';
 import type { EntityRuntimeContext } from '../../../runtime-context';
 import type { EntityTx } from '../../../../types/entity-tx';
 
 type ForceSiblingDisputeTx = Extract<EntityTx, { type: 'crossJurisdictionForceSiblingDispute' }>;
-
-type ForceSiblingDisputeResult = {
-  newState: EntityState;
-  outputs: EntityInput[];
-};
 
 /**
  * Resolve the local Account counterparty this entity must dispute for the
@@ -85,7 +81,7 @@ export const handleCrossJurisdictionForceSiblingDisputeEntityTx = async (
   entityTx: ForceSiblingDisputeTx,
   storageChanges: RuntimeOverlayRecord[] = [],
   mutableFrameState = false,
-): Promise<ForceSiblingDisputeResult> => {
+): Promise<DisputeStartResult> => {
   const { routeId, observedCounterpartyEntityId } = entityTx.data;
   const newState = prepareEntityTxState(entityState, mutableFrameState);
   const self = normalizeEntityRef(newState.entityId);
@@ -105,7 +101,7 @@ export const handleCrossJurisdictionForceSiblingDisputeEntityTx = async (
     throw rejectFailure("CROSS_J_SIBLING_DISPUTE_OBSERVED_LEG_INVALID", `CROSS_J_SIBLING_DISPUTE_OBSERVED_LEG_INVALID:${routeId}:` +
       `observed=${observed}:self=${self}:local=${counterpartyEntityId}`);
   }
-  const prepared = await handlePrepareDispute(
+  return handlePrepareDispute(
     newState,
     {
       type: 'prepareDispute',
@@ -119,5 +115,4 @@ export const handleCrossJurisdictionForceSiblingDisputeEntityTx = async (
     storageChanges,
     true,
   );
-  return { newState: prepared.newState, outputs: prepared.outputs };
 };

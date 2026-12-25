@@ -827,6 +827,15 @@ fn financial_view(
                     }),
                 j_nonce: state.j_nonce(),
                 settlement_workspace: state.settlement_workspace().is_some(),
+                queued_payments: account
+                    .mempool()
+                    .iter()
+                    .filter(|tx| {
+                        matches!(tx, AccountTx::DirectPayment { .. })
+                            && !tx.is_held_trusted_forward()
+                    })
+                    .cloned()
+                    .collect(),
                 queued_settlement: account
                     .mempool()
                     .iter()
@@ -1140,6 +1149,8 @@ pub struct ResidentAccountDisputeView {
     pub proof_body: Result<xln_rscore_engine::DisputeProofBody, String>,
     pub j_nonce: u64,
     pub settlement_workspace: bool,
+    /// Own payments in the Account mempool: a freeze drops them.
+    pub queued_payments: Vec<AccountTx>,
     /// A settlement step waits in the Account mempool.
     pub queued_settlement: bool,
     pub owner_is_left: bool,

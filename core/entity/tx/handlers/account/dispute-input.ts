@@ -84,6 +84,7 @@ export const handleUnsafeAccountFrame = async (
     },
     env,
   );
+  effects.candidateEffects.push(...(prepared.candidateEffects ?? []));
   const startsAfter = prepared.newState.jBatchState?.batch.disputeStarts.length ?? 0;
   const disputeStarted = startsAfter > startsBefore;
   if (disputeStarted && prepared.newState.jBatchState) {
