@@ -11,7 +11,8 @@ export const createHubAdmission = (env: RuntimeReplica) => {
       inputs / LIMITS.MAX_RUNTIME_MEMPOOL_ENTITY_INPUTS,
       (queue?.runtimeTxs.length ?? 0) / LIMITS.MAX_RUNTIME_MEMPOOL_RUNTIME_TXS,
       (queue?.jInputs?.length ?? 0) / LIMITS.MAX_RUNTIME_MEMPOOL_J_INPUTS,
-      (env.infrastructure?.peerInputBytes ?? 0) / LIMITS.MAX_RUNTIME_MEMPOOL_PEER_BYTES,
+      ((env.infrastructure?.peerInputBytes ?? 0) + (env.infrastructure?.heldPeerInputBytes ?? 0))
+        / LIMITS.MAX_RUNTIME_MEMPOOL_PEER_BYTES,
       (env.pendingNetworkOutputs?.length ?? 0) / LIMITS.MAX_PENDING_NETWORK_OUTPUTS,
     );
     if (load >= 0.8) draining = true;

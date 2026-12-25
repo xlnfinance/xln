@@ -1,8 +1,11 @@
 import type { AccountInput, AccountFrame, AccountReplica, AccountTx } from '../../../types/account';
 import {
+  assertPeerInputBytes,
   assertRuntimeMempoolCapacity,
+  chargeHeldPeerInputs,
+  chargeQueuedPeerInputs,
   requireRuntimeMempool,
-  withPeerInputBudget,
+  setPeerInputSizes,
   type RuntimeInputQueueOptions,
 } from '../../mempool/input-queue';
 import { isInboundReleaseStopped, silentEntityIds, touchesSilentEntity } from '../../replica/lifecycle';
@@ -1779,7 +1782,7 @@ const validateInboundP2PEntityInput = (
  * Common inbound admission. Behind the j-catchup fence no inbound entity input reaches
  * the Runtime mempool: authenticated, validated bytes are held in arrival
  * order and enqueued when setRuntimeDeliveryReady(true) releases them. The
- * hold is charged against mempool capacity, so a flood throws the same
+ * hold is charged against mempool capacity, in count and in bytes, so a flood throws the same
  * RuntimeMempoolCapacityError as an open-fence mempool; nothing else refuses.
  * Local enqueues do not see the held count, so the mempool plus the hold can
  * transiently reach twice the capacity: bounded, never unbounded. After a
@@ -1798,12 +1801,19 @@ const admitInboundEntityInputs = (
   env: RuntimeReplica,
   deps: RuntimeEntityRoutingDeps,
   inputs: RoutedEntityInput[],
-  enqueue: (admitted: RoutedEntityInput[], release: { localContinuation?: true }) => void,
+  wireBytes: number | undefined,
+  enqueueInputs: (admitted: RoutedEntityInput[], release: { localContinuation?: true }) => void,
 ): 'enqueued' | 'held' => {
+  setPeerInputSizes(inputs, wireBytes);
+  const enqueue: typeof enqueueInputs = (admitted, release) => {
+    enqueueInputs(admitted, release);
+    chargeQueuedPeerInputs(env, admitted);
+  };
   const infrastructure = deps.ensureRuntimeInfrastructure(env);
   const silent = silentEntityIds(env);
   const closed = infrastructure.entityInputsReady === false || isInboundReleaseStopped(env);
   if (env.scenarioMode || (!closed && silent.size === 0)) {
+    assertPeerInputBytes(env, inputs, []);
     enqueue(inputs, {});
     return 'enqueued';
   }
@@ -1813,6 +1823,7 @@ const admitInboundEntityInputs = (
     if (closed || touchesSilentEntity(silent, unit)) waiting.push(unit);
     else open.push(...unit);
   }
+  assertPeerInputBytes(env, open, waiting.flat());
   const count = inputs.length - open.length;
   const held = infrastructure.fencedInboundEntityInputs ?? { count: 0, entries: [] };
   if (count > 0) {
@@ -1826,10 +1837,14 @@ const admitInboundEntityInputs = (
   if (open.length > 0) enqueue(open, {});
   if (count === 0) return 'enqueued';
   held.count += count;
+  chargeHeldPeerInputs(env, waiting.flat(), 1);
   held.entries.push(...waiting.map(unit => ({
     count: unit.length,
     inputs: unit,
-    enqueue: (release: { localContinuation: true }) => enqueue(unit, release),
+    enqueue: (release: { localContinuation: true }) => {
+      enqueue(unit, release);
+      chargeHeldPeerInputs(env, unit, -1);
+    },
   })));
   infrastructure.fencedInboundEntityInputs = held;
   return 'held';
@@ -1850,15 +1865,14 @@ export const routeInboundP2PEntityInput = (
   // registration is a Runtime-frame mutation and must happen inside isolation.
   // `from` is trusted transport provenance. Never retain a peer-supplied value.
   const inputs = [{ ...input, from }];
-  withPeerInputBudget(env, inputs, options.wireBytes, () =>
-    admitInboundEntityInputs(env, deps, inputs, (admitted, release) => deps.enqueueRuntimeInputs(
-      env,
-      admitted,
-      undefined,
-      undefined,
-      ingressTimestamp,
-      { ...options, ...release },
-    )));
+  admitInboundEntityInputs(env, deps, inputs, options.wireBytes, (admitted, release) => deps.enqueueRuntimeInputs(
+    env,
+    admitted,
+    undefined,
+    undefined,
+    ingressTimestamp,
+    { ...options, ...release },
+  ));
   env.info('network', 'INBOUND_ENTITY_INPUT', { fromRuntimeId: from, entityId: input.entityId }, input.entityId);
   return { kind: 'queued' };
 };
@@ -2010,9 +2024,8 @@ export const routeInboundP2PEntityInputs = (
   const inputs = validateInboundP2PEntityInputsEnvelope(env, from, envelope, deps, options);
   if (inputs.length > 0) {
     const ingressTimestamp = env.scenarioMode ? envelope.sourceRuntimeTimestamp : undefined;
-    const outcome = withPeerInputBudget(env, inputs, options.wireBytes, () =>
-      admitInboundEntityInputs(env, deps, inputs, (admitted, release) =>
-        deps.enqueueRuntimeInputs(env, admitted, undefined, undefined, ingressTimestamp, { ...options, ...release })));
+    const outcome = admitInboundEntityInputs(env, deps, inputs, options.wireBytes, (admitted, release) =>
+      deps.enqueueRuntimeInputs(env, admitted, undefined, undefined, ingressTimestamp, { ...options, ...release }));
     // An envelope with a held input has not fully reached the mempool; no
     // runtime-mempool hop is traced for it, here or at release.
     if (outcome === 'enqueued') {

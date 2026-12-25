@@ -108,6 +108,41 @@ test('large peer inputs stop at the byte limit far below the count limit and pas
   }
 });
 
+test('large input that waits for a silent network does not block an open network', async () => {
+  const env = returningUser();
+  env.runtimeConfig = { ...env.runtimeConfig, storage: { ...env.runtimeConfig?.storage, enabled: false } };
+  const peer = deriveSignerAddressSync(peerSeed, '1').toLowerCase();
+  const open = deriveSingleSignerFixtureEntityId(hubSeed);
+  const quiet = deriveSingleSignerFixtureEntityId('quiet-network');
+  addReplica(env, makeState(quiet, env.runtimeId!, makeJurisdiction('Quiet', 31_338, 'cc', 'bb')), env.runtimeId!);
+  const send = (entityId: string, wireBytes: number): string => {
+    try {
+      return handleInboundP2PEntityInputs(env, peer, decodeRuntimeEntityInputsEnvelope({
+        sourceRuntimeId: peer, sourceRuntimeHeight: 1, sourceRuntimeTimestamp: 1,
+        entityInputs: [{ entityId, runtimeId: env.runtimeId, signerId: env.runtimeId, entityTxs: [] }],
+      }), undefined, { envelopeSourceVerified: true, entityInputsValidated: true, wireBytes }).kind;
+    } catch (error) {
+      if (!isRuntimeMempoolCapacityError(error)) throw error;
+      return 'full';
+    }
+  };
+  setRuntimeDeliveryReady(env, true, new Set(['Quiet']));
+  expect(send(quiet, BYTES - 1)).toBe('queued');
+  expect(send(quiet, 2)).toBe('full');
+  expect(send(open, BYTES / 2)).toBe('queued');
+  await processRuntime(env);
+  expect(send(open, BYTES - 1)).toBe('queued');
+  expect(send(open, 2)).toBe('full');
+  await processRuntime(env);
+  expect(send(quiet, 2)).toBe('full');
+  // The opened network moves its bytes to the queue, and its frame frees them.
+  setRuntimeDeliveryReady(env, true);
+  expect(send(open, 2)).toBe('full');
+  await processRuntime(env);
+  expect(env.runtimeMempool.entityInputs).toHaveLength(0);
+  expect(send(open, BYTES)).toBe('queued');
+});
+
 const until = async (done: () => boolean) => {
   for (let i = 0; i < 200 && !done(); i++) await Bun.sleep(5);
   expect(done()).toBe(true);
