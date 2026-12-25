@@ -10,6 +10,7 @@ import {
   DepositoryOps__factory,
   Depository__factory,
   ERC20Mock__factory,
+  EntityRegistryOps__factory,
   EntityRegistry__factory,
   HankoVerifier__factory,
   HashLadderRegistry__factory,
@@ -34,7 +35,7 @@ const NOT_A_CHAIN = ['core/jurisdiction/adapter/browservm/'];
 
 const STACK_ABIS = [
   ClauseEvaluator__factory, Court__factory, DepositoryOps__factory, Depository__factory,
-  ERC20Mock__factory, EntityRegistry__factory, HankoVerifier__factory, HashLadderRegistry__factory,
+  ERC20Mock__factory, EntityRegistryOps__factory, EntityRegistry__factory, HankoVerifier__factory, HashLadderRegistry__factory,
 ].flatMap(factory => factory.abi as readonly { type: string; name?: string; stateMutability?: string }[]);
 const SEND_NAMES = new Set([
   ...STACK_ABIS
@@ -78,9 +79,9 @@ const SEND_SITES: Readonly<Record<string, readonly [count: number, bound: Bound]
   [`${ADAPTER}/rpc/wallet/rpc-wallet-writes.ts#transferNative#sendTransaction`]: [1, 'guarded'],
   [`${ADAPTER}/rpc/wallet/rpc-wallet-writes.ts#approveErc20#approveFn`]: [2, 'guarded'],
   [`${ADAPTER}/rpc/write/rpc-external-deposit.ts#externalTokenToReserve#approve`]: [2, 'guarded'],
-  // The in-process deploy: seven planned creations, then the binding and the dev-chain tokens.
+  // The in-process deploy: eight planned creations, then the binding and the dev-chain tokens.
   [`${ADAPTER}/rpc/rpc-contract-stack.ts#deployAccount#deploy`]: [1, 'explicit'],
-  [`${ADAPTER}/rpc/rpc-contract-stack.ts#deployEntityRegistry#deploy`]: [2, 'explicit'],
+  [`${ADAPTER}/rpc/rpc-contract-stack.ts#deployEntityRegistry#deploy`]: [3, 'explicit'],
   [`${ADAPTER}/rpc/rpc-contract-stack.ts#deployClauseEvaluator#deploy`]: [1, 'explicit'],
   [`${ADAPTER}/rpc/rpc-contract-stack.ts#deployDepository#deploy`]: [3, 'explicit'],
   [`${ADAPTER}/rpc/rpc-contract-stack.ts#deploy#bindShareDepository`]: [1, 'explicit'],
@@ -97,8 +98,8 @@ const SEND_SITES: Readonly<Record<string, readonly [count: number, bound: Bound]
   'core/node/watchtower/action.ts#submitCounterDisputeTx#watchtowerCounterDispute': [1, 'guarded'],
   'core/node/watchtower/action.ts#publishPaymentSecrets#processBatch': [1, 'guarded'],
   'core/node/watchtower/action.ts#broadcastDirectReveals#revealSecret': [1, 'guarded'],
-  // The deploy script: eight planned creations, then the binding and the listings.
-  'jurisdictions/scripts/deploy-stack.cjs#main#deploy': [8, 'explicit'],
+  // The deploy script: nine planned creations, then the binding and the listings.
+  'jurisdictions/scripts/deploy-stack.cjs#main#deploy': [9, 'explicit'],
   'jurisdictions/scripts/deploy-stack.cjs#main#bindShareDepository': [1, 'explicit'],
   'jurisdictions/scripts/deploy-stack.cjs#registerFoundationToken#foundationRegisterExternalToken': [1, 'explicit'],
 };
