@@ -88,6 +88,13 @@ export function notify(message) {
   toastTimer = setTimeout(() => show('toast', false), 5000);
 }
 
+/** For a request without an answer of the exchange: no connection, a timeout, or an error page of a server before it. */
+export const NO_REPLY = 'The exchange does not answer right now.';
+// Without a status, because nobody knows what the exchange did with the request.
+const noReply = cause => {
+  throw new Error(NO_REPLY, { cause });
+};
+
 export async function api(path, body) {
   const options =
     body === undefined
@@ -102,8 +109,8 @@ export async function api(path, body) {
     cache: 'no-store',
     signal: AbortSignal.timeout(15000),
     ...options,
-  });
-  const payload = await response.json();
+  }).catch(noReply);
+  const payload = await response.json().catch(noReply);
   if (!response.ok || payload?.ok === false) {
     const error = new Error(payload?.error || 'Request failed (' + response.status + ')');
     error.status = response.status;

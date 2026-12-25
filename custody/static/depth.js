@@ -124,15 +124,26 @@ function renderRatio(bids, asks, pair) {
   text('ask-volume', qty(askSize, pair) + ' ask');
 }
 
-export function renderBook(book, pair, active, simulation = false) {
+/** The panes without an answered book: they say why, never that there are no orders. */
+export function renderNoBook(words) {
+  text('liquidity', words);
+  byId('liquidity').classList.remove('live');
+  for (const id of ['best-bid', 'best-ask', 'spread', 'mid', 'last']) text(id, '—');
+  for (const id of ['chart', 'asks', 'bids', 'trades']) byId(id).innerHTML = empty(words);
+  byId('ratio-bar').parentElement.hidden = true;
+  text('bid-volume', '');
+  text('ask-volume', '');
+}
+
+export function renderBook(book, pair, simulation = false) {
   const { bids, asks, trades } = book;
   const both = bids.length && asks.length;
   const spread = both ? asks[0].price - bids[0].price : 0n;
   const mid = both ? (asks[0].price + bids[0].price) * 5n : 0n;
   const status = simulation ? 'Test book' : 'Live book';
   const state = both ? status : bids.length || asks.length ? 'One-sided' : 'No liquidity';
-  text('liquidity', !pair.enabled ? 'Native settlement offline' : active ? state : 'Book offline');
-  byId('liquidity').classList.toggle('live', Boolean(active && both));
+  text('liquidity', pair.enabled ? state : 'Native settlement offline');
+  byId('liquidity').classList.toggle('live', Boolean(pair.enabled && both));
   text('best-bid', priceAt(bids[0], pair));
   text('best-ask', priceAt(asks[0], pair));
   text('spread', both ? px(spread, pair) : '—');

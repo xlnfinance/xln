@@ -1,6 +1,6 @@
-import { api, byId, each, esc, explain, mark, notify, short, show, text, validLink } from './shared.js';
+import { NO_REPLY, api, byId, each, esc, explain, mark, notify, short, show, text, validLink } from './shared.js';
 import { pairFor, readBook } from './market.js';
-import { renderBook, renderPair } from './depth.js';
+import { renderBook, renderNoBook, renderPair } from './depth.js';
 import { createTicket } from './ticket.js';
 import { createFunds } from './funds.js';
 import { createHistory } from './activity.js';
@@ -92,14 +92,16 @@ async function refresh() {
     const key = JSON.stringify(data);
     if (lastBook !== key) {
       state.book = data ? readBook(data, pair) : emptyBook;
-      renderBook(state.book, pair, Boolean(data && pair.enabled), state.config.mode === 'simulation');
+      if (data) renderBook(state.book, pair, state.config.mode === 'simulation');
+      else renderNoBook('Book offline');
       lastBook = key;
     }
     const replaced = user.status === 'fulfilled' ? user.value?.replaced === true : !byId('signed-out').hidden;
     show('signed-out', replaced);
     renderAccount(user.status === 'rejected' ? state.me : replaced ? null : user.value);
     show('load-error', failures.length > 0);
-    text('load-error', failures.join(' · '));
+    const silent = [book, user, networks].some(({ reason }) => reason?.message === NO_REPLY);
+    text('load-error', silent ? NO_REPLY + ' This page keeps trying.' : failures.join(' · '));
   } catch (error) {
     state.ready = false;
     ticket.render();
@@ -117,7 +119,7 @@ function chooseMarket(id) {
   state.book = emptyBook;
   lastBook = undefined;
   renderPair(state.pair);
-  renderBook(emptyBook, state.pair, false);
+  renderNoBook('Loading');
   ticket.reset();
   const url = new URL(location.href);
   url.searchParams.set('market', id);
@@ -314,6 +316,8 @@ byId('logout-button').onclick = async event => {
   }
 };
 
+renderNoBook('Loading');
+
 async function boot() {
   try {
     const config = (state.config = await api('markets'));
@@ -346,7 +350,7 @@ async function boot() {
     await chooseMarket(initial.id);
     await resumeLogin();
   } catch (error) {
-    text('load-error', 'Could not load markets · ' + error.message + '. Retrying…');
+    text('load-error', error.message + ' This page keeps trying.');
     show('load-error', true);
     timer = setTimeout(boot, 5000);
   }
