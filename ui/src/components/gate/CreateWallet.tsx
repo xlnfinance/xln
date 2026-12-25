@@ -42,7 +42,7 @@ export function CreateWallet({ draft, onDraft, defaultShards, restoring, onNode,
     >
       <label className="field">
         <span className="field-label">Name</span>
-        <input className="input" data-testid="gate-name" value={draft.name} onChange={event => onDraft({ name: event.target.value })} placeholder="alice" autoFocus />
+        <input className="input" data-testid="gate-name" value={draft.name} onChange={event => onDraft({ name: event.target.value })} placeholder="Use a unique name (e.g. email)" autoFocus />
       </label>
       {/* Owner decision: ask once. Repeating the passphrase clutters the form without verifying recovery. */}
       <label className="field">
@@ -58,6 +58,11 @@ export function CreateWallet({ draft, onDraft, defaultShards, restoring, onNode,
         />
       </label>
       <p className="note">Save your name, passphrase and level for recovery.</p>
+      {!restoring && draft.passphrase.length > 0 && draft.passphrase.length < 16 && (
+        <p className="note issue" data-testid="gate-weak-passphrase">
+          Short passphrases can be guessed offline. Prefer 6–8 random words for real funds.
+        </p>
+      )}
       <WorkLevels work={work} draft={draft} onDraft={onDraft} roundMs={roundMs} />
       {work?.doNotFund && <p className="note issue">Test only. Do not put money in this wallet.</p>}
       {children}

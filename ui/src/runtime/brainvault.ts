@@ -156,15 +156,32 @@ export async function deriveBrainvaultMnemonic(
 	let messageSeq = 0;
 
 	const workers: Worker[] = [];
-	const terminateAll = (): void => {
-		for (const worker of workers) {
+	const terminateAll = async (): Promise<void> => {
+		await Promise.all(workers.map(worker => new Promise<void>(resolve => {
+			let done = false;
+			const finish = (): void => {
+				if (done) return;
+				done = true;
+				clearTimeout(timer);
+				try {
+					worker.terminate();
+				} catch {
+					// Worker may already be terminated.
+				}
+				resolve();
+			};
+			const timer = setTimeout(finish, 200);
+			const prev = worker.onmessage;
+			worker.onmessage = (event: MessageEvent<WorkerMessage>) => {
+				if (event.data?.type === 'wiped') return finish();
+				if (typeof prev === 'function') prev.call(worker, event);
+			};
 			try {
 				worker.postMessage({ type: 'wipe', id: ++messageSeq, data: {} });
 			} catch {
-				// Worker may already be terminated.
+				finish();
 			}
-			worker.terminate();
-		}
+		})));
 	};
 
 	try {
@@ -261,7 +278,7 @@ export async function deriveBrainvaultMnemonic(
 			masterKey.fill(0);
 		}
 	} finally {
-		terminateAll();
+		await terminateAll();
 		for (const shard of shards) shard?.fill(0);
 	}
 }
