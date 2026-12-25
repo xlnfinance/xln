@@ -136,8 +136,9 @@ export const copyKeyRange = (
   range: KeyRangeOptions,
   mapKey: (key: Buffer) => Buffer | null = key => key,
   onBatchCommitted?: () => void | Promise<void>,
+  writeOptions?: { sync?: boolean },
 ): Promise<{ bytes: number; count: number }> =>
-  copyKeys(sourceDb, targetDb, iterateKeys(sourceDb, range), mapKey, onBatchCommitted);
+  copyKeys(sourceDb, targetDb, iterateKeys(sourceDb, range), mapKey, onBatchCommitted, writeOptions);
 
 /** Copy exactly the given source keys in bounded target batches. */
 export const copyKeys = async (
@@ -146,6 +147,7 @@ export const copyKeys = async (
   keys: AsyncIterable<Buffer>,
   mapKey: (key: Buffer) => Buffer | null = key => key,
   onBatchCommitted?: () => void | Promise<void>,
+  writeOptions?: { sync?: boolean },
 ): Promise<{ bytes: number; count: number }> => {
   let bytes = 0;
   let count = 0;
@@ -154,7 +156,7 @@ export const copyKeys = async (
 
   const flush = async (): Promise<void> => {
     if (batchCount <= 0) return;
-    await writeBatch(batch);
+    await writeBatch(batch, writeOptions);
     await onBatchCommitted?.();
     batch = targetDb.batch();
     batchCount = 0;

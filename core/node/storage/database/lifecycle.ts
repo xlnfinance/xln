@@ -271,6 +271,10 @@ export const createSnapshot = async (
   const onBatch = async (): Promise<void> => onPersistenceBoundary?.('after-snapshot-body-batch');
   let written = 0;
   let bytes = 0;
+  // Write snapshot body chunks without per-chunk fsync (02 P1-5).
+  // Crash safety: pruneUnpublishedSnapshots deletes any snapshot lacking its
+  // manifest on reopen; the final manifest batch below carries the fsync fence.
+  const bodyWriteOptions = { sync: false } as const;
   for (const tag of [...LIVE_STATE_TAGS, ...AUXILIARY_NODE_TAGS]) {
     const copied = await copyKeyRange(
       sourceDb,
@@ -278,6 +282,7 @@ export const createSnapshot = async (
       { prefix: Buffer.from([tag]) },
       key => snapshotKeyForLiveKey(height, key),
       onBatch,
+      bodyWriteOptions,
     );
     written += copied.count;
     bytes += copied.bytes;
@@ -291,6 +296,7 @@ export const createSnapshot = async (
     iterateRuntimeMachineGraphPhysicalKeys(sourceDb),
     key => keySnapshotGraph(height, key),
     onBatch,
+    bodyWriteOptions,
   );
   written += runtimeMachine.count;
   bytes += runtimeMachine.bytes;
@@ -300,6 +306,7 @@ export const createSnapshot = async (
     { prefix: Buffer.from([KEY_LIVE_REPLICA_META]) },
     key => snapshotKeyForLiveKey(height, key),
     onBatch,
+    bodyWriteOptions,
   );
   written += replicaMetas.count;
   bytes += replicaMetas.bytes;
