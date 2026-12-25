@@ -24,6 +24,9 @@ const proposeSettlement = (signer: Party, executorIsLeft: boolean): EntityTx => 
 const approve = (party: Party, peer: Party): EntityTx => ({ type: 'settle_approve', data: {
   counterpartyEntityId: peer.id, workspaceHash: accountOf(party, peer).state.settlementWorkspace!.workspaceHash,
 } });
+// `expect(promise).rejects` waits inside the call. If the test goes on from the reply of a crypto worker,
+// Bun hands over no further reply of that worker until the call returns, so the wait never ends.
+const refusalOf = (sent: Promise<unknown>): Promise<string> => sent.then(() => 'delivered', String);
 const message = (timestamp: number): EntityTx => ({ type: 'chatMessage', data: { message: 'wake', timestamp } });
 
 /** The reconnect of one device: it sends again what waits for an answer. */
@@ -199,7 +202,7 @@ test('an old proof beside a new late frame gets no answer, because its number al
     tx.type === 'accountInput' && tx.data.kind === 'ack_frame'
       ? { ...tx, data: { ...tx.data, proposal: { ...tx.data.proposal, disputeHanko: old } } } : tx) }));
   const before = safeStringify(accountOf(hub, user));
-  await expect(deliver(net, forged, LATE + 600_000)).rejects.toThrow('REBALANCE_POLICY_NOTICE_TOO_SHORT');
+  expect(await refusalOf(deliver(net, forged, LATE + 600_000))).toContain('REBALANCE_POLICY_NOTICE_TOO_SHORT');
   expect(safeStringify(accountOf(hub, user))).toBe(before);
   // The honest message with the same frame still gets its refusal.
   expect(refusals(await deliver(net, late, LATE + 600_000))).toEqual([proposalOf(late).disputeHanko!.proofNonce + 1]);
@@ -221,7 +224,7 @@ test('the ACK of a refusal may come from another quorum of the same board, but o
   const before = safeStringify(accountOf(user, hub));
   for (const hash of [currentFrame.prevFrameHash, pendingFrame!.stateHash, accountOf(hub, user).pendingFrame!.stateHash]) {
     const other = await byOthers(hash);
-    await expect(deliver(net, withHeadHanko(own, other), LATE + 3)).rejects.toThrow('ACK current Hanko invalid');
+    expect(await refusalOf(deliver(net, withHeadHanko(own, other), LATE + 3))).toContain('ACK current Hanko invalid');
     expect(safeStringify(accountOf(user, hub))).toBe(before);
   }
   const again = await byOthers(currentFrame.stateHash);
