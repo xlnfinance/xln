@@ -20,6 +20,10 @@ export class RpcTransportUnavailableError extends Error {
   }
 }
 
+/** The chain that a node serves replaced a block. Fatal only when an Entity already certified that block. */
+export const replacedBlockError = (finalizedCode: string | null, detail: string): Error =>
+  finalizedCode ? new Error(`${finalizedCode}:${detail}`) : new RpcTransportUnavailableError(`J_RECEIPT_RANGE_REORG:${detail}`);
+
 /** Missing hash-bound dispute bytes may become available on a later evidence read. */
 export class DisputeEvidenceUnavailableError extends Error {
   constructor(

@@ -197,8 +197,8 @@ describe('validator-local evidence for empty RPC ranges', () => {
     history.emptyRpcRanges = [range(1, 3), range(4, 8)];
     expect(() => validateStorageReplicaMeta(restored, 'checkpoint')).toThrow('J_HISTORY_RPC_RANGES_NOT_CANONICAL');
     history.emptyRpcRanges = [range(1, 8)];
-    history.blockHashes.delete(5);
+    history.blockHashes.delete(8);
     expect(hasEmptyRpcCoverage(history, 1, 8, scope)).toBe(false);
-    expect(() => validateStorageReplicaMeta(restored, 'checkpoint')).toThrow('J_HISTORY_RPC_RANGE_HEADER:5');
+    expect(() => validateStorageReplicaMeta(restored, 'checkpoint')).toThrow('J_HISTORY_RPC_RANGE_HEADER:8');
   });
 });

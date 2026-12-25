@@ -210,13 +210,13 @@ export const assertValidatorJHistoryIntegrity = (
       throw new Error(`J_HISTORY_LOCAL_FINALIZED_HEADER_RETAINED:${height}:${baseHeight}`);
     }
   }
-  for (
-    let height = baseHeight + 1;
-    height <= Math.max(baseHeight, history.contiguousThroughHeight);
-    height += 1
-  ) {
-    if (!history.blockHashes.has(height)) {
-      throw new Error(`J_HISTORY_LOCAL_CONTIGUOUS_HEADER_MISSING:${height}`);
+  const frontier = history.contiguousThroughHeight;
+  if (frontier > baseHeight && !history.blockHashes.has(frontier)) {
+    throw new Error(`J_HISTORY_LOCAL_CONTIGUOUS_HEADER_MISSING:${frontier}`);
+  }
+  for (const [height, block] of history.eventBlocks) {
+    if (height > history.scannedThroughHeight || history.blockHashes.get(height) !== block.jBlockHash) {
+      throw new Error(`J_HISTORY_LOCAL_EVENT_ANCHOR_INVALID:${height}`);
     }
   }
 };
@@ -267,6 +267,7 @@ export const recordValidatorJHistory = (
     jurisdictionRef: string;
     scannedThroughHeight: number;
     tipBlockHash: string;
+    coveredFrom?: number;
     headers?: ValidatorJBlockHeader[];
     emptyRpcRanges?: EmptyRpcRange[];
     blocks: ValidatorJEventBlock[];
@@ -354,6 +355,15 @@ export const recordValidatorJHistory = (
     current?.contiguousThroughHeight ?? minimumRetainedHeight,
     minimumRetainedHeight,
   );
+  // Only a local watcher range, never a standalone receipt, covers an empty gap.
+  if (input.coveredFrom !== undefined) {
+    const start = input.coveredFrom;
+    if (!Number.isSafeInteger(start) || start < 1 || start > scannedThroughHeight ||
+        ((state || current) && start > contiguousThroughHeight + 1)) {
+      throw new Error(`J_HISTORY_LOCAL_RANGE_GAP:${contiguousThroughHeight}:${start}:${scannedThroughHeight}`);
+    }
+    contiguousThroughHeight = Math.max(contiguousThroughHeight, scannedThroughHeight);
+  }
   while (
     contiguousThroughHeight < nextScannedThroughHeight &&
     blockHashes.has(contiguousThroughHeight + 1)
@@ -494,27 +504,6 @@ export const buildUnsignedJEventRangeAtHeight = (
   };
 };
 
-export const buildValidatorJPrefixHeaders = (
-  state: EntityState,
-  history: ValidatorJHistory,
-  scannedThroughHeight: number,
-): ValidatorJBlockHeader[] => {
-  const baseHeight = state.lastFinalizedJHeight;
-  if (!Number.isSafeInteger(scannedThroughHeight) || scannedThroughHeight <= baseHeight) return [];
-  if (scannedThroughHeight > history.scannedThroughHeight) {
-    throw retryFailure(
-      'J_PREFIX_LOCAL_HISTORY_BEHIND',
-      `J_PREFIX_LOCAL_HISTORY_BEHIND:${history.scannedThroughHeight}:${scannedThroughHeight}`,
-    );
-  }
-  return Array.from({ length: scannedThroughHeight - baseHeight }, (_, index) => {
-    const jHeight = baseHeight + index + 1;
-    const jBlockHash = history.blockHashes.get(jHeight);
-    if (!jBlockHash) throw new Error(`J_PREFIX_LOCAL_HEADER_MISSING:${jHeight}`);
-    return { jHeight, jBlockHash };
-  });
-};
-
 export const getJEventRangeValidationError = (
   state: EntityState,
   history: ValidatorJHistory | undefined,
@@ -555,7 +544,7 @@ export const getJEventRangeValidationError = (
     return 'J_RANGE_LOCAL_HISTORY_MISSING';
   }
   assertValidatorJHistoryMatchesAnchor(anchor, history);
-  if (history.scannedThroughHeight < canonicalData.scannedThroughHeight) return 'J_RANGE_LOCAL_HISTORY_BEHIND';
+  if (getValidatorJContiguousThroughHeight(state, history) < canonicalData.scannedThroughHeight) return 'J_RANGE_LOCAL_HISTORY_BEHIND';
   const normalizedSuffixBlocks = normalizedProposedBlocks.filter(
     block => block.jHeight > reconciliation.baseHeight,
   );

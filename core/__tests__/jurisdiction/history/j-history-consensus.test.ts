@@ -267,12 +267,14 @@ describe('J validator-local history and Entity-finalized ranges', () => {
     const laterBlock = eventBlock(12, '12');
     const proposerHistory = recordValidatorJHistory(undefined, {
       jurisdictionRef,
+      coveredFrom: 1,
       scannedThroughHeight: 10,
       tipBlockHash: blockHash(10),
       blocks: [proposerBlock],
     });
     const validatorHistory = recordValidatorJHistory(undefined, {
       jurisdictionRef,
+      coveredFrom: 1,
       scannedThroughHeight: 12,
       tipBlockHash: blockHash(12),
       headers: [10, 12].map((jHeight) => ({ jHeight, jBlockHash: blockHash(jHeight) })),
@@ -285,6 +287,7 @@ describe('J validator-local history and Entity-finalized ranges', () => {
 
     const omittedHistory = recordValidatorJHistory(undefined, {
       jurisdictionRef,
+      coveredFrom: 1,
       scannedThroughHeight: 12,
       tipBlockHash: blockHash(12),
       headers: [10, 12].map((jHeight) => ({ jHeight, jBlockHash: blockHash(jHeight) })),
@@ -308,6 +311,7 @@ describe('J validator-local history and Entity-finalized ranges', () => {
     const history = recordValidatorJHistory(undefined, {
       jurisdictionRef,
       scannedThroughHeight: 7,
+      coveredFrom: 1,
       tipBlockHash: blockHash(7),
       blocks: [eventBlock(7, '7')],
     });
@@ -343,6 +347,7 @@ describe('J validator-local history and Entity-finalized ranges', () => {
     };
     const history = recordValidatorJHistory(undefined, {
       jurisdictionRef,
+      coveredFrom: 1,
       scannedThroughHeight: 7,
       tipBlockHash: blockHash(7),
       blocks: [localBlock],
@@ -388,6 +393,7 @@ describe('J validator-local history and Entity-finalized ranges', () => {
     const eventsHash = canonicalJurisdictionEventsHash(duplicated);
     expect(() => recordValidatorJHistory(undefined, {
       jurisdictionRef,
+      coveredFrom: 1,
       scannedThroughHeight: 7,
       tipBlockHash: blockHash(7),
       blocks: [{ jurisdictionRef, jHeight: 7, jBlockHash: blockHash(7), eventsHash, events: duplicated }],
@@ -456,6 +462,7 @@ describe('J validator-local history and Entity-finalized ranges', () => {
     };
     const history = recordValidatorJHistory(undefined, {
       jurisdictionRef,
+      coveredFrom: 1,
       scannedThroughHeight: 7,
       tipBlockHash: blockHash(7),
       blocks: [localBlock],
@@ -620,6 +627,7 @@ describe('J validator-local history and Entity-finalized ranges', () => {
     };
     const localHistory = recordValidatorJHistory(undefined, {
       jurisdictionRef,
+      coveredFrom: 1,
       scannedThroughHeight: 10,
       tipBlockHash: blockHash(10),
       blocks: [disputeBlock],

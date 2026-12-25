@@ -180,7 +180,6 @@ describe('Entity durable-height barrier', () => {
           tipBlockHash: `0x${'11'.repeat(32)}`,
           eventHistoryRoot: `0x${'12'.repeat(32)}`,
           rangeHash: `0x${'13'.repeat(32)}`,
-          headers: [],
           blocks: [],
           signature: `0x${'14'.repeat(65)}`,
         }]]),

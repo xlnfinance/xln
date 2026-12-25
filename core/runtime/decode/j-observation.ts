@@ -73,11 +73,12 @@ function assertJObservationData(value: unknown, code: string): asserts value is 
   const data = requireBoundaryRecord(value, code);
   requireExactBoundaryKeys(data, [
     'entityId', 'signerId', 'jurisdictionRef', 'scannedThroughHeight', 'tipBlockHash', 'blocks',
-  ], ['headers', 'emptyRpcRanges'], `${code}_FIELDS`);
+  ], ['headers', 'coveredFrom', 'emptyRpcRanges'], `${code}_FIELDS`);
   for (const field of ['entityId', 'signerId', 'jurisdictionRef', 'tipBlockHash']) {
     requireString(data[field], `${code}_${field.toUpperCase()}`);
   }
   requireBoundaryInteger(data['scannedThroughHeight'], `${code}_SCANNED_HEIGHT`, 1);
+  if (data['coveredFrom'] !== undefined) requireBoundaryInteger(data['coveredFrom'], `${code}_COVERED_FROM`, 1);
   if (data['headers'] !== undefined) {
     requireArray(data['headers'], `${code}_HEADERS`).forEach((raw, index) => {
       const header = requireBoundaryRecord(raw, `${code}_HEADER_${index}`);

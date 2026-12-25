@@ -28,22 +28,31 @@ const append = (out: EmptyRpcRange[], range: EmptyRpcRange): void => {
   }
 };
 
-// An earlier page, a lone receipt or the observation's tip cannot fill a
-// missing header in a new claim. Only the exact page being recorded can.
+// An indexed observation explicitly covers a span. An isolated receipt or a
+// bare tip cannot assert that span. Dense observations supply each hash.
 const verifiedRanges = (
   value: unknown,
   through: number,
   hashes: ReadonlyMap<unknown, unknown>,
   events: ReadonlyMap<unknown, unknown>,
+  coveredFrom?: number,
 ): EmptyRpcRange[] => {
   if (!Array.isArray(value) || !value.length) throw new Error('J_HISTORY_RPC_RANGES_INVALID');
   const out: EmptyRpcRange[] = [];
   for (const raw of value) {
     const range = readRange(raw, through);
     if (range.from <= (out.at(-1)?.to ?? 0)) throw new Error('J_HISTORY_RPC_RANGES_OVERLAP');
-    for (let height = range.from; height <= range.to; height += 1) {
-      if (!isHash(hashes.get(height))) throw new Error(`J_HISTORY_RPC_RANGE_HEADER:${height}`);
-      if (events.has(height)) throw new Error(`J_HISTORY_RPC_RANGE_EVENT:${height}`);
+    if (coveredFrom === undefined) {
+      // Bound validation by the supplied evidence even on malformed inputs.
+      for (let height = range.from; height <= range.to; height += 1) {
+        if (!isHash(hashes.get(height))) throw new Error(`J_HISTORY_RPC_RANGE_HEADER:${height}`);
+      }
+    } else if (range.from < coveredFrom || !isHash(hashes.get(through))) {
+      throw new Error(`J_HISTORY_RPC_RANGE_HEADER:${through}`);
+    }
+    for (const height of events.keys()) {
+      if (typeof height === 'number' && height >= range.from && height <= range.to)
+        throw new Error(`J_HISTORY_RPC_RANGE_EVENT:${height}`);
     }
     append(out, range);
   }
@@ -57,7 +66,7 @@ export const assertStoredEmptyRpcRanges = (
   events: ReadonlyMap<unknown, unknown>,
   finalized = 0,
 ): void => {
-  const ranges = verifiedRanges(value, through, hashes, events);
+  const ranges = verifiedRanges(value, through, hashes, events, 1);
   const first = ranges[0];
   if (!Array.isArray(value) || !first || ranges.length !== value.length || first.from <= finalized) {
     throw new Error('J_HISTORY_RPC_RANGES_NOT_CANONICAL');
@@ -90,6 +99,8 @@ const replaceRanges = (base: EmptyRpcRange[], updates: (EmptyRpcRange | Cut)[]):
 };
 
 type Observation = Pick<ValidatorJHistory, 'scannedThroughHeight' | 'emptyRpcRanges'> & {
+  coveredFrom?: number;
+  tipBlockHash: string;
   headers?: ValidatorJBlockHeader[];
   blocks: { jHeight: number }[];
 };
@@ -104,8 +115,9 @@ const observationRanges = (input: Observation): EmptyRpcRange[] => {
     }
     hashes.set(jHeight, jBlockHash);
   }
+  if (input.coveredFrom !== undefined) hashes.set(input.scannedThroughHeight, input.tipBlockHash);
   const events = new Map(input.blocks.map(block => [block.jHeight, block]));
-  return verifiedRanges(input.emptyRpcRanges, input.scannedThroughHeight, hashes, events);
+  return verifiedRanges(input.emptyRpcRanges, input.scannedThroughHeight, hashes, events, input.coveredFrom);
 };
 
 export const recordEmptyRpcRanges = (
@@ -134,9 +146,7 @@ export const hasEmptyRpcCoverage = (
       to > history.scannedThroughHeight) return false;
   const covered = history.emptyRpcRanges.some(range =>
     range.from <= from && range.to >= to && scopeHash === range.scopeHash);
-  if (!covered) return false;
-  for (let height = from; height <= to; height += 1) {
-    if (!history.blockHashes.has(height) || history.eventBlocks.has(height)) return false;
-  }
+  if (!covered || !isHash(history.blockHashes.get(to))) return false;
+  for (const height of history.eventBlocks.keys()) if (height >= from && height <= to) return false;
   return true;
 };

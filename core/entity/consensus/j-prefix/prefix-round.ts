@@ -24,7 +24,9 @@ export const getReplicaJRangeValidationError = (
         activeProposerId,
         (signerId, digest, signature) => verifyAccountSignature(env, signerId, digest, signature),
       );
-      if (error) return error;
+      // Both callers immediately verify the entire frame certificate, which
+      // must certify this exact boundary when our local page skipped it.
+      if (error && error !== 'J_RANGE_LOCAL_TIP_UNKNOWN') return error;
     }
   } catch (error) {
     if (isRuntimeHalt(error)) throw error;
@@ -97,7 +99,13 @@ export const seedReplicaJHistoryFromCommittedAnchor = (replica: EntityReplica, t
 
 export const pruneReplicaFinalizedJHistory = (replica: EntityReplica): void => {
   const pruned = pruneFinalizedValidatorJHistory(replica.jHistory, replica.state.lastFinalizedJHeight);
-  if (pruned) replica.jHistory = pruned;
+  if (pruned) {
+    const finality = replica.state.jHistoryFinality;
+    if (finality && !pruned.blockHashes.has(finality.finalizedThroughHeight)) {
+      pruned.blockHashes.set(finality.finalizedThroughHeight, finality.tipBlockHash);
+    }
+    replica.jHistory = pruned;
+  }
   else delete replica.jHistory;
 };
 
@@ -145,6 +153,7 @@ export const ensureLocalJPrefixAttestation = (
     : replica;
   const attestation = buildLocalJPrefixAttestation(env, authorityReplica, history);
   if (!attestation) {
+    if (pendingConfig && getLocalJPrefixAttestableHeight(authorityReplica.state, history) === null) return false;
     throw new Error(`J_PREFIX_LOCAL_ATTESTATION_MISSING:${replica.entityId}:${history.scannedThroughHeight}`);
   }
   const sourceValidatorId = replica.signerId.trim().toLowerCase();

@@ -303,7 +303,7 @@ export type EmptyRpcRange = { from: number; to: number; scopeHash: string };
 export interface ValidatorJHistory {
   jurisdictionRef: string;
   scannedThroughHeight: number;
-  /** Highest header present for every height after the certified anchor. */
+  /** Highest uninterrupted local scan, excluding isolated future receipts. */
   contiguousThroughHeight: number;
   tipBlockHash: string;
   eventBlocks: Map<number, ValidatorJEventBlock>;
@@ -330,9 +330,8 @@ export interface JPrefixClaim {
 /**
  * One validator's signed, locally derived jurisdiction head.
  *
- * The contiguous headers make a longer head independently clip-able at a
- * shorter validator tip. Signing only the longest tip would not prove that
- * H14 and H12 share the exact H12 chain prefix when H12 is an empty block.
+ * A signer commits to all relevant events and only bounded shared anchors.
+ * Empty heights without a signed anchor are never quorum candidates.
  */
 export interface JPrefixAttestation extends JPrefixClaim {
   version: 1;
@@ -340,7 +339,10 @@ export interface JPrefixAttestation extends JPrefixClaim {
   targetEntityHeight: number;
   parentFrameHash: string;
   validatorId: string;
-  headers: ValidatorJBlockHeader[];
+  firstHash?: string;
+  successorHash?: string;
+  heartbeatHash?: string;
+  checkpointHash?: string;
   signature: string;
 }
 

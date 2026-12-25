@@ -1,3 +1,6 @@
+import { createTestJReplica } from '../../helpers/j-replica';
+import { refillSigningBoundaries } from '../../../jurisdiction/adapter/watcher/observe/signing-boundaries';
+import { requireRuntimeMempool } from '../../../runtime/mempool/input-queue';
 import { describe, expect, test } from 'bun:test';
 
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey, signAccountFrame } from '../../../account/crypto';
@@ -21,6 +24,7 @@ import { canonicalJEventRangeHash, EMPTY_J_HISTORY_ROOT } from '../../../jurisdi
 import {
   assertFrameJPrefix,
   buildJPrefixCertificate,
+  buildCertifiedJPrefixTx,
   buildLocalJPrefixAttestation,
   buildPendingBaseJPrefixAttestation,
   buildPendingJPrefixAttestation,
@@ -261,7 +265,6 @@ describe('validator J-prefix consensus', () => {
       eventHistoryRoot: EMPTY_J_HISTORY_ROOT,
       rangeHash: canonicalJEventRangeHash(jurisdictionRef, []),
       blocks: [],
-      headers: [],
     });
     const signature = signAccountFrame(env, validatorId, computeJPrefixAttestationDigest(state, vote));
     const frame = {
@@ -630,6 +633,82 @@ describe('validator J-prefix consensus', () => {
     const certificate = buildJPrefixCertificate(baseState, heads);
     expect(certificate).not.toBeNull();
     expect(verifyJPrefixCertificate(proposerEnv, baseState, certificate!).selected.scannedThroughHeight).toBe(12);
+  });
+
+  test('skewed sparse votes advance without an offline signer and a third device can verify an interior tip', async () => {
+    const env = createEmptyEnv('sparse-multisig');
+    const ids = ['leader', 'second', 'offline'].map(label => installOwnKey(env, label));
+    entityId = generateLazyEntityId(ids.map((name, i) => ({ name, weight: i === 2 ? 1 : 2 })), 4n);
+    const state = makeState(ids);
+    state.config.threshold = 4n;
+    state.config.shares = Object.fromEntries(ids.map((id, i) => [id, i === 2 ? 1n : 2n]));
+    const replica = (signerId: string, scannedThroughHeight: number, checkpoints: number[]): EntityReplica => ({
+      entityId, signerId, state, mempool: [], isProposer: signerId === ids[0],
+      jHistory: recordValidatorJHistory(undefined, {
+        jurisdictionRef, coveredFrom: 11, scannedThroughHeight, tipBlockHash: blockHash(scannedThroughHeight),
+        headers: checkpoints.map(jHeight => ({ jHeight, jBlockHash: blockHash(jHeight) })),
+        blocks: [],
+      }, state),
+    });
+    const split = replica(ids[0]!, 995, []);
+    expect(buildLocalJPrefixAttestation(env, split)).toBeNull();
+    const watcher = createTestJReplica({
+      name: 'JPrefixTestnet', chainId: 31337,
+      contracts: {
+        depository: depositoryAddress, entityProvider: `0x${'97'.repeat(20)}`,
+        account: `0x${'98'.repeat(20)}`, deltaTransformer: `0x${'99'.repeat(20)}`,
+      },
+    });
+    env.state.eReplicas.set(`${entityId}:${split.signerId}`, split);
+    const refill = () => refillSigningBoundaries(env, watcher, {
+      readBlockHeaders: async heights => heights.map(jHeight => ({ jHeight, jBlockHash: blockHash(jHeight) })),
+    }, () => false);
+    // A pending single -> multi handover needs anchors before switching authority.
+    split.state = makeState([split.signerId]);
+    split.state.config.threshold = 1n;
+    expect(await refill()).toBe(false);
+    split.mempool.push({ type: 'boardHandover', data: { board: state.config } });
+    expect(await refill()).toBe(true);
+    const points = requireRuntimeMempool(env).runtimeTxs;
+    expect(points).toHaveLength(2);
+    for (const tx of points) {
+      if (tx.type !== 'observeJRange') throw new Error('unexpected refill');
+      split.jHistory = recordValidatorJHistory(split.jHistory, tx.data, state);
+    }
+    expect(split.jHistory!.contiguousThroughHeight).toBe(995);
+    expect(await refill()).toBe(false);
+    split.state = state;
+    split.mempool = [];
+    const refilled = split.jHistory!;
+    const ready = buildLocalJPrefixAttestation(env, split, refilled)!;
+    const across = buildLocalJPrefixAttestation(env, replica(ids[1]!, 1002, [11, 1000]))!;
+    const common = buildJPrefixCertificate(state, new Map([[ids[0]!, ready], [ids[1]!, across]]))!;
+    expect(common.selected.scannedThroughHeight).toBe(11);
+    const frozen = mergeJPrefixAttestations(env, state, undefined, common.attestations);
+    const restored = restoreJPrefixRound(env, state, structuredClone(frozen));
+    expect(restored?.attestations.get(ids[0]!)).toEqual(ready);
+    const obsolete = { ...ready, headers: [] };
+    expect(() => mergeJPrefixAttestations(env, state, undefined, new Map([[ids[0]!, obsolete]])))
+      .toThrow('J_PREFIX_OBSOLETE_HEADERS');
+    const proposer = replica(ids[0]!, 2_000_000, [11, 110]);
+    const second = replica(ids[1]!, 900, [11, 110]);
+    const votes = new Map([proposer, second].map(member =>
+      [member.signerId, buildLocalJPrefixAttestation(env, member)!] as const));
+    expect(votes.get(ids[0]!)).not.toHaveProperty('headers');
+    const certificate = buildJPrefixCertificate(state, votes)!;
+    expect(certificate.selected.scannedThroughHeight).toBe(110);
+    const third = replica(ids[2]!, 777, [11]);
+    const tx = buildCertifiedJPrefixTx(env, third, certificate, ids[0]!);
+    expect(tx.data.tipBlockHash).toBe(blockHash(110));
+    expect(third.jHistory!.blockHashes.has(110)).toBe(false);
+    third.jHistory!.blockHashes.set(110, blockHash(111));
+    expect(() => buildCertifiedJPrefixTx(env, third, certificate, ids[0]!)).toThrow('J_PREFIX_LOCAL_PREFIX_MISMATCH');
+    third.jHistory!.blockHashes.delete(110);
+    third.jHistory!.contiguousThroughHeight = state.lastFinalizedJHeight;
+    expect(() => buildCertifiedJPrefixTx(env, third, certificate, ids[0]!)).toThrow('J_PREFIX_LOCAL_HISTORY_BEHIND');
+    const tampered = structuredClone(certificate);
+    tampered.attestations.get(ids[0]!)!.heartbeatHash = blockHash(111);
+    expect(() => verifyJPrefixCertificate(env, state, tampered)).toThrow();
   });
 
   test('one validator\'s fabricated far tip never makes selection scan every height above the quorum', () => {

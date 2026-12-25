@@ -221,19 +221,15 @@ export const BLOCKCHAIN = {
   // chain failover and therefore may stay deliberately cold.
   J_WATCHER_POLL_INTERVAL_MS: 5_000,
 
-  /** Amortize the per-page head/authority/frontier/registry RPC round trips.
-   * Cold public import spent 19.17s in 382 control requests on one chain with
-   * 1023-block pages. A page is not a transport batch: including its anchor,
-   * 8191 blocks use eight waves of eight bounded 128-call batches per pass.
-   * Both complete header observations, receipt authentication and the durable
-   * admission fence remain mandatory; RPC/mempool pressure still halves pages.
+  /** EVM queries the log index per page, then fences its endpoints, event
+   * heights and any shared signing checkpoints. RPC pressure halves pages.
    * Native TRON reads every block's receipts and already fans out scalar RPCs;
    * retain its smaller window and sequential header chunks.
    */
   J_WATCHER_MAX_BLOCKS_PER_POLL: 8191,
   J_WATCHER_TRON_MAX_BLOCKS_PER_POLL: 255,
 
-  /** Header-only authenticated scan progress commits its own Runtime frame at
+  /** Empty scan progress commits its own Runtime frame at
    * most once per this many blocks past the replica's recorded contiguous scan.
    * Between checkpoints it rides the next Runtime frame with an Entity input
    * for that replica (runtime/mempool/j-scan-carry.ts).

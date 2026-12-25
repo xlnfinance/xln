@@ -119,6 +119,7 @@ export function buildJHistoryRangeRuntimeInput(
   chainId?: number,
   scope: JHistoryRangeScope = 'watcher',
   emptyRpcRange?: EmptyRpcRange,
+  coveredFrom?: number,
 ): JHistoryRangeRuntimeInput | null {
   if (!Number.isSafeInteger(scannedThroughHeight) || scannedThroughHeight <= 0) {
     throw new Error(`J_HISTORY_RANGE_INVALID_SCANNED_HEIGHT:${String(scannedThroughHeight)}`);
@@ -158,6 +159,11 @@ export function buildJHistoryRangeRuntimeInput(
     const baseHeight = Number(replica.state.lastFinalizedJHeight || 0);
     const observations = observationsByReplica.get(key) || [];
     if (scannedThroughHeight <= baseHeight) continue;
+    // Replaying another seat's earlier empty page must not replace a longer
+    // live carry. Semantic observations still go through overlap validation.
+    const prior = env.infrastructure?.carriedJScanTips?.get(replicaKey)?.data;
+    if (!observations.length && coveredFrom !== undefined && prior?.coveredFrom !== undefined &&
+        prior.coveredFrom <= coveredFrom && prior.scannedThroughHeight > scannedThroughHeight) continue;
     // Measure from the last recorded scan, not Entity finality: an idle Entity
     // never advances finality, so the latter would checkpoint every poll after 100.
     const lastRecordedScan = Math.max(baseHeight, replica.jHistory?.contiguousThroughHeight ?? baseHeight);
@@ -178,6 +184,7 @@ export function buildJHistoryRangeRuntimeInput(
       jurisdictionRef,
       scannedThroughHeight,
       tipBlockHash: String(tipBlockHash).toLowerCase(),
+      ...(coveredFrom !== undefined ? { coveredFrom } : {}),
       ...(headers.length > 0 ? { headers } : {}),
       blocks: [],
       ...(emptyRpcRange && emptyRpcRange.from > baseHeight && !observations.length
@@ -261,6 +268,7 @@ export function enqueueJHistoryRange(
   headers: Array<{ jHeight: number; jBlockHash: string }> = [],
   chainId?: number,
   emptyRpcRange?: EmptyRpcRange,
+  coveredFrom?: number,
 ): JHistoryRangeReplicaKeys {
   // This is the final common boundary for both RPC and BrowserVM watchers.
   // Outer poll cancellation checks reduce wasted I/O, but only this guard can
@@ -281,6 +289,7 @@ export function enqueueJHistoryRange(
     chainId,
     'watcher',
     emptyRpcRange,
+    coveredFrom,
   );
   const observedInput = combineRuntimeInputs(newlyObservedInputs);
   const input = observedInput
