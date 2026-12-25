@@ -115,6 +115,7 @@ import { isSingleSignerBoard } from '../config-validation';
 import { admitOrderbookOfferForMatching } from '../account/orderbook-admission';
 import { applyCrossJurisdictionOrderbookFill } from '../../tx/handlers/cross-j/fill';
 import {
+  findCounterpartyBoardActivationConflict,
   findCounterpartyCreditPolicyConflict,
   isSelfBoardAuthorityTransitionFrame,
 } from '../proposal/policy';
@@ -1435,6 +1436,9 @@ export const getEntityFrameShapeError = (
   getScheduledWakeFrameOrderError(entityTxs) ??
   (entityTxs.some(entityTxContainsCrossJSetup) && entityTxs.some(entityTxContainsAccountTransition)
     ? 'CROSS_J_SETUP_ACCOUNT_TRANSITION_MIXED'
+    : null) ??
+  (findCounterpartyBoardActivationConflict(entityState.entityId, entityTxs)
+    ? 'COUNTERPARTY_BOARD_ACTIVATION_ACCOUNT_INPUT_MIXED'
     : null) ??
   (findCounterpartyCreditPolicyConflict(entityState, entityTxs)
     ? 'COUNTERPARTY_CREDIT_POLICY_ACCOUNT_INPUT_MIXED'
