@@ -213,7 +213,11 @@ const verifyEncryptedBundleShape = (appointment: TowerAppointmentV1): void => {
 /** Present only when this tower sweeps: it refuses appointments it could never act on. */
 type TowerActionRpcPolicy = (rpcUrl: string) => void;
 
-const verifyLastResortWatch = (watch: unknown, assertActionRpcUrl: TowerActionRpcPolicy | undefined): void => {
+const verifyLastResortWatch = (
+  watch: unknown,
+  assertActionRpcUrl: TowerActionRpcPolicy | undefined,
+  requireDepositoryAllowlist = false,
+): void => {
   if (!watch || typeof watch !== 'object') {
     throw new Error('TOWER_LAST_RESORT_PAYLOAD_WATCH_MISSING');
   }
@@ -228,7 +232,12 @@ const verifyLastResortWatch = (watch: unknown, assertActionRpcUrl: TowerActionRp
   if (!ethers.isAddress(String(candidate['depositoryAddress'] || ''))) {
     throw new Error('TOWER_LAST_RESORT_PAYLOAD_WATCH_DEPOSITORY_INVALID');
   }
-  assertWatchtowerDepositoryAllowed(Number(candidate['chainId']), String(candidate['depositoryAddress']));
+  assertWatchtowerDepositoryAllowed(
+    Number(candidate['chainId']),
+    String(candidate['depositoryAddress']),
+    undefined,
+    requireDepositoryAllowlist,
+  );
   normalizeBytes32(candidate['watchedEntityId'], 'LAST_RESORT_PAYLOAD_WATCH_ENTITY');
   normalizeBytes32(candidate['counterentity'], 'LAST_RESORT_PAYLOAD_WATCH_COUNTERENTITY');
 };
@@ -236,6 +245,7 @@ const verifyLastResortWatch = (watch: unknown, assertActionRpcUrl: TowerActionRp
 const verifyLastResortPayload = (
   lastResortPayload: TowerAppointmentV1['lastResortPayload'],
   assertActionRpcUrl: TowerActionRpcPolicy | undefined,
+  requireDepositoryAllowlist = false,
 ): void => {
   if (!lastResortPayload) {
     throw new Error('TOWER_LAST_RESORT_PAYLOAD_MISSING');
@@ -246,7 +256,7 @@ const verifyLastResortPayload = (
   if (lastResortPayload.responseMode !== 'last_resort') {
     throw new Error('TOWER_LAST_RESORT_PAYLOAD_RESPONSE_MODE_UNSUPPORTED');
   }
-  verifyLastResortWatch(lastResortPayload.watch, assertActionRpcUrl);
+  verifyLastResortWatch(lastResortPayload.watch, assertActionRpcUrl, requireDepositoryAllowlist);
   const triggerHint = String(lastResortPayload.triggerHint || '').trim();
   if (!triggerHint || triggerHint.length > 256) {
     throw new Error('TOWER_LAST_RESORT_PAYLOAD_TRIGGER_HINT_INVALID');
@@ -285,7 +295,7 @@ const verifyTowerAppointment = (
     throw new Error('TOWER_BACKUP_LAST_RESORT_PAYLOAD_FORBIDDEN');
   }
   if (towerMode === 'delayed_last_resort') {
-    verifyLastResortPayload(appointment.lastResortPayload, assertActionRpcUrl);
+    verifyLastResortPayload(appointment.lastResortPayload, assertActionRpcUrl, requireDepositoryAllowlist);
     if (appointment.replaces !== undefined) throw new Error('TOWER_LAST_RESORT_REPLACES_FORBIDDEN');
   }
   // A backup that does not say which copy it replaces could cover a better one.
@@ -339,6 +349,7 @@ export const handleTowerAppointment = async (
   req: Request,
   store: WatchtowerStore,
   assertActionRpcUrl?: TowerActionRpcPolicy,
+  requireDepositoryAllowlist = false,
 ): Promise<Response> => {
   try {
     // The HTTP envelope must be able to carry any bundle that the configured
@@ -348,10 +359,10 @@ export const handleTowerAppointment = async (
     if (Array.isArray(body) && body.length !== 2) throw new Error('TOWER_ARCHIVE_PAIR_INVALID');
     const receipt = Array.isArray(body)
       ? await store.upsertRecoveryArchive([
-          verifyTowerAppointment(body[0], assertActionRpcUrl),
-          verifyTowerAppointment(body[1], assertActionRpcUrl),
+          verifyTowerAppointment(body[0], assertActionRpcUrl, requireDepositoryAllowlist),
+          verifyTowerAppointment(body[1], assertActionRpcUrl, requireDepositoryAllowlist),
         ])
-      : await store.upsertAppointment(verifyTowerAppointment(body, assertActionRpcUrl));
+      : await store.upsertAppointment(verifyTowerAppointment(body, assertActionRpcUrl, requireDepositoryAllowlist));
     return new Response(serializeTaggedJson({ ok: true, receipt }), {
       headers: { 'content-type': 'application/json' },
     });

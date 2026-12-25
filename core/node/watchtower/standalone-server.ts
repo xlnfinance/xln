@@ -171,6 +171,9 @@ const startLastResortSweep = (
   }
   // Fail at startup, not at the first dispute, on a malformed trusted TVM chain list.
   parseWatchtowerTronChainIds(process.env['XLN_WATCHTOWER_TRON_CHAIN_IDS']);
+  const bindHost = options.host || '0.0.0.0';
+  const localOperatorHost = bindHost === '127.0.0.1' || bindHost === 'localhost' || bindHost === '::1';
+  const requireDepositoryAllowlist = options.enableLastResortAgent === true && !localOperatorHost;
   return startIntervalSweep({
     intervalMs,
     resolveDelayMs: async () => {
@@ -191,6 +194,7 @@ const startLastResortSweep = (
     run: async () => {
       const result = await runWatchtowerSweep(store, {
         towerPrivateKey,
+        requireDepositoryAllowlist,
         ...(options.allowedRpcUrls ? { allowedRpcUrls: options.allowedRpcUrls } : {}),
       });
       return {
@@ -322,10 +326,18 @@ const handlePublicTowerRoute = async (
   if (isWriteRoute && !context.writeRateLimiter.allow(clientIp)) return rateLimitedResponse();
   if (pathname === '/api/tower/appointment' && request.method === 'PUT') {
     const { enableLastResortAgent, allowedRpcUrls } = context.options;
+    const bindHost = context.options.host || '0.0.0.0';
+    const localHost = bindHost === '127.0.0.1' || bindHost === 'localhost' || bindHost === '::1';
+    const requireAllowlist = enableLastResortAgent === true && !localHost;
     // A sweeping tower refuses an RPC it would refuse on every later sweep.
-    const response = await handleTowerAppointment(request, store, enableLastResortAgent === true
-      ? rpcUrl => { assertWatchtowerRpcUrlAllowed(rpcUrl, allowedRpcUrls); }
-      : undefined);
+    const response = await handleTowerAppointment(
+      request,
+      store,
+      enableLastResortAgent === true
+        ? rpcUrl => { assertWatchtowerRpcUrlAllowed(rpcUrl, allowedRpcUrls); }
+        : undefined,
+      requireAllowlist,
+    );
     if (response.ok) context.scheduler.rearm();
     return withCors(response);
   }

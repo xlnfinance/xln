@@ -383,6 +383,7 @@ type WatchtowerSweepOptions = {
   towerPrivateKey?: string;
   allowedRpcUrls?: string[];
   allowedDepositories?: Readonly<Record<number, string>>;
+  requireDepositoryAllowlist?: boolean;
   tronChainIds?: readonly number[];
   tronFullHost?: string;
   tronSolidityHost?: string;
@@ -955,6 +956,7 @@ type WatchtowerSweepContext = {
   customContractFactory: boolean;
   allowedRpcUrls?: string[];
   allowedDepositories?: Readonly<Record<number, string>>;
+  requireDepositoryAllowlist?: boolean;
   providerFactory: SweepProviderFactory;
   contractFactory: SweepContractFactory;
   signsForTron: (chainId: number) => boolean;
@@ -1735,7 +1737,12 @@ const processLastResortAppointment = async (
   const rpcUrl = context.customProviderFactory
     ? watch.rpcUrl
     : assertWatchtowerRpcUrlAllowed(watch.rpcUrl, context.allowedRpcUrls);
-  assertWatchtowerDepositoryAllowed(watch.chainId, watch.depositoryAddress, context.allowedDepositories);
+  assertWatchtowerDepositoryAllowed(
+    watch.chainId,
+    watch.depositoryAddress,
+    context.allowedDepositories,
+    context.requireDepositoryAllowlist === true,
+  );
   const provider = context.providerFactory(rpcUrl, watch.chainId);
   const depository = await context.contractFactory(watch, context.towerWallet, provider);
   const acctKey = computeAccountKey(watch.watchedEntityId, watch.counterentity);
@@ -1867,6 +1874,7 @@ export const runWatchtowerSweep = async (
     customProviderFactory: Boolean(customProviderFactory),
     ...(options?.allowedRpcUrls ? { allowedRpcUrls: options.allowedRpcUrls } : {}),
     ...(options?.allowedDepositories ? { allowedDepositories: options.allowedDepositories } : {}),
+    ...(options?.requireDepositoryAllowlist !== undefined ? { requireDepositoryAllowlist: options.requireDepositoryAllowlist } : {}),
     providerFactory,
     contractFactory,
     customContractFactory: options?.contractFactory !== undefined,
