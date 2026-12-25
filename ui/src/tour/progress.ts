@@ -35,10 +35,9 @@ export const useTour = create<{ wallets: Record<string, Progress>; kept: number 
 
 /** The wallet that the person has forgotten here to bring it back. Its place in the tutorial must outlive it. */
 const awayVault = (wallets: Record<string, Progress>, { activeVaultId, vaults }: Pick<ReturnType<typeof useApp.getState>, 'activeVaultId' | 'vaults'>): string | null =>
-  activeVaultId ? null : Object.keys(wallets).find(id => {
-    const { active, note, places } = wallets[id]!;
-    return active && note && ['wipe', 'restore'].includes(places.basic?.step ?? '') && !vaults.some(vault => vault.id === id);
-  }) ?? null;
+  activeVaultId ? null : Object.entries(wallets).find(([id, entry]) =>
+    entry.active && entry.note && ['wipe', 'restore'].includes(entry.places.basic?.step ?? '') && !vaults.some(vault => vault.id === id),
+  )?.[0] ?? null;
 export function useAwayVault(): string | null {
   const activeVaultId = useApp(s => s.activeVaultId);
   const vaults = useApp(s => s.vaults);

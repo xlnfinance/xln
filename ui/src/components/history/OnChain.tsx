@@ -12,7 +12,7 @@ import { batchItems, heldBatch } from '../PendingBatch';
 import { ActivityRow } from './ActivityRow';
 import { HistoryError } from './HistoryError';
 
-const TYPES = KINDS.find(kind => kind.id === 'onchain')!.types;
+const TYPES = KINDS.find(kind => kind.id === 'onchain')?.types ?? [];
 
 /** The signed J-batch that the network has not carried out. Its fate stands in the state of the Entity, not in the history. */
 export function sentRow(wallet: WalletView, failure: JGasCheck['failure'] | undefined): BatchRow | null {

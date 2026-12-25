@@ -245,13 +245,16 @@ function useFollow(target: string, bubble: RefObject<HTMLElement | null>, light:
     const last = spotted.current;
     const known = `${Math.round(size.height)} ${view.width} ${view.height}`;
     // The search for a free spot reads the whole page, so a resting bubble keeps its spot for a moment.
-    if (phone || !at || !last || node !== shown.current || last.size !== known || performance.now() - last.at > TICK_MS) {
-      const free = at && node && !phone ? placeFree(at, takenBy(node), size, view, last?.free ? last.placed : null) : null;
-      const page = node?.closest('.card, form') ? node.closest('.screen')?.getBoundingClientRect() : undefined;
-      spotted.current = { at: performance.now(), size: known, free: free !== null, placed: free ?? ((at && page && !phone && placeOverMenu(at, page, size, view)) || placeBubble(at, size, view)) };
-    }
+    const nextSpot = phone || !at || !last || node !== shown.current || last.size !== known || performance.now() - last.at > TICK_MS
+      ? (() => {
+        const free = at && node && !phone ? placeFree(at, takenBy(node), size, view, last?.free ? last.placed : null) : null;
+        const page = node?.closest('.card, form') ? node.closest('.screen')?.getBoundingClientRect() : undefined;
+        return { at: performance.now(), size: known, free: free !== null, placed: free ?? ((at && page && !phone && placeOverMenu(at, page, size, view)) || placeBubble(at, size, view)) };
+      })()
+      : last;
+    spotted.current = nextSpot;
     shown.current = node;
-    const { placed } = spotted.current!;
+    const { placed } = nextSpot;
     write(box, { left: placed.left, top: placed.top, 'max-height': placed.maxHeight, width: placed.width ?? size.width });
     // A tall card runs on under the bars of a phone, and the light must not make the bars look like a part of it.
     const bars = node?.closest('.tabbar, .ledger-mast') || !phone ? { top: -Infinity, bottom: Infinity } : { top: view.top, bottom: view.top + view.height };

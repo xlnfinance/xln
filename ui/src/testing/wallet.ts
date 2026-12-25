@@ -2,10 +2,10 @@ import type { WalletView } from '../runtime/views';
 import { usdReferenceTokens } from './account';
 
 export const owner = `0x${'a'.repeat(64)}`;
-export const frame = (entityId = owner, reserves = new Map<number, bigint>()) =>
+export const frame = (entityId = owner, reserves = new Map<number, bigint>()): NonNullable<WalletView['frame']> =>
   ({
     activeEntity: { core: { entityId, height: 2, reserves, config: { validators: ['signer'], jurisdiction: { usdReferenceTokens } } } },
-  }) as unknown as NonNullable<WalletView['frame']>;
+  }) as never;
 export const wallet = (changes: Partial<WalletView> = {}): WalletView => ({
   frame: frame(),
   entityId: owner,
