@@ -1,7 +1,7 @@
 import { safeStringify } from '../serialization';
 import { encodeBinaryPayload } from '../serialization/binary-codec';
 import { keccakBytesHash } from '../crypto/keccak-text';
-import { RecencyMemo } from '../../support/collections/recency-memo';
+import { MEMO_GENERATION_BYTES, RecencyMemo } from '../../support/collections/recency-memo';
 
 export type FingerprintableTx = {
   type: string;
@@ -12,7 +12,7 @@ export type FingerprintableTx = {
 // window selection and again on removal. Queued tx objects are immutable,
 // except settlement transitions, whose disputeHanko Hankos are attached in place by
 // the Entity witness pass; those always re-render.
-const fingerprintMemos = new RecencyMemo<FingerprintableTx, string>(16_384);
+const fingerprintMemos = new RecencyMemo<FingerprintableTx, string>(16_384, MEMO_GENERATION_BYTES);
 
 export const txFingerprint = (tx: FingerprintableTx): string => {
   if (tx.type === 'settle_transition') return txFingerprintUncached(tx);
@@ -44,21 +44,13 @@ type CompactAccountInput = {
 const hankoKey = (disputeHanko: { hash: string; hanko?: string } | undefined): string =>
   disputeHanko ? `${disputeHanko.hash}:${disputeHanko.hanko ?? ''}` : '';
 
-const accountInputBodyDigests = new RecencyMemo<object, string>(16_384);
-
 /**
- * Content digest of one complete tx body (canonical binary form), computed
- * once per queued object. Peer-claimed hashes and Hankos are not an
+ * Content digest of one complete tx body (canonical binary form). Peer-claimed hashes and Hankos are not an
  * identity before body validation: two envelopes claiming one `stateHash`
  * over different txs must never share a mempool key.
  */
-const accountInputBodyDigest = (input: object): string => {
-  const hit = accountInputBodyDigests.get(input);
-  if (hit !== undefined) return hit;
-  const digest = keccakBytesHash(encodeBinaryPayload(input, { omitSymbolKeys: true }));
-  accountInputBodyDigests.set(input, digest);
-  return digest;
-};
+const accountInputBodyDigest = (input: object): string =>
+  keccakBytesHash(encodeBinaryPayload(input, { omitSymbolKeys: true }));
 
 /**
  * A Hub mempool is mostly Account inputs. The key carries the routing scalars

@@ -19,7 +19,7 @@ import { LIMITS } from '../../config/constants';
 import { assertNoConsensusVisibleHtlcPaymentSecrets } from '../../protocol/htlc/consensus-secret-guard';
 import { readEntityFrameEvents } from '../frame-events';
 import { assertEntityFrameEventByteBudget } from './frame/events';
-import { RecencyMemo } from '../../support/collections/recency-memo';
+import { MEMO_GENERATION_BYTES, RecencyMemo } from '../../support/collections/recency-memo';
 
 // Txs may fill only half of the wire frame: the frame also carries events, the
 // entity infra context and the J-prefix certificate, and a Hub frame that
@@ -150,7 +150,7 @@ const canonicalTxsByFrameTxs = new RecencyMemo<EntityTx[], CanonicalFrameTxs>(64
 // the same tx objects; the per-tx bytes are what is expensive to produce.
 // Hanko witness attachment replaces `tx.data` in place after commit
 // (hanko-witness.ts); the memo is valid only for the exact body it encoded.
-const canonicalTxBytes = new RecencyMemo<EntityTx, { data: unknown; bytes: Uint8Array }>(65_536);
+const canonicalTxBytes = new RecencyMemo<EntityTx, { data: unknown; bytes: Uint8Array }>(65_536, MEMO_GENERATION_BYTES);
 const encodeCanonicalFrameTx = (tx: EntityTx): Uint8Array => {
   const hit = canonicalTxBytes.get(tx);
   if (hit && hit.data === tx.data) return hit.bytes;

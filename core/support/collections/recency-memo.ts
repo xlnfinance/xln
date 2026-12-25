@@ -1,4 +1,20 @@
 /**
+ * The most that one generation of a memo with a byte limit takes. The two generations of a memo, in the main thread and
+ * in 8 Account workers, then stay within 256 MiB.
+ */
+export const MEMO_GENERATION_BYTES = 14 * 1024 * 1024;
+
+/** Memory of a plain value: text and bytes by their length, everything else by a flat estimate. */
+const heapBytes = (value: unknown): number => {
+  if (typeof value === 'string') return value.length;
+  if (value === null || typeof value !== 'object') return 16;
+  if (ArrayBuffer.isView(value)) return 64 + value.byteLength;
+  let bytes = 64;
+  for (const part of Object.values(value)) bytes += 32 + heapBytes(part);
+  return bytes;
+};
+
+/**
  * Identity memo with recency-bounded retention.
  *
  * Weak collections are prohibited (docs/wal.md §14), and a flat `Map`
@@ -8,17 +24,23 @@
  * stale one is dropped wholesale. An entry therefore survives only while it
  * is touched at least once per `generationSize` insertions, so objects that
  * left the live state are released within two generations.
+ *
+ * A peer chooses how large a transaction or a Hanko is, so a memo of those also limits the bytes of a generation. Its
+ * entries must be plain data without cycles.
  */
 export class RecencyMemo<K, V> {
   #fresh = new Map<K, V>();
   #stale = new Map<K, V>();
+  #freshBytes = 0;
   readonly #generationSize: number;
+  readonly #generationBytes: number;
 
-  constructor(generationSize: number) {
+  constructor(generationSize: number, generationBytes = Infinity) {
     if (!Number.isSafeInteger(generationSize) || generationSize <= 0) {
       throw new Error(`RECENCY_MEMO_GENERATION_INVALID:${String(generationSize)}`);
     }
     this.#generationSize = generationSize;
+    this.#generationBytes = generationBytes;
   }
 
   get(key: K): V | undefined {
@@ -36,10 +58,14 @@ export class RecencyMemo<K, V> {
   }
 
   set(key: K, value: V): V {
-    if (!this.#fresh.has(key) && this.#fresh.size >= this.#generationSize) {
+    const bytes = this.#generationBytes === Infinity ? 0 : heapBytes(key) + heapBytes(value);
+    const full = this.#fresh.size >= this.#generationSize || this.#freshBytes + bytes > this.#generationBytes;
+    if (full && !this.#fresh.has(key)) {
       this.#stale = this.#fresh;
       this.#fresh = new Map();
+      this.#freshBytes = 0;
     }
+    this.#freshBytes += bytes;
     this.#fresh.set(key, value);
     return value;
   }

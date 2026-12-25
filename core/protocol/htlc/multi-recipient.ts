@@ -4,7 +4,7 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { hkdf } from '@noble/hashes/hkdf.js';
 import { decodeBase64Bytes, encodeBase64Bytes } from '../serialization/base64';
 import { MAX_HTLC_BINARY_LAYER_BYTES } from './codec/binary';
-import { RecencyMemo } from '../../support/collections/recency-memo';
+import { MEMO_GENERATION_BYTES, RecencyMemo } from '../../support/collections/recency-memo';
 import { computeIntegrityDigest } from '../../support/bytes/integrity-checksum';
 import { countOp } from '../../support/performance/op-counters';
 import { FailureDispositionError } from '../errors/failure-taxonomy';
@@ -198,7 +198,7 @@ export const encryptOpaqueHtlcBytes = (
  */
 // Generation ≈ a few Hub frames of inbound layers; a flat map that cleared at
 // a fixed size dropped the layers the pool had just primed for this frame.
-const decryptedLayerMemo = new RecencyMemo<string, Uint8Array>(16_384);
+const decryptedLayerMemo = new RecencyMemo<string, Uint8Array>(16_384, MEMO_GENERATION_BYTES);
 
 const decryptedLayerMemoKey = (ciphertext: OpaqueHtlcCiphertext, entityPublicKey: string, contextHash: string): string =>
   `${ciphertext.ciphertext}|${entityPublicKey}|${contextHash}`;

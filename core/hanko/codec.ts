@@ -20,7 +20,7 @@ import {
   ECDSA_RECOVER_RESULT_BYTES,
   recoverAddressesBatch,
 } from '../protocol/crypto/crypto-pool';
-import { RecencyMemo } from '../support/collections/recency-memo';
+import { MEMO_GENERATION_BYTES, RecencyMemo } from '../support/collections/recency-memo';
 import { countOp } from '../support/performance/op-counters';
 
 // Wire type: tuple(bytes32[],bytes,tuple(bytes32,uint256[],uint256[],uint256,uint32,uint32,uint32)[],bytes[])
@@ -32,7 +32,7 @@ import { countOp } from '../support/performance/op-counters';
 // their ACK echoes. A 2048-entry clear-all cache repeatedly discarded the
 // same signatures mid-wave and paid secp recovery again. Keep a bounded
 // rolling working set large enough for several concurrent waves.
-const decodedEnvelopes = new RecencyMemo<string, HankoEnvelope>(8_192);
+const decodedEnvelopes = new RecencyMemo<string, HankoEnvelope>(8_192, MEMO_GENERATION_BYTES);
 const recoveredSignatures = new RecencyMemo<string, readonly HankoRecoveredSignature[]>(8_192);
 
 const freezeClaim = (claim: HankoWireClaim): HankoWireClaim => {
