@@ -44,10 +44,14 @@ async function copy(text: string, label: string): Promise<boolean> {
 function PaidNotice({ meta }: { meta: Meta }) {
 	const incoming = useRequestedPayment(s => s.incoming);
 	if (!incoming) return null;
+	const receivedTokenId = Number(incoming.data['tokenId']);
+	const receivedMeta = Number.isInteger(receivedTokenId) && receivedTokenId > 0
+		? getTokenMeta(receivedTokenId)
+		: meta;
 	return (
 		<div className="receive-paid fade-in" role="status" data-testid="receive-paid">
 			<Icon name="check" size={18} />
-			<b className="num">Paid {formatMoney(BigInt(String(incoming.data['amount'])), meta.decimals)} {meta.symbol}</b>
+			<b className="num">Paid {formatMoney(BigInt(String(incoming.data['amount'])), receivedMeta.decimals)} {receivedMeta.symbol}</b>
 			<button type="button" className="btn quiet" onClick={() => useReceipts.getState().open(incoming)} data-testid="receive-receipt">
 				View receipt
 			</button>

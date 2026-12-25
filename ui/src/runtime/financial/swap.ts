@@ -219,7 +219,7 @@ async function submitCrossIntent(adapter: RuntimeAdapter, route: CrossJurisdicti
 }
 
 /** The Runtime in this page only queues a command, and a queue is lost with the page. A remote node answers after its own save. */
-async function sendUntilSaved(input: RuntimeInput): Promise<void> {
+async function sendUntilSaved(input: RuntimeInput, expectedAdapter: RuntimeAdapter): Promise<void> {
 	const env = getEmbeddedEnv();
 	const xln = await getXLN();
 	let saved = env === null;
@@ -227,7 +227,7 @@ async function sendUntilSaved(input: RuntimeInput): Promise<void> {
 		saved ||= xln.runtimeFrameContainsSubmittedInput(frame.runtimeInput, input);
 	});
 	try {
-		await sendRuntimeInput(input);
+		await sendRuntimeInput(input, { expectedAdapter });
 		await waitFor(() => saved, 'swap order saved');
 	} finally {
 		stop?.();
@@ -236,12 +236,12 @@ async function sendUntilSaved(input: RuntimeInput): Promise<void> {
 
 export async function submitSwapPlan(plan: SwapCommandPlan): Promise<void> {
 	return withPerfWatchdog(`swap_${plan.mode}`, async mark => {
+		const adapter = requireAdapter();
 		if (plan.mode === 'same') {
 			mark('sendSameJ');
-			await sendUntilSaved(plan.runtimeInput);
+			await sendUntilSaved(plan.runtimeInput, adapter);
 			return;
 		}
-		const adapter = requireAdapter();
 		const route = plan.crossJurisdictionIntent;
 		if (plan.targetSetupInput) {
 			mark('targetSetup');

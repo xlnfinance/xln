@@ -83,14 +83,19 @@ export function ClausesPanel({ account }: { account: AccountView }) {
 			{committedClauses.length > 0 ? (
 				<div className="card tight" style={{ marginBottom: 12 }} data-testid="clauses-active">
 					<h4 className="caps">Clauses in force ({committedClauses.length})</h4>
-					{committedClauses.map(({ id, value }) => (
-						<div key={id} className="kv">
-							<span className="k mono">{shortId(id, 10, 6)}</span>
-							<span className="v mono">
-								{'kind' in value ? `${value.kind} · ${formatMoney(value.principal, meta.decimals)} ${meta.symbol}` : shortId(value.transformerAddress, 8, 6)}
-							</span>
-						</div>
-					))}
+					{committedClauses.map(({ id, value }) => {
+						const rowMeta = 'tokenId' in value && typeof value.tokenId === 'number'
+							? getTokenMeta(value.tokenId)
+							: meta;
+						return (
+							<div key={id} className="kv">
+								<span className="k mono">{shortId(id, 10, 6)}</span>
+								<span className="v mono">
+									{'kind' in value ? `${value.kind} · ${formatMoney(value.principal, rowMeta.decimals)} ${rowMeta.symbol}` : shortId(value.transformerAddress, 8, 6)}
+								</span>
+							</div>
+						);
+					})}
 				</div>
 			) : null}
 

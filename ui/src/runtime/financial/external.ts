@@ -329,10 +329,15 @@ export function useExternalWalletSync(entityId: string, signerId: string, knownD
           );
         }
       } catch (error) {
-        if (!cancelled) {
-          setExternalWallet(null);
+        if (
+          !cancelled &&
+          startedAdapter !== null &&
+          getAdapter() === startedAdapter &&
+          normalize(useApp.getState().activeEntityId) === normalize(entityId)
+        ) {
+          // Preserve the last valid externalWallet & tokenCatalog across transient 3s RPC blips.
           setSnapshot({
-            scopeKey: '',
+            scopeKey,
             error: error instanceof Error ? error.message : String(error),
             sourceAdvance: walletSnapshotSourceAdvance(error),
           });
