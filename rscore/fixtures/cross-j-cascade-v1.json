@@ -3,7 +3,10 @@
   "cases": [
     { "name": "1129 cross-market pairs, one event each", "replicas": 2, "drains": 1129, "eventsPerDrain": 1, "stopsAtRound": null },
     { "name": "300 matched pairs, eight events each", "replicas": 2, "drains": 300, "eventsPerDrain": 8, "stopsAtRound": null },
-    { "name": "the longest cascade of one input", "replicas": 2, "drains": 1, "eventsPerDrain": 66, "stopsAtRound": null },
-    { "name": "a cycle", "replicas": 2, "drains": 1, "eventsPerDrain": 67, "stopsAtRound": 67 }
+    { "name": "one order takes the orders of 100 users", "replicas": 2, "drains": 1, "eventsPerDrain": 8, "stopsAtRound": null },
+    { "name": "one Account with 18 orders that all match", "replicas": 2, "drains": 53, "eventsPerDrain": 10, "stopsAtRound": null },
+    { "name": "one input cancels an order on each of 23 other networks", "replicas": 24, "drains": 1, "eventsPerDrain": 93, "stopsAtRound": null },
+    { "name": "the longest cascade of one input", "replicas": 2, "drains": 1, "eventsPerDrain": 128, "stopsAtRound": null },
+    { "name": "a cycle", "replicas": 2, "drains": 1, "eventsPerDrain": 129, "stopsAtRound": 129 }
   ]
 }

@@ -3,12 +3,16 @@ import { expect, test } from 'bun:test';
 import vector from '../../../../rscore/fixtures/cross-j-cascade-v1.json';
 import { createRuntimeEntityInputBatchContext, type RuntimeEntityInputApplyOptions } from '../../../runtime/admit/entity-input-contract';
 import { drainImmediateCrossJurisdictionOutputs } from '../../../runtime/admit/entity-input-output';
-import { setup } from '../../helpers/consensus/cross-j-openings';
+import { addReplica, makeState } from '../../helpers/cross-j';
+import { setup, sourceJ } from '../../helpers/consensus/cross-j-openings';
 
 // A cross-market pair is drained before the next one is read, and one frame holds the pairs of many users.
 test.each(vector.cases)('local events of one Runtime frame: $name', async ({ replicas, drains, eventsPerDrain, stopsAtRound }) => {
   const { hub: { env, source, target } } = setup(0);
-  expect(env.state.eReplicas.size).toBe(replicas);
+  while (env.state.eReplicas.size < replicas) {
+    const id = `0x${(0xa000 + env.state.eReplicas.size).toString(16).padStart(64, '0')}`;
+    addReplica(env, makeState(id, source.signer, sourceJ), source.signer);
+  }
   const context = createRuntimeEntityInputBatchContext([]);
   const frame = async () => {
     for (let drain = 0; drain < drains; drain += 1) {
