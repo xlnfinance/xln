@@ -329,12 +329,21 @@ test('materializeDeferredSettlementApprovals waits for staged ProofBody-mutating
       comment: 'cancel_request',
     },
   };
-  const makeProvider = () => ({
+  const makeProvider = (txsToStageInBooks: AccountTx[]) => ({
     mode: 'ts-worker' as const,
     async executeAccountInboundBatch() {
       return [];
     },
-    async executeEntityBooksBatch() {},
+    async executeEntityBooksBatch() {
+      const stage = env.accountAuthorityEntityStage!;
+      const enq = await stage.executeAccountInput({
+        account,
+        input: { kind: 'enqueue', txs: txsToStageInBooks },
+        timestamp: state.timestamp,
+        jHeight: 0,
+      });
+      expect(enq?.ok).toBe(true);
+    },
     async executeAccountOutboundBatch() {
       return { proposals: [], generatedAdmissions: [] };
     },
@@ -348,29 +357,10 @@ test('materializeDeferredSettlementApprovals waits for staged ProofBody-mutating
     {
       ownerEntityId: self,
       ownerSignerId: signer,
-      provider: makeProvider() as never,
+      provider: makeProvider([stagedSwapResolve]) as never,
       occurrence: { kind: 'runtime-input', inputIndex: 0 },
     } as never,
-    async () => {
-      const stage = env.accountAuthorityEntityStage!;
-      await stage.beginEntityAccountFrame({
-        ownerEntityId: self,
-        entityState: state,
-        entityContext: { timestamp: state.timestamp, finalizedJHeight: 0 },
-        entityHeight: state.height,
-        entityTxs: [],
-        accounts: state.accounts,
-        accountForWrite: (id: string) => state.accounts.get(id),
-      } as never);
-      const enq = await stage.executeAccountInput({
-        account,
-        input: { kind: 'enqueue', txs: [stagedSwapResolve] },
-        timestamp: state.timestamp,
-        jHeight: 0,
-      });
-      expect(enq?.ok).toBe(true);
-      return applyEntityFrameWithMaterializedTestInfraContext(env, state, [], 2_000);
-    },
+    () => applyEntityFrameWithMaterializedTestInfraContext(env, state, [], 2_000),
   );
   expect(deferredWithResolve.newState.deferredAccountProposals?.get(USER)).toBe(workspaceHash);
   expect(deferredWithResolve.newState.accounts.get(USER)?.mempool ?? []).toHaveLength(0);
@@ -387,28 +377,10 @@ test('materializeDeferredSettlementApprovals waits for staged ProofBody-mutating
     {
       ownerEntityId: self,
       ownerSignerId: signer,
-      provider: makeProvider() as never,
+      provider: makeProvider([creditTx]) as never,
       occurrence: { kind: 'runtime-input', inputIndex: 1 },
     } as never,
-    async () => {
-      const stage = env.accountAuthorityEntityStage!;
-      await stage.beginEntityAccountFrame({
-        ownerEntityId: self,
-        entityState: approved.newState,
-        entityContext: { timestamp: approved.newState.timestamp, finalizedJHeight: 0 },
-        entityHeight: approved.newState.height,
-        entityTxs: [],
-        accounts: approved.newState.accounts,
-        accountForWrite: (id: string) => approved.newState.accounts.get(id),
-      } as never);
-      await stage.executeAccountInput({
-        account: approved.newState.accounts.get(USER)!,
-        input: { kind: 'enqueue', txs: [creditTx] },
-        timestamp: approved.newState.timestamp,
-        jHeight: 0,
-      });
-      return applyEntityFrameWithMaterializedTestInfraContext(env, approved.newState, [], 2_001);
-    },
+    () => applyEntityFrameWithMaterializedTestInfraContext(env, approved.newState, [], 2_001),
   );
   expect(proceededWithMetadata.newState.deferredAccountProposals?.has(USER)).toBe(false);
 });
