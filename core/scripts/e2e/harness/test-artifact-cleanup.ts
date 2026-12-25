@@ -558,10 +558,27 @@ const PASSED_RUN_MARKER = '.passed';
 const isNamedByReport = (run: string): boolean =>
   spawnSync('git', ['grep', '-qF', '-e', basename(run), '--', ':/docs', ':/todo.md'], { cwd: dirname(run) }).status !== 1;
 
+type PassedRun = { path: string; release: string; passedAt: bigint };
+
+/** Null for a run without the mark, also when another process removes that run at this moment. */
+const readPassedRun = (path: string): PassedRun | null => {
+  const marker = join(path, PASSED_RUN_MARKER);
+  try {
+    return { path, release: readFileSync(marker, 'utf8'), passedAt: lstatSync(marker, { bigint: true }).mtimeNs };
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return null;
+    throw error;
+  }
+};
+
 /**
  * Marks `run` as passed and removes older passed runs beside it. The newest run of each of the newest `keep` releases
  * stays; runs that name no release count as one. A run without the mark failed or still works: its folder is the
  * evidence of that and never goes.
+ *
+ * Several processes may finish beside each other. Each needs a folder of its own, because the first mark releases the
+ * whole folder; and each removes only runs that passed before it, so that two of them never remove each other.
  */
 export const keepLastPassedRuns = (
   run: string,
@@ -571,14 +588,14 @@ export const keepLastPassedRuns = (
   const current = resolve(run);
   writeFileSync(join(current, PASSED_RUN_MARKER), release);
   if (shouldKeepArtifacts(argv, env)) return;
-  const passedAt = (path: string): bigint => lstatSync(join(path, PASSED_RUN_MARKER), { bigint: true }).mtimeNs;
+  const own = readPassedRun(current);
+  if (!own) return; // A run that passed later has already removed this one.
   const older = readdirSync(dirname(current))
-    .map(name => join(dirname(current), name))
-    .filter(path => path !== current && existsSync(join(path, PASSED_RUN_MARKER)))
-    .sort((left, right) => (passedAt(left) < passedAt(right) ? 1 : -1));
+    .map(name => readPassedRun(join(dirname(current), name)))
+    .filter((other): other is PassedRun => other !== null && other.passedAt < own.passedAt)
+    .sort((left, right) => (left.passedAt < right.passedAt ? 1 : -1));
   const kept = new Set([release]);
-  for (const path of older) {
-    const from = readFileSync(join(path, PASSED_RUN_MARKER), 'utf8');
+  for (const { path, release: from } of older) {
     if (kept.size < keep && !kept.has(from)) kept.add(from);
     else if (!isNamedByReport(path)) rmSync(path, { recursive: true, force: true });
   }

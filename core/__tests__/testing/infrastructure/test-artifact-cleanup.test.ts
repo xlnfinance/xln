@@ -700,6 +700,8 @@ describe('test artifact cleanup', () => {
     expect(scenarioRunner).toContain("cleanupTestArtifactsBeforeRun({ reason: 'scenarios', argv: process.argv.slice(2) })");
     expect(scenarioRunner).toContain("cleanupTestArtifactsBeforeRun({ reason: 'scenario', argv: process.argv.slice(2) })");
     expect(scenarioRunner).toContain("[TEST_ARTIFACT_CLEANUP_DONE_ENV]: '1'");
+    // Two scenario processes of one millisecond must not share a folder: the first to pass releases all of it.
+    expect(scenarioRunner).toContain("'scenarios-single', `${tsTag()}-${process.pid}`, scenario, 'db'");
     expect(scenarioRunner).not.toContain('core/node/network/relay/standalone-server.ts');
     expect(frontendPackage).toContain('../core/scripts/e2e/runners/run-with-test-cleanup.ts --cwd=.. --reason=frontend-playwright --scope=e2e');
     expect(frontendPackage).toContain('../core/scripts/e2e/runners/run-with-test-cleanup.ts --cwd=.. --reason=frontend-ui --scope=e2e');
@@ -715,6 +717,7 @@ test('passed runs leave the last folder; failed runs, runs that a report names a
     expect(spawnSync('git', ['add', 'docs'], { cwd: root }).status).toBe(0);
     const runs = join(root, '.logs/determinism');
     const pass = (name: string, keep = 1, env = {}, release = ''): void => {
+      Bun.sleepSync(10); // Linux stamps files once per clock tick; runs of one tick count as equally old.
       writeFile(runs, `${name}/recording.json`);
       keepLastPassedRuns(join(runs, name), keep, { env, argv: [], release });
     };
@@ -742,3 +745,44 @@ test('passed runs leave the last folder; failed runs, runs that a report names a
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('runs that pass at one moment in several processes neither fail nor remove each other', async () => {
+  const root = makeTempWorkspace();
+  try {
+    expect(spawnSync('git', ['init', '-q'], { cwd: root }).status).toBe(0);
+    const harness = join(import.meta.dir, '../../../scripts/e2e/harness/test-artifact-cleanup.ts');
+    for (let round = 0; round < 5; round += 1) {
+      const runs = join(root, `runs-${round}`);
+      for (let old = 0; old < 6; old += 1) {
+        writeFile(runs, `old-${old}/scenario/db/data`);
+        writeFile(runs, `old-${old}/.passed`, '');
+      }
+      const names = ['a', 'b', 'c', 'd'];
+      const children = names.map(name => {
+        writeFile(runs, `${name}/scenario/db/data`);
+        const script = [
+          `import { keepLastPassedRuns } from ${safeStringify(harness)};`,
+          "import { existsSync, writeFileSync } from 'node:fs';",
+          `writeFileSync(${safeStringify(join(root, `ready-${round}-${name}`))}, '');`,
+          `while (!existsSync(${safeStringify(join(root, `go-${round}`))}));`,
+          `keepLastPassedRuns(${safeStringify(join(runs, name))}, 1, { env: {}, argv: [] });`,
+        ].join('\n');
+        return Bun.spawn([process.execPath, '-e', script], { stdout: 'ignore', stderr: 'pipe' });
+      });
+      const exits = Promise.all(
+        children.map(async child => {
+          const [errors, code] = await Promise.all([new Response(child.stderr).text(), child.exited]);
+          return code === 0 ? '' : errors;
+        }),
+      );
+      for (const name of names) await waitForFile(join(root, `ready-${round}-${name}`));
+      writeFile(root, `go-${round}`);
+      expect(await exits).toEqual(['', '', '', '']);
+      const left = readdirSync(runs);
+      expect(left.filter(name => name.startsWith('old-'))).toEqual([]);
+      expect(left.length).toBeGreaterThan(0);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 30_000);

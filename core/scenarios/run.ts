@@ -485,9 +485,10 @@ async function main() {
     ) throw new Error(`SCENARIO_ASSIGNED_LEASE_MISMATCH:${String(effectiveRpc)}`);
   }
   const assignedDbRoot = String(process.env['XLN_SCENARIO_DB_ROOT'] || '').trim();
+  // Scenarios run side by side as processes and can start in one millisecond; the pid keeps their folders apart.
   const dbPathCandidate = assignedDbRoot
     ? resolve(assignedDbRoot)
-    : resolve(process.cwd(), '.logs', 'scenarios-single', tsTag(), scenario, 'db');
+    : resolve(process.cwd(), '.logs', 'scenarios-single', `${tsTag()}-${process.pid}`, scenario, 'db');
   const dbPath = resolveScenarioIsolatedDbRoot(dbPathCandidate);
   mkdirSync(dbPath, { recursive: true });
   process.env['XLN_SCENARIO_DB_ROOT'] = dbPath;
