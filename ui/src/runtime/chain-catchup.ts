@@ -22,6 +22,10 @@ export type ChainSyncView = {
   jurisdiction: string;
   reason: string | null;
 } | {
+  /** Its watcher ended for good, before or after the network opened. */
+  state: 'halted';
+  jurisdiction: string;
+} | {
   state: 'stopped';
   error: string;
 };
@@ -169,6 +173,9 @@ export const chainSyncText = (view: ChainSyncView): string => {
     const cause = view.reason ?? `The ${view.jurisdiction} node gives no usable answer. If this lasts, choose another RPC in Settings.`;
     return `${cause} This pauses only payments on ${view.jurisdiction}; your last signed balance there is saved on this device. The wallet asks again by itself.`;
   }
+  if (view.state === 'halted') {
+    return `The wallet stopped following ${view.jurisdiction} after an answer of its node that could not be verified: reload the wallet, and if this repeats, choose another RPC in Settings.`;
+  }
   const position = `${view.jurisdiction}: block ${view.through.toLocaleString('en-US')} of ${view.target.toLocaleString('en-US')}`;
   return view.state === 'stalled'
     ? `Chain sync is not progressing. ${position}. Payments there stay paused.`
@@ -240,6 +247,9 @@ export const openEachNetwork = async (
   let ended = false;
   const active = (): boolean => !ended && owns();
   const show = (name: string, view: ChainSyncView | null): void => {
+    // Both say that the watcher ended for good. The block of a history conflict says more, in whichever order they come.
+    const shown = views.get(name)?.state;
+    if ((shown === 'halted' || shown === 'history-conflict') && view?.state !== 'history-conflict') return;
     if (view) views.set(name, view);
     else views.delete(name);
     network.publish(names.flatMap(other => views.get(other) ?? []));

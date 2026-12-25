@@ -1,4 +1,5 @@
 import { rejectFailure } from '../../../../protocol/errors/failure-taxonomy';
+import { UnfitRpcAnswerError } from '../../../../protocol/errors/j-adapter-failure';
 import { ethers } from 'ethers';
 
 // Verifies eth_getProof responses against an already authenticated header
@@ -245,7 +246,7 @@ const provesOtherStateRoot = (stateRoot: string, response: GetProofResponse): bo
  * under a different root, never the requested one. A response that proves a
  * different root is re-requested; by then the height is historical and served
  * from its own snapshot. Acceptance is unchanged: only a proof bound to
- * stateRoot is returned, and a persistent mismatch still fails verification.
+ * stateRoot is returned, and a persistent mismatch is an unfit answer.
  */
 export const readVerifiedGetProof = async (
   send: RpcSend,
@@ -262,5 +263,6 @@ export const readVerifiedGetProof = async (
     await new Promise(resolve => setTimeout(resolve, delayMs));
     response = (await send('eth_getProof', params)) as GetProofResponse;
   }
+  if (provesOtherStateRoot(stateRoot, response)) throw new UnfitRpcAnswerError('STATE_PROOF_NODE_HASH_MISMATCH');
   return verifyGetProofResponse(stateRoot, address, uniqueSlots, response);
 };

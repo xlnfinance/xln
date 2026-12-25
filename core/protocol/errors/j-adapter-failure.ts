@@ -1,4 +1,5 @@
 import type { JAdapterFailure, JAdapterFailureCategory } from '../../types/jurisdiction-runtime';
+import { FailureDispositionError } from './failure-taxonomy';
 
 /** The locally returned broadcast identity survives receipt transport failure. */
 export class JBroadcastReceiptError extends Error {
@@ -23,6 +24,17 @@ export class RpcTransportUnavailableError extends Error {
 /** The node answered this one call with a JSON-RPC error, or with more logs than one page may hold. Providers throttle
  * the first way under HTTP 200. */
 export class RpcAnswerError extends RpcTransportUnavailableError {}
+
+/**
+ * The node answered for another state or block than the asked one, as a server that is behind or on another fork does.
+ * The answer is never used. The watcher asks again for a while and stops only when no answer fits.
+ */
+export class UnfitRpcAnswerError extends FailureDispositionError {
+  constructor(code: string, detail?: string) {
+    super('reject', code, detail ? `${code}:${detail}` : code);
+    this.name = 'UnfitRpcAnswerError';
+  }
+}
 
 /** Ethers wraps even throttling as CALL_EXCEPTION with "missing revert data".
  * Only a contract result or the node's original execution error proves a revert. */

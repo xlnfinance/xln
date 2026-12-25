@@ -1,5 +1,6 @@
 import { BLOCKCHAIN } from '../../../../config/constants';
 import type { RuntimeReplica } from '../../../../runtime/types';
+import { UnfitRpcAnswerError } from '../../../../protocol/errors/j-adapter-failure';
 import { isRuntimeMempoolCapacityError } from '../../../../runtime/mempool/input-queue';
 import {
   nextWatcherPollWindow,
@@ -20,6 +21,9 @@ import type {
   RpcWatcherSession,
   RpcWatcherTrace,
 } from './rpc-watcher-types';
+
+// With the pauses of 1, 2, 4, 8 and 16 s between them, an answer has about 30 s to fit.
+const MAX_UNFIT_POLLS = 6;
 
 const emitWatcherDebug = (session: RpcWatcherSession, payload: Record<string, unknown>): void => {
   const p2p = session.env.infrastructure?.p2p;
@@ -81,6 +85,7 @@ const createWatcherSession = (
     readHead: { height: 0, movedAtMs: Date.now() },
     lastCanonicalAuditAtMs: 0,
     transientFailures: 0,
+    unfitPolls: 0,
     lastTransientLogAtMs: 0,
     rpcCooldown: { backoffMs: 0, untilMs: 0, releaseWait: null },
     maxBlocksPerPoll: BLOCKCHAIN.J_WATCHER_MAX_BLOCKS_PER_POLL,
@@ -170,8 +175,10 @@ const handlePollFailure = (
     });
     return;
   }
-  const transportUnavailable =
-    services.isTransientRpcUnavailable(error);
+  if (error instanceof UnfitRpcAnswerError) session.unfitPolls += 1;
+  const transportUnavailable = error instanceof UnfitRpcAnswerError
+    ? session.unfitPolls < MAX_UNFIT_POLLS
+    : services.isTransientRpcUnavailable(error);
   if (isRuntimeMempoolCapacityError(error) || transportUnavailable) {
     // Bound both ingress and transport pressure with the same window. A
     // throttled 2048-block read otherwise retries its entire prefix forever;
@@ -199,6 +206,7 @@ const handlePollFailure = (
   state.session = null;
   emitWatcherDebug(session, { ...fatalPayload, event: 'j_watch_fatal_halt' });
   rpcLog.error('watcher.fatal_exit', fatalPayload);
+  state.halted.resolve();
   haltProcessForFatalWatcherError(fatalPayload);
 };
 
@@ -284,12 +292,15 @@ const scheduleNextPoll = (
  * writing after shutdown or into a later watcher session.
  */
 export const createRpcWatcherController = (services: RpcWatcherServices): RpcWatcherMethods => {
+  let resolve = (): void => {};
+  const promise = new Promise<void>(settle => { resolve = settle; });
   const state: RpcWatcherControllerState = {
     session: null,
     inFlight: null,
     fatalError: null,
     generation: 0,
     lastScanProgress: { scannedThroughHeight: 0 },
+    halted: { promise, resolve },
   };
   return {
     startWatching(env): void {
@@ -366,6 +377,10 @@ export const createRpcWatcherController = (services: RpcWatcherServices): RpcWat
 
     getFinalizedHistoryConflictHeight() {
       return state.fatalError?.finalizedHistoryConflictHeight ?? null;
+    },
+
+    watcherHalted() {
+      return state.halted.promise;
     },
 
     getWatcherProvenValues() {

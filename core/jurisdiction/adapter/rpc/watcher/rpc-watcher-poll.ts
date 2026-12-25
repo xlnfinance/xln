@@ -115,6 +115,7 @@ const auditCanonicalStateWhenDue = async (
     request.emitDebug,
   );
   session.lastCanonicalAuditAtMs = nowMs;
+  session.unfitPolls = 0;
   if (!rewound) return false;
   session.pendingHistoryRange = null;
   delete session.disputeReferences;

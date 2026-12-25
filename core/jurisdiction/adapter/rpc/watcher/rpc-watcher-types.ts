@@ -86,6 +86,8 @@ export type RpcWatcherSession = {
   readHead: { height: number; movedAtMs: number };
   lastCanonicalAuditAtMs: number;
   transientFailures: number;
+  /** Polls in a row, up to the last fitting audit, whose answer belonged to another state or block. */
+  unfitPolls: number;
   lastTransientLogAtMs: number;
   /** Process-local transport pressure shared by scheduled and explicit polls. */
   rpcCooldown: { backoffMs: number; untilMs: number; releaseWait: (() => void) | null };
@@ -101,6 +103,7 @@ export type RpcWatcherControllerState = {
   fatalError: { message: string; finalizedHistoryConflictHeight?: number } | null;
   generation: number;
   lastScanProgress: RpcWatcherScanProgress;
+  halted: { promise: Promise<void>; resolve: () => void };
 };
 
 export type RpcWatcherMethods = {
@@ -112,6 +115,7 @@ export type RpcWatcherMethods = {
   getWatcherScanProgress(): RpcWatcherScanProgress;
   getHeadMovedAtMs(): number | null;
   getFinalizedHistoryConflictHeight(): number | null;
+  watcherHalted(): Promise<void>;
   /** Per-Entity proven-values roots (fold == storage) of the last canonical audit. Observation only. */
   getWatcherProvenValues(): EntityProvenValues[];
 };

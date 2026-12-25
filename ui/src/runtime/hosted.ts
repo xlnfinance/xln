@@ -433,6 +433,9 @@ export async function resumeWalletChainCatchup(
         const adapter = await xln.reconnectJurisdiction(env, name);
         if (!adapter?.getCurrentBlockNumber || !adapter.getFinalityDepth)
           throw new Error(`J_WATCHER_DRAIN_API_MISSING:${name}`);
+        void adapter.watcherHalted?.().then(() => {
+          if (owns()) show({ state: 'halted', jurisdiction: name });
+        });
         const head = Number(await adapter.getCurrentBlockNumber());
         const depth = Number(adapter.getFinalityDepth());
         if (!Number.isSafeInteger(head) || head < 0 || !Number.isSafeInteger(depth) || depth < 0)

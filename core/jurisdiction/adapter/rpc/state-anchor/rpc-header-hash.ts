@@ -1,5 +1,6 @@
 import { ethers } from 'ethers';
 import { XLNC_CHAIN_ID, XLNC_GAS_LIMIT } from '../../chain-ids';
+import { UnfitRpcAnswerError } from '../../../../protocol/errors/j-adapter-failure';
 import { raisePrefixedError } from '../../../../support/boundary-guards';
 
 // Binds an Ethereum header's stateRoot to an already authenticated block hash
@@ -179,15 +180,16 @@ export const readHashBoundHeaderRoots = async (
   chainId?: number,
 ): Promise<HashBoundHeaderRoots> => {
   const raw = await send('eth_getBlockByNumber', [ethers.toQuantity(blockNumber), false]);
-  if (!raw || typeof raw !== 'object') return raisePrefixedError('STATE_ANCHOR_HEADER', 'BLOCK_MISSING', String(blockNumber));
+  if (!raw || typeof raw !== 'object') throw new UnfitRpcAnswerError('STATE_ANCHOR_HEADER_BLOCK_MISSING', String(blockNumber));
   const header = raw as Record<string, unknown>;
   if (quantity(header['number'], 'number') !== quantity(ethers.toQuantity(blockNumber), 'number')) {
     raisePrefixedError('STATE_ANCHOR_HEADER', 'NUMBER_MISMATCH', `${blockNumber}:${String(header['number'])}`);
   }
   const claimed = hash32(header['hash'], 'hash');
-  if (claimed !== hash32(blockHash, 'blockHash')) raisePrefixedError('STATE_ANCHOR_HEADER', 'CLAIMED_HASH_MISMATCH', `${blockNumber}:${blockHash}:${claimed}`);
+  // Its own bytes first: only a whole block of another fork is worth another question.
   const computed = jurisdictionHeaderHash(header, chainId);
   if (computed !== claimed) raisePrefixedError('STATE_ANCHOR_HEADER', 'HASH_MISMATCH', `${blockNumber}:${claimed}:${computed}`);
+  if (claimed !== hash32(blockHash, 'blockHash')) throw new UnfitRpcAnswerError('STATE_ANCHOR_HEADER_CLAIMED_HASH_MISMATCH', `${blockNumber}:${blockHash}:${claimed}`);
   return {
     stateRoot: hash32(header['stateRoot'], 'stateRoot'),
     transactionsRoot: hash32(header['transactionsRoot'], 'transactionsRoot'),

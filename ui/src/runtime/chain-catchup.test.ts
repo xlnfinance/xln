@@ -482,3 +482,46 @@ test('a failure of the wallet itself ends the catch-up, and no node is asked aga
   await new Promise<void>(resolve => setImmediate(() => resolve()));
   expect(asked).toEqual(['Ethereum', 'Tron']);
 });
+
+test('a network whose watcher ended after it opened is named to the person, and the other one is not', async () => {
+  const { published, open } = twoNetworks();
+  const shows = new Map<string, (view: ChainSyncView | null) => void>();
+  await open({
+    capture: async (name, show) => {
+      shows.set(name, show);
+      return () => true;
+    },
+    opened: async () => {},
+    pause: async () => {},
+  });
+  shows.get('Tron')!({ state: 'halted', jurisdiction: 'Tron' });
+  // The drain probe still counts blocks, and must not cover the reason.
+  shows.get('Tron')!({ state: 'stalled', jurisdiction: 'Tron', through: 3, target: 10 });
+  expect(published.at(-1)?.map(chainSyncText)).toEqual([
+    'The wallet stopped following Tron after an answer of its node that could not be verified: reload the wallet, and if this repeats, choose another RPC in Settings.',
+  ]);
+});
+
+for (const order of [['halted', 'history-conflict'], ['history-conflict', 'halted']] as const) {
+  test(`the block of a history conflict stays on the screen when ${order[0]} comes first`, async () => {
+    const { published, open } = twoNetworks();
+    const shows = new Map<string, (view: ChainSyncView | null) => void>();
+    await open({
+      capture: async (name, show) => {
+        shows.set(name, show);
+        return () => true;
+      },
+      opened: async () => {},
+      pause: async () => {},
+    });
+    const views = {
+      'halted': { state: 'halted', jurisdiction: 'Tron' },
+      'history-conflict': { state: 'history-conflict', conflicts: [{ jurisdiction: 'Tron', block: 96 }] },
+    } as const satisfies Record<string, ChainSyncView>;
+    for (const state of order) shows.get('Tron')!(views[state]);
+    expect(published.at(-1)).toEqual([views['history-conflict']]);
+    // Its watcher is gone, so nothing that the probe counts later may clear the notice.
+    shows.get('Tron')!(null);
+    expect(published.at(-1)).toEqual([views['history-conflict']]);
+  });
+}

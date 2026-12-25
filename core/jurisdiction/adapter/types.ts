@@ -247,6 +247,8 @@ export interface JAdapter {
   getHeadMovedAtMs?(): number | null;
   /** Certified block whose hash disagreed with the RPC during this watcher's canonical audit. */
   getFinalizedHistoryConflictHeight?(): number | null;
+  /** Settles when this watcher stopped for good. A page outlives it, so the wallet must tell the person. */
+  watcherHalted?(): Promise<void>;
   /** Per-Entity proven-values roots (fold == storage) of the last canonical audit. Observation only. */
   getWatcherProvenValues?(): EntityProvenValues[];
 

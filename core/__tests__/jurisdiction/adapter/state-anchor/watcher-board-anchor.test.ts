@@ -10,6 +10,7 @@ import { createJAdapter, type JAdapter } from '../../../../jurisdiction/adapter'
 import { assertEntityOutDebtsMatchAnchor } from '../../../../jurisdiction/adapter/rpc/state-anchor/rpc-debt-anchor';
 import { HISTORY_STORAGE_ADDRESS } from '../../../../jurisdiction/adapter/rpc/state-anchor/rpc-debt-provenance';
 import { readDepositoryAnchorBase } from '../../../../jurisdiction/adapter/rpc/state-anchor/rpc-depository-base';
+import { ethereumHeaderHash } from '../../../../jurisdiction/adapter/rpc/state-anchor/rpc-header-hash';
 import {
   buildEntityProvenValuesFromFold,
   readEntityProvenValuesFromStorage,
@@ -653,4 +654,154 @@ test('watcher canonical audit proves the finalized registry against storage and 
     globalThis.fetch = servedFetch;
   }
   provider.send = originalSend;
+}, 60_000);
+
+type Answer = 'fitting' | 'proof of another state' | 'block not served' | 'block of another fork' | 'broken block';
+
+// A watcher of its own on the same chain. Its node is honest, but may answer from a server that is behind or on another
+// fork. The last finalized block of the Entity is not proven yet.
+const followThroughUnfitNode = async (run: (node: {
+  env: ReturnType<typeof createEmptyEnv>;
+  adapter: JAdapter;
+  finalized: () => number;
+  /** The chain goes on: one more event of the Entity in a new block. */
+  nextEvent: () => Promise<unknown>;
+  follow: (through: number) => Promise<void>;
+  answer: (next: Answer) => void;
+  unfit: () => number;
+}) => Promise<void>): Promise<void> => {
+  const main = adapter!;
+  const chain = await createJAdapter({
+    mode: 'rpc',
+    chainId: CHAIN_ID,
+    rpcUrl,
+    watchPollMs: 100,
+    fromReplica: {
+      ...createJReplica(createEmptyEnv(RUNTIME_SEED), JURISDICTION_NAME, main.addresses.depository),
+      chainId: CHAIN_ID,
+      rpcs: [rpcUrl],
+      contracts: { ...main.addresses },
+      entityRegistryDeploymentBlock: main.entityRegistryDeploymentBlock,
+    },
+  });
+  const provider = chain.provider as ethers.JsonRpcProvider;
+  const send = provider.send.bind(provider);
+  let answer: Answer = 'fitting';
+  let unfit = 0;
+  let asked = 0;
+  provider.send = async (method: string, params: unknown[] | Record<string, unknown>) => {
+    const [first, second, height] = params as unknown[];
+    if (answer === 'proof of another state' && method === 'eth_getProof' && Number(height) === asked) {
+      unfit += 1;
+      return send(method, [first, second, ethers.toQuantity(Number(height) - 1)]);
+    }
+    if (answer === 'block not served' && method === 'eth_getBlockByNumber' && Number(first) === asked) {
+      unfit += 1;
+      return null;
+    }
+    if ((answer === 'block of another fork' || answer === 'broken block') && method === 'eth_getBlockByNumber' && Number(first) === asked) {
+      unfit += 1;
+      const other = { ...await send(method, params) as Record<string, unknown>, extraData: '0xf0' };
+      return { ...other, hash: answer === 'broken block' ? ethers.id('neither block') : ethereumHeaderHash(other) };
+    }
+    return send(method, params);
+  };
+  try {
+    const { env, jurisdiction } = followChain(chain, ['2']);
+    chain.startWatching(env);
+    const entityId = await importEntity(env, jurisdiction, SIGNER_ID);
+    await processJEvents(env);
+    const finalized = () => Number(replicaState(env, entityId, SIGNER_ID).lastFinalizedJHeight);
+    const follow = async (through: number): Promise<void> => {
+      for (let round = 0; round < 10 && finalized() < through; round += 1) {
+        await chain.pollNow!();
+        await commitRuntimeInput(env, { runtimeTxs: [], entityInputs: [] });
+      }
+      expect(finalized()).toBeGreaterThanOrEqual(through);
+    };
+    // A block with a transaction, so its state differs from the state of its parent. The poll after the one that
+    // finalizes it is the first to prove it.
+    const nextEvent = () => main.debugFundReserves(entityId, 1, 1n);
+    await nextEvent();
+    asked = Number(await send('eth_blockNumber', []));
+    await follow(asked);
+    await run({
+      env,
+      adapter: chain,
+      finalized,
+      nextEvent,
+      follow,
+      answer: next => { answer = next; },
+      unfit: () => unfit,
+    });
+  } finally {
+    await chain.stopWatchingAndWait();
+    await chain.close();
+  }
+};
+
+for (const unfitAnswer of ['proof of another state', 'block not served', 'block of another fork'] as const) {
+  test(`a node that answers with a ${unfitAnswer} is asked again, and nothing goes on before the answer fits`, async () => {
+    await followThroughUnfitNode(async ({ env, adapter: chain, finalized, nextEvent, follow, answer, unfit }) => {
+      const before = finalized();
+      answer(unfitAnswer);
+      await nextEvent();
+      const asked: number[] = [];
+      const fatal = await captureFatalPoll(env, async () => {
+        for (let poll = 0; poll < 3; poll += 1) {
+          const seen = unfit();
+          await chain.pollNow!();
+          expect(unfit()).toBeGreaterThan(seen);
+          asked.push(performance.now());
+        }
+      });
+      expect(fatal.filter(line => line.startsWith('exit:'))).toEqual([]);
+      expect(chain.isWatching()).toBe(true);
+      expect(finalized()).toBe(before);
+      expect(asked[1]! - asked[0]!).toBeGreaterThanOrEqual(900);
+      expect(asked[2]! - asked[1]!).toBeGreaterThanOrEqual(1_900);
+      answer('fitting');
+      await follow(before + 1);
+      expect(chain.isWatching()).toBe(true);
+    });
+  }, 60_000);
+}
+
+test('a block whose bytes do not give its own hash stops the watcher at the first poll', async () => {
+  await followThroughUnfitNode(async ({ env, adapter: chain, nextEvent, answer }) => {
+    answer('broken block');
+    await nextEvent();
+    const fatal = await captureFatalPoll(env, () => chain.pollNow!());
+    expect(fatal.filter(line => line.startsWith('exit:'))).toEqual(['exit:1']);
+    expect(fatal.join('\n')).toContain('STATE_ANCHOR_HEADER_HASH_MISMATCH');
+    expect(chain.isWatching()).toBe(false);
+  });
+}, 60_000);
+
+test('a node whose proof never fits stops the watcher loudly after the sixth poll, not before', async () => {
+  await followThroughUnfitNode(async ({ env, adapter: chain, finalized, nextEvent, answer }) => {
+    const before = finalized();
+    answer('proof of another state');
+    await nextEvent();
+    // The pauses are measured above; here the clock runs ahead of them.
+    const now = performance.now.bind(performance);
+    let ahead = 0;
+    const clock = spyOn(performance, 'now').mockImplementation(() => now() + ahead);
+    try {
+      const fatal = await captureFatalPoll(env, async () => {
+        for (let poll = 1; poll <= 6; poll += 1) {
+          expect(chain.isWatching()).toBe(true);
+          await chain.pollNow!();
+          ahead += 60_000;
+        }
+      });
+      expect(fatal.filter(line => line.startsWith('exit:'))).toEqual(['exit:1']);
+      expect(fatal.join('\n')).toContain('STATE_PROOF_NODE_HASH_MISMATCH');
+      expect(chain.isWatching()).toBe(false);
+      expect(finalized()).toBe(before);
+      await chain.watcherHalted!();
+    } finally {
+      clock.mockRestore();
+    }
+  });
 }, 60_000);
