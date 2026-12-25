@@ -86,7 +86,7 @@ export function chainBatches(movements: readonly Movement[], names: ReadonlyMap<
 
 /** The words beside a batch: what was in it, where and which transaction. */
 export const batchPlace = ({ batch, txHash }: BatchRow): string => [
-	batch.network, batch.block === null ? '' : `block ${batch.block.toLocaleString('en-US')}`, batch.nonce === null ? '' : `number ${batch.nonce}`,
+	batch.network, batch.block === null ? '' : `block ${batch.block.toLocaleString('en-US')}`, batch.nonce === null ? '' : `batch ${batch.nonce}`,
 	txHash ? shortId(txHash) : '',
 ].filter(Boolean).join(' · ');
 

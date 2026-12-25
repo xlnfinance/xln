@@ -59,7 +59,7 @@ export function OnChain({ history, names, selectedId, filtered, onOpen }: {
   const { rows, loading, error, refresh, partial, earlier, newer } = history;
   return (
     <section className="onchain" aria-labelledby="onchain-title" data-testid="onchain">
-      <h2 id="onchain-title">On-chain</h2>
+      <h2 id="onchain-title" className="desktop-only">On-chain</h2>
       {newer ? <button type="button" className="btn" onClick={newer}>Newer records</button> : null}
       {rows.length > 0 ? (
         <div className="dtable onchain-table">
