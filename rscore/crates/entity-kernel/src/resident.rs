@@ -1504,7 +1504,7 @@ fn collect_verdict_certification(
     position: usize,
 ) -> Result<(), ResidentEntityError> {
     match verdict {
-        AccountInputVerdict::FrozenDropped { event } => {
+        AccountInputVerdict::FrozenDropped { event, .. } => {
             append_status_events(events, std::slice::from_ref(event));
         }
         AccountInputVerdict::AckStale {
@@ -1814,6 +1814,29 @@ fn refuse_input_after_status_change(
         detail,
         with_rows,
     })
+}
+
+/// Inputs ran on the Accounts from before the frame, where a sent frame still waited.
+fn name_drops_after_dispute_start(
+    mutations: &[(String, crate::AccountEnvelopeMutation)],
+    segment: &mut [xln_rscore_batch::AccountInputResult],
+) {
+    for row in segment {
+        if let AccountInputVerdict::FrozenDropped {
+            event,
+            event_after_start,
+        } = &mut row.verdict
+            && let Some(after_start) = event_after_start.take()
+        {
+            let account = account_text(row.account_id);
+            if mutations
+                .iter()
+                .any(|(id, mutation)| *id == account && mutation.starts_dispute())
+            {
+                *event = after_start;
+            }
+        }
+    }
 }
 
 fn refusal_output(verdict: &AccountInputVerdict) -> Option<crate::LocalEntityOutput> {
@@ -4508,7 +4531,7 @@ fn apply_resident_entity_round_core_attempt(
                     (start..start + len)
                         .map(|position| (touch_candidates[position], Some(position))),
                 );
-                let segment_applied = applied_slots[start..start + len]
+                let mut segment_applied = applied_slots[start..start + len]
                     .iter_mut()
                     .enumerate()
                     .map(|(index, applied)| {
@@ -4527,6 +4550,10 @@ fn apply_resident_entity_round_core_attempt(
                     &refused,
                     start,
                 )?;
+                name_drops_after_dispute_start(
+                    &accumulated.account_envelope_mutations,
+                    &mut segment_applied,
+                );
                 let mut segment = EntityRoundResult {
                     applied: segment_applied,
                     ..EntityRoundResult::default()

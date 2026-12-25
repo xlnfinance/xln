@@ -183,6 +183,7 @@ const OWN_WORK: readonly Case[] = [
   { name: 'a repeat of a request behind an opening that waits parts no later requests', frames: [
     { work: ['propose'] }, { work: ['pays 10%', 'openStranger', 'hubPay'] }, { work: ['profile', 'otherDeviceTwoAhead', 'profile'] }, { work: ['reply'] }, { work: ['reply'] }, wake,
   ] },
+  { name: 'an answer after the start of its dispute names no work', frames: [{ work: ['userPay'] }, { work: ['dispute'] }, { work: ['wake'], later: 5_000 }, { work: ['dispute', 'reply'] }, wake] },
   { name: 'an opening before a repeated command stays alone', frames: [{ work: ['otherDevice', 'openStranger', 'otherDevice', 'profile'] }, wake] },
   { name: 'an opening after a repeated command stays alone', frames: [{ work: ['otherDevice', 'profile', 'otherDevice', 'openStranger'] }, wake] },
   { name: 'a payment inside a decided proposal waits too', frames: [{ work: ['propose'] }, { work: ['proposesToPay'] }, { work: ['reply'] }, wake] },

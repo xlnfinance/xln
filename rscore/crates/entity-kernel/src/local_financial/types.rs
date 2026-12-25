@@ -260,6 +260,15 @@ impl AccountEnvelopeMutation {
         }
     }
 
+    /// A started dispute takes the frame that was sent and the queue.
+    pub(crate) fn starts_dispute(&self) -> bool {
+        match self {
+            Self::ReplaceDisputeLifecycle { status, .. } => status == "disputed",
+            Self::ApplyDisputeStarted(_) | Self::ApplyDisputeFinality(_) => true,
+            _ => false,
+        }
+    }
+
     /// Show this write to later work of the same frame, which still reads the
     /// Account through `view`.
     pub(crate) fn project(&self, view: &mut LocalAccountFinancialView) {
