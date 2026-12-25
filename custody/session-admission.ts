@@ -66,6 +66,10 @@ export const normalizeClientIp = (raw: string): string => {
 };
 
 export const resolveCustodySessionClientId = (req: Request, directAddress: string): string => {
-  const forwarded = isLoopbackCustodyPeer(directAddress) ? firstForwardedValue(req.headers.get('x-real-ip')) : '';
+  // Only trust X-Real-IP from loopback when explicitly running behind a trusted reverse proxy (08 P1-2).
+  const trustProxy = process.env['CUSTODY_TRUST_PROXY'] === '1';
+  const forwarded = trustProxy && isLoopbackCustodyPeer(directAddress)
+    ? firstForwardedValue(req.headers.get('x-real-ip'))
+    : '';
   return normalizeClientIp(forwarded || directAddress || 'unknown').slice(0, 64);
 };
