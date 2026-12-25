@@ -120,6 +120,7 @@ type DueSlot = Readonly<{
   target: string;
   signerId: string;
   earliestSlotWindowEnd: number;
+  hasConfirmedSourceStart: boolean;
 }>;
 
 const slotKey = (
@@ -133,6 +134,7 @@ type OpenClaim = {
   start: number;
   claimWindowEnd: number;
   carryFrom: number;
+  hasConfirmedSourceStart: boolean;
 };
 
 const resolveConfirmedSourceDisputeStart = (env: RuntimeReplica, route: CrossJurisdictionSwapRoute): number | undefined => {
@@ -191,7 +193,7 @@ const listOpenClaims = (env: RuntimeReplica, { entityId, state }: EntityReplica)
       : unconfirmedWindowEnd;
     // Cap carryFrom at S_t + 2d + skew so a late Source dispute (S_s > S_t + 2d) still copies before S_t + 3d + 1.
     const carryFrom = Math.min(claimWindowEnd, unconfirmedWindowEnd);
-    return [{ route, targetPull, start, claimWindowEnd, carryFrom }];
+    return [{ route, targetPull, start, claimWindowEnd, carryFrom, hasConfirmedSourceStart: sourceStart !== undefined }];
   });
 
 /**
@@ -214,9 +216,12 @@ const listDueSlots = (env: RuntimeReplica): ReadonlyMap<string, DueSlot> => {
       // Several members of one board can live here, and one key is enough.
       const known = due.get(key);
       const earliestSlotWindowEnd = known ? Math.min(known.earliestSlotWindowEnd, carryFrom) : carryFrom;
+      const hasConfirmedSourceStart = known
+        ? known.hasConfirmedSourceStart && claim.hasConfirmedSourceStart
+        : claim.hasConfirmedSourceStart;
       if (known && getLocalSignerPrivateKey(env, known.signerId) !== null) {
-        if (earliestSlotWindowEnd !== known.earliestSlotWindowEnd) {
-          due.set(key, { ...known, earliestSlotWindowEnd });
+        if (earliestSlotWindowEnd !== known.earliestSlotWindowEnd || hasConfirmedSourceStart !== known.hasConfirmedSourceStart) {
+          due.set(key, { ...known, earliestSlotWindowEnd, hasConfirmedSourceStart });
         }
         continue;
       }
@@ -228,6 +233,7 @@ const listDueSlots = (env: RuntimeReplica): ReadonlyMap<string, DueSlot> => {
         target: target.jurisdiction.toLowerCase(),
         signerId: replica.signerId,
         earliestSlotWindowEnd,
+        hasConfirmedSourceStart,
       });
     }
   }
@@ -553,7 +559,11 @@ export const carryDueReveals = async (env: RuntimeReplica, now = getWallClockMs(
           pauses.set(key, now + RETRY_MS);
         }
         const { until, error } = seen;
-        settled.set(key, Math.max(until, settled.get(key) ?? 0));
+        // Never permanently latch settled[key] from the Target-clock fallback while
+        // the Source dispute start timestamp is still unconfirmed (W1-12 F1).
+        if (slot.hasConfirmedSourceStart) {
+          settled.set(key, Math.max(until, settled.get(key) ?? 0));
+        }
         if (seen.unread === undefined) unread.delete(key);
         else unread.set(key, seen.unread);
         failures.delete(key);
