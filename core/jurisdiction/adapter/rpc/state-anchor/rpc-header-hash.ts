@@ -189,6 +189,7 @@ export const readHashBoundHeaderRoots = async (
   blockNumber: number,
   blockHash: string,
   chainId?: number,
+  options?: JurisdictionHeaderHashOptions,
 ): Promise<HashBoundHeaderRoots> => {
   const raw = await send('eth_getBlockByNumber', [ethers.toQuantity(blockNumber), false]);
   if (!raw || typeof raw !== 'object') throw new UnfitRpcAnswerError('STATE_ANCHOR_HEADER_BLOCK_MISSING', String(blockNumber));
@@ -198,7 +199,7 @@ export const readHashBoundHeaderRoots = async (
   }
   const claimed = hash32(header['hash'], 'hash');
   // Its own bytes first: only a whole block of another fork is worth another question.
-  const computed = jurisdictionHeaderHash(header, chainId);
+  const computed = jurisdictionHeaderHash(header, chainId, options);
   if (computed !== claimed) raisePrefixedError('STATE_ANCHOR_HEADER', 'HASH_MISMATCH', `${blockNumber}:${claimed}:${computed}`);
   if (claimed !== hash32(blockHash, 'blockHash')) throw new UnfitRpcAnswerError('STATE_ANCHOR_HEADER_CLAIMED_HASH_MISMATCH', `${blockNumber}:${blockHash}:${claimed}`);
   return {
@@ -214,4 +215,5 @@ export const readHashBoundStateRoot = async (
   blockNumber: number,
   blockHash: string,
   chainId?: number,
-): Promise<string> => (await readHashBoundHeaderRoots(send, blockNumber, blockHash, chainId)).stateRoot;
+  options?: JurisdictionHeaderHashOptions,
+): Promise<string> => (await readHashBoundHeaderRoots(send, blockNumber, blockHash, chainId, options)).stateRoot;
