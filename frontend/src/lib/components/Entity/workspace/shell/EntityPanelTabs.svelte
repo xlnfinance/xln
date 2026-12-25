@@ -76,7 +76,7 @@ import {
   type ExternalToken,
   type ReserveTransferAsset,
 } from "../../assets/entity-asset-catalog";
-import { sendDirectTransfer } from "../../../../../../../ui/src/runtime/financial/direct-transfers";
+import { sendDirectTransfer } from "../../../../../../../ui/src/runtime/financial/direct-transfers-core";
 import { requireTokenDecimals } from "../../token-metadata";
 import { buildOpenOutgoingDebtTotals, buildPendingBatchPreview, formatBatchReserveIssue } from "../../payments/pending-batch-preview";
 import { buildPendingBatchState, canBroadcastPendingBatch, projectPendingBatchReserves } from "../../move/pending-batch";
