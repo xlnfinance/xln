@@ -536,14 +536,41 @@ export const restoreOutboundAckPairs = (
   outputs: DeliverableEntityInput[],
 ): void => {
   if (outputs.length < 2) return;
+  // A complete explicit ACK cohort in this outbox is already delivered first;
+  // do not promote a later successor ack_frame carrying a duplicate copy of
+  // that ACK into a second atomic pair while the original pair is still queued.
+  const stampedAckCohorts = new Map<string, { count: number; pairKey: string }>();
+  for (const output of outputs) {
+    const pair = output.atomicCrossJurisdictionPair;
+    if (pair?.phase !== 'ack' || !output.sourceRuntimeFrame) continue;
+    const key = crossJAdmissionCohortKey(output, 'ack', pair.pairKey);
+    const entry = stampedAckCohorts.get(key);
+    stampedAckCohorts.set(key, { count: (entry?.count ?? 0) + 1, pairKey: pair.pairKey });
+  }
+  const completeStampedAckPairKeys = new Set(
+    [...stampedAckCohorts.values()].filter(entry => entry.count === 2).map(entry => entry.pairKey),
+  );
   const groups = new Map<string, CrossJAdmissionFrameCandidate[]>();
   for (const [index, output] of outputs.entries()) {
     if (output.atomicCrossJurisdictionPair || !output.sourceRuntimeFrame) continue;
     const [tx, extra] = output.entityTxs ?? [];
-    if (extra || tx?.type !== 'accountInput' || tx.data.kind !== 'ack') continue;
+    if (extra || tx?.type !== 'accountInput') continue;
+    if (tx.data.kind !== 'ack' && tx.data.kind !== 'ack_frame') continue;
+    if (tx.data.kind === 'ack_frame') {
+      const proposal = accountInputProposal(tx.data);
+      if (
+        proposal &&
+        accountInputOpeningRefusal(tx.data) === undefined &&
+        readCrossJFrameLegs(proposal.frame.accountTxs) !== null
+      ) {
+        continue;
+      }
+    }
+    if (!accountInputAck(tx.data)) continue;
     if (normalizeEntityKey(tx.data.toEntityId) !== normalizeEntityKey(output.entityId)) continue;
     const leg = buildCrossJAckFrameCandidate(env, output, index, tx.data, 'outbound');
     if (!leg) continue;
+    if (tx.data.kind === 'ack_frame' && completeStampedAckPairKeys.has(leg.pairKey)) continue;
     const key = crossJAdmissionCohortKey(output, 'ack', leg.pairKey);
     const group = groups.get(key) ?? [];
     group.push(leg);

@@ -358,6 +358,12 @@ export const initBftRoundForProposal = (
       vote.parentFrameHash === round.parentFrameHash &&
       verifyEntityBftVote(env, authorityConfig, boardHash, vote, round.parentFrameHash)
     ) {
+      if (
+        normalizeEntityRef(vote.voterId) === normalizeEntityRef(replica.signerId) &&
+        !recordLocalBftVote(replica, vote.phase, vote.height, vote.view, vote.frameHash)
+      ) {
+        continue;
+      }
       addVoteToRoundMap(vote.phase === 'prepare' ? round.prepareVotes : round.commitVotes, vote.voterId, vote.signature);
     } else if (vote.view > round.view) {
       remaining.push(vote);
@@ -519,8 +525,18 @@ const handleIncomingBftVote = async (
     return rejectEntityConsensusInput(context, 'BFT_VOTE_SIGNATURE_INVALID');
   }
   const voteMap = vote.phase === 'prepare' ? workingReplica.bftRound.prepareVotes : workingReplica.bftRound.commitVotes;
-  const status = addVoteToRoundMap(voteMap, vote.voterId, vote.signature);
-  if (status === 'equivocation') return rejectEntityConsensusInput(context, 'BFT_VOTE_EQUIVOCATION');
+  const voterKey = normalizeEntityRef(vote.voterId);
+  const existingSignature = voteMap.get(voterKey);
+  if (existingSignature !== undefined && existingSignature !== vote.signature) {
+    return rejectEntityConsensusInput(context, 'BFT_VOTE_EQUIVOCATION');
+  }
+  if (
+    voterKey === normalizeEntityRef(workingReplica.signerId) &&
+    !recordLocalBftVote(workingReplica, vote.phase, vote.height, vote.view, vote.frameHash)
+  ) {
+    return rejectEntityConsensusInput(context, 'BFT_VOTE_EQUIVOCATION');
+  }
+  if (existingSignature === undefined) voteMap.set(voterKey, vote.signature);
   return advanceBftRound(context, proposal, execution, execution.state.config, boardHash);
 };
 
@@ -576,10 +592,10 @@ const handleIncomingBftQC = async (
         workingReplica.bftRound.prepareQC = cloneEntityBftQC(qc);
         return advanceBftRound(context, proposal, execution, targetConfig, targetBoardHash);
       }
-      return null;
+      return commitEntityConsensusInput(context);
     }
     bufferPendingPrepareQC(workingReplica, qc);
-    return null;
+    return commitEntityConsensusInput(context);
   }
   const canAdvanceCommitQC =
     !workingReplica.commitQC || workingReplica.commitQC.height !== qc.height || qc.view >= workingReplica.commitQC.view;
@@ -589,8 +605,11 @@ const handleIncomingBftQC = async (
     if (canAdvanceCommitQC) workingReplica.commitQC = cloneEntityBftQC(qc);
     return releasePostDecisionHankos(context, proposal, execution, qc);
   }
-  if (canAdvanceCommitQC) workingReplica.commitQC = cloneEntityBftQC(qc);
-  return null;
+  if (canAdvanceCommitQC) {
+    workingReplica.commitQC = cloneEntityBftQC(qc);
+    return commitEntityConsensusInput(context);
+  }
+  return noopEntityConsensusInput(context, 'BFT_QC_STALE_VIEW');
 };
 
 export const handleEntityBftMessage = async (

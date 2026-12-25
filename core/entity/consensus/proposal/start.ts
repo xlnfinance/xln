@@ -295,16 +295,17 @@ const shouldStartProposal = (
   selection: EntityProposalSelection,
   localCanPropose: boolean,
 ): boolean => {
+  const nextHeight = replica.state.height + 1;
   const certifiedLeaderTransition = Boolean(
     replica.pendingLeaderCertificate &&
-    replica.pendingLeaderCertificate.targetHeight === replica.state.height + 1 &&
+    replica.pendingLeaderCertificate.targetHeight === nextHeight &&
     !replica.pendingLeaderCertificate.preparedFrameHash,
   );
   // This seat led this view before it lost its replica, and another seat returned the vote. That seat also returns
   // the frame: a second frame in the same view would be equivocation.
   const voted = replica.bftVotedViews;
   const view = getReplicaProposalLeader(getNextAuthority(env, replica).replica).view;
-  if (voted?.height === replica.state.height + 1 && voted.prepare.has(view)) return false;
+  if (voted?.height === nextHeight && voted.prepare.has(view)) return false;
   return (
     localCanPropose &&
     (selection.proposalTxs.length > 0 ||
@@ -313,7 +314,9 @@ const shouldStartProposal = (
         (selection.hasProposableAccountMempool || certifiedLeaderTransition))) &&
     !replica.proposal &&
     !replica.lockedFrame &&
-    !replica.lockedQC
+    !replica.lockedQC &&
+    replica.commitQC?.height !== nextHeight &&
+    replica.pendingPrepareQC?.height !== nextHeight
   );
 };
 
