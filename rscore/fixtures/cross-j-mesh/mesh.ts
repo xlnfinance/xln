@@ -77,6 +77,10 @@ export const MESHES: readonly Mesh[] = [
   { name: 'waiting orders open by the text of their ids', networks: 3, mix: 3741, steps: [
     { place: [order('b', 'u0', 1, 2, 20n), order('aa', 'u0', 1, 2, 20n)] },
   ] },
+  // One Account of the Hub waits while a command sets up an order in another one.
+  { name: 'a setup frame writes no Account that waits', networks: 3, mix: 3369, steps: [
+    { place: [order('b', 'u1', 0, 2, 20n), order('aa', 'u1', 0, 1, 30n), order('c', 'u0', 1, 0, 30n)], credit: [[0, 'u1']] },
+  ] },
 ];
 
 const runtime = (name: string, networks: readonly ReturnType<typeof makeJurisdiction>[]) => {

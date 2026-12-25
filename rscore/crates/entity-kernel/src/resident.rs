@@ -5321,7 +5321,8 @@ fn apply_resident_entity_round_core_attempt(
         .collect::<BTreeSet<_>>();
     // TS names the Accounts of each phase first. Every other one that the frame claimed follows, a resent
     // one too: the signed root covers it, so the next checkpoint must hold it. A marker claims no Account
-    // that has nothing to send again.
+    // that has nothing to send again. A cross-market setup frame proposes nothing and claims only what its
+    // handlers named: an Account that merely waits is not written there.
     let sends = outbound.proposals.iter().map(|row| row.account_id);
     let sends = sends.collect::<BTreeSet<_>>();
     let mut idle = BTreeSet::new();
@@ -5338,6 +5339,7 @@ fn apply_resident_entity_round_core_attempt(
                 actual_touches
                     .iter()
                     .copied()
+                    .filter(|_| !cross_j_setup_in_frame)
                     .filter(|id| !idle.contains(id) || sends.contains(id)),
             ),
         &actual_touches,

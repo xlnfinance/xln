@@ -78,3 +78,8 @@ fn a_command_from_another_device_never_moves_up() {
 fn waiting_orders_open_by_the_text_of_their_ids() {
     run("waiting orders open by the text of their ids");
 }
+
+#[test]
+fn a_setup_frame_writes_no_account_that_waits() {
+    run("a setup frame writes no Account that waits");
+}
