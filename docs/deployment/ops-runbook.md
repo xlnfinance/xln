@@ -276,6 +276,9 @@ so each command refuses a host that runs the other stack.
    nginx -t && systemctl reload nginx
    ```
 
+   Remove the default site of the distribution (`/etc/nginx/sites-enabled/default`) first. It answers every other host name
+   on port 80 and logs without the limits of the edge file.
+
    It opens 443, which leads to the orchestrator on `28080` and the watchtower on `28100`, and the direct ports
    8090 to 8093 of H1, H2, H3 and the market maker. Open those ports in the firewall and keep every `28xxx` port closed.
 

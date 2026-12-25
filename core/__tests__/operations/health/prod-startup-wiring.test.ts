@@ -89,9 +89,19 @@ describe('production startup wiring', () => {
     for (const name of ['direct-ports', 'edge-server', 'edge-zones']) {
       expect(deploy).toContain(`"$SCRIPT_DIR/nginx/${name}.conf"`);
     }
-    // A refused request adds no byte to a log: no access line, and a level that the error log leaves out.
+    // A request that the rate limit refused or never counted adds no byte to a log: no access line, and a level that the
+    // error log leaves out. `return` answers before the limit, which leaves `$limit_req_status` empty.
     const [edge, zones] = ['edge-server', 'edge-zones'].map(name => readFileSync(join(repoRoot, `scripts/deployment/nginx/${name}.conf`), 'utf8'));
-    expect(zones).toContain('map $status $xln_logged {\n    default 1;\n    429 0;\n}');
+    const logged = zones.match(/map "\$status \$limit_req_status" \$xln_logged \{\n    default 0;\n    "~([^"]+)" 1;\n\}/)?.[1];
+    const lines = ['200 PASSED', '404 PASSED', '429 REJECTED', '429 PASSED', '301 ', '404 ', '400 '].filter(answer => new RegExp(logged!).test(answer));
+    expect(lines).toEqual(['200 PASSED', '404 PASSED']);
+    // No server that a rollout or the runbook installs writes to the logs without these limits.
+    const bridge = deploy.match(/xln-bridge\.conf <<'EOF'\n([\s\S]*?)\nEOF/)?.[1] ?? '';
+    const sites = ['mainnet-site', 'direct-ports'].map(name => readFileSync(join(repoRoot, `scripts/deployment/nginx/${name}.conf`), 'utf8'));
+    for (const [site, count] of [[bridge, 2], [sites[0]!, 6], [sites[1]!, 1]] as const) {
+      const servers = site.split(/^(?=server \{$)/m).filter(part => part.startsWith('server {'));
+      expect(servers.map(server => server.split('include /etc/nginx/snippets/xln-edge.conf;').length - 1)).toEqual(Array(count).fill(1));
+    }
     // A served request adds a bounded line: whatever its sender wrote is cut, and the unbounded name of basic auth is left out.
     const format = zones.match(/log_format xln_cut '([^']*)'/)?.[1];
     expect(format?.match(/\$\w+/g)).toEqual(['$remote_addr', '$time_local', '$xln_log_request', '$status', '$body_bytes_sent', '$xln_log_referer', '$xln_log_agent']);

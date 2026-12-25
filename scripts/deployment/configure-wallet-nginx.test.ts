@@ -64,12 +64,27 @@ test('rejects ambiguous or misowned sites and include injection', () => {
   expect(() => configureWalletNginx(misowned, fragment)).toThrow('NGINX_WALLET_WRONG_INCLUDE_OWNER');
 });
 
-test('only the public XLN owner inherits edge limits, exactly once', () => {
-  const configured = configurePublicEdge(site);
-  const include = '    include /etc/nginx/snippets/xln-edge.conf;';
-  expect(configured.replace('\n' + include, '')).toBe(site);
-  expect(configured.indexOf(include)).toBeLessThan(configured.indexOf('ssl_certificate'));
+test('the application, custody and the redirect of port 80 take the edge limits, exactly once, and no other host', () => {
+  const include = '    include /etc/nginx/snippets/xln-edge.conf;\n';
+  const other = 'server {\n    server_name other.example;\n    location / { proxy_pass http://127.0.0.1:1; }\n}\n';
+  const redirect = `server {
+    listen 80;
+    server_name xln.finance app.xln.finance custody.xln.finance;
+    return 301 https://$host$request_uri;
+}
+`;
+  const whole = redirect + site + other;
+  const configured = configurePublicEdge(whole);
+  expect(configured.replaceAll(include, '')).toBe(whole);
+  const servers = configured.split(/^(?=server \{$)/m);
+  expect(servers.map(server => server.split(include).length - 1)).toEqual([1, 1, 1, 0]);
   expect(configurePublicEdge(configured)).toBe(configured);
+  // A host configured by an earlier release has the include behind the name of the application only.
+  const name = '    server_name xln.finance app.xln.finance;\n';
+  const earlier = whole.replace(name, name + include);
+  expect(configurePublicEdge(earlier).split(include)).toHaveLength(4);
+  expect(configurePublicEdge(earlier).replaceAll(include, '')).toBe(whole);
   expect(() => configurePublicEdge(site + site)).toThrow('NGINX_EDGE_CANONICAL_SITE_REQUIRED');
-  expect(() => configurePublicEdge(site + include)).toThrow('NGINX_EDGE_WRONG_OWNER');
+  expect(() => configurePublicEdge(whole.replace(name, name + include + include))).toThrow('NGINX_EDGE_WRONG_OWNER');
+  expect(() => configurePublicEdge(site + other.replace('{\n', `{\n${include}`))).toThrow('NGINX_EDGE_WRONG_OWNER');
 });

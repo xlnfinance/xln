@@ -27,16 +27,21 @@ export function configureWalletNginx(source: string, fragment: string): string {
   return source.replace(app, include + app);
 }
 
+/**
+ * Every server of the site that a stranger can reach takes the edge file: the application, the custody host and the
+ * redirect of port 80. One without it would log to the same disk without a bound.
+ */
 export function configurePublicEdge(source: string): string {
-  const owner = '    server_name xln.finance app.xln.finance;';
   const include = '    include /etc/nginx/snippets/xln-edge.conf;';
-  if (source.split(owner).length !== 2) throw new Error('NGINX_EDGE_CANONICAL_SITE_REQUIRED');
-  const block = owner + '\n' + include;
-  if (source.includes(include)) {
-    if (!source.includes(block) || source.split(include).length !== 2) throw new Error('NGINX_EDGE_WRONG_OWNER');
-    return source;
-  }
-  return source.replace(owner, block);
+  const application = '    server_name xln.finance app.xln.finance;';
+  const owners = [application, '    server_name custody.xln.finance;', 'return 301 https://$host$request_uri;'];
+  if (source.split(application).length !== 2) throw new Error('NGINX_EDGE_CANONICAL_SITE_REQUIRED');
+  return source.split(/^(?=server \{$)/m).map(server => {
+    const owned = server.startsWith('server {\n') && owners.some(owner => server.includes(owner));
+    const present = server.split(include).length - 1;
+    if (present > (owned ? 1 : 0)) throw new Error('NGINX_EDGE_WRONG_OWNER');
+    return owned && !present ? server.replace('server {\n', `server {\n${include}\n`) : server;
+  }).join('');
 }
 
 if (import.meta.main) {

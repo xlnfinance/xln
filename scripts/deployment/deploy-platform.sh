@@ -904,12 +904,14 @@ PY
 server {
   listen 80;
   server_name bridge.xln.finance;
+  include /etc/nginx/snippets/xln-edge.conf;
   return 301 https://bridge.xln.finance$request_uri;
 }
 
 server {
   listen 443 ssl http2;
   server_name bridge.xln.finance;
+  include /etc/nginx/snippets/xln-edge.conf;
   ssl_certificate /etc/letsencrypt/live/xln.finance/fullchain.pem;
   ssl_certificate_key /etc/letsencrypt/live/xln.finance/privkey.pem;
   ssl_protocols TLSv1.2 TLSv1.3;

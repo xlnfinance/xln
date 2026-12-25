@@ -96,7 +96,7 @@ test('files with a hash in their name never use up the request slots of the API'
   }
   const others = [
     ['/ui/', 'web'], ['/runtime.js', 'web'], ['/api/ui/assets/x.js', 'api'], ['/api/health', 'health'],
-    ['/rpc2', 'rpc'], ['/api/tower/x', 'recovery'], ['/relay', 'relay'], ['/ws', 'direct'],
+    ['/rpc2', 'rpc'], ['/api/tower/x', 'recovery'], ['/relay', 'relay'], ['/ws', 'direct'], ['/api/incoming', 'incoming'],
   ] as const;
   for (const [path, service] of others) {
     expect(lookup('xln_service', path)).toBe(service);
@@ -105,6 +105,8 @@ test('files with a hash in their name never use up the request slots of the API'
   // The narrow ceiling skips hashed files, and the wide one counts only them.
   expect(lookup('xln_short_ip', 'asset')).toBe('""');
   expect(lookup('xln_short_ip', 'api')).toContain('$binary_remote_addr');
+  // An open stream of the exchange is no short request, so many customers behind one address keep theirs.
+  for (const map of ['xln_short_ip', 'xln_short_requests']) expect(lookup(map, 'incoming')).toBe('""');
   expect(lookup('xln_asset_ip', 'asset')).toContain('$binary_remote_addr');
   expect(zones).toContain('limit_conn_zone $xln_asset_ip zone=xln_asset_ip_open:8m;');
   const ceiling = (zone: string): number =>
