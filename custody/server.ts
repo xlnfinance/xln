@@ -547,49 +547,68 @@ const scheduleReserveSync = (delayMs: number): void => {
   }, delayMs);
 };
 
+let activeReserveSync: Promise<void> | null = null;
+let activeSyncJournal: Promise<void> | null = null;
+let activeSubmittingResume: Promise<void> | null = null;
+let activeNativeSync: Promise<void> | null = null;
+
 const syncReserveLoop = async (): Promise<void> => {
   if (simulation || reserveSyncInFlight || stopping) return;
   reserveSyncInFlight = true;
   let delay = JOURNAL_IDLE_SYNC_MS;
-  try {
-    const result = await syncReserveDeposits();
-    if (result !== 'waiting' && !stopping) {
-      lastReserveSyncOkAt = Date.now();
-      lastReserveSyncError = null;
+  const run = (async () => {
+    try {
+      const result = await syncReserveDeposits();
+      if (result !== 'waiting' && !stopping) {
+        lastReserveSyncOkAt = Date.now();
+        lastReserveSyncError = null;
+      }
+      reserveSyncFailures = 0;
+      if (result === 'behind') delay = RESERVE_CATCH_UP_MS;
+    } catch (reserveError) {
+      if (!stopping) {
+        const reason = reserveError instanceof Error ? reserveError.message : String(reserveError);
+        if (reason !== lastReserveSyncError) custodyLog.error('reserve.sync_failed', { reason });
+        lastReserveSyncError = reason;
+        delay = Math.min(RESERVE_ERROR_MAX_MS, JOURNAL_IDLE_SYNC_MS * 2 ** reserveSyncFailures);
+        reserveSyncFailures += 1;
+      }
+    } finally {
+      reserveSyncInFlight = false;
+      activeReserveSync = null;
+      scheduleReserveSync(delay);
     }
-    reserveSyncFailures = 0;
-    if (result === 'behind') delay = RESERVE_CATCH_UP_MS;
-  } catch (reserveError) {
-    if (!stopping) {
-      const reason = reserveError instanceof Error ? reserveError.message : String(reserveError);
-      if (reason !== lastReserveSyncError) custodyLog.error('reserve.sync_failed', { reason });
-      lastReserveSyncError = reason;
-      delay = Math.min(RESERVE_ERROR_MAX_MS, JOURNAL_IDLE_SYNC_MS * 2 ** reserveSyncFailures);
-      reserveSyncFailures += 1;
-    }
-  } finally {
-    reserveSyncInFlight = false;
-    scheduleReserveSync(delay);
-  }
+  })();
+  activeReserveSync = run;
+  return run;
 };
 
 const syncJournal = async (): Promise<void> => {
   if (syncInFlight || stopping) return;
   syncInFlight = true;
-  try {
-    const response = await readJournal();
-    lastSyncOkAt = Date.now();
-    await askAboutUnanswered(store, description => daemon.queuedPayment(CUSTODY_ENTITY_ID, description));
-    lastSyncError = null;
-    scheduleJournalSync(response.returned > 0 ? JOURNAL_ACTIVE_SYNC_MS : JOURNAL_IDLE_SYNC_MS);
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    if (reason !== lastSyncError) custodyLog.error('journal.sync_failed', { reason, stopped: journal.stopped });
-    lastSyncError = reason;
-    scheduleJournalSync(JOURNAL_ERROR_SYNC_MS);
-  } finally {
-    syncInFlight = false;
-  }
+  const run = (async () => {
+    try {
+      const response = await readJournal();
+      if (stopping) return;
+      lastSyncOkAt = Date.now();
+      await askAboutUnanswered(store, description => daemon.queuedPayment(CUSTODY_ENTITY_ID, description));
+      if (stopping) return;
+      lastSyncError = null;
+      scheduleJournalSync(response.returned > 0 ? JOURNAL_ACTIVE_SYNC_MS : JOURNAL_IDLE_SYNC_MS);
+    } catch (error) {
+      if (!stopping) {
+        const reason = error instanceof Error ? error.message : String(error);
+        if (reason !== lastSyncError) custodyLog.error('journal.sync_failed', { reason, stopped: journal.stopped });
+        lastSyncError = reason;
+        scheduleJournalSync(JOURNAL_ERROR_SYNC_MS);
+      }
+    } finally {
+      syncInFlight = false;
+      activeSyncJournal = null;
+    }
+  })();
+  activeSyncJournal = run;
+  return run;
 };
 
 /** The daemon answered a moment ago with frames that continue this ledger. */
@@ -702,59 +721,70 @@ const scheduleSubmittingResume = (delayMs: number): void => {
 const resumeSubmittingWithdrawals = async (): Promise<void> => {
   if (resumeInFlight || stopping) return;
   resumeInFlight = true;
-  try {
-    for (const withdrawal of store.listSubmittingWithdrawals()) {
-      try {
-        if (!(await submitWithdrawal(withdrawal))) continue;
-        repeats.clear(withdrawal.id);
-        custodyLog.info('withdrawal.resume_committed', {
-          commandId: withdrawal.commandId,
-          commandSequence: withdrawal.commandSequence,
-          status: 'sent',
-        });
-      } catch (error) {
-        if (isTerminalSubmissionRejection(error)) {
+  const run = (async () => {
+    try {
+      for (const withdrawal of store.listSubmittingWithdrawals()) {
+        if (stopping) return;
+        try {
+          if (!(await submitWithdrawal(withdrawal))) continue;
           repeats.clear(withdrawal.id);
-          const balanceRestored = recordTerminalSubmissionRejection(withdrawal.id, error);
-          custodyLog.error('withdrawal.resume_rejected', {
+          custodyLog.info('withdrawal.resume_committed', {
             commandId: withdrawal.commandId,
             commandSequence: withdrawal.commandSequence,
-            status: 'failed',
-            balanceRestored,
-            reason: error instanceof Error ? error.message : String(error),
+            status: 'sent',
           });
-          continue;
-        }
-        if (error instanceof Error && HELD_BACK.has(error.message)) continue;
-        const reason = error instanceof Error ? error.message : String(error);
-        const repeated = repeats.next(withdrawal.id, reason);
-        // Retry the lane on the next poll. A stale daemon cursor cannot fund any later command.
-        if (error instanceof Error && error.message.startsWith('CUSTODY_WITHDRAWAL_COMMAND_SEQUENCE_CONFLICT:')) {
-          if (repeated !== null)
-            custodyLog.error('withdrawal.sequence_resync_required', {
+        } catch (error) {
+          if (stopping) return;
+          if (isTerminalSubmissionRejection(error)) {
+            repeats.clear(withdrawal.id);
+            const balanceRestored = recordTerminalSubmissionRejection(withdrawal.id, error);
+            custodyLog.error('withdrawal.resume_rejected', {
               commandId: withdrawal.commandId,
+              commandSequence: withdrawal.commandSequence,
+              status: 'failed',
+              balanceRestored,
+              reason: error instanceof Error ? error.message : String(error),
+            });
+            continue;
+          }
+          if (error instanceof Error && HELD_BACK.has(error.message)) continue;
+          const reason = error instanceof Error ? error.message : String(error);
+          const repeated = repeats.next(withdrawal.id, reason);
+          // Retry the lane on the next poll. A stale daemon cursor cannot fund any later command.
+          if (error instanceof Error && error.message.startsWith('CUSTODY_WITHDRAWAL_COMMAND_SEQUENCE_CONFLICT:')) {
+            if (repeated !== null)
+              custodyLog.error('withdrawal.sequence_resync_required', {
+                commandId: withdrawal.commandId,
+                reason,
+                repeated,
+              });
+            break;
+          }
+          if (repeated !== null)
+            custodyLog.warn('withdrawal.resume_pending', {
+              commandId: withdrawal.commandId,
+              commandSequence: withdrawal.commandSequence,
+              status: 'submitting',
               reason,
               repeated,
             });
-          break;
+          // A prepared command owns the lane until we observe its outcome.
+          const pending = store.getWithdrawalById(withdrawal.id);
+          if (pending?.status === 'submitting' && pending.commandSequence !== null) break;
         }
-        if (repeated !== null)
-          custodyLog.warn('withdrawal.resume_pending', {
-            commandId: withdrawal.commandId,
-            commandSequence: withdrawal.commandSequence,
-            status: 'submitting',
-            reason,
-            repeated,
-          });
-        // A prepared command owns the lane until we observe its outcome.
-        const pending = store.getWithdrawalById(withdrawal.id);
-        if (pending?.status === 'submitting' && pending.commandSequence !== null) break;
       }
+    } catch (error) {
+      custodyLog.error('withdrawal.resume_loop_failed', {
+        reason: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      resumeInFlight = false;
+      activeSubmittingResume = null;
     }
-  } finally {
-    resumeInFlight = false;
-  }
-  if (store.listSubmittingWithdrawals().length > 0) scheduleSubmittingResume(1_000);
+    if (!stopping && store.listSubmittingWithdrawals().length > 0) scheduleSubmittingResume(1_000);
+  })();
+  activeSubmittingResume = run;
+  return run;
 };
 
 const demoTimer = bankDemo
@@ -767,15 +797,22 @@ if (!simulation) {
   void syncJournal();
   void syncReserveLoop();
 }
-const syncNative = () =>
-  bridge.rails.sync().then(
+const syncNative = () => {
+  if (stopping) return Promise.resolve();
+  const run = bridge.rails.sync().then(
     () => repeats.clear('network'),
     error => {
+      if (stopping) return;
       const reason = publicMessage(error);
       const repeated = repeats.next('network', reason);
       if (repeated !== null) custodyLog.error('bridge.network.offline', { reason, repeated });
     },
-  );
+  ).finally(() => {
+    if (activeNativeSync === run) activeNativeSync = null;
+  });
+  activeNativeSync = run;
+  return run;
+};
 // Funds of an expired quote or a delisted market must come back even when nobody trades.
 const sweepTimer = setInterval(() => {
   try {
@@ -1182,10 +1219,14 @@ const server = Bun.serve({
       }
     }
 
-    if (req.method === 'GET' && pathname === '/api/health')
+    if (req.method === 'GET' && pathname === '/api/health') {
+      const reserveCursor = simulation ? null : reserveCursorHeight(store);
+      const finalizedJHeight = simulation ? null : (lastObservedAnchor?.height ?? null);
+      const reserveAheadOfFinalized =
+        !simulation && reserveCursor !== null && finalizedJHeight !== null && reserveCursor > finalizedJHeight;
       return json({
         // The page also answers while the exchange takes no new work, so an answer alone proves nothing.
-        ok: simulation || (journalFresh() && lastSyncError === null),
+        ok: simulation || (journalFresh() && lastSyncError === null && lastReserveSyncError === null && !reserveAheadOfFinalized),
         mode: config.mode,
         ...(isLocalOperatorRequest(req, directAddress) ? { waiting: bridge.rails.waiting() } : {}),
         custody: {
@@ -1193,15 +1234,17 @@ const server = Bun.serve({
           connected: daemon.isConnected(),
           lastSyncOkAt: lastSyncOkAt || null,
           stopped: simulation ? null : journal.stopped,
-          reserveCursorHeight: simulation ? null : reserveCursorHeight(store),
+          reserveCursorHeight: reserveCursor,
           reserveCutoverHeight: simulation ? null : reserveCutoverHeight(store),
-          lastFinalizedJHeight: simulation ? null : (lastObservedAnchor?.height ?? null),
+          lastFinalizedJHeight: finalizedJHeight,
           chainId: simulation ? null : (lastObservedAnchor?.chainId ?? null),
           depository: simulation ? null : (lastObservedAnchor?.depository ?? null),
           lastReserveSyncOkAt: simulation ? null : lastReserveSyncOkAt,
           lastReserveSyncError: simulation ? null : lastReserveSyncError,
+          reserveAheadOfFinalized,
         },
       });
+    }
     if (req.method === 'GET' && pathname === '/api/markets') return json({ ...bridge.catalog(), shop: shop !== null });
     if (req.method === 'GET' && pathname === '/api/book') {
       try {
@@ -1355,7 +1398,13 @@ const shutdown = async (): Promise<void> => {
   clearInterval(sweepTimer);
   if (demoTimer) clearInterval(demoTimer);
   await stopped;
-  await activePaymentSubmission;
+  await Promise.allSettled([
+    activePaymentSubmission,
+    activeSyncJournal,
+    activeReserveSync,
+    activeSubmittingResume,
+    activeNativeSync,
+  ]);
   await daemon.close();
   store.close();
   ledgerLock.close();

@@ -39,7 +39,33 @@ const firstForwardedValue = (value: string | null): string => value?.split(',')[
 export const isLoopbackCustodyPeer = (address: string): boolean =>
   address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1';
 
+/**
+ * Normalize client IPs for rate limiting:
+ * - Strip `::ffff:` from IPv4-mapped IPv6 addresses.
+ * - Collapse IPv6 addresses to their canonical `/64` prefix so rotating host
+ *   suffixes inside one allocation cannot bypass per-client limits.
+ */
+export const normalizeClientIp = (raw: string): string => {
+  const trimmed = raw.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!trimmed) return 'unknown';
+  const zoneStripped = trimmed.split('%')[0] ?? trimmed;
+  if (zoneStripped.startsWith('::ffff:') && zoneStripped.slice(7).includes('.')) {
+    return zoneStripped.slice(7);
+  }
+  if (!zoneStripped.includes(':')) return zoneStripped;
+  const halves = zoneStripped.split('::');
+  if (halves.length > 2) return zoneStripped;
+  const left = halves[0] ? halves[0].split(':') : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  const missing = 8 - (left.length + right.length);
+  if (missing < 0 || (halves.length === 1 && missing !== 0)) return zoneStripped;
+  const groups = [...left, ...Array.from({ length: Math.max(0, missing) }, () => '0'), ...right];
+  if (groups.length !== 8 || !groups.every(g => /^[0-9a-f]{1,4}$/.test(g))) return zoneStripped;
+  const prefix = groups.slice(0, 4).map(g => g.replace(/^0+(?=[0-9a-f])/, '') || '0');
+  return `${prefix.join(':')}::/64`;
+};
+
 export const resolveCustodySessionClientId = (req: Request, directAddress: string): string => {
   const forwarded = isLoopbackCustodyPeer(directAddress) ? firstForwardedValue(req.headers.get('x-real-ip')) : '';
-  return (forwarded || directAddress || 'unknown').slice(0, 64);
+  return normalizeClientIp(forwarded || directAddress || 'unknown').slice(0, 64);
 };

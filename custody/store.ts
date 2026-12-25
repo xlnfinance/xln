@@ -787,6 +787,13 @@ export class CustodyStore {
     startedAtMs?: number | null;
   }): WithdrawalRecord {
     const txn = this.db.transaction((input: typeof params) => {
+      if (
+        input.requestedAmountMinor <= 0n ||
+        input.feeMinor < 0n ||
+        input.amountMinor !== input.requestedAmountMinor + input.feeMinor
+      ) {
+        throw new Error('CUSTODY_WITHDRAWAL_AMOUNT_INVARIANT_VIOLATION');
+      }
       if (!this.destinationApproved(input.userId, { network: 'XLN', address: input.targetEntityId, memo: '' }))
         throw new Error('WITHDRAWAL_ADDRESS_NOT_APPROVED');
       requireWithdrawals(this.db, xlnAsset(input.tokenId));

@@ -58,7 +58,7 @@ export function operate(rails: Rails, input: readonly string[]): unknown {
 
 if (import.meta.main) {
   const config = bridgeConfig();
-  const store = new CustodyStore(config.dbPath);
+  const store = new CustodyStore(config.dbPath, { create: false });
   try {
     console.log(JSON.stringify(operate(new Rails(store, config), process.argv.slice(2)), null, 2));
   } catch (error) {

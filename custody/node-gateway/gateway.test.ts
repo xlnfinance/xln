@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Rails, type Network } from '../bridge/rails';
+import { normalizeClientIp, resolveCustodySessionClientId } from '../session-admission';
 import { CustodyStore } from '../store';
 import { NodeGateway, type Approve } from './gateway';
 import { bitcoin, solana } from './scanners';
@@ -399,5 +400,37 @@ describe('node gateway', () => {
       expect(await call(third, 'withdrawal', { ...body, id: dead, release: true })).toEqual(failed);
     expect(asked).toEqual([false, true]);
     store.close();
+  });
+
+  test('forwards current Rails release flag across retries so operator pause halts payout, and accepts pre-broadcast refusal', async () => {
+    const store = db();
+    const { nodes } = fixture();
+    const owner = '0x' + '2'.repeat(40);
+    const id = 'tr_' + '3'.repeat(32);
+    const body = { id, direction: 'withdrawal', status: 'reserved', symbol: 'BTC', amount: '1', address: 'bcrt1qdest', memo: '', owner };
+    const flags: boolean[] = [];
+    const gateway = new NodeGateway(store, nodes, async (intent, release) => {
+      flags.push(release);
+      if (flags.length === 1) throw Error('network drop');
+      if (!release) return { id: intent.id, status: 'pending' };
+      return { id: intent.id, status: 'rejected' };
+    });
+    await gateway.sync();
+    // Attempt 1 dropped with release=true; operator pauses before retry -> release=false holds pending.
+    expect(await call(gateway, 'withdrawal', { ...body, release: true })).toEqual({ id, status: 'pending' });
+    expect(await call(gateway, 'withdrawal', { ...body, release: false })).toEqual({ id, status: 'pending' });
+    // Resumed pre-broadcast refusal returns rejected cleanly when no txId exists.
+    expect(await call(gateway, 'withdrawal', { ...body, release: true })).toEqual({ id, status: 'rejected' });
+    expect(flags).toEqual([true, false, true]);
+    store.close();
+  });
+
+  test('normalizes IPv4-mapped and IPv6 /64 client addresses and ignores X-Real-IP from non-loopback peers', () => {
+    expect(normalizeClientIp('::ffff:203.0.113.7')).toBe('203.0.113.7');
+    expect(normalizeClientIp('2001:db8:abcd:0001::1')).toBe('2001:db8:abcd:1::/64');
+    expect(normalizeClientIp('2001:db8:abcd:1:9999:8888:7777:6666')).toBe('2001:db8:abcd:1::/64');
+    const spoofed = new Request('http://bridge.test/api/session', { headers: { 'x-real-ip': '198.51.100.9' } });
+    expect(resolveCustodySessionClientId(spoofed, '203.0.113.5')).toBe('203.0.113.5');
+    expect(resolveCustodySessionClientId(spoofed, '127.0.0.1')).toBe('198.51.100.9');
   });
 });

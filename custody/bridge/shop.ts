@@ -67,6 +67,8 @@ export class Shop {
         // An invoice whose payment would only wait must not be issued.
         if (floor === null || amount < floor) throw new Error('DEPOSITS_PAUSED');
         const created = Date.now();
+        // Bound shop_orders by pruning expired rows on checkout (paid receipts remain in deposits).
+        db.run('DELETE FROM shop_orders WHERE expires < ?', [created - 86_400_000]);
         const row = {
           id: 'inv_' + crypto.randomUUID().replaceAll('-', ''),
           product: product.id,
