@@ -11,6 +11,7 @@ import { Identicon } from '../Identicon';
 import { TokenMark } from '../Marks';
 import { accountPosition, addPositions, cappedPosition, claimLine, claimPosition, tokenPosition, usdText } from '../rcpan/position';
 import { creditNotes, limitNotes, VisualValue } from '../value/VisualValue';
+import { tokenWaits, useAccountWaits, type Wait } from '../value/waits';
 import { rowAmount, tokenMoney } from './money';
 import '../../styles/holdings.css';
 
@@ -39,8 +40,8 @@ const tokensOf = (account: AccountView, lending: ReadonlyMap<number, bigint>, sh
     .map(tokenId => ({ tokenId, token: account.tokens.find(entry => entry.tokenId === tokenId), lent: lending.get(tokenId) ?? 0n }))
     .filter(({ tokenId, token, lent }) => shows(tokenId) || Boolean(token?.signed) || lent !== 0n);
 
-function TokenRows({ wallet, account, rows, catalog }: {
-  wallet: Owner; account: AccountView; rows: ReturnType<typeof tokensOf>; catalog: readonly TokenCatalogEntry[];
+function TokenRows({ wallet, account, rows, catalog, waits }: {
+  wallet: Owner; account: AccountView; rows: ReturnType<typeof tokensOf>; catalog: readonly TokenCatalogEntry[]; waits: readonly Wait[];
 }) {
   return rows.map(({ tokenId, token, lent }) => {
     const { symbol } = getTokenMeta(tokenId, catalog);
@@ -61,6 +62,7 @@ function TokenRows({ wallet, account, rows, catalog }: {
             position: addPositions([...(line ? [line] : []), claimLine(lent)]),
             format: exact,
           }}
+          waits={tokenWaits(waits, tokenId, false)}
           remember={`${wallet.entityId}:${account.counterpartyId}:${tokenId}`}
           dispute={{ wallet, accounts: [account], tokenId, catalog }}
           notes={[...(line ? limitNotes(account, line, exact) : []), ...claimNotes(lent > 0n ? exact(lent) : null, lent < 0n ? exact(-lent) : null)]}
@@ -80,6 +82,7 @@ export function AccountCard({ wallet, account, sums, shows, elsewhere }: {
 }) {
   const active = useApp(s => s.tokenCatalog);
   const catalog = elsewhere?.catalog ?? active;
+  const waits = useAccountWaits(account, catalog);
   const claims = walletLendingBalance({ accounts: [account] });
   const saved = claimsUsd([...claims].filter(([, amount]) => amount > 0n), catalog);
   const borrowed = claimsUsd([...claims].filter(([, amount]) => amount < 0n), catalog);
@@ -97,6 +100,7 @@ export function AccountCard({ wallet, account, sums, shows, elsewhere }: {
           size="account" name={account.label} picture={picture} tag={tag} sub={sub}
           value={formatUsd(account.tokens.reduce((sum, token) => sum + usdOf(token.tokenId, token.signed, catalog), 0) + saved + borrowed)}
           position={addPositions([own, ...[...claims].flatMap(([id, amount]) => claimPosition(id, amount, catalog) ?? [])])}
+          waits={waits}
           remember={`${wallet.entityId}:${account.counterpartyId}`}
           ownBar={rows.length > 0 ? 'closed' : 'always'}
           notes={[
@@ -115,7 +119,7 @@ export function AccountCard({ wallet, account, sums, shows, elsewhere }: {
             </>
           }
         >
-          <TokenRows wallet={wallet} account={account} rows={rows} catalog={catalog} />
+          <TokenRows wallet={wallet} account={account} rows={rows} catalog={catalog} waits={waits} />
         </VisualValue>
       ) : (
         // The person hid the balances of Accounts, so there is nothing to open here and the line leads to the Account.

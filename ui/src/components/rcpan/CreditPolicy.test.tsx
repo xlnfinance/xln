@@ -39,7 +39,7 @@ const usage = async (deltas: Array<ReturnType<typeof delta>>) => {
   const { CreditUsage } = await import('./CreditPolicy');
   const { accountSafety } = await import('../../runtime/financial/sovereignty');
   const domain = { chainId: 31337, depositoryAddress };
-  const doc = { state: { leftEntity: ME, rightEntity: HUB, domain, deltas: new Map(deltas.map(row => [row.tokenId, row])) } };
+  const doc = { state: { requestedRebalance: new Map(), requestedRebalanceFeeState: new Map(), leftEntity: ME, rightEntity: HUB, domain, deltas: new Map(deltas.map(row => [row.tokenId, row])) } };
   const entity = {
     entityId: ME, timestamp: 1_000, accounts: new Map([[HUB, doc]]),
     accountCreditPolicies: { [HUB]: { usdCreditLimitMinor: usdc(10_000).toString(), updatedAt: 1 } },

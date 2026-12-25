@@ -9,6 +9,7 @@ import { useApp } from '../../runtime/store';
 import { catalogForDepository, getTokenMeta } from '../../runtime/token-meta';
 import type { AccountTokenView, AccountView, WalletView } from '../../runtime/views';
 import { creditNotes, ValueKey, ValueLegend, VisualValue } from '../value/VisualValue';
+import { tokenWaits, useAccountWaits, type Wait } from '../value/waits';
 import { DisputeEstimate } from './DisputeEstimate';
 import { accountScale, cappedPosition, usdText } from './position';
 import './ruler.css';
@@ -30,6 +31,7 @@ export function AccountRuler({ wallet, account, active, empty, preview, onQuickA
   const { depositoryAddress, chainId } = account.doc.state.domain;
   const catalog = catalogForDepository(external, metadata, depositoryAddress, chainId);
   const snapshot = account.doc.creditorPolicy;
+  const waits = useAccountWaits(account, catalog);
   const policy =
     snapshot?.entityId === wallet.entityId && snapshot.counterpartyId === account.counterpartyId ? snapshot : null;
   const bounded = policy && policy.status !== 'unconfigured';
@@ -85,7 +87,7 @@ export function AccountRuler({ wallet, account, active, empty, preview, onQuickA
       )}
       {scale ? (
         // Its tokens stand right below with their bars, so the sum is a number and draws no second one.
-        <VisualValue size="account" ownBar="never" name="Account, in dollars" value={usdText(scale.total.signed)} position={scale.total}
+        <VisualValue size="account" ownBar="never" name="Account, in dollars" value={usdText(scale.total.signed)} position={scale.total} waits={waits}
           receive={bounded === null ? 'unknown' : bounded ? 'estimate' : 'exact'} dispute={{ wallet, accounts: [account], catalog }} testId="account-ruler"
           notes={account.disputed ? [] : creditNotes(account.label, scale.total, usdText, limit === null ? null : formatUsdMinor(limit))}
           actions={onQuickAction ? (
@@ -102,6 +104,7 @@ export function AccountRuler({ wallet, account, active, empty, preview, onQuickA
           key={token.tokenId}
           {...{ wallet, account, token, catalog, policy, preview, onQuickAction }}
           inDollars={scale !== null && !independent}
+          waits={tokenWaits(waits, token.tokenId, scale === null)}
           testId={single && index === 0 ? 'account-ruler' : undefined}
         />
       ))}
@@ -128,10 +131,11 @@ type RowProps = Pick<Props, 'wallet' | 'account'> & {
   catalog: ReturnType<typeof catalogForDepository>;
   policy: Parameters<typeof cappedPosition>[2];
   inDollars: boolean;
+  waits: readonly Wait[];
   testId: string | undefined;
 };
 
-function TokenRow({ wallet, account, token, catalog, policy, preview, onQuickAction, inDollars, testId }: RowProps) {
+function TokenRow({ wallet, account, token, catalog, policy, preview, onQuickAction, inDollars, waits, testId }: RowProps) {
   const [open, setOpen] = useState(false);
   const id = token.tokenId;
   const meta = getTokenMeta(id, catalog);
@@ -148,6 +152,7 @@ function TokenRow({ wallet, account, token, catalog, policy, preview, onQuickAct
         {...amount}
         picture={<TokenMark tokenId={id} size={22} catalog={catalog} />}
         position={position}
+        waits={waits}
         native={inDollars && position ? undefined : native}
         receive={policy ? 'exact' : 'unknown'}
         open={open}

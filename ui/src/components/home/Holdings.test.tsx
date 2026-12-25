@@ -18,7 +18,7 @@ const account = (index: number, tokenId: number, collateral: bigint, mine: bigin
     counterpartyId: HUBS[index], label: `Hub ${index + 1}`, isHub: true, isLeft: true, dispute: 'none', disputed: false, settlement: 'none',
     creditorPolicy: { usdCreditLimitMinor: usdc(1_000), usdUsedMinor: usdc(100), usdRemainingMinor: usdc(900), tokens: [], reduceOnly: false },
     tokens: [{ tokenId, delta, derived: deriveDelta(delta as never, true), signed: mine }],
-    doc: { lendingBalances: new Map(lending) },
+    doc: { state: { requestedRebalance: new Map(), requestedRebalanceFeeState: new Map() }, lendingBalances: new Map(lending) },
     ...extra,
   } as unknown as AccountView;
 };

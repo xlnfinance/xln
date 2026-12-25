@@ -3,11 +3,12 @@ import { useApp } from '../../runtime/store';
 import type { AccountView } from '../../runtime/views';
 import { Icon } from '../Icons';
 import { roundUsdText, USD_UNIT, usdText, valueAt, type Position } from '../rcpan/position';
-import { barMoney, closedBar, length, longStep, nextScale, notches, openedBar } from './scale';
+import { barMoney, closedBar, length, longStep, nextScale, notches, openedBar, type Part } from './scale';
 import { useOnRuler, useUnitsPerPixel, useWidth } from './ruler';
 import { SimulateDispute, type DisputeScope } from './DisputeSimulation';
 import { MoneyTerm } from '../MoneyTerm';
 import { MONEY_WORDS } from '../money-words';
+import type { Wait } from './waits';
 import './visual-value.css';
 
 /** The total, an Account, and a token or a place outside Accounts. */
@@ -27,9 +28,23 @@ export function ValueBar({ plain = false, ...bar }: BarProps & { plain?: boolean
   return plain && !plainBars ? <span className="vv-bar" /> : <MoneyBar {...bar} />;
 }
 
-type BarProps = { position: Position; size?: ValueSize };
+type BarProps = { position: Position; size?: ValueSize; waits?: readonly Wait[] | undefined };
 
-function MoneyBar({ position, size = 'token' }: BarProps) {
+/** Where the stripes of every wait lie. What becomes collateral lies next to the collateral, and what leaves lies at the end. */
+export function waitSpans(waits: readonly Wait[], parts: readonly Part[], perPixel: bigint) {
+  const used = new Map<string, number>();
+  return waits.flatMap(({ part: kind, amount, still }) => {
+    if (kind === 'all') return [{ left: 0, width: parts.at(-1)?.to ?? 0, still }];
+    const part = parts.find(entry => entry.kind === kind);
+    const taken = used.get(kind) ?? 0;
+    const width = part ? Math.min(part.to - part.from - taken, Math.max(2, length(amount, perPixel))) : 0;
+    if (!part || width <= 0) return [];
+    used.set(kind, taken + width);
+    return [{ left: kind === 'secured' ? part.to - taken - width : part.from + taken, width, still }];
+  });
+}
+
+function MoneyBar({ position, size = 'token', waits = [] }: BarProps) {
   const { root, width } = useWidth();
   const perPixel = useUnitsPerPixel();
   useOnRuler(barMoney(position), width);
@@ -53,6 +68,7 @@ function MoneyBar({ position, size = 'token' }: BarProps) {
             {held > 0 ? <line className="vv-hold" x1={Math.max(0, mine - Math.max(2, held))} x2={mine} y1={height / 2} y2={height / 2} strokeWidth={height} /> : null}
             <path className="vv-notch" d={cut(false) + cut(true)} />
           </svg>
+          {waitSpans(waits, parts, perPixel).map(({ still, ...span }, i) => <i key={i} className="vv-wait" data-still={still || undefined} style={span} />)}
         </span> : null}
       {arriving > 0 ? <span className="vv-arriving" style={{ width: Math.min(free, Math.max(4, arriving)) }} /> : null}
       {/* Without money there is nothing that the line continues, and alone it looks like a control to drag. */}
@@ -175,6 +191,8 @@ export type VisualValueProps = {
   /** With a shared credit limit the sum that can come in is an estimate, and unknown while the limit is not loaded. */
   receive?: 'exact' | 'estimate' | 'unknown';
   size?: ValueSize;
+  /** What this money waits for: stripes on the part that it is about, and a line of words. */
+  waits?: readonly Wait[];
   /** Money without credit or debt: Reserve and External on-chain. Its bar can be switched off in Settings. */
   plain?: boolean;
   /** When the row draws its own bar. The same money is drawn once, so a row whose tokens have bars below it yields to them. */
@@ -203,7 +221,7 @@ export type VisualValueProps = {
 
 /** A balance and its bar as one unit. It is closed until a person presses it, and then it says everything. */
 export function VisualValue({
-  name, value, under, written = false, position, native, size = 'token', receive = 'exact', plain = false, ownBar = 'always', picture, tag, sub, children, notes = [], dispute, actions, remember, open, onToggle, testId, amountTestId,
+  name, value, under, written = false, position, native, size = 'token', waits = [], receive = 'exact', plain = false, ownBar = 'always', picture, tag, sub, children, notes = [], dispute, actions, remember, open, onToggle, testId, amountTestId,
 }: VisualValueProps) {
   const id = useId();
   const [ownOpen, setOwnOpen] = useState(() => remember !== undefined && remembered.has(remember));
@@ -215,6 +233,9 @@ export function VisualValue({
   const write = ({ label, amount }: Fact) => label !== 'Can receive' ? format(amount)
     : receive === 'unknown' ? '—' : (receive === 'estimate' && amount > 0n ? '≤ ' : '') + format(amount);
   const said = spoken ? facts(spoken, plain) : [];
+  const drawn = ownBar === 'always' || (ownBar === 'closed' && !expanded);
+  // A row that yields its bar to its tokens yields their words too, and keeps what is about the whole of it.
+  const told = waits.filter(wait => wait.text && (drawn || wait.part === 'all')).map(wait => wait.text);
   const toggle = () => {
     if (remember !== undefined) remembered[ownOpen ? 'delete' : 'add'](remember);
     setOwnOpen(!ownOpen);
@@ -224,9 +245,10 @@ export function VisualValue({
       <button
         type="button"
         className="vv-press"
+        data-waits={told.length > 0 || undefined}
         aria-expanded={expanded}
         aria-controls={expanded ? id : undefined}
-        aria-label={[`${name}: ${[value, under].filter(Boolean).join(', ')}`, ...said.filter(fact => fact.amount !== 0n).map(fact => `${fact.label} ${write(fact)}`)].join('. ')}
+        aria-label={[`${name}: ${[value, under].filter(Boolean).join(', ')}`, ...said.filter(fact => fact.amount !== 0n).map(fact => `${fact.label} ${write(fact)}`), ...told].join('. ')}
         data-testid={testId}
         onClick={onToggle ?? toggle}
       >
@@ -239,8 +261,9 @@ export function VisualValue({
         </span>
         <span className="vv-amount num" data-zero={spoken?.signed === 0n || undefined} data-testid={amountTestId}>{written ? null : value}{under && !written ? <span className="vv-under">{under}</span> : null}</span>
         {!position ? <span className="vv-bar" />
-          : ownBar === 'always' || (ownBar === 'closed' && !expanded) ? <ValueBar position={position} size={size} plain={plain} />
+          : drawn ? <ValueBar position={position} size={size} plain={plain} waits={waits} />
             : <YieldedBar position={position} />}
+        {told.length > 0 ? <span className="vv-told" data-testid="value-waits">{told.map(text => <span key={text}>{text}</span>)}</span> : null}
         <span className="vv-arrow"><Icon name="chevronDown" size={18} /></span>
       </button>
       {expanded ? (

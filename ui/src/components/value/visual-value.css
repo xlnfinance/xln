@@ -42,11 +42,17 @@
 /* Dollars above, the token under them, in one column of numbers. */
 .vv-under { display: block; font-size: 12px; font-weight: 400; line-height: 16px; color: var(--ink-2); }
 .vv-press > .vv-bar { margin-left: 24px; width: auto; }
+.vv-told { display: grid; grid-column: 3; margin-left: 24px; color: var(--ink-2); font-size: 12px; line-height: 16px; overflow-wrap: anywhere; }
+.vv-press[data-waits] { row-gap: 6px; padding-block: 10px; }
+.vv-press[data-waits] > :not(.vv-bar, .vv-told) { grid-row: 1 / span 2; }
+.vv-press[data-waits] > .vv-arrow { grid-column: 4; }
+.vv-press[data-waits] > .vv-bar { align-self: end; }
+.vv-press[data-waits] > .vv-told { grid-row: 2; align-self: start; }
 .vv-arrow { display: grid; justify-items: end; color: var(--ink-2); }
 .vv[data-open] > .vv-press .vv-arrow svg { transform: rotate(180deg); }
 
 .vv-bar { display: flex; align-items: center; width: 100%; min-width: 0; overflow: hidden; }
-.vv-money { flex: none; overflow: hidden; border-radius: 2px; }
+.vv-money { position: relative; flex: none; overflow: hidden; border-radius: 2px; }
 .vv-bar[data-size='account'] .vv-money { border-radius: 3px; }
 .vv-bar[data-size='total'] { --vv-behind: var(--bg); }
 .vv-bar[data-size='total'] .vv-money { border-radius: 5px; }
@@ -59,6 +65,19 @@ rect.vv-risk { fill: var(--vv-risk); }
 rect.vv-owe { fill: var(--vv-owe); }
 .vv-notch { fill: var(--vv-behind); }
 .vv-hold { stroke: var(--vv-behind); stroke-dasharray: 2 2; opacity: .6; }
+/* Something is awaited about this part. The only motion of a bar: slow stripes that the graphics card moves by itself. */
+.vv-wait { position: absolute; inset-block: 0; overflow: hidden; }
+.vv-wait::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 0 -12px;
+  background: linear-gradient(135deg, var(--vv-behind) 25%, transparent 0 50%, var(--vv-behind) 0 75%, transparent 0) 0 0 / 12px 12px;
+  opacity: .38;
+  animation: vv-wait 2s linear infinite;
+}
+.vv-wait[data-still]::before { animation: none; }
+@keyframes vv-wait { to { transform: translateX(12px); } }
+@media (prefers-reduced-motion: reduce) { .vv-wait::before { animation: none; } }
 /* On its way in: not here yet, so it is only the outline of a bar in strokes. */
 .vv-arriving { flex: none; align-self: stretch; background: repeating-linear-gradient(90deg, transparent 0 2px, var(--vv-secured) 2px 4px); }
 .vv-credit { flex: none; height: 2px; background: var(--vv-credit); }
@@ -120,10 +139,14 @@ rect.vv-owe { fill: var(--vv-owe); }
 @container (max-width: 700px) {
   .vv-press { grid-template-columns: minmax(0, 1fr) auto 30px; row-gap: 8px; padding: 12px 0; }
   .vv .vv > .vv-press { padding: 10px 0; }
-  .vv-press > .vv-bar { grid-area: 2 / 1 / auto / -1; margin-left: 0; }
+  .vv-press > .vv-bar { grid-area: 2 / 1 / auto / -1; }
+  .vv-press > :is(.vv-bar, .vv-told) { margin-left: 0; }
   /* It keeps its width, by which a bar that gets money later is measured. */
   .vv-press > .vv-bar:empty { height: 0; margin-top: -8px; }
-  .vv[data-picture] > .vv-press > .vv-bar { margin-left: 44px; }
+  .vv[data-picture] > .vv-press > :is(.vv-bar, .vv-told) { margin-left: 44px; }
+  .vv-press[data-waits] > :not(.vv-bar, .vv-told) { grid-row: 1; }
+  .vv-press[data-waits] > .vv-arrow { grid-column: 3; }
+  .vv-press[data-waits] > .vv-told { grid-area: 3 / 1 / auto / -1; }
   .vv-facts { padding: 8px 0 16px; }
   .vv[data-picture] > .vv-state > .vv-facts { padding-left: 44px; }
   .vv-state dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
