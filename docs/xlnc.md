@@ -269,6 +269,8 @@ the printed entry into the configuration of a hub or into the wallet's form for 
 - **All authorities run on this machine.** The nodes listen on loopback only, as on our testnet.
   Authorities on other machines need an agreed address, firewall and key ceremony first.
 - **The coins have no value that xln assumes.** Test money buttons stay off for an own network.
+- **`add-authority` restarts the present nodes one by one** with the new list of allowed nodes. Four or
+  more authorities keep making blocks meanwhile. Fewer pause for a moment.
 - XLNC itself keeps its four pinned authorities. `add-authority` refuses it.
 
 `bun run jurisdiction:proof` runs this whole life with a new name: it imports the printed entry, opens

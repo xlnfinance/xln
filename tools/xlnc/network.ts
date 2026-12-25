@@ -236,7 +236,7 @@ export function fullNodeArgs(network: Network, root: string, node: Node): string
     '--rpc-http-enabled',
     '--rpc-http-host=127.0.0.1',
     `--rpc-http-port=${rpcPort(network, node)}`,
-    '--rpc-http-api=ETH,NET,WEB3,ADMIN,QBFT,PERM',
+    '--rpc-http-api=ETH,NET,WEB3,ADMIN,QBFT',
     '--host-allowlist=localhost,127.0.0.1',
     '--min-gas-price=0',
     `--min-priority-fee=${MIN_PRIORITY_FEE}`,
@@ -295,11 +295,20 @@ async function installValidator(network: Network, root: string, address: string,
 
 const writeNew = (path: string, text: string) => writeFile(path, text, { mode: 0o600, flag: 'wx' });
 
+const allowlist = (enodes: string[]) => `nodes-allowlist=${safeStringify(enodes)}\n`;
+
+/** The node reads this file when it starts. The rename leaves the old or the new list, never half of one. */
+export async function replaceAllowlist(root: string, node: number, enodes: string[]): Promise<void> {
+  const path = join(nodeDir(root, node), 'permissions_config.toml');
+  await writeFile(`${path}.next`, allowlist(enodes), { mode: 0o600 });
+  await rename(`${path}.next`, path);
+}
+
 async function writePeers(root: string, node: Node, enode: string, peers: string[], allowed: string[]) {
   const data = nodeDir(root, node);
   await writeNew(join(data, 'enode.txt'), enode);
   await writeNew(join(data, 'static-nodes.json'), safeStringify(peers));
-  await writeNew(join(data, 'permissions_config.toml'), `nodes-allowlist=${safeStringify(allowed)}\n`);
+  await writeNew(join(data, 'permissions_config.toml'), allowlist(allowed));
 }
 
 async function createNode(network: Network, root: string, node: Node): Promise<string> {

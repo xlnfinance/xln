@@ -125,6 +125,8 @@ test('all five nodes have isolated local state, explicit peer permissioning and 
         `--min-priority-fee=${MIN_PRIORITY_FEE}`,
         '--discovery-enabled=false',
         '--permissions-nodes-config-file-enabled',
+        // No API that changes the list of allowed nodes at run time.
+        '--rpc-http-api=ETH,NET,WEB3,ADMIN,QBFT',
         '--p2p-host=127.0.0.1',
         '--rpc-http-host=127.0.0.1',
         `--p2p-port=${p2pPort(XLNC, i)}`,

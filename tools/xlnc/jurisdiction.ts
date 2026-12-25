@@ -28,6 +28,7 @@ import {
   readEnode,
   readLocalSigner,
   readNetwork,
+  replaceAllowlist,
   rpcPort,
   validatorNodes,
   type Network,
@@ -176,14 +177,17 @@ async function start(network: Network, root: string): Promise<void> {
   say(`${network.name}: ${nodes.length} authorities run and make blocks`);
 }
 
-async function stop(network: Network, root: string): Promise<void> {
-  const nodes = await validatorNodes(root);
+async function stopNodes(root: string, nodes: readonly number[]): Promise<void> {
   for (const node of nodes) {
     const pid = await nodeProcess(root, node);
     if (pid) process.kill(pid, 'SIGTERM');
   }
   for (const node of nodes)
     await until(async () => !(await nodeProcess(root, node)), `validator ${node + 1} to stop`, 60);
+}
+
+async function stop(network: Network, root: string): Promise<void> {
+  await stopNodes(root, await validatorNodes(root));
   say(`${network.name}: stopped`);
 }
 
@@ -278,10 +282,20 @@ async function addAuthority(network: Network, root: string): Promise<void> {
     requireFact(await nodeProcess(root, node), `NOT_RUNNING: authority ${node + 1}, start the network first`);
   const node = candidate ?? (await addValidatorNode(network, root));
   const enode = await readEnode(root, node);
+  // A node learns whom it may talk to from its file, when it starts. The API that changes the list at run
+  // time stays closed. One node restarts at a time, so four or more authorities keep making blocks.
+  const everybody = await Promise.all((await validatorNodes(root)).map(known => readEnode(root, known)));
   for (const voter of voters) {
-    const allowed = await localRpc(rpcPort(network, voter), 'perm_getNodesAllowlist');
-    requireFact(Array.isArray(allowed), 'ALLOWLIST');
-    if (!allowed.includes(enode)) await localRpc(rpcPort(network, voter), 'perm_addNodesToAllowlist', [[enode]]);
+    await replaceAllowlist(root, voter, everybody);
+    await stopNodes(root, [voter]);
+    await startNodes(network, root, [voter]);
+    const reached = await head(network, voters.find(other => other !== voter) ?? voter);
+    const seconds = 90 + 6 * network.blockPeriodSeconds;
+    await until(
+      async () => (await head(network, voter)) > reached,
+      `authority ${voter + 1} to make blocks again`,
+      seconds,
+    );
   }
   await startNodes(network, root, [node]);
   const target = await head(network, 0);
