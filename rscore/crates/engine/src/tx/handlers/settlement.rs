@@ -616,22 +616,46 @@ impl crate::SettlementExecutionContext {
     /// Parity: TS `rewindOwnProposalProofCursors`.
     pub(crate) fn before_own_proposal(mut self, txs: &[crate::AccountTx]) -> Self {
         self.replays_own_proposal = true;
-        let signed = txs.iter().find_map(|tx| match tx {
-            crate::AccountTx::SettleTransition {
-                data: CanonicalValue::Object(fields),
-            } if matches!(field(fields, "kind"), Some(CanonicalValue::String(kind)) if kind == "hanko") => {
-                positive_safe_number(field(fields, "settlementNonce")?, "").ok()
-            }
-            _ => None,
-        });
-        if let Some(nonce) = signed {
-            self.next_proof_nonce = self.next_proof_nonce.min(nonce);
-            self.current_dispute_proof_nonce = self
-                .current_dispute_proof_nonce
-                .map(|current| current.min(nonce - 1));
+        first_settlement_hanko_nonce(txs).map_or(self, |nonce| self.rewound_to(nonce))
+    }
+
+    /// The frame of LEFT that beats ours was signed before LEFT saw ours, so LEFT numbered its
+    /// settlement from what both had agreed. RIGHT judges that number by its cursors from before its
+    /// own losing frame: the first number that frame used. If RIGHT has signed another proof since,
+    /// a refusal, nothing is turned back.
+    /// Parity: TS `rewindLosingProposalProofCursors`.
+    pub(crate) fn before_losing_proposal(
+        self,
+        txs: &[crate::AccountTx],
+        signed: &crate::DisputeDraft,
+        last_signed: Option<&crate::DisputeDraft>,
+    ) -> Self {
+        if last_signed.is_none_or(|last| last.hash != signed.hash) {
+            return self;
         }
+        let settlement = first_settlement_hanko_nonce(txs);
+        self.rewound_to(settlement.map_or(signed.nonce, |nonce| nonce.min(signed.nonce)))
+    }
+
+    /// Makes `nonce` the first one that this side has not used.
+    fn rewound_to(mut self, nonce: u64) -> Self {
+        self.next_proof_nonce = self.next_proof_nonce.min(nonce);
+        self.current_dispute_proof_nonce = self
+            .current_dispute_proof_nonce
+            .map(|current| current.min(nonce - 1));
         self
     }
+}
+
+fn first_settlement_hanko_nonce(txs: &[crate::AccountTx]) -> Option<u64> {
+    txs.iter().find_map(|tx| match tx {
+        crate::AccountTx::SettleTransition {
+            data: CanonicalValue::Object(fields),
+        } if matches!(field(fields, "kind"), Some(CanonicalValue::String(kind)) if kind == "hanko") => {
+            positive_safe_number(field(fields, "settlementNonce")?, "").ok()
+        }
+        _ => None,
+    })
 }
 
 fn assert_settlement_nonce(
@@ -673,7 +697,7 @@ fn assert_settlement_nonce(
 
 /// Parity target: `getMinimumSafeSettlementNonce`
 /// (core/protocol/settlement/operations.ts).
-fn minimum_settlement_nonce(
+pub(crate) fn minimum_settlement_nonce(
     account: &AccountReplica,
     binding: &crate::SettlementExecutionContext,
 ) -> u64 {
@@ -3322,5 +3346,24 @@ mod tests {
                 .next_proof_nonce,
             9
         );
+        // The same proposal loses to a frame of LEFT: the settlement took the first number, its proof a later one.
+        let identity = replica().state().identity().clone();
+        let proof = |nonce| crate::DisputeDraft::unsigned(&identity, [0x44; 32], nonce, false);
+        let own = [step("submitted", 2), step("hanko", 7)];
+        let lost = |txs: &[crate::AccountTx], last: Option<u64>| {
+            signed.before_losing_proposal(txs, &proof(8), last.map(proof).as_ref())
+        };
+        let cursors = |view: crate::SettlementExecutionContext| {
+            assert!(
+                !view.replays_own_proposal,
+                "a Hanko of the peer is judged as always"
+            );
+            (view.next_proof_nonce, view.current_dispute_proof_nonce)
+        };
+        assert_eq!(cursors(lost(&own, Some(8))), (7, Some(6)));
+        assert_eq!(cursors(lost(&own[..1], Some(8))), (8, Some(7)));
+        // RIGHT has signed a refusal since, or nothing at all.
+        assert_eq!(cursors(lost(&own, Some(9))), (9, Some(8)));
+        assert_eq!(cursors(lost(&own, None)), (9, Some(8)));
     }
 }

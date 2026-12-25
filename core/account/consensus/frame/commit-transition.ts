@@ -24,6 +24,7 @@ import { isLocallySentHtlcFailure } from '../../tx/apply-result';
 import type { AccountConsensusContext } from '../context';
 import type { HtlcEnforcementClock } from '../../htlc-deadline';
 import type { AccountFailedHtlcLock } from '../types';
+import { accountInputProposal } from '../flush';
 import { assertLiveCommitMatchesFrame } from '../incoming/commit-root';
 import { timePerfPhase } from '../../../support/performance/profile';
 
@@ -48,6 +49,19 @@ type ProposalProofCursors = Readonly<{
   nextProofNonce: number;
 }>;
 
+/** Makes `nonce` the first one that this side has not used. The caller puts the saved cursors back. */
+const rewindProofCursors = (account: AccountReplica | AccountDraftReplica, nonce: number): ProposalProofCursors => {
+  const saved = {
+    currentDisputeProofNonce: account.currentDisputeProofNonce,
+    nextProofNonce: account.proofHeader.nextProofNonce,
+  };
+  if (saved.currentDisputeProofNonce !== undefined) {
+    account.currentDisputeProofNonce = Math.min(saved.currentDisputeProofNonce, nonce - 1);
+  }
+  account.proofHeader.nextProofNonce = Math.min(saved.nextProofNonce, nonce);
+  return saved;
+};
+
 /**
  * Signing our proposal moved the proof cursors past the nonce its settlement Hanko used, and a
  * refusal may have moved them again. A replay of the signed proposal starts below that nonce.
@@ -58,16 +72,7 @@ export const rewindOwnProposalProofCursors = (
   tx: AccountTx,
 ): ProposalProofCursors | undefined => {
   if (tx.type !== 'settle_transition' || tx.data.kind !== 'hanko') return undefined;
-  const { settlementNonce } = tx.data;
-  const saved = {
-    currentDisputeProofNonce: account.currentDisputeProofNonce,
-    nextProofNonce: account.proofHeader.nextProofNonce,
-  };
-  if (saved.currentDisputeProofNonce !== undefined) {
-    account.currentDisputeProofNonce = Math.min(saved.currentDisputeProofNonce, settlementNonce - 1);
-  }
-  account.proofHeader.nextProofNonce = Math.min(saved.nextProofNonce, settlementNonce);
-  return saved;
+  return rewindProofCursors(account, tx.data.settlementNonce);
 };
 
 /**
@@ -87,8 +92,26 @@ export const trustingOwnHankos = (context: AccountConsensusContext, ownEntityId:
   };
 };
 
-const restoreOwnProposalProofCursors = (
-  draft: AccountDraftReplica,
+/**
+ * The frame of LEFT that beats ours was signed before LEFT saw ours, so LEFT numbered its settlement from
+ * what both had agreed. RIGHT judges that number by its cursors from before its own losing frame: the first
+ * number that frame used. If RIGHT has signed another proof since, a refusal, nothing is turned back.
+ * Parity: Rust `before_losing_proposal`.
+ */
+export const rewindLosingProposalProofCursors = (
+  account: AccountReplica | AccountDraftReplica,
+  tx: AccountTx,
+): ProposalProofCursors | undefined => {
+  if (tx.type !== 'settle_transition' || tx.data.kind !== 'hanko') return undefined;
+  const signed = account.pendingAccountInput && accountInputProposal(account.pendingAccountInput)?.disputeHanko;
+  if (!account.pendingFrame || !signed || signed.hash !== account.currentDisputeHash) return undefined;
+  const settlements = account.pendingFrame.accountTxs.flatMap(own =>
+    own.type === 'settle_transition' && own.data.kind === 'hanko' ? [own.data.settlementNonce] : []);
+  return rewindProofCursors(account, Math.min(signed.proofNonce, ...settlements));
+};
+
+export const restoreOwnProposalProofCursors = (
+  draft: AccountReplica | AccountDraftReplica,
   saved: ProposalProofCursors | undefined,
 ): void => {
   if (!saved) return;

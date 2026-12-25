@@ -10,6 +10,7 @@ import type {
   AccountFrame,
   AccountInput,
   AccountOutput,
+  AccountTx,
 } from '../../types/account';
 import type { CrossJurisdictionOpeningRefusal } from '../../types/cross-jurisdiction';
 import type { AccountConsensusContext } from './context';
@@ -76,6 +77,7 @@ import {
   handleReplayOrObsoleteAccountInput,
   normalizeAccountInputHeight,
 } from './incoming/replay';
+import { restoreOwnProposalProofCursors, rewindLosingProposalProofCursors } from './frame/commit-transition';
 import { applySameHeightIncomingFrameRollback, refuseUnmatchedAck } from './incoming/collision';
 import { preflightIncomingAccountFrame } from './incoming/preflight';
 import { hasSignedSettlement, refuseStaleFrame, withdrawRefusedFrame } from './incoming/refused-frame';
@@ -122,6 +124,12 @@ type IncomingFrameValidationResult =
 
 type IncomingFrameResult = { kind: 'not_applicable' } | { kind: 'return'; result: HandleAccountInputResult };
 
+const requiredSettlementNonce = (account: AccountReplica, frame: AccountFrame): number => {
+  const view = { ...account, proofHeader: { ...account.proofHeader } };
+  for (const tx of frame.accountTxs) rewindLosingProposalProofCursors(view, tx);
+  return getMinimumSafeSettlementNonce(view);
+};
+
 const isRefreshableStaleIncomingSettlementHanko = (
   account: AccountReplica,
   frame: AccountFrame,
@@ -131,7 +139,7 @@ const isRefreshableStaleIncomingSettlementHanko = (
     rejection?.kind !== 'settlement_hanko_nonce_mismatch' ||
     rejection.basis !== 'account' ||
     rejection.suppliedNonce >= rejection.requiredNonce ||
-    rejection.requiredNonce !== getMinimumSafeSettlementNonce(account)
+    rejection.requiredNonce !== requiredSettlementNonce(account, frame)
   ) {
     return false;
   }
@@ -190,6 +198,37 @@ const collectIncomingOkOutcome = (
   }
 };
 
+/** Checks one transaction of a peer frame on a draft. Our own cursors are the same after it. */
+const applyIncomingFrameTx = async (
+  context: AccountConsensusContext,
+  draft: AccountDraftReplica,
+  accountTx: AccountTx,
+  receivedFrame: AccountFrame,
+  proposerIsLeft: boolean,
+  frameJHeight: number,
+  securityContext: AccountInputSecurityContext,
+): ReturnType<typeof applyAccountTx> => {
+  const savedProofCursors = rewindLosingProposalProofCursors(draft, accountTx);
+  try {
+    return await applyAccountTx(
+      draft,
+      accountTx,
+      proposerIsLeft,
+      receivedFrame.timestamp,
+      frameJHeight,
+      true,
+      context,
+      securityContext.counterpartyCertifiedBoard?.boardHash,
+      {
+        timestamp: securityContext.entityTimestamp,
+        jHeight: securityContext.finalizedJHeight,
+      },
+    );
+  } finally {
+    restoreOwnProposalProofCursors(draft, savedProofCursors);
+  }
+};
+
 const replayIncomingFrameOnClone = async (
   context: AccountConsensusContext,
   clonedMachine: AccountDraftReplica,
@@ -211,19 +250,8 @@ const replayIncomingFrameOnClone = async (
   };
   for (const accountTx of receivedFrame.accountTxs) {
     const beforeSettlement = captureSettlementVector(clonedMachine);
-    const result = await applyAccountTx(
-      clonedMachine,
-      accountTx,
-      proposerIsLeft,
-      receivedFrame.timestamp,
-      frameJHeight,
-      true,
-      context,
-      securityContext.counterpartyCertifiedBoard?.boardHash,
-      {
-        timestamp: securityContext.entityTimestamp,
-        jHeight: securityContext.finalizedJHeight,
-      },
+    const result = await applyIncomingFrameTx(
+      context, clonedMachine, accountTx, receivedFrame, proposerIsLeft, frameJHeight, securityContext,
     );
     if (!result.ok) {
       return {
@@ -322,19 +350,8 @@ const evaluateIncomingPerTxCreditorRisk = async (
     const stepDraft = accountTransitionView(stepTransition);
     let committed = false;
     try {
-      const result = await applyAccountTx(
-        stepDraft,
-        accountTx,
-        proposerIsLeft,
-        receivedFrame.timestamp,
-        frameJHeight,
-        true,
-        context,
-        securityContext.counterpartyCertifiedBoard?.boardHash,
-        {
-          timestamp: securityContext.entityTimestamp,
-          jHeight: securityContext.finalizedJHeight,
-        },
+      const result = await applyIncomingFrameTx(
+        context, stepDraft, accountTx, receivedFrame, proposerIsLeft, frameJHeight, securityContext,
       );
       if (!result.ok) {
         discardAccountTransition(stepTransition);

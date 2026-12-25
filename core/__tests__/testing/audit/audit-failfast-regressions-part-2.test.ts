@@ -68,6 +68,8 @@ import { buildRuntimeRecoveryCheckpointSnapshot } from '../../../node/storage/wa
 import { createDefaultDelta } from '../../../account/state/delta';
 import { collectKnownProofBodyPaymentRevealSecrets } from '../../../entity/dispute-payment-reveals';
 import { signEntityHashes } from '../../../hanko/signing';
+import { closeDevices } from '../../helpers/consensus/board-devices';
+import { openPair, race, settle } from '../../helpers/consensus/settlement-race';
 import { attachAccountDraftHankosAsEntity } from '../../../qa/account/draft';
 import { forkAccountReplicaShell } from '../../../account/state/account-replica-shell';
 import { QUOTE_EXPIRY_MS } from '../../../types/finance/rebalance';
@@ -787,6 +789,25 @@ describe('audit fail-fast regressions', () => {
     expect(rejectedAccount.currentHeight).toBe(0);
     expect(rejectedAccount.shadow.rejectedFrameEvidence).toBeUndefined();
     expect(applied.newState.jBatchState?.batch.disputeStarts ?? []).toHaveLength(0);
+  });
+
+  // The refusal above is silent, so an honest sender must never meet it: it would wait for ever.
+  test('the sender of a settlement goes on when the receiver has signed another frame of the same height', async () => {
+    const pair = await openPair();
+    try {
+      const { release } = await race('credit', pair);
+      const sent = pair.accounts()[0].pendingFrame!;
+      release();
+      await settle(pair.devices);
+      for (const account of pair.accounts()) {
+        expect(account.pendingFrame).toBeUndefined();
+        expect(account.currentHeight).toBeGreaterThan(sent.height);
+        expect(account.status ?? 'active').toBe('active');
+        expect(account.state.settlementWorkspace!.status).toBe('ready_to_submit');
+      }
+    } finally {
+      await closeDevices();
+    }
   });
 
   test('preflight rejects an HTLC lock already dead on its own frame clock', () => {

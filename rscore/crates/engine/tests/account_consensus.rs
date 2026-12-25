@@ -10,6 +10,8 @@ mod credit_policy;
 mod private_fields;
 #[path = "account_consensus/refused_frame.rs"]
 mod refused_frame;
+#[path = "account_consensus/settlement_tie.rs"]
+mod settlement_tie;
 
 #[cfg(test)]
 mod notice_backdate {

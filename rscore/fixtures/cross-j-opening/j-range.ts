@@ -38,7 +38,7 @@ import type { JurisdictionEvent } from '../../../core/types/jurisdiction-events'
 import type { AccountReplica, AccountTx, RuntimeOverlayRecord } from '../../../core/types/account';
 import type { RoutedEntityInput, RuntimeTx } from '../../../core/runtime/types';
 import { LAYER_NAMES, sealFor, signAgain } from './sealed';
-import { bindOutputsForWal, buildFixtureRuntimes, materializeInput, SEED, TIMESTAMP, withSourceFrame, type FixtureRuntime } from './lifecycle';
+import { bindOutputsForWal, buildFixtureRuntimes, materializeInput, RIGHT_HUB_SEED, SEED, TIMESTAMP, withSourceFrame, type FixtureRuntime } from './lifecycle';
 
 type Hub = 'source' | 'target';
 /** What one watcher saw: nothing above the certified base, a header, or in it an event, the secret of `userPay` or the first signed batch. */
@@ -51,7 +51,8 @@ export type Work = 'open' | 'credit' | 'wake' | 'sourceCredit' | 'propose' | 'ap
   | 'hubPay' | 'profile' | 'resend' | 'targetPaysAll' | 'targetReply' | 'targetDispute'
   | 'loseReply' | 'userCreditAlone' | 'userResend' | 'replyWithForged' | 'oldFrames' | 'impossibleLocks' | 'copiedHashlock' | 'badApprove'
   | 'strangers' | 'oldAck' | 'futureAck' | 'wrongAckHeight' | 'openStranger' | 'copiedAck' | 'sealedLocks' | 'signedBadRoot' | 'copiedSeal' | `pay with ${string}`
-  | 'forgedSavings' | 'forgedLock' | 'contradictoryLocks' | 'forgedLockAndPayment' | 'forgedNine' | 'forgedBurst' | 'forgedCancelAndPayment' | 'forgedRivals' | 'forgedLater' | 'badPaymentAndCredit';
+  | 'forgedSavings' | 'forgedLock' | 'contradictoryLocks' | 'forgedLockAndPayment' | 'forgedNine' | 'forgedBurst' | 'forgedCancelAndPayment' | 'forgedRivals' | 'forgedLater' | 'badPaymentAndCredit'
+  | 'userApproveBelow' | 'userApproveAbove';
 type Frame = Readonly<{ scans?: Partial<Record<Hub, Scan>>; work: readonly Work[] }>;
 export type Case = Readonly<{
   name: string;
@@ -67,6 +68,8 @@ export type Case = Readonly<{
   strangerTarget?: true;
   /** Two orders, and every Account has room for both. */
   twoOrders?: true;
+  /** The source Hub is RIGHT in its Account: a frame of its user beats its own frame of the same height. */
+  rightHub?: true;
   frames: readonly Frame[];
 }>;
 
@@ -205,6 +208,17 @@ const CASES: readonly Case[] = [
   { name: 'work for an Account whose dispute started is dropped', frames: [
     { work: ['sourceCredit'] }, { work: ['reply'] }, { work: ['signedBadRoot'] }, { work: ['sourceCredit'] }, { work: ['hubPay', 'profile'] }, wake,
   ] },
+  { name: 'a signed settlement beats an ordinary frame of the same height', rightHub: true, frames: [
+    { work: ['propose'] }, { work: ['reply'] }, { work: ['sourceCredit'] }, { work: ['userApprove'] }, { work: ['reply'] }, { work: ['resend'] }, { work: ['reply'] }, wake,
+  ] },
+  { name: 'two signatures of one settlement meet at the same height', rightHub: true, frames: [
+    { work: ['propose'] }, { work: ['reply'] }, { work: ['approve'] }, { work: ['userApprove'] }, { work: ['reply'] }, { work: ['reply'] }, wake,
+  ] },
+  ...(['userApproveBelow', 'userApproveAbove'] as const).map((approval): Case => ({
+    name: `a settlement with a wrong number does not beat a frame of the same height: ${approval}`, rightHub: true, frames: [
+      { work: ['propose'] }, { work: ['reply'] }, { work: ['sourceCredit'] }, { work: [approval] }, { work: ['resend'] }, wake,
+    ],
+  })),
   { name: 'an approval waits for a proposal in flight', frames: [{ work: ['propose'] }, { work: ['reply'] }, { work: ['sourceCredit'] }, { work: ['approve'] }, { work: ['reply'] }] },
 ];
 
@@ -576,6 +590,14 @@ const buildWork = (hub: FixtureRuntime, user: FixtureRuntime, targetUser: string
           targetEntityId: targetUser, tokenId: 1, amount: 1_000n, maxSenderDebit: 2_000n, route: [sourceUser, hub.sourceEntityId, targetUser], deliveryMode: 'instant',
         } }, PAYMENT_SECRET)] }]);
       }
+      // A signed settlement under a number that is not the next one.
+      case 'userApproveBelow':
+      case 'userApproveAbove': return signAgain(user, hubState(user, sourceUser),
+        await fromUser([{ entityId: sourceUser, signerId: userSigner, entityTxs: [approve(hub.sourceEntityId)] }]), frame => {
+          for (const tx of frame.accountTxs) {
+            if (tx.type === 'settle_transition' && tx.data.kind === 'hanko') tx.data.settlementNonce += kind === 'userApproveBelow' ? -1 : 1;
+          }
+        });
       case 'userApprove': return fromUser([{ entityId: sourceUser, signerId: userSigner, entityTxs: [approve(hub.sourceEntityId)] }]);
     }
   };
@@ -603,7 +625,8 @@ const waitingWork = (hub: FixtureRuntime): string[] => [...hub.env.state.eReplic
 ]).sort();
 
 export const runCase = async (row: Case, watch?: (hub: FixtureRuntime) => () => void) => {
-  const { hub, user, route, initial } = buildFixtureRuntimes(row.twoOrders && 10n ** 30n, shapeHubs(row));
+  const seed = row.rightHub ? RIGHT_HUB_SEED : SEED;
+  const { hub, user, route, initial } = buildFixtureRuntimes(row.twoOrders && 10n ** 30n, shapeHubs(row), seed);
   if (row.payment === 'locks-full') fillLockTable(getTestAccountForWrite(hubState(user, route.source.entityId), hub.sourceEntityId));
   const watched = watch?.(hub);
   const work = buildWork(hub, user, route.target.counterpartyEntityId);
@@ -662,7 +685,7 @@ export const runCase = async (row: Case, watch?: (hub: FixtureRuntime) => () => 
   watched?.();
   const users = initial.user.entities.map(({ entityId, signerId }) => ({ entityId, signerId }));
   const jReplicas = [...hub.env.state.jReplicas].map(([name, { chainId, contracts }]) => [name, { chainId, contracts }]);
-  const setup = { jReplicas, seed: SEED, timestamp: TIMESTAMP, route, initial: { hub: initial.hub, user: { entities: users } }, hubRuntimeId: hub.env.runtimeId, userRuntimeId: user.env.runtimeId };
+  const setup = { jReplicas, seed, timestamp: TIMESTAMP, route, initial: { hub: initial.hub, user: { entities: users } }, hubRuntimeId: hub.env.runtimeId, userRuntimeId: user.env.runtimeId };
   await hub.accountAuthority.close();
   await user.accountAuthority.close();
   return { name: row.name, setup, frames };

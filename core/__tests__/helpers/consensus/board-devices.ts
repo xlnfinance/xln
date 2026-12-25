@@ -13,27 +13,23 @@ export const boardNetwork = {
   depositoryAddress: `0x${'d0'.repeat(20)}`,
   entityRegistryAddress: `0x${'e0'.repeat(20)}`,
 };
+const boardContracts = { account: `0x${'ac'.repeat(20)}`, clauseEvaluator: `0x${'de'.repeat(20)}` };
 
 export type Device = { env: RuntimeReplica; seed: string; signer: string; personal: string; online: boolean; lost: number;
   /** What a relay loses on its way to this device. */
   misses: (input: RoutedEntityInput) => boolean };
 const opened: Device[] = [];
 
-export const createDevice = (label: string): Device => {
+export const createDevice = (label: string, network = boardNetwork, contracts = boardContracts): Device => {
   // Test files run in parallel processes and share one database directory, so a clock is not unique enough.
   const seed = `two devices ${label} ${crypto.randomUUID()}`;
   const signer = prewarmNumericSigners(seed, ['1'])[0]!.toLowerCase();
   const env = xln.createEmptyEnv(seed, 1);
   env.quietRuntimeLogs = true;
-  env.state.jReplicas.set(boardNetwork.name, createTestJReplica({
-    name: boardNetwork.name,
-    chainId: boardNetwork.chainId,
-    contracts: {
-      depository: boardNetwork.depositoryAddress,
-      entityRegistry: boardNetwork.entityRegistryAddress,
-      account: `0x${'ac'.repeat(20)}`,
-      clauseEvaluator: `0x${'de'.repeat(20)}`,
-    },
+  env.state.jReplicas.set(network.name, createTestJReplica({
+    name: network.name,
+    chainId: network.chainId,
+    contracts: { depository: network.depositoryAddress, entityRegistry: network.entityRegistryAddress, ...contracts },
   }));
   const device = { env, seed, signer, personal: generateLazyEntityId([signer], 1n).toLowerCase(), online: true, lost: 0, misses: () => false };
   opened.push(device);

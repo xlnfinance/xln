@@ -20,7 +20,9 @@ use crate::dispute::{
 };
 use crate::error::StateError;
 use crate::input::mempool::ACCOUNT_MEMPOOL_SIZE;
-use crate::tx::handlers::settlement::{is_refreshable_stale_hanko, signed_settlement_tokens};
+use crate::tx::handlers::settlement::{
+    is_refreshable_stale_hanko, minimum_settlement_nonce, signed_settlement_tokens,
+};
 use crate::{AccountExecutionContext, AccountOutput, AccountRejection, AccountTx, Side};
 
 use super::types::{
@@ -268,12 +270,13 @@ fn classify_replay(
     account: &AccountConsensus,
     frame: &AccountFrame,
     dropped: Option<&DroppedTx>,
+    settlement: &crate::SettlementExecutionContext,
 ) -> Result<Option<IncomingOutcome>, String> {
     let Some(DroppedTx { rejection, .. }) = dropped else {
         return Ok(None);
     };
     let message = format!("Frame application failed: {}", rejection.message());
-    let minimum_nonce = account.minimum_safe_settlement_nonce(account.replica().state().j_nonce());
+    let minimum_nonce = minimum_settlement_nonce(account.replica(), settlement);
     if is_refreshable_stale_hanko(account.replica(), minimum_nonce, &frame.txs, rejection) {
         return Ok(Some(rejected(format!(
             "ACCOUNT_INPUT_FRAME_STALE_SETTLEMENT_HANKO:{message}"
@@ -910,8 +913,13 @@ pub fn apply_incoming_frame_after_precheck(
     // The committed clock is the peer's — it is what they signed — but
     // enforcement is judged on our own clock, so a backdated frame cannot
     // decide our timeouts for us.
-    let settlement =
+    let mut settlement =
         account.settlement_execution_context(security.peer_certified_board_authority.copied());
+    if let Some(own) = account.pending()
+        && let Some(signed) = own.proposal_dispute()
+    {
+        settlement = settlement.before_losing_proposal(&own.frame.txs, signed, account.dispute());
+    }
     let context = AccountExecutionContext::with_market(
         frame.timestamp,
         clock.entity_timestamp,
@@ -969,7 +977,7 @@ pub fn apply_incoming_frame_after_precheck(
             return refuse_opening(account, identity, proposer, proof, reason, &frame.txs);
         }
     }
-    match classify_replay(account, &frame, dropped.first()) {
+    match classify_replay(account, &frame, dropped.first(), &settlement) {
         Ok(None) => {}
         Ok(Some(refused)) => return Ok(refused),
         Err(reason) => return disputed(frame, frame_hanko, reason),

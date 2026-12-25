@@ -43,6 +43,8 @@ import { buildHltEntityEffectEvidence } from '../../../core/scripts/operations/h
 import { buildHltEntityFrameEventEvidenceFromEvents } from '../../../core/scripts/operations/hlt/replay/entity-frame-event-evidence';
 
 export const SEED = 'cross-j-opening-lifecycle-v1';
+/** Its source Hub has the higher id, so it is RIGHT and its user is LEFT. */
+export const RIGHT_HUB_SEED = `${SEED}-right-hub`;
 export const TIMESTAMP = 10_000;
 
 const registerRoute = (
@@ -110,7 +112,7 @@ const CONTESTED_CREDIT = 1_500n;
 type HubShape = (source: EntityState, target: EntityState) => void;
 
 /** A `twoOrderCredit` adds a second order and bounds what each side can lock on every Account. */
-export const buildFixtureRuntimes = (twoOrderCredit?: bigint, shapeHubs?: HubShape): Readonly<{
+export const buildFixtureRuntimes = (twoOrderCredit?: bigint, shapeHubs?: HubShape, seed = SEED): Readonly<{
   hub: FixtureRuntime;
   user: FixtureRuntime;
   route: CrossJurisdictionSwapRoute;
@@ -120,8 +122,8 @@ export const buildFixtureRuntimes = (twoOrderCredit?: bigint, shapeHubs?: HubSha
     user: ReturnType<typeof projectInitialRuntime>;
   }>;
 }> => {
-  const hubEnv = createEmptyEnv(`${SEED}-hub`);
-  const userEnv = createEmptyEnv(`${SEED}-user`);
+  const hubEnv = createEmptyEnv(`${seed}-hub`);
+  const userEnv = createEmptyEnv(`${seed}-user`);
   for (const env of [hubEnv, userEnv]) {
     env.scenarioMode = true;
     env.quietRuntimeLogs = true;
@@ -147,10 +149,10 @@ export const buildFixtureRuntimes = (twoOrderCredit?: bigint, shapeHubs?: HubSha
       replica.position = { x: 0, y: 0, z: 0 };
     }
   }
-  const sourceHubSigner = registerTestSigner(hubEnv, SEED, 'source-hub');
-  const targetHubSigner = registerTestSigner(hubEnv, SEED, 'target-hub');
-  const sourceUserSigner = registerTestSigner(userEnv, SEED, 'source-user');
-  const targetUserSigner = registerTestSigner(userEnv, SEED, 'target-user');
+  const sourceHubSigner = registerTestSigner(hubEnv, seed, 'source-hub');
+  const targetHubSigner = registerTestSigner(hubEnv, seed, 'target-hub');
+  const sourceUserSigner = registerTestSigner(userEnv, seed, 'source-user');
+  const targetUserSigner = registerTestSigner(userEnv, seed, 'target-user');
   const sourceHub = generateLazyEntityId([sourceHubSigner], 1n).toLowerCase();
   const targetHub = generateLazyEntityId([targetHubSigner], 1n).toLowerCase();
   const sourceUser = generateLazyEntityId([sourceUserSigner], 1n).toLowerCase();
@@ -216,7 +218,7 @@ export const buildFixtureRuntimes = (twoOrderCredit?: bigint, shapeHubs?: HubSha
     hub: { env: hubEnv, accountAuthority: hubAccountAuthority, sourceEntityId: sourceHub, sourceSignerId: sourceHubSigner, targetEntityId: targetHub, targetSignerId: targetHubSigner },
     user: { env: userEnv, accountAuthority: userAccountAuthority, sourceEntityId: sourceUser, sourceSignerId: sourceUserSigner, targetEntityId: targetUser, targetSignerId: targetUserSigner },
     route,
-    prepared: routes.map(row => buildPreparedCrossJurisdictionRoute(row, { runtimeSeed: SEED, now: TIMESTAMP })),
+    prepared: routes.map(row => buildPreparedCrossJurisdictionRoute(row, { runtimeSeed: seed, now: TIMESTAMP })),
     initial: {
       hub: projectInitialRuntime(hubEnv),
       user: projectInitialRuntime(userEnv),
