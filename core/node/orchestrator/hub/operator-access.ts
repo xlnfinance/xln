@@ -67,8 +67,19 @@ export const loadOrCreateOperatorToken = (path: string, configuredToken?: string
   }
 };
 
+export const resolveOperatorAuthSource = (
+  request: Request,
+  peerAddress: string | null | undefined,
+  operatorToken: string,
+): 'loopback' | 'bearer' | 'none' =>
+  isLocalOperatorRequest(request, peerAddress)
+    ? 'loopback'
+    : equalSecret(readBearer(request), operatorToken)
+      ? 'bearer'
+      : 'none';
+
 export const isOperatorRequest = (
   request: Request,
   peerAddress: string | null | undefined,
   operatorToken: string,
-): boolean => isLocalOperatorRequest(request, peerAddress) || equalSecret(readBearer(request), operatorToken);
+): boolean => resolveOperatorAuthSource(request, peerAddress, operatorToken) !== 'none';

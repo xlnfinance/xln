@@ -263,7 +263,8 @@ export const applyEntityInputToReplica = async (
       requiredEntityTxIndex,
     );
   } finally {
-    env.nestedPerfUs = prevNestedPerf;
+    if (prevNestedPerf === undefined) delete env.nestedPerfUs;
+    else env.nestedPerfUs = prevNestedPerf;
     recordPerfUs('entityStep', Math.max(0, (nowMicros() - entityStartedUs) - nestedPerf.value));
   }
   const applyEntityInputMs = Math.round(getPerfMs() - applyStartedAt);

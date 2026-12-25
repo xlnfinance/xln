@@ -11,7 +11,12 @@ type HubRpcSlot = {
 };
 
 export type HubSocketData = HubRpcSlot | { type: 'direct-runtime' };
-type HubHttpSlot = { type: 'http'; operatorAuthorized: boolean; release: () => void };
+type HubHttpSlot = {
+  type: 'http';
+  operatorAuthorized: boolean;
+  operatorAuthSource: 'loopback' | 'bearer' | 'none';
+  release: () => void;
+};
 
 const budgets = (operator: boolean) => ({
   http: operator ? createRequestSlots(2_048, 4_096, 256, 512) : createRequestSlots(128, 1_024, 32, 256),
@@ -43,6 +48,7 @@ export const createHubHttpAdmission = (underPressure: () => boolean) => {
     const local = isLocalOperatorRequest(request, peer);
     if (!local && verifyAdmin && !authAttempts.admit(ip, now)) return busy();
     const operatorAuthorized = local || (verifyAdmin?.() ?? false);
+    const operatorAuthSource: 'loopback' | 'bearer' | 'none' = local ? 'loopback' : operatorAuthorized ? 'bearer' : 'none';
     const budget = operatorAuthorized ? operatorBudget : publicBudget;
     const upgrade = request.headers.get('upgrade')?.toLowerCase() === 'websocket';
     const direct = upgrade && url.pathname === '/ws';
@@ -54,7 +60,7 @@ export const createHubHttpAdmission = (underPressure: () => boolean) => {
     const reserve = direct ? budget.direct : rpc ? budget.rpc : health ? budget.health : budget.http;
     const release = reserve(ip, now);
     if (!release) return busy();
-    if (!rpc) return { type: 'http', operatorAuthorized, release };
+    if (!rpc) return { type: 'http', operatorAuthorized, operatorAuthSource, release };
     return {
       type: 'rpc',
       release,

@@ -22,7 +22,6 @@ const REJECTED_MESSAGES = new Set([
   'entity_input.flush_dropped',
   'transport_peer_failure.dropped',
   'jurisdiction.dropped_invalid',
-  'DIRECT_INBOUND_REJECTED',
 ]);
 
 type PersistHook = {
@@ -110,7 +109,10 @@ export const recordErrorFeedEvent = (event: StructuredLogEvent): void => {
   const code = normalizeCode(event['failureCode'] ?? event['code']);
   const fingerprint = `${event.scope}|${event.message}|${code}`;
   const isFirstInBoot = !seenInBoot.has(fingerprint);
-  if (isFirstInBoot) seenInBoot.add(fingerprint);
+  if (isFirstInBoot) {
+    if (seenInBoot.size >= 4096) seenInBoot.clear();
+    seenInBoot.add(fingerprint);
+  }
 
   if (partition === 'fatal') {
     const dedupeKey = `${String(event['runtimeId'] ?? '')}|${code || event.message}`;
@@ -168,7 +170,12 @@ export const recordErrorFeedEvent = (event: StructuredLogEvent): void => {
     fields: rawFields,
     ...(repro ? { repro } : {}),
   };
-  if (ring.length >= PARTITION_CAPS[partition]) ring.shift();
+  if (ring.length >= PARTITION_CAPS[partition]) {
+    const evicted = ring.shift();
+    if (partition === 'fatal' && evicted) {
+      fatalByKey.delete(`${evicted.repro?.runtimeId ?? ''}|${evicted.code || evicted.message}`);
+    }
+  }
   ring.push(bundle);
   if (partition === 'fatal') {
     fatalByKey.set(`${String(event['runtimeId'] ?? '')}|${code || event.message}`, bundle);
@@ -189,22 +196,46 @@ export const readErrorFeedSnapshot = () => ({
 
 export const hydrateErrorFeedBundle = (bundle: ErrorBundle): void => {
   const ring = ringOf(bundle.partition);
-  const idx = ring.findIndex(item => item.fingerprint === bundle.fingerprint);
+  const idx = ring.findIndex(item =>
+    item.fingerprint === bundle.fingerprint
+    && (bundle.partition !== 'fatal' || item.repro?.runtimeId === bundle.repro?.runtimeId));
   if (idx >= 0) {
     const prev = ring[idx];
-    if (prev) ring[idx] = { ...prev, lastAt: bundle.lastAt, count: Math.max(prev.count, bundle.count) };
+    if (prev) {
+      const merged: ErrorBundle = { ...prev, lastAt: bundle.lastAt, count: Math.max(prev.count, bundle.count) };
+      ring[idx] = merged;
+      if (bundle.partition === 'fatal') {
+        fatalByKey.set(`${merged.repro?.runtimeId ?? ''}|${merged.code || merged.message}`, merged);
+      } else if (bundle.partition === 'rejected') {
+        rejectedCounts.set(merged.fingerprint, Math.max(rejectedCounts.get(merged.fingerprint) ?? 0, merged.count));
+      } else {
+        faultCounts.set(merged.fingerprint, Math.max(faultCounts.get(merged.fingerprint) ?? 0, merged.count));
+      }
+    }
     return;
   }
-  if (ring.length >= PARTITION_CAPS[bundle.partition]) ring.shift();
+  if (ring.length >= PARTITION_CAPS[bundle.partition]) {
+    const evicted = ring.shift();
+    if (bundle.partition === 'fatal' && evicted) {
+      fatalByKey.delete(`${evicted.repro?.runtimeId ?? ''}|${evicted.code || evicted.message}`);
+    }
+  }
   ring.push(bundle);
   if (bundle.partition === 'fatal') {
     fatalByKey.set(`${bundle.repro?.runtimeId ?? ''}|${bundle.code || bundle.message}`, bundle);
+  } else if (bundle.partition === 'rejected') {
+    rejectedCounts.set(bundle.fingerprint, Math.max(rejectedCounts.get(bundle.fingerprint) ?? 0, bundle.count));
+  } else {
+    faultCounts.set(bundle.fingerprint, Math.max(faultCounts.get(bundle.fingerprint) ?? 0, bundle.count));
   }
 };
 
 export const setErrorFeedPersistHook = (hook: PersistHook | null, bootId?: string): void => {
   persistHook = hook;
-  if (bootId) currentBootId = bootId;
+  if (bootId && bootId !== currentBootId) {
+    currentBootId = bootId;
+    seenInBoot.clear();
+  }
 };
 
 let wired = false;

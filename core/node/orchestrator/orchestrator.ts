@@ -11,7 +11,13 @@ import { readBooleanEnv, readPositiveIntegerEnv } from '../../config/environment
 import { errorMessage, isRecord } from '../../support/boundary-guards';
 import { createStructuredLogger, registerStructuredLogSink } from '../../support/logger';
 import { ensureErrorFeedRegistered } from '../../support/diagnostics/error-feed';
-import { handleOrchestratorDiagnosticsRequest, normalizeLoopbackHost, startDiagnosticsJournal, stopDiagnosticsJournalCleanly } from '../diagnostics/http-journal';
+import {
+  flushDiagnosticsJournalWithoutCleanMarker,
+  handleOrchestratorDiagnosticsRequest,
+  normalizeLoopbackHost,
+  startDiagnosticsJournal,
+  stopDiagnosticsJournalCleanly,
+} from '../diagnostics/http-journal';
 import { getClockStepUs } from '../../support/diagnostics/perf-ring';
 import { dbRootPath } from '../../runtime/replica/platform';
 import { createHubSpawner } from './process/spawn/hub';
@@ -68,10 +74,10 @@ import { createHttpDrainTracker, stopServerGracefully } from './graceful-server'
 import { publicAggregatedHealth, resolveSocketPeerAddress } from '../api/server/health/redaction';
 import { dumpOpCounters, installGlobalOpCounters, resetOpCounters } from '../../support/performance/op-counters';
 import {
-  isOperatorRequest,
   loadOrCreateOperatorToken,
   operatorPreflightResponse,
   ORCHESTRATOR_JSON_HEADERS,
+  resolveOperatorAuthSource,
 } from './hub/operator-access';
 import {
   type AggregatedHealth,
@@ -1852,10 +1858,10 @@ const handleChildApiRequest = async (
 const tryOrchestratorDiagnostics = (
   request: Request,
   pathname: string,
-  operatorAuthorized: boolean,
+  authSource: 'loopback' | 'bearer' | 'none',
 ): Promise<Response | null> => handleOrchestratorDiagnosticsRequest(
   request, pathname,
-  { authorized: operatorAuthorized, source: !operatorAuthorized ? 'none' : request.headers.has('authorization') ? 'bearer' : 'loopback' },
+  { authorized: authSource !== 'none', source: authSource },
   childApiHost, [...hubChildren, { name: marketMakerChild.name, apiPort: marketMakerChild.apiPort, engine: 'ts' }],
 );
 
@@ -1882,7 +1888,8 @@ const server = Bun.serve<OrchestratorWebSocket['data']>({
         if (!upgraded) slot.release();
       }
     }
-    const operatorAuthorized = isOperatorRequest(request, peer, orchestratorOperatorToken);
+    const authSource = resolveOperatorAuthSource(request, peer, orchestratorOperatorToken);
+    const operatorAuthorized = authSource !== 'none';
     const slot = admitHttp(request, url, peer, operatorAuthorized);
     if (slot instanceof Response) return slot;
     const releaseHttp = httpDrain.begin();
@@ -1890,7 +1897,7 @@ const server = Bun.serve<OrchestratorWebSocket['data']>({
     const bodyError = await enforceApiBodyLimit(request);
     if (bodyError) return bodyError;
     const headers = ORCHESTRATOR_JSON_HEADERS;
-    const diagnostics = await tryOrchestratorDiagnostics(request, pathname, operatorAuthorized);
+    const diagnostics = await tryOrchestratorDiagnostics(request, pathname, authSource);
     if (diagnostics) return diagnostics;
     const preflightResponse = operatorPreflightResponse(request, url, operatorAuthorized);
     if (preflightResponse) return preflightResponse;
@@ -2022,14 +2029,18 @@ const server = Bun.serve<OrchestratorWebSocket['data']>({
 
 const shutdown = async (): Promise<void> => {
   dumpOpCounters('orchestrator', 'shutdown');
-  stopDiagnosticsJournalCleanly();
   await stopServerGracefully(server, httpDrain, 'orchestrator', 5_000);
   const unclean = await stopAllChildren({
     quiesceRounds: 1,
     quiesceTimeoutMs: CHILD_SHUTDOWN_QUIESCE_TIMEOUT_MS,
   });
-  if (unclean.length > 0) meshLog.error('shutdown.unclean', { children: unclean });
-  process.exit(unclean.length > 0 ? 1 : 0);
+  if (unclean.length > 0) {
+    meshLog.error('shutdown.unclean', { children: unclean });
+    flushDiagnosticsJournalWithoutCleanMarker();
+    process.exit(1);
+  }
+  stopDiagnosticsJournalCleanly();
+  process.exit(0);
 };
 
 const requestShutdown = (signal: NodeJS.Signals): void => {

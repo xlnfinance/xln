@@ -12,10 +12,11 @@ type RuntimeClockGlobal = typeof globalThis & {
 
 const readClockNs = (): number => {
   const host = typeof globalThis !== 'undefined' ? (globalThis as RuntimeClockGlobal) : undefined;
-  const bunNs = host?.Bun?.nanoseconds;
-  if (typeof bunNs === 'function') return bunNs();
-  const perfNow = host?.performance?.now;
-  if (typeof perfNow === 'function') return Math.floor(perfNow() * 1_000_000);
+  // Always invoke nanoseconds/now as methods on their receivers: detaching
+  // `performance.now` throws `TypeError: Illegal invocation` in Chromium and
+  // `ERR_INVALID_THIS` in Node (Bun hides it by taking `Bun.nanoseconds`).
+  if (typeof host?.Bun?.nanoseconds === 'function') return host.Bun.nanoseconds();
+  if (typeof host?.performance?.now === 'function') return Math.floor(host.performance.now() * 1_000_000);
   return Date.now() * 1_000_000;
 };
 

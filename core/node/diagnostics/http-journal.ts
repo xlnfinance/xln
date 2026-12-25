@@ -42,7 +42,7 @@ const openNonFsyncFd = (): void => {
 };
 
 const flushNonFatal = (): void => {
-  flushTimer = null;
+  if (flushTimer !== null) { clearTimeout(flushTimer); flushTimer = null; }
   if (journalStatus !== 'active' || pendingLines.length === 0 || !journalDir) return;
   const payload = pendingLines.join('');
   pendingLines = [];
@@ -104,6 +104,9 @@ const loadJsonlFile = (path: string): { lastBootClean: boolean } => {
 };
 
 export const startDiagnosticsJournal = (dir: string, clockStepUs: number): BootRecord => {
+  if (flushTimer !== null) { clearTimeout(flushTimer); flushTimer = null; }
+  pendingLines = [];
+  if (appendFd !== null) { try { closeSync(appendFd); } catch { /* ignore */ } appendFd = null; }
   journalDir = dir;
   cleanShutdownRecorded = false;
   const bootId = `boot-${Date.now()}-${process.pid}`;
@@ -143,6 +146,11 @@ export const startDiagnosticsJournal = (dir: string, clockStepUs: number): BootR
     },
   }, bootId);
   return currentBoot;
+};
+
+export const flushDiagnosticsJournalWithoutCleanMarker = (): void => {
+  flushNonFatal();
+  if (appendFd !== null) { try { closeSync(appendFd); } catch { /* ignore */ } appendFd = null; }
 };
 
 export const stopDiagnosticsJournalCleanly = (): void => {
@@ -218,8 +226,16 @@ export const handleLocalDiagnosticsRequest = (
     if (request.method !== 'POST') return noCorsJson({ error: 'Method not allowed' }, 405);
     const origin = request.headers.get('origin');
     const fetchSite = request.headers.get('sec-fetch-site');
-    if (origin && !hasStrictLoopbackDiagnosticsHost(new Request(origin))) {
-      return noCorsJson({ error: 'Cross-origin reset denied' }, 403);
+    if (origin) {
+      let originOk = false;
+      try {
+        const parsedOrigin = new URL(origin);
+        originOk = (parsedOrigin.protocol === 'http:' || parsedOrigin.protocol === 'https:')
+          && hasStrictLoopbackDiagnosticsHost(new Request(parsedOrigin.toString()));
+      } catch {
+        originOk = false;
+      }
+      if (!originOk) return noCorsJson({ error: 'Cross-origin reset denied' }, 403);
     }
     if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') {
       return noCorsJson({ error: 'Cross-site reset denied' }, 403);

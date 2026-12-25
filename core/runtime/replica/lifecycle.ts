@@ -71,9 +71,7 @@ export const haltRuntimeRequiresOperator = (
     // Logging must never block stopping a halted Runtime.
   }
   state.stopLoop?.();
-  for (const callback of state.runtimeHaltCallbacks ?? []) {
-    try { callback(); } catch { /* isolate halt callback failures */ }
-  }
+  for (const callback of state.runtimeHaltCallbacks ?? []) callback();
 };
 
 const NO_ENTITY: ReadonlySet<string> = new Set();

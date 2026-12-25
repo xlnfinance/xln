@@ -186,14 +186,58 @@ const attachStructuredLogger =
     queueStructuredAuditEvent(env, level, category, safeMessage, safeData, entityId);
   };
 
+const MAX_AUDIT_RETRY_EVENTS = 256;
+
+const getAuditRetryEvents = (env: RuntimeReplica): Map<string, Record<string, unknown>> => {
+  if (!env.infrastructure) env.infrastructure = {};
+  if (!env.infrastructure.auditRetryEvents) env.infrastructure.auditRetryEvents = new Map();
+  return env.infrastructure.auditRetryEvents;
+};
+
+const enqueueAuditRetryBounded = (
+  env: RuntimeReplica,
+  pending: ReadonlyMap<string, Record<string, unknown>>,
+): void => {
+  const retry = getAuditRetryEvents(env);
+  for (const [key, value] of pending.entries()) {
+    if (retry.has(key)) retry.delete(key);
+    retry.set(key, value);
+    while (retry.size > MAX_AUDIT_RETRY_EVENTS) {
+      const oldest = retry.keys().next().value;
+      if (oldest === undefined) break;
+      retry.delete(oldest);
+    }
+  }
+};
+
 export const flushPendingAuditEvents = (env: RuntimeReplica): void => {
   const dropped = env.infrastructure?.logState?.diagnostics?.dropped;
   if (dropped) queueStructuredAuditEvent(env, 'warn', 'system', 'DIAGNOSTICS_DROPPED', { dropped });
   const pending = env.infrastructure?.pendingAuditEvents;
-  if (!(pending instanceof Map) || pending.size === 0) return;
-  // One signed relay frame per Runtime frame; keep queued items if delivery did not return true.
-  const delivered = forwardDebugEvent(env, { code: 'RUNTIME_AUDIT_BATCH', events: [...pending.values()] });
-  if (delivered) pending.clear();
+  const retry = env.infrastructure?.auditRetryEvents;
+  const hasPending = pending instanceof Map && pending.size > 0;
+  const hasRetry = retry instanceof Map && retry.size > 0;
+  if (!hasPending && !hasRetry) return;
+  const combined: Record<string, unknown>[] = [];
+  if (hasRetry) combined.push(...retry.values());
+  if (hasPending) {
+    for (const [key, value] of pending.entries()) {
+      if (hasRetry && retry.has(key)) continue;
+      combined.push(value);
+    }
+  }
+  // One signed relay frame per Runtime frame. On failed delivery, retain a
+  // strictly bounded FIFO retry buffer outside clearPendingAuditEvents.
+  const delivered = forwardDebugEvent(env, { code: 'RUNTIME_AUDIT_BATCH', events: combined });
+  if (delivered) {
+    if (hasRetry) retry.clear();
+    if (hasPending) pending.clear();
+    return;
+  }
+  if (hasPending) {
+    enqueueAuditRetryBounded(env, pending);
+    pending.clear();
+  }
 };
 
 export const clearPendingAuditEvents = (env: RuntimeReplica): void => {

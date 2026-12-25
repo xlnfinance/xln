@@ -706,6 +706,8 @@ interface RuntimeInfrastructure {
   refusals?: { rows: Array<RuntimeRefusal & { hour: number }>; recent: Set<string> };
   /** Exact frame-local event set keyed by canonical bytes; preserves insertion order. */
   pendingAuditEvents?: Map<string, Record<string, unknown>>;
+  /** Bounded FIFO retry queue for undelivered audit events; survives clearPendingAuditEvents. */
+  auditRetryEvents?: Map<string, Record<string, unknown>>;
   /** Bounded, replayable wallet security status. Never stores untrusted payload bodies. */
   securityIncidents?: Map<string, RuntimeSecurityIncident>;
   recentReserveUpdatedEvents?: Map<string, {

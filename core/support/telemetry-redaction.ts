@@ -13,7 +13,7 @@ export const redactUrlCredentials = (value: string): string =>
     .replace(/([?&](?:api[_-]?key|token|access[_-]?token|auth|secret|key)=)[^&#\s"']+/gi, `$1${REDACTED}`)
     .replace(/(\/(?:v\d+|rpc|ws)\/)[A-Za-z0-9_-]{20,}/gi, `$1${REDACTED}`);
 
-const NAME = String.raw`(?:${CREDENTIAL_NAME_PATTERN}|hanko(?:[ _-]?data)?|ciphertext|signature)`;
+const NAME = String.raw`(?:${CREDENTIAL_NAME_PATTERN}|[A-Za-z0-9_]*(?:seed|secret|hanko(?:[ _-]?data)?|ciphertext|signature|mnemonic|pass(?:word|phrase)|priv(?:ate)?key|apikey|authkey|preimage|funderkey|operatortoken|xlncontroltoken))`;
 const SENSITIVE_NAME = new RegExp(`^${NAME}$`, 'i');
 const SENSITIVE_PAYLOAD_KEYS = new Set([
   'encryptedpayload', 'finalarguments', 'initialarguments', 'input', 'rawinput', 'rawpayload',

@@ -78,6 +78,8 @@ const isLoopbackHostname = (rawHost: string): boolean => {
   if (trimmed.startsWith('[')) {
     const closeIdx = trimmed.indexOf(']');
     if (closeIdx < 0) return false;
+    const suffix = trimmed.slice(closeIdx + 1);
+    if (suffix && !/^:\d+$/.test(suffix)) return false;
     return isLoopbackPeerAddress(normalizePeerAddress(trimmed.slice(1, closeIdx)));
   }
   const hostname = trimmed.replace(/:\d+$/, '');

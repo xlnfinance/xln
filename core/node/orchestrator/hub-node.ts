@@ -18,7 +18,11 @@ import { configureCryptoPoolEntry } from '../../protocol/crypto/crypto-pool';
 import { ethers } from 'ethers';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { startDiagnosticsJournal, stopDiagnosticsJournalCleanly } from '../diagnostics/http-journal';
+import {
+  flushDiagnosticsJournalWithoutCleanMarker,
+  startDiagnosticsJournal,
+  stopDiagnosticsJournalCleanly,
+} from '../diagnostics/http-journal';
 import { getClockStepUs } from '../../support/diagnostics/perf-ring';
 import { dbRootPath } from '../../runtime/replica/platform';
 import { createExternalWalletApi } from '../api/public/external-wallet-api';
@@ -1167,10 +1171,7 @@ const startHubHttpSurface = (
         }
         const directUpgrade = directRuntimeWs.maybeUpgrade(request, serverRef);
         if (directUpgrade.handled) return directUpgrade.response;
-        const authSource: 'bearer' | 'loopback' | 'none' = !slot.operatorAuthorized
-          ? 'none'
-          : request.headers.has('authorization') ? 'bearer' : 'loopback';
-        return await handleHubHttpRequest(context, request, url, slot.operatorAuthorized, authSource);
+        return await handleHubHttpRequest(context, request, url, slot.operatorAuthorized, slot.operatorAuthSource);
       } finally {
         if (!rpcUpgraded) slot.release();
         releaseHttp();
@@ -1366,7 +1367,6 @@ const installHubShutdownHandlers = (
     shutdownStarted = true;
     dumpRuntimeSamplingProfile('shutdown');
     dumpOpCounters(resolvedArgs.name, 'shutdown');
-    stopDiagnosticsJournalCleanly();
     live.shuttingDown = true;
     const failures: string[] = [];
     const runCleanup = async (label: string, cleanup: () => Promise<unknown>): Promise<void> => {
@@ -1390,9 +1390,15 @@ const installHubShutdownHandlers = (
     await runCleanup('infra_db', () => closeInfraDb(live.env));
     if (failures.length > 0) {
       console.error(`[${resolvedArgs.name}] shutdown failed: ${failures.join('|')}`);
+      flushDiagnosticsJournalWithoutCleanMarker();
       process.exit(code || 1);
     }
-    process.exit(code);
+    if (code !== 0) {
+      flushDiagnosticsJournalWithoutCleanMarker();
+      process.exit(code);
+    }
+    stopDiagnosticsJournalCleanly();
+    process.exit(0);
   };
   const stopParentWatch = startParentLivenessWatch(
     resolvedArgs.name,

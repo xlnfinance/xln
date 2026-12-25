@@ -2,7 +2,12 @@
 
 import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
-import { handleLocalDiagnosticsRequest, startDiagnosticsJournal, stopDiagnosticsJournalCleanly } from '../../../diagnostics/http-journal';
+import {
+  flushDiagnosticsJournalWithoutCleanMarker,
+  handleLocalDiagnosticsRequest,
+  startDiagnosticsJournal,
+  stopDiagnosticsJournalCleanly,
+} from '../../../diagnostics/http-journal';
 import { ensureErrorFeedRegistered } from '../../../../support/diagnostics/error-feed';
 import { getClockStepUs } from '../../../../support/diagnostics/perf-ring';
 import { dbRootPath } from '../../../../runtime/replica/platform';
@@ -1282,7 +1287,6 @@ const createMarketMakerShutdown = (deps: MarketMakerShutdownDeps): ((code?: numb
   return async (code = 0) => {
     if (started) return;
     started = true;
-    stopDiagnosticsJournalCleanly();
     deps.stopRuntimeLoops();
     const failures: string[] = [];
     const runCleanup = async (label: string, cleanup: () => Promise<unknown>): Promise<void> => {
@@ -1303,9 +1307,15 @@ const createMarketMakerShutdown = (deps: MarketMakerShutdownDeps): ((code?: numb
     await runCleanup('infra_db', () => closeInfraDb(deps.env));
     if (failures.length > 0) {
       console.error(`[${resolvedArgs.name}] shutdown failed: ${failures.join('|')}`);
+      flushDiagnosticsJournalWithoutCleanMarker();
       process.exit(code || 1);
     }
-    process.exit(code);
+    if (code !== 0) {
+      flushDiagnosticsJournalWithoutCleanMarker();
+      process.exit(code);
+    }
+    stopDiagnosticsJournalCleanly();
+    process.exit(0);
   };
 };
 

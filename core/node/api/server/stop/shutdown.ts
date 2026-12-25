@@ -2,7 +2,7 @@ import type { JAdapter } from '../../../../jurisdiction/adapter';
 import { closeInfraDb, closeRuntimeDb } from '../../../../runtime';
 import type { RuntimeReplica } from '../../../../runtime/types';
 import { createStructuredLogger } from '../../../../support/logger';
-import { stopDiagnosticsJournalCleanly } from '../../../diagnostics/http-journal';
+import { flushDiagnosticsJournalWithoutCleanMarker, stopDiagnosticsJournalCleanly } from '../../../diagnostics/http-journal';
 import { armShutdownDeadline } from '../../../../support/process/parent-watch';
 import { quiesceNodeRuntime } from './node-runtime-quiesce';
 
@@ -23,7 +23,6 @@ const stopReadyServer = async ({ env, jAdapter, server }: ReadyServer): Promise<
     ['jurisdiction', async () => jAdapter?.close()],
     ['runtime_db', () => closeRuntimeDb(env)],
     ['infra_db', () => closeInfraDb(env)],
-    ['diagnostics', async () => stopDiagnosticsJournalCleanly()],
     ['server', async () => server.stop(true)],
   ] as const) {
     try {
@@ -35,9 +34,11 @@ const stopReadyServer = async ({ env, jAdapter, server }: ReadyServer): Promise<
   if (failures.length > 0) {
     // Nothing is lost: the frames are in the WAL. But only this version is sure to repeat them.
     serverLog.error('shutdown.unclean', { failures });
+    flushDiagnosticsJournalWithoutCleanMarker();
     process.exit(1);
   }
   serverLog.info('shutdown.clean', { height: env.state.height });
+  stopDiagnosticsJournalCleanly();
   process.exit(0);
 };
 

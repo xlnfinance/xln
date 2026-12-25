@@ -6,6 +6,7 @@ import { redactTelemetryValue } from '../../../support/telemetry-redaction';
 import {
   bucketToUpperUs,
   latencyUsToBucket,
+  nowMicros,
   readPerfReport,
   recordPerfUs,
   resetPerfRing,
@@ -17,12 +18,14 @@ import {
   setErrorFeedPersistHook,
 } from '../../../support/diagnostics/error-feed';
 import {
+  flushDiagnosticsJournalWithoutCleanMarker,
   handleLocalDiagnosticsRequest,
   handleOrchestratorDiagnosticsRequest,
   normalizeLoopbackHost,
   startDiagnosticsJournal,
   stopDiagnosticsJournalCleanly,
 } from '../../../node/diagnostics/http-journal';
+import { clearPendingAuditEvents, flushPendingAuditEvents } from '../../../runtime/observability/env-events';
 import { isLocalOperatorRequest } from '../../../node/api/server/health/redaction';
 import { haltRuntimeRequiresOperator } from '../../../runtime/replica/lifecycle';
 import { createStructuredLogger, registerUnfilteredLogSink } from '../../../support/logger';
@@ -197,5 +200,95 @@ describe('SPEC-DEBUG-BENCH-V5 acceptance suite', () => {
     }
     const loopEntry = readErrorFeedSnapshot().fatal.find(item => item.code === 'CRASH_LOOP');
     expect(loopEntry?.count).toBe(1000);
+  });
+
+  test('nowMicros binds performance.now receiver cleanly without Bun (Chromium/Node guard)', () => {
+    const perfDesc = Object.getOwnPropertyDescriptor(globalThis, 'performance');
+    const fakePerf = {
+      marker: 42.5,
+      now(this: { marker: number }) {
+        if (!this || this.marker !== 42.5) throw new TypeError('Illegal invocation');
+        return this.marker;
+      },
+    };
+    try {
+      Object.defineProperty(globalThis, 'performance', { value: fakePerf, configurable: true });
+      // Exercises the receiver-bound path directly; real Bun-absent Node check runs in M3 verification.
+      expect(() => nowMicros()).not.toThrow();
+    } finally {
+      if (perfDesc) Object.defineProperty(globalThis, 'performance', perfDesc);
+    }
+    // Also verify Origin: null returns 403 instead of throwing TypeError 500.
+    const badOrigin = handleLocalDiagnosticsRequest(
+      new Request('http://127.0.0.1:8080/api/diagnostics/perf/reset', { method: 'POST', headers: { origin: 'null' } }),
+      '/api/diagnostics/perf/reset',
+      { authorized: true, source: 'loopback' },
+    );
+    expect(badOrigin?.status).toBe(403);
+  });
+
+  test('hydrated fatal count keeps incrementing across real restarts', () => {
+    const dir = makeTempDir();
+    startDiagnosticsJournal(dir, 10);
+    recordErrorFeedEvent({ ts: new Date().toISOString(), level: 'error', scope: 'restart.loop', message: 'runtime.halted', severity: 'fatal', failureCode: 'RLOOP', runtimeId: '0x55' });
+    stopDiagnosticsJournalCleanly();
+    resetErrorFeedForTests();
+    startDiagnosticsJournal(dir, 10);
+    recordErrorFeedEvent({ ts: new Date().toISOString(), level: 'error', scope: 'restart.loop', message: 'runtime.halted', severity: 'fatal', failureCode: 'RLOOP', runtimeId: '0x55' });
+    stopDiagnosticsJournalCleanly();
+    resetErrorFeedForTests();
+    startDiagnosticsJournal(dir, 10);
+    recordErrorFeedEvent({ ts: new Date().toISOString(), level: 'error', scope: 'restart.loop', message: 'runtime.halted', severity: 'fatal', failureCode: 'RLOOP', runtimeId: '0x55' });
+    stopDiagnosticsJournalCleanly();
+    const found = readErrorFeedSnapshot().fatal.find(item => item.code === 'RLOOP');
+    expect(found?.count).toBe(3);
+  });
+
+  test('unclean flush leaves cleanShutdown false and camelCase secrets inside strings are scrubbed', () => {
+    const dir = makeTempDir();
+    startDiagnosticsJournal(dir, 10);
+    flushDiagnosticsJournalWithoutCleanMarker();
+    const afterUnclean = startDiagnosticsJournal(dir, 10);
+    expect(afterUnclean.cleanShutdown).toBe(false);
+    stopDiagnosticsJournalCleanly();
+    const afterClean = startDiagnosticsJournal(dir, 10);
+    expect(afterClean.cleanShutdown).toBe(true);
+    stopDiagnosticsJournalCleanly();
+
+    const scrubbed = redactTelemetryValue({
+      textA: 'entitySeed=supersecretvalue12345',
+      textB: 'body {"htlcSecret":"dontleakme9999"}',
+    }) as Record<string, string>;
+    expect(scrubbed['textA']).not.toContain('supersecretvalue12345');
+    expect(scrubbed['textB']).not.toContain('dontleakme9999');
+  });
+
+  test('audit retry buffer survives clearPendingAuditEvents and stays bounded at 256', () => {
+    const deliveredBatches: number[] = [];
+    let allowSend = false;
+    const env = {
+      runtimeId: '0x1',
+      state: { height: 1, timestamp: 100 },
+      infrastructure: {
+        pendingAuditEvents: new Map<string, Record<string, unknown>>(),
+        p2p: {
+          sendDebugEvent: (payload: { events?: unknown[] }) => {
+            if (!allowSend) return false;
+            deliveredBatches.push(payload.events?.length ?? 0);
+            return true;
+          },
+        },
+      },
+    } as unknown as RuntimeReplica;
+    for (let i = 0; i < 320; i += 1) {
+      env.infrastructure!.pendingAuditEvents!.set(`k-${i}`, { i });
+      flushPendingAuditEvents(env);
+      clearPendingAuditEvents(env);
+    }
+    expect(env.infrastructure!.auditRetryEvents!.size).toBe(256);
+    allowSend = true;
+    flushPendingAuditEvents(env);
+    expect(deliveredBatches).toEqual([256]);
+    expect(env.infrastructure!.auditRetryEvents!.size).toBe(0);
   });
 });
