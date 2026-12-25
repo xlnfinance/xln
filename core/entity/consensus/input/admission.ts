@@ -4,7 +4,7 @@ import { shortId } from '../../../support/logger';
 import { nodeProcess } from '../../../support/process/runtime-process';
 import type { EntityTx } from '../../../types/entity-tx';
 import { hashSelfContinuationTx, isEntityProtocolTx, isSelfRuntimeContinuationOutput } from '../../auth/authorization';
-import { prepareLocallyAuthoredEntityTxs } from '../../command';
+import { prepareLocallyAuthoredEntityTxs, signIntoEntityQueue } from '../../command';
 import { appendDefaultProposerCrossJMaterializations } from '../../transition/cross-j-proposer-materialization';
 import { commandRefusedEvents } from '../../tx/processing/command-refusal';
 import { assertLocalJRebroadcastAllowed } from '../../tx/handlers/j-batch/j-rebroadcast';
@@ -182,14 +182,8 @@ const addAdmittedTransactions = (
     queueUnsigned(context, deduped);
     return [];
   }
-  workingReplica.mempool = prioritizeScheduledWakeTransactions(
-    prepareLocallyAuthoredEntityTxs(
-      env,
-      workingReplica.state,
-      workingReplica.signerId,
-      appendEntityMempoolTransactions(workingReplica.mempool, deduped),
-    ),
-  );
+  signIntoEntityQueue(env, workingReplica, appendEntityMempoolTransactions(workingReplica.mempool, deduped));
+  workingReplica.mempool = prioritizeScheduledWakeTransactions(workingReplica.mempool);
   return [];
 };
 

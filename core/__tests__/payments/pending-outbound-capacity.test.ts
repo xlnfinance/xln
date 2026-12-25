@@ -1655,7 +1655,7 @@ describe('pending outbound payment capacity accounting', () => {
   });
 
   test.each([true, false])(
-    'late-ACK under 5000ms explicitly rejects stale signed command and commits fresh-nonce retry without renumbering (userIsLeft=%s)',
+    'a payment refused after a late ACK takes no accepted request along (userIsLeft=%s)',
     async (userIsLeft) => {
       const net = await openNet(userIsLeft);
       const { env, hub, user } = net;
@@ -1739,10 +1739,10 @@ describe('pending outbound payment capacity accounting', () => {
 
       expect(firstApply.appliedRuntimeInput.failedEntityProposals?.length ?? 0).toBeGreaterThan(0);
       expect(hub.replica.mempool.length).toBe(0);
-      expect(readEntityFrameEventMessages(hub.replica.state)).not.toContain('after-ack-1');
+      expect(readEntityFrameEventMessages(hub.replica.state)).toContain('after-ack-1');
       expect(hub.replica.state.paybook.entries.size).toBe(0);
       expect(before - balance(hub, user)).toBe(1n);
-      expect(hub.replica.state.entityCommandNonces?.bySigner.get(hub.signer)?.nonce ?? 0n).toBe(nonceBeforeAfterAck);
+      expect(hub.replica.state.entityCommandNonces?.bySigner.get(hub.signer)?.nonce ?? 0n).toBe(nonceBeforeAfterAck + 1n);
 
       env.state.timestamp = clock + 8;
       await applyRuntimeInput(env, {
@@ -1750,15 +1750,15 @@ describe('pending outbound payment capacity accounting', () => {
         entityInputs: [{
           entityId: hub.id,
           signerId: hub.signer,
-          entityTxs: [{ type: 'chatMessage', data: { message: 'after-ack-retry', timestamp: clock + 8 } }],
+          entityTxs: [{ type: 'chatMessage', data: { message: 'after-ack-2', timestamp: clock + 8 } }],
         }],
       });
-      const updatedAfterRetry = env.state.eReplicas.get(replicaKey);
-      if (!updatedAfterRetry) throw new Error('TEST_HUB_REPLICA_MISSING_AFTER_RETRY_APPLY');
-      hub.replica = updatedAfterRetry;
+      const updatedAfterSecond = env.state.eReplicas.get(replicaKey);
+      if (!updatedAfterSecond) throw new Error('TEST_HUB_REPLICA_MISSING_AFTER_SECOND_APPLY');
+      hub.replica = updatedAfterSecond;
 
-      expect(hub.replica.state.entityCommandNonces?.bySigner.get(hub.signer)?.nonce ?? 0n).toBe(nonceBeforeAfterAck + 1n);
-      expect(readEntityFrameEventMessages(hub.replica.state)).toContain('after-ack-retry');
+      expect(hub.replica.state.entityCommandNonces?.bySigner.get(hub.signer)?.nonce ?? 0n).toBe(nonceBeforeAfterAck + 2n);
+      expect(readEntityFrameEventMessages(hub.replica.state)).toContain('after-ack-2');
       expect(hub.replica.mempool.length).toBe(0);
       expect(before - balance(hub, user)).toBe(1n);
       expect(balance(hub, user)).toBe(-balance(user, hub));

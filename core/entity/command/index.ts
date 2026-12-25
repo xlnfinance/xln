@@ -13,7 +13,8 @@ import {
   resolveObserverCertifiedBoardRecord,
 } from '../../jurisdiction/machine/board-registry';
 import type { EntityCommandNonceState, EntityTx, SignedEntityCommandV1 } from '../../types/entity-tx';
-import type { EntityState } from '../types';
+import type { EntityReplica, EntityState } from '../types';
+import { isSingleSignerBoard } from '../consensus/config-validation';
 import type { EntityRuntimeContext } from '../runtime-context';
 import { EntityCommandRejectionError, MalformedEntityFrameInputError } from '../tx/processing/invariant-errors';
 import { entityLog } from '../consensus/entity-log';
@@ -482,10 +483,63 @@ export const prepareLocallyAuthoredEntityTxs = (
       continue;
     }
     const kind = entityTxAuthorizationKind(tx);
-    if (userRunKind !== null && userRunKind !== kind) flushUserRun();
+    // Opening an Account fails for reasons of the other side. Alone it takes no other request with it.
+    const alone = tx.type === 'openAccount' && isSingleSignerBoard(state.config);
+    if (alone || (userRunKind !== null && userRunKind !== kind)) flushUserRun();
     userRunKind = kind;
     userRun.push(tx);
+    if (alone) flushUserRun();
   }
   flushUserRun();
   return prepared;
+};
+
+/**
+ * Sign the new requests of this seat behind its queue, and remember which commands are its own. The bytes cannot tell:
+ * the same request with the same number, signed on another device, has the same signature. Of two such commands here
+ * the own one stays.
+ */
+export const signIntoEntityQueue = (env: EntityRuntimeContext, replica: EntityReplica, queue: readonly EntityTx[]): void => {
+  const signaturesOf = (txs: readonly EntityTx[]) => new Set(txs.flatMap(tx => tx.type === 'entityCommand' ? [tx.data.signature] : []));
+  const isOwn = (tx: EntityTx): boolean => replica.ownCommands?.has(tx) === true;
+  const own = signaturesOf(queue.filter(isOwn));
+  const distinct = queue.filter(tx => tx.type !== 'entityCommand' || isOwn(tx) || !own.has(tx.data.signature));
+  const brought = signaturesOf(distinct.filter(tx => !isOwn(tx)));
+  replica.mempool = prepareLocallyAuthoredEntityTxs(env, replica.state, replica.signerId, distinct);
+  replica.ownCommands = new Set(replica.mempool.filter(tx => tx.type === 'entityCommand' && !brought.has(tx.data.signature)));
+};
+
+/**
+ * Take refused work out of the queue. Its number stays free, so the later requests of this seat move up and are signed
+ * again; otherwise the Entity would refuse them for the fault of another one. Returns what each moved command became.
+ *
+ * On a board of one a command leaves the queue only inside a committed frame, so nobody has seen the first signature.
+ * A larger board has sent its commands out. A command that this signer made on another device keeps its bytes: the
+ * original could run later, and the request would run twice.
+ */
+export const removeFromEntityQueue = (
+  env: EntityRuntimeContext,
+  replica: EntityReplica,
+  refused: (tx: EntityTx) => boolean,
+): ReadonlyMap<EntityTx, EntityTx> => {
+  const became = new Map<EntityTx, EntityTx>();
+  const { ownCommands: own, state } = replica;
+  replica.mempool = replica.mempool.filter(tx => !refused(tx));
+  if (!own?.size || !isSingleSignerBoard(state.config)) return became;
+  let cursor = state;
+  replica.mempool = replica.mempool.map((tx): EntityTx => {
+    if (tx.type !== 'entityCommand') return tx;
+    const { authorSignerId, boardEpoch, boardHash, nonce, txs } = tx.data;
+    const fits = nonce === nextEntityCommandNonce(cursor, boardHash, boardEpoch, authorSignerId);
+    if (!fits && !own.has(tx)) return tx;
+    const command = fits ? tx.data : buildSignedEntityCommand(env, cursor, authorSignerId, txs);
+    cursor = advanceEntityCommandNonce(cursor, command);
+    if (fits) return tx;
+    const next = signedEntityCommandTx(command);
+    became.set(tx, next);
+    return next;
+  });
+  const queued = new Set(replica.mempool);
+  replica.ownCommands = new Set([...own].map(tx => became.get(tx) ?? tx).filter(tx => queued.has(tx)));
+  return became;
 };

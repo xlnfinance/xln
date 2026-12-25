@@ -622,6 +622,8 @@ export interface EntityReplica {
   signerId: string;
   state: EntityState;
   mempool: EntityTx[];
+  /** The queued commands that this seat signed itself (RAM-only: no checkpoint is cut while work waits). */
+  ownCommands?: ReadonlySet<EntityTx>;
   proposal?: EntityFrame;
   lockedFrame?: EntityFrame; // Frame this validator is locked/precommitted to
   /** Active Jolteon-BFT round state for the current pending height (RAM-only). */

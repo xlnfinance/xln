@@ -20,6 +20,7 @@ import {
 import { isProposalDeferrableEntityInput } from '../../entity/consensus/input/consensus';
 import { resolveEntityInputReplica } from '../admit/entity-input-admission.ts';
 import { isRefusedInput, MalformedEntityFrameInputError } from '../../entity/tx/processing/invariant-errors';
+import { removeFromEntityQueue } from '../../entity/command';
 import { commandRefusedEvents } from '../../entity/tx/processing/command-refusal';
 import { AccountFrameRejectionError } from '../../entity/account/refused-input';
 import type { EntityTx } from '../../types/entity-tx';
@@ -101,7 +102,7 @@ const evictRejectedProposalTx = (
     txType: cause.txType,
     rejection: cause.rejection,
   });
-  replica.mempool = replica.mempool.filter(tx => tx !== refusedTx && !isRefusedInput(tx, cause.refusedInputs));
+  removeFromEntityQueue(env, replica, tx => tx === refusedTx || isRefusedInput(tx, cause.refusedInputs));
   const facts = refusedTx.type === 'entityCommand' ? commandRefusedEvents(entityId, refusedTx, cause.rejection) : [];
   for (const fact of facts) env.emit(fact.eventName, fact.data);
   if (cause instanceof AccountFrameRejectionError) {

@@ -1,3 +1,4 @@
+import { removeFromEntityQueue } from '../../command';
 import { signAccountFrame, signDigestsBatch } from '../../../account/crypto';
 import {
   assertEntityConfigBoardAuthority,
@@ -771,6 +772,8 @@ const buildEntityProposalEvictingRejected = async (
   // stopped after floor(n/2)+1 evictions and halted with honest txs untried.
   const maxRounds = selection.proposalTxs.length;
   const refusedInputs = new Set<unknown>();
+  // The queue outside of this attempt holds each command as it was before it moved up.
+  const queuedAs = new Map<EntityTx, EntityTx>();
   for (let round = 0; round <= maxRounds; round += 1) {
     try {
       return await buildEntityProposal(context, selection, profile);
@@ -790,7 +793,7 @@ const buildEntityProposalEvictingRejected = async (
       for (const tx of refused) if (tx.type === 'accountInput') refusedInputs.add(tx.data);
       if (refused.length === selection.proposalTxs.length) {
         // The flush leaves no frame. What the peers sent leaves the queue at once: a retry would refuse it again.
-        error.frameTx = last;
+        error.frameTx = queuedAs.get(last) ?? last;
         error.refusedInputs = refusedInputs;
         throw error;
       }
@@ -802,13 +805,15 @@ const buildEntityProposalEvictingRejected = async (
         remaining: selection.proposalTxs.length - refused.length,
       });
       const evicted = new Set(refused);
-      context.workingReplica.mempool = context.workingReplica.mempool.filter(tx => !evicted.has(tx));
+      const became = removeFromEntityQueue(context.env, context.workingReplica, tx => evicted.has(tx));
       if (last.type === 'entityCommand') {
         context.candidateEffects.push(
           ...commandRefusedEvents(context.workingReplica.entityId, last, error.rejection),
         );
       }
       removeRefusedTxs(selection, evicted);
+      for (const [before, after] of became) queuedAs.set(after, queuedAs.get(before) ?? before);
+      selection.proposalTxs = selection.proposalTxs.map(tx => became.get(tx) ?? tx);
     }
   }
   throw new Error('ENTITY_PROPOSAL_EVICTION_LOOP_EXHAUSTED');

@@ -25331,6 +25331,485 @@
               "entityTxs": [
                 {
                   "data": {
+                    "accountDomain": {
+                      "chainId": 1,
+                      "depositoryAddress": "0x1111111111111111111111111111111111111111"
+                    },
+                    "disputeConfig": {
+                      "leftResponseSeconds": 10,
+                      "rightResponseSeconds": 10
+                    },
+                    "targetEntityId": "0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27",
+                    "watchSeed": "0x77617463682e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e"
+                  },
+                  "type": "openAccount"
+                },
+                {
+                  "data": {
+                    "profile": {
+                      "bio": "hub",
+                      "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
+                    }
+                  },
+                  "type": "profile-update"
+                }
+              ],
+              "signerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea"
+            }
+          ],
+          "canonicalRuntimeStateHash": "0x8ce0de1927653bab8c3556dc15601577843f563d23285b92dcd9badf7e3773ad",
+          "entityContexts": [
+            [
+              "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576:0xa0a25b50382b46a74bd98ecebcba21830e1276ea:1",
+              {
+                "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+                "gossipProfiles": [],
+                "height": 1,
+                "htlc": {
+                  "entries": [],
+                  "originated": [],
+                  "version": 1
+                },
+                "parentFrameHash": "genesis",
+                "peerAssertions": [],
+                "proposerReplicaId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576:0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+                "proposerSignerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+                "version": 1
+              }
+            ],
+            [
+              "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576:0xa0a25b50382b46a74bd98ecebcba21830e1276ea:2",
+              {
+                "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+                "gossipProfiles": [],
+                "height": 2,
+                "htlc": {
+                  "entries": [],
+                  "originated": [],
+                  "version": 1
+                },
+                "parentFrameHash": "0x8c174182ddec200075b63b3c6a27b93d4e48e1494dca8686236c863bfd529408",
+                "peerAssertions": [],
+                "proposerReplicaId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576:0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+                "proposerSignerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+                "version": 1
+              }
+            ]
+          ],
+          "entityFrames": [
+            {
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+              "hash": "0x8c174182ddec200075b63b3c6a27b93d4e48e1494dca8686236c863bfd529408",
+              "height": 1,
+              "jPrefix": false,
+              "txTypes": [
+                "entityCommand",
+                "entityCommand"
+              ]
+            },
+            {
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+              "hash": "0x236c29ccca8331d5387926002547682f192f711d0768364f495c67f8517c6e28",
+              "height": 2,
+              "jPrefix": false,
+              "txTypes": []
+            }
+          ],
+          "outbox": {
+            "count": 1,
+            "digest": "0x6462e0cbc61d674756aeff27cf4c140585a0d4ff9ccbad3ca0c7925b7e97390f"
+          },
+          "refusedAttempts": 0,
+          "replicaMetaDigest": "0xdd4ad4d4f1f70963e085320ae202c5bdadff14ac385a96c81f6516a1eac3cdfe",
+          "runtimeTxs": [],
+          "touchedAccounts": [
+            {
+              "counterpartyId": "0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27",
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
+            }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 active 1 "
+          ]
+        },
+        {
+          "accountWakes": [],
+          "canonicalEntityInputs": [
+            {
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+              "entityTxs": [],
+              "signerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea"
+            }
+          ],
+          "canonicalRuntimeStateHash": "0x8ce0de1927653bab8c3556dc15601577843f563d23285b92dcd9badf7e3773ad",
+          "entityContexts": [],
+          "entityFrames": [],
+          "idle": true,
+          "outbox": {
+            "count": 0,
+            "digest": "0x56cc30822c85fae6a34ca5bd7047a22371f2bc0101275dc7240013b675347827"
+          },
+          "refusedAttempts": 0,
+          "replicaMetaDigest": "0xdd4ad4d4f1f70963e085320ae202c5bdadff14ac385a96c81f6516a1eac3cdfe",
+          "runtimeTxs": [],
+          "touchedAccounts": [],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 active 1 "
+          ]
+        }
+      ],
+      "name": "a refused opening takes no later request along",
+      "setup": 9
+    },
+    {
+      "frames": [
+        {
+          "accountWakes": [],
+          "canonicalEntityInputs": [
+            {
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+              "entityTxs": [
+                {
+                  "data": {
+                    "authorSigner": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+                    "authorSignerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+                    "boardEpoch": 0,
+                    "boardHash": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+                    "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+                    "nonce": {
+                      "__xlnType": "BigInt",
+                      "value": "1"
+                    },
+                    "signature": "0xfdc7433101147ace1a4461bd6e43264967141347e6734bdbf893847eccccd042677748b04879af430cdc379b7d0a12f5a2e3d36ccf095c8c79d60dfb40e8c52e00",
+                    "stackKey": "0x1c75b28bbb2b21df45be2876d47b79e5354544668b7dcdaf28a5f7e7af49d7a5",
+                    "txs": [
+                      {
+                        "data": {
+                          "action": {
+                            "data": {
+                              "actionHash": "0x69d5511a298fe082fc5f93a0439a5d03211570155364f2616b6c17476dc76a24",
+                              "txs": [
+                                {
+                                  "data": {
+                                    "amount": {
+                                      "__xlnType": "BigInt",
+                                      "value": "5"
+                                    },
+                                    "deliveryMode": "instant",
+                                    "hashlock": "0x756e6b6e6f776e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e",
+                                    "maxSenderDebit": {
+                                      "__xlnType": "BigInt",
+                                      "value": "5"
+                                    },
+                                    "route": [
+                                      "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+                                      "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e"
+                                    ],
+                                    "targetEntityId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
+                                    "tokenId": 1
+                                  },
+                                  "type": "htlcPayment"
+                                }
+                              ],
+                              "version": 1
+                            },
+                            "type": "entity_transaction"
+                          },
+                          "proposer": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea"
+                        },
+                        "type": "propose"
+                      }
+                    ],
+                    "txsHash": "0x0b3039a497bc95494da2365fa628ac3f6457d68666a6328b272092edb8b47f7e",
+                    "version": 1
+                  },
+                  "type": "entityCommand"
+                },
+                {
+                  "data": {
+                    "authorSigner": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+                    "authorSignerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+                    "boardEpoch": 0,
+                    "boardHash": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+                    "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+                    "nonce": {
+                      "__xlnType": "BigInt",
+                      "value": "2"
+                    },
+                    "signature": "0xb10d8b5bd3abd12a82b866062d0ffd1d1a9414320974ce842d300eb910c4dbe963df187ed834302cdaeaed37433f2cb094c6764fff20aad99807b37a3faec8f100",
+                    "stackKey": "0x1c75b28bbb2b21df45be2876d47b79e5354544668b7dcdaf28a5f7e7af49d7a5",
+                    "txs": [
+                      {
+                        "data": {
+                          "action": {
+                            "data": {
+                              "actionHash": "0x0739c06651650f3763ef0b4c60492ff4c234f69270717f3c44140dd12a6d6150",
+                              "txs": [
+                                {
+                                  "data": {
+                                    "amount": {
+                                      "__xlnType": "BigInt",
+                                      "value": "7"
+                                    },
+                                    "counterpartyEntityId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
+                                    "tokenId": 1
+                                  },
+                                  "type": "extendCredit"
+                                }
+                              ],
+                              "version": 1
+                            },
+                            "type": "entity_transaction"
+                          },
+                          "proposer": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea"
+                        },
+                        "type": "propose"
+                      }
+                    ],
+                    "txsHash": "0x04ac11ab9192dbbfbd056d137acaa5cde585badf7e349df2adcce60fbdf572a1",
+                    "version": 1
+                  },
+                  "type": "entityCommand"
+                },
+                {
+                  "data": {
+                    "profile": {
+                      "bio": "hub",
+                      "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
+                    }
+                  },
+                  "type": "profile-update"
+                }
+              ],
+              "signerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea"
+            }
+          ],
+          "canonicalRuntimeStateHash": "0x5014522ddc486ee0456d6aaf3fe9f021af51342f09cf575ea70b2d608fc8d7f9",
+          "entityContexts": [
+            [
+              "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576:0xa0a25b50382b46a74bd98ecebcba21830e1276ea:1",
+              {
+                "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+                "gossipProfiles": [],
+                "height": 1,
+                "htlc": {
+                  "entries": [],
+                  "originated": [],
+                  "version": 1
+                },
+                "parentFrameHash": "genesis",
+                "peerAssertions": [],
+                "proposerReplicaId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576:0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+                "proposerSignerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+                "version": 1
+              }
+            ]
+          ],
+          "entityFrames": [
+            {
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+              "hash": "0x699ad9a64e451a7c201106c8e28e5650d54ea2d0432beb382158100171ebf5a7",
+              "height": 1,
+              "jPrefix": false,
+              "txTypes": [
+                "entityCommand"
+              ]
+            }
+          ],
+          "failedEntityProposals": [
+            {
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+              "height": 1,
+              "rejectedIndex": 0,
+              "signerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+              "txCount": 3
+            }
+          ],
+          "outbox": {
+            "count": 0,
+            "digest": "0x56cc30822c85fae6a34ca5bd7047a22371f2bc0101275dc7240013b675347827"
+          },
+          "refusedAttempts": 0,
+          "replicaMetaDigest": "0xf0590d7b52763582c36b43372349ef4a225446e41c91e1fea73d61df2f3b9ba9",
+          "runtimeTxs": [],
+          "touchedAccounts": [],
+          "waitingWork": []
+        },
+        {
+          "accountWakes": [],
+          "canonicalEntityInputs": [
+            {
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+              "entityTxs": [],
+              "signerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea"
+            }
+          ],
+          "canonicalRuntimeStateHash": "0x5014522ddc486ee0456d6aaf3fe9f021af51342f09cf575ea70b2d608fc8d7f9",
+          "entityContexts": [],
+          "entityFrames": [],
+          "idle": true,
+          "outbox": {
+            "count": 0,
+            "digest": "0x56cc30822c85fae6a34ca5bd7047a22371f2bc0101275dc7240013b675347827"
+          },
+          "refusedAttempts": 0,
+          "replicaMetaDigest": "0xf0590d7b52763582c36b43372349ef4a225446e41c91e1fea73d61df2f3b9ba9",
+          "runtimeTxs": [],
+          "touchedAccounts": [],
+          "waitingWork": []
+        }
+      ],
+      "name": "a refused payment takes no later request along",
+      "setup": 9
+    },
+    {
+      "frames": [
+        {
+          "accountWakes": [],
+          "canonicalEntityInputs": [
+            {
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+              "entityTxs": [
+                {
+                  "data": {
+                    "counterpartyEntityId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
+                    "minCooldownMs": 1000
+                  },
+                  "type": "prepareDispute"
+                },
+                {
+                  "data": {
+                    "accountDomain": {
+                      "chainId": 1,
+                      "depositoryAddress": "0x1111111111111111111111111111111111111111"
+                    },
+                    "disputeConfig": {
+                      "leftResponseSeconds": 10,
+                      "rightResponseSeconds": 10
+                    },
+                    "targetEntityId": "0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27",
+                    "watchSeed": "0x77617463682e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e"
+                  },
+                  "type": "openAccount"
+                }
+              ],
+              "signerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea"
+            }
+          ],
+          "canonicalRuntimeStateHash": "0x338ec9e48b71589c2fa33ba3936e131c7bbb2273a04c1398d474277f5c85a92d",
+          "entityContexts": [
+            [
+              "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576:0xa0a25b50382b46a74bd98ecebcba21830e1276ea:1",
+              {
+                "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+                "gossipProfiles": [],
+                "height": 1,
+                "htlc": {
+                  "entries": [],
+                  "originated": [],
+                  "version": 1
+                },
+                "parentFrameHash": "genesis",
+                "peerAssertions": [],
+                "proposerReplicaId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576:0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+                "proposerSignerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+                "version": 1
+              }
+            ],
+            [
+              "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576:0xa0a25b50382b46a74bd98ecebcba21830e1276ea:2",
+              {
+                "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+                "gossipProfiles": [],
+                "height": 2,
+                "htlc": {
+                  "entries": [],
+                  "originated": [],
+                  "version": 1
+                },
+                "parentFrameHash": "0xe7b5ba25d932b1e08fbffad46b31ec75017633ade15b4b1bd7ed183cc79a55dc",
+                "peerAssertions": [],
+                "proposerReplicaId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576:0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+                "proposerSignerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
+                "version": 1
+              }
+            ]
+          ],
+          "entityFrames": [
+            {
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+              "hash": "0xe7b5ba25d932b1e08fbffad46b31ec75017633ade15b4b1bd7ed183cc79a55dc",
+              "height": 1,
+              "jPrefix": false,
+              "txTypes": [
+                "entityCommand",
+                "entityCommand"
+              ]
+            },
+            {
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+              "hash": "0x14e16a30a32e0921e8c6604862777a7bbb43249a3d9140a4ef4d95af9c472347",
+              "height": 2,
+              "jPrefix": false,
+              "txTypes": []
+            }
+          ],
+          "outbox": {
+            "count": 1,
+            "digest": "0x6462e0cbc61d674756aeff27cf4c140585a0d4ff9ccbad3ca0c7925b7e97390f"
+          },
+          "refusedAttempts": 0,
+          "replicaMetaDigest": "0xd83eb95049ed9525de24472a6a7831e612260a66aba405e09e64116aad181e18",
+          "runtimeTxs": [],
+          "touchedAccounts": [
+            {
+              "counterpartyId": "0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27",
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576"
+            }
+          ],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 active 1 "
+          ]
+        },
+        {
+          "accountWakes": [],
+          "canonicalEntityInputs": [
+            {
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+              "entityTxs": [],
+              "signerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea"
+            }
+          ],
+          "canonicalRuntimeStateHash": "0x338ec9e48b71589c2fa33ba3936e131c7bbb2273a04c1398d474277f5c85a92d",
+          "entityContexts": [],
+          "entityFrames": [],
+          "idle": true,
+          "outbox": {
+            "count": 0,
+            "digest": "0x56cc30822c85fae6a34ca5bd7047a22371f2bc0101275dc7240013b675347827"
+          },
+          "refusedAttempts": 0,
+          "replicaMetaDigest": "0xd83eb95049ed9525de24472a6a7831e612260a66aba405e09e64116aad181e18",
+          "runtimeTxs": [],
+          "touchedAccounts": [],
+          "waitingWork": [
+            "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576 0x95997a5a5871bf19b6709540d48c4bb3e2cbdd990a84642d889ae122aa8ccf27 active 1 "
+          ]
+        }
+      ],
+      "name": "a refused opening takes no dispute along",
+      "setup": 9
+    },
+    {
+      "frames": [
+        {
+          "accountWakes": [],
+          "canonicalEntityInputs": [
+            {
+              "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
+              "entityTxs": [
+                {
+                  "data": {
                     "counterpartyEntityId": "0x43a15ef7fe9e52bff057a2d6c12ebd02ba9f454c54a05cd12e7bfb808f5a681e",
                     "workspaceHash": "0x6e6f2d776f726b73706163652e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e"
                   },

@@ -171,6 +171,10 @@ const CASES: readonly Case[] = [
   ] },
   { name: 'payments with impossible terms are refused beside honest work', frames: [{ work: ['impossibleLocks', 'contradictoryLocks', 'sourceCredit'] }, { work: ['reply'] }] },
   { name: 'contradicting payments copy the hashlock of an honest one', frames: [{ work: ['copiedHashlock', 'userPay'] }] },
+  // A refused request keeps no number, so the one behind it still fits.
+  { name: 'a refused opening takes no later request along', frames: [{ work: ['openStranger', 'profile'] }, wake] },
+  { name: 'a refused payment takes no later request along', frames: [{ work: ['badPaymentAndCredit', 'profile'] }, wake] },
+  { name: 'a refused opening takes no dispute along', frames: [{ work: ['dispute', 'openStranger'] }, wake] },
   { name: 'forged frames leave before a command that fails', frames: [{ work: ['badApprove', 'forgedLock', 'forgedNine'] }, wake] },
   { name: 'an ACK stays when the frame beside it is forged', frames: [{ work: ['sourceCredit'] }, { work: ['replyWithForged', 'forgedRivals'] }] },
   LOST_ACK,

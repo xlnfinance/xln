@@ -240,6 +240,7 @@ type EntityPersistenceSplitKeys =
 type ReplicaPersistenceSplitKeys =
   | 'state'
   | 'mempool'
+  | 'ownCommands'
   | 'proposal'
   | 'lockedFrame'
   | 'candidate'

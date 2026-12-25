@@ -75,6 +75,7 @@ export const forkEntityReplicaForInput = (
       bftVotedViews: cloneEntityBftVotedViews(replica.bftVotedViews),
     }),
     // Every change installs a new value.
+    ...(replica.ownCommands && { ownCommands: replica.ownCommands }),
     ...(replica.memberSync && { memberSync: replica.memberSync }),
     ...(replica.confirmedObservers && { confirmedObservers: replica.confirmedObservers }),
     isProposer: replica.isProposer,
