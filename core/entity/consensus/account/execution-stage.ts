@@ -23,6 +23,9 @@ import type {
   EntityRuntimeContext,
 } from '../../runtime-context';
 import { accountInputApplied } from '../../../account/consensus/result';
+import { planLocalAccountTxAdmission } from '../../../account/input/local-tx-admission';
+import { assertAccountMempoolAdmission } from '../../../account/input/mempool';
+import { assertAccountTxsAdmissible } from '../../../account/tx/admission-policy';
 import { getInboundAccountProposalPreRejectError, refusedAccountFrames } from '../../account/inbound-pre-reject';
 import { requirePersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import { inboundArrivals, type InboundArrival } from '../../account/inbound-arrivals';
@@ -826,6 +829,15 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
         return prepared.result;
       }
       const stagedId = toEntityId(request.account.proofHeader.toEntity);
+      // Enforce the exact same admission, deduplication, and mempool-size rules as workers === 0
+      // before staging so Stage-3 worker replay never halts with ADMISSION_REJECTED.
+      assertAccountTxsAdmissible(request.input.txs);
+      const existingStaged = this.stagedTxs.get(stagedId) ?? [];
+      const virtualAccount = existingStaged.length > 0
+        ? { ...request.account, mempool: [...request.account.mempool, ...existingStaged] }
+        : request.account;
+      const { admitted, rejections } = planLocalAccountTxAdmission(virtualAccount, request.input.txs);
+      assertAccountMempoolAdmission(virtualAccount, admitted.length, 'account:localInput');
       if (
         request.account.currentHeight === 0
         && request.account.currentFrame.height === 0
@@ -833,13 +845,19 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
       ) {
         this.outboundGenesisAccounts.set(stagedId, forkAccountReplicaShell(request.account));
       }
-      this.admissionRequests.push(request);
-      this.admissionCausalOrders.push(this.outboundEventSeq);
-      this.outboundEventSeq += 1;
-      const staged = this.stagedTxs.get(stagedId);
-      if (staged) staged.push(...request.input.txs);
-      else this.stagedTxs.set(stagedId, [...request.input.txs]);
-      return accountInputApplied({ events: [], admittedAccountTxCount: request.input.txs.length });
+      if (admitted.length > 0) {
+        this.admissionRequests.push({ ...request, input: { kind: 'enqueue', txs: admitted } });
+        this.admissionCausalOrders.push(this.outboundEventSeq);
+        this.outboundEventSeq += 1;
+        const staged = this.stagedTxs.get(stagedId);
+        if (staged) staged.push(...admitted);
+        else this.stagedTxs.set(stagedId, [...admitted]);
+      }
+      return accountInputApplied({
+        events: [],
+        admittedAccountTxCount: admitted.length,
+        ...(rejections.length > 0 ? { admissionRejections: rejections } : {}),
+      });
     }
     const expected = this.inboundRequests[this.inboundCursor];
     const result = this.inboundResults[this.inboundCursor];

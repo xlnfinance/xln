@@ -14,20 +14,22 @@ import { heldForwardWaits } from '../../../account/consensus/held-forward';
  */
 export const accountHasProposableMempool = (
   account: AccountReplica,
-  candidates: readonly AccountTx[] = account.mempool,
+  candidates?: readonly AccountTx[],
+  stagedTxs: readonly AccountTx[] = [],
 ): boolean => {
-  if (account.pendingFrame || account.mempool.length === 0) return false;
+  const allMempool = stagedTxs.length > 0 ? [...account.mempool, ...stagedTxs] : account.mempool;
+  if (account.pendingFrame || allMempool.length === 0) return false;
   // During dispute preparation/finalization, unilateral resolve txs are
   // durable transformer evidence, not candidates for another bilateral frame.
   // No Account transaction can wake a non-active Account: preparation and
   // finalized disputes both close the peer ACK lane.
   if ((account.status ?? 'active') !== 'active') return false;
-  if (account.mempool.some(accountTxAwaitsPostCommitHanko)) return false;
+  if (allMempool.some(accountTxAwaitsPostCommitHanko)) return false;
   // Locks past MAX_ACCOUNT_HTLC_LOCKS wait for a resolve to commit; waking the
   // Entity for them only produces idle Account proposals (100 users x every
   // Runtime input hit the cross-J cascade guard).
   const locksFull = (account.state.locks?.size ?? 0) >= LIMITS.MAX_ACCOUNT_HTLC_LOCKS;
-  return candidates.some((tx) =>
+  return (candidates ?? allMempool).some((tx) =>
     !(locksFull && tx.type === 'htlc_lock') &&
     !heldForwardWaits(account, tx) &&
     getSignedSettlementWorkspaceTxError(account, tx) === undefined);

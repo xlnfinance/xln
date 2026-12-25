@@ -50,8 +50,9 @@ export const heldForwardWaits = (account: AccountReplica, tx: AccountTx): boolea
 };
 
 /** Whether anything but waiting money is queued. A held payment must not stop other work of the Account. */
-export const hasQueuedWork = (account: AccountReplica): boolean =>
-  account.mempool.some(tx => !heldForwardWaits(account, tx));
+export const hasQueuedWork = (account: AccountReplica, stagedTxs: readonly AccountTx[] = []): boolean =>
+  account.mempool.some(tx => !heldForwardWaits(account, tx))
+  || stagedTxs.some(tx => !heldForwardWaits(account, tx));
 
 /** What the hub holds for the payee of this Account, one sum per token. The hub's operator reads it. */
 export const owedToPayee = (txs: readonly AccountTx[]): { toEntityId: string; tokenId: number; amount: bigint }[] => {

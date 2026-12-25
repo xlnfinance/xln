@@ -1,5 +1,6 @@
 import { hasQueuedWork } from '../../account/consensus/held-forward';
 import { lendingMaximumAmount } from '../../protocol/dispute/lending-covenant';
+import type { AccountTx } from '../../types/account';
 import type { EntityState } from '../../entity/types';
 import type { LendingSavings } from '../../types/finance/lending';
 import type { AccountTxTarget } from '../../entity/tx/handlers/account/orderbook/queue';
@@ -16,7 +17,10 @@ const order = (position: LendingSavings): number => {
  * idle Account avoids reserving capacity twice; a blocked larger withdrawal on
  * the same lane never prevents a smaller independently payable withdrawal.
  */
-export const collectLendingWithdrawals = (state: EntityState): AccountTxTarget[] => {
+export const collectLendingWithdrawals = (
+  state: EntityState,
+  stagedAccountTxs?: (accountId: string) => readonly AccountTx[],
+): AccountTxTarget[] => {
   const pending = [...(state.lending?.savings.values() ?? [])].filter(position => position.status === 'queued');
   pending.sort((a, b) => order(a) - order(b));
   const seen = new Set<string>();
@@ -26,7 +30,7 @@ export const collectLendingWithdrawals = (state: EntityState): AccountTxTarget[]
     if (seen.has(accountId)) continue;
     const account = state.accounts.get(accountId);
     if (!account) throw new Error(`LENDING_WITHDRAWAL_ACCOUNT_MISSING:${position.positionId}`);
-    if (account.status !== 'active' || account.pendingFrame || hasQueuedWork(account)) continue;
+    if (account.status !== 'active' || account.pendingFrame || hasQueuedWork(account, stagedAccountTxs?.(accountId))) continue;
     const amount = lendingPositionCloseAmount(position, state.timestamp, account.state);
     if (getAccountOutCapacity(account.state, state.entityId, position.tokenId) < amount) continue;
     seen.add(accountId);

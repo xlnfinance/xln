@@ -78,10 +78,12 @@ export const hasAccountWorkNow = (
   state: EntityState,
   account: AccountReplica,
   now: number,
+  stagedTxs: readonly import('../../../types/account').AccountTx[] = [],
 ): boolean => {
-  const selected = selectCrossJOpeningAccountProposalTxs(env, state, account, now);
+  const selected = selectCrossJOpeningAccountProposalTxs(env, state, account, now, stagedTxs);
+  const candidates = selected ?? (stagedTxs.length > 0 ? [...account.mempool, ...stagedTxs] : account.mempool);
   return selected !== null
-    && accountHasProposableMempool(account, (selected ?? account.mempool).filter(tx => !isLateOpeningAccountTx(tx, now)));
+    && accountHasProposableMempool(account, candidates.filter(tx => !isLateOpeningAccountTx(tx, now)), stagedTxs);
 };
 
 export const hasProposableAccount = (env: EntityRuntimeContext, state: EntityState): boolean => {

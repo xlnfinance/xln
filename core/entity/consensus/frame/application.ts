@@ -678,7 +678,8 @@ async function materializeDeferredSettlementApprovals(
   )) {
     const visible = state.accounts.get(accountId);
     if (!visible) throw new Error(`SETTLEMENT_DEFERRED_ACCOUNT_MISSING:${accountId}`);
-    if (visible.pendingFrame || hasPendingSettlementTransition(visible)) continue;
+    const staged = env.accountAuthorityEntityStage?.stagedAccountTxs(accountId) ?? [];
+    if (visible.pendingFrame || hasPendingSettlementTransition(visible, staged)) continue;
     const workspace = visible.state.settlementWorkspace;
     const currentHash = workspace ? assertCanonicalSettlementWorkspace(visible.state, workspace) : undefined;
     if (!workspace || currentHash !== approvedHash) {
@@ -702,8 +703,8 @@ async function materializeDeferredSettlementApprovals(
     // proposeAccountFrame skips them and applies the counter-Hanko unchanged.
     // Work that cannot go now does not drain either: an opening without its sibling (null), a lock
     // past the lock limit. Only an active Account moves at all.
-    if (visible.mempool.length > 0 && !peerHankoPinsAccountState) {
-      if ((visible.status ?? 'active') !== 'active' || hasAccountWorkNow(env, state, visible, state.timestamp)) continue;
+    if ((visible.mempool.length > 0 || staged.length > 0) && !peerHankoPinsAccountState) {
+      if ((visible.status ?? 'active') !== 'active' || hasAccountWorkNow(env, state, visible, state.timestamp, staged)) continue;
     }
     const account = getEntityAccountForWrite(state.accounts, accountId);
     if (!account) throw new Error(`SETTLEMENT_DEFERRED_ACCOUNT_MISSING:${accountId}`);
@@ -1642,11 +1643,13 @@ const applyPostEntityTxPhases = async (
   markFrameProfile('orderbook');
   markRuntimeEntityFramePhase(context.env, 'apply.entity.frame.post-orderbook');
   await drainPostOrderbookAccountWork(context, currentEntityState);
-  await applyLocalAccountEffects(context, currentEntityState, collectLendingWithdrawals(currentEntityState));
+  const stagedAccountTxs = (accountId: string) =>
+    context.env.accountAuthorityEntityStage?.stagedAccountTxs(accountId) ?? [];
+  await applyLocalAccountEffects(context, currentEntityState, collectLendingWithdrawals(currentEntityState, stagedAccountTxs));
   await applyLocalAccountEffects(
     context,
     currentEntityState,
-    demandSavingsRenewals(currentEntityState).filter(work => work.triggerAt <= currentEntityState.timestamp),
+    demandSavingsRenewals(currentEntityState, stagedAccountTxs).filter(work => work.triggerAt <= currentEntityState.timestamp),
   );
   const verifiedOutboundAccounts = await prepareOutboundAccountPreviews(working);
   markRuntimeEntityFramePhase(context.env, 'apply.entity.frame.account-proposals');

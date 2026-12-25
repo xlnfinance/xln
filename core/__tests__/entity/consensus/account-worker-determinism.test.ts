@@ -1,0 +1,185 @@
+import { expect, test } from 'bun:test';
+import {
+  entity,
+  makeAccount,
+  makeState,
+  makeJurisdiction,
+  openWritableEntityAccounts,
+  putTestAccountDelta,
+  addr,
+} from '../../helpers/cross-j';
+import { hasQueuedWork } from '../../../account/consensus/held-forward';
+import { hasPendingSettlementTransition } from '../../../account/tx/handlers/settlement/transition';
+import { accountHasProposableMempool } from '../../../entity/consensus/account/mempool-eligibility';
+import { hasAccountWorkNow } from '../../../entity/consensus/account/work-index';
+import { runAccountAuthorityEntityStage } from '../../../entity/consensus/account/execution-stage';
+import { collectLendingWithdrawals } from '../../../books/lend/withdrawals';
+import { demandSavingsRenewals } from '../../../books/lend/renewals';
+import { ensureLendingState } from '../../../books/lend/state';
+import { lendingTermsKey } from '../../../books/lend/policy';
+import { applyAccountTxToMutableReplica } from '../../../account/tx/apply';
+import { LIMITS } from '../../../config/constants';
+import { createEmptyEnv } from '../../../runtime';
+import type { AccountTx } from '../../../types/account';
+
+const HUB = entity('22');
+const USER = entity('11');
+const SIGNER = addr('33');
+const JURISDICTION = makeJurisdiction('Testnet', 31_337, '41', '42');
+const POSITION = 'lend-1111111111111111';
+
+const settleTx: AccountTx = {
+  type: 'settle_transition',
+  data: { kind: 'upsert', revision: 1, ops: [{ type: 'c2r', tokenId: 1, amount: 1n }], executorIsLeft: true },
+};
+
+const creditTx: AccountTx = {
+  type: 'credit_limit',
+  data: { tokenId: 1, amount: 500n, side: 'left' },
+};
+
+test('hasQueuedWork, hasPendingSettlementTransition, accountHasProposableMempool, and hasAccountWorkNow see stagedTxs', () => {
+  const state = makeState(HUB, SIGNER, JURISDICTION, USER);
+  const account = state.accounts.get(USER)!;
+  expect(account.mempool).toHaveLength(0);
+  expect(hasQueuedWork(account)).toBe(false);
+  expect(hasQueuedWork(account, [creditTx])).toBe(true);
+  expect(hasPendingSettlementTransition(account)).toBe(false);
+  expect(hasPendingSettlementTransition(account, [settleTx])).toBe(true);
+  expect(accountHasProposableMempool(account)).toBe(false);
+  expect(accountHasProposableMempool(account, undefined, [creditTx])).toBe(true);
+
+  const env = createEmptyEnv('worker-det-work');
+  expect(hasAccountWorkNow(env, state, account, state.timestamp)).toBe(false);
+  expect(hasAccountWorkNow(env, state, account, state.timestamp, [creditTx])).toBe(true);
+});
+
+test('collectLendingWithdrawals and demandSavingsRenewals skip Accounts that already have stagedTxs', async () => {
+  const account = makeAccount(USER, HUB);
+  putTestAccountDelta(account, { ...account.state.deltas.get(1)!, collateral: 20_000n, ondelta: 10_000n });
+  const funded = await applyAccountTxToMutableReplica(
+    account,
+    {
+      type: 'lending_fund',
+      data: {
+        positionId: POSITION,
+        lenderEntityId: USER,
+        hubEntityId: HUB,
+        tokenId: 1,
+        amount: 10_000n,
+        termId: 'demand',
+        interestBps: 500,
+      },
+    },
+    true,
+    1_000,
+  );
+  expect(funded.ok).toBe(true);
+
+  const state = makeState(HUB, SIGNER, JURISDICTION, USER);
+  const accounts = openWritableEntityAccounts(state);
+  accounts.set(USER, account);
+  const lending = ensureLendingState(state);
+  lending.terms ??= new Map();
+  lending.terms.set(
+    lendingTermsKey({ ...account.state.domain, tokenId: 1, termId: 'demand' }),
+    {
+      ...account.state.domain,
+      tokenId: 1,
+      termId: 'demand',
+      savingsInterestBps: 600,
+      borrowInterestBps: 800,
+      maxLoanAmount: 50_000n,
+      expiresAt: 10_000_000_000,
+      updatedAt: 1_000,
+    },
+  );
+  lending.savings.set(POSITION, {
+    positionId: POSITION,
+    hubEntityId: HUB,
+    lenderEntityId: USER,
+    tokenId: 1,
+    principalAmount: 10_000n,
+    termId: 'demand',
+    interestBps: 500,
+    openedAt: 1_000,
+    status: 'queued',
+    closeOrder: 1,
+  });
+
+  // Without stagedTxs, withdrawal fires. With stagedTxs on USER, Account is busy so skip it!
+  expect(collectLendingWithdrawals(state)).toHaveLength(1);
+  expect(collectLendingWithdrawals(state, id => (id === USER ? [creditTx] : []))).toHaveLength(0);
+
+  // Switch position to 'open' to verify demandSavingsRenewals also skips busy staged Account.
+  lending.savings.get(POSITION)!.status = 'open';
+  expect(demandSavingsRenewals(state)).toHaveLength(1);
+  expect(demandSavingsRenewals(state, id => (id === USER ? [creditTx] : []))).toHaveLength(0);
+});
+
+test('AccountAuthorityEntityStage deduplicates lifecycle txs and enforces ACCOUNT_MEMPOOL_SIZE on enqueue', async () => {
+  const env = createEmptyEnv('worker-det-stage');
+  const state = makeState(HUB, SIGNER, JURISDICTION, USER);
+  const account = state.accounts.get(USER)!;
+  const provider = {
+    mode: 'ts-worker' as const,
+    async executeAccountInboundBatch() {
+      return [];
+    },
+    async executeAccountOutboundBatch() {
+      return { proposals: [], generatedAdmissions: [] };
+    },
+    async discardEntityFrameAttempt() {},
+  };
+  await runAccountAuthorityEntityStage(
+    env,
+    {
+      ownerEntityId: HUB,
+      ownerSignerId: SIGNER,
+      provider: provider as never,
+      occurrence: { kind: 'runtime-input', inputIndex: 0 },
+    } as never,
+    async () => {
+      const stage = env.accountAuthorityEntityStage!;
+      await stage.beginEntityAccountFrame({
+        ownerEntityId: HUB,
+        entityState: state,
+        entityContext: { timestamp: state.timestamp, finalizedJHeight: 0 },
+        entityHeight: state.height,
+        entityTxs: [],
+        accounts: state.accounts,
+        accountForWrite: (id: string) => state.accounts.get(id),
+      } as never);
+      // Duplicate lifecycle tx in same batch + repeat in second batch must admit only once.
+      const first = await stage.executeAccountInput({
+        account,
+        input: { kind: 'enqueue', txs: [settleTx, settleTx] },
+        timestamp: state.timestamp,
+        jHeight: 0,
+      });
+      expect(first?.ok).toBe(true);
+      if (first?.ok) expect(first.admittedAccountTxCount).toBe(1);
+      const second = await stage.executeAccountInput({
+        account,
+        input: { kind: 'enqueue', txs: [settleTx] },
+        timestamp: state.timestamp,
+        jHeight: 0,
+      });
+      expect(second?.ok).toBe(true);
+      if (second?.ok) expect(second.admittedAccountTxCount).toBe(0);
+      expect(stage.stagedAccountTxs(USER)).toHaveLength(1);
+
+      // Enqueue past ACCOUNT_MEMPOOL_SIZE must throw ACCOUNT_MEMPOOL_LIMIT_EXCEEDED.
+      const filler: AccountTx[] = Array.from({ length: LIMITS.ACCOUNT_MEMPOOL_SIZE }, (_, i) => ({
+        type: 'direct_payment',
+        data: { toEntityId: USER, tokenId: 1, amount: BigInt(i + 1) },
+      }));
+      await expect(stage.executeAccountInput({
+        account,
+        input: { kind: 'enqueue', txs: filler },
+        timestamp: state.timestamp,
+        jHeight: 0,
+      })).rejects.toThrow('ACCOUNT_MEMPOOL_LIMIT_EXCEEDED');
+    },
+  );
+});

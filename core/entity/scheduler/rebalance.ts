@@ -61,6 +61,7 @@ type RebalanceScan = {
   debug: RebalanceDebug;
   warn: (message: string) => void;
   refund: (refund: RequestRefund) => void;
+  stagedAccountTxs?: (accountId: string) => readonly import('../../types/account').AccountTx[];
 };
 
 type RebalanceRun = RebalanceScan & {
@@ -125,6 +126,7 @@ const createRebalanceRun = (
       warn: message => console.warn(message),
       refund: refund => queueDueRefund(execution, debug, now, refund),
     }),
+    stagedAccountTxs: accountId => env.accountAuthorityEntityStage?.stagedAccountTxs(accountId) ?? [],
     env,
     execution,
     outputs: [],
@@ -487,7 +489,7 @@ const collectC2RAccountWork = (
   account: AccountReplica,
   canTouchBatch: boolean,
 ): { plan?: C2RPlan; executable: boolean } => {
-  if (account.pendingFrame || hasPendingSettlementTransition(account)) {
+  if (account.pendingFrame || hasPendingSettlementTransition(account, run.stagedAccountTxs?.(counterpartyId))) {
     return { executable: false };
   }
   const hubIsLeft = isLeftEntity(run.hubId, counterpartyId);

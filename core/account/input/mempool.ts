@@ -31,7 +31,7 @@ export const assertAccountMempoolWithinLimit = (
   );
 };
 
-const assertAccountMempoolAdmission = (
+export const assertAccountMempoolAdmission = (
   account: AccountMempoolSubject,
   incoming: number,
   context: string,

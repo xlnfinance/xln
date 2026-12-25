@@ -43,8 +43,10 @@ type SettlementHankoNonceRejection = Extract<
 
 export const hasPendingSettlementTransition = (
   account: Pick<AccountReplica, 'mempool' | 'pendingFrame'>,
+  stagedTxs: readonly AccountTx[] = [],
 ): boolean =>
   account.mempool.some((tx) => tx.type === 'settle_transition') ||
+  stagedTxs.some((tx) => tx.type === 'settle_transition') ||
   Boolean(account.pendingFrame?.accountTxs.some((tx) => tx.type === 'settle_transition'));
 
 type HoldPlan = Readonly<{

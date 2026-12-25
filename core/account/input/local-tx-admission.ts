@@ -27,7 +27,7 @@ type LocalAdmissionPlan = {
  * halt the account. The claim handler repeats the check at proposal, covering
  * state that changed after admission.
  */
-const planLocalAccountTxAdmission = (
+export const planLocalAccountTxAdmission = (
   account: AccountReplica,
   txs: readonly AccountTx[],
 ): LocalAdmissionPlan => {

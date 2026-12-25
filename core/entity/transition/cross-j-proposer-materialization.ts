@@ -241,8 +241,13 @@ const legsFor = (state: EntityState, txs: readonly AccountTx[], entityId: string
     sibling.entityId === normalizeEntityRef(entityId) && sibling.accountId === normalizeEntityRef(accountId));
 
 /** The legs that a sibling already froze in its pending frame for this Account. */
-const frozenLegs = (env: EntityRuntimeContext, state: EntityState, account: AccountReplica): CrossJLegs | undefined => {
-  for (const { sibling } of crossJLegs(state, account.mempool)) {
+const frozenLegs = (
+  env: EntityRuntimeContext,
+  state: EntityState,
+  account: AccountReplica,
+  localMempool: readonly AccountTx[] = account.mempool,
+): CrossJLegs | undefined => {
+  for (const { sibling } of crossJLegs(state, localMempool)) {
     const replica = siblingReplica(env, sibling.entityId, sibling.signerId);
     const pending = replica && accountOf(replica.state, sibling.accountId)?.pendingFrame;
     if (!replica || !pending) continue;
@@ -259,10 +264,11 @@ const fitOpeningCohort = (
   localAccount: AccountReplica,
   siblingAccount: AccountReplica,
   candidateOrderIds: readonly string[],
+  localMempool: readonly AccountTx[] = localAccount.mempool,
 ): Set<string> => {
   for (const orderId of candidateOrderIds) {
     const oneOrder = new Set([orderId]);
-    const local = selectOpeningTxs(localAccount.mempool, oneOrder);
+    const local = selectOpeningTxs(localMempool, oneOrder);
     const sibling = selectOpeningTxs(siblingAccount.mempool, oneOrder);
     if (local.length === 0 || sibling.length === 0) continue;
     if (!openingStillFits(localAccount, local) || !openingStillFits(siblingAccount, sibling)) continue;
@@ -313,18 +319,22 @@ export const selectCrossJOpeningAccountProposalTxs = (
   state: EntityState,
   account: AccountReplica,
   now = state.timestamp,
+  stagedTxs: readonly AccountTx[] = [],
 ): AccountTx[] | null | undefined => {
+  // Include stagedTxs for the LOCAL Account only so workers > 0 matches workers === 0;
+  // sibling reads stay on siblingAccount.mempool to preserve SELECTION_NOT_IN_MEMPOOL.
+  const localMempool = stagedTxs.length > 0 ? [...account.mempool, ...stagedTxs] : account.mempool;
   const opensNothing = (tx: AccountTx): boolean => tx.type === 'cross_pull_lock'
     && (isLateOpeningAccountTx(tx, now) || (canProposeNow(account, tx) && !hasOpeningRoom(account, tx)));
   const waitsForSibling = (tx: AccountTx): boolean => !isOfEndedOrder(state, tx) && !opensNothing(tx);
-  const lone = account.mempool.find(tx =>
+  const lone = localMempool.find(tx =>
     isOfEndedOrder(state, tx) && !opensNothing(tx) && canProposeNow(account, tx));
   if (lone) return [lone];
-  const localLegs = crossJLegs(state, account.mempool.filter(waitsForSibling));
+  const localLegs = crossJLegs(state, localMempool.filter(waitsForSibling));
   if (localLegs.length === 0) return undefined;
   const paired = new Set(localLegs.flatMap(leg => [...leg.closes]));
   const closesAndOtherWork = (closes: ReadonlySet<string>): AccountTx[] | null => {
-    const selected = account.mempool.filter(tx => {
+    const selected = localMempool.filter(tx => {
       if (crossJOpeningOrderId(tx) !== undefined) return !waitsForSibling(tx);
       const orderId = closeOrderId(tx);
       return orderId === undefined || !paired.has(orderId) || closes.has(orderId);
@@ -332,9 +342,9 @@ export const selectCrossJOpeningAccountProposalTxs = (
     return selected.length > 0 ? selected : null;
   };
 
-  const frozen = frozenLegs(env, state, account);
+  const frozen = frozenLegs(env, state, account, localMempool);
   if (frozen) {
-    const openings = selectOpeningTxs(account.mempool, frozen.openings);
+    const openings = selectOpeningTxs(localMempool, frozen.openings);
     const queued = new Set(localLegs.flatMap(leg => [...leg.openings, ...leg.closes]));
     if (![...frozen.openings, ...frozen.closes].every(orderId => queued.has(orderId))) return closesAndOtherWork(new Set());
     if (frozen.openings.size === 0) return closesAndOtherWork(frozen.closes);
@@ -358,8 +368,8 @@ export const selectCrossJOpeningAccountProposalTxs = (
     const commonCloses = [...closes].filter(orderId => queued.closes.has(orderId));
     if (commonCloses.length > 0 && (siblingAccount.status ?? 'active') === 'active') return closesAndOtherWork(new Set(commonCloses));
     const commonOpenings = [...openings].filter(orderId => queued.openings.has(orderId)).sort(compareStableText);
-    const opening = fitOpeningCohort(account, siblingAccount, commonOpenings);
-    if (opening.size > 0) return selectOpeningTxs(account.mempool, opening);
+    const opening = fitOpeningCohort(account, siblingAccount, commonOpenings, localMempool);
+    if (opening.size > 0) return selectOpeningTxs(localMempool, opening);
   }
   return closesAndOtherWork(new Set());
 };

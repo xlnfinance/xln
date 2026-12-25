@@ -1,4 +1,5 @@
 import { hasQueuedWork } from '../../account/consensus/held-forward';
+import type { AccountTx } from '../../types/account';
 import type { EntityState } from '../../entity/types';
 import type { AccountTxTarget } from '../../entity/tx/handlers/account/orderbook/queue';
 import { accountLendingRisk } from '../../account/validation/lending-risk';
@@ -13,14 +14,17 @@ const compareText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 
 /** Derive both wakeup and admission from the same Account-owned claim. No
  * persisted rate queue/checkpoint, no history scan, and no renewal above risk.
  * Withdrawal and existing in-flight work have priority over new rate coverage. */
-export const demandSavingsRenewals = (state: EntityState): Array<AccountTxTarget & { triggerAt: number }> => {
+export const demandSavingsRenewals = (
+  state: EntityState,
+  stagedAccountTxs?: (accountId: string) => readonly AccountTx[],
+): Array<AccountTxTarget & { triggerAt: number }> => {
   const candidates: Array<AccountTxTarget & { triggerAt: number; positionId: string }> = [];
   for (const position of state.lending?.savings.values() ?? []) {
     if (position.termId !== 'demand' || position.status !== 'open') continue;
     const accountId = position.lenderEntityId;
     const account = state.accounts.get(accountId);
     if (!account) throw new Error(`LENDING_DEMAND_ACCOUNT_MISSING:${position.positionId}`);
-    if (account.status !== 'active' || account.pendingFrame || hasQueuedWork(account)) continue;
+    if (account.status !== 'active' || account.pendingFrame || hasQueuedWork(account, stagedAccountTxs?.(accountId))) continue;
     const claim = demandSavingsClaim(position, account.state);
     const terms = state.lending?.terms?.get(
       lendingTermsKey({ ...account.state.domain, tokenId: position.tokenId, termId: 'demand' }),
