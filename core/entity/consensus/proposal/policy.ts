@@ -55,29 +55,40 @@ const nestedEntityTxs = (tx: EntityTx): readonly EntityTx[] =>
   : [];
 
 /**
- * Counterparty boards this transaction list activates.
+ * Counterparty board transitions this transaction list introduces.
  *
- * `BoardActivated` retires a board the counterparty may still be signing under,
- * and `resolveObserverCertifiedBoardRecord` is the only Entity-state read an
- * inbound Account row makes (`core/entity/tx/handlers/account/input-phases.ts`).
- * Activating the entity's OWN board is a different rule, isolated by the
- * self-authority branch of `selectProposableEntityTxs` below.
+ * `BoardActivated`, `EntityRegistered`, `FoundationBootstrapped`, and `j_anchor`
+ * all update the certified board registry that inbound Account rows consult
+ * (`resolveObserverCertifiedBoardRecord` in `input-phases.ts`). Activating the
+ * entity's OWN board is a different rule, isolated by the self-authority branch
+ * of `selectProposableEntityTxs` below.
  */
-const collectCounterpartyBoardActivations = (
+const collectCounterpartyBoardTransitions = (
   txs: readonly EntityTx[],
   entityId: string,
   activated: Set<string>,
 ): void => {
   for (const tx of txs) {
+    if (tx.type === 'j_anchor') {
+      for (const record of tx.data.values.boardRecords) {
+        const target = record.entityId.toLowerCase();
+        if (target !== entityId) activated.add(target);
+      }
+      continue;
+    }
     if (tx.type !== 'j_event') {
-      collectCounterpartyBoardActivations(nestedEntityTxs(tx), entityId, activated);
+      collectCounterpartyBoardTransitions(nestedEntityTxs(tx), entityId, activated);
       continue;
     }
     for (const block of tx.data.blocks) {
       for (const event of block.events) {
-        if (event.type !== 'BoardActivated') continue;
-        const target = event.data.entityId.toLowerCase();
-        if (target !== entityId) activated.add(target);
+        const target =
+          event.type === 'BoardActivated' || event.type === 'EntityRegistered'
+            ? event.data.entityId.toLowerCase()
+            : event.type === 'FoundationBootstrapped'
+              ? FOUNDATION_ENTITY_ID
+              : null;
+        if (target && target !== entityId) activated.add(target);
       }
     }
   }
@@ -124,7 +135,7 @@ export const findCounterpartyBoardActivationConflict = (
   txs: readonly EntityTx[],
 ): string | null => {
   const activated = new Set<string>();
-  collectCounterpartyBoardActivations(txs, entityId.toLowerCase(), activated);
+  collectCounterpartyBoardTransitions(txs, entityId.toLowerCase(), activated);
   if (activated.size === 0) return null;
   for (const tx of txs) {
     const conflict = findConflictingAccountInput(tx, activated);
@@ -144,7 +155,7 @@ export const withoutCounterpartyBoardActivationConflicts = (
   txs: EntityTx[],
 ): EntityTx[] => {
   const activated = new Set<string>();
-  collectCounterpartyBoardActivations(txs, entityId.toLowerCase(), activated);
+  collectCounterpartyBoardTransitions(txs, entityId.toLowerCase(), activated);
   if (activated.size === 0) return txs;
   return txs.filter(tx => !findConflictingAccountInput(tx, activated));
 };
