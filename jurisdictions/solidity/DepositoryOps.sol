@@ -33,6 +33,22 @@ library DepositoryOps {
 
   uint88 public constant MAX_BATCH_FEE = 10_000_000;
   uint48 public constant BATCH_FEE_TIMELOCK = 7 days;
+  uint48 public constant TESTNET_BATCH_FEE_TIMELOCK = 60;
+
+  function _batchFeeTimelock() private view returns (uint48) {
+    uint256 id = block.chainid;
+    if (
+      id == 11155111 ||   // Ethereum Sepolia
+      id == 421614 ||     // Arbitrum Sepolia
+      id == 11155420 ||   // Optimism Sepolia
+      id == 84532 ||      // Base Sepolia
+      id == 3448148188 || // TRON Nile
+      id == 2494104990    // TRON Shasta
+    ) {
+      return TESTNET_BATCH_FEE_TIMELOCK;
+    }
+    return BATCH_FEE_TIMELOCK;
+  }
 
   struct BatchFeeConfig {
     uint16 feeTokenId;
@@ -583,7 +599,7 @@ library DepositoryOps {
       cfg.effectiveAt = 0;
       emit BatchFeeUpdated(cfg.feeTokenId, cfg.feeAmount);
     } else {
-      uint48 effectiveAt = uint48(block.timestamp) + BATCH_FEE_TIMELOCK;
+      uint48 effectiveAt = uint48(block.timestamp) + _batchFeeTimelock();
       cfg.pendingTokenId = tokenId;
       cfg.pendingAmount = amount;
       cfg.effectiveAt = effectiveAt;

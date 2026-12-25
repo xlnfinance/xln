@@ -422,4 +422,71 @@ contract GovernanceAuditRegressionsTest is XlnFixture {
     assertEq(stored.controlDelay, 0);
     assertEq(stored.foundationDelay, 1);
   }
+
+  function _queueBatchFee(uint16 tokenId, uint88 amount) private returns (uint48 effectiveAt) {
+    bytes32 fId = bytes32(uint256(1));
+    uint256 fNonce = ep.entityActionNonces(fId) + 1;
+    bytes32 digest = ep.computeFoundationActionHash(
+      ep.FOUNDATION_SET_BATCH_FEE(),
+      keccak256(abi.encode(address(dep), tokenId, amount)),
+      fNonce
+    );
+    ep.foundationQueueBatchFee(address(dep), tokenId, amount, _signHanko(fId, FOUNDATION_PK, digest), fNonce);
+    (,,,, effectiveAt) = dep.batchFeeConfig();
+  }
+
+  function _depositErc20(uint256 actorIndex, uint256 amount) private {
+    vm.prank(address(this));
+    erc20.transfer(signer[actorIndex], amount);
+    vm.prank(signer[actorIndex]);
+    erc20.approve(address(dep), amount);
+    Batch memory b = XlnHanko.emptyBatch();
+    b.externalTokenToReserve = new ExternalTokenToReserve[](1);
+    b.externalTokenToReserve[0] = ExternalTokenToReserve({
+      entity: entity[actorIndex],
+      contractAddress: address(erc20),
+      externalTokenId: 0,
+      tokenType: 0,
+      internalTokenId: TOKEN_ERC20,
+      amount: amount
+    });
+    _submit(actorIndex, b);
+  }
+
+  function test_batchFee_testnetUses60sWhileMainnetAndLocalKeep7d() public {
+    uint256 tokenId = TOKEN_ERC20;
+    _depositErc20(0, 1_000_000);
+
+    // Mainnet (chainid 1) keeps the full 7-day hike timelock.
+    vm.chainId(1);
+    uint256 t0 = vm.getBlockTimestamp();
+    assertEq(_queueBatchFee(uint16(tokenId), 10_000), uint48(t0 + 7 days));
+
+    // Local dev (chainid 31337) also keeps the full 7-day timelock.
+    vm.chainId(31337);
+    assertEq(_queueBatchFee(uint16(tokenId), 10_000), uint48(t0 + 7 days));
+
+    // Named public testnet (Sepolia 11155111) uses 60s and charges hubs after materialization.
+    vm.chainId(11155111);
+    uint48 testnetEffective = _queueBatchFee(uint16(tokenId), 10_000);
+    assertEq(testnetEffective, uint48(t0 + 60));
+
+    vm.warp(t0 + 60);
+    // E2R stays strictly free even after the batch fee is active.
+    uint256 beforeE2R = dep._reserves(entity[0], tokenId);
+    _depositErc20(0, 50_000);
+    assertEq(dep._reserves(entity[0], tokenId), beforeE2R + 50_000);
+
+    // Chargeable R2R deducts the 10_000 fee and credits Foundation Entity #1.
+    uint256 payerBefore = dep._reserves(entity[0], tokenId);
+    uint256 foundationBefore = dep._reserves(bytes32(uint256(1)), tokenId);
+    _r2r(entity[0], pk[0], entity[1], tokenId, 100_000);
+    assertEq(dep._reserves(entity[0], tokenId), payerBefore - 100_000 - 10_000);
+    assertEq(dep._reserves(bytes32(uint256(1)), tokenId), foundationBefore + 10_000);
+
+    // Foundation Entity #1 is exempt from processBatch fees.
+    uint256 foundationMid = dep._reserves(bytes32(uint256(1)), tokenId);
+    _r2r(bytes32(uint256(1)), FOUNDATION_PK, entity[1], tokenId, 50_000);
+    assertEq(dep._reserves(bytes32(uint256(1)), tokenId), foundationMid - 50_000);
+  }
 }
