@@ -1063,12 +1063,14 @@ pub fn build_proposer_materializations(
         ));
     }
     let local = normalized(&state.entity_id);
-    let routes = state
+    let mut routes = state
         .cross_jurisdiction_swaps
         .as_ref()
         .map(EntityCanonicalCollection::text_entries)
         .transpose()?
         .unwrap_or_default();
+    // The collection puts a shorter order id first, whatever its text.
+    routes.sort_by(|(left, _), (right, _)| crate::consensus::compare_utf16(left, right));
     let mut budget = OpeningBudget {
         room: opening_room,
         planned: std::collections::BTreeMap::new(),

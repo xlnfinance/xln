@@ -73,3 +73,8 @@ fn a_waiting_command_moves_up_when_a_sibling_takes_its_number() {
 fn a_command_from_another_device_never_moves_up() {
     run("a command from another device keeps its number and is late");
 }
+
+#[test]
+fn waiting_orders_open_by_the_text_of_their_ids() {
+    run("waiting orders open by the text of their ids");
+}
