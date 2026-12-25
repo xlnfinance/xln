@@ -6410,6 +6410,46 @@ mod tests {
     }
 
     #[test]
+    fn a_sibling_hears_setups_and_steps_in_separate_commands_in_their_order() {
+        let vector: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../fixtures/cross-j-sibling-commands-v1.json"
+        ))
+        .expect("shared cases");
+        for case in vector["cases"].as_array().expect("cases") {
+            let target = key(0x22, "target-signer");
+            let said = case["said"].as_array().expect("said").iter();
+            let txs = said
+                .map(|kind| match kind.as_str() {
+                    Some("setup") => register_opening(),
+                    _ => fill_notice("order"),
+                })
+                .collect::<Vec<_>>();
+            let mut outputs = txs
+                .iter()
+                .map(|tx| LocalEntityOutput {
+                    entity_id: super::render_word(&target.entity_id),
+                    target_signer_id: Some(target.signer_id.clone()),
+                    entity_txs: vec![LocalEntityOutputTx::Projected(tx.clone())],
+                })
+                .collect();
+            let commands = collect_immediate_cross_j_commands(
+                &super::render_word(&[0x11; 32]),
+                "source-signer",
+                &std::collections::BTreeSet::from([target]),
+                &mut outputs,
+            )
+            .expect("commands");
+            let lengths = commands.iter().map(|command| command.entity_txs.len());
+            assert_eq!(
+                serde_json::json!(lengths.collect::<Vec<_>>()),
+                case["commands"]
+            );
+            let told = commands.into_iter().flat_map(|command| command.entity_txs);
+            assert_eq!(told.collect::<Vec<_>>(), txs);
+        }
+    }
+
+    #[test]
     fn immediate_cross_j_wrapper_preserves_register_pulls_byte_for_byte() {
         let source = key(0x11, "source-signer");
         let target = key(0x22, "target-signer");

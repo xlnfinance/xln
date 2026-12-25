@@ -1,0 +1,7 @@
+{
+  "cases": [
+    { "name": "a step on both sides of a setup", "said": ["step", "setup", "step"], "commands": [1, 1, 1] },
+    { "name": "a setup on both sides of a step", "said": ["setup", "step", "setup"], "commands": [1, 1, 1] },
+    { "name": "what may share a frame", "said": ["setup", "setup", "step", "step"], "commands": [2, 2] }
+  ]
+}
