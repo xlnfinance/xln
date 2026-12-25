@@ -24,7 +24,10 @@ const isProgress = (value: unknown): value is Progress =>
 function readWallets(): Record<string, Progress> {
   try {
     const stored: unknown = JSON.parse(localStorage.getItem(KEY) ?? '{}');
-    return isRecord(stored) && Object.values(stored).every(isProgress) ? stored as Record<string, Progress> : {};
+    if (!isRecord(stored)) return {};
+    const entries = Object.entries(stored);
+    if (!entries.every((entry): entry is [string, Progress] => isProgress(entry[1]))) return {};
+    return Object.fromEntries(entries);
   } catch {
     return {};
   }
