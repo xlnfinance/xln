@@ -29,8 +29,13 @@ export function useChainRead<T>(path: 'j-fee' | 'j-gas', entityId: string | null
 /** The one way a form sends a command: `busy` names the action in flight, and a failure is always shown. */
 export function useSubmission<Action extends string>(onError?: (message: string) => void) {
   const [busy, setBusy] = useState<Action | null>(null);
+  const onErrorRef = useRef(onError);
+  onErrorRef.current = onError;
   const [submit] = useState(() =>
-    createSubmissionGuard<Action>(setBusy, onError ?? (message => useApp.getState().toast(message, 'danger'))),
+    createSubmissionGuard<Action>(
+      setBusy,
+      message => (onErrorRef.current ?? (text => useApp.getState().toast(text, 'danger')))(message),
+    ),
   );
   return { busy, submit };
 }
