@@ -50,7 +50,7 @@
     <section class="block site-wide world" aria-labelledby="world-title">
       <div>
         <h2 id="world-title">The world already runs on accounts</h2>
-        <p>Banks, brokers and exchanges are networks of accounts. Inside each of them a change needs two parties and nobody else, which keeps it fast. People have kept written accounts for <a href={AGE.url} target="_blank" rel="noopener noreferrer">about 5,000 years</a>.</p>
+        <p>Banks, brokers and exchanges are networks of accounts. As we see it, a change inside one of them concerns two parties and nobody else, and that keeps it fast. People have kept written accounts for <a href={AGE.url} target="_blank" rel="noopener noreferrer">about 5,000 years</a>.</p>
         <p>One thing is missing. Your balance is usually only your provider’s record. You hold a statement and a legal claim, and enforcing it takes a regulator or a court.</p>
       </div>
       <div class="proof">
