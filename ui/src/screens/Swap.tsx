@@ -57,7 +57,7 @@ import { orderNoticeKey } from '../runtime/financial/outcomes';
 import { PRICE_DECIMALS, amountInputText, formatMoment, formatMoney, formatLimit, parseAmount } from '../runtime/format';
 import { getTokenMeta } from '../runtime/token-meta';
 import { useEntityCore, useWallet, type AccountView } from '../runtime/views';
-import { counterpartyFeePolicy } from '../runtime/financial/manage';
+import { counterpartyFeePolicy, disputeView } from '../runtime/financial/manage';
 import { knownTokenIds } from '../runtime/token-meta';
 
 type Mode = 'same' | 'cross';
@@ -152,32 +152,39 @@ export function Swap() {
   );
   const [targetHubId, setTargetHubId] = useAnswer('swap.targetHubId', '');
   const targetHub = targetHubs.find(summary => normalizeId(summary.entityId) === targetHubId) ?? targetHubs[0] ?? null;
+  const targetEntityKey = targetEntity?.entityId ?? '';
+  const targetHubKey = targetHub?.entityId ?? '';
+  const targetCore = useEntityCore(mode === 'cross' && targetEntityKey ? targetEntityKey : null);
+  const targetHeight = targetCore?.height;
   const [targetDoc, setTargetDoc] = useState<Awaited<ReturnType<typeof readSwapAccount>>>();
   const targetAccount = projectSwapTargetAccount(targetDoc);
   const [targetAccountError, setTargetAccountError] = useState('');
   useEffect(() => {
     setTargetDoc(undefined);
     setTargetAccountError('');
-  }, [mode, targetEntity?.entityId, targetHub?.entityId]);
+  }, [mode, targetEntityKey, targetHubKey]);
 
   useEffect(() => {
-    if (mode !== 'cross' || !targetEntity || !targetHub) {
+    if (mode !== 'cross' || !targetEntityKey || !targetHubKey) {
       setTargetDoc(undefined);
       return;
     }
     let cancelled = false;
     setTargetAccountError('');
-    readSwapAccount(targetEntity.entityId, targetHub.entityId)
+    readSwapAccount(targetEntityKey, targetHubKey)
       .then(doc => {
         if (!cancelled) setTargetDoc(doc);
       })
       .catch((error: unknown) => {
-        if (!cancelled) setTargetAccountError(error instanceof Error ? error.message : String(error));
+        if (!cancelled) {
+          setTargetDoc(undefined);
+          setTargetAccountError(error instanceof Error ? error.message : String(error));
+        }
       });
     return () => {
       cancelled = true;
     };
-  }, [mode, targetEntity, targetHub, wallet.frameHeight]);
+  }, [mode, targetEntityKey, targetHubKey, targetHeight]);
 
   const sourceStack = jurisdictionRef(wallet.frame);
   const targetStack = targetEntity?.jurisdiction ? getJurisdictionStackId(targetEntity.jurisdiction) : '';
@@ -392,7 +399,6 @@ export function Swap() {
   const receivingOwnerId = mode === 'cross' ? targetEntity?.entityId : wallet.entityId;
   const receivingHubId = mode === 'cross' ? targetHub?.entityId : hub?.counterpartyId;
   const receivingHubLabel = mode === 'cross' ? targetHub?.label : hub?.label;
-  const targetCore = useEntityCore(mode === 'cross' && targetEntity ? targetEntity.entityId : null);
   const receivePromised = promised(mode === 'cross' ? waitingOrders(targetCore) : waiting, 'receive', {
     entityId: normalizeId(receivingOwnerId),
     hubId: normalizeId(receivingHubId),
@@ -570,6 +576,16 @@ export function Swap() {
   const signerError =
     (ownBoard && wallet.signerId ? crossNetworkSwapSignerError(ownBoard, wallet.signerId) : null) ??
     (targetCore && targetEntity?.signerId ? crossNetworkSwapSignerError(targetCore.config, targetEntity.signerId) : null);
+  const targetDispute =
+    mode === 'cross' && targetDoc && targetEntityKey && targetHubKey && xln
+      ? disputeView(targetDoc, xln.isLeftEntity(targetEntityKey, targetHubKey), targetCore?.jBatchState?.batch ?? null)
+      : null;
+  const targetDisputeError =
+    targetDispute?.phase === 'closed'
+      ? 'Your account with this hub on the other network is closed after a dispute'
+      : targetDispute && targetDispute.phase !== 'none'
+        ? 'Your account with this hub on the other network is frozen by a dispute'
+        : null;
   const disabledReason =
     (sourceTokens.error ||
       receiveTokens.error ||
@@ -582,7 +598,8 @@ export function Swap() {
             : null)) ??
     (mode === 'cross'
       ? signerError ||
-        targetAccountError ||
+        targetDisputeError ||
+        (targetAccountError ? explainWalletError(targetAccountError) : null) ||
         (!targetEntity || !targetHub ? 'Choose your account and its hub on the other network' : null)
       : null) ??
     amountError ??
@@ -933,7 +950,7 @@ export function Swap() {
           {!inboundReady && inboundCreditPreview && !receiveReason && receivingOwnerId && receivingHubId ? (
             <OutsideUsdLimit entityId={receivingOwnerId} hubId={receivingHubId} tokenId={wantTokenId} />
           ) : null}
-          {mode === 'cross' && targetAccount && inboundReady && targetEntity && targetHub && (
+          {mode === 'cross' && targetAccount && !targetDisputeError && inboundReady && targetEntity && targetHub && (
             <div className="check">
               <span className="ck">
                 <Icon name="check" size={11} />

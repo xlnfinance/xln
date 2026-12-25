@@ -100,6 +100,22 @@ test('a deployed server hands out recorded test runs and can never start one', a
   for (const file of deployed) expect(readFileSync(file, 'utf8')).not.toContain('qa/flow/');
 });
 
+test('webp images, mp3 audio, and web manifests keep canonical MIME types', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'xln-static-mime-')); roots.push(root);
+  const files = [
+    ['hero.webp', 'image/webp'],
+    ['HERO.WEBP', 'image/webp'],
+    ['wake.mp3', 'audio/mpeg'],
+    ['manifest.webmanifest', 'application/manifest+json; charset=utf-8'],
+  ] as const;
+  for (const [name] of files) writeFileSync(join(root, name), 'x');
+  for (const [name, expected] of files) {
+    const response = await serveStaticApp(new Request('http://localhost:8080/' + name), '/' + name, root, root);
+    expect(response?.status).toBe(200);
+    expect(response?.headers.get('content-type')).toBe(expected);
+  }
+});
+
 test('another origin may read the release record and the public documents, not the wallet', async () => {
   const root = mkdtempSync(join(tmpdir(), 'xln-public-files-')); roots.push(root);
   mkdirSync(join(root, 'docs-catalog'));

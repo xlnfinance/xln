@@ -57,6 +57,22 @@ test('a tower this wallet stopped using, and a forgotten wallet, no longer count
   expect(latestBackup('vault')).toBeNull();
 });
 
+test('forgetBackups announces RECOVERY_CHANGED after clearing records', async () => {
+  const { forgetBackups, latestBackup, RECOVERY_CHANGED, recordFileBackup } = await load();
+  recordFileBackup('vault', 4);
+  expect(latestBackup('vault')?.height).toBe(4);
+  let events = 0;
+  const onChanged = () => { events += 1; };
+  page.addEventListener(RECOVERY_CHANGED, onChanged);
+  try {
+    forgetBackups('vault');
+    expect(events).toBe(1);
+    expect(latestBackup('vault')).toBeNull();
+  } finally {
+    page.removeEventListener(RECOVERY_CHANGED, onChanged);
+  }
+});
+
 test('a download request is not a copy, and confirming an older file cannot hide a newer receipt', async () => {
   const { latestBackup, recordFileBackup, saveRecovery } = await load();
   stored.set('xln-ui-backups', JSON.stringify({ vault: { file: { height: 12, at: 1 }, towers: { [TOWER]: { height: 10, at: 2, hash: HASH } } } }));

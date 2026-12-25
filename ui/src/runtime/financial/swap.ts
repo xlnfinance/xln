@@ -57,7 +57,7 @@ export async function readSwapAccount(
 	entityId: string,
 	counterpartyId: string,
 	adapter: RuntimeAdapter = requireAdapter(),
-): Promise<(Pick<AccountReplica, 'state' | 'currentFrame'> & { creditorPolicy?: AccountCreditorEvaluation }) | null> {
+): Promise<(Pick<AccountReplica, 'state' | 'currentFrame' | 'status' | 'activeDispute' | 'disputePrepare'> & { creditorPolicy?: AccountCreditorEvaluation }) | null> {
 	try {
 		const doc = await adapter.read<AccountReplica & { creditorPolicy?: AccountCreditorEvaluation }>(
 			`entity/${encodeURIComponent(normalizeId(entityId))}/account/${encodeURIComponent(normalizeId(counterpartyId))}`,

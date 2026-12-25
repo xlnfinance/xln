@@ -4,7 +4,9 @@ const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8',
   '.map': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png',
-  '.jpg': 'image/jpeg', '.webm': 'video/webm', '.ico': 'image/x-icon', '.woff': 'font/woff', '.woff2': 'font/woff2',
+  '.jpg': 'image/jpeg', '.webp': 'image/webp', '.mp3': 'audio/mpeg',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.webm': 'video/webm', '.ico': 'image/x-icon', '.woff': 'font/woff', '.woff2': 'font/woff2',
   '.txt': 'text/plain; charset=utf-8', '.wasm': 'application/wasm',
 };
 
@@ -20,7 +22,7 @@ const serveFile = async (root: string, relative: string, head: boolean): Promise
   return new Response(head ? null : file, { headers: {
     // The wallet in our Chrome extension reads these public files from its own origin.
     ...(relative === 'release.json' || relative.startsWith('docs-catalog/') ? { 'access-control-allow-origin': '*' } : {}),
-    'content-type': MIME_TYPES[extname(path)] ?? 'application/octet-stream',
+    'content-type': MIME_TYPES[extname(path).toLowerCase()] ?? 'application/octet-stream',
     'cache-control': isContentHashedAsset(relative)
       ? 'public, max-age=31536000, immutable'
       : 'no-store, must-revalidate',

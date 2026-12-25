@@ -25,6 +25,7 @@ import { useApp } from '../runtime/store';
 import { signedLendingPositions } from '../runtime/financial/lending-balance';
 import { fetchLendingState } from '../runtime/financial/lending-http';
 import { hasBorrowingFacility, submitLendingOrder, type LendingSubmitDeps } from '../runtime/financial/lending-submit';
+import { passedLimit, receiveLane } from '../runtime/financial/receive-capacity';
 import { readAccountState } from '../runtime/financial/swap';
 import { amountInputText, formatLimit, formatMoney } from '../runtime/format';
 import { useStartToken, catalogForDepository, getTokenMeta } from '../runtime/token-meta';
@@ -109,13 +110,22 @@ export function Lending() {
 	const bankQuote = borrowPreview?.ok && bankTerms ? previewLendingTerms(amountText, String(bankTerms.loanInterestBps), meta.decimals) : null;
 	const loanTerms = borrowPreview?.ok && bankQuote?.ok && bankTerms ? { ...bankQuote, maximum: borrowPreview.maximum, bank: bankTerms } : null;
 	const rateTooLow = side === 'borrow' && bankTerms !== undefined && bankTerms.loanInterestBps > Number(quotedRate);
-	const saveable = ownMoney(hub?.tokens.find(token => token.tokenId === tokenId)?.derived);
+	const hubToken = hub?.tokens.find(token => token.tokenId === tokenId);
+	const saveable = ownMoney(hubToken?.derived);
 	const savingsRisk = side === 'lend' && hub && bankTerms && tokenMetadataVerified ? previewSavingsRisk(hub, tokenId, amountText, quotedRate, meta.decimals, saveable) : null;
 	const interestCover = side === 'borrow' && hub && bankTerms && borrowPreview?.ok ? loanInterestCover(hub, bankTerms, borrowPreview.principal) : null;
 	const needsOwnMoney = interestCover !== null && interestCover.missing > 0n;
 	const needsRiskConsent = savingsRisk?.ok === true && savingsRisk.requiredLimit > savingsRisk.currentLimit;
 	const quoteError = borrowPreview?.ok === false || savingsRisk?.ok === false;
-	const needsReceiveCapacity = borrowPreview?.ok === true && borrowPreview.principal > (hub?.tokens.find(token => token.tokenId === tokenId)?.derived.inCapacity ?? 0n);
+	const receiveAvailable = hub && hubToken ? receiveLane(hubToken, hub.creditorPolicy).incoming : 0n;
+	const needsReceiveCapacity = borrowPreview?.ok === true && borrowPreview.principal > receiveAvailable;
+	const receiveLimitReason =
+		side === 'borrow' && hub && borrowPreview?.ok && needsReceiveCapacity
+			? passedLimit(hub.creditorPolicy, hubToken, tokenId, borrowPreview.principal, {
+					referenceTokens: wallet.frame?.activeEntity?.core?.config?.jurisdiction?.usdReferenceTokens,
+					catalog: tokenCatalog,
+				})
+			: null;
 
 	const hubChoices = accountChoices(hubs, account => tokenMetadataVerified
 		? { fact: `${formatLimit(ownMoney(account.tokens.find(token => token.tokenId === tokenId)?.derived), meta.decimals)} ${meta.symbol}` } : {});
@@ -124,8 +134,8 @@ export function Lending() {
 
 	useEffect(() => {
 		const firstHub = hubs[0];
-		if (!hubId && firstHub) setHubId(firstHub.counterpartyId);
-	}, [hubs, hubId]);
+		if (firstHub && !hubs.some(account => account.counterpartyId === hubId)) setHubId(firstHub.counterpartyId);
+	}, [hubs, hubId, setHubId]);
 
 	useEffect(() => {
 		setCreditDecision('');
@@ -345,6 +355,9 @@ export function Lending() {
 								counterpartyEntityId={hubId} accountLabel={hub.label} jurisdiction={wallet.jurisdiction}
 								tokenId={tokenId} requiredAmount={borrowPreview.principal} disabled={busy || hub.disputed}
 							/>}
+							{receiveLimitReason && <p className="note" role="alert" data-testid="lending-receive-limit">
+								{hub?.label} would owe you more than your limit of {receiveLimitReason}. Raise the limit or borrow less.
+							</p>}
 							{needsRiskConsent && savingsRisk?.ok && <LendingRiskConsent
 								entityId={wallet.entityId} signerId={wallet.signerId} hubId={hubId} tokenId={tokenId}
 								depositoryAddress={hub?.doc.state.domain.depositoryAddress}
@@ -353,7 +366,7 @@ export function Lending() {
 								disabled={busy || !wallet.signerId || Boolean(hub?.disputed)}
 							/>}
 							{!tokenMetadataVerified && <p className="note" role="alert">Token #{tokenId} is not verified on this network, so amounts cannot be shown.</p>}
-							<button type="button" className="btn primary" disabled={!tokenMetadataVerified || bankOfferUnavailable || busy || !commandReady || !amountText.trim() || !hubId || quoteError || rateTooLow || needsRiskConsent || needsReceiveCapacity || needsOwnMoney} onClick={() => { if (side === 'lend') void submit(); else { setCreditDecision(''); setLoanSheet('review'); } }} data-testid="lend-submit">
+							<button type="button" className="btn primary" disabled={!tokenMetadataVerified || !wallet.signerId || !hub || hub.disputed || bankOfferUnavailable || busy || !commandReady || !amountText.trim() || !hubId || quoteError || rateTooLow || needsRiskConsent || needsReceiveCapacity || needsOwnMoney} onClick={() => { if (side === 'lend') void submit(); else { setCreditDecision(''); setLoanSheet('review'); } }} data-testid="lend-submit">
 								{busy ? 'Sending…' : side === 'lend' ? 'Save with this bank' : 'Review loan'}
 							</button>
 							{creditDecision && <p role="status" data-testid="credit-officer-decision">{creditDecision}</p>}

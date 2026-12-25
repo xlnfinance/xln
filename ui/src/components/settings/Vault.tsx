@@ -1,12 +1,11 @@
-import { useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Sheet } from '../Sheet';
 import { Icon } from '../Icons';
 import { useApp, type VaultKind, type VaultMeta } from '../../runtime/store';
 import { lockEmbeddedRuntime } from '../../runtime/adapter';
 import { workLabel } from '../../runtime/brainvault';
-import { backedUpHeight, forgetBackups } from '../../runtime/backup-records';
-import { activeTowers } from '../../runtime/recovery';
+import { forgetBackups, latestBackup, RECOVERY_CHANGED, towerFindings } from '../../runtime/backup-records';
 import { forgetProtection } from '../../runtime/protection-session';
 import { setManualGateFlag } from '../../runtime/hosted';
 import { hasPasswordVault } from '../../../../frontend/src/lib/security/passwordVault';
@@ -95,6 +94,25 @@ function VaultIdentity({ vault }: { vault: VaultMeta }) {
   );
 }
 
+const subscribeRecovery = (changed: () => void): (() => void) => {
+  window.addEventListener(RECOVERY_CHANGED, changed);
+  return () => window.removeEventListener(RECOVERY_CHANGED, changed);
+};
+
+/** Warning shown before forgetting a local vault whose latest verified backup lags the current frame. */
+export function forgetBackupWarning(vault: Pick<VaultMeta, 'id' | 'kind'>, currentHeight: number): string | null {
+  if (vault.kind === 'remote' || vault.kind === 'sandbox' || currentHeight <= 0) return null;
+  const latest = latestBackup(vault.id);
+  if (latest && latest.height >= currentHeight) return null;
+  if (towerFindings(vault.id).some(finding => finding.state !== 'newer')) {
+    return `A configured backup tower holds a different copy of this wallet, and no verified backup covers frame #${currentHeight} yet. Resolve the conflict or save a backup file before forgetting this wallet.`;
+  }
+  if (!latest) {
+    return `No verified backup exists for frame #${currentHeight} yet. Save a backup file or wait for watchtower sync before forgetting this wallet.`;
+  }
+  return `Your latest verified backup covers frame #${latest.height}, not frame #${currentHeight} yet. Save a fresh backup file or wait for watchtower sync before forgetting this wallet.`;
+}
+
 /** Forgetting destroys the only local copy of the keys, so it never sits next to Lock. */
 export function ForgetVault() {
   const vault = useApp(s => s.vaults.find(entry => entry.id === s.activeVaultId));
@@ -103,10 +121,12 @@ export function ForgetVault() {
   const toast = useApp(s => s.toast);
   const navigate = useNavigate();
   const [asking, setAsking] = useState(false);
+  const recoveryVersion = (): string =>
+    vault ? JSON.stringify([latestBackup(vault.id), towerFindings(vault.id)]) : '';
+  useSyncExternalStore(subscribeRecovery, recoveryVersion, recoveryVersion);
   if (!vault || vault.kind === 'sandbox') return null;
-  const towers = activeTowers(vault.id);
-  const hasCurrentTowerBackup = towers.some(url => (backedUpHeight(vault.id, url) ?? 0) >= currentHeight && currentHeight > 0);
-  const backupMissingOrStale = currentHeight > 0 && towers.length > 0 && !hasCurrentTowerBackup;
+  const backupWarning = forgetBackupWarning(vault, currentHeight);
+  const backupMissingOrStale = backupWarning !== null;
   const forget = async (): Promise<void> => {
     setManualGateFlag();
     try {
@@ -136,7 +156,7 @@ export function ForgetVault() {
           </p>
           {backupMissingOrStale && (
             <p className="note issue" data-testid="vault-forget-backup-warning">
-              Your configured backup tower does not hold frame #{currentHeight} yet. Wait for sync before forgetting this wallet.
+              {backupWarning}
             </p>
           )}
           <button type="button" className="btn danger" onClick={() => void forget()} data-testid="vault-forget-confirm">

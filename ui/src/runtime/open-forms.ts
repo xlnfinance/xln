@@ -42,19 +42,25 @@ const SHARED_PAGES = new Set(['/activity', '/batch', '/assets', '/manage', '/sov
  * Look at another Entity of this wallet. Its own form comes back if it left one open, and the form on the screen waits
  * for the way back. No answer ever moves to another Entity: an amount or a payee of one network means nothing on another.
  */
-export function useSwitchEntity(): (entityId: string) => void {
+export function useSwitchEntity(): (entityId: string, to?: string | null) => void {
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
-  return entityId => {
+  return (entityId, to) => {
     const { activeEntityId: from, keptForms } = useApp.getState();
     const next = entityId.toLowerCase();
-    if (from === next) return;
+    if (from === next) {
+      if (typeof to === 'string') navigate(to);
+      return;
+    }
     const { [next]: back, ...rest } = keptForms;
-    const others: Record<string, OpenForm> = rest;
+    // An explicit target route skips restoring another saved screen so nothing races or leaks onto it.
+    const explicitTarget = to !== undefined;
+    const others: Record<string, OpenForm> = explicitTarget ? { ...keptForms } : rest;
     if (from && onScreen.size > 0 && !sending) others[from] = { to: pathname + search, answers: new Map(onScreen) };
-    returning = back ? { entityId: next, answers: new Map(back.answers) } : null;
+    returning = !explicitTarget && back ? { entityId: next, answers: new Map(back.answers) } : null;
     switchActiveEntity(next);
     useApp.setState(state => ({ keptForms: others, screenVisit: state.screenVisit + 1 }));
-    navigate(back?.to ?? (SHARED_PAGES.has(pathname) ? pathname : '/'));
+    if (to === null) return;
+    navigate(to ?? back?.to ?? (SHARED_PAGES.has(pathname) ? pathname : '/'));
   };
 }

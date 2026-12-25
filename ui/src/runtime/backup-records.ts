@@ -119,6 +119,7 @@ export function forgetBackups(vaultId: string): void {
     for (const key of known.keys()) if (key.startsWith(findingKey(vaultId, ''))) known.delete(key);
   const { [vaultId]: _forgotten, ...rest } = readAll();
   localStorage.setItem(KEY, JSON.stringify(rest));
+  announceRecoveryChange();
 }
 
 /** A late confirmation of an older snapshot must not hide a more complete backup. */
