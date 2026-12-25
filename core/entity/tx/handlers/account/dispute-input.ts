@@ -83,8 +83,12 @@ export const handleUnsafeAccountFrame = async (
       },
     },
     env,
+    undefined,
+    undefined,
+    context.bookIntentSlot,
   );
   effects.candidateEffects.push(...(prepared.candidateEffects ?? []));
+  effects.accountTxs.push(...(prepared.accountTxs ?? []));
   const startsAfter = prepared.newState.jBatchState?.batch.disputeStarts.length ?? 0;
   const disputeStarted = startsAfter > startsBefore;
   if (disputeStarted && prepared.newState.jBatchState) {

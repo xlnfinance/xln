@@ -2,6 +2,7 @@ import { rejectFailure } from "../../../../protocol/errors/failure-taxonomy";
 
 import { prepareEntityTxState } from '../../../state-clone';
 import { handlePrepareDispute } from '../dispute';
+import type { BookIntentSlotWriter } from '../../../books/book-intents';
 import type { DisputeStartResult } from '../dispute/start';
 import { normalizeEntityRef } from '../../account-key';
 import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
@@ -81,6 +82,7 @@ export const handleCrossJurisdictionForceSiblingDisputeEntityTx = async (
   entityTx: ForceSiblingDisputeTx,
   storageChanges: RuntimeOverlayRecord[] = [],
   mutableFrameState = false,
+  bookIntentSlot?: BookIntentSlotWriter,
 ): Promise<DisputeStartResult> => {
   const { routeId, observedCounterpartyEntityId } = entityTx.data;
   const newState = prepareEntityTxState(entityState, mutableFrameState);
@@ -114,5 +116,6 @@ export const handleCrossJurisdictionForceSiblingDisputeEntityTx = async (
     env,
     storageChanges,
     true,
+    bookIntentSlot,
   );
 };

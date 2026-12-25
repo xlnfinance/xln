@@ -146,6 +146,16 @@ export function terminatePayment(
   state.paybook.entries.delete(hashlock);
 }
 
+export const htlcFailedEvent = (
+  entityId: string,
+  { hashlock, description }: PaybookEntry,
+  reason: string,
+): Extract<EntityCandidateEffect, { kind: 'runtimeEvent' }> => ({
+  kind: 'runtimeEvent',
+  eventName: 'HtlcFailed',
+  data: { hashlock, lockId: hashlock, reason, entityId, ...(description ? { description } : {}) },
+});
+
 export function failOriginatedPayment(
   state: EntityState,
   candidateEffects: EntityCandidateEffect[],
@@ -154,17 +164,7 @@ export function failOriginatedPayment(
 ): boolean {
   const entry = state.paybook.entries.get(hashlock);
   if (!entry || hasInboundPayment(entry)) return false;
-  candidateEffects.push({
-    kind: 'runtimeEvent',
-    eventName: 'HtlcFailed',
-    data: {
-      hashlock,
-      lockId: hashlock,
-      reason,
-      entityId: state.entityId,
-      ...(entry.description ? { description: entry.description } : {}),
-    },
-  });
+  candidateEffects.push(htlcFailedEvent(state.entityId, entry, reason));
   terminatePayment(state, hashlock);
   return true;
 }

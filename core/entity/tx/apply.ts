@@ -414,6 +414,7 @@ const entityTxDispatchers: EntityTxDispatcherMap = {
       tx,
       options?.storageChanges,
       options?.mutableFrameState,
+      options?.bookIntentSlot,
     ),
   orderbookSweepCrossJurisdiction: (env, state, tx, options) =>
     handleOrderbookSweepCrossJurisdictionEntityTx(env, state, tx, options?.mutableFrameState),
@@ -425,7 +426,7 @@ const entityTxDispatchers: EntityTxDispatcherMap = {
   proposeCancelSwap: (_env, state, tx, options) => handleCancelSwapRequest(state, tx, options),
   r2e: (_env, state, tx, options) => handleR2E(state, tx, options?.mutableFrameState),
   prepareDispute: (env, state, tx, options) =>
-    handlePrepareDispute(state, tx, env, options?.storageChanges, options?.mutableFrameState),
+    handlePrepareDispute(state, tx, env, options?.storageChanges, options?.mutableFrameState, options?.bookIntentSlot),
   disputeStart: (env, state, tx, options) =>
     handleDisputeStart(state, tx, env, options?.storageChanges, options?.mutableFrameState),
   disputeFinalize: (env, state, tx, options) => handleDisputeFinalize(state, tx, env, options?.mutableFrameState),

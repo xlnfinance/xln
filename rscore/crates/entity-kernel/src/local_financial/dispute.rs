@@ -693,6 +693,8 @@ pub(super) fn apply_prepare(
     events: &mut Vec<EntityFrameEvent>,
     orderbook_deltas: &mut Vec<SameJOutputDelta>,
     outputs: &mut Vec<crate::EntityKernelOutput>,
+    paybook: &mut crate::paybook::PaybookChanges,
+    account_txs: &mut Vec<(String, xln_rscore_engine::AccountTx)>,
 ) -> Result<(), EntityKernelError> {
     const KIND: &str = "prepareDispute";
     let counterparty = tx.counterparty_entity_id.as_str();
@@ -808,10 +810,13 @@ pub(super) fn apply_prepare(
     let staged = account_views
         .get(counterparty)
         .map_or(&[][..], |view| &view.staged);
-    outputs.extend(super::payments_dropped_by_freeze(
-        &state.entity_id,
+    super::end_payments_dropped_by_freeze(
+        state,
+        paybook,
         dispute.queued_payments.iter().chain(staged),
-    ));
+        outputs,
+        account_txs,
+    )?;
     prepared.dispute_prepare = Some(CanonicalValue::Object(preparation));
     mutations.push((
         counterparty.to_string(),

@@ -83,11 +83,6 @@ fn require_capacity<'a>(
             "HTLC_PAYMENT_OUTBOUND_ACCOUNT_UNAVAILABLE:{tx_hash}"
         ))
     })?;
-    if !view.active {
-        return Err(invalid(format!(
-            "HTLC_PAYMENT_OUTBOUND_ACCOUNT_UNAVAILABLE:{tx_hash}"
-        )));
-    }
     let available = crate::paybook::committed_available_outbound_capacity(
         state,
         Some(paybook),
@@ -162,6 +157,20 @@ pub(super) fn apply_htlc_payment(
             "HTLC_PAYMENT_HASHLOCK_ALREADY_ACTIVE:{}",
             prepared.hashlock
         )));
+    }
+    // Refused, it would take the dispute of the same command along.
+    if account_views
+        .get(&prepared.next_hop_entity_id)
+        .is_some_and(|view| !view.active)
+    {
+        outputs.push(EntityKernelOutput::PaymentFailed {
+            entity_id: state.entity_id.clone(),
+            target_entity_id: tx.target_entity_id,
+            token_id: tx.token_id.get(),
+            amount: tx.amount,
+            reason: super::direct_payment::ACCOUNT_IN_DISPUTE.into(),
+        });
+        return Ok(());
     }
     require_capacity(
         state,

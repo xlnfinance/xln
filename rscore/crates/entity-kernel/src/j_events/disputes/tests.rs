@@ -27,6 +27,7 @@ pub(in crate::j_events) struct Range {
     account_work: Vec<Option<AccountProposalWork>>,
     mutations: Vec<(String, AccountEnvelopeMutation)>,
     outputs: Vec<LocalEntityOutput>,
+    failed_payments: Vec<crate::EntityKernelOutput>,
     events: Vec<EntityFrameEvent>,
 }
 
@@ -46,6 +47,7 @@ impl Range {
             account_work: Vec::new(),
             mutations: Vec::new(),
             outputs: Vec::new(),
+            failed_payments: Vec::new(),
             events: Vec::new(),
         }
     }
@@ -81,6 +83,7 @@ impl Range {
         self.account_work = context.account_work;
         self.mutations = context.mutations;
         self.outputs = context.outputs;
+        self.failed_payments = context.failed_payments;
         self.events = context.events;
         result
     }
@@ -516,6 +519,92 @@ fn a_registry_reveal_by_anyone_pays_the_forwarder_upstream() {
             txs: vec![AccountTx::HtlcResolve(resolve)],
         };
         assert_eq!(range.account_work, [Some(work)]);
+    }
+}
+
+/// TS `endWorkDroppedByFreeze`, whose own test runs the same queue.
+#[test]
+fn a_dispute_that_starts_on_chain_ends_the_payments_of_the_queue() {
+    use crate::EntityKernelOutput;
+    let token_id = TokenId::new(1).expect("token");
+    let lock = |entry: &crate::PaybookEntry| {
+        AccountTx::HtlcLock(xln_rscore_engine::HtlcLockTx {
+            lock_id: entry.hashlock.clone(),
+            hashlock: xln_rscore_engine::HtlcHashlock::parse(&entry.hashlock).expect("hashlock"),
+            timelock: 2_000.into(),
+            reveal_before_height: 50,
+            amount: 10.into(),
+            token_id,
+            delivery_mode: None,
+            envelope: None,
+        })
+    };
+    let payer = entity(0x44).as_hex();
+    let forwarded = crate::PaybookEntry {
+        inbound_entity: Some(payer.clone()),
+        ..payment([0x66; 32], false)
+    };
+    let own = crate::PaybookEntry {
+        inbound_entity: None,
+        originated: true,
+        ..payment([0x77; 32], false)
+    };
+    let body = engine_body(7, Vec::new());
+    let mut range = Range::new(1_000);
+    range.view().queued_payments = vec![
+        AccountTx::DirectPayment {
+            token_id,
+            amount: 5.into(),
+            forward_amount: None,
+            route: vec![peer()],
+            description: None,
+            from_entity_id: owner(),
+            to_entity_id: peer(),
+            delivery_mode: xln_rscore_engine::DeliveryMode::Direct,
+            trusted_gateway_entity_id: None,
+        },
+        lock(&own),
+        lock(&forwarded),
+    ];
+    for entry in [&own, &forwarded] {
+        range.paybook.put(entry.clone()).expect("entry");
+    }
+    range
+        .started(&started(peer(), 1, false, &body))
+        .expect("started");
+    assert_eq!(
+        range.failed_payments,
+        [
+            EntityKernelOutput::PaymentFailed {
+                entity_id: owner(),
+                target_entity_id: peer(),
+                token_id: 1,
+                amount: 5.into(),
+                reason: "account_in_dispute".into(),
+            },
+            EntityKernelOutput::HtlcFailed {
+                entity_id: owner(),
+                lock_id: Some(own.hashlock.clone()),
+                hashlock: own.hashlock.clone(),
+                reason: "account_in_dispute".into(),
+                description: None,
+            },
+        ]
+    );
+    let resolve = HtlcResolveTx {
+        lock_id: forwarded.hashlock.clone(),
+        outcome: HtlcResolveOutcome::Error {
+            reason: Some("forward_failed:account_in_dispute".into()),
+        },
+    };
+    let back = AccountProposalWork {
+        account_id: payer,
+        txs: vec![AccountTx::HtlcResolve(resolve)],
+    };
+    assert_eq!(range.account_work, [Some(back)]);
+    for entry in [&own, &forwarded] {
+        let left = range.paybook.entry(&range.state, &entry.hashlock);
+        assert!(left.expect("paybook").is_none());
     }
 }
 

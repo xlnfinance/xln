@@ -1,7 +1,8 @@
 import { haltRuntimeFailure } from "../../../protocol/errors/failure-taxonomy";
 
 import type { AccountReplica, AccountTx } from '../../../types/account';
-import { canProcessAccountTxForDisputeStatus } from '../../../account/consensus/dispute/policy';
+import { canProcessAccountTxForDisputeStatus, staysThroughFreeze } from '../../../account/consensus/dispute/policy';
+import { commandRefusedEvents } from '../../tx/processing/command-refusal';
 import type { EntityState } from '../../types';
 import type { EntityTx } from '../../../types/entity-tx';
 import { getPerfMs } from '../../../support/time';
@@ -60,6 +61,10 @@ export const applyLocalAccountEffects = async (
         status: visible.status,
         tx: tx.type,
       });
+      // Payments are judged where they start or are forwarded; everything else ends here.
+      if (tx.type !== 'direct_payment' && tx.type !== 'htlc_lock' && !staysThroughFreeze(tx)) {
+        context.candidateEffects.push(...commandRefusedEvents(state.entityId, tx, 'account_in_dispute', accountId));
+      }
       continue;
     }
     const account = getEntityAccountForWrite(state.accounts, accountId);

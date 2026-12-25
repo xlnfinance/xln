@@ -7,6 +7,8 @@ import { createDefaultDelta } from '../../../../account/state/delta';
 import { createEmptyEnv } from '../../../../runtime';
 import { createAccountConsensusContext } from '../../../../entity/account/account-consensus-context';
 import { proposeAccountFrame } from '../../../../account/consensus';
+import { createBookIntentProgram } from '../../../../entity/books/book-intents';
+import { endWorkDroppedByFreeze } from '../../../../entity/tx/processing/committed-outcomes';
 import type { AccountTx } from '../../../../types/account';
 
 const alice = entity('11');
@@ -97,4 +99,36 @@ test('fixpay-9 public Entity reducer preserves the full ordered capacity failure
   expect(result.candidateEffects).toEqual([{ kind: 'runtimeEvent', eventName: 'PaymentFailed',
     data: { entityId: alice, targetEntityId: hub, tokenId: 1, amount: 10n ** 31n,
       reason: 'insufficient_capacity' } }]);
+});
+
+// Rust: `a_dispute_that_starts_on_chain_ends_the_payments_of_the_queue`.
+test('a freeze ends the payments of the queue, but nothing that the peer may still hold signed', () => {
+  const [own, forwarded] = [`0x${'77'.repeat(32)}`, `0x${'66'.repeat(32)}`];
+  const lock = (hashlock: string): AccountTx => ({ type: 'htlc_lock', data: {
+    lockId: hashlock, hashlock, tokenId: 1, amount: 10n, timelock: 2_000n, revealBeforeHeight: 50,
+    envelope: { version: 'xln:htlc-opaque:aes-gcm', ciphertext: 'A'.repeat(64) },
+  } });
+  const state = makeState(alice, entity('66'), j, hub);
+  const slot = createBookIntentProgram().openSlot();
+  const entry = { tokenId: 1, amount: 10n, outboundEntity: hub, createdTimestamp: 1 };
+  slot.putPaybookEntry(state, own, { ...entry, hashlock: own, originated: true });
+  slot.putPaybookEntry(state, forwarded, { ...entry, hashlock: forwarded, inboundEntity: bob });
+  const account = makeAccount(alice, hub, j);
+  account.mempool.push(
+    { type: 'direct_payment', data: { tokenId: 1, amount: 5n, route: [hub], fromEntityId: alice, toEntityId: hub, deliveryMode: 'direct' } },
+    lock(own), lock(forwarded),
+  );
+  account.rollbackCount = 1;
+  expect(endWorkDroppedByFreeze(state, hub, account, [], slot)).toEqual({ candidateEffects: [], accountTxs: [] });
+  expect(slot.hasPaybookEntry(state, own) && slot.hasPaybookEntry(state, forwarded)).toBe(true);
+  account.rollbackCount = 0;
+  const { candidateEffects, accountTxs } = endWorkDroppedByFreeze(state, hub, account, [], slot);
+  expect(candidateEffects).toEqual([
+    { kind: 'runtimeEvent', eventName: 'PaymentFailed', data: { entityId: alice, targetEntityId: hub, tokenId: 1, amount: 5n, reason: 'account_in_dispute' } },
+    { kind: 'runtimeEvent', eventName: 'HtlcFailed', data: { hashlock: own, lockId: own, reason: 'account_in_dispute', entityId: alice } },
+  ]);
+  expect(accountTxs).toEqual([{ accountId: bob, tx: {
+    type: 'htlc_resolve', data: { lockId: forwarded, outcome: 'error', reason: 'forward_failed:account_in_dispute' },
+  } }]);
+  expect(slot.hasPaybookEntry(state, own) || slot.hasPaybookEntry(state, forwarded)).toBe(false);
 });

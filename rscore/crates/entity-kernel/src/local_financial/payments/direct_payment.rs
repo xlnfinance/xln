@@ -1,5 +1,5 @@
 use num_bigint::BigInt;
-use xln_rscore_engine::{AccountTx, DeliveryMode};
+use xln_rscore_engine::{AccountTx, DeliveryMode, HtlcResolveOutcome, HtlcResolveTx};
 
 use crate::{EntityFrameEvent, EntityKernelError, EntityStateSlice};
 
@@ -7,7 +7,7 @@ use super::types::DirectPaymentEntityTx;
 
 const MAX_ROUTE_HOPS: usize = 100;
 
-const ACCOUNT_IN_DISPUTE: &str = "account_in_dispute";
+pub(super) const ACCOUNT_IN_DISPUTE: &str = "account_in_dispute";
 
 /// How a payment that sat in an Account queue ended.
 pub(crate) fn payment_failed(
@@ -35,17 +35,47 @@ pub(crate) fn payment_failed(
     })
 }
 
-/// A freeze drops the queue. No open proposal holds these payments, so they failed.
-/// Parity target: `paymentsDroppedByFreeze` (core/entity/tx/processing/committed-outcomes.ts).
-pub(crate) fn payments_dropped_by_freeze<'a>(
-    entity_id: &str,
+/// A freeze drops these payments, and none of them ever left. The payer of a forwarded one gets its
+/// money back at once.
+/// Parity target: `endWorkDroppedByFreeze` (core/entity/tx/processing/committed-outcomes.ts).
+pub(crate) fn end_payments_dropped_by_freeze<'a>(
+    state: &mut EntityStateSlice,
+    paybook: &mut crate::paybook::PaybookChanges,
     queued: impl IntoIterator<Item = &'a AccountTx>,
-) -> Vec<crate::EntityKernelOutput> {
-    queued
-        .into_iter()
-        .filter(|tx| !tx.is_held_trusted_forward())
-        .filter_map(|tx| payment_failed(entity_id, tx, ACCOUNT_IN_DISPUTE))
-        .collect()
+    outputs: &mut Vec<crate::EntityKernelOutput>,
+    account_txs: &mut Vec<(String, AccountTx)>,
+) -> Result<(), EntityKernelError> {
+    for tx in queued {
+        let AccountTx::HtlcLock(lock) = tx else {
+            if !tx.is_held_trusted_forward() {
+                outputs.extend(payment_failed(&state.entity_id, tx, ACCOUNT_IN_DISPUTE));
+            }
+            continue;
+        };
+        let Some(entry) = crate::paybook::terminate_route_in_frame(state, paybook, &lock.lock_id)?
+        else {
+            continue;
+        };
+        if let Some(payer) = entry.inbound_entity {
+            let reason = Some(format!("forward_failed:{ACCOUNT_IN_DISPUTE}"));
+            account_txs.push((
+                payer,
+                AccountTx::HtlcResolve(HtlcResolveTx {
+                    lock_id: entry.hashlock,
+                    outcome: HtlcResolveOutcome::Error { reason },
+                }),
+            ));
+        } else {
+            outputs.push(crate::EntityKernelOutput::HtlcFailed {
+                entity_id: state.entity_id.clone(),
+                lock_id: Some(entry.hashlock.clone()),
+                hashlock: entry.hashlock,
+                reason: ACCOUNT_IN_DISPUTE.into(),
+                description: entry.description,
+            });
+        }
+    }
+    Ok(())
 }
 
 #[expect(

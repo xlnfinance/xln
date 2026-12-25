@@ -20,7 +20,7 @@ import type { BookIntentSlotWriter } from '../../../books/book-intents';
 
 const htlcLog = createStructuredLogger('entity.htlc');
 const formatEntityId = (id: string): string => id.slice(-4);
-type PreparedHtlcPayment = Awaited<ReturnType<typeof validatePreparedHtlcPayment>>;
+type PreparedHtlcPayment = Exclude<ReturnType<typeof validatePreparedHtlcPayment>, string>;
 type HtlcPaymentResult = {
   newState: EntityState;
   outputs: EntityInput[];
@@ -98,6 +98,13 @@ export async function handleHtlcPayment(
       ? (accountId, hashlock, iAmLeft) => env.accountAuthorityEntityStage?.hasPreStage1OutboundLock?.(accountId, hashlock, iAmLeft) ?? false
       : undefined,
   );
+  if (prepared === 'account_in_dispute') {
+    const { targetEntityId, tokenId, amount } = entityTx.data;
+    candidateEffects.push({ kind: 'runtimeEvent', eventName: 'PaymentFailed', data: {
+      entityId: entityState.entityId, targetEntityId, tokenId, amount, reason: prepared,
+    } });
+    return { newState: prepareEntityTxState(entityState, mutableFrameState), outputs: [], accountTxs: [] };
+  }
   const trace = (message: string, fields: Record<string, unknown> = {}): void => {
     if (env.quietRuntimeLogs !== true) htlcLog.debug(message, fields);
   };

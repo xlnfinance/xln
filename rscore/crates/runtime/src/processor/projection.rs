@@ -1598,7 +1598,16 @@ mod settlement_rejection_tests {
                 let setup = &fixture["setups"][case["setup"].as_u64().unwrap() as usize];
                 derived_work_case(case, setup, true);
                 let hubs = &setup["initial"]["hub"]["entities"];
-                if hubs[0]["accounts"][0].get("mempool").is_none() {
+                // Live, an own payment with a lock draws fresh entropy, so no two engines make the same frame.
+                let own_locks = case["frames"].as_array().unwrap().iter().any(|frame| {
+                    let contexts = frame["entityContexts"].as_array().unwrap();
+                    contexts.iter().any(|row| {
+                        !row[1]["htlc"]["originated"]
+                            .as_array()
+                            .is_none_or(Vec::is_empty)
+                    })
+                });
+                if hubs[0]["accounts"][0].get("mempool").is_none() && !own_locks {
                     derived_work_case(case, setup, false);
                 }
             }
@@ -1917,6 +1926,11 @@ mod settlement_rejection_tests {
                         reason,
                         ..
                     } => Some(format!("{target_entity_id} {amount} {reason}")),
+                    xln_rscore_entity_kernel::EntityKernelOutput::HtlcFailed {
+                        hashlock,
+                        reason,
+                        ..
+                    } => Some(format!("{hashlock} {reason}")),
                     _ => None,
                 })
                 .collect::<Vec<_>>();

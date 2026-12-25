@@ -26,7 +26,8 @@ import { liveSourceOrderIds } from '../../../../extensions/cross-j/pull-binding'
 import { normalizeEntityRef } from '../../account-key';
 import { buildCrossJurisdictionBookRemovalOutput } from '../../j-events-htlc/cross-j-outputs';
 import { liveSourceOrderRoute } from '../../j-events-htlc/cross-jurisdiction-helpers';
-import { paymentsDroppedByFreeze } from '../../processing/committed-outcomes';
+import type { BookIntentSlotWriter } from '../../../books/book-intents';
+import { endWorkDroppedByFreeze } from '../../processing/committed-outcomes';
 import { collectDisputeEvidenceReadinessIssues } from './shared';
 import { handleDisputeStart, type DisputeStartResult } from './start';
 import { validateCrossJurisdictionDisputeRoute } from './start-admission';
@@ -177,6 +178,7 @@ export const handlePrepareDispute = async (
   env: EntityRuntimeContext,
   storageChanges: RuntimeOverlayRecord[] = [],
   mutableFrameState = false,
+  bookIntentSlot?: BookIntentSlotWriter,
 ): Promise<DisputeStartResult> => {
   const counterpartyEntityId = entityTx.data.counterpartyEntityId;
   const description = entityTx.data.description ?? 'prepare-dispute';
@@ -232,9 +234,8 @@ export const handlePrepareDispute = async (
     account,
     storageChanges,
   );
-  const candidateEffects = paymentsDroppedByFreeze(newState.entityId, counterpartyEntityId, [
-    ...account.mempool, ...(env.accountAuthorityEntityStage?.stagedAccountTxs(counterpartyEntityId) ?? []),
-  ]);
+  const dropped = endWorkDroppedByFreeze(newState, counterpartyEntityId, account,
+    env.accountAuthorityEntityStage?.stagedAccountTxs(counterpartyEntityId) ?? [], bookIntentSlot);
   markAccountDisputePreparing(
     env,
     newState,
@@ -253,5 +254,5 @@ export const handlePrepareDispute = async (
     env,
     storageChanges,
   );
-  return { ...finished, candidateEffects: [...candidateEffects, ...(finished.candidateEffects ?? [])] };
+  return { ...finished, accountTxs: dropped.accountTxs, candidateEffects: [...dropped.candidateEffects, ...(finished.candidateEffects ?? [])] };
 };

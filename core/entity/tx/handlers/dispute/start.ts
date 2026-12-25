@@ -1,5 +1,5 @@
 import { automaticBroadcast } from '../j-batch/automatic-broadcast';
-import type { AccountReplica, RuntimeOverlayRecord } from '../../../../types/account';
+import type { AccountTx, AccountReplica, RuntimeOverlayRecord } from '../../../../types/account';
 import type { EntityCandidateEffect, EntityInput, EntityState } from '../../../types';
 import type { EntityRuntimeContext } from '../../../runtime-context';
 import type { EntityTx } from '../../../../types/entity-tx';
@@ -32,7 +32,7 @@ import { queueKnownProofBodyPaymentReveals } from '../../../dispute-payment-reve
 import { queueSourceHubClaimRegistrationsForAccount } from '../../j-events-htlc';
 import { paymentsInDoubt } from '../../processing/committed-outcomes';
 
-export type DisputeStartResult = { newState: EntityState; outputs: EntityInput[]; candidateEffects?: EntityCandidateEffect[] };
+export type DisputeStartResult = { newState: EntityState; outputs: EntityInput[]; candidateEffects?: EntityCandidateEffect[]; accountTxs?: Array<{ accountId: string; tx: AccountTx }> };
 
 type StartTx = Extract<EntityTx, { type: 'disputeStart' }>;
 

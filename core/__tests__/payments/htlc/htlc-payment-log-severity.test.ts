@@ -93,21 +93,16 @@ test('HTLC admission rejects atomically instead of committing a fail-soft no-op'
 
   const paymentCountBeforeFreeze = state.paybook.entries.size;
   state.accounts.get(nextHop).status = 'disputed';
-  expect(() => validatePreparedHtlcPayment(state, tx, context))
-    .toThrow(`HTLC_PAYMENT_OUTBOUND_ACCOUNT_UNAVAILABLE:${txHash}`);
+  expect(validatePreparedHtlcPayment(state, tx, context)).toBe('account_in_dispute');
   const rejectedProgram = createBookIntentProgram();
-  await expect(handleHtlcPayment(
-    state,
-    tx,
-    {} as EntityRuntimeContext,
-    effects,
-    false,
-    context,
-    rejectedProgram.openSlot(),
-  ))
-    .rejects.toThrow(`HTLC_PAYMENT_OUTBOUND_ACCOUNT_UNAVAILABLE:${txHash}`);
+  // It fails alone: refused, it would take the dispute of the same command along.
+  const failed = await handleHtlcPayment(
+    state, tx, {} as EntityRuntimeContext, effects, true, context, rejectedProgram.openSlot(),
+  );
+  expect(failed.accountTxs).toEqual([]);
   expect(state.paybook.entries.size).toBe(paymentCountBeforeFreeze);
-  expect(effects).toEqual([]);
+  expect(effects.map(effect => effect.kind === 'runtimeEvent' && [effect.eventName, effect.data['reason']]))
+    .toEqual([['PaymentFailed', 'account_in_dispute']]);
   expect(delta).toMatchObject({ collateral: 0n, leftHold: 0n, rightHold: 0n });
   state.accounts.get(nextHop).status = 'active';
 

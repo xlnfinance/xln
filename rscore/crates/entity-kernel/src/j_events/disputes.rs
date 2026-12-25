@@ -638,12 +638,22 @@ pub(super) fn apply_dispute_started(
             event.dispute_start_timestamp,
         )?;
     }
+    let mut to_payers = Vec::new();
+    crate::local_financial::end_payments_dropped_by_freeze(
+        state,
+        context.paybook,
+        &view.queued_payments,
+        &mut context.failed_payments,
+        &mut to_payers,
+    )?;
     context
-        .failed_payments
-        .extend(crate::local_financial::payments_dropped_by_freeze(
-            &state.entity_id,
-            &view.queued_payments,
-        ));
+        .account_work
+        .extend(to_payers.into_iter().map(|(account_id, tx)| {
+            Some(crate::AccountProposalWork {
+                account_id,
+                txs: vec![tx],
+            })
+        }));
     context.mutate(
         &counterparty,
         AccountEnvelopeMutation::ApplyDisputeStarted(AccountDisputeStartedFinality {

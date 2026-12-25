@@ -53,7 +53,7 @@ export type Work = 'open' | 'credit' | 'wake' | 'sourceCredit' | 'propose' | 'ap
   | 'loseReply' | 'userCreditAlone' | 'userResend' | 'replyWithForged' | 'oldFrames' | 'impossibleLocks' | 'copiedHashlock' | 'badApprove'
   | 'strangers' | 'oldAck' | 'futureAck' | 'wrongAckHeight' | 'openStranger' | 'copiedAck' | 'sealedLocks' | 'signedBadRoot' | 'copiedSeal' | `pay with ${string}`
   | 'forgedSavings' | 'forgedLock' | 'contradictoryLocks' | 'forgedLockAndPayment' | 'forgedNine' | 'forgedBurst' | 'forgedCancelAndPayment' | 'forgedRivals' | 'forgedLater' | 'badPaymentAndCredit'
-  | 'userApproveBelow' | 'userApproveAbove' | `pays ${number}%` | 'proposesToPay' | 'paysBesideBroken' | 'otherDevice' | 'otherDeviceTwoAhead' | 'paysTargetUser';
+  | 'userApproveBelow' | 'userApproveAbove' | `pays ${number}%` | 'proposesToPay' | 'paysBesideBroken' | 'otherDevice' | 'otherDeviceTwoAhead' | 'paysTargetUser' | 'disputeTargetUser' | 'locks' | 'order';
 /** `later`: how many ms after the frame before it. */
 type Frame = Readonly<{ scans?: Partial<Record<Hub, Scan>>; later?: number; work: readonly Work[] }>;
 export type Case = Readonly<{
@@ -190,6 +190,17 @@ const OWN_WORK: readonly Case[] = [
   ] },
   { name: 'a payment that waits in the Account fails when a dispute freezes it', frames: [{ work: ['userPay'] }, { work: ['pays 10%'] }, { work: ['dispute'] }, wake] },
   { name: 'a payment that waits in the Account fails when a broken frame freezes it', frames: [{ work: ['userPay'] }, { work: ['hubPay'] }, { work: ['reply', 'pay with noTime'] }, wake] },
+  { name: 'a lock behind a dispute fails and leaves it in place', frames: [{ work: ['userPay'] }, { work: ['reply'] }, { work: ['dispute', 'locks'] }, wake] },
+  { name: 'a lock before a dispute of its command fails', frames: [{ work: ['userPay'] }, { work: ['reply'] }, { work: ['locks', 'dispute'] }, wake] },
+  { name: 'a lock that waits in the Account fails when a dispute freezes it', frames: [{ work: ['userPay'] }, { work: ['locks'] }, { work: ['dispute'] }, wake] },
+  { name: 'a forwarded lock that waits in the Account goes back to its payer when a dispute freezes it', throughSource: 'open', frames: [
+    { work: ['paysTargetUser'] }, { work: ['targetReply'] }, { work: ['paysTargetUser'] }, { work: ['userPayThrough'] }, { work: ['disputeTargetUser'] }, wake,
+  ] },
+  { name: 'a lock for an Account that this frame froze goes back to its payer', throughSource: 'open', frames: [
+    { work: ['paysTargetUser'] }, { work: ['targetReply'] }, { work: ['disputeTargetUser', 'userPayThrough'] }, wake,
+  ] },
+  { name: 'orders on both sides of a dispute leave it in place', frames: [{ work: ['userPay'] }, { work: ['reply'] }, { work: ['order', 'dispute', 'order'] }, wake] },
+  { name: 'an order that waits in the Account goes when a dispute freezes it', frames: [{ work: ['userPay'] }, { work: ['order'] }, { work: ['dispute'] }, wake] },
   { name: 'an answer after the start of its dispute names no work', frames: [{ work: ['userPay'] }, { work: ['dispute'] }, { work: ['wake'], later: 5_000 }, { work: ['dispute', 'reply'] }, wake] },
   { name: 'an opening before a repeated command stays alone', frames: [{ work: ['otherDevice', 'openStranger', 'otherDevice', 'profile'] }, wake] },
   { name: 'an opening after a repeated command stays alone', frames: [{ work: ['otherDevice', 'profile', 'otherDevice', 'openStranger'] }, wake] },
@@ -404,6 +415,7 @@ const forgedLock = (amount: bigint) => ({ type: 'htlc_lock' as const, data: {
 } });
 
 const buildWork = (hub: FixtureRuntime, user: FixtureRuntime, targetUser: string) => {
+  let locks = 0;
   const source = () => hubState(hub, hub.sourceEntityId);
   const [sourceUser] = [...source().accounts.keys()] as [string];
   const userSigner = [...user.env.state.eReplicas.values()].find(replica => replica.entityId === sourceUser)!.signerId;
@@ -538,6 +550,16 @@ const buildWork = (hub: FixtureRuntime, user: FixtureRuntime, targetUser: string
         for (let ahead = 0; ahead < 2; ahead += 1) state = advanceEntityCommandNonce(state, prepareLocallyAuthoredEntityTxs(hub.env, state, hub.sourceSignerId, [credit(sourceUser)])[0]!.data as Parameters<typeof advanceEntityCommandNonce>[1]);
         return sourceHub(...prepareLocallyAuthoredEntityTxs(hub.env, state, hub.sourceSignerId, [credit(sourceUser)]));
       }
+      case 'locks':
+        await announceRoute(hub, [[hub, hub.sourceEntityId], [user, sourceUser]]);
+        return sourceHub(withDeterministicHtlcTestSecret({ type: 'htlcPayment', data: {
+          targetEntityId: sourceUser, tokenId: 1, amount: 5n, maxSenderDebit: 5n, route: [hub.sourceEntityId, sourceUser], deliveryMode: 'instant',
+        } }, word(`lock-${hub.env.state.height}-${locks++}`)));
+      case 'order': return sourceHub({ type: 'placeSwapOffer', data: {
+        counterpartyEntityId: sourceUser, offerId: `order-${hub.env.state.height}`, giveTokenId: 1, giveTokenDecimals: 6, giveAmount: 2_500n * 10n ** 6n,
+        wantTokenId: 2, wantTokenDecimals: 18, wantAmount: 10n ** 18n, maxFee: 0n, minNetReceive: 10n ** 18n,
+      } });
+      case 'disputeTargetUser': return sourceHub(dispute(targetUser));
       case 'paysTargetUser': return sourceHub({ type: 'directPayment', data: {
         targetEntityId: targetUser, tokenId: 1, amount: 7n, route: [hub.sourceEntityId, targetUser], deliveryMode: 'direct',
       } });
@@ -738,7 +760,8 @@ export const runCase = async (row: Case, watch?: (hub: FixtureRuntime) => () => 
     for (const { entityId } of outputs) lastSent.set(entityId, outputs.filter(output => output.entityId === entityId));
     const { entityFrames } = finishRuntimeParityEvidence(hub.env);
     const failedPayments = readRuntimeFrameEvents(hub.env)
-      .flatMap(({ message, data }) => message === 'PaymentFailed' ? [`${data?.['targetEntityId']} ${data?.['amount']} ${data?.['reason']}`] : []);
+      .flatMap(({ message, data }) => message === 'PaymentFailed' ? [`${data?.['targetEntityId']} ${data?.['amount']} ${data?.['reason']}`]
+        : message === 'HtlcFailed' ? [`${data?.['hashlock']} ${data?.['reason']}`] : []);
     clearRuntimeFrameEvents(hub.env);
     frames.push({
       // A wake that found nothing to do writes no Runtime frame.

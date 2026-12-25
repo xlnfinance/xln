@@ -754,14 +754,18 @@ fn apply_forward_prepared(
         ));
     }
     // Every Account known before this frame has a view; a new one holds nothing.
-    let outstanding = views.get(next_hop).map_or(0, |view| view.outstanding_txs);
-    if next_hop_busy(next_hop, outstanding, effects.account_txs, staged_before) {
-        queue_error(
-            effects,
-            &commit.account_id,
-            &tx.lock_id,
-            "next_hop_busy".to_string(),
-        );
+    let view = views.get(next_hop);
+    let outstanding = view.map_or(0, |view| view.outstanding_txs);
+    // The context saw the next hop before this frame, and a dispute may have closed it since.
+    let refusal = if view.is_some_and(|view| !view.active) {
+        Some("next_hop_account_missing")
+    } else if next_hop_busy(next_hop, outstanding, effects.account_txs, staged_before) {
+        Some("next_hop_busy")
+    } else {
+        None
+    };
+    if let Some(reason) = refusal {
+        queue_error(effects, &commit.account_id, &tx.lock_id, reason.to_string());
         return Ok(());
     }
     let lock_id = tx.hashlock.as_str().to_string();

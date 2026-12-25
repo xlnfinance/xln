@@ -439,7 +439,7 @@ export const validatePreparedHtlcPayment = (
   hasPaybookEntry: (hashlock: string) => boolean = hashlock => state.paybook.entries.has(hashlock),
   bookIntentSlot?: BookIntentSlotWriter,
   hasStage1SettledOutboundLock?: (accountId: string, hashlock: string, iAmLeft: boolean) => boolean,
-): PreparedOriginatedHtlcPayment => {
+): PreparedOriginatedHtlcPayment | 'account_in_dispute' => {
   assertRawHtlcPayment(tx);
   if (!infraContext) rejectHtlcPayment('HTLC_PAYMENT_INFRA_CONTEXT_REQUIRED');
   const txHash = hashRawHtlcPaymentTx(tx);
@@ -461,9 +461,9 @@ export const validatePreparedHtlcPayment = (
     rejectHtlcPayment(`HTLC_PAYMENT_HASHLOCK_ALREADY_ACTIVE:${prepared.hashlock}`);
   }
   const account = state.accounts.get(prepared.nextHopEntityId);
-  if (!account || !canProcessAccountTxForDisputeStatus(account.status)) {
-    rejectHtlcPayment(`HTLC_PAYMENT_OUTBOUND_ACCOUNT_UNAVAILABLE:${txHash}`);
-  }
+  if (!account) rejectHtlcPayment(`HTLC_PAYMENT_OUTBOUND_ACCOUNT_UNAVAILABLE:${txHash}`);
+  // Refused, it would take the dispute of the same command along.
+  if (!canProcessAccountTxForDisputeStatus(account.status)) return 'account_in_dispute';
   const available = committedAvailableOutboundCapacity(state, prepared.nextHopEntityId, prepared.tokenId, {
     bookIntentSlot,
     hasStage1SettledOutboundLock: hasStage1SettledOutboundLock

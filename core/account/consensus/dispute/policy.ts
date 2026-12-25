@@ -28,6 +28,10 @@ const isAccountControlTx = (txType: string): boolean =>
 const isDisputeEvidenceAccountTx = (tx: AccountTx): boolean =>
   tx.type === 'swap_resolve' || tx.type === 'cross_pull_close';
 
+/** What a frozen Account keeps in its queue. */
+export const staysThroughFreeze = (tx: AccountTx): boolean =>
+  isAccountControlTx(tx.type) || isDisputeEvidenceAccountTx(tx) || isHeldTrustedForward(tx);
+
 /** Frozen Accounts accept only Entity-owned finality, never peer AccountInput. */
 export const acceptsExternalAccountInput = (
   account: Pick<AccountReplica, 'status'>,
@@ -47,8 +51,7 @@ export const openAccountProposal = (
  * answer the start with it, so the start still has to bind our arguments to that exact proof.
  */
 export const freezeAccountForDisputePreparation = (account: AccountReplica): void => {
-  account.mempool = account.mempool.filter(tx =>
-    isAccountControlTx(tx.type) || isDisputeEvidenceAccountTx(tx) || isHeldTrustedForward(tx));
+  account.mempool = account.mempool.filter(staysThroughFreeze);
   disputePolicyLog.info('prepare', {
     leftEntity: account.state.leftEntity,
     rightEntity: account.state.rightEntity,

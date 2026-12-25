@@ -1,7 +1,12 @@
+import { isCrossJOpeningAccountTx } from '../../../account/consensus/dispute/deadline-policy';
+import { staysThroughFreeze } from '../../../account/consensus/dispute/policy';
 import { isHeldTrustedForward } from '../../../account/consensus/held-forward';
 import type { AccountFrame, AccountReplica, AccountTx } from '../../../types/account';
 import { collateralRequestId } from '../../../account/tx/handlers/rebalance/request-collateral';
 import type { EntityCandidateEffect, EntityState } from '../../types';
+import { htlcFailedEvent } from '../../../books/pay/lifecycle';
+import { hasInboundPayment } from '../../../books/pay/views';
+import type { BookIntentSlotWriter } from '../../books/book-intents';
 import { refusedAccountIntentEvents } from './command-refusal';
 import { isLeftEntity } from '../../../protocol/identity/entity-id';
 
@@ -58,15 +63,42 @@ export const paymentsInDoubt = (
   }] : []);
 };
 
-/** Read before a dispute freezes the Account, which drops its queue. No open proposal holds these payments, so they failed. */
-export const paymentsDroppedByFreeze = (
-  entityId: string,
+/**
+ * Read before a dispute freezes the Account, which drops its queue: what never left has failed. After a rollback the
+ * peer still holds our signature on some of it and may win the dispute with that, so then the queue proves nothing.
+ */
+export const endWorkDroppedByFreeze = (
+  state: EntityState,
   counterpartyId: string,
-  queued: readonly AccountTx[],
-): RuntimeEvent[] => refusedAccountIntentEvents(entityId, counterpartyId, {
-  failedDirectPayments: queued.flatMap(tx => tx.type === 'direct_payment' && !isHeldTrustedForward(tx)
-    ? [{ data: tx.data, reason: 'account_in_dispute' }] : []),
-});
+  { mempool, rollbackCount }: AccountReplica,
+  staged: readonly AccountTx[],
+  bookIntentSlot: BookIntentSlotWriter | undefined,
+): { candidateEffects: RuntimeEvent[]; accountTxs: Array<{ accountId: string; tx: AccountTx }> } => {
+  const reason = 'account_in_dispute';
+  const candidateEffects: RuntimeEvent[] = [];
+  const accountTxs: Array<{ accountId: string; tx: AccountTx }> = [];
+  for (const tx of [...(rollbackCount === 0 ? mempool : []), ...staged]) {
+    // The end of a cross-chain opening is told by its route.
+    if (staysThroughFreeze(tx) || isCrossJOpeningAccountTx(tx)) continue;
+    if (tx.type !== 'htlc_lock') {
+      candidateEffects.push(...refusedAccountIntentEvents(state.entityId, counterpartyId, tx.type === 'direct_payment'
+        ? { failedDirectPayments: [{ data: tx.data, reason }] }
+        : { refusedTransactions: [{ tx, reason }] }));
+      continue;
+    }
+    if (!bookIntentSlot) throw new Error('DISPUTE_BOOK_INTENT_SLOT_REQUIRED');
+    const { hashlock } = tx.data;
+    const entry = bookIntentSlot.getPaybookEntry(state, hashlock);
+    if (!entry) continue;
+    if (hasInboundPayment(entry)) {
+      accountTxs.push({ accountId: entry.inboundEntity, tx: {
+        type: 'htlc_resolve', data: { lockId: hashlock, outcome: 'error', reason: `forward_failed:${reason}` },
+      } });
+    } else candidateEffects.push(htlcFailedEvent(state.entityId, entry, reason));
+    bookIntentSlot.deletePaybookEntry(state, hashlock);
+  }
+  return { candidateEffects, accountTxs };
+};
 
 /**
  * What the other side brought into the Account: the history makes its rows from this event. A received frame is no fact

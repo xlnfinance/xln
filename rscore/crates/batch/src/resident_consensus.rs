@@ -831,8 +831,11 @@ fn financial_view(
                     .mempool()
                     .iter()
                     .filter(|tx| {
-                        matches!(tx, AccountTx::DirectPayment { .. })
-                            && !tx.is_held_trusted_forward()
+                        account.rollback_count() == 0
+                            && matches!(
+                                tx,
+                                AccountTx::DirectPayment { .. } | AccountTx::HtlcLock(_)
+                            )
                     })
                     .cloned()
                     .collect(),
@@ -1149,7 +1152,8 @@ pub struct ResidentAccountDisputeView {
     pub proof_body: Result<xln_rscore_engine::DisputeProofBody, String>,
     pub j_nonce: u64,
     pub settlement_workspace: bool,
-    /// Own payments in the Account mempool: a freeze drops them.
+    /// Payments in the Account queue that never left: a freeze drops them. After a rollback the peer
+    /// still holds our signature on some of the queue, so then it proves nothing and this is empty.
     pub queued_payments: Vec<AccountTx>,
     /// A settlement step waits in the Account mempool.
     pub queued_settlement: bool,

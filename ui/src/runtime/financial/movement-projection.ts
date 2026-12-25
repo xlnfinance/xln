@@ -147,6 +147,7 @@ const PAYMENT_FAILURES = new Map<unknown, { why: string; now: string }>([
 	}],
 	['insufficient_capacity', { why: 'A hub on the way cannot carry this amount now.', now: 'Try a smaller amount or another route.' }],
 	['next_hop_account_missing', { why: 'This route no longer leads to the recipient.', now: 'Choose another route.' }],
+	['account_in_dispute', { why: 'The account closed for a dispute before the payment left.', now: 'Pay through another account.' }],
 	['fee_below_policy', { why: 'A hub on the way now asks a higher fee.', now: 'Pay again to see the new fee.' }],
 	['deadline_unsafe', { why: 'Too little time was left to pass it on safely.', now: 'Pay again.' }],
 	['timeout', { why: 'It did not arrive in time.', now: 'Pay again.' }],

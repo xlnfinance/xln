@@ -261,6 +261,8 @@ impl Case {
             &mut self.events,
             &mut Vec::new(),
             &mut Vec::new(),
+            &mut crate::paybook::PaybookChanges::default(),
+            &mut Vec::new(),
         )
     }
 

@@ -1,3 +1,4 @@
+import { canProcessAccountTxForDisputeStatus } from '../../../../account/consensus/dispute/policy';
 import { paymentRevealHeightDeltaBlocks } from '../../../../types/finance/payment';
 import type {
   AccountFrame,
@@ -161,12 +162,15 @@ const applyPreparedHtlcOutcome = (
   const nextHopOutstanding = ctx.accountTxs.length +
     (ctx.env.accountAuthorityEntityStage?.stagedAccountTxs(prepared.outcome.nextHopEntityId).length ?? 0) +
     (nextHopAccount?.mempool.length ?? 0) + (nextHopAccount?.pendingFrame?.accountTxs.length ?? 0);
-  if (nextHopOutstanding >= LIMITS.ACCOUNT_MEMPOOL_SIZE) {
+  // The context saw the next hop before this frame, and a dispute may have closed it since.
+  const refusal = nextHopAccount && !canProcessAccountTxForDisputeStatus(nextHopAccount.status) ? 'next_hop_account_missing'
+    : nextHopOutstanding >= LIMITS.ACCOUNT_MEMPOOL_SIZE ? 'next_hop_busy' : undefined;
+  if (refusal) {
     ctx.accountTxs.push({
       accountId: inboundEntity,
-      tx: { type: 'htlc_resolve', data: { lockId: lock.lockId, outcome: 'error', reason: 'next_hop_busy' } },
+      tx: { type: 'htlc_resolve', data: { lockId: lock.lockId, outcome: 'error', reason: refusal } },
     });
-    countOp('htlc.inbound.reject.next_hop_busy');
+    countOp(`htlc.inbound.reject.${refusal}`);
     return;
   }
   bookIntentSlot.putPaybookEntry(ctx.newState, lock.hashlock, {
