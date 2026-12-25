@@ -18,9 +18,13 @@ const routeKey = (entityId: string, signerId: string): string =>
 export const installReplayOutputRuntimeRoutes = (
   env: RuntimeReplica,
   outputs: readonly RoutedEntityInput[],
+  height?: number,
 ): void => {
   const routes = new Map<string, string>();
   for (const output of outputs) {
+    // Retained outbox rows belong to earlier heights and must not mix with fresh
+    // frame routes during WAL replay (W1-27 F3).
+    if (height !== undefined && output.sourceRuntimeFrame?.height !== height) continue;
     const key = routeKey(String(output.entityId || ''), String(output.signerId || ''));
     const runtimeId = normalizeRuntimeId(String(output.runtimeId || ''));
     if (key === ':' || !runtimeId) throw new Error('REPLAY_OUTPUT_RUNTIME_ROUTE_INVALID');

@@ -124,7 +124,7 @@ const replayOneFrame = async (
     `RECOVERY_JOURNAL_TIMESTAMP_INVALID:height=${height}`,
   );
   installReplayOutputSignerHints(env, collectCurrentOutputSignerHints(frame.runtimeOutputs ?? [], height));
-  installReplayOutputRuntimeRoutes(env, frame.runtimeOutputs ?? []);
+  installReplayOutputRuntimeRoutes(env, frame.runtimeOutputs ?? [], height);
   if (!env.infrastructure) throw new Error('RECOVERY_RUNTIME_INFRASTRUCTURE_REQUIRED');
   // validateEntityInfraContext constructs an isolated decoded value before
   // apply, and materializeEntityInfraContext clones that value for the
