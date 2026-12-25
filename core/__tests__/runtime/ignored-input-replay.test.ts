@@ -206,28 +206,33 @@ test.each([1, 3])('replay rebuilds the Hub frame around %i refused Runtime outpu
     Array.from({ length: outputCount }, (_, index) => refusedOutput(runtimeId, index)))).toBe(2);
 });
 
-/** The wire keeps an explicit `undefined`, the intake accepts it, and a deferred input is a copy without a known size. */
-test('a deferred input of a stranger with an undefined field does not stop the Runtime', async () => {
-  const live = makeRuntime('ignored-vote-replay-hub', [hub], [b1, c1]);
+/** A Hub that runs its own frames, and what two peers send to it. */
+const makeReceivingHub = (ofB: readonly Party[]) => {
+  const live = makeRuntime('ignored-vote-replay-hub', [hub], [...ofB, c1]);
   live.runtimeConfig = { ...live.runtimeConfig, storage: { ...live.runtimeConfig?.storage, enabled: false } };
   live.infrastructure!.directEntityInputsDispatch = () =>
     deliveryDeferred({ outcome: 'deferred', code: 'ROUTE_RECIPIENT_NOT_READY' });
   live.infrastructure!.canDeliverEntityInputs = () => false;
-  const b = makeRuntime('ignored-vote-replay-b', [b1], [hub]);
+  const b = makeRuntime('ignored-vote-replay-b', ofB, [hub]);
   const c = makeRuntime('ignored-vote-replay-c', [c1], [hub]);
-  learnRoutes(live, b.runtimeId!, [b1]);
+  learnRoutes(live, b.runtimeId!, ofB);
   learnRoutes(live, c.runtimeId!, [c1]);
   learnRoutes(b, live.runtimeId!, [hub]);
-  const send = (from: RuntimeReplica, entityInputs: DeliverableEntityInput[]): void => {
+  const send = (from: RuntimeReplica, entityInputs: DeliverableEntityInput[], wireBytes?: number): void => {
     const message = packTransportValue({
       sourceRuntimeId: from.runtimeId, sourceRuntimeHeight: 1, sourceRuntimeTimestamp: START, entityInputs,
     });
     handleInboundP2PEntityInputs(
       live, from.runtimeId!, decodeRuntimeEntityInputsEnvelope(unpackTransportValue(message)), undefined,
-      { envelopeSourceVerified: true, entityInputsValidated: true, wireBytes: message.byteLength },
+      { envelopeSourceVerified: true, entityInputsValidated: true, wireBytes: wireBytes ?? message.byteLength },
     );
   };
-  const runtimeId = live.runtimeId!;
+  return { live, b, c, send, runtimeId: live.runtimeId! };
+};
+
+/** The wire keeps an explicit `undefined`, and the intake accepts it. */
+test('a deferred input of a stranger with an undefined field does not stop the Runtime', async () => {
+  const { live, b, c, send, runtimeId } = makeReceivingHub([b1]);
   send(b, [await propose(b, b1, runtimeId)]);
   send(c, [
     refusedOutput(runtimeId, 0),
@@ -239,4 +244,20 @@ test('a deferred input of a stranger with an undefined field does not stop the R
   await processRuntime(live);
   expect(live.runtimeMempool.entityInputs).toHaveLength(0);
   expect(live.infrastructure!.peerInputBytes).toBe(0);
+});
+
+/** To measure every waiting input again after each frame would cost more than the frame. */
+test('inputs that a frame copies, merges and defers keep the size they came with', async () => {
+  const b3 = party('b3');
+  const { live, b, c, send, runtimeId } = makeReceivingHub([b1, b2, b3]);
+  send(b, [await propose(b, b1, runtimeId)]);
+  send(c, [refusedOutput(runtimeId, 0), refusedOutput(runtimeId, 1), refusedOutput(runtimeId, 2)], 3_000_000);
+  send(b, [await propose(b, b2, runtimeId), await propose(b, b3, runtimeId)], 8_000_000);
+  await processRuntime(live);
+  // The two proposals of B became one input. A refused output with work in front of it ends the frame.
+  expect(live.runtimeMempool.entityInputs).toHaveLength(3);
+  expect(live.infrastructure!.peerInputBytes).toBe(10_000_000);
+  while (live.runtimeMempool.entityInputs.length > 0) await processRuntime(live);
+  expect(live.infrastructure!.peerInputBytes).toBe(0);
+  expect([b1, b2, b3].map(peer => hubState(live).accounts.get(peer.id)?.currentHeight)).toEqual([1, 1, 1]);
 });

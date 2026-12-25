@@ -6,7 +6,7 @@
 import { primeEntityInputsAtIngress } from '../admit/ingress-priming';
 import { LIMITS, TIMING } from '../../config/constants';
 import type { EntityInput } from '../../entity/types';
-import type { RuntimeReplica, RuntimeInput, RuntimeTx } from '../types';
+import type { RoutedEntityInput, RuntimeReplica, RuntimeInput, RuntimeTx } from '../types';
 import type { JInput } from '../../jurisdiction/machine/input';
 import { getPerfMs, getWallClockMs } from '../../support/time';
 import { nowMicros, recordPerfUs } from '../../support/diagnostics/perf-ring';
@@ -115,11 +115,21 @@ export const assertRuntimeMempoolCapacity = (
 };
 
 /**
- * The size of a received message is shared equally among its inputs. A copy that a frame deferred has no wire size and
- * is measured, with the encoder that takes every value the network intake accepts, an explicit `undefined` too.
+ * The size of a received message is shared equally among its inputs. An input that came without its wire size is
+ * measured, with the encoder that takes every value the network intake accepts, an explicit `undefined` too.
  */
 export const peerInputShare = (inputs: readonly EntityInput[], wireBytes?: number): number =>
   Math.ceil((wireBytes ?? encodeBinaryPayload(inputs).byteLength) / inputs.length);
+
+/**
+ * What an input carries. A frame copies, merges and splits the inputs that it defers, but it passes these objects on
+ * as they are. So the size of an input lives on them, and a frame end measures nothing that it already knows.
+ */
+const peerInputParts = (input: RoutedEntityInput): object[] => {
+  const { entityTxs = [], sourceRuntimeFrame, atomicCrossJurisdictionPair: _pair, ...evidence } = input;
+  const parts = [...entityTxs, ...Object.values(evidence).filter(value => typeof value === 'object' && value !== null)];
+  return parts.length > 0 ? parts : [sourceRuntimeFrame ?? input];
+};
 
 /**
  * The limit for bytes follows the one for counts: input that can run is refused only for what runs, so a silent
@@ -137,10 +147,13 @@ export const assertPeerInputBytes = (env: RuntimeReplica, openBytes: number, wai
 };
 
 /** Queued bytes stay charged until the frame that runs them ends, so a slow frame cannot hide what it holds. */
-export const chargeQueuedPeerInputs = (env: RuntimeReplica, inputs: readonly EntityInput[], share: number): void => {
+export const chargeQueuedPeerInputs = (env: RuntimeReplica, inputs: readonly RoutedEntityInput[], share: number): void => {
   const infrastructure = ensureRuntimeInfrastructure(env);
   const sizes = infrastructure.queuedPeerInputSizes ??= new Map();
-  for (const input of inputs) sizes.set(input, share);
+  for (const input of inputs) {
+    const parts = peerInputParts(input);
+    for (const part of parts) sizes.set(part, share / parts.length);
+  }
   infrastructure.peerInputBytes = (infrastructure.peerInputBytes ?? 0) + share * inputs.length;
 };
 
@@ -149,11 +162,20 @@ export const settlePeerInputBytes = (env: RuntimeReplica): void => {
   const infrastructure = env.infrastructure;
   const known = infrastructure?.queuedPeerInputSizes;
   if (!infrastructure || !known?.size) return;
-  const inputs: readonly (EntityInput & { from?: string })[] = requireRuntimeMempool(env).entityInputs;
-  const waiting = new Map(inputs.filter(input => input.from !== undefined)
-    .map(input => [input, known.get(input) ?? peerInputShare([input])]));
+  const inputs: readonly RoutedEntityInput[] = requireRuntimeMempool(env).entityInputs;
+  const waiting = new Map<object, number>();
+  let bytes = 0;
+  for (const input of inputs) {
+    if (input.from === undefined) continue;
+    for (const part of peerInputParts(input)) {
+      // A part that a frame had to rebuild is measured once.
+      const size = known.get(part) ?? encodeBinaryPayload(part).byteLength;
+      waiting.set(part, size);
+      bytes += size;
+    }
+  }
   infrastructure.queuedPeerInputSizes = waiting;
-  infrastructure.peerInputBytes = [...waiting.values()].reduce((sum, size) => sum + size, 0);
+  infrastructure.peerInputBytes = Math.ceil(bytes);
 };
 
 /**
