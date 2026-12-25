@@ -440,7 +440,6 @@ fn ordering_j_projection(rotation: &FinalizedJEventBatch) -> ResidentJEventProje
             tip_block_hash: format!("0x{}", hex::encode(rotation.j_block_hash)),
             event_history_root: format!("0x{}", "00".repeat(32)),
             range_hash: format!("0x{}", "00".repeat(32)),
-            headers: Vec::new(),
             blocks: Vec::new(),
         },
         proposer_signer_id: ORDERING_SIGNER.to_string(),

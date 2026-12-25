@@ -21,8 +21,8 @@ use crate::transport::{
 };
 use crate::{EntityInfraMaterializer, RuntimeEntityInput, RuntimeLiveInput};
 use crate::{
-    FinalizedJHeader, FinalizedWatcherCursor, HttpJsonRpc, JWatcherConfig, JWatcherPoll, RuntimeTx,
-    observation_from_poll, poll_finalized_j_events,
+    FinalizedWatcherCursor, HttpJsonRpc, JWatcherConfig, JWatcherPoll, RuntimeTx,
+    poll_finalized_j_events,
 };
 use ethabi::ethereum_types::U256;
 use xln_rscore_batch::{AccountId, ResidentAccountStatusView};
@@ -135,7 +135,6 @@ struct PendingJScan {
     base_height: u64,
     scanned_through: u64,
     tip_hash: [u8; 32],
-    headers: Vec<FinalizedJHeader>,
 }
 
 impl LiveJWatcher {
@@ -749,17 +748,16 @@ impl ResidentRuntimeService {
             self.j_watchers.push_back(watcher);
             return Ok(None);
         }
-        let observation = observation_from_poll(
-            watcher.config.entity_id.clone(),
-            watcher.signer_id.clone(),
-            watcher.jurisdiction_ref.clone(),
-            JWatcherPoll {
-                cursor: next_cursor.clone(),
-                headers: pending.headers.clone(),
-                batches: poll.batches,
-            },
-        )
-        .map_err(|error| ResidentRuntimeServiceError::JWatcher(error.to_string()))?;
+        let observation = crate::j_watcher::ObserveJRange {
+            entity_id: watcher.config.entity_id.clone(),
+            signer_id: watcher.signer_id.clone(),
+            jurisdiction_ref: watcher.jurisdiction_ref.clone(),
+            scanned_through_height: pending.scanned_through,
+            tip_block_hash: pending.tip_hash,
+            covered_from: Some(pending.base_height + 1),
+            headers: None,
+            batches: poll.batches,
+        };
         let prefix_input = crate::machine::build_local_j_prefix_entity_input(
             self.processor.replica()?,
             &observation,
@@ -1340,22 +1338,11 @@ fn extend_pending_j_scan(
     let base_height = pending
         .as_ref()
         .map_or(cursor.scanned_through, |value| value.base_height);
-    let mut headers = pending.map_or_else(Vec::new, |value| value.headers);
-    let expected_first = headers
-        .last()
-        .map_or(cursor.scanned_through + 1, |value| value.j_height + 1);
-    if poll.headers.first().map(|value| value.j_height) != Some(expected_first)
-        || poll
-            .headers
-            .windows(2)
-            .any(|pair| pair[0].j_height + 1 != pair[1].j_height)
-        || poll.headers.last().map(|value| value.j_height) != Some(poll.cursor.scanned_through)
-    {
+    if poll.cursor.scanned_through <= cursor.scanned_through {
         return Err(ResidentRuntimeServiceError::JWatcher(
-            "PENDING_SCAN_HEADER_RANGE".into(),
+            "PENDING_SCAN_NONADVANCING".into(),
         ));
     }
-    headers.extend(poll.headers.iter().cloned());
     let tip_hash = poll
         .cursor
         .block_hash
@@ -1364,7 +1351,6 @@ fn extend_pending_j_scan(
         base_height,
         scanned_through: poll.cursor.scanned_through,
         tip_hash,
-        headers,
     })
 }
 
@@ -1389,8 +1375,8 @@ fn ordered_j_observation_txs(observation: &crate::j_watcher::ObserveJRange) -> V
             RuntimeTx::ObserveJRange(crate::j_watcher::ObserveJRange {
                 scanned_through_height: batch.j_height,
                 tip_block_hash: batch.j_block_hash,
-                headers_present: false,
-                headers: Vec::new(),
+                covered_from: None,
+                headers: None,
                 batches: vec![batch.clone()],
                 ..observation.clone()
             })
@@ -3242,19 +3228,13 @@ mod tests {
         );
     }
 
-    fn watcher_poll(from: u64, through: u64) -> JWatcherPoll {
+    fn watcher_poll(through: u64) -> JWatcherPoll {
         JWatcherPoll {
             cursor: FinalizedWatcherCursor {
                 dispute_references: Default::default(),
                 scanned_through: through,
                 block_hash: Some([u8::try_from(through).expect("small height"); 32]),
             },
-            headers: (from..=through)
-                .map(|height| FinalizedJHeader {
-                    j_height: height,
-                    j_block_hash: [u8::try_from(height).expect("small height"); 32],
-                })
-                .collect(),
             batches: Vec::new(),
         }
     }
@@ -3262,37 +3242,31 @@ mod tests {
     #[test]
     fn transient_j_scan_keeps_the_complete_suffix_until_liveness_or_semantic_work() {
         let base = FinalizedWatcherCursor::default();
-        let first_poll = watcher_poll(1, 21);
+        let first_poll = watcher_poll(21);
         let first = extend_pending_j_scan(None, &base, &first_poll).expect("first suffix");
         assert_eq!(first.base_height, 0);
-        assert_eq!(first.headers.len(), 21);
+        assert_eq!(first.scanned_through, 21);
         assert!(first.scanned_through < JBLOCK_LIVENESS_INTERVAL);
 
         let second_cursor = first_poll.cursor.clone();
-        let second_poll = watcher_poll(22, 24);
+        let second_poll = watcher_poll(24);
         let complete = extend_pending_j_scan(Some(first), &second_cursor, &second_poll)
             .expect("complete suffix");
-        assert_eq!(complete.headers.len(), 24);
-        assert_eq!(
-            complete.headers.first().map(|header| header.j_height),
-            Some(1)
-        );
-        assert_eq!(
-            complete.headers.last().map(|header| header.j_height),
-            Some(24)
-        );
+        assert_eq!(complete.base_height, 0);
+        assert_eq!(complete.scanned_through, 24);
+        assert_eq!(complete.tip_hash, [24; 32]);
     }
 
     #[test]
     fn transient_j_scan_rejects_a_suffix_gap_instead_of_advancing() {
         let base = FinalizedWatcherCursor::default();
-        let first_poll = watcher_poll(1, 21);
+        let first_poll = watcher_poll(21);
         let first = extend_pending_j_scan(None, &base, &first_poll).expect("first suffix");
-        let gap = watcher_poll(23, 24);
+        let gap = watcher_poll(24);
         assert!(matches!(
-            extend_pending_j_scan(Some(first), &first_poll.cursor, &gap),
+            extend_pending_j_scan(Some(first), &watcher_poll(22).cursor, &gap),
             Err(ResidentRuntimeServiceError::JWatcher(reason))
-                if reason == "PENDING_SCAN_HEADER_RANGE"
+                if reason == "PENDING_SCAN_CURSOR_MISMATCH"
         ));
     }
 
@@ -3315,7 +3289,7 @@ mod tests {
     }
 
     #[test]
-    fn semantic_j_blocks_precede_one_header_only_scan_tip_in_chain_order() {
+    fn semantic_j_blocks_precede_one_covered_scan_tip_in_chain_order() {
         let batch = |height: u64| xln_rscore_entity_kernel::FinalizedJEventBatch {
             j_height: height,
             j_block_hash: [u8::try_from(height).expect("small height"); 32],
@@ -3331,13 +3305,8 @@ mod tests {
             jurisdiction_ref: format!("stack:31337:0x{}", "33".repeat(20)),
             scanned_through_height: 24,
             tip_block_hash: [24; 32],
-            headers_present: true,
-            headers: (1..=24)
-                .map(|height| FinalizedJHeader {
-                    j_height: height,
-                    j_block_hash: [u8::try_from(height).expect("small height"); 32],
-                })
-                .collect(),
+            covered_from: Some(1),
+            headers: None,
             batches: vec![batch(22), batch(24)],
         };
         let txs = ordered_j_observation_txs(&observation);
@@ -3346,8 +3315,8 @@ mod tests {
             .map(|tx| match tx {
                 RuntimeTx::ObserveJRange(value) => (
                     value.scanned_through_height,
-                    value.headers_present,
-                    value.headers.len(),
+                    value.covered_from,
+                    value.headers.is_some(),
                     value
                         .batches
                         .iter()
@@ -3360,9 +3329,9 @@ mod tests {
         assert_eq!(
             observed,
             vec![
-                (22, false, 0, vec![22]),
-                (24, false, 0, vec![24]),
-                (24, true, 24, Vec::new()),
+                (22, None, false, vec![22]),
+                (24, None, false, vec![24]),
+                (24, Some(1), false, Vec::new()),
             ],
         );
     }

@@ -1304,7 +1304,6 @@ fn authenticated_j_projection_joins_the_single_outbound_account_visit() {
                     tip_block_hash: format!("0x{}", "43".repeat(32)),
                     event_history_root: format!("0x{}", "44".repeat(32)),
                     range_hash: format!("0x{}", "45".repeat(32)),
-                    headers: Vec::new(),
                     blocks: Vec::new(),
                 },
                 proposer_signer_id: "hub".into(),

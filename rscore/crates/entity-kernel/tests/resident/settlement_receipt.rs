@@ -207,7 +207,6 @@ fn matching_batch_receipt_executes_ready_signed_continuation_in_same_entity_fram
                     tip_block_hash: format!("0x{}", "11".repeat(32)),
                     event_history_root: format!("0x{}", "22".repeat(32)),
                     range_hash: format!("0x{}", "33".repeat(32)),
-                    headers: vec![],
                     blocks: vec![],
                 },
                 batches: vec![FinalizedJEventBatch {

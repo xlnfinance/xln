@@ -8,8 +8,8 @@ use super::abi::{
 };
 use super::receipt::{block_height, fixed_hex, safe_u64, validate_block, validate_receipts};
 use super::types::{
-    FinalizedJHeader, FinalizedWatcherCursor, JWatcherConfig, JWatcherError, JWatcherPoll, JsonRpc,
-    RpcBlock, RpcReceipt,
+    FinalizedWatcherCursor, JWatcherConfig, JWatcherError, JWatcherPoll, JsonRpc, RpcBlock,
+    RpcReceipt,
 };
 use serde_json::json;
 use xln_rscore_engine::{
@@ -152,7 +152,6 @@ fn assert_chain_id(rpc: &impl JsonRpc, expected: u64) -> Result<(), JWatcherErro
 fn unchanged(cursor: &FinalizedWatcherCursor) -> JWatcherPoll {
     JWatcherPoll {
         cursor: cursor.clone(),
-        headers: Vec::new(),
         batches: Vec::new(),
     }
 }
@@ -234,23 +233,12 @@ fn read_and_authenticate_range(
     let after = read_blocks(rpc, anchor, to)?;
     assert_exact_range(&before, &after)?;
     let tip = before.last().ok_or(JWatcherError::BlockMissing(to))?;
-    let headers = before
-        .iter()
-        .filter(|block| block_height(block).is_ok_and(|height| height >= from))
-        .map(|block| {
-            Ok(FinalizedJHeader {
-                j_height: block_height(block)?,
-                j_block_hash: fixed_hex::<32>(&block.hash, "headerHash")?,
-            })
-        })
-        .collect::<Result<Vec<_>, JWatcherError>>()?;
     Ok(JWatcherPoll {
         cursor: FinalizedWatcherCursor {
             dispute_references: references,
             scanned_through: to,
             block_hash: Some(fixed_hex::<32>(&tip.hash, "tipHash")?),
         },
-        headers,
         batches,
     })
 }

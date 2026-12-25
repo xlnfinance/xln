@@ -24,11 +24,11 @@ pub use wallet_snapshot::{WalletSnapshotError, read_wallet_snapshot};
 
 pub use http::HttpJsonRpc;
 pub use observation::{
-    ObserveJRange, decode_observe_j_range, encode_observe_j_range, observation_from_poll,
+    FinalizedJHeader, ObserveJRange, decode_observe_j_range, encode_observe_j_range,
 };
 pub(crate) use token_registry::{hydrate_live_catalogs, read_erc20_token_registry};
 pub use types::{
-    FinalizedJHeader, FinalizedWatcherCursor, JWatcherConfig, JWatcherError, JWatcherPoll, JsonRpc,
+    FinalizedWatcherCursor, JWatcherConfig, JWatcherError, JWatcherPoll, JsonRpc,
     WatchedExternalWallet, WatchedHashLadder,
 };
 pub use watcher::poll_finalized_j_events;
