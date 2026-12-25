@@ -1,3 +1,4 @@
+import { sameJurisdictionIdentity } from '../../../jurisdiction/machine/jurisdiction-runtime';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -558,21 +559,6 @@ const readCustodyJurisdictionTarget = async (
   };
 };
 
-const isSameDebugJurisdiction = (
-  entry: DebugEntitySummary,
-  target: CustodyJurisdictionTarget,
-): boolean => {
-  const jurisdiction = entry.metadata?.jurisdiction;
-  if (!jurisdiction) return false;
-  const entryDepository = toLowerId(jurisdiction.depositoryAddress);
-  const targetDepository = toLowerId(target.depositoryAddress);
-  const entryChainId = Number(jurisdiction.chainId);
-  if (entryDepository && targetDepository && Number.isFinite(entryChainId) && Number.isFinite(target.chainId)) {
-    return entryDepository === targetDepository && entryChainId === target.chainId;
-  }
-  return String(jurisdiction.name || '').trim().toLowerCase() === target.name.trim().toLowerCase();
-};
-
 const hasPositiveCapacity = (value: unknown): boolean => {
   return typeof value === 'bigint' && value > 0n;
 };
@@ -674,30 +660,37 @@ export const waitForCustodyRouteableState = async (
   );
 };
 
+/**
+ * The hubs of this installation on one network, by name. The exchange gives them credit and routes the money of its
+ * customers through them, so the directory of gossip must not name them: anybody can publish a hub there, with any
+ * name and date. Only a hub process that the orchestrator itself started is listed as `operator-config`.
+ */
 export const discoverHubIds = async (
   apiBaseUrl: string,
-  minCount = 3,
-  timeoutMs = 30_000,
-  jurisdictionTarget?: CustodyJurisdictionTarget,
+  minCount: number,
+  timeoutMs: number,
+  network: CustodyJurisdictionTarget,
 ): Promise<string[]> => {
   const deadline = Date.now() + timeoutMs;
-  let latestVisible = 0;
+  let known = 0;
   while (Date.now() < deadline) {
-    const entities = await fetchDebugEntities(apiBaseUrl);
-    latestVisible = entities.filter(entry => entry.isHub === true).length;
-    const hubs = entities
-      .filter((entry): entry is DebugEntitySummary & { entityId: string } => entry.isHub === true && typeof entry.entityId === 'string')
-      .filter(entry => !jurisdictionTarget || isSameDebugJurisdiction(entry, jurisdictionTarget))
-      .map(entry => entry.entityId.toLowerCase())
-      .slice(0, minCount);
-    if (hubs.length >= minCount) return hubs;
+    const response = await fetch(new URL('/api/hubs?includeOffline=1', apiBaseUrl));
+    if (!response.ok) throw new Error(`CUSTODY_HUB_LIST_HTTP:${response.status}`);
+    const body = requireBoundaryRecord(deserializeTaggedJson(await response.text()), 'CUSTODY_HUB_LIST_INVALID');
+    if (!Array.isArray(body['hubs'])) throw new Error('CUSTODY_HUB_LIST_INVALID');
+    const own = body['hubs']
+      .map(entry => requireBoundaryRecord(entry, 'CUSTODY_HUB_INVALID'))
+      .filter(hub => hub['roleSource'] === 'operator-config' && sameJurisdictionIdentity(
+        requireBoundaryRecord(hub['metadata'], 'CUSTODY_HUB_METADATA_INVALID')['jurisdiction'], network,
+      ))
+      .map(hub => requireExactHex(toLowerId(hub['entityId']), 32, 'CUSTODY_HUB_ENTITY_ID_INVALID'));
+    if (own.length >= minCount) return own.slice(0, minCount);
+    known = own.length;
     await sleep(500);
   }
   throw new Error(
-    `Timed out waiting for ${minCount} hub ids from ${apiBaseUrl}` +
-    (jurisdictionTarget
-      ? ` jurisdiction=${jurisdictionTarget.name} chainId=${String(jurisdictionTarget.chainId)} visibleHubs=${latestVisible}`
-      : ''),
+    `Timed out waiting for ${minCount} hub ids from ${apiBaseUrl} ` +
+    `jurisdiction=${network.name} chainId=${String(network.chainId)} ownHubs=${known}`,
   );
 };
 

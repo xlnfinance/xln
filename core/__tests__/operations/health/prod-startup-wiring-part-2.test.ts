@@ -3,7 +3,6 @@ import { describe, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { discoverHubIds } from '../../../node/orchestrator/bootstrap/custody-bootstrap';
 import { createOrchestratorProxyHandlers } from '../../../node/orchestrator/proxy';
 import { MAX_WALLET_SNAPSHOT_BODY_BYTES } from '../../../node/api/public/external-wallet/http';
 import { safeStringify } from '../../../protocol/serialization';
@@ -1621,44 +1620,6 @@ describe('production startup wiring', () => {
   test('custody never opens a hub account with a committed User', () => {
     const daemonControl = readFileSync(join(repoRoot, 'core/node/orchestrator/daemon-control.ts'), 'utf8');
     expect(daemonControl).toContain('if (committedUser) throw new Error(`CUSTODY_HUB_ROLE_CONFLICT:${committedUser.entityId}`);');
-  });
-
-  test('custody hub discovery filters hubs by jurisdiction stack identity', async () => {
-    const originalFetch = globalThis.fetch;
-    const debugHub = (entityId: string, jurisdictionName: string, chainId: number, depositoryAddress: string) => ({
-      entityId,
-      name: `hub-${entityId.slice(-2)}`,
-      isHub: true,
-      online: true,
-      lastUpdated: 1,
-      accounts: [],
-      publicAccounts: [],
-      metadata: { jurisdiction: { name: jurisdictionName, chainId, depositoryAddress } },
-    });
-    globalThis.fetch = (async () =>
-      new Response(
-        safeStringify({
-          entities: [
-            debugHub('0x' + 'a'.repeat(64), 'Tron', 31338, '0x2222222222222222222222222222222222222222'),
-            debugHub('0x' + 'b'.repeat(64), 'Tron', 31338, '0x2222222222222222222222222222222222222222'),
-            debugHub('0x' + 'c'.repeat(64), 'Tron', 31338, '0x2222222222222222222222222222222222222222'),
-            debugHub('0x' + '1'.repeat(64), 'Testnet', 31337, '0x1111111111111111111111111111111111111111'),
-            debugHub('0x' + '2'.repeat(64), 'Testnet', 31337, '0x1111111111111111111111111111111111111111'),
-            debugHub('0x' + '3'.repeat(64), 'Testnet', 31337, '0x1111111111111111111111111111111111111111'),
-          ],
-        }),
-      )) as typeof fetch;
-    try {
-      const hubIds = await discoverHubIds('http://127.0.0.1:8082', 3, 100, {
-        key: 'arrakis',
-        name: 'Testnet',
-        chainId: 31337,
-        depositoryAddress: '0x1111111111111111111111111111111111111111',
-      });
-      expect(hubIds).toEqual(['0x' + '1'.repeat(64), '0x' + '2'.repeat(64), '0x' + '3'.repeat(64)]);
-    } finally {
-      globalThis.fetch = originalFetch;
-    }
   });
 
   test('offchain faucet exposes all local hub bootstrap entities', () => {

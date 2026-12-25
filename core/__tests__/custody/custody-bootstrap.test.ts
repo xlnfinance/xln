@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { safeStringify } from '../../protocol/serialization';
@@ -8,6 +8,7 @@ import {
   buildCustodyDaemonLaunch,
   buildCustodyServiceLaunch,
   decodeDaemonControlCliResult,
+  discoverHubIds,
   isPublicDaemonHealthReady,
   runDaemonControl,
   stopManagedChild,
@@ -15,6 +16,10 @@ import {
   waitForHttpReady,
   type ManagedChild,
 } from '../../node/orchestrator/bootstrap/custody-bootstrap';
+import { buildPublicHubDiscoveryPayload, getDebugEntityEntries } from '../../node/orchestrator/hub/public-discovery';
+import type { HubChild } from '../../node/orchestrator/orchestrator-types';
+import { createRelayStore, type RelayStore } from '../../node/network/relay/store';
+import type { Profile } from '../../entity/profile';
 
 test('daemon control setup result accepts only the public identity projection', () => {
   const identity = {
@@ -302,4 +307,59 @@ test('writeInheritedChildSecrets rejects when the pipe is already destroyed or e
 
   await expect(writeInheritedChildSecrets(child, { seed: 'early-epipe-seed' }))
     .rejects.toThrow('CHILD_SECRET_PIPE_WRITE_FAILED:EPIPE: failed during spawn');
+});
+
+describe('the hubs that the exchange opens its Accounts with', () => {
+  const testnet = { name: 'Testnet', chainId: 31337, depositoryAddress: `0x${'11'.repeat(20)}` };
+  const tron = { name: 'Tron', chainId: 31338, depositoryAddress: `0x${'22'.repeat(20)}` };
+  const hubId = (digit: string) => `0x${digit.repeat(64)}`;
+  const child = (digit: string): HubChild => ({
+    name: `H${digit}`,
+    proc: { exitCode: null },
+    lastHealth: { entityId: hubId(digit) },
+    lastInfo: {
+      entityId: hubId(digit),
+      runtimeId: `0x${digit.repeat(40)}`,
+      hubEntities: [[tron, `${digit}a`], [testnet, digit]].map(([network, id]) => {
+        const { name, chainId, depositoryAddress } = network as typeof testnet;
+        return { entityId: hubId(id as string).slice(0, 66), name: `H${digit}`, jurisdictionName: name, chainId, depositoryAddress };
+      }),
+    },
+  }) as unknown as HubChild;
+  const announce = (relayStore: RelayStore, name: string, digit: string, lastUpdated: number): void => {
+    relayStore.gossipProfiles.set(hubId(digit), {
+      profile: { entityId: hubId(digit), runtimeId: `0x${digit.repeat(40)}`, name, lastUpdated,
+        accounts: [], publicAccounts: [], metadata: { isHub: true, jurisdiction: testnet } } as unknown as Profile,
+      timestamp: lastUpdated, seq: ++relayStore.gossipSeq,
+    });
+  };
+
+  test('are those of its own installation, whatever a stranger publishes, in an order that a restart keeps', async () => {
+    const relayStore = createRelayStore('exchange-hubs');
+    // The relay sets no limit to the date of a profile, so a stranger can always be the newest. Nor to its name.
+    announce(relayStore, 'H1', '9', Number.MAX_SAFE_INTEGER);
+    announce(relayStore, 'H0', '8', 1);
+    let hubChildren = ['3', '1'].map(child);
+    const server = Bun.serve({
+      hostname: '127.0.0.1', port: 0,
+      fetch: async request => {
+        const url = new URL(request.url);
+        if (url.pathname === '/api/hubs') return new Response(safeStringify(buildPublicHubDiscoveryPayload({
+          hubChildren, relayStore, defaultJurisdiction: null, includeOffline: url.searchParams.get('includeOffline') === '1',
+        })));
+        return new Response(safeStringify({ entities: getDebugEntityEntries({ requestUrl: url, relayStore, hubChildren, limit: 5000 })
+          .map(entry => ({ ...entry, apiPort: null, exitCode: null, dbPath: null })) }));
+      },
+    });
+    const discover = (timeoutMs: number) =>
+      discoverHubIds(`http://127.0.0.1:${server.port}`, 3, timeoutMs, { key: 'arrakis', ...testnet });
+    try {
+      // H2 has not reported yet: the exchange waits for it and takes nobody else in its place.
+      await expect(discover(100)).rejects.toThrow('Timed out waiting for 3 hub ids');
+      hubChildren = ['3', '1', '2'].map(child);
+      expect(await discover(1_000)).toEqual([hubId('1'), hubId('2'), hubId('3')]);
+    } finally {
+      server.stop(true);
+    }
+  });
 });
