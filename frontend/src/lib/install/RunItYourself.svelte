@@ -19,9 +19,10 @@
 
   <section data-testid="run-hub">
     <h4>Start a hub {#if !launcherUrl}<small>soon</small>{/if}</h4>
-    <p>A hub passes on payments between people. {launcherUrl ? 'Needs Bun 1.3 or newer.' : 'These commands work from the next testnet release.'}</p>
+    <p>A hub passes on payments between its customers. {launcherUrl ? 'Needs Bun 1.3 or newer.' : 'These commands work from the next testnet release.'}</p>
     {@render lines(hubLines(launcherUrl), Boolean(launcherUrl))}
     <p><code>--derive-cli</code> creates your keys in the console, outside the browser. <code>status</code> shows the IDs for the lines below it. Put test money into your reserve before you connect.</p>
+    <p>Your customers can pay each other at once. Payments to customers of another hub need the agreement of that hub: connect to it, and its owner types <code>xln hub publish &lt;their ID&gt; &lt;your ID&gt;</code>. The money that you move into your Account with that hub is what your customers can pay there.</p>
   </section>
 
   <section data-testid="run-watchtower">
