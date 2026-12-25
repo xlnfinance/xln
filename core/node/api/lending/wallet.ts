@@ -3,7 +3,7 @@ import type { EntityTx } from '../../../types/entity-tx';
 import type { LendingBankTerms, LendingFacility, LendingLoan as CommittedLendingLoan, LendingRequest, LendingTermId } from '../../../types/finance/lending';
 import { decodeLendingBankTerms, decodeLendingFacility } from '../../../books/lend/policy';
 import { decodeLendingRequest } from '../../../books/lend/requests';
-import { lendingLoanMaximumAmount, normalizeInterestBps, normalizeLendingTerm } from '../../../books/lend/state';
+import { computeLendingInterest, lendingLoanMaximumAmount, normalizeInterestBps, normalizeLendingTerm } from '../../../books/lend/state';
 
 /**
  * A bank's committed stance for one asset and term in this Account's domain.
@@ -253,3 +253,13 @@ export function buildLendingRepayTx(loan: LendingLoan, borrowerEntityId: string,
 	if (remaining <= 0n) throw new Error('Nothing left to repay');
 	return { type: 'lendingRepay', data: { hubEntityId: loan.hubEntityId, loanId: loan.loanId, tokenId: loan.tokenId, amount: remaining } };
 }
+
+/** The bank pays the savings back inside the Account. */
+export const buildLendingCloseTx = (savings: Pick<LendingSavings, 'hubEntityId' | 'positionId'>): EntityTx =>
+  ({ type: 'lendingClosePosition', data: { hubEntityId: savings.hubEntityId, positionId: savings.positionId } });
+
+/** A fixed term that is closed before its end pays no interest. Null when the term is over or has no end. */
+export const earlyCloseLoss = (
+  savings: Pick<LendingSavings, 'maturesAt' | 'principalAmount' | 'interestBps'>, now: number,
+): { endsAt: number; interest: bigint } | null => savings.maturesAt === null || now >= savings.maturesAt ? null
+  : { endsAt: savings.maturesAt, interest: computeLendingInterest(savings.principalAmount, savings.interestBps) };

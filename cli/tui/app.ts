@@ -5,6 +5,7 @@ import { headerLine, shortId } from '../lib/presentation/format';
 import { paint } from '../lib/presentation/theme';
 import { saveSettings, type BarStyle } from '../lib/settings';
 import { listDiscoverableHubs, formatHubList } from '../lib/actions/open-account';
+import { parseDisputeOp } from '../lib/actions/dispute';
 import { parseMoveKind } from '../lib/actions/move';
 import { parseLendingOp } from '../lib/actions/lending';
 import { runOperation } from '../lib/actions/operations';
@@ -120,7 +121,7 @@ export const runTui = async (session: CliSession): Promise<void> => {
         }
         const amountText = await question(rl, 'amount: ');
         const tokenId = Number((await question(rl, 'token id [1]: ')) || '1');
-        const mode = (await question(rl, 'mode direct|trusted|instant|async [direct]: ')) || 'direct';
+        const mode = (await question(rl, 'mode direct|trusted|instant|async [instant]: ')) || undefined;
         const hub = await question(rl, 'hub (optional gateway): ');
         try {
           status = (await runOperation(session, { op: 'pay', to, amountText, tokenId, mode, hub: hub || undefined })).text;
@@ -140,7 +141,16 @@ export const runTui = async (session: CliSession): Promise<void> => {
 
       if (tab === 'swap') {
         console.log(formatAccountsPanel(session));
-        const hub = await question(rl, 'hub entityId: ');
+        console.log((await runOperation(session, { op: 'orders' })).text);
+        const hub = await question(rl, 'hub entityId, or cancel <orderId>: ');
+        if (hub.startsWith('cancel ')) {
+          try {
+            status = (await runOperation(session, { op: 'cancel-order', offerId: hub.slice(7).trim() })).text;
+          } catch (err) {
+            status = err instanceof Error ? err.message : String(err);
+          }
+          continue;
+        }
         if (!hub) {
           tab = 'accounts';
           continue;
@@ -189,7 +199,7 @@ export const runTui = async (session: CliSession): Promise<void> => {
       }
 
       if (tab === 'lending') {
-        const op = await question(rl, 'op offer|borrow|repay|state: ');
+        const op = await question(rl, 'op offer|borrow|repay|close|state: ');
         if (!op) {
           tab = 'accounts';
           continue;
@@ -202,6 +212,13 @@ export const runTui = async (session: CliSession): Promise<void> => {
             await question(rl, '[enter] ');
           } else {
             const lendOp = parseLendingOp(op);
+            if (lendOp === 'close') {
+              const savingsId = await question(rl, 'savings id [the only one]: ');
+              const confirmed = (await question(rl, 'close even if it costs the interest? yes|[no]: ')) === 'yes';
+              status = (await runOperation(session, { op: 'lend', lendOp, hubEntityId: hub, tokenId, savingsId, confirmed })).text;
+              tab = 'accounts';
+              continue;
+            }
             const amountText = await question(rl, lendOp === 'repay' ? 'amount [all that is due]: ' : 'amount: ');
             const term = lendOp === 'repay' ? undefined : await question(rl, 'term demand|1h|1d|1m: ');
             const rate = lendOp === 'repay' ? undefined : await question(rl, 'rate in percent [show the offers]: ');
@@ -229,7 +246,7 @@ export const runTui = async (session: CliSession): Promise<void> => {
         console.log(`apiBase:  ${session.settings.apiBase}`);
         console.log(`dbPath:   ${session.settings.dbPath}`);
         console.log(`socket:   ${session.settings.socketPath}`);
-        const next = await question(rl, 'set bars|api|back: ');
+        const next = await question(rl, 'set bars|api, or dispute show|start|finish <entityId>, or back: ');
         if (!next || next === 'back') {
           tab = 'accounts';
           continue;
@@ -250,6 +267,19 @@ export const runTui = async (session: CliSession): Promise<void> => {
           session.settings.apiBase = url.replace(/\/$/, '');
           await saveSettings(session.settings);
           status = `api=${session.settings.apiBase}`;
+          continue;
+        }
+        if (next.startsWith('dispute')) {
+          const [, disputeOp = '', counterpartyId = ''] = next.split(/\s+/);
+          try {
+            const op = parseDisputeOp(disputeOp);
+            console.log((await runOperation(session, { op: 'dispute', disputeOp: op, counterpartyId })).text);
+            const go = op === 'start' && (await question(rl, 'freeze this Account for good? yes|[no]: ')) === 'yes';
+            if (go) console.log((await runOperation(session, { op: 'dispute', disputeOp: op, counterpartyId, confirmed: true })).text);
+            await question(rl, '[enter] ');
+          } catch (err) {
+            status = err instanceof Error ? err.message : String(err);
+          }
           continue;
         }
         status = `Unknown manage command: ${next}`;

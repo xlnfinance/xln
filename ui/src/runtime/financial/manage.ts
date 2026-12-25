@@ -5,20 +5,18 @@
  * view-frame already carries; nothing here reads the env.
  */
 import type { TokenDecimals } from '@xln/core/account/tx/units';
-import type { EntityTx, JBatch, RuntimeAdapterViewFrame } from '@xln/core/node/api/public/runtime-module';
+import type { EntityTx, RuntimeAdapterViewFrame } from '@xln/core/node/api/public/runtime-module';
 import type { SettlementOp } from '@xln/core/types/account';
 import { rebalanceFeeFor, type RebalanceFeePolicy } from '@xln/core/account/tx/handlers/rebalance/request-collateral';
 export { counterpartyFeePolicy, buildRequestCollateralTx } from '@xln/frontend/lib/components/Entity/account/collateral-quote';
+export {
+	buildDisputeFinalizeTx, buildPrepareDisputeTx, disputeView, finalizeWaitsUntil, type DisputePhase, type DisputeView,
+} from '@xln/core/node/api/disputes/wallet';
 import type { TokenCatalogEntry } from '../token-meta';
 import { tokenCatalogMeta } from './swap-assets/metadata';
 
 /** One account as the view-frame carries it (native maps instead of persistent collections). */
 export type AccountDoc = NonNullable<RuntimeAdapterViewFrame['activeEntity']>['accounts']['items'][number];
-type DisputeAccountDoc = Pick<AccountDoc, 'status' | 'activeDispute' | 'disputePrepare'> & {
-	state: Pick<AccountDoc['state'], 'leftEntity' | 'rightEntity'>;
-};
-type DisputeBatch = { disputeStarts: ReadonlyArray<Pick<JBatch['disputeStarts'][number], 'counterentity'>> };
-
 export type FeePolicy = RebalanceFeePolicy;
 
 export const collateralFee = rebalanceFeeFor;
@@ -28,14 +26,6 @@ export function buildAddTokenTx(counterpartyEntityId: string, tokenId: number): 
 	return { type: 'extendCredit', data: { counterpartyEntityId, tokenId, amount: 0n } };
 }
 
-export function buildPrepareDisputeTx(counterpartyEntityId: string, description = 'dispute-prepare-from-configure'): EntityTx {
-	return { type: 'prepareDispute', data: { counterpartyEntityId, description } };
-}
-
-export function buildDisputeFinalizeTx(counterpartyEntityId: string, description = 'dispute-finalize-from-configure'): EntityTx {
-	return { type: 'disputeFinalize', data: { counterpartyEntityId, description } };
-}
-
 /** Clears a settlement that nobody has signed; the Account keeps its money as it was. */
 export function buildSettleRejectTx(counterpartyEntityId: string): EntityTx {
 	return { type: 'settle_reject', data: { counterpartyEntityId } };
@@ -43,66 +33,6 @@ export function buildSettleRejectTx(counterpartyEntityId: string): EntityTx {
 
 export function buildSettleApproveTx(counterpartyEntityId: string, workspaceHash: string): EntityTx {
 	return { type: 'settle_approve', data: { counterpartyEntityId, workspaceHash } };
-}
-
-/** Only an observed DisputeStarted opens the response window; a local placeholder still needs submission. */
-export type DisputePhase = 'none' | 'preparing' | 'queued' | 'sent' | 'active' | 'closed';
-
-export type DisputeView = {
-	phase: DisputePhase;
-	/** True when we started the on-chain dispute. */
-	startedByUs: boolean;
-	/** Unix seconds when the challenge window closes; 0 when not on-chain yet. */
-	timeout: number;
-	observedOnChain: boolean;
-	finalizeQueued: boolean;
-	reason: string;
-};
-
-export function disputeView(doc: DisputeAccountDoc | null | undefined, isLeft: boolean, draftBatch?: DisputeBatch | null): DisputeView {
-	const active = doc?.activeDispute;
-	if (active?.observedOnChain === true) {
-		return {
-			phase: 'active',
-			startedByUs: active.startedByLeft === isLeft,
-			timeout: Number(active.disputeTimeout || 0),
-			observedOnChain: active.observedOnChain === true,
-			finalizeQueued: active.finalizeQueued === true,
-			reason: String(doc?.disputePrepare?.reason || ''),
-		};
-	}
-	if (active) {
-		const counterpartyId = isLeft ? doc?.state.rightEntity : doc?.state.leftEntity;
-		const queued = draftBatch?.disputeStarts.some(start => start.counterentity === counterpartyId) ?? false;
-		return { phase: queued ? 'queued' : 'sent', startedByUs: true, timeout: 0, observedOnChain: false, finalizeQueued: false, reason: String(doc?.disputePrepare?.reason || '') };
-	}
-	if (String(doc?.status || '') === 'dispute_preparing' || doc?.disputePrepare) {
-		return { phase: 'preparing', startedByUs: true, timeout: 0, observedOnChain: false, finalizeQueued: false, reason: String(doc?.disputePrepare?.reason || '') };
-	}
-	// Account J-finality clears activeDispute but retains disputed status: the account is permanently closed.
-	if (doc?.status === 'disputed') {
-		return { phase: 'closed', startedByUs: false, timeout: 0, observedOnChain: false, finalizeQueued: false, reason: '' };
-	}
-	return { phase: 'none', startedByUs: false, timeout: 0, observedOnChain: false, finalizeQueued: false, reason: '' };
-}
-
-/** The Entity retries within 30 seconds while a batch or a reveal is on its way. Only a later wake is the contract's own delay. */
-const ENTITY_RETRY_MS = 30_000;
-
-/**
- * Unix milliseconds until which the contract refuses our finalization although the challenge window is over, or null.
- * The starter waits longer when the other side answered or a locked payment may still be claimed. The Entity knows the
- * exact moment and wakes itself at it.
- */
-export function finalizeWaitsUntil(
-	core: Pick<NonNullable<RuntimeAdapterViewFrame['activeEntity']>['core'], 'timestamp' | 'crontabState'> | null | undefined,
-	counterpartyId: string,
-	timeout: number,
-): number | null {
-	const now = Number(core?.timestamp ?? 0);
-	if (timeout <= 0 || now < timeout * 1000) return null;
-	const wakeAt = core?.crontabState?.hooks.get(`dispute-deadline:${counterpartyId.toLowerCase()}`)?.triggerAt ?? 0;
-	return wakeAt > now + ENTITY_RETRY_MS ? wakeAt : null;
 }
 
 export type SettlementPhase = 'none' | 'awaiting_you' | 'awaiting_them' | 'ready' | 'submitted' | 'draft';

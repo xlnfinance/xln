@@ -10,7 +10,8 @@ export type WalletOperation =
       to: string;
       amountText: string;
       tokenId: number;
-      mode: string;
+      /** Absent: what the web wallet uses. */
+      mode?: string | undefined;
       hub?: string | undefined;
       description?: string | undefined;
     }
@@ -30,16 +31,21 @@ export type WalletOperation =
       counterpartyId?: string | undefined;
       to?: string | undefined;
     }
+  | { op: 'orders' }
+  | { op: 'cancel-order'; offerId: string }
+  | { op: 'dispute'; disputeOp: 'show' | 'start' | 'finish'; counterpartyId: string; confirmed?: boolean | undefined }
   | { op: 'batch'; batchOp: 'show' | 'sign' | 'clear' }
   | {
       op: 'lend';
-      lendOp: 'offer' | 'borrow' | 'repay';
+      lendOp: 'offer' | 'borrow' | 'repay' | 'close';
       hubEntityId: string;
       tokenId: number;
       amountText?: string | undefined;
       term?: string | undefined;
       rate?: string | undefined;
       loanId?: string | undefined;
+      savingsId?: string | undefined;
+      confirmed?: boolean | undefined;
     }
   | { op: 'lend-state'; hubEntityId: string; tokenId: number };
 

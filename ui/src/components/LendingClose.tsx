@@ -1,6 +1,5 @@
 import { useState } from 'react';
-import { computeLendingInterest } from '@xln/core/books/lend/state';
-import type { LendingSavings } from '../runtime/financial/lending';
+import { buildLendingCloseTx, earlyCloseLoss, type LendingSavings } from '../runtime/financial/lending';
 import type { WalletView } from '../runtime/views';
 import { sendEntityTxs } from '../runtime/tx';
 import { getAdapter } from '../runtime/adapter';
@@ -55,8 +54,7 @@ export function LendingClose({
   const formatCloseAmount = (value: bigint) =>
     tokenMetadataVerified ? `${formatMoney(value, meta.decimals)} ${meta.symbol}` : `${value.toString()} base units (Token #${pool.tokenId})`;
   const tariff = counterpartyFeePolicy(account.doc, account.isLeft, pool.tokenId, Date.now());
-  const runsUntil = !queued && !account.disputed && pool.maturesAt !== null && Date.now() < pool.maturesAt ? pool.maturesAt : null;
-  const lostInterest = runsUntil === null ? 0n : computeLendingInterest(pool.principalAmount, pool.interestBps);
+  const early = queued || account.disputed ? null : earlyCloseLoss(pool, Date.now());
   const close = async () => {
     if (queued || busy || account.disputed || !wallet.signerId || !commandReady) return;
     const capturedAdapter = getAdapter();
@@ -68,7 +66,7 @@ export function LendingClose({
         throw new Error('You switched to another account. Nothing was sent. Look again and retry.');
       }
       await sendEntityTxs(wallet.entityId, wallet.signerId, [
-        { type: 'lendingClosePosition', data: { hubEntityId: pool.hubEntityId, positionId: pool.positionId } },
+        buildLendingCloseTx(pool),
       ], { expectedAdapter: capturedAdapter });
       setSubmitted(true);
       onSubmitted();
@@ -119,9 +117,9 @@ export function LendingClose({
           : `What ${account.label} asks for collateral is not known. It may not be free.`}{' '}
         You pay that only if your account asks for collateral for this payout. It is taken from your balance.
       </p>
-      {runsUntil !== null && lostInterest > 0n && (
+      {early !== null && early.interest > 0n && (
         <p className="note" data-testid="lending-early-close">
-          The term ends on {new Date(runsUntil).toLocaleString()}. If you close now, you lose {formatCloseAmount(lostInterest)} of interest and get your own money back.
+          The term ends on {new Date(early.endsAt).toLocaleString()}. If you close now, you lose {formatCloseAmount(early.interest)} of interest and get your own money back.
         </p>
       )}
       {pool.termId === 'demand' && <p className="note">The exact amount is known when the bank confirms. You keep the interest earned. If the bank fails, only collateral brings this money back.</p>}

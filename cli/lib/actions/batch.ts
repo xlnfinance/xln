@@ -28,9 +28,12 @@ const describeBatch = (session: CliSession, batch: JBatch): string[] => {
       `Move ${formatAmount(session, pair.amount, op.tokenId)} from your Reserve into the Account of ${op.receivingEntity} with ${pair.entity}`)),
     ...batch.reserveToExternalToken.map(op =>
       `Withdraw ${formatAmount(session, op.amount, op.tokenId)} from your Reserve to 0x${op.receivingEntity.slice(-40)}`),
+    ...batch.disputeStarts.map(op => `Start a dispute with ${op.counterentity}`),
+    ...batch.disputeFinalizations.map(op => `End the dispute with ${op.counterentity}`),
   ];
-  const rest = batchOpCount(batch) - batch.reserveToReserve.length - batch.reserveToCollateral.length - batch.reserveToExternalToken.length;
-  if (rest > 0) lines.push(`${rest} other operations (disputes, settlements or deposits)`);
+  const rest = batchOpCount(batch) - [batch.reserveToReserve, batch.reserveToCollateral, batch.reserveToExternalToken,
+    batch.disputeStarts, batch.disputeFinalizations].reduce((sum, ops) => sum + ops.length, 0);
+  if (rest > 0) lines.push(`${rest} other operations (settlements, deposits or proofs for a dispute)`);
   return lines.map(line => `  ${line}`);
 };
 

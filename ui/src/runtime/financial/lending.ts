@@ -11,8 +11,8 @@ import { formatLimit, parseAmount } from '../format';
 import type { LendingTermId, LendingBankTerms } from '@xln/core/types/finance/lending';
 
 export {
-  BORROW_REQUEST_MS, bankOfferFor, bpsFromPercent, buildLendingBorrowTx, buildLendingOfferTx, buildLendingRepayTx, decodeLendingState,
-  isLendingLoanRepayable, percentOf, type LendingLoan, type LendingSavings, type LendingState,
+  BORROW_REQUEST_MS, bankOfferFor, bpsFromPercent, buildLendingBorrowTx, buildLendingCloseTx, buildLendingOfferTx, buildLendingRepayTx, decodeLendingState,
+  earlyCloseLoss, isLendingLoanRepayable, percentOf, type LendingLoan, type LendingSavings, type LendingState,
 } from '@xln/core/node/api/lending/wallet';
 
 export function previewLendingTerms(amount: string, rate: string, decimals: TokenDecimals, late?: { termMs: number; lateMs: number }) {

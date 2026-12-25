@@ -1,12 +1,13 @@
 import {
   deriveSwapNetAuthorization,
+  isLeftEntity,
   planSwapCommand,
 } from '../../../core/runtime.ts';
 import { prepareSwapOrderForDimensions } from '../../../core/books/swap/types';
 import type { CliSession } from '../session';
 import { submitQueued } from '../session';
 import { findAccount } from '../accounts';
-import { requireToken } from '../presentation/tokens';
+import { formatAmount, requireToken } from '../presentation/tokens';
 import { ensureCliProfiles } from '../profile-barrier';
 
 export const placeSwap = async (
@@ -75,4 +76,33 @@ export const placeSwap = async (
 
   if (plan.mode !== 'same') throw new Error(`CLI_SWAP_PLAN_MODE_MISMATCH:${plan.mode}`);
   return submitQueued(session.env, plan.runtimeInput, 'swap', 45_000);
+};
+
+type OwnOffer = { hubEntityId: string; offerId: string; words: string };
+
+const ownOffers = (session: CliSession): OwnOffer[] => {
+  const replica = [...session.env.state.eReplicas.values()].find(entry => entry.state.entityId === session.entityId);
+  return [...replica?.state.accounts ?? []].flatMap(([hubEntityId, { state }]) => [...state.swapOffers.values()]
+    .filter(offer => offer.makerIsLeft === isLeftEntity(session.entityId, hubEntityId))
+    .map(offer => ({
+      hubEntityId, offerId: offer.offerId,
+      words: `${offer.offerId}  give ${formatAmount(session, offer.giveAmount, offer.giveTokenId)} for ${formatAmount(session, offer.wantAmount, offer.wantTokenId)}  hub ${hubEntityId}`,
+    })));
+};
+
+export const formatOrders = (session: CliSession): string => {
+  const offers = ownOffers(session);
+  return offers.length > 0 ? offers.map(offer => offer.words).join('\n') : 'You have no open orders.';
+};
+
+/** The Hub withdraws an order at the request of its owner. What it filled before that stays filled. */
+export const cancelOrder = async (session: CliSession, offerId: string): Promise<number> => {
+  const offers = ownOffers(session).filter(offer => offer.offerId === offerId);
+  const [offer] = offers;
+  if (!offer) throw new Error(`You have no open order ${offerId}. Look at \`xln orders\`.`);
+  if (offers.length > 1) throw new Error(`Two hubs have an order ${offerId}.`);
+  return submitQueued(session.env, { runtimeTxs: [], entityInputs: [{
+    entityId: session.entityId, signerId: session.signerId,
+    entityTxs: [{ type: 'proposeCancelSwap', data: { counterpartyEntityId: offer.hubEntityId, offerId } }],
+  }] }, 'cancel-order');
 };

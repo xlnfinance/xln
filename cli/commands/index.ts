@@ -13,6 +13,7 @@ import { closeSession, openSession, logSessionBanner } from '../lib/session';
 import { runOperation } from '../lib/actions/operations';
 import type { WalletOperation } from '../lib/daemon/protocol';
 import { parseBatchOp } from '../lib/actions/batch';
+import { parseDisputeOp } from '../lib/actions/dispute';
 import { parseMoveKind } from '../lib/actions/move';
 import { parseLendingOp } from '../lib/actions/lending';
 import { callDaemon, daemonSocketExists } from '../lib/daemon/client';
@@ -110,6 +111,7 @@ export const runCli = async (argv: string[]): Promise<number> => {
     case 'hubs':
     case 'receive':
     case 'history':
+    case 'orders':
       await runWallet(flags, { op: command });
       return 0;
     case 'open': {
@@ -123,13 +125,13 @@ export const runCli = async (argv: string[]): Promise<number> => {
     case 'pay': {
       const to = positionals[0] || flagString(flags, 'to');
       const amountText = positionals[1] || flagString(flags, 'amount');
-      if (!to || !amountText) throw new Error('Usage: xln pay <to> <amount> [--token 1] [--mode direct]');
+      if (!to || !amountText) throw new Error('Usage: xln pay <to> <amount> [--token 1] [--mode instant]');
       await runWallet(flags, {
         op: 'pay',
         to,
         amountText,
         tokenId: flagNumber(flags, 'token', 1),
-        mode: flagString(flags, 'mode') || 'direct',
+        mode: flagString(flags, 'mode'),
         hub: flagString(flags, 'hub'),
         description: flagString(flags, 'description') || flagString(flags, 'memo'),
       });
@@ -161,6 +163,19 @@ export const runCli = async (argv: string[]): Promise<number> => {
       });
       return 0;
     }
+    case 'cancel': {
+      const [offerId] = positionals;
+      if (!offerId) throw new Error('Usage: xln cancel <orderId>. `xln orders` shows the ids.');
+      await runWallet(flags, { op: 'cancel-order', offerId });
+      return 0;
+    }
+    case 'dispute': {
+      const disputeOp = parseDisputeOp(positionals[0] || '');
+      const counterpartyId = positionals[1] || flagString(flags, 'counterparty');
+      if (!counterpartyId) throw new Error('Usage: xln dispute show|start|finish <entityId>');
+      await runWallet(flags, { op: 'dispute', disputeOp, counterpartyId, confirmed: flagBool(flags, 'yes') });
+      return 0;
+    }
     case 'batch':
       await runWallet(flags, { op: 'batch', batchOp: parseBatchOp(positionals[0] || 'show') });
       return 0;
@@ -184,6 +199,8 @@ export const runCli = async (argv: string[]): Promise<number> => {
         term: flagString(flags, 'term'),
         rate: flagString(flags, 'rate'),
         loanId: flagString(flags, 'loan'),
+        savingsId: flagString(flags, 'savings'),
+        confirmed: flagBool(flags, 'yes'),
       });
       return 0;
     }

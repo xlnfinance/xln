@@ -5,7 +5,8 @@ import { formatHistory } from './history';
 import { parseAmount } from '../presentation/tokens';
 import { formatHubList, listDiscoverableHubs, openHubAccount } from './open-account';
 import { buildReceiveInvoice, parseDeliveryMode, sendPayment } from './pay';
-import { placeSwap } from './swap';
+import { cancelOrder, formatOrders, placeSwap } from './swap';
+import { executeDispute } from './dispute';
 import { executeBatch, formatBatch } from './batch';
 import { executeMove } from './move';
 import { executeLending, readLendingState } from './lending';
@@ -64,6 +65,12 @@ export const runOperation = async (session: CliSession, op: WalletOperation, col
         counterpartyId: op.counterpartyId,
         to: op.to,
       }));
+    case 'orders':
+      return { text: formatOrders(session) };
+    case 'cancel-order':
+      return committed(`Asked the hub to withdraw order ${op.offerId}. \`xln orders\` shows it until the hub did.`, await cancelOrder(session, op.offerId));
+    case 'dispute':
+      return { text: await executeDispute(session, op.disputeOp, op.counterpartyId, op.confirmed === true) };
     case 'batch':
       return { text: op.batchOp === 'show' ? formatBatch(session) : await executeBatch(session, op.batchOp) };
     case 'lend':
@@ -75,6 +82,8 @@ export const runOperation = async (session: CliSession, op: WalletOperation, col
         term: op.term,
         rate: op.rate,
         loanId: op.loanId,
+        savingsId: op.savingsId,
+        confirmed: op.confirmed,
       }));
     case 'lend-state':
       return { text: JSON.stringify(await readLendingState(session, op.hubEntityId, op.tokenId), null, 2) };

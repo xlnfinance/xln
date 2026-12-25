@@ -45,10 +45,15 @@ const EXTERNAL_RUNTIME_CONSUMERS: Readonly<Record<string, readonly ExternalRunti
     consumer: 'ui/src/runtime/financial/lending.ts',
     specifier: '@xln/core/node/api/lending/wallet',
     downstream: { consumer: 'ui/src/runtime/financial/lending-submit.ts', specifier: './lending' },
-  }, {
-    consumer: 'ui/src/runtime/financial/lending.ts',
-    specifier: '@xln/core/node/api/lending/wallet',
-    downstream: { consumer: 'ui/src/components/LendingClose.tsx', specifier: '../runtime/financial/lending' },
+  }],
+  'core/node/api/disputes/reading.ts': [{
+    consumer: 'ui/src/components/rcpan/recovery.ts',
+    specifier: '@xln/core/node/api/disputes/reading',
+  }],
+  'core/node/api/disputes/wallet.ts': [{
+    consumer: 'ui/src/runtime/financial/manage.ts',
+    specifier: '@xln/core/node/api/disputes/wallet',
+    downstream: { consumer: 'ui/src/runtime/views.ts', specifier: './financial/manage' },
   }],
   'core/books/lend/requests.ts': [{
     consumer: 'ui/src/components/BankRequests.tsx',

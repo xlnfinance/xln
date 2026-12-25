@@ -1,5 +1,5 @@
 import { readChainBeforePaying } from '../../../core/jurisdiction/adapter/operations/backlog-drain';
-import { buildPaymentRuntimeInput } from '../../../core/node/api/payments/command';
+import { buildPaymentRuntimeInput, paymentMode } from '../../../core/node/api/payments/command';
 import type { CliSession } from '../session';
 import { submitQueued } from '../session';
 import { findAccount } from '../accounts';
@@ -9,7 +9,8 @@ import { quoteHtlcPaymentRoute } from '../../../core/runtime.ts';
 const DELIVERY_MODES = ['direct', 'trusted', 'instant', 'async'] as const;
 export type DeliveryMode = (typeof DELIVERY_MODES)[number];
 
-export const parseDeliveryMode = (value: string): DeliveryMode => {
+export const parseDeliveryMode = (value?: string): DeliveryMode => {
+  if (value === undefined) return paymentMode(null);
   const mode = DELIVERY_MODES.find(known => known === value);
   if (!mode) throw new Error(`Unknown payment mode: ${value}. Use ${DELIVERY_MODES.join('|')}`);
   return mode;

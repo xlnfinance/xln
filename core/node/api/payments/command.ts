@@ -21,6 +21,10 @@ export type PaymentRouteCommandTarget = Pick<
   'path' | 'totalFee' | 'senderAmount' | 'recipientAmount'
 >;
 
+/** What a wallet uses when the person named no way of delivery: the receiver can prove the payment at once. */
+export const paymentMode = (value: string | null): PaymentDeliveryMode =>
+  value === 'direct' || value === 'async' || value === 'trusted' ? value : 'instant';
+
 export const buildPaymentRuntimeInput = (input: Readonly<{
   entityId: string;
   signerId: string;

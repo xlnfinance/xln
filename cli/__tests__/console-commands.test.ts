@@ -16,11 +16,14 @@ import { formatAccountsPanel } from '../lib/accounts';
 import { callDaemon } from '../lib/daemon/client';
 import { startDaemonServer } from '../lib/daemon/server';
 import type { WalletOperation } from '../lib/daemon/protocol';
+import { decodeUint768 } from '../../core/protocol/crypto/abi-money';
 import type { CliSession } from '../lib/session';
 
 const LIMIT = 60_000;
+const clock = Date.now;
 let stand: EvilStand;
 let session: CliSession;
+let hubIsGone = false;
 
 beforeEach(async () => {
   stand = await openEvilStand();
@@ -45,6 +48,8 @@ beforeEach(async () => {
 }, LIMIT);
 
 afterEach(async () => {
+  Date.now = clock;
+  hubIsGone = false;
   await stopRuntimeLoopAndWait(stand.person.env, 5_000);
   await stand.close();
 }, LIMIT);
@@ -54,7 +59,7 @@ const until = (label: string, ready: () => boolean | Promise<boolean>): Promise<
   stand.until(label, async () => {
     await stand.person.adapter.pollNow?.();
     return ready();
-  }, [stand.hub, stand.other], 2_000);
+  }, hubIsGone ? [stand.other] : [stand.hub, stand.other], 2_000);
 
 const run = async (op: WalletOperation): Promise<string> => {
   const command = runOperation(session, op);
@@ -79,6 +84,60 @@ test('swap places the order that the Hub then fills', async () => {
   await offer(other, 'takes-it', [WETH, milliWeth(20)], [USDC, usdc(50)]);
   await until('the fill', () => agrees(person) && money(person, WETH).total === milliWeth(20));
   expect(money(person, USDC).total).toBe(usdc(50));
+}, LIMIT);
+
+test('cancel asks the Hub to withdraw an order, and orders shows what is open', async () => {
+  const { hub, person, account, agrees, money } = stand;
+  expect(await run({ op: 'orders' })).toBe('You have no open orders.');
+  await run({ op: 'swap', hubEntityId: hub.id, giveTokenId: USDC, wantTokenId: WETH, giveAmountText: '50', wantAmountText: '0.02' });
+  await until('the order rests', () => agrees(person) && account(hub, person).state.swapOffers.size === 1);
+  const [offer] = account(person, hub).state.swapOffers.values();
+  expect(await run({ op: 'orders' })).toBe(`${offer!.offerId}  give 50.0 USDC for 0.02 WETH  hub ${hub.id}`);
+  await expect(run({ op: 'cancel-order', offerId: 'nobody' })).rejects.toThrow('You have no open order nobody');
+  await run({ op: 'cancel-order', offerId: offer!.offerId });
+  await until('the order is withdrawn', () => agrees(person) && account(person, hub).state.swapOffers.size === 0 && account(hub, person).state.swapOffers.size === 0);
+  expect(await run({ op: 'orders' })).toBe('You have no open orders.');
+  expect(money().total).toBe(usdc(100));
+}, LIMIT);
+
+test('dispute says first what comes back from where, and the contract then pays exactly that', async () => {
+  const { hub, person, other, account, reserve, passTime, act, payFromHub, agrees, money } = stand;
+  // The Hub owes 130: 100 in collateral. Of the other 30 its Reserve can pay only 20.
+  const height = account(person, hub).currentHeight;
+  trustHub(USDC, usdc(500));
+  await until('credit', () => agrees(person) && account(person, hub).currentHeight > height);
+  await payFromHub(person, usdc(30));
+  await until('the money', () => agrees(person) && money().total === usdc(130));
+  await act(hub, { type: 'r2r', data: { toEntityId: other.id, tokenId: USDC, amount: await reserve(hub) - usdc(20) } }, { type: 'j_broadcast', data: {} });
+  await until('the Reserve of the Hub', async () => (await reserve(hub)) === usdc(20));
+
+  const dispute = { op: 'dispute', counterpartyId: hub.id } as const;
+  const shown = await run({ ...dispute, disputeOp: 'show' });
+  for (const part of ['There is no dispute.', 'From collateral to your Reserve: 100.0 USDC', 'the Reserve of the other side to yours: 20.0 USDC', 'May stay a debt to you: 10.0 USDC']) {
+    expect(shown).toContain(part);
+  }
+  expect(await run({ ...dispute, disputeOp: 'start' })).toContain('Nothing is frozen yet');
+  expect(account(person, hub).status).toBe('active');
+  await expect(run({ ...dispute, disputeOp: 'finish' })).rejects.toThrow('There is no dispute.');
+
+  expect(await run({ ...dispute, disputeOp: 'start', confirmed: true })).toContain('May stay a debt to you: 10.0 USDC');
+  await until('the dispute is in the batch', async () => (await run({ op: 'batch', batchOp: 'show' })).includes(`Start a dispute with ${hub.id}`));
+  expect(account(person, hub).activeDispute?.observedOnChain ?? false).toBe(false);
+  await run({ op: 'batch', batchOp: 'sign' });
+  await until('the dispute is on the chain', () => account(person, hub).activeDispute?.observedOnChain === true);
+  await expect(run({ ...dispute, disputeOp: 'finish' })).rejects.toThrow('It can be answered until');
+
+  hubIsGone = true;
+  // The wallet works on the clock of the computer, so that clock passes the window together with the chain.
+  const over = account(person, hub).activeDispute!.disputeTimeout + 1;
+  const passed = over * 1_000 - clock();
+  Date.now = () => clock() + passed;
+  await passTime(over, [person, other]);
+  await until('the end is accepted', () => account(person, hub).activeDispute?.finalizeQueued === true || !account(person, hub).activeDispute);
+  expect(await run({ ...dispute, disputeOp: 'finish' })).toMatch(/by itself|is sent|closed for good/);
+  await until('the contract paid', async () => (await reserve(person)) === usdc(120));
+  expect(decodeUint768(await hub.adapter.depository.debtOutstanding(hub.id, USDC))).toBe(usdc(10));
+  await until('the wallet knows', async () => (await run({ ...dispute, disputeOp: 'show' })).includes('closed for good'));
 }, LIMIT);
 
 test('a token listed after genesis is counted by the network list, not by the built-in one', async () => {
@@ -172,6 +231,14 @@ test('lend saves, borrows and repays on the terms of the bank', async () => {
 
     await run({ ...lend, lendOp: 'repay' });
     await settled('the repayment', now => now.loans.every(row => row.status === 'repaid'));
+
+    const before = stand.money(person).total;
+    await expect(run({ ...lend, lendOp: 'close' })).rejects.toThrow('you lose 0.4 USDC of interest');
+    expect((await state()).savings[0]).toMatchObject({ status: 'open' });
+    await run({ ...lend, lendOp: 'close', confirmed: true });
+    await settled('the savings are back', now => now.savings.every(row => row.status === 'closed'));
+    expect(stand.money(person).total - before).toBe(usdc(40));
+    await expect(run({ ...lend, lendOp: 'close', confirmed: true })).rejects.toThrow('no open savings');
   } finally {
     await bank.stop(true);
   }
@@ -193,7 +260,8 @@ test('pay, history and status through the daemon do the same as in the console',
   try {
     const pay = { op: 'pay', tokenId: USDC, amountText: '3.5' } as const;
     expect(await ask({ ...pay, to: hub.id, mode: 'direct' })).toMatchObject({ ok: true, result: { status: 'queued' } });
-    expect(await ask({ ...pay, to: other.id, mode: 'instant', hub: hub.id })).toMatchObject({ ok: true });
+    // Without a mode it pays as the web wallet does, also to somebody who is no direct partner.
+    expect(await ask({ ...pay, to: other.id })).toMatchObject({ ok: true });
     await until('both payments', () => agrees(person) && money(person).total === usdc(93) && money(other).total === usdc(3) + 500_000n);
 
     expect(await ask({ ...pay, to: hub.id, mode: 'someday' })).toMatchObject({ ok: false, error: expect.stringContaining('Unknown payment mode') });

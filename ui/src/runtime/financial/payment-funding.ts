@@ -1,3 +1,4 @@
+import { paymentMode } from '@xln/core/node/api/payments/command';
 import type { PaymentDeliveryMode } from '@xln/core/node/api/public/runtime-module';
 
 /** Navigation state only: this request never authorizes a payment or a Move. */
@@ -17,8 +18,7 @@ export type PaymentFunding = Readonly<{
 }>;
 
 const entityId = (value: string | null): value is string => /^0x[0-9a-f]{64}$/.test(value ?? '');
-export const paymentMode = (value: string | null): PaymentDeliveryMode =>
-	value === 'direct' || value === 'async' || value === 'trusted' ? value : 'instant';
+export { paymentMode };
 
 export function paymentReviewHref(draft: PaymentDraft): string {
 	const params = new URLSearchParams({

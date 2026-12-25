@@ -1,7 +1,7 @@
 import { LENDING_TERM_MS } from '../../../core/books/lend/state';
 import {
-  bankOfferFor, bpsFromPercent, buildLendingBorrowTx, buildLendingOfferTx, buildLendingRepayTx, decodeLendingState,
-  isLendingLoanRepayable, percentOf, type LendingState,
+  bankOfferFor, bpsFromPercent, buildLendingBorrowTx, buildLendingCloseTx, buildLendingOfferTx, buildLendingRepayTx, decodeLendingState,
+  earlyCloseLoss, isLendingLoanRepayable, percentOf, type LendingState,
 } from '../../../core/node/api/lending/wallet';
 import type { EntityTx } from '../../../core/types/entity-tx';
 import type { LendingTermId } from '../../../core/types/finance/lending';
@@ -11,7 +11,7 @@ import type { CliSession } from '../session';
 import { submitAndWait } from '../session';
 import { formatAmount, parseAmount } from '../presentation/tokens';
 
-const LENDING_OPS = ['offer', 'borrow', 'repay'] as const;
+const LENDING_OPS = ['offer', 'borrow', 'repay', 'close'] as const;
 export type LendingOp = (typeof LENDING_OPS)[number];
 
 export const parseLendingOp = (value: string): LendingOp => {
@@ -32,6 +32,8 @@ type LendingRequest = {
   /** In percent: the lowest that a saver takes, the highest that a borrower pays. */
   rate?: string | undefined;
   loanId?: string | undefined;
+  savingsId?: string | undefined;
+  confirmed?: boolean | undefined;
 };
 
 type BankDomain = { chainId: number; depositoryAddress: string };
@@ -72,15 +74,32 @@ const repaymentTx = (session: CliSession, args: LendingRequest, amount: bigint |
   return buildLendingRepayTx(loan, session.entityId.toLowerCase(), amount);
 };
 
+/** An early end costs the interest, so the person hears the amount before anything is signed. */
+const closingTx = (session: CliSession, args: LendingRequest, bank: LendingState): EntityTx => {
+  const open = bank.savings.filter(row => row.status === 'open' && row.tokenId === args.tokenId &&
+    row.lenderEntityId.toLowerCase() === session.entityId.toLowerCase());
+  const savings = args.savingsId ? open.find(row => row.positionId === args.savingsId) : open.length === 1 ? open[0] : undefined;
+  if (!savings) {
+    throw new Error(open.length === 0 ? 'You have no open savings of this token here.' : `Name the savings: ${open.map(row =>
+      `--savings ${row.positionId} (${formatAmount(session, row.closeAmount, row.tokenId)})`).join(', ')}`);
+  }
+  const early = earlyCloseLoss(savings, Date.now());
+  if (early && early.interest > 0n && !args.confirmed) {
+    throw new Error(`The term ends on ${new Date(early.endsAt).toISOString()}. If you close now, you lose ${
+      formatAmount(session, early.interest, savings.tokenId)} of interest and get your own money back. Nothing is sent. To close anyway, add --yes.`);
+  }
+  return buildLendingCloseTx(savings);
+};
+
 export const executeLending = async (session: CliSession, input: LendingRequest): Promise<number> => {
   const args = { ...input, hubEntityId: input.hubEntityId.toLowerCase() };
   const account = findAccount(session.env, session.entityId, args.hubEntityId);
   if (!account) throw new Error(`No account with hub ${args.hubEntityId}. Open it first.`);
-  if (!args.amountText && args.op !== 'repay') throw new Error(`lend ${args.op} requires --amount`);
+  if (!args.amountText && (args.op === 'offer' || args.op === 'borrow')) throw new Error(`lend ${args.op} requires --amount`);
   const amount = args.amountText ? parseAmount(session, args.amountText, args.tokenId) : undefined;
   if (amount !== undefined && amount <= 0n) throw new Error('Lending amount must be positive');
   const bank = decodeLendingState(await readLendingState(session, args.hubEntityId, args.tokenId), args);
-  const tx = args.op === 'repay' || amount === undefined
+  const tx = args.op === 'close' ? closingTx(session, args, bank) : args.op === 'repay' || amount === undefined
     ? repaymentTx(session, args, amount, bank)
     : savingOrLoanTx(args, amount, bank, account.state.domain, Date.now());
   return submitAndWait(session.env, {

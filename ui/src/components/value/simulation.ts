@@ -1,34 +1,9 @@
-import type { DisputeTokenFinalization } from '@xln/core/protocol/dispute/finalization';
+import type { Lane } from '@xln/core/node/api/disputes/reading';
 import { length } from './scale';
+export { laneOf, type Lane } from '@xln/core/node/api/disputes/reading';
 
 /** Collateral, then the Reserve of the debtor, then the debt. */
 export const STEPS = 3;
-
-/** One token of a settled dispute as one side sees it. */
-export type Lane = Readonly<{
-  /** Collateral for each side. */
-  mine: bigint;
-  theirs: bigint;
-  /** The claim beyond collateral, and who has to pay it. `short` is `paid` plus `debt`. */
-  weOwe: boolean;
-  short: bigint;
-  paid: bigint;
-  debt: bigint;
-}>;
-
-export function laneOf(result: DisputeTokenFinalization, isLeft: boolean): Lane {
-  const { collateralAllocation: split, shortfall, reservePaid, newDebt } = result;
-  const leftOwes = shortfall.leftToRight > 0n;
-  const way = leftOwes ? 'leftToRight' : 'rightToLeft';
-  return {
-    mine: isLeft ? split.left : split.right,
-    theirs: isLeft ? split.right : split.left,
-    weOwe: shortfall[way] > 0n && leftOwes === isLeft,
-    short: shortfall[way],
-    paid: reservePaid[way],
-    debt: newDebt[way],
-  };
-}
 
 const STILL = 1_000_000;
 /** How far step `index` has come at this time: 0 before it, 1 after it, with a soft start and end. */
