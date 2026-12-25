@@ -276,6 +276,27 @@ the printed entry into the configuration of a hub or into the wallet's form for 
 `bun run jurisdiction:proof` runs this whole life with a new name: it imports the printed entry, opens
 an Account, pays with money locked on the network, adds a fifth authority and stops everything.
 
+## Use a chain you already have
+
+Besu is only for a new network of our kind. Any EVM network with an RPC can be a jurisdiction as it is.
+One command deploys the contracts, checks their code on the chain and prints the configuration entry:
+
+```sh
+bun run jurisdiction:deploy mychain --rpc https://rpc.example --usdt 0x...   # the USDT of that chain
+bun run jurisdiction:deploy trial --rpc http://127.0.0.1:8545 --usdt test --block-seconds 1
+```
+
+It asks for the private key that pays, shows the chain, the address and its balance, and deploys only
+after you type the chain id. `DEPLOYER_PRIVATE_KEY` can hold the key instead. That address becomes the
+Foundation of this jurisdiction, so keep its key. The chain must quote EIP-1559 fees.
+
+The entry is saved in `~/.xln/deployed/<name>/jurisdictions.json`, or under `$XLN_HOME`. Start a hub with
+`XLN_JURISDICTIONS_PATH` set to that file. The entry contains the RPC address: use one without a private
+access key in it. The React wallet does the same on the form "Put the xln contracts on a network".
+
+On such a chain xln trusts the RPC for the blocks. The signature check of the authorities exists only
+for networks of our kind.
+
 ## Reproduce on a dedicated test host
 
 Use the repository root with installed dependencies, Bun 1.4.3, JDK 21 and the shared stand free.
