@@ -48,10 +48,38 @@ export function configurePublicEdge(source: string): string {
   }).join('');
 }
 
+/**
+ * Pages keep their address between releases, so a browser must revalidate HTML instead of showing a stale copy
+ * after a rollout. Nested static asset locations keep their own immutable long-lived caching untouched.
+ */
+export function configurePageCacheHeaders(source: string): string {
+  const application = '    server_name xln.finance app.xln.finance;';
+  if (source.split(application).length !== 2) throw new Error('NGINX_WALLET_CANONICAL_SITE_REQUIRED');
+  const start = source.indexOf(application);
+  const next = source.indexOf('\nserver {', start);
+  const end = next === -1 ? source.length : next;
+  const site = source.slice(start, end);
+  const marker = '    location / {\n        root /root/xln/frontend/build;\n        try_files $uri $uri/ /index.html;\n';
+  const locStart = site.indexOf(marker);
+  if (locStart === -1) return source;
+  const bodyStart = locStart + marker.length;
+  const rest = site.slice(bodyStart);
+  const nestedIdx = rest.search(/\n\s+(?:location\b|\})/);
+  const ownBody = nestedIdx === -1 ? rest : rest.slice(0, nestedIdx);
+  if (/^\s*expires\s+-1\s*;/m.test(ownBody)) return source;
+  const rule =
+    '        # Pages keep their address between releases: a browser asks again before it shows its copy.\n' +
+    '        expires -1;\n';
+  const updatedSite = site.slice(0, bodyStart) + rule + rest;
+  return source.slice(0, start) + updatedSite + source.slice(end);
+}
+
 if (import.meta.main) {
   const path = process.argv[2];
   if (!path) throw new Error('NGINX_WALLET_SITE_PATH_REQUIRED');
   const source = readFileSync(path, 'utf8');
-  const configured = configurePublicEdge(configureWalletNginx(source, join(import.meta.dir, 'nginx-wallet.conf')));
+  const configured = configurePageCacheHeaders(
+    configurePublicEdge(configureWalletNginx(source, join(import.meta.dir, 'nginx-wallet.conf'))),
+  );
   if (configured !== source) writeFileSync(path, configured);
 }

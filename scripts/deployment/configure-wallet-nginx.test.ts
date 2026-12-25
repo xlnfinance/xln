@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { configurePublicEdge, configureWalletNginx } from './configure-wallet-nginx';
+import { configurePageCacheHeaders, configurePublicEdge, configureWalletNginx } from './configure-wallet-nginx';
 
 const fragment = '/root/xln/scripts/deployment/nginx-wallet.conf';
 const site = `server {
@@ -107,4 +107,32 @@ test('the application, custody and the redirect of port 80 take the edge limits 
     site + other.replace('{\n', `{\n${side}`),
   ]) expect(() => configurePublicEdge(wrong)).toThrow('NGINX_EDGE_WRONG_OWNER');
   expect(() => configurePublicEdge(site + site)).toThrow('NGINX_EDGE_CANONICAL_SITE_REQUIRED');
+});
+
+test('adds expires -1 to xln.finance static pages once without touching nested immutable asset caching', () => {
+  const staticSite = site.replace(
+    '    location /relay { proxy_pass http://127.0.0.1:8080; }',
+    `    location /relay { proxy_pass http://127.0.0.1:8080; }
+    location / {
+        root /root/xln/frontend/build;
+        try_files $uri $uri/ /index.html;
+        add_header Content-Security-Policy "frame-ancestors 'self'" always;
+
+        location ~* \\.(js|css|png|jpg|jpeg|gif|ico|svg)$ {
+            expires 1y;
+            add_header Cache-Control "public, immutable";
+        }
+    }`,
+  );
+  const rule =
+    '        # Pages keep their address between releases: a browser asks again before it shows its copy.\n' +
+    '        expires -1;\n';
+  const configured = configurePageCacheHeaders(staticSite);
+  expect(configured.replace(rule, '')).toBe(staticSite);
+  expect(configured.split('expires -1;')).toHaveLength(2);
+  expect(configured).toContain('expires 1y;');
+  expect(configurePageCacheHeaders(configured)).toBe(configured);
+  expect(configurePageCacheHeaders(site)).toBe(site);
+  expect(publicEdgeOfRelease2(configurePublicEdge(configured))).toBe(configurePublicEdge(configured));
+  expect(() => configurePageCacheHeaders(staticSite + staticSite)).toThrow('NGINX_WALLET_CANONICAL_SITE_REQUIRED');
 });
