@@ -1592,6 +1592,7 @@ mod settlement_rejection_tests {
         for fixture in [
             include_str!("../../../../fixtures/cross-j-opening/j-range-v1.json"),
             include_str!("../../../../fixtures/cross-j-opening/peer-inputs-v1.json"),
+            include_str!("../../../../fixtures/cross-j-opening/disputes-v1.json"),
         ] {
             let fixture: Value = serde_json::from_str(fixture).unwrap();
             for case in fixture["cases"].as_array().unwrap() {

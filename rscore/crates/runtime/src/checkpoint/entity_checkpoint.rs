@@ -167,7 +167,10 @@ fn string(value: &Value, path: &str) -> Result<String, EntityCheckpointError> {
         .ok_or_else(|| invalid(format!("STRING:{path}")))
 }
 
-fn hook_kind(value: &Value, path: &str) -> Result<ScheduledHookKind, EntityCheckpointError> {
+pub(crate) fn hook_kind(
+    value: &Value,
+    path: &str,
+) -> Result<ScheduledHookKind, EntityCheckpointError> {
     let hook = object(value, path)?;
     let kind = field(value, "type", path)?
         .as_str()

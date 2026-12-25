@@ -3,7 +3,7 @@ import { join } from 'node:path';
 
 import { safeStringify } from '../../../core/protocol/serialization';
 import { encodeBuffer } from '../../../core/node/storage/codec/codec';
-import { executeJRangeVector, executePeerInputVector } from './j-range';
+import { executeDisputeVector, executeJRangeVector, executePeerInputVector } from './j-range';
 import { executeCrossJContestedOpeningVector, executeCrossJOpeningLifecycleVector } from './lifecycle';
 
 const target = join(import.meta.dir, 'lifecycle-v1.json');
@@ -18,6 +18,10 @@ process.stdout.write(`${contestedTarget}\n`);
 const jRangeTarget = join(import.meta.dir, 'j-range-v1.json');
 await writeFile(jRangeTarget, `${safeStringify(await executeJRangeVector(), 2)}\n`, 'utf8');
 process.stdout.write(`${jRangeTarget}\n`);
+
+const disputeTarget = join(import.meta.dir, 'disputes-v1.json');
+await writeFile(disputeTarget, `${safeStringify(await executeDisputeVector(), 2)}\n`, 'utf8');
+process.stdout.write(`${disputeTarget}\n`);
 
 const peerInputTarget = join(import.meta.dir, 'peer-inputs-v1.json');
 await writeFile(peerInputTarget, `${safeStringify(await executePeerInputVector(), 2)}\n`, 'utf8');

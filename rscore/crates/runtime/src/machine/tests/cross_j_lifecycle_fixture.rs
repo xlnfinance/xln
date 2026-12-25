@@ -331,6 +331,17 @@ fn single_entity_runtime(
         state.cross_jurisdiction_authorizations =
             Some(collection(&entity["crossJurisdictionAuthorizations"]));
     }
+    for hook in entity["hooks"].as_array().into_iter().flatten() {
+        xln_rscore_entity_kernel::schedule_hook(
+            state.crontab.as_mut().expect("crontab"),
+            xln_rscore_entity_kernel::ScheduledHook {
+                id: text(hook, "id").to_string(),
+                trigger_at: hook["triggerAt"].as_u64().expect("trigger"),
+                kind: crate::entity_checkpoint::hook_kind(hook, "hook").expect("hook kind"),
+            },
+        )
+        .expect("hook");
+    }
     if let Some(finality) = entity.get("jHistoryFinality") {
         state.last_finalized_j_height = finality["finalizedThroughHeight"]
             .as_u64()

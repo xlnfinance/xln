@@ -17,7 +17,7 @@ import { admitAtomicCrossJAccountInputs, applyRuntimeInput } from '../../../core
 import { selectPotentialCrossJAccountInputPairs } from '../../../core/runtime/delivery/topology/entity-routing';
 import { createProposeAccountsNowInputs } from '../../../core/runtime/mempool/propose-accounts-now';
 import { collectReplicaMempoolWakeInputs } from '../../../core/runtime/mempool/work';
-import { isTriggerOnlyOutput } from '../../../core/runtime/delivery/pending';
+import { isTriggerOnlyOutput, pruneSettledOutputs } from '../../../core/runtime/delivery/pending';
 import { buildLocalEntityProfile } from '../../../core/runtime/envelope/gossip/profile';
 import { clearRuntimeFrameEvents, readRuntimeFrameEvents } from '../../../core/runtime/observability/env-events';
 import { beginRuntimeParityEvidence, finishRuntimeParityEvidence } from '../../../core/runtime/observability/parity-evidence';
@@ -33,6 +33,9 @@ import { getTestAccountForWrite, makeAccount, openWritableEntityAccounts } from 
 import { advanceEntityCommandNonce, prepareLocallyAuthoredEntityTxs } from '../../../core/entity/command';
 import { buildCollectiveEntityProposalTx } from '../../../core/entity/auth/authorization';
 import { initCrontab } from '../../../core/entity/scheduler';
+import { scheduleHook } from '../../../core/entity/scheduler/hook-state';
+import { buildAccountProofBody } from '../../../core/protocol/dispute/proof-builder';
+import { requireAccountClauseEvaluatorAddress } from '../../../core/account/consensus/helpers';
 import type { EntityState } from '../../../core/entity/types';
 import type { EntityTx } from '../../../core/types/entity-tx';
 import type { JurisdictionEvent } from '../../../core/types/jurisdiction-events';
@@ -42,8 +45,8 @@ import { LAYER_NAMES, sealFor, signAgain } from './sealed';
 import { bindOutputsForWal, buildFixtureRuntimes, materializeInput, RIGHT_HUB_SEED, SEED, TIMESTAMP, withSourceFrame, type FixtureRuntime } from './lifecycle';
 
 type Hub = 'source' | 'target';
-/** What one watcher saw: nothing above the certified base, a header, or in it an event, the secret of `userPay` or the first signed batch. */
-type Scan = 'base' | 'header' | 'event' | 'reveal' | 'mined';
+/** What one watcher saw: nothing above the certified base, a header, or in it an event, the secret of `userPay`, the first signed batch or the dispute of the first user. */
+type Scan = 'base' | 'header' | 'event' | 'reveal' | 'mined' | 'started';
 /** The target Hub gives `credit`; the source Hub does the rest, or its user replies to the last frame or approves. */
 export type Work = 'open' | 'credit' | 'wake' | 'sourceCredit' | 'propose' | 'approve' | 'approveAndCredit' | 'reply' | 'userApprove' | 'userCredit' | 'userPay' | 'userPayThrough' | 'dispute'
   | 'openBook' | 'userOffer' | 'proposeAndSubmit' | 'userApproveAndCancel'
@@ -53,7 +56,7 @@ export type Work = 'open' | 'credit' | 'wake' | 'sourceCredit' | 'propose' | 'ap
   | 'loseReply' | 'userCreditAlone' | 'userResend' | 'replyWithForged' | 'oldFrames' | 'impossibleLocks' | 'copiedHashlock' | 'badApprove'
   | 'strangers' | 'oldAck' | 'futureAck' | 'wrongAckHeight' | 'openStranger' | 'copiedAck' | 'sealedLocks' | 'signedBadRoot' | 'copiedSeal' | `pay with ${string}`
   | 'forgedSavings' | 'forgedLock' | 'contradictoryLocks' | 'forgedLockAndPayment' | 'forgedNine' | 'forgedBurst' | 'forgedCancelAndPayment' | 'forgedRivals' | 'forgedLater' | 'badPaymentAndCredit'
-  | 'userApproveBelow' | 'userApproveAbove' | `pays ${number}%` | 'proposesToPay' | 'paysBesideBroken' | 'otherDevice' | 'otherDeviceTwoAhead' | 'paysTargetUser' | 'disputeTargetUser' | 'locks' | 'order';
+  | 'userApproveBelow' | 'userApproveAbove' | `pays ${number}%` | 'proposesToPay' | 'paysBesideBroken' | 'otherDevice' | 'otherDeviceTwoAhead' | 'paysTargetUser' | 'disputeTargetUser' | 'locks' | 'order' | 'refusedPay' | 'refusedPayTarget' | 'targetUserCredit';
 /** `later`: how many ms after the frame before it. */
 type Frame = Readonly<{ scans?: Partial<Record<Hub, Scan>>; later?: number; work: readonly Work[] }>;
 export type Case = Readonly<{
@@ -70,6 +73,8 @@ export type Case = Readonly<{
   strangerTarget?: true;
   /** Two orders, and every Account has room for both. */
   twoOrders?: true;
+  /** Peers of the source Hub that renewed no signature: their deadlines fall 4,000 ms after the start, one ms apart, in this order. */
+  refresh?: readonly ('user' | 'targetUser' | 'stranger')[];
   /** The source Hub is RIGHT in its Account: a frame of its user beats its own frame of the same height. */
   rightHub?: true;
   frames: readonly Frame[];
@@ -235,6 +240,68 @@ const OWN_WORK: readonly Case[] = [
   { name: 'an approval waits for a proposal in flight', frames: [{ work: ['propose'] }, { work: ['reply'] }, { work: ['sourceCredit'] }, { work: ['approve'] }, { work: ['reply'] }] },
 ];
 
+const signedPage = [{ work: ['sourceCredit'] }, { work: ['reply'] }] as const;
+const oneMsLater = { work: ['wake'], later: 1 } as const;
+/** The target user holds a signed page of its Account at the source Hub, so that Account can be disputed. */
+const signedPageOfRecipient = [{ work: ['paysTargetUser'] }, { work: ['targetReply'] }] as const;
+
+/** A dispute that the Hub starts itself is asked for once. Nothing beside it may take it down. */
+const OWN_DISPUTES: readonly Case[] = [
+  ...([
+    ['alone', ['user'], []],
+    ['beside a refused payment', ['user'], ['refusedPay']],
+    ['beside one of an Account without a signed page', ['user', 'targetUser'], [], 'open'],
+    ['behind one of an Account without a signed page', ['targetUser', 'user'], [], 'open'],
+    ['behind one of an Account without a signed page and beside a refused payment', ['targetUser', 'user'], ['refusedPay'], 'open'],
+    ['beside one of an Account in dispute', ['user', 'targetUser'], [], 'closed'],
+    ['behind one of an Account in dispute', ['targetUser', 'user'], [], 'closed'],
+    ['beside one of an Account that is gone', ['user', 'stranger'], []],
+    ['behind one of an Account that is gone', ['stranger', 'user'], []],
+  ] as const).map(([where, refresh, work, throughSource]): Case => ({
+    name: `a deadline starts its dispute ${where}`, refresh, ...(throughSource ? { throughSource } : {}), frames: [...signedPage, { later: 5_000, work }, oneMsLater],
+  })),
+  { name: 'a deadline starts its dispute before a refused payment', refresh: ['user'], frames: [...signedPage, { later: 5_000, work: [] }, { work: ['refusedPay'] }, oneMsLater] },
+  { name: 'two deadlines start both disputes', refresh: ['user', 'targetUser'], throughSource: 'open', frames: [...signedPage, ...signedPageOfRecipient, { later: 5_000, work: [] }, oneMsLater] },
+  ...([undefined, true] as const).flatMap(certified => (['credit', 'refusedPayTarget', 'refusedPay'] as const).flatMap((other): Case[] => {
+    const seen = certified ? { scans: { source: 'base', target: 'base' } } as const : {};
+    const opened = [{ ...seen, work: ['open'] }, { ...seen, work: ['pairReply'] }, { ...seen, work: ['pairReply'] }] as const;
+    const row = (when: string, frames: readonly Frame[]): Case => ({
+      name: `a dispute on chain starts the one of the other leg, ${other} ${when}${certified ? ', certified Hubs' : ''}`, ...(certified ? { certified } : {}), frames: [...opened, ...frames, oneMsLater],
+    });
+    const started = { source: 'started' } as const;
+    return [
+      row('one frame before', [{ work: [other] }, { scans: started, work: ['profile'] }]),
+      row('in front', [{ scans: started, work: [other, 'profile'] }]),
+      row('behind', [{ scans: started, work: ['profile', other] }]),
+    ];
+  })),
+];
+
+/** The Hub must not pay a lock that it gave back, and must not give back one that the next hop holds signed. */
+const LOCKS_BESIDE_DISPUTES: readonly Case[] = [
+  { name: 'a forward of the frame that then prepares the dispute of its next hop goes back', throughSource: 'open', frames: [...signedPageOfRecipient, { work: ['userPayThrough', 'disputeTargetUser'] }, { work: ['reply'] }, oneMsLater] },
+  { name: 'a lock behind the dispute of its next hop goes back', throughSource: 'open', frames: [...signedPageOfRecipient, { work: ['disputeTargetUser', 'userPayThrough'] }, { work: ['reply'] }, oneMsLater] },
+  { name: 'a lock beside the due dispute of its next hop goes back', throughSource: 'open', refresh: ['targetUser'], frames: [...signedPageOfRecipient, { later: 5_000, work: ['userPayThrough'] }, { work: ['reply'] }, oneMsLater] },
+  { name: 'a forward behind an unanswered frame goes back when a dispute follows', throughSource: 'open', frames: [
+    ...signedPageOfRecipient, { work: ['paysTargetUser'] }, { work: ['userPayThrough', 'disputeTargetUser'] }, { work: ['reply'] }, oneMsLater,
+  ] },
+  { name: 'an own lock in front of a dispute of its command fails', frames: [...signedPage, { work: ['locks', 'dispute'] }, oneMsLater] },
+  { name: 'an own lock behind a dispute of its command fails', frames: [...signedPage, { work: ['dispute', 'locks'] }, oneMsLater] },
+  { name: 'a sent forward stays with its payer when a dispute follows', throughSource: 'open', frames: [...signedPageOfRecipient, { work: ['userPayThrough'] }, { work: ['disputeTargetUser'] }, { work: ['reply'] }, oneMsLater] },
+  { name: 'a forward goes back when other work stands before the dispute', throughSource: 'open', frames: [...signedPageOfRecipient, { work: ['userPayThrough', 'profile', 'disputeTargetUser', 'profile'] }, { work: ['reply'] }, oneMsLater] },
+  { name: 'an own lock that was rolled back is in doubt, the new one beside it fails', rightHub: true, frames: [...signedPage, { work: ['locks'] }, { work: ['userPay', 'locks', 'dispute'] }, oneMsLater] },
+  { name: 'an own lock that was rolled back is in doubt when a dispute follows', rightHub: true, frames: [...signedPage, { work: ['locks'] }, { work: ['userPay', 'dispute'] }, oneMsLater] },
+  { name: 'a forward that was rolled back stays with its payer when a dispute follows', rightHub: true, throughSource: 'open', frames: [
+    ...signedPageOfRecipient, { work: ['userPayThrough'] }, { work: ['targetUserCredit', 'disputeTargetUser'] }, { work: ['reply'] }, oneMsLater,
+  ] },
+  { name: 'a forward that was rolled back and sent again stays with its payer', rightHub: true, throughSource: 'open', frames: [
+    ...signedPageOfRecipient, { work: ['userPayThrough'] }, { work: ['targetUserCredit'] }, { work: ['disputeTargetUser'] }, { work: ['reply'] }, oneMsLater,
+  ] },
+  { name: 'a forward beside a rolled back payment goes back, because it never left', rightHub: true, throughSource: 'open', frames: [
+    ...signedPageOfRecipient, { work: ['paysTargetUser'] }, { work: ['targetUserCredit', 'userPayThrough', 'disputeTargetUser'] }, { work: ['reply'] }, oneMsLater,
+  ] },
+];
+
 /** What a peer can send wrongly. */
 const PEER_INPUTS: readonly Case[] = [
   { name: 'a frame that its Hub refuses beforehand is dropped from an Account that froze earlier', frames: [
@@ -329,6 +396,12 @@ const shapeHubs = (row: Case) => (source: EntityState, target: EntityState): voi
       ...route, target: { ...route.target, counterpartyEntityId: word('stranger') },
     }));
   }
+  for (const [index, peer] of (row.refresh ?? []).entries()) {
+    const accountId = peer === 'stranger' ? word('stranger') : [...(peer === 'user' ? source : target).accounts.keys()][0]!;
+    scheduleHook(source.crontabState, {
+      id: `counterparty-board-refresh:${accountId}`, type: 'counterparty_board_hanko_refresh_deadline', triggerAt: TIMESTAMP + 4_000 + index, data: { accountId, boardEpoch: 1 },
+    });
+  }
   if (row.throughSource) {
     const recipient = [...target.accounts.keys()][0]!;
     const account = makeAccount(source.entityId, recipient, source.config.jurisdiction);
@@ -354,6 +427,18 @@ const shapeHubs = (row: Case) => (source: EntityState, target: EntityState): voi
 export const hubState = (hub: FixtureRuntime, entityId: string): EntityState =>
   [...hub.env.state.eReplicas.values()].find(replica => replica.entityId === entityId)!.state;
 
+const disputeStarted = (hub: FixtureRuntime, state: EntityState): Extract<JurisdictionEvent, { type: 'DisputeStarted' }>['data'] => {
+  const [peer, account] = [...state.accounts][0]!;
+  const proof = buildAccountProofBody(account, requireAccountClauseEvaluatorAddress(hub.env.state, account.state));
+  return {
+    sender: peer, counterentity: state.entityId, proposerIsLeft: peer < state.entityId, watchSeed: account.state.watchSeed,
+    nonce: String(account.counterpartyDisputeProofNonce ?? account.proofHeader.nextProofNonce),
+    proofbodyHash: proof.proofBodyHash, initialProofbody: proof.proofBodyStruct,
+    starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofbodyHash: `0x${'00'.repeat(32)}`,
+    disputeStartTimestamp: 1_700_000_000, leftResponseSeconds: 10, rightResponseSeconds: 10, disputeTimeout: 1_700_000_020,
+  };
+};
+
 const observe = (hub: FixtureRuntime, side: Hub, scan: Scan): RuntimeTx => {
   const [entityId, signerId] = side === 'source' ? [hub.sourceEntityId, hub.sourceSignerId] : [hub.targetEntityId, hub.targetSignerId];
   const state = hubState(hub, entityId);
@@ -367,6 +452,7 @@ const observe = (hub: FixtureRuntime, side: Hub, scan: Scan): RuntimeTx => {
       ? { type: 'SecretRevealed', data: { hashlock: hashHtlcSecret(PAYMENT_SECRET), revealer: entityId, secret: PAYMENT_SECRET } }
       : scan === 'mined'
       ? { type: 'HankoBatchProcessed', data: { entityId, batchHash: state.jBatchState!.supersededBatches![0]!.batchHash, nonce: 1 } }
+      : scan === 'started' ? { type: 'DisputeStarted', data: disputeStarted(hub, state) }
       : { type: 'ReserveUpdated', data: { entity: entityId, tokenId: 1, newBalance: '10' } }),
   }];
   return markLocalJAuthorityRuntimeTx({ type: 'observeJRange', data: {
@@ -470,6 +556,14 @@ const buildWork = (hub: FixtureRuntime, user: FixtureRuntime, targetUser: string
         .map(intent => buildPreparedCrossJurisdictionRoute(intent, { runtimeSeed: SEED, now: TIMESTAMP })))];
       case 'credit': return [{ entityId: hub.targetEntityId, signerId: hub.targetSignerId, entityTxs: [credit(targetUser)] }];
       case 'wake': return sourceHub();
+      case 'refusedPay': return sourceHub(sends(UNPAYABLE), credit(sourceUser));
+      case 'refusedPayTarget': return [{ entityId: hub.targetEntityId, signerId: hub.targetSignerId, entityTxs: [{ type: 'directPayment', data: {
+        targetEntityId: targetUser, tokenId: 1, amount: UNPAYABLE, route: [hub.targetEntityId, targetUser], deliveryMode: 'direct',
+      } }, credit(targetUser)] }];
+      case 'targetUserCredit': {
+        const { signerId } = [...user.env.state.eReplicas.values()].find(replica => replica.entityId === targetUser)!;
+        return fromUser([{ entityId: targetUser, signerId, entityTxs: [{ type: 'extendCredit', data: { counterpartyEntityId: hub.sourceEntityId, tokenId: 1, amount: 10n ** 20n } }] }]);
+      }
       case 'sourceCredit': return sourceHub(credit(sourceUser));
       case 'transfer': return sourceHub(transfer(2n));
       case 'broadcast': return sourceHub({ type: 'j_broadcast', data: {} });
@@ -793,7 +887,7 @@ export const runCase = async (row: Case, watch?: (hub: FixtureRuntime) => () => 
       // The frame record names every Account that the frame wrote, in this order.
       touchedAccounts: [...storageRefsFromOverlay([...written.values()]).touchedAccounts.values()]
         .map(ref => ref.family === 'account' && { entityId: ref.entityId, counterpartyId: ref.counterpartyId }),
-      outbox: prepareRuntimeOutputRows(hub.env.state.height, bindOutputsForWal(outputs, hub.env, user.env)).commitment,
+      outbox: prepareRuntimeOutputRows(hub.env.state.height, bindOutputsForWal(pruneSettledOutputs(hub.env, outputs), hub.env, user.env)).commitment,
       canonicalRuntimeStateHash: computeCanonicalStateHashFromEnv(hub.env),
       // The first journal frame is a checkpoint and commits whole replicas.
       replicaMetaDigest: (hub.env.state.height === 1 ? buildStorageReplicaMetaCommitment : buildStorageLiveReplicaMetaCommitment)(hub.env).digest,
@@ -824,4 +918,5 @@ const execute = async (canonicalSource: string, rows: readonly Case[]) => {
 
 /** A due J range against the work that one Runtime frame derives: sibling commands and Account-only frames. */
 export const executeJRangeVector = () => execute('TypeScript Runtime: due J range and derived local work', OWN_WORK);
+export const executeDisputeVector = () => execute('TypeScript Runtime: disputes a node starts itself and locks beside a dispute', [...OWN_DISPUTES, ...LOCKS_BESIDE_DISPUTES]);
 export const executePeerInputVector = () => execute('TypeScript Runtime: hostile, lost and repeated peer inputs', PEER_INPUTS);

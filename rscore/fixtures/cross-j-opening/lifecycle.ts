@@ -87,6 +87,7 @@ const projectInitialRuntime = (env: RuntimeReplica) => ({
     crossJurisdictionSwaps: [...(replica.state.crossJurisdictionSwaps ?? [])],
     crossJurisdictionAuthorizations: [...(replica.state.crossJurisdictionAuthorizations ?? [])],
     ...(replica.state.jHistoryFinality ? { jHistoryFinality: replica.state.jHistoryFinality } : {}),
+    ...(replica.state.crontabState?.hooks.size ? { hooks: [...replica.state.crontabState.hooks.values()] } : {}),
     accountsRoot: replica.state.accounts.rootHash(),
     entityRoot: computeCanonicalEntityConsensusStateHash(replica.state),
     sectionDigests: computeEntityConsensusSectionDigestsCold(replica.state),

@@ -7,7 +7,7 @@ import {
   executeCrossJContestedOpeningVector,
   executeCrossJOpeningLifecycleVector,
 } from '../../../../rscore/fixtures/cross-j-opening/lifecycle';
-import { executeJRangeVector, executePeerInputVector } from '../../../../rscore/fixtures/cross-j-opening/j-range';
+import { executeDisputeVector, executeJRangeVector, executePeerInputVector } from '../../../../rscore/fixtures/cross-j-opening/j-range';
 import { executeCrossJEntityKindsGroupD } from '../../../../rscore/fixtures/cross-j-entity-kinds/group-d';
 import { executeCrossJRefusals } from '../../../../rscore/fixtures/cross-j-entity-kinds/refusals';
 
@@ -53,6 +53,10 @@ test('derived work, due J ranges and hostile inputs take the stored frames', asy
   }
   expect(committed('a cancel that must wait for the recipient, beside a forged payment', 1))
     .toEqual(committed('a payment through the Hub, then honest work', 1));
+}, 60_000);
+
+test('disputes a node starts itself and locks beside a dispute take the stored frames', async () => {
+  expect(`${safeStringify(await executeDisputeVector(), 2)}\n`).toBe(fixture('disputes-v1.json'));
 }, 60_000);
 
 const FIXTURES = join(import.meta.dir, '../../../../rscore/fixtures/cross-j-entity-kinds');
