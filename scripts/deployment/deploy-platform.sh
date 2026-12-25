@@ -737,6 +737,7 @@ path = Path(sys.argv[1])
 text = path.read_text()
 marker = "    location /api/ {\n"
 block = """    location /api/tower/ {
+        client_max_body_size 8m;
         proxy_pass http://127.0.0.1:9100;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
