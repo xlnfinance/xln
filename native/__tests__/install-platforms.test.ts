@@ -163,7 +163,7 @@ const launcherWithFakeNode = () => {
 	mkdirSync(join(node, 'app'));
 	for (const file of ['dist/brainvault-worker-native.js', 'dist/ui/index.html', 'app/app.html']) writeFileSync(join(node, file), '');
 	writeFileSync(join(node, 'dist/launcher-client.js'),
-		'export const BRAINVAULT_V1_SPEC_ID = "", HUB_USAGE = "", parseHubCommand = null, RemoteRuntimeAdapter = null, runHubCommand = null;');
+		'export const BRAINVAULT_V1_SPEC_ID = "", hubUsage = null, parseHubCommand = null, RemoteRuntimeAdapter = null, runHubCommand = null;');
 	return {
 		home, node, port, xln,
 		program: (committedAt: number, server: string, url?: string) => {

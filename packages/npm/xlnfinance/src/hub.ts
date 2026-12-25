@@ -6,32 +6,34 @@ import type { DerivedDelta } from '../../../../core/types/account';
 import { sameJurisdictionIdentity } from '../../../../core/jurisdiction/machine/jurisdiction-runtime';
 import { buildOpenHubAccountInput } from '../../../../cli/lib/hub-account';
 
-export const HUB_USAGE = [
-  'xlnfinance hub plan                          Show this checklist offline.',
-  'xlnfinance hub [--derive-cli]                 Start a local node, optionally create its owner.',
-  'xlnfinance hub status [entityId]              Inspect the running node without starting it.',
-  'xlnfinance hub connect <entityId> <hubId> <tokenId>   Open and pin a public routing account without extending credit.',
-  'xlnfinance hub register <entityId> "<name>"   Publish the hub role with the default fee policy.',
-  'xlnfinance hub publish <entityId> <hubId>     Pin an existing signed account in your public routing profile.',
+/** `program` is the line that starts this same program, because a person may have no installed name for it. */
+export const hubUsage = (program: string): string => [
+  `Every command begins with: ${program}`,
+  'hub plan                          Show this checklist offline.',
+  'hub [--derive-cli]                Start a local node, optionally create its owner.',
+  'hub status [entityId]             Inspect the running node without starting it.',
+  'hub connect <entityId> <hubId> <tokenId>   Open and pin a public routing account without extending credit.',
+  'hub register <entityId> "<name>"  Publish the hub role with the default fee policy.',
+  'hub publish <entityId> <hubId>    Pin an existing signed account in your public routing profile.',
+  'open                              Manage funds locally (dev for simulation).',
   'Add --dev for an isolated simulation. Use the same mode and port for every command.',
   'Before registering, deposit a reserve and open an account with a hub in the same token.',
-  'Use xlnfinance open (xlnfinance dev for simulation) to manage funds locally.',
   'Keep the node online. Stopping the daemon interrupts routing and payment receipt.',
 ].join('\n');
 
-export function parseHubCommand(args: string[]) {
+export function parseHubCommand(args: string[], program: string) {
   const dev = args.includes('--dev');
   const derive = args.includes('--derive-cli');
   const [action = 'start', id, arg, token, ...rest] = args.filter(arg => arg !== '--dev' && arg !== '--derive-cli');
   const entityId = id?.toLowerCase();
   if (rest.length || (derive && action !== 'start') || (id !== undefined && !/^0x[0-9a-f]{64}$/.test(entityId ?? ''))) {
-    throw new Error(HUB_USAGE);
+    throw new Error(hubUsage(program));
   }
   if (action === 'connect' && entityId && arg && /^0x[0-9a-f]{64}$/i.test(arg) &&
       token && /^[1-9]\d*$/.test(token) && Number.isSafeInteger(Number(token))) {
     return { action, dev, derive, entityId, peerId: arg.toLowerCase(), tokenId: Number(token) } as const;
   }
-  if (token !== undefined) throw new Error(HUB_USAGE);
+  if (token !== undefined) throw new Error(hubUsage(program));
   if (action === 'publish' && entityId && arg && /^0x[0-9a-f]{64}$/i.test(arg) && arg.toLowerCase() !== entityId) {
     return { action, dev, derive, entityId, peerId: arg.toLowerCase() } as const;
   }
@@ -43,7 +45,7 @@ export function parseHubCommand(args: string[]) {
   if ((action === 'status' && arg === undefined) || ((action === 'start' || action === 'plan') && id === undefined)) {
     return { action, dev, derive, entityId } as const;
   }
-  throw new Error(HUB_USAGE);
+  throw new Error(hubUsage(program));
 }
 
 /** Only the local Entity's committed role and reserves count. Peer roles are discovery evidence. */
@@ -88,9 +90,13 @@ function inspectHub(frame: RuntimeAdapterViewFrame, entityId: string, runtimeId:
 
 type HubState = ReturnType<typeof inspectHub>;
 
-function hubConnectionInput(state: HubState, peerId: string, tokenId: number): RuntimeInput {
+const registerLine = (state: HubState, program: string, modeFlag: string): string =>
+  `Next: ${program} hub register ${state.entityId} "<name>"${modeFlag}`;
+
+function hubConnectionInput(state: HubState, peerId: string, tokenId: number, next: string): RuntimeInput {
   if (!state.hubs.has(peerId)) throw new Error('HUB_PEER_REQUIRED: choose a verified hub on the same contract stack');
   if (!state.reserves.has(tokenId)) throw new Error(`HUB_RESERVE_REQUIRED: deposit token #${tokenId} first`);
+  if (state.hasReservePair && state.role === false) throw new Error(`You already have an Account with a hub. ${next}`);
   if (state.hasAccount) throw new Error('HUB_ACCOUNT_EXISTS: check the account in your wallet');
   return buildOpenHubAccountInput({ sourceEntityId: state.entityId, signerId: state.signerId, hubEntityId: peerId, tokenId });
 }
@@ -123,11 +129,11 @@ function hubPublicationInput(state: HubState, peerId: string): RuntimeInput {
   };
 }
 
-export async function runHubCommand(adapter: RuntimeAdapter, command: ReturnType<typeof parseHubCommand>) {
+export async function runHubCommand(adapter: RuntimeAdapter, command: ReturnType<typeof parseHubCommand>, program: string) {
   const entities = await adapter.read<RuntimeAdapterEntitySummary[]>('entities');
   const local = entities.filter(entity => entity.signerId && entity.runtimeId === adapter.runtimeId);
   const modeFlag = command.dev ? ' --dev' : '';
-  if (!command.entityId && !local.length) return `No local owner. Create one with xlnfinance hub --derive-cli${modeFlag}.`;
+  if (!command.entityId && !local.length) return `No local owner. Create one with:\n  ${program} hub --derive-cli${modeFlag}`;
   if (!command.entityId && local.length > 1) return 'Choose a local entity with hub status <entityId>:\n' +
     local.map(owner => owner.entityId).join('\n');
   const entityId = command.entityId ?? local[0]?.entityId;
@@ -138,7 +144,7 @@ export async function runHubCommand(adapter: RuntimeAdapter, command: ReturnType
   ), entityId, adapter.runtimeId);
   let state = await read();
   if (command.action === 'register' || command.action === 'connect' || command.action === 'publish') {
-    const input = command.action === 'connect' ? hubConnectionInput(state, command.peerId, command.tokenId)
+    const input = command.action === 'connect' ? hubConnectionInput(state, command.peerId, command.tokenId, registerLine(state, program, modeFlag))
       : command.action === 'publish' ? hubPublicationInput(state, command.peerId)
       : hubRegistrationInput(state, command.hubName);
     const commandSequence = adapter.nextCommandSequence;
@@ -175,7 +181,7 @@ export async function runHubCommand(adapter: RuntimeAdapter, command: ReturnType
     state.role ? `Hub role committed locally · ${JSON.stringify(state.name)}. Check visibility on a separate relay.`
       : !state.reserves.size ? 'Deposit funds into the reserve in your wallet.'
       : !state.hubs.size ? 'Waiting for a hub profile on this contract stack.'
-      : !state.hasReservePair ? `Next: xlnfinance hub connect ${entityId} <hubId> <tokenId>${modeFlag}`
-      : `Ready for explicit registration: xlnfinance hub register ${entityId} "<name>"${modeFlag}`,
+      : !state.hasReservePair ? `Next: ${program} hub connect ${entityId} <hubId> <tokenId>${modeFlag}`
+      : registerLine(state, program, modeFlag),
   ].join('\n');
 }

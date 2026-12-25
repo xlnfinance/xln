@@ -11,10 +11,19 @@ import { deriveRuntimeAdapterCapabilityToken } from '../../../core/node/api/runt
 import { processRuntime } from '../../../core/runtime';
 import { transitionRuntimeLifecycle } from '../../../core/runtime/replica/lifecycle';
 import { converge } from '../../../core/scenarios/harness/helpers';
-import { parseHubCommand, runHubCommand } from '../../../packages/npm/xlnfinance/src/hub';
+import { hubUsage, parseHubCommand as parse, runHubCommand as run } from '../../../packages/npm/xlnfinance/src/hub';
+
+/** What the console line of the install page is on a computer without any installed name. */
+const PROGRAM = 'bunx --bun xlnfinance@https://example.test/xlnfinance.tgz';
+
+test('every line that the hub commands print can be typed as it stands', () => {
+  expect(() => parse(['connect'], PROGRAM)).toThrow(`Every command begins with: ${PROGRAM}\n`);
+  expect(hubUsage(PROGRAM)).not.toMatch(/(?:^|\s)xlnfinance (?:hub|open|dev)/m);
+});
 
 test('hub commands separate planning and startup from registration of a named local entity', () => {
   const entity = '0x' + '12'.repeat(32);
+  const parseHubCommand = (args: string[]) => parse(args, PROGRAM);
   expect(parseHubCommand([]).action).toBe('start');
   expect(parseHubCommand(['plan']).action).toBe('plan');
   expect(parseHubCommand(['status', '--dev'])).toMatchObject({ action: 'status', dev: true, derive: false });
@@ -48,9 +57,11 @@ test('actual hub registration needs reserves and a bilateral hub account, and co
       mode: 'remote', runtimeId: env.runtimeId, wsUrl: `ws://127.0.0.1:${rpc.port}/rpc`,
       authKey: deriveRuntimeAdapterCapabilityToken(seed, 'full', Date.now() + 60_000, { audience: env.runtimeId }),
     });
-    const register = (id: string) => runHubCommand(adapter, parseHubCommand(['register', id, 'NewHub']));
-    const connect = (token = '1') => runHubCommand(adapter, parseHubCommand(['connect', applicant.id, peer.id, token]));
-    const publish = (owner: string, other: string) => runHubCommand(adapter, parseHubCommand(['publish', owner, other]));
+    const hub = (...args: string[]) => run(adapter, parse(args, PROGRAM), PROGRAM);
+    expect(await hub('status', applicant.id)).not.toContain('xlnfinance hub');
+    const register = (id: string) => hub('register', id, 'NewHub');
+    const connect = (token = '1') => hub('connect', applicant.id, peer.id, token);
+    const publish = (owner: string, other: string) => hub('publish', owner, other);
     const commit = async (action: Promise<string>) => {
       const [result] = await Promise.all([action, (async () => {
         const until = Date.now() + 2_000;
@@ -67,8 +78,10 @@ test('actual hub registration needs reserves and a bilateral hub account, and co
     await commitEntityTxs(env, peer, [{ type: 'setHubConfig', data: { hubName: 'Peer' } }]);
     await expect(connect('2')).rejects.toThrow('HUB_RESERVE_REQUIRED');
     expect(adapter.nextCommandSequence).toBe(1);
+    expect(await hub('status', applicant.id)).toContain(`Next: ${PROGRAM} hub connect ${applicant.id}`);
     expect(await commit(connect())).toContain('Bilateral hub account confirmed');
-    await expect(connect()).rejects.toThrow('HUB_ACCOUNT_EXISTS');
+    await expect(connect()).rejects.toThrow(`You already have an Account with a hub. Next: ${PROGRAM} hub register ${applicant.id} "<name>"`);
+    expect(await hub('status', applicant.id)).toContain(`Next: ${PROGRAM} hub register ${applicant.id} "<name>"`);
     await expect(publish(applicant.id, peer.id)).rejects.toThrow('HUB_ROLE_REQUIRED');
     await expect(publish(peer.id, applicant.id)).rejects.toThrow('HUB_PEER_REQUIRED');
     await assertAllAccountsCertified(env, 'before hub registration');
@@ -86,7 +99,7 @@ test('actual hub registration needs reserves and a bilateral hub account, and co
     await commitEntityTxs(env, peer, [{
       type: 'extendCredit', data: { counterpartyEntityId: applicant.id, tokenId: USDC, amount: 3201n },
     }]);
-    const status = (owner: string) => runHubCommand(adapter, parseHubCommand(['status', owner]));
+    const status = (owner: string) => hub('status', owner);
     expect(await status(applicant.id)).toContain('token #1 out=3201 in=0');
     expect(await status(peer.id)).toContain('local pin off');
     expect(env.gossip.getProfile(peer.id)?.accounts).toEqual([]);

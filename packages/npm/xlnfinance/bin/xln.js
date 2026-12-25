@@ -16,7 +16,7 @@ import {
 } from '../lib/api.js';
 import { launcherCommand } from '../lib/command.js';
 import { ask } from '../lib/prompt.js';
-import { BRAINVAULT_V1_SPEC_ID, HUB_USAGE, parseHubCommand, RemoteRuntimeAdapter, runHubCommand } from '../dist/launcher-client.js';
+import { BRAINVAULT_V1_SPEC_ID, hubUsage, parseHubCommand, RemoteRuntimeAdapter, runHubCommand } from '../dist/launcher-client.js';
 import { launchDaemon, openSystemBrowser, stopDaemonProcess } from '../lib/process.js';
 import { isRetiredTestnetStore, refusedStackReason, refusedStoreReason, setRetiredStoreAside } from '../lib/retired-store.js';
 import {
@@ -186,7 +186,12 @@ const withLocalAdapter = async (paths, action) => {
   }
 };
 
-const deriveOwnerFromCli = async (adapter) => {
+const deriveOwnerFromCli = async (adapter, paths) => {
+  // A node has one owner. Asking for a second one would take a passphrase and minutes of work, and then refuse.
+  if (existsSync(paths.brainvaultOwner)) {
+    console.log('This node already has an owner, so it needs no name and no password.');
+    return null;
+  }
   let passphrase = '';
   try {
     const name = await ask('BrainVault username: ');
@@ -218,19 +223,19 @@ const deriveOwnerFromCli = async (adapter) => {
 };
 
 const hub = async args => {
-  if (args.includes('--help')) return console.log(HUB_USAGE);
-  const command = parseHubCommand(args);
-  if (command.action === 'plan') return console.log(HUB_USAGE);
+  if (args.includes('--help')) return console.log(hubUsage(COMMAND));
+  const command = parseHubCommand(args, COMMAND);
+  if (command.action === 'plan') return console.log(hubUsage(COMMAND));
   const mode = command.dev ? 'dev' : 'testnet';
   const paths = pathsForMode(mode);
   const status = command.action === 'start' ? await startDaemon(mode) : await readDaemonStatus();
-  if (!status) throw new Error(`xln ${mode} is stopped. Start it with xlnfinance hub${command.dev ? ' --dev' : ''}`);
+  if (!status) throw new Error(`xln ${mode} is stopped. Start it with:\n  ${COMMAND} hub${command.dev ? ' --dev' : ''}`);
   assertOwnedDaemon(status, readDaemonMetadata(paths));
   if (!status.ready) throw new Error('XLN_DAEMON_NOT_READY');
   console.log(`xln ${mode} daemon · ${WALLET}`);
   await withLocalAdapter(paths, async adapter => {
-    if (command.derive) await deriveOwnerFromCli(adapter);
-    console.log(await runHubCommand(adapter, command));
+    if (command.derive) await deriveOwnerFromCli(adapter, paths);
+    console.log(await runHubCommand(adapter, command, COMMAND));
   });
 };
 
@@ -238,7 +243,7 @@ const openWallet = async ({ deriveCli = false, mode = 'testnet' } = {}) => {
   const paths = pathsForMode(mode);
   const status = await startDaemon(mode);
   assertOwnedDaemon(status, readDaemonMetadata(paths));
-  const derived = deriveCli ? await withLocalAdapter(paths, deriveOwnerFromCli) : null;
+  const derived = deriveCli ? await withLocalAdapter(paths, adapter => deriveOwnerFromCli(adapter, paths)) : null;
   const controlToken = readOrCreateSecret(paths.controlToken, 'xln-control', paths);
   const pairingToken = await issueBrowserPairing(controlToken);
   const onboardingStage = derived
