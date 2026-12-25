@@ -37,12 +37,12 @@ describe('Anvil dev account ownership', () => {
     expect(() => resolveBootstrapFunderIndex(0)).toThrow('BOOTSTRAP_FUNDER_INDEX_COLLIDES:hubs=0');
   });
 
-  // anvil_setBalance rewrites state under the sealed latest header, so the J
+  // A balance set by the node (anvil_setBalance, hardhat_setBalance) rewrites state under the sealed latest header, so the J
   // watcher's eth_getProof audit at that height fails with
-  // STATE_PROOF_NODE_HASH_MISMATCH (MM fail-stop in the E2E mesh, 2026-10-26).
-  test('core production code never rewrites dev-chain state outside a mined block', () => {
-    const callers = listSources(CORE_ROOT)
-      .filter(path => /['"]anvil_setBalance['"]/.test(readFileSync(path, 'utf8')))
+  // STATE_PROOF_NODE_HASH_MISMATCH. The scripts run beside live watchers too.
+  test('neither core nor the scripts rewrite dev-chain state outside a mined block', () => {
+    const callers = [CORE_ROOT, join(CORE_ROOT, '../scripts')].flatMap(listSources)
+      .filter(path => /['"](?:anvil|hardhat)_setBalance['"]/.test(readFileSync(path, 'utf8')))
       .map(path => relative(CORE_ROOT, path));
     expect(callers).toEqual([]);
   });

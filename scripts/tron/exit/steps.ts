@@ -98,8 +98,14 @@ export const fundTronSigner = async (side: Side, owner: Party, tokenAddress: str
   );
 };
 
-export const fundEvmSigner = async (evm: JsonRpcProvider, owner: Party): Promise<void> => {
-  await evm.send('hardhat_setBalance', [owner.signerId, `0x${(100n * 10n ** 18n).toString(16)}`]);
+/**
+ * A mined transfer. A balance that the node only writes down changes the last sealed block under its header, and a
+ * wallet that checks its state at that block stops. The last funded account of the node signs, nobody else uses it.
+ */
+export const fundEvmSigner = async (evm: JsonRpcProvider, { signerId }: Pick<Party, 'signerId'>): Promise<void> => {
+  const funder = await evm.getSigner(9);
+  const receipt = await (await funder.sendTransaction({ to: signerId, value: 100n * 10n ** 18n })).wait();
+  assert.equal(receipt?.status, 1);
 };
 
 export const reserveOf = ({ env }: Side, owner: Party): bigint => replica(env, owner).state.reserves.get(TOKEN) ?? 0n;
