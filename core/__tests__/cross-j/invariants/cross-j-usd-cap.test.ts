@@ -117,6 +117,25 @@ describe('cross-j hub USD admission cap', () => {
     )).toContain('leg=target:usdMicros=6500000000001:cap=6500000000000');
   });
 
+  test('rejects $650M notional and bounds one uint16 fill-ratio step at the $6.5M cap below $100', () => {
+    const state = riskState();
+    const sixHundredFiftyMillionUsdc = 650_000_000n * 10n ** 6n;
+    const sixHundredFiftyMillionWeth = 260_000n * 10n ** 18n;
+    expect(getCrossJurisdictionLegUsdCapError(
+      state,
+      route(sixHundredFiftyMillionWeth, sixHundredFiftyMillionUsdc),
+      'source',
+    )).toContain('CROSS_J_BOOK_USD_CAP_EXCEEDED:order=risk-order:leg=source');
+    expect(getCrossJurisdictionLegUsdCapError(
+      state,
+      route(sixHundredFiftyMillionWeth, sixHundredFiftyMillionUsdc),
+      'target',
+    )).toContain('CROSS_J_BOOK_USD_CAP_EXCEEDED:order=risk-order:leg=target');
+    // One uint16 ratio step (1 / 65535) at the $6.5M cap is strictly < $100 (99.1836 USD).
+    const oneStepUsdMicros = (CROSS_J_BOOK_MAX_USD_MICROS + 65_534n) / 65_535n;
+    expect(oneStepUsdMicros).toBeLessThan(100n * 1_000_000n);
+  });
+
   test('same Hub Entity on both stacks enforces the stack-local leg', () => {
     const hub = `0x${'45'.repeat(32)}`;
     const eth = makeJurisdiction('Ethereum', 1, '11', '12');

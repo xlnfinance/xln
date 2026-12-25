@@ -240,6 +240,9 @@ export const admitAtomicCrossJAccountInputs = (
       leg.reason === 'pair-match-failed' ||
       leg.reason === 'atomic-group-invalid',
     );
+    // OWNER DECISION (2026-12-25): Zero orphan cross-J inputs invariant — sibling
+    // legs/pools must arrive synchronously in one cohort or the unpaired input is
+    // cancelled/ignored immediately with a warning log and zero partial state mutation.
     env.warn('network', 'CROSS_J_ACCOUNT_PAIR_STRUCTURAL_MISMATCH', {
       received: coalescedInputs.length,
       rejectedCount: rejectedInputIndexes.length,
