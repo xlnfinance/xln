@@ -7,8 +7,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Readable } from 'node:stream';
 
-/** A line on its input says that the process has ended by itself. The end of the input without a line: the parent is gone. */
-const GUARD = 'read -r ended || kill -9 -- "$1" 2>/dev/null; [ -z "$2" ] || rm -rf -- "$2"';
+/**
+ * A line on its input says that the process has ended by itself. The end of the input without a line: the parent is gone.
+ * `-s KILL`, not `-9`: dash, the /bin/sh of Debian and Ubuntu, takes `--` after `-9` for a process id and kills nothing.
+ */
+const GUARD = 'read -r ended || kill -s KILL -- "$1" 2>/dev/null; [ -z "$2" ] || rm -rf -- "$2"';
 
 /**
  * Ends `child` when this process ends, however it ends. After SIGKILL no handler of ours runs, but the system closes
