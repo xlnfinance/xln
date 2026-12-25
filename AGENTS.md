@@ -20,14 +20,15 @@
 
 ## Release scope
 
-- TypeScript is the sole launch engine. The owner requires Rust parity for the joint testnet release.
-  Run `bun run rscore:check` on the same commit and verify user and hub behavior in both engines.
+- TypeScript is the sole launch engine. Owner ruling (2026-12-25): run a TypeScript-first ideal pass with Rust
+  runtimes offline; `bun run rscore:check` parity resumes after TS core review (never weaken or delete `rscore:check`).
 - Only the React wallet `ui/` at `/ui/` gates releases. The Svelte wallet is switched off: `/app` opens the React wallet,
-  except for the tools that live only there, such as the observer at `/app?observer=1`. Its code stays.
+  except for the tools that live only there, such as the observer at `/app?observer=1`. Its code stays untouched.
   Test Pay, same-J Swap, Cross-swap and Lending on EVM and native TRON in the wallet and headless.
 - Organizations and custody are in v1. See the [product decisions](docs/owner-profile.md).
   First mainnet launch also requires [separate XLNC acceptance](docs/xlnc.md#acceptance-before-public-operation).
-  Arrakis is cancelled. Base, iOS, Electron and extensions are outside v1.
+  Arrakis is cancelled (keep the live `31337` testnet JSON key until the Release 4 redeploy). Keep and ship iOS, Android,
+  Desktop, Chrome extension, 3D Bank-Run `/docs`, and BrainVault. Base is outside v1.
 - Testnet uses test funds. A dedicated Sepolia signer, test ETH and current Sepolia contract
   deployment are delegated. Mainnet participation is open without arbitrary monetary caps.
   Only the owner approves the exact promotion and signs mainnet deployment and initial transactions.
@@ -55,10 +56,10 @@
 ## Review and external models
 
 - Changes to money, consensus, keys, contracts, recovery or network admission require independent
-  reviews of the same committed SHA by fresh Claude, GLM through pi, Grok 4.7 XHigh through
-  cursor-agent and Kimi 3.1 Pro or newer through pi. The joint release also requires
-  Gemini Neon XHigh and Astra on that SHA. Verify exact versions in provider receipts.
-  For the current public testnet only, the owner authorized [integrator review](docs/night-work-plan.md) instead on 20 December.
+  reviews of the same committed SHA. Per the owner's 2026-12-26 directive (fast 2/2 quorum), active
+  reviews require **Gemini Neon XHigh** and **Claude Opus 5.6** on that exact SHA (full multi-vendor
+  release set including GLM, Grok, Kimi, and Astra resumes when authorized for mainnet promotion).
+  Verify exact versions in provider receipts.
   All other changes require green tests. Honor additional requested reviews.
 - Silence is never approval. Reproduce findings. After a second AMEND write invariants and
   counterexample tests before changing the implementation again. Follow the [review procedure

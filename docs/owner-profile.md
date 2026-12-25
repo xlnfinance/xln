@@ -49,6 +49,12 @@ to MML; counting accounts or gross turnover does not replace GDP attribution.
   Real-funds chains never auto-reset. Keep collateral and raw account views visible.
 - Schema policy (owner decision, 2026-12-20): keep one current schema through release 0.2.
   Do not add schema v2 versions, database migrations, readers for retired formats or upgrade mechanisms.
+- Owner rulings, 2026-12-25 / 2026-12-26 (full carte blanche to finish, simplify, delete duplicate code, and release):
+  - **Engine & wallet scope**: TypeScript-first ideal pass; Rust `rscore/` parity is paused and Rust runtimes stay offline from public testnet until TS core review completes. Svelte `/app` wallet stays untouched. Keep and ship iOS, Android, Desktop, Chrome extension, 3D Bank-Run `/docs`, and BrainVault.
+  - **Terminology**: use strict JEA terminology (`Jurisdiction`, `Entity`, `Account`, `Runtime`) in active docs and product copy.
+  - **Quorum**: fast 2/2 independent review quorum (`Gemini Neon XHigh + Claude Opus 5.6`) for code/spec changes and committed SHA receipts.
+  - **Delegated testnet ops**: testnet resets (balances zero, keys preserved) and Solidity contract redeployments are authorized. Mainnet, real funds, key replacement, and force-push remain owner-only.
+  - **Design defaults**: non-intersecting quorums (`2t <= W`, e.g. `1-of-N`) are intentional in core (stricter policies belong in UI guardrails); zero orphan cross-Jurisdiction swap inputs (cancel/ignore unsynchronized halves with clear log); 60-day Foundation board override is strictly opt-in (off by default); H1 publishes all hub-to-hub links rounded to `$100`/`$1,000` keeping hub accounts open.
 
 ## Product priorities
 
