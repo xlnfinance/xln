@@ -134,10 +134,19 @@ const failureSearchText = (error: unknown, message: string): string => {
   return [message, ...messages].join(' ');
 };
 
-const classifyCategory = (code: string, message: string): JAdapterFailureCategory => {
+const classifyCategory = (code: string, message: string, error: unknown): JAdapterFailureCategory => {
+  // Ethers v6 wraps throttling / missing responses as CALL_EXCEPTION with
+  // "missing revert data" or UNKNOWN_ERROR/BAD_DATA. Only a real contract
+  // revert payload or execution error message proves a terminal revert (W1-19 F2).
+  if (code === 'CALL_EXCEPTION') {
+    return isRpcExecutionFailure(error) ? 'terminal' : 'transient';
+  }
   if (TERMINAL_CODES.has(code)) return 'terminal';
   if (/staticCall revert|execution reverted|\brevert(?:ed)?\b|panic\b/i.test(message)) return 'terminal';
   if (TRANSIENT_CODES.has(code)) return 'transient';
+  if (code === 'UNKNOWN_ERROR' || (code === 'BAD_DATA' && /missing response for request/i.test(message))) {
+    return 'transient';
+  }
   // A gas estimate and a block gas limit are answers of one unauthenticated
   // RPC, which may lag or lie. Like a simulated revert, they never latch a
   // terminal failure: a node could otherwise block a counter-dispute for good.
@@ -164,7 +173,7 @@ export const classifyJAdapterFailure = (
   const extractedCode = errorCode(error);
   const category = override.category ?? (isRpcTransportUnavailable(error)
     ? 'transient'
-    : classifyCategory(extractedCode, failureSearchText(error, message)));
+    : classifyCategory(extractedCode, failureSearchText(error, message), error));
   const code = String(
     override.code || extractedCode || (category === 'transient' ? 'J_ADAPTER_TRANSIENT' : 'J_ADAPTER_TERMINAL'),
   )
