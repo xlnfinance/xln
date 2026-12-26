@@ -167,7 +167,6 @@ export interface ClauseEvaluatorInterface extends Interface {
       | "decodeTransformerArgumentListStrict"
       | "encodeBatch"
       | "maxRevealDeadline"
-      | "validateArgumentsStrict"
   ): FunctionFragment;
 
   encodeFunctionData(
@@ -198,10 +197,6 @@ export interface ClauseEvaluatorInterface extends Interface {
     functionFragment: "maxRevealDeadline",
     values: [BytesLike, BigNumberish]
   ): string;
-  encodeFunctionData(
-    functionFragment: "validateArgumentsStrict",
-    values: [BytesLike]
-  ): string;
 
   decodeFunctionResult(functionFragment: "applyBatch", data: BytesLike): Result;
   decodeFunctionResult(
@@ -214,10 +209,6 @@ export interface ClauseEvaluatorInterface extends Interface {
   ): Result;
   decodeFunctionResult(
     functionFragment: "maxRevealDeadline",
-    data: BytesLike
-  ): Result;
-  decodeFunctionResult(
-    functionFragment: "validateArgumentsStrict",
     data: BytesLike
   ): Result;
 }
@@ -301,12 +292,6 @@ export interface ClauseEvaluator extends BaseContract {
     "view"
   >;
 
-  validateArgumentsStrict: TypedContractMethod<
-    [encoded: BytesLike],
-    [void],
-    "view"
-  >;
-
   getFunction<T extends ContractMethod = ContractMethod>(
     key: string | FunctionFragment
   ): T;
@@ -343,9 +328,6 @@ export interface ClauseEvaluator extends BaseContract {
     [bigint],
     "view"
   >;
-  getFunction(
-    nameOrSignature: "validateArgumentsStrict"
-  ): TypedContractMethod<[encoded: BytesLike], [void], "view">;
 
   filters: {};
 }

@@ -1,7 +1,7 @@
 {
  "schema": 1,
  "repository": "xlnfinance/xln",
- "sourceCommit": "643fcb7d87bf14a721bc4a7a68d7e868a16c6ff5",
+ "sourceCommit": "1af9e87c0e9043db9a06c2221760055eec2a44f9",
  "compiler": {
   "solc": "0.8.37",
   "evmVersion": "cancun",
@@ -44,7 +44,7 @@
    "capKind": "block",
    "gasCap": 10000000,
    "ethereumSchedule": true,
-   "sourceUrl": "https://github.com/xlnfinance/xln/blob/643fcb7d87bf14a721bc4a7a68d7e868a16c6ff5/core/jurisdiction/adapter/chain-ids.ts"
+   "sourceUrl": "https://github.com/xlnfinance/xln/blob/1af9e87c0e9043db9a06c2221760055eec2a44f9/core/jurisdiction/adapter/chain-ids.ts"
   },
   {
    "key": "tempo",
@@ -98,7 +98,7 @@
  "sources": [
   {
    "path": "jurisdictions/solidity/ClauseEvaluator.sol",
-   "lines": 417,
+   "lines": 425,
    "declarations": [
     {
      "name": "IHashLadderRevealRegistry",
@@ -1578,19 +1578,10 @@
      "sourcePath": "jurisdictions/solidity/ClauseEvaluator.sol",
      "line": 135,
      "notice": "Return when the last reveal window of a Payment or Pull in this batch ends, or 0 if it holds neither. The window of a Pull starts with the dispute, the deadline of a Payment is signed."
-    },
-    {
-     "name": "validateArgumentsStrict",
-     "signature": "validateArgumentsStrict(bytes encoded)",
-     "abiSignature": "validateArgumentsStrict(bytes)",
-     "selector": "0x4c5b71a3",
-     "mutability": "pure",
-     "sourcePath": "jurisdictions/solidity/ClauseEvaluator.sol",
-     "line": 305
     }
    ],
-   "bytecodeBytes": 7686,
-   "bytecodeLimitPercent": 31.3,
+   "bytecodeBytes": 7601,
+   "bytecodeLimitPercent": 30.9,
    "linkedLibraries": []
   },
   {
@@ -2606,7 +2597,7 @@
   ]
  },
  "measured": {
-  "inputsSha256": "695bc587208c8f1801215775277fe6b5d8723c08e506d55261d444b16a7747dd",
+  "inputsSha256": "b13e49ed23fe33ee8cd2370db3f797496920dd9abf353a589e13cb9621c5a38e",
   "chain": "local anvil and forge EVM, Osaka hardfork",
   "toolchain": {
    "forge": "1.7.1",
@@ -2633,15 +2624,15 @@
   },
   "deployCrossCheck": {
    "unit": "ClauseEvaluator",
-   "anvilReceiptGas": 1715478,
-   "forgeIsolatedGas": 1715478
+   "anvilReceiptGas": 1697081,
+   "forgeIsolatedGas": 1697081
   },
   "deployGas": {
    "Court": 4918564,
    "HankoVerifier": 1393608,
    "EntityRegistryOps": 2332242,
    "EntityRegistry": 5552267,
-   "ClauseEvaluator": 1715478,
+   "ClauseEvaluator": 1697081,
    "DepositoryOps": 3065851,
    "HashLadderRegistry": 286167,
    "Depository": 5261936,
@@ -2658,13 +2649,13 @@
     "min": 1455,
     "median": 1455,
     "max": 1455,
-    "calls": 1617
+    "calls": 1579
    },
    "EntityRegistry.0xbc81540d": {
     "min": 1345,
     "median": 1345,
     "max": 1345,
-    "calls": 3521
+    "calls": 3508
    },
    "EntityRegistry.0xbd130c5b": {
     "min": 1396,
@@ -2700,7 +2691,7 @@
     "min": 26416,
     "median": 28626,
     "max": 163174,
-    "calls": 387
+    "calls": 418
    },
    "EntityRegistry.0x00fdd58e": {
     "min": 525,
@@ -2724,25 +2715,25 @@
     "min": 1249,
     "median": 3249,
     "max": 3249,
-    "calls": 5258
+    "calls": 5207
    },
    "EntityRegistry.0x3486e224": {
     "min": 36124,
-    "median": 151017,
-    "max": 159136,
-    "calls": 424
+    "median": 152605,
+    "max": 159126,
+    "calls": 381
    },
    "EntityRegistry.0x322bb6a2": {
     "min": 3473,
     "median": 3473,
     "max": 3473,
-    "calls": 422
+    "calls": 379
    },
    "EntityRegistry.0xd850ea67": {
     "min": 4238,
     "median": 4238,
     "max": 4238,
-    "calls": 7077
+    "calls": 7141
    },
    "EntityRegistry.0x3b527cf7": {
     "min": 3424,
@@ -2760,7 +2751,7 @@
     "min": 4073,
     "median": 4073,
     "max": 4073,
-    "calls": 2920
+    "calls": 2890
    },
    "EntityRegistry.0xd1da6769": {
     "min": 4056,
@@ -2778,7 +2769,7 @@
     "min": 2325,
     "median": 2325,
     "max": 2325,
-    "calls": 12196
+    "calls": 12209
    },
    "EntityRegistry.0x2daee174": {
     "min": 11369,
@@ -2796,7 +2787,7 @@
     "min": 3315,
     "median": 3315,
     "max": 3315,
-    "calls": 6104
+    "calls": 6061
    },
    "EntityRegistry.0x65efdbeb": {
     "min": 92552,
@@ -2806,9 +2797,9 @@
    },
    "EntityRegistry.0x4f6c78e9": {
     "min": 34838,
-    "median": 34948,
+    "median": 34960,
     "max": 170561,
-    "calls": 3521
+    "calls": 3508
    },
    "EntityRegistry.0x90d91111": {
     "min": 85367,
@@ -2832,7 +2823,7 @@
     "min": 8146,
     "median": 8146,
     "max": 8146,
-    "calls": 12250
+    "calls": 12347
    },
    "EntityRegistry.0x57991d30": {
     "min": 930,
@@ -2844,7 +2835,7 @@
     "min": 7129,
     "median": 34412,
     "max": 48606,
-    "calls": 5971
+    "calls": 5976
    },
    "EntityRegistry.0x848202fe": {
     "min": 1206,
@@ -2856,13 +2847,13 @@
     "min": 2897,
     "median": 2897,
     "max": 2897,
-    "calls": 425
+    "calls": 382
    },
    "EntityRegistry.0xc0d1693f": {
     "min": 45472,
     "median": 85267,
-    "max": 452910,
-    "calls": 7083
+    "max": 455465,
+    "calls": 7147
    },
    "EntityRegistry.0x2c784075": {
     "min": 3180,
@@ -2886,13 +2877,13 @@
     "min": 97204,
     "median": 105880,
     "max": 440995,
-    "calls": 2919
+    "calls": 2889
    },
    "EntityRegistry.0xc843ffa2": {
     "min": 37866,
-    "median": 260125,
+    "median": 268576,
     "max": 451066,
-    "calls": 1618
+    "calls": 1580
    },
    "EntityRegistry.0xf242432a": {
     "min": 113626,
@@ -2928,13 +2919,13 @@
     "min": 14696,
     "median": 26692,
     "max": 62419,
-    "calls": 252336
+    "calls": 252056
    },
    "EntityRegistry.0x8aad0628": {
     "min": 15260,
     "median": 23547,
     "max": 27889,
-    "calls": 28510
+    "calls": 28676
    },
    "EntityRegistry.0x6b206679": {
     "min": 3073,
@@ -2949,88 +2940,82 @@
     "calls": 9
    },
    "ClauseEvaluator.0xeb3714d3": {
-    "min": 4545,
-    "median": 17091,
-    "max": 695758,
-    "calls": 150
+    "min": 5256,
+    "median": 17581,
+    "max": 512303,
+    "calls": 153
    },
    "ClauseEvaluator.0xe3af37e3": {
-    "min": 426,
-    "median": 5526,
-    "max": 58949,
+    "min": 404,
+    "median": 5504,
+    "max": 58927,
     "calls": 46
    },
    "ClauseEvaluator.0x2772efe3": {
     "min": 2682,
-    "median": 4241,
+    "median": 4291,
     "max": 52971,
-    "calls": 111
-   },
-   "ClauseEvaluator.0x4c5b71a3": {
-    "min": 397,
-    "median": 979,
-    "max": 247627,
-    "calls": 238
+    "calls": 106
    },
    "DepositoryOps.0xc0028e6a": {
     "min": 1686,
     "median": 2190,
     "max": 469991,
-    "calls": 178875
+    "calls": 178780
    },
    "DepositoryOps.0x7ca2c27e": {
     "min": 944,
-    "median": 5244,
+    "median": 5956,
     "max": 15512,
-    "calls": 73166
+    "calls": 72815
    },
    "Depository.0x3644e515": {
     "min": 560,
     "median": 560,
     "max": 560,
-    "calls": 175540
+    "calls": 175652
    },
    "Depository.0x125c2cc4": {
     "min": 2390,
     "median": 24390,
     "max": 24390,
-    "calls": 121422
+    "calls": 121095
    },
    "Depository.0x0dedd624": {
     "min": 1321,
     "median": 7321,
     "max": 7321,
-    "calls": 1239507
+    "calls": 1239935
    },
    "Depository.0x7508b916": {
     "min": 968,
     "median": 2968,
     "max": 2968,
-    "calls": 27509
+    "calls": 27579
    },
    "Depository.0x88a1cd76": {
     "min": 1844,
     "median": 3033,
     "max": 11844,
-    "calls": 20156
+    "calls": 20109
    },
    "Depository.0xacd6f208": {
     "min": 1144,
     "median": 3144,
     "max": 3144,
-    "calls": 1000171
+    "calls": 1000438
    },
    "Depository.0x0fb3844c": {
     "min": 2343,
     "median": 2343,
     "max": 2343,
-    "calls": 4900
+    "calls": 4873
    },
    "Depository.0x2d28ca63": {
     "min": 659,
     "median": 2659,
     "max": 2659,
-    "calls": 15240
+    "calls": 15285
    },
    "Depository.0x3a7a89da": {
     "min": 2822,
@@ -3048,25 +3033,25 @@
     "min": 1357,
     "median": 7357,
     "max": 7357,
-    "calls": 235204
+    "calls": 237158
    },
    "Depository.0x399868c9": {
     "min": 656,
     "median": 2656,
     "max": 2656,
-    "calls": 15127
+    "calls": 15172
    },
    "Depository.0x10340ce3": {
     "min": 35032,
     "median": 35056,
     "max": 1081666,
-    "calls": 12811
+    "calls": 12830
    },
    "Depository.0xedcc1b04": {
     "min": 1143,
     "median": 3143,
     "max": 3143,
-    "calls": 194296
+    "calls": 194408
    },
    "Depository.0x0bb18d3f": {
     "min": 210,
@@ -3084,19 +3069,19 @@
     "min": 743,
     "median": 770,
     "max": 2743,
-    "calls": 7
+    "calls": 8
    },
    "Depository.0x85a77d23": {
     "min": 1071,
     "median": 3134,
     "max": 3162,
-    "calls": 21407
+    "calls": 21417
    },
    "Depository.0x406de3e9": {
     "min": 791,
     "median": 2791,
     "max": 2791,
-    "calls": 60465
+    "calls": 60645
    },
    "Depository.0x1addb771": {
     "min": 2579,
@@ -3108,17 +3093,17 @@
     "min": 22945,
     "median": 39996,
     "max": 57396,
-    "calls": 48178
+    "calls": 48206
    },
    "Depository.0x28d4bf9e": {
-    "min": 82112,
-    "median": 196876,
+    "min": 0,
+    "median": 198967,
     "max": 42490664,
-    "calls": 178818
+    "calls": 178723
    },
    "Depository.0x29040104": {
     "min": 32402,
-    "median": 39003,
+    "median": 39015,
     "max": 65871,
     "calls": 5365
    },
@@ -3126,19 +3111,19 @@
     "min": 1773,
     "median": 8273,
     "max": 18841,
-    "calls": 73166
+    "calls": 72815
    },
    "Depository.0x60307545": {
     "min": 26962,
     "median": 48806,
     "max": 48806,
-    "calls": 209
+    "calls": 217
    },
    "Depository.0xec1c7241": {
     "min": 3099,
     "median": 3099,
     "max": 3099,
-    "calls": 248
+    "calls": 256
    },
    "Depository.0x91ced9d8": {
     "min": 55739,
@@ -3147,22 +3132,22 @@
     "calls": 10
    },
    "ERC20Mock.0x095ea7b3": {
-    "min": 26009,
+    "min": 26069,
     "median": 45909,
     "max": 46269,
-    "calls": 29141
+    "calls": 29065
    },
    "ERC20Mock.0x70a08231": {
     "min": 537,
     "median": 2537,
     "max": 2537,
-    "calls": 156804
+    "calls": 157394
    },
    "ERC20Mock.0x40c10f19": {
     "min": 33866,
     "median": 50966,
     "max": 51074,
-    "calls": 29135
+    "calls": 29059
    },
    "ERC20Mock.0x18160ddd": {
     "min": 2300,
