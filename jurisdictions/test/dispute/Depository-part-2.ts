@@ -482,12 +482,12 @@ describe('Depository', () => {
       }));
       return depository.connect(owner.signer).processBatch(batch.entityId, batch.encodedBatch, batch.hankoData, batch.nonce);
     };
-    return { depository, started, timeout, deadline, probe, submit, closeAsOwner };
+    return { depository, clauseEvaluator, started, timeout, deadline, probe, submit, closeAsOwner };
   }
 
   for (const startedByLeft of [true, false]) {
     it(`reserves the first half for the owner, starter=${startedByLeft ? 'LEFT' : 'RIGHT'}`, async function () {
-      const { depository, started, timeout, deadline, probe, submit } =
+      const { depository, clauseEvaluator, started, timeout, deadline, probe, submit } =
         await delegatedTiming(startedByLeft, !startedByLeft);
       await time.increaseTo(Number(started + 8n));
       await expect(probe()).to.be.revertedWithCustomError(depository, 'E2');
@@ -503,9 +503,9 @@ describe('Depository', () => {
         expect(await probe()).to.equal(true);
         await time.setNextBlockTimestamp(Number(timeout + 1n));
       } else {
-        await expect(probe()).to.be.revertedWithCustomError(depository, 'TransformerExecutionFailed');
+        await expect(probe()).to.be.revertedWithCustomError(clauseEvaluator, 'RevealWindowActive').withArgs(deadline);
         await time.increaseTo(Number(deadline));
-        await expect(probe()).to.be.revertedWithCustomError(depository, 'TransformerExecutionFailed');
+        await expect(probe()).to.be.revertedWithCustomError(clauseEvaluator, 'RevealWindowActive').withArgs(deadline);
         await time.increaseTo(Number(deadline + 1n));
         expect(await probe()).to.equal(true);
         await time.setNextBlockTimestamp(Number(deadline + 2n));

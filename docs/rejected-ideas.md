@@ -31,3 +31,5 @@ Owner decisions. Do not propose these again; argue only with new evidence that c
 | Route blinding / dark-net receiver anonymity | XLN targets banking-grade compliance and auditability (where regulators can inspect endpoints), not dark-net obscurity. |
 | Dispute spam penalties at `nonceDiff == 1` | When a peer is ahead by 1, it is impossible to prove fault on chain (an acknowledgment may simply have been lost in transit). Drop punitive penalties. |
 | Enabling Foundation recovery override by default | Foundation recovery is strictly opt-in at entity birth (`>= 60 days`). Default is `0` (permanently sovereign and sealed forever; once `0`, it can never be re-enabled). |
+| Featuring rollup L2s (Arbitrum, Optimism, Base, etc.) in XLN demos or jurisdiction spectrums | Never solves data availability and caps around ~100 TPS; keep rollups isolated to the Rollups/Sharding/Channels comparison doc only. |
+| On-chain watchtower rewards or forced annual watchtower lock-in | Watchtower billing stays off-chain as a monthly subscription with a 1-month grace period so offline users stay protected without committing a full year up front. |
