@@ -154,7 +154,7 @@ export function WalletSetup({ restarted, stack, suggestedCollateral, answers, on
           </p>
         ))}
         {stack.jurisdictions.length > 1 && choices.some(chosen) && (
-          <div className="setup-networks" role="group" aria-label="Networks for your accounts">
+          <div className="setup-networks" role="group" aria-label="Jurisdictions for your accounts">
             <span className="field-label">Open an account on</span>
             {listed.map(chain => (
               <label key={chain.key} className={networks.has(chain.key) ? 'chosen' : ''}>
@@ -164,7 +164,7 @@ export function WalletSetup({ restarted, stack, suggestedCollateral, answers, on
               </label>
             ))}
             {more.length > 0 && (
-              <Picker label="Another network" testId="setup-more-networks" placeholder="Add a network" value={null}
+              <Picker label="Another Jurisdiction" testId="setup-more-networks" placeholder="Add a Jurisdiction" value={null}
                 choices={more.map(chain => ({ id: chain.key, name: chain.name, mark: <NetworkMark name={chain.name} size={28} /> }))}
                 onChange={key => onAnswer({ networks: toggled(networks, key) })} />
             )}
@@ -213,7 +213,7 @@ export function WalletSetup({ restarted, stack, suggestedCollateral, answers, on
       <section className="setup-rules">
         <h3>The rules</h3>
         <ul>
-          {testNetwork && <li>This is a test network. The money is not real, and the network can be reset.</li>}
+          {testNetwork && <li>This is a test Jurisdiction. The money is not real, and it can be reset.</li>}
           <li>Only you hold the keys. Nobody can restore them or your balance without your backup.</li>
           <li>What a hub owes you without collateral is its promise. If the hub fails, you can lose that part.</li>
           <li>If a dispute starts, your wallet must come online in time to answer.</li>

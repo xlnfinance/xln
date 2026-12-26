@@ -43,6 +43,7 @@ import {
 	type TermId,
 } from '../runtime/financial/lending';
 import { Loading } from '../components/Loading';
+import { useI18n } from '../i18n/useI18n';
 
 const RATE_INPUT = /^(100|\d{0,2}(\.\d{0,2})?)$/;
 
@@ -61,6 +62,7 @@ const BROWSER_LENDING_SUBMIT_DEPS: LendingSubmitDeps = {
 };
 
 export function Lending() {
+	const { t } = useI18n();
 	const externalWallet = useApp(s => s.externalWallet);
 	const rawCatalog = useApp(s => s.tokenCatalog);
 	const entityId = useApp(s => s.activeEntityId);
@@ -315,7 +317,7 @@ export function Lending() {
 	return (
 		<div className="screen fade-in">
 			<PageHead
-				title="Lending"
+				title={t('lending.title')}
 				parent={HOME}
 				actions={
 					<div className="segc" role="tablist">

@@ -22,6 +22,7 @@ import type { DebtEntry } from '@xln/core/types/finance/debt';
 import { accountNetBalance } from '@xln/frontend/lib/utils/ui/accountBalance';
 import { Loading } from '../components/Loading';
 import '../styles/holdings.css';
+import { useI18n } from '../i18n/useI18n';
 
 /**
  * Money outside the bilateral accounts: the signer's on-chain wallet with
@@ -29,6 +30,7 @@ import '../styles/holdings.css';
  * Depository's debt ledger against this entity.
  */
 export function Assets() {
+  const { t } = useI18n();
   const navigate = useNavigate();
   const { hash } = useLocation();
   const faucetOnly = hash === '#faucets';
@@ -115,7 +117,7 @@ export function Assets() {
 
   return (
     <div className="screen fade-in">
-      <PageHead title={faucetOnly ? 'Add test money' : 'Assets'} parent={MORE} />
+      <PageHead title={faucetOnly ? 'Add test money' : t('assets.title')} parent={MORE} />
       <div className={faucetOnly ? 'faucet-page' : 'two-col'}>
         {!faucetOnly && (
           <div>

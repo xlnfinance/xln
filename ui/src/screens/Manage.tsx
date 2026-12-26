@@ -4,6 +4,7 @@ import { OpenAccountSheet } from '../components/home/OpenAccountSheet';
 import { Icon } from '../components/Icons';
 import { ManageAccountsCard } from '../components/ManageAccountsCard';
 import { PageHead } from '../components/PageHead';
+import { useI18n } from '../i18n/useI18n';
 import { Row } from '../components/Row';
 import { useApp } from '../runtime/store';
 import { formatMoney, formatUsd } from '../runtime/format';
@@ -17,6 +18,7 @@ import { Identicon } from '../components/Identicon';
 
 /** Every account and what waits for a person in one of them. */
 export function Manage() {
+	const { t } = useI18n();
 	const navigate = useNavigate();
 	const [opening, setOpening] = useState(false);
 	const entityId = useApp(s => s.activeEntityId);
@@ -32,7 +34,7 @@ export function Manage() {
 
 	return (
 		<div className="screen fade-in">
-			<PageHead title="Accounts" actions={<>
+			<PageHead title={t('manage.accounts')} actions={<>
 				<Link className="btn" to="/move" data-testid="manage-move"><Icon name="arrow" size={16} />Move</Link>
 				<button type="button" className="btn primary" onClick={() => setOpening(true)} data-testid="manage-open-account"><Icon name="plus" size={16} />Open an Account</button>
 			</>} />

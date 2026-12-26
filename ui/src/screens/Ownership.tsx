@@ -33,6 +33,7 @@ import { BoardroomPanel } from '../components/ownership/BoardroomPanel';
 import { Observers } from '../components/ownership/Observers';
 import { membersWithFullState, parseBoardDraft, type BoardDirectorDraft } from '../runtime/financial/boardroom';
 import { Identicon } from '../components/Identicon';
+import { useI18n } from '../i18n/useI18n';
 import {
 	BOARD_CHANGE_IS_FINAL,
 	canInitiateControlCampaign,
@@ -114,6 +115,7 @@ function CorporatePassportCard({ passport, canDiscuss }: { passport: CorporatePa
  * and the replacement of another organization's board by its shareholders.
  */
 export function Ownership() {
+	const { t } = useI18n();
 	const entityId = useApp(s => s.activeEntityId);
 	const toast = useApp(s => s.toast);
 	const commandReady = useApp(s => s.commandReady);
@@ -229,7 +231,7 @@ export function Ownership() {
 	return (
 		<div className="screen fade-in">
 			<PageHead
-				title="Companies"
+				title={t('nav.companies')}
 				parent={MORE}
 			/>
 			{numbered && <section className="card organization" data-testid="organization-identity">

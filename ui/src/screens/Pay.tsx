@@ -29,6 +29,7 @@ import { paymentMode } from '../runtime/financial/payment-funding';
 import { feeText, usdOf } from '../runtime/financial/prices';
 import { useAnswer, useSending } from '../runtime/open-forms';
 import { useApp } from '../runtime/store';
+import { useI18n } from '../i18n/useI18n';
 import { DELIVERY_OPTIONS, eligibleRoutes, quotePaymentRoutes, routeModeError, submitPayment, type PaymentRouteQuote } from '../runtime/financial/payments';
 import { amountInputText, formatExactMoney, formatLimit, parseAmount, shortId, signableAmount } from '../runtime/format';
 import { useStartToken, getTokenMeta, knownTokenIds } from '../runtime/token-meta';
@@ -59,6 +60,7 @@ const looksLikeInvoice = (text: string): boolean => {
 };
 
 export function Pay() {
+  const { t } = useI18n();
 	const navigate = useNavigate();
 	const location = useLocation();
 	const [params] = useSearchParams();
@@ -456,7 +458,7 @@ export function Pay() {
 	return (
 		<div className="screen fade-in">
 			<PageHead
-				title="Pay"
+				title={t('pay.title')}
 				parent={HOME}
 				actions={
 					<button type="button" className="btn quiet sm" onClick={() => setScanning(true)} data-testid="pay-scan">
@@ -470,7 +472,7 @@ export function Pay() {
 				<div className="card form pay-form">
 					<div className="field">
 						<div className="field-head">
-							<span>Pay to</span>
+							<span>{t('pay.payTo')}</span>
 							{validTarget ? (
 								<span data-testid="pay-resolved-badge">
 									{activeHandle && handleResolution?.verified ? 'Verified handle' : 'Ready'}
@@ -492,7 +494,7 @@ export function Pay() {
 									fontFamily: query.startsWith('0x') || query.startsWith('@') || looksLikeInvoice(query) ? 'var(--font-mono)' : 'var(--font-ui)',
 									fontSize: 15,
 								}}
-								aria-label="Pay to"
+								aria-label={t('pay.payTo')}
 								placeholder={local ? 'Choose a saved profile or enter an ID' : 'Name, payment link or ID'}
 								value={toText}
 								spellCheck={false}
@@ -692,7 +694,7 @@ export function Pay() {
 					)}
 					{checkout ? (
 						<label className="field">
-							<span className="field-label">Payment reference</span>
+							<span className="field-label">{t('pay.paymentReference')}</span>
 							<textarea className="input" rows={3} style={{ height: 'auto', resize: 'none', overflowWrap: 'anywhere' }}
 								readOnly disabled value={description} data-testid="pay-note" />
 						</label>

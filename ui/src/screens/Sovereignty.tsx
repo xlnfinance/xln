@@ -19,6 +19,7 @@ import { formatUsd, shortId, timeAgo } from '../runtime/format';
 import { useWallet } from '../runtime/views';
 import { MoneyTerm } from '../components/MoneyTerm';
 import { accountSafety } from '../runtime/financial/sovereignty';
+import { useI18n } from '../i18n/useI18n';
 
 /**
  * The certainty screen. Not balances: who holds the keys, which state is
@@ -26,6 +27,7 @@ import { accountSafety } from '../runtime/financial/sovereignty';
  * would use. Everything shown is read from signed state, nothing is inferred.
  */
 export function Sovereignty() {
+	const { t } = useI18n();
 	const entityId = useApp(s => s.activeEntityId);
 	const vaults = useApp(s => s.vaults);
 	const activeVaultId = useApp(s => s.activeVaultId);
@@ -78,7 +80,7 @@ export function Sovereignty() {
 	};
 	return (
 		<div className="screen fade-in">
-			<PageHead title="Security and recovery" />
+			<PageHead title={t('sovereignty.title')} />
 			<StartDispute wallet={wallet} />
 			{backup ? (
 				<div className={`notice backup-notice${backup.state === 'current' || backup.state === 'first' ? ' calm' : ''}`} role="status" data-testid="backup-notice">

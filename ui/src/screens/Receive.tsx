@@ -25,6 +25,7 @@ import { useWallet } from '../runtime/views';
 import { getDesktopBridge } from '../runtime/desktop';
 import { getExtension } from '../runtime/extension';
 import { DESKTOP_WALLET_PAYMENT_HINT, EXTENSION_PAYMENT_HINT, WALLET_PAYMENT_HINT } from './invoice-checkout';
+import { useI18n } from '../i18n/useI18n';
 
 type Meta = ReturnType<typeof getTokenMeta>;
 
@@ -64,6 +65,7 @@ function PaidNotice({ meta }: { meta: Meta }) {
  * never seen this wallet. The wallet name is only a label beside them.
  */
 export function Receive() {
+	const { t } = useI18n();
 	const entityId = useApp(s => s.activeEntityId) ?? '';
 	const setTokenId = useApp(s => s.setSelectedTokenId);
 	const wallet = useWallet(entityId || null);
@@ -104,7 +106,7 @@ export function Receive() {
 
 	return (
 		<div className="screen fade-in">
-			<PageHead title="Receive" parent={HOME} />
+			<PageHead title={t('receive.title')} parent={HOME} />
 			<div className="two-col">
 				<div className="card" data-testid="receive-payment-link-card">
 					<div className="field-row">

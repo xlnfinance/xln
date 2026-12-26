@@ -2,6 +2,7 @@ import { PRICE_DECIMALS, formatMoney } from '../runtime/format';
 import { getTokenMeta, type TokenMeta } from '../runtime/token-meta';
 import type { BookLevel, BookView } from '../runtime/financial/orderbook';
 import { Loading } from './Loading';
+import { useI18n } from '../i18n/useI18n';
 
 type BookSide = 'bid' | 'ask';
 
@@ -65,6 +66,7 @@ export function Orderbook({
   metadata?: { base: TokenMeta; quote: TokenMeta };
   onPick?: ((level: BookLevel) => void) | undefined;
 }) {
+  const { t } = useI18n();
   const baseMeta = metadata ? metadata.base : getTokenMeta(book.baseTokenId);
   const quoteMeta = metadata ? metadata.quote : getTokenMeta(book.quoteTokenId);
   const empty = book.bids.length === 0 && book.asks.length === 0;
@@ -100,11 +102,11 @@ export function Orderbook({
         </span>
       </div>
       <div className="bk-cols caps">
-        <span>Price</span>
-        <span>Size</span>
+        <span>{t('swap.price')}</span>
+        <span>{t('swap.size')}</span>
         <span />
       </div>
-      {empty && book.status === 'syncing' && !book.error ? <Loading rows={3} label="Waiting for the book…" /> : empty ? (
+      {empty && book.status === 'syncing' && !book.error ? <Loading rows={3} label={t('swap.waitingForBook')} /> : empty ? (
         <p className="note" style={{ padding: '14px 0' }}>
           {book.status === 'live'
             ? 'No orders yet. Yours would be the first.'

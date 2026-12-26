@@ -5,9 +5,11 @@ import { BatchStarts, PendingBatch } from '../components/PendingBatch';
 import { Icon } from '../components/Icons';
 import { useApp } from '../runtime/store';
 import { useWallet } from '../runtime/views';
+import { useI18n } from '../i18n/useI18n';
 
 /** What waits for a signature or for the network, and nothing else. */
 export function Batch() {
+  const { t } = useI18n();
   const wallet = useWallet(useApp(s => s.activeEntityId));
   const { state } = useLocation() as { state: { payment?: string } | null };
   // The other side signs a move out of an Account first, so it cannot be in the J-batch yet.
@@ -15,11 +17,11 @@ export function Batch() {
   const { mode } = buildPendingBatchState(wallet.frame?.activeEntity?.core?.jBatchState);
   return (
     <div className="screen fade-in">
-      <PageHead title="J-batch" sub={`Operations for ${wallet.jurisdiction || 'this Jurisdiction'} wait here for your signature.`} />
+      <PageHead title={t('batch.title')} sub={`Operations for ${wallet.jurisdiction || 'this Jurisdiction'} wait here for your signature.`} />
       {state?.payment ? (
         <div className="card">
-          <p className="note">Your payment stays saved. Go on with it when the money is in the Account.</p>
-          <Link className="btn" to={state.payment} data-testid="batch-payment">Back to your payment</Link>
+          <p className="note">{t('batch.paymentStaysSaved')}</p>
+          <Link className="btn" to={state.payment} data-testid="batch-payment">{t('batch.backToPayment')}</Link>
         </div>
       ) : null}
       {unsigned.map(account => (
@@ -35,9 +37,9 @@ export function Batch() {
       <PendingBatch key={wallet.entityId} wallet={wallet} />
       {mode ? null : (
         <div className="card" data-testid="batch-empty">
-          <h3>Nothing waits. Start with</h3>
+          <h3>{t('batch.nothingWaits')} Start with</h3>
           <BatchStarts />
-          <Link to="/activity">Earlier operations</Link>
+          <Link to="/activity">{t('batch.earlierOperations')}</Link>
         </div>
       )}
     </div>

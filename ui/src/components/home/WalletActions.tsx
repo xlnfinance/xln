@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { FLOWS, type FlowId, type WalletSkin } from '@xln/frontend/lib/wallet-shells/skin';
 import { Icon, type IconName } from '../Icons';
+import { useI18n } from '../../i18n/useI18n';
 
 const DEFAULT_ACTIONS = ['pay', 'receive', 'swap', 'move', 'lend'] as const;
 const ICONS: Record<FlowId, IconName> = {
@@ -23,10 +24,16 @@ export function WalletActions({
   blocked: boolean;
   children?: ReactNode;
 }) {
+  const { t, locale } = useI18n();
   const navigate = useNavigate();
   const buttons = (skin?.actions ?? DEFAULT_ACTIONS).map(id => {
     const flow = FLOWS[id];
-    const label = !skin && id === 'lend' ? 'Lend' : flow.label;
+    const label = id === 'pay' ? t('home.pay')
+      : id === 'receive' ? t('home.receive')
+      : id === 'swap' ? t('home.swap')
+      : id === 'move' ? t('home.move')
+      : id === 'lend' ? (skin ? flow.label : locale === 'en' ? 'Lend' : t('nav.lending'))
+      : flow.label;
     const description = skin?.layout === 'rows' ? flow.detail : undefined;
     return (
       <button
@@ -62,7 +69,7 @@ export function WalletActions({
         data-layout={skin.layout}
         data-accent={skin.accent}
         role="group"
-        aria-label="Wallet actions"
+        aria-label={t('home.walletActions')}
       >
         {buttons}
       </div>

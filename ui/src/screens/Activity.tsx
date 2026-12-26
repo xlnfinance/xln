@@ -18,6 +18,7 @@ import { usdOf } from '../runtime/financial/prices';
 import { formatUsd } from '../runtime/format';
 import { useApp } from '../runtime/store';
 import { useWallet } from '../runtime/views';
+import { useI18n } from '../i18n/useI18n';
 import '../styles/activity.css';
 
 const PAGE = 200;
@@ -35,6 +36,7 @@ function Filter<Id extends string | number>({ label, ...picker }: {
 const named = <Id extends string>(list: ReadonlyArray<{ id: Id; label: string }>): Choice<Id>[] => list.map(({ id, label }) => ({ id, name: label, mark: null }));
 
 function EntityActivity({ entityId }: { entityId: string | null }) {
+  const { t } = useI18n();
   const wallet = useWallet(entityId);
   const proMode = useApp(s => s.proMode);
   const location = useLocation();
@@ -104,7 +106,7 @@ function EntityActivity({ entityId }: { entityId: string | null }) {
   return (
     <div className="screen fade-in activity-page">
       <PageHead
-        title="Activity"
+        title={t('activity.title')}
         actions={
           !orders && movements.length > 0 ? (
             <button type="button" className="btn" onClick={() => exportCsv(movements)} data-testid="activity-export" title="Every movement shown here, with its proof, for your books">

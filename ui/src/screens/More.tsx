@@ -6,9 +6,11 @@ import { Row } from '../components/Row';
 import { TutorialButton } from '../components/TutorialButton';
 import { useApp } from '../runtime/store';
 import { useWallet } from '../runtime/views';
+import { useI18n } from '../i18n/useI18n';
 
 /** Every place that the bar of a phone has no room for. A wide screen names them in its column. */
 export function More() {
+  const { t } = useI18n();
   const navigate = useNavigate();
   const mark = useBatchMark(useWallet(useApp(s => s.activeEntityId)));
   const row = (to: string, icon: IconName, title: string) => (
@@ -17,23 +19,23 @@ export function More() {
   );
   return (
     <div className="screen">
-      <PageHead title="More" />
+      <PageHead title={t('nav.more')} />
       <div className="card places">
-        {row('/batch', 'batch', 'J-batch')}
-        {row('/assets', 'wallet', 'Assets')}
-        {row('/lend', 'bank', 'Lending')}
-        {row('/ownership', 'company', 'Companies')}
+        {row('/batch', 'batch', t('nav.jBatch'))}
+        {row('/assets', 'wallet', t('nav.assets'))}
+        {row('/lend', 'bank', t('nav.lending'))}
+        {row('/ownership', 'company', t('nav.companies'))}
       </div>
       <div className="card places">
-        {row('/settings', 'settings', 'Settings')}
+        {row('/settings', 'settings', t('nav.settings'))}
         <TutorialButton className="row tutorial" chevron />
       </div>
       <div className="card places">
-        {row('/desk', 'desk', 'Trading desk')}
-        {row('/inspector', 'graph', 'Inspector')}
+        {row('/desk', 'desk', t('nav.tradingDesk'))}
+        {row('/inspector', 'graph', t('nav.inspector'))}
         {row('/graph3d', 'graph', 'Graph 3D')}
-        {row('/manage/clauses', 'lab', 'Clause lab')}
-        {row('/copilot', 'bolt', 'AI Copilot')}
+        {row('/manage/clauses', 'lab', t('nav.clauseLab'))}
+        {row('/copilot', 'bolt', t('nav.copilot'))}
       </div>
     </div>
   );

@@ -18,10 +18,12 @@ import { peekXLN } from '../runtime/xln-loader';
 import { getAdapter, getEmbeddedEnv } from '../runtime/adapter';
 import { getExtension } from '../runtime/extension';
 import { useApp } from '../runtime/store';
+import { useI18n } from '../i18n/useI18n';
 
-const TOOLS = [['/desk', 'Trading desk'], ['/inspector', 'Inspector'], ['/manage/clauses', 'Clause lab']] as const;
+const TOOLS = [['/desk', 'nav.tradingDesk'], ['/inspector', 'nav.inspector'], ['/manage/clauses', 'nav.clauseLab']] as const;
 
 export function SettingsScreen() {
+  const { t } = useI18n();
   const { hash } = useLocation();
   const navigate = useNavigate();
   const proMode = useApp(s => s.proMode);
@@ -65,8 +67,8 @@ export function SettingsScreen() {
   };
   return (
     <div className="screen fade-in">
-      <PageHead title="Settings" actions={<LockButton />} />
-      <div className="ledger-filters settings-sections" role="group" aria-label="Settings sections">
+      <PageHead title={t('settings.title')} actions={<LockButton />} />
+      <div className="ledger-filters settings-sections" role="group" aria-label={t('settings.sections')}>
         {['General', 'Appearance', 'Consensus'].map(label => {
           const id = label.toLowerCase();
           return (
@@ -83,7 +85,7 @@ export function SettingsScreen() {
         })}
         {proMode && (
           <button type="button" data-testid="settings-inspector-tab" onClick={() => navigate('/inspector')}>
-            Inspector
+            {t('nav.inspector')}
           </button>
         )}
       </div>
@@ -96,28 +98,28 @@ export function SettingsScreen() {
         </div>
       ) : (
         <div className="parts">
-          <Part title="Profile" note="What others see when they pay you."><Profile /></Part>
-          <Part title="Networks" note="Where this wallet can work.">
+          <Part title={t('settings.profile')} note={t('settings.profileHint')}><Profile /></Part>
+          <Part title={t('settings.networks')} note={t('settings.networksHint')}>
             <Networks />
             <StackManager />
           </Part>
-          <Part title="This wallet">
+          <Part title={t('settings.thisWallet')}>
             <Vault />
             <LoadNewerState />
             <div className="setting">
-              <div className="t">Where the wallet runs</div>
+              <div className="t">{t('sovereignty.whereWalletRuns')}</div>
               <span className="muted">{adapter ? (adapter.mode === 'remote' ? 'on another machine' : getExtension() ? 'in the Chrome extension' : 'in this browser') : '—'}</span>
             </div>
             <div className="setting">
-              <div className="t">Newest state</div>
+              <div className="t">{t('sovereignty.newestState')}</div>
               <span className="mono muted">#{height.toLocaleString('en-US')}</span>
             </div>
             <div className="setting stacked">
-              <div className="t">Runtime ID</div>
-              <CopyId value={adapter ? adapter.runtimeId : ''} label="Runtime ID" full />
+              <div className="t">{t('settings.runtimeId')}</div>
+              <CopyId value={adapter ? adapter.runtimeId : ''} label={t('settings.runtimeId')} full />
             </div>
             <details>
-              <summary>Connection diagnostics</summary>
+              <summary>{t('settings.connectionDiagnostics')}</summary>
               <button type="button" className="btn sm" onClick={inspect}>
                 Show the state of the connection
               </button>
@@ -129,7 +131,7 @@ export function SettingsScreen() {
           <Part title="Tools" note="For experts.">
             {TOOLS.map(([to, label]) => (
               <Link key={to} to={to} className="setting">
-                <span className="t">{label}</span>
+                <span className="t">{t(label)}</span>
                 <Icon name="chevronRight" size={16} />
               </Link>
             ))}

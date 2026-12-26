@@ -30,8 +30,10 @@ import { TermChangeNotice } from '../components/TermChangeNotice';
 import { BankRequestsNotice } from '../components/BankRequests';
 import { UnansweredNotice } from '../components/UnansweredNotice';
 import { walletMoney } from '../runtime/money-asset';
+import { useI18n } from '../i18n/useI18n';
 
 export function Home() {
+  const { t } = useI18n();
   const entityId = useApp(s => s.activeEntityId);
   const proMode = useApp(s => s.proMode);
   const setProMode = useApp(s => s.setProMode);
@@ -63,13 +65,13 @@ export function Home() {
   return (
     <div className="screen wallet-home fade-in">
       <header className="home-head">
-        <section className="home-total" aria-label="Your balance">
+        <section className="home-total" aria-label={t('home.yourBalance')}>
           <div className="home-total-name">
             {partial ? 'Partial balance, loaded data only' : places.onchain && places.reserve && places.accounts ? 'Total balance,' : 'Selected balances,'}
             <Picker
               className="words"
               face={token && meta ? meta.symbol : 'all tokens'}
-              label="Balance asset"
+              label={t('home.balanceAsset')}
               testId="home-balance-asset"
                 choices={[
                 { id: 0, mark: <CoinMark symbol="$" size={28} />, name: 'All tokens', note: 'USD estimate' },
@@ -82,10 +84,10 @@ export function Home() {
           {loaded ? (
             /* The exact committed amount; digits past the cent are dimmed, never rounded away. */
             <p><KineticNumber value={total} className="display num" dimAfterCents testId="home-total" />{meta ? <span className="sym">{meta.symbol}</span> : null}</p>
-          ) : wallet.error ? <p className="note" role="status">Balance unavailable</p> : <Loading size="amount" label="Loading balance…" />}
+          ) : wallet.error ? <p className="note" role="status">{t('home.balanceUnavailable')}</p> : <Loading size="amount" label={t('home.loadingBalance')} />}
         </section>
         <div className="page-actions">
-          <div className="pro-toggle" role="group" aria-label="Wallet mode" data-testid="pro-mode-toggle">
+          <div className="pro-toggle" role="group" aria-label={t('home.walletMode')} data-testid="pro-mode-toggle">
             <button
               type="button"
               className={!proMode ? 'active' : ''}
@@ -109,8 +111,8 @@ export function Home() {
             type="button"
             className="icon-btn"
             onClick={() => navigate('/sovereignty')}
-            aria-label="Security and recovery"
-            title="Security and recovery"
+            aria-label={t('nav.securityAndRecovery')}
+            title={t('nav.securityAndRecovery')}
             data-testid="home-sovereignty"
           >
             <Icon name="shield" size={17} />
