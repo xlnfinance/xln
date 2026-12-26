@@ -7,6 +7,11 @@ interface IEntityRegistry {
     view
     returns (bytes32 entityId, bool success);
 
+  function verifyCounterDisputeHanko(bytes calldata hankoData, bytes32 hash)
+    external
+    view
+    returns (bytes32 entityId, bool success);
+
   function verifyCurrentHankoSignature(bytes calldata hankoData, bytes32 hash)
     external
     view

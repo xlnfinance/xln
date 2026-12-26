@@ -763,6 +763,15 @@ contract EntityRegistry is ERC1155 {
     return HankoVerifier.verify(entities, retiredBoardValidUntil, hankoData, hash, false);
   }
 
+  /// @notice Counter-dispute proof verification that accepts historically retired
+  ///         Boards even after grace expiry (never used for new disputes or batches).
+  function verifyCounterDisputeHanko(
+    bytes calldata hankoData,
+    bytes32 hash
+  ) external view returns (bytes32 entityId, bool success) {
+    return HankoVerifier.verifyCounterDispute(entities, retiredBoardValidUntil, hankoData, hash);
+  }
+
   function verifyCurrentHankoSignature(
     bytes calldata hankoData,
     bytes32 hash

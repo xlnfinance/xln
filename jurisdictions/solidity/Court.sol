@@ -407,6 +407,22 @@ library Court {
     bytes memory hanko,
     bytes32 expectedEntity
   ) private view returns (bool success) {
+    return _verifyDisputeProofHanko(
+      entityRegistry, acct_key, nonce, proposerIsLeft, proofbodyHash, watchSeed, hanko, expectedEntity, false
+    );
+  }
+
+  function _verifyDisputeProofHanko(
+    address entityRegistry,
+    bytes memory acct_key,
+    uint nonce,
+    bool proposerIsLeft,
+    bytes32 proofbodyHash,
+    bytes32 watchSeed,
+    bytes memory hanko,
+    bytes32 expectedEntity,
+    bool allowExpiredRetired
+  ) private view returns (bool success) {
     bytes32 hash = _disputeProofHankoHash(
       acct_key,
       nonce,
@@ -414,10 +430,11 @@ library Court {
       proofbodyHash,
       watchSeed
     );
-    // This verifies historical bilateral evidence. Previous-board signatures
-    // must remain valid during the grace window or a board rotation could erase
-    // an already signed account state before either side can enforce it.
-    (bytes32 recoveredEntity, bool valid) = IEntityRegistry(entityRegistry).verifyHankoSignature(hanko, hash);
+    // Counter-dispute defenses may verify a retired Board past its 7-day grace
+    // so offline depositors can always refute an older state proof.
+    (bytes32 recoveredEntity, bool valid) = allowExpiredRetired
+      ? IEntityRegistry(entityRegistry).verifyCounterDisputeHanko(hanko, hash)
+      : IEntityRegistry(entityRegistry).verifyHankoSignature(hanko, hash);
     return valid && recoveredEntity == expectedEntity;
   }
 
@@ -1316,7 +1333,7 @@ library Court {
       // replace a RIGHT initial proof at the same nonce.
       if (!params.proposerIsLeft || account.disputeInitialProposerIsLeft) revert E2();
     }
-    if (!verifyDisputeProofHanko(
+    if (!_verifyDisputeProofHanko(
       entityRegistry,
       acctKey,
       params.counterNonce,
@@ -1324,7 +1341,8 @@ library Court {
       bodyHash,
       params.counterProofbody.watchSeed,
       params.sig,
-      params.counterentity
+      params.counterentity,
+      true
     )) revert E4();
 
     uint256 selectedNonce = account.disputeCounterNonce;

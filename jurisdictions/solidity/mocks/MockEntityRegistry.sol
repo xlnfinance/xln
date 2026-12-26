@@ -12,6 +12,10 @@ contract MockEntityRegistry {
     return (entityId, true);
   }
 
+  function verifyCounterDisputeHanko(bytes calldata, bytes32) external view returns (bytes32, bool) {
+    return (entityId, true);
+  }
+
   function verifyCurrentHankoSignature(bytes calldata, bytes32) external view returns (bytes32, bool) {
     return (entityId, true);
   }

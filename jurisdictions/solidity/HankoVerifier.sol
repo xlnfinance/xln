@@ -76,12 +76,35 @@ library HankoVerifier {
     bytes32 hash,
     bool currentOnly
   ) external view returns (bytes32 entityId, bool success) {
+    return _verify(entities, retiredBoardValidUntil, hankoData, hash, currentOnly, false);
+  }
+
+  /// @notice Verify a Hanko proof strictly for counter-dispute defense, accepting
+  ///         historically retired Boards even after their 7-day grace period so an
+  ///         offline depositor can always counter an older state proof.
+  function verifyCounterDispute(
+    mapping(bytes32 => Entity) storage entities,
+    mapping(bytes32 => mapping(bytes32 => uint64)) storage retiredBoardValidUntil,
+    bytes calldata hankoData,
+    bytes32 hash
+  ) external view returns (bytes32 entityId, bool success) {
+    return _verify(entities, retiredBoardValidUntil, hankoData, hash, false, true);
+  }
+
+  function _verify(
+    mapping(bytes32 => Entity) storage entities,
+    mapping(bytes32 => mapping(bytes32 => uint64)) storage retiredBoardValidUntil,
+    bytes calldata hankoData,
+    bytes32 hash,
+    bool currentOnly,
+    bool allowExpiredRetired
+  ) private view returns (bytes32 entityId, bool success) {
     if (hankoData.length > MAX_HANKO_BYTES) revert HankoProofTooLarge();
     if (hankoData.length == 65) {
       address signer = recoverRaw(hash, hankoData);
       if (signer == address(0)) return (bytes32(0), false);
       entityId = singleSignerEntityId(signer);
-      if (!_boardMatches(entities[entityId], retiredBoardValidUntil, entityId, entityId, currentOnly)) {
+      if (!_boardMatches(entities[entityId], retiredBoardValidUntil, entityId, entityId, currentOnly, allowExpiredRetired)) {
         return (bytes32(0), false);
       }
       return (entityId, true);
@@ -122,7 +145,7 @@ library HankoVerifier {
         usedSignatures
       );
       Entity storage entity = entities[claim.entityId];
-      if (!_boardMatches(entity, retiredBoardValidUntil, claim.entityId, boardHash, currentOnly)) {
+      if (!_boardMatches(entity, retiredBoardValidUntil, claim.entityId, boardHash, currentOnly, allowExpiredRetired)) {
         return (bytes32(0), false);
       }
       if (votingPower < claim.threshold) return (bytes32(0), false);
@@ -481,11 +504,17 @@ library HankoVerifier {
     mapping(bytes32 => mapping(bytes32 => uint64)) storage retiredBoardValidUntil,
     bytes32 entityId,
     bytes32 boardHash,
-    bool currentOnly
+    bool currentOnly,
+    bool allowExpiredRetired
   ) private view returns (bool) {
     if (entity.currentBoardHash == bytes32(0)) return entityId == boardHash;
     if (boardHash == entity.currentBoardHash) return true;
     if (currentOnly || boardHash == bytes32(0)) return false;
+    if (allowExpiredRetired) {
+      return boardHash == entity.previousBoardHash
+        || boardHash == entity.previousBoardHash2
+        || retiredBoardValidUntil[entityId][boardHash] > 0;
+    }
     if (boardHash == entity.previousBoardHash && block.timestamp < entity.previousBoardValidUntil) return true;
     if (boardHash == entity.previousBoardHash2 && block.timestamp < entity.previousBoardValidUntil2) return true;
     return block.timestamp < retiredBoardValidUntil[entityId][boardHash];
