@@ -264,10 +264,10 @@ export default { ...base, paths: { artifacts: ${JSON.stringify(join(root, 'artif
       [{ tokens: [usdt, { ...weth, address: sender }] }, /TOKEN_DUPLICATE:WETH/],
       [{ tokens: [usdt, weth, { ...weth, address: weth.address.toLowerCase(), symbol: 'USDC' }] }, /TOKEN_DUPLICATE:USDC/],
       [{}, /EXISTING_TOKEN_COLLIDES_WITH_CREATE/],
-      [{ nonce: (1n << 64n) - 10n }, /NONCE_INVALID/],
+      [{ nonce: (1n << 64n) - 11n }, /NONCE_INVALID/],
     ]) await rejects(deployment.prepareStackDeployment({ ...inputs, ...change }), reason);
-    // Seven CREATEs, one binding and two listings consume ten consecutive nonces.
-    const edge = await deployment.prepareStackDeployment({ ...inputs, nonce: (1n << 64n) - 11n });
+    // Eight CREATEs, one binding and two listings consume eleven consecutive nonces.
+    const edge = await deployment.prepareStackDeployment({ ...inputs, nonce: (1n << 64n) - 12n });
     expect(BigInt(edge.listings[1].reservedEoaNonce)).to.equal((1n << 64n) - 2n);
   });
 });

@@ -2957,13 +2957,9 @@ describe('Depository', () => {
       .withArgs(right.entityId, left.entityId, finalNonce, true, finalProofbodyHash,
         abi.encode([PROOF_BODY_ABI], [finalProofbody]));
 
-    // A 16-second appointment is narrower than half this 50-second response.
-    const towerStart = timeoutTimestamp + 50n - lastResortWindowSeconds;
-    await time.increaseTo(Number(towerStart - 1n));
-    await expect(depository.connect(tower).watchtowerCounterDispute.staticCall(
-      right.entityId, finalization, lastResortWindowSeconds, appointmentSequence, ownerAuthorization,
-    )).to.be.revertedWithCustomError(depository, 'E2');
-    await time.setNextBlockTimestamp(Number(towerStart));
+    // Owner ruling: once T is reached and the dispute is still open, an authorized
+    // watchtower may rescue/finalize immediately with zero post-T lockout.
+    await time.setNextBlockTimestamp(Number(timeoutTimestamp));
     await expect(depository.connect(tower).watchtowerCounterDispute(
       right.entityId, unsafeFinalization, lastResortWindowSeconds, appointmentSequence, unsafeOwnerAuthorization,
     )).to.be.revertedWithCustomError(depository, 'E10');

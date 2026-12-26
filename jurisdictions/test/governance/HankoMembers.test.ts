@@ -6,7 +6,7 @@ import {
   addressEntityId,
   boardHashOf,
   buildClaimsHanko,
-  deployEntityRegistry,
+  deployEntityRegistryWithVerifier,
   deriveHardhatPrivateKey,
   encodeBoard,
 } from '../helpers/hanko.ts';
@@ -60,7 +60,7 @@ describe('HankoVerifier: ERC-1271 contract members (single 4-field envelope)', f
 
   async function fixture() {
     const signers = await ethers.getSigners();
-    const provider = await deployEntityRegistry(signers[0]!.address);
+    const { entityRegistry: provider, hankoVerifier } = await deployEntityRegistryWithVerifier(signers[0]!.address);
     const mockFactory = await ethers.getContractFactory('ERC1271Mock');
     const wallet = await mockFactory.deploy(signers[OWNER_INDEX]!.address);
     await wallet.waitForDeployment();
@@ -74,7 +74,7 @@ describe('HankoVerifier: ERC-1271 contract members (single 4-field envelope)', f
     const mixedId = boardHashOf(mixedBoard);
     const hash = ethers.keccak256(ethers.toUtf8Bytes('hanko-contract-member'));
     const ownerSig = ecdsaSignature(hash, deriveHardhatPrivateKey(OWNER_INDEX));
-    return { provider, wallet, walletAddress, walletId, eoa, eoaId, soloBoard, soloId, mixedBoard, mixedId, hash, ownerSig };
+    return { provider, hankoVerifier, wallet, walletAddress, walletId, eoa, eoaId, soloBoard, soloId, mixedBoard, mixedId, hash, ownerSig };
   }
 
   it('lets one contract member reach threshold through memberSignatures', async function () {
@@ -142,7 +142,7 @@ describe('HankoVerifier: ERC-1271 contract members (single 4-field envelope)', f
   });
 
   it('accepts only the 4-field envelope: 3-field, tagged, empty and misaligned encodings fail', async function () {
-    const { provider, walletId, soloId, hash, ownerSig } = await loadFixture(fixture);
+    const { provider, hankoVerifier, walletId, soloId, hash, ownerSig } = await loadFixture(fixture);
     const claim: Claim = [soloId, [0], [1], 1];
     const current = buildMemberHanko(hash, [], [walletId], [claim], [ownerSig]);
     expect(await provider.verifyHankoSignature(current, hash)).to.deep.equal([soloId, true]);
@@ -161,22 +161,22 @@ describe('HankoVerifier: ERC-1271 contract members (single 4-field envelope)', f
     await expect(provider.verifyHankoSignature('0x', hash)).to.be.revert(ethers);
     // memberSignatures must be empty or aligned with placeholders.
     await expect(provider.verifyHankoSignature(buildMemberHanko(hash, [], [walletId], [claim], [ownerSig, '0x']), hash))
-      .to.be.revertedWithCustomError(provider, 'InvalidHankoMemberSignatures');
+      .to.be.revertedWithCustomError(hankoVerifier, 'InvalidHankoMemberSignatures');
     await expect(provider.verifyHankoSignature(buildMemberHanko(hash, [], [], [claim], [ownerSig]), hash))
-      .to.be.revertedWithCustomError(provider, 'InvalidHankoMemberSignatures');
+      .to.be.revertedWithCustomError(hankoVerifier, 'InvalidHankoMemberSignatures');
   });
 
   it('still rejects a placeholder that equals a recovered signer', async function () {
-    const { provider, eoaId, hash } = await loadFixture(fixture);
+    const { provider, hankoVerifier, eoaId, hash } = await loadFixture(fixture);
     const eoaBoardId = boardHashOf(encodeBoard(1, [ethers.dataSlice(eoaId, 12)], [1]));
     await expect(provider.verifyHankoSignature(
       buildMemberHanko(hash, [deriveHardhatPrivateKey(EOA_INDEX)], [eoaId], [[eoaBoardId, [1], [1], 1]], ['0x']),
       hash,
-    )).to.be.revertedWithCustomError(provider, 'NonCanonicalHankoPlaceholder');
+    )).to.be.revertedWithCustomError(hankoVerifier, 'NonCanonicalHankoPlaceholder');
   });
 
   it('caps contract members per proof at 8', async function () {
-    const { provider, hash } = await loadFixture(fixture);
+    const { provider, hankoVerifier, hash } = await loadFixture(fixture);
     const mockFactory = await ethers.getContractFactory('ERC1271Mock');
     const members: string[] = [];
     for (let i = 0; i < 9; i += 1) {
@@ -197,7 +197,7 @@ describe('HankoVerifier: ERC-1271 contract members (single 4-field envelope)', f
     await expect(provider.verifyHankoSignature(
       buildMemberHanko(hash, [], ids, [[nineId, indexes, weights, 1]], Array(9).fill('0x01')),
       hash,
-    )).to.be.revertedWithCustomError(provider, 'HankoProofTooLarge');
+    )).to.be.revertedWithCustomError(hankoVerifier, 'HankoProofTooLarge');
 
     // A 9-of-9 contract board is un-provable on chain; reject at registration before bricking.
     await expect(provider.registerNumberedEntity(encodeBoard(9, members, weights)))

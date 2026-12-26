@@ -45,7 +45,7 @@ export const singleSignerLazyEntityId = (address: string): string => {
 export const deriveHardhatPrivateKey = (index: number): string =>
   ethers.HDNodeWallet.fromPhrase(DEFAULT_HARDHAT_MNEMONIC, undefined, `m/44'/60'/0'/0/${index}`).privateKey;
 
-export const deployEntityRegistry = async (
+export const deployEntityRegistryWithVerifier = async (
   foundationRecipient: string,
   initialFoundationBoard = encodeSingleSignerBoard(foundationRecipient),
 ) => {
@@ -63,8 +63,13 @@ export const deployEntityRegistry = async (
   });
   const entityRegistry = await EntityRegistry.deploy(foundationRecipient, initialFoundationBoard);
   await entityRegistry.waitForDeployment();
-  return entityRegistry;
+  return { entityRegistry, hankoVerifier };
 };
+
+export const deployEntityRegistry = async (
+  foundationRecipient: string,
+  initialFoundationBoard = encodeSingleSignerBoard(foundationRecipient),
+) => (await deployEntityRegistryWithVerifier(foundationRecipient, initialFoundationBoard)).entityRegistry;
 
 /**
  * Deploy the one production Depository graph used by every test.

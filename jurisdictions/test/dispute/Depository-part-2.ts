@@ -496,20 +496,25 @@ describe('Depository', () => {
       await time.setNextBlockTimestamp(Number(started + 10n));
       await expect(submit()).to.emit(depository, 'CounterDisputeRegistered');
 
-      // RIGHT receives 6 of 11 seconds. LEFT receives 3 of 6 after the reveal cutoff.
-      const firstShared = startedByLeft ? timeout + 6n : deadline + 1n + 3n;
+      // Owner ruling: post-T has no extra owner-priority lockout once T (and any
+      // payment reveal cutoff) has passed; any open dispute may be rescued immediately.
       await time.increaseTo(Number(timeout));
-      await expect(probe()).to.be.revertedWithCustomError(depository, 'E2');
-      await time.increaseTo(Number(firstShared - 1n));
-      await expect(probe()).to.be.revertedWithCustomError(depository, 'E2');
-      await time.increaseTo(Number(firstShared));
-      expect(await probe()).to.equal(true);
-      await time.setNextBlockTimestamp(Number(firstShared + 1n));
+      if (startedByLeft) {
+        expect(await probe()).to.equal(true);
+        await time.setNextBlockTimestamp(Number(timeout + 1n));
+      } else {
+        await expect(probe()).to.be.revertedWithCustomError(depository, 'E6');
+        await time.increaseTo(Number(deadline));
+        await expect(probe()).to.be.revertedWithCustomError(depository, 'E6');
+        await time.increaseTo(Number(deadline + 1n));
+        expect(await probe()).to.equal(true);
+        await time.setNextBlockTimestamp(Number(deadline + 2n));
+      }
       await expect(submit()).to.emit(depository, 'WatchtowerCounterDisputeExecuted');
     });
   }
 
-  it('lets the owner finalize a selected counter at T while the tower must wait', async function () {
+  it('lets the owner finalize a selected counter at T while the tower can also rescue post-T', async function () {
     const { depository, started, timeout, submit, closeAsOwner } = await delegatedTiming(true);
     await time.setNextBlockTimestamp(Number(started + 9n));
     await expect(submit()).to.emit(depository, 'CounterDisputeRegistered');
@@ -517,13 +522,11 @@ describe('Depository', () => {
     await expect(closeAsOwner()).to.emit(depository, 'DisputeFinalized');
   });
 
-  it('does not let the tower skip owner priority by omitting pre-T registration', async function () {
-    const { depository, timeout, probe, submit } = await delegatedTiming(true);
-    await time.increaseTo(Number(timeout));
+  it('allows immediate post-T rescue without prior pre-T registration while keeping pre-T owner priority', async function () {
+    const { depository, started, timeout, probe, submit } = await delegatedTiming(true);
+    await time.increaseTo(Number(started + 8n));
     await expect(probe()).to.be.revertedWithCustomError(depository, 'E2');
-    await time.increaseTo(Number(timeout + 5n));
-    await expect(probe()).to.be.revertedWithCustomError(depository, 'E2');
-    await time.setNextBlockTimestamp(Number(timeout + 6n));
+    await time.setNextBlockTimestamp(Number(timeout));
     await expect(submit()).to.emit(depository, 'WatchtowerCounterDisputeExecuted');
   });
 
