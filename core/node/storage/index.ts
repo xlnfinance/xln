@@ -1372,7 +1372,8 @@ const buildStorageCommitBatches = async (
   const priorGraphValues = graphKeys.length > 0 ? await readRawMany(prepared.walDb, graphKeys) : [];
   const delCount = frame.runtimeMachineGraphDels.length;
   for (let i = 0; i < delCount; i += 1) {
-    const key = frame.runtimeMachineGraphDels[i]!;
+    const key = frame.runtimeMachineGraphDels[i];
+    if (!key) continue;
     const previous = priorGraphValues[i] ?? null;
     retainedFrameBytes -= key.byteLength;
     if (previous) retainedFrameBytes -= key.byteLength + previous.byteLength;
@@ -1381,7 +1382,8 @@ const buildStorageCommitBatches = async (
   // A row that already holds these bytes in the same database is not written
   // again. The two byte counts still include it: they decide when to rotate.
   for (let i = 0; i < frame.runtimeMachineGraphRows.length; i += 1) {
-    const row = frame.runtimeMachineGraphRows[i]!;
+    const row = frame.runtimeMachineGraphRows[i];
+    if (!row) continue;
     const previous = priorGraphValues[delCount + i] ?? null;
     if (previous) retainedFrameBytes -= row.key.byteLength + previous.byteLength;
     if (!previous || !buffersEqual(previous, row.value)) walBatch.put(row.key, row.value);

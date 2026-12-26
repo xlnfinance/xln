@@ -119,13 +119,16 @@ export const withReadProgress = (db: RuntimeDbLike, onProgress: () => void): Run
       return value;
     },
     ...(typeof db.getMany === 'function'
-      ? {
-          getMany: async keys => {
-            const values = await db.getMany!(keys);
-            for (let i = 0; i < values.length; i += 1) completed();
-            return values;
-          },
-        }
+      ? (() => {
+          const getMany = db.getMany.bind(db);
+          return {
+            getMany: async (keys: Buffer[]) => {
+              const values = await getMany(keys);
+              for (let i = 0; i < values.length; i += 1) completed();
+              return values;
+            },
+          };
+        })()
       : {}),
     batch: () => db.batch(),
     async *keys(range) {
@@ -168,7 +171,8 @@ export const measurePrefixBytes = async (db: RuntimeDbLike, prefix: Buffer): Pro
   let bytes = 0;
   let maxValueBytes = 0;
   for (let i = 0; i < keys.length; i += 1) {
-    const key = keys[i]!;
+    const key = keys[i];
+    if (!key) continue;
     const value = values[i];
     if (!value) throw new Error(`STORAGE_REFERENCED_ROW_MISSING:${key.toString('hex')}`);
     bytes += key.byteLength + value.byteLength;
@@ -205,7 +209,8 @@ export const copyKeys = async (
     const values = await readRawMany(sourceDb, pending.map(item => item.sourceKey));
     const batch = targetDb.batch();
     for (let i = 0; i < pending.length; i += 1) {
-      const item = pending[i]!;
+      const item = pending[i];
+      if (!item) continue;
       const value = values[i];
       if (!value) throw new Error(`STORAGE_REFERENCED_ROW_MISSING:${item.sourceKey.toString('hex')}`);
       batch.put(item.targetKey, value);
@@ -238,7 +243,8 @@ export const deleteKeys = async (
     const values = await readRawMany(db, chunk);
     const batch = db.batch();
     for (let i = 0; i < chunk.length; i += 1) {
-      const key = chunk[i]!;
+      const key = chunk[i];
+      if (!key) continue;
       const value = values[i];
       if (value) removedBytes += key.byteLength + value.byteLength;
       batch.del(key);
