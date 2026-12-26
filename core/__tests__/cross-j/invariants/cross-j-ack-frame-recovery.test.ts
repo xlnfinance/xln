@@ -129,6 +129,47 @@ test('CROSSJ-002: restoreOutboundAckPairs skips ack_frame carrying an active cro
   expect(ackOnly.every(output => output.atomicCrossJurisdictionPair?.phase === 'ack')).toBe(true);
 });
 
+test('CROSSJ-002: verified ancestor ACK pair after restart strips atomic marker with zero incidents', async () => {
+  const { hub, user } = setup(0, 2n * AMOUNT, ['first', 'second']);
+  const wire = createWire(hub.env, user.env);
+  const lane = (from: typeof hub.env, to: typeof hub.env) => wire.lanes.find(l => l.from === from && l.to === to)!;
+  await wire.run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs: [] }]);
+  await wire.settle();
+
+  // Close 'first' and capture the user's real signed phase:'ack' envelope.
+  await wire.run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs: [clear('first')] }]);
+  while (await wire.deliver(lane(hub.env, hub.env)));
+  const outbound = lane(hub.env, user.env);
+  const inbound = lane(user.env, hub.env);
+  await wire.run(user.env, receive(outbound, dispatchPair(outbound)));
+  const firstAckEnvelope = dispatchPair(inbound);
+  expect(firstAckEnvelope.atomicCrossJurisdictionPair?.phase).toBe('ack');
+
+  // Deliver the real ACK pair first, then advance BOTH Hub Accounts further by closing 'second'.
+  await wire.run(hub.env, receive(inbound, firstAckEnvelope));
+  await wire.run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs: [clear('second')] }]);
+  while (await wire.deliver(lane(hub.env, hub.env)));
+  await wire.run(user.env, receive(outbound, dispatchPair(outbound)));
+  await wire.run(hub.env, receive(inbound, dispatchPair(inbound)));
+
+  // Re-deliver the original older signed ACK cohort (both legs now strictly ancestor: ackH < liveH).
+  await wire.run(hub.env, receive(inbound, firstAckEnvelope));
+  expect(incidentCount(hub, user)).toEqual([0, 0]);
+  expect(committedPulls(hub, user)).toEqual([[], [], [], []]);
+  expect(uncommitted(hub, user)).toEqual([]);
+
+  // Counterexample: tampering ack.frameHanko on an ancestor ACK must STILL fail closed and raise an incident.
+  const tampered = structuredClone(firstAckEnvelope);
+  const leg0 = tampered.entityInputs[0]?.entityTxs?.[0];
+  if (leg0?.type === 'accountInput' && leg0.data.kind === 'ack') {
+    leg0.data.ack.frameHanko = '0x' + '00'.repeat(65);
+  } else {
+    throw new Error('EXPECTED_ACK_LEG');
+  }
+  await wire.run(hub.env, receive(inbound, tampered));
+  expect(incidentCount(hub, user)[0]).toBeGreaterThan(0);
+});
+
 test('CROSSJ-002: restoreOutboundAckPairs skips duplicate ack_frame while a complete stamped ack pair is queued', async () => {
   const { hub, user } = setup(0, AMOUNT, ['first']);
   const wire = createWire(hub.env, user.env);

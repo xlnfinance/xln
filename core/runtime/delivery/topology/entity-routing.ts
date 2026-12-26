@@ -1257,6 +1257,113 @@ const candidateLegCryptographicallyVerified = (
     isVerifiedStaleOrCurrentProposal(env, replica, account, candidate.accountInput));
 };
 
+// Security invariant (network transport replay, zero state mutation):
+// Inbound phase:'ack' cohorts may be replayed after restart when one or both
+// Hub Accounts have already committed newer frames (`0 < ack.height < currentHeight`).
+// Stripping the atomic marker requires:
+// (1) exact `currentHeight === currentFrame.height` on this Account,
+// (2) cryptographic peer Hanko verification on `ack.frameHash` (never trust height alone),
+// (3) any bundled cross-J proposal on an `ack_frame` must already be committed
+//     (never strip an uncommitted bundled cross-J proposal).
+// Counterexample: forged Hanko, missing partner leg, pending-uncommitted leg,
+// or an uncommitted bundled cross-J proposal stays in `atomicInvalidIndexes` and
+// raises `CROSS_J_ACCOUNT_PAIR_STRUCTURAL_MISMATCH`.
+const ackLegCommitmentStatus = (
+  env: RuntimeReplica,
+  input: RoutedEntityInput,
+  accountInput: AccountInput,
+): ProposalCommitmentStatus => {
+  const ack = accountInputAck(accountInput);
+  if (!ack || !ack.frameHanko) return 'uncommitted';
+  const ackHash = normalizeNonEmptyHex(ack.frameHash);
+  if (!ackHash) return 'uncommitted';
+  const replica = findInputReplica(env, input);
+  const account = replica?.state.accounts.get(normalizeEntityKey(accountInput.fromEntityId)) ?? null;
+  if (!replica || !account) return 'uncommitted';
+  if (!Number.isSafeInteger(account.currentHeight) || account.currentHeight !== account.currentFrame.height) {
+    return 'uncommitted';
+  }
+  if (!Number.isSafeInteger(ack.height) || ack.height <= 0 || ack.height > account.currentHeight) {
+    return 'uncommitted';
+  }
+  if (
+    ack.height === account.currentHeight
+    && normalizeNonEmptyHex(account.currentFrame.stateHash) !== ackHash
+  ) {
+    return 'uncommitted';
+  }
+  if (
+    !isValidPeerHankoForHashSync(
+      ack.frameHanko,
+      ack.frameHash,
+      accountInput.fromEntityId,
+      env,
+      replica.state,
+    )
+  ) {
+    return 'uncommitted';
+  }
+  if (accountInput.kind === 'ack_frame') {
+    const proposal = accountInputProposal(accountInput);
+    if (
+      proposal
+      && accountInputOpeningRefusal(accountInput) === undefined
+      && readCrossJFrameLegs(proposal.frame.accountTxs) !== null
+      && proposalCommitmentStatus(env, input, accountInput) === 'uncommitted'
+    ) {
+      return 'uncommitted';
+    }
+  }
+  return ack.height < account.currentHeight ? 'ancestor' : 'current';
+};
+
+const classifyAncestorAckGroups = (
+  env: RuntimeReplica,
+  inputs: readonly RoutedEntityInput[],
+  atomicGroups: Iterable<number[]>,
+  alreadyHandledIndexes: ReadonlySet<number>,
+): Set<number> => {
+  const stripIndexes = new Set<number>();
+  for (const group of atomicGroups) {
+    const [leftIdx, rightIdx] = group;
+    if (group.length !== 2 || leftIdx === undefined || rightIdx === undefined) continue;
+    if (alreadyHandledIndexes.has(leftIdx) || alreadyHandledIndexes.has(rightIdx)) continue;
+    const leftInput = requireIndexedInput(inputs, leftIdx);
+    const rightInput = requireIndexedInput(inputs, rightIdx);
+    if (
+      leftInput.atomicCrossJurisdictionPair?.phase !== 'ack'
+      || rightInput.atomicCrossJurisdictionPair?.phase !== 'ack'
+    ) {
+      continue;
+    }
+    if (
+      !targetsDistinctSiblingEntities(inputs, leftIdx, rightIdx)
+      || !sameSourceRuntimeFrame(leftInput, rightInput)
+    ) {
+      continue;
+    }
+    const leftAccountInputs = effectiveAccountInputs(leftInput);
+    const rightAccountInputs = effectiveAccountInputs(rightInput);
+    const [leftAccountInput] = leftAccountInputs;
+    const [rightAccountInput] = rightAccountInputs;
+    if (
+      leftAccountInputs.length !== 1
+      || rightAccountInputs.length !== 1
+      || !leftAccountInput
+      || !rightAccountInput
+    ) {
+      continue;
+    }
+    const leftStatus = ackLegCommitmentStatus(env, leftInput, leftAccountInput);
+    const rightStatus = ackLegCommitmentStatus(env, rightInput, rightAccountInput);
+    if (leftStatus === 'uncommitted' || rightStatus === 'uncommitted') continue;
+    if (leftStatus !== 'ancestor' && rightStatus !== 'ancestor') continue;
+    stripIndexes.add(leftIdx);
+    stripIndexes.add(rightIdx);
+  }
+  return stripIndexes;
+};
+
 const classifyAncestorAtomicGroups = (
   env: RuntimeReplica,
   inputs: readonly RoutedEntityInput[],
@@ -1343,12 +1450,27 @@ export const selectMatchedCrossJAccountInputPairs = (
     committedCandidateIndexes,
     ancestorCommittedIndexes,
   );
+  const handledIndexes = new Set([
+    ...pairedIndexes,
+    ...ancestorGroups.stripIndexes,
+    ...ancestorGroups.invalidIndexes,
+  ]);
+  const ancestorAckStripIndexes = classifyAncestorAckGroups(
+    env,
+    inputs,
+    atomicGroups.values(),
+    handledIndexes,
+  );
+  const allStripIndexes = new Set([
+    ...ancestorGroups.stripIndexes,
+    ...ancestorAckStripIndexes,
+  ]);
   const atomicInvalidIndexes = new Set([
-    ...findInvalidAtomicCrossJIndexes(
+    ...[...findInvalidAtomicCrossJIndexes(
       atomicGroups.values(),
       committedCandidateIndexes,
       pairs,
-    ),
+    )].filter(index => !ancestorAckStripIndexes.has(index)),
     ...ancestorGroups.invalidIndexes,
   ]);
   const atomicInvalid = new Set(atomicInvalidIndexes);
@@ -1394,7 +1516,7 @@ export const selectMatchedCrossJAccountInputPairs = (
     inputs: stripMarkedAtomicInputs(
       retained.inputs,
       retained.retainedIndexes,
-      ancestorGroups.stripIndexes,
+      allStripIndexes,
     ),
     pairs: pairs.flatMap(pair => {
       if (rejected.has(pair.sourceInputIndex) || rejected.has(pair.targetInputIndex)) return [];
