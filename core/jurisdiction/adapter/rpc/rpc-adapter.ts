@@ -202,11 +202,12 @@ export async function createRpcAdapter(
     resolveFinalityDepth: chainIo.resolveFinalityDepth,
     isTransientRpcUnavailable: isTransientRpcUnavailableError,
   });
+  const clearInitialHeader = (): void => { initialHeader.clear(); };
   const lifecycle = createRpcLifecycleMethods({
     provider,
     chainId: config.chainId,
     ...(config.stateFile ? { stateFile: config.stateFile } : {}),
-    markStackBindingUnverified: stack.markBindingUnverified,
+    markStackBindingUnverified: () => { clearInitialHeader(); stack.markBindingUnverified(); },
     verifyStackBinding: stack.verifyBinding,
   });
   const reads = createRpcReadMethods({
@@ -226,7 +227,6 @@ export async function createRpcAdapter(
   });
   let closePromise: Promise<void> | null = null;
   const evmFeeCeilingWei = config.evmFeeCeilingWei ?? process.env['XLN_EVM_FEE_CEILING_WEI'];
-  const clearInitialHeader = (): void => { initialHeader.clear(); };
   const rawSubmitTx = createRpcSubmitTx({
     config,
     provider,

@@ -516,6 +516,7 @@ test('only watchOnly fromReplica adapters cache the initial latest header, and w
   let watcher: JAdapter | null = null;
   let refreshedWatcher: JAdapter | null = null;
   let postBroadcastWatcher: JAdapter | null = null;
+  let revertedWatcher: JAdapter | null = null;
   try {
     deployed = await createJAdapter({ mode: 'rpc', chainId: CHAIN_ID, rpcUrl: anvil.rpcUrl });
     await deployed.deployStack();
@@ -567,7 +568,17 @@ test('only watchOnly fromReplica adapters cache the initial latest header, and w
     await expect(postBroadcastWatcher.broadcastPreparedTransaction('0x01')).rejects.toThrow();
     await postBroadcastWatcher.getTokenRegistry();
     expect(countLatestHeaderCalls()).toBe(2);
+
+    // revert() / loadState() clear the prefetched header via markStackBindingUnverified.
+    calls.length = 0;
+    revertedWatcher = await createJAdapter({ mode: 'rpc', chainId: CHAIN_ID, rpcUrl, watchOnly: true, fromReplica });
+    expect(countLatestHeaderCalls()).toBe(1);
+    const snapshotId = await revertedWatcher.snapshot();
+    await revertedWatcher.revert(snapshotId);
+    await revertedWatcher.getTokenRegistry();
+    expect(countLatestHeaderCalls()).toBe(2);
   } finally {
+    await revertedWatcher?.close();
     await postBroadcastWatcher?.close();
     await refreshedWatcher?.close();
     await watcher?.close();
