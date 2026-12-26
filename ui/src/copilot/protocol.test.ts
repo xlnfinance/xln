@@ -46,3 +46,11 @@ test('buildCopilotSystemPrompt stays strictly under 6500 chars', () => {
   expect(buildCopilotSystemPrompt('{"ok":true}').length).toBeLessThanOrEqual(6_500);
   expect(buildCopilotSystemPrompt('x'.repeat(10_000)).length).toBeLessThanOrEqual(6_500);
 });
+
+test('parseCopilotReply with streaming strips unclosed xln-action fence', () => {
+  const partial = 'Opening Pay.\n```xln-action\n{"type":"highlight","target":"home-pay"';
+  expect(parseCopilotReply(partial, { streaming: true })).toEqual({
+    text: 'Opening Pay.',
+    actions: [],
+  });
+});

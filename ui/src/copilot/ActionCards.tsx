@@ -16,18 +16,19 @@ export function ActionCards({ actions }: { actions: readonly CopilotAction[] }) 
   if (actions.length === 0) return null;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+    <div className="copilot-actions">
       {actions.map((action, index) => {
         if (action.type === 'highlight') {
           return (
-            <div key={`hl-${index}`} className="copilot-action-card" data-testid="copilot-action-highlight">
+            <div key={`hl-${index}`} className="copilot-action" data-testid="copilot-action-highlight">
               <div className="copilot-action-head">
                 <span>Highlight: {action.label}</span>
+                <span className="faint">Page</span>
               </div>
               {action.note ? <div className="note">{action.note}</div> : null}
               <button
                 type="button"
-                className="btn sm"
+                className="btn"
                 onClick={() => {
                   setSpotlight({
                     target: action.target,
@@ -45,14 +46,14 @@ export function ActionCards({ actions }: { actions: readonly CopilotAction[] }) 
 
         if (action.type === 'walkthrough') {
           return (
-            <div key={`wt-${index}`} className="copilot-action-card" data-testid="copilot-action-walkthrough">
+            <div key={`wt-${index}`} className="copilot-action" data-testid="copilot-action-walkthrough">
               <div className="copilot-action-head">
                 <span>Guide: {action.title}</span>
                 <span className="faint">{action.steps.length} steps</span>
               </div>
               <button
                 type="button"
-                className="btn sm"
+                className="btn"
                 onClick={() => startWalkthrough(action.title, action.steps)}
               >
                 Start walkthrough
@@ -64,7 +65,7 @@ export function ActionCards({ actions }: { actions: readonly CopilotAction[] }) 
         if (action.type === 'draft_tx') {
           const handoff = resolveDraftHandoff(action);
           return (
-            <div key={`tx-${index}`} className="copilot-action-card" data-testid="copilot-action-draft-tx">
+            <div key={`tx-${index}`} className="copilot-action" data-testid="copilot-action-draft-tx">
               <div className="copilot-action-head">
                 <span>Draft: {action.kind.replace('_', ' ')}</span>
                 <span className="faint">Read-only</span>
@@ -72,7 +73,7 @@ export function ActionCards({ actions }: { actions: readonly CopilotAction[] }) 
               <div className="note">{action.rationale}</div>
               <button
                 type="button"
-                className="btn sm"
+                className="btn"
                 onClick={() => navigate(handoff.path, handoff.state ? { state: handoff.state } : undefined)}
               >
                 {handoff.label}
@@ -83,7 +84,7 @@ export function ActionCards({ actions }: { actions: readonly CopilotAction[] }) 
 
         const clause = resolveClauseHandoff(action);
         return (
-          <div key={`cl-${index}`} className="copilot-action-card" data-testid="copilot-action-draft-clause">
+          <div key={`cl-${index}`} className="copilot-action" data-testid="copilot-action-draft-clause">
             <div className="copilot-action-head">
               <span>Clause draft: {action.contractName}</span>
               <span className="faint">Experimental</span>
@@ -91,7 +92,7 @@ export function ActionCards({ actions }: { actions: readonly CopilotAction[] }) 
             <div className="note">{action.rulesSummary}</div>
             <button
               type="button"
-              className="btn sm"
+              className="btn"
               onClick={() => navigate(clause.path, clause.state ? { state: clause.state } : undefined)}
             >
               {clause.label}

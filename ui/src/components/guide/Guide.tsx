@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
-import { useHref, useLocation } from 'react-router-dom';
+import { useLocation } from 'react-router-dom';
 import {
   clampMascotPoint,
   moveMascotDock,
@@ -10,13 +10,13 @@ import {
   type MascotPoint,
 } from '@xln/frontend/lib/components/XlnMascot/mascot-geometry';
 import type { MascotPresence } from '@xln/frontend/lib/components/XlnMascot/mascot-types';
-import type { XlnAssistantMessage } from '@xln/frontend/lib/ai/xln-assistant-client';
+import { CopilotWorkspace } from '../../copilot/CopilotWorkspace';
+import { useCopilotStore } from '../../copilot/store';
 import { useApp } from '../../runtime/store';
 import { Logo } from '../Logo';
-import { GuideChat } from './Chat';
-import './guide.css';
+import '../../copilot/copilot.css';
 
-function readViewport() {
+function readViewport(dockInsetRight: number) {
   const visual = window.visualViewport;
   const viewport = resolveMascotViewport(
     window.innerWidth,
@@ -33,21 +33,31 @@ function readViewport() {
   // The floating guide stays above the actual mobile navigation, including its safe area.
   const tabbar = document.querySelector<HTMLElement>('.tabbar');
   const rect = tabbar?.getBoundingClientRect();
-  return rect && rect.height > 0 && rect.top < window.innerHeight
+  const withBottom = rect && rect.height > 0 && rect.top < window.innerHeight
     ? { ...viewport, insetBottom: Math.max(viewport.insetBottom ?? 0, window.innerHeight - rect.top) }
     : viewport;
+  return dockInsetRight > 0
+    ? { ...withBottom, insetRight: Math.max(withBottom.insetRight ?? 0, dockInsetRight) }
+    : withBottom;
 }
 
 export function Guide() {
   const { pathname } = useLocation();
-  const publicPathname = useHref(pathname);
   const visible = useApp(s => s.showXlnMascot);
   const dock = useApp(s => s.xlnMascotDock);
   const setDock = useApp(s => s.setXlnMascotDock);
-  const [viewport, setViewport] = useState(readViewport);
+  const copilotMode = useCopilotStore(s => s.mode);
+  const copilotDockWidth = useCopilotStore(s => s.dockWidth);
+  const dockedOnDesktop =
+    copilotMode === 'docked' &&
+    pathname !== '/copilot' &&
+    typeof window !== 'undefined' &&
+    window.innerWidth > 840;
+  const dockInsetRight = dockedOnDesktop ? copilotDockWidth : 0;
+
+  const [viewport, setViewport] = useState(() => readViewport(dockInsetRight));
   const [expanded, setExpanded] = useState(false);
   const [presence, setPresence] = useState<MascotPresence>('idle');
-  const [messages, setMessages] = useState<XlnAssistantMessage[]>([]);
   const [dragPoint, setDragPoint] = useState<MascotPoint | null>(null);
   const drag = useRef<{
     id: number;
@@ -64,7 +74,11 @@ export function Guide() {
 
   useEffect(() => {
     const resize = () => {
-      const next = readViewport();
+      const inset =
+        copilotMode === 'docked' && pathname !== '/copilot' && window.innerWidth > 840
+          ? copilotDockWidth
+          : 0;
+      const next = readViewport(inset);
       setViewport(next);
       setDragPoint(current => (current ? clampMascotPoint(current, next) : null));
     };
@@ -77,7 +91,7 @@ export function Guide() {
       window.visualViewport?.removeEventListener('resize', resize);
       window.visualViewport?.removeEventListener('scroll', resize);
     };
-  }, [pathname]);
+  }, [pathname, copilotMode, copilotDockWidth]);
 
   useEffect(() => {
     if (!visible) {
@@ -87,6 +101,12 @@ export function Guide() {
       setDragPoint(null);
     }
   }, [visible]);
+
+  useEffect(() => {
+    if (copilotMode === 'docked' || pathname === '/copilot') {
+      setExpanded(false);
+    }
+  }, [copilotMode, pathname]);
 
   function start(event: PointerEvent<HTMLButtonElement>) {
     if (event.button !== 0 || drag.current) return;
@@ -104,8 +124,8 @@ export function Guide() {
   function move(event: PointerEvent<HTMLButtonElement>) {
     const current = drag.current;
     if (!current || current.id !== event.pointerId) return;
-    const dx = event.clientX - current.start.x,
-      dy = event.clientY - current.start.y;
+    const dx = event.clientX - current.start.x;
+    const dy = event.clientY - current.start.y;
     if (!current.moved && Math.hypot(dx, dy) < 5) return;
     current.moved = true;
     current.point = clampMascotPoint({ x: current.origin.x + dx, y: current.origin.y + dy }, viewport);
@@ -141,6 +161,7 @@ export function Guide() {
   }
 
   if (!visible) return null;
+  const workspaceAlreadyOpen = copilotMode === 'docked' || pathname === '/copilot';
   return (
     <div className="guide-layer" data-testid="xln-mascot-layer">
       <div
@@ -171,8 +192,16 @@ export function Guide() {
               suppressClick.current = false;
               return;
             }
-            if (expanded) close();
-            else setExpanded(true);
+            if (workspaceAlreadyOpen) {
+              document.querySelector<HTMLTextAreaElement>('[data-testid="copilot-input"]')?.focus();
+              return;
+            }
+            if (expanded) {
+              close();
+            } else {
+              useCopilotStore.getState().setShareContext(false);
+              setExpanded(true);
+            }
           }}
         >
           <span className="logo-stage" aria-hidden>
@@ -181,18 +210,12 @@ export function Guide() {
           <span className="guide-presence" aria-hidden />
         </button>
       </div>
-      {expanded && (
+      {expanded && !workspaceAlreadyOpen && (
         <div
-          className="guide-chat-position"
+          className="copilot-popover"
           style={{ left: panel.x, top: panel.y, width: panel.width, height: panel.height }}
         >
-          <GuideChat
-            pathname={publicPathname}
-            messages={messages}
-            setMessages={setMessages}
-            onClose={close}
-            onPresence={setPresence}
-          />
+          <CopilotWorkspace variant="popover" onClose={close} onPresence={setPresence} />
         </div>
       )}
     </div>

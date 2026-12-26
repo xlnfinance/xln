@@ -149,15 +149,15 @@ export function SpotlightLayer() {
         <div className="copilot-composer-row">
           {walkthrough ? (
             <div style={{ display: 'flex', gap: 6 }}>
-              <button type="button" className="btn sm ghost" onClick={() => stepWalkthrough(-1)}>Back</button>
-              <button type="button" className="btn sm" onClick={() => stepWalkthrough(1)}>
+              <button type="button" className="btn quiet" onClick={() => stepWalkthrough(-1)}>Back</button>
+              <button type="button" className="btn" onClick={() => stepWalkthrough(1)}>
                 {walkthrough.index + 1 >= walkthrough.steps.length ? 'Finish' : 'Next'}
               </button>
             </div>
           ) : <span />}
           <button
             type="button"
-            className="btn sm ghost"
+            className="btn quiet"
             onClick={() => (walkthrough ? clearWalkthrough() : setSpotlight(null))}
           >
             Dismiss

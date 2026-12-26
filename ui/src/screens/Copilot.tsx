@@ -20,7 +20,7 @@ export function Copilot() {
     <div className="screen" style={{ maxWidth: 'none' }} data-testid="copilot-screen">
       <div className="copilot-page">
         <aside className="copilot-threads" aria-label="Conversations">
-          <button type="button" className="btn sm" onClick={() => createThread()}>
+          <button type="button" className="btn" onClick={() => createThread()}>
             New chat
           </button>
           <div className="copilot-thread-list">
@@ -35,11 +35,11 @@ export function Copilot() {
                 </button>
                 <button
                   type="button"
-                  className="btn sm ghost"
+                  className="icon-btn"
                   aria-label="Delete conversation"
                   onClick={() => deleteThread(item.id)}
                 >
-                  <Trash2 size={12} />
+                  <Trash2 size={14} />
                 </button>
               </div>
             ))}

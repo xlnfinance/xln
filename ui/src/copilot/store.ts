@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { isRecord } from '@xln/core/support/boundary-guards';
+import type { XlnAssistantMessage } from '@xln/frontend/lib/ai/xln-assistant-client';
 
 export type CopilotMode = 'closed' | 'docked' | 'full';
 
@@ -34,7 +35,7 @@ export type CopilotMessage = Readonly<{
   role: 'user' | 'assistant';
   content: string;
   createdAt: number;
-  contextJson?: string;
+  live?: boolean;
   error?: string;
 }>;
 
@@ -138,16 +139,42 @@ const isCopilotThread = (value: unknown): value is CopilotThread =>
   Array.isArray(value['messages']) &&
   value['messages'].every(isCopilotMessage);
 
+const stripStoredMessage = (message: CopilotMessage): CopilotMessage => ({
+  id: message.id,
+  role: message.role,
+  content: message.content,
+  createdAt: message.createdAt,
+  ...(message.live ? { live: true } : {}),
+  ...(message.error ? { error: message.error } : {}),
+});
+
+const stripStoredThread = (thread: CopilotThread): CopilotThread => ({
+  id: thread.id,
+  title: thread.title,
+  updatedAt: thread.updatedAt,
+  messages: thread.messages.map(stripStoredMessage),
+});
+
 const initialThreads = (): CopilotThread[] => {
   const saved = readJsonUnknown(THREADS_KEY);
   if (!Array.isArray(saved)) return [makeThread()];
-  const valid = saved.filter(isCopilotThread);
+  const valid = saved.filter(isCopilotThread).map(stripStoredThread);
   return valid.length > 0 ? valid.slice(0, 30) : [makeThread()];
 };
 
 const persistThreads = (threads: readonly CopilotThread[]): void => {
-  writeStorage(THREADS_KEY, JSON.stringify(threads.slice(0, 30)));
+  writeStorage(THREADS_KEY, JSON.stringify(threads.slice(0, 30).map(stripStoredThread)));
 };
+
+export const buildCopilotHistory = (
+  messages: readonly CopilotMessage[],
+  includeLive: boolean,
+  limit = 12,
+): XlnAssistantMessage[] =>
+  messages
+    .filter(m => !m.error && m.content.trim().length > 0 && (includeLive || !m.live))
+    .slice(-limit)
+    .map(m => ({ role: m.role, content: m.content }));
 
 export const getCopilotApiKey = (kind: CopilotProviderKind): string => {
   if (typeof window === 'undefined' || kind === 'xln-default') return '';

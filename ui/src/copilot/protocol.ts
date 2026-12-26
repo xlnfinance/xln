@@ -1,4 +1,5 @@
 import { isRecord } from '@xln/core/support/boundary-guards';
+import { stripUnclosedActionFence } from './markdown';
 
 export type CopilotHighlightAction = Readonly<{
   type: 'highlight';
@@ -137,9 +138,13 @@ export function parseCopilotAction(raw: unknown): CopilotAction | null {
   return null;
 }
 
-export function parseCopilotReply(markdown: string): ParsedCopilotReply {
+export function parseCopilotReply(
+  markdown: string,
+  options?: Readonly<{ streaming?: boolean }>,
+): ParsedCopilotReply {
   const actions: CopilotAction[] = [];
-  const text = markdown
+  const source = options?.streaming ? stripUnclosedActionFence(markdown) : markdown;
+  const text = source
     .replace(ACTION_FENCE_RE, (_match, body: string) => {
       try {
         const parsed = parseCopilotAction(JSON.parse(body.trim()));

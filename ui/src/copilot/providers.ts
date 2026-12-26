@@ -12,6 +12,7 @@ export type CopilotModelOption = Readonly<{ id: string; name: string }>;
 
 export type CopilotErrorCode =
   | 'OFFLINE'
+  | 'UNAVAILABLE'
   | 'RATE_LIMITED'
   | 'AUTH_FAILED'
   | 'CONTEXT_TOO_LARGE'
@@ -50,7 +51,7 @@ const mapHttpError = async (response: Response): Promise<CopilotError> => {
     // Leave raw slice.
   }
   if (response.status === 401 || response.status === 403) {
-    return new CopilotError('AUTH_FAILED', detail || 'Authentication rejected by provider.');
+    return new CopilotError('AUTH_FAILED', 'Your provider rejected the API key.');
   }
   if (response.status === 413) {
     return new CopilotError('CONTEXT_TOO_LARGE', detail || 'Conversation exceeds provider limit.');
@@ -107,13 +108,32 @@ const readSseStream = async (
   return answer;
 };
 
+const isAbortError = (cause: unknown): boolean =>
+  cause instanceof DOMException && cause.name === 'AbortError';
+
+const isDeviceOffline = (): boolean =>
+  typeof navigator !== 'undefined' && navigator.onLine === false;
+
+export const OFFLINE_COPY = 'You are offline. Reconnect before asking the Copilot.';
+export const UNAVAILABLE_COPY = 'The Copilot is not available right now. The wallet works without it.';
+
 export async function listCopilotModels(
   provider: CopilotProviderConfig,
   signal?: AbortSignal,
 ): Promise<{ defaultModel: string; models: readonly CopilotModelOption[] }> {
+  if (isDeviceOffline()) {
+    throw new CopilotError('OFFLINE', OFFLINE_COPY);
+  }
   if (provider.kind === 'xln-default') {
-    const catalog = await loadXlnAssistantCatalog(signal);
-    return { defaultModel: catalog.defaultModel, models: catalog.models };
+    try {
+      const catalog = await loadXlnAssistantCatalog(signal);
+      return { defaultModel: catalog.defaultModel, models: catalog.models };
+    } catch (cause) {
+      if (isAbortError(cause) || signal?.aborted) {
+        throw new CopilotError('ABORTED', 'Stopped.');
+      }
+      throw new CopilotError('UNAVAILABLE', UNAVAILABLE_COPY);
+    }
   }
   const base = normalizeBaseUrl(provider.baseUrl);
   if (!base) throw new CopilotError('PROVIDER_ERROR', 'Enter a provider base URL first.');
@@ -133,9 +153,10 @@ export async function listCopilotModels(
     ...(signal ? { signal } : {}),
   });
   if (!response.ok) throw await mapHttpError(response);
-  const payload = await response.json() as { data?: Array<{ id?: string }> };
-  const models = (payload.data ?? [])
-    .map(item => String(item.id ?? '').trim())
+  const payload: unknown = await response.json();
+  const data = isRecord(payload) && Array.isArray(payload['data']) ? payload['data'] : [];
+  const models = data
+    .flatMap(item => (isRecord(item) && typeof item['id'] === 'string' ? [item['id'].trim()] : []))
     .filter(Boolean)
     .map(id => ({ id, name: id }));
   const defaultModel = provider.defaultModel || models[0]?.id || '';
@@ -150,17 +171,28 @@ export async function streamCopilotReply(input: Readonly<{
   onDelta: (chunk: string) => void;
   signal?: AbortSignal;
 }>): Promise<string> {
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-    throw new CopilotError('OFFLINE', 'You are offline. Reconnect before asking the Copilot.');
+  if (isDeviceOffline()) {
+    throw new CopilotError('OFFLINE', OFFLINE_COPY);
   }
   try {
     if (input.provider.kind === 'xln-default') {
-      return await streamXlnAssistantReply({
-        model: input.model,
-        messages: input.messages,
-        onContent: input.onDelta,
-        ...(input.signal ? { signal: input.signal } : {}),
-      });
+      try {
+        return await streamXlnAssistantReply({
+          model: input.model,
+          messages: input.messages,
+          onContent: input.onDelta,
+          ...(input.signal ? { signal: input.signal } : {}),
+        });
+      } catch (cause) {
+        if (isAbortError(cause) || input.signal?.aborted) {
+          throw new CopilotError('ABORTED', 'Stopped.');
+        }
+        const message = cause instanceof Error ? cause.message : '';
+        if (message === 'AI_STREAM_INTERRUPTED' || message === 'AI_STREAM_EVENT_INVALID') {
+          throw new CopilotError('STREAM_INTERRUPTED', 'The answer was cut off.');
+        }
+        throw new CopilotError('UNAVAILABLE', UNAVAILABLE_COPY);
+      }
     }
 
     const base = normalizeBaseUrl(input.provider.baseUrl);

@@ -7,6 +7,9 @@ import {
   type CopilotProviderKind,
 } from './store';
 
+const isCopilotProviderKind = (value: string): value is CopilotProviderKind =>
+  value === 'xln-default' || value === 'openai-compatible' || value === 'anthropic-compatible';
+
 export function ProviderSettings({ onDone }: { onDone: () => void }) {
   const provider = useCopilotStore(s => s.provider);
   const setProvider = useCopilotStore(s => s.setProvider);
@@ -39,7 +42,8 @@ export function ProviderSettings({ onDone }: { onDone: () => void }) {
           label="Provider"
           value={kind}
           onChange={val => {
-            const next = val as CopilotProviderKind;
+            const next = String(val);
+            if (!isCopilotProviderKind(next)) return;
             setKind(next);
             setApiKey(getCopilotApiKey(next));
             if (next === 'anthropic-compatible' && !baseUrl.includes('anthropic')) {
@@ -49,9 +53,9 @@ export function ProviderSettings({ onDone }: { onDone: () => void }) {
             }
           }}
           choices={[
-            { id: 'xln-default', mark: <span className="mark letters" style={{ '--mark': '24px', '--from': '215', '--to': '240' } as React.CSSProperties}>X</span>, name: 'XLN default assistant' },
-            { id: 'openai-compatible', mark: <span className="mark letters" style={{ '--mark': '24px', '--from': '155', '--to': '175' } as React.CSSProperties}>O</span>, name: 'OpenAI-compatible / Ollama / LM Studio' },
-            { id: 'anthropic-compatible', mark: <span className="mark letters" style={{ '--mark': '24px', '--from': '25', '--to': '40' } as React.CSSProperties}>A</span>, name: 'Anthropic-compatible' },
+            { id: 'xln-default', mark: null, name: 'XLN default assistant' },
+            { id: 'openai-compatible', mark: null, name: 'OpenAI-compatible / Ollama / LM Studio' },
+            { id: 'anthropic-compatible', mark: null, name: 'Anthropic-compatible' },
           ]}
         />
       </div>
@@ -89,8 +93,8 @@ export function ProviderSettings({ onDone }: { onDone: () => void }) {
         </>
       ) : null}
       <div className="copilot-composer-row">
-        <button type="button" className="btn sm ghost" onClick={onDone}>Cancel</button>
-        <button type="button" className="btn sm" onClick={save}>Save</button>
+        <button type="button" className="btn quiet" onClick={onDone}>Cancel</button>
+        <button type="button" className="btn" onClick={save}>Save</button>
       </div>
     </div>
   );
