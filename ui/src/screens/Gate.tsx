@@ -452,7 +452,9 @@ export function Gate() {
     if (wallet.kind === 'create') return deriveVault(wallet.work, choice);
     if (wallet.kind === 'node') return openOnNode(wallet, choice);
     void run(async signal => {
-      if (!(await towerAnswers(signal))) return;
+      // Fresh test wallets should not wait on a backup-tower health probe before
+      // entering Home; real create/import/restore flows still verify it upfront.
+      if (wallet.kind !== 'test' && !(await towerAnswers(signal))) return;
       signal.throwIfAborted();
       if (wallet.kind === 'import') return choosePassword(wallet.seed, choice, await recoveryFor(wallet.seed, signal));
       if (wallet.kind === 'saved') return openSaved(wallet.vault, choice);

@@ -589,15 +589,20 @@ export const materializePendingJurisdictionImportResults = async (
   const ordered = [...pending.values()].sort((left, right) =>
     jurisdictionNameKey(left.request.name).localeCompare(jurisdictionNameKey(right.request.name)) ||
     left.importId.localeCompare(right.importId));
-  for (const intent of ordered) {
-    if (queuedIds.has(intent.importId) || !importIsDue(env, intent.importId, now)) continue;
-    let result: JurisdictionImportResult;
-    try {
-      result = await prepareJurisdictionImportResult(intent);
-    } catch (error) {
-      recordImportFailure(env, intent, error, now);
+  const due = ordered.filter(intent => !queuedIds.has(intent.importId) && importIsDue(env, intent.importId, now));
+  if (due.length === 0) return;
+  // Fetch independent jurisdiction metadata in parallel, then record failures
+  // and enqueue completeImportJ strictly in deterministic `ordered` order.
+  const settled = await Promise.allSettled(due.map(intent => prepareJurisdictionImportResult(intent)));
+  for (let index = 0; index < due.length; index += 1) {
+    const intent = due[index];
+    const outcome = settled[index];
+    if (!intent || !outcome) continue;
+    if (outcome.status === 'rejected') {
+      recordImportFailure(env, intent, outcome.reason, now);
       continue;
     }
+    const result = outcome.value;
     env.infrastructure?.jurisdictionImportFailures?.delete(intent.importId);
     enqueue(markLocalJImportResultRuntimeTx({ type: 'completeImportJ', data: result }));
     jurisdictionImportLog.info('jurisdiction.ready', {
