@@ -167,10 +167,10 @@ export function formatClock(timestamp: number): string {
 }
 
 /** "14:05" today, "Oct 1, 14:05" on another day. */
-export function formatMoment(timestamp: number): string {
+export function formatMoment(timestamp: number, now = Date.now()): string {
 	const at = new Date(timestamp);
 	const time = at.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-	if (at.toDateString() === new Date().toDateString()) return time;
+	if (at.toDateString() === new Date(now).toDateString()) return time;
 	return `${at.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}, ${time}`;
 }
 

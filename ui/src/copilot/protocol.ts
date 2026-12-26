@@ -75,7 +75,9 @@ export function parseCopilotAction(raw: unknown): CopilotAction | null {
     const target = nonEmpty(raw['target'], 160);
     const label = nonEmpty(raw['label'], 80);
     if (!target || !label) return null;
-    const route = safeRoute(raw['route']);
+    const rawRoute = raw['route'];
+    const route = rawRoute === undefined ? undefined : safeRoute(rawRoute);
+    if (rawRoute !== undefined && !route) return null;
     const note = nonEmpty(raw['note'], 280) ?? undefined;
     return {
       type: 'highlight',

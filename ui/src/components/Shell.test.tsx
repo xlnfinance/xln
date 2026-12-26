@@ -116,7 +116,7 @@ test('the column of a wide screen names every section and the bar of a phone kee
   const { at, close } = await openShell();
   const [, column = '', bar = ''] = at('/lend').split('aria-label="Primary"');
   const ids = (html: string) => [...html.matchAll(/data-testid="nav-([a-z-]+)"/g)].map(match => match[1]);
-  expect(ids(column)).toEqual(['home', 'manage', 'activity', 'batch', 'assets', 'lend', 'ownership', 'sovereignty', 'settings', 'desk', 'inspector', 'clauses']);
+  expect(ids(column)).toEqual(['home', 'manage', 'activity', 'batch', 'assets', 'lend', 'ownership', 'sovereignty', 'settings', 'desk', 'inspector', 'clauses', 'copilot']);
   expect(ids(bar)).toEqual(['home', 'manage', 'activity', 'sovereignty', 'more']);
   const current = (html: string) => [...html.matchAll(/<a [^>]*aria-current="page"[^>]*>/g)].map(match => /href="([^"]+)"/.exec(match[0])?.[1]);
   expect(current(column)).toEqual(['/lend']);

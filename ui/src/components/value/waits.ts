@@ -32,7 +32,7 @@ function collateralWaits({ doc: { state }, isLeft, label }: AccountView, now: nu
     // A request whose fee is on its way back gets no collateral.
     if (!request || request.refund || amount <= 0n) return [];
     const sum = `${tokenMoney(tokenId, catalog)(amount)} ${getTokenMeta(tokenId, catalog).symbol}`;
-    const since = formatMoment(request.requestedAt);
+    const since = formatMoment(request.requestedAt, now);
     const own = request.requestedByLeft === isLeft;
     const still = now - request.requestedAt > COLLATERAL_USUAL_MS;
     return [{

@@ -28,10 +28,10 @@ export function disputeProgress(account: AccountView, core: EntityCore | null | 
   if (phase === 'sent') return 'Dispute sent. The network has not confirmed it yet.';
   const opened = `Dispute open, started by ${startedByUs ? 'you' : account.label}`;
   const deadline = timeout * 1000;
-  if (now < deadline) return `${opened} · ${timeLeft(deadline - now)} left to answer, until ${formatMoment(deadline)}`;
+  if (now < deadline) return `${opened} · ${timeLeft(deadline - now)} left to answer, until ${formatMoment(deadline, now)}`;
   const waitsUntil = finalizeWaitsUntil(core, account.counterpartyId, timeout);
   const next = finalizeQueued ? 'its end waits in your batch'
-    : waitsUntil !== null ? `the contract waits until ${formatMoment(waitsUntil)}`
+    : waitsUntil !== null ? `the contract waits until ${formatMoment(waitsUntil, now)}`
     : awaited ? 'its end waits for the result of a swap'
     : Number(core?.timestamp ?? 0) >= deadline ? 'you can end it now' : null;
   return [opened, 'the time to answer is over', next].filter(Boolean).join(' · ');
