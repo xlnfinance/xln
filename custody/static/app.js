@@ -17,6 +17,7 @@ const payout = createPayout(state, refresh, funds.select, askWallet);
 const loginDialog = byId('login');
 const marketDialog = byId('markets');
 const search = byId('market-search');
+let quoteFilter = '';
 let lastBook;
 let nextMarketCheck = 0;
 let generation = 0;
@@ -132,16 +133,17 @@ function listMarkets() {
     .trim()
     .toLowerCase()
     .replace(/[\s/-]+/g, '');
-  const rows = state.config.markets
-    .map(row => pairFor(state.config, row.id))
-    .filter(({ base, quote }) =>
+  const allRows = state.config.markets.map(row => pairFor(state.config, row.id));
+  const rows = allRows.filter(
+    ({ base, quote }) =>
+      (!quoteFilter || quote.symbol === quoteFilter) &&
       [base.symbol + quote.symbol, quote.symbol, base.name, base.network, quote.name].some(value =>
         String(value)
           .toLowerCase()
           .replace(/[\s/-]+/g, '')
           .includes(query),
       ),
-    );
+  );
   byId('market-results').innerHTML =
     rows
       .map(
@@ -160,13 +162,29 @@ function listMarkets() {
           '</small></button>',
       )
       .join('') || '<div class="empty">No matching markets.</div>';
+  text(
+    'market-count',
+    rows.length === allRows.length
+      ? `${rows.length} markets · scroll to browse all`
+      : `Showing ${rows.length} of ${allRows.length} markets`,
+  );
 }
 
 byId('market-trigger').onclick = () => {
   search.value = '';
+  quoteFilter = '';
+  each('[data-quote-filter]', node => node.setAttribute('aria-pressed', String(node.dataset.quoteFilter === '')));
   listMarkets();
   marketDialog.showModal();
   search.focus();
+  byId('market-results').scrollTop = 0;
+};
+byId('market-quotes').onclick = event => {
+  const button = event.target.closest('[data-quote-filter]');
+  if (!button) return;
+  quoteFilter = button.dataset.quoteFilter;
+  each('[data-quote-filter]', node => node.setAttribute('aria-pressed', String(node === button)));
+  listMarkets();
   byId('market-results').scrollTop = 0;
 };
 search.oninput = listMarkets;

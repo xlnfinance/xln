@@ -40,6 +40,23 @@ export function decimal(amount, decimals) {
   return digits.slice(0, -decimals) + (fraction ? '.' + fraction : '');
 }
 
+/** Fixed decimal string preserving trailing zeros to match a market's tick or lot precision. */
+export function fixedDecimal(amount, decimals, places) {
+  if (!places) return decimal(amount, decimals);
+  const digits = amount.toString().padStart(decimals + 1, '0');
+  const whole = digits.slice(0, -decimals);
+  const rawFraction = decimals ? digits.slice(-decimals) : '';
+  const trimmed = rawFraction.replace(/0+$/, '');
+  const target = Math.min(decimals, Math.max(places, trimmed.length));
+  return whole + '.' + rawFraction.slice(0, target).padEnd(target, '0');
+}
+
+export function stepPlaces(step, decimals) {
+  const text = decimal(step, decimals);
+  const dot = text.indexOf('.');
+  return dot < 0 ? 0 : text.length - dot - 1;
+}
+
 export function group(value) {
   const [whole, fraction] = String(value).split('.');
   return whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (fraction ? '.' + fraction : '');

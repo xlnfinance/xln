@@ -1,4 +1,4 @@
-import { decimal, group, money, pretty, scale, symbolBalance } from './shared.js';
+import { decimal, fixedDecimal, group, money, pretty, scale, stepPlaces, symbolBalance } from './shared.js';
 
 const BPS = 10_000n;
 const min = (a, b) => (a < b ? a : b);
@@ -55,8 +55,8 @@ export function readBook(data, pair) {
   return { bids: levels(data.bids, pair, false), asks: levels(data.asks, pair, true), trades: data.trades };
 }
 
-export const px = (price, pair) => group(decimal(price, pair.quote.decimals));
-export const qty = (amount, pair) => group(decimal(amount, pair.base.decimals));
+export const px = (price, pair) => group(fixedDecimal(price, pair.quote.decimals, stepPlaces(pair.tick, pair.quote.decimals)));
+export const qty = (amount, pair) => group(fixedDecimal(amount, pair.base.decimals, stepPlaces(pair.lot, pair.base.decimals)));
 export const rates = pair => decimal(pair.feeBps, 2) + '% taker · 0% maker';
 
 // Slippage is measured from the touch. Rounding toward that price ensures

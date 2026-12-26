@@ -184,7 +184,7 @@
         <div class="pane placeholder" id="funds-gate">
           <strong>Access your custody balance</strong>
           <p>Connect your wallet to deposit, place orders and withdraw.</p>
-          <button class="primary" data-login disabled>Connect wallet</button>
+          <button class="primary" data-login disabled>Log in with your wallet</button>
         </div>
         <section class="pane funding" id="deposit-panel" hidden>
           <div class="panel-head">
@@ -374,7 +374,14 @@
         <button class="close" data-close aria-label="Close">×</button>
       </div>
       <input id="market-search" placeholder="Search by symbol or network" type="search" aria-label="Search markets" />
+      <div id="market-quotes" class="quote-filters" role="group" aria-label="Filter by quote asset">
+        <button type="button" data-quote-filter="" aria-pressed="true">All</button>
+        <button type="button" data-quote-filter="USDC" aria-pressed="false">USDC</button>
+        <button type="button" data-quote-filter="WETH" aria-pressed="false">WETH</button>
+        <button type="button" data-quote-filter="USDT" aria-pressed="false">USDT</button>
+      </div>
       <div id="market-results"></div>
+      <p id="market-count" class="note market-count"></p>
     </dialog>
     <dialog id="login" aria-labelledby="login-title">
       <div class="panel-head">

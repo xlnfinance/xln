@@ -1,4 +1,4 @@
-import { byId, decimal, empty, esc, group, text, clock, mark, each } from './shared.js';
+import { byId, decimal, empty, esc, fixedDecimal, group, money, stepPlaces, text, clock, mark, each } from './shared.js';
 import { px, qty } from './market.js';
 
 const total = rows => rows.at(-1)?.cumulative || 0n;
@@ -147,8 +147,10 @@ export function renderBook(book, pair, simulation = false) {
   text('best-bid', priceAt(bids[0], pair));
   text('best-ask', priceAt(asks[0], pair));
   text('spread', both ? px(spread, pair) : '—');
-  text('mid', mid ? group(decimal(mid, pair.quote.decimals + 1)) : '—');
-  text('last', trades.length ? group(trades[0].price) : '—');
+  const tickDecimals = stepPlaces(pair.tick, pair.quote.decimals);
+  const midRounded = both ? (asks[0].price + bids[0].price + 1n) / 2n : 0n;
+  text('mid', both ? group(fixedDecimal(midRounded, pair.quote.decimals, tickDecimals)) : '—');
+  text('last', trades.length ? px(money(trades[0].price, pair.quote.decimals), pair) : '—');
   const extent = max(total(bids.slice(0, 10)), total(asks.slice(0, 10)));
   renderLevels(asks, 'asks', pair, extent);
   renderLevels(bids, 'bids', pair, extent);
@@ -162,9 +164,9 @@ export function renderBook(book, pair, simulation = false) {
           '<div class="columns print"><span class="' +
           (t.side === 'buy' ? 'bid' : 'ask') +
           '">' +
-          esc(group(t.price)) +
+          esc(px(money(t.price, pair.quote.decimals), pair)) +
           '</span><span>' +
-          esc(group(t.amount)) +
+          esc(qty(money(t.amount, pair.base.decimals), pair)) +
           '</span><span>' +
           esc(clock(t.createdAt)) +
           '</span></div>',

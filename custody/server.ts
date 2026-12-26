@@ -1,5 +1,5 @@
 import { INCOMING_IDLE_SECONDS, incomingStream } from './stream/incoming';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
@@ -146,6 +146,28 @@ const TOKENS = DEFAULT_TOKENS.map((token, index) => ({
   decimals: token.decimals,
   accent: ['#0f766e', '#2563eb', '#b45309'][index] || '#334155',
 }));
+
+// Fail loudly if a deployed jurisdiction's tokenId mapping disagrees with TOKENS
+// (e.g. tempo-moderato/ethereum-sepolia/tron-nile register 1=USDT, 3=USDC instead of 1=USDC, 3=USDT).
+if (!simulation && CUSTODY_JURISDICTION) {
+  const registryPath = join(dirname(fileURLToPath(import.meta.url)), '..', 'jurisdictions', 'jurisdictions.json');
+  if (existsSync(registryPath)) {
+    const parsed = JSON.parse(readFileSync(registryPath, 'utf8')) as {
+      jurisdictions?: Record<string, { tokens?: Record<string, { tokenId?: number; symbol?: string }> }>;
+    };
+    const entry = parsed.jurisdictions?.[CUSTODY_JURISDICTION];
+    if (entry?.tokens) {
+      for (const token of TOKENS) {
+        const remote = entry.tokens[token.symbol];
+        if (remote?.tokenId !== undefined && remote.tokenId !== token.tokenId) {
+          throw new Error(
+            `CUSTODY_TOKEN_ID_MISMATCH:${CUSTODY_JURISDICTION}:${token.symbol}:expected=${token.tokenId}:chain=${remote.tokenId}`,
+          );
+        }
+      }
+    }
+  }
+}
 
 const custodyLog = createStructuredLogger('custody.service');
 const repeats = createRepeatFilter();
