@@ -521,7 +521,7 @@ describe('Lending + Swapbooks capacity isolation', () => {
       {
         type: 'lending_borrow_request',
         data: {
-          requestId: 'req-creditor-1', hubEntityId: HUB, borrowerEntityId: USER,
+          requestId: 'borrow-1111111111111111', hubEntityId: HUB, borrowerEntityId: USER,
           tokenId: 1, amount: 300n, termId: '1d', maxInterestBps: 100,
           maxLateMs: 86_400_000, expiresAt: 10_000,
         },
@@ -535,7 +535,7 @@ describe('Lending + Swapbooks capacity isolation', () => {
       {
         type: 'lending_disburse',
         data: {
-          loanId: 'loan-creditor-1', requestId: 'req-creditor-1', hubEntityId: HUB, borrowerEntityId: USER,
+          loanId: 'loan-1111111111111111', requestId: 'borrow-1111111111111111', hubEntityId: HUB, borrowerEntityId: USER,
           tokenId: 1, amount: 300n, termId: '1d', interestBps: 0, maxInterestBps: 100, lateMs: 86_400_000,
           maxLateMs: 86_400_000, expiresAt: 10_000,
         },
@@ -603,7 +603,7 @@ describe('Lending + Swapbooks capacity isolation', () => {
       {
         type: 'lending_borrow_request',
         data: {
-          requestId: 'req-loc-1', hubEntityId: HUB, borrowerEntityId: USER,
+          requestId: 'borrow-2222222222222222', hubEntityId: HUB, borrowerEntityId: USER,
           tokenId: 1, amount: 500n, termId: '1d', maxInterestBps: 100,
           maxLateMs: 86_400_000, expiresAt: 10_000,
         },
@@ -617,7 +617,7 @@ describe('Lending + Swapbooks capacity isolation', () => {
       {
         type: 'lending_disburse',
         data: {
-          loanId: 'loan-loc-1', requestId: 'req-loc-1', hubEntityId: HUB, borrowerEntityId: USER,
+          loanId: 'loan-2222222222222222', requestId: 'borrow-2222222222222222', hubEntityId: HUB, borrowerEntityId: USER,
           tokenId: 1, amount: 500n, termId: '1d', interestBps: 0, maxInterestBps: 100, lateMs: 86_400_000,
           maxLateMs: 86_400_000, expiresAt: 10_000,
         },
