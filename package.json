@@ -7,6 +7,7 @@
   },
   "scripts": {
     "xln": "bun cli/xln.ts",
+    "repro": "bun core/scripts/operations/diagnostics/repro-capsule.ts",
     "test:agent-payments:live": "bun cli/scripts/agent-payments/proof.ts",
     "advisor": "bun tools/advisor.ts",
     "kaizen": "bun tools/advisor/kaizen.ts",

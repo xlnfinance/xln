@@ -1,0 +1,223 @@
+/**
+ * Bounded Account-level Flight Recorder (Quorum Item 3).
+ *
+ * Invariants (Opus 5.6 + Astra 6.3 High approved guardrails):
+ * - Observe-only: never alters consensus state, hashes, WAL, or masks original errors.
+ * - Strict dual-artifact separation:
+ *   1. `AccountReproCapsule` — exact local capsule (mode 0600, allowlist fields only,
+ *      NEVER stores runtimeSeed, private keys, entityEncPrivKey, auth tokens, or RPC URLs).
+ *   2. `RedactedDiagnosticSummary` — safe shareable summary explicitly tagged `replayable: false`.
+ * - Hard caps: <= 2 MiB encoded bytes and <= 32 entries per process, plus per-(peer, code) rate limit.
+ * - Zero live Patricia references retained in the ring buffer.
+ */
+import { writeFileSync } from 'node:fs';
+import { safeStringify } from '../../protocol/serialization';
+import { redactTelemetryValue } from '../telemetry-redaction';
+
+export const FLIGHT_RECORDER_MAX_BYTES = 2 * 1024 * 1024;
+export const FLIGHT_RECORDER_MAX_ENTRIES = 32;
+export const FLIGHT_RECORDER_RATE_LIMIT_MS = 60_000;
+export const FLIGHT_RECORDER_CAPSULE_VERSION = 1;
+
+const FORBIDDEN_SECRET_KEY = /runtimeSeed|privateKey|entityEncPrivKey|authToken|rpcUrl|mnemonic|password|apiKey/i;
+
+export type AccountReproCapsule = Readonly<{
+  version: typeof FLIGHT_RECORDER_CAPSULE_VERSION;
+  kind: 'account_local_capsule';
+  replayable: true;
+  sequence: number;
+  recordedAtMs: number;
+  schemaVersion: number;
+  engine: 'ts' | 'rscore';
+  errorCode: string;
+  errorMessage: string;
+  accountKey: string;
+  peerId: string;
+  preStateJson: string;
+  txsJson: string;
+  contextVerdictsJson: string;
+  expectedPreRoot: string;
+  expectedPostRoot: string | null;
+}>;
+
+export type RedactedDiagnosticSummary = Readonly<{
+  version: typeof FLIGHT_RECORDER_CAPSULE_VERSION;
+  kind: 'account_redacted_summary';
+  replayable: false;
+  sequence: number;
+  recordedAtMs: number;
+  schemaVersion: number;
+  engine: 'ts' | 'rscore';
+  errorCode: string;
+  errorMessage: string;
+  accountKey: string;
+  expectedPreRoot: string;
+  expectedPostRoot: string | null;
+  contextSummary: unknown;
+}>;
+
+export type CaptureAccountFailureInput = Readonly<{
+  schemaVersion: number;
+  engine: 'ts' | 'rscore';
+  errorCode: string;
+  errorMessage: string;
+  accountKey: string;
+  peerId: string;
+  preState: unknown;
+  txs: unknown;
+  contextVerdicts: unknown;
+  expectedPreRoot: string;
+  expectedPostRoot?: string | null;
+  nowMs?: number;
+}>;
+
+type RingEntry = Readonly<{
+  bytes: number;
+  capsule: AccountReproCapsule;
+  encoded: string;
+}>;
+
+const stripForbiddenKeys = (value: unknown, seen = new Set<object>()): unknown => {
+  if (value === null || typeof value !== 'object') return value;
+  if (seen.has(value)) return '[circular]';
+  seen.add(value);
+  if (Array.isArray(value)) return value.map(item => stripForbiddenKeys(item, seen));
+  if (value instanceof Uint8Array) return { __bytesHex: Buffer.from(value).toString('hex') };
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    if (FORBIDDEN_SECRET_KEY.test(k)) continue;
+    out[k] = stripForbiddenKeys(v, seen);
+  }
+  return out;
+};
+
+const safeEncode = (value: unknown): string => safeStringify(stripForbiddenKeys(value));
+
+export const buildRedactedDiagnosticSummary = (capsule: AccountReproCapsule): RedactedDiagnosticSummary => {
+  let parsedContext: unknown = {};
+  try {
+    parsedContext = JSON.parse(capsule.contextVerdictsJson);
+  } catch {
+    parsedContext = { unparseable: true };
+  }
+  return {
+    version: FLIGHT_RECORDER_CAPSULE_VERSION,
+    kind: 'account_redacted_summary',
+    replayable: false,
+    sequence: capsule.sequence,
+    recordedAtMs: capsule.recordedAtMs,
+    schemaVersion: capsule.schemaVersion,
+    engine: capsule.engine,
+    errorCode: capsule.errorCode,
+    errorMessage: String(redactTelemetryValue(capsule.errorMessage)),
+    accountKey: capsule.accountKey,
+    expectedPreRoot: capsule.expectedPreRoot,
+    expectedPostRoot: capsule.expectedPostRoot,
+    contextSummary: redactTelemetryValue(parsedContext),
+  };
+};
+
+export const decodeAccountReproCapsule = (raw: string): AccountReproCapsule => {
+  const byteLen = Buffer.byteLength(raw, 'utf8');
+  if (byteLen > FLIGHT_RECORDER_MAX_BYTES) {
+    throw new Error(`FLIGHT_RECORDER_CAPSULE_TOO_LARGE:${byteLen}`);
+  }
+  const parsed: unknown = JSON.parse(raw);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('FLIGHT_RECORDER_CAPSULE_INVALID');
+  }
+  const rec = parsed as Record<string, unknown>;
+  if (rec['kind'] !== 'account_local_capsule' || rec['version'] !== FLIGHT_RECORDER_CAPSULE_VERSION || rec['replayable'] !== true) {
+    throw new Error('FLIGHT_RECORDER_CAPSULE_SCHEMA_INVALID');
+  }
+  if (typeof rec['errorCode'] !== 'string' || typeof rec['preStateJson'] !== 'string' || typeof rec['txsJson'] !== 'string') {
+    throw new Error('FLIGHT_RECORDER_CAPSULE_FIELDS_INVALID');
+  }
+  return rec as unknown as AccountReproCapsule;
+};
+
+export const writeLocalCapsuleFile = (filePath: string, capsule: AccountReproCapsule): void => {
+  const encoded = safeStringify(capsule);
+  if (Buffer.byteLength(encoded, 'utf8') > FLIGHT_RECORDER_MAX_BYTES) {
+    throw new Error('FLIGHT_RECORDER_CAPSULE_TOO_LARGE');
+  }
+  writeFileSync(filePath, encoded, { mode: 0o600, encoding: 'utf8' });
+};
+
+export class AccountFlightRecorder {
+  #entries: RingEntry[] = [];
+  #totalBytes = 0;
+  #seq = 0;
+  #lastSeenByKey = new Map<string, number>();
+
+  constructor(
+    readonly maxBytes = FLIGHT_RECORDER_MAX_BYTES,
+    readonly maxEntries = FLIGHT_RECORDER_MAX_ENTRIES,
+    readonly rateLimitMs = FLIGHT_RECORDER_RATE_LIMIT_MS,
+  ) {}
+
+  get size(): number { return this.#entries.length; }
+  get totalBytes(): number { return this.#totalBytes; }
+
+  capture(input: CaptureAccountFailureInput): AccountReproCapsule | null {
+    try {
+      const nowMs = input.nowMs ?? Date.now();
+      const rateKey = `${input.peerId}:${input.errorCode}`;
+      const prevAt = this.#lastSeenByKey.get(rateKey);
+      if (prevAt !== undefined && nowMs - prevAt < this.rateLimitMs) return null;
+      this.#lastSeenByKey.set(rateKey, nowMs);
+
+      this.#seq += 1;
+      const capsule: AccountReproCapsule = {
+        version: FLIGHT_RECORDER_CAPSULE_VERSION,
+        kind: 'account_local_capsule',
+        replayable: true,
+        sequence: this.#seq,
+        recordedAtMs: nowMs,
+        schemaVersion: input.schemaVersion,
+        engine: input.engine,
+        errorCode: input.errorCode,
+        errorMessage: input.errorMessage,
+        accountKey: input.accountKey,
+        peerId: input.peerId,
+        preStateJson: safeEncode(input.preState),
+        txsJson: safeEncode(input.txs),
+        contextVerdictsJson: safeEncode(input.contextVerdicts),
+        expectedPreRoot: input.expectedPreRoot,
+        expectedPostRoot: input.expectedPostRoot ?? null,
+      };
+      const encoded = safeStringify(capsule);
+      const bytes = Buffer.byteLength(encoded, 'utf8');
+      if (bytes > this.maxBytes) return null;
+
+      while (this.#entries.length >= this.maxEntries || this.#totalBytes + bytes > this.maxBytes) {
+        const dropped = this.#entries.shift();
+        if (!dropped) break;
+        this.#totalBytes -= dropped.bytes;
+      }
+      this.#entries.push({ bytes, capsule, encoded });
+      this.#totalBytes += bytes;
+      return capsule;
+    } catch {
+      // Observe-only: diagnostic errors must never replace or mask the original failure.
+      return null;
+    }
+  }
+
+  list(): readonly AccountReproCapsule[] {
+    return this.#entries.map(entry => entry.capsule);
+  }
+
+  exportLatestRedacted(): RedactedDiagnosticSummary | null {
+    const latest = this.#entries.at(-1);
+    return latest ? buildRedactedDiagnosticSummary(latest.capsule) : null;
+  }
+
+  clear(): void {
+    this.#entries = [];
+    this.#totalBytes = 0;
+    this.#lastSeenByKey.clear();
+  }
+}
+
+export const defaultAccountFlightRecorder = new AccountFlightRecorder();
