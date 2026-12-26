@@ -329,13 +329,14 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
     uint256 internalDivId = dep.getTokensLength() - 1;
     assertEq(dep.reserveBalanceAt(entityId, internalDivId, uint48(block.timestamp)), (totalDiv * 40) / 100);
     {
+      // Respect Class D anti-dilution: transfer the full 30% initial batch once from treasury,
+      // then secondary-transfer 14% from signer[0] to signer[1].
       uint256 tNonce0 = ep.entityActionNonces(entityId) + 1;
-      bytes32 tHash0 = ep.computeEntityTransferHankoHash(entityNum, signer[0], divTokenId, (totalDiv * 16) / 100, tNonce0);
-      ep.entityTransferTokens(entityNum, signer[0], divTokenId, (totalDiv * 16) / 100, _signHanko(entityId, BOARD_PK, tHash0));
+      bytes32 tHash0 = ep.computeEntityTransferHankoHash(entityNum, signer[0], divTokenId, (totalDiv * 30) / 100, tNonce0);
+      ep.entityTransferTokens(entityNum, signer[0], divTokenId, (totalDiv * 30) / 100, _signHanko(entityId, BOARD_PK, tHash0));
 
-      uint256 tNonce1 = ep.entityActionNonces(entityId) + 1;
-      bytes32 tHash1 = ep.computeEntityTransferHankoHash(entityNum, signer[1], divTokenId, (totalDiv * 14) / 100, tNonce1);
-      ep.entityTransferTokens(entityNum, signer[1], divTokenId, (totalDiv * 14) / 100, _signHanko(entityId, BOARD_PK, tHash1));
+      vm.prank(signer[0]);
+      ep.safeTransferFrom(signer[0], signer[1], divTokenId, (totalDiv * 14) / 100, "");
     }
 
     vm.warp(block.timestamp + 10);
@@ -386,13 +387,14 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
       ep.releaseControlShares(
         entityNum, address(dep), 0, (totalDiv * 40) / 100, "div-foundation-seed", _signHanko(entityId, BOARD_PK, rHash)
       );
+      // Respect Class D anti-dilution: transfer the full 30% initial batch once from treasury,
+      // then secondary-transfer 14% from signer[0] to signer[1].
       uint256 tNonce0 = ep.entityActionNonces(entityId) + 1;
-      bytes32 tHash0 = ep.computeEntityTransferHankoHash(entityNum, signer[0], divTokenId, (totalDiv * 16) / 100, tNonce0);
-      ep.entityTransferTokens(entityNum, signer[0], divTokenId, (totalDiv * 16) / 100, _signHanko(entityId, BOARD_PK, tHash0));
+      bytes32 tHash0 = ep.computeEntityTransferHankoHash(entityNum, signer[0], divTokenId, (totalDiv * 30) / 100, tNonce0);
+      ep.entityTransferTokens(entityNum, signer[0], divTokenId, (totalDiv * 30) / 100, _signHanko(entityId, BOARD_PK, tHash0));
 
-      uint256 tNonce1 = ep.entityActionNonces(entityId) + 1;
-      bytes32 tHash1 = ep.computeEntityTransferHankoHash(entityNum, signer[1], divTokenId, (totalDiv * 14) / 100, tNonce1);
-      ep.entityTransferTokens(entityNum, signer[1], divTokenId, (totalDiv * 14) / 100, _signHanko(entityId, BOARD_PK, tHash1));
+      vm.prank(signer[0]);
+      ep.safeTransferFrom(signer[0], signer[1], divTokenId, (totalDiv * 14) / 100, "");
     }
 
     vm.warp(block.timestamp + 10);
@@ -489,6 +491,10 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
     ep.releaseControlSharesByControl(
       entityNum, address(dep), entity[1], extraControl, 0, "Series B", _sortedSingle(_hanko(0, ctrlReleaseDigest))
     );
+    // Queued behind articles.controlDelay (1 day): zero reserve credited before maturity.
+    assertEq(dep._reserves(entity[1], internalTokenId), 0);
+    vm.warp(block.timestamp + 1 days);
+    ep.executeControlShareRelease(entityNum);
     assertEq(dep._reserves(entityId, internalTokenId), 0);
     assertEq(dep._reserves(entity[1], internalTokenId), extraControl);
   }

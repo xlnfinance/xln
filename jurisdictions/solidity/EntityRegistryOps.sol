@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import {Checkpoints} from "@openzeppelin/contracts/utils/structs/Checkpoints.sol";
 import "./EntityTypes.sol";
+import "./HankoEncoding.sol";
 import "./HankoVerifier.sol";
 import "./interfaces/IEntityShareDepository.sol";
 
@@ -583,14 +584,23 @@ library EntityRegistryOps {
     uint256 circulating = _circulatingShares(TOTAL_DIVIDEND_SUPPLY, excluded);
     uint256 totalSupport = 0;
     address previousVoter = address(0);
+    bytes32 previousEntityId = bytes32(0);
     for (uint256 i = 0; i < voters.length; i++) {
       address voter = voters[i];
-      if (voter == address(0)) revert InvalidShareSupportSignature();
-      if (voter == selfTreasury) revert TreasuryCannotVote();
-      if (voter == previousVoter) revert DuplicateShareSupporter();
-      if (voter < previousVoter) revert ShareSupportersNotSorted();
-      totalSupport += dividendCheckpoints[tokenId][voter].upperLookupRecent(snapshotTs);
-      previousVoter = voter;
+      bytes32 voterEntityId = voterEntityIds[i];
+      if (voter == address(0) && voterEntityId == bytes32(0)) revert InvalidShareSupportSignature();
+      if (voter != address(0)) {
+        if (voter == selfTreasury) revert TreasuryCannotVote();
+        if (voter == previousVoter) revert DuplicateShareSupporter();
+        if (voter < previousVoter) revert ShareSupportersNotSorted();
+        totalSupport += dividendCheckpoints[tokenId][voter].upperLookupRecent(snapshotTs);
+        previousVoter = voter;
+      }
+      if (voterEntityId != bytes32(0)) {
+        if (voterEntityId == entityId) revert TreasuryCannotVote();
+        if (voterEntityId == previousEntityId) revert DuplicateShareSupporter();
+        previousEntityId = voterEntityId;
+      }
     }
     totalSupport += _tallyDividendDepositorySupport(
       shareDepositories, dividendReserveTokenIds, dividendCheckpoints, entityId, tokenId, voterEntityIds, snapshotTs
@@ -872,7 +882,7 @@ library EntityRegistryOps {
       for (uint256 d = 0; d < depositoryCount; d++) {
         address depository = shareDepositories[d];
         uint256 internalTokenId = dividendReserveTokenIds[entityId][depository];
-        if (internalTokenId == 0 || !_depositoryIdle(depository)) continue;
+        if (internalTokenId == 0) continue;
         (bool ok, uint256 ownRes) = _reserveAt(depository, entityId, internalTokenId, snapshotTs);
         if (ok) {
           uint256 cap = dividendCheckpoints[divTokenId][depository].upperLookupRecent(snapshotTs);
@@ -979,5 +989,99 @@ library EntityRegistryOps {
   ) external {
     delete pendingControlReleases[entityId];
     emit ControlShareReleaseCancelled(entityId, actionNonce, digest);
+  }
+
+  function computeEntityTransferHankoHash(
+    mapping(bytes32 => uint256) storage boardEpochs,
+    uint256 entityNumber,
+    address to,
+    uint256 tokenId,
+    uint256 amount,
+    uint256 actionNonce
+  ) external view returns (bytes32) {
+    return keccak256(HankoEncoding.encodeEntityTransfer(
+      block.chainid,
+      address(this),
+      entityNumber,
+      boardEpochs[bytes32(entityNumber)],
+      to,
+      tokenId,
+      amount,
+      actionNonce
+    ));
+  }
+
+  function computeReleaseControlSharesHankoHash(
+    mapping(bytes32 => uint256) storage boardEpochs,
+    uint256 entityNumber,
+    address depository,
+    uint256 controlAmount,
+    uint256 dividendAmount,
+    string calldata purpose,
+    uint256 actionNonce
+  ) external view returns (bytes32) {
+    return keccak256(HankoEncoding.encodeReleaseControlShares(
+      block.chainid,
+      address(this),
+      entityNumber,
+      boardEpochs[bytes32(entityNumber)],
+      depository,
+      controlAmount,
+      dividendAmount,
+      purpose,
+      actionNonce
+    ));
+  }
+
+  function computeCancelEntityRegistryActionHankoHash(
+    mapping(bytes32 => uint256) storage boardEpochs,
+    uint256 entityNumber,
+    uint256 actionNonce,
+    bytes32 cancelledActionHash,
+    uint8 cancelledActionKind
+  ) external view returns (bytes32) {
+    return keccak256(HankoEncoding.encodeCancelEntityRegistryAction(
+      block.chainid,
+      address(this),
+      entityNumber,
+      boardEpochs[bytes32(entityNumber)],
+      actionNonce,
+      cancelledActionHash,
+      cancelledActionKind
+    ));
+  }
+
+  function computeWatchtowerMinSequenceHankoHash(
+    mapping(bytes32 => uint256) storage boardEpochs,
+    uint256 entityNumber,
+    uint256 newMinimum,
+    uint256 actionNonce
+  ) external view returns (bytes32) {
+    return keccak256(HankoEncoding.encodeWatchtowerMinSequence(
+      block.chainid,
+      address(this),
+      entityNumber,
+      boardEpochs[bytes32(entityNumber)],
+      newMinimum,
+      actionNonce
+    ));
+  }
+
+  function computeWatchtowerPairMinSequenceHankoHash(
+    mapping(bytes32 => uint256) storage boardEpochs,
+    uint256 entityNumber,
+    bytes32 counterentity,
+    uint256 newMinimum,
+    uint256 actionNonce
+  ) external view returns (bytes32) {
+    return keccak256(HankoEncoding.encodeWatchtowerPairMinSequence(
+      block.chainid,
+      address(this),
+      entityNumber,
+      boardEpochs[bytes32(entityNumber)],
+      counterentity,
+      newMinimum,
+      actionNonce
+    ));
   }
 }

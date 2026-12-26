@@ -156,9 +156,27 @@ contract GovernanceAuditRegressionsTest is XlnFixture {
       "exit-drain",
       _sortedSingle(_hanko(0, releaseDigest))
     );
-    assertEq(dep._reserves(entity[0], ctrlId), 1_000_000, "ex-shareholder drained treasury C immediately");
+    // Owner-approved fix: releaseControlSharesByControl queues behind controlDelay (1 day).
+    assertEq(dep._reserves(entity[0], ctrlId), 0, "ex-shareholder cannot drain treasury C immediately");
 
-    // Same second t: ex-shareholder permanently zeroes foundationDelay with zero delay.
+    // New majority owner (actor 1) cancels the queued release before controlDelay expires.
+    bytes32 cancelDigest = keccak256(abi.encode(
+      ep.CONTROL_RELEASE_SHARES_DOMAIN(),
+      "CANCEL",
+      block.chainid,
+      address(ep),
+      entityId,
+      cNonce,
+      releaseDigest
+    ));
+    vm.warp(vm.getBlockTimestamp() + 10);
+    ep.cancelControlShareRelease(entityNum, _sortedSingle(_hanko(1, cancelDigest)));
+    vm.warp(vm.getBlockTimestamp() + 2 days);
+    vm.expectRevert(EntityRegistryOps.NoPendingControlShareRelease.selector);
+    ep.executeControlShareRelease(entityNum);
+    assertEq(dep._reserves(entity[0], ctrlId), 0, "cancelled release credits nothing");
+
+    // Same second t: ex-shareholder can still renounce foundationDelay (separate ruling).
     uint256 dNonce = ep.controlActionNonces(entityId) + 1;
     bytes32 delayDigest = keccak256(abi.encode(
       ep.EXTEND_FOUNDATION_DELAY_DOMAIN(),
@@ -319,13 +337,11 @@ contract GovernanceAuditRegressionsTest is XlnFixture {
     bytes memory newBoard = _singleBoard(signer[2]);
     uint256 nextNonce = ep.boardActionNonces(entityId) + 1;
     bytes32 digest = ep.computeBoardProposalHash(entityId, keccak256(newBoard), ProposerType.DIVIDEND, nextNonce);
-    // (a) Lazy-entity Hanko is rejected outright on the DIVIDEND lane.
-    vm.expectRevert(EntityRegistry.InvalidShareSupportSignature.selector);
+    // Owner-approved fix: Depository-held Class D holders can now propose via either
+    // lazy-entity Hanko or raw 65-byte EOA signature (no double counting).
     ep.proposeBoard(entityId, newBoard, ProposerType.DIVIDEND, _sortedSingle(_hanko(0, digest)));
-    // (b) Raw 65-byte EOA signature passes auth, yet sees 0 ERC-1155 D balance (all 100 sit in Depository).
-    (uint8 v, bytes32 r, bytes32 s) = vm.sign(pk[0], digest);
-    vm.expectRevert(EntityRegistry.ShareSupporterHasNoShares.selector);
-    ep.proposeBoard(entityId, newBoard, ProposerType.DIVIDEND, _sortedSingle(abi.encodePacked(r, s, v)));
+    (, , bytes32 propAfter, ) = ep.getEntityInfo(entityId);
+    assertEq(propAfter, keccak256(newBoard), "Depository-held Class D voter succeeded");
   }
 
   // ─────────── A12-04: Aliased calldata offsets in HankoVerifier.abi.decode ───────────

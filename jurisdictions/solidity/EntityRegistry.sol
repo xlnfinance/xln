@@ -858,13 +858,15 @@ contract EntityRegistry is ERC1155 {
     bytes32[] memory voterEntityIds = new bytes32[](authorizations.length);
     for (uint256 i = 0; i < authorizations.length; i++) {
       if (authorizations[i].length == 65) {
-        voters[i] = HankoVerifier.recoverRaw(digest, authorizations[i]);
+        address signer = HankoVerifier.recoverRaw(digest, authorizations[i]);
+        voters[i] = signer;
+        voterEntityIds[i] = signer == address(0) ? bytes32(0) : HankoVerifier.singleSignerEntityId(signer);
       } else {
         (bytes32 voterEntityId, bool valid) = _verifyCurrentHankoSignature(authorizations[i], digest);
-        uint256 voterNumber = uint256(voterEntityId);
-        if (!valid || voterNumber == 0 || voterNumber >= nextNumber) revert InvalidShareSupportSignature();
-        voters[i] = entityTreasury(voterNumber);
+        if (!valid || voterEntityId == bytes32(0)) revert InvalidShareSupportSignature();
         voterEntityIds[i] = voterEntityId;
+        uint256 voterNumber = uint256(voterEntityId);
+        voters[i] = voterNumber < nextNumber ? entityTreasury(voterNumber) : address(0);
       }
     }
     EntityRegistryOps.checkDividendShareMajority(
@@ -1049,25 +1051,6 @@ contract EntityRegistry is ERC1155 {
   // The contract domain is always derived locally. Never accept chainId or the
   // EntityRegistry address as calldata: deterministic deployments may reuse an
   // address on another chain, and signatures must not cross either boundary.
-  function encodeEntityTransferHankoPayload(
-    uint256 entityNumber,
-    address to,
-    uint256 tokenId,
-    uint256 amount,
-    uint256 actionNonce
-  ) internal view returns (bytes memory) {
-    return HankoEncoding.encodeEntityTransfer(
-      block.chainid,
-      address(this),
-      entityNumber,
-      boardEpochs[bytes32(entityNumber)],
-      to,
-      tokenId,
-      amount,
-      actionNonce
-    );
-  }
-
   function computeEntityTransferHankoHash(
     uint256 entityNumber,
     address to,
@@ -1075,13 +1058,9 @@ contract EntityRegistry is ERC1155 {
     uint256 amount,
     uint256 actionNonce
   ) public view returns (bytes32) {
-    return keccak256(encodeEntityTransferHankoPayload(
-      entityNumber,
-      to,
-      tokenId,
-      amount,
-      actionNonce
-    ));
+    return EntityRegistryOps.computeEntityTransferHankoHash(
+      boardEpochs, entityNumber, to, tokenId, amount, actionNonce
+    );
   }
 
   /**
@@ -1141,59 +1120,16 @@ contract EntityRegistry is ERC1155 {
     string purpose
   );
 
-  function encodeReleaseControlSharesHankoPayload(
-    uint256 entityNumber,
-    address depository,
-    uint256 controlAmount,
-    uint256 dividendAmount,
-    string memory purpose,
-    uint256 actionNonce
-  ) internal view returns (bytes memory) {
-    return HankoEncoding.encodeReleaseControlShares(
-      block.chainid,
-      address(this),
-      entityNumber,
-      boardEpochs[bytes32(entityNumber)],
-      depository,
-      controlAmount,
-      dividendAmount,
-      purpose,
-      actionNonce
-    );
-  }
-
   function computeReleaseControlSharesHankoHash(
     uint256 entityNumber,
     address depository,
     uint256 controlAmount,
     uint256 dividendAmount,
-    string memory purpose,
+    string calldata purpose,
     uint256 actionNonce
   ) public view returns (bytes32) {
-    return keccak256(encodeReleaseControlSharesHankoPayload(
-      entityNumber,
-      depository,
-      controlAmount,
-      dividendAmount,
-      purpose,
-      actionNonce
-    ));
-  }
-
-  function encodeCancelEntityRegistryActionHankoPayload(
-    uint256 entityNumber,
-    uint256 actionNonce,
-    bytes32 cancelledActionHash,
-    EntityRegistryActionKind cancelledActionKind
-  ) internal view returns (bytes memory) {
-    return HankoEncoding.encodeCancelEntityRegistryAction(
-      block.chainid,
-      address(this),
-      entityNumber,
-      boardEpochs[bytes32(entityNumber)],
-      actionNonce,
-      cancelledActionHash,
-      uint8(cancelledActionKind)
+    return EntityRegistryOps.computeReleaseControlSharesHankoHash(
+      boardEpochs, entityNumber, depository, controlAmount, dividendAmount, purpose, actionNonce
     );
   }
 
@@ -1203,12 +1139,9 @@ contract EntityRegistry is ERC1155 {
     bytes32 cancelledActionHash,
     EntityRegistryActionKind cancelledActionKind
   ) public view returns (bytes32) {
-    return keccak256(encodeCancelEntityRegistryActionHankoPayload(
-      entityNumber,
-      actionNonce,
-      cancelledActionHash,
-      cancelledActionKind
-    ));
+    return EntityRegistryOps.computeCancelEntityRegistryActionHankoHash(
+      boardEpochs, entityNumber, actionNonce, cancelledActionHash, uint8(cancelledActionKind)
+    );
   }
 
   /**
@@ -1466,14 +1399,9 @@ contract EntityRegistry is ERC1155 {
     uint256 newMinimum,
     uint256 actionNonce
   ) public view returns (bytes32) {
-    return keccak256(HankoEncoding.encodeWatchtowerMinSequence(
-      block.chainid,
-      address(this),
-      entityNumber,
-      boardEpochs[bytes32(entityNumber)],
-      newMinimum,
-      actionNonce
-    ));
+    return EntityRegistryOps.computeWatchtowerMinSequenceHankoHash(
+      boardEpochs, entityNumber, newMinimum, actionNonce
+    );
   }
 
   /// @notice Raise the minimum accepted watchtower appointment sequence.
@@ -1505,15 +1433,9 @@ contract EntityRegistry is ERC1155 {
     uint256 newMinimum,
     uint256 actionNonce
   ) public view returns (bytes32) {
-    return keccak256(HankoEncoding.encodeWatchtowerPairMinSequence(
-      block.chainid,
-      address(this),
-      entityNumber,
-      boardEpochs[bytes32(entityNumber)],
-      counterentity,
-      newMinimum,
-      actionNonce
-    ));
+    return EntityRegistryOps.computeWatchtowerPairMinSequenceHankoHash(
+      boardEpochs, entityNumber, counterentity, newMinimum, actionNonce
+    );
   }
 
   /// @notice Raise the minimum accepted watchtower appointment sequence for one counterparty pair.
