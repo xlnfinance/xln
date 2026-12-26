@@ -80,7 +80,7 @@ const reviews: readonly Review[] = [
   ['registration/governance-submit-state.ts', 'fatal', 'registration/invariants/governance-submit-auth', '14/c4daad9f1e2fd799',
     site => !site.owner.endsWith('RuntimeTxAuthorized')],
   ['{recovery/j-adapter-restore,recovery/live-restore,recovery/restore-adapters}.ts',
-    'fatal', importTests, '24/ac59ef21c5a9e2d4'],
+    'fatal', importTests, '25/0deb2b056d82cb39'],
   ['recovery/j-rpc-replace.ts', 'drop', 'runtime/lifecycle/j-rpc-replace', '12/e174a4105b84e52a'],
   ['tx/tx-handlers.ts', 'fatal', 'runtime/lifecycle/runtime-fatal-exit', '28/8ac9df25395f940b'],
   ['decode/runtime-tx.ts', 'drop/fatal', 'registration/invariants/entity-registry-action-flow', '1/e59b541e99bb84ba',
