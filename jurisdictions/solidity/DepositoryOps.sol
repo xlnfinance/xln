@@ -65,11 +65,12 @@ library DepositoryOps {
   uint256 private constant MAX_BATCH_SECRET_REVEALS = 32;
   uint256 private constant MAX_BATCH_HASH_LADDER_REGISTRATIONS = 32;
   uint256 private constant MAX_BATCH_TOTAL_OPS = 50;
-  uint256 private constant MAX_RESERVE_TO_COLLATERAL_PAIRS = 64;
-  uint256 private constant MAX_BATCH_RESERVE_TO_COLLATERAL_PAIRS_TOTAL = 128;
+  // Owner ruling: never hardcode a tiny fixed R2C cap; scale dynamically with
+  // each jurisdiction's live block gas limit (~55k gas/pair worst-case cold).
+  uint256 private constant R2C_GAS_PER_PAIR = 55_000;
 
   /// @dev The TypeScript batch codec also reads this tuple from the public ABI.
-  function assertBatch(Batch calldata batch) external pure {
+  function assertBatch(Batch calldata batch) external view {
     if (
       batch.reserveToReserve.length +
       batch.reserveToCollateral.length +
@@ -93,11 +94,10 @@ library DepositoryOps {
 
     uint256 pairCountTotal;
     for (uint256 i = 0; i < batch.reserveToCollateral.length; i++) {
-      uint256 pairCount = batch.reserveToCollateral[i].pairs.length;
-      if (pairCount > MAX_RESERVE_TO_COLLATERAL_PAIRS) revert E10();
-      pairCountTotal += pairCount;
+      pairCountTotal += batch.reserveToCollateral[i].pairs.length;
     }
-    if (pairCountTotal > MAX_BATCH_RESERVE_TO_COLLATERAL_PAIRS_TOTAL) revert E10();
+    uint256 maxPairs = block.gaslimit / R2C_GAS_PER_PAIR;
+    if (pairCountTotal > maxPairs) revert E10();
   }
 
   function computeBatchHankoHash(

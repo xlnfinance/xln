@@ -243,7 +243,6 @@ for (const rule of [
   'uint256 duration = account.disputeTimeout - startTs;',
   'if (lastResortWindowSeconds == 0 || lastResortWindowSeconds > duration) revert E2();',
   '_requireWatchtowerWindow(startTs, startBlock, account.disputeTimeout, duration, lastResortWindowSeconds);',
-  '_requireWatchtowerWindow(startTs, startBlock, starterFloor, _nonStarterResponseSeconds(account), lastResortWindowSeconds);',
 ]) {
   assertIncludes(watchtowerRegistration, rule, accountPath);
 }

@@ -97,9 +97,11 @@ library EntityRegistryOps {
     if (entity.currentBoardHash == bytes32(0)) revert EntityDoesNotExist();
     oldDelay = entity.articles.foundationDelay;
     if (oldDelay == 0) {
-      // Owner ruling: Foundation override starts at 0 (off); entities may opt in to >= 60 days.
-      if (newFoundationDelay < OPT_IN_FOUNDATION_DELAY) revert InvalidFoundationDelay();
-    } else if (newFoundationDelay != 0 && newFoundationDelay <= oldDelay) {
+      // Owner ruling: Foundation recovery is strictly opt-in AT BIRTH (0 = permanently sovereign).
+      // Once 0 (at birth or after CONTROL renunciation), it can never be re-enabled.
+      revert InvalidFoundationDelay();
+    }
+    if (newFoundationDelay != 0 && newFoundationDelay <= oldDelay) {
       revert InvalidFoundationDelay();
     }
     actionNonce = controlActionNonces[entityId] + 1;

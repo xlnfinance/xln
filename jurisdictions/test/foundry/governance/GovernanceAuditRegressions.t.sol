@@ -464,7 +464,9 @@ contract GovernanceAuditRegressionsTest is XlnFixture {
       internalTokenId: TOKEN_ERC20,
       amount: amount
     });
+    vm.startPrank(signer[actorIndex]);
     _submit(actorIndex, b);
+    vm.stopPrank();
   }
 
   function test_batchFee_testnetUses60sWhileMainnetAndLocalKeep7d() public {

@@ -75,7 +75,9 @@ contract GovernanceHandler is CommonBase, StdCheats, StdUtils {
     }
     candidateBoards = _candidateBoards;
     candidateBoardPks = _candidateBoardPks;
-    ghostMinFoundationDelay = _ep.DEFAULT_FOUNDATION_DELAY();
+    (,,,,,,, EntityArticles memory arts,,) = _ep.entities(bytes32(_entityNum));
+    ghostMinFoundationDelay = arts.foundationDelay;
+    ghostFoundationLockedZero = (arts.foundationDelay == 0);
   }
 
   // ═══════════════════════════ HELPERS ═══════════════════════════
@@ -336,15 +338,10 @@ contract GovernanceHandler is CommonBase, StdCheats, StdUtils {
       entityId, candidateDelay, _single(_signHanko(actorEntity[majIdx], pk[majIdx], digest))
     ) {
       totalDelayExtensionsAccepted++;
-      if (ghostMinFoundationDelay == 0) {
-        // Opt-in rule: from 0, only >= 60 days is valid.
-        if (candidateDelay < 60 days) {
-          delayShortened++;
-        } else {
-          ghostMinFoundationDelay = candidateDelay;
-        }
+      if (ghostFoundationLockedZero) {
+        delayShortened++;
       } else if (candidateDelay == 0) {
-        ghostMinFoundationDelay = 0;
+        ghostFoundationLockedZero = true;
       } else if (candidateDelay <= ghostMinFoundationDelay) {
         delayShortened++;
       } else {

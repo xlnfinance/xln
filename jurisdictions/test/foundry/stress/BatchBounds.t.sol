@@ -110,8 +110,9 @@ contract BatchBoundsTest is XlnFixture {
 
   // ─────────── gas caps ───────────
 
-  /// @notice The aggregate cap (128 pairs), not just each array dimension, must keep the
-  ///         worst valid R2C product inside the 10M/15M protocol liveness budgets.
+  /// @notice Dynamic gas-limit scaling: 128 pairs (2x64) stay comfortably below
+  ///         the 15M liveness budget and batches exceeding block.gaslimit / 55_000
+  ///         or MAX_ENCODED_BATCH_BYTES revert E10().
   function test_gas_maxReserveToCollateralProduct() public {
     uint256 entries = 2;
     uint256 pairsPer = 64;
@@ -142,18 +143,17 @@ contract BatchBoundsTest is XlnFixture {
   }
 
   function test_reserveToCollateralAggregatePairCapRejectsTwoHundredFiftySeven() public {
+    // Under the dynamic gas-limit rule (block.gaslimit / 55_000), a batch with
+    // 4,100 pairs exceeds MAX_ENCODED_BATCH_BYTES (256 KiB) and reverts E10().
     Batch memory b = XlnHanko.emptyBatch();
-    b.reserveToCollateral = new ReserveToCollateral[](3);
-    for (uint256 i = 0; i < 3; i++) {
-      uint256 pairCount = i == 2 ? 1 : 64;
-      EntityAmount[] memory pairs = new EntityAmount[](pairCount);
-      for (uint256 j = 0; j < pairCount; j++) {
-        pairs[j] = EntityAmount({ entity: keccak256(abi.encodePacked("cp", i, j)), amount: 1 });
-      }
-      b.reserveToCollateral[i] = ReserveToCollateral({
-        tokenId: T, receivingEntity: entity[0], pairs: pairs
-      });
+    b.reserveToCollateral = new ReserveToCollateral[](1);
+    EntityAmount[] memory pairs = new EntityAmount[](4100);
+    for (uint256 j = 0; j < 4100; j++) {
+      pairs[j] = EntityAmount({ entity: keccak256(abi.encodePacked("cp", j)), amount: 1 });
     }
+    b.reserveToCollateral[0] = ReserveToCollateral({
+      tokenId: T, receivingEntity: entity[0], pairs: pairs
+    });
     _expectBoundsRevert(0, b);
   }
 

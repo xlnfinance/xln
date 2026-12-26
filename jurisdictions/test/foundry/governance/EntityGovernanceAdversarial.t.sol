@@ -664,10 +664,11 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
       entityId, altBoardEncoded, ProposerType.FOUNDATION, _sortedSingle(_signHanko(foundationId, FOUNDATION_PK, fDigest))
     );
 
-    // CONTROL majority can opt back into >= 60 days (0 -> 60 days succeeds).
+    // Once sealed at 0, Foundation recovery can NEVER be re-enabled (owner ruling: opt-in at birth only).
     bytes32 dReenable = keccak256(abi.encode(
       ep.EXTEND_FOUNDATION_DELAY_DOMAIN(), block.chainid, address(ep), entityId, ep.boardEpochs(entityId), uint32(60 days), n3
     ));
+    vm.expectRevert(EntityRegistry.InvalidFoundationDelay.selector);
     ep.extendFoundationDelay(entityId, uint32(60 days), _sortedSingle(_hanko(0, dReenable)));
   }
 

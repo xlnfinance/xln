@@ -185,6 +185,7 @@ contract XLNCGovernanceAuditTest is XlnFixture {
   function test_XLNC3_challengeReturnsDigestForExpiredAndSupersededProposals() public {
     (XLNCGovernance.Seat[] memory seats4, uint256[] memory opPks4, uint256[] memory valPks4) = _seatSet1To4();
     (uint256 expires, uint256 afterBlock) = _propose(FOUNDATION_PK, seats4);
+    vm.roll(afterBlock + 1);
     uint256[] memory q = new uint256[](1);
     q[0] = genesisOpPk;
     uint256[] memory c = new uint256[](3);
@@ -195,7 +196,6 @@ contract XLNCGovernanceAuditTest is XlnFixture {
     uint256 snap = vm.snapshotState();
 
     // Case A: expired proposal reverts BadWindow on both challenge() and activate().
-    vm.roll(afterBlock + 1);
     vm.warp(expires + 1);
     vm.expectRevert(XLNCGovernance.BadWindow.selector);
     gov.challenge(afterBlock, false);
@@ -205,7 +205,6 @@ contract XLNCGovernanceAuditTest is XlnFixture {
     // Case B: superseded boardEpoch reverts BadWindow on both challenge() and activate().
     vm.revertToState(snap);
     _controlElectFoundationBoard(vm.addr(ALT_BOARD_PK));
-    vm.roll(afterBlock + 1);
     vm.expectRevert(XLNCGovernance.BadWindow.selector);
     gov.challenge(afterBlock, false);
     vm.expectRevert(XLNCGovernance.BadWindow.selector);

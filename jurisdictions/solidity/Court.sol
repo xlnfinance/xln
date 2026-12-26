@@ -1249,14 +1249,8 @@ library Court {
       IEntityRegistry(entityRegistry).verifyCurrentHankoSignature(ownerAuthorizationHanko, ownerHash);
     if (!valid || recoveredEntity != entityId) revert E4();
     if (timeoutReached) {
-      // Match prepareDisputeFinalization: when no counter was registered and
-      // no reveal deadline exists, the starter may close at T, so do not trap
-      // the authorized watchtower behind an unapplied non-starter delay (SOL-01).
-      uint256 revealDeadline = _proofBodyMaxRevealDeadline(account, params.finalProofbody, canonicalClauseEvaluator);
-      if (account.disputeCounterNonce != 0 || revealDeadline != 0) {
-        uint256 starterFloor = _starterMinFinalizeTime(account, revealDeadline, true);
-        _requireWatchtowerWindow(startTs, startBlock, starterFloor, _nonStarterResponseSeconds(account), lastResortWindowSeconds);
-      }
+      // Owner ruling: as long as the dispute has not been finalized yet, an authorized
+      // watchtower may counter/rescue at any time after T with no post-T lockout.
       return false;
     }
     _registerCounterDisputeValidated(
