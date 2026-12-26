@@ -82,7 +82,7 @@ The user's Runtime copies the final ratio to Target (`core/runtime/registration/
 A registration by a stranger is ordinary input for Runtime. Both engines merge it into the route by maximum, and it can never halt them. Two rules keep the history of a chain the same for every validator of an Entity and small enough for one frame:
 
 - **Every Entity reads every reveal**, whether or not it knows the ladder. What belongs to the common history follows from the event alone, because validators learn of a route at different moments.
-- **Each segment between `DisputeFinalized` events brings one reveal per slot**, the last and highest one. A slot can rise 65,535 times in one block with no intervening finalization, and half of these events would not fit into an Entity frame; splitting segments at `DisputeFinalized` preserves exact pre/post-finalization ordering within a block.
+- **Each segment between `DisputeFinalized` events brings at most two reveals per slot**: the last partial (`< 0xFFFF`) and full (`0xFFFF`), mirroring the two independent on-chain channels. A slot can rise 65,535 times in one block with no intervening finalization, and half of these events would not fit into an Entity frame; keeping one event per channel per segment preserves both the DoS bound and exact pre/post-finalization and same-block late-partial-before-full semantics.
 
 ---
 

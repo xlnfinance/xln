@@ -80,22 +80,24 @@ const enrichDisputeBatchNonces = (
 };
 
 const isReveal = ({ name }: JEventIngress): boolean => name === 'HashLadderRevealRegistered';
-const slotOfReveal = ({ args }: JEventIngress): string => String(args['ladderHash']);
+const revealDedupKey = ({ args }: JEventIngress): string =>
+  `${String(args['ladderHash'])}:${Number(args['fillRatio']) === 0xffff ? 'full' : 'partial'}`;
 
 /**
- * Within each contiguous segment between DisputeFinalized events, a registry slot
- * only rises, so keeping the last reveal per ladderHash preserves the DoS bound
- * (65,535 raises with no intervening finalization collapse to 1) while preserving
- * exact pre/post-finalization ordering within a single block.
+ * Within each contiguous segment between DisputeFinalized events, keeping the last
+ * partial (< 0xFFFF) and full (0xFFFF) reveal per ladderHash bounds a segment to at
+ * most 2 reveals per slot (mirroring HashLadderRegistry's independent partial and
+ * full channels) while preserving exact pre/post-finalization and same-block
+ * late-partial-before-full semantics.
  */
 const keepLastReveals = (events: JEventIngress[]): JEventIngress[] => {
   const result: JEventIngress[] = [];
   let segment: JEventIngress[] = [];
   const flushSegment = (): void => {
     if (segment.length === 0) return;
-    const last = new Map(segment.filter(isReveal).map(event => [slotOfReveal(event), event]));
+    const last = new Map(segment.filter(isReveal).map(event => [revealDedupKey(event), event]));
     for (const event of segment) {
-      if (!isReveal(event) || last.get(slotOfReveal(event)) === event) result.push(event);
+      if (!isReveal(event) || last.get(revealDedupKey(event)) === event) result.push(event);
     }
     segment = [];
   };

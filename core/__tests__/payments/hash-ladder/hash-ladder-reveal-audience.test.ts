@@ -104,7 +104,7 @@ for (const leg of ['source', 'target'] as const) {
   });
 }
 
-test('a slot that takes every ratio in one block reaches an Entity once, with its last reveal', () => {
+test('a slot that takes every ratio in one block reaches an Entity at most twice, with its last partial and full reveals', () => {
   const { envs: [env], validators: [signerId], route, read, attest } = sharedUser('target');
   const raises = Array.from({ length: 0xffff }, (_, index) => reveal(index + 1, index + 1));
   const observed = read(env!, signerId!, [route], [reveal(0x0fff, 0, otherHash), ...raises]);
@@ -112,7 +112,21 @@ test('a slot that takes every ratio in one block reaches an Entity once, with it
   expect(attest(env!, observed).scannedThroughHeight).toBe(HEAD);
   const seen = observed.blocks.flatMap(block => block.events).map(event =>
     event.type === 'HashLadderRevealRegistered' ? [event.data.ladderHash, event.data.fillRatio, event.logIndex] : []);
-  expect(seen).toEqual([[otherHash, 0x0fff, 0], [ladderHash, 0xffff, 0xffff]]);
+  expect(seen).toEqual([[otherHash, 0x0fff, 0], [ladderHash, 0xfffe, 0xfffe], [ladderHash, 0xffff, 0xffff]]);
+});
+
+test('a same-segment partial reveal before a full reveal preserves both channels in log order', () => {
+  const { envs: [env], validators: [signerId], route, read } = sharedUser('source');
+  const observed = read(env!, signerId!, [route], [
+    reveal(0x0200, 1),
+    reveal(0x0234, 2),
+    reveal(0xffff, 3),
+  ]);
+  const summary = observed.blocks.flatMap(block => block.events).map(event =>
+    event.type === 'HashLadderRevealRegistered'
+      ? `Reveal:${event.data.fillRatio.toString(16)}@${event.logIndex}`
+      : event.type);
+  expect(summary).toEqual(['Reveal:234@2', 'Reveal:ffff@3']);
 });
 
 test('a DisputeFinalized event splits same-block reveal deduplication so pre- and post-finality ratios both arrive', () => {
