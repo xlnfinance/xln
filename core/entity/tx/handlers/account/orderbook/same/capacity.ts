@@ -1,4 +1,4 @@
-import type { AccountReplica } from '../../../../../../types/account';
+import type { AccountReplica, AccountTx } from '../../../../../../types/account';
 import {
   accountBaseOutCapacity,
   effectiveAccountOutCapacity,
@@ -34,7 +34,7 @@ type LegCheck = {
 
 const initSubcontractObligations = (
   account: AccountReplica,
-  queuedTxs: readonly import('../../../../../../types/account').AccountTx[],
+  queuedTxs: readonly AccountTx[],
   tokenId: number,
   payerIsLeft: boolean,
 ): SameAccountSubcontractObligations => {
@@ -51,12 +51,14 @@ const initSubcontractObligations = (
     if (tx.type === 'swap_resolve') {
       if (tx.data.wantAmount <= 0n) continue;
       const resting = account.state.swapOffers?.get(tx.data.offerId);
-      if (!resting || resting.makerIsLeft === payerIsLeft || resting.wantTokenId !== tokenId) continue;
-      const prev = offerObligations.get(tx.data.offerId) ?? 0n;
-      const next = postResolveOfferObligation(resting, tx.data.giveAmount, tx.data.wantAmount, tx.data.cancelRemainder);
-      offerObligations.set(tx.data.offerId, next);
-      offersTotal += next - prev;
-      continue;
+      if (resting && resting.makerIsLeft !== payerIsLeft && resting.wantTokenId === tokenId) {
+        const prev = offerObligations.get(tx.data.offerId) ?? 0n;
+        const next = postResolveOfferObligation(resting, tx.data.giveAmount, tx.data.wantAmount, tx.data.cancelRemainder);
+        offerObligations.set(tx.data.offerId, next);
+        offersTotal += next - prev;
+        continue;
+      }
+      if (resting) continue;
     }
     const debit = outboundDebit(tx);
     if (debit && debit !== 'all' && debit.tokenId === tokenId && (debit.payerIsLeft ?? iAmLeft) === payerIsLeft) {
@@ -66,7 +68,11 @@ const initSubcontractObligations = (
   return { nonOfferQueued, offerObligations, offersTotal };
 };
 
-const syncPassQueuedDebits = (pass: SameOrderbookPass, ensureBaseQueued: (account: AccountReplica, accountId: string, tokenId: number, payerIsLeft: boolean) => bigint): void => {
+const syncPassQueuedDebits = (
+  pass: SameOrderbookPass,
+  ensureBaseQueued: (account: AccountReplica, accountId: string, tokenId: number, payerIsLeft: boolean) => bigint,
+  ensureSubObligations: (account: AccountReplica, accountId: string, tokenId: number, payerIsLeft: boolean) => SameAccountSubcontractObligations,
+): void => {
   for (; pass.nextDebitTx < pass.accountTxs.length; pass.nextDebitTx += 1) {
     const entry = pass.accountTxs[pass.nextDebitTx];
     if (!entry) continue;
@@ -79,8 +85,8 @@ const syncPassQueuedDebits = (pass: SameOrderbookPass, ensureBaseQueued: (accoun
     const key = `${accountId}:${queuedOffer.wantTokenId}:${payerIsLeft ? 'L' : 'R'}`;
     const queued = ensureBaseQueued(account, accountId, queuedOffer.wantTokenId, payerIsLeft);
     pass.queuedDebits.set(key, queued + tx.data.wantAmount);
-    const sub = pass.subcontractObligations.get(key);
-    if (!sub) continue;
+    if ((account.state.subcontracts?.size ?? 0) === 0) continue;
+    const sub = ensureSubObligations(account, accountId, queuedOffer.wantTokenId, payerIsLeft);
     const prev = sub.offerObligations.get(tx.data.offerId) ?? 0n;
     const next = postResolveOfferObligation(queuedOffer, tx.data.giveAmount, tx.data.wantAmount, tx.data.cancelRemainder);
     sub.offerObligations.set(tx.data.offerId, next);
@@ -225,7 +231,7 @@ export const sameMatchCapacity = (pass: SameOrderbookPass): NonNullable<ApplyCom
   };
 
   return (maker, takerOrderId, price, qty, reserve = true) => {
-    syncPassQueuedDebits(pass, ensureBaseQueued);
+    syncPassQueuedDebits(pass, ensureBaseQueued, ensureSubObligations);
     const makerLeg = evaluateLegCapacity(pass, scratch, ensureBaseQueued, ensureSubObligations, maker.orderId, price, qty, reserve);
     if (!legFits(makerLeg)) return 'cancel-maker';
     const takerLeg = evaluateLegCapacity(pass, scratch, ensureBaseQueued, ensureSubObligations, takerOrderId, price, qty, reserve, makerLeg);

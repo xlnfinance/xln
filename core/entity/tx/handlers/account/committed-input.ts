@@ -466,7 +466,6 @@ const logCommittedSwapEffects = (effects: CommittedAccountEffects): void => {
 
 const applyRefusedAccountIntentFollowups = (
   state: EntityState,
-  account: AccountReplica,
   counterpartyId: string,
   result: Omit<HandleAccountInputApplied, 'ok'>,
   effects: CommittedAccountEffects,
@@ -536,7 +535,7 @@ export const applyCommittedAccountInput = async (
   });
   queueInitialHubPolicies(context, committedInboundGenesis);
   applyCommittedHtlcFollowups(context, accountOutputs.directPaymentForwards);
-  applyRefusedAccountIntentFollowups(state, account, counterpartyId, result, effects);
+  applyRefusedAccountIntentFollowups(state, counterpartyId, result, effects);
   scheduleCommittedAccountWork(state, counterpartyId);
   context.checkpointProfile('committedFollowups');
   logCommittedSwapEffects(effects);
