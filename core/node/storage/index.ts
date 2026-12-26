@@ -84,7 +84,12 @@ import {
 } from './wal/outbox-payload';
 import { prepareEntityContextPayloadRows } from './wal/entity-context-payload';
 import { countOp, OP_COUNTERS_ENABLED } from '../../support/performance/op-counters';
-import { clearRuntimeMachineGraphCache, prepareRuntimeMachineGraphWrite } from './wal/runtime-machine-graph';
+import {
+  clearRuntimeMachineGraphCache,
+  getLastWrittenFrame,
+  prepareRuntimeMachineGraphWrite,
+  rememberLastWrittenFrame,
+} from './wal/runtime-machine-graph';
 import { preparePathKeyedAuxiliaryRows, type AuxiliaryTreeOwner } from './schema/nodes/path-keyed-auxiliary-nodes';
 import { appendRuntimeActivityViewFrame } from './history/runtime-activity-view';
 export { resolveStorageRuntimeConfig } from './database/config';
@@ -795,14 +800,7 @@ type PreparedStorageFrameSave = Exclude<
 const FRAME_ENCODE_SUBSTAGE_PROFILE =
   typeof process !== 'undefined' && process.env?.['XLN_STORAGE_FRAME_ENCODE_PROFILE'] === '1';
 
-// The frame this process just wrote is the parent of the next one. Its hash and
-// outbox index are remembered per WAL db: decoding a multi-megabyte Hub frame
-// costs ~27 ms, and the index would otherwise be walked back on every frame.
-// Explicit cleanup on WAL DB close via clearRuntimeDbWriteCache (A06-04).
-const lastWrittenFrame = new Map<RuntimeDbLike, { height: number; hash: string; outputIndex: RuntimeOutputIndex }>();
-
 export const clearRuntimeDbWriteCache = (db: RuntimeDbLike): void => {
-  lastWrittenFrame.delete(db);
   clearRuntimeMachineGraphCache(db);
 };
 
@@ -811,7 +809,7 @@ const resolveParentOutputIndex = async (
   height: number,
   prevFrameHash: string,
 ): Promise<RuntimeOutputIndex | null> => {
-  const remembered = lastWrittenFrame.get(walDb);
+  const remembered = getLastWrittenFrame(walDb);
   return remembered?.hash === prevFrameHash && remembered.height === height - 1
     ? remembered.outputIndex
     : readRuntimeOutputIndex(walDb, height - 1);
@@ -843,7 +841,7 @@ const resolveStorageAppendPosition = async (
       `${options.env.state.height} after persisted head ${head.latestHeight}`,
     );
   }
-  const remembered = lastWrittenFrame.get(walDb);
+  const remembered = getLastWrittenFrame(walDb);
   if (remembered && remembered.height === head.latestHeight && head.latestHeight > 0) {
     return { prevFrameHash: remembered.hash };
   }
@@ -1479,7 +1477,7 @@ const commitStorageFrame = async (
     clearRuntimeDbWriteCache(walDb);
     throw error;
   }
-  lastWrittenFrame.set(walDb, {
+  rememberLastWrittenFrame(walDb, {
     height: options.env.state.height,
     hash: frame.frameHash,
     outputIndex: frame.outputIndex,

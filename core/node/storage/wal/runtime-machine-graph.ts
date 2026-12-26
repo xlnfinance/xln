@@ -46,6 +46,7 @@ import type {
   RuntimeDbLike,
   RuntimeMachineGraphRoot,
 } from '../types';
+import type { RuntimeOutputIndex } from './outbox-payload';
 import { validateDurableRuntimeMachineSnapshot, type DurableRuntimeMachineSnapshot } from './runtime-machine-schema';
 
 /** Rows are bounded on disk; one logical row may not exceed a whole frame. */
@@ -78,14 +79,35 @@ export type RuntimeMachineGraphWrite = Readonly<{
   commitCache?: () => void;
 }>;
 
-// Explicit cleanup on WAL DB close via clearRuntimeMachineGraphCache (A06-04).
+// Explicit cleanup on WAL DB close or in-place base replacement via clearRuntimeMachineGraphCache (A06-04).
 const lastWrittenMachineGraph = new Map<
   RuntimeDbLike,
   Readonly<{ rootHash: string; rowsByKey: Map<string, Buffer> }>
 >();
 
+// Remember the last persisted frame per WAL DB so append checks skip decoding a
+// multi-megabyte Hub frame (~27 ms). Owned here so in-place base replacements
+// (`clearRuntimeMachineGraphCache`) never leave a stale prevFrameHash behind.
+const lastWrittenFrame = new Map<
+  RuntimeDbLike,
+  Readonly<{ height: number; hash: string; outputIndex: RuntimeOutputIndex }>
+>();
+
+export const rememberLastWrittenFrame = (
+  db: RuntimeDbLike,
+  entry: Readonly<{ height: number; hash: string; outputIndex: RuntimeOutputIndex }>,
+): void => {
+  lastWrittenFrame.set(db, entry);
+};
+
+export const getLastWrittenFrame = (
+  db: RuntimeDbLike,
+): Readonly<{ height: number; hash: string; outputIndex: RuntimeOutputIndex }> | undefined =>
+  lastWrittenFrame.get(db);
+
 export const clearRuntimeMachineGraphCache = (db: RuntimeDbLike): void => {
   lastWrittenMachineGraph.delete(db);
+  lastWrittenFrame.delete(db);
 };
 
 const index = (value: unknown, code: string): number => {
