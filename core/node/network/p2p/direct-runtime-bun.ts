@@ -1,3 +1,4 @@
+import { resolveRequestClientIp } from '../../api/server/network/relay-direct';
 import { consumeToken, createTokenBucket, type TokenBucket } from '../../api/runtime-adapter/security/rate-limit';
 import { nowMicros, recordPerfUs } from '../../../support/diagnostics/perf-ring';
 import { createDirectAdmission } from './direct-admission';
@@ -1267,7 +1268,7 @@ export const createDirectRuntimeWsRoute = (options: DirectRuntimeWsOptions) => {
       if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket' || url.pathname !== context.routePath) {
         return { handled: false };
       }
-      const clientIp = serverRef.requestIP?.(request)?.address || '';
+      const clientIp = resolveRequestClientIp(request, serverRef.requestIP?.(request)?.address);
       if (options.hub && (
         context.sessions.size - context.sessionsByRuntime.size >= MAX_HELLOS ||
         context.sessionsByRuntime.size >= MAX_PEERS ||

@@ -115,6 +115,22 @@ export const createMarketCapController = (options: MarketCapControllerOptions): 
         );
         return { catalog, snapshots };
       }));
+      const rejectedHubs = settledHubData.flatMap((result, index) =>
+        result.status === 'rejected' ? [{ hubEntityId: hubEntityIds[index] ?? 'unknown', reason: result.reason }] : [],
+      );
+      for (const failure of rejectedHubs) {
+        console.warn('MARKET_CAP_HUB_DEGRADED', {
+          hubEntityId: failure.hubEntityId,
+          error: failure.reason instanceof Error ? failure.reason.message : String(failure.reason),
+        });
+      }
+      if (hubEntityIds.length > 0 && rejectedHubs.length === hubEntityIds.length) {
+        if (rejectedHubs.length === 1 && rejectedHubs[0]) throw rejectedHubs[0].reason;
+        throw new AggregateError(
+          rejectedHubs.map(item => (item.reason instanceof Error ? item.reason : new Error(String(item.reason)))),
+          'MARKET_CAP_ALL_HUBS_UNAVAILABLE',
+        );
+      }
       const hubData = settledHubData.flatMap(result => result.status === 'fulfilled' ? [result.value] : []);
       const snapshotsByMarket = new Map<string, MarketSnapshotPayload[]>();
       for (const snapshot of hubData.flatMap(entry => entry.snapshots)) {

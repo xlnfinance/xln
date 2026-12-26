@@ -134,8 +134,25 @@ export const sendSnapshot = async <WS extends MarketSocket>(
       return shared;
     }),
   );
-  // Degrade gracefully when one hub fails: keep serving healthy hubs' snapshots
-  // instead of tearing down the merged multi-hub orderbook subscription.
+  // Degrade gracefully when one hub fails (while logging degraded hubs per INV-N-06);
+  // if every subscribed hub rejects, fail loudly so callers report unavailability
+  // instead of a misleading `no_market`.
+  const rejected = settled.flatMap((result, index) =>
+    result.status === 'rejected' ? [{ hubEntityId: subscribedHubIds[index] ?? 'unknown', reason: result.reason }] : [],
+  );
+  for (const failure of rejected) {
+    console.warn('MARKET_SNAPSHOT_HUB_DEGRADED', {
+      hubEntityId: failure.hubEntityId,
+      error: failure.reason instanceof Error ? failure.reason.message : String(failure.reason),
+    });
+  }
+  if (subscribedHubIds.length > 0 && rejected.length === subscribedHubIds.length) {
+    if (rejected.length === 1 && rejected[0]) throw rejected[0].reason;
+    throw new AggregateError(
+      rejected.map(item => (item.reason instanceof Error ? item.reason : new Error(String(item.reason)))),
+      'MARKET_ALL_HUBS_UNAVAILABLE',
+    );
+  }
   const snapshots: MarketSnapshotPayload[] = settled.flatMap(result =>
     result.status === 'fulfilled' ? result.value : [],
   );

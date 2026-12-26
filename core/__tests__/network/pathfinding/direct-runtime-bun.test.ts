@@ -1318,4 +1318,44 @@ describe('direct runtime websocket route', () => {
       },
     });
   });
+
+  test('resolves client IP from X-Forwarded-For behind loopback proxy for per-IP pending-hello caps', () => {
+    const serverSeed = 'direct-route-proxy-ip-server';
+    const route = createDirectRuntimeWsRoute({
+      runtimeId: deriveSignerAddressSync(serverSeed, '1').toLowerCase(),
+      runtimeSeed: serverSeed,
+      hub: true,
+      onEntityInputs: () => undefined,
+    });
+    const upgradeFor = (forwardedFor: string) => {
+      const request = new Request('http://127.0.0.1/direct-runtime', {
+        headers: {
+          upgrade: 'websocket',
+          'x-forwarded-for': forwardedFor,
+        },
+      });
+      const fakeServer = {
+        requestIP: () => ({ address: '127.0.0.1' }),
+        upgrade: () => true,
+      };
+      return route.maybeUpgrade(request, fakeServer);
+    };
+    const socketsFromIpA = [];
+    for (let i = 0; i < 32; i += 1) {
+      const decision = upgradeFor('198.51.100.1');
+      expect(decision).toEqual({ handled: true });
+      const { ws } = makeFakeWs();
+      const wsWithData = { ...ws, data: { type: 'direct-runtime', clientIp: '198.51.100.1' } };
+      route.websocket.open(wsWithData);
+      socketsFromIpA.push(wsWithData);
+    }
+    const blocked = upgradeFor('198.51.100.1');
+    expect(blocked.handled).toBe(true);
+    expect(blocked.handled && blocked.response?.status).toBe(503);
+
+    const otherClient = upgradeFor('203.0.113.9');
+    expect(otherClient).toEqual({ handled: true });
+
+    for (const ws of socketsFromIpA) route.websocket.close(ws, 1000, 'test-cleanup');
+  });
 });
