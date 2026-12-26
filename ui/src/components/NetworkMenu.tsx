@@ -80,7 +80,7 @@ export function NetworkMenu({ wallet }: { wallet: WalletView }) {
   return (
     <div className="network">
       <Picker
-        label="Network"
+        label="Jurisdiction"
         className="network-button"
         testId="jurisdiction-banner"
         optionTestId="network-option"
@@ -95,12 +95,12 @@ export function NetworkMenu({ wallet }: { wallet: WalletView }) {
         disabled={opening !== ''}
         onChange={choose}
         onOpenChange={setOpen}
-        placeholder={current || 'Loading the network…'}
-        empty="Loading your networks…"
+        placeholder={current || 'Loading the Jurisdiction…'}
+        empty="Loading your Jurisdictions…"
         face={(
           <>
             {current ? <NetworkMark name={current} size={22} /> : null}
-            <span>{opening ? `Opening ${opening}…` : current || <Loading size="line" label="Loading the network…" />}</span>
+            <span>{opening ? `Opening ${opening}…` : current || <Loading size="line" label="Loading the Jurisdiction…" />}</span>
             {troubled ? <i className="late" /> : null}
           </>
         )}
@@ -108,8 +108,8 @@ export function NetworkMenu({ wallet }: { wallet: WalletView }) {
           <>
             <BrowserSafety demo={isDemoNetwork([network?.chainId])} />
             <details data-testid="jurisdiction-stack">
-              <summary>Network details</summary>
-              <p className="note">This network enforces the rules. Every network has its own xln contracts and its own people in charge of them.</p>
+              <summary>Jurisdiction details</summary>
+              <p className="note">This Jurisdiction enforces the rules. Every Jurisdiction has its own xln contracts and its own people in charge of them.</p>
               <dl>
                 <dt>Chain</dt><dd data-testid="jurisdiction-chain">{network?.chainId ?? 'Not loaded'}</dd>
                 <dt>Depository</dt><dd>{network?.depositoryAddress || 'Not loaded'}</dd>

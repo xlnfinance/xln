@@ -69,7 +69,7 @@ export function GasChoice({ price, pick, onPick, chainId, network, native, spons
   const now = price.tip === null ? 0n : (price.perUnit - price.tip) / 2n;
   return (
     <div className="gas" data-testid="gas-choice">
-      <h4>Network fee</h4>
+      <h4>Jurisdiction fee</h4>
       {price.tip === null ? null : (
         <>
           <div className="gas-speeds" role="group" aria-label="Speed">

@@ -217,7 +217,7 @@ export function StackManager() {
                 />
               </label>
               <label className="field">
-                Network name
+                Jurisdiction name
                 <input
                   className="input"
                   data-testid="stack-manager-name"

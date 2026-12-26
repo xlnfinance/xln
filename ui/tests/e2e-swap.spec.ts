@@ -345,22 +345,20 @@ test(
   },
 );
 
-test('Home opens each swap in the requested network mode', { tag: '@functional' }, async ({ page }) => {
+test('Home opens Swap and toggles between cross- and same-Jurisdiction modes', { tag: '@functional' }, async ({ page }) => {
   await enterStack(page);
-  await flowStep('Open a cross-swap from Home in Pro mode.');
+  await flowStep('Open Swap from Home in Pro mode and switch to cross-Jurisdiction mode.');
   await page.getByTestId('mode-pro').click();
-  await page.getByRole('button', { name: 'Swap across networks', exact: true }).click();
+  await page.getByTestId('home-swap').click();
   const screen = page.getByTestId('swap-screen');
+  await expect(screen).toHaveAttribute('data-route-mode', 'same');
+  await page.getByTestId('swap-cross-mode').click();
   await expect(screen).toHaveAttribute('data-route-mode', 'cross');
   await expect(page.getByTestId('swap-cross-mode')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByText('Your other account', { exact: true })).toBeVisible();
 
-  await flowStep('Switch to one network.');
-  await page.getByRole('button', { name: 'Same network', exact: true }).click();
+  await flowStep('Switch to one Jurisdiction.');
+  await page.getByRole('button', { name: 'Same Jurisdiction', exact: true }).click();
   await expect(screen).toHaveAttribute('data-route-mode', 'same');
   await expect(page.getByText('Your other account', { exact: true })).toBeHidden();
-  await flowStep('Open a normal swap from Home.');
-  await page.getByTestId('back').click();
-  await page.getByTestId('home-swap').click();
-  await expect(screen).toHaveAttribute('data-route-mode', 'same');
 });

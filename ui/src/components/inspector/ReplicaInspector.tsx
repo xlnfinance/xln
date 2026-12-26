@@ -116,16 +116,16 @@ export function ReplicaInspector() {
     <div className="stack" data-testid="pro-replica-inspector">
       <div className="card">
         <div className="sect" style={{ marginTop: 0 }}>
-          <h3 className="caps">Network and contracts</h3>
+          <h3 className="caps">Jurisdiction and contracts</h3>
           <span className="actions" style={{ marginTop: 0 }}>
             <Picker
               compact
-              label="Network"
+              label="Jurisdiction"
               testId="inspector-network"
               choices={jMachines.map(({ name }) => ({ id: name, mark: <NetworkMark name={name} size={28} />, name }))}
               value={activeJ?.name ?? null}
               onChange={setSelectedJ}
-              placeholder="No network"
+              placeholder="No Jurisdiction"
             />
             <button type="button" className="btn sm" disabled={busy || !activeJ} onClick={() => void inspectBytecode()}>
               {busy ? 'Reading…' : 'Check the size of the contracts'}

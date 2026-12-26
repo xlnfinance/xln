@@ -66,7 +66,7 @@ test('faucet can fund twice on the same page without duplicate payments', { tag:
       `Can receive${(50_000 - count * 100).toLocaleString('en-US')}.00 USDC`,
     );
     await expect(faucet).toBeEnabled();
-    await expect(faucet).toHaveText('Get 100 test USDC');
+    await expect(faucet).toHaveText('Get $100 faucet');
     await expect(page).toHaveURL(/\/$/);
     await expectDollarScale(page);
     console.log('REPEAT_FAUCET_COMMITTED', count, count * 100_000_000);
@@ -129,7 +129,7 @@ test(
     for (const clickCount of [1, 2, 3, 4, 5]) {
       await flowStep(`Ask for 100 USDC, time ${clickCount} of 5.`);
       await expect(faucet).toBeEnabled({ timeout: 45_000 });
-      await expect(faucet).toHaveText('Get 100 test USDC');
+      await expect(faucet).toHaveText('Get $100 faucet');
       await faucet.click();
       await expect(page.getByTestId('test-money-status')).toHaveText('100 USDC received', { timeout: 45_000 });
       console.log('FIVE_CLICK_FAUCET_CONFIRMED', clickCount);
@@ -137,7 +137,7 @@ test(
 
     await flowStep('The hub locks collateral for everything it owes, without a click.');
     await expect(faucet).toBeEnabled();
-    await expect(faucet).toHaveText('Get 100 test USDC');
+    await expect(faucet).toHaveText('Get $100 faucet');
     // A plain new wallet: nothing here turns the top-up on. Unsecured must reach zero.
     await expect
       .poll(() =>

@@ -33,7 +33,7 @@ export function EntitySwitcher({ name, status }: { name: string; status: ReactNo
 			nested: row.nested,
 			find: `${label} ${row.kind} ${jurisdiction}`,
 			title: `${entityId} · frame #${height.toLocaleString('en-US')}`,
-			group: { id: jurisdiction, name: jurisdiction || 'No network', mark: <NetworkMark name={jurisdiction} size={20} /> },
+			group: { id: jurisdiction, name: jurisdiction || 'No Jurisdiction', mark: <NetworkMark name={jurisdiction} size={20} /> },
 		});
 	}), [entities, activeEntityId]);
 	const active = entities.find(entity => entity.entityId === activeEntityId);

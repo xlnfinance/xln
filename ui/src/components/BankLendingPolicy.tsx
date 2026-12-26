@@ -117,7 +117,7 @@ export function BankLendingPolicy({ wallet }: { wallet: WalletView }) {
       <Picker label="Asset" testId="bank-token" choices={tokenChoices(account?.tokens.map(value => value.tokenId) ?? [], tokenCatalog)} value={tokenId}
         onChange={id => { setTokenId(id); setState(null); }} placeholder="Choose an account first" />
     </div>
-    <p className="note">{account ? `Network ${account.doc.state.domain.chainId} · ${account.doc.state.domain.depositoryAddress}` : 'Choose the account whose currency and network you want to set up.'}</p>
+    <p className="note">{account ? `Jurisdiction ${account.doc.state.domain.chainId} · ${account.doc.state.domain.depositoryAddress}` : 'Choose the account whose currency and Jurisdiction you want to set up.'}</p>
     <div className="mode-grid">{LENDING_TERMS.map(value => <button key={value.id} type="button" className={`mode-card${termId === value.id ? ' active' : ''}`} onClick={() => { setTermId(value.id); if (value.id === 'demand') setValidHours('8760'); }} data-testid={`bank-term-${value.id}`}>{value.label}</button>)}</div>
     <label className="field"><span className="field-label">{termId === 'demand' ? 'Savings interest per year · %' : 'Savings interest for the term · %'}</span><input className="input" value={saverRate} onChange={event => setSaverRate(event.target.value)} data-testid="bank-savings-rate" /></label>
     {termId !== 'demand' && <>
