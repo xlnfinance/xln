@@ -42,6 +42,7 @@ library DepositoryOps {
       id == 421614 ||     // Arbitrum Sepolia
       id == 11155420 ||   // Optimism Sepolia
       id == 84532 ||      // Base Sepolia
+      id == 42431 ||      // Tempo Testnet (Moderato)
       id == 3448148188 || // TRON Nile
       id == 2494104990    // TRON Shasta
     ) {
@@ -67,7 +68,17 @@ library DepositoryOps {
   uint256 private constant MAX_BATCH_TOTAL_OPS = 50;
   // Owner ruling: never hardcode a tiny fixed R2C cap; scale dynamically with
   // each jurisdiction's live block gas limit (~55k gas/pair worst-case cold).
+  // On TRON TVM, GASLIMIT returns 0; fall back to 256 pairs instead of bricking R2C.
   uint256 private constant R2C_GAS_PER_PAIR = 55_000;
+  uint256 private constant MAX_R2C_PAIRS_NO_GASLIMIT = 256;
+
+  /// @notice Maximum R2C pairs allowed in one batch for a given `block.gaslimit`.
+  /// @dev On TRON TVM, GASLIMIT returns 0; fall back to 256 pairs instead of bricking R2C.
+  function maxR2CPairs(uint256 blockGasLimit) public pure returns (uint256) {
+    return blockGasLimit == 0
+      ? MAX_R2C_PAIRS_NO_GASLIMIT
+      : blockGasLimit / R2C_GAS_PER_PAIR;
+  }
 
   /// @dev The TypeScript batch codec also reads this tuple from the public ABI.
   function assertBatch(Batch calldata batch) external view {
@@ -96,8 +107,7 @@ library DepositoryOps {
     for (uint256 i = 0; i < batch.reserveToCollateral.length; i++) {
       pairCountTotal += batch.reserveToCollateral[i].pairs.length;
     }
-    uint256 maxPairs = block.gaslimit / R2C_GAS_PER_PAIR;
-    if (pairCountTotal > maxPairs) revert E10();
+    if (pairCountTotal > maxR2CPairs(block.gaslimit)) revert E10();
   }
 
   function computeBatchHankoHash(

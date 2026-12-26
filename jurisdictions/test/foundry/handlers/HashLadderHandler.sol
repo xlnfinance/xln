@@ -331,7 +331,7 @@ contract HashLadderHandler is CommonBase, StdCheats, StdUtils {
         keptSlots++;
         if (afterRatio != beforeRatio) staleWrites++;
       }
-    } else if (slot.partialRatio == 0 && slot.fullRaisedAt == 0) {
+    } else if (ratio > slot.partialRatio && slot.fullRaisedAt == 0) {
       slot.partialRatio = ratio;
       slot.partialRaisedAt = vm.getBlockTimestamp();
       slot.partialRaisedInBlock = vm.getBlockNumber();

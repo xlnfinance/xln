@@ -415,10 +415,8 @@ contract GovernanceAuditRegressionsTest is XlnFixture {
 
   // ─────────── A12-06: foundationRegisterEntity bypasses delay floor ───────────
 
-  /// @notice Characterizes A12-06: `registerNumberedEntityWithDelay` enforces the
-  ///         10-day minimum `foundationDelay`, whereas `foundationRegisterEntity`
-  ///         accepts `controlDelay = 0` and `foundationDelay = 1`.
-  function test_A12_06_foundationRegisterEntityAcceptsZeroControlAndTinyFoundationDelay() public {
+  /// @notice Verifies A12-06 fix: every registration path enforces `foundationDelay == 0 || >= OPT_IN_FOUNDATION_DELAY`.
+  function test_A12_06_foundationRegisterEntityEnforcesFoundationDelayFloor() public {
     bytes memory board = _singleBoard(boardSigner);
     vm.expectRevert(EntityRegistry.InvalidFoundationDelay.selector);
     ep.registerNumberedEntityWithDelay(board, 1);
@@ -431,10 +429,19 @@ contract GovernanceAuditRegressionsTest is XlnFixture {
       keccak256(abi.encode(keccak256(board), weakArticles)),
       nonce
     );
-    uint256 entityNum = ep.foundationRegisterEntity(board, weakArticles, _signHanko(fId, FOUNDATION_PK, digest), nonce);
+    vm.expectRevert(EntityRegistry.InvalidFoundationDelay.selector);
+    ep.foundationRegisterEntity(board, weakArticles, _signHanko(fId, FOUNDATION_PK, digest), nonce);
+
+    uint256 optInDelay = ep.OPT_IN_FOUNDATION_DELAY();
+    EntityArticles memory validArticles = EntityArticles(0, 0, uint32(optInDelay));
+    bytes32 validDigest = ep.computeFoundationActionHash(
+      ep.FOUNDATION_REGISTER_ENTITY(),
+      keccak256(abi.encode(keccak256(board), validArticles)),
+      nonce
+    );
+    uint256 entityNum = ep.foundationRegisterEntity(board, validArticles, _signHanko(fId, FOUNDATION_PK, validDigest), nonce);
     (,,,,,,, EntityArticles memory stored,,) = ep.entities(bytes32(entityNum));
-    assertEq(stored.controlDelay, 0);
-    assertEq(stored.foundationDelay, 1);
+    assertEq(stored.foundationDelay, uint32(optInDelay));
   }
 
   function _queueBatchFee(uint16 tokenId, uint88 amount) private returns (uint48 effectiveAt) {

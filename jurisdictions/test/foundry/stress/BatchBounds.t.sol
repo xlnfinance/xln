@@ -5,6 +5,7 @@ import {console} from "forge-std/Test.sol";
 import {XlnFixture} from "../helpers/XlnFixture.sol";
 import {XlnHanko} from "../helpers/XlnHanko.sol";
 import {ClauseEvaluator} from "../../../solidity/ClauseEvaluator.sol";
+import {DepositoryOps} from "../../../solidity/DepositoryOps.sol";
 import "../../../solidity/Types.sol";
 
 /// @notice Task item 5: does every MAX_BATCH_* cap actually bound *gas*, or only
@@ -397,5 +398,12 @@ contract BatchBoundsTest is XlnFixture {
     console.log("max-shape encoded batch bytes:", size);
     console.log("EIP-7623 floor cost (40/byte):", size * 40);
     assertLt(size, 256 * 1024, "max-shape batch already exceeds MAX_ENCODED_BATCH_BYTES");
+  }
+
+  /// @notice TRON TVM returns block.gaslimit == 0; verify R2C falls back to 256 pairs instead of reverting all deposits.
+  function test_maxR2CPairsZeroGasLimitFallback() public pure {
+    assertEq(DepositoryOps.maxR2CPairs(0), 256);
+    assertEq(DepositoryOps.maxR2CPairs(30_000_000), 545);
+    assertEq(DepositoryOps.maxR2CPairs(300_000_000), 5_454);
   }
 }

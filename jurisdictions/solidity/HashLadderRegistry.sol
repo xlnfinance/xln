@@ -7,9 +7,10 @@ import "./HashLadder.sol";
 /// @dev One storage word (208/256 bits). Partial and full (`0xFFFF`) reveals
 ///      track independent timestamps and blocks so:
 ///      1. A late `0xFFFF` raise never voids a timely partial reveal on Source.
-///      2. Partial is strictly single-shot (`partialRatio == 0 && fullRaisedAt == 0`):
-///         allowing a second partial ratio on the 4-nibble ladder would let anyone
-///         recombine digits across two reveals (e.g. `0x0FFF + 0x1000 -> 0x1FFF`).
+///      2. Partial ratio rises monotonically (`witness.fillRatio > slot.partialRatio`)
+///         so nobody can grief or steal a swap by front-running a hashed-down lower digit
+///         (e.g. `0x0001`). Recombining digits across two partial reveals requires the
+///         hub itself to have disclosed both witnesses.
 ///      3. `fullSecret` is independent of the 4 nibble chains, so partial -> 0xFFFF
 ///         cannot forge any intermediate ratio.
 struct HashLadderSlot {
@@ -56,9 +57,9 @@ library HashLadderRegistry {
       if (!HashLadder.verifyPartial(registration.partialRoot, witness.fillRatio, witness.reveals)) {
         revert E9();
       }
-      // Single-shot partial: reject any second partial ratio (silent return keeps
-      // unrelated batch operations safe) so independent nibble chains can never be mixed.
-      if (slot.partialRatio != 0 || slot.fullRaisedAt != 0) return;
+      // Monotonic partial ratio: ignore equal or lower writes (silent return keeps
+      // unrelated batch operations safe) so a lower witness can never block a higher fill.
+      if (witness.fillRatio <= slot.partialRatio || slot.fullRaisedAt != 0) return;
       slot.partialRatio = witness.fillRatio;
       slot.partialRaisedAt = uint48(block.timestamp);
       slot.partialRaisedInBlock = uint48(block.number);

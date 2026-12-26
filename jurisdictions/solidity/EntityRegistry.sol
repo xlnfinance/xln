@@ -406,9 +406,6 @@ contract EntityRegistry is ERC1155 {
     bytes calldata encodedBoard,
     uint32 foundationDelay
   ) external returns (uint256 entityNumber) {
-    if (foundationDelay != 0 && foundationDelay < OPT_IN_FOUNDATION_DELAY) {
-      revert InvalidFoundationDelay();
-    }
     EntityArticles memory articles = _defaultArticles();
     articles.foundationDelay = foundationDelay;
     return _registerValidated(encodedBoard, articles);
@@ -818,6 +815,9 @@ contract EntityRegistry is ERC1155 {
     bytes32 boardHash,
     EntityArticles memory articles
   ) internal returns (uint256 entityNumber) {
+    if (articles.foundationDelay != 0 && articles.foundationDelay < OPT_IN_FOUNDATION_DELAY) {
+      revert InvalidFoundationDelay();
+    }
     entityNumber = nextNumber++;
     bytes32 entityId = bytes32(entityNumber);
 

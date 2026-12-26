@@ -533,15 +533,57 @@ describe('HashLadderRegistry (cross-j pull settlement authority)', function () {
     expect(await paidTo(dispute, dispute.right)).to.equal(0x0123n);
   });
 
-  it('ignores a second partial ratio (single-shot partial prevents 4-nibble recombination)', async function () {
+  it('a stranger cannot block a fill: a lower first write is replaced by the higher one', async function () {
     const dispute = await openPullDispute({ label: 'griefer-first', fillRatio: 0x0234 });
     await publish(dispute.depository, revealOf(dispute, 0x0123));
     await expect(publishInBatch(dispute, dispute.right, revealOf(dispute)))
-      .to.not.emit(dispute.depository, 'HashLadderRevealRegistered');
-    expect(await slotOf(dispute)).to.equal(0x0123n);
+      .to.emit(dispute.depository, 'HashLadderRevealRegistered');
+    expect(await slotOf(dispute)).to.equal(0x0234n);
     await minePastStarterPullTimeout(dispute.depository, dispute.acctKey, dispute.windowEnd);
     await finalizeDispute(dispute, dispute.right);
-    expect(await paidTo(dispute, dispute.right)).to.equal(0x0123n);
+    expect(await paidTo(dispute, dispute.right)).to.equal(0x0234n);
+  });
+
+  it('counterexample A: hub pre-writing 0x0001 on Target cannot steal a 0xFFFE cross-j swap', async function () {
+    const sourceStack = await deployFixture();
+    const targetStack = await deployFixture();
+    const source = await openPullDispute({ label: 'ce-a-hub-target', fillRatio: 0xfffe,
+      pullAmount: -65_535n, deployment: sourceStack, isSource: true });
+    const target = await openPullDispute({ label: 'ce-a-hub-target', fillRatio: 0xfffe,
+      pullAmount: 65_535n, deployment: targetStack, isSource: false });
+    // Hub pre-writes 0x0001 on Target, then reveals 0xFFFE on Source.
+    await publish(target.depository, revealOf(target, 0x0001));
+    await publishInBatch(source, source.right, revealOf(source, 0xfffe));
+    // User carries 0xFFFE witness to Target; slot must rise from 0x0001 to 0xFFFE.
+    await expect(publish(target.depository, revealOf(target, 0xfffe)))
+      .to.emit(target.depository, 'HashLadderRevealRegistered');
+    expect(await slotOf(target)).to.equal(0xfffen);
+    await minePastStarterPullTimeout(target.depository, target.acctKey, target.windowEnd);
+    await finalizeDispute(source, source.right);
+    await finalizeDispute(target, target.right);
+    expect(await paidTo(source, source.right)).to.equal(0xfffen);
+    expect(await paidTo(target, target.left)).to.equal(0xfffen);
+  });
+
+  it('counterexample B: front-running Source with hashed-down 0x0001 cannot rob the hub of 0x0234', async function () {
+    const sourceStack = await deployFixture();
+    const targetStack = await deployFixture();
+    const source = await openPullDispute({ label: 'ce-b-user-source', fillRatio: 0x0234,
+      pullAmount: -65_535n, deployment: sourceStack, isSource: true });
+    const target = await openPullDispute({ label: 'ce-b-user-source', fillRatio: 0x0234,
+      pullAmount: 65_535n, deployment: targetStack, isSource: false });
+    // Attacker/user derives 0x0001 from 0x0234 and front-runs Source; reveals 0x0234 on Target.
+    await publish(source.depository, revealOf(source, 0x0001));
+    await publish(target.depository, revealOf(target, 0x0234));
+    // Hub raises Source to 0x0234 inside windowEnd.
+    await expect(publishInBatch(source, source.right, revealOf(source, 0x0234)))
+      .to.emit(source.depository, 'HashLadderRevealRegistered');
+    expect(await slotOf(source)).to.equal(0x0234n);
+    await minePastStarterPullTimeout(target.depository, target.acctKey, target.windowEnd);
+    await finalizeDispute(source, source.right);
+    await finalizeDispute(target, target.right);
+    expect(await paidTo(source, source.right)).to.equal(0x0234n);
+    expect(await paidTo(target, target.left)).to.equal(0x0234n);
   });
 
   it('evidence for another ladder settles nothing', async function () {
