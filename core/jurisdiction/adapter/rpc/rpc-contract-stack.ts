@@ -342,6 +342,7 @@ export const createRpcContractStack = async (
   provider: ethers.JsonRpcProvider,
   signer: Signer,
   chainIo: RpcChainIo,
+  options?: { onInitialLatestHeader?: (raw: unknown) => void },
 ): Promise<RpcContractStack> => {
   const addresses = readRpcReplicaAddresses(config);
   const state: RpcContractStackState = {
@@ -349,7 +350,7 @@ export const createRpcContractStack = async (
     bindingVerified: false,
     entityRegistryDeploymentBlock: Number(config.fromReplica?.entityRegistryDeploymentBlock ?? 0),
   };
-  await attachRpcReplicaContracts(config, provider, signer, addresses, state);
+  await attachRpcReplicaContracts(config, provider, signer, addresses, state, options);
   const verifyBinding = async (context: string): Promise<void> => {
     state.bindingVerified = false;
     await assertDepositoryEntityRegistryBinding(
@@ -361,7 +362,7 @@ export const createRpcContractStack = async (
     state.bindingVerified = true;
   };
   if (state.deployed) {
-    await verifyBinding('rpc_from_replica');
+    if (!state.bindingVerified) await verifyBinding('rpc_from_replica');
     rpcLog.info('contracts.connected', { chainId: config.chainId, ...addresses });
   }
   const deploy = async (): Promise<void> => {

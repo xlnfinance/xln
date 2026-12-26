@@ -183,15 +183,20 @@ export type HashBoundHeaderRoots = {
   receiptsRoot: string;
 };
 
-/** Reads one header and returns its trie roots only if it hashes to blockHash. */
-export const readHashBoundHeaderRoots = async (
-  send: RpcSend,
+export type VerifiedLatestHeaderAnchor = {
+  blockNumber: number;
+  blockHash: string;
+  stateRoot: string;
+};
+
+/** Verifies an already-fetched RPC header object hashes to blockHash and returns its trie roots. */
+export const verifyHashBoundHeaderRoots = (
+  raw: unknown,
   blockNumber: number,
   blockHash: string,
   chainId?: number,
   options?: JurisdictionHeaderHashOptions,
-): Promise<HashBoundHeaderRoots> => {
-  const raw = await send('eth_getBlockByNumber', [ethers.toQuantity(blockNumber), false]);
+): HashBoundHeaderRoots => {
   if (!raw || typeof raw !== 'object') throw new UnfitRpcAnswerError('STATE_ANCHOR_HEADER_BLOCK_MISSING', String(blockNumber));
   const header = raw as Record<string, unknown>;
   if (quantity(header['number'], 'number') !== quantity(ethers.toQuantity(blockNumber), 'number')) {
@@ -207,6 +212,39 @@ export const readHashBoundHeaderRoots = async (
     transactionsRoot: hash32(header['transactionsRoot'], 'transactionsRoot'),
     receiptsRoot: hash32(header['receiptsRoot'], 'receiptsRoot'),
   };
+};
+
+/** Verifies a fetched latest header self-hash and extracts its block anchor and stateRoot in one pass. */
+export const verifyLatestHeaderAnchor = (
+  raw: unknown,
+  chainId?: number,
+  options?: JurisdictionHeaderHashOptions,
+): VerifiedLatestHeaderAnchor => {
+  if (!raw || typeof raw !== 'object') throw new UnfitRpcAnswerError('STATE_ANCHOR_HEADER_BLOCK_MISSING', 'latest');
+  const header = raw as Record<string, unknown>;
+  const rawNumber = String(header['number'] ?? '').toLowerCase();
+  if (!/^0x(?:0|[1-9a-f][0-9a-f]*)$/.test(rawNumber)) {
+    raisePrefixedError('STATE_ANCHOR_HEADER', 'FIELD_INVALID', 'number');
+  }
+  const blockNumber = Number(BigInt(rawNumber));
+  if (!Number.isSafeInteger(blockNumber) || blockNumber < 0) {
+    raisePrefixedError('STATE_ANCHOR_HEADER', 'FIELD_INVALID', 'number');
+  }
+  const blockHash = hash32(header['hash'], 'hash');
+  const roots = verifyHashBoundHeaderRoots(header, blockNumber, blockHash, chainId, options);
+  return { blockNumber, blockHash, stateRoot: roots.stateRoot };
+};
+
+/** Reads one header and returns its trie roots only if it hashes to blockHash. */
+export const readHashBoundHeaderRoots = async (
+  send: RpcSend,
+  blockNumber: number,
+  blockHash: string,
+  chainId?: number,
+  options?: JurisdictionHeaderHashOptions,
+): Promise<HashBoundHeaderRoots> => {
+  const raw = await send('eth_getBlockByNumber', [ethers.toQuantity(blockNumber), false]);
+  return verifyHashBoundHeaderRoots(raw, blockNumber, blockHash, chainId, options);
 };
 
 /** Reads one header and returns its stateRoot only if it hashes to blockHash. */

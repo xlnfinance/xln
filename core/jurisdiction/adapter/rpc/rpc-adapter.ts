@@ -15,7 +15,8 @@ import { readAndAssertRpcChainId } from './rpc-network';
 import {
   isTransientRpcUnavailableError,
 } from '../rpc-public';
-import { createRpcReadMethods } from './rpc-reads';
+import { createRpcReadMethods, type AuthenticatedTokenBlock } from './rpc-reads';
+import { verifyLatestHeaderAnchor } from './state-anchor/rpc-header-hash';
 import { createRpcReceiptReaders } from './rpc-receipts';
 import { createRpcSubmitTx } from './write/rpc-submission';
 import { createRpcTransactionSequencer } from './write/rpc-transaction-sequencer';
@@ -26,12 +27,47 @@ import { createRpcWriteMethods } from './write/rpc-write-methods';
 import { prepareDurableTransaction } from './write/prepared/durable-transaction';
 import { replacementBumpBps } from './write/prepared/stuck-wire';
 
+type InitialLatestHeaderSlot = {
+  take(): unknown | undefined;
+  set(raw: unknown): void;
+};
+
+const createInitialLatestHeaderSlot = (): InitialLatestHeaderSlot => {
+  let has = false;
+  let value: unknown;
+  return {
+    set(raw: unknown) {
+      has = true;
+      value = raw;
+    },
+    take() {
+      if (!has) return undefined;
+      has = false;
+      const current = value;
+      value = undefined;
+      return current;
+    },
+  };
+};
+
 const createAuthenticatedTokenBlockReader = (
+  config: JAdapterConfig,
+  provider: ethers.JsonRpcProvider,
   chainIo: ReturnType<typeof createRpcChainIo>,
   getDeploymentBlock: () => number,
-) => async (): Promise<{ blockNumber: number; blockHash: string }> => {
-  const safeBlock = await chainIo.readSafeBlockNumber();
+  initialHeader: InitialLatestHeaderSlot,
+) => async (): Promise<AuthenticatedTokenBlock> => {
   const deploymentBlock = getDeploymentBlock();
+  if (config.mode !== 'tron') {
+    const cached = initialHeader.take();
+    const rawHeader = cached ?? await provider.send('eth_getBlockByNumber', ['latest', false]);
+    const anchor = verifyLatestHeaderAnchor(rawHeader, config.chainId);
+    if (deploymentBlock > 0 && anchor.blockNumber < deploymentBlock) {
+      throw new Error(`TOKEN_REGISTRY_CHAIN_BEHIND_DEPLOYMENT:${anchor.blockNumber}:${deploymentBlock}`);
+    }
+    return anchor;
+  }
+  const safeBlock = await chainIo.readSafeBlockNumber();
   let targetBlock = safeBlock;
   if (deploymentBlock > 0 && targetBlock < deploymentBlock) {
     const currentBlock = await chainIo.readCurrentBlockNumber();
@@ -50,11 +86,14 @@ const createAuthenticatedTokenReadOptions = (
   provider: ethers.JsonRpcProvider,
   chainIo: ReturnType<typeof createRpcChainIo>,
   getDeploymentBlock: () => number,
+  initialHeader: InitialLatestHeaderSlot,
 ) => (config.mode === 'tron'
   ? {}
   : {
       sendRpc: (method: string, params: unknown[]) => provider.send(method, params),
-      readAuthenticatedTokenBlock: createAuthenticatedTokenBlockReader(chainIo, getDeploymentBlock),
+      readAuthenticatedTokenBlock: createAuthenticatedTokenBlockReader(
+        config, provider, chainIo, getDeploymentBlock, initialHeader,
+      ),
     });
 
 const createRpcPreparedTransactionMethods = (
@@ -87,18 +126,20 @@ const connectRpcContractStack = async (
   provider: ethers.JsonRpcProvider,
   signer: Signer,
   chainIo: ReturnType<typeof createRpcChainIo>,
+  initialHeader: InitialLatestHeaderSlot,
 ): Promise<{ rpcChainId: number; stack: Awaited<ReturnType<typeof createRpcContractStack>> }> => {
+  const stackOptions = { onInitialLatestHeader: (raw: unknown) => initialHeader.set(raw) };
   if (config.fromReplica) {
     const [chainIdResult, stackResult] = await Promise.allSettled([
       readAndAssertRpcChainId(provider, config.chainId),
-      createRpcContractStack(config, provider, signer, chainIo),
+      createRpcContractStack(config, provider, signer, chainIo, stackOptions),
     ]);
     if (chainIdResult.status === 'rejected') throw chainIdResult.reason;
     if (stackResult.status === 'rejected') throw stackResult.reason;
     return { rpcChainId: chainIdResult.value, stack: stackResult.value };
   }
   const rpcChainId = await readAndAssertRpcChainId(provider, config.chainId);
-  const stack = await createRpcContractStack(config, provider, signer, chainIo);
+  const stack = await createRpcContractStack(config, provider, signer, chainIo, stackOptions);
   return { rpcChainId, stack };
 };
 
@@ -115,7 +156,8 @@ export async function createRpcAdapter(
   };
   trace('provider.eth_chainId:start');
   const chainIo = createRpcChainIo(config, provider, signer);
-  const { rpcChainId, stack } = await connectRpcContractStack(config, provider, signer, chainIo);
+  const initialHeader = createInitialLatestHeaderSlot();
+  const { rpcChainId, stack } = await connectRpcContractStack(config, provider, signer, chainIo, initialHeader);
   trace('provider.eth_chainId:done', { rpcChainId, configChainId: Number(config.chainId) });
   const sequencer = createRpcTransactionSequencer({
     provider,
@@ -178,7 +220,7 @@ export async function createRpcAdapter(
     ...(config.rpcUrl ? { rpcUrl: config.rpcUrl } : {}),
     get depository() { return stack.depository; },
     get entityRegistry() { return stack.entityRegistry; },
-    ...createAuthenticatedTokenReadOptions(config, provider, chainIo, () => stack.entityRegistryDeploymentBlock),
+    ...createAuthenticatedTokenReadOptions(config, provider, chainIo, () => stack.entityRegistryDeploymentBlock, initialHeader),
     ...receipts,
   });
   const walletWrites = createRpcWalletWriteMethods({

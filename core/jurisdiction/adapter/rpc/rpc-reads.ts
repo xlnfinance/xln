@@ -11,7 +11,13 @@ import { readNativeTronWalletSnapshot } from './wallet/tron-wallet-snapshot';
 import { buildNonFungibleTokenInfo } from '../registry/token-metadata';
 import { readDepositoryAnchorBase } from './state-anchor/rpc-depository-base';
 import { readVerifiedGetProof } from './state-anchor/rpc-state-proof';
-import { depositoryTokenEntrySlot } from './state-anchor/rpc-storage-slots';
+import { depositoryTokenCountSlot, depositoryTokenEntrySlot } from './state-anchor/rpc-storage-slots';
+
+export type AuthenticatedTokenBlock = {
+  blockNumber: number;
+  blockHash: string;
+  stateRoot?: string;
+};
 
 type ReadMethods = Omit<
   Pick<
@@ -45,7 +51,7 @@ type RpcReadDeps = {
   hasProcessedBatch: ReadMethods['hasProcessedBatch'];
   readEntityRegistryActionReceipt(entityId: string, actionNonce: bigint): Promise<JEvent | null>;
   sendRpc?: (method: string, params: unknown[]) => Promise<unknown>;
-  readAuthenticatedTokenBlock?: () => Promise<{ blockNumber: number; blockHash: string }>;
+  readAuthenticatedTokenBlock?: () => Promise<AuthenticatedTokenBlock>;
 };
 
 class TokenRegistryReadError extends Error {
@@ -171,8 +177,58 @@ const readTokenRegistryEntry = async (deps: RpcReadDeps, tokenId: number): Promi
 };
 
 const TOKEN_PROOF_CHUNK_IDS = 80;
+const INITIAL_TOKEN_PROOF_HINT_IDS = 16;
 const ADDRESS_MASK = (1n << 160n) - 1n;
 const EMPTY_CODE_HASH = ethers.keccak256('0x').toLowerCase();
+
+const tokenEntrySlots = (tokenIds: readonly number[]): bigint[] =>
+  tokenIds.flatMap(tokenId => {
+    const id = BigInt(tokenId);
+    return [depositoryTokenEntrySlot(id, 0n), depositoryTokenEntrySlot(id, 1n), depositoryTokenEntrySlot(id, 2n)];
+  });
+
+const readInitialTokenAnchorAndEntries = async (
+  deps: RpcReadDeps,
+  block: AuthenticatedTokenBlock,
+  depositoryAddress: string,
+) => {
+  const sendRpc = deps.sendRpc;
+  if (!sendRpc) throw new TokenRegistryReadError('TOKEN_REGISTRY_PROOF_DEPS_MISSING');
+  const fail = (code: string, detail?: string): never => {
+    throw new TokenRegistryReadError(`TOKEN_REGISTRY_PROOF_${code}${detail ? `:${detail}` : ''}`);
+  };
+  const address = ethers.getAddress(String(depositoryAddress ?? ''));
+  const stateRoot = block.stateRoot;
+  if (!stateRoot) {
+    const base = await readDepositoryAnchorBase({
+      send: sendRpc,
+      chainId: deps.config.chainId,
+      depositoryAddress: address,
+      blockNumber: block.blockNumber,
+      authenticatedBlockHash: block.blockHash,
+      fail,
+    });
+    return { base, provenEntries: new Map<number, { contractAddress: string; externalTokenId: bigint; tokenType: bigint }>(), nextStartId: 1 };
+  }
+  const countSlot = depositoryTokenCountSlot();
+  const hintIds = Array.from({ length: INITIAL_TOKEN_PROOF_HINT_IDS }, (_, index) => index + 1);
+  // Prove _tokens.length and the first 16 entries in one eth_getProof RTT.
+  const proven = await readVerifiedGetProof(sendRpc, stateRoot, address, [countSlot, ...tokenEntrySlots(hintIds)], block.blockNumber);
+  if (!proven.account || proven.account.codeHash.toLowerCase() === EMPTY_CODE_HASH) fail('CONTRACT_MISSING', address);
+  const tokenCount = proven.storage.get(countSlot) ?? fail('SLOT_MISSING', 'tokens');
+  if (tokenCount < 1n || tokenCount > BigInt(Number.MAX_SAFE_INTEGER)) fail('TOKEN_COUNT_INVALID', tokenCount.toString());
+  const expectedCount = Number(tokenCount) - 1;
+  const provenEntries = new Map<number, { contractAddress: string; externalTokenId: bigint; tokenType: bigint }>();
+  const covered = Math.min(expectedCount, INITIAL_TOKEN_PROOF_HINT_IDS);
+  for (let tokenId = 1; tokenId <= covered; tokenId += 1) {
+    provenEntries.set(tokenId, decodeProvenTokenEntry(tokenId, proven.storage));
+  }
+  return {
+    base: { address, blockNumber: block.blockNumber, authenticatedBlockHash: block.blockHash.toLowerCase(), stateRoot, tokenCount },
+    provenEntries,
+    nextStartId: covered + 1,
+  };
+};
 
 const decodeProvenTokenEntry = (
   tokenId: number,
@@ -204,18 +260,26 @@ const readAuthenticatedTokenRegistry = async (
   if (!sendRpc || !readBlock) {
     throw new TokenRegistryReadError('TOKEN_REGISTRY_PROOF_DEPS_MISSING');
   }
-  const { blockNumber, blockHash } = await readBlock();
+  const block = await readBlock();
+  const { blockNumber, blockHash } = block;
   const depositoryAddress = await deps.depository.getAddress();
-  const base = await readDepositoryAnchorBase({
-    send: sendRpc,
-    chainId: deps.config.chainId,
-    depositoryAddress,
-    blockNumber,
-    authenticatedBlockHash: blockHash,
-    fail: (code, detail) => {
-      throw new TokenRegistryReadError(`TOKEN_REGISTRY_PROOF_${code}${detail ? `:${detail}` : ''}`);
-    },
-  });
+  const canPrefetchInitial = cached === null;
+  const prefetched = canPrefetchInitial
+    ? await readInitialTokenAnchorAndEntries(deps, block, depositoryAddress)
+    : null;
+  const base = prefetched
+    ? prefetched.base
+    : await readDepositoryAnchorBase({
+        send: sendRpc,
+        chainId: deps.config.chainId,
+        depositoryAddress,
+        blockNumber,
+        authenticatedBlockHash: blockHash,
+        ...(block.stateRoot ? { verifiedStateRoot: block.stateRoot } : {}),
+        fail: (code, detail) => {
+          throw new TokenRegistryReadError(`TOKEN_REGISTRY_PROOF_${code}${detail ? `:${detail}` : ''}`);
+        },
+      });
   const length = Number(base.tokenCount);
   if (!Number.isSafeInteger(length) || length < 1) {
     throw new TokenRegistryReadError(`TOKEN_REGISTRY_LENGTH_INVALID:${String(length)}`);
@@ -228,13 +292,11 @@ const readAuthenticatedTokenRegistry = async (
   if (expectedCount <= current.length) return { blockNumber, blockHash, tokens: current };
   const startId = current.length + 1;
   const tokenIds = Array.from({ length: expectedCount - current.length }, (_, index) => startId + index);
-  const provenEntries = new Map<number, { contractAddress: string; externalTokenId: bigint; tokenType: bigint }>();
-  for (let start = 0; start < tokenIds.length; start += TOKEN_PROOF_CHUNK_IDS) {
-    const chunkIds = tokenIds.slice(start, start + TOKEN_PROOF_CHUNK_IDS);
-    const slots = chunkIds.flatMap(tokenId => {
-      const id = BigInt(tokenId);
-      return [depositoryTokenEntrySlot(id, 0n), depositoryTokenEntrySlot(id, 1n), depositoryTokenEntrySlot(id, 2n)];
-    });
+  const provenEntries = prefetched?.provenEntries ?? new Map<number, { contractAddress: string; externalTokenId: bigint; tokenType: bigint }>();
+  const missingIds = prefetched ? tokenIds.filter(id => id >= prefetched.nextStartId) : tokenIds;
+  for (let start = 0; start < missingIds.length; start += TOKEN_PROOF_CHUNK_IDS) {
+    const chunkIds = missingIds.slice(start, start + TOKEN_PROOF_CHUNK_IDS);
+    const slots = tokenEntrySlots(chunkIds);
     const proven = await readVerifiedGetProof(sendRpc, base.stateRoot, base.address, slots, blockNumber);
     if (!proven.account || proven.account.codeHash.toLowerCase() === EMPTY_CODE_HASH) {
       throw new TokenRegistryReadError(`TOKEN_REGISTRY_PROOF_CONTRACT_MISSING:${base.address}`);

@@ -29,12 +29,14 @@ export const readDepositoryAnchorBase = async (input: {
   depositoryAddress: string;
   blockNumber: number;
   authenticatedBlockHash: string;
+  verifiedStateRoot?: string | undefined;
   fail: Fail;
 }): Promise<DepositoryAnchorBase> => {
   const { send, blockNumber, fail } = input;
   if (!Number.isSafeInteger(blockNumber) || blockNumber < 0) fail('BLOCK_INVALID', String(blockNumber));
   const address = ethers.getAddress(String(input.depositoryAddress ?? ''));
-  const stateRoot = await readHashBoundStateRoot(send, blockNumber, input.authenticatedBlockHash, input.chainId);
+  const stateRoot = input.verifiedStateRoot
+    ?? await readHashBoundStateRoot(send, blockNumber, input.authenticatedBlockHash, input.chainId);
   const slot = depositoryTokenCountSlot();
   const proven = await readVerifiedGetProof(send, stateRoot, address, [slot], blockNumber);
   // A code-less account proves every slot zero; that is a wrong address.

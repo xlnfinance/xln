@@ -9,6 +9,7 @@ import type { RpcContractStackState } from './rpc-contract-stack';
 import { rpcLog } from '../rpc-public';
 import { firstAddress } from '../rpc-utils';
 import type { JAdapterAddresses, JAdapterConfig } from '../types';
+import { assertDepositoryEntityRegistryBinding } from '../operations/stack-binding';
 import { parseReceiptQuantity } from '../../machine/receipt-codec';
 
 export const readRpcReplicaAddresses = (config: JAdapterConfig): JAdapterAddresses => {
@@ -67,12 +68,23 @@ const assertEntityRegistryDeploymentOrigin = async (
   throw new Error(`RPC_ENTITY_REGISTRY_DEPLOYMENT_RECEIPT_MISSING:${deploymentBlock}`);
 };
 
+type AttachmentOptions = Readonly<{
+  onInitialLatestHeader?: (raw: unknown) => void;
+}>;
+
+const settleOutcome = <T>(promise: Promise<T>) =>
+  promise.then(
+    value => ({ ok: true as const, value }),
+    error => ({ ok: false as const, error }),
+  );
+
 export const attachRpcReplicaContracts = async (
   config: JAdapterConfig,
   provider: ethers.JsonRpcProvider,
   signer: Signer,
   addresses: JAdapterAddresses,
   state: RpcContractStackState,
+  options?: AttachmentOptions,
 ): Promise<void> => {
   if (!config.fromReplica) return;
   if (!Number.isSafeInteger(state.entityRegistryDeploymentBlock) || state.entityRegistryDeploymentBlock < 1) {
@@ -85,21 +97,34 @@ export const attachRpcReplicaContracts = async (
     throw new Error(`fromReplica: Missing required addresses (${missing.join(', ')})`);
   }
   rpcLog.info('contracts.connect_from_replica.start', { chainId: config.chainId, ...addresses });
-  const [codes, originResult] = await Promise.all([
+  // Contract instantiation is pure local JS. Overlap binding verification and
+  // the initial EVM latest-header fetch with code/origin checks in Wave 1.
+  const account = Court__factory.connect(addresses.account, signer);
+  const depository = Depository__factory.connect(addresses.depository, signer);
+  const entityRegistry = EntityRegistry__factory.connect(addresses.entityRegistry, signer);
+  const clauseEvaluator = ClauseEvaluator__factory.connect(addresses.clauseEvaluator, signer);
+  const wantLatestHeader = config.mode !== 'tron' && Boolean(options?.onInitialLatestHeader);
+  const [codes, originResult, bindingResult, latestHeaderResult] = await Promise.all([
     Promise.all([
       provider.getCode(addresses.account),
       provider.getCode(addresses.depository),
       provider.getCode(addresses.entityRegistry),
       provider.getCode(addresses.clauseEvaluator),
     ]),
-    assertEntityRegistryDeploymentOrigin(
+    settleOutcome(assertEntityRegistryDeploymentOrigin(
       provider,
       addresses.entityRegistry,
       state.entityRegistryDeploymentBlock,
-    ).then(
-      () => ({ ok: true as const }),
-      error => ({ ok: false as const, error }),
-    ),
+    )),
+    settleOutcome(assertDepositoryEntityRegistryBinding(
+      'rpc_from_replica',
+      depository,
+      addresses.entityRegistry,
+      entityRegistry,
+    )),
+    wantLatestHeader
+      ? settleOutcome(provider.send('eth_getBlockByNumber', ['latest', false]))
+      : Promise.resolve(null),
   ]);
   if (codes.some(code => code === '0x')) {
     throw new Error(
@@ -110,13 +135,16 @@ export const attachRpcReplicaContracts = async (
     );
   }
   if (!originResult.ok) throw originResult.error;
-  state.account = Court__factory.connect(addresses.account, signer);
-  state.depository = Depository__factory.connect(addresses.depository, signer);
-  state.entityRegistry = EntityRegistry__factory.connect(addresses.entityRegistry, signer);
-  state.clauseEvaluator = ClauseEvaluator__factory.connect(addresses.clauseEvaluator, signer);
+  if (!bindingResult.ok) throw bindingResult.error;
+  state.account = account;
+  state.depository = depository;
+  state.entityRegistry = entityRegistry;
+  state.clauseEvaluator = clauseEvaluator;
   addresses.account = await state.account.getAddress();
   addresses.depository = await state.depository.getAddress();
   addresses.entityRegistry = await state.entityRegistry.getAddress();
   addresses.clauseEvaluator = await state.clauseEvaluator.getAddress();
   state.deployed = true;
+  state.bindingVerified = true;
+  if (latestHeaderResult?.ok) options?.onInitialLatestHeader?.(latestHeaderResult.value);
 };
