@@ -101,8 +101,8 @@ Every state machine layer exposes the exact same five-part naming and structural
 
 ## 3. Jurisdiction Contracts (Solidity — EVM & Native TRON)
 
-### `INV-J-01` · EIP-170 Bytecode Size Ceiling `[ENFORCED]`
-- Every deployable contract (`EntityRegistry`, `EntityRegistryOps`, `Depository`, `DepositoryOps`, `Court`, `HankoVerifier`, `ClauseEvaluator`, `PostQuantumGuardian1271`, `XLNCGovernance`) and every Foundry supply harness MUST remain strictly `<= 24,576 B` runtime bytecode under production profile (`solc 0.8.37`, `optimizer_runs = 1`, `via_ir = true`, `evm_version = cancun`).
+### `INV-J-01` · EIP-170 Bytecode Size Ceiling (with 500 B Safety Margin) `[ENFORCED]`
+- Every deployable contract (`EntityRegistry`, `EntityRegistryOps`, `Depository`, `DepositoryOps`, `Court`, `HankoVerifier`, `ClauseEvaluator`, `PostQuantumGuardian1271`, `XLNCGovernance`) MUST stay strictly `<= 24,076 B` runtime bytecode (`EIP-170 24,576 B - MIN_RUNTIME_MARGIN 500 B`, enforced by `check-contract-artifact-immutables.ts`) under production profile (`solc 0.8.37`, `optimizer_runs = 1`, `via_ir = true`, `evm_version = cancun`). Every Foundry supply harness must stay `<= 24,576 B`.
 - `EntityRegistryOps` and `DepositoryOps` execute via `DELEGATECALL` and carry zero cyclic library links.
 
 ### `INV-J-02` · RCPAN Settlement Trichotomy & Wide Conservation `[ENFORCED]`

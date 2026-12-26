@@ -316,6 +316,18 @@ library EntityRegistryOps {
     if (board.boardChangeDelay != 0) boardChangeDelays[boardHash] = board.boardChangeDelay;
   }
 
+  /// @dev External DELEGATECALL entry for post-deployment runtime callers.
+  ///      Keeps `_validateBoard` + `Board` ABI codec out of EntityRegistry's
+  ///      runtime bytecode while `constructor` retains the internal call for
+  ///      preflightDeployGas (where EntityRegistryOps is not deployed yet).
+  function validatedBoardExternal(
+    mapping(bytes32 => uint32) storage boardChangeDelays,
+    bytes calldata encodedBoard,
+    uint256 nextNumber
+  ) external returns (bytes32 boardHash, bytes memory canonicalBoard) {
+    return validatedBoard(boardChangeDelays, encodedBoard, nextNumber);
+  }
+
   /// @dev Mirrors HankoVerifier's per-claim rules plus reachability:
   ///      1..255 members, equal array lengths, nonzero unique ids, weights in
   ///      1..65535, threshold in 1..65535, first member address-shaped.

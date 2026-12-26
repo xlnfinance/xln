@@ -216,7 +216,7 @@ contract EntityRegistry is ERC1155 {
     if (initialFoundationBoard.length == 0) revert InvalidBoard();
 
     // Create foundation entity #1 with validated multi-sig genesis board.
-    (bytes32 foundationQuorum, ) = _validatedBoard(initialFoundationBoard);
+    (bytes32 foundationQuorum, ) = EntityRegistryOps.validatedBoard(boardChangeDelays, initialFoundationBoard, nextNumber);
     bytes32 foundationId = bytes32(FOUNDATION_ENTITY);
 
     entities[foundationId] = Entity({
@@ -345,8 +345,8 @@ contract EntityRegistry is ERC1155 {
 
   // ========== BOARD PREIMAGES ==========
 
-  function _validatedBoard(bytes memory encodedBoard) private returns (bytes32 boardHash, bytes memory canonicalBoard) {
-    return EntityRegistryOps.validatedBoard(boardChangeDelays, encodedBoard, nextNumber);
+  function _validatedBoard(bytes calldata encodedBoard) private returns (bytes32 boardHash, bytes memory canonicalBoard) {
+    return EntityRegistryOps.validatedBoardExternal(boardChangeDelays, encodedBoard, nextNumber);
   }
 
   function computeFoundationActionHash(
@@ -744,7 +744,7 @@ contract EntityRegistry is ERC1155 {
     delete proposedBoards[entityId];
   }
 
-  function _registerValidated(bytes memory encodedBoard, EntityArticles memory articles) private returns (uint256) {
+  function _registerValidated(bytes calldata encodedBoard, EntityArticles memory articles) private returns (uint256) {
     (bytes32 boardHash, ) = _validatedBoard(encodedBoard);
     return _registerEntity(boardHash, articles);
   }
