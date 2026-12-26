@@ -1532,6 +1532,34 @@ describe('EntityRegistry action flow', () => {
         actionHash: jTx.data.intent.actionHash,
         actionKind: 0,
       }, submitted.blockNumber ?? 1);
+      // Wave 2C anti-dilution: actionNonce 1 circulated external DIVIDEND shares,
+      // so unilateral Board issuance of additional DIVIDEND shares must revert.
+      const blockedReleaseResult = await applyEntityTx(env, afterTransfer, {
+        type: 'entityRegistryReleaseControlShares',
+        data: {
+          recipientAddress: adapter.addresses.depository,
+          controlAmount: 3n,
+          dividendAmount: 4n,
+          purpose: 'BrowserVM integration blocked',
+        },
+      });
+      if (blockedReleaseResult.skippedError) throw blockedReleaseResult.skippedError;
+      const blockedReleaseJTx = requireActionJTx(blockedReleaseResult.jOutputs[0]?.jTxs[0]);
+      blockedReleaseJTx.data.hankoSignature = buildSingleSignerHanko(
+        entityId,
+        blockedReleaseJTx.data.intent.actionHash,
+        privateKey,
+      );
+      const blockedRelease = await adapter.submitTx(blockedReleaseJTx, {
+        env,
+        signerId,
+        timestamp: env.state.timestamp + 2,
+      });
+      expect(blockedRelease.success).toBe(false);
+      expect(blockedRelease.error).toContain('ControlAuthorityRequired()');
+      expect(await adapter.getEntityRegistryActionNonce?.(entityId)).toBe(1n);
+
+      // CONTROL shares have not left treasury yet, so Board release with dividendAmount=0 succeeds.
       const releaseResult = await applyEntityTx(env, afterTransfer, {
         type: 'entityRegistryReleaseControlShares',
         data: {
@@ -1539,7 +1567,7 @@ describe('EntityRegistry action flow', () => {
           // atomically register the asset and credit the Entity reserve.
           recipientAddress: adapter.addresses.depository,
           controlAmount: 3n,
-          dividendAmount: 4n,
+          dividendAmount: 0n,
           purpose: 'BrowserVM integration',
         },
       });

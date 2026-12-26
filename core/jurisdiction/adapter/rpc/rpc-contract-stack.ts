@@ -342,7 +342,7 @@ export const createRpcContractStack = async (
   provider: ethers.JsonRpcProvider,
   signer: Signer,
   chainIo: RpcChainIo,
-  options?: { onInitialLatestHeader?: (raw: unknown, fetchedAt: number) => void },
+  options?: { onInitialLatestHeader?: (raw: unknown, fetchedAt: number) => void; onBeforeDeploy?: () => void },
 ): Promise<RpcContractStack> => {
   const addresses = readRpcReplicaAddresses(config);
   const state: RpcContractStackState = {
@@ -365,6 +365,7 @@ export const createRpcContractStack = async (
     rpcLog.info('contracts.connected', { chainId: config.chainId, ...addresses });
   }
   const deploy = async (): Promise<void> => {
+    options?.onBeforeDeploy?.();
     if (state.deployed) {
       await verifyBinding('rpc_reuse_existing');
       rpcLog.info('contracts.reuse_existing', { chainId: config.chainId });

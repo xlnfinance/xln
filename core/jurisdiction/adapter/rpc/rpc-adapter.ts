@@ -121,9 +121,12 @@ const connectRpcContractStack = async (
   chainIo: ReturnType<typeof createRpcChainIo>,
   initialHeader: InitialLatestHeaderSlot,
 ): Promise<{ rpcChainId: number; stack: Awaited<ReturnType<typeof createRpcContractStack>> }> => {
-  const stackOptions = config.watchOnly === true
-    ? { onInitialLatestHeader: (raw: unknown, fetchedAt: number) => initialHeader.set(raw, fetchedAt) }
-    : undefined;
+  const stackOptions = {
+    ...(config.watchOnly === true
+      ? { onInitialLatestHeader: (raw: unknown, fetchedAt: number) => initialHeader.set(raw, fetchedAt) }
+      : {}),
+    onBeforeDeploy: () => initialHeader.clear(),
+  };
   if (config.fromReplica) {
     const [chainIdResult, stackResult] = await Promise.allSettled([
       readAndAssertRpcChainId(provider, config.chainId),
@@ -254,10 +257,7 @@ export async function createRpcAdapter(
     get entityRegistryDeploymentBlock() { return stack.entityRegistryDeploymentBlock; },
     setPendingSignedTransactionSource: sequencer.setPendingSignedTransactionSource,
     ...createRpcPreparedTransactionMethods(config, provider, chainIo, sequencer, clearInitialHeader),
-    deployStack: async () => {
-      clearInitialHeader();
-      return stack.deploy();
-    },
+    deployStack: stack.deploy,
     ...lifecycle,
     ...reads,
     ...writes,
