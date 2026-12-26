@@ -97,6 +97,7 @@ export type HandleAccountInputApplied = Readonly<AccountConsensusOkEffects & {
   /** Evicted local intents from a peer credit-policy refusal (never re-queued). */
   failedDirectPayments?: AccountFailedDirectPayment[];
   failedHtlcLocks?: AccountFailedHtlcLock[];
+  failedLendingDisbursements?: AccountFailedLendingDisbursement[];
   refusedTransactions?: AccountRefusedTransaction[];
   /** Openings that this input refused, or that the peer refused with it. */
   endedOpenings?: AccountEndedOpening[];
@@ -105,7 +106,12 @@ export type HandleAccountInputApplied = Readonly<AccountConsensusOkEffects & {
 /** What the end of our refused frame leaves for the parent Entity. */
 export type AccountWithdrawal = Pick<
   HandleAccountInputApplied,
-  'pendingFrameWithdrawn' | 'failedDirectPayments' | 'failedHtlcLocks' | 'refusedTransactions' | 'endedOpenings'
+  | 'pendingFrameWithdrawn'
+  | 'failedDirectPayments'
+  | 'failedHtlcLocks'
+  | 'failedLendingDisbursements'
+  | 'refusedTransactions'
+  | 'endedOpenings'
 >;
 
 export type HandleAccountInputRejected = Readonly<

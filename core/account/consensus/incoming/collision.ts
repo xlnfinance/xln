@@ -14,6 +14,7 @@ import type {
   AccountEndedOpening,
   AccountFailedDirectPayment,
   AccountFailedHtlcLock,
+  AccountFailedLendingDisbursement,
   AccountRefusedTransaction,
   HandleAccountInputResult,
 } from '../types';
@@ -126,13 +127,17 @@ export const evictRefusedPendingFrame = (
 ): {
   failedDirectPayments: AccountFailedDirectPayment[];
   failedHtlcLocks: AccountFailedHtlcLock[];
+  failedLendingDisbursements: AccountFailedLendingDisbursement[];
   refusedTransactions: AccountRefusedTransaction[];
   endedOpenings: AccountEndedOpening[];
 } => {
   const failedDirectPayments: AccountFailedDirectPayment[] = [];
   const failedHtlcLocks: AccountFailedHtlcLock[] = [];
+  const failedLendingDisbursements: AccountFailedLendingDisbursement[] = [];
   const refusedTransactions: AccountRefusedTransaction[] = [];
-  if (!account.pendingFrame) return { failedDirectPayments, failedHtlcLocks, refusedTransactions, endedOpenings: [] };
+  if (!account.pendingFrame) {
+    return { failedDirectPayments, failedHtlcLocks, failedLendingDisbursements, refusedTransactions, endedOpenings: [] };
+  }
   const { height, accountTxs } = account.pendingFrame;
   const restoredTxs: AccountTx[] = [];
   for (const tx of accountTxs) {
@@ -142,6 +147,10 @@ export const evictRefusedPendingFrame = (
       failedDirectPayments.push({ data: tx.data, reason: isTrustedPayerLeg(tx) ? 'TRUSTED_PAYMENT_HUB_REFUSED' : reason });
     } else if (tx.type === 'htlc_lock') {
       failedHtlcLocks.push({ hashlock: tx.data.hashlock, reason });
+    } else if (tx.type === 'lending_disburse') {
+      // Peer refused this draw (e.g. expired authorization or clock skew) after retry.
+      // Evict it so the bilateral lane never loops, and surface the draw for Entity cleanup.
+      failedLendingDisbursements.push(tx.data);
     } else if (isCrossJOpeningAccountTx(tx)) {
       continue;
     } else if (isCreditRefusableAccountTx(tx) || isClockCreditRefusableAccountTx(tx)) {
@@ -161,7 +170,13 @@ export const evictRefusedPendingFrame = (
   delete account.pendingAccountInput;
   delete account.lastRollbackFrameHash;
   account.rollbackCount += 1;
-  return { failedDirectPayments, failedHtlcLocks, refusedTransactions, endedOpenings: endedOpenings(accountTxs, 'refused') };
+  return {
+    failedDirectPayments,
+    failedHtlcLocks,
+    failedLendingDisbursements,
+    refusedTransactions,
+    endedOpenings: endedOpenings(accountTxs, 'refused'),
+  };
 };
 
 export const applySameHeightIncomingFrameRollback = (

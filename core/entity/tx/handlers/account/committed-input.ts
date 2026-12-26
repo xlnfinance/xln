@@ -27,7 +27,7 @@ import { refusedAccountIntentEvents } from '../../processing/command-refusal';
 import { buildHubRebalancePolicyTxs } from './lifecycle/admin';
 import { entityTokenUsdAnchors, type EntityTokenUsdAnchors } from '../../../../jurisdiction/machine/jurisdiction-runtime';
 import { failOriginatedPayment, terminatePayment } from '../../../../books/pay/lifecycle';
-import { failedProposalHtlcFollowup } from '../../../consensus/account/failed-proposal-followups';
+import { applyRejectedLendingDraws, failedProposalHtlcFollowup } from '../../../consensus/account/failed-proposal-followups';
 import { findLiveSourcePull } from '../../../../extensions/cross-j/pull-binding';
 import { applyCommittedCrossJurisdictionAccountTxFollowup } from '../account-cross-j-followups';
 import { endCrossJurisdictionOpening } from '../cross-j/route-lifetime';
@@ -466,11 +466,15 @@ const logCommittedSwapEffects = (effects: CommittedAccountEffects): void => {
 
 const applyRefusedAccountIntentFollowups = (
   state: EntityState,
+  account: AccountReplica,
   counterpartyId: string,
   result: Omit<HandleAccountInputApplied, 'ok'>,
   effects: CommittedAccountEffects,
 ): void => {
   effects.candidateEffects.push(...refusedAccountIntentEvents(state.entityId, counterpartyId, result));
+  if (result.failedLendingDisbursements && result.failedLendingDisbursements.length > 0) {
+    applyRejectedLendingDraws(state, account, result.failedLendingDisbursements);
+  }
   for (const failure of result.failedHtlcLocks ?? []) {
     const followup = failedProposalHtlcFollowup(state, failure);
     if (followup.kind === 'absent') continue;
@@ -530,7 +534,7 @@ export const applyCommittedAccountInput = async (
   });
   queueInitialHubPolicies(context, committedInboundGenesis);
   applyCommittedHtlcFollowups(context, accountOutputs.directPaymentForwards);
-  applyRefusedAccountIntentFollowups(state, counterpartyId, result, effects);
+  applyRefusedAccountIntentFollowups(state, account, counterpartyId, result, effects);
   scheduleCommittedAccountWork(state, counterpartyId);
   context.checkpointProfile('committedFollowups');
   logCommittedSwapEffects(effects);

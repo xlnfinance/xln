@@ -228,7 +228,13 @@ const wasRetriedAfterRefusal = (account: AccountReplica): boolean =>
 
 /** The peer refuses for good what this frame carries. The frame goes, and each part is handed on with the reason. */
 const evictPeerRefusedFrame = (account: AccountReplica, events: string[]): HandleAccountInputResult => {
-  const { failedDirectPayments, failedHtlcLocks, refusedTransactions, endedOpenings } = evictRefusedPendingFrame(
+  const {
+    failedDirectPayments,
+    failedHtlcLocks,
+    failedLendingDisbursements,
+    refusedTransactions,
+    endedOpenings,
+  } = evictRefusedPendingFrame(
     account,
     events,
     'ACCOUNT_CREDIT_POLICY_PEER_REFUSED',
@@ -238,6 +244,7 @@ const evictPeerRefusedFrame = (account: AccountReplica, events: string[]): Handl
     pendingFrameWithdrawn: true,
     ...(failedDirectPayments.length > 0 ? { failedDirectPayments } : {}),
     ...(failedHtlcLocks.length > 0 ? { failedHtlcLocks } : {}),
+    ...(failedLendingDisbursements.length > 0 ? { failedLendingDisbursements } : {}),
     ...(refusedTransactions.length > 0 ? { refusedTransactions } : {}),
     ...(endedOpenings.length > 0 ? { endedOpenings } : {}),
   });

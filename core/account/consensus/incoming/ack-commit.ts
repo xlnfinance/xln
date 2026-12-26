@@ -51,11 +51,17 @@ const refusesPendingFrame = (account: AccountReplica, dispute: ValidatedCounterp
   && dispute.nonce > Math.max(Number(account.counterpartyDisputeProofNonce ?? 0), Number(account.currentDisputeProofNonce ?? 0));
 
 const withdrawalOf = ({
-  pendingFrameWithdrawn, failedDirectPayments, failedHtlcLocks, refusedTransactions, endedOpenings,
+  pendingFrameWithdrawn,
+  failedDirectPayments,
+  failedHtlcLocks,
+  failedLendingDisbursements,
+  refusedTransactions,
+  endedOpenings,
 }: AccountWithdrawal): AccountWithdrawal => ({
   ...(pendingFrameWithdrawn ? { pendingFrameWithdrawn } : {}),
   ...(failedDirectPayments ? { failedDirectPayments } : {}),
   ...(failedHtlcLocks ? { failedHtlcLocks } : {}),
+  ...(failedLendingDisbursements ? { failedLendingDisbursements } : {}),
   ...(refusedTransactions ? { refusedTransactions } : {}),
   ...(endedOpenings ? { endedOpenings } : {}),
 });

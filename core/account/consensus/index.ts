@@ -1058,7 +1058,15 @@ const createAccountInputSession = (
 const withdrawnBefore = (withdrawal: AccountWithdrawal | undefined, result: HandleAccountInputResult): AccountWithdrawal => {
   if (!withdrawal) return {};
   const ended = [...withdrawal.endedOpenings ?? [], ...('endedOpenings' in result ? result.endedOpenings : undefined) ?? []];
-  return { ...withdrawal, ...(ended.length > 0 ? { endedOpenings: ended } : {}) };
+  const failedDraws = [
+    ...withdrawal.failedLendingDisbursements ?? [],
+    ...('failedLendingDisbursements' in result ? result.failedLendingDisbursements : undefined) ?? [],
+  ];
+  return {
+    ...withdrawal,
+    ...(ended.length > 0 ? { endedOpenings: ended } : {}),
+    ...(failedDraws.length > 0 ? { failedLendingDisbursements: failedDraws } : {}),
+  };
 };
 
 const finishAccountInput = (
