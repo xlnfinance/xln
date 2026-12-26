@@ -19,12 +19,22 @@ contract MockRevealRegistry is IHashLadderRevealRegistry, ISecretRevealRegistry 
   }
 
   function setReveal(bytes32 ladderHash, uint48 raisedAt, uint16 fillRatio) external {
-    _slots[ladderHash] = HashLadderSlot(fillRatio, raisedAt, uint48(block.number));
+    HashLadderSlot storage slot = _slots[ladderHash];
+    if (fillRatio == type(uint16).max) {
+      slot.fullRaisedAt = raisedAt;
+      slot.fullRaisedInBlock = uint48(block.number);
+    } else {
+      slot.partialRatio = fillRatio;
+      slot.partialRaisedAt = raisedAt;
+      slot.partialRaisedInBlock = uint48(block.number);
+    }
   }
 
   function hashLadderReveals(bytes32 ladderHash, uint256 latest) external view returns (uint16) {
     HashLadderSlot storage slot = _slots[ladderHash];
-    return slot.raisedAt > latest ? 0 : slot.fillRatio;
+    if (slot.fullRaisedAt != 0 && slot.fullRaisedAt <= latest) return type(uint16).max;
+    if (slot.partialRatio != 0 && slot.partialRaisedAt <= latest) return slot.partialRatio;
+    return 0;
   }
 
   function applyBatchViaRegistry(
