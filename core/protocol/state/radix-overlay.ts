@@ -72,14 +72,28 @@ class RadixOverlayTransaction<K, V> implements RadixOverlayOwner<K, V> {
   readonly [RADIX_OVERLAY_OWNER] = true as const;
   readonly view: RadixOverlayView<K, V>;
   readonly #base: PersistentRadixValueMap<K, V>;
-  readonly #mutations = new Map<string, OverlayMutation<K, V>>();
-  readonly #describedKeys = new Map<string | number, Readonly<{ id: string; key: K; keyBytes: Uint8Array }>>();
+  #mutations: Map<string, OverlayMutation<K, V>> | null = null;
+  #describedKeys: Map<string | number, Readonly<{ id: string; key: K; keyBytes: Uint8Array }>> | null = null;
   #lifecycle: OverlayLifecycle = 'active';
   #reset = false;
 
   constructor(base: PersistentRadixValueMap<K, V>) {
     this.#base = base;
     this.view = new RadixOverlayReadWriteView(this);
+  }
+
+  hasMutations(): boolean {
+    return this.#mutations !== null && this.#mutations.size > 0;
+  }
+
+  #ensureMutations(): Map<string, OverlayMutation<K, V>> {
+    if (this.#mutations === null) this.#mutations = new Map();
+    return this.#mutations;
+  }
+
+  #ensureDescribedKeys(): Map<string | number, Readonly<{ id: string; key: K; keyBytes: Uint8Array }>> {
+    if (this.#describedKeys === null) this.#describedKeys = new Map();
+    return this.#describedKeys;
   }
 
   requireActive(): void {
@@ -89,8 +103,9 @@ class RadixOverlayTransaction<K, V> implements RadixOverlayOwner<K, V> {
   }
 
   describeKey(key: K): Readonly<{ id: string; key: K; keyBytes: Uint8Array }> {
+    const cache = this.#ensureDescribedKeys();
     if (typeof key === 'number' || typeof key === 'string') {
-      const cached = this.#describedKeys.get(key);
+      const cached = cache.get(key);
       if (cached) return cached;
     }
     const prepared = this.#base.prepareKey(key);
@@ -99,21 +114,25 @@ class RadixOverlayTransaction<K, V> implements RadixOverlayOwner<K, V> {
       key: prepared.key,
       keyBytes: prepared.keyBytes,
     };
-    if (typeof key === 'number' || typeof key === 'string') this.#describedKeys.set(key, described);
+    if (typeof key === 'number' || typeof key === 'string') cache.set(key, described);
     return described;
   }
 
   sortedMutations(prefix?: Uint8Array): readonly OverlayMutation<K, V>[] {
+    if (this.#mutations === null || this.#mutations.size === 0) return [];
     return [...this.#mutations.values()]
       .filter(mutation => prefix === undefined || startsWithBytes(mutation.keyBytes, prefix))
       .sort((left, right) => compareBytes(left.keyBytes, right.keyBytes));
   }
 
   mutations(): Iterable<OverlayMutation<K, V>> {
-    return this.#mutations.values();
+    return this.#mutations === null ? [] : this.#mutations.values();
   }
 
   readEntry(key: K): readonly [K, V] | undefined {
+    if (this.#mutations === null || this.#mutations.size === 0) {
+      return this.#reset ? undefined : this.#base.getEntry(key);
+    }
     const described = this.describeKey(key);
     const mutation = this.#mutations.get(described.id);
     if (mutation) return mutation.kind === 'put' ? [mutation.key, mutation.value] : undefined;
@@ -131,7 +150,7 @@ class RadixOverlayTransaction<K, V> implements RadixOverlayOwner<K, V> {
 
   put(key: K, value: V): void {
     const described = this.describeKey(key);
-    this.#mutations.set(described.id, {
+    this.#ensureMutations().set(described.id, {
       kind: 'put',
       key: described.key,
       keyBytes: described.keyBytes,
@@ -144,7 +163,7 @@ class RadixOverlayTransaction<K, V> implements RadixOverlayOwner<K, V> {
 
   del(key: K): void {
     const described = this.describeKey(key);
-    this.#mutations.set(described.id, {
+    this.#ensureMutations().set(described.id, {
       kind: 'delete',
       key: described.key,
       keyBytes: described.keyBytes,
@@ -154,7 +173,7 @@ class RadixOverlayTransaction<K, V> implements RadixOverlayOwner<K, V> {
   reset(): void {
     this.requireActive();
     this.#reset = true;
-    this.#mutations.clear();
+    this.#mutations?.clear();
   }
 
   prepare(): PreparedRadixOverlay<K, V> {
@@ -162,7 +181,7 @@ class RadixOverlayTransaction<K, V> implements RadixOverlayOwner<K, V> {
     const base = this.#base;
     // An overlay that never wrote republishes its base by identity: no fold,
     // and identity-keyed root memos downstream keep hitting.
-    const values = !this.#reset && this.#mutations.size === 0
+    const values = !this.#reset && (this.#mutations === null || this.#mutations.size === 0)
       ? base
       : base.foldPreparedMutations(this.sortedMutations(), this.#reset);
     this.#lifecycle = 'prepared';
@@ -195,6 +214,7 @@ class RadixOverlayReadWriteView<K, V> implements RadixOverlayView<K, V> {
   get size(): number {
     this.#tx.requireActive();
     let size = this.#tx.baseSize();
+    if (!this.#tx.hasMutations()) return size;
     for (const mutation of this.#tx.mutations()) {
       const existed = this.#tx.baseHas(mutation.key);
       if (mutation.kind === 'delete' && existed) size -= 1;
@@ -255,6 +275,13 @@ class RadixOverlayReadWriteView<K, V> implements RadixOverlayView<K, V> {
     const base = prefix === undefined
       ? this.#tx.baseEntries()
       : this.#tx.baseEntriesWithPrefix(prefix);
+    if (!this.#tx.hasMutations()) {
+      for (const entry of base) {
+        this.#tx.requireActive();
+        yield entry;
+      }
+      return;
+    }
     const dirty = this.#tx.sortedMutations(prefix);
     let baseEntry = base.next();
     let dirtyIndex = 0;

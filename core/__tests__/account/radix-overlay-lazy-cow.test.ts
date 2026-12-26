@@ -1,0 +1,67 @@
+import { expect, test } from 'bun:test';
+import {
+  beginRadixOverlay,
+  discardRadixOverlay,
+  prepareRadixOverlay,
+} from '../../protocol/state/radix-overlay';
+import { PersistentRadixValueMap } from '../../protocol/state/persistent-radix-value-map';
+import { publishAccountOverlay } from '../../account/state/candidate-overlay';
+import type { AccountReplica } from '../../types/account';
+
+const makeStringMap = () =>
+  new PersistentRadixValueMap<string, string>({
+    namespace: 'lazy-cow-test',
+    keyKind: 'utf8',
+    cloneValue: value => value,
+  });
+
+test('untouched overlay preserves base identity, reads without folding, and enforces lifecycle', () => {
+  const base = makeStringMap().updated('a', '1').updated('b', '2');
+  const owner = beginRadixOverlay(base);
+  expect(owner.view.size).toBe(2);
+  expect(owner.view.get('a')).toBe('1');
+  expect(owner.view.has('b')).toBe(true);
+  expect(owner.view.has('missing')).toBe(false);
+  expect([...owner.view.entries()]).toEqual([['a', '1'], ['b', '2']]);
+  expect([...owner.view.entriesWithPrefix(new TextEncoder().encode('a'))]).toEqual([['a', '1']]);
+
+  const prepared = prepareRadixOverlay(owner);
+  expect(prepared.values).toBe(base);
+  expect(() => owner.view.get('a')).toThrow('RADIX_OVERLAY_NOT_ACTIVE:prepared');
+  expect(() => owner.view.put('c', '3')).toThrow('RADIX_OVERLAY_NOT_ACTIVE:prepared');
+
+  const discarded = beginRadixOverlay(base);
+  discardRadixOverlay(discarded);
+  expect(() => discarded.view.size).toThrow('RADIX_OVERLAY_NOT_ACTIVE:discarded');
+  expect(() => discarded.view.del('a')).toThrow('RADIX_OVERLAY_NOT_ACTIVE:discarded');
+});
+
+test('put -> del -> put and put -> reset -> put isolate base and match exact values', () => {
+  const base = makeStringMap().updated('a', '1').updated('b', '2');
+  const owner = beginRadixOverlay(base);
+  owner.view.put('c', '3');
+  expect(owner.view.del('a')).toBe(true);
+  owner.view.put('a', '10');
+  expect(owner.view.size).toBe(3);
+  expect(base.get('a')).toBe('1');
+  expect(base.has('c')).toBe(false);
+
+  owner.view.reset();
+  expect(owner.view.size).toBe(0);
+  expect([...owner.view.entries()]).toEqual([]);
+  owner.view.put('z', '99');
+  const prepared = prepareRadixOverlay(owner);
+  expect([...prepared.values.entries()]).toEqual([['z', '99']]);
+  expect([...base.entries()]).toEqual([['a', '1'], ['b', '2']]);
+});
+
+test('publishAccountOverlay preserves exact own-key absence when value is undefined', () => {
+  const live = { proofHeader: { fromEntity: '0x01', toEntity: '0x02', nextProofNonce: 1 } } as unknown as AccountReplica;
+  const prepared = {
+    proofHeader: { fromEntity: '0x01', toEntity: '0x02', nextProofNonce: 2 },
+    settlementWorkspace: undefined,
+  } as unknown as AccountReplica;
+  publishAccountOverlay(live, prepared);
+  expect(Object.hasOwn(live, 'settlementWorkspace')).toBe(false);
+  expect(live.proofHeader.nextProofNonce).toBe(2);
+});

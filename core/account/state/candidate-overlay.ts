@@ -111,10 +111,14 @@ export const publishAccountOverlay = (
   for (const key of Object.keys(prepared) as (keyof AccountReplica)[]) {
     if (ACCOUNT_LIVE_ENVELOPE.has(key)) continue;
     const value = prepared[key];
-    const applied = value === undefined
-      ? Reflect.deleteProperty(live, key)
-      : Reflect.set(live, key, value);
-    if (!applied) throw new Error(`ACCOUNT_OVERLAY_PUBLISH_FAILED:${String(key)}`);
+    if (value === undefined) {
+      if (!Object.hasOwn(live, key)) continue;
+      if (!Reflect.deleteProperty(live, key)) {
+        throw new Error(`ACCOUNT_OVERLAY_PUBLISH_FAILED:${String(key)}`);
+      }
+    } else if (!Reflect.set(live, key, value)) {
+      throw new Error(`ACCOUNT_OVERLAY_PUBLISH_FAILED:${String(key)}`);
+    }
   }
   for (const key of Object.keys(live) as (keyof AccountReplica)[]) {
     if (ACCOUNT_LIVE_ENVELOPE.has(key)) continue;
@@ -140,10 +144,14 @@ export const replaceAccountReplica = (
 ): AccountReplica => {
   for (const key of Object.keys(prepared) as (keyof AccountReplica)[]) {
     const value = prepared[key];
-    const applied = value === undefined
-      ? Reflect.deleteProperty(live, key)
-      : Reflect.set(live, key, value);
-    if (!applied) throw new Error(`ACCOUNT_REPLICA_REPLACE_FAILED:${String(key)}`);
+    if (value === undefined) {
+      if (!Object.hasOwn(live, key)) continue;
+      if (!Reflect.deleteProperty(live, key)) {
+        throw new Error(`ACCOUNT_REPLICA_REPLACE_FAILED:${String(key)}`);
+      }
+    } else if (!Reflect.set(live, key, value)) {
+      throw new Error(`ACCOUNT_REPLICA_REPLACE_FAILED:${String(key)}`);
+    }
   }
   for (const key of Object.keys(live) as (keyof AccountReplica)[]) {
     if (Object.hasOwn(prepared, key)) continue;
