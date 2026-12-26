@@ -48,8 +48,6 @@ export const PROCESS_BATCH_MODEL = {
         'secretReveals', 'disputeStarts', 'disputeFinalizations',
       ],
     },
-    { limit: 'MAX_BATCH_RESERVE_TO_COLLATERAL_PAIRS_TOTAL', of: ['r2cNewPairs', 'r2cExistingPairs'] },
-    { limit: 'MAX_RESERVE_TO_COLLATERAL_PAIRS', of: ['r2cNewPairs', 'r2cExistingPairs'], per: 'r2cEntries' },
     { limit: 'MAX_BATCH_SETTLEMENTS', of: ['settlements'] },
     { limit: 'MAX_SETTLEMENT_DIFFS', of: ['settlementNewDiffs', 'settlementExistingDiffs'], per: 'settlements' },
     { limit: 'MAX_BATCH_SECRET_REVEALS', of: ['secretReveals'] },
