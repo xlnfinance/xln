@@ -65,7 +65,9 @@ export const readRawMany = async (
   if (keys.length === 0) return [];
   if (typeof db.getMany === 'function') {
     const values = await db.getMany([...keys]);
-    return values.map(value => value ?? null);
+    return values.map(value =>
+      value === undefined ? null : Buffer.isBuffer(value) ? value : Buffer.from(value),
+    );
   }
   const results: Array<Buffer | null> = new Array(keys.length);
   for (let start = 0; start < keys.length; start += READ_MANY_CHUNK_SIZE) {

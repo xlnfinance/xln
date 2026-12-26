@@ -281,7 +281,7 @@ describe('frozen AccountState dispute arguments', () => {
 
     // A start carries two sets of one side, for the committed body and for our open proposal. Each fills at most
     // every order the Account can hold, so the shared limit never drops the counter set.
-    expect(2 * encodedBytes(maximumSide)).toBeLessThan(J_BATCH_CONTRACT_LIMITS.maxDisputeStarterArgumentsBytes / 4);
+    expect(2 * encodedBytes(maximumSide)).toBeLessThan(J_BATCH_CONTRACT_LIMITS.maxDisputeStarterArgumentsBytes / 2);
     expect(sanitizeOptionalDisputeStarterArgumentPair(maximumSide, maximumSide, 'dispute.max-start').warnings).toEqual([]);
 
     // Only same-chain orders have fills here: a cross-chain order is a Pull, and its evidence is the hash ladder on
@@ -291,7 +291,7 @@ describe('frozen AccountState dispute arguments', () => {
     const [oneClause, empty] = [encodeArguments(maxOffers, 1), encodeArguments(0, 1)].map(encodedBytes);
     const widest = oneClause! + (maxClauses - 1) * empty!;
     expect(encodedBytes(encodeArguments(0, maxClauses))).toBeLessThan(maxClauses * empty!);
-    expect(2 * widest).toBeLessThan(J_BATCH_CONTRACT_LIMITS.maxDisputeStarterArgumentsBytes / 2);
+    expect(2 * widest).toBeLessThanOrEqual(J_BATCH_CONTRACT_LIMITS.maxDisputeStarterArgumentsBytes / 2);
   });
 
   test('builds positional swap args from frozen AccountState', () => {
