@@ -153,6 +153,49 @@ const validateAppointmentMode = (appointment: TowerAppointmentV1, towerMode: Tow
   }
 };
 
+const assertDelayedLastResortFreshness = (
+  existing: StoredLookupDoc,
+  appointment: TowerAppointmentV1,
+  slot: string,
+  ownerSignedAt: number,
+  encryptedEnvelopeHash: string,
+  lastResortPayloadDigest: string,
+): void => {
+  const kind = appointment.bundle.kind ?? 'snapshot';
+  const latestSameSlot = existing.bundles
+    .filter(e => e.slot === slot && e.towerMode === 'delayed_last_resort' && (e.bundle.kind ?? 'snapshot') === kind)
+    .reduce<StoredLookupDoc['bundles'][number] | undefined>((latest, entry) => {
+      if (!latest) return entry;
+      const eh = Math.max(0, Math.floor(Number(entry.bundle.height || 0)));
+      const lh = Math.max(0, Math.floor(Number(latest.bundle.height || 0)));
+      return eh !== lh ? (eh > lh ? entry : latest) : entry.ownerSignedAt > latest.ownerSignedAt ? entry : latest;
+    }, undefined);
+  if (!latestSameSlot) return;
+  const incomingHeight = Math.max(0, Math.floor(Number(appointment.bundle.height || 0)));
+  const existingHeight = Math.max(0, Math.floor(Number(latestSameSlot.bundle.height || 0)));
+  if (incomingHeight < existingHeight || (incomingHeight === existingHeight && latestSameSlot.ownerSignedAt > ownerSignedAt)) {
+    throw new Error('TOWER_APPOINTMENT_STALE');
+  }
+  const existingProof = latestSameSlot.lastResortPayload;
+  const incomingProof = appointment.lastResortPayload;
+  const ep = Math.max(0, Math.floor(Number(existingProof?.proofNonce || 0)));
+  const ip = Math.max(0, Math.floor(Number(incomingProof?.proofNonce || 0)));
+  const es = Math.max(0, Math.floor(Number(existingProof?.appointmentSequence || 0)));
+  const is = Math.max(0, Math.floor(Number(incomingProof?.appointmentSequence || 0)));
+  if (existingProof && incomingProof && (ip < ep || is < es)) {
+    throw new Error('TOWER_APPOINTMENT_PROOF_STALE');
+  }
+  if (
+    incomingHeight === existingHeight
+    && latestSameSlot.ownerSignedAt === ownerSignedAt
+    && (latestSameSlot.encryptedEnvelopeHash !== encryptedEnvelopeHash || latestSameSlot.lastResortPayloadDigest !== lastResortPayloadDigest)
+    && ip === ep
+    && is === es
+  ) {
+    throw new Error('TOWER_APPOINTMENT_REPLAY_MISMATCH');
+  }
+};
+
 const prepareAppointment = async (
   context: WatchtowerStoreContext,
   appointment: TowerAppointmentV1,
@@ -182,59 +225,7 @@ const prepareAppointment = async (
   const lastResortPayloadDigest = computeTowerLastResortPayloadDigest(appointment.lastResortPayload);
   const encryptedEnvelopeHash = computeEncryptedRuntimeRecoveryEnvelopeHash(appointment.bundle);
   if (towerMode === 'delayed_last_resort') {
-    const sameSlotEntries = existing.bundles.filter(
-      entry =>
-        entry.slot === slot
-        && entry.towerMode === towerMode
-        && (entry.bundle.kind ?? 'snapshot') === (appointment.bundle.kind ?? 'snapshot'),
-    );
-    const latestSameSlot = sameSlotEntries.reduce<(typeof sameSlotEntries)[number] | undefined>(
-      (latest, entry) => {
-        if (!latest) return entry;
-        const entryHeight = Math.max(0, Math.floor(Number(entry.bundle.height || 0)));
-        const latestHeight = Math.max(0, Math.floor(Number(latest.bundle.height || 0)));
-        if (entryHeight !== latestHeight) return entryHeight > latestHeight ? entry : latest;
-        return entry.ownerSignedAt > latest.ownerSignedAt ? entry : latest;
-      },
-      undefined,
-    );
-    const incomingHeight = Math.max(0, Math.floor(Number(appointment.bundle.height || 0)));
-    const existingHeight = latestSameSlot
-      ? Math.max(0, Math.floor(Number(latestSameSlot.bundle.height || 0)))
-      : -1;
-    if (
-      latestSameSlot
-      && (incomingHeight < existingHeight
-        || (incomingHeight === existingHeight && latestSameSlot.ownerSignedAt > ownerSignedAt))
-    ) {
-      throw new Error('TOWER_APPOINTMENT_STALE');
-    }
-    if (latestSameSlot?.lastResortPayload && appointment.lastResortPayload) {
-      const existingProofNonce = Math.max(0, Math.floor(Number(latestSameSlot.lastResortPayload.proofNonce || 0)));
-      const incomingProofNonce = Math.max(0, Math.floor(Number(appointment.lastResortPayload.proofNonce || 0)));
-      const existingSeq = Math.max(0, Math.floor(Number(latestSameSlot.lastResortPayload.appointmentSequence || 0)));
-      const incomingSeq = Math.max(0, Math.floor(Number(appointment.lastResortPayload.appointmentSequence || 0)));
-      if (incomingProofNonce < existingProofNonce || incomingSeq < existingSeq) {
-        throw new Error('TOWER_APPOINTMENT_PROOF_STALE');
-      }
-    }
-    if (
-      latestSameSlot
-      && incomingHeight === existingHeight
-      && latestSameSlot.ownerSignedAt === ownerSignedAt
-      && (
-        latestSameSlot.encryptedEnvelopeHash !== encryptedEnvelopeHash
-        || latestSameSlot.lastResortPayloadDigest !== lastResortPayloadDigest
-      )
-    ) {
-      const existingProofNonce = Math.max(0, Math.floor(Number(latestSameSlot.lastResortPayload?.proofNonce || 0)));
-      const incomingProofNonce = Math.max(0, Math.floor(Number(appointment.lastResortPayload?.proofNonce || 0)));
-      const existingSeq = Math.max(0, Math.floor(Number(latestSameSlot.lastResortPayload?.appointmentSequence || 0)));
-      const incomingSeq = Math.max(0, Math.floor(Number(appointment.lastResortPayload?.appointmentSequence || 0)));
-      if (incomingProofNonce === existingProofNonce && incomingSeq === existingSeq) {
-        throw new Error('TOWER_APPOINTMENT_REPLAY_MISMATCH');
-      }
-    }
+    assertDelayedLastResortFreshness(existing, appointment, slot, ownerSignedAt, encryptedEnvelopeHash, lastResortPayloadDigest);
   }
   const candidate = {
     slot,

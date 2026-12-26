@@ -8,6 +8,12 @@ import { HTLC } from '../config/constants';
 import { calculateRequiredInboundForDesiredForward } from '../protocol/htlc/utils';
 import { MAX_ROUTING_BASE_FEE, MAX_ROUTING_FEE_PPM } from './fees';
 
+const comparePaymentRoutes = (a: PaymentRoute, b: PaymentRoute): number => {
+  if (a.totalFee < b.totalFee) return -1;
+  if (a.totalFee > b.totalFee) return 1;
+  return a.hops.length - b.hops.length;
+};
+
 const MAX_PATHFINDER_POPS = 4_096;
 const MAX_PATHFINDER_QUEUE_SIZE = 4_096;
 const MAX_REVERSE_POPS = 16_384;
@@ -320,15 +326,7 @@ export class PathFinder {
         const nextStep: PathStep = { node: edge.to, edge: quotedEdge, prev: current.step, hops: nextHops };
         const score = newTotalFee * HOP_TIE_BREAKER_SCALE + BigInt(nextHops);
         if (edge.to === target && requiredAtNext === amount && nextHops >= 1) {
-          const nextPath = materializePath(nextStep);
-          const targetKey = nextPath.join('\0');
-          if (!seenTargetPaths.has(targetKey)) {
-            const quote = this.quotePath(nextPath, amount, tokenId);
-            if (quote && this.capacityFits(quote, Boolean(fundingAccountId), firstHopCapacity)) {
-              seenTargetPaths.add(targetKey);
-              discoveredTargetRoutes.push(this.buildRoute(nextPath, quote, amount));
-            }
-          }
+          this.recordDiscoveredTargetRoute(nextStep, amount, tokenId, Boolean(fundingAccountId), firstHopCapacity, seenTargetPaths, discoveredTargetRoutes);
         }
 
         // Add to queue with updated cost (micro hop tie-breaker favors fewer hops)
@@ -343,21 +341,7 @@ export class PathFinder {
       }
     }
 
-    if (routes.length < effectiveMaxRoutes && discoveredTargetRoutes.length > 0) {
-      const includedPaths = new Set(routes.map(route => route.path.join('\0')));
-      const sortedDiscovered = discoveredTargetRoutes.sort((a, b) => {
-        if (a.totalFee < b.totalFee) return -1;
-        if (a.totalFee > b.totalFee) return 1;
-        return a.hops.length - b.hops.length;
-      });
-      for (const route of sortedDiscovered) {
-        if (routes.length >= effectiveMaxRoutes) break;
-        const key = route.path.join('\0');
-        if (includedPaths.has(key)) continue;
-        includedPaths.add(key);
-        routes.push(route);
-      }
-    }
+    this.mergeDiscoveredTargetRoutes(routes, discoveredTargetRoutes, effectiveMaxRoutes);
 
     // Equal-cost prefixes can consume the forward budget before reaching a target.
     if (routes.length === 0 && effectiveMaxRoutes > 0 && !isSelfRoute) {
@@ -369,11 +353,42 @@ export class PathFinder {
     }
 
     // Sort routes by total fee, then fewer hops
-    return routes.sort((a, b) => {
-      if (a.totalFee < b.totalFee) return -1;
-      if (a.totalFee > b.totalFee) return 1;
-      return a.hops.length - b.hops.length;
-    });
+    return routes.sort(comparePaymentRoutes);
+  }
+
+  private recordDiscoveredTargetRoute(
+    nextStep: PathStep,
+    amount: bigint,
+    tokenId: number,
+    hasFundingAccount: boolean,
+    firstHopCapacity: ((nextHop: string) => bigint) | undefined,
+    seenTargetPaths: Set<string>,
+    discoveredTargetRoutes: PaymentRoute[],
+  ): void {
+    const nextPath = materializePath(nextStep);
+    const targetKey = nextPath.join('\0');
+    if (seenTargetPaths.has(targetKey)) return;
+    const quote = this.quotePath(nextPath, amount, tokenId);
+    if (!quote || !this.capacityFits(quote, hasFundingAccount, firstHopCapacity)) return;
+    seenTargetPaths.add(targetKey);
+    discoveredTargetRoutes.push(this.buildRoute(nextPath, quote, amount));
+  }
+
+  private mergeDiscoveredTargetRoutes(
+    routes: PaymentRoute[],
+    discoveredTargetRoutes: PaymentRoute[],
+    effectiveMaxRoutes: number,
+  ): void {
+    if (routes.length >= effectiveMaxRoutes || discoveredTargetRoutes.length === 0) return;
+    const includedPaths = new Set(routes.map(route => route.path.join('\0')));
+    const sortedDiscovered = [...discoveredTargetRoutes].sort(comparePaymentRoutes);
+    for (const route of sortedDiscovered) {
+      if (routes.length >= effectiveMaxRoutes) break;
+      const key = route.path.join('\0');
+      if (includedPaths.has(key)) continue;
+      includedPaths.add(key);
+      routes.push(route);
+    }
   }
 
   private reversePath(source: string, target: string, nextHop: ReadonlyMap<string, string>): string[] | null {

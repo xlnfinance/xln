@@ -48,6 +48,54 @@ export const counterpartyBoardHankoRefreshDeadlineHookId = (
   boardEpoch: number,
 ): string => `counterparty-board-hanko-refresh:${counterpartyId.toLowerCase()}:${boardEpoch}`;
 
+const scheduleBoardHankoRefreshHooks = (
+  newState: FinalizedJEventContext['newState'],
+  event: Extract<FinalizedJEventContext['event'], { type: 'BoardActivated' }>,
+  boardHankoRefresh: ReturnType<typeof markBoardRotationHankoRefreshesPending>,
+  isLocalEntity: boolean,
+): void => {
+  if (!isLocalEntity) {
+    const counterpartyId = event.data.entityId.toLowerCase();
+    const account = newState.accounts.get(counterpartyId);
+    if (!account || Number(account.currentHeight) < 1) return;
+    if (!newState.crontabState) throw new Error('COUNTERPARTY_BOARD_HANKO_REFRESH_CRONTAB_MISSING');
+    scheduleHook(newState.crontabState, {
+      id: counterpartyBoardHankoRefreshDeadlineHookId(
+        counterpartyId,
+        boardHankoRefresh.activation.boardEpoch,
+      ),
+      triggerAt: resolveCounterpartyBoardHankoRefreshDeadlineMs(
+        newState.timestamp,
+        event.data.previousBoardValidUntil,
+      ),
+      type: 'counterparty_board_hanko_refresh_deadline',
+      data: {
+        accountId: counterpartyId,
+        boardEpoch: boardHankoRefresh.activation.boardEpoch,
+      },
+    });
+    addMessage(
+      newState,
+      `⏳ Awaiting current-board Account Hanko refresh from ${counterpartyId.slice(-4)} within 24h`,
+    );
+    return;
+  }
+  if (boardHankoRefresh.dirtyAccounts.length === 0) {
+    if (newState.crontabState) cancelHook(newState.crontabState, BOARD_HANKO_REFRESH_HOOK_ID);
+    return;
+  }
+  if (!newState.crontabState) throw new Error('BOARD_HANKO_REFRESH_CRONTAB_MISSING');
+  scheduleHook(newState.crontabState, {
+    id: BOARD_HANKO_REFRESH_HOOK_ID,
+    triggerAt: newState.timestamp,
+    type: 'board_hanko_refresh',
+    data: {
+      boardEpoch: boardHankoRefresh.activation.boardEpoch,
+      afterCounterpartyId: '',
+    },
+  });
+};
+
 /**
  * Applies the three events that advance certified board authority. Pending
  * EntityRegistry actions are compared only with the newly certified epoch.
@@ -113,44 +161,5 @@ export const applyCertifiedBoardJEvent = (
     resolveBoardHankoRefreshActivation(newState, getCertifiedBoardNodeStore(env), event),
   );
   for (const accountId of boardHankoRefresh.dirtyAccounts) dirtyAccounts.add(accountId);
-  if (!isLocalEntity) {
-    const counterpartyId = event.data.entityId.toLowerCase();
-    const account = newState.accounts.get(counterpartyId);
-    if (!account || Number(account.currentHeight) < 1) return;
-    if (!newState.crontabState) throw new Error('COUNTERPARTY_BOARD_HANKO_REFRESH_CRONTAB_MISSING');
-    scheduleHook(newState.crontabState, {
-      id: counterpartyBoardHankoRefreshDeadlineHookId(
-        counterpartyId,
-        boardHankoRefresh.activation.boardEpoch,
-      ),
-      triggerAt: resolveCounterpartyBoardHankoRefreshDeadlineMs(
-        newState.timestamp,
-        event.data.previousBoardValidUntil,
-      ),
-      type: 'counterparty_board_hanko_refresh_deadline',
-      data: {
-        accountId: counterpartyId,
-        boardEpoch: boardHankoRefresh.activation.boardEpoch,
-      },
-    });
-    addMessage(
-      newState,
-      `⏳ Awaiting current-board Account Hanko refresh from ${counterpartyId.slice(-4)} within 24h`,
-    );
-    return;
-  }
-  if (boardHankoRefresh.dirtyAccounts.length === 0) {
-    if (newState.crontabState) cancelHook(newState.crontabState, BOARD_HANKO_REFRESH_HOOK_ID);
-    return;
-  }
-  if (!newState.crontabState) throw new Error('BOARD_HANKO_REFRESH_CRONTAB_MISSING');
-  scheduleHook(newState.crontabState, {
-    id: BOARD_HANKO_REFRESH_HOOK_ID,
-    triggerAt: newState.timestamp,
-    type: 'board_hanko_refresh',
-    data: {
-      boardEpoch: boardHankoRefresh.activation.boardEpoch,
-      afterCounterpartyId: '',
-    },
-  });
+  scheduleBoardHankoRefreshHooks(newState, event, boardHankoRefresh, isLocalEntity);
 };

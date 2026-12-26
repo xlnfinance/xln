@@ -1083,7 +1083,8 @@ export const createWatchtowerSpendBudgetLedger = (options: WatchtowerSpendBudget
         const existingRaw = await db.get(key);
         const prepared = prepareBudgetAttachTxHash(existingRaw, config, input, nowMs);
         if (prepared.putOp !== null) {
-          await db.put(prepared.putOp.key, prepared.putOp.value, { sync: true });
+          if (prepared.putOp.key !== key) throw new Error('WATCHTOWER_BUDGET_KEY_MISMATCH');
+          await db.put(key, prepared.putOp.value, { sync: true });
         }
         return {
           chainId: prepared.chainId,
@@ -1180,5 +1181,3 @@ export const createWatchtowerSpendBudgetLedger = (options: WatchtowerSpendBudget
     },
   };
 };
-
-type WatchtowerSpendBudgetLedger = ReturnType<typeof createWatchtowerSpendBudgetLedger>;

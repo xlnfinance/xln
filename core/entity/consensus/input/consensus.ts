@@ -327,6 +327,30 @@ type ApplyEntityInputOptions = {
   fullStateCodec?: FullStateCodec;
 };
 
+const updatePaymentHoldWake = (
+  workingReplica: EntityReplica,
+  accountWorkOnly: boolean,
+  proposalSelection: Awaited<ReturnType<typeof selectEntityProposal>>,
+): void => {
+  if (
+    !accountWorkOnly
+    && workingReplica.mempool.length > 0
+    && !workingReplica.proposal
+    && !workingReplica.lockedFrame
+    && proposalSelection.proposalTxs.length === 0
+    && proposalSelection.proposalSelection.reason === 'LOCAL_ACCOUNT_QUEUE_CAPACITY_DEFERRED'
+    && proposalSelection.proposalSelection.nextHoldRetryAt !== undefined
+  ) {
+    workingReplica.paymentHoldWake = {
+      retryAt: proposalSelection.proposalSelection.nextHoldRetryAt,
+      entityHeight: workingReplica.state.height,
+      mempoolLength: workingReplica.mempool.length,
+    };
+  } else {
+    delete workingReplica.paymentHoldWake;
+  }
+};
+
 export const applyEntityInput = async (
   env: EntityRuntimeContext,
   entityReplica: EntityReplica,
@@ -420,23 +444,6 @@ export const applyEntityInput = async (
         `proposal=${workingReplica.proposal?.hash ?? 'none'}:txs=${trustedLocalEntityTxs.length}`);
   }
 
-  if (
-    !accountWorkOnly
-    && workingReplica.mempool.length > 0
-    && !workingReplica.proposal
-    && !workingReplica.lockedFrame
-    && proposalSelection.proposalTxs.length === 0
-    && proposalSelection.proposalSelection.reason === 'LOCAL_ACCOUNT_QUEUE_CAPACITY_DEFERRED'
-    && proposalSelection.proposalSelection.nextHoldRetryAt !== undefined
-  ) {
-    workingReplica.paymentHoldWake = {
-      retryAt: proposalSelection.proposalSelection.nextHoldRetryAt,
-      entityHeight: workingReplica.state.height,
-      mempoolLength: workingReplica.mempool.length,
-    };
-  } else {
-    delete workingReplica.paymentHoldWake;
-  }
-
+  updatePaymentHoldWake(workingReplica, accountWorkOnly, proposalSelection);
   return accountWorkOnly && !workingReplica.proposal ? untracedAccountWorkResult(entityReplica) : currentEntityInputResult(phaseContext);
 };
