@@ -7,6 +7,7 @@ import {
 } from '../../account/state/account-overlay-map';
 import { PersistentAccountStateMap } from '../../account/state/persistent-state-map';
 import { publishAccountOverlay } from '../../account/state/candidate-overlay';
+import { beginRadixOverlay, discardRadixOverlay } from '../../protocol/state/radix-overlay';
 import type { AccountReplica } from '../../types/account';
 
 const makeStringMap = () => PersistentAccountStateMap.empty<string, string>('locks');
@@ -20,7 +21,10 @@ test('untouched overlay preserves base identity, reads without folding, and enfo
   expect(owner.view.has('b')).toBe(true);
   expect(owner.view.has('missing')).toBe(false);
   expect([...owner.view.entries()]).toEqual([['a', '1'], ['b', '2']]);
-  expect([...owner.view.entriesWithPrefix(new TextEncoder().encode('a'))]).toEqual([['a', '1']]);
+
+  const radixOwner = beginRadixOverlay(base.radixValuesForOverlay());
+  expect([...radixOwner.view.entriesWithPrefix(new TextEncoder().encode('a'))]).toEqual([['a', '1']]);
+  discardRadixOverlay(radixOwner);
 
   const prepared = prepareAccountCollectionOverlay(owner);
   expect(prepared.values).toBe(base);
