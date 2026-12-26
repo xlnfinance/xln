@@ -539,7 +539,7 @@ contract EntityRegistry is ERC1155 {
     bytes32 newBoardHash,
     ProposerType authority,
     uint256 actionNonce
-  ) public view returns (bytes memory) {
+  ) internal view returns (bytes memory) {
     return HankoEncoding.encodeBoardProposal(
       BOARD_PROPOSAL_DOMAIN,
       block.chainid,
@@ -570,7 +570,7 @@ contract EntityRegistry is ERC1155 {
     ProposerType proposedBy,
     ProposerType cancelledBy,
     uint256 actionNonce
-  ) public view returns (bytes memory) {
+  ) internal view returns (bytes memory) {
     return HankoEncoding.encodeBoardProposalCancel(
       BOARD_PROPOSAL_CANCEL_DOMAIN,
       block.chainid,
@@ -1089,7 +1089,7 @@ contract EntityRegistry is ERC1155 {
     uint256 tokenId,
     uint256 amount,
     uint256 actionNonce
-  ) public view returns (bytes memory) {
+  ) internal view returns (bytes memory) {
     return HankoEncoding.encodeEntityTransfer(
       block.chainid,
       address(this),
@@ -1180,7 +1180,7 @@ contract EntityRegistry is ERC1155 {
     uint256 dividendAmount,
     string memory purpose,
     uint256 actionNonce
-  ) public view returns (bytes memory) {
+  ) internal view returns (bytes memory) {
     return HankoEncoding.encodeReleaseControlShares(
       block.chainid,
       address(this),
@@ -1217,7 +1217,7 @@ contract EntityRegistry is ERC1155 {
     uint256 actionNonce,
     bytes32 cancelledActionHash,
     EntityRegistryActionKind cancelledActionKind
-  ) public view returns (bytes memory) {
+  ) internal view returns (bytes memory) {
     return HankoEncoding.encodeCancelEntityRegistryAction(
       block.chainid,
       address(this),

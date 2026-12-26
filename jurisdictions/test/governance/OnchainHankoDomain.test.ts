@@ -529,12 +529,8 @@ describe('canonical on-chain Hanko domains', function () {
     expect(await hankoCodec.computeReleaseControlSharesHankoHashForDomain(
       chainId, entityRegistryAddress, 2, 0, depositoryAddress, 100, 200, 'Series A', 1,
     )).to.equal(hashReleaseControlSharesHankoPayload(entityRegistryDomain, releaseAuthorization));
-    expect(await entityRegistry.encodeEntityTransferHankoPayload(2, recipient.address, 2, 100, 1))
-      .to.equal(encodeEntityTransferHankoPayload(entityRegistryDomain, transferAuthorization));
     expect(await entityRegistry.computeEntityTransferHankoHash(2, recipient.address, 2, 100, 1))
       .to.equal(hashEntityTransferHankoPayload(entityRegistryDomain, transferAuthorization));
-    expect(await entityRegistry.encodeReleaseControlSharesHankoPayload(2, depositoryAddress, 100, 200, 'Series A', 1))
-      .to.equal(encodeReleaseControlSharesHankoPayload(entityRegistryDomain, releaseAuthorization));
     expect(await entityRegistry.computeReleaseControlSharesHankoHash(2, depositoryAddress, 100, 200, 'Series A', 1))
       .to.equal(hashReleaseControlSharesHankoPayload(entityRegistryDomain, releaseAuthorization));
     expect(await hankoCodec.encodeCancelEntityRegistryActionHankoPayloadForDomain(
@@ -555,12 +551,6 @@ describe('canonical on-chain Hanko domains', function () {
       cancelAuthorization.cancelledActionHash,
       cancelAuthorization.cancelledActionKind,
     )).to.equal(hashCancelEntityRegistryActionHankoPayload(entityRegistryDomain, cancelAuthorization));
-    expect(await entityRegistry.encodeCancelEntityRegistryActionHankoPayload(
-      cancelAuthorization.entityNumber,
-      cancelAuthorization.actionNonce,
-      cancelAuthorization.cancelledActionHash,
-      cancelAuthorization.cancelledActionKind,
-    )).to.equal(encodeCancelEntityRegistryActionHankoPayload(entityRegistryDomain, cancelAuthorization));
     expect(await entityRegistry.computeCancelEntityRegistryActionHankoHash(
       cancelAuthorization.entityNumber,
       cancelAuthorization.actionNonce,
@@ -587,12 +577,6 @@ describe('canonical on-chain Hanko domains', function () {
       boardProposalAuthorization.authority,
       boardProposalAuthorization.actionNonce,
     )).to.equal(hashBoardProposalHankoPayload(entityRegistryDomain, boardProposalAuthorization));
-    expect(await entityRegistry.encodeBoardProposalHankoPayload(
-      boardProposalAuthorization.entityId,
-      boardProposalAuthorization.newBoardHash,
-      boardProposalAuthorization.authority,
-      boardProposalAuthorization.actionNonce,
-    )).to.equal(encodeBoardProposalHankoPayload(entityRegistryDomain, boardProposalAuthorization));
     expect(await entityRegistry.computeBoardProposalHash(
       boardProposalAuthorization.entityId,
       boardProposalAuthorization.newBoardHash,
@@ -621,13 +605,6 @@ describe('canonical on-chain Hanko domains', function () {
       boardProposalCancelAuthorization.cancelledBy,
       boardProposalCancelAuthorization.actionNonce,
     )).to.equal(hashBoardProposalCancelHankoPayload(entityRegistryDomain, boardProposalCancelAuthorization));
-    expect(await entityRegistry.encodeBoardProposalCancelHankoPayload(
-      boardProposalCancelAuthorization.entityId,
-      boardProposalCancelAuthorization.proposedBoardHash,
-      boardProposalCancelAuthorization.proposedBy,
-      boardProposalCancelAuthorization.cancelledBy,
-      boardProposalCancelAuthorization.actionNonce,
-    )).to.equal(encodeBoardProposalCancelHankoPayload(entityRegistryDomain, boardProposalCancelAuthorization));
     expect(await entityRegistry.computeBoardProposalCancelHash(
       boardProposalCancelAuthorization.entityId,
       boardProposalCancelAuthorization.proposedBoardHash,
