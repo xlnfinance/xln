@@ -36,6 +36,9 @@ export class UnfitRpcAnswerError extends FailureDispositionError {
   }
 }
 
+const MISSING_REVERT_DATA_PATTERN = /missing revert data|missing revert reason|no revert data/i;
+const stripNullRevertField = (message: string): string => message.replace(/\brevert\s*=\s*null\b/gi, '');
+
 /** Ethers wraps even throttling as CALL_EXCEPTION with "missing revert data".
  * Only a contract result or the node's original execution error proves a revert. */
 export const isRpcExecutionFailure = (error: unknown): boolean => {
@@ -45,8 +48,8 @@ export const isRpcExecutionFailure = (error: unknown): boolean => {
   };
   const message = error instanceof RpcAnswerError ? error.message : rpc.info?.error?.message ?? rpc.error?.message;
   if (rpc.code === 'CALL_EXCEPTION' && typeof rpc.data === 'string' && rpc.data.startsWith('0x')) return true;
-  return typeof message === 'string' && !/missing revert data/i.test(message) &&
-    /revert|out of gas|opcode|invalid jump|stack underflow|stack overflow/i.test(message);
+  return typeof message === 'string' && !MISSING_REVERT_DATA_PATTERN.test(message) &&
+    /revert|out of gas|opcode|invalid jump|stack underflow|stack overflow/i.test(stripNullRevertField(message));
 };
 
 /** The chain that a node serves replaced a block. Fatal only when an Entity already certified that block. */
@@ -141,8 +144,8 @@ const hasRevertedReceipt = (error: unknown): boolean =>
   });
 
 const hasExplicitRevertMessage = (message: string): boolean => {
-  if (/missing revert data|missing revert reason|no revert data/i.test(message)) return false;
-  const cleaned = message.replace(/\brevert\s*=\s*null\b/gi, '');
+  if (MISSING_REVERT_DATA_PATTERN.test(message)) return false;
+  const cleaned = stripNullRevertField(message);
   return /staticCall revert|execution reverted|reverted with|VM Exception|\bpanic\b/i.test(cleaned);
 };
 
@@ -158,7 +161,12 @@ const classifyCategory = (code: string, message: string, error: unknown): JAdapt
     return 'transient';
   }
   if (TERMINAL_CODES.has(code)) return 'terminal';
-  if (/staticCall revert|execution reverted|\brevert(?:ed)?\b|panic\b/i.test(message)) return 'terminal';
+  if (
+    !MISSING_REVERT_DATA_PATTERN.test(message) &&
+    /staticCall revert|execution reverted|\brevert(?:ed)?\b|panic\b/i.test(stripNullRevertField(message))
+  ) {
+    return 'terminal';
+  }
   if (TRANSIENT_CODES.has(code)) return 'transient';
   if (code === 'UNKNOWN_ERROR' || (code === 'BAD_DATA' && /missing response for request/i.test(message))) {
     return 'transient';

@@ -1056,19 +1056,10 @@ describe('proofs/C2 hot-vs-cold account roots', () => {
     staleHarness.checkAll('d4-stale-window-drop');
   });
 
-  test('duplicate-pullId cross_pull_lock halts at proposal (finding C2-H2, current behavior)', async () => {
-    // Found by the hardened generator (seed 20260826, 100 runs): local enqueue
-    // admits two cross_pull_lock txs with the same pullId but different route
-    // update timestamps (mempool fingerprint dedup only catches exact bytes), and the
-    // second one then trips the deliberate proposal tripwire
-    // CROSS_J_PULL_LOCK_PROPOSAL_FAILED (halt_runtime) instead of a typed
-    // row rejection. Production pulls come from the deterministic Entity
-    // command planner, but a current board may submit AccountTx directly —
-    // the same authority class as F1/FX-3. Availability candidate on owner
-    // decision; this pin holds the current halt behavior and proves the
-    // committed roots stay hot==cold up to the halt.
-    // Amounts now belong to the route-derived ID; vary only updatedAt to keep
-    // both openings canonical while exercising a genuine duplicate pull ID.
+  test('duplicate-pullId cross_pull_lock is rejected at local admission without halting proposal (finding C2-H2)', async () => {
+    // Fixed in BUG-14 (ef4bda02e): local admission now rejects a duplicate
+    // pullId cross_pull_lock even when route.updatedAt differs, so the queue
+    // never trips the proposal tripwire and committed roots stay hot==cold.
     const harness = new BilateralHarness();
     const firstTx = harness.buildPullLockTx('alpha', 2, 4, 150n);
     const secondTx = harness.buildPullLockTx('alpha', 2, 4, 150n);
@@ -1078,10 +1069,12 @@ describe('proofs/C2 hot-vs-cold account roots', () => {
     expect(first.ok && first.admittedAccountTxCount).toBe(1);
     harness.checkAll('c2-h2 step-1');
     const second = await harness.admitRaw('alpha', [secondTx]);
-    expect(second.ok && second.admittedAccountTxCount).toBe(1);
+    expect(second.ok).toBe(true);
+    expect(second.admittedAccountTxCount).toBe(0);
     harness.checkAll('c2-h2 step-2');
-    await expect(harness.step({ kind: 'propose', side: 'alpha' })).rejects.toThrow('CROSS_J_PULL_LOCK_PROPOSAL_FAILED');
-    harness.checkAll('c2-h2 halted-but-committed-roots-consistent');
+    const proposed = await harness.step({ kind: 'propose', side: 'alpha' });
+    expect(proposed).toBeDefined();
+    harness.checkAll('c2-h2 rejected-at-admission-and-roots-consistent');
   });
 
   for (const { seed, runs } of [

@@ -1,7 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 
 import { isTransientJAdapterStartupError } from '../../../jurisdiction/adapter/kernel/retry';
-import { JBroadcastReceiptError, makeJAdapterFailureResult } from '../../../protocol/errors/j-adapter-failure';
+import {
+  isRpcExecutionFailure,
+  JBroadcastReceiptError,
+  makeJAdapterFailureResult,
+} from '../../../protocol/errors/j-adapter-failure';
 import {
   submitBoardActivation,
   type RpcEntityRegistrySubmitContext,
@@ -54,6 +58,16 @@ describe('structured J-adapter failure taxonomy', () => {
       `0x${'11'.repeat(32)}`,
       Object.assign(new Error('missing revert data'), { code: 'CALL_EXCEPTION', receipt: { status: 0 } }),
     ))).toMatchObject({ failure: { category: 'terminal', code: 'CALL_EXCEPTION' } });
+    expect(isRpcExecutionFailure(Object.assign(new Error('wrapped'), {
+      info: { error: { message: 'no revert data' } },
+    }))).toBe(false);
+    expect(isRpcExecutionFailure(Object.assign(new Error('wrapped'), {
+      info: { error: { message: 'rate limit (revert=null)' } },
+    }))).toBe(false);
+    expect(makeJAdapterFailureResult(ethersError('UNKNOWN_ERROR', 'no revert data')))
+      .toMatchObject({ failure: { category: 'transient', code: 'UNKNOWN_ERROR' } });
+    expect(makeJAdapterFailureResult(ethersError('UNKNOWN_ERROR', 'rate limit (revert=null)')))
+      .toMatchObject({ failure: { category: 'transient', code: 'UNKNOWN_ERROR' } });
   });
 
   test.each([

@@ -255,8 +255,8 @@ describe('On-chain Hanko cross-chain replay protection', () => {
     const actionEntityId = generateLazyEntityId([initiator.address], 1n).toLowerCase();
     const actionEncodedBoard = encodeSingleSignerBoard(initiator.address);
     await Promise.all([
-      adapterA.entityRegistry.registerNumberedEntity(actionEncodedBoard).then((tx) => tx.wait()),
-      adapterB.entityRegistry.registerNumberedEntity(actionEncodedBoard).then((tx) => tx.wait()),
+      adapterA.entityRegistry.registerNumberedEntityWithDelay(actionEncodedBoard, 60 * 24 * 60 * 60).then((tx) => tx.wait()),
+      adapterB.entityRegistry.registerNumberedEntityWithDelay(actionEncodedBoard, 60 * 24 * 60 * 60).then((tx) => tx.wait()),
     ]);
     // The anti-dilution rule also reads the shares one second back. Anvil may give the next block the
     // registration's own second, which no public chain does.

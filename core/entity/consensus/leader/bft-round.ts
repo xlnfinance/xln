@@ -586,6 +586,15 @@ const handleIncomingBftQC = async (
     return rejectEntityConsensusInput(context, 'BFT_QC_INVALID');
   }
   if (qc.phase === 'prepare') {
+    // Once this seat's watcher has moved authority to an incoming board (without holding a
+    // lock/commitQC on the replaced board), an uncommitted PrepareQC from the replaced board
+    // must not be buffered into pendingPrepareQC or lock this seat out of the new board.
+    // CommitQCs from the replaced board are still accepted below because they prove finality.
+    const nextAuthority = getNextAuthority(env, workingReplica);
+    const nextBoardHash = computeSafeAuthorityBoardHash(env, nextAuthority.replica.state.config);
+    if (nextAuthority.activationHeight !== null && nextBoardHash && qcBoardHash !== nextBoardHash) {
+      return noopEntityConsensusInput(context, 'BFT_QC_OTHER_BOARD_IGNORED');
+    }
     if (matchingProposalBody && knownFrame) {
       installPrepareLock(workingReplica, qc, knownFrame);
       if (workingReplica.bftRound && workingReplica.bftRound.view === qc.view && matchingExecution && proposal && execution) {

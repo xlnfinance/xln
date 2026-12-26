@@ -63,8 +63,8 @@ const manifest = () => ({
   chainId: 42161,
   deployer: signer,
   foundationRecipient: foundation,
-  // The verified EntityRegistry receipt block (entityRegistry is names[4]).
-  entityRegistryDeploymentBlock: 5,
+  // The verified EntityRegistry receipt block (entityRegistry is names[5]).
+  entityRegistryDeploymentBlock: 6,
   contracts: Object.fromEntries(names.map((name, index) => [name, address((index + 1).toString(16))])),
   evmContracts: {
     ...Object.fromEntries(names.map((name, index) => [name, {
@@ -102,8 +102,8 @@ describe('Stack Manager exact boundaries', () => {
   test('refuses a scan floor that is not the verified EntityRegistry deployment block', () => {
     // The floor is persisted and announced to watchers; a later block made
     // them skip every FoundationBootstrapped/EntityRegistered log before it.
-    expect(() => decodeJurisdictionStackManifest({ ...manifest(), entityRegistryDeploymentBlock: 6 }))
-      .toThrow('STACK_MANAGER_ENTITY_REGISTRY_BLOCK_MISMATCH:6:5');
+    expect(() => decodeJurisdictionStackManifest({ ...manifest(), entityRegistryDeploymentBlock: 7 }))
+      .toThrow('STACK_MANAGER_ENTITY_REGISTRY_BLOCK_MISMATCH:7:6');
   });
 
   test('accepts canonical V1 operator input and normalizes EOAs', () => {

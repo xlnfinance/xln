@@ -21,6 +21,7 @@ const CONTRACT_NAMES = [
   'depositoryOps',
   'hashLadderRegistry',
   'hankoVerifier',
+  'entityRegistryOps',
   'entityRegistry',
   'depository',
   'clauseEvaluator',

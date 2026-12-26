@@ -304,7 +304,8 @@ const shouldStartProposal = (
   // This seat led this view before it lost its replica, and another seat returned the vote. That seat also returns
   // the frame: a second frame in the same view would be equivocation.
   const voted = replica.bftVotedViews;
-  const view = getReplicaProposalLeader(getNextAuthority(env, replica).replica).view;
+  const nextAuthority = getNextAuthority(env, replica);
+  const view = getReplicaProposalLeader(nextAuthority.replica).view;
   if (voted?.height === nextHeight && voted.prepare.has(view)) return false;
   return (
     localCanPropose &&
@@ -316,7 +317,11 @@ const shouldStartProposal = (
     !replica.lockedFrame &&
     !replica.lockedQC &&
     replica.commitQC?.height !== nextHeight &&
-    replica.pendingPrepareQC?.height !== nextHeight
+    !(
+      replica.pendingPrepareQC?.height === nextHeight &&
+      replica.pendingPrepareQC.boardHash.toLowerCase() ===
+        computeAuthorityBoardHash(env, nextAuthority.replica.state.config).toLowerCase()
+    )
   );
 };
 
