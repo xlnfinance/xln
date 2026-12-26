@@ -17,6 +17,7 @@ import { EntranceTour } from './components/Tour';
 import { invoiceLink } from './screens/invoice-checkout';
 import { stripRemoteRuntimeLink } from '../../frontend/src/lib/utils/runtime/remoteRuntimeLink';
 import { Loading } from './components/Loading';
+import { RoutePerfTracker } from './runtime/perf-bench';
 
 const Home = lazy(() => import('./screens/Home').then(m => ({ default: m.Home })));
 const AccountDetail = lazy(() => import('./screens/AccountDetail').then(m => ({ default: m.AccountDetail })));
@@ -150,6 +151,7 @@ function WalletApp() {
 
   return (
     <Shell>
+      <RoutePerfTracker />
       <Suspense fallback={<div className="screen"><Loading size="page" rows={6} label="Opening the screen…" /></div>}>
         <Routes key={visit}>
           <Route path="/" element={<HomeOrDesk />} />

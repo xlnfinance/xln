@@ -60,7 +60,7 @@ const closeJAdaptersAfterFailure = async (adapters: readonly JAdapter[], error: 
   throw new AggregateError([error, ...closeFailures], 'RESTORE_JADAPTER_FAILED_AND_CLOSE_FAILED');
 };
 
-const assertJAdapterMatchesReplica = async (name: string, jReplica: JReplica, jadapter: JAdapter): Promise<void> => {
+export const assertJAdapterMatchesReplica = async (name: string, jReplica: JReplica, jadapter: JAdapter): Promise<void> => {
   const expectedAddresses = {
     account: String(jReplica.contracts?.account || '')
       .trim()

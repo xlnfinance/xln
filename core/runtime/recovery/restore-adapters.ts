@@ -7,8 +7,8 @@ import type { EntityReplica } from '../../entity/types';
 import type { RuntimeReplica, RuntimeTx } from '../types';
 import type { JReplica } from '../../types/jurisdiction-runtime';
 import { createStructuredLogger } from '../../support/logger';
-import { ensureLiveJAdapterForReplica } from './j-adapter-restore';
-import { getLiveJAdapter } from '../j-submit/live-jadapters';
+import { assertJAdapterMatchesReplica, ensureLiveJAdapterForReplica } from './j-adapter-restore';
+import { attachLiveJAdapter, getLiveJAdapter } from '../j-submit/live-jadapters';
 
 const runtimeLog = createStructuredLogger('runtime');
 
@@ -137,31 +137,57 @@ export const reconcileRecoveryInfraEffects = async (
       importedEntityIds.add(tx.entityId.toLowerCase());
     }
   }
-  for (const name of jurisdictionNames) {
-    const entry = findJurisdictionByName(env, name);
-    if (!entry) {
-      throw new Error(`COMMITTED_JURISDICTION_REPLICA_MISSING:${name}`);
-    }
-    const adapter = await ensureLiveJAdapterForReplica(env, entry[0], {
-      allowBrowserVm: true,
-      context: `postcommit:${entry[0]}`,
-      attempts: typeof window !== 'undefined' ? 5 : 3,
-    });
-    if (!adapter) {
-      throw new Error(`COMMITTED_JURISDICTION_ADAPTER_MISSING:${entry[0]}`);
-    }
-    if (adapter.mode === 'browservm') {
-      const browserVM = adapter.getBrowserVM();
-      if (!browserVM) {
-        throw new Error(`COMMITTED_BROWSERVM_MISSING:${entry[0]}`);
+  // Reuse verified adapters prepared during importJ (zero duplicate RPC
+  // handshakes) and reconcile independent Jurisdictions concurrently.
+  await Promise.all(
+    [...jurisdictionNames].map(async name => {
+      const entry = findJurisdictionByName(env, name);
+      if (!entry) {
+        throw new Error(`COMMITTED_JURISDICTION_REPLICA_MISSING:${name}`);
       }
-      assertBrowserVMJurisdiction(
-        adapter.addresses.depository,
-        adapter.chainId,
-        browserVM,
-      );
-    }
-  }
+      const [canonicalName, jReplica] = entry;
+      let adapter = getLiveJAdapter(env, canonicalName) ?? null;
+      const preparedMap = env.infrastructure?.preparedJAdapters;
+      const preparedKey = canonicalName.trim().toLowerCase();
+      const prepared = preparedMap?.get(preparedKey);
+      if (prepared) {
+        preparedMap?.delete(preparedKey);
+        if (!adapter) {
+          try {
+            await assertJAdapterMatchesReplica(canonicalName, jReplica, prepared);
+            attachLiveJAdapter(env, canonicalName, prepared);
+            adapter = prepared;
+          } catch (error) {
+            await prepared.close().catch(() => undefined);
+            throw error;
+          }
+        } else if (prepared !== adapter) {
+          await prepared.close().catch(() => undefined);
+        }
+      }
+      if (!adapter) {
+        adapter = await ensureLiveJAdapterForReplica(env, canonicalName, {
+          allowBrowserVm: true,
+          context: `postcommit:${canonicalName}`,
+          attempts: typeof window !== 'undefined' ? 5 : 3,
+        });
+      }
+      if (!adapter) {
+        throw new Error(`COMMITTED_JURISDICTION_ADAPTER_MISSING:${canonicalName}`);
+      }
+      if (adapter.mode === 'browservm') {
+        const browserVM = adapter.getBrowserVM();
+        if (!browserVM) {
+          throw new Error(`COMMITTED_BROWSERVM_MISSING:${canonicalName}`);
+        }
+        assertBrowserVMJurisdiction(
+          adapter.addresses.depository,
+          adapter.chainId,
+          browserVM,
+        );
+      }
+    }),
+  );
   if (jurisdictionNames.size > 0) {
     assertPersistedContractConfigReady(
       env,

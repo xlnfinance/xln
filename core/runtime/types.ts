@@ -532,6 +532,12 @@ interface RuntimeInfrastructure {
    * force every hash/snapshot path to remember an exclusion list.
    */
   liveJAdapters?: Map<string, import('../jurisdiction/adapter/types').JAdapter>;
+  /**
+   * Verified adapters produced during `importJ` materialization and held here
+   * strictly until durable `completeImportJ` commit promotes them to `liveJAdapters`.
+   * Process-local only: eliminates duplicate RPC contract/registry handshakes on boot.
+   */
+  preparedJAdapters?: Map<string, import('../jurisdiction/adapter/types').JAdapter>;
   /** What each Entity has proven between the pages of a reserve scan. Empty while the scan follows the tip. */
   reserveScanAncestors?: Map<string, import('../jurisdiction/adapter/receipt/ancestors').AncestorWalk>;
   /** Process-local transport overrides by jurisdiction identity; retained when adapters are recreated. */

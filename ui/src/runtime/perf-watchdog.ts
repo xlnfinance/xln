@@ -1,6 +1,7 @@
 import { getRecentBrowserErrors, submitClientReport } from '@xln/frontend/lib/debug/browser-telemetry';
 import { getAdapter } from './adapter';
 import { readPerfAppSnapshot } from './perf-app-snapshot';
+import { installXlnPerfHandle, recordPerfEvent } from './perf-bench';
 
 /**
  * Owner SLA thresholds:
@@ -13,7 +14,7 @@ export const PERF_INVESTIGATE_MS = 500;
 export const PERF_HARD_DEBUG_MS = 1_000;
 const STALL_DUMP_SCHEDULE_MS = [1_000, 10_000, 60_000] as const;
 
-export type PerfSpan = { step: string; startMs: number; durationMs: number };
+export type PerfSpan = { step: string; startMs: number; durationMs: number; startUs?: number; durationUs?: number };
 
 const nowMs = (): number => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
@@ -75,6 +76,7 @@ export async function withPerfWatchdog<T>(
   fn: (mark: (step: string) => void) => Promise<T>,
   options?: { initialPhase?: string },
 ): Promise<T> {
+  installXlnPerfHandle();
   const startedAt = nowMs();
   let currentPhase = options?.initialPhase ?? 'start';
   let phaseStartedAt = startedAt;
@@ -84,7 +86,16 @@ export async function withPerfWatchdog<T>(
   const mark = (step: string): void => {
     const t = nowMs();
     if (currentPhase && currentPhase !== step) {
-      spans.push({ step: currentPhase, startMs: Math.round(phaseStartedAt - startedAt), durationMs: Math.round(t - phaseStartedAt) });
+      const startUs = Math.round((phaseStartedAt - startedAt) * 1_000);
+      const durationUs = Math.round((t - phaseStartedAt) * 1_000);
+      spans.push({
+        step: currentPhase,
+        startMs: Math.round(phaseStartedAt - startedAt),
+        durationMs: Math.round(t - phaseStartedAt),
+        startUs,
+        durationUs,
+      });
+      recordPerfEvent('span', `${action}:${currentPhase}`, durationUs);
     }
     currentPhase = step;
     phaseStartedAt = t;
@@ -122,8 +133,18 @@ export async function withPerfWatchdog<T>(
 
   try {
     const result = await fn(mark);
-    const totalMs = Math.round(nowMs() - startedAt);
-    spans.push({ step: currentPhase, startMs: Math.round(phaseStartedAt - startedAt), durationMs: Math.round(nowMs() - phaseStartedAt) });
+    const totalRawMs = nowMs() - startedAt;
+    const totalMs = Math.round(totalRawMs);
+    const tailUs = Math.round((nowMs() - phaseStartedAt) * 1_000);
+    spans.push({
+      step: currentPhase,
+      startMs: Math.round(phaseStartedAt - startedAt),
+      durationMs: Math.round(nowMs() - phaseStartedAt),
+      startUs: Math.round((phaseStartedAt - startedAt) * 1_000),
+      durationUs: tailUs,
+    });
+    recordPerfEvent('span', `${action}:${currentPhase}`, tailUs);
+    recordPerfEvent('action', action, Math.round(totalRawMs * 1_000), currentPhase);
     if (totalMs >= PERF_INVESTIGATE_MS) {
       const hard = totalMs >= PERF_HARD_DEBUG_MS;
       const env = hard ? await collectEnvSnapshot(currentPhase) : { phase: currentPhase, online: typeof navigator !== 'undefined' ? navigator.onLine : null };
@@ -141,8 +162,18 @@ export async function withPerfWatchdog<T>(
     }
     return result;
   } catch (error) {
-    const totalMs = Math.round(nowMs() - startedAt);
-    spans.push({ step: currentPhase, startMs: Math.round(phaseStartedAt - startedAt), durationMs: Math.round(nowMs() - phaseStartedAt) });
+    const totalRawMs = nowMs() - startedAt;
+    const totalMs = Math.round(totalRawMs);
+    const tailUs = Math.round((nowMs() - phaseStartedAt) * 1_000);
+    spans.push({
+      step: currentPhase,
+      startMs: Math.round(phaseStartedAt - startedAt),
+      durationMs: Math.round(nowMs() - phaseStartedAt),
+      startUs: Math.round((phaseStartedAt - startedAt) * 1_000),
+      durationUs: tailUs,
+    });
+    recordPerfEvent('span', `${action}:${currentPhase}`, tailUs);
+    recordPerfEvent('action', action, Math.round(totalRawMs * 1_000), currentPhase);
     const message = error instanceof Error ? error.message : String(error);
     const stack = error instanceof Error ? error.stack : undefined;
     const env = await collectEnvSnapshot(currentPhase);

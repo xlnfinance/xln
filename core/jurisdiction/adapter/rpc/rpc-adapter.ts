@@ -90,11 +90,21 @@ export async function createRpcAdapter(
     }
   };
   trace('provider.eth_chainId:start');
-  const rpcChainId = await readAndAssertRpcChainId(provider, config.chainId);
-  trace('provider.eth_chainId:done', { rpcChainId, configChainId: Number(config.chainId) });
-
   const chainIo = createRpcChainIo(config, provider, signer);
-  const stack = await createRpcContractStack(config, provider, signer, chainIo);
+  // Overlap read-only chainId assertion with contract code/deployment checks
+  // when attaching to an existing replica stack (saves a full RPC RTT per J).
+  let rpcChainId: number;
+  let stack: Awaited<ReturnType<typeof createRpcContractStack>>;
+  if (config.fromReplica) {
+    [rpcChainId, stack] = await Promise.all([
+      readAndAssertRpcChainId(provider, config.chainId),
+      createRpcContractStack(config, provider, signer, chainIo),
+    ]);
+  } else {
+    rpcChainId = await readAndAssertRpcChainId(provider, config.chainId);
+    stack = await createRpcContractStack(config, provider, signer, chainIo);
+  }
+  trace('provider.eth_chainId:done', { rpcChainId, configChainId: Number(config.chainId) });
   const sequencer = createRpcTransactionSequencer({
     provider,
     primarySigner: signer,

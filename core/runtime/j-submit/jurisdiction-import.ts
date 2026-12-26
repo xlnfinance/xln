@@ -483,7 +483,7 @@ const buildPreparedJurisdictionImportResult = async (
 
 const prepareJurisdictionImportResult = async (
   pending: PendingJurisdictionImport,
-): Promise<JurisdictionImportResult> => {
+): Promise<{ result: JurisdictionImportResult; adapter: JAdapter }> => {
   const request = pending.request;
   const isBrowserVM = request.rpcs.length === 0;
   jurisdictionImportLog.info('jurisdiction.import_start', {
@@ -512,9 +512,11 @@ const prepareJurisdictionImportResult = async (
   } catch (error) {
     primaryError = error;
   }
-  await closePreparedAdapter(adapter, primaryError);
+  if (primaryError !== undefined || !result) {
+    await closePreparedAdapter(adapter, primaryError ?? new Error(`IMPORT_J_RESULT_MISSING:${request.name}`));
+  }
   if (!result) throw new Error(`IMPORT_J_RESULT_MISSING:${request.name}`);
-  return result;
+  return { result, adapter };
 };
 
 const rejectedImportCode = (error: unknown): string | null => {
@@ -602,8 +604,15 @@ export const materializePendingJurisdictionImportResults = async (
       recordImportFailure(env, intent, outcome.reason, now);
       continue;
     }
-    const result = outcome.value;
+    const { result, adapter } = outcome.value;
     env.infrastructure?.jurisdictionImportFailures?.delete(intent.importId);
+    const preparedAdapters = ensureRuntimeInfrastructure(env).preparedJAdapters ??= new Map();
+    const adapterKey = jurisdictionNameKey(result.name);
+    const previousPrepared = preparedAdapters.get(adapterKey);
+    if (previousPrepared && previousPrepared !== adapter) {
+      await previousPrepared.close().catch(() => undefined);
+    }
+    preparedAdapters.set(adapterKey, adapter);
     enqueue(markLocalJImportResultRuntimeTx({ type: 'completeImportJ', data: result }));
     jurisdictionImportLog.info('jurisdiction.ready', {
       name: result.name,
