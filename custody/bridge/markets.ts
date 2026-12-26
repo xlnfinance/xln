@@ -1,16 +1,13 @@
 import { formatUnits, parseUnits } from 'ethers';
-import { DEFAULT_TOKENS } from '../../core/jurisdiction/machine/config/default-tokens';
+import {
+  loadJurisdictionRegistry,
+  MAX_XLN_TOKEN_ID,
+  resolveCustodyTokens,
+  type CustodyToken,
+} from '../tokens';
 
 export type Asset = { tokenId: number; symbol: string; name: string; network: string; decimals: number };
 export type Market = { id: string; base: Asset; quote: Asset; lot: bigint; tick: bigint };
-
-export const XLN_ASSETS: Asset[] = DEFAULT_TOKENS.map(({ symbol, name, decimals }, index) => ({
-  symbol,
-  name,
-  decimals,
-  network: 'XLN',
-  tokenId: index + 1,
-}));
 
 // Local-only ledger IDs, never accepted as XLN daemon token IDs. Do not renumber.
 // The last two columns are the network fee charged to the user and the smallest
@@ -30,6 +27,12 @@ const listed: [number, string, string, number, number, string, string][] = [
   [10012, 'TRX', 'TRON', 6, 1, '1', '5'],
 ];
 
+for (const [tokenId, symbol] of listed) {
+  if (tokenId <= MAX_XLN_TOKEN_ID) {
+    throw new Error(`NATIVE_ASSET_ID_BELOW_XLN_BOUND:${symbol}:${tokenId}`);
+  }
+}
+
 export const NATIVE_ASSETS: Asset[] = listed.map(([tokenId, symbol, name, decimals]) => ({
   tokenId,
   symbol,
@@ -37,17 +40,62 @@ export const NATIVE_ASSETS: Asset[] = listed.map(([tokenId, symbol, name, decima
   network: name,
   decimals,
 }));
-export const ASSETS: Asset[] = [...XLN_ASSETS, ...NATIVE_ASSETS];
-export const MARKETS: Market[] = NATIVE_ASSETS.flatMap((base, i) => {
-  const places = listed[i]![4];
-  return XLN_ASSETS.map(quote => ({
-    id: base.symbol + '-' + quote.symbol,
-    base,
-    quote,
-    lot: 10n ** BigInt(base.decimals - places),
-    tick: 10n ** BigInt(places + (quote.symbol === 'WETH' ? 8 : 0)),
+
+export function createCustodyCatalog(tokens: readonly CustodyToken[]) {
+  const xlnAssets: Asset[] = tokens.map(({ tokenId, symbol, name, decimals }) => ({
+    tokenId,
+    symbol,
+    name,
+    network: 'XLN',
+    decimals,
   }));
-});
+  const assets: Asset[] = [...xlnAssets, ...NATIVE_ASSETS];
+  const markets: Market[] = NATIVE_ASSETS.flatMap((base, i) => {
+    const places = listed[i]![4];
+    return xlnAssets.map(quote => ({
+      id: base.symbol + '-' + quote.symbol,
+      base,
+      quote,
+      lot: 10n ** BigInt(base.decimals - places),
+      tick: 10n ** BigInt(places + (quote.symbol === 'WETH' ? 8 : 0)),
+    }));
+  });
+  return {
+    custodyTokens: [...tokens],
+    xlnAssets,
+    assets,
+    markets,
+    getMarket(id: string): Market {
+      const market = markets.find(m => m.id === id);
+      if (!market) throw new Error('UNKNOWN_MARKET');
+      return market;
+    },
+    getAsset(symbol: string): Asset {
+      const asset = assets.find(a => a.symbol === symbol);
+      if (!asset) throw new Error('UNKNOWN_ASSET');
+      return asset;
+    },
+  };
+}
+
+// One canonical token registry shared by dashboard rows, ledger, journal,
+// reserve attribution, withdrawals, delivery, and exchange markets.
+const isSimulation = (process.env['BRIDGE_MODE'] ?? 'custody') === 'simulation';
+const activeJurisdictionKey = !isSimulation
+  ? String(process.env['CUSTODY_JURISDICTION_ID'] || process.env['CUSTODY_JURISDICTION'] || '').trim() || undefined
+  : undefined;
+
+const activeCatalog = createCustodyCatalog(
+  resolveCustodyTokens(
+    activeJurisdictionKey,
+    activeJurisdictionKey ? loadJurisdictionRegistry() : undefined,
+  ),
+);
+
+export const CUSTODY_TOKENS: CustodyToken[] = activeCatalog.custodyTokens;
+export const XLN_ASSETS: Asset[] = activeCatalog.xlnAssets;
+export const ASSETS: Asset[] = activeCatalog.assets;
+export const MARKETS: Market[] = activeCatalog.markets;
 
 /** Launch fee and minimum of a native asset. XLN routes quote their own fee. */
 export function launchFees(asset: Asset) {
@@ -55,16 +103,8 @@ export function launchFees(asset: Asset) {
   return { withdrawalFee: row?.[5] ?? '0', minWithdrawal: row?.[6] ?? '0' };
 }
 
-export function getMarket(id: string): Market {
-  const market = MARKETS.find(m => m.id === id);
-  if (!market) throw new Error('UNKNOWN_MARKET');
-  return market;
-}
-export function getAsset(symbol: string): Asset {
-  const asset = ASSETS.find(a => a.symbol === symbol);
-  if (!asset) throw new Error('UNKNOWN_ASSET');
-  return asset;
-}
+export const getMarket = activeCatalog.getMarket;
+export const getAsset = activeCatalog.getAsset;
 export const units = (amount: bigint, asset: Asset): string => formatUnits(amount, asset.decimals).replace(/\.0$/, '');
 /** A configured amount or a fee, where zero is a valid value. */
 export const atomsOrZero = (amount: unknown, asset: Asset): bigint => (amount === '0' ? 0n : atoms(amount, asset));

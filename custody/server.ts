@@ -1,5 +1,5 @@
 import { INCOMING_IDLE_SECONDS, incomingStream } from './stream/incoming';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
@@ -10,9 +10,8 @@ import { Payouts } from './bridge/payouts';
 import { Shop } from './bridge/shop';
 import { requestId } from './bridge/rails';
 import { requireWithdrawals } from './bridge/listing';
-import { atoms, units, XLN_ASSETS } from './bridge/markets';
+import { atoms, CUSTODY_TOKENS, units, XLN_ASSETS } from './bridge/markets';
 import { XlnLogin } from './login/xln-login';
-import { resolveCustodyTokens, type JurisdictionTokenRegistry } from './tokens';
 import { deriveRuntimeAdapterCapabilityToken } from '../core/node/api/runtime-adapter/security/auth';
 import { RuntimeAdapterError } from '../core/node/api/runtime-adapter/errors';
 import { isLocalOperatorRequest } from '../core/node/api/server/health/redaction';
@@ -139,17 +138,6 @@ if (!simulation) {
     throw new Error('CUSTODY_SIGNER_ID must be an EOA address');
   }
 }
-const loadJurisdictionRegistry = (): JurisdictionTokenRegistry | undefined => {
-  const registryPath = join(dirname(fileURLToPath(import.meta.url)), '..', 'jurisdictions', 'jurisdictions.json');
-  if (!existsSync(registryPath)) return undefined;
-  return JSON.parse(readFileSync(registryPath, 'utf8')) as JurisdictionTokenRegistry;
-};
-
-const TOKENS = resolveCustodyTokens(
-  !simulation ? CUSTODY_JURISDICTION : undefined,
-  !simulation && CUSTODY_JURISDICTION ? loadJurisdictionRegistry() : undefined,
-);
-
 const custodyLog = createStructuredLogger('custody.service');
 const repeats = createRepeatFilter();
 const daemon = new DaemonRpcClient(
@@ -350,7 +338,7 @@ const buildDashboardPayload = (session: SessionRecord) =>
     const account = bridge.dashboard(session.userId);
     const balances = store.getBalances(session.userId);
     const balanceByToken = new Map(balances.map(entry => [entry.tokenId, entry]));
-    const tokenRows = TOKENS.map(token => {
+    const tokenRows = CUSTODY_TOKENS.map(token => {
       const balance = balanceByToken.get(token.tokenId);
       const amountMinor = balance?.amountMinor ?? 0n;
       return {
