@@ -563,6 +563,36 @@ library EntityRegistryOps {
     }
   }
 
+  function _tallyDividendDirectSupport(
+    mapping(uint256 => mapping(address => Checkpoints.Trace208)) storage dividendCheckpoints,
+    bytes32 entityId,
+    uint256 tokenId,
+    address[] memory voters,
+    bytes32[] memory voterEntityIds,
+    uint48 snapshotTs
+  ) private view returns (uint256 directSupport) {
+    address selfTreasury = entityTreasury(uint256(entityId));
+    address previousVoter = address(0);
+    bytes32 previousEntityId = bytes32(0);
+    for (uint256 i = 0; i < voters.length; i++) {
+      address voter = voters[i];
+      bytes32 voterEntityId = voterEntityIds[i];
+      if (voter == address(0) && voterEntityId == bytes32(0)) revert InvalidShareSupportSignature();
+      if (voter != address(0)) {
+        if (voter == selfTreasury) revert TreasuryCannotVote();
+        if (voter == previousVoter) revert DuplicateShareSupporter();
+        if (voter < previousVoter) revert ShareSupportersNotSorted();
+        directSupport += dividendCheckpoints[tokenId][voter].upperLookupRecent(snapshotTs);
+        previousVoter = voter;
+      }
+      if (voterEntityId != bytes32(0)) {
+        if (voterEntityId == entityId) revert TreasuryCannotVote();
+        if (voterEntityId == previousEntityId) revert DuplicateShareSupporter();
+        previousEntityId = voterEntityId;
+      }
+    }
+  }
+
   /// @dev Verify sorted unique DIVIDEND voters reach >50% of circulating supply at `snapshotTs`,
   ///      counting both direct ERC-1155 balances and idle Depository reserve balances (capped per
   ///      Depository at heldAtSnapshot - ownDep so custody shares are never double-counted).
@@ -578,30 +608,12 @@ library EntityRegistryOps {
   ) external view {
     if (voters.length == 0) revert MissingShareSupport();
     if (voters.length > MAX_SHARE_SUPPORTERS) revert TooManyShareSupporters();
-    address selfTreasury = entityTreasury(uint256(entityId));
-    uint256 excluded = dividendCheckpoints[tokenId][selfTreasury].upperLookupRecent(snapshotTs)
+    uint256 excluded = dividendCheckpoints[tokenId][entityTreasury(uint256(entityId))].upperLookupRecent(snapshotTs)
       + dividendOwnReserveAtSnapshot(shareDepositories, dividendReserveTokenIds, dividendCheckpoints, entityId, tokenId, snapshotTs);
     uint256 circulating = _circulatingShares(TOTAL_DIVIDEND_SUPPLY, excluded);
-    uint256 totalSupport = 0;
-    address previousVoter = address(0);
-    bytes32 previousEntityId = bytes32(0);
-    for (uint256 i = 0; i < voters.length; i++) {
-      address voter = voters[i];
-      bytes32 voterEntityId = voterEntityIds[i];
-      if (voter == address(0) && voterEntityId == bytes32(0)) revert InvalidShareSupportSignature();
-      if (voter != address(0)) {
-        if (voter == selfTreasury) revert TreasuryCannotVote();
-        if (voter == previousVoter) revert DuplicateShareSupporter();
-        if (voter < previousVoter) revert ShareSupportersNotSorted();
-        totalSupport += dividendCheckpoints[tokenId][voter].upperLookupRecent(snapshotTs);
-        previousVoter = voter;
-      }
-      if (voterEntityId != bytes32(0)) {
-        if (voterEntityId == entityId) revert TreasuryCannotVote();
-        if (voterEntityId == previousEntityId) revert DuplicateShareSupporter();
-        previousEntityId = voterEntityId;
-      }
-    }
+    uint256 totalSupport = _tallyDividendDirectSupport(
+      dividendCheckpoints, entityId, tokenId, voters, voterEntityIds, snapshotTs
+    );
     totalSupport += _tallyDividendDepositorySupport(
       shareDepositories, dividendReserveTokenIds, dividendCheckpoints, entityId, tokenId, voterEntityIds, snapshotTs
     );
