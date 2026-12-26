@@ -160,7 +160,7 @@ export function Graph3D() {
 		};
 		window.addEventListener('keydown', onKey);
 		return () => window.removeEventListener('keydown', onKey);
-	}, [progress, scenario.keyframes]);
+	}, [liveMode, progress, scenario.keyframes]);
 
 	const selectedEntity = state.entities.find(e => e.id === selectedEntityId) ?? null;
 	const selectedAccount = state.accounts.find(a => a.id === selectedAccountId) ?? null;

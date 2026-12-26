@@ -766,6 +766,7 @@ const handleHandshake = async (
       type: 'error',
       error: `DIRECT_DUPLICATE_RUNTIME_SESSION:${normalizedFrom}`,
     });
+    forgetSession(context, ws);
     ws.close(4009, 'duplicate-runtime');
     return true;
   }

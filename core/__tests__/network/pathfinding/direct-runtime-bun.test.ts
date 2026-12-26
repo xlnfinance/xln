@@ -1328,7 +1328,7 @@ describe('direct runtime websocket route', () => {
       onEntityInputs: () => undefined,
     });
     const upgradeFor = (forwardedFor: string) => {
-      const request = new Request('http://127.0.0.1/direct-runtime', {
+      const request = new Request('http://127.0.0.1/ws', {
         headers: {
           upgrade: 'websocket',
           'x-forwarded-for': forwardedFor,
