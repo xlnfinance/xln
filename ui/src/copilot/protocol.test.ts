@@ -53,4 +53,17 @@ test('parseCopilotReply with streaming strips unclosed xln-action fence', () => 
     text: 'Opening Pay.',
     actions: [],
   });
+
+  const closedThenUnclosed = [
+    'Use Pay.',
+    '```xln-action',
+    '{"type":"highlight","route":"/pay","target":"home-pay","label":"Pay"}',
+    '```',
+    '```XLN-ACTION',
+    '{"type":"draft_tx","kind":"pay"',
+  ].join('\n');
+  expect(parseCopilotReply(closedThenUnclosed, { streaming: true })).toEqual({
+    text: 'Use Pay.',
+    actions: [{ type: 'highlight', route: '/pay', target: 'home-pay', label: 'Pay' }],
+  });
 });

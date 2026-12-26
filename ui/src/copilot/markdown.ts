@@ -1,7 +1,7 @@
 import { renderSafeMarkdown } from '@xln/frontend/lib/security/safe-markdown';
 import type { CopilotProviderConfig } from './store';
 
-const UNCLOSED_ACTION_FENCE_RE = /```xln-action(?:\s|$)[\s\S]*$/i;
+const ACTION_FENCE_OPEN_RE = /```xln-action(?:\s|$)/gi;
 const MARKDOWN_IMAGE_RE = /!\[[^\]]*\]\([^)]*\)/g;
 
 export function isLoopbackUrl(rawUrl: string): boolean {
@@ -31,16 +31,19 @@ export function formatCopilotHost(provider: CopilotProviderConfig, origin: strin
   }
 }
 
-/** While streaming, cut trailing unclosed xln-action blocks so raw JSON never flashes on screen. */
+/** While streaming, cut a trailing unclosed xln-action block (even after earlier closed ones) so raw JSON never flashes on screen. */
 export function stripUnclosedActionFence(markdown: string): string {
-  const match = markdown.match(UNCLOSED_ACTION_FENCE_RE);
-  if (!match || match.index === undefined) return markdown;
-  const tail = markdown.slice(match.index);
-  const openingEnd = tail.indexOf('\n');
-  if (openingEnd >= 0 && tail.slice(openingEnd + 1).includes('```')) {
-    return markdown;
+  ACTION_FENCE_OPEN_RE.lastIndex = 0;
+  let lastMatchIndex = -1;
+  let lastMatchEnd = -1;
+  for (let match = ACTION_FENCE_OPEN_RE.exec(markdown); match !== null; match = ACTION_FENCE_OPEN_RE.exec(markdown)) {
+    lastMatchIndex = match.index;
+    lastMatchEnd = match.index + match[0].length;
   }
-  return markdown.slice(0, match.index).trimEnd();
+  if (lastMatchIndex < 0) return markdown;
+  const tail = markdown.slice(lastMatchEnd);
+  if (tail.includes('```')) return markdown;
+  return markdown.slice(0, lastMatchIndex).trimEnd();
 }
 
 /**

@@ -61,6 +61,7 @@ import { useEntityCore, useWallet, type AccountView } from '../runtime/views';
 import { counterpartyFeePolicy, disputeView } from '../runtime/financial/manage';
 import { knownTokenIds } from '../runtime/token-meta';
 import { normalizeId } from '../runtime/financial/movement-projection';
+import { describeSameJurisdictionSettlement } from '../runtime/financial/swap-settlement';
 import { useI18n } from '../i18n/useI18n';
 
 type Mode = 'same' | 'cross';
@@ -665,19 +666,14 @@ export function Swap() {
             ? `Your waiting orders need ${formatLimit(givePromised, giveMeta.decimals)} ${giveMeta.symbol} of this balance. You can pay up to ${formatLimit(giveSpendable, giveMeta.decimals)} ${giveMeta.symbol}.`
             : `You can send up to ${formatLimit(giveSpendable, giveMeta.decimals)} ${giveMeta.symbol}`
           : receiveReason);
-  // A resting order stays in the book when its limit does not cross the best opposite level.
-  const restingNote = useMemo(() => {
-    if (mode !== 'same' || !prepared || book.status !== 'live') return null;
-    const bestOpposite = sellsBase ? book.bids[0]?.priceTicks : book.asks[0]?.priceTicks;
-    if (!bestOpposite || bestOpposite <= 0n) return null;
-    const crosses = sellsBase ? prepared.priceTicks <= bestOpposite : prepared.priceTicks >= bestOpposite;
-    if (crosses) return null;
-    const diffBps = sellsBase
-      ? Number(((prepared.priceTicks - bestOpposite) * 10_000n) / bestOpposite)
-      : Number(((bestOpposite - prepared.priceTicks) * 10_000n) / bestOpposite);
-    const pct = Math.max(1, Math.round(diffBps / 100));
-    const side = sellsBase ? 'above' : 'below';
-    return `Your price is ${pct}% ${side} the market. The order waits in the book until somebody accepts it. You can cancel it at any time.`;
+  const sameSettlement = useMemo(() => {
+    if (mode !== 'same' || !prepared) return null;
+    return describeSameJurisdictionSettlement({
+      bookStatus: book.status,
+      sellsBase,
+      priceTicks: prepared.priceTicks,
+      bestOppositeTicks: sellsBase ? book.bids[0]?.priceTicks : book.asks[0]?.priceTicks,
+    });
   }, [mode, prepared, book.status, book.bids, book.asks, sellsBase]);
 
   // What is still missing, so a disabled button never stands without a reason.
@@ -1005,13 +1001,11 @@ export function Swap() {
                   <Icon name="link" size={14} />
                   {mode === 'cross'
                     ? 'Both sides of the swap or neither'
-                    : restingNote
-                      ? 'Rests in the book · cancel anytime'
-                      : 'Fills now, signed by you and the hub'}
+                    : (sameSettlement?.settlementLabel ?? 'Signed by you and the hub')}
                 </span>
               </div>
-              {restingNote ? (
-                <p className="note" data-testid="swap-resting-note">{restingNote}</p>
+              {sameSettlement?.restingNote ? (
+                <p className="note" data-testid="swap-resting-note">{sameSettlement.restingNote}</p>
               ) : null}
               {prepared.unspentGiveAmount > 0n && (
                 <div className="kv">
@@ -1159,7 +1153,7 @@ export function Swap() {
             onClick={() => void place()}
           >
             <Icon name="swap" size={15} />
-            {submitting ? 'Placing…' : restingNote ? 'Place order' : prepared ? `Swap ${giveMeta.symbol} for ${wantMeta.symbol}` : 'Swap'}
+            {submitting ? 'Placing…' : sameSettlement?.buttonAction === 'place' ? 'Place order' : prepared ? `Swap ${giveMeta.symbol} for ${wantMeta.symbol}` : 'Swap'}
           </button>
 
         </div>

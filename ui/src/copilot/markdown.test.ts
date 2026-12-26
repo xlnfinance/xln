@@ -25,6 +25,10 @@ test('stripUnclosedActionFence hides streaming raw action JSON until fence close
 
   const closed = `${partial}\n\`\`\`\nDone.`;
   expect(stripUnclosedActionFence(closed)).toBe(closed);
+
+  const closedThenUnclosed = `${closed}\n\`\`\`XLN-ACTION\n{"type":"draft_tx","kind":"pay"`;
+  expect(stripUnclosedActionFence(closedThenUnclosed)).toBe(closed);
+  expect(renderCopilotMarkdown(closedThenUnclosed, true)).not.toContain('draft_tx');
 });
 
 test('isLoopbackUrl and formatCopilotHost report honest destination hosts', () => {

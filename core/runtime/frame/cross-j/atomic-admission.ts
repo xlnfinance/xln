@@ -261,7 +261,11 @@ export const admitAtomicCrossJAccountInputs = (
             inputIndex,
             reason: reasonByInputIndex.get(inputIndex),
             phase: rejectedInput.atomicCrossJurisdictionPair?.phase ?? null,
-            accountInputs: summary.accountInputs,
+            accountInputCount: summary.accountInputs.length,
+            accountInputs: summary.accountInputs.slice(0, MAX_CROSS_J_LOG_SAMPLES).map(entry => ({
+              ...entry,
+              crossPulls: entry.crossPulls.slice(0, MAX_CROSS_J_LOG_SAMPLES),
+            })),
             evidenceHash: keccak256(toUtf8Bytes(safeStringify(summary))),
           }];
         }),

@@ -13,6 +13,7 @@ import { siteOrigin } from '@xln/core/support/site-origin';
 import { buildXlnGuideMessages, suggestedXlnGuideQuestions } from '@xln/frontend/lib/ai/xln-guide-context';
 import type { XlnAssistantMessage } from '@xln/frontend/lib/ai/xln-assistant-client';
 import type { MascotPresence } from '@xln/frontend/lib/components/XlnMascot/mascot-types';
+import { buildPendingBatchState } from '../components/pending-batch-state';
 import { Picker } from '../components/Picker';
 import { useApp } from '../runtime/store';
 import { useWallet } from '../runtime/views';
@@ -89,8 +90,9 @@ export function CopilotWorkspace({
   const appendMessage = useCopilotStore(s => s.appendMessage);
   const updateMessage = useCopilotStore(s => s.updateMessage);
 
-  const effectivePath = location.pathname === '/copilot' ? (returnTo || '/') : location.pathname;
-  const publicPathname = useHref(effectivePath);
+  const rawPath = location.pathname === '/copilot' ? (returnTo || '/') : location.pathname;
+  const effectivePath = rawPath.split(/[?#]/)[0] || '/';
+  const publicPathname = useHref(effectivePath).replace(/\/0x[0-9a-f]{40,64}(?=\/|$)/gi, '/:id');
 
   const [draft, setDraft] = useState('');
   const [online, setOnline] = useState(isOnlineNow);
@@ -100,7 +102,6 @@ export function CopilotWorkspace({
   const [catalogRetryKey, setCatalogRetryKey] = useState(0);
   const [showSettings, setShowSettings] = useState(false);
   const [showContext, setShowContext] = useState(false);
-  const [lastSendArgs, setLastSendArgs] = useState<{ text: string; forceDocs: boolean } | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const stickToBottomRef = useRef(true);
@@ -116,7 +117,7 @@ export function CopilotWorkspace({
 
   const pendingJBatch = useMemo(() => {
     const state = wallet.frame?.activeEntity?.core?.jBatchState;
-    return Boolean(state?.batch || state?.sentBatch || (state?.recoveryBatches?.length ?? 0) > 0);
+    return buildPendingBatchState(state).mode !== null || (state?.recoveryBatches?.length ?? 0) > 0;
   }, [wallet.frame?.activeEntity?.core?.jBatchState]);
 
   const suggestions = useMemo<readonly PromptSuggestion[]>(() => {
@@ -164,13 +165,11 @@ export function CopilotWorkspace({
       setChecking(false);
       setModels([]);
       setCatalogError('');
-      onPresence?.('offline');
       return;
     }
     const controller = new AbortController();
     setChecking(true);
     setCatalogError('');
-    if (!streaming) onPresence?.('idle');
     void listCopilotModels(provider, controller.signal)
       .then(catalog => {
         if (controller.signal.aborted) return;
@@ -180,24 +179,32 @@ export function CopilotWorkspace({
           setModel(catalog.defaultModel);
         }
         setCatalogError('');
-        if (!useCopilotStore.getState().streaming) onPresence?.('ready');
       })
       .catch(cause => {
         if (controller.signal.aborted) return;
         if (cause instanceof CopilotError && cause.code === 'ABORTED') return;
         setModels([]);
         setCatalogError(cause instanceof Error ? cause.message : UNAVAILABLE_COPY);
-        onPresence?.('offline');
       })
       .finally(() => {
         if (!controller.signal.aborted) setChecking(false);
       });
     return () => controller.abort();
-  }, [online, provider, catalogRetryKey, setModel, onPresence]);
+  }, [online, provider, catalogRetryKey, setModel]);
+
+  const unavailable = online && !checking && (catalogError.length > 0 || models.length === 0);
+  const sendDisabled = !online || checking || unavailable;
 
   useEffect(() => {
-    if (streaming) onPresence?.('thinking');
-  }, [streaming, onPresence]);
+    const nextPresence: MascotPresence = !online || unavailable
+      ? 'offline'
+      : streaming
+        ? 'thinking'
+        : checking
+          ? 'idle'
+          : 'ready';
+    onPresence?.(nextPresence);
+  }, [online, unavailable, streaming, checking, onPresence]);
 
   useEffect(() => {
     if (variant === 'popover') {
@@ -219,14 +226,10 @@ export function CopilotWorkspace({
     stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 48;
   }, []);
 
-  const unavailable = online && !checking && (catalogError.length > 0 || models.length === 0);
-  const sendDisabled = !online || checking || unavailable;
-
   const send = async (textOverride?: string, options?: Readonly<{ forceDocs?: boolean }>): Promise<void> => {
     const text = (textOverride ?? draft).trim();
     if (!thread || !text || streaming || sendDisabled) return;
     const useLiveContext = shareContext && !options?.forceDocs;
-    setLastSendArgs({ text, forceDocs: Boolean(options?.forceDocs) });
     setDraft('');
     stickToBottomRef.current = true;
 
@@ -238,7 +241,6 @@ export function CopilotWorkspace({
     activeStreamController = controller;
     activeStreamMessageId = assistantId;
     setStreaming(true);
-    onPresence?.('thinking');
 
     let acc = '';
     try {
@@ -273,14 +275,15 @@ export function CopilotWorkspace({
           updateMessage(thread.id, assistantId, { content: acc });
         },
       });
-      if (activeStreamController === controller) onPresence?.('ready');
     } catch (cause) {
-      if (cause instanceof CopilotError && cause.code === 'ABORTED') {
+      if (
+        (cause instanceof CopilotError && cause.code === 'ABORTED') ||
+        (cause instanceof DOMException && cause.name === 'AbortError') ||
+        controller.signal.aborted
+      ) {
         updateMessage(thread.id, assistantId, { content: acc, error: 'Stopped.' });
-        if (activeStreamController === controller) onPresence?.('ready');
       } else if (cause instanceof CopilotError && cause.code === 'STREAM_INTERRUPTED') {
         updateMessage(thread.id, assistantId, { content: acc, error: 'The answer was cut off.' });
-        if (activeStreamController === controller) onPresence?.('ready');
       } else {
         const message =
           cause instanceof CopilotError && cause.code === 'OFFLINE'
@@ -289,14 +292,13 @@ export function CopilotWorkspace({
               ? cause.message
               : UNAVAILABLE_COPY;
         updateMessage(thread.id, assistantId, { content: acc, error: message });
-        if (activeStreamController === controller) onPresence?.('offline');
       }
     } finally {
       if (activeStreamController === controller) {
         activeStreamController = null;
         activeStreamMessageId = null;
+        setStreaming(false);
       }
-      setStreaming(false);
     }
   };
 
@@ -307,7 +309,6 @@ export function CopilotWorkspace({
 
   const dockFromPopover = (): void => {
     setMode('docked');
-    onClose?.();
   };
 
   const foldToSide = (): void => {
@@ -318,16 +319,11 @@ export function CopilotWorkspace({
   const expandToFull = (): void => {
     setReturnTo(`${location.pathname}${location.search}${location.hash}`);
     setMode('full');
-    onClose?.();
     navigate('/copilot');
   };
 
   const retryCatalog = (): void => {
     setCatalogRetryKey(v => v + 1);
-  };
-
-  const retryLastSend = (): void => {
-    if (lastSendArgs) void send(lastSendArgs.text, { forceDocs: lastSendArgs.forceDocs });
   };
 
   if (!thread) return null;
@@ -448,7 +444,7 @@ export function CopilotWorkspace({
                 key={item.text}
                 type="button"
                 className="copilot-prompt"
-                disabled={item.scope === 'Docs' && sendDisabled}
+                disabled={sendDisabled && (item.scope === 'Docs' || shareContext)}
                 onClick={() => {
                   if (item.scope === 'Wallet' && !shareContext) {
                     setShareContext(true);
@@ -475,6 +471,12 @@ export function CopilotWorkspace({
               msg.role === 'assistant'
                 ? parseCopilotReply(msg.content, { streaming: isStreamingThis })
                 : null;
+            const prevUser = index > 0 ? thread.messages[index - 1] : null;
+            const canRetry =
+              isLast &&
+              !streaming &&
+              (msg.error === 'Stopped.' || msg.error === 'The answer was cut off.') &&
+              prevUser?.role === 'user';
             return (
               <article
                 key={msg.id}
@@ -500,8 +502,12 @@ export function CopilotWorkspace({
                 {msg.error ? (
                   <div className="copilot-notice" role="status">
                     <span>{msg.error}</span>
-                    {!streaming && (msg.error === 'Stopped.' || msg.error === 'The answer was cut off.') && lastSendArgs ? (
-                      <button type="button" className="btn" onClick={retryLastSend}>
+                    {canRetry && prevUser ? (
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => void send(prevUser.content, { forceDocs: !msg.live })}
+                      >
                         Try again
                       </button>
                     ) : null}

@@ -20,9 +20,9 @@ export function knownGossipHubIds(jurisdictionStack?: string): string[] {
 		if (profile.metadata?.isHub !== true) continue;
 		const id = normalizeId(profile.entityId ?? '');
 		if (!id) continue;
-		if (jurisdictionStack && profile.metadata?.jurisdiction) {
-			const stack = getJurisdictionStackId(profile.metadata.jurisdiction);
-			if (stack && stack !== jurisdictionStack) continue;
+		if (jurisdictionStack) {
+			const stack = profile.metadata?.jurisdiction ? getJurisdictionStackId(profile.metadata.jurisdiction) : '';
+			if (!stack || stack !== jurisdictionStack) continue;
 		}
 		ids.push(id);
 	}

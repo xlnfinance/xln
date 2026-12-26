@@ -10,7 +10,7 @@ import {
   type MascotPoint,
 } from '@xln/frontend/lib/components/XlnMascot/mascot-geometry';
 import type { MascotPresence } from '@xln/frontend/lib/components/XlnMascot/mascot-types';
-import { CopilotWorkspace } from '../../copilot/CopilotWorkspace';
+import { abortCopilotStream, CopilotWorkspace } from '../../copilot/CopilotWorkspace';
 import { useCopilotStore } from '../../copilot/store';
 import { useApp } from '../../runtime/store';
 import { Logo } from '../Logo';
@@ -95,6 +95,7 @@ export function Guide() {
 
   useEffect(() => {
     if (!visible) {
+      abortCopilotStream();
       setExpanded(false);
       setPresence('idle');
       drag.current = null;
@@ -144,6 +145,7 @@ export function Guide() {
   }
 
   function close() {
+    abortCopilotStream();
     setExpanded(false);
     setPresence('idle');
     requestAnimationFrame(() => button.current?.focus());

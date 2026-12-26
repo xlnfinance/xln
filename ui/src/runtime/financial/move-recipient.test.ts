@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { awaitingCounterparty, buildMoveTxs, foreignRecipient, isUnknownEntity, nativeGasAsset, networkAddress, normalizeMoveRecipient, resolveMoveJurisdictionMode, validateMove, type MoveIntent } from './move';
+import { awaitingCounterparty, buildMoveTxs, foreignRecipient, isSameOwnAccountRoute, isUnknownEntity, nativeGasAsset, networkAddress, normalizeMoveRecipient, resolveMoveJurisdictionMode, validateMove, type MoveIntent } from './move';
 
 const tron = 'TMVQGm1qAQYVdetCeGRRkTWYYrLXuHK2HC';
 const hex = '0x7e5f4552091a69125d5dfcb7b8c2659029395bdf';
@@ -19,6 +19,27 @@ const intent = (externalRecipient: string): MoveIntent => ({
 });
 const check = (externalRecipient: string): string | null =>
 	validateMove({ intent: intent(externalRecipient), self, available: 10n, awaiting: false, sentBatch: false, allowance: null });
+
+test('account-to-account blocks same own account but allows paying another entity through the same hub', () => {
+	const hub = `0x${'22'.repeat(32)}`;
+	const bob = `0x${'33'.repeat(32)}`;
+	const ownSelf: MoveIntent = {
+		...intent(''),
+		from: 'account',
+		to: 'account',
+		sourceAccountId: hub,
+		targetEntityId: self,
+		targetHubId: hub,
+	};
+	const toBobSameHub: MoveIntent = {
+		...ownSelf,
+		targetEntityId: bob,
+	};
+	expect(isSameOwnAccountRoute(self, ownSelf)).toBe(true);
+	expect(isSameOwnAccountRoute(self, toBobSameHub)).toBe(false);
+	expect(validateMove({ intent: ownSelf, self, available: 10n, awaiting: false, sentBatch: false, allowance: null })).toBe('Same account on both sides');
+	expect(validateMove({ intent: toBobSameHub, self, available: 10n, awaiting: false, sentBatch: false, allowance: null })).toBeNull();
+});
 
 test('a TRON Base58 recipient normalized at the canonical boundary pays the same 20-byte EOA as its hex form', () => {
 	const recipient = normalizeMoveRecipient(tron, 'tron');

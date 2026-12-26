@@ -37,7 +37,7 @@ export function Batch() {
       <PendingBatch key={wallet.entityId} wallet={wallet} />
       {mode ? null : (
         <div className="card" data-testid="batch-empty">
-          <h3>{t('batch.nothingWaits')} Start with</h3>
+          <h3>{t('batch.nothingWaits')}</h3>
           <BatchStarts />
           <Link to="/activity">{t('batch.earlierOperations')}</Link>
         </div>

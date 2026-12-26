@@ -161,7 +161,7 @@ test.describe('xln mascot assistant', () => {
       await wide.page.getByTestId('xln-mascot-toggle').click();
       const chat = wide.page.getByTestId('xln-mascot-chat');
       await expect(chat).toBeVisible();
-      await expect(chat).toContainText(/Public docs only\.|The Copilot is not available right now\./, { timeout: 10_000 });
+      await expect(root).toHaveAttribute('data-presence-state', /ready|offline/, { timeout: 10_000 });
       await expect(wide.page.getByTestId('xln-mascot-input')).toBeFocused();
       await assertInsideViewport(wide.page, '[data-testid="xln-mascot-chat"]');
       const positions = await wide.page.evaluate(() => {
@@ -170,7 +170,7 @@ test.describe('xln mascot assistant', () => {
         return { mascotRight: mascot.right, panelLeft: panel.left };
       });
       expect(positions.panelLeft).toBeGreaterThan(positions.mascotRight);
-      const assistantReady = !(await chat.getByText('The Copilot is not available right now.').isVisible());
+      const assistantReady = (await root.getAttribute('data-presence-state')) === 'ready';
       await capture(wide.page, testInfo, `wide-light-mascot-chat-left-${assistantReady ? 'ready' : 'offline'}`, false);
 
       await wide.page.getByTestId('xln-mascot-input').press('Escape');
@@ -318,7 +318,7 @@ test.describe('xln mascot assistant', () => {
       async ({ page }, testInfo) => {
         const issues = await loadMascot(page, 'dark');
         await page.getByTestId('xln-mascot-toggle').click();
-        await expect(page.getByText(/Public docs only\./)).toBeVisible({ timeout: 10_000 });
+        await expect(page.getByTestId('xln-mascot-root')).toHaveAttribute('data-presence-state', 'ready', { timeout: 10_000 });
         const chatResponse = page.waitForResponse(
           response =>
             new URL(response.url()).pathname === '/api/assistant/chat' && response.request().method() === 'POST',

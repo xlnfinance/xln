@@ -32,6 +32,7 @@ import {
 	hasSentBatch,
 	isExternalTransferMoveRoute,
 	isMoveRouteSupported,
+	isSameOwnAccountRoute,
 	isUnknownEntity,
 	normalizeMoveRecipient,
 	resolveMoveJurisdictionMode,
@@ -181,7 +182,7 @@ export function Move() {
 	const recipient = foreignRecipient(wallet.entityId, intent);
 	const directTransfer = isExternalTransferMoveRoute(from, to);
 	const sameDirectRecipient = directTransfer && Boolean(wallet.signerId && intent.externalRecipient && intent.externalRecipient.toLowerCase() === wallet.signerId.toLowerCase());
-	const sameAccountRoute = from === 'account' && to === 'account' && Boolean(sourceAccountId) && sourceAccountId === intent.targetHubId;
+	const sameAccountRoute = isSameOwnAccountRoute(wallet.entityId, intent);
 	const issue = fundingRequest.error || controlIssue || (meta.verified ? null : 'The network has not confirmed this currency yet. Try again in a moment.')
 		|| (!fundingOwnerMatches ? 'Switch back to the entity that owns this payment.' : null)
 		|| (funding && hasSentBatch(wallet.frame) ? 'Wait until the network confirms your J-batch.' : null)

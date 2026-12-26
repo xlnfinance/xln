@@ -52,7 +52,7 @@ const DRAFT_TX_KINDS = new Set<string>([
 ]);
 
 const MAX_SYSTEM_PROMPT_CHARS = 6_500;
-const ACTION_FENCE_RE = /```xln-action\s*\r?\n([\s\S]*?)```/g;
+const ACTION_FENCE_RE = /```xln-action\s*\r?\n([\s\S]*?)```/gi;
 
 const nonEmpty = (value: unknown, maxLen: number): string | null => {
   if (typeof value !== 'string') return null;
@@ -143,21 +143,19 @@ export function parseCopilotReply(
   options?: Readonly<{ streaming?: boolean }>,
 ): ParsedCopilotReply {
   const actions: CopilotAction[] = [];
-  const source = options?.streaming ? stripUnclosedActionFence(markdown) : markdown;
-  const text = source
-    .replace(ACTION_FENCE_RE, (_match, body: string) => {
-      try {
-        const parsed = parseCopilotAction(JSON.parse(body.trim()));
-        if (parsed) {
-          actions.push(parsed);
-          return '';
-        }
-      } catch {
-        // Leave malformed blocks out of actions without throwing.
+  const withoutClosed = markdown.replace(ACTION_FENCE_RE, (_match, body: string) => {
+    try {
+      const parsed = parseCopilotAction(JSON.parse(body.trim()));
+      if (parsed) {
+        actions.push(parsed);
+        return '';
       }
-      return '';
-    })
-    .trim();
+    } catch {
+      // Leave malformed blocks out of actions without throwing.
+    }
+    return '';
+  });
+  const text = (options?.streaming ? stripUnclosedActionFence(withoutClosed) : withoutClosed).trim();
   return { text, actions };
 }
 

@@ -129,7 +129,9 @@ const isCopilotMessage = (value: unknown): value is CopilotMessage =>
   typeof value['id'] === 'string' &&
   (value['role'] === 'user' || value['role'] === 'assistant') &&
   typeof value['content'] === 'string' &&
-  typeof value['createdAt'] === 'number';
+  typeof value['createdAt'] === 'number' &&
+  (value['live'] === undefined || typeof value['live'] === 'boolean') &&
+  (value['error'] === undefined || typeof value['error'] === 'string');
 
 const isCopilotThread = (value: unknown): value is CopilotThread =>
   isRecord(value) &&
@@ -155,11 +157,52 @@ const stripStoredThread = (thread: CopilotThread): CopilotThread => ({
   messages: thread.messages.map(stripStoredMessage),
 });
 
+/**
+ * Sanitizes stored threads loaded from localStorage:
+ * - Drops plaintext `contextJson` from legacy messages.
+ * - Marks any legacy turn that carried `contextJson` AND its immediately following assistant reply as `live: true`
+ *   so docs-only history never sends pre-upgrade wallet answers.
+ */
+export const sanitizeStoredThreads = (raw: unknown): { threads: CopilotThread[]; migrated: boolean } => {
+  if (!Array.isArray(raw)) return { threads: [makeThread()], migrated: false };
+  let migrated = false;
+  const threads: CopilotThread[] = [];
+  for (const rawThread of raw) {
+    if (!isCopilotThread(rawThread)) {
+      migrated = true;
+      continue;
+    }
+    const messages: CopilotMessage[] = [];
+    let markNextAssistantLive = false;
+    for (const rawMsg of rawThread.messages) {
+      const hadLegacyContext = isRecord(rawMsg) && 'contextJson' in rawMsg;
+      if (hadLegacyContext) migrated = true;
+      const isLive = rawMsg.live === true || hadLegacyContext || (markNextAssistantLive && rawMsg.role === 'assistant');
+      markNextAssistantLive = hadLegacyContext && rawMsg.role === 'user';
+      messages.push({
+        id: rawMsg.id,
+        role: rawMsg.role,
+        content: rawMsg.content,
+        createdAt: rawMsg.createdAt,
+        ...(isLive ? { live: true } : {}),
+        ...(rawMsg.error ? { error: rawMsg.error } : {}),
+      });
+    }
+    threads.push({
+      id: rawThread.id,
+      title: rawThread.title,
+      updatedAt: rawThread.updatedAt,
+      messages,
+    });
+  }
+  const normalized = threads.length > 0 ? threads.slice(0, 30) : [makeThread()];
+  return { threads: normalized, migrated };
+};
+
 const initialThreads = (): CopilotThread[] => {
-  const saved = readJsonUnknown(THREADS_KEY);
-  if (!Array.isArray(saved)) return [makeThread()];
-  const valid = saved.filter(isCopilotThread).map(stripStoredThread);
-  return valid.length > 0 ? valid.slice(0, 30) : [makeThread()];
+  const { threads, migrated } = sanitizeStoredThreads(readJsonUnknown(THREADS_KEY));
+  if (migrated) persistThreads(threads);
+  return threads;
 };
 
 const persistThreads = (threads: readonly CopilotThread[]): void => {

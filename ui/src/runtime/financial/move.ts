@@ -169,6 +169,21 @@ export function isUnknownEntity(wallet: Pick<WalletView, 'summaries'>, entityId:
 	return ENTITY_ID.test(entityId) && !wallet.summaries.some(summary => normalizeId(summary.entityId) === entityId);
 }
 
+/** True only when Account -> Account targets this exact Entity's own Account on the same hub. */
+export const isSameOwnAccountRoute = (
+	self: string,
+	intent: Pick<MoveIntent, 'from' | 'to' | 'sourceAccountId' | 'targetEntityId' | 'targetHubId'>,
+): boolean => {
+	const source = normalizeId(intent.sourceAccountId);
+	return (
+		intent.from === 'account' &&
+		intent.to === 'account' &&
+		Boolean(source) &&
+		normalizeId(intent.targetEntityId) === normalizeId(self) &&
+		normalizeId(intent.targetHubId) === source
+	);
+};
+
 /** Same rules the SvelteKit move workspace enforces before a route is queued. */
 export function validateMove(input: {
 	intent: MoveIntent;
@@ -207,7 +222,7 @@ export function validateMove(input: {
 		if (!intent.externalRecipient) return 'Enter the receiving wallet address';
 		if (!isAddress(intent.externalRecipient)) return 'That is not a valid wallet address';
 	}
-	if (intent.from === 'account' && intent.to === 'account' && normalizeId(intent.targetEntityId) === self && normalizeId(intent.targetHubId) === normalizeId(intent.sourceAccountId)) {
+	if (isSameOwnAccountRoute(input.self, intent)) {
 		return 'Same account on both sides';
 	}
 	if (intent.from === 'reserve' && intent.to === 'reserve' && normalizeId(intent.reserveRecipientId) === self) return 'Your reserve to your reserve moves nothing';
