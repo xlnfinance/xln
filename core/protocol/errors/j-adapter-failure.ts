@@ -37,7 +37,7 @@ export class UnfitRpcAnswerError extends FailureDispositionError {
 }
 
 const NON_REVERT_PLACEHOLDER_PATTERN =
-  /\b(?:missing revert data|missing revert reason|no revert data|revert\s*=\s*null)\b/gi;
+  /\b(?:missing revert data|missing revert reason|no revert data|no revert reason|revert\s*=\s*null)\b|"revert"\s*:\s*null/gi;
 const stripNonRevertPlaceholders = (message: string): string =>
   message.replace(NON_REVERT_PLACEHOLDER_PATTERN, ' ');
 
@@ -146,7 +146,7 @@ const hasRevertedReceipt = (error: unknown): boolean =>
   });
 
 const hasExplicitRevertMessage = (message: string): boolean =>
-  /staticCall revert|execution reverted|reverted with|VM Exception|\bpanic\b/i.test(stripNonRevertPlaceholders(message));
+  /staticCall revert|execution reverted|reverted with|VM Exception|\bpanic(?:\s+code|\s*\((?:0x|uint256))/i.test(stripNonRevertPlaceholders(message));
 
 const classifyCategory = (code: string, message: string, error: unknown): JAdapterFailureCategory => {
   // Ethers v6 wraps throttling / missing responses as CALL_EXCEPTION with
@@ -160,7 +160,7 @@ const classifyCategory = (code: string, message: string, error: unknown): JAdapt
     return 'transient';
   }
   if (TERMINAL_CODES.has(code)) return 'terminal';
-  if (/staticCall revert|execution reverted|\brevert(?:ed)?\b|panic\b/i.test(stripNonRevertPlaceholders(message))) {
+  if (/staticCall revert|execution reverted|\brevert(?:ed)?\b|\bpanic(?:\s+code|\s*\((?:0x|uint256))/i.test(stripNonRevertPlaceholders(message))) {
     return 'terminal';
   }
   if (TRANSIENT_CODES.has(code)) return 'transient';

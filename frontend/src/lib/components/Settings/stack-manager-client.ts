@@ -34,6 +34,7 @@ export type StackContractAddresses = Readonly<{
   depositoryOps: string;
   hashLadderRegistry: string;
   hankoVerifier: string;
+  entityRegistryOps: string;
   entityRegistry: string;
   depository: string;
   clauseEvaluator: string;
@@ -144,7 +145,7 @@ export const decodeStackManagerStatusResponse = (value: unknown): StackManagerSt
   };
 };
 const STACK_CONTRACTS = [
-  'account', 'depositoryOps', 'hashLadderRegistry', 'hankoVerifier', 'entityRegistry', 'depository', 'clauseEvaluator',
+  'account', 'depositoryOps', 'hashLadderRegistry', 'hankoVerifier', 'entityRegistryOps', 'entityRegistry', 'depository', 'clauseEvaluator',
 ] as const;
 const decodeContracts = (value: unknown): StackContractAddresses => {
   const raw = record(value, 'STACK_MANAGER_CONTRACTS_INVALID');
@@ -154,6 +155,7 @@ const decodeContracts = (value: unknown): StackContractAddresses => {
     depositoryOps: address(raw['depositoryOps'], 'STACK_MANAGER_DEPOSITORY_OPS_INVALID'),
     hashLadderRegistry: address(raw['hashLadderRegistry'], 'STACK_MANAGER_HASH_LADDER_REGISTRY_INVALID'),
     hankoVerifier: address(raw['hankoVerifier'], 'STACK_MANAGER_HANKO_VERIFIER_INVALID'),
+    entityRegistryOps: address(raw['entityRegistryOps'], 'STACK_MANAGER_ENTITY_REGISTRY_OPS_INVALID'),
     entityRegistry: address(raw['entityRegistry'], 'STACK_MANAGER_ENTITY_REGISTRY_INVALID'),
     depository: address(raw['depository'], 'STACK_MANAGER_DEPOSITORY_INVALID'),
     clauseEvaluator: address(raw['clauseEvaluator'], 'STACK_MANAGER_CLAUSE_EVALUATOR_INVALID'),

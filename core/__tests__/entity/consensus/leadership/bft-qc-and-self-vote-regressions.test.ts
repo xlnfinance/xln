@@ -310,8 +310,11 @@ describe('d6db10bc7 quorum regressions: CommitQC conflict and replaced-board Pre
       const a = company.nodeOf('A');
       const b = company.nodeOf('B');
       const c = company.nodeOf('C');
-      const command = await company.command('A', company.chat('A', 'old board frame'));
-      const frame = command.find(out => out.proposedFrame)?.proposedFrame!;
+      const { allOutputs } = await company.deliver(
+        await company.command('A', company.chat('A', 'old board frame')),
+        { stopOnOutput: () => a.replica.proposal !== undefined },
+      );
+      const frame = a.replica.proposal ?? allOutputs.find(out => out.proposedFrame)?.proposedFrame!;
       expect(frame).toBeDefined();
 
       const oldBoardHash = computeAuthorityBoardHash(c.env, c.replica.state.config);

@@ -75,6 +75,17 @@ describe('structured J-adapter failure taxonomy', () => {
       code: 'UNKNOWN_ERROR',
       info: { error: { message: 'execution reverted' } },
     }))).toMatchObject({ failure: { category: 'terminal', code: 'UNKNOWN_ERROR' } });
+    expect(makeJAdapterFailureResult(Object.assign(new Error('missing revert data (revert=null)'), {
+      code: 'CALL_EXCEPTION',
+      data: null,
+      info: { error: { message: 'upstream panic: request timeout' } },
+    }))).toMatchObject({ failure: { category: 'transient', code: 'CALL_EXCEPTION' } });
+    expect(makeJAdapterFailureResult(ethersError('UNKNOWN_ERROR', 'no revert reason')))
+      .toMatchObject({ failure: { category: 'transient', code: 'UNKNOWN_ERROR' } });
+    expect(makeJAdapterFailureResult(ethersError('UNKNOWN_ERROR', 'rate limit {"revert":null}')))
+      .toMatchObject({ failure: { category: 'transient', code: 'UNKNOWN_ERROR' } });
+    expect(makeJAdapterFailureResult(ethersError('CALL_EXCEPTION', 'reverted with panic code 0x11')))
+      .toMatchObject({ failure: { category: 'terminal', code: 'CALL_EXCEPTION' } });
   });
 
   test.each([

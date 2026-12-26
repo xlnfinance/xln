@@ -21,6 +21,7 @@ const DEPLOYMENTS = [
   'depositoryOps',
   'hashLadderRegistry',
   'hankoVerifier',
+  'entityRegistryOps',
   'entityRegistry',
   'depository',
   'clauseEvaluator',
@@ -125,7 +126,7 @@ describe('Stack Manager browser boundary', () => {
     expect(decodedOfficial.result.publication.scope).toBe('official');
   });
 
-  test('requires the operations library address and exactly seven protocol receipts', () => {
+  test('requires the operations library address and exactly eight protocol receipts', () => {
     const missing = deploymentResponse();
     delete missing.result.manifest.contracts['depositoryOps'];
     expect(() => decodeStackManagerDeployResponse(missing)).toThrow('STACK_MANAGER_CONTRACTS_KEYS_INVALID');
