@@ -39,6 +39,25 @@ describe('resolveCustodyTokens', () => {
     ]);
   });
 
+  test('reserves non-default registry tokenIds so displaced symbols cannot collide', () => {
+    expect(
+      resolveCustodyTokens('with-dai', {
+        jurisdictions: {
+          'with-dai': {
+            tokens: {
+              USDT: { tokenId: 1, decimals: 6 },
+              DAI: { tokenId: 2, decimals: 18 },
+            },
+          },
+        },
+      }).map(t => [t.tokenId, t.symbol]),
+    ).toEqual([
+      [3, 'USDC'],
+      [4, 'WETH'],
+      [1, 'USDT'],
+    ]);
+  });
+
   test('fails loudly on duplicate tokenId or decimals mismatch', () => {
     expect(() =>
       resolveCustodyTokens('bad-dup', {

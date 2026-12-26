@@ -1273,13 +1273,16 @@ const ackLegCommitmentStatus = (
   input: RoutedEntityInput,
   accountInput: AccountInput,
 ): ProposalCommitmentStatus => {
+  if (accountInput.kind !== 'ack' && accountInput.kind !== 'ack_frame') return 'uncommitted';
+  if (normalizeEntityKey(accountInput.toEntityId) !== normalizeEntityKey(input.entityId)) return 'uncommitted';
   const ack = accountInputAck(accountInput);
   if (!ack || !ack.frameHanko) return 'uncommitted';
   const ackHash = normalizeNonEmptyHex(ack.frameHash);
   if (!ackHash) return 'uncommitted';
   const replica = findInputReplica(env, input);
-  const account = replica?.state.accounts.get(normalizeEntityKey(accountInput.fromEntityId)) ?? null;
-  if (!replica || !account) return 'uncommitted';
+  if (!replica || replica.state.profile?.isHub !== true) return 'uncommitted';
+  const account = replica.state.accounts.get(normalizeEntityKey(accountInput.fromEntityId)) ?? null;
+  if (!account) return 'uncommitted';
   if (!Number.isSafeInteger(account.currentHeight) || account.currentHeight !== account.currentFrame.height) {
     return 'uncommitted';
   }
@@ -1290,6 +1293,13 @@ const ackLegCommitmentStatus = (
     ack.height === account.currentHeight
     && normalizeNonEmptyHex(account.currentFrame.stateHash) !== ackHash
   ) {
+    return 'uncommitted';
+  }
+  if (
+    ack.height === account.currentHeight - 1
+    && (!account.currentFrame.prevFrameHash || normalizeNonEmptyHex(account.currentFrame.prevFrameHash) !== ackHash)
+  ) {
+    // Match immediatePredecessorAckError (ack-commit.ts:165): reject wrong hash at height - 1.
     return 'uncommitted';
   }
   if (

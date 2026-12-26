@@ -46,7 +46,18 @@ export const resolveCustodyTokens = (
   const assigned = new Array<number | undefined>(DEFAULT_TOKENS.length);
   const used = new Set<number>();
 
-  // Pass 1: honor authoritative tokenIds from jurisdictions.json.
+  // Reserve every tokenId declared in jurisdictions.json (including non-default symbols
+  // such as WBTC or DAI) so displaced Custody symbols can never collide with an on-chain token.
+  for (const [symbol, remote] of Object.entries(remoteTokens ?? {})) {
+    if (remote.tokenId === undefined) continue;
+    const id = requirePositiveSafeInteger(remote.tokenId, `${jurisdictionKey}:${symbol}`);
+    if (used.has(id)) {
+      throw new Error(`CUSTODY_TOKEN_ID_DUPLICATE:${jurisdictionKey}:${symbol}:${id}`);
+    }
+    used.add(id);
+  }
+
+  // Pass 1: honor authoritative tokenIds for Custody's default symbols.
   for (let index = 0; index < DEFAULT_TOKENS.length; index += 1) {
     const token = DEFAULT_TOKENS[index];
     if (!token) continue;
@@ -58,12 +69,7 @@ export const resolveCustodyTokens = (
       );
     }
     if (remote.tokenId === undefined) continue;
-    const id = requirePositiveSafeInteger(remote.tokenId, `${jurisdictionKey}:${token.symbol}`);
-    if (used.has(id)) {
-      throw new Error(`CUSTODY_TOKEN_ID_DUPLICATE:${jurisdictionKey}:${token.symbol}:${id}`);
-    }
-    assigned[index] = id;
-    used.add(id);
+    assigned[index] = requirePositiveSafeInteger(remote.tokenId, `${jurisdictionKey}:${token.symbol}`);
   }
 
   // Pass 2: preserve default sequential ID when still free.

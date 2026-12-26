@@ -12,6 +12,7 @@ import { requestId } from './bridge/rails';
 import { requireWithdrawals } from './bridge/listing';
 import { atoms, units, XLN_ASSETS } from './bridge/markets';
 import { XlnLogin } from './login/xln-login';
+import { resolveCustodyTokens, type JurisdictionTokenRegistry } from './tokens';
 import { deriveRuntimeAdapterCapabilityToken } from '../core/node/api/runtime-adapter/security/auth';
 import { RuntimeAdapterError } from '../core/node/api/runtime-adapter/errors';
 import { isLocalOperatorRequest } from '../core/node/api/server/health/redaction';
@@ -138,8 +139,6 @@ if (!simulation) {
     throw new Error('CUSTODY_SIGNER_ID must be an EOA address');
   }
 }
-import { resolveCustodyTokens, type JurisdictionTokenRegistry } from './tokens';
-
 const loadJurisdictionRegistry = (): JurisdictionTokenRegistry | undefined => {
   const registryPath = join(dirname(fileURLToPath(import.meta.url)), '..', 'jurisdictions', 'jurisdictions.json');
   if (!existsSync(registryPath)) return undefined;

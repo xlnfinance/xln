@@ -169,6 +169,17 @@ test('CROSSJ-002: verified ancestor ACK pair after restart strips atomic marker 
   }
   const selection = selectMatchedCrossJAccountInputPairs(hub.env, tamperedInputs);
   expect(selection.rejectedLegs.map(leg => leg.reason)).toEqual(['atomic-group-invalid', 'atomic-group-invalid']);
+
+  // Counterexample: wrong frameHash at immediate predecessor (currentHeight - 1) must fail closed.
+  const wrongPredInputs = receive(inbound, structuredClone(firstAckEnvelope));
+  const predLeg = wrongPredInputs[0]?.entityTxs?.[0];
+  if (predLeg?.type === 'accountInput' && predLeg.data.kind === 'ack') {
+    predLeg.data.ack.frameHash = '0x' + 'ab'.repeat(32);
+  } else {
+    throw new Error('EXPECTED_ACK_LEG');
+  }
+  const wrongPredSelection = selectMatchedCrossJAccountInputPairs(hub.env, wrongPredInputs);
+  expect(wrongPredSelection.rejectedLegs.map(leg => leg.reason)).toEqual(['atomic-group-invalid', 'atomic-group-invalid']);
 });
 
 test('CROSSJ-002: restoreOutboundAckPairs skips duplicate ack_frame while a complete stamped ack pair is queued', async () => {
