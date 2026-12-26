@@ -7,7 +7,7 @@
   let currentPath = $derived(String(page.url.pathname));
   let isEditorialSite = $derived(currentPath === '/docs' || currentPath.startsWith('/docs/'));
 
-  const toolRoutes = ['/tools', '/health', '/status', '/market-cap', '/rcpan', '/stack', '/qa', '/releases', '/testnet', '/roadmap'];
+  const toolRoutes = ['/tools', '/health', '/status', '/market-cap', '/rcpan', '/qa', '/releases', '/testnet', '/roadmap'];
   const inTools = $derived(toolRoutes.some(route => currentPath === route || currentPath.startsWith(route + '/')));
   let langDropdownOpen = $state(false);
 
