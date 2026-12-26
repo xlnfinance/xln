@@ -235,40 +235,15 @@ library EntityRegistryOps {
     if (totalSupport <= circulating / 2) revert InsufficientShareSupport();
   }
 
-  /// @dev Verify sorted unique CONTROL shareholders reach >50% of circulating supply at `snapshotTs`.
-  ///      When `hubAttestations` is provided (<= 5 distinct hubs), attested Account collateral
-  ///      is summed on the EXACT SAME `snapshotTs` with ordered-pair deduplication (C(5,2)=10
-  ///      hub-hub pairs across both directions) and capped against `heldAtSnapshot - ownDep`.
-  function checkReserveControlMajority(
-    address[] storage shareDepositories,
-    mapping(bytes32 => mapping(address => uint256)) storage controlReserveTokenIds,
-    mapping(uint256 => Checkpoints.Trace208) storage controlTreasuryCheckpoints,
-    mapping(uint256 => mapping(address => Checkpoints.Trace208)) storage depositoryControlCheckpoints,
+  function _validateHubAttestations(
     bytes32 targetEntityId,
     bytes32[] memory shareholders,
-    HubVoteAttestation[] calldata hubAttestations,
-    uint48 snapshotTs
-  ) external view {
-    uint256 depositoryCount = shareDepositories.length;
-    if (depositoryCount == 0) revert ShareDepositoryRequired();
-    if (shareholders.length == 0) revert MissingShareSupport();
-    if (shareholders.length > MAX_SHARE_SUPPORTERS) revert TooManyShareSupporters();
-    uint256 controlTokenId = uint256(targetEntityId);
-    bytes32 previousShareholder = bytes32(0);
-    for (uint256 i = 0; i < shareholders.length; i++) {
-      bytes32 shareholderEntityId = shareholders[i];
-      if (shareholderEntityId == bytes32(0)) revert InvalidShareSupportSignature();
-      if (shareholderEntityId == targetEntityId) revert TreasuryCannotVote();
-      if (shareholderEntityId == previousShareholder) revert DuplicateShareSupporter();
-      if (shareholderEntityId < previousShareholder) revert ShareSupportersNotSorted();
-      previousShareholder = shareholderEntityId;
-    }
-
-    // Validate hub attestations structure (signatures already verified in EntityRegistry).
+    HubVoteAttestation[] calldata hubAttestations
+  ) private pure returns (bytes32[] memory hubIds, uint256[][] memory remainingAlloc) {
     uint256 hubCount = hubAttestations.length;
     if (hubCount > MAX_VOTE_HUBS) revert TooManyShareSupporters();
-    bytes32[] memory hubIds = new bytes32[](hubCount);
-    uint256[][] memory remainingAlloc = new uint256[][](hubCount);
+    hubIds = new bytes32[](hubCount);
+    remainingAlloc = new uint256[][](hubCount);
     bytes32 prevHub = bytes32(0);
     for (uint256 h = 0; h < hubCount; h++) {
       bytes32 hubId = hubAttestations[h].hubEntityId;
@@ -292,11 +267,88 @@ library EntityRegistryOps {
         remainingAlloc[h][j] = amount;
       }
     }
+  }
+
+  /// @dev Credit attested Account collateral on `snapshotTs` with ordered-pair dedup
+  ///      across up to MAX_VOTE_HUBS=5 hubs (C(5,2)=10 pairs) capped at `remainingHeld`.
+  function _creditDepositoryCollateral(
+    address depository,
+    uint256 internalTokenId,
+    uint48 snapshotTs,
+    uint256 remainingHeld,
+    uint256 depositorySupport,
+    bytes32[] memory hubIds,
+    uint256[][] memory remainingAlloc,
+    HubVoteAttestation[] calldata hubAttestations
+  ) private view returns (bool ok, uint256 updatedSupport) {
+    updatedSupport = depositorySupport;
+    uint256 hubCount = hubIds.length;
+    uint256[10] memory hubPairUsed;
+    for (uint256 h = 0; h < hubCount && updatedSupport < remainingHeld; h++) {
+      bytes32 hubId = hubIds[h];
+      uint256 allocLen = hubAttestations[h].allocations.length;
+      for (uint256 j = 0; j < allocLen && updatedSupport < remainingHeld; j++) {
+        uint256 rem = remainingAlloc[h][j];
+        if (rem == 0) continue;
+        bytes32 voterId = hubAttestations[h].allocations[j].voterEntityId;
+        (bool colOk, uint256 colBal) = _collateralAt(depository, hubId, voterId, internalTokenId, snapshotTs);
+        if (!colOk) return (false, depositorySupport);
+        if (colBal == 0) continue;
+        (bool voterIsHub, uint256 hubIdx) = _containsSorted(hubIds, voterId);
+        uint256 cap = colBal;
+        uint256 pairIdx = 0;
+        if (voterIsHub) {
+          pairIdx = _hubPairIndex(h, hubIdx);
+          if (hubPairUsed[pairIdx] >= colBal) continue;
+          cap = colBal - hubPairUsed[pairIdx];
+        }
+        uint256 room = remainingHeld - updatedSupport;
+        uint256 credit = rem < cap ? rem : cap;
+        if (credit > room) credit = room;
+        if (voterIsHub) hubPairUsed[pairIdx] += credit;
+        remainingAlloc[h][j] = rem - credit;
+        updatedSupport += credit;
+      }
+    }
+    return (true, updatedSupport);
+  }
+
+  /// @dev Verify sorted unique CONTROL shareholders reach >50% of circulating supply at `snapshotTs`.
+  ///      When `hubAttestations` is provided (<= 5 distinct hubs), attested Account collateral
+  ///      is summed on the EXACT SAME `snapshotTs` with ordered-pair deduplication (C(5,2)=10
+  ///      hub-hub pairs across both directions) and capped against `heldAtSnapshot - ownDep`.
+  function checkReserveControlMajority(
+    address[] storage shareDepositories,
+    mapping(bytes32 => mapping(address => uint256)) storage controlReserveTokenIds,
+    mapping(uint256 => Checkpoints.Trace208) storage controlTreasuryCheckpoints,
+    mapping(uint256 => mapping(address => Checkpoints.Trace208)) storage depositoryControlCheckpoints,
+    bytes32 targetEntityId,
+    bytes32[] memory shareholders,
+    HubVoteAttestation[] calldata hubAttestations,
+    uint48 snapshotTs
+  ) external view {
+    if (shareDepositories.length == 0) revert ShareDepositoryRequired();
+    if (shareholders.length == 0) revert MissingShareSupport();
+    if (shareholders.length > MAX_SHARE_SUPPORTERS) revert TooManyShareSupporters();
+    uint256 controlTokenId = uint256(targetEntityId);
+    bytes32 previousShareholder = bytes32(0);
+    for (uint256 i = 0; i < shareholders.length; i++) {
+      bytes32 shareholderEntityId = shareholders[i];
+      if (shareholderEntityId == bytes32(0)) revert InvalidShareSupportSignature();
+      if (shareholderEntityId == targetEntityId) revert TreasuryCannotVote();
+      if (shareholderEntityId == previousShareholder) revert DuplicateShareSupporter();
+      if (shareholderEntityId < previousShareholder) revert ShareSupportersNotSorted();
+      previousShareholder = shareholderEntityId;
+    }
+
+    // Validate hub attestations structure (signatures already verified in EntityRegistry).
+    (bytes32[] memory hubIds, uint256[][] memory remainingAlloc) =
+      _validateHubAttestations(targetEntityId, shareholders, hubAttestations);
 
     uint256 totalSupport = 0;
     uint256 ownReserveAtSnapshot = 0;
     bool anyRegistered = false;
-    for (uint256 d = 0; d < depositoryCount; d++) {
+    for (uint256 d = 0; d < shareDepositories.length; d++) {
       address depository = shareDepositories[d];
       uint256 internalTokenId = controlReserveTokenIds[targetEntityId][depository];
       if (internalTokenId == 0) continue;
@@ -318,35 +370,17 @@ library EntityRegistryOps {
       }
       if (!readOk) continue;
 
-      // Credit attested Account collateral on the exact same `snapshotTs`.
-      if (hubCount > 0 && depositorySupport < remainingHeld) {
-        uint256[10] memory hubPairUsed;
-        for (uint256 h = 0; h < hubCount && readOk && depositorySupport < remainingHeld; h++) {
-          bytes32 hubId = hubIds[h];
-          uint256 allocLen = hubAttestations[h].allocations.length;
-          for (uint256 j = 0; j < allocLen && depositorySupport < remainingHeld; j++) {
-            uint256 rem = remainingAlloc[h][j];
-            if (rem == 0) continue;
-            bytes32 voterId = hubAttestations[h].allocations[j].voterEntityId;
-            (bool colOk, uint256 colBal) = _collateralAt(depository, hubId, voterId, internalTokenId, snapshotTs);
-            if (!colOk) { readOk = false; break; }
-            if (colBal == 0) continue;
-            (bool voterIsHub, uint256 hubIdx) = _containsSorted(hubIds, voterId);
-            uint256 cap = colBal;
-            uint256 pairIdx = 0;
-            if (voterIsHub) {
-              pairIdx = _hubPairIndex(h, hubIdx);
-              if (hubPairUsed[pairIdx] >= colBal) continue;
-              cap = colBal - hubPairUsed[pairIdx];
-            }
-            uint256 room = remainingHeld - depositorySupport;
-            uint256 credit = rem < cap ? rem : cap;
-            if (credit > room) credit = room;
-            if (voterIsHub) hubPairUsed[pairIdx] += credit;
-            remainingAlloc[h][j] = rem - credit;
-            depositorySupport += credit;
-          }
-        }
+      if (hubIds.length > 0 && depositorySupport < remainingHeld) {
+        (readOk, depositorySupport) = _creditDepositoryCollateral(
+          depository,
+          internalTokenId,
+          snapshotTs,
+          remainingHeld,
+          depositorySupport,
+          hubIds,
+          remainingAlloc,
+          hubAttestations
+        );
         if (!readOk) continue;
       }
       ownReserveAtSnapshot += ownDep;
