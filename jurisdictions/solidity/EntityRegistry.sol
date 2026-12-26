@@ -609,8 +609,7 @@ contract EntityRegistry is ERC1155 {
 
     EntityRegistryOps.commitBoardProposal(
       entity,
-      boardActionNonces,
-      controlActionNonces,
+      isControlLane ? controlActionNonces : boardActionNonces,
       pendingProposalNonce,
       proposedBoards,
       boardChangeDelays,

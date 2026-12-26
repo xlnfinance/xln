@@ -873,8 +873,7 @@ library EntityRegistryOps {
   /// @dev Persist a validated board proposal and compute its activation timestamp.
   function commitBoardProposal(
     Entity storage entity,
-    mapping(bytes32 => uint256) storage boardActionNonces,
-    mapping(bytes32 => uint256) storage controlActionNonces,
+    mapping(bytes32 => uint256) storage targetActionNonces,
     mapping(bytes32 => uint256) storage pendingProposalNonce,
     mapping(bytes32 => bytes) storage proposedBoards,
     mapping(bytes32 => uint32) storage boardChangeDelays,
@@ -895,11 +894,7 @@ library EntityRegistryOps {
       if (boardDelay > delay) delay = boardDelay;
     }
     uint256 activateAt = block.timestamp + delay;
-    if (proposerType == ProposerType.CONTROL) {
-      controlActionNonces[entityId] = actionNonce;
-    } else {
-      boardActionNonces[entityId] = actionNonce;
-    }
+    targetActionNonces[entityId] = actionNonce;
     entity.proposedBoardHash = newBoardHash;
     proposedBoards[entityId] = canonicalBoard;
     entity.activateAt = activateAt;
