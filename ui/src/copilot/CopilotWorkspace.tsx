@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Maximize2, Minimize2, Plus, Send, Settings2, Square, X } from 'lucide-react';
+import { Maximize2, Minimize2, Plus, Send, Settings2, Sparkles, Square, X } from 'lucide-react';
+import { Picker } from '../components/Picker';
 import type { XlnAssistantMessage } from '@xln/frontend/lib/ai/xln-assistant-client';
 import { useApp } from '../runtime/store';
 import { useWallet } from '../runtime/views';
@@ -301,17 +302,14 @@ export function CopilotWorkspace({ variant }: { variant: 'full' | 'docked' }) {
         />
         <div className="copilot-composer-row">
           {models.length > 0 ? (
-            <select
-              className="input"
-              style={{ width: 'auto', maxWidth: 190, fontSize: 11, padding: '4px 6px' }}
+            <Picker
+              compact
+              label="Model"
               value={model}
-              onChange={event => setModel(event.target.value)}
-              aria-label="Model"
-            >
-              {models.map(item => (
-                <option key={item.id} value={item.id}>{item.name}</option>
-              ))}
-            </select>
+              onChange={id => setModel(String(id))}
+              choices={models.map(item => ({ id: item.id, mark: <Sparkles size={13} />, name: item.name }))}
+              placeholder="Model"
+            />
           ) : (
             <span className="faint" style={{ fontSize: 11 }}>{provider.kind}</span>
           )}

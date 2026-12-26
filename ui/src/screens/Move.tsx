@@ -288,6 +288,11 @@ export function Move() {
 				<span className="s">{PLACE_LABEL[place].hint[side]}</span>
 				<span className="v num">
 					{formatLimit(value, meta.decimals)} {meta.symbol}
+					{place === 'account' && value === 0n && position && position.unsecured > 0n
+						? <span className="s" style={{ display: 'block', fontWeight: 450 }}>
+							{formatLimit(position.unsecured, meta.decimals)} {meta.symbol} unsecured
+						</span>
+						: null}
 				</span>
 				{position ? <ValueBar position={position} plain={place !== 'account'} /> : null}
 			</button>

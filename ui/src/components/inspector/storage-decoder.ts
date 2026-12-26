@@ -14,9 +14,12 @@ const decoder = new TextDecoder();
 
 export const formatBytes = (byteLength: number): string => {
   if (!Number.isFinite(byteLength) || byteLength < 0) return '-';
+  if (byteLength >= 1e15) return 'Unlimited';
   if (byteLength < 1024) return `${byteLength} B`;
-  if (byteLength < 1024 * 1024) return `${(byteLength / 1024).toFixed(1)} KB`;
-  return `${(byteLength / (1024 * 1024)).toFixed(2)} MB`;
+  if (byteLength < 1024 ** 2) return `${(byteLength / 1024).toFixed(1)} KB`;
+  if (byteLength < 1024 ** 3) return `${(byteLength / 1024 ** 2).toFixed(2)} MB`;
+  if (byteLength < 1024 ** 4) return `${(byteLength / 1024 ** 3).toFixed(2)} GB`;
+  return `${(byteLength / 1024 ** 4).toFixed(2)} TB`;
 };
 
 const toBytes = (raw: unknown): Uint8Array | null => {

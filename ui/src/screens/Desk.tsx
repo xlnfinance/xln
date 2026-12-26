@@ -66,7 +66,7 @@ export function Desk() {
         title={wallet.name}
         sub={
           <span className="num">
-            Desk · <span className="kbd">⌘K</span> jump{proMode ? ` · frame #${wallet.frameHeight.toLocaleString('en-US')}` : ''} · 1 px = $
+            Desk <span className="desk-kbd">· <span className="kbd">⌘K</span> jump</span>{proMode ? ` · frame #${wallet.frameHeight.toLocaleString('en-US')}` : ''} · 1 px = $
             {usdPerPx.toLocaleString('en-US')}
           </span>
         }

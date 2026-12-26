@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Picker } from '../components/Picker';
 import {
   getCopilotApiKey,
   setCopilotApiKey,
@@ -32,13 +33,13 @@ export function ProviderSettings({ onDone }: { onDone: () => void }) {
 
   return (
     <div className="copilot-settings-box" data-testid="copilot-provider-settings">
-      <label className="field">
+      <div className="field">
         <span className="caps">Provider</span>
-        <select
-          className="input"
+        <Picker
+          label="Provider"
           value={kind}
-          onChange={event => {
-            const next = event.target.value as CopilotProviderKind;
+          onChange={val => {
+            const next = val as CopilotProviderKind;
             setKind(next);
             setApiKey(getCopilotApiKey(next));
             if (next === 'anthropic-compatible' && !baseUrl.includes('anthropic')) {
@@ -47,12 +48,13 @@ export function ProviderSettings({ onDone }: { onDone: () => void }) {
               setBaseUrl('http://127.0.0.1:11434/v1');
             }
           }}
-        >
-          <option value="xln-default">XLN default assistant</option>
-          <option value="openai-compatible">OpenAI-compatible / Ollama / LM Studio</option>
-          <option value="anthropic-compatible">Anthropic-compatible</option>
-        </select>
-      </label>
+          choices={[
+            { id: 'xln-default', mark: <span className="mark letters" style={{ '--mark': '24px', '--from': '215', '--to': '240' } as React.CSSProperties}>X</span>, name: 'XLN default assistant' },
+            { id: 'openai-compatible', mark: <span className="mark letters" style={{ '--mark': '24px', '--from': '155', '--to': '175' } as React.CSSProperties}>O</span>, name: 'OpenAI-compatible / Ollama / LM Studio' },
+            { id: 'anthropic-compatible', mark: <span className="mark letters" style={{ '--mark': '24px', '--from': '25', '--to': '40' } as React.CSSProperties}>A</span>, name: 'Anthropic-compatible' },
+          ]}
+        />
+      </div>
       {kind !== 'xln-default' ? (
         <>
           <label className="field">

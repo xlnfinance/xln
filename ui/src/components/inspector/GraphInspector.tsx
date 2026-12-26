@@ -74,15 +74,33 @@ export function GraphInspector() {
   const query = search.trim().toLowerCase();
   const nodes: PositionedNode[] = useMemo(() => {
     if (!merged) return [];
-    const filtered = merged.nodes.filter(node =>
+    const seen = new Set(merged.nodes.map(n => n.entityId.toLowerCase()));
+    const remotePeers = new Map<string, string>();
+    for (const edge of merged.accounts) {
+      for (const peerId of [edge.selected.leftEntityId, edge.selected.rightEntityId]) {
+        const lower = peerId.toLowerCase();
+        if (!seen.has(lower) && !remotePeers.has(lower)) {
+          remotePeers.set(lower, edge.selected.jurisdiction);
+        }
+      }
+    }
+    const localFiltered = merged.nodes.filter(node =>
       !query ||
       node.entityId.toLowerCase().includes(query) ||
       node.selected.label.toLowerCase().includes(query) ||
       node.selected.jurisdiction.toLowerCase().includes(query),
     );
-    const hubs = filtered.filter(n => n.selected.isHub);
-    const users = filtered.filter(n => !n.selected.isHub);
-    const place = (list: typeof filtered, radiusX: number, radiusY: number, isHub: boolean): PositionedNode[] =>
+    const peerFiltered = Array.from(remotePeers.entries())
+      .filter(([id, j]) => !query || id.includes(query) || j.toLowerCase().includes(query))
+      .map(([id, jurisdiction]) => ({
+        entityId: id,
+        selected: { label: shortId(id), isHub: true, jurisdiction, height: 0 },
+        desynchronized: false,
+      }));
+    const allNodes = [...localFiltered, ...peerFiltered];
+    const hubs = allNodes.filter(n => n.selected.isHub);
+    const users = allNodes.filter(n => !n.selected.isHub);
+    const place = (list: typeof allNodes, radiusX: number, radiusY: number, isHub: boolean): PositionedNode[] =>
       list.map((node, index) => {
         const angle = (Math.PI * 2 * index) / Math.max(1, list.length) - Math.PI / 2;
         return {
@@ -99,9 +117,9 @@ export function GraphInspector() {
     return [...place(hubs, hubs.length > 1 ? 110 : 0, hubs.length > 1 ? 65 : 0, true), ...place(users, 240, 128, false)];
   }, [merged, query]);
 
-  const nodeMap = useMemo(() => new Map(nodes.map(node => [node.id, node])), [nodes]);
+  const nodeMap = useMemo(() => new Map(nodes.map(node => [node.id.toLowerCase(), node])), [nodes]);
   const edges = useMemo(
-    () => (merged?.accounts ?? []).filter(edge => nodeMap.has(edge.selected.leftEntityId) && nodeMap.has(edge.selected.rightEntityId)),
+    () => (merged?.accounts ?? []).filter(edge => nodeMap.has(edge.selected.leftEntityId.toLowerCase()) && nodeMap.has(edge.selected.rightEntityId.toLowerCase())),
     [merged, nodeMap],
   );
   const selectedNode = merged?.nodes.find(node => node.entityId === selectedNodeId) ?? null;

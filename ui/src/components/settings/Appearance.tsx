@@ -10,6 +10,7 @@ import { useApp } from '../../runtime/store';
 import { ACCENTS, MATERIALS, NUMBER_FONTS, RISK_COLORS } from '../../runtime/design';
 import { chooseTutorial, restartTutorial, useTourProgress } from '../../tour/progress';
 import { TUTORIALS } from '../../tour/tutorials';
+import { Picker } from '../Picker';
 import { LOCALE_LABELS, SUPPORTED_LOCALES, type Locale } from '../../i18n';
 import { useI18n } from '../../i18n/useI18n';
 
@@ -30,21 +31,21 @@ export function Appearance() {
   return (
     <>
       <Part title="Look">
-        <label className="setting">
+        <div className="setting">
           <div className="t">Language</div>
-          <select
-            className="input"
-            style={{ width: 'auto', minWidth: 140 }}
+          <Picker
+            compact
+            label="Language"
             value={locale}
-            onChange={event => void setLocale(event.target.value as Locale)}
-            aria-label="Language"
-            data-testid="settings-language"
-          >
-            {SUPPORTED_LOCALES.map(code => (
-              <option key={code} value={code}>{LOCALE_LABELS[code]}</option>
-            ))}
-          </select>
-        </label>
+            onChange={code => void setLocale(code as Locale)}
+            testId="settings-language"
+            choices={SUPPORTED_LOCALES.map(code => ({
+              id: code,
+              mark: <span className="mark letters" style={{ '--mark': '24px', '--from': '210', '--to': '245' } as React.CSSProperties}>{code.toUpperCase()}</span>,
+              name: LOCALE_LABELS[code],
+            }))}
+          />
+        </div>
         <div className="setting">
           <div className="t">Theme</div>
           <span className="segc">

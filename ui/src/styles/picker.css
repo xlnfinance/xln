@@ -290,10 +290,11 @@
 .picker-list {
 	flex: 1;
 	min-height: 0;
-	padding: 6px;
+	padding: 6px 6px 18px;
 	overflow-y: auto;
 	overscroll-behavior: contain;
 	scrollbar-width: thin;
+	mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent);
 }
 
 /* Rows out of sight cost nothing, so a list of hundreds opens as fast as one of three. */

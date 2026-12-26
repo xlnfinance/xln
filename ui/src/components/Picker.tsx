@@ -161,13 +161,16 @@ export function Picker<Id extends string | number>({
     if (!at || !panel.current) return;
     const { innerWidth, innerHeight, visualViewport } = window;
     const seen = visualViewport ? visualViewport.height + visualViewport.offsetTop : innerHeight;
-    const width = Math.min(innerWidth - 24, Math.max(at.width, wide ? 420 : 320));
+    const inRail = Boolean(button.current?.closest('.ledger-mast'));
+    const width = Math.min(innerWidth - 24, Math.max(at.width, wide ? 380 : 312));
     const below = seen - at.bottom - 20;
     const above = at.top - 20;
-    const up = below < 280 && above > below;
-    const left = Math.max(12, Math.min(compact ? at.right - width : at.left, innerWidth - width - 12));
-    const room = Math.min(440, up ? above : below);
-    const pixels = { left, width, room, top: at.bottom + 8, bottom: innerHeight - at.top + 8, keyboard: innerHeight - seen, seen };
+    const up = !inRail && below < 280 && above > below;
+    const left = inRail && innerWidth > 840 && at.right + width + 20 <= innerWidth
+      ? at.right + 10
+      : Math.max(12, Math.min(compact ? at.right - width : at.left, innerWidth - width - 12));
+    const room = Math.min(440, inRail && innerWidth > 840 ? seen - at.top - 20 : up ? above : below);
+    const pixels = { left, width, room, top: inRail && innerWidth > 840 ? at.top : at.bottom + 8, bottom: innerHeight - at.top + 8, keyboard: innerHeight - seen, seen };
     for (const [name, size] of Object.entries(pixels)) panel.current.style.setProperty(`--${name}`, `${Math.round(size)}px`);
     panel.current.dataset['up'] = String(up);
   };
