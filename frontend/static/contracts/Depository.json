@@ -2391,7 +2391,7 @@
     }
   },
   "immutableReferences": {
-    "21369": [
+    "21332": [
       {
         "length": 32,
         "start": 1316
@@ -2465,7 +2465,7 @@
         "start": 23282
       }
     ],
-    "21371": [
+    "21334": [
       {
         "length": 32,
         "start": 990
@@ -2487,7 +2487,7 @@
         "start": 21520
       }
     ],
-    "21421": [
+    "21384": [
       {
         "length": 32,
         "start": 19920
@@ -2495,5 +2495,5 @@
     ]
   },
   "inputSourceName": "project/solidity/Depository.sol",
-  "buildInfoId": "solc-0_8_37-5d538d9d8bc1f999162e1d7749784a2a4faa5328"
+  "buildInfoId": "solc-0_8_37-a8a0f18e1aa1a641ed07f548577cee8fc14a1c67"
 }
