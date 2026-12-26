@@ -43,6 +43,7 @@ type Cli = {
   batchSize: number;
   independentHubCohorts: number;
   users: number;
+  withObserver: boolean;
 };
 
 type BenchAccountCase = {
@@ -66,6 +67,7 @@ const CLI_FLAGS = new Set([
   '--batch-size',
   '--independent-hub-cohorts',
   '--users',
+  '--with-observer',
 ]);
 
 export const assertKnownSwapHubConsensusArgs = (args: string[]): void => {
@@ -142,6 +144,7 @@ const parseCli = (args: string[]): Cli => {
       DEFAULT_INDEPENDENT_HUB_COHORTS,
     ),
     users: positiveInt(args, '--users', Math.max(1, Math.ceil(swaps / batchSize))),
+    withObserver: argValue(args, '--with-observer', '0') === '1',
   };
 };
 
@@ -382,12 +385,15 @@ const emptyPhaseMetrics = (): Record<keyof HubConsensusPhaseMetrics, number> => 
 
 const runConsensusRoundTrip = async (
   benchCase: BenchAccountCase,
+  withObserver = false,
 ): Promise<HubConsensusPhaseMetrics> => {
   const phases = emptyPhaseMetrics();
   let phaseStartedAt = getPerfMs();
   benchCase.proposer.mempool.push(...benchCase.txs);
-  const proposerContext = createAccountConsensusContext(benchCase.proposerEnv);
-  const receiverContext = createAccountConsensusContext(benchCase.receiverEnv);
+  const proposerObserver = withObserver ? benchCase.proposerEnv.state.eReplicas.values().next().value?.state : undefined;
+  const receiverObserver = withObserver ? benchCase.receiverEnv.state.eReplicas.values().next().value?.state : undefined;
+  const proposerContext = createAccountConsensusContext(benchCase.proposerEnv, proposerObserver);
+  const receiverContext = createAccountConsensusContext(benchCase.receiverEnv, receiverObserver);
   const proposed = await proposeAccountFrame(
     proposerContext,
     benchCase.proposer,
@@ -506,6 +512,7 @@ const buildCases = (
 const runMeasuredCases = async (
   cases: BenchAccountCase[],
   concurrency: number,
+  withObserver: boolean,
 ): Promise<{ elapsedMs: number; swaps: number; phaseTotals: HubConsensusPhaseMetrics }> => {
   const startedAt = getPerfMs();
   let swaps = 0;
@@ -513,7 +520,7 @@ const runMeasuredCases = async (
   const width = Math.max(1, Math.floor(concurrency));
   for (let index = 0; index < cases.length; index += width) {
     const group = cases.slice(index, index + width);
-    const measured = await Promise.all(group.map(runConsensusRoundTrip));
+    const measured = await Promise.all(group.map(benchCase => runConsensusRoundTrip(benchCase, withObserver)));
     for (const phases of measured) {
       for (const phase of HUB_CONSENSUS_PHASES) phaseTotals[phase] += phases[phase];
     }
@@ -542,6 +549,7 @@ const runPass = async (
   concurrency: number,
   batchSize: number,
   users: number,
+  withObserver: boolean,
 ): Promise<{
   sameElapsedMs: number;
   crossElapsedMs: number;
@@ -556,8 +564,8 @@ const runPass = async (
   const { env, jurisdiction, hubId } = makeEnv(seed);
   const { same, cross } = buildCases(env, jurisdiction, hubId, swaps, batchSize, users);
   const startedAt = getPerfMs();
-  const sameResult = await runMeasuredCases(same, concurrency);
-  const crossResult = await runMeasuredCases(cross, concurrency);
+  const sameResult = await runMeasuredCases(same, concurrency, withObserver);
+  const crossResult = await runMeasuredCases(cross, concurrency, withObserver);
   return {
     sameElapsedMs: sameResult.elapsedMs,
     crossElapsedMs: crossResult.elapsedMs,
@@ -590,6 +598,7 @@ const runWorkerProcess = (
     '--batch-size', String(cli.batchSize),
     '--users', String(workerUsers),
     '--independent-hub-cohorts', '1',
+    '--with-observer', cli.withObserver ? '1' : '0',
   ], {
     cwd: process.cwd(),
     env: {
@@ -695,6 +704,7 @@ export const runSwapHubConsensusBenchmark = async (cli: Cli): Promise<HubConsens
       cli.concurrency,
       cli.batchSize,
       Math.min(cli.warmup, Math.max(cli.users, Math.ceil(cli.warmup / cli.batchSize))),
+      cli.withObserver,
     );
   }
   const {
@@ -713,6 +723,7 @@ export const runSwapHubConsensusBenchmark = async (cli: Cli): Promise<HubConsens
     cli.concurrency,
     cli.batchSize,
     cli.users,
+    cli.withObserver,
   );
   const totalSwaps = sameSwaps + crossSwaps;
   const elapsedSeconds = Math.max(elapsedMs / 1000, 0.001);

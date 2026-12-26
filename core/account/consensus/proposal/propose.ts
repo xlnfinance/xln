@@ -3,7 +3,7 @@
  * frame construction, and the hash manifest that Entity consensus certifies.
  */
 
-import { peekAccountStateRoot } from '../../commitment/state-root';
+import { computeAccountStateRoot } from '../../commitment/state-root';
 import {
   preparedCommitCoversTxs,
   preparedCommitKey,
@@ -120,10 +120,10 @@ const rememberProposalForAck = (
 ): void => {
   if (!preparedCommitCoversTxs(newFrame.accountTxs)) return;
   if (!preparedCommitLeavesPrivateStateUntouched(account, candidate)) return;
-  const baseRoot = peekAccountStateRoot(account.state);
-  if (baseRoot === undefined) return;
+  const baseRoot = computeAccountStateRoot(account.state);
   rememberPreparedProposalCommit(preparedCommitKey(account, newFrame.stateHash), {
     baseRoot,
+    baseStatus: account.status,
     state: candidate.state,
     accountStateRoot: newFrame.accountStateRoot,
     candidateEffects: validation.candidateEffects,
@@ -202,12 +202,12 @@ export async function proposeAccountFrame(
   );
   if (!frameBuild.ok) return frameBuild.result;
   const { frame: newFrame } = frameBuild;
-  rememberProposalForAck(account, clonedMachine, newFrame, validation);
-
   const proof = await prepareProposalProof(
     context, account, clonedMachine, events, checkpointProfile,
   );
   if (!proof.ok) return proof.result;
+  // Cache strictly after proof preparation succeeds so rejected proposals never populate it.
+  rememberProposalForAck(account, clonedMachine, newFrame, validation);
   const finalResult = finalizeAccountProposal(
     account, clonedMachine, newFrame, proof, counterparty, validTxs,
     txsToRemove, validation.droppedTransactions, validation, events, checkpointProfile,

@@ -14,11 +14,31 @@ const ACCOUNT_DISPUTE_GAS_BUDGET = BLOCKCHAIN.PROCESS_BATCH_GAS_LIMIT;
 export const disputeGasCharge = (tokens: number, conditions: number, clauses: number): number =>
   3_000_000 + 200_000 * tokens + 10_000 * conditions + (50_000 + 4_000 * tokens) * clauses;
 
+/**
+ * Conservative O(1) upper bound when no subcontracts exist: each lock/offer/pull
+ * contributes at most one canonical batch even under uint256 allowance splits
+ * (chunks are non-empty, so batches <= locks + swapOffers + pulls). Never use
+ * ceil(size/maxItems) here because large uint256 amounts force single-item splits.
+ */
+const stockFootprintUpperBound = (
+  state: AccountState,
+  additionalTokens = 0,
+  additionalConditions = 0,
+): number | undefined => {
+  if ((state.subcontracts?.size ?? 0) > 0) return undefined;
+  const tokens = state.deltas.size + additionalTokens;
+  const conditions =
+    state.locks.size + state.swapOffers.size + (state.pulls?.size ?? 0) + additionalConditions;
+  return disputeGasCharge(tokens, conditions, conditions);
+};
+
 export const accountDisputeGasCharge = (
   state: AccountState,
   additionalTokens = 0,
   additionalConditions = 0,
 ): number => {
+  const upperBound = stockFootprintUpperBound(state, additionalTokens, additionalConditions);
+  if (upperBound !== undefined && upperBound <= ACCOUNT_DISPUTE_GAS_BUDGET) return upperBound;
   const footprint = summarizeCanonicalProofFootprint(state);
   // Only the typed stock program is bounded. A user-supplied address or an
   // opaque encoded program remains unbounded, even with a savings-like id.

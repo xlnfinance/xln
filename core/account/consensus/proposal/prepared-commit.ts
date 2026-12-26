@@ -1,6 +1,6 @@
 import type { AccountOutput, AccountReplica, AccountState, AccountTx } from '../../../types/account';
 import { RecencyMemo } from '../../../support/collections/recency-memo';
-import { peekAccountStateRoot } from '../../commitment/state-root';
+import { computeAccountStateRoot } from '../../commitment/state-root';
 import { ACCOUNT_LIVE_ENVELOPE } from '../../state/candidate-overlay';
 import type { AccountFailedHtlcLock } from '../types';
 
@@ -18,6 +18,8 @@ import type { AccountFailedHtlcLock } from '../types';
 export type PreparedProposalCommit = Readonly<{
   /** Root of the live AccountState the candidate was prepared from. */
   baseRoot: string;
+  /** Dispute/freeze status of the live AccountReplica when prepared. */
+  baseStatus: AccountReplica['status'];
   state: AccountState;
   accountStateRoot: string;
   candidateEffects: readonly AccountOutput[];
@@ -47,7 +49,10 @@ const sameByIdentity = (left: object, right: object, skip: ReadonlySet<string>):
 };
 
 const SHADOW_REBALANCE_KEY: ReadonlySet<string> = new Set(['rebalance']);
-const STATE_KEY: ReadonlySet<string> = new Set(['state', 'shadow']);
+// proofHeader is copied per draft shell (account-replica-shell.ts:130) and its
+// nextProofNonce is consensus-relevant on the Entity leaf, so skip reference
+// equality on the outer shell and value-compare all proofHeader fields below.
+const STATE_KEY: ReadonlySet<string> = new Set(['state', 'shadow', 'proofHeader']);
 const NO_KEYS: ReadonlySet<string> = new Set();
 
 /**
@@ -65,6 +70,7 @@ export const preparedCommitLeavesPrivateStateUntouched = (
 ): boolean => {
   const skip = new Set<string>([...ACCOUNT_LIVE_ENVELOPE, ...STATE_KEY]);
   if (!sameByIdentity(base, candidate, skip)) return false;
+  if (!sameByIdentity(base.proofHeader, candidate.proofHeader, NO_KEYS)) return false;
   if (!sameByIdentity(base.shadow, candidate.shadow, SHADOW_REBALANCE_KEY)) return false;
   return sameByIdentity(base.shadow.rebalance, candidate.shadow.rebalance, NO_KEYS);
 };
@@ -86,10 +92,13 @@ export const rememberPreparedProposalCommit = (key: string, entry: PreparedPropo
 export const takePreparedProposalCommit = (
   key: string,
   liveState: AccountState,
+  liveStatus?: AccountReplica['status'],
 ): PreparedProposalCommit | undefined => {
   const entry = preparedCommits.get(key);
   if (!entry) return undefined;
   preparedCommits.delete(key);
-  // A missing memo means the live state was replaced since the proposal.
-  return peekAccountStateRoot(liveState) === entry.baseRoot ? entry : undefined;
+  // Refuse cache hit if the Account transitioned status (e.g. dispute freeze)
+  // between propose and ACK, or if the bilateral state root changed.
+  if (liveStatus !== undefined && liveStatus !== entry.baseStatus) return undefined;
+  return computeAccountStateRoot(liveState) === entry.baseRoot ? entry : undefined;
 };

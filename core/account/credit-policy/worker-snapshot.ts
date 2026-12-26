@@ -102,17 +102,23 @@ export const createCreditorPolicyHooks = (
   view: CreditState,
 ): Pick<AccountConsensusContext, 'validateLocalCreditorRisk' | 'resolveMaxRebalanceFeeBps'> => {
   const owner = view.entityId.toLowerCase();
+  const policies = view.accountCreditPolicies;
+  const hasPolicies = policies !== undefined && Object.keys(policies).length > 0;
   return {
-    validateLocalCreditorRisk: (before, after) => {
-      const left = before.state.leftEntity.toLowerCase();
-      const right = before.state.rightEntity.toLowerCase();
-      const counterpartyId = owner === left
-        ? right
-        : owner === right
-          ? left
-          : before.proofHeader.toEntity.toLowerCase();
-      return creditorRiskTransitionError(view, counterpartyId, before, after);
-    },
+    ...(hasPolicies
+      ? {
+          validateLocalCreditorRisk: (before, after) => {
+            const left = before.state.leftEntity.toLowerCase();
+            const right = before.state.rightEntity.toLowerCase();
+            const counterpartyId = owner === left
+              ? right
+              : owner === right
+                ? left
+                : before.proofHeader.toEntity.toLowerCase();
+            return creditorRiskTransitionError(view, counterpartyId, before, after);
+          },
+        }
+      : {}),
     resolveMaxRebalanceFeeBps: counterpartyId =>
       resolveAccountMaxRebalanceFeeBps(view, counterpartyId),
   };

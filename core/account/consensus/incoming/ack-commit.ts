@@ -361,7 +361,11 @@ const applyPendingFrameTransactions = async (
   candidateEffects: AccountOutput[],
   frameHash: string,
 ): Promise<void> => {
-  const prepared = takePreparedProposalCommit(preparedCommitKey(account, frameHash), account.state);
+  const prepared = takePreparedProposalCommit(
+    preparedCommitKey(account, frameHash),
+    account.state,
+    account.status,
+  );
   if (prepared) {
     // Only the bilateral transition is replayed. Everything Entity-private on
     // the live replica (shadow, dispute draft, proof nonce) kept moving while
