@@ -29,13 +29,45 @@ library EntityRegistryOps {
   error NoCirculatingShares();
   error InvalidFoundationDelay();
   error InvalidAuthorityAuthorization();
+  error ShareDepositoryBindingInvalid();
+  error ShareDepositoryAlreadyBound();
+  error ShareDepositoryLimit();
+  error BoardGracePeriodActive();
+  error DividendAuthorityDisabled();
+  error FoundationAuthorityDisabled();
 
   event ControlReserveTokenSynced(bytes32 indexed entityId, address indexed depository, uint256 internalTokenId);
+  event BoardActivated(
+    bytes32 indexed entityId,
+    bytes32 previousBoardHash,
+    bytes32 newBoardHash,
+    uint256 previousBoardValidUntil,
+    uint256 boardEpoch,
+    bytes encodedBoard
+  );
+  event ProposalCancelled(
+    bytes32 indexed entityId,
+    bytes32 indexed proposedBoardHash,
+    ProposerType proposedBy,
+    ProposerType cancelledBy,
+    uint256 proposalNonce
+  );
+  event ShareDepositoryBound(address indexed depository);
+  event ExternalTokenListed(
+    address indexed depository,
+    uint8 tokenType,
+    address indexed contractAddress,
+    uint256 externalTokenId,
+    uint256 tokenId
+  );
+  event FoundationDelayExtended(bytes32 indexed entityId, uint32 previousDelay, uint32 newDelay);
 
   uint256 internal constant TOTAL_CONTROL_SUPPLY = 100_000_000_000;
   uint256 internal constant TOTAL_DIVIDEND_SUPPLY = 100_000_000_000;
+  uint256 internal constant BOARD_GRACE_PERIOD = 7 days;
   uint256 internal constant MAX_SHARE_SUPPORTERS = 256;
   uint256 internal constant MAX_VOTE_HUBS = 5;
+  uint256 internal constant MAX_SHARE_DEPOSITORIES = 8;
   // HankoVerifier caps total (placeholders + signatures + claims) at 256; reserve 1 slot
   // for the root claim so a max-size board remains provable on chain.
   uint256 internal constant MAX_BOARD_MEMBERS = 255;
@@ -257,7 +289,175 @@ library EntityRegistryOps {
     if (total < board.votingThreshold) revert InvalidBoard();
   }
 
-  function recordControlReserveToken(
+  function _requireStackDepository(address depository) private view {
+    if (depository.code.length == 0 || IEntityShareDepository(depository).entityRegistry() != address(this)) {
+      revert ShareDepositoryBindingInvalid();
+    }
+  }
+
+  function addShareDepository(
+    address[] storage shareDepositories,
+    mapping(address => bool) storage isApprovedDepository,
+    address depository
+  ) external {
+    _requireStackDepository(depository);
+    if (shareDepositories.length >= MAX_SHARE_DEPOSITORIES) revert ShareDepositoryLimit();
+    if (isApprovedDepository[depository]) revert ShareDepositoryAlreadyBound();
+    isApprovedDepository[depository] = true;
+    shareDepositories.push(depository);
+    emit ShareDepositoryBound(depository);
+  }
+
+  function queueBatchFee(address depository, uint16 tokenId, uint88 amount) external {
+    _requireStackDepository(depository);
+    IEntityShareDepository(depository).setBatchFee(tokenId, amount);
+  }
+
+  function registerExternalToken(
+    mapping(address => bool) storage isApprovedDepository,
+    mapping(bytes32 => mapping(address => uint256)) storage controlReserveTokenIds,
+    mapping(bytes32 => mapping(address => uint256)) storage dividendReserveTokenIds,
+    mapping(uint256 => mapping(address => Checkpoints.Trace208)) storage depositoryControlCheckpoints,
+    address depository,
+    uint8 tokenType,
+    address contractAddress,
+    uint256 externalTokenId,
+    uint256 depControlBal
+  ) external returns (uint256 tokenId) {
+    _requireStackDepository(depository);
+    tokenId = IEntityShareDepository(depository).registerExternalToken(tokenType, contractAddress, externalTokenId);
+    if (
+      tokenType == 2 &&
+      contractAddress == address(this) &&
+      isApprovedDepository[depository]
+    ) {
+      if ((externalTokenId >> 255) == 0) {
+        _recordControlReserveToken(
+          controlReserveTokenIds,
+          depositoryControlCheckpoints,
+          bytes32(externalTokenId),
+          externalTokenId,
+          depository,
+          tokenId,
+          depControlBal
+        );
+      } else {
+        bytes32 targetEntityId = bytes32(
+          externalTokenId & ~uint256(0x8000000000000000000000000000000000000000000000000000000000000000)
+        );
+        dividendReserveTokenIds[targetEntityId][depository] = tokenId;
+      }
+    }
+    emit ExternalTokenListed(depository, tokenType, contractAddress, externalTokenId, tokenId);
+  }
+
+  function syncControlReserveToken(
+    mapping(bytes32 => Entity) storage entities,
+    mapping(bytes32 => mapping(address => uint256)) storage controlReserveTokenIds,
+    mapping(bytes32 => mapping(address => uint256)) storage dividendReserveTokenIds,
+    mapping(uint256 => mapping(address => Checkpoints.Trace208)) storage depositoryControlCheckpoints,
+    uint256 nextNumber,
+    bytes32 entityId,
+    address depository,
+    uint256 depControlBal
+  ) external returns (uint256 internalTokenId) {
+    uint256 entityNumber = uint256(entityId);
+    if (entityNumber == 0 || entityNumber >= nextNumber || entities[entityId].currentBoardHash == bytes32(0)) {
+      revert EntityDoesNotExist();
+    }
+    uint256 controlTokenId = entityNumber;
+    uint256 dividendTokenId = entityNumber | (uint256(1) << 255);
+    internalTokenId = IEntityShareDepository(depository).registerExternalToken(2, address(this), controlTokenId);
+    dividendReserveTokenIds[entityId][depository] = IEntityShareDepository(depository)
+      .registerExternalToken(2, address(this), dividendTokenId);
+    _recordControlReserveToken(
+      controlReserveTokenIds,
+      depositoryControlCheckpoints,
+      entityId,
+      controlTokenId,
+      depository,
+      internalTokenId,
+      depControlBal
+    );
+  }
+
+  function _clearProposal(
+    Entity storage entity,
+    mapping(bytes32 => uint256) storage pendingProposalNonce,
+    mapping(bytes32 => bytes) storage proposedBoards,
+    bytes32 entityId
+  ) private {
+    entity.proposedBoardHash = bytes32(0);
+    entity.activateAt = 0;
+    delete pendingProposalNonce[entityId];
+    delete proposedBoards[entityId];
+  }
+
+  function activateBoard(
+    Entity storage entity,
+    mapping(bytes32 => uint256) storage boardEpochs,
+    mapping(bytes32 => uint256) storage pendingProposalNonce,
+    mapping(bytes32 => bytes) storage proposedBoards,
+    mapping(bytes32 => mapping(bytes32 => uint64)) storage retiredBoardValidUntil,
+    bytes32 entityId
+  ) external {
+    if (entity.proposerType == ProposerType.DIVIDEND && entity.articles.dividendDelay == 0) {
+      revert DividendAuthorityDisabled();
+    } else if (entity.proposerType == ProposerType.FOUNDATION && entity.articles.foundationDelay == 0) {
+      revert FoundationAuthorityDisabled();
+    }
+    if (
+      block.timestamp < entity.previousBoardValidUntil2 &&
+      entity.proposerType != ProposerType.CONTROL &&
+      entity.proposerType != ProposerType.FOUNDATION
+    ) revert BoardGracePeriodActive();
+    bytes32 proposedBoardHash = entity.proposedBoardHash;
+    bytes32 previousBoardHash = entity.currentBoardHash;
+    uint256 previousBoardValidUntil = block.timestamp + BOARD_GRACE_PERIOD;
+    if (entity.previousBoardHash2 != bytes32(0) && block.timestamp < entity.previousBoardValidUntil2) {
+      retiredBoardValidUntil[entityId][entity.previousBoardHash2] = uint64(entity.previousBoardValidUntil2);
+    }
+    entity.previousBoardHash2 = entity.previousBoardHash;
+    entity.previousBoardValidUntil2 = entity.previousBoardValidUntil;
+    entity.previousBoardHash = previousBoardHash;
+    entity.previousBoardValidUntil = previousBoardValidUntil;
+    retiredBoardValidUntil[entityId][previousBoardHash] = uint64(previousBoardValidUntil);
+    entity.currentBoardHash = proposedBoardHash;
+    uint256 boardEpoch = ++boardEpochs[entityId];
+    bytes memory encodedBoard = proposedBoards[entityId];
+    _clearProposal(entity, pendingProposalNonce, proposedBoards, entityId);
+
+    emit BoardActivated(
+      entityId, previousBoardHash, proposedBoardHash, previousBoardValidUntil, boardEpoch, encodedBoard
+    );
+  }
+
+  function commitExtendFoundationDelay(
+    Entity storage entity,
+    mapping(bytes32 => uint256) storage controlActionNonces,
+    mapping(bytes32 => uint256) storage pendingProposalNonce,
+    mapping(bytes32 => bytes) storage proposedBoards,
+    bytes32 entityId,
+    uint32 oldDelay,
+    uint32 newFoundationDelay,
+    uint256 actionNonce
+  ) external {
+    controlActionNonces[entityId] = actionNonce;
+    entity.articles.foundationDelay = newFoundationDelay;
+    if (
+      newFoundationDelay == 0 &&
+      entity.proposedBoardHash != bytes32(0) &&
+      entity.proposerType == ProposerType.FOUNDATION
+    ) {
+      bytes32 cancelledHash = entity.proposedBoardHash;
+      uint256 cancelledNonce = pendingProposalNonce[entityId];
+      _clearProposal(entity, pendingProposalNonce, proposedBoards, entityId);
+      emit ProposalCancelled(entityId, cancelledHash, ProposerType.FOUNDATION, ProposerType.CONTROL, cancelledNonce);
+    }
+    emit FoundationDelayExtended(entityId, oldDelay, newFoundationDelay);
+  }
+
+  function _recordControlReserveToken(
     mapping(bytes32 => mapping(address => uint256)) storage controlReserveTokenIds,
     mapping(uint256 => mapping(address => Checkpoints.Trace208)) storage depositoryControlCheckpoints,
     bytes32 entityId,
@@ -265,7 +465,7 @@ library EntityRegistryOps {
     address depository,
     uint256 internalTokenId,
     uint256 depBal
-  ) external {
+  ) private {
     controlReserveTokenIds[entityId][depository] = internalTokenId;
     if (depBal > 0 && depositoryControlCheckpoints[controlTokenId][depository].length() == 0) {
       depositoryControlCheckpoints[controlTokenId][depository].push(uint48(block.timestamp), uint208(depBal));

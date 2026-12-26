@@ -114,9 +114,8 @@ contract EntityRegistry is ERC1155 {
   // Owner ruling: Foundation override is strictly opt-in (0 = sovereign by default).
   // Entities that choose offline recovery opt in to >= 60 days (OPT_IN_FOUNDATION_DELAY).
   uint32 public constant DEFAULT_FOUNDATION_DELAY = 0;
-  uint32 public constant OPT_IN_FOUNDATION_DELAY = 60 days;
+  uint32 internal constant OPT_IN_FOUNDATION_DELAY = 60 days;
   uint256 public constant MAX_SHARE_SUPPORTERS = 256;
-  uint256 public constant MAX_VOTE_HUBS = 5;
   uint256 public constant MAX_SHARE_DEPOSITORIES = 8;
   // HankoVerifier caps total (placeholders + signatures + claims) at 256; reserve 1 slot
   // for the root claim so a max-size board remains provable on chain.
@@ -126,7 +125,6 @@ contract EntityRegistry is ERC1155 {
   bytes32 public constant FOUNDATION_ACTION_DOMAIN = keccak256("XLN_ENTITY_PROVIDER_FOUNDATION_ACTION_V1");
   bytes32 public constant EXTEND_FOUNDATION_DELAY_DOMAIN = keccak256("XLN_ENTITY_PROVIDER_EXTEND_FOUNDATION_DELAY_V1");
   bytes32 public constant CONTROL_RELEASE_SHARES_DOMAIN = keccak256("XLN_ENTITY_PROVIDER_CONTROL_RELEASE_SHARES_V1");
-  bytes32 public constant HUB_COLLATERAL_VOTE_DOMAIN = keccak256("XLN_HUB_COLLATERAL_VOTE_V1");
   bytes32 public constant FOUNDATION_REGISTER_ENTITY = keccak256("REGISTER_ENTITY");
   bytes32 public constant FOUNDATION_REGISTER_TOKEN = keccak256("REGISTER_EXTERNAL_TOKEN");
   bytes32 public constant FOUNDATION_ADD_SHARE_DEPOSITORY = keccak256("ADD_SHARE_DEPOSITORY");
@@ -273,19 +271,8 @@ contract EntityRegistry is ERC1155 {
     _addShareDepository(depository);
   }
 
-  function _requireStackDepository(address depository) private view {
-    if (depository.code.length == 0 || IEntityShareDepository(depository).entityRegistry() != address(this)) {
-      revert ShareDepositoryBindingInvalid();
-    }
-  }
-
   function _addShareDepository(address depository) private {
-    _requireStackDepository(depository);
-    if (_shareDepositories.length >= MAX_SHARE_DEPOSITORIES) revert ShareDepositoryLimit();
-    if (_isApprovedDepository[depository]) revert ShareDepositoryAlreadyBound();
-    _isApprovedDepository[depository] = true;
-    _shareDepositories.push(depository);
-    emit ShareDepositoryBound(depository);
+    EntityRegistryOps.addShareDepository(_shareDepositories, _isApprovedDepository, depository);
   }
 
   /// @notice Primary (first-bound) share Depository; zero before binding.
@@ -317,23 +304,23 @@ contract EntityRegistry is ERC1155 {
       hankoData,
       actionNonce
     );
-    _requireStackDepository(depository);
-    tokenId = IEntityShareDepository(depository).registerExternalToken(tokenType, contractAddress, externalTokenId);
-    if (
+    uint256 depControlBal = (
       tokenType == 2 &&
       contractAddress == address(this) &&
-      _isApprovedDepository[depository]
-    ) {
-      if ((externalTokenId >> 255) == 0) {
-        _recordControlReserveToken(bytes32(externalTokenId), externalTokenId, depository, tokenId);
-      } else {
-        bytes32 targetEntityId = bytes32(
-          externalTokenId & ~uint256(0x8000000000000000000000000000000000000000000000000000000000000000)
-        );
-        dividendReserveTokenIds[targetEntityId][depository] = tokenId;
-      }
-    }
-    emit ExternalTokenListed(depository, tokenType, contractAddress, externalTokenId, tokenId);
+      (externalTokenId >> 255) == 0 &&
+      depository != address(0)
+    ) ? balanceOf(depository, externalTokenId) : 0;
+    return EntityRegistryOps.registerExternalToken(
+      _isApprovedDepository,
+      controlReserveTokenIds,
+      dividendReserveTokenIds,
+      _depositoryControlCheckpoints,
+      depository,
+      tokenType,
+      contractAddress,
+      externalTokenId,
+      depControlBal
+    );
   }
 
   /// @notice Queue or immediately reduce the 1-slot Foundation processBatch fee on a Depository.
@@ -351,8 +338,7 @@ contract EntityRegistry is ERC1155 {
       hankoData,
       actionNonce
     );
-    _requireStackDepository(depository);
-    IEntityShareDepository(depository).setBatchFee(tokenId, amount);
+    EntityRegistryOps.queueBatchFee(depository, tokenId, amount);
   }
 
   // ========== BOARD PREIMAGES ==========
@@ -461,19 +447,16 @@ contract EntityRegistry is ERC1155 {
       entity, boardEpochs, controlActionNonces, entityId, newFoundationDelay
     );
     _requireReserveControlMajority(entityId, digest, controlHankos, hubAttestations, uint48(block.timestamp - 1));
-    controlActionNonces[entityId] = actionNonce;
-    entity.articles.foundationDelay = newFoundationDelay;
-    if (
-      newFoundationDelay == 0 &&
-      entity.proposedBoardHash != bytes32(0) &&
-      entity.proposerType == ProposerType.FOUNDATION
-    ) {
-      bytes32 cancelledHash = entity.proposedBoardHash;
-      uint256 cancelledNonce = pendingProposalNonce[entityId];
-      _clearProposal(entityId);
-      emit ProposalCancelled(entityId, cancelledHash, ProposerType.FOUNDATION, ProposerType.CONTROL, cancelledNonce);
-    }
-    emit FoundationDelayExtended(entityId, oldDelay, newFoundationDelay);
+    EntityRegistryOps.commitExtendFoundationDelay(
+      entity,
+      controlActionNonces,
+      pendingProposalNonce,
+      proposedBoards,
+      entityId,
+      oldDelay,
+      newFoundationDelay,
+      actionNonce
+    );
   }
 
   /**
@@ -481,34 +464,18 @@ contract EntityRegistry is ERC1155 {
    *         token on an approved Share Depository so CONTROL voting can never
    *         be bricked by direct ERC1155 transfers or a newly added Depository.
    */
-  function _recordControlReserveToken(
-    bytes32 entityId,
-    uint256 controlTokenId,
-    address depository,
-    uint256 internalTokenId
-  ) private {
-    EntityRegistryOps.recordControlReserveToken(
-      controlReserveTokenIds,
-      _depositoryControlCheckpoints,
-      entityId,
-      controlTokenId,
-      depository,
-      internalTokenId,
-      balanceOf(depository, controlTokenId)
-    );
-  }
-
   function syncControlReserveToken(bytes32 entityId, address depository) external returns (uint256 internalTokenId) {
     if (depository == address(0) || !_isApprovedDepository[depository]) revert ShareDepositoryRequired();
-    uint256 entityNumber = uint256(entityId);
-    if (entityNumber == 0 || entityNumber >= nextNumber || entities[entityId].currentBoardHash == bytes32(0)) {
-      revert EntityDoesNotExist();
-    }
-    (uint256 controlTokenId, uint256 dividendTokenId) = getTokenIds(entityNumber);
-    internalTokenId = IEntityShareDepository(depository).registerExternalToken(2, address(this), controlTokenId);
-    dividendReserveTokenIds[entityId][depository] = IEntityShareDepository(depository)
-      .registerExternalToken(2, address(this), dividendTokenId);
-    _recordControlReserveToken(entityId, controlTokenId, depository, internalTokenId);
+    return EntityRegistryOps.syncControlReserveToken(
+      entities,
+      controlReserveTokenIds,
+      dividendReserveTokenIds,
+      _depositoryControlCheckpoints,
+      nextNumber,
+      entityId,
+      depository,
+      balanceOf(depository, uint256(entityId))
+    );
   }
 
   /**
@@ -669,36 +636,14 @@ contract EntityRegistry is ERC1155 {
     Entity storage entity = _pendingProposal(entityId);
     // Re-verify the proposing lane is still enabled (e.g. Foundation authority
     // may have been permanently renounced via `extendFoundationDelay(0)`).
-    _requireAuthorityEnabled(entity.articles, entity.proposerType);
     require(block.timestamp >= entity.activateAt, "Delay period not met");
-    // Two legacy historical slots keep eth_getProof anchors intact and cap
-    // ordinary BOARD/DIVIDEND rotation storms. CONTROL and FOUNDATION rescue
-    // lanes bypass the slot wait so a compromised board can never block a
-    // legitimate rescue; every displaced board keeps its 7-day evidence grace
-    // in O(1) `retiredBoardValidUntil`.
-    if (
-      block.timestamp < entity.previousBoardValidUntil2 &&
-      entity.proposerType != ProposerType.CONTROL &&
-      entity.proposerType != ProposerType.FOUNDATION
-    ) revert BoardGracePeriodActive();
-    bytes32 proposedBoardHash = entity.proposedBoardHash;
-    bytes32 previousBoardHash = entity.currentBoardHash;
-    uint256 previousBoardValidUntil = block.timestamp + BOARD_GRACE_PERIOD;
-    if (entity.previousBoardHash2 != bytes32(0) && block.timestamp < entity.previousBoardValidUntil2) {
-      retiredBoardValidUntil[entityId][entity.previousBoardHash2] = uint64(entity.previousBoardValidUntil2);
-    }
-    entity.previousBoardHash2 = entity.previousBoardHash;
-    entity.previousBoardValidUntil2 = entity.previousBoardValidUntil;
-    entity.previousBoardHash = previousBoardHash;
-    entity.previousBoardValidUntil = previousBoardValidUntil;
-    retiredBoardValidUntil[entityId][previousBoardHash] = uint64(previousBoardValidUntil);
-    entity.currentBoardHash = proposedBoardHash;
-    uint256 boardEpoch = ++boardEpochs[entityId];
-    bytes memory encodedBoard = proposedBoards[entityId];
-    _clearProposal(entityId);
-
-    emit BoardActivated(
-      entityId, previousBoardHash, proposedBoardHash, previousBoardValidUntil, boardEpoch, encodedBoard
+    EntityRegistryOps.activateBoard(
+      entity,
+      boardEpochs,
+      pendingProposalNonce,
+      proposedBoards,
+      retiredBoardValidUntil,
+      entityId
     );
   }
 
@@ -1530,6 +1475,10 @@ contract EntityRegistry is ERC1155 {
   ///      Share Depositories whenever shares enter or leave custody. Both lanes
   ///      derive exact historical circulating supply and custody ceilings at `snapshotTs`
   ///      with zero flash-loan exposure and zero extra gas on secondary transfers.
+  function _pushCheckpoint(Checkpoints.Trace208 storage trace, uint48 key, address acct, uint256 id) private {
+    EntityRegistryOps.pushCheckpoint(trace, key, uint208(balanceOf(acct, id)));
+  }
+
   function _update(
     address from,
     address to,
@@ -1543,18 +1492,18 @@ contract EntityRegistry is ERC1155 {
       if (id >> 255 == 0) {
         address treasury = entityTreasury(id);
         if (from == treasury || to == treasury) {
-          EntityRegistryOps.pushCheckpoint(_controlTreasuryCheckpoints[id], key, uint208(balanceOf(treasury, id)));
+          _pushCheckpoint(_controlTreasuryCheckpoints[id], key, treasury, id);
         }
         if (from != address(0) && _isApprovedDepository[from]) {
-          EntityRegistryOps.pushCheckpoint(_depositoryControlCheckpoints[id][from], key, uint208(balanceOf(from, id)));
+          _pushCheckpoint(_depositoryControlCheckpoints[id][from], key, from, id);
         }
         if (to != address(0) && _isApprovedDepository[to]) {
-          EntityRegistryOps.pushCheckpoint(_depositoryControlCheckpoints[id][to], key, uint208(balanceOf(to, id)));
+          _pushCheckpoint(_depositoryControlCheckpoints[id][to], key, to, id);
         }
         continue;
       }
-      if (from != address(0)) EntityRegistryOps.pushCheckpoint(_dividendCheckpoints[id][from], key, uint208(balanceOf(from, id)));
-      if (to != address(0)) EntityRegistryOps.pushCheckpoint(_dividendCheckpoints[id][to], key, uint208(balanceOf(to, id)));
+      if (from != address(0)) _pushCheckpoint(_dividendCheckpoints[id][from], key, from, id);
+      if (to != address(0)) _pushCheckpoint(_dividendCheckpoints[id][to], key, to, id);
     }
   }
 
