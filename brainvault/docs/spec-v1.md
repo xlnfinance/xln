@@ -259,3 +259,30 @@ without reveal.
 Passphrases MUST NOT be accepted through command-line arguments because shell
 history and process listings commonly retain argv. These are disclosure rules;
 they do not alter any V1 derivation byte.
+
+## 10. Canonical cross-implementation vectors
+
+Every frozen vector in `tests/data/vectors-v1.json` is verified bit-for-bit in
+`tests/native-hybrid.test.ts` across independent implementations:
+
+1. TS / WASM (`hash-wasm`) via `deriveShard`;
+2. Rust N-API (`@node-rs/argon2`);
+3. Native C prebuilds (`brainvault-argon2`, `brainvault-argon2-m3`);
+4. Native Rust prebuilds (`brainvault-argon2-rust`, `-m3`, `-no-wipe`, `-no-wipe-m3`);
+5. macOS arm64 GPU prebuilds (`brainvault-argon2-metal`, `brainvault-argon2-opencl`).
+
+| Vector ID | Shards / Factor | `shard0` (Argon2id-256) | `root` (BLAKE3-256) | Ethereum Address #0 |
+|---|---:|---|---|---|
+| `ascii-alice-1` | `1 / 1` | `d7057a04c5441e8246db71a98c94148b6306d810c5a5382ee5d3fd15655927b4` | `52b33367533012c26bf4660339e9373dca2adc2d4051dbbfff51566aa55f37cf` | `0x93bAb14eD871462D414a7c0357BF1a76DE741397` |
+| `ascii-bob-1` | `1 / 1` | `7c4bcabead8a1094589bd59fa445285b81aee55d9d49a652a348adbcd325accf` | `297e86a9fd23b0fd2e59d9111ad666cf82da377730d5326076f20b215a023104` | `0x4A699A1F4061ceEbC83b9dC14d6A0c33eC3E2327` |
+| `significant-whitespace-1` | `1 / 1` | `b38a177e90e56a5d9e7848a3aef3d76a560c8040d0ce2b257792b84a63236318` | `6156efee5df98ec0f761e31ea389ca91e9fafbfa02da01e84f5b7bb0a8f16616` | `0x04F873D11CceAafbe2Aa5B04C8537A7484966507` |
+| `legacy-factor-2-ten-shards` | `10 / 2` | `1c2b3e5bc7647e48477cfaf2b64693e9c5b86bd33835c9d3400f8ef47eddc2fe` | `2179a82fef1320e04025d0a82fb62ca47f528bda5b707edb6e25cf680d9ae94f` | `0x0b3C4712A9838cB306357c12C12991F9aF83DCD1` |
+| `unicode-nfkd-composed-1` | `1 / 1` | `6b024d1f4fa1d9dc7f6f2aebf9a3e1ec2d98d33e9560996aa2bcfbcb8b877fc3` | `5dc635bcdfcf51f322ce5a033de0d266fea7fd3fe8d3f07b801a89bae54a0a6a` | `0xA77b07939e37113b82c6139335FA09e3e0d6C8c5` |
+| `unicode-emoji-nul-1` | `1 / 1` | `74317e0ff346276a751bcd9982791aadf719f2a8cdc6f1ce38d6ab61655f7536` | `b3c78a0b09aeea8720f3a4cdd293f1d7408fc150d0c5a16a6ac285c9cebe347f` | `0x73a06bf1ed5066dc3a319975EE19D60cc2eeCD3c` |
+| `benchmark-smoke-2` | `2 / 2` | `ce9930300ad7c907558a612d83edbb10138338c3abb2a3899ef82da6bcd4a6ca` | `706332288bd9586f7a91447d08159ea3ce400e6f94dfc28cf7a65ca9572fb1ac` | `0xa46391688D1baC88367Fd80DaC5A02eA60DE893E` |
+
+Cryptographic output parity above is distinct from host-compiler Mach-O binary
+reproducibility in `tests/native-build.test.ts`: a newer host compiler (such as
+`Apple clang version 21.0.0` on M3) emits self-consistent (`c1 === c2`) bytes
+that legitimately differ from the locked release prebuild binary SHA-256 without
+changing any derived wallet byte.

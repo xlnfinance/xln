@@ -1,7 +1,20 @@
 import { expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
-import { bytesToHex, combineShards } from '../src/core/index.ts';
-import { BRAINVAULT_V1, createShardSalt } from '../src/core/primitives/spec.ts';
+import { hashRaw as argon2NodeRs } from '@node-rs/argon2';
+import {
+  BRAINVAULT_PQ_SUITES,
+  bytesToHex,
+  combineShards,
+  deriveEthereumAddress,
+  deriveKey,
+  derivePqSeed,
+  deriveShard,
+  entropyToMnemonic,
+  factorForShardCount,
+  hexToBytes,
+  type BrainVaultPqSuite,
+} from '../src/core/index.ts';
+import { BRAINVAULT_V1, BRAINVAULT_V1_SPEC_ID, createShardSalt } from '../src/core/primitives/spec.ts';
 import { acceleratorPlan, deriveHybridNativeShards, verifyAcceleratorSamples, type AcceleratorEngine } from '../src/native/hybrid.ts';
 import { deriveBrainVaultNative, deriveBrainVaultNativeShard } from '../src/native/index.ts';
 import { cliUnicodeUnassignedWarning } from '../src/cli/policy.ts';
@@ -561,3 +574,192 @@ test('cliUnicodeUnassignedWarning warns only on unassigned code points', () => {
   expect(cliUnicodeUnassignedWarning('алиса', 'пароль-🔑-123')).toBeUndefined();
   expect(cliUnicodeUnassignedWarning('alice', 'secret\u{E0000}123')).toContain('unassigned Unicode');
 });
+
+type CanonicalVectorFile = Readonly<{
+  format: string;
+  specId: string;
+  vectors: ReadonlyArray<{
+    id: string;
+    input: {
+      name: string;
+      nameNfkdUtf8Hex: string;
+      passphrase: string;
+      passphraseNfkdUtf8Hex: string;
+      shardCount: number;
+      factor: number;
+      multiplier: number;
+    };
+    expected: {
+      salt0: string;
+      shard0: string;
+      root: string;
+      mnemonic24: string;
+      ethereumAddress0: string;
+      pqSeeds?: Readonly<Record<string, string>>;
+    };
+  }>;
+}>;
+
+function runCanonicalNativeShard(
+  executable: string,
+  password: Uint8Array,
+  salt: Uint8Array,
+  isOpenCl: boolean,
+): string {
+  const input = singleShardInput(password, salt, BRAINVAULT_V1.SHARD_MEMORY_KB);
+  try {
+    const result = Bun.spawnSync({
+      cmd: [executable],
+      env: isOpenCl
+        ? { ...process.env, BRAINVAULT_OPENCL_KERNEL_DIR: `${PACKAGE_ROOT}/src/native/source/opencl/data/kernels` }
+        : process.env,
+      stdin: input,
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    expect(result.exitCode, `${executable}:${result.stderr.toString()}`).toBe(0);
+    const hex = bytesToHex(result.stdout);
+    result.stdout.fill(0);
+    return hex;
+  } finally {
+    input.fill(0);
+  }
+}
+
+test('all frozen V1 vectors agree bit-for-bit across hash-wasm, @node-rs/argon2, C, Rust, Metal, and OpenCL', async () => {
+  const vectorFile = await Bun.file(`${PACKAGE_ROOT}/tests/data/vectors-v1.json`).json() as CanonicalVectorFile;
+  expect(vectorFile.format).toBe('brainvault-v1-vectors/1');
+  expect(vectorFile.specId).toBe(BRAINVAULT_V1_SPEC_ID);
+  expect(vectorFile.vectors.length).toBeGreaterThanOrEqual(6);
+
+  const prebuildRoot = `${PACKAGE_ROOT}/src/native/prebuilds/darwin-arm64`;
+  const nativeEngines: ReadonlyArray<readonly [string, string, boolean]> = [
+    ['c-portable', `${prebuildRoot}/brainvault-argon2`, false],
+    ['c-m3', `${prebuildRoot}/brainvault-argon2-m3`, false],
+    ['rust-secure', `${prebuildRoot}/brainvault-argon2-rust`, false],
+    ['rust-secure-m3', `${prebuildRoot}/brainvault-argon2-rust-m3`, false],
+    ['rust-no-wipe', `${prebuildRoot}/brainvault-argon2-rust-no-wipe`, false],
+    ['rust-no-wipe-m3', `${prebuildRoot}/brainvault-argon2-rust-no-wipe-m3`, false],
+    ['metal', `${prebuildRoot}/brainvault-argon2-metal`, false],
+    ['opencl', `${prebuildRoot}/brainvault-argon2-opencl`, true],
+  ];
+  const isDarwinArm64 = process.platform === 'darwin' && process.arch === 'arm64';
+  const availableNative = isDarwinArm64 ? nativeEngines.filter(([, path]) => existsSync(path)) : [];
+  if (isDarwinArm64) {
+    expect(availableNative.some(([label]) => label.startsWith('c-'))).toBe(true);
+    expect(availableNative.some(([label]) => label.startsWith('rust-'))).toBe(true);
+    expect(availableNative.some(([label]) => label === 'metal')).toBe(true);
+  }
+
+  for (const vector of vectorFile.vectors) {
+    expect(vector.input.multiplier).toBe(1);
+    expect(factorForShardCount(vector.input.shardCount)).toBe(vector.input.factor);
+    expect(bytesToHex(new TextEncoder().encode(vector.input.name.normalize('NFKD')))).toBe(vector.input.nameNfkdUtf8Hex);
+    expect(bytesToHex(new TextEncoder().encode(vector.input.passphrase.normalize('NFKD')))).toBe(vector.input.passphraseNfkdUtf8Hex);
+    const salt0 = await createShardSalt(vector.input.name, 0, vector.input.shardCount);
+    expect(bytesToHex(salt0), `${vector.id}:salt0`).toBe(vector.expected.salt0);
+    const passwordBytes = new TextEncoder().encode(vector.input.passphrase.normalize('NFKD'));
+    try {
+      const wasmShard0 = await deriveShard(vector.input.passphrase, salt0);
+      expect(bytesToHex(wasmShard0), `${vector.id}:hash-wasm`).toBe(vector.expected.shard0);
+      const nodeRsShard0 = await argon2NodeRs(passwordBytes, {
+        salt: Buffer.from(salt0),
+        memoryCost: BRAINVAULT_V1.SHARD_MEMORY_KB,
+        timeCost: BRAINVAULT_V1.ARGON_TIME_COST,
+        parallelism: BRAINVAULT_V1.ARGON_PARALLELISM,
+        outputLen: BRAINVAULT_V1.SHARD_OUTPUT_BYTES,
+        algorithm: 2,
+        version: 1,
+      });
+      expect(bytesToHex(nodeRsShard0), `${vector.id}:node-rs-argon2`).toBe(vector.expected.shard0);
+      nodeRsShard0.fill(0);
+      for (const [label, executable, isOpenCl] of availableNative) {
+        expect(runCanonicalNativeShard(executable, passwordBytes, salt0, isOpenCl), `${vector.id}:${label}`).toBe(vector.expected.shard0);
+      }
+      if (vector.input.shardCount === 1) {
+        const root = await combineShards([wasmShard0], vector.input.factor);
+        try {
+          expect(bytesToHex(root), `${vector.id}:root`).toBe(vector.expected.root);
+          const entropy = await deriveKey(root, 'bip39/entropy/v1.0', 32);
+          try {
+            const mnemonic = await entropyToMnemonic(entropy);
+            expect(mnemonic, `${vector.id}:mnemonic24`).toBe(vector.expected.mnemonic24);
+            expect(await deriveEthereumAddress(mnemonic, ''), `${vector.id}:eth0`).toBe(vector.expected.ethereumAddress0);
+          } finally {
+            entropy.fill(0);
+          }
+          if (vector.expected.pqSeeds) {
+            for (const [suite, len] of Object.entries(BRAINVAULT_PQ_SUITES) as Array<[BrainVaultPqSuite, number]>) {
+              const seed = await derivePqSeed(root, { suite });
+              try {
+                expect(seed.length, `${vector.id}:pq:${suite}:len`).toBe(len);
+                const expectedHex = vector.expected.pqSeeds[suite];
+                if (expectedHex !== undefined) expect(bytesToHex(seed), `${vector.id}:pq:${suite}`).toBe(expectedHex);
+              } finally {
+                seed.fill(0);
+              }
+            }
+          }
+        } finally {
+          root.fill(0);
+        }
+      }
+      wasmShard0.fill(0);
+    } finally {
+      passwordBytes.fill(0);
+      salt0.fill(0);
+    }
+  }
+}, 180_000);
+
+test('multi-shard canonical root fold matches across hash-wasm, @node-rs/argon2, and C/Rust native binaries', async () => {
+  const vectorFile = await Bun.file(`${PACKAGE_ROOT}/tests/data/vectors-v1.json`).json() as CanonicalVectorFile;
+  const twoShard = vectorFile.vectors.find(v => v.input.shardCount === 2);
+  expect(twoShard).toBeDefined();
+  const vector = twoShard!;
+  const passwordBytes = new TextEncoder().encode(vector.input.passphrase.normalize('NFKD'));
+  const prebuildRoot = `${PACKAGE_ROOT}/src/native/prebuilds/darwin-arm64`;
+  const isDarwinArm64 = process.platform === 'darwin' && process.arch === 'arm64';
+  const cExec = `${prebuildRoot}/brainvault-argon2`;
+  const rustExec = `${prebuildRoot}/brainvault-argon2-rust`;
+  const groups = new Map<string, Uint8Array[]>([
+    ['hash-wasm', []],
+    ['node-rs-argon2', []],
+    ...(isDarwinArm64 && existsSync(cExec) ? [['c-portable', []] as [string, Uint8Array[]]] : []),
+    ...(isDarwinArm64 && existsSync(rustExec) ? [['rust-secure', []] as [string, Uint8Array[]]] : []),
+  ]);
+  try {
+    for (let i = 0; i < vector.input.shardCount; i += 1) {
+      const salt = await createShardSalt(vector.input.name, i, vector.input.shardCount);
+      try {
+        groups.get('hash-wasm')!.push(await deriveShard(vector.input.passphrase, salt));
+        groups.get('node-rs-argon2')!.push(new Uint8Array(await argon2NodeRs(passwordBytes, {
+          salt: Buffer.from(salt),
+          memoryCost: BRAINVAULT_V1.SHARD_MEMORY_KB,
+          timeCost: BRAINVAULT_V1.ARGON_TIME_COST,
+          parallelism: BRAINVAULT_V1.ARGON_PARALLELISM,
+          outputLen: BRAINVAULT_V1.SHARD_OUTPUT_BYTES,
+          algorithm: 2,
+          version: 1,
+        })));
+        if (groups.has('c-portable')) groups.get('c-portable')!.push(hexToBytes(runCanonicalNativeShard(cExec, passwordBytes, salt, false)));
+        if (groups.has('rust-secure')) groups.get('rust-secure')!.push(hexToBytes(runCanonicalNativeShard(rustExec, passwordBytes, salt, false)));
+      } finally {
+        salt.fill(0);
+      }
+    }
+    for (const [label, shards] of groups) {
+      const root = await combineShards(shards, vector.input.factor);
+      try {
+        expect(bytesToHex(root), `${vector.id}:fold:${label}`).toBe(vector.expected.root);
+      } finally {
+        root.fill(0);
+      }
+    }
+  } finally {
+    passwordBytes.fill(0);
+    for (const shards of groups.values()) {
+      for (const shard of shards) shard.fill(0);
+    }
+  }
+}, 120_000);
