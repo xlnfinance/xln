@@ -76,11 +76,9 @@ contract DisputeEventBodyTest is XlnFixture {
     (, bytes32 hash, bytes memory encoded) = abi.decode(logs[0].data, (bool,bytes32,bytes));
     assertEq(encoded, abi.encode(newer));
     assertEq(keccak256(encoded), hash);
+    // Owner ruling: once T arrives and the dispute is not yet finalized, the
+    // authorized watchtower may finalize immediately with no post-T lockout.
     vm.warp(block.timestamp + 10);
-    vm.expectRevert(E2.selector);
-    dep.watchtowerCounterDispute(entity[1], params, 10, 1, owner);
-    // The appointment covers only the last ten of the fifty response seconds.
-    vm.warp(block.timestamp + 40);
     vm.recordLogs();
     assertTrue(dep.watchtowerCounterDispute(entity[1], params, 10, 1, owner));
     logs = vm.getRecordedLogs();
