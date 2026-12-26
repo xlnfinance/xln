@@ -80,6 +80,19 @@ type RingEntry = Readonly<{
 const isIterableValue = (value: unknown): value is Iterable<unknown> =>
   typeof value === 'object' && value !== null && Symbol.iterator in value;
 
+const stripMapEntryPairs = (entries: Iterable<unknown>, seen: Set<object>): unknown[] => {
+  const pairs: unknown[] = [];
+  for (const item of entries) {
+    if (Array.isArray(item) && item.length === 2) {
+      if (typeof item[0] === 'string' && FORBIDDEN_SECRET_KEY.test(item[0])) continue;
+      pairs.push([stripForbiddenKeys(item[0], seen), stripForbiddenKeys(item[1], seen)]);
+    } else {
+      pairs.push(stripForbiddenKeys(item, seen));
+    }
+  }
+  return pairs;
+};
+
 const stripForbiddenKeys = (value: unknown, seen = new Set<object>()): unknown => {
   if (value === null || typeof value !== 'object') return value;
   if (seen.has(value)) return '[circular]';
@@ -88,12 +101,7 @@ const stripForbiddenKeys = (value: unknown, seen = new Set<object>()): unknown =
     if (Array.isArray(value)) return value.map(item => stripForbiddenKeys(item, seen));
     if (value instanceof Uint8Array) return { __bytesHex: Buffer.from(value).toString('hex') };
     if (value instanceof Map) {
-      const pairs: unknown[] = [];
-      for (const [k, v] of value.entries()) {
-        if (typeof k === 'string' && FORBIDDEN_SECRET_KEY.test(k)) continue;
-        pairs.push([stripForbiddenKeys(k, seen), stripForbiddenKeys(v, seen)]);
-      }
-      return { __mapEntries: pairs };
+      return { __mapEntries: stripMapEntryPairs(value.entries(), seen) };
     }
     if (value instanceof Set) {
       return { __setValues: [...value.values()].map(v => stripForbiddenKeys(v, seen)) };
@@ -101,20 +109,15 @@ const stripForbiddenKeys = (value: unknown, seen = new Set<object>()): unknown =
     if (Symbol.iterator in value && 'entries' in value && typeof value.entries === 'function') {
       const entries: unknown = value.entries();
       if (isIterableValue(entries)) {
-        const pairs: unknown[] = [];
-        for (const item of entries) {
-          if (Array.isArray(item) && item.length === 2) {
-            if (typeof item[0] === 'string' && FORBIDDEN_SECRET_KEY.test(item[0])) continue;
-            pairs.push([stripForbiddenKeys(item[0], seen), stripForbiddenKeys(item[1], seen)]);
-          }
-        }
-        return { __mapEntries: pairs };
+        return { __mapEntries: stripMapEntryPairs(entries, seen) };
       }
     }
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value)) {
       if (FORBIDDEN_SECRET_KEY.test(k)) continue;
-      out[k] = stripForbiddenKeys(v, seen);
+      out[k] = k === '__mapEntries' && Array.isArray(v)
+        ? stripMapEntryPairs(v, seen)
+        : stripForbiddenKeys(v, seen);
     }
     return out;
   } finally {
@@ -144,7 +147,7 @@ export const buildRedactedDiagnosticSummary = (capsule: AccountReproCapsule): Re
     accountKey: capsule.accountKey,
     expectedPreRoot: capsule.expectedPreRoot,
     expectedPostRoot: capsule.expectedPostRoot,
-    contextSummary: redactTelemetryValue(parsedContext),
+    contextSummary: redactTelemetryValue(stripForbiddenKeys(parsedContext)),
   };
 };
 

@@ -146,8 +146,35 @@ const queuePendingAuditEvent = (env: RuntimeReplica, payload: Record<string, unk
   if (!pending.has(key)) pending.set(key, structuredClone(payload));
 };
 
+const throwReadonlyFrameMutation = (): never => {
+  throw new TypeError('FRAME_EVENT_COLLECTION_READONLY');
+};
+
 const deepFreezeFrameValue = <T>(value: T): T => {
   if (value === null || typeof value !== 'object' || ArrayBuffer.isView(value) || Object.isFrozen(value)) {
+    return value;
+  }
+  if (value instanceof Map) {
+    Object.defineProperties(value, {
+      set: { value: throwReadonlyFrameMutation, configurable: false, writable: false },
+      delete: { value: throwReadonlyFrameMutation, configurable: false, writable: false },
+      clear: { value: throwReadonlyFrameMutation, configurable: false, writable: false },
+    });
+    Object.freeze(value);
+    for (const [k, v] of value.entries()) {
+      deepFreezeFrameValue(k);
+      deepFreezeFrameValue(v);
+    }
+    return value;
+  }
+  if (value instanceof Set) {
+    Object.defineProperties(value, {
+      add: { value: throwReadonlyFrameMutation, configurable: false, writable: false },
+      delete: { value: throwReadonlyFrameMutation, configurable: false, writable: false },
+      clear: { value: throwReadonlyFrameMutation, configurable: false, writable: false },
+    });
+    Object.freeze(value);
+    for (const item of value.values()) deepFreezeFrameValue(item);
     return value;
   }
   Object.freeze(value);

@@ -62,6 +62,33 @@ test('frame event payloads are detached from producers and readers', () => {
   }).toThrow();
 });
 
+test('frame event Map and Set stay detached on clone read and immutable on readonly view', () => {
+  const env = createEmptyEnv('env-events-map-set-readonly-seed');
+  env.emit('CollectionFact', {
+    bag: new Map([['k', { amount: 10 }]]),
+    tags: new Set(['a']),
+  });
+
+  const detached = readRuntimeFrameEvents(env);
+  const detachedBag = detached[0]!.data!['bag'] as Map<string, { amount: number }>;
+  const detachedTags = detached[0]!.data!['tags'] as Set<string>;
+  detachedBag.set('k', { amount: 99 });
+  detachedTags.add('b');
+
+  const readonlyView = readRuntimeFrameEventsReadonly(env);
+  const readonlyBag = readonlyView[0]!.data!['bag'] as Map<string, { amount: number }>;
+  const readonlyTags = readonlyView[0]!.data!['tags'] as Set<string>;
+  expect(readonlyBag.get('k')).toEqual({ amount: 10 });
+  expect([...readonlyTags]).toEqual(['a']);
+  expect(() => readonlyBag.set('k', { amount: 55 })).toThrow();
+  expect(() => readonlyBag.delete('k')).toThrow();
+  expect(() => readonlyBag.clear()).toThrow();
+  expect(() => readonlyTags.add('c')).toThrow();
+  expect(() => readonlyTags.delete('a')).toThrow();
+  expect(() => readonlyTags.clear()).toThrow();
+  expect(() => { readonlyBag.get('k')!.amount = 77; }).toThrow();
+});
+
 test('diagnostic info and log messages stay transient while machine events are durable', () => {
   const env = createEmptyEnv('env-events-transient-diagnostics-seed');
   env.state.timestamp = 321;

@@ -84,6 +84,30 @@ test('flight recorder strips forbidden secrets, preserves DAG/Map, bounds rate-l
   expect(summary.kind).toBe('account_redacted_summary');
   expect(safeStringify(summary).includes('canary-map-secret')).toBe(false);
 
+  // Pre-serialized __mapEntries secrets are stripped both at capture and in summary export.
+  const serializedMapCapsule = rateCheck.capture({
+    schemaVersion: 12,
+    engine: 'ts',
+    errorCode: 'SER_MAP',
+    errorMessage: 'ser-map',
+    accountKey: 'k-ser',
+    peerId: 'p-ser',
+    preState: {},
+    txs: [],
+    contextVerdicts: { __mapEntries: [['authToken', 'canary-serialized-map'], ['safeKey', 'ok']] },
+    expectedPreRoot: '0x1',
+    nowMs: 5_000,
+  });
+  expect(serializedMapCapsule).not.toBeNull();
+  expect(serializedMapCapsule!.contextVerdictsJson).not.toContain('canary-serialized-map');
+  expect(serializedMapCapsule!.contextVerdictsJson).toContain('safeKey');
+  const fromDiskSummary = buildRedactedDiagnosticSummary({
+    ...serializedMapCapsule!,
+    contextVerdictsJson: '{"__mapEntries":[["authToken","canary-summary-map"],["safeKey","ok"]]}',
+  });
+  expect(safeStringify(fromDiskSummary)).not.toContain('canary-summary-map');
+  expect(safeStringify(fromDiskSummary)).toContain('safeKey');
+
   // Local capsule writes atomically to a fresh 0600 inode (replacing any pre-existing 0644 file) with no leftover .tmp files.
   const dir = mkdtempSync(join(tmpdir(), 'xln-repro-'));
   try {

@@ -84,9 +84,14 @@ const revealDedupKey = ({ args }: JEventIngress): string =>
   `${String(args['ladderHash'])}:${Number(args['fillRatio']) === 0xffff ? 'full' : 'partial'}`;
 
 /**
- * Within each contiguous segment between DisputeFinalized events, keeping the last
- * partial (< 0xFFFF) and full (0xFFFF) reveal per ladderHash bounds a segment to at
- * most 2 reveals per slot (mirroring HashLadderRegistry's independent partial and
+ * Consensus invariant: for any Entity E and block B > E.lastFinalizedJHeight, E's
+ * delivered ValidatorJEventBlock (and eventsHash) depends only on (E, B, raw logs of B),
+ * never on co-hosted Entities or their finality cursors. Therefore keepLastReveals MUST
+ * run per-Entity AFTER isEventRelevantToEntity filtering.
+ *
+ * Within each contiguous segment between that Entity's DisputeFinalized events, keeping
+ * the last partial (< 0xFFFF) and full (0xFFFF) reveal per ladderHash bounds a segment
+ * to at most 2 reveals per slot (mirroring HashLadderRegistry's independent partial and
  * full channels) while preserving exact pre/post-finalization and same-block
  * late-partial-before-full semantics.
  */
@@ -177,7 +182,7 @@ const collectDeliveries = (
     }
     const { entityId, signerId } = deliveryIdentity(replicaKey, replica);
     if (!entityId || !signerId || blockNumber <= Number(replica.state.lastFinalizedJHeight || 0)) continue;
-    const relevant = events.filter(event => isEventRelevantToEntity(event, entityId));
+    const relevant = keepLastReveals(events.filter(event => isEventRelevantToEntity(event, entityId)));
     if (relevant.length > 0) {
       deliveries.push({ entityId, signerId, jurisdictionRef, events: relevant });
     }
@@ -280,7 +285,7 @@ export const buildJEventObservationInput = (
   const watcher = resolveWatcher(env, options);
   for (const delivery of collectDeliveries(
     env,
-    keepLastReveals(enrichDisputeBatchNonces(rawEvents)),
+    enrichDisputeBatchNonces(rawEvents),
     options.blockNumber,
     watcher,
   )) {

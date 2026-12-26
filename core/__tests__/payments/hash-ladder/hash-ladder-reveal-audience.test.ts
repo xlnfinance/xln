@@ -184,3 +184,78 @@ test('a DisputeFinalized event splits same-block reveal deduplication so pre- an
       : event.type);
   expect(summary).toEqual(['Reveal:123@2', 'DisputeFinalized', 'Reveal:234@5']);
 });
+
+test('an unrelated DisputeFinalized on a co-hosted Entity never splits another Entity reveal segments or eventsHash', () => {
+  const { envs, validators, route, state, attest } = sharedUser('target');
+  const targetEntity = route.target.counterpartyEntityId;
+  const otherEntity = entity('99');
+  const otherPeer = entity('98');
+  const finalProofbody = {
+    watchSeed: word(0x45),
+    leftResponseSeconds: 10,
+    rightResponseSeconds: 10,
+    offdeltas: [encodeInt512(5n)],
+    tokenIds: [1n],
+    transformers: [],
+  };
+  const bodyHash = keccak256(AbiCoder.defaultAbiCoder().encode([PROOF_BODY_ABI], [finalProofbody]));
+  const unrelatedFinalized: JEventIngress = {
+    name: 'DisputeFinalized',
+    args: {
+      sender: otherEntity,
+      counterentity: otherPeer,
+      initialNonce: 1n,
+      initialProofbodyHash: bodyHash,
+      finalProofbodyHash: bodyHash,
+      finalizationEvidenceHash: word(0x67),
+      finalProofbody,
+    },
+    blockNumber: 11,
+    blockHash: word(11),
+    transactionHash: word(0x73),
+    logIndex: 2,
+    disputeFinalizationEvidence: {
+      sender: otherEntity,
+      counterentity: otherPeer,
+      initialNonce: '1',
+      finalNonce: '2',
+      initialProofbodyHash: bodyHash,
+      finalProofbodyHash: bodyHash,
+      proposerIsLeft: true,
+      leftArguments: '0x',
+      rightArguments: '0x',
+      startedByLeft: true,
+      sig: '0x01',
+    },
+  };
+  const observeForTarget = (env: RuntimeReplica, signerId: string, events: JEventIngress[]) => {
+    const replica: EntityReplica = {
+      entityId: targetEntity, signerId, state: state([route]), mempool: [], isProposer: signerId === validators[0],
+    };
+    env.state.eReplicas.set(`${targetEntity}:${signerId}`, replica);
+    const observed = buildJEventObservationInput(env, events, { blockNumber: 11, blockHash: word(11), adapterLabel: 'test' });
+    const tx = observed?.input.runtimeTxs.find((item): item is Extract<RuntimeTx, { type: 'observeJRange' }> =>
+      item.type === 'observeJRange' && item.data.entityId === targetEntity);
+    return { replica, blocks: tx?.data.blocks ?? [] };
+  };
+  // Validator 2 co-hosts unrelated Entity X, so its watcher retains DisputeFinalized(X, Y).
+  envs[1]!.state.eReplicas.set(`${otherEntity}:${validators[1]!}`, {
+    entityId: otherEntity,
+    signerId: validators[1]!,
+    state: makeState(otherEntity, validators[1]!, home, otherPeer),
+    mempool: [],
+    isProposer: false,
+  } as EntityReplica);
+  const obs1 = observeForTarget(envs[0]!, validators[0]!, [reveal(0x0100, 1), reveal(0x0200, 3)]);
+  const obs2 = observeForTarget(envs[1]!, validators[1]!, [reveal(0x0100, 1), unrelatedFinalized, reveal(0x0200, 3)]);
+  const summarize = (obs: ReturnType<typeof observeForTarget>) => obs.blocks.flatMap(b => b.events).map(e =>
+    e.type === 'HashLadderRevealRegistered' ? `Reveal:${e.data.fillRatio.toString(16)}@${e.logIndex}` : e.type);
+  expect(summarize(obs1)).toEqual(['Reveal:200@3']);
+  expect(summarize(obs2)).toEqual(['Reveal:200@3']);
+  expect(obs1.blocks[0]!.eventsHash).toBe(obs2.blocks[0]!.eventsHash);
+  const heads = new Map([
+    [validators[0]!, attest(envs[0]!, obs1)],
+    [validators[1]!, attest(envs[1]!, obs2)],
+  ]);
+  expect(selectHighestWeightedCommonJPrefix(state([route]), heads)?.claim.scannedThroughHeight).toBe(HEAD);
+});
