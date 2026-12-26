@@ -6,8 +6,10 @@ import type { DisputeView } from '../../runtime/financial/manage';
 
 type Props = {
   dispute: Pick<DisputeView, 'timeout' | 'finalizeQueued' | 'startedByUs'>;
-  /** True when this Account holds open cross-Jurisdiction pulls or HTLC locks that no watchtower can settle. */
+  /** True when this Account or any other wallet obligation requires keeping the wallet online. */
   hasOpenClauses: boolean;
+  /** True when an active swap result still requires staying online even if the notice banner is shown elsewhere. */
+  mustKeepOpenForSwap?: boolean;
   /** Unix milliseconds until which the contract refuses our finalization, once the challenge window is over. */
   waitsUntil: number | null;
   /** The end waits for the result of a swap that this dispute pays. */
@@ -24,6 +26,7 @@ type Props = {
 export function DisputeFinalization({
   dispute,
   hasOpenClauses,
+  mustKeepOpenForSwap = false,
   waitsUntil,
   awaited,
   isOver,
@@ -35,17 +38,20 @@ export function DisputeFinalization({
 }: Props) {
   const label = dispute.finalizeQueued ? 'Already in your batch' : !commandReady ? 'The wallet is paused'
     : waitsUntil !== null ? 'The contract waits longer' : !finalizationReady ? 'The time to answer is running' : busy ? 'Sending…' : 'End the dispute';
-  const mayCloseBeforeTimeout = dispute.startedByUs && !hasOpenClauses && !awaited && !isOver && waitsUntil === null && dispute.timeout > 0;
-  const mayCloseUntilWaits = dispute.startedByUs && !hasOpenClauses && !awaited && waitsUntil !== null;
-  const readyGuidance = awaited
+  const keepOpenForSwap = Boolean(awaited) || mustKeepOpenForSwap;
+  const mayCloseBeforeTimeout = !dispute.finalizeQueued && dispute.startedByUs && !hasOpenClauses && !keepOpenForSwap && !isOver && waitsUntil === null && dispute.timeout > 0;
+  const mayCloseUntilWaits = !dispute.finalizeQueued && dispute.startedByUs && !hasOpenClauses && !keepOpenForSwap && waitsUntil !== null;
+  const readyGuidance = keepOpenForSwap
     ? 'Keep this wallet open and online, with money for the network fee, until the swap result is confirmed and the dispute ends.'
-    : finalizationReady
-      ? 'The time to answer is over. End the dispute now with money for the network fee to collect your money.'
-      : mayCloseUntilWaits
-        ? `You can close the wallet until ${formatMoment(waitsUntil)}. Open it after that with money for the network fee so it can end the dispute.`
-        : mayCloseBeforeTimeout
-          ? `You can close the wallet now. Open it after ${formatMoment(dispute.timeout * 1000)} with money for the network fee so it can end the dispute.`
-          : 'Keep this wallet open and online, with money for the network fee, so that it can answer and end the dispute by itself.';
+    : dispute.finalizeQueued
+      ? 'The end of the dispute is already in your batch. Sign it in your J-batch to collect your money.'
+      : finalizationReady
+        ? 'The time to answer is over. End the dispute now with money for the network fee to collect your money.'
+        : mayCloseUntilWaits
+          ? `You can close the wallet until ${formatMoment(waitsUntil)}. Open it after that with money for the network fee so it can end the dispute.`
+          : mayCloseBeforeTimeout
+            ? `You can close the wallet now. Open it after ${formatMoment(dispute.timeout * 1000)} with money for the network fee so it can end the dispute.`
+            : 'Keep this wallet open and online, with money for the network fee, so that it can answer and end the dispute by itself.';
   return <>
     {awaited && <div className="notice" role="status" data-testid="dispute-awaits-swap">
       <ErrorText message={awaited.message} cause={awaited.unread} />

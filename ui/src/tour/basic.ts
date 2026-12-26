@@ -1,5 +1,5 @@
 import { MONEY_WORDS } from '../components/money-words';
-import { accountSafety, formatDuration } from '../runtime/financial/sovereignty';
+import { accountSafety, formatDuration, walletCanCloseSafely } from '../runtime/financial/sovereignty';
 import { formatUsd } from '../runtime/format';
 import type { AccountView, WalletView } from '../runtime/views';
 import { empty, fromHome, happened, hubAccount, hubName, inToken, money, needGas, signOnBatch, sum, wayTo, type Guidance, type TourContext, type TourStep } from './step';
@@ -162,12 +162,15 @@ export function endDispute(ctx: TourContext): Guidance {
   if (ctx.dom.has('batch-broadcast') && ctx.dom.ready('batch-broadcast')) return { target: 'batch-broadcast', text: 'The end of the dispute is ready. Check it and sign yourself here.', waiting };
   if (ctx.dom.has('dispute-finalize') && ctx.dom.ready('dispute-finalize')) return { target: 'dispute-finalize', text: 'The time is over. End the dispute yourself with this button.', waiting };
   const account = disputed(ctx.wallet);
-  const active = account?.doc.activeDispute;
-  const startedByUs = Boolean(account && active?.observedOnChain === true && active.startedByLeft === account.isLeft);
-  const hasOpenClauses = account ? (account.doc.state.pulls?.size ?? 0) + (account.doc.state.locks?.size ?? 0) > 0 : false;
-  const wait = startedByUs && !hasOpenClauses
-    ? `The hub has ${times(ctx).answer} to answer. You can close the wallet now and come back after that to end the dispute and collect your money.`
-    : `The hub has ${times(ctx).answer} to answer. Keep this wallet open and online until it ends.`;
+  const timeout = Number(account?.doc.activeDispute?.disputeTimeout || 0);
+  const nowMs = Date.now();
+  const isOver = timeout > 0 && nowMs >= timeout * 1000;
+  const safeToClose = walletCanCloseSafely(ctx.wallet.accounts, ctx.wallet.frame?.activeEntity?.core.crossJurisdictionSwaps);
+  const wait = isOver
+    ? 'The time to answer is over. Open Security to check whether you can end the dispute now, and keep this wallet open and online until it ends.'
+    : safeToClose && timeout > 0
+      ? `The hub has ${times(ctx).answer} to answer. You can close the wallet now and come back after that to end the dispute and collect your money.`
+      : `The hub has ${times(ctx).answer} to answer. Keep this wallet open and online until it ends.`;
   const way = wayTo(ctx, '/sovereignty');
   return way ? { ...way, text: `${wait} ${way.text}`, waiting } : { target: inRow('dispute-account', account?.counterpartyId ?? ''), text: wait, waiting, look: true };
 }

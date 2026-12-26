@@ -78,3 +78,23 @@ export function formatDuration(seconds: number): string {
 	const [size, unit] = seconds % 86_400 === 0 ? [86_400, 'day'] : seconds % 3_600 === 0 ? [3_600, 'hour'] : seconds % 60 === 0 ? [60, 'minute'] : [1, 'second'];
 	return `${seconds / size} ${unit}${seconds === size ? '' : 's'}`;
 }
+
+/** True when no account or cross-Jurisdiction swap requires keeping the wallet online. */
+export function walletCanCloseSafely(
+	accounts: ReadonlyArray<Pick<AccountView, 'isLeft' | 'dispute' | 'doc'>>,
+	crossSwaps: ReadonlyMap<string, { status: string }> | null | undefined,
+): boolean {
+	for (const account of accounts) {
+		if ((account.doc.state?.pulls?.size ?? 0) + (account.doc.state?.locks?.size ?? 0) > 0) return false;
+		if (account.dispute !== 'none' && account.dispute !== 'closed') {
+			const active = account.doc.activeDispute;
+			if (!(active?.observedOnChain === true && active.startedByLeft === account.isLeft)) return false;
+		}
+	}
+	if (crossSwaps) {
+		for (const route of crossSwaps.values()) {
+			if (route.status !== 'settled' && route.status !== 'cancelled') return false;
+		}
+	}
+	return true;
+}

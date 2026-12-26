@@ -13,7 +13,7 @@ prepareDom();
 /** Everything that the tutorial may take from the wallet. All of it reads. A new name here needs the question: can it act? */
 const READS = new Set([
   'accountSafety', 'formatDuration', 'formatUsd', 'getTokenMeta', 'hasBackupFile', 'towerWithState', 'signedLendingPositions', 'readRecovery',
-  'useApp', 'useWallet', 'walletMoney', 'workLabel', 'ENTITY_SHARE_SUPPLY', 'isNumbered', 'openAccountsOf', 'isRecord', 'getAdapter',
+  'useApp', 'useWallet', 'walletCanCloseSafely', 'walletMoney', 'workLabel', 'ENTITY_SHARE_SUPPLY', 'isNumbered', 'openAccountsOf', 'isRecord', 'getAdapter',
 ]);
 const root = new URL('..', import.meta.url).pathname;
 const sources = async (): Promise<[string, string][]> => {

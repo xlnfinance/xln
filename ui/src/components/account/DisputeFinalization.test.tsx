@@ -10,12 +10,13 @@ const render = (
   finalizeQueued = false,
   waitsUntil: number | null = null,
   awaited?: Parameters<typeof DisputeFinalization>[0]['awaited'],
-  options?: { startedByUs?: boolean; hasOpenClauses?: boolean; isOver?: boolean },
+  options?: { startedByUs?: boolean; hasOpenClauses?: boolean; isOver?: boolean; mustKeepOpenForSwap?: boolean },
 ) =>
   renderToStaticMarkup(
     <DisputeFinalization
       dispute={{ timeout: deadline, finalizeQueued, startedByUs: options?.startedByUs ?? true }}
       hasOpenClauses={options?.hasOpenClauses ?? false}
+      mustKeepOpenForSwap={options?.mustKeepOpenForSwap ?? false}
       commandReady={reason === null}
       commandReadyReason={reason}
       waitsUntil={waitsUntil}
@@ -89,4 +90,13 @@ test('an end that waits for a swap says so on the dispute, and never suggests cl
   expect(unread.indexOf('so its end waits')).toBeLessThan(unread.indexOf('The time to answer'));
   expect(unread).toContain('choose another node for that network in Settings');
   expect(render(null)).not.toContain('dispute-awaits-swap');
+
+  const queuedReady = render(null, true, true, null, undefined, { startedByUs: true, hasOpenClauses: false, isOver: true });
+  expect(queuedReady).toContain('already in your batch');
+  expect(queuedReady).not.toContain('End the dispute now');
+  expect(queuedReady).toMatch(/<button[^>]*disabled=""[^>]*>Already in your batch<\/button>/);
+
+  const hiddenSwapWait = render(null, false, false, null, undefined, { startedByUs: true, hasOpenClauses: false, isOver: false, mustKeepOpenForSwap: true });
+  expect(hiddenSwapWait).not.toContain('You can close the wallet');
+  expect(hiddenSwapWait).toContain('Keep this wallet open and online');
 });

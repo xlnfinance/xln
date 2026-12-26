@@ -10,6 +10,7 @@ const makeHubAccount = (input: {
   outCollateral: bigint;
   dispute?: AccountView['dispute'];
   startedByLeft?: boolean;
+  disputeTimeout?: number;
   pullsSize?: number;
   locksSize?: number;
 }): AccountView =>
@@ -35,7 +36,7 @@ const makeHubAccount = (input: {
       },
       activeDispute: input.dispute === 'active'
         ? {
-            disputeTimeout: Math.floor(Date.now() / 1000) + 172_800,
+            disputeTimeout: input.disputeTimeout ?? (Math.floor(Date.now() / 1000) + 172_800),
             observedOnChain: true,
             startedByLeft: input.startedByLeft ?? true,
           }
@@ -98,4 +99,31 @@ test('endDispute uses combined answerSeconds and allows closing only when safe',
   } as unknown as AccountView;
   expect(endDispute(makeCtx([unconfirmed], '/sovereignty')).text).not.toContain('You can close the wallet');
   expect(endDispute(makeCtx([unconfirmed], '/sovereignty')).text).toContain('Keep this wallet open and online');
+
+  // Reordering two simultaneous disputes (own-started + peer-started) must never advise closing the wallet.
+  expect(endDispute(makeCtx([safeOwn, peerStarted], '/sovereignty')).text).not.toContain('You can close the wallet');
+  expect(endDispute(makeCtx([peerStarted, safeOwn], '/sovereignty')).text).not.toContain('You can close the wallet');
+
+  // Expired disputeTimeout must never advise closing and returning in 2 days even when the finalize dialog is closed.
+  const expiredOwn = makeHubAccount({
+    id: 'h1', label: 'H1', outCollateral: 0n, dispute: 'active', startedByLeft: true,
+    disputeTimeout: Math.floor(Date.now() / 1000) - 60,
+  });
+  expect(endDispute(makeCtx([expiredOwn], '/sovereignty')).text).toContain('The time to answer is over');
+  expect(endDispute(makeCtx([expiredOwn], '/sovereignty')).text).not.toContain('You can close the wallet');
+
+  // Non-terminal cross-Jurisdiction swap requires staying online even if local pull maps are empty.
+  const ctxWithOpenSwap: TourContext = {
+    ...makeCtx([safeOwn], '/sovereignty'),
+    wallet: {
+      ...wallet({ accounts: [safeOwn] }),
+      frame: {
+        activeEntity: {
+          core: { crossJurisdictionSwaps: new Map([['x1', { status: 'resting' }]]) },
+        },
+      },
+    } as unknown as TourContext['wallet'],
+  };
+  expect(endDispute(ctxWithOpenSwap).text).not.toContain('You can close the wallet');
+  expect(endDispute(ctxWithOpenSwap).text).toContain('Keep this wallet open and online');
 });
