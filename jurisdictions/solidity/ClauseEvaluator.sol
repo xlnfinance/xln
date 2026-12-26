@@ -221,8 +221,8 @@ contract ClauseEvaluator {
     // active. Only the dynamic argument WRAPPER soft-decodes to empty.
     Batch memory decodedBatch = abi.decode(encodedBatch, (Batch));
 
-    Arguments memory left = _decodeArguments(leftArguments);
-    Arguments memory right = _decodeArguments(rightArguments);
+    Arguments memory left = decodedBatch.swap.length > 0 ? _decodeArguments(leftArguments) : _emptyArguments();
+    Arguments memory right = decodedBatch.swap.length > 0 ? _decodeArguments(rightArguments) : _emptyArguments();
 
     for (uint i = 0; i < decodedBatch.payment.length; i++) {
       applyPayment(deltas, decodedBatch.payment[i]);
@@ -302,29 +302,37 @@ contract ClauseEvaluator {
     return interest + (mulmod(claim.principal, factor, denominator) + claim.interestRemainder) / denominator;
   }
 
-  function validateArgumentsStrict(bytes calldata encoded) external pure {
-    abi.decode(encoded, (Arguments));
-  }
-
   function _emptyArguments() private pure returns (Arguments memory args) {
     args.swapFills = new SwapFill[](0);
     return args;
   }
 
-  function _decodeArguments(bytes calldata encoded) private view returns (Arguments memory args) {
-    if (encoded.length == 0) {
-      return _emptyArguments();
+  /// @dev Overflow-safe, strictly slice-relative bounds check matching solc's
+  ///      `abi.decode(encoded, (Arguments))` acceptance without an external
+  ///      self-CALL or double decode. All offsets are checked against
+  ///      `encoded.length` (never `calldatasize()`), so adjacent left/right
+  ///      argument slices can never cross-read. OOG reverts cleanly; genuinely
+  ///      malformed bytes soft-decode to empty fills.
+  function _decodeArguments(bytes calldata encoded) private pure returns (Arguments memory args) {
+    uint256 len = encoded.length;
+    if (len < 32) return _emptyArguments();
+    uint256 outer;
+    uint256 rel;
+    uint256 count;
+    assembly ("memory-safe") {
+      outer := calldataload(encoded.offset)
     }
-
-    // Reject gas-starved outer calls before the EIP-150 subcall so the catch
-    // below can only fire on genuinely malformed evidence, never on OOG.
-    uint256 decodeGas = 25_000 + encoded.length * 10;
-    if (gasleft() <= decodeGas + 50_000) revert ArgumentDecodeGasBudgetUnavailable();
-    try this.validateArgumentsStrict{gas: decodeGas}(encoded) {
-      return abi.decode(encoded, (Arguments));
-    } catch {
-      return _emptyArguments();
+    if (outer > len - 32) return _emptyArguments();
+    assembly ("memory-safe") {
+      rel := calldataload(add(encoded.offset, outer))
     }
+    if (rel > len - outer - 32) return _emptyArguments();
+    uint256 p = outer + rel;
+    assembly ("memory-safe") {
+      count := calldataload(add(encoded.offset, p))
+    }
+    if (count > (len - p - 32) / 64) return _emptyArguments();
+    return abi.decode(encoded, (Arguments));
   }
 
   function applyPayment(Int768[] memory deltas, Payment memory payment) private view {
