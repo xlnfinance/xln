@@ -53,11 +53,18 @@ export type SameOrderbookProcessInput = {
   stagedAccountTxs: (accountId: string) => readonly AccountTx[];
 };
 
+export type SameAccountSubcontractObligations = {
+  nonOfferQueued: bigint;
+  offerObligations: Map<string, bigint>;
+  offersTotal: bigint;
+};
+
 export type SameOrderbookPass = SameOrderbookProcessInput & {
   orderbookOfferMeta: Map<string, NormalizedOrderbookOffer>;
   // Only the Account mempool and published resolves consume capacity across commands and
   // resumed pairs. Both are append-only and Account state stays fixed until matching ends.
   queuedDebits: Map<string, bigint>;
+  subcontractObligations: Map<string, SameAccountSubcontractObligations>;
   nextDebitTx: number;
   suspendedSameOrderIds: Set<string>;
   // Makers the matcher already found waiting for an ACK. Account state is fixed and the resolve
@@ -72,6 +79,7 @@ export const createSameOrderbookPass = (input: SameOrderbookProcessInput): SameO
   ...input,
   orderbookOfferMeta: new Map(),
   queuedDebits: new Map(),
+  subcontractObligations: new Map(),
   nextDebitTx: 0,
   suspendedSameOrderIds: new Set(),
   awaitingAckOrderIds: new Set(),

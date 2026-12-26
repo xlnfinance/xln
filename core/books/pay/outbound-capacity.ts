@@ -1,5 +1,5 @@
 import { getAccountPerspective } from '../../account/state/perspective';
-import { effectiveAccountOutCapacity } from '../../account/validation/lending-risk';
+import { effectiveAccountOutCapacity, postResolveOfferObligation } from '../../account/validation/lending-risk';
 import type { BookIntentSlotWriter } from '../../entity/books/book-intents';
 import { findAccountKey } from '../../entity/tx/account-key';
 import { outboundDebit } from '../../entity/tx/handlers/account/orderbook/same/pass';
@@ -211,6 +211,17 @@ export const localAvailableOutboundCapacity = (
       } else if (tx.type === 'swap_resolve') {
         if (seenSwapResolves.has(tx.data.offerId)) continue;
         seenSwapResolves.add(tx.data.offerId);
+        // When TermLoans exist, committedAvailableOutboundCapacity already reserves
+        // resting offer.wantAmount; add only any price-improvement surplus instead of
+        // double-counting the full resolve debit.
+        if ((account.state.subcontracts?.size ?? 0) > 0) {
+          const resting = account.state.swapOffers?.get(tx.data.offerId);
+          if (resting && resting.wantTokenId === tokenId && !resting.makerIsLeft === iAmLeft && tx.data.wantAmount > 0n) {
+            const nextObl = postResolveOfferObligation(resting, tx.data.giveAmount, tx.data.wantAmount, tx.data.cancelRemainder);
+            localQueuedDebit += nonNegative(nextObl - resting.wantAmount);
+            continue;
+          }
+        }
       }
       const debit = outboundDebit(tx);
       if (debit === 'all') return 0n;

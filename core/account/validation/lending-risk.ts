@@ -1,6 +1,7 @@
-import type { AccountReplica, AccountState, Delta } from '../../types/account';
+import type { AccountReplica, AccountState, Delta, SwapOffer } from '../../types/account';
 import { deriveTransferOffdeltaChange } from '../../protocol/transform/delta-movement';
 import { compileOps } from '../../protocol/settlement/operations';
+import { deriveSide, requantizeRemainingSwapBaseAtPriceForDimensions } from '../../books/swap/types';
 import { createDefaultDelta } from '../state/delta';
 import { createSettlementDeltaValue } from '../settlement/settlement-projection';
 import { deriveDelta } from '../utils';
@@ -73,6 +74,67 @@ const effectiveDeltasWithSubmittedSettlement = (account: AccountReplica): Map<nu
     }
   }
   return deltas;
+};
+
+/**
+ * Spendable outbound capacity including submitted settlement workspace holds,
+ * before TermLoan / resting swapOffer exposure adjustments.
+ */
+export const accountBaseOutCapacity = (
+  account: AccountReplica,
+  tokenId: number,
+  isLeft: boolean,
+): bigint => {
+  const deltas = effectiveDeltasWithSubmittedSettlement(account);
+  const delta = deltas.get(tokenId) ?? createDefaultDelta(tokenId);
+  return deriveDelta(delta, isLeft).outCapacity;
+};
+
+/**
+ * Total counterparty `wantTokenId` obligation for a resting swap offer after a
+ * `swap_resolve` fill, using the exact remainder requantization of
+ * `applySwapResolveRemainder` (`remainder.ts:75-87`). Clamped `>= offer.wantAmount`
+ * so uncommitted cancellations or dust releases never free room early, while
+ * partial GTC ask fills with price improvement (`filledWant + remainingWant > wantAmount`)
+ * reserve the full surplus before the orderbook publishes the match.
+ */
+export const postResolveOfferObligation = (
+  offer: Pick<
+    SwapOffer,
+    | 'giveTokenId'
+    | 'wantTokenId'
+    | 'giveTokenDecimals'
+    | 'wantTokenDecimals'
+    | 'giveAmount'
+    | 'wantAmount'
+    | 'priceTicks'
+    | 'timeInForce'
+  >,
+  filledGive: bigint,
+  filledWant: bigint,
+  cancelRemainder: boolean,
+): bigint => {
+  const remainingGive = offer.giveAmount - filledGive;
+  let remainingWant = 0n;
+  if (!cancelRemainder && offer.timeInForce === 0 && remainingGive > 0n) {
+    const side = deriveSide(offer.giveTokenId, offer.wantTokenId);
+    const remainingBase = side === 1 ? remainingGive : offer.wantAmount - filledWant;
+    if (remainingBase > 0n) {
+      const requantized = requantizeRemainingSwapBaseAtPriceForDimensions(
+        offer.giveTokenId,
+        offer.wantTokenId,
+        remainingBase,
+        offer.priceTicks,
+        {
+          giveTokenDecimals: offer.giveTokenDecimals,
+          wantTokenDecimals: offer.wantTokenDecimals,
+        },
+      );
+      remainingWant = requantized ? requantized.effectiveWant : 0n;
+    }
+  }
+  const total = filledWant + remainingWant;
+  return total > offer.wantAmount ? total : offer.wantAmount;
 };
 
 /**
