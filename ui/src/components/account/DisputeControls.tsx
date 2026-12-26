@@ -51,7 +51,7 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 						<p className="note" data-testid="dispute-closed">Dispute finalized. This account is permanently closed.</p>
 					) : dispute.phase === 'active' ? (
 						<>
-							<DisputeFinalization dispute={dispute} hasOpenClauses={!walletCanCloseSafely(wallet.accounts, core?.crossJurisdictionSwaps)} mustKeepOpenForSwap={Boolean(awaited)} waitsUntil={waitsUntil} isOver={now >= dispute.timeout * 1000} awaited={awaitsOwnReveal(gas?.failure) && !awaited?.unread ? undefined : awaited} finalizationReady={finalizationReady} commandReady={commandReady}
+							<DisputeFinalization dispute={dispute} hasOpenClauses={!walletCanCloseSafely(wallet, now)} mustKeepOpenForSwap={Boolean(awaited)} waitsUntil={waitsUntil} isOver={now >= dispute.timeout * 1000} awaited={awaitsOwnReveal(gas?.failure) && !awaited?.unread ? undefined : awaited} finalizationReady={finalizationReady} commandReady={commandReady}
 								commandReadyReason={commandReadyReason} busy={busy}
 								onFinalize={() => void run('Asked to end the dispute', async () => { await send([buildDisputeFinalizeTx(counterpartyId)]); })} />
 						</>

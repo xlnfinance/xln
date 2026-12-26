@@ -92,8 +92,9 @@ test('an end that waits for a swap says so on the dispute, and never suggests cl
   expect(render(null)).not.toContain('dispute-awaits-swap');
 
   const queuedReady = render(null, true, true, null, undefined, { startedByUs: true, hasOpenClauses: false, isOver: true });
-  expect(queuedReady).toContain('already in your batch');
+  expect(queuedReady).toContain('already queued in your J-batch');
   expect(queuedReady).not.toContain('End the dispute now');
+  expect(queuedReady).not.toContain('Sign it in your J-batch');
   expect(queuedReady).toMatch(/<button[^>]*disabled=""[^>]*>Already in your batch<\/button>/);
 
   const hiddenSwapWait = render(null, false, false, null, undefined, { startedByUs: true, hasOpenClauses: false, isOver: false, mustKeepOpenForSwap: true });

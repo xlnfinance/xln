@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { AccountView } from '../runtime/views';
-import { wallet } from '../testing/wallet';
+import { wallet, owner } from '../testing/wallet';
 import { endDispute, readAccount } from './basic';
 import type { TourContext } from './step';
 
@@ -44,8 +44,27 @@ const makeHubAccount = (input: {
     },
   }) as unknown as AccountView;
 
-const makeCtx = (accounts: AccountView[], pathname: string): TourContext => ({
-  wallet: wallet({ accounts }),
+const makeCtx = (
+  accounts: AccountView[],
+  pathname: string,
+  overrides?: {
+    summaries?: TourContext['wallet']['summaries'];
+    accountsPage?: TourContext['wallet']['accountsPage'];
+    crossJurisdictionSwaps?: ReadonlyMap<string, { status: string }>;
+  },
+): TourContext => ({
+  wallet: {
+    ...wallet({
+      accounts,
+      summaries: overrides?.summaries ?? ([{ entityId: owner, signerId: 'signer' }] as unknown as TourContext['wallet']['summaries']),
+      accountsPage: overrides && 'accountsPage' in overrides
+        ? overrides.accountsPage
+        : { totalItems: accounts.length, nextCursor: null, pageCount: 1 },
+    }),
+    ...(overrides?.crossJurisdictionSwaps
+      ? { frame: { activeEntity: { core: { crossJurisdictionSwaps: overrides.crossJurisdictionSwaps } } } as unknown as TourContext['wallet']['frame'] }
+      : {}),
+  },
   pathname,
   openingHub: false,
   events: [],
@@ -113,17 +132,33 @@ test('endDispute uses combined answerSeconds and allows closing only when safe',
   expect(endDispute(makeCtx([expiredOwn], '/sovereignty')).text).not.toContain('You can close the wallet');
 
   // Non-terminal cross-Jurisdiction swap requires staying online even if local pull maps are empty.
-  const ctxWithOpenSwap: TourContext = {
-    ...makeCtx([safeOwn], '/sovereignty'),
-    wallet: {
-      ...wallet({ accounts: [safeOwn] }),
-      frame: {
-        activeEntity: {
-          core: { crossJurisdictionSwaps: new Map([['x1', { status: 'resting' }]]) },
-        },
-      },
-    } as unknown as TourContext['wallet'],
-  };
+  const ctxWithOpenSwap = makeCtx([safeOwn], '/sovereignty', {
+    crossJurisdictionSwaps: new Map([['x1', { status: 'resting' }]]),
+  });
   expect(endDispute(ctxWithOpenSwap).text).not.toContain('You can close the wallet');
   expect(endDispute(ctxWithOpenSwap).text).toContain('Keep this wallet open and online');
+
+  // Second signed Entity (another Jurisdiction not loaded in this view-frame) must forbid closing.
+  const ctxTwoEntities = makeCtx([safeOwn], '/sovereignty', {
+    summaries: [
+      { entityId: owner, signerId: 'signer' },
+      { entityId: `0x${'b'.repeat(64)}`, signerId: 'signer' },
+    ] as unknown as TourContext['wallet']['summaries'],
+  });
+  expect(endDispute(ctxTwoEntities).text).not.toContain('You can close the wallet');
+  expect(endDispute(ctxTwoEntities).text).toContain('Keep this wallet open and online');
+
+  // Partial Account page (nextCursor !== null or totalItems > accounts.length or missing accountsPage) must forbid closing.
+  const ctxPartialCursor = makeCtx([safeOwn], '/sovereignty', {
+    accountsPage: { totalItems: 51, nextCursor: 'cursor-50', pageCount: 2 },
+  });
+  expect(endDispute(ctxPartialCursor).text).not.toContain('You can close the wallet');
+  const ctxMissingPage = makeCtx([safeOwn], '/sovereignty', { accountsPage: undefined });
+  expect(endDispute(ctxMissingPage).text).not.toContain('You can close the wallet');
+
+  // Two own-started disputes where the 2nd is expired must report expiry regardless of account order.
+  expect(endDispute(makeCtx([safeOwn, expiredOwn], '/sovereignty')).text).toContain('The time to answer is over');
+  expect(endDispute(makeCtx([safeOwn, expiredOwn], '/sovereignty')).text).not.toContain('You can close the wallet');
+  expect(endDispute(makeCtx([expiredOwn, safeOwn], '/sovereignty')).text).toContain('The time to answer is over');
+  expect(endDispute(makeCtx([expiredOwn, safeOwn], '/sovereignty')).text).not.toContain('You can close the wallet');
 });

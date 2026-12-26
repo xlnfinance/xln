@@ -44,7 +44,7 @@ export function DisputeFinalization({
   const readyGuidance = keepOpenForSwap
     ? 'Keep this wallet open and online, with money for the network fee, until the swap result is confirmed and the dispute ends.'
     : dispute.finalizeQueued
-      ? 'The end of the dispute is already in your batch. Sign it in your J-batch to collect your money.'
+      ? 'The end of the dispute is already queued in your J-batch. Open the J-batch page to check its status.'
       : finalizationReady
         ? 'The time to answer is over. End the dispute now with money for the network fee to collect your money.'
         : mayCloseUntilWaits

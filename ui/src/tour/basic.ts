@@ -162,13 +162,16 @@ export function endDispute(ctx: TourContext): Guidance {
   if (ctx.dom.has('batch-broadcast') && ctx.dom.ready('batch-broadcast')) return { target: 'batch-broadcast', text: 'The end of the dispute is ready. Check it and sign yourself here.', waiting };
   if (ctx.dom.has('dispute-finalize') && ctx.dom.ready('dispute-finalize')) return { target: 'dispute-finalize', text: 'The time is over. End the dispute yourself with this button.', waiting };
   const account = disputed(ctx.wallet);
-  const timeout = Number(account?.doc.activeDispute?.disputeTimeout || 0);
   const nowMs = Date.now();
-  const isOver = timeout > 0 && nowMs >= timeout * 1000;
-  const safeToClose = walletCanCloseSafely(ctx.wallet.accounts, ctx.wallet.frame?.activeEntity?.core.crossJurisdictionSwaps);
-  const wait = isOver
+  const anyExpired = ctx.wallet.accounts.some(acc => {
+    if (acc.dispute === 'none' || acc.dispute === 'closed') return false;
+    const timeout = Number(acc.doc.activeDispute?.disputeTimeout || 0);
+    return timeout > 0 && nowMs >= timeout * 1000;
+  });
+  const safeToClose = walletCanCloseSafely(ctx.wallet, nowMs);
+  const wait = anyExpired
     ? 'The time to answer is over. Open Security to check whether you can end the dispute now, and keep this wallet open and online until it ends.'
-    : safeToClose && timeout > 0
+    : safeToClose
       ? `The hub has ${times(ctx).answer} to answer. You can close the wallet now and come back after that to end the dispute and collect your money.`
       : `The hub has ${times(ctx).answer} to answer. Keep this wallet open and online until it ends.`;
   const way = wayTo(ctx, '/sovereignty');
