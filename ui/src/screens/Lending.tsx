@@ -23,7 +23,7 @@ import { getJson, postJson, resolveApiBase } from '../runtime/http';
 import { useAnswer, useSending } from '../runtime/open-forms';
 import { useApp } from '../runtime/store';
 import { signedLendingPositions } from '../runtime/financial/lending-balance';
-import { fetchLendingState } from '../runtime/financial/lending-http';
+import { fetchAllHubLendingStates, fetchLendingState, type HubLendingStateResult } from '../runtime/financial/lending-http';
 import { hasBorrowingFacility, submitLendingOrder, type LendingSubmitDeps } from '../runtime/financial/lending-submit';
 import { passedLimit, receiveLane } from '../runtime/financial/receive-capacity';
 import { readAccountState } from '../runtime/financial/swap';
@@ -150,6 +150,50 @@ export function Lending() {
 		const formatted = (defaultBps / 100).toFixed(2).replace(/\.?0+$/, '');
 		setRateText(formatted || '0.01');
 	}, [side, bankTerms?.loanInterestBps, rateTouched, setRateText]);
+
+	const [hubOffers, setHubOffers] = useState<HubLendingStateResult[]>([]);
+	const hubIdsKey = hubs.map(account => account.counterpartyId).join(',');
+	useEffect(() => {
+		if (hubs.length <= 1 || !wallet.entityId) {
+			setHubOffers([]);
+			return;
+		}
+		let stopped = false;
+		const loadOffers = async (): Promise<void> => {
+			const results = await fetchAllHubLendingStates({
+				hubEntityIds: hubs.map(account => account.counterpartyId),
+				userEntityId: wallet.entityId,
+				tokenId,
+			});
+			if (!stopped) setHubOffers(results);
+		};
+		void loadOffers();
+		const timer = window.setInterval(() => {
+			if (document.visibilityState === 'visible') void loadOffers();
+		}, 10_000);
+		return () => {
+			stopped = true;
+			window.clearInterval(timer);
+		};
+	}, [hubIdsKey, wallet.entityId, tokenId]);
+	const rankedHubOffers = useMemo(() => {
+		if (hubs.length <= 1) return [];
+		const now = Date.now();
+		return hubs
+			.map(account => {
+				const entry = hubOffers.find(item => item.hubEntityId === account.counterpartyId);
+				const offer = entry?.ok ? bankOfferFor(entry.state.terms, account.doc.state.domain, tokenId, termId, now) : null;
+				const terms = offer?.kind === 'active' ? offer.terms : null;
+				const bps = terms ? (side === 'lend' ? terms.savingsInterestBps : terms.loanInterestBps) : null;
+				return { account, entry, terms, bps };
+			})
+			.sort((left, right) => {
+				if (left.bps === null && right.bps === null) return 0;
+				if (left.bps === null) return 1;
+				if (right.bps === null) return -1;
+				return side === 'lend' ? right.bps - left.bps : left.bps - right.bps;
+			});
+	}, [hubs, hubOffers, tokenId, termId, side]);
 
 	const refresh = useCallback(async (silent = false) => {
 		if (!hubId || !wallet.entityId) return;
@@ -296,6 +340,36 @@ export function Lending() {
 						<p className="note">Lending runs through a hub. Open an account with one first.</p>
 					) : (
 						<>
+							{rankedHubOffers.length > 1 && (
+								<div className="field" data-testid="lend-hub-offers">
+									<div className="field-head">
+										<span className="field-label">Offers across {rankedHubOffers.length} hubs</span>
+										<span className="note">{side === 'lend' ? 'Best savings rate first' : 'Lowest borrow rate first'}</span>
+									</div>
+									<div style={{ display: 'grid', gap: 6 }}>
+										{rankedHubOffers.map(({ account, entry, terms, bps }) => {
+											const selected = account.counterpartyId === hubId;
+											return (
+												<button
+													key={account.counterpartyId}
+													type="button"
+													className={`btn${selected ? ' primary' : ''}`}
+													style={{ justifyContent: 'space-between', textAlign: 'left', minHeight: 40 }}
+													onClick={() => setHubId(account.counterpartyId)}
+													data-testid={`lend-offer-${account.counterpartyId}`}
+												>
+													<span>{account.label}</span>
+													<span className="num">
+														{bps !== null && terms
+															? `${percentOf(bps)}${termId === 'demand' ? ' / yr' : ' / term'}`
+															: entry?.ok === false ? 'Offline' : entry ? 'No offer' : 'Loading…'}
+													</span>
+												</button>
+											);
+										})}
+									</div>
+								</div>
+							)}
 							<div className="picker-pair">
 								<div className="field">
 									<span className="field-label">Hub</span>
@@ -377,7 +451,7 @@ export function Lending() {
 							/>}
 							{!tokenMetadataVerified && <p className="note" role="alert">Token #{tokenId} is not verified on this network, so amounts cannot be shown.</p>}
 							<button type="button" className="btn primary" disabled={!tokenMetadataVerified || !wallet.signerId || !hub || hub.disputed || bankOfferUnavailable || busy || !commandReady || !amountText.trim() || !hubId || quoteError || rateTooLow || needsRiskConsent || needsReceiveCapacity || needsOwnMoney} onClick={() => { if (side === 'lend') void submit(); else { setCreditDecision(''); setLoanSheet('review'); } }} data-testid="lend-submit">
-								{busy ? 'Sending…' : side === 'lend' ? 'Save with this bank' : 'Review loan'}
+								{busy ? 'Sending…' : side === 'lend' ? `Lend ${displaySymbol} with ${bankName}` : 'Review loan'}
 							</button>
 							{creditDecision && <p role="status" data-testid="credit-officer-decision">{creditDecision}</p>}
 							{requestId && requestStatus && !keptRequest(state, requestId) && <p role="status" data-testid="lending-request-status">{requestStatus}</p>}
