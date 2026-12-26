@@ -88,6 +88,7 @@ export function Graph3D() {
 					plane: 0,
 					pos: { x: Math.cos(angle) * 3.4, y: 0, z: Math.sin(angle) * 3.4 },
 					reserveUsd: 0,
+					reserveUnknown: true,
 					debtUsd: 0,
 					disputing: acc.disputed,
 				};

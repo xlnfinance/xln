@@ -473,7 +473,9 @@ export function MonochromeGraph3D({
 				if (entity.role === 'hub' || entity.debtUsd > 0 || isSelected || isHovered) {
 					const metric = entity.debtUsd > 0
 						? `DEBT ${formatUsdCompact(entity.debtUsd)}`
-						: formatUsdCompact(entity.reserveUsd);
+						: entity.reserveUnknown
+							? '—'
+							: formatUsdCompact(entity.reserveUsd);
 					ctx.font = '500 10px ui-monospace, SFMono-Regular, Menlo, monospace';
 					ctx.fillStyle = entity.debtUsd > 0 ? pal.ink : pal.muted;
 					ctx.fillText(metric, pt.x, pt.y + radius + 14);

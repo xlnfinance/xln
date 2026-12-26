@@ -504,8 +504,8 @@ describe('EntityRegistry deploy-once redesign', function () {
       const holder = signers[6]!;
       const share = supply * 30n / 100n; // 30% EOA + 30% company treasury = majority only together
 
-      await entityTransferFromTreasury(provider, holder.address, dividendTokenId, share, targetNumber, deriveHardhatPrivateKey(1));
-      await entityTransferFromTreasury(provider, companyTreasury, dividendTokenId, share, targetNumber, deriveHardhatPrivateKey(1));
+      await entityTransferFromTreasury(provider, holder.address, dividendTokenId, share * 2n, targetNumber, deriveHardhatPrivateKey(1));
+      await provider.connect(holder).safeTransferFrom(holder.address, companyTreasury, dividendTokenId, share, '0x');
       expect(await provider.balanceOf(companyTreasury, dividendTokenId)).to.equal(share);
       await time.increase(1);
 

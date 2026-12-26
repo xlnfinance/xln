@@ -95,6 +95,7 @@ function useRelayBook(input: {
   enabled: boolean;
   hubId: string;
   mergeHubs?: boolean;
+  expectedJurisdictionRef?: string;
   relayUrl: string;
   pairId: string;
   depth: number;
@@ -195,7 +196,13 @@ function useRelayBook(input: {
           return;
         }
         if (message.type === 'market_snapshot') {
-          const payload = selectRelaySnapshot(message.payload, input.hubId, input.pairId, input.mergeHubs === true);
+          const payload = selectRelaySnapshot(
+            message.payload,
+            input.hubId,
+            input.pairId,
+            input.mergeHubs === true,
+            input.expectedJurisdictionRef,
+          );
           if (!payload) return;
           const remainingMs = Math.min(RELAY_STALE_MS, RELAY_STALE_MS - (Date.now() - payload.updatedAt));
           if (remainingMs <= 0) {
@@ -215,6 +222,8 @@ function useRelayBook(input: {
           setStatus('no-market');
         } else if (message.type === 'error') {
           unavailable(message.error);
+          clearTimeout(retry);
+          retry = setTimeout(connect, Math.min(RELAY_RETRY_LONGEST_MS, RELAY_RETRY_FIRST_MS * 2 ** failures++));
         }
       };
       current.onerror = () => {
@@ -245,12 +254,18 @@ function useRelayBook(input: {
       document.removeEventListener('visibilitychange', wake);
       release(last);
     };
-  }, [input.enabled, input.hubId, input.mergeHubs, input.relayUrl, input.pageLocation, input.pairId, input.depth]);
+  }, [input.enabled, input.hubId, input.mergeHubs, input.expectedJurisdictionRef, input.relayUrl, input.pageLocation, input.pairId, input.depth]);
 
   return useMemo(() => {
     if (!input.enabled) return null;
     // A retained response belongs to its published market, never the next render's labels or units.
-    const snapshot = selectRelaySnapshot(latestSnapshot, input.hubId, input.pairId, input.mergeHubs === true);
+    const snapshot = selectRelaySnapshot(
+      latestSnapshot,
+      input.hubId,
+      input.pairId,
+      input.mergeHubs === true,
+      input.expectedJurisdictionRef,
+    );
     const minimum = (
       snapshot?.sources.find(source => source.hubEntityId === input.hubId) ??
       snapshot?.sources[0]
@@ -265,7 +280,7 @@ function useRelayBook(input: {
       updatedAt: snapshot?.updatedAt ?? 0,
       error,
     };
-  }, [input.enabled, input.hubId, input.mergeHubs, input.pairId, input.ownEntityId, input.lotScale, latestSnapshot, status, error]);
+  }, [input.enabled, input.hubId, input.mergeHubs, input.expectedJurisdictionRef, input.pairId, input.ownEntityId, input.lotScale, latestSnapshot, status, error]);
 }
 
 /**
@@ -288,6 +303,8 @@ export function useOrderbook(input: {
   crossMarket?: CrossBookMarket;
   /** When true, subscribe across all connected hubs on the relay and show the merged orderbook. */
   mergeHubs?: boolean;
+  /** Optional Jurisdiction identity scope to reject cross-Jurisdiction snapshots with equal pairIds. */
+  expectedJurisdictionRef?: string;
 }): BookView {
   const depth = input.depth ?? 12;
   const pair = useMemo(
@@ -318,6 +335,7 @@ export function useOrderbook(input: {
     enabled: Boolean(hubId) && source === 'relay',
     hubId,
     ...(input.mergeHubs ? { mergeHubs: true } : {}),
+    ...(input.expectedJurisdictionRef ? { expectedJurisdictionRef: input.expectedJurisdictionRef } : {}),
     relayUrl: input.relayUrl ?? '',
     ...(input.relayPageLocation ? { pageLocation: input.relayPageLocation } : {}),
     pairId: pair.pairId,

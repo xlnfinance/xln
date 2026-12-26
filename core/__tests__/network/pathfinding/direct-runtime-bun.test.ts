@@ -1324,7 +1324,7 @@ describe('direct runtime websocket route', () => {
     const route = createDirectRuntimeWsRoute({
       runtimeId: deriveSignerAddressSync(serverSeed, '1').toLowerCase(),
       runtimeSeed: serverSeed,
-      hub: true,
+      hub: { underPressure: () => false, hasAccount: () => true },
       onEntityInputs: () => undefined,
     });
     const upgradeFor = (forwardedFor: string) => {

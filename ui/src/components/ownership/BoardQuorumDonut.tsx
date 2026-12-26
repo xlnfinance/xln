@@ -38,7 +38,7 @@ const arcPath = (cx: number, cy: number, r: number, startDeg: number, endDeg: nu
   const [x1, y1] = polar(cx, cy, r, startDeg);
   const [x2, y2] = polar(cx, cy, r, startDeg + sweep);
   const large = sweep > 180 ? 1 : 0;
-  return `M ${x1.toFixed(2)} ${y1.toFixed(2)} A ${r} ${r} 0 ${large} 1 ${x2.toFixed(2)} ${y2.toFixed(2)}`;
+  return `M ${x1.toFixed(4)} ${y1.toFixed(4)} A ${r} ${r} 0 ${large} 1 ${x2.toFixed(4)} ${y2.toFixed(4)}`;
 };
 
 /** Coinbase-grade circular board diagram starting at 12 o'clock with quorum arc marker. */

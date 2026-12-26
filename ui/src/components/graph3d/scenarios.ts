@@ -14,6 +14,7 @@ export type GraphEntity = Readonly<{
 	plane: number; // 0 = EVM primary plane, 1 = TRON secondary plane
 	pos: Vec3;
 	reserveUsd: number;
+	reserveUnknown?: boolean | undefined;
 	debtUsd: number;
 	controlSharesPct?: number | undefined;
 	halted?: boolean | undefined;

@@ -544,13 +544,24 @@ export const closePreparedJurisdictionAdapters = async (env: RuntimeReplica): Pr
   if (errors.length > 1) throw new AggregateError(errors, 'PREPARED_JADAPTERS_CLOSE_FAILED');
 };
 
+const closePreparedBestEffort = async (name: string, adapter: JAdapter): Promise<void> => {
+  try {
+    await adapter.close();
+  } catch (error) {
+    jurisdictionImportLog.error('jurisdiction.prepared_adapter_close_failed', {
+      name,
+      error: errorMessage(error),
+    });
+  }
+};
+
 const closeRejectedPreparedAdapter = async (env: RuntimeReplica, name: string): Promise<void> => {
   const preparedMap = env.infrastructure?.preparedJAdapters;
   const key = jurisdictionNameKey(name);
   const prepared = preparedMap?.get(key);
   if (!prepared) return;
   preparedMap?.delete(key);
-  await prepared.close();
+  await closePreparedBestEffort(name, prepared);
 };
 
 const recordImportFailure = (env: RuntimeReplica, intent: PendingJurisdictionImport, error: unknown, now: number): void => {
@@ -636,7 +647,7 @@ export const materializePendingJurisdictionImportResults = async (
     const previousPrepared = preparedAdapters.get(adapterKey);
     preparedAdapters.set(adapterKey, adapter);
     if (previousPrepared && previousPrepared !== adapter) {
-      await previousPrepared.close();
+      await closePreparedBestEffort(result.name, previousPrepared);
     }
     enqueue(markLocalJImportResultRuntimeTx({ type: 'completeImportJ', data: result }));
     jurisdictionImportLog.info('jurisdiction.ready', {

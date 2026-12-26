@@ -134,6 +134,7 @@ export const sendSnapshot = async <WS extends MarketSocket>(
       return shared;
     }),
   );
+  if (context.subscriptions.get(ws) !== subscription) return false;
   // Degrade gracefully when one hub fails (while logging degraded hubs per INV-N-06);
   // if every subscribed hub rejects, fail loudly so callers report unavailability
   // instead of a misleading `no_market`.
@@ -156,7 +157,6 @@ export const sendSnapshot = async <WS extends MarketSocket>(
   const snapshots: MarketSnapshotPayload[] = settled.flatMap(result =>
     result.status === 'fulfilled' ? result.value : [],
   );
-  if (context.subscriptions.get(ws) !== subscription) return false;
   const observedAt = Date.now();
   for (const pairId of pairIds) {
     const pairSnapshots = snapshots.filter(snapshot => snapshot.pairId === pairId);

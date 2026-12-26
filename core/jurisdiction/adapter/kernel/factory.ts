@@ -251,26 +251,30 @@ const createNetworkAdapter = async (config: JAdapterConfig, privateKey: string |
   configureRpcPolling(provider, config.chainId);
   const envTronKey = typeof process !== 'undefined' ? (process.env['TRONGRID_API_KEY'] || process.env['TRON_PRO_API_KEY']) : undefined;
   const tronApiKey = config.mode === 'tron' ? config.tronApiKey || envTronKey : undefined;
-  const signer =
-    config.mode === 'tron' && privateKey
-      ? await (
-          await import('../operations/tron-signer')
-        ).createTronSigner({
-          provider,
-          privateKey,
-          rpcUrl,
-          fullHost: config.tronFullHost,
-          solidityHost: config.tronSolidityHost,
-          apiKey: tronApiKey,
-        })
-      : privateKey
-        ? new NonceTrackingWallet(privateKey, provider)
-        : new ethers.VoidSigner(ethers.ZeroAddress, provider);
-
   try {
+    const signer =
+      config.mode === 'tron' && privateKey
+        ? await (
+            await import('../operations/tron-signer')
+          ).createTronSigner({
+            provider,
+            privateKey,
+            rpcUrl,
+            fullHost: config.tronFullHost,
+            solidityHost: config.tronSolidityHost,
+            apiKey: tronApiKey,
+          })
+        : privateKey
+          ? new NonceTrackingWallet(privateKey, provider)
+          : new ethers.VoidSigner(ethers.ZeroAddress, provider);
+
     return await createRpcAdapter({ ...config, rpcUrl, ...(tronApiKey ? { tronApiKey } : {}) }, provider, signer);
   } catch (error) {
-    provider.destroy();
+    try {
+      await provider.destroy();
+    } catch (destroyError) {
+      throw new AggregateError([error, destroyError], 'RPC_ADAPTER_INIT_AND_DESTROY_FAILED');
+    }
     throw error;
   }
 };

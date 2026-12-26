@@ -233,7 +233,7 @@ export function Swap() {
     summaries: wallet.summaries,
     baseDecimals: bookMetadata.base.decimals,
     relayUrl: bookRelayUrl,
-    ...(crossMarket ? { crossMarket } : {}),
+    ...(crossMarket ? { crossMarket } : sourceStack ? { expectedJurisdictionRef: sourceStack } : {}),
   });
   const pickPrice = (priceTicks: bigint): void => {
     if (assetsReady && (mode === 'same' || crossMarket)) setLimitText(amountInputText(priceTicks, PRICE_DECIMALS));
@@ -1075,7 +1075,7 @@ export function Swap() {
           {hub && (mode === 'same' || crossMarket) ? (
             <section>
               <div className="sect">
-                <h3>{mode === 'same' && hubs.length > 1 ? 'Merged order book' : 'Order book'}</h3>
+                <h3>Order book</h3>
                 <button type="button" className="btn" onClick={() => setShowBook(value => !value)} data-testid="swap-toggle-book">
                   {showBook ? 'Hide order book' : 'Show order book'}
                 </button>
@@ -1084,7 +1084,7 @@ export function Swap() {
                 <div className="card"><Orderbook
                   book={book}
                   metadata={bookMetadata}
-                  hubLabel={mode === 'same' && hubs.length > 1 ? 'all hubs' : bookHubLabel}
+                  hubLabel={bookHubLabel}
                   hubId={bookHubId}
                   relayUrl={bookRelayUrl}
                   {...(crossLabel ? { marketLabel: crossLabel } : {})}
