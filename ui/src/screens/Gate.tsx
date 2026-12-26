@@ -502,6 +502,7 @@ export function Gate() {
       if (!(await towerAnswers(signal))) return;
       show('Creating your keys', signal);
       let lastProgressMs = -Infinity;
+      let capturedPqRoot: Uint8Array | null = null;
       const result = await deriveBrainvaultMnemonic(
         name,
         passphrase,
@@ -513,7 +514,12 @@ export function Gate() {
           setProgress(p);
         },
         signal,
+        keyCopy => {
+          capturedPqRoot?.fill(0);
+          capturedPqRoot = new Uint8Array(keyCopy);
+        },
       );
+      try {
       signal.throwIfAborted();
       setProgress(null);
       const vaultId = runtimeIdForSeed(result.mnemonic).toLowerCase();
@@ -543,9 +549,16 @@ export function Gate() {
           await savePasswordVault(vaultId, result.mnemonic, passphrase, isSessionOwned);
         },
       });
+      if (capturedPqRoot) {
+        useApp.getState().setSessionPqRoot(vaultId, capturedPqRoot);
+      }
       rememberTower(vaultId);
       if (recovery) toast('Verified backup restored.');
       setBusyStep(null);
+      } finally {
+        (capturedPqRoot as Uint8Array | null)?.fill(0);
+        capturedPqRoot = null;
+      }
     });
   };
 

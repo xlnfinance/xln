@@ -273,9 +273,12 @@ type AppState = {
   removeVault: (id: string, options?: { preservePasswordVault?: boolean }) => Promise<void>;
   setActiveVault: (id: string | null) => void;
 
-  /** Unlocked seed phrases, memory only. Never persisted. */
+  /** Unlocked seed phrases and BrainVault V1 PQ roots, memory only. Never persisted. */
   sessionSeeds: Record<string, string>;
+  sessionPqRoots: Record<string, Uint8Array>;
   unlockSeed: (vaultId: string, seed: string) => void;
+  setSessionPqRoot: (vaultId: string, root: Uint8Array) => void;
+  clearSessionPqRoot: (vaultId: string) => void;
   lockAll: () => void;
 
   /** The company form as it was typed, memory only: its own advice sends the person to another screen for gas. */
@@ -456,7 +459,10 @@ export const useApp = create<AppState>((set, get) => ({
     const vaults = changeStoredVaults(stored => stored.filter(v => v.id !== id));
     const sessionSeeds = { ...get().sessionSeeds };
     delete sessionSeeds[id];
-    set({ vaults, sessionSeeds });
+    const sessionPqRoots = { ...get().sessionPqRoots };
+    sessionPqRoots[id]?.fill(0);
+    delete sessionPqRoots[id];
+    set({ vaults, sessionSeeds, sessionPqRoots });
     if (get().activeVaultId === id) {
       localStorage.removeItem(ACTIVE_VAULT_KEY);
       set({ activeVaultId: null });
@@ -469,8 +475,26 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   sessionSeeds: {},
+  sessionPqRoots: {},
   unlockSeed: (vaultId, seed) => set({ sessionSeeds: { ...get().sessionSeeds, [vaultId]: seed } }),
-  lockAll: () => set({ sessionSeeds: {}, formationDraft: null }),
+  setSessionPqRoot: (vaultId, root) => {
+    if (root.length !== 32) throw new Error(`SESSION_PQ_ROOT_LENGTH_INVALID:${root.length}`);
+    const previous = get().sessionPqRoots[vaultId];
+    previous?.fill(0);
+    set({ sessionPqRoots: { ...get().sessionPqRoots, [vaultId]: new Uint8Array(root) } });
+  },
+  clearSessionPqRoot: vaultId => {
+    const existing = get().sessionPqRoots[vaultId];
+    if (!existing) return;
+    existing.fill(0);
+    const sessionPqRoots = { ...get().sessionPqRoots };
+    delete sessionPqRoots[vaultId];
+    set({ sessionPqRoots });
+  },
+  lockAll: () => {
+    for (const root of Object.values(get().sessionPqRoots)) root.fill(0);
+    set({ sessionSeeds: {}, sessionPqRoots: {}, formationDraft: null });
+  },
 
   formationDraft: null,
   keepFormationDraft: formationDraft => set({ formationDraft }),

@@ -48,8 +48,11 @@ function zeroizeIdentitySecrets(derived: WalletPqIdentity): void {
 export function PostQuantumShield() {
   const activeVaultId = useApp(s => s.activeVaultId);
   const sessionSeeds = useApp(s => s.sessionSeeds);
+  const sessionPqRoots = useApp(s => s.sessionPqRoots);
   const toast = useApp(s => s.toast);
   const seed = activeVaultId ? sessionSeeds[activeVaultId] : undefined;
+  const storedPqRoot = activeVaultId ? sessionPqRoots[activeVaultId] : undefined;
+  const pqRootSource = storedPqRoot ? 'BrainVault V1 root' : 'Imported mnemonic seed';
 
   const [summary, setSummary] = useState<WalletPqPublicSummary | null>(null);
   const [deriving, setDeriving] = useState(false);
@@ -60,13 +63,15 @@ export function PostQuantumShield() {
   useEffect(() => {
     setResult(null);
     setDeriveError(null);
-    if (!seed) {
+    if (!seed && !storedPqRoot) {
       setSummary(null);
       return;
     }
     let cancelled = false;
     setDeriving(true);
-    const root = derivePqRootFromWalletSeed(seed);
+    // Prefer the canonical BrainVault V1 root (per brainvault/docs/spec-v1.md);
+    // copy it so zeroizing the working buffer never wipes the live session root.
+    const root = storedPqRoot ? new Uint8Array(storedPqRoot) : derivePqRootFromWalletSeed(seed!);
     void deriveWalletPqIdentity(root, { account: 0, epoch: 0, xmssHeight: 6 })
       .then(derived => {
         try {
@@ -98,7 +103,7 @@ export function PostQuantumShield() {
     return () => {
       cancelled = true;
     };
-  }, [seed]);
+  }, [seed, storedPqRoot]);
 
   const runSelfTest = async (): Promise<void> => {
     if (!summary) return;
@@ -150,7 +155,7 @@ export function PostQuantumShield() {
         <span className="note" data-testid="pq-hybrid-badge">Encryption: X25519 + ML-KEM-768</span>
       </div>
 
-      {!seed ? (
+      {!seed && !storedPqRoot ? (
         <p className="note" style={{ marginTop: 8 }}>
           Open a wallet on this device to see its post-quantum keys.
         </p>
@@ -161,6 +166,10 @@ export function PostQuantumShield() {
       ) : summary ? (
         <>
           <div className="kv" style={{ marginTop: 8 }}>
+            <span className="k">Root source</span>
+            <span className="v" style={{ fontWeight: 500 }} data-testid="pq-root-source">{pqRootSource}</span>
+          </div>
+          <div className="kv">
             <span className="k">ML-DSA-65 key (FIPS 204)</span>
             <span className="v mono" style={{ fontWeight: 400 }} data-testid="pq-mldsa-fingerprint">
               <CopyId value={summary.publicKeyHash} label="ML-DSA-65 public key hash" />

@@ -133,6 +133,7 @@ export async function deriveBrainvaultMnemonic(
 	work: BrainvaultWork,
 	onProgress?: (progress: BrainvaultProgress) => void,
 	signal?: AbortSignal,
+	onMasterKey?: (masterKeyCopy: Uint8Array) => void,
 ): Promise<BrainvaultResult> {
 	const { factor, shardCount } = work;
 	const multiplier = work.multiplier ?? 1;
@@ -267,6 +268,16 @@ export async function deriveBrainvaultMnemonic(
 		});
 		const masterKey = await combineShardsWithParams(finalizeShards(shards), factor, { algId, shardMemoryKb });
 		try {
+			// Expose an isolated copy so PQ derivation reads the frozen V1 root directly
+			// (per brainvault/docs/spec-v1.md) without risking mutation of masterKey.
+			if (typeof onMasterKey === 'function') {
+				const callbackCopy = new Uint8Array(masterKey);
+				try {
+					onMasterKey(callbackCopy);
+				} finally {
+					callbackCopy.fill(0);
+				}
+			}
 			const entropy = await deriveKey(masterKey, 'bip39/entropy/v1.0', 32);
 			try {
 				const mnemonic = await entropyToMnemonic(entropy);
