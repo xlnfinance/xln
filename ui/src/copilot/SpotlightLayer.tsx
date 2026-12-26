@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { selectorOf } from '../tour/target';
 import { useCopilotStore } from './store';
@@ -20,7 +20,8 @@ const resolveGuideTarget = (id: string): HTMLElement | null => {
 
 /**
  * Non-intrusive DOM spotlighting layer driven strictly by explicit Copilot
- * actions. Never synthesizes clicks, never mutates inputs, never submits forms.
+ * actions. Uses native `popover="manual"` Top-Layer so highlights stay above
+ * `<dialog>` modals and menus without synthesizing clicks or mutating inputs.
  */
 export function SpotlightLayer() {
   const active = useCopilotStore(s => s.activeSpotlight);
@@ -30,6 +31,8 @@ export function SpotlightLayer() {
   const clearWalkthrough = useCopilotStore(s => s.clearWalkthrough);
   const location = useLocation();
   const navigate = useNavigate();
+  const ringRef = useRef<HTMLDivElement>(null);
+  const calloutRef = useRef<HTMLElement>(null);
   const [rect, setRect] = useState<Rect | null>(null);
 
   useEffect(() => {
@@ -44,9 +47,10 @@ export function SpotlightLayer() {
       setRect(null);
       return;
     }
-    let raf = 0;
+    let scheduled = 0;
     let scrolled = false;
     const measure = (): void => {
+      scheduled = 0;
       const node = resolveGuideTarget(active.target);
       if (node) {
         if (!scrolled) {
@@ -54,29 +58,65 @@ export function SpotlightLayer() {
           node.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
         }
         const box = node.getBoundingClientRect();
-        setRect({ top: box.top - 4, left: box.left - 4, width: box.width + 8, height: box.height + 8 });
+        setRect(prev => {
+          const next = { top: box.top - 4, left: box.left - 4, width: box.width + 8, height: box.height + 8 };
+          return prev && prev.top === next.top && prev.left === next.left && prev.width === next.width && prev.height === next.height
+            ? prev
+            : next;
+        });
       } else {
         setRect(null);
       }
-      raf = window.requestAnimationFrame(measure);
     };
-    raf = window.requestAnimationFrame(measure);
+    const schedule = (): void => {
+      if (!scheduled) scheduled = window.requestAnimationFrame(measure);
+    };
+    measure();
+    const observer = new MutationObserver(schedule);
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['open', 'hidden', 'style', 'class'] });
+    window.addEventListener('scroll', schedule, true);
+    window.addEventListener('resize', schedule);
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') {
-        clearWalkthrough();
-      }
+      if (event.key === 'Escape') clearWalkthrough();
     };
     window.addEventListener('keydown', onKey);
     return () => {
-      window.cancelAnimationFrame(raf);
+      if (scheduled) window.cancelAnimationFrame(scheduled);
+      observer.disconnect();
+      window.removeEventListener('scroll', schedule, true);
+      window.removeEventListener('resize', schedule);
       window.removeEventListener('keydown', onKey);
     };
   }, [active, clearWalkthrough]);
 
+  useEffect(() => {
+    const layers = [ringRef.current, calloutRef.current];
+    for (const layer of layers) {
+      if (layer && typeof layer.showPopover === 'function') {
+        try {
+          if (!layer.matches(':popover-open')) layer.showPopover();
+        } catch {
+          // Ignore when detached or unsupported.
+        }
+      }
+    }
+    return () => {
+      for (const layer of layers) {
+        if (layer && typeof layer.hidePopover === 'function') {
+          try {
+            if (layer.matches(':popover-open')) layer.hidePopover();
+          } catch {
+            // Ignore when detached or unsupported.
+          }
+        }
+      }
+    };
+  }, [active, Boolean(rect)]);
+
   if (!active) return null;
 
   const calloutTop = rect
-    ? Math.min(window.innerHeight - 160, Math.max(12, rect.top + rect.height + 10))
+    ? Math.min(window.innerHeight - 176, Math.max(12, rect.top + rect.height + 10))
     : 20;
   const calloutLeft = rect
     ? Math.min(window.innerWidth - 332, Math.max(12, rect.left))
@@ -86,6 +126,8 @@ export function SpotlightLayer() {
     <>
       {rect ? (
         <div
+          ref={ringRef}
+          popover="manual"
           className="copilot-spotlight-ring"
           style={{ top: rect.top, left: rect.left, width: rect.width, height: rect.height }}
           aria-hidden="true"
@@ -93,6 +135,8 @@ export function SpotlightLayer() {
         />
       ) : null}
       <aside
+        ref={calloutRef}
+        popover="manual"
         className="copilot-callout"
         style={{ top: calloutTop, left: calloutLeft }}
         role="status"

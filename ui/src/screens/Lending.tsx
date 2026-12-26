@@ -78,8 +78,9 @@ export function Lending() {
 	const [borrowTermId, setBorrowTermId] = useAnswer<TermId>('lend.borrowTermId', '1d');
 	const termId = side === 'lend' ? lendTermId : borrowTermId;
 	const setTermId = side === 'lend' ? setLendTermId : setBorrowTermId;
-	/** The highest rate per term the borrower accepts, in percent. */
-	const [rateText, setRateText] = useAnswer('lend.rateText', '2.5');
+	/** The highest rate per term the borrower accepts, in percent. Initialized from the live bank quote. */
+	const [rateText, setRateText] = useAnswer('lend.rateText', '');
+	const [rateTouched, setRateTouched] = useState(false);
 	const stateKey = `${hubId}:${wallet.entityId}:${tokenId}`;
 	const [snapshot, setSnapshot] = useState<{ key: string; state: LendingState | null; at: number; error: string } | null>(null);
 	// Changing selection hides the old result in this render, before effects or HTTP complete.
@@ -139,7 +140,16 @@ export function Lending() {
 
 	useEffect(() => {
 		setCreditDecision('');
+		setRateTouched(false);
 	}, [side, tokenId, hubId, wallet.entityId]);
+
+	useEffect(() => {
+		if (side !== 'borrow' || !bankTerms || rateTouched) return;
+		// Default borrower slippage ceiling to ~1.25× the live quoted hub rate (minimum 1 bp above quote), never a hardcoded 2.5%.
+		const defaultBps = Math.max(bankTerms.loanInterestBps, Math.min(10_000, Math.ceil(bankTerms.loanInterestBps * 1.25)));
+		const formatted = (defaultBps / 100).toFixed(2).replace(/\.?0+$/, '');
+		setRateText(formatted || '0.01');
+	}, [side, bankTerms?.loanInterestBps, rateTouched, setRateText]);
 
 	const refresh = useCallback(async (silent = false) => {
 		if (!hubId || !wallet.entityId) return;
@@ -333,7 +343,7 @@ export function Lending() {
 								<div className="field-row">
 									<input className="input" inputMode="decimal" readOnly={side === 'lend'} placeholder={!state && !stateError ? '' : bankOffer.kind === 'not-lending' ? 'Not offered' : 'No offer'}
 										value={side === 'borrow' ? rateText : quotedRate && String(Number(quotedRate) / 100)} data-testid="lend-rate"
-										onChange={event => { const next = event.target.value.replace(',', '.'); if (RATE_INPUT.test(next)) setRateText(next); }} />
+										onChange={event => { const next = event.target.value.replace(',', '.'); if (RATE_INPUT.test(next)) { setRateTouched(true); setRateText(next); } }} />
 									<span className="muted">{termId === 'demand' ? '% per year' : '% for the term'}</span>
 								</div>
 							</div>

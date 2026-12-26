@@ -226,14 +226,24 @@ export function Desk() {
                 <tr>
                   <td>Reserve · External on-chain</td>
                   <td className="num">{formatUsd(wallet.usd.reserve + wallet.usd.onchain)}</td>
+                  <td className="num faint">—</td>
+                  <td className="num faint">—</td>
+                  <td className="num faint">—</td>
+                  <td className="num faint">—</td>
+                  <td />
+                  <td />
+                </tr>
+                <tr className="desk-total">
+                  <td><strong>Total</strong></td>
+                  <td className="num"><strong>{formatUsd(wallet.usd.reserve + wallet.usd.onchain)}</strong></td>
                   <td className="num" style={{ color: 'var(--coll)' }}>
-                    {formatUsd(wallet.usd.secured)}
+                    <strong>{formatUsd(wallet.usd.secured)}</strong>
                   </td>
                   <td className="num" style={{ color: 'var(--risk)' }}>
-                    {formatUsd(position.unsecured)}
+                    <strong>{formatUsd(position.unsecured)}</strong>
                   </td>
                   <td className="num" style={{ color: 'var(--debt)' }}>
-                    {formatUsd(position.owed)}
+                    <strong>{formatUsd(position.owed)}</strong>
                   </td>
                   <td className="num faint">
                     {formatUsdLimit(wallet.usd.sendCapacity)} · {formatUsdLimit(wallet.usd.receiveCapacity)}

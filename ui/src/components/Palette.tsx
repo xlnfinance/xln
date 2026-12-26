@@ -57,13 +57,13 @@ function OpenPalette({ onClose }: { onClose: () => void }) {
 			{ id: 'receive', title: 'Receive', hint: 'invoice, QR', icon: 'receive', run: go('/receive') },
 			{ id: 'swap', title: 'Swap', hint: 'exchange currencies', icon: 'swap', run: go('/swap') },
 			{ id: 'move', title: 'Move', hint: 'External on-chain ↔ Reserve ↔ Account', icon: 'arrow', run: go('/move') },
-			{ id: 'inspector', title: 'Inspector', hint: 'network graph, database, replicas', icon: 'activity', run: go('/inspector'), keywords: 'pro db indexeddb wal leveldb debug' },
+			{ id: 'inspector', title: 'Inspector', hint: 'network graph, database, replicas', icon: 'graph', run: go('/inspector'), keywords: 'pro db indexeddb wal leveldb debug' },
 			{ id: 'copilot', title: 'AI Treasury Copilot', hint: '⌘J side chat · ⌘⇧J full page', icon: 'bolt', run: go('/copilot'), keywords: 'ai assistant chat copilot treasury guide' },
 			{ id: 'home', title: 'Home', icon: 'home', run: go('/') },
-			{ id: 'desk', title: 'Desk', hint: 'all accounts in one table', icon: 'accounts', run: go('/desk') },
+			{ id: 'desk', title: 'Trading desk', hint: 'all accounts in one table', icon: 'desk', run: go('/desk') },
 			{ id: 'activity', title: 'Activity', icon: 'activity', run: go('/activity') },
 			{ id: 'manage', title: 'Accounts', hint: 'every account, what waits for you', icon: 'accounts', run: go('/manage'), keywords: 'manage credit limit collateral' },
-			{ id: 'sovereignty', title: 'Security and recovery', hint: 'keys, backups, unsecured money', icon: 'shield', run: go('/sovereignty') },
+			{ id: 'sovereignty', title: 'Security', hint: 'keys, backups, unsecured money', icon: 'shield', run: go('/sovereignty') },
 			{ id: 'assets', title: 'Assets', hint: 'External on-chain balance, test money, debts', icon: 'wallet', run: go('/assets') },
 			{ id: 'lend', title: 'Lending', icon: 'bank', run: go('/lend') },
 			{ id: 'ownership', title: 'Companies', icon: 'shield', run: go('/ownership') },
@@ -110,8 +110,8 @@ function OpenPalette({ onClose }: { onClose: () => void }) {
 
 	const matches = useMemo(() => {
 		const needle = query.trim().toLowerCase();
-		if (!needle) return commands.slice(0, 12);
-		return commands.filter(command => `${command.title} ${command.hint ?? ''} ${command.keywords ?? ''}`.toLowerCase().includes(needle)).slice(0, 12);
+		if (!needle) return commands.slice(0, 32);
+		return commands.filter(command => `${command.title} ${command.hint ?? ''} ${command.keywords ?? ''}`.toLowerCase().includes(needle)).slice(0, 32);
 	}, [commands, query]);
 
 	const pick = (command: Command): void => {
@@ -121,9 +121,9 @@ function OpenPalette({ onClose }: { onClose: () => void }) {
 
 	return (
 		<div className="scrim" onClick={onClose} data-testid="palette">
-			<div className="palette" onClick={event => event.stopPropagation()}>
+			<div className="palette" role="dialog" aria-modal="true" aria-label="Command palette" onClick={event => event.stopPropagation()}>
 				<div className="palette-input">
-					<Icon name="filter" size={16} />
+					<Icon name="search" size={16} />
 					<input
 						ref={input}
 						className="input"
