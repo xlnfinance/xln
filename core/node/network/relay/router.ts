@@ -281,7 +281,7 @@ type RelayRejection = Pick<RelayDebugEvent, 'runtimeId' | 'to'> & {
 /** Records one refused frame and answers its sender. */
 const rejectFrame = (context: RelayRouteContext, rejection: RelayRejection): void => {
   const { config, ws, type, from, traceId } = context;
-  const { reason, error = reason, details, wire, persistIncident = true, ...event } = rejection;
+  const { reason, error = reason, details, wire, persistIncident = false, ...event } = rejection;
   pushDebugEvent(config.store, {
     event: 'error',
     from,
@@ -398,7 +398,7 @@ const storeAnnouncedProfiles = async (
           status: 'rejected',
           reason: 'GOSSIP_PROFILE_RUNTIME_BINDING',
           details: { entityId: String(profile.entityId ?? ''), traceId },
-        });
+        }, { persistIncident: false });
         continue;
       }
       const normalized: Profile = { ...profile, runtimeId: profile.runtimeId || fromKey };
@@ -417,7 +417,7 @@ const storeAnnouncedProfiles = async (
             verifyReason: verified.reason || 'invalid',
             traceId,
           },
-        });
+        }, { persistIncident: false });
         continue;
       }
       if (storeVerifiedGossipProfile(config.store, normalized)) {
@@ -444,7 +444,7 @@ const storeAnnouncedProfiles = async (
           message: error instanceof Error ? error.message : String(error),
           traceId,
         },
-      });
+      }, { persistIncident: false });
     }
   }
   return result;
@@ -526,7 +526,7 @@ const handleGossipAnnounce = async (context: RelayRouteContext): Promise<boolean
         status: 'rejected',
         reason: 'GOSSIP_JURISDICTION_DROPPED_INVALID',
         details: { message: error instanceof Error ? error.message : String(error), traceId },
-      });
+      }, { persistIncident: false });
     }
   }
   const broadcastTargets = broadcastGossipJurisdictions(context, storedJurisdictions);
@@ -633,7 +633,7 @@ const handleSimpleRelayMessage = (context: RelayRouteContext): boolean => {
       status: 'rejected',
       reason: 'RELAY_ERROR_FRAME_NOT_ROUTABLE',
       details: { traceId, inReplyTo: typeof context.msg.inReplyTo === 'string' ? context.msg.inReplyTo : null },
-    });
+    }, { persistIncident: false });
     return true;
   }
   const code = PEER_ONLY_MESSAGE_TYPES.has(type) ? 'RELAY_PEER_FRAME_NOT_ROUTABLE' : null;
@@ -699,14 +699,13 @@ const prepareRelaySession = (context: RelayRouteContext): boolean => {
   const { config, ws, msg, type, to, from, id, fromKey, traceId, rememberedRuntimeId, fromEncryptionPubKey } = context;
   const { store } = config;
   const authBinding = relaySocketSession(ws).auth;
-  const authenticated = Boolean(rememberedRuntimeId && authBinding);
   if (rememberedRuntimeId && fromKey && rememberedRuntimeId !== fromKey) {
     rejectFrame(context, {
       reason: 'RELAY_FROM_RUNTIME_MISMATCH',
       error: 'Relay socket runtime mismatch',
       to,
       details: { rememberedRuntimeId },
-      persistIncident: authenticated,
+      persistIncident: false,
     });
     closeInvalidRelaySession(store, ws);
     return false;
@@ -734,7 +733,7 @@ const prepareRelaySession = (context: RelayRouteContext): boolean => {
         error: authError,
         to,
         details: { authError },
-        persistIncident: authenticated,
+        persistIncident: false,
       });
       closeInvalidRelaySession(store, ws);
       return false;
@@ -762,19 +761,10 @@ const prepareRelaySession = (context: RelayRouteContext): boolean => {
       reason: 'MISSING_FROM_ENCRYPTION_PUBKEY',
       error: 'Missing fromEncryptionPubKey',
       to,
-      persistIncident: authenticated,
+      persistIncident: false,
     });
     return false;
   }
-  pushDebugEvent(store, {
-    event: 'message',
-    from,
-    to,
-    msgType: type,
-    encrypted: msg.encrypted === true,
-    size: context.rawBytes.byteLength,
-    details: { traceId, hasFromEncryptionPubKey: !!fromEncryptionPubKey },
-  });
   return true;
 };
 
@@ -807,6 +797,6 @@ export const relayRoute = async (
     reason: `Unknown message type: ${context.type}`,
     to: context.to,
     status: 'unsupported',
-    persistIncident: isRelaySocketAuthenticated(ws),
+    persistIncident: false,
   });
 };

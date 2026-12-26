@@ -113,7 +113,7 @@ export const sendSnapshot = async <WS extends MarketSocket>(
     ? connected
     : Array.from(subscription.hubIds).filter(hubEntityId => connected.includes(hubEntityId));
   const pairsCacheKey = pairIds.join(',');
-  const snapshots: MarketSnapshotPayload[] = (await Promise.all(
+  const settled = await Promise.allSettled(
     subscribedHubIds.map(hubEntityId => {
       const key = `${hubEntityId}:${pairsCacheKey}:${subscription.depth}`;
       if (fetchCache) {
@@ -133,7 +133,12 @@ export const sendSnapshot = async <WS extends MarketSocket>(
       }
       return shared;
     }),
-  )).flat();
+  );
+  // Degrade gracefully when one hub fails: keep serving healthy hubs' snapshots
+  // instead of tearing down the merged multi-hub orderbook subscription.
+  const snapshots: MarketSnapshotPayload[] = settled.flatMap(result =>
+    result.status === 'fulfilled' ? result.value : [],
+  );
   if (context.subscriptions.get(ws) !== subscription) return false;
   const observedAt = Date.now();
   for (const pairId of pairIds) {

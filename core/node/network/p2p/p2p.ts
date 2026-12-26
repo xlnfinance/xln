@@ -1838,7 +1838,12 @@ export class RuntimeP2P {
     const missing = sourceIds.filter(entityId => !this.signedLocalProfiles.has(entityId));
     if (missing.length > 0) {
       for (const id of missing) this.waitingForSourceProfile.add(id);
-      this.announceProfilesForEntities(missing, 'direct-source-profile');
+      void this.announceProfilesForEntitiesNow(missing, 'direct-source-profile').catch(error => {
+        this.env.warn('network', 'P2P_ANNOUNCE_FAILED', {
+          reason: 'direct-source-profile',
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
       return false;
     }
     // The cached route has the current local board's certificate and Runtime

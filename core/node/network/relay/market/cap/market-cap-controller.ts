@@ -87,7 +87,7 @@ export const createMarketCapController = (options: MarketCapControllerOptions): 
       const profiles = Array.from(options.relayStore.gossipProfiles.values()).map(entry => entry.profile);
       const profileById = new Map(profiles.map(profile => [profile.entityId.toLowerCase(), profile]));
       const entityNumbers = profiles.flatMap(profile => numberedEntity(profile)?.entityNumber ?? []);
-      const hubData = await Promise.all(hubEntityIds.map(async hubEntityId => {
+      const settledHubData = await Promise.allSettled(hubEntityIds.map(async hubEntityId => {
         const profile = profileById.get(hubEntityId);
         const jurisdiction = profile ? profileJurisdiction(profile) : null;
         if (!jurisdiction) throw new Error(`MARKET_CAP_HUB_PROFILE_MISSING:${hubEntityId}`);
@@ -115,6 +115,7 @@ export const createMarketCapController = (options: MarketCapControllerOptions): 
         );
         return { catalog, snapshots };
       }));
+      const hubData = settledHubData.flatMap(result => result.status === 'fulfilled' ? [result.value] : []);
       const snapshotsByMarket = new Map<string, MarketSnapshotPayload[]>();
       for (const snapshot of hubData.flatMap(entry => entry.snapshots)) {
         const key = `${snapshot.jurisdictionRef}:${snapshot.pairId}`;
