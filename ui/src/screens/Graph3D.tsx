@@ -50,9 +50,9 @@ export function Graph3D() {
 			let creditLimitUsd = 0;
 			let deltaUsd = 0;
 			for (const token of acc.tokens) {
-				collateralUsd += usdOf(token.derived.outCollateral, token.tokenId) ?? 0;
-				creditLimitUsd += usdOf(token.derived.outPeerCredit, token.tokenId) ?? 0;
-				deltaUsd += usdOf(token.signed, token.tokenId) ?? 0;
+				collateralUsd += usdOf(token.tokenId, token.derived.outCollateral) ?? 0;
+				creditLimitUsd += usdOf(token.tokenId, token.derived.outPeerCredit) ?? 0;
+				deltaUsd += usdOf(token.tokenId, token.signed) ?? 0;
 			}
 			return { acc, collateralUsd, creditLimitUsd, deltaUsd };
 		});
