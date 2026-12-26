@@ -48,6 +48,7 @@ import { ownControlStays } from '../runtime/financial/ownership-activation';
 import { displayEntityName, useWallet } from '../runtime/views';
 import { paymentReviewHref, readPaymentFunding } from '../runtime/financial/payment-funding';
 import { batchFundsAccount, claimFundingSubmission, fundingSubmissionKey, releaseFundingSubmission, useFundingSubmission } from '../runtime/financial/funding-submission';
+import { useI18n } from '../i18n/useI18n';
 
 const PLACE_LABEL: Record<MoveEndpoint, { title: string; hint: Record<'from' | 'to', string> }> = {
 	external: { title: 'External on-chain', hint: { from: 'In your own address', to: 'Any address on the network' } },
@@ -64,6 +65,7 @@ const isPlace = (value: string | null): value is MoveEndpoint => value === 'exte
  * Reserve legs queue in the on-chain batch; Account legs open a bilateral settlement.
  */
 export function Move() {
+	const { t } = useI18n();
 	const navigate = useNavigate();
 	const [params] = useSearchParams();
 	const entityId = useApp(s => s.activeEntityId);
@@ -179,9 +181,11 @@ export function Move() {
 	const recipient = foreignRecipient(wallet.entityId, intent);
 	const directTransfer = isExternalTransferMoveRoute(from, to);
 	const sameDirectRecipient = directTransfer && Boolean(wallet.signerId && intent.externalRecipient && intent.externalRecipient.toLowerCase() === wallet.signerId.toLowerCase());
+	const sameAccountRoute = from === 'account' && to === 'account' && Boolean(sourceAccountId) && sourceAccountId === intent.targetHubId;
 	const issue = fundingRequest.error || controlIssue || (meta.verified ? null : 'The network has not confirmed this currency yet. Try again in a moment.')
 		|| (!fundingOwnerMatches ? 'Switch back to the entity that owns this payment.' : null)
 		|| (funding && hasSentBatch(wallet.frame) ? 'Wait until the network confirms your J-batch.' : null)
+		|| (sameAccountRoute ? 'Choose another place in To' : null)
 		|| (sameDirectRecipient ? 'This is your own address. The money is already there.' : null)
 		|| validateMove({
 			intent,
@@ -295,12 +299,14 @@ export function Move() {
 				<span className="t">{PLACE_LABEL[place].title}</span>
 				<span className="s">{PLACE_LABEL[place].hint[side]}</span>
 				<span className="v num">
-					{formatLimit(value, meta.decimals)} {meta.symbol}
 					{place === 'account' && value === 0n && unsecured > 0n
-						? <span className="s" style={{ display: 'block', fontWeight: 450 }}>
-							{formatLimit(unsecured, meta.decimals)} {meta.symbol} unsecured
-						</span>
-						: null}
+						? <>
+							{formatLimit(unsecured, meta.decimals)} {meta.symbol}
+							<span className="s" style={{ display: 'block', fontWeight: 450 }}>
+								{formatLimit(value, meta.decimals)} can be moved now, {formatLimit(unsecured, meta.decimals)} is unsecured
+							</span>
+						</>
+						: <>{formatLimit(value, meta.decimals)} {meta.symbol}</>}
 				</span>
 				{position ? <ValueBar position={position} plain={place !== 'account'} /> : null}
 			</button>
@@ -310,9 +316,9 @@ export function Move() {
 	return (
 		<div className="screen fade-in">
 			<PageHead
-				title="Move"
+				title={t('move.title')}
 				parent={HOME}
-				actions={<Picker compact label="Token" choices={tokens} value={tokenId} onChange={setTokenId} testId="move-token" />}
+				actions={<Picker compact label={t('move.token')} choices={tokens} value={tokenId} onChange={setTokenId} testId="move-token" />}
 			/>
 
 			<div className="two-col pay">
@@ -349,7 +355,7 @@ export function Move() {
 
 					<div className="field">
 						<div className="field-head">
-							<span>Amount</span>
+							<span>{t('move.amount')}</span>
 							<button type="button" className="more" disabled={Boolean(funding)} onClick={() => setAmountText(amountInputText(available, meta.decimals))}>
 								up to {formatLimit(available, meta.decimals)} {meta.symbol}
 							</button>
@@ -474,7 +480,7 @@ export function Move() {
 						</p>
 					) : addsToken ? (
 						<p className="note">Your account with {displayEntityName(wallet.names, intent.targetHubId)} does not hold {meta.symbol} yet. Add it once, then send. No chain transaction, no fee.</p>
-					) : (amountText || from === 'external') && issue ? (
+					) : (amountText || from === 'external' || sameAccountRoute) && issue ? (
 						<p className="note issue">{issue}</p>
 					) : null}
 					{awaiting ? <p className="note"><Link to={`/accounts/${sourceAccountId}`} data-testid="move-open-settlement">Open the settlement</Link></p> : null}
@@ -483,6 +489,7 @@ export function Move() {
 				</div>
 
 				<div className="aside">
+					{!sameAccountRoute ? (
 					<div className="card">
 						<h3 className="caps">What happens</h3>
 						<div className="tl">
@@ -500,6 +507,7 @@ export function Move() {
 							</p>
 						) : null}
 					</div>
+					) : null}
 					{from === 'external' && external.length === 0 ? (
 						<div className="card">
 							<p className="note">Nothing in your own address yet. Deposits appear here once the network confirms them.</p>

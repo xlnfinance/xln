@@ -20,6 +20,7 @@ import { usePartialBalance, useWallet } from '../runtime/views';
 import { ActivityRow } from '../components/history/ActivityRow';
 import { MoneyTerm } from '../components/MoneyTerm';
 import { Loading } from '../components/Loading';
+import { useI18n } from '../i18n/useI18n';
 
 const WETH = 2;
 
@@ -29,6 +30,7 @@ const WETH = 2;
  * movements under it. Same data as Home, nothing folded away.
  */
 export function Desk() {
+  const { t } = useI18n();
   const navigate = useNavigate();
   const skin = useWalletSkin();
   const ready = useApp(s => s.commandReady);
@@ -74,16 +76,16 @@ export function Desk() {
           <div className="actions pills desk-actions">
             {!skin && <>
               <button type="button" className="btn primary" onClick={() => navigate('/pay')} data-testid="desk-pay">
-                <Icon name="pay" size={15} /> Pay
+                <Icon name="pay" size={15} /> {t('home.pay')}
               </button>
               <button type="button" className="btn" onClick={() => navigate('/receive')} data-testid="home-receive">
-                <Icon name="receive" size={15} /> Receive
+                <Icon name="receive" size={15} /> {t('home.receive')}
               </button>
               <button type="button" className="btn" onClick={() => navigate('/swap')} data-testid="home-swap">
-                <Icon name="swap" size={15} /> Swap
+                <Icon name="swap" size={15} /> {t('home.swap')}
               </button>
               <button type="button" className="btn" onClick={() => navigate('/move')}>
-                <Icon name="arrow" size={15} /> Move
+                <Icon name="arrow" size={15} /> {t('home.move')}
               </button>
             </>}
             <button type="button" className="btn" onClick={() => navigate('/assets#faucets')} data-testid="home-faucet">
@@ -96,8 +98,8 @@ export function Desk() {
               type="button"
               className="icon-btn"
               onClick={() => navigate('/sovereignty')}
-              aria-label="Security and recovery"
-              title="Security and recovery"
+              aria-label={t('nav.securityAndRecovery')}
+              title={t('nav.securityAndRecovery')}
               data-testid="home-sovereignty"
             >
               <Icon name="shield" size={17} />
@@ -235,7 +237,7 @@ export function Desk() {
                 </tr>
                 <tr className="desk-total">
                   <td><strong>Total</strong></td>
-                  <td className="num"><strong>{formatUsd(wallet.usd.reserve + wallet.usd.onchain)}</strong></td>
+                  <td className="num"><strong>{formatUsd(position.net)}</strong></td>
                   <td className="num" style={{ color: 'var(--coll)' }}>
                     <strong>{formatUsd(wallet.usd.secured)}</strong>
                   </td>

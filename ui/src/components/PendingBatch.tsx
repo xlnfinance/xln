@@ -190,7 +190,12 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 	useEffect(() => {
 		if (nonce !== undefined) sentNonce.current = nonce;
 	}, [nonce]);
-	const confirmed = nonce === undefined && sentNonce.current !== null && (state?.entityNonce ?? 0) >= sentNonce.current ? (
+	const clearScreenToasts = useApp(s => s.clearScreenToasts);
+	const confirmedNow = nonce === undefined && sentNonce.current !== null && (state?.entityNonce ?? 0) >= sentNonce.current;
+	useEffect(() => {
+		if (confirmedNow) clearScreenToasts();
+	}, [confirmedNow, clearScreenToasts]);
+	const confirmed = confirmedNow ? (
 		<div className="card" role="status" data-testid="batch-confirmed">
 			<h3>Confirmed</h3>
 			<p className="note">{wallet.jurisdiction || 'The network'} carried out your J-batch. <Link to="/activity">Open Activity</Link></p>

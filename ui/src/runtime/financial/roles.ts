@@ -1,3 +1,4 @@
+import { getJurisdictionStackId } from '@xln/core/jurisdiction/stack-id';
 import type { Profile, RuntimeAdapterEntitySummary } from '@xln/core/node/api/public/runtime-module';
 
 import { getEmbeddedEnv } from '../adapter';
@@ -7,6 +8,25 @@ export function gossipProfile(entityId: string): Profile | null {
 	const env = getEmbeddedEnv();
 	const profile = env?.gossip?.getProfile?.(normalizeId(entityId));
 	return profile ?? null;
+}
+
+/** Normalized entity IDs of hubs announced via gossip, optionally filtered to one Jurisdiction stack. */
+export function knownGossipHubIds(jurisdictionStack?: string): string[] {
+	const env = getEmbeddedEnv();
+	const profiles = env?.gossip?.getProfiles?.();
+	if (!profiles) return [];
+	const ids: string[] = [];
+	for (const profile of profiles) {
+		if (profile.metadata?.isHub !== true) continue;
+		const id = normalizeId(profile.entityId ?? '');
+		if (!id) continue;
+		if (jurisdictionStack && profile.jurisdiction) {
+			const stack = getJurisdictionStackId(profile.jurisdiction);
+			if (stack && stack !== jurisdictionStack) continue;
+		}
+		ids.push(id);
+	}
+	return ids;
 }
 
 /**

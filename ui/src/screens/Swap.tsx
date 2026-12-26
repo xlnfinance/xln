@@ -27,7 +27,7 @@ import { useCancelRequests } from '../runtime/financial/cancel-requests';
 import { ownOrders } from '../runtime/financial/own-orders';
 import { useSwapTokenCatalog } from '../runtime/financial/swap-assets/catalog';
 import { projectSwapTargetAccount } from '../runtime/financial/swap-assets/metadata';
-import { gossipProfile } from '../runtime/financial/roles';
+import { gossipProfile, knownGossipHubIds } from '../runtime/financial/roles';
 import { Icon } from '../components/Icons';
 import { accountChoices, entityChoice, tokenChoices } from '../components/choices';
 import { Picker } from '../components/Picker';
@@ -61,12 +61,14 @@ import { useEntityCore, useWallet, type AccountView } from '../runtime/views';
 import { counterpartyFeePolicy, disputeView } from '../runtime/financial/manage';
 import { knownTokenIds } from '../runtime/token-meta';
 import { normalizeId } from '../runtime/financial/movement-projection';
+import { useI18n } from '../i18n/useI18n';
 
 type Mode = 'same' | 'cross';
 
 const without = (total: bigint, taken: bigint): bigint => (total > taken ? total - taken : 0n);
 
 export function Swap() {
+  const { t } = useI18n();
   const [params, setParams] = useSearchParams();
   const entityId = useApp(s => s.activeEntityId);
   const toast = useApp(s => s.toast);
@@ -117,7 +119,7 @@ export function Swap() {
   // State changes only with the next render, and a second click may come before it.
   const placing = useRef(false);
   // The hub's book stays open, as in the SvelteKit panel; a level fills the ticket.
-  const [showBook, setShowBook] = useState(false);
+  const [showBook, setShowBook] = useState(true);
   // Default to the selected hub so the header and pricing stay aligned; click "All hubs" for the merged relay view.
   const [orderbookScope, setOrderbookScope] = useState<'aggregated' | 'selected'>('selected');
   const [cancelingId, setCancelingId] = useState<string | null>(null);
@@ -234,7 +236,19 @@ export function Swap() {
     relayUrl: bookRelayUrl,
     ...(crossMarket ? { crossMarket } : sourceStack ? { expectedJurisdictionRef: sourceStack } : {}),
   });
-  const canMergeHubs = mode === 'same' && hubs.length > 1 && book.source === 'relay';
+  const knownRelayHubCount = useMemo(() => {
+    const ids = new Set<string>(hubs.map(account => normalizeId(account.counterpartyId)));
+    for (const summary of wallet.summaries) {
+      if (!summary.isHub) continue;
+      const stack = summary.jurisdiction ? getJurisdictionStackId(summary.jurisdiction) : '';
+      if (!sourceStack || !stack || stack === sourceStack) ids.add(normalizeId(summary.entityId));
+    }
+    for (const gossipId of knownGossipHubIds(sourceStack || undefined)) {
+      ids.add(gossipId);
+    }
+    return ids.size;
+  }, [hubs, wallet.summaries, sourceStack]);
+  const canMergeHubs = mode === 'same' && knownRelayHubCount > 1 && book.source === 'relay';
   const effectiveBookScope = canMergeHubs ? orderbookScope : 'selected';
   const mergedBook = useOrderbook({
     enabled: showBook && canMergeHubs && effectiveBookScope === 'aggregated',
@@ -275,7 +289,7 @@ export function Swap() {
       }
       if (picked.switched) {
         setHubId(picked.hubId);
-        toast(`Switched to ${wallet.names.get(picked.hubId) || picked.hubId.slice(0, 10)} for this price.`);
+        toast(`Switched to ${wallet.names.get(picked.hubId) || gossipProfile(picked.hubId)?.name || picked.hubId.slice(0, 10)} for this price.`);
       }
     }
     pickPrice(level.priceTicks);
@@ -651,6 +665,21 @@ export function Swap() {
             ? `Your waiting orders need ${formatLimit(givePromised, giveMeta.decimals)} ${giveMeta.symbol} of this balance. You can pay up to ${formatLimit(giveSpendable, giveMeta.decimals)} ${giveMeta.symbol}.`
             : `You can send up to ${formatLimit(giveSpendable, giveMeta.decimals)} ${giveMeta.symbol}`
           : receiveReason);
+  // A resting order stays in the book when its limit does not cross the best opposite level.
+  const restingNote = useMemo(() => {
+    if (mode !== 'same' || !prepared || book.status !== 'live') return null;
+    const bestOpposite = sellsBase ? book.bids[0]?.priceTicks : book.asks[0]?.priceTicks;
+    if (!bestOpposite || bestOpposite <= 0n) return null;
+    const crosses = sellsBase ? prepared.priceTicks <= bestOpposite : prepared.priceTicks >= bestOpposite;
+    if (crosses) return null;
+    const diffBps = sellsBase
+      ? Number(((prepared.priceTicks - bestOpposite) * 10_000n) / bestOpposite)
+      : Number(((bestOpposite - prepared.priceTicks) * 10_000n) / bestOpposite);
+    const pct = Math.max(1, Math.round(diffBps / 100));
+    const side = sellsBase ? 'above' : 'below';
+    return `Your price is ${pct}% ${side} the market. The order waits in the book until somebody accepts it. You can cancel it at any time.`;
+  }, [mode, prepared, book.status, book.bids, book.asks, sellsBase]);
+
   // What is still missing, so a disabled button never stands without a reason.
   const missing = !wallet.signerId
     ? 'This wallet can only watch this account'
@@ -675,7 +704,7 @@ export function Swap() {
       data-target-jurisdiction={mode === 'cross' ? targetEntity?.jurisdiction?.name : wallet.jurisdiction}
     >
       <PageHead
-        title="Swap"
+        title={t('swap.title')}
         parent={HOME}
         actions={
           <span className="segc">
@@ -705,7 +734,7 @@ export function Swap() {
         <div className="card form">
           <div className="field">
             <div className="field-head">
-              <span>You pay</span>
+              <span>{t('swap.youPay')}</span>
               <button
                 type="button"
                 className="btn quiet num"
@@ -721,13 +750,14 @@ export function Swap() {
                 className="input big"
                 placeholder="0.00"
                 inputMode="decimal"
+                aria-invalid={overCapacity || undefined}
                 value={giveText}
                 onChange={event => setGiveText(event.target.value)}
                 data-testid="swap-give"
               />
               <Picker
                 compact
-                label="Token you pay"
+                label={t('swap.tokenYouPay')}
                 testId="swap-give-token"
                 value={giveTokenId}
                 choices={giveTokens}
@@ -738,6 +768,20 @@ export function Swap() {
                 chip={wallet.jurisdiction}
               />
             </div>
+            {overCapacity && givePromised === 0n && giveSpendable > 0n ? (
+              <div className="field-head" role="alert" data-testid="swap-over-balance" style={{ marginTop: 6 }}>
+                <span className="note">
+                  Not enough {giveMeta.symbol}. You have {formatLimit(giveSpendable, giveMeta.decimals)}.
+                </span>
+                <button
+                  type="button"
+                  className="btn quiet num"
+                  onClick={() => setGiveText(amountInputText(giveSpendable, giveMeta.decimals))}
+                >
+                  Use {formatLimit(giveSpendable, giveMeta.decimals)}
+                </button>
+              </div>
+            ) : null}
           </div>
           {mode === 'cross' ? (
             <div className="cross-conduit" data-testid="cross-j-conduit">
@@ -907,7 +951,7 @@ export function Swap() {
 
           <div className="field">
             <div className="field-head">
-              <span>Limit price</span>
+              <span>{t('swap.limitPrice')}</span>
               <span>{bookMetadata.quote.symbol} per {bookMetadata.base.symbol}</span>
             </div>
             <input
@@ -925,7 +969,7 @@ export function Swap() {
             <div className="card tight">
               {mode === 'same' && (
                 <div className="kv">
-                  <span className="k">Hub fee</span>
+                  <span className="k">{t('swap.hubFee')}</span>
                   <span className="v num" data-testid="swap-hub-fee" data-fee-bps={swapFee?.bps}>
                     {swapFee ? (
                       <>
@@ -937,7 +981,7 @@ export function Swap() {
               )}
               {swapFee && (
                 <div className="kv">
-                  <span className="k">You get at least, after the fee</span>
+                  <span className="k">{t('swap.youGetAtLeast')}</span>
                   <span className="v num" data-testid="swap-min-net-receive">
                     {swapFee.minNetReceive} {wantMeta.symbol}
                   </span>
@@ -956,12 +1000,19 @@ export function Swap() {
                 </div>
               ) : null}
               <div className="kv">
-                <span className="k">Settlement</span>
+                <span className="k">{t('swap.settlement')}</span>
                 <span className="v" style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
                   <Icon name="link" size={14} />
-                  {mode === 'cross' ? 'Both sides of the swap or neither' : 'Instant · signed by you and the hub'}
+                  {mode === 'cross'
+                    ? 'Both sides of the swap or neither'
+                    : restingNote
+                      ? 'Rests in the book · cancel anytime'
+                      : 'Fills now, signed by you and the hub'}
                 </span>
               </div>
+              {restingNote ? (
+                <p className="note" data-testid="swap-resting-note">{restingNote}</p>
+              ) : null}
               {prepared.unspentGiveAmount > 0n && (
                 <div className="kv">
                   <span className="k">Rounding</span>
@@ -1108,7 +1159,7 @@ export function Swap() {
             onClick={() => void place()}
           >
             <Icon name="swap" size={15} />
-            {submitting ? 'Placing…' : prepared ? `Swap ${giveMeta.symbol} for ${wantMeta.symbol}` : 'Swap'}
+            {submitting ? 'Placing…' : restingNote ? 'Place order' : prepared ? `Swap ${giveMeta.symbol} for ${wantMeta.symbol}` : 'Swap'}
           </button>
 
         </div>
