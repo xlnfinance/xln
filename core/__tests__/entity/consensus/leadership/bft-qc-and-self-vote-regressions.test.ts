@@ -330,9 +330,10 @@ describe('d6db10bc7 quorum regressions: CommitQC conflict and replaced-board Pre
       const nextBoard = company.board(2n, { B: 1n, C: 1n, D: 1n });
       const activation = company.activate(company.firstBoard, nextBoard, { height: 5 });
       await company.observe(c, [activation]);
-      // Restore open old-board round without lockedQC/commitQC to exercise the late-vote path directly.
+      // Restore open old-board round without prepareQC/lockedQC/commitQC to exercise the late-vote path directly.
       c.replica.proposal = savedProposal;
-      c.replica.bftRound = { ...savedRound, prepareVotes: new Map(), commitVotes: new Map() };
+      const { prepareQC: _oldPrepareQC, commitQC: _oldCommitQC, ...openRound } = savedRound;
+      c.replica.bftRound = { ...openRound, prepareVotes: new Map(), commitVotes: new Map() };
       c.replica.candidate = savedCandidate;
       delete c.replica.lockedQC;
       delete c.replica.commitQC;
