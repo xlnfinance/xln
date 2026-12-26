@@ -61,7 +61,7 @@ export const COMPANY_FORMATION_STEPS: readonly [TourStep, ...TourStep[]] = [
         text: 'CONTROL proposals wait 1 day and DIVIDEND proposals wait 3 days. Foundation override defaults to 0s (disabled); opt into 60 days only if you want offline recovery.',
       };
     },
-    more: () => 'On chain, foundationDelay is a monotonic sovereign ratchet: 0s stays off forever unless a CONTROL majority opts in to >= 60 days, and any enabled delay can only grow or lock back to 0s.',
+    more: () => 'On chain, foundationDelay is sealed at birth: 0s disables Foundation override forever (cannot be turned on later), and an opt-in delay (>= 60 days) can only be extended or permanently locked to 0s.',
   },
   {
     id: 'cf-review',

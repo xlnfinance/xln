@@ -1661,8 +1661,9 @@ const submitCounterDisputeTx = async (opened: OpenAppointment): Promise<void> =>
 };
 
 /**
- * Mirror Court's registration and execution windows. Each starts with owner-only
- * time. An odd second belongs to the owner, and a narrower delegation still wins.
+ * Mirror Court's watchtower windows: before T the tower enters in the second half
+ * (subject to signed delegation, odd second belongs to the owner); at or after T
+ * it may rescue immediately, waiting only strictly past any active revealDeadline.
  */
 export const watchtowerCounterWindowOpen = (
   account: Pick<OnchainDisputeAccount, 'disputeTimeout' | 'disputeStartTimestamp' | 'disputeStartedByLeft'

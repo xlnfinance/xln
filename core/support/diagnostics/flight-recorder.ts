@@ -10,7 +10,7 @@
  * - Hard caps: <= 2 MiB encoded bytes and <= 32 entries per process, plus per-(peer, code) rate limit.
  * - Zero live Patricia references retained in the ring buffer.
  */
-import { chmodSync, writeFileSync } from 'node:fs';
+import { chmodSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { safeStringify } from '../../protocol/serialization';
 import { redactTelemetryValue } from '../telemetry-redaction';
 
@@ -88,9 +88,12 @@ const stripForbiddenKeys = (value: unknown, seen = new Set<object>()): unknown =
     if (Array.isArray(value)) return value.map(item => stripForbiddenKeys(item, seen));
     if (value instanceof Uint8Array) return { __bytesHex: Buffer.from(value).toString('hex') };
     if (value instanceof Map) {
-      return {
-        __mapEntries: [...value.entries()].map(([k, v]) => [stripForbiddenKeys(k, seen), stripForbiddenKeys(v, seen)]),
-      };
+      const pairs: unknown[] = [];
+      for (const [k, v] of value.entries()) {
+        if (typeof k === 'string' && FORBIDDEN_SECRET_KEY.test(k)) continue;
+        pairs.push([stripForbiddenKeys(k, seen), stripForbiddenKeys(v, seen)]);
+      }
+      return { __mapEntries: pairs };
     }
     if (value instanceof Set) {
       return { __setValues: [...value.values()].map(v => stripForbiddenKeys(v, seen)) };
@@ -101,6 +104,7 @@ const stripForbiddenKeys = (value: unknown, seen = new Set<object>()): unknown =
         const pairs: unknown[] = [];
         for (const item of entries) {
           if (Array.isArray(item) && item.length === 2) {
+            if (typeof item[0] === 'string' && FORBIDDEN_SECRET_KEY.test(item[0])) continue;
             pairs.push([stripForbiddenKeys(item[0], seen), stripForbiddenKeys(item[1], seen)]);
           }
         }
@@ -225,8 +229,15 @@ export const writeLocalCapsuleFile = (filePath: string, capsule: AccountReproCap
   if (Buffer.byteLength(encoded, 'utf8') > FLIGHT_RECORDER_MAX_BYTES) {
     throw new Error('FLIGHT_RECORDER_CAPSULE_TOO_LARGE');
   }
-  writeFileSync(filePath, encoded, { mode: 0o600, encoding: 'utf8' });
-  chmodSync(filePath, 0o600);
+  const tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2)}`;
+  try {
+    writeFileSync(tmpPath, encoded, { mode: 0o600, encoding: 'utf8', flag: 'wx' });
+    chmodSync(tmpPath, 0o600);
+    renameSync(tmpPath, filePath);
+  } catch (error) {
+    rmSync(tmpPath, { force: true });
+    throw error;
+  }
 };
 
 export class AccountFlightRecorder {
@@ -260,10 +271,10 @@ export class AccountFlightRecorder {
   capture(input: CaptureAccountFailureInput): AccountReproCapsule | null {
     try {
       const nowMs = input.nowMs ?? Date.now();
-      this.#pruneRateLimitTable(nowMs);
       const rateKey = `${input.peerId}:${input.errorCode}`;
       const prevAt = this.#lastSeenByKey.get(rateKey);
       if (prevAt !== undefined && nowMs - prevAt < this.rateLimitMs) return null;
+      this.#pruneRateLimitTable(nowMs);
       this.#lastSeenByKey.set(rateKey, nowMs);
 
       this.#seq += 1;

@@ -40,7 +40,7 @@ contract HashLadderHandler is CommonBase, StdCheats, StdUtils {
   // ── slot ghost book ──
   struct Slot {
     bytes32 ladder; // keccak(fullHash, partialRoot)
-    uint16 partialRatio; // single-shot partial ratio (0 if none)
+    uint16 partialRatio; // monotonic partial ratio (0 if none)
     uint256 partialRaisedAt;
     uint256 partialRaisedInBlock;
     uint256 fullRaisedAt;
@@ -386,7 +386,7 @@ contract HashLadderHandler is CommonBase, StdCheats, StdUtils {
     }
   }
 
-  /// @dev Every tracked slot tracks independent partial (single-shot) and full
+  /// @dev Every tracked slot tracks independent monotonic partial and full
   ///      (0xFFFF) channels matching Depository.hashLadderReveals/RevealBlock.
   function checkSlots() external view returns (uint256 violations) {
     for (uint256 i = 0; i < slots.length; i++) {

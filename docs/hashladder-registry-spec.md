@@ -65,13 +65,13 @@ sequenceDiagram
   Note over TJ: slot(ladderHash) = max(slot, ρ)
 ```
 
-`HashLadderRegistry.sol` keeps one storage word in each slot, where `ladderHash = keccak256(abi.encodePacked(fullHash, partialRoot))`. The word holds the ratio, the second of its last raise, and the block of that raise, which only helps the carrier find the event:
+`HashLadderRegistry.sol` keeps one storage word in each slot, where `ladderHash = keccak256(abi.encodePacked(fullHash, partialRoot))`. The word tracks independent **monotonic partial** (`partialRatio`, `partialRaisedAt`, `partialRaisedInBlock`) and **full `0xFFFF`** (`fullRaisedAt`, `fullRaisedInBlock`) channels so a late `0xFFFF` raise never voids an earlier timely partial reveal on Source:
 
-$$\text{slot}[\text{ladderHash}] = \max\{\rho : \text{a valid witness for } \rho \text{ was mined}\}$$
+$$\text{partialRatio}[\text{ladderHash}] = \max\{\rho < \text{0xFFFF} : \text{a valid witness for } \rho \text{ was mined}\}$$
 
 A witness opens the hub's own commitment, so it is the only authority a writer needs. There is no signature, Entity or nonce. This is safe because **a slot only rises**: a lower or equal ratio changes nothing and emits nothing, so nobody can lower a payout, and nobody can raise it above what the hub disclosed, because a higher digit needs a preimage that only the hub has.
 
-A slot has no deadline. `hashLadderReveals(ladderHash, latest)` answers zero if the slot rose after `latest`, and the Source Pull asks with its own window. A Hub that raises the slot late therefore loses its whole Source claim, not only the last step. It has a full day and one ratio to disclose, so this costs an honest Hub nothing.
+A slot has no deadline. `hashLadderReveals(ladderHash, latest)` returns `0xFFFF` if `fullRaisedAt != 0 && fullRaisedAt <= latest`, otherwise `partialRatio` if `partialRaisedAt != 0 && partialRaisedAt <= latest`, otherwise `0`. The Source Pull asks with its own window: a late `0xFFFF` raise does not hide an earlier timely partial reveal, whereas a strictly higher late partial raise moves `partialRaisedAt` past `windowEnd` and voids the Source partial claim.
 
 `fillRatio == 0` reverts `E1`. An invalid witness reverts `E9`.
 
@@ -82,7 +82,7 @@ The user's Runtime copies the final ratio to Target (`core/runtime/registration/
 A registration by a stranger is ordinary input for Runtime. Both engines merge it into the route by maximum, and it can never halt them. Two rules keep the history of a chain the same for every validator of an Entity and small enough for one frame:
 
 - **Every Entity reads every reveal**, whether or not it knows the ladder. What belongs to the common history follows from the event alone, because validators learn of a route at different moments.
-- **One block brings one reveal per slot**, the last and highest one. A slot can rise 65,535 times in one block, and half of these events would not fit into an Entity frame.
+- **Each segment between `DisputeFinalized` events brings one reveal per slot**, the last and highest one. A slot can rise 65,535 times in one block with no intervening finalization, and half of these events would not fit into an Entity frame; splitting segments at `DisputeFinalized` preserves exact pre/post-finalization ordering within a block.
 
 ---
 

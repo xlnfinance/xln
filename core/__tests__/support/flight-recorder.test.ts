@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { safeStringify } from '../../protocol/serialization';
@@ -33,7 +33,7 @@ test('flight recorder strips forbidden secrets, preserves DAG/Map, bounds rate-l
     peerId: '0xbb',
     preState: { height: 7, deltas: new Map([[1, 10n]]), ...CANARIES },
     txs: [shared, shared],
-    contextVerdicts: { hankoValid: true, ...CANARIES },
+    contextVerdicts: new Map([['authToken', 'canary-map-secret'], ['safeKey', 'ok']]),
     expectedPreRoot: '0x1111',
     expectedPostRoot: '0x2222',
     nowMs: 1_000,
@@ -43,6 +43,8 @@ test('flight recorder strips forbidden secrets, preserves DAG/Map, bounds rate-l
   for (const secret of Object.values(CANARIES)) {
     expect(serialized.includes(secret)).toBe(false);
   }
+  expect(serialized.includes('canary-map-secret')).toBe(false);
+  expect(first!.contextVerdictsJson).toContain('safeKey');
   expect(first!.errorMessage.includes('SECRET_API_KEY')).toBe(false);
   expect(first!.txsJson).toBe('[{"id":"shared-tx"},{"id":"shared-tx"}]');
   expect(first!.preStateJson).toContain('__mapEntries');
@@ -62,26 +64,37 @@ test('flight recorder strips forbidden secrets, preserves DAG/Map, bounds rate-l
     nowMs: 2_000,
   })).toBeNull();
 
-  // Entry cap evicts oldest cleanly and rate-limit map stays bounded.
-  for (let i = 0; i < 80; i += 1) {
-    recorder.capture({ schemaVersion: 12, engine: 'ts', errorCode: `E${i}`, errorMessage: `e${i}`, accountKey: `k${i}`, peerId: `p${i}`, preState: {}, txs: [], contextVerdicts: {}, expectedPreRoot: '0x1', nowMs: 1_000 });
+  // Entry cap evicts oldest cleanly and rate-limit map stays bounded WITHOUT evicting an active key on its own repeat.
+  const rateCheck = new AccountFlightRecorder(64 * 1024, 2, 10_000);
+  expect(rateCheck.capture({ schemaVersion: 12, engine: 'ts', errorCode: 'E0', errorMessage: 'e0', accountKey: 'k0', peerId: 'p0', preState: {}, txs: [], contextVerdicts: {}, expectedPreRoot: '0x1', nowMs: 1_000 })).not.toBeNull();
+  for (let i = 1; i < 64; i += 1) {
+    rateCheck.capture({ schemaVersion: 12, engine: 'ts', errorCode: `E${i}`, errorMessage: `e${i}`, accountKey: `k${i}`, peerId: `p${i}`, preState: {}, txs: [], contextVerdicts: {}, expectedPreRoot: '0x1', nowMs: 1_000 });
   }
-  expect(recorder.size).toBe(2);
-  expect(recorder.rateLimitTableSize).toBeLessThanOrEqual(64);
+  expect(rateCheck.rateLimitTableSize).toBe(64);
+  expect(rateCheck.capture({ schemaVersion: 12, engine: 'ts', errorCode: 'E0', errorMessage: 'repeat', accountKey: 'k0', peerId: 'p0', preState: {}, txs: [], contextVerdicts: {}, expectedPreRoot: '0x1', nowMs: 2_000 })).toBeNull();
+  for (let i = 64; i < 80; i += 1) {
+    rateCheck.capture({ schemaVersion: 12, engine: 'ts', errorCode: `E${i}`, errorMessage: `e${i}`, accountKey: `k${i}`, peerId: `p${i}`, preState: {}, txs: [], contextVerdicts: {}, expectedPreRoot: '0x1', nowMs: 1_000 });
+  }
+  expect(rateCheck.size).toBe(2);
+  expect(rateCheck.rateLimitTableSize).toBeLessThanOrEqual(64);
 
-  // Redacted summary is explicitly non-replayable.
+  // Redacted summary is explicitly non-replayable and omits Map-keyed secrets too.
   const summary = buildRedactedDiagnosticSummary(first!);
   expect(summary.replayable).toBe(false);
   expect(summary.kind).toBe('account_redacted_summary');
+  expect(safeStringify(summary).includes('canary-map-secret')).toBe(false);
 
-  // Local capsule writes 0600 (even overwriting a pre-existing 0644 file) and validates inner JSON.
+  // Local capsule writes atomically to a fresh 0600 inode (replacing any pre-existing 0644 file) with no leftover .tmp files.
   const dir = mkdtempSync(join(tmpdir(), 'xln-repro-'));
   try {
     const file = join(dir, 'capsule.json');
     writeFileSync(file, 'old', { mode: 0o644 });
     chmodSync(file, 0o644);
+    const oldIno = statSync(file).ino;
     writeLocalCapsuleFile(file, first!);
     expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect(statSync(file).ino).not.toBe(oldIno);
+    expect(readdirSync(dir)).toEqual(['capsule.json']);
     const decoded = decodeAccountReproCapsule(readFileSync(file, 'utf8'));
     expect(decoded.errorCode).toBe('ACCOUNT_STATE_ROOT_MISMATCH');
     expect(decoded.expectedPreRoot).toBe('0x1111');
