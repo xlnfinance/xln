@@ -30,11 +30,20 @@ contract PostQuantumGuardian1271 {
 
   address public immutable eip8051Precompile;
 
+  uint64 public constant ROTATION_GRACE_PERIOD = 7 days;
+
   uint32 public epoch;
   uint8 public xmssHeight;
   bytes32 public xmssRoot;
   bytes32 public pubSeed;
   bytes32 public mlDsa65PublicKeyHash;
+
+  uint32 public previousEpoch;
+  uint8 public previousXmssHeight;
+  uint64 public previousValidUntil;
+  bytes32 public previousXmssRoot;
+  bytes32 public previousPubSeed;
+  bytes32 public previousMlDsa65PublicKeyHash;
 
   error InvalidXmssConfig();
   error InvalidXmssHeight();
@@ -94,12 +103,24 @@ contract PostQuantumGuardian1271 {
 
   /// @notice Domain-separated ERC-1271 digest bound to chainId, contract address, and epoch.
   function computeErc1271Digest(bytes32 appHash) public view returns (bytes32) {
-    return keccak256(abi.encode(ERC1271_TYPEHASH, block.chainid, address(this), epoch, appHash));
+    return computeErc1271DigestForEpoch(epoch, appHash);
   }
 
-  /// @notice ERC-1271 signature verification. Returns 0xffffffff on any invalid input.
+  /// @notice Domain-separated ERC-1271 digest for an explicit epoch (current or grace-window previous).
+  function computeErc1271DigestForEpoch(uint32 targetEpoch, bytes32 appHash) public view returns (bytes32) {
+    return keccak256(abi.encode(ERC1271_TYPEHASH, block.chainid, address(this), targetEpoch, appHash));
+  }
+
+  /// @notice ERC-1271 signature verification. Accepts the current epoch, or the immediately
+  ///         previous epoch during its 7-day grace window after rotation.
   function isValidSignature(bytes32 hash, bytes calldata signature) external view returns (bytes4) {
-    return _verifyCurrent(computeErc1271Digest(hash), signature) ? ERC1271_MAGIC : ERC1271_INVALID;
+    if (_verifyCurrent(computeErc1271Digest(hash), signature)) return ERC1271_MAGIC;
+    if (block.timestamp < previousValidUntil) {
+      if (_verifyPrevious(computeErc1271DigestForEpoch(previousEpoch, hash), signature)) {
+        return ERC1271_MAGIC;
+      }
+    }
+    return ERC1271_INVALID;
   }
 
   /// @notice Rotate to the strictly next epoch using a valid current-epoch PQ signature.
@@ -127,6 +148,13 @@ contract PostQuantumGuardian1271 {
     );
     if (!_verifyCurrent(digest, currentPqSignature)) revert InvalidRotationSignature();
 
+    previousEpoch = currentEpoch;
+    previousXmssHeight = xmssHeight;
+    previousXmssRoot = xmssRoot;
+    previousPubSeed = pubSeed;
+    previousMlDsa65PublicKeyHash = mlDsa65PublicKeyHash;
+    previousValidUntil = uint64(block.timestamp + ROTATION_GRACE_PERIOD);
+
     epoch = newEpoch;
     xmssRoot = newXmssRoot;
     pubSeed = newPubSeed;
@@ -144,10 +172,27 @@ contract PostQuantumGuardian1271 {
   }
 
   function _verifyCurrent(bytes32 hash, bytes calldata signature) internal view returns (bool) {
+    return _verifyWithKeys(hash, signature, xmssHeight, xmssRoot, pubSeed, mlDsa65PublicKeyHash);
+  }
+
+  function _verifyPrevious(bytes32 hash, bytes calldata signature) internal view returns (bool) {
+    return _verifyWithKeys(
+      hash, signature, previousXmssHeight, previousXmssRoot, previousPubSeed, previousMlDsa65PublicKeyHash
+    );
+  }
+
+  function _verifyWithKeys(
+    bytes32 hash,
+    bytes calldata signature,
+    uint8 height,
+    bytes32 root,
+    bytes32 seed,
+    bytes32 expectedPkHash
+  ) internal view returns (bool) {
     if (signature.length == 0) return false;
     uint8 mode = uint8(signature[0]);
-    if (mode == MODE_XMSS_KECCAK256) return _verifyXmss(hash, signature);
-    if (mode == MODE_ML_DSA_65) return _verifyMlDsa65(hash, signature);
+    if (mode == MODE_XMSS_KECCAK256) return _verifyXmss(hash, signature, height, root, seed);
+    if (mode == MODE_ML_DSA_65) return _verifyMlDsa65(hash, signature, expectedPkHash);
     return false;
   }
 
@@ -156,15 +201,19 @@ contract PostQuantumGuardian1271 {
   ///      Step hash: keccak256(pubSeed || uint32BE(leafIndex) || uint8(chain) || uint8(step) || node)
   ///      Leaf hash: keccak256(0x00 || pubSeed || uint32BE(leafIndex) || pk_0 || ... || pk_66)
   ///      Node hash: keccak256(0x01 || pubSeed || uint32BE(level) || uint32BE(parentIndex) || left || right)
-  function _verifyXmss(bytes32 digest, bytes calldata signature) private view returns (bool) {
-    uint256 height = uint256(xmssHeight);
+  function _verifyXmss(
+    bytes32 digest,
+    bytes calldata signature,
+    uint8 heightValue,
+    bytes32 expectedRoot,
+    bytes32 seed
+  ) private pure returns (bool) {
+    uint256 height = uint256(heightValue);
     if (signature.length != XMSS_PROOF_OFFSET + height * 32) return false;
 
     uint32 leafIndex = uint32(bytes4(signature[1:5]));
     if (leafIndex >= (uint32(1) << uint32(height))) return false;
 
-    bytes32 seed = pubSeed;
-    bytes32 expectedRoot = xmssRoot;
     uint256 sigOffset;
     assembly ("memory-safe") {
       sigOffset := signature.offset
@@ -265,9 +314,8 @@ contract PostQuantumGuardian1271 {
 
   /// @dev Mode 0x02 layout: 0x02 || pubKey (1952B) || mlDsa65Sig (3309B).
   ///      Requires non-zero `eip8051Precompile` and matching `mlDsa65PublicKeyHash`.
-  function _verifyMlDsa65(bytes32 digest, bytes calldata signature) private view returns (bool) {
+  function _verifyMlDsa65(bytes32 digest, bytes calldata signature, bytes32 expectedPkHash) private view returns (bool) {
     address precompile = eip8051Precompile;
-    bytes32 expectedPkHash = mlDsa65PublicKeyHash;
     if (precompile == address(0) || expectedPkHash == bytes32(0)) return false;
     if (signature.length != ML_DSA_65_TOTAL_LEN) return false;
 
