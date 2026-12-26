@@ -10,7 +10,7 @@ test('readRawMany chunks getMany calls and normalizes Uint8Array results to Buff
     get: async () => undefined,
     getMany: async slice => {
       chunkSizes.push(slice.length);
-      return slice.map((key, idx) => (idx === 1 ? undefined : Buffer.from(Uint8Array.from(key))));
+      return slice.map((key, idx) => (idx === 1 ? undefined : Uint8Array.from(key)));
     },
   };
   const values = await readRawMany(db, keys);

@@ -31,14 +31,14 @@ const INITIAL_LATEST_HEADER_MAX_AGE_MS = 15_000;
 
 type InitialLatestHeaderSlot = {
   take(refresh?: boolean): unknown | undefined;
-  set(raw: unknown): void;
+  set(raw: unknown, fetchedAt: number): void;
 };
 
 const createInitialLatestHeaderSlot = (): InitialLatestHeaderSlot => {
   let entry: { raw: unknown; fetchedAt: number } | null = null;
   return {
-    set(raw: unknown) {
-      entry = { raw, fetchedAt: Date.now() };
+    set(raw: unknown, fetchedAt: number) {
+      entry = { raw, fetchedAt };
     },
     take(refresh = false) {
       const current = entry;
@@ -113,7 +113,7 @@ const connectRpcContractStack = async (
   chainIo: ReturnType<typeof createRpcChainIo>,
   initialHeader: InitialLatestHeaderSlot,
 ): Promise<{ rpcChainId: number; stack: Awaited<ReturnType<typeof createRpcContractStack>> }> => {
-  const stackOptions = { onInitialLatestHeader: (raw: unknown) => initialHeader.set(raw) };
+  const stackOptions = { onInitialLatestHeader: (raw: unknown, fetchedAt: number) => initialHeader.set(raw, fetchedAt) };
   if (config.fromReplica) {
     const [chainIdResult, stackResult] = await Promise.allSettled([
       readAndAssertRpcChainId(provider, config.chainId),

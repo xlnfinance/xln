@@ -69,7 +69,7 @@ const assertEntityRegistryDeploymentOrigin = async (
 };
 
 type AttachmentOptions = Readonly<{
-  onInitialLatestHeader?: (raw: unknown) => void;
+  onInitialLatestHeader?: (raw: unknown, fetchedAt: number) => void;
 }>;
 
 const settleOutcome = <T>(promise: Promise<T>) =>
@@ -123,7 +123,7 @@ export const attachRpcReplicaContracts = async (
       entityRegistry,
     )),
     wantLatestHeader
-      ? settleOutcome(provider.send('eth_getBlockByNumber', ['latest', false]))
+      ? settleOutcome(provider.send('eth_getBlockByNumber', ['latest', false]).then(raw => ({ raw, fetchedAt: Date.now() })))
       : Promise.resolve(null),
   ]);
   if (codes.some(code => code === '0x')) {
@@ -146,5 +146,5 @@ export const attachRpcReplicaContracts = async (
   addresses.clauseEvaluator = await state.clauseEvaluator.getAddress();
   state.deployed = true;
   state.bindingVerified = true;
-  if (latestHeaderResult?.ok) options?.onInitialLatestHeader?.(latestHeaderResult.value);
+  if (latestHeaderResult?.ok) options?.onInitialLatestHeader?.(latestHeaderResult.value.raw, latestHeaderResult.value.fetchedAt);
 };

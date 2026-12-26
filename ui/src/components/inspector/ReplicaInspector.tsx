@@ -35,6 +35,7 @@ export function ReplicaInspector() {
     if (!env) return [];
     const totals = new Map<string, { reserves: bigint; collateral: bigint }>();
     const seenEntities = new Set<string>();
+    const seenAccounts = new Set<string>();
     for (const replica of env.state.eReplicas.values()) {
       const entityKey = replica.entityId.toLowerCase();
       if (seenEntities.has(entityKey)) continue;
@@ -47,7 +48,11 @@ export function ReplicaInspector() {
         totals.set(key, cur);
       }
       for (const account of replica.state.accounts.values()) {
-        if (replica.entityId.toLowerCase() !== account.state.leftEntity.toLowerCase()) continue;
+        const left = account.state.leftEntity.toLowerCase();
+        const right = account.state.rightEntity.toLowerCase();
+        const pairKey = `${jName}:${left < right ? `${left}:${right}` : `${right}:${left}`}`;
+        if (seenAccounts.has(pairKey)) continue;
+        seenAccounts.add(pairKey);
         for (const [tokenId, delta] of account.state.deltas.entries()) {
           const key = `${jName}:#${tokenId}`;
           const cur = totals.get(key) ?? { reserves: 0n, collateral: 0n };

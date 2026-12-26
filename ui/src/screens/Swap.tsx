@@ -118,7 +118,8 @@ export function Swap() {
   const placing = useRef(false);
   // The hub's book stays open, as in the SvelteKit panel; a level fills the ticket.
   const [showBook, setShowBook] = useState(false);
-  const [orderbookScope, setOrderbookScope] = useState<'aggregated' | 'selected'>('aggregated');
+  // Default to the selected hub so the header and pricing stay aligned; click "All hubs" for the merged relay view.
+  const [orderbookScope, setOrderbookScope] = useState<'aggregated' | 'selected'>('selected');
   const [cancelingId, setCancelingId] = useState<string | null>(null);
 
   // Cross-network: our entity on the other network and a hub that lives there.

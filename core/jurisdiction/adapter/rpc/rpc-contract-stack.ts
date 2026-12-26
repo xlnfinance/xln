@@ -342,7 +342,7 @@ export const createRpcContractStack = async (
   provider: ethers.JsonRpcProvider,
   signer: Signer,
   chainIo: RpcChainIo,
-  options?: { onInitialLatestHeader?: (raw: unknown) => void },
+  options?: { onInitialLatestHeader?: (raw: unknown, fetchedAt: number) => void },
 ): Promise<RpcContractStack> => {
   const addresses = readRpcReplicaAddresses(config);
   const state: RpcContractStackState = {
