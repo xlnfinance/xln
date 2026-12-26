@@ -39,6 +39,9 @@ library EntityRegistryOps {
   error ControlShareReleasePending();
   error NoPendingControlShareRelease();
   error ControlShareReleaseDelayNotMet();
+  error NoProposedBoard();
+  error CancellationPriority();
+  error BoardProposalPriority();
 
   event ControlReserveTokenSynced(bytes32 indexed entityId, address indexed depository, uint256 internalTokenId);
   event BoardActivated(
@@ -80,6 +83,38 @@ library EntityRegistryOps {
     uint256 actionNonce,
     bytes32 digest
   );
+  event ControlSharesReleasedByControl(
+    bytes32 indexed entityId,
+    address indexed depository,
+    bytes32 indexed beneficiaryEntity,
+    uint256 controlActionNonce,
+    bytes32 actionHash,
+    uint256 controlAmount,
+    uint256 dividendAmount,
+    string purpose
+  );
+  event EntityRegistryActionExecuted(
+    bytes32 indexed entityId,
+    uint256 indexed actionNonce,
+    bytes32 indexed actionHash,
+    uint8 actionKind
+  );
+  event EntityRegistryActionCancelled(
+    bytes32 indexed entityId,
+    uint256 indexed actionNonce,
+    bytes32 indexed cancelledActionHash,
+    uint8 cancelledActionKind,
+    bytes32 cancelHash
+  );
+  event EntityRegistered(bytes32 indexed entityId, uint256 indexed entityNumber, bytes32 boardHash);
+  event GovernanceEnabled(bytes32 indexed entityId, uint256 controlTokenId, uint256 dividendTokenId);
+  event ControlSharesReleased(
+    bytes32 indexed entityId,
+    address indexed depository,
+    uint256 controlAmount,
+    uint256 dividendAmount,
+    string purpose
+  );
   event BoardProposed(
     bytes32 indexed entityId,
     bytes32 indexed proposedBoardHash,
@@ -102,6 +137,10 @@ library EntityRegistryOps {
   bytes32 internal constant EXTEND_FOUNDATION_DELAY_DOMAIN = keccak256("XLN_ENTITY_PROVIDER_EXTEND_FOUNDATION_DELAY_V1");
   bytes32 internal constant CONTROL_RELEASE_SHARES_DOMAIN = keccak256("XLN_ENTITY_PROVIDER_CONTROL_RELEASE_SHARES_V1");
   bytes32 internal constant HUB_COLLATERAL_VOTE_DOMAIN = keccak256("XLN_HUB_COLLATERAL_VOTE_V1");
+  bytes32 internal constant BOARD_PROPOSAL_DOMAIN = keccak256("XLN_ENTITY_PROVIDER_BOARD_PROPOSAL_V1");
+  bytes32 internal constant BOARD_PROPOSAL_CANCEL_DOMAIN = keccak256("XLN_ENTITY_PROVIDER_BOARD_PROPOSAL_CANCEL_V1");
+  bytes32 internal constant FOUNDATION_ACTION_DOMAIN = keccak256("XLN_ENTITY_PROVIDER_FOUNDATION_ACTION_V1");
+  uint256 internal constant FOUNDATION_ENTITY = 1;
 
   /// @dev Keep OZ Checkpoints.Trace208 lookup bytecode out of EntityRegistry.
   ///      Writes stay in EntityRegistry so constructor minting never delegatecalls
@@ -971,7 +1010,7 @@ library EntityRegistryOps {
     );
   }
 
-  /// @dev Validate and consume a matured pending CONTROL share release.
+  /// @dev Validate, consume, and announce a matured pending CONTROL share release.
   function consumePendingControlRelease(
     mapping(bytes32 => PendingControlRelease) storage pendingControlReleases,
     bytes32 entityId
@@ -980,6 +1019,16 @@ library EntityRegistryOps {
     if (pending.activateAt == 0) revert NoPendingControlShareRelease();
     if (block.timestamp < pending.activateAt) revert ControlShareReleaseDelayNotMet();
     delete pendingControlReleases[entityId];
+    emit ControlSharesReleasedByControl(
+      entityId,
+      pending.recipient,
+      pending.beneficiaryEntity,
+      pending.actionNonce,
+      pending.digest,
+      pending.controlAmount,
+      pending.dividendAmount,
+      pending.purpose
+    );
   }
 
   /// @dev Build cancellation digest for an active pending CONTROL share release.
@@ -1095,5 +1144,246 @@ library EntityRegistryOps {
       newMinimum,
       actionNonce
     ));
+  }
+
+  function computeBoardProposalHash(
+    mapping(bytes32 => uint256) storage boardEpochs,
+    bytes32 entityId,
+    bytes32 newBoardHash,
+    uint8 authority,
+    uint256 actionNonce
+  ) external view returns (bytes32) {
+    return keccak256(HankoEncoding.encodeBoardProposal(
+      BOARD_PROPOSAL_DOMAIN,
+      block.chainid,
+      address(this),
+      entityId,
+      boardEpochs[entityId],
+      newBoardHash,
+      authority,
+      actionNonce
+    ));
+  }
+
+  function computeBoardProposalCancelHash(
+    mapping(bytes32 => uint256) storage boardEpochs,
+    bytes32 entityId,
+    bytes32 proposedBoardHash,
+    uint8 proposedBy,
+    uint8 cancelledBy,
+    uint256 actionNonce
+  ) external view returns (bytes32) {
+    return keccak256(HankoEncoding.encodeBoardProposalCancel(
+      BOARD_PROPOSAL_CANCEL_DOMAIN,
+      block.chainid,
+      address(this),
+      entityId,
+      boardEpochs[entityId],
+      proposedBoardHash,
+      proposedBy,
+      cancelledBy,
+      actionNonce
+    ));
+  }
+
+  function computeFoundationActionHash(
+    mapping(bytes32 => uint256) storage boardEpochs,
+    bytes32 actionType,
+    bytes32 argumentsHash,
+    uint256 actionNonce
+  ) external view returns (bytes32) {
+    return keccak256(abi.encodePacked(
+      FOUNDATION_ACTION_DOMAIN,
+      block.chainid,
+      address(this),
+      boardEpochs[bytes32(FOUNDATION_ENTITY)],
+      actionType,
+      argumentsHash,
+      actionNonce
+    ));
+  }
+
+  function commitCancelEntityRegistryAction(
+    mapping(bytes32 => uint256) storage entityActionNonces,
+    bytes32 entityId,
+    uint256 actionNonce,
+    bytes32 cancelledActionHash,
+    uint8 cancelledActionKind,
+    bytes32 cancelHash
+  ) external {
+    entityActionNonces[entityId] = actionNonce;
+    emit EntityRegistryActionCancelled(
+      entityId, actionNonce, cancelledActionHash, cancelledActionKind, cancelHash
+    );
+  }
+
+  function commitWatchtowerMinSequence(
+    mapping(bytes32 => uint256) storage entityActionNonces,
+    mapping(bytes32 => uint256) storage watchtowerMinSequence,
+    bytes32 entityId,
+    uint256 newMinimum,
+    uint256 actionNonce,
+    bytes32 actionHash
+  ) external {
+    entityActionNonces[entityId] = actionNonce;
+    watchtowerMinSequence[entityId] = newMinimum;
+    emit EntityRegistryActionExecuted(entityId, actionNonce, actionHash, 2);
+  }
+
+  function commitWatchtowerPairMinSequence(
+    mapping(bytes32 => uint256) storage entityActionNonces,
+    mapping(bytes32 => mapping(bytes32 => uint256)) storage watchtowerPairMinSequence,
+    bytes32 entityId,
+    bytes32 counterentity,
+    uint256 newMinimum,
+    uint256 actionNonce,
+    bytes32 actionHash
+  ) external {
+    entityActionNonces[entityId] = actionNonce;
+    watchtowerPairMinSequence[entityId][counterentity] = newMinimum;
+    emit EntityRegistryActionExecuted(entityId, actionNonce, actionHash, 3);
+  }
+
+  function initRegisteredEntity(
+    mapping(bytes32 => Entity) storage entities,
+    uint256 entityNumber,
+    bytes32 boardHash,
+    EntityArticles calldata articles
+  ) external returns (bytes32 entityId, uint256 controlTokenId, uint256 dividendTokenId) {
+    if (articles.foundationDelay != 0 && articles.foundationDelay < OPT_IN_FOUNDATION_DELAY) {
+      revert InvalidFoundationDelay();
+    }
+    entityId = bytes32(entityNumber);
+    entities[entityId] = Entity({
+      currentBoardHash: boardHash,
+      previousBoardHash: bytes32(0),
+      previousBoardValidUntil: 0,
+      proposedBoardHash: bytes32(0),
+      activateAt: 0,
+      registrationBlock: block.number,
+      proposerType: ProposerType.BOARD,
+      articles: articles,
+      previousBoardHash2: bytes32(0),
+      previousBoardValidUntil2: 0
+    });
+    controlTokenId = entityNumber;
+    dividendTokenId = entityNumber | 0x8000000000000000000000000000000000000000000000000000000000000000;
+    emit EntityRegistered(entityId, entityNumber, boardHash);
+    emit GovernanceEnabled(entityId, controlTokenId, dividendTokenId);
+  }
+
+  function _authorityPriorityLocal(ProposerType authority) private pure returns (uint8) {
+    if (authority == ProposerType.CONTROL) return 4;
+    if (authority == ProposerType.BOARD) return 3;
+    if (authority == ProposerType.DIVIDEND) return 2;
+    return 1;
+  }
+
+  function prepareCancelBoardProposal(
+    Entity storage entity,
+    mapping(bytes32 => uint256) storage boardEpochs,
+    mapping(bytes32 => uint256) storage pendingProposalNonce,
+    bytes32 entityId,
+    ProposerType proposerType
+  ) external view returns (ProposerType proposedBy, bytes32 proposedBoardHash, uint256 actionNonce, bytes32 cancelHash) {
+    if (entity.currentBoardHash == bytes32(0)) revert EntityDoesNotExist();
+    if (entity.proposedBoardHash == bytes32(0)) revert NoProposedBoard();
+    proposedBy = entity.proposerType;
+    bool sameTierControlCancel = proposerType == ProposerType.CONTROL && proposedBy == ProposerType.CONTROL;
+    if (!sameTierControlCancel && _authorityPriorityLocal(proposerType) <= _authorityPriorityLocal(proposedBy)) {
+      revert CancellationPriority();
+    }
+    if (proposerType == ProposerType.DIVIDEND && entity.articles.dividendDelay == 0) {
+      revert DividendAuthorityDisabled();
+    }
+    if (proposerType == ProposerType.FOUNDATION && entity.articles.foundationDelay == 0) {
+      revert FoundationAuthorityDisabled();
+    }
+    actionNonce = pendingProposalNonce[entityId];
+    proposedBoardHash = entity.proposedBoardHash;
+    cancelHash = keccak256(HankoEncoding.encodeBoardProposalCancel(
+      BOARD_PROPOSAL_CANCEL_DOMAIN,
+      block.chainid,
+      address(this),
+      entityId,
+      boardEpochs[entityId],
+      proposedBoardHash,
+      uint8(proposedBy),
+      uint8(proposerType),
+      actionNonce
+    ));
+  }
+
+  function commitCancelBoardProposal(
+    Entity storage entity,
+    mapping(bytes32 => uint256) storage pendingProposalNonce,
+    mapping(bytes32 => bytes) storage proposedBoards,
+    bytes32 entityId,
+    bytes32 proposedBoardHash,
+    ProposerType proposedBy,
+    ProposerType proposerType,
+    uint256 actionNonce
+  ) external {
+    entity.proposedBoardHash = bytes32(0);
+    entity.activateAt = 0;
+    delete pendingProposalNonce[entityId];
+    delete proposedBoards[entityId];
+    emit ProposalCancelled(entityId, proposedBoardHash, proposedBy, proposerType, actionNonce);
+  }
+
+  function registerShareReleaseToken(
+    mapping(bytes32 => mapping(address => uint256)) storage reserveTokenIds,
+    bytes32 entityId,
+    address recipient,
+    uint256 externalTokenId
+  ) external {
+    reserveTokenIds[entityId][recipient] = IEntityShareDepository(recipient)
+      .registerExternalToken(2, address(this), externalTokenId);
+  }
+
+  function prepareBoardProposal(
+    Entity storage entity,
+    mapping(bytes32 => uint256) storage boardEpochs,
+    mapping(bytes32 => uint256) storage boardActionNonces,
+    mapping(bytes32 => uint256) storage controlActionNonces,
+    bytes32 entityId,
+    bytes32 newBoardHash,
+    ProposerType proposerType
+  ) external view returns (bool isControlLane, uint256 actionNonce, bytes32 proposalHash) {
+    if (entity.currentBoardHash == bytes32(0)) revert EntityDoesNotExist();
+    if (newBoardHash == entity.currentBoardHash) revert InvalidBoard();
+    if (proposerType == ProposerType.DIVIDEND && entity.articles.dividendDelay == 0) {
+      revert DividendAuthorityDisabled();
+    }
+    if (proposerType == ProposerType.FOUNDATION && entity.articles.foundationDelay == 0) {
+      revert FoundationAuthorityDisabled();
+    }
+    if (entity.proposedBoardHash != bytes32(0)) {
+      if (_authorityPriorityLocal(proposerType) <= _authorityPriorityLocal(entity.proposerType)) {
+        revert BoardProposalPriority();
+      }
+    }
+    isControlLane = proposerType == ProposerType.CONTROL;
+    actionNonce = (isControlLane ? controlActionNonces[entityId] : boardActionNonces[entityId]) + 1;
+    proposalHash = keccak256(HankoEncoding.encodeBoardProposal(
+      BOARD_PROPOSAL_DOMAIN,
+      block.chainid,
+      address(this),
+      entityId,
+      boardEpochs[entityId],
+      newBoardHash,
+      uint8(proposerType),
+      actionNonce
+    ));
+  }
+
+  function emitControlSharesReleased(
+    bytes32 entityId,
+    address recipient,
+    uint256 controlAmount,
+    uint256 dividendAmount,
+    string calldata purpose
+  ) external {
+    emit ControlSharesReleased(entityId, recipient, controlAmount, dividendAmount, purpose);
   }
 }

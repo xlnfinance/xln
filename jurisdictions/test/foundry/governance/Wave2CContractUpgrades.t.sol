@@ -192,7 +192,14 @@ contract Wave2CContractUpgradesTest is XlnFixture {
     vm.warp(block.timestamp + 30 days);
 
     // Build an old proof (nonce 1, new board) and a newer proof (nonce 2, retired old board).
-    ProofBody memory pb = XlnHanko.emptyProofBody(LEFT_RESPONSE_SECONDS, RIGHT_RESPONSE_SECONDS, bytes32(uint256(1)));
+    ProofBody memory pb = ProofBody({
+      watchSeed: bytes32(uint256(1)),
+      leftResponseSeconds: LEFT_RESPONSE_SECONDS,
+      rightResponseSeconds: RIGHT_RESPONSE_SECONDS,
+      offdeltas: new Int512[](0),
+      tokenIds: new uint256[](0),
+      transformers: new TransformerClause[](0)
+    });
     bytes32 bodyHash = keccak256(abi.encode(pb));
     bytes memory acctKey = XlnHanko.accountKey(hubId, userId);
     bool leftIsHub = hubId < userId;
@@ -206,24 +213,32 @@ contract Wave2CContractUpgradesTest is XlnFixture {
     assertTrue(counterValid, "counter-dispute verify must accept expired retired board");
 
     // Hub opens dispute with nonce 1 signed by user.
-    bytes32 digest1 = XlnHanko.disputeProofHash(address(dep), acctKey, 1, leftIsHub, bodyHash, pb.watchSeed);
+    bytes32 digest1 = XlnHanko.disputeProofHash(address(dep), acctKey, 1, !leftIsHub, bodyHash, pb.watchSeed);
     Batch memory start = XlnHanko.emptyBatch();
     start.disputeStarts = new InitialDisputeProof[](1);
     start.disputeStarts[0] = InitialDisputeProof(
-      userId, 1, leftIsHub, bodyHash, pb, pb.watchSeed, _hanko(userId, userPk, digest1), "", "", bytes32(0)
+      userId, 1, !leftIsHub, bodyHash, pb, pb.watchSeed, _hanko(userId, userPk, digest1), "", "", bytes32(0)
     );
     _submitRaw(hubId, NEW_BOARD_PK, start);
 
     // Offline depositor counters with nonce 2 signed by expired retired hub board -> SUCCEEDS!
     Batch memory counter = XlnHanko.emptyBatch();
     counter.counterDisputes = new CounterDisputeProof[](1);
-    counter.counterDisputes[0] = CounterDisputeProof(hubId, 1, 2, leftIsHub, bodyHash, pb, retiredSig);
+    counter.counterDisputes[0] = CounterDisputeProof({
+      counterentity: hubId,
+      initialNonce: 1,
+      initialProofbodyHash: bodyHash,
+      counterNonce: 2,
+      proposerIsLeft: leftIsHub,
+      counterProofbody: pb,
+      sig: retiredSig
+    });
     _submitRaw(userId, userPk, counter);
   }
 
   function test_estateWideDebtFreezeBlocksUnrelatedTokenOutflows() public {
     // Deploy and register a second ERC20 token (tokenId 2).
-    ERC20Mock token2 = new ERC20Mock("Second", "T2", 18);
+    ERC20Mock token2 = new ERC20Mock("Second", "T2", 18, 1e30);
     bytes32 fId = bytes32(uint256(1));
     uint256 fNonce = ep.entityActionNonces(fId) + 1;
     bytes32 actionHash = ep.computeFoundationActionHash(
@@ -241,48 +256,90 @@ contract Wave2CContractUpgradesTest is XlnFixture {
     token2.approve(address(dep), 1000);
     Batch memory e2r = XlnHanko.emptyBatch();
     e2r.externalTokenToReserve = new ExternalTokenToReserve[](1);
-    e2r.externalTokenToReserve[0] = ExternalTokenToReserve(entity[0], 0, t2Id, 1000);
+    e2r.externalTokenToReserve[0] = ExternalTokenToReserve(entity[0], address(token2), 0, 0, t2Id, 1000);
     _submit(0, e2r);
     vm.stopPrank();
 
-    // Create unpaid debt in TOKEN_ERC20 owed by entity[0] to entity[1].
-    _depositErc20(0, 100);
+    // Deposit TOKEN_ERC20 into entity[0]'s reserve and create unpaid debt owed to entity[1].
+    erc20.mint(signer[0], 100);
+    vm.startPrank(signer[0]);
+    erc20.approve(address(dep), 100);
+    Batch memory e2r0 = XlnHanko.emptyBatch();
+    e2r0.externalTokenToReserve = new ExternalTokenToReserve[](1);
+    e2r0.externalTokenToReserve[0] = ExternalTokenToReserve(entity[0], address(erc20), 0, 0, TOKEN_ERC20, 100);
+    _submit(0, e2r0);
+    vm.stopPrank();
     bytes memory acctKey = XlnHanko.accountKey(entity[0], entity[1]);
     bool e0Left = entity[0] < entity[1];
-    ProofBody memory pb = XlnHanko.emptyProofBody(LEFT_RESPONSE_SECONDS, RIGHT_RESPONSE_SECONDS, bytes32(uint256(9)));
-    pb.tokenIds = new uint256[](1);
+    ProofBody memory pb = ProofBody({
+      watchSeed: bytes32(uint256(9)),
+      leftResponseSeconds: LEFT_RESPONSE_SECONDS,
+      rightResponseSeconds: RIGHT_RESPONSE_SECONDS,
+      offdeltas: new Int512[](1),
+      tokenIds: new uint256[](1),
+      transformers: new TransformerClause[](0)
+    });
     pb.tokenIds[0] = TOKEN_ERC20;
-    pb.deltas = new Int768[](1);
-    pb.deltas[0] = WideMath.fromInt256(e0Left ? int256(500) : int256(-500));
+    pb.offdeltas[0] = WideMath.fromInt(e0Left ? -int256(500) : int256(500));
     bytes32 bodyHash = keccak256(abi.encode(pb));
-    bytes32 dHash = XlnHanko.disputeProofHash(address(dep), acctKey, 1, true, bodyHash, pb.watchSeed);
+    bytes32 dHash = XlnHanko.disputeProofHash(address(dep), acctKey, 1, e0Left, bodyHash, pb.watchSeed);
 
     Batch memory start = XlnHanko.emptyBatch();
     start.disputeStarts = new InitialDisputeProof[](1);
-    start.disputeStarts[0] = InitialDisputeProof(
-      entity[0], 1, true, bodyHash, pb, pb.watchSeed, _hanko(entity[0], pk[0], dHash), "", "", bytes32(0)
-    );
+    start.disputeStarts[0] = InitialDisputeProof({
+      counterentity: entity[0],
+      nonce: 1,
+      proposerIsLeft: e0Left,
+      proofbodyHash: bodyHash,
+      initialProofbody: pb,
+      watchSeed: pb.watchSeed,
+      sig: _hanko(entity[0], pk[0], dHash),
+      starterInitialArguments: "",
+      starterCounterArguments: "",
+      starterCounterProofbodyHash: bytes32(0)
+    });
     _submitRaw(entity[1], pk[1], start);
     vm.warp(block.timestamp + DISPUTE_WINDOW_SECONDS + 1);
     Batch memory fin = XlnHanko.emptyBatch();
     fin.disputeFinalizations = new FinalDisputeProof[](1);
-    fin.disputeFinalizations[0] = FinalDisputeProof(entity[0], 1, 1, true, bodyHash, pb, "", "", "", false, false);
+    fin.disputeFinalizations[0] = FinalDisputeProof({
+      counterentity: entity[0],
+      initialNonce: 1,
+      finalNonce: 1,
+      proposerIsLeft: e0Left,
+      initialProofbodyHash: bodyHash,
+      finalProofbody: pb,
+      starterArguments: "",
+      otherArguments: "",
+      sig: "",
+      startedByLeft: !e0Left,
+      cooperative: false
+    });
     _submitRaw(entity[1], pk[1], fin);
     assertGt(dep.activeDebts(entity[0]), 0);
 
     // Voluntary R2R of unrelated token2 must now revert E3().
+    // Build calldata/hanko BEFORE vm.expectRevert so it guards processBatch, not entityNonces().
     Batch memory r2r = XlnHanko.emptyBatch();
     r2r.reserveToReserve = new ReserveToReserve[](1);
     r2r.reserveToReserve[0] = ReserveToReserve(entity[2], t2Id, 100);
+    uint256 nR2r = dep.entityNonces(entity[0]) + 1;
+    bytes memory encR2r = abi.encode(r2r);
+    bytes32 hR2r = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), entity[0], encR2r, nR2r);
+    bytes memory sigR2r = _hanko(entity[0], pk[0], hR2r);
     vm.expectRevert(E3.selector);
-    _submitRaw(entity[0], pk[0], r2r);
+    dep.processBatch(entity[0], encR2r, sigR2r, nR2r);
 
     // Voluntary R2E of unrelated token2 must also revert E3().
     Batch memory r2e = XlnHanko.emptyBatch();
     r2e.reserveToExternalToken = new ReserveToExternalToken[](1);
-    r2e.reserveToExternalToken[0] = ReserveToExternalToken(bytes32(uint256(uint160(signer[0]))), 0, t2Id, 100);
+    r2e.reserveToExternalToken[0] = ReserveToExternalToken(bytes32(uint256(uint160(signer[0]))), t2Id, 100);
+    uint256 nR2e = dep.entityNonces(entity[0]) + 1;
+    bytes memory encR2e = abi.encode(r2e);
+    bytes32 hR2e = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), entity[0], encR2e, nR2e);
+    bytes memory sigR2e = _hanko(entity[0], pk[0], hR2e);
     vm.expectRevert(E3.selector);
-    _submitRaw(entity[0], pk[0], r2e);
+    dep.processBatch(entity[0], encR2e, sigR2e, nR2e);
   }
 
   function test_classDAntiDilutionAndTimelockedRelease() public {
@@ -331,9 +388,9 @@ contract Wave2CContractUpgradesTest is XlnFixture {
   }
 
   function _submitRaw(bytes32 fromId, uint256 fromPk, Batch memory batch) private {
-    uint256 nonce = dep.getNonce(fromId) + 1;
+    uint256 nonce = dep.entityNonces(fromId) + 1;
     bytes memory enc = abi.encode(batch);
-    bytes32 bHash = keccak256(abi.encodePacked(block.chainid, address(dep), fromId, nonce, enc));
+    bytes32 bHash = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), fromId, enc, nonce);
     dep.processBatch(fromId, enc, _hanko(fromId, fromPk, bHash), nonce);
   }
 }

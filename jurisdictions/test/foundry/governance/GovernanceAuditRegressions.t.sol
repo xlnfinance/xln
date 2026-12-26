@@ -159,7 +159,22 @@ contract GovernanceAuditRegressionsTest is XlnFixture {
     // Owner-approved fix: releaseControlSharesByControl queues behind controlDelay (1 day).
     assertEq(dep._reserves(entity[0], ctrlId), 0, "ex-shareholder cannot drain treasury C immediately");
 
-    // New majority owner (actor 1) cancels the queued release before controlDelay expires.
+    // Same second t: ex-shareholder can still renounce foundationDelay (separate ruling).
+    uint256 dNonce = ep.controlActionNonces(entityId) + 1;
+    bytes32 delayDigest = keccak256(abi.encode(
+      ep.EXTEND_FOUNDATION_DELAY_DOMAIN(),
+      block.chainid,
+      address(ep),
+      entityId,
+      ep.boardEpochs(entityId),
+      uint32(0),
+      dNonce
+    ));
+    ep.extendFoundationDelay(entityId, 0, _sortedSingle(_hanko(0, delayDigest)));
+    (,,,,,,, EntityArticles memory articles,,) = ep.entities(entityId);
+    assertEq(articles.foundationDelay, 0, "ex-shareholder permanently renounced Foundation rescue in exit second");
+
+    // Next block: new majority owner (actor 1) cancels the queued release before controlDelay expires.
     bytes32 cancelDigest = keccak256(abi.encode(
       ep.CONTROL_RELEASE_SHARES_DOMAIN(),
       "CANCEL",
@@ -175,21 +190,6 @@ contract GovernanceAuditRegressionsTest is XlnFixture {
     vm.expectRevert(EntityRegistryOps.NoPendingControlShareRelease.selector);
     ep.executeControlShareRelease(entityNum);
     assertEq(dep._reserves(entity[0], ctrlId), 0, "cancelled release credits nothing");
-
-    // Same second t: ex-shareholder can still renounce foundationDelay (separate ruling).
-    uint256 dNonce = ep.controlActionNonces(entityId) + 1;
-    bytes32 delayDigest = keccak256(abi.encode(
-      ep.EXTEND_FOUNDATION_DELAY_DOMAIN(),
-      block.chainid,
-      address(ep),
-      entityId,
-      ep.boardEpochs(entityId),
-      uint32(0),
-      dNonce
-    ));
-    ep.extendFoundationDelay(entityId, 0, _sortedSingle(_hanko(0, delayDigest)));
-    (,,,,,,, EntityArticles memory articles,,) = ep.entities(entityId);
-    assertEq(articles.foundationDelay, 0, "ex-shareholder permanently renounced Foundation rescue in exit second");
   }
 
   // ─────────── A12-02: AccountCollateral deadlocks CONTROL & inflates circulating ───────────

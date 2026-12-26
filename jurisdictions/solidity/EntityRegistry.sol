@@ -2,7 +2,6 @@
 pragma solidity ^0.8.24;
 
 import "@openzeppelin/contracts/token/ERC1155/ERC1155.sol";
-import "./HankoEncoding.sol";
 import "./EntityTypes.sol";
 import "./HankoVerifier.sol";
 import "./EntityRegistryOps.sol";
@@ -355,15 +354,7 @@ contract EntityRegistry is ERC1155 {
     bytes32 argumentsHash,
     uint256 actionNonce
   ) public view returns (bytes32) {
-    return keccak256(abi.encodePacked(
-      FOUNDATION_ACTION_DOMAIN,
-      block.chainid,
-      address(this),
-      boardEpochs[bytes32(FOUNDATION_ENTITY)],
-      actionType,
-      argumentsHash,
-      actionNonce
-    ));
+    return EntityRegistryOps.computeFoundationActionHash(boardEpochs, actionType, argumentsHash, actionNonce);
   }
 
   function _authorizeFoundation(
@@ -498,24 +489,8 @@ contract EntityRegistry is ERC1155 {
     ProposerType authority,
     uint256 actionNonce
   ) public view returns (bytes32) {
-    return keccak256(encodeBoardProposalHankoPayload(entityId, newBoardHash, authority, actionNonce));
-  }
-
-  function encodeBoardProposalHankoPayload(
-    bytes32 entityId,
-    bytes32 newBoardHash,
-    ProposerType authority,
-    uint256 actionNonce
-  ) internal view returns (bytes memory) {
-    return HankoEncoding.encodeBoardProposal(
-      BOARD_PROPOSAL_DOMAIN,
-      block.chainid,
-      address(this),
-      entityId,
-      boardEpochs[entityId],
-      newBoardHash,
-      uint8(authority),
-      actionNonce
+    return EntityRegistryOps.computeBoardProposalHash(
+      boardEpochs, entityId, newBoardHash, uint8(authority), actionNonce
     );
   }
 
@@ -526,28 +501,8 @@ contract EntityRegistry is ERC1155 {
     ProposerType cancelledBy,
     uint256 actionNonce
   ) public view returns (bytes32) {
-    return keccak256(encodeBoardProposalCancelHankoPayload(
-      entityId, proposedBoardHash, proposedBy, cancelledBy, actionNonce
-    ));
-  }
-
-  function encodeBoardProposalCancelHankoPayload(
-    bytes32 entityId,
-    bytes32 proposedBoardHash,
-    ProposerType proposedBy,
-    ProposerType cancelledBy,
-    uint256 actionNonce
-  ) internal view returns (bytes memory) {
-    return HankoEncoding.encodeBoardProposalCancel(
-      BOARD_PROPOSAL_CANCEL_DOMAIN,
-      block.chainid,
-      address(this),
-      entityId,
-      boardEpochs[entityId],
-      proposedBoardHash,
-      uint8(proposedBy),
-      uint8(cancelledBy),
-      actionNonce
+    return EntityRegistryOps.computeBoardProposalCancelHash(
+      boardEpochs, entityId, proposedBoardHash, uint8(proposedBy), uint8(cancelledBy), actionNonce
     );
   }
 
@@ -592,19 +547,11 @@ contract EntityRegistry is ERC1155 {
     HubVoteAttestation[] calldata hubAttestations
   ) private {
     Entity storage entity = entities[entityId];
-    if (entity.currentBoardHash == bytes32(0)) revert EntityDoesNotExist();
     (bytes32 newBoardHash, bytes memory canonicalBoard) = _validatedBoard(encodedBoard);
-    if (newBoardHash == entity.currentBoardHash) revert InvalidBoard();
-    EntityArticles memory articles = entity.articles;
-    _requireAuthorityEnabled(articles, proposerType);
-    if (entity.proposedBoardHash != bytes32(0)) {
-      if (!_hasHigherPriority(proposerType, entity.proposerType)) revert BoardProposalPriority();
-    }
-
-    bool isControlLane = proposerType == ProposerType.CONTROL;
-    uint256 actionNonce = (isControlLane ? controlActionNonces[entityId] : boardActionNonces[entityId]) + 1;
+    (bool isControlLane, uint256 actionNonce, bytes32 proposalHash) = EntityRegistryOps.prepareBoardProposal(
+      entity, boardEpochs, boardActionNonces, controlActionNonces, entityId, newBoardHash, proposerType
+    );
     uint48 snapshotTs = uint48(block.timestamp - 1);
-    bytes32 proposalHash = computeBoardProposalHash(entityId, newBoardHash, proposerType, actionNonce);
     _requireBoardAuthority(entityId, proposerType, proposalHash, authorizations, hubAttestations, snapshotTs);
 
     EntityRegistryOps.commitBoardProposal(
@@ -675,27 +622,14 @@ contract EntityRegistry is ERC1155 {
     bytes[] calldata authorizations,
     HubVoteAttestation[] calldata hubAttestations
   ) private {
-    Entity storage entity = _pendingProposal(entityId);
-    EntityArticles memory articles = entity.articles;
-    ProposerType proposedBy = entity.proposerType;
-    bool sameTierControlCancel = proposerType == ProposerType.CONTROL && proposedBy == ProposerType.CONTROL;
-    if (!sameTierControlCancel && !_hasHigherPriority(proposerType, proposedBy)) revert CancellationPriority();
-    _requireAuthorityEnabled(articles, proposerType);
-    uint256 actionNonce = pendingProposalNonce[entityId];
-    bytes32 cancelHash = computeBoardProposalCancelHash(
-      entityId,
-      entity.proposedBoardHash,
-      proposedBy,
-      proposerType,
-      actionNonce
-    );
+    Entity storage entity = entities[entityId];
+    (ProposerType proposedBy, bytes32 proposedBoardHash, uint256 actionNonce, bytes32 cancelHash) =
+      EntityRegistryOps.prepareCancelBoardProposal(entity, boardEpochs, pendingProposalNonce, entityId, proposerType);
     uint48 snapshotTs = uint48(block.timestamp - 1);
     _requireBoardAuthority(entityId, proposerType, cancelHash, authorizations, hubAttestations, snapshotTs);
-
-    bytes32 proposedBoardHash = entity.proposedBoardHash;
-    _clearProposal(entityId);
-
-    emit ProposalCancelled(entityId, proposedBoardHash, proposedBy, proposerType, actionNonce);
+    EntityRegistryOps.commitCancelBoardProposal(
+      entity, pendingProposalNonce, proposedBoards, entityId, proposedBoardHash, proposedBy, proposerType, actionNonce
+    );
   }
 
   // Utility functions
@@ -819,32 +753,12 @@ contract EntityRegistry is ERC1155 {
     bytes32 boardHash,
     EntityArticles memory articles
   ) internal returns (uint256 entityNumber) {
-    if (articles.foundationDelay != 0 && articles.foundationDelay < OPT_IN_FOUNDATION_DELAY) {
-      revert InvalidFoundationDelay();
-    }
     entityNumber = nextNumber++;
-    bytes32 entityId = bytes32(entityNumber);
-
-    entities[entityId] = Entity({
-      currentBoardHash: boardHash,
-      previousBoardHash: bytes32(0),
-      previousBoardValidUntil: 0,
-      proposedBoardHash: bytes32(0),
-      activateAt: 0,
-      registrationBlock: block.number,
-      proposerType: ProposerType.BOARD,
-      articles: articles,
-      previousBoardHash2: bytes32(0),
-      previousBoardValidUntil2: 0
-    });
-
-    (uint256 controlTokenId, uint256 dividendTokenId) = getTokenIds(entityNumber);
+    (, uint256 controlTokenId, uint256 dividendTokenId) =
+      EntityRegistryOps.initRegisteredEntity(entities, entityNumber, boardHash, articles);
     address treasury = entityTreasury(entityNumber);
     _mint(treasury, controlTokenId, TOTAL_CONTROL_SUPPLY, "");
     _mint(treasury, dividendTokenId, TOTAL_DIVIDEND_SUPPLY, "");
-
-    emit EntityRegistered(entityId, entityNumber, boardHash);
-    emit GovernanceEnabled(entityId, controlTokenId, dividendTokenId);
   }
 
   function _requireDividendShareMajority(
@@ -1165,13 +1079,8 @@ contract EntityRegistry is ERC1155 {
       cancelledActionKind
     );
     _requireCurrentEntityHanko(entityId, hankoData, cancelHash);
-    entityActionNonces[entityId] = actionNonce;
-    emit EntityRegistryActionCancelled(
-      entityId,
-      actionNonce,
-      cancelledActionHash,
-      cancelledActionKind,
-      cancelHash
+    EntityRegistryOps.commitCancelEntityRegistryAction(
+      entityActionNonces, entityId, actionNonce, cancelledActionHash, uint8(cancelledActionKind), cancelHash
     );
   }
 
@@ -1194,16 +1103,14 @@ contract EntityRegistry is ERC1155 {
     // is emitted below in ControlSharesReleased and never read by Depository.
     bytes memory cbData = abi.encode(creditedEntity);
     if (controlAmount > 0) {
-      controlReserveTokenIds[entityId][recipient] = IEntityShareDepository(recipient)
-        .registerExternalToken(2, address(this), controlTokenId);
+      EntityRegistryOps.registerShareReleaseToken(controlReserveTokenIds, entityId, recipient, controlTokenId);
       _safeTransferFrom(entityAddress, recipient, controlTokenId, controlAmount, cbData);
     }
     if (dividendAmount > 0) {
-      dividendReserveTokenIds[entityId][recipient] = IEntityShareDepository(recipient)
-        .registerExternalToken(2, address(this), dividendTokenId);
+      EntityRegistryOps.registerShareReleaseToken(dividendReserveTokenIds, entityId, recipient, dividendTokenId);
       _safeTransferFrom(entityAddress, recipient, dividendTokenId, dividendAmount, cbData);
     }
-    emit ControlSharesReleased(entityId, recipient, controlAmount, dividendAmount, purpose);
+    EntityRegistryOps.emitControlSharesReleased(entityId, recipient, controlAmount, dividendAmount, purpose);
   }
 
   /**
@@ -1346,16 +1253,6 @@ contract EntityRegistry is ERC1155 {
     bytes32 entityId = bytes32(entityNumber);
     PendingControlRelease memory pending =
       EntityRegistryOps.consumePendingControlRelease(pendingControlReleases, entityId);
-    emit ControlSharesReleasedByControl(
-      entityId,
-      pending.recipient,
-      pending.beneficiaryEntity,
-      pending.actionNonce,
-      pending.digest,
-      pending.controlAmount,
-      pending.dividendAmount,
-      pending.purpose
-    );
     _executeShareRelease(
       entityNumber,
       entityId,
@@ -1417,13 +1314,8 @@ contract EntityRegistry is ERC1155 {
     uint256 actionNonce = entityActionNonces[entityId] + 1;
     bytes32 actionHash = computeWatchtowerMinSequenceHankoHash(entityNumber, newMinimum, actionNonce);
     _requireCurrentEntityHanko(entityId, hankoData, actionHash);
-    entityActionNonces[entityId] = actionNonce;
-    watchtowerMinSequence[entityId] = newMinimum;
-    emit EntityRegistryActionExecuted(
-      entityId,
-      actionNonce,
-      actionHash,
-      EntityRegistryActionKind.WATCHTOWER_MIN_SEQUENCE
+    EntityRegistryOps.commitWatchtowerMinSequence(
+      entityActionNonces, watchtowerMinSequence, entityId, newMinimum, actionNonce, actionHash
     );
   }
 
@@ -1450,13 +1342,8 @@ contract EntityRegistry is ERC1155 {
     uint256 actionNonce = entityActionNonces[entityId] + 1;
     bytes32 actionHash = computeWatchtowerPairMinSequenceHankoHash(entityNumber, counterentity, newMinimum, actionNonce);
     _requireCurrentEntityHanko(entityId, hankoData, actionHash);
-    entityActionNonces[entityId] = actionNonce;
-    watchtowerPairMinSequence[entityId][counterentity] = newMinimum;
-    emit EntityRegistryActionExecuted(
-      entityId,
-      actionNonce,
-      actionHash,
-      EntityRegistryActionKind.WATCHTOWER_PAIR_MIN_SEQUENCE
+    EntityRegistryOps.commitWatchtowerPairMinSequence(
+      entityActionNonces, watchtowerPairMinSequence, entityId, counterentity, newMinimum, actionNonce, actionHash
     );
   }
 
