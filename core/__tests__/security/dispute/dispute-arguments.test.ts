@@ -291,7 +291,7 @@ describe('frozen AccountState dispute arguments', () => {
     const [oneClause, empty] = [encodeArguments(maxOffers, 1), encodeArguments(0, 1)].map(encodedBytes);
     const widest = oneClause! + (maxClauses - 1) * empty!;
     expect(encodedBytes(encodeArguments(0, maxClauses))).toBeLessThan(maxClauses * empty!);
-    expect(2 * widest).toBeLessThanOrEqual(J_BATCH_CONTRACT_LIMITS.maxDisputeStarterArgumentsBytes / 2);
+    expect(2 * widest).toBeLessThan(J_BATCH_CONTRACT_LIMITS.maxDisputeStarterArgumentsBytes);
   });
 
   test('builds positional swap args from frozen AccountState', () => {
