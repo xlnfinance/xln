@@ -479,17 +479,25 @@ export const GRAPH_SCENARIOS: readonly GraphScenario[] = [
 ];
 
 export function getGraphScenario(id: GraphScenarioId): GraphScenario {
-	return GRAPH_SCENARIOS.find(s => s.id === id) ?? GRAPH_SCENARIOS[0]!;
+	const found = GRAPH_SCENARIOS.find(s => s.id === id) ?? GRAPH_SCENARIOS[0];
+	if (!found) throw new Error(`GRAPH_SCENARIO_MISSING:${id}`);
+	return found;
 }
 
 const lerp = (a: number, b: number, f: number): number => a + (b - a) * f;
 
 export function evaluateScenario(scenario: GraphScenario, progress: number): EvaluatedGraphState {
 	const t = Math.max(0, Math.min(100, progress));
-	let prev = scenario.keyframes[0]!;
-	let next = scenario.keyframes[scenario.keyframes.length - 1]!;
+	const firstFrame = scenario.keyframes[0];
+	const lastFrame = scenario.keyframes[scenario.keyframes.length - 1];
+	if (!firstFrame || !lastFrame) {
+		throw new Error(`GRAPH_SCENARIO_KEYFRAMES_EMPTY:${scenario.id}`);
+	}
+	let prev = firstFrame;
+	let next = lastFrame;
 	for (let i = 0; i < scenario.keyframes.length; i += 1) {
-		const frame = scenario.keyframes[i]!;
+		const frame = scenario.keyframes[i];
+		if (!frame) continue;
 		if (frame.t <= t) prev = frame;
 		if (frame.t >= t) {
 			next = frame;

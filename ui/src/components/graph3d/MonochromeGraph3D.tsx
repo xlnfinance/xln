@@ -274,7 +274,8 @@ export function MonochromeGraph3D({
 
 			// Draw animated flow pulses.
 			for (let fi = 0; fi < graph.flows.length; fi += 1) {
-				const flow = graph.flows[fi]!;
+				const flow = graph.flows[fi];
+				if (!flow) continue;
 				const from = entityMap.get(flow.fromId);
 				const to = entityMap.get(flow.toId);
 				if (!from || !to) continue;

@@ -71,7 +71,11 @@ export function PostQuantumShield() {
     setDeriving(true);
     // Prefer the canonical BrainVault V1 root (per brainvault/docs/spec-v1.md);
     // copy it so zeroizing the working buffer never wipes the live session root.
-    const root = storedPqRoot ? new Uint8Array(storedPqRoot) : derivePqRootFromWalletSeed(seed!);
+    const root = storedPqRoot ? new Uint8Array(storedPqRoot) : seed ? derivePqRootFromWalletSeed(seed) : null;
+    if (!root) {
+      setSummary(null);
+      return;
+    }
     void deriveWalletPqIdentity(root, { account: 0, epoch: 0, xmssHeight: 6 })
       .then(derived => {
         try {
