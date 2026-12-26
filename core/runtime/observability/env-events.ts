@@ -41,9 +41,17 @@ const getFrameEvents = (env: RuntimeReplica): FrameLogEntry[] => {
   return env.infrastructure.frameEvents;
 };
 
-/** Read a detached array view of frame entries (entries are cloned once on append). */
+/** Read a detached copy so callers cannot mutate the active frame buffer. */
 export const readRuntimeFrameEvents = (env: RuntimeReplica): FrameLogEntry[] =>
+  structuredClone(getFrameEvents(env));
+
+/** Zero-clone read-only view of deep-frozen frame entries for internal hot-path consumers. */
+export const readRuntimeFrameEventsReadonly = (env: RuntimeReplica): readonly FrameLogEntry[] =>
   getFrameEvents(env).slice();
+
+/** O(1) count of buffered frame events without copying entries. */
+export const getRuntimeFrameEventCount = (env: RuntimeReplica): number =>
+  getFrameEvents(env).length;
 
 /**
  * Peers cause warnings and errors, and only a commit empties the two buffers that hold them. A quiet hub commits
@@ -138,6 +146,19 @@ const queuePendingAuditEvent = (env: RuntimeReplica, payload: Record<string, unk
   if (!pending.has(key)) pending.set(key, structuredClone(payload));
 };
 
+const deepFreezeFrameValue = <T>(value: T): T => {
+  if (value === null || typeof value !== 'object' || ArrayBuffer.isView(value) || Object.isFrozen(value)) {
+    return value;
+  }
+  Object.freeze(value);
+  if (Array.isArray(value)) {
+    for (const item of value) deepFreezeFrameValue(item);
+  } else {
+    for (const entry of Object.values(value)) deepFreezeFrameValue(entry);
+  }
+  return value;
+};
+
 const appendFrameLog = (
   env: RuntimeReplica,
   entry: Omit<FrameLogEntry, 'id' | 'timestamp'>,
@@ -145,13 +166,13 @@ const appendFrameLog = (
 ): void => {
   const logState = getLogState(env);
   // One clone at ingestion so downstream commit, metrics, and disposable activity
-  // view share immutable entries without 5x per-frame structuredClone churn (P0-4).
+  // view share deeply immutable entries without 5x per-frame structuredClone churn (P0-4).
   const cloned = structuredClone({
     id: logState.nextId++,
     timestamp: env.state.timestamp,
     ...entry,
   });
-  getFrameEvents(env).push(Object.freeze(cloned));
+  getFrameEvents(env).push(deepFreezeFrameValue(cloned));
   addCleanLog(env, cleanLevel, entry.message);
 };
 

@@ -4,7 +4,7 @@ import { ensureRuntimeInfrastructure } from '../envelope/replica-envelope';
 import { settleScheduledWakeIndex } from '../mempool/scheduled-wake';
 import { getLiveJAdapterEntries } from '../j-submit/live-jadapters';
 import {
-  readRuntimeFrameEvents,
+  getRuntimeFrameEventCount,
   truncateRuntimeFrameEvents,
 } from '../observability/env-events';
 
@@ -34,7 +34,7 @@ export const createRuntimeFrameTransaction = (
   return {
     liveEnv,
     frameMempool,
-    liveFrameEventBaseLength: readRuntimeFrameEvents(liveEnv).length,
+    liveFrameEventBaseLength: getRuntimeFrameEventCount(liveEnv),
     published: false,
   };
 };

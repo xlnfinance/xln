@@ -5,6 +5,7 @@ import {
   flushPendingAuditEvents,
   publishEntityCandidateEffects,
   readRuntimeFrameEvents,
+  readRuntimeFrameEventsReadonly,
 } from '../../../runtime/observability/env-events';
 import { createEmptyEnv } from '../../../runtime';
 
@@ -56,6 +57,9 @@ test('frame event payloads are detached from producers and readers', () => {
   expect(read[0]?.data).toEqual({ nested: { amount: 10 } });
   (read[0]!.data!['nested'] as { amount: number }).amount = 30;
   expect(readRuntimeFrameEvents(env)[0]?.data).toEqual({ nested: { amount: 10 } });
+  expect(() => {
+    (readRuntimeFrameEventsReadonly(env)[0]!.data!['nested'] as { amount: number }).amount = 40;
+  }).toThrow();
 });
 
 test('diagnostic info and log messages stay transient while machine events are durable', () => {

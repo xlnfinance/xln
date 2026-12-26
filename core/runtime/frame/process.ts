@@ -27,7 +27,7 @@ import {
   clearPendingAuditEvents,
   clearRuntimeFrameEvents,
   flushPendingAuditEvents,
-  readRuntimeFrameEvents,
+  readRuntimeFrameEventsReadonly,
 } from '../observability/env-events';
 import { recordCommittedRuntimeEntityMetrics } from '../observability/entity-metrics';
 import { recordCommittedRefusals } from '../observability/refusals';
@@ -267,7 +267,7 @@ const publishCommittedRuntimeFrame = (
   frame.commitDisposition = 'committed';
   profile.mark('save');
   flushPendingAuditEvents(candidateEnv);
-  const committedEvents = readRuntimeFrameEvents(candidateEnv);
+  const committedEvents = readRuntimeFrameEventsReadonly(candidateEnv);
   clearRuntimeFrameEvents(candidateEnv);
   const env = publishRuntimeFrameTransaction(frame.transaction);
   recordCommittedRuntimeEntityMetrics(env, env.state.height, committedEvents);

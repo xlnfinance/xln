@@ -52,7 +52,7 @@ import { cumulativeMarksToDurations } from '../../support/performance/profile';
 import type { FrameLogEntry } from '../../types/logging';
 import type { RuntimeReplica, RoutedEntityInput, RuntimeInput } from '../../runtime/types';
 import type { EntityContextPayloadHash } from '../../protocol/hashes';
-import { readRuntimeFrameEvents } from '../../runtime/observability/env-events';
+import { readRuntimeFrameEventsReadonly } from '../../runtime/observability/env-events';
 import { getCertifiedBoardNodeStore, hashCertifiedBoardNode } from '../../jurisdiction/machine/board-registry';
 import { buildStorageRuntimeMachineSnapshot, buildReplayVerifiableRuntimePostStateView } from './wal/snapshot';
 import { verifyStorageSnapshotIntegrity } from './read/verify';
@@ -1134,7 +1134,7 @@ type PreparedStorageCommitments = Awaited<
 >;
 
 type StorageFrameTouchSummary = {
-  frameLogs: FrameLogEntry[];
+  frameLogs: readonly FrameLogEntry[];
   touchedEntities: string[];
   touchedAccounts: Array<{ entityId: string; counterpartyId: string }>;
   touchedBookEntities: string[];
@@ -1144,7 +1144,7 @@ const summarizeStorageFrameTouches = (
   options: StorageFrameSaveOptions,
   prepared: PreparedStorageFrameSave,
 ): StorageFrameTouchSummary => ({
-  frameLogs: readRuntimeFrameEvents(options.env),
+  frameLogs: readRuntimeFrameEventsReadonly(options.env),
   touchedEntities: [...prepared.frameTouched.touchedEntities.values()].sort(),
   touchedAccounts: [...prepared.frameTouched.touchedAccounts.values()]
     .filter(
