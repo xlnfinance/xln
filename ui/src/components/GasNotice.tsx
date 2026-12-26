@@ -47,12 +47,12 @@ export function GasNoticeView({ read, entityId, chainId, network, paidBy, why, c
         <p className={compact ? 'note' : 'note issue'} role="alert" data-testid="gas-warning">
           {compact
             ? (native === 0n
-              ? `No ${gas.symbol} for ${place} fees. Needed only if the hub stops answering.`
-              : `Low ${gas.symbol} for ${place} fees (need ~${formatFee(missing, gas)} more if the hub stops answering).`)
+              ? `No ${gas.symbol} for ${place} fees (need ~${formatFee(missing, gas)}).`
+              : `Low ${gas.symbol} for ${place} fees (need ~${formatFee(missing, gas)} more).`)
             : native === 0n
               ? `You have no ${gas.symbol} on ${place}. Every transaction there costs a network fee in ${gas.symbol}, so yours will wait until you add about ${formatFee(missing, gas)}.`
               : `You have ${formatAmount(native ?? 0n, gas.decimals, 6)} ${gas.symbol} on ${place}. The network fee can take up to ${formatFee(needed ?? 0n, gas)}, so add at least ${formatFee(missing, gas)}.`}{' '}
-          {!compact && why ? `${why} ` : null}
+          {why ? `${why} ` : null}
           <Link
             to="/assets"
             onClick={() => {
@@ -110,7 +110,7 @@ export function CrossSwapGas({ wallet, entityIds }: { wallet: WalletView; entity
             network={jurisdiction?.name ?? ''}
             paidBy="signer"
             compact
-            why="You need it to settle the swap there yourself if the hub stops answering."
+            why="Needed only to settle the swap there yourself if the hub stops answering."
           />
         );
       })}

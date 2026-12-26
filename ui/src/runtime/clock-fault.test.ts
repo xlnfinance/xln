@@ -12,8 +12,9 @@ test('formatClockFaultSentence translates hello skew and RUNTIME_CLOCK_AHEAD cle
   );
   const ts = 1_800_000_000_000;
   expect(formatClockFaultSentence(`RUNTIME_CLOCK_AHEAD: env.timestamp=${ts} wall=${ts - 5_000}`)).toBe(
-    `This wallet last signed with a clock that was ahead, on ${formatMoment(ts)}. It can sign again after that time.`,
+    `This wallet last signed with a clock that was ahead, on ${formatMoment(ts)}. Reload after that time to sign again.`,
   );
+  expect(formatClockFaultSentence('RUNTIME_CLOCK_AHEAD: env.timestamp=99999999999999999999')).toBeNull();
   expect(formatClockFaultSentence('ECONNREFUSED')).toBeNull();
 });
 

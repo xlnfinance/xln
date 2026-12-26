@@ -1,4 +1,5 @@
 import { MONEY_WORDS } from '../components/money-words';
+import { disputeView } from '../runtime/financial/manage';
 import { accountSafety, formatDuration } from '../runtime/financial/sovereignty';
 import { formatUsd } from '../runtime/format';
 import type { AccountView, WalletView } from '../runtime/views';
@@ -37,12 +38,14 @@ function testMoney(ctx: TourContext): Guidance {
   return { ...fromHome(ctx, `Ask for it yourself with this button. ${why}`, 'home-faucet', 'home-test-funds'), waiting };
 }
 
-function readAccount(ctx: TourContext): Guidance {
+export function readAccount(ctx: TourContext): Guidance {
   const way = wayTo(ctx, '/');
   if (way) return { ...way, waiting: 'Waiting for you to open the Account' };
-  const row = inRow('account-row', hubAccount(ctx.wallet)?.counterpartyId ?? '');
+  const account = hubAccount(ctx.wallet);
+  const row = inRow('account-row', account?.counterpartyId ?? '');
   if (!ctx.dom.expanded(row)) return { target: row, text: `This is your Account with ${hubName(ctx)}. Open it to see what it is made of.`, waiting: 'Waiting for you to open the Account' };
-  return collateralOf(ctx.wallet) > 0n
+  const hasCollateral = account ? account.tokens.some(token => token.derived.outCollateral > 0n) : false;
+  return hasCollateral
     ? { target: row, text: `The violet part is ${MONEY_WORDS.unsecured}: ${hubName(ctx)} owes it to you. The green part is ${MONEY_WORDS.collateralized}: it is locked for you in the contract.` }
     : { target: row, text: `All of it is violet, ${MONEY_WORDS.unsecured}: ${hubName(ctx)} owes it to you. Later you will ask ${hubName(ctx)} to lock money for you, and that part becomes green.` };
 }
@@ -123,12 +126,11 @@ function secure(ctx: TourContext): Guidance {
     : { target: row, text: `Open the row of your Account with ${hubName(ctx)}.`, waiting };
 }
 
-const times = (ctx: TourContext): { theirs: string; answer: string; all: string } => {
+const times = (ctx: TourContext): { answer: string; all: string } => {
   const account = disputed(ctx.wallet) ?? hubAccount(ctx.wallet);
-  if (!account) return { theirs: 'some time', answer: 'some time', all: 'some time' };
-  const { theirResponseSeconds, answerSeconds } = accountSafety(account);
-  const answer = formatDuration(answerSeconds);
-  return { theirs: formatDuration(theirResponseSeconds), answer, all: answer };
+  if (!account) return { answer: 'some time', all: 'some time' };
+  const answer = formatDuration(accountSafety(account).answerSeconds);
+  return { answer, all: answer };
 };
 
 function aboutDispute(ctx: TourContext): Guidance {
@@ -156,13 +158,18 @@ function signDispute(ctx: TourContext): Guidance {
   return signOnBatch(ctx, waiting);
 }
 
-function endDispute(ctx: TourContext): Guidance {
+export function endDispute(ctx: TourContext): Guidance {
   const waiting = 'Waiting for the dispute to end';
   if (ctx.dom.has('batch-broadcast') && ctx.dom.ready('batch-broadcast')) return { target: 'batch-broadcast', text: 'The end of the dispute is ready. Check it and sign yourself here.', waiting };
   if (ctx.dom.has('dispute-finalize') && ctx.dom.ready('dispute-finalize')) return { target: 'dispute-finalize', text: 'The time is over. End the dispute yourself with this button.', waiting };
-  const wait = `The hub has ${times(ctx).answer} to answer. You can close the wallet now and come back after that to end the dispute and collect your money.`;
+  const account = disputed(ctx.wallet);
+  const startedByUs = account ? disputeView(account.doc, account.isLeft).startedByUs : false;
+  const hasOpenClauses = account ? (account.doc.state.pulls?.size ?? 0) + (account.doc.state.locks?.size ?? 0) > 0 : false;
+  const wait = startedByUs && !hasOpenClauses
+    ? `The hub has ${times(ctx).answer} to answer. You can close the wallet now and come back after that to end the dispute and collect your money.`
+    : `The hub has ${times(ctx).answer} to answer. Keep this wallet open and online until it ends.`;
   const way = wayTo(ctx, '/sovereignty');
-  return way ? { ...way, text: `${wait} ${way.text}`, waiting } : { target: inRow('dispute-account', disputed(ctx.wallet)?.counterpartyId ?? ''), text: wait, waiting, look: true };
+  return way ? { ...way, text: `${wait} ${way.text}`, waiting } : { target: inRow('dispute-account', account?.counterpartyId ?? ''), text: wait, waiting, look: true };
 }
 
 function simulate(ctx: TourContext): Guidance {

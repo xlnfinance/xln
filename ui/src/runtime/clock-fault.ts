@@ -29,8 +29,8 @@ export function formatClockFaultSentence(raw: string): string | null {
   const ahead = /RUNTIME_CLOCK_AHEAD:\s*env\.timestamp=(\d+)/.exec(raw);
   if (ahead) {
     const ts = Number(ahead[1]);
-    if (Number.isFinite(ts) && ts > 0) {
-      return `This wallet last signed with a clock that was ahead, on ${formatMoment(ts)}. It can sign again after that time.`;
+    if (Number.isFinite(ts) && ts > 0 && Number.isFinite(new Date(ts).getTime())) {
+      return `This wallet last signed with a clock that was ahead, on ${formatMoment(ts)}. Reload after that time to sign again.`;
     }
   }
   return null;

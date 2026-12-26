@@ -1,0 +1,86 @@
+import { expect, test } from 'bun:test';
+import type { AccountView } from '../runtime/views';
+import { wallet } from '../testing/wallet';
+import { endDispute, readAccount } from './basic';
+import type { TourContext } from './step';
+
+const makeHubAccount = (input: {
+  id: string;
+  label: string;
+  outCollateral: bigint;
+  dispute?: AccountView['dispute'];
+  startedByLeft?: boolean;
+  pullsSize?: number;
+  locksSize?: number;
+}): AccountView =>
+  ({
+    counterpartyId: input.id,
+    label: input.label,
+    isHub: true,
+    isLeft: true,
+    dispute: input.dispute ?? 'none',
+    tokens: [
+      {
+        tokenId: 1,
+        signed: 100n,
+        delta: { collateral: input.outCollateral },
+        derived: { outCollateral: input.outCollateral, outPeerCredit: 100n - input.outCollateral },
+      },
+    ],
+    doc: {
+      state: {
+        disputeConfig: { leftResponseSeconds: 86_400, rightResponseSeconds: 86_400 },
+        pulls: new Map(Array.from({ length: input.pullsSize ?? 0 }, (_, i) => [`p${i}`, {}])),
+        locks: new Map(Array.from({ length: input.locksSize ?? 0 }, (_, i) => [`l${i}`, {}])),
+      },
+      activeDispute: input.dispute === 'active'
+        ? {
+            disputeTimeout: Math.floor(Date.now() / 1000) + 172_800,
+            isLeftInitiator: input.startedByLeft ?? true,
+          }
+        : undefined,
+    },
+  }) as unknown as AccountView;
+
+const makeCtx = (accounts: AccountView[], pathname: string): TourContext => ({
+  wallet: wallet({ accounts }),
+  pathname,
+  openingHub: false,
+  events: [],
+  before: 0n,
+  gas: 0n,
+  vault: null,
+  note: undefined,
+  passed: () => true,
+  dom: {
+    has: () => false,
+    value: () => '',
+    text: () => '',
+    expanded: () => true,
+    pressed: () => false,
+    ready: () => false,
+  },
+});
+
+test('readAccount inspects the selected hub account collateral rather than the whole wallet', () => {
+  const unsecuredHub = makeHubAccount({ id: 'h1', label: 'H1', outCollateral: 0n });
+  const securedOther = makeHubAccount({ id: 'h2', label: 'H2', outCollateral: 50n });
+  const guidance = readAccount(makeCtx([unsecuredHub, securedOther], '/'));
+  expect(guidance.text).toContain('All of it is violet');
+  expect(guidance.text).not.toContain('The green part is');
+});
+
+test('endDispute uses combined answerSeconds and allows closing only when safe', () => {
+  const peerStarted = makeHubAccount({ id: 'h1', label: 'H1', outCollateral: 0n, dispute: 'active', startedByLeft: false });
+  expect(endDispute(makeCtx([peerStarted], '/sovereignty')).text).toContain('2 days to answer');
+  expect(endDispute(makeCtx([peerStarted], '/sovereignty')).text).not.toContain('You can close the wallet');
+  expect(endDispute(makeCtx([peerStarted], '/sovereignty')).text).toContain('Keep this wallet open and online');
+
+  const withPull = makeHubAccount({ id: 'h1', label: 'H1', outCollateral: 0n, dispute: 'active', startedByLeft: true, pullsSize: 1 });
+  expect(endDispute(makeCtx([withPull], '/sovereignty')).text).toContain('2 days to answer');
+  expect(endDispute(makeCtx([withPull], '/sovereignty')).text).not.toContain('You can close the wallet');
+
+  const safeOwn = makeHubAccount({ id: 'h1', label: 'H1', outCollateral: 0n, dispute: 'active', startedByLeft: true });
+  expect(endDispute(makeCtx([safeOwn], '/sovereignty')).text).toContain('2 days to answer');
+  expect(endDispute(makeCtx([safeOwn], '/sovereignty')).text).toContain('You can close the wallet now');
+});

@@ -245,11 +245,11 @@ function useFollow(target: string, bubble: RefObject<HTMLElement | null>, light:
     const last = spotted.current;
     const known = `${Math.round(size.height)} ${view.width} ${view.height}`;
     // The search for a free spot reads the whole page, so a resting bubble keeps its spot for a moment.
-    const nextSpot = phone || !at || !last || node !== shown.current || last.size !== known || performance.now() - last.at > TICK_MS
+    const nextSpot = phone || !last || node !== shown.current || last.size !== known || performance.now() - last.at > TICK_MS
       ? (() => {
-        if (at && node && !phone) {
+        if (!phone) {
           const protectedBoxes = protectedBy();
-          return { at: performance.now(), size: known, free: true, placed: placeDesktopBubble(at, protectedBoxes, takenBy(node), size, view, last?.free ? last.placed : null) };
+          return { at: performance.now(), size: known, free: true, placed: placeDesktopBubble(at, protectedBoxes, node ? takenBy(node) : [], size, view, last?.free ? last.placed : null) };
         }
         return { at: performance.now(), size: known, free: false, placed: placeBubble(at, size, view) };
       })()
@@ -257,7 +257,7 @@ function useFollow(target: string, bubble: RefObject<HTMLElement | null>, light:
     spotted.current = nextSpot;
     shown.current = node;
     const { placed } = nextSpot;
-    write(box, { left: placed.left, top: placed.top, 'max-height': placed.maxHeight, width: placed.width ?? size.width });
+    write(box, { left: placed.left, top: placed.top, 'max-height': placed.maxHeight, width: size.width });
     // A tall card runs on under the bars of a phone, and the light must not make the bars look like a part of it.
     const bars = node?.closest('.tabbar, .ledger-mast') || !phone ? { top: -Infinity, bottom: Infinity } : { top: view.top, bottom: view.top + view.height };
     const top = at ? Math.max(at.top - 6, bars.top) : 0;
@@ -293,7 +293,7 @@ function bringIntoView(node: HTMLElement, height: number, view: Box, phone: bool
   if (topSheet() || !phone) { if (!seen) node.scrollIntoView({ block: 'center', behavior: 'instant' }); }
   else window.scrollBy({ top: at.top - view.top - 14, behavior: 'instant' });
 }
-/** Regions the desktop tutorial bubble must never cover: left navigation and active toasts. */
+/** Regions the desktop tutorial bubble avoids whenever a free spot exists: left navigation and active toasts. */
 function protectedBy(): Box[] {
   return [...document.querySelectorAll<HTMLElement>('.ledger-mast, .toasts > *')]
     .filter(part => part.checkVisibility()).map(part => part.getBoundingClientRect());

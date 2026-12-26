@@ -516,7 +516,7 @@ const sellMoreThanTheBid =
     await expect(row).toContainText(/[\d.]+ WETH on .+ for [\d.]+ \w+ on /);
     // Cancel the rest: the hub closes the order at its committed fill, and the paying Entity asks for it.
     await row.getByTestId('cross-order-cancel-clear').click();
-    await expect(page.getByText(/^Swap across networks finished\. You received [\d.,]+ \w+ here\.$/)).toBeVisible({ timeout: 45_000 });
+    await expect(page.getByText(/^Swap across Jurisdictions finished\. You received [\d.,]+ \w+ here\.$/)).toBeVisible({ timeout: 45_000 });
     await expect
       .poll(
         async () => {
