@@ -529,7 +529,7 @@ test('only watchOnly fromReplica adapters cache the initial latest header, and w
       ERC20Mock__factory.abi,
       ERC20Mock__factory.bytecode,
       writer.signer,
-    ).deploy('Fresh Token', 'FRESH', 6, 1_000_000n, await writer.signer.getAddress());
+    ).deploy('Fresh Token', 'FRESH', 6, 1_000_000n);
     await token.waitForDeployment();
     const tokenAddress = await token.getAddress();
     await foundationRegisterExternalToken(
