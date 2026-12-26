@@ -1,3 +1,4 @@
+import { isRecord } from '@xln/core/support/boundary-guards';
 import {
   loadXlnAssistantCatalog,
   parseAssistantSseLine,
@@ -37,12 +38,13 @@ const mapHttpError = async (response: Response): Promise<CopilotError> => {
   const body = await response.text().catch(() => '');
   let detail = body.slice(0, 240);
   try {
-    const parsed = JSON.parse(body) as Record<string, unknown>;
-    if (typeof parsed['message'] === 'string') detail = parsed['message'];
-    else if (typeof parsed['error'] === 'string') detail = parsed['error'];
-    else if (parsed['error'] && typeof parsed['error'] === 'object') {
-      const nested = (parsed['error'] as Record<string, unknown>)['message'];
-      if (typeof nested === 'string') detail = nested;
+    const parsed: unknown = JSON.parse(body);
+    if (isRecord(parsed)) {
+      if (typeof parsed['message'] === 'string') detail = parsed['message'];
+      else if (typeof parsed['error'] === 'string') detail = parsed['error'];
+      else if (isRecord(parsed['error']) && typeof parsed['error']['message'] === 'string') {
+        detail = parsed['error']['message'];
+      }
     }
   } catch {
     // Leave raw slice.
@@ -183,8 +185,13 @@ export async function streamCopilotReply(input: Readonly<{
         response,
         data => {
           if (data === '[DONE]') return { content: '', done: true };
-          const parsed = JSON.parse(data) as { choices?: Array<{ delta?: { content?: string } }> };
-          return { content: parsed.choices?.[0]?.delta?.content ?? '', done: false };
+          const parsed: unknown = JSON.parse(data);
+          if (!isRecord(parsed)) return { content: '', done: false };
+          const choices = parsed['choices'];
+          const first = Array.isArray(choices) ? choices[0] : undefined;
+          const delta = isRecord(first) ? first['delta'] : undefined;
+          const content = isRecord(delta) && typeof delta['content'] === 'string' ? delta['content'] : '';
+          return { content, done: false };
         },
         input.onDelta,
       );
@@ -218,10 +225,13 @@ export async function streamCopilotReply(input: Readonly<{
       response,
       data => {
         if (data === '[DONE]') return { content: '', done: true };
-        const parsed = JSON.parse(data) as { type?: string; delta?: { text?: string } };
-        if (parsed.type === 'message_stop') return { content: '', done: true };
+        const parsed: unknown = JSON.parse(data);
+        if (!isRecord(parsed)) return { content: '', done: false };
+        if (parsed['type'] === 'message_stop') return { content: '', done: true };
+        const delta = parsed['delta'];
+        const text = isRecord(delta) && typeof delta['text'] === 'string' ? delta['text'] : '';
         return {
-          content: parsed.type === 'content_block_delta' ? (parsed.delta?.text ?? '') : '',
+          content: parsed['type'] === 'content_block_delta' ? text : '',
           done: false,
         };
       },

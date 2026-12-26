@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { isRecord } from '@xln/core/support/boundary-guards';
 
 export type CopilotMode = 'closed' | 'docked' | 'full';
 
@@ -57,14 +58,30 @@ export const MAX_DOCK_WIDTH = 560;
 export const clampDockWidth = (width: number): number =>
   Math.min(MAX_DOCK_WIDTH, Math.max(MIN_DOCK_WIDTH, Math.round(width)));
 
-const readJson = <T>(key: string, fallback: T): T => {
-  if (typeof window === 'undefined') return fallback;
+const readJsonUnknown = (key: string): unknown => {
+  if (typeof window === 'undefined') return undefined;
   try {
     const raw = window.localStorage.getItem(key);
-    return raw ? JSON.parse(raw) as T : fallback;
+    return raw ? JSON.parse(raw) : undefined;
   } catch {
-    return fallback;
+    return undefined;
   }
+};
+
+const readProvider = (): CopilotProviderConfig => {
+  const raw = readJsonUnknown(PROVIDER_KEY);
+  if (!isRecord(raw)) return { kind: 'xln-default' };
+  const kind = raw['kind'];
+  const baseUrl = raw['baseUrl'];
+  const defaultModel = raw['defaultModel'];
+  if (
+    (kind === 'openai-compatible' || kind === 'anthropic-compatible') &&
+    typeof baseUrl === 'string' &&
+    typeof defaultModel === 'string'
+  ) {
+    return { kind, baseUrl, defaultModel };
+  }
+  return { kind: 'xln-default' };
 };
 
 const writeStorage = (key: string, value: string): void => {
@@ -106,9 +123,26 @@ const makeThread = (title = 'New conversation'): CopilotThread => ({
   messages: [],
 });
 
+const isCopilotMessage = (value: unknown): value is CopilotMessage =>
+  isRecord(value) &&
+  typeof value['id'] === 'string' &&
+  (value['role'] === 'user' || value['role'] === 'assistant') &&
+  typeof value['content'] === 'string' &&
+  typeof value['createdAt'] === 'number';
+
+const isCopilotThread = (value: unknown): value is CopilotThread =>
+  isRecord(value) &&
+  typeof value['id'] === 'string' &&
+  typeof value['title'] === 'string' &&
+  typeof value['updatedAt'] === 'number' &&
+  Array.isArray(value['messages']) &&
+  value['messages'].every(isCopilotMessage);
+
 const initialThreads = (): CopilotThread[] => {
-  const saved = readJson<CopilotThread[]>(THREADS_KEY, []);
-  return Array.isArray(saved) && saved.length > 0 ? saved.slice(0, 30) : [makeThread()];
+  const saved = readJsonUnknown(THREADS_KEY);
+  if (!Array.isArray(saved)) return [makeThread()];
+  const valid = saved.filter(isCopilotThread);
+  return valid.length > 0 ? valid.slice(0, 30) : [makeThread()];
 };
 
 const persistThreads = (threads: readonly CopilotThread[]): void => {
@@ -175,7 +209,7 @@ export const useCopilotStore = create<CopilotStore>((set, get) => ({
   dockWidth: readWidth(),
   returnTo: '/',
   shareContext: true,
-  provider: readJson<CopilotProviderConfig>(PROVIDER_KEY, { kind: 'xln-default' }),
+  provider: readProvider(),
   model: '',
   threads: bootThreads,
   activeThreadId: initialBootThread.id,
