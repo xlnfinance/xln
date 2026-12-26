@@ -23,7 +23,7 @@ const FLIGHT_RECORDER_MAX_ENTRIES = 32;
 const FLIGHT_RECORDER_RATE_LIMIT_MS = 60_000;
 const FLIGHT_RECORDER_CAPSULE_VERSION = 1;
 
-export type FlightRecorderWalRef = Readonly<{
+type FlightRecorderWalRef = Readonly<{
   walHeight: number;
   entityId: string;
 }>;
