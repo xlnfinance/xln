@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { AbiCoder, keccak256 } from 'ethers';
 
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../../account/crypto';
-import { encodeInt512 } from '../../../jurisdiction/adapter/encoding/int512';
+import { encodeInt512 } from '../../../protocol/crypto/abi-money';
 import { PROOF_BODY_ABI } from '../../../protocol/dispute/proof-body';
 import { generateLazyEntityId } from '../../../entity/factory';
 import type { EntityReplica, EntityState } from '../../../entity/types';

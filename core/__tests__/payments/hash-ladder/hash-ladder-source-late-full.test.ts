@@ -7,6 +7,7 @@ import {
   buildPreparedCrossJurisdictionRoute,
   deriveCrossJurisdictionPrivateSeed,
 } from '../../../extensions/cross-j';
+import { crossJPullWindowEnd } from '../../../extensions/cross-j/deadlines';
 import { createEmptyEnv } from '../../../runtime';
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
 import {
@@ -24,7 +25,8 @@ const sourceJ = makeJurisdiction('source', 1, '11', '12');
 const targetJ = makeJurisdiction('target', 2, '21', '22');
 const signerOf = (slot: string) => deriveSignerAddressSync(SEED, slot);
 
-const setupSourceParty = (windowEnd: number) => {
+const setupSourceParty = (disputeStartTimestamp: number) => {
+  const windowEnd = crossJPullWindowEnd(true, disputeStartTimestamp);
   const env = createEmptyEnv(SEED);
   env.quietRuntimeLogs = true;
   env.state.timestamp = 1_000;
@@ -48,12 +50,14 @@ const setupSourceParty = (windowEnd: number) => {
   const state = makeState(entity('01'), userSigner, sourceJ, entity('02'));
   const account = state.accounts.get(entity('02'))!;
   // Active Source dispute whose Pull reveal window closes at `windowEnd`.
-  account.state.proofHeader.disputeState = {
-    ...account.state.proofHeader.disputeState,
-    disputeStartTimestamp: windowEnd - 100,
-    leftResponseSeconds: 100,
-    rightResponseSeconds: 100,
+  account.state.activeDispute = {
+    disputeStartTimestamp,
+    disputeTimeout: disputeStartTimestamp + 200,
     disputeStartedByLeft: false,
+    disputeInitialProposerIsLeft: false,
+    disputeNonce: 1n,
+    disputeInitialProofbodyHash: secret('aa'),
+    disputeHash: secret('bb'),
   };
   state.crossJurisdictionSwaps!.set(route.orderId, route);
   const reveal = (fillRatio: number) =>
@@ -71,12 +75,11 @@ const setupSourceParty = (windowEnd: number) => {
       transactionHash: secret('ef'),
     }, env);
   };
-  return { route, state, observeAt };
+  return { route, state, windowEnd, observeAt };
 };
 
 test('late 0xFFFF full reveal never voids an earlier timely partial reveal on Source', async () => {
-  const windowEnd = 2_000;
-  const { route, state, observeAt } = setupSourceParty(windowEnd);
+  const { route, state, windowEnd, observeAt } = setupSourceParty(2_000);
   const timely = await observeAt(state, 0x0123, windowEnd);
   expect(timely.newState.crossJurisdictionSwaps!.get(route.orderId)!.sourceRegistryFillRatio).toBe(0x0123);
 
@@ -86,8 +89,7 @@ test('late 0xFFFF full reveal never voids an earlier timely partial reveal on So
 });
 
 test('late equal/lower partial is ignored while late strictly higher partial voids Source reveal', async () => {
-  const windowEnd = 2_000;
-  const { route, state, observeAt } = setupSourceParty(windowEnd);
+  const { route, state, windowEnd, observeAt } = setupSourceParty(2_000);
   const timely = await observeAt(state, 0x0123, windowEnd);
   expect(timely.newState.crossJurisdictionSwaps!.get(route.orderId)!.sourceRegistryFillRatio).toBe(0x0123);
 
