@@ -5,7 +5,7 @@ const language = document.querySelector('#language');
 let current = 'en';
 const translate = (key) => locales[current][key] ?? locales.en[key];
 const i18nNodes = Array.from(document.querySelectorAll('[data-i18n]'));
-const originalEnglishHtml = new WeakMap(i18nNodes.map((node) => [node, node.innerHTML]));
+const originalEnglishHtml = new Map(i18nNodes.map((node) => [node, node.innerHTML]));
 function setLanguage(value) {
   current = resolveLanguage(value);
   document.documentElement.lang = current;
