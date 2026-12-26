@@ -127,20 +127,12 @@ const orderNotice = ({ name, data }: CommandOutcomeEvent, money: Money): Outcome
 
 const crossNotice = ({ data }: CommandOutcomeEvent, money: Money): OutcomeNotice => {
   const paid = data['leg'] === 'source';
-  const hasBothLegs =
-    data['sourceTokenId'] !== undefined &&
-    data['sourceAmount'] !== undefined &&
-    data['targetTokenId'] !== undefined &&
-    data['targetAmount'] !== undefined &&
-    !isZero(data['sourceAmount']) &&
-    !isZero(data['targetAmount']);
+  // Only format this Jurisdiction's own leg: remote tokenIds use a separate Depository catalog.
   const text = isZero(data['targetAmount'])
     ? 'Order across Jurisdictions closed without a trade. The money in it is free again.'
-    : hasBothLegs
-      ? `Swapped ${money(data['sourceTokenId'], data['sourceAmount'])} for ${money(data['targetTokenId'], data['targetAmount'])} across Jurisdictions.`
-      : paid
-        ? `Swap across Jurisdictions finished. You paid ${money(data['sourceTokenId'], data['sourceAmount'])} here. What you bought is in your Account on the other Jurisdiction.`
-        : `Swap across Jurisdictions finished. You received ${money(data['targetTokenId'], data['targetAmount'])} here.`;
+    : paid
+      ? `Swap across Jurisdictions finished. You paid ${money(data['sourceTokenId'], data['sourceAmount'])} here. What you bought is in your Account on the other Jurisdiction.`
+      : `Swap across Jurisdictions finished. You received ${money(data['targetTokenId'], data['targetAmount'])} here.`;
   return { key: orderNoticeKey(data['orderId']), kind: 'info', text };
 };
 

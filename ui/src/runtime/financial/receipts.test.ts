@@ -175,7 +175,7 @@ test('every confirmed command ends in one plain notice', () => {
   });
 
   const cross = { orderId: 'x1', sourceTokenId: 1, sourceAmount: 60n, targetTokenId: 2, targetAmount: 30n };
-  expect(notice('CrossSwapClosed', { ...cross, leg: 'target' })?.text).toBe('Swap across networks finished. You received 30 T2 here.');
+  expect(notice('CrossSwapClosed', { ...cross, leg: 'target' })?.text).toBe('Swap across Jurisdictions finished. You received 30 T2 here.');
   expect(notice('CrossSwapClosed', { ...cross, leg: 'source', sourceAmount: 0n, targetAmount: 0n })?.text)
-    .toBe('Order across networks closed without a trade. The money in it is free again.');
+    .toBe('Order across Jurisdictions closed without a trade. The money in it is free again.');
 });
