@@ -645,6 +645,9 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     if (params.amount == 0) revert E1();
     _requireGovOutflowAllowed(entity, params.tokenId, params.receivingEntity);
     _enforceDebts(entity, params.tokenId, DEBT_ENFORCEMENT_CHUNK);
+    // Estate-wide insolvency freeze: once any finalized debt remains unpaid,
+    // no unrelated token reserve may leave voluntarily ahead of depositors.
+    if (activeDebts[entity] > 0) revert E3();
 
     TokenMetadata storage meta = _tokens[params.tokenId];
     // Withdrawals execute in the final batch loop, so no later step can repay
@@ -664,6 +667,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     if (params.receivingEntity == bytes32(0)) revert E7();
     _requireGovOutflowAllowed(entity, params.tokenId, bytes32(0));
     _enforceDebts(entity, params.tokenId, DEBT_ENFORCEMENT_CHUNK);
+    if (activeDebts[entity] > 0) revert E3();
     _requireSpendable(entity, params.tokenId, params.amount);
     _decreaseReserve(entity, params.tokenId, params.amount);
     _increaseReserve(params.receivingEntity, params.tokenId, params.amount);

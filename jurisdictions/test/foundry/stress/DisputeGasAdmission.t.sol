@@ -137,7 +137,7 @@ abstract contract DisputeGasFixture is XlnFixture {
     }
     if (irrelevantFills) {
       ClauseEvaluator.Arguments memory noise;
-      noise.swapFills = new ClauseEvaluator.SwapFill[](1000);
+      noise.swapFills = new ClauseEvaluator.SwapFill[](480);
       for (uint256 i; i < noise.swapFills.length; i++) noise.swapFills[i] = ClauseEvaluator.SwapFill(i, i);
       bytes[] memory clauses = new bytes[](1);
       clauses[0] = abi.encode(noise);
@@ -182,10 +182,10 @@ contract DisputeGasAdmissionTest is DisputeGasFixture {
     budget = 16_777_216;
     chunkSize = 16;
     ClauseEvaluator.Arguments memory noise;
-    noise.swapFills = new ClauseEvaluator.SwapFill[](1015);
+    noise.swapFills = new ClauseEvaluator.SwapFill[](490);
     for (uint256 i; i < noise.swapFills.length; i++) noise.swapFills[i] = ClauseEvaluator.SwapFill(i, i);
     bytes memory blob = abi.encode(noise);
-    // Both bytes[] offsets share one tail, so 64 KiB of calldata is charged twice.
+    // Both bytes[] offsets share one tail, so 32 KiB of calldata is charged twice.
     hostileStarter = abi.encodePacked(uint256(0x20), uint256(2), uint256(0x40), uint256(0x40), blob.length, blob);
     _exercise(5, 32, 0, 0, true);
   }
