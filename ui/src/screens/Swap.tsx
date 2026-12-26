@@ -117,6 +117,7 @@ export function Swap() {
   const placing = useRef(false);
   // The hub's book stays open, as in the SvelteKit panel; a level fills the ticket.
   const [showBook, setShowBook] = useState(false);
+  const [orderbookScope, setOrderbookScope] = useState<'aggregated' | 'selected'>('aggregated');
   const [cancelingId, setCancelingId] = useState<string | null>(null);
 
   // Cross-network: our entity on the other network and a hub that lives there.
@@ -219,7 +220,11 @@ export function Swap() {
       };
   const bookHubId = crossMarket?.hubId ?? hub?.counterpartyId ?? '';
   const bookRelayUrl = gossipProfile(bookHubId)?.relays[0] ?? '';
-  const bookHubLabel = wallet.names.get(bookHubId) || bookHubId.slice(0, 10);
+  const canMergeHubs = mode === 'same' && hubs.length > 1;
+  const effectiveBookScope = canMergeHubs ? orderbookScope : 'selected';
+  const bookHubLabel = effectiveBookScope === 'aggregated'
+    ? 'All hubs'
+    : (wallet.names.get(bookHubId) || bookHubId.slice(0, 10));
   const crossLabel = crossMarket
     ? crossMarket.sourceIsBase
       ? `${giveMeta.symbol} (${wallet.jurisdiction}) - ${wantMeta.symbol} (${targetEntity?.jurisdiction?.name})`
@@ -233,10 +238,27 @@ export function Swap() {
     summaries: wallet.summaries,
     baseDecimals: bookMetadata.base.decimals,
     relayUrl: bookRelayUrl,
+    ...(effectiveBookScope === 'aggregated' ? { mergeHubs: true } : {}),
     ...(crossMarket ? { crossMarket } : sourceStack ? { expectedJurisdictionRef: sourceStack } : {}),
   });
   const pickPrice = (priceTicks: bigint): void => {
     if (assetsReady && (mode === 'same' || crossMarket)) setLimitText(amountInputText(priceTicks, PRICE_DECIMALS));
+  };
+  const pickLevel = (level: { priceTicks: bigint; sourceHubEntityIds: readonly string[] }): void => {
+    if (!assetsReady || (mode !== 'same' && !crossMarket)) return;
+    if (effectiveBookScope === 'aggregated' && level.sourceHubEntityIds.length > 0) {
+      const matched = hubs.find(account => level.sourceHubEntityIds.includes(normalizeId(account.counterpartyId)));
+      if (!matched) {
+        const hint = level.sourceHubEntityIds[0]?.slice(0, 10) ?? 'that hub';
+        toast(`Open an account with ${hint} to trade at this price.`, 'danger');
+        return;
+      }
+      if (hub && matched.counterpartyId !== hub.counterpartyId) {
+        setHubId(matched.counterpartyId);
+        toast(`Switched to ${wallet.names.get(matched.counterpartyId) || matched.counterpartyId.slice(0, 10)} for this price.`);
+      }
+    }
+    pickPrice(level.priceTicks);
   };
 
   // A level picked on the Desk arrives as query parameters, because the Desk
@@ -1076,9 +1098,21 @@ export function Swap() {
             <section>
               <div className="sect">
                 <h3>Order book</h3>
-                <button type="button" className="btn" onClick={() => setShowBook(value => !value)} data-testid="swap-toggle-book">
-                  {showBook ? 'Hide order book' : 'Show order book'}
-                </button>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  {canMergeHubs && showBook ? (
+                    <button
+                      type="button"
+                      className="btn quiet"
+                      onClick={() => setOrderbookScope(value => value === 'aggregated' ? 'selected' : 'aggregated')}
+                      data-testid="swap-book-scope"
+                    >
+                      {effectiveBookScope === 'aggregated' ? 'All hubs' : 'Selected'}
+                    </button>
+                  ) : null}
+                  <button type="button" className="btn" onClick={() => setShowBook(value => !value)} data-testid="swap-toggle-book">
+                    {showBook ? 'Hide order book' : 'Show order book'}
+                  </button>
+                </div>
               </div>
               {showBook ? (
                 <div className="card"><Orderbook
@@ -1088,7 +1122,7 @@ export function Swap() {
                   hubId={bookHubId}
                   relayUrl={bookRelayUrl}
                   {...(crossLabel ? { marketLabel: crossLabel } : {})}
-                  onPick={level => pickPrice(level.priceTicks)}
+                  onPick={pickLevel}
                 /></div>
               ) : null}
             </section>

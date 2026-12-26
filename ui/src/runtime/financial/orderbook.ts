@@ -30,6 +30,8 @@ export type BookLevel = {
   own: boolean;
   /** Proven maker identities; absent ownership never establishes external liquidity. */
   ownerIds: readonly string[];
+  /** Proven Hub entity IDs quoting this level (single hub or merged relay book). */
+  sourceHubEntityIds: readonly string[];
 };
 
 export type BookView = {
@@ -54,8 +56,14 @@ export { quoteAtBestLevel, smallestGiveAtPrice, swapMinimumError, swapPriceBandE
 
 type HostedBookLevels = RuntimeAdapterPortableBookPage['items'][number]['book']['bidLevels'];
 
-function hostedLevels(levels: HostedBookLevels, ownEntityId: string, lotScale: bigint): BookLevel[] {
+function hostedLevels(
+  levels: HostedBookLevels,
+  ownEntityId: string,
+  lotScale: bigint,
+  hubId: string,
+): BookLevel[] {
   const own = normalizeId(ownEntityId);
+  const sourceHubEntityIds = hubId ? [hubId] : [];
   let running = 0n;
   return levels.map(level => {
     const size = level.qtyLots * lotScale;
@@ -66,6 +74,7 @@ function hostedLevels(levels: HostedBookLevels, ownEntityId: string, lotScale: b
       total: running,
       orders: level.orderCount,
       ownerIds: level.ownerIds,
+      sourceHubEntityIds,
       own: level.ownerIds.some(id => normalizeId(id) === own),
     };
   });
@@ -81,6 +90,7 @@ function relayLevels(levels: MarketSideLevel[], ownEntityId: string, lotScale: b
     total: BigInt(level.total) * lotScale,
     orders: Number(level.orderCount ?? 1),
     ownerIds: level.ownerIds ?? [],
+    sourceHubEntityIds: (level.sourceHubEntityIds ?? []).map(normalizeId).filter(Boolean),
     own: (level.ownerIds ?? []).some(id => normalizeId(id) === own),
   }));
 }
@@ -363,8 +373,8 @@ export function useOrderbook(input: {
       };
     }
     const book = hosted.data?.items.find(item => item.pairId === pair.pairId)?.book;
-    const bids = book ? hostedLevels(book.bidLevels, input.ownEntityId, lotScale) : [];
-    const asks = book ? hostedLevels(book.askLevels, input.ownEntityId, lotScale) : [];
+    const bids = book ? hostedLevels(book.bidLevels, input.ownEntityId, lotScale, hubId) : [];
+    const asks = book ? hostedLevels(book.askLevels, input.ownEntityId, lotScale, hubId) : [];
     const bestBid = bids[0]?.priceTicks ?? null;
     const bestAsk = asks[0]?.priceTicks ?? null;
     return {
@@ -390,6 +400,7 @@ export function useOrderbook(input: {
     policy.data,
     pair,
     input.ownEntityId,
+    hubId,
     lotScale,
     height,
   ]);

@@ -286,6 +286,11 @@ Every state machine layer exposes the exact same five-part naming and structural
 - UI adheres to the 10 mathematical layout/geometry rules in [`docs/design-guidelines.md`](design-guidelines.md) (concentric corner radii, 4-module QR quiet zone, 3-column alignment, monotone chart clamping, base-centered 3D orbit pivot, safe framing above drawers/scrubbers).
 - Route transitions record microsecond-precision first-paint latencies in `window.__xlnPerf` (`ui/src/runtime/perf-bench.ts`); any screen exceeding `1,000 ms` emits a `perf_investigate` diagnostic.
 
+### `INV-UI-06` · Dumb-Pipe Browser & Location-Transparent `RuntimeAdapter` `[PARTIAL]`
+- The browser/UI is strictly a dumb pipe: it ONLY queues signed commands/transactions into a Runtime through `RuntimeAdapter` and renders committed Runtime projections received via `RuntimeAdapter`.
+- The UI MUST remain agnostic to whether the Runtime runs locally embedded in-browser (`EmbeddedRuntimeAdapter`), as a local daemon (`localhost`), or on a remote server (`RemoteRuntimeAdapter`).
+- Direct reads or mutations on `getEmbeddedEnv()` are forbidden in new UI code and tracked for full removal once corresponding `RuntimeAdapter` reads/commands exist.
+
 ---
 
 ## 10. Executable Verification Matrix

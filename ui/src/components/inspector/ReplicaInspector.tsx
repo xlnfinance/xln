@@ -152,7 +152,7 @@ export function ReplicaInspector() {
               </div>
             ) : null}
           </>
-        ) : <p className="note">No network is loaded.</p>}
+        ) : <p className="note">No Jurisdiction is loaded.</p>}
       </div>
 
       <div className="card" data-testid="inspector-solvency">
@@ -160,7 +160,9 @@ export function ReplicaInspector() {
         {solvencyRows.map(row => (
           <div key={row.key} className="kv">
             <span className="k mono">{row.key}</span>
-            <span className="v mono">in reserves {row.reserves.toString()} · as collateral {row.collateral.toString()}</span>
+            <span className="v mono">
+              total {row.delta.toString()} · reserves {row.reserves.toString()} · collateral {row.collateral.toString()}
+            </span>
           </div>
         ))}
         {solvencyRows.length === 0 ? <p className="note">No balances yet.</p> : null}

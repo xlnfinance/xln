@@ -33,6 +33,7 @@ function Row({
     >
       <span className="bk-price num">
         {formatPrice(level.priceTicks)}
+        {level.own ? <span className="faint"> · you</span> : null}
       </span>
       <span className="bk-size num">{formatMoney(level.size, baseMeta.decimals, 4)}</span>
       <span className="bk-bar" aria-hidden>
