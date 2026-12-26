@@ -98,14 +98,20 @@ contract BatchBoundsTest is XlnFixture {
   }
 
   function test_reserveToCollateralPairCapRejectsSixtyFive() public {
+    // Owner ruling: no hardcoded 64 per-op R2C cap; 65 pairs execute cleanly when funded.
+    dep.mintToReserve(entity[0], T, 65);
     Batch memory b = XlnHanko.emptyBatch();
     b.reserveToCollateral = new ReserveToCollateral[](1);
     EntityAmount[] memory pairs = new EntityAmount[](65);
-    for (uint256 i = 0; i < 65; i++) pairs[i] = EntityAmount({ entity: entity[1], amount: 1 });
+    for (uint256 i = 0; i < 65; i++) {
+      pairs[i] = EntityAmount({ entity: keccak256(abi.encodePacked("cp65", i)), amount: 1 });
+    }
     b.reserveToCollateral[0] = ReserveToCollateral({
       tokenId: T, receivingEntity: entity[0], pairs: pairs
     });
-    _expectBoundsRevert(0, b);
+    (bool ok, uint256 gasUsed, ) = _rawSubmit(0, b);
+    assertTrue(ok, "65 R2C pairs must be accepted under dynamic gas-limit cap");
+    assertLt(gasUsed, LIVENESS_BUDGET, "65 R2C pairs stay well under 15M liveness budget");
   }
 
   // ─────────── gas caps ───────────

@@ -51,7 +51,7 @@ export function CopilotWorkspace({ variant }: { variant: 'full' | 'docked' }) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   const thread = useMemo(
-    () => threads.find(t => t.id === activeThreadId) ?? threads[0]!,
+    () => threads.find(t => t.id === activeThreadId) ?? threads[0] ?? null,
     [threads, activeThreadId],
   );
 
@@ -86,7 +86,7 @@ export function CopilotWorkspace({ variant }: { variant: 'full' | 'docked' }) {
   useEffect(() => {
     const el = scrollRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [thread.messages.length, streaming]);
+  }, [thread?.messages.length, streaming]);
 
   const stop = (): void => {
     abortRef.current?.abort();
@@ -96,7 +96,7 @@ export function CopilotWorkspace({ variant }: { variant: 'full' | 'docked' }) {
 
   const send = async (textOverride?: string): Promise<void> => {
     const text = (textOverride ?? draft).trim();
-    if (!text || streaming) return;
+    if (!thread || !text || streaming) return;
     setDraft('');
 
     let contextJson = '';
@@ -157,6 +157,8 @@ export function CopilotWorkspace({ variant }: { variant: 'full' | 'docked' }) {
     setMode('full');
     navigate('/copilot');
   };
+
+  if (!thread) return null;
 
   return (
     <div className="copilot-shell" data-testid={`copilot-workspace-${variant}`}>

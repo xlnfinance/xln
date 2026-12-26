@@ -78,8 +78,8 @@ export type RuntimeMachineGraphWrite = Readonly<{
   commitCache?: () => void;
 }>;
 
-// WeakMap lets closed WAL DB handles be garbage-collected automatically (A06-04).
-const lastWrittenMachineGraph = new WeakMap<
+// Explicit cleanup on WAL DB close via clearRuntimeMachineGraphCache (A06-04).
+const lastWrittenMachineGraph = new Map<
   RuntimeDbLike,
   Readonly<{ rootHash: string; rowsByKey: Map<string, Buffer> }>
 >();

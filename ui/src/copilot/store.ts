@@ -166,7 +166,9 @@ export type CopilotStore = {
   updateMessage: (threadId: string, messageId: string, patch: Partial<Pick<CopilotMessage, 'content' | 'error'>>) => void;
 };
 
-const bootThreads = initialThreads();
+const rawBootThreads = initialThreads();
+const initialBootThread = rawBootThreads[0] ?? makeThread();
+const bootThreads = rawBootThreads.length > 0 ? rawBootThreads : [initialBootThread];
 
 export const useCopilotStore = create<CopilotStore>((set, get) => ({
   mode: readMode(),
@@ -176,7 +178,7 @@ export const useCopilotStore = create<CopilotStore>((set, get) => ({
   provider: readJson<CopilotProviderConfig>(PROVIDER_KEY, { kind: 'xln-default' }),
   model: '',
   threads: bootThreads,
-  activeThreadId: bootThreads[0]!.id,
+  activeThreadId: initialBootThread.id,
   streaming: false,
   activeSpotlight: null,
   activeWalkthrough: null,
@@ -217,7 +219,11 @@ export const useCopilotStore = create<CopilotStore>((set, get) => ({
       set({ activeWalkthrough: null, activeSpotlight: null });
       return;
     }
-    const step = current.steps[nextIndex]!;
+    const step = current.steps[nextIndex];
+    if (!step) {
+      set({ activeWalkthrough: null, activeSpotlight: null });
+      return;
+    }
     set({
       activeWalkthrough: { ...current, index: nextIndex },
       activeSpotlight: {
@@ -240,11 +246,12 @@ export const useCopilotStore = create<CopilotStore>((set, get) => ({
   selectThread: activeThreadId => set({ activeThreadId }),
   deleteThread: id => {
     const remaining = get().threads.filter(thread => thread.id !== id);
-    const threads = remaining.length > 0 ? remaining : [makeThread()];
+    const fallback = remaining[0] ?? makeThread();
+    const threads = remaining.length > 0 ? remaining : [fallback];
     persistThreads(threads);
     set(state => ({
       threads,
-      activeThreadId: state.activeThreadId === id ? threads[0]!.id : state.activeThreadId,
+      activeThreadId: state.activeThreadId === id ? fallback.id : state.activeThreadId,
     }));
   },
   appendMessage: (threadId, draft) => {

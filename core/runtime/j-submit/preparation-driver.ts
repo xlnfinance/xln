@@ -17,7 +17,7 @@ import { validatePreparedJBatch } from './prepared-transaction';
 type Batch = Extract<JTx, { type: 'batch' }>;
 type PreparationTaskOwner = { jurisdictionName: string; adapter: JAdapter };
 
-const preparationTaskOwners = new WeakMap<
+const preparationTaskOwners = new Map<
   Map<string, Promise<void>>,
   Map<string, PreparationTaskOwner>
 >();
@@ -124,6 +124,7 @@ export const beginJPreparation = async (
   }).finally(() => {
     tasks.delete(attempt.attemptId);
     owners.delete(attempt.attemptId);
+    if (owners.size === 0) preparationTaskOwners.delete(tasks);
   });
   tasks.set(attempt.attemptId, task);
   owners.set(attempt.attemptId, { jurisdictionName: normalizeSubmitId(jurisdictionName), adapter });
