@@ -148,7 +148,7 @@ export const createRecoveryNetwork = async (
       failures.push(failure.error);
     },
   });
-  const server = bun.serve<{ type: 'direct-runtime' }>({
+  const server = bun.serve<{ type: 'direct-runtime'; clientIp?: string }>({
     hostname: '127.0.0.1',
     port: 0,
     fetch(request, bunServer) {
