@@ -5,11 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#050505" />
   <link rel="icon" href="./assets/favicon.svg" type="image/svg+xml" />
-  <meta name="description" content="Recreate your wallet on your own computer. Argon2id makes guessing expensive. Not weak passwords strong." />
+  <meta name="description" content="Your username, password and settings rebuild the same 24-word wallet. Argon2id makes every guess expensive. Weak passwords stay weak; random seeds stay stronger." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://brainvault.sh/" />
   <meta property="og:title" content="BrainVault — Your wallet, mined from memory." />
-  <meta property="og:description" content="Recreate your wallet on your own computer. Argon2id makes guessing expensive. Not weak passwords strong." />
+  <meta property="og:description" content="Your username, password and settings rebuild the same 24-word wallet. Argon2id makes every guess expensive. Weak passwords stay weak; random seeds stay stronger." />
   <meta property="og:image" content="https://brainvault.sh/assets/og-card.png" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
@@ -44,11 +44,11 @@
     <section class="hero wrap" id="top">
       <div class="hero-copy">
         <h1 data-i18n="hero">Your wallet.<br />From memory.</h1>
-        <p class="thesis" data-i18n="thesis">Recreate your wallet on your own computer.</p>
+        <p class="thesis" data-i18n="thesis">Your username, password and settings rebuild the same 24-word wallet.</p>
         <a class="text-link" href="#run" data-i18n="fundLink">Before funding ↓</a>
-        <p class="fineprint" data-i18n="fine">Strong secret. Exact settings.</p>
+        <p class="fineprint" data-i18n="fine">Runs locally. Saves no seed.</p>
       </div>
-      <div class="installer" aria-label="Download" data-i18n-label="download">
+      <div class="installer" role="group" aria-label="Download" data-i18n-label="download">
         <div class="install-tabs" role="tablist" aria-label="Download" data-i18n-label="download">
           <button type="button" role="tab" id="tab-bunx" aria-selected="true" aria-controls="install-bunx" data-install-tab="bunx">bunx</button>
           <button type="button" role="tab" id="tab-npm" aria-selected="false" aria-controls="install-npm" tabindex="-1" data-install-tab="npm">npm</button>
@@ -56,33 +56,33 @@
         </div>
         <div class="install-panel" id="install-bunx" role="tabpanel" aria-labelledby="tab-bunx" data-install-panel="bunx">
           <div class="install-command"><pre id="command-bunx">bunx brainvault</pre><button type="button" data-copy-target="#command-bunx" data-i18n="copy">Copy</button></div>
-          <small><span data-i18n="requires">Requires Bun.</span> <a href="https://bun.sh">bun.sh ↗</a></small>
+          <small><a href="https://bun.sh" data-i18n="requires">Requires Bun.</a></small>
         </div>
         <div class="install-panel" id="install-npm" role="tabpanel" aria-labelledby="tab-npm" data-install-panel="npm" hidden>
           <div class="install-command"><pre id="command-npm">npm install -g brainvault &amp;&amp;
 brainvault</pre><button type="button" data-copy-target="#command-npm" data-i18n="copy">Copy</button></div>
-          <small data-i18n="requires">Requires Bun.</small>
+          <small><a href="https://bun.sh" data-i18n="requires">Requires Bun.</a></small>
         </div>
         <div class="install-panel" id="install-tarball" role="tabpanel" aria-labelledby="tab-tarball" data-install-panel="tarball" hidden>
           <div class="install-command"><pre id="command-tarball">npm pack brainvault</pre><button type="button" data-copy-target="#command-tarball" data-i18n="copy">Copy</button></div>
-          <small><a href="#audit" data-i18n="auditFirst">Audit first ↓</a></small>
         </div>
+        <p class="install-note"><span data-i18n="tryFirst">Try a throwaway password. Real funds?</span> <a href="#audit" data-i18n="auditFirst">Audit first ↓</a></p>
       </div>
     </section>
 
     <section class="section wrap" id="how">
 
       <h2 data-i18n="how">Hard to guess.<br />Yours to recover.</h2>
-      <p class="section-copy" data-i18n="explain">Argon2id makes guessing expensive. Not weak passwords strong.</p>
-      <ol class="steps">
-        <li><span>01</span><h3 data-i18n="remember">Remember</h3><p data-i18n="inputs">Username. Password. Shard count. Multiplier.</p></li>
-        <li><span>02</span><h3 data-i18n="derive">Derive</h3><p data-i18n="wait">Wait on each recovery.</p></li>
-        <li><span>03</span><h3 data-i18n="recover">Recover</h3><p data-i18n="same">Same inputs. Same wallet.</p></li>
+      <p class="section-copy" data-i18n="explain">Argon2id makes every guess expensive. Weak passwords stay weak; random seeds stay stronger.</p>
+      <ol class="steps" role="list">
+        <li><h3 data-i18n="remember">Remember</h3><p data-i18n="inputs">Username. Password. Shard count. Multiplier.</p></li>
+        <li><h3 data-i18n="derive">Derive</h3><p data-i18n="wait">Wait on each recovery.</p></li>
+        <li><h3 data-i18n="recover">Recover</h3><p data-i18n="same">Same inputs. Same wallet.</p></li>
       </ol>
-      <details class="quiet-details"><summary data-i18n="watch">Watch</summary><div class="demo-frame"><video controls muted playsinline preload="none" poster="./assets/brainvault-terminal-demo-poster.png"><source src="./assets/brainvault-terminal-demo.mp4" type="video/mp4" /></video></div></details>
+      <details class="quiet-details"><summary data-i18n="watch">Watch demo</summary><div class="demo-frame"><video controls muted playsinline preload="none" width="1600" height="900" aria-label="Watch demo" data-i18n-label="watch" poster="./assets/brainvault-terminal-demo-poster.png"><source src="./assets/brainvault-terminal-demo.mp4" type="video/mp4" /></video></div></details>
       <details class="quiet-details"><summary data-i18n="technical">Under the hood</summary><dl>
         <div><dt data-i18n="input">Input</dt><dd data-i18n="normalization">Unicode NFKD, then exact UTF-8</dd></div>
-        <div><dt data-i18n="shard">Each shard</dt><dd>Argon2id v0x13 · 256 MiB · t=1 · p=1 · 32 bytes</dd></div>
+        <div><dt data-i18n="shard">Each shard</dt><dd>Argon2id v0x13, 256 MiB, t=1, p=1, 32 bytes</dd></div>
         <div><dt data-i18n="combination">Combination</dt><dd data-i18n="order">Strict numeric shard order · domain-separated BLAKE3</dd></div>
         <div><dt data-i18n="output">Output</dt><dd data-i18n="wallets">24-word (256-bit) wallet. Import with an empty BIP-39 passphrase.</dd></div>
       </dl></details>
@@ -90,7 +90,7 @@ brainvault</pre><button type="button" data-copy-target="#command-npm" data-i18n=
 
     <section class="section wrap run" id="run">
       <h2 data-i18n="safety">Recover first.<br />Fund second.</h2>
-      <ol class="safety"><li><span>01</span><p data-i18n="strong"><strong>Strong, unique password.</strong> Never reused.</p></li><li><span>02</span><p data-i18n="independent"><strong>Recover independently.</strong> Match the full first address.</p></li><li><span>03</span><p data-i18n="lost"><strong>Forgotten means lost.</strong> Back up if needed.</p></li></ol>
+      <ol class="safety" role="list"><li><p data-i18n="strong"><strong>Random, unique password.</strong> Let <code>--suggest-password</code> generate one.</p></li><li><p data-i18n="independent"><strong>Quit, restart, retype everything.</strong> Match the full first address.</p></li><li><p data-i18n="lost"><strong>Forget one input, lose everything.</strong> Copies can be stolen.</p></li></ol>
       <p class="plain-note" data-i18n="trusted">Trusted computer. No screen recording.</p>
       <details class="audit-box" id="audit"><summary id="audit-summary" data-i18n="audit">Audit</summary><div class="audit-body">
         <p data-i18n="auditText">Inspect code and dependencies. Build. Test. For script-free installation, use <code>--ignore-scripts</code>.</p>
