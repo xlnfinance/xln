@@ -313,24 +313,9 @@ library EntityRegistryOps {
     return (true, updatedSupport);
   }
 
-  /// @dev Verify sorted unique CONTROL shareholders reach >50% of circulating supply at `snapshotTs`.
-  ///      When `hubAttestations` is provided (<= 5 distinct hubs), attested Account collateral
-  ///      is summed on the EXACT SAME `snapshotTs` with ordered-pair deduplication (C(5,2)=10
-  ///      hub-hub pairs across both directions) and capped against `heldAtSnapshot - ownDep`.
-  function checkReserveControlMajority(
-    address[] storage shareDepositories,
-    mapping(bytes32 => mapping(address => uint256)) storage controlReserveTokenIds,
-    mapping(uint256 => Checkpoints.Trace208) storage controlTreasuryCheckpoints,
-    mapping(uint256 => mapping(address => Checkpoints.Trace208)) storage depositoryControlCheckpoints,
-    bytes32 targetEntityId,
-    bytes32[] memory shareholders,
-    HubVoteAttestation[] calldata hubAttestations,
-    uint48 snapshotTs
-  ) external view {
-    if (shareDepositories.length == 0) revert ShareDepositoryRequired();
+  function _validateShareholders(bytes32 targetEntityId, bytes32[] memory shareholders) private pure {
     if (shareholders.length == 0) revert MissingShareSupport();
     if (shareholders.length > MAX_SHARE_SUPPORTERS) revert TooManyShareSupporters();
-    uint256 controlTokenId = uint256(targetEntityId);
     bytes32 previousShareholder = bytes32(0);
     for (uint256 i = 0; i < shareholders.length; i++) {
       bytes32 shareholderEntityId = shareholders[i];
@@ -340,21 +325,30 @@ library EntityRegistryOps {
       if (shareholderEntityId < previousShareholder) revert ShareSupportersNotSorted();
       previousShareholder = shareholderEntityId;
     }
+  }
 
-    // Validate hub attestations structure (signatures already verified in EntityRegistry).
-    (bytes32[] memory hubIds, uint256[][] memory remainingAlloc) =
-      _validateHubAttestations(targetEntityId, shareholders, hubAttestations);
-
-    uint256 totalSupport = 0;
-    uint256 ownReserveAtSnapshot = 0;
+  /// @dev Tally direct reserve support and attested Account collateral across all
+  ///      registered depositories at `snapshotTs` (kept in its own stack frame).
+  function _tallyReserveControlSupport(
+    address[] storage shareDepositories,
+    mapping(bytes32 => mapping(address => uint256)) storage controlReserveTokenIds,
+    mapping(uint256 => mapping(address => Checkpoints.Trace208)) storage depositoryControlCheckpoints,
+    bytes32 targetEntityId,
+    bytes32[] memory shareholders,
+    bytes32[] memory hubIds,
+    uint256[][] memory remainingAlloc,
+    HubVoteAttestation[] calldata hubAttestations,
+    uint48 snapshotTs
+  ) private view returns (uint256 totalSupport, uint256 ownReserveAtSnapshot) {
     bool anyRegistered = false;
-    for (uint256 d = 0; d < shareDepositories.length; d++) {
+    uint256 depCount = shareDepositories.length;
+    for (uint256 d = 0; d < depCount; d++) {
       address depository = shareDepositories[d];
       uint256 internalTokenId = controlReserveTokenIds[targetEntityId][depository];
       if (internalTokenId == 0) continue;
       anyRegistered = true;
       if (!_depositoryIdle(depository)) continue;
-      uint256 heldAtSnapshot = depositoryControlCheckpoints[controlTokenId][depository].upperLookupRecent(snapshotTs);
+      uint256 heldAtSnapshot = depositoryControlCheckpoints[uint256(targetEntityId)][depository].upperLookupRecent(snapshotTs);
       if (heldAtSnapshot == 0) continue;
       (bool ownOk, uint256 ownDep) = _reserveAt(depository, targetEntityId, internalTokenId, snapshotTs);
       if (!ownOk) continue;
@@ -369,7 +363,6 @@ library EntityRegistryOps {
         depositorySupport += bal < room ? bal : room;
       }
       if (!readOk) continue;
-
       if (hubIds.length > 0 && depositorySupport < remainingHeld) {
         (readOk, depositorySupport) = _creditDepositoryCollateral(
           depository,
@@ -387,7 +380,39 @@ library EntityRegistryOps {
       totalSupport += depositorySupport;
     }
     if (!anyRegistered) revert ShareDepositoryRequired();
-    uint256 treasuryAtSnapshot = controlTreasuryCheckpoints[controlTokenId].upperLookupRecent(snapshotTs);
+  }
+
+  /// @dev Verify sorted unique CONTROL shareholders reach >50% of circulating supply at `snapshotTs`.
+  ///      When `hubAttestations` is provided (<= 5 distinct hubs), attested Account collateral
+  ///      is summed on the EXACT SAME `snapshotTs` with ordered-pair deduplication (C(5,2)=10
+  ///      hub-hub pairs across both directions) and capped against `heldAtSnapshot - ownDep`.
+  function checkReserveControlMajority(
+    address[] storage shareDepositories,
+    mapping(bytes32 => mapping(address => uint256)) storage controlReserveTokenIds,
+    mapping(uint256 => Checkpoints.Trace208) storage controlTreasuryCheckpoints,
+    mapping(uint256 => mapping(address => Checkpoints.Trace208)) storage depositoryControlCheckpoints,
+    bytes32 targetEntityId,
+    bytes32[] memory shareholders,
+    HubVoteAttestation[] calldata hubAttestations,
+    uint48 snapshotTs
+  ) external view {
+    if (shareDepositories.length == 0) revert ShareDepositoryRequired();
+    _validateShareholders(targetEntityId, shareholders);
+    // Validate hub attestations structure (signatures already verified in EntityRegistry).
+    (bytes32[] memory hubIds, uint256[][] memory remainingAlloc) =
+      _validateHubAttestations(targetEntityId, shareholders, hubAttestations);
+    (uint256 totalSupport, uint256 ownReserveAtSnapshot) = _tallyReserveControlSupport(
+      shareDepositories,
+      controlReserveTokenIds,
+      depositoryControlCheckpoints,
+      targetEntityId,
+      shareholders,
+      hubIds,
+      remainingAlloc,
+      hubAttestations,
+      snapshotTs
+    );
+    uint256 treasuryAtSnapshot = controlTreasuryCheckpoints[uint256(targetEntityId)].upperLookupRecent(snapshotTs);
     uint256 excluded = treasuryAtSnapshot + ownReserveAtSnapshot;
     uint256 circulating = _circulatingShares(TOTAL_CONTROL_SUPPLY, excluded);
     if (totalSupport == 0) revert ShareSupporterHasNoShares();
