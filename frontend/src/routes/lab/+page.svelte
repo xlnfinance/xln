@@ -60,7 +60,7 @@
     </div>
   </header>
 
-  <main class="lab-main">
+  <section class="lab-main">
     <h1>{lang === 'ru' ? 'Три пластины.' : 'Three plates.'}</h1>
     <p class="lab-lead">
       {lang === 'ru'
@@ -87,7 +87,7 @@
     <ul class="lab-list compact">
       {#each companions as c (c.href)}
         <li>
-          <a href={c.href}>
+          <a href={`${c.href}?lang=${lang}`}>
             <span class="lab-copy">
               <strong>{lang === 'ru' ? c.ruTitle : c.enTitle}</strong>
               <span>{lang === 'ru' ? c.ruSub : c.enSub}</span>
@@ -96,7 +96,7 @@
         </li>
       {/each}
     </ul>
-  </main>
+  </section>
 </div>
 
 <style>

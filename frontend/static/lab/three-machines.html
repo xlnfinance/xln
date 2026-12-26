@@ -40,6 +40,8 @@
       line-height: 24px;
       -webkit-font-smoothing: antialiased;
       text-rendering: optimizeLegibility;
+      max-width: 100%;
+      overflow-x: clip;
     }
 
     .sheet {
@@ -310,21 +312,24 @@
     /* Center XLN 8-module stack — NEVER moves */
     .xln-stack-box {
       border: 1.5px solid var(--ink);
-      height: 304px;
+      min-height: 304px;
+      height: auto;
       display: flex;
       flex-direction: column;
       background: var(--paper);
     }
 
     .xln-mod {
-      height: 38px;
-      padding: 0 16px;
+      min-height: 40px;
+      height: auto;
+      padding: 7px 14px;
+      gap: 8px;
       display: flex;
       align-items: center;
       justify-content: space-between;
       border-bottom: 1px solid var(--rule);
-      font-size: 16px;
-      line-height: 24px;
+      font-size: 15px;
+      line-height: 20px;
       color: var(--ink);
       cursor: default;
       transition: color var(--t1) var(--ease);
@@ -332,7 +337,7 @@
     .xln-mod:last-child { border-bottom: 0; }
     .xln-mod.dimmed { color: var(--ink-3); }
     .xln-mod.active { font-weight: 500; color: var(--ink); }
-    .xln-mod-note { font-size: 13px; color: var(--ink-3); font-weight: 400; }
+    .xln-mod-note { font-size: 12.5px; line-height: 16px; color: var(--ink-3); font-weight: 400; text-align: right; }
 
     /* Right column: 9 true L1 J-machines (zero rollups!) */
     .machine-list {
@@ -471,18 +476,26 @@
     }
 
     @media (max-width: 991px) {
-      .sheet { padding: 0 16px 24px; --stage-w: 640px; }
+      .sheet { padding: 0 16px 24px; --stage-w: 640px; overflow-x: clip; }
+      .stage, .axis-wrap { max-width: 100%; overflow-x: clip; }
       .plate-j-grid {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
         gap: 24px;
       }
+      .plate-j-grid > *, .plate-e-grid > * { min-width: 0; max-width: 100%; }
       .brace-col, .connector-col { display: none; }
-      .registry-list, .xln-stack-box, .machine-list { height: auto; }
+      .registry-list, .xln-stack-box, .machine-list { height: auto; min-height: 0; }
+      .country-name-input { width: min(232px, calc(100vw - 88px)); }
+      .registry-link { max-width: 185px; }
       .machine-list { border-left: 0; border-top: 1px solid var(--rule); padding-top: 8px; }
       .machine-row { border-left: 0; padding-left: 0; }
-      .plate-e-grid { grid-template-columns: 1fr; gap: 24px; }
-      .e-center { grid-template-columns: 1fr; height: auto; }
-      .layer-btn { font-size: 28px; line-height: 34px; }
+      .plate-e-grid { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+      .e-center { grid-template-columns: minmax(0, 1fr); height: auto; }
+      .e-center svg { max-width: 100%; height: auto; }
+      .layer-title { flex-wrap: wrap; gap: 12px 20px; }
+      .layer-btn { font-size: 26px; line-height: 32px; }
+      .xln-mod { flex-wrap: wrap; }
+      .xln-mod-note { text-align: left; }
     }
   </style>
 </head>
@@ -883,7 +896,10 @@
         rRow.append(rLogo, rLink);
         const rMeta = document.createElement('div');
         rMeta.className = 'sub-meta';
-        rMeta.textContent = `${m.st} · ${m.fin}`;
+        const stLabel = lang === 'ru'
+          ? (m.st === 'Live testnet' ? 'Активен в тестнете' : m.st === 'Native supported' ? 'Нативная поддержка' : m.st === 'Planned' ? 'В планах' : m.st)
+          : m.st;
+        rMeta.textContent = `${stLabel} · ${m.fin}`;
         rHead.append(rRow, rMeta);
 
         const mList = document.createElement('div');
@@ -917,7 +933,7 @@
 
         const axisWrap = document.createElement('div');
         axisWrap.className = 'axis-wrap';
-        const w = Math.max(320, Math.floor(stage.getBoundingClientRect().width || 1280));
+        const w = Math.max(300, Math.min(window.innerWidth - 32, Math.floor(stage.getBoundingClientRect().width || 1280)));
         axisWrap.appendChild(renderAxisJ(w));
         stage.appendChild(axisWrap);
 
@@ -1009,8 +1025,8 @@
         grid.append(left, center, right);
         stage.appendChild(grid);
 
-        const w = Math.max(320, Math.floor(stage.getBoundingClientRect().width || 1280));
-        const aSvg = el('svg', { width: w, height: 64, viewBox: `0 0 ${w} 64`, style: 'display:block;width:100%;margin-top:32px;font-family:var(--sans);' });
+        const w = Math.max(300, Math.min(window.innerWidth - 32, Math.floor(stage.getBoundingClientRect().width || 1280)));
+        const aSvg = el('svg', { width: w, height: 64, viewBox: `0 0 ${w} 64`, style: 'display:block;width:100%;max-width:100%;margin-top:32px;font-family:var(--sans);' });
         aSvg.appendChild(el('line', { x1: 40, y1: 12.5, x2: w - 40, y2: 12.5, stroke: '#151517', 'stroke-width': 2, 'shape-rendering': 'crispEdges' }));
         aSvg.appendChild(el('line', { x1: 40, y1: 36.5, x2: w - 40, y2: 36.5, stroke: '#d9d9dc', 'stroke-width': 1, 'shape-rendering': 'crispEdges' }));
         aSvg.appendChild(el('text', { x: 40, y: 58, fill: '#6b6b70', 'font-size': 13 }, t.eAxisL));
@@ -1035,8 +1051,8 @@
 
         stage.append(f, fc);
 
-        const w = Math.max(320, Math.floor(stage.getBoundingClientRect().width || 1280));
-        const svg = el('svg', { width: w, height: 340, viewBox: `0 0 ${w} 340`, style: 'display:block;width:100%;overflow:visible;font-family:var(--sans);touch-action:pan-y;' });
+        const w = Math.max(300, Math.min(window.innerWidth - 32, Math.floor(stage.getBoundingClientRect().width || 1280)));
+        const svg = el('svg', { width: w, height: 340, viewBox: `0 0 ${w} 340`, style: 'display:block;width:100%;max-width:100%;overflow:visible;font-family:var(--sans);touch-action:pan-y;' });
         const defs = el('defs');
         const pat = el('pattern', { id: 'a-credit', width: 4, height: 4, patternUnits: 'userSpaceOnUse' });
         pat.appendChild(el('path', { d: 'M0.5 0V4', stroke: '#5b4bb7', 'stroke-width': 1 }));

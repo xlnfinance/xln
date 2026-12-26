@@ -1265,7 +1265,8 @@
 
   @media (max-width: 700px) {
     .topbar { position: relative; }
-    .topbar-inner { padding: 8px 14px; gap: 8px; }
+    .topbar-inner { padding: 8px 14px; gap: 8px; flex-wrap: wrap; }
+    .preset-strip { flex-wrap: wrap; overflow-x: visible; border-radius: 14px; }
     .brand-sub { display: none; }
     .wrap { padding: 0 14px; }
     .upgrade-grid { grid-template-columns: 1fr; }
@@ -2411,8 +2412,9 @@
     }
   };
 
+  const urlLang = new URLSearchParams(window.location.search).get('lang');
   const state = {
-    lang: 'ru',
+    lang: urlLang === 'en' ? 'en' : 'ru',
     u1: false,
     u2: false,
     u3: false,

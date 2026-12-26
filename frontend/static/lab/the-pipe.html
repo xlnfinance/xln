@@ -351,11 +351,11 @@
         const isPhone = available < 620;
         if (isPhone) {
           return {
-            isPhone: true, w: available, h: 600,
-            boreX0: 24, boreX1: 72, pipeY0: 36, pipeY1: 484,
-            joints: [84, 196, 308, 420],
-            axisX0: 0, axisX1: available, axisY: 540,
-            rowX: 104,
+            isPhone: true, w: available, h: 660,
+            boreX0: 16, boreX1: 58, pipeY0: 36, pipeY1: 536,
+            joints: [92, 224, 356, 488],
+            axisX0: 0, axisX1: available, axisY: 598,
+            rowX: 84,
           };
         }
         const scale = available >= 1200 ? 1 : available / 1280;
@@ -516,21 +516,48 @@
             });
             layers.handle.appendChild(hit);
           } else {
-            // Mobile layout: crisp mark + row at x = 104
+            // Mobile layout: wrapped multi-line SVG labels so nothing clips past viewport edge
+            const wrapSvgLines = (text, maxChars) => {
+              const words = String(text).split(/\s+/);
+              const lines = [];
+              let cur = '';
+              for (const wd of words) {
+                if (cur && (cur.length + 1 + wd.length) > maxChars) {
+                  lines.push(cur);
+                  cur = wd;
+                } else {
+                  cur = cur ? `${cur} ${wd}` : wd;
+                }
+              }
+              if (cur) lines.push(cur);
+              return lines;
+            };
+            const maxW = Math.max(180, b.w - b.rowX - 8);
+            const titleChars = Math.max(16, Math.floor((maxW - 24) / 10.5));
+            const bodyChars = Math.max(20, Math.floor(maxW / 7.8));
             const markD = active ? 'M2 8.5L6.5 13L14 3.5' : 'M3 3L13 13M13 3L3 13';
-            const mg = el('g', { transform: `translate(${b.rowX}, ${jy - 24})` });
+            const mg = el('g', { transform: `translate(${b.rowX}, ${jy - 28})` });
             mg.appendChild(el('path', {
               d: markD, fill: 'none', stroke: active ? '#0c5c3e' : '#b4233b', 'stroke-width': 1.5,
             }));
             layers.ink.appendChild(mg);
-            layers.type.appendChild(el('text', {
-              x: b.rowX + 24, y: jy - 10, class: `row-name${active ? '' : ' muted'}`,
-            }, `${idx + 1}. ${j.name}`));
-            layers.type.appendChild(el('text', {
-              x: b.rowX, y: jy + 16, class: active ? 'row-copy' : 'leak-copy',
-            }, active ? j.row : j.leak));
+            const tEl = el('text', {
+              x: b.rowX + 24, y: jy - 14, class: `row-name${active ? '' : ' muted'}`,
+            });
+            wrapSvgLines(`${idx + 1}. ${j.name}`, titleChars).forEach((ln, li) => {
+              tEl.appendChild(el('tspan', { x: b.rowX + 24, dy: li === 0 ? 0 : 22 }, ln));
+            });
+            layers.type.appendChild(tEl);
+            const tLines = wrapSvgLines(`${idx + 1}. ${j.name}`, titleChars).length;
+            const cEl = el('text', {
+              x: b.rowX, y: jy - 14 + tLines * 22 + 2, class: active ? 'row-copy' : 'leak-copy',
+            });
+            wrapSvgLines(active ? j.row : j.leak, bodyChars).forEach((ln, li) => {
+              cEl.appendChild(el('tspan', { x: b.rowX, dy: li === 0 ? 0 : 18 }, ln));
+            });
+            layers.type.appendChild(cEl);
             const hit = el('rect', {
-              x: b.rowX - 4, y: jy - 36, width: b.w - b.rowX + 4, height: 76,
+              x: b.rowX - 4, y: jy - 40, width: b.w - b.rowX + 4, height: 106,
               class: 'row-hit', role: 'button', tabindex: 0, 'aria-pressed': String(active),
             });
             hit.addEventListener('click', () => toggleRing(idx));

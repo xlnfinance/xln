@@ -229,6 +229,10 @@
       }
     }
 
+    .inline-switch {
+      margin-inline-end: 0.35em;
+    }
+
     @media (max-width: 991px) {
       .sheet {
         padding: 0 16px 24px;
@@ -276,7 +280,7 @@
       <h1 id="plate-title">Что стоит за каждой сотней?</h1>
       <p class="subtitle" id="plate-subtitle">
         <span id="sub-prefix">Сравнение фонда</span>
-        <button type="button" class="inline-switch" id="fund-toggle" aria-label="Switch deposit insurance fund">АСВ</button><span id="sub-suffix">и залога на вашем личном счёте в XLN.</span>
+        <button type="button" class="inline-switch" id="fund-toggle" aria-label="Switch deposit insurance fund">АСВ</button> <span id="sub-suffix">и залога на вашем личном счёте в XLN.</span>
       </p>
     </section>
 
@@ -390,7 +394,7 @@
           markLabel: 'SVB, 9 марта 2023 · 24%',
           markShort: 'SVB 24%',
           sourceBacking: 'Фонд — не единственное обеспечение: за банком стоят его активы и государство.',
-          sourceXln: 'Пример: счёт $25 000 с $500 Unsecured. Unsecured можно потерять. Массовый выход делит пропускную способность юрисдикции.',
+          sourceXln: 'Пример: счёт $25 000 с $500 необеспеченного кредита (Unsecured). Этот остаток можно потерять. Массовый выход делит пропускную способность юрисдикции.',
         },
       };
 
@@ -456,12 +460,12 @@
         const available = Math.max(320, Math.floor(stage.getBoundingClientRect().width || 1280));
         const isPhone = available < 520;
         const w = available;
-        const h = isPhone ? 512 : 544;
+        const h = isPhone ? 536 : 568;
         const topY = isPhone ? 96 : 88;
         const barH = isPhone ? 64 : 80;
         const botNumY = isPhone ? 296 : 312;
         const botY = isPhone ? 328 : 344;
-        const axisY = isPhone ? 456 : 472;
+        const axisY = isPhone ? 478 : 496;
         const textX = isPhone ? 0 : 216;
         const topSentenceY = isPhone ? 80 : 48;
         const botSentenceY = isPhone ? 316 : 304;
@@ -548,7 +552,7 @@
         });
 
         const valueX = Math.max(24, Math.min(b.w - 24, lineX));
-        setAttrs(els.axisValue, { x: valueX, y: b.axisY - 16 });
+        setAttrs(els.axisValue, { x: valueX, y: b.axisY - 12 });
         els.axisValue.textContent = `${pct.toFixed(pct < 10 ? 1 : 0)}%`;
 
         // Exact source & limitation line
