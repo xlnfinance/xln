@@ -87,7 +87,7 @@ describe('lending_disburse refusal eviction & opening loan guard', () => {
             chainId: domain.chainId,
             contracts: {
               depository: domain.depositoryAddress,
-              entityRegistry: domain.entityRegistryAddress,
+              entityRegistry: '0x' + '97'.repeat(20),
               account: '0x' + '98'.repeat(20),
               clauseEvaluator: '0x' + '99'.repeat(20),
             },
