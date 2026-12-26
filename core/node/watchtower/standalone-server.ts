@@ -273,7 +273,7 @@ const handleHealth = async (
   let pushStats: Awaited<ReturnType<PushStore['getStats']>> | null = null;
   if (pushStore) {
     // Cache push store full scan for 2s so /healthz polling cannot amplify load (09 P1-7).
-    if (context.pushStatsCache && nowMs - context.pushStatsCache.at < PUSH_STATS_CACHE_MS) {
+    if (context.pushStatsCache && nowMs >= context.pushStatsCache.at && nowMs - context.pushStatsCache.at < PUSH_STATS_CACHE_MS) {
       pushStats = context.pushStatsCache.value;
     } else {
       pushStats = await pushStore.getStats();
@@ -366,6 +366,19 @@ const handleOperatorRoute = async (
   pathname: string,
 ): Promise<Response | null> => {
   if (pathname === '/api/watchtower/sweep' && request.method === 'POST') {
+    const fetchSite = request.headers.get('sec-fetch-site');
+    const origin = request.headers.get('origin');
+    let originAllowed = true;
+    if (origin) {
+      try {
+        const parsed = new URL(origin);
+        originAllowed = (parsed.protocol === 'http:' || parsed.protocol === 'https:')
+          && (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost' || parsed.hostname === '::1');
+      } catch {
+        originAllowed = false;
+      }
+    }
+    if (fetchSite === 'cross-site' || !originAllowed) return operatorDenied(context);
     if (!operatorAllowed(context, request)) return operatorDenied(context);
     const { store, options, sweepLock } = context;
     // Never advertise wildcard CORS on authenticated operator endpoints (09 P1-2).

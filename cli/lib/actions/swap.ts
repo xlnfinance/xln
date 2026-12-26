@@ -44,9 +44,13 @@ export const placeSwap = async (
   );
   if (!preparedOrder) throw new Error('CLI_SWAP_ORDER_TOO_SMALL');
   const priceTicks = preparedOrder.priceTicks;
+  const feeBps = hubProfile.metadata.swapTakerFeeBps;
+  if (typeof feeBps !== 'number' || !Number.isSafeInteger(feeBps) || feeBps < 0 || feeBps > 10_000) {
+    throw new Error('SWAP_FEE_POLICY_UNAVAILABLE');
+  }
   const swapNetAuthorization = deriveSwapNetAuthorization(
     preparedOrder.effectiveWant,
-    hubProfile.metadata.swapTakerFeeBps ?? 0,
+    feeBps,
   );
 
   // hubSignerId is the hub's validator id from gossip when known; for same-j

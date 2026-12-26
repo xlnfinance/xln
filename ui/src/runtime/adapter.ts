@@ -279,20 +279,21 @@ export async function connectEmbedded(
     return adapter;
   };
   const inflight = runConnect();
-  connecting = inflight.then(
+  const token = inflight.then(
     () => undefined,
     () => undefined,
   );
+  connecting = token;
   try {
     return await inflight;
   } finally {
-    connecting = null;
+    if (connecting === token) connecting = null;
   }
 }
 
 export async function connectRemote(wsUrl: string, authKey?: string): Promise<RuntimeAdapter> {
   if (useApp.getState().booting) throw new Error('A wallet is still opening on this device. Try again in a moment.');
-  if (connecting) await connecting.catch(() => undefined);
+  while (connecting) await connecting.catch(() => undefined);
   const inflight = (async (): Promise<RuntimeAdapter> => {
     // An embedded Runtime that is only forgotten keeps signing with no way to lock it: close it and clear its keys first.
     await lockEmbeddedRuntime();
@@ -311,11 +312,12 @@ export async function connectRemote(wsUrl: string, authKey?: string): Promise<Ru
     attach(adapter, wsUrl);
     return adapter;
   })();
-  connecting = inflight.then(() => undefined, () => undefined);
+  const token = inflight.then(() => undefined, () => undefined);
+  connecting = token;
   try {
     return await inflight;
   } finally {
-    connecting = null;
+    if (connecting === token) connecting = null;
   }
 }
 

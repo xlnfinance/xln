@@ -6,6 +6,7 @@ import type {
   RuntimeEntityInputsEnvelope,
 } from '../types';
 import { createStructuredLogger, shortId } from '../../support/logger';
+import { isLocalRuntimeOutput } from './local-outbox';
 import { normalizeRuntimeId } from '../../protocol/identity/runtime-id';
 import { getWallClockMs } from '../../support/time';
 import { nowMicros, recordPerfUs } from '../../support/diagnostics/perf-ring';
@@ -509,7 +510,13 @@ export const dispatchEntityOutputs = (
   graph: PreparedOutputGraph = createPreparedOutputGraph(),
 ): void => {
   const groups = buildOutputEnvelopeGroups(env, outputs, graph);
-  env.pendingNetworkOutputs = outputs.flatMap(({ output }) => graph.split(output));
+  const preservedLocalOutputs = (env.pendingNetworkOutputs ?? []).filter(output =>
+    isLocalRuntimeOutput(env, output),
+  );
+  env.pendingNetworkOutputs = [
+    ...preservedLocalOutputs,
+    ...outputs.flatMap(({ output }) => graph.split(output)),
+  ];
   const accepted = new Set<string>();
   // A target whose envelope was retained keeps its later envelopes too, so
   // delivery to it stays in committed order.

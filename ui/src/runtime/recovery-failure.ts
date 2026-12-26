@@ -12,13 +12,14 @@ export const copyBeforeReset = (message: string): string | null =>
 export function recoveryDiscoveryError(result: Pick<RuntimeRecoveryDiscoveryResult, 'failures' | 'errors'>): Error {
   const { failures, errors } = result;
   const empty = failures.length > 0 && failures.every(failure => failure.category === 'ExpectedEmpty');
-  const contradicted = failures.some(failure => failure.category === 'Contradiction');
+  const nonResetContradicted = failures.some(failure => failure.category === 'Contradiction' && failure.code !== BEFORE_RESET);
   const transient = failures.some(failure => failure.category === 'TransientRace');
   // Other keys have another place at the tower, so a wrong passphrase and a missing backup look the same there.
   const old = failures.some(failure => failure.code === BEFORE_RESET);
-  const message = old ? walletErrorParts(BEFORE_RESET).sentence
+  const message = nonResetContradicted ? 'The backup could not be verified. No recovery data was applied.'
+    : old ? walletErrorParts(BEFORE_RESET).sentence
     : empty ? walletErrorParts('TOWER_BUNDLE_NOT_FOUND').sentence
-    : transient && !contradicted ? 'The recovery service is unavailable. Try again shortly.'
+    : transient ? 'The recovery service is unavailable. Try again shortly.'
     : 'The backup could not be verified. No recovery data was applied.';
   return new Error([message, ...errors].join(' '));
 }

@@ -84,7 +84,7 @@ import {
 } from './wal/outbox-payload';
 import { prepareEntityContextPayloadRows } from './wal/entity-context-payload';
 import { countOp, OP_COUNTERS_ENABLED } from '../../support/performance/op-counters';
-import { prepareRuntimeMachineGraphWrite } from './wal/runtime-machine-graph';
+import { clearRuntimeMachineGraphCache, prepareRuntimeMachineGraphWrite } from './wal/runtime-machine-graph';
 import { preparePathKeyedAuxiliaryRows, type AuxiliaryTreeOwner } from './schema/nodes/path-keyed-auxiliary-nodes';
 import { appendRuntimeActivityViewFrame } from './history/runtime-activity-view';
 export { resolveStorageRuntimeConfig } from './database/config';
@@ -801,6 +801,11 @@ const FRAME_ENCODE_SUBSTAGE_PROFILE =
 // WeakMap lets closed WAL DB handles be garbage-collected automatically (A06-04).
 const lastWrittenFrame = new WeakMap<RuntimeDbLike, { height: number; hash: string; outputIndex: RuntimeOutputIndex }>();
 
+export const clearRuntimeDbWriteCache = (db: RuntimeDbLike): void => {
+  lastWrittenFrame.delete(db);
+  clearRuntimeMachineGraphCache(db);
+};
+
 const resolveParentOutputIndex = async (
   walDb: RuntimeDbLike,
   height: number,
@@ -1273,7 +1278,7 @@ const buildStorageFrameRecordPlan = (
     boundedStorageRowsBytes(frameRows) +
     boundedStorageRowsBytes(outputPayloads.rows) +
     boundedStorageRowsBytes(entityContextPayloads.rows) +
-    boundedStorageRowsBytes(runtimeMachineGraph?.rows ?? []) +
+    (runtimeMachineGraph?.fullRowsBytes ?? boundedStorageRowsBytes(runtimeMachineGraph?.rows ?? [])) +
     (runtimeMachineGraph?.dels ?? []).reduce((total, key) => total + key.byteLength, 0);
   return {
     record: frameRecord,
@@ -1291,6 +1296,7 @@ const buildStorageFrameRecordPlan = (
     entityContextPayloadRows: entityContextPayloads.rows,
     runtimeMachineGraphRows: runtimeMachineGraph?.rows ?? [],
     runtimeMachineGraphDels: runtimeMachineGraph?.dels ?? [],
+    runtimeMachineGraphUnchangedBytes: runtimeMachineGraph?.unchangedRowsBytes ?? 0,
     frameLogs: touches.frameLogs,
     touchedEntities: touches.touchedEntities,
     touchedAccounts: touches.touchedAccounts,
@@ -1355,7 +1361,7 @@ const buildStorageCommitBatches = async (
   const committedFrameBytes = frame.authoritativeBaseBytes;
   // Permanent checkpoint paths overwrite earlier values. Retention measures bytes
   // present after this batch; epochReplayBytes measures the whole checkpoint.
-  let retainedFrameBytes = committedFrameBytes;
+  let retainedFrameBytes = committedFrameBytes - frame.runtimeMachineGraphUnchangedBytes;
   const readReplacedRow = async (key: Buffer): Promise<Buffer | null> => {
     const previous = await readRawOrNull(prepared.walDb, key);
     if (previous) retainedFrameBytes -= key.byteLength + previous.byteLength;
@@ -1450,9 +1456,11 @@ const writeAuthoritativeWalBatch = (batches: StorageCommitBatches): Promise<void
 
 const commitStorageFrame = async (
   options: StorageFrameSaveOptions,
+  walDb: RuntimeDbLike,
   prepared: PreparedStorageFrameSave,
   commitments: PreparedStorageCommitments,
   frame: RuntimeFramePlan,
+  auxiliaryRootsFingerprint: string | undefined,
   batches: StorageCommitBatches,
   writeStartedAt: number,
   prepareMarks: Record<string, number>,
@@ -1463,7 +1471,27 @@ const commitStorageFrame = async (
   options.onPersistenceProgress?.('authoritative-write-start');
   // This synced WAL batch is the only frame commit point. Everything before it
   // is discardable planning; everything after it must recover forward.
-  await writeAuthoritativeWalBatch(batches);
+  try {
+    await writeAuthoritativeWalBatch(batches);
+  } catch (error) {
+    // An ambiguous write failure may have persisted part or all of the batch;
+    // drop the in-memory diff caches so the next save scans the actual DB.
+    clearRuntimeDbWriteCache(walDb);
+    throw error;
+  }
+  lastWrittenFrame.set(walDb, {
+    height: options.env.state.height,
+    hash: frame.frameHash,
+    outputIndex: frame.outputIndex,
+  });
+  commitments.runtimeMachineGraph?.commitCache?.();
+  if (prepared.shouldMaterialize && auxiliaryRootsFingerprint !== undefined) {
+    options.env.infrastructure ??= {};
+    options.env.infrastructure.storageAuxiliaryRootsState = {
+      walDb,
+      fingerprint: auxiliaryRootsFingerprint,
+    };
+  }
   const authoritativeWriteMs = options.getPerfMs() - prepareStartedAt;
   options.onPersistenceProgress?.('authoritative-write-done');
   await options.onPersistenceBoundary?.('after-authoritative-commit');
@@ -1664,23 +1692,15 @@ export const saveRuntimeFrameToStorage = async (
   checkpointPrepare('batchPlan');
   const committed = await commitStorageFrame(
     options,
+    walDb,
     prepared,
     commitments,
     framePlan,
+    pendingNodes.auxiliaryRootsFingerprint,
     batches,
     writeStartedAt,
     prepareMarks,
   );
-  lastWrittenFrame.set(walDb, {
-    height: options.env.state.height, hash: framePlan.frameHash, outputIndex: framePlan.outputIndex,
-  });
-  if (prepared.shouldMaterialize && pendingNodes.auxiliaryRootsFingerprint !== undefined) {
-    options.env.infrastructure ??= {};
-    options.env.infrastructure.storageAuxiliaryRootsState = {
-      walDb,
-      fingerprint: pendingNodes.auxiliaryRootsFingerprint,
-    };
-  }
   const snapshot = await runStorageSnapshotLifecycle(
     options,
     db,

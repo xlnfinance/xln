@@ -72,10 +72,42 @@ const retainAppointmentBundles = (
     if (entry && !pinned.includes(entry)) pinned.push(entry);
   };
   if (towerMode === 'blind_backup') {
-    pin(bundles.find(entry => entry.towerMode === 'blind_backup' && entry.bundle.kind !== 'journal_tail'));
-    pin(bundles.find(entry => entry.towerMode === 'blind_backup' && entry.bundle.kind === 'journal_tail'));
+    const snapshots = bundles.filter(entry => entry.towerMode === 'blind_backup' && entry.bundle.kind !== 'journal_tail');
+    const tails = bundles.filter(entry => entry.towerMode === 'blind_backup' && entry.bundle.kind === 'journal_tail');
+    const latestSnapshot = snapshots[0];
+    if (latestSnapshot) {
+      pin(latestSnapshot);
+      const matchingTail = tails.find(
+        entry =>
+          entry.slot === latestSnapshot.slot &&
+          entry.bundle.runtimeId.toLowerCase() === latestSnapshot.bundle.runtimeId.toLowerCase() &&
+          entry.bundle.baseRuntimeHeight === latestSnapshot.bundle.height &&
+          entry.bundle.height >= latestSnapshot.bundle.height,
+      );
+      if (matchingTail && limit >= 2) pin(matchingTail);
+    }
   }
   return [...pinned, ...bundles.filter(entry => !pinned.includes(entry))].slice(0, limit);
+};
+
+const pinRetainedBundleReceipts = (
+  receipts: readonly TowerReceiptV1[],
+  bundles: StoredLookupDoc['bundles'],
+  maxBundles: number,
+): TowerReceiptV1[] => {
+  const pinned: TowerReceiptV1[] = [];
+  const pinReceipt = (entry: TowerReceiptV1 | undefined): void => {
+    if (entry && !pinned.includes(entry)) pinned.push(entry);
+  };
+  pinReceipt(receipts[0]);
+  if (receipts.length > 0) {
+    pinReceipt(receipts.reduce((best, item) => ((item.expiresAt ?? 0) > (best.expiresAt ?? 0) ? item : best)));
+  }
+  for (const bundle of bundles) {
+    pinReceipt(receipts.find(item =>
+      item.towerMode === bundle.towerMode && item.slot === bundle.slot && item.bundleHash === bundle.bundle.bundleHash));
+  }
+  return [...pinned, ...receipts.filter(item => !pinned.includes(item))].slice(0, Math.max(1, maxBundles));
 };
 
 type StoredBackup = StoredLookupDoc['bundles'][number];
@@ -88,8 +120,13 @@ const newestBackup = (bundles: readonly StoredBackup[]): { snapshot: StoredBacku
   const backups = bundles.filter(entry => entry.towerMode === 'blind_backup');
   const snapshot = backups.find(entry => entry.bundle.kind !== 'journal_tail');
   if (!snapshot) return null;
-  const tail = backups.find(entry => entry.bundle.kind === 'journal_tail' && entry.slot === snapshot.slot &&
-    entry.bundle.baseRuntimeHeight === snapshot.bundle.height);
+  const tail = backups.find(
+    entry =>
+      entry.bundle.kind === 'journal_tail' &&
+      entry.slot === snapshot.slot &&
+      entry.bundle.runtimeId.toLowerCase() === snapshot.bundle.runtimeId.toLowerCase() &&
+      entry.bundle.baseRuntimeHeight === snapshot.bundle.height,
+  );
   return { snapshot, tip: tail ?? snapshot };
 };
 
@@ -132,6 +169,12 @@ const prepareAppointment = async (
     .toLowerCase();
   if (existing.runtimeId && existing.runtimeId !== runtimeId) {
     throw new Error(`TOWER_LOOKUP_RUNTIME_ID_MISMATCH:${existing.runtimeId}:${runtimeId}`);
+  }
+  if (
+    existing.bundles.some(entry => entry.towerMode !== towerMode) ||
+    existing.receipts.some(receipt => receipt.towerMode !== towerMode)
+  ) {
+    throw new Error(`TOWER_LOOKUP_MODE_MISMATCH:${towerMode}`);
   }
   if (towerMode === 'blind_backup') assertReplacesNewestBackup(held, appointment);
   const sequence = Math.max(0, ...existing.receipts.map(receipt => receipt.sequence || 0)) + 1;
@@ -184,7 +227,13 @@ const prepareAppointment = async (
         || latestSameSlot.lastResortPayloadDigest !== lastResortPayloadDigest
       )
     ) {
-      throw new Error('TOWER_APPOINTMENT_REPLAY_MISMATCH');
+      const existingProofNonce = Math.max(0, Math.floor(Number(latestSameSlot.lastResortPayload?.proofNonce || 0)));
+      const incomingProofNonce = Math.max(0, Math.floor(Number(appointment.lastResortPayload?.proofNonce || 0)));
+      const existingSeq = Math.max(0, Math.floor(Number(latestSameSlot.lastResortPayload?.appointmentSequence || 0)));
+      const incomingSeq = Math.max(0, Math.floor(Number(appointment.lastResortPayload?.appointmentSequence || 0)));
+      if (incomingProofNonce === existingProofNonce && incomingSeq === existingSeq) {
+        throw new Error('TOWER_APPOINTMENT_REPLAY_MISMATCH');
+      }
     }
   }
   const candidate = {
@@ -218,13 +267,9 @@ const prepareAppointment = async (
     receipts: existing.receipts,
     bundles: nextBundles,
   };
-  const storedBytes = computeStoredLookupBytes(nextDoc);
-  if (storedBytes > context.maxStoredBytesPerLookupKey) {
-    throw new CodedError(
-      'TOWER_QUOTA_EXCEEDED',
-      `TOWER_QUOTA_EXCEEDED: bytes=${storedBytes} max=${context.maxStoredBytesPerLookupKey}`,
-    );
-  }
+  const appointmentSequence = Number.isFinite(Number(appointment.lastResortPayload?.appointmentSequence))
+    ? Math.max(0, Math.floor(Number(appointment.lastResortPayload?.appointmentSequence || 0)))
+    : null;
   const unsignedReceipt: TowerReceiptV1 = {
     type: 'tower_receipt',
     version: 1,
@@ -240,25 +285,26 @@ const prepareAppointment = async (
     expiresAt: nextDoc.updatedAt + context.receiptTtlMs,
     sequence,
     retainedSlots: nextBundles.length,
-    storedBytes,
+    storedBytes: 0,
     maxStoredBytes: context.maxStoredBytesPerLookupKey,
     quotaOk: true,
-    appointmentSequence: Number.isFinite(Number(appointment.lastResortPayload?.appointmentSequence))
-      ? Math.max(0, Math.floor(Number(appointment.lastResortPayload?.appointmentSequence || 0)))
-      : null,
+    appointmentSequence,
   };
+  const placeholderReceipt: TowerReceiptV1 = { ...unsignedReceipt, towerSignature: '0x' + '00'.repeat(65) };
+  nextDoc.receipts = pinRetainedBundleReceipts([placeholderReceipt, ...existing.receipts], nextBundles, context.maxBundlesPerLookupKey);
+  const storedBytes = computeStoredLookupBytes(nextDoc);
+  if (storedBytes > context.maxStoredBytesPerLookupKey) {
+    throw new CodedError(
+      'TOWER_QUOTA_EXCEEDED',
+      `TOWER_QUOTA_EXCEEDED: bytes=${storedBytes} max=${context.maxStoredBytesPerLookupKey}`,
+    );
+  }
+  const finalizedUnsignedReceipt: TowerReceiptV1 = { ...unsignedReceipt, storedBytes };
   const receipt = {
-    ...unsignedReceipt,
-    towerSignature: await context.signer.signMessage(buildWatchtowerReceiptMessage(unsignedReceipt)),
+    ...finalizedUnsignedReceipt,
+    towerSignature: await context.signer.signMessage(buildWatchtowerReceiptMessage(finalizedUnsignedReceipt)),
   };
-  // A newer short-TTL tail must not erase the snapshot's longer signed promise.
-  // Missing/null expiry was signed as zero and grants no retention lifetime.
-  const receipts = [receipt, ...existing.receipts];
-  const strongest = receipts.reduce((best, candidate) =>
-    (candidate.expiresAt ?? 0) > (best.expiresAt ?? 0) ? candidate : best);
-  const pinned = strongest === receipt ? [receipt] : [receipt, strongest];
-  nextDoc.receipts = [...pinned, ...receipts.filter(candidate => !pinned.includes(candidate))]
-    .slice(0, context.maxBundlesPerLookupKey);
+  nextDoc.receipts = pinRetainedBundleReceipts([receipt, ...existing.receipts], nextBundles, context.maxBundlesPerLookupKey);
   return nextDoc;
 };
 
@@ -298,6 +344,7 @@ export const upsertRecoveryArchive = async (
     if (!doc.bundles.some(entry => entry.encryptedEnvelopeHash === computeEncryptedRuntimeRecoveryEnvelopeHash(appointment.bundle)))
       throw new Error('TOWER_ARCHIVE_PAIR_NOT_RETAINED');
   }
+  doc.receipts = pinRetainedBundleReceipts(doc.receipts, doc.bundles, context.maxBundlesPerLookupKey);
   // Signature, replaced-copy, retention and quota failures leave the prior complete
   // document intact. The blind tower binds visible identity/base metadata; the
   // recipient additionally authenticates and matches the encrypted checkpoint hash.

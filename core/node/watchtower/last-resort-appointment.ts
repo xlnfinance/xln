@@ -1,5 +1,5 @@
 import { assertWatchtowerSubmissionSupported } from './submission-support';
-import { Wallet } from 'ethers';
+import { hexlify, keccak256, randomBytes, toUtf8Bytes, Wallet } from 'ethers';
 import type { AccountReplica } from '../../types/account';
 import {
   buildAccountProofBodyFromJurisdictions,
@@ -375,8 +375,23 @@ const buildAccountLastResortAppointment = async (
     entity.entityId,
     claim.counterpartyId,
   );
-  const appointmentBundle: EncryptedRuntimeRecoveryBundleV1 = { ...context.encryptedBundle, lookupKey };
   const signedAt = Date.now();
+  // Keep delayed_last_resort unlinkable to blind backups and avoid storing N
+  // duplicate copies of the full backup ciphertext across counterparties.
+  const iv = hexlify(randomBytes(12));
+  const ciphertext = hexlify(randomBytes(16));
+  const appointmentBundle: EncryptedRuntimeRecoveryBundleV1 = {
+    version: 1,
+    runtimeId: context.runtimeId,
+    lookupKey,
+    height: context.encryptedBundle.height,
+    createdAt: signedAt,
+    bundleHash: keccak256(
+      toUtf8Bytes(`xln:tower:action-envelope:v1|${context.runtimeId}|${lookupKey}|${signedAt}|${iv}|${ciphertext}`),
+    ),
+    iv,
+    ciphertext,
+  };
   const signature = await new Wallet(deriveRuntimeSignerPrivateKey(context.seed, 0)).signMessage(
     buildTowerAppointmentOwnerMessage(
       context.runtimeId,

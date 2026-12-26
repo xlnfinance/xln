@@ -93,7 +93,7 @@ Launch jurisdictions are Ethereum and native TRON; XLNC was removed from launch 
 execution field, not an individual stack. Each launch stack has its own EP,
 Depository, Foundation Entity #1 and onchain shares. Ordinary companies are
 multisig Entities in the existing EP, with onchain shares. See
-[the current XLNC scope and first gas boundary](../xlnc-soft-mainnet.md#current-owner-scope--2026-10-10).
+[the current XLNC scope and first gas boundary](../xlnc-soft-mainnet.md#owner-decisions--2026-12-19).
 
 ## BrainVault provisioning package — earlier proposed design 2026-10-10
 

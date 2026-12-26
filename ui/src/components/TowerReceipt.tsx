@@ -5,11 +5,21 @@ import { findReplicaState } from '../runtime/hosted';
 import type { ProtectionReceipt } from '../runtime/protection';
 import { EntityMark } from './Marks';
 
+const hostOf = (url: string): string => {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+};
+
 /** Two towers may hold the same Account, so the state names the tower. */
-const stateOf = ({ ended, automaticResponseEnabled, url }: ProtectionReceipt): string =>
-  ended ? `${new URL(url).host} has stopped: press Update the protection`
-    : automaticResponseEnabled ? `${new URL(url).host} can answer a dispute for you`
-      : `${new URL(url).host} holds the proof but does not answer by itself`;
+const stateOf = ({ ended, automaticResponseEnabled, url }: ProtectionReceipt): string => {
+  const host = hostOf(url);
+  return ended ? `${host} has stopped: press Update the protection`
+    : automaticResponseEnabled ? `${host} can answer a dispute for you`
+      : `${host} holds the proof but does not answer by itself`;
+};
 
 /** One Account that a tower took: who is on the other side, on which network, and whether the tower would answer. */
 export function TowerReceipt({ row }: { row: ProtectionReceipt }) {

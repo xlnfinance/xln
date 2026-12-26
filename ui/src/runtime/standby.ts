@@ -55,6 +55,10 @@ function openWallet(): OpenWallet {
 async function windowsClosed(): Promise<void> {
   for (let quiet = 0; quiet < 2;) {
     await pause(LOOK_MS);
+    if (typeof navigator === 'undefined' || typeof navigator.locks?.query !== 'function') {
+      quiet += 1;
+      continue;
+    }
     const { held = [] } = await navigator.locks.query();
     const busy = held.some(lock => lock.name === WINDOW_LOCK || lock.name === ACTIVE_TAB_WEB_LOCK_NAME);
     quiet = busy ? 0 : quiet + 1;

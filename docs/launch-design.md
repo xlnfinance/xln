@@ -5,7 +5,7 @@ Investigated SHA: `b97c454d605e750a08da7ff6baab645330175468`; the working tree c
 This document defines the product and launch criteria. Accepting the design does not perform deployment,
 fund transfers, or raise the current limit.
 
-Owner alignment, 2026-09-30: [MML](intro.md#mission) means provable accounts
+Owner alignment, 2026-09-30: [MML](intro.md#3-mission-mml) means provable accounts
 supporting 51% of world GDP by 2050. Ethereum, TRON and XLNC are the initial
 J focus; additional compatible EVM Js, including Base and Arbitrum, belong to
 the same architecture. Supporting them together must reuse the canonical

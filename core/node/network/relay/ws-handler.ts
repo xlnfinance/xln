@@ -148,8 +148,11 @@ export const cleanupSharedRelaySocket = <WS extends RelaySocketLike & MarketSock
   options: Pick<SharedRelayWsOptions<WS>, 'store' | 'helloChallenges' | 'marketStack'>,
   ws: WS,
 ): string | null => {
-  ws.data?.relaySlot?.release();
-  options.helloChallenges.forget(ws);
-  options.marketStack?.cleanup(ws);
-  return forgetRelaySocketRuntimeId(options.store, ws);
+  try {
+    options.helloChallenges.forget(ws);
+    options.marketStack?.cleanup(ws);
+    return forgetRelaySocketRuntimeId(options.store, ws);
+  } finally {
+    ws.data?.relaySlot?.release();
+  }
 };

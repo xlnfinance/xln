@@ -40,6 +40,10 @@ const resolveLocalTowerUrl = (target: string, path: string): URL => {
   if (!allowedLocalPorts().has(baseUrl.port || '80')) {
     throw new Error('WATCHTOWER_PROXY_PORT_NOT_ALLOWED');
   }
+  const lowerPath = path.toLowerCase();
+  if (lowerPath.includes('%2e') || lowerPath.includes('%2f') || lowerPath.includes('%5c')) {
+    throw new Error('WATCHTOWER_PROXY_PATH_ENCODING_REJECTED');
+  }
   const resolvedUrl = new URL(path, `${baseUrl.toString().replace(/\/+$/, '')}/`);
   if (resolvedUrl.origin !== baseUrl.origin || !isAllowedTowerPath(resolvedUrl.pathname)) {
     throw new Error(`WATCHTOWER_PROXY_PATH_NOT_ALLOWED: ${resolvedUrl.pathname}`);
@@ -69,6 +73,7 @@ export const handleWatchtowerProxy = async (req: Request): Promise<Response> => 
         ...(contentType ? { 'content-type': contentType } : {}),
       },
       ...(body !== undefined ? { body } : {}),
+      redirect: 'error',
     }, WATCHTOWER_PROXY_TIMEOUT_MS, 'WATCHTOWER_PROXY_TIMEOUT');
     // Advertise the effective transport ceiling alongside the tower's storage
     // quota so clients can reject oversized uploads before transferring them.

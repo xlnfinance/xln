@@ -144,6 +144,11 @@ export const assertPeerInputBytes = (env: RuntimeReplica, openBytes: number, wai
       );
     }
   }
+  if (running > 0 && openBytes > 0 && waitingBytes > 0 && running + openBytes + waitingBytes > LIMITS.MAX_RUNTIME_MEMPOOL_PEER_BYTES) {
+    throw new RuntimeMempoolCapacityError(
+      `RUNTIME_MEMPOOL_CAPACITY_EXCEEDED:peerBytes:${running + openBytes + waitingBytes}:${LIMITS.MAX_RUNTIME_MEMPOOL_PEER_BYTES}`,
+    );
+  }
 };
 
 /** Queued bytes stay charged until the frame that runs them ends, so a slow frame cannot hide what it holds. */
@@ -165,17 +170,37 @@ export const settlePeerInputBytes = (env: RuntimeReplica): void => {
   const inputs: readonly RoutedEntityInput[] = requireRuntimeMempool(env).entityInputs;
   const waiting = new Map<object, number>();
   let bytes = 0;
-  for (const input of inputs) {
-    if (input.from === undefined) continue;
-    for (const part of peerInputParts(input)) {
-      // A part that a frame had to rebuild is measured once.
-      const size = known.get(part) ?? encodeBinaryPayload(part).byteLength;
-      waiting.set(part, size);
-      bytes += size;
+  try {
+    for (const input of inputs) {
+      if (input.from === undefined) continue;
+      for (const part of peerInputParts(input)) {
+        // A part that a frame had to rebuild is measured once.
+        const size = known.get(part) ?? encodeBinaryPayload(part, { omitSymbolKeys: true }).byteLength;
+        waiting.set(part, size);
+        bytes += size;
+      }
     }
+    infrastructure.queuedPeerInputSizes = waiting;
+    infrastructure.peerInputBytes = Math.ceil(bytes);
+  } catch {
+    // Re-measure safely from remaining entries with known sizes so a rebuilt
+    // payload containing non-serializable symbols cannot mask a frame result or
+    // permanently latch peerInputBytes pressure.
+    let retainedBytes = 0;
+    const retained = new Map<object, number>();
+    for (const input of inputs) {
+      if (input.from === undefined) continue;
+      for (const part of peerInputParts(input)) {
+        const size = known.get(part);
+        if (size !== undefined) {
+          retained.set(part, size);
+          retainedBytes += size;
+        }
+      }
+    }
+    infrastructure.queuedPeerInputSizes = retained;
+    infrastructure.peerInputBytes = Math.ceil(retainedBytes);
   }
-  infrastructure.queuedPeerInputSizes = waiting;
-  infrastructure.peerInputBytes = Math.ceil(bytes);
 };
 
 /**

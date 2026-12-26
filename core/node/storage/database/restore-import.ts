@@ -26,7 +26,7 @@ import { readStorageFrameRecord, readStorageHead } from '../read/read';
 import { verifyStorageSnapshotIntegrity, verifyStorageTailIntegrity } from '../read/verify';
 import { verifyLiveStorageIntegrity } from '../read/integrity/live';
 import { projectReplayVerifiableRuntimePostStateView } from '../wal/snapshot';
-import { prepareRuntimeMachineGraphRows } from '../wal/runtime-machine-graph';
+import { clearRuntimeMachineGraphCache, prepareRuntimeMachineGraphRows } from '../wal/runtime-machine-graph';
 import { prepareRuntimeOutputRows } from '../wal/outbox-payload';
 import { boundedStorageRowsBytes, prepareBoundedStorageValueRows } from '../codec/bounded-value';
 import { preparePathKeyedAuxiliaryRows } from '../schema/nodes/path-keyed-auxiliary-nodes';
@@ -246,6 +246,7 @@ const publishNewWalBase = async (
   // Verify the exact rows the swap publishes before the swap deletes the old
   // WAL: a failed check must leave the device on its previous base.
   await verifyStorageSnapshotIntegrity(createPreparedRowsView(walRows), head);
+  clearRuntimeMachineGraphCache(options.walDb);
   const walBatch = await queueWalReplacement(options.walDb, walRows);
   await writeBatch(walBatch, { sync: true });
   await options.onPersistenceBoundary?.('after-restore-authoritative-swap');

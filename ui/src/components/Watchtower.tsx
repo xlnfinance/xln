@@ -84,7 +84,7 @@ export function Watchtower({ accountCount, onCovered }: { accountCount: number; 
     const results = await backUpToTowers(vaultId, xln, env, seed, towers);
     const refused = results.filter(row => row.error);
     if (refused.length > 0) setError(refused.map(row => `${row.url}: ${row.error}`).join(' · '));
-    return refused.length === 0 && results.every(row => !row.finding);
+    return refused.length === 0 && results.every(row => !row.finding) && results.some(row => Boolean(row.receipt));
   };
 
   const setMode = async (mode: RecoveryMode): Promise<void> => {
@@ -110,7 +110,8 @@ export function Watchtower({ accountCount, onCovered }: { accountCount: number; 
       const next = changeConfig(activeVaultId, { mode: 'tower', towers: [...config.towers, url] });
       setDraftUrl('');
       toast(`Tower ${health.towerId} added`);
-      await upload(activeVaultId, next.towers);
+      const backedUp = await upload(activeVaultId, next.towers);
+      if (!backedUp) toast('Tower added; first backup did not complete cleanly');
       await refresh(next.towers);
     } catch (addError) {
       setError(addError instanceof Error ? addError.message : String(addError));
@@ -129,10 +130,15 @@ export function Watchtower({ accountCount, onCovered }: { accountCount: number; 
 
   const backupNow = async (): Promise<void> => {
     if (!activeVaultId) return;
+    if (config.mode !== 'tower' || config.towers.length === 0) {
+      setError('Enable a watchtower before backing up remotely.');
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
       if (await upload(activeVaultId, config.towers)) toast(`Backed up state #${height.toLocaleString('en-US')}`);
+      else setError(prev => prev ?? 'No verified watchtower receipt returned.');
       await refresh(config.towers);
     } catch (backupError) {
       setError(backupError instanceof Error ? backupError.message : String(backupError));

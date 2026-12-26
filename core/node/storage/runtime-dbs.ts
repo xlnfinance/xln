@@ -9,6 +9,7 @@ import {
 import { safeStringify } from '../../protocol/serialization';
 import type { RuntimeReplica } from '../../runtime/types';
 import {
+  clearRuntimeDbWriteCache,
   readStorageHead,
   seedFreshStorageEpoch,
 } from './';
@@ -57,12 +58,14 @@ const closeRuntimeDbHandle = async (
 ): Promise<void> => {
   const key = runtimeDbHandleKey(env, role);
   closingRuntimeDbHandles.add(key);
+  clearRuntimeDbWriteCache(db);
   try {
     await db.close();
   } catch (error) {
     storageLog.warn('storage_db.close_failed', { role, error: formatStorageError(error) });
     throw error;
   } finally {
+    clearRuntimeDbWriteCache(db);
     closingRuntimeDbHandles.delete(key);
   }
 };

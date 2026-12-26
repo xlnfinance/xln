@@ -230,8 +230,10 @@ export const handleLocalDiagnosticsRequest = (
       let originOk = false;
       try {
         const parsedOrigin = new URL(origin);
+        const parsedRequest = new URL(request.url);
         originOk = (parsedOrigin.protocol === 'http:' || parsedOrigin.protocol === 'https:')
-          && hasStrictLoopbackDiagnosticsHost(new Request(parsedOrigin.toString()));
+          && hasStrictLoopbackDiagnosticsHost(new Request(parsedOrigin.toString()))
+          && parsedOrigin.host.toLowerCase() === parsedRequest.host.toLowerCase();
       } catch {
         originOk = false;
       }

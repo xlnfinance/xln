@@ -137,6 +137,11 @@ const persistRestoredRuntimeStateUnlocked = async (
   }
   const state = ensureRuntimeInfrastructure(env);
   state.currentStorageOverlayMarks = new Map();
+  delete state.storageAuxiliaryRootsState;
+  delete state.storageReplicaMetaKeys;
+  state.pendingCertifiedBoardNodes = new Map();
+  state.storageWalRecovered = false;
+  env.persistenceLastMaterializedHeight = coordinates.height;
   // Recovery replaces the authoritative WAL base. The disposable view has no
   // earlier local frames, so its next append must begin at the restored H+1.
   await resetRuntimeActivityViewAtFloor(env, coordinates.height);

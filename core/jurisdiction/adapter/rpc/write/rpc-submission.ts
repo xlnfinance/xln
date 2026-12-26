@@ -399,10 +399,12 @@ const executeBatchSubmission = async (
           data: depository.interface.encodeFunctionData('processBatch', [plan.normalizedEntityId, data.encodedBatch, hankoData, entityNonce]) },
         accept: options.prepareOnly,
         sequencer: context.sequencer,
-        findStuck: async () => findStuckWire({
-          provider: context.provider, payer: await payer.getAddress(), wires: options.competingWires ?? [],
-          minimumBumpBps: Math.max(replacementBumpBps(context.config), 1250), maxFeePerGasWei: highest,
-        }),
+        findStuck: context.config.mode === 'tron'
+          ? async () => null
+          : async () => findStuckWire({
+              provider: context.provider, payer: await payer.getAddress(), wires: options.competingWires ?? [],
+              minimumBumpBps: Math.max(replacementBumpBps(context.config), 1250), maxFeePerGasWei: highest,
+            }),
         buildOverrides: async stuck => ({ gasLimit, ...raiseFees(applyBatchFeeOverrides(
           await context.chainIo.buildFeeOverrides(), data.feeOverrides, context.chainIo.maxFeePerGasWei), stuck) }),
       });

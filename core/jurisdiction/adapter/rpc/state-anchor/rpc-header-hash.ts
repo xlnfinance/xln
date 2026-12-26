@@ -93,7 +93,7 @@ const normalizeContractValidators = (validators: readonly string[] | undefined):
 
 const xlncGasLimitValid = (raw: unknown, contractMode: boolean): boolean => {
   if (typeof raw !== 'string') return false;
-  if (!contractMode) return raw === ethers.toQuantity(XLNC_GAS_LIMIT);
+  if (!contractMode) return raw.toLowerCase() === ethers.toQuantity(XLNC_GAS_LIMIT);
   if (!/^0x(?:0|[1-9a-f][0-9a-f]*)$/i.test(raw)) return false;
   const gasLimit = BigInt(raw);
   return gasLimit >= BigInt(XLNC_GAS_LIMIT) && gasLimit % 2n === 0n;
@@ -121,7 +121,7 @@ export function jurisdictionHeaderHash(
   // 31 addresses, 31 commit signatures, one vote and the list prefixes fit 3,000 bytes.
   const maxExtraLen = contractMode ? 2 + 2300 * 2 : ownNetwork ? 2 + 3000 * 2 : 1026;
   if (
-    header['mixHash'] !== '0x63746963616c2062797a616e74696e65206661756c7420746f6c6572616e6365' ||
+    String(header['mixHash'] ?? '').toLowerCase() !== '0x63746963616c2062797a616e74696e65206661756c7420746f6c6572616e6365' ||
     !xlncGasLimitValid(header['gasLimit'], contractMode) ||
     extra.length > maxExtraLen
   ) {
@@ -154,7 +154,7 @@ export function jurisdictionHeaderHash(
         ? headerValidators.length < 1 || headerValidators.length > MAX_VALIDATORS
         : headerValidators.length !== 4) ||
       !headerValidators.every(v => ethers.isHexString(v, 20)) ||
-      new Set(headerValidators).size !== headerValidators.length
+      new Set(headerValidators.map(v => String(v).toLowerCase())).size !== headerValidators.length
     ) {
       throw new Error('XLNC_HEADER_QBFT');
     }

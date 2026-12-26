@@ -2,15 +2,17 @@ const REDACTED = '[REDACTED]';
 
 /** Names of values that open something. `XLN_QA_ADMIN_TOKEN`, `admin-token` and `adminToken` are one name. */
 export const CREDENTIAL_NAME_PATTERN = String.raw`(?:[A-Za-z0-9]+_)*(?:` + [
-  'authorization', 'pass(?:word|phrase)', 'mnemonic', 'secret', '(?:api|auth|private|priv)[ _-]?key',
-  '(?:(?:admin|access|refresh|read|write|bearer|auth|control|reset|session|import|csrf|operator|owner|spend)[ _-]?)?token', '(?:(?:runtime|watch|(?:radapter[ _-]?)?auth)[ _-]?)?seed',
+  'authorization', 'pass(?:word|phrase)', 'mnemonic', 'secret', '(?:api|auth|private|priv|signing)[ _-]?key',
+  '(?:(?:admin|access|refresh|read|write|bearer|auth|control|reset|session|import|csrf|operator|owner|spend|qa)[ _-]?)?token',
+  'jwt', 'x-xln-qa-token',
+  '(?:(?:runtime|watch|(?:radapter[ _-]?)?auth)[ _-]?)?seed',
 ].join('|') + ')';
 
 /** `https://user:pass@host` and `https://token@host`: whatever stands before the host is a credential. */
 export const redactUrlCredentials = (value: string): string =>
   value
     .replace(/(:\/\/)[^\s/?#@"']+@/g, `$1${REDACTED}@`)
-    .replace(/([?&](?:api[_-]?key|token|access[_-]?token|auth|secret|key)=)[^&#\s"']+/gi, `$1${REDACTED}`)
+    .replace(/([?&](?:api[_-]?key|token|access[_-]?token|refresh[_-]?token|session[_-]?token|auth[_-]?token|auth|password|passphrase|secret|jwt|key)=)[^&#\s"']+/gi, `$1${REDACTED}`)
     .replace(/(\/(?:v\d+|rpc|ws)\/)[A-Za-z0-9_-]{20,}/gi, `$1${REDACTED}`);
 
 const NAME = String.raw`(?:${CREDENTIAL_NAME_PATTERN}|[A-Za-z0-9_]*(?:seed|secret|hanko(?:[ _-]?data)?|ciphertext|signature|mnemonic|pass(?:word|phrase)|priv(?:ate)?key|apikey|authkey|preimage|funderkey|operatortoken|xlncontroltoken))`;
@@ -19,7 +21,7 @@ const SENSITIVE_PAYLOAD_KEYS = new Set([
   'encryptedpayload', 'finalarguments', 'initialarguments', 'input', 'rawinput', 'rawpayload',
   'signatures', 'supportervotes', 'collectedsigs', 'hashprecommits', 'rawtransaction',
   'competingtransactions', 'canonicalinput', 'authkey', 'apikey', 'cookie', 'operatortoken',
-  'sessionkeys', 'xlncontroltoken', 'preimage', 'funderkey',
+  'sessionkeys', 'xlncontroltoken', 'sessiontoken', 'authtoken', 'jwt', 'signingkey', 'xxlnqatoken', 'preimage', 'funderkey',
 ]);
 const SAFE_KEY_NAMES = new Set([
   'tokens', 'tokenid', 'tokenids', 'tokenaddress', 'tokensymbol', 'tokendecimals', 'tokenname', 'tokencount',
