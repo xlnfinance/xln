@@ -62,7 +62,7 @@ const reviews: readonly Review[] = [
     'fatal', 'jurisdiction/submission/recovery/j-submit-durability', '72/b36c5000f1e7ec72', site => !site.owner.endsWith('RuntimeTxAuthorized')],
   ['j-submit/jurisdiction-import.ts', 'drop', importTests, '8/ceab9fb5f3669993',
     site => site.expression.startsWith('throw new JurisdictionImportRejectedError(')],
-  ['j-submit/jurisdiction-import.ts', 'fatal', importTests, '14/37ee173c4814e548',
+  ['j-submit/jurisdiction-import.ts', 'fatal', importTests, '16/3fefba6423bb9041',
     site => ['validateImportResult', 'assertReplicaMatchesResult', 'assertWatcherIdentityAvailable',
       'applyCompleteImportJurisdiction', 'closePreparedJurisdictionAdapters'].includes(site.owner)],
   ['j-submit/evm/evm-fee-control.ts', 'drop', 'jurisdiction/submission/evm/evm-fee-replacement', '3/4527cc97cb47f1e6',
