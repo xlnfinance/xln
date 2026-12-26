@@ -129,8 +129,13 @@ export const readPendingBoard = async (
   ]);
   if (!block) throw new Error('PENDING_BOARD_LATEST_BLOCK_MISSING');
   if (encodedBoard === '0x') return null;
-  // A second retired board keeps its seven days of evidence before a third one can take over.
-  const readyAt = entity.activateAt > entity.previousBoardValidUntil2 ? entity.activateAt : entity.previousBoardValidUntil2;
+  // Mirrors EntityRegistryOps.activateBoard: only BOARD (0) and DIVIDEND (2) wait
+  // for a second retired board's seven-day grace; CONTROL (1) and FOUNDATION (3) do not.
+  const proposerType = Number(entity.proposerType);
+  const waitsForGrace = proposerType === 0 || proposerType === 2;
+  const readyAt = waitsForGrace && entity.previousBoardValidUntil2 > entity.activateAt
+    ? entity.previousBoardValidUntil2
+    : entity.activateAt;
   return {
     boardHash: entity.proposedBoardHash.toLowerCase(),
     board: decodeBoard(encodedBoard),

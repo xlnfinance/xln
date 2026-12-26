@@ -16,7 +16,7 @@ import {
   requireRuntimeJurisdictionConfigByName,
 } from '../../../jurisdiction/machine/jurisdiction-runtime';
 import { requireUsableContractAddress } from '../../../jurisdiction/machine/contract-address';
-import { toEntityId } from '../../../protocol/identity';
+import { isNumberedEntity, toEntityId } from '../../../protocol/identity';
 import { toBoardHash } from '../../../protocol/hashes';
 import { canonicalConsensusValuesEqual } from '../../../protocol/serialization/binary-codec';
 import { LIMITS } from '../../../config/constants';
@@ -65,9 +65,16 @@ const verifyControlSupporterVotes = async (
       throw new Error(`CONTROL_BOARD_PROPOSAL_SUPPORTER_DUPLICATE:${entityId}`);
     }
     const record = resolveObserverCertifiedBoardRecord(entityState, nodeStore, entityId);
-    if (!record) throw new Error(`CONTROL_BOARD_PROPOSAL_SUPPORTER_AUTHORITY_MISSING:${entityId}`);
+    // Match EntityRegistry.sol:907-909: a lazy Entity's entityId IS its boardHash,
+    // so it can co-sign a CONTROL proposal without a separate registry record.
+    const registeredBoardHash = record
+      ? record.boardHash
+      : !isNumberedEntity(toEntityId(entityId))
+        ? toBoardHash(entityId)
+        : null;
+    if (!registeredBoardHash) throw new Error(`CONTROL_BOARD_PROPOSAL_SUPPORTER_AUTHORITY_MISSING:${entityId}`);
     const verified = await verifyHankoForHash(vote.hankoSignature, proposalHash, entityId, env, {
-      registeredBoardHash: record.boardHash,
+      registeredBoardHash,
       allowPreviousBoard: false,
       observerState: entityState,
     });
