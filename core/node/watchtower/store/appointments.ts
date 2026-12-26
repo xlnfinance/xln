@@ -156,7 +156,7 @@ const validateAppointmentMode = (appointment: TowerAppointmentV1, towerMode: Tow
 const assertDelayedLastResortFreshness = (
   existing: StoredLookupDoc,
   appointment: TowerAppointmentV1,
-  slot: string,
+  slot: number,
   ownerSignedAt: number,
   encryptedEnvelopeHash: string,
   lastResortPayloadDigest: string,
