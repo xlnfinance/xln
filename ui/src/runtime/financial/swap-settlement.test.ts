@@ -35,16 +35,46 @@ test('live book with empty opposite side classifies order as resting', () => {
   expect(result.restingNote).toContain('No matching orders in the book yet');
 });
 
-test('live non-crossing order reports less than 1% for sub-100bps gaps and rounded percent otherwise', () => {
-  const smallGap = describeSameJurisdictionSettlement({
+test('live non-crossing order formats gap: just (<0.1%), one decimal (0.1%..<1%), whole (>=1%)', () => {
+  const justBelow = describeSameJurisdictionSettlement({
     bookStatus: 'live',
-    sellsBase: true,
-    priceTicks: 2_510_0000n,
-    bestOpposite: { priceTicks: 2_500_0000n, own: false, ownerIds: [MAKER] },
+    sellsBase: false,
+    priceTicks: 25_004n,
+    bestOpposite: { priceTicks: 25_005n, own: false, ownerIds: [MAKER] },
     ownEntityId: SELF,
   });
-  expect(smallGap.kind).toBe('resting');
-  expect(smallGap.restingNote).toContain('less than 1% above');
+  expect(justBelow.kind).toBe('resting');
+  expect(justBelow.restingNote).toBe(
+    'Your price is just below the market. The order waits in the book until somebody accepts it. You can cancel it at any time.',
+  );
+
+  const justAbove = describeSameJurisdictionSettlement({
+    bookStatus: 'live',
+    sellsBase: true,
+    priceTicks: 25_006n,
+    bestOpposite: { priceTicks: 25_005n, own: false, ownerIds: [MAKER] },
+    ownEntityId: SELF,
+  });
+  expect(justAbove.restingNote).toContain('Your price is just above the market.');
+
+  const halfPercent = describeSameJurisdictionSettlement({
+    bookStatus: 'live',
+    sellsBase: false,
+    priceTicks: 995n,
+    bestOpposite: { priceTicks: 1_000n, own: false, ownerIds: [MAKER] },
+    ownEntityId: SELF,
+  });
+  expect(halfPercent.restingNote).toContain('Your price is 0.5% below the market.');
+
+  const roundsToOne = describeSameJurisdictionSettlement({
+    bookStatus: 'live',
+    sellsBase: false,
+    priceTicks: 9_904n,
+    bestOpposite: { priceTicks: 10_000n, own: false, ownerIds: [MAKER] },
+    ownEntityId: SELF,
+  });
+  expect(roundsToOne.restingNote).toContain('Your price is 1% below the market.');
+  expect(roundsToOne.restingNote).not.toContain('1.0%');
 
   const bigGap = describeSameJurisdictionSettlement({
     bookStatus: 'live',
@@ -55,7 +85,7 @@ test('live non-crossing order reports less than 1% for sub-100bps gaps and round
   });
   expect(bigGap.kind).toBe('resting');
   expect(bigGap.buttonAction).toBe('place');
-  expect(bigGap.restingNote).toContain('20% below');
+  expect(bigGap.restingNote).toContain('Your price is 20% below the market.');
 });
 
 test('live crossing order with proven external maker marks immediate fill up to book size', () => {

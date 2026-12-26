@@ -65,15 +65,25 @@ export function describeSameJurisdictionSettlement(input: Readonly<{
       restingNote: null,
     };
   }
-  const diffBps = input.sellsBase
-    ? Number(((input.priceTicks - best.priceTicks) * 10_000n) / best.priceTicks)
-    : Number(((best.priceTicks - input.priceTicks) * 10_000n) / best.priceTicks);
-  const gap = diffBps < 100 ? 'less than 1%' : `${Math.round(diffBps / 100)}%`;
+  const diffTicks = input.sellsBase
+    ? input.priceTicks - best.priceTicks
+    : best.priceTicks - input.priceTicks;
   const side = input.sellsBase ? 'above' : 'below';
+  // Exact BigInt half-up rounding: <0.1% -> "just", 0.1%..<1% -> 1 decimal (or "1%"), >=1% -> whole %.
+  let gapLabel: string;
+  if (diffTicks * 1_000n < best.priceTicks) {
+    gapLabel = `just ${side} the market`;
+  } else if (diffTicks * 100n < best.priceTicks) {
+    const tenths = Number((diffTicks * 1_000n + best.priceTicks / 2n) / best.priceTicks);
+    gapLabel = tenths >= 10 ? `1% ${side} the market` : `${(tenths / 10).toFixed(1)}% ${side} the market`;
+  } else {
+    const whole = Number((diffTicks * 100n + best.priceTicks / 2n) / best.priceTicks);
+    gapLabel = `${whole}% ${side} the market`;
+  }
   return {
     kind: 'resting',
     settlementLabel: 'Rests in the book · cancel anytime',
     buttonAction: 'place',
-    restingNote: `Your price is ${gap} ${side} the market. The order waits in the book until somebody accepts it. You can cancel it at any time.`,
+    restingNote: `Your price is ${gapLabel}. The order waits in the book until somebody accepts it. You can cancel it at any time.`,
   };
 }
