@@ -109,10 +109,13 @@ const routeFrame = async <WS extends RelaySocketLike & MarketSocket>(
     const marketMsg = frame.message;
     return options.marketStack?.handleMessage(ws, marketMsg).catch(error => {
       const reason = errorMessage(error);
+      const session = relaySocketSession(ws);
+      const persistIncident = authenticated && !session.marketIncidentPersisted;
+      if (persistIncident) session.marketIncidentPersisted = true;
       pushDebugEvent(
         options.store,
         { event: 'error', reason: 'MARKET_HANDLER_EXCEPTION', details: { error: reason, msgType: marketMsg.type } },
-        { persistIncident: authenticated },
+        { persistIncident },
       );
       options.onHandlerError?.('market', { reason, type: marketMsg.type });
       trySendSocket(ws, encodeMarketWireMessage({ type: 'error', error: 'Market handler exception' }));
@@ -127,6 +130,10 @@ const routeFrame = async <WS extends RelaySocketLike & MarketSocket>(
   const peerMsg = frame.message;
   return relayRoute(routerConfig, ws, peerMsg, toRuntimeWsBytes(raw)).catch(error => {
     const reason = errorMessage(error);
+    const session = relaySocketSession(ws);
+    const auth = isRelaySocketAuthenticated(ws);
+    const persistIncident = auth && !session.peerIncidentPersisted;
+    if (persistIncident) session.peerIncidentPersisted = true;
     pushDebugEvent(
       options.store,
       {
@@ -134,7 +141,7 @@ const routeFrame = async <WS extends RelaySocketLike & MarketSocket>(
         reason: 'RELAY_HANDLER_EXCEPTION',
         details: { error: reason, msgType: peerMsg.type, from: peerMsg.from, to: peerMsg.to },
       },
-      { persistIncident: isRelaySocketAuthenticated(ws) },
+      { persistIncident },
     );
     options.onHandlerError?.('peer', { reason, type: peerMsg.type });
     trySendSocket(ws, serializeWsMessage({ type: 'error', error: 'Relay handler exception' }));

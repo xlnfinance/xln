@@ -123,6 +123,7 @@ export const hasUndeliveredDirectRuntimeSessionBytes = (close: Readonly<{
 
 export type DirectWebSocket = {
   readyState?: number;
+  data?: { clientIp?: string };
   send(data: string | Uint8Array): WebSocketSendResult;
   getBufferedAmount?(): number;
   close(code?: number, reason?: string): unknown;
@@ -131,7 +132,8 @@ export type DirectWebSocket = {
 };
 
 type DirectUpgradeServer = {
-  upgrade(request: Request, options: { data: { type: 'direct-runtime' } }): boolean;
+  upgrade(request: Request, options: { data: { type: 'direct-runtime'; clientIp?: string } }): boolean;
+  requestIP?(request: Request): { address?: string } | null;
 };
 
 type DirectUpgradeDecision =
@@ -164,7 +166,9 @@ type DirectWsSession = ProbedSession & {
   consecutiveBackpressuredSends: number;
   backpressureStartedAt: number;
   helloTimer?: ReturnType<typeof setTimeout>;
+  pendingClientIp?: string;
   frameBudget: TokenBucket;
+  gossipBudget: TokenBucket;
   inboundQueue: Promise<void>;
   pendingInboundCount: number;
   pendingInboundBytes: number;
@@ -189,6 +193,7 @@ type DirectRuntimeWsContext = {
   keyPair: ReturnType<typeof deriveEncryptionKeyPair>;
   sessions: Map<DirectWebSocket, DirectWsSession>;
   sessionsByRuntime: Map<string, DirectWsSession>;
+  pendingHellosByIp: Map<string, number>;
   helloChallenges: ReturnType<typeof createHelloChallengeRegistry>;
   admitFrame: ReturnType<typeof createDirectAdmission> | null;
   localReady: boolean;
@@ -196,6 +201,7 @@ type DirectRuntimeWsContext = {
 };
 
 const MAX_HELLOS = 8_192;
+const MAX_PENDING_HELLOS_PER_IP = 32;
 const MAX_PEERS = 16_384;
 const DEFAULT_HELLO_SKEW_MS = 5 * 60 * 1000;
 const MAX_PENDING_INBOUND_FRAMES = 1024;
@@ -377,6 +383,7 @@ const ensureSession = (context: DirectRuntimeWsContext, ws: DirectWebSocket): Di
     consecutiveBackpressuredSends: 0,
     backpressureStartedAt: 0,
     frameBudget: createTokenBucket(2_048, 2_048),
+    gossipBudget: createTokenBucket(64, 16),
     inboundQueue: Promise.resolve(),
     pendingInboundCount: 0,
     pendingInboundBytes: 0,
@@ -412,11 +419,21 @@ const closePeerSession = (
   }
 };
 
+const releasePendingHelloIp = (context: DirectRuntimeWsContext, session: DirectWsSession): void => {
+  const ip = session.pendingClientIp;
+  if (!ip) return;
+  delete session.pendingClientIp;
+  const remaining = (context.pendingHellosByIp.get(ip) ?? 0) - 1;
+  if (remaining > 0) context.pendingHellosByIp.set(ip, remaining);
+  else context.pendingHellosByIp.delete(ip);
+};
+
 const forgetSession = (context: DirectRuntimeWsContext, ws: DirectWebSocket): void => {
   context.helloChallenges.forget(ws);
   const session = context.sessions.get(ws);
   if (!session) return;
   clearTimeout(session.helloTimer);
+  releasePendingHelloIp(context, session);
   settleSessionProbe(session);
   context.sessions.delete(ws);
   if (session.runtimeId && context.sessionsByRuntime.get(session.runtimeId)?.ws === ws) {
@@ -471,6 +488,7 @@ const rememberRuntimeSession = (
   }
   session.runtimeId = runtimeId;
   clearTimeout(session.helloTimer);
+  releasePendingHelloIp(context, session);
   session.handshakeDone = true;
   session.lastSeen = Date.now();
   context.sessionsByRuntime.set(runtimeId, session);
@@ -858,6 +876,10 @@ const handleGossipAnnounce = async (
   msg: RuntimeWsMessage,
 ): Promise<boolean> => {
   if (msg.type !== 'gossip_announce') return false;
+  if (!consumeToken(session.gossipBudget)) {
+    rejectDirectMessage(context, session, msg, 'Direct gossip announce rate limit exceeded');
+    return true;
+  }
   const fromRuntimeId = validateMessageRoute(context, session, msg, 'Direct gossip announce');
   if (!fromRuntimeId) return true;
   if (!context.options.onGossipAnnounce) {
@@ -1183,6 +1205,7 @@ export const createDirectRuntimeWsRoute = (options: DirectRuntimeWsOptions) => {
     keyPair: deriveEncryptionKeyPair(options.runtimeSeed),
     sessions: new Map(),
     sessionsByRuntime: new Map(),
+    pendingHellosByIp: new Map(),
     helloChallenges: createHelloChallengeRegistry(),
     admitFrame: options.hub ? createDirectAdmission(maxPayloadLength, options.hub.hasAccount) : null,
     localReady: false,
@@ -1244,11 +1267,17 @@ export const createDirectRuntimeWsRoute = (options: DirectRuntimeWsOptions) => {
       if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket' || url.pathname !== context.routePath) {
         return { handled: false };
       }
-      if (options.hub && (context.sessions.size - context.sessionsByRuntime.size >= MAX_HELLOS ||
-        context.sessionsByRuntime.size >= MAX_PEERS)) {
+      const clientIp = serverRef.requestIP?.(request)?.address || '';
+      if (options.hub && (
+        context.sessions.size - context.sessionsByRuntime.size >= MAX_HELLOS ||
+        context.sessionsByRuntime.size >= MAX_PEERS ||
+        (clientIp && (context.pendingHellosByIp.get(clientIp) ?? 0) >= MAX_PENDING_HELLOS_PER_IP)
+      )) {
         return { handled: true, response: new Response('Hub busy', { status: 503, headers: { 'Retry-After': '1' } }) };
       }
-      const upgraded = serverRef.upgrade(request, { data: { type: 'direct-runtime' } });
+      const upgraded = serverRef.upgrade(request, {
+        data: clientIp ? { type: 'direct-runtime', clientIp } : { type: 'direct-runtime' },
+      });
       return upgraded
         ? { handled: true }
         : { handled: true, response: new Response('WebSocket upgrade failed', { status: 400 }) };
@@ -1257,6 +1286,11 @@ export const createDirectRuntimeWsRoute = (options: DirectRuntimeWsOptions) => {
       maxPayloadLength,
       open(ws: DirectWebSocket): void {
         const session = ensureSession(context, ws);
+        const clientIp = ws.data?.clientIp;
+        if (clientIp) {
+          session.pendingClientIp = clientIp;
+          context.pendingHellosByIp.set(clientIp, (context.pendingHellosByIp.get(clientIp) ?? 0) + 1);
+        }
         session.helloTimer = setTimeout(() => {
           forgetSession(context, ws);
           ws.close(1013, 'hello-timeout');

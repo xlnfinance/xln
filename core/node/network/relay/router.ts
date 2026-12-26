@@ -49,6 +49,8 @@ type RelaySocketSession = ProbedSession & {
   duplicateClosing?: true;
   /** One durable incident per socket: a peer must not fill the journal with bad frames. */
   parseIncidentPersisted?: true;
+  marketIncidentPersisted?: true;
+  peerIncidentPersisted?: true;
 };
 const SOCKET_SESSION = Symbol('xln.relay.socketSession');
 export const relaySocketSession = (

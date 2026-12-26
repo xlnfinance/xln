@@ -2187,6 +2187,14 @@ export class RuntimeP2P {
           refuse('profile.dropped_unsigned', { entity: shortId(sanitized.entityId) });
           continue;
         }
+        // Cheap read-only capacity check BEFORE expensive signature verification.
+        if (this.env.gossip?.canMakeRoom?.(sanitized) === false) {
+          refuse('profile.dropped_no_room', {
+            entity: shortId(sanitized.entityId),
+            runtimeId: shortId(sanitized.runtimeId),
+          });
+          continue;
+        }
         const result = await verifyProfileSignature(sanitized, this.env);
         if (this.closing || this.closed) return;
         if (!result.valid) {

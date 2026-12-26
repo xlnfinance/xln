@@ -185,3 +185,23 @@ test('a full list makes room from Runtimes that are not connected, and one Runti
   expect(storeVerifiedGossipProfile(crowd, makeProfile('one', 2, { runtimeId }))).toBe(true);
   expect(storeVerifiedGossipProfile(crowd, makeProfile('other Runtime'))).toBe(true);
 });
+
+test('connected Sybil Runtimes holding multiple profiles yield excess slots to a newcomer', () => {
+  const socket = { readyState: 1, send: () => true };
+  const store = createRelayStore('relay-test', { maxGossipProfiles: 3, maxGossipProfilesPerRuntime: 3 });
+  const sybilA = makeProfile('sybil-a-1', 1);
+  const sybilA2 = makeProfile('sybil-a-2', 2, { runtimeId: sybilA.runtimeId });
+  const solo = makeProfile('solo-1', 3);
+  registerClient(store, sybilA.runtimeId, socket);
+  registerClient(store, solo.runtimeId, socket);
+  for (const p of [sybilA, sybilA2, solo]) expect(storeVerifiedGossipProfile(store, p)).toBe(true);
+
+  const newcomer = makeProfile('newcomer-1', 4);
+  registerClient(store, newcomer.runtimeId, socket);
+  expect(storeVerifiedGossipProfile(store, newcomer)).toBe(true);
+  // Oldest excess profile of sybilA leaves; sybilA retains one route and solo retains its only route.
+  expect(store.gossipProfiles.has(sybilA.entityId)).toBe(false);
+  expect(store.gossipProfiles.has(sybilA2.entityId)).toBe(true);
+  expect(store.gossipProfiles.has(solo.entityId)).toBe(true);
+  expect(store.gossipProfiles.has(newcomer.entityId)).toBe(true);
+});

@@ -30,6 +30,8 @@ export interface GossipLayer {
    * a verified profile, or anyone could push out the others. `announce` skips a profile that has no room.
    */
   makeRoom: (profile: Profile) => boolean;
+  /** Read-only precheck run before expensive profile signature verification. */
+  canMakeRoom?: (profile: Profile) => boolean;
   /** Forgets the profiles of one Runtime, or all of them, in memory only. */
   clearProfiles: (runtimeId?: string) => void;
   announceJurisdiction: (announcement: JurisdictionGossipAnnouncement, officialFoundationSignerId?: string) => boolean;
@@ -333,6 +335,15 @@ export function createGossipLayer(options: GossipLayerOptions = {}): GossipLayer
     announce,
     restoreProfile,
     makeRoom: profile => makeRoomForProfile(tables, options, toNewcomer(profile)),
+    canMakeRoom: profile => {
+      const newcomer = toNewcomer(profile);
+      const { entityId, runtimeId, bytes } = newcomer;
+      if (bytes <= (tables.sizes.get(entityId) ?? 0) && runtimeKeyOf(tables.profiles.get(entityId)) === runtimeId) return true;
+      if (options.viewReferencedEntities?.()(entityId)) return true;
+      if (isRuntimeFull(tables, newcomer)) return false;
+      if (!isFull(tables, newcomer)) return true;
+      return tables.heard.size > 0 || tables.kept.size > 0 || (!tables.runtimeProfiles.has(runtimeId) && options.hasOpenSession?.(runtimeId) === true);
+    },
     clearProfiles,
     announceJurisdiction,
     getProfile,

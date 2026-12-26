@@ -203,7 +203,7 @@ Every state machine layer exposes the exact same five-part naming and structural
 
 ### `INV-S-06` · Vendor-Agnostic KV Engine Contract `[ENFORCED]`
 - Durability depends ONLY on the `RuntimeDbLike` ordered KV interface (`get`, `put`, `del`, atomic `batch`, lexicographic `keys` range iteration) + `INV-S-01`/`INV-S-02`.
-- LevelDB (`classic-level` + `browser-level` + `rusty-leveldb`) is canonical for v1 because TS and Rust share one on-disk format. Server hubs MAY swap to **RocksDB** (or **MDBX**) behind the exact same 10 KB Merkle cell contract without changing a single protocol hash or state root.
+- **Platform matrix:** Browser & Chrome Extension run **IndexedDB** via `browser-level` (RocksDB is native C++ and cannot run inside browser/extension sandboxes). Server TS/Rust and Native Mobile (iOS/Android) share LevelDB (`classic-level` / `rusty-leveldb`) for v1 TS↔Rust on-disk interchangeability, and MAY swap cleanly to **RocksDB** after v1 behind the exact same 10 KB Merkle cell contract without changing a single protocol hash or state root.
 
 ### `INV-S-07` · Loud Rejection of Obsolete or Damaged Storage `[ENFORCED]`
 - Unknown schema versions, missing referenced chunks/rows, or hash mismatches fail loudly at open/read time; silent fallback to empty state is forbidden.
@@ -215,20 +215,18 @@ Every state machine layer exposes the exact same five-part naming and structural
 ### `INV-N-01` · Authenticated Session & Strict Replay Protection `[ENFORCED]`
 - One-time recipient-bound `hello`, AEAD/MAC encrypted envelopes, strictly monotonic `encSeq`, immediate pre-auth socket close on `HELLO_AUTH_INVALID` (`4003`), unconditional `helloTimer` arming on `open()`.
 
-### `INV-N-02` · Cheap-Before-Expensive Admission & Non-Evicting Precheck `[PARTIAL]`
-- Validate frame size, staleness/timestamp, and per-Runtime/per-IP quotas **before** cryptographic signature verification and **before** evicting any existing peer entry.
-- *Status:* Enforced on `relay/router.ts` + `relay/store.ts` (`gossipProfilePrecheckRefusal`); direct P2P channel (`direct-runtime-bun.ts`) per-peer profile budget and pre-auth per-IP cap remain open P0 targets.
+### `INV-N-02` · Cheap-Before-Expensive Admission & Non-Evicting Precheck `[ENFORCED]`
+- Validate frame size, staleness/timestamp, read-only directory capacity (`canMakeRoom` / `gossipProfilePrecheckRefusal`), and per-Runtime/per-session gossip budgets (`gossipBudget` on `direct-runtime-bun.ts`) **before** cryptographic signature verification and **before** evicting any existing peer entry.
 
-### `INV-N-03` · Zero Peer-Triggered Synchronous `fsync` Amplification `[PARTIAL]`
+### `INV-N-03` · Zero Peer-Triggered Synchronous `fsync` Amplification `[ENFORCED]`
 - Untrusted peer frame refusals MUST NOT trigger synchronous disk `fsync` per packet on the shared relay/Runtime event loop.
-- *Status:* Open P0 on `core/node/network/relay/router.ts` (`persistIncident = true` default); must be disabled or rate-limited to once per socket before mainnet.
+- `relay/router.ts` defaults `persistIncident = false`, and `relay/ws-handler.ts` gates parse, market, and peer exceptions behind once-per-session flags (`parseIncidentPersisted`, `marketIncidentPersisted`, `peerIncidentPersisted`).
 
-### `INV-N-04` · Eclipse-Resistant Directory Eviction `[PARTIAL]`
-- Gossip directories (`50,000` profiles, `1,000/Runtime`, `128` community jurisdictions) MUST protect newcomers' first route via fair eviction rather than freezing full directories until restart.
-- *Status:* Enforced in `gossip/layer.ts`; `relay/store.ts` must unify onto that eviction rule.
+### `INV-N-04` · Eclipse-Resistant Directory Eviction `[ENFORCED]`
+- Gossip directories (`50,000` profiles, `1,000/Runtime`, `128` community jurisdictions) protect newcomers' first route via fair eviction: `relay/store.ts` evicts disconnected Runtimes first (wallets before hubs), then oldest excess profiles of connected Runtimes holding `> 1` profile (preserving every Runtime's last route), matching `gossip/layer.ts`.
 
 ### `INV-N-05` · Symmetric Client/Server Bounds & SSRF Guard `[PARTIAL]`
-- Client and server sockets enforce bounded `maxPayloadLength`, inbound frame queues, `bufferedAmount` backpressure, bounded `directClients`, and strict non-private/validated `wsUrl` admission.
+- Server sockets enforce bounded `maxPayloadLength`, `MAX_PENDING_HELLOS_PER_IP = 32` (`direct-runtime-bun.ts`), inbound frame queues, and `bufferedAmount` backpressure. Client-side symmetric queue/payload caps, bounded `directClients`, and strict non-private `wsUrl` admission remain open targets.
 
 ### `INV-N-06` · Fault-Isolated Multi-Hub Orderbook & Event-Driven Sync `[PARTIAL]`
 - Failure of one Hub MUST NOT drop a subscriber's merged orderbook; healthy hubs continue publishing while naming degraded hubs (`relay/market/subscription-lifecycle.ts` must replace `Promise.all` with `Promise.allSettled` + shared computation per `(hubs, pair, depth)`).
@@ -283,6 +281,10 @@ Every state machine layer exposes the exact same five-part naming and structural
 
 ### `INV-UI-04` · Visual & Accessibility Quality Bar `[ENFORCED]`
 - Zero overlapping dropdowns/popovers, >= 4.5:1 text contrast in both dark and light modes, zero uncaught console errors, full keyboard navigation, and bounded component file size (`core/scripts/checks/policy/check-frontend-file-size.ts`, `core/scripts/checks/policy/check-flow-e2e-coverage.ts`).
+
+### `INV-UI-05` · Mathematical Design Guidelines & Microsecond Screen SLA `[ENFORCED]`
+- UI adheres to the 10 mathematical layout/geometry rules in [`docs/design-guidelines.md`](design-guidelines.md) (concentric corner radii, 4-module QR quiet zone, 3-column alignment, monotone chart clamping, base-centered 3D orbit pivot, safe framing above drawers/scrubbers).
+- Route transitions record microsecond-precision first-paint latencies in `window.__xlnPerf` (`ui/src/runtime/perf-bench.ts`); any screen exceeding `1,000 ms` emits a `perf_investigate` diagnostic.
 
 ---
 

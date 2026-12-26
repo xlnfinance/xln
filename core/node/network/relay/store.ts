@@ -443,23 +443,38 @@ export const clearDebugTimeline = (store: RelayStore): void => {
 // ---------------------------------------------------------------------------
 
 /**
- * One Runtime cannot take the whole list, and a full list never keeps out a new wallet or hub while it
- * holds the profile of a Runtime that is not connected. The one heard from longest ago makes room, wallets
- * before hubs. Its Runtime announces it again at the next connection.
+ * One Runtime cannot take the whole list, and a full list never keeps out a new wallet or hub:
+ * first evict the oldest profile of a disconnected Runtime (wallets before hubs); if every stored
+ * Runtime is connected, evict the oldest excess profile from a connected Runtime holding > 1
+ * profile (wallets before hubs) so connected Sybil Runtimes can never lock out a newcomer's first route.
  */
 const makeRoomForProfile = (store: RelayStore, runtimeId: string): string | null => {
-  let ofRuntime = 0;
-  let oldest: { entityId: string; hub: boolean; seq: number } | undefined;
-  for (const [entityId, { profile, seq }] of store.gossipProfiles) {
-    if (profile.runtimeId === runtimeId) ofRuntime += 1;
-    if (store.clients.has(profile.runtimeId)) continue;
-    const hub = isHubProfile(profile);
-    if (!oldest || (hub === oldest.hub ? seq < oldest.seq : oldest.hub)) oldest = { entityId, hub, seq };
+  const counts = new Map<string, number>();
+  for (const { profile } of store.gossipProfiles.values()) {
+    counts.set(profile.runtimeId, (counts.get(profile.runtimeId) ?? 0) + 1);
   }
+  const ofRuntime = counts.get(runtimeId) ?? 0;
   if (ofRuntime >= store.maxGossipProfilesPerRuntime) return 'GOSSIP_PROFILE_RUNTIME_LIMIT';
   if (store.gossipProfiles.size < store.maxGossipProfiles) return null;
-  if (!oldest) return 'GOSSIP_PROFILE_CAP_EXCEEDED';
-  store.gossipProfiles.delete(oldest.entityId);
+  let oldestDisconnected: { entityId: string; hub: boolean; seq: number } | undefined;
+  let oldestExcessConnected: { entityId: string; hub: boolean; seq: number } | undefined;
+  for (const [entityId, { profile, seq }] of store.gossipProfiles) {
+    const hub = isHubProfile(profile);
+    if (!store.clients.has(profile.runtimeId)) {
+      if (!oldestDisconnected || (hub === oldestDisconnected.hub ? seq < oldestDisconnected.seq : oldestDisconnected.hub)) {
+        oldestDisconnected = { entityId, hub, seq };
+      }
+      continue;
+    }
+    if ((counts.get(profile.runtimeId) ?? 0) > 1 && profile.runtimeId !== runtimeId) {
+      if (!oldestExcessConnected || (hub === oldestExcessConnected.hub ? seq < oldestExcessConnected.seq : oldestExcessConnected.hub)) {
+        oldestExcessConnected = { entityId, hub, seq };
+      }
+    }
+  }
+  const victim = oldestDisconnected ?? oldestExcessConnected;
+  if (!victim) return 'GOSSIP_PROFILE_CAP_EXCEEDED';
+  store.gossipProfiles.delete(victim.entityId);
   return null;
 };
 
