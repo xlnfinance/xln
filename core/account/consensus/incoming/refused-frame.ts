@@ -287,7 +287,20 @@ export const withdrawRefusedFrame = (
   ) return undefined;
   // Nothing resends a frame while both sides stay online, so a refused deposit does not wait. It is signed again once
   // and the second refusal drops it, so it cannot loop.
-  if (!carriedByFrame && clockRefusable && !holdsDeposit(pending) && !belowOwn && entityTimestamp - pending.timestamp < REFUSED_FRAME_MIN_AGE_MS) {
+  // A confirmed second refusal of a credit-refusable tx or lending_disburse after retry is terminal and must evict
+  // immediately instead of waiting REFUSED_FRAME_MIN_AGE_MS for another resend.
+  const terminalRetryRefusal =
+    retriedAfterRefusal
+    && pending.accountTxs.some(tx => isClockCreditRefusableAccountTx(tx) || tx.type === 'lending_disburse')
+    && (pendingNonce === undefined || proof.nonce > pendingNonce);
+  if (
+    !carriedByFrame
+    && clockRefusable
+    && !holdsDeposit(pending)
+    && !belowOwn
+    && !terminalRetryRefusal
+    && entityTimestamp - pending.timestamp < REFUSED_FRAME_MIN_AGE_MS
+  ) {
     events.push(`⏳ Frame ${pending.height} refused while fresh: the clocks disagree, waiting for the next resend`);
     return accountInputApplied({ events });
   }

@@ -472,9 +472,6 @@ const applyRefusedAccountIntentFollowups = (
   effects: CommittedAccountEffects,
 ): void => {
   effects.candidateEffects.push(...refusedAccountIntentEvents(state.entityId, counterpartyId, result));
-  if (result.failedLendingDisbursements && result.failedLendingDisbursements.length > 0) {
-    applyRejectedLendingDraws(state, account, result.failedLendingDisbursements);
-  }
   for (const failure of result.failedHtlcLocks ?? []) {
     const followup = failedProposalHtlcFollowup(state, failure);
     if (followup.kind === 'absent') continue;
@@ -528,6 +525,11 @@ export const applyCommittedAccountInput = async (
     accountHandlerLog.debug('machine.created', { counterparty: shortId(counterpartyId) });
   }
 
+  // Release refused lending_disburse facility reserves before evaluating any
+  // bundled transactions in the next committed frame of this same input.
+  if (result.failedLendingDisbursements && result.failedLendingDisbursements.length > 0) {
+    applyRejectedLendingDraws(state, account, result.failedLendingDisbursements);
+  }
   await applyCommittedFrameTransactions(context, {
     outputs: accountOutputs.sameJurisdictionSwaps,
     index: 0,

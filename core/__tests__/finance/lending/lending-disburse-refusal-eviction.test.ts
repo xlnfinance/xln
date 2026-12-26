@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { evictRefusedPendingFrame } from '../../../account/consensus/incoming/collision';
+import { withdrawRefusedFrame } from '../../../account/consensus/incoming/refused-frame';
+import { buildAccountProofBodyFromJurisdictions } from '../../../account/consensus/helpers';
 import { approvedLendingDraw, lendingFacilityKey, lendingTermsKey } from '../../../books/lend/policy';
 import { applyRejectedLendingDraws } from '../../../entity/consensus/account/failed-proposal-followups';
 import { entity, makeAccount } from '../../helpers/cross-j';
@@ -11,23 +13,28 @@ const BORROWER = entity('11');
 const LOAN_ID = 'loan-aaaa1111bbbb2222';
 const REQUEST_ID = 'borrow-1111222233334444';
 
+const makeDisburseTx = (expiresAt = 500_000): Extract<AccountTx, { type: 'lending_disburse' }> => ({
+  type: 'lending_disburse',
+  data: {
+    loanId: LOAN_ID,
+    requestId: REQUEST_ID,
+    hubEntityId: HUB,
+    borrowerEntityId: BORROWER,
+    tokenId: 1,
+    amount: 500n,
+    termId: '1d',
+    interestBps: 50,
+    maxInterestBps: 100,
+    lateMs: 86_400_000,
+    maxLateMs: 86_400_000,
+    expiresAt,
+  },
+});
+
 describe('lending_disburse refusal eviction & opening loan guard', () => {
   test('P0-2: evictRefusedPendingFrame removes lending_disburse and surfaces failedLendingDisbursements for Entity cleanup', () => {
     const account = makeAccount(BORROWER, HUB);
-    const disburseTx: Extract<AccountTx, { type: 'lending_disburse' }> = {
-      type: 'lending_disburse',
-      data: {
-        loanId: LOAN_ID,
-        requestId: REQUEST_ID,
-        hubEntityId: HUB,
-        borrowerEntityId: BORROWER,
-        tokenId: 1,
-        amount: 500n,
-        termId: '1d',
-        interestBps: 50,
-        lateMs: 86_400_000,
-      },
-    };
+    const disburseTx = makeDisburseTx();
     account.pendingFrame = {
       height: 2,
       timestamp: 1_000,
@@ -66,6 +73,70 @@ describe('lending_disburse refusal eviction & opening loan guard', () => {
 
     applyRejectedLendingDraws(state, account, evicted.failedLendingDisbursements);
     expect(loans.has(LOAN_ID)).toBe(false);
+  });
+
+  test('R2 A2.2: second standalone refusal of lending_disburse evicts immediately even within REFUSED_FRAME_MIN_AGE_MS', () => {
+    const account = makeAccount(BORROWER, HUB);
+    account.proofHeader = { fromEntity: HUB, toEntity: BORROWER, nextProofNonce: 3 };
+    const disburseTx = makeDisburseTx(10_000);
+    const proofBody = buildAccountProofBodyFromJurisdictions(new Map(), account);
+    const makeRefusal = (hash: string, nonce: number) => ({
+      hash,
+      proofBodyHash: proofBody.proofBodyHash,
+      nonce,
+      proposerIsLeft: false,
+      hanko: '0x' + '11'.repeat(65),
+    });
+
+    // Attempt 1: first refusal rolls back pending frame and records lastRollbackFrameHash.
+    account.pendingFrame = {
+      height: 2,
+      timestamp: 100_000,
+      accountTxs: [disburseTx],
+      prevFrameHash: '0x00',
+      accountStateRoot: '0x00',
+      stateHash: '0x01',
+    };
+    account.currentDisputeProofNonce = 1;
+    const first = withdrawRefusedFrame(
+      new Map(),
+      account,
+      makeRefusal('0x' + 'aa'.repeat(32), 2),
+      101_000,
+      [],
+      true,
+    );
+    expect(first?.ok).toBe(true);
+    if (first?.ok) {
+      expect(first.pendingFrameWithdrawn).toBe(true);
+      expect(first.failedLendingDisbursements).toBeUndefined();
+    }
+    expect(account.lastRollbackFrameHash).toBe('0x' + 'aa'.repeat(32));
+
+    // Attempt 2: retried frame receives second standalone refusal only 1s later (< 10s REFUSED_FRAME_MIN_AGE_MS).
+    account.pendingFrame = {
+      height: 2,
+      timestamp: 102_000,
+      accountTxs: [disburseTx],
+      prevFrameHash: '0x00',
+      accountStateRoot: '0x00',
+      stateHash: '0x02',
+    };
+    account.currentDisputeProofNonce = 3;
+    const second = withdrawRefusedFrame(
+      new Map(),
+      account,
+      makeRefusal('0x' + 'bb'.repeat(32), 4),
+      103_000,
+      [],
+      false,
+    );
+    expect(second?.ok).toBe(true);
+    if (second?.ok) {
+      expect(second.pendingFrameWithdrawn).toBe(true);
+      expect(second.failedLendingDisbursements).toEqual([disburseTx.data]);
+    }
+    expect(account.pendingFrame).toBeUndefined();
   });
 
   test('unacked opening loan past dueAt does not blacklist borrower on another term/token', () => {

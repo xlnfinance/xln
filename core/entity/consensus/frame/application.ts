@@ -670,9 +670,9 @@ type ProposePendingAccountFramesContext = {
 //   inserts a new Delta row via createDeltaDraft, shifting ProofBody.tokenIds/offdeltas and
 //   halting Stage-3 workers with POST_SETTLEMENT_PROOF_BODY_HASH_MISMATCH if a Hanko was
 //   signed before it). For an existing tokenId it changes only left/rightCreditLimit.
-// - credit_request, rebalance_policy, swap_cancel_request, lending_borrow_request, and
-//   lending_close_request never insert deltas or alter any ProofBody / settlement-hash field.
-// - All other 17 variants mutate ProofBody; unknown tx types fail closed.
+// - credit_request, rebalance_policy, swap_cancel_request, and lending_borrow_request
+//   never insert deltas or alter any ProofBody / settlement-hash field.
+// - All other 18 variants mutate ProofBody; unknown tx types fail closed.
 const mutatesAccountProofBody = (account: AccountReplica, tx: AccountTx): boolean => {
   switch (tx.type) {
     case 'set_credit_limit':
