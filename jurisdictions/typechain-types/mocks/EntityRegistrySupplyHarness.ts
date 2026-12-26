@@ -93,6 +93,8 @@ export interface EntityRegistrySupplyHarnessInterface extends Interface {
       | "boardEpochs"
       | "cancelBoardProposal"
       | "cancelBoardProposalWithCollateral"
+      | "cancelControlShareRelease"
+      | "cancelControlShareReleaseWithCollateral"
       | "cancelEntityRegistryAction"
       | "computeBoardProposalCancelHash"
       | "computeBoardProposalHash"
@@ -108,6 +110,7 @@ export interface EntityRegistrySupplyHarnessInterface extends Interface {
       | "entities"
       | "entityActionNonces"
       | "entityTransferTokens"
+      | "executeControlShareRelease"
       | "extendFoundationDelay"
       | "extendFoundationDelayWithCollateral"
       | "foundationAddShareDepository"
@@ -120,8 +123,10 @@ export interface EntityRegistrySupplyHarnessInterface extends Interface {
       | "harnessBurn"
       | "harnessMint"
       | "hasExternalCirculatingControl"
+      | "hasExternalCirculatingDividend"
       | "isApprovedForAll"
       | "nextNumber"
+      | "pendingControlReleases"
       | "pendingProposalNonce"
       | "proposeBoard"
       | "proposeBoardWithCollateral"
@@ -143,6 +148,7 @@ export interface EntityRegistrySupplyHarnessInterface extends Interface {
       | "supportsInterface"
       | "syncControlReserveToken"
       | "uri"
+      | "verifyCounterDisputeHanko"
       | "verifyCurrentHankoSignature"
       | "verifyHankoSignature"
       | "watchtowerMinSequence"
@@ -277,6 +283,14 @@ export interface EntityRegistrySupplyHarnessInterface extends Interface {
     values: [BytesLike, BigNumberish, BytesLike[], HubVoteAttestationStruct[]]
   ): string;
   encodeFunctionData(
+    functionFragment: "cancelControlShareRelease",
+    values: [BigNumberish, BytesLike[]]
+  ): string;
+  encodeFunctionData(
+    functionFragment: "cancelControlShareReleaseWithCollateral",
+    values: [BigNumberish, BytesLike[], HubVoteAttestationStruct[]]
+  ): string;
+  encodeFunctionData(
     functionFragment: "cancelEntityRegistryAction",
     values: [BigNumberish, BytesLike, BigNumberish, BytesLike]
   ): string;
@@ -347,6 +361,10 @@ export interface EntityRegistrySupplyHarnessInterface extends Interface {
     values: [BigNumberish, AddressLike, BigNumberish, BigNumberish, BytesLike]
   ): string;
   encodeFunctionData(
+    functionFragment: "executeControlShareRelease",
+    values: [BigNumberish]
+  ): string;
+  encodeFunctionData(
     functionFragment: "extendFoundationDelay",
     values: [BytesLike, BigNumberish, BytesLike[]]
   ): string;
@@ -402,12 +420,20 @@ export interface EntityRegistrySupplyHarnessInterface extends Interface {
     values: [BigNumberish]
   ): string;
   encodeFunctionData(
+    functionFragment: "hasExternalCirculatingDividend",
+    values: [BigNumberish]
+  ): string;
+  encodeFunctionData(
     functionFragment: "isApprovedForAll",
     values: [AddressLike, AddressLike]
   ): string;
   encodeFunctionData(
     functionFragment: "nextNumber",
     values?: undefined
+  ): string;
+  encodeFunctionData(
+    functionFragment: "pendingControlReleases",
+    values: [BytesLike]
   ): string;
   encodeFunctionData(
     functionFragment: "pendingProposalNonce",
@@ -527,6 +553,10 @@ export interface EntityRegistrySupplyHarnessInterface extends Interface {
   ): string;
   encodeFunctionData(functionFragment: "uri", values: [BigNumberish]): string;
   encodeFunctionData(
+    functionFragment: "verifyCounterDisputeHanko",
+    values: [BytesLike, BytesLike]
+  ): string;
+  encodeFunctionData(
     functionFragment: "verifyCurrentHankoSignature",
     values: [BytesLike, BytesLike]
   ): string;
@@ -645,6 +675,14 @@ export interface EntityRegistrySupplyHarnessInterface extends Interface {
     data: BytesLike
   ): Result;
   decodeFunctionResult(
+    functionFragment: "cancelControlShareRelease",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "cancelControlShareReleaseWithCollateral",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
     functionFragment: "cancelEntityRegistryAction",
     data: BytesLike
   ): Result;
@@ -702,6 +740,10 @@ export interface EntityRegistrySupplyHarnessInterface extends Interface {
     data: BytesLike
   ): Result;
   decodeFunctionResult(
+    functionFragment: "executeControlShareRelease",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
     functionFragment: "extendFoundationDelay",
     data: BytesLike
   ): Result;
@@ -750,10 +792,18 @@ export interface EntityRegistrySupplyHarnessInterface extends Interface {
     data: BytesLike
   ): Result;
   decodeFunctionResult(
+    functionFragment: "hasExternalCirculatingDividend",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
     functionFragment: "isApprovedForAll",
     data: BytesLike
   ): Result;
   decodeFunctionResult(functionFragment: "nextNumber", data: BytesLike): Result;
+  decodeFunctionResult(
+    functionFragment: "pendingControlReleases",
+    data: BytesLike
+  ): Result;
   decodeFunctionResult(
     functionFragment: "pendingProposalNonce",
     data: BytesLike
@@ -835,6 +885,10 @@ export interface EntityRegistrySupplyHarnessInterface extends Interface {
     data: BytesLike
   ): Result;
   decodeFunctionResult(functionFragment: "uri", data: BytesLike): Result;
+  decodeFunctionResult(
+    functionFragment: "verifyCounterDisputeHanko",
+    data: BytesLike
+  ): Result;
   decodeFunctionResult(
     functionFragment: "verifyCurrentHankoSignature",
     data: BytesLike
@@ -1452,6 +1506,22 @@ export interface EntityRegistrySupplyHarness extends BaseContract {
     "nonpayable"
   >;
 
+  cancelControlShareRelease: TypedContractMethod<
+    [entityNumber: BigNumberish, controlHankos: BytesLike[]],
+    [void],
+    "nonpayable"
+  >;
+
+  cancelControlShareReleaseWithCollateral: TypedContractMethod<
+    [
+      entityNumber: BigNumberish,
+      controlHankos: BytesLike[],
+      hubAttestations: HubVoteAttestationStruct[]
+    ],
+    [void],
+    "nonpayable"
+  >;
+
   cancelEntityRegistryAction: TypedContractMethod<
     [
       entityNumber: BigNumberish,
@@ -1615,6 +1685,12 @@ export interface EntityRegistrySupplyHarness extends BaseContract {
     "nonpayable"
   >;
 
+  executeControlShareRelease: TypedContractMethod<
+    [entityNumber: BigNumberish],
+    [void],
+    "nonpayable"
+  >;
+
   extendFoundationDelay: TypedContractMethod<
     [
       entityId: BytesLike,
@@ -1717,6 +1793,12 @@ export interface EntityRegistrySupplyHarness extends BaseContract {
     "view"
   >;
 
+  hasExternalCirculatingDividend: TypedContractMethod<
+    [entityNumber: BigNumberish],
+    [boolean],
+    "view"
+  >;
+
   isApprovedForAll: TypedContractMethod<
     [account: AddressLike, operator: AddressLike],
     [boolean],
@@ -1724,6 +1806,23 @@ export interface EntityRegistrySupplyHarness extends BaseContract {
   >;
 
   nextNumber: TypedContractMethod<[], [bigint], "view">;
+
+  pendingControlReleases: TypedContractMethod<
+    [arg0: BytesLike],
+    [
+      [string, string, bigint, bigint, bigint, bigint, string, string] & {
+        recipient: string;
+        beneficiaryEntity: string;
+        controlAmount: bigint;
+        dividendAmount: bigint;
+        activateAt: bigint;
+        actionNonce: bigint;
+        digest: string;
+        purpose: string;
+      }
+    ],
+    "view"
+  >;
 
   pendingProposalNonce: TypedContractMethod<
     [arg0: BytesLike],
@@ -1891,6 +1990,12 @@ export interface EntityRegistrySupplyHarness extends BaseContract {
 
   uri: TypedContractMethod<[arg0: BigNumberish], [string], "view">;
 
+  verifyCounterDisputeHanko: TypedContractMethod<
+    [hankoData: BytesLike, hash: BytesLike],
+    [[string, boolean] & { entityId: string; success: boolean }],
+    "view"
+  >;
+
   verifyCurrentHankoSignature: TypedContractMethod<
     [hankoData: BytesLike, hash: BytesLike],
     [[string, boolean] & { entityId: string; success: boolean }],
@@ -2017,6 +2122,24 @@ export interface EntityRegistrySupplyHarness extends BaseContract {
       entityId: BytesLike,
       proposerType: BigNumberish,
       authorizations: BytesLike[],
+      hubAttestations: HubVoteAttestationStruct[]
+    ],
+    [void],
+    "nonpayable"
+  >;
+  getFunction(
+    nameOrSignature: "cancelControlShareRelease"
+  ): TypedContractMethod<
+    [entityNumber: BigNumberish, controlHankos: BytesLike[]],
+    [void],
+    "nonpayable"
+  >;
+  getFunction(
+    nameOrSignature: "cancelControlShareReleaseWithCollateral"
+  ): TypedContractMethod<
+    [
+      entityNumber: BigNumberish,
+      controlHankos: BytesLike[],
       hubAttestations: HubVoteAttestationStruct[]
     ],
     [void],
@@ -2201,6 +2324,9 @@ export interface EntityRegistrySupplyHarness extends BaseContract {
     "nonpayable"
   >;
   getFunction(
+    nameOrSignature: "executeControlShareRelease"
+  ): TypedContractMethod<[entityNumber: BigNumberish], [void], "nonpayable">;
+  getFunction(
     nameOrSignature: "extendFoundationDelay"
   ): TypedContractMethod<
     [
@@ -2311,6 +2437,9 @@ export interface EntityRegistrySupplyHarness extends BaseContract {
     nameOrSignature: "hasExternalCirculatingControl"
   ): TypedContractMethod<[entityNumber: BigNumberish], [boolean], "view">;
   getFunction(
+    nameOrSignature: "hasExternalCirculatingDividend"
+  ): TypedContractMethod<[entityNumber: BigNumberish], [boolean], "view">;
+  getFunction(
     nameOrSignature: "isApprovedForAll"
   ): TypedContractMethod<
     [account: AddressLike, operator: AddressLike],
@@ -2320,6 +2449,24 @@ export interface EntityRegistrySupplyHarness extends BaseContract {
   getFunction(
     nameOrSignature: "nextNumber"
   ): TypedContractMethod<[], [bigint], "view">;
+  getFunction(
+    nameOrSignature: "pendingControlReleases"
+  ): TypedContractMethod<
+    [arg0: BytesLike],
+    [
+      [string, string, bigint, bigint, bigint, bigint, string, string] & {
+        recipient: string;
+        beneficiaryEntity: string;
+        controlAmount: bigint;
+        dividendAmount: bigint;
+        activateAt: bigint;
+        actionNonce: bigint;
+        digest: string;
+        purpose: string;
+      }
+    ],
+    "view"
+  >;
   getFunction(
     nameOrSignature: "pendingProposalNonce"
   ): TypedContractMethod<[arg0: BytesLike], [bigint], "view">;
@@ -2491,6 +2638,13 @@ export interface EntityRegistrySupplyHarness extends BaseContract {
   getFunction(
     nameOrSignature: "uri"
   ): TypedContractMethod<[arg0: BigNumberish], [string], "view">;
+  getFunction(
+    nameOrSignature: "verifyCounterDisputeHanko"
+  ): TypedContractMethod<
+    [hankoData: BytesLike, hash: BytesLike],
+    [[string, boolean] & { entityId: string; success: boolean }],
+    "view"
+  >;
   getFunction(
     nameOrSignature: "verifyCurrentHankoSignature"
   ): TypedContractMethod<

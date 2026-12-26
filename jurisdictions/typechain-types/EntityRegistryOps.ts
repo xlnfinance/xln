@@ -60,9 +60,18 @@ export interface EntityRegistryOpsInterface extends Interface {
   getEvent(
     nameOrSignatureOrTopic:
       | "BoardActivated"
+      | "BoardProposed"
       | "ControlReserveTokenSynced"
+      | "ControlShareReleaseCancelled"
+      | "ControlShareReleaseQueued"
+      | "ControlSharesReleased"
+      | "ControlSharesReleasedByControl"
+      | "EntityRegistered"
+      | "EntityRegistryActionCancelled"
+      | "EntityRegistryActionExecuted"
       | "ExternalTokenListed"
       | "FoundationDelayExtended"
+      | "GovernanceEnabled"
       | "ProposalCancelled"
       | "ShareDepositoryBound"
   ): EventFragment;
@@ -109,6 +118,34 @@ export namespace BoardActivatedEvent {
   export type LogDescription = TypedLogDescription<Event>;
 }
 
+export namespace BoardProposedEvent {
+  export type InputTuple = [
+    entityId: BytesLike,
+    proposedBoardHash: BytesLike,
+    authority: BigNumberish,
+    proposalNonce: BigNumberish,
+    activateAt: BigNumberish
+  ];
+  export type OutputTuple = [
+    entityId: string,
+    proposedBoardHash: string,
+    authority: bigint,
+    proposalNonce: bigint,
+    activateAt: bigint
+  ];
+  export interface OutputObject {
+    entityId: string;
+    proposedBoardHash: string;
+    authority: bigint;
+    proposalNonce: bigint;
+    activateAt: bigint;
+  }
+  export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
+  export type Filter = TypedDeferredTopicFilter<Event>;
+  export type Log = TypedEventLog<Event>;
+  export type LogDescription = TypedLogDescription<Event>;
+}
+
 export namespace ControlReserveTokenSyncedEvent {
   export type InputTuple = [
     entityId: BytesLike,
@@ -124,6 +161,205 @@ export namespace ControlReserveTokenSyncedEvent {
     entityId: string;
     depository: string;
     internalTokenId: bigint;
+  }
+  export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
+  export type Filter = TypedDeferredTopicFilter<Event>;
+  export type Log = TypedEventLog<Event>;
+  export type LogDescription = TypedLogDescription<Event>;
+}
+
+export namespace ControlShareReleaseCancelledEvent {
+  export type InputTuple = [
+    entityId: BytesLike,
+    actionNonce: BigNumberish,
+    digest: BytesLike
+  ];
+  export type OutputTuple = [
+    entityId: string,
+    actionNonce: bigint,
+    digest: string
+  ];
+  export interface OutputObject {
+    entityId: string;
+    actionNonce: bigint;
+    digest: string;
+  }
+  export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
+  export type Filter = TypedDeferredTopicFilter<Event>;
+  export type Log = TypedEventLog<Event>;
+  export type LogDescription = TypedLogDescription<Event>;
+}
+
+export namespace ControlShareReleaseQueuedEvent {
+  export type InputTuple = [
+    entityId: BytesLike,
+    recipient: AddressLike,
+    beneficiaryEntity: BytesLike,
+    actionNonce: BigNumberish,
+    activateAt: BigNumberish,
+    controlAmount: BigNumberish,
+    dividendAmount: BigNumberish,
+    purpose: string
+  ];
+  export type OutputTuple = [
+    entityId: string,
+    recipient: string,
+    beneficiaryEntity: string,
+    actionNonce: bigint,
+    activateAt: bigint,
+    controlAmount: bigint,
+    dividendAmount: bigint,
+    purpose: string
+  ];
+  export interface OutputObject {
+    entityId: string;
+    recipient: string;
+    beneficiaryEntity: string;
+    actionNonce: bigint;
+    activateAt: bigint;
+    controlAmount: bigint;
+    dividendAmount: bigint;
+    purpose: string;
+  }
+  export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
+  export type Filter = TypedDeferredTopicFilter<Event>;
+  export type Log = TypedEventLog<Event>;
+  export type LogDescription = TypedLogDescription<Event>;
+}
+
+export namespace ControlSharesReleasedEvent {
+  export type InputTuple = [
+    entityId: BytesLike,
+    depository: AddressLike,
+    controlAmount: BigNumberish,
+    dividendAmount: BigNumberish,
+    purpose: string
+  ];
+  export type OutputTuple = [
+    entityId: string,
+    depository: string,
+    controlAmount: bigint,
+    dividendAmount: bigint,
+    purpose: string
+  ];
+  export interface OutputObject {
+    entityId: string;
+    depository: string;
+    controlAmount: bigint;
+    dividendAmount: bigint;
+    purpose: string;
+  }
+  export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
+  export type Filter = TypedDeferredTopicFilter<Event>;
+  export type Log = TypedEventLog<Event>;
+  export type LogDescription = TypedLogDescription<Event>;
+}
+
+export namespace ControlSharesReleasedByControlEvent {
+  export type InputTuple = [
+    entityId: BytesLike,
+    depository: AddressLike,
+    beneficiaryEntity: BytesLike,
+    controlActionNonce: BigNumberish,
+    actionHash: BytesLike,
+    controlAmount: BigNumberish,
+    dividendAmount: BigNumberish,
+    purpose: string
+  ];
+  export type OutputTuple = [
+    entityId: string,
+    depository: string,
+    beneficiaryEntity: string,
+    controlActionNonce: bigint,
+    actionHash: string,
+    controlAmount: bigint,
+    dividendAmount: bigint,
+    purpose: string
+  ];
+  export interface OutputObject {
+    entityId: string;
+    depository: string;
+    beneficiaryEntity: string;
+    controlActionNonce: bigint;
+    actionHash: string;
+    controlAmount: bigint;
+    dividendAmount: bigint;
+    purpose: string;
+  }
+  export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
+  export type Filter = TypedDeferredTopicFilter<Event>;
+  export type Log = TypedEventLog<Event>;
+  export type LogDescription = TypedLogDescription<Event>;
+}
+
+export namespace EntityRegisteredEvent {
+  export type InputTuple = [
+    entityId: BytesLike,
+    entityNumber: BigNumberish,
+    boardHash: BytesLike
+  ];
+  export type OutputTuple = [
+    entityId: string,
+    entityNumber: bigint,
+    boardHash: string
+  ];
+  export interface OutputObject {
+    entityId: string;
+    entityNumber: bigint;
+    boardHash: string;
+  }
+  export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
+  export type Filter = TypedDeferredTopicFilter<Event>;
+  export type Log = TypedEventLog<Event>;
+  export type LogDescription = TypedLogDescription<Event>;
+}
+
+export namespace EntityRegistryActionCancelledEvent {
+  export type InputTuple = [
+    entityId: BytesLike,
+    actionNonce: BigNumberish,
+    cancelledActionHash: BytesLike,
+    cancelledActionKind: BigNumberish,
+    cancelHash: BytesLike
+  ];
+  export type OutputTuple = [
+    entityId: string,
+    actionNonce: bigint,
+    cancelledActionHash: string,
+    cancelledActionKind: bigint,
+    cancelHash: string
+  ];
+  export interface OutputObject {
+    entityId: string;
+    actionNonce: bigint;
+    cancelledActionHash: string;
+    cancelledActionKind: bigint;
+    cancelHash: string;
+  }
+  export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
+  export type Filter = TypedDeferredTopicFilter<Event>;
+  export type Log = TypedEventLog<Event>;
+  export type LogDescription = TypedLogDescription<Event>;
+}
+
+export namespace EntityRegistryActionExecutedEvent {
+  export type InputTuple = [
+    entityId: BytesLike,
+    actionNonce: BigNumberish,
+    actionHash: BytesLike,
+    actionKind: BigNumberish
+  ];
+  export type OutputTuple = [
+    entityId: string,
+    actionNonce: bigint,
+    actionHash: string,
+    actionKind: bigint
+  ];
+  export interface OutputObject {
+    entityId: string;
+    actionNonce: bigint;
+    actionHash: string;
+    actionKind: bigint;
   }
   export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
   export type Filter = TypedDeferredTopicFilter<Event>;
@@ -174,6 +410,28 @@ export namespace FoundationDelayExtendedEvent {
     entityId: string;
     previousDelay: bigint;
     newDelay: bigint;
+  }
+  export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
+  export type Filter = TypedDeferredTopicFilter<Event>;
+  export type Log = TypedEventLog<Event>;
+  export type LogDescription = TypedLogDescription<Event>;
+}
+
+export namespace GovernanceEnabledEvent {
+  export type InputTuple = [
+    entityId: BytesLike,
+    controlTokenId: BigNumberish,
+    dividendTokenId: BigNumberish
+  ];
+  export type OutputTuple = [
+    entityId: string,
+    controlTokenId: bigint,
+    dividendTokenId: bigint
+  ];
+  export interface OutputObject {
+    entityId: string;
+    controlTokenId: bigint;
+    dividendTokenId: bigint;
   }
   export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
   export type Filter = TypedDeferredTopicFilter<Event>;
@@ -298,11 +556,67 @@ export interface EntityRegistryOps extends BaseContract {
     BoardActivatedEvent.OutputObject
   >;
   getEvent(
+    key: "BoardProposed"
+  ): TypedContractEvent<
+    BoardProposedEvent.InputTuple,
+    BoardProposedEvent.OutputTuple,
+    BoardProposedEvent.OutputObject
+  >;
+  getEvent(
     key: "ControlReserveTokenSynced"
   ): TypedContractEvent<
     ControlReserveTokenSyncedEvent.InputTuple,
     ControlReserveTokenSyncedEvent.OutputTuple,
     ControlReserveTokenSyncedEvent.OutputObject
+  >;
+  getEvent(
+    key: "ControlShareReleaseCancelled"
+  ): TypedContractEvent<
+    ControlShareReleaseCancelledEvent.InputTuple,
+    ControlShareReleaseCancelledEvent.OutputTuple,
+    ControlShareReleaseCancelledEvent.OutputObject
+  >;
+  getEvent(
+    key: "ControlShareReleaseQueued"
+  ): TypedContractEvent<
+    ControlShareReleaseQueuedEvent.InputTuple,
+    ControlShareReleaseQueuedEvent.OutputTuple,
+    ControlShareReleaseQueuedEvent.OutputObject
+  >;
+  getEvent(
+    key: "ControlSharesReleased"
+  ): TypedContractEvent<
+    ControlSharesReleasedEvent.InputTuple,
+    ControlSharesReleasedEvent.OutputTuple,
+    ControlSharesReleasedEvent.OutputObject
+  >;
+  getEvent(
+    key: "ControlSharesReleasedByControl"
+  ): TypedContractEvent<
+    ControlSharesReleasedByControlEvent.InputTuple,
+    ControlSharesReleasedByControlEvent.OutputTuple,
+    ControlSharesReleasedByControlEvent.OutputObject
+  >;
+  getEvent(
+    key: "EntityRegistered"
+  ): TypedContractEvent<
+    EntityRegisteredEvent.InputTuple,
+    EntityRegisteredEvent.OutputTuple,
+    EntityRegisteredEvent.OutputObject
+  >;
+  getEvent(
+    key: "EntityRegistryActionCancelled"
+  ): TypedContractEvent<
+    EntityRegistryActionCancelledEvent.InputTuple,
+    EntityRegistryActionCancelledEvent.OutputTuple,
+    EntityRegistryActionCancelledEvent.OutputObject
+  >;
+  getEvent(
+    key: "EntityRegistryActionExecuted"
+  ): TypedContractEvent<
+    EntityRegistryActionExecutedEvent.InputTuple,
+    EntityRegistryActionExecutedEvent.OutputTuple,
+    EntityRegistryActionExecutedEvent.OutputObject
   >;
   getEvent(
     key: "ExternalTokenListed"
@@ -317,6 +631,13 @@ export interface EntityRegistryOps extends BaseContract {
     FoundationDelayExtendedEvent.InputTuple,
     FoundationDelayExtendedEvent.OutputTuple,
     FoundationDelayExtendedEvent.OutputObject
+  >;
+  getEvent(
+    key: "GovernanceEnabled"
+  ): TypedContractEvent<
+    GovernanceEnabledEvent.InputTuple,
+    GovernanceEnabledEvent.OutputTuple,
+    GovernanceEnabledEvent.OutputObject
   >;
   getEvent(
     key: "ProposalCancelled"
@@ -345,6 +666,17 @@ export interface EntityRegistryOps extends BaseContract {
       BoardActivatedEvent.OutputObject
     >;
 
+    "BoardProposed(bytes32,bytes32,uint8,uint256,uint256)": TypedContractEvent<
+      BoardProposedEvent.InputTuple,
+      BoardProposedEvent.OutputTuple,
+      BoardProposedEvent.OutputObject
+    >;
+    BoardProposed: TypedContractEvent<
+      BoardProposedEvent.InputTuple,
+      BoardProposedEvent.OutputTuple,
+      BoardProposedEvent.OutputObject
+    >;
+
     "ControlReserveTokenSynced(bytes32,address,uint256)": TypedContractEvent<
       ControlReserveTokenSyncedEvent.InputTuple,
       ControlReserveTokenSyncedEvent.OutputTuple,
@@ -354,6 +686,83 @@ export interface EntityRegistryOps extends BaseContract {
       ControlReserveTokenSyncedEvent.InputTuple,
       ControlReserveTokenSyncedEvent.OutputTuple,
       ControlReserveTokenSyncedEvent.OutputObject
+    >;
+
+    "ControlShareReleaseCancelled(bytes32,uint256,bytes32)": TypedContractEvent<
+      ControlShareReleaseCancelledEvent.InputTuple,
+      ControlShareReleaseCancelledEvent.OutputTuple,
+      ControlShareReleaseCancelledEvent.OutputObject
+    >;
+    ControlShareReleaseCancelled: TypedContractEvent<
+      ControlShareReleaseCancelledEvent.InputTuple,
+      ControlShareReleaseCancelledEvent.OutputTuple,
+      ControlShareReleaseCancelledEvent.OutputObject
+    >;
+
+    "ControlShareReleaseQueued(bytes32,address,bytes32,uint256,uint256,uint256,uint256,string)": TypedContractEvent<
+      ControlShareReleaseQueuedEvent.InputTuple,
+      ControlShareReleaseQueuedEvent.OutputTuple,
+      ControlShareReleaseQueuedEvent.OutputObject
+    >;
+    ControlShareReleaseQueued: TypedContractEvent<
+      ControlShareReleaseQueuedEvent.InputTuple,
+      ControlShareReleaseQueuedEvent.OutputTuple,
+      ControlShareReleaseQueuedEvent.OutputObject
+    >;
+
+    "ControlSharesReleased(bytes32,address,uint256,uint256,string)": TypedContractEvent<
+      ControlSharesReleasedEvent.InputTuple,
+      ControlSharesReleasedEvent.OutputTuple,
+      ControlSharesReleasedEvent.OutputObject
+    >;
+    ControlSharesReleased: TypedContractEvent<
+      ControlSharesReleasedEvent.InputTuple,
+      ControlSharesReleasedEvent.OutputTuple,
+      ControlSharesReleasedEvent.OutputObject
+    >;
+
+    "ControlSharesReleasedByControl(bytes32,address,bytes32,uint256,bytes32,uint256,uint256,string)": TypedContractEvent<
+      ControlSharesReleasedByControlEvent.InputTuple,
+      ControlSharesReleasedByControlEvent.OutputTuple,
+      ControlSharesReleasedByControlEvent.OutputObject
+    >;
+    ControlSharesReleasedByControl: TypedContractEvent<
+      ControlSharesReleasedByControlEvent.InputTuple,
+      ControlSharesReleasedByControlEvent.OutputTuple,
+      ControlSharesReleasedByControlEvent.OutputObject
+    >;
+
+    "EntityRegistered(bytes32,uint256,bytes32)": TypedContractEvent<
+      EntityRegisteredEvent.InputTuple,
+      EntityRegisteredEvent.OutputTuple,
+      EntityRegisteredEvent.OutputObject
+    >;
+    EntityRegistered: TypedContractEvent<
+      EntityRegisteredEvent.InputTuple,
+      EntityRegisteredEvent.OutputTuple,
+      EntityRegisteredEvent.OutputObject
+    >;
+
+    "EntityRegistryActionCancelled(bytes32,uint256,bytes32,uint8,bytes32)": TypedContractEvent<
+      EntityRegistryActionCancelledEvent.InputTuple,
+      EntityRegistryActionCancelledEvent.OutputTuple,
+      EntityRegistryActionCancelledEvent.OutputObject
+    >;
+    EntityRegistryActionCancelled: TypedContractEvent<
+      EntityRegistryActionCancelledEvent.InputTuple,
+      EntityRegistryActionCancelledEvent.OutputTuple,
+      EntityRegistryActionCancelledEvent.OutputObject
+    >;
+
+    "EntityRegistryActionExecuted(bytes32,uint256,bytes32,uint8)": TypedContractEvent<
+      EntityRegistryActionExecutedEvent.InputTuple,
+      EntityRegistryActionExecutedEvent.OutputTuple,
+      EntityRegistryActionExecutedEvent.OutputObject
+    >;
+    EntityRegistryActionExecuted: TypedContractEvent<
+      EntityRegistryActionExecutedEvent.InputTuple,
+      EntityRegistryActionExecutedEvent.OutputTuple,
+      EntityRegistryActionExecutedEvent.OutputObject
     >;
 
     "ExternalTokenListed(address,uint8,address,uint256,uint256)": TypedContractEvent<
@@ -376,6 +785,17 @@ export interface EntityRegistryOps extends BaseContract {
       FoundationDelayExtendedEvent.InputTuple,
       FoundationDelayExtendedEvent.OutputTuple,
       FoundationDelayExtendedEvent.OutputObject
+    >;
+
+    "GovernanceEnabled(bytes32,uint256,uint256)": TypedContractEvent<
+      GovernanceEnabledEvent.InputTuple,
+      GovernanceEnabledEvent.OutputTuple,
+      GovernanceEnabledEvent.OutputObject
+    >;
+    GovernanceEnabled: TypedContractEvent<
+      GovernanceEnabledEvent.InputTuple,
+      GovernanceEnabledEvent.OutputTuple,
+      GovernanceEnabledEvent.OutputObject
     >;
 
     "ProposalCancelled(bytes32,bytes32,uint8,uint8,uint256)": TypedContractEvent<

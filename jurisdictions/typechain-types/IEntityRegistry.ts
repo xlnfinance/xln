@@ -27,6 +27,8 @@ export interface IEntityRegistryInterface extends Interface {
       | "TOTAL_CONTROL_SUPPLY"
       | "depositoryControlBalanceAt"
       | "hasExternalCirculatingControl"
+      | "hasExternalCirculatingDividend"
+      | "verifyCounterDisputeHanko"
       | "verifyCurrentHankoSignature"
       | "verifyHankoSignature"
       | "watchtowerMinSequence"
@@ -44,6 +46,14 @@ export interface IEntityRegistryInterface extends Interface {
   encodeFunctionData(
     functionFragment: "hasExternalCirculatingControl",
     values: [BigNumberish]
+  ): string;
+  encodeFunctionData(
+    functionFragment: "hasExternalCirculatingDividend",
+    values: [BigNumberish]
+  ): string;
+  encodeFunctionData(
+    functionFragment: "verifyCounterDisputeHanko",
+    values: [BytesLike, BytesLike]
   ): string;
   encodeFunctionData(
     functionFragment: "verifyCurrentHankoSignature",
@@ -72,6 +82,14 @@ export interface IEntityRegistryInterface extends Interface {
   ): Result;
   decodeFunctionResult(
     functionFragment: "hasExternalCirculatingControl",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "hasExternalCirculatingDividend",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "verifyCounterDisputeHanko",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
@@ -153,6 +171,18 @@ export interface IEntityRegistry extends BaseContract {
     "view"
   >;
 
+  hasExternalCirculatingDividend: TypedContractMethod<
+    [entityNumber: BigNumberish],
+    [boolean],
+    "view"
+  >;
+
+  verifyCounterDisputeHanko: TypedContractMethod<
+    [hankoData: BytesLike, hash: BytesLike],
+    [[string, boolean] & { entityId: string; success: boolean }],
+    "view"
+  >;
+
   verifyCurrentHankoSignature: TypedContractMethod<
     [hankoData: BytesLike, hash: BytesLike],
     [[string, boolean] & { entityId: string; success: boolean }],
@@ -198,6 +228,16 @@ export interface IEntityRegistry extends BaseContract {
   getFunction(
     nameOrSignature: "hasExternalCirculatingControl"
   ): TypedContractMethod<[entityNumber: BigNumberish], [boolean], "view">;
+  getFunction(
+    nameOrSignature: "hasExternalCirculatingDividend"
+  ): TypedContractMethod<[entityNumber: BigNumberish], [boolean], "view">;
+  getFunction(
+    nameOrSignature: "verifyCounterDisputeHanko"
+  ): TypedContractMethod<
+    [hankoData: BytesLike, hash: BytesLike],
+    [[string, boolean] & { entityId: string; success: boolean }],
+    "view"
+  >;
   getFunction(
     nameOrSignature: "verifyCurrentHankoSignature"
   ): TypedContractMethod<

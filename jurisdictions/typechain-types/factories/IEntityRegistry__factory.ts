@@ -73,6 +73,54 @@ const _abi = [
   {
     inputs: [
       {
+        internalType: "uint256",
+        name: "entityNumber",
+        type: "uint256",
+      },
+    ],
+    name: "hasExternalCirculatingDividend",
+    outputs: [
+      {
+        internalType: "bool",
+        name: "",
+        type: "bool",
+      },
+    ],
+    stateMutability: "view",
+    type: "function",
+  },
+  {
+    inputs: [
+      {
+        internalType: "bytes",
+        name: "hankoData",
+        type: "bytes",
+      },
+      {
+        internalType: "bytes32",
+        name: "hash",
+        type: "bytes32",
+      },
+    ],
+    name: "verifyCounterDisputeHanko",
+    outputs: [
+      {
+        internalType: "bytes32",
+        name: "entityId",
+        type: "bytes32",
+      },
+      {
+        internalType: "bool",
+        name: "success",
+        type: "bool",
+      },
+    ],
+    stateMutability: "view",
+    type: "function",
+  },
+  {
+    inputs: [
+      {
         internalType: "bytes",
         name: "hankoData",
         type: "bytes",

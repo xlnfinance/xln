@@ -31,12 +31,20 @@ export interface PostQuantumGuardian1271Interface extends Interface {
       | "MODE_ML_DSA_65"
       | "MODE_XMSS_KECCAK256"
       | "ROTATE_TYPEHASH"
+      | "ROTATION_GRACE_PERIOD"
       | "computeErc1271Digest"
+      | "computeErc1271DigestForEpoch"
       | "computeRotationDigest"
       | "eip8051Precompile"
       | "epoch"
       | "isValidSignature"
       | "mlDsa65PublicKeyHash"
+      | "previousEpoch"
+      | "previousMlDsa65PublicKeyHash"
+      | "previousPubSeed"
+      | "previousValidUntil"
+      | "previousXmssHeight"
+      | "previousXmssRoot"
       | "pubSeed"
       | "rotateEpoch"
       | "xmssHeight"
@@ -70,8 +78,16 @@ export interface PostQuantumGuardian1271Interface extends Interface {
     values?: undefined
   ): string;
   encodeFunctionData(
+    functionFragment: "ROTATION_GRACE_PERIOD",
+    values?: undefined
+  ): string;
+  encodeFunctionData(
     functionFragment: "computeErc1271Digest",
     values: [BytesLike]
+  ): string;
+  encodeFunctionData(
+    functionFragment: "computeErc1271DigestForEpoch",
+    values: [BigNumberish, BytesLike]
   ): string;
   encodeFunctionData(
     functionFragment: "computeRotationDigest",
@@ -95,6 +111,30 @@ export interface PostQuantumGuardian1271Interface extends Interface {
   ): string;
   encodeFunctionData(
     functionFragment: "mlDsa65PublicKeyHash",
+    values?: undefined
+  ): string;
+  encodeFunctionData(
+    functionFragment: "previousEpoch",
+    values?: undefined
+  ): string;
+  encodeFunctionData(
+    functionFragment: "previousMlDsa65PublicKeyHash",
+    values?: undefined
+  ): string;
+  encodeFunctionData(
+    functionFragment: "previousPubSeed",
+    values?: undefined
+  ): string;
+  encodeFunctionData(
+    functionFragment: "previousValidUntil",
+    values?: undefined
+  ): string;
+  encodeFunctionData(
+    functionFragment: "previousXmssHeight",
+    values?: undefined
+  ): string;
+  encodeFunctionData(
+    functionFragment: "previousXmssRoot",
     values?: undefined
   ): string;
   encodeFunctionData(functionFragment: "pubSeed", values?: undefined): string;
@@ -140,7 +180,15 @@ export interface PostQuantumGuardian1271Interface extends Interface {
     data: BytesLike
   ): Result;
   decodeFunctionResult(
+    functionFragment: "ROTATION_GRACE_PERIOD",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
     functionFragment: "computeErc1271Digest",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "computeErc1271DigestForEpoch",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
@@ -158,6 +206,30 @@ export interface PostQuantumGuardian1271Interface extends Interface {
   ): Result;
   decodeFunctionResult(
     functionFragment: "mlDsa65PublicKeyHash",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "previousEpoch",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "previousMlDsa65PublicKeyHash",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "previousPubSeed",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "previousValidUntil",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "previousXmssHeight",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "previousXmssRoot",
     data: BytesLike
   ): Result;
   decodeFunctionResult(functionFragment: "pubSeed", data: BytesLike): Result;
@@ -255,8 +327,16 @@ export interface PostQuantumGuardian1271 extends BaseContract {
 
   ROTATE_TYPEHASH: TypedContractMethod<[], [string], "view">;
 
+  ROTATION_GRACE_PERIOD: TypedContractMethod<[], [bigint], "view">;
+
   computeErc1271Digest: TypedContractMethod<
     [appHash: BytesLike],
+    [string],
+    "view"
+  >;
+
+  computeErc1271DigestForEpoch: TypedContractMethod<
+    [targetEpoch: BigNumberish, appHash: BytesLike],
     [string],
     "view"
   >;
@@ -285,6 +365,18 @@ export interface PostQuantumGuardian1271 extends BaseContract {
   >;
 
   mlDsa65PublicKeyHash: TypedContractMethod<[], [string], "view">;
+
+  previousEpoch: TypedContractMethod<[], [bigint], "view">;
+
+  previousMlDsa65PublicKeyHash: TypedContractMethod<[], [string], "view">;
+
+  previousPubSeed: TypedContractMethod<[], [string], "view">;
+
+  previousValidUntil: TypedContractMethod<[], [bigint], "view">;
+
+  previousXmssHeight: TypedContractMethod<[], [bigint], "view">;
+
+  previousXmssRoot: TypedContractMethod<[], [string], "view">;
 
   pubSeed: TypedContractMethod<[], [string], "view">;
 
@@ -328,8 +420,18 @@ export interface PostQuantumGuardian1271 extends BaseContract {
     nameOrSignature: "ROTATE_TYPEHASH"
   ): TypedContractMethod<[], [string], "view">;
   getFunction(
+    nameOrSignature: "ROTATION_GRACE_PERIOD"
+  ): TypedContractMethod<[], [bigint], "view">;
+  getFunction(
     nameOrSignature: "computeErc1271Digest"
   ): TypedContractMethod<[appHash: BytesLike], [string], "view">;
+  getFunction(
+    nameOrSignature: "computeErc1271DigestForEpoch"
+  ): TypedContractMethod<
+    [targetEpoch: BigNumberish, appHash: BytesLike],
+    [string],
+    "view"
+  >;
   getFunction(
     nameOrSignature: "computeRotationDigest"
   ): TypedContractMethod<
@@ -359,6 +461,24 @@ export interface PostQuantumGuardian1271 extends BaseContract {
   >;
   getFunction(
     nameOrSignature: "mlDsa65PublicKeyHash"
+  ): TypedContractMethod<[], [string], "view">;
+  getFunction(
+    nameOrSignature: "previousEpoch"
+  ): TypedContractMethod<[], [bigint], "view">;
+  getFunction(
+    nameOrSignature: "previousMlDsa65PublicKeyHash"
+  ): TypedContractMethod<[], [string], "view">;
+  getFunction(
+    nameOrSignature: "previousPubSeed"
+  ): TypedContractMethod<[], [string], "view">;
+  getFunction(
+    nameOrSignature: "previousValidUntil"
+  ): TypedContractMethod<[], [bigint], "view">;
+  getFunction(
+    nameOrSignature: "previousXmssHeight"
+  ): TypedContractMethod<[], [bigint], "view">;
+  getFunction(
+    nameOrSignature: "previousXmssRoot"
   ): TypedContractMethod<[], [string], "view">;
   getFunction(
     nameOrSignature: "pubSeed"

@@ -21,9 +21,16 @@ import type {
 
 export interface MockEntityRegistryInterface extends Interface {
   getFunction(
-    nameOrSignature: "verifyCurrentHankoSignature" | "verifyHankoSignature"
+    nameOrSignature:
+      | "verifyCounterDisputeHanko"
+      | "verifyCurrentHankoSignature"
+      | "verifyHankoSignature"
   ): FunctionFragment;
 
+  encodeFunctionData(
+    functionFragment: "verifyCounterDisputeHanko",
+    values: [BytesLike, BytesLike]
+  ): string;
   encodeFunctionData(
     functionFragment: "verifyCurrentHankoSignature",
     values: [BytesLike, BytesLike]
@@ -33,6 +40,10 @@ export interface MockEntityRegistryInterface extends Interface {
     values: [BytesLike, BytesLike]
   ): string;
 
+  decodeFunctionResult(
+    functionFragment: "verifyCounterDisputeHanko",
+    data: BytesLike
+  ): Result;
   decodeFunctionResult(
     functionFragment: "verifyCurrentHankoSignature",
     data: BytesLike
@@ -86,6 +97,12 @@ export interface MockEntityRegistry extends BaseContract {
     event?: TCEvent
   ): Promise<this>;
 
+  verifyCounterDisputeHanko: TypedContractMethod<
+    [arg0: BytesLike, arg1: BytesLike],
+    [[string, boolean]],
+    "view"
+  >;
+
   verifyCurrentHankoSignature: TypedContractMethod<
     [arg0: BytesLike, arg1: BytesLike],
     [[string, boolean]],
@@ -102,6 +119,13 @@ export interface MockEntityRegistry extends BaseContract {
     key: string | FunctionFragment
   ): T;
 
+  getFunction(
+    nameOrSignature: "verifyCounterDisputeHanko"
+  ): TypedContractMethod<
+    [arg0: BytesLike, arg1: BytesLike],
+    [[string, boolean]],
+    "view"
+  >;
   getFunction(
     nameOrSignature: "verifyCurrentHankoSignature"
   ): TypedContractMethod<
