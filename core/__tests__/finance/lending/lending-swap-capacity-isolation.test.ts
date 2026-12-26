@@ -73,7 +73,7 @@ describe('Lending + Swapbooks capacity isolation', () => {
         maxFee: 0n,
         minNetReceive: 1_100n,
         priceTicks: 110n,
-        timeInForce: 'GTC',
+        timeInForce: 0,
         nonce: 1n,
       },
     };
@@ -100,7 +100,7 @@ describe('Lending + Swapbooks capacity isolation', () => {
         maxFee: 0n,
         minNetReceive: 1_100n,
         priceTicks: 110n,
-        timeInForce: 'GTC',
+        timeInForce: 0,
         nonce: 1n,
       },
     };
@@ -140,7 +140,7 @@ describe('Lending + Swapbooks capacity isolation', () => {
     });
     putTestAccountDelta(freeAccount, {
       tokenId: 2,
-      collateral: 100n,
+      collateral: 5_000n,
       ondelta: 0n,
       offdelta: 0n,
       leftCreditLimit: 0n,
@@ -187,7 +187,7 @@ describe('Lending + Swapbooks capacity isolation', () => {
       orderbookOfferMeta: meta,
     } as unknown as SameOrderbookPass;
     const admit = sameMatchCapacity(pass);
-    const verdict = admit({ orderId: 'maker-offer' } as never, 'taker-offer', 1_100n, 1n);
+    const verdict = admit({ orderId: 'maker-offer' } as never, 'taker-offer', 1n, 1_100n);
     expect(verdict).toBe('cancel-maker');
   });
 
