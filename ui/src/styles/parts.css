@@ -101,6 +101,21 @@
 	border-radius: 50%;
 	border: 2px solid var(--ink-2);
 }
+@media (min-width: 841px) {
+	.ledger-mast :is(.ledger-brand, .entity-switch, .network-button, .place) {
+		display: grid;
+		grid-template-columns: 32px minmax(0, 1fr) auto;
+		grid-auto-flow: column;
+		column-gap: 12px;
+		padding-inline: 8px;
+	}
+	.ledger-mast :is(.ledger-brand, .entity-switch, .network-button, .place) > :first-child {
+		justify-self: center;
+	}
+	.ledger-mast .network-button > span:not(.mark) {
+		grid-column: 2;
+	}
+}
 .picker-foot {
 	flex: none;
 	display: grid;
@@ -335,6 +350,12 @@
 	background: var(--surface);
 	font-size: 14px;
 	text-align: left;
+}
+.mode-grid.places > .mode-card {
+	display: grid;
+	grid-template-rows: subgrid;
+	grid-row: span 4;
+	row-gap: var(--s1);
 }
 :is(.mode-card, .route-card, .setup-hub, .pay-method):is(.active, .chosen, :has(:checked)) {
 	background: color-mix(in srgb, var(--ink) 20%, var(--surface-solid));

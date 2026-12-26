@@ -252,6 +252,8 @@ export function Graph3D() {
 					polarity={polarity}
 					cameraPreset={cameraPreset}
 					selectedId={selectedId}
+					rightInsetPx={drawerOpen ? 266 : 0}
+					fitKey={liveMode ? 'live' : scenarioId}
 					onSelectEntity={id => {
 						setSelectedEntityId(id);
 						if (id) setSelectedAccountId(null);

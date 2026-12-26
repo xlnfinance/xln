@@ -129,7 +129,7 @@ function Mark({ size, back, seed, square, ring, corner, children }: {
 const Art = ({ children }: { children: ReactNode }) => <svg viewBox="0 0 32 32">{children}</svg>;
 
 /** A coin by its symbol, also the one that pays for network fees and has no number in the contract. */
-export function CoinMark({ symbol, seed = symbol, size = 34 }: { symbol: string; seed?: string; size?: number }) {
+export function CoinMark({ symbol, seed = symbol, size = 32 }: { symbol: string; seed?: string; size?: number }) {
   const coin = COINS[symbol.toUpperCase()];
   return coin
     ? <Mark size={size} back={coin.back} ring={coin.ring}><Art>{coin.art}</Art></Mark>
@@ -140,7 +140,7 @@ export function CoinMark({ symbol, seed = symbol, size = 34 }: { symbol: string;
  * A token of one network. Anybody can list a token there and call it USDC, so only the first one of a name carries the
  * known sign. A later one keeps its letters and its own colour.
  */
-export function TokenMark({ tokenId, size = 34, catalog }: {
+export function TokenMark({ tokenId, size = 32, catalog }: {
   tokenId: number;
   size?: number;
   catalog?: readonly TokenCatalogEntry[] | undefined;
@@ -173,7 +173,7 @@ export function EntityMark({ id, hub = false, network }: {
 }
 
 /** Its configuration draws it. Square, so that TRON the network is never taken for TRX the coin. */
-export function NetworkMark({ name, size = 34 }: { name: string; size?: number }) {
+export function NetworkMark({ name, size = 32 }: { name: string; size?: number }) {
   const logo = useApp(s => s.networks.get(name)?.logo);
   return logo ? (
     <Mark size={size} square back={logo.back} ring={logo.ring}>

@@ -1,7 +1,9 @@
 import { expect, test } from 'bun:test';
 import {
 	GRAPH_SCENARIOS,
+	computeGraphCentroid,
 	evaluateScenario,
+	fitCameraDistance,
 	formatUsdCompact,
 	getGraphScenario,
 	projectPoint3D,
@@ -52,4 +54,24 @@ test('projectPoint3D produces finite positive-depth perspective coordinates', ()
 	expect(pt.scale).toBeGreaterThan(0);
 	expect(formatUsdCompact(1_850_000)).toBe('$1.85M');
 	expect(formatUsdCompact(-120_000)).toBe('-$120k');
+});
+
+test('projectPoint3D keeps the geometric centroid fixed under yaw rotation and fits within free area', () => {
+	const ma = evaluateScenario(getGraphScenario('bank-ma'), 0);
+	const centroid = computeGraphCentroid(ma.entities);
+	for (const yaw of [-1.2, 0, 0.9, 2.4]) {
+		const center = projectPoint3D(centroid, { yaw, pitch: 0.44, distance: 10 }, 758, 600, centroid);
+		expect(Math.abs(center.x - 379)).toBeLessThan(0.01);
+		expect(Math.abs(center.y - 300)).toBeLessThan(0.01);
+	}
+	const dist = fitCameraDistance(ma.entities, { yaw: -0.58, pitch: 0.44 }, centroid, 758, 600);
+	expect(dist).toBeGreaterThanOrEqual(4.5);
+	expect(dist).toBeLessThanOrEqual(20);
+	for (const entity of ma.entities) {
+		const pt = projectPoint3D(entity.pos, { yaw: -0.58, pitch: 0.44, distance: dist }, 758, 600, centroid);
+		expect(pt.x).toBeGreaterThanOrEqual(61);
+		expect(pt.x).toBeLessThanOrEqual(758 - 61);
+		expect(pt.y).toBeGreaterThanOrEqual(61);
+		expect(pt.y).toBeLessThanOrEqual(600 - 61);
+	}
 });

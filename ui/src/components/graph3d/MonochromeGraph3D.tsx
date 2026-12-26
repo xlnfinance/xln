@@ -1,5 +1,7 @@
 import { useEffect, useRef } from 'react';
 import {
+	computeGraphCentroid,
+	fitCameraDistance,
 	formatUsdCompact,
 	projectPoint3D,
 	type Camera3D,
@@ -7,6 +9,7 @@ import {
 	type GraphAccount,
 	type GraphEntity,
 	type ProjectedPoint,
+	type Vec3,
 } from './scenarios';
 
 export type Graph3DPolarity = 'dark' | 'light';
@@ -16,6 +19,8 @@ type Props = {
 	polarity: Graph3DPolarity;
 	cameraPreset: { key: number; camera: Camera3D } | null;
 	selectedId: string | null;
+	rightInsetPx?: number;
+	fitKey?: string;
 	onSelectEntity: (id: string | null) => void;
 	onSelectAccount: (id: string | null) => void;
 };
@@ -79,6 +84,8 @@ export function MonochromeGraph3D({
 	polarity,
 	cameraPreset,
 	selectedId,
+	rightInsetPx = 0,
+	fitKey = '',
 	onSelectEntity,
 	onSelectAccount,
 }: Props) {
@@ -86,9 +93,15 @@ export function MonochromeGraph3D({
 	const stateRef = useRef(state);
 	const polarityRef = useRef(polarity);
 	const selectedRef = useRef(selectedId);
+	const rightInsetRef = useRef(rightInsetPx);
 	stateRef.current = state;
 	polarityRef.current = polarity;
 	selectedRef.current = selectedId;
+	rightInsetRef.current = rightInsetPx;
+
+	const pivotKeyRef = useRef<string>('');
+	const pivotRef = useRef<Vec3>({ x: 0, y: 0, z: 0 });
+	const lastFitSizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
 
 	const cameraRef = useRef<Camera3D>({ yaw: -0.58, pitch: 0.44, distance: 10.2 });
 	const targetCameraRef = useRef<Camera3D | null>(null);
@@ -98,11 +111,42 @@ export function MonochromeGraph3D({
 	const projectedNodesRef = useRef<Array<{ entity: GraphEntity; pt: ProjectedPoint; radius: number }>>([]);
 	const projectedEdgesRef = useRef<Array<{ account: GraphAccount; a: ProjectedPoint; b: ProjectedPoint }>>([]);
 
+	const currentFitSig = `${fitKey}:${state.entities.map(e => e.id).join(',')}`;
+
+	const applyFittedCamera = (baseCam: Pick<Camera3D, 'yaw' | 'pitch'>, immediate = false): void => {
+		const canvas = canvasRef.current;
+		const rect = canvas?.getBoundingClientRect();
+		const width = Math.max(1, Math.round(rect?.width ?? 1024));
+		const height = Math.max(1, Math.round(rect?.height ?? 600));
+		const inset = Math.min(Math.max(0, rightInsetRef.current), Math.max(0, width - 160));
+		const freeW = Math.max(120, width - inset);
+		const graph = stateRef.current;
+		const centroid = computeGraphCentroid(graph.entities);
+		pivotRef.current = centroid;
+		const fittedDistance = fitCameraDistance(graph.entities, baseCam, centroid, freeW, height);
+		const nextCam: Camera3D = { yaw: baseCam.yaw, pitch: baseCam.pitch, distance: fittedDistance };
+		if (immediate) {
+			cameraRef.current = nextCam;
+			targetCameraRef.current = null;
+		} else {
+			targetCameraRef.current = nextCam;
+		}
+		velocityRef.current = { yaw: 0, pitch: 0 };
+	};
+
 	useEffect(() => {
 		if (!cameraPreset) return;
-		targetCameraRef.current = cameraPreset.camera;
-		velocityRef.current = { yaw: 0, pitch: 0 };
+		applyFittedCamera(cameraPreset.camera, false);
 	}, [cameraPreset]);
+
+	useEffect(() => {
+		if (pivotKeyRef.current !== currentFitSig) {
+			pivotKeyRef.current = currentFitSig;
+			applyFittedCamera(cameraRef.current, true);
+		} else {
+			applyFittedCamera(cameraRef.current, false);
+		}
+	}, [currentFitSig, rightInsetPx]);
 
 	useEffect(() => {
 		const canvas = canvasRef.current;
@@ -156,36 +200,50 @@ export function MonochromeGraph3D({
 			const selected = selectedRef.current;
 			const hovered = hoverIdRef.current;
 			const timeSec = now * 0.001;
+			const inset = Math.min(Math.max(0, rightInsetRef.current), Math.max(0, width - 160));
+			const freeW = Math.max(120, width - inset);
+			const pivot = pivotRef.current;
+			if (
+				lastFitSizeRef.current.w !== width ||
+				lastFitSizeRef.current.h !== height
+			) {
+				lastFitSizeRef.current = { w: width, h: height };
+				const fitted = fitCameraDistance(graph.entities, cam, pivot, freeW, height);
+				cameraRef.current = { ...cam, distance: fitted };
+			}
+			const activeCam = cameraRef.current;
 
 			// Pure matte background with subtle editorial radial vignette.
 			ctx.fillStyle = pal.bg;
 			ctx.fillRect(0, 0, width, height);
 
-			// Perspective floor grid(s).
+			// Perspective floor grid(s), centered on the geometric pivot's X/Z.
 			const hasDualPlanes = graph.entities.some(e => e.plane === 1);
 			const drawPlaneGrid = (y: number, label?: string): void => {
 				const extent = 6;
 				const step = 1.5;
+				const cx = pivot.x;
+				const cz = pivot.z;
 				ctx.lineWidth = 1;
 				for (let v = -extent; v <= extent; v += step) {
 					const isAxis = Math.abs(v) < 0.01;
 					ctx.strokeStyle = isAxis ? pal.gridAxis : pal.grid;
-					const p1 = projectPoint3D({ x: v, y, z: -extent }, cam, width, height);
-					const p2 = projectPoint3D({ x: v, y, z: extent }, cam, width, height);
+					const p1 = projectPoint3D({ x: cx + v, y, z: cz - extent }, activeCam, freeW, height, pivot);
+					const p2 = projectPoint3D({ x: cx + v, y, z: cz + extent }, activeCam, freeW, height, pivot);
 					ctx.beginPath();
 					ctx.moveTo(p1.x, p1.y);
 					ctx.lineTo(p2.x, p2.y);
 					ctx.stroke();
 
-					const q1 = projectPoint3D({ x: -extent, y, z: v }, cam, width, height);
-					const q2 = projectPoint3D({ x: extent, y, z: v }, cam, width, height);
+					const q1 = projectPoint3D({ x: cx - extent, y, z: cz + v }, activeCam, freeW, height, pivot);
+					const q2 = projectPoint3D({ x: cx + extent, y, z: cz + v }, activeCam, freeW, height, pivot);
 					ctx.beginPath();
 					ctx.moveTo(q1.x, q1.y);
 					ctx.lineTo(q2.x, q2.y);
 					ctx.stroke();
 				}
 				if (label) {
-					const corner = projectPoint3D({ x: -extent, y, z: extent }, cam, width, height);
+					const corner = projectPoint3D({ x: cx - extent, y, z: cz + extent }, activeCam, freeW, height, pivot);
 					ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, monospace';
 					ctx.fillStyle = pal.muted;
 					ctx.textAlign = 'left';
@@ -202,7 +260,7 @@ export function MonochromeGraph3D({
 			// Project all entities once per frame.
 			const entityMap = new Map<string, { entity: GraphEntity; pt: ProjectedPoint; radius: number }>();
 			const projectedList = graph.entities.map(entity => {
-				const pt = projectPoint3D(entity.pos, cam, width, height);
+				const pt = projectPoint3D(entity.pos, activeCam, freeW, height, pivot);
 				const baseSize = entity.role === 'hub' ? 0.42 : entity.role === 'treasury' ? 0.28 : 0.22;
 				const radius = Math.max(9, Math.min(44, baseSize * pt.scale));
 				const entry = { entity, pt, radius };
@@ -318,7 +376,7 @@ export function MonochromeGraph3D({
 
 				// Drop line to floor plane for unmistakable 3D spatial grounding.
 				const floorY = hasDualPlanes ? (entity.plane === 1 ? -1.55 : 1.45) : -0.9;
-				const floorPt = projectPoint3D({ x: entity.pos.x, y: floorY, z: entity.pos.z }, cam, width, height);
+				const floorPt = projectPoint3D({ x: entity.pos.x, y: floorY, z: entity.pos.z }, activeCam, freeW, height, pivot);
 				ctx.save();
 				ctx.strokeStyle = pal.pipeMuted;
 				ctx.lineWidth = 1;

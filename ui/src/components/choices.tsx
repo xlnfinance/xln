@@ -5,7 +5,7 @@ import type { AccountView } from '../runtime/views';
 import { EntityMark, TokenMark } from './Marks';
 import type { Choice } from './Picker';
 
-const MARK = 28;
+const MARK = 32;
 
 /** The tokens of one network as rows of a picker. Without a catalog it is the network of the active Entity. */
 export const tokenChoices = (

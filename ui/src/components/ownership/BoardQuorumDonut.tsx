@@ -61,14 +61,20 @@ export function BoardQuorumDonut({
   const cy = size / 2;
   const ringR = 58;
   const majorityR = 71;
+  const ringStroke = 12;
+  const majorityStroke = 3.5;
   const gapDeg = directors.length > 1 ? 2.5 : 0;
+  const capDeg = (stroke: number, r: number): number => ((stroke / 2 / r) * 180) / Math.PI;
+  const seatTrim = gapDeg / 2 + (directors.length > 1 ? capDeg(ringStroke, ringR) : 0);
 
   let cursor = -90; // 12 o'clock top anchor
   const segments = directors.map((seat, idx) => {
     const w = weights[idx] ?? 0n;
     const shareDeg = total > 0n ? (Number(w) / Number(total)) * 360 : 0;
-    const start = cursor + gapDeg / 2;
-    const end = cursor + shareDeg - gapDeg / 2;
+    const roundCap = shareDeg > 2 * seatTrim;
+    const edge = roundCap ? seatTrim : gapDeg / 2;
+    const start = cursor + edge;
+    const end = cursor + shareDeg - edge;
     cursor += shareDeg;
     return {
       idx,
@@ -76,12 +82,25 @@ export function BoardQuorumDonut({
       weight: w,
       pct: total > 0n ? Math.round((Number(w) / Number(total)) * 100) : 0,
       color: SEAT_COLORS[idx % SEAT_COLORS.length] ?? SEAT_COLORS[0],
+      roundCap,
       d: shareDeg > gapDeg ? arcPath(cx, cy, ringR, start, end) : '',
     };
   });
 
-  const majorityEnd = total > 0n ? -90 + (Number(threshold) / Number(total)) * 360 : -90;
-  const majorityArc = threshold > 0n ? arcPath(cx, cy, majorityR, -90, majorityEnd) : '';
+  const majoritySpan = total > 0n ? (Number(threshold) / Number(total)) * 360 : 0;
+  const majorityCapTrim = threshold > 0n && threshold < total ? capDeg(majorityStroke, majorityR) : 0;
+  const majorityRound = majoritySpan > 2 * majorityCapTrim;
+  const majorityEnd = -90 + majoritySpan;
+  const majorityArc =
+    threshold > 0n
+      ? arcPath(
+          cx,
+          cy,
+          majorityR,
+          -90 + (majorityRound ? majorityCapTrim : 0),
+          majorityEnd - (majorityRound ? majorityCapTrim : 0),
+        )
+      : '';
   const [tickInnerX, tickInnerY] = polar(cx, cy, ringR - 9, majorityEnd);
   const [tickOuterX, tickOuterY] = polar(cx, cy, majorityR + 5, majorityEnd);
 
@@ -100,13 +119,19 @@ export function BoardQuorumDonut({
                 d={seg.d}
                 fill="none"
                 stroke={seg.color}
-                strokeWidth="12"
-                strokeLinecap="round"
+                strokeWidth={ringStroke}
+                strokeLinecap={seg.roundCap ? 'round' : 'butt'}
               />
             ) : null,
           )}
           {majorityArc ? (
-            <path d={majorityArc} fill="none" className="quorum-majority-arc" strokeWidth="3.5" strokeLinecap="round" />
+            <path
+              d={majorityArc}
+              fill="none"
+              className="quorum-majority-arc"
+              strokeWidth={majorityStroke}
+              strokeLinecap={majorityRound ? 'round' : 'butt'}
+            />
           ) : null}
           {threshold > 0n && (
             <line

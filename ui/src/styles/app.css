@@ -1443,22 +1443,23 @@ textarea.input.boxed {
 /* ---------- qr ---------- */
 
 .qr {
-	/* Scanners need a light field: plain white on paper, a warm off-white so it does not glare on the dark page. */
-	background: #ffffff;
-	padding: 12px;
-	border-radius: 16px;
+	/* Scanners need a light field matching use-qr-code's 4-module quiet zone (#f6f7f4) with zero extra padding. */
+	background: #f6f7f4;
+	padding: 0;
+	border-radius: var(--radius-s);
+	overflow: hidden;
 	display: inline-block;
 }
 
 :root[data-theme='dark'] .qr {
-	background: #f1eee7;
+	background: #f6f7f4;
 }
 
 .qr img {
 	display: block;
 	width: 220px;
 	height: 220px;
-	border-radius: 8px;
+	border-radius: 0;
 }
 
 /* ---------- responsive ---------- */

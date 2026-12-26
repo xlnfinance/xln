@@ -184,7 +184,7 @@ export function HoldConfirmButton({
 					fill="none"
 					stroke="currentColor"
 					strokeWidth={2}
-					strokeLinecap="round"
+					strokeLinecap="butt"
 					strokeDasharray={HOLD_RING_CIRCUMFERENCE}
 					strokeDashoffset={dashOffset}
 					transform="rotate(-90 8 8)"

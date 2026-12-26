@@ -567,21 +567,80 @@ export type ProjectedPoint = Readonly<{
 	scale: number;
 }>;
 
+const ZERO_TARGET: Vec3 = { x: 0, y: 0, z: 0 };
+
+/** Geometric centroid of a node set, used as the stable orbit pivot. */
+export function computeGraphCentroid(entities: readonly Pick<GraphEntity, 'pos'>[]): Vec3 {
+	if (entities.length === 0) return ZERO_TARGET;
+	let x = 0;
+	let y = 0;
+	let z = 0;
+	for (const entity of entities) {
+		x += entity.pos.x;
+		y += entity.pos.y;
+		z += entity.pos.z;
+	}
+	const inv = 1 / entities.length;
+	return { x: x * inv, y: y * inv, z: z * inv };
+}
+
+/**
+ * Computes a fitted camera distance so every node (including max radius + label
+ * padding) stays inside the unobstructed viewport rectangle `freeWidth × freeHeight`.
+ */
+export function fitCameraDistance(
+	entities: readonly Pick<GraphEntity, 'pos'>[],
+	camera: Pick<Camera3D, 'yaw' | 'pitch'>,
+	target: Vec3,
+	freeWidth: number,
+	freeHeight: number,
+	pad = 62,
+): number {
+	const w = Math.max(1, freeWidth);
+	const h = Math.max(1, freeHeight);
+	const halfW = Math.max(24, w * 0.5 - pad);
+	const halfH = Math.max(24, h * 0.5 - pad);
+	const fov = Math.min(w, h) * 0.92;
+	const cosY = Math.cos(camera.yaw);
+	const sinY = Math.sin(camera.yaw);
+	const cosP = Math.cos(camera.pitch);
+	const sinP = Math.sin(camera.pitch);
+
+	let required = 4.5;
+	for (const entity of entities) {
+		const dx = entity.pos.x - target.x;
+		const dy = entity.pos.y - target.y;
+		const dz = entity.pos.z - target.z;
+		const rx = dx * cosY - dz * sinY;
+		const rz = dx * sinY + dz * cosY;
+		const ry = dy * cosP - rz * sinP;
+		const k = dy * sinP + rz * cosP;
+		const distX = (Math.abs(rx) * fov) / halfW - k;
+		const distY = (Math.abs(ry) * fov) / halfH - k;
+		required = Math.max(required, distX, distY);
+	}
+	return Math.max(4.5, Math.min(20, required));
+}
+
 export function projectPoint3D(
 	point: Vec3,
 	camera: Camera3D,
 	width: number,
 	height: number,
+	target: Vec3 = ZERO_TARGET,
 ): ProjectedPoint {
 	const cosY = Math.cos(camera.yaw);
 	const sinY = Math.sin(camera.yaw);
 	const cosP = Math.cos(camera.pitch);
 	const sinP = Math.sin(camera.pitch);
 
-	const rx = point.x * cosY - point.z * sinY;
-	const rz = point.x * sinY + point.z * cosY;
-	const ry = point.y * cosP - rz * sinP;
-	const depth = point.y * sinP + rz * cosP + camera.distance;
+	const dx = point.x - target.x;
+	const dy = point.y - target.y;
+	const dz = point.z - target.z;
+	const rx = dx * cosY - dz * sinY;
+	const rz = dx * sinY + dz * cosY;
+	const ry = dy * cosP - rz * sinP;
+	const depth = dy * sinP + rz * cosP + camera.distance;
 	const safeDepth = Math.max(0.8, depth);
 	const fov = Math.min(width, height) * 0.92;
 	const scale = fov / safeDepth;

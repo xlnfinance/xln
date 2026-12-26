@@ -1106,7 +1106,7 @@ details[open] > summary::before {
 .receive-qr {
 	display: block;
 	width: fit-content;
-	min-height: 224px;
+	min-height: 200px;
 	margin: 12px auto 14px;
 }
 

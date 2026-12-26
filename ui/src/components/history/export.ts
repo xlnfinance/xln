@@ -4,7 +4,7 @@ import type { Movement } from '../../runtime/financial/movements';
 
 /** A statement for the books: one line per movement, with the frame that carries it. */
 export function exportCsv(movements: Movement[]): void {
-	download(`xln-activity-${new Date().toISOString().slice(0, 10)}.csv`, new Blob([movementsCsv(movements, networkTokenMeta)], { type: 'text/csv;charset=utf-8' }));
+	download(`xln-activity-${new Date().toLocaleDateString('en-CA')}.csv`, new Blob([movementsCsv(movements, networkTokenMeta)], { type: 'text/csv;charset=utf-8' }));
 }
 
 function download(name: string, blob: Blob): void {
