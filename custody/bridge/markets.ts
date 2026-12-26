@@ -92,6 +92,8 @@ const activeCatalog = createCustodyCatalog(
   ),
 );
 
+export type CustodyCatalog = ReturnType<typeof createCustodyCatalog>;
+export const ACTIVE_JURISDICTION_KEY: string | undefined = activeJurisdictionKey;
 export const CUSTODY_TOKENS: CustodyToken[] = activeCatalog.custodyTokens;
 export const XLN_ASSETS: Asset[] = activeCatalog.xlnAssets;
 export const ASSETS: Asset[] = activeCatalog.assets;

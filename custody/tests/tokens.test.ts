@@ -1,7 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createCustodyCatalog } from '../bridge/markets';
+import { claimCustodyStoreIdentity } from '../identity/claim';
+import { custodyEntityPin } from '../identity/pin';
+import { CustodyStore } from '../store';
 import { MAX_XLN_TOKEN_ID, resolveCustodyTokens, type JurisdictionTokenRegistry } from '../tokens';
 
 const realRegistry = JSON.parse(
@@ -148,5 +152,126 @@ describe('resolveCustodyTokens & unified catalog', () => {
     );
     expect(sepolia.exitCode).not.toBe(0);
     expect(sepolia.stderr.toString()).toContain('CUSTODY_TOKEN_UNREGISTERED:ethereum-sepolia:USDC');
+  });
+
+  test('R3 B5: requires explicit matching decimals and ignores null registry entries without TypeError', () => {
+    expect(() =>
+      resolveCustodyTokens('missing-decimals', {
+        jurisdictions: {
+          'missing-decimals': {
+            tokens: {
+              USDC: { tokenId: 3 },
+              WETH: { tokenId: 2, decimals: 18 },
+              USDT: { tokenId: 1, decimals: 6 },
+            },
+          },
+        },
+      }),
+    ).toThrow('CUSTODY_TOKEN_DECIMALS_MISMATCH:missing-decimals:USDC');
+
+    expect(
+      resolveCustodyTokens('null-extra', {
+        jurisdictions: {
+          'null-extra': {
+            tokens: {
+              EXTRA: null as never,
+              USDC: { tokenId: 3, decimals: 6 },
+              WETH: { tokenId: 2, decimals: 18 },
+              USDT: { tokenId: 1, decimals: 6 },
+            },
+          },
+        },
+      }).map(t => [t.tokenId, t.symbol]),
+    ).toEqual([[3, 'USDC'], [2, 'WETH'], [1, 'USDT']]);
+  });
+
+  test('R3 B3: XLN_JURISDICTIONS_PATH override is honored and missing override fails loudly', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'xln-custody-reg-'));
+    try {
+      const overridePath = join(dir, 'jurisdictions.json');
+      writeFileSync(
+        overridePath,
+        JSON.stringify({
+          jurisdictions: {
+            testnet: {
+              tokens: {
+                USDT: { tokenId: 1, decimals: 6 },
+                WETH: { tokenId: 2, decimals: 18 },
+                USDC: { tokenId: 3, decimals: 6 },
+              },
+            },
+          },
+        }),
+      );
+      const marketsUrl = join(import.meta.dir, '..', 'bridge', 'markets.ts');
+      const ok = Bun.spawnSync(
+        [
+          process.execPath,
+          '-e',
+          `import { getAsset } from ${JSON.stringify(marketsUrl)}; console.log(JSON.stringify({ usdt: getAsset('USDT').tokenId, usdc: getAsset('USDC').tokenId }));`,
+        ],
+        {
+          env: { PATH: process.env['PATH'] ?? '', CUSTODY_JURISDICTION_ID: 'testnet', XLN_JURISDICTIONS_PATH: overridePath },
+          stdout: 'pipe',
+          stderr: 'pipe',
+        },
+      );
+      expect(ok.exitCode).toBe(0);
+      expect(JSON.parse(ok.stdout.toString())).toEqual({ usdt: 1, usdc: 3 });
+
+      const missing = Bun.spawnSync(
+        [process.execPath, '-e', `import ${JSON.stringify(marketsUrl)};`],
+        {
+          env: {
+            PATH: process.env['PATH'] ?? '',
+            CUSTODY_JURISDICTION_ID: 'testnet',
+            XLN_JURISDICTIONS_PATH: join(dir, 'does-not-exist.json'),
+          },
+          stdout: 'pipe',
+          stderr: 'pipe',
+        },
+      );
+      expect(missing.exitCode).not.toBe(0);
+      expect(missing.stderr.toString()).toContain('CUSTODY_JURISDICTIONS_FILE_MISSING');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('R3 B4: standalone reconcile.ts resolves assets from pinned ledger jurisdiction and rejects mismatched env', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'xln-custody-rec-'));
+    try {
+      const dbPath = join(dir, 'custody.sqlite');
+      claimCustodyStoreIdentity(dbPath, custodyEntityPin('tempo-moderato', '0x' + '11'.repeat(32), '0x' + '22'.repeat(20)));
+      const store = new CustodyStore(dbPath);
+      const userId = 'usr_tempo_reconcile';
+      // On tempo-moderato, tokenId 1 is USDT (not USDC!).
+      store.db.run(
+        "INSERT INTO deposits(event_key,user_id,from_entity_id,hashlock,token_id,amount_minor,description,frame_height,created_at,credited) VALUES('ev1',?,'0xaa','0xbb',1,'10000000','test',1,1,1)",
+        [userId],
+      );
+      store.db.run("INSERT INTO balances(user_id,token_id,amount_minor,updated_at) VALUES(?,1,'10000000',1)", [userId]);
+      store.close();
+
+      const reconcileScript = join(import.meta.dir, '..', 'reconcile.ts');
+      const noEnv = Bun.spawnSync(
+        [process.execPath, reconcileScript, dbPath],
+        { env: { PATH: process.env['PATH'] ?? '' }, stdout: 'pipe', stderr: 'pipe' },
+      );
+      expect(noEnv.exitCode).toBe(0);
+      const parsed = JSON.parse(noEnv.stdout.toString()) as { ok: boolean; assets: Record<string, { total: string }> };
+      expect(parsed.ok).toBe(true);
+      expect(parsed.assets['USDT']?.total).toBe('10');
+      expect(parsed.assets['USDC']?.total).toBe('0');
+
+      const mismatch = Bun.spawnSync(
+        [process.execPath, reconcileScript, dbPath],
+        { env: { PATH: process.env['PATH'] ?? '', CUSTODY_JURISDICTION_ID: 'arrakis' }, stdout: 'pipe', stderr: 'pipe' },
+      );
+      expect(mismatch.exitCode).not.toBe(0);
+      expect(mismatch.stderr.toString()).toContain('RECONCILE_JURISDICTION_MISMATCH');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

@@ -67,7 +67,9 @@ test('custody daemon and service receive every secret through the stdin pipe, ne
   const auth = { seed: 'ab'.repeat(32), audience: 'custody-daemon-8088' };
   const identity = { entityId: `0x${'11'.repeat(32)}`, signerId: `0x${'22'.repeat(20)}`, name: 'Custody' };
   const daemon = buildCustodyDaemonLaunch(options, '/tmp/custody/jurisdictions.json', auth);
-  const service = buildCustodyServiceLaunch(options, identity, auth, false, [], 'Ethereum Sepolia');
+  const service = buildCustodyServiceLaunch(
+    options, identity, auth, false, [], 'Ethereum Sepolia', '/tmp/custody/jurisdictions.json',
+  );
 
   for (const launch of [daemon, service]) {
     const environment = Object.values(launch.env).join('\n');
@@ -75,6 +77,7 @@ test('custody daemon and service receive every secret through the stdin pipe, ne
     expect(environment).not.toContain(auth.seed);
   }
   expect(service.env['CUSTODY_JURISDICTION_NAME']).toBe('Ethereum Sepolia');
+  expect(service.env['XLN_JURISDICTIONS_PATH']).toBe('/tmp/custody/jurisdictions.json');
   expect(daemon.secrets['runtimeSeed']).toBe(`${options.seed}:runtime`);
   expect(daemon.secrets['radapterAuthSeed']).toBe(auth.seed);
   expect(daemon.secrets['startupSignersJson']).toContain(options.seed);

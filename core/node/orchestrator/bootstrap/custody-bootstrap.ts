@@ -775,6 +775,7 @@ export const buildCustodyServiceLaunch = (
   useHttps: boolean,
   hubIds: readonly string[] = [],
   networkName = '',
+  jurisdictionsPath?: string,
 ): CustodyChildLaunch => ({
   args: ['custody/server.ts'],
   env: {
@@ -784,6 +785,7 @@ export const buildCustodyServiceLaunch = (
       BRIDGE_DEMO_BANK: '1',
     } : {}),
     ...(hubIds.length > 0 ? { CUSTODY_HUB_IDS: hubIds.map(id => id.toLowerCase()).join(',') } : {}),
+    ...(jurisdictionsPath ? { XLN_JURISDICTIONS_PATH: jurisdictionsPath } : {}),
     CUSTODY_HOST: '127.0.0.1',
     CUSTODY_PORT: String(options.custodyPort),
     CUSTODY_HTTPS: useHttps ? '1' : '0',
@@ -887,7 +889,7 @@ export const startCustodySupport = async (
     const custodyHttps = resolveCustodyServiceHttps();
 
     const serviceLaunch = buildCustodyServiceLaunch(
-      options, identity, daemonAuth, custodyHttps, hubIds, jurisdictionTarget.name,
+      options, identity, daemonAuth, custodyHttps, hubIds, jurisdictionTarget.name, shardJurisdictionsPath,
     );
     custodyChild = spawnBunChild('custody-service', serviceLaunch.args, serviceLaunch.env, serviceLaunch.secrets);
     const custodyReadyUrl = await unlessCalledOff(

@@ -28,7 +28,18 @@ export type JurisdictionTokenRegistry = Readonly<{
 
 const ACCENTS = ['#0f766e', '#2563eb', '#b45309'] as const;
 
-export const loadJurisdictionRegistry = (): JurisdictionTokenRegistry | undefined => {
+export const loadJurisdictionRegistry = (explicitPath?: string): JurisdictionTokenRegistry | undefined => {
+  const overridePath = (explicitPath ?? process.env['XLN_JURISDICTIONS_PATH'] ?? '').trim();
+  if (overridePath) {
+    if (!existsSync(overridePath)) {
+      throw new Error(`CUSTODY_JURISDICTIONS_FILE_MISSING:${overridePath}`);
+    }
+    try {
+      return JSON.parse(readFileSync(overridePath, 'utf8')) as JurisdictionTokenRegistry;
+    } catch {
+      throw new Error(`CUSTODY_JURISDICTIONS_FILE_INVALID:${overridePath}`);
+    }
+  }
   const registryPath = join(dirname(fileURLToPath(import.meta.url)), '..', 'jurisdictions', 'jurisdictions.json');
   if (!existsSync(registryPath)) return undefined;
   return JSON.parse(readFileSync(registryPath, 'utf8')) as JurisdictionTokenRegistry;
@@ -71,7 +82,7 @@ export const resolveCustodyTokens = (
   // such as WBTC or DAI) so no duplicate ID or native-asset collision can pass silently.
   const used = new Set<number>();
   for (const [symbol, remote] of Object.entries(remoteTokens)) {
-    if (remote.tokenId === undefined) continue;
+    if (!remote || remote.tokenId === undefined) continue;
     const id = requireValidXlnTokenId(remote.tokenId, `${jurisdictionKey}:${symbol}`);
     if (used.has(id)) {
       throw new Error(`CUSTODY_TOKEN_ID_DUPLICATE:${jurisdictionKey}:${symbol}:${id}`);
@@ -84,7 +95,7 @@ export const resolveCustodyTokens = (
     if (!remote || remote.tokenId === undefined) {
       throw new Error(`CUSTODY_TOKEN_UNREGISTERED:${jurisdictionKey}:${token.symbol}`);
     }
-    if (remote.decimals !== undefined && remote.decimals !== token.decimals) {
+    if (remote.decimals !== token.decimals) {
       throw new Error(
         `CUSTODY_TOKEN_DECIMALS_MISMATCH:${jurisdictionKey}:${token.symbol}:expected=${token.decimals}:chain=${String(remote.decimals)}`,
       );

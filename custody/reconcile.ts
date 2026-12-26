@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import type { DeliveryQuote } from './bridge/delivery';
 import type { PayoutQuote } from './bridge/payouts';
 import { SIMULATION_ACCOUNT, simulationInventory } from './exchange/exchange-maker-plan';
@@ -5,7 +7,22 @@ import { requestId } from './bridge/rails';
 import { Database } from 'bun:sqlite';
 import { bridgeConfig } from './bridge/bridge-config';
 import { FEE_ACCOUNT, TAKER_BPS, notional, reservation, type OrderRow, type TradeRow } from './exchange/exchange-model';
-import { ASSETS, atoms, atomsOrZero, getAsset, getMarket, units } from './bridge/markets';
+import {
+  ACTIVE_JURISDICTION_KEY,
+  ASSETS,
+  atoms,
+  atomsOrZero,
+  createCustodyCatalog,
+  CUSTODY_TOKENS,
+  getAsset,
+  getMarket,
+  MARKETS,
+  units,
+  XLN_ASSETS,
+  type CustodyCatalog,
+} from './bridge/markets';
+import { CUSTODY_ENTITY_PIN_KEY, PUBLIC_PIN } from './identity/pin';
+import { loadJurisdictionRegistry, resolveCustodyTokens } from './tokens';
 
 function check(condition: unknown, code: string): asserts condition {
   if (!condition) throw new Error(code);
@@ -46,7 +63,7 @@ type Leg = {
   held_delta: string;
 };
 
-function auditOrders(db: Database, bucket: (id: number) => Totals, post: Post) {
+function auditOrders(db: Database, catalog: CustodyCatalog, bucket: (id: number) => Totals, post: Post) {
   const held = new Map<string, bigint>();
   const key = (owner: string, token: number) => JSON.stringify([owner, token]);
   const legs = db.query<Leg, []>('SELECT * FROM exchange_ledger ORDER BY seq');
@@ -66,7 +83,7 @@ function auditOrders(db: Database, bucket: (id: number) => Totals, post: Post) {
   }
   let open = 0;
   for (const row of db.query<OrderRow, []>("SELECT * FROM exchange_orders WHERE status='open'").iterate()) {
-    const market = getMarket(row.market);
+    const market = catalog.getMarket(row.market);
     const rest = amount(row.remaining),
       price = amount(row.price);
     check(
@@ -86,7 +103,7 @@ function auditOrders(db: Database, bucket: (id: number) => Totals, post: Post) {
 // The settlement transaction appends each trade's 4 principal legs and optional
 // fee consecutively. Merge ordered cursors to detect even missing or orphan legs
 // without converting decimal text to SQLite REAL or retaining all fills in RAM.
-function auditTrades(db: Database) {
+function auditTrades(db: Database, catalog: CustodyCatalog) {
   const orders = db.query<OrderRow, [string]>('SELECT * FROM exchange_orders WHERE id=?');
   const entries = db.query<Leg, []>('SELECT * FROM exchange_ledger WHERE trade_id IS NOT NULL ORDER BY seq').iterate();
   const fees = new Map<number, bigint>();
@@ -113,7 +130,7 @@ function auditTrades(db: Database) {
     const buying = t.side === 'buy';
     const buyer = buying ? taker : maker,
       seller = buying ? maker : taker;
-    const market = getMarket(t.market);
+    const market = catalog.getMarket(t.market);
     const base = market.base.tokenId,
       quote = market.quote.tokenId;
     const size = amount(t.amount),
@@ -168,7 +185,7 @@ function auditTrades(db: Database) {
   return { count, fees };
 }
 
-function auditFlows(db: Database, bucket: (id: number) => Totals, post: Post, fees: Map<number, bigint>) {
+function auditFlows(db: Database, catalog: CustodyCatalog, bucket: (id: number) => Totals, post: Post, fees: Map<number, bigint>) {
   // Only credited XLN receipts and finalized native deposits are spendable funds.
   type Deposit = { user_id: string | null; token_id: number; amount_minor: string; credited: number };
   let unsupportedDeposits = 0;
@@ -178,7 +195,7 @@ function auditFlows(db: Database, bucket: (id: number) => Totals, post: Post, fe
     if (row.credited) {
       bucket(row.token_id).deposits += value;
       post(row.user_id!, row.token_id, value);
-    } else if (!ASSETS.some(asset => asset.tokenId === row.token_id))
+    } else if (!catalog.assets.some(asset => asset.tokenId === row.token_id))
       unsupportedDeposits++; // A token the exchange does not list. Anyone can send one.
     else bucket(row.token_id)[row.user_id === null ? 'unassignedDeposits' : 'heldDeposits'] += value;
   }
@@ -215,7 +232,7 @@ function auditFlows(db: Database, bucket: (id: number) => Totals, post: Post, fe
   for (const row of db
     .query<Native, []>('SELECT owner,direction,status,symbol,amount,fee FROM bridge_transfers')
     .iterate()) {
-    const asset = getAsset(row.symbol);
+    const asset = catalog.getAsset(row.symbol);
     const value = atoms(row.amount, asset),
       fee = atomsOrZero(row.fee, asset);
     if (row.direction === 'deposit') {
@@ -249,11 +266,11 @@ function auditFlows(db: Database, bucket: (id: number) => Totals, post: Post, fe
           AND id NOT IN (SELECT id FROM bridge_transfers)`,
     )
     .iterate())
-    bucket(getAsset(symbol).tokenId).unassignedDeposits += atoms(value, getAsset(symbol));
+    bucket(catalog.getAsset(symbol).tokenId).unassignedDeposits += atoms(value, catalog.getAsset(symbol));
   return { withdrawalsWithoutFeeBreakdown, unresolved, unsupportedDeposits };
 }
 
-function auditDeliveries(db: Database, post: Post) {
+function auditDeliveries(db: Database, catalog: CustodyCatalog, post: Post) {
   if (!db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='deliveries'").get()) return 0;
   type Delivery = {
     id: string;
@@ -301,7 +318,7 @@ function auditDeliveries(db: Database, post: Post) {
     check((d.provider === null) === (d.reference === null), 'INCOMPLETE_DELIVERY_BANK_SETTLEMENT');
     const payoutRow = payout.get('wd_' + d.id);
     if (d.order_id === null && d.reference === null && !payoutRow) continue;
-    const token = getAsset(q.asset);
+    const token = catalog.getAsset(q.asset);
     const gross = atoms(q.gross, token),
       net = atoms(q.net, token);
     const fee = q.routeFee === '0' ? 0n : atoms(q.routeFee, token);
@@ -359,7 +376,7 @@ function auditDeliveries(db: Database, post: Post) {
       post(d.provider, token.tokenId, -gross);
       post(d.owner, token.tokenId, gross);
     } else {
-      const market = getMarket(q.source + '-' + token.symbol);
+      const market = catalog.getMarket(q.source + '-' + token.symbol);
       const size = atoms(q.amount, market.base);
       check(
         d.reference === null &&
@@ -389,7 +406,7 @@ function auditDeliveries(db: Database, post: Post) {
   return count;
 }
 
-function auditPayouts(db: Database) {
+function auditPayouts(db: Database, catalog: CustodyCatalog) {
   if (!db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='payouts'").get()) return 0;
   type Payout = {
     id: string;
@@ -412,7 +429,7 @@ function auditPayouts(db: Database) {
   for (const p of confirmed.iterate()) {
     const q = JSON.parse(p.quote) as PayoutQuote;
     check(q.id === p.id && q.expiresAt === p.expires && ['BTC', 'SOL'].includes(q.symbol), 'INVALID_PAYOUT_QUOTE');
-    const market = getMarket(q.symbol + '-USDC');
+    const market = catalog.getMarket(q.symbol + '-USDC');
     const { base, quote } = market;
     const size = atoms(q.amount, base);
     const order = orders.get(p.order_id);
@@ -463,7 +480,32 @@ function auditPayouts(db: Database) {
   return count;
 }
 
-export function reconcile(db: Database) {
+const DEFAULT_CATALOG: CustodyCatalog = {
+  custodyTokens: CUSTODY_TOKENS,
+  xlnAssets: XLN_ASSETS,
+  assets: ASSETS,
+  markets: MARKETS,
+  getAsset,
+  getMarket,
+};
+
+function resolveReconcileCatalog(db: Database, mode: 'simulation' | 'custody', registryPathOverride?: string): CustodyCatalog {
+  if (mode === 'simulation') {
+    return createCustodyCatalog(resolveCustodyTokens(undefined, undefined));
+  }
+  const pin = db
+    .query<{ value: string }, [string]>('SELECT value FROM service_state WHERE key=?')
+    .get(CUSTODY_ENTITY_PIN_KEY)?.value;
+  if (!pin) return DEFAULT_CATALOG;
+  check(PUBLIC_PIN.test(pin), 'INVALID_CUSTODY_ENTITY_PIN');
+  const pinnedJurisdiction = pin.split(':')[0]!;
+  if (ACTIVE_JURISDICTION_KEY && ACTIVE_JURISDICTION_KEY !== pinnedJurisdiction) {
+    throw new Error(`RECONCILE_JURISDICTION_MISMATCH:env=${ACTIVE_JURISDICTION_KEY}:ledger=${pinnedJurisdiction}`);
+  }
+  return createCustodyCatalog(resolveCustodyTokens(pinnedJurisdiction, loadJurisdictionRegistry(registryPathOverride)));
+}
+
+export function reconcile(db: Database, registryPathOverride?: string) {
   return db
     .transaction(() => {
       const result = db.query<{ quick_check: string }, []>('PRAGMA quick_check').all();
@@ -472,7 +514,8 @@ export function reconcile(db: Database) {
         .query<{ value: string }, []>("SELECT value FROM service_state WHERE key='bridge_mode'")
         .get()?.value;
       check(mode === 'simulation' || mode === 'custody', 'UNKNOWN_BRIDGE_MODE');
-      const balances = new Map(ASSETS.map(asset => [asset.tokenId, totals()]));
+      const catalog = resolveReconcileCatalog(db, mode, registryPathOverride);
+      const balances = new Map(catalog.assets.map(asset => [asset.tokenId, totals()]));
       const bucket = (id: number) => {
         const entry = balances.get(id);
         check(entry, 'UNKNOWN_TOKEN_ID');
@@ -487,7 +530,7 @@ export function reconcile(db: Database) {
       };
       if (db.query("SELECT 1 FROM service_state WHERE key='simulation_mm_seed' AND value='1'").get()) {
         check(mode === 'simulation', 'SIMULATION_INVENTORY_IN_CUSTODY');
-        for (const asset of ASSETS) {
+        for (const asset of catalog.assets) {
           const inventory = simulationInventory(asset);
           bucket(asset.tokenId).simulationInventory = inventory;
           post(SIMULATION_ACCOUNT, asset.tokenId, inventory);
@@ -501,13 +544,13 @@ export function reconcile(db: Database) {
         post(row.user_id, row.token_id, -value);
         if (row.user_id === FEE_ACCOUNT) entry.feesIncluded += value;
       }
-      const openOrders = auditOrders(db, bucket, post);
-      const { count: trades, fees } = auditTrades(db);
-      const pending = auditFlows(db, bucket, post, fees);
-      const deliveries = auditDeliveries(db, post);
-      const payouts = auditPayouts(db);
+      const openOrders = auditOrders(db, catalog, bucket, post);
+      const { count: trades, fees } = auditTrades(db, catalog);
+      const pending = auditFlows(db, catalog, bucket, post, fees);
+      const deliveries = auditDeliveries(db, catalog, post);
+      const payouts = auditPayouts(db, catalog);
       const assets = Object.fromEntries(
-        ASSETS.map(asset => {
+        catalog.assets.map(asset => {
           const item = bucket(asset.tokenId);
           check(item.feesIncluded === (fees.get(asset.tokenId) ?? 0n), 'FEE_BALANCE_MISMATCH');
           const total = item.available + item.held + item.pendingWithdrawals;
@@ -546,7 +589,11 @@ export function reconcileFile(path: string) {
   const db = new Database(path, { readwrite: true, strict: true });
   try {
     db.exec('PRAGMA query_only = ON; PRAGMA busy_timeout = 5000;');
-    return reconcile(db);
+    const siblingRegistry = join(dirname(path), 'jurisdictions.json');
+    const registryOverride = !process.env['XLN_JURISDICTIONS_PATH'] && existsSync(siblingRegistry)
+      ? siblingRegistry
+      : undefined;
+    return reconcile(db, registryOverride);
   } finally {
     db.close();
   }
