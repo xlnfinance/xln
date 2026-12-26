@@ -38,8 +38,9 @@ export function Batch() {
       {mode ? null : (
         <div className="card" data-testid="batch-empty">
           <h3>{t('batch.nothingWaits')}</h3>
+          <p className="note" style={{ marginBottom: 8 }}>{t('batch.whatYouCanDo')}</p>
           <BatchStarts />
-          <Link to="/activity">{t('batch.earlierOperations')}</Link>
+          <Link to="/activity" style={{ display: 'inline-block', marginTop: 12 }}>{t('batch.earlierOperations')}</Link>
         </div>
       )}
     </div>

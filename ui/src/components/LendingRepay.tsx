@@ -31,7 +31,8 @@ export function LendingRepay({
   const meta = getTokenMeta(loan.tokenId, tokenCatalog);
   const tokenMetadataVerified = meta.verified === true;
   const isPartial = amount.trim().length > 0;
-  const baseDisabled = busy !== null || !wallet.signerId || !commandReady;
+  const disputed = Boolean(account?.disputed);
+  const baseDisabled = busy !== null || disputed || !wallet.signerId || !commandReady;
   const inputDisabled = baseDisabled || (!tokenMetadataVerified && !isPartial);
   const buttonDisabled = baseDisabled || (isPartial && !tokenMetadataVerified);
   const repay = async () => {
@@ -63,6 +64,11 @@ export function LendingRepay({
   };
   return (
     <div className="stack">
+      {disputed ? (
+        <p className="note" role="status" data-testid="lending-repay-disputed">
+          This account is in dispute, so repayment is paused here. The dispute settles the loan.
+        </p>
+      ) : null}
       <label className="field">
         <span className="field-label">Repayment amount · {tokenMetadataVerified ? meta.symbol : `Token #${loan.tokenId}`}</span>
         <input

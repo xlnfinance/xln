@@ -1961,20 +1961,12 @@ textarea.input.boxed {
 	gap: var(--gap-block);
 }
 .ledger-app section.card.batch {
-	--ink: #fff;
-	--ink-2: #c4c4ca;
-	--ink-3: #c4c4ca;
-	--display: #fff;
-	--line: var(--batch-line);
-	--surface-solid: var(--batch);
-	--surface-2: var(--batch-control);
-	--surface-3: var(--batch-control);
-	--dispute: #f08a98;
 	display: grid;
 	gap: 16px;
-	color-scheme: dark;
-	background: var(--batch);
+	background: var(--surface-solid);
 	color: var(--ink);
+	border: 1px solid var(--line-2);
+	border-left: 3px solid var(--send);
 }
 .batch > header > div {
 	display: flex;
@@ -2083,8 +2075,10 @@ textarea.input.boxed {
 	display: grid;
 	gap: 2px;
 	padding: 12px;
+	border: 1px solid var(--line);
 	border-radius: var(--radius-s);
-	background: var(--batch-control);
+	background: var(--surface-2);
+	color: var(--ink);
 	font-size: 14px;
 	line-height: 20px;
 	text-align: left;
@@ -2096,8 +2090,9 @@ textarea.input.boxed {
 }
 .gas-speeds > .active,
 .gas-speeds > .active span {
-	background: #fff;
-	color: #18181b;
+	background: var(--ink);
+	border-color: var(--ink);
+	color: var(--bg);
 }
 .gas .k {
 	flex: 0 1 auto;
@@ -2107,9 +2102,19 @@ textarea.input.boxed {
 	flex: none;
 }
 
-/* The accent of the page can be as dark as this card. */
 .batch button.more {
 	color: var(--ink);
+}
+.batch-speed-confirm {
+	display: grid;
+	gap: 10px;
+	padding: 12px;
+	border-radius: var(--radius-s);
+	background: var(--surface-2);
+	border: 1px solid var(--line-2);
+}
+.batch-speed-confirm .batch-actions {
+	justify-content: flex-end;
 }
 .gas > .more {
 	min-height: 44px;

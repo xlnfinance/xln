@@ -169,6 +169,7 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 	const commandReady = useApp(s => s.commandReady);
 	const { busy, submit } = useSubmission<Action>();
 	const [pick, setPick] = useState<GasPick>({ speed: 'normal', perUnit: '', tip: '' });
+	const [speedUpPrompt, setSpeedUpPrompt] = useState<string | null>(null);
 	const sentNonce = useRef<number | null>(null);
 	const state = wallet.frame?.activeEntity?.core?.jBatchState;
 	const pending = buildPendingBatchState(state);
@@ -216,15 +217,30 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 	const holdsDispute = hasDisputeSteps(draft);
 	const back = sentBatch ? null : withdrawnNote(state.supersededBatches?.at(-1), draft, price, wallet);
 
-	const run = async (action: Action): Promise<void> => {
+	const run = async (action: Action, speedUpConfirmed = false): Promise<void> => {
 		const signerId = wallet.signerId;
 		if (!signerId || (action === 'clear' && clearBlocked) || (action === 'broadcast' && !canSign)) return;
 		await submit(action, async () => {
 			if (action === 'rebroadcast' && feeRead.data) {
-				const sent = await requestBatchSpeedUp({ adapter: requireAdapter(), entityId: wallet.entityId, signerId,
-					quote: feeRead.data, cost: speedUpCost, confirm: message => window.confirm(message),
-					rebroadcast: gasBumpBps => sendEntityTxs(wallet.entityId, signerId, [{ type: 'j_rebroadcast', data: { gasBumpBps } }]) });
-				if (!sent) return;
+				let capturedPrompt: string | null = null;
+				const sent = await requestBatchSpeedUp({
+					adapter: requireAdapter(),
+					entityId: wallet.entityId,
+					signerId,
+					quote: feeRead.data,
+					cost: speedUpCost,
+					confirm: message => {
+						if (speedUpConfirmed) return true;
+						capturedPrompt = message;
+						return false;
+					},
+					rebroadcast: gasBumpBps => sendEntityTxs(wallet.entityId, signerId, [{ type: 'j_rebroadcast', data: { gasBumpBps } }]),
+				});
+				if (!sent) {
+					if (capturedPrompt) setSpeedUpPrompt(capturedPrompt);
+					return;
+				}
+				setSpeedUpPrompt(null);
 			} else await sendEntityTxs(wallet.entityId, signerId, [
 				action === 'clear' ? { type: 'j_clear_batch', data: { reason: 'global-batch-bar-clear' } }
 					: action === 'sign-again' || action === 'remove-sent'
@@ -266,6 +282,17 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 						</p>
 					) : gas}
 					<BatchFeeWarning read={feeRead} />
+					{speedUpPrompt ? (
+						<div className="batch-speed-confirm" role="alertdialog" aria-label="Confirm higher fee" data-testid="batch-speedup-confirm">
+							<p className="note">{speedUpPrompt}</p>
+							<div className="batch-actions">
+								<button type="button" className="btn ghost" disabled={busy !== null} onClick={() => setSpeedUpPrompt(null)}>Cancel</button>
+								<button type="button" className="btn primary" disabled={busy !== null || !commandReady} onClick={() => void run('rebroadcast', true)} data-testid="batch-speedup-accept">
+									{busy === 'rebroadcast' ? 'Signing…' : 'Confirm speed-up'}
+								</button>
+							</div>
+						</div>
+					) : null}
 					<div className="batch-actions">
 						{replaced || refused || isHeld ? (
 							<button type="button" className="btn sign" disabled={busy !== null || !commandReady} onClick={() => void run('sign-again')} data-testid="batch-sign-again">
@@ -290,7 +317,7 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 			))}
 			{draftCount > 0 ? (
 				<BatchCard title={`${operations(draftCount)} to sign`} batch={draft} wallet={wallet}
-					clear={<button type="button" className="btn" disabled={busy !== null || clearBlocked || !commandReady} onClick={() => void run('clear')}>Clear</button>}
+					clear={<button type="button" className="btn" disabled={busy !== null || clearBlocked || !commandReady} onClick={() => void run('clear')} data-testid="batch-clear">Remove all</button>}
 					note={price && price.later.length > 0 ? <details><summary>You sign once, and it goes out in {1 + price.later.length} transactions.</summary><p>Dispute steps and moves never share one, so they go one after the other, by themselves, while this wallet is open. The price that you choose is for the first; each later one takes the price of its moment.</p></details> : null}>
 					{back ? <p role="status" className="note issue" data-testid="batch-withdrawn">{back}</p> : null}
 					<details className="batch-more">
@@ -308,11 +335,11 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 						</button>
 					</div>
 					{sentCount > 0 ? (
-						<p className="note">{holdsDispute ? 'The steps of a dispute follow by themselves once the Jurisdiction confirms the ones above. You sign everything else here.' : 'You can sign or clear these once the Jurisdiction confirms the ones above.'}</p>
+						<p className="note">{holdsDispute ? 'The steps of a dispute follow by themselves once the Jurisdiction confirms the ones above. You sign everything else here.' : 'You can sign or remove these once the Jurisdiction confirms the ones above.'}</p>
 					) : wallet.accounts.some(account => account.disputed) ? (
 						<p className="note">A step with a deadline, such as the answer in a dispute, leaves by itself. The rest of this list waits for you to sign it.</p>
 					) : null}
-					{holdsDispute ? <p className="note">Clear removes everything except the steps of an open dispute.</p> : null}
+					{holdsDispute ? <p className="note">Remove all removes everything except the steps of an open dispute.</p> : null}
 				</BatchCard>
 			) : null}
 		</div>

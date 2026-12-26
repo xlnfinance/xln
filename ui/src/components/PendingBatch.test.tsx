@@ -40,24 +40,25 @@ test('a stuck sent batch can be re-sent while a new draft waits behind it', asyn
   const signed = { ...createEmptyBatch(), reserveToReserve: [{ receivingEntity: '0x33', tokenId: 1, amount: 1_000_000n }] };
   const waiting = render({ batch: signed, sentBatch: { batch }, recoveryBatches: [signed], autoBroadcastDraft: true });
   expect(waiting).toContain('1 operation signed');
-  expect(waiting).toContain('You can sign or clear these once the network confirms the ones above.');
+  expect(waiting).toContain('You can sign or remove these once the Jurisdiction confirms the ones above.');
   // A move that came back says why it asks for a signature again. One that the person took away says nothing.
   const other = { ...createEmptyBatch(), reserveToReserve: [{ receivingEntity: '0x33', tokenId: 1, amount: 2_000_000n }] };
   const priced = { batch: signed, feeOverrides: { maxFeePerGasWei: '30' } };
-  expect(render({ batch: signed, supersededBatches: [priced] })).toContain('The network did not carry this out at the price that you chose.');
+  expect(render({ batch: signed, supersededBatches: [priced] })).toContain('The Jurisdiction did not carry this out at the price that you chose.');
   expect(render({ batch: other, supersededBatches: [priced] })).not.toContain('batch-withdrawn');
   expect(render({ batch: signed, supersededBatches: [{ batch: signed }] })).not.toContain('batch-withdrawn');
   expect(render({ batch: signed, sentBatch: { batch }, supersededBatches: [priced] })).not.toContain('batch-withdrawn');
   const note = (perUnit: bigint) => withdrawnNote(priced as unknown as Parameters<typeof withdrawnNote>[0], signed as unknown as Parameters<typeof withdrawnNote>[1],
     { units: 1n, later: [], perUnit, tip: 2n, highest: null }, { entityId: '0x11', names: new Map(), accounts: [] });
-  expect(note(80n)).toContain('The network is dearer than the price that you chose, so nothing was carried out.');
-  expect(note(40n)).toContain('The network did not carry this out');
+  expect(note(80n)).toContain('The Jurisdiction is dearer than the price that you chose, so nothing was carried out.');
+  expect(note(40n)).toContain('The Jurisdiction did not carry this out');
   const partial = render({ batch });
   expect(partial).not.toContain('Re-send');
   expect(partial).toContain('Waiting for account data.');
-  expect(partial).toContain('Clear removes everything except the steps of an open dispute.');
+  expect(partial).toContain('Remove all');
+  expect(partial).toContain('Remove all removes everything except the steps of an open dispute.');
   expect(partial.match(/<button[^>]*data-testid="batch-broadcast"[^>]*>/)?.[0]).toContain('disabled');
-  // The network took another batch instead: re-sending cannot help, only a decision of the person can.
+  // The Jurisdiction took another batch instead: re-sending cannot help, only a decision of the person can.
   const replaced = { batch, terminalFailure: { message: 'J_BATCH_NONCE_CONSUMED_BY_DIFFERENT_HASH', failedAt: 1 } };
   for (const quarantined of [render({ batch, sentBatch: replaced }), render({ batch: createEmptyBatch(), sentBatch: replaced })]) {
     expect(quarantined).toContain('another J-batch of this wallet');

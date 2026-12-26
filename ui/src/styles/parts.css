@@ -114,6 +114,11 @@
 	}
 	.ledger-mast .network-button > span:not(.mark) {
 		grid-column: 2;
+		text-align: left;
+	}
+	.ledger-mast > button.place {
+		width: 100%;
+		text-align: left;
 	}
 }
 .picker-foot {

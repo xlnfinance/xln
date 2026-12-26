@@ -56,6 +56,7 @@ export function Desk() {
   });
 
   const position = walletPositionUsd(wallet, usdOf);
+  const savingsUsd = Math.max(0, position.unsecured - wallet.usd.risk);
   const lanes = useMemo(
     () => wallet.accounts.flatMap(account => account.tokens.map(token => ({ account, token }))),
     [wallet.accounts],
@@ -129,15 +130,27 @@ export function Desk() {
           </div>
         </div>
         <div className="card">
-          <div className="k">Can send · can receive</div>
+          <div className="k">Can send</div>
           <div className="v num" style={{ fontSize: 18 }}>
-            {formatUsdLimit(wallet.usd.sendCapacity)} · {formatUsdLimit(wallet.usd.receiveCapacity)}
+            {formatUsdLimit(wallet.usd.sendCapacity)}
+          </div>
+        </div>
+        <div className="card">
+          <div className="k">Can receive</div>
+          <div className="v num" style={{ fontSize: 18 }}>
+            {formatUsdLimit(wallet.usd.receiveCapacity)}
           </div>
         </div>
         <div className="card" data-testid="desk-revenue">
-          <div className="k">Direct balances (MML) · Routing fees</div>
+          <div className="k">Direct balances (MML)</div>
           <div className="v num" style={{ fontSize: 18 }}>
-            {formatUsd(wallet.usd.mmlExposure)} · {formatUsd(wallet.usd.feesEarned)}
+            {formatUsd(wallet.usd.mmlExposure)}
+          </div>
+        </div>
+        <div className="card" data-testid="desk-fees-earned">
+          <div className="k">Routing fees</div>
+          <div className="v num" style={{ fontSize: 18 }}>
+            {formatUsd(wallet.usd.feesEarned)}
           </div>
         </div>
       </div>
@@ -235,6 +248,18 @@ export function Desk() {
                   <td />
                   <td />
                 </tr>
+                {savingsUsd > 0 ? (
+                  <tr>
+                    <td>Savings</td>
+                    <td className="num">{formatUsd(savingsUsd)}</td>
+                    <td className="num faint">—</td>
+                    <td className="num" style={{ color: 'var(--risk)' }}>{formatUsd(savingsUsd)}</td>
+                    <td className="num faint">—</td>
+                    <td className="num faint">—</td>
+                    <td />
+                    <td />
+                  </tr>
+                ) : null}
                 <tr className="desk-total">
                   <td><strong>Total</strong></td>
                   <td className="num"><strong>{formatUsd(position.net)}</strong></td>

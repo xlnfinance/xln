@@ -59,6 +59,49 @@ const PLACE_LABEL: Record<MoveEndpoint, { title: string; hint: Record<'from' | '
 /** All nine transitions across External on-chain, Reserve and Account are offered. */
 const isOffered = (from: MoveEndpoint, to: MoveEndpoint): boolean => isMoveRouteSupported(from, to);
 
+/** Hoisted out of Move render so buttons never unmount and lose focus on re-render. */
+function MovePlaceCard({
+	place,
+	side,
+	active,
+	value,
+	unsecured,
+	position,
+	disabled,
+	symbol,
+	decimals,
+	onSelect,
+}: {
+	place: MoveEndpoint;
+	side: 'from' | 'to';
+	active: boolean;
+	value: bigint;
+	unsecured: bigint;
+	position: Position | null;
+	disabled: boolean;
+	symbol: string;
+	decimals: number;
+	onSelect: () => void;
+}) {
+	return (
+		<button type="button" className={`mode-card${active ? ' active' : ''}`} disabled={disabled} onClick={onSelect} data-testid={`move-${side}-${place}`}>
+			<span className="t">{PLACE_LABEL[place].title}</span>
+			<span className="s">{PLACE_LABEL[place].hint[side]}</span>
+			<span className="v num">
+				{place === 'account' && value === 0n && unsecured > 0n
+					? <>
+						{formatLimit(unsecured, decimals)} {symbol}
+						<span className="s" style={{ display: 'block', fontWeight: 450 }}>
+							{formatLimit(value, decimals)} can be moved now, {formatLimit(unsecured, decimals)} is unsecured
+						</span>
+					</>
+					: <>{formatLimit(value, decimals)} {symbol}</>}
+			</span>
+			{position ? <ValueBar position={position} plain={place !== 'account'} /> : null}
+		</button>
+	);
+}
+
 const isPlace = (value: string | null): value is MoveEndpoint => value === 'external' || value === 'reserve' || value === 'account';
 
 /**
@@ -289,31 +332,6 @@ export function Move() {
 		return lane?.derived.outPeerCredit ?? 0n;
 	};
 
-	const Place = ({ place, side }: { place: MoveEndpoint; side: 'from' | 'to' }) => {
-		const active = side === 'from' ? from === place : to === place;
-		const value = placeAmount(place, side);
-		const unsecured = placeUnsecured(place, side);
-		const position = placePosition(place, value, side);
-		const invalidTarget = side === 'to' && !isOffered(from, place);
-		return (
-			<button type="button" className={`mode-card${active ? ' active' : ''}`} disabled={invalidTarget || Boolean(funding && (side === 'to' ? place !== 'account' : place === 'account')) || fundingSubmitted} onClick={() => (side === 'from' ? pickFrom(place) : setTo(place))} data-testid={`move-${side}-${place}`}>
-				<span className="t">{PLACE_LABEL[place].title}</span>
-				<span className="s">{PLACE_LABEL[place].hint[side]}</span>
-				<span className="v num">
-					{place === 'account' && value === 0n && unsecured > 0n
-						? <>
-							{formatLimit(unsecured, meta.decimals)} {meta.symbol}
-							<span className="s" style={{ display: 'block', fontWeight: 450 }}>
-								{formatLimit(value, meta.decimals)} can be moved now, {formatLimit(unsecured, meta.decimals)} is unsecured
-							</span>
-						</>
-						: <>{formatLimit(value, meta.decimals)} {meta.symbol}</>}
-				</span>
-				{position ? <ValueBar position={position} plain={place !== 'account'} /> : null}
-			</button>
-		);
-	};
-
 	return (
 		<div className="screen fade-in">
 			<PageHead
@@ -338,9 +356,24 @@ export function Move() {
 							From
 						</div>
 						<div className="mode-grid places">
-							{MOVE_ENDPOINTS.map(place => (
-								<Place key={`from-${place}`} place={place} side="from" />
-							))}
+							{MOVE_ENDPOINTS.map(place => {
+								const value = placeAmount(place, 'from');
+								return (
+									<MovePlaceCard
+										key={`from-${place}`}
+										place={place}
+										side="from"
+										active={from === place}
+										value={value}
+										unsecured={placeUnsecured(place, 'from')}
+										position={placePosition(place, value, 'from')}
+										disabled={Boolean(funding && place === 'account') || fundingSubmitted}
+										symbol={meta.symbol}
+										decimals={meta.decimals}
+										onSelect={() => pickFrom(place)}
+									/>
+								);
+							})}
 						</div>
 					</div>
 					<div>
@@ -348,9 +381,24 @@ export function Move() {
 							To
 						</div>
 						<div className="mode-grid places">
-							{MOVE_ENDPOINTS.map(place => (
-								<Place key={`to-${place}`} place={place} side="to" />
-							))}
+							{MOVE_ENDPOINTS.map(place => {
+								const value = placeAmount(place, 'to');
+								return (
+									<MovePlaceCard
+										key={`to-${place}`}
+										place={place}
+										side="to"
+										active={to === place}
+										value={value}
+										unsecured={placeUnsecured(place, 'to')}
+										position={placePosition(place, value, 'to')}
+										disabled={!isOffered(from, place) || Boolean(funding && place !== 'account') || fundingSubmitted}
+										symbol={meta.symbol}
+										decimals={meta.decimals}
+										onSelect={() => setTo(place)}
+									/>
+								);
+							})}
 						</div>
 					</div>
 

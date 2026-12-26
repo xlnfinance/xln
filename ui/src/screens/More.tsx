@@ -33,7 +33,7 @@ export function More() {
       <div className="card places">
         {row('/desk', 'desk', t('nav.tradingDesk'))}
         {row('/inspector', 'graph', t('nav.inspector'))}
-        {row('/graph3d', 'graph', 'Graph 3D')}
+        {row('/graph3d', 'graph', t('nav.graph3d'))}
         {row('/manage/clauses', 'lab', t('nav.clauseLab'))}
         {row('/copilot', 'bolt', t('nav.copilot'))}
       </div>

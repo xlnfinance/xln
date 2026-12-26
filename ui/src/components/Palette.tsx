@@ -58,6 +58,7 @@ function OpenPalette({ onClose }: { onClose: () => void }) {
 			{ id: 'swap', title: 'Swap', hint: 'exchange currencies', icon: 'swap', run: go('/swap') },
 			{ id: 'move', title: 'Move', hint: 'External on-chain ↔ Reserve ↔ Account', icon: 'arrow', run: go('/move') },
 			{ id: 'inspector', title: 'Inspector', hint: 'network graph, database, replicas', icon: 'graph', run: go('/inspector'), keywords: 'pro db indexeddb wal leveldb debug' },
+			{ id: 'graph3d', title: 'Graph 3D', hint: '3D topology and bank-run simulator', icon: 'graph', run: go('/graph3d'), keywords: '3d graph topology cascade simulation bank run' },
 			{ id: 'copilot', title: 'AI Treasury Copilot', hint: '⌘J side chat · ⌘⇧J full page', icon: 'bolt', run: go('/copilot'), keywords: 'ai assistant chat copilot treasury guide' },
 			{ id: 'home', title: 'Home', icon: 'home', run: go('/') },
 			{ id: 'desk', title: 'Trading desk', hint: 'all accounts in one table', icon: 'desk', run: go('/desk') },

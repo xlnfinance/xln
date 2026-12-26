@@ -299,6 +299,8 @@ export function Lending() {
 
 	const myLoans = state?.loans.filter(loan => loan.borrowerEntityId.toLowerCase() === wallet.entityId) ?? [];
 	const myPools = state?.savings.filter(pool => pool.lenderEntityId.toLowerCase() === wallet.entityId) ?? [];
+	const activePools = myPools.filter(pool => pool.status !== 'closed');
+	const finishedPools = myPools.filter(pool => pool.status === 'closed');
 	const signedPositions = hub && !state && stateError ? signedLendingPositions(hub, tokenId) : [];
 	const stands = (request: LendingRequest): boolean => hub !== null && request.termId !== 'credit' &&
 		hasBorrowingFacility(state, { entityId: wallet.entityId, tokenId: request.tokenId, termId: request.termId, hubJNonce: hub.doc.state.jNonce }, request.amount, Date.now());
@@ -482,11 +484,11 @@ export function Lending() {
 							</div>
 						</section>
 					)}
-					{myPools.length > 0 ? (
+					{activePools.length > 0 ? (
 						<section>
-							<div className="sect"><h3>Your offers</h3></div>
+							<div className="sect"><h3>Your savings</h3></div>
 							<div className="card orders">
-							{myPools.map(pool => (
+							{activePools.map(pool => (
 								<div key={pool.positionId} className="row">
 									<span className="rt">
 										<TokenMark tokenId={pool.tokenId} catalog={tokenCatalog} />
@@ -498,6 +500,22 @@ export function Lending() {
 							))}
 							</div>
 						</section>
+					) : null}
+					{finishedPools.length > 0 ? (
+						<details className="disclosure" data-testid="lending-finished-savings">
+							<summary>Finished ({finishedPools.length})</summary>
+							<div className="card orders">
+							{finishedPools.map(pool => (
+								<div key={pool.positionId} className="row">
+									<span className="rt">
+										<TokenMark tokenId={pool.tokenId} catalog={tokenCatalog} />
+										<LendingPositionSummary row={pool} catalog={tokenCatalog} />
+									</span>
+									<LendingClose pool={pool} wallet={wallet} onSubmitted={() => void refresh()} />
+								</div>
+							))}
+							</div>
+						</details>
 					) : null}
 					{myLoans.length > 0 ? (
 						<section>
@@ -517,7 +535,7 @@ export function Lending() {
 					) : null}
 					<section data-testid="lending-state" data-ready={state !== null ? 'yes' : 'no'}>
 						<div className="sect">
-							<h3>{hub ? `Money at ${hub.label}` : 'Money at the hub'}</h3>
+							<h3>{hub ? `All customers of ${hub.label}` : 'All customers of the hub'}</h3>
 							<button type="button" className="btn" onClick={() => void refresh()} disabled={loading}>
 								Refresh
 							</button>

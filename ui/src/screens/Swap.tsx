@@ -877,7 +877,9 @@ export function Swap() {
                       onUse={amount => setWantText(amountInputText(amount, wantMeta.decimals))}
                     />
                   : impliedWantText
-                    ? `Best price in the book. The order waits until ${hub?.label ?? 'the hub'} fills it.`
+                    ? sameSettlement?.kind === 'crossing'
+                      ? 'Best price in the book. Fills now, up to the size in the book.'
+                      : `Best price in the book. The order waits until ${hub?.label ?? 'the hub'} fills it.`
                     : `The order waits until ${hub?.label ?? 'the hub'} fills it.`}
               </div>
             ) : null}
@@ -901,7 +903,7 @@ export function Swap() {
             <div className="card tight" style={{ display: 'grid', gap: 8 }}>
               <div className="field-head" data-testid="cross-swap-safety" style={{ gap: 8 }}>
                 <span className="note" style={{ margin: 0 }}>
-                  Stay online until the swap ends. No watchtower can settle it for you
+                  Stay online until the swap ends. No watchtower can settle it for you.
                 </span>
                 <details className="ux-help">
                   <summary>?</summary>

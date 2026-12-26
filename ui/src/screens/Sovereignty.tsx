@@ -19,6 +19,8 @@ import { formatUsd, shortId, timeAgo } from '../runtime/format';
 import { useWallet } from '../runtime/views';
 import { MoneyTerm } from '../components/MoneyTerm';
 import { accountSafety } from '../runtime/financial/sovereignty';
+import { walletPositionUsd } from '../runtime/financial/lending-balance';
+import { usdOf } from '../runtime/financial/prices';
 import { useI18n } from '../i18n/useI18n';
 
 /**
@@ -58,6 +60,9 @@ export function Sovereignty() {
 		(sum, entry) => ({ risk: sum.risk + entry.riskUsd, secured: sum.secured + entry.securedUsd, owed: sum.owed + entry.owedUsd }),
 		{ risk: 0, secured: 0, owed: 0 },
 	);
+	const position = walletPositionUsd(wallet, usdOf);
+	const savingsUsd = Math.max(0, position.unsecured - totals.risk);
+	const unsecuredUsd = Math.max(totals.risk, position.unsecured);
 	const cosigned = safety.filter(entry => entry.frameCosigned).length;
 	const alone = safety.filter(entry => entry.canDisputeAlone).length;
 	const lastFrameAt = Number(core?.timestamp || 0);
@@ -115,8 +120,8 @@ export function Sovereignty() {
 							</div>
 							<div>
 								<div className="hero-label"><MoneyTerm word="unsecured" /></div>
-								<div className="display num" style={{ fontSize: 40, lineHeight: 1.1, color: totals.risk > 0 ? 'var(--risk)' : undefined }}>
-									{formatUsd(totals.risk)}
+								<div className="display num" style={{ fontSize: 40, lineHeight: 1.1, color: unsecuredUsd > 0 ? 'var(--risk)' : undefined }}>
+									{formatUsd(unsecuredUsd)}
 								</div>
 							</div>
 						</div>
@@ -127,7 +132,8 @@ export function Sovereignty() {
 							<span><i className="sw c-coll" /> External on-chain <b className="num">{formatUsd(wallet.usd.onchain)}</b></span>
 							<span><i className="sw c-coll" /> Reserve <b className="num">{formatUsd(wallet.usd.reserve)}</b></span>
 							<span><i className="sw c-coll" /> <MoneyTerm word="collateralized" /> <b className="num">{formatUsd(totals.secured)}</b></span>
-							<span data-testid="sovereignty-risk"><i className="sw c-risk" /> <MoneyTerm word="unsecured" /> <b className="num">{formatUsd(totals.risk)}</b></span>
+							{savingsUsd > 0 ? <span><i className="sw c-risk" /> Savings <b className="num">{formatUsd(savingsUsd)}</b></span> : null}
+							<span data-testid="sovereignty-risk"><i className="sw c-risk" /> <MoneyTerm word="unsecured" /> <b className="num">{formatUsd(unsecuredUsd)}</b></span>
 						</div>
 						<p className="note" style={{ marginTop: 10 }}>
 							Green money is yours on the network even if the other side disappears. Violet money is a promise of the other side until collateral covers it.

@@ -25,6 +25,8 @@ import { claimsUsd } from '../runtime/financial/prices';
 import { offersTestMoney } from '../runtime/financial/test-money';
 import { walletLendingBalance } from '../runtime/financial/lending-balance';
 import { usePartialBalance, useWallet } from '../runtime/views';
+import { useServedEntities } from '../runtime/entities';
+import { useSwitchEntity } from '../runtime/open-forms';
 import { LedgerJournal } from '../Ledger';
 import { TermChangeNotice } from '../components/TermChangeNotice';
 import { BankRequestsNotice } from '../components/BankRequests';
@@ -41,6 +43,19 @@ export function Home() {
   const commandReady = useApp(s => s.commandReady);
   const skin = useWalletSkin();
   const wallet = useWallet(entityId);
+  const servedEntities = useServedEntities(true);
+  const switchEntity = useSwitchEntity();
+  const otherJurisdictions = (() => {
+    const seen = new Set<string>();
+    const current = (wallet.jurisdiction || '').toLowerCase();
+    return servedEntities.filter(entry => {
+      const name = entry.jurisdiction.trim();
+      const key = name.toLowerCase();
+      if (!name || key === current || entry.entityId === entityId || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  })();
   const lending = walletLendingBalance(wallet);
   const testMoney = offersTestMoney(wallet.frame?.activeEntity?.core?.config.jurisdiction?.chainId);
   const money = walletMoney(wallet);
@@ -130,6 +145,21 @@ export function Home() {
         </WalletActions>
         {testMoney ? <TestMoney key={`funding-${wallet.entityId}`} wallet={wallet} firstLoginPulse={loaded && totalUsd === 0 && wallet.accounts.every(account => account.frameHeight <= 1)} /> : null}
       </div>
+      {otherJurisdictions.length > 0 ? (
+        <div className="chips" aria-label="Switch Jurisdiction" data-testid="home-jurisdiction-chips" style={{ marginBottom: 12 }}>
+          {otherJurisdictions.map(entry => (
+            <button
+              key={entry.entityId}
+              type="button"
+              className="chip"
+              onClick={() => switchEntity(entry.entityId)}
+              data-testid={`home-switch-jurisdiction-${entry.jurisdiction}`}
+            >
+              {entry.jurisdiction}
+            </button>
+          ))}
+        </div>
+      ) : null}
       <BatchStrip wallet={wallet} />
       <CreditLimitNotice wallet={wallet} />
       <TermChangeNotice accounts={wallet.accounts} />

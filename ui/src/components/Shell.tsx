@@ -43,14 +43,14 @@ const SECURITY = place('/sovereignty', 'nav.security', 'shield');
 
 /** The bar of a phone holds five places. More names every other one. */
 const TABS: Place[] = [HOME, ACCOUNTS, ACTIVITY, SECURITY,
-  place('/more', 'nav.more', 'more', '/batch', '/assets', '/lend', '/ownership', '/settings', '/desk', '/inspector', '/manage/clauses', '/copilot')];
+  place('/more', 'nav.more', 'more', '/batch', '/assets', '/lend', '/ownership', '/settings', '/desk', '/inspector', '/graph3d', '/manage/clauses', '/copilot')];
 
 /** A wide screen has room to name every section. */
 const COLUMN: Place[][] = [
   [HOME, ACCOUNTS, ACTIVITY, place('/batch', 'nav.jBatch', 'batch')],
   [place('/assets', 'nav.assets', 'wallet'), place('/lend', 'nav.lending', 'bank'), place('/ownership', 'nav.companies', 'company')],
   [SECURITY, place('/settings', 'nav.settings', 'settings')],
-  [place('/desk', 'nav.tradingDesk', 'desk'), place('/inspector', 'nav.inspector', 'graph'), place('/manage/clauses', 'nav.clauseLab', 'lab'), place('/copilot', 'nav.copilot', 'bolt')],
+  [place('/desk', 'nav.tradingDesk', 'desk'), place('/inspector', 'nav.inspector', 'graph'), place('/graph3d', 'nav.graph3d', 'graph'), place('/manage/clauses', 'nav.clauseLab', 'lab'), place('/copilot', 'nav.copilot', 'bolt')],
 ];
 
 export function Shell({ children }: { children: ReactNode }) {
