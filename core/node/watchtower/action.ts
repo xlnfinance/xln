@@ -1676,12 +1676,13 @@ export const watchtowerCounterWindowOpen = (
   if (delegated <= 0n || delegated > duration) return false;
   if (now < timeout) return now + delegated >= timeout && now >= timeout - duration / 2n;
 
-  const response = account.disputeStartedByLeft ? account.rightResponseSeconds : account.leftResponseSeconds;
-  const firstExecutable = revealDeadline > 0n
-    ? (timeout > revealDeadline ? timeout : revealDeadline) + 1n
-    : timeout;
-  const starterFloor = firstExecutable + response;
-  return now + delegated >= starterFloor && now >= starterFloor - response / 2n;
+  // Owner ruling (matches Court.sol & ClauseEvaluator.sol): once T has passed,
+  // an authorized watchtower may rescue immediately with no post-T owner delay.
+  // Reveal-bearing proofs still wait until strictly after max(T, revealDeadline).
+  if (revealDeadline > 0n) {
+    return now > (timeout > revealDeadline ? timeout : revealDeadline);
+  }
+  return true;
 };
 
 /** Registers the newest proof before T or executes it during the subsequent delegated window. */

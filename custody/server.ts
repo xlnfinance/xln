@@ -1260,7 +1260,7 @@ const server = Bun.serve({
           entityId: CUSTODY_ENTITY_ID,
           connected: daemon.isConnected(),
           lastSyncOkAt: lastSyncOkAt || null,
-          stopped: simulation ? null : journal.stopped,
+          stopped: simulation ? null : localOperator ? journal.stopped : (journal.stopped ? 'JOURNAL_STOPPED' : null),
           reserveCursorHeight: reserveCursor,
           reserveCutoverHeight: simulation ? null : reserveCutoverHeight(store),
           lastFinalizedJHeight: finalizedJHeight,

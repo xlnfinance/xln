@@ -72,7 +72,9 @@ test('while the journal cannot be followed the service takes no new work, says w
   });
   // The web server in front of the exchange names its visitor. What waits for the operator is not for him.
   const visitor = await fetch(origin + '/api/health', { headers: { 'x-real-ip': '192.0.2.1' } });
-  expect(await visitor.json()).not.toHaveProperty('waiting');
+  const visitorBody = await visitor.json();
+  expect(visitorBody).not.toHaveProperty('waiting');
+  expect(visitorBody.custody.stopped).toBe('JOURNAL_STOPPED');
   const headers = { origin, 'content-type': 'application/json', cookie: `xln_bridge_${port}=${cookie}` };
   const post = async (name: string) => {
     const response = await fetch(`${origin}/api/${name}`, { method: 'POST', headers, body: '{}' });

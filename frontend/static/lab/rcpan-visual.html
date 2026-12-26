@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<meta name="robots" content="noindex, nofollow" />
 <title>XLN / RCPAN — Provable Accounts vs. Deposit Insurance (АСВ / FDIC)</title>
 <style>
   :root {
@@ -2677,6 +2678,7 @@
 
   function renderTextAndAudience() {
     document.documentElement.lang = state.lang;
+    document.querySelectorAll('.lang-btn').forEach(b => b.setAttribute('aria-pressed', String(b.getAttribute('data-lang') === state.lang)));
     document.querySelectorAll('[data-i18n]').forEach(el => {
       const k = el.getAttribute('data-i18n');
       if (I18N[state.lang][k] !== undefined) el.textContent = I18N[state.lang][k];

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { safeStringify } from '../../protocol/serialization';
@@ -16,19 +16,23 @@ const CANARIES = {
   entityEncPrivKey: '0xfeedfacecanaryencprivkey',
   rpcUrl: 'https://secret-rpc.example/key123',
   authToken: 'bearer-canary-token',
+  secret: 'canary-plain-secret',
+  fullSecret: 'canary-full-secret',
+  seed: 'canary-seed-phrase',
 };
 
-test('flight recorder strips forbidden secrets, enforces caps/rate limit, and writes 0600 capsule', () => {
+test('flight recorder strips forbidden secrets, preserves DAG/Map, bounds rate-limit map, and writes 0600 capsule', () => {
   const recorder = new AccountFlightRecorder(64 * 1024, 2, 10_000);
+  const shared = { id: 'shared-tx' };
   const first = recorder.capture({
     schemaVersion: 12,
     engine: 'ts',
     errorCode: 'ACCOUNT_STATE_ROOT_MISMATCH',
-    errorMessage: 'mismatch on token 1',
+    errorMessage: 'RPC failed: https://eth.example/v2/SECRET_API_KEY',
     accountKey: '0xaa:0xbb',
     peerId: '0xbb',
-    preState: { height: 7, ...CANARIES },
-    txs: [{ type: 'direct_payment', amount: '100' }],
+    preState: { height: 7, deltas: new Map([[1, 10n]]), ...CANARIES },
+    txs: [shared, shared],
     contextVerdicts: { hankoValid: true, ...CANARIES },
     expectedPreRoot: '0x1111',
     expectedPostRoot: '0x2222',
@@ -39,6 +43,9 @@ test('flight recorder strips forbidden secrets, enforces caps/rate limit, and wr
   for (const secret of Object.values(CANARIES)) {
     expect(serialized.includes(secret)).toBe(false);
   }
+  expect(first!.errorMessage.includes('SECRET_API_KEY')).toBe(false);
+  expect(first!.txsJson).toBe('[{"id":"shared-tx"},{"id":"shared-tx"}]');
+  expect(first!.preStateJson).toContain('__mapEntries');
 
   // Rate limit suppresses duplicate (peerId, errorCode) inside window.
   expect(recorder.capture({
@@ -55,25 +62,31 @@ test('flight recorder strips forbidden secrets, enforces caps/rate limit, and wr
     nowMs: 2_000,
   })).toBeNull();
 
-  // Entry cap evicts oldest cleanly.
-  recorder.capture({ schemaVersion: 12, engine: 'ts', errorCode: 'E1', errorMessage: 'e1', accountKey: 'k1', peerId: 'p1', preState: {}, txs: [], contextVerdicts: {}, expectedPreRoot: '0x1', nowMs: 1_000 });
-  recorder.capture({ schemaVersion: 12, engine: 'ts', errorCode: 'E2', errorMessage: 'e2', accountKey: 'k2', peerId: 'p2', preState: {}, txs: [], contextVerdicts: {}, expectedPreRoot: '0x2', nowMs: 1_000 });
+  // Entry cap evicts oldest cleanly and rate-limit map stays bounded.
+  for (let i = 0; i < 80; i += 1) {
+    recorder.capture({ schemaVersion: 12, engine: 'ts', errorCode: `E${i}`, errorMessage: `e${i}`, accountKey: `k${i}`, peerId: `p${i}`, preState: {}, txs: [], contextVerdicts: {}, expectedPreRoot: '0x1', nowMs: 1_000 });
+  }
   expect(recorder.size).toBe(2);
+  expect(recorder.rateLimitTableSize).toBeLessThanOrEqual(64);
 
   // Redacted summary is explicitly non-replayable.
   const summary = buildRedactedDiagnosticSummary(first!);
   expect(summary.replayable).toBe(false);
   expect(summary.kind).toBe('account_redacted_summary');
 
-  // Local capsule writes 0600 and decodes strictly.
+  // Local capsule writes 0600 (even overwriting a pre-existing 0644 file) and validates inner JSON.
   const dir = mkdtempSync(join(tmpdir(), 'xln-repro-'));
   try {
     const file = join(dir, 'capsule.json');
+    writeFileSync(file, 'old', { mode: 0o644 });
+    chmodSync(file, 0o644);
     writeLocalCapsuleFile(file, first!);
     expect(statSync(file).mode & 0o777).toBe(0o600);
     const decoded = decodeAccountReproCapsule(readFileSync(file, 'utf8'));
     expect(decoded.errorCode).toBe('ACCOUNT_STATE_ROOT_MISMATCH');
     expect(decoded.expectedPreRoot).toBe('0x1111');
+    expect(() => decodeAccountReproCapsule(safeStringify({ ...first!, txsJson: '{}' }))).toThrow('FLIGHT_RECORDER_CAPSULE_PAYLOAD_INVALID');
+    expect(() => decodeAccountReproCapsule(safeStringify({ ...first!, preStateJson: '{bad' }))).toThrow('FLIGHT_RECORDER_CAPSULE_PAYLOAD_INVALID');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

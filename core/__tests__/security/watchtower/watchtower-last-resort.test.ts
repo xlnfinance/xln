@@ -1078,7 +1078,7 @@ const activeDisputeScenario = async (towerWallet: { address: string }, lookupKey
   return { appointment, account, disputeLog };
 };
 
-test('tower time begins in the second half of each phase, subject to the signed delegation', () => {
+test('tower time begins in the second half before T and allows immediate rescue at or after T', () => {
   const account = {
     disputeStartTimestamp: 91n, disputeTimeout: 100n, disputeStartedByLeft: true,
     leftResponseSeconds: 4n, rightResponseSeconds: 5n,
@@ -1089,22 +1089,24 @@ test('tower time begins in the second half of each phase, subject to the signed 
   expect(open(96n)).toBe(true);
   expect(open(98n, 1n)).toBe(false);
   expect(open(99n, 1n)).toBe(true);
-  expect(open(100n)).toBe(false);
-  expect(open(102n)).toBe(false);
+  // Post-T: no owner lockout (matches Court.sol:1251-1255).
+  expect(open(100n)).toBe(true);
+  expect(open(102n)).toBe(true);
   expect(open(103n)).toBe(true);
-  expect(open(103n, 1n)).toBe(false);
+  expect(open(103n, 1n)).toBe(true);
   expect(open(104n, 1n)).toBe(true);
-  expect(open(103n, 9n, 99n)).toBe(false);
-  expect(open(104n, 9n, 99n)).toBe(true);
-  expect(open(113n, 9n, 110n)).toBe(false);
-  expect(open(114n, 9n, 110n)).toBe(true);
+  // Reveal-bearing proofs wait strictly until now > max(timeout, revealDeadline).
+  expect(open(100n, 9n, 99n)).toBe(false);
+  expect(open(101n, 9n, 99n)).toBe(true);
+  expect(open(110n, 9n, 110n)).toBe(false);
+  expect(open(111n, 9n, 110n)).toBe(true);
   expect(open(120n, 10n)).toBe(false);
   expect(open(120n, 0n)).toBe(false);
   const rightStarter = { ...account, disputeStartedByLeft: false };
-  expect(watchtowerCounterWindowOpen(rightStarter, 101n, 9n)).toBe(false);
+  expect(watchtowerCounterWindowOpen(rightStarter, 100n, 9n)).toBe(true);
   expect(watchtowerCounterWindowOpen(rightStarter, 102n, 9n)).toBe(true);
   const oneSecond = { ...account, rightResponseSeconds: 1n, leftResponseSeconds: 8n };
-  expect(watchtowerCounterWindowOpen(oneSecond, 100n, 9n)).toBe(false);
+  expect(watchtowerCounterWindowOpen(oneSecond, 100n, 9n)).toBe(true);
   expect(watchtowerCounterWindowOpen(oneSecond, 101n, 9n)).toBe(true);
   const noResponse = { ...account, rightResponseSeconds: 0n, leftResponseSeconds: 9n };
   expect(watchtowerCounterWindowOpen(noResponse, 100n, 9n)).toBe(true);
