@@ -1,0 +1,1139 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>XLN Lab — Jurisdiction, Entity, Account</title>
+  <style>
+    :root {
+      --paper: #ffffff;
+      --ink: #151517;
+      --ink-2: #545459;
+      --ink-3: #6b6b70;
+      --rule: #d9d9dc;
+      --coll: #0c5c3e;
+      --risk: #5b4bb7;
+      --loss: #b4233b;
+      --sans: "Inter", -apple-system, BlinkMacSystemFont, "Helvetica Neue", system-ui, sans-serif;
+      --math: "STIX Two Text", "Times New Roman", Georgia, serif;
+      --t1: 160ms;
+      --t2: 320ms;
+      --ease: cubic-bezier(.2, 0, 0, 1);
+      --stage-w: 1280px;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      border-radius: 0;
+      box-shadow: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--paper);
+      color: var(--ink);
+      font-family: var(--sans);
+      font-weight: 400;
+      font-size: 16px;
+      line-height: 24px;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
+
+    .sheet {
+      width: min(100%, calc(var(--stage-w) + 64px));
+      margin: 0 auto;
+      padding: 0 32px 24px;
+    }
+
+    .topbar {
+      height: 48px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 24px;
+      font-size: 13px;
+      line-height: 20px;
+    }
+
+    .brand-group { display: flex; align-items: center; gap: 40px; }
+    .brand { font-weight: 500; color: var(--ink); text-decoration: none; }
+    .plate-nav, .lang-nav { display: flex; align-items: center; gap: 16px; }
+
+    .nav-btn {
+      appearance: none;
+      background: transparent;
+      border: 0;
+      padding: 0;
+      margin: 0;
+      font-family: var(--sans);
+      font-size: 13px;
+      line-height: 20px;
+      font-weight: 400;
+      color: var(--ink-3);
+      text-decoration: none;
+      cursor: pointer;
+      transition: color var(--t1) var(--ease);
+    }
+
+    .nav-btn.active { color: var(--ink); font-weight: 500; }
+
+    /* Layer switcher IS the title */
+    .intro { margin-top: 24px; margin-bottom: 24px; }
+    .layer-title {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 28px;
+      margin: 0;
+    }
+    .layer-btn {
+      appearance: none;
+      background: transparent;
+      border: 0;
+      padding: 0;
+      margin: 0;
+      font-family: var(--sans);
+      font-size: 34px;
+      line-height: 40px;
+      font-weight: 500;
+      letter-spacing: -0.022em;
+      color: var(--ink-3);
+      cursor: pointer;
+      transition: color var(--t1) var(--ease);
+    }
+    .layer-btn.active { color: var(--ink); }
+    .layer-btn:hover { color: var(--ink); }
+
+    .subtitle {
+      margin: 8px 0 0;
+      font-size: 16px;
+      line-height: 24px;
+      color: var(--ink-2);
+    }
+
+    .stage {
+      width: 100%;
+      position: relative;
+      min-height: 540px;
+    }
+
+    /* Plate J: exact 1280x540 architectural 3-column layout */
+    .plate-j-grid {
+      display: grid;
+      grid-template-columns: 328px 48px 112px 288px 112px 392px;
+      align-items: start;
+      position: relative;
+    }
+
+    .col-head {
+      height: 64px;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-start;
+    }
+
+    .country-head-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      height: 28px;
+    }
+
+    .flag-img {
+      width: 20px;
+      height: 15px;
+      object-fit: cover;
+      border: 1px solid var(--rule);
+      flex: 0 0 auto;
+    }
+
+    /* Search IS the country name — zero box, zero dropdown */
+    .country-name-input {
+      appearance: none;
+      border: 0;
+      border-bottom: 1px solid transparent;
+      background: transparent;
+      padding: 0;
+      margin: 0;
+      width: 232px;
+      font-family: var(--sans);
+      font-size: 21px;
+      line-height: 28px;
+      font-weight: 500;
+      letter-spacing: -0.012em;
+      color: var(--ink);
+      cursor: text;
+      outline: none;
+    }
+    .country-name-input:hover,
+    .country-name-input:focus {
+      border-bottom-color: var(--ink);
+    }
+
+    .sub-meta {
+      font-size: 13px;
+      line-height: 20px;
+      color: var(--ink-3);
+      font-variant-numeric: tabular-nums;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .step-btn {
+      appearance: none;
+      background: transparent;
+      border: 0;
+      padding: 0;
+      font-family: var(--sans);
+      font-size: 13px;
+      line-height: 20px;
+      color: var(--ink-3);
+      cursor: pointer;
+    }
+    .step-btn:hover { color: var(--ink); }
+
+    .registry-list {
+      display: flex;
+      flex-direction: column;
+      height: 304px;
+    }
+
+    .registry-row {
+      height: 60.8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      border-bottom: 1px solid var(--rule);
+      cursor: default;
+      transition: opacity var(--t1) var(--ease);
+    }
+    .registry-row:last-child { border-bottom: 0; }
+    .registry-row.dimmed { opacity: 0.35; }
+
+    .registry-text {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    .registry-label {
+      font-size: 13px;
+      line-height: 18px;
+      color: var(--ink-3);
+    }
+
+    .registry-link {
+      font-size: 16px;
+      line-height: 22px;
+      font-weight: 400;
+      color: var(--ink);
+      text-decoration: none;
+      border-bottom: 1px solid var(--rule);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 230px;
+      display: inline-block;
+      transition: border-color var(--t1) var(--ease);
+    }
+    .registry-link:hover { border-bottom-color: var(--ink); }
+
+    .inst-logo {
+      max-height: 20px;
+      max-width: 84px;
+      width: auto;
+      height: auto;
+      object-fit: contain;
+      flex: 0 0 auto;
+    }
+
+    .search-result-btn {
+      appearance: none;
+      background: transparent;
+      border: 0;
+      border-bottom: 1px solid var(--rule);
+      width: 100%;
+      padding: 0;
+      height: 38px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-family: var(--sans);
+      font-size: 16px;
+      line-height: 24px;
+      color: var(--ink);
+      cursor: pointer;
+      text-align: left;
+    }
+    .search-result-btn:hover { font-weight: 500; }
+
+    .brace-col {
+      padding-top: 64px;
+      height: 368px;
+      display: flex;
+      align-items: center;
+    }
+
+    .connector-col {
+      padding-top: 64px;
+      height: 368px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: stretch;
+      position: relative;
+    }
+
+    .conn-label {
+      font-size: 13px;
+      line-height: 18px;
+      color: var(--ink-3);
+      text-align: center;
+      margin-bottom: 6px;
+    }
+
+    .conn-line {
+      height: 1px;
+      background: var(--ink);
+      width: 100%;
+    }
+    .conn-line.dashed {
+      background: transparent;
+      border-top: 1px dashed var(--ink-3);
+    }
+
+    /* Center XLN 8-module stack — NEVER moves */
+    .xln-stack-box {
+      border: 1.5px solid var(--ink);
+      height: 304px;
+      display: flex;
+      flex-direction: column;
+      background: var(--paper);
+    }
+
+    .xln-mod {
+      height: 38px;
+      padding: 0 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--rule);
+      font-size: 16px;
+      line-height: 24px;
+      color: var(--ink);
+      cursor: default;
+      transition: color var(--t1) var(--ease);
+    }
+    .xln-mod:last-child { border-bottom: 0; }
+    .xln-mod.dimmed { color: var(--ink-3); }
+    .xln-mod.active { font-weight: 500; color: var(--ink); }
+    .xln-mod-note { font-size: 13px; color: var(--ink-3); font-weight: 400; }
+
+    /* Right column: 9 true L1 J-machines (zero rollups!) */
+    .machine-list {
+      border-left: 1px solid var(--rule);
+      height: 304px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 4px 0;
+    }
+
+    .machine-row {
+      appearance: none;
+      background: transparent;
+      border: 0;
+      border-left: 2px solid transparent;
+      margin-left: -1px;
+      padding: 0 0 0 16px;
+      height: 31px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-family: var(--sans);
+      font-size: 16px;
+      line-height: 24px;
+      color: var(--ink-3);
+      cursor: pointer;
+      text-align: left;
+      transition: color var(--t1) var(--ease), border-color var(--t1) var(--ease);
+    }
+    .machine-row.active {
+      color: var(--ink);
+      font-weight: 500;
+      border-left-color: var(--ink);
+    }
+    .machine-row:hover { color: var(--ink); }
+    .machine-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .machine-logo { width: 16px; height: 16px; object-fit: contain; flex: 0 0 auto; }
+    .machine-count { font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+    .right-head-row { display: flex; align-items: center; gap: 8px; height: 28px; }
+    .right-head-name { font-size: 21px; line-height: 28px; font-weight: 500; letter-spacing: -0.012em; color: var(--ink); text-decoration: none; border-bottom: 1px solid transparent; }
+    .right-head-name:hover { border-bottom-color: var(--ink); }
+
+    /* Axis under all 3 columns */
+    .axis-wrap {
+      margin-top: 40px;
+      width: 100%;
+    }
+
+    /* Plate E: Entity Machine */
+    .plate-e-grid {
+      display: grid;
+      grid-template-columns: 304px 1fr 304px;
+      gap: 40px;
+      align-items: start;
+    }
+    .compare-row {
+      height: 60.8px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      border-bottom: 1px solid var(--rule);
+    }
+    .compare-row:last-child { border-bottom: 0; }
+    .compare-q { font-size: 13px; line-height: 18px; color: var(--ink-3); }
+    .compare-a { font-size: 16px; line-height: 22px; color: var(--ink); }
+    .compare-a.muted { color: var(--ink-3); }
+
+    .e-center {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 32px;
+      align-items: center;
+      height: 368px;
+    }
+
+    /* Plate A: Account Machine */
+    .formula-display {
+      font-family: var(--math);
+      font-style: italic;
+      font-size: 34px;
+      line-height: 44px;
+      text-align: center;
+      margin: 16px 0 8px;
+      color: var(--ink);
+    }
+    .formula-caption {
+      text-align: center;
+      font-size: 16px;
+      line-height: 24px;
+      color: var(--ink-2);
+      margin: 0 0 24px;
+      min-height: 24px;
+    }
+
+    .source-line {
+      margin-top: 12px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 16px;
+      font-size: 13px;
+      line-height: 20px;
+      color: var(--ink-3);
+    }
+    .source-left span + span::before { content: " · "; color: var(--rule); }
+    .pause-btn {
+      appearance: none;
+      background: transparent;
+      border: 0;
+      padding: 0;
+      font-family: var(--sans);
+      font-size: 13px;
+      line-height: 20px;
+      color: var(--ink-3);
+      border-bottom: 1px solid var(--rule);
+      cursor: pointer;
+    }
+    .pause-btn:hover { color: var(--ink); border-bottom-color: var(--ink); }
+
+    .handle-circle { fill: #ffffff; stroke: var(--ink); stroke-width: 1.5; }
+    .handle-hit { cursor: ew-resize; fill: transparent; }
+
+    /* Responsive Tablet (928) & Phone (358) */
+    @media (max-width: 1343px) {
+      .sheet { --stage-w: 928px; }
+      .plate-j-grid {
+        grid-template-columns: 248px 36px 72px 232px 72px 268px;
+      }
+      .country-name-input { width: 170px; font-size: 18px; }
+      .registry-link { max-width: 165px; }
+      .inst-logo { max-width: 64px; }
+      .plate-e-grid { grid-template-columns: 220px 1fr 220px; gap: 24px; }
+    }
+
+    @media (max-width: 991px) {
+      .sheet { padding: 0 16px 24px; --stage-w: 640px; }
+      .plate-j-grid {
+        grid-template-columns: 1fr;
+        gap: 24px;
+      }
+      .brace-col, .connector-col { display: none; }
+      .registry-list, .xln-stack-box, .machine-list { height: auto; }
+      .machine-list { border-left: 0; border-top: 1px solid var(--rule); padding-top: 8px; }
+      .machine-row { border-left: 0; padding-left: 0; }
+      .plate-e-grid { grid-template-columns: 1fr; gap: 24px; }
+      .e-center { grid-template-columns: 1fr; height: auto; }
+      .layer-btn { font-size: 28px; line-height: 34px; }
+    }
+  </style>
+</head>
+<body>
+  <main class="sheet">
+    <header class="topbar">
+      <div class="brand-group">
+        <a class="brand" href="/lab">XLN Lab</a>
+        <nav class="plate-nav" aria-label="Plates">
+          <span class="nav-btn active" aria-current="page">1</span>
+          <a class="nav-btn" href="/lab/the-pipe.html">2</a>
+          <a class="nav-btn" href="/lab/one-hundred-dollars.html">3</a>
+        </nav>
+      </div>
+      <div class="lang-nav" role="group" aria-label="Language">
+        <button type="button" class="nav-btn" id="btn-ru">RU</button>
+        <button type="button" class="nav-btn" id="btn-en">EN</button>
+      </div>
+    </header>
+
+    <section class="intro">
+      <h1 class="layer-title">
+        <button type="button" class="layer-btn active" data-layer="j" id="tab-j">Юрисдикция</button>
+        <button type="button" class="layer-btn" data-layer="e" id="tab-e">Сущность</button>
+        <button type="button" class="layer-btn" data-layer="a" id="tab-a">Счёт</button>
+      </h1>
+      <p class="subtitle" id="plate-subtitle"></p>
+    </section>
+
+    <section class="stage" id="stage" data-plate="1"></section>
+
+    <footer class="source-line">
+      <div class="source-left" id="source-left"></div>
+      <button type="button" class="pause-btn" id="pause-btn">Пауза</button>
+    </footer>
+  </main>
+
+  <script>
+    (() => {
+      const DATA = {"countries":[{"r":1,"iso":"US","n":"United States","nr":"США","cur":"USD","gdp":30.86,"fp":"/lab/logos/flags/us.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"Federal Reserve","u":"https://www.federalreserve.gov","lg":"/lab/logos/institutions/fed.svg","m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"Fedwire","u":"https://www.frbservices.org/financial-services/wires","lg":"/lab/logos/institutions/fed.svg","m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"DTCC / DTC","u":"https://www.dtcc.com","lg":"/lab/logos/institutions/dtcc.svg","m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"County Records / MERS","u":"https://www.mersinc.org","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"Delaware / SEC EDGAR","u":"https://corp.delaware.gov","lg":"/lab/logos/institutions/sec.svg","m":[2,3,4]}],"ee":"Chartered commercial banks (e.g., JPMorgan Chase, Bank of America) & Delaware corporations","ae":"Fed master reserve accounts, brokerage street-name accounts & SWIFT nostro/vostro lines"},{"r":2,"iso":"CN","n":"China","nr":"Китай","cur":"CNY","gdp":19.63,"fp":"/lab/logos/flags/cn.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"PBOC","u":"https://www.pbc.gov.cn","lg":"/lab/logos/institutions/pboc.png","m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"CNAPS / CIPS","u":"https://www.cips.com.cn/en","lg":null,"m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"CSDCC / CCDC","u":"https://www.chinaclear.cn","lg":null,"m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"MNR Real Estate","u":"https://www.mnr.gov.cn","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"SAMR / NECIPS","u":"https://www.gsxt.gov.cn","lg":null,"m":[2,3,4]}],"ee":"State-owned commercial banks (ICBC, CCB, BOC) & SAMR-registered corporations","ae":"RMB cross-border Vostro accounts & A-share investor securities accounts"},{"r":3,"iso":"DE","n":"Germany","nr":"Германия","cur":"EUR","gdp":5.12,"fp":"/lab/logos/flags/de.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"Bundesbank","u":"https://www.bundesbank.de","lg":"/lab/logos/institutions/bundesbank.svg","m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"T2 / TARGET2","u":"https://www.ecb.europa.eu/paym/target/t2/html/index.en.html","lg":"/lab/logos/institutions/ecb.svg","m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"Clearstream","u":"https://www.clearstream.com","lg":"/lab/logos/institutions/clearstream.svg","m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"Grundbuch","u":"https://www.justiz.de","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"Handelsregister","u":"https://www.handelsregister.de","lg":null,"m":[2,3,4]}],"ee":"Licensed Kreditinstitute (Deutsche Bank, Sparkassen) & Handelsregister GmbH/AG entities","ae":"T2 Dedicated Cash Accounts (DCAs) & securities Depot accounts"},{"r":4,"iso":"JP","n":"Japan","nr":"Япония","cur":"JPY","gdp":4.45,"fp":"/lab/logos/flags/jp.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"BOJ","u":"https://www.boj.or.jp","lg":"/lab/logos/institutions/boj.svg","m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"BOJ-NET","u":"https://www.boj.or.jp/en/paym/bojnet/index.htm","lg":"/lab/logos/institutions/boj.svg","m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"JASDEC","u":"https://www.jasdec.com","lg":null,"m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"Fudōsan Tōki","u":"https://www.moj.go.jp","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"Legal Affairs Bureau","u":"https://www.moj.go.jp","lg":null,"m":[2,3,4]}],"ee":"Megabanks (MUFG, SMBC, Mizuho) & Legal Affairs Bureau Kabushiki Kaisha (KK)","ae":"BOJ current accounts & tokutei brokerage custody accounts"},{"r":5,"iso":"GB","n":"United Kingdom","nr":"Великобритания","cur":"GBP","gdp":4.01,"fp":"/lab/logos/flags/gb.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"BoE","u":"https://www.bankofengland.co.uk","lg":"/lab/logos/institutions/boe.svg","m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"CHAPS","u":"https://www.bankofengland.co.uk/payment-and-settlement/chaps","lg":"/lab/logos/institutions/boe.svg","m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"CREST","u":"https://www.euroclear.com","lg":"/lab/logos/institutions/euroclear.svg","m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"HM Land Registry","u":"https://www.gov.uk/government/organisations/land-registry","lg":"/lab/logos/institutions/hm-land-registry.svg","m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"Companies House","u":"https://www.gov.uk/government/organisations/companies-house","lg":"/lab/logos/institutions/companies-house.svg","m":[2,3,4]}],"ee":"PRA-authorized clearing banks (Barclays, HSBC, Lloyds) & Companies House Ltd/PLC","ae":"BoE RTGS reserve accounts & CREST personal/nominee member accounts"},{"r":6,"iso":"IN","n":"India","nr":"Индия","cur":"INR","gdp":3.91,"fp":"/lab/logos/flags/in.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"RBI","u":"https://www.rbi.org.in","lg":"/lab/logos/institutions/rbi.svg","m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"RBI RTGS","u":"https://www.rbi.org.in","lg":"/lab/logos/institutions/rbi.svg","m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"NSDL / CDSL","u":"https://www.nsdl.com","lg":null,"m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"DILRMP / Bhulekh","u":"https://dilrmp.gov.in","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"MCA21","u":"https://www.mca.gov.in","lg":null,"m":[2,3,4]}],"ee":"Scheduled commercial banks (SBI, HDFC, ICICI) & MCA-registered Pvt Ltd entities","ae":"RBI settlement accounts & NSDL/CDSL demat investor accounts"},{"r":7,"iso":"FR","n":"France","nr":"Франция","cur":"EUR","gdp":3.38,"fp":"/lab/logos/flags/fr.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"Banque de France","u":"https://www.banque-france.fr","lg":"/lab/logos/institutions/banque-de-france.svg","m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"T2","u":"https://www.ecb.europa.eu/paym/target/t2/html/index.en.html","lg":"/lab/logos/institutions/ecb.svg","m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"Euroclear France","u":"https://www.euroclear.com","lg":"/lab/logos/institutions/euroclear.svg","m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"SPF / Cadastre","u":"https://www.cadastre.gouv.fr","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"INPI / Infogreffe","u":"https://www.inpi.fr","lg":"/lab/logos/institutions/inpi.svg","m":[2,3,4]}],"ee":"ACPR-licensed banks (BNP Paribas, Crédit Agricole) & RCS SA/SAS companies","ae":"T2 cash accounts & PEA / compte-titres custody accounts"},{"r":8,"iso":"RU","n":"Russia","nr":"Россия","cur":"RUB","gdp":2.54,"fp":"/lab/logos/flags/ru.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"CBR","u":"https://www.cbr.ru","lg":"/lab/logos/institutions/cbr.svg","m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"БЭСП / СПФС","u":"https://www.cbr.ru/psystem/fin_msg_transfer_system/","lg":"/lab/logos/institutions/cbr.svg","m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"НРД / NSD","u":"https://www.nsd.ru","lg":null,"m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"Росреестр (ЕГРН)","u":"https://rosreestr.gov.ru","lg":"/lab/logos/institutions/rosreestr.svg","m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"ЕГРЮЛ (ФНС)","u":"https://egrul.nalog.ru","lg":"/lab/logos/institutions/fns.svg","m":[2,3,4]}],"ee":"Licensed credit institutions (Sberbank, VTB) & EGRUL-registered OOO/AO entities","ae":"CBR correspondent accounts & NSD nominee custody (депо) accounts"},{"r":9,"iso":"IT","n":"Italy","nr":"Италия","cur":"EUR","gdp":2.48,"fp":"/lab/logos/flags/it.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"Banca d'Italia","u":"https://www.bancaditalia.it","lg":"/lab/logos/institutions/banca-ditalia.svg","m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"T2","u":"https://www.ecb.europa.eu/paym/target/t2/html/index.en.html","lg":"/lab/logos/institutions/ecb.svg","m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"Monte Titoli","u":"https://www.euronext.com/en/post-trade/euronext-securities/milan","lg":"/lab/logos/institutions/euronext.svg","m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"Catasto / Conservatoria","u":"https://www.agenziaentrate.gov.it","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"Registro Imprese","u":"https://www.registroimprese.it","lg":null,"m":[2,3,4]}],"ee":"Universal banks (Intesa Sanpaolo, UniCredit) & Registro Imprese SpA/Srl firms","ae":"TIPS/T2 central bank cash accounts & dossier titoli securities accounts"},{"r":10,"iso":"BR","n":"Brazil","nr":"Бразилия","cur":"BRL","gdp":2.31,"fp":"/lab/logos/flags/br.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"BCB","u":"https://www.bcb.gov.br","lg":"/lab/logos/institutions/bcb.svg","m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"STR","u":"https://www.bcb.gov.br","lg":"/lab/logos/institutions/bcb.svg","m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"B3","u":"https://www.b3.com.br/en_us/","lg":"/lab/logos/institutions/b3.svg","m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"CRI / ONR","u":"https://registradores.onr.org.br","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"Juntas / CNPJ","u":"https://www.gov.br/empresas-e-negocios","lg":null,"m":[2,3,4]}],"ee":"Multiple banks (Itaú Unibanco, Bradesco, Banco do Brasil) & CNPJ corporate entities","ae":"BCB bank reserve accounts & B3 investor custody sub-accounts"},{"r":11,"iso":"CA","n":"Canada","nr":"Канада","cur":"CAD","gdp":2.28,"fp":"/lab/logos/flags/ca.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"BoC","u":"https://www.bankofcanada.ca","lg":"/lab/logos/institutions/boc.svg","m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"Lynx","u":"https://www.payments.ca","lg":null,"m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"CDS","u":"https://www.cds.ca","lg":null,"m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"Land Titles (Torrens)","u":"https://www.ontario.ca/page/overview-land-registry","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"Corporations Canada","u":"https://ised-isde.canada.ca/site/corporations-canada/en","lg":null,"m":[2,3,4]}],"ee":"Schedule I chartered banks (RBC, TD, BMO) & federally/provincially incorporated Corps","ae":"Lynx settlement balances & RRSP/TFSA/brokerage CDS ledger accounts"},{"r":12,"iso":"KR","n":"South Korea","nr":"Южная Корея","cur":"KRW","gdp":1.98,"fp":"/lab/logos/flags/kr.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"BOK","u":"https://www.bok.or.kr","lg":"/lab/logos/institutions/bok.svg","m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"BOK-Wire+","u":"https://www.bok.or.kr","lg":"/lab/logos/institutions/bok.svg","m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"KSD","u":"https://www.ksd.or.kr","lg":null,"m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"IROS / MOLIT","u":"https://www.iros.go.kr","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"Supreme Court IROS","u":"https://www.iros.go.kr","lg":null,"m":[2,3,4]}],"ee":"Commercial banks (KB Kookmin, Shinhan, Hana) & Chusik Hoesa corporations","ae":"BOK current accounts & KSD electronic securities investor accounts"},{"r":13,"iso":"MX","n":"Mexico","nr":"Мексика","cur":"MXN","gdp":1.94,"fp":"/lab/logos/flags/mx.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"Banxico","u":"https://www.banxico.org.mx","lg":"/lab/logos/institutions/banxico.svg","m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"SPEI","u":"https://www.banxico.org.mx","lg":"/lab/logos/institutions/banxico.svg","m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"Indeval","u":"https://www.indeval.com.mx","lg":null,"m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"RPP","u":"https://www.gob.mx/sedatu","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"RPC / SIGER","u":"https://rpc.economia.gob.mx","lg":null,"m":[2,3,4]}],"ee":"Multiple banking institutions (BBVA México, Banorte) & S.A. de C.V. companies","ae":"CLABE bank accounts & Indeval custody sub-accounts"},{"r":14,"iso":"AU","n":"Australia","nr":"Австралия","cur":"AUD","gdp":1.88,"fp":"/lab/logos/flags/au.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"RBA","u":"https://www.rba.gov.au","lg":"/lab/logos/institutions/rba.svg","m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"RITS","u":"https://www.rba.gov.au/payments-and-infrastructure/rits/","lg":"/lab/logos/institutions/rba.svg","m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"CHESS","u":"https://www.asx.com.au","lg":"/lab/logos/institutions/asx.svg","m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"Torrens / PEXA","u":"https://www.pexa.com.au","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"ASIC","u":"https://asic.gov.au","lg":null,"m":[2,3,4]}],"ee":"Major ADIs (CBA, Westpac, ANZ, NAB) & ASIC-registered Pty Ltd entities","ae":"RBA Exchange Settlement Accounts & CHESS Holder Identification Number (HIN) accounts"},{"r":15,"iso":"ES","n":"Spain","nr":"Испания","cur":"EUR","gdp":1.81,"fp":"/lab/logos/flags/es.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"BdE","u":"https://www.bde.es","lg":"/lab/logos/institutions/bde.svg","m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"T2","u":"https://www.ecb.europa.eu/paym/target/t2/html/index.en.html","lg":"/lab/logos/institutions/ecb.svg","m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"Iberclear","u":"https://www.iberclear.es","lg":null,"m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"Propiedad / Catastro","u":"https://www.registradores.org","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"Registro Mercantil","u":"https://www.rmc.es","lg":null,"m":[2,3,4]}],"ee":"Credit institutions (Santander, BBVA, CaixaBank) & Registro Mercantil SL/SA firms","ae":"T2 cash accounts & Iberclear titular securities accounts"},{"r":16,"iso":"TR","n":"Turkey","nr":"Турция","cur":"TRY","gdp":1.49,"fp":"/lab/logos/flags/tr.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"CBRT / TCMB","u":"https://www.tcmb.gov.tr","lg":"/lab/logos/institutions/tcmb.svg","m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"EFT / EMKT","u":"https://www.tcmb.gov.tr","lg":"/lab/logos/institutions/tcmb.svg","m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"MKK","u":"https://www.mkk.com.tr","lg":null,"m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"TKGM / Tapu","u":"https://www.tkgm.gov.tr","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"MERSİS","u":"https://mersis.ticaret.gov.tr","lg":null,"m":[2,3,4]}],"ee":"Commercial & participation banks (Ziraat, İşbank, Garanti) & Ticaret Sicili A.Ş. firms","ae":"TR-IBAN bank accounts & MKK investor-level custody accounts"},{"r":17,"iso":"ID","n":"Indonesia","nr":"Индонезия","cur":"IDR","gdp":1.44,"fp":"/lab/logos/flags/id.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"BI","u":"https://www.bi.go.id","lg":"/lab/logos/institutions/bi.svg","m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"BI-RTGS","u":"https://www.bi.go.id","lg":"/lab/logos/institutions/bi.svg","m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"KSEI","u":"https://www.ksei.co.id","lg":null,"m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"ATR / BPN","u":"https://www.atrbpn.go.id","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"AHU / OSS","u":"https://ahu.go.id","lg":null,"m":[2,3,4]}],"ee":"State & private banks (Bank Mandiri, BCA, BRI) & AHU-registered PT corporations","ae":"BI reserve accounts & KSEI SID sub-registry custody accounts"},{"r":18,"iso":"NL","n":"Netherlands","nr":"Нидерланды","cur":"EUR","gdp":1.29,"fp":"/lab/logos/flags/nl.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"DNB","u":"https://www.dnb.nl","lg":null,"m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"T2","u":"https://www.ecb.europa.eu/paym/target/t2/html/index.en.html","lg":"/lab/logos/institutions/ecb.svg","m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"Euroclear NL","u":"https://www.euroclear.com","lg":"/lab/logos/institutions/euroclear.svg","m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"Kadaster","u":"https://www.kadaster.nl","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"KVK","u":"https://www.kvk.nl","lg":null,"m":[2,3,4]}],"ee":"Licensed banks (ING, Rabobank, ABN AMRO) & KVK-registered B.V./N.V. entities","ae":"NL-IBAN bank accounts & effectenrekening custody accounts"},{"r":19,"iso":"SA","n":"Saudi Arabia","nr":"Саудовская Аравия","cur":"SAR","gdp":1.15,"fp":"/lab/logos/flags/sa.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"SAMA","u":"https://www.sama.gov.sa","lg":"/lab/logos/institutions/sama.svg","m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"SARIE","u":"https://www.sama.gov.sa","lg":"/lab/logos/institutions/sama.svg","m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"Edaa","u":"https://www.edaa.com.sa","lg":null,"m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"RER","u":"https://rer.sa","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"MC / CR","u":"https://business.sa","lg":null,"m":[2,3,4]}],"ee":"SAMA-licensed banks (SNB, Al Rajhi, Riyad Bank) & CR-registered JSC/LLC firms","ae":"SAMA clearing accounts & Edaa investor portfolio accounts"},{"r":20,"iso":"CH","n":"Switzerland","nr":"Швейцария","cur":"CHF","gdp":1.04,"fp":"/lab/logos/flags/ch.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"SNB","u":"https://www.snb.ch","lg":"/lab/logos/institutions/snb.svg","m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"SIC","u":"https://www.six-group.com/en/products-services/banking-services/interbank-clearing.html","lg":"/lab/logos/institutions/six.svg","m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"SIX SIS","u":"https://www.six-group.com/en/products-services/the-swiss-stock-exchange/post-trade/securities-services.html","lg":"/lab/logos/institutions/six.svg","m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"Grundbuch","u":"https://www.cadastre.ch","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"Zefix","u":"https://www.zefix.ch","lg":null,"m":[2,3,4]}],"ee":"FINMA-licensed banks (UBS, cantonal banks) & Zefix-registered AG/GmbH companies","ae":"SNB sight deposit accounts & multi-currency custodian Wertschriftendepots"},{"r":21,"iso":"PL","n":"Poland","nr":"Польша","cur":"PLN","gdp":1,"fp":"/lab/logos/flags/pl.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"NBP","u":"https://www.nbp.pl","lg":"/lab/logos/institutions/nbp.svg","m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"SORBNET2","u":"https://www.nbp.pl","lg":"/lab/logos/institutions/nbp.svg","m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"KDPW","u":"https://www.kdpw.pl","lg":null,"m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"EKW","u":"https://ekw.ms.gov.pl","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"KRS","u":"https://ekrs.ms.gov.pl","lg":null,"m":[2,3,4]}],"ee":"Commercial banks (PKO BP, Pekao, mBank) & KRS-registered Sp. z o.o. / S.A. firms","ae":"NBP current accounts & KDPW brokerage securities accounts"},{"r":22,"iso":"TW","n":"Taiwan","nr":"Тайвань","cur":"TWD","gdp":0.92,"fp":"/lab/logos/flags/tw.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"CBC","u":"https://www.cbc.gov.tw","lg":null,"m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"CIFS","u":"https://www.cbc.gov.tw","lg":null,"m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"TDCC","u":"https://www.tdcc.com.tw","lg":null,"m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"MOI Land Registry","u":"https://www.land.moi.gov.tw","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"MOEA GCIS","u":"https://gcis.nat.gov.tw","lg":null,"m":[2,3,4]}],"ee":"Domestic banks (Bank of Taiwan, CTBC, Mega Bank) & MOEA-registered companies","ae":"CBC reserve accounts & TDCC e-passbook investor accounts"},{"r":23,"iso":"BE","n":"Belgium","nr":"Бельгия","cur":"EUR","gdp":0.72,"fp":"/lab/logos/flags/be.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"NBB","u":"https://www.nbb.be","lg":"/lab/logos/institutions/nbb.svg","m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"T2","u":"https://www.ecb.europa.eu/paym/target/t2/html/index.en.html","lg":"/lab/logos/institutions/ecb.svg","m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"Euroclear Bank","u":"https://www.euroclear.com","lg":"/lab/logos/institutions/euroclear.svg","m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"AAPD / Cadastre","u":"https://finances.belgium.be","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"CBE / KBO","u":"https://kbopub.economie.fgov.be","lg":null,"m":[2,3,4]}],"ee":"Credit institutions (KBC, Belfius, BNP Paribas Fortis) & CBE/KBO BV/NV firms","ae":"Euroclear multi-currency cash/securities accounts & NBB-SSS participant lines"},{"r":24,"iso":"IE","n":"Ireland","nr":"Ирландия","cur":"EUR","gdp":0.71,"fp":"/lab/logos/flags/ie.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"CBI","u":"https://www.centralbank.ie","lg":null,"m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"T2","u":"https://www.ecb.europa.eu/paym/target/t2/html/index.en.html","lg":"/lab/logos/institutions/ecb.svg","m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"Euroclear Bank","u":"https://www.euroclear.com","lg":"/lab/logos/institutions/euroclear.svg","m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"Tailte Éireann","u":"https://www.tailte.ie","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"CRO","u":"https://www.cro.ie","lg":null,"m":[2,3,4]}],"ee":"Domestic & international banks (AIB, Bank of Ireland) & CRO-registered ICAV/Ltd","ae":"T2 settlement accounts & Euroclear Bank international ETF custody accounts"},{"r":25,"iso":"AR","n":"Argentina","nr":"Аргентина","cur":"ARS","gdp":0.68,"fp":"/lab/logos/flags/ar.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"BCRA","u":"https://www.bcra.gob.ar","lg":null,"m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"MEP","u":"https://www.bcra.gob.ar","lg":null,"m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"Caja de Valores","u":"https://www.cajadevalores.com.ar","lg":null,"m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"RPI","u":"https://www.argentina.gob.ar/justicia/propiedadinmueble","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"IGJ","u":"https://www.argentina.gob.ar/justicia/igj","lg":null,"m":[2,3,4]}],"ee":"Authorized banks (Banco Nación, Galicia, Macro) & IGJ-registered S.A./S.R.L.","ae":"CBU/CVU bank & fintech accounts and Caja de Valores comitente accounts"},{"r":26,"iso":"SE","n":"Sweden","nr":"Швеция","cur":"SEK","gdp":0.66,"fp":"/lab/logos/flags/se.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"Riksbank","u":"https://www.riksbank.se","lg":"/lab/logos/institutions/riksbank.svg","m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"RIX","u":"https://www.riksbank.se","lg":"/lab/logos/institutions/riksbank.svg","m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"Euroclear SE","u":"https://www.euroclear.com","lg":"/lab/logos/institutions/euroclear.svg","m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"Lantmäteriet","u":"https://www.lantmateriet.se","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"Bolagsverket","u":"https://bolagsverket.se","lg":"/lab/logos/institutions/bolagsverket.svg","m":[2,3,4]}],"ee":"Universal banks (SEB, Swedbank, Handelsbanken) & Bolagsverket AB entities","ae":"RIX settlement accounts & ISK/VP-konto securities accounts"},{"r":27,"iso":"NO","n":"Norway","nr":"Норвегия","cur":"NOK","gdp":0.65,"fp":"/lab/logos/flags/no.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"Norges Bank","u":"https://www.norges-bank.no","lg":"/lab/logos/institutions/norges-bank.svg","m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"NBO","u":"https://www.norges-bank.no","lg":"/lab/logos/institutions/norges-bank.svg","m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"VPS / Euronext Oslo","u":"https://www.euronext.com/en/post-trade/euronext-securities/oslo","lg":"/lab/logos/institutions/euronext.svg","m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"Kartverket","u":"https://www.kartverket.no","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"Brønnøysund","u":"https://www.brreg.no","lg":null,"m":[2,3,4]}],"ee":"Licensed banks (DNB, Nordea Norway, SpareBank 1) & Brønnøysund AS/ASA firms","ae":"NBO sight accounts & VPS investor securities accounts"},{"r":28,"iso":"IL","n":"Israel","nr":"Израиль","cur":"ILS","gdp":0.61,"fp":"/lab/logos/flags/il.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"BoI","u":"https://www.boi.org.il","lg":null,"m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"ZAHAV","u":"https://www.boi.org.il","lg":null,"m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"TASECH","u":"https://www.tase.co.il","lg":null,"m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"Tabu","u":"https://www.gov.il/en/departments/land_registration_and_settlement_of_rights","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"Registrar of Companies","u":"https://www.gov.il/en/departments/israeli_corporations_authority","lg":null,"m":[2,3,4]}],"ee":"Commercial banks (Hapoalim, Leumi, Discount) & Registrar of Companies Ltd entities","ae":"BoI ZAHAV settlement accounts & TASECH member custody accounts"},{"r":29,"iso":"SG","n":"Singapore","nr":"Сингапур","cur":"SGD","gdp":0.57,"fp":"/lab/logos/flags/sg.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"MAS","u":"https://www.mas.gov.sg","lg":"/lab/logos/institutions/mas.svg","m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"MEPS+","u":"https://www.mas.gov.sg","lg":"/lab/logos/institutions/mas.svg","m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"CDP","u":"https://investors.sgx.com","lg":null,"m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"SLA / INLIS","u":"https://www.sla.gov.sg","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"ACRA","u":"https://www.acra.gov.sg","lg":null,"m":[2,3,4]}],"ee":"Full banks (DBS, OCBC, UOB) & ACRA-registered Pte. Ltd. corporations","ae":"MEPS+ settlement accounts & direct CDP securities accounts"},{"r":30,"iso":"AE","n":"United Arab Emirates","nr":"ОАЭ","cur":"AED","gdp":0.57,"fp":"/lab/logos/flags/ae.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"CBUAE","u":"https://www.centralbank.ae","lg":null,"m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"UAEFTS","u":"https://www.centralbank.ae","lg":null,"m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"ADX / DFM CSD","u":"https://www.adx.ae","lg":null,"m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"DLD / DARI","u":"https://dubailand.gov.ae","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"NER / ADGM / DIFC","u":"https://www.moec.gov.ae","lg":null,"m":[2,3,4]}],"ee":"Licensed banks (FAB, Emirates NBD, ADCB) & mainland/ADGM/DIFC entities","ae":"AE-IBAN bank accounts & NIN (National Investor Number) custody accounts"},{"r":31,"iso":"AT","n":"Austria","nr":"Австрия","cur":"EUR","gdp":0.57,"fp":"/lab/logos/flags/at.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"OeNB","u":"https://www.oenb.at","lg":null,"m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"T2","u":"https://www.ecb.europa.eu/paym/target/t2/html/index.en.html","lg":"/lab/logos/institutions/ecb.svg","m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"OeKB","u":"https://www.oekb.at","lg":null,"m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"Grundbuch","u":"https://www.justiz.gv.at","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"Firmenbuch","u":"https://www.justiz.gv.at","lg":null,"m":[2,3,4]}],"ee":"Universal banks (Erste Group, Raiffeisen Bank International) & Firmenbuch GmbH/AG","ae":"T2 cash accounts & Austrian Wertpapierdepot custody accounts"},{"r":32,"iso":"TH","n":"Thailand","nr":"Таиланд","cur":"THB","gdp":0.56,"fp":"/lab/logos/flags/th.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"BOT","u":"https://www.bot.or.th","lg":"/lab/logos/institutions/bot.svg","m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"BAHTNET","u":"https://www.bot.or.th","lg":"/lab/logos/institutions/bot.svg","m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"TSD","u":"https://www.set.or.th/en/tsd/about/overview","lg":null,"m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"Department of Lands","u":"https://www.dol.go.th","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"DBD","u":"https://www.dbd.go.th","lg":null,"m":[2,3,4]}],"ee":"Commercial banks (Bangkok Bank, Kasikornbank, SCB) & DBD-registered Co., Ltd.","ae":"BAHTNET settlement accounts & TSD/brokerage cash-balance accounts"},{"r":33,"iso":"MY","n":"Malaysia","nr":"Малайзия","cur":"MYR","gdp":0.55,"fp":"/lab/logos/flags/my.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"BNM","u":"https://www.bnm.gov.my","lg":null,"m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"RENTAS","u":"https://www.bnm.gov.my","lg":null,"m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"Bursa Depository","u":"https://www.bursamalaysia.com","lg":null,"m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"e-Tanah / PTG","u":"https://www.jkptg.gov.my","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"SSM","u":"https://www.ssm.com.my","lg":null,"m":[2,3,4]}],"ee":"Licensed banks (Maybank, CIMB, Public Bank) & SSM-registered Sdn. Bhd. entities","ae":"RENTAS participant accounts & direct CDS investor accounts"},{"r":34,"iso":"VN","n":"Vietnam","nr":"Вьетнам","cur":"VND","gdp":0.54,"fp":"/lab/logos/flags/vn.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"SBV","u":"https://www.sbv.gov.vn","lg":null,"m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"IBPS","u":"https://www.sbv.gov.vn","lg":null,"m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"VSDC","u":"https://vsdc.vn","lg":null,"m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"MONRE Land Office","u":"https://monre.gov.vn","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"NBRP / DPI","u":"https://dangkykinhdoanh.gov.vn","lg":null,"m":[2,3,4]}],"ee":"Joint-stock banks (Vietcombank, BIDV, Techcombank) & DPI-registered JSC/LLC firms","ae":"SBV clearing accounts & VSDC securities trading accounts"},{"r":35,"iso":"PH","n":"Philippines","nr":"Филиппины","cur":"PHP","gdp":0.5,"fp":"/lab/logos/flags/ph.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"BSP","u":"https://www.bsp.gov.ph","lg":null,"m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"PhilPaSSplus","u":"https://www.bsp.gov.ph","lg":null,"m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"PDTC","u":"https://www.pds.com.ph","lg":null,"m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"LRA / eTitle","u":"https://lra.gov.ph","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"SEC eSPARC","u":"https://www.sec.gov.ph","lg":null,"m":[2,3,4]}],"ee":"Universal banks (BDO, BPI, Metrobank) & SEC-registered Inc. corporations","ae":"BSP demand deposit accounts & PDTC/brokerage custody sub-accounts"},{"r":36,"iso":"DK","n":"Denmark","nr":"Дания","cur":"DKK","gdp":0.5,"fp":"/lab/logos/flags/dk.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"Nationalbanken","u":"https://www.nationalbanken.dk","lg":null,"m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"KRONOS2","u":"https://www.nationalbanken.dk","lg":null,"m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"VP Securities","u":"https://www.euronext.com/en/post-trade/euronext-securities/copenhagen","lg":"/lab/logos/institutions/euronext.svg","m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"Tinglysning","u":"https://www.tinglysning.dk","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"CVR","u":"https://datacvr.virk.dk","lg":null,"m":[2,3,4]}],"ee":"Systemic banks (Danske Bank, Nykredit, Jyske Bank) & Erhvervsstyrelsen ApS/A/S","ae":"KRONOS2 settlement accounts & VP investor custody accounts"},{"r":37,"iso":"ZA","n":"South Africa","nr":"ЮАР","cur":"ZAR","gdp":0.49,"fp":"/lab/logos/flags/za.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"SARB","u":"https://www.resbank.co.za","lg":"/lab/logos/institutions/sarb.svg","m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"SAMOS","u":"https://www.resbank.co.za","lg":"/lab/logos/institutions/sarb.svg","m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"Strate","u":"https://www.strate.co.za","lg":null,"m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"Deeds Office","u":"https://www.deeds.gov.za","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"CIPC","u":"https://www.cipc.co.za","lg":null,"m":[2,3,4]}],"ee":"Big-five banks (Standard Bank, FirstRand, Absa, Nedbank) & CIPC (Pty) Ltd firms","ae":"SAMOS settlement accounts & CSDP dematerialized custody accounts"},{"r":38,"iso":"RO","n":"Romania","nr":"Румыния","cur":"RON","gdp":0.47,"fp":"/lab/logos/flags/ro.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"BNR","u":"https://www.bnr.ro","lg":null,"m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"ReGIS","u":"https://www.bnr.ro","lg":null,"m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"RoClear","u":"https://www.roclear.ro","lg":null,"m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"ANCPI / eTerra","u":"https://www.ancpi.ro","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"ONRC","u":"https://www.onrc.ro","lg":null,"m":[2,3,4]}],"ee":"Universal banks (Banca Transilvania, BCR, BRD) & ONRC-registered SRL/SA firms","ae":"ReGIS settlement accounts & Depozitarul Central investor accounts"},{"r":39,"iso":"BD","n":"Bangladesh","nr":"Бангладеш","cur":"BDT","gdp":0.46,"fp":"/lab/logos/flags/bd.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"BB","u":"https://www.bb.org.bd","lg":null,"m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"BD-RTGS","u":"https://www.bb.org.bd","lg":null,"m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"CDBL","u":"https://www.cdbl.com.bd","lg":null,"m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"e-Mutation / DLR","u":"https://land.gov.bd","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"RJSC","u":"https://www.roc.gov.bd","lg":null,"m":[2,3,4]}],"ee":"Scheduled banks (Sonali Bank, BRAC Bank, Dutch-Bangla) & RJSC companies","ae":"BB clearing accounts & CDBL Beneficial Owner (BO) custody accounts"},{"r":40,"iso":"CO","n":"Colombia","nr":"Колумбия","cur":"COP","gdp":0.46,"fp":"/lab/logos/flags/co.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"BanRep","u":"https://www.banrep.gov.co","lg":null,"m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"CUD","u":"https://www.banrep.gov.co/es/sistemas-pago/cud","lg":null,"m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"Deceval","u":"https://www.bvc.com.co","lg":null,"m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"SNR / IGAC","u":"https://www.supernotariado.gov.co","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"RUES","u":"https://www.rues.org.co","lg":null,"m":[2,3,4]}],"ee":"Commercial banks (Bancolombia, Banco de Bogotá, Davivienda) & S.A.S. companies","ae":"CUD deposit accounts & Deceval/DCV custody accounts"},{"r":41,"iso":"HK","n":"Hong Kong","nr":"Гонконг","cur":"HKD","gdp":0.45,"fp":"/lab/logos/flags/hk.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"HKMA","u":"https://www.hkma.gov.hk","lg":"/lab/logos/institutions/hkma.svg","m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"CHATS","u":"https://www.hkicl.com.hk","lg":"/lab/logos/institutions/hkma.svg","m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"CCASS / CMU","u":"https://www.hkex.com.hk","lg":null,"m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"HK Land Registry","u":"https://www.landreg.gov.hk","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"HK Companies Registry","u":"https://www.cr.gov.hk","lg":null,"m":[2,3,4]}],"ee":"Licensed note-issuing banks (HSBC, BOC HK, Standard Chartered) & CR-registered Ltd","ae":"HKMA Aggregate Balance clearing accounts & CCASS nominee accounts"},{"r":42,"iso":"PK","n":"Pakistan","nr":"Пакистан","cur":"PKR","gdp":0.45,"fp":"/lab/logos/flags/pk.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"SBP","u":"https://www.sbp.org.pk","lg":null,"m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"PRISM+","u":"https://www.sbp.org.pk","lg":null,"m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"CDC","u":"https://www.cdcpakistan.com","lg":null,"m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"PLRA / Arazi","u":"https://www.punjab-zameen.gov.pk","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"SECP eZfile","u":"https://www.secp.gov.pk","lg":null,"m":[2,3,4]}],"ee":"Scheduled banks (HBL, NBP, MCB, Meezan Bank) & SECP-registered Pvt Ltd firms","ae":"SBP PRISM settlement accounts & CDC investor sub-accounts"},{"r":43,"iso":"EG","n":"Egypt","nr":"Египет","cur":"EGP","gdp":0.44,"fp":"/lab/logos/flags/eg.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"CBE","u":"https://www.cbe.org.eg","lg":null,"m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"CBE RTGS","u":"https://www.cbe.org.eg","lg":null,"m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"MCDR / ECSD","u":"https://www.mcdr.com.eg","lg":null,"m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"Shahr El-Aqari","u":"https://rern.gov.eg","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"GAFI / CR","u":"https://www.gafi.gov.eg","lg":null,"m":[2,3,4]}],"ee":"Commercial banks (National Bank of Egypt, CIB, Banque Misr) & GAFI JSC entities","ae":"CBE reserve accounts & MCDR unified-code securities accounts"},{"r":44,"iso":"CZ","n":"Czechia","nr":"Чехия","cur":"CZK","gdp":0.43,"fp":"/lab/logos/flags/cz.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"CNB","u":"https://www.cnb.cz","lg":"/lab/logos/institutions/cnb.svg","m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"CERTIS","u":"https://www.cnb.cz","lg":"/lab/logos/institutions/cnb.svg","m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"CDCP","u":"https://www.cdcp.cz","lg":null,"m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"ČÚZK","u":"https://www.cuzk.cz","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"Obchodní rejstřík","u":"https://or.justice.cz","lg":null,"m":[2,3,4]}],"ee":"Banks (Česká spořitelna, ČSOB, Komerční banka) & s.r.o. / a.s. entities","ae":"CERTIS clearing accounts & CDCP asset accounts"},{"r":45,"iso":"CL","n":"Chile","nr":"Чили","cur":"CLP","gdp":0.36,"fp":"/lab/logos/flags/cl.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"BCCh","u":"https://www.bcentral.cl","lg":null,"m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"LBTR","u":"https://www.bcentral.cl","lg":null,"m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"DCV","u":"https://www.dcv.cl","lg":null,"m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"CBR","u":"https://www.conservador.cl","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"RES / CBR","u":"https://www.registrodeempresasysociedades.cl","lg":null,"m":[2,3,4]}],"ee":"Licensed banks (Banco de Chile, Santander Chile, BCI) & S.A./SpA corporations","ae":"LBTR current accounts & DCV depositor sub-accounts"},{"r":46,"iso":"PT","n":"Portugal","nr":"Португалия","cur":"EUR","gdp":0.35,"fp":"/lab/logos/flags/pt.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"BdP","u":"https://www.bportugal.pt","lg":null,"m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"T2","u":"https://www.ecb.europa.eu/paym/target/t2/html/index.en.html","lg":"/lab/logos/institutions/ecb.svg","m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"Interbolsa","u":"https://www.euronext.com/en/post-trade/euronext-securities/porto","lg":"/lab/logos/institutions/euronext.svg","m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"Registo Predial","u":"https://www.predialonline.pt","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"IRN / Registo Comercial","u":"https://justica.gov.pt","lg":null,"m":[2,3,4]}],"ee":"Commercial banks (CGD, Millennium BCP, Novo Banco) & Lda/SA corporations","ae":"T2 cash accounts & Interbolsa securities accounts"},{"r":47,"iso":"FI","n":"Finland","nr":"Финляндия","cur":"EUR","gdp":0.31,"fp":"/lab/logos/flags/fi.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"BoF","u":"https://www.suomenpankki.fi","lg":null,"m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"T2","u":"https://www.ecb.europa.eu/paym/target/t2/html/index.en.html","lg":"/lab/logos/institutions/ecb.svg","m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"Euroclear FI","u":"https://www.euroclear.com","lg":"/lab/logos/institutions/euroclear.svg","m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"NLS Finland","u":"https://www.maanmittauslaitos.fi","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"PRH","u":"https://www.prh.fi","lg":null,"m":[2,3,4]}],"ee":"Nordic banking groups (Nordea, OP Financial Group) & PRH Oy/Oyj entities","ae":"T2 cash accounts & arvo-osuustili (direct book-entry) accounts"},{"r":48,"iso":"KZ","n":"Kazakhstan","nr":"Казахстан","cur":"KZT","gdp":0.28,"fp":"/lab/logos/flags/kz.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"NBK","u":"https://www.nationalbank.kz","lg":null,"m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"ISMT","u":"https://www.nationalbank.kz","lg":null,"m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"KCSD","u":"https://kcsd.kz","lg":null,"m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"ЕГКН","u":"https://gov4c.kz","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"eGov / GBD UL","u":"https://egov.kz","lg":null,"m":[2,3,4]}],"ee":"Second-tier banks (Halyk Bank, Kaspi Bank, ForteBank) & TOO/AO entities","ae":"ISMT correspondent accounts & KCSD sub-accounts"},{"r":49,"iso":"PE","n":"Peru","nr":"Перу","cur":"PEN","gdp":0.28,"fp":"/lab/logos/flags/pe.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"BCRP","u":"https://www.bcrp.gob.pe","lg":null,"m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"LBTR","u":"https://www.bcrp.gob.pe","lg":null,"m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"CAVALI","u":"https://www.cavali.com.pe","lg":null,"m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"SUNARP (Predios)","u":"https://www.gob.pe/sunarp","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"SUNARP (PJ)","u":"https://www.gob.pe/sunarp","lg":null,"m":[2,3,4]}],"ee":"Multiple banks (BCP, Interbank, BBVA Perú) & SUNARP-registered S.A.C./S.A.","ae":"BCRP dual-currency clearing accounts & CAVALI custody accounts"},{"r":50,"iso":"GR","n":"Greece","nr":"Греция","cur":"EUR","gdp":0.26,"fp":"/lab/logos/flags/gr.svg","p":[{"k":"cb","l":"Central bank","lr":"Центральный банк","s":"BoG","u":"https://www.bankofgreece.gr","lg":null,"m":[0]},{"k":"rtgs","l":"Settlement","lr":"Расчёты (RTGS)","s":"T2","u":"https://www.ecb.europa.eu/paym/target/t2/html/index.en.html","lg":"/lab/logos/institutions/ecb.svg","m":[0,1]},{"k":"csd","l":"Securities","lr":"Ценные бумаги (CSD)","s":"ATHEXCSD","u":"https://www.athexgroup.gr","lg":null,"m":[0]},{"k":"land","l":"Land","lr":"Земельный реестр","s":"Ktimatologio","u":"https://www.ktimatologio.gr","lg":null,"m":[0,1]},{"k":"comp","l":"Companies and shares","lr":"Компании и акции","s":"GEMI","u":"https://www.businessportal.gr","lg":null,"m":[2,3,4]}],"ee":"Systemic banks (NBG, Eurobank, Piraeus, Alpha Bank) & GEMI S.A./IKE firms","ae":"T2 cash accounts & DSS direct investor securities accounts"}],"machines":[{"id":"ethereum","n":"Ethereum","sn":"ETH","u":"https://ethereum.org","lg":"/lab/logos/ethereum.svg","st":"Live testnet","fin":"~12.8 min economic finality (2 epochs)","rep":{"min":820000,"max":865000,"unit":"validators","label":"820–865k","labelRu":"820–865 тыс."}},{"id":"tron","n":"TRON","sn":"TRX","u":"https://tron.network","lg":"/lab/logos/tron.svg","st":"Native supported","fin":"~57 s solidity finality (19 blocks)","rep":{"min":27,"max":27,"unit":"SRs","label":"27","labelRu":"27"}},{"id":"bitcoin","n":"Bitcoin","sn":"BTC","u":"https://bitcoin.org","lg":"/lab/logos/bitcoin.svg","st":"Future adapter","fin":"~60 min probabilistic (6 confirmations)","rep":{"min":18000,"max":24000,"unit":"nodes","label":"18–24k","labelRu":"18–24 тыс."}},{"id":"solana","n":"Solana","sn":"SOL","u":"https://solana.com","lg":"/lab/logos/solana.svg","st":"Future adapter","fin":"~0.4 s slot / ~12.8 s finalized","rep":{"min":660,"max":900,"unit":"validators","label":"660–900","labelRu":"660–900"}},{"id":"polygon","n":"Polygon PoS","sn":"POL","u":"https://polygon.technology","lg":"/lab/logos/polygon.svg","st":"EVM compatible","fin":"~2–5 s fast finality + periodic L1 checkpoints","rep":{"min":100,"max":105,"unit":"validators","label":"~100","labelRu":"~100"}},{"id":"avalanche","n":"Avalanche (C-Chain)","sn":"AVAX","u":"https://www.avax.network","lg":"/lab/logos/avalanche.svg","st":"EVM compatible","fin":"<1 s deterministic finality","rep":{"min":600,"max":650,"unit":"validators","label":"~600","labelRu":"~600"}},{"id":"bsc","n":"BNB Smart Chain","sn":"BNB","u":"https://www.bnbchain.org","lg":"/lab/logos/bnb.svg","st":"EVM compatible","fin":"~1.1–1.2 s fast finality","rep":{"min":45,"max":45,"unit":"validators","label":"45","labelRu":"45"}},{"id":"sui","n":"Sui","sn":"SUI","u":"https://sui.io","lg":"/lab/logos/sui.svg","st":"Future adapter","fin":"~0.4–0.5 s deterministic finality","rep":{"min":100,"max":112,"unit":"validators","label":"~100+","labelRu":"~100+"}},{"id":"ton","n":"TON (The Open Network)","sn":"TON","u":"https://ton.org","lg":"/lab/logos/ton.svg","st":"Future adapter","fin":"~5–6 s masterchain finality","rep":{"min":350,"max":400,"unit":"validators","label":"350–400","labelRu":"350–400"}}]};
+      const NS = 'http://www.w3.org/2000/svg';
+      const el = (tag, attrs = {}, text = '') => {
+        const node = document.createElementNS(NS, tag);
+        for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+        if (text) node.textContent = text;
+        return node;
+      };
+
+      const MODULES = [
+        { name: 'Depository', noteEn: 'reserves & custody', noteRu: 'резервы и хранение' },
+        { name: 'DepositoryOps', noteEn: 'transfers & events', noteRu: 'переводы и события' },
+        { name: 'EntityRegistry', noteEn: 'entities & boards', noteRu: 'сущности и советы' },
+        { name: 'EntityRegistryOps', noteEn: 'governance rules', noteRu: 'правила управления' },
+        { name: 'HankoVerifier', noteEn: 'recursive proofs', noteRu: 'рекурсивные подписи' },
+        { name: 'Court', noteEn: 'dispute finality', noteRu: 'арбитраж споров' },
+        { name: 'ClauseEvaluator', noteEn: 'atomic clauses', noteRu: 'атомарные клаузы' },
+        { name: 'HashLadderRegistry', noteEn: 'cross-J evidence', noteRu: 'кросс-J доказательства' },
+      ];
+
+      const ENTITY_LEFT = [
+        { id: 'de', n: 'Delaware (DGCL)', nr: 'Делавэр (DGCL)', rows: ['Board of directors', 'Majority of voting stock', 'Preferred stock', 'Subsidiary', 'Division of Corporations'], rowsRu: ['Совет директоров', 'Большинство голосов', 'Привилегированные акции', 'Дочерняя компания', 'Division of Corporations'] },
+        { id: 'uk', n: 'United Kingdom', nr: 'Великобритания', rows: ['Directors', 'Ordinary resolution', 'Share classes', 'Subsidiary', 'Companies House'], rowsRu: ['Директора', 'Обычная резолюция', 'Классы акций', 'Дочерняя компания', 'Companies House'] },
+        { id: 'ch', n: 'Switzerland (AG)', nr: 'Швейцария (AG)', rows: ['Board of directors', 'General meeting', 'Participation certificates', 'Subsidiary', 'Commercial Register'], rowsRu: ['Совет директоров', 'Общее собрание', 'Партиципационные сертификаты', 'Дочерняя компания', 'Торговый реестр'] },
+      ];
+
+      const ENTITY_RIGHT = [
+        { id: 'safe', n: 'Safe', nr: 'Safe', rows: ['EOA multisig owners', 'Owner threshold change', 'not covered', 'Module / nested Safe', 'Safe contract storage'], rowsRu: ['Владельцы мультиподписи', 'Смена порога владельцев', 'не покрыто', 'Вложенный Safe', 'Контракт Safe'] },
+        { id: 'gov', n: 'Compound Governor', nr: 'Compound Governor', rows: ['Token holders', 'Proposal + timelock', 'not covered', 'not covered', 'Governor events'], rowsRu: ['Держатели токенов', 'Предложение + таймлок', 'не покрыто', 'не покрыто', 'События Governor'] },
+        { id: 'aragon', n: 'Aragon OSx', nr: 'Aragon OSx', rows: ['Plugin voting members', 'Plugin install vote', 'not covered', 'Sub-permission grant', 'OSx plugin registry'], rowsRu: ['Участники плагина', 'Смена плагина', 'не покрыто', 'Делегирование прав', 'Реестр плагинов OSx'] },
+      ];
+
+      const ENTITY_QS = {
+        en: ['Who signs', 'Who replaces them', 'Other shares', 'Entity inside an entity', 'Where it is written'],
+        ru: ['Кто подписывает', 'Кто заменяет совет', 'Другие классы долей', 'Сущность внутри сущности', 'Где записано'],
+      };
+
+      const COPY = {
+        en: {
+          tabs: { j: 'Jurisdiction', e: 'Entity', a: 'Account' },
+          subJ: 'Every country runs five registries. XLN needs one machine.',
+          subJCourt: 'The five registries have no court. XLN has one.',
+          subE: 'A company is a board, its shares and a rule for replacing both.',
+          subA: 'Every account is credit, collateral or both.',
+          econOf: (r) => `Economy ${r} of 50`,
+          xlnStackTitle: 'XLN',
+          xlnStackSub: 'Eight modules in the EVM',
+          lowRep: 'Low-replicated J-machine',
+          highRep: 'High-replicated J-machine',
+          axisLabel: 'Published validators or nodes, log scale',
+          spanLabel: 'XLN, on any programmable J-machine',
+          pause: 'Pause',
+          resume: 'Rotate',
+          sourceJ: 'Click the country name to search all 50 economies. Only independent L1 J-machines are listed.',
+          sourceE: 'Dividend shares can replace the board if the articles allow it. No automatic payout.',
+          sourceA: 'Each token nets on its own. Unsecured credit can be lost; unpaid shortfall becomes dated FIFO debt.',
+          aLeft: '0% · Nostro/vostro, prime brokerage',
+          aMid: '1–99% · XLN only (credit + collateral)',
+          aRight: '100% · Lightning, Raiden, Nitro',
+          aDrag: 'Share you can recover without the other side',
+          clauses: 'Payment · Swap · Pull · Term loan',
+          tokensCap: '128 tokens, one signed proof',
+          eAxisL: 'Filed on paper',
+          eAxisR: 'Proven by signature',
+        },
+        ru: {
+          tabs: { j: 'Юрисдикция', e: 'Сущность', a: 'Счёт' },
+          subJ: 'У каждой страны пять реестров. XLN хватает одной машины.',
+          subJCourt: 'У пяти реестров нет суда. У XLN он встроен.',
+          subE: 'Компания — это правление, доли и правило, как их сменить.',
+          subA: 'Любой счёт — это кредит, залог или оба сразу.',
+          econOf: (r) => `Экономика ${r} из 50`,
+          xlnStackTitle: 'XLN',
+          xlnStackSub: 'Восемь модулей в EVM',
+          lowRep: 'Мало реплик',
+          highRep: 'Много реплик',
+          axisLabel: 'Опубликованные валидаторы или ноды, лог. шкала',
+          spanLabel: 'XLN, на любой программируемой J-машине',
+          pause: 'Пауза',
+          resume: 'Авто',
+          sourceJ: 'Нажмите на название страны для поиска по всем 50 экономикам. Показаны только самостоятельные L1 J-машины.',
+          sourceE: 'Дивидендные доли могут сменить совет, если разрешено уставом.',
+          sourceA: 'Каждый токен неттируется отдельно. Необеспеченный кредит может быть потерян; остаток становится долгом FIFO.',
+          aLeft: '0% · Ностро/востро, прайм-брокер',
+          aMid: '1–99% · только XLN (кредит + залог)',
+          aRight: '100% · Lightning, Raiden, Nitro',
+          aDrag: 'Доля, которую можно вернуть без согласия второй стороны',
+          clauses: 'Payment · Swap · Pull · Term loan',
+          tokensCap: '128 токенов, одна подпись',
+          eAxisL: 'Записано на бумаге',
+          eAxisR: 'Доказано подписью',
+        },
+      };
+
+      const params = new URLSearchParams(window.location.search);
+      let lang = params.get('lang') === 'en' ? 'en' : 'ru';
+      let layer = ['j', 'e', 'a'].includes(params.get('layer')) ? params.get('layer') : 'j';
+      let countryIdx = Math.max(0, DATA.countries.findIndex(c => c.iso.toLowerCase() === (params.get('left') || '').toLowerCase()));
+      let machineIdx = Math.max(0, DATA.machines.findIndex(m => m.id === (params.get('right') || '').toLowerCase()));
+      let entityLIdx = 0;
+      let entityRIdx = 0;
+      let searchQuery = '';
+      let searching = false;
+      let hoveredPillar = -1;
+      let hoveredMod = -1;
+      let collateralPct = 65;
+      let paused = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      let turnLeft = true;
+      let rotateTimer = 0;
+
+      const stage = document.getElementById('stage');
+      const subEl = document.getElementById('plate-subtitle');
+      const sourceLeftEl = document.getElementById('source-left');
+      const pauseBtn = document.getElementById('pause-btn');
+      const btnRu = document.getElementById('btn-ru');
+      const btnEn = document.getElementById('btn-en');
+      const tabs = { j: document.getElementById('tab-j'), e: document.getElementById('tab-e'), a: document.getElementById('tab-a') };
+
+      const stopRotation = () => {
+        paused = true;
+        clearInterval(rotateTimer);
+        rotateTimer = 0;
+        pauseBtn.textContent = COPY[lang].resume;
+      };
+
+      const startRotation = () => {
+        clearInterval(rotateTimer);
+        if (paused) return;
+        rotateTimer = window.setInterval(() => {
+          if (searching) return;
+          if (layer === 'j') {
+            if (turnLeft) countryIdx = (countryIdx + 1) % DATA.countries.length;
+            else machineIdx = (machineIdx + 1) % DATA.machines.length;
+          } else if (layer === 'e') {
+            if (turnLeft) entityLIdx = (entityLIdx + 1) % ENTITY_LEFT.length;
+            else entityRIdx = (entityRIdx + 1) % ENTITY_RIGHT.length;
+          }
+          turnLeft = !turnLeft;
+          render();
+        }, 6000);
+      };
+
+      const bracePath = (x, y0, y1, r = 16) => {
+        const m = (y0 + y1) / 2;
+        return `M${x} ${y0}A${r} ${r} 0 0 1 ${x + r} ${y0 + r}V${m - r}A${r} ${r} 0 0 0 ${x + 2 * r} ${m}A${r} ${r} 0 0 0 ${x + r} ${m + r}V${y1 - r}A${r} ${r} 0 0 1 ${x} ${y1}`;
+      };
+
+      const renderAxisJ = (w) => {
+        const svg = el('svg', { width: w, height: 100, viewBox: `0 0 ${w} 100`, style: 'display:block;width:100%;overflow:visible;font-family:var(--sans);' });
+        const x0 = 40;
+        const x1 = w - 40;
+        const spanW = x1 - x0;
+        const xOf = (n) => x0 + (Math.log10(Math.max(1, n)) / 6) * spanW;
+
+        // XLN span line (2px solid ink covering the entire programmable spectrum)
+        svg.appendChild(el('line', { x1: x0, y1: 16.5, x2: x1, y2: 16.5, stroke: '#151517', 'stroke-width': 2, 'shape-rendering': 'crispEdges' }));
+        svg.appendChild(el('text', { x: (x0 + x1) / 2, y: 10, 'text-anchor': 'middle', fill: '#151517', 'font-size': 13, 'font-weight': 500 }, COPY[lang].spanLabel));
+
+        // Axis hairline
+        svg.appendChild(el('line', { x1: x0, y1: 54.5, x2: x1, y2: 54.5, stroke: '#d9d9dc', 'stroke-width': 1, 'shape-rendering': 'crispEdges' }));
+
+        // Decade ticks: 1, 10, 100, 1k, 10k, 100k, 1M
+        [1, 10, 100, 1000, 10000, 100000, 1000000].forEach(val => {
+          const tx = Math.round(xOf(val)) + 0.5;
+          svg.appendChild(el('line', { x1: tx, y1: 48, x2: tx, y2: 60, stroke: '#151517', 'stroke-width': 1, 'shape-rendering': 'crispEdges' }));
+          const lbl = val >= 1000000 ? '1 M' : val >= 1000 ? `${val / 1000} k` : String(val);
+          svg.appendChild(el('text', { x: tx, y: 78, 'text-anchor': 'middle', fill: '#6b6b70', 'font-size': 13 }, lbl));
+        });
+
+        // All 9 true L1 machine marks (quiet ticks) + focused machine (bold ink bar)
+        DATA.machines.forEach((m, i) => {
+          const mx0 = xOf(m.rep.min);
+          const mx1 = xOf(m.rep.max);
+          const isFocus = i === machineIdx;
+          const bw = Math.max(4, mx1 - mx0);
+          svg.appendChild(el('rect', {
+            x: mx0 - (bw === 4 ? 2 : 0), y: isFocus ? 42 : 48, width: bw, height: isFocus ? 12 : 6,
+            fill: isFocus ? '#0c5c3e' : '#6b6b70',
+          }));
+          if (isFocus) {
+            svg.appendChild(el('text', {
+              x: Math.max(x0 + 40, Math.min(x1 - 40, mx0)), y: 96,
+              'text-anchor': 'middle', fill: '#151517', 'font-size': 13, 'font-weight': 500,
+            }, `${m.n} (${lang === 'ru' ? m.rep.labelRu : m.rep.label})`));
+          }
+        });
+
+        // Focused sovereign country mark at 1
+        const c = DATA.countries[countryIdx];
+        svg.appendChild(el('rect', { x: x0 - 2, y: 42, width: 4, height: 12, fill: '#151517' }));
+        svg.appendChild(el('text', { x: x0, y: 96, 'text-anchor': 'start', fill: '#151517', 'font-size': 13, 'font-weight': 500 }, `${lang === 'ru' ? c.nr : c.n} (1)`));
+
+        return svg;
+      };
+
+      const renderPlateJ = () => {
+        const c = DATA.countries[countryIdx];
+        const m = DATA.machines[machineIdx];
+        const t = COPY[lang];
+        const hasNoCounterpart = hoveredMod >= 5;
+        subEl.textContent = hasNoCounterpart ? t.subJCourt : t.subJ;
+        sourceLeftEl.innerHTML = `<span>${t.sourceJ}</span>`;
+
+        const grid = document.createElement('div');
+        grid.className = 'plate-j-grid';
+
+        // LEFT: Country + 5 sovereign registries
+        const leftCol = document.createElement('div');
+        const lHead = document.createElement('div');
+        lHead.className = 'col-head';
+        const lRow = document.createElement('div');
+        lRow.className = 'country-head-row';
+        const flag = document.createElement('img');
+        flag.className = 'flag-img';
+        flag.src = c.fp;
+        flag.alt = c.iso;
+        flag.onerror = () => { flag.style.display = 'none'; };
+        const inp = document.createElement('input');
+        inp.className = 'country-name-input';
+        inp.value = searching ? searchQuery : (lang === 'ru' ? c.nr : c.n);
+        inp.setAttribute('aria-label', 'Country search');
+        inp.addEventListener('focus', () => { stopRotation(); searching = true; inp.value = searchQuery; inp.select(); });
+        inp.addEventListener('input', () => {
+          searchQuery = inp.value;
+          searching = true;
+          renderRegistryResults(regList);
+        });
+        inp.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape') { searching = false; searchQuery = ''; inp.blur(); render(); }
+          else if (e.key === 'Enter') {
+            const q = searchQuery.trim().toLowerCase();
+            const hit = DATA.countries.findIndex(x => x.n.toLowerCase().includes(q) || x.nr.toLowerCase().includes(q) || x.iso.toLowerCase() === q);
+            if (hit >= 0) countryIdx = hit;
+            searching = false; searchQuery = ''; inp.blur(); render();
+          }
+        });
+        lRow.append(flag, inp);
+        const lMeta = document.createElement('div');
+        lMeta.className = 'sub-meta';
+        lMeta.innerHTML = `<span>${t.econOf(c.r)}</span><span>${c.cur}</span>`;
+        const prevBtn = document.createElement('button'); prevBtn.type = 'button'; prevBtn.className = 'step-btn'; prevBtn.textContent = '←';
+        prevBtn.onclick = () => { stopRotation(); countryIdx = (countryIdx - 1 + DATA.countries.length) % DATA.countries.length; render(); };
+        const nextBtn = document.createElement('button'); nextBtn.type = 'button'; nextBtn.className = 'step-btn'; nextBtn.textContent = '→';
+        nextBtn.onclick = () => { stopRotation(); countryIdx = (countryIdx + 1) % DATA.countries.length; render(); };
+        lMeta.append(prevBtn, nextBtn);
+        lHead.append(lRow, lMeta);
+
+        const regList = document.createElement('div');
+        regList.className = 'registry-list';
+
+        const renderRegistryResults = (container) => {
+          container.textContent = '';
+          if (searching && searchQuery.trim().length > 0) {
+            const q = searchQuery.trim().toLowerCase();
+            const hits = DATA.countries.filter(x => x.n.toLowerCase().includes(q) || x.nr.toLowerCase().includes(q) || x.iso.toLowerCase().includes(q)).slice(0, 8);
+            hits.forEach(x => {
+              const btn = document.createElement('button');
+              btn.type = 'button';
+              btn.className = 'search-result-btn';
+              btn.innerHTML = `<span>${x.r}. ${lang === 'ru' ? x.nr : x.n}</span><span style="color:var(--ink-3);font-size:13px;">${x.cur}</span>`;
+              btn.onclick = () => { countryIdx = x.r - 1; searching = false; searchQuery = ''; render(); };
+              container.appendChild(btn);
+            });
+            return;
+          }
+          c.p.forEach((pillar, idx) => {
+            const row = document.createElement('div');
+            const activeByMod = hoveredMod >= 0 && pillar.m.includes(hoveredMod);
+            const activeBySelf = hoveredPillar === idx;
+            const dimmed = (hoveredPillar >= 0 && !activeBySelf) || (hoveredMod >= 0 && !activeByMod);
+            row.className = `registry-row${dimmed ? ' dimmed' : ''}`;
+            row.onmouseenter = () => { hoveredPillar = idx; applyHoverJ(); };
+            row.onmouseleave = () => { hoveredPillar = -1; applyHoverJ(); };
+
+            const txt = document.createElement('div');
+            txt.className = 'registry-text';
+            const lbl = document.createElement('span');
+            lbl.className = 'registry-label';
+            lbl.textContent = lang === 'ru' ? pillar.lr : pillar.l;
+            const a = document.createElement('a');
+            a.className = 'registry-link';
+            a.href = pillar.u;
+            a.target = '_blank';
+            a.rel = 'noopener noreferrer';
+            a.textContent = pillar.s;
+            txt.append(lbl, a);
+            row.appendChild(txt);
+
+            if (pillar.lg) {
+              const img = document.createElement('img');
+              img.className = 'inst-logo';
+              img.src = pillar.lg;
+              img.alt = '';
+              img.setAttribute('data-logo', '1');
+              img.onerror = () => img.remove();
+              row.appendChild(img);
+            }
+            container.appendChild(row);
+          });
+        };
+
+        renderRegistryResults(regList);
+        leftCol.append(lHead, regList);
+
+        // BRACE (one architectural curve)
+        const braceCol = document.createElement('div');
+        braceCol.className = 'brace-col';
+        const bSvg = el('svg', { width: 48, height: 304, viewBox: '0 0 48 304', style: 'display:block;overflow:visible;' });
+        bSvg.appendChild(el('path', { d: bracePath(4, 1, 303, 16), fill: 'none', stroke: '#151517', 'stroke-width': 1, 'shape-rendering': 'geometricPrecision' }));
+        braceCol.appendChild(bSvg);
+
+        // LEFT CONNECTOR
+        const lConn = document.createElement('div');
+        lConn.className = 'connector-col';
+        lConn.innerHTML = `<div class="conn-label">${t.lowRep}</div><div class="conn-line"></div>`;
+
+        // CENTER: XLN 8 modules in EVM (NEVER moves)
+        const cCol = document.createElement('div');
+        const cHead = document.createElement('div');
+        cHead.className = 'col-head';
+        cHead.innerHTML = `<div class="right-head-row"><span class="right-head-name">${t.xlnStackTitle}</span></div><div class="sub-meta"><span>${t.xlnStackSub}</span></div>`;
+        const stackBox = document.createElement('div');
+        stackBox.className = 'xln-stack-box';
+        const modEls = MODULES.map((mod, idx) => {
+          const d = document.createElement('div');
+          d.className = 'xln-mod';
+          d.innerHTML = `<span>${mod.name}</span><span class="xln-mod-note">${lang === 'ru' ? mod.noteRu : mod.noteEn}</span>`;
+          d.onmouseenter = () => { hoveredMod = idx; applyHoverJ(); };
+          d.onmouseleave = () => { hoveredMod = -1; applyHoverJ(); };
+          stackBox.appendChild(d);
+          return d;
+        });
+        cCol.append(cHead, stackBox);
+
+        // RIGHT CONNECTOR (solid for Ethereum/TRON, dashed for future adapters)
+        const rConn = document.createElement('div');
+        rConn.className = 'connector-col';
+        const isLive = m.st === 'Live testnet' || m.st === 'Native supported';
+        rConn.innerHTML = `<div class="conn-label">${t.highRep}</div><div class="conn-line${isLive ? '' : ' dashed'}"></div>`;
+
+        // RIGHT: 9 true L1 J-machines
+        const rCol = document.createElement('div');
+        const rHead = document.createElement('div');
+        rHead.className = 'col-head';
+        const rRow = document.createElement('div');
+        rRow.className = 'right-head-row';
+        const rLogo = document.createElement('img');
+        rLogo.className = 'machine-logo';
+        rLogo.src = m.lg;
+        rLogo.alt = '';
+        rLogo.setAttribute('data-logo', '1');
+        rLogo.onerror = () => rLogo.remove();
+        const rLink = document.createElement('a');
+        rLink.className = 'right-head-name';
+        rLink.href = m.u;
+        rLink.target = '_blank';
+        rLink.rel = 'noopener noreferrer';
+        rLink.textContent = m.n;
+        rRow.append(rLogo, rLink);
+        const rMeta = document.createElement('div');
+        rMeta.className = 'sub-meta';
+        rMeta.textContent = `${m.st} · ${m.fin}`;
+        rHead.append(rRow, rMeta);
+
+        const mList = document.createElement('div');
+        mList.className = 'machine-list';
+        DATA.machines.forEach((item, idx) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `machine-row${idx === machineIdx ? ' active' : ''}`;
+          const left = document.createElement('span');
+          left.className = 'machine-left';
+          const lg = document.createElement('img');
+          lg.className = 'machine-logo';
+          lg.src = item.lg;
+          lg.alt = '';
+          lg.setAttribute('data-logo', '1');
+          lg.onerror = () => lg.remove();
+          const nm = document.createElement('span');
+          nm.textContent = item.n;
+          left.append(lg, nm);
+          const cnt = document.createElement('span');
+          cnt.className = 'machine-count';
+          cnt.textContent = lang === 'ru' ? item.rep.labelRu : item.rep.label;
+          btn.append(left, cnt);
+          btn.onclick = () => { stopRotation(); machineIdx = idx; render(); };
+          mList.appendChild(btn);
+        });
+        rCol.append(rHead, mList);
+
+        grid.append(leftCol, braceCol, lConn, cCol, rConn, rCol);
+        stage.appendChild(grid);
+
+        const axisWrap = document.createElement('div');
+        axisWrap.className = 'axis-wrap';
+        const w = Math.max(320, Math.floor(stage.getBoundingClientRect().width || 1280));
+        axisWrap.appendChild(renderAxisJ(w));
+        stage.appendChild(axisWrap);
+
+        const applyHoverJ = () => {
+          const activeMods = hoveredPillar >= 0 ? c.p[hoveredPillar].m : (hoveredMod >= 0 ? [hoveredMod] : null);
+          modEls.forEach((node, i) => {
+            node.classList.toggle('dimmed', Boolean(activeMods && !activeMods.includes(i)));
+            node.classList.toggle('active', Boolean(activeMods && activeMods.includes(i)));
+          });
+          subEl.textContent = hoveredMod >= 5 ? t.subJCourt : t.subJ;
+          const rows = regList.querySelectorAll('.registry-row');
+          rows.forEach((rEl, i) => {
+            const dim = (hoveredPillar >= 0 && hoveredPillar !== i) || (hoveredMod >= 0 && !c.p[i].m.includes(hoveredMod));
+            rEl.classList.toggle('dimmed', dim);
+          });
+        };
+      };
+
+      const renderPlateE = () => {
+        const t = COPY[lang];
+        const lItem = ENTITY_LEFT[entityLIdx];
+        const rItem = ENTITY_RIGHT[entityRIdx];
+        subEl.textContent = t.subE;
+        sourceLeftEl.innerHTML = `<span>${t.sourceE}</span>`;
+
+        const grid = document.createElement('div');
+        grid.className = 'plate-e-grid';
+
+        const makeSide = (item, onPrev, onNext) => {
+          const col = document.createElement('div');
+          const head = document.createElement('div');
+          head.className = 'col-head';
+          head.innerHTML = `<div class="right-head-row"><span class="right-head-name">${lang === 'ru' ? item.nr : item.n}</span></div>`;
+          const nav = document.createElement('div');
+          nav.className = 'sub-meta';
+          const p = document.createElement('button'); p.type = 'button'; p.className = 'step-btn'; p.textContent = '←'; p.onclick = onPrev;
+          const n = document.createElement('button'); n.type = 'button'; n.className = 'step-btn'; n.textContent = '→'; n.onclick = onNext;
+          nav.append(p, n);
+          head.appendChild(nav);
+          col.appendChild(head);
+          const rows = lang === 'ru' ? item.rowsRu : item.rows;
+          rows.forEach((ans, i) => {
+            const row = document.createElement('div');
+            row.className = 'compare-row';
+            const missing = ans === 'not covered' || ans === 'не покрыто';
+            row.innerHTML = `<span class="compare-q">${ENTITY_QS[lang][i]}</span><span class="compare-a${missing ? ' muted' : ''}">${ans}</span>`;
+            col.appendChild(row);
+          });
+          return col;
+        };
+
+        const left = makeSide(lItem, () => { stopRotation(); entityLIdx = (entityLIdx - 1 + ENTITY_LEFT.length) % ENTITY_LEFT.length; render(); }, () => { stopRotation(); entityLIdx = (entityLIdx + 1) % ENTITY_LEFT.length; render(); });
+        const right = makeSide(rItem, () => { stopRotation(); entityRIdx = (entityRIdx - 1 + ENTITY_RIGHT.length) % ENTITY_RIGHT.length; render(); }, () => { stopRotation(); entityRIdx = (entityRIdx + 1) % ENTITY_RIGHT.length; render(); });
+
+        // Center: Recursive Hanko + B-C-D-F Authority Cascade
+        const center = document.createElement('div');
+        center.className = 'e-center';
+
+        const hSvg = el('svg', { width: 260, height: 220, viewBox: '0 0 260 220', style: 'display:block;margin:0 auto;' });
+        hSvg.appendChild(el('text', { x: 130, y: 18, 'text-anchor': 'middle', fill: '#6b6b70', 'font-size': 13 }, 'Recursive Hanko'));
+        // 3 levels of seats: top row 3, expanded right seat -> 3, expanded right seat -> 3
+        for (let i = 0; i < 3; i++) {
+          hSvg.appendChild(el('rect', { x: 64 + i * 44, y: 40, width: 24, height: 24, fill: i === 2 ? '#0c5c3e' : '#ffffff', stroke: '#151517', 'stroke-width': 1 }));
+        }
+        hSvg.appendChild(el('line', { x1: 164, y1: 64, x2: 108, y2: 108, stroke: '#d9d9dc', 'stroke-width': 1 }));
+        hSvg.appendChild(el('line', { x1: 176, y1: 64, x2: 196, y2: 108, stroke: '#d9d9dc', 'stroke-width': 1 }));
+        for (let i = 0; i < 3; i++) {
+          hSvg.appendChild(el('rect', { x: 96 + i * 44, y: 108, width: 24, height: 24, fill: i === 1 ? '#0c5c3e' : '#ffffff', stroke: '#151517', 'stroke-width': 1 }));
+        }
+        hSvg.appendChild(el('line', { x1: 140, y1: 132, x2: 100, y2: 176, stroke: '#d9d9dc', 'stroke-width': 1 }));
+        hSvg.appendChild(el('line', { x1: 152, y1: 132, x2: 204, y2: 176, stroke: '#d9d9dc', 'stroke-width': 1 }));
+        for (let i = 0; i < 3; i++) {
+          hSvg.appendChild(el('rect', { x: 96 + i * 44, y: 176, width: 24, height: 24, fill: i === 0 ? '#151517' : '#ffffff', stroke: '#151517', 'stroke-width': 1 }));
+        }
+
+        const cSvg = el('svg', { width: 260, height: 220, viewBox: '0 0 260 220', style: 'display:block;margin:0 auto;' });
+        const steps = [
+          { n: 'Control', w: 230, y: 48 },
+          { n: 'Board', w: 180, y: 100 },
+          { n: 'Dividend', w: 130, y: 152 },
+          { n: 'Foundation (opt-in)', w: 80, y: 204 },
+        ];
+        steps.forEach(st => {
+          cSvg.appendChild(el('text', { x: 10, y: st.y - 10, fill: '#151517', 'font-size': 16 }, st.n));
+          cSvg.appendChild(el('line', { x1: 10, y1: st.y + 0.5, x2: 10 + st.w, y2: st.y + 0.5, stroke: '#151517', 'stroke-width': 2, 'shape-rendering': 'crispEdges' }));
+        });
+        center.append(hSvg, cSvg);
+
+        grid.append(left, center, right);
+        stage.appendChild(grid);
+
+        const w = Math.max(320, Math.floor(stage.getBoundingClientRect().width || 1280));
+        const aSvg = el('svg', { width: w, height: 64, viewBox: `0 0 ${w} 64`, style: 'display:block;width:100%;margin-top:32px;font-family:var(--sans);' });
+        aSvg.appendChild(el('line', { x1: 40, y1: 12.5, x2: w - 40, y2: 12.5, stroke: '#151517', 'stroke-width': 2, 'shape-rendering': 'crispEdges' }));
+        aSvg.appendChild(el('line', { x1: 40, y1: 36.5, x2: w - 40, y2: 36.5, stroke: '#d9d9dc', 'stroke-width': 1, 'shape-rendering': 'crispEdges' }));
+        aSvg.appendChild(el('text', { x: 40, y: 58, fill: '#6b6b70', 'font-size': 13 }, t.eAxisL));
+        aSvg.appendChild(el('text', { x: w - 40, y: 58, 'text-anchor': 'end', fill: '#6b6b70', 'font-size': 13 }, t.eAxisR));
+        stage.appendChild(aSvg);
+      };
+
+      const renderPlateA = () => {
+        const t = COPY[lang];
+        subEl.textContent = t.subA;
+        sourceLeftEl.innerHTML = `<span>${t.sourceA}</span>`;
+
+        const f = document.createElement('div');
+        f.className = 'formula-display';
+        if (collateralPct <= 0) f.innerHTML = '&minus;L<sub>L</sub> &le; &Delta; &le; L<sub>R</sub>';
+        else if (collateralPct >= 100) f.innerHTML = '0 &le; &Delta; &le; C';
+        else f.innerHTML = '&minus;L<sub>L</sub> &le; &Delta; &le; C + L<sub>R</sub>';
+
+        const fc = document.createElement('p');
+        fc.className = 'formula-caption';
+        fc.textContent = collateralPct <= 0 ? t.aLeft : collateralPct >= 100 ? t.aRight : t.aMid;
+
+        stage.append(f, fc);
+
+        const w = Math.max(320, Math.floor(stage.getBoundingClientRect().width || 1280));
+        const svg = el('svg', { width: w, height: 340, viewBox: `0 0 ${w} 340`, style: 'display:block;width:100%;overflow:visible;font-family:var(--sans);touch-action:pan-y;' });
+        const defs = el('defs');
+        const pat = el('pattern', { id: 'a-credit', width: 4, height: 4, patternUnits: 'userSpaceOnUse' });
+        pat.appendChild(el('path', { d: 'M0.5 0V4', stroke: '#5b4bb7', 'stroke-width': 1 }));
+        defs.appendChild(pat);
+        svg.appendChild(defs);
+
+        const bx0 = w < 600 ? 16 : Math.round((w - 600) / 2);
+        const bw = w < 600 ? w - 32 : 600;
+        const collW = (bw * collateralPct) / 100;
+        const sideW = (bw - collW) / 2;
+
+        // Band: violet hatch credit on both ends, solid emerald collateral in the middle
+        svg.appendChild(el('rect', { x: bx0, y: 24, width: sideW, height: 52, fill: 'url(#a-credit)' }));
+        svg.appendChild(el('rect', { x: bx0 + sideW, y: 24, width: collW, height: 52, fill: '#0c5c3e' }));
+        svg.appendChild(el('rect', { x: bx0 + sideW + collW, y: 24, width: sideW, height: 52, fill: 'url(#a-credit)' }));
+        svg.appendChild(el('rect', { x: bx0 + 0.5, y: 24.5, width: bw - 1, height: 51, fill: 'none', stroke: '#151517', 'stroke-width': 1, 'shape-rendering': 'crispEdges' }));
+
+        // 128-token hairline portfolio netting spark
+        const tx0 = w < 600 ? 16 : Math.round((w - 512) / 2);
+        const step = w < 600 ? (w - 32) / 128 : 4;
+        svg.appendChild(el('line', { x1: tx0, y1: 148.5, x2: tx0 + step * 128, y2: 148.5, stroke: '#d9d9dc', 'stroke-width': 1, 'shape-rendering': 'crispEdges' }));
+        for (let i = 0; i < 128; i++) {
+          const amp = Math.round(Math.sin(i * 0.43 + 0.7) * 18 + Math.cos(i * 1.1) * 6);
+          const tx = tx0 + i * step;
+          svg.appendChild(el('line', { x1: tx, y1: 148, x2: tx, y2: 148 - amp, stroke: amp >= 0 ? '#0c5c3e' : '#151517', 'stroke-width': 1 }));
+        }
+        svg.appendChild(el('text', { x: w / 2, y: 190, 'text-anchor': 'middle', fill: '#6b6b70', 'font-size': 13 }, t.tokensCap));
+        svg.appendChild(el('text', { x: w / 2, y: 224, 'text-anchor': 'middle', fill: '#151517', 'font-size': 16 }, t.clauses));
+
+        // Single spectrum slider handle (0% -> 100%)
+        const ax0 = 40;
+        const ax1 = w - 40;
+        const hx = ax0 + ((ax1 - ax0) * collateralPct) / 100;
+        svg.appendChild(el('line', { x1: ax0, y1: 280.5, x2: ax1, y2: 280.5, stroke: '#d9d9dc', 'stroke-width': 1, 'shape-rendering': 'crispEdges' }));
+        svg.appendChild(el('text', { x: Math.max(ax0 + 16, Math.min(ax1 - 16, hx)), y: 262, 'text-anchor': 'middle', fill: '#151517', 'font-size': 13, 'font-weight': 500 }, `${Math.round(collateralPct)}%`));
+        svg.appendChild(el('text', { x: w / 2, y: 318, 'text-anchor': 'middle', fill: '#6b6b70', 'font-size': 13 }, t.aDrag));
+        svg.appendChild(el('circle', { cx: hx, cy: 280, r: 8, class: 'handle-circle' }));
+
+        const hit = el('rect', {
+          x: hx - 22, y: 258, width: 44, height: 44, class: 'handle-hit',
+          role: 'slider', tabindex: 0, 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': Math.round(collateralPct), 'aria-label': t.aDrag,
+        });
+        let down = false;
+        const setFromX = (cx) => {
+          const rect = svg.getBoundingClientRect();
+          collateralPct = Math.max(0, Math.min(100, ((cx - rect.left - ax0) / (ax1 - ax0)) * 100));
+          render();
+        };
+        hit.addEventListener('pointerdown', (e) => { down = true; stopRotation(); setFromX(e.clientX); });
+        window.addEventListener('pointermove', (e) => { if (down) setFromX(e.clientX); });
+        window.addEventListener('pointerup', () => { down = false; });
+        hit.addEventListener('keydown', (e) => {
+          if (e.key === 'ArrowRight') { e.preventDefault(); collateralPct = Math.min(100, collateralPct + 5); render(); }
+          else if (e.key === 'ArrowLeft') { e.preventDefault(); collateralPct = Math.max(0, collateralPct - 5); render(); }
+        });
+        svg.appendChild(hit);
+        stage.appendChild(svg);
+      };
+
+      const render = () => {
+        document.documentElement.lang = lang;
+        btnRu.classList.toggle('active', lang === 'ru');
+        btnEn.classList.toggle('active', lang === 'en');
+        pauseBtn.textContent = paused ? COPY[lang].resume : COPY[lang].pause;
+        Object.entries(tabs).forEach(([k, btn]) => {
+          btn.textContent = COPY[lang].tabs[k];
+          btn.classList.toggle('active', k === layer);
+        });
+        stage.textContent = '';
+        if (layer === 'j') renderPlateJ();
+        else if (layer === 'e') renderPlateE();
+        else renderPlateA();
+      };
+
+      Object.entries(tabs).forEach(([k, btn]) => {
+        btn.addEventListener('click', () => { layer = k; hoveredPillar = -1; hoveredMod = -1; render(); });
+      });
+      btnRu.addEventListener('click', () => { lang = 'ru'; render(); });
+      btnEn.addEventListener('click', () => { lang = 'en'; render(); });
+      pauseBtn.addEventListener('click', () => {
+        if (paused) { paused = false; startRotation(); }
+        else stopRotation();
+        render();
+      });
+      window.addEventListener('keydown', (e) => {
+        if (document.activeElement && document.activeElement.tagName === 'INPUT') return;
+        const k = e.key.toLowerCase();
+        if (k === 'j' || k === 'e' || k === 'a') { layer = k; render(); }
+        else if (k === 'arrowright' && layer === 'j') { stopRotation(); countryIdx = (countryIdx + 1) % DATA.countries.length; render(); }
+        else if (k === 'arrowleft' && layer === 'j') { stopRotation(); countryIdx = (countryIdx - 1 + DATA.countries.length) % DATA.countries.length; render(); }
+        else if (k === 'arrowdown' && layer === 'j') { stopRotation(); machineIdx = (machineIdx + 1) % DATA.machines.length; render(); }
+        else if (k === 'arrowup' && layer === 'j') { stopRotation(); machineIdx = (machineIdx - 1 + DATA.machines.length) % DATA.machines.length; render(); }
+      });
+      window.addEventListener('resize', () => { if (!searching) render(); });
+      render();
+      window.setTimeout(startRotation, 3000);
+    })();
+  </script>
+</body>
+</html>

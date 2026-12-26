@@ -1,0 +1,639 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>XLN Lab — Keep the pipe. Fix the joints.</title>
+  <style>
+    :root {
+      --paper: #ffffff;
+      --ink: #151517;
+      --ink-2: #545459;
+      --ink-3: #6b6b70;
+      --rule: #d9d9dc;
+      --coll: #0c5c3e;
+      --risk: #5b4bb7;
+      --loss: #b4233b;
+      --sans: "Inter", -apple-system, BlinkMacSystemFont, "Helvetica Neue", system-ui, sans-serif;
+      --t1: 160ms;
+      --t2: 320ms;
+      --ease: cubic-bezier(.2, 0, 0, 1);
+      --stage-w: 1280px;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      border-radius: 0;
+      box-shadow: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--paper);
+      color: var(--ink);
+      font-family: var(--sans);
+      font-weight: 400;
+      font-size: 16px;
+      line-height: 24px;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
+
+    .sheet {
+      width: min(100%, calc(var(--stage-w) + 64px));
+      margin: 0 auto;
+      padding: 0 32px 24px;
+    }
+
+    .topbar {
+      height: 48px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 24px;
+      font-size: 13px;
+      line-height: 20px;
+    }
+
+    .brand-group { display: flex; align-items: center; gap: 40px; }
+    .brand { font-weight: 500; color: var(--ink); text-decoration: none; }
+    .plate-nav, .lang-nav { display: flex; align-items: center; gap: 16px; }
+
+    .nav-btn {
+      appearance: none;
+      background: transparent;
+      border: 0;
+      padding: 0;
+      margin: 0;
+      font-family: var(--sans);
+      font-size: 13px;
+      line-height: 20px;
+      font-weight: 400;
+      color: var(--ink-3);
+      text-decoration: none;
+      cursor: pointer;
+      transition: color var(--t1) var(--ease);
+    }
+
+    .nav-btn.active { color: var(--ink); font-weight: 500; }
+
+    .nav-btn:focus-visible,
+    .row-hit:focus-visible,
+    .handle-hit:focus-visible {
+      outline: 1.5px solid var(--ink);
+      outline-offset: 3px;
+    }
+
+    .intro { margin-top: 24px; margin-bottom: 24px; }
+    h1 {
+      margin: 0;
+      font-size: 34px;
+      line-height: 40px;
+      font-weight: 500;
+      letter-spacing: -0.022em;
+    }
+    .subtitle {
+      margin: 8px 0 0;
+      font-size: 16px;
+      line-height: 24px;
+      color: var(--ink-2);
+    }
+
+    .stage-wrap {
+      width: 100%;
+      position: relative;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: pan-y;
+    }
+
+    svg.plate-svg {
+      display: block;
+      width: 100%;
+      overflow: visible;
+      font-family: var(--sans);
+    }
+
+    .row-name { font-size: 21px; line-height: 28px; font-weight: 500; letter-spacing: -0.012em; fill: var(--ink); transition: fill var(--t1) var(--ease); }
+    .row-name.muted { fill: var(--ink-3); }
+    .row-copy { font-size: 16px; line-height: 24px; font-weight: 400; fill: var(--ink-2); transition: fill var(--t1) var(--ease); }
+    .row-copy.muted { fill: var(--ink-3); }
+    .leak-copy { font-size: 16px; line-height: 24px; font-weight: 400; fill: var(--loss); transition: opacity var(--t2) var(--ease); }
+    .end-label { font-size: 13px; line-height: 20px; font-weight: 500; fill: var(--ink); }
+    .axis-label { font-size: 13px; line-height: 20px; font-weight: 400; fill: var(--ink-3); }
+    .axis-value { font-size: 13px; line-height: 20px; font-weight: 500; font-variant-numeric: tabular-nums; fill: var(--ink); }
+
+    .ring-block {
+      fill: var(--coll);
+      transition: transform var(--t2) var(--ease), opacity var(--t2) var(--ease);
+    }
+
+    .leak-group { transition: opacity var(--t2) var(--ease); }
+    .leak-curve {
+      fill: none;
+      stroke: var(--loss);
+      stroke-width: 1;
+      stroke-linecap: butt;
+    }
+
+    @keyframes leakFlow {
+      from { stroke-dashoffset: 24; }
+      to { stroke-dashoffset: 0; }
+    }
+
+    .leak-flowing .leak-curve {
+      stroke-dasharray: 6 6;
+      animation: leakFlow 1.2s linear 4;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .leak-flowing .leak-curve { stroke-dasharray: none; animation: none; }
+      .ring-block, .leak-group, .row-name, .row-copy, .leak-copy { transition: none; }
+    }
+
+    .row-hit { cursor: pointer; fill: transparent; }
+    .handle-circle { fill: #ffffff; stroke: var(--ink); stroke-width: 1.5; }
+    .handle-hit { cursor: ew-resize; fill: transparent; }
+
+    .source-line {
+      margin-top: 8px;
+      font-size: 13px;
+      line-height: 20px;
+      color: var(--ink-3);
+    }
+    .source-line span + span::before { content: " · "; color: var(--rule); }
+
+    @media (max-width: 1343px) { .sheet { --stage-w: 928px; } }
+    @media (max-width: 991px) { .sheet { padding: 0 16px 24px; --stage-w: 640px; } }
+    @media (max-width: 480px) { .sheet { padding: 0 16px 24px; --stage-w: 358px; } .brand-group { gap: 24px; } }
+  </style>
+</head>
+<body>
+  <main class="sheet">
+    <header class="topbar">
+      <div class="brand-group">
+        <a class="brand" href="/lab">XLN Lab</a>
+        <nav class="plate-nav" aria-label="Plates">
+          <a class="nav-btn" href="/lab/three-machines.html">1</a>
+          <span class="nav-btn active" aria-current="page">2</span>
+          <a class="nav-btn" href="/lab/one-hundred-dollars.html">3</a>
+        </nav>
+      </div>
+      <div class="lang-nav" role="group" aria-label="Language">
+        <button type="button" class="nav-btn" id="btn-ru">RU</button>
+        <button type="button" class="nav-btn" id="btn-en">EN</button>
+      </div>
+    </header>
+
+    <section class="intro">
+      <h1 id="plate-title">Труба та же. Чиним стыки.</h1>
+      <p class="subtitle" id="plate-subtitle">Нажмите на любой стык справа или потяните ползунок залога внизу.</p>
+    </section>
+
+    <section class="stage-wrap" id="stage" data-plate="2">
+      <svg class="plate-svg" id="plate-svg" role="img" aria-labelledby="plate-title">
+        <defs>
+          <pattern id="credit" width="4" height="4" patternUnits="userSpaceOnUse">
+            <path d="M0.5 0V4" stroke="#5b4bb7" stroke-width="1" />
+          </pattern>
+        </defs>
+        <g id="layer-hatch"></g>
+        <g id="layer-solid"></g>
+        <g id="layer-hair"></g>
+        <g id="layer-ink"></g>
+        <g id="layer-type"></g>
+        <g id="layer-handle"></g>
+      </svg>
+    </section>
+
+    <footer class="source-line" id="source-line"></footer>
+  </main>
+
+  <script>
+    (() => {
+      const COPY = {
+        en: {
+          title: 'Keep the pipe. Fix the joints.',
+          sub: 'Select any joint on the right to fit its ring, or drag the collateral share below.',
+          topEnd: 'Your bank or hub',
+          botEnd: 'You',
+          axisLeft: '0% collateral (trust)',
+          axisRight: '100% collateral',
+          axisLabel: 'Share backed by collateral in the Depository',
+          source1: 'With an honest hub you can stay offline for years.',
+          source2: 'An exit alone takes 25 hours by default and costs a Jurisdiction fee.',
+          source3: 'Rings are cumulative: collateral, towers and clauses all rest on signed proofs.',
+          joints: [
+            {
+              name: 'Proofs',
+              leak: 'Only the bank holds the record',
+              row: 'Both sides sign every balance.',
+            },
+            {
+              name: 'Collateral and Depository',
+              leak: 'If it fails, you wait in line',
+              row: 'The Depository pays without its consent.',
+            },
+            {
+              name: 'Watchtowers',
+              leak: 'Nobody answers while you are away',
+              row: 'A tower files your latest record for you.',
+            },
+            {
+              name: 'Clauses',
+              leak: 'One side pays first and hopes',
+              row: 'Both legs settle together or not at all.',
+            },
+          ],
+        },
+        ru: {
+          title: 'Труба та же. Чиним стыки.',
+          sub: 'Нажмите на любой стык справа — кольца закрываются по порядку — или потяните долю залога.',
+          topEnd: 'Ваш банк или хаб',
+          botEnd: 'Вы',
+          axisLeft: '0% залога (доверие)',
+          axisRight: '100% залога',
+          axisLabel: 'Доля под залогом в Depository',
+          source1: 'С честным хабом можно не выходить в сеть годами.',
+          source2: 'Односторонний выход занимает 25 часов по умолчанию и стоит комиссию юрисдикции.',
+          source3: 'Кольца накопительны: залог, башни и клаузы опираются на двусторонние подписи.',
+          joints: [
+            {
+              name: 'Пруфы',
+              leak: 'Запись хранит только банк',
+              row: 'Обе стороны подписывают каждый баланс.',
+            },
+            {
+              name: 'Залог и Depository',
+              leak: 'При банкротстве вы ждёте в очереди',
+              row: 'Depository выплачивает залог без его согласия.',
+            },
+            {
+              name: 'Сторожевые башни',
+              leak: 'В ваш отъезд некому ответить',
+              row: 'Башня подаст ваш последний снимок за вас.',
+            },
+            {
+              name: 'Клаузы',
+              leak: 'Одна сторона платит первой и ждёт',
+              row: 'Обе ноги расчёта проходят вместе или никак.',
+            },
+          ],
+        },
+      };
+
+      const params = new URLSearchParams(window.location.search);
+      let lang = params.get('lang') === 'en' ? 'en' : 'ru';
+      let fitted = Number(params.get('rings'));
+      if (!Number.isInteger(fitted) || fitted < 0 || fitted > 4) fitted = 0;
+      let collateral = Number(params.get('c'));
+      if (!Number.isFinite(collateral) || collateral < 0 || collateral > 100) collateral = 0;
+      if (fitted >= 2 && params.get('c') === null) collateral = 75;
+      let targetC = collateral;
+      let vel = 0;
+      let rafId = 0;
+      let dragging = false;
+      let flowTimer = 0;
+
+      const svg = document.getElementById('plate-svg');
+      const stage = document.getElementById('stage');
+      const layers = {
+        hatch: document.getElementById('layer-hatch'),
+        solid: document.getElementById('layer-solid'),
+        hair: document.getElementById('layer-hair'),
+        ink: document.getElementById('layer-ink'),
+        type: document.getElementById('layer-type'),
+        handle: document.getElementById('layer-handle'),
+      };
+      const titleEl = document.getElementById('plate-title');
+      const subEl = document.getElementById('plate-subtitle');
+      const sourceEl = document.getElementById('source-line');
+      const btnRu = document.getElementById('btn-ru');
+      const btnEn = document.getElementById('btn-en');
+
+      const NS = 'http://www.w3.org/2000/svg';
+      const el = (tag, attrs = {}, text = '') => {
+        const node = document.createElementNS(NS, tag);
+        for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+        if (text) node.textContent = text;
+        return node;
+      };
+
+      const clearLayers = () => {
+        for (const g of Object.values(layers)) g.textContent = '';
+      };
+
+      const triggerFlow = () => {
+        stage.classList.remove('leak-flowing');
+        void stage.offsetWidth;
+        stage.classList.add('leak-flowing');
+        clearTimeout(flowTimer);
+        flowTimer = window.setTimeout(() => stage.classList.remove('leak-flowing'), 4900);
+      };
+
+      const toggleRing = (index) => {
+        const ringNum = index + 1;
+        if (fitted >= ringNum) {
+          fitted = ringNum - 1;
+          if (fitted < 2) { collateral = 0; targetC = 0; }
+        } else {
+          fitted = ringNum;
+          if (fitted >= 2 && targetC === 0) animateTo(75);
+        }
+        render();
+        triggerFlow();
+      };
+
+      const board = () => {
+        const available = Math.max(320, Math.floor(stage.getBoundingClientRect().width || 1280));
+        const isPhone = available < 620;
+        if (isPhone) {
+          return {
+            isPhone: true, w: available, h: 600,
+            boreX0: 24, boreX1: 72, pipeY0: 36, pipeY1: 484,
+            joints: [84, 196, 308, 420],
+            axisX0: 0, axisX1: available, axisY: 540,
+            rowX: 104,
+          };
+        }
+        const scale = available >= 1200 ? 1 : available / 1280;
+        const boreCenter = Math.round(available * 0.3125);
+        return {
+          isPhone: false, w: available, h: 548,
+          boreX0: boreCenter - 40, boreX1: boreCenter + 40,
+          pipeY0: 32, pipeY1: 424,
+          joints: [80, 176, 272, 368],
+          axisX0: 0, axisX1: available, axisY: 492,
+          rowX: boreCenter + 168,
+          leaderX0: boreCenter + 56, leaderX1: boreCenter + 104,
+          markX: boreCenter + 120,
+          leakTextX: boreCenter - 136,
+          scale,
+        };
+      };
+
+      const render = () => {
+        const b = board();
+        const c = COPY[lang];
+        document.documentElement.lang = lang;
+        btnRu.classList.toggle('active', lang === 'ru');
+        btnEn.classList.toggle('active', lang === 'en');
+        titleEl.textContent = c.title;
+        subEl.textContent = c.sub;
+        sourceEl.innerHTML = [c.source1, c.source2, c.source3].map(s => `<span>${s}</span>`).join('');
+
+        svg.setAttribute('width', String(b.w));
+        svg.setAttribute('height', String(b.h));
+        svg.setAttribute('viewBox', `0 0 ${b.w} ${b.h}`);
+        clearLayers();
+
+        const boreW = b.boreX1 - b.boreX0;
+        const boreH = b.pipeY1 - b.pipeY0;
+        const centerX = (b.boreX0 + b.boreX1) / 2;
+
+        // Bore contents: white (opaque) at ring 0; violet hatch credit from ring 1+; green solid collateral from right at ring 2+
+        if (fitted >= 1) {
+          layers.hatch.appendChild(el('rect', {
+            x: b.boreX0, y: b.pipeY0, width: boreW, height: boreH, fill: 'url(#credit)',
+          }));
+        }
+        const effectiveC = fitted >= 2 ? collateral : 0;
+        if (effectiveC > 0.1) {
+          const greenW = (boreW * effectiveC) / 100;
+          layers.solid.appendChild(el('rect', {
+            x: b.boreX1 - greenW, y: b.pipeY0, width: greenW, height: boreH, fill: '#0c5c3e',
+          }));
+        }
+
+        // Centre line (engineer's dashed axis)
+        layers.hair.appendChild(el('line', {
+          x1: Math.round(centerX) + 0.5, y1: b.pipeY0 - 10,
+          x2: Math.round(centerX) + 0.5, y2: b.pipeY1 + 10,
+          stroke: '#d9d9dc', 'stroke-width': 1, 'stroke-dasharray': '8 3 2 3',
+          'shape-rendering': 'crispEdges',
+        }));
+
+        // Left wall segments with 12px open joints where unfitted
+        const wallSegments = [];
+        let segY = b.pipeY0;
+        b.joints.forEach((jy, idx) => {
+          const isOpen = fitted < idx + 1;
+          if (isOpen) {
+            if (jy - 6 > segY) wallSegments.push([segY, jy - 6]);
+            segY = jy + 6;
+          }
+        });
+        if (b.pipeY1 > segY) wallSegments.push([segY, b.pipeY1]);
+        for (const [y0, y1] of wallSegments) {
+          layers.ink.appendChild(el('rect', {
+            x: b.boreX0 - 4, y: y0, width: 4, height: y1 - y0, fill: '#151517',
+          }));
+        }
+        // Right wall (solid continuous)
+        layers.ink.appendChild(el('rect', {
+          x: b.boreX1, y: b.pipeY0, width: 4, height: boreH, fill: '#151517',
+        }));
+
+        // End labels
+        layers.type.appendChild(el('text', {
+          x: centerX, y: b.pipeY0 - 16, class: 'end-label', 'text-anchor': b.isPhone ? 'start' : 'middle',
+        }, c.topEnd));
+        layers.type.appendChild(el('text', {
+          x: centerX, y: b.pipeY1 + 24, class: 'end-label', 'text-anchor': b.isPhone ? 'start' : 'middle',
+        }, c.botEnd));
+
+        // 4 cumulative joints & aligned margin rows
+        b.joints.forEach((jy, idx) => {
+          const active = fitted >= idx + 1;
+          const j = c.joints[idx];
+
+          // Emerald ring blocks (12 x 40) closing from 24px away when fitted
+          const ringG = el('g', { class: 'ring-group' });
+          const leftOffset = active ? 0 : -24;
+          const rightOffset = active ? 0 : 24;
+          const blockW = b.isPhone ? 8 : 12;
+          const blockH = b.isPhone ? 32 : 40;
+          ringG.appendChild(el('rect', {
+            x: b.boreX0 - 4 - blockW + leftOffset, y: jy - blockH / 2,
+            width: blockW, height: blockH, class: 'ring-block',
+            opacity: active ? 1 : 0,
+          }));
+          ringG.appendChild(el('rect', {
+            x: b.boreX1 + 4 + rightOffset, y: jy - blockH / 2,
+            width: blockW, height: blockH, class: 'ring-block',
+            opacity: active ? 1 : 0,
+          }));
+          layers.solid.appendChild(ringG);
+
+          // Red leak curves (desktop only — on phone leak copy sits cleanly inside row)
+          if (!active && !b.isPhone) {
+            const lg = el('g', { class: 'leak-group' });
+            for (const off of [-3, 0, 3]) {
+              const d = `M${b.boreX0 - 4} ${jy + off} C${b.boreX0 - 30} ${jy + off} ${b.boreX0 - 60} ${jy + 8 + off} ${b.boreX0 - 72} ${jy + 44 + off}`;
+              lg.appendChild(el('path', { d, class: 'leak-curve' }));
+            }
+            layers.hair.appendChild(lg);
+            layers.type.appendChild(el('text', {
+              x: b.leakTextX, y: jy + 5, class: 'leak-copy', 'text-anchor': 'end',
+            }, j.leak));
+          }
+
+          if (!b.isPhone) {
+            // Leader line (hairline)
+            layers.hair.appendChild(el('line', {
+              x1: b.leaderX0, y1: jy + 0.5, x2: b.leaderX1, y2: jy + 0.5,
+              stroke: active ? '#0c5c3e' : '#d9d9dc', 'stroke-width': 1, 'shape-rendering': 'crispEdges',
+            }));
+            // 16 x 16 cross or check (no circle/box around it)
+            const markD = active ? 'M2 8.5L6.5 13L14 3.5' : 'M3 3L13 13M13 3L3 13';
+            const markStroke = active ? '#0c5c3e' : '#b4233b';
+            const mg = el('g', { transform: `translate(${b.markX}, ${jy - 8})` });
+            mg.appendChild(el('path', {
+              d: markD, fill: 'none', stroke: markStroke, 'stroke-width': 1.5, 'stroke-linecap': 'butt',
+            }));
+            layers.ink.appendChild(mg);
+
+            // Row copy (name 21/28 + sentence 16/24)
+            layers.type.appendChild(el('text', {
+              x: b.rowX, y: jy - 4, class: `row-name${active ? '' : ' muted'}`,
+            }, `${idx + 1}. ${j.name}`));
+            layers.type.appendChild(el('text', {
+              x: b.rowX, y: jy + 20, class: `row-copy${active ? '' : ' muted'}`,
+            }, j.row));
+
+            // Clickable button hit area covering the full row
+            const hit = el('rect', {
+              x: b.markX - 8, y: jy - 34, width: Math.max(200, b.w - b.markX), height: 68,
+              class: 'row-hit', role: 'button', tabindex: 0,
+              'aria-pressed': String(active),
+              'aria-label': `${j.name}: ${j.row}`,
+            });
+            hit.addEventListener('click', () => toggleRing(idx));
+            hit.addEventListener('keydown', (e) => {
+              if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleRing(idx); }
+            });
+            layers.handle.appendChild(hit);
+          } else {
+            // Mobile layout: crisp mark + row at x = 104
+            const markD = active ? 'M2 8.5L6.5 13L14 3.5' : 'M3 3L13 13M13 3L3 13';
+            const mg = el('g', { transform: `translate(${b.rowX}, ${jy - 24})` });
+            mg.appendChild(el('path', {
+              d: markD, fill: 'none', stroke: active ? '#0c5c3e' : '#b4233b', 'stroke-width': 1.5,
+            }));
+            layers.ink.appendChild(mg);
+            layers.type.appendChild(el('text', {
+              x: b.rowX + 24, y: jy - 10, class: `row-name${active ? '' : ' muted'}`,
+            }, `${idx + 1}. ${j.name}`));
+            layers.type.appendChild(el('text', {
+              x: b.rowX, y: jy + 16, class: active ? 'row-copy' : 'leak-copy',
+            }, active ? j.row : j.leak));
+            const hit = el('rect', {
+              x: b.rowX - 4, y: jy - 36, width: b.w - b.rowX + 4, height: 76,
+              class: 'row-hit', role: 'button', tabindex: 0, 'aria-pressed': String(active),
+            });
+            hit.addEventListener('click', () => toggleRing(idx));
+            layers.handle.appendChild(hit);
+          }
+        });
+
+        // Continuous 0–100% spectrum axis & handle
+        const axW = b.axisX1 - b.axisX0;
+        const hx = b.axisX0 + (axW * effectiveC) / 100;
+        layers.hair.appendChild(el('line', {
+          x1: b.axisX0, y1: b.axisY + 0.5, x2: b.axisX1, y2: b.axisY + 0.5,
+          stroke: '#d9d9dc', 'stroke-width': 1, 'shape-rendering': 'crispEdges',
+        }));
+        if (effectiveC > 0) {
+          layers.solid.appendChild(el('line', {
+            x1: b.axisX0, y1: b.axisY + 0.5, x2: hx, y2: b.axisY + 0.5,
+            stroke: '#0c5c3e', 'stroke-width': 2, 'shape-rendering': 'crispEdges',
+          }));
+        }
+        layers.type.appendChild(el('text', {
+          x: Math.max(24, Math.min(b.w - 24, hx)), y: b.axisY - 16,
+          class: 'axis-value', 'text-anchor': 'middle',
+        }, `${Math.round(effectiveC)}%`));
+        layers.type.appendChild(el('text', {
+          x: b.axisX0, y: b.axisY + 28, class: 'axis-label',
+        }, c.axisLeft));
+        layers.type.appendChild(el('text', {
+          x: b.axisX1, y: b.axisY + 28, class: 'axis-label', 'text-anchor': 'end',
+        }, c.axisRight));
+
+        layers.handle.appendChild(el('circle', { cx: hx, cy: b.axisY, r: 8, class: 'handle-circle' }));
+        const hit = el('rect', {
+          x: Math.max(0, Math.min(b.w - 44, hx - 22)), y: b.axisY - 22, width: 44, height: 44,
+          class: 'handle-hit', role: 'slider', tabindex: 0,
+          'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': Math.round(effectiveC),
+          'aria-valuetext': `${Math.round(effectiveC)}%`, 'aria-label': c.axisLabel,
+        });
+        hit.addEventListener('pointerdown', (e) => {
+          e.stopPropagation();
+          dragging = true;
+          stopSpring();
+          applyFromClientX(e.clientX);
+          window.addEventListener('pointermove', onMove);
+          window.addEventListener('pointerup', onUp);
+        });
+        hit.addEventListener('keydown', (e) => {
+          const step = e.shiftKey ? 10 : 5;
+          if (e.key === 'ArrowRight' || e.key === 'ArrowUp') { e.preventDefault(); if (fitted < 2) fitted = 2; animateTo(targetC + step); }
+          else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') { e.preventDefault(); animateTo(targetC - step); }
+          else if (e.key === 'Home') { e.preventDefault(); animateTo(0); }
+          else if (e.key === 'End') { e.preventDefault(); if (fitted < 2) fitted = 2; animateTo(100); }
+        });
+        layers.handle.appendChild(hit);
+      };
+
+      const stopSpring = () => { if (rafId) { cancelAnimationFrame(rafId); rafId = 0; } };
+      const stepSpring = () => {
+        const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (reduced) { collateral = targetC; vel = 0; rafId = 0; render(); return; }
+        const force = -170 * (collateral - targetC) - 26 * vel;
+        vel += force * (1 / 60);
+        collateral += vel * (1 / 60);
+        if (Math.abs(collateral - targetC) < 0.1 && Math.abs(vel) < 0.1) {
+          collateral = targetC; vel = 0; rafId = 0; render(); return;
+        }
+        render();
+        rafId = requestAnimationFrame(stepSpring);
+      };
+      const animateTo = (next) => {
+        targetC = Math.max(0, Math.min(100, next));
+        if (!rafId) rafId = requestAnimationFrame(stepSpring);
+      };
+      const applyFromClientX = (clientX) => {
+        const rect = svg.getBoundingClientRect();
+        if (rect.width <= 0) return;
+        const next = Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100));
+        if (next > 0 && fitted < 2) fitted = 2;
+        collateral = targetC = next;
+        render();
+      };
+      const onMove = (e) => { if (dragging) applyFromClientX(e.clientX); };
+      const onUp = () => {
+        dragging = false;
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+      };
+
+      window.addEventListener('keydown', (e) => {
+        if (['1', '2', '3', '4'].includes(e.key)) {
+          fitted = Number(e.key);
+          if (fitted >= 2 && targetC === 0) animateTo(75);
+          render();
+          triggerFlow();
+        }
+      });
+
+      btnRu.addEventListener('click', () => { lang = 'ru'; render(); });
+      btnEn.addEventListener('click', () => { lang = 'en'; render(); });
+      window.addEventListener('resize', render);
+      render();
+      triggerFlow();
+    })();
+  </script>
+</body>
+</html>

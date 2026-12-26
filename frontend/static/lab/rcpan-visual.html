@@ -1,0 +1,3406 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<title>XLN / RCPAN — Provable Accounts vs. Deposit Insurance (АСВ / FDIC)</title>
+<style>
+  :root {
+    --font-ui: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
+    --font-display: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', 'Helvetica Neue', Arial, sans-serif;
+    --font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
+
+    /* XLN authentic light fintech palette (zero generic crypto neon, crisp Stripe surfaces) */
+    --bg: #f6f7f9;
+    --surface: #ffffff;
+    --surface-2: #f1f3f6;
+    --surface-3: #e7ebf0;
+    --line: #e4e8ee;
+    --line-strong: #cfd6e0;
+
+    --ink: #0f172a;
+    --ink-2: #475569;
+    --ink-3: #64748b;
+
+    /* Canonical XLN RCPAN position tokens (from ui/src/styles/tokens.css) */
+    --coll: #0c7a50;
+    --coll-2: #085d3c;
+    --coll-dim: rgba(12, 122, 80, 0.10);
+    --coll-border: rgba(12, 122, 80, 0.28);
+
+    --risk: #5b4bb7;
+    --risk-2: #433596;
+    --risk-dim: rgba(91, 75, 183, 0.11);
+    --risk-border: rgba(91, 75, 183, 0.28);
+
+    --debt: #1c3557;
+    --debt-dim: rgba(28, 53, 87, 0.11);
+
+    --hold: #0e6b8a;
+    --hold-dim: rgba(14, 107, 138, 0.12);
+
+    --dispute: #b4233b;
+    --dispute-dim: rgba(180, 35, 59, 0.09);
+    --dispute-border: rgba(180, 35, 59, 0.28);
+
+    --room: #cbd5e1;
+    --accent: #0c5c3e;
+    --accent-dim: rgba(12, 92, 62, 0.10);
+    --navy-btn: #0f172a;
+
+    --radius-s: 8px;
+    --radius-m: 14px;
+    --radius-l: 20px;
+    --radius-pill: 999px;
+
+    --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 1px rgba(15, 23, 42, 0.02);
+    --shadow-md: 0 8px 24px -4px rgba(15, 23, 42, 0.07), 0 2px 6px -1px rgba(15, 23, 42, 0.04);
+    --shadow-lg: 0 20px 48px -12px rgba(15, 23, 42, 0.10), 0 4px 12px -2px rgba(15, 23, 42, 0.04);
+
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  * { box-sizing: border-box; }
+  html {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--font-ui);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    scroll-behavior: smooth;
+  }
+  body {
+    margin: 0;
+    background:
+      radial-gradient(1200px 560px at 50% -120px, rgba(12, 122, 80, 0.06), transparent 65%),
+      radial-gradient(900px 420px at 88% 8%, rgba(91, 75, 183, 0.05), transparent 60%),
+      var(--bg);
+    line-height: 1.55;
+    overflow-x: hidden;
+  }
+
+  .num { font-variant-numeric: tabular-nums; }
+  .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
+  /* ── Top Sticky Control Bar ── */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 50;
+    background: rgba(255, 255, 255, 0.88);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border-bottom: 1px solid var(--line);
+  }
+  .topbar-inner {
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 10px 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    text-decoration: none;
+    color: var(--ink);
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    font-size: 15px;
+    white-space: nowrap;
+  }
+  .brand-mark {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    background: linear-gradient(135deg, var(--coll) 0%, #094f35 100%);
+    display: grid;
+    place-items: center;
+    color: #fff;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-weight: 700;
+    box-shadow: 0 2px 6px rgba(12, 122, 80, 0.25);
+  }
+  .brand-sub {
+    font-weight: 500;
+    color: var(--ink-3);
+    font-size: 13px;
+    border-left: 1px solid var(--line-strong);
+    padding-left: 10px;
+  }
+
+  .topbar-controls {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .audience-bar {
+    display: inline-flex;
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-pill);
+    padding: 3px;
+    gap: 2px;
+    overflow-x: auto;
+    max-width: 100%;
+    scrollbar-width: none;
+  }
+  .audience-bar::-webkit-scrollbar { display: none; }
+  .aud-btn {
+    border: 0;
+    background: transparent;
+    color: var(--ink-2);
+    font: 500 12.5px/1 var(--font-ui);
+    padding: 8px 12px;
+    border-radius: var(--radius-pill);
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 180ms var(--ease), color 180ms var(--ease), box-shadow 180ms var(--ease);
+  }
+  .aud-btn:hover { color: var(--ink); }
+  .aud-btn[aria-pressed='true'] {
+    background: var(--surface);
+    color: var(--ink);
+    font-weight: 600;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.10);
+  }
+
+  .lang-switch {
+    display: inline-flex;
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-pill);
+    padding: 3px;
+    gap: 2px;
+  }
+  .lang-btn {
+    border: 0;
+    background: transparent;
+    color: var(--ink-2);
+    font: 600 12px/1 var(--font-mono);
+    padding: 7px 10px;
+    border-radius: var(--radius-pill);
+    cursor: pointer;
+    transition: all 160ms var(--ease);
+  }
+  .lang-btn[aria-pressed='true'] {
+    background: var(--ink);
+    color: #fff;
+  }
+
+  /* ── Layout Container ── */
+  .wrap {
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 0 20px 88px;
+  }
+
+  /* ── Audience Context Ribbon ── */
+  .lens-ribbon {
+    margin-top: 22px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--coll);
+    border-radius: var(--radius-m);
+    padding: 13px 18px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    box-shadow: var(--shadow-sm);
+    transition: border-color 240ms var(--ease);
+  }
+  .lens-ribbon[data-aud='cfo'] { border-left-color: var(--debt); }
+  .lens-ribbon[data-aud='regulator'] { border-left-color: var(--dispute); }
+  .lens-ribbon[data-aud='auditor'] { border-left-color: var(--risk); }
+
+  .lens-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font: 600 11px/1 var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--coll);
+    background: var(--coll-dim);
+    padding: 5px 10px;
+    border-radius: var(--radius-pill);
+    white-space: nowrap;
+  }
+  .lens-ribbon[data-aud='cfo'] .lens-tag { color: var(--debt); background: var(--debt-dim); }
+  .lens-ribbon[data-aud='regulator'] .lens-tag { color: var(--dispute); background: var(--dispute-dim); }
+  .lens-ribbon[data-aud='auditor'] .lens-tag { color: var(--risk); background: var(--risk-dim); }
+
+  .lens-copy {
+    font-size: 14px;
+    color: var(--ink-2);
+    flex: 1;
+    min-width: 0;
+  }
+  .lens-copy strong { color: var(--ink); font-weight: 600; }
+
+  /* ── Hero Section ── */
+  .hero {
+    padding: 36px 0 32px;
+  }
+  .hero-kicker {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font: 600 12px/1 var(--font-mono);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--coll);
+    margin-bottom: 14px;
+  }
+  .hero-kicker .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--coll);
+  }
+  .hero h1 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: clamp(30px, 4.4vw, 52px);
+    line-height: 1.08;
+    letter-spacing: -0.035em;
+    color: var(--ink);
+    max-width: 920px;
+    font-weight: 750;
+  }
+  .hero-lead {
+    margin: 16px 0 28px;
+    font-size: clamp(16px, 1.7vw, 19px);
+    line-height: 1.55;
+    color: var(--ink-2);
+    max-width: 780px;
+  }
+
+  /* ── Hero X-Ray Comparison Card ── */
+  .xray-shell {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-l);
+    box-shadow: var(--shadow-lg);
+    overflow: hidden;
+  }
+  .xray-head {
+    padding: 16px 22px;
+    background: var(--surface-2);
+    border-bottom: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+  }
+  .xray-title {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--ink);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .xray-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 16px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--line-strong);
+    background: var(--surface);
+    color: var(--ink);
+    font: 600 13px/1 var(--font-ui);
+    cursor: pointer;
+    box-shadow: var(--shadow-sm);
+    transition: all 200ms var(--ease);
+  }
+  .xray-toggle:hover { border-color: var(--ink); transform: translateY(-1px); }
+  .xray-toggle[aria-pressed='true'] {
+    background: var(--dispute);
+    border-color: var(--dispute);
+    color: #fff;
+    box-shadow: 0 4px 14px rgba(180, 35, 59, 0.28);
+  }
+  .xray-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--dispute);
+    transition: background 180ms;
+  }
+  .xray-toggle[aria-pressed='true'] .xray-dot { background: #fff; }
+
+  .xray-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .xray-col {
+    padding: 24px 26px 26px;
+    min-width: 0;
+  }
+  .xray-col + .xray-col {
+    border-left: 1px solid var(--line);
+    background: linear-gradient(180deg, rgba(12, 122, 80, 0.025) 0%, transparent 100%);
+  }
+  .col-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font: 600 11.5px/1 var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    padding: 5px 10px;
+    border-radius: 6px;
+    margin-bottom: 14px;
+  }
+  .col-badge.bank { background: var(--surface-2); color: var(--ink-2); border: 1px solid var(--line); }
+  .col-badge.xln { background: var(--coll-dim); color: var(--coll); border: 1px solid var(--coll-border); }
+
+  .balance-big {
+    font-family: var(--font-display);
+    font-size: clamp(30px, 3.6vw, 40px);
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    line-height: 1.1;
+    color: var(--ink);
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .insured-sticker {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font: 600 12px/1 var(--font-ui);
+    padding: 5px 10px;
+    border-radius: var(--radius-pill);
+    background: #e8f5ee;
+    color: #0e6c45;
+    border: 1px solid #bfe3cf;
+    transition: all 280ms var(--ease);
+  }
+  .xray-on .insured-sticker {
+    background: var(--dispute-dim);
+    color: var(--dispute);
+    border-color: var(--dispute-border);
+    text-decoration: line-through;
+  }
+
+  .xray-reveal-box {
+    margin-top: 16px;
+    border-radius: var(--radius-m);
+    border: 1px solid var(--line);
+    background: var(--surface-2);
+    padding: 14px 16px;
+    transition: all 280ms var(--ease);
+  }
+  .xray-on .xray-col.bank-side .xray-reveal-box {
+    background: #fff6f7;
+    border-color: var(--dispute-border);
+  }
+
+  .flat-bar-wrap {
+    margin-top: 14px;
+  }
+  .flat-bar {
+    height: 18px;
+    border-radius: 5px;
+    background: #16a34a;
+    position: relative;
+    overflow: hidden;
+    transition: background 320ms var(--ease);
+  }
+  .xray-on .flat-bar {
+    background: repeating-linear-gradient(
+      -45deg,
+      rgba(180, 35, 59, 0.16),
+      rgba(180, 35, 59, 0.16) 8px,
+      rgba(180, 35, 59, 0.08) 8px,
+      rgba(180, 35, 59, 0.08) 16px
+    );
+    box-shadow: inset 0 0 0 1px var(--dispute-border);
+  }
+  .flat-bar-sliver {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 0%;
+    background: var(--dispute);
+    transition: width 420ms var(--ease);
+  }
+  .xray-on .flat-bar-sliver { width: 1.35%; min-width: 4px; }
+
+  .micro-metrics {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+    margin-top: 14px;
+  }
+  .mm {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 10px 11px;
+  }
+  .mm-label {
+    font-size: 11px;
+    color: var(--ink-3);
+    line-height: 1.25;
+  }
+  .mm-val {
+    margin-top: 4px;
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--ink);
+  }
+  .mm-val.good { color: var(--coll); }
+  .mm-val.risk { color: var(--risk); }
+  .mm-val.bad { color: var(--dispute); }
+
+  .proof-strip {
+    margin-top: 14px;
+    padding: 10px 13px;
+    border-radius: 10px;
+    background: #f8fafc;
+    border: 1px solid var(--line);
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--ink-2);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .proof-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-weight: 600;
+    color: var(--coll);
+  }
+  .proof-pill.none { color: var(--dispute); }
+
+  /* ── Authentic XLN Value Bar Styling (ported from visual-value.css) ── */
+  .vv-wrap {
+    margin-top: 14px;
+  }
+  .vv-legend-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 8px;
+  }
+  .vv-scale-mark {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--ink-3);
+  }
+  .vv-scale-bracket {
+    display: inline-block;
+    height: 6px;
+    border: solid var(--ink-3);
+    border-width: 0 1.5px 1.5px;
+    transition: width 280ms var(--ease);
+  }
+  .vv-key {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 14px;
+    font-size: 12px;
+    color: var(--ink-2);
+  }
+  .vv-key span { display: inline-flex; align-items: center; gap: 6px; }
+  .vv-key i {
+    display: inline-block;
+    width: 11px;
+    height: 8px;
+    border-radius: 2px;
+  }
+  .vv-key .k-coll { background: var(--coll); }
+  .vv-key .k-risk { background: var(--risk); }
+  .vv-key .k-owe { background: var(--debt); }
+  .vv-key .k-room { background: linear-gradient(#94a3b8 0 0) center / 100% 2px no-repeat; }
+  .vv-key .k-wait {
+    background: repeating-linear-gradient(135deg, var(--risk) 0 3px, #fff 3px 6px);
+    border: 1px solid var(--risk-border);
+  }
+
+  .vv-bar-box {
+    position: relative;
+    display: flex;
+    align-items: center;
+    width: 100%;
+    height: 22px;
+  }
+  .vv-money-svg-wrap {
+    position: relative;
+    height: 20px;
+    border-radius: 5px;
+    overflow: hidden;
+    background: var(--surface-2);
+    flex: none;
+    transition: width 320ms var(--ease);
+  }
+  .vv-money-svg-wrap svg {
+    display: block;
+    shape-rendering: crispEdges;
+  }
+  .vv-credit-tail {
+    height: 2px;
+    background: #b8c2d0;
+    flex: none;
+    border-radius: 1px;
+    transition: width 320ms var(--ease);
+  }
+  .vv-wait-stripes {
+    position: absolute;
+    inset-block: 0;
+    pointer-events: none;
+    overflow: hidden;
+    transition: left 300ms var(--ease), width 300ms var(--ease);
+  }
+  .vv-wait-stripes::before {
+    content: '';
+    position: absolute;
+    inset: 0 0 0 -14px;
+    background: linear-gradient(135deg, rgba(255,255,255,0.52) 25%, transparent 0 50%, rgba(255,255,255,0.52) 0 75%, transparent 0) 0 0 / 14px 14px;
+    animation: vv-move 1.1s linear infinite;
+  }
+  @keyframes vv-move { to { transform: translateX(14px); } }
+
+  /* Opened Bilateral LineBar (-L_L <= Δ <= C + L_R) */
+  .linebar-box {
+    margin-top: 16px;
+  }
+  .linebar-track {
+    position: relative;
+    height: 16px;
+    border-radius: 4px;
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    overflow: visible;
+  }
+  .linebar-inner {
+    position: absolute;
+    inset: 0;
+    border-radius: 3px;
+    overflow: hidden;
+  }
+  .lb-seg {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    transition: left 260ms var(--ease), width 260ms var(--ease);
+  }
+  .lb-seg.room-l, .lb-seg.room-r {
+    background: linear-gradient(#cbd5e1 0 0) center / 100% 2px no-repeat;
+  }
+  .lb-seg.coll { background: var(--coll); }
+  .lb-seg.theirs {
+    background: linear-gradient(var(--coll) 0 0) center / 100% 3px no-repeat;
+    opacity: 0.45;
+  }
+  .lb-seg.risk { background: var(--risk); }
+  .lb-seg.owe { background: var(--debt); }
+  .lb-tick {
+    position: absolute;
+    top: -4px;
+    bottom: -4px;
+    width: 1.5px;
+    background: var(--ink-3);
+    z-index: 2;
+    transition: left 260ms var(--ease);
+  }
+  .lb-tick.c-tick {
+    background: var(--coll);
+    opacity: 0.7;
+  }
+  .lb-marker {
+    position: absolute;
+    top: -6px;
+    bottom: -6px;
+    width: 4px;
+    margin-left: -2px;
+    border-radius: 2px;
+    background: var(--ink);
+    box-shadow: 0 0 0 2px #fff, 0 2px 6px rgba(15, 23, 42, 0.35);
+    z-index: 4;
+    transition: left 260ms var(--ease);
+  }
+  .lb-softlimit {
+    position: absolute;
+    top: -5px;
+    bottom: -5px;
+    width: 0;
+    border-left: 2px dashed var(--risk);
+    z-index: 3;
+    transition: left 260ms var(--ease), opacity 200ms;
+  }
+  .linebar-labels {
+    position: relative;
+    height: 22px;
+    margin-top: 8px;
+    font-size: 11.5px;
+    color: var(--ink-3);
+  }
+  .linebar-labels span {
+    position: absolute;
+    transform: translateX(-50%);
+    white-space: nowrap;
+  }
+  .linebar-labels .lbl-left { left: 0; transform: none; }
+  .linebar-labels .lbl-right { right: 0; left: auto; transform: none; }
+
+  /* ── Section Headings ── */
+  .section {
+    margin-top: 56px;
+  }
+  .sec-head {
+    margin-bottom: 22px;
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .sec-num {
+    font: 600 12px/1 var(--font-mono);
+    color: var(--coll);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    margin-bottom: 8px;
+  }
+  .sec-head h2 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: clamp(23px, 2.8vw, 33px);
+    letter-spacing: -0.028em;
+    line-height: 1.15;
+    color: var(--ink);
+  }
+  .sec-sub {
+    margin: 8px 0 0;
+    font-size: 15.5px;
+    color: var(--ink-2);
+    max-width: 740px;
+  }
+  .model-badge {
+    font: 500 11.5px/1.2 var(--font-mono);
+    color: var(--ink-3);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    padding: 6px 11px;
+    border-radius: var(--radius-pill);
+    white-space: nowrap;
+  }
+
+  /* ── Cards & Panels ── */
+  .panel {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-l);
+    box-shadow: var(--shadow-md);
+    overflow: hidden;
+  }
+  .panel-pad { padding: 24px; }
+
+  /* ── Simulator 1: АСВ / FDIC Stress & Off-Book Lab ── */
+  .sim1-controls {
+    padding: 20px 24px;
+    background: var(--surface-2);
+    border-bottom: 1px solid var(--line);
+    display: grid;
+    gap: 18px;
+  }
+  .slider-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 18px;
+  }
+  .ctrl-group {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-m);
+    padding: 13px 15px;
+  }
+  .ctrl-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .ctrl-label { font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
+  .ctrl-val { font-size: 14px; font-weight: 700; color: var(--ink); }
+
+  input[type='range'] {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 6px;
+    border-radius: 999px;
+    background: var(--surface-3);
+    outline: none;
+    cursor: pointer;
+  }
+  input[type='range']::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: var(--ink);
+    border: 3px solid #fff;
+    box-shadow: 0 1px 5px rgba(15, 23, 42, 0.32);
+    cursor: pointer;
+    transition: transform 140ms var(--ease);
+  }
+  input[type='range']::-webkit-slider-thumb:hover { transform: scale(1.1); }
+  input[type='range']::-moz-range-thumb {
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: var(--ink);
+    border: 3px solid #fff;
+    box-shadow: 0 1px 5px rgba(15, 23, 42, 0.32);
+    cursor: pointer;
+  }
+  .ctrl-hint {
+    margin-top: 6px;
+    font-size: 11.5px;
+    color: var(--ink-3);
+  }
+
+  .shock-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .shock-btns {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .regime-switch {
+    display: inline-flex;
+    background: var(--surface);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-pill);
+    padding: 3px;
+    gap: 2px;
+  }
+  .regime-btn {
+    border: 0;
+    background: transparent;
+    color: var(--ink-2);
+    font: 600 12px/1 var(--font-mono);
+    padding: 7px 11px;
+    border-radius: var(--radius-pill);
+    cursor: pointer;
+    transition: all 160ms var(--ease);
+  }
+  .regime-btn[aria-pressed='true'] {
+    background: var(--ink);
+    color: #fff;
+  }
+  .live-sweep-banner {
+    margin-top: 12px;
+    padding: 9px 13px;
+    border-radius: 10px;
+    font-size: 12.5px;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    background: #f2fbf7;
+    border: 1px solid var(--coll-border);
+    color: var(--coll-2);
+    transition: all 220ms var(--ease);
+  }
+  .live-sweep-banner.sweeping {
+    background: var(--risk-dim);
+    border-color: var(--risk-border);
+    color: var(--risk-2);
+  }
+  .live-sweep-banner.disputed {
+    background: var(--dispute-dim);
+    border-color: var(--dispute-border);
+    color: var(--dispute);
+  }
+  .pulse-dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: currentColor;
+    margin-right: 7px;
+  }
+  .live-sweep-banner.sweeping .pulse-dot {
+    animation: pulseDot 0.9s ease-in-out infinite;
+  }
+  @keyframes pulseDot {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.35; transform: scale(0.75); }
+  }
+  .shock-label {
+    font: 600 12px/1 var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--ink-3);
+    margin-right: 4px;
+  }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    min-height: 40px;
+    padding: 8px 15px;
+    border-radius: 10px;
+    border: 1px solid var(--line-strong);
+    background: var(--surface);
+    color: var(--ink);
+    font: 600 13px/1.2 var(--font-ui);
+    cursor: pointer;
+    transition: all 160ms var(--ease);
+  }
+  .btn:hover { background: var(--surface-2); border-color: var(--ink-3); transform: translateY(-1px); }
+  .btn:active { transform: translateY(0); }
+  .btn.active-shock {
+    background: var(--dispute);
+    border-color: var(--dispute);
+    color: #fff;
+    box-shadow: 0 4px 14px rgba(180, 35, 59, 0.25);
+  }
+  .btn.primary {
+    background: var(--coll);
+    border-color: var(--coll);
+    color: #fff;
+  }
+  .btn.primary:hover { background: var(--coll-2); border-color: var(--coll-2); }
+  .btn.danger {
+    background: var(--dispute);
+    border-color: var(--dispute);
+    color: #fff;
+    box-shadow: 0 4px 14px rgba(180, 35, 59, 0.24);
+  }
+  .btn.danger:hover { background: #961b2f; border-color: #961b2f; }
+  .btn.ghost {
+    background: transparent;
+    border-color: var(--line);
+    color: var(--ink-2);
+  }
+
+  .sim1-stage {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .sim1-side {
+    padding: 24px;
+    min-width: 0;
+  }
+  .sim1-side + .sim1-side {
+    border-left: 1px solid var(--line);
+    background: linear-gradient(180deg, rgba(12, 122, 80, 0.025) 0%, transparent 100%);
+  }
+  .side-hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 16px;
+    flex-wrap: wrap;
+  }
+  .side-title {
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--ink);
+  }
+  .status-pill {
+    font: 600 11.5px/1 var(--font-mono);
+    padding: 5px 10px;
+    border-radius: var(--radius-pill);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  .status-pill.ok { background: var(--coll-dim); color: var(--coll); }
+  .status-pill.warn { background: var(--risk-dim); color: var(--risk); }
+  .status-pill.fail { background: var(--dispute-dim); color: var(--dispute); }
+
+  /* The visceral 1.35% scale bar */
+  .ratio-viz {
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-m);
+    padding: 14px 16px;
+    margin-bottom: 16px;
+  }
+  .ratio-top {
+    display: flex;
+    justify-content: space-between;
+    font-size: 12px;
+    color: var(--ink-2);
+    margin-bottom: 8px;
+    gap: 8px;
+  }
+  .ratio-bar-bg {
+    position: relative;
+    height: 26px;
+    border-radius: 6px;
+    background: #e2e8f0;
+    overflow: hidden;
+    border: 1px solid var(--line-strong);
+  }
+  .ratio-run-wave {
+    position: absolute;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    background: repeating-linear-gradient(-45deg, rgba(180,35,59,0.22), rgba(180,35,59,0.22) 6px, rgba(180,35,59,0.10) 6px, rgba(180,35,59,0.10) 12px);
+    transition: width 420ms var(--ease);
+  }
+  .ratio-pool-fill {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    background: linear-gradient(90deg, #0c7a50, #16a34a);
+    transition: width 420ms var(--ease), background 300ms;
+    min-width: 2px;
+  }
+  .ratio-pool-fill.depleted {
+    background: var(--dispute);
+  }
+  .ratio-caption {
+    margin-top: 8px;
+    font-size: 12px;
+    color: var(--ink-2);
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  /* SQL Ledger vs Hanko Proof table */
+  .ledger-box {
+    border: 1px solid var(--line);
+    border-radius: var(--radius-m);
+    overflow: hidden;
+    background: var(--surface);
+    margin-bottom: 16px;
+  }
+  .ledger-hdr {
+    padding: 9px 13px;
+    background: var(--surface-2);
+    border-bottom: 1px solid var(--line);
+    font: 600 11.5px/1 var(--font-mono);
+    color: var(--ink-2);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }
+  .ledger-rows {
+    padding: 10px 13px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    display: grid;
+    gap: 6px;
+  }
+  .lrow {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    background: #f8fafc;
+    border: 1px solid transparent;
+    transition: all 240ms var(--ease);
+  }
+  .lrow.deleted {
+    background: #fff5f6;
+    border-color: var(--dispute-border);
+    color: var(--dispute);
+    text-decoration: line-through;
+  }
+  .lrow.verified {
+    background: #f0fdf7;
+    border-color: var(--coll-border);
+    color: var(--coll-2);
+  }
+  .lrow-tag {
+    font-size: 10.5px;
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-weight: 700;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  .lrow-tag.bad { background: var(--dispute-dim); color: var(--dispute); }
+  .lrow-tag.good { background: var(--coll-dim); color: var(--coll); }
+  .lrow-tag.warn { background: var(--risk-dim); color: var(--risk); }
+
+  .outcome-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .outcome-card {
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 12px 14px;
+  }
+  .outcome-card.bad { background: #fff5f6; border-color: var(--dispute-border); }
+  .outcome-card.good { background: #f2fbf7; border-color: var(--coll-border); }
+  .oc-k { font-size: 11.5px; color: var(--ink-3); }
+  .oc-v { margin-top: 4px; font-size: 20px; font-weight: 700; color: var(--ink); }
+  .outcome-card.bad .oc-v { color: var(--dispute); }
+  .outcome-card.good .oc-v { color: var(--coll); }
+  .oc-sub { margin-top: 3px; font-size: 11.5px; color: var(--ink-2); }
+
+  /* Moral Hazard mini visual (shows when moral hazard shock is active) */
+  .mh-compare {
+    display: none;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    margin-bottom: 16px;
+  }
+  .mh-compare.show { display: grid; }
+  .mh-bank {
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 11px 12px;
+    background: var(--surface);
+    font-size: 12px;
+  }
+  .mh-bank.reckless { border-color: var(--dispute-border); background: #fff8f8; }
+  .mh-bank-name { font-weight: 700; color: var(--ink); display: flex; justify-content: space-between; gap: 6px; }
+  .mh-badge {
+    display: inline-block;
+    margin-top: 6px;
+    font: 600 10.5px/1 var(--font-mono);
+    padding: 3px 7px;
+    border-radius: 99px;
+    background: #e8f5ee;
+    color: #0e6c45;
+  }
+
+  /* ── Simulator 2: Live RCPAN Value Bar & Unilateral Exit ── */
+  .sim2-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.95fr);
+  }
+  .sim2-main {
+    padding: 26px;
+    min-width: 0;
+    transition: background 280ms var(--ease);
+  }
+  .sim2-main.disputed {
+    background: linear-gradient(180deg, rgba(180, 35, 59, 0.04) 0%, #fff 45%);
+  }
+  .sim2-side {
+    padding: 24px;
+    border-left: 1px solid var(--line);
+    background: var(--surface-2);
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .account-hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding-bottom: 16px;
+    border-bottom: 1px solid var(--line);
+  }
+  .acct-entity {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .entity-avatar {
+    width: 38px;
+    height: 38px;
+    border-radius: 10px;
+    background: var(--ink);
+    color: #fff;
+    display: grid;
+    place-items: center;
+    font: 700 13px/1 var(--font-mono);
+  }
+  .acct-name { font-size: 16px; font-weight: 700; color: var(--ink); }
+  .acct-meta { font-size: 12px; color: var(--ink-3); font-family: var(--font-mono); }
+
+  .acct-sum-wrap { text-align: right; }
+  .acct-sum-label { font-size: 11.5px; color: var(--ink-3); }
+  .acct-sum {
+    font-family: var(--font-display);
+    font-size: 30px;
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    color: var(--ink);
+  }
+
+  .rcpan-stats {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+    margin-top: 18px;
+  }
+  .rstat {
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 10px 12px;
+  }
+  .rstat-k { font-size: 11px; color: var(--ink-3); }
+  .rstat-v { margin-top: 4px; font-size: 16px; font-weight: 700; color: var(--ink); }
+  .rstat-v.c-coll { color: var(--coll); }
+  .rstat-v.c-risk { color: var(--risk); }
+  .rstat-v.c-debt { color: var(--debt); }
+
+  .action-strip {
+    margin-top: 20px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .policy-toggle-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 12px 14px;
+  }
+  .switch {
+    position: relative;
+    width: 44px;
+    height: 24px;
+    flex: none;
+  }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .switch-track {
+    position: absolute;
+    inset: 0;
+    background: var(--line-strong);
+    border-radius: 999px;
+    cursor: pointer;
+    transition: background 200ms;
+  }
+  .switch-track::after {
+    content: '';
+    position: absolute;
+    left: 3px;
+    top: 3px;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.25);
+    transition: transform 200ms var(--ease);
+  }
+  .switch input:checked + .switch-track { background: var(--coll); }
+  .switch input:checked + .switch-track::after { transform: translateX(20px); }
+
+  /* Dispute Exit Timeline Box */
+  .dispute-box {
+    margin-top: 20px;
+    border: 1.5px solid var(--dispute-border);
+    background: #fff7f8;
+    border-radius: var(--radius-m);
+    padding: 18px;
+    display: none;
+  }
+  .dispute-box.show { display: block; animation: fadeSlide 260ms var(--ease); }
+  @keyframes fadeSlide {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  .dispute-steps {
+    display: grid;
+    gap: 10px;
+    margin-top: 12px;
+  }
+  .dstep {
+    display: flex;
+    align-items: flex-start;
+    gap: 11px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: #fff;
+    border: 1px solid var(--line);
+    font-size: 13px;
+  }
+  .dstep-num {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: var(--coll);
+    color: #fff;
+    font: 700 11px/22px var(--font-mono);
+    text-align: center;
+    flex: none;
+  }
+  .dstep.warn .dstep-num { background: var(--risk); }
+  .dstep.block .dstep-num { background: var(--dispute); }
+
+  .frame-log {
+    background: #0f172a;
+    color: #e2e8f0;
+    border-radius: 12px;
+    padding: 12px 14px;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    line-height: 1.55;
+    max-height: 185px;
+    overflow-y: auto;
+  }
+  .frame-log-hdr {
+    color: #94a3b8;
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    margin-bottom: 8px;
+    display: flex;
+    justify-content: space-between;
+  }
+  .flog-line { padding: 2px 0; border-bottom: 1px solid rgba(255,255,255,0.06); }
+  .flog-line .t-ok { color: #34d399; }
+  .flog-line .t-risk { color: #a78bfa; }
+  .flog-line .t-dispute { color: #fb7185; }
+  .flog-line .t-dim { color: #94a3b8; }
+
+  /* ── Section 3: Three Fatal Axes Cards ── */
+  .axes-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 18px;
+  }
+  .axis-card {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-l);
+    padding: 22px;
+    box-shadow: var(--shadow-sm);
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    transition: transform 200ms var(--ease), box-shadow 200ms var(--ease);
+  }
+  .axis-card:hover { transform: translateY(-2px); box-shadow: var(--shadow-md); }
+  .axis-num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    font: 700 11.5px/1 var(--font-mono);
+    color: var(--dispute);
+    background: var(--dispute-dim);
+    padding: 6px 10px;
+    border-radius: 7px;
+    width: fit-content;
+  }
+  .axis-card h3 {
+    margin: 0;
+    font-size: 18px;
+    line-height: 1.25;
+    letter-spacing: -0.02em;
+    color: var(--ink);
+  }
+  .axis-problem {
+    font-size: 14px;
+    color: var(--ink-2);
+    margin: 0;
+  }
+  .axis-fix {
+    margin-top: auto;
+    padding: 13px 14px;
+    border-radius: 12px;
+    background: #f2fbf7;
+    border: 1px solid var(--coll-border);
+    font-size: 13.5px;
+    color: var(--ink);
+  }
+  .axis-fix strong {
+    display: block;
+    font: 700 11px/1 var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--coll);
+    margin-bottom: 5px;
+  }
+
+  /* ── Architecture Comparison Diagram: Unbounded SQL vs Bounded JEA ── */
+  .arch-grid {
+    margin-top: 22px;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px;
+  }
+  .arch-card {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-l);
+    padding: 22px;
+    box-shadow: var(--shadow-sm);
+  }
+  .arch-card.xln-arch { border-color: var(--coll-border); }
+  .arch-title {
+    font-size: 15px;
+    font-weight: 700;
+    margin-bottom: 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .arch-flow {
+    display: grid;
+    gap: 10px;
+  }
+  .arch-node {
+    padding: 11px 14px;
+    border-radius: 10px;
+    border: 1px solid var(--line);
+    background: var(--surface-2);
+    font-size: 13px;
+  }
+  .arch-node strong { display: block; font-size: 13.5px; color: var(--ink); }
+  .arch-node span { color: var(--ink-2); font-size: 12px; }
+  .arch-node.j-node { background: #f2fbf7; border-color: var(--coll-border); }
+  .arch-node.broken-gap {
+    background: #fff5f6;
+    border: 1.5px dashed var(--dispute-border);
+    color: var(--dispute);
+    text-align: center;
+    font: 600 12px/1.3 var(--font-mono);
+  }
+  .arch-link {
+    text-align: center;
+    font: 600 11.5px/1 var(--font-mono);
+    color: var(--coll);
+  }
+
+  /* ── JEA 3-Machine Strip ── */
+  .jea-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 14px;
+    margin-top: 20px;
+  }
+  .jea-card {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-m);
+    padding: 18px;
+  }
+  .jea-letter {
+    display: inline-grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    background: var(--ink);
+    color: #fff;
+    font: 700 14px/1 var(--font-mono);
+    margin-bottom: 10px;
+  }
+  .jea-card.j .jea-letter { background: var(--coll); }
+  .jea-card.a .jea-letter { background: var(--risk); }
+  .jea-card.r .jea-letter { background: var(--ink-3); }
+  .jea-card h4 { margin: 0 0 6px; font-size: 15px; }
+  .jea-card p { margin: 0; font-size: 13px; color: var(--ink-2); }
+
+  /* ── Bottom Synthesis & Honesty Boundary ── */
+  .closing-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+    gap: 18px;
+    margin-top: 48px;
+  }
+  .closing-card {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-l);
+    padding: 26px;
+    box-shadow: var(--shadow-md);
+  }
+  .closing-card.dark-accent {
+    background: #0f172a;
+    color: #f8fafc;
+    border-color: #1e293b;
+  }
+  .closing-card.dark-accent p,
+  .closing-card.dark-accent li { color: #cbd5e1; }
+  .closing-card h3 { margin: 0 0 12px; font-size: 20px; letter-spacing: -0.02em; }
+  .closing-list {
+    margin: 0;
+    padding-left: 18px;
+    display: grid;
+    gap: 9px;
+    font-size: 14px;
+    color: var(--ink-2);
+  }
+  .sources-foot {
+    margin-top: 32px;
+    padding-top: 20px;
+    border-top: 1px solid var(--line);
+    font-size: 12px;
+    color: var(--ink-3);
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+
+  /* ── Responsive Breakpoints (iPhone & Tablet) ── */
+  @media (max-width: 960px) {
+    .xray-grid,
+    .sim1-stage,
+    .sim2-grid,
+    .arch-grid,
+    .closing-grid {
+      grid-template-columns: 1fr;
+    }
+    .xray-col + .xray-col,
+    .sim1-side + .sim1-side,
+    .sim2-side {
+      border-left: 0;
+      border-top: 1px solid var(--line);
+    }
+    .axes-grid { grid-template-columns: 1fr; }
+    .slider-grid { grid-template-columns: 1fr; }
+    .jea-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 640px) {
+    .wrap { padding: 0 14px 64px; }
+    .topbar-inner { padding: 10px 14px; }
+    .brand-sub { display: none; }
+    .lens-ribbon { flex-direction: column; align-items: flex-start; padding: 12px 14px; }
+    .xray-col, .sim1-side, .sim2-main, .sim2-side, .panel-pad { padding: 18px 16px; }
+    .sim1-controls { padding: 16px; }
+    .micro-metrics { grid-template-columns: 1fr; }
+    .rcpan-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .outcome-grid, .mh-compare { grid-template-columns: 1fr; }
+    .jea-grid { grid-template-columns: 1fr; }
+    .aud-btn { padding: 8px 10px; font-size: 12px; }
+    .btn { width: 100%; }
+    .shock-row .btn, .action-strip .btn { flex: 1 1 calc(50% - 6px); width: auto; }
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="#top">
+      <span class="brand-mark">XLN</span>
+      <span>RCPAN</span>
+      <span class="brand-sub" data-i18n="brandSub">Доказуемые счета против страхования вкладов</span>
+    </a>
+
+    <div class="topbar-controls">
+      <div class="audience-bar" role="group" aria-label="Audience lens">
+        <button class="aud-btn" data-aud="depositor" aria-pressed="true" data-i18n="audDepositor">Вкладчик</button>
+        <button class="aud-btn" data-aud="cfo" aria-pressed="false" data-i18n="audCfo">CFO / Бизнес</button>
+        <button class="aud-btn" data-aud="regulator" aria-pressed="false" data-i18n="audRegulator">Регулятор</button>
+        <button class="aud-btn" data-aud="auditor" aria-pressed="false" data-i18n="audAuditor">Аудитор / Инженер</button>
+      </div>
+
+      <div class="lang-switch" role="group" aria-label="Language">
+        <button class="lang-btn" data-lang="ru" aria-pressed="true">RU</button>
+        <button class="lang-btn" data-lang="en" aria-pressed="false">EN</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main id="top" class="wrap">
+
+  <!-- Audience Lens Dynamic Ribbon -->
+  <div class="lens-ribbon" id="lensRibbon" data-aud="depositor">
+    <span class="lens-tag" id="lensTag">ФОКУС · ВКЛАДЧИК</span>
+    <div class="lens-copy" id="lensCopy"></div>
+  </div>
+
+  <!-- HERO -->
+  <section class="hero">
+    <div class="hero-kicker"><span class="dot"></span><span id="heroKicker">XLN · RESERVE–CREDIT PROVABLE ACCOUNT NETWORK</span></div>
+    <h1 id="heroTitle"></h1>
+    <p class="hero-lead" id="heroLead"></p>
+
+    <!-- Visceral Above-the-Fold X-Ray Comparison -->
+    <div class="xray-shell" id="xrayShell">
+      <div class="xray-head">
+        <div class="xray-title">
+          <span data-i18n="xrayHeadTitle">Один баланс $25,000 — две принципиально разные реальности</span>
+        </div>
+        <button class="xray-toggle" id="xrayBtn" aria-pressed="false">
+          <span class="xray-dot"></span>
+          <span id="xrayBtnLabel">Включить рентген риска</span>
+        </button>
+      </div>
+
+      <div class="xray-grid">
+        <!-- Traditional Bank Side -->
+        <div class="xray-col bank-side">
+          <span class="col-badge bank" data-i18n="heroBankBadge">Традиционный банк · Частная SQL-база</span>
+          <div class="balance-big num">
+            <span>$25,000.00</span>
+            <span class="insured-sticker" id="heroSticker" data-i18n="heroInsuredSticker">✓ Застраховано АСВ / FDIC</span>
+          </div>
+
+          <div class="flat-bar-wrap">
+            <div class="flat-bar" title="100% flat display vs 1.35% shared pool">
+              <div class="flat-bar-sliver"></div>
+            </div>
+            <div style="display:flex; justify-content:space-between; font-size:12px; color:var(--ink-3); margin-top:6px;">
+              <span id="heroBankBarLeft">Приложение рисует ровную зелёную цифру</span>
+              <span class="mono" id="heroBankBarRight">100% обещание</span>
+            </div>
+          </div>
+
+          <div class="xray-reveal-box" id="heroBankExplain"></div>
+
+          <div class="micro-metrics">
+            <div class="mm">
+              <div class="mm-label" data-i18n="mmDedicated">Выделенный залог</div>
+              <div class="mm-val num bad" id="heroBankColl">$0</div>
+            </div>
+            <div class="mm">
+              <div class="mm-label" data-i18n="mmPoolShare">Доля в фонде (~1.35%)</div>
+              <div class="mm-val num" id="heroBankPool">~$338*</div>
+            </div>
+            <div class="mm">
+              <div class="mm-label" data-i18n="mmProof">Доказательство у вас</div>
+              <div class="mm-val bad" id="heroBankProof" data-i18n="mmScreenshot">Скриншот</div>
+            </div>
+          </div>
+
+          <div class="proof-strip">
+            <span class="proof-pill none" id="heroBankStripL">✕ Не привязано к Юрисдикции</span>
+            <span id="heroBankStripR">SQL-строка без вашей подписи</span>
+          </div>
+        </div>
+
+        <!-- XLN RCPAN Side -->
+        <div class="xray-col xln-side">
+          <span class="col-badge xln" data-i18n="heroXlnBadge">XLN Provable Account · Шкала RCPAN</span>
+          <div class="balance-big num">
+            <span>$25,000.00</span>
+            <span class="status-pill ok" data-i18n="heroHonestTag">Честная шкала риска</span>
+          </div>
+
+          <div class="vv-wrap">
+            <div class="vv-bar-box" id="heroXlnBar"></div>
+            <div style="display:flex; justify-content:space-between; font-size:12px; color:var(--ink-3); margin-top:6px;">
+              <span style="color:var(--coll); font-weight:600;" data-i18n="heroXlnCollLabel">$24,500 Collateralized (в Depository)</span>
+              <span style="color:var(--risk); font-weight:600;" data-i18n="heroXlnRiskLabel">$500 Unsecured (лимит)</span>
+            </div>
+          </div>
+
+          <div class="xray-reveal-box" style="background:#f2fbf7; border-color:var(--coll-border);" id="heroXlnExplain"></div>
+
+          <div class="micro-metrics">
+            <div class="mm">
+              <div class="mm-label" data-i18n="mmDedicated">Выделенный залог</div>
+              <div class="mm-val num good">$24,500</div>
+            </div>
+            <div class="mm">
+              <div class="mm-label" data-i18n="mmUnsecCap">Необеспечено (ваш потолок)</div>
+              <div class="mm-val num risk">$500</div>
+            </div>
+            <div class="mm">
+              <div class="mm-label" data-i18n="mmExit">Выход без Хаба</div>
+              <div class="mm-val good" data-i18n="mmUnilateral">Односторонний</div>
+            </div>
+          </div>
+
+          <div class="proof-strip">
+            <span class="proof-pill">✓ Hanko (L + R) · nonce #418</span>
+            <span>Depository + Court · stateRoot 0x9a4f…c2</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SIMULATOR 1: АСВ / FDIC STRESS & OFF-BOOK ("ТЕТРАДОЧНЫЙ ВКЛАД") -->
+  <section class="section" id="sim1">
+    <div class="sec-head">
+      <div>
+        <div class="sec-num" data-i18n="sim1Num">СИМУЛЯТОР 01 · СТРЕСС-ТЕСТ СТРАХОВАНИЯ ВКЛАДОВ</div>
+        <h2 data-i18n="sim1Title">Тест АСВ / FDIC: банк-ран, moral hazard и «тетрадочный вклад»</h2>
+        <p class="sec-sub" id="sim1Sub"></p>
+      </div>
+      <span class="model-badge" data-i18n="sim1ModelBadge">Интерактивная модель · ориентир FDIC ~1.35% / АСВ &lt;1–2%</span>
+    </div>
+
+    <div class="panel">
+      <div class="sim1-controls">
+        <div class="slider-grid">
+          <div class="ctrl-group">
+            <div class="ctrl-top">
+              <span class="ctrl-label" data-i18n="s1DepLabel">Ваш вклад / баланс</span>
+              <span class="ctrl-val num" id="s1DepVal">$120,000</span>
+            </div>
+            <input type="range" id="s1Dep" min="5000" max="500000" step="5000" value="120000" />
+            <div class="ctrl-hint" id="s1DepHint"></div>
+          </div>
+
+          <div class="ctrl-group">
+            <div class="ctrl-top">
+              <span class="ctrl-label" data-i18n="s1PoolLabel">Резерв фонда АСВ / FDIC</span>
+              <span class="ctrl-val num" id="s1PoolVal">1.35%</span>
+            </div>
+            <input type="range" id="s1Pool" min="0.5" max="5.0" step="0.05" value="1.35" />
+            <div class="ctrl-hint" data-i18n="s1PoolHint">Факт: минимум FDIC DRR — 1.35% от застрахованных вкладов; резерв АСВ исторически &lt;1–2%.</div>
+          </div>
+
+          <div class="ctrl-group">
+            <div class="ctrl-top">
+              <span class="ctrl-label" data-i18n="s1RunLabel">Масштаб системного шока (% вкладов)</span>
+              <span class="ctrl-val num" id="s1RunVal">0%</span>
+            </div>
+            <input type="range" id="s1Run" min="0" max="25" step="0.5" value="0" />
+            <div class="ctrl-hint" id="s1RunHint">Двигайте ползунок или нажмите кнопку шока ниже.</div>
+          </div>
+        </div>
+
+        <div class="shock-row">
+          <div class="shock-btns">
+            <span class="shock-label" data-i18n="s1Triggers">Сценарий шока:</span>
+            <button class="btn" id="btnCalm" data-shock="calm" data-i18n="shCalm">Спокойный рынок</button>
+            <button class="btn" id="btnRun" data-shock="run" data-i18n="shRun">🔥 Системный банк-ран (8%)</button>
+            <button class="btn" id="btnMoral" data-shock="moral" data-i18n="shMoral">🎲 Рискованный банк (Moral Hazard)</button>
+            <button class="btn" id="btnOffbook" data-shock="offbook" data-i18n="shOffbook">📓 «Тетрадочный вклад» (SQL-подлог)</button>
+          </div>
+          <div class="regime-switch" role="group" aria-label="Insurance regime">
+            <button class="regime-btn" data-regime="asv" aria-pressed="true">АСВ · ~$15k / ~1.0%</button>
+            <button class="regime-btn" data-regime="fdic" aria-pressed="false">FDIC · $250k / 1.35%</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="sim1-stage">
+        <!-- Left: Bank + АСВ / FDIC -->
+        <div class="sim1-side">
+          <div class="side-hdr">
+            <span class="side-title" data-i18n="s1LeftTitle">Банк + фонд АСВ / FDIC</span>
+            <span class="status-pill ok" id="s1BankStatus">НОРМА</span>
+          </div>
+
+          <!-- Scale visualization of the 1.35% buffer -->
+          <div class="ratio-viz">
+            <div class="ratio-top">
+              <span data-i18n="s1TankLabel">Фонд страхования vs. 100% вкладов (в точном масштабе!)</span>
+              <strong class="num" id="s1TankPct">1.35% / 100%</strong>
+            </div>
+            <div class="ratio-bar-bg">
+              <div class="ratio-run-wave" id="s1RunWave" style="width:0%"></div>
+              <div class="ratio-pool-fill" id="s1PoolFill" style="width:1.35%"></div>
+            </div>
+            <div class="ratio-caption">
+              <span id="s1TankNote"></span>
+              <span class="mono" id="s1PoolRemain"></span>
+            </div>
+          </div>
+
+          <!-- Moral Hazard sub-view -->
+          <div class="mh-compare" id="s1MhBox">
+            <div class="mh-bank">
+              <div class="mh-bank-name">
+                <span data-i18n="mhPrudent">Осторожный банк</span>
+                <span class="num">4% APY</span>
+              </div>
+              <div style="color:var(--ink-2); margin-top:4px;" data-i18n="mhPrudentDesc">Держит ликвидность, платит взносы в общий фонд.</div>
+              <span class="mh-badge" data-i18n="mhSameBadge">✓ Застраховано АСВ/FDIC</span>
+            </div>
+            <div class="mh-bank reckless">
+              <div class="mh-bank-name">
+                <span data-i18n="mhReckless">Агрессивный банк</span>
+                <span class="num" style="color:var(--dispute);">11% APY</span>
+              </div>
+              <div style="color:var(--ink-2); margin-top:4px;" data-i18n="mhRecklessDesc">Скупает рискованные активы, перетягивает вкладчиков той же наклейкой — и вешает убытки на общий фонд.</div>
+              <span class="mh-badge" data-i18n="mhSameBadge">✓ Застраховано АСВ/FDIC</span>
+            </div>
+          </div>
+
+          <!-- Unbounded Private SQL Registry -->
+          <div class="ledger-box">
+            <div class="ledger-hdr">
+              <span data-i18n="s1SqlHdr">ЧАСТНАЯ SQL-БАЗА БАНКА → РЕЕСТР ДЛЯ АСВ</span>
+              <span id="s1SqlState">UNBOUNDED SQL</span>
+            </div>
+            <div class="ledger-rows" id="s1SqlRows"></div>
+          </div>
+
+          <div class="outcome-grid">
+            <div class="outcome-card" id="s1BankOut1">
+              <div class="oc-k" data-i18n="s1OutAvail">Мгновенно доступно</div>
+              <div class="oc-v num" id="s1BankAvail">$120,000</div>
+              <div class="oc-sub" id="s1BankAvailSub"></div>
+            </div>
+            <div class="outcome-card" id="s1BankOut2">
+              <div class="oc-k" data-i18n="s1OutWait">Заморожено / Потеряно / Суд</div>
+              <div class="oc-v num" id="s1BankStuck">$0</div>
+              <div class="oc-sub" id="s1BankStuckSub"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right: XLN Provable Account -->
+        <div class="sim1-side">
+          <div class="side-hdr">
+            <span class="side-title" data-i18n="s1RightTitle">XLN Provable Account (RCPAN)</span>
+            <span class="status-pill ok" id="s1XlnStatus">ДОКАЗАНО НА J</span>
+          </div>
+
+          <!-- Exact RCPAN Bar for S1 -->
+          <div class="ratio-viz" style="background:#f2fbf7; border-color:var(--coll-border);">
+            <div class="ratio-top">
+              <span data-i18n="s1XlnBarLabel">Ваш личный 2-of-2 залог в Depository + лимит без обеспечения</span>
+              <strong class="num" style="color:var(--coll);" id="s1XlnPct">99.6% залог</strong>
+            </div>
+            <div class="vv-bar-box" id="s1XlnBar" style="height:26px;"></div>
+            <div class="ratio-caption">
+              <span id="s1XlnBarNote"></span>
+              <span class="mono" style="color:var(--coll);" id="s1XlnCapNote"></span>
+            </div>
+          </div>
+
+          <!-- Cryptographic Proof Box -->
+          <div class="ledger-box" style="border-color:var(--coll-border);">
+            <div class="ledger-hdr" style="background:#edf9f3; color:var(--coll-2);">
+              <span data-i18n="s1ProofHdr">ДВУСТОРОННЕЕ ДОКАЗАТЕЛЬСТВО (HANKO + JURISDICTION)</span>
+              <span>BOUNDED BY J</span>
+            </div>
+            <div class="ledger-rows" id="s1XlnRows"></div>
+          </div>
+
+          <div class="outcome-grid">
+            <div class="outcome-card good">
+              <div class="oc-k" data-i18n="s1XlnSafe">Гарантировано залогом [0, C]</div>
+              <div class="oc-v num" id="s1XlnSafeVal">$119,500</div>
+              <div class="oc-sub" id="s1XlnSafeSub"></div>
+            </div>
+            <div class="outcome-card">
+              <div class="oc-k" data-i18n="s1XlnRisk">Макс. риск без обеспечения</div>
+              <div class="oc-v num" style="color:var(--risk);" id="s1XlnRiskVal">$500</div>
+              <div class="oc-sub" id="s1XlnRiskSub"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SIMULATOR 2: LIVE RCPAN VALUE BAR & UNILATERAL EXIT -->
+  <section class="section" id="sim2">
+    <div class="sec-head">
+      <div>
+        <div class="sec-num" data-i18n="sim2Num">СИМУЛЯТОР 02 · ЖИВАЯ ШКАЛА RCPAN</div>
+        <h2 data-i18n="sim2Title">Почувствуйте Value Bar, авто-обеспечение ($500) и односторонний выход</h2>
+        <p class="sec-sub" id="sim2Sub"></p>
+      </div>
+      <span class="model-badge mono">−L_L ≤ Δ ≤ C + L_R</span>
+    </div>
+
+    <div class="panel">
+      <div class="sim2-grid">
+        <!-- Main Live Account Canvas -->
+        <div class="sim2-main" id="sim2Main">
+          <div class="account-hdr">
+            <div class="acct-entity">
+              <div class="entity-avatar">L↔R</div>
+              <div>
+                <div class="acct-name" data-i18n="s2AcctName">Account: Вы (Left) ↔ Hub Alpha (Right)</div>
+                <div class="acct-meta" id="s2AcctMeta">Depository #1 · nonce #12 · Δ = ondelta + offdelta</div>
+              </div>
+            </div>
+            <div class="acct-sum-wrap">
+              <div class="acct-sum-label" data-i18n="s2NetLabel">Чистая позиция (Δ)</div>
+              <div class="acct-sum num" id="s2NetVal">$2,000.00</div>
+            </div>
+          </div>
+
+          <!-- Live Status / Auto-Collateral Sweep Banner -->
+          <div class="live-sweep-banner" id="s2SweepBanner">
+            <span id="s2SweepText"><span class="pulse-dot"></span>Все переходы подписаны Hanko (L + R)</span>
+            <span class="mono" id="s2SweepRight">AUTO R→C: $500</span>
+          </div>
+
+          <!-- Closed Proportional Ruler Value Bar -->
+          <div class="vv-wrap">
+            <div class="vv-legend-row">
+              <div class="vv-scale-mark">
+                <span class="vv-scale-bracket" id="s2ScaleBracket" style="width:60px;"></span>
+                <span class="num" id="s2ScaleText">$1,000</span>
+              </div>
+              <div class="vv-key">
+                <span><i class="k-coll"></i><b data-i18n="kColl">Collateralized</b></span>
+                <span><i class="k-risk"></i><b data-i18n="kRisk">Unsecured</b></span>
+                <span><i class="k-owe"></i><b data-i18n="kOwe">Owed</b></span>
+                <span><i class="k-room"></i><span data-i18n="kRoom">Лимит приёма</span></span>
+              </div>
+            </div>
+            <div class="vv-bar-box" id="s2ClosedBar"></div>
+          </div>
+
+          <!-- Opened Bilateral LineBar -->
+          <div class="linebar-box">
+            <div style="display:flex; justify-content:space-between; font-size:12px; color:var(--ink-3); margin-bottom:7px;">
+              <span data-i18n="s2LineLabel">Полная двусторонняя шкала Account (−L_L … 0 … C … C + L_R)</span>
+              <span class="mono" id="s2FormulaText">−$1,000 ≤ $2,000 ≤ $2,000 + $2,500</span>
+            </div>
+            <div class="linebar-track">
+              <div class="linebar-inner" id="s2LineInner"></div>
+              <div class="lb-tick" id="s2ZeroTick" title="0"></div>
+              <div class="lb-tick c-tick" id="s2CTick" title="Collateral C"></div>
+              <div class="lb-softlimit" id="s2SoftTick" title="Auto-collateral threshold"></div>
+              <div class="lb-marker" id="s2DeltaMark" title="Current Δ"></div>
+            </div>
+            <div class="linebar-labels mono" id="s2LineLabels"></div>
+          </div>
+
+          <!-- 4 Live Exact Figures -->
+          <div class="rcpan-stats">
+            <div class="rstat">
+              <div class="rstat-k" data-i18n="stColl">Collateralized (залог)</div>
+              <div class="rstat-v num c-coll" id="s2StatColl">$2,000</div>
+            </div>
+            <div class="rstat">
+              <div class="rstat-k" data-i18n="stRisk">Unsecured (долг Хаба)</div>
+              <div class="rstat-v num c-risk" id="s2StatRisk">$0</div>
+            </div>
+            <div class="rstat">
+              <div class="rstat-k" data-i18n="stOwe">Owed (вы должны)</div>
+              <div class="rstat-v num c-debt" id="s2StatOwe">$0</div>
+            </div>
+            <div class="rstat">
+              <div class="rstat-k" data-i18n="stInCap">Можете принять ещё</div>
+              <div class="rstat-v num" id="s2StatIn">$2,500</div>
+            </div>
+          </div>
+
+          <!-- Live Payment & Failure Controls -->
+          <div class="action-strip">
+            <button class="btn primary" id="actPayInSmall" data-i18n="actPayInSmall">+ Принять $300</button>
+            <button class="btn primary" id="actPayInBig" data-i18n="actPayInBig">+ Принять $900</button>
+            <button class="btn" id="actPayOut" data-i18n="actPayOut">− Отправить $600</button>
+            <button class="btn" id="actRebalance" data-i18n="actRebalance">↻ Запросить R→C вручную</button>
+            <button class="btn danger" id="actFailHub" data-i18n="actFailHub">⚡ Хаб упал / Bank Failure</button>
+          </div>
+
+          <!-- Unilateral Exit Visualization (shown on Hub Failure) -->
+          <div class="dispute-box" id="s2DisputeBox">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+              <strong style="color:var(--dispute); font-size:15px;" id="s2DispTitle">ХАБ ОФФЛАЙН / БАНКРОТ — ЗАПУЩЕН ОДНОСТОРОННИЙ ВЫХОД НА ЮРИСДИКЦИИ</strong>
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button class="btn ghost" style="min-height:34px; padding:5px 10px; font-size:12px;" id="actCheatAttempt" data-i18n="actCheat">Попытка Хаба подсунуть старый nonce</button>
+                <button class="btn" style="min-height:34px; padding:5px 10px; font-size:12px;" id="actResetSim2" data-i18n="actResetS2">Сбросить Account</button>
+              </div>
+            </div>
+            <div class="dispute-steps" id="s2DispSteps"></div>
+          </div>
+        </div>
+
+        <!-- Right Sidebar: Policy Sliders & Cryptographic Frame Log -->
+        <div class="sim2-side">
+          <div class="policy-toggle-row">
+            <div>
+              <div style="font-size:13.5px; font-weight:700; color:var(--ink);" data-i18n="polAutoTitle">Авто-обеспечение (Auto R→C)</div>
+              <div style="font-size:12px; color:var(--ink-3);" data-i18n="polAutoSub">Автоматически переводит Unsecured → Collateral при достижении порога</div>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="s2AutoToggle" checked />
+              <span class="switch-track"></span>
+            </label>
+          </div>
+
+          <div class="ctrl-group">
+            <div class="ctrl-top">
+              <span class="ctrl-label" data-i18n="s2SoftLabel">Порог авто-обеспечения (softLimit)</span>
+              <span class="ctrl-val num" style="color:var(--risk);" id="s2SoftVal">$500</span>
+            </div>
+            <input type="range" id="s2Soft" min="100" max="3000" step="100" value="500" />
+            <div class="ctrl-hint" data-i18n="s2SoftHint">Дефолт XLN: $500. Как только Unsecured ≥ порога, Runtime отправляет request_collateral.</div>
+          </div>
+
+          <div class="ctrl-group">
+            <div class="ctrl-top">
+              <span class="ctrl-label" data-i18n="s2LrLabel">Кредитный лимит Хабу (L_R)</span>
+              <span class="ctrl-val num" id="s2LrVal">$2,500</span>
+            </div>
+            <input type="range" id="s2Lr" min="0" max="6000" step="250" value="2500" />
+            <div class="ctrl-hint" data-i18n="s2LrHint">Максимум, который Хаб может остаться вам должен без залога. Даёт мгновенный приём платежей.</div>
+          </div>
+
+          <div class="ctrl-group">
+            <div class="ctrl-top">
+              <span class="ctrl-label" data-i18n="s2LlLabel">Кредитный лимит вам (L_L)</span>
+              <span class="ctrl-val num" id="s2LlVal">$1,000</span>
+            </div>
+            <input type="range" id="s2Ll" min="0" max="3000" step="250" value="1000" />
+            <div class="ctrl-hint" data-i18n="s2LlHint">Сколько вы можете временно занять у Хаба (Owed).</div>
+          </div>
+
+          <div class="ctrl-group">
+            <div class="ctrl-top">
+              <span class="ctrl-label" data-i18n="s2HubResLabel">Свободный резерв Хаба на J при крахе</span>
+              <span class="ctrl-val num" id="s2HubResVal">$200</span>
+            </div>
+            <input type="range" id="s2HubRes" min="0" max="2000" step="100" value="200" />
+            <div class="ctrl-hint" data-i18n="s2HubResHint">При споре Depository сначала отдаёт ваш залог C 1:1, затем списывает свободный резерв Хаба, остаток — в FIFO-очередь _debts.</div>
+          </div>
+
+          <div class="frame-log">
+            <div class="frame-log-hdr">
+              <span data-i18n="flogTitle">ЖУРНАЛ ПЕРЕХОДОВ ACCOUNT / JURISDICTION</span>
+              <span>LIVE</span>
+            </div>
+            <div id="s2LogBody"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 3: THREE FATAL AXES + BOUNDED VS UNBOUNDED ARCHITECTURE -->
+  <section class="section" id="axes">
+    <div class="sec-head">
+      <div>
+        <div class="sec-num" data-i18n="sec3Num">03 · ТРИ ФУНДАМЕНТАЛЬНЫХ ИЗЪЯНА</div>
+        <h2 data-i18n="sec3Title">Почему страхование вкладов (АСВ / FDIC) ломается структурно — и как RCPAN закрывает все три оси</h2>
+      </div>
+    </div>
+
+    <div class="axes-grid" id="axesGrid"></div>
+
+    <!-- Visual Architecture Contrast: Unbounded SQL vs Bounded by Jurisdiction Machine -->
+    <div class="arch-grid">
+      <div class="arch-card">
+        <div class="arch-title">
+          <span data-i18n="archOldTitle">Традиционный банк: Unbounded SQL</span>
+          <span class="status-pill fail" data-i18n="archOldTag">РАЗРЫВ ДОКАЗУЕМОСТИ</span>
+        </div>
+        <div class="arch-flow">
+          <div class="arch-node">
+            <strong data-i18n="ao1t">1. Вкладчик / Бизнес</strong>
+            <span data-i18n="ao1d">Видит цифру в веб-кабинете. Не владеет ни ключами, ни подписанным состоянием счёта.</span>
+          </div>
+          <div class="arch-node">
+            <strong data-i18n="ao2t">2. Частная база данных банка (SQL)</strong>
+            <span data-i18n="ao2d">Единоличный контроль банка. Может переписать строки, вывести вклад в «тетрадь» или заморозить вывод.</span>
+          </div>
+          <div class="arch-node broken-gap" data-i18n="aoGap">⚡ КРИПТОГРАФИЧЕСКАЯ ПРОПАСТЬ · НЕТ ПРИВЯЗКИ К ЮРИСДИКЦИИ ⚡</div>
+          <div class="arch-node">
+            <strong data-i18n="ao3t">3. АСВ / FDIC и суд (после краха)</strong>
+            <span data-i18n="ao3d">Пытаются задним числом восстановить реестр из обломков базы и закрыть 100% обязательств фондом в ~1.35%.</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="arch-card xln-arch">
+        <div class="arch-title">
+          <span data-i18n="archNewTitle">XLN / RCPAN: Bounded by Jurisdiction Machine</span>
+          <span class="status-pill ok" data-i18n="archNewTag">ДОКАЗУЕМЫЙ СЧЁТ</span>
+        </div>
+        <div class="arch-flow">
+          <div class="arch-node j-node">
+            <strong data-i18n="an1t">1. Вы (Entity L) ↔ Хаб (Entity R)</strong>
+            <span data-i18n="an1d">Каждый платёж меняет Δ и подписывается обеими сторонами (Hanko). Ваш Runtime хранит последний ProofBody.</span>
+          </div>
+          <div class="arch-link">↕ Hanko (L + R) · Reserve–Credit Bound (−L_L ≤ Δ ≤ C + L_R) ↕</div>
+          <div class="arch-node j-node">
+            <strong data-i18n="an2t">2. Машина Юрисдикции (Depository + Court)</strong>
+            <span data-i18n="an2d">Держит выделенный 2-of-2 залог [0, C], принимает батчи R→C и при споре исполняет последний подписанный ProofBody без согласия Хаба.</span>
+          </div>
+          <div class="arch-node">
+            <strong data-i18n="an3t">3. Результат: 0 «тетрадок», 0 иллюзий</strong>
+            <span data-i18n="an3d">Нельзя скрыть обязательство, нельзя украсть чужой залог, а необеспеченная часть всегда видна и ограничена вашим порогом.</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- J / E / A + Runtime Reference Strip -->
+    <div class="jea-grid" id="jeaGrid"></div>
+  </section>
+
+  <!-- SECTION 4: AUDIENCE TAKEAWAY + HONESTY BOUNDARIES -->
+  <section class="closing-grid">
+    <div class="closing-card dark-accent">
+      <div class="sec-num" style="color:#34d399;" id="takeawayBadge">ВЫВОД ДЛЯ ВКЛАДЧИКА</div>
+      <h3 id="takeawayTitle"></h3>
+      <ul class="closing-list" id="takeawayList"></ul>
+    </div>
+
+    <div class="closing-card">
+      <div class="sec-num" style="color:var(--risk);" data-i18n="limitsBadge">ЧЕСТНЫЕ ГРАНИЦЫ МОДЕЛИ</div>
+      <h3 data-i18n="limitsTitle">Что XLN гарантирует математически — и где остаётся риск</h3>
+      <ul class="closing-list" id="limitsList"></ul>
+    </div>
+  </section>
+
+  <footer class="sources-foot">
+    <span data-i18n="footSources">Публичные ориентиры: FDIC Deposit Insurance Fund statutory minimum DRR — 1.35% (12 U.S.C. §1817(b)(3)(B), ~1.40% на конец 2025 г.); фонд обязательного страхования вкладов АСВ — структурно &lt;1–2% от объёма застрахованных вкладов. Все сценарии симуляторов — интерактивная иллюстративная модель.</span>
+    <span class="mono">XLN · J / E / A · RCPAN</span>
+  </footer>
+
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  /* ═══════════════════════════════════════════════════════════════
+     1. STATE & TRANSLATION / AUDIENCE DICTIONARIES
+     ═══════════════════════════════════════════════════════════════ */
+  const state = {
+    lang: 'ru',
+    aud: 'depositor',
+    xray: false,
+
+    // Simulator 1
+    s1Regime: 'asv', // asv ($15k ≈ 1.4M RUB cap, 1.0% benchmark) | fdic ($250k cap, 1.35% DRR)
+    s1RegimeManual: false,
+    s1Deposit: 120000,
+    s1PoolPct: 1.0,
+    s1RunPct: 0,
+    s1Shock: 'calm', // calm | run | moral | offbook
+
+    // Simulator 2 (exact integer dollars, Left = You, Right = Hub Alpha)
+    // Reserve-Credit Bound: -L_L <= delta <= C + L_R
+    s2C: 2000,
+    s2Ondelta: 2000,
+    s2Offdelta: 0,
+    s2LR: 2500,
+    s2LL: 1000,
+    s2Soft: 500,
+    s2Auto: true,
+    s2HubReserve: 200,
+    s2Nonce: 12,
+    s2PendingR2C: 0,
+    s2Disputed: false,
+    s2CheatRejected: false,
+    s2Log: []
+  };
+
+  let autoTimer = null;
+  let runAnimFrame = null;
+
+  const I18N = {
+    ru: {
+      brandSub: 'Доказуемые счета против страхования вкладов',
+      audDepositor: 'Вкладчик',
+      audCfo: 'CFO / Бизнес',
+      audRegulator: 'Регулятор',
+      audAuditor: 'Аудитор / Инженер',
+
+      xrayHeadTitle: 'Один баланс $25,000 — две принципиально разные реальности',
+      xrayBtnOff: 'Включить рентген риска',
+      xrayBtnOn: 'Скрыть рентген (как рисует банк)',
+      heroBankBadge: 'Традиционный банк · Частная SQL-база',
+      heroInsuredSticker: '✓ Застраховано АСВ / FDIC',
+      heroXlnBadge: 'XLN Provable Account · Шкала RCPAN',
+      heroHonestTag: 'Честная шкала риска',
+      heroXlnCollLabel: '$24,500 Collateralized (в Depository)',
+      heroXlnRiskLabel: '$500 Unsecured (лимит)',
+      mmDedicated: 'Выделенный залог',
+      mmPoolShare: 'Доля в фонде (~1.35%)',
+      mmProof: 'Доказательство у вас',
+      mmScreenshot: 'Скриншот',
+      mmUnsecCap: 'Необеспечено (ваш потолок)',
+      mmExit: 'Выход без Хаба',
+      mmUnilateral: 'Односторонний',
+
+      heroBankBarNormalL: 'Приложение рисует ровную зелёную цифру',
+      heroBankBarNormalR: '100% на доверии',
+      heroBankBarXrayL: 'Тонкая красная полоска слева = реальный резерв фонда (1.35%)',
+      heroBankBarXrayR: '98.65% без резервного буфера',
+      heroBankExplainOff: '<strong>Иллюзия надёжности:</strong> интерфейс банка скрывает структуру риска. Все $25,000 выглядят как «ваши деньги», хотя на балансе банка они растворены в общем пуле кредитов и облигаций.',
+      heroBankExplainOn: '<strong>Реальность под рентгеном:</strong> выделенного залога <b>$0</b>. Общий страховой фонд держит лишь ~1.35 цента на доллар (~$338 пропорционально). А сама запись живёт в закрытой SQL-базе банка, которую можно изменить или заморозить.',
+      heroXlnExplain: '<strong>Никаких наклеек — только криптографический факт:</strong> <b>$24,500</b> заблокировано в контракте <b>Depository</b> (2-of-2 залог) и выводится вами в одностороннем порядке. Лишь <b>$500</b> — временный необеспеченный долг Хаба, ограниченный вашим порогом авто-обеспечения.',
+      heroBankStripL: '✕ Не привязано к Юрисдикции',
+      heroBankStripR: 'SQL-строка без вашей подписи',
+
+      sim1Num: 'СИМУЛЯТОР 01 · СТРЕСС-ТЕСТ СТРАХОВАНИЯ ВКЛАДОВ',
+      sim1Title: 'Тест АСВ / FDIC: банк-ран, moral hazard и «тетрадочный вклад»',
+      sim1ModelBadge: 'Интерактивная модель · ориентир FDIC ~1.35% / АСВ <1–2%',
+      s1DepLabel: 'Ваш вклад / баланс',
+      s1PoolLabel: 'Резерв фонда АСВ / FDIC',
+      s1PoolHint: 'Факт: целевой минимум FDIC DRR — 1.35% от застрахованных вкладов; резерв АСВ исторически <1–2%.',
+      s1RunLabel: 'Масштаб системного шока (% вкладов)',
+      s1Triggers: 'Сценарий шока:',
+      shCalm: 'Спокойный рынок',
+      shRun: '🔥 Системный банк-ран (8%)',
+      shMoral: '🎲 Рискованный банк (Moral Hazard)',
+      shOffbook: '📓 «Тетрадочный вклад» (SQL-подлог)',
+      s1LeftTitle: 'Банк + фонд АСВ / FDIC',
+      s1RightTitle: 'XLN Provable Account (RCPAN)',
+      s1TankLabel: 'Фонд страхования vs. 100% вкладов (в точном масштабе)',
+      s1SqlHdr: 'ЧАСТНАЯ SQL-БАЗА БАНКА → РЕЕСТР ДЛЯ АСВ',
+      s1ProofHdr: 'ДВУСТОРОННЕЕ ДОКАЗАТЕЛЬСТВО (HANKO + JURISDICTION)',
+      s1OutAvail: 'Мгновенно доступно',
+      s1OutWait: 'Заморожено / Потеряно / Суд',
+      s1XlnBarLabel: 'Ваш личный 2-of-2 залог в Depository + лимит без обеспечения',
+      s1XlnSafe: 'Гарантировано залогом [0, C]',
+      s1XlnRisk: 'Макс. риск без обеспечения',
+      mhPrudent: 'Осторожный банк',
+      mhPrudentDesc: 'Держит ликвидность, платит взносы в общий фонд.',
+      mhReckless: 'Агрессивный банк',
+      mhRecklessDesc: 'Скупает рискованные активы, перетягивает вкладчиков той же наклейкой — и перекладывает крах на общий фонд.',
+      mhSameBadge: '✓ Застраховано АСВ/FDIC',
+
+      sim2Num: 'СИМУЛЯТОР 02 · ЖИВАЯ ШКАЛА RCPAN',
+      sim2Title: 'Почувствуйте Value Bar, авто-обеспечение ($500) и односторонний выход',
+      s2AcctName: 'Account: Вы (Left) ↔ Hub Alpha (Right)',
+      s2NetLabel: 'Чистая позиция (Δ)',
+      kColl: 'Collateralized',
+      kRisk: 'Unsecured',
+      kOwe: 'Owed',
+      kRoom: 'Лимит приёма',
+      s2LineLabel: 'Полная двусторонняя шкала Account (−L_L … 0 … C … C + L_R)',
+      stColl: 'Collateralized (залог)',
+      stRisk: 'Unsecured (долг Хаба)',
+      stOwe: 'Owed (вы должны)',
+      stInCap: 'Можете принять ещё',
+      actPayInSmall: '+ Принять $300',
+      actPayInBig: '+ Принять $900',
+      actPayOut: '− Отправить $600',
+      actRebalance: '↻ Запросить R→C вручную',
+      actFailHub: '⚡ Хаб упал / Bank Failure',
+      actCheat: 'Попытка Хаба подсунуть старый nonce',
+      actResetS2: 'Сбросить Account',
+      polAutoTitle: 'Авто-обеспечение (Auto R→C)',
+      polAutoSub: 'Автоматически переводит Unsecured → Collateral при достижении порога',
+      s2SoftLabel: 'Порог авто-обеспечения (softLimit)',
+      s2SoftHint: 'Дефолт XLN: $500. Как только Unsecured ≥ порога, Runtime отправляет request_collateral.',
+      s2LrLabel: 'Кредитный лимит Хабу (L_R)',
+      s2LrHint: 'Максимум, который Хаб может остаться вам должен без залога. Даёт мгновенный приём платежей.',
+      s2LlLabel: 'Кредитный лимит вам (L_L)',
+      s2LlHint: 'Сколько вы можете временно занять у Хаба (Owed).',
+      s2HubResLabel: 'Свободный резерв Хаба на J при крахе',
+      s2HubResHint: 'При споре Depository сначала отдаёт ваш залог C 1:1, затем списывает свободный резерв Хаба, остаток — в FIFO-очередь _debts.',
+      flogTitle: 'ЖУРНАЛ ПЕРЕХОДОВ ACCOUNT / JURISDICTION',
+
+      sec3Num: '03 · ТРИ ФУНДАМЕНТАЛЬНЫХ ИЗЪЯНА',
+      sec3Title: 'Почему страхование вкладов (АСВ / FDIC) ломается структурно — и как RCPAN закрывает все три оси',
+      archOldTitle: 'Традиционный банк: Unbounded SQL',
+      archOldTag: 'РАЗРЫВ ДОКАЗУЕМОСТИ',
+      ao1t: '1. Вкладчик / Бизнес',
+      ao1d: 'Видит цифру в веб-кабинете. Не владеет ни криптографической подписью банка, ни выделенным залогом.',
+      ao2t: '2. Частная база данных банка (SQL)',
+      ao2d: 'Единоличный контроль оператора. Может переписать строки, вывести вклад в «тетрадь» или заморозить вывод.',
+      aoGap: '⚡ КРИПТОГРАФИЧЕСКАЯ ПРОПАСТЬ · НЕТ ПРИВЯЗКИ К ЮРИСДИКЦИИ ⚡',
+      ao3t: '3. АСВ / FDIC и суд (после краха)',
+      ao3d: 'Пытаются задним числом восстановить реестр из обломков базы и закрыть 100% обязательств фондом в ~1.35%.',
+      archNewTitle: 'XLN / RCPAN: Bounded by Jurisdiction Machine',
+      archNewTag: 'ДОКАЗУЕМЫЙ СЧЁТ',
+      an1t: '1. Вы (Entity L) ↔ Хаб (Entity R)',
+      an1d: 'Каждый платёж меняет Δ и подписывается обеими сторонами (Hanko). Ваш Runtime хранит последний ProofBody.',
+      an2t: '2. Машина Юрисдикции (Depository + Court)',
+      an2d: 'Держит выделенный 2-of-2 залог [0, C], принимает батчи R→C и при споре исполняет последний подписанный ProofBody без согласия Хаба.',
+      an3t: '3. Результат: 0 «тетрадок», 0 иллюзий',
+      an3d: 'Нельзя скрыть обязательство, нельзя потратить чужой залог, а необеспеченная часть всегда видна и ограничена вашим порогом.',
+
+      limitsBadge: 'ЧЕСТНЫЕ ГРАНИЦЫ МОДЕЛИ',
+      limitsTitle: 'Что XLN гарантирует математически — и где остаётся риск',
+      limitsItems: [
+        '<strong>Залог [0, C] — это 1:1 выплата:</strong> пока транзакция спора включена в Юрисдикцию в пределах окна ответа (24 ч по умолчанию), <b>Depository</b> выпускает ваш залог без согласия Хаба.',
+        '<strong>Unsecured (C, C + L_R] — это осознанный кредит:</strong> подписанный <b>Hanko</b> фиксирует точный долг и ставит остаток в ончейн FIFO-очередь <code>_debts</code>, но если банкрот-Хаб навсегда покинет Юрисдикцию с нулевым резервом, необеспеченный остаток останется невыплаченным.',
+        '<strong>Окно ребалансировки:</strong> заявка <code>request_collateral</code> переводит риск в залог только после подтверждения батча <code>ReserveToCollateral</code> в <b>Depository</b> — шкала RCPAN показывает этот статус честно.',
+        '<strong>Правовой контур:</strong> машина Юрисдикции исполняет технический приоритет хранения; национальное право о банкротстве и лицензировании остаётся вне протокола.'
+      ],
+      footSources: 'Публичные ориентиры: минимальный целевой коэффициент резерва FDIC DIF — 1.35% (12 U.S.C. §1817(b)(3)(B), ~1.40% на конец 2025 г.); резерв фонда АСВ исторически <1–2% от застрахованных вкладов (с привлечением кредитных линий ЦБ в кризисы). Симуляторы являются интерактивной моделью.'
+    },
+
+    en: {
+      brandSub: 'Provable Accounts vs. Deposit Insurance',
+      audDepositor: 'Depositor',
+      audCfo: 'CFO / Treasury',
+      audRegulator: 'Regulator',
+      audAuditor: 'Auditor / Engineer',
+
+      xrayHeadTitle: 'One $25,000 balance — two fundamentally different realities',
+      xrayBtnOff: 'Turn on Risk X-Ray',
+      xrayBtnOn: 'Hide X-Ray (bank illusion)',
+      heroBankBadge: 'Traditional Bank · Private SQL Database',
+      heroInsuredSticker: '✓ FDIC / DIA Insured',
+      heroXlnBadge: 'XLN Provable Account · RCPAN Ruler',
+      heroHonestTag: 'Honest Risk Ruler',
+      heroXlnCollLabel: '$24,500 Collateralized (in Depository)',
+      heroXlnRiskLabel: '$500 Unsecured (cap)',
+      mmDedicated: 'Dedicated Collateral',
+      mmPoolShare: 'Pool Buffer (~1.35%)',
+      mmProof: 'Proof You Hold',
+      mmScreenshot: 'Screenshot',
+      mmUnsecCap: 'Unsecured (Your Cap)',
+      mmExit: 'Exit Without Hub',
+      mmUnilateral: 'Unilateral',
+
+      heroBankBarNormalL: 'Your banking app paints one flat green number',
+      heroBankBarNormalR: '100% trust-based',
+      heroBankBarXrayL: 'Tiny crimson sliver on the left = real pooled fund buffer (1.35%)',
+      heroBankBarXrayR: '98.65% unbuffered claim',
+      heroBankExplainOff: '<strong>The Illusion of Safety:</strong> A flat balance hides counterparty risk. All $25,000 look like "your cash," even though they sit commingled in a fractional balance sheet.',
+      heroBankExplainOn: '<strong>X-Ray Reality:</strong> Dedicated collateral is <b>$0</b>. The shared insurance fund holds ~1.35¢ per insured dollar (~$338 pro-rata). Your balance lives in a private SQL table the bank can alter, omit, or freeze.',
+      heroXlnExplain: '<strong>No fake sticker — cryptographic truth:</strong> <b>$24,500</b> sits locked in 2-of-2 <b>Depository</b> collateral, exitable unilaterally. Only <b>$500</b> is temporary unsecured Hub debt, capped by your own auto-collateral threshold.',
+      heroBankStripL: '✕ Unbounded from any Jurisdiction',
+      heroBankStripR: 'Unsigned private SQL row',
+
+      sim1Num: 'SIMULATOR 01 · DEPOSIT INSURANCE STRESS LAB',
+      sim1Title: 'FDIC / DIA Stress Test: Bank Run, Moral Hazard & Off-Book Liabilities',
+      sim1ModelBadge: 'Interactive model · FDIC ~1.35% DRR / DIA <1–2% benchmark',
+      s1DepLabel: 'Your Deposit / Balance',
+      s1PoolLabel: 'FDIC / DIA Reserve Ratio',
+      s1PoolHint: 'Public benchmark: FDIC statutory minimum DRR is 1.35% of insured deposits; Russia’s DIA fund operates <1–2%.',
+      s1RunLabel: 'Systemic Shock (% of Deposits Running)',
+      s1Triggers: 'Trigger shock:',
+      shCalm: 'Calm Market',
+      shRun: '🔥 Systemic Bank Run (8%)',
+      shMoral: '🎲 Reckless Bank (Moral Hazard)',
+      shOffbook: '📓 Off-Book Deposit (SQL Fraud)',
+      s1LeftTitle: 'Bank + FDIC / DIA Fund',
+      s1RightTitle: 'XLN Provable Account (RCPAN)',
+      s1TankLabel: 'Insurance Fund vs. 100% Deposits (drawn strictly to scale)',
+      s1SqlHdr: 'PRIVATE BANK SQL → REGISTRY SENT TO INSURER',
+      s1ProofHdr: 'BILATERAL CRYPTOGRAPHIC PROOF (HANKO + JURISDICTION)',
+      s1OutAvail: 'Immediately Accessible',
+      s1OutWait: 'Frozen / At Risk / Court Queue',
+      s1XlnBarLabel: 'Your Dedicated 2-of-2 Depository Collateral + Unsecured Cap',
+      s1XlnSafe: 'Guaranteed by Collateral [0, C]',
+      s1XlnRisk: 'Max Unsecured Exposure',
+      mhPrudent: 'Prudent Bank',
+      mhPrudentDesc: 'Holds high-grade liquidity and pays premiums into the shared pool.',
+      mhReckless: 'Reckless Bank',
+      mhRecklessDesc: 'Chases risky duration/credit, attracts deposits using the exact same "Insured" badge, and dumps losses on the pool.',
+      mhSameBadge: '✓ FDIC / DIA Insured',
+
+      sim2Num: 'SIMULATOR 02 · LIVE RCPAN VALUE BAR',
+      sim2Title: 'Feel the Value Bar, Auto-Collateral ($500) & Unilateral Exit',
+      s2AcctName: 'Account: You (Left) ↔ Hub Alpha (Right)',
+      s2NetLabel: 'Net Position (Δ)',
+      kColl: 'Collateralized',
+      kRisk: 'Unsecured',
+      kOwe: 'Owed',
+      kRoom: 'Receive Headroom',
+      s2LineLabel: 'Full Bilateral Account Continuum (−L_L … 0 … C … C + L_R)',
+      stColl: 'Collateralized',
+      stRisk: 'Unsecured (Hub owes you)',
+      stOwe: 'Owed (You owe Hub)',
+      stInCap: 'Can Still Receive',
+      actPayInSmall: '+ Receive $300',
+      actPayInBig: '+ Receive $900',
+      actPayOut: '− Send $600',
+      actRebalance: '↻ Manual R→C Sweep',
+      actFailHub: '⚡ Hub Fails / Bank Failure',
+      actCheat: 'Hub tries submitting stale nonce',
+      actResetS2: 'Reset Account',
+      polAutoTitle: 'Auto-Collateral Policy (Auto R→C)',
+      polAutoSub: 'Automatically sweeps Unsecured → Collateral once threshold is crossed',
+      s2SoftLabel: 'Auto-Collateral Threshold (softLimit)',
+      s2SoftHint: 'XLN default: $500. When Unsecured ≥ threshold, Runtime submits request_collateral.',
+      s2LrLabel: 'Credit Limit to Hub (L_R)',
+      s2LrHint: 'Maximum Hub may owe you without collateral. Enables instant inbound payments.',
+      s2LlLabel: 'Credit Limit to You (L_L)',
+      s2LlHint: 'Maximum you may temporarily owe the Hub (Owed).',
+      s2HubResLabel: 'Hub Free Reserve on J at Failure',
+      s2HubResHint: 'In a dispute, Depository pays collateral C 1:1 first, sweeps Hub free Reserve next, and queues any remainder in FIFO _debts.',
+      flogTitle: 'ACCOUNT / JURISDICTION TRANSITION LOG',
+
+      sec3Num: '03 · THREE FATAL AXES',
+      sec3Title: 'Why Deposit Insurance (FDIC / DIA) Breaks Structurally — and How RCPAN Solves All Three',
+      archOldTitle: 'Traditional Bank: Unbounded SQL',
+      archOldTag: 'PROOF GAP',
+      ao1t: '1. Depositor / Enterprise',
+      ao1d: 'Sees a number in a web portal. Holds neither a bank co-signature nor dedicated collateral.',
+      ao2t: '2. Bank’s Private SQL Database',
+      ao2d: 'Unilateral operator control. Can alter rows, hide liabilities off-book, or freeze withdrawals.',
+      aoGap: '⚡ CRYPTOGRAPHIC CHASM · UNBOUNDED FROM JURISDICTION ⚡',
+      ao3t: '3. FDIC / DIA & Courts (Post-Collapse)',
+      ao3d: 'Reconstructs books after insolvency and stretches a ~1.35% reserve pool over 100% of liabilities.',
+      archNewTitle: 'XLN / RCPAN: Bounded by Jurisdiction Machine',
+      archNewTag: 'PROVABLE ACCOUNT',
+      an1t: '1. You (Entity L) ↔ Hub (Entity R)',
+      an1d: 'Every balance shift updates Δ and is co-signed by both sides (Hanko). Your Runtime holds the latest ProofBody.',
+      an2t: '2. Jurisdiction Machine (Depository + Court)',
+      an2d: 'Holds dedicated 2-of-2 collateral [0, C], settles R→C batches, and enforces the latest co-signed ProofBody without Hub consent.',
+      an3t: '3. Outcome: Zero Off-Book Lies, Zero Illusions',
+      an3d: 'No obligation can vanish from a ledger, no collateral can be commingled, and unsecured exposure stays visibly capped.',
+
+      limitsBadge: 'HONEST BOUNDARIES',
+      limitsTitle: 'What XLN Guarantees Mathematically — and Where Risk Remains',
+      limitsItems: [
+        '<strong>Collateral [0, C] pays 1:1:</strong> provided your dispute proof lands on the Jurisdiction within the response window (24 h default), <b>Depository</b> releases your collateral without Hub cooperation.',
+        '<strong>Unsecured (C, C + L_R] is explicit credit:</strong> bilateral <b>Hanko</b> fixes the exact claim and places unpaid shortfalls in the on-chain FIFO <code>_debts</code> queue, but if an insolvent Hub abandons the Jurisdiction with zero reserves, unpaid FIFO claims remain uncollected.',
+        '<strong>Rebalance window:</strong> <code>request_collateral</code> moves exposure from Unsecured to Collateralized only once the Hub’s <code>ReserveToCollateral</code> batch confirms on <b>Depository</b> — the Value Bar never fakes it early.',
+        '<strong>Statutory scope:</strong> the Jurisdiction machine enforces technical custody priority; national insolvency law and financial licensing remain external.'
+      ],
+      footSources: 'Public benchmarks: FDIC Deposit Insurance Fund statutory minimum DRR is 1.35% (12 U.S.C. §1817(b)(3)(B), ~1.40% in late 2025); Russia’s DIA reserve ratio historically sits <1–2% of insured deposits. Interactive simulators are illustrative models.'
+    }
+  };
+
+  const AUDIENCE = {
+    ru: {
+      depositor: {
+        tag: 'ФОКУС · ВКЛАДЧИК',
+        ribbon: '<strong>Где реально твои деньги?</strong> Банк рисует одну цифру и клеит стикер «Застраховано». XLN показывает правду: сколько лежит в твоём личном залоге на Юрисдикции, а сколько — временное обещание посредника.',
+        heroTitle: 'Ваши деньги в банке — это строка в чужой SQL-базе под прикрытием фонда в 1.35%.',
+        heroLead: 'Вместо иллюзии страхования вкладов (АСВ / FDIC) XLN вводит <strong>Provable Accounts</strong>: каждый доллар либо заперт в выделенном залоге <b>Depository</b> с односторонним выходом, либо открыто виден на шкале <b>Unsecured</b> под вашим лимитом.',
+        sim1Sub: 'Посмотрите, как 1.35% резерв АСВ/FDIC испаряется за секунду при системном набеге — и как «тетрадочный вклад» стирает права вкладчика, пока Provable Account выводит залог без спроса банка.',
+        sim2Sub: 'Принимайте платежи мгновенно, наблюдайте, как порог $500 автоматически превращает долг Хаба в ваш залог, а затем «обрушьте» Хаб одной кнопкой.',
+        takeawayBadge: 'ВЫВОД ДЛЯ ВКЛАДЧИКА',
+        takeawayTitle: 'Вы перестаёте гадать, живой ли банк и записал ли он ваш вклад.',
+        takeawayList: [
+          '<strong>Невозможно «потерять вклад в тетрадке»:</strong> у вашего кошелька (Runtime) всегда есть двусторонне подписанный <b>Hanko</b>.',
+          '<strong>Никаких очередей в АСВ на годы:</strong> ваш залог <code>[0, C]</code> лежит в <b>Depository</b> — вы забираете его напрямую, даже если Хаб исчез.',
+          '<strong>Риск под вашим контролем:</strong> вы сами ставите ползунок авто-обеспечения ($500 по умолчанию) и видите каждый необеспеченный доллар.'
+        ]
+      },
+      cfo: {
+        tag: 'ФОКУС · CFO / КАЗНАЧЕЙСТВО',
+        ribbon: '<strong>Почему SVB не должен повторяться.</strong> У корпоративных счетов 90%+ остатков выше лимита страхования ($250k / 1.4 млн ₽). XLN превращает казначейский риск из «слепой веры в банк» в управляемую шкалу с лимитом контрагента.',
+        heroTitle: 'Почему 93% депозитов SVB были без защиты — и как Provable Accounts закрывают риск контрагента.',
+        heroLead: 'Лимиты FDIC ($250k) и АСВ (1.4 млн ₽) бесполезны для операционного кэша бизнеса. <strong>XLN RCPAN</strong> даёт казначейству непрерывный контроль: <b>Collateralized</b> ликвидность в <b>Depository</b> + строгий потолок <b>Unsecured</b> по каждому Хабу.',
+        sim1Sub: 'Передвиньте ползунок вклада на $300k–$500k: посмотрите, как быстро корпоративный остаток пробивает лимит страхования и застревает в банкротстве — в отличие от выделенного залога XLN.',
+        sim2Sub: 'Настройте казначейскую политику: лимит кредита контрагенту (L_R) и авто-свип в залог (R→C). Проверьте вживую, что произойдёт с обороткой при мгновенном дефолте провайдера.',
+        takeawayBadge: 'ВЫВОД ДЛЯ CFO И БИЗНЕСА',
+        takeawayTitle: 'Риск контрагента становится параметром политики, а не сюрпризом утром в понедельник.',
+        takeawayList: [
+          '<strong>Нет потолка страхования:</strong> 2-of-2 залог в <b>Depository</b> защищает $500k и $50M одинаково — без зависимости от политического решения о спасении.',
+          '<strong>Мгновенный клиринг без заморозки капитала:</strong> кредитный коридор <code>L_R</code> принимает входящие платежи 24/7, а авто-политика <code>R→C</code> регулярно сбрасывает экспозицию в залог.',
+          '<strong>Мультиподпись организации (Hanko):</strong> казначейство подписывает операции кворумом совета (<code>M-of-N</code>) без смены счетов при ротации подписантов.'
+        ]
+      },
+      regulator: {
+        tag: 'ФОКУС · РЕГУЛЯТОР / ЭКОНОМИСТ',
+        ribbon: '<strong>Почему АСВ/FDIC создаёт системный риск вместо защиты.</strong> Общий страховой стикер уничтожает рыночную дисциплину (moral hazard), субсидирует рискованные банки и порождает панические набеги (Diamond–Dybvig).',
+        heroTitle: 'Страхование вкладов социализирует риск и провоцирует системные кризисы.',
+        heroLead: 'Когда резерв в 1.35% притворяется 100% гарантией, вкладчики перестают оценивать баланс банка, а осторожные банки платят за безрассудных. <strong>RCPAN</strong> возвращает ценообразование риска на сам счёт и гасит стимул к панике.',
+        sim1Sub: 'Нажмите «Рискованный банк (Moral Hazard)» и «Системный банк-ран»: увидьте, почему плоская гарантия разрушает рыночный отбор, а выделенный залог [0, C] устраняет панику на уровне архитектуры.',
+        sim2Sub: 'В модели Diamond–Dybvig паника возникает из-за общего пула обязательств. Посмотрите, как разделение на [0, C] и явный кредитный предел L_R локализует дефолт одного Хаба без заражения системы.',
+        takeawayBadge: 'ВЫВОД ДЛЯ РЕГУЛЯТОРА И ЭКОНОМИСТА',
+        takeawayTitle: 'Прозрачная архитектура заменяет дорогой надзор постфактум на криптографические инварианты.',
+        takeawayList: [
+          '<strong>Конец moral hazard:</strong> рискованный Хаб не может спрятаться за общим стикером — его шкала мгновенно показывает <b>Unsecured</b>, и рынок требует залог.',
+          '<strong>Снижение стимула к набегам:</strong> держатели залога <code>[0, C]</code> не конкурируют за общий пул ликвидности; бежать «первым в очереди» за своим залогом бессмысленно.',
+          '<strong>Невозможность скрытых «тетрадок»:</strong> каждое обязательство привязано к машине Юрисдикции и проверяемо без внезапных проверок на местах.'
+        ]
+      },
+      auditor: {
+        tag: 'ФОКУС · АУДИТОР / ИНЖЕНЕР',
+        ribbon: '<strong>Bounded by Jurisdiction Machine vs. Unbounded SQL.</strong> В банковском SQL нет криптографического обязательства между балансом клиента и расчётным слоем. В XLN каждый Account-переход детерминирован: <code>−L_L ≤ Δ ≤ C + L_R</code>.',
+        heroTitle: 'Частная SQL-таблица не является доказательством. Подписанный ProofBody на Юрисдикции — является.',
+        heroLead: '<strong>XLN</strong> раскладывает финансы на три детерминированные машины (<b>J / E / A</b>) внутри <b>Runtime</b>. Состояние счёта <code>Δ = ondelta + offdelta</code> скреплено рекурсивной подписью <b>Hanko</b> и верифицируется в <b>Court / Depository</b>.',
+        sim1Sub: 'Сравните изменяемую строку в локальной СУБД банка (где подлог «тетрадки» невидим извне) с криптографическим корнем состояния, который исполняется на Юрисдикции без участия контрагента.',
+        sim2Sub: 'Наблюдайте живой журнал переходов <code>ack_frame</code>, <code>request_collateral</code>, <code>processBatch</code> и трихотомию расчёта <code>Depository._applyAccountDelta</code> при отказе Хаба — включая отклонение старого <code>nonce</code>.',
+        takeawayBadge: 'ВЫВОД ДЛЯ АУДИТОРА И ИНЖЕНЕРА',
+        takeawayTitle: 'Аудит переходит от выборочной сверки выписок к непрерывному криптографическому инварианту.',
+        takeawayList: [
+          '<strong>Невозможно подделать историю:</strong> леммы L1/L2 (<code>newNonce &gt; prevNonce</code> + эпохи <code>2^40</code>) в <b>Court</b> отсекают попытку подать устаревшее состояние.',
+          '<strong>Трихотомия расчёта:</strong> при споре <code>Depository</code> атомарно распределяет <code>[0, C]</code> 1:1, списывает свободный резерв должника и ставит остаток в FIFO <code>_debts</code>.',
+          '<strong>Чистое разделение слоёв:</strong> <b>Runtime</b> отвечает за WAL и транспорт, но не обладает финансовой властью — власть принадлежит только подписям <b>J / E / A</b>.'
+        ]
+      }
+    },
+
+    en: {
+      depositor: {
+        tag: 'LENS · DEPOSITOR',
+        ribbon: '<strong>Where is your money really?</strong> A bank shows one flat number with an "Insured" badge. XLN shows the truth: how much is locked in your dedicated Jurisdiction collateral vs. a temporary intermediary promise.',
+        heroTitle: 'Your bank deposit is an unsigned row in someone else’s SQL database, backed by a 1.35% pool.',
+        heroLead: 'Instead of the deposit-insurance illusion (FDIC / DIA), XLN introduces <strong>Provable Accounts</strong>: every dollar is either locked in dedicated <b>Depository</b> collateral with unilateral exit, or visibly bounded as <b>Unsecured</b> under your own cap.',
+        sim1Sub: 'Watch the tiny 1.35% insurance reserve vanish in seconds during systemic stress — and see how an off-book SQL entry wipes out depositor proof while a Provable Account exits without asking the bank.',
+        sim2Sub: 'Receive payments instantly, watch the $500 policy sweep Hub debt into real collateral automatically, then trigger a Bank / Hub Failure with one click.',
+        takeawayBadge: 'TAKEAWAY · DEPOSITOR',
+        takeawayTitle: 'Stop guessing whether your bank is solvent — or whether it even recorded your deposit.',
+        takeawayList: [
+          '<strong>Impossible to hide off-book:</strong> your Runtime always retains the latest bilaterally signed <b>Hanko</b> proof.',
+          '<strong>No multi-year claims queue:</strong> your <code>[0, C]</code> collateral sits inside <b>Depository</b> — exit directly even if the Hub disappears.',
+          '<strong>Risk stays on your slider:</strong> you choose the auto-collateral threshold ($500 default) and see every unsecured dollar in real time.'
+        ]
+      },
+      cfo: {
+        tag: 'LENS · CFO / TREASURY',
+        ribbon: '<strong>Why SVB should never happen again.</strong> Corporate treasuries hold 90%+ of operating cash above statutory insurance caps ($250k). XLN turns blind bank risk into an enforceable counterparty limit.',
+        heroTitle: 'Why 93% of SVB deposits sat exposed — and how Provable Accounts cap counterparty risk.',
+        heroLead: 'Statutory caps ($250k FDIC) fail operating treasuries. <strong>XLN RCPAN</strong> gives CFOs live visibility and hard bounds: dedicated <b>Collateralized</b> liquidity in <b>Depository</b> plus an explicit <b>Unsecured</b> ceiling per Hub.',
+        sim1Sub: 'Drag the deposit slider to $300k–$500k: watch uninsured corporate cash get trapped in insolvency while XLN’s dedicated collateral remains exitable at any size.',
+        sim2Sub: 'Configure treasury policy: Hub credit limit (L_R) and auto-collateral sweep (R→C). Trigger a sudden Hub default and measure your exact worst-case exposure.',
+        takeawayBadge: 'TAKEAWAY · CFO & TREASURY',
+        takeawayTitle: 'Counterparty risk becomes a configured policy parameter, not a Monday-morning surprise.',
+        takeawayList: [
+          '<strong>No arbitrary insurance ceiling:</strong> 2-of-2 <b>Depository</b> collateral secures $500k or $50M identically without waiting for political bailouts.',
+          '<strong>Continuous clearing without idle capital:</strong> credit headroom <code>L_R</code> accepts inbound flows 24/7 while auto <code>R→C</code> sweeps excess exposure into collateral.',
+          '<strong>Corporate Hanko governance:</strong> authorize movements with weighted <code>M-of-N</code> boards and rotate signers without closing Accounts.'
+        ]
+      },
+      regulator: {
+        tag: 'LENS · REGULATOR / ECONOMIST',
+        ribbon: '<strong>Why FDIC / DIA manufactures systemic risk instead of eliminating it.</strong> Flat insurance stickers destroy market discipline (moral hazard), make prudent banks subsidize reckless ones, and preserve Diamond–Dybvig run dynamics.',
+        heroTitle: 'Flat deposit insurance socializes risk, rewards recklessness, and breaks under systemic stress.',
+        heroLead: 'When a 1.35% reserve pretends to guarantee 100% of deposits, depositors stop pricing counterparty risk. <strong>RCPAN</strong> restores continuous risk pricing directly on the Account bar and isolates bank-run contagion.',
+        sim1Sub: 'Trigger "Reckless Bank (Moral Hazard)" and "Systemic Bank Run" to see why flat badges destroy market selection while dedicated [0, C] collateral removes run incentives by design.',
+        sim2Sub: 'In Diamond–Dybvig, runs emerge from unearmarked claims on a commingled pool. Watch how partitioning [0, C] from bounded credit L_R contains a Hub failure locally.',
+        takeawayBadge: 'TAKEAWAY · REGULATOR & ECONOMIST',
+        takeawayTitle: 'Transparent state-machine invariants replace costly post-collapse bailouts.',
+        takeawayList: [
+          '<strong>Ends moral hazard:</strong> reckless Hubs cannot hide behind a pooled badge — their Value Bar displays high <b>Unsecured</b> exposure and the market demands collateral.',
+          '<strong>Eliminates collateral run incentives:</strong> holders of <code>[0, C]</code> do not race other depositors for a shared reserve pool.',
+          '<strong>Zero off-book shadow registries:</strong> bilateral obligations are cryptographically bound to the Jurisdiction machine.'
+        ]
+      },
+      auditor: {
+        tag: 'LENS · AUDITOR / ENGINEER',
+        ribbon: '<strong>Bounded by Jurisdiction Machine vs. Unbounded SQL.</strong> A private bank SQL table has zero cryptographic commitment to a settlement court. In XLN, every Account transition enforces <code>−L_L ≤ Δ ≤ C + L_R</code>.',
+        heroTitle: 'A private SQL row is not a proof. A co-signed ProofBody bound to a Jurisdiction machine is.',
+        heroLead: '<strong>XLN</strong> decomposes finance into three deterministic state machines (<b>J / E / A</b>) hosted by <b>Runtime</b>. Account state <code>Δ = ondelta + offdelta</code> is co-signed via recursive <b>Hanko</b> and adjudicated by <b>Court / Depository</b>.',
+        sim1Sub: 'Contrast an unbounded operator SQL table (where off-book deletion is undetectable externally) against a bilaterally signed state root enforced unilaterally on the Jurisdiction machine.',
+        sim2Sub: 'Inspect live <code>ack_frame</code>, <code>request_collateral</code>, <code>processBatch</code> transitions and the exact <code>Depository._applyAccountDelta</code> trichotomy — including on-chain rejection of a stale <code>nonce</code>.',
+        takeawayBadge: 'TAKEAWAY · AUDITOR & ENGINEER',
+        takeawayTitle: 'Assurance shifts from periodic sampling to continuous cryptographic verification.',
+        takeawayList: [
+          '<strong>Monotonic state safety:</strong> Lemmas L1/L2 (<code>newNonce &gt; prevNonce</code> + <code>2^40</code> epochs) in <b>Court</b> reject stale rollback attempts deterministically.',
+          '<strong>Deterministic settlement trichotomy:</strong> <code>Depository</code> settles <code>[0, C]</code> 1:1, sweeps spendable same-token debtor Reserve, and records any unpaid shortfall in FIFO <code>_debts</code>.',
+          '<strong>Clean authority boundary:</strong> <b>Runtime</b> manages WAL persistence and transport, holding zero financial authority over <b>J / E / A</b> state.'
+        ]
+      }
+    }
+  };
+
+  const AXES_DATA = {
+    ru: [
+      {
+        num: 'ОСЬ 01 · НЕДОФИНАНСИРОВАНИЕ',
+        title: 'Мираж 1.35%: пул на копейки притворяется 100% защитой',
+        problem: 'Целевой минимум фонда FDIC — 1.35% от застрахованных вкладов; резерв АСВ исторически ещё ниже (<1–2%). Модель работает только при единичных банкротствах мелких банков. При системном стрессе (как шок ставок 2023 года) буфер мгновенно исчерпывается, и система спасается либо заморозкой, либо инфляционной эмиссией.',
+        fixTitle: 'РЕШЕНИЕ XLN / RCPAN',
+        fix: 'Залог [0, C] каждого Account заблокирован персонально 2-of-2 в Depository — это 100% покрытие защищённой части, не зависящее от того, сколько других клиентов выходит одновременно.'
+      },
+      {
+        num: 'ОСЬ 02 · MORAL HAZARD',
+        title: 'Коммодитизация риска: осторожные платят за безрассудных',
+        problem: 'Надёжный банк и агрессивная финансовая пирамида носят одинаковый стикер «Застраховано». Вкладчики перестают оценивать риск контрагента и несут деньги туда, где выше процент — субсидируя безрассудных за счёт взносов честных банков вплоть до взрыва.',
+        fixTitle: 'РЕШЕНИЕ XLN / RCPAN',
+        fix: 'Никаких общих стикеров. Шкала Value Bar в реальном времени отделяет Collateralized от Unsecured. Хаб без реального залога виден немедленно, а пользователь сам задаёт жёсткий лимит L_R и порог авто-обеспечения.'
+      },
+      {
+        num: 'ОСЬ 03 · «ТЕТРАДОЧНЫЕ ВКЛАДЫ»',
+        title: 'Частный SQL не связан с Юрисдикцией: запись может исчезнуть',
+        problem: 'Баланс в банке — это приватная строка SQL, полностью оторванная от суда и расчётной машины. В истории банковских крахов миллиарды попадали в «тетрадочные вклады» вне официального реестра для АСВ. У вкладчика нет криптографического доказательства, исполнимого без согласия банка.',
+        fixTitle: 'РЕШЕНИЕ XLN / RCPAN',
+        fix: 'Каждый сдвиг баланса скреплён двусторонней подписью Hanko и привязан к машине Юрисдикции (Depository + Court). Ваш Runtime хранит последний ProofBody — вычеркнуть вас из базы невозможно.'
+      }
+    ],
+    en: [
+      {
+        num: 'AXIS 01 · UNDERFUNDED POOL',
+        title: 'The 1.35% Mirage: Pennies Pretending to Insure 100%',
+        problem: 'FDIC’s statutory minimum reserve ratio is 1.35% of insured deposits; Russia’s DIA buffer sits even lower (<1–2%). It only survives small, uncorrelated failures. Under correlated systemic stress (e.g., duration shocks), the buffer evaporates instantly—forcing freezes, haircuts, or taxpayer/inflation bailouts.',
+        fixTitle: 'XLN / RCPAN SOLUTION',
+        fix: 'Each Account’s [0, C] collateral is earmarked 2-of-2 inside Depository—100% backing of the collateralized slice, completely independent of how many other depositors exit.'
+      },
+      {
+        num: 'AXIS 02 · MORAL HAZARD',
+        title: 'Risk Commoditization: Prudent Banks Subsidize Reckless Ones',
+        problem: 'A conservative bank and a reckless yield-chaser display the exact same "Insured" badge. Depositors stop pricing counterparty risk and chase the highest rate—starving disciplined institutions and funding blowups until collapse.',
+        fixTitle: 'XLN / RCPAN SOLUTION',
+        fix: 'Zero pooled stickers. One continuous Value Bar separates Collateralized from Unsecured in real time. Under-collateralized Hubs cannot disguise risk, and users enforce hard L_R caps and auto-collateral sweeps.'
+      },
+      {
+        num: 'AXIS 03 · OFF-BOOK LIABILITIES',
+        title: 'Unbounded Private SQL: No Proof Your Deposit Is Even Recorded',
+        problem: 'A bank balance is a row in a private SQL database detached from any Jurisdiction machine. Banks can keep off-book liabilities, alter internal ledgers, or freeze withdrawals—leaving depositors with zero proof enforceable without operator or liquidator permission.',
+        fixTitle: 'XLN / RCPAN SOLUTION',
+        fix: 'Every balance update is bilaterally co-signed via Hanko and anchored to the Jurisdiction machine (Depository + Court). Your Runtime holds the latest ProofBody—off-book erasure is mathematically impossible.'
+      }
+    ]
+  };
+
+  const JEA_DATA = {
+    ru: [
+      { cls: 'j', l: 'J', title: 'Jurisdiction (Юрисдикция)', desc: 'Машина хранения и суда (Depository + Court). Держит 2-of-2 залоги, проводит нетто-батчи R→C / C→R и исполняет односторонние споры.' },
+      { cls: 'e', l: 'E', title: 'Entity (Субъект)', desc: 'Экономический участник: человек, бизнес или Хаб. Подписывает действия кворумом Hanko (от 1 ключа до вложенного совета директоров).' },
+      { cls: 'a', l: 'A', title: 'Account (Доказуемый счёт)', desc: 'Двусторонний контракт Left ↔ Right с инвариантом −L_L ≤ Δ ≤ C + L_R. Мгновенные платежи вне Юрисдикции с криптографической финальностью.' },
+      { cls: 'r', l: 'R', title: 'Runtime (Среда исполнения)', desc: 'Запускает реплики E и A в браузере или на сервере с WAL-журналом. Не обладает финансовой властью — только исполняет подписанные правила.' }
+    ],
+    en: [
+      { cls: 'j', l: 'J', title: 'Jurisdiction', desc: 'Custody & dispute machine (Depository + Court). Holds 2-of-2 collateral, settles net R→C / C→R batches, and adjudicates unilateral exits.' },
+      { cls: 'e', l: 'E', title: 'Entity', desc: 'An economic principal: individual, enterprise, or Hub. Authorizes transitions via Hanko witnesses (from 1-of-1 key to nested corporate boards).' },
+      { cls: 'a', l: 'A', title: 'Account (Provable Account)', desc: 'Bilateral contract Left ↔ Right enforcing −L_L ≤ Δ ≤ C + L_R. Instant off-chain updates backed by bilateral signatures and J-collateral.' },
+      { cls: 'r', l: 'R', title: 'Runtime', desc: 'Execution envelope hosting E and A replicas with durable WAL commit. Holds zero financial authority—authority lives strictly in J / E / A.' }
+    ]
+  };
+
+  /* ═══════════════════════════════════════════════════════════════
+     2. FORMATTING & AUTHENTIC RCPAN VALUE BAR RENDERER (scale.ts)
+     ═══════════════════════════════════════════════════════════════ */
+  function fmtUsd(n) {
+    const neg = n < 0;
+    const abs = Math.abs(Math.round(n));
+    return (neg ? '−' : '') + '$' + abs.toLocaleString('en-US');
+  }
+
+  function roundStep(atLeast) {
+    for (let power = 1; ; power *= 10) {
+      for (const s of [1, 2, 5]) {
+        if (s * power >= atLeast) return s * power;
+      }
+    }
+  }
+
+  function renderClosedValueBar(container, opts) {
+    // opts: { coll, risk, owe, room, pendingR2C, height, maxUsdForScale, showScale }
+    const { coll = 0, risk = 0, owe = 0, room = 0, pendingR2C = 0, height = 20, maxUsdForScale } = opts;
+    const width = Math.max(180, Math.floor(container.clientWidth || 440));
+    const moneyTotal = coll + risk + owe;
+    const creditReservePx = room > 0 ? 34 : 0;
+    const scaleBase = Math.max(maxUsdForScale || 1000, moneyTotal, 100);
+    const usdPerPx = scaleBase / Math.max(40, width - creditReservePx);
+
+    const longSt = roundStep(usdPerPx * 56);
+    const shortSt = longSt / 10;
+
+    const px = v => (v <= 0 ? 0 : v / usdPerPx);
+    const segs = [
+      { kind: 'coll', amount: coll, color: 'var(--coll)' },
+      { kind: 'risk', amount: risk, color: 'var(--risk)' },
+      { kind: 'owe', amount: owe, color: 'var(--debt)' }
+    ].filter(s => s.amount > 0);
+
+    let totalPx = Math.min(width - creditReservePx, Math.max(moneyTotal > 0 ? 4 : 0, px(moneyTotal)));
+    // Preserve minimum 3px visibility for non-zero segments (exact scale.ts closedBar rule)
+    let cursor = 0;
+    const placed = [];
+    if (segs.length > 0) {
+      const largest = segs.reduce((a, b) => (b.amount > a.amount ? b : a), segs[0]);
+      const othersPx = segs.filter(s => s !== largest).reduce((sum, s) => sum + Math.max(3, px(s.amount)), 0);
+      for (const s of segs) {
+        const w = s === largest ? Math.max(3, totalPx - othersPx) : Math.max(3, px(s.amount));
+        placed.push({ ...s, from: cursor, w });
+        cursor += w;
+      }
+      totalPx = cursor;
+    }
+
+    // Build crisp ruler notches (10 short per long notch)
+    const shortH = Math.max(3, Math.round(height * 0.25));
+    const longH = Math.max(6, Math.round(height * 0.56));
+    let notchPath = '';
+    if (totalPx > 8 && shortSt > 0) {
+      for (let i = 1; i < 400; i++) {
+        const nx = (i * shortSt) / usdPerPx;
+        if (nx > totalPx - 3) break;
+        if (nx < 3) continue;
+        const isLong = i % 10 === 0;
+        const nh = isLong ? longH : shortH;
+        const nw = isLong ? 2 : 1;
+        notchPath += `M${Math.round(nx) - (isLong ? 1 : 0)} ${height}v${-nh}h${nw}V${height}z`;
+      }
+    }
+
+    // Pending R->C stripes overlay on the Risk segment
+    let waitHtml = '';
+    if (pendingR2C > 0) {
+      const riskSeg = placed.find(p => p.kind === 'risk');
+      if (riskSeg) {
+        const pw = Math.min(riskSeg.w, Math.max(6, px(pendingR2C)));
+        waitHtml = `<div class="vv-wait-stripes" style="left:${riskSeg.from}px; width:${pw}px;"></div>`;
+      }
+    }
+
+    const freePx = Math.max(0, width - totalPx);
+    const roomPx = room > 0 && totalPx > 0 ? Math.min(freePx, Math.max(10, px(room))) : 0;
+
+    const rects = placed.map(p =>
+      `<rect x="${p.from.toFixed(1)}" y="0" width="${p.w.toFixed(1)}" height="${height}" fill="${p.color}" />`
+    ).join('');
+
+    container.innerHTML = `
+      ${totalPx > 0 ? `
+        <div class="vv-money-svg-wrap" style="width:${totalPx.toFixed(1)}px; height:${height}px;">
+          <svg width="${Math.ceil(totalPx)}" height="${height}" viewBox="0 0 ${Math.ceil(totalPx)} ${height}">
+            ${rects}
+            <path d="${notchPath}" fill="#ffffff" fill-opacity="0.88" />
+          </svg>
+          ${waitHtml}
+        </div>
+      ` : `<div style="height:${height}px; width:4px; border-radius:2px; background:var(--line-strong);"></div>`}
+      ${roomPx > 0 ? `<div class="vv-credit-tail" style="width:${roomPx.toFixed(1)}px;"></div>` : ''}
+    `;
+
+    return { longStep: longSt, longStepPx: Math.min(120, Math.max(26, longSt / usdPerPx)) };
+  }
+
+  /* ═══════════════════════════════════════════════════════════════
+     3. RENDERERS: HERO, SIMULATOR 1, SIMULATOR 2, STATIC SECTIONS
+     ═══════════════════════════════════════════════════════════════ */
+  function t(key) { return I18N[state.lang][key] || key; }
+  function audPack() { return AUDIENCE[state.lang][state.aud]; }
+
+  function renderTextAndAudience() {
+    document.documentElement.lang = state.lang;
+    document.querySelectorAll('[data-i18n]').forEach(el => {
+      const k = el.getAttribute('data-i18n');
+      if (I18N[state.lang][k] !== undefined) el.textContent = I18N[state.lang][k];
+    });
+
+    const a = audPack();
+    const ribbon = document.getElementById('lensRibbon');
+    ribbon.setAttribute('data-aud', state.aud);
+    document.getElementById('lensTag').textContent = a.tag;
+    document.getElementById('lensCopy').innerHTML = a.ribbon;
+    document.getElementById('heroTitle').textContent = a.heroTitle;
+    document.getElementById('heroLead').innerHTML = a.heroLead;
+    document.getElementById('sim1Sub').textContent = a.sim1Sub;
+    document.getElementById('sim2Sub').textContent = a.sim2Sub;
+
+    document.getElementById('takeawayBadge').textContent = a.takeawayBadge;
+    document.getElementById('takeawayTitle').textContent = a.takeawayTitle;
+    document.getElementById('takeawayList').innerHTML = a.takeawayList.map(li => `<li>${li}</li>`).join('');
+    document.getElementById('limitsList').innerHTML = I18N[state.lang].limitsItems.map(li => `<li>${li}</li>`).join('');
+
+    // Render 3 Axes cards
+    document.getElementById('axesGrid').innerHTML = AXES_DATA[state.lang].map(ax => `
+      <article class="axis-card">
+        <span class="axis-num">${ax.num}</span>
+        <h3>${ax.title}</h3>
+        <p class="axis-problem">${ax.problem}</p>
+        <div class="axis-fix">
+          <strong>${ax.fixTitle}</strong>
+          ${ax.fix}
+        </div>
+      </article>
+    `).join('');
+
+    // Render JEA cards
+    document.getElementById('jeaGrid').innerHTML = JEA_DATA[state.lang].map(c => `
+      <div class="jea-card ${c.cls}">
+        <div class="jea-letter">${c.l}</div>
+        <h4>${c.title}</h4>
+        <p>${c.desc}</p>
+      </div>
+    `).join('');
+
+    renderHeroXray();
+  }
+
+  function renderHeroXray() {
+    const shell = document.getElementById('xrayShell');
+    const btn = document.getElementById('xrayBtn');
+    shell.classList.toggle('xray-on', state.xray);
+    btn.setAttribute('aria-pressed', String(state.xray));
+    document.getElementById('xrayBtnLabel').textContent = state.xray ? t('xrayBtnOn') : t('xrayBtnOff');
+
+    document.getElementById('heroBankBarLeft').textContent = state.xray ? t('heroBankBarXrayL') : t('heroBankBarNormalL');
+    document.getElementById('heroBankBarRight').textContent = state.xray ? t('heroBankBarXrayR') : t('heroBankBarNormalR');
+    document.getElementById('heroBankExplain').innerHTML = state.xray ? t('heroBankExplainOn') : t('heroBankExplainOff');
+    document.getElementById('heroXlnExplain').innerHTML = t('heroXlnExplain');
+    document.getElementById('heroBankStripL').textContent = t('heroBankStripL');
+    document.getElementById('heroBankStripR').textContent = t('heroBankStripR');
+
+    const heroBarEl = document.getElementById('heroXlnBar');
+    renderClosedValueBar(heroBarEl, {
+      coll: 24500,
+      risk: 500,
+      owe: 0,
+      room: 2000,
+      height: 18,
+      maxUsdForScale: 26500
+    });
+  }
+
+  /* ── SIMULATOR 1 ENGINE ── */
+  function renderSim1() {
+    const ru = state.lang === 'ru';
+    const dep = state.s1Deposit;
+    const poolPct = state.s1PoolPct;
+    const runPct = state.s1RunPct;
+    const shock = state.s1Shock;
+
+    // Statutory cap benchmark based on selected regime (АСВ ≈ $15k / 1.4M RUB vs FDIC $250k)
+    const isAsv = state.s1Regime === 'asv';
+    const statutoryCap = isAsv ? 15000 : 250000;
+    const regimeName = isAsv ? (ru ? 'АСВ (1.4 млн ₽ ≈ $15k)' : 'DIA / АСВ (~$15k cap)') : 'FDIC ($250k)';
+    const insuredPart = Math.min(dep, statutoryCap);
+    const uninsuredPart = Math.max(0, dep - statutoryCap);
+
+    document.querySelectorAll('.regime-btn').forEach(b => {
+      b.setAttribute('aria-pressed', String(b.getAttribute('data-regime') === state.s1Regime));
+    });
+    document.getElementById('s1Pool').value = String(poolPct);
+    document.getElementById('s1DepVal').textContent = fmtUsd(dep);
+    document.getElementById('s1PoolVal').textContent = poolPct.toFixed(2) + '%';
+    document.getElementById('s1RunVal').textContent = runPct.toFixed(1) + '%';
+
+    document.getElementById('s1DepHint').textContent = uninsuredPart > 0
+      ? (ru
+          ? `Режим ${regimeName}: ${fmtUsd(uninsuredPart)} уже сверх лимита и не застраховано вообще!`
+          : `Regime ${regimeName}: ${fmtUsd(uninsuredPart)} exceeds the statutory cap and has zero coverage!`)
+      : (ru
+          ? `В пределах лимита ${regimeName}, но зависит от достаточности фонда и честности SQL-реестра.`
+          : `Within the ${regimeName} cap — yet still depends on fund solvency & honest bank books.`);
+
+    document.getElementById('s1RunHint').textContent = runPct === 0
+      ? (ru ? '0% — пока вкладчики не требуют деньги одновременно, мираж держится.' : '0% — as long as nobody runs together, the illusion holds.')
+      : (runPct > poolPct
+          ? (ru ? `Шок (${runPct.toFixed(1)}%) превышает резерв фонда (${poolPct.toFixed(2)}%) в ${(runPct / poolPct).toFixed(1)}×!` : `Shock (${runPct.toFixed(1)}%) exceeds the ${poolPct.toFixed(2)}% fund by ${(runPct / poolPct).toFixed(1)}×!`)
+          : (ru ? `Фонд теряет ${(runPct / poolPct * 100).toFixed(0)}% своего резерва.` : `Fund loses ${(runPct / poolPct * 100).toFixed(0)}% of its buffer.`));
+
+    // Shock button highlight
+    document.querySelectorAll('[data-shock]').forEach(b => {
+      b.classList.toggle('active-shock', b.getAttribute('data-shock') === shock && shock !== 'calm');
+      if (b.getAttribute('data-shock') === 'calm') {
+        b.classList.toggle('primary', shock === 'calm');
+      }
+    });
+
+    // Pool fill & depletion math
+    const remainingPool = Math.max(0, poolPct - runPct);
+    const poolExhausted = runPct > poolPct;
+    const poolFill = document.getElementById('s1PoolFill');
+    const runWave = document.getElementById('s1RunWave');
+    poolFill.style.width = Math.max(0.6, remainingPool) + '%';
+    poolFill.classList.toggle('depleted', poolExhausted || remainingPool < poolPct * 0.25);
+    runWave.style.width = Math.min(100, runPct * 3.5) + '%'; // visual wave width on right
+
+    document.getElementById('s1TankPct').textContent = `${remainingPool.toFixed(2)}% / 100%`;
+    document.getElementById('s1PoolRemain').textContent = poolExhausted
+      ? (ru ? 'ФОНД ПУСТ (дефицит ' + (runPct - poolPct).toFixed(2) + '%)' : 'FUND DEPLETED (−' + (runPct - poolPct).toFixed(2) + '%)')
+      : (ru ? 'Остаток буфера: ' + remainingPool.toFixed(2) + '%' : 'Remaining buffer: ' + remainingPool.toFixed(2) + '%');
+
+    // Moral Hazard box visibility
+    document.getElementById('s1MhBox').classList.toggle('show', shock === 'moral');
+
+    // Compute Bank outcome vs XLN outcome
+    let bankAvail = dep;
+    let bankStuck = 0;
+    let bankStatusTxt = ru ? 'НОРМА (ИЛЛЮЗИЯ)' : 'CALM (ILLUSION)';
+    let bankStatusCls = 'ok';
+    let bankAvailSub = '';
+    let bankStuckSub = '';
+    let tankNote = '';
+
+    const xlnUnsecCap = Math.min(dep, 500);
+    const xlnColl = Math.max(0, dep - xlnUnsecCap);
+
+    if (shock === 'offbook') {
+      bankAvail = 0;
+      bankStuck = dep;
+      bankStatusTxt = ru ? 'ТЕТРАДОЧНЫЙ ВКЛАД' : 'OFF-BOOK FRAUD';
+      bankStatusCls = 'fail';
+      tankNote = ru ? 'Даже при полном фонде АСВ выплата = $0, если вас нет в официальном реестре.' : 'Even with a full insurance fund, automated payout is $0 if your row was omitted.';
+      bankAvailSub = ru ? 'Реестр АСВ: запись не найдена (NOT_FOUND)' : 'Insurer registry: depositor NOT_FOUND';
+      bankStuckSub = ru ? 'Судебная очередь 18–36 мес. с бумажной квитанцией' : '18–36 mo. litigation queue with paper receipts';
+    } else if (poolExhausted || shock === 'run') {
+      if (poolExhausted) {
+        // Fund cannot cover systemic run without bailout / freeze
+        const coverRatio = poolPct / Math.max(runPct, 0.01);
+        bankAvail = Math.round(insuredPart * Math.min(1, coverRatio));
+        bankStuck = dep - bankAvail;
+        bankStatusTxt = ru ? 'ФОНД ИСЧЕРПАН' : 'FUND EXHAUSTED';
+        bankStatusCls = 'fail';
+        tankNote = ru ? 'Резерв пробит! Остаётся лишь экстренная эмиссия ЦБ или заморозка счетов.' : 'Reserve breached! Only emergency central-bank money printing or withdrawal freezes remain.';
+        bankAvailSub = ru ? `Покрытие из фонда без эмиссии (~${(coverRatio * 100).toFixed(0)}% лимита)` : `Direct fund coverage without bailout (~${(coverRatio * 100).toFixed(0)}% of cap)`;
+        bankStuckSub = uninsuredPart > 0
+          ? (ru ? `Включая ${fmtUsd(uninsuredPart)} сверх лимита ${regimeName}` : `Includes ${fmtUsd(uninsuredPart)} above ${regimeName} cap`)
+          : (ru ? 'Заморожено до кредитной линии ЦБ / санации' : 'Frozen pending bailout / receivership');
+      } else {
+        bankAvail = insuredPart;
+        bankStuck = uninsuredPart;
+        bankStatusTxt = uninsuredPart > 0 ? (ru ? 'ЧАСТИЧНЫЙ УБЫТОК' : 'CAP BREACHED') : (ru ? 'БУФЕР ТАЕТ' : 'BUFFER DRAINING');
+        bankStatusCls = uninsuredPart > 0 ? 'fail' : 'warn';
+        tankNote = ru ? 'Фонд ещё не пуст, но запас прочности критически мал.' : 'Buffer not yet empty, but systemic headroom is razor-thin.';
+        bankAvailSub = ru ? 'Через процедуру выплат (7–14 дней ожидания)' : 'Via receivership payout queue (days to weeks)';
+        bankStuckSub = uninsuredPart > 0
+          ? (ru ? `Сверх лимита ${regimeName} — конкурсная масса` : `Above ${regimeName} cap — unsecured bankruptcy claim`)
+          : (ru ? 'Пока покрывается, пока шок меньше резерва' : 'Covered only while systemic shock stays below reserve');
+      }
+    } else if (shock === 'moral') {
+      bankAvail = Math.round(insuredPart * 0.75);
+      bankStuck = dep - bankAvail;
+      bankStatusTxt = ru ? 'КРАХ РИСК-БАНКА' : 'RECKLESS COLLAPSE';
+      bankStatusCls = 'fail';
+      tankNote = ru ? 'Наклейка скрыла токсичный баланс: осторожные банки оплачивают крах агрессивного.' : 'Identical badge hid toxic duration/credit bets; prudent banks get billed for the blowup.';
+      bankAvailSub = ru ? 'Временная администрация / задержка доступа' : 'Bridge bank / receivership delay';
+      bankStuckSub = ru ? 'Убыток распределяется на рынок и клиентов сверх лимита' : 'Losses socialized onto assessments & uninsured cash';
+    } else {
+      // Calm market
+      bankAvail = dep;
+      bankStuck = 0;
+      tankNote = ru ? `Тонкая зелёная полоска слева (${poolPct.toFixed(2)}%) — это ВЕСЬ реальный резерв на 100% вкладов.` : `That tiny green sliver on the left (${poolPct.toFixed(2)}%) is the ENTIRE real buffer for 100% of deposits.`;
+      bankAvailSub = ru ? 'Доступно только пока банк открыт и нет набега' : 'Accessible only while bank stays open & liquid';
+      bankStuckSub = uninsuredPart > 0
+        ? (ru ? `Внимание: ${fmtUsd(uninsuredPart)} уже сейчас выше лимита ${regimeName}` : `Warning: ${fmtUsd(uninsuredPart)} is already above ${regimeName} cap`)
+        : (ru ? '0$ выделенного залога; 100% — строка в частной SQL-базе' : '$0 dedicated collateral; 100% private SQL row');
+    }
+
+    const s1BS = document.getElementById('s1BankStatus');
+    s1BS.textContent = bankStatusTxt;
+    s1BS.className = 'status-pill ' + bankStatusCls;
+    document.getElementById('s1TankNote').textContent = tankNote;
+    document.getElementById('s1BankAvail').textContent = fmtUsd(bankAvail);
+    document.getElementById('s1BankAvailSub').textContent = bankAvailSub;
+    document.getElementById('s1BankStuck').textContent = fmtUsd(bankStuck);
+    document.getElementById('s1BankStuckSub').textContent = bankStuckSub;
+    document.getElementById('s1BankOut1').className = 'outcome-card' + (bankAvail === 0 ? ' bad' : '');
+    document.getElementById('s1BankOut2').className = 'outcome-card' + (bankStuck > 0 ? ' bad' : '');
+
+    // Render Bank SQL table rows
+    const isOffbook = shock === 'offbook';
+    document.getElementById('s1SqlState').textContent = isOffbook ? 'TAMPERED / OFF-BOOK' : (shock === 'calm' ? 'UNBOUNDED SQL' : 'FROZEN BY OPERATOR');
+    document.getElementById('s1SqlRows').innerHTML = `
+      <div class="lrow ${isOffbook ? 'deleted' : ''}">
+        <span>SELECT balance FROM deposits WHERE user='YOU'</span>
+        <span class="lrow-tag ${isOffbook ? 'bad' : 'warn'}">${isOffbook ? 'REMOVED FROM REGISTRY' : fmtUsd(dep)}</span>
+      </div>
+      <div class="lrow">
+        <span>${isOffbook ? 'shadow_notebook.xlsx (off-book)' : 'asv_fdic_export_registry'}</span>
+        <span class="lrow-tag ${isOffbook ? 'bad' : (bankStuck > 0 ? 'bad' : 'warn')}">${isOffbook ? (ru ? 'НЕТ В АСВ' : 'OMITTED') : (bankStuck > 0 ? (ru ? 'ЗАМОРОЖЕНО' : 'FROZEN') : 'SQL-ONLY')}</span>
+      </div>
+    `;
+
+    // Render XLN side (completely resilient to bank run, moral hazard, AND off-book attempt!)
+    const collPct = (xlnColl / dep) * 100;
+    document.getElementById('s1XlnPct').textContent = ru ? `${collPct.toFixed(1)}% в личном залоге` : `${collPct.toFixed(1)}% dedicated collateral`;
+    document.getElementById('s1XlnBarNote').textContent = shock === 'moral'
+      ? (ru ? 'Риск виден сразу: агрессивный Хаб без залога просто не получает ваш лимит.' : 'Risk priced upfront: a reckless Hub without collateral never gets your credit.')
+      : (ru ? 'Залог принадлежит только вашему Account — чужой набег его не касается.' : 'Collateral is ring-fenced to your Account — other depositors’ runs cannot touch it.');
+    document.getElementById('s1XlnCapNote').textContent = `C = ${fmtUsd(xlnColl)} · U ≤ ${fmtUsd(xlnUnsecCap)}`;
+
+    renderClosedValueBar(document.getElementById('s1XlnBar'), {
+      coll: xlnColl,
+      risk: xlnUnsecCap,
+      owe: 0,
+      room: 0,
+      height: 22,
+      maxUsdForScale: dep
+    });
+
+    const xlnSt = document.getElementById('s1XlnStatus');
+    xlnSt.textContent = shock === 'offbook'
+      ? (ru ? 'ПОДЛОГ НЕВОЗМОЖЕН' : 'FRAUD IMPOSSIBLE')
+      : (shock === 'run' || poolExhausted ? (ru ? 'ЗАЛОГ НЕ ЗАТРОНУТ' : 'RUN-IMMUNE [0, C]') : (ru ? 'ДОКАЗАНО НА J' : 'PROVEN ON J'));
+    xlnSt.className = 'status-pill ok';
+
+    document.getElementById('s1XlnRows').innerHTML = `
+      <div class="lrow verified">
+        <span>ProofBody { Δ: ${fmtUsd(dep)}, nonce: #418 }</span>
+        <span class="lrow-tag good">HANKO L+R ✓</span>
+      </div>
+      <div class="lrow verified">
+        <span>Depository.collateral[L, R] = ${fmtUsd(xlnColl)}</span>
+        <span class="lrow-tag good">${shock === 'offbook' ? (ru ? 'ХАБ НЕ МОЖЕТ СТЕРЕТЬ' : 'HUB CANNOT ERASE') : (ru ? 'ВЫХОД 1:1' : '1:1 EXIT')}</span>
+      </div>
+    `;
+
+    document.getElementById('s1XlnSafeVal').textContent = fmtUsd(xlnColl);
+    document.getElementById('s1XlnSafeSub').textContent = ru
+      ? 'Выводится напрямую из Depository через Court без разрешения Хаба'
+      : 'Exitable directly from Depository via Court with zero Hub permission';
+    document.getElementById('s1XlnRiskVal').textContent = fmtUsd(xlnUnsecCap);
+    document.getElementById('s1XlnRiskSub').textContent = ru
+      ? 'Ограничено вашим порогом авто-обеспечения ($500) + FIFO-долг _debts'
+      : 'Strictly capped by your $500 auto-collateral policy + on-chain FIFO _debts';
+  }
+
+  /* ── SIMULATOR 2 ENGINE (Exact RCPAN deriveDelta math) ── */
+  function s2Derived() {
+    const C = state.s2C;
+    const delta = state.s2Ondelta + state.s2Offdelta;
+    const LR = state.s2LR;
+    const LL = state.s2LL;
+
+    // Exact RCPAN decomposition from Left's perspective (core/account/utils.ts deriveDelta):
+    // delta in [-LL, C + LR]
+    const coll = Math.max(0, Math.min(delta, C));          // outCollateral (secured for Left)
+    const risk = Math.max(0, delta - C);                   // outPeerCredit (unsecured Hub owes Left)
+    const owe = Math.max(0, -delta);                       // inOwnCredit (Left owes Hub)
+    const theirs = Math.max(0, C - Math.max(0, delta));    // inCollateral (Hub's share of C)
+    const roomOut = Math.max(0, LL - owe);                 // unused Left borrow room
+    const roomIn = Math.max(0, LR - risk);                 // unused Hub borrow room (what Left can still receive)
+    const canSend = delta + LL;                            // total outbound capacity
+    const canReceive = (C + LR) - delta;                   // total inbound capacity
+
+    return { C, delta, LR, LL, coll, risk, owe, theirs, roomOut, roomIn, canSend, canReceive };
+  }
+
+  function pushLog(kind, msg) {
+    const ts = new Date().toTimeString().slice(0, 8);
+    state.s2Log.unshift({ ts, kind, msg });
+    if (state.s2Log.length > 24) state.s2Log.pop();
+  }
+
+  function scheduleAutoCollateralIfNeeded() {
+    if (state.s2Disputed) return;
+    const d = s2Derived();
+    if (state.s2Auto && d.risk >= state.s2Soft && state.s2PendingR2C === 0) {
+      const amount = d.risk;
+      state.s2PendingR2C = amount;
+      state.s2Nonce += 1;
+      pushLog('risk', `request_collateral(${fmtUsd(amount)}) → Unsecured ≥ ${fmtUsd(state.s2Soft)} softLimit`);
+      renderSim2();
+      clearTimeout(autoTimer);
+      autoTimer = setTimeout(() => {
+        if (state.s2Disputed || state.s2PendingR2C <= 0) return;
+        // Hub executes right-side R2C: C increases by amount, ondelta unchanged, delta unchanged!
+        const swept = state.s2PendingR2C;
+        state.s2C += swept;
+        state.s2PendingR2C = 0;
+        pushLog('ok', `Depository.processBatch(R→C +${fmtUsd(swept)}) → Collateralized now ${fmtUsd(s2Derived().coll)}`);
+        renderSim2();
+      }, 1450);
+    }
+  }
+
+  function renderSim2() {
+    const ru = state.lang === 'ru';
+    const d = s2Derived();
+
+    document.getElementById('sim2Main').classList.toggle('disputed', state.s2Disputed);
+    document.getElementById('s2AcctMeta').textContent = state.s2Disputed
+      ? `Depository #1 · DISPUTED · nonce #${state.s2Nonce} · ${ru ? 'Ханко L+R зафиксирован' : 'Hanko L+R locked'}`
+      : `Depository #1 · nonce #${state.s2Nonce} · ondelta ${fmtUsd(state.s2Ondelta)} + offdelta ${fmtUsd(state.s2Offdelta)}`;
+    document.getElementById('s2NetVal').textContent = fmtUsd(d.delta) + '.00';
+
+    // Live Sweep / Dispute Status Banner
+    const sweepBanner = document.getElementById('s2SweepBanner');
+    const sweepText = document.getElementById('s2SweepText');
+    const sweepRight = document.getElementById('s2SweepRight');
+    if (state.s2Disputed) {
+      sweepBanner.className = 'live-sweep-banner disputed';
+      sweepText.innerHTML = `<span class="pulse-dot"></span>` + (ru
+        ? 'Спор открыт в Court · Односторонний выход без участия Хаба'
+        : 'Dispute live in Court · Unilateral exit without Hub consent');
+      sweepRight.textContent = 'FROZEN · J-EXIT';
+    } else if (state.s2PendingR2C > 0) {
+      sweepBanner.className = 'live-sweep-banner sweeping';
+      sweepText.innerHTML = `<span class="pulse-dot"></span>` + (ru
+        ? `Авто-обеспечение: request_collateral(${fmtUsd(state.s2PendingR2C)}) → ждём батч Depository R→C…`
+        : `Auto-Collateral: request_collateral(${fmtUsd(state.s2PendingR2C)}) → awaiting Depository R→C batch…`);
+      sweepRight.textContent = 'R→C PENDING';
+    } else {
+      sweepBanner.className = 'live-sweep-banner';
+      sweepText.innerHTML = `<span class="pulse-dot"></span>` + (d.risk > 0
+        ? (ru
+            ? `Unsecured ${fmtUsd(d.risk)} подписан Hanko (L+R) · до порога авто-свипа ${fmtUsd(Math.max(0, state.s2Soft - d.risk))}`
+            : `Unsecured ${fmtUsd(d.risk)} co-signed via Hanko (L+R) · ${fmtUsd(Math.max(0, state.s2Soft - d.risk))} until auto-sweep`)
+        : (ru
+            ? 'Все активы в 2-of-2 залоге Depository · 0$ риска контрагента'
+            : '100% locked in 2-of-2 Depository collateral · $0 counterparty risk'));
+      sweepRight.textContent = state.s2Auto ? `AUTO R→C ≥ ${fmtUsd(state.s2Soft)}` : 'AUTO R→C: OFF';
+    }
+
+    // 1. Closed Proportional Value Bar
+    const barRes = renderClosedValueBar(document.getElementById('s2ClosedBar'), {
+      coll: d.coll,
+      risk: d.risk,
+      owe: d.owe,
+      room: state.s2Disputed ? 0 : d.roomIn,
+      pendingR2C: state.s2PendingR2C,
+      height: 20,
+      maxUsdForScale: Math.max(4500, d.coll + d.risk + d.owe + 500)
+    });
+    document.getElementById('s2ScaleBracket').style.width = barRes.longStepPx.toFixed(0) + 'px';
+    document.getElementById('s2ScaleText').textContent = fmtUsd(barRes.longStep);
+
+    // 2. Opened Bilateral LineBar (-LL .. 0 .. C .. C + LR), preserving existing exposure if L_R/L_L is lowered
+    const low = Math.min(-d.LL, d.delta);
+    const high = Math.max(d.C + d.LR, d.delta);
+    const span = Math.max(1, high - low);
+    const pct = v => Math.max(0, Math.min(100, ((v - low) / span) * 100));
+
+    const segs = [];
+    // [-LL, min(0, delta)] = roomOut (unused own credit)
+    if (d.roomOut > 0) segs.push({ cls: 'room-l', a: low, b: low + d.roomOut });
+    // [min(0, delta), 0] = owe (Left owes Hub)
+    if (d.owe > 0) segs.push({ cls: 'owe', a: -d.owe, b: 0 });
+    // [0, coll] = coll (Left's secured collateral)
+    if (d.coll > 0) segs.push({ cls: 'coll', a: 0, b: d.coll });
+    // [coll, C] = theirs (Hub's share of collateral)
+    if (d.theirs > 0) segs.push({ cls: 'theirs', a: d.coll, b: d.C });
+    // [C, C + risk] = risk (Unsecured Hub debt)
+    if (d.risk > 0) segs.push({ cls: 'risk', a: d.C, b: d.C + d.risk });
+    // [C + risk, high] = roomIn (unused Hub credit headroom)
+    if (d.roomIn > 0) segs.push({ cls: 'room-r', a: d.C + d.risk, b: high });
+
+    document.getElementById('s2LineInner').innerHTML = segs.map(s => {
+      const l = pct(s.a);
+      const w = Math.max(0, pct(s.b) - l);
+      return `<div class="lb-seg ${s.cls}" style="left:${l.toFixed(2)}%; width:${w.toFixed(2)}%;"></div>`;
+    }).join('');
+
+    document.getElementById('s2ZeroTick').style.left = pct(0).toFixed(2) + '%';
+    document.getElementById('s2CTick').style.left = pct(d.C).toFixed(2) + '%';
+    document.getElementById('s2DeltaMark').style.left = pct(d.delta).toFixed(2) + '%';
+
+    const softX = d.C + state.s2Soft;
+    const softTick = document.getElementById('s2SoftTick');
+    if (state.s2Auto && softX <= high) {
+      softTick.style.opacity = '1';
+      softTick.style.left = pct(softX).toFixed(2) + '%';
+    } else {
+      softTick.style.opacity = '0';
+    }
+
+    document.getElementById('s2FormulaText').textContent =
+      `${fmtUsd(low)} ≤ Δ(${fmtUsd(d.delta)}) ≤ C(${fmtUsd(d.C)}) + L_R(${fmtUsd(d.LR)})`;
+
+    const zeroP = pct(0);
+    const cP = pct(d.C);
+    document.getElementById('s2LineLabels').innerHTML = `
+      <span class="lbl-left">−L_L (${fmtUsd(low)})</span>
+      ${zeroP > 14 && zeroP < 86 ? `<span style="left:${zeroP.toFixed(1)}%;">0</span>` : ''}
+      ${Math.abs(cP - zeroP) > 14 && cP < 84 ? `<span style="left:${cP.toFixed(1)}%; color:var(--coll); font-weight:700;">C=${fmtUsd(d.C)}</span>` : ''}
+      <span class="lbl-right">C+L_R (${fmtUsd(high)})</span>
+    `;
+
+    // 3. Stats & Slider labels
+    document.getElementById('s2StatColl').textContent = fmtUsd(d.coll);
+    document.getElementById('s2StatRisk').textContent = fmtUsd(d.risk) + (state.s2PendingR2C > 0 ? ' ↻' : '');
+    document.getElementById('s2StatOwe').textContent = fmtUsd(d.owe);
+    document.getElementById('s2StatIn').textContent = state.s2Disputed ? '$0' : fmtUsd(d.canReceive);
+
+    document.getElementById('s2SoftVal').textContent = fmtUsd(state.s2Soft);
+    document.getElementById('s2LrVal').textContent = fmtUsd(state.s2LR);
+    document.getElementById('s2LlVal').textContent = fmtUsd(state.s2LL);
+    document.getElementById('s2HubResVal').textContent = fmtUsd(state.s2HubReserve);
+
+    // Disable normal payment buttons when disputed
+    ['actPayInSmall', 'actPayInBig', 'actPayOut', 'actRebalance'].forEach(id => {
+      document.getElementById(id).disabled = state.s2Disputed;
+      document.getElementById(id).style.opacity = state.s2Disputed ? '0.45' : '1';
+    });
+    const failBtn = document.getElementById('actFailHub');
+    failBtn.textContent = state.s2Disputed ? t('actResetS2') : t('actFailHub');
+
+    // 4. Dispute Exit Panel (exact Depository._applyAccountDelta + _settleShortfall trichotomy)
+    const dBox = document.getElementById('s2DisputeBox');
+    dBox.classList.toggle('show', state.s2Disputed);
+    if (state.s2Disputed) {
+      document.getElementById('s2DispTitle').textContent = ru
+        ? 'ХАБ ОФФЛАЙН / БАНКРОТ — ЗАПУЩЕН ОДНОСТОРОННИЙ ВЫХОД НА ЮРИСДИКЦИИ'
+        : 'HUB OFFLINE / INSOLVENT — UNILATERAL JURISDICTION EXIT EXECUTED';
+
+      const sweptFromHubReserve = Math.min(d.risk, state.s2HubReserve);
+      const fifoDebt = Math.max(0, d.risk - sweptFromHubReserve);
+      const totalImmediate = d.coll + sweptFromHubReserve;
+
+      const steps = [
+        {
+          cls: '',
+          n: '1',
+          html: ru
+            ? `<strong>t = S · Подача ProofBody (nonce #${state.s2Nonce}):</strong> ваш Runtime отправляет последний двусторонне подписанный <b>Hanko</b> напрямую в <b>Court</b>. Разрешение Хаба не требуется.`
+            : `<strong>t = S · ProofBody submitted (nonce #${state.s2Nonce}):</strong> your Runtime submits the latest co-signed <b>Hanko</b> straight to <b>Court</b>. Zero Hub permission required.`
+        },
+        ...(state.s2CheatRejected ? [{
+          cls: 'block',
+          n: '✕',
+          html: ru
+            ? `<strong>Попытка отката отклонена на Юрисдикции:</strong> Хаб попытался подать старое состояние (nonce #${Math.max(1, state.s2Nonce - 3)}). <b>Court</b> отверг транзакцию по инварианту <code>newNonce &gt; prevNonce</code>.`
+            : `<strong>Stale rollback rejected on-chain:</strong> Hub submitted stale state (nonce #${Math.max(1, state.s2Nonce - 3)}). <b>Court</b> reverted deterministically via <code>newNonce &gt; prevNonce</code>.`
+        }] : []),
+        {
+          cls: '',
+          n: '2',
+          html: d.owe > 0
+            ? (ru
+                ? `<strong>t ≥ T (24 ч) · Трихотомия (Δ ≤ 0):</strong> <b>Depository</b> переводит залог C (${fmtUsd(d.C)}) в резерв Хаба, так как вы являетесь должником на момент спора.`
+                : `<strong>t ≥ T (24 h) · Trichotomy (Δ ≤ 0):</strong> <b>Depository</b> releases locked collateral C (${fmtUsd(d.C)}) to the Hub because your net signed position is negative.`)
+            : (ru
+                ? `<strong>t ≥ T (24 ч) · Выплата залога [0, C]:</strong> <b>Depository</b> переводит <b style="color:var(--coll);">${fmtUsd(d.coll)}</b> (100% Collateralized) напрямую на ваш личный Reserve.`
+                : `<strong>t ≥ T (24 h) · Collateral [0, C] payout:</strong> <b>Depository</b> releases <b style="color:var(--coll);">${fmtUsd(d.coll)}</b> (100% of Collateralized) directly to your Reserve.`)
+        },
+        {
+          cls: d.risk > 0 ? 'warn' : '',
+          n: '3',
+          html: d.owe > 0
+            ? (ru
+                ? `<strong>Ваш долг (Owed):</strong> вы должны Хабу <b>${fmtUsd(d.owe)}</b>; залог уходит Хабу, а остаток списывается с вашего резерва или фиксируется в <code>_debts</code>.`
+                : `<strong>Your debt (Owed):</strong> you owed Hub <b>${fmtUsd(d.owe)}</b>; collateral settles to Hub and any remainder sweeps from your Reserve or enters <code>_debts</code>.`)
+            : (d.risk === 0
+                ? (ru
+                    ? `<strong>Необеспеченная часть = $0:</strong> потери ровно <b>$0</b>. Все <b>${fmtUsd(d.coll)}</b> вышли 1:1 без единой очереди.`
+                    : `<strong>Unsecured exposure = $0:</strong> exact loss is <b>$0</b>. All <b>${fmtUsd(d.coll)}</b> exited 1:1 with zero queues.`)
+                : (ru
+                    ? `<strong>Необеспеченная часть (${fmtUsd(d.risk)}):</strong> списано со свободного резерва Хаба <b>${fmtUsd(sweptFromHubReserve)}</b>; остаток <b style="color:var(--risk);">${fmtUsd(fifoDebt)}</b> записан в ончейн FIFO-очередь <code>_debts</code>. Итого сразу получено: <b style="color:var(--coll);">${fmtUsd(totalImmediate)}</b>. Ваш максимальный риск был жёстко ограничен вашим ползунком!`
+                    : `<strong>Unsecured shortfall (${fmtUsd(d.risk)}):</strong> swept <b>${fmtUsd(sweptFromHubReserve)}</b> from Hub’s free Reserve; remainder <b style="color:var(--risk);">${fmtUsd(fifoDebt)}</b> entered on-chain FIFO <code>_debts</code>. Immediate payout: <b style="color:var(--coll);">${fmtUsd(totalImmediate)}</b>. Worst-case exposure was strictly bounded by your own slider!`))
+        }
+      ];
+
+      document.getElementById('s2DispSteps').innerHTML = steps.map(s => `
+        <div class="dstep ${s.cls}">
+          <span class="dstep-num">${s.n}</span>
+          <div>${s.html}</div>
+        </div>
+      `).join('');
+    }
+
+    // 5. Log output
+    document.getElementById('s2LogBody').innerHTML = state.s2Log.map(row => `
+      <div class="flog-line">
+        <span class="t-dim">[${row.ts}]</span>
+        <span class="${row.kind === 'ok' ? 't-ok' : row.kind === 'risk' ? 't-risk' : row.kind === 'dispute' ? 't-dispute' : ''}">${row.msg}</span>
+      </div>
+    `).join('');
+  }
+
+  /* ═══════════════════════════════════════════════════════════════
+     4. INTERACTION HANDLERS
+     ═══════════════════════════════════════════════════════════════ */
+  // Audience switcher
+  document.querySelectorAll('.aud-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.aud = btn.getAttribute('data-aud');
+      document.querySelectorAll('.aud-btn').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+      // For CFO lens, gently nudge S1 deposit above $250k if still at default so they immediately feel the corporate cap!
+      if (state.aud === 'cfo' && state.s1Deposit === 120000) {
+        state.s1Deposit = 350000;
+        document.getElementById('s1Dep').value = '350000';
+      }
+      renderTextAndAudience();
+      renderSim1();
+      renderSim2();
+    });
+  });
+
+  // Language switcher
+  document.querySelectorAll('.lang-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.lang = btn.getAttribute('data-lang');
+      document.querySelectorAll('.lang-btn').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+      if (!state.s1RegimeManual) {
+        state.s1Regime = state.lang === 'ru' ? 'asv' : 'fdic';
+        state.s1PoolPct = state.s1Regime === 'asv' ? 1.0 : 1.35;
+      }
+      renderTextAndAudience();
+      renderSim1();
+      renderSim2();
+    });
+  });
+
+  // Insurance regime switcher (АСВ vs FDIC)
+  document.querySelectorAll('.regime-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.s1Regime = btn.getAttribute('data-regime');
+      state.s1RegimeManual = true;
+      state.s1PoolPct = state.s1Regime === 'asv' ? 1.0 : 1.35;
+      renderSim1();
+    });
+  });
+
+  // Hero X-Ray toggle
+  document.getElementById('xrayBtn').addEventListener('click', () => {
+    state.xray = !state.xray;
+    renderHeroXray();
+  });
+
+  // Simulator 1 sliders & shock presets
+  document.getElementById('s1Dep').addEventListener('input', e => {
+    state.s1Deposit = Number(e.target.value);
+    renderSim1();
+  });
+  document.getElementById('s1Pool').addEventListener('input', e => {
+    state.s1PoolPct = Number(e.target.value);
+    renderSim1();
+  });
+  document.getElementById('s1Run').addEventListener('input', e => {
+    state.s1RunPct = Number(e.target.value);
+    if (state.s1RunPct > 0 && state.s1Shock === 'calm') state.s1Shock = 'run';
+    if (state.s1RunPct === 0 && state.s1Shock === 'run') state.s1Shock = 'calm';
+    renderSim1();
+  });
+
+  function animateRunTo(targetPct) {
+    cancelAnimationFrame(runAnimFrame);
+    const startPct = state.s1RunPct;
+    const t0 = performance.now();
+    const dur = 680;
+    function step(now) {
+      const p = Math.min(1, (now - t0) / dur);
+      const eased = 1 - Math.pow(1 - p, 3);
+      state.s1RunPct = Number((startPct + (targetPct - startPct) * eased).toFixed(1));
+      document.getElementById('s1Run').value = String(state.s1RunPct);
+      renderSim1();
+      if (p < 1) runAnimFrame = requestAnimationFrame(step);
+    }
+    runAnimFrame = requestAnimationFrame(step);
+  }
+
+  document.querySelectorAll('[data-shock]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const sh = btn.getAttribute('data-shock');
+      state.s1Shock = sh;
+      if (sh === 'calm') animateRunTo(0);
+      if (sh === 'run') {
+        state.s1RunPct = 0;
+        animateRunTo(8.0);
+      }
+      if (sh === 'moral') animateRunTo(3.5);
+      if (sh === 'offbook') animateRunTo(0.5);
+      renderSim1();
+    });
+  });
+
+  // Simulator 2 controls
+  function applyPayment(deltaShift) {
+    if (state.s2Disputed) return;
+    const d = s2Derived();
+    const nextDelta = d.delta + deltaShift;
+    const low = -d.LL;
+    const high = d.C + d.LR;
+    if (nextDelta > high) {
+      pushLog('dispute', `REJECT: exceeds C + L_R (${fmtUsd(high)}). Raise L_R or sweep R→C.`);
+      renderSim2();
+      return;
+    }
+    if (nextDelta < low) {
+      pushLog('dispute', `REJECT: exceeds −L_L (${fmtUsd(low)}). Insufficient outbound capacity.`);
+      renderSim2();
+      return;
+    }
+    state.s2Offdelta += deltaShift;
+    state.s2Nonce += 1;
+    pushLog(deltaShift > 0 ? 'risk' : 'ok',
+      `ack_frame(nonce #${state.s2Nonce}) · offdelta ${deltaShift > 0 ? '+' : ''}${fmtUsd(deltaShift)} · Hanko L+R ✓`);
+    renderSim2();
+    scheduleAutoCollateralIfNeeded();
+  }
+
+  document.getElementById('actPayInSmall').addEventListener('click', () => applyPayment(300));
+  document.getElementById('actPayInBig').addEventListener('click', () => applyPayment(900));
+  document.getElementById('actPayOut').addEventListener('click', () => applyPayment(-600));
+
+  document.getElementById('actRebalance').addEventListener('click', () => {
+    if (state.s2Disputed) return;
+    const d = s2Derived();
+    if (d.risk <= 0) {
+      pushLog('ok', 'Unsecured = $0 · nothing to rebalance.');
+      renderSim2();
+      return;
+    }
+    clearTimeout(autoTimer);
+    const swept = d.risk;
+    state.s2PendingR2C = 0;
+    state.s2C += swept;
+    state.s2Nonce += 1;
+    pushLog('ok', `Manual Depository.processBatch(R→C +${fmtUsd(swept)}) → 100% Collateralized`);
+    renderSim2();
+  });
+
+  function resetSim2() {
+    clearTimeout(autoTimer);
+    state.s2C = 2000;
+    state.s2Ondelta = 2000;
+    state.s2Offdelta = 0;
+    state.s2Nonce = 12;
+    state.s2PendingR2C = 0;
+    state.s2Disputed = false;
+    state.s2CheatRejected = false;
+    state.s2Log = [];
+    pushLog('ok', 'Account initialized · C=$2,000 locked in Depository · L_R=$2,500 · softLimit=$500');
+    renderSim2();
+  }
+
+  document.getElementById('actFailHub').addEventListener('click', () => {
+    if (state.s2Disputed) {
+      resetSim2();
+      return;
+    }
+    clearTimeout(autoTimer);
+    state.s2PendingR2C = 0;
+    state.s2Disputed = true;
+    state.s2CheatRejected = false;
+    const d = s2Derived();
+    pushLog('dispute', `HUB FAILURE · Court.startDispute(ProofBody nonce #${state.s2Nonce})`);
+    pushLog('ok', `Depository._applyAccountDelta → Collateral ${fmtUsd(d.coll)} released 1:1`);
+    renderSim2();
+  });
+
+  document.getElementById('actCheatAttempt').addEventListener('click', () => {
+    if (!state.s2Disputed) return;
+    state.s2CheatRejected = true;
+    pushLog('dispute', `REVERTED: Hub CounterDispute(nonce #${Math.max(1, state.s2Nonce - 3)}) < #${state.s2Nonce} (Lemma L2)`);
+    renderSim2();
+  });
+
+  document.getElementById('actResetSim2').addEventListener('click', resetSim2);
+
+  document.getElementById('s2AutoToggle').addEventListener('change', e => {
+    state.s2Auto = e.target.checked;
+    pushLog('ok', `Auto-collateral policy: ${state.s2Auto ? 'ON' : 'OFF'}`);
+    renderSim2();
+    scheduleAutoCollateralIfNeeded();
+  });
+  document.getElementById('s2Soft').addEventListener('input', e => {
+    state.s2Soft = Number(e.target.value);
+    renderSim2();
+    scheduleAutoCollateralIfNeeded();
+  });
+  document.getElementById('s2Lr').addEventListener('input', e => {
+    state.s2LR = Number(e.target.value);
+    renderSim2();
+  });
+  document.getElementById('s2Ll').addEventListener('input', e => {
+    state.s2LL = Number(e.target.value);
+    renderSim2();
+  });
+  document.getElementById('s2HubRes').addEventListener('input', e => {
+    state.s2HubReserve = Number(e.target.value);
+    renderSim2();
+  });
+
+  // Re-render proportional SVG rulers smoothly on viewport resize
+  let resizeTick = null;
+  window.addEventListener('resize', () => {
+    clearTimeout(resizeTick);
+    resizeTick = setTimeout(() => {
+      renderHeroXray();
+      renderSim1();
+      renderSim2();
+    }, 80);
+  });
+
+  // Initial boot
+  pushLog('ok', 'Account initialized · C=$2,000 locked in Depository · L_R=$2,500 · softLimit=$500');
+  renderTextAndAudience();
+  renderSim1();
+  renderSim2();
+})();
+</script>
+</body>
+</html>

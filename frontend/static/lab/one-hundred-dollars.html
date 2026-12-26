@@ -1,0 +1,658 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>XLN Lab — What stands behind $100?</title>
+  <style>
+    :root {
+      --paper: #ffffff;
+      --ink: #151517;
+      --ink-2: #545459;
+      --ink-3: #6b6b70;
+      --rule: #d9d9dc;
+      --coll: #0c5c3e;
+      --risk: #5b4bb7;
+      --loss: #b4233b;
+      --sans: "Inter", -apple-system, BlinkMacSystemFont, "Helvetica Neue", system-ui, sans-serif;
+      --t1: 160ms;
+      --t2: 320ms;
+      --ease: cubic-bezier(.2, 0, 0, 1);
+      --stage-w: 1280px;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      border-radius: 0;
+      box-shadow: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--paper);
+      color: var(--ink);
+      font-family: var(--sans);
+      font-weight: 400;
+      font-size: 16px;
+      line-height: 24px;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
+
+    .sheet {
+      width: min(100%, calc(var(--stage-w) + 64px));
+      margin: 0 auto;
+      padding: 0 32px 24px;
+    }
+
+    /* Header: y 0–48, plain text, no border */
+    .topbar {
+      height: 48px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 24px;
+      font-size: 13px;
+      line-height: 20px;
+    }
+
+    .brand-group {
+      display: flex;
+      align-items: center;
+      gap: 40px;
+    }
+
+    .brand {
+      font-weight: 500;
+      color: var(--ink);
+      text-decoration: none;
+    }
+
+    .plate-nav, .lang-nav {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .nav-btn {
+      appearance: none;
+      background: transparent;
+      border: 0;
+      padding: 0;
+      margin: 0;
+      font-family: var(--sans);
+      font-size: 13px;
+      line-height: 20px;
+      font-weight: 400;
+      color: var(--ink-3);
+      cursor: pointer;
+      transition: color var(--t1) var(--ease);
+    }
+
+    .nav-btn.active {
+      color: var(--ink);
+      font-weight: 500;
+    }
+
+    .nav-btn:focus-visible,
+    .inline-switch:focus-visible,
+    .handle-hit:focus-visible {
+      outline: 1.5px solid var(--ink);
+      outline-offset: 3px;
+    }
+
+    /* Title block: y 72–144 */
+    .intro {
+      margin-top: 24px;
+      margin-bottom: 24px;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 34px;
+      line-height: 40px;
+      font-weight: 500;
+      letter-spacing: -0.022em;
+      color: var(--ink);
+    }
+
+    .subtitle {
+      margin: 8px 0 0;
+      font-size: 16px;
+      line-height: 24px;
+      font-weight: 400;
+      color: var(--ink-2);
+    }
+
+    /* Stage: 1280 x 560 desktop, 928 tablet, 358 phone — zero SVG scaling */
+    .stage-wrap {
+      width: 100%;
+      position: relative;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: pan-y;
+    }
+
+    svg.plate-svg {
+      display: block;
+      width: 100%;
+      overflow: visible;
+      font-family: var(--sans);
+    }
+
+    .inline-switch {
+      appearance: none;
+      background: transparent;
+      border: 0;
+      border-bottom: 1px solid var(--rule);
+      padding: 0;
+      margin: 0;
+      font-family: var(--sans);
+      font-size: 16px;
+      line-height: 24px;
+      font-weight: 500;
+      color: var(--ink);
+      cursor: pointer;
+      transition: border-color var(--t1) var(--ease);
+    }
+
+    .inline-switch:hover {
+      border-bottom-color: var(--ink);
+    }
+
+    .numeral {
+      font-size: 55px;
+      line-height: 56px;
+      font-weight: 500;
+      letter-spacing: -0.03em;
+      font-variant-numeric: tabular-nums;
+      fill: var(--ink);
+      transition: fill var(--t1) var(--ease);
+    }
+
+    .numeral.is-loss {
+      fill: var(--loss);
+    }
+
+    .bar-copy {
+      font-size: 16px;
+      line-height: 24px;
+      font-weight: 400;
+      fill: var(--ink-2);
+    }
+
+    .axis-label {
+      font-size: 13px;
+      line-height: 20px;
+      font-weight: 400;
+      fill: var(--ink-3);
+    }
+
+    .axis-value {
+      font-size: 13px;
+      line-height: 20px;
+      font-weight: 500;
+      font-variant-numeric: tabular-nums;
+      fill: var(--ink);
+    }
+
+    .handle-circle {
+      fill: #ffffff;
+      stroke: var(--ink);
+      stroke-width: 1.5;
+      border-radius: 50%;
+    }
+
+    .handle-hit {
+      cursor: ew-resize;
+      fill: transparent;
+    }
+
+    .source-line {
+      margin-top: 8px;
+      font-size: 13px;
+      line-height: 20px;
+      font-weight: 400;
+      color: var(--ink-3);
+    }
+
+    .source-line span + span::before {
+      content: " · ";
+      color: var(--rule);
+    }
+
+    @media (max-width: 1343px) {
+      .sheet {
+        --stage-w: 928px;
+      }
+    }
+
+    @media (max-width: 991px) {
+      .sheet {
+        padding: 0 16px 24px;
+        --stage-w: 640px;
+      }
+      .intro {
+        margin-top: 16px;
+        margin-bottom: 24px;
+      }
+    }
+
+    @media (max-width: 480px) {
+      .sheet {
+        padding: 0 16px 24px;
+        --stage-w: 358px;
+      }
+      h1 {
+        font-size: 34px;
+        line-height: 40px;
+      }
+      .brand-group {
+        gap: 24px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="sheet">
+    <header class="topbar">
+      <div class="brand-group">
+        <a class="brand" href="/lab">XLN Lab</a>
+        <nav class="plate-nav" aria-label="Plates">
+          <a class="nav-btn" href="/lab/three-machines.html">1</a>
+          <a class="nav-btn" href="/lab/the-pipe.html">2</a>
+          <span class="nav-btn active" aria-current="page">3</span>
+        </nav>
+      </div>
+      <div class="lang-nav" role="group" aria-label="Language">
+        <button type="button" class="nav-btn" id="btn-ru">RU</button>
+        <button type="button" class="nav-btn" id="btn-en">EN</button>
+      </div>
+    </header>
+
+    <section class="intro">
+      <h1 id="plate-title">Что стоит за каждой сотней?</h1>
+      <p class="subtitle" id="plate-subtitle">
+        <span id="sub-prefix">Сравнение фонда</span>
+        <button type="button" class="inline-switch" id="fund-toggle" aria-label="Switch deposit insurance fund">АСВ</button><span id="sub-suffix">и залога на вашем личном счёте в XLN.</span>
+      </p>
+    </section>
+
+    <section class="stage-wrap" id="stage" data-plate="3">
+      <svg class="plate-svg" id="plate-svg" role="img" aria-labelledby="plate-title">
+        <defs>
+          <pattern id="credit" width="4" height="4" patternUnits="userSpaceOnUse">
+            <path d="M0.5 0V4" stroke="#5b4bb7" stroke-width="1" />
+          </pattern>
+          <pattern id="missing" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+            <path d="M0.5 0V8" stroke="#b4233b" stroke-width="1" />
+          </pattern>
+        </defs>
+
+        <!-- Layer 1: hatch -->
+        <rect id="top-missing-fill" fill="url(#missing)" />
+        <rect id="bot-credit-fill" fill="url(#credit)" />
+
+        <!-- Layer 2: solids -->
+        <rect id="top-fund-fill" fill="#151517" />
+        <rect id="bot-coll-fill" fill="#0c5c3e" />
+
+        <!-- Layer 3: hairlines -->
+        <line id="axis-rule" stroke="#d9d9dc" stroke-width="1" shape-rendering="crispEdges" />
+        <line id="mark-tick" stroke="#151517" stroke-width="1" shape-rendering="geometricPrecision" />
+
+        <!-- Layer 4: ink lines -->
+        <rect id="top-outline" fill="none" stroke="#151517" stroke-width="1" shape-rendering="crispEdges" />
+        <rect id="top-missing-outline" fill="none" stroke="#b4233b" stroke-width="1" shape-rendering="crispEdges" />
+        <rect id="bot-outline" fill="none" stroke="#151517" stroke-width="1" shape-rendering="crispEdges" />
+        <line id="hand-line" stroke="#151517" stroke-width="1.5" shape-rendering="crispEdges" />
+
+        <!-- Layer 5: type -->
+        <text id="top-numeral" class="numeral"></text>
+        <text id="top-sentence" class="bar-copy"></text>
+        <text id="bot-numeral" class="numeral"></text>
+        <text id="bot-sentence" class="bar-copy"></text>
+        <text id="bot-note" class="axis-label"></text>
+        <text id="axis-value" class="axis-value" text-anchor="middle"></text>
+        <text id="mark-label" class="axis-label"></text>
+        <text id="axis-caption" class="axis-label"></text>
+
+        <!-- Layer 6: single handle -->
+        <circle id="handle-circle" class="handle-circle" r="8" />
+        <rect
+          id="handle-hit"
+          class="handle-hit"
+          width="44"
+          height="44"
+          role="slider"
+          tabindex="0"
+          aria-valuemin="0"
+          aria-valuemax="100"
+        />
+      </svg>
+    </section>
+
+    <footer class="source-line" id="source-line"></footer>
+  </main>
+
+  <script>
+    (() => {
+      const FUNDS = {
+        fdic: {
+          share: 1.50,
+          currency: '$',
+          label: 'FDIC',
+          fundNoteEn: 'FDIC fund: $163.5 bn (30 Sep 2026)',
+          fundNoteRu: 'Фонд FDIC: $163,5 млрд (30 сен 2026)',
+          extraEn: '',
+          extraRu: '',
+        },
+        asv: {
+          share: 1.95,
+          currency: '₽',
+          labelEn: 'ASV',
+          labelRu: 'АСВ',
+          fundNoteEn: 'ASV fund: ₽1.7 tn / ₽87.3 tn base (2026)',
+          fundNoteRu: 'Фонд АСВ: ₽1,7 трлн / ₽87,3 трлн (2026)',
+          extraEn: 'Base includes sums above the ₽1.4 m cap.',
+          extraRu: 'База включает суммы выше лимита ₽1,4 млн.',
+        },
+      };
+
+      const COPY = {
+        en: {
+          title: 'What stands behind $100?',
+          titleRub: 'What stands behind ₽100?',
+          subPrefix: 'Comparing the',
+          subSuffix: 'fund against your own XLN Account.',
+          fundSentence: (name) => `in the ${name} fund for every 100`,
+          fundMissingSentence: (name) => `asked for, not in the ${name} fund`,
+          xlnSentence: 'in your own Account, in this example',
+          xlnNote: 'Nobody shares it with you.',
+          axisCaption: 'Share of depositors who ask at once',
+          markLabel: 'SVB, 9 March 2023 · 24%',
+          markShort: 'SVB 24%',
+          sourceBacking: 'The fund is not the only backing: bank assets and the state stand behind it.',
+          sourceXln: 'Example: a $25,000 Account with $500 Unsecured. Unsecured can be lost. Mass exits share Jurisdiction capacity.',
+        },
+        ru: {
+          title: 'Что стоит за каждой сотней?',
+          titleRub: 'Что стоит за каждой сотней?',
+          subPrefix: 'Фонд',
+          subSuffix: 'против вашего личного счёта в XLN.',
+          fundSentence: (name) => `в фонде ${name} на каждые 100`,
+          fundMissingSentence: (name) => `запрошено сверх фонда ${name}`,
+          xlnSentence: 'на вашем счёте в этом примере',
+          xlnNote: 'Никто не делит его с вами.',
+          axisCaption: 'Доля вкладчиков, требующих деньги сразу',
+          markLabel: 'SVB, 9 марта 2023 · 24%',
+          markShort: 'SVB 24%',
+          sourceBacking: 'Фонд — не единственное обеспечение: за банком стоят его активы и государство.',
+          sourceXln: 'Пример: счёт $25 000 с $500 Unsecured. Unsecured можно потерять. Массовый выход делит пропускную способность юрисдикции.',
+        },
+      };
+
+      const params = new URLSearchParams(window.location.search);
+      let lang = params.get('lang') === 'en' ? 'en' : 'ru';
+      let fundKey = params.get('fund') === 'fdic' ? 'fdic' : (params.get('fund') === 'asv' ? 'asv' : (lang === 'ru' ? 'asv' : 'fdic'));
+      let pct = Number(params.get('p'));
+      if (!Number.isFinite(pct) || pct < 0 || pct > 100) pct = 1.5;
+      let targetPct = pct;
+      let vel = 0;
+      let rafId = 0;
+      let dragging = false;
+
+      const svg = document.getElementById('plate-svg');
+      const stage = document.getElementById('stage');
+      const els = {
+        btnRu: document.getElementById('btn-ru'),
+        btnEn: document.getElementById('btn-en'),
+        title: document.getElementById('plate-title'),
+        subPrefix: document.getElementById('sub-prefix'),
+        fundToggle: document.getElementById('fund-toggle'),
+        subSuffix: document.getElementById('sub-suffix'),
+        sourceLine: document.getElementById('source-line'),
+        topMissingFill: document.getElementById('top-missing-fill'),
+        botCreditFill: document.getElementById('bot-credit-fill'),
+        topFundFill: document.getElementById('top-fund-fill'),
+        botCollFill: document.getElementById('bot-coll-fill'),
+        axisRule: document.getElementById('axis-rule'),
+        markTick: document.getElementById('mark-tick'),
+        topOutline: document.getElementById('top-outline'),
+        topMissingOutline: document.getElementById('top-missing-outline'),
+        botOutline: document.getElementById('bot-outline'),
+        handLine: document.getElementById('hand-line'),
+        topNumeral: document.getElementById('top-numeral'),
+        topSentence: document.getElementById('top-sentence'),
+        botNumeral: document.getElementById('bot-numeral'),
+        botSentence: document.getElementById('bot-sentence'),
+        botNote: document.getElementById('bot-note'),
+        axisValue: document.getElementById('axis-value'),
+        markLabel: document.getElementById('mark-label'),
+        axisCaption: document.getElementById('axis-caption'),
+        handleCircle: document.getElementById('handle-circle'),
+        handleHit: document.getElementById('handle-hit'),
+      };
+
+      const setAttrs = (el, attrs) => {
+        for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+      };
+
+      const formatMoney = (amount, currency, decimals) => {
+        const num = amount.toFixed(decimals);
+        const formatted = lang === 'ru' ? num.replace('.', ',') : num;
+        return `${currency}${formatted}`;
+      };
+
+      const fundDisplayName = () => {
+        const f = FUNDS[fundKey];
+        if (fundKey === 'fdic') return f.label;
+        return lang === 'ru' ? f.labelRu : f.labelEn;
+      };
+
+      const board = () => {
+        const available = Math.max(320, Math.floor(stage.getBoundingClientRect().width || 1280));
+        const isPhone = available < 520;
+        const w = available;
+        const h = isPhone ? 512 : 544;
+        const topY = isPhone ? 96 : 88;
+        const barH = isPhone ? 64 : 80;
+        const botNumY = isPhone ? 296 : 312;
+        const botY = isPhone ? 328 : 344;
+        const axisY = isPhone ? 456 : 472;
+        const textX = isPhone ? 0 : 216;
+        const topSentenceY = isPhone ? 80 : 48;
+        const botSentenceY = isPhone ? 316 : 304;
+        return { w, h, isPhone, topY, barH, topNumY: 56, botNumY, botY, axisY, textX, topSentenceY, botSentenceY };
+      };
+
+      const render = () => {
+        const b = board();
+        const fund = FUNDS[fundKey];
+        const copy = COPY[lang];
+        const name = fundDisplayName();
+
+        document.documentElement.lang = lang;
+        els.btnRu.classList.toggle('active', lang === 'ru');
+        els.btnEn.classList.toggle('active', lang === 'en');
+        els.title.textContent = fundKey === 'asv' ? copy.titleRub : copy.title;
+        els.subPrefix.textContent = copy.subPrefix;
+        els.fundToggle.textContent = name;
+        els.subSuffix.textContent = copy.subSuffix;
+
+        setAttrs(svg, { width: b.w, height: b.h, viewBox: `0 0 ${b.w} ${b.h}` });
+
+        const xOf = (p) => Math.round((b.w * p) / 100);
+        const lineX = (b.w * pct) / 100;
+        const crispLineX = Math.round(lineX) + 0.5;
+        const fundW = (b.w * fund.share) / 100;
+        const collW = (b.w * 98) / 100;
+        const creditW = b.w - collW;
+        const deficit = Math.max(0, pct - fund.share);
+        const svbX = xOf(24);
+
+        // Top bar: shared fund (solid ink) + missing hatch past share
+        setAttrs(els.topOutline, { x: 0.5, y: b.topY + 0.5, width: Math.max(1, b.w - 1), height: b.barH - 1 });
+        setAttrs(els.topFundFill, { x: 0, y: b.topY, width: Math.max(1, fundW), height: b.barH });
+
+        if (deficit > 0.01) {
+          const mx = fundW;
+          const mw = Math.max(0, lineX - fundW);
+          setAttrs(els.topMissingFill, { x: mx, y: b.topY, width: mw, height: b.barH, opacity: 1 });
+          setAttrs(els.topMissingOutline, { x: mx + 0.5, y: b.topY + 0.5, width: Math.max(0, mw - 1), height: b.barH - 1, opacity: 1 });
+          els.topNumeral.textContent = formatMoney(deficit, fund.currency, 2);
+          els.topNumeral.classList.add('is-loss');
+          els.topSentence.textContent = copy.fundMissingSentence(name);
+        } else {
+          setAttrs(els.topMissingFill, { x: 0, y: b.topY, width: 0, height: b.barH, opacity: 0 });
+          setAttrs(els.topMissingOutline, { x: 0, y: b.topY, width: 0, height: b.barH, opacity: 0 });
+          els.topNumeral.textContent = formatMoney(fund.share, fund.currency, 2);
+          els.topNumeral.classList.remove('is-loss');
+          els.topSentence.textContent = copy.fundSentence(name);
+        }
+
+        // Bottom bar: solid collateral (98%) + vertical violet hatch (2% Unsecured) — NEVER moves!
+        setAttrs(els.botOutline, { x: 0.5, y: b.botY + 0.5, width: Math.max(1, b.w - 1), height: b.barH - 1 });
+        setAttrs(els.botCollFill, { x: 0, y: b.botY, width: collW, height: b.barH });
+        setAttrs(els.botCreditFill, { x: collW, y: b.botY, width: creditW, height: b.barH });
+        els.botNumeral.textContent = formatMoney(98, fund.currency, 0);
+        els.botSentence.textContent = copy.xlnSentence;
+        els.botNote.textContent = copy.xlnNote;
+
+        // Text placement
+        setAttrs(els.topNumeral, { x: 0, y: b.topNumY });
+        setAttrs(els.topSentence, { x: b.textX, y: b.topSentenceY });
+        setAttrs(els.botNumeral, { x: 0, y: b.botNumY });
+        setAttrs(els.botSentence, { x: b.textX, y: b.botSentenceY });
+        setAttrs(els.botNote, { x: 0, y: b.botY + b.barH + 22 });
+
+        // Axis & SVB mark (45° architect tick, no arrowhead)
+        setAttrs(els.axisRule, { x1: 0, y1: b.axisY + 0.5, x2: b.w, y2: b.axisY + 0.5 });
+        setAttrs(els.markTick, { x1: svbX - 4, y1: b.axisY + 4, x2: svbX + 4, y2: b.axisY - 4 });
+        setAttrs(els.markLabel, { x: svbX + 8, y: b.axisY + 24 });
+        els.markLabel.textContent = b.isPhone ? copy.markShort : copy.markLabel;
+        setAttrs(els.axisCaption, { x: 0, y: b.axisY + 52 });
+        els.axisCaption.textContent = copy.axisCaption;
+
+        // Vertical hand line & single circular handle
+        setAttrs(els.handLine, { x1: crispLineX, y1: b.topY, x2: crispLineX, y2: b.axisY });
+        setAttrs(els.handleCircle, { cx: lineX, cy: b.axisY });
+        setAttrs(els.handleHit, {
+          x: Math.max(0, Math.min(b.w - 44, lineX - 22)),
+          y: b.axisY - 22,
+          'aria-valuenow': Math.round(pct * 10) / 10,
+          'aria-valuetext': `${pct.toFixed(1)}%`,
+          'aria-label': copy.axisCaption,
+        });
+
+        const valueX = Math.max(24, Math.min(b.w - 24, lineX));
+        setAttrs(els.axisValue, { x: valueX, y: b.axisY - 16 });
+        els.axisValue.textContent = `${pct.toFixed(pct < 10 ? 1 : 0)}%`;
+
+        // Exact source & limitation line
+        const notes = [
+          lang === 'ru' ? fund.fundNoteRu : fund.fundNoteEn,
+          copy.sourceBacking,
+          fundKey === 'asv' ? (lang === 'ru' ? fund.extraRu : fund.extraEn) : '',
+          copy.sourceXln,
+        ].filter(Boolean);
+        els.sourceLine.innerHTML = notes.map((n) => `<span>${n}</span>`).join('');
+      };
+
+      const stopSpring = () => {
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+      };
+
+      const stepSpring = () => {
+        const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (reduced) {
+          pct = targetPct;
+          vel = 0;
+          rafId = 0;
+          render();
+          return;
+        }
+        const k = 170;
+        const c = 26;
+        const dt = 1 / 60;
+        const force = -k * (pct - targetPct) - c * vel;
+        vel += force * dt;
+        pct += vel * dt;
+        if (Math.abs(pct - targetPct) < 0.04 && Math.abs(vel) < 0.04) {
+          pct = targetPct;
+          vel = 0;
+          rafId = 0;
+          render();
+          return;
+        }
+        render();
+        rafId = requestAnimationFrame(stepSpring);
+      };
+
+      const animateTo = (next) => {
+        targetPct = Math.max(0, Math.min(100, next));
+        if (!rafId) rafId = requestAnimationFrame(stepSpring);
+      };
+
+      const pctFromClientX = (clientX) => {
+        const rect = svg.getBoundingClientRect();
+        if (rect.width <= 0) return pct;
+        return Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100));
+      };
+
+      const onPointerMove = (e) => {
+        if (!dragging) return;
+        stopSpring();
+        pct = targetPct = pctFromClientX(e.clientX);
+        render();
+      };
+
+      const onPointerUp = () => {
+        dragging = false;
+        window.removeEventListener('pointermove', onPointerMove);
+        window.removeEventListener('pointerup', onPointerUp);
+      };
+
+      svg.addEventListener('pointerdown', (e) => {
+        if (e.target === els.fundToggle) return;
+        stopSpring();
+        const next = pctFromClientX(e.clientX);
+        if (e.target === els.handleHit || Math.abs(next - pct) < 4) {
+          dragging = true;
+          pct = targetPct = next;
+          render();
+          window.addEventListener('pointermove', onPointerMove);
+          window.addEventListener('pointerup', onPointerUp);
+        } else {
+          animateTo(next);
+        }
+      });
+
+      els.handleHit.addEventListener('keydown', (e) => {
+        const step = e.shiftKey ? 5 : 1;
+        if (e.key === 'ArrowRight' || e.key === 'ArrowUp') { e.preventDefault(); animateTo(targetPct + step); }
+        else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') { e.preventDefault(); animateTo(targetPct - step); }
+        else if (e.key === 'Home') { e.preventDefault(); animateTo(0); }
+        else if (e.key === 'End') { e.preventDefault(); animateTo(100); }
+      });
+
+      els.fundToggle.addEventListener('click', () => {
+        fundKey = fundKey === 'fdic' ? 'asv' : 'fdic';
+        if (pct < FUNDS[fundKey].share && pct <= 2) animateTo(FUNDS[fundKey].share);
+        render();
+      });
+
+      els.btnRu.addEventListener('click', () => { lang = 'ru'; render(); });
+      els.btnEn.addEventListener('click', () => { lang = 'en'; render(); });
+
+      window.addEventListener('resize', render);
+      render();
+    })();
+  </script>
+</body>
+</html>
