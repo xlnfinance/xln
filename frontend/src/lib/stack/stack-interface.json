@@ -1,7 +1,7 @@
 {
  "schema": 1,
  "repository": "xlnfinance/xln",
- "sourceCommit": "99d900fefc8e5809d232b2c6020bfdcaeec4b8a5",
+ "sourceCommit": "643fcb7d87bf14a721bc4a7a68d7e868a16c6ff5",
  "compiler": {
   "solc": "0.8.37",
   "evmVersion": "cancun",
@@ -44,7 +44,7 @@
    "capKind": "block",
    "gasCap": 10000000,
    "ethereumSchedule": true,
-   "sourceUrl": "https://github.com/xlnfinance/xln/blob/99d900fefc8e5809d232b2c6020bfdcaeec4b8a5/core/jurisdiction/adapter/chain-ids.ts"
+   "sourceUrl": "https://github.com/xlnfinance/xln/blob/643fcb7d87bf14a721bc4a7a68d7e868a16c6ff5/core/jurisdiction/adapter/chain-ids.ts"
   },
   {
    "key": "tempo",
@@ -98,7 +98,7 @@
  "sources": [
   {
    "path": "jurisdictions/solidity/ClauseEvaluator.sol",
-   "lines": 415,
+   "lines": 417,
    "declarations": [
     {
      "name": "IHashLadderRevealRegistry",
@@ -160,7 +160,7 @@
   },
   {
    "path": "jurisdictions/solidity/EntityRegistry.sol",
-   "lines": 1525,
+   "lines": 1526,
    "declarations": [
     {
      "name": "EntityRegistry",
@@ -170,7 +170,7 @@
   },
   {
    "path": "jurisdictions/solidity/EntityRegistryOps.sol",
-   "lines": 787,
+   "lines": 785,
    "declarations": [
     {
      "name": "EntityRegistryOps",
@@ -477,7 +477,7 @@
      "selector": "0x677a7c7c",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistryOps.sol",
-     "line": 398,
+     "line": 396,
      "events": [
       "BoardActivated"
      ]
@@ -489,7 +489,7 @@
      "selector": "0x4e7b462a",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistryOps.sol",
-     "line": 300,
+     "line": 298,
      "events": [
       "ShareDepositoryBound"
      ]
@@ -501,7 +501,7 @@
      "selector": "0x9e91b1af",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistryOps.sol",
-     "line": 511
+     "line": 509
     },
     {
      "name": "checkReserveControlMajority",
@@ -510,7 +510,7 @@
      "selector": "0x1f05284c",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistryOps.sol",
-     "line": 719
+     "line": 717
     },
     {
      "name": "commitExtendFoundationDelay",
@@ -519,7 +519,7 @@
      "selector": "0xd859ea5f",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistryOps.sol",
-     "line": 437,
+     "line": 435,
      "events": [
       "FoundationDelayExtended",
       "ProposalCancelled"
@@ -532,7 +532,7 @@
      "selector": "0xedc1db34",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistryOps.sol",
-     "line": 488
+     "line": 486
     },
     {
      "name": "hasExternalCirculatingControl",
@@ -541,7 +541,7 @@
      "selector": "0x53ad96d9",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistryOps.sol",
-     "line": 758
+     "line": 756
     },
     {
      "name": "lookupCheckpoint",
@@ -550,7 +550,7 @@
      "selector": "0xd70461b2",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistryOps.sol",
-     "line": 85
+     "line": 83
     },
     {
      "name": "prepareControlShareRelease",
@@ -559,7 +559,7 @@
      "selector": "0x8efd5386",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistryOps.sol",
-     "line": 146
+     "line": 144
     },
     {
      "name": "prepareExtendFoundationDelay",
@@ -568,7 +568,7 @@
      "selector": "0x300cbbbb",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistryOps.sol",
-     "line": 90
+     "line": 88
     },
     {
      "name": "prepareHubAttestationDigests",
@@ -577,16 +577,7 @@
      "selector": "0x833024ec",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistryOps.sol",
-     "line": 120
-    },
-    {
-     "name": "pushCheckpoint",
-     "signature": "pushCheckpoint(Checkpoints.Trace208 trace, uint48 key, uint208 value)",
-     "abiSignature": "pushCheckpoint(Checkpoints.Trace208 storage,uint48,uint208)",
-     "selector": "0x6d454b58",
-     "mutability": "nonpayable",
-     "sourcePath": "jurisdictions/solidity/EntityRegistryOps.sol",
-     "line": 81
+     "line": 118
     },
     {
      "name": "queueBatchFee",
@@ -595,7 +586,7 @@
      "selector": "0xe0ac7969",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistryOps.sol",
-     "line": 313
+     "line": 311
     },
     {
      "name": "registerExternalToken",
@@ -604,7 +595,7 @@
      "selector": "0xbea839a8",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistryOps.sol",
-     "line": 318,
+     "line": 316,
      "events": [
       "ControlReserveTokenSynced",
       "ExternalTokenListed"
@@ -617,7 +608,7 @@
      "selector": "0xeaf8789f",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistryOps.sol",
-     "line": 356,
+     "line": 354,
      "events": [
       "ControlReserveTokenSynced"
      ]
@@ -629,20 +620,11 @@
      "selector": "0x2bc53901",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistryOps.sol",
-     "line": 478
-    },
-    {
-     "name": "validatedBoard",
-     "signature": "validatedBoard(mapping(bytes32 => uint32) boardChangeDelays, bytes encodedBoard, uint256 nextNumber) returns (bytes32 boardHash, bytes canonicalBoard)",
-     "abiSignature": "validatedBoard(mapping(bytes32 => uint32) storage,bytes,uint256)",
-     "selector": "0x04cca5ac",
-     "mutability": "nonpayable",
-     "sourcePath": "jurisdictions/solidity/EntityRegistryOps.sol",
-     "line": 244
+     "line": 476
     }
    ],
-   "bytecodeBytes": 12114,
-   "bytecodeLimitPercent": 49.3,
+   "bytecodeBytes": 10542,
+   "bytecodeLimitPercent": 42.9,
    "linkedLibraries": []
   },
   {
@@ -660,7 +642,7 @@
      "selector": "0x9f39f01c",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 113
+     "line": 114
     },
     {
      "name": "BOARD_PROPOSAL_CANCEL_DOMAIN",
@@ -669,7 +651,7 @@
      "selector": "0x12ab507e",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 124
+     "line": 125
     },
     {
      "name": "BOARD_PROPOSAL_DOMAIN",
@@ -678,7 +660,7 @@
      "selector": "0x1ab908b3",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 123
+     "line": 124
     },
     {
      "name": "CONTROL_RELEASE_SHARES_DOMAIN",
@@ -687,7 +669,7 @@
      "selector": "0xc8938df6",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 127
+     "line": 128
     },
     {
      "name": "DEFAULT_FOUNDATION_DELAY",
@@ -696,7 +678,7 @@
      "selector": "0x379d806a",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 116
+     "line": 117
     },
     {
      "name": "EXTEND_FOUNDATION_DELAY_DOMAIN",
@@ -705,7 +687,7 @@
      "selector": "0xbc81540d",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 126
+     "line": 127
     },
     {
      "name": "FOUNDATION_ACTION_DOMAIN",
@@ -714,7 +696,7 @@
      "selector": "0x733b8801",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 125
+     "line": 126
     },
     {
      "name": "FOUNDATION_ADD_SHARE_DEPOSITORY",
@@ -723,7 +705,7 @@
      "selector": "0x1e0dc9b3",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 130
+     "line": 131
     },
     {
      "name": "FOUNDATION_ENTITY",
@@ -732,7 +714,7 @@
      "selector": "0xe8f48031",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 134
+     "line": 135
     },
     {
      "name": "FOUNDATION_REGISTER_ENTITY",
@@ -741,7 +723,7 @@
      "selector": "0xbd130c5b",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 128
+     "line": 129
     },
     {
      "name": "FOUNDATION_REGISTER_TOKEN",
@@ -750,7 +732,7 @@
      "selector": "0xdf063602",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 129
+     "line": 130
     },
     {
      "name": "FOUNDATION_SET_BATCH_FEE",
@@ -759,7 +741,7 @@
      "selector": "0x030949b6",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 131
+     "line": 132
     },
     {
      "name": "MAX_BOARD_MEMBERS",
@@ -768,7 +750,7 @@
      "selector": "0xf19fd37c",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 122
+     "line": 123
     },
     {
      "name": "MAX_SHARE_DEPOSITORIES",
@@ -777,7 +759,7 @@
      "selector": "0x9f293ce3",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 119
+     "line": 120
     },
     {
      "name": "MAX_SHARE_SUPPORTERS",
@@ -786,7 +768,7 @@
      "selector": "0x6d5a71a1",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 118
+     "line": 119
     },
     {
      "name": "TOTAL_CONTROL_SUPPLY",
@@ -795,7 +777,7 @@
      "selector": "0xa74f77e7",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 111
+     "line": 112
     },
     {
      "name": "TOTAL_DIVIDEND_SUPPLY",
@@ -804,7 +786,7 @@
      "selector": "0x03db7616",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 112
+     "line": 113
     },
     {
      "name": "activateBoard",
@@ -813,7 +795,7 @@
      "selector": "0x680c3ff2",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 635,
+     "line": 636,
      "notice": "Activate a previously proposed board (with delay enforcement)",
      "events": [
       "BoardActivated"
@@ -844,7 +826,7 @@
      "selector": "0xe452ef44",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 250,
+     "line": 251,
      "authority": [
       "msg.sender: foundationDeployer"
      ],
@@ -859,7 +841,7 @@
      "selector": "0x2de857fa",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 56
+     "line": 57
     },
     {
      "name": "boardChangeDelays",
@@ -868,7 +850,7 @@
      "selector": "0x12fc1191",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 102
+     "line": 103
     },
     {
      "name": "boardEpochs",
@@ -877,7 +859,7 @@
      "selector": "0x846ea846",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 57
+     "line": 58
     },
     {
      "name": "cancelBoardProposal",
@@ -886,7 +868,7 @@
      "selector": "0x3486e224",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 662,
+     "line": 663,
      "notice": "Cancel a pending board proposal.",
      "authority": [
       "Hanko signature"
@@ -902,7 +884,7 @@
      "selector": "0x6dc66be3",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 670,
+     "line": 671,
      "authority": [
       "Hanko signature"
      ],
@@ -917,7 +899,7 @@
      "selector": "0x6c3ae150",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1196,
+     "line": 1197,
      "notice": "Consume the next EntityRegistry action nonce without executing its action.",
      "authority": [
       "Hanko signature"
@@ -933,7 +915,7 @@
      "selector": "0x322bb6a2",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 522
+     "line": 523
     },
     {
      "name": "computeBoardProposalHash",
@@ -942,7 +924,7 @@
      "selector": "0xd850ea67",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 495
+     "line": 496
     },
     {
      "name": "computeCancelEntityRegistryActionHankoHash",
@@ -951,7 +933,7 @@
      "selector": "0x36c01985",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1177
+     "line": 1178
     },
     {
      "name": "computeEntityTransferHankoHash",
@@ -960,7 +942,7 @@
      "selector": "0x3b527cf7",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1050
+     "line": 1051
     },
     {
      "name": "computeFoundationActionHash",
@@ -969,7 +951,7 @@
      "selector": "0x51b90f80",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 350
+     "line": 351
     },
     {
      "name": "computeReleaseControlSharesHankoHash",
@@ -978,7 +960,7 @@
      "selector": "0x52de3fe4",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1142
+     "line": 1143
     },
     {
      "name": "computeWatchtowerMinSequenceHankoHash",
@@ -987,7 +969,7 @@
      "selector": "0xd1da6769",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1396
+     "line": 1397
     },
     {
      "name": "computeWatchtowerPairMinSequenceHankoHash",
@@ -996,7 +978,7 @@
      "selector": "0xc6de27d7",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1434
+     "line": 1435
     },
     {
      "name": "controlActionNonces",
@@ -1005,7 +987,7 @@
      "selector": "0x00ace275",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 91
+     "line": 92
     },
     {
      "name": "depositoryControlBalanceAt",
@@ -1014,7 +996,7 @@
      "selector": "0x2daee174",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1512,
+     "line": 1513,
      "notice": "Historical Class A CONTROL ERC-1155 custody balance of an approved Depository at unix second `timestamp` (checkpointed)."
     },
     {
@@ -1024,7 +1006,7 @@
      "selector": "0xb8ed638d",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1521,
+     "line": 1522,
      "notice": "Dividend balance of `account` as of unix second `timestamp` (checkpointed)."
     },
     {
@@ -1034,7 +1016,7 @@
      "selector": "0xe5b338fd",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 45
+     "line": 46
     },
     {
      "name": "entityActionNonces",
@@ -1043,7 +1025,7 @@
      "selector": "0x8c67e169",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 55
+     "line": 56
     },
     {
      "name": "entityTransferTokens",
@@ -1052,7 +1034,7 @@
      "selector": "0x65efdbeb",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1074,
+     "line": 1075,
      "notice": "Transfer tokens from entity using hanko signature authorization",
      "authority": [
       "Hanko signature"
@@ -1070,7 +1052,7 @@
      "selector": "0x4f6c78e9",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 422,
+     "line": 423,
      "notice": "Monotonically strengthen an entity's Foundation rescue delay via checkpointed Class A CONTROL majority (`oldDelay -> longerDelay -> 0`).",
      "authority": [
       "Hanko signature"
@@ -1087,7 +1069,7 @@
      "selector": "0x1871bc96",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 430,
+     "line": 431,
      "authority": [
       "Hanko signature"
      ],
@@ -1103,7 +1085,7 @@
      "selector": "0x1623b387",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 260,
+     "line": 261,
      "notice": "Append a further Depository (e.g. a v2 court) to the CONTROL set.",
      "authority": [
       "Hanko signature"
@@ -1120,7 +1102,7 @@
      "selector": "0x81ed2db1",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 58
+     "line": 59
     },
     {
      "name": "foundationQueueBatchFee",
@@ -1129,7 +1111,7 @@
      "selector": "0x90d91111",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 328,
+     "line": 329,
      "notice": "Queue or immediately reduce the 1-slot Foundation processBatch fee on a Depository.",
      "authority": [
       "Hanko signature"
@@ -1145,7 +1127,7 @@
      "selector": "0x7f54d39f",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1010,
+     "line": 1011,
      "notice": "Foundation can create entity with custom governance articles",
      "authority": [
       "Hanko signature"
@@ -1165,7 +1147,7 @@
      "selector": "0xe8ccdcc4",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 293,
+     "line": 294,
      "notice": "List an external token on a Depository of this stack.",
      "authority": [
       "Hanko signature"
@@ -1183,7 +1165,7 @@
      "selector": "0xedd2133b",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 709
+     "line": 710
     },
     {
      "name": "getTokenIds",
@@ -1192,7 +1174,7 @@
      "selector": "0x57991d30",
      "mutability": "pure",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 790,
+     "line": 791,
      "notice": "Get token IDs for an entity (first bit determines control vs dividend)"
     },
     {
@@ -1202,7 +1184,7 @@
      "selector": "0xdaa80533",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 926,
+     "line": 927,
      "notice": "True once at least 1 Class A CONTROL share circulates outside both `entityTreasury(entityNumber)` and the issuer's own Depository reserves either now or at the prior-second checkpoint."
     },
     {
@@ -1221,7 +1203,7 @@
      "selector": "0x848202fe",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 48
+     "line": 49
     },
     {
      "name": "pendingProposalNonce",
@@ -1230,7 +1212,7 @@
      "selector": "0x4d15bd20",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 82
+     "line": 83
     },
     {
      "name": "proposeBoard",
@@ -1239,7 +1221,7 @@
      "selector": "0xc0d1693f",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 568,
+     "line": 569,
      "notice": "Propose a board replacement through one of the configured authority lanes.",
      "authority": [
       "Hanko signature"
@@ -1255,7 +1237,7 @@
      "selector": "0xc997fe1c",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 577,
+     "line": 578,
      "authority": [
       "Hanko signature"
      ],
@@ -1270,7 +1252,7 @@
      "selector": "0x2c784075",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 73
+     "line": 74
     },
     {
      "name": "registerNumberedEntitiesBatch",
@@ -1279,7 +1261,7 @@
      "selector": "0x1c94b119",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 486,
+     "line": 487,
      "notice": "Batch register multiple numbered entities in one transaction",
      "events": [
       "EntityRegistered",
@@ -1295,7 +1277,7 @@
      "selector": "0x2ea92485",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 396,
+     "line": 397,
      "notice": "Register a new numbered entity with automatic governance setup.",
      "events": [
       "EntityRegistered",
@@ -1311,7 +1293,7 @@
      "selector": "0x26e3beb2",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 404,
+     "line": 405,
      "notice": "Register a numbered entity choosing a custom Foundation rescue delay (`0` = sovereign/off, or `>= OPT_IN_FOUNDATION_DELAY` = 60 days).",
      "events": [
       "EntityRegistered",
@@ -1327,7 +1309,7 @@
      "selector": "0x6d70f2ee",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1266,
+     "line": 1267,
      "notice": "Release entity control and/or dividend shares to an explicit custodian.",
      "authority": [
       "Hanko signature"
@@ -1346,7 +1328,7 @@
      "selector": "0xc843ffa2",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1316,
+     "line": 1317,
      "notice": "Release additional treasury CONTROL (and/or DIVIDEND) shares once external CONTROL shares are already circulating, authorized by a checkpointed >50% Class A CONTROL majority and credited DIRECTLY to `beneficiaryEntity`'s Depository reserve (CRIT-3 Option 1A).",
      "authority": [
       "Hanko signature"
@@ -1365,7 +1347,7 @@
      "selector": "0xf7d30c89",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1331,
+     "line": 1332,
      "authority": [
       "Hanko signature"
      ],
@@ -1383,7 +1365,7 @@
      "selector": "0x9fc7680a",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 108
+     "line": 109
     },
     {
      "name": "safeBatchTransferFrom",
@@ -1430,7 +1412,7 @@
      "selector": "0x2ec44534",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1414,
+     "line": 1415,
      "notice": "Raise the minimum accepted watchtower appointment sequence.",
      "authority": [
       "Hanko signature"
@@ -1446,7 +1428,7 @@
      "selector": "0xfd60a7ae",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1452,
+     "line": 1453,
      "notice": "Raise the minimum accepted watchtower appointment sequence for one counterparty pair.",
      "authority": [
       "Hanko signature"
@@ -1462,7 +1444,7 @@
      "selector": "0x952da726",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 283
+     "line": 284
     },
     {
      "name": "shareDepository",
@@ -1471,7 +1453,7 @@
      "selector": "0xef38d7b4",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 279,
+     "line": 280,
      "notice": "Primary (first-bound) share Depository; zero before binding."
     },
     {
@@ -1490,7 +1472,7 @@
      "selector": "0x2f27d6bd",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 467,
+     "line": 468,
      "notice": "Permissionlessly register a numbered entity's Class A CONTROL share token on an approved Share Depository so CONTROL voting can never be bricked by direct ERC1155 transfers or a newly added Depository.",
      "events": [
       "ControlReserveTokenSynced"
@@ -1512,7 +1494,7 @@
      "selector": "0xf0f58074",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 768
+     "line": 769
     },
     {
      "name": "verifyHankoSignature",
@@ -1521,7 +1503,7 @@
      "selector": "0x8aad0628",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 761,
+     "line": 762,
      "notice": "Verify an ordered recursive Hanko proof"
     },
     {
@@ -1531,7 +1513,7 @@
      "selector": "0x6b206679",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 70
+     "line": 71
     },
     {
      "name": "watchtowerPairMinSequence",
@@ -1540,11 +1522,11 @@
      "selector": "0xf1f81d8b",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 104
+     "line": 105
     }
    ],
-   "bytecodeBytes": 22331,
-   "bytecodeLimitPercent": 90.9,
+   "bytecodeBytes": 23644,
+   "bytecodeLimitPercent": 96.2,
    "linkedLibraries": [
     "EntityRegistryOps",
     "HankoVerifier"
@@ -1565,7 +1547,7 @@
      "selector": "0xeb3714d3",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/ClauseEvaluator.sol",
-     "line": 180,
+     "line": 182,
      "notice": "Canonical transformer boundary used by Depository."
     },
     {
@@ -1575,7 +1557,7 @@
      "selector": "0xe3af37e3",
      "mutability": "pure",
      "sourcePath": "jurisdictions/solidity/ClauseEvaluator.sol",
-     "line": 159,
+     "line": 161,
      "notice": "Strict decoder used through a gas-capped STATICCALL by Account."
     },
     {
@@ -1585,7 +1567,7 @@
      "selector": "0x5329925c",
      "mutability": "pure",
      "sourcePath": "jurisdictions/solidity/ClauseEvaluator.sol",
-     "line": 119
+     "line": 121
     },
     {
      "name": "maxRevealDeadline",
@@ -1594,7 +1576,7 @@
      "selector": "0x2772efe3",
      "mutability": "pure",
      "sourcePath": "jurisdictions/solidity/ClauseEvaluator.sol",
-     "line": 133,
+     "line": 135,
      "notice": "Return when the last reveal window of a Payment or Pull in this batch ends, or 0 if it holds neither. The window of a Pull starts with the dispute, the deadline of a Payment is signed."
     },
     {
@@ -1604,7 +1586,7 @@
      "selector": "0x4c5b71a3",
      "mutability": "pure",
      "sourcePath": "jurisdictions/solidity/ClauseEvaluator.sol",
-     "line": 303
+     "line": 305
     }
    ],
    "bytecodeBytes": 7686,
@@ -2624,7 +2606,7 @@
   ]
  },
  "measured": {
-  "inputsSha256": "bfb2b0abbd49ef90b58c4d393c73ad621598d96cd57b2334048be0510292dc83",
+  "inputsSha256": "695bc587208c8f1801215775277fe6b5d8723c08e506d55261d444b16a7747dd",
   "chain": "local anvil and forge EVM, Osaka hardfork",
   "toolchain": {
    "forge": "1.7.1",
@@ -2639,7 +2621,6 @@
     "DisputeGasAdmissionTest"
    ],
    "budgetAssertionFailuresUnderIsolation": [
-    "BatchBoundsTest.test_reserveToCollateralPairCapRejectsSixtyFive()",
     "DisputeCounterGasTest.testFuzz_budget5m_counterStockFrontier(uint8,uint8,uint8,uint8)",
     "DisputeCounterGasTest.test_budget5m_counterMmFrontierMaxStarter()",
     "DisputeCounterGasTest.test_budget5m_watchtowerMmFrontierMaxStarter()",
@@ -2658,8 +2639,8 @@
   "deployGas": {
    "Court": 4918564,
    "HankoVerifier": 1393608,
-   "EntityRegistryOps": 2672711,
-   "EntityRegistry": 5251152,
+   "EntityRegistryOps": 2332242,
+   "EntityRegistry": 5552267,
    "ClauseEvaluator": 1715478,
    "DepositoryOps": 3065851,
    "HashLadderRegistry": 286167,
@@ -2677,13 +2658,13 @@
     "min": 1455,
     "median": 1455,
     "max": 1455,
-    "calls": 1616
+    "calls": 1617
    },
    "EntityRegistry.0xbc81540d": {
     "min": 1345,
     "median": 1345,
     "max": 1345,
-    "calls": 3514
+    "calls": 3521
    },
    "EntityRegistry.0xbd130c5b": {
     "min": 1396,
@@ -2718,8 +2699,8 @@
    "EntityRegistry.0x680c3ff2": {
     "min": 26416,
     "median": 28626,
-    "max": 163218,
-    "calls": 397
+    "max": 163174,
+    "calls": 387
    },
    "EntityRegistry.0x00fdd58e": {
     "min": 525,
@@ -2728,9 +2709,9 @@
     "calls": 6138
    },
    "EntityRegistry.0xe452ef44": {
-    "min": 98210,
-    "median": 98210,
-    "max": 98210,
+    "min": 98188,
+    "median": 98188,
+    "max": 98188,
     "calls": 231
    },
    "EntityRegistry.0x2de857fa": {
@@ -2743,25 +2724,25 @@
     "min": 1249,
     "median": 3249,
     "max": 3249,
-    "calls": 5250
+    "calls": 5258
    },
    "EntityRegistry.0x3486e224": {
     "min": 36124,
-    "median": 152634,
-    "max": 159164,
-    "calls": 410
+    "median": 151017,
+    "max": 159136,
+    "calls": 424
    },
    "EntityRegistry.0x322bb6a2": {
     "min": 3473,
     "median": 3473,
     "max": 3473,
-    "calls": 408
+    "calls": 422
    },
    "EntityRegistry.0xd850ea67": {
     "min": 4238,
     "median": 4238,
     "max": 4238,
-    "calls": 7030
+    "calls": 7077
    },
    "EntityRegistry.0x3b527cf7": {
     "min": 3424,
@@ -2779,7 +2760,7 @@
     "min": 4073,
     "median": 4073,
     "max": 4073,
-    "calls": 2924
+    "calls": 2920
    },
    "EntityRegistry.0xd1da6769": {
     "min": 4056,
@@ -2797,12 +2778,12 @@
     "min": 2325,
     "median": 2325,
     "max": 2325,
-    "calls": 12141
+    "calls": 12196
    },
    "EntityRegistry.0x2daee174": {
-    "min": 11410,
-    "median": 11410,
-    "max": 11410,
+    "min": 11369,
+    "median": 11369,
+    "max": 11369,
     "calls": 1
    },
    "EntityRegistry.0xe5b338fd": {
@@ -2815,43 +2796,43 @@
     "min": 3315,
     "median": 3315,
     "max": 3315,
-    "calls": 6123
+    "calls": 6104
    },
    "EntityRegistry.0x65efdbeb": {
-    "min": 92574,
-    "median": 154647,
-    "max": 154677,
+    "min": 92552,
+    "median": 150218,
+    "max": 150248,
     "calls": 8
    },
    "EntityRegistry.0x4f6c78e9": {
-    "min": 34842,
-    "median": 34914,
-    "max": 170631,
-    "calls": 3514
+    "min": 34838,
+    "median": 34948,
+    "max": 170561,
+    "calls": 3521
    },
    "EntityRegistry.0x90d91111": {
-    "min": 85474,
-    "median": 88177,
-    "max": 105347,
+    "min": 85367,
+    "median": 88070,
+    "max": 105240,
     "calls": 3
    },
    "EntityRegistry.0x7f54d39f": {
-    "min": 73202,
-    "median": 196815,
-    "max": 320429,
+    "min": 68699,
+    "median": 191413,
+    "max": 314128,
     "calls": 2
    },
    "EntityRegistry.0xe8ccdcc4": {
-    "min": 140515,
-    "median": 157603,
-    "max": 225865,
+    "min": 140471,
+    "median": 157559,
+    "max": 225821,
     "calls": 263
    },
    "EntityRegistry.0xedd2133b": {
     "min": 8146,
     "median": 8146,
     "max": 8146,
-    "calls": 12210
+    "calls": 12250
    },
    "EntityRegistry.0x57991d30": {
     "min": 930,
@@ -2860,10 +2841,10 @@
     "calls": 19
    },
    "EntityRegistry.0xdaa80533": {
-    "min": 7151,
-    "median": 34434,
-    "max": 48628,
-    "calls": 5953
+    "min": 7129,
+    "median": 34412,
+    "max": 48606,
+    "calls": 5971
    },
    "EntityRegistry.0x848202fe": {
     "min": 1206,
@@ -2875,13 +2856,13 @@
     "min": 2897,
     "median": 2897,
     "max": 2897,
-    "calls": 411
+    "calls": 425
    },
    "EntityRegistry.0xc0d1693f": {
-    "min": 49976,
-    "median": 87307,
-    "max": 455919,
-    "calls": 7036
+    "min": 45472,
+    "median": 85267,
+    "max": 452910,
+    "calls": 7083
    },
    "EntityRegistry.0x2c784075": {
     "min": 3180,
@@ -2890,33 +2871,33 @@
     "calls": 3
    },
    "EntityRegistry.0x2ea92485": {
-    "min": 32814,
-    "median": 279776,
-    "max": 302053,
+    "min": 29249,
+    "median": 273474,
+    "max": 295730,
     "calls": 161
    },
    "EntityRegistry.0x26e3beb2": {
     "min": 23989,
-    "median": 280014,
-    "max": 280014,
+    "median": 273712,
+    "max": 273712,
     "calls": 14
    },
    "EntityRegistry.0x6d70f2ee": {
-    "min": 97248,
-    "median": 105924,
-    "max": 443119,
-    "calls": 2923
+    "min": 97204,
+    "median": 105880,
+    "max": 440995,
+    "calls": 2919
    },
    "EntityRegistry.0xc843ffa2": {
-    "min": 37910,
-    "median": 265900,
-    "max": 455281,
-    "calls": 1617
+    "min": 37866,
+    "median": 260125,
+    "max": 451066,
+    "calls": 1618
    },
    "EntityRegistry.0xf242432a": {
-    "min": 117160,
-    "median": 117160,
-    "max": 117160,
+    "min": 113626,
+    "median": 113626,
+    "max": 113626,
     "calls": 1
    },
    "EntityRegistry.0xa22cb465": {
@@ -2938,22 +2919,22 @@
     "calls": 1
    },
    "EntityRegistry.0x2f27d6bd": {
-    "min": 180155,
-    "median": 180155,
-    "max": 306333,
+    "min": 180111,
+    "median": 180111,
+    "max": 306289,
     "calls": 27
    },
    "EntityRegistry.0xf0f58074": {
     "min": 14696,
     "median": 26692,
     "max": 62419,
-    "calls": 252662
+    "calls": 252336
    },
    "EntityRegistry.0x8aad0628": {
     "min": 15260,
     "median": 23547,
     "max": 27889,
-    "calls": 28501
+    "calls": 28510
    },
    "EntityRegistry.0x6b206679": {
     "min": 3073,
@@ -2969,9 +2950,9 @@
    },
    "ClauseEvaluator.0xeb3714d3": {
     "min": 4545,
-    "median": 18604,
+    "median": 17091,
     "max": 695758,
-    "calls": 137
+    "calls": 150
    },
    "ClauseEvaluator.0xe3af37e3": {
     "min": 426,
@@ -2981,75 +2962,75 @@
    },
    "ClauseEvaluator.0x2772efe3": {
     "min": 2682,
-    "median": 5118,
+    "median": 4241,
     "max": 52971,
-    "calls": 98
+    "calls": 111
    },
    "ClauseEvaluator.0x4c5b71a3": {
     "min": 397,
     "median": 979,
     "max": 247627,
-    "calls": 210
+    "calls": 238
    },
    "DepositoryOps.0xc0028e6a": {
     "min": 1686,
     "median": 2190,
     "max": 469991,
-    "calls": 179041
+    "calls": 178875
    },
    "DepositoryOps.0x7ca2c27e": {
     "min": 944,
     "median": 5244,
     "max": 15512,
-    "calls": 73095
+    "calls": 73166
    },
    "Depository.0x3644e515": {
     "min": 560,
     "median": 560,
     "max": 560,
-    "calls": 175498
+    "calls": 175540
    },
    "Depository.0x125c2cc4": {
     "min": 2390,
     "median": 24390,
     "max": 24390,
-    "calls": 121521
+    "calls": 121422
    },
    "Depository.0x0dedd624": {
     "min": 1321,
     "median": 7321,
     "max": 7321,
-    "calls": 1239669
+    "calls": 1239507
    },
    "Depository.0x7508b916": {
     "min": 968,
     "median": 2968,
     "max": 2968,
-    "calls": 27611
+    "calls": 27509
    },
    "Depository.0x88a1cd76": {
     "min": 1844,
     "median": 3033,
     "max": 11844,
-    "calls": 20262
+    "calls": 20156
    },
    "Depository.0xacd6f208": {
     "min": 1144,
     "median": 3144,
     "max": 3144,
-    "calls": 1000210
+    "calls": 1000171
    },
    "Depository.0x0fb3844c": {
     "min": 2343,
     "median": 2343,
     "max": 2343,
-    "calls": 4846
+    "calls": 4900
    },
    "Depository.0x2d28ca63": {
     "min": 659,
     "median": 2659,
     "max": 2659,
-    "calls": 15263
+    "calls": 15240
    },
    "Depository.0x3a7a89da": {
     "min": 2822,
@@ -3067,25 +3048,25 @@
     "min": 1357,
     "median": 7357,
     "max": 7357,
-    "calls": 233632
+    "calls": 235204
    },
    "Depository.0x399868c9": {
     "min": 656,
     "median": 2656,
     "max": 2656,
-    "calls": 15150
+    "calls": 15127
    },
    "Depository.0x10340ce3": {
     "min": 35032,
     "median": 35056,
     "max": 1081666,
-    "calls": 12803
+    "calls": 12811
    },
    "Depository.0xedcc1b04": {
     "min": 1143,
     "median": 3143,
     "max": 3143,
-    "calls": 194254
+    "calls": 194296
    },
    "Depository.0x0bb18d3f": {
     "min": 210,
@@ -3103,19 +3084,19 @@
     "min": 743,
     "median": 770,
     "max": 2743,
-    "calls": 8
+    "calls": 7
    },
    "Depository.0x85a77d23": {
     "min": 1071,
     "median": 3134,
     "max": 3162,
-    "calls": 21409
+    "calls": 21407
    },
    "Depository.0x406de3e9": {
     "min": 791,
     "median": 2791,
     "max": 2791,
-    "calls": 60557
+    "calls": 60465
    },
    "Depository.0x1addb771": {
     "min": 2579,
@@ -3127,17 +3108,17 @@
     "min": 22945,
     "median": 39996,
     "max": 57396,
-    "calls": 48090
+    "calls": 48178
    },
    "Depository.0x28d4bf9e": {
     "min": 82112,
-    "median": 196900,
+    "median": 196876,
     "max": 42490664,
-    "calls": 178984
+    "calls": 178818
    },
    "Depository.0x29040104": {
     "min": 32402,
-    "median": 39015,
+    "median": 39003,
     "max": 65871,
     "calls": 5365
    },
@@ -3145,19 +3126,19 @@
     "min": 1773,
     "median": 8273,
     "max": 18841,
-    "calls": 73095
+    "calls": 73166
    },
    "Depository.0x60307545": {
     "min": 26962,
     "median": 48806,
     "max": 48806,
-    "calls": 202
+    "calls": 209
    },
    "Depository.0xec1c7241": {
     "min": 3099,
     "median": 3099,
     "max": 3099,
-    "calls": 241
+    "calls": 248
    },
    "Depository.0x91ced9d8": {
     "min": 55739,
@@ -3166,22 +3147,22 @@
     "calls": 10
    },
    "ERC20Mock.0x095ea7b3": {
-    "min": 25997,
+    "min": 26009,
     "median": 45909,
     "max": 46269,
-    "calls": 29193
+    "calls": 29141
    },
    "ERC20Mock.0x70a08231": {
     "min": 537,
     "median": 2537,
     "max": 2537,
-    "calls": 156492
+    "calls": 156804
    },
    "ERC20Mock.0x40c10f19": {
     "min": 33866,
     "median": 50966,
     "max": 51074,
-    "calls": 29187
+    "calls": 29135
    },
    "ERC20Mock.0x18160ddd": {
     "min": 2300,
