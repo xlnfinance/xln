@@ -530,6 +530,38 @@ library EntityRegistryOps {
     }
   }
 
+  function _tallyDividendDepositorySupport(
+    address[] storage shareDepositories,
+    mapping(bytes32 => mapping(address => uint256)) storage dividendReserveTokenIds,
+    mapping(uint256 => mapping(address => Checkpoints.Trace208)) storage dividendCheckpoints,
+    bytes32 entityId,
+    uint256 tokenId,
+    bytes32[] memory voterEntityIds,
+    uint48 snapshotTs
+  ) private view returns (uint256 depTotal) {
+    uint256 depCount = shareDepositories.length;
+    for (uint256 d = 0; d < depCount; d++) {
+      address depository = shareDepositories[d];
+      uint256 internalTokenId = dividendReserveTokenIds[entityId][depository];
+      if (internalTokenId == 0 || !_depositoryIdle(depository)) continue;
+      uint256 heldAtSnapshot = dividendCheckpoints[tokenId][depository].upperLookupRecent(snapshotTs);
+      if (heldAtSnapshot == 0) continue;
+      (bool ownOk, uint256 ownDep) = _reserveAt(depository, entityId, internalTokenId, snapshotTs);
+      if (!ownOk) continue;
+      uint256 remainingHeld = heldAtSnapshot > ownDep ? heldAtSnapshot - ownDep : 0;
+      uint256 depSupport = 0;
+      for (uint256 i = 0; i < voterEntityIds.length && depSupport < remainingHeld; i++) {
+        bytes32 voterEntityId = voterEntityIds[i];
+        if (voterEntityId == bytes32(0) || voterEntityId == entityId) continue;
+        (bool balOk, uint256 bal) = _reserveAt(depository, voterEntityId, internalTokenId, snapshotTs);
+        if (!balOk || bal == 0) continue;
+        uint256 room = remainingHeld - depSupport;
+        depSupport += bal < room ? bal : room;
+      }
+      depTotal += depSupport;
+    }
+  }
+
   /// @dev Verify sorted unique DIVIDEND voters reach >50% of circulating supply at `snapshotTs`,
   ///      counting both direct ERC-1155 balances and idle Depository reserve balances (capped per
   ///      Depository at heldAtSnapshot - ownDep so custody shares are never double-counted).
@@ -560,27 +592,9 @@ library EntityRegistryOps {
       totalSupport += dividendCheckpoints[tokenId][voter].upperLookupRecent(snapshotTs);
       previousVoter = voter;
     }
-    uint256 depCount = shareDepositories.length;
-    for (uint256 d = 0; d < depCount; d++) {
-      address depository = shareDepositories[d];
-      uint256 internalTokenId = dividendReserveTokenIds[entityId][depository];
-      if (internalTokenId == 0 || !_depositoryIdle(depository)) continue;
-      uint256 heldAtSnapshot = dividendCheckpoints[tokenId][depository].upperLookupRecent(snapshotTs);
-      if (heldAtSnapshot == 0) continue;
-      (bool ownOk, uint256 ownDep) = _reserveAt(depository, entityId, internalTokenId, snapshotTs);
-      if (!ownOk) continue;
-      uint256 remainingHeld = heldAtSnapshot > ownDep ? heldAtSnapshot - ownDep : 0;
-      uint256 depSupport = 0;
-      for (uint256 i = 0; i < voterEntityIds.length && depSupport < remainingHeld; i++) {
-        bytes32 voterEntityId = voterEntityIds[i];
-        if (voterEntityId == bytes32(0) || voterEntityId == entityId) continue;
-        (bool balOk, uint256 bal) = _reserveAt(depository, voterEntityId, internalTokenId, snapshotTs);
-        if (!balOk || bal == 0) continue;
-        uint256 room = remainingHeld - depSupport;
-        depSupport += bal < room ? bal : room;
-      }
-      totalSupport += depSupport;
-    }
+    totalSupport += _tallyDividendDepositorySupport(
+      shareDepositories, dividendReserveTokenIds, dividendCheckpoints, entityId, tokenId, voterEntityIds, snapshotTs
+    );
     if (totalSupport == 0) revert ShareSupporterHasNoShares();
     if (totalSupport <= circulating / 2) revert InsufficientShareSupport();
   }
