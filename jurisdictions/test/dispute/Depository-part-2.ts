@@ -503,9 +503,9 @@ describe('Depository', () => {
         expect(await probe()).to.equal(true);
         await time.setNextBlockTimestamp(Number(timeout + 1n));
       } else {
-        await expect(probe()).to.be.revertedWithCustomError(depository, 'E6');
+        await expect(probe()).to.be.revertedWithCustomError(depository, 'E2');
         await time.increaseTo(Number(deadline));
-        await expect(probe()).to.be.revertedWithCustomError(depository, 'E6');
+        await expect(probe()).to.be.revertedWithCustomError(depository, 'E2');
         await time.increaseTo(Number(deadline + 1n));
         expect(await probe()).to.equal(true);
         await time.setNextBlockTimestamp(Number(deadline + 2n));

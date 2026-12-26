@@ -529,7 +529,7 @@ describe("Hanko Authorization", function () {
   });
 
   it("rejects an Entity claim as the default proposer at member zero", async function () {
-    const { entityRegistry, entity1 } = await loadFixture(deployFixture);
+    const { entityRegistry, hankoVerifier, entity1 } = await loadFixture(deployFixture);
     const hash = ethers.keccak256(ethers.toUtf8Bytes("entity proposer forbidden"));
     const childId = singleSignerLazyEntityId(entity1.address);
     const parentId = boardHash(1, [childId], [1]);
@@ -538,7 +538,7 @@ describe("Hanko Authorization", function () {
       [parentId, [1], [1], 1],
     ]);
     await expect(entityRegistry.verifyHankoSignature(hanko, hash))
-      .to.be.revertedWithCustomError(entityRegistry, "InvalidHankoFirstMember");
+      .to.be.revertedWithCustomError(hankoVerifier, "InvalidHankoFirstMember");
   });
 
   it("verifies an EOA-anchored parent from an already-verified child claim", async function () {
@@ -578,7 +578,7 @@ describe("Hanko Authorization", function () {
   });
 
   it("rejects self and future claim references", async function () {
-    const { entityRegistry, entity1, entity2 } = await loadFixture(deployFixture);
+    const { entityRegistry, hankoVerifier, entity1, entity2 } = await loadFixture(deployFixture);
     const hash = ethers.keccak256(ethers.toUtf8Bytes("recursive claim order"));
     const childId = singleSignerLazyEntityId(entity1.address);
     const anchor = addressEntityId(entity2.address);
@@ -588,17 +588,17 @@ describe("Hanko Authorization", function () {
       [childId, [1], [1], 1],
     ]);
     await expect(entityRegistry.verifyHankoSignature(futureReference, hash))
-      .to.be.revertedWithCustomError(entityRegistry, "InvalidHankoClaimOrder");
+      .to.be.revertedWithCustomError(hankoVerifier, "InvalidHankoClaimOrder");
 
     const selfReference = buildClaimsHanko(hash, [deriveHardhatPrivateKey(1)], [anchor], [
       [childId, [0, 2], [1, 1], 1],
     ]);
     await expect(entityRegistry.verifyHankoSignature(selfReference, hash))
-      .to.be.revertedWithCustomError(entityRegistry, "InvalidHankoClaimOrder");
+      .to.be.revertedWithCustomError(hankoVerifier, "InvalidHankoClaimOrder");
   });
 
   it("rejects duplicate claim Entity ids", async function () {
-    const { entityRegistry, entity1 } = await loadFixture(deployFixture);
+    const { entityRegistry, hankoVerifier, entity1 } = await loadFixture(deployFixture);
     const hash = ethers.keccak256(ethers.toUtf8Bytes("duplicate recursive claim"));
     const childId = singleSignerLazyEntityId(entity1.address);
     const duplicate = buildClaimsHanko(hash, [deriveHardhatPrivateKey(1)], [], [
@@ -606,7 +606,7 @@ describe("Hanko Authorization", function () {
       [childId, [0], [1], 1],
     ]);
     await expect(entityRegistry.verifyHankoSignature(duplicate, hash))
-      .to.be.revertedWithCustomError(entityRegistry, "DuplicateHankoClaimEntity");
+      .to.be.revertedWithCustomError(hankoVerifier, "DuplicateHankoClaimEntity");
   });
 
   it("canonical Hanko verification uses the current board of a registered entity", async function () {
