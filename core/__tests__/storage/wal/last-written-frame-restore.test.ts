@@ -7,6 +7,7 @@ import { Level } from 'level';
 import { createEmptyEnv } from '../../../runtime';
 import { getPerfMs } from '../../../support/time';
 import { readStorageFrameRecord, saveRuntimeFrameToStorage } from '../../../node/storage';
+import { verifyStorageTailIntegrity } from '../../../node/storage/read/verify';
 import {
   clearRuntimeMachineGraphCache,
   getLastWrittenFrame,
@@ -37,7 +38,7 @@ afterEach(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
-test('clearRuntimeMachineGraphCache invalidates lastWrittenFrame so H+1 chains off the restored base hash', async () => {
+test('clearRuntimeMachineGraphCache invalidates lastWrittenFrame on in-place WAL base replacement', async () => {
   const env = createEmptyEnv('last-written-frame-restore', 1);
   env.quietRuntimeLogs = true;
   env.runtimeConfig = { ...env.runtimeConfig, storage: { materializePeriodFrames: 1, snapshotPeriodFrames: 1_000 } };
@@ -64,19 +65,17 @@ test('clearRuntimeMachineGraphCache invalidates lastWrittenFrame so H+1 chains o
   expect(originalBase).not.toBeNull();
   expect(getLastWrittenFrame(walDb)).toMatchObject({ height: 1, hash: originalBase!.frameHash });
 
-  // Simulate replacing the authoritative WAL base at the SAME height 1 with a
-  // different frame hash (the exact sequence performed by restore-import.ts:249).
+  // Replace the authoritative WAL base in place at height 2 (decideExistingWal
+  // replaces when verified.latestHeight < options.height and rejects conflicting
+  // same-height restores).
   const cfg = resolveStorageRuntimeConfig(env);
-  const staleHash = originalBase!.frameHash;
-  const restoredHeight = 1;
-  const restoredTimestamp = 2_000;
-  env.state.height = restoredHeight;
-  env.state.timestamp = restoredTimestamp;
+  env.state.height = 2;
+  env.state.timestamp = 2_000;
   await replaceRestoredStorageBase({
     walDb,
     currentDb: current,
-    height: restoredHeight,
-    timestamp: restoredTimestamp,
+    height: 2,
+    timestamp: 2_000,
     docs: [],
     replicaMetas: [],
     headConfig: {
@@ -92,23 +91,22 @@ test('clearRuntimeMachineGraphCache invalidates lastWrittenFrame so H+1 chains o
     certifiedBoardNodes: [],
   });
 
-  // In-place base swap must have cleared the remembered frame hash.
+  // In-place base swap must clear the remembered frame immediately.
   expect(getLastWrittenFrame(walDb)).toBeUndefined();
 
-  const restoredBase = await readStorageFrameRecord(walDb, 1);
-  expect(restoredBase).not.toBeNull();
-  expect(restoredBase!.frameHash).not.toBe(staleHash);
+  const restoredBase2 = await readStorageFrameRecord(walDb, 2);
+  expect(restoredBase2).not.toBeNull();
 
-  // Appending frame 2 must link to the restored frame's hash, never staleHash.
-  await saveFrame(2, 3_000);
-  const frame2 = await readStorageFrameRecord(walDb, 2);
-  expect(frame2?.prevFrameHash).toBe(restoredBase!.frameHash);
-  expect(frame2?.prevFrameHash).not.toBe(staleHash);
+  // Appending frame 3 must chain off the restored height-2 frame hash.
+  await saveFrame(3, 3_000);
+  const frame3 = await readStorageFrameRecord(walDb, 3);
+  expect(frame3?.prevFrameHash).toBe(restoredBase2!.frameHash);
+  expect(await verifyStorageTailIntegrity(walDb)).toMatchObject({ latestHeight: 3 });
 
   // Direct clear helper also drops explicit remembered entries.
   rememberLastWrittenFrame(walDb, {
     height: 99,
-    hash: staleHash,
+    hash: originalBase!.frameHash,
     outputIndex: originalBase!.outputIndex,
   });
   expect(getLastWrittenFrame(walDb)?.height).toBe(99);
