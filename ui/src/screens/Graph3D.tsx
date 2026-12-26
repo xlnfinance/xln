@@ -128,7 +128,7 @@ export function Graph3D() {
 		let last = performance.now();
 		let rafId = 0;
 		const tick = (now: number): void => {
-			const dt = (now - last) / 1000;
+			const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
 			last = now;
 			setProgress(prev => {
 				const next = prev + dt * 7.5 * speed;
@@ -140,8 +140,9 @@ export function Graph3D() {
 		return () => cancelAnimationFrame(rafId);
 	}, [playing, speed, liveMode]);
 
-	// Keyboard shortcuts: Space play/pause, arrows step chapters.
+	// Keyboard shortcuts: Space play/pause, arrows step chapters (scenario mode only).
 	useEffect(() => {
+		if (liveMode) return;
 		const onKey = (event: KeyboardEvent): void => {
 			if (event.target instanceof HTMLInputElement || event.target instanceof HTMLButtonElement) return;
 			if (event.code === 'Space') {

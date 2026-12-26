@@ -1269,16 +1269,30 @@ export const createDirectRuntimeWsRoute = (options: DirectRuntimeWsOptions) => {
         return { handled: false };
       }
       const clientIp = resolveRequestClientIp(request, serverRef.requestIP?.(request)?.address);
+      const pendingCount = clientIp ? (context.pendingHellosByIp.get(clientIp) ?? 0) : 0;
       if (options.hub && (
         context.sessions.size - context.sessionsByRuntime.size >= MAX_HELLOS ||
         context.sessionsByRuntime.size >= MAX_PEERS ||
-        (clientIp && (context.pendingHellosByIp.get(clientIp) ?? 0) >= MAX_PENDING_HELLOS_PER_IP)
+        (clientIp && pendingCount >= MAX_PENDING_HELLOS_PER_IP)
       )) {
         return { handled: true, response: new Response('Hub busy', { status: 503, headers: { 'Retry-After': '1' } }) };
       }
-      const upgraded = serverRef.upgrade(request, {
-        data: clientIp ? { type: 'direct-runtime', clientIp } : { type: 'direct-runtime' },
-      });
+      // Reserve synchronously before upgrade() to close the fetch->open TOCTOU window.
+      if (clientIp) {
+        context.pendingHellosByIp.set(clientIp, pendingCount + 1);
+      }
+      let upgraded = false;
+      try {
+        upgraded = serverRef.upgrade(request, {
+          data: clientIp ? { type: 'direct-runtime', clientIp } : { type: 'direct-runtime' },
+        });
+      } finally {
+        if (!upgraded && clientIp) {
+          const next = (context.pendingHellosByIp.get(clientIp) ?? 1) - 1;
+          if (next <= 0) context.pendingHellosByIp.delete(clientIp);
+          else context.pendingHellosByIp.set(clientIp, next);
+        }
+      }
       return upgraded
         ? { handled: true }
         : { handled: true, response: new Response('WebSocket upgrade failed', { status: 400 }) };
@@ -1290,7 +1304,6 @@ export const createDirectRuntimeWsRoute = (options: DirectRuntimeWsOptions) => {
         const clientIp = ws.data?.clientIp;
         if (clientIp) {
           session.pendingClientIp = clientIp;
-          context.pendingHellosByIp.set(clientIp, (context.pendingHellosByIp.get(clientIp) ?? 0) + 1);
         }
         session.helloTimer = setTimeout(() => {
           forgetSession(context, ws);

@@ -521,6 +521,22 @@ export function MonochromeGraph3D({
 		return null;
 	};
 
+	useEffect(() => {
+		const canvas = canvasRef.current;
+		if (!canvas) return;
+		const onWheel = (event: WheelEvent): void => {
+			event.preventDefault();
+			targetCameraRef.current = null;
+			const cam = cameraRef.current;
+			cameraRef.current = {
+				...cam,
+				distance: Math.max(4.5, Math.min(20, cam.distance + event.deltaY * 0.01)),
+			};
+		};
+		canvas.addEventListener('wheel', onWheel, { passive: false });
+		return () => canvas.removeEventListener('wheel', onWheel);
+	}, []);
+
 	return (
 		<canvas
 			ref={canvasRef}
@@ -565,15 +581,6 @@ export function MonochromeGraph3D({
 						onSelectAccount(null);
 					}
 				}
-			}}
-			onWheel={event => {
-				event.preventDefault();
-				targetCameraRef.current = null;
-				const cam = cameraRef.current;
-				cameraRef.current = {
-					...cam,
-					distance: Math.max(4.5, Math.min(20, cam.distance + event.deltaY * 0.01)),
-				};
 			}}
 		/>
 	);

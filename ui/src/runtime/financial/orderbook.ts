@@ -245,7 +245,7 @@ function useRelayBook(input: {
       document.removeEventListener('visibilitychange', wake);
       release(last);
     };
-  }, [input.enabled, input.hubId, input.relayUrl, input.pageLocation, input.pairId, input.depth]);
+  }, [input.enabled, input.hubId, input.mergeHubs, input.relayUrl, input.pageLocation, input.pairId, input.depth]);
 
   return useMemo(() => {
     if (!input.enabled) return null;
@@ -265,7 +265,7 @@ function useRelayBook(input: {
       updatedAt: snapshot?.updatedAt ?? 0,
       error,
     };
-  }, [input.enabled, input.hubId, input.pairId, input.ownEntityId, input.lotScale, latestSnapshot, status, error]);
+  }, [input.enabled, input.hubId, input.mergeHubs, input.pairId, input.ownEntityId, input.lotScale, latestSnapshot, status, error]);
 }
 
 /**

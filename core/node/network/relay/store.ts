@@ -466,7 +466,7 @@ const makeRoomForProfile = (store: RelayStore, runtimeId: string): string | null
       }
       continue;
     }
-    if ((counts.get(profile.runtimeId) ?? 0) > 1 && profile.runtimeId !== runtimeId) {
+    if (ofRuntime === 0 && (counts.get(profile.runtimeId) ?? 0) > 1 && profile.runtimeId !== runtimeId) {
       if (!oldestExcessConnected || (hub === oldestExcessConnected.hub ? seq < oldestExcessConnected.seq : oldestExcessConnected.hub)) {
         oldestExcessConnected = { entityId, hub, seq };
       }

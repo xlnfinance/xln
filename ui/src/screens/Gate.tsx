@@ -503,6 +503,7 @@ export function Gate() {
       show('Creating your keys', signal);
       let lastProgressMs = -Infinity;
       let capturedPqRoot: Uint8Array | null = null;
+      try {
       const result = await deriveBrainvaultMnemonic(
         name,
         passphrase,
@@ -519,7 +520,6 @@ export function Gate() {
           capturedPqRoot = new Uint8Array(keyCopy);
         },
       );
-      try {
       signal.throwIfAborted();
       setProgress(null);
       const vaultId = runtimeIdForSeed(result.mnemonic).toLowerCase();

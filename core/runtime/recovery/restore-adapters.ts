@@ -3,6 +3,7 @@ import { getLocalSignerPrivateKey } from '../../account/crypto';
 import { assertBrowserVMJurisdiction } from '../../jurisdiction/adapter/browservm/browservm-registry';
 import { findWatcherJurisdictionReplica } from '../../jurisdiction/adapter/watcher/observe/watcher-replica';
 import { requireDurableJurisdictionStack } from '../../jurisdiction/machine/contract-address';
+import { getJurisdictionIdentityRef } from '../../jurisdiction/machine/jurisdiction-runtime';
 import type { EntityReplica } from '../../entity/types';
 import type { RuntimeReplica, RuntimeTx } from '../types';
 import type { JReplica } from '../../types/jurisdiction-runtime';
@@ -166,7 +167,11 @@ export const reconcileRecoveryInfraEffects = async (
       const prepared = preparedMap?.get(preparedKey);
       if (prepared) {
         preparedMap?.delete(preparedKey);
-        if (!adapter) {
+        const ref = getJurisdictionIdentityRef(jReplica).toLowerCase();
+        const hasTrustedOverride =
+          env.infrastructure?.trustedJurisdictionRpcUrls?.has(ref) ||
+          env.infrastructure?.trustedJurisdictionTronHosts?.has(ref);
+        if (!adapter && !hasTrustedOverride) {
           try {
             await assertJAdapterMatchesReplica(canonicalName, jReplica, prepared);
             attachLiveJAdapter(env, canonicalName, prepared);

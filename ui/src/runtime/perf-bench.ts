@@ -128,8 +128,15 @@ export function RoutePerfTracker(): null {
   useEffect(() => {
     installXlnPerfHandle();
     const startUs = startedUsRef.current;
+    let wentHidden = typeof document !== 'undefined' && document.visibilityState !== 'visible';
+    const onVisibility = (): void => {
+      if (document.visibilityState !== 'visible') wentHidden = true;
+    };
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility);
+    let cleanupRaf2: (() => void) | undefined;
     const raf1 = requestAnimationFrame(() => {
       const raf2 = requestAnimationFrame(() => {
+        if (wentHidden || (typeof document !== 'undefined' && document.visibilityState !== 'visible')) return;
         const durationUs = nowUs() - startUs;
         recordPerfEvent('screen', routeKey, durationUs);
         if (durationUs >= SCREEN_SLA_US) {
@@ -148,8 +155,8 @@ export function RoutePerfTracker(): null {
       });
       cleanupRaf2 = () => cancelAnimationFrame(raf2);
     });
-    let cleanupRaf2: (() => void) | undefined;
     return () => {
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility);
       cancelAnimationFrame(raf1);
       cleanupRaf2?.();
     };
