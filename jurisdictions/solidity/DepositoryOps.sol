@@ -254,26 +254,43 @@ library DepositoryOps {
       && uint256(entity) == meta.externalTokenId;
   }
 
-  /// @notice True when moving `entity`'s own Class A CONTROL reserve must be
-  ///         blocked because external CONTROL shares circulate (either now or
-  ///         at the prior-second checkpoint in EntityRegistry).
+  /// @notice True when `meta` is `entity`'s own Class B DIVIDEND share token.
+  function isIssuerDividendToken(
+    bytes32 entity,
+    TokenMetadata storage meta,
+    address entityRegistry
+  ) public view returns (bool) {
+    return meta.tokenType == TypeERC1155
+      && meta.contractAddress == entityRegistry
+      && (meta.externalTokenId >> 255) == 1
+      && uint256(entity) == uint256(uint160(meta.externalTokenId));
+  }
+
+  /// @notice True when moving `entity`'s own Class A CONTROL or Class B DIVIDEND
+  ///         reserve must be blocked because external shares circulate (either now
+  ///         or at the prior-second checkpoint in EntityRegistry).
   /// @dev Consolidating repurchased shares back to the statutory treasury via
   ///      R2E (`receivingEntity == entityTreasury(entityNumber)`) remains allowed;
   ///      every other outflow (R2R, R2C, other R2E, negative Settlement diff)
   ///      reverts `E4()`. Involuntary recourse (`_settleShortfall` / `_enforceDebts`)
-  ///      passes `bytes32(0)` and skips seizing locked own CONTROL reserves.
+  ///      passes `bytes32(0)` and skips seizing locked own share reserves.
   function isBlockedGovReserveOutflow(
     bytes32 entity,
     TokenMetadata storage meta,
     address entityRegistry,
     bytes32 receivingEntity
   ) public view returns (bool) {
-    if (!isIssuerControlToken(entity, meta, entityRegistry)) return false;
+    bool isControl = isIssuerControlToken(entity, meta, entityRegistry);
+    bool isDividend = !isControl && isIssuerDividendToken(entity, meta, entityRegistry);
+    if (!isControl && !isDividend) return false;
+    uint256 entityNumber = uint256(entity);
     if (
       receivingEntity != bytes32(0) &&
-      receivingEntity == bytes32(uint256(uint160(entityTreasury(meta.externalTokenId))))
+      receivingEntity == bytes32(uint256(uint160(entityTreasury(entityNumber))))
     ) return false;
-    return IEntityRegistry(entityRegistry).hasExternalCirculatingControl(meta.externalTokenId);
+    return isControl
+      ? IEntityRegistry(entityRegistry).hasExternalCirculatingControl(entityNumber)
+      : IEntityRegistry(entityRegistry).hasExternalCirculatingDividend(entityNumber);
   }
 
   /// @notice Register an external token in Depository storage via DELEGATECALL.

@@ -35,6 +35,9 @@ library EntityRegistryOps {
   error BoardGracePeriodActive();
   error DividendAuthorityDisabled();
   error FoundationAuthorityDisabled();
+  error ControlShareReleasePending();
+  error NoPendingControlShareRelease();
+  error ControlShareReleaseDelayNotMet();
 
   event ControlReserveTokenSynced(bytes32 indexed entityId, address indexed depository, uint256 internalTokenId);
   event BoardActivated(
@@ -61,6 +64,28 @@ library EntityRegistryOps {
     uint256 tokenId
   );
   event FoundationDelayExtended(bytes32 indexed entityId, uint32 previousDelay, uint32 newDelay);
+  event ControlShareReleaseQueued(
+    bytes32 indexed entityId,
+    address indexed recipient,
+    bytes32 indexed beneficiaryEntity,
+    uint256 actionNonce,
+    uint256 activateAt,
+    uint256 controlAmount,
+    uint256 dividendAmount,
+    string purpose
+  );
+  event ControlShareReleaseCancelled(
+    bytes32 indexed entityId,
+    uint256 actionNonce,
+    bytes32 digest
+  );
+  event BoardProposed(
+    bytes32 indexed entityId,
+    bytes32 indexed proposedBoardHash,
+    ProposerType authority,
+    uint256 proposalNonce,
+    uint256 activateAt
+  );
 
   uint256 internal constant TOTAL_CONTROL_SUPPLY = 100_000_000_000;
   uint256 internal constant TOTAL_DIVIDEND_SUPPLY = 100_000_000_000;
@@ -505,7 +530,9 @@ library EntityRegistryOps {
     }
   }
 
-  /// @dev Verify sorted unique DIVIDEND voters reach >50% of circulating supply at `snapshotTs`.
+  /// @dev Verify sorted unique DIVIDEND voters reach >50% of circulating supply at `snapshotTs`,
+  ///      counting both direct ERC-1155 balances and idle Depository reserve balances (capped per
+  ///      Depository at heldAtSnapshot - ownDep so custody shares are never double-counted).
   function checkDividendShareMajority(
     address[] storage shareDepositories,
     mapping(bytes32 => mapping(address => uint256)) storage dividendReserveTokenIds,
@@ -513,6 +540,7 @@ library EntityRegistryOps {
     bytes32 entityId,
     uint256 tokenId,
     address[] memory voters,
+    bytes32[] memory voterEntityIds,
     uint48 snapshotTs
   ) external view {
     if (voters.length == 0) revert MissingShareSupport();
@@ -529,11 +557,31 @@ library EntityRegistryOps {
       if (voter == selfTreasury) revert TreasuryCannotVote();
       if (voter == previousVoter) revert DuplicateShareSupporter();
       if (voter < previousVoter) revert ShareSupportersNotSorted();
-      uint256 balance = dividendCheckpoints[tokenId][voter].upperLookupRecent(snapshotTs);
-      if (balance == 0) revert ShareSupporterHasNoShares();
-      totalSupport += balance;
+      totalSupport += dividendCheckpoints[tokenId][voter].upperLookupRecent(snapshotTs);
       previousVoter = voter;
     }
+    uint256 depCount = shareDepositories.length;
+    for (uint256 d = 0; d < depCount; d++) {
+      address depository = shareDepositories[d];
+      uint256 internalTokenId = dividendReserveTokenIds[entityId][depository];
+      if (internalTokenId == 0 || !_depositoryIdle(depository)) continue;
+      uint256 heldAtSnapshot = dividendCheckpoints[tokenId][depository].upperLookupRecent(snapshotTs);
+      if (heldAtSnapshot == 0) continue;
+      (bool ownOk, uint256 ownDep) = _reserveAt(depository, entityId, internalTokenId, snapshotTs);
+      if (!ownOk) continue;
+      uint256 remainingHeld = heldAtSnapshot > ownDep ? heldAtSnapshot - ownDep : 0;
+      uint256 depSupport = 0;
+      for (uint256 i = 0; i < voterEntityIds.length && depSupport < remainingHeld; i++) {
+        bytes32 voterEntityId = voterEntityIds[i];
+        if (voterEntityId == bytes32(0) || voterEntityId == entityId) continue;
+        (bool balOk, uint256 bal) = _reserveAt(depository, voterEntityId, internalTokenId, snapshotTs);
+        if (!balOk || bal == 0) continue;
+        uint256 room = remainingHeld - depSupport;
+        depSupport += bal < room ? bal : room;
+      }
+      totalSupport += depSupport;
+    }
+    if (totalSupport == 0) revert ShareSupporterHasNoShares();
     if (totalSupport <= circulating / 2) revert InsufficientShareSupport();
   }
 
@@ -786,5 +834,141 @@ library EntityRegistryOps {
       if (heldInternally < TOTAL_CONTROL_SUPPLY) return true;
     }
     return false;
+  }
+
+  /// @dev True once at least 1 Class B DIVIDEND share circulates outside both
+  ///      `entityTreasury(entityNumber)` and the issuer's own Depository reserves
+  ///      either now or at the prior-second checkpoint (blocks same-block flash-loan bypass).
+  function hasExternalCirculatingDividend(
+    address[] storage shareDepositories,
+    mapping(bytes32 => mapping(address => uint256)) storage dividendReserveTokenIds,
+    mapping(uint256 => mapping(address => Checkpoints.Trace208)) storage dividendCheckpoints,
+    uint256 entityNumber
+  ) external view returns (bool) {
+    bytes32 entityId = bytes32(entityNumber);
+    uint256 divTokenId = entityNumber | (uint256(1) << 255);
+    address treasuryAddr = entityTreasury(entityNumber);
+    Checkpoints.Trace208 storage treasury = dividendCheckpoints[divTokenId][treasuryAddr];
+    if (treasury.length() == 0) return false;
+    uint256 passes = block.timestamp > treasury.at(0)._key ? 2 : 1;
+    uint256 depositoryCount = shareDepositories.length;
+    for (uint256 pass = 0; pass < passes; pass++) {
+      uint48 snapshotTs = uint48(block.timestamp - pass);
+      uint256 heldInternally = treasury.upperLookupRecent(snapshotTs);
+      for (uint256 d = 0; d < depositoryCount; d++) {
+        address depository = shareDepositories[d];
+        uint256 internalTokenId = dividendReserveTokenIds[entityId][depository];
+        if (internalTokenId == 0 || !_depositoryIdle(depository)) continue;
+        (bool ok, uint256 ownRes) = _reserveAt(depository, entityId, internalTokenId, snapshotTs);
+        if (ok) {
+          uint256 cap = dividendCheckpoints[divTokenId][depository].upperLookupRecent(snapshotTs);
+          heldInternally += ownRes < cap ? ownRes : cap;
+        }
+      }
+      if (heldInternally < TOTAL_DIVIDEND_SUPPLY) return true;
+    }
+    return false;
+  }
+
+  /// @dev Persist a validated board proposal and compute its activation timestamp.
+  function commitBoardProposal(
+    Entity storage entity,
+    mapping(bytes32 => uint256) storage boardActionNonces,
+    mapping(bytes32 => uint256) storage controlActionNonces,
+    mapping(bytes32 => uint256) storage pendingProposalNonce,
+    mapping(bytes32 => bytes) storage proposedBoards,
+    mapping(bytes32 => uint32) storage boardChangeDelays,
+    bytes32 entityId,
+    bytes32 newBoardHash,
+    bytes memory canonicalBoard,
+    ProposerType proposerType,
+    uint256 actionNonce
+  ) external {
+    EntityArticles memory articles = entity.articles;
+    uint32 delay = proposerType == ProposerType.DIVIDEND
+      ? articles.dividendDelay
+      : proposerType == ProposerType.FOUNDATION
+        ? articles.foundationDelay
+        : articles.controlDelay;
+    if (proposerType == ProposerType.BOARD) {
+      uint32 boardDelay = boardChangeDelays[entity.currentBoardHash];
+      if (boardDelay > delay) delay = boardDelay;
+    }
+    uint256 activateAt = block.timestamp + delay;
+    if (proposerType == ProposerType.CONTROL) {
+      controlActionNonces[entityId] = actionNonce;
+    } else {
+      boardActionNonces[entityId] = actionNonce;
+    }
+    entity.proposedBoardHash = newBoardHash;
+    proposedBoards[entityId] = canonicalBoard;
+    entity.activateAt = activateAt;
+    entity.proposerType = proposerType;
+    pendingProposalNonce[entityId] = actionNonce;
+    emit BoardProposed(entityId, newBoardHash, proposerType, actionNonce, activateAt);
+  }
+
+  /// @dev Queue a CONTROL-approved treasury share release behind `articles.controlDelay`.
+  function queueControlShareRelease(
+    Entity storage entity,
+    mapping(bytes32 => uint256) storage controlActionNonces,
+    mapping(bytes32 => PendingControlRelease) storage pendingControlReleases,
+    bytes32 entityId,
+    address recipient,
+    bytes32 beneficiaryEntity,
+    uint256 controlAmount,
+    uint256 dividendAmount,
+    uint256 actionNonce,
+    bytes32 digest,
+    string calldata purpose
+  ) external {
+    if (pendingControlReleases[entityId].activateAt != 0) revert ControlShareReleasePending();
+    uint256 activateAt = block.timestamp + entity.articles.controlDelay;
+    controlActionNonces[entityId] = actionNonce;
+    pendingControlReleases[entityId] = PendingControlRelease({
+      recipient: recipient,
+      beneficiaryEntity: beneficiaryEntity,
+      controlAmount: controlAmount,
+      dividendAmount: dividendAmount,
+      activateAt: activateAt,
+      actionNonce: actionNonce,
+      digest: digest,
+      purpose: purpose
+    });
+    emit ControlShareReleaseQueued(
+      entityId, recipient, beneficiaryEntity, actionNonce, activateAt, controlAmount, dividendAmount, purpose
+    );
+  }
+
+  /// @dev Validate and consume a matured pending CONTROL share release.
+  function consumePendingControlRelease(
+    mapping(bytes32 => PendingControlRelease) storage pendingControlReleases,
+    bytes32 entityId
+  ) external returns (PendingControlRelease memory pending) {
+    pending = pendingControlReleases[entityId];
+    if (pending.activateAt == 0) revert NoPendingControlShareRelease();
+    if (block.timestamp < pending.activateAt) revert ControlShareReleaseDelayNotMet();
+    delete pendingControlReleases[entityId];
+  }
+
+  /// @dev Build cancellation digest for an active pending CONTROL share release.
+  function prepareCancelControlShareRelease(
+    mapping(bytes32 => PendingControlRelease) storage pendingControlReleases,
+    bytes32 entityId
+  ) external view returns (bytes32 digest, uint256 actionNonce) {
+    PendingControlRelease storage pending = pendingControlReleases[entityId];
+    if (pending.activateAt == 0) revert NoPendingControlShareRelease();
+    actionNonce = pending.actionNonce;
+    digest = keccak256(abi.encode(CONTROL_RELEASE_SHARES_DOMAIN, "CANCEL", block.chainid, address(this), entityId, actionNonce, pending.digest));
+  }
+
+  function clearPendingControlRelease(
+    mapping(bytes32 => PendingControlRelease) storage pendingControlReleases,
+    bytes32 entityId,
+    uint256 actionNonce,
+    bytes32 digest
+  ) external {
+    delete pendingControlReleases[entityId];
+    emit ControlShareReleaseCancelled(entityId, actionNonce, digest);
   }
 }

@@ -107,6 +107,8 @@ contract EntityRegistry is ERC1155 {
   // Slot 22: ER-F2 O(1) retired-board grace expiry map (replaces bounded array).
   // Anchored slots 3,4,5,7,11 and Entity offsets 0..9 stay byte-for-byte intact.
   mapping(bytes32 => mapping(bytes32 => uint64)) public retiredBoardValidUntil;
+  // Slot 23: queued CONTROL-approved treasury share releases (timelocked by `controlDelay`).
+  mapping(bytes32 => PendingControlRelease) public pendingControlReleases;
 
   // Fixed token supplies for all entities (immutable and fair)
   uint256 public constant TOTAL_CONTROL_SUPPLY = 100_000_000_000;
@@ -605,25 +607,19 @@ contract EntityRegistry is ERC1155 {
     bytes32 proposalHash = computeBoardProposalHash(entityId, newBoardHash, proposerType, actionNonce);
     _requireBoardAuthority(entityId, proposerType, proposalHash, authorizations, hubAttestations, snapshotTs);
 
-    uint32 delay = _authorityDelay(articles, proposerType);
-    if (proposerType == ProposerType.BOARD) {
-      uint32 boardDelay = boardChangeDelays[entity.currentBoardHash];
-      if (boardDelay > delay) delay = boardDelay;
-    }
-    uint256 activateAt = block.timestamp + delay;
-
-    if (isControlLane) {
-      controlActionNonces[entityId] = actionNonce;
-    } else {
-      boardActionNonces[entityId] = actionNonce;
-    }
-    entity.proposedBoardHash = newBoardHash;
-    proposedBoards[entityId] = canonicalBoard;
-    entity.activateAt = activateAt;
-    entity.proposerType = proposerType;
-    pendingProposalNonce[entityId] = actionNonce;
-
-    emit BoardProposed(entityId, newBoardHash, proposerType, actionNonce, activateAt);
+    EntityRegistryOps.commitBoardProposal(
+      entity,
+      boardActionNonces,
+      controlActionNonces,
+      pendingProposalNonce,
+      proposedBoards,
+      boardChangeDelays,
+      entityId,
+      newBoardHash,
+      canonicalBoard,
+      proposerType,
+      actionNonce
+    );
   }
 
   /**
@@ -860,6 +856,7 @@ contract EntityRegistry is ERC1155 {
   ) internal view {
     (, uint256 tokenId) = getTokenIds(uint256(entityId));
     address[] memory voters = new address[](authorizations.length);
+    bytes32[] memory voterEntityIds = new bytes32[](authorizations.length);
     for (uint256 i = 0; i < authorizations.length; i++) {
       if (authorizations[i].length == 65) {
         voters[i] = HankoVerifier.recoverRaw(digest, authorizations[i]);
@@ -868,6 +865,7 @@ contract EntityRegistry is ERC1155 {
         uint256 voterNumber = uint256(voterEntityId);
         if (!valid || voterNumber == 0 || voterNumber >= nextNumber) revert InvalidShareSupportSignature();
         voters[i] = entityTreasury(voterNumber);
+        voterEntityIds[i] = voterEntityId;
       }
     }
     EntityRegistryOps.checkDividendShareMajority(
@@ -877,6 +875,7 @@ contract EntityRegistry is ERC1155 {
       entityId,
       tokenId,
       voters,
+      voterEntityIds,
       snapshotTs
     );
   }
@@ -943,6 +942,19 @@ contract EntityRegistry is ERC1155 {
       controlReserveTokenIds,
       _controlTreasuryCheckpoints,
       _depositoryControlCheckpoints,
+      entityNumber
+    );
+  }
+
+  function hasExternalCirculatingDividend(uint256 entityNumber) external view returns (bool) {
+    return _hasExternalCirculatingDividend(entityNumber);
+  }
+
+  function _hasExternalCirculatingDividend(uint256 entityNumber) internal view returns (bool) {
+    return EntityRegistryOps.hasExternalCirculatingDividend(
+      _shareDepositories,
+      dividendReserveTokenIds,
+      _dividendCheckpoints,
       entityNumber
     );
   }
@@ -1100,10 +1112,12 @@ contract EntityRegistry is ERC1155 {
     );
     
     _requireCurrentEntityHanko(entityId, hankoData, transferHash);
-    // Anti-dilution guard: once external Class A CONTROL shares circulate, a
-    // Board cannot unilaterally move its own treasury CONTROL shares out of
-    // custody to dilute existing voting shareholders.
-    if (tokenId == entityNumber && _hasExternalCirculatingControl(entityNumber)) {
+    // Anti-dilution guard: once external Class A CONTROL or Class B DIVIDEND shares
+    // circulate, a Board cannot unilaterally move treasury shares out of custody.
+    if (
+      (tokenId == entityNumber && _hasExternalCirculatingControl(entityNumber)) ||
+      (tokenId == (entityNumber | (uint256(1) << 255)) && _hasExternalCirculatingDividend(entityNumber))
+    ) {
       revert ControlAuthorityRequired();
     }
     entityActionNonces[entityId] = actionNonce;
@@ -1240,7 +1254,7 @@ contract EntityRegistry is ERC1155 {
     bytes32 creditedEntity,
     uint256 controlAmount,
     uint256 dividendAmount,
-    string calldata purpose
+    string memory purpose
   ) private {
     address entityAddress = entityTreasury(entityNumber);
     (uint256 controlTokenId, uint256 dividendTokenId) = getTokenIds(entityNumber);
@@ -1297,10 +1311,12 @@ contract EntityRegistry is ERC1155 {
     );
     
     _requireCurrentEntityHanko(entityId, hankoData, releaseHash);
-    // Anti-dilution guard: once external Class A CONTROL shares circulate,
-    // issuing additional CONTROL shares from treasury requires explicit CONTROL
-    // majority consent via `releaseControlSharesByControl`.
-    if (controlAmount > 0 && _hasExternalCirculatingControl(entityNumber)) {
+    // Anti-dilution guard: once external Class A CONTROL or Class B DIVIDEND shares
+    // circulate, issuing additional treasury shares requires CONTROL majority consent.
+    if (
+      (controlAmount > 0 && _hasExternalCirculatingControl(entityNumber)) ||
+      (dividendAmount > 0 && _hasExternalCirculatingDividend(entityNumber))
+    ) {
       revert ControlAuthorityRequired();
     }
     entityActionNonces[entityId] = actionNonce;
@@ -1378,27 +1394,70 @@ contract EntityRegistry is ERC1155 {
       purpose
     );
     _requireReserveControlMajority(entityId, digest, controlHankos, hubAttestations, uint48(block.timestamp - 1));
-    controlActionNonces[entityId] = actionNonce;
-    emit ControlSharesReleasedByControl(
+    EntityRegistryOps.queueControlShareRelease(
+      entities[entityId],
+      controlActionNonces,
+      pendingControlReleases,
       entityId,
       recipient,
       beneficiaryEntity,
-      actionNonce,
-      digest,
       controlAmount,
       dividendAmount,
+      actionNonce,
+      digest,
       purpose
     );
+  }
 
+  /// @notice Execute a queued CONTROL-approved share release once `controlDelay` has elapsed.
+  function executeControlShareRelease(uint256 entityNumber) external {
+    bytes32 entityId = bytes32(entityNumber);
+    PendingControlRelease memory pending =
+      EntityRegistryOps.consumePendingControlRelease(pendingControlReleases, entityId);
+    emit ControlSharesReleasedByControl(
+      entityId,
+      pending.recipient,
+      pending.beneficiaryEntity,
+      pending.actionNonce,
+      pending.digest,
+      pending.controlAmount,
+      pending.dividendAmount,
+      pending.purpose
+    );
     _executeShareRelease(
       entityNumber,
       entityId,
-      recipient,
-      beneficiaryEntity,
-      controlAmount,
-      dividendAmount,
-      purpose
+      pending.recipient,
+      pending.beneficiaryEntity,
+      pending.controlAmount,
+      pending.dividendAmount,
+      pending.purpose
     );
+  }
+
+  /// @notice Cancel a queued CONTROL-approved share release using a fresh >50% CONTROL majority.
+  function cancelControlShareRelease(uint256 entityNumber, bytes[] calldata controlHankos) external {
+    _cancelControlShareRelease(entityNumber, controlHankos, _emptyHubAttestations());
+  }
+
+  function cancelControlShareReleaseWithCollateral(
+    uint256 entityNumber,
+    bytes[] calldata controlHankos,
+    HubVoteAttestation[] calldata hubAttestations
+  ) external {
+    _cancelControlShareRelease(entityNumber, controlHankos, hubAttestations);
+  }
+
+  function _cancelControlShareRelease(
+    uint256 entityNumber,
+    bytes[] calldata controlHankos,
+    HubVoteAttestation[] calldata hubAttestations
+  ) private {
+    bytes32 entityId = bytes32(entityNumber);
+    (bytes32 digest, uint256 actionNonce) =
+      EntityRegistryOps.prepareCancelControlShareRelease(pendingControlReleases, entityId);
+    _requireReserveControlMajority(entityId, digest, controlHankos, hubAttestations, uint48(block.timestamp - 1));
+    EntityRegistryOps.clearPendingControlRelease(pendingControlReleases, entityId, actionNonce, digest);
   }
 
   // ========== WATCHTOWER APPOINTMENT FENCE ==========

@@ -52,6 +52,17 @@ struct Board {
   uint32 dividendChangeDelay;
 }
 
+struct PendingControlRelease {
+  address recipient;
+  bytes32 beneficiaryEntity;
+  uint256 controlAmount;
+  uint256 dividendAmount;
+  uint256 activateAt;
+  uint256 actionNonce;
+  bytes32 digest;
+  string purpose;
+}
+
 bytes32 constant ENTITY_TREASURY_DOMAIN = keccak256("XLN_ENTITY_TREASURY_V1");
 
 /// @notice ERC1155 treasury address of numbered entity `entityNumber`.

@@ -36,4 +36,9 @@ interface IEntityRegistry {
   ///         `entityTreasury(entityNumber)` and the issuer's own Depository reserves
   ///         either now or at the prior-second checkpoint.
   function hasExternalCirculatingControl(uint256 entityNumber) external view returns (bool);
+
+  /// @notice True when at least 1 Class B DIVIDEND share circulates outside both
+  ///         `entityTreasury(entityNumber)` and the issuer's own Depository reserves
+  ///         either now or at the prior-second checkpoint.
+  function hasExternalCirculatingDividend(uint256 entityNumber) external view returns (bool);
 }
