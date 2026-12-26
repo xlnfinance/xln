@@ -659,7 +659,7 @@ export function Swap() {
         }
       />
 
-      <div className="form-page">
+      <div className={`form-page${!showBook ? ' swap-single-col' : ''}`}>
         <div className="card form">
           <div className="field">
             <div className="field-head">

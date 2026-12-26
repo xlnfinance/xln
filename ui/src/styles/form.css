@@ -5,6 +5,11 @@
 	gap: var(--gap-group) var(--s5);
 	align-items: start;
 }
+.form-page.swap-single-col {
+	grid-template-columns: minmax(0, 1fr);
+	max-width: 520px;
+	margin-inline: auto;
+}
 .form-side {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr);
