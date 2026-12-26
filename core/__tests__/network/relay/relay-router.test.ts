@@ -1130,6 +1130,7 @@ describe('relay-router gossip fanout', () => {
       type: 'hello',
       from: RUNTIME_A,
       fromEncryptionPubKey: KEY_A,
+      timestamp: Date.now(),
       auth: { nonce: 'invalid-nonce', timestamp: Date.now(), signature: `0x${'00'.repeat(65)}` },
     });
 
