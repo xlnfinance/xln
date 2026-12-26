@@ -1,5 +1,5 @@
 import type { RuntimeReplica, XLNModule } from '@xln/core/node/api/public/runtime-module';
-import { formatClockFaultSentence } from './commands';
+import { formatClockFaultSentence } from './clock-fault';
 
 type CatchupApi = Pick<
   XLNModule,

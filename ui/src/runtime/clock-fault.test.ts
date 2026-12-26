@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { formatClockFaultSentence } from './commands';
+import { formatClockFaultSentence } from './clock-fault';
 import { chainSyncText } from './chain-catchup';
 import { formatMoment } from './format';
 
