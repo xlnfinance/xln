@@ -802,7 +802,7 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
     ep.proposeBoard(
       entityId, newBoardEncoded, ProposerType.FOUNDATION, _sortedSingle(_signHanko(foundationId, FOUNDATION_PK, fDigest))
     );
-    (, , , uint256 activateBefore) = ep.getEntityInfo(entityId);
+    (, , , , uint256 activateBefore, , , , , ) = ep.entities(entityId);
 
     vm.warp(block.timestamp + 5 days);
     uint256 cNonce = ep.controlActionNonces(entityId) + 1;
@@ -811,7 +811,7 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
     ));
     ep.extendFoundationDelay(entityId, uint32(90 days), _sortedSingle(_hanko(0, d90)));
 
-    (, , bytes32 propAfter, uint256 activateAfter) = ep.getEntityInfo(entityId);
+    (, , , bytes32 propAfter, uint256 activateAfter, , , , , ) = ep.entities(entityId);
     assertEq(propAfter, newBoardHash);
     assertEq(activateAfter, activateBefore + 30 days);
   }
