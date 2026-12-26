@@ -190,7 +190,7 @@ export type VerifiedLatestHeaderAnchor = {
 };
 
 /** Verifies an already-fetched RPC header object hashes to blockHash and returns its trie roots. */
-export const verifyHashBoundHeaderRoots = (
+const verifyHashBoundHeaderRoots = (
   raw: unknown,
   blockNumber: number,
   blockHash: string,
