@@ -32,6 +32,7 @@ const INITIAL_LATEST_HEADER_MAX_AGE_MS = 15_000;
 type InitialLatestHeaderSlot = {
   take(refresh?: boolean): unknown | undefined;
   set(raw: unknown, fetchedAt: number): void;
+  clear(): void;
 };
 
 const createInitialLatestHeaderSlot = (): InitialLatestHeaderSlot => {
@@ -39,6 +40,9 @@ const createInitialLatestHeaderSlot = (): InitialLatestHeaderSlot => {
   return {
     set(raw: unknown, fetchedAt: number) {
       entry = { raw, fetchedAt };
+    },
+    clear() {
+      entry = null;
     },
     take(refresh = false) {
       const current = entry;
@@ -86,9 +90,13 @@ const createRpcPreparedTransactionMethods = (
   provider: ethers.JsonRpcProvider,
   chainIo: ReturnType<typeof createRpcChainIo>,
   sequencer: ReturnType<typeof createRpcTransactionSequencer>,
+  onWrite: () => void,
 ): Pick<JAdapter, 'getTronExpiryEvidence' | 'broadcastPreparedTransaction' | 'prepareDurableTransaction'> => ({
   getTronExpiryEvidence: async raw => readTronExpiryEvidence(await createNativeTronClient(config), provider, raw),
-  broadcastPreparedTransaction: raw => broadcastPreparedRpcTransaction(config, provider, raw),
+  broadcastPreparedTransaction: raw => {
+    onWrite();
+    return broadcastPreparedRpcTransaction(config, provider, raw);
+  },
   async prepareDurableTransaction(signerPrivateKey, request, accept) {
     const activeSigner = await chainIo.signerForPrivateKey(ethers.hexlify(signerPrivateKey));
     return prepareDurableTransaction({
@@ -113,7 +121,9 @@ const connectRpcContractStack = async (
   chainIo: ReturnType<typeof createRpcChainIo>,
   initialHeader: InitialLatestHeaderSlot,
 ): Promise<{ rpcChainId: number; stack: Awaited<ReturnType<typeof createRpcContractStack>> }> => {
-  const stackOptions = { onInitialLatestHeader: (raw: unknown, fetchedAt: number) => initialHeader.set(raw, fetchedAt) };
+  const stackOptions = config.watchOnly === true
+    ? { onInitialLatestHeader: (raw: unknown, fetchedAt: number) => initialHeader.set(raw, fetchedAt) }
+    : undefined;
   if (config.fromReplica) {
     const [chainIdResult, stackResult] = await Promise.allSettled([
       readAndAssertRpcChainId(provider, config.chainId),
@@ -216,6 +226,18 @@ export async function createRpcAdapter(
   });
   let closePromise: Promise<void> | null = null;
   const evmFeeCeilingWei = config.evmFeeCeilingWei ?? process.env['XLN_EVM_FEE_CEILING_WEI'];
+  const clearInitialHeader = (): void => { initialHeader.clear(); };
+  const rawSubmitTx = createRpcSubmitTx({
+    config,
+    provider,
+    signer,
+    watchOnly: Boolean(config.watchOnly && !sponsorsWithPublicDevKey(config)),
+    chainIo,
+    stack,
+    sequencer,
+    receipts,
+    writes,
+  });
   const adapter: JAdapter = {
     mode: config.mode,
     chainId: config.chainId,
@@ -231,23 +253,19 @@ export async function createRpcAdapter(
     get addresses() { return stack.addresses; },
     get entityRegistryDeploymentBlock() { return stack.entityRegistryDeploymentBlock; },
     setPendingSignedTransactionSource: sequencer.setPendingSignedTransactionSource,
-    ...createRpcPreparedTransactionMethods(config, provider, chainIo, sequencer),
-    deployStack: stack.deploy,
+    ...createRpcPreparedTransactionMethods(config, provider, chainIo, sequencer, clearInitialHeader),
+    deployStack: async () => {
+      clearInitialHeader();
+      return stack.deploy();
+    },
     ...lifecycle,
     ...reads,
     ...writes,
     ...walletWrites,
-    submitTx: createRpcSubmitTx({
-      config,
-      provider,
-      signer,
-      watchOnly: Boolean(config.watchOnly && !sponsorsWithPublicDevKey(config)),
-      chainIo,
-      stack,
-      sequencer,
-      receipts,
-      writes,
-    }),
+    submitTx: async (...args) => {
+      clearInitialHeader();
+      return rawSubmitTx(...args);
+    },
     ...watcher,
     followEntity: inboxes.follow,
     getBrowserVM(): BrowserVMProvider | null { return null; },

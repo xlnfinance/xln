@@ -2070,7 +2070,7 @@ export class RuntimeP2P {
       const signPromise = signProfileRuntimeRoute(this.env as RuntimeReplica, profile, replicaSignerId).then(
         signedProfile => {
           const current = this.signedLocalProfiles.get(normalizedEntityId);
-          if (!current || current.key !== routeKey || signedProfile.lastUpdated >= current.profile.lastUpdated) {
+          if (!current || signedProfile.lastUpdated >= current.profile.lastUpdated) {
             this.signedLocalProfiles.set(normalizedEntityId, { key: routeKey, profile: signedProfile });
           }
           if (this.waitingForSourceProfile.delete(normalizedEntityId)) requestRuntimeLoopWake(this.env);

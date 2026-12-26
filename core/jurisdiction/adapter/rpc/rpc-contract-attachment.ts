@@ -103,7 +103,7 @@ export const attachRpcReplicaContracts = async (
   const depository = Depository__factory.connect(addresses.depository, signer);
   const entityRegistry = EntityRegistry__factory.connect(addresses.entityRegistry, signer);
   const clauseEvaluator = ClauseEvaluator__factory.connect(addresses.clauseEvaluator, signer);
-  const wantLatestHeader = config.mode !== 'tron' && Boolean(options?.onInitialLatestHeader);
+  const wantLatestHeader = config.mode !== 'tron' && config.watchOnly === true && Boolean(options?.onInitialLatestHeader);
   const [codeResults, originResult, bindingResult, latestHeaderResult] = await Promise.all([
     Promise.all([
       settleOutcome(provider.getCode(addresses.account)),

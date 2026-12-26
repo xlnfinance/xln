@@ -11,6 +11,7 @@ import {
   EntityRegistry__factory,
   EntityRegistryOps__factory,
   HankoVerifier__factory,
+  ERC20Mock__factory,
   ERC721Mock__factory,
   SupplyLivenessHarness__factory,
   type Depository,
@@ -489,3 +490,90 @@ test('a reorged TokenRegistered row is re-read instead of stopping the watcher',
   await expect(decode(async () => stale.map(token => ({ ...token, externalTokenId: 9n }))))
     .rejects.toThrow('J_TOKEN_REGISTERED_METADATA_MISMATCH');
 });
+
+test('only watchOnly fromReplica adapters cache the initial latest header, and writes clear it', async () => {
+  const anvil = await startAnvil();
+  const calls: Array<{ method: string; params: unknown[] }> = [];
+  const proxy = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    async fetch(request) {
+      const body = await request.text();
+      const payload = JSON.parse(body) as typeof calls | (typeof calls)[number];
+      calls.push(...(Array.isArray(payload) ? payload : [payload]));
+      return fetch(anvil.rpcUrl, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body,
+      });
+    },
+  });
+  const rpcUrl = `http://127.0.0.1:${proxy.port}`;
+  const countLatestHeaderCalls = () =>
+    calls.filter(call => call.method === 'eth_getBlockByNumber' && call.params[0] === 'latest').length;
+  let deployed: JAdapter | null = null;
+  let writer: JAdapter | null = null;
+  let watcher: JAdapter | null = null;
+  let refreshedWatcher: JAdapter | null = null;
+  let postBroadcastWatcher: JAdapter | null = null;
+  try {
+    deployed = await createJAdapter({ mode: 'rpc', chainId: CHAIN_ID, rpcUrl: anvil.rpcUrl });
+    await deployed.deployStack();
+    const fromReplica = replicaForAddresses(deployed, deployed.addresses.entityRegistry);
+
+    // Non-watchOnly writer must neither prefetch nor serve a pre-write latest header.
+    calls.length = 0;
+    writer = await createJAdapter({ mode: 'rpc', chainId: CHAIN_ID, rpcUrl, fromReplica });
+    expect(countLatestHeaderCalls()).toBe(0);
+    const token = await new ethers.ContractFactory(
+      ERC20Mock__factory.abi,
+      ERC20Mock__factory.bytecode,
+      writer.signer,
+    ).deploy('Fresh Token', 'FRESH', 6, 1_000_000n, await writer.signer.getAddress());
+    await token.waitForDeployment();
+    const tokenAddress = await token.getAddress();
+    await foundationRegisterExternalToken(
+      writer.entityRegistry,
+      {
+        depository: writer.addresses.depository,
+        tokenType: 0,
+        contractAddress: tokenAddress,
+        externalTokenId: 0n,
+      },
+      DEFAULT_PRIVATE_KEY,
+    );
+    const listed = await writer.getTokenRegistry();
+    expect(listed.some(entry => entry.address === ethers.getAddress(tokenAddress))).toBe(true);
+
+    // watchOnly adapter prefetches once and reuses it on the first getTokenRegistry().
+    calls.length = 0;
+    watcher = await createJAdapter({ mode: 'rpc', chainId: CHAIN_ID, rpcUrl, watchOnly: true, fromReplica });
+    const prefetched = countLatestHeaderCalls();
+    expect(prefetched).toBe(1);
+    expect((await watcher.getTokenRegistry()).some(entry => entry.address === ethers.getAddress(tokenAddress))).toBe(true);
+    expect(countLatestHeaderCalls()).toBe(prefetched);
+
+    // Explicit refresh bypasses the prefetched header.
+    calls.length = 0;
+    refreshedWatcher = await createJAdapter({ mode: 'rpc', chainId: CHAIN_ID, rpcUrl, watchOnly: true, fromReplica });
+    expect(countLatestHeaderCalls()).toBe(1);
+    await refreshedWatcher.getTokenRegistry(true);
+    expect(countLatestHeaderCalls()).toBe(2);
+
+    // broadcastPreparedTransaction clears the prefetched header even before broadcast settles.
+    calls.length = 0;
+    postBroadcastWatcher = await createJAdapter({ mode: 'rpc', chainId: CHAIN_ID, rpcUrl, watchOnly: true, fromReplica });
+    expect(countLatestHeaderCalls()).toBe(1);
+    await expect(postBroadcastWatcher.broadcastPreparedTransaction('0x01')).rejects.toThrow();
+    await postBroadcastWatcher.getTokenRegistry();
+    expect(countLatestHeaderCalls()).toBe(2);
+  } finally {
+    await postBroadcastWatcher?.close();
+    await refreshedWatcher?.close();
+    await watcher?.close();
+    await writer?.close();
+    await deployed?.close();
+    await proxy.stop(true);
+    await stopAnvil(anvil);
+  }
+}, 120_000);

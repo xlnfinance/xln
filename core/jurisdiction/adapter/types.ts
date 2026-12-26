@@ -150,7 +150,7 @@ export interface JAdapter {
   /** Exact canonical receipt for one consumed EntityRegistry action nonce. */
   getEntityRegistryActionReceipt?(entityId: string, actionNonce: bigint): Promise<JEvent | null>;
   isEntityRegistered(entityId: string): Promise<boolean>;
-  getTokenRegistry(): Promise<JTokenInfo[]>;
+  getTokenRegistry(refresh?: boolean): Promise<JTokenInfo[]>;
   readWalletSnapshot(request: JWalletSnapshotRequest): Promise<JWalletSnapshot>;
   /**
    * Reserve one EOA nonce through signing and the caller's durable acceptance.

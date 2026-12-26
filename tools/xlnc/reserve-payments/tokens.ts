@@ -274,7 +274,7 @@ async function authorize(adapter: JAdapter, signer: Wallet, tokens: Issued[]) {
     stage(`listed:${token.symbol}:${receipt.hash}`);
   }
   stage('approving');
-  const registry = await adapter.getTokenRegistry();
+  const registry = await adapter.getTokenRegistry(true);
   if (registry.length !== tokens.length) throw new Error('XLNC_TOKEN_COUNT');
   const pending = [];
   for (const [index, token] of listed.entries()) {
