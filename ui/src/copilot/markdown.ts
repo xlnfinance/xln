@@ -2,6 +2,7 @@ import { renderSafeMarkdown } from '@xln/frontend/lib/security/safe-markdown';
 import type { CopilotProviderConfig } from './store';
 
 const UNCLOSED_ACTION_FENCE_RE = /```xln-action(?:\s|$)[\s\S]*$/i;
+const MARKDOWN_IMAGE_RE = /!\[[^\]]*\]\([^)]*\)/g;
 
 export function isLoopbackUrl(rawUrl: string): boolean {
   const trimmed = rawUrl.trim();
@@ -44,11 +45,12 @@ export function stripUnclosedActionFence(markdown: string): string {
 
 /**
  * Renders assistant Markdown with two extra Copilot guarantees:
- * 1. Removes every <img> element so model output cannot exfiltrate balances via URL query params.
+ * 1. Removes every Markdown and HTML <img> element so model output cannot exfiltrate balances via URL query params.
  * 2. Forces every http(s) link to open in a new tab with noopener noreferrer.
  */
 export function renderCopilotMarkdown(markdown: string, streaming = false): string {
-  const safeInput = streaming ? stripUnclosedActionFence(markdown) : markdown;
+  const withoutUnclosed = streaming ? stripUnclosedActionFence(markdown) : markdown;
+  const safeInput = withoutUnclosed.replace(MARKDOWN_IMAGE_RE, '');
   const html = renderSafeMarkdown(safeInput);
   if (typeof document === 'undefined') {
     return html
