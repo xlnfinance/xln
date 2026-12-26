@@ -3,6 +3,7 @@ import { appendFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { redactTelemetryValue } from '../../../support/telemetry-redaction';
+import { PERF_SECTIONS } from '../../../support/diagnostics/types';
 import {
   bucketToUpperUs,
   latencyUsToBucket,
@@ -185,11 +186,10 @@ describe('SPEC-DEBUG-BENCH-V5 acceptance suite', () => {
     stopDiagnosticsJournalCleanly();
   });
 
-  test('all 9 perf sections report valid bounded stats and throwing sink does not disrupt logger', () => {
-    const sections = ['ingress', 'decode', 'accountStep', 'books', 'entityStep', 'walFsync', 'p2pSend', 'jWatch', 'jSubmit'] as const;
-    for (const s of sections) recordPerfUs(s, 123);
+  test('all perf sections report valid bounded stats and throwing sink does not disrupt logger', () => {
+    for (const s of PERF_SECTIONS) recordPerfUs(s, 123);
     const report = readPerfReport();
-    expect(report.sections.map(s => s.section)).toEqual([...sections]);
+    expect(report.sections.map(s => s.section)).toEqual([...PERF_SECTIONS]);
     for (const s of report.sections) {
       expect(s.count).toBe(1);
       expect(s.maxUs).toBe(123);
