@@ -88,7 +88,8 @@ test.describe('Install surface', () => {
       await expect(page.getByRole('img', { name: /^Home of the xln wallet/ })).toBeVisible();
       // The price of the green answers stands beside the table, on every variant of the page.
       await expect(page.getByTestId('comparison')).toBeVisible();
-      await expect(page.getByTestId('comparison-costs').locator('dt')).toHaveCount(5);
+      // 5 COSTS entries plus 1 measured load row rendered by LandingPage.svelte.
+      await expect(page.getByTestId('comparison-costs').locator('dt')).toHaveCount(6);
       await assertNoHorizontalOverflow(page);
       await page.getByRole('main').getByRole('link', { name: 'Join xln' }).first().click();
       await assertInstallContent(page);

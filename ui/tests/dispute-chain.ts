@@ -66,5 +66,5 @@ export async function passDisputeDeadline(page: Page, provider: JsonRpcProvider,
   } finally {
     await page.clock.resume();
   }
-  return { deadline, beforeClock, afterClock };
+  return { deadline, block, beforeClock, afterClock };
 }

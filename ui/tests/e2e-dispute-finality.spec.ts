@@ -174,7 +174,7 @@ for (const shortfall of [false, true])
           });
         }
         await flowStep('Move the chain clock past the dispute period.');
-        const { deadline, beforeClock, afterClock } = await passDisputeDeadline(page, provider, active.disputeTimeout);
+        const { deadline, block, beforeClock, afterClock } = await passDisputeDeadline(page, provider, active.disputeTimeout);
         await expect
           .poll(
             async () =>
