@@ -26,11 +26,11 @@ const setupZeroCreditWithSavings = async (hubCollateral = 1_100n, userCollateral
     leftHold: 0n,
     rightHold: 0n,
   });
-  // Token 2 (WETH): User owns 10 WETH collateral.
+  // Token 2 (WETH): User owns 1_000_000 units collateral (6 decimals for exact integer lot math).
   putTestAccountDelta(account, {
     tokenId: 2,
-    collateral: 10n,
-    ondelta: 10n,
+    collateral: 1_000_000n,
+    ondelta: 1_000_000n,
     offdelta: 0n,
     leftCreditLimit: 0n,
     rightCreditLimit: 0n,
@@ -65,14 +65,14 @@ describe('Lending + Swapbooks capacity isolation', () => {
         offerId: 'offer-theft',
         makerIsLeft: true,
         giveTokenId: 2,
-        giveTokenDecimals: 18,
-        giveAmount: 10n,
+        giveTokenDecimals: 6,
+        giveAmount: 1_000_000n,
         wantTokenId: 1,
         wantTokenDecimals: 6,
         wantAmount: 1_100n,
         maxFee: 0n,
         minNetReceive: 1_100n,
-        priceTicks: 110n,
+        priceTicks: 11n,
         timeInForce: 0,
         nonce: 1n,
       },
@@ -92,14 +92,14 @@ describe('Lending + Swapbooks capacity isolation', () => {
         offerId: 'offer-legit',
         makerIsLeft: true,
         giveTokenId: 2,
-        giveTokenDecimals: 18,
-        giveAmount: 10n,
+        giveTokenDecimals: 6,
+        giveAmount: 1_000_000n,
         wantTokenId: 1,
         wantTokenDecimals: 6,
         wantAmount: 1_100n,
         maxFee: 0n,
         minNetReceive: 1_100n,
-        priceTicks: 110n,
+        priceTicks: 11n,
         timeInForce: 0,
         nonce: 1n,
       },
@@ -112,7 +112,7 @@ describe('Lending + Swapbooks capacity isolation', () => {
         type: 'swap_resolve',
         data: {
           offerId: 'offer-legit',
-          filledGive: 5n,
+          filledGive: 500_000n,
           wantAmount: 550n,
           feeAmount: 0n,
         },
@@ -187,7 +187,7 @@ describe('Lending + Swapbooks capacity isolation', () => {
       orderbookOfferMeta: meta,
     } as unknown as SameOrderbookPass;
     const admit = sameMatchCapacity(pass);
-    const verdict = admit({ orderId: 'maker-offer' } as never, 'taker-offer', 1n, 1_100n);
+    const verdict = admit({ orderId: 'maker-offer' } as never, 'taker-offer', 10_000n, 1_100n);
     expect(verdict).toBe('cancel-maker');
   });
 
