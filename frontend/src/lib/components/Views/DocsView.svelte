@@ -1133,12 +1133,16 @@
       border-right: 1px solid #e5e7eb;
       background: #fafafa;
       transform: translateX(-105%);
-      transition: transform 180ms ease;
+      visibility: hidden;
+      pointer-events: none;
+      transition: transform 180ms ease, visibility 180ms ease;
       box-shadow: 0 20px 50px rgba(0, 0, 0, 0.12);
     }
 
     .docs-sidebar.open {
       transform: translateX(0);
+      visibility: visible;
+      pointer-events: auto;
     }
 
     .mobile-close {
@@ -1172,6 +1176,10 @@
 
     :global(html:has(.docs-sidebar.open)) {
       overflow: hidden;
+    }
+
+    :global(html:has(.docs-sidebar.open) .docs-floating-stage) {
+      display: none;
     }
   }
 

@@ -72,17 +72,22 @@
       loading = true;
       error = null;
     }
+    let hubs: HubDirectoryEntry[] = [];
     try {
       // A visitor without a wallet knows nobody, so the public hubs come from the site itself.
-      const hubs = await loadHubDirectory(location.origin, AbortSignal.timeout(10_000));
+      hubs = await loadHubDirectory(location.origin, AbortSignal.timeout(10_000));
       await ensureProjectionRuntimeConnected();
       const known = await runtimeQueryClient.readEntities({ limit: 5000 });
       const listed = new Set(hubs.map(hub => hub.entityId));
       entities = [...hubs.map(entityFromHub), ...known.map(entityFromSummary).filter(entity => !listed.has(entity.entityId))];
     } catch (err) {
       errorLog.log('Address directory projection read failed', 'Address Directory', err);
-      error = err instanceof Error ? err.message : 'Failed to load address directory';
-      entities = [];
+      const raw = err instanceof Error ? err.message : 'Failed to load address directory';
+      error = raw === 'LOCAL_RUNTIME_ACTIVE_IN_ANOTHER_TAB'
+        ? 'Your local wallet is open in another browser tab. Showing public hubs below.'
+        : raw;
+      // Keep public hubs visible even when the local browser runtime lock is held elsewhere.
+      entities = hubs.map(entityFromHub);
     } finally {
       if (!silent) {
         loading = false;

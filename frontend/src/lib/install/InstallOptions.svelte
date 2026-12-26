@@ -10,6 +10,7 @@
   const SYSTEMS = [['macos', 'macOS'], ['windows', 'Windows'], ['linux', 'Linux']] as const;
 
   let mac = $state<MacRelease | null>(null);
+  let macLoaded = $state(false);
   let { release = $bindable({}) }: { release?: TestnetRelease } = $props();
   let macBytes = $state(0);
   let chosenConsole = $state<LauncherId | null>(null);
@@ -27,7 +28,7 @@
     const agent = navigator.userAgent;
     system = /Windows/.test(agent) ? 'windows' : /Linux|X11/.test(agent) && !/Android/.test(agent) ? 'linux' : 'macos';
     onMac = system === 'macos';
-    void readRecord('/macos-release.json').then(record => { if (isMacRelease(record)) void showMac(record); });
+    void readRecord('/macos-release.json').then(record => { macLoaded = true; if (isMacRelease(record)) void showMac(record); });
     void readRecord('/testnet-release.json').then(record => { release = readTestnetRelease(record); });
   });
 
@@ -92,7 +93,7 @@
       {/if}
       {#if consoleTab === 'curl'}
         <p>
-          {#if mac}For a Mac with Apple silicon. Installs the Mac application and the <code>xln</code> command into your home folder, checks the checksum and changes nothing else.{macBytes ? ` The download is ${Math.round(macBytes / 1e6)} MB.` : ''} <a href="/install.sh">Read the script</a>{:else}No Mac build is published right now.{/if}
+          {#if mac}For a Mac with Apple silicon. Installs the Mac application and the <code>xln</code> command into your home folder, checks the checksum and changes nothing else.{macBytes ? ` The download is ${Math.round(macBytes / 1e6)} MB.` : ''} <a href="/install.sh">Read the script</a>{:else if macLoaded}No Mac build is published right now.{:else}Checking published builds…{/if}
         </p>
       {:else if commands}
         <p>
@@ -218,6 +219,7 @@
 
   .tabs {
     display: flex;
+    flex-wrap: wrap;
     align-self: flex-start;
     gap: 2px;
     max-width: 100%;
@@ -339,7 +341,14 @@
     }
 
     .tabs button {
-      padding: 0 10px;
+      padding: 0 9px;
+      font-size: 14px;
+      gap: 4px;
+      white-space: nowrap;
+    }
+
+    .tabs small {
+      font-size: 11px;
     }
 
     .command {
