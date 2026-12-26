@@ -20,6 +20,7 @@ import { encodeBuffer } from '../../../node/storage/codec/codec';
 import {
   receivedOpeningLocks, refuseOpeningHalves, selectMatchedCrossJAccountInputPairs,
 } from '../../../runtime/delivery/topology/entity-routing';
+import { formatRejectedCrossJAccountInputs } from '../../../runtime/frame/cross-j/atomic-admission';
 import { computeFrameHash } from '../../../account/consensus/frame/hash';
 import { signEntityHashes } from '../../../hanko/signing';
 import { pruneSettledOutputs } from '../../../runtime/delivery/pending';
@@ -1328,3 +1329,37 @@ test('a user who returns to a dispute of the Hub starts the other one and claims
     rmSync(root, { recursive: true, force: true });
   }
 }, 60_000);
+
+test('formatRejectedCrossJAccountInputs flattens ACK/proposal heights and live heights into single-line strings', () => {
+  const entityId = `0x${'1'.repeat(64)}`;
+  const counterpartyId = `0x${'2'.repeat(64)}`;
+  const env = {
+    state: {
+      eReplicas: new Map([
+        [`${entityId}:0xsigner`, {
+          entityId,
+          state: {
+            accounts: new Map([
+              [counterpartyId, { currentFrame: { height: 14 }, pendingFrame: { height: 15 } }],
+            ]),
+          },
+        }],
+      ]),
+    },
+  } as unknown as RuntimeReplica;
+  const formatted = formatRejectedCrossJAccountInputs(
+    env,
+    { entityId, signerId: '0xsigner' } as unknown as RoutedEntityInput,
+    [{
+      kind: 'ack',
+      fromEntityId: counterpartyId,
+      toEntityId: entityId,
+      ackHeight: 12,
+      proposalHeight: null,
+      crossPulls: [{ leg: 'source', orderId: 'o1', routeHash: `0x${'a'.repeat(64)}` }],
+    }],
+  );
+  expect(formatted).toEqual([
+    'ack from=0x222222..2222 to=0x111111..1111 ackH=12 propH=- liveH=14 pendH=15 pulls=1',
+  ]);
+});

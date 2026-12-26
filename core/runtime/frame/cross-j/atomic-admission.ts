@@ -202,6 +202,25 @@ const keepAtomicPairsAdjacent = (
   };
 };
 
+const shortHex = (value: string): string =>
+  value.length > 14 ? `${value.slice(0, 8)}..${value.slice(-4)}` : value;
+
+/** Flatten rejected accountInput details to single-line strings so console depth limits never hide them. */
+export const formatRejectedCrossJAccountInputs = (
+  env: RuntimeReplica,
+  rejectedInput: RoutedEntityInput,
+  accountInputs: ReturnType<typeof summarizeAtomicCrossJAccountInput>['accountInputs'],
+): string[] => {
+  const replica = env.state.eReplicas.get(`${rejectedInput.entityId.toLowerCase()}:${rejectedInput.signerId.toLowerCase()}`)
+    ?? [...env.state.eReplicas.values()].find(item => item.entityId.toLowerCase() === rejectedInput.entityId.toLowerCase());
+  return accountInputs.slice(0, MAX_CROSS_J_LOG_SAMPLES).map(entry => {
+    const account = replica?.state.accounts.get(entry.fromEntityId.toLowerCase());
+    const liveCurrent = account?.currentFrame?.height ?? null;
+    const livePending = account?.pendingFrame?.height ?? null;
+    return `${entry.kind} from=${shortHex(entry.fromEntityId)} to=${shortHex(entry.toEntityId)} ackH=${entry.ackHeight ?? '-'} propH=${entry.proposalHeight ?? '-'} liveH=${liveCurrent ?? '-'} pendH=${livePending ?? '-'} pulls=${entry.crossPulls.length}`;
+  });
+};
+
 export const admitAtomicCrossJAccountInputs = (
   env: RuntimeReplica,
   inputs: readonly RoutedEntityInput[],
@@ -262,10 +281,7 @@ export const admitAtomicCrossJAccountInputs = (
             reason: reasonByInputIndex.get(inputIndex),
             phase: rejectedInput.atomicCrossJurisdictionPair?.phase ?? null,
             accountInputCount: summary.accountInputs.length,
-            accountInputs: summary.accountInputs.slice(0, MAX_CROSS_J_LOG_SAMPLES).map(entry => ({
-              ...entry,
-              crossPulls: entry.crossPulls.slice(0, MAX_CROSS_J_LOG_SAMPLES),
-            })),
+            accountInputs: formatRejectedCrossJAccountInputs(env, rejectedInput, summary.accountInputs).join(' | '),
             evidenceHash: keccak256(toUtf8Bytes(safeStringify(summary))),
           }];
         }),
