@@ -43,6 +43,7 @@ import {
 } from '../leader/bft-votes';
 import {
   advanceBftRound,
+  computeSafeAuthorityBoardHash,
   initBftRoundForProposal,
   recordLocalBftVote,
 } from '../leader/bft-round';
@@ -319,8 +320,10 @@ const shouldStartProposal = (
     replica.commitQC?.height !== nextHeight &&
     !(
       replica.pendingPrepareQC?.height === nextHeight &&
-      replica.pendingPrepareQC.boardHash.toLowerCase() ===
-        computeAuthorityBoardHash(env, nextAuthority.replica.state.config).toLowerCase()
+      (() => {
+        const nextBoardHash = computeSafeAuthorityBoardHash(env, nextAuthority.replica.state.config);
+        return !nextBoardHash || replica.pendingPrepareQC.boardHash.toLowerCase() === nextBoardHash;
+      })()
     )
   );
 };

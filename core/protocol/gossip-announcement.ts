@@ -51,6 +51,7 @@ export type JurisdictionGossipAnnouncement = Readonly<{
     depositoryOps: string;
     hashLadderRegistry: string;
     hankoVerifier: string;
+    entityRegistryOps: string;
     entityRegistry: string;
     depository: string;
     clauseEvaluator: string;
@@ -69,7 +70,7 @@ const ROOT_KEYS = [
 ] as const;
 const CONTRACT_KEYS = [
   'account', 'depositoryOps', 'hashLadderRegistry',
-  'hankoVerifier', 'entityRegistry', 'depository', 'clauseEvaluator',
+  'hankoVerifier', 'entityRegistryOps', 'entityRegistry', 'depository', 'clauseEvaluator',
 ] as const;
 
 const requireTrimmedBytes = (value: unknown, code: string, maxBytes: number, nonEmpty: boolean): string => {

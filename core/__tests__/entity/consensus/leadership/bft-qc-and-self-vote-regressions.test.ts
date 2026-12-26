@@ -11,6 +11,7 @@ import {
 } from '../../../../entity/consensus/leader/bft-votes';
 import type { EntityBftPhase, EntityReplica } from '../../../../entity/types';
 import { createEntityProposalFixture } from '../../../helpers/entity-proposal-fixture';
+import { closeCompanies, createCompany } from '../../../helpers/jurisdiction/board-activation';
 
 const fourSigner = createEntityProposalFixture('b04-bft-qc-self-vote', 3n, ['1', '2', '3', '4']);
 
@@ -232,5 +233,136 @@ describe('A01-04: returned self commit votes record bftVotedViews on active-prop
     initBftRoundForProposal(v2.env, conflictReplica, frame, conflictReplica.state.config, boardHash, []);
     expect(conflictReplica.bftRound?.commitVotes.has(v2.signerId.toLowerCase())).toBe(false);
     expect(conflictReplica.bftVotedViews?.commit.get(frame.leader.view)).toBe(`0x${'ab'.repeat(32)}`);
+  });
+});
+
+describe('d6db10bc7 quorum regressions: CommitQC conflict and replaced-board PrepareQC via votes', () => {
+  test('advanceBftRound rejects with BFT_COMMIT_QC_CONFLICT when commit votes complete a frame contradicting stored commitQC', async () => {
+    const { frame } = await fourSigner.buildHonestProposal();
+    const v1 = fourSigner.createValidator('1');
+    const v2 = fourSigner.createValidator('2');
+    const v3 = fourSigner.createValidator('3');
+    const v4 = fourSigner.createValidator('4');
+    const boardHash = computeAuthorityBoardHash(v2.env, v2.replica.state.config);
+    const prepareQC = await buildQC('prepare', frame, frame.leader.view, [v1, v2, v3]);
+
+    const prepared = await applyEntityInput(v2.env, v2.replica, {
+      entityId: fourSigner.entityId,
+      signerId: v2.signerId,
+      proposedFrame: structuredClone(frame),
+    });
+    const replica = prepared.workingReplica;
+    const conflictingHash = `0x${'cd'.repeat(32)}`;
+    const conflictingCommitQC = await buildQC(
+      'commit',
+      { parentFrameHash: frame.parentFrameHash, height: frame.height, hash: conflictingHash },
+      frame.leader.view,
+      [v1, v3, v4],
+    );
+    replica.bftRound!.prepareQC = prepareQC;
+    replica.commitQC = conflictingCommitQC;
+
+    const vote1 = await signEntityBftVote(
+      v1.env,
+      v1.signerId,
+      buildEntityBftVoteBody('commit', fourSigner.entityId, boardHash, frame.parentFrameHash, frame.height, frame.leader.view, frame.hash),
+    );
+    const vote3 = await signEntityBftVote(
+      v3.env,
+      v3.signerId,
+      buildEntityBftVoteBody('commit', fourSigner.entityId, boardHash, frame.parentFrameHash, frame.height, frame.leader.view, frame.hash),
+    );
+    const vote4 = await signEntityBftVote(
+      v4.env,
+      v4.signerId,
+      buildEntityBftVoteBody('commit', fourSigner.entityId, boardHash, frame.parentFrameHash, frame.height, frame.leader.view, frame.hash),
+    );
+
+    const mid = await applyEntityInput(v2.env, replica, {
+      entityId: fourSigner.entityId,
+      signerId: v2.signerId,
+      bftMessage: { kind: 'vote', vote: vote1 },
+    });
+    const mid2 = await applyEntityInput(v2.env, mid.workingReplica, {
+      entityId: fourSigner.entityId,
+      signerId: v2.signerId,
+      bftMessage: { kind: 'vote', vote: vote3 },
+    });
+    const finalRes = await applyEntityInput(v2.env, mid2.workingReplica, {
+      entityId: fourSigner.entityId,
+      signerId: v2.signerId,
+      bftMessage: { kind: 'vote', vote: vote4 },
+    });
+
+    expect(finalRes.outcome).toEqual({ kind: 'rejected', code: 'BFT_COMMIT_QC_CONFLICT' });
+    expect(finalRes.workingReplica.commitQC).toEqual(conflictingCommitQC);
+    expect(finalRes.workingReplica.bftRound?.commitQC).toBeUndefined();
+    expect(finalRes.outputs.some(out => Boolean(out.hashPrecommits))).toBe(false);
+  });
+
+  test('advanceBftRound returns BFT_QC_OTHER_BOARD_IGNORED on late prepare votes after BoardActivated moves authority', async () => {
+    const company = createCompany('bft-other-board-prepare-vote', 2n, { A: 1n, B: 1n, C: 1n });
+    try {
+      const opening = [];
+      for (const label of 'ABC') opening.push(...await company.observe(company.open(label), [], 4));
+      await company.deliver(opening);
+
+      const a = company.nodeOf('A');
+      const b = company.nodeOf('B');
+      const c = company.nodeOf('C');
+      const command = await company.command('A', company.chat('A', 'old board frame'));
+      const frame = command.find(out => out.proposedFrame)?.proposedFrame!;
+      expect(frame).toBeDefined();
+
+      const oldBoardHash = computeAuthorityBoardHash(c.env, c.replica.state.config);
+      const preparedC = await applyEntityInput(c.env, c.replica, {
+        entityId: frame.entityContext.entityId,
+        signerId: c.replica.signerId,
+        proposedFrame: structuredClone(frame),
+      });
+      const savedProposal = preparedC.workingReplica.proposal!;
+      const savedRound = preparedC.workingReplica.bftRound!;
+      const savedCandidate = preparedC.workingReplica.candidate!;
+
+      const nextBoard = company.board(2n, { B: 1n, C: 1n, D: 1n });
+      const activation = company.activate(company.firstBoard, nextBoard, { height: 5 });
+      await company.observe(c, [activation]);
+      // Restore open old-board round without lockedQC/commitQC to exercise the late-vote path directly.
+      c.replica.proposal = savedProposal;
+      c.replica.bftRound = { ...savedRound, prepareVotes: new Map(), commitVotes: new Map() };
+      c.replica.candidate = savedCandidate;
+      delete c.replica.lockedQC;
+      delete c.replica.commitQC;
+
+      const body = buildEntityBftVoteBody(
+        'prepare',
+        frame.entityContext.entityId,
+        oldBoardHash,
+        frame.parentFrameHash,
+        frame.height,
+        frame.leader.view,
+        frame.hash,
+      );
+      const voteA = await signEntityBftVote(a.env, a.replica.signerId, body);
+      const voteB = await signEntityBftVote(b.env, b.replica.signerId, body);
+
+      const afterA = await applyEntityInput(c.env, c.replica, {
+        entityId: frame.entityContext.entityId,
+        signerId: c.replica.signerId,
+        bftMessage: { kind: 'vote', vote: voteA },
+      });
+      expect(afterA.outcome).toEqual({ kind: 'noop', reason: 'BFT_QC_OTHER_BOARD_IGNORED' });
+      const afterB = await applyEntityInput(c.env, afterA.workingReplica, {
+        entityId: frame.entityContext.entityId,
+        signerId: c.replica.signerId,
+        bftMessage: { kind: 'vote', vote: voteB },
+      });
+      expect(afterB.outcome).toEqual({ kind: 'noop', reason: 'BFT_QC_OTHER_BOARD_IGNORED' });
+      expect(afterB.workingReplica.lockedQC).toBeUndefined();
+      expect(afterB.workingReplica.bftRound?.prepareQC).toBeUndefined();
+      expect(afterB.outputs).toEqual([]);
+    } finally {
+      await closeCompanies();
+    }
   });
 });

@@ -195,6 +195,7 @@ const buildJurisdictionAnnouncement = (
     depositoryOps: `0x${'02'.repeat(20)}`,
     hashLadderRegistry: `0x${'03'.repeat(20)}`,
     hankoVerifier: `0x${'05'.repeat(20)}`,
+    entityRegistryOps: `0x${'04'.repeat(20)}`,
     entityRegistry: `0x${'06'.repeat(20)}`,
     depository: `0x${'07'.repeat(20)}`,
     clauseEvaluator: `0x${'08'.repeat(20)}`,

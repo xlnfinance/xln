@@ -16,16 +16,17 @@ import {
   type StackContractName,
 } from './types';
 
-const CONTRACT_NAMES = [
-  'account',
-  'depositoryOps',
-  'hashLadderRegistry',
-  'hankoVerifier',
-  'entityRegistryOps',
-  'entityRegistry',
-  'depository',
-  'clauseEvaluator',
-] as const satisfies readonly StackContractName[];
+const CONTRACT_NAME_MAP: Readonly<Record<StackContractName, true>> = {
+  account: true,
+  depositoryOps: true,
+  hashLadderRegistry: true,
+  hankoVerifier: true,
+  entityRegistryOps: true,
+  entityRegistry: true,
+  depository: true,
+  clauseEvaluator: true,
+};
+const CONTRACT_NAMES = Object.keys(CONTRACT_NAME_MAP) as readonly StackContractName[];
 
 const exactKeys = (
   value: Record<string, unknown>,

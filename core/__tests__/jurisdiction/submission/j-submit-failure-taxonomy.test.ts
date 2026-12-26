@@ -68,6 +68,13 @@ describe('structured J-adapter failure taxonomy', () => {
       .toMatchObject({ failure: { category: 'transient', code: 'UNKNOWN_ERROR' } });
     expect(makeJAdapterFailureResult(ethersError('UNKNOWN_ERROR', 'rate limit (revert=null)')))
       .toMatchObject({ failure: { category: 'transient', code: 'UNKNOWN_ERROR' } });
+    expect(isRpcExecutionFailure(Object.assign(new Error('wrapped'), {
+      info: { error: { message: 'execution reverted: no revert data' } },
+    }))).toBe(true);
+    expect(makeJAdapterFailureResult(Object.assign(new Error('missing revert data'), {
+      code: 'UNKNOWN_ERROR',
+      info: { error: { message: 'execution reverted' } },
+    }))).toMatchObject({ failure: { category: 'terminal', code: 'UNKNOWN_ERROR' } });
   });
 
   test.each([

@@ -135,7 +135,7 @@ const publishPostDecisionPrecommits = (
   }
 };
 
-const computeSafeAuthorityBoardHash = (
+export const computeSafeAuthorityBoardHash = (
   env: ApplyEntityInputContext['env'],
   config: ConsensusConfig,
 ): string | null => {
@@ -144,6 +144,17 @@ const computeSafeAuthorityBoardHash = (
   } catch {
     return null;
   }
+};
+
+const isReplacedBoardPrepareAuthority = (
+  env: ApplyEntityInputContext['env'],
+  replica: EntityReplica,
+  boardHash: string,
+): boolean => {
+  const nextAuthority = getNextAuthority(env, replica);
+  if (nextAuthority.activationHeight === null) return false;
+  const nextBoardHash = computeSafeAuthorityBoardHash(env, nextAuthority.replica.state.config);
+  return !nextBoardHash || normalizeEntityRef(boardHash) !== nextBoardHash;
 };
 
 export const tryFinalizeMultiSignerCommit = async (
@@ -280,6 +291,14 @@ export const advanceBftRound = async (
   if (!round || round.height !== frame.height || normalizeEntityRef(round.frameHash) !== normalizeEntityRef(frame.hash)) {
     return null;
   }
+  if (isReplacedBoardPrepareAuthority(env, workingReplica, boardHash)) {
+    return noopEntityConsensusInput(context, 'BFT_QC_OTHER_BOARD_IGNORED');
+  }
+  const hasConflictingCommitQC = Boolean(
+    workingReplica.commitQC &&
+    workingReplica.commitQC.height === frame.height &&
+    normalizeEntityRef(workingReplica.commitQC.frameHash) !== normalizeEntityRef(frame.hash),
+  );
   const validators = authorityConfig.validators;
   if (!round.prepareQC && calculateQuorumPower(authorityConfig, [...round.prepareVotes.keys()]) >= authorityConfig.threshold) {
     const body = buildEntityBftVoteBody('prepare', workingReplica.state.entityId, boardHash, frame.parentFrameHash, frame.height, round.view, frame.hash);
@@ -289,7 +308,7 @@ export const advanceBftRound = async (
     broadcastBftMessage(context, validators, { kind: 'qc', qc: cloneEntityBftQC(prepareQC) });
     workingReplica.lastConsensusProgressAt = env.state.timestamp;
   }
-  if (round.prepareQC && !round.commitQC && getLocalViewFence(workingReplica, frame.height) <= round.view) {
+  if (round.prepareQC && !round.commitQC && !hasConflictingCommitQC && getLocalViewFence(workingReplica, frame.height) <= round.view) {
     const localId = normalizeEntityRef(workingReplica.signerId);
     if (!round.commitVotes.has(localId) && recordLocalBftVote(workingReplica, 'commit', frame.height, round.view, frame.hash)) {
       const commitVote = await signEntityBftVote(
@@ -302,6 +321,9 @@ export const advanceBftRound = async (
     }
   }
   if (!round.commitQC && calculateQuorumPower(authorityConfig, [...round.commitVotes.keys()]) >= authorityConfig.threshold) {
+    if (hasConflictingCommitQC) {
+      return rejectEntityConsensusInput(context, 'BFT_COMMIT_QC_CONFLICT');
+    }
     const body = buildEntityBftVoteBody('commit', workingReplica.state.entityId, boardHash, frame.parentFrameHash, frame.height, round.view, frame.hash);
     const commitQC = buildEntityBftQC(body, round.commitVotes);
     round.commitQC = commitQC;
@@ -590,9 +612,7 @@ const handleIncomingBftQC = async (
     // lock/commitQC on the replaced board), an uncommitted PrepareQC from the replaced board
     // must not be buffered into pendingPrepareQC or lock this seat out of the new board.
     // CommitQCs from the replaced board are still accepted below because they prove finality.
-    const nextAuthority = getNextAuthority(env, workingReplica);
-    const nextBoardHash = computeSafeAuthorityBoardHash(env, nextAuthority.replica.state.config);
-    if (nextAuthority.activationHeight !== null && nextBoardHash && qcBoardHash !== nextBoardHash) {
+    if (isReplacedBoardPrepareAuthority(env, workingReplica, qcBoardHash)) {
       return noopEntityConsensusInput(context, 'BFT_QC_OTHER_BOARD_IGNORED');
     }
     if (matchingProposalBody && knownFrame) {

@@ -137,7 +137,7 @@ describe('Stack Manager exact boundaries', () => {
   test('decodes exact manifest evidence without trusting generic JSON', () => {
     const decoded = decodeJurisdictionStackManifest(manifest());
     expect(decoded.stackVersion).toBe('V1');
-    expect(decoded.evmContracts.entityRegistry.deploymentBlock).toBe(5);
+    expect(decoded.evmContracts.entityRegistry.deploymentBlock).toBe(6);
     expect(decoded.registeredTokens.USDT.tokenId).toBe(1);
   });
 
