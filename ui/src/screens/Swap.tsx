@@ -708,10 +708,11 @@ export function Swap() {
             <button
               type="button"
               className={mode === 'same' ? 'active' : ''}
+              data-testid="swap-same-mode"
               aria-pressed={mode === 'same'}
               onClick={() => switchMode('same')}
             >
-              Same Jurisdiction
+              {t('swap.sameJurisdiction')}
             </button>
             <button
               type="button"
@@ -721,7 +722,7 @@ export function Swap() {
               onClick={() => switchMode('cross')}
               disabled={otherEntities.length === 0}
             >
-              Across Jurisdictions
+              {t('swap.acrossJurisdictions')}
             </button>
           </span>
         }

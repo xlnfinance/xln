@@ -234,7 +234,9 @@
     "filledOrders": "Исполненные ордера",
     "openAccountToSwap": "Откройте Account у хаба для обмена. Хабы ведут стаканы ордеров.",
     "canSendUpTo": "Можно отправить до {{amount}} {{symbol}}",
-    "bestPriceWaiting": "Лучшая цена в стакане. Ордер ждёт исполнения от {{hub}}."
+    "bestPriceWaiting": "Лучшая цена в стакане. Ордер ждёт исполнения от {{hub}}.",
+    "sameJurisdiction": "Одна юрисдикция",
+    "acrossJurisdictions": "Между юрисдикциями"
   },
   "move": {
     "title": "Перевести",

@@ -1,4 +1,5 @@
 import { MONEY_WORDS } from '../components/money-words';
+import { t } from '../i18n';
 import { accountSafety, formatDuration, walletCanCloseSafely } from '../runtime/financial/sovereignty';
 import { formatUsd } from '../runtime/format';
 import type { AccountView, WalletView } from '../runtime/views';
@@ -93,13 +94,13 @@ const crossSettled = (wallet: WalletView): bigint =>
   BigInt([...(wallet.frame?.activeEntity?.core.crossJurisdictionSwaps?.values() ?? [])].filter(order => order.status === 'settled').length);
 
 /** Free to skip: it needs an Account on two networks. */
-function cross(ctx: TourContext): Guidance {
+export function cross(ctx: TourContext): Guidance {
   const waiting = 'Waiting for both networks to settle';
   if (ctx.pathname !== '/swap') return { ...fromHome(ctx, 'You can swap between two networks too. Open Swap, or go on with Skip.', 'home-swap'), waiting };
   if (ctx.dom.has('cross-order-clear')) return ctx.dom.ready('cross-order-clear')
     ? { target: 'cross-order-clear', text: 'Your order is in the book. When it is filled, press Clear yourself to take what you got.', waiting }
     : { target: 'cross-order-row', text: 'Both networks settle now. Keep the wallet open.', waiting, look: true };
-  if (!ctx.dom.pressed('swap-cross-mode')) return { target: 'swap-cross-mode', text: 'Choose Across networks.', waiting };
+  if (!ctx.dom.pressed('swap-cross-mode')) return { target: 'swap-cross-mode', text: `Choose ${t('swap.acrossJurisdictions')}.`, waiting };
   if (ctx.dom.ready('swap-submit')) return { target: 'swap-submit', text: 'Check what you get on the other network. Then press Swap yourself.', waiting };
   if (empty(ctx, 'swap-give')) return { target: 'swap-give', text: `Enter ${inToken(ctx, 'swap-give-token', '20')}. That is what you give.`, waiting };
   if (empty(ctx, 'swap-want') && ctx.dom.has('swap-use-cross-quote')) return { target: 'swap-use-cross-quote', text: 'The order needs a price. This button of the wallet enters the best one of the book. You can also type your own amount above.', waiting };

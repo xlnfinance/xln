@@ -234,7 +234,9 @@
     "filledOrders": "체결된 주문",
     "openAccountToSwap": "스왑하려면 허브와 Account를 여세요. 호가창은 허브가 운영합니다.",
     "canSendUpTo": "최대 {{amount}} {{symbol}} 전송 가능",
-    "bestPriceWaiting": "호가창 최고가입니다. {{hub}}에서 체결될 때까지 대기합니다."
+    "bestPriceWaiting": "호가창 최고가입니다. {{hub}}에서 체결될 때까지 대기합니다.",
+    "sameJurisdiction": "같은 Jurisdiction",
+    "acrossJurisdictions": "Jurisdiction 간"
   },
   "move": {
     "title": "이동",

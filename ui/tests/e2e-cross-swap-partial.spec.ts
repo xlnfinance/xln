@@ -369,7 +369,7 @@ const sellMoreThanTheBid =
     await page.getByTestId('nav-home').locator('visible=true').first().click();
     await page.getByTestId('home-swap').click();
     if (!opened) await choose(page.getByTestId('swap-hub'), sourceHubId);
-    await page.getByRole('button', { name: 'Across networks', exact: true }).click();
+    await page.getByTestId('swap-cross-mode').click();
     const targetOwner = page.getByTestId('swap-other-account');
     const targetEntityId = (await targetOwner.getAttribute('data-value'))!;
     expect(targetEntityId).not.toBe(wallet.entityId);

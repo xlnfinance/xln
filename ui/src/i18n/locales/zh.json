@@ -234,7 +234,9 @@
     "filledOrders": "已成交订单",
     "openAccountToSwap": "请先与 Hub 开立 Account 再进行兑换。订单簿由 Hub 维护。",
     "canSendUpTo": "最多可发送 {{amount}} {{symbol}}",
-    "bestPriceWaiting": "当前盘口最优价。订单将等待 {{hub}} 成交。"
+    "bestPriceWaiting": "当前盘口最优价。订单将等待 {{hub}} 成交。",
+    "sameJurisdiction": "同一 Jurisdiction",
+    "acrossJurisdictions": "跨 Jurisdiction"
   },
   "move": {
     "title": "划转",

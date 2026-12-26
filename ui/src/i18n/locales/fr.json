@@ -234,7 +234,9 @@
     "filledOrders": "Ordres exécutés",
     "openAccountToSwap": "Ouvrez un Account avec un hub pour échanger. Les hubs tiennent les carnets d’ordres.",
     "canSendUpTo": "Vous pouvez envoyer jusqu’à {{amount}} {{symbol}}",
-    "bestPriceWaiting": "Meilleur prix du carnet. L’ordre attend son exécution par {{hub}}."
+    "bestPriceWaiting": "Meilleur prix du carnet. L’ordre attend son exécution par {{hub}}.",
+    "sameJurisdiction": "Même Jurisdiction",
+    "acrossJurisdictions": "Entre Jurisdictions"
   },
   "move": {
     "title": "Transférer",

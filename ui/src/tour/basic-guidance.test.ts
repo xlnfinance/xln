@@ -2,7 +2,8 @@ import { expect, test } from 'bun:test';
 import type { AccountView } from '../runtime/views';
 import { walletCanCloseSafely } from '../runtime/financial/sovereignty';
 import { wallet, owner } from '../testing/wallet';
-import { endDispute, readAccount } from './basic';
+import { t } from '../i18n';
+import { cross, endDispute, readAccount } from './basic';
 import type { TourContext } from './step';
 
 const makeHubAccount = (input: {
@@ -185,4 +186,13 @@ test('endDispute uses combined answerSeconds and allows closing only when safe',
     disputeTimeout: Number.POSITIVE_INFINITY,
   });
   expect(walletCanCloseSafely(makeCtx([infOwn], '/sovereignty').wallet, Date.now())).toBe(false);
+});
+
+test('cross tutorial step uses the same translation key as the swap-cross-mode button', () => {
+  const ctx = makeCtx([], '/swap');
+  expect(cross(ctx)).toEqual({
+    target: 'swap-cross-mode',
+    text: `Choose ${t('swap.acrossJurisdictions')}.`,
+    waiting: 'Waiting for both networks to settle',
+  });
 });

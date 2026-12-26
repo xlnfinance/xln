@@ -234,7 +234,9 @@
     "filledOrders": "Filled orders",
     "openAccountToSwap": "Open an Account with a hub to swap. Hubs run the order books.",
     "canSendUpTo": "You can send up to {{amount}} {{symbol}}",
-    "bestPriceWaiting": "Best price in the book. The order waits until {{hub}} fills it."
+    "bestPriceWaiting": "Best price in the book. The order waits until {{hub}} fills it.",
+    "sameJurisdiction": "Same Jurisdiction",
+    "acrossJurisdictions": "Across Jurisdictions"
   },
   "move": {
     "title": "Move",

@@ -61,7 +61,7 @@ async function openSwap(page: Page): Promise<void> {
 /** The form that pays WETH on this network for WETH on the other one. */
 async function openWethTicket(page: Page): Promise<void> {
   await openSwap(page);
-  await page.getByRole('button', { name: 'Across networks', exact: true }).click();
+  await page.getByTestId('swap-cross-mode').click();
   await page.getByTestId('swap-flip').waitFor();
   for (const picker of ['swap-give-token', 'swap-want-token']) await choose(page.getByTestId(picker), /^WETH/);
 }

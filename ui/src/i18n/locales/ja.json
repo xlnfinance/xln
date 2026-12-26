@@ -234,7 +234,9 @@
     "filledOrders": "約定済みの注文",
     "openAccountToSwap": "スワップするにはハブと Account を開いてください。板はハブが運営します。",
     "canSendUpTo": "最大 {{amount}} {{symbol}} を送金できます",
-    "bestPriceWaiting": "板の最良価格です。{{hub}} が約定するまで待機します。"
+    "bestPriceWaiting": "板の最良価格です。{{hub}} が約定するまで待機します。",
+    "sameJurisdiction": "同じ Jurisdiction",
+    "acrossJurisdictions": "Jurisdiction 間"
   },
   "move": {
     "title": "移動",

@@ -234,7 +234,9 @@
     "filledOrders": "Ordens executadas",
     "openAccountToSwap": "Abra um Account com um hub para trocar. Os hubs mantêm os livros de ordens.",
     "canSendUpTo": "Você pode enviar até {{amount}} {{symbol}}",
-    "bestPriceWaiting": "Melhor preço no livro. A ordem aguarda {{hub}} executá-la."
+    "bestPriceWaiting": "Melhor preço no livro. A ordem aguarda {{hub}} executá-la.",
+    "sameJurisdiction": "Mesma Jurisdiction",
+    "acrossJurisdictions": "Entre Jurisdictions"
   },
   "move": {
     "title": "Mover",

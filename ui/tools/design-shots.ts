@@ -279,7 +279,7 @@ async function captureVariant(browser: Browser, variant: Variant): Promise<strin
 	await home();
 	await attempt('05b-swap-cross', async () => {
 		await page.getByTestId('home-swap').click();
-		const cross = page.getByRole('button', { name: 'Across networks', exact: true });
+		const cross = page.getByTestId('swap-cross-mode');
 		await cross.waitFor({ timeout: 10_000 });
 		if (await cross.isDisabled()) throw new Error('no entity on another network yet');
 		await cross.click();

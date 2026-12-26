@@ -234,7 +234,9 @@
     "filledOrders": "Gerçekleşen emirler",
     "openAccountToSwap": "Takas için bir hub ile Account açın. Emir defterlerini hub’lar işletir.",
     "canSendUpTo": "En fazla {{amount}} {{symbol}} gönderebilirsiniz",
-    "bestPriceWaiting": "Defterdeki en iyi fiyat. Emir, {{hub}} doldurana kadar bekler."
+    "bestPriceWaiting": "Defterdeki en iyi fiyat. Emir, {{hub}} doldurana kadar bekler.",
+    "sameJurisdiction": "Aynı Jurisdiction",
+    "acrossJurisdictions": "Jurisdiction'lar Arası"
   },
   "move": {
     "title": "Taşı",

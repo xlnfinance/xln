@@ -252,7 +252,7 @@ for (const scenario of [
     if (!sourceHubId || !/^0x[0-9a-f]{64}$/.test(sourceHubId)) throw new Error('Primary hub Account unavailable');
     await page.getByTestId('back').click();
     await page.getByTestId('home-swap').click();
-    const across = page.getByRole('button', { name: 'Across networks', exact: true });
+    const across = page.getByTestId('swap-cross-mode');
     await flowStep('Choose the network to receive on.');
     await expect(across).toBeEnabled({ timeout: 5_000 });
     await across.click();
@@ -328,12 +328,12 @@ for (const scenario of [
     await page.getByTestId('swap-give').fill(formatUnits(take.effectiveGive, 6));
     await page.getByTestId('swap-want').fill(formatUnits(take.effectiveWant, receiveToken.decimals));
     if (receiveTokenId === 1) {
-      await page.getByRole('button', { name: 'Same network', exact: true }).click();
+      await page.getByTestId('swap-same-mode').click();
       await expect(page.getByTestId('swap-want')).toHaveValue('');
       await page.getByTestId('swap-want').fill(formatUnits(take.effectiveWant, receiveToken.decimals));
       await expect(page.getByTestId('swap-submit')).toBeDisabled();
       await expect(page.getByText('Choose two different currencies', { exact: true })).toBeVisible();
-      await page.getByRole('button', { name: 'Across networks', exact: true }).click();
+      await page.getByTestId('swap-cross-mode').click();
       await expect(page.getByTestId('swap-want')).toHaveValue('');
       await page.getByTestId('swap-want').fill(formatUnits(take.effectiveWant, receiveToken.decimals));
       await expect(page.getByTestId('swap-submit')).toBeEnabled();
