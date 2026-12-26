@@ -84,7 +84,7 @@ const stripForbiddenKeys = (value: unknown, seen = new Set<object>()): unknown =
   if (Array.isArray(value)) return value.map(item => stripForbiddenKeys(item, seen));
   if (value instanceof Uint8Array) return { __bytesHex: Buffer.from(value).toString('hex') };
   const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+  for (const [k, v] of Object.entries(value)) {
     if (FORBIDDEN_SECRET_KEY.test(k)) continue;
     out[k] = stripForbiddenKeys(v, seen);
   }
@@ -126,14 +126,58 @@ export const decodeAccountReproCapsule = (raw: string): AccountReproCapsule => {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new Error('FLIGHT_RECORDER_CAPSULE_INVALID');
   }
-  const rec = parsed as Record<string, unknown>;
+  const rec: Record<string, unknown> = Object.fromEntries(Object.entries(parsed));
   if (rec['kind'] !== 'account_local_capsule' || rec['version'] !== FLIGHT_RECORDER_CAPSULE_VERSION || rec['replayable'] !== true) {
     throw new Error('FLIGHT_RECORDER_CAPSULE_SCHEMA_INVALID');
   }
-  if (typeof rec['errorCode'] !== 'string' || typeof rec['preStateJson'] !== 'string' || typeof rec['txsJson'] !== 'string') {
+  const sequence = rec['sequence'];
+  const recordedAtMs = rec['recordedAtMs'];
+  const schemaVersion = rec['schemaVersion'];
+  const engine = rec['engine'];
+  const errorCode = rec['errorCode'];
+  const errorMessage = rec['errorMessage'];
+  const accountKey = rec['accountKey'];
+  const peerId = rec['peerId'];
+  const preStateJson = rec['preStateJson'];
+  const txsJson = rec['txsJson'];
+  const contextVerdictsJson = rec['contextVerdictsJson'];
+  const expectedPreRoot = rec['expectedPreRoot'];
+  const expectedPostRoot = rec['expectedPostRoot'];
+  if (
+    typeof sequence !== 'number' ||
+    typeof recordedAtMs !== 'number' ||
+    typeof schemaVersion !== 'number' ||
+    (engine !== 'ts' && engine !== 'rscore') ||
+    typeof errorCode !== 'string' ||
+    typeof errorMessage !== 'string' ||
+    typeof accountKey !== 'string' ||
+    typeof peerId !== 'string' ||
+    typeof preStateJson !== 'string' ||
+    typeof txsJson !== 'string' ||
+    typeof contextVerdictsJson !== 'string' ||
+    typeof expectedPreRoot !== 'string' ||
+    (expectedPostRoot !== null && typeof expectedPostRoot !== 'string')
+  ) {
     throw new Error('FLIGHT_RECORDER_CAPSULE_FIELDS_INVALID');
   }
-  return rec as unknown as AccountReproCapsule;
+  return {
+    version: FLIGHT_RECORDER_CAPSULE_VERSION,
+    kind: 'account_local_capsule',
+    replayable: true,
+    sequence,
+    recordedAtMs,
+    schemaVersion,
+    engine,
+    errorCode,
+    errorMessage,
+    accountKey,
+    peerId,
+    preStateJson,
+    txsJson,
+    contextVerdictsJson,
+    expectedPreRoot,
+    expectedPostRoot,
+  };
 };
 
 export const writeLocalCapsuleFile = (filePath: string, capsule: AccountReproCapsule): void => {
