@@ -65,6 +65,8 @@ contract ClauseEvaluator {
   }
 
   // actual subcontract structs
+  // PTLC / adaptor signatures are intentionally omitted: current EVM lacks native
+  // secp256k1 point-addition / Schnorr precompiles. Revisit only if an L1 precompile lands.
   struct Payment {
     uint deltaIndex;
     SignedAmount amount;

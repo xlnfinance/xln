@@ -10,6 +10,7 @@ import {Checkpoints} from "@openzeppelin/contracts/utils/structs/Checkpoints.sol
 import "./interfaces/IEntityShareDepository.sol";
 
 contract EntityRegistry is ERC1155 {
+  using Checkpoints for Checkpoints.Trace208;
 
   error DuplicateShareSupporter();
   error ShareSupportersNotSorted();
@@ -1476,7 +1477,7 @@ contract EntityRegistry is ERC1155 {
   ///      derive exact historical circulating supply and custody ceilings at `snapshotTs`
   ///      with zero flash-loan exposure and zero extra gas on secondary transfers.
   function _pushCheckpoint(Checkpoints.Trace208 storage trace, uint48 key, address acct, uint256 id) private {
-    EntityRegistryOps.pushCheckpoint(trace, key, uint208(balanceOf(acct, id)));
+    trace.push(key, uint208(balanceOf(acct, id)));
   }
 
   function _update(

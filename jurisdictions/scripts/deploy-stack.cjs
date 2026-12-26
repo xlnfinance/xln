@@ -126,13 +126,13 @@ async function main() {
     ? resolveFoundationSignerKey(ethers, deployer.address)
     : undefined;
   const initialFoundationBoard = resolveInitialFoundationBoard(ethers, foundationRecipient, initialBoardSpec);
-  // The deployer sends seven stack CREATEs, bindShareDepository, then the faucet token.
+  // The deployer sends eight stack CREATEs, bindShareDepository (+8), then the faucet token (+9).
   const firstNonce = await deployer.getNonce('pending');
   const planned = offset => ethers.getCreateAddress({ from: deployer.address, nonce: firstNonce + offset });
   // A presigned listing for a faucet token is scoped to its CREATE address.
   const listingAddresses = tokens.map(token => token.address);
   if (tokens[0].deployTestToken && process.env.XLN_FOUNDATION_TOKEN_LISTING_HANKO_JSON?.trim()) {
-    listingAddresses[0] = planned(8);
+    listingAddresses[0] = planned(9);
   }
   preflightFoundationListingAuth(ethers, network.chainId, listingAddresses, initialBoardSpec, foundationSignerKey);
   // Hardhat's last-block median can greatly exceed the RPC's current quote.

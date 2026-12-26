@@ -77,11 +77,9 @@ library EntityRegistryOps {
   bytes32 internal constant CONTROL_RELEASE_SHARES_DOMAIN = keccak256("XLN_ENTITY_PROVIDER_CONTROL_RELEASE_SHARES_V1");
   bytes32 internal constant HUB_COLLATERAL_VOTE_DOMAIN = keccak256("XLN_HUB_COLLATERAL_VOTE_V1");
 
-  /// @dev Keep OZ Checkpoints.Trace208 push/lookup bytecode out of EntityRegistry.
-  function pushCheckpoint(Checkpoints.Trace208 storage trace, uint48 key, uint208 value) external {
-    trace.push(key, value);
-  }
-
+  /// @dev Keep OZ Checkpoints.Trace208 lookup bytecode out of EntityRegistry.
+  ///      Writes stay in EntityRegistry so constructor minting never delegatecalls
+  ///      an un-deployed library during preflightDeployGas.
   function lookupCheckpoint(Checkpoints.Trace208 storage trace, uint48 timestamp) external view returns (uint256) {
     return trace.upperLookupRecent(timestamp);
   }
@@ -245,7 +243,7 @@ library EntityRegistryOps {
     mapping(bytes32 => uint32) storage boardChangeDelays,
     bytes memory encodedBoard,
     uint256 nextNumber
-  ) external returns (bytes32 boardHash, bytes memory canonicalBoard) {
+  ) internal returns (bytes32 boardHash, bytes memory canonicalBoard) {
     Board memory board = abi.decode(encodedBoard, (Board));
     _validateBoard(board, nextNumber);
     canonicalBoard = abi.encode(board);
