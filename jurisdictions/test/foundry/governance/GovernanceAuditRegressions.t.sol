@@ -432,8 +432,8 @@ contract GovernanceAuditRegressionsTest is XlnFixture {
     vm.expectRevert(EntityRegistry.InvalidFoundationDelay.selector);
     ep.foundationRegisterEntity(board, weakArticles, _signHanko(fId, FOUNDATION_PK, digest), nonce);
 
-    uint256 optInDelay = ep.OPT_IN_FOUNDATION_DELAY();
-    EntityArticles memory validArticles = EntityArticles(0, 0, uint32(optInDelay));
+    uint32 optInDelay = 60 days;
+    EntityArticles memory validArticles = EntityArticles(0, 0, optInDelay);
     bytes32 validDigest = ep.computeFoundationActionHash(
       ep.FOUNDATION_REGISTER_ENTITY(),
       keccak256(abi.encode(keccak256(board), validArticles)),
@@ -441,7 +441,7 @@ contract GovernanceAuditRegressionsTest is XlnFixture {
     );
     uint256 entityNum = ep.foundationRegisterEntity(board, validArticles, _signHanko(fId, FOUNDATION_PK, validDigest), nonce);
     (,,,,,,, EntityArticles memory stored,,) = ep.entities(bytes32(entityNum));
-    assertEq(stored.foundationDelay, uint32(optInDelay));
+    assertEq(stored.foundationDelay, optInDelay);
   }
 
   function _queueBatchFee(uint16 tokenId, uint88 amount) private returns (uint48 effectiveAt) {
