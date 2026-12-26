@@ -306,6 +306,7 @@ export async function readReservePage(
       tx.hash.toLowerCase() !== log.transactionHash.toLowerCase() ||
       typeof tx.transactionIndex !== 'string' ||
       !/^0x[0-9a-fA-F]+$/.test(tx.transactionIndex) ||
+      (typeof log.transactionIndex !== 'number' && typeof log.transactionIndex !== 'string') ||
       BigInt(tx.transactionIndex) !== BigInt(log.transactionIndex) ||
       typeof tx.input !== 'string' ||
       typeof tx.blockHash !== 'string' ||

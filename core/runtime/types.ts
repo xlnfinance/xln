@@ -20,7 +20,6 @@ import type {
   ConsensusConfig,
   EntityInput,
   EntityReplica,
-  EntityState,
 } from '../entity/types';
 /**
  * Runtime machine State, Input, Tx, routing envelopes, and local infrastructure.

@@ -144,7 +144,7 @@ function applyLendingRepay(
   context: LendingFollowupContext,
   tx: Extract<AccountTx, { type: 'lending_repay' }>,
 ): void {
-  const { lending, counterpartyId, proposer, now } = context;
+  const { lending, counterpartyId, proposer } = context;
   if (
     proposer !== tx.data.borrowerEntityId ||
     proposer !== counterpartyId

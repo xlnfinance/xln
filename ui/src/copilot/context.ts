@@ -1,6 +1,7 @@
 import type { WalletView } from '../runtime/views';
 import { formatAmount } from '../runtime/format';
 import { getTokenMeta } from '../runtime/token-meta';
+import { usdOf } from '../runtime/financial/prices';
 
 export type CopilotVisibleTarget = Readonly<{ id: string; label: string }>;
 
@@ -101,17 +102,27 @@ export function buildCopilotLiveContext(input: Readonly<{
   const config = core?.config;
   const j = config?.jurisdiction;
   const accounts = wallet?.accounts ?? [];
-  const sortedAccounts = [...accounts]
+  const accountUsd = (account: (typeof accounts)[number]) => {
+    let net = 0;
+    let risk = 0;
+    for (const token of account.tokens) {
+      net += usdOf(token.tokenId, token.signed);
+      if (token.derived.outPeerCredit > 0n) risk += usdOf(token.tokenId, token.derived.outPeerCredit);
+    }
+    return { net, risk };
+  };
+  const sortedAccounts = accounts
+    .map(account => ({ account, usd: accountUsd(account) }))
     .sort((a, b) => Math.abs(b.usd.net) - Math.abs(a.usd.net))
     .slice(0, 12)
-    .map(account => ({
+    .map(({ account, usd }) => ({
       label: account.label.slice(0, 32),
       counterpartyId: account.counterpartyId,
       isHub: account.isHub,
       dispute: account.dispute ?? 'none',
       settlement: account.settlement ?? 'none',
-      netUsd: round2(account.usd.net),
-      unsecuredRiskUsd: round2(account.usd.risk),
+      netUsd: round2(usd.net),
+      unsecuredRiskUsd: round2(usd.risk),
     }));
 
   const tokens = (wallet?.totals ?? [])
@@ -147,7 +158,7 @@ export function buildCopilotLiveContext(input: Readonly<{
           entityIdShort: shortId(wallet.entityId),
           jurisdiction: wallet.jurisdiction,
           chainId: j?.chainId ?? null,
-          isHub: wallet.isHub,
+          isHub: wallet.hubs.has(wallet.entityId.toLowerCase()) || wallet.summaries.some(s => s.entityId.toLowerCase() === wallet.entityId.toLowerCase() && s.isHub === true),
           frameHeight: core?.height ?? 0,
           boardSeats: config?.validators?.length ?? 0,
         }

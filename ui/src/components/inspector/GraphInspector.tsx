@@ -75,12 +75,14 @@ export function GraphInspector() {
   const nodes: PositionedNode[] = useMemo(() => {
     if (!merged) return [];
     const seen = new Set(merged.nodes.map(n => n.entityId.toLowerCase()));
+    const nodeJurisdiction = new Map(merged.nodes.map(n => [n.entityId.toLowerCase(), n.selected.jurisdiction]));
     const remotePeers = new Map<string, string>();
     for (const edge of merged.accounts) {
+      const edgeJurisdiction = nodeJurisdiction.get(edge.selected.observerEntityId.toLowerCase()) ?? '';
       for (const peerId of [edge.selected.leftEntityId, edge.selected.rightEntityId]) {
         const lower = peerId.toLowerCase();
         if (!seen.has(lower) && !remotePeers.has(lower)) {
-          remotePeers.set(lower, edge.selected.jurisdiction);
+          remotePeers.set(lower, edgeJurisdiction);
         }
       }
     }

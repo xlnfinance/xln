@@ -225,9 +225,9 @@ describe('native graph operator CLI', () => {
     for (const [i, draft] of nextHeader.drafts.entries()) expect(draft.evm).not.toBe(packet.drafts[i]?.evm);
     const defaultBoard = prepareViaCli(publicInput);
     expect(defaultBoard.genesis.boardHash).toBe(ethers.keccak256(initialFoundationBoard));
-    expect(defaultBoard.drafts.slice(0, 5)).toEqual(packet.drafts.slice(0, 5));
-    expect(defaultBoard.drafts[5]?.evm).not.toBe(packet.drafts[5]?.evm);
+    expect(defaultBoard.drafts.slice(0, 6)).toEqual(packet.drafts.slice(0, 6));
     expect(defaultBoard.drafts[6]?.evm).not.toBe(packet.drafts[6]?.evm);
+    expect(defaultBoard.drafts[7]?.evm).not.toBe(packet.drafts[7]?.evm);
   });
 
   for (const [label, input, error] of [

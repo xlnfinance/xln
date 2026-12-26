@@ -277,9 +277,17 @@ export function Move() {
 		return account && lane ? tokenPosition(lane, account) : null;
 	};
 
+	const placeUnsecured = (place: MoveEndpoint, side: 'from' | 'to'): bigint => {
+		if (place !== 'account') return 0n;
+		const account = wallet.accounts.find(account => account.counterpartyId === accountIdFor(side));
+		const lane = account?.tokens.find(token => token.tokenId === tokenId);
+		return lane?.derived.outPeerCredit ?? 0n;
+	};
+
 	const Place = ({ place, side }: { place: MoveEndpoint; side: 'from' | 'to' }) => {
 		const active = side === 'from' ? from === place : to === place;
 		const value = placeAmount(place, side);
+		const unsecured = placeUnsecured(place, side);
 		const position = placePosition(place, value, side);
 		const invalidTarget = side === 'to' && !isOffered(from, place);
 		return (
@@ -288,9 +296,9 @@ export function Move() {
 				<span className="s">{PLACE_LABEL[place].hint[side]}</span>
 				<span className="v num">
 					{formatLimit(value, meta.decimals)} {meta.symbol}
-					{place === 'account' && value === 0n && position && position.unsecured > 0n
+					{place === 'account' && value === 0n && unsecured > 0n
 						? <span className="s" style={{ display: 'block', fontWeight: 450 }}>
-							{formatLimit(position.unsecured, meta.decimals)} {meta.symbol} unsecured
+							{formatLimit(unsecured, meta.decimals)} {meta.symbol} unsecured
 						</span>
 						: null}
 				</span>

@@ -154,7 +154,8 @@ contract SettlementDeltasHarness {
   }
 
   function ladderRatio(bytes32 ladder) external view returns (uint256) {
-    return ladderSlots[ladder].fillRatio;
+    HashLadderSlot storage slot = ladderSlots[ladder];
+    return slot.fullRaisedAt != 0 ? type(uint16).max : slot.partialRatio;
   }
 
   /// @dev Registers a full-fill reveal through the production library.

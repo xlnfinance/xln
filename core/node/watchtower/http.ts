@@ -271,6 +271,7 @@ const verifyLastResortPayload = (
 const verifyTowerAppointment = (
   input: unknown,
   assertActionRpcUrl: TowerActionRpcPolicy | undefined,
+  requireDepositoryAllowlist = false,
 ): TowerAppointmentV1 => {
   const appointment = decodeTowerAppointmentEnvelope(input);
   if (!appointment || appointment.type !== 'tower_appointment' || appointment.version !== 1) {
