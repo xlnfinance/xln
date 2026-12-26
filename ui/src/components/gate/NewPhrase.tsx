@@ -12,7 +12,17 @@ function askedPlaces(total: number): number[] {
  * The words are shown, then hidden, and three of them are typed back from the paper.
  * They stay in the memory of this page: nothing here copies, saves or logs them.
  */
-export function NewPhrase({ phrase, onProved, onBack }: { phrase: string; onProved: () => void; onBack: () => void }) {
+export function NewPhrase({
+  phrase,
+  onProved,
+  onBack,
+  onImportOwn,
+}: {
+  phrase: string;
+  onProved: () => void;
+  onBack: () => void;
+  onImportOwn?: () => void;
+}) {
   const words = phrase.split(' ');
   const [check, setCheck] = useState<{ asked: number[]; wrong: number | null } | null>(null);
   return (
@@ -53,6 +63,11 @@ export function NewPhrase({ phrase, onProved, onBack }: { phrase: string; onProv
           <ol className="phrase-words" data-testid="new-phrase-words">
             {words.map((word, place) => <li key={place}>{word}</li>)}
           </ol>
+          {onImportOwn && (
+            <button type="button" className="btn quiet sm" data-testid="gate-import-own-words" onClick={onImportOwn}>
+              Or import my own 12 / 24 words
+            </button>
+          )}
         </>
       )}
       <div className="gate-form-actions">

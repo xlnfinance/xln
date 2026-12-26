@@ -1307,11 +1307,67 @@ textarea.input.boxed {
 	margin-top: 6px;
 }
 
+.security-slider-box {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 12px 14px;
+	border: 1px solid var(--line);
+	border-radius: 12px;
+	background: var(--surface-1);
+}
+
+.security-slider-head {
+	display: flex;
+	justify-content: space-between;
+	align-items: baseline;
+	gap: 10px;
+}
+
+.security-slider-wait {
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+.security-range {
+	width: 100%;
+	height: 4px;
+	margin: 6px 0 2px;
+	appearance: none;
+	border-radius: 999px;
+	background: var(--surface-3);
+	accent-color: var(--accent);
+	cursor: pointer;
+}
+
+.security-range::-webkit-slider-thumb {
+	appearance: none;
+	width: 16px;
+	height: 16px;
+	border-radius: 50%;
+	border: 2px solid var(--surface-1);
+	background: var(--accent);
+	box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
+}
+
+.security-range::-moz-range-thumb {
+	width: 16px;
+	height: 16px;
+	border-radius: 50%;
+	border: 2px solid var(--surface-1);
+	background: var(--accent);
+}
+
+.security-custom {
+	margin-top: 2px;
+}
+
 .gate-factors {
 	display: grid;
 	grid-template-columns: repeat(3, minmax(0, 1fr));
 	gap: 6px;
-	margin: 12px 0;
+	margin: 4px 0 0;
 }
 
 .check-row {

@@ -924,7 +924,7 @@ export function Gate() {
               Passphrase
             </button>
             <button type="button" data-testid="gate-by-words" className={byWords ? 'active' : ''} aria-pressed={byWords} onClick={() => chooseSecret(true)}>
-              {restoring || mode === 'import' ? 'Recovery phrase' : '24 words'}
+              {restoring || mode === 'import' ? 'Recovery phrase' : '12 / 24 words'}
             </button>
           </div>
         )}
@@ -933,6 +933,7 @@ export function Gate() {
             phrase={newWords}
             onProved={() => void run(signal => askSetup({ kind: 'import', seed: newWords }, 'Main', signal))}
             onBack={leaveStep}
+            onImportOwn={() => switchMode('import')}
           />
         )}
         {!failure?.restart && mode === 'create' && !newWords && (
