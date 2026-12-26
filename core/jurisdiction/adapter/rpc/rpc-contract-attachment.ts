@@ -104,12 +104,12 @@ export const attachRpcReplicaContracts = async (
   const entityRegistry = EntityRegistry__factory.connect(addresses.entityRegistry, signer);
   const clauseEvaluator = ClauseEvaluator__factory.connect(addresses.clauseEvaluator, signer);
   const wantLatestHeader = config.mode !== 'tron' && Boolean(options?.onInitialLatestHeader);
-  const [codes, originResult, bindingResult, latestHeaderResult] = await Promise.all([
+  const [codeResults, originResult, bindingResult, latestHeaderResult] = await Promise.all([
     Promise.all([
-      provider.getCode(addresses.account),
-      provider.getCode(addresses.depository),
-      provider.getCode(addresses.entityRegistry),
-      provider.getCode(addresses.clauseEvaluator),
+      settleOutcome(provider.getCode(addresses.account)),
+      settleOutcome(provider.getCode(addresses.depository)),
+      settleOutcome(provider.getCode(addresses.entityRegistry)),
+      settleOutcome(provider.getCode(addresses.clauseEvaluator)),
     ]),
     settleOutcome(assertEntityRegistryDeploymentOrigin(
       provider,
@@ -126,6 +126,13 @@ export const attachRpcReplicaContracts = async (
       ? settleOutcome(provider.send('eth_getBlockByNumber', ['latest', false]).then(raw => ({ raw, fetchedAt: Date.now() })))
       : Promise.resolve(null),
   ]);
+  // Every Wave-1 RPC call above is already settled, so throwing here cannot
+  // leave sibling reads in XlnJsonRpcProvider.pendingReads during destroy().
+  const codes: string[] = [];
+  for (const result of codeResults) {
+    if (!result.ok) throw result.error;
+    codes.push(result.value);
+  }
   if (codes.some(code => code === '0x')) {
     throw new Error(
       '[JAdapter:rpc] fromReplica contract addresses have no code on chain: ' +

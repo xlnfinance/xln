@@ -498,6 +498,8 @@ export class RuntimeP2P {
    * the same signed profile and peers skip it on the timestamp compare.
    */
   private signedLocalProfiles = new Map<string, { key: string; profile: Profile }>();
+  /** In-flight route signings keyed by Entity id so concurrent callers share one Profile object. */
+  private readonly signingLocalProfiles = new Map<string, { key: string; promise: Promise<Profile> }>();
   private readonly waitingForSourceProfile = new Set<string>();
   /** Profiles already announced per open direct client; cleared when the client retires. */
   private directPublishedProfiles = new Map<RuntimeWsClient, Map<string, Profile>>();
@@ -2060,10 +2062,29 @@ export class RuntimeP2P {
         profiles.push(cached.profile);
         continue;
       }
-      const signedProfile = await signProfileRuntimeRoute(this.env as RuntimeReplica, profile, replicaSignerId);
-      this.signedLocalProfiles.set(normalizedEntityId, { key: routeKey, profile: signedProfile });
-      if (this.waitingForSourceProfile.delete(normalizedEntityId)) requestRuntimeLoopWake(this.env);
-      profiles.push(signedProfile);
+      const inflight = !newSession ? this.signingLocalProfiles.get(normalizedEntityId) : undefined;
+      if (inflight && inflight.key === routeKey) {
+        profiles.push(await inflight.promise);
+        continue;
+      }
+      const signPromise = signProfileRuntimeRoute(this.env as RuntimeReplica, profile, replicaSignerId).then(
+        signedProfile => {
+          const current = this.signedLocalProfiles.get(normalizedEntityId);
+          if (!current || current.key !== routeKey || signedProfile.lastUpdated >= current.profile.lastUpdated) {
+            this.signedLocalProfiles.set(normalizedEntityId, { key: routeKey, profile: signedProfile });
+          }
+          if (this.waitingForSourceProfile.delete(normalizedEntityId)) requestRuntimeLoopWake(this.env);
+          return signedProfile;
+        },
+      );
+      this.signingLocalProfiles.set(normalizedEntityId, { key: routeKey, promise: signPromise });
+      try {
+        profiles.push(await signPromise);
+      } finally {
+        if (this.signingLocalProfiles.get(normalizedEntityId)?.promise === signPromise) {
+          this.signingLocalProfiles.delete(normalizedEntityId);
+        }
+      }
     }
     return profiles;
   }
@@ -2235,6 +2256,7 @@ export class RuntimeP2P {
       this.retireClient(client, 'direct', runtimeId);
     }
     this.directPublishedProfiles.clear();
+    this.signingLocalProfiles.clear();
     this.directClients.clear();
     this.directClientUrls.clear();
     this.directClientErrors.clear();

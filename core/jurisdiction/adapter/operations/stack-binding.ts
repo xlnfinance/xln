@@ -30,9 +30,15 @@ export const assertDepositoryEntityRegistryBinding = async (
     `${context}:configured_entity_registry`,
     configuredEntityRegistry,
   );
-  const [rawDepositoryAddress, rawLinked, reverseResult] = await Promise.all([
-    depository.getAddress(),
-    depository.entityRegistry(),
+  const [addressResult, linkedResult, reverseResult] = await Promise.all([
+    depository.getAddress().then(
+      value => ({ ok: true as const, value }),
+      error => ({ ok: false as const, error }),
+    ),
+    depository.entityRegistry().then(
+      value => ({ ok: true as const, value }),
+      error => ({ ok: false as const, error }),
+    ),
     entityRegistry
       ? entityRegistry.shareDepository().then(
           value => ({ ok: true as const, value }),
@@ -40,8 +46,11 @@ export const assertDepositoryEntityRegistryBinding = async (
         )
       : Promise.resolve(null),
   ]);
-  const depositoryAddress = canonicalJStackAddress(`${context}:depository`, rawDepositoryAddress);
-  const linked = canonicalJStackAddress(`${context}:linked_entity_registry`, rawLinked);
+  // Every binding read is settled before throwing so destroy() sees zero pending RPC reads.
+  if (!addressResult.ok) throw addressResult.error;
+  if (!linkedResult.ok) throw linkedResult.error;
+  const depositoryAddress = canonicalJStackAddress(`${context}:depository`, addressResult.value);
+  const linked = canonicalJStackAddress(`${context}:linked_entity_registry`, linkedResult.value);
   if (linked !== configured) {
     throw new Error(
       `J_STACK_ENTITY_REGISTRY_MISMATCH:${context}` +
