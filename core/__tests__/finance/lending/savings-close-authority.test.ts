@@ -114,7 +114,10 @@ for (const saverIsLeft of [true, false]) {
         );
         expect(result.ok).toBe(false);
         if (result.ok) throw new Error('Savings close choice changed');
-        expect(result.rejection.message).toBe('LENDING_SAVINGS_PAYOUT_AMOUNT_MISMATCH');
+        // After early close mutates ProofBody covenant to principal-only, overpaying exceeds covenant maximum.
+        expect(result.rejection.message).toBe(
+          early ? 'LENDING_PAYOUT_COVENANT_MISMATCH' : 'LENDING_SAVINGS_PAYOUT_AMOUNT_MISMATCH',
+        );
         expect(computeAccountStateRoot(account.state)).toBe(authorizedRoot);
       }
       const paid = await applyAccountTxToMutableReplica(

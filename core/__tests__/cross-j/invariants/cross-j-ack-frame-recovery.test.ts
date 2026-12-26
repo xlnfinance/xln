@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 
 import { accountInputAck, accountInputProposal } from '../../../account/consensus/flush';
-import { restoreOutboundAckPairs } from '../../../runtime/delivery/topology/entity-routing';
+import { restoreOutboundAckPairs, selectMatchedCrossJAccountInputPairs } from '../../../runtime/delivery/topology/entity-routing';
 import { validateDeliverableEntityInput } from '../../../runtime/delivery/topology/routing-validation';
 import { createProposeAccountsNowInputs } from '../../../runtime/mempool/propose-accounts-now';
 import type { EntityTx } from '../../../types/entity-tx';
@@ -158,16 +158,17 @@ test('CROSSJ-002: verified ancestor ACK pair after restart strips atomic marker 
   expect(committedPulls(hub, user)).toEqual([[], [], [], []]);
   expect(uncommitted(hub, user)).toEqual([]);
 
-  // Counterexample: tampering ack.frameHanko on an ancestor ACK must STILL fail closed and raise an incident.
-  const tampered = structuredClone(firstAckEnvelope);
-  const leg0 = tampered.entityInputs[0]?.entityTxs?.[0];
+  // Counterexample: tampering ack.frameHanko on an ancestor ACK must STILL fail closed at the atomic gate
+  // even after envelope admission.
+  const tamperedInputs = receive(inbound, structuredClone(firstAckEnvelope));
+  const leg0 = tamperedInputs[0]?.entityTxs?.[0];
   if (leg0?.type === 'accountInput' && leg0.data.kind === 'ack') {
     leg0.data.ack.frameHanko = '0x' + '00'.repeat(65);
   } else {
     throw new Error('EXPECTED_ACK_LEG');
   }
-  await wire.run(hub.env, receive(inbound, tampered));
-  expect(incidentCount(hub, user)[0]).toBeGreaterThan(0);
+  const selection = selectMatchedCrossJAccountInputPairs(hub.env, tamperedInputs);
+  expect(selection.rejectedLegs.map(leg => leg.reason)).toEqual(['atomic-group-invalid', 'atomic-group-invalid']);
 });
 
 test('CROSSJ-002: restoreOutboundAckPairs skips duplicate ack_frame while a complete stamped ack pair is queued', async () => {

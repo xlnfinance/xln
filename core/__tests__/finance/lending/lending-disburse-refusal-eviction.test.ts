@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { evictRefusedPendingFrame } from '../../../account/consensus/incoming/collision';
-import { approvedLendingDraw } from '../../../books/lend/policy';
+import { approvedLendingDraw, lendingFacilityKey, lendingTermsKey } from '../../../books/lend/policy';
 import { applyRejectedLendingDraws } from '../../../entity/consensus/account/failed-proposal-followups';
 import { entity, makeAccount } from '../../helpers/cross-j';
 import type { EntityState } from '../../../entity/types';
@@ -77,7 +77,7 @@ describe('lending_disburse refusal eviction & opening loan guard', () => {
       lending: {
         terms: new Map([
           [
-            `1:1d:${domain.chainId}:${domain.depositoryAddress}`,
+            lendingTermsKey({ ...domain, tokenId: 1, termId: '1d' }),
             {
               tokenId: 1,
               termId: '1d',
@@ -88,7 +88,7 @@ describe('lending_disburse refusal eviction & opening loan guard', () => {
             },
           ],
           [
-            `2:1d:${domain.chainId}:${domain.depositoryAddress}`,
+            lendingTermsKey({ ...domain, tokenId: 2, termId: '1d' }),
             {
               tokenId: 2,
               termId: '1d',
@@ -101,7 +101,7 @@ describe('lending_disburse refusal eviction & opening loan guard', () => {
         ]),
         facilities: new Map([
           [
-            `${BORROWER}:2:1d`,
+            lendingFacilityKey(BORROWER, 2, '1d'),
             {
               borrowerEntityId: BORROWER,
               tokenId: 2,

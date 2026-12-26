@@ -70,6 +70,8 @@ describe('Lending + Swapbooks capacity isolation', () => {
         wantTokenId: 1,
         wantTokenDecimals: 6,
         wantAmount: 1_100n,
+        maxFee: 0n,
+        minNetReceive: 1_100n,
         priceTicks: 110n,
         timeInForce: 'GTC',
         nonce: 1n,
@@ -95,6 +97,8 @@ describe('Lending + Swapbooks capacity isolation', () => {
         wantTokenId: 1,
         wantTokenDecimals: 6,
         wantAmount: 1_100n,
+        maxFee: 0n,
+        minNetReceive: 1_100n,
         priceTicks: 110n,
         timeInForce: 'GTC',
         nonce: 1n,
@@ -180,7 +184,7 @@ describe('Lending + Swapbooks capacity isolation', () => {
       nextDebitTx: 0,
       queuedDebits: new Map(),
       stagedAccountTxs: () => [],
-      offerMeta: meta,
+      orderbookOfferMeta: meta,
     } as unknown as SameOrderbookPass;
     const admit = sameMatchCapacity(pass);
     const verdict = admit({ orderId: 'maker-offer' } as never, 'taker-offer', 1_100n, 1n);
@@ -208,7 +212,7 @@ describe('Lending + Swapbooks capacity isolation', () => {
   });
 
   test('creditor clamp invariant: creditor cannot spend unwithdrawn savings claim as collateral', async () => {
-    const account = await setupZeroCreditWithSavings(1_000n, 1_000n);
+    const account = await setupZeroCreditWithSavings(1_100n, 1_000n);
     expect(effectiveAccountOutCapacity(account, 1, true)).toBe(0n);
   });
 });
