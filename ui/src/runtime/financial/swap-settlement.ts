@@ -45,11 +45,12 @@ export function describeSameJurisdictionSettlement(input: Readonly<{
   const crosses = input.sellsBase ? input.priceTicks <= best.priceTicks : input.priceTicks >= best.priceTicks;
   if (crosses) {
     const own = normalizeId(input.ownEntityId);
+    const hasOwnOrder = best.own || best.ownerIds.some(id => normalizeId(id) === own);
     const hasExternalLiquidity = best.ownerIds.some(id => {
       const normalized = normalizeId(id);
       return Boolean(normalized) && normalized !== own;
     });
-    if (!hasExternalLiquidity) {
+    if (hasOwnOrder || !hasExternalLiquidity) {
       return {
         kind: 'unknown',
         settlementLabel: 'Signed by you and the hub',

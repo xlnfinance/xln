@@ -106,3 +106,35 @@ test('live crossing order against own resting order or unproven ownerIds returns
     restingNote: null,
   });
 });
+
+test('live crossing order against mixed own and external level returns unknown due to STP', () => {
+  expect(
+    describeSameJurisdictionSettlement({
+      bookStatus: 'live',
+      sellsBase: false,
+      priceTicks: 2_600_0000n,
+      bestOpposite: { priceTicks: 2_500_0000n, own: true, ownerIds: [SELF, MAKER] },
+      ownEntityId: SELF,
+    }),
+  ).toEqual({
+    kind: 'unknown',
+    settlementLabel: 'Signed by you and the hub',
+    buttonAction: 'swap',
+    restingNote: null,
+  });
+
+  expect(
+    describeSameJurisdictionSettlement({
+      bookStatus: 'live',
+      sellsBase: false,
+      priceTicks: 2_600_0000n,
+      bestOpposite: { priceTicks: 2_500_0000n, own: false, ownerIds: [SELF, MAKER] },
+      ownEntityId: SELF,
+    }),
+  ).toEqual({
+    kind: 'unknown',
+    settlementLabel: 'Signed by you and the hub',
+    buttonAction: 'swap',
+    restingNote: null,
+  });
+});
