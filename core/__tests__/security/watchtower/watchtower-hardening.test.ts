@@ -313,7 +313,7 @@ describe('Watchtower hardening', () => {
     }
   });
 
-  test.each([[60n, 0], [6n, 0], [5n, 1]] as const)('the tower waits for the reveal and owner-only windows, deadline T + %d s', async (paymentOpenAfterTimeout, submitted) => {
+  test.each([[60n, 0], [36n, 0], [35n, 1]] as const)('the tower waits for the reveal deadline after T, deadline T + %d s', async (paymentOpenAfterTimeout, submitted) => {
     const towerWallet = Wallet.createRandom();
     const fixture = await buildActiveDisputeSweepFixture({ towerWallet, appointmentSequence: 4, paymentOpenAfterTimeout });
     try {
@@ -714,7 +714,7 @@ describe('Watchtower hardening', () => {
     }
   });
 
-  test.each([149, 150])('H9 reveal-free rescue without registration respects the owner window at S+%s', async second => {
+  test.each([119, 120, 150])('H9 reveal-free rescue without registration runs at S+%s with no post-T owner lockout', async second => {
     const towerWallet = Wallet.createRandom();
     const fixture = await buildActiveDisputeSweepFixture({ towerWallet, appointmentSequence: 4 });
     const baseProvider = fixture.providerFactory();
@@ -731,9 +731,8 @@ describe('Watchtower hardening', () => {
         contractFactory: fixture.contractFactory as never,
         now: () => 1_700_000_200_000,
       });
-      const submitted = second === 150 ? 1 : 0;
-      expect(result).toEqual({ scanned: 1, submitted, skipped: 1 - submitted, errors: 0 });
-      expect(fixture.getSubmitCalls()).toBe(submitted);
+      expect(result).toEqual({ scanned: 1, submitted: 1, skipped: 0, errors: 0 });
+      expect(fixture.getSubmitCalls()).toBe(1);
     } finally {
       await fixture.store.close();
       rmSync(fixture.dir, { recursive: true, force: true });

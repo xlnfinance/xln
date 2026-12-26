@@ -184,7 +184,7 @@ describe('EntityRegistry deploy-once redesign', function () {
   describe('seconds-based delays', function () {
     it('activates only once block.timestamp reaches activateAt', async function () {
       const { provider, signers } = await loadFixture(fixture);
-      const articles = { controlDelay: 3600, dividendDelay: 7200, foundationDelay: 10 * ONE_DAY };
+      const articles = { controlDelay: 3600, dividendDelay: 7200, foundationDelay: 60 * ONE_DAY };
       const entityNumber = await foundationRegister(provider, encodeSingleSignerBoard(signers[1]!.address), articles);
       const entityId = entityIdOf(entityNumber);
       expect((await provider.entities(entityId)).articles.controlDelay).to.equal(3600n);
@@ -223,7 +223,7 @@ describe('EntityRegistry deploy-once redesign', function () {
   describe('two historical board slots', function () {
     it('rotates twice back-to-back, blocks a third inside grace, keeps retired evidence authority', async function () {
       const { provider, signers } = await loadFixture(fixture);
-      const articles = { controlDelay: 1, dividendDelay: 1, foundationDelay: 1 };
+      const articles = { controlDelay: 1, dividendDelay: 1, foundationDelay: 60 * ONE_DAY };
       const boards = [1, 2, 3, 4].map((i) => encodeSingleSignerBoard(signers[i]!.address));
       const hashes = boards.map(boardHashOf);
       const entityNumber = await foundationRegister(provider, boards[0]!, articles);

@@ -401,7 +401,7 @@ contract BatchBoundsTest is XlnFixture {
   }
 
   /// @notice TRON TVM returns block.gaslimit == 0; verify R2C falls back to 256 pairs instead of reverting all deposits.
-  function test_maxR2CPairsZeroGasLimitFallback() public pure {
+  function test_maxR2CPairsZeroGasLimitDefault() public pure {
     assertEq(DepositoryOps.maxR2CPairs(0), 256);
     assertEq(DepositoryOps.maxR2CPairs(30_000_000), 545);
     assertEq(DepositoryOps.maxR2CPairs(300_000_000), 5_454);

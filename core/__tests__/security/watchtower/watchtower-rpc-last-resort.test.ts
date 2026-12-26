@@ -550,9 +550,8 @@ describe('watchtower rpc last-resort integration', () => {
 
     await waitForAction(2);
 
-    // Before T the tower can only lock the newest signed counter-proof. This
-    // removes the starter's obsolete-state race without shortening either
-    // party's reveal window. The non-starter gets the first eight seconds after T + 1.
+    // Before T the tower can only lock the newest signed counter-proof.
+    // Once T is reached, the authorized watchtower may rescue immediately with no post-T owner delay.
     const lockedAccount = await depository._accounts(accountKey);
     expect(lockedAccount.nonce).toBe(disputeNonce);
     expect(lockedAccount.disputeCounterNonce).toBe(finalNonce);
@@ -561,7 +560,7 @@ describe('watchtower rpc last-resort integration', () => {
     const counterObservedTimestamp = await readLatestTimestamp();
     expect(counterObservedTimestamp < disputeTimeout).toBe(true);
     await restartTower();
-    const firstTowerExecution = disputeTimeout + 1n + 8n;
+    const firstTowerExecution = disputeTimeout;
     await waitForTimestamp(firstTowerExecution);
     await waitForAction(3);
     // A failed submission is recorded as an error receipt and nowhere else, so

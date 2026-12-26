@@ -111,7 +111,7 @@ describe("EntityRegistry with Automatic Governance", function () {
       // No name registry on chain any more; foundationRegisterEntity is the
       // Foundation action that stays reachable from a plain fixture.
       const encodedBoard = singleSignerBoard(alice.address);
-      const customArticles = { controlDelay: 3, dividendDelay: 5, foundationDelay: 7 };
+      const customArticles = { controlDelay: 3, dividendDelay: 5, foundationDelay: 60 * 86400 };
       const argumentsHash = ethers.keccak256(ethers.AbiCoder.defaultAbiCoder().encode(
         ["bytes32", "tuple(uint32 controlDelay,uint32 dividendDelay,uint32 foundationDelay)"],
         [ethers.keccak256(encodedBoard), customArticles],
@@ -183,7 +183,7 @@ describe("EntityRegistry with Automatic Governance", function () {
       const customArticles = {
         controlDelay: 500,
         dividendDelay: 1500,
-        foundationDelay: 5000
+        foundationDelay: 60 * 86400
       };
 
       const argumentsHash = ethers.keccak256(ethers.AbiCoder.defaultAbiCoder().encode(
@@ -208,7 +208,7 @@ describe("EntityRegistry with Automatic Governance", function () {
       expect(entity.articles).to.deep.equal([
         500n,
         1500n,
-        5000n,
+        5184000n,
       ]);
     });
   });
@@ -335,7 +335,7 @@ describe("EntityRegistry with Automatic Governance", function () {
       // Alice's key is not the Foundation board: a Hanko she signs over the
       // right hash still fails the Foundation lane.
       const encodedBoard = singleSignerBoard(bob.address);
-      const customArticles = { controlDelay: 3, dividendDelay: 5, foundationDelay: 7 };
+      const customArticles = { controlDelay: 3, dividendDelay: 5, foundationDelay: 60 * 86400 };
       const argumentsHash = ethers.keccak256(ethers.AbiCoder.defaultAbiCoder().encode(
         ["bytes32", "tuple(uint32 controlDelay,uint32 dividendDelay,uint32 foundationDelay)"],
         [ethers.keccak256(encodedBoard), customArticles],
@@ -442,7 +442,7 @@ describe("EntityRegistry with Automatic Governance", function () {
       expect((await registry.entities(FOUNDATION_ID)).currentBoardHash).to.equal(ethers.keccak256(initialBoard));
 
       const targetBoard = singleSignerBoard(hotDeployer.address);
-      const customArticles = { controlDelay: 3, dividendDelay: 5, foundationDelay: 7 };
+      const customArticles = { controlDelay: 3, dividendDelay: 5, foundationDelay: 60 * 86400 };
       const argumentsHash = ethers.keccak256(ethers.AbiCoder.defaultAbiCoder().encode(
         ["bytes32", "tuple(uint32 controlDelay,uint32 dividendDelay,uint32 foundationDelay)"],
         [ethers.keccak256(targetBoard), customArticles],

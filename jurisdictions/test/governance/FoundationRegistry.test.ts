@@ -18,7 +18,7 @@ const { ethers } = await hre.network.getOrCreate('hardhat');
 const articles = {
   controlDelay: 3,
   dividendDelay: 5,
-  foundationDelay: 7,
+  foundationDelay: 60 * 24 * 60 * 60,
 };
 
 const actionArgumentsHash = (types: string[], values: unknown[]): string =>

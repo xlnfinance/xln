@@ -24,7 +24,7 @@ const TARGET_ID = ethers.zeroPadValue(ethers.toBeHex(2), 32);
 const HOLDER_A_ID = ethers.zeroPadValue(ethers.toBeHex(3), 32);
 const HOLDER_B_ID = ethers.zeroPadValue(ethers.toBeHex(4), 32);
 // Governance delays are seconds (redesign); registerNumberedEntity installs the 1 day default.
-const ARTICLES = { controlDelay: 3, dividendDelay: 5, foundationDelay: 7 };
+const ARTICLES = { controlDelay: 3, dividendDelay: 5, foundationDelay: 60 * 24 * 60 * 60 };
 const DEFAULT_CONTROL_DELAY = 24 * 60 * 60;
 
 // A distinct 1-of-1 board per label.

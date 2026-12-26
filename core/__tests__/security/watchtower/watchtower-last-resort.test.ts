@@ -519,14 +519,8 @@ describe('watchtower delayed last-resort sweep', () => {
     expect(submittedFinalization?.['starterArguments']).toBe(sameBody ? starterInitialArguments : starterCounterArguments);
     expect(submittedFinalization?.['otherArguments']).toBe(finalizerRightArguments);
 
-    // Registration cannot be reused to execute during the owner's three seconds.
-    for (chainTimestamp of [100, 102]) {
-      expect(await runWatchtowerSweep(store, sweepOptions)).toEqual({
-        scanned: 1, submitted: 0, skipped: 1, errors: 0,
-      });
-    }
-    expect(submissions).toBe(1);
-    chainTimestamp = 103;
+    // Post-T: no owner lockout (matches Court.sol:1251-1255). Rescue fires immediately at T.
+    chainTimestamp = 100;
     expect(await runWatchtowerSweep(store, sweepOptions)).toEqual({
       scanned: 1, submitted: 1, skipped: 0, errors: 0,
     });

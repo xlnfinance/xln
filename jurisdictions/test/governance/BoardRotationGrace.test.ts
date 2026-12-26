@@ -30,7 +30,7 @@ const { mine, time } = networkHelpers;
 const DEFAULT_ARTICLES = {
   controlDelay: 24 * 60 * 60,
   dividendDelay: 3 * 24 * 60 * 60,
-  foundationDelay: 10 * 24 * 60 * 60,
+  foundationDelay: 60 * 24 * 60 * 60,
 };
 
 const BOARD_GRACE_SECONDS = 7 * 24 * 60 * 60;

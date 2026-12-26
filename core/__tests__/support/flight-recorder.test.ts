@@ -28,7 +28,7 @@ test('flight recorder strips forbidden secrets, preserves DAG/Map, bounds rate-l
     schemaVersion: 12,
     engine: 'ts',
     errorCode: 'ACCOUNT_STATE_ROOT_MISMATCH',
-    errorMessage: 'RPC failed: https://eth.example/v2/SECRET_API_KEY',
+    errorMessage: 'RPC failed: https://eth.example/v2/SECRET_API_KEY_1234567890',
     accountKey: '0xaa:0xbb',
     peerId: '0xbb',
     preState: { height: 7, deltas: new Map([[1, 10n]]), ...CANARIES },
