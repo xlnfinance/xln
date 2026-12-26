@@ -57,17 +57,23 @@ export type TourStep = {
   keepsNote?: true;
 };
 
-export type Tutorial = { id: 'basic' | 'advanced'; title: string; note: string; steps: readonly [TourStep, ...TourStep[]] };
+export type Tutorial = {
+  id: 'basic' | 'advanced' | 'company-formation' | 'pro-power-user';
+  title: string;
+  note: string;
+  steps: readonly [TourStep, ...TourStep[]];
+};
 
 export const PLACES = {
   '/': 'Home', '/manage': 'Accounts', '/activity': 'Activity', '/sovereignty': 'Security', '/batch': 'J-batch',
   '/assets': 'Assets', '/lend': 'Lending', '/ownership': 'Companies', '/settings': 'Settings',
+  '/swap': 'Swap', '/desk': 'Trading desk', '/inspector': 'Inspector', '/manage/clauses': 'Clause lab', '/copilot': 'AI Copilot',
 } as const;
 
 /** The way to a screen that the navigation names: its entry, or More on a phone. Null when the person is there. */
 export function wayTo(ctx: TourContext, path: keyof typeof PLACES): Pick<Guidance, 'target' | 'text'> | null {
   if (ctx.pathname === path) return null;
-  const name = path.slice(1) || 'home';
+  const name = path.split('/').pop() || 'home';
   const label = PLACES[path];
   if (ctx.dom.has(`nav-${name}`)) return { target: `nav-${name}`, text: `Open ${label}.` };
   if (ctx.pathname === '/more' && ctx.dom.has(`manage-${name}`)) return { target: `manage-${name}`, text: `Open ${label}.` };

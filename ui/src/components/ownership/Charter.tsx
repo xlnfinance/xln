@@ -2,8 +2,9 @@ import { formatDelaySeconds, type CorporatePassport } from '../../runtime/financ
 
 type Terms = Pick<CorporatePassport, 'controlDelay' | 'dividendDelay' | 'foundationDelay'>;
 
-// EntityRegistry._defaultArticles applies to batch registration. Existing entities always use the live passport.
-const defaults: Terms = { controlDelay: 86400n, dividendDelay: 259200n, foundationDelay: 864000n };
+// EntityRegistry._defaultArticles uses foundationDelay = 0 (sovereign by default); entities may opt in to >= 60 days (5,184,000s).
+export const OPT_IN_FOUNDATION_DELAY_SECONDS = 5_184_000n;
+const defaults: Terms = { controlDelay: 86400n, dividendDelay: 259200n, foundationDelay: 0n };
 
 export function Charter({ terms = defaults }: { terms?: Terms }) {
   return (

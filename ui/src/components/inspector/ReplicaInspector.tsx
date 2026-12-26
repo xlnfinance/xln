@@ -155,7 +155,7 @@ export function ReplicaInspector() {
         ) : <p className="note">No network is loaded.</p>}
       </div>
 
-      <div className="card">
+      <div className="card" data-testid="inspector-solvency">
         <h3 className="caps">Money that this wallet knows of</h3>
         {solvencyRows.map(row => (
           <div key={row.key} className="kv">
