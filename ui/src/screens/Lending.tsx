@@ -281,7 +281,7 @@ export function Lending() {
 			} else if (deposit) {
 				const sum = `${formatMoney(amount, meta.decimals)} ${meta.symbol}`;
 				const result = deposit.status === 'saved' ? `Saved ${sum} with ${hub.label}.`
-					: deposit.status === 'waiting' ? `${coSigned ? 'Your other directors or the hub have' : 'The hub has'} not signed yet. ${sum} stays in your balance until it does and then appears under Your offers. Do not send it again.`
+					: deposit.status === 'waiting' ? `${coSigned ? 'Your other directors or the hub have' : 'The hub has'} not signed yet. ${sum} stays in your balance until it does and then appears under Your savings. Do not send it again.`
 					: `Nothing was saved. ${deposit.reason} ${sum} is still in your balance.`;
 				setCreditDecision(result);
 				toast(result, deposit.status === 'refused' ? 'danger' : undefined);
