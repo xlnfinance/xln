@@ -30,6 +30,7 @@ const Batch = lazy(() => import('./screens/Batch').then(m => ({ default: m.Batch
 const Manage = lazy(() => import('./screens/Manage').then(m => ({ default: m.Manage })));
 const More = lazy(() => import('./screens/More').then(m => ({ default: m.More })));
 const Inspector = lazy(() => import('./screens/Inspector').then(m => ({ default: m.Inspector })));
+const Graph3D = lazy(() => import('./screens/Graph3D').then(m => ({ default: m.Graph3D })));
 const ClauseLab = lazy(() => import('./screens/ClauseLab').then(m => ({ default: m.ClauseLab })));
 const Copilot = lazy(() => import('./screens/Copilot').then(m => ({ default: m.Copilot })));
 const Assets = lazy(() => import('./screens/Assets').then(m => ({ default: m.Assets })));
@@ -164,6 +165,7 @@ function WalletApp() {
           <Route path="/manage" element={<Manage />} />
           <Route path="/more" element={<More />} />
           <Route path="/inspector" element={<Inspector />} />
+          <Route path="/graph3d" element={<Graph3D />} />
           <Route path="/copilot" element={<Copilot />} />
           <Route path="/assets" element={<Assets />} />
           <Route path="/lend" element={<Lending />} />

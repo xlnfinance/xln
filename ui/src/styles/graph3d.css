@@ -1,0 +1,320 @@
+.g3d-shell {
+	--g-bg: #080808;
+	--g-panel: rgba(12, 12, 12, 0.88);
+	--g-ink: #f5f5f3;
+	--g-muted: rgba(245, 245, 243, 0.56);
+	--g-line: rgba(245, 245, 243, 0.16);
+	--g-line-strong: rgba(245, 245, 243, 0.42);
+	position: fixed;
+	inset: 0;
+	z-index: 60;
+	display: grid;
+	grid-template-rows: auto 1fr auto;
+	background: var(--g-bg);
+	color: var(--g-ink);
+	font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.g3d-shell.g3d-light {
+	--g-bg: #f7f7f5;
+	--g-panel: rgba(247, 247, 245, 0.92);
+	--g-ink: #111111;
+	--g-muted: rgba(17, 17, 17, 0.56);
+	--g-line: rgba(17, 17, 17, 0.14);
+	--g-line-strong: rgba(17, 17, 17, 0.4);
+}
+
+.g3d-topbar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	flex-wrap: wrap;
+	padding: 12px 18px;
+	border-bottom: 1px solid var(--g-line);
+	background: var(--g-panel);
+}
+
+.g3d-brand {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+}
+
+.g3d-kicker {
+	display: block;
+	font-size: 10px;
+	letter-spacing: 0.14em;
+	color: var(--g-muted);
+}
+
+.g3d-brand h1 {
+	margin: 2px 0 0;
+	font-family: Inter, ui-sans-serif, -apple-system, sans-serif;
+	font-size: 16px;
+	font-weight: 600;
+	letter-spacing: -0.02em;
+}
+
+.g3d-scenarios,
+.g3d-tools {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-wrap: wrap;
+}
+
+.g3d-btn,
+.g3d-pill {
+	appearance: none;
+	border: 1px solid var(--g-line);
+	background: transparent;
+	color: var(--g-ink);
+	font: 600 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	padding: 8px 10px;
+	cursor: pointer;
+	border-radius: 2px;
+}
+
+.g3d-btn:hover,
+.g3d-pill:hover {
+	border-color: var(--g-line-strong);
+}
+
+.g3d-btn.primary,
+.g3d-pill.active {
+	background: var(--g-ink);
+	color: var(--g-bg);
+	border-color: var(--g-ink);
+}
+
+.g3d-btn:disabled,
+.g3d-pill:disabled {
+	opacity: 0.35;
+	cursor: not-allowed;
+}
+
+.g3d-stage {
+	position: relative;
+	min-height: 0;
+	overflow: hidden;
+}
+
+.g3d-canvas {
+	display: block;
+	width: 100%;
+	height: 100%;
+	cursor: grab;
+	touch-action: none;
+}
+
+.g3d-canvas:active {
+	cursor: grabbing;
+}
+
+.g3d-telemetry {
+	position: absolute;
+	top: 14px;
+	left: 18px;
+	display: flex;
+	gap: 18px;
+	padding: 10px 14px;
+	border: 1px solid var(--g-line);
+	background: var(--g-panel);
+	backdrop-filter: blur(8px);
+	pointer-events: none;
+}
+
+.g3d-telemetry span {
+	display: block;
+	font-size: 9px;
+	letter-spacing: 0.14em;
+	color: var(--g-muted);
+}
+
+.g3d-telemetry b {
+	display: block;
+	margin-top: 2px;
+	font-size: 14px;
+	font-variant-numeric: tabular-nums;
+}
+
+.g3d-drawer {
+	position: absolute;
+	top: 14px;
+	right: 18px;
+	width: 248px;
+	max-height: calc(100% - 28px);
+	overflow-y: auto;
+	padding: 14px;
+	border: 1px solid var(--g-line);
+	background: var(--g-panel);
+	backdrop-filter: blur(8px);
+}
+
+.g3d-drawer-head {
+	display: flex;
+	justify-content: space-between;
+	align-items: baseline;
+	border-bottom: 1px solid var(--g-line);
+	padding-bottom: 6px;
+}
+
+.g3d-drawer-head span {
+	font-size: 9px;
+	letter-spacing: 0.14em;
+	color: var(--g-muted);
+}
+
+.g3d-drawer-head b {
+	font-size: 13px;
+}
+
+.g3d-drawer-sub {
+	margin: 8px 0 10px;
+	font-family: Inter, ui-sans-serif, -apple-system, sans-serif;
+	font-size: 12px;
+	line-height: 1.4;
+	color: var(--g-muted);
+}
+
+.g3d-dl {
+	margin: 0;
+	display: grid;
+	gap: 6px;
+}
+
+.g3d-dl div {
+	display: flex;
+	justify-content: space-between;
+	font-size: 11px;
+	border-bottom: 1px solid var(--g-line);
+	padding-bottom: 4px;
+}
+
+.g3d-dl dt {
+	color: var(--g-muted);
+}
+
+.g3d-dl dd {
+	margin: 0;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+}
+
+.g3d-link-list {
+	display: grid;
+	gap: 4px;
+	margin-top: 8px;
+}
+
+.g3d-link-row {
+	display: flex;
+	justify-content: space-between;
+	width: 100%;
+	padding: 6px 8px;
+	border: 1px solid var(--g-line);
+	background: transparent;
+	color: var(--g-ink);
+	font: 500 10px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+	cursor: pointer;
+}
+
+.g3d-link-row:hover {
+	border-color: var(--g-ink);
+}
+
+.g3d-player {
+	display: grid;
+	grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+	align-items: center;
+	gap: 20px;
+	padding: 14px 18px;
+	border-top: 1px solid var(--g-line);
+	background: var(--g-panel);
+}
+
+.g3d-chapter {
+	display: inline-block;
+	font-size: 10px;
+	letter-spacing: 0.14em;
+	color: var(--g-muted);
+	margin-right: 10px;
+}
+
+.g3d-caption strong {
+	font-family: Inter, ui-sans-serif, -apple-system, sans-serif;
+	font-size: 14px;
+}
+
+.g3d-caption p {
+	margin: 4px 0 0;
+	font-family: Inter, ui-sans-serif, -apple-system, sans-serif;
+	font-size: 12px;
+	line-height: 1.4;
+	color: var(--g-muted);
+}
+
+.g3d-controls {
+	display: grid;
+	gap: 10px;
+}
+
+.g3d-transport {
+	display: flex;
+	gap: 6px;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+}
+
+.g3d-scrub {
+	position: relative;
+	padding-bottom: 10px;
+}
+
+.g3d-scrub input[type='range'] {
+	width: 100%;
+	accent-color: var(--g-ink);
+	cursor: pointer;
+}
+
+.g3d-ticks {
+	position: relative;
+	height: 8px;
+	margin-top: -2px;
+}
+
+.g3d-ticks button {
+	position: absolute;
+	top: 0;
+	width: 8px;
+	height: 8px;
+	margin-left: -4px;
+	border: 1px solid var(--g-ink);
+	background: var(--g-bg);
+	padding: 0;
+	cursor: pointer;
+	transform: rotate(45deg);
+}
+
+.g3d-ticks button.reached {
+	background: var(--g-ink);
+}
+
+@media (max-width: 860px) {
+	.g3d-player {
+		grid-template-columns: 1fr;
+	}
+	.g3d-drawer {
+		display: none;
+	}
+	.g3d-telemetry {
+		flex-wrap: wrap;
+		gap: 10px;
+	}
+	.g3d-transport {
+		justify-content: flex-start;
+	}
+}

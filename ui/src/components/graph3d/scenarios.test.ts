@@ -1,0 +1,55 @@
+import { expect, test } from 'bun:test';
+import {
+	GRAPH_SCENARIOS,
+	evaluateScenario,
+	formatUsdCompact,
+	getGraphScenario,
+	projectPoint3D,
+} from './scenarios';
+
+test('all four Graph 3D scenarios have monotonic keyframes and finite coordinates', () => {
+	expect(GRAPH_SCENARIOS.map(s => s.id)).toEqual(['bank-run', 'multihop-pay', 'cross-j-swap', 'bank-ma']);
+	for (const scenario of GRAPH_SCENARIOS) {
+		expect(scenario.keyframes.length).toBeGreaterThanOrEqual(4);
+		let prevT = -1;
+		for (const frame of scenario.keyframes) {
+			expect(frame.t).toBeGreaterThan(prevT);
+			prevT = frame.t;
+		}
+		for (const t of [0, 25, 50, 75, 100]) {
+			const evaluated = evaluateScenario(scenario, t);
+			expect(Number.isFinite(evaluated.totalReserveUsd)).toBe(true);
+			expect(Number.isFinite(evaluated.totalCollateralUsd)).toBe(true);
+			expect(Number.isFinite(evaluated.totalDebtUsd)).toBe(true);
+			for (const entity of evaluated.entities) {
+				expect(Number.isFinite(entity.pos.x)).toBe(true);
+				expect(Number.isFinite(entity.pos.y)).toBe(true);
+				expect(Number.isFinite(entity.pos.z)).toBe(true);
+			}
+		}
+	}
+});
+
+test('bank-run scenario isolates H2 while cascading FIFO debt on H1', () => {
+	const scenario = getGraphScenario('bank-run');
+	const start = evaluateScenario(scenario, 0);
+	const end = evaluateScenario(scenario, 100);
+	expect(start.totalDebtUsd).toBe(0);
+	expect(end.totalDebtUsd).toBe(590_000);
+	const h1 = end.entities.find(e => e.id === 'H1')!;
+	const h2 = end.entities.find(e => e.id === 'H2')!;
+	expect(h1.halted).toBe(true);
+	expect(h1.reserveUsd).toBe(0);
+	expect(h2.halted ?? false).toBe(false);
+	expect(h2.reserveUsd).toBe(1_850_000);
+});
+
+test('projectPoint3D produces finite positive-depth perspective coordinates', () => {
+	const pt = projectPoint3D({ x: 1, y: 0.5, z: -0.5 }, { yaw: -0.58, pitch: 0.44, distance: 10 }, 1280, 720);
+	expect(Number.isFinite(pt.x)).toBe(true);
+	expect(Number.isFinite(pt.y)).toBe(true);
+	expect(pt.depth).toBeGreaterThan(0);
+	expect(pt.scale).toBeGreaterThan(0);
+	expect(formatUsdCompact(1_850_000)).toBe('$1.85M');
+	expect(formatUsdCompact(-120_000)).toBe('-$120k');
+});
