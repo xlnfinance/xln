@@ -515,7 +515,21 @@ describe('Lending + Swapbooks capacity isolation', () => {
       );
       expect(placed.ok).toBe(true);
     }
-    // Hub (RIGHT) disburses 300n loan -> baseOut becomes 700n while unclamped projectedRoom stays 1_000n.
+    // Borrower requests 300n loan first, then Hub (RIGHT) disburses it -> baseOut becomes 700n while unclamped projectedRoom stays 1_000n.
+    const borrowReq = await applyAccountTxToMutableReplica(
+      account,
+      {
+        type: 'lending_borrow_request',
+        data: {
+          requestId: 'req-creditor-1', hubEntityId: HUB, borrowerEntityId: USER,
+          tokenId: 1, amount: 300n, termId: '1d', maxInterestBps: 100,
+          maxLateMs: 86_400_000, expiresAt: 10_000,
+        },
+      },
+      true,
+      1_500,
+    );
+    expect(borrowReq.ok).toBe(true);
     const disburse = await applyAccountTxToMutableReplica(
       account,
       {
@@ -584,6 +598,20 @@ describe('Lending + Swapbooks capacity isolation', () => {
       tokenId: 2, collateral: 2_000_000n, ondelta: 2_000_000n, offdelta: 0n,
       leftCreditLimit: 0n, rightCreditLimit: 0n, leftAllowance: 0n, rightAllowance: 0n, leftHold: 0n, rightHold: 0n,
     });
+    const borrowReq = await applyAccountTxToMutableReplica(
+      account,
+      {
+        type: 'lending_borrow_request',
+        data: {
+          requestId: 'req-loc-1', hubEntityId: HUB, borrowerEntityId: USER,
+          tokenId: 1, amount: 500n, termId: '1d', maxInterestBps: 100,
+          maxLateMs: 86_400_000, expiresAt: 10_000,
+        },
+      },
+      true,
+      900,
+    );
+    expect(borrowReq.ok).toBe(true);
     const disburse = await applyAccountTxToMutableReplica(
       account,
       {

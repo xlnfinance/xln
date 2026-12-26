@@ -245,6 +245,7 @@ describe('resolveCustodyTokens & unified catalog', () => {
       claimCustodyStoreIdentity(dbPath, custodyEntityPin('tempo-moderato', '0x' + '11'.repeat(32), '0x' + '22'.repeat(20)));
       const store = new CustodyStore(dbPath);
       const userId = 'usr_tempo_reconcile';
+      store.db.run("INSERT OR REPLACE INTO service_state(key,value) VALUES('bridge_mode','custody')");
       // On tempo-moderato, tokenId 1 is USDT (not USDC!).
       store.db.run(
         "INSERT INTO deposits(event_key,user_id,from_entity_id,hashlock,token_id,amount_minor,description,frame_height,created_at,credited) VALUES('ev1',?,'0xaa','0xbb',1,'10000000','test',1,1,1)",
