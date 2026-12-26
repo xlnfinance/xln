@@ -39,6 +39,7 @@ const files = [
   { src: '../jurisdictions/artifacts/solidity/Depository.sol/Depository.json', dest: 'static/contracts/Depository.json' },
   { src: '../jurisdictions/artifacts/solidity/DepositoryOps.sol/DepositoryOps.json', dest: 'static/contracts/DepositoryOps.json' },
   { src: '../jurisdictions/artifacts/solidity/EntityRegistry.sol/EntityRegistry.json', dest: 'static/contracts/EntityRegistry.json' },
+  { src: '../jurisdictions/artifacts/solidity/EntityRegistryOps.sol/EntityRegistryOps.json', dest: 'static/contracts/EntityRegistryOps.json' },
   { src: '../jurisdictions/artifacts/solidity/HankoVerifier.sol/HankoVerifier.json', dest: 'static/contracts/HankoVerifier.json' },
   { src: '../jurisdictions/artifacts/solidity/HashLadderRegistry.sol/HashLadderRegistry.json', dest: 'static/contracts/HashLadderRegistry.json' },
   { src: '../jurisdictions/artifacts/solidity/ClauseEvaluator.sol/ClauseEvaluator.json', dest: 'static/contracts/ClauseEvaluator.json' },
