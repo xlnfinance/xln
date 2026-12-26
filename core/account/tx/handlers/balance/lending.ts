@@ -235,16 +235,32 @@ const applySavingsCloseRequest = (
   const validPrior =
     covenant.kind === 'demand' ? prior === 'close-request' : prior === 'close-early' || prior === 'close-mature';
   if (prior !== undefined && !validPrior) throw new Error(`LENDING_CLOSE_INTENT_INVALID:${intentKey}`);
-  if (prior === undefined)
-    consumeIntent(
-      account,
-      intentKey,
-      covenant.kind === 'demand'
-        ? 'close-request'
-        : timestamp < covenant.openedAt + covenant.termMs
-          ? 'close-early'
-          : 'close-mature',
-    );
+  if (prior === undefined) {
+    if (covenant.kind === 'demand') {
+      consumeIntent(account, intentKey, 'close-request');
+    } else if (timestamp < covenant.openedAt + covenant.termMs) {
+      consumeIntent(account, intentKey, 'close-early');
+      // Fold the committed principal-only cancellation directly into ProofBody
+      // so a later unilateral dispute cannot overturn the cooperative early exit.
+      account.state.subcontracts.put(tx.data.positionId, {
+        ...covenant,
+        interestBps: 0,
+        accruedAt: Math.max(covenant.accruedAt, timestamp),
+        accruedInterest: 0n,
+        interestRemainder: 0n,
+      });
+    } else {
+      consumeIntent(account, intentKey, 'close-mature');
+      const matureAt = covenant.openedAt + covenant.termMs;
+      account.state.subcontracts.put(tx.data.positionId, {
+        ...covenant,
+        interestBps: 0,
+        accruedAt: matureAt,
+        accruedInterest: lendingMaximumAmount(covenant) - covenant.principal,
+        interestRemainder: 0n,
+      });
+    }
+  }
   return accountTxApplied([`Lending close request ${tx.data.positionId} committed`]);
 };
 

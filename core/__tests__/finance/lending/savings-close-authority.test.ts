@@ -3,7 +3,7 @@ import { applyAccountTxToMutableReplica } from '../../../account/tx/apply';
 import { computeAccountStateRoot } from '../../../account/commitment/state-root';
 import { computeFrameHash } from '../../../account/consensus/frame/hash';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
-import { assertAccountLendingCovenants } from '../../../protocol/dispute/lending-covenant';
+import { assertAccountLendingCovenants, lendingExitAmount } from '../../../protocol/dispute/lending-covenant';
 import { decodeValidatedBuffer, encodeBuffer } from '../../../node/storage/codec/codec';
 import { hydrateAccountDocFromStorage, projectPortableAccountDoc } from '../../../node/storage/read/projections';
 import { validateStorageAccountDocValue } from '../../../node/storage/schema/authoritative-schema';
@@ -92,6 +92,13 @@ for (const saverIsLeft of [true, false]) {
       const expectedAmount = early ? 10_000n : 10_100n;
       expect((await applyAccountTxToMutableReplica(account, fixture.request, saverIsLeft, requestAt)).ok).toBe(true);
       expect(account.state.lendingIntents?.get(CLOSE_KEY)).toBe(early ? 'close-early' : 'close-mature');
+      const covenant = account.state.subcontracts?.get(POSITION);
+      expect(covenant && 'kind' in covenant).toBe(true);
+      if (covenant && 'kind' in covenant) {
+        // ProofBody covenant matches cooperative payout to the exact wei: zero post-close dispute arbitrage.
+        expect(covenant.interestBps).toBe(0);
+        expect(lendingExitAmount(covenant, MATURITY + 20_000)).toBe(expectedAmount);
+      }
       const authorizedRoot = computeAccountStateRoot(account.state);
       account = restore(account, requestAt);
       expect((await applyAccountTxToMutableReplica(account, fixture.request, saverIsLeft, MATURITY + 10_000)).ok).toBe(
@@ -130,6 +137,16 @@ for (const saverIsLeft of [true, false]) {
       expect(computeAccountStateRoot(account.state)).toBe(paidRoot);
     });
   }
+
+  test(`active fixed savings WITHOUT close request keeps linear pro-rata accrual on mid-term dispute, saverLeft=${saverIsLeft}`, async () => {
+    const { account } = await funded(saverIsLeft);
+    const covenant = account.state.subcontracts?.get(POSITION);
+    expect(covenant && 'kind' in covenant).toBe(true);
+    if (covenant && 'kind' in covenant) {
+      expect(covenant.interestBps).toBe(100);
+      expect(lendingExitAmount(covenant, 1_000 + 43_200_000)).toBe(10_050n);
+    }
+  });
 
   test(`only the saver authorizes the close and its choice changes the root, saverLeft=${saverIsLeft}`, async () => {
     const early = await funded(saverIsLeft);

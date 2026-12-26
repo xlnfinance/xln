@@ -681,7 +681,6 @@ const mutatesAccountProofBody = (account: AccountReplica, tx: AccountTx): boolea
     case 'rebalance_policy':
     case 'swap_cancel_request':
     case 'lending_borrow_request':
-    case 'lending_close_request':
       return false;
     case 'add_delta':
     case 'direct_payment':
@@ -695,6 +694,7 @@ const mutatesAccountProofBody = (account: AccountReplica, tx: AccountTx): boolea
     case 'lending_rate':
     case 'lending_repay':
     case 'lending_disburse':
+    case 'lending_close_request':
     case 'lending_close_payout':
     case 'request_collateral':
     case 'rebalance_refund':
