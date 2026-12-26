@@ -4,20 +4,20 @@ Ten geometric rules for the React wallet, adapted from @jaimintf. A rule is met 
 
 **Base.** Monochrome first. Hue carries financial meaning only: bar width is dollars, colour is safety (`docs/owner-profile.md:85`). Distances and radii come from `styles/tokens.css`. Nothing here permits removing or hiding a feature.
 
-**Audit basis.** Static read of `ui/src/` at `421ea2820`. Paths are relative to `ui/src/`. Pixel values are calculated from source, not measured in a browser. The fixes are proposals and have not been run. Re-find line numbers after any edit.
+**Audit basis.** Initial static read of `ui/src/` at `421ea2820`; rules 1, 3, 4, 5, 7, 8, 9, and 10 were subsequently applied in `58e13afe3` and `cb41446fe` (rule 6 CSV date fixed; Activity split-day label remains open). Paths are relative to `ui/src/`. Pixel values are calculated from source, not measured in a browser.
 
-| # | Rule | Status | Main gap |
+| # | Rule | Status | Main gap / applied change |
 |---|---|---|---|
-| 1 | Sidebar grid | ✗ | Four different label edges |
+| 1 | Sidebar grid | ✓ | 3-column grid applied in `styles/parts.css` (`58e13afe3`) |
 | 2 | No false peaks | ✓ | No measured curves exist yet |
-| 3 | Concentric radii | ✗ | QR frame |
-| 4 | Whole route visible | ✗ | Graph 3D ignores its drawer |
-| 5 | Shared baseline | ✗ | Move place cards |
-| 6 | Natural time origin | ✗ | Paged days, CSV file date |
-| 7 | Round caps | ✗ | Board donut, hold ring |
-| 8 | Optical marks | ✗ | Uneven glyphs, off-scale sizes |
-| 9 | QR quiet zone | ✗ | 4 modules baked in, then extra padding |
-| 10 | True centroid | ✗ | Graph 3D orbits the world origin |
+| 3 | Concentric radii | ✓ | QR frame updated to `--radius-s` with `padding: 0` (`58e13afe3`) |
+| 4 | Whole route visible | ✓ | Graph 3D fits free viewport & clears desktop drawer (`58e13afe3`, `cb41446fe`) |
+| 5 | Shared baseline | ✓ | Move place cards use `grid-template-rows: subgrid` (`58e13afe3`) |
+| 6 | Natural time origin | ◐ | CSV uses local `en-CA` date (`58e13afe3`); Activity paged day label open |
+| 7 | Round caps | ✓ | Board donut trims `capDeg` & keeps small slices (`58e13afe3`, `cb41446fe`); hold ring uses `butt` |
+| 8 | Optical marks | ✓ | Default mark & picker sizes normalized to `32` (`58e13afe3`) |
+| 9 | QR quiet zone | ✓ | `margin: 4` baked in, zero frame padding, single `#f6f7f4` bg (`58e13afe3`) |
+| 10 | True centroid | ✓ | Graph 3D orbits geometric centroid (`58e13afe3`) |
 
 ## 1. Line up the sidebar
 

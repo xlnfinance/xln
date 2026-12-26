@@ -1190,6 +1190,46 @@ const enqueueDirectMessage = (
   return next;
 };
 
+const upgradeDirectRuntimeSocket = (
+  context: DirectRuntimeWsContext,
+  options: DirectRuntimeWsOptions,
+  request: Request,
+  serverRef: DirectUpgradeServer,
+): DirectUpgradeDecision => {
+  const url = new URL(request.url);
+  if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket' || url.pathname !== context.routePath) {
+    return { handled: false };
+  }
+  const clientIp = resolveRequestClientIp(request, serverRef.requestIP?.(request)?.address);
+  const pendingCount = clientIp ? (context.pendingHellosByIp.get(clientIp) ?? 0) : 0;
+  if (options.hub && (
+    context.sessions.size - context.sessionsByRuntime.size >= MAX_HELLOS ||
+    context.sessionsByRuntime.size >= MAX_PEERS ||
+    (clientIp && pendingCount >= MAX_PENDING_HELLOS_PER_IP)
+  )) {
+    return { handled: true, response: new Response('Hub busy', { status: 503, headers: { 'Retry-After': '1' } }) };
+  }
+  // Reserve synchronously before upgrade() to close the fetch->open TOCTOU window.
+  if (clientIp) {
+    context.pendingHellosByIp.set(clientIp, pendingCount + 1);
+  }
+  let upgraded = false;
+  try {
+    upgraded = serverRef.upgrade(request, {
+      data: clientIp ? { type: 'direct-runtime', clientIp } : { type: 'direct-runtime' },
+    });
+  } finally {
+    if (!upgraded && clientIp) {
+      const next = (context.pendingHellosByIp.get(clientIp) ?? 1) - 1;
+      if (next <= 0) context.pendingHellosByIp.delete(clientIp);
+      else context.pendingHellosByIp.set(clientIp, next);
+    }
+  }
+  return upgraded
+    ? { handled: true }
+    : { handled: true, response: new Response('WebSocket upgrade failed', { status: 400 }) };
+};
+
 export const createDirectRuntimeWsRoute = (options: DirectRuntimeWsOptions) => {
   const serverRuntimeId = normalizeRuntimeId(options.runtimeId);
   if (!serverRuntimeId || !isRuntimeId(serverRuntimeId)) {
@@ -1263,40 +1303,8 @@ export const createDirectRuntimeWsRoute = (options: DirectRuntimeWsOptions) => {
       envelope: RuntimeEntityInputsEnvelope,
       ingressTimestamp?: number,
     ): DeliveryResult => sendEntityInputsDelivery(context, targetRuntimeId, envelope, ingressTimestamp),
-    maybeUpgrade(request: Request, serverRef: DirectUpgradeServer): DirectUpgradeDecision {
-      const url = new URL(request.url);
-      if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket' || url.pathname !== context.routePath) {
-        return { handled: false };
-      }
-      const clientIp = resolveRequestClientIp(request, serverRef.requestIP?.(request)?.address);
-      const pendingCount = clientIp ? (context.pendingHellosByIp.get(clientIp) ?? 0) : 0;
-      if (options.hub && (
-        context.sessions.size - context.sessionsByRuntime.size >= MAX_HELLOS ||
-        context.sessionsByRuntime.size >= MAX_PEERS ||
-        (clientIp && pendingCount >= MAX_PENDING_HELLOS_PER_IP)
-      )) {
-        return { handled: true, response: new Response('Hub busy', { status: 503, headers: { 'Retry-After': '1' } }) };
-      }
-      // Reserve synchronously before upgrade() to close the fetch->open TOCTOU window.
-      if (clientIp) {
-        context.pendingHellosByIp.set(clientIp, pendingCount + 1);
-      }
-      let upgraded = false;
-      try {
-        upgraded = serverRef.upgrade(request, {
-          data: clientIp ? { type: 'direct-runtime', clientIp } : { type: 'direct-runtime' },
-        });
-      } finally {
-        if (!upgraded && clientIp) {
-          const next = (context.pendingHellosByIp.get(clientIp) ?? 1) - 1;
-          if (next <= 0) context.pendingHellosByIp.delete(clientIp);
-          else context.pendingHellosByIp.set(clientIp, next);
-        }
-      }
-      return upgraded
-        ? { handled: true }
-        : { handled: true, response: new Response('WebSocket upgrade failed', { status: 400 }) };
-    },
+    maybeUpgrade: (request: Request, serverRef: DirectUpgradeServer): DirectUpgradeDecision =>
+      upgradeDirectRuntimeSocket(context, options, request, serverRef),
     websocket: {
       maxPayloadLength,
       open(ws: DirectWebSocket): void {

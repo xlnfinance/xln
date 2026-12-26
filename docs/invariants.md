@@ -228,8 +228,8 @@ Every state machine layer exposes the exact same five-part naming and structural
 ### `INV-N-05` · Symmetric Client/Server Bounds & SSRF Guard `[PARTIAL]`
 - Server sockets enforce bounded `maxPayloadLength`, `MAX_PENDING_HELLOS_PER_IP = 32` (`direct-runtime-bun.ts`), inbound frame queues, and `bufferedAmount` backpressure. Client-side symmetric queue/payload caps, bounded `directClients`, and strict non-private `wsUrl` admission remain open targets.
 
-### `INV-N-06` · Fault-Isolated Multi-Hub Orderbook & Event-Driven Sync `[PARTIAL]`
-- Failure of one Hub MUST NOT drop a subscriber's merged orderbook; healthy hubs continue publishing while naming degraded hubs (`relay/market/subscription-lifecycle.ts` must replace `Promise.all` with `Promise.allSettled` + shared computation per `(hubs, pair, depth)`).
+### `INV-N-06` · Fault-Isolated Multi-Hub Orderbook & Event-Driven Sync `[ENFORCED]`
+- Failure of one Hub does NOT drop a subscriber's merged orderbook; healthy hubs continue publishing via `Promise.allSettled` while degraded hubs are logged and all-hub failure throws (`relay/market/subscription-lifecycle.ts`, `relay/market/cap/market-cap-controller.ts`).
 - Profile/route sync uses `inReplyTo` correlation and `O(1)` `runtimeId` indexing rather than fixed retry sleeps (`40/80/160 ms`) or `O(N^2)` route scans.
 
 ---
