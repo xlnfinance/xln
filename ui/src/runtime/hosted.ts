@@ -597,7 +597,7 @@ async function joinNetworks(
   const ready = ({ chain }: NewOwner): boolean => Boolean(env.state.jReplicas?.get?.(chain.name)?.contracts?.depository);
   const chains = owners.filter(owner => !ready(owner));
   if (chains[0]) {
-    step(chains.length === 1 ? `Joining ${chains[0].chain.name}` : `Joining ${chains.length} chains`);
+    step(chains.length === 1 ? `Joining ${chains[0].chain.name}` : `Joining ${chains.length} Jurisdictions`);
     await sendRuntimeInput({
       runtimeTxs: chains.map(({ chain }) => ({
         type: 'importJ' as const,
@@ -617,7 +617,7 @@ async function joinNetworks(
   }
   const missing = owners.filter(owner => !findReplicaState(env, owner.entityId));
   if (!missing[0]) return;
-  step(missing.length === 1 ? `Creating your ${missing[0].chain.name} entity` : `Creating ${missing.length} chain entities`);
+  step(missing.length === 1 ? `Creating your ${missing[0].chain.name} Jurisdiction entity` : `Creating ${missing.length} Jurisdiction entities`);
   await sendRuntimeInput({
     runtimeTxs: missing.map(({ chain, entityId, signerId, profileName }) =>
       xln.importEntity({

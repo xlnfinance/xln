@@ -35,6 +35,13 @@
 .wallet-more nav { position: absolute; z-index: 45; right: 0; top: calc(100% + 8px); display: grid; min-width: 210px; padding: 6px; border-radius: 12px; background: var(--surface); box-shadow: var(--shadow-float); }
 .test-money { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin: 12px 0 28px; padding: 12px 0; border-block: 1px solid var(--line); }
 .test-money > [role] { flex-basis: 100%; font-size: 12px; }
+@keyframes xln-faucet-pulse {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--ink) 45%, transparent); }
+  70% { box-shadow: 0 0 0 9px transparent; }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+.faucet-pulse { animation: xln-faucet-pulse 1.8s ease-out infinite; }
+@media (prefers-reduced-motion: reduce) { .faucet-pulse { animation: none; } }
 .wallet-sections { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 32px; margin-top: 28px; }
 .wallet-sections > section { min-width: 0; }
 .wallet-sections .sect { margin-top: 0; }

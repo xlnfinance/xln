@@ -178,7 +178,7 @@ export function Sovereignty() {
 							</span>
 						</div>
 						<div className="kv">
-							<span className="k">Network</span>
+							<span className="k">Jurisdiction</span>
 							<span className="v" style={{ fontWeight: 400 }}>
 								{wallet.jurisdiction || '—'}
 								{core?.config?.jurisdiction?.depositoryAddress ? <span className="mono faint"> · xln contract {shortId(core.config.jurisdiction.depositoryAddress, 6, 4)}</span> : null}

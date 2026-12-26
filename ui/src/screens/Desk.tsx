@@ -270,7 +270,7 @@ export function Desk() {
                 : <p className="note" style={{ padding: '6px 0' }}>No activity yet.</p>) : null}
             </div>
             <div>
-              {quote === null ? <p className="note" role="status">This network names no dollar asset, so there is no market to show here.</p> : hub ? (
+              {quote === null ? <p className="note" role="status">This Jurisdiction names no dollar asset, so there is no market to show here.</p> : hub ? (
                 <div className="card">
                   <Orderbook
                     book={book}

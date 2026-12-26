@@ -8,7 +8,7 @@ import { TestMoney } from '../components/home/TestMoney';
 import { CreditLimitNotice } from '../components/home/CreditLimitNotice';
 import { OpenAccountSheet } from '../components/home/OpenAccountSheet';
 import { useWalletSkin } from '../components/home/useWalletSkin';
-import { CrossSwapShortcut, WalletActions } from '../components/home/WalletActions';
+import { WalletActions } from '../components/home/WalletActions';
 import { visibleNet } from '../components/home/money';
 import { Icon } from '../components/Icons';
 import { CoinMark } from '../components/Marks';
@@ -125,9 +125,8 @@ export function Home() {
           <button type="button" className="btn" onClick={() => setAddingMoney(true)} data-testid="home-add-money">
             <Icon name="plus" size={16} />Add money
           </button>
-          {proMode ? <CrossSwapShortcut blocked={!commandReady || !loaded} /> : null}
         </WalletActions>
-        {testMoney ? <TestMoney key={`funding-${wallet.entityId}`} wallet={wallet} /> : null}
+        {testMoney ? <TestMoney key={`funding-${wallet.entityId}`} wallet={wallet} firstLoginPulse={loaded && totalUsd === 0} /> : null}
       </div>
       <BatchStrip wallet={wallet} />
       <CreditLimitNotice wallet={wallet} />
@@ -155,7 +154,7 @@ export function Home() {
       {addingMoney && (
         <Sheet title="Add money" onClose={() => setAddingMoney(false)}>
           <div className="stack">
-            {testMoney && money === null ? <p className="note" role="status">This network names no dollar asset, so it has no test money.</p> : null}
+            {testMoney && money === null ? <p className="note" role="status">This Jurisdiction names no dollar asset, so it has no test money.</p> : null}
             {testMoney && money ? <button
               type="button"
               className="btn"

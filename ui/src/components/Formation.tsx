@@ -387,13 +387,13 @@ export function Formation() {
       </p>
       <RegistrationsUnderWay records={[...(env?.infrastructure?.numberedRegistrationIntents?.values() ?? [])]} />
       {!networks.length ? (
-        <p className="note">Connect a network on this device first.</p>
+        <p className="note">Connect a Jurisdiction on this device first.</p>
       ) : (
         <>
           <div className="field">
-            <span className="field-label">Network</span>
+            <span className="field-label">Bound to Jurisdiction</span>
             <Picker
-              label="Network"
+              label="Jurisdiction"
               testId="formation-network"
               disabled={busy}
               choices={networks.map(value => ({
@@ -417,7 +417,7 @@ export function Formation() {
               setBusy={setBusy}
             />
           ) : (
-            <p className="note">You cannot register an organization on this network. Choose another one.</p>
+            <p className="note">You cannot register an organization on this Jurisdiction. Choose another one.</p>
           )}
         </>
       )}

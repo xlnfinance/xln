@@ -15,7 +15,7 @@ export function Batch() {
   const { mode } = buildPendingBatchState(wallet.frame?.activeEntity?.core?.jBatchState);
   return (
     <div className="screen fade-in">
-      <PageHead title="J-batch" sub={`Operations for ${wallet.jurisdiction || 'the network'} wait here for your signature.`} />
+      <PageHead title="J-batch" sub={`Operations for ${wallet.jurisdiction || 'this Jurisdiction'} wait here for your signature.`} />
       {state?.payment ? (
         <div className="card">
           <p className="note">Your payment stays saved. Go on with it when the money is in the Account.</p>

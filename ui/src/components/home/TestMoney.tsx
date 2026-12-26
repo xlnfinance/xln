@@ -24,7 +24,7 @@ export const shouldOfferFreshTestWallet = (disputedHub: boolean, isTestWallet: b
   disputedHub && isTestWallet;
 
 /** Test-credit consent stays beside the action; success requires committed funds. */
-export function TestMoney({ wallet }: { wallet: WalletView }) {
+export function TestMoney({ wallet, firstLoginPulse = false }: { wallet: WalletView; firstLoginPulse?: boolean }) {
   const commandReady = useApp(state => state.commandReady);
   const opening = useApp(state => state.openingFirstHub.includes(wallet.entityId));
   const isTestWallet = useApp(state => state.vaults.some(v => v.id === state.activeVaultId && v.kind === 'test'));
@@ -100,13 +100,13 @@ export function TestMoney({ wallet }: { wallet: WalletView }) {
       ) : (
         <button
           type="button"
-          className="btn primary sm"
+          className={`btn primary sm${firstLoginPulse && !busy && !done && hub && commandReady && verified && !waiting ? ' faucet-pulse' : ''}`}
           disabled={busy || !hub || !commandReady || !verified || Boolean(waiting)}
           onClick={() => void receive()}
           data-testid="home-faucet"
-          aria-label={`Get 100 test ${symbol}`}
+          aria-label="Get $100 faucet"
         >
-          {busy ? stage || 'Checking account…' : !verified ? 'Checking asset…' : waiting ? 'Connecting…' : `Get 100 test ${symbol}`}
+          {busy ? stage || 'Checking account…' : !verified ? 'Checking asset…' : waiting ? 'Connecting…' : 'Get $100 faucet'}
         </button>
       )}
       {hub && money !== null && (

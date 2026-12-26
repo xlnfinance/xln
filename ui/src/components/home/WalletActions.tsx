@@ -13,16 +13,6 @@ const ICONS: Record<FlowId, IconName> = {
   manage: 'accounts',
 };
 
-/** Pro only: Swap opened at once between two networks, so nobody has to know that its form has a second mode. */
-export function CrossSwapShortcut({ blocked }: { blocked: boolean }) {
-  const navigate = useNavigate();
-  return (
-    <button type="button" className="btn home-cross-swap" disabled={blocked} onClick={() => navigate('/swap?mode=cross')} data-testid="home-cross-swap">
-      <Icon name="swap" size={16} />Swap across networks
-    </button>
-  );
-}
-
 /** Only presentation and order come from the skin. The wallet owns every destination and readiness check. */
 export function WalletActions({
   skin,

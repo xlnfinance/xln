@@ -588,7 +588,7 @@ export function Swap() {
       (!sourceTokens.ready || !receiveTokens.ready
         ? 'Loading the currencies of the network'
         : onlyToken
-          ? `${wallet.jurisdiction || 'This network'} lists only ${onlyToken.symbol}, so a swap inside it is impossible.${otherEntities.length > 0 ? '' : ' Open an account on another network to swap across networks.'}`
+          ? `${wallet.jurisdiction || 'This Jurisdiction'} lists only ${onlyToken.symbol}, so a swap inside it is impossible.${otherEntities.length > 0 ? '' : ' Open an account on another Jurisdiction to swap across Jurisdictions.'}`
           : !assetsReady
             ? 'Choose a currency on each network'
             : null)) ??
@@ -643,7 +643,7 @@ export function Swap() {
               aria-pressed={mode === 'same'}
               onClick={() => switchMode('same')}
             >
-              Same network
+              Same Jurisdiction
             </button>
             <button
               type="button"
@@ -653,7 +653,7 @@ export function Swap() {
               onClick={() => switchMode('cross')}
               disabled={otherEntities.length === 0}
             >
-              Across networks
+              Across Jurisdictions
             </button>
           </span>
         }
@@ -1044,7 +1044,7 @@ export function Swap() {
                 switchMode('cross');
               }}
             >
-              Swap {onlyToken.symbol} across networks
+              Swap {onlyToken.symbol} across Jurisdictions
             </button>
           ) : null}
 

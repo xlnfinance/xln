@@ -11,7 +11,8 @@ export function useQrCode(text: string | null): string | null {
     };
     QRCode.toDataURL(text, {
       errorCorrectionLevel: 'M',
-      margin: 1,
+      // Exact 4-module quiet zone around all four edges for reliable scanning.
+      margin: 4,
       width: 480,
       color: { dark: '#0f1720', light: '#f6f7f4' },
     }).then(show, () => show(null));
