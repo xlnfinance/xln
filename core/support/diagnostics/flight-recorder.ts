@@ -77,6 +77,9 @@ type RingEntry = Readonly<{
   encoded: string;
 }>;
 
+const isIterableValue = (value: unknown): value is Iterable<unknown> =>
+  typeof value === 'object' && value !== null && Symbol.iterator in value;
+
 const stripForbiddenKeys = (value: unknown, seen = new Set<object>()): unknown => {
   if (value === null || typeof value !== 'object') return value;
   if (seen.has(value)) return '[circular]';
@@ -92,11 +95,17 @@ const stripForbiddenKeys = (value: unknown, seen = new Set<object>()): unknown =
     if (value instanceof Set) {
       return { __setValues: [...value.values()].map(v => stripForbiddenKeys(v, seen)) };
     }
-    if (Symbol.iterator in value && typeof (value as { entries?: unknown }).entries === 'function') {
-      const entries = (value as { entries(): Iterable<[unknown, unknown]> }).entries();
-      return {
-        __mapEntries: [...entries].map(([k, v]) => [stripForbiddenKeys(k, seen), stripForbiddenKeys(v, seen)]),
-      };
+    if (Symbol.iterator in value && 'entries' in value && typeof value.entries === 'function') {
+      const entries: unknown = value.entries();
+      if (isIterableValue(entries)) {
+        const pairs: unknown[] = [];
+        for (const item of entries) {
+          if (Array.isArray(item) && item.length === 2) {
+            pairs.push([stripForbiddenKeys(item[0], seen), stripForbiddenKeys(item[1], seen)]);
+          }
+        }
+        return { __mapEntries: pairs };
+      }
     }
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value)) {
