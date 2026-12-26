@@ -29,7 +29,7 @@ type SourceName = typeof SOURCE_NAMES[number];
 type BuildMap = Record<SourceName, BuildInfo>;
 
 const CONTRACT_ROOT = 'jurisdictions/solidity';
-const SOURCE_NAMES = ['Court', 'Depository', 'DepositoryOps', 'EntityRegistry', 'HankoVerifier', 'HankoCodec', 'HankoEncoding'] as const;
+const SOURCE_NAMES = ['Court', 'Depository', 'DepositoryOps', 'EntityRegistry', 'EntityRegistryOps', 'HankoVerifier', 'HankoCodec', 'HankoEncoding'] as const;
 
 const fail = (message: string): never => {
   throw new Error(`ONCHAIN_HANKO_AST_VIOLATION: ${message}`);
@@ -262,19 +262,20 @@ export const checkOnchainHankoAst = (): void => {
   for (const [contractName, functionName, encodingName] of [
     ['DepositoryOps', 'computeBatchHankoHash', 'encodeBatch'],
     ['Depository', 'computeWatchtowerCounterDisputeHash', 'encodeWatchtowerCounterDispute'],
-    ['EntityRegistry', 'encodeBoardProposalHankoPayload', 'encodeBoardProposal'],
-    ['EntityRegistry', 'encodeBoardProposalCancelHankoPayload', 'encodeBoardProposalCancel'],
-    ['EntityRegistry', 'encodeEntityTransferHankoPayload', 'encodeEntityTransfer'],
-    ['EntityRegistry', 'encodeReleaseControlSharesHankoPayload', 'encodeReleaseControlShares'],
-    ['EntityRegistry', 'computeWatchtowerPairMinSequenceHankoHash', 'encodeWatchtowerPairMinSequence'],
-    ['EntityRegistry', 'encodeCancelEntityRegistryActionHankoPayload', 'encodeCancelEntityRegistryAction'],
+    ['EntityRegistryOps', 'computeBoardProposalHash', 'encodeBoardProposal'],
+    ['EntityRegistryOps', 'computeBoardProposalCancelHash', 'encodeBoardProposalCancel'],
+    ['EntityRegistryOps', 'computeEntityTransferHankoHash', 'encodeEntityTransfer'],
+    ['EntityRegistryOps', 'computeReleaseControlSharesHankoHash', 'encodeReleaseControlShares'],
+    ['EntityRegistryOps', 'computeWatchtowerMinSequenceHankoHash', 'encodeWatchtowerMinSequence'],
+    ['EntityRegistryOps', 'computeWatchtowerPairMinSequenceHankoHash', 'encodeWatchtowerPairMinSequence'],
+    ['EntityRegistryOps', 'computeCancelEntityRegistryActionHankoHash', 'encodeCancelEntityRegistryAction'],
   ] as const) {
     const fn = namedFunction(contracts[contractName], functionName);
     if (!hasChainId(fn) || !hasAddressThis(fn)) fail(`${contractName}.${functionName} must derive local domain`);
     assertExact(hankoEncodingCalls(fn), [encodingName], `${contractName}.${functionName} encoding calls`);
   }
 
-  const productionInventory = (['Court', 'Depository', 'DepositoryOps', 'EntityRegistry'] as const).flatMap((contractName) =>
+  const productionInventory = (['Court', 'Depository', 'DepositoryOps', 'EntityRegistry', 'EntityRegistryOps'] as const).flatMap((contractName) =>
     functions(contracts[contractName]!).flatMap((fn) => hankoEncodingCalls(fn).map((call) =>
       `${contractName}.${String(fn.name)}:${call}`)));
   assertExact(productionInventory, [
@@ -283,13 +284,15 @@ export const checkOnchainHankoAst = (): void => {
     'Court._encodeDisputeProofHankoPayload:encodeDisputeProof',
     'Court.registerWatchtowerCounterDispute:encodeWatchtowerCounterDispute',
     'Depository.computeWatchtowerCounterDisputeHash:encodeWatchtowerCounterDispute',
-    'EntityRegistry.encodeBoardProposalHankoPayload:encodeBoardProposal',
-    'EntityRegistry.encodeBoardProposalCancelHankoPayload:encodeBoardProposalCancel',
-    'EntityRegistry.encodeEntityTransferHankoPayload:encodeEntityTransfer',
-    'EntityRegistry.encodeReleaseControlSharesHankoPayload:encodeReleaseControlShares',
-    'EntityRegistry.computeWatchtowerMinSequenceHankoHash:encodeWatchtowerMinSequence',
-    'EntityRegistry.computeWatchtowerPairMinSequenceHankoHash:encodeWatchtowerPairMinSequence',
-    'EntityRegistry.encodeCancelEntityRegistryActionHankoPayload:encodeCancelEntityRegistryAction',
+    'EntityRegistryOps.computeEntityTransferHankoHash:encodeEntityTransfer',
+    'EntityRegistryOps.computeReleaseControlSharesHankoHash:encodeReleaseControlShares',
+    'EntityRegistryOps.computeCancelEntityRegistryActionHankoHash:encodeCancelEntityRegistryAction',
+    'EntityRegistryOps.computeWatchtowerMinSequenceHankoHash:encodeWatchtowerMinSequence',
+    'EntityRegistryOps.computeWatchtowerPairMinSequenceHankoHash:encodeWatchtowerPairMinSequence',
+    'EntityRegistryOps.computeBoardProposalHash:encodeBoardProposal',
+    'EntityRegistryOps.computeBoardProposalCancelHash:encodeBoardProposalCancel',
+    'EntityRegistryOps.cancelBoardProposal:encodeBoardProposalCancel',
+    'EntityRegistryOps.proposeBoard:encodeBoardProposal',
   ], 'production HankoEncoding inventory');
 
   for (const [contractName, functionNames] of [
@@ -329,8 +332,8 @@ export const checkOnchainHankoAst = (): void => {
     }
   }
   for (const [consumer, hashCall] of [
-    ['_proposeBoard', 'computeBoardProposalHash'],
-    ['_cancelBoardProposal', 'computeBoardProposalCancelHash'],
+    ['_proposeBoard', 'proposeBoard'],
+    ['_cancelBoardProposal', 'cancelBoardProposal'],
   ]) {
     const fn = namedFunction(contracts.EntityRegistry, consumer!);
     const calls = calledNames(fn);
@@ -341,12 +344,10 @@ export const checkOnchainHankoAst = (): void => {
       .filter((name) => name === 'chainId' || name === 'contractAddress');
     if (forbidden.length) fail(`EntityRegistry.${consumer} accepts caller-controlled domain`);
   }
-  for (const [hashFunction, encoder] of [
-    ['computeBoardProposalHash', 'encodeBoardProposalHankoPayload'],
-    ['computeBoardProposalCancelHash', 'encodeBoardProposalCancelHankoPayload'],
-  ]) {
-    if (!calledNames(namedFunction(contracts.EntityRegistry, hashFunction!)).includes(encoder!)) {
-      fail(`${hashFunction} local-domain encoder wiring drift`);
+  for (const opsEncoder of ['proposeBoard', 'cancelBoardProposal'] as const) {
+    const fn = namedFunction(contracts.EntityRegistryOps, opsEncoder);
+    if (!hasChainId(fn) || !hasAddressThis(fn)) {
+      fail(`EntityRegistryOps.${opsEncoder} must derive local domain`);
     }
   }
 
@@ -356,6 +357,13 @@ export const checkOnchainHankoAst = (): void => {
   assertExact(libraryVerifyConsumers, [
     'verifyHankoSignature', '_verifyCurrentHankoSignature',
   ], 'EntityRegistry linked Hanko verifier consumers');
+
+  const counterVerifyConsumers = functions(contracts.EntityRegistry)
+    .filter((fn) => calledNames(fn).includes('verifyCounterDispute'))
+    .map((fn) => String(fn.name));
+  assertExact(counterVerifyConsumers, [
+    'verifyCounterDisputeHanko',
+  ], 'EntityRegistry counter-dispute Hanko verifier consumers');
 
   const currentVerifyConsumers = functions(contracts.EntityRegistry)
     .filter((fn) => calledNames(fn).includes('_verifyCurrentHankoSignature'))
@@ -388,9 +396,16 @@ export const checkOnchainHankoAst = (): void => {
     functions(contracts[contractName]!).filter((fn) => calledNames(fn).includes('verifyHankoSignature'))
       .map((fn) => `${contractName}.${String(fn.name)}`));
   assertExact(verifyConsumers, [
-    'Court.verifyDisputeProofHanko',
+    'Court._verifyDisputeProofHanko',
     'Court._disputeStart',
   ], 'verifyHankoSignature consumers');
+
+  const courtCounterVerifyConsumers = (['Court', 'Depository', 'EntityRegistry'] as const).flatMap((contractName) =>
+    functions(contracts[contractName]!).filter((fn) => calledNames(fn).includes('verifyCounterDisputeHanko'))
+      .map((fn) => `${contractName}.${String(fn.name)}`));
+  assertExact(courtCounterVerifyConsumers, [
+    'Court._verifyDisputeProofHanko',
+  ], 'verifyCounterDisputeHanko consumers');
 
   const currentInterfaceVerifyConsumers = (['Court', 'Depository', 'DepositoryOps', 'EntityRegistry'] as const).flatMap((contractName) =>
     functions(contracts[contractName]!).filter((fn) => calledNames(fn).includes('verifyCurrentHankoSignature'))

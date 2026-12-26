@@ -139,8 +139,11 @@ assertFunctionAllowlist(entityRegistry, entityRegistryPath, [
   'bindShareDepository',
   'cancelBoardProposal',
   'cancelBoardProposalWithCollateral',
+  'cancelControlShareRelease',
+  'cancelControlShareReleaseWithCollateral',
   'depositoryControlBalanceAt',
   'dividendBalanceAt',
+  'executeControlShareRelease',
   'foundationAddShareDepository',
   'foundationQueueBatchFee',
   'foundationRegisterExternalToken',
@@ -164,6 +167,7 @@ assertFunctionAllowlist(entityRegistry, entityRegistryPath, [
   'getEntityInfo',
   'getTokenIds',
   'hasExternalCirculatingControl',
+  'hasExternalCirculatingDividend',
   'proposeBoard',
   'proposeBoardWithCollateral',
   'registerNumberedEntitiesBatch',
@@ -173,6 +177,7 @@ assertFunctionAllowlist(entityRegistry, entityRegistryPath, [
   'releaseControlSharesByControl',
   'releaseControlSharesByControlWithCollateral',
   'syncControlReserveToken',
+  'verifyCounterDisputeHanko',
   'verifyHankoSignature',
   'verifyCurrentHankoSignature',
 ]);
@@ -260,9 +265,15 @@ assertNotIncludes(depository, 'watchtowerStartDispute', depositoryPath);
 // Historical board authority exists only for bilateral dispute evidence. Every
 // direct money/governance action must keep using the current-board verifier.
 assertOccurrenceCount(account, '.verifyHankoSignature(', 2, accountPath);
-for (const name of ['verifyDisputeProofHanko', '_disputeStart'] as const) {
+assertOccurrenceCount(account, '.verifyCounterDisputeHanko(', 1, accountPath);
+for (const name of ['_verifyDisputeProofHanko', '_disputeStart'] as const) {
   assertIncludes(getFunctionBody(account, name, accountPath), '.verifyHankoSignature(', `${accountPath}:${name}`);
 }
+assertIncludes(
+  getFunctionBody(account, '_verifyDisputeProofHanko', accountPath),
+  '.verifyCounterDisputeHanko(',
+  `${accountPath}:_verifyDisputeProofHanko`,
+);
 
 assertNotIncludes(entityRegistry, 'onlyFoundation', entityRegistryPath);
 assertIncludes(entityRegistry, '_verifyCurrentHankoSignature(hankoData, actionHash)', entityRegistryPath);
@@ -308,8 +319,9 @@ assertIncludes(hankoVerifier, 'if (nestedIndex >= claimIndex) revert InvalidHank
 assertIncludes(hankoVerifier, 'revert DuplicateHankoClaimEntity();', hankoVerifierPath);
 assertNotIncludes(entityRegistry, 'eoaVotingPower', entityRegistryPath);
 assertIncludes(entityRegistry, 'entityActionNonces[entityId] = actionNonce;', entityRegistryPath);
-assertIncludes(entityRegistry, 'event EntityRegistryActionExecuted(', entityRegistryPath);
-assertIncludes(entityRegistry, 'event EntityRegistryActionCancelled(', entityRegistryPath);
+const entityRegistryOps = readText('jurisdictions/solidity/EntityRegistryOps.sol');
+assertIncludes(entityRegistryOps, 'event EntityRegistryActionExecuted(', 'jurisdictions/solidity/EntityRegistryOps.sol');
+assertIncludes(entityRegistryOps, 'event EntityRegistryActionCancelled(', 'jurisdictions/solidity/EntityRegistryOps.sol');
 assertIncludes(entityRegistry, 'EntityRegistryActionKind.ENTITY_TRANSFER', entityRegistryPath);
 assertIncludes(entityRegistry, 'EntityRegistryActionKind.RELEASE_CONTROL_SHARES', entityRegistryPath);
 assertNotIncludes(entityRegistry, 'boardHashToEntityId', entityRegistryPath);
