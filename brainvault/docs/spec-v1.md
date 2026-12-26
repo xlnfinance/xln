@@ -262,14 +262,22 @@ they do not alter any V1 derivation byte.
 
 ## 10. Canonical cross-implementation vectors
 
-Every frozen vector in `tests/data/vectors-v1.json` is verified bit-for-bit in
-`tests/native-hybrid.test.ts` across independent implementations:
+For all 7 frozen vectors in `tests/data/vectors-v1.json`, `tests/native-hybrid.test.ts`
+verifies `shard0` bit-for-bit across every listed implementation (all 8 Apple Silicon
+prebuilds are required when running on `darwin-arm64`):
 
 1. TS / WASM (`hash-wasm`) via `deriveShard`;
 2. Rust N-API (`@node-rs/argon2`);
 3. Native C prebuilds (`brainvault-argon2`, `brainvault-argon2-m3`);
 4. Native Rust prebuilds (`brainvault-argon2-rust`, `-m3`, `-no-wipe`, `-no-wipe-m3`);
 5. macOS arm64 GPU prebuilds (`brainvault-argon2-metal`, `brainvault-argon2-opencl`).
+
+For single-shard vectors, `root`, `mnemonic24`, `ethereumAddress0`, and `pqSeeds`
+(where present) are verified against the canonical `hash-wasm` root (`tests/core.test.ts`
+and `tests/native-hybrid.test.ts`). For multi-shard vectors (`benchmark-smoke-2`
+and `legacy-factor-2-ten-shards`), full `root` folds are verified across
+`hash-wasm`, `@node-rs/argon2`, `brainvault-argon2`, and `brainvault-argon2-rust`
+(Metal/OpenCL multi-shard parity is additionally covered in `tests/native-hybrid.test.ts`).
 
 | Vector ID | Shards / Factor | `shard0` (Argon2id-256) | `root` (BLAKE3-256) | Ethereum Address #0 |
 |---|---:|---|---|---|
@@ -281,8 +289,7 @@ Every frozen vector in `tests/data/vectors-v1.json` is verified bit-for-bit in
 | `unicode-emoji-nul-1` | `1 / 1` | `74317e0ff346276a751bcd9982791aadf719f2a8cdc6f1ce38d6ab61655f7536` | `b3c78a0b09aeea8720f3a4cdd293f1d7408fc150d0c5a16a6ac285c9cebe347f` | `0x73a06bf1ed5066dc3a319975EE19D60cc2eeCD3c` |
 | `benchmark-smoke-2` | `2 / 2` | `ce9930300ad7c907558a612d83edbb10138338c3abb2a3899ef82da6bcd4a6ca` | `706332288bd9586f7a91447d08159ea3ce400e6f94dfc28cf7a65ca9572fb1ac` | `0xa46391688D1baC88367Fd80DaC5A02eA60DE893E` |
 
-Cryptographic output parity above is distinct from host-compiler Mach-O binary
-reproducibility in `tests/native-build.test.ts`: a newer host compiler (such as
-`Apple clang version 21.0.0` on M3) emits self-consistent (`c1 === c2`) bytes
-that legitimately differ from the locked release prebuild binary SHA-256 without
-changing any derived wallet byte.
+Output parity does not prove source-to-binary equality. `tests/native-build.test.ts`
+checks that separately and requires equality with every shipped prebuild. A mismatch,
+including one from a different compiler version, is a failed check until reproduced
+with the recorded release toolchain.
