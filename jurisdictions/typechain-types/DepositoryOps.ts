@@ -483,6 +483,7 @@ export interface DepositoryOpsInterface extends Interface {
       | "govCollateralBalanceAt"
       | "govReserveBalanceAt"
       | "isValidExternalToken"
+      | "maxR2CPairs"
   ): FunctionFragment;
 
   getEvent(
@@ -529,6 +530,10 @@ export interface DepositoryOpsInterface extends Interface {
     functionFragment: "isValidExternalToken",
     values: [BigNumberish, AddressLike, BigNumberish, AddressLike]
   ): string;
+  encodeFunctionData(
+    functionFragment: "maxR2CPairs",
+    values: [BigNumberish]
+  ): string;
 
   decodeFunctionResult(
     functionFragment: "BATCH_FEE_TIMELOCK",
@@ -560,6 +565,10 @@ export interface DepositoryOpsInterface extends Interface {
   ): Result;
   decodeFunctionResult(
     functionFragment: "isValidExternalToken",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "maxR2CPairs",
     data: BytesLike
   ): Result;
 }
@@ -860,6 +869,12 @@ export interface DepositoryOps extends BaseContract {
     "view"
   >;
 
+  maxR2CPairs: TypedContractMethod<
+    [blockGasLimit: BigNumberish],
+    [bigint],
+    "view"
+  >;
+
   getFunction<T extends ContractMethod = ContractMethod>(
     key: string | FunctionFragment
   ): T;
@@ -919,6 +934,9 @@ export interface DepositoryOps extends BaseContract {
     [boolean],
     "view"
   >;
+  getFunction(
+    nameOrSignature: "maxR2CPairs"
+  ): TypedContractMethod<[blockGasLimit: BigNumberish], [bigint], "view">;
 
   getEvent(
     key: "BatchFeeQueued"
