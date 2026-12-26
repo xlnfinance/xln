@@ -86,25 +86,25 @@ contract HashLadderInvariants is XlnFixture {
     assertEq(handler.keptSlots(), 2, "control: lower retries were not accepted as no-ops");
   }
 
-  /// @notice CONTROL: partial reveal is single-shot and independent from full
-  ///         (0xFFFF) so a later full raise never hides a timely partial reveal.
+  /// @notice CONTROL: partial ratio rises monotonically and stays independent from
+  ///         full (`0xFFFF`) so a later full raise never hides a timely partial reveal.
   function test_control_snapshotBeforeLaterRaiseReadsZero() public {
     uint256 t = vm.getBlockTimestamp();
     handler.writeReveal(0, 0x1111, 1, false, false);
     assertEq(_snapshot(1, t), 0x1111, "partial missing from the snapshot of its own block");
     assertEq(_snapshot(1, t - 1), 0, "partial leaked into a snapshot taken before it");
     handler.writeReveal(1, 0x2222, 1, true, false);
-    assertEq(_snapshot(1, t), 0x1111, "second partial overwrote single-shot partial");
+    assertEq(_snapshot(1, t), 0x2222, "higher partial did not raise monotonic partial slot");
     assertEq(_snapshot(1, t - 1), 0, "second partial leaked into an earlier snapshot");
     handler.advance(1, 1);
     handler.writeReveal(2, type(uint16).max, 1, false, false);
-    assertEq(_snapshot(1, t), 0x1111, "late full raise hid timely partial snapshot");
+    assertEq(_snapshot(1, t), 0x2222, "late full raise hid timely partial snapshot");
     assertEq(_snapshot(1, t + 1), type(uint16).max, "full raise missing from its own snapshot");
     handler.advance(1, 1);
     assertEq(_snapshot(1, t + 1), type(uint16).max, "snapshot taken in a later block lost full raise");
     assertEq(_slot(1), type(uint16).max, "full raise did not raise the slot");
-    assertEq(handler.raisedSlots(), 2, "control: partial and full raises were not recorded");
-    assertEq(handler.keptSlots(), 1, "control: second partial was not a no-op");
+    assertEq(handler.raisedSlots(), 3, "control: partial raises and full raise were not recorded");
+    assertEq(handler.keptSlots(), 0, "control: unexpected no-op");
     this.invariant_slotsHoldHighestRatio();
   }
 
@@ -136,8 +136,8 @@ contract HashLadderInvariants is XlnFixture {
     handler.writeReveal(3, 300, 0, false, true);
     handler.advance(1, 1);
     handler.writeReveal(2, type(uint16).max, 0, true, false);
-    assertEq(handler.raisedSlots(), 2, "rehearsal failed to raise partial and full slots");
-    assertEq(handler.keptSlots(), 2, "rehearsal failed to keep single-shot partial slot");
+    assertEq(handler.raisedSlots(), 3, "rehearsal failed to raise monotonic partial and full slots");
+    assertEq(handler.keptSlots(), 1, "rehearsal failed to keep lower partial write as no-op");
     assertEq(handler.invalidWitnessAttempts(), 2, "rehearsal failed to forge a witness");
     this.invariant_slotsHoldHighestRatio();
     this.invariant_lowerRevealIsInert();
