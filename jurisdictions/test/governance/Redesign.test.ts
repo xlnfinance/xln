@@ -530,10 +530,10 @@ describe('EntityRegistry deploy-once redesign', function () {
         .to.be.revertedWithCustomError(provider, 'ShareSupportersNotSorted');
       await expect(provider.proposeBoard(targetId, nextBoard, DIVIDEND, [companyAuth, companyAuth]))
         .to.be.revertedWithCustomError(provider, 'DuplicateShareSupporter');
-      // Only NUMBERED entities vote through a Hanko: a lazy board has no treasury.
+      // Lazy entities may vote Depository dividend reserves; one holding none has zero weight.
       const lazyId = singleSignerLazyEntityId(signers[7]!.address);
       await expect(provider.proposeBoard(targetId, nextBoard, DIVIDEND, [buildSingleSignerHanko(lazyId, digest, deriveHardhatPrivateKey(7))]))
-        .to.be.revertedWithCustomError(provider, 'InvalidShareSupportSignature');
+        .to.be.revertedWithCustomError(provider, 'ShareSupporterHasNoShares');
       // A Hanko over a different digest is not a vote.
       const wrongDigest = await provider.computeBoardProposalHash(targetId, nextHash, DIVIDEND, 2n);
       await expect(provider.proposeBoard(targetId, nextBoard, DIVIDEND, [buildSingleSignerHanko(companyId, wrongDigest, deriveHardhatPrivateKey(2))]))

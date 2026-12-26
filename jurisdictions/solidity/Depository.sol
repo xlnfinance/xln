@@ -593,10 +593,12 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
         if (diff.leftDiff.negative) {
           _requireGovOutflowAllowed(settlement.leftEntity, diff.tokenId, bytes32(0));
           _enforceDebts(settlement.leftEntity, diff.tokenId, DEBT_ENFORCEMENT_CHUNK);
+          if (activeDebts[settlement.leftEntity] > 0) revert E3();
         }
         if (diff.rightDiff.negative) {
           _requireGovOutflowAllowed(settlement.rightEntity, diff.tokenId, bytes32(0));
           _enforceDebts(settlement.rightEntity, diff.tokenId, DEBT_ENFORCEMENT_CHUNK);
+          if (activeDebts[settlement.rightEntity] > 0) revert E3();
         }
       }
     }
@@ -712,8 +714,9 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
       }
     }
    
-    // debts must be paid before any transfers from reserve 
+    // debts must be paid before any transfers from reserve
     _enforceDebts(entity, tokenId, DEBT_ENFORCEMENT_CHUNK);
+    if (activeDebts[entity] > 0) revert E3();
 
     return Court.processR2C(
       _reserves, debtOutstanding, _accounts, _collaterals, entity, params

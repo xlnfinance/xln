@@ -340,6 +340,23 @@ contract Wave2CContractUpgradesTest is XlnFixture {
     bytes memory sigR2e = _hanko(entity[0], pk[0], hR2e);
     vm.expectRevert(E3.selector);
     dep.processBatch(entity[0], encR2e, sigR2e, nR2e);
+
+    // Voluntary R2C of unrelated token2 must also revert E3() while indebted.
+    Batch memory r2c = XlnHanko.emptyBatch();
+    r2c.reserveToCollateral = new ReserveToCollateral[](1);
+    ReserveToCollateralPair[] memory pairs = new ReserveToCollateralPair[](1);
+    pairs[0] = ReserveToCollateralPair({ entity: entity[2], amount: 100 });
+    r2c.reserveToCollateral[0] = ReserveToCollateral({
+      receivingEntity: entity[0],
+      tokenId: t2Id,
+      pairs: pairs
+    });
+    uint256 nR2c = dep.entityNonces(entity[0]) + 1;
+    bytes memory encR2c = abi.encode(r2c);
+    bytes32 hR2c = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), entity[0], encR2c, nR2c);
+    bytes memory sigR2c = _hanko(entity[0], pk[0], hR2c);
+    vm.expectRevert(E3.selector);
+    dep.processBatch(entity[0], encR2c, sigR2c, nR2c);
   }
 
   function test_classDAntiDilutionAndTimelockedRelease() public {
@@ -385,6 +402,30 @@ contract Wave2CContractUpgradesTest is XlnFixture {
     vm.warp(block.timestamp + 1 days);
     ep.executeControlShareRelease(entityNum);
     assertEq(dep._reserves(entity[1], divIntId), 500);
+  }
+
+  function test_dividendLazyVotersRejectNonAdjacentAndEoaDuplicates() public {
+    uint256 entityNum = ep.registerNumberedEntity(_singleBoard(vm.addr(OLD_BOARD_PK)));
+    bytes32 entityId = bytes32(entityNum);
+    bytes memory nextBoard = _singleBoard(signer[2]);
+    bytes32 nextHash = keccak256(nextBoard);
+    bytes32 digest = ep.computeBoardProposalHash(entityId, nextHash, ProposerType.DIVIDEND, 1);
+
+    // Non-adjacent lazy duplicate [A, B, A] must revert DuplicateShareSupporter().
+    bytes[] memory interleaved = new bytes[](3);
+    interleaved[0] = _hanko(entity[0], pk[0], digest);
+    interleaved[1] = _hanko(entity[1], pk[1], digest);
+    interleaved[2] = _hanko(entity[0], pk[0], digest);
+    vm.expectRevert(EntityRegistryOps.DuplicateShareSupporter.selector);
+    ep.proposeBoard(entityId, nextBoard, ProposerType.DIVIDEND, interleaved);
+
+    // Raw 65-byte EOA signature + lazy Hanko of the same signer must also revert DuplicateShareSupporter().
+    (uint8 v, bytes32 r, bytes32 s) = vm.sign(pk[0], digest);
+    bytes[] memory mixed = new bytes[](2);
+    mixed[0] = abi.encodePacked(r, s, v);
+    mixed[1] = _hanko(entity[0], pk[0], digest);
+    vm.expectRevert(EntityRegistryOps.DuplicateShareSupporter.selector);
+    ep.proposeBoard(entityId, nextBoard, ProposerType.DIVIDEND, mixed);
   }
 
   function _submitRaw(bytes32 fromId, uint256 fromPk, Batch memory batch) private {

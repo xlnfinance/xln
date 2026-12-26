@@ -624,7 +624,6 @@ library EntityRegistryOps {
   ) private view returns (uint256 directSupport) {
     address selfTreasury = entityTreasury(uint256(entityId));
     address previousVoter = address(0);
-    bytes32 previousEntityId = bytes32(0);
     for (uint256 i = 0; i < voters.length; i++) {
       address voter = voters[i];
       bytes32 voterEntityId = voterEntityIds[i];
@@ -638,8 +637,11 @@ library EntityRegistryOps {
       }
       if (voterEntityId != bytes32(0)) {
         if (voterEntityId == entityId) revert TreasuryCannotVote();
-        if (voterEntityId == previousEntityId) revert DuplicateShareSupporter();
-        previousEntityId = voterEntityId;
+        // Deduplicate across the full prefix so lazy voters ([A,B,A]) and
+        // raw EOA + lazy Hanko pairs of the same Entity cannot double count.
+        for (uint256 j = 0; j < i; j++) {
+          if (voterEntityIds[j] == voterEntityId) revert DuplicateShareSupporter();
+        }
       }
     }
   }
