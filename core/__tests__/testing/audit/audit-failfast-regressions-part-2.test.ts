@@ -104,7 +104,7 @@ const accountProposerIsLeft = (account: AccountReplica): boolean =>
 const makeIncomingAccountFrame = (
   account: AccountReplica,
   tx: AccountTx,
-  byLeft: boolean,
+  _byLeft: boolean,
   timestamp = 10_000,
   jHeight = 1,
 ): AccountFrame => ({
@@ -113,7 +113,6 @@ const makeIncomingAccountFrame = (
   timestamp,
   jHeight,
   accountTxs: [tx],
-  byLeft,
 });
 
 const attachSigningReplica = (env: RuntimeReplica, entityId: string, signerId: string): void =>
@@ -868,7 +867,7 @@ describe('audit fail-fast regressions', () => {
 
     // Settlement clock is dispute-relative on L1; no sealed pull reveal deadline.
     expect(
-      getIncomingAccountDeadlineViolation(account.state, closeFrame, closeFrame.byLeft, { entityTimestamp: 21_000, finalizedJHeight: 1 }),
+      getIncomingAccountDeadlineViolation(account.state, closeFrame, false, { entityTimestamp: 21_000, finalizedJHeight: 1 }),
     ).toBeUndefined();
   });
 
@@ -1036,7 +1035,7 @@ describe('audit fail-fast regressions', () => {
     });
 
     expect(
-      getIncomingAccountDeadlineViolation(account.state, frame, frame.byLeft, { entityTimestamp: 100_000, finalizedJHeight: 50 })?.reason,
+      getIncomingAccountDeadlineViolation(account.state, frame, false, { entityTimestamp: 100_000, finalizedJHeight: 50 })?.reason,
     ).toContain('HTLC_LOCK_FRAME_CLOCK_EXPIRED');
   });
 

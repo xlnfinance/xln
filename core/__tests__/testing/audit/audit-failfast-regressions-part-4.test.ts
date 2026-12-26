@@ -885,6 +885,8 @@ describe('audit fail-fast regressions', () => {
         kind: 'ack',
         fromEntityId: left.entityId,
         toEntityId: right.entityId,
+        domain: { ...accountMachine.state.domain },
+        disputeConfig: { ...accountMachine.state.disputeConfig },
         ack: {
           height: 10,
           frameHash: accountMachine.currentFrame.stateHash,
@@ -894,6 +896,7 @@ describe('audit fail-fast regressions', () => {
             hash: `0x${'14'.repeat(32)}`,
             proofBodyHash: `0x${'15'.repeat(32)}`,
             proofNonce: 7,
+            proposerIsLeft: true,
           },
         },
       },
