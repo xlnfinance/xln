@@ -89,7 +89,7 @@ test('on desktop the bubble stays fixed at bottom-right unless it hits target, m
   }
 });
 
-test('when a huge target fills the desktop canvas, the fallback still leaves the target uncovered', () => {
+test('when a huge target fills the desktop canvas, the bubble still leaves the target uncovered', () => {
   const view = { left: 0, top: 0, width: 1280, height: 720 };
   const nav = { left: 0, top: 0, width: 232, height: 720 };
   const hugeTarget = { left: 400, top: 60, width: 520, height: 620 };
