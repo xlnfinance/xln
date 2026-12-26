@@ -151,6 +151,56 @@ test('flight recorder strips forbidden secrets, preserves DAG/Map, bounds rate-l
   });
   expect(afterBadWalRef).not.toBeNull();
   expect(afterBadWalRef?.replayable).toBe(true);
+  expect(afterBadWalRef?.sequence).toBe(4);
+
+  const plainMapCapsule = recorder.capture({
+    schemaVersion: 12,
+    engine: 'ts',
+    errorCode: 'PLAIN_MAP',
+    errorMessage: 'plain map',
+    accountKey: 'k-plain-map',
+    peerId: 'p-plain-map',
+    preState: { entries: new Map([['k', 1]]) },
+    txs: [],
+    contextVerdicts: {},
+    expectedPreRoot: '0x1',
+    nowMs: 1_750,
+  });
+  expect(plainMapCapsule?.replayable).toBe(true);
+
+  class Snapshot {
+    revision: number;
+    constructor(revision: number) { this.revision = revision; }
+    *entries() { yield ['n', 1] as const; }
+    [Symbol.iterator]() { return this.entries(); }
+  }
+  class Ledger extends Map<string, number> {
+    revision = 7;
+  }
+  for (const [errorCode, preState] of [
+    ['CUSTOM_ITERABLE', new Snapshot(7)],
+    ['MAP_SUBCLASS', new Ledger([['n', 1]])],
+    ['URL_SEARCH_PARAMS', new URLSearchParams('a=1&a=2')],
+    ['STANDALONE_DATE', new Date('2026-01-01T00:00:00Z')],
+    ['LOSSY_UNDEFINED', { note: undefined }],
+    ['LOSSY_NAN', { count: Number.NaN }],
+  ] as const) {
+    const lossy = recorder.capture({
+      schemaVersion: 12,
+      engine: 'ts',
+      errorCode,
+      errorMessage: 'lossy',
+      accountKey: `k-${errorCode}`,
+      peerId: `p-${errorCode}`,
+      preState,
+      txs: [],
+      contextVerdicts: {},
+      expectedPreRoot: '0x1',
+      nowMs: 1_760,
+    });
+    expect(lossy, errorCode).not.toBeNull();
+    expect(lossy!.replayable, errorCode).toBe(false);
+  }
 
   const normalizedKeys = recorder.capture({
     schemaVersion: 12,

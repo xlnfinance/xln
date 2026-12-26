@@ -144,6 +144,15 @@ const parseWalRef = (raw: unknown): FlightRecorderWalRef => {
 
 const scrubValue = (value: unknown, key: string, seen: Set<object>, state: ScrubState): unknown => {
   if (typeof value === 'string') return scrubStringValue(value, key, state);
+  if (
+    value === undefined ||
+    typeof value === 'function' ||
+    typeof value === 'symbol' ||
+    (typeof value === 'number' && !Number.isFinite(value))
+  ) {
+    state.redacted = true;
+    return value;
+  }
   if (value === null || typeof value !== 'object') return value;
   if (seen.has(value)) {
     state.redacted = true;
@@ -152,6 +161,9 @@ const scrubValue = (value: unknown, key: string, seen: Set<object>, state: Scrub
   seen.add(value);
   try {
     if (Array.isArray(value)) {
+      if (Object.getPrototypeOf(value) !== Array.prototype) {
+        state.redacted = true;
+      }
       const childKey = getCapsuleArrayChildKey(key);
       return value.map(item => scrubValue(item, childKey, seen, state));
     }
@@ -164,14 +176,22 @@ const scrubValue = (value: unknown, key: string, seen: Set<object>, state: Scrub
       return { __redactedBytes: value.byteLength };
     }
     if (value instanceof Map) {
+      if (Object.getPrototypeOf(value) !== Map.prototype || Object.keys(value).length > 0) {
+        state.redacted = true;
+      }
       return { __mapEntries: stripMapEntryPairs(value.entries(), seen, state) };
     }
     if (value instanceof Set) {
+      if (Object.getPrototypeOf(value) !== Set.prototype || Object.keys(value).length > 0) {
+        state.redacted = true;
+      }
       return { __setValues: [...value.values()].map(v => scrubValue(v, '', seen, state)) };
     }
     if (Symbol.iterator in value && 'entries' in value && typeof value.entries === 'function') {
       const entries: unknown = value.entries();
       if (isIterableValue(entries)) {
+        // Flattening arbitrary iterables (custom classes, URLSearchParams) drops prototype and own fields.
+        state.redacted = true;
         return { __mapEntries: stripMapEntryPairs(entries, seen, state) };
       }
     }
