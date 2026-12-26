@@ -626,6 +626,7 @@ const handleSimpleRelayMessage = (context: RelayRouteContext): boolean => {
       from,
       to,
       msgType: type,
+      size: context.rawBytes.byteLength,
       details: {
         traceId,
         payloadBytes: new TextEncoder().encode(safeStringify(payload)).byteLength,

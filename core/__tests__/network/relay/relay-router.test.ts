@@ -1126,7 +1126,7 @@ describe('relay-router gossip fanout', () => {
       store,
       send: (_ws: FakeWs, raw: Uint8Array) => sent.push(deserializeWsMessage(raw)),
     };
-    await relayRoute(config, ws, {
+    await routeRelayMessage(config, ws, {
       type: 'hello',
       from: RUNTIME_A,
       fromEncryptionPubKey: KEY_A,
@@ -1151,13 +1151,7 @@ describe('relay-router gossip fanout', () => {
       send: () => true,
     };
     await relayRoute(config, ws, signedHello(RUNTIME_A, SEED_A, KEY_A));
-    const freshProfile = {
-      entityId: `0x${'11'.repeat(32)}`,
-      runtimeId: RUNTIME_A,
-      name: 'Hub One',
-      capabilities: ['hub'],
-      lastUpdated: 2000,
-    };
+    const freshProfile = buildProfile(ENTITY_A, RUNTIME_A, KEY_A, { lastUpdated: 2000 });
     // First valid profile enters catalog (1 verify call).
     await relayRoute(config, ws, {
       type: 'gossip_announce',
