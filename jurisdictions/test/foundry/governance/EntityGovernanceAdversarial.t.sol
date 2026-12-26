@@ -551,14 +551,22 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
 
   // ═══════════════════════════ P0-5: ENTITY #1 FOUNDATION APEX & SOVEREIGN RATCHET ═══════════════════════════
 
-  /// @notice Entity #1 Foundation Constitutional Apex:
-  ///         - Default entities carry `foundationDelay == 10 days` (`DEFAULT_FOUNDATION_DELAY`).
+  /// @notice Entity #1 Foundation Constitutional Apex (opt-in 60-day recovery):
+  ///         - Default entities are sovereign (`foundationDelay == 0`).
+  ///         - Opt-in entities choose `foundationDelay >= 60 days`.
   ///         - Non-Foundation actor cannot invoke `ProposerType.FOUNDATION`.
-  ///         - Entity #1 Foundation rescues a bricked entity after 10 days cleanly.
+  ///         - Entity #1 Foundation rescues an opted-in entity after 60 days cleanly.
   function test_foundationApexRescueLaneEnforcesTenDayDelay() public {
-    (uint256 entityNum, bytes32 entityId) = _registerDefaultEntity();
-    assertEq(entityNum, 2); // Entity #1 is Foundation
+    (, bytes32 defaultId) = _registerDefaultEntity();
     bytes32 foundationId = bytes32(uint256(1));
+    bytes32 defDigest = ep.computeBoardProposalHash(defaultId, newBoardHash, ProposerType.FOUNDATION, 1);
+    vm.expectRevert(EntityRegistry.FoundationAuthorityDisabled.selector);
+    ep.proposeBoard(
+      defaultId, newBoardEncoded, ProposerType.FOUNDATION, _sortedSingle(_signHanko(foundationId, FOUNDATION_PK, defDigest))
+    );
+
+    uint256 entityNum = ep.registerNumberedEntityWithDelay(_singleBoard(boardSigner), uint32(60 days));
+    bytes32 entityId = bytes32(entityNum);
 
     uint256 pNonce = ep.boardActionNonces(entityId) + 1;
     bytes32 digest = ep.computeBoardProposalHash(entityId, newBoardHash, ProposerType.FOUNDATION, pNonce);
@@ -567,12 +575,12 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
     vm.expectRevert(EntityRegistry.InvalidAuthorityAuthorization.selector);
     ep.proposeBoard(entityId, newBoardEncoded, ProposerType.FOUNDATION, _sortedSingle(_hanko(0, digest)));
 
-    // Entity #1 Foundation signs rescue proposal -> succeeds with 10-day delay.
+    // Entity #1 Foundation signs rescue proposal -> succeeds with 60-day delay.
     ep.proposeBoard(
       entityId, newBoardEncoded, ProposerType.FOUNDATION, _sortedSingle(_signHanko(foundationId, FOUNDATION_PK, digest))
     );
 
-    vm.warp(vm.getBlockTimestamp() + 10 days - 1);
+    vm.warp(vm.getBlockTimestamp() + 60 days - 1);
     vm.expectRevert("Delay period not met");
     ep.activateBoard(entityId);
 
@@ -582,15 +590,16 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
     assertEq(cur, newBoardHash);
   }
 
-  /// @notice Custom Foundation Delay at Birth + Monotonic CONTROL Ratchet (`10d -> 30d -> 0`):
-  ///         - Below 10 days at birth (`9 days`) REVERTS `InvalidFoundationDelay`.
-  ///         - `0` at birth creates a permanently sovereign entity (`FoundationAuthorityDisabled`).
-  ///         - `extendFoundationDelay` only moves monotonically upward (`10d -> 30d -> 0`);
-  ///           shortening (`30d -> 20d`) or modifying after `0` REVERTS `InvalidFoundationDelay`.
+  /// @notice Custom Foundation Delay at Birth + Opt-in 60d / Monotonic CONTROL Ratchet:
+  ///         - Below 60 days at birth (`59 days`) REVERTS `InvalidFoundationDelay`.
+  ///         - `0` at birth creates a sovereign entity (`FoundationAuthorityDisabled`).
+  ///         - `extendFoundationDelay` enforces `60d -> 90d -> 0`, rejects shortening
+  ///           (`90d -> 75d`) and `< 60d` opt-in (`0 -> 59d`), and allows CONTROL
+  ///           majority to opt back into `>= 60 days` (`0 -> 60d`).
   function test_customFoundationDelayAtBirthAndMonotonicSovereignRatchet() public {
-    // 1. Birth floor check: < 10 days rejected, 0 and >= 10 days accepted.
+    // 1. Birth floor check: < 60 days rejected, 0 and >= 60 days accepted.
     vm.expectRevert(EntityRegistry.InvalidFoundationDelay.selector);
-    ep.registerNumberedEntityWithDelay(_singleBoard(boardSigner), uint32(9 days));
+    ep.registerNumberedEntityWithDelay(_singleBoard(boardSigner), uint32(59 days));
 
     uint256 sovereignNum = ep.registerNumberedEntityWithDelay(_singleBoard(boardSigner), 0);
     bytes32 sovereignId = bytes32(sovereignNum);
@@ -603,55 +612,63 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
       sovereignId, newBoardEncoded, ProposerType.FOUNDATION, _sortedSingle(_signHanko(foundationId, FOUNDATION_PK, sovDigest))
     );
 
-    // 2. Default entity starts at 10 days; distribute 100% CONTROL to actor 0.
-    (uint256 entityNum, bytes32 entityId) = _registerDefaultEntity();
+    // 2. Opt-in entity starts at 60 days; distribute 100% CONTROL to actor 0.
+    uint256 entityNum = ep.registerNumberedEntityWithDelay(_singleBoard(boardSigner), uint32(60 days));
+    bytes32 entityId = bytes32(entityNum);
     uint256 total = ep.TOTAL_CONTROL_SUPPLY();
     uint256 internalTokenId = _releaseControlToDepository(entityNum, total, 0);
     _r2rFromNumberedEntity(entityId, BOARD_PK, entity[0], internalTokenId, total);
     vm.warp(block.timestamp + 10);
 
-    // Shortening or equal (10 days -> 10 days) reverts!
+    // Equal (60 days -> 60 days) reverts!
     uint256 n1 = ep.controlActionNonces(entityId) + 1;
     bytes32 dSame = keccak256(abi.encode(
-      ep.EXTEND_FOUNDATION_DELAY_DOMAIN(), block.chainid, address(ep), entityId, ep.boardEpochs(entityId), uint32(10 days), n1
+      ep.EXTEND_FOUNDATION_DELAY_DOMAIN(), block.chainid, address(ep), entityId, ep.boardEpochs(entityId), uint32(60 days), n1
     ));
     vm.expectRevert(EntityRegistry.InvalidFoundationDelay.selector);
-    ep.extendFoundationDelay(entityId, uint32(10 days), _sortedSingle(_hanko(0, dSame)));
+    ep.extendFoundationDelay(entityId, uint32(60 days), _sortedSingle(_hanko(0, dSame)));
 
-    // Extending 10 days -> 30 days succeeds!
-    bytes32 d30 = keccak256(abi.encode(
-      ep.EXTEND_FOUNDATION_DELAY_DOMAIN(), block.chainid, address(ep), entityId, ep.boardEpochs(entityId), uint32(30 days), n1
+    // Extending 60 days -> 90 days succeeds!
+    bytes32 d90 = keccak256(abi.encode(
+      ep.EXTEND_FOUNDATION_DELAY_DOMAIN(), block.chainid, address(ep), entityId, ep.boardEpochs(entityId), uint32(90 days), n1
     ));
-    ep.extendFoundationDelay(entityId, uint32(30 days), _sortedSingle(_hanko(0, d30)));
+    ep.extendFoundationDelay(entityId, uint32(90 days), _sortedSingle(_hanko(0, d90)));
 
-    // Shortening 30 days -> 20 days reverts!
+    // Shortening 90 days -> 75 days reverts!
     uint256 n2 = ep.controlActionNonces(entityId) + 1;
-    bytes32 d20 = keccak256(abi.encode(
-      ep.EXTEND_FOUNDATION_DELAY_DOMAIN(), block.chainid, address(ep), entityId, ep.boardEpochs(entityId), uint32(20 days), n2
+    bytes32 d75 = keccak256(abi.encode(
+      ep.EXTEND_FOUNDATION_DELAY_DOMAIN(), block.chainid, address(ep), entityId, ep.boardEpochs(entityId), uint32(75 days), n2
     ));
     vm.expectRevert(EntityRegistry.InvalidFoundationDelay.selector);
-    ep.extendFoundationDelay(entityId, uint32(20 days), _sortedSingle(_hanko(0, d20)));
+    ep.extendFoundationDelay(entityId, uint32(75 days), _sortedSingle(_hanko(0, d75)));
 
-    // Ratcheting 30 days -> 0 (permanent sovereignty) succeeds!
+    // Turning Foundation rescue off (90 days -> 0) succeeds!
     bytes32 d0 = keccak256(abi.encode(
       ep.EXTEND_FOUNDATION_DELAY_DOMAIN(), block.chainid, address(ep), entityId, ep.boardEpochs(entityId), uint32(0), n2
     ));
     ep.extendFoundationDelay(entityId, 0, _sortedSingle(_hanko(0, d0)));
 
-    // Once 0, Foundation lane is permanently disabled and delay can never be re-enabled.
+    // When 0, opt-in below 60 days (0 -> 59 days) reverts!
     uint256 n3 = ep.controlActionNonces(entityId) + 1;
-    bytes32 dReenable = keccak256(abi.encode(
-      ep.EXTEND_FOUNDATION_DELAY_DOMAIN(), block.chainid, address(ep), entityId, ep.boardEpochs(entityId), uint32(40 days), n3
+    bytes32 dTooLow = keccak256(abi.encode(
+      ep.EXTEND_FOUNDATION_DELAY_DOMAIN(), block.chainid, address(ep), entityId, ep.boardEpochs(entityId), uint32(59 days), n3
     ));
     vm.expectRevert(EntityRegistry.InvalidFoundationDelay.selector);
-    ep.extendFoundationDelay(entityId, uint32(40 days), _sortedSingle(_hanko(0, dReenable)));
+    ep.extendFoundationDelay(entityId, uint32(59 days), _sortedSingle(_hanko(0, dTooLow)));
 
+    // While 0, Foundation lane rejects proposals.
     uint256 fNonce = ep.boardActionNonces(entityId) + 1;
     bytes32 fDigest = ep.computeBoardProposalHash(entityId, altBoardHash, ProposerType.FOUNDATION, fNonce);
     vm.expectRevert(EntityRegistry.FoundationAuthorityDisabled.selector);
     ep.proposeBoard(
       entityId, altBoardEncoded, ProposerType.FOUNDATION, _sortedSingle(_signHanko(foundationId, FOUNDATION_PK, fDigest))
     );
+
+    // CONTROL majority can opt back into >= 60 days (0 -> 60 days succeeds).
+    bytes32 dReenable = keccak256(abi.encode(
+      ep.EXTEND_FOUNDATION_DELAY_DOMAIN(), block.chainid, address(ep), entityId, ep.boardEpochs(entityId), uint32(60 days), n3
+    ));
+    ep.extendFoundationDelay(entityId, uint32(60 days), _sortedSingle(_hanko(0, dReenable)));
   }
 
   // ═══════════════════════════ TRIPLE-AUDIT EXPLOIT REGRESSIONS (CRIT-1, HIGH-1, MED-1) ═══════════════════════════
@@ -734,23 +751,24 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
   }
 
   /// @notice HIGH-1B: Calling `extendFoundationDelay(entityId, 0, ...)` immediately cancels
-  ///         any pending Foundation proposal so it can NEVER activate after 10 days!
+  ///         any pending Foundation proposal so it can NEVER activate after 60 days!
   function test_high1ExtendFoundationDelayZeroCancelsPendingFoundationProposal() public {
-    (uint256 entityNum, bytes32 entityId) = _registerDefaultEntity();
+    uint256 entityNum = ep.registerNumberedEntityWithDelay(_singleBoard(boardSigner), uint32(60 days));
+    bytes32 entityId = bytes32(entityNum);
     bytes32 foundationId = bytes32(uint256(1));
     uint256 total = ep.TOTAL_CONTROL_SUPPLY();
     uint256 internalTokenId = _releaseControlToDepository(entityNum, total, 0);
     _r2rFromNumberedEntity(entityId, BOARD_PK, entity[0], internalTokenId, total);
     vm.warp(block.timestamp + 10);
 
-    // Foundation proposes a board replacement (10-day delay).
+    // Foundation proposes a board replacement (60-day delay).
     uint256 fNonce = ep.boardActionNonces(entityId) + 1;
     bytes32 fDigest = ep.computeBoardProposalHash(entityId, newBoardHash, ProposerType.FOUNDATION, fNonce);
     ep.proposeBoard(
       entityId, newBoardEncoded, ProposerType.FOUNDATION, _sortedSingle(_signHanko(foundationId, FOUNDATION_PK, fDigest))
     );
 
-    // On day 5, CONTROL majority renounces Foundation rescue (`newFoundationDelay = 0`).
+    // On day 5, CONTROL majority disables Foundation rescue (`newFoundationDelay = 0`).
     vm.warp(block.timestamp + 5 days);
     uint256 cNonce = ep.controlActionNonces(entityId) + 1;
     bytes32 d0 = keccak256(abi.encode(
@@ -758,11 +776,11 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
     ));
     ep.extendFoundationDelay(entityId, 0, _sortedSingle(_hanko(0, d0)));
 
-    // Pending Foundation proposal is cleared immediately and cannot activate after day 10!
+    // Pending Foundation proposal is cleared immediately and cannot activate after day 60!
     (, , bytes32 propAfter, ) = ep.getEntityInfo(entityId);
     assertEq(propAfter, bytes32(0));
     assertEq(ep.proposedBoards(entityId).length, 0);
-    vm.warp(block.timestamp + 6 days);
+    vm.warp(block.timestamp + 56 days);
     vm.expectRevert(EntityRegistry.NoProposedBoard.selector);
     ep.activateBoard(entityId);
   }

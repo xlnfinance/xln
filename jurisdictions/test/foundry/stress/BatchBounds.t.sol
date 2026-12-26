@@ -110,10 +110,10 @@ contract BatchBoundsTest is XlnFixture {
 
   // ─────────── gas caps ───────────
 
-  /// @notice The aggregate cap, not just each array dimension, must keep the
-  ///         worst valid R2C product inside the 15M protocol liveness budget.
+  /// @notice The aggregate cap (128 pairs), not just each array dimension, must keep the
+  ///         worst valid R2C product inside the 10M/15M protocol liveness budgets.
   function test_gas_maxReserveToCollateralProduct() public {
-    uint256 entries = 4;
+    uint256 entries = 2;
     uint256 pairsPer = 64;
     dep.mintToReserve(entity[0], T, entries * pairsPer);
 
@@ -134,18 +134,18 @@ contract BatchBoundsTest is XlnFixture {
     }
 
     (bool ok, uint256 gasUsed, uint256 cd) = _rawSubmit(0, b);
-    console.log("R2C 4x64  ok:", ok);
-    console.log("R2C 4x64  execution gas:", gasUsed);
-    console.log("R2C 4x64  calldata bytes:", cd);
-    assertTrue(ok, "256 R2C pairs must be accepted");
+    console.log("R2C 2x64  ok:", ok);
+    console.log("R2C 2x64  execution gas:", gasUsed);
+    console.log("R2C 2x64  calldata bytes:", cd);
+    assertTrue(ok, "128 R2C pairs must be accepted");
     assertLt(gasUsed, LIVENESS_BUDGET, "max R2C batch exceeds the 15M liveness budget");
   }
 
   function test_reserveToCollateralAggregatePairCapRejectsTwoHundredFiftySeven() public {
     Batch memory b = XlnHanko.emptyBatch();
-    b.reserveToCollateral = new ReserveToCollateral[](5);
-    for (uint256 i = 0; i < 5; i++) {
-      uint256 pairCount = i == 4 ? 1 : 64;
+    b.reserveToCollateral = new ReserveToCollateral[](3);
+    for (uint256 i = 0; i < 3; i++) {
+      uint256 pairCount = i == 2 ? 1 : 64;
       EntityAmount[] memory pairs = new EntityAmount[](pairCount);
       for (uint256 j = 0; j < pairCount; j++) {
         pairs[j] = EntityAmount({ entity: keccak256(abi.encodePacked("cp", i, j)), amount: 1 });

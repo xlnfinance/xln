@@ -120,7 +120,8 @@ contract GovernanceAuditRegressionsTest is XlnFixture {
   ///         treasury shares directly to its own reserve AND permanently renounce
   ///         Foundation rescue (`foundationDelay = 0`).
   function test_A12_01_exShareholderSameSecondDrainAndRenounceFoundationDelay() public {
-    (uint256 entityNum, bytes32 entityId) = _registerEntity();
+    uint256 entityNum = ep.registerNumberedEntityWithDelay(_singleBoard(boardSigner), uint32(60 days));
+    bytes32 entityId = bytes32(entityNum);
     vm.warp(vm.getBlockTimestamp() + 10);
     (uint256 ctrlId,) = _releaseShares(entityNum, 100, 0);
     _r2r(entityId, BOARD_PK, entity[0], ctrlId, 100);
@@ -198,24 +199,37 @@ contract GovernanceAuditRegressionsTest is XlnFixture {
     ep.proposeBoard(entityId, newBoard, ProposerType.CONTROL, _sortedSingle(_hanko(0, digest)));
   }
 
-  /// @notice Characterizes A12-02 (issuer self-collateralization path): before any
-  ///         external C circulates, issuer can collateralize its own C reserve,
-  ///         flipping `hasExternalCirculatingControl` to true and locking further
-  ///         Board treasury releases.
+  /// @notice Verifies A12-02b fix: issuer self-collateralization of its own C
+  ///         reserve now reverts E4(), leaving `hasExternalCirculatingControl` false
+  ///         and keeping Board treasury releases unblocked.
   function test_A12_02_issuerSelfCollateralizationInflatesCirculatingAndLocksBoard() public {
     (uint256 entityNum, bytes32 entityId) = _registerEntity();
     vm.warp(vm.getBlockTimestamp() + 10);
     (uint256 ctrlId,) = _releaseShares(entityNum, 100, 0);
     assertFalse(ep.hasExternalCirculatingControl(entityNum));
 
-    _r2c(entityId, BOARD_PK, entityId, entity[0], ctrlId, 100);
-    assertEq(dep._reserves(entityId, ctrlId), 0);
-    assertTrue(ep.hasExternalCirculatingControl(entityNum));
+    Batch memory b = XlnHanko.emptyBatch();
+    b.reserveToCollateral = new ReserveToCollateral[](1);
+    EntityAmount[] memory pairs = new EntityAmount[](1);
+    pairs[0] = EntityAmount({ entity: entity[0], amount: 100 });
+    b.reserveToCollateral[0] = ReserveToCollateral({
+      tokenId: ctrlId,
+      receivingEntity: entityId,
+      pairs: pairs
+    });
+    bytes memory encoded = abi.encode(b);
+    uint256 batchNonce = dep.entityNonces(entityId) + 1;
+    bytes32 batchHash = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), entityId, encoded, batchNonce);
+    vm.expectRevert(E4.selector);
+    dep.processBatch(entityId, encoded, _signHanko(entityId, BOARD_PK, batchHash), batchNonce);
+
+    assertEq(dep._reserves(entityId, ctrlId), 100);
+    assertFalse(ep.hasExternalCirculatingControl(entityNum));
 
     uint256 nonce = ep.entityActionNonces(entityId) + 1;
-    bytes32 h = ep.computeReleaseControlSharesHankoHash(entityNum, address(dep), 1, 0, "blocked", nonce);
-    vm.expectRevert(EntityRegistry.ControlAuthorityRequired.selector);
-    ep.releaseControlShares(entityNum, address(dep), 1, 0, "blocked", _signHanko(entityId, BOARD_PK, h));
+    bytes32 h = ep.computeReleaseControlSharesHankoHash(entityNum, address(dep), 1, 0, "allowed", nonce);
+    ep.releaseControlShares(entityNum, address(dep), 1, 0, "allowed", _signHanko(entityId, BOARD_PK, h));
+    assertEq(dep._reserves(entityId, ctrlId), 101);
   }
 
   // ─────────── A16 / XLNC-2: Issuer own-CONTROL outflow lock & treasury consolidation ───────────
@@ -486,7 +500,7 @@ contract GovernanceAuditRegressionsTest is XlnFixture {
 
     // Foundation Entity #1 is exempt from processBatch fees.
     uint256 foundationMid = dep._reserves(bytes32(uint256(1)), tokenId);
-    _r2r(bytes32(uint256(1)), FOUNDATION_PK, entity[1], tokenId, 50_000);
-    assertEq(dep._reserves(bytes32(uint256(1)), tokenId), foundationMid - 50_000);
+    _r2r(bytes32(uint256(1)), FOUNDATION_PK, entity[1], tokenId, 5_000);
+    assertEq(dep._reserves(bytes32(uint256(1)), tokenId), foundationMid - 5_000);
   }
 }

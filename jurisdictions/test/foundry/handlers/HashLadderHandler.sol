@@ -40,9 +40,11 @@ contract HashLadderHandler is CommonBase, StdCheats, StdUtils {
   // ── slot ghost book ──
   struct Slot {
     bytes32 ladder; // keccak(fullHash, partialRoot)
-    uint256 raisedInBlock;
-    uint256 raisedAt; // block.timestamp of the last accepted raise
-    uint16 ratio; // highest ratio ever accepted
+    uint16 partialRatio; // single-shot partial ratio (0 if none)
+    uint256 partialRaisedAt;
+    uint256 partialRaisedInBlock;
+    uint256 fullRaisedAt;
+    uint256 fullRaisedInBlock;
   }
   Slot[] public slots;
   mapping(bytes32 => uint256) internal slotIndex; // ladder -> index+1
@@ -309,14 +311,30 @@ contract HashLadderHandler is CommonBase, StdCheats, StdUtils {
       return;
     }
     if (slotIndex[ladder] == 0) {
-      slots.push(Slot({ ladder: ladder, raisedInBlock: 0, raisedAt: 0, ratio: 0 }));
+      slots.push(Slot({
+        ladder: ladder,
+        partialRatio: 0,
+        partialRaisedAt: 0,
+        partialRaisedInBlock: 0,
+        fullRaisedAt: 0,
+        fullRaisedInBlock: 0
+      }));
       slotIndex[ladder] = slots.length;
     }
     Slot storage slot = slots[slotIndex[ladder] - 1];
-    if (ratio > slot.ratio) {
-      slot.ratio = ratio;
-      slot.raisedAt = vm.getBlockTimestamp();
-      slot.raisedInBlock = vm.getBlockNumber();
+    if (ratio == type(uint16).max) {
+      if (slot.fullRaisedAt == 0) {
+        slot.fullRaisedAt = vm.getBlockTimestamp();
+        slot.fullRaisedInBlock = vm.getBlockNumber();
+        raisedSlots++;
+      } else {
+        keptSlots++;
+        if (afterRatio != beforeRatio) staleWrites++;
+      }
+    } else if (slot.partialRatio == 0 && slot.fullRaisedAt == 0) {
+      slot.partialRatio = ratio;
+      slot.partialRaisedAt = vm.getBlockTimestamp();
+      slot.partialRaisedInBlock = vm.getBlockNumber();
       raisedSlots++;
     } else {
       keptSlots++;
@@ -368,15 +386,29 @@ contract HashLadderHandler is CommonBase, StdCheats, StdUtils {
     }
   }
 
-  /// @dev Every tracked slot holds exactly the highest ratio ever accepted. A
-  ///      snapshot reads it from the raise's own timestamp on and zero before.
+  /// @dev Every tracked slot tracks independent partial (single-shot) and full
+  ///      (0xFFFF) channels matching Depository.hashLadderReveals/RevealBlock.
   function checkSlots() external view returns (uint256 violations) {
     for (uint256 i = 0; i < slots.length; i++) {
       Slot storage s = slots[i];
-      if (dep.hashLadderReveals(s.ladder, type(uint256).max) != s.ratio) violations++;
-      if (dep.hashLadderReveals(s.ladder, s.raisedAt) != s.ratio) violations++;
-      if (s.raisedAt > 0 && dep.hashLadderReveals(s.ladder, s.raisedAt - 1) != 0) violations++;
-      if (dep.hashLadderRevealBlock(s.ladder) != s.raisedInBlock) violations++;
+      uint16 maxRatio = s.fullRaisedAt != 0 ? type(uint16).max : s.partialRatio;
+      if (dep.hashLadderReveals(s.ladder, type(uint256).max) != maxRatio) violations++;
+      if (s.fullRaisedAt != 0) {
+        if (dep.hashLadderReveals(s.ladder, s.fullRaisedAt) != type(uint16).max) violations++;
+        if (s.partialRaisedAt != 0 && s.partialRaisedAt < s.fullRaisedAt) {
+          if (dep.hashLadderReveals(s.ladder, s.fullRaisedAt - 1) != s.partialRatio) violations++;
+        } else if (s.fullRaisedAt > 0 && s.partialRaisedAt == 0) {
+          if (dep.hashLadderReveals(s.ladder, s.fullRaisedAt - 1) != 0) violations++;
+        }
+      }
+      if (s.partialRaisedAt != 0) {
+        uint16 expectedAtPartial =
+          (s.fullRaisedAt != 0 && s.fullRaisedAt <= s.partialRaisedAt) ? type(uint16).max : s.partialRatio;
+        if (dep.hashLadderReveals(s.ladder, s.partialRaisedAt) != expectedAtPartial) violations++;
+        if (s.partialRaisedAt > 0 && dep.hashLadderReveals(s.ladder, s.partialRaisedAt - 1) != 0) violations++;
+      }
+      uint256 expectedBlock = s.fullRaisedInBlock != 0 ? s.fullRaisedInBlock : s.partialRaisedInBlock;
+      if (dep.hashLadderRevealBlock(s.ladder) != expectedBlock) violations++;
     }
   }
 }

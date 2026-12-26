@@ -145,19 +145,15 @@ contract SolidityAuditRegressionsTest is XlnFixture {
     );
     assertTrue(_submit(0, fin), "starter wins stale initial proof at exact T");
 
-    // Branch B: at the exact same timestamp T, the authorized watchtower reverts E2().
+    // Branch B: SOL-01 closed — before the last-resort window watchtower reverts E2(),
+    // and at exact timestamp T (where starter can close stale initial proof) the
+    // authorized watchtower now succeeds immediately!
     vm.revertToState(snap);
+    vm.warp(timeoutT - 11);
+    vm.expectRevert(E2.selector);
+    dep.watchtowerCounterDispute(entity[1], towerParams, 10, 1, ownerAuth);
+
     vm.warp(timeoutT);
-    vm.expectRevert(E2.selector);
-    dep.watchtowerCounterDispute(entity[1], towerParams, 10, 1, ownerAuth);
-
-    // Dead zone spans T .. T + 39 (nonStarterResponseSeconds = 50, window = 10).
-    vm.warp(timeoutT + 39);
-    vm.expectRevert(E2.selector);
-    dep.watchtowerCounterDispute(entity[1], towerParams, 10, 1, ownerAuth);
-
-    // Only at T + 40 does the watchtower rescue succeed — 40 s after starter could close.
-    vm.warp(timeoutT + 40);
     assertTrue(dep.watchtowerCounterDispute(entity[1], towerParams, 10, 1, ownerAuth));
   }
 
@@ -198,26 +194,36 @@ contract SolidityAuditRegressionsTest is XlnFixture {
     vm.revertToState(snap);
   }
 
-  /// @notice Characterizes SOL-02 / BUG-08 with cold storage and conservative
-  ///         intrinsic + EIP-7623 calldata accounting across 64..256 distinct pairs.
+  /// @notice Verifies SOL-02 / BUG-08 fix: aggregate R2C cap is 128 pairs (2x64),
+  ///         fitting inside both XLNC 10M and 15M liveness caps; 3x64 and 4x64 revert E10().
   function test_SOL02_r2cMax4x64Breaches15MLivenessAnd10MXlncCaps() public {
     (uint256 g64, uint256 cd64, uint256 tot64) = _measureColdR2C(1, 64);
     (uint256 g128, uint256 cd128, uint256 tot128) = _measureColdR2C(2, 64);
-    (uint256 g192, uint256 cd192, uint256 tot192) = _measureColdR2C(3, 64);
-    (uint256 g256, uint256 cd256, uint256 tot256) = _measureColdR2C(4, 64);
 
     console.log("R2C 1x64  (64):  exec=", g64, "cd=", cd64);
     console.log("R2C 1x64  total conservative:", tot64);
     console.log("R2C 2x64  (128): exec=", g128, "cd=", cd128);
     console.log("R2C 2x64  total conservative:", tot128);
-    console.log("R2C 3x64  (192): exec=", g192, "cd=", cd192);
-    console.log("R2C 3x64  total conservative:", tot192);
-    console.log("R2C 4x64  (256): exec=", g256, "cd=", cd256);
-    console.log("R2C 4x64  total conservative:", tot256);
 
     assertLt(tot128, XLNC_BLOCK_GAS_CAP, "2x64 fits XLNC 10M block gas cap");
-    assertLt(tot192, LIVENESS_BUDGET, "3x64 fits 15M liveness budget");
-    assertGe(tot256, LIVENESS_BUDGET, "BUG-08 confirmed: 4x64 exceeds 15M liveness budget incl. intrinsic/calldata");
+    assertLt(tot128, LIVENESS_BUDGET, "2x64 fits 15M liveness budget");
+
+    for (uint256 entries = 3; entries <= 4; entries++) {
+      Batch memory b = XlnHanko.emptyBatch();
+      b.reserveToCollateral = new ReserveToCollateral[](entries);
+      for (uint256 i = 0; i < entries; i++) {
+        EntityAmount[] memory pairs = new EntityAmount[](64);
+        for (uint256 j = 0; j < 64; j++) {
+          pairs[j] = EntityAmount({ entity: keccak256(abi.encodePacked("sol02-cap", entries, i, j)), amount: 1 });
+        }
+        b.reserveToCollateral[i] = ReserveToCollateral({ tokenId: T, receivingEntity: entity[0], pairs: pairs });
+      }
+      bytes memory encoded = abi.encode(b);
+      uint256 nonce = dep.entityNonces(entity[0]) + 1;
+      bytes memory hanko = _hanko(0, XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), entity[0], encoded, nonce));
+      vm.expectRevert(E10.selector);
+      dep.processBatch(entity[0], encoded, hanko, nonce);
+    }
   }
 
   // ─────────── SOL-04: _reserveToExternalToken calls moveToken before deficit check ───────────
@@ -246,10 +252,9 @@ contract SolidityAuditRegressionsTest is XlnFixture {
     uint256 nonce = dep.entityNonces(entity[0]) + 1;
     bytes32 h = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), entity[0], encoded, nonce);
 
-    // Current behavior passes Court.canSpend via BatchScratch flash-overdraw and
-    // invokes spy.transfer(...), hitting DepositoryOps.E11() on the post-call balance
-    // check instead of reverting E3() locally before the external call.
-    vm.expectRevert(bytes4(keccak256("E11()")));
+    // SOL-04 fixed: _reserveToExternalToken checks settled reserve before calling
+    // moveToken(), reverting E3() locally without ever invoking spy.transfer().
+    vm.expectRevert(E3.selector);
     dep.processBatch(entity[0], encoded, _hanko(0, h), nonce);
   }
 

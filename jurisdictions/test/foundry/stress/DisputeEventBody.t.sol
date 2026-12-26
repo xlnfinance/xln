@@ -163,15 +163,13 @@ contract DisputeEventBodyTest is XlnFixture {
       address(this), entity[1], entity[0], 3, newerHash, 10, 1
     ));
 
-    // Skipping registration cannot shorten owner priority. The later
-    // reveal-free rescue still needs the intact counterparty signature.
-    vm.warp(block.timestamp + DISPUTE_WINDOW_SECONDS);
+    // Skipping registration cannot shorten owner priority before T - window.
+    // Once T arrives on a reveal-free dispute without pre-T counter, the starter
+    // could already close, so the authorized watchtower rescue succeeds immediately.
+    vm.warp(block.timestamp + DISPUTE_WINDOW_SECONDS - 11);
     vm.expectRevert(E2.selector);
     dep.watchtowerCounterDispute(entity[1], params, 10, 1, owner);
-    vm.warp(block.timestamp + 39);
-    vm.expectRevert(E2.selector);
-    dep.watchtowerCounterDispute(entity[1], params, 10, 1, owner);
-    vm.warp(block.timestamp + 1);
+    vm.warp(block.timestamp + 11);
     assertTrue(dep.watchtowerCounterDispute(entity[1], params, 10, 1, owner));
     // Active dispute is cleared: a repeat call reverts E5 (no active dispute).
     vm.expectRevert(IDepositoryDelegateErrorAbi.E5.selector);

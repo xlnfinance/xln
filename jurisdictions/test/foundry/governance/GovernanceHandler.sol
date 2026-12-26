@@ -336,10 +336,15 @@ contract GovernanceHandler is CommonBase, StdCheats, StdUtils {
       entityId, candidateDelay, _single(_signHanko(actorEntity[majIdx], pk[majIdx], digest))
     ) {
       totalDelayExtensionsAccepted++;
-      if (ghostFoundationLockedZero) {
-        delayShortened++;
+      if (ghostMinFoundationDelay == 0) {
+        // Opt-in rule: from 0, only >= 60 days is valid.
+        if (candidateDelay < 60 days) {
+          delayShortened++;
+        } else {
+          ghostMinFoundationDelay = candidateDelay;
+        }
       } else if (candidateDelay == 0) {
-        ghostFoundationLockedZero = true;
+        ghostMinFoundationDelay = 0;
       } else if (candidateDelay <= ghostMinFoundationDelay) {
         delayShortened++;
       } else {

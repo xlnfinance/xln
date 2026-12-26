@@ -180,33 +180,34 @@ contract XLNCGovernanceAuditTest is XlnFixture {
     ep.activateBoard(FOUNDATION);
   }
 
-  // ─────────── XLNC-3: challenge() signs expired / superseded proposals ───────────
+  // ─────────── XLNC-3: challenge() rejects expired / superseded proposals ───────────
 
   function test_XLNC3_challengeReturnsDigestForExpiredAndSupersededProposals() public {
     (XLNCGovernance.Seat[] memory seats4, uint256[] memory opPks4, uint256[] memory valPks4) = _seatSet1To4();
     (uint256 expires, uint256 afterBlock) = _propose(FOUNDATION_PK, seats4);
-
-    uint256 snap = vm.snapshotState();
-
-    // Case A: expired proposal still yields non-zero challenge digest while activate() reverts BadWindow.
-    vm.roll(afterBlock + 1);
-    vm.warp(expires + 1);
-    assertTrue(gov.challenge(afterBlock, false) != bytes32(0), "expired proposal still returns challenge");
     uint256[] memory q = new uint256[](1);
     q[0] = genesisOpPk;
     uint256[] memory c = new uint256[](3);
     uint256 ci;
     for (uint256 i = 0; i < 4; i++) if (opPks4[i] != genesisOpPk) c[ci++] = opPks4[i];
     (bytes[] memory approvals, bytes[] memory ready) = _buildHandover(q, c, valPks4, afterBlock);
+
+    uint256 snap = vm.snapshotState();
+
+    // Case A: expired proposal reverts BadWindow on both challenge() and activate().
+    vm.roll(afterBlock + 1);
+    vm.warp(expires + 1);
+    vm.expectRevert(XLNCGovernance.BadWindow.selector);
+    gov.challenge(afterBlock, false);
     vm.expectRevert(XLNCGovernance.BadWindow.selector);
     gov.activate(seats4, afterBlock, approvals, ready);
 
-    // Case B: superseded boardEpoch still yields non-zero challenge digest while activate() reverts BadWindow.
+    // Case B: superseded boardEpoch reverts BadWindow on both challenge() and activate().
     vm.revertToState(snap);
     _controlElectFoundationBoard(vm.addr(ALT_BOARD_PK));
     vm.roll(afterBlock + 1);
-    assertTrue(gov.challenge(afterBlock, false) != bytes32(0), "superseded-epoch proposal still returns challenge");
-    (approvals, ready) = _buildHandover(q, c, valPks4, afterBlock);
+    vm.expectRevert(XLNCGovernance.BadWindow.selector);
+    gov.challenge(afterBlock, false);
     vm.expectRevert(XLNCGovernance.BadWindow.selector);
     gov.activate(seats4, afterBlock, approvals, ready);
   }
