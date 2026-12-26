@@ -13,7 +13,7 @@ import { siteOrigin } from '@xln/core/support/site-origin';
 import { buildXlnGuideMessages, suggestedXlnGuideQuestions } from '@xln/frontend/lib/ai/xln-guide-context';
 import type { XlnAssistantMessage } from '@xln/frontend/lib/ai/xln-assistant-client';
 import type { MascotPresence } from '@xln/frontend/lib/components/XlnMascot/mascot-types';
-import { buildPendingBatchState } from '../components/pending-batch-state';
+import { buildPendingBatchState } from '@xln/frontend/lib/components/Entity/move/pending-batch';
 import { Picker } from '../components/Picker';
 import { useApp } from '../runtime/store';
 import { useWallet } from '../runtime/views';
