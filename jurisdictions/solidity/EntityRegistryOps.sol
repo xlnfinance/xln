@@ -243,6 +243,14 @@ library EntityRegistryOps {
     uint256[][] remainingAlloc;
   }
 
+  struct DepositoryVoteState {
+    address depository;
+    uint256 internalTokenId;
+    uint256 remainingHeld;
+    uint256 support;
+    uint256[10] hubPairUsed;
+  }
+
   function _validateHubAttestations(
     bytes32 targetEntityId,
     bytes32[] memory shareholders,
@@ -277,46 +285,49 @@ library EntityRegistryOps {
     }
   }
 
-  /// @dev Credit attested Account collateral on `ctx.snapshotTs` with ordered-pair dedup
-  ///      across up to MAX_VOTE_HUBS=5 hubs (C(5,2)=10 pairs) capped at `remainingHeld`.
-  function _creditDepositoryCollateral(
-    address depository,
-    uint256 internalTokenId,
-    uint256 remainingHeld,
-    uint256 depositorySupport,
+  function _creditSingleHub(
+    uint256 h,
     ControlVoteCtx memory ctx,
-    HubVoteAttestation[] calldata hubAttestations
-  ) private view returns (bool ok, uint256 updatedSupport) {
-    updatedSupport = depositorySupport;
-    uint256 hubCount = ctx.hubIds.length;
-    uint256[10] memory hubPairUsed;
-    for (uint256 h = 0; h < hubCount && updatedSupport < remainingHeld; h++) {
-      bytes32 hubId = ctx.hubIds[h];
-      uint256 allocLen = hubAttestations[h].allocations.length;
-      for (uint256 j = 0; j < allocLen && updatedSupport < remainingHeld; j++) {
-        uint256 rem = ctx.remainingAlloc[h][j];
-        if (rem == 0) continue;
-        bytes32 voterId = hubAttestations[h].allocations[j].voterEntityId;
-        (bool colOk, uint256 colBal) = _collateralAt(depository, hubId, voterId, internalTokenId, ctx.snapshotTs);
-        if (!colOk) return (false, depositorySupport);
-        if (colBal == 0) continue;
-        (bool voterIsHub, uint256 hubIdx) = _containsSorted(ctx.hubIds, voterId);
-        uint256 cap = colBal;
-        uint256 pairIdx = 0;
-        if (voterIsHub) {
-          pairIdx = _hubPairIndex(h, hubIdx);
-          if (hubPairUsed[pairIdx] >= colBal) continue;
-          cap = colBal - hubPairUsed[pairIdx];
-        }
-        uint256 room = remainingHeld - updatedSupport;
-        uint256 credit = rem < cap ? rem : cap;
-        if (credit > room) credit = room;
-        if (voterIsHub) hubPairUsed[pairIdx] += credit;
-        ctx.remainingAlloc[h][j] = rem - credit;
-        updatedSupport += credit;
+    DepositoryVoteState memory dep,
+    CollateralAllocation[] calldata allocs
+  ) private view returns (bool ok) {
+    bytes32 hubId = ctx.hubIds[h];
+    for (uint256 j = 0; j < allocs.length && dep.support < dep.remainingHeld; j++) {
+      uint256 rem = ctx.remainingAlloc[h][j];
+      if (rem == 0) continue;
+      bytes32 voterId = allocs[j].voterEntityId;
+      (bool colOk, uint256 colBal) = _collateralAt(dep.depository, hubId, voterId, dep.internalTokenId, ctx.snapshotTs);
+      if (!colOk) return false;
+      if (colBal == 0) continue;
+      (bool voterIsHub, uint256 hubIdx) = _containsSorted(ctx.hubIds, voterId);
+      uint256 cap = colBal;
+      uint256 pairIdx = 0;
+      if (voterIsHub) {
+        pairIdx = _hubPairIndex(h, hubIdx);
+        if (dep.hubPairUsed[pairIdx] >= colBal) continue;
+        cap = colBal - dep.hubPairUsed[pairIdx];
       }
+      uint256 room = dep.remainingHeld - dep.support;
+      uint256 credit = rem < cap ? rem : cap;
+      if (credit > room) credit = room;
+      if (voterIsHub) dep.hubPairUsed[pairIdx] += credit;
+      ctx.remainingAlloc[h][j] = rem - credit;
+      dep.support += credit;
     }
-    return (true, updatedSupport);
+    return true;
+  }
+
+  /// @dev Credit attested Account collateral on `ctx.snapshotTs` with ordered-pair dedup
+  ///      across up to MAX_VOTE_HUBS=5 hubs (C(5,2)=10 pairs) capped at `dep.remainingHeld`.
+  function _creditDepositoryCollateral(
+    ControlVoteCtx memory ctx,
+    DepositoryVoteState memory dep,
+    HubVoteAttestation[] calldata hubAttestations
+  ) private view returns (bool ok) {
+    for (uint256 h = 0; h < ctx.hubIds.length && dep.support < dep.remainingHeld; h++) {
+      if (!_creditSingleHub(h, ctx, dep, hubAttestations[h].allocations)) return false;
+    }
+    return true;
   }
 
   function _validateShareholders(bytes32 targetEntityId, bytes32[] memory shareholders) private pure {
@@ -344,25 +355,24 @@ library EntityRegistryOps {
     (ownOk, ownDep) = _reserveAt(depository, ctx.targetEntityId, internalTokenId, ctx.snapshotTs);
     if (!ownOk) return (false, 0, 0);
     if (ownDep > heldAtSnapshot) ownDep = heldAtSnapshot;
-    uint256 remainingHeld = heldAtSnapshot - ownDep;
-    for (uint256 i = 0; i < ctx.shareholders.length && depositorySupport < remainingHeld; i++) {
+    uint256[10] memory hubPairUsed;
+    DepositoryVoteState memory dep = DepositoryVoteState({
+      depository: depository,
+      internalTokenId: internalTokenId,
+      remainingHeld: heldAtSnapshot - ownDep,
+      support: 0,
+      hubPairUsed: hubPairUsed
+    });
+    for (uint256 i = 0; i < ctx.shareholders.length && dep.support < dep.remainingHeld; i++) {
       (bool balOk, uint256 bal) = _reserveAt(depository, ctx.shareholders[i], internalTokenId, ctx.snapshotTs);
       if (!balOk) return (false, 0, 0);
-      uint256 room = remainingHeld - depositorySupport;
-      depositorySupport += bal < room ? bal : room;
+      uint256 room = dep.remainingHeld - dep.support;
+      dep.support += bal < room ? bal : room;
     }
-    if (ctx.hubIds.length > 0 && depositorySupport < remainingHeld) {
-      (ok, depositorySupport) = _creditDepositoryCollateral(
-        depository,
-        internalTokenId,
-        remainingHeld,
-        depositorySupport,
-        ctx,
-        hubAttestations
-      );
-      if (!ok) return (false, 0, 0);
+    if (ctx.hubIds.length > 0 && dep.support < dep.remainingHeld) {
+      if (!_creditDepositoryCollateral(ctx, dep, hubAttestations)) return (false, 0, 0);
     }
-    return (true, ownDep, depositorySupport);
+    return (true, ownDep, dep.support);
   }
 
   /// @dev Tally direct reserve support and attested Account collateral across all
