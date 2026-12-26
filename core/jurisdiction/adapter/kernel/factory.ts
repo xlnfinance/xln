@@ -267,7 +267,12 @@ const createNetworkAdapter = async (config: JAdapterConfig, privateKey: string |
         ? new NonceTrackingWallet(privateKey, provider)
         : new ethers.VoidSigner(ethers.ZeroAddress, provider);
 
-  return createRpcAdapter({ ...config, rpcUrl, ...(tronApiKey ? { tronApiKey } : {}) }, provider, signer);
+  try {
+    return await createRpcAdapter({ ...config, rpcUrl, ...(tronApiKey ? { tronApiKey } : {}) }, provider, signer);
+  } catch (error) {
+    provider.destroy();
+    throw error;
+  }
 };
 
 /** Build the external Jurisdiction adapter selected by immutable Runtime config. */

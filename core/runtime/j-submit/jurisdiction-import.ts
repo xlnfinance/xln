@@ -531,6 +531,28 @@ const rejectedImportCode = (error: unknown): string | null => {
  * run before every frame: a failure must never leave the loop. A typed
  * contradiction is not retried in this process; anything else backs off.
  */
+export const closePreparedJurisdictionAdapters = async (env: RuntimeReplica): Promise<void> => {
+  const preparedMap = env.infrastructure?.preparedJAdapters;
+  if (!preparedMap || preparedMap.size === 0) return;
+  const adapters = [...preparedMap.values()];
+  preparedMap.clear();
+  const settled = await Promise.allSettled(adapters.map(adapter => adapter.close()));
+  const errors = settled
+    .filter((result): result is PromiseRejectedResult => result.status === 'rejected')
+    .map(result => (result.reason instanceof Error ? result.reason : new Error(String(result.reason))));
+  if (errors.length === 1) throw errors[0];
+  if (errors.length > 1) throw new AggregateError(errors, 'PREPARED_JADAPTERS_CLOSE_FAILED');
+};
+
+const closeRejectedPreparedAdapter = async (env: RuntimeReplica, name: string): Promise<void> => {
+  const preparedMap = env.infrastructure?.preparedJAdapters;
+  const key = jurisdictionNameKey(name);
+  const prepared = preparedMap?.get(key);
+  if (!prepared) return;
+  preparedMap?.delete(key);
+  await prepared.close();
+};
+
 const recordImportFailure = (env: RuntimeReplica, intent: PendingJurisdictionImport, error: unknown, now: number): void => {
   const failures = ensureRuntimeInfrastructure(env).jurisdictionImportFailures ??= new Map();
   const count = (failures.get(intent.importId)?.failures ?? 0) + 1;
@@ -602,6 +624,9 @@ export const materializePendingJurisdictionImportResults = async (
     if (!intent || !outcome) continue;
     if (outcome.status === 'rejected') {
       recordImportFailure(env, intent, outcome.reason, now);
+      if (rejectedImportCode(outcome.reason)) {
+        await closeRejectedPreparedAdapter(env, intent.request.name);
+      }
       continue;
     }
     const { result, adapter } = outcome.value;
@@ -609,10 +634,10 @@ export const materializePendingJurisdictionImportResults = async (
     const preparedAdapters = ensureRuntimeInfrastructure(env).preparedJAdapters ??= new Map();
     const adapterKey = jurisdictionNameKey(result.name);
     const previousPrepared = preparedAdapters.get(adapterKey);
-    if (previousPrepared && previousPrepared !== adapter) {
-      await previousPrepared.close().catch(() => undefined);
-    }
     preparedAdapters.set(adapterKey, adapter);
+    if (previousPrepared && previousPrepared !== adapter) {
+      await previousPrepared.close();
+    }
     enqueue(markLocalJImportResultRuntimeTx({ type: 'completeImportJ', data: result }));
     jurisdictionImportLog.info('jurisdiction.ready', {
       name: result.name,

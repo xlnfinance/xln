@@ -137,18 +137,32 @@ export const reconcileRecoveryInfraEffects = async (
       importedEntityIds.add(tx.entityId.toLowerCase());
     }
   }
-  // Reuse verified adapters prepared during importJ (zero duplicate RPC
-  // handshakes) and reconcile independent Jurisdictions concurrently.
-  await Promise.all(
-    [...jurisdictionNames].map(async name => {
-      const entry = findJurisdictionByName(env, name);
-      if (!entry) {
-        throw new Error(`COMMITTED_JURISDICTION_REPLICA_MISSING:${name}`);
+  // Deduplicate by canonical replica name before concurrent reconciliation so
+  // two spellings of one Jurisdiction cannot race into LIVE_JADAPTER_CONFLICT.
+  const canonicalEntries = new Map<string, [string, JReplica]>();
+  for (const name of jurisdictionNames) {
+    const entry = findJurisdictionByName(env, name);
+    if (!entry) {
+      throw new Error(`COMMITTED_JURISDICTION_REPLICA_MISSING:${name}`);
+    }
+    const canonicalKey = entry[0].trim().toLowerCase();
+    if (!canonicalEntries.has(canonicalKey)) canonicalEntries.set(canonicalKey, entry);
+  }
+  const closeOrAggregate = async (target: { close(): Promise<void> }, primaryError?: unknown): Promise<void> => {
+    try {
+      await target.close();
+    } catch (closeError) {
+      if (primaryError !== undefined) {
+        throw new AggregateError([primaryError, closeError], 'RESTORE_PREPARED_JADAPTER_CLOSE_FAILED');
       }
-      const [canonicalName, jReplica] = entry;
+      throw closeError;
+    }
+    if (primaryError !== undefined) throw primaryError;
+  };
+  await Promise.all(
+    [...canonicalEntries.entries()].map(async ([preparedKey, [canonicalName, jReplica]]) => {
       let adapter = getLiveJAdapter(env, canonicalName) ?? null;
       const preparedMap = env.infrastructure?.preparedJAdapters;
-      const preparedKey = canonicalName.trim().toLowerCase();
       const prepared = preparedMap?.get(preparedKey);
       if (prepared) {
         preparedMap?.delete(preparedKey);
@@ -158,14 +172,15 @@ export const reconcileRecoveryInfraEffects = async (
             attachLiveJAdapter(env, canonicalName, prepared);
             adapter = prepared;
           } catch (error) {
-            await prepared.close().catch(() => undefined);
-            throw error;
+            await closeOrAggregate(prepared, error);
           }
         } else if (prepared !== adapter) {
-          await prepared.close().catch(() => undefined);
+          await closeOrAggregate(prepared);
         }
       }
-      if (!adapter) {
+      if (adapter) {
+        await assertJAdapterMatchesReplica(canonicalName, jReplica, adapter);
+      } else {
         adapter = await ensureLiveJAdapterForReplica(env, canonicalName, {
           allowBrowserVm: true,
           context: `postcommit:${canonicalName}`,

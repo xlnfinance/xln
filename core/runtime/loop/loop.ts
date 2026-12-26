@@ -1,4 +1,5 @@
 import { ensureRuntimeInfrastructure } from '../envelope/replica-envelope.ts';
+import { closePreparedJurisdictionAdapters } from '../j-submit/jurisdiction-import.ts';
 import type { RuntimeReplica, RuntimeInput } from '../types.ts';
 import {
   closeRuntimeWalDb,
@@ -101,6 +102,7 @@ const createRuntimeDbCloser = (
   delete env.accountAuthorityEntityStageProvider;
   delete env.accountAuthorityExecutionMode;
   const closed = await Promise.allSettled([
+    ...(!borrowedWal ? [closePreparedJurisdictionAdapters(env)] : []),
     closeStorageDb(env, 'current'),
     closeStorageDb(env, 'previous'),
     closeRuntimeWalDb(env),

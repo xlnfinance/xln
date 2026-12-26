@@ -89,11 +89,13 @@ const connectRpcContractStack = async (
   chainIo: ReturnType<typeof createRpcChainIo>,
 ): Promise<{ rpcChainId: number; stack: Awaited<ReturnType<typeof createRpcContractStack>> }> => {
   if (config.fromReplica) {
-    const [rpcChainId, stack] = await Promise.all([
+    const [chainIdResult, stackResult] = await Promise.allSettled([
       readAndAssertRpcChainId(provider, config.chainId),
       createRpcContractStack(config, provider, signer, chainIo),
     ]);
-    return { rpcChainId, stack };
+    if (chainIdResult.status === 'rejected') throw chainIdResult.reason;
+    if (stackResult.status === 'rejected') throw stackResult.reason;
+    return { rpcChainId: chainIdResult.value, stack: stackResult.value };
   }
   const rpcChainId = await readAndAssertRpcChainId(provider, config.chainId);
   const stack = await createRpcContractStack(config, provider, signer, chainIo);
