@@ -159,15 +159,31 @@ function signDispute(ctx: TourContext): Guidance {
 
 export function endDispute(ctx: TourContext): Guidance {
   const waiting = 'Waiting for the dispute to end';
-  if (ctx.dom.has('batch-broadcast') && ctx.dom.ready('batch-broadcast')) return { target: 'batch-broadcast', text: 'The end of the dispute is ready. Check it and sign yourself here.', waiting };
-  if (ctx.dom.has('dispute-finalize') && ctx.dom.ready('dispute-finalize')) return { target: 'dispute-finalize', text: 'The time is over. End the dispute yourself with this button.', waiting };
-  const account = disputed(ctx.wallet);
   const nowMs = Date.now();
   const anyExpired = ctx.wallet.accounts.some(acc => {
     if (acc.dispute === 'none' || acc.dispute === 'closed') return false;
     const timeout = Number(acc.doc.activeDispute?.disputeTimeout || 0);
-    return timeout > 0 && nowMs >= timeout * 1000;
+    return Number.isFinite(timeout) && timeout > 0 && nowMs >= timeout * 1000;
   });
+  if (ctx.dom.has('batch-broadcast') && ctx.dom.ready('batch-broadcast')) {
+    return {
+      target: 'batch-broadcast',
+      text: anyExpired
+        ? 'The end of the dispute is ready, and a dispute timeout is over. Check it, sign yourself here, and keep this wallet open until every dispute ends.'
+        : 'The end of the dispute is ready. Check it and sign yourself here.',
+      waiting,
+    };
+  }
+  if (ctx.dom.has('dispute-finalize') && ctx.dom.ready('dispute-finalize')) {
+    return {
+      target: 'dispute-finalize',
+      text: anyExpired
+        ? 'The time is over. End the dispute yourself with this button, and keep this wallet open until every dispute ends.'
+        : 'The time is over. End the dispute yourself with this button.',
+      waiting,
+    };
+  }
+  const account = disputed(ctx.wallet);
   const safeToClose = walletCanCloseSafely(ctx.wallet, nowMs);
   const wait = anyExpired
     ? 'The time to answer is over. Open Security to check whether you can end the dispute now, and keep this wallet open and online until it ends.'

@@ -94,13 +94,14 @@ export function formatDuration(seconds: number): string {
 export function walletCanCloseSafely(
 	wallet: {
 		entityId: string;
-		summaries: ReadonlyArray<{ entityId?: string | null; signerId?: string | null }>;
+		summaries: ReadonlyArray<{ entityId?: string | null | undefined; signerId?: string | null | undefined }>;
 		accounts: ReadonlyArray<Pick<AccountView, 'isLeft' | 'dispute' | 'doc'>>;
 		accountsPage?: { totalItems: number; nextCursor: string | null } | undefined;
-		frame?: { activeEntity?: { core?: { crossJurisdictionSwaps?: ReadonlyMap<string, { status: string }> } | null } | null } | null;
+		frame?: { activeEntity?: { core?: { crossJurisdictionSwaps?: ReadonlyMap<string, { status: string }> | undefined } | null | undefined } | null | undefined } | null | undefined;
 	},
 	nowMs: number,
 ): boolean {
+	if (!Number.isFinite(nowMs)) return false;
 	const self = wallet.entityId.toLowerCase();
 	if (!self) return false;
 	let ownEntityCount = 0;
@@ -122,6 +123,7 @@ export function walletCanCloseSafely(
 				active?.observedOnChain !== true
 				|| active.startedByLeft !== account.isLeft
 				|| active.finalizeQueued === true
+				|| !Number.isFinite(timeout)
 				|| timeout <= 0
 				|| nowMs >= timeout * 1000
 			) {

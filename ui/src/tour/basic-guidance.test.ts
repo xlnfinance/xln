@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { AccountView } from '../runtime/views';
+import { walletCanCloseSafely } from '../runtime/financial/sovereignty';
 import { wallet, owner } from '../testing/wallet';
 import { endDispute, readAccount } from './basic';
 import type { TourContext } from './step';
@@ -161,4 +162,27 @@ test('endDispute uses combined answerSeconds and allows closing only when safe',
   expect(endDispute(makeCtx([safeOwn, expiredOwn], '/sovereignty')).text).not.toContain('You can close the wallet');
   expect(endDispute(makeCtx([expiredOwn, safeOwn], '/sovereignty')).text).toContain('The time to answer is over');
   expect(endDispute(makeCtx([expiredOwn, safeOwn], '/sovereignty')).text).not.toContain('You can close the wallet');
+
+  // An own-started dispute whose end is already queued in the J-batch must not advise closing the wallet.
+  const queuedOwn = {
+    ...safeOwn,
+    doc: {
+      ...safeOwn.doc,
+      activeDispute: {
+        ...safeOwn.doc.activeDispute,
+        finalizeQueued: true,
+      },
+    },
+  } as unknown as AccountView;
+  expect(endDispute(makeCtx([queuedOwn], '/sovereignty')).text).not.toContain('You can close the wallet');
+  expect(endDispute(makeCtx([queuedOwn], '/sovereignty')).text).toContain('Keep this wallet open and online');
+
+  // Non-finite clock or timeout must fail closed.
+  const safeCtx = makeCtx([safeOwn], '/sovereignty');
+  expect(walletCanCloseSafely(safeCtx.wallet, Number.NaN)).toBe(false);
+  const infOwn = makeHubAccount({
+    id: 'h1', label: 'H1', outCollateral: 0n, dispute: 'active', startedByLeft: true,
+    disputeTimeout: Number.POSITIVE_INFINITY,
+  });
+  expect(walletCanCloseSafely(makeCtx([infOwn], '/sovereignty').wallet, Date.now())).toBe(false);
 });
