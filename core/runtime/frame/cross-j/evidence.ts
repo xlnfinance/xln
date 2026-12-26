@@ -98,7 +98,7 @@ export const summarizeAtomicCrossJAccountInput = (
       fromEntityId: tx.data.fromEntityId,
       toEntityId: tx.data.toEntityId,
       ackHeight: ack?.height ?? null,
-      ackFrameHash: ack?.frameHash ? ack.frameHash.toLowerCase() : null,
+      ackFrameHash: typeof ack?.frameHash === 'string' && ack.frameHash ? ack.frameHash.toLowerCase() : null,
       proposalHeight: proposal?.frame.height ?? null,
       crossPulls,
     }];

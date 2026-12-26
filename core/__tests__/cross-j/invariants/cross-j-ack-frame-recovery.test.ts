@@ -129,8 +129,8 @@ test('CROSSJ-002: restoreOutboundAckPairs skips ack_frame carrying an active cro
   expect(ackOnly.every(output => output.atomicCrossJurisdictionPair?.phase === 'ack')).toBe(true);
 });
 
-test('CROSSJ-002: verified ancestor ACK pair after restart strips atomic marker with zero incidents', async () => {
-  const { hub, user } = setup(0, 2n * AMOUNT, ['first', 'second']);
+test('CROSSJ-002: verified ancestor ACK pair at H-1 strips atomic marker; wrong hash or H-2 fails closed', async () => {
+  const { hub, user } = setup(0, 3n * AMOUNT, ['first', 'second', 'third']);
   const wire = createWire(hub.env, user.env);
   const lane = (from: typeof hub.env, to: typeof hub.env) => wire.lanes.find(l => l.from === from && l.to === to)!;
   await wire.run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs: [] }]);
@@ -145,21 +145,20 @@ test('CROSSJ-002: verified ancestor ACK pair after restart strips atomic marker 
   const firstAckEnvelope = dispatchPair(inbound);
   expect(firstAckEnvelope.atomicCrossJurisdictionPair?.phase).toBe('ack');
 
-  // Deliver the real ACK pair first, then advance BOTH Hub Accounts further by closing 'second'.
+  // Deliver the real ACK pair first, then advance BOTH Hub Accounts by one frame (closing 'second').
   await wire.run(hub.env, receive(inbound, firstAckEnvelope));
   await wire.run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs: [clear('second')] }]);
   while (await wire.deliver(lane(hub.env, hub.env)));
   await wire.run(user.env, receive(outbound, dispatchPair(outbound)));
   await wire.run(hub.env, receive(inbound, dispatchPair(inbound)));
 
-  // Re-deliver the original older signed ACK cohort (both legs now strictly ancestor: ackH < liveH).
+  // Re-deliver the original older signed ACK cohort (both legs now strictly immediate predecessor H-1).
   await wire.run(hub.env, receive(inbound, firstAckEnvelope));
   expect(incidentCount(hub, user)).toEqual([0, 0]);
   expect(committedPulls(hub, user)).toEqual([[], [], [], []]);
   expect(uncommitted(hub, user)).toEqual([]);
 
-  // Counterexample: tampering ack.frameHanko on an ancestor ACK must STILL fail closed at the atomic gate
-  // even after envelope admission.
+  // Counterexample 1: tampering ack.frameHanko on an H-1 ancestor ACK must fail closed.
   const tamperedInputs = receive(inbound, structuredClone(firstAckEnvelope));
   const leg0 = tamperedInputs[0]?.entityTxs?.[0];
   if (leg0?.type === 'accountInput' && leg0.data.kind === 'ack') {
@@ -170,16 +169,29 @@ test('CROSSJ-002: verified ancestor ACK pair after restart strips atomic marker 
   const selection = selectMatchedCrossJAccountInputPairs(hub.env, tamperedInputs);
   expect(selection.rejectedLegs.map(leg => leg.reason)).toEqual(['atomic-group-invalid', 'atomic-group-invalid']);
 
-  // Counterexample: wrong frameHash at immediate predecessor (currentHeight - 1) must fail closed.
+  // Counterexample 2: cryptographically VALID peer Hanko on the WRONG height (current frame's
+  // hash/signature claimed at H-1) must fail closed via authoritative prevFrameHash binding.
+  const hubAccount0 = hub.env.state.eReplicas.get(`${hub.source.id}:${hub.source.signer}`)!.state.accounts.get(user.source.id)!;
   const wrongPredInputs = receive(inbound, structuredClone(firstAckEnvelope));
   const predLeg = wrongPredInputs[0]?.entityTxs?.[0];
   if (predLeg?.type === 'accountInput' && predLeg.data.kind === 'ack') {
-    predLeg.data.ack.frameHash = '0x' + 'ab'.repeat(32);
+    predLeg.data.ack.frameHash = hubAccount0.currentFrame.stateHash;
+    predLeg.data.ack.frameHanko = hubAccount0.counterpartyFrameHanko!;
   } else {
     throw new Error('EXPECTED_ACK_LEG');
   }
   const wrongPredSelection = selectMatchedCrossJAccountInputPairs(hub.env, wrongPredInputs);
   expect(wrongPredSelection.rejectedLegs.map(leg => leg.reason)).toEqual(['atomic-group-invalid', 'atomic-group-invalid']);
+
+  // Counterexample 3 (R2 A4): advance one more frame (closing 'third') so firstAckEnvelope is now
+  // at H-2 where AccountReplica holds no authoritative hash. Must fail closed instead of trusting Hanko alone.
+  await wire.run(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs: [clear('third')] }]);
+  while (await wire.deliver(lane(hub.env, hub.env)));
+  await wire.run(user.env, receive(outbound, dispatchPair(outbound)));
+  await wire.run(hub.env, receive(inbound, dispatchPair(inbound)));
+  const hMinus2Inputs = receive(inbound, structuredClone(firstAckEnvelope));
+  const hMinus2Selection = selectMatchedCrossJAccountInputPairs(hub.env, hMinus2Inputs);
+  expect(hMinus2Selection.rejectedLegs.map(leg => leg.reason)).toEqual(['atomic-group-invalid', 'atomic-group-invalid']);
 });
 
 test('CROSSJ-002: restoreOutboundAckPairs skips duplicate ack_frame while a complete stamped ack pair is queued', async () => {

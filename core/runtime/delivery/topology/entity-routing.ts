@@ -1259,15 +1259,20 @@ const candidateLegCryptographicallyVerified = (
 
 // Security invariant (network transport replay, zero state mutation):
 // Inbound phase:'ack' cohorts may be replayed after restart when one or both
-// Hub Accounts have already committed newer frames (`0 < ack.height < currentHeight`).
+// Hub Accounts have already committed `currentHeight` (so the ACK is now at
+// `currentHeight - 1`, whose authoritative hash lives in `currentFrame.prevFrameHash`).
 // Stripping the atomic marker requires:
 // (1) exact `currentHeight === currentFrame.height` on this Account,
-// (2) cryptographic peer Hanko verification on `ack.frameHash` (never trust height alone),
-// (3) any bundled cross-J proposal on an `ack_frame` must already be committed
+// (2) authoritative hash binding: `ack.height === currentHeight` matches
+//     `currentFrame.stateHash`, or `ack.height === currentHeight - 1` matches
+//     `currentFrame.prevFrameHash`. Older heights (`<= currentHeight - 2`) have no
+//     authoritative hash on AccountReplica and MUST fail closed as `'uncommitted'`.
+// (3) cryptographic peer Hanko verification on `ack.frameHash`,
+// (4) any bundled cross-J proposal on an `ack_frame` must already be committed
 //     (never strip an uncommitted bundled cross-J proposal).
-// Counterexample: forged Hanko, missing partner leg, pending-uncommitted leg,
-// or an uncommitted bundled cross-J proposal stays in `atomicInvalidIndexes` and
-// raises `CROSS_J_ACCOUNT_PAIR_STRUCTURAL_MISMATCH`.
+// Counterexample: forged Hanko, mismatched hash at H-1, unprovable height <= H-2,
+// missing partner leg, pending-uncommitted leg, or an uncommitted bundled cross-J
+// proposal stays in `atomicInvalidIndexes` and raises `CROSS_J_ACCOUNT_PAIR_STRUCTURAL_MISMATCH`.
 const ackLegCommitmentStatus = (
   env: RuntimeReplica,
   input: RoutedEntityInput,
@@ -1286,7 +1291,11 @@ const ackLegCommitmentStatus = (
   if (!Number.isSafeInteger(account.currentHeight) || account.currentHeight !== account.currentFrame.height) {
     return 'uncommitted';
   }
-  if (!Number.isSafeInteger(ack.height) || ack.height <= 0 || ack.height > account.currentHeight) {
+  if (
+    !Number.isSafeInteger(ack.height)
+    || ack.height <= 0
+    || (ack.height !== account.currentHeight && ack.height !== account.currentHeight - 1)
+  ) {
     return 'uncommitted';
   }
   if (
@@ -1317,7 +1326,6 @@ const ackLegCommitmentStatus = (
     const proposal = accountInputProposal(accountInput);
     if (
       proposal
-      && accountInputOpeningRefusal(accountInput) === undefined
       && readCrossJFrameLegs(proposal.frame.accountTxs) !== null
       && proposalCommitmentStatus(env, input, accountInput) === 'uncommitted'
     ) {
