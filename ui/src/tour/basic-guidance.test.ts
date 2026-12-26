@@ -36,7 +36,8 @@ const makeHubAccount = (input: {
       activeDispute: input.dispute === 'active'
         ? {
             disputeTimeout: Math.floor(Date.now() / 1000) + 172_800,
-            isLeftInitiator: input.startedByLeft ?? true,
+            observedOnChain: true,
+            startedByLeft: input.startedByLeft ?? true,
           }
         : undefined,
     },
@@ -83,4 +84,18 @@ test('endDispute uses combined answerSeconds and allows closing only when safe',
   const safeOwn = makeHubAccount({ id: 'h1', label: 'H1', outCollateral: 0n, dispute: 'active', startedByLeft: true });
   expect(endDispute(makeCtx([safeOwn], '/sovereignty')).text).toContain('2 days to answer');
   expect(endDispute(makeCtx([safeOwn], '/sovereignty')).text).toContain('You can close the wallet now');
+
+  const unconfirmed = {
+    ...makeHubAccount({ id: 'h1', label: 'H1', outCollateral: 0n, dispute: 'sent', startedByLeft: true }),
+    doc: {
+      ...makeHubAccount({ id: 'h1', label: 'H1', outCollateral: 0n, dispute: 'sent', startedByLeft: true }).doc,
+      activeDispute: {
+        disputeTimeout: 0,
+        observedOnChain: false,
+        startedByLeft: true,
+      },
+    },
+  } as unknown as AccountView;
+  expect(endDispute(makeCtx([unconfirmed], '/sovereignty')).text).not.toContain('You can close the wallet');
+  expect(endDispute(makeCtx([unconfirmed], '/sovereignty')).text).toContain('Keep this wallet open and online');
 });

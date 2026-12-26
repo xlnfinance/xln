@@ -1,5 +1,4 @@
 import { MONEY_WORDS } from '../components/money-words';
-import { disputeView } from '../runtime/financial/manage';
 import { accountSafety, formatDuration } from '../runtime/financial/sovereignty';
 import { formatUsd } from '../runtime/format';
 import type { AccountView, WalletView } from '../runtime/views';
@@ -163,7 +162,8 @@ export function endDispute(ctx: TourContext): Guidance {
   if (ctx.dom.has('batch-broadcast') && ctx.dom.ready('batch-broadcast')) return { target: 'batch-broadcast', text: 'The end of the dispute is ready. Check it and sign yourself here.', waiting };
   if (ctx.dom.has('dispute-finalize') && ctx.dom.ready('dispute-finalize')) return { target: 'dispute-finalize', text: 'The time is over. End the dispute yourself with this button.', waiting };
   const account = disputed(ctx.wallet);
-  const startedByUs = account ? disputeView(account.doc, account.isLeft).startedByUs : false;
+  const active = account?.doc.activeDispute;
+  const startedByUs = Boolean(account && active?.observedOnChain === true && active.startedByLeft === account.isLeft);
   const hasOpenClauses = account ? (account.doc.state.pulls?.size ?? 0) + (account.doc.state.locks?.size ?? 0) > 0 : false;
   const wait = startedByUs && !hasOpenClauses
     ? `The hub has ${times(ctx).answer} to answer. You can close the wallet now and come back after that to end the dispute and collect your money.`
