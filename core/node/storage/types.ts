@@ -19,6 +19,7 @@ import type {
 
 export type RuntimeDbLike = {
   get: (key: Buffer) => Promise<Buffer | undefined>;
+  getMany?: (keys: Buffer[]) => Promise<Array<Buffer | undefined>>;
   put?: (key: Buffer, value: Buffer, options?: { sync?: boolean }) => Promise<void>;
   batch: () => {
     put: (key: Buffer, value: Buffer) => unknown;

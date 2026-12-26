@@ -12,7 +12,7 @@ import {
   boundedStorageRowsBytes,
   prepareBoundedStorageValueRows,
 } from './codec/bounded-value';
-import { readRequiredRaw, deleteKeyRange, iterateKeys, readRawOrNull, withReadProgress } from './database/level';
+import { readRequiredRaw, deleteKeyRange, iterateKeys, readRawMany, readRawOrNull, withReadProgress } from './database/level';
 import {
   computeStorageFrameHash,
   computeStoragePostStateHash,
@@ -514,14 +514,18 @@ const runStorageSnapshotLifecycle = async (
   if (snapshotDue || snapshotRequiredByBytes) {
     options.onPersistenceProgress?.('snapshot-start');
     const startedAt = options.getPerfMs();
-    await recoverStorageDbFromWal({
-      db,
-      walDb,
-      config,
-      ...(options.onPersistenceProgress
-        ? { onPersistenceProgress: options.onPersistenceProgress }
-        : {}),
-    });
+    // Live commits already settled WAL-vs-current on namespace open and hold the
+    // sole writer lock; createSnapshot copies strictly from authoritative walDb.
+    if (options.env.infrastructure?.storageWalRecovered !== true) {
+      await recoverStorageDbFromWal({
+        db,
+        walDb,
+        config,
+        ...(options.onPersistenceProgress
+          ? { onPersistenceProgress: options.onPersistenceProgress }
+          : {}),
+      });
+    }
     // The durable snapshot is copied from the authoritative WAL rows. The
     // current cache is disposable, and the check above is structural, so a
     // divergent cache under matching heads would otherwise be frozen here.
@@ -1359,21 +1363,27 @@ const buildStorageCommitBatches = async (
   const committedFrameBytes = frame.authoritativeBaseBytes;
   // Permanent checkpoint paths overwrite earlier values. Retention measures bytes
   // present after this batch; epochReplayBytes measures the whole checkpoint.
+  // On a fresh store with no prior materialized height, no old graph rows exist.
   let retainedFrameBytes = committedFrameBytes - frame.runtimeMachineGraphUnchangedBytes;
-  const readReplacedRow = async (key: Buffer): Promise<Buffer | null> => {
-    const previous = await readRawOrNull(prepared.walDb, key);
-    if (previous) retainedFrameBytes -= key.byteLength + previous.byteLength;
-    return previous;
-  };
-  for (const key of frame.runtimeMachineGraphDels) {
+  const graphKeys =
+    prepared.head.latestMaterializedHeight === 0
+      ? []
+      : [...frame.runtimeMachineGraphDels, ...frame.runtimeMachineGraphRows.map(row => row.key)];
+  const priorGraphValues = graphKeys.length > 0 ? await readRawMany(prepared.walDb, graphKeys) : [];
+  const delCount = frame.runtimeMachineGraphDels.length;
+  for (let i = 0; i < delCount; i += 1) {
+    const key = frame.runtimeMachineGraphDels[i]!;
+    const previous = priorGraphValues[i] ?? null;
     retainedFrameBytes -= key.byteLength;
-    await readReplacedRow(key);
+    if (previous) retainedFrameBytes -= key.byteLength + previous.byteLength;
     walBatch.del(key);
   }
   // A row that already holds these bytes in the same database is not written
   // again. The two byte counts still include it: they decide when to rotate.
-  for (const row of frame.runtimeMachineGraphRows) {
-    const previous = await readReplacedRow(row.key);
+  for (let i = 0; i < frame.runtimeMachineGraphRows.length; i += 1) {
+    const row = frame.runtimeMachineGraphRows[i]!;
+    const previous = priorGraphValues[delCount + i] ?? null;
+    if (previous) retainedFrameBytes -= row.key.byteLength + previous.byteLength;
     if (!previous || !buffersEqual(previous, row.value)) walBatch.put(row.key, row.value);
   }
   const nextHead: StorageHead = {

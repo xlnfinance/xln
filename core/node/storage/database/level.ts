@@ -51,6 +51,34 @@ export const readValidatedOrNull = async <T>(
 
 export { readRawOrNull };
 
+const READ_MANY_CHUNK_SIZE = 64;
+
+/**
+ * Batch-reads keys in one underlying transaction when `getMany` is supported
+ * (browser-level IndexedDB and classic-level LevelDB both implement it),
+ * falling back to bounded parallel `get` calls for minimal test/view wrappers.
+ */
+export const readRawMany = async (
+  db: Pick<RuntimeDbLike, 'get' | 'getMany'>,
+  keys: readonly Buffer[],
+): Promise<Array<Buffer | null>> => {
+  if (keys.length === 0) return [];
+  if (typeof db.getMany === 'function') {
+    const values = await db.getMany([...keys]);
+    return values.map(value => value ?? null);
+  }
+  const results: Array<Buffer | null> = new Array(keys.length);
+  for (let start = 0; start < keys.length; start += READ_MANY_CHUNK_SIZE) {
+    const end = Math.min(keys.length, start + READ_MANY_CHUNK_SIZE);
+    const slice = keys.slice(start, end);
+    const values = await Promise.all(slice.map(key => readRawOrNull(db, key)));
+    for (let offset = 0; offset < values.length; offset += 1) {
+      results[start + offset] = values[offset] ?? null;
+    }
+  }
+  return results;
+};
+
 /** A referenced/iterated row must exist; absence is corruption, not an empty value. */
 export const readRequiredRaw = async (db: Pick<RuntimeDbLike, 'get'>, key: Buffer): Promise<Buffer> => {
   const raw = await db.get(key);
@@ -88,6 +116,15 @@ export const withReadProgress = (db: RuntimeDbLike, onProgress: () => void): Run
       completed();
       return value;
     },
+    ...(typeof db.getMany === 'function'
+      ? {
+          getMany: async keys => {
+            const values = await db.getMany!(keys);
+            for (let i = 0; i < values.length; i += 1) completed();
+            return values;
+          },
+        }
+      : {}),
     batch: () => db.batch(),
     async *keys(range) {
       for await (const key of iterateKeys(db, range ?? {})) {
@@ -108,7 +145,12 @@ export const readPrefixRows = async (
 ): Promise<Array<Readonly<{ key: Buffer; value: Buffer }>>> => {
   const keys: Buffer[] = [];
   for await (const key of iterateKeys(db, { prefix })) keys.push(key);
-  return Promise.all(keys.map(async key => ({ key, value: await readRequiredRaw(db, key) })));
+  const values = await readRawMany(db, keys);
+  return keys.map((key, index) => {
+    const value = values[index];
+    if (!value) throw new Error(`STORAGE_REFERENCED_ROW_MISSING:${key.toString('hex')}`);
+    return { key, value };
+  });
 };
 
 export const countKeys = async (db: RuntimeDbLike, range: KeyRangeOptions): Promise<number> => {
@@ -118,16 +160,19 @@ export const countKeys = async (db: RuntimeDbLike, range: KeyRangeOptions): Prom
 };
 
 export const measurePrefixBytes = async (db: RuntimeDbLike, prefix: Buffer): Promise<NamespaceBytes> => {
+  const keys: Buffer[] = [];
+  for await (const key of iterateKeys(db, { prefix })) keys.push(key);
+  const values = await readRawMany(db, keys);
   let bytes = 0;
   let maxValueBytes = 0;
-  let count = 0;
-  for await (const key of iterateKeys(db, { prefix })) {
-    const value = await readRequiredRaw(db, key);
+  for (let i = 0; i < keys.length; i += 1) {
+    const key = keys[i]!;
+    const value = values[i];
+    if (!value) throw new Error(`STORAGE_REFERENCED_ROW_MISSING:${key.toString('hex')}`);
     bytes += key.byteLength + value.byteLength;
     if (value.byteLength > maxValueBytes) maxValueBytes = value.byteLength;
-    count += 1;
   }
-  return { count, bytes, maxValueBytes };
+  return { count: keys.length, bytes, maxValueBytes };
 };
 
 export const copyKeyRange = (
@@ -140,7 +185,7 @@ export const copyKeyRange = (
 ): Promise<{ bytes: number; count: number }> =>
   copyKeys(sourceDb, targetDb, iterateKeys(sourceDb, range), mapKey, onBatchCommitted, writeOptions);
 
-/** Copy exactly the given source keys in bounded target batches. */
+/** Copy exactly the given source keys in bounded target batches using batched reads. */
 export const copyKeys = async (
   sourceDb: RuntimeDbLike,
   targetDb: RuntimeDbLike,
@@ -151,26 +196,30 @@ export const copyKeys = async (
 ): Promise<{ bytes: number; count: number }> => {
   let bytes = 0;
   let count = 0;
-  let batch = targetDb.batch();
-  let batchCount = 0;
+  let pending: Array<{ sourceKey: Buffer; targetKey: Buffer }> = [];
 
   const flush = async (): Promise<void> => {
-    if (batchCount <= 0) return;
+    if (pending.length === 0) return;
+    const values = await readRawMany(sourceDb, pending.map(item => item.sourceKey));
+    const batch = targetDb.batch();
+    for (let i = 0; i < pending.length; i += 1) {
+      const item = pending[i]!;
+      const value = values[i];
+      if (!value) throw new Error(`STORAGE_REFERENCED_ROW_MISSING:${item.sourceKey.toString('hex')}`);
+      batch.put(item.targetKey, value);
+      bytes += item.targetKey.byteLength + value.byteLength;
+      count += 1;
+    }
+    pending = [];
     await writeBatch(batch, writeOptions);
     await onBatchCommitted?.();
-    batch = targetDb.batch();
-    batchCount = 0;
   };
 
   for await (const key of keys) {
     const targetKey = mapKey(key);
     if (!targetKey) continue;
-    const value = await readRequiredRaw(sourceDb, key);
-    batch.put(targetKey, value);
-    bytes += targetKey.byteLength + value.byteLength;
-    count += 1;
-    batchCount += 1;
-    if (batchCount >= STORAGE_BATCH_CHUNK_SIZE) await flush();
+    pending.push({ sourceKey: key, targetKey });
+    if (pending.length >= STORAGE_BATCH_CHUNK_SIZE) await flush();
   }
   await flush();
   return { bytes, count };
@@ -183,9 +232,12 @@ export const deleteKeys = async (
 ): Promise<number> => {
   let removedBytes = 0;
   for (let offset = 0; offset < keys.length; offset += STORAGE_BATCH_CHUNK_SIZE) {
+    const chunk = keys.slice(offset, offset + STORAGE_BATCH_CHUNK_SIZE);
+    const values = await readRawMany(db, chunk);
     const batch = db.batch();
-    for (const key of keys.slice(offset, offset + STORAGE_BATCH_CHUNK_SIZE)) {
-      const value = await readRawOrNull(db, key);
+    for (let i = 0; i < chunk.length; i += 1) {
+      const key = chunk[i]!;
+      const value = values[i];
       if (value) removedBytes += key.byteLength + value.byteLength;
       batch.del(key);
     }
