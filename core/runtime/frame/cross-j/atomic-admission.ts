@@ -256,12 +256,13 @@ export const admitAtomicCrossJAccountInputs = (
         .flatMap(inputIndex => {
           const rejectedInput = coalescedInputs[inputIndex];
           if (!rejectedInput) return [];
+          const summary = summarizeAtomicCrossJAccountInput(rejectedInput, inputIndex);
           return [{
             inputIndex,
             reason: reasonByInputIndex.get(inputIndex),
-            evidenceHash: keccak256(toUtf8Bytes(safeStringify(
-              summarizeAtomicCrossJAccountInput(rejectedInput, inputIndex),
-            ))),
+            phase: rejectedInput.atomicCrossJurisdictionPair?.phase ?? null,
+            accountInputs: summary.accountInputs,
+            evidenceHash: keccak256(toUtf8Bytes(safeStringify(summary))),
           }];
         }),
     });
