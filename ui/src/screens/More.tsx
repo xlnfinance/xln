@@ -26,7 +26,7 @@ export function More() {
       </div>
       <div className="card places">
         {row('/settings', 'settings', 'Settings')}
-        <TutorialButton className="row tutorial" />
+        <TutorialButton className="row tutorial" chevron />
       </div>
       <div className="card places">
         {row('/desk', 'desk', 'Trading desk')}

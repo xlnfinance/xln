@@ -819,7 +819,7 @@ export function Swap() {
 
           {mode === 'cross' && (
             <div className="card tight" style={{ display: 'grid', gap: 8 }}>
-              <div className="field-head" data-testid="cross-swap-safety">
+              <div className="field-head" data-testid="cross-swap-safety" style={{ gap: 8 }}>
                 <span className="note" style={{ margin: 0 }}>
                   Stay online until the swap ends. No watchtower can settle it for you
                 </span>
