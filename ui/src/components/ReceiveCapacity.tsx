@@ -63,7 +63,7 @@ function ReceiveCapacityIntent(props: Props) {
     creditBufferBps: buffer ? (1000 as const) : (0 as const),
     allowOpenAccount: false,
   };
-  const plan = xln && props.requiredAmount > 0n ? xln.planReceiveCapacity(input) : null;
+  const plan = xln && props.tokenId > 0 && props.requiredAmount > 0n ? xln.planReceiveCapacity(input) : null;
   useEffect(() => {
     if (pendingLimit !== null && plan && plan.currentPeerCreditLimit >= pendingLimit) setPendingLimit(null);
   }, [pendingLimit, plan?.currentPeerCreditLimit]);

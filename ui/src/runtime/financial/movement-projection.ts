@@ -120,11 +120,11 @@ const MONEY_TITLES: Record<string, string> = {
 	PaymentInDoubt: 'Payment in doubt',
 };
 
-/** A signature moves nothing yet, so only the close of an order across networks is called a swap. */
+/** A signature moves nothing yet, so only the close of an order across Jurisdictions is called a swap. */
 function swapTitle(event: RuntimeActivityEvent): string | null {
 	if (event.type === 'cross_swap') {
-		if (event.status === 'settled') return 'Swapped across networks';
-		return event.status === 'cancelled' ? 'Order across networks closed, nothing traded' : 'Order across networks signed';
+		if (event.status === 'settled') return 'Swapped across Jurisdictions';
+		return event.status === 'cancelled' ? 'Order across Jurisdictions closed, nothing traded' : 'Order across Jurisdictions signed';
 	}
 	if (event.status === 'closed') {
 		return `${cancelledByOwner(event.reason) ? 'Order cancelled' : 'Order closed by the hub'}${event.quoteAmount === undefined ? '' : ', nothing traded'}`;

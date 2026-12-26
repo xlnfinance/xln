@@ -96,7 +96,7 @@ const rowOf = (event: SyntheticEvent): number =>
  */
 export function Picker<Id extends string | number>({
   label, choices, value, values, onChange, onOpenChange, testId, optionTestId = testId && `${testId}-option`,
-  compact = false, wide = false, chip, face, className, disabled = false, placeholder = 'Choose', empty = 'Nothing to choose from yet.', hint, foot,
+  compact = false, wide = false, chip, face, className, disabled = false, placeholder = 'Choose', searchPlaceholder = 'Search by name or address', empty = 'Nothing to choose from yet.', hint, foot,
 }: {
   /** What is chosen, for a screen reader and for the title of the sheet on a phone. */
   label: string;
@@ -123,6 +123,7 @@ export function Picker<Id extends string | number>({
   className?: string;
   disabled?: boolean;
   placeholder?: string;
+  searchPlaceholder?: string | undefined;
   empty?: string;
   /** What the figures of the rows mean. It stands under the list. */
   hint?: string;
@@ -294,7 +295,7 @@ export function Picker<Id extends string | number>({
                 aria-controls={`${uid}-list`}
                 aria-activedescendant={rows[active] ? optionId(active) : undefined}
                 aria-label={`Search: ${label}`}
-                placeholder="Search by name or address"
+                placeholder={searchPlaceholder}
                 autoComplete="off"
                 autoCorrect="off"
                 spellCheck={false}

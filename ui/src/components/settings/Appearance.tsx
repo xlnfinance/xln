@@ -36,6 +36,7 @@ export function Appearance() {
           <Picker
             compact
             label="Language"
+            searchPlaceholder="Search languages"
             value={locale}
             onChange={code => void setLocale(code as Locale)}
             testId="settings-language"

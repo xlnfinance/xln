@@ -437,20 +437,20 @@ test('an order across networks is a swap only after its close, with the amounts 
   const signed = { txs: [{ type: 'prepareCrossJurisdictionSwap', data: { route } }] };
   // The same token id names two tokens here, so each leg says which network lists it.
   const networks = { network: 'stack:1', quoteNetwork: 'stack:2' };
-  expect(rowsOf(me, [signed])).toMatchObject([{ title: 'Order across networks signed', state: 'signed', ...networks }]);
+  expect(rowsOf(me, [signed])).toMatchObject([{ title: 'Order across Jurisdictions signed', state: 'signed', ...networks }]);
   const close = {
     counterpartyId: hubId, orderId: 'x1', sourceEntityId: me, sourceJurisdiction: 'stack:1', sourceTokenId: 1, sourceAmount: 40n,
     targetEntityId: bob, targetJurisdiction: 'stack:2', targetTokenId: 2, targetAmount: 20n,
   };
   expect(rowsOf(me, [signed, { logs: [['CrossSwapClosed', { ...close, entityId: me, leg: 'source' }]] }])).toMatchObject([{
-    title: 'Swapped across networks', tone: 'settled', amount: 40n, quoteAmount: 20n, ...networks,
+    title: 'Swapped across Jurisdictions', tone: 'settled', amount: 40n, quoteAmount: 20n, ...networks,
   }]);
   expect(rowsOf(bob, [signed, { logs: [['CrossSwapClosed', { ...close, entityId: bob, leg: 'target' }]] }])).toMatchObject([{
-    title: 'Swapped across networks', tone: 'settled', tokenId: 2, amount: 20n, quoteAmount: null, network: 'stack:2',
+    title: 'Swapped across Jurisdictions', tone: 'settled', tokenId: 2, amount: 20n, quoteAmount: null, network: 'stack:2',
   }]);
   const nothing = { ...close, entityId: me, leg: 'source', sourceAmount: 0n, targetAmount: 0n };
   expect(rowsOf(me, [signed, { logs: [['CrossSwapClosed', nothing]] }])).toMatchObject([{
-    title: 'Order across networks closed, nothing traded', tone: 'neutral', state: 'closed', amount: 100n, quoteAmount: 50n, ...networks,
+    title: 'Order across Jurisdictions closed, nothing traded', tone: 'neutral', state: 'closed', amount: 100n, quoteAmount: 50n, ...networks,
   }]);
   // Money that left without anything in return is no order that closed without a trade.
   expect(rowsOf(me, [signed, { logs: [['CrossSwapClosed', { ...nothing, sourceAmount: 40n }]] }])).toMatchObject([{ amount: 40n, quoteAmount: 0n }]);
