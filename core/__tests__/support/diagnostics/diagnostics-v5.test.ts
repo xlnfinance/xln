@@ -186,10 +186,22 @@ describe('SPEC-DEBUG-BENCH-V5 acceptance suite', () => {
     stopDiagnosticsJournalCleanly();
   });
 
-  test('all perf sections report valid bounded stats and throwing sink does not disrupt logger', () => {
-    for (const s of PERF_SECTIONS) recordPerfUs(s, 123);
+  test('all 9 required perf sections report valid bounded stats and throwing sink does not disrupt logger', () => {
+    const expectedSections = [
+      'ingress',
+      'decode',
+      'accountStep',
+      'books',
+      'entityStep',
+      'walFsync',
+      'p2pSend',
+      'jWatch',
+      'jSubmit',
+    ] as const;
+    expect([...PERF_SECTIONS]).toEqual([...expectedSections]);
+    for (const s of expectedSections) recordPerfUs(s, 123);
     const report = readPerfReport();
-    expect(report.sections.map(s => s.section)).toEqual([...PERF_SECTIONS]);
+    expect(report.sections.map(s => s.section)).toEqual([...expectedSections]);
     for (const s of report.sections) {
       expect(s.count).toBe(1);
       expect(s.maxUs).toBe(123);

@@ -1337,7 +1337,6 @@ test('formatRejectedCrossJAccountInputs flattens ACK/proposal heights and live h
     state: {
       eReplicas: new Map([
         [`${entityId}:0xsigner`, {
-          entityId,
           state: {
             accounts: new Map([
               [counterpartyId, { currentFrame: { height: 14 }, pendingFrame: { height: 15 } }],
@@ -1346,20 +1345,19 @@ test('formatRejectedCrossJAccountInputs flattens ACK/proposal heights and live h
         }],
       ]),
     },
-  } as unknown as RuntimeReplica;
-  const formatted = formatRejectedCrossJAccountInputs(
-    env,
-    { entityId, signerId: '0xsigner' } as unknown as RoutedEntityInput,
-    [{
-      kind: 'ack',
-      fromEntityId: counterpartyId,
-      toEntityId: entityId,
-      ackHeight: 12,
-      proposalHeight: null,
-      crossPulls: [{ leg: 'source', orderId: 'o1', routeHash: `0x${'a'.repeat(64)}` }],
-    }],
-  );
-  expect(formatted).toEqual([
-    'ack from=0x222222..2222 to=0x111111..1111 ackH=12 propH=- liveH=14 pendH=15 pulls=1',
+  };
+  const entry = {
+    kind: 'ack' as const,
+    fromEntityId: counterpartyId,
+    toEntityId: entityId,
+    ackHeight: 12,
+    proposalHeight: null,
+    crossPulls: [{ leg: 'source' as const, orderId: 'o1', routeHash: `0x${'a'.repeat(64)}` }],
+  };
+  expect(formatRejectedCrossJAccountInputs(env, { entityId, signerId: '0xsigner' }, [entry])).toEqual([
+    'ack from=0x222222..2222 to=0x111111..1111 ackH=12 propH=- liveH=14 pendH=15 pulls=1[source:o1]',
+  ]);
+  expect(formatRejectedCrossJAccountInputs(env, { entityId, signerId: '0xother' }, [entry])).toEqual([
+    'ack from=0x222222..2222 to=0x111111..1111 ackH=12 propH=- replica=missing pulls=1[source:o1]',
   ]);
 });

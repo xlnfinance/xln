@@ -33,6 +33,8 @@ const elapsedMs = getPerfMs() - t0;
 console.log(safeStringify({
   ok: true,
   decodeMs: Number(elapsedMs.toFixed(3)),
+  capsuleReplayable: capsule.replayable,
+  walRef: capsule.walRef ?? null,
   summary,
   preStateBytes: Buffer.byteLength(capsule.preStateJson, 'utf8'),
   txsBytes: Buffer.byteLength(capsule.txsJson, 'utf8'),

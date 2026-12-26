@@ -4,8 +4,10 @@
  * Invariants (Opus 5.6 + Astra 6.3 High approved guardrails):
  * - Observe-only: never alters consensus state, hashes, WAL, or masks original errors.
  * - Strict dual-artifact separation:
- *   1. `AccountReproCapsule` — exact local capsule (mode 0600, allowlist fields only,
- *      NEVER stores runtimeSeed, private keys, entityEncPrivKey, auth tokens, or RPC URLs).
+ *   1. `AccountReproCapsule` — local capsule (mode 0600, strips `watchSeed`, secrets,
+ *      private keys, auth tokens, RPC URLs, and binary views; marks `replayable: false`
+ *      whenever any redaction or lossy conversion occurs, with `walRef` as the recovery
+ *      pointer for full-state replay).
  *   2. `RedactedDiagnosticSummary` — safe shareable summary explicitly tagged `replayable: false`.
  * - Hard caps: <= 2 MiB encoded bytes and <= 32 entries per process, plus per-(peer, code) rate limit.
  * - Zero live Patricia references retained in the ring buffer.
@@ -88,9 +90,12 @@ type RingEntry = Readonly<{
 
 type ScrubState = { redacted: boolean };
 
-const EXTRA_SENSITIVE_KEY = /rpcurl|entityencprivkey|masterkey|paymentsecret|fullsecret|runtimeseed|watchseed|xlnra1/i;
+const normalizeCapsuleKey = (key: string): string => key.toLowerCase().replace(/[^a-z0-9]/g, '');
+const EXTRA_SENSITIVE_KEY = /rpcurl|entityencprivkey|masterkey|paymentsecret|fullsecret|runtimeseed|watchseed|xlnra1|signingkey/;
 const isCapsuleSensitiveKey = (key: string): boolean =>
-  isTelemetrySensitiveKey(key) || EXTRA_SENSITIVE_KEY.test(key);
+  isTelemetrySensitiveKey(key) || EXTRA_SENSITIVE_KEY.test(normalizeCapsuleKey(key));
+const getCapsuleArrayChildKey = (key: string): string =>
+  normalizeCapsuleKey(key) === 'route' ? 'entityid' : getTelemetryArrayChildKey(key);
 
 const isIterableValue = (value: unknown): value is Iterable<unknown> =>
   typeof value === 'object' && value !== null && Symbol.iterator in value;
@@ -140,14 +145,21 @@ const parseWalRef = (raw: unknown): FlightRecorderWalRef => {
 const scrubValue = (value: unknown, key: string, seen: Set<object>, state: ScrubState): unknown => {
   if (typeof value === 'string') return scrubStringValue(value, key, state);
   if (value === null || typeof value !== 'object') return value;
-  if (seen.has(value)) return '[circular]';
+  if (seen.has(value)) {
+    state.redacted = true;
+    return '[circular]';
+  }
   seen.add(value);
   try {
     if (Array.isArray(value)) {
-      const childKey = getTelemetryArrayChildKey(key);
+      const childKey = getCapsuleArrayChildKey(key);
       return value.map(item => scrubValue(item, childKey, seen, state));
     }
-    if (value instanceof Uint8Array) {
+    if (
+      ArrayBuffer.isView(value) ||
+      value instanceof ArrayBuffer ||
+      (typeof SharedArrayBuffer !== 'undefined' && value instanceof SharedArrayBuffer)
+    ) {
       state.redacted = true;
       return { __redactedBytes: value.byteLength };
     }
@@ -162,6 +174,10 @@ const scrubValue = (value: unknown, key: string, seen: Set<object>, state: Scrub
       if (isIterableValue(entries)) {
         return { __mapEntries: stripMapEntryPairs(entries, seen, state) };
       }
+    }
+    const proto: unknown = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) {
+      state.redacted = true;
     }
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value)) {
@@ -341,28 +357,26 @@ export class AccountFlightRecorder {
       const rateKey = `${input.peerId}:${input.errorCode}`;
       const prevAt = this.#lastSeenByKey.get(rateKey);
       if (prevAt !== undefined && nowMs - prevAt < this.rateLimitMs) return null;
-      this.#pruneRateLimitTable(nowMs);
-      this.#lastSeenByKey.set(rateKey, nowMs);
 
-      this.#seq += 1;
+      // Validate walRef and enforce size caps before mutating sequence or rate-limit state.
+      const parsedWalRef = input.walRef !== undefined ? parseWalRef(input.walRef) : undefined;
       const scrubState: ScrubState = { redacted: false };
-      let walRef: FlightRecorderWalRef | undefined;
-      if (input.walRef !== undefined) {
-        const parsed = parseWalRef(input.walRef);
-        walRef = {
-          walHeight: parsed.walHeight,
-          entityId: scrubStringValue(parsed.entityId, 'entityId', scrubState),
-        };
-      }
+      const walRef: FlightRecorderWalRef | undefined = parsedWalRef
+        ? {
+            walHeight: parsedWalRef.walHeight,
+            entityId: scrubStringValue(parsedWalRef.entityId, 'entityId', scrubState),
+          }
+        : undefined;
       const preStateJson = safeEncode(input.preState, scrubState);
       const txsJson = safeEncode(input.txs, scrubState);
       const contextVerdictsJson = safeEncode(input.contextVerdicts, scrubState);
+      const nextSeq = this.#seq + 1;
       const capsule: AccountReproCapsule = {
         version: FLIGHT_RECORDER_CAPSULE_VERSION,
         kind: 'account_local_capsule',
-        // Honest replayability: any scrubbed secret/binary prevents exact standalone replay.
+        // Honest replayability: any scrubbed secret/binary/lossy conversion prevents exact standalone replay.
         replayable: !scrubState.redacted,
-        sequence: this.#seq,
+        sequence: nextSeq,
         recordedAtMs: nowMs,
         schemaVersion: input.schemaVersion,
         engine: input.engine,
@@ -380,6 +394,10 @@ export class AccountFlightRecorder {
       const encoded = safeStringify(capsule);
       const bytes = Buffer.byteLength(encoded, 'utf8');
       if (bytes > this.maxBytes) return null;
+
+      this.#pruneRateLimitTable(nowMs);
+      this.#lastSeenByKey.set(rateKey, nowMs);
+      this.#seq = nextSeq;
 
       while (this.#entries.length >= this.maxEntries || this.#totalBytes + bytes > this.maxBytes) {
         const dropped = this.#entries.shift();

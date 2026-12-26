@@ -41,7 +41,6 @@ const PLURAL_PARENT_KEY: Record<string, string> = {
   entityids: 'entityid',
   accountids: 'accountid',
   tokenids: 'tokenid',
-  route: 'entityid',
 };
 const normalizeKey = (key: string): string => key.toLowerCase().replace(/[^a-z0-9]/g, '');
 const isSafeKey = (key: string): boolean => {

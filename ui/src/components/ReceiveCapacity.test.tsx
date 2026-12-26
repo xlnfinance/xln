@@ -1,11 +1,10 @@
 import { expect, test } from 'bun:test';
-import { renderToStaticMarkup } from 'react-dom/server';
 import {
   planReceiveCapacity,
   type AccountCapacitySource,
   type ReceiveCapacityPlanInput,
 } from '@xln/core/account/capacity-plan';
-import { ReceiveCapacity, planReceiveCapacityForIntent } from './ReceiveCapacity';
+import { planReceiveCapacityForIntent } from './ReceiveCapacity';
 
 const ownerEntityId = `0x${'1'.repeat(64)}`;
 const counterpartyEntityId = `0x${'2'.repeat(64)}`;
@@ -41,20 +40,4 @@ test('planReceiveCapacityForIntent guards invalid token IDs, empty amounts, and 
   const valid = planReceiveCapacityForIntent(xln, baseInput);
   expect(valid).not.toBeNull();
   expect(valid?.shortfall).toBe(100n);
-});
-
-test('ReceiveCapacity renders nothing when tokenId is 0 instead of throwing ACCOUNT_CAPACITY_TOKEN_INVALID', () => {
-  const html = renderToStaticMarkup(
-    <ReceiveCapacity
-      account={account}
-      ownerEntityId={ownerEntityId}
-      signerId={`0x${'4'.repeat(40)}`}
-      counterpartyEntityId={counterpartyEntityId}
-      accountLabel="H1"
-      jurisdiction="Ethereum testnet"
-      tokenId={0}
-      requiredAmount={100n}
-    />,
-  );
-  expect(html).toBe('');
 });

@@ -135,6 +135,85 @@ test('flight recorder strips forbidden secrets, preserves DAG/Map, bounds rate-l
     walRef: { walHeight: -1, entityId: '0xaa' },
     nowMs: 1_700,
   })).toBeNull();
+  // Invalid walRef must not consume the rate-limit slot or sequence number.
+  const afterBadWalRef = recorder.capture({
+    schemaVersion: 12,
+    engine: 'ts',
+    errorCode: 'BAD_WAL_REF',
+    errorMessage: 'valid retry',
+    accountKey: 'k-bad-wal',
+    peerId: 'p-bad-wal',
+    preState: { ok: true },
+    txs: [],
+    contextVerdicts: {},
+    expectedPreRoot: '0x1',
+    nowMs: 1_700,
+  });
+  expect(afterBadWalRef).not.toBeNull();
+  expect(afterBadWalRef?.replayable).toBe(true);
+
+  const normalizedKeys = recorder.capture({
+    schemaVersion: 12,
+    engine: 'ts',
+    errorCode: 'NORMALIZED_SECRETS',
+    errorMessage: 'normalized keys',
+    accountKey: 'k-norm',
+    peerId: 'p-norm',
+    preState: {
+      rpc_url: 'https://secret-rpc.example/key123',
+      master_key: 'canary-master-key',
+      hubSigningKey: 'canary-hub-signing-key',
+      signingKeyHex: 'canary-signing-key-hex',
+    },
+    txs: [],
+    contextVerdicts: {},
+    expectedPreRoot: '0x1',
+    nowMs: 1_800,
+  });
+  expect(normalizedKeys?.replayable).toBe(false);
+  for (const leaked of ['key123', 'canary-master-key', 'canary-hub-signing-key', 'canary-signing-key-hex']) {
+    expect(normalizedKeys?.preStateJson).not.toContain(leaked);
+  }
+
+  const cyc: Record<string, unknown> = { ok: true };
+  cyc['self'] = cyc;
+  const cyclicCapsule = recorder.capture({
+    schemaVersion: 12,
+    engine: 'ts',
+    errorCode: 'CYCLIC_STATE',
+    errorMessage: 'cyclic',
+    accountKey: 'k-cyc',
+    peerId: 'p-cyc',
+    preState: cyc,
+    txs: [],
+    contextVerdicts: {},
+    expectedPreRoot: '0x1',
+    nowMs: 1_900,
+  });
+  expect(cyclicCapsule?.replayable).toBe(false);
+  expect(cyclicCapsule?.preStateJson).toContain('[circular]');
+
+  const binaryAndNonPlain = recorder.capture({
+    schemaVersion: 12,
+    engine: 'ts',
+    errorCode: 'BINARY_VIEWS',
+    errorMessage: 'binary views',
+    accountKey: 'k-bin',
+    peerId: 'p-bin',
+    preState: {
+      words: new Uint32Array([0xdeadbeef, 0xcafebabe]),
+      buf: new ArrayBuffer(16),
+      view: new DataView(new ArrayBuffer(8)),
+      when: new Date('2026-01-01T00:00:00Z'),
+    },
+    txs: [],
+    contextVerdicts: {},
+    expectedPreRoot: '0x1',
+    nowMs: 1_950,
+  });
+  expect(binaryAndNonPlain?.replayable).toBe(false);
+  expect(binaryAndNonPlain?.preStateJson).not.toContain('3735928559');
+  expect(binaryAndNonPlain?.preStateJson).toContain('__redactedBytes');
 
   // Rate limit suppresses duplicate (peerId, errorCode) inside window.
   expect(recorder.capture({

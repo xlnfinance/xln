@@ -205,19 +205,39 @@ const keepAtomicPairsAdjacent = (
 const shortHex = (value: string): string =>
   value.length > 14 ? `${value.slice(0, 8)}..${value.slice(-4)}` : value;
 
+type CrossJDiagEnvView = Readonly<{
+  state: Readonly<{
+    eReplicas: ReadonlyMap<string, Readonly<{
+      state: Readonly<{
+        accounts: ReadonlyMap<string, Readonly<{
+          currentFrame?: Readonly<{ height: number }>;
+          pendingFrame?: Readonly<{ height: number }>;
+        }>>;
+      }>;
+    }>>;
+  }>;
+}>;
+
 /** Flatten rejected accountInput details to single-line strings so console depth limits never hide them. */
 export const formatRejectedCrossJAccountInputs = (
-  env: RuntimeReplica,
-  rejectedInput: RoutedEntityInput,
+  env: CrossJDiagEnvView,
+  rejectedInput: Pick<RoutedEntityInput, 'entityId' | 'signerId'>,
   accountInputs: ReturnType<typeof summarizeAtomicCrossJAccountInput>['accountInputs'],
 ): string[] => {
-  const replica = env.state.eReplicas.get(`${rejectedInput.entityId.toLowerCase()}:${rejectedInput.signerId.toLowerCase()}`)
-    ?? [...env.state.eReplicas.values()].find(item => item.entityId.toLowerCase() === rejectedInput.entityId.toLowerCase());
+  const replica = env.state.eReplicas.get(`${rejectedInput.entityId.toLowerCase()}:${rejectedInput.signerId.toLowerCase()}`);
   return accountInputs.slice(0, MAX_CROSS_J_LOG_SAMPLES).map(entry => {
-    const account = replica?.state.accounts.get(entry.fromEntityId.toLowerCase());
-    const liveCurrent = account?.currentFrame?.height ?? null;
-    const livePending = account?.pendingFrame?.height ?? null;
-    return `${entry.kind} from=${shortHex(entry.fromEntityId)} to=${shortHex(entry.toEntityId)} ackH=${entry.ackHeight ?? '-'} propH=${entry.proposalHeight ?? '-'} liveH=${liveCurrent ?? '-'} pendH=${livePending ?? '-'} pulls=${entry.crossPulls.length}`;
+    const pulls = entry.crossPulls.length === 0
+      ? 'pulls=0'
+      : `pulls=${entry.crossPulls.length}[${entry.crossPulls.slice(0, 2).map(pull => `${pull.leg}:${shortHex(pull.orderId)}`).join(',')}]`;
+    const heights = replica
+      ? (() => {
+          const account = replica.state.accounts.get(entry.fromEntityId.toLowerCase());
+          const liveCurrent = account?.currentFrame?.height ?? null;
+          const livePending = account?.pendingFrame?.height ?? null;
+          return `liveH=${liveCurrent ?? '-'} pendH=${livePending ?? '-'}`;
+        })()
+      : 'replica=missing';
+    return `${entry.kind} from=${shortHex(entry.fromEntityId)} to=${shortHex(entry.toEntityId)} ackH=${entry.ackHeight ?? '-'} propH=${entry.proposalHeight ?? '-'} ${heights} ${pulls}`;
   });
 };
 
