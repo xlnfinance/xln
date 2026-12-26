@@ -17,6 +17,7 @@ import {
 import { buildStorageRuntimeMachineSnapshot } from '../../../node/storage/wal/snapshot';
 import { replaceRestoredStorageBase } from '../../../node/storage/database/restore-import';
 import { resolveStorageRuntimeConfig } from '../../../node/storage/database/config';
+import { STORAGE_SCHEMA_VERSION } from '../../../node/storage/keys';
 import type { RuntimeDbLike } from '../../../node/storage/types';
 
 const open = async (dir: string): Promise<Level<Buffer, Buffer>> => {
@@ -80,6 +81,7 @@ test('clearRuntimeMachineGraphCache invalidates lastWrittenFrame on in-place WAL
     docs: [],
     replicaMetas: [],
     headConfig: {
+      schemaVersion: STORAGE_SCHEMA_VERSION,
       snapshotPeriodFrames: cfg.snapshotPeriodFrames,
       retainSnapshots: cfg.retainSnapshots,
       epochMaxBytes: cfg.epochMaxBytes,
