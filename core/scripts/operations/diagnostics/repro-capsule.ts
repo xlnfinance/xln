@@ -9,6 +9,7 @@ import {
   buildRedactedDiagnosticSummary,
   decodeAccountReproCapsule,
 } from '../../../support/diagnostics/flight-recorder';
+import { safeStringify } from '../../../protocol/serialization';
 import { getPerfMs } from '../../../support/time';
 
 const targetPath = process.argv[2];
@@ -29,10 +30,10 @@ const capsule = decodeAccountReproCapsule(raw);
 const summary = buildRedactedDiagnosticSummary(capsule);
 const elapsedMs = getPerfMs() - t0;
 
-console.log(JSON.stringify({
+console.log(safeStringify({
   ok: true,
   decodeMs: Number(elapsedMs.toFixed(3)),
   summary,
   preStateBytes: Buffer.byteLength(capsule.preStateJson, 'utf8'),
   txsBytes: Buffer.byteLength(capsule.txsJson, 'utf8'),
-}, null, 2));
+}, 2));

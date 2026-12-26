@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { safeStringify } from '../../protocol/serialization';
 import {
   AccountFlightRecorder,
   buildRedactedDiagnosticSummary,
@@ -34,7 +35,7 @@ test('flight recorder strips forbidden secrets, enforces caps/rate limit, and wr
     nowMs: 1_000,
   });
   expect(first).not.toBeNull();
-  const serialized = JSON.stringify(first);
+  const serialized = safeStringify(first);
   for (const secret of Object.values(CANARIES)) {
     expect(serialized.includes(secret)).toBe(false);
   }
