@@ -367,13 +367,14 @@ library HankoVerifier {
   function _assertHankoCalldataBounds(bytes calldata hankoData) private pure {
     uint256 totalLen = hankoData.length;
     if (totalLen < 0xa0) revert InvalidHankoClaimShape();
-    uint256 base = hankoData.offset;
+    uint256 base;
     uint256 tupleOff;
     uint256 placeholdersOff;
     uint256 packedOff;
     uint256 claimsOff;
     uint256 memberSigsOff;
     assembly ("memory-safe") {
+      base := hankoData.offset
       tupleOff := calldataload(base)
     }
     if (tupleOff != 0x20) revert InvalidHankoClaimShape();
