@@ -58,6 +58,7 @@ function OpenPalette({ onClose }: { onClose: () => void }) {
 			{ id: 'swap', title: 'Swap', hint: 'exchange currencies', icon: 'swap', run: go('/swap') },
 			{ id: 'move', title: 'Move', hint: 'External on-chain ↔ Reserve ↔ Account', icon: 'arrow', run: go('/move') },
 			{ id: 'inspector', title: 'Inspector', hint: 'network graph, database, replicas', icon: 'activity', run: go('/inspector'), keywords: 'pro db indexeddb wal leveldb debug' },
+			{ id: 'copilot', title: 'AI Treasury Copilot', hint: '⌘J side chat · ⌘⇧J full page', icon: 'bolt', run: go('/copilot'), keywords: 'ai assistant chat copilot treasury guide' },
 			{ id: 'home', title: 'Home', icon: 'home', run: go('/') },
 			{ id: 'desk', title: 'Desk', hint: 'all accounts in one table', icon: 'accounts', run: go('/desk') },
 			{ id: 'activity', title: 'Activity', icon: 'activity', run: go('/activity') },

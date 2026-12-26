@@ -56,7 +56,8 @@
     "inspector": "Инспектор",
     "clauseLab": "Лаборатория условий",
     "connectDevices": "Подключить устройства",
-    "viewGovernance": "Управление"
+    "viewGovernance": "Управление",
+    "copilot": "AI Copilot"
   },
   "gate": {
     "titleOpen": "Открыть кошелёк",

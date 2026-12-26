@@ -56,7 +56,8 @@
     "inspector": "Inspector",
     "clauseLab": "Laboratorio de cláusulas",
     "connectDevices": "Conectar dispositivos",
-    "viewGovernance": "Ver gobernanza"
+    "viewGovernance": "Ver gobernanza",
+    "copilot": "AI Copilot"
   },
   "gate": {
     "titleOpen": "Abre tu billetera",

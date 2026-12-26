@@ -1,0 +1,280 @@
+import { create } from 'zustand';
+
+export type CopilotMode = 'closed' | 'docked' | 'full';
+
+export type CopilotProviderKind = 'xln-default' | 'openai-compatible' | 'anthropic-compatible';
+
+export type CopilotProviderConfig =
+  | Readonly<{ kind: 'xln-default' }>
+  | Readonly<{ kind: 'openai-compatible'; baseUrl: string; defaultModel: string }>
+  | Readonly<{ kind: 'anthropic-compatible'; baseUrl: string; defaultModel: string }>;
+
+export type CopilotSpotlight = Readonly<{
+  route?: string;
+  target: string;
+  label: string;
+  note?: string;
+}>;
+
+export type CopilotWalkthroughStep = Readonly<{
+  route: string;
+  target: string;
+  instruction: string;
+}>;
+
+export type CopilotWalkthroughState = Readonly<{
+  title: string;
+  steps: readonly CopilotWalkthroughStep[];
+  index: number;
+}>;
+
+export type CopilotMessage = Readonly<{
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  createdAt: number;
+  contextJson?: string;
+  error?: string;
+}>;
+
+export type CopilotThread = Readonly<{
+  id: string;
+  title: string;
+  updatedAt: number;
+  messages: readonly CopilotMessage[];
+}>;
+
+const MODE_KEY = 'xln-ui-copilot-mode';
+const WIDTH_KEY = 'xln-ui-copilot-width';
+const THREADS_KEY = 'xln-ui-copilot-threads';
+const PROVIDER_KEY = 'xln-ui-copilot-provider';
+const API_KEY_SESSION_PREFIX = 'xln-ui-copilot-key:';
+
+export const DEFAULT_DOCK_WIDTH = 380;
+export const MIN_DOCK_WIDTH = 300;
+export const MAX_DOCK_WIDTH = 560;
+
+export const clampDockWidth = (width: number): number =>
+  Math.min(MAX_DOCK_WIDTH, Math.max(MIN_DOCK_WIDTH, Math.round(width)));
+
+const readJson = <T>(key: string, fallback: T): T => {
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const raw = window.localStorage.getItem(key);
+    return raw ? JSON.parse(raw) as T : fallback;
+  } catch {
+    return fallback;
+  }
+};
+
+const writeStorage = (key: string, value: string): void => {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Ignore storage quota or private-mode restrictions.
+  }
+};
+
+const readMode = (): CopilotMode => {
+  if (typeof window === 'undefined') return 'closed';
+  try {
+    const raw = window.localStorage.getItem(MODE_KEY);
+    return raw === 'docked' || raw === 'full' ? raw : 'closed';
+  } catch {
+    return 'closed';
+  }
+};
+
+const readWidth = (): number => {
+  if (typeof window === 'undefined') return DEFAULT_DOCK_WIDTH;
+  try {
+    const raw = Number(window.localStorage.getItem(WIDTH_KEY));
+    return Number.isFinite(raw) ? clampDockWidth(raw) : DEFAULT_DOCK_WIDTH;
+  } catch {
+    return DEFAULT_DOCK_WIDTH;
+  }
+};
+
+const newId = (prefix: string): string =>
+  `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+
+const makeThread = (title = 'New conversation'): CopilotThread => ({
+  id: newId('thread'),
+  title,
+  updatedAt: Date.now(),
+  messages: [],
+});
+
+const initialThreads = (): CopilotThread[] => {
+  const saved = readJson<CopilotThread[]>(THREADS_KEY, []);
+  return Array.isArray(saved) && saved.length > 0 ? saved.slice(0, 30) : [makeThread()];
+};
+
+const persistThreads = (threads: readonly CopilotThread[]): void => {
+  writeStorage(THREADS_KEY, JSON.stringify(threads.slice(0, 30)));
+};
+
+export const getCopilotApiKey = (kind: CopilotProviderKind): string => {
+  if (typeof window === 'undefined' || kind === 'xln-default') return '';
+  try {
+    return window.sessionStorage.getItem(API_KEY_SESSION_PREFIX + kind) ?? '';
+  } catch {
+    return '';
+  }
+};
+
+export const setCopilotApiKey = (kind: CopilotProviderKind, key: string): void => {
+  if (typeof window === 'undefined' || kind === 'xln-default') return;
+  try {
+    if (key.trim()) window.sessionStorage.setItem(API_KEY_SESSION_PREFIX + kind, key.trim());
+    else window.sessionStorage.removeItem(API_KEY_SESSION_PREFIX + kind);
+  } catch {
+    // Ignore storage errors.
+  }
+};
+
+export type CopilotStore = {
+  mode: CopilotMode;
+  dockWidth: number;
+  returnTo: string;
+  shareContext: boolean;
+  provider: CopilotProviderConfig;
+  model: string;
+  threads: readonly CopilotThread[];
+  activeThreadId: string;
+  streaming: boolean;
+  activeSpotlight: CopilotSpotlight | null;
+  activeWalkthrough: CopilotWalkthroughState | null;
+
+  setMode: (mode: CopilotMode) => void;
+  setDockWidth: (width: number) => void;
+  setReturnTo: (path: string) => void;
+  setShareContext: (share: boolean) => void;
+  setProvider: (provider: CopilotProviderConfig) => void;
+  setModel: (model: string) => void;
+  setStreaming: (streaming: boolean) => void;
+  setSpotlight: (spotlight: CopilotSpotlight | null) => void;
+  startWalkthrough: (title: string, steps: readonly CopilotWalkthroughStep[]) => void;
+  stepWalkthrough: (delta: number) => void;
+  clearWalkthrough: () => void;
+
+  createThread: () => string;
+  selectThread: (id: string) => void;
+  deleteThread: (id: string) => void;
+  appendMessage: (threadId: string, message: Omit<CopilotMessage, 'id' | 'createdAt'>) => string;
+  updateMessage: (threadId: string, messageId: string, patch: Partial<Pick<CopilotMessage, 'content' | 'error'>>) => void;
+};
+
+const bootThreads = initialThreads();
+
+export const useCopilotStore = create<CopilotStore>((set, get) => ({
+  mode: readMode(),
+  dockWidth: readWidth(),
+  returnTo: '/',
+  shareContext: true,
+  provider: readJson<CopilotProviderConfig>(PROVIDER_KEY, { kind: 'xln-default' }),
+  model: '',
+  threads: bootThreads,
+  activeThreadId: bootThreads[0]!.id,
+  streaming: false,
+  activeSpotlight: null,
+  activeWalkthrough: null,
+
+  setMode: mode => {
+    writeStorage(MODE_KEY, mode);
+    set({ mode });
+  },
+  setDockWidth: width => {
+    const dockWidth = clampDockWidth(width);
+    writeStorage(WIDTH_KEY, String(dockWidth));
+    set({ dockWidth });
+  },
+  setReturnTo: returnTo => {
+    if (returnTo && !returnTo.startsWith('/copilot')) set({ returnTo });
+  },
+  setShareContext: shareContext => set({ shareContext }),
+  setProvider: provider => {
+    writeStorage(PROVIDER_KEY, JSON.stringify(provider));
+    set({ provider, model: provider.kind === 'xln-default' ? '' : provider.defaultModel });
+  },
+  setModel: model => set({ model }),
+  setStreaming: streaming => set({ streaming }),
+  setSpotlight: activeSpotlight => set({ activeSpotlight }),
+  startWalkthrough: (title, steps) => {
+    const first = steps[0];
+    if (!first) return;
+    set({
+      activeWalkthrough: { title, steps, index: 0 },
+      activeSpotlight: { route: first.route, target: first.target, label: `${title} (1/${steps.length})`, note: first.instruction },
+    });
+  },
+  stepWalkthrough: delta => {
+    const current = get().activeWalkthrough;
+    if (!current) return;
+    const nextIndex = current.index + delta;
+    if (nextIndex < 0 || nextIndex >= current.steps.length) {
+      set({ activeWalkthrough: null, activeSpotlight: null });
+      return;
+    }
+    const step = current.steps[nextIndex]!;
+    set({
+      activeWalkthrough: { ...current, index: nextIndex },
+      activeSpotlight: {
+        route: step.route,
+        target: step.target,
+        label: `${current.title} (${nextIndex + 1}/${current.steps.length})`,
+        note: step.instruction,
+      },
+    });
+  },
+  clearWalkthrough: () => set({ activeWalkthrough: null, activeSpotlight: null }),
+
+  createThread: () => {
+    const thread = makeThread();
+    const threads = [thread, ...get().threads].slice(0, 30);
+    persistThreads(threads);
+    set({ threads, activeThreadId: thread.id });
+    return thread.id;
+  },
+  selectThread: activeThreadId => set({ activeThreadId }),
+  deleteThread: id => {
+    const remaining = get().threads.filter(thread => thread.id !== id);
+    const threads = remaining.length > 0 ? remaining : [makeThread()];
+    persistThreads(threads);
+    set(state => ({
+      threads,
+      activeThreadId: state.activeThreadId === id ? threads[0]!.id : state.activeThreadId,
+    }));
+  },
+  appendMessage: (threadId, draft) => {
+    const message: CopilotMessage = {
+      id: newId('msg'),
+      createdAt: Date.now(),
+      ...draft,
+    };
+    const threads = get().threads.map(thread => {
+      if (thread.id !== threadId) return thread;
+      const title = thread.messages.length === 0 && draft.role === 'user'
+        ? draft.content.trim().slice(0, 48) || 'Conversation'
+        : thread.title;
+      return { ...thread, title, updatedAt: message.createdAt, messages: [...thread.messages, message] };
+    });
+    persistThreads(threads);
+    set({ threads });
+    return message.id;
+  },
+  updateMessage: (threadId, messageId, patch) => {
+    const threads = get().threads.map(thread =>
+      thread.id !== threadId
+        ? thread
+        : {
+            ...thread,
+            updatedAt: Date.now(),
+            messages: thread.messages.map(msg => (msg.id === messageId ? { ...msg, ...patch } : msg)),
+          },
+    );
+    persistThreads(threads);
+    set({ threads });
+  },
+}));

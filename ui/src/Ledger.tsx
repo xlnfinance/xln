@@ -21,8 +21,26 @@ export function LedgerEntrance({ children }: { children: ReactNode }) {
   </main>;
 }
 
-export function LedgerLayout({ children, navigation, wallet, network, foot }: Record<'children' | 'navigation' | 'wallet' | 'network' | 'foot', ReactNode>) {
-  return <div className="ledger-wallet ledger-live">
+import type { CSSProperties } from 'react';
+
+export function LedgerLayout({
+  children,
+  navigation,
+  wallet,
+  network,
+  foot,
+  aside,
+  copilotDocked,
+  copilotWidth,
+}: Record<'children' | 'navigation' | 'wallet' | 'network' | 'foot', ReactNode> & {
+  aside?: ReactNode;
+  copilotDocked?: boolean;
+  copilotWidth?: number;
+}) {
+  const style = copilotDocked && copilotWidth
+    ? ({ '--copilot-w': `${copilotWidth}px` } as CSSProperties)
+    : undefined;
+  return <div className="ledger-wallet ledger-live" data-copilot={copilotDocked ? 'docked' : undefined} style={style}>
     <a className="skip-link" href="#wallet-content">Skip to wallet</a>
     <header className="ledger-mast">
       <Link className="ledger-brand" to="/" aria-label="xln"><Logo size={28} /><span>xln</span></Link>
@@ -34,6 +52,7 @@ export function LedgerLayout({ children, navigation, wallet, network, foot }: Re
     <main id="wallet-content" tabIndex={-1} className="ledger-content">
       {children}
     </main>
+    {aside}
   </div>;
 }
 

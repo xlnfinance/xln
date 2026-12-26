@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useState } from 'react';
-import { Link, useLocation, useNavigationType } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { useApp } from '../runtime/store';
 import type { ReactNode } from 'react';
 import { ErrorText } from './ErrorText';
@@ -27,6 +27,9 @@ import { Loading } from './Loading';
 import { useBatchMark } from './PendingBatch';
 import type { TranslationKey } from '../i18n';
 import { useI18n } from '../i18n/useI18n';
+import { CopilotDock } from '../copilot/CopilotDock';
+import { SpotlightLayer } from '../copilot/SpotlightLayer';
+import { useCopilotStore } from '../copilot/store';
 
 type Place = { to: string; labelKey: TranslationKey; icon: IconName; match: (pathname: string) => boolean };
 
@@ -40,20 +43,52 @@ const SECURITY = place('/sovereignty', 'nav.security', 'shield');
 
 /** The bar of a phone holds five places. More names every other one. */
 const TABS: Place[] = [HOME, ACCOUNTS, ACTIVITY, SECURITY,
-  place('/more', 'nav.more', 'more', '/batch', '/assets', '/lend', '/ownership', '/settings', '/desk', '/inspector', '/manage/clauses')];
+  place('/more', 'nav.more', 'more', '/batch', '/assets', '/lend', '/ownership', '/settings', '/desk', '/inspector', '/manage/clauses', '/copilot')];
 
 /** A wide screen has room to name every section. */
 const COLUMN: Place[][] = [
   [HOME, ACCOUNTS, ACTIVITY, place('/batch', 'nav.jBatch', 'batch')],
   [place('/assets', 'nav.assets', 'wallet'), place('/lend', 'nav.lending', 'bank'), place('/ownership', 'nav.companies', 'company')],
   [SECURITY, place('/settings', 'nav.settings', 'settings')],
-  [place('/desk', 'nav.tradingDesk', 'desk'), place('/inspector', 'nav.inspector', 'graph'), place('/manage/clauses', 'nav.clauseLab', 'lab')],
+  [place('/desk', 'nav.tradingDesk', 'desk'), place('/inspector', 'nav.inspector', 'graph'), place('/manage/clauses', 'nav.clauseLab', 'lab'), place('/copilot', 'nav.copilot', 'bolt')],
 ];
 
 export function Shell({ children }: { children: ReactNode }) {
   const { t } = useI18n();
-  const { pathname, hash } = useLocation();
+  const navigate = useNavigate();
+  const { pathname, search, hash } = useLocation();
   const navigation = useNavigationType();
+  const copilotMode = useCopilotStore(s => s.mode);
+  const copilotWidth = useCopilotStore(s => s.dockWidth);
+  const hasSpotlight = useCopilotStore(s => s.activeSpotlight !== null);
+  const copilotDocked = copilotMode === 'docked' && pathname !== '/copilot';
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'j') return;
+      event.preventDefault();
+      const store = useCopilotStore.getState();
+      if (event.shiftKey) {
+        if (pathname === '/copilot') {
+          store.setMode('docked');
+          navigate(store.returnTo || '/');
+        } else {
+          store.setReturnTo(`${pathname}${search}${hash}`);
+          store.setMode('full');
+          navigate('/copilot');
+        }
+        return;
+      }
+      if (pathname === '/copilot') {
+        store.setMode('docked');
+        navigate(store.returnTo || '/');
+      } else {
+        store.setMode(store.mode === 'docked' ? 'closed' : 'docked');
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [pathname, search, hash, navigate]);
   useLayoutEffect(() => {
     // Preserve browser history restoration and links to a section such as #faucets.
     if (navigation !== 'POP' && !hash) window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
@@ -162,13 +197,21 @@ export function Shell({ children }: { children: ReactNode }) {
   return (
     <div className="app ledger-app">
       <Palette />
-      <LedgerLayout wallet={
-        <EntitySwitcher name={wallet.name} status={<span className="note">{moneyKind(network?.chainId)}</span>} />
-      } network={<NetworkMenu wallet={wallet} />} foot={<TutorialButton className="place" />} navigation={
-        <nav className="ledger-primary" aria-label={t('nav.primary')}>
-          {COLUMN.map(group => <div key={group[0]?.to}>{group.map(item => entry(item, 'place', 18))}</div>)}
-        </nav>
-      }>
+      <LedgerLayout
+        wallet={
+          <EntitySwitcher name={wallet.name} status={<span className="note">{moneyKind(network?.chainId)}</span>} />
+        }
+        network={<NetworkMenu wallet={wallet} />}
+        foot={<TutorialButton className="place" />}
+        navigation={
+          <nav className="ledger-primary" aria-label={t('nav.primary')}>
+            {COLUMN.map(group => <div key={group[0]?.to}>{group.map(item => entry(item, 'place', 18))}</div>)}
+          </nav>
+        }
+        copilotDocked={copilotDocked}
+        copilotWidth={copilotWidth}
+        aside={copilotDocked ? <CopilotDock /> : null}
+      >
         {content}
       </LedgerLayout>
 
@@ -179,6 +222,7 @@ export function Shell({ children }: { children: ReactNode }) {
         {TABS.map(item => entry(item, 'tabbar-item', 20))}
       </nav>
 
+      {hasSpotlight ? <SpotlightLayer /> : null}
       <Guide />
       <Toasts />
     </div>

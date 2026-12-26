@@ -56,7 +56,8 @@
     "inspector": "Inspecteur",
     "clauseLab": "Labo de clauses",
     "connectDevices": "Connecter des appareils",
-    "viewGovernance": "Voir la gouvernance"
+    "viewGovernance": "Voir la gouvernance",
+    "copilot": "AI Copilot"
   },
   "gate": {
     "titleOpen": "Ouvrir votre portefeuille",

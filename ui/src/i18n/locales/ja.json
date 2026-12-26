@@ -56,7 +56,8 @@
     "inspector": "インスペクター",
     "clauseLab": "条項ラボ",
     "connectDevices": "端末を接続",
-    "viewGovernance": "ガバナンス"
+    "viewGovernance": "ガバナンス",
+    "copilot": "AI Copilot"
   },
   "gate": {
     "titleOpen": "ウォレットを開く",

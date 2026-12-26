@@ -56,7 +56,8 @@
     "inspector": "检查器",
     "clauseLab": "条款实验室",
     "connectDevices": "连接设备",
-    "viewGovernance": "查看治理"
+    "viewGovernance": "查看治理",
+    "copilot": "AI 助手"
   },
   "gate": {
     "titleOpen": "打开钱包",

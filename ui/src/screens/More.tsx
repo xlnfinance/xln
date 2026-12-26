@@ -32,6 +32,7 @@ export function More() {
         {row('/desk', 'desk', 'Trading desk')}
         {row('/inspector', 'graph', 'Inspector')}
         {row('/manage/clauses', 'lab', 'Clause lab')}
+        {row('/copilot', 'bolt', 'AI Copilot')}
       </div>
     </div>
   );

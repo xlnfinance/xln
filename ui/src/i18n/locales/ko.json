@@ -56,7 +56,8 @@
     "inspector": "인스펙터",
     "clauseLab": "조항 연구소",
     "connectDevices": "기기 연결",
-    "viewGovernance": "거버넌스 보기"
+    "viewGovernance": "거버넌스 보기",
+    "copilot": "AI 코파일럿"
   },
   "gate": {
     "titleOpen": "지갑 열기",

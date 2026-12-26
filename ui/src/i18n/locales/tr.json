@@ -56,7 +56,8 @@
     "inspector": "Denetçi",
     "clauseLab": "Madde laboratuvarı",
     "connectDevices": "Cihaz bağla",
-    "viewGovernance": "Yönetişimi görüntüle"
+    "viewGovernance": "Yönetişimi görüntüle",
+    "copilot": "AI Copilot"
   },
   "gate": {
     "titleOpen": "Cüzdanını aç",

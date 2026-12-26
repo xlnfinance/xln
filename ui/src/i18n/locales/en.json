@@ -56,7 +56,8 @@
     "inspector": "Inspector",
     "clauseLab": "Clause lab",
     "connectDevices": "Connect devices",
-    "viewGovernance": "View governance"
+    "viewGovernance": "View governance",
+    "copilot": "AI Copilot"
   },
   "gate": {
     "titleOpen": "Open your wallet",
