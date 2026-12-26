@@ -159,9 +159,9 @@ const stripStoredThread = (thread: CopilotThread): CopilotThread => ({
 
 /**
  * Sanitizes stored threads loaded from localStorage:
- * - Drops plaintext `contextJson` from legacy messages.
- * - Marks any legacy turn that carried `contextJson` AND its immediately following assistant reply as `live: true`
- *   so docs-only history never sends pre-upgrade wallet answers.
+ * - Drops plaintext `contextJson` from previously stored messages.
+ * - Marks any turn that carried `contextJson` AND its immediately following assistant reply as `live: true`
+ *   so docs-only history never sends earlier wallet answers.
  */
 export const sanitizeStoredThreads = (raw: unknown): { threads: CopilotThread[]; migrated: boolean } => {
   if (!Array.isArray(raw)) return { threads: [makeThread()], migrated: false };
@@ -175,10 +175,10 @@ export const sanitizeStoredThreads = (raw: unknown): { threads: CopilotThread[];
     const messages: CopilotMessage[] = [];
     let markNextAssistantLive = false;
     for (const rawMsg of rawThread.messages) {
-      const hadLegacyContext = isRecord(rawMsg) && 'contextJson' in rawMsg;
-      if (hadLegacyContext) migrated = true;
-      const isLive = rawMsg.live === true || hadLegacyContext || (markNextAssistantLive && rawMsg.role === 'assistant');
-      markNextAssistantLive = hadLegacyContext && rawMsg.role === 'user';
+      const hadContextPayload = isRecord(rawMsg) && 'contextJson' in rawMsg;
+      if (hadContextPayload) migrated = true;
+      const isLive = rawMsg.live === true || hadContextPayload || (markNextAssistantLive && rawMsg.role === 'assistant');
+      markNextAssistantLive = hadContextPayload && rawMsg.role === 'user';
       messages.push({
         id: rawMsg.id,
         role: rawMsg.role,

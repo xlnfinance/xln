@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test';
 import { buildCopilotHistory, sanitizeStoredThreads } from './store';
 
-test('sanitizeStoredThreads migrates legacy contextJson turns and replies to live: true and strips contextJson', () => {
-  const legacyRaw = [
+test('sanitizeStoredThreads strips contextJson turns and marks them and their replies live: true', () => {
+  const storedRaw = [
     {
       id: 't1',
       title: 'Old chat',
@@ -16,7 +16,7 @@ test('sanitizeStoredThreads migrates legacy contextJson turns and replies to liv
     },
   ];
 
-  const { threads, migrated } = sanitizeStoredThreads(legacyRaw);
+  const { threads, migrated } = sanitizeStoredThreads(storedRaw);
   expect(migrated).toBe(true);
   expect(threads).toHaveLength(1);
   const first = threads[0];
