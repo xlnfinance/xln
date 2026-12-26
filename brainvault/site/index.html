@@ -50,20 +50,20 @@
       </div>
       <div class="installer" aria-label="Download" data-i18n-label="download">
         <div class="install-tabs" role="tablist" aria-label="Download" data-i18n-label="download">
-          <button type="button" role="tab" aria-selected="true" aria-controls="install-bunx" data-install-tab="bunx">bunx</button>
-          <button type="button" role="tab" aria-selected="false" aria-controls="install-npm" tabindex="-1" data-install-tab="npm">npm</button>
-          <button type="button" role="tab" aria-selected="false" aria-controls="install-tarball" tabindex="-1" data-install-tab="tarball" data-i18n="download">Download</button>
+          <button type="button" role="tab" id="tab-bunx" aria-selected="true" aria-controls="install-bunx" data-install-tab="bunx">bunx</button>
+          <button type="button" role="tab" id="tab-npm" aria-selected="false" aria-controls="install-npm" tabindex="-1" data-install-tab="npm">npm</button>
+          <button type="button" role="tab" id="tab-tarball" aria-selected="false" aria-controls="install-tarball" tabindex="-1" data-install-tab="tarball" data-i18n="download">Download</button>
         </div>
-        <div class="install-panel" id="install-bunx" role="tabpanel" data-install-panel="bunx">
+        <div class="install-panel" id="install-bunx" role="tabpanel" aria-labelledby="tab-bunx" data-install-panel="bunx">
           <div class="install-command"><pre id="command-bunx">bunx brainvault</pre><button type="button" data-copy-target="#command-bunx" data-i18n="copy">Copy</button></div>
           <small><span data-i18n="requires">Requires Bun.</span> <a href="https://bun.sh">bun.sh ↗</a></small>
         </div>
-        <div class="install-panel" id="install-npm" role="tabpanel" data-install-panel="npm" hidden>
+        <div class="install-panel" id="install-npm" role="tabpanel" aria-labelledby="tab-npm" data-install-panel="npm" hidden>
           <div class="install-command"><pre id="command-npm">npm install -g brainvault &amp;&amp;
 brainvault</pre><button type="button" data-copy-target="#command-npm" data-i18n="copy">Copy</button></div>
           <small data-i18n="requires">Requires Bun.</small>
         </div>
-        <div class="install-panel" id="install-tarball" role="tabpanel" data-install-panel="tarball" hidden>
+        <div class="install-panel" id="install-tarball" role="tabpanel" aria-labelledby="tab-tarball" data-install-panel="tarball" hidden>
           <div class="install-command"><pre id="command-tarball">npm pack brainvault</pre><button type="button" data-copy-target="#command-tarball" data-i18n="copy">Copy</button></div>
           <small><a href="#audit" data-i18n="auditFirst">Audit first ↓</a></small>
         </div>

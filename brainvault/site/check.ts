@@ -85,6 +85,9 @@ async function liveGates(localHtml: string): Promise<void> {
   gate(response.headers.get('x-content-type-options') === 'nosniff', 'live nosniff header is missing');
   gate(response.headers.get('x-frame-options') === 'DENY', 'live anti-framing header is missing');
   gate(response.headers.get('referrer-policy') === 'no-referrer', 'live referrer policy drifted');
+  gate(response.headers.get('cross-origin-opener-policy') === 'same-origin', 'live COOP header drifted');
+  gate(response.headers.get('cross-origin-resource-policy') === 'same-origin', 'live CORP header drifted');
+  gate(response.headers.get('permissions-policy')?.includes('camera=()'), 'live Permissions-Policy header drifted');
   gate(response.headers.get('content-security-policy')?.includes("connect-src 'none'"), 'live CSP drifted');
 
   const liveHtml = await response.text();

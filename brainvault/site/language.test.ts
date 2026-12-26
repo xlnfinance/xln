@@ -14,6 +14,7 @@ describe('public language selection', () => {
       expect(dictionary.auditText).toContain('--ignore-scripts');
     }
     for (const [, key] of html.matchAll(/data-i18n="([^"]+)"/g)) expect(keys).toContain(key);
+    for (const [, key] of html.matchAll(/data-i18n-label="([^"]+)"/g)) expect(keys).toContain(key);
   });
   test('explicit choice wins; unsupported preferences fall through to supported browser language', () => {
     expect(resolveLanguage('ru', ['de-DE'])).toBe('ru');
