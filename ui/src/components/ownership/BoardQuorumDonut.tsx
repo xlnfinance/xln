@@ -71,8 +71,9 @@ export function BoardQuorumDonut({
   const segments = directors.map((seat, idx) => {
     const w = weights[idx] ?? 0n;
     const shareDeg = total > 0n ? (Number(w) / Number(total)) * 360 : 0;
+    const effectiveGap = shareDeg > gapDeg ? gapDeg : shareDeg * 0.25;
     const roundCap = shareDeg > 2 * seatTrim;
-    const edge = roundCap ? seatTrim : gapDeg / 2;
+    const edge = roundCap ? seatTrim : effectiveGap / 2;
     const start = cursor + edge;
     const end = cursor + shareDeg - edge;
     cursor += shareDeg;
@@ -83,7 +84,7 @@ export function BoardQuorumDonut({
       pct: total > 0n ? Math.round((Number(w) / Number(total)) * 100) : 0,
       color: SEAT_COLORS[idx % SEAT_COLORS.length] ?? SEAT_COLORS[0],
       roundCap,
-      d: shareDeg > gapDeg ? arcPath(cx, cy, ringR, start, end) : '',
+      d: shareDeg > 0 ? arcPath(cx, cy, ringR, start, end) : '',
     };
   });
 

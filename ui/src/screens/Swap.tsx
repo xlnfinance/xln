@@ -233,7 +233,7 @@ export function Swap() {
     summaries: wallet.summaries,
     baseDecimals: bookMetadata.base.decimals,
     relayUrl: bookRelayUrl,
-    ...(crossMarket ? { crossMarket } : { mergeHubs: true }),
+    ...(crossMarket ? { crossMarket } : {}),
   });
   const pickPrice = (priceTicks: bigint): void => {
     if (assetsReady && (mode === 'same' || crossMarket)) setLimitText(amountInputText(priceTicks, PRICE_DECIMALS));
@@ -586,11 +586,11 @@ export function Swap() {
     (sourceTokens.error ||
       receiveTokens.error ||
       (!sourceTokens.ready || !receiveTokens.ready
-        ? 'Loading the currencies of the network'
+        ? 'Loading the currencies of the Jurisdiction'
         : onlyToken
           ? `${wallet.jurisdiction || 'This Jurisdiction'} lists only ${onlyToken.symbol}, so a swap inside it is impossible.${otherEntities.length > 0 ? '' : ' Open an account on another Jurisdiction to swap across Jurisdictions.'}`
           : !assetsReady
-            ? 'Choose a currency on each network'
+            ? 'Choose a currency on each Jurisdiction'
             : null)) ??
     (mode === 'cross'
       ? signerError ||
@@ -1124,7 +1124,7 @@ export function Swap() {
           {crossOrders.length + waitingRows.length > 0 && (
             <section data-testid="cross-orders">
               <div className="sect">
-                <h3>Cross-network orders</h3>
+                <h3>Cross-Jurisdiction orders</h3>
               </div>
               <div className="card orders">
               <CrossSwapGas

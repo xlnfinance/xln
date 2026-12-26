@@ -39,6 +39,17 @@ export function Graph3D() {
 	const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
 	const [cameraPreset, setCameraPreset] = useState<{ key: number; camera: Camera3D } | null>(null);
 	const [drawerOpen, setDrawerOpen] = useState(true);
+	const [desktopDrawer, setDesktopDrawer] = useState(() =>
+		typeof window === 'undefined' ? true : window.matchMedia('(min-width: 861px)').matches,
+	);
+
+	useEffect(() => {
+		if (typeof window === 'undefined') return;
+		const mq = window.matchMedia('(min-width: 861px)');
+		const onChange = (event: MediaQueryListEvent): void => setDesktopDrawer(event.matches);
+		mq.addEventListener('change', onChange);
+		return () => mq.removeEventListener('change', onChange);
+	}, []);
 
 	const scenario = useMemo(() => getGraphScenario(scenarioId), [scenarioId]);
 
@@ -67,7 +78,7 @@ export function Graph3D() {
 				reserveUsd: Math.round(wallet.usd.reserve + wallet.usd.onchain),
 				debtUsd: 0,
 			},
-			...accountUsd.map(({ acc, collateralUsd }, i): GraphEntity => {
+			...accountUsd.map(({ acc }, i): GraphEntity => {
 				const angle = (i / count) * Math.PI * 2;
 				return {
 					id: acc.counterpartyId,
@@ -76,7 +87,7 @@ export function Graph3D() {
 					role: acc.isHub ? 'hub' : 'user',
 					plane: 0,
 					pos: { x: Math.cos(angle) * 3.4, y: 0, z: Math.sin(angle) * 3.4 },
-					reserveUsd: Math.round(collateralUsd),
+					reserveUsd: 0,
 					debtUsd: 0,
 					disputing: acc.disputed,
 				};
@@ -95,14 +106,7 @@ export function Graph3D() {
 		return {
 			entities,
 			accounts,
-			flows: accountUsd.slice(0, 4).map(({ acc, collateralUsd }, i) => ({
-				id: `live-${i}`,
-				fromId: 'SELF',
-				toId: acc.counterpartyId,
-				amountUsd: Math.max(1, Math.round(collateralUsd)),
-				kind: acc.disputed ? 'dispute' : 'payment',
-				label: 'Live',
-			})),
+			flows: [],
 			chapter: 'LIVE RUNTIME',
 			title: wallet.name || 'Connected Entity Topology',
 			caption: `Showing ${wallet.accounts.length} live bilateral Accounts for your active Entity.`,
@@ -252,7 +256,7 @@ export function Graph3D() {
 					polarity={polarity}
 					cameraPreset={cameraPreset}
 					selectedId={selectedId}
-					rightInsetPx={drawerOpen ? 266 : 0}
+					rightInsetPx={drawerOpen && desktopDrawer ? 266 : 0}
 					fitKey={liveMode ? 'live' : scenarioId}
 					onSelectEntity={id => {
 						setSelectedEntityId(id);
@@ -267,7 +271,7 @@ export function Graph3D() {
 				<aside className="g3d-telemetry" aria-label="Totals">
 					<div><span>RESERVE</span><b>{formatUsdCompact(state.totalReserveUsd)}</b></div>
 					<div><span>COLLATERAL</span><b>{formatUsdCompact(state.totalCollateralUsd)}</b></div>
-					<div><span>DEBT</span><b>{formatUsdCompact(state.totalDebtUsd)}</b></div>
+					<div><span>DEBT</span><b>{liveMode ? '—' : formatUsdCompact(state.totalDebtUsd)}</b></div>
 					<div><span>DISPUTES</span><b>{state.disputeCount}</b></div>
 				</aside>
 
@@ -282,8 +286,8 @@ export function Graph3D() {
 								<p className="g3d-drawer-sub">{selectedEntity.sublabel}</p>
 								<dl className="g3d-dl">
 									<div><dt>Role</dt><dd>{selectedEntity.role.toUpperCase()}</dd></div>
-									<div><dt>Free Reserve</dt><dd>{formatUsdCompact(selectedEntity.reserveUsd)}</dd></div>
-									<div><dt>FIFO Debt</dt><dd>{formatUsdCompact(selectedEntity.debtUsd)}</dd></div>
+									<div><dt>Free Reserve</dt><dd>{liveMode && selectedEntity.id !== 'SELF' ? '—' : formatUsdCompact(selectedEntity.reserveUsd)}</dd></div>
+									<div><dt>FIFO Debt</dt><dd>{liveMode ? '—' : formatUsdCompact(selectedEntity.debtUsd)}</dd></div>
 									{selectedEntity.controlSharesPct !== undefined && (
 										<div><dt>Class C</dt><dd>{selectedEntity.controlSharesPct}%</dd></div>
 									)}

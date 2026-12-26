@@ -11,8 +11,10 @@ export function selectRelaySnapshot(
   hubId: string,
   pairId: string,
   allowMultiHub = false,
+  expectedJurisdictionRef?: string,
 ): RelayMarketSnapshotPayload | null {
   if (!snapshot || snapshot.pairId !== pairId || snapshot.sources.length === 0) return null;
+  if (expectedJurisdictionRef && snapshot.jurisdictionRef !== expectedJurisdictionRef) return null;
   if (allowMultiHub) return snapshot;
   return snapshot.sources.length === 1 && snapshot.sources[0]?.hubEntityId === hubId
     ? snapshot

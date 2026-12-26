@@ -126,7 +126,7 @@ export function Home() {
             <Icon name="plus" size={16} />Add money
           </button>
         </WalletActions>
-        {testMoney ? <TestMoney key={`funding-${wallet.entityId}`} wallet={wallet} firstLoginPulse={loaded && totalUsd === 0} /> : null}
+        {testMoney ? <TestMoney key={`funding-${wallet.entityId}`} wallet={wallet} firstLoginPulse={loaded && totalUsd === 0 && wallet.accounts.every(account => account.frameHeight <= 1)} /> : null}
       </div>
       <BatchStrip wallet={wallet} />
       <CreditLimitNotice wallet={wallet} />

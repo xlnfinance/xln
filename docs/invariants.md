@@ -115,7 +115,7 @@ Every state machine layer exposes the exact same five-part naming and structural
 
 ### `INV-J-03` · Bounded Unilateral Dispute Exit Gas `[ENFORCED]`
 - Pre-sign admission caps stock proof execution within `5,000,000` gas (`ProofBody <= 176 KiB`, `encodedBatch <= 256 KiB`, `MAX_DISPUTE_STARTER_ARGUMENT_BYTES = 32 KiB`, bounded total batch ops `<= 50`, bounded `R2C` pairs).
-- Every dispute finalizes in at most two transactions (`start` + `finalize`, or `start` + `counter` + `finalize`) with no multi-round interactive Merkle games.
+- Every dispute finalizes in at most three transactions (`start`, optional `counter`, `finalize`) with no multi-round interactive Merkle games.
 - Internal debt sweeps process at most `DEBT_ENFORCEMENT_CHUNK = 32` entries; standalone `enforceDebts` supports arbitrary chunking (`BatchBoundsTest`, `DisputeGasAdmissionTest`, `DisputeCounterGasTest`, `check-exit-gas-bytecode.ts`).
 
 ### `INV-J-04` · Nonce Epoch Floor, State Precedence & Watchtower Window `[ENFORCED]`
@@ -143,7 +143,7 @@ Every state machine layer exposes the exact same five-part naming and structural
 ### `INV-J-08` · Sovereign Foundation Opt-In & Retired Board Counter-Dispute Defense `[ENFORCED]`
 - Newly registered numbered Entities are sovereign by default (`foundationDelay == 0`). Opt-in Foundation recovery (`>= 60 days`) is chosen only at birth (`registerNumberedEntityWithDelay`); `extendFoundationDelay` is strictly monotonic (towards longer delay or permanent `0` renunciation) and advances any pending Foundation proposal's `activateAt`.
 - `BOARD_GRACE_PERIOD = 7 days` applies to bilateral starts and `PostQuantumGuardian1271` rotation grace.
-- Expired retired Boards (past 7 d grace) are accepted **EXCLUSIVELY** in `Court._processCounterDispute` via `EntityRegistry.verifyCounterDisputeHanko` so an offline depositor can always counter a rotated Hub's stale dispute proof, and are strictly rejected for batches, new disputes, and governance (`Wave2CContractUpgradesTest`).
+- Expired retired Boards (past 7 d grace) are accepted **EXCLUSIVELY** in `Court._registerCounterDisputeValidated` via `EntityRegistry.verifyCounterDisputeHanko` so an offline depositor can always counter a rotated Hub's stale dispute proof, and are strictly rejected for batches, new disputes, and governance (`Wave2CContractUpgradesTest`).
 
 ### `INV-J-09` · Contract Access Control & Reproducible Artifacts `[ENFORCED]`
 - Zero `tx.origin`, `selfdestruct`, `Ownable`, `onlyOwner`, `onlyFoundation`. Production writes enter exclusively via Hanko-authorized `processBatch()`; Foundation actions carry domain + `chainid` + `boardEpoch` + action nonce (`check-contract-governance-scan.ts`, `check-onchain-hanko-ast.ts`).

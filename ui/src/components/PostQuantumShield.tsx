@@ -47,11 +47,14 @@ function zeroizeIdentitySecrets(derived: WalletPqIdentity): void {
  */
 export function PostQuantumShield() {
   const activeVaultId = useApp(s => s.activeVaultId);
+  const vaults = useApp(s => s.vaults);
   const sessionSeeds = useApp(s => s.sessionSeeds);
   const sessionPqRoots = useApp(s => s.sessionPqRoots);
   const toast = useApp(s => s.toast);
+  const activeVault = vaults.find(v => v.id === activeVaultId);
   const seed = activeVaultId ? sessionSeeds[activeVaultId] : undefined;
   const storedPqRoot = activeVaultId ? sessionPqRoots[activeVaultId] : undefined;
+  const missingBrainVaultRoot = activeVault?.kind === 'brainvault' && !storedPqRoot;
   const pqRootSource = storedPqRoot ? 'BrainVault V1 root' : 'Imported mnemonic seed';
 
   const [summary, setSummary] = useState<WalletPqPublicSummary | null>(null);
@@ -63,6 +66,12 @@ export function PostQuantumShield() {
   useEffect(() => {
     setResult(null);
     setDeriveError(null);
+    if (missingBrainVaultRoot) {
+      setSummary(null);
+      setDeriving(false);
+      setDeriveError('Unlock this wallet with your BrainVault passphrase to restore its canonical V1 Post-Quantum identity.');
+      return;
+    }
     if (!seed && !storedPqRoot) {
       setSummary(null);
       return;
@@ -107,7 +116,7 @@ export function PostQuantumShield() {
     return () => {
       cancelled = true;
     };
-  }, [seed, storedPqRoot]);
+  }, [seed, storedPqRoot, missingBrainVaultRoot]);
 
   const runSelfTest = async (): Promise<void> => {
     if (!summary) return;
