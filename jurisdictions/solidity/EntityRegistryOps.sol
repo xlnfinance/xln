@@ -444,15 +444,15 @@ library EntityRegistryOps {
   ) external {
     controlActionNonces[entityId] = actionNonce;
     entity.articles.foundationDelay = newFoundationDelay;
-    if (
-      newFoundationDelay == 0 &&
-      entity.proposedBoardHash != bytes32(0) &&
-      entity.proposerType == ProposerType.FOUNDATION
-    ) {
-      bytes32 cancelledHash = entity.proposedBoardHash;
-      uint256 cancelledNonce = pendingProposalNonce[entityId];
-      _clearProposal(entity, pendingProposalNonce, proposedBoards, entityId);
-      emit ProposalCancelled(entityId, cancelledHash, ProposerType.FOUNDATION, ProposerType.CONTROL, cancelledNonce);
+    if (entity.proposedBoardHash != bytes32(0) && entity.proposerType == ProposerType.FOUNDATION) {
+      if (newFoundationDelay == 0) {
+        bytes32 cancelledHash = entity.proposedBoardHash;
+        uint256 cancelledNonce = pendingProposalNonce[entityId];
+        _clearProposal(entity, pendingProposalNonce, proposedBoards, entityId);
+        emit ProposalCancelled(entityId, cancelledHash, ProposerType.FOUNDATION, ProposerType.CONTROL, cancelledNonce);
+      } else if (newFoundationDelay > oldDelay) {
+        entity.activateAt += uint256(newFoundationDelay - oldDelay);
+      }
     }
     emit FoundationDelayExtended(entityId, oldDelay, newFoundationDelay);
   }
@@ -572,6 +572,7 @@ library EntityRegistryOps {
       uint256 allocLen = hubAttestations[h].allocations.length;
       remainingAlloc[h] = new uint256[](allocLen);
       bytes32 prevVoter = bytes32(0);
+      uint256 shareholderCursor = 0;
       for (uint256 j = 0; j < allocLen; j++) {
         bytes32 voterId = hubAttestations[h].allocations[j].voterEntityId;
         uint256 amount = hubAttestations[h].allocations[j].amount;
@@ -579,8 +580,12 @@ library EntityRegistryOps {
           revert InvalidShareSupportSignature();
         }
         if (voterId <= prevVoter) revert ShareSupportersNotSorted();
-        (bool inVoters,) = _containsSorted(shareholders, voterId);
-        if (!inVoters) revert InvalidShareSupportSignature();
+        while (shareholderCursor < shareholders.length && shareholders[shareholderCursor] < voterId) {
+          shareholderCursor++;
+        }
+        if (shareholderCursor >= shareholders.length || shareholders[shareholderCursor] != voterId) {
+          revert InvalidShareSupportSignature();
+        }
         prevVoter = voterId;
         remainingAlloc[h][j] = amount;
       }

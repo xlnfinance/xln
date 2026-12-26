@@ -786,6 +786,36 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
     ep.activateBoard(entityId);
   }
 
+  /// @notice Extending Foundation delay 60d -> 90d advances an active Foundation
+  ///         proposal's `activateAt` by +30 days instead of leaving the old 60d deadline.
+  function test_extendFoundationDelayAdvancesPendingFoundationProposalActivateAt() public {
+    uint256 entityNum = ep.registerNumberedEntityWithDelay(_singleBoard(boardSigner), uint32(60 days));
+    bytes32 entityId = bytes32(entityNum);
+    bytes32 foundationId = bytes32(uint256(1));
+    uint256 total = ep.TOTAL_CONTROL_SUPPLY();
+    uint256 internalTokenId = _releaseControlToDepository(entityNum, total, 0);
+    _r2rFromNumberedEntity(entityId, BOARD_PK, entity[0], internalTokenId, total);
+    vm.warp(block.timestamp + 10);
+
+    uint256 fNonce = ep.boardActionNonces(entityId) + 1;
+    bytes32 fDigest = ep.computeBoardProposalHash(entityId, newBoardHash, ProposerType.FOUNDATION, fNonce);
+    ep.proposeBoard(
+      entityId, newBoardEncoded, ProposerType.FOUNDATION, _sortedSingle(_signHanko(foundationId, FOUNDATION_PK, fDigest))
+    );
+    (, , , uint256 activateBefore) = ep.getEntityInfo(entityId);
+
+    vm.warp(block.timestamp + 5 days);
+    uint256 cNonce = ep.controlActionNonces(entityId) + 1;
+    bytes32 d90 = keccak256(abi.encode(
+      ep.EXTEND_FOUNDATION_DELAY_DOMAIN(), block.chainid, address(ep), entityId, ep.boardEpochs(entityId), uint32(90 days), cNonce
+    ));
+    ep.extendFoundationDelay(entityId, uint32(90 days), _sortedSingle(_hanko(0, d90)));
+
+    (, , bytes32 propAfter, uint256 activateAfter) = ep.getEntityInfo(entityId);
+    assertEq(propAfter, newBoardHash);
+    assertEq(activateAfter, activateBefore + 30 days);
+  }
+
   /// @notice MED-1A: Unsolicited raw `ERC1155.safeTransferFrom(..., "")` to Depository
   ///         outside `processBatch` MUST revert `E11()` so shares can never be stranded.
   function test_med1UnsolicitedDirectERC1155TransferToDepositoryReverts() public {

@@ -68,9 +68,9 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
   uint256 private constant LOCAL_DEV_CHAIN_ID = 31337;
   uint256 private constant SECONDARY_LOCAL_DEV_CHAIN_ID = 31338;
   uint256 private constant DEBT_ENFORCEMENT_CHUNK = 32;
-  // EIP-7623 charges a 40-gas floor per non-zero calldata byte. A 256 KiB
-  // batch therefore leaves ~4.5M execution gas inside the protocol's 15M-gas
-  // liveness envelope; transformer calls dynamically yield to that reserve.
+  // EIP-7623 charges max(intrinsic + execution, calldata floor) where the floor
+  // is 40 gas per non-zero calldata byte (~10.5M at 256 KiB). Keep batches
+  // bounded to 256 KiB so disputes remain live inside the 15M-gas envelope.
   uint256 private constant MAX_ENCODED_BATCH_BYTES = 256 * 1024;
 
   event DebtCreated(bytes32 indexed debtor, bytes32 indexed creditor, uint256 indexed tokenId, Uint512 amount, uint256 debtIndex, uint256 debtSeq);
@@ -518,13 +518,9 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
       if (!_reserveToCollateral(entityId, batch.reserveToCollateral[i])) revert E3();
     }
 
-    // Process external token withdrawals (decreases reserves)
-    // Security: batch initiator can only withdraw from their own reserves
-    for (uint i = 0; i < batch.reserveToExternalToken.length; i++) {
-      _reserveToExternalToken(entityId, batch.reserveToExternalToken[i]);
-    }
-
-    // Every deficit the initiator opened must be repaid inside this batch.
+    // Every deficit the initiator opened must be repaid before external R2E
+    // calls (CEI): _reserveToExternalToken requires settled reserve and cannot
+    // open a new BatchScratch deficit.
     uint256 touched = scratch.tokens.length;
     for (uint256 i = 0; i < touched; i++) {
       uint256 tokenId = scratch.tokens[i];
@@ -532,6 +528,12 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     }
     delete scratch.tokens;
     scratch.initiator = bytes32(0);
+
+    // Process external token withdrawals (decreases reserves)
+    // Security: batch initiator can only withdraw from their own reserves
+    for (uint i = 0; i < batch.reserveToExternalToken.length; i++) {
+      _reserveToExternalToken(entityId, batch.reserveToExternalToken[i]);
+    }
 
     // Charge Foundation fee strictly AFTER flash check & initiator clear.
     // Only voluntary operations are chargeable; disputes, reveals, E2R, and R2E are free.
