@@ -23,7 +23,9 @@ test('untouched overlay preserves base identity, reads without folding, and enfo
   expect([...owner.view.entries()]).toEqual([['a', '1'], ['b', '2']]);
 
   const radixOwner = beginRadixOverlay(base.radixValuesForOverlay());
-  expect([...radixOwner.view.entriesWithPrefix(new TextEncoder().encode('a'))]).toEqual([['a', '1']]);
+  expect([
+    ...radixOwner.view.entriesWithPrefix(base.radixValuesForOverlay().prepareKey('a').keyBytes),
+  ]).toEqual([['a', '1']]);
   discardRadixOverlay(radixOwner);
 
   const prepared = prepareAccountCollectionOverlay(owner);
