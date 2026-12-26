@@ -36,7 +36,7 @@ const projectedRisk = (
     // Open resting swap offers commit the counterparty (taker) side to deliver
     // wantAmount if filled unilaterally in a Jurisdiction dispute, so reserve
     // those want legs alongside TermLoan debt (same rule as settle.ts:914-954).
-    for (const offer of state.swapOffers.values()) {
+    for (const offer of state.swapOffers?.values() ?? []) {
       if (offer.makerIsLeft === isLeft || offer.wantTokenId !== delta.tokenId) continue;
       if (options.excludeOfferId !== undefined && offer.offerId === options.excludeOfferId) continue;
       movement += deriveTransferOffdeltaChange(isLeft, offer.wantAmount);
