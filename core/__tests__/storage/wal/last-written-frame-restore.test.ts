@@ -12,6 +12,7 @@ import {
   getLastWrittenFrame,
   rememberLastWrittenFrame,
 } from '../../../node/storage/wal/runtime-machine-graph';
+import { buildStorageRuntimeMachineSnapshot } from '../../../node/storage/wal/snapshot';
 import { replaceRestoredStorageBase } from '../../../node/storage/database/restore-import';
 import { resolveStorageRuntimeConfig } from '../../../node/storage/database/config';
 import type { RuntimeDbLike } from '../../../node/storage/types';
@@ -76,6 +77,8 @@ test('clearRuntimeMachineGraphCache invalidates lastWrittenFrame so H+1 chains o
     currentDb: current,
     height: restoredHeight,
     timestamp: restoredTimestamp,
+    docs: [],
+    replicaMetas: [],
     headConfig: {
       snapshotPeriodFrames: cfg.snapshotPeriodFrames,
       retainSnapshots: cfg.retainSnapshots,
@@ -83,8 +86,8 @@ test('clearRuntimeMachineGraphCache invalidates lastWrittenFrame so H+1 chains o
       accountMerkleRadix: cfg.accountMerkleRadix,
     },
     canonicalEntityHashes: [],
-    canonicalStateHash: originalBase!.postStateHash,
-    runtimeMachine: {},
+    canonicalStateHash: originalBase!.canonicalStateHash,
+    runtimeMachine: buildStorageRuntimeMachineSnapshot(env),
     runtimeOutputs: [],
     certifiedBoardNodes: [],
   });
@@ -106,7 +109,7 @@ test('clearRuntimeMachineGraphCache invalidates lastWrittenFrame so H+1 chains o
   rememberLastWrittenFrame(walDb, {
     height: 99,
     hash: staleHash,
-    outputIndex: { count: 0, rootHash: originalBase!.frameHash },
+    outputIndex: originalBase!.outputIndex,
   });
   expect(getLastWrittenFrame(walDb)?.height).toBe(99);
   clearRuntimeMachineGraphCache(walDb);
