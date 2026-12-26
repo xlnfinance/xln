@@ -291,8 +291,8 @@ export const checkOnchainHankoAst = (): void => {
     'EntityRegistryOps.computeWatchtowerPairMinSequenceHankoHash:encodeWatchtowerPairMinSequence',
     'EntityRegistryOps.computeBoardProposalHash:encodeBoardProposal',
     'EntityRegistryOps.computeBoardProposalCancelHash:encodeBoardProposalCancel',
-    'EntityRegistryOps.cancelBoardProposal:encodeBoardProposalCancel',
-    'EntityRegistryOps.proposeBoard:encodeBoardProposal',
+    'EntityRegistryOps.prepareCancelBoardProposal:encodeBoardProposalCancel',
+    'EntityRegistryOps.prepareBoardProposal:encodeBoardProposal',
   ], 'production HankoEncoding inventory');
 
   for (const [contractName, functionNames] of [
@@ -332,8 +332,8 @@ export const checkOnchainHankoAst = (): void => {
     }
   }
   for (const [consumer, hashCall] of [
-    ['_proposeBoard', 'proposeBoard'],
-    ['_cancelBoardProposal', 'cancelBoardProposal'],
+    ['_proposeBoard', 'prepareBoardProposal'],
+    ['_cancelBoardProposal', 'prepareCancelBoardProposal'],
   ]) {
     const fn = namedFunction(contracts.EntityRegistry, consumer!);
     const calls = calledNames(fn);
@@ -344,7 +344,7 @@ export const checkOnchainHankoAst = (): void => {
       .filter((name) => name === 'chainId' || name === 'contractAddress');
     if (forbidden.length) fail(`EntityRegistry.${consumer} accepts caller-controlled domain`);
   }
-  for (const opsEncoder of ['proposeBoard', 'cancelBoardProposal'] as const) {
+  for (const opsEncoder of ['prepareBoardProposal', 'prepareCancelBoardProposal'] as const) {
     const fn = namedFunction(contracts.EntityRegistryOps, opsEncoder);
     if (!hasChainId(fn) || !hasAddressThis(fn)) {
       fail(`EntityRegistryOps.${opsEncoder} must derive local domain`);

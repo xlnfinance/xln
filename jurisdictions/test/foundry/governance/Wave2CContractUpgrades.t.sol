@@ -344,11 +344,11 @@ contract Wave2CContractUpgradesTest is XlnFixture {
     // Voluntary R2C of unrelated token2 must also revert E3() while indebted.
     Batch memory r2c = XlnHanko.emptyBatch();
     r2c.reserveToCollateral = new ReserveToCollateral[](1);
-    ReserveToCollateralPair[] memory pairs = new ReserveToCollateralPair[](1);
-    pairs[0] = ReserveToCollateralPair({ entity: entity[2], amount: 100 });
+    EntityAmount[] memory pairs = new EntityAmount[](1);
+    pairs[0] = EntityAmount({ entity: entity[2], amount: 100 });
     r2c.reserveToCollateral[0] = ReserveToCollateral({
-      receivingEntity: entity[0],
       tokenId: t2Id,
+      receivingEntity: entity[0],
       pairs: pairs
     });
     uint256 nR2c = dep.entityNonces(entity[0]) + 1;

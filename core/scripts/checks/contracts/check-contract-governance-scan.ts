@@ -310,7 +310,7 @@ assertIncludes(
   'require(block.timestamp >= entity.activateAt, "Delay period not met");',
   `${entityRegistryPath}:activateBoard`,
 );
-const verifyBody = getFunctionBody(hankoVerifier, 'verify', hankoVerifierPath);
+const verifyBody = getFunctionBody(hankoVerifier, '_verify', hankoVerifierPath);
 for (const guard of ['hanko.claims.length == 0', '!membersOk', 'signatureCount == 0 && memberCount == 0']) {
   assertIncludes(verifyBody, `if (${guard}) return (bytes32(0), false);`, hankoVerifierPath);
 }
