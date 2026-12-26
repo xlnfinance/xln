@@ -300,9 +300,10 @@ export const installWorkerCommittedHankos = (
     accountIds,
   );
   worker.accounts = commitEntityAccountCandidate(candidateAccounts);
-  // Frame is durably committed once Hanko witnesses install; release the rollback
-  // snapshot so the prior radix tree generation can be collected immediately (P0-3).
-  worker.candidateBaseAccounts = null;
+  // Invariant: installWorkerCommittedHankos runs during Entity finalization before
+  // Runtime WAL commit while coordinator retains #candidateBaseRoot / #candidateWorkerIndexes.
+  // Keep candidateBaseAccounts until the next prepareWorkerAttempt(worker, false) overwrites
+  // it (bounded O(1): at most one prior generation) so rollback/retry never throws RESTORE_BASE_MISSING.
   worker.outboundBaseAccounts = null;
   worker.outboundBaseTouchedAccountIds.clear();
   const accountsRoot = worker.accounts.rootHash();

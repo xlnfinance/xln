@@ -258,10 +258,19 @@ export const crossJOutcomeReady = (
       route.cumulativeFillRatio === ratio,
       `${label} ${leg} close ratio`, env,
     );
-    // The quote-paying maker spends the exact matched USDC. Its WETH credit is the signed ratio's floor.
+    // When the signed 16-bit ratio credits more WETH than the exact matched half,
+    // the buy-side fair-spend floor raises the maker's USDC spend to preserve the
+    // matched price without leaking the 1/65535 rounding surplus from the Hub.
+    const grossTransferred = amount * BigInt(ratio) / BigInt(CROSS_J_MAX_FILL_RATIO);
     const transferred = outcome === 'partial' && leg === 'source'
-      ? USDC_AMOUNT
-      : amount * BigInt(ratio) / BigInt(CROSS_J_MAX_FILL_RATIO);
+      ? (() => {
+        const grossTarget = targetAmount * BigInt(ratio) / BigInt(CROSS_J_MAX_FILL_RATIO);
+        const fairFloor = grossTarget > WETH_AMOUNT
+          ? (USDC_AMOUNT * grossTarget + WETH_AMOUNT - 1n) / WETH_AMOUNT
+          : USDC_AMOUNT;
+        return fairFloor >= grossTransferred ? grossTransferred : fairFloor;
+      })()
+      : grossTransferred;
     const movement = deriveTransferOffdeltaChange(isLeftEntity(payer, receiver), transferred);
     assert(
       delta?.offdelta === movement && delta.leftHold === 0n && delta.rightHold === 0n &&

@@ -69,50 +69,52 @@ describe('TRON signer boundary', () => {
   });
 
   test('a signer that cannot pay the fee is told so before anything is signed', async () => {
-    // 600,000 energy cost 60 TRX and 1,350 bytes of bandwidth cost 1.35 TRX.
+    // With 20% headroom (720,000 energy), energy costs 72 TRX and 1,350 bytes of bandwidth cost 1.35 TRX.
     const free = { ...PRICED, getaccountresource: { freeNetLimit: 600 } };
-    await withTronNode(free, 61_349_999n, async signer => {
+    await withTronNode(free, 73_349_999n, async signer => {
       const refused = await signer.estimateGas(CALL).catch((error: unknown) => error);
       expect(classifyJAdapterFailure(refused)).toMatchObject({
         category: 'transient',
-        message: 'Not enough TRX for the network fee: 62 TRX needed, 61 TRX in the wallet. ' +
+        message: 'Not enough TRX for the network fee: 74 TRX needed, 73 TRX in the wallet. ' +
           'Nothing was sent and your money is safe. Add TRX to the wallet that signs.',
       });
     });
-    await withTronNode(free, 61_350_000n, async signer => {
+    await withTronNode(free, 73_350_000n, async signer => {
       expect(await signer.estimateGas(CALL)).toBe(600_000n);
     });
-    const staked = { EnergyLimit: 700_000, EnergyUsed: 100_000, NetLimit: 1_350 };
+    const staked = { EnergyLimit: 820_000, EnergyUsed: 100_000, NetLimit: 1_350 };
     await withTronNode({ ...PRICED, getaccountresource: staked }, 0n, async signer => {
       expect(await signer.estimateGas(CALL)).toBe(600_000n);
     });
   });
 
   test('the energy that the deployer of the contract pays is not asked from the signer', async () => {
-    // The deployer pays 40% of the energy and the signer has 250,000 of its own, so 110,000 are bought.
+    // With 20% headroom (720,000 energy), the deployer's 250,000 cap (below its 40% share) and the signer's
+    // 250,000 leave 220,000 energy (22 TRX) plus 1.35 TRX bandwidth to buy.
     const shared = {
       ...PRICED,
       getcontract: { origin_address: DEPLOYER, origin_energy_limit: 300_000, consume_user_resource_percent: 60 },
       getaccountresource: { EnergyLimit: 250_000 },
     };
-    await withTronNode(shared, 12_349_999n, async signer => {
+    await withTronNode(shared, 23_349_999n, async signer => {
       const refused = await signer.estimateGas(CALL).catch((error: unknown) => error);
-      expect(classifyJAdapterFailure(refused).message).toContain('13 TRX needed, 12 TRX in the wallet');
+      expect(classifyJAdapterFailure(refused).message).toContain('24 TRX needed, 23 TRX in the wallet');
     });
-    await withTronNode(shared, 12_350_000n, async signer => {
+    await withTronNode(shared, 23_350_000n, async signer => {
       expect(await signer.estimateGas(CALL)).toBe(600_000n);
     });
-    // The node leaves out a percent of zero. A share that is larger than the stake of the deployer is bought.
+    // The node leaves out a percent of zero. With 720,000 headroom energy, deployer (100,000) and signer (100,000)
+    // leave 520,000 energy (52 TRX) to buy.
     const small = {
       ...PRICED,
       getcontract: { origin_address: DEPLOYER, origin_energy_limit: 300_000 },
       getaccountresource: { EnergyLimit: 100_000, NetLimit: 1_350 },
     };
-    await withTronNode(small, 39_999_999n, async signer => {
+    await withTronNode(small, 51_999_999n, async signer => {
       const refused = await signer.estimateGas(CALL).catch((error: unknown) => error);
-      expect(classifyJAdapterFailure(refused).message).toContain('40 TRX needed, 39 TRX in the wallet');
+      expect(classifyJAdapterFailure(refused).message).toContain('52 TRX needed, 51 TRX in the wallet');
     });
-    await withTronNode(small, 40_000_000n, async signer => {
+    await withTronNode(small, 52_000_000n, async signer => {
       expect(await signer.estimateGas(CALL)).toBe(600_000n);
     });
   });

@@ -21,14 +21,23 @@ describe('custody session admission', () => {
     expect(allow('c', 2_001)).toBeTrue();
   });
 
-  test('trusts proxy client identity only from a loopback peer', () => {
+  test('trusts proxy client identity only from a loopback peer when CUSTODY_TRUST_PROXY=1', () => {
     const headers = {
       host: 'custody.xln.finance',
       'x-real-ip': '203.0.113.8',
     };
     const request = new Request('http://custody.xln.finance/api/reset-session', { headers });
-    expect(resolveCustodySessionClientId(request, '127.0.0.1')).toBe('203.0.113.8');
-    expect(resolveCustodySessionClientId(request, '198.51.100.7')).toBe('198.51.100.7');
+    const prev = process.env['CUSTODY_TRUST_PROXY'];
+    try {
+      delete process.env['CUSTODY_TRUST_PROXY'];
+      expect(resolveCustodySessionClientId(request, '127.0.0.1')).toBe('127.0.0.1');
+      process.env['CUSTODY_TRUST_PROXY'] = '1';
+      expect(resolveCustodySessionClientId(request, '127.0.0.1')).toBe('203.0.113.8');
+      expect(resolveCustodySessionClientId(request, '198.51.100.7')).toBe('198.51.100.7');
+    } finally {
+      if (prev === undefined) delete process.env['CUSTODY_TRUST_PROXY'];
+      else process.env['CUSTODY_TRUST_PROXY'] = prev;
+    }
   });
 
   test('expires eight-hour login rows without removing funded wallet identities', () => {

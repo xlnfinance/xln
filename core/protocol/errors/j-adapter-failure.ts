@@ -134,12 +134,22 @@ const failureSearchText = (error: unknown, message: string): string => {
   return [message, ...messages].join(' ');
 };
 
+const hasRevertedReceipt = (error: unknown): boolean => {
+  const receipt = errorRecord(errorRecord(error)?.['receipt']);
+  return receipt?.['status'] === 0 || receipt?.['status'] === 0n || receipt?.['status'] === '0x0';
+};
+
 const classifyCategory = (code: string, message: string, error: unknown): JAdapterFailureCategory => {
   // Ethers v6 wraps throttling / missing responses as CALL_EXCEPTION with
-  // "missing revert data" or UNKNOWN_ERROR/BAD_DATA. Only a real contract
-  // revert payload or execution error message proves a terminal revert (W1-19 F2).
+  // "missing revert data" or UNKNOWN_ERROR/BAD_DATA. Only a mined reverted
+  // receipt, real contract revert payload, or explicit execution revert error
+  // proves a terminal revert (W1-19 F2).
   if (code === 'CALL_EXCEPTION') {
-    return isRpcExecutionFailure(error) ? 'terminal' : 'transient';
+    if (hasRevertedReceipt(error) || isRpcExecutionFailure(error)) return 'terminal';
+    if (!/missing revert data/i.test(message) && /staticCall revert|execution reverted|\brevert(?:ed)?\b|panic\b/i.test(message)) {
+      return 'terminal';
+    }
+    return 'transient';
   }
   if (TERMINAL_CODES.has(code)) return 'terminal';
   if (/staticCall revert|execution reverted|\brevert(?:ed)?\b|panic\b/i.test(message)) return 'terminal';

@@ -224,9 +224,9 @@ const CREATION_SENDS: SeenSend[] = CREATIONS.map(({ unit, gas }, offset) => ({
   gasLimit: limitOf(gas),
   to: null,
 }));
-const BINDING_SEND: SeenSend = { unit: 'bindShareDepository', nonce: FIRST_NONCE + 7, gasLimit: limitOf(60_000n), to: planned(2) };
+const BINDING_SEND: SeenSend = { unit: 'bindShareDepository', nonce: FIRST_NONCE + 8, gasLimit: limitOf(60_000n), to: planned(3) };
 /** The script also estimates its faucet token with the stack; the in-process deploy has none on Sepolia. */
-const SCRIPT_PREFLIGHT = names(UNITS.slice(0, 8));
+const SCRIPT_PREFLIGHT = names(UNITS.slice(0, 9));
 
 const deployInProcess = async (rpcUrl: string): Promise<void> => {
   const config = { mode: 'rpc' as const, chainId: SEPOLIA, rpcUrl };
@@ -271,13 +271,13 @@ const deployWithScript = async (rpcUrl: string): Promise<void> => {
 test('the in-process RPC deploy refuses an over-cap unit before it sends anything', async () => {
   const { rpcUrl, seen } = startChainDouble({ gasOf: overCap('EntityRegistry') });
   await expect(deployInProcess(rpcUrl)).rejects.toThrow(overCapError('EntityRegistry'));
-  expect(seen).toEqual({ estimates: names(CREATIONS.slice(0, 3)), sends: [], unanswered: [] });
+  expect(seen).toEqual({ estimates: names(CREATIONS.slice(0, 4)), sends: [], unanswered: [] });
 });
 
 test('the Stack Manager deploy script refuses an over-cap unit before it sends anything', async () => {
   const { rpcUrl, seen } = startChainDouble({ gasOf: overCap('EntityRegistry') });
   await expect(deployWithScript(rpcUrl)).rejects.toThrow(overCapError('EntityRegistry'));
-  expect(seen).toEqual({ estimates: names(CREATIONS.slice(0, 3)), sends: [], unanswered: [] });
+  expect(seen).toEqual({ estimates: names(CREATIONS.slice(0, 4)), sends: [], unanswered: [] });
 }, 180_000);
 
 // Counterexample: the faucet token was estimated only when it was sent, after
