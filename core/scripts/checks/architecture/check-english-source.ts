@@ -19,6 +19,9 @@ const MULTILINGUAL_FILES = new Set([
   'frontend/src/lib/ai/xln-guide-context.ts',
   'frontend/src/lib/i18n/index.ts',
   'frontend/src/lib/i18n/locales/ru.json',
+  'frontend/src/routes/lab/+page.svelte',
+  'ui/src/i18n/index.ts',
+  'ui/src/i18n/locales/ru.json',
 ]);
 
 // Bundled browser runtime embeds compressed BIP39 tables whose opaque byte

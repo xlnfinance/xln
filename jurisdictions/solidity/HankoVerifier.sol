@@ -474,7 +474,7 @@ library HankoVerifier {
   }
 
   /// @dev Historical boards verify dispute evidence only (`currentOnly=false`)
-  /// and only until their own expiry. Legacy slots 1..2 and 8..9 stay primary
+  /// and only until their own expiry. Fixed slots 1..2 and 8..9 stay primary
   /// for eth_getProof anchors; overflow rotations check O(1) retiredBoardValidUntil.
   function _boardMatches(
     Entity storage entity,

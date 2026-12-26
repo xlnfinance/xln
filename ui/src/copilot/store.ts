@@ -280,12 +280,12 @@ export const useCopilotStore = create<CopilotStore>((set, get) => ({
   selectThread: activeThreadId => set({ activeThreadId }),
   deleteThread: id => {
     const remaining = get().threads.filter(thread => thread.id !== id);
-    const fallback = remaining[0] ?? makeThread();
-    const threads = remaining.length > 0 ? remaining : [fallback];
+    const nextThread = remaining[0] ?? makeThread();
+    const threads = remaining.length > 0 ? remaining : [nextThread];
     persistThreads(threads);
     set(state => ({
       threads,
-      activeThreadId: state.activeThreadId === id ? fallback.id : state.activeThreadId,
+      activeThreadId: state.activeThreadId === id ? nextThread.id : state.activeThreadId,
     }));
   },
   appendMessage: (threadId, draft) => {

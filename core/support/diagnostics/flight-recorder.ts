@@ -15,9 +15,9 @@ import { safeStringify } from '../../protocol/serialization';
 import { redactTelemetryValue } from '../telemetry-redaction';
 
 export const FLIGHT_RECORDER_MAX_BYTES = 2 * 1024 * 1024;
-export const FLIGHT_RECORDER_MAX_ENTRIES = 32;
-export const FLIGHT_RECORDER_RATE_LIMIT_MS = 60_000;
-export const FLIGHT_RECORDER_CAPSULE_VERSION = 1;
+const FLIGHT_RECORDER_MAX_ENTRIES = 32;
+const FLIGHT_RECORDER_RATE_LIMIT_MS = 60_000;
+const FLIGHT_RECORDER_CAPSULE_VERSION = 1;
 
 const FORBIDDEN_SECRET_KEY = /runtimeSeed|privateKey|entityEncPrivKey|authToken|rpcUrl|mnemonic|password|apiKey/i;
 
@@ -263,5 +263,3 @@ export class AccountFlightRecorder {
     this.#lastSeenByKey.clear();
   }
 }
-
-export const defaultAccountFlightRecorder = new AccountFlightRecorder();

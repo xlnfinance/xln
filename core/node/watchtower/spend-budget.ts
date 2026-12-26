@@ -23,12 +23,12 @@ import { CodedError } from '../../protocol/errors/coded-error';
 import { deserializeTaggedJson, serializeTaggedJson } from '../../protocol/serialization';
 import { TRON_MAX_FEE_LIMIT_SUN } from '../../protocol/wire/tron-transaction';
 
-export const WATCHTOWER_BUDGET_KEY_PREFIX = 'budget:';
-export const WATCHTOWER_BUDGET_RECORD_VERSION = 1;
+const WATCHTOWER_BUDGET_KEY_PREFIX = 'budget:';
+const WATCHTOWER_BUDGET_RECORD_VERSION = 1;
 export const DEFAULT_MAX_REVERTS_PER_APPOINTMENT = 3;
-export const DEFAULT_REVERT_BACKOFF_BASE_MS = 30_000;
-export const DEFAULT_REVERT_BACKOFF_MAX_MS = 300_000;
-export const DEFAULT_REVERT_BACKOFF_MAX_EXPONENT = 4;
+const DEFAULT_REVERT_BACKOFF_BASE_MS = 30_000;
+const DEFAULT_REVERT_BACKOFF_MAX_MS = 300_000;
+const DEFAULT_REVERT_BACKOFF_MAX_EXPONENT = 4;
 
 const MAX_RESERVATION_ID_CHARS = 256;
 const NON_NEGATIVE_CANONICAL_DECIMAL = /^(?:0|[1-9][0-9]*)$/;
@@ -65,8 +65,8 @@ export const WATCHTOWER_SPEND_BUDGET_CODES = {
   iteratorUnavailable: 'WATCHTOWER_BUDGET_ITERATOR_UNAVAILABLE',
 } as const satisfies Record<string, string>;
 
-export type WatchtowerBudgetActionKind = 'counter_dispute_only' | 'payment_reveal';
-export type WatchtowerBudgetReservationState = 'reserved' | 'indeterminate';
+type WatchtowerBudgetActionKind = 'counter_dispute_only' | 'payment_reveal';
+type WatchtowerBudgetReservationState = 'reserved' | 'indeterminate';
 export type WatchtowerUnconfiguredChainPolicy = 'deny' | 'allow';
 
 export type WatchtowerSpendBudgetConfig = Readonly<{
@@ -76,7 +76,7 @@ export type WatchtowerSpendBudgetConfig = Readonly<{
   unconfiguredChainPolicy: WatchtowerUnconfiguredChainPolicy;
 }>;
 
-export type WatchtowerBudgetReservation = Readonly<{
+type WatchtowerBudgetReservation = Readonly<{
   id: string;
   actionKind: WatchtowerBudgetActionKind;
   state: WatchtowerBudgetReservationState;
@@ -145,7 +145,7 @@ export type WatchtowerBudgetDb = Readonly<{
   iterator?: (options: { gte: string; lte: string }) => AsyncIterable<[string, string]>;
 }>;
 
-export type WatchtowerBudgetDenial =
+type WatchtowerBudgetDenial =
   | Readonly<{ ok: false; code: typeof WATCHTOWER_SPEND_BUDGET_CODES.dailyBudgetNotConfigured; chainId: number; utcDay: string; estimatedFeeWei: bigint }>
   | Readonly<{ ok: false; code: typeof WATCHTOWER_SPEND_BUDGET_CODES.maxTxFeeExceeded; chainId: number; utcDay: string; estimatedFeeWei: bigint; maxTxFeeWei: bigint }>
   | Readonly<{ ok: false; code: typeof WATCHTOWER_SPEND_BUDGET_CODES.dailyBudgetExceeded; chainId: number; utcDay: string; estimatedFeeWei: bigint; dailyBudgetWei: bigint; spentWei: bigint; reservedWei: bigint; remainingWei: bigint }>;
@@ -691,7 +691,7 @@ const resolveChainLimits = (
   };
 };
 
-export const buildBudgetDaySnapshot = (
+const buildBudgetDaySnapshot = (
   record: WatchtowerBudgetDayRecord,
   config: WatchtowerSpendBudgetConfig,
 ): WatchtowerBudgetDaySnapshot => {
@@ -878,7 +878,7 @@ export const prepareBudgetReserve = (
   };
 };
 
-export const prepareBudgetAttachTxHash = (
+const prepareBudgetAttachTxHash = (
   existingRaw: string | undefined,
   config: WatchtowerSpendBudgetConfig,
   input: WatchtowerBudgetAttachTxHashInput,
@@ -920,7 +920,7 @@ export const prepareBudgetAttachTxHash = (
   };
 };
 
-export const prepareBudgetMarkIndeterminate = (
+const prepareBudgetMarkIndeterminate = (
   existingRaw: string | undefined,
   config: WatchtowerSpendBudgetConfig,
   input: WatchtowerBudgetMarkIndeterminateInput,
@@ -1181,4 +1181,4 @@ export const createWatchtowerSpendBudgetLedger = (options: WatchtowerSpendBudget
   };
 };
 
-export type WatchtowerSpendBudgetLedger = ReturnType<typeof createWatchtowerSpendBudgetLedger>;
+type WatchtowerSpendBudgetLedger = ReturnType<typeof createWatchtowerSpendBudgetLedger>;

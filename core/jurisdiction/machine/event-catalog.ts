@@ -18,6 +18,7 @@ export const DEPOSITORY_J_EVENTS = {
     'HankoBatchProcessed',
   ],
   telemetry: [
+    'BatchFeeQueued', 'BatchFeeUpdated',
     'CooperativeClose', 'TokenRegistered', 'TransformerDeltaClamped',
     'WatchtowerCounterDisputeExecuted',
   ],

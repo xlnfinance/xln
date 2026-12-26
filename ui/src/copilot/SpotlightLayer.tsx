@@ -11,8 +11,8 @@ const resolveGuideTarget = (id: string): HTMLElement | null => {
   if (explicit && (typeof explicit.checkVisibility !== 'function' || explicit.checkVisibility())) {
     return explicit;
   }
-  const fallback = scope.querySelectorAll<HTMLElement>(selectorOf(id));
-  for (const node of fallback) {
+  const matched = scope.querySelectorAll<HTMLElement>(selectorOf(id));
+  for (const node of matched) {
     if (typeof node.checkVisibility !== 'function' || node.checkVisibility()) return node;
   }
   return null;

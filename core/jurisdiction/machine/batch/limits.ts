@@ -26,13 +26,6 @@ export const J_BATCH_CONTRACT_LIMITS = {
   maxDisputeTransformers: 32,
 } as const;
 
-export const R2C_GAS_PER_PAIR = 55_000n;
-
-export const maxReserveToCollateralPairsForGasLimit = (blockGasLimit?: bigint): number =>
-  typeof blockGasLimit === 'bigint' && blockGasLimit > 0n
-    ? Math.max(1, Number(blockGasLimit / R2C_GAS_PER_PAIR))
-    : J_BATCH_CONTRACT_LIMITS.maxReserveToCollateralPairsTotal;
-
 export const batchOpCount = (batch: JBatch): number =>
   batch.reserveToReserve.length +
   batch.reserveToCollateral.length +

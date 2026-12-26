@@ -559,7 +559,7 @@ export const carryDueReveals = async (env: RuntimeReplica, now = getWallClockMs(
           pauses.set(key, now + RETRY_MS);
         }
         const { until, error } = seen;
-        // Never permanently latch settled[key] from the Target-clock fallback while
+        // Never permanently latch settled[key] from the Target-clock substitute while
         // the Source dispute start timestamp is still unconfirmed (W1-12 F1).
         if (slot.hasConfirmedSourceStart) {
           settled.set(key, Math.max(until, settled.get(key) ?? 0));
