@@ -137,11 +137,7 @@ export type WatchtowerBudgetHealthJson = Readonly<{
   indeterminateReservations: number;
 }>;
 
-export type WatchtowerBudgetPutOp = Readonly<{
-  type: 'put';
-  key: string;
-  value: string;
-}>;
+export type WatchtowerBudgetPutOp = Readonly<{ type: 'put'; key: string; value: string }>;
 
 export type WatchtowerBudgetDb = Readonly<{
   get: (key: string) => Promise<string | undefined>;
@@ -150,175 +146,36 @@ export type WatchtowerBudgetDb = Readonly<{
 }>;
 
 export type WatchtowerBudgetDenial =
-  | Readonly<{
-      ok: false;
-      code: typeof WATCHTOWER_SPEND_BUDGET_CODES.dailyBudgetNotConfigured;
-      chainId: number;
-      utcDay: string;
-      estimatedFeeWei: bigint;
-    }>
-  | Readonly<{
-      ok: false;
-      code: typeof WATCHTOWER_SPEND_BUDGET_CODES.maxTxFeeExceeded;
-      chainId: number;
-      utcDay: string;
-      estimatedFeeWei: bigint;
-      maxTxFeeWei: bigint;
-    }>
-  | Readonly<{
-      ok: false;
-      code: typeof WATCHTOWER_SPEND_BUDGET_CODES.dailyBudgetExceeded;
-      chainId: number;
-      utcDay: string;
-      estimatedFeeWei: bigint;
-      dailyBudgetWei: bigint;
-      spentWei: bigint;
-      reservedWei: bigint;
-      remainingWei: bigint;
-    }>;
+  | Readonly<{ ok: false; code: typeof WATCHTOWER_SPEND_BUDGET_CODES.dailyBudgetNotConfigured; chainId: number; utcDay: string; estimatedFeeWei: bigint }>
+  | Readonly<{ ok: false; code: typeof WATCHTOWER_SPEND_BUDGET_CODES.maxTxFeeExceeded; chainId: number; utcDay: string; estimatedFeeWei: bigint; maxTxFeeWei: bigint }>
+  | Readonly<{ ok: false; code: typeof WATCHTOWER_SPEND_BUDGET_CODES.dailyBudgetExceeded; chainId: number; utcDay: string; estimatedFeeWei: bigint; dailyBudgetWei: bigint; spentWei: bigint; reservedWei: bigint; remainingWei: bigint }>;
 
 export type WatchtowerBudgetReservePrepared =
-  | Readonly<{
-      ok: true;
-      chainId: number;
-      utcDay: string;
-      reservation: WatchtowerBudgetReservation;
-      putOp: WatchtowerBudgetPutOp;
-      snapshot: WatchtowerBudgetDaySnapshot;
-    }>
+  | Readonly<{ ok: true; chainId: number; utcDay: string; reservation: WatchtowerBudgetReservation; putOp: WatchtowerBudgetPutOp; snapshot: WatchtowerBudgetDaySnapshot }>
   | WatchtowerBudgetDenial;
 
 export type WatchtowerBudgetReserveResult =
-  | Readonly<{
-      ok: true;
-      chainId: number;
-      utcDay: string;
-      reservation: WatchtowerBudgetReservation;
-      snapshot: WatchtowerBudgetDaySnapshot;
-    }>
+  | Readonly<{ ok: true; chainId: number; utcDay: string; reservation: WatchtowerBudgetReservation; snapshot: WatchtowerBudgetDaySnapshot }>
   | WatchtowerBudgetDenial;
 
-export type WatchtowerBudgetAttachTxHashResult = Readonly<{
-  chainId: number;
-  utcDay: string;
-  reservation: WatchtowerBudgetReservation;
-  changed: boolean;
-  snapshot: WatchtowerBudgetDaySnapshot;
-}>;
-
-export type WatchtowerBudgetMarkIndeterminateResult = Readonly<{
-  chainId: number;
-  utcDay: string;
-  reservation: WatchtowerBudgetReservation;
-  snapshot: WatchtowerBudgetDaySnapshot;
-}>;
-
-export type WatchtowerBudgetCommitResult = Readonly<{
-  chainId: number;
-  utcDay: string;
-  reservation: WatchtowerBudgetReservation;
-  actualFeeWei: bigint;
-  refundedWei: bigint;
-  overrunWei: bigint;
-  reverted: boolean;
-  snapshot: WatchtowerBudgetDaySnapshot;
-}>;
-
-export type WatchtowerBudgetRefundResult = Readonly<{
-  chainId: number;
-  utcDay: string;
-  reservation: WatchtowerBudgetReservation;
-  refundedWei: bigint;
-  reason: string;
-  snapshot: WatchtowerBudgetDaySnapshot;
-}>;
+export type WatchtowerBudgetAttachTxHashResult = Readonly<{ chainId: number; utcDay: string; reservation: WatchtowerBudgetReservation; changed: boolean; snapshot: WatchtowerBudgetDaySnapshot }>;
+export type WatchtowerBudgetMarkIndeterminateResult = Readonly<{ chainId: number; utcDay: string; reservation: WatchtowerBudgetReservation; snapshot: WatchtowerBudgetDaySnapshot }>;
+export type WatchtowerBudgetCommitResult = Readonly<{ chainId: number; utcDay: string; reservation: WatchtowerBudgetReservation; actualFeeWei: bigint; refundedWei: bigint; overrunWei: bigint; reverted: boolean; snapshot: WatchtowerBudgetDaySnapshot }>;
+export type WatchtowerBudgetRefundResult = Readonly<{ chainId: number; utcDay: string; reservation: WatchtowerBudgetReservation; refundedWei: bigint; reason: string; snapshot: WatchtowerBudgetDaySnapshot }>;
 
 export type WatchtowerRevertBudgetDecision =
   | Readonly<{ allowed: true }>
-  | Readonly<{
-      allowed: false;
-      code: typeof WATCHTOWER_SPEND_BUDGET_CODES.revertCeilingReached;
-      revertCount: number;
-      maxReverts: number;
-    }>
-  | Readonly<{
-      allowed: false;
-      code: typeof WATCHTOWER_SPEND_BUDGET_CODES.revertBackoffActive;
-      revertCount: number;
-      maxReverts: number;
-      retryAfterMs: number;
-      nextAllowedAtMs: number;
-    }>;
+  | Readonly<{ allowed: false; code: typeof WATCHTOWER_SPEND_BUDGET_CODES.revertCeilingReached; revertCount: number; maxReverts: number }>
+  | Readonly<{ allowed: false; code: typeof WATCHTOWER_SPEND_BUDGET_CODES.revertBackoffActive; revertCount: number; maxReverts: number; retryAfterMs: number; nextAllowedAtMs: number }>;
 
-export type WatchtowerBudgetReserveInput = Readonly<{
-  reservationId: string;
-  chainId: number;
-  actionKind: WatchtowerBudgetActionKind;
-  estimatedFeeWei: bigint;
-  nowMs?: number;
-  lookupKey?: string;
-  txHash?: string;
-}>;
+export type WatchtowerBudgetReserveInput = Readonly<{ reservationId: string; chainId: number; actionKind: WatchtowerBudgetActionKind; estimatedFeeWei: bigint; nowMs?: number; lookupKey?: string; txHash?: string }>;
+export type WatchtowerBudgetAttachTxHashInput = Readonly<{ reservationId: string; chainId: number; utcDay: string; txHash: string; nowMs?: number }>;
+export type WatchtowerBudgetMarkIndeterminateInput = Readonly<{ reservationId: string; chainId: number; utcDay: string; reason: string; txHash?: string; nowMs?: number }>;
+export type WatchtowerBudgetCommitInput = Readonly<{ reservationId: string; chainId: number; utcDay: string; actualFeeWei: bigint; reverted: boolean; txHash?: string; nowMs?: number }>;
+export type WatchtowerBudgetRefundInput = Readonly<{ reservationId: string; chainId: number; utcDay: string; reason: string; nowMs?: number }>;
 
-export type WatchtowerBudgetAttachTxHashInput = Readonly<{
-  reservationId: string;
-  chainId: number;
-  utcDay: string;
-  txHash: string;
-  nowMs?: number;
-}>;
-
-export type WatchtowerBudgetMarkIndeterminateInput = Readonly<{
-  reservationId: string;
-  chainId: number;
-  utcDay: string;
-  reason: string;
-  txHash?: string;
-  nowMs?: number;
-}>;
-
-export type WatchtowerBudgetCommitInput = Readonly<{
-  reservationId: string;
-  chainId: number;
-  utcDay: string;
-  actualFeeWei: bigint;
-  reverted: boolean;
-  txHash?: string;
-  nowMs?: number;
-}>;
-
-export type WatchtowerBudgetRefundInput = Readonly<{
-  reservationId: string;
-  chainId: number;
-  utcDay: string;
-  reason: string;
-  nowMs?: number;
-}>;
-
-type StoredReservationJson = {
-  id: string;
-  actionKind: WatchtowerBudgetActionKind;
-  state: WatchtowerBudgetReservationState;
-  reservedFeeWei: string;
-  createdAtMs: number;
-  updatedAtMs: number;
-  txHash?: string;
-  lookupKey?: string;
-  reason?: string;
-};
-
-type StoredBudgetDayJson = {
-  version: typeof WATCHTOWER_BUDGET_RECORD_VERSION;
-  chainId: number;
-  utcDay: string;
-  spentWei: string;
-  reservedWei: string;
-  overrunWei: string;
-  succeededCount: number;
-  revertedCount: number;
-  refundedCount: number;
-  reservations: StoredReservationJson[];
-};
+type StoredReservationJson = { id: string; actionKind: WatchtowerBudgetActionKind; state: WatchtowerBudgetReservationState; reservedFeeWei: string; createdAtMs: number; updatedAtMs: number; txHash?: string; lookupKey?: string; reason?: string };
+type StoredBudgetDayJson = { version: typeof WATCHTOWER_BUDGET_RECORD_VERSION; chainId: number; utcDay: string; spentWei: string; reservedWei: string; overrunWei: string; succeededCount: number; revertedCount: number; refundedCount: number; reservations: StoredReservationJson[] };
 
 const budgetError = (code: string, detail?: string, cause?: unknown): CodedError => {
   const message = detail === undefined ? code : `${code}:${detail}`;
