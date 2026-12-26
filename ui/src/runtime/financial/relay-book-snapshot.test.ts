@@ -51,6 +51,8 @@ test('single-hub selection does not accept a mixed or unidentified source book',
       '1/2',
     ),
   ).toBeNull();
+  const merged = { ...book, sources: [source, { ...source, hubEntityId: `0x${'22'.repeat(32)}` }], sourceCount: 2 };
+  expect(selectRelaySnapshot(merged, source.hubEntityId, '1/2', true)).toBe(merged);
 });
 
 test('Cross cannot reuse a numeric same-network snapshot or another stack venue', () => {

@@ -1,13 +1,20 @@
 import type { RuntimeAdapterEntitySummary } from '@xln/core/node/api/public/runtime-module';
 import type { RelayMarketSnapshotPayload } from '@xln/core/node/network/relay/market/aggregate';
 
-/** The wallet subscribes to one hub and pair; aggregate or previous-market quotes cannot price its ticket. */
+/**
+ * Accept any live snapshot matching the subscribed market pair with at least one
+ * identified hub source. Multi-hub merged books carry sources.length > 1; a
+ * single-hub caller can still pass `expectedHubId` when strictly scoped.
+ */
 export function selectRelaySnapshot(
   snapshot: RelayMarketSnapshotPayload | null,
   hubId: string,
   pairId: string,
+  allowMultiHub = false,
 ): RelayMarketSnapshotPayload | null {
-  return snapshot?.pairId === pairId && snapshot.sources.length === 1 && snapshot.sources[0]?.hubEntityId === hubId
+  if (!snapshot || snapshot.pairId !== pairId || snapshot.sources.length === 0) return null;
+  if (allowMultiHub) return snapshot;
+  return snapshot.sources.length === 1 && snapshot.sources[0]?.hubEntityId === hubId
     ? snapshot
     : null;
 }

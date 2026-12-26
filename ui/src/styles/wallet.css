@@ -908,11 +908,19 @@ details[open] > summary::before {
 }
 
 .bk-depth.bid {
-	background: var(--ink-3);
+	background: var(--onchain);
 }
 
 .bk-depth.ask {
-	background: var(--ink-3);
+	background: var(--dispute);
+}
+
+.bk-row.bid .bk-price {
+	color: var(--onchain);
+}
+
+.bk-row.ask .bk-price {
+	color: var(--dispute);
 }
 
 .desk-frame {

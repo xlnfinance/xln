@@ -116,7 +116,7 @@ export function Swap() {
   // State changes only with the next render, and a second click may come before it.
   const placing = useRef(false);
   // The hub's book stays open, as in the SvelteKit panel; a level fills the ticket.
-  const [showBook, setShowBook] = useState(true);
+  const [showBook, setShowBook] = useState(false);
   const [cancelingId, setCancelingId] = useState<string | null>(null);
 
   // Cross-network: our entity on the other network and a hub that lives there.
@@ -233,7 +233,7 @@ export function Swap() {
     summaries: wallet.summaries,
     baseDecimals: bookMetadata.base.decimals,
     relayUrl: bookRelayUrl,
-    ...(crossMarket ? { crossMarket } : {}),
+    ...(crossMarket ? { crossMarket } : { mergeHubs: true }),
   });
   const pickPrice = (priceTicks: bigint): void => {
     if (assetsReady && (mode === 'same' || crossMarket)) setLimitText(amountInputText(priceTicks, PRICE_DECIMALS));
@@ -1075,16 +1075,16 @@ export function Swap() {
           {hub && (mode === 'same' || crossMarket) ? (
             <section>
               <div className="sect">
-                <h3>Book</h3>
-                <button type="button" className="btn" onClick={() => setShowBook(value => !value)}>
-                  {showBook ? 'Hide' : 'Show'}
+                <h3>{mode === 'same' && hubs.length > 1 ? 'Merged order book' : 'Order book'}</h3>
+                <button type="button" className="btn" onClick={() => setShowBook(value => !value)} data-testid="swap-toggle-book">
+                  {showBook ? 'Hide order book' : 'Show order book'}
                 </button>
               </div>
               {showBook ? (
                 <div className="card"><Orderbook
                   book={book}
                   metadata={bookMetadata}
-                  hubLabel={bookHubLabel}
+                  hubLabel={mode === 'same' && hubs.length > 1 ? 'all hubs' : bookHubLabel}
                   hubId={bookHubId}
                   relayUrl={bookRelayUrl}
                   {...(crossLabel ? { marketLabel: crossLabel } : {})}

@@ -94,6 +94,7 @@ const RELAY_RETRY_LONGEST_MS = 30_000;
 function useRelayBook(input: {
   enabled: boolean;
   hubId: string;
+  mergeHubs?: boolean;
   relayUrl: string;
   pairId: string;
   depth: number;
@@ -176,7 +177,7 @@ function useRelayBook(input: {
             type: 'market_subscribe',
             id: `market_sub_${Date.now()}_${++seq}`,
             replace: true,
-            hubEntityIds: [input.hubId],
+            ...(input.mergeHubs ? {} : { hubEntityIds: [input.hubId] }),
             pairs: [input.pairId],
             depth: input.depth,
           }),
@@ -194,7 +195,7 @@ function useRelayBook(input: {
           return;
         }
         if (message.type === 'market_snapshot') {
-          const payload = selectRelaySnapshot(message.payload, input.hubId, input.pairId);
+          const payload = selectRelaySnapshot(message.payload, input.hubId, input.pairId, input.mergeHubs === true);
           if (!payload) return;
           const remainingMs = Math.min(RELAY_STALE_MS, RELAY_STALE_MS - (Date.now() - payload.updatedAt));
           if (remainingMs <= 0) {
@@ -249,8 +250,11 @@ function useRelayBook(input: {
   return useMemo(() => {
     if (!input.enabled) return null;
     // A retained response belongs to its published market, never the next render's labels or units.
-    const snapshot = selectRelaySnapshot(latestSnapshot, input.hubId, input.pairId);
-    const minimum = snapshot?.sources.find(source => source.hubEntityId === input.hubId)?.minTradeSize;
+    const snapshot = selectRelaySnapshot(latestSnapshot, input.hubId, input.pairId, input.mergeHubs === true);
+    const minimum = (
+      snapshot?.sources.find(source => source.hubEntityId === input.hubId) ??
+      snapshot?.sources[0]
+    )?.minTradeSize;
     return {
       minTradeSize: minimum == null ? null : BigInt(minimum),
       bids: snapshot ? relayLevels(snapshot.bids, input.ownEntityId, input.lotScale) : [],
@@ -282,6 +286,8 @@ export function useOrderbook(input: {
   baseDecimals: number;
   /** A Cross venue is read from its canonical owner's committed relay book. */
   crossMarket?: CrossBookMarket;
+  /** When true, subscribe across all connected hubs on the relay and show the merged orderbook. */
+  mergeHubs?: boolean;
 }): BookView {
   const depth = input.depth ?? 12;
   const pair = useMemo(
@@ -311,6 +317,7 @@ export function useOrderbook(input: {
   const relay = useRelayBook({
     enabled: Boolean(hubId) && source === 'relay',
     hubId,
+    ...(input.mergeHubs ? { mergeHubs: true } : {}),
     relayUrl: input.relayUrl ?? '',
     ...(input.relayPageLocation ? { pageLocation: input.relayPageLocation } : {}),
     pairId: pair.pairId,
