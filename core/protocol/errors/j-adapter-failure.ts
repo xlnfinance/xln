@@ -134,9 +134,16 @@ const failureSearchText = (error: unknown, message: string): string => {
   return [message, ...messages].join(' ');
 };
 
-const hasRevertedReceipt = (error: unknown): boolean => {
-  const receipt = errorRecord(errorRecord(error)?.['receipt']);
-  return receipt?.['status'] === 0 || receipt?.['status'] === 0n || receipt?.['status'] === '0x0';
+const hasRevertedReceipt = (error: unknown): boolean =>
+  nestedErrorValues(error).some(value => {
+    const status = errorRecord(errorRecord(value)?.['receipt'])?.['status'];
+    return status === 0 || status === 0n || status === '0x0' || status === '0x00' || status === '0';
+  });
+
+const hasExplicitRevertMessage = (message: string): boolean => {
+  if (/missing revert data|missing revert reason|no revert data/i.test(message)) return false;
+  const cleaned = message.replace(/\brevert\s*=\s*null\b/gi, '');
+  return /staticCall revert|execution reverted|reverted with|VM Exception|\bpanic\b/i.test(cleaned);
 };
 
 const classifyCategory = (code: string, message: string, error: unknown): JAdapterFailureCategory => {
@@ -145,8 +152,7 @@ const classifyCategory = (code: string, message: string, error: unknown): JAdapt
   // receipt, real contract revert payload, or explicit execution revert error
   // proves a terminal revert (W1-19 F2).
   if (code === 'CALL_EXCEPTION') {
-    if (hasRevertedReceipt(error) || isRpcExecutionFailure(error)) return 'terminal';
-    if (!/missing revert data/i.test(message) && /staticCall revert|execution reverted|\brevert(?:ed)?\b|panic\b/i.test(message)) {
+    if (hasRevertedReceipt(error) || isRpcExecutionFailure(error) || hasExplicitRevertMessage(message)) {
       return 'terminal';
     }
     return 'transient';

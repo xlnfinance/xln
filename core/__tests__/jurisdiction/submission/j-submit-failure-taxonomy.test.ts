@@ -42,10 +42,18 @@ describe('structured J-adapter failure taxonomy', () => {
       .toMatchObject({ failure: { category: 'terminal', code: 'CALL_EXCEPTION' } });
     expect(makeJAdapterFailureResult(ethersError('CALL_EXCEPTION', 'missing revert data')))
       .toMatchObject({ failure: { category: 'transient', code: 'CALL_EXCEPTION' } });
+    expect(makeJAdapterFailureResult(ethersError('CALL_EXCEPTION', 'rate limit (revert=null)')))
+      .toMatchObject({ failure: { category: 'transient', code: 'CALL_EXCEPTION' } });
+    expect(makeJAdapterFailureResult(ethersError('CALL_EXCEPTION', 'no revert data')))
+      .toMatchObject({ failure: { category: 'transient', code: 'CALL_EXCEPTION' } });
     expect(makeJAdapterFailureResult(Object.assign(new Error('mined failure'), {
       code: 'CALL_EXCEPTION',
       receipt: { status: 0 },
     }))).toMatchObject({ failure: { category: 'terminal', code: 'CALL_EXCEPTION' } });
+    expect(makeJAdapterFailureResult(new JBroadcastReceiptError(
+      `0x${'11'.repeat(32)}`,
+      Object.assign(new Error('missing revert data'), { code: 'CALL_EXCEPTION', receipt: { status: 0 } }),
+    ))).toMatchObject({ failure: { category: 'terminal', code: 'CALL_EXCEPTION' } });
   });
 
   test.each([
