@@ -177,6 +177,16 @@ test('flight recorder strips forbidden secrets, preserves DAG/Map, bounds rate-l
   class Ledger extends Map<string, number> {
     revision = 7;
   }
+  const sparseWithExpando: unknown[] = new Array(2);
+  sparseWithExpando[0] = 1;
+  Object.assign(sparseWithExpando, { extra: 7 });
+  const mapWithSymbol = new Map([['k', 1]]);
+  Reflect.set(mapWithSymbol, Symbol('meta'), 1);
+  const setWithHidden = new Set([1]);
+  Object.defineProperty(setWithHidden, 'hidden', { value: 1, enumerable: false });
+  const objWithSymbol: Record<PropertyKey, unknown> = { ok: true };
+  objWithSymbol[Symbol('tag')] = 1;
+
   for (const [errorCode, preState] of [
     ['CUSTOM_ITERABLE', new Snapshot(7)],
     ['MAP_SUBCLASS', new Ledger([['n', 1]])],
@@ -184,6 +194,13 @@ test('flight recorder strips forbidden secrets, preserves DAG/Map, bounds rate-l
     ['STANDALONE_DATE', new Date('2026-01-01T00:00:00Z')],
     ['LOSSY_UNDEFINED', { note: undefined }],
     ['LOSSY_NAN', { count: Number.NaN }],
+    ['LOSSY_NEG_ZERO', { count: -0 }],
+    ['ARRAY_EXPANDO', Object.assign([1], { revision: 7 })],
+    ['ARRAY_SPARSE_EXPANDO', sparseWithExpando],
+    ['MAP_SYMBOL_KEY', mapWithSymbol],
+    ['SET_NON_ENUM_KEY', setWithHidden],
+    ['OBJ_PROVIDER_KEY', { provider: { url: 'ok' } }],
+    ['OBJ_SYMBOL_KEY', objWithSymbol],
   ] as const) {
     const lossy = recorder.capture({
       schemaVersion: 12,

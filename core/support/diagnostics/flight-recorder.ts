@@ -142,13 +142,23 @@ const parseWalRef = (raw: unknown): FlightRecorderWalRef => {
   return { walHeight, entityId };
 };
 
+const isDensePlainArray = (value: readonly unknown[]): boolean => {
+  if (Object.getPrototypeOf(value) !== Array.prototype) return false;
+  if (Reflect.ownKeys(value).length !== value.length + 1) return false;
+  if (Object.keys(value).length !== value.length) return false;
+  for (let i = 0; i < value.length; i += 1) {
+    if (!Object.hasOwn(value, i)) return false;
+  }
+  return true;
+};
+
 const scrubValue = (value: unknown, key: string, seen: Set<object>, state: ScrubState): unknown => {
   if (typeof value === 'string') return scrubStringValue(value, key, state);
   if (
     value === undefined ||
     typeof value === 'function' ||
     typeof value === 'symbol' ||
-    (typeof value === 'number' && !Number.isFinite(value))
+    (typeof value === 'number' && (!Number.isFinite(value) || Object.is(value, -0)))
   ) {
     state.redacted = true;
     return value;
@@ -161,11 +171,11 @@ const scrubValue = (value: unknown, key: string, seen: Set<object>, state: Scrub
   seen.add(value);
   try {
     if (Array.isArray(value)) {
-      if (Object.getPrototypeOf(value) !== Array.prototype) {
+      if (!isDensePlainArray(value)) {
         state.redacted = true;
       }
       const childKey = getCapsuleArrayChildKey(key);
-      return value.map(item => scrubValue(item, childKey, seen, state));
+      return Array.from(value, item => scrubValue(item, childKey, seen, state));
     }
     if (
       ArrayBuffer.isView(value) ||
@@ -176,13 +186,13 @@ const scrubValue = (value: unknown, key: string, seen: Set<object>, state: Scrub
       return { __redactedBytes: value.byteLength };
     }
     if (value instanceof Map) {
-      if (Object.getPrototypeOf(value) !== Map.prototype || Object.keys(value).length > 0) {
+      if (Object.getPrototypeOf(value) !== Map.prototype || Reflect.ownKeys(value).length > 0) {
         state.redacted = true;
       }
       return { __mapEntries: stripMapEntryPairs(value.entries(), seen, state) };
     }
     if (value instanceof Set) {
-      if (Object.getPrototypeOf(value) !== Set.prototype || Object.keys(value).length > 0) {
+      if (Object.getPrototypeOf(value) !== Set.prototype || Reflect.ownKeys(value).length > 0) {
         state.redacted = true;
       }
       return { __setValues: [...value.values()].map(v => scrubValue(v, '', seen, state)) };
@@ -199,9 +209,13 @@ const scrubValue = (value: unknown, key: string, seen: Set<object>, state: Scrub
     if (proto !== Object.prototype && proto !== null) {
       state.redacted = true;
     }
+    const ownEntries = Object.entries(value);
+    if (Reflect.ownKeys(value).length !== ownEntries.length) {
+      state.redacted = true;
+    }
     const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value)) {
-      if (isCapsuleSensitiveKey(k)) {
+    for (const [k, v] of ownEntries) {
+      if (isCapsuleSensitiveKey(k) || k === 'provider' || k === 'ethersProvider') {
         state.redacted = true;
         continue;
       }
