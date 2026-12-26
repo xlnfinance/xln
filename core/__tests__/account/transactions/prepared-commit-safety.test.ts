@@ -22,7 +22,7 @@ test('preparedCommitLeavesPrivateStateUntouched accepts shell-copied proofHeader
   expect(preparedCommitLeavesPrivateStateUntouched(base, unchanged)).toBe(true);
 
   const mutated = forkAccountReplicaShell(base);
-  mutated.proofHeader.nextProofNonce += 1n;
+  mutated.proofHeader.nextProofNonce += 1;
   expect(preparedCommitLeavesPrivateStateUntouched(base, mutated)).toBe(false);
 });
 
