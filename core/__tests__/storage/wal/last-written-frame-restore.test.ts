@@ -7,6 +7,7 @@ import { Level } from 'level';
 import { createEmptyEnv } from '../../../runtime';
 import { getPerfMs } from '../../../support/time';
 import { readStorageFrameRecord, saveRuntimeFrameToStorage } from '../../../node/storage';
+import { computeCanonicalRuntimeStateHash } from '../../../node/storage/hashes';
 import { verifyStorageTailIntegrity } from '../../../node/storage/read/verify';
 import {
   clearRuntimeMachineGraphCache,
@@ -85,7 +86,7 @@ test('clearRuntimeMachineGraphCache invalidates lastWrittenFrame on in-place WAL
       accountMerkleRadix: cfg.accountMerkleRadix,
     },
     canonicalEntityHashes: [],
-    canonicalStateHash: originalBase!.canonicalStateHash,
+    canonicalStateHash: computeCanonicalRuntimeStateHash(2, 2_000, []),
     runtimeMachine: buildStorageRuntimeMachineSnapshot(env),
     runtimeOutputs: [],
     certifiedBoardNodes: [],
