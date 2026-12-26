@@ -11,7 +11,7 @@ import { crossJPullWindowEnd } from '../../../extensions/cross-j/deadlines';
 import { createEmptyEnv } from '../../../runtime';
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
 import {
-  entity, installJurisdictions, jref, makeJurisdiction, makeState, registerTestSigner, registryRevealEvent, secret,
+  entity, getTestAccountForWrite, installJurisdictions, jref, makeJurisdiction, makeState, registerTestSigner, registryRevealEvent, secret,
 } from '../../helpers/cross-j';
 import { applyJEventRange } from '../../helpers/j-history';
 
@@ -48,16 +48,19 @@ const setupSourceParty = (disputeStartTimestamp: number) => {
     status: 'resting',
   };
   const state = makeState(entity('01'), userSigner, sourceJ, entity('02'));
-  const account = state.accounts.get(entity('02'))!;
+  const account = getTestAccountForWrite(state, entity('02'));
   // Active Source dispute whose Pull reveal window closes at `windowEnd`.
-  account.state.activeDispute = {
+  account.activeDispute = {
+    startedByLeft: false,
+    initialProofbodyHash: secret('aa'),
+    initialNonce: 1,
+    initialProposerIsLeft: false,
+    disputeTimeout: windowEnd,
     disputeStartTimestamp,
-    disputeTimeout: disputeStartTimestamp + 200,
-    disputeStartedByLeft: false,
-    disputeInitialProposerIsLeft: false,
-    disputeNonce: 1n,
-    disputeInitialProofbodyHash: secret('aa'),
-    disputeHash: secret('bb'),
+    jNonce: 1,
+    starterInitialArguments: '0x',
+    starterCounterArguments: '0x',
+    starterCounterProofbodyHash: secret('00'),
   };
   state.crossJurisdictionSwaps!.set(route.orderId, route);
   const reveal = (fillRatio: number) =>
