@@ -191,13 +191,13 @@ assertFunctionHeaderIncludes(depository, depositoryPath, 'processBatch', 'extern
 assertFunctionHeaderIncludes(depository, depositoryPath, 'registerHashLadderReveal', 'external nonReentrant');
 assertFunctionHeaderIncludes(depository, depositoryPath, 'revealSecret', 'external nonReentrant');
 assertFunctionHeaderIncludes(depository, depositoryPath, 'watchtowerCounterDispute', 'external nonReentrant');
-// Anyone may write a hash-ladder reveal, so partial is single-shot (no nibble
-// recombination) and full (0xFFFF) tracks an independent timestamp/block.
+// Anyone may write a hash-ladder reveal, so partial rises monotonically
+// (witness.fillRatio > slot.partialRatio) and full (0xFFFF) tracks an independent timestamp/block.
 assertIncludes(depository, 'mapping (bytes32 => HashLadderSlot) private _hashLadderSlots;', depositoryPath);
 const reveal = getFunctionBody(hashLadderRegistry, 'registerReveal', hashLadderRegistryPath);
 for (const rule of [
   'if (slot.fullRaisedAt != 0) return;',
-  'if (slot.partialRatio != 0 || slot.fullRaisedAt != 0) return;',
+  'if (witness.fillRatio <= slot.partialRatio || slot.fullRaisedAt != 0) return;',
 ]) assertOccurrenceCount(reveal, rule, 1, `${hashLadderRegistryPath}:registerReveal`);
 assertFunctionHeaderIncludes(depository, depositoryPath, 'mintToReserve', 'external onlyLocalDevAdmin');
 assertFunctionHeaderIncludes(depository, depositoryPath, 'adminRegisterExternalToken', 'external onlyLocalDevAdmin nonReentrant');

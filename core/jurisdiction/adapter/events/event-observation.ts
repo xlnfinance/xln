@@ -83,12 +83,32 @@ const isReveal = ({ name }: JEventIngress): boolean => name === 'HashLadderRevea
 const slotOfReveal = ({ args }: JEventIngress): string => String(args['ladderHash']);
 
 /**
- * A registry slot only rises, so its last reveal in a block says all of them. One slot can rise 65,535 times for little
- * gas, and half of that would fill a frame: a block that fits into no frame stops every Entity of the chain.
+ * Within each contiguous segment between DisputeFinalized events, a registry slot
+ * only rises, so keeping the last reveal per ladderHash preserves the DoS bound
+ * (65,535 raises with no intervening finalization collapse to 1) while preserving
+ * exact pre/post-finalization ordering within a single block.
  */
 const keepLastReveals = (events: JEventIngress[]): JEventIngress[] => {
-  const last = new Map(events.filter(isReveal).map(event => [slotOfReveal(event), event]));
-  return events.filter(event => !isReveal(event) || last.get(slotOfReveal(event)) === event);
+  const result: JEventIngress[] = [];
+  let segment: JEventIngress[] = [];
+  const flushSegment = (): void => {
+    if (segment.length === 0) return;
+    const last = new Map(segment.filter(isReveal).map(event => [slotOfReveal(event), event]));
+    for (const event of segment) {
+      if (!isReveal(event) || last.get(slotOfReveal(event)) === event) result.push(event);
+    }
+    segment = [];
+  };
+  for (const event of events) {
+    if (event.name === 'DisputeFinalized') {
+      flushSegment();
+      result.push(event);
+    } else {
+      segment.push(event);
+    }
+  }
+  flushSegment();
+  return result;
 };
 
 const resolveWatcher = (

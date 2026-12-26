@@ -1,6 +1,9 @@
 import { expect, test } from 'bun:test';
+import { AbiCoder, keccak256 } from 'ethers';
 
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../../account/crypto';
+import { encodeInt512 } from '../../../jurisdiction/adapter/encoding/int512';
+import { PROOF_BODY_ABI } from '../../../protocol/dispute/proof-body';
 import { generateLazyEntityId } from '../../../entity/factory';
 import type { EntityReplica, EntityState } from '../../../entity/types';
 import { buildJEventObservationInput } from '../../../jurisdiction/adapter/events/event-observation';
@@ -110,4 +113,60 @@ test('a slot that takes every ratio in one block reaches an Entity once, with it
   const seen = observed.blocks.flatMap(block => block.events).map(event =>
     event.type === 'HashLadderRevealRegistered' ? [event.data.ladderHash, event.data.fillRatio, event.logIndex] : []);
   expect(seen).toEqual([[otherHash, 0x0fff, 0], [ladderHash, 0xffff, 0xffff]]);
+});
+
+test('a DisputeFinalized event splits same-block reveal deduplication so pre- and post-finality ratios both arrive', () => {
+  const { envs: [env], validators: [signerId], route, read } = sharedUser('target');
+  const entityId = route.target.counterpartyEntityId;
+  const counterentity = route.target.entityId;
+  const finalProofbody = {
+    watchSeed: word(0x44),
+    leftResponseSeconds: 10,
+    rightResponseSeconds: 10,
+    offdeltas: [encodeInt512(5n)],
+    tokenIds: [1n],
+    transformers: [],
+  };
+  const bodyHash = keccak256(AbiCoder.defaultAbiCoder().encode([PROOF_BODY_ABI], [finalProofbody]));
+  const finalized: JEventIngress = {
+    name: 'DisputeFinalized',
+    args: {
+      sender: entityId,
+      counterentity,
+      initialNonce: 1n,
+      initialProofbodyHash: bodyHash,
+      finalProofbodyHash: bodyHash,
+      finalizationEvidenceHash: word(0x66),
+      finalProofbody,
+    },
+    blockNumber: 11,
+    blockHash: word(11),
+    transactionHash: word(0x72),
+    logIndex: 3,
+    disputeFinalizationEvidence: {
+      sender: entityId,
+      counterentity,
+      initialNonce: '1',
+      finalNonce: '2',
+      initialProofbodyHash: bodyHash,
+      finalProofbodyHash: bodyHash,
+      proposerIsLeft: true,
+      leftArguments: '0x',
+      rightArguments: '0x',
+      startedByLeft: true,
+      sig: '0x01',
+    },
+  };
+  const observed = read(env!, signerId!, [route], [
+    reveal(0x0100, 1),
+    reveal(0x0123, 2),
+    finalized,
+    reveal(0x0200, 4),
+    reveal(0x0234, 5),
+  ]);
+  const summary = observed.blocks.flatMap(block => block.events).map(event =>
+    event.type === 'HashLadderRevealRegistered'
+      ? `Reveal:${event.data.fillRatio.toString(16)}@${event.logIndex}`
+      : event.type);
+  expect(summary).toEqual(['Reveal:123@2', 'DisputeFinalized', 'Reveal:234@5']);
 });

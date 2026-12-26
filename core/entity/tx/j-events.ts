@@ -1545,7 +1545,16 @@ const applyHashLadderRevealRegisteredJEvent = (
     const field = leg === 'source' ? 'sourceRegistryFillRatio' : 'targetRegistryFillRatio';
     if (!routes || !leg || isCrossJurisdictionTerminalStatus(found.status)) continue;
     const isLate = leg === 'source' && isCrossJSourceRevealLate(sourceAccountOf(newState, found), data.raisedAt);
-    if (!isLate && (found[field] ?? 0) >= data.fillRatio) continue;
+    // Mirror Depository.hashLadderReveals(ladderHash, latest) & HashLadderRegistry.registerReveal:
+    // partial and full (0xFFFF) track independent timestamps. A late 0xFFFF reveal or an equal/lower
+    // late partial write is ignored and never voids a timely partial reveal on Source; only a strictly
+    // higher late partial raise moves partialRaisedAt past windowEnd.
+    if (isLate) {
+      const current = found[field] ?? 0;
+      if (data.fillRatio === 0xffff || current === 0xffff || data.fillRatio <= current) continue;
+    } else if ((found[field] ?? 0) >= data.fillRatio) {
+      continue;
+    }
     const route = getEntityCollectionValueForWrite(routes, found.orderId);
     if (!route) {
       throw haltRuntimeFailure(
