@@ -97,7 +97,7 @@ export function walletCanCloseSafely(
 		summaries: ReadonlyArray<{ entityId?: string | null; signerId?: string | null }>;
 		accounts: ReadonlyArray<Pick<AccountView, 'isLeft' | 'dispute' | 'doc'>>;
 		accountsPage?: { totalItems: number; nextCursor: string | null } | undefined;
-		frame?: { activeEntity?: { core?: { crossJurisdictionSwaps?: ReadonlyMap<string, { status: string }> } } } | null;
+		frame?: { activeEntity?: { core?: { crossJurisdictionSwaps?: ReadonlyMap<string, { status: string }> } | null } | null } | null;
 	},
 	nowMs: number,
 ): boolean {

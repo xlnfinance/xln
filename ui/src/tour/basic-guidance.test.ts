@@ -57,9 +57,9 @@ const makeCtx = (
     ...wallet({
       accounts,
       summaries: overrides?.summaries ?? ([{ entityId: owner, signerId: 'signer' }] as unknown as TourContext['wallet']['summaries']),
-      accountsPage: overrides && 'accountsPage' in overrides
-        ? overrides.accountsPage
-        : { totalItems: accounts.length, nextCursor: null, pageCount: 1 },
+      ...(overrides && 'accountsPage' in overrides
+        ? (overrides.accountsPage ? { accountsPage: overrides.accountsPage } : {})
+        : { accountsPage: { totalItems: accounts.length, nextCursor: null, pageCount: 1 } }),
     }),
     ...(overrides?.crossJurisdictionSwaps
       ? { frame: { activeEntity: { core: { crossJurisdictionSwaps: overrides.crossJurisdictionSwaps } } } as unknown as TourContext['wallet']['frame'] }
