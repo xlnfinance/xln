@@ -121,12 +121,19 @@ function useRelayBook(input: {
     }
     const url = resolution.url;
     let socket: WebSocket | null = null;
+    let disposed = false;
     let seq = 0;
     let failures = 0;
     let silent = false;
     let deadline: ReturnType<typeof setTimeout> | undefined;
     let retry: ReturnType<typeof setTimeout> | undefined;
+    const scheduleRetry = () => {
+      if (disposed) return;
+      clearTimeout(retry);
+      retry = setTimeout(connect, Math.min(RELAY_RETRY_LONGEST_MS, RELAY_RETRY_FIRST_MS * 2 ** failures++));
+    };
     const unavailable = (reason: string) => {
+      if (disposed) return;
       clearTimeout(deadline);
       setSnapshot(null);
       setStatus('unavailable');
@@ -162,6 +169,7 @@ function useRelayBook(input: {
       }
     };
     const connect = () => {
+      if (disposed) return;
       clearTimeout(retry);
       const previous = socket;
       const current = new WebSocket(url);
@@ -169,7 +177,7 @@ function useRelayBook(input: {
       release(previous);
       awaitResponse(RELAY_STALE_MS);
       current.onopen = () => {
-        if (socket !== current) {
+        if (disposed || socket !== current) {
           current.close();
           return;
         }
@@ -222,23 +230,22 @@ function useRelayBook(input: {
           setStatus('no-market');
         } else if (message.type === 'error') {
           unavailable(message.error);
-          clearTimeout(retry);
-          retry = setTimeout(connect, Math.min(RELAY_RETRY_LONGEST_MS, RELAY_RETRY_FIRST_MS * 2 ** failures++));
+          scheduleRetry();
         }
       };
       current.onerror = () => {
         if (socket === current) unavailable('The market connection failed. Connecting again.');
       };
       current.onclose = () => {
-        if (socket !== current) return;
+        if (disposed || socket !== current) return;
         unavailable('The market connection closed. Connecting again.');
-        retry = setTimeout(connect, Math.min(RELAY_RETRY_LONGEST_MS, RELAY_RETRY_FIRST_MS * 2 ** failures++));
+        scheduleRetry();
       };
     };
     // A sleeping phone loses the connection, often without a word. Nobody should wait for the next attempt then.
     const wake = () => {
       const lost = silent || (socket !== null && socket.readyState > WebSocket.OPEN);
-      if (document.visibilityState !== 'visible' || !lost) return;
+      if (disposed || document.visibilityState !== 'visible' || !lost) return;
       failures = 0;
       connect();
     };
@@ -247,6 +254,7 @@ function useRelayBook(input: {
     connect();
     document.addEventListener('visibilitychange', wake);
     return () => {
+      disposed = true;
       const last = socket;
       socket = null;
       clearTimeout(deadline);
