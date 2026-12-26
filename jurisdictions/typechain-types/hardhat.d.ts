@@ -50,6 +50,10 @@ declare module "hardhat/types/runtime" {
       signerOrOptions?: ethers.Signer | FactoryOptions
     ): Promise<Contracts.EntityRegistry__factory>;
     getContractFactory(
+      name: "EntityRegistryOps",
+      signerOrOptions?: ethers.Signer | FactoryOptions
+    ): Promise<Contracts.EntityRegistryOps__factory>;
+    getContractFactory(
       name: "ERC1155Mock",
       signerOrOptions?: ethers.Signer | FactoryOptions
     ): Promise<Contracts.ERC1155Mock__factory>;
@@ -204,6 +208,11 @@ declare module "hardhat/types/runtime" {
       signer?: ethers.Signer
     ): Promise<Contracts.EntityRegistry>;
     getContractAt(
+      name: "EntityRegistryOps",
+      address: string | ethers.Addressable,
+      signer?: ethers.Signer
+    ): Promise<Contracts.EntityRegistryOps>;
+    getContractAt(
       name: "ERC1155Mock",
       address: string | ethers.Addressable,
       signer?: ethers.Signer
@@ -376,6 +385,10 @@ declare module "hardhat/types/runtime" {
       signerOrOptions?: ethers.Signer | DeployContractOptions
     ): Promise<Contracts.EntityRegistry>;
     deployContract(
+      name: "EntityRegistryOps",
+      signerOrOptions?: ethers.Signer | DeployContractOptions
+    ): Promise<Contracts.EntityRegistryOps>;
+    deployContract(
       name: "ERC1155Mock",
       signerOrOptions?: ethers.Signer | DeployContractOptions
     ): Promise<Contracts.ERC1155Mock>;
@@ -529,6 +542,11 @@ declare module "hardhat/types/runtime" {
       args: any[],
       signerOrOptions?: ethers.Signer | DeployContractOptions
     ): Promise<Contracts.EntityRegistry>;
+    deployContract(
+      name: "EntityRegistryOps",
+      args: any[],
+      signerOrOptions?: ethers.Signer | DeployContractOptions
+    ): Promise<Contracts.EntityRegistryOps>;
     deployContract(
       name: "ERC1155Mock",
       args: any[],

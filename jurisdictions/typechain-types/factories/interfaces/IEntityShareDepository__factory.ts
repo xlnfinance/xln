@@ -47,6 +47,40 @@ const _abi = [
     type: "function",
   },
   {
+    inputs: [
+      {
+        internalType: "bytes32",
+        name: "a",
+        type: "bytes32",
+      },
+      {
+        internalType: "bytes32",
+        name: "b",
+        type: "bytes32",
+      },
+      {
+        internalType: "uint256",
+        name: "tokenId",
+        type: "uint256",
+      },
+      {
+        internalType: "uint48",
+        name: "timestamp",
+        type: "uint48",
+      },
+    ],
+    name: "collateralBalanceAt",
+    outputs: [
+      {
+        internalType: "uint256",
+        name: "",
+        type: "uint256",
+      },
+    ],
+    stateMutability: "view",
+    type: "function",
+  },
+  {
     inputs: [],
     name: "entityRegistry",
     outputs: [
@@ -115,6 +149,24 @@ const _abi = [
       },
     ],
     stateMutability: "view",
+    type: "function",
+  },
+  {
+    inputs: [
+      {
+        internalType: "uint16",
+        name: "tokenId",
+        type: "uint16",
+      },
+      {
+        internalType: "uint88",
+        name: "amount",
+        type: "uint88",
+      },
+    ],
+    name: "setBatchFee",
+    outputs: [],
+    stateMutability: "nonpayable",
     type: "function",
   },
 ] as const;

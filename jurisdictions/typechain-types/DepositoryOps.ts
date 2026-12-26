@@ -475,19 +475,40 @@ export type BatchStructOutput = [
 export interface DepositoryOpsInterface extends Interface {
   getFunction(
     nameOrSignature:
+      | "BATCH_FEE_TIMELOCK"
+      | "MAX_BATCH_FEE"
+      | "TESTNET_BATCH_FEE_TIMELOCK"
       | "assertBatch"
       | "computeBatchHankoHash"
+      | "govCollateralBalanceAt"
       | "govReserveBalanceAt"
       | "isValidExternalToken"
   ): FunctionFragment;
 
   getEvent(
     nameOrSignatureOrTopic:
+      | "BatchFeeQueued"
+      | "BatchFeeUpdated"
+      | "DebtCreated"
+      | "DebtEnforced"
       | "DebtForgiven"
       | "DisputeFinalized"
+      | "ReserveUpdated"
       | "TokenRegistered"
   ): EventFragment;
 
+  encodeFunctionData(
+    functionFragment: "BATCH_FEE_TIMELOCK",
+    values?: undefined
+  ): string;
+  encodeFunctionData(
+    functionFragment: "MAX_BATCH_FEE",
+    values?: undefined
+  ): string;
+  encodeFunctionData(
+    functionFragment: "TESTNET_BATCH_FEE_TIMELOCK",
+    values?: undefined
+  ): string;
   encodeFunctionData(
     functionFragment: "assertBatch",
     values: [BatchStruct]
@@ -495,6 +516,10 @@ export interface DepositoryOpsInterface extends Interface {
   encodeFunctionData(
     functionFragment: "computeBatchHankoHash",
     values: [BytesLike, BytesLike, BytesLike, BigNumberish]
+  ): string;
+  encodeFunctionData(
+    functionFragment: "govCollateralBalanceAt",
+    values: [BytesLike, BytesLike, BigNumberish, BigNumberish]
   ): string;
   encodeFunctionData(
     functionFragment: "govReserveBalanceAt",
@@ -506,11 +531,27 @@ export interface DepositoryOpsInterface extends Interface {
   ): string;
 
   decodeFunctionResult(
+    functionFragment: "BATCH_FEE_TIMELOCK",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "MAX_BATCH_FEE",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "TESTNET_BATCH_FEE_TIMELOCK",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
     functionFragment: "assertBatch",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
     functionFragment: "computeBatchHankoHash",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "govCollateralBalanceAt",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
@@ -521,6 +562,103 @@ export interface DepositoryOpsInterface extends Interface {
     functionFragment: "isValidExternalToken",
     data: BytesLike
   ): Result;
+}
+
+export namespace BatchFeeQueuedEvent {
+  export type InputTuple = [
+    tokenId: BigNumberish,
+    amount: BigNumberish,
+    effectiveAt: BigNumberish
+  ];
+  export type OutputTuple = [
+    tokenId: bigint,
+    amount: bigint,
+    effectiveAt: bigint
+  ];
+  export interface OutputObject {
+    tokenId: bigint;
+    amount: bigint;
+    effectiveAt: bigint;
+  }
+  export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
+  export type Filter = TypedDeferredTopicFilter<Event>;
+  export type Log = TypedEventLog<Event>;
+  export type LogDescription = TypedLogDescription<Event>;
+}
+
+export namespace BatchFeeUpdatedEvent {
+  export type InputTuple = [tokenId: BigNumberish, amount: BigNumberish];
+  export type OutputTuple = [tokenId: bigint, amount: bigint];
+  export interface OutputObject {
+    tokenId: bigint;
+    amount: bigint;
+  }
+  export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
+  export type Filter = TypedDeferredTopicFilter<Event>;
+  export type Log = TypedEventLog<Event>;
+  export type LogDescription = TypedLogDescription<Event>;
+}
+
+export namespace DebtCreatedEvent {
+  export type InputTuple = [
+    debtor: BytesLike,
+    creditor: BytesLike,
+    tokenId: BigNumberish,
+    amount: Uint512Struct,
+    debtIndex: BigNumberish,
+    debtSeq: BigNumberish
+  ];
+  export type OutputTuple = [
+    debtor: string,
+    creditor: string,
+    tokenId: bigint,
+    amount: Uint512StructOutput,
+    debtIndex: bigint,
+    debtSeq: bigint
+  ];
+  export interface OutputObject {
+    debtor: string;
+    creditor: string;
+    tokenId: bigint;
+    amount: Uint512StructOutput;
+    debtIndex: bigint;
+    debtSeq: bigint;
+  }
+  export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
+  export type Filter = TypedDeferredTopicFilter<Event>;
+  export type Log = TypedEventLog<Event>;
+  export type LogDescription = TypedLogDescription<Event>;
+}
+
+export namespace DebtEnforcedEvent {
+  export type InputTuple = [
+    debtor: BytesLike,
+    creditor: BytesLike,
+    tokenId: BigNumberish,
+    amountPaid: BigNumberish,
+    remainingAmount: Uint512Struct,
+    newDebtIndex: BigNumberish
+  ];
+  export type OutputTuple = [
+    debtor: string,
+    creditor: string,
+    tokenId: bigint,
+    amountPaid: bigint,
+    remainingAmount: Uint512StructOutput,
+    newDebtIndex: bigint
+  ];
+  export interface OutputObject {
+    debtor: string;
+    creditor: string;
+    tokenId: bigint;
+    amountPaid: bigint;
+    remainingAmount: Uint512StructOutput;
+    newDebtIndex: bigint;
+  }
+  export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
+  export type Filter = TypedDeferredTopicFilter<Event>;
+  export type Log = TypedEventLog<Event>;
+  export type LogDescription = TypedLogDescription<Event>;
 }
 
 export namespace DebtForgivenEvent {
@@ -578,6 +716,28 @@ export namespace DisputeFinalizedEvent {
     finalizationEvidenceHash: string;
     proofbody: string;
     finalization: DisputeFinalizationDataStructOutput;
+  }
+  export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
+  export type Filter = TypedDeferredTopicFilter<Event>;
+  export type Log = TypedEventLog<Event>;
+  export type LogDescription = TypedLogDescription<Event>;
+}
+
+export namespace ReserveUpdatedEvent {
+  export type InputTuple = [
+    entity: BytesLike,
+    tokenId: BigNumberish,
+    newBalance: BigNumberish
+  ];
+  export type OutputTuple = [
+    entity: string,
+    tokenId: bigint,
+    newBalance: bigint
+  ];
+  export interface OutputObject {
+    entity: string;
+    tokenId: bigint;
+    newBalance: bigint;
   }
   export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
   export type Filter = TypedDeferredTopicFilter<Event>;
@@ -653,6 +813,12 @@ export interface DepositoryOps extends BaseContract {
     event?: TCEvent
   ): Promise<this>;
 
+  BATCH_FEE_TIMELOCK: TypedContractMethod<[], [bigint], "view">;
+
+  MAX_BATCH_FEE: TypedContractMethod<[], [bigint], "view">;
+
+  TESTNET_BATCH_FEE_TIMELOCK: TypedContractMethod<[], [bigint], "view">;
+
   assertBatch: TypedContractMethod<[batch: BatchStruct], [void], "view">;
 
   computeBatchHankoHash: TypedContractMethod<
@@ -663,6 +829,17 @@ export interface DepositoryOps extends BaseContract {
       nonce: BigNumberish
     ],
     [string],
+    "view"
+  >;
+
+  govCollateralBalanceAt: TypedContractMethod<
+    [
+      a: BytesLike,
+      b: BytesLike,
+      tokenId: BigNumberish,
+      timestamp: BigNumberish
+    ],
+    [bigint],
     "view"
   >;
 
@@ -688,6 +865,15 @@ export interface DepositoryOps extends BaseContract {
   ): T;
 
   getFunction(
+    nameOrSignature: "BATCH_FEE_TIMELOCK"
+  ): TypedContractMethod<[], [bigint], "view">;
+  getFunction(
+    nameOrSignature: "MAX_BATCH_FEE"
+  ): TypedContractMethod<[], [bigint], "view">;
+  getFunction(
+    nameOrSignature: "TESTNET_BATCH_FEE_TIMELOCK"
+  ): TypedContractMethod<[], [bigint], "view">;
+  getFunction(
     nameOrSignature: "assertBatch"
   ): TypedContractMethod<[batch: BatchStruct], [void], "view">;
   getFunction(
@@ -700,6 +886,18 @@ export interface DepositoryOps extends BaseContract {
       nonce: BigNumberish
     ],
     [string],
+    "view"
+  >;
+  getFunction(
+    nameOrSignature: "govCollateralBalanceAt"
+  ): TypedContractMethod<
+    [
+      a: BytesLike,
+      b: BytesLike,
+      tokenId: BigNumberish,
+      timestamp: BigNumberish
+    ],
+    [bigint],
     "view"
   >;
   getFunction(
@@ -723,6 +921,34 @@ export interface DepositoryOps extends BaseContract {
   >;
 
   getEvent(
+    key: "BatchFeeQueued"
+  ): TypedContractEvent<
+    BatchFeeQueuedEvent.InputTuple,
+    BatchFeeQueuedEvent.OutputTuple,
+    BatchFeeQueuedEvent.OutputObject
+  >;
+  getEvent(
+    key: "BatchFeeUpdated"
+  ): TypedContractEvent<
+    BatchFeeUpdatedEvent.InputTuple,
+    BatchFeeUpdatedEvent.OutputTuple,
+    BatchFeeUpdatedEvent.OutputObject
+  >;
+  getEvent(
+    key: "DebtCreated"
+  ): TypedContractEvent<
+    DebtCreatedEvent.InputTuple,
+    DebtCreatedEvent.OutputTuple,
+    DebtCreatedEvent.OutputObject
+  >;
+  getEvent(
+    key: "DebtEnforced"
+  ): TypedContractEvent<
+    DebtEnforcedEvent.InputTuple,
+    DebtEnforcedEvent.OutputTuple,
+    DebtEnforcedEvent.OutputObject
+  >;
+  getEvent(
     key: "DebtForgiven"
   ): TypedContractEvent<
     DebtForgivenEvent.InputTuple,
@@ -737,6 +963,13 @@ export interface DepositoryOps extends BaseContract {
     DisputeFinalizedEvent.OutputObject
   >;
   getEvent(
+    key: "ReserveUpdated"
+  ): TypedContractEvent<
+    ReserveUpdatedEvent.InputTuple,
+    ReserveUpdatedEvent.OutputTuple,
+    ReserveUpdatedEvent.OutputObject
+  >;
+  getEvent(
     key: "TokenRegistered"
   ): TypedContractEvent<
     TokenRegisteredEvent.InputTuple,
@@ -745,6 +978,50 @@ export interface DepositoryOps extends BaseContract {
   >;
 
   filters: {
+    "BatchFeeQueued(uint16,uint88,uint48)": TypedContractEvent<
+      BatchFeeQueuedEvent.InputTuple,
+      BatchFeeQueuedEvent.OutputTuple,
+      BatchFeeQueuedEvent.OutputObject
+    >;
+    BatchFeeQueued: TypedContractEvent<
+      BatchFeeQueuedEvent.InputTuple,
+      BatchFeeQueuedEvent.OutputTuple,
+      BatchFeeQueuedEvent.OutputObject
+    >;
+
+    "BatchFeeUpdated(uint16,uint88)": TypedContractEvent<
+      BatchFeeUpdatedEvent.InputTuple,
+      BatchFeeUpdatedEvent.OutputTuple,
+      BatchFeeUpdatedEvent.OutputObject
+    >;
+    BatchFeeUpdated: TypedContractEvent<
+      BatchFeeUpdatedEvent.InputTuple,
+      BatchFeeUpdatedEvent.OutputTuple,
+      BatchFeeUpdatedEvent.OutputObject
+    >;
+
+    "DebtCreated(bytes32,bytes32,uint256,tuple,uint256,uint256)": TypedContractEvent<
+      DebtCreatedEvent.InputTuple,
+      DebtCreatedEvent.OutputTuple,
+      DebtCreatedEvent.OutputObject
+    >;
+    DebtCreated: TypedContractEvent<
+      DebtCreatedEvent.InputTuple,
+      DebtCreatedEvent.OutputTuple,
+      DebtCreatedEvent.OutputObject
+    >;
+
+    "DebtEnforced(bytes32,bytes32,uint256,uint256,tuple,uint256)": TypedContractEvent<
+      DebtEnforcedEvent.InputTuple,
+      DebtEnforcedEvent.OutputTuple,
+      DebtEnforcedEvent.OutputObject
+    >;
+    DebtEnforced: TypedContractEvent<
+      DebtEnforcedEvent.InputTuple,
+      DebtEnforcedEvent.OutputTuple,
+      DebtEnforcedEvent.OutputObject
+    >;
+
     "DebtForgiven(bytes32,bytes32,uint256,tuple,uint256)": TypedContractEvent<
       DebtForgivenEvent.InputTuple,
       DebtForgivenEvent.OutputTuple,
@@ -765,6 +1042,17 @@ export interface DepositoryOps extends BaseContract {
       DisputeFinalizedEvent.InputTuple,
       DisputeFinalizedEvent.OutputTuple,
       DisputeFinalizedEvent.OutputObject
+    >;
+
+    "ReserveUpdated(bytes32,uint256,uint256)": TypedContractEvent<
+      ReserveUpdatedEvent.InputTuple,
+      ReserveUpdatedEvent.OutputTuple,
+      ReserveUpdatedEvent.OutputObject
+    >;
+    ReserveUpdated: TypedContractEvent<
+      ReserveUpdatedEvent.InputTuple,
+      ReserveUpdatedEvent.OutputTuple,
+      ReserveUpdatedEvent.OutputObject
     >;
 
     "TokenRegistered(uint256,uint8,address,uint256)": TypedContractEvent<

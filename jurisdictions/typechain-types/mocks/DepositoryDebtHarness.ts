@@ -282,10 +282,14 @@ export interface DepositoryDebtHarnessInterface extends Interface {
       | "_tokens"
       | "activeDebts"
       | "adminRegisterExternalToken"
+      | "batchFeeConfig"
+      | "blockFloorMs"
       | "clauseEvaluator"
+      | "collateralBalanceAt"
       | "computeWatchtowerCounterDisputeHash"
       | "debtOutstanding"
       | "debtSeq"
+      | "disputeStartBlocks"
       | "enforceDebts"
       | "entityNonces"
       | "entityRegistry"
@@ -305,12 +309,15 @@ export interface DepositoryDebtHarnessInterface extends Interface {
       | "reserveBalanceAt"
       | "revealSecret"
       | "secretReveals"
+      | "setBatchFee"
       | "watchtowerCounterDispute"
   ): FunctionFragment;
 
   getEvent(
     nameOrSignatureOrTopic:
       | "AccountSettled"
+      | "BatchFeeQueued"
+      | "BatchFeeUpdated"
       | "CooperativeClose"
       | "CounterDisputeRegistered"
       | "DebtCreated"
@@ -369,8 +376,20 @@ export interface DepositoryDebtHarnessInterface extends Interface {
     values: [ExternalTokenToReserveStruct]
   ): string;
   encodeFunctionData(
+    functionFragment: "batchFeeConfig",
+    values?: undefined
+  ): string;
+  encodeFunctionData(
+    functionFragment: "blockFloorMs",
+    values?: undefined
+  ): string;
+  encodeFunctionData(
     functionFragment: "clauseEvaluator",
     values?: undefined
+  ): string;
+  encodeFunctionData(
+    functionFragment: "collateralBalanceAt",
+    values: [BytesLike, BytesLike, BigNumberish, BigNumberish]
   ): string;
   encodeFunctionData(
     functionFragment: "computeWatchtowerCounterDisputeHash",
@@ -389,6 +408,10 @@ export interface DepositoryDebtHarnessInterface extends Interface {
     values: [BytesLike, BigNumberish]
   ): string;
   encodeFunctionData(functionFragment: "debtSeq", values?: undefined): string;
+  encodeFunctionData(
+    functionFragment: "disputeStartBlocks",
+    values: [BytesLike]
+  ): string;
   encodeFunctionData(
     functionFragment: "enforceDebts",
     values: [BytesLike, BigNumberish, BigNumberish]
@@ -466,6 +489,10 @@ export interface DepositoryDebtHarnessInterface extends Interface {
     values: [BytesLike]
   ): string;
   encodeFunctionData(
+    functionFragment: "setBatchFee",
+    values: [BigNumberish, BigNumberish]
+  ): string;
+  encodeFunctionData(
     functionFragment: "watchtowerCounterDispute",
     values: [
       BytesLike,
@@ -503,7 +530,19 @@ export interface DepositoryDebtHarnessInterface extends Interface {
     data: BytesLike
   ): Result;
   decodeFunctionResult(
+    functionFragment: "batchFeeConfig",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "blockFloorMs",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
     functionFragment: "clauseEvaluator",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "collateralBalanceAt",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
@@ -515,6 +554,10 @@ export interface DepositoryDebtHarnessInterface extends Interface {
     data: BytesLike
   ): Result;
   decodeFunctionResult(functionFragment: "debtSeq", data: BytesLike): Result;
+  decodeFunctionResult(
+    functionFragment: "disputeStartBlocks",
+    data: BytesLike
+  ): Result;
   decodeFunctionResult(
     functionFragment: "enforceDebts",
     data: BytesLike
@@ -592,6 +635,10 @@ export interface DepositoryDebtHarnessInterface extends Interface {
     data: BytesLike
   ): Result;
   decodeFunctionResult(
+    functionFragment: "setBatchFee",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
     functionFragment: "watchtowerCounterDispute",
     data: BytesLike
   ): Result;
@@ -602,6 +649,41 @@ export namespace AccountSettledEvent {
   export type OutputTuple = [settled: AccountSettlementStructOutput[]];
   export interface OutputObject {
     settled: AccountSettlementStructOutput[];
+  }
+  export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
+  export type Filter = TypedDeferredTopicFilter<Event>;
+  export type Log = TypedEventLog<Event>;
+  export type LogDescription = TypedLogDescription<Event>;
+}
+
+export namespace BatchFeeQueuedEvent {
+  export type InputTuple = [
+    tokenId: BigNumberish,
+    amount: BigNumberish,
+    effectiveAt: BigNumberish
+  ];
+  export type OutputTuple = [
+    tokenId: bigint,
+    amount: bigint,
+    effectiveAt: bigint
+  ];
+  export interface OutputObject {
+    tokenId: bigint;
+    amount: bigint;
+    effectiveAt: bigint;
+  }
+  export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
+  export type Filter = TypedDeferredTopicFilter<Event>;
+  export type Log = TypedEventLog<Event>;
+  export type LogDescription = TypedLogDescription<Event>;
+}
+
+export namespace BatchFeeUpdatedEvent {
+  export type InputTuple = [tokenId: BigNumberish, amount: BigNumberish];
+  export type OutputTuple = [tokenId: bigint, amount: bigint];
+  export interface OutputObject {
+    tokenId: bigint;
+    amount: bigint;
   }
   export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
   export type Filter = TypedDeferredTopicFilter<Event>;
@@ -1168,7 +1250,34 @@ export interface DepositoryDebtHarness extends BaseContract {
     "nonpayable"
   >;
 
+  batchFeeConfig: TypedContractMethod<
+    [],
+    [
+      [bigint, bigint, bigint, bigint, bigint] & {
+        feeTokenId: bigint;
+        feeAmount: bigint;
+        pendingTokenId: bigint;
+        pendingAmount: bigint;
+        effectiveAt: bigint;
+      }
+    ],
+    "view"
+  >;
+
+  blockFloorMs: TypedContractMethod<[], [bigint], "view">;
+
   clauseEvaluator: TypedContractMethod<[], [string], "view">;
+
+  collateralBalanceAt: TypedContractMethod<
+    [
+      a: BytesLike,
+      b: BytesLike,
+      tokenId: BigNumberish,
+      timestamp: BigNumberish
+    ],
+    [bigint],
+    "view"
+  >;
 
   computeWatchtowerCounterDisputeHash: TypedContractMethod<
     [
@@ -1191,6 +1300,8 @@ export interface DepositoryDebtHarness extends BaseContract {
   >;
 
   debtSeq: TypedContractMethod<[], [bigint], "view">;
+
+  disputeStartBlocks: TypedContractMethod<[arg0: BytesLike], [bigint], "view">;
 
   enforceDebts: TypedContractMethod<
     [entity: BytesLike, tokenId: BigNumberish, maxIterations: BigNumberish],
@@ -1312,6 +1423,12 @@ export interface DepositoryDebtHarness extends BaseContract {
   revealSecret: TypedContractMethod<[secret: BytesLike], [void], "nonpayable">;
 
   secretReveals: TypedContractMethod<[arg0: BytesLike], [bigint], "view">;
+
+  setBatchFee: TypedContractMethod<
+    [tokenId: BigNumberish, amount: BigNumberish],
+    [void],
+    "nonpayable"
+  >;
 
   watchtowerCounterDispute: TypedContractMethod<
     [
@@ -1443,8 +1560,38 @@ export interface DepositoryDebtHarness extends BaseContract {
     "nonpayable"
   >;
   getFunction(
+    nameOrSignature: "batchFeeConfig"
+  ): TypedContractMethod<
+    [],
+    [
+      [bigint, bigint, bigint, bigint, bigint] & {
+        feeTokenId: bigint;
+        feeAmount: bigint;
+        pendingTokenId: bigint;
+        pendingAmount: bigint;
+        effectiveAt: bigint;
+      }
+    ],
+    "view"
+  >;
+  getFunction(
+    nameOrSignature: "blockFloorMs"
+  ): TypedContractMethod<[], [bigint], "view">;
+  getFunction(
     nameOrSignature: "clauseEvaluator"
   ): TypedContractMethod<[], [string], "view">;
+  getFunction(
+    nameOrSignature: "collateralBalanceAt"
+  ): TypedContractMethod<
+    [
+      a: BytesLike,
+      b: BytesLike,
+      tokenId: BigNumberish,
+      timestamp: BigNumberish
+    ],
+    [bigint],
+    "view"
+  >;
   getFunction(
     nameOrSignature: "computeWatchtowerCounterDisputeHash"
   ): TypedContractMethod<
@@ -1470,6 +1617,9 @@ export interface DepositoryDebtHarness extends BaseContract {
   getFunction(
     nameOrSignature: "debtSeq"
   ): TypedContractMethod<[], [bigint], "view">;
+  getFunction(
+    nameOrSignature: "disputeStartBlocks"
+  ): TypedContractMethod<[arg0: BytesLike], [bigint], "view">;
   getFunction(
     nameOrSignature: "enforceDebts"
   ): TypedContractMethod<
@@ -1603,6 +1753,13 @@ export interface DepositoryDebtHarness extends BaseContract {
     nameOrSignature: "secretReveals"
   ): TypedContractMethod<[arg0: BytesLike], [bigint], "view">;
   getFunction(
+    nameOrSignature: "setBatchFee"
+  ): TypedContractMethod<
+    [tokenId: BigNumberish, amount: BigNumberish],
+    [void],
+    "nonpayable"
+  >;
+  getFunction(
     nameOrSignature: "watchtowerCounterDispute"
   ): TypedContractMethod<
     [
@@ -1622,6 +1779,20 @@ export interface DepositoryDebtHarness extends BaseContract {
     AccountSettledEvent.InputTuple,
     AccountSettledEvent.OutputTuple,
     AccountSettledEvent.OutputObject
+  >;
+  getEvent(
+    key: "BatchFeeQueued"
+  ): TypedContractEvent<
+    BatchFeeQueuedEvent.InputTuple,
+    BatchFeeQueuedEvent.OutputTuple,
+    BatchFeeQueuedEvent.OutputObject
+  >;
+  getEvent(
+    key: "BatchFeeUpdated"
+  ): TypedContractEvent<
+    BatchFeeUpdatedEvent.InputTuple,
+    BatchFeeUpdatedEvent.OutputTuple,
+    BatchFeeUpdatedEvent.OutputObject
   >;
   getEvent(
     key: "CooperativeClose"
@@ -1732,6 +1903,28 @@ export interface DepositoryDebtHarness extends BaseContract {
       AccountSettledEvent.InputTuple,
       AccountSettledEvent.OutputTuple,
       AccountSettledEvent.OutputObject
+    >;
+
+    "BatchFeeQueued(uint16,uint88,uint48)": TypedContractEvent<
+      BatchFeeQueuedEvent.InputTuple,
+      BatchFeeQueuedEvent.OutputTuple,
+      BatchFeeQueuedEvent.OutputObject
+    >;
+    BatchFeeQueued: TypedContractEvent<
+      BatchFeeQueuedEvent.InputTuple,
+      BatchFeeQueuedEvent.OutputTuple,
+      BatchFeeQueuedEvent.OutputObject
+    >;
+
+    "BatchFeeUpdated(uint16,uint88)": TypedContractEvent<
+      BatchFeeUpdatedEvent.InputTuple,
+      BatchFeeUpdatedEvent.OutputTuple,
+      BatchFeeUpdatedEvent.OutputObject
+    >;
+    BatchFeeUpdated: TypedContractEvent<
+      BatchFeeUpdatedEvent.InputTuple,
+      BatchFeeUpdatedEvent.OutputTuple,
+      BatchFeeUpdatedEvent.OutputObject
     >;
 
     "CooperativeClose(bytes32,bytes32,uint256)": TypedContractEvent<

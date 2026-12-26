@@ -23,6 +23,35 @@ import type {
   TypedContractMethod,
 } from "../common";
 
+export type CollateralAllocationStruct = {
+  voterEntityId: BytesLike;
+  amount: BigNumberish;
+};
+
+export type CollateralAllocationStructOutput = [
+  voterEntityId: string,
+  amount: bigint
+] & { voterEntityId: string; amount: bigint };
+
+export type HubVoteAttestationStruct = {
+  hubEntityId: BytesLike;
+  expiresAt: BigNumberish;
+  hubHanko: BytesLike;
+  allocations: CollateralAllocationStruct[];
+};
+
+export type HubVoteAttestationStructOutput = [
+  hubEntityId: string,
+  expiresAt: bigint,
+  hubHanko: string,
+  allocations: CollateralAllocationStructOutput[]
+] & {
+  hubEntityId: string;
+  expiresAt: bigint;
+  hubHanko: string;
+  allocations: CollateralAllocationStructOutput[];
+};
+
 export type EntityArticlesStruct = {
   controlDelay: BigNumberish;
   dividendDelay: BigNumberish;
@@ -49,6 +78,7 @@ export interface EntityRegistrySupplyHarnessInterface extends Interface {
       | "FOUNDATION_ENTITY"
       | "FOUNDATION_REGISTER_ENTITY"
       | "FOUNDATION_REGISTER_TOKEN"
+      | "FOUNDATION_SET_BATCH_FEE"
       | "MAX_BOARD_MEMBERS"
       | "MAX_SHARE_DEPOSITORIES"
       | "MAX_SHARE_SUPPORTERS"
@@ -62,6 +92,7 @@ export interface EntityRegistrySupplyHarnessInterface extends Interface {
       | "boardChangeDelays"
       | "boardEpochs"
       | "cancelBoardProposal"
+      | "cancelBoardProposalWithCollateral"
       | "cancelEntityRegistryAction"
       | "computeBoardProposalCancelHash"
       | "computeBoardProposalHash"
@@ -74,17 +105,14 @@ export interface EntityRegistrySupplyHarnessInterface extends Interface {
       | "controlActionNonces"
       | "depositoryControlBalanceAt"
       | "dividendBalanceAt"
-      | "encodeBoardProposalCancelHankoPayload"
-      | "encodeBoardProposalHankoPayload"
-      | "encodeCancelEntityRegistryActionHankoPayload"
-      | "encodeEntityTransferHankoPayload"
-      | "encodeReleaseControlSharesHankoPayload"
       | "entities"
       | "entityActionNonces"
       | "entityTransferTokens"
       | "extendFoundationDelay"
+      | "extendFoundationDelayWithCollateral"
       | "foundationAddShareDepository"
       | "foundationDeployer"
+      | "foundationQueueBatchFee"
       | "foundationRegisterEntity"
       | "foundationRegisterExternalToken"
       | "getEntityInfo"
@@ -96,12 +124,15 @@ export interface EntityRegistrySupplyHarnessInterface extends Interface {
       | "nextNumber"
       | "pendingProposalNonce"
       | "proposeBoard"
+      | "proposeBoardWithCollateral"
       | "proposedBoards"
       | "registerNumberedEntitiesBatch"
       | "registerNumberedEntity"
       | "registerNumberedEntityWithDelay"
       | "releaseControlShares"
       | "releaseControlSharesByControl"
+      | "releaseControlSharesByControlWithCollateral"
+      | "retiredBoardValidUntil"
       | "safeBatchTransferFrom"
       | "safeTransferFrom"
       | "setApprovalForAll"
@@ -186,6 +217,10 @@ export interface EntityRegistrySupplyHarnessInterface extends Interface {
     values?: undefined
   ): string;
   encodeFunctionData(
+    functionFragment: "FOUNDATION_SET_BATCH_FEE",
+    values?: undefined
+  ): string;
+  encodeFunctionData(
     functionFragment: "MAX_BOARD_MEMBERS",
     values?: undefined
   ): string;
@@ -236,6 +271,10 @@ export interface EntityRegistrySupplyHarnessInterface extends Interface {
   encodeFunctionData(
     functionFragment: "cancelBoardProposal",
     values: [BytesLike, BigNumberish, BytesLike[]]
+  ): string;
+  encodeFunctionData(
+    functionFragment: "cancelBoardProposalWithCollateral",
+    values: [BytesLike, BigNumberish, BytesLike[], HubVoteAttestationStruct[]]
   ): string;
   encodeFunctionData(
     functionFragment: "cancelEntityRegistryAction",
@@ -298,39 +337,6 @@ export interface EntityRegistrySupplyHarnessInterface extends Interface {
     functionFragment: "dividendBalanceAt",
     values: [AddressLike, BigNumberish, BigNumberish]
   ): string;
-  encodeFunctionData(
-    functionFragment: "encodeBoardProposalCancelHankoPayload",
-    values: [BytesLike, BytesLike, BigNumberish, BigNumberish, BigNumberish]
-  ): string;
-  encodeFunctionData(
-    functionFragment: "encodeBoardProposalHankoPayload",
-    values: [BytesLike, BytesLike, BigNumberish, BigNumberish]
-  ): string;
-  encodeFunctionData(
-    functionFragment: "encodeCancelEntityRegistryActionHankoPayload",
-    values: [BigNumberish, BigNumberish, BytesLike, BigNumberish]
-  ): string;
-  encodeFunctionData(
-    functionFragment: "encodeEntityTransferHankoPayload",
-    values: [
-      BigNumberish,
-      AddressLike,
-      BigNumberish,
-      BigNumberish,
-      BigNumberish
-    ]
-  ): string;
-  encodeFunctionData(
-    functionFragment: "encodeReleaseControlSharesHankoPayload",
-    values: [
-      BigNumberish,
-      AddressLike,
-      BigNumberish,
-      BigNumberish,
-      string,
-      BigNumberish
-    ]
-  ): string;
   encodeFunctionData(functionFragment: "entities", values: [BytesLike]): string;
   encodeFunctionData(
     functionFragment: "entityActionNonces",
@@ -345,12 +351,20 @@ export interface EntityRegistrySupplyHarnessInterface extends Interface {
     values: [BytesLike, BigNumberish, BytesLike[]]
   ): string;
   encodeFunctionData(
+    functionFragment: "extendFoundationDelayWithCollateral",
+    values: [BytesLike, BigNumberish, BytesLike[], HubVoteAttestationStruct[]]
+  ): string;
+  encodeFunctionData(
     functionFragment: "foundationAddShareDepository",
     values: [AddressLike, BytesLike, BigNumberish]
   ): string;
   encodeFunctionData(
     functionFragment: "foundationDeployer",
     values?: undefined
+  ): string;
+  encodeFunctionData(
+    functionFragment: "foundationQueueBatchFee",
+    values: [AddressLike, BigNumberish, BigNumberish, BytesLike, BigNumberish]
   ): string;
   encodeFunctionData(
     functionFragment: "foundationRegisterEntity",
@@ -404,6 +418,16 @@ export interface EntityRegistrySupplyHarnessInterface extends Interface {
     values: [BytesLike, BytesLike, BigNumberish, BytesLike[]]
   ): string;
   encodeFunctionData(
+    functionFragment: "proposeBoardWithCollateral",
+    values: [
+      BytesLike,
+      BytesLike,
+      BigNumberish,
+      BytesLike[],
+      HubVoteAttestationStruct[]
+    ]
+  ): string;
+  encodeFunctionData(
     functionFragment: "proposedBoards",
     values: [BytesLike]
   ): string;
@@ -441,6 +465,23 @@ export interface EntityRegistrySupplyHarnessInterface extends Interface {
       string,
       BytesLike[]
     ]
+  ): string;
+  encodeFunctionData(
+    functionFragment: "releaseControlSharesByControlWithCollateral",
+    values: [
+      BigNumberish,
+      AddressLike,
+      BytesLike,
+      BigNumberish,
+      BigNumberish,
+      string,
+      BytesLike[],
+      HubVoteAttestationStruct[]
+    ]
+  ): string;
+  encodeFunctionData(
+    functionFragment: "retiredBoardValidUntil",
+    values: [BytesLike, BytesLike]
   ): string;
   encodeFunctionData(
     functionFragment: "safeBatchTransferFrom",
@@ -547,6 +588,10 @@ export interface EntityRegistrySupplyHarnessInterface extends Interface {
     data: BytesLike
   ): Result;
   decodeFunctionResult(
+    functionFragment: "FOUNDATION_SET_BATCH_FEE",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
     functionFragment: "MAX_BOARD_MEMBERS",
     data: BytesLike
   ): Result;
@@ -593,6 +638,10 @@ export interface EntityRegistrySupplyHarnessInterface extends Interface {
   ): Result;
   decodeFunctionResult(
     functionFragment: "cancelBoardProposal",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "cancelBoardProposalWithCollateral",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
@@ -643,26 +692,6 @@ export interface EntityRegistrySupplyHarnessInterface extends Interface {
     functionFragment: "dividendBalanceAt",
     data: BytesLike
   ): Result;
-  decodeFunctionResult(
-    functionFragment: "encodeBoardProposalCancelHankoPayload",
-    data: BytesLike
-  ): Result;
-  decodeFunctionResult(
-    functionFragment: "encodeBoardProposalHankoPayload",
-    data: BytesLike
-  ): Result;
-  decodeFunctionResult(
-    functionFragment: "encodeCancelEntityRegistryActionHankoPayload",
-    data: BytesLike
-  ): Result;
-  decodeFunctionResult(
-    functionFragment: "encodeEntityTransferHankoPayload",
-    data: BytesLike
-  ): Result;
-  decodeFunctionResult(
-    functionFragment: "encodeReleaseControlSharesHankoPayload",
-    data: BytesLike
-  ): Result;
   decodeFunctionResult(functionFragment: "entities", data: BytesLike): Result;
   decodeFunctionResult(
     functionFragment: "entityActionNonces",
@@ -677,11 +706,19 @@ export interface EntityRegistrySupplyHarnessInterface extends Interface {
     data: BytesLike
   ): Result;
   decodeFunctionResult(
+    functionFragment: "extendFoundationDelayWithCollateral",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
     functionFragment: "foundationAddShareDepository",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
     functionFragment: "foundationDeployer",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "foundationQueueBatchFee",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
@@ -726,6 +763,10 @@ export interface EntityRegistrySupplyHarnessInterface extends Interface {
     data: BytesLike
   ): Result;
   decodeFunctionResult(
+    functionFragment: "proposeBoardWithCollateral",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
     functionFragment: "proposedBoards",
     data: BytesLike
   ): Result;
@@ -747,6 +788,14 @@ export interface EntityRegistrySupplyHarnessInterface extends Interface {
   ): Result;
   decodeFunctionResult(
     functionFragment: "releaseControlSharesByControl",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "releaseControlSharesByControlWithCollateral",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "retiredBoardValidUntil",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
@@ -1340,6 +1389,8 @@ export interface EntityRegistrySupplyHarness extends BaseContract {
 
   FOUNDATION_REGISTER_TOKEN: TypedContractMethod<[], [string], "view">;
 
+  FOUNDATION_SET_BATCH_FEE: TypedContractMethod<[], [string], "view">;
+
   MAX_BOARD_MEMBERS: TypedContractMethod<[], [bigint], "view">;
 
   MAX_SHARE_DEPOSITORIES: TypedContractMethod<[], [bigint], "view">;
@@ -1385,6 +1436,17 @@ export interface EntityRegistrySupplyHarness extends BaseContract {
       entityId: BytesLike,
       proposerType: BigNumberish,
       authorizations: BytesLike[]
+    ],
+    [void],
+    "nonpayable"
+  >;
+
+  cancelBoardProposalWithCollateral: TypedContractMethod<
+    [
+      entityId: BytesLike,
+      proposerType: BigNumberish,
+      authorizations: BytesLike[],
+      hubAttestations: HubVoteAttestationStruct[]
     ],
     [void],
     "nonpayable"
@@ -1509,65 +1571,6 @@ export interface EntityRegistrySupplyHarness extends BaseContract {
     "view"
   >;
 
-  encodeBoardProposalCancelHankoPayload: TypedContractMethod<
-    [
-      entityId: BytesLike,
-      proposedBoardHash: BytesLike,
-      proposedBy: BigNumberish,
-      cancelledBy: BigNumberish,
-      actionNonce: BigNumberish
-    ],
-    [string],
-    "view"
-  >;
-
-  encodeBoardProposalHankoPayload: TypedContractMethod<
-    [
-      entityId: BytesLike,
-      newBoardHash: BytesLike,
-      authority: BigNumberish,
-      actionNonce: BigNumberish
-    ],
-    [string],
-    "view"
-  >;
-
-  encodeCancelEntityRegistryActionHankoPayload: TypedContractMethod<
-    [
-      entityNumber: BigNumberish,
-      actionNonce: BigNumberish,
-      cancelledActionHash: BytesLike,
-      cancelledActionKind: BigNumberish
-    ],
-    [string],
-    "view"
-  >;
-
-  encodeEntityTransferHankoPayload: TypedContractMethod<
-    [
-      entityNumber: BigNumberish,
-      to: AddressLike,
-      tokenId: BigNumberish,
-      amount: BigNumberish,
-      actionNonce: BigNumberish
-    ],
-    [string],
-    "view"
-  >;
-
-  encodeReleaseControlSharesHankoPayload: TypedContractMethod<
-    [
-      entityNumber: BigNumberish,
-      depository: AddressLike,
-      controlAmount: BigNumberish,
-      dividendAmount: BigNumberish,
-      purpose: string,
-      actionNonce: BigNumberish
-    ],
-    [string],
-    "view"
-  >;
-
   entities: TypedContractMethod<
     [arg0: BytesLike],
     [
@@ -1622,6 +1625,17 @@ export interface EntityRegistrySupplyHarness extends BaseContract {
     "nonpayable"
   >;
 
+  extendFoundationDelayWithCollateral: TypedContractMethod<
+    [
+      entityId: BytesLike,
+      newFoundationDelay: BigNumberish,
+      controlHankos: BytesLike[],
+      hubAttestations: HubVoteAttestationStruct[]
+    ],
+    [void],
+    "nonpayable"
+  >;
+
   foundationAddShareDepository: TypedContractMethod<
     [depository: AddressLike, hankoData: BytesLike, actionNonce: BigNumberish],
     [void],
@@ -1629,6 +1643,18 @@ export interface EntityRegistrySupplyHarness extends BaseContract {
   >;
 
   foundationDeployer: TypedContractMethod<[], [string], "view">;
+
+  foundationQueueBatchFee: TypedContractMethod<
+    [
+      depository: AddressLike,
+      tokenId: BigNumberish,
+      amount: BigNumberish,
+      hankoData: BytesLike,
+      actionNonce: BigNumberish
+    ],
+    [void],
+    "nonpayable"
+  >;
 
   foundationRegisterEntity: TypedContractMethod<
     [
@@ -1716,6 +1742,18 @@ export interface EntityRegistrySupplyHarness extends BaseContract {
     "nonpayable"
   >;
 
+  proposeBoardWithCollateral: TypedContractMethod<
+    [
+      entityId: BytesLike,
+      encodedBoard: BytesLike,
+      proposerType: BigNumberish,
+      authorizations: BytesLike[],
+      hubAttestations: HubVoteAttestationStruct[]
+    ],
+    [void],
+    "nonpayable"
+  >;
+
   proposedBoards: TypedContractMethod<[arg0: BytesLike], [string], "view">;
 
   registerNumberedEntitiesBatch: TypedContractMethod<
@@ -1761,6 +1799,27 @@ export interface EntityRegistrySupplyHarness extends BaseContract {
     ],
     [void],
     "nonpayable"
+  >;
+
+  releaseControlSharesByControlWithCollateral: TypedContractMethod<
+    [
+      entityNumber: BigNumberish,
+      recipient: AddressLike,
+      beneficiaryEntity: BytesLike,
+      controlAmount: BigNumberish,
+      dividendAmount: BigNumberish,
+      purpose: string,
+      controlHankos: BytesLike[],
+      hubAttestations: HubVoteAttestationStruct[]
+    ],
+    [void],
+    "nonpayable"
+  >;
+
+  retiredBoardValidUntil: TypedContractMethod<
+    [arg0: BytesLike, arg1: BytesLike],
+    [bigint],
+    "view"
   >;
 
   safeBatchTransferFrom: TypedContractMethod<
@@ -1894,6 +1953,9 @@ export interface EntityRegistrySupplyHarness extends BaseContract {
     nameOrSignature: "FOUNDATION_REGISTER_TOKEN"
   ): TypedContractMethod<[], [string], "view">;
   getFunction(
+    nameOrSignature: "FOUNDATION_SET_BATCH_FEE"
+  ): TypedContractMethod<[], [string], "view">;
+  getFunction(
     nameOrSignature: "MAX_BOARD_MEMBERS"
   ): TypedContractMethod<[], [bigint], "view">;
   getFunction(
@@ -1944,6 +2006,18 @@ export interface EntityRegistrySupplyHarness extends BaseContract {
       entityId: BytesLike,
       proposerType: BigNumberish,
       authorizations: BytesLike[]
+    ],
+    [void],
+    "nonpayable"
+  >;
+  getFunction(
+    nameOrSignature: "cancelBoardProposalWithCollateral"
+  ): TypedContractMethod<
+    [
+      entityId: BytesLike,
+      proposerType: BigNumberish,
+      authorizations: BytesLike[],
+      hubAttestations: HubVoteAttestationStruct[]
     ],
     [void],
     "nonpayable"
@@ -2080,70 +2154,6 @@ export interface EntityRegistrySupplyHarness extends BaseContract {
     "view"
   >;
   getFunction(
-    nameOrSignature: "encodeBoardProposalCancelHankoPayload"
-  ): TypedContractMethod<
-    [
-      entityId: BytesLike,
-      proposedBoardHash: BytesLike,
-      proposedBy: BigNumberish,
-      cancelledBy: BigNumberish,
-      actionNonce: BigNumberish
-    ],
-    [string],
-    "view"
-  >;
-  getFunction(
-    nameOrSignature: "encodeBoardProposalHankoPayload"
-  ): TypedContractMethod<
-    [
-      entityId: BytesLike,
-      newBoardHash: BytesLike,
-      authority: BigNumberish,
-      actionNonce: BigNumberish
-    ],
-    [string],
-    "view"
-  >;
-  getFunction(
-    nameOrSignature: "encodeCancelEntityRegistryActionHankoPayload"
-  ): TypedContractMethod<
-    [
-      entityNumber: BigNumberish,
-      actionNonce: BigNumberish,
-      cancelledActionHash: BytesLike,
-      cancelledActionKind: BigNumberish
-    ],
-    [string],
-    "view"
-  >;
-  getFunction(
-    nameOrSignature: "encodeEntityTransferHankoPayload"
-  ): TypedContractMethod<
-    [
-      entityNumber: BigNumberish,
-      to: AddressLike,
-      tokenId: BigNumberish,
-      amount: BigNumberish,
-      actionNonce: BigNumberish
-    ],
-    [string],
-    "view"
-  >;
-  getFunction(
-    nameOrSignature: "encodeReleaseControlSharesHankoPayload"
-  ): TypedContractMethod<
-    [
-      entityNumber: BigNumberish,
-      depository: AddressLike,
-      controlAmount: BigNumberish,
-      dividendAmount: BigNumberish,
-      purpose: string,
-      actionNonce: BigNumberish
-    ],
-    [string],
-    "view"
-  >;
-  getFunction(
     nameOrSignature: "entities"
   ): TypedContractMethod<
     [arg0: BytesLike],
@@ -2202,6 +2212,18 @@ export interface EntityRegistrySupplyHarness extends BaseContract {
     "nonpayable"
   >;
   getFunction(
+    nameOrSignature: "extendFoundationDelayWithCollateral"
+  ): TypedContractMethod<
+    [
+      entityId: BytesLike,
+      newFoundationDelay: BigNumberish,
+      controlHankos: BytesLike[],
+      hubAttestations: HubVoteAttestationStruct[]
+    ],
+    [void],
+    "nonpayable"
+  >;
+  getFunction(
     nameOrSignature: "foundationAddShareDepository"
   ): TypedContractMethod<
     [depository: AddressLike, hankoData: BytesLike, actionNonce: BigNumberish],
@@ -2211,6 +2233,19 @@ export interface EntityRegistrySupplyHarness extends BaseContract {
   getFunction(
     nameOrSignature: "foundationDeployer"
   ): TypedContractMethod<[], [string], "view">;
+  getFunction(
+    nameOrSignature: "foundationQueueBatchFee"
+  ): TypedContractMethod<
+    [
+      depository: AddressLike,
+      tokenId: BigNumberish,
+      amount: BigNumberish,
+      hankoData: BytesLike,
+      actionNonce: BigNumberish
+    ],
+    [void],
+    "nonpayable"
+  >;
   getFunction(
     nameOrSignature: "foundationRegisterEntity"
   ): TypedContractMethod<
@@ -2301,6 +2336,19 @@ export interface EntityRegistrySupplyHarness extends BaseContract {
     "nonpayable"
   >;
   getFunction(
+    nameOrSignature: "proposeBoardWithCollateral"
+  ): TypedContractMethod<
+    [
+      entityId: BytesLike,
+      encodedBoard: BytesLike,
+      proposerType: BigNumberish,
+      authorizations: BytesLike[],
+      hubAttestations: HubVoteAttestationStruct[]
+    ],
+    [void],
+    "nonpayable"
+  >;
+  getFunction(
     nameOrSignature: "proposedBoards"
   ): TypedContractMethod<[arg0: BytesLike], [string], "view">;
   getFunction(
@@ -2349,6 +2397,25 @@ export interface EntityRegistrySupplyHarness extends BaseContract {
     [void],
     "nonpayable"
   >;
+  getFunction(
+    nameOrSignature: "releaseControlSharesByControlWithCollateral"
+  ): TypedContractMethod<
+    [
+      entityNumber: BigNumberish,
+      recipient: AddressLike,
+      beneficiaryEntity: BytesLike,
+      controlAmount: BigNumberish,
+      dividendAmount: BigNumberish,
+      purpose: string,
+      controlHankos: BytesLike[],
+      hubAttestations: HubVoteAttestationStruct[]
+    ],
+    [void],
+    "nonpayable"
+  >;
+  getFunction(
+    nameOrSignature: "retiredBoardValidUntil"
+  ): TypedContractMethod<[arg0: BytesLike, arg1: BytesLike], [bigint], "view">;
   getFunction(
     nameOrSignature: "safeBatchTransferFrom"
   ): TypedContractMethod<

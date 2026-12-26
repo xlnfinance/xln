@@ -6,6 +6,7 @@ import type {
   BigNumberish,
   BytesLike,
   FunctionFragment,
+  Result,
   Interface,
   EventFragment,
   AddressLike,
@@ -19,6 +20,7 @@ import type {
   TypedEventLog,
   TypedLogDescription,
   TypedListener,
+  TypedContractMethod,
 } from "./common";
 
 export type Int512Struct = { high: BigNumberish; low: BigNumberish };
@@ -117,6 +119,8 @@ export type Int768StructOutput = [high: bigint, middle: bigint, low: bigint] & {
 };
 
 export interface CourtInterface extends Interface {
+  getFunction(nameOrSignature: "blockFloorMs"): FunctionFragment;
+
   getEvent(
     nameOrSignatureOrTopic:
       | "AccountSettled"
@@ -128,6 +132,16 @@ export interface CourtInterface extends Interface {
       | "ReserveUpdated"
       | "TransformerDeltaClamped"
   ): EventFragment;
+
+  encodeFunctionData(
+    functionFragment: "blockFloorMs",
+    values?: undefined
+  ): string;
+
+  decodeFunctionResult(
+    functionFragment: "blockFloorMs",
+    data: BytesLike
+  ): Result;
 }
 
 export namespace AccountSettledEvent {
@@ -420,9 +434,15 @@ export interface Court extends BaseContract {
     event?: TCEvent
   ): Promise<this>;
 
+  blockFloorMs: TypedContractMethod<[], [bigint], "view">;
+
   getFunction<T extends ContractMethod = ContractMethod>(
     key: string | FunctionFragment
   ): T;
+
+  getFunction(
+    nameOrSignature: "blockFloorMs"
+  ): TypedContractMethod<[], [bigint], "view">;
 
   getEvent(
     key: "AccountSettled"

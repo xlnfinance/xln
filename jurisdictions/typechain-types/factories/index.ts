@@ -15,6 +15,7 @@ export { ERC1155Mock__factory } from "./ERC1155Mock__factory";
 export { ERC20Mock__factory } from "./ERC20Mock__factory";
 export { ERC721Mock__factory } from "./ERC721Mock__factory";
 export { EntityRegistry__factory } from "./EntityRegistry__factory";
+export { EntityRegistryOps__factory } from "./EntityRegistryOps__factory";
 export { HankoCodec__factory } from "./HankoCodec__factory";
 export { HankoVerifier__factory } from "./HankoVerifier__factory";
 export { HashLadder__factory } from "./HashLadder__factory";
