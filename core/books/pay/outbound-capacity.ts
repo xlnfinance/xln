@@ -1,5 +1,10 @@
 import { getAccountPerspective } from '../../account/state/perspective';
-import { effectiveAccountOutCapacity, postResolveOfferObligation } from '../../account/validation/lending-risk';
+import {
+  accountBaseOutCapacity,
+  accountProjectedOutRoom,
+  effectiveAccountOutCapacity,
+  postResolveOfferObligation,
+} from '../../account/validation/lending-risk';
 import type { BookIntentSlotWriter } from '../../entity/books/book-intents';
 import { findAccountKey } from '../../entity/tx/account-key';
 import { outboundDebit } from '../../entity/tx/handlers/account/orderbook/same/pass';
@@ -115,20 +120,14 @@ export type CommittedOutboundCapacityOptions = Readonly<{
  * batch reservation. NEVER reads `account.mempool` or `account.pendingFrame`
  * (both excluded from `EntityStateRoot`).
  */
-export const committedAvailableOutboundCapacity = (
+const committedOutboundObligations = (
   state: EntityState,
-  accountId: string,
+  account: AccountReplica,
+  normalizedAccountId: string,
   tokenId: number,
+  iAmLeft: boolean,
   options?: CommittedOutboundCapacityOptions,
 ): bigint => {
-  const normalizedAccountId = accountId.trim().toLowerCase();
-  const accountKey = findAccountKey(state, normalizedAccountId);
-  const account = accountKey === null ? undefined : state.accounts.get(accountKey);
-  if (!account) return 0n;
-  const delta = account.state.deltas.get(tokenId);
-  if (!delta) return 0n;
-  const { iAmLeft } = getAccountPerspective(account.state, state.entityId);
-  const base = effectiveAccountOutCapacity(account, tokenId, iAmLeft);
   const entries = options?.bookIntentSlot
     ? options.bookIntentSlot.entriesOverlay(state)
     : state.paybook.entries.values();
@@ -143,7 +142,25 @@ export const committedAvailableOutboundCapacity = (
   }
   const frameDebit = options?.bookIntentSlot?.getFrameOutboundDebit(normalizedAccountId, tokenId) ?? 0n;
   const batchReserved = options?.batchReserved ?? 0n;
-  return nonNegative(base - uncommittedPaybookLocks - frameDebit - batchReserved);
+  return uncommittedPaybookLocks + frameDebit + batchReserved;
+};
+
+export const committedAvailableOutboundCapacity = (
+  state: EntityState,
+  accountId: string,
+  tokenId: number,
+  options?: CommittedOutboundCapacityOptions,
+): bigint => {
+  const normalizedAccountId = accountId.trim().toLowerCase();
+  const accountKey = findAccountKey(state, normalizedAccountId);
+  const account = accountKey === null ? undefined : state.accounts.get(accountKey);
+  if (!account) return 0n;
+  const delta = account.state.deltas.get(tokenId);
+  if (!delta) return 0n;
+  const { iAmLeft } = getAccountPerspective(account.state, state.entityId);
+  const base = effectiveAccountOutCapacity(account, tokenId, iAmLeft);
+  const obligations = committedOutboundObligations(state, account, normalizedAccountId, tokenId, iAmLeft, options);
+  return nonNegative(base - obligations);
 };
 
 const collectCoveredPaybookHashlocks = (
@@ -174,20 +191,26 @@ export const localAvailableOutboundCapacity = (
   batchReserved = 0n,
 ): bigint => {
   const normalizedAccountId = accountId.trim().toLowerCase();
-  const committedAvail = committedAvailableOutboundCapacity(state, normalizedAccountId, tokenId, {
-    batchReserved,
-  });
-  if (committedAvail <= 0n) return 0n;
   const accountKey = findAccountKey(state, normalizedAccountId);
   const account = accountKey === null ? undefined : state.accounts.get(accountKey);
-  if (!account) return 0n;
+  if (!account || !account.state.deltas.get(tokenId)) return 0n;
   const { iAmLeft } = getAccountPerspective(account.state, state.entityId);
+  const obligations = committedOutboundObligations(state, account, normalizedAccountId, tokenId, iAmLeft, {
+    batchReserved,
+  });
+  // Enforce BOTH independent bounds (unclamped cash baseOut and unclamped projected
+  // lending/offer room) so creditor TermLoans never hide a queued swap_resolve debit.
+  const baseCommittedAvail = nonNegative(accountBaseOutCapacity(account, tokenId, iAmLeft) - obligations);
+  const projectedCommittedAvail = nonNegative(accountProjectedOutRoom(account, tokenId, iAmLeft) - obligations);
+  if (baseCommittedAvail <= 0n || projectedCommittedAvail <= 0n) return 0n;
   const coveredPaybookHashlocks = collectCoveredPaybookHashlocks(state, normalizedAccountId, tokenId);
+  const hasSubcontracts = (account.state.subcontracts?.size ?? 0) > 0;
   const seenTxs = new Set<AccountTx>();
   const seenLocks = new Set<string>();
   const seenSwapOffers = new Set<string>();
   const seenSwapResolves = new Set<string>();
-  let localQueuedDebit = 0n;
+  let localBaseDebit = 0n;
+  let localProjectedDebit = 0n;
 
   const queues: readonly (readonly [readonly AccountTx[], boolean])[] = [
     [account.pendingFrame?.accountTxs ?? [], true],
@@ -198,6 +221,7 @@ export const localAvailableOutboundCapacity = (
       if (!inPendingFrame && tx.type === 'cross_pull_lock') continue;
       if (seenTxs.has(tx)) continue;
       seenTxs.add(tx);
+      let projectedSurplusOnly: bigint | null = null;
       if (tx.type === 'htlc_lock') {
         const hashlock = tx.data.hashlock || tx.data.lockId;
         const lockKey = hashlock.toLowerCase();
@@ -211,24 +235,26 @@ export const localAvailableOutboundCapacity = (
       } else if (tx.type === 'swap_resolve') {
         if (seenSwapResolves.has(tx.data.offerId)) continue;
         seenSwapResolves.add(tx.data.offerId);
-        // When TermLoans exist, committedAvailableOutboundCapacity already reserves
-        // resting offer.wantAmount; add only any price-improvement surplus instead of
-        // double-counting the full resolve debit.
-        if ((account.state.subcontracts?.size ?? 0) > 0) {
+        // When TermLoans exist, accountProjectedOutRoom already reserves resting
+        // offer.wantAmount; charge only any price-improvement surplus to projected
+        // room while still charging the full resolve debit to baseOut.
+        if (hasSubcontracts) {
           const resting = account.state.swapOffers?.get(tx.data.offerId);
           if (resting && resting.wantTokenId === tokenId && !resting.makerIsLeft === iAmLeft && tx.data.wantAmount > 0n) {
             const nextObl = postResolveOfferObligation(resting, tx.data.giveAmount, tx.data.wantAmount, tx.data.cancelRemainder);
-            localQueuedDebit += nonNegative(nextObl - resting.wantAmount);
-            continue;
+            projectedSurplusOnly = nonNegative(nextObl - resting.wantAmount);
           }
         }
       }
       const debit = outboundDebit(tx);
       if (debit === 'all') return 0n;
       if (debit && debit.tokenId === tokenId && (debit.payerIsLeft ?? iAmLeft) === iAmLeft) {
-        localQueuedDebit += debit.amount;
+        localBaseDebit += debit.amount;
+        localProjectedDebit += projectedSurplusOnly ?? debit.amount;
       }
     }
   }
-  return nonNegative(committedAvail - localQueuedDebit);
+  const baseAvail = nonNegative(baseCommittedAvail - localBaseDebit);
+  const projectedAvail = nonNegative(projectedCommittedAvail - localProjectedDebit);
+  return baseAvail < projectedAvail ? baseAvail : projectedAvail;
 };

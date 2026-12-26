@@ -1,7 +1,7 @@
 import type { AccountReplica, AccountTx } from '../../../../../../types/account';
 import {
   accountBaseOutCapacity,
-  effectiveAccountOutCapacity,
+  accountProjectedOutRoom,
   postResolveOfferObligation,
 } from '../../../../../../account/validation/lending-risk';
 import {
@@ -153,7 +153,7 @@ const evaluateLegCapacity = (
   const subDelta = nextObl - prevObl;
   const subLimit = awaiting
     ? 0n
-    : effectiveAccountOutCapacity(account, offer.wantTokenId, payerIsLeft, { includeSwapOffers: false });
+    : accountProjectedOutRoom(account, offer.wantTokenId, payerIsLeft, { includeSwapOffers: false });
   const committedSub = sub.nonOfferQueued + sub.offersTotal
     + (reserve ? scratch.commandExtraObligation.get(key) ?? 0n : 0n)
     + (sameKeyPrior ? sameKeyPrior.subDelta : 0n);
@@ -171,7 +171,8 @@ const evaluateLegCapacity = (
 };
 
 const legFits = (entry: LegCheck): boolean =>
-  entry.wantAmount <= entry.baseAvailable && (!entry.hasSubcontracts || entry.subDelta <= entry.subRemaining);
+  entry.wantAmount <= entry.baseAvailable
+  && (!entry.hasSubcontracts || entry.subDelta <= 0n || entry.subDelta <= entry.subRemaining);
 
 const commitLeg = (scratch: CapacityScratch, entry: LegCheck): void => {
   scratch.consumedBase.set(entry.key, (scratch.consumedBase.get(entry.key) ?? 0n) + entry.wantAmount);

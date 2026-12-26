@@ -116,7 +116,7 @@ export const postResolveOfferObligation = (
 ): bigint => {
   const remainingGive = offer.giveAmount - filledGive;
   let remainingWant = 0n;
-  if (!cancelRemainder && offer.timeInForce === 0 && remainingGive > 0n) {
+  if (!cancelRemainder && (offer.timeInForce ?? 0) === 0 && remainingGive > 0n) {
     const side = deriveSide(offer.giveTokenId, offer.wantTokenId);
     const remainingBase = side === 1 ? remainingGive : offer.wantAmount - filledWant;
     if (remainingBase > 0n) {
@@ -138,6 +138,30 @@ export const postResolveOfferObligation = (
 };
 
 /**
+ * Unclamped projected outbound room after committed TermLoan liabilities and
+ * (when TermLoans exist) resting swapOffer want legs. Used independently from
+ * `accountBaseOutCapacity` so Hub-creditor loans offset debtor exposure without
+ * letting `baseOut` clamping hide valid fills or price-improvement deltas.
+ */
+export const accountProjectedOutRoom = (
+  account: AccountReplica,
+  tokenId: number,
+  isLeft: boolean,
+  options: ProjectedRiskOptions = {},
+): bigint => {
+  const deltas = effectiveDeltasWithSubmittedSettlement(account);
+  const delta = deltas.get(tokenId) ?? createDefaultDelta(tokenId);
+  const hasSubcontracts = (account.state.subcontracts?.size ?? 0) > 0;
+  const includeSwapOffers = options.includeSwapOffers ?? hasSubcontracts;
+  if (!hasSubcontracts && !includeSwapOffers) return deriveDelta(delta, isLeft).outCapacity;
+  const projected = projectedRisk(account.state, delta, isLeft, {
+    includeSwapOffers,
+    ...(options.excludeOfferId !== undefined ? { excludeOfferId: options.excludeOfferId } : {}),
+  });
+  return projected.couponCapacity > 0n ? projected.couponCapacity : 0n;
+};
+
+/**
  * Canonical spendable outbound capacity accounting for committed TermLoan
  * liabilities and (when TermLoans exist) resting swapOffer want legs.
  * Clamped to `<= baseOut` so an unwithdrawn creditor TermLoan claim can never
@@ -149,17 +173,8 @@ export const effectiveAccountOutCapacity = (
   isLeft: boolean,
   options: ProjectedRiskOptions = {},
 ): bigint => {
-  const deltas = effectiveDeltasWithSubmittedSettlement(account);
-  const delta = deltas.get(tokenId) ?? createDefaultDelta(tokenId);
-  const baseOut = deriveDelta(delta, isLeft).outCapacity;
-  const hasSubcontracts = (account.state.subcontracts?.size ?? 0) > 0;
-  const includeSwapOffers = options.includeSwapOffers ?? hasSubcontracts;
-  if (!hasSubcontracts && !includeSwapOffers) return baseOut;
-  const projected = projectedRisk(account.state, delta, isLeft, {
-    includeSwapOffers,
-    ...(options.excludeOfferId !== undefined ? { excludeOfferId: options.excludeOfferId } : {}),
-  });
-  const room = projected.couponCapacity > 0n ? projected.couponCapacity : 0n;
+  const baseOut = accountBaseOutCapacity(account, tokenId, isLeft);
+  const room = accountProjectedOutRoom(account, tokenId, isLeft, options);
   return room < baseOut ? room : baseOut;
 };
 

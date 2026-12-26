@@ -2,8 +2,10 @@ import { describe, expect, test } from 'bun:test';
 import { applyAccountTxToMutableReplica } from '../../../account/tx/apply';
 import { hasQueuedWork, heldForwardWaits } from '../../../account/consensus/held-forward';
 import { effectiveAccountOutCapacity } from '../../../account/validation/lending-risk';
+import { localAvailableOutboundCapacity } from '../../../books/pay/outbound-capacity';
 import { sameMatchCapacity } from '../../../entity/tx/handlers/account/orderbook/same/capacity';
 import type { SameOrderbookPass } from '../../../entity/tx/handlers/account/orderbook/same/pass';
+import type { EntityState } from '../../../entity/types';
 import type { AccountReplica, AccountTx } from '../../../types/account';
 import { entity, makeAccount, putTestAccountDelta } from '../../helpers/cross-j';
 
@@ -422,5 +424,207 @@ describe('Lending + Swapbooks capacity isolation', () => {
   test('creditor clamp invariant: creditor cannot spend unwithdrawn savings claim as collateral', async () => {
     const account = await setupZeroCreditWithSavings(1_100n, 1_000n);
     expect(effectiveAccountOutCapacity(account, 1, true)).toBe(0n);
+  });
+
+  test('R3 B1: omitted optional timeInForce defaults to GTC and still reserves remainder surplus', async () => {
+    const account = await setupZeroCreditWithSavings(2_100n, 1_000n);
+    putTestAccountDelta(account, {
+      tokenId: 2, collateral: 2_000_000n, ondelta: 2_000_000n, offdelta: 0n,
+      leftCreditLimit: 0n, rightCreditLimit: 0n, leftAllowance: 0n, rightAllowance: 0n, leftHold: 0n, rightHold: 0n,
+    });
+    // Intentionally omit optional timeInForce (defaults to GTC = 0 everywhere in protocol).
+    const placed = await applyAccountTxToMutableReplica(
+      account,
+      {
+        type: 'swap_offer',
+        data: {
+          offerId: 'offer-taker-no-tif',
+          makerIsLeft: true,
+          giveTokenId: 2,
+          giveTokenDecimals: 6,
+          giveAmount: 2_000_000n,
+          wantTokenId: 1,
+          wantTokenDecimals: 6,
+          wantAmount: 1_000n,
+          maxFee: 0n,
+          minNetReceive: 1_000n,
+          priceTicks: 5n,
+          nonce: 1n,
+        },
+      },
+      true,
+      2_000,
+    );
+    expect(placed.ok).toBe(true);
+    const other = makeAccount(entity('33'), HUB);
+    putTestAccountDelta(other, {
+      tokenId: 1, collateral: 5_000n, ondelta: 5_000n, offdelta: 0n,
+      leftCreditLimit: 0n, rightCreditLimit: 0n, leftAllowance: 0n, rightAllowance: 0n, leftHold: 0n, rightHold: 0n,
+    });
+    putTestAccountDelta(other, {
+      tokenId: 2, collateral: 5_000_000n, ondelta: 0n, offdelta: 0n,
+      leftCreditLimit: 0n, rightCreditLimit: 0n, leftAllowance: 0n, rightAllowance: 0n, leftHold: 0n, rightHold: 0n,
+    });
+    const pass = {
+      hubState: { accounts: new Map<string, AccountReplica>([[USER, account], [entity('33'), other]]) },
+      accountTxs: [],
+      nextDebitTx: 0,
+      queuedDebits: new Map(),
+      subcontractObligations: new Map(),
+      stagedAccountTxs: () => [],
+      orderbookOfferMeta: new Map([
+        ['bid-maker', {
+          offerId: 'bid-maker', accountId: entity('33'), makerIsLeft: true,
+          giveTokenId: 1, giveTokenDecimals: 6, giveAmount: 600n,
+          wantTokenId: 2, wantTokenDecimals: 6, wantAmount: 1_000_000n, priceTicks: 6n, timeInForce: 0,
+        }],
+        ['offer-taker-no-tif', {
+          offerId: 'offer-taker-no-tif', accountId: USER, makerIsLeft: true,
+          giveTokenId: 2, giveTokenDecimals: 6, giveAmount: 2_000_000n,
+          wantTokenId: 1, wantTokenDecimals: 6, wantAmount: 1_000n, priceTicks: 5n, timeInForce: 0,
+        }],
+      ]),
+    } as unknown as SameOrderbookPass;
+    expect(sameMatchCapacity(pass)({ orderId: 'bid-maker' } as never, 'offer-taker-no-tif', 6n, 1_000_000n)).toBe('cancel-taker');
+  });
+
+  test('R3 B2a: Hub-creditor TermLoan does not cause false cancel-maker in sameMatchCapacity', async () => {
+    const account = makeAccount(USER, HUB);
+    putTestAccountDelta(account, {
+      tokenId: 1, collateral: 1_010n, ondelta: 10n, offdelta: 0n,
+      leftCreditLimit: 500n, rightCreditLimit: 0n, leftAllowance: 0n, rightAllowance: 0n, leftHold: 0n, rightHold: 0n,
+    });
+    putTestAccountDelta(account, {
+      tokenId: 2, collateral: 2_000_000n, ondelta: 2_000_000n, offdelta: 0n,
+      leftCreditLimit: 0n, rightCreditLimit: 0n, leftAllowance: 0n, rightAllowance: 0n, leftHold: 0n, rightHold: 0n,
+    });
+    // Place two resting asks wanting 500n each (total 1_000n <= 1_000n Hub room).
+    for (const [offerId, nonce] of [['offer-c1', 1n], ['offer-c2', 2n]] as const) {
+      const placed = await applyAccountTxToMutableReplica(
+        account,
+        {
+          type: 'swap_offer',
+          data: {
+            offerId, makerIsLeft: true, giveTokenId: 2, giveTokenDecimals: 6, giveAmount: 500_000n,
+            wantTokenId: 1, wantTokenDecimals: 6, wantAmount: 500n, maxFee: 0n, minNetReceive: 500n,
+            priceTicks: 10n, timeInForce: 0, nonce,
+          },
+        },
+        true,
+        1_000,
+      );
+      expect(placed.ok).toBe(true);
+    }
+    // Hub (RIGHT) disburses 300n loan -> baseOut becomes 700n while unclamped projectedRoom stays 1_000n.
+    const disburse = await applyAccountTxToMutableReplica(
+      account,
+      {
+        type: 'lending_disburse',
+        data: {
+          loanId: 'loan-creditor-1', requestId: 'req-creditor-1', hubEntityId: HUB, borrowerEntityId: USER,
+          tokenId: 1, amount: 300n, termId: '1d', interestBps: 0, maxInterestBps: 100, lateMs: 86_400_000,
+          maxLateMs: 86_400_000, expiresAt: 10_000,
+        },
+      },
+      false,
+      2_000,
+    );
+    expect(disburse.ok).toBe(true);
+    // Queue an unrelated outbound 100n payment (leaving 600n baseOut for the 500n fill).
+    account.mempool = [{
+      type: 'direct_payment',
+      data: { tokenId: 1, amount: 100n, route: [USER], fromEntityId: HUB, toEntityId: USER },
+    }];
+    account.proofHeader = { ...account.proofHeader, fromEntity: HUB, toEntity: USER };
+    const other = makeAccount(entity('33'), HUB);
+    putTestAccountDelta(other, {
+      tokenId: 1, collateral: 5_000n, ondelta: 5_000n, offdelta: 0n,
+      leftCreditLimit: 0n, rightCreditLimit: 0n, leftAllowance: 0n, rightAllowance: 0n, leftHold: 0n, rightHold: 0n,
+    });
+    putTestAccountDelta(other, {
+      tokenId: 2, collateral: 5_000_000n, ondelta: 0n, offdelta: 0n,
+      leftCreditLimit: 0n, rightCreditLimit: 0n, leftAllowance: 0n, rightAllowance: 0n, leftHold: 0n, rightHold: 0n,
+    });
+    const makeMeta = (offerId: string, accountId: string, giveTokenId: number, wantTokenId: number, giveAmount: bigint, wantAmount: bigint) => ({
+      offerId, accountId, makerIsLeft: true, giveTokenId, giveTokenDecimals: 6, giveAmount,
+      wantTokenId, wantTokenDecimals: 6, wantAmount, priceTicks: 10n, timeInForce: 0,
+    });
+    const pass = {
+      hubState: { accounts: new Map<string, AccountReplica>([[USER, account], [entity('33'), other]]) },
+      accountTxs: [], nextDebitTx: 0, queuedDebits: new Map(), subcontractObligations: new Map(),
+      stagedAccountTxs: () => [],
+      orderbookOfferMeta: new Map([
+        ['offer-c1', makeMeta('offer-c1', USER, 2, 1, 500_000n, 500n)],
+        ['taker-c1', makeMeta('taker-c1', entity('33'), 1, 2, 500n, 500_000n)],
+      ]),
+    } as unknown as SameOrderbookPass;
+    expect(sameMatchCapacity(pass)({ orderId: 'offer-c1' } as never, 'taker-c1', 10n, 500_000n)).toBe('fill');
+    const resolved = await applyAccountTxToMutableReplica(
+      account,
+      {
+        type: 'swap_resolve',
+        data: {
+          offerId: 'offer-c1', giveTokenId: 2, wantTokenId: 1,
+          expectedRestingGiveAmount: 500_000n, giveAmount: 500_000n, wantAmount: 500n, feeAmount: 0n, cancelRemainder: true,
+        },
+      },
+      false,
+      2_100,
+    );
+    expect(resolved.ok).toBe(true);
+  });
+
+  test('R3 B2b: localAvailableOutboundCapacity enforces both baseOut and projected room on creditor TermLoan', async () => {
+    const account = makeAccount(USER, HUB);
+    putTestAccountDelta(account, {
+      tokenId: 1, collateral: 1_000n, ondelta: 0n, offdelta: 0n,
+      leftCreditLimit: 1_000n, rightCreditLimit: 0n, leftAllowance: 0n, rightAllowance: 0n, leftHold: 0n, rightHold: 0n,
+    });
+    putTestAccountDelta(account, {
+      tokenId: 2, collateral: 2_000_000n, ondelta: 2_000_000n, offdelta: 0n,
+      leftCreditLimit: 0n, rightCreditLimit: 0n, leftAllowance: 0n, rightAllowance: 0n, leftHold: 0n, rightHold: 0n,
+    });
+    const disburse = await applyAccountTxToMutableReplica(
+      account,
+      {
+        type: 'lending_disburse',
+        data: {
+          loanId: 'loan-loc-1', requestId: 'req-loc-1', hubEntityId: HUB, borrowerEntityId: USER,
+          tokenId: 1, amount: 500n, termId: '1d', interestBps: 0, maxInterestBps: 100, lateMs: 86_400_000,
+          maxLateMs: 86_400_000, expiresAt: 10_000,
+        },
+      },
+      false,
+      1_000,
+    );
+    expect(disburse.ok).toBe(true);
+    const placed = await applyAccountTxToMutableReplica(
+      account,
+      {
+        type: 'swap_offer',
+        data: {
+          offerId: 'offer-loc-1', makerIsLeft: true, giveTokenId: 2, giveTokenDecimals: 6, giveAmount: 400_000n,
+          wantTokenId: 1, wantTokenDecimals: 6, wantAmount: 400n, maxFee: 0n, minNetReceive: 400n,
+          priceTicks: 10n, timeInForce: 0, nonce: 1n,
+        },
+      },
+      true,
+      1_100,
+    );
+    expect(placed.ok).toBe(true);
+    // baseOut = 500n, queued full resolve = 400n -> remaining cash capacity MUST be 100n (not 500n).
+    account.mempool = [{
+      type: 'swap_resolve',
+      data: {
+        offerId: 'offer-loc-1', giveTokenId: 2, wantTokenId: 1,
+        expectedRestingGiveAmount: 400_000n, giveAmount: 400_000n, wantAmount: 400n, feeAmount: 0n, cancelRemainder: true,
+      },
+    }];
+    const hubState = {
+      entityId: HUB,
+      accounts: new Map([[USER, account]]),
+      paybook: { entries: new Map() },
+    } as unknown as EntityState;
+    expect(localAvailableOutboundCapacity(hubState, USER, 1)).toBe(100n);
   });
 });
