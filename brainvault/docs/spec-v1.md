@@ -182,8 +182,10 @@ standard[i]   = m/44'/60'/0'/0/i
 ledgerLive[i] = m/44'/60'/i'/0/0
 ```
 
-Only the 24-word (256-bit) wallet is supported, preserving a full 128-bit
-post-quantum Grover security margin.
+Only the 24-word (256-bit) wallet is supported. The 256-bit V1 root is
+PQ-seed-ready; effective resistance to brute-force or Grover search is bounded
+by passphrase entropy, and the classical `secp256k1` Ethereum address is not
+post-quantum once its public key is revealed on chain.
 
 Post-quantum keygen seeds derive directly from the frozen 32-byte `root` via
 standard BLAKE3 `derive_key` mode with closed NIST FIPS 203 / 204 / 205
@@ -200,9 +202,9 @@ Supported suites and exact seed lengths:
 ```text
 ml-kem-768, ml-kem-1024                           -> 64 bytes (d || z)
 ml-dsa-44, ml-dsa-65, ml-dsa-87                   -> 32 bytes (xi)
-slh-dsa-{sha2,shake}-128{s,f}                     -> 48 bytes (3 * 16)
-slh-dsa-{sha2,shake}-192{s,f}                     -> 72 bytes (3 * 24)
-slh-dsa-{sha2,shake}-256{s,f}                     -> 96 bytes (3 * 32)
+slh-dsa-{sha2,shake}-128{s,f}                     -> 48 bytes (3 * 16: SK.seed || SK.prf || PK.seed)
+slh-dsa-{sha2,shake}-192{s,f}                     -> 72 bytes (3 * 24: SK.seed || SK.prf || PK.seed)
+slh-dsa-{sha2,shake}-256{s,f}                     -> 96 bytes (3 * 32: SK.seed || SK.prf || PK.seed)
 ```
 
 FN-DSA is intentionally deferred until NIST FIPS 206 finalizes. PQ seeds are raw

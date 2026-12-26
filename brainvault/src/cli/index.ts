@@ -387,6 +387,7 @@ function exitFromSignal(exitCode: number): void {
 }
 
 process.once('exit', eraseSensitiveScreen);
+process.once('SIGINT', () => exitFromSignal(130));
 process.once('SIGHUP', () => exitFromSignal(129));
 process.once('SIGTERM', () => exitFromSignal(143));
 
@@ -893,17 +894,15 @@ function measuredMetalProfile(): 'M3 Ultra' | 'M5 Max' | undefined {
 
 function resolveRustExecutable(noWipe: boolean): string | undefined {
   const basename = noWipe ? 'brainvault-argon2-rust-no-wipe' : 'brainvault-argon2-rust';
-  const isAppleM3 = process.platform === 'darwin'
-    && process.arch === 'arm64'
-    && cpus().some(cpu => cpu.model.toLowerCase().includes('apple m3'));
+  const useM3Build = isAppleM3OrNewer();
   const candidates = [
     ...(process.platform === 'darwin' && process.arch === 'arm64'
       ? [
-        ...(isAppleM3 ? [`${PACKAGE_ROOT}/src/native/prebuilds/darwin-arm64/${basename}-m3`] : []),
+        ...(useM3Build ? [`${PACKAGE_ROOT}/src/native/prebuilds/darwin-arm64/${basename}-m3`] : []),
         `${PACKAGE_ROOT}/src/native/prebuilds/darwin-arm64/${basename}`,
       ]
       : []),
-    ...(isAppleM3
+    ...(useM3Build
       ? [`${PACKAGE_ROOT}/src/native/source/rust/target-m3${noWipe ? '-no-wipe' : ''}/release/brainvault-argon2-rust`]
       : []),
     `${PACKAGE_ROOT}/src/native/source/rust/target-m1${noWipe ? '-no-wipe' : ''}/release/brainvault-argon2-rust`,
@@ -1045,17 +1044,25 @@ async function deriveExecutableShards(
     }));
     child.stdin.write(input);
     child.stdin.end();
-    let nativeOutput: Buffer;
+    let nativeOutput: Buffer | undefined;
     let status: number;
     try {
-      [nativeOutput, , status] = await Promise.all([
-        readNativeOutput(child.stdout, shardCount * BRAINVAULT_V1.SHARD_OUTPUT_BYTES),
+      const [, , exitedStatus] = await Promise.all([
+        readNativeOutput(child.stdout, shardCount * BRAINVAULT_V1.SHARD_OUTPUT_BYTES).then(buf => {
+          nativeOutput = buf;
+          return buf;
+        }),
         readNativeProgress(child.stderr, acceptProgress, shardCount),
         child.exited,
       ]);
+      status = exitedStatus;
     } catch (error) {
+      nativeOutput?.fill(0);
       await terminateNativeChildGroup([child]);
       throw error;
+    }
+    if (nativeOutput === undefined) {
+      throw new Error('BRAINVAULT_EXECUTABLE_OUTPUT_MISSING');
     }
     output = nativeOutput;
     exitCode = status;
@@ -1160,9 +1167,12 @@ async function derive(name: string, passphrase: string, work: WorkSpec, workers 
   const { shardCount, factor } = work;
   const kdfAlgId = shardMultiplier === 1 ? BRAINVAULT_V1.ALG_ID : `${BRAINVAULT_V1.ALG_ID}|custom`;
   const shardMemoryKb = BRAINVAULT_V1.SHARD_MEMORY_KB * shardMultiplier;
+  if (!Number.isSafeInteger(shardMemoryKb) || shardMemoryKb > 0xffff_ffff) {
+    throw new Error(`BRAINVAULT_MULTIPLIER_OVERFLOW:${shardMultiplier}`);
+  }
 
   // Cap workers at shard count (no point having more workers than shards)
-  const actualWorkers = Math.min(workers, shardCount);
+  const rawWorkers = Math.min(workers, shardCount);
 
   const start = Date.now();
   const neonExecutable = resolveNeonExecutable();
@@ -1183,6 +1193,10 @@ async function derive(name: string, passphrase: string, work: WorkSpec, workers 
   const selectedEngine: Exclude<EngineSelection, 'auto'> = autoSelectedMetal
     ? 'metal'
     : autoSelectedC ? 'c-neon' : engine === 'auto' ? 'native' : engine;
+  // C and Rust native binaries reject >32 outer worker threads.
+  const actualWorkers = (selectedEngine === 'c-neon' || selectedEngine === 'rust' || selectedEngine === 'rust-no-wipe')
+    ? Math.min(rawWorkers, 32)
+    : rawWorkers;
   if (selectedEngine === 'wasm' && shardMultiplier > MAX_WASM_MULTIPLIER) {
     throw new Error(`BRAINVAULT_ENGINE_MULTIPLIER_UNSUPPORTED:wasm:${shardMultiplier}:wasm32-memory-limit`);
   }

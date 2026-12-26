@@ -177,17 +177,25 @@ async function runJob(
   children.add(child);
   child.stdin.write(input);
   child.stdin.end();
-  let output: Buffer;
+  let output: Buffer | undefined;
   let exitCode: number;
   try {
-    [output, , exitCode] = await Promise.all([
-      readNativeOutput(child.stdout, job.count * OUTPUT_BYTES),
+    const [, , status] = await Promise.all([
+      readNativeOutput(child.stdout, job.count * OUTPUT_BYTES).then(buf => {
+        output = buf;
+        return buf;
+      }),
       readNativeProgress(child.stderr, acceptProgress, job.count),
       child.exited,
     ]);
+    exitCode = status;
   } catch (error) {
+    output?.fill(0);
     await terminateNativeChildGroup([child]);
     throw error;
+  }
+  if (output === undefined) {
+    throw new Error('BRAINVAULT_ACCELERATOR_OUTPUT_MISSING');
   }
   if (exitCode !== 0) {
     output.fill(0);
@@ -204,6 +212,32 @@ async function runJob(
     throw new Error(`BRAINVAULT_ACCELERATOR_OUTPUT_INVALID:${actual}:${expected}`);
   }
   return { first: job.first, output };
+}
+
+function bytesEqual(left: Uint8Array, right: Uint8Array): boolean {
+  if (left.length !== right.length) return false;
+  let diff = 0;
+  for (let i = 0; i < left.length; i += 1) diff |= left[i]! ^ right[i]!;
+  return diff === 0;
+}
+
+/** Verify one real shard per accelerator process against CPU output. */
+export function verifyAcceleratorSamples(
+  shards: readonly Uint8Array[],
+  sampleIndices: readonly number[],
+  cpuSamples: readonly Uint8Array[],
+): void {
+  if (sampleIndices.length !== cpuSamples.length) {
+    throw new Error(`BRAINVAULT_ACCELERATOR_PARITY_MISMATCH:${sampleIndices.length}:${cpuSamples.length}`);
+  }
+  for (let i = 0; i < sampleIndices.length; i += 1) {
+    const shardIndex = sampleIndices[i]!;
+    const got = shards[shardIndex];
+    const expected = cpuSamples[i];
+    if (got === undefined || expected === undefined || !bytesEqual(got, expected)) {
+      throw new Error(`BRAINVAULT_ACCELERATOR_PARITY_MISMATCH:${shardIndex}`);
+    }
+  }
 }
 
 export async function deriveHybridNativeShards(options: Readonly<{
@@ -323,6 +357,30 @@ export async function deriveHybridNativeShards(options: Readonly<{
   if (shards.length !== shardCount) {
     for (const shard of shards) shard.fill(0);
     throw new Error(`BRAINVAULT_ACCELERATOR_SHARD_COUNT_INVALID:${shards.length}:${shardCount}`);
+  }
+  const sampleIndices = jobs.filter(job => job.executable === acceleratorExecutable).map(job => job.first);
+  if (sampleIndices.length > 0) {
+    const sampleSalts = sampleIndices.map(index => salts[index]!);
+    const sampleInput = makeInput(password, sampleSalts, 0, sampleSalts.length, Math.min(plan.cpuWorkers || 1, sampleSalts.length), memoryKiB);
+    let sampleRun: Readonly<{ first: number; output: Buffer }> | undefined;
+    try {
+      sampleRun = await runJob(
+        { first: 0, count: sampleSalts.length, workers: Math.min(Math.max(1, plan.cpuWorkers), sampleSalts.length), executable: cpuExecutable },
+        sampleInput,
+        children,
+      );
+      const cpuSamples: Uint8Array[] = [];
+      for (let i = 0; i < sampleIndices.length; i += 1) {
+        cpuSamples.push(sampleRun.output.subarray(i * OUTPUT_BYTES, (i + 1) * OUTPUT_BYTES));
+      }
+      verifyAcceleratorSamples(shards, sampleIndices, cpuSamples);
+    } catch (error) {
+      for (const shard of shards) shard.fill(0);
+      throw error;
+    } finally {
+      sampleInput.fill(0);
+      sampleRun?.output.fill(0);
+    }
   }
   return { shards, plan };
 }

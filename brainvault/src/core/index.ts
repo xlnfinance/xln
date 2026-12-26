@@ -191,8 +191,9 @@ export async function derivePqSeed(
 
 /**
  * Convert 256-bit entropy to the canonical 24-word BIP-39 mnemonic.
- * BrainVault enforces 256-bit (24-word) mnemonics only to retain a full
- * 128-bit post-quantum Grover security margin.
+ * BrainVault enforces 256-bit (24-word) mnemonics only; effective security is
+ * bounded by passphrase entropy, and classical secp256k1 addresses are not
+ * post-quantum once a public key is revealed on chain.
  */
 export async function entropyToMnemonic(entropy: Uint8Array): Promise<string> {
   if (entropy.length !== 32) {

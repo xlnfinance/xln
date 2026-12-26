@@ -50,6 +50,8 @@ export function cliDomainError(domain: string): string | undefined {
     : undefined;
 }
 
+const UNASSIGNED_UNICODE = /\p{Cn}/u;
+
 export function cliCreationCharacterError(
   _name: string,
   _passphrase: string,
@@ -58,5 +60,13 @@ export function cliCreationCharacterError(
   // V1 owns Unicode normalization, so the CLI must not create a second,
   // ASCII-only input language. The legacy flag remains accepted because old
   // recovery instructions may contain it, but Unicode is valid without it.
+  return undefined;
+}
+
+/** Warn on unassigned code points whose NFKD mapping could change in future Unicode releases. */
+export function cliUnicodeUnassignedWarning(name: string, passphrase: string): string | undefined {
+  if (UNASSIGNED_UNICODE.test(name) || UNASSIGNED_UNICODE.test(passphrase)) {
+    return 'Warning: input contains unassigned Unicode code points; a future Unicode NFKD update could change recovery output.';
+  }
   return undefined;
 }

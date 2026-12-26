@@ -91,6 +91,23 @@ const requireNotAborted = (signal: AbortSignal | undefined): void => {
   if (signal?.aborted) throw abortError();
 };
 
+const resolveNativeKdfParams = (multiplierInput: number | undefined): {
+  multiplier: number;
+  shardMemoryKb: number;
+  algId: string;
+} => {
+  const multiplier = multiplierInput ?? 1;
+  if (!Number.isSafeInteger(multiplier) || multiplier < 1) {
+    throw new Error(`BRAINVAULT_MULTIPLIER_INVALID:${String(multiplierInput)}`);
+  }
+  const shardMemoryKb = BRAINVAULT_V1.SHARD_MEMORY_KB * multiplier;
+  if (!Number.isSafeInteger(shardMemoryKb) || shardMemoryKb > 0xffff_ffff) {
+    throw new Error(`BRAINVAULT_MULTIPLIER_OVERFLOW:${multiplier}`);
+  }
+  const algId = multiplier === 1 ? BRAINVAULT_V1.ALG_ID : BRAINVAULT_V1_CUSTOM_ALG_ID;
+  return { multiplier, shardMemoryKb, algId };
+};
+
 const validateInput = (input: BrainVaultNativeInput): {
   shardCount: number;
   factor: number;
@@ -101,14 +118,7 @@ const validateInput = (input: BrainVaultNativeInput): {
 } => {
   assertBrainVaultName(input.name);
   assertBrainVaultPassphrase(input.passphrase);
-  const multiplier = input.multiplier ?? 1;
-  if (!Number.isSafeInteger(multiplier) || multiplier < 1) {
-    throw new Error(`BRAINVAULT_MULTIPLIER_INVALID:${String(input.multiplier)}`);
-  }
-  const shardMemoryKb = BRAINVAULT_V1.SHARD_MEMORY_KB * multiplier;
-  if (!Number.isSafeInteger(shardMemoryKb) || shardMemoryKb > 0xffff_ffff) {
-    throw new Error(`BRAINVAULT_MULTIPLIER_OVERFLOW:${multiplier}`);
-  }
+  const { multiplier, shardMemoryKb, algId } = resolveNativeKdfParams(input.multiplier);
   let shardCount: number;
   let factor: number;
   if (input.shardCount !== undefined) {
@@ -133,11 +143,13 @@ const validateInput = (input: BrainVaultNativeInput): {
   }
   const requestedWorkers = Math.min(input.workers, shardCount);
   const ramWorkers = Math.floor((totalmem() * 0.8) / (shardMemoryKb * 1024));
-  const safeWorkers = Math.max(1, Math.min(cpus().length, ramWorkers, shardCount));
+  if (ramWorkers < 1) {
+    throw new Error(`BRAINVAULT_INSUFFICIENT_MEMORY:${shardMemoryKb}`);
+  }
+  const safeWorkers = Math.min(cpus().length, ramWorkers, shardCount);
   if (requestedWorkers > safeWorkers) {
     throw new Error(`BRAINVAULT_WORKERS_EXCEED_MEMORY_LIMIT:${requestedWorkers}:${safeWorkers}`);
   }
-  const algId = multiplier === 1 ? BRAINVAULT_V1.ALG_ID : BRAINVAULT_V1_CUSTOM_ALG_ID;
   return { shardCount, factor, multiplier, shardMemoryKb, algId, workers: requestedWorkers };
 };
 
@@ -149,12 +161,13 @@ export const deriveBrainVaultNativeShard = async (
 ): Promise<Uint8Array> => {
   assertBrainVaultName(input.name);
   assertBrainVaultPassphrase(input.passphrase);
-  const salt = await createShardSalt(input.name, shardIndex, shardCount);
+  const { shardMemoryKb, algId } = resolveNativeKdfParams(input.multiplier);
+  const salt = await createShardSalt(input.name, shardIndex, shardCount, algId);
   const password = new TextEncoder().encode(input.passphrase.normalize('NFKD'));
   try {
     const output = await argon2Native(password, {
       salt: Buffer.from(salt),
-      memoryCost: BRAINVAULT_V1.SHARD_MEMORY_KB,
+      memoryCost: shardMemoryKb,
       timeCost: BRAINVAULT_V1.ARGON_TIME_COST,
       parallelism: BRAINVAULT_V1.ARGON_PARALLELISM,
       outputLen: BRAINVAULT_V1.SHARD_OUTPUT_BYTES,
@@ -281,9 +294,16 @@ export const deriveBrainVaultNative = async (
     requireNotAborted(options.signal);
     const masterKey = await combineShardsWithParams(finalizeShards(shards), factor, { algId, shardMemoryKb });
     try {
-      // Optional zero-copy hook lets PQ derivation read the 32-byte Argon2id root
-      // directly before wipe instead of re-deriving from mnemonic24 (W1-08 PQ-01).
-      if (typeof options.onMasterKey === 'function') options.onMasterKey(masterKey);
+      // Pass a separate wipeable copy so a callback that clears or mutates its
+      // buffer can never alter the classical BIP-39 mnemonic derived below.
+      if (typeof options.onMasterKey === 'function') {
+        const callbackCopy = new Uint8Array(masterKey);
+        try {
+          options.onMasterKey(callbackCopy);
+        } finally {
+          callbackCopy.fill(0);
+        }
+      }
       const entropy24 = await deriveKey(masterKey, 'bip39/entropy/v1.0', 32);
       try {
         const mnemonic24 = await entropyToMnemonic(entropy24);

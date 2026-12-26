@@ -2,7 +2,9 @@ import { expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { bytesToHex, combineShards } from '../src/core/index.ts';
 import { BRAINVAULT_V1, createShardSalt } from '../src/core/primitives/spec.ts';
-import { acceleratorPlan, deriveHybridNativeShards, type AcceleratorEngine } from '../src/native/hybrid.ts';
+import { acceleratorPlan, deriveHybridNativeShards, verifyAcceleratorSamples, type AcceleratorEngine } from '../src/native/hybrid.ts';
+import { deriveBrainVaultNative, deriveBrainVaultNativeShard } from '../src/native/index.ts';
+import { cliUnicodeUnassignedWarning } from '../src/cli/policy.ts';
 
 const PACKAGE_ROOT = `${import.meta.dir}/..`;
 
@@ -492,3 +494,70 @@ test('every accelerator reproduces frozen ASCII, Unicode/NUL, and ordered smoke 
     }
   }
 }, 20_000);
+
+test('onMasterKey zeroing does not alter derived mnemonic or address', async () => {
+  const base = await deriveBrainVaultNative({
+    name: 'alice',
+    passphrase: 'secret123456',
+    shardCount: 1,
+    workers: 1,
+  });
+  let observedLength = 0;
+  const withHook = await deriveBrainVaultNative({
+    name: 'alice',
+    passphrase: 'secret123456',
+    shardCount: 1,
+    workers: 1,
+  }, {
+    onMasterKey: key => {
+      observedLength = key.length;
+      key.fill(0);
+    },
+  });
+  expect(observedLength).toBe(32);
+  expect(withHook.mnemonic24).toBe(base.mnemonic24);
+  expect(withHook.ethereumAddress).toBe(base.ethereumAddress);
+}, 20_000);
+
+test('deriveBrainVaultNativeShard honors multiplier=2 consistently with native pool', async () => {
+  const input = {
+    name: 'alice',
+    passphrase: 'secret123456',
+    shardCount: 1,
+    multiplier: 2,
+    workers: 1,
+  };
+  let poolRootHex = '';
+  await deriveBrainVaultNative(input, {
+    onMasterKey: key => { poolRootHex = bytesToHex(key); },
+  });
+  const shard = await deriveBrainVaultNativeShard(input, 0, 1);
+  try {
+    const algId = `${BRAINVAULT_V1.ALG_ID}|custom`;
+    const combined = await combineShards([shard], 1);
+    const { combineShardsWithParams } = await import('../src/core/index.ts');
+    const customRoot = await combineShardsWithParams([shard], 1, {
+      algId,
+      shardMemoryKb: BRAINVAULT_V1.SHARD_MEMORY_KB * 2,
+    });
+    expect(bytesToHex(customRoot)).toBe(poolRootHex);
+    expect(bytesToHex(combined)).not.toBe(poolRootHex);
+    customRoot.fill(0);
+    combined.fill(0);
+  } finally {
+    shard.fill(0);
+  }
+}, 20_000);
+
+test('verifyAcceleratorSamples rejects byte mismatch between GPU and CPU', () => {
+  const good = new Uint8Array(32).fill(0xaa);
+  const bad = new Uint8Array(32).fill(0xab);
+  expect(() => verifyAcceleratorSamples([good, good], [1], [good])).not.toThrow();
+  expect(() => verifyAcceleratorSamples([good, bad], [1], [good])).toThrow('BRAINVAULT_ACCELERATOR_PARITY_MISMATCH:1');
+});
+
+test('cliUnicodeUnassignedWarning warns only on unassigned code points', () => {
+  expect(cliUnicodeUnassignedWarning('alice', 'secret123456')).toBeUndefined();
+  expect(cliUnicodeUnassignedWarning('алиса', 'пароль-🔑-123')).toBeUndefined();
+  expect(cliUnicodeUnassignedWarning('alice', 'secret\u{E0000}123')).toContain('unassigned Unicode');
+});

@@ -163,9 +163,11 @@ import { createShardSalt, deriveShard, combineShards } from './src/core/index.ts
 
 ## Wallet import & post-quantum key derivation
 
-BrainVault produces **one canonical 24-word (256-bit) wallet** (preserving a
-full 128-bit post-quantum Grover security margin; the 12-word / 128-bit
-secondary wallet has been retired).
+BrainVault produces **one canonical 24-word (256-bit) wallet** (the 12-word /
+128-bit secondary wallet has been retired). The 256-bit V1 root is
+PQ-seed-ready; effective security is bounded by your passphrase entropy, and a
+classical `secp256k1` Ethereum address is **not** post-quantum once its public
+key is revealed on chain.
 
 - Import the 24-word BIP-39 mnemonic as an existing wallet and leave the
   optional **BIP-39 passphrase empty**. Never type the BrainVault Password into
