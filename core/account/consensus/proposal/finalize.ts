@@ -1,6 +1,7 @@
 import type { AccountFrame, AccountInput, AccountReplica, AccountTx } from '../../../types/account';
 import { removeCommittedTxsFromMempool } from '../../../protocol/state/tx-multiset';
 import {
+  cloneIsolatedAccountAckFrame,
   cloneIsolatedAccountFrame,
   cloneIsolatedAccountInput,
   copyAccountDisputeConfig,
@@ -71,7 +72,7 @@ const buildOutboundAccountInput = (
     return {
       kind: 'ack_frame',
       ...shared,
-      ack: structuredClone(reusableAck.response.ack),
+      ack: cloneIsolatedAccountAckFrame(reusableAck.response.ack),
     };
   }
   if (reusableAck && Number(reusableAck.height) < Number(account.currentHeight)) {

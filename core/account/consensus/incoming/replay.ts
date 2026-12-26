@@ -8,6 +8,8 @@ import type {
 import type { HankoString } from '../../../types/hanko';
 import { createStructuredLogger, shortId } from '../../../support/logger';
 import {
+  cloneIsolatedAccountAckFrame,
+  cloneIsolatedAccountInput,
   copyAccountDisputeConfig,
   copyAccountStateDomain,
 } from '../../../protocol/state/account-input-clone';
@@ -163,7 +165,7 @@ const applyDuplicateAck = (
   response: AccountInput,
   events: string[],
 ): HandleAccountInputResult => accountInputApplied({
-  response: structuredClone(response),
+  response: cloneIsolatedAccountInput(response),
   events,
 });
 
@@ -247,12 +249,12 @@ const cacheAckOnlyResponse = (
     domain: copyAccountStateDomain(pendingResponse.domain),
     disputeConfig: copyAccountDisputeConfig(pendingResponse.disputeConfig),
     ...(pendingResponse.watchSeed !== undefined ? { watchSeed: pendingResponse.watchSeed } : {}),
-    ack: structuredClone(pendingAck),
+    ack: cloneIsolatedAccountAckFrame(pendingAck),
   };
   account.lastOutboundAckFrame = {
     height: receivedHeight,
     counterpartyEntityId: input.fromEntityId,
-    response: structuredClone(response),
+    response: cloneIsolatedAccountInput(response),
   };
   // Channel.ts invariant: one pending proposal is emitted once. A duplicate
   // committed peer proposal may recover its lost ACK, but it cannot trigger a
@@ -312,7 +314,7 @@ const rebuildDuplicateCommittedAckFrame = async (
   account.lastOutboundAckFrame = {
     height: receivedHeight,
     counterpartyEntityId: input.fromEntityId,
-    response: structuredClone(response),
+    response: cloneIsolatedAccountInput(response),
   };
   events.push(`↩️ Rebuilt ACK for duplicate committed frame ${receivedHeight}`);
   replayLog.warn('input.duplicate_ack_rebuilt', {

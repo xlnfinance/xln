@@ -12,19 +12,26 @@
  */
 import { chmodSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { safeStringify } from '../../protocol/serialization';
-import { redactTelemetryValue } from '../telemetry-redaction';
+import {
+  getTelemetryArrayChildKey,
+  isTelemetrySensitiveKey,
+  redactTelemetryValue,
+} from '../telemetry-redaction';
 
 export const FLIGHT_RECORDER_MAX_BYTES = 2 * 1024 * 1024;
 const FLIGHT_RECORDER_MAX_ENTRIES = 32;
 const FLIGHT_RECORDER_RATE_LIMIT_MS = 60_000;
 const FLIGHT_RECORDER_CAPSULE_VERSION = 1;
 
-const FORBIDDEN_SECRET_KEY = /runtimeSeed|privateKey|privKey|entityEncPrivKey|authToken|rpcUrl|mnemonic|password|passphrase|apiKey|fullSecret|paymentSecret|secret|seed|signingKey|masterKey|bearer|cookie/i;
+export type FlightRecorderWalRef = Readonly<{
+  walHeight: number;
+  entityId: string;
+}>;
 
 export type AccountReproCapsule = Readonly<{
   version: typeof FLIGHT_RECORDER_CAPSULE_VERSION;
   kind: 'account_local_capsule';
-  replayable: true;
+  replayable: boolean;
   sequence: number;
   recordedAtMs: number;
   schemaVersion: number;
@@ -38,6 +45,7 @@ export type AccountReproCapsule = Readonly<{
   contextVerdictsJson: string;
   expectedPreRoot: string;
   expectedPostRoot: string | null;
+  walRef?: FlightRecorderWalRef;
 }>;
 
 export type RedactedDiagnosticSummary = Readonly<{
@@ -68,6 +76,7 @@ export type CaptureAccountFailureInput = Readonly<{
   contextVerdicts: unknown;
   expectedPreRoot: string;
   expectedPostRoot?: string | null;
+  walRef?: FlightRecorderWalRef;
   nowMs?: number;
 }>;
 
@@ -77,47 +86,92 @@ type RingEntry = Readonly<{
   encoded: string;
 }>;
 
+type ScrubState = { redacted: boolean };
+
+const EXTRA_SENSITIVE_KEY = /rpcurl|entityencprivkey|masterkey|paymentsecret|fullsecret|runtimeseed|watchseed|xlnra1/i;
+const isCapsuleSensitiveKey = (key: string): boolean =>
+  isTelemetrySensitiveKey(key) || EXTRA_SENSITIVE_KEY.test(key);
+
 const isIterableValue = (value: unknown): value is Iterable<unknown> =>
   typeof value === 'object' && value !== null && Symbol.iterator in value;
 
-const stripMapEntryPairs = (entries: Iterable<unknown>, seen: Set<object>): unknown[] => {
+const scrubStringValue = (value: string, key: string, state: ScrubState): string => {
+  const scrubbed = String(redactTelemetryValue(value, key));
+  if (scrubbed !== value) state.redacted = true;
+  return scrubbed;
+};
+
+const stripMapEntryPairs = (entries: Iterable<unknown>, seen: Set<object>, state: ScrubState): unknown[] => {
   const pairs: unknown[] = [];
   for (const item of entries) {
     if (Array.isArray(item) && item.length === 2) {
-      if (typeof item[0] === 'string' && FORBIDDEN_SECRET_KEY.test(item[0])) continue;
-      pairs.push([stripForbiddenKeys(item[0], seen), stripForbiddenKeys(item[1], seen)]);
+      if (typeof item[0] === 'string' && isCapsuleSensitiveKey(item[0])) {
+        state.redacted = true;
+        continue;
+      }
+      const keyName = typeof item[0] === 'string' ? item[0] : '';
+      pairs.push([scrubValue(item[0], '', seen, state), scrubValue(item[1], keyName, seen, state)]);
     } else {
-      pairs.push(stripForbiddenKeys(item, seen));
+      pairs.push(scrubValue(item, '', seen, state));
     }
   }
   return pairs;
 };
 
-const stripForbiddenKeys = (value: unknown, seen = new Set<object>()): unknown => {
+const parseWalRef = (raw: unknown): FlightRecorderWalRef => {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error('FLIGHT_RECORDER_CAPSULE_WAL_REF_INVALID');
+  }
+  const fields: Record<string, unknown> = Object.fromEntries(Object.entries(raw));
+  const walHeight = fields['walHeight'];
+  const entityId = fields['entityId'];
+  if (
+    typeof walHeight !== 'number' ||
+    !Number.isSafeInteger(walHeight) ||
+    walHeight < 0 ||
+    typeof entityId !== 'string' ||
+    entityId.trim().length === 0
+  ) {
+    throw new Error('FLIGHT_RECORDER_CAPSULE_WAL_REF_INVALID');
+  }
+  return { walHeight, entityId };
+};
+
+const scrubValue = (value: unknown, key: string, seen: Set<object>, state: ScrubState): unknown => {
+  if (typeof value === 'string') return scrubStringValue(value, key, state);
   if (value === null || typeof value !== 'object') return value;
   if (seen.has(value)) return '[circular]';
   seen.add(value);
   try {
-    if (Array.isArray(value)) return value.map(item => stripForbiddenKeys(item, seen));
-    if (value instanceof Uint8Array) return { __bytesHex: Buffer.from(value).toString('hex') };
+    if (Array.isArray(value)) {
+      const childKey = getTelemetryArrayChildKey(key);
+      return value.map(item => scrubValue(item, childKey, seen, state));
+    }
+    if (value instanceof Uint8Array) {
+      state.redacted = true;
+      return { __redactedBytes: value.byteLength };
+    }
     if (value instanceof Map) {
-      return { __mapEntries: stripMapEntryPairs(value.entries(), seen) };
+      return { __mapEntries: stripMapEntryPairs(value.entries(), seen, state) };
     }
     if (value instanceof Set) {
-      return { __setValues: [...value.values()].map(v => stripForbiddenKeys(v, seen)) };
+      return { __setValues: [...value.values()].map(v => scrubValue(v, '', seen, state)) };
     }
     if (Symbol.iterator in value && 'entries' in value && typeof value.entries === 'function') {
       const entries: unknown = value.entries();
       if (isIterableValue(entries)) {
-        return { __mapEntries: stripMapEntryPairs(entries, seen) };
+        return { __mapEntries: stripMapEntryPairs(entries, seen, state) };
       }
     }
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value)) {
-      if (FORBIDDEN_SECRET_KEY.test(k)) continue;
+      if (isCapsuleSensitiveKey(k)) {
+        state.redacted = true;
+        continue;
+      }
       out[k] = k === '__mapEntries' && Array.isArray(v)
-        ? stripMapEntryPairs(v, seen)
-        : stripForbiddenKeys(v, seen);
+        ? stripMapEntryPairs(v, seen, state)
+        : scrubValue(v, k, seen, state);
     }
     return out;
   } finally {
@@ -125,7 +179,8 @@ const stripForbiddenKeys = (value: unknown, seen = new Set<object>()): unknown =
   }
 };
 
-const safeEncode = (value: unknown): string => safeStringify(stripForbiddenKeys(value));
+const safeEncode = (value: unknown, state: ScrubState): string =>
+  safeStringify(scrubValue(value, '', new Set<object>(), state));
 
 export const buildRedactedDiagnosticSummary = (capsule: AccountReproCapsule): RedactedDiagnosticSummary => {
   let parsedContext: unknown = {};
@@ -134,6 +189,7 @@ export const buildRedactedDiagnosticSummary = (capsule: AccountReproCapsule): Re
   } catch {
     parsedContext = { unparseable: true };
   }
+  const summaryState: ScrubState = { redacted: false };
   return {
     version: FLIGHT_RECORDER_CAPSULE_VERSION,
     kind: 'account_redacted_summary',
@@ -147,7 +203,7 @@ export const buildRedactedDiagnosticSummary = (capsule: AccountReproCapsule): Re
     accountKey: capsule.accountKey,
     expectedPreRoot: capsule.expectedPreRoot,
     expectedPostRoot: capsule.expectedPostRoot,
-    contextSummary: redactTelemetryValue(stripForbiddenKeys(parsedContext)),
+    contextSummary: redactTelemetryValue(scrubValue(parsedContext, '', new Set<object>(), summaryState)),
   };
 };
 
@@ -161,7 +217,11 @@ export const decodeAccountReproCapsule = (raw: string): AccountReproCapsule => {
     throw new Error('FLIGHT_RECORDER_CAPSULE_INVALID');
   }
   const rec: Record<string, unknown> = Object.fromEntries(Object.entries(parsed));
-  if (rec['kind'] !== 'account_local_capsule' || rec['version'] !== FLIGHT_RECORDER_CAPSULE_VERSION || rec['replayable'] !== true) {
+  if (
+    rec['kind'] !== 'account_local_capsule' ||
+    rec['version'] !== FLIGHT_RECORDER_CAPSULE_VERSION ||
+    typeof rec['replayable'] !== 'boolean'
+  ) {
     throw new Error('FLIGHT_RECORDER_CAPSULE_SCHEMA_INVALID');
   }
   const sequence = rec['sequence'];
@@ -177,6 +237,9 @@ export const decodeAccountReproCapsule = (raw: string): AccountReproCapsule => {
   const contextVerdictsJson = rec['contextVerdictsJson'];
   const expectedPreRoot = rec['expectedPreRoot'];
   const expectedPostRoot = rec['expectedPostRoot'];
+  const replayable = rec['replayable'];
+  const rawWalRef = rec['walRef'];
+  const walRef = rawWalRef === undefined ? undefined : parseWalRef(rawWalRef);
   if (
     typeof sequence !== 'number' ||
     typeof recordedAtMs !== 'number' ||
@@ -210,7 +273,7 @@ export const decodeAccountReproCapsule = (raw: string): AccountReproCapsule => {
   return {
     version: FLIGHT_RECORDER_CAPSULE_VERSION,
     kind: 'account_local_capsule',
-    replayable: true,
+    replayable,
     sequence,
     recordedAtMs,
     schemaVersion,
@@ -224,6 +287,7 @@ export const decodeAccountReproCapsule = (raw: string): AccountReproCapsule => {
     contextVerdictsJson,
     expectedPreRoot,
     expectedPostRoot,
+    ...(walRef ? { walRef } : {}),
   };
 };
 
@@ -281,10 +345,23 @@ export class AccountFlightRecorder {
       this.#lastSeenByKey.set(rateKey, nowMs);
 
       this.#seq += 1;
+      const scrubState: ScrubState = { redacted: false };
+      let walRef: FlightRecorderWalRef | undefined;
+      if (input.walRef !== undefined) {
+        const parsed = parseWalRef(input.walRef);
+        walRef = {
+          walHeight: parsed.walHeight,
+          entityId: scrubStringValue(parsed.entityId, 'entityId', scrubState),
+        };
+      }
+      const preStateJson = safeEncode(input.preState, scrubState);
+      const txsJson = safeEncode(input.txs, scrubState);
+      const contextVerdictsJson = safeEncode(input.contextVerdicts, scrubState);
       const capsule: AccountReproCapsule = {
         version: FLIGHT_RECORDER_CAPSULE_VERSION,
         kind: 'account_local_capsule',
-        replayable: true,
+        // Honest replayability: any scrubbed secret/binary prevents exact standalone replay.
+        replayable: !scrubState.redacted,
         sequence: this.#seq,
         recordedAtMs: nowMs,
         schemaVersion: input.schemaVersion,
@@ -293,11 +370,12 @@ export class AccountFlightRecorder {
         errorMessage: String(redactTelemetryValue(input.errorMessage)),
         accountKey: input.accountKey,
         peerId: input.peerId,
-        preStateJson: safeEncode(input.preState),
-        txsJson: safeEncode(input.txs),
-        contextVerdictsJson: safeEncode(input.contextVerdicts),
+        preStateJson,
+        txsJson,
+        contextVerdictsJson,
         expectedPreRoot: input.expectedPreRoot,
         expectedPostRoot: input.expectedPostRoot ?? null,
+        ...(walRef ? { walRef } : {}),
       };
       const encoded = safeStringify(capsule);
       const bytes = Buffer.byteLength(encoded, 'utf8');

@@ -38,7 +38,7 @@ export const cloneIsolatedAccountFrame = (frame: AccountFrame): AccountFrame => 
 
 const cloneDisputeHanko = (disputeHanko: AccountDisputeHanko): AccountDisputeHanko => ({ ...disputeHanko });
 
-const cloneAckFrame = <T extends AccountAckFrame>(ack: T): T => ({
+export const cloneIsolatedAccountAckFrame = <T extends AccountAckFrame>(ack: T): T => ({
   ...ack,
   ...(ack.disputeHanko ? { disputeHanko: cloneDisputeHanko(ack.disputeHanko) } : {}),
 });
@@ -67,18 +67,18 @@ export function cloneIsolatedAccountInput(
   };
   switch (input.kind) {
     case 'ack':
-      return { ...base, kind: input.kind, ack: cloneAckFrame(input.ack) };
+      return { ...base, kind: input.kind, ack: cloneIsolatedAccountAckFrame(input.ack) };
     case 'ack_frame':
       return {
         ...base,
         kind: input.kind,
-        ...(input.ack === undefined ? {} : { ack: cloneAckFrame(input.ack) }),
+        ...(input.ack === undefined ? {} : { ack: cloneIsolatedAccountAckFrame(input.ack) }),
         ...(input.openingRefusal === undefined ? {} : { openingRefusal: input.openingRefusal }),
         proposal: cloneFrameProposal(input.proposal),
       };
     case 'dispute':
       return { ...base, kind: input.kind, disputeHanko: cloneDisputeHanko(input.disputeHanko) };
     case 'board_hanko_refresh':
-      return { ...base, kind: input.kind, boardHankoRefresh: cloneAckFrame(input.boardHankoRefresh) };
+      return { ...base, kind: input.kind, boardHankoRefresh: cloneIsolatedAccountAckFrame(input.boardHankoRefresh) };
   }
 }

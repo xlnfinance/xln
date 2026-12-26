@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 
 import { buildDuplicateCommittedAckFrame } from '../../../account/consensus/incoming/replay';
+import {
+  cloneIsolatedAccountAckFrame,
+  cloneIsolatedAccountFrame,
+  cloneIsolatedAccountInput,
+} from '../../../protocol/state/account-input-clone';
 import { applyAccountInput } from '../../../account/consensus';
 import { computeFrameHash } from '../../../account/consensus/frame/hash';
 import { accountInputFailureMessage, accountInputPeerRejectionCode } from '../../../account/consensus/result';
@@ -366,5 +371,53 @@ describe('duplicate committed Account ACK Hanko reuse', () => {
       expect(safeStringify(current)).toBe(before);
       expect(current.pendingFrame?.height).toBe(11);
     }
+  });
+
+  test('typed account copiers isolate ack, input, and frame witnesses from mutation', () => {
+    const originalAck = {
+      height: 10,
+      frameHash: `0x${'ab'.repeat(32)}`,
+      frameHanko: ACK_HANKO,
+      disputeHanko: {
+        hanko: ACK_HANKO,
+        hash: `0x${'cd'.repeat(32)}`,
+        proofBodyHash: `0x${'ef'.repeat(32)}`,
+        proofNonce: 3,
+        proposerIsLeft: true,
+      },
+    };
+    const clonedAck = cloneIsolatedAccountAckFrame(originalAck);
+    clonedAck.height = 99;
+    clonedAck.disputeHanko!.hash = `0x${'00'.repeat(32)}`;
+    expect(originalAck.height).toBe(10);
+    expect(originalAck.disputeHanko.hash).toBe(`0x${'cd'.repeat(32)}`);
+
+    const originalInput: Extract<AccountInput, { kind: 'ack' }> = {
+      kind: 'ack',
+      fromEntityId: LEFT,
+      toEntityId: RIGHT,
+      domain: { chainId: 31337, depositoryAddress: `0x${'33'.repeat(20)}` },
+      disputeConfig: { leftResponseSeconds: 60, rightResponseSeconds: 60 },
+      ack: originalAck,
+    };
+    const clonedInput = cloneIsolatedAccountInput(originalInput);
+    clonedInput.domain.chainId = 999;
+    clonedInput.disputeConfig.leftResponseSeconds = 1;
+    clonedInput.ack.frameHash = `0x${'11'.repeat(32)}`;
+    clonedInput.ack.disputeHanko!.proofNonce = 42;
+    expect(originalInput.domain.chainId).toBe(31337);
+    expect(originalInput.disputeConfig.leftResponseSeconds).toBe(60);
+    expect(originalInput.ack.frameHash).toBe(`0x${'ab'.repeat(32)}`);
+    expect(originalInput.ack.disputeHanko.proofNonce).toBe(3);
+
+    const originalFrame: AccountFrame = {
+      ...frame(10),
+      accountTxs: [{ type: 'add_delta', data: { tokenId: 1 } }],
+    };
+    const clonedFrame = cloneIsolatedAccountFrame(originalFrame);
+    clonedFrame.accountTxs.push({ type: 'add_delta', data: { tokenId: 2 } });
+    const firstClonedTx = clonedFrame.accountTxs[0];
+    if (firstClonedTx?.type === 'add_delta') firstClonedTx.data.tokenId = 99;
+    expect(originalFrame.accountTxs).toEqual([{ type: 'add_delta', data: { tokenId: 1 } }]);
   });
 });

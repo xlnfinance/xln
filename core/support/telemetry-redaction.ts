@@ -32,6 +32,8 @@ const SAFE_KEY_NAMES = new Set([
   'runtimestatehash', 'boardhash', 'profilehash', 'prestatehash', 'statehash', 'prevframehash',
   'framehash', 'txhash', 'offerid', 'lockid', 'payloaddigest', 'codehash', 'githead',
   'source', 'target', 'hash', 'counterparty', 'entity', 'account', 'from', 'to',
+  'leftentity', 'rightentity', 'envelopehash', 'fullhash', 'partialroot',
+  'routehash', 'claimhash', 'jblockhash', 'trustedgatewayentityid',
   'runtimeid', 'peerruntimeid', 'sourceruntimeid', 'batchhash', 'proofbodyhash', 'disputehash',
   'settlementhash', 'workspacehash', 'ladderhash', 'orderid', 'routeid', 'positionid',
 ]);
@@ -39,12 +41,15 @@ const PLURAL_PARENT_KEY: Record<string, string> = {
   entityids: 'entityid',
   accountids: 'accountid',
   tokenids: 'tokenid',
+  route: 'entityid',
 };
 const normalizeKey = (key: string): string => key.toLowerCase().replace(/[^a-z0-9]/g, '');
 const isSafeKey = (key: string): boolean => {
   const norm = normalizeKey(key);
   return SAFE_KEY_NAMES.has(norm) || norm.endsWith('tokenid') || norm.endsWith('keyid');
 };
+export const getTelemetryArrayChildKey = (key: string): string =>
+  PLURAL_PARENT_KEY[normalizeKey(key)] ?? (isSafeKey(key) ? key : '');
 const isSensitiveKey = (key: string): boolean => {
   if (!key || isSafeKey(key)) return false;
   const norm = normalizeKey(key);
@@ -136,8 +141,7 @@ const redactObject = (value: object, depth: number, ancestors: object[]): unknow
     for (const [entryKey, entryValue] of Object.entries(value)) {
       if (entryKey === '__xlnType') continue;
       if (Array.isArray(entryValue)) {
-        const norm = normalizeKey(entryKey);
-        const childKey = PLURAL_PARENT_KEY[norm] ?? (isSafeKey(entryKey) ? entryKey : '');
+        const childKey = getTelemetryArrayChildKey(entryKey);
         out[entryKey] = isSensitiveKey(entryKey)
           ? REDACTED
           : entryValue.slice(0, 200).map(item => redactValueInner(item, childKey, depth + 1, nextAncestors));
@@ -165,6 +169,8 @@ const redactValueInner = (value: unknown, key: string, depth: number, ancestors:
   if (typeof value === 'object') return redactObject(value, depth, ancestors);
   return redactText(String(value));
 };
+
+export const isTelemetrySensitiveKey = isSensitiveKey;
 
 export const redactTelemetryValue = (value: unknown, key = '', depth = 0): unknown =>
   redactValueInner(value, key, depth, []);

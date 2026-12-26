@@ -14,7 +14,12 @@ import type {
 } from '../../types/account';
 import type { CrossJurisdictionOpeningRefusal } from '../../types/cross-jurisdiction';
 import type { AccountConsensusContext } from './context';
-import { copyAccountDisputeConfig, copyAccountStateDomain } from '../../protocol/state/account-input-clone';
+import {
+  cloneIsolatedAccountFrame,
+  cloneIsolatedAccountInput,
+  copyAccountDisputeConfig,
+  copyAccountStateDomain,
+} from '../../protocol/state/account-input-clone';
 import {
   accountTransitionView,
   beginAccountTransition,
@@ -750,7 +755,7 @@ function buildIncomingAckFrameMaterial(
     outboundAck: {
       height: receivedFrame.height,
       counterpartyEntityId: input.fromEntityId,
-      response: structuredClone(response),
+      response: cloneIsolatedAccountInput(response),
     },
     ...(ackDisputeHash ? { ackDisputeHash } : {}),
     ackProofBodyHash: ackProofResult.proofBodyHash,
@@ -1065,7 +1070,13 @@ const finishAccountInput = (
     // writes it. A later Entity write was lost on a worker Hub: its root then
     // differed from the same frame replayed without workers.
     const { reason, signedFrame } = result.disputeRequired;
-    if (signedFrame) session.account.shadow.rejectedFrameEvidence = { reason, ...structuredClone(signedFrame) };
+    if (signedFrame) {
+      session.account.shadow.rejectedFrameEvidence = {
+        reason,
+        frame: cloneIsolatedAccountFrame(signedFrame.frame),
+        frameHanko: signedFrame.frameHanko,
+      };
+    }
   }
   return {
     ...result,

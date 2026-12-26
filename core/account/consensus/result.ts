@@ -1,4 +1,5 @@
 import type { AccountFrame, AccountInput, AccountReplica } from '../../types/account';
+import { cloneIsolatedAccountFrame } from '../../protocol/state/account-input-clone';
 import { accountInputProposal } from './flush';
 import { AccountInputEvidenceError, type AccountInputRejectionCode } from '../input/input-rejection';
 import type { AccountTxRejection } from '../tx/apply-types';
@@ -76,7 +77,7 @@ export const disputeIncomingFrame = (
   return {
     ok: false,
     disposition: 'dispute',
-    disputeRequired: { reason, evidenceSecrets, signedFrame: { frame: structuredClone(receivedFrame), frameHanko } },
+    disputeRequired: { reason, evidenceSecrets, signedFrame: { frame: cloneIsolatedAccountFrame(receivedFrame), frameHanko } },
     events,
   };
 };
