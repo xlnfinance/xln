@@ -95,7 +95,7 @@ export const effectiveAccountOutCapacity = (
   if (!hasSubcontracts && !includeSwapOffers) return baseOut;
   const projected = projectedRisk(account.state, delta, isLeft, {
     includeSwapOffers,
-    excludeOfferId: options.excludeOfferId,
+    ...(options.excludeOfferId !== undefined ? { excludeOfferId: options.excludeOfferId } : {}),
   });
   const room = projected.couponCapacity > 0n ? projected.couponCapacity : 0n;
   return room < baseOut ? room : baseOut;
