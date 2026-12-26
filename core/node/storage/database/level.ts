@@ -63,13 +63,19 @@ export const readRawMany = async (
   keys: readonly Buffer[],
 ): Promise<Array<Buffer | null>> => {
   if (keys.length === 0) return [];
-  if (typeof db.getMany === 'function') {
-    const values = await db.getMany([...keys]);
-    return values.map(value =>
-      value === undefined ? null : Buffer.isBuffer(value) ? value : Buffer.from(value),
-    );
-  }
   const results: Array<Buffer | null> = new Array(keys.length);
+  if (typeof db.getMany === 'function') {
+    const getMany = db.getMany.bind(db);
+    for (let start = 0; start < keys.length; start += STORAGE_BATCH_CHUNK_SIZE) {
+      const end = Math.min(keys.length, start + STORAGE_BATCH_CHUNK_SIZE);
+      const values = await getMany(keys.slice(start, end));
+      for (let offset = 0; offset < values.length; offset += 1) {
+        const value = values[offset];
+        results[start + offset] = value === undefined ? null : Buffer.isBuffer(value) ? value : Buffer.from(value);
+      }
+    }
+    return results;
+  }
   for (let start = 0; start < keys.length; start += READ_MANY_CHUNK_SIZE) {
     const end = Math.min(keys.length, start + READ_MANY_CHUNK_SIZE);
     const slice = keys.slice(start, end);
@@ -165,20 +171,31 @@ export const countKeys = async (db: RuntimeDbLike, range: KeyRangeOptions): Prom
 };
 
 export const measurePrefixBytes = async (db: RuntimeDbLike, prefix: Buffer): Promise<NamespaceBytes> => {
-  const keys: Buffer[] = [];
-  for await (const key of iterateKeys(db, { prefix })) keys.push(key);
-  const values = await readRawMany(db, keys);
+  let count = 0;
   let bytes = 0;
   let maxValueBytes = 0;
-  for (let i = 0; i < keys.length; i += 1) {
-    const key = keys[i];
-    if (!key) continue;
-    const value = values[i];
-    if (!value) throw new Error(`STORAGE_REFERENCED_ROW_MISSING:${key.toString('hex')}`);
-    bytes += key.byteLength + value.byteLength;
-    if (value.byteLength > maxValueBytes) maxValueBytes = value.byteLength;
+  let pending: Buffer[] = [];
+  const flush = async (): Promise<void> => {
+    if (pending.length === 0) return;
+    const chunk = pending;
+    pending = [];
+    const values = await readRawMany(db, chunk);
+    for (let i = 0; i < chunk.length; i += 1) {
+      const key = chunk[i];
+      if (!key) continue;
+      const value = values[i];
+      if (!value) throw new Error(`STORAGE_REFERENCED_ROW_MISSING:${key.toString('hex')}`);
+      bytes += key.byteLength + value.byteLength;
+      if (value.byteLength > maxValueBytes) maxValueBytes = value.byteLength;
+      count += 1;
+    }
+  };
+  for await (const key of iterateKeys(db, { prefix })) {
+    pending.push(key);
+    if (pending.length >= STORAGE_BATCH_CHUNK_SIZE) await flush();
   }
-  return { count: keys.length, bytes, maxValueBytes };
+  await flush();
+  return { count, bytes, maxValueBytes };
 };
 
 export const copyKeyRange = (

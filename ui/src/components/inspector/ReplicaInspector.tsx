@@ -34,7 +34,11 @@ export function ReplicaInspector() {
   const solvencyRows: SolvencyRow[] = useMemo(() => {
     if (!env) return [];
     const totals = new Map<string, { reserves: bigint; collateral: bigint }>();
+    const seenEntities = new Set<string>();
     for (const replica of env.state.eReplicas.values()) {
+      const entityKey = replica.entityId.toLowerCase();
+      if (seenEntities.has(entityKey)) continue;
+      seenEntities.add(entityKey);
       const jName = replica.state.config.jurisdiction?.name || 'default';
       for (const [tokenId, amount] of replica.state.reserves.entries()) {
         const key = `${jName}:#${tokenId}`;

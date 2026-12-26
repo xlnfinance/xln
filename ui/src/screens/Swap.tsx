@@ -56,6 +56,7 @@ import { noticeOrderWaits } from '../runtime/financial/order-notice';
 import { orderNoticeKey } from '../runtime/financial/outcomes';
 import { PRICE_DECIMALS, amountInputText, formatMoment, formatMoney, formatLimit, parseAmount } from '../runtime/format';
 import { getTokenMeta } from '../runtime/token-meta';
+import { resolvePickedLevelHub } from '../runtime/financial/relay-book-snapshot';
 import { useEntityCore, useWallet, type AccountView } from '../runtime/views';
 import { counterpartyFeePolicy, disputeView } from '../runtime/financial/manage';
 import { knownTokenIds } from '../runtime/token-meta';
@@ -220,16 +221,8 @@ export function Swap() {
       };
   const bookHubId = crossMarket?.hubId ?? hub?.counterpartyId ?? '';
   const bookRelayUrl = gossipProfile(bookHubId)?.relays[0] ?? '';
-  const canMergeHubs = mode === 'same' && hubs.length > 1;
-  const effectiveBookScope = canMergeHubs ? orderbookScope : 'selected';
-  const bookHubLabel = effectiveBookScope === 'aggregated'
-    ? 'All hubs'
-    : (wallet.names.get(bookHubId) || bookHubId.slice(0, 10));
-  const crossLabel = crossMarket
-    ? crossMarket.sourceIsBase
-      ? `${giveMeta.symbol} (${wallet.jurisdiction}) - ${wantMeta.symbol} (${targetEntity?.jurisdiction?.name})`
-      : `${wantMeta.symbol} (${targetEntity?.jurisdiction?.name}) - ${giveMeta.symbol} (${wallet.jurisdiction})`
-    : undefined;
+  // Keep the pricing book strictly single-hub so implied quotes, minimums, and
+  // price bands always match the exact hub that place() submits to.
   const book = useOrderbook({
     hubId: hub?.counterpartyId ?? '',
     tokenA: giveTokenId,
@@ -238,24 +231,50 @@ export function Swap() {
     summaries: wallet.summaries,
     baseDecimals: bookMetadata.base.decimals,
     relayUrl: bookRelayUrl,
-    ...(effectiveBookScope === 'aggregated' ? { mergeHubs: true } : {}),
     ...(crossMarket ? { crossMarket } : sourceStack ? { expectedJurisdictionRef: sourceStack } : {}),
   });
+  const canMergeHubs = mode === 'same' && hubs.length > 1 && book.source === 'relay';
+  const effectiveBookScope = canMergeHubs ? orderbookScope : 'selected';
+  const mergedBook = useOrderbook({
+    enabled: showBook && canMergeHubs && effectiveBookScope === 'aggregated',
+    hubId: hub?.counterpartyId ?? '',
+    tokenA: giveTokenId,
+    tokenB: wantTokenId,
+    ownEntityId: wallet.entityId,
+    summaries: wallet.summaries,
+    baseDecimals: bookMetadata.base.decimals,
+    relayUrl: bookRelayUrl,
+    mergeHubs: true,
+    ...(sourceStack ? { expectedJurisdictionRef: sourceStack } : {}),
+  });
+  const displayBook = showBook && canMergeHubs && effectiveBookScope === 'aggregated' ? mergedBook : book;
+  const bookHubLabel = effectiveBookScope === 'aggregated'
+    ? 'All hubs'
+    : (wallet.names.get(bookHubId) || bookHubId.slice(0, 10));
+  const crossLabel = crossMarket
+    ? crossMarket.sourceIsBase
+      ? `${giveMeta.symbol} (${wallet.jurisdiction}) - ${wantMeta.symbol} (${targetEntity?.jurisdiction?.name})`
+      : `${wantMeta.symbol} (${targetEntity?.jurisdiction?.name}) - ${giveMeta.symbol} (${wallet.jurisdiction})`
+    : undefined;
   const pickPrice = (priceTicks: bigint): void => {
     if (assetsReady && (mode === 'same' || crossMarket)) setLimitText(amountInputText(priceTicks, PRICE_DECIMALS));
   };
   const pickLevel = (level: { priceTicks: bigint; sourceHubEntityIds: readonly string[] }): void => {
     if (!assetsReady || (mode !== 'same' && !crossMarket)) return;
-    if (effectiveBookScope === 'aggregated' && level.sourceHubEntityIds.length > 0) {
-      const matched = hubs.find(account => level.sourceHubEntityIds.includes(normalizeId(account.counterpartyId)));
-      if (!matched) {
+    if (effectiveBookScope === 'aggregated') {
+      const picked = resolvePickedLevelHub(
+        level.sourceHubEntityIds,
+        hubs.map(account => account.counterpartyId),
+        hub?.counterpartyId ?? '',
+      );
+      if (!picked) {
         const hint = level.sourceHubEntityIds[0]?.slice(0, 10) ?? 'that hub';
         toast(`Open an account with ${hint} to trade at this price.`, 'danger');
         return;
       }
-      if (hub && matched.counterpartyId !== hub.counterpartyId) {
-        setHubId(matched.counterpartyId);
-        toast(`Switched to ${wallet.names.get(matched.counterpartyId) || matched.counterpartyId.slice(0, 10)} for this price.`);
+      if (picked.switched) {
+        setHubId(picked.hubId);
+        toast(`Switched to ${wallet.names.get(picked.hubId) || picked.hubId.slice(0, 10)} for this price.`);
       }
     }
     pickPrice(level.priceTicks);
@@ -1116,7 +1135,7 @@ export function Swap() {
               </div>
               {showBook ? (
                 <div className="card"><Orderbook
-                  book={book}
+                  book={displayBook}
                   metadata={bookMetadata}
                   hubLabel={bookHubLabel}
                   hubId={bookHubId}

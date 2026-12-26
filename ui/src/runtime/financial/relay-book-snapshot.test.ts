@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { RelayMarketSnapshotPayload } from '@xln/core/node/network/relay/market/aggregate';
-import { selectRelaySnapshot, selectOrderbookSource } from './relay-book-snapshot';
+import { selectRelaySnapshot, selectOrderbookSource, resolvePickedLevelHub } from './relay-book-snapshot';
 
 const source = {
   hubEntityId: `0x${'11'.repeat(32)}`,
@@ -78,4 +78,14 @@ test('book source uses served replica identity before reading Accounts, never an
   expect(selectOrderbookSource({ ...input, hubId: `0x${'66'.repeat(32)}` })).toBe('relay');
   expect(selectOrderbookSource({ ...input, summaries: [] })).toBe('relay');
   expect(selectOrderbookSource({ ...input, crossMarket: true })).toBe('relay');
+});
+
+test('picked merged level keeps the current hub when it quotes that price and switches only when needed', () => {
+  const hubA = `0x${'aa'.repeat(32)}`;
+  const hubB = `0x${'bb'.repeat(32)}`;
+  const hubC = `0x${'cc'.repeat(32)}`;
+  expect(resolvePickedLevelHub([hubA, hubB], [hubA, hubB], hubB)).toEqual({ hubId: hubB, switched: false });
+  expect(resolvePickedLevelHub([hubA.toUpperCase()], [hubA, hubB], hubB)).toEqual({ hubId: hubA, switched: true });
+  expect(resolvePickedLevelHub([hubC], [hubA, hubB], hubB)).toBeNull();
+  expect(resolvePickedLevelHub([], [hubA, hubB], hubB)).toEqual({ hubId: hubB, switched: false });
 });

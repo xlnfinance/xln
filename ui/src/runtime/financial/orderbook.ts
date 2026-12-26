@@ -307,6 +307,7 @@ function useRelayBook(input: {
  * comes through the current relay market stream.
  */
 export function useOrderbook(input: {
+  enabled?: boolean;
   hubId: string;
   tokenA: number;
   tokenB: number;
@@ -336,21 +337,22 @@ export function useOrderbook(input: {
     summaries: input.summaries,
     crossMarket: Boolean(input.crossMarket),
   });
+  const active = input.enabled !== false;
   const query = useMemo(
     () => ({ pairId: pair.pairId, bookDepth: depth, ownerEntityId: input.ownEntityId }),
     [pair.pairId, depth, input.ownEntityId],
   );
   const hosted = useAdapterRead<RuntimeAdapterPortableBookPage>(
-    hubId && source === 'hosted' ? `entity/${encodeURIComponent(hubId)}/books` : null,
+    active && hubId && source === 'hosted' ? `entity/${encodeURIComponent(hubId)}/books` : null,
     query,
   );
   const policy = useAdapterRead<StorageEntityCoreDoc>(
-    hosted.data && hubId ? `entity/${encodeURIComponent(hubId)}` : null,
+    active && hosted.data && hubId ? `entity/${encodeURIComponent(hubId)}` : null,
   );
   const height = useApp(s => s.height);
   const lotScale = getSwapLotScaleForDecimals(input.baseDecimals);
   const relay = useRelayBook({
-    enabled: Boolean(hubId) && source === 'relay',
+    enabled: active && Boolean(hubId) && source === 'relay',
     hubId,
     ...(input.mergeHubs ? { mergeHubs: true } : {}),
     ...(input.expectedJurisdictionRef ? { expectedJurisdictionRef: input.expectedJurisdictionRef } : {}),

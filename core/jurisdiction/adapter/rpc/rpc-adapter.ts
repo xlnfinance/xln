@@ -27,64 +27,49 @@ import { createRpcWriteMethods } from './write/rpc-write-methods';
 import { prepareDurableTransaction } from './write/prepared/durable-transaction';
 import { replacementBumpBps } from './write/prepared/stuck-wire';
 
+const INITIAL_LATEST_HEADER_MAX_AGE_MS = 15_000;
+
 type InitialLatestHeaderSlot = {
-  take(): unknown | undefined;
+  take(refresh?: boolean): unknown | undefined;
   set(raw: unknown): void;
 };
 
 const createInitialLatestHeaderSlot = (): InitialLatestHeaderSlot => {
-  let has = false;
-  let value: unknown;
+  let entry: { raw: unknown; fetchedAt: number } | null = null;
   return {
     set(raw: unknown) {
-      has = true;
-      value = raw;
+      entry = { raw, fetchedAt: Date.now() };
     },
-    take() {
-      if (!has) return undefined;
-      has = false;
-      const current = value;
-      value = undefined;
-      return current;
+    take(refresh = false) {
+      const current = entry;
+      entry = null;
+      if (!current || refresh) return undefined;
+      if (Date.now() - current.fetchedAt > INITIAL_LATEST_HEADER_MAX_AGE_MS) return undefined;
+      return current.raw;
     },
   };
 };
 
+// Only constructed for EVM adapters (TRON returns {} from createAuthenticatedTokenReadOptions).
 const createAuthenticatedTokenBlockReader = (
   config: JAdapterConfig,
   provider: ethers.JsonRpcProvider,
-  chainIo: ReturnType<typeof createRpcChainIo>,
   getDeploymentBlock: () => number,
   initialHeader: InitialLatestHeaderSlot,
-) => async (): Promise<AuthenticatedTokenBlock> => {
+) => async (refresh = false): Promise<AuthenticatedTokenBlock> => {
   const deploymentBlock = getDeploymentBlock();
-  if (config.mode !== 'tron') {
-    const cached = initialHeader.take();
-    const rawHeader = cached ?? await provider.send('eth_getBlockByNumber', ['latest', false]);
-    const anchor = verifyLatestHeaderAnchor(rawHeader, config.chainId);
-    if (deploymentBlock > 0 && anchor.blockNumber < deploymentBlock) {
-      throw new Error(`TOKEN_REGISTRY_CHAIN_BEHIND_DEPLOYMENT:${anchor.blockNumber}:${deploymentBlock}`);
-    }
-    return anchor;
+  const cached = initialHeader.take(refresh);
+  const rawHeader = cached ?? await provider.send('eth_getBlockByNumber', ['latest', false]);
+  const anchor = verifyLatestHeaderAnchor(rawHeader, config.chainId);
+  if (deploymentBlock > 0 && anchor.blockNumber < deploymentBlock) {
+    throw new Error(`TOKEN_REGISTRY_CHAIN_BEHIND_DEPLOYMENT:${anchor.blockNumber}:${deploymentBlock}`);
   }
-  const safeBlock = await chainIo.readSafeBlockNumber();
-  let targetBlock = safeBlock;
-  if (deploymentBlock > 0 && targetBlock < deploymentBlock) {
-    const currentBlock = await chainIo.readCurrentBlockNumber();
-    if (currentBlock < deploymentBlock) {
-      throw new Error(`TOKEN_REGISTRY_CHAIN_BEHIND_DEPLOYMENT:${currentBlock}:${deploymentBlock}`);
-    }
-    targetBlock = deploymentBlock;
-  }
-  const [header] = await chainIo.readBlockHeaders([targetBlock]);
-  if (!header) throw new Error(`TOKEN_REGISTRY_BLOCK_HEADER_MISSING:${targetBlock}`);
-  return { blockNumber: header.jHeight, blockHash: header.jBlockHash };
+  return anchor;
 };
 
 const createAuthenticatedTokenReadOptions = (
   config: JAdapterConfig,
   provider: ethers.JsonRpcProvider,
-  chainIo: ReturnType<typeof createRpcChainIo>,
   getDeploymentBlock: () => number,
   initialHeader: InitialLatestHeaderSlot,
 ) => (config.mode === 'tron'
@@ -92,7 +77,7 @@ const createAuthenticatedTokenReadOptions = (
   : {
       sendRpc: (method: string, params: unknown[]) => provider.send(method, params),
       readAuthenticatedTokenBlock: createAuthenticatedTokenBlockReader(
-        config, provider, chainIo, getDeploymentBlock, initialHeader,
+        config, provider, getDeploymentBlock, initialHeader,
       ),
     });
 
@@ -220,7 +205,7 @@ export async function createRpcAdapter(
     ...(config.rpcUrl ? { rpcUrl: config.rpcUrl } : {}),
     get depository() { return stack.depository; },
     get entityRegistry() { return stack.entityRegistry; },
-    ...createAuthenticatedTokenReadOptions(config, provider, chainIo, () => stack.entityRegistryDeploymentBlock, initialHeader),
+    ...createAuthenticatedTokenReadOptions(config, provider, () => stack.entityRegistryDeploymentBlock, initialHeader),
     ...receipts,
   });
   const walletWrites = createRpcWalletWriteMethods({

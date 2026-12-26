@@ -38,3 +38,21 @@ export function selectOrderbookSource(input: {
     ? 'hosted'
     : 'relay';
 }
+
+/**
+ * Selects which connected hub should receive a clicked level in a merged book.
+ * Always prefers the currently selected hub if it quotes that level so we never
+ * switch balances/limits unnecessarily. Returns null when only unconnected hubs quote it.
+ */
+export function resolvePickedLevelHub(
+  sourceHubEntityIds: readonly string[],
+  connectedHubIds: readonly string[],
+  currentHubId: string,
+): { hubId: string; switched: boolean } | null {
+  if (sourceHubEntityIds.length === 0) return { hubId: currentHubId, switched: false };
+  const sources = new Set(sourceHubEntityIds.map(id => id.trim().toLowerCase()).filter(Boolean));
+  const current = currentHubId.trim().toLowerCase();
+  if (current && sources.has(current)) return { hubId: currentHubId, switched: false };
+  const matched = connectedHubIds.find(id => sources.has(id.trim().toLowerCase()));
+  return matched ? { hubId: matched, switched: true } : null;
+}

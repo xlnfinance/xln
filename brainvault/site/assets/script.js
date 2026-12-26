@@ -59,6 +59,13 @@ navigation?.addEventListener('click', (event) => {
   closeMenu();
 });
 
+const openAuditIfTargeted = () => {
+  if (window.location.hash !== '#audit') return;
+  const audit = document.querySelector('#audit');
+  if (audit instanceof HTMLDetailsElement) audit.open = true;
+};
+openAuditIfTargeted();
+window.addEventListener('hashchange', openAuditIfTargeted);
 for (const link of document.querySelectorAll('a[href="#audit"]')) {
   link.addEventListener('click', () => {
     const audit = document.querySelector('#audit');

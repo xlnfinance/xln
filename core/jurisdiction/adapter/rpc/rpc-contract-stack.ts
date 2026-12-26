@@ -362,7 +362,6 @@ export const createRpcContractStack = async (
     state.bindingVerified = true;
   };
   if (state.deployed) {
-    if (!state.bindingVerified) await verifyBinding('rpc_from_replica');
     rpcLog.info('contracts.connected', { chainId: config.chainId, ...addresses });
   }
   const deploy = async (): Promise<void> => {

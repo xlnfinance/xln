@@ -16,7 +16,7 @@ import { depositoryTokenCountSlot, depositoryTokenEntrySlot } from './state-anch
 export type AuthenticatedTokenBlock = {
   blockNumber: number;
   blockHash: string;
-  stateRoot?: string;
+  stateRoot: string;
 };
 
 type ReadMethods = Omit<
@@ -51,7 +51,7 @@ type RpcReadDeps = {
   hasProcessedBatch: ReadMethods['hasProcessedBatch'];
   readEntityRegistryActionReceipt(entityId: string, actionNonce: bigint): Promise<JEvent | null>;
   sendRpc?: (method: string, params: unknown[]) => Promise<unknown>;
-  readAuthenticatedTokenBlock?: () => Promise<AuthenticatedTokenBlock>;
+  readAuthenticatedTokenBlock?: (refresh?: boolean) => Promise<AuthenticatedTokenBlock>;
 };
 
 class TokenRegistryReadError extends Error {
@@ -199,17 +199,6 @@ const readInitialTokenAnchorAndEntries = async (
   };
   const address = ethers.getAddress(String(depositoryAddress ?? ''));
   const stateRoot = block.stateRoot;
-  if (!stateRoot) {
-    const base = await readDepositoryAnchorBase({
-      send: sendRpc,
-      chainId: deps.config.chainId,
-      depositoryAddress: address,
-      blockNumber: block.blockNumber,
-      authenticatedBlockHash: block.blockHash,
-      fail,
-    });
-    return { base, provenEntries: new Map<number, { contractAddress: string; externalTokenId: bigint; tokenType: bigint }>(), nextStartId: 1 };
-  }
   const countSlot = depositoryTokenCountSlot();
   const hintIds = Array.from({ length: INITIAL_TOKEN_PROOF_HINT_IDS }, (_, index) => index + 1);
   // Prove _tokens.length and the first 16 entries in one eth_getProof RTT.
@@ -254,13 +243,14 @@ const decodeProvenTokenEntry = (
 const readAuthenticatedTokenRegistry = async (
   deps: RpcReadDeps,
   cached: { blockNumber: number; blockHash: string; tokens: readonly JTokenInfo[] } | null,
+  refresh = false,
 ): Promise<{ blockNumber: number; blockHash: string; tokens: readonly JTokenInfo[] }> => {
   const sendRpc = deps.sendRpc;
   const readBlock = deps.readAuthenticatedTokenBlock;
   if (!sendRpc || !readBlock) {
     throw new TokenRegistryReadError('TOKEN_REGISTRY_PROOF_DEPS_MISSING');
   }
-  const block = await readBlock();
+  const block = await readBlock(refresh);
   const { blockNumber, blockHash } = block;
   const depositoryAddress = await deps.depository.getAddress();
   const canPrefetchInitial = cached === null;
@@ -379,7 +369,7 @@ export const createRpcReadMethods = (deps: RpcReadDeps): ReadMethods => {
             cachedAuthTokenRegistry = null;
           }
           if (deps.config.mode !== 'tron' && deps.sendRpc && deps.readAuthenticatedTokenBlock) {
-            cachedAuthTokenRegistry = await readAuthenticatedTokenRegistry(deps, cachedAuthTokenRegistry);
+            cachedAuthTokenRegistry = await readAuthenticatedTokenRegistry(deps, cachedAuthTokenRegistry, refresh);
             cachedTokenRegistry = cachedAuthTokenRegistry.tokens;
             return cachedTokenRegistry.map(token => ({ ...token }));
           }

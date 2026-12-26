@@ -514,21 +514,10 @@ const runStorageSnapshotLifecycle = async (
   if (snapshotDue || snapshotRequiredByBytes) {
     options.onPersistenceProgress?.('snapshot-start');
     const startedAt = options.getPerfMs();
-    // Live commits already settled WAL-vs-current on namespace open and hold the
-    // sole writer lock; createSnapshot copies strictly from authoritative walDb.
-    if (options.env.infrastructure?.storageWalRecovered !== true) {
-      await recoverStorageDbFromWal({
-        db,
-        walDb,
-        config,
-        ...(options.onPersistenceProgress
-          ? { onPersistenceProgress: options.onPersistenceProgress }
-          : {}),
-      });
-    }
-    // The durable snapshot is copied from the authoritative WAL rows. The
-    // current cache is disposable, and the check above is structural, so a
-    // divergent cache under matching heads would otherwise be frozen here.
+    // `prepareStorageFrameSave` reconciles WAL-vs-current once at namespace open
+    // and sets `storageWalRecovered = true`. Live commits hold the sole writer
+    // lock; `createSnapshot` copies strictly from authoritative `walDb` and
+    // `verifyStorageSnapshotIntegrity` validates the published snapshot below.
     const snapshot = await createSnapshot(
       walDb,
       walDb,

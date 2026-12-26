@@ -2615,7 +2615,8 @@ describe('Depository', () => {
     const tokenA = await registerFixedSupplyErc20(depository, 10_000n);
     const tokenB = await registerFixedSupplyErc20(depository, 10_000n);
     // MAX_DISPUTE_STARTER_ARGUMENT_BYTES = 32 KiB (32,768 B). ABI encoding of
-    // bytes[] wrapping N (give, want) tuples is 192 + 64*N B; 500 swaps = 32,192 B.
+    // bytes[] wrapping nested dynamic tuple of N (give, want) pairs is 224 + 64*N B;
+    // 500 swaps = 32,224 B.
     const swapCount = 500;
     const encodedBatch = await clauseEvaluator.encodeBatch({ payment: [], loans: [], pull: [], swap:
       Array.from({ length: swapCount }, () => ({
@@ -2746,7 +2747,7 @@ describe('Depository', () => {
     await transformer.waitForDeployment();
     const tokenA = 109n;
     const tokenB = 110n;
-    // MAX_DISPUTE_STARTER_ARGUMENT_BYTES = 32 KiB (32,768 B); 500 swap fills = 32,192 B.
+    // MAX_DISPUTE_STARTER_ARGUMENT_BYTES = 32 KiB (32,768 B); 500 swap fills = 32,224 B.
     const swapCount = 500;
     const encodedBatch = await transformer.encodeBatch({
       payment: [],
