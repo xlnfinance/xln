@@ -1,4 +1,4 @@
-import { getJurisdictionStackId } from '@xln/core/jurisdiction/stack-id';
+import { getJurisdictionStackId } from '@xln/core/node/api/public/runtime-module';
 import type { Profile, RuntimeAdapterEntitySummary } from '@xln/core/node/api/public/runtime-module';
 
 import { getEmbeddedEnv } from '../adapter';
