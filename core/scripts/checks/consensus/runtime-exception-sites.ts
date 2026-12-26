@@ -35,7 +35,7 @@ const reviews: readonly Review[] = [
     site => /Inbound|Envelope/.test(site.owner)],
   ['admit/entity-input-envelope-auth.ts', 'drop', 'runtime/transport/runtime-output-routing', '4/1d75b132d80fe73a',
     site => site.owner === 'assertRuntimeEntityInputsEnvelopeSource'],
-  ['mempool/input-queue.ts', 'defer', 'jurisdiction/adapter/jadapter-watcher-ingress', '2/136aefa526c16f48',
+  ['mempool/input-queue.ts', 'defer', 'jurisdiction/adapter/jadapter-watcher-ingress', '3/40cf02e9c3c39f07',
     site => site.expression.includes('new RuntimeMempoolCapacityError(')],
   ['loop/loop-routing.ts', 'defer', 'runtime/ingress/runtime-admission', '1/51aec1db0dafd726',
     site => site.expression.includes('NETWORK_OUTBOX_BACKPRESSURE')],
