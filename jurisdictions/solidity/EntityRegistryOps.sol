@@ -235,6 +235,14 @@ library EntityRegistryOps {
     if (totalSupport <= circulating / 2) revert InsufficientShareSupport();
   }
 
+  struct ControlVoteCtx {
+    bytes32 targetEntityId;
+    uint48 snapshotTs;
+    bytes32[] shareholders;
+    bytes32[] hubIds;
+    uint256[][] remainingAlloc;
+  }
+
   function _validateHubAttestations(
     bytes32 targetEntityId,
     bytes32[] memory shareholders,
@@ -269,32 +277,30 @@ library EntityRegistryOps {
     }
   }
 
-  /// @dev Credit attested Account collateral on `snapshotTs` with ordered-pair dedup
+  /// @dev Credit attested Account collateral on `ctx.snapshotTs` with ordered-pair dedup
   ///      across up to MAX_VOTE_HUBS=5 hubs (C(5,2)=10 pairs) capped at `remainingHeld`.
   function _creditDepositoryCollateral(
     address depository,
     uint256 internalTokenId,
-    uint48 snapshotTs,
     uint256 remainingHeld,
     uint256 depositorySupport,
-    bytes32[] memory hubIds,
-    uint256[][] memory remainingAlloc,
+    ControlVoteCtx memory ctx,
     HubVoteAttestation[] calldata hubAttestations
   ) private view returns (bool ok, uint256 updatedSupport) {
     updatedSupport = depositorySupport;
-    uint256 hubCount = hubIds.length;
+    uint256 hubCount = ctx.hubIds.length;
     uint256[10] memory hubPairUsed;
     for (uint256 h = 0; h < hubCount && updatedSupport < remainingHeld; h++) {
-      bytes32 hubId = hubIds[h];
+      bytes32 hubId = ctx.hubIds[h];
       uint256 allocLen = hubAttestations[h].allocations.length;
       for (uint256 j = 0; j < allocLen && updatedSupport < remainingHeld; j++) {
-        uint256 rem = remainingAlloc[h][j];
+        uint256 rem = ctx.remainingAlloc[h][j];
         if (rem == 0) continue;
         bytes32 voterId = hubAttestations[h].allocations[j].voterEntityId;
-        (bool colOk, uint256 colBal) = _collateralAt(depository, hubId, voterId, internalTokenId, snapshotTs);
+        (bool colOk, uint256 colBal) = _collateralAt(depository, hubId, voterId, internalTokenId, ctx.snapshotTs);
         if (!colOk) return (false, depositorySupport);
         if (colBal == 0) continue;
-        (bool voterIsHub, uint256 hubIdx) = _containsSorted(hubIds, voterId);
+        (bool voterIsHub, uint256 hubIdx) = _containsSorted(ctx.hubIds, voterId);
         uint256 cap = colBal;
         uint256 pairIdx = 0;
         if (voterIsHub) {
@@ -306,7 +312,7 @@ library EntityRegistryOps {
         uint256 credit = rem < cap ? rem : cap;
         if (credit > room) credit = room;
         if (voterIsHub) hubPairUsed[pairIdx] += credit;
-        remainingAlloc[h][j] = rem - credit;
+        ctx.remainingAlloc[h][j] = rem - credit;
         updatedSupport += credit;
       }
     }
@@ -327,57 +333,67 @@ library EntityRegistryOps {
     }
   }
 
+  function _tallySingleDepository(
+    address depository,
+    uint256 internalTokenId,
+    uint256 heldAtSnapshot,
+    ControlVoteCtx memory ctx,
+    HubVoteAttestation[] calldata hubAttestations
+  ) private view returns (bool ok, uint256 ownDep, uint256 depositorySupport) {
+    bool ownOk;
+    (ownOk, ownDep) = _reserveAt(depository, ctx.targetEntityId, internalTokenId, ctx.snapshotTs);
+    if (!ownOk) return (false, 0, 0);
+    if (ownDep > heldAtSnapshot) ownDep = heldAtSnapshot;
+    uint256 remainingHeld = heldAtSnapshot - ownDep;
+    for (uint256 i = 0; i < ctx.shareholders.length && depositorySupport < remainingHeld; i++) {
+      (bool balOk, uint256 bal) = _reserveAt(depository, ctx.shareholders[i], internalTokenId, ctx.snapshotTs);
+      if (!balOk) return (false, 0, 0);
+      uint256 room = remainingHeld - depositorySupport;
+      depositorySupport += bal < room ? bal : room;
+    }
+    if (ctx.hubIds.length > 0 && depositorySupport < remainingHeld) {
+      (ok, depositorySupport) = _creditDepositoryCollateral(
+        depository,
+        internalTokenId,
+        remainingHeld,
+        depositorySupport,
+        ctx,
+        hubAttestations
+      );
+      if (!ok) return (false, 0, 0);
+    }
+    return (true, ownDep, depositorySupport);
+  }
+
   /// @dev Tally direct reserve support and attested Account collateral across all
-  ///      registered depositories at `snapshotTs` (kept in its own stack frame).
+  ///      registered depositories at `ctx.snapshotTs` (kept in its own stack frame).
   function _tallyReserveControlSupport(
     address[] storage shareDepositories,
     mapping(bytes32 => mapping(address => uint256)) storage controlReserveTokenIds,
     mapping(uint256 => mapping(address => Checkpoints.Trace208)) storage depositoryControlCheckpoints,
-    bytes32 targetEntityId,
-    bytes32[] memory shareholders,
-    bytes32[] memory hubIds,
-    uint256[][] memory remainingAlloc,
-    HubVoteAttestation[] calldata hubAttestations,
-    uint48 snapshotTs
+    ControlVoteCtx memory ctx,
+    HubVoteAttestation[] calldata hubAttestations
   ) private view returns (uint256 totalSupport, uint256 ownReserveAtSnapshot) {
     bool anyRegistered = false;
     uint256 depCount = shareDepositories.length;
     for (uint256 d = 0; d < depCount; d++) {
       address depository = shareDepositories[d];
-      uint256 internalTokenId = controlReserveTokenIds[targetEntityId][depository];
+      uint256 internalTokenId = controlReserveTokenIds[ctx.targetEntityId][depository];
       if (internalTokenId == 0) continue;
       anyRegistered = true;
       if (!_depositoryIdle(depository)) continue;
-      uint256 heldAtSnapshot = depositoryControlCheckpoints[uint256(targetEntityId)][depository].upperLookupRecent(snapshotTs);
+      uint256 heldAtSnapshot = depositoryControlCheckpoints[uint256(ctx.targetEntityId)][depository].upperLookupRecent(ctx.snapshotTs);
       if (heldAtSnapshot == 0) continue;
-      (bool ownOk, uint256 ownDep) = _reserveAt(depository, targetEntityId, internalTokenId, snapshotTs);
-      if (!ownOk) continue;
-      if (ownDep > heldAtSnapshot) ownDep = heldAtSnapshot;
-      uint256 remainingHeld = heldAtSnapshot - ownDep;
-      uint256 depositorySupport = 0;
-      bool readOk = true;
-      for (uint256 i = 0; i < shareholders.length && depositorySupport < remainingHeld; i++) {
-        (bool ok, uint256 bal) = _reserveAt(depository, shareholders[i], internalTokenId, snapshotTs);
-        if (!ok) { readOk = false; break; }
-        uint256 room = remainingHeld - depositorySupport;
-        depositorySupport += bal < room ? bal : room;
-      }
-      if (!readOk) continue;
-      if (hubIds.length > 0 && depositorySupport < remainingHeld) {
-        (readOk, depositorySupport) = _creditDepositoryCollateral(
-          depository,
-          internalTokenId,
-          snapshotTs,
-          remainingHeld,
-          depositorySupport,
-          hubIds,
-          remainingAlloc,
-          hubAttestations
-        );
-        if (!readOk) continue;
-      }
+      (bool ok, uint256 ownDep, uint256 depSupport) = _tallySingleDepository(
+        depository,
+        internalTokenId,
+        heldAtSnapshot,
+        ctx,
+        hubAttestations
+      );
+      if (!ok) continue;
       ownReserveAtSnapshot += ownDep;
-      totalSupport += depositorySupport;
+      totalSupport += depSupport;
     }
     if (!anyRegistered) revert ShareDepositoryRequired();
   }
@@ -401,16 +417,19 @@ library EntityRegistryOps {
     // Validate hub attestations structure (signatures already verified in EntityRegistry).
     (bytes32[] memory hubIds, uint256[][] memory remainingAlloc) =
       _validateHubAttestations(targetEntityId, shareholders, hubAttestations);
+    ControlVoteCtx memory ctx = ControlVoteCtx({
+      targetEntityId: targetEntityId,
+      snapshotTs: snapshotTs,
+      shareholders: shareholders,
+      hubIds: hubIds,
+      remainingAlloc: remainingAlloc
+    });
     (uint256 totalSupport, uint256 ownReserveAtSnapshot) = _tallyReserveControlSupport(
       shareDepositories,
       controlReserveTokenIds,
       depositoryControlCheckpoints,
-      targetEntityId,
-      shareholders,
-      hubIds,
-      remainingAlloc,
-      hubAttestations,
-      snapshotTs
+      ctx,
+      hubAttestations
     );
     uint256 treasuryAtSnapshot = controlTreasuryCheckpoints[uint256(targetEntityId)].upperLookupRecent(snapshotTs);
     uint256 excluded = treasuryAtSnapshot + ownReserveAtSnapshot;
