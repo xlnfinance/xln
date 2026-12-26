@@ -1,7 +1,12 @@
 import { useEffect, useId, useState } from 'react';
 import { getAdapter } from '../runtime/adapter';
 import { useApp } from '../runtime/store';
-import type { AccountCapacityViewInput } from '@xln/core/account/capacity-plan';
+import type {
+  AccountCapacityViewInput,
+  ReceiveCapacityPlan,
+  ReceiveCapacityPlanInput,
+} from '@xln/core/account/capacity-plan';
+import type { XLNModule } from '@xln/core/node/api/public/runtime-module';
 import { peekXLN } from '../runtime/xln-loader';
 import { readAccountState } from '../runtime/financial/swap';
 import { sendEntityTxs } from '../runtime/tx';
@@ -24,6 +29,15 @@ type Props = {
   /** Show the exact limit without a buffer. The caller waits for committed capacity. */
   onCreditReady?: () => Promise<void>;
 };
+
+/** Guard invalid token IDs before calling core, which throws on tokenId <= 0. */
+export const planReceiveCapacityForIntent = (
+  xln: Pick<XLNModule, 'planReceiveCapacity'> | null,
+  input: ReceiveCapacityPlanInput,
+): ReceiveCapacityPlan | null =>
+  xln && Number.isSafeInteger(input.tokenId) && input.tokenId > 0 && input.requiredInboundAmount > 0n
+    ? xln.planReceiveCapacity(input)
+    : null;
 
 /** A new receive intent resets to the default working credit choice, regardless of the previous risk choice. */
 export function ReceiveCapacity(props: Props) {
@@ -63,7 +77,7 @@ function ReceiveCapacityIntent(props: Props) {
     creditBufferBps: buffer ? (1000 as const) : (0 as const),
     allowOpenAccount: false,
   };
-  const plan = xln && props.tokenId > 0 && props.requiredAmount > 0n ? xln.planReceiveCapacity(input) : null;
+  const plan = planReceiveCapacityForIntent(xln, input);
   useEffect(() => {
     if (pendingLimit !== null && plan && plan.currentPeerCreditLimit >= pendingLimit) setPendingLimit(null);
   }, [pendingLimit, plan?.currentPeerCreditLimit]);
