@@ -232,7 +232,7 @@ test('a deposit is saved only when the bank lists it, and a refused one names th
   expect(await deposit([{ pending: true }, { listed: true }])).toEqual({ status: 'saved' });
   expect(await deposit([{ pending: true }, { rate: 50 }])).toEqual({
     status: 'refused',
-    reason: 'The bank changed its rate from 1.00% to 0.50%.',
+    reason: 'The hub changed its rate from 1.00% to 0.50%.',
   });
   // A frame that already ran holds nothing yet, an offline bank says nothing, a second director may still sign.
   expect(await deposit([{}, {}, { pending: true }, { listed: true }])).toEqual({ status: 'saved' });

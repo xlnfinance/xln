@@ -343,7 +343,7 @@ for (const scenario of [
     const feeDisclosure = page.getByTestId('swap-receive-fees');
     await flowStep('Read the fee of the receiving Account.');
     const tariff = feeDisclosure.getByTestId('swap-rebalance-tariff');
-    const tariffText = `Collateral from ${sourceHubLabel} costs 0.1 ${receiveToken.symbol} + 0 ${receiveToken.symbol} for the network + 0.01%`;
+    const tariffText = `Collateral from ${sourceHubLabel} costs 0.1 ${receiveToken.symbol} + 0 ${receiveToken.symbol} for the Jurisdiction + 0.01%`;
     await expect(tariff).toContainText(tariffText);
     await expect(tariff).toHaveAttribute('data-policy-version', String(baseline.target.feePolicy.policyVersion));
     const disclosedPolicyVersion = await tariff.getAttribute('data-policy-version');

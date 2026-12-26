@@ -20,7 +20,7 @@ test('only the person whose transaction it was reads that the network fee was pa
 		return renderToStaticMarkup(<MovementDetail movement={movement} names={new Map()} entityId={me} />);
 	};
 	const recorded = (...events: RuntimeActivityEvent[]) => receipt(walletMovements(events, me, [other]).find(row => !row.technical));
-	const paid = 'Network fee, paid from your own address';
+	const paid = 'Jurisdiction fee, paid from your own address';
 	expect(recorded(event('e2r', { source: 'runtime_input', type: 'j_batch', title: 'Deposited', status: 'queued' }))).toContain(paid);
 	expect(receipt(directTransferMovement({
 		txHash: '0xbb', rawTransaction: '0x', nonce: 0, entityId: me, signerId: '0x01', address: '0x02', tokenId: 1, amount: 5n, height: 4, timestamp: 400, state: 'confirmed',

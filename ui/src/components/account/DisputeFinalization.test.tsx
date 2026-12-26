@@ -31,7 +31,7 @@ const render = (
 test('a history pause keeps the recorded deadline, disables finalization and preserves an already queued status', () => {
   const paused = render('j-catchup');
   expect(paused).toContain('The time to answer ended · ' + formatMoment(deadline * 1000));
-  expect(paused).toContain('paused until it has checked the network history');
+  expect(paused).toContain('paused until it has checked the Jurisdiction history');
   expect(paused).toContain('already sent may still confirm');
   expect(paused).not.toContain('end the dispute by itself');
   expect(paused).toMatch(/<button[^>]*disabled=""[^>]*>The wallet is paused<\/button>/);

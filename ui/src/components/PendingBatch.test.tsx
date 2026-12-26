@@ -109,10 +109,10 @@ test('a missing fee names the coin of the network, the amount, the reason and th
   expect(tron).toContain('You have 5 TRX on Here');
   expect(tron).toContain('add at least 25 TRX');
   expect(tron).toContain('did not go through');
-  expect(tron).toContain('The answer or claim in this J-batch must reach the network before');
+  expect(tron).toContain('The answer or claim in this J-batch must reach the Jurisdiction before');
   // After a final refusal nothing sends the batch again, so the notice must not promise it.
   const refused = render(1, 'batch', { failure: { ...failure, final: true } });
-  expect(refused).toContain('The network refused this J-batch');
+  expect(refused).toContain('The Jurisdiction refused this J-batch');
   expect(refused).not.toContain('tries again');
   // A no of the contract can last for ever, and everything else waits behind it.
   expect(render(1, 'batch', { failure: { ...failure, message: 'staticCall revert: E4()', refused: true } })).toContain('If it never passes, remove it');

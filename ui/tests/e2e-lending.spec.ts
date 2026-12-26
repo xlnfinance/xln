@@ -40,7 +40,7 @@ test(
     await flowStep('Look at the loan terms.');
     await openSection(page, 'lend');
     await page.getByTestId('lend-side-borrow').click();
-    await expect(page.getByText('The bank pays the loan into your balance once', { exact: false })).toBeVisible();
+    await expect(page.getByText('The hub pays the loan into your balance once', { exact: false })).toBeVisible();
     await expect(page.getByTestId('receive-spectrum')).toHaveCount(0);
     await flowStep('Lend 100 USDC to the bank for one day.');
     await page.getByTestId('lend-side-lend').click();

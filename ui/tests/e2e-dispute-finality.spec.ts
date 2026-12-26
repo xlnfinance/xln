@@ -95,8 +95,8 @@ for (const shortfall of [false, true])
         await flowStep('Clear the batch: the step of the dispute stays in it.');
         await openBatch(page);
         const draft = page.getByTestId('pending-batch');
-        await expect(draft).toContainText('Clear removes everything except the steps of an open dispute.', WAIT);
-        await draft.getByRole('button', { name: 'Clear', exact: true }).click();
+        await expect(draft).toContainText('Remove all removes everything except the steps of an open dispute.', WAIT);
+        await draft.getByTestId('batch-clear').click();
         await expect(page.getByText('J-batch cleared. The steps of the dispute stay.')).toBeVisible(WAIT);
         await expect(batchOperation(page, 'Start a dispute')).toHaveCount(1);
         await broadcast(page, 'Start a dispute');
