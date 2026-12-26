@@ -56,7 +56,7 @@ const reviews: readonly Review[] = [
     'fatal', 'runtime/lifecycle/runtime-consensus-drain', '15/ccdb216462b87e83',
     site => !(site.owner === 'startRuntimeLoopWithDeps' && site.expression.includes('RUNTIME_OFFER_BATCH_MS_INVALID'))],
   ['{observability/env-events,observability/entity-metrics,observability/security-incidents}.ts',
-    'fatal', 'runtime/observability/env-events-audit-commit', '8/2a038d532e793ad9'],
+    'fatal', 'runtime/observability/env-events-audit-commit', '9/2fa6d8306e580c2b'],
   ['{j-submit/api,tx/debt-enforcement-input}.ts', 'drop', 'cross-j/swap/cross-jurisdiction-swap-part-1b', '16/a03272547696050e'],
   ['{command/submit-result-journal,j-submit/j-submit-state,j-submit/j-submit-result,j-submit/prepared-transaction,j-submit/preparation-driver}.ts',
     'fatal', 'jurisdiction/submission/recovery/j-submit-durability', '72/b36c5000f1e7ec72', site => !site.owner.endsWith('RuntimeTxAuthorized')],
