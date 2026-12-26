@@ -19,10 +19,9 @@ import { waitFor } from '../tx';
 import { getXLN } from '../xln-loader';
 import { prepareAccountRoutes } from '../account-routes';
 import { knownHubRole } from './roles';
+import { normalizeId } from './movement-projection';
 import type { OrderSide } from './waiting-orders';
 import type { EntityCore } from '../views';
-
-const normalizeId = (value: unknown): string => String(value || '').trim().toLowerCase();
 
 export type SwapParty = {
 	entityId: string;

@@ -338,14 +338,16 @@
 
 .bk-head {
 	display: flex;
+	flex-wrap: wrap;
 	justify-content: space-between;
 	align-items: center;
+	gap: 8px;
 	margin-bottom: 6px;
 }
 
 .bk-cols {
 	display: grid;
-	grid-template-columns: 96px 96px 1fr;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 64px;
 	gap: 10px;
 	padding: 0 0 4px;
 	border-bottom: 1px solid var(--line);
@@ -358,7 +360,7 @@
 
 .bk-row {
 	display: grid;
-	grid-template-columns: 96px 96px 1fr;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 64px;
 	gap: 10px;
 	align-items: center;
 	height: 26px;

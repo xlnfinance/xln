@@ -11,6 +11,7 @@ import { getAssetValueUsd } from '@xln/frontend/lib/components/Entity/assets/ent
 import { receiveUsdBreakdown, type CreditWindow } from './financial/receive-capacity';
 import { walletTokenTotals } from './financial/token-totals';
 import { accountNetBalance } from '@xln/frontend/lib/utils/ui/accountBalance';
+import { normalizeId } from './financial/movement-projection';
 import { disputeView, settlementView, type AccountDoc, type DisputePhase, type SettlementPhase } from './financial/manage';
 
 /**
@@ -148,11 +149,6 @@ export function usePartialBalance(wallet: WalletView, places?: PlaceVisibility, 
 	return places?.onchain !== false && (!external || (tokenId === undefined && external.native == null) ||
 		external.rows.some(row => row.error && (tokenId === undefined || row.tokenId === tokenId)));
 }
-
-const normalizeId = (value: unknown): string =>
-	String(value || '')
-		.trim()
-		.toLowerCase();
 
 function readPendingReserveByToken(entityId: string, jBatchState: JBatchState | undefined): Map<number, bigint> {
 	const pending = new Map<number, bigint>();

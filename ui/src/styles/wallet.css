@@ -1013,11 +1013,6 @@ details[open] > summary::before {
 	font-variant-numeric: tabular-nums;
 }
 
-.bk-cols,
-.bk-row {
-	grid-template-columns: 88px 72px 1fr;
-}
-
 .bk-cols > span:nth-child(-n + 2) {
 	text-align: right;
 }

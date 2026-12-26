@@ -32,7 +32,7 @@
 .wallet-more > summary { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; padding: 0 14px; list-style: none; cursor: pointer; color: var(--ink-2); }
 .wallet-more > summary::-webkit-details-marker { display: none; }
 .wallet-more[open] > summary { color: var(--ink); background: var(--surface-2); border-radius: 8px; }
-.wallet-more nav { position: absolute; z-index: 10; right: 0; top: calc(100% + 8px); display: grid; min-width: 210px; padding: 6px; border-radius: 12px; background: var(--surface); box-shadow: var(--shadow-float); }
+.wallet-more nav { position: absolute; z-index: 45; right: 0; top: calc(100% + 8px); display: grid; min-width: 210px; padding: 6px; border-radius: 12px; background: var(--surface); box-shadow: var(--shadow-float); }
 .test-money { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin: 12px 0 28px; padding: 12px 0; border-block: 1px solid var(--line); }
 .test-money > [role] { flex-basis: 100%; font-size: 12px; }
 .wallet-sections { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 32px; margin-top: 28px; }

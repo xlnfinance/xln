@@ -17,11 +17,11 @@ import { accountSafety, formatDuration } from '../runtime/financial/sovereignty'
 import { nativeGasAsset, reservePreview, reserveWarning } from '../runtime/financial/move';
 import { displayEntityName, type WalletView } from '../runtime/views';
 import { releaseFundingDrafts } from '../runtime/financial/funding-submission';
+import { normalizeId } from '../runtime/financial/movement-projection';
 
 /** One operation as a sentence that starts with what it does and to how much, and what a person must know about it. */
 type Item = { key: string; act: string; how: string; notes: string[] };
 
-const normalizeId = (value: unknown): string => String(value || '').trim().toLowerCase();
 /** A reserve-to-wallet recipient is an address left-padded to 32 bytes; the signer must see the address itself. */
 const walletAddress = (value: unknown): string => {
 	const hex = normalizeId(value);

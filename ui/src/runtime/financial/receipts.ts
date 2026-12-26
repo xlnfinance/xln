@@ -2,7 +2,7 @@ import { observeRequestedPayment } from './requested-payment';
 import { useReceipts } from './receipt-state';
 import { settlementRefusedDetail } from './movement-batch';
 import { routeTimings } from './route-timings';
-import { paymentFailedDetail } from './movement-projection';
+import { normalizeId, paymentFailedDetail } from './movement-projection';
 import { outcomeNotice } from './outcomes';
 import { isSwapReceipt } from './swap-receipt-view';
 import { useCancelRequests } from './cancel-requests';
@@ -24,11 +24,6 @@ import { useApp } from '../store';
  * durable. Same monitor, same event names and the same durable cursor as the
  * SvelteKit View: no polling of live state, no optimistic toasts.
  */
-const normalizeId = (value: unknown): string =>
-	String(value || '')
-		.trim()
-		.toLowerCase();
-
 async function readReceipts(request: PaymentTerminalReadRequest): Promise<PaymentTerminalReceiptPage> {
 	const adapter = getAdapter();
 	if (!adapter || adapter.status !== 'connected') throw new Error('PAYMENT_TERMINAL_ADAPTER_DISCONNECTED');

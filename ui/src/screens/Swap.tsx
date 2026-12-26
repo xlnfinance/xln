@@ -59,13 +59,9 @@ import { getTokenMeta } from '../runtime/token-meta';
 import { useEntityCore, useWallet, type AccountView } from '../runtime/views';
 import { counterpartyFeePolicy, disputeView } from '../runtime/financial/manage';
 import { knownTokenIds } from '../runtime/token-meta';
+import { normalizeId } from '../runtime/financial/movement-projection';
 
 type Mode = 'same' | 'cross';
-
-const normalizeId = (value: unknown): string =>
-  String(value || '')
-    .trim()
-    .toLowerCase();
 
 const without = (total: bigint, taken: bigint): bigint => (total > taken ? total - taken : 0n);
 

@@ -1,8 +1,7 @@
 import type { Profile, RuntimeAdapterEntitySummary } from '@xln/core/node/api/public/runtime-module';
 
 import { getEmbeddedEnv } from '../adapter';
-
-const normalizeId = (value: unknown): string => String(value || '').trim().toLowerCase();
+import { normalizeId } from './movement-projection';
 
 export function gossipProfile(entityId: string): Profile | null {
 	const env = getEmbeddedEnv();

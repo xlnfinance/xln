@@ -27,11 +27,11 @@ import {
 } from '@xln/frontend/lib/components/Entity/move-routes';
 import { normalizeExternalRecipient } from '@xln/frontend/lib/components/Entity/move/external-recipient';
 import { getXLN } from '../xln-loader';
+import { normalizeId } from './movement-projection';
 import type { WalletView } from '../views';
 
 export { MOVE_ENDPOINT_LABEL, MOVE_ENDPOINTS, buildMoveRouteSteps, getMoveRouteKey, isMoveRouteSupported, type MoveEndpoint };
 
-const normalizeId = (value: unknown): string => String(value || '').trim().toLowerCase();
 const ENTITY_ID = /^0x[0-9a-f]{64}$/;
 
 /** Same three places Home draws: the signer's on-chain wallet, the Depository reserve, bilateral accounts. */
