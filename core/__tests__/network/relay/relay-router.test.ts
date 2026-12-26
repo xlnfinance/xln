@@ -1113,6 +1113,70 @@ describe('relay-router gossip fanout', () => {
     expect(store.clients.has(RUNTIME_A.toLowerCase())).toBe(false);
   });
 
+  test('closes a pre-auth relay socket immediately on invalid hello signature', async () => {
+    const store = createRelayStore(SERVER_RUNTIME_ID);
+    const closes: Array<{ code?: number; reason?: string }> = [];
+    const sent: RuntimeWsMessage[] = [];
+    const ws: FakeWs = {
+      label: 'bad-hello',
+      readyState: 1,
+      close: (code, reason) => closes.push({ code, reason }),
+    };
+    const config = {
+      store,
+      send: (_ws: FakeWs, raw: Uint8Array) => sent.push(deserializeWsMessage(raw)),
+    };
+    await relayRoute(config, ws, {
+      type: 'hello',
+      from: RUNTIME_A,
+      fromEncryptionPubKey: KEY_A,
+      auth: { nonce: 'invalid-nonce', timestamp: Date.now(), signature: `0x${'00'.repeat(65)}` },
+    });
+
+    expect(closes).toEqual([{ code: 4003, reason: 'hello-auth-invalid' }]);
+    expect(store.clients.has(RUNTIME_A.toLowerCase())).toBe(false);
+    expect(sent.at(-1)?.type).toBe('error');
+  });
+
+  test('drops stale gossip profile before invoking verifyProfile', async () => {
+    const store = createRelayStore(SERVER_RUNTIME_ID);
+    let verifies = 0;
+    const ws: FakeWs = { label: 'stale-gossip', readyState: 1 };
+    const config = {
+      store,
+      verifyProfile: async () => {
+        verifies += 1;
+        return { valid: true };
+      },
+      send: () => true,
+    };
+    await relayRoute(config, ws, signedHello(RUNTIME_A, SEED_A, KEY_A));
+    const freshProfile = {
+      entityId: `0x${'11'.repeat(32)}`,
+      runtimeId: RUNTIME_A,
+      name: 'Hub One',
+      capabilities: ['hub'],
+      lastUpdated: 2000,
+    };
+    // First valid profile enters catalog (1 verify call).
+    await relayRoute(config, ws, {
+      type: 'gossip_announce',
+      from: RUNTIME_A,
+      fromEncryptionPubKey: KEY_A,
+      payload: { profiles: [freshProfile], jurisdictions: [] },
+    });
+    expect(verifies).toBe(1);
+
+    // Replayed/older profile is dropped by precheck before signature verification.
+    await relayRoute(config, ws, {
+      type: 'gossip_announce',
+      from: RUNTIME_A,
+      fromEncryptionPubKey: KEY_A,
+      payload: { profiles: [{ ...freshProfile, lastUpdated: 1999 }], jurisdictions: [] },
+    });
+    expect(verifies).toBe(1);
+  });
+
   test('runtime_input is not a relay protocol message', async () => {
     const store = createRelayStore(SERVER_RUNTIME_ID);
     const sentBySocket = new Map<FakeWs, unknown[]>();

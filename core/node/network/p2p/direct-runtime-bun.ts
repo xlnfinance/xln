@@ -662,7 +662,7 @@ const handleHandshake = async (
 ): Promise<boolean> => {
   if (session.handshakeDone) return false;
   const refuse = (error: string): true => {
-    send(ws, { type: 'error', error });
+    trySend(ws, { type: 'error', error });
     ws.close();
     return true;
   };
@@ -1257,12 +1257,10 @@ export const createDirectRuntimeWsRoute = (options: DirectRuntimeWsOptions) => {
       maxPayloadLength,
       open(ws: DirectWebSocket): void {
         const session = ensureSession(context, ws);
-        if (options.hub) {
-          session.helloTimer = setTimeout(() => {
-            forgetSession(context, ws);
-            ws.close(1013, 'hello-timeout');
-          }, 10_000);
-        }
+        session.helloTimer = setTimeout(() => {
+          forgetSession(context, ws);
+          ws.close(1013, 'hello-timeout');
+        }, 10_000);
         context.helloChallenges.issue(ws, directRuntimeWsAudience(context.serverRuntimeId));
       },
       message: (ws: DirectWebSocket, raw: string | Buffer | ArrayBuffer): Promise<void> =>

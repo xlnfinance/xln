@@ -463,6 +463,28 @@ const makeRoomForProfile = (store: RelayStore, runtimeId: string): string | null
   return null;
 };
 
+/**
+ * Read-only admission precheck run BEFORE expensive profile signature verification.
+ * Returns null if admissible, or a refusal code (never mutates/evicts).
+ */
+export const gossipProfilePrecheckRefusal = (store: RelayStore, profile: Profile): string | null => {
+  const canonicalProfile = canonicalizeProfile(profile);
+  const entityId = canonicalProfile.entityId;
+  if (!entityId) return 'GOSSIP_PROFILE_ENTITY_ID_MISSING';
+  const existing = store.gossipProfiles.get(entityId);
+  if (existing && existing.timestamp >= canonicalProfile.lastUpdated) {
+    return 'GOSSIP_PROFILE_STALE';
+  }
+  if (!existing) {
+    let ofRuntime = 0;
+    for (const { profile: stored } of store.gossipProfiles.values()) {
+      if (stored.runtimeId === canonicalProfile.runtimeId) ofRuntime += 1;
+      if (ofRuntime >= store.maxGossipProfilesPerRuntime) return 'GOSSIP_PROFILE_RUNTIME_LIMIT';
+    }
+  }
+  return null;
+};
+
 export const storeVerifiedGossipProfile = (store: RelayStore, profile: Profile): boolean => {
   const canonicalProfile = canonicalizeProfile(profile);
   const entityId = canonicalProfile.entityId;

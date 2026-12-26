@@ -11,6 +11,7 @@ import {
   type RelaySocketLike,
   type RelayStore,
   pushDebugEvent,
+  gossipProfilePrecheckRefusal,
   storeVerifiedGossipProfile,
   getProfileBatchPage,
   getAllGossipJurisdictions,
@@ -329,6 +330,7 @@ const handleHello = (context: RelayRouteContext): boolean => {
       details: { authError: errorMessage },
       persistIncident: false,
     });
+    ws.close?.(4003, 'hello-auth-invalid');
     return true;
   }
   const session = relaySocketSession(ws);
@@ -402,6 +404,21 @@ const storeAnnouncedProfiles = async (
         continue;
       }
       const normalized: Profile = { ...profile, runtimeId: profile.runtimeId || fromKey };
+      // Cheap staleness + per-runtime quota gate runs BEFORE expensive HTTP/ECDSA signature verification.
+      const precheckRefusal = gossipProfilePrecheckRefusal(config.store, normalized);
+      if (precheckRefusal) {
+        if (precheckRefusal !== 'GOSSIP_PROFILE_STALE') {
+          pushDebugEvent(config.store, {
+            event: 'gossip_drop',
+            from,
+            msgType: type,
+            status: 'dropped',
+            reason: precheckRefusal,
+            details: { entityId: normalized.entityId, runtimeId: normalized.runtimeId, traceId },
+          }, { persistIncident: false });
+        }
+        continue;
+      }
       const verified = await verifyProfile(normalized);
       if (config.store.clients.get(fromKey)?.ws !== context.ws) break;
       if (!verified.valid) {
