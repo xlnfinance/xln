@@ -716,7 +716,7 @@ const forwardEntityInputs = (context: RelayRouteContext): boolean => {
 };
 
 const prepareRelaySession = (context: RelayRouteContext): boolean => {
-  const { config, ws, msg, type, to, from, id, fromKey, traceId, rememberedRuntimeId, fromEncryptionPubKey } = context;
+  const { config, ws, msg, type, to, from, id, fromKey, rememberedRuntimeId, fromEncryptionPubKey } = context;
   const { store } = config;
   const authBinding = relaySocketSession(ws).auth;
   if (rememberedRuntimeId && fromKey && rememberedRuntimeId !== fromKey) {

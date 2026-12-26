@@ -123,7 +123,7 @@ export const hasUndeliveredDirectRuntimeSessionBytes = (close: Readonly<{
 
 export type DirectWebSocket = {
   readyState?: number;
-  data?: { clientIp?: string };
+  data?: { type?: string; clientIp?: string };
   send(data: string | Uint8Array): WebSocketSendResult;
   getBufferedAmount?(): number;
   close(code?: number, reason?: string): unknown;

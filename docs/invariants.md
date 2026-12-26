@@ -27,7 +27,7 @@ When instructed **"check invariants"** (or **"audit codebase against `docs/invar
    No filler, no stylistic nits, no speculative vulnerabilities without a concrete trace.
 5. **Failure classes:**
    - `FAIL-STOP` — Consensus, Merkle/storage integrity, hash mismatch, or broken internal invariant: MUST halt loudly; never swallow or fall back.
-   - `REJECT` — Untrusted user/peer input or malformed wire frame: MUST reject individually with structured reason; MUST NEVER crash Runtime or corrupt other Entities/Accounts.
+   - `REJECT` — Untrusted user or inbound peer frame or malformed wire frame: MUST reject individually with structured reason; MUST NEVER crash Runtime or corrupt other Entities/Accounts.
 
 ---
 
@@ -244,7 +244,7 @@ Every state machine layer exposes the exact same five-part naming and structural
 - In Rust hub mode, independent Accounts execute in parallel across configured CPU cores (default `2/3` or config cap), feed PSL/orderbook events deterministically, and close the Entity round with bit-identical positional outputs regardless of thread count (`1` vs `N` cores) or task scheduling order.
 
 ### `INV-RS-03` · Zero `unwrap()` on Untrusted Input & Minimal Audited `unsafe` `[ENFORCED]`
-- Untrusted wire, RPC, or peer inputs NEVER panic (`unwrap()`/`expect()` forbidden on external input paths); panics/halts are reserved for `FAIL-STOP` local consensus/storage corruption. Financial/consensus crates stay safe Rust.
+- Untrusted wire, RPC, or inbound peer frames NEVER panic (`unwrap()`/`expect()` forbidden on external input paths); panics/halts are reserved for `FAIL-STOP` local consensus/storage corruption. Financial/consensus crates stay safe Rust.
 
 ---
 
