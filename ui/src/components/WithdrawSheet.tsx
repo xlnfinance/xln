@@ -68,11 +68,11 @@ export function WithdrawSheet({ wallet, intent, busy, onConfirm, onClose }: {
 			) : (
 				<div className="kv stack"><span className="k">To address</span><span className="v" style={{ overflowWrap: 'anywhere' }}><CopyId value={networkAddress(reviewed.externalRecipient, chainId)} label="Address" full /></span></div>
 			)}
-			<div className="kv"><span className="k">Network</span><span className="v">{wallet.jurisdiction || 'Unknown'}</span></div>
+			<div className="kv"><span className="k">Jurisdiction</span><span className="v">{wallet.jurisdiction || 'Unknown'}</span></div>
 			{direct ? (
 				<>
 					<div className="kv">
-						<span className="k">Network fee</span>
+						<span className="k">Jurisdiction fee</span>
 						<span className="v">Paid in {gas.symbol}; exact cost known after sending{native === null ? '' : ` · you have ${formatAmount(native, gas.decimals, 6)} ${gas.symbol}`}</span>
 					</div>
 					<GasNotice entityId={wallet.entityId} chainId={chainId} network={wallet.jurisdiction} paidBy="signer" onLeave={() => onClose(false)} />

@@ -57,7 +57,8 @@
     "clauseLab": "조항 연구소",
     "connectDevices": "기기 연결",
     "viewGovernance": "거버넌스 보기",
-    "copilot": "AI 코파일럿"
+    "copilot": "AI 코파일럿",
+    "graph3d": "그래프 3D"
   },
   "gate": {
     "titleOpen": "지갑 열기",
@@ -252,7 +253,7 @@
     "receivingAddress": "수신 주소",
     "toAddress": "받는 주소",
     "network": "네트워크",
-    "networkFee": "네트워크 수수료",
+    "networkFee": "관할 수수료",
     "gasLimitEstimated": "예상 가스 한도",
     "speed": "속도",
     "transaction": "트랜잭션",
@@ -264,7 +265,7 @@
   },
   "batch": {
     "title": "J-batch",
-    "nothingWaits": "대기 중인 작업이 없습니다.",
+    "nothingWaits": "서명할 항목 없음",
     "addAnother": "작업 추가",
     "earlierOperations": "이전 작업",
     "confirmed": "확인됨",
@@ -276,7 +277,8 @@
     "paymentStaysSaved": "결제가 저장되어 있습니다. 자금이 Account에 들어오면 계속하세요.",
     "deadlineStepNote": "분쟁 응답처럼 기한이 있는 단계는 자동 제출됩니다. 나머지는 서명을 기다립니다.",
     "autoPriceRaiseNote": "기한이 있는 단계는 제때 도착하도록 가격을 자동으로 올릴 수 있습니다.",
-    "waitingCount": "{{count}}건 대기 중"
+    "waitingCount": "{{count}}건 대기 중",
+    "whatYouCanDo": "할 수 있는 작업"
   },
   "lending": {
     "title": "대출",
@@ -289,10 +291,10 @@
     "savedHere": "예치 잔액",
     "lentOut": "대출 중",
     "noPoolYet": "이 허브는 아직 풀을 공개하지 않았습니다.",
-    "readingOffer": "은행 제안 읽는 중…",
+    "readingOffer": "허브 제안 읽는 중…",
     "readingPool": "풀 읽는 중…",
-    "bankAdmin": "은행 관리",
-    "publishRates": "은행 금리 게시",
+    "bankAdmin": "허브 관리",
+    "publishRates": "허브 금리 게시",
     "stopOffer": "이 제안 중지",
     "approveBorrower": "이 차입자 승인",
     "borrowerRequests": "차입자 요청",
@@ -300,7 +302,7 @@
     "loanId": "대출 ID",
     "fullBalance": "전액",
     "savedWithHub": "{{hub}}에 {{amount}} 예치됨.",
-    "bankNotTakingSavings": "이 은행은 해당 기간의 {{symbol}} 예치를 받지 않습니다."
+    "bankNotTakingSavings": "이 허브는 해당 기간의 {{symbol}} 예치를 받지 않습니다."
   },
   "assets": {
     "title": "자산",
@@ -308,14 +310,14 @@
     "reserve": "리저브",
     "yourOwnAddress": "내 고유 주소",
     "xlnContract": "xln 컨트랙트",
-    "forNetworkFees": "네트워크 수수료용",
+    "forNetworkFees": "관할 수수료용",
     "debts": "부채",
     "testMoney": "테스트 자금",
     "token": "토큰",
     "receiveThrough": "수신 경로",
     "address": "주소",
     "readingAddress": "내 주소 읽는 중…",
-    "waitingForNetwork": "이 지갑의 네트워크를 기다리는 중.",
+    "waitingForNetwork": "이 지갑의 관할을 기다리는 중.",
     "testMoneyLocations": "외부 온체인 또는 리저브의 테스트 자금"
   },
   "manage": {

@@ -42,7 +42,7 @@ const needsCompany = (ctx: TourContext): string => company(ctx) ? '' : NO_COMPAN
 const needsShares = (ctx: TourContext): string => needsCompany(ctx) || (shareToken(ctx, 'CONTROL') ? '' : 'Your company has no shares yet. Do the lesson Issue shares first, or press Skip.');
 
 function create(ctx: TourContext): Guidance {
-  const waiting = 'Waiting for the network to register the company';
+  const waiting = 'Waiting for the Jurisdiction to register the company';
   if (ctx.dom.has('formation-open')) return { target: 'formation-open', text: 'Your company is registered. Open it yourself with this button.', waiting };
   if (ctx.dom.has('formation-under-way')) return { target: 'formation-under-way', text: 'The network registers your company. This takes a few seconds.', waiting, look: true };
   const gas = needGas(ctx);
@@ -79,7 +79,7 @@ function board(ctx: TourContext): Guidance {
 }
 
 function issue(ctx: TourContext): Guidance {
-  const waiting = 'Waiting for the network to issue the shares';
+  const waiting = 'Waiting for the Jurisdiction to issue the shares';
   const elsewhere = asCompany(ctx, waiting) ?? (() => { const gas = needGas(ctx); return gas && { ...gas, waiting }; })();
   if (elsewhere) return elsewhere;
   const way = wayTo(ctx, '/ownership');
@@ -235,8 +235,8 @@ export const COMPANY_STEPS: TourStep[] = [
   },
   {
     id: 'sign-shares', chapter: 'Shares', title: 'Sign both at once', hurdle: ctx => needsShares(ctx) || (isCompany(ctx) && ctx.before === 0n ? 'Nothing waits for your signature. Go back one step, or press Skip.' : ''),
-    guide: ctx => asCompany(ctx, 'Waiting for you to open the company') ?? signOnBatch(ctx, 'Waiting for the network to confirm'),
-    more: () => 'Two operations, one signature, one network fee. That is what the J-batch is for.',
+    guide: ctx => asCompany(ctx, 'Waiting for you to open the company') ?? signOnBatch(ctx, 'Waiting for the Jurisdiction to confirm'),
+    more: () => 'Two operations, one signature, one Jurisdiction fee. That is what the J-batch is for.',
     measure: draftOperations,
     done: ctx => isCompany(ctx) && ctx.before > 0n && effect(ctx) === 0n,
     result: () => 'The network has done both.',

@@ -57,7 +57,8 @@
     "clauseLab": "Labo de clauses",
     "connectDevices": "Connecter des appareils",
     "viewGovernance": "Voir la gouvernance",
-    "copilot": "AI Copilot"
+    "copilot": "AI Copilot",
+    "graph3d": "Graphe 3D"
   },
   "gate": {
     "titleOpen": "Ouvrir votre portefeuille",
@@ -252,7 +253,7 @@
     "receivingAddress": "Adresse de réception",
     "toAddress": "Vers l’adresse",
     "network": "Réseau",
-    "networkFee": "Frais de réseau",
+    "networkFee": "Frais de juridiction",
     "gasLimitEstimated": "Limite de gaz estimée",
     "speed": "Vitesse",
     "transaction": "Transaction",
@@ -264,7 +265,7 @@
   },
   "batch": {
     "title": "J-batch",
-    "nothingWaits": "Rien n’est en attente.",
+    "nothingWaits": "Rien à signer",
     "addAnother": "Ajouter une opération",
     "earlierOperations": "Opérations précédentes",
     "confirmed": "Confirmé",
@@ -276,7 +277,8 @@
     "paymentStaysSaved": "Votre paiement reste enregistré. Reprenez-le quand les fonds sont dans l’Account.",
     "deadlineStepNote": "Une étape à échéance, comme une réponse de litige, part d’elle-même. Le reste attend votre signature.",
     "autoPriceRaiseNote": "L’étape à échéance peut augmenter son prix d’elle-même afin d’arriver à temps.",
-    "waitingCount": "{{count}} en attente"
+    "waitingCount": "{{count}} en attente",
+    "whatYouCanDo": "Ce que vous pouvez faire"
   },
   "lending": {
     "title": "Prêt",
@@ -289,10 +291,10 @@
     "savedHere": "Épargné ici",
     "lentOut": "Prêté",
     "noPoolYet": "Ce hub n’a pas encore publié de pool.",
-    "readingOffer": "Lecture de l’offre de la banque…",
+    "readingOffer": "Lecture de l’offre du hub…",
     "readingPool": "Lecture du pool…",
-    "bankAdmin": "Administration bancaire",
-    "publishRates": "Publier les taux",
+    "bankAdmin": "Administration du hub",
+    "publishRates": "Publier les taux du hub",
     "stopOffer": "Arrêter cette offre",
     "approveBorrower": "Approuver cet emprunteur",
     "borrowerRequests": "Demandes d’emprunteurs",
@@ -300,7 +302,7 @@
     "loanId": "ID de prêt",
     "fullBalance": "Solde total",
     "savedWithHub": "{{amount}} épargné chez {{hub}}.",
-    "bankNotTakingSavings": "Cette banque n’accepte pas l’épargne en {{symbol}} sur cette durée."
+    "bankNotTakingSavings": "Ce hub n’accepte pas l’épargne en {{symbol}} sur cette durée."
   },
   "assets": {
     "title": "Actifs",
@@ -308,14 +310,14 @@
     "reserve": "Réserve",
     "yourOwnAddress": "Votre propre adresse",
     "xlnContract": "Contrat xln",
-    "forNetworkFees": "Pour les frais de réseau",
+    "forNetworkFees": "Pour les frais de juridiction",
     "debts": "Dettes",
     "testMoney": "Fonds de test",
     "token": "Jeton",
     "receiveThrough": "Recevoir via",
     "address": "Adresse",
     "readingAddress": "Lecture de votre adresse…",
-    "waitingForNetwork": "En attente du réseau de ce portefeuille.",
+    "waitingForNetwork": "En attente de la juridiction de ce portefeuille.",
     "testMoneyLocations": "Fonds de test en externe on-chain ou en Réserve"
   },
   "manage": {

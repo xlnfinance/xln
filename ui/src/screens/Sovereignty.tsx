@@ -136,7 +136,7 @@ export function Sovereignty() {
 						<details className="disclosure" style={{ marginTop: 6 }}>
 							<summary>How you get your money if a hub fails</summary>
 							<p className="note">
-								You start a dispute with the last balance that you both signed, and pay the network fee. If the other side shows an older balance, answer it before the deadline: keep this wallet online or add a watchtower. The unsecured part can be lost if the other side never pays.
+								You start a dispute with the last balance that you both signed, and pay the Jurisdiction fee. If the other side shows an older balance, answer it before the deadline: keep this wallet online or add a watchtower. The unsecured part can be lost if the other side never pays.
 							</p>
 						</details>
 					</div> : null}

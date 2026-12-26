@@ -30,7 +30,7 @@ export function LendingClose({
   if (pool.status === 'disputed') {
     return (
       <p className="note" role="status" data-testid="lending-savings-disputed">
-        A dispute closed this account and settled these savings with it. What the bank could pay is in your reserve. The rest, if any, is there as its debt to you.
+        A dispute closed this account and settled these savings with it. What the hub could pay is in your reserve. The rest, if any, is there as its debt to you.
       </p>
     );
   }
@@ -80,12 +80,12 @@ export function LendingClose({
     <div className="stack" style={{ marginBottom: 12 }}>
       {account.disputed ? (
         <p className="note" role="status" data-testid="lending-savings-disputed">
-          This account is in dispute, so the bank cannot pay your savings out here. The dispute pays them with the interest earned until it started.
+          This account is in dispute, so the hub cannot pay your savings out here. The dispute pays them with the interest earned until it started.
         </p>
       ) : null}
       {queued ? (
         <p className="note" role="status" data-testid="lending-withdrawal-queued">
-          Your withdrawal waits. The bank still owes you this amount and pays it when this account has room for it.
+          Your withdrawal waits. The hub still owes you this amount and pays it when this account has room for it.
           {pool.termId === 'demand' && ' Interest continues at the last signed rate until then, or until that rate ends.'}
         </p>
       ) : submitted ? (
@@ -113,7 +113,7 @@ export function LendingClose({
         data-bps={tariff?.liquidityFeeBps.toString()}
       >
         {tariff
-          ? `Collateral from ${account.label} costs ${formatTariffAmount(tariff.baseFee)} + ${formatTariffAmount(tariff.gasFee)} for the network + ${Number(tariff.liquidityFeeBps) / 100}% of the amount.`
+          ? `Collateral from ${account.label} costs ${formatTariffAmount(tariff.baseFee)} + ${formatTariffAmount(tariff.gasFee)} for the Jurisdiction + ${Number(tariff.liquidityFeeBps) / 100}% of the amount.`
           : `What ${account.label} asks for collateral is not known. It may not be free.`}{' '}
         You pay that only if your account asks for collateral for this payout. It is taken from your balance.
       </p>
@@ -122,7 +122,7 @@ export function LendingClose({
           The term ends on {new Date(early.endsAt).toLocaleString()}. If you close now, you lose {formatCloseAmount(early.interest)} of interest and get your own money back.
         </p>
       )}
-      {pool.termId === 'demand' && <p className="note">The exact amount is known when the bank confirms. You keep the interest earned. If the bank fails, only collateral brings this money back.</p>}
+      {pool.termId === 'demand' && <p className="note">The exact amount is known when the hub confirms. You keep the interest earned. If the hub fails, only collateral brings this money back.</p>}
       {!queued ? (
         <button
           type="button"

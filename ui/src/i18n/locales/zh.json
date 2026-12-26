@@ -57,7 +57,8 @@
     "clauseLab": "条款实验室",
     "connectDevices": "连接设备",
     "viewGovernance": "查看治理",
-    "copilot": "AI 助手"
+    "copilot": "AI 助手",
+    "graph3d": "3D 图谱"
   },
   "gate": {
     "titleOpen": "打开钱包",
@@ -252,7 +253,7 @@
     "receivingAddress": "接收地址",
     "toAddress": "目标地址",
     "network": "网络",
-    "networkFee": "网络手续费",
+    "networkFee": "管辖区手续费",
     "gasLimitEstimated": "预估 Gas 上限",
     "speed": "速度",
     "transaction": "交易",
@@ -264,7 +265,7 @@
   },
   "batch": {
     "title": "J-batch",
-    "nothingWaits": "暂无待处理项。",
+    "nothingWaits": "无需签名",
     "addAnother": "添加其他操作",
     "earlierOperations": "较早操作",
     "confirmed": "已确认",
@@ -276,7 +277,8 @@
     "paymentStaysSaved": "您的付款已保存。资金进入 Account 后可继续完成。",
     "deadlineStepNote": "带截止时间的步骤（如争议回复）会自动提交，其余项目等待您签名。",
     "autoPriceRaiseNote": "带截止时间的步骤可能会自动提高出价，以确保按时上链。",
-    "waitingCount": "{{count}} 项等待中"
+    "waitingCount": "{{count}} 项等待中",
+    "whatYouCanDo": "你可以做的操作"
   },
   "lending": {
     "title": "借贷",
@@ -289,10 +291,10 @@
     "savedHere": "已存入",
     "lentOut": "已借出",
     "noPoolYet": "此 Hub 尚未发布资金池。",
-    "readingOffer": "正在读取银行报价…",
+    "readingOffer": "正在读取枢纽报价…",
     "readingPool": "正在读取资金池…",
-    "bankAdmin": "银行管理",
-    "publishRates": "发布银行利率",
+    "bankAdmin": "枢纽管理",
+    "publishRates": "发布枢纽利率",
     "stopOffer": "停止此报价",
     "approveBorrower": "批准此借款人",
     "borrowerRequests": "借款人申请",
@@ -300,7 +302,7 @@
     "loanId": "贷款 ID",
     "fullBalance": "全部余额",
     "savedWithHub": "已在 {{hub}} 存入 {{amount}}。",
-    "bankNotTakingSavings": "此银行当前不接受该期限的 {{symbol}} 存款。"
+    "bankNotTakingSavings": "此枢纽当前不接受该期限的 {{symbol}} 存款。"
   },
   "assets": {
     "title": "资产",
@@ -308,14 +310,14 @@
     "reserve": "储备",
     "yourOwnAddress": "您的自有地址",
     "xlnContract": "xln 合约",
-    "forNetworkFees": "用于网络手续费",
+    "forNetworkFees": "用于管辖区手续费",
     "debts": "债务",
     "testMoney": "测试资金",
     "token": "代币",
     "receiveThrough": "收款渠道",
     "address": "地址",
     "readingAddress": "正在读取您的地址…",
-    "waitingForNetwork": "正在等待此钱包的网络。",
+    "waitingForNetwork": "正在等待此钱包的管辖区。",
     "testMoneyLocations": "外部链上或储备中的测试资金"
   },
   "manage": {

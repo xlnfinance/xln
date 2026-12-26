@@ -57,7 +57,8 @@
     "clauseLab": "Clause lab",
     "connectDevices": "Connect devices",
     "viewGovernance": "View governance",
-    "copilot": "AI Copilot"
+    "copilot": "AI Copilot",
+    "graph3d": "Graph 3D"
   },
   "gate": {
     "titleOpen": "Open your wallet",
@@ -252,7 +253,7 @@
     "receivingAddress": "Receiving address",
     "toAddress": "To address",
     "network": "Network",
-    "networkFee": "Network fee",
+    "networkFee": "Jurisdiction fee",
     "gasLimitEstimated": "Gas limit, estimated",
     "speed": "Speed",
     "transaction": "Transaction",
@@ -264,7 +265,7 @@
   },
   "batch": {
     "title": "J-batch",
-    "nothingWaits": "Nothing waits.",
+    "nothingWaits": "Nothing to sign",
     "addAnother": "Add another operation",
     "earlierOperations": "Earlier operations",
     "confirmed": "Confirmed",
@@ -276,7 +277,8 @@
     "paymentStaysSaved": "Your payment stays saved. Go on with it when the money is in the Account.",
     "deadlineStepNote": "A step with a deadline, such as the answer in a dispute, leaves by itself. The rest of this list waits for you to sign it.",
     "autoPriceRaiseNote": "The step with a deadline may raise its own price by itself, so that it arrives in time.",
-    "waitingCount": "{{count}} waiting"
+    "waitingCount": "{{count}} waiting",
+    "whatYouCanDo": "What you can do"
   },
   "lending": {
     "title": "Lending",
@@ -289,10 +291,10 @@
     "savedHere": "Saved here",
     "lentOut": "Lent out",
     "noPoolYet": "This hub has published no pool yet.",
-    "readingOffer": "Reading the offer of the bank…",
+    "readingOffer": "Reading the offer of the hub…",
     "readingPool": "Reading the pool…",
-    "bankAdmin": "Bank administration",
-    "publishRates": "Publish bank rates",
+    "bankAdmin": "Hub administration",
+    "publishRates": "Publish hub rates",
     "stopOffer": "Stop this offer",
     "approveBorrower": "Approve this borrower",
     "borrowerRequests": "Requests from borrowers",
@@ -300,7 +302,7 @@
     "loanId": "Loan ID",
     "fullBalance": "Full balance",
     "savedWithHub": "Saved {{amount}} with {{hub}}.",
-    "bankNotTakingSavings": "This bank does not take {{symbol}} savings for this term."
+    "bankNotTakingSavings": "This hub does not take {{symbol}} savings for this term."
   },
   "assets": {
     "title": "Assets",
@@ -308,14 +310,14 @@
     "reserve": "Reserve",
     "yourOwnAddress": "Your own address",
     "xlnContract": "xln contract",
-    "forNetworkFees": "For network fees",
+    "forNetworkFees": "For Jurisdiction fees",
     "debts": "Debts",
     "testMoney": "Test money",
     "token": "Token",
     "receiveThrough": "Receive through",
     "address": "Address",
     "readingAddress": "Reading your own address…",
-    "waitingForNetwork": "Waiting for the network of this wallet.",
+    "waitingForNetwork": "Waiting for the Jurisdiction of this wallet.",
     "testMoneyLocations": "Test money in External on-chain or Reserve"
   },
   "manage": {

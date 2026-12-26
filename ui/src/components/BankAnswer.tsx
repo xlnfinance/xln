@@ -7,20 +7,20 @@ import { getTokenMeta, type TokenCatalogEntry } from '../runtime/token-meta';
 
 /** Refusals that follow from the terms or the account. Any other reason is what a person at the bank wrote. */
 const KNOWN_REASONS: ReadonlyMap<string, string> = new Map([
-  ['bank rate exceeds requested maximum', 'The bank charges more than the highest rate you accepted. Raise it and ask again.'],
-  ['bank late-interest window exceeds requested maximum', 'The bank changed how long late interest runs. Open the loan again to see the new terms.'],
-  ['pending withdrawal takes priority on this Account', 'The bank must first pay out the savings you asked back. Ask again after that.'],
+  ['bank rate exceeds requested maximum', 'The hub charges more than the highest rate you accepted. Raise it and ask again.'],
+  ['bank late-interest window exceeds requested maximum', 'The hub changed how long late interest runs. Open the loan again to see the new terms.'],
+  ['pending withdrawal takes priority on this Account', 'The hub must first pay out the savings you asked back. Ask again after that.'],
   ['borrower has defaulted or overdue loan', 'You have a loan that is past its date. Repay it first.'],
 ]);
 
 /** An approval ends by itself and the bank can take it back, so an old answer never promises money that is not there now. */
 const answerText = ({ termId, status, reason }: LendingRequest, amount: string, bank: string, stands: boolean): string => {
   const what = termId === 'credit' ? `a credit line of ${amount}` : `a loan of ${amount} for ${termLabel(termId)}`;
-  if (status === 'open') return `You asked ${bank} for ${what}. A person at the bank decides. Until then nothing changes and you owe nothing.`;
+  if (status === 'open') return `You asked ${bank} for ${what}. A person at the hub decides. Until then nothing changes and you owe nothing.`;
   if (status === 'refused') return `${bank} refused ${what}. ${KNOWN_REASONS.get(reason) ?? `Reason: ${reason}`} You owe nothing for this request.`;
   if (termId === 'credit') {
     return stands ? `${bank} approved ${what}.`
-      : `${bank} approved ${what}, but your line is lower now: the change has not reached this account yet, or the bank lowered it later.`;
+      : `${bank} approved ${what}, but your line is lower now: the change has not reached this account yet, or the hub lowered it later.`;
   }
   return stands ? `${bank} approved ${what}. Ask for the loan again to receive it. You owe nothing until then.`
     : `${bank} approved ${what}, but that approval has ended. You owe nothing for it. Ask again if you still need the loan.`;
@@ -49,12 +49,12 @@ export const loanRequestText = (
   const kept = keptRequest(state, request.id);
   if (kept) return answer(kept);
   if (!state || state.requestId !== request.id || state.requestStatus === null || state.requestStatus === 'unseen') {
-    if (!bankAnswers) return 'The bank does not answer right now, so the result of your request is not known yet. Do not send it again.';
-    return Date.now() < request.expiresAt ? 'Waiting for the bank to process your request.'
-      : 'The bank did not see your request in time, so it has expired. You owe nothing. You can ask again.';
+    if (!bankAnswers) return 'The hub does not answer right now, so the result of your request is not known yet. Do not send it again.';
+    return Date.now() < request.expiresAt ? 'Waiting for the hub to process your request.'
+      : 'The hub did not see your request in time, so it has expired. You owe nothing. You can ask again.';
   }
-  if (state.requestStatus === 'not-funded') return 'No loan was funded. The bank must approve the amount and have the money available. You owe nothing.';
-  if (state.requestStatus === 'opening') return 'The bank is paying out your loan…';
+  if (state.requestStatus === 'not-funded') return 'No loan was funded. The hub must approve the amount and have the money available. You owe nothing.';
+  if (state.requestStatus === 'opening') return 'The hub is paying out your loan…';
   return `Loan ${state.requestStatus}. It is listed under Your loans.`;
 };
 
@@ -105,6 +105,6 @@ export function BankCreditAnswer({ hubEntityId, entityId, tokenId, bank, catalog
     return () => { stopped = true; window.clearTimeout(timer); };
   }, [key, hubEntityId, entityId, tokenId]);
   if (read?.key !== key) return null;
-  if (!read.state) return <p className="note">The bank cannot be reached, so its answer to an earlier request is not shown here.</p>;
+  if (!read.state) return <p className="note">The hub cannot be reached, so its answer to an earlier request is not shown here.</p>;
   return <BankAnswers requests={read.state.requests} kind="credit" bank={bank} catalog={catalog} stands={request => line >= request.amount} />;
 }

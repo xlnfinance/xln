@@ -117,7 +117,7 @@ const reserve: Say = (tx, { here, money, name, payee, prepared }) => {
 		case 'j_broadcast':
 			return `Send the prepared transactions to ${here}${prepared ? `: ${prepared}` : ''}.`;
 		case 'j_rebroadcast':
-			return `Send our last transaction to ${here} again${tx.data.gasBumpBps ? ` with a network fee that is ${percentOf(tx.data.gasBumpBps)} higher` : ''}.`;
+			return `Send our last transaction to ${here} again${tx.data.gasBumpBps ? ` with a Jurisdiction fee that is ${percentOf(tx.data.gasBumpBps)} higher` : ''}.`;
 		case 'j_abort_sent_batch':
 			return `Stop waiting for our last transaction on ${here}${tx.data.requeueToCurrent ? ' and prepare it again' : ''}.${note(tx.data.reason)}`;
 		case 'j_clear_batch':
@@ -267,7 +267,7 @@ const HUB_SETTINGS: Record<keyof HubSettings, string> = {
 	c2rWithdrawSoftLimit: 'collateral that stays in an account, in base units',
 	rebalanceBaseFee: 'fixed fee for collateral, in base units',
 	rebalanceLiquidityFeeBps: 'fee for collateral, in hundredths of a percent',
-	rebalanceGasFee: 'network fee for collateral, in base units',
+	rebalanceGasFee: 'Jurisdiction fee for collateral, in base units',
 	rebalanceTimeoutMs: 'time to answer a request for collateral, in milliseconds',
 };
 

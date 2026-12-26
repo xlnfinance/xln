@@ -158,7 +158,7 @@ export function Watchtower({ accountCount, onCovered }: { accountCount: number; 
       </p>
       <p className="note" style={{ marginTop: 8 }}>
         A watchtower keeps an encrypted backup. The key stays on this device.
-        Keep this wallet open during a swap across networks: a tower cannot finish it for you.
+        Keep this wallet open during a swap across Jurisdictions: a tower cannot finish it for you.
       </p>
 
       <div className="chips" style={{ marginTop: 12 }} role="radiogroup" aria-label="Recovery mode">

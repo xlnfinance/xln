@@ -64,6 +64,6 @@ export async function requestCreditFacility(
   const decision = await transport.postJson('/api/credit-officer/approve', proof);
   transport.assertCurrent?.();
   if (decision['approved'] !== true) throw new Error(`Credit officer denied: ${String(decision['reason'])}`);
-  notice('Credit officer submitted approval. Waiting for bank commitment…');
+  notice('Credit officer submitted approval. Waiting for hub commitment…');
   return true;
 }

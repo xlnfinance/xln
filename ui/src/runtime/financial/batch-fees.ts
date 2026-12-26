@@ -18,7 +18,7 @@ export async function requestBatchSpeedUp(options: {
   const ceiling = formatAmount(BigInt(quote.ceilingWei), asTokenDecimals(9), 9);
   if (
     !confirm(
-      `Allow a higher network fee, so that this transaction is taken sooner? It can cost up to ${cost}: at most ${ceiling} gwei for each unit of gas, both as maximum fee and as priority fee. You pay only what the network takes.`,
+      `Allow a higher Jurisdiction fee, so that this transaction is taken sooner? It can cost up to ${cost}: at most ${ceiling} gwei for each unit of gas, both as maximum fee and as priority fee. You pay only what the Jurisdiction takes.`,
     )
   )
     return false;

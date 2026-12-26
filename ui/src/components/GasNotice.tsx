@@ -20,7 +20,7 @@ type Props = {
 
 const deadlineText = (deadline: number): string =>
   deadline > Date.now()
-    ? `The answer or claim in this J-batch must reach the network before ${formatMoment(deadline)}. Later it does not count.`
+    ? `The answer or claim in this J-batch must reach the Jurisdiction before ${formatMoment(deadline)}. Later it does not count.`
     : `The time for the answer or claim in this J-batch ended at ${formatMoment(deadline)}.`;
 
 /** What the signer still has to add for the network fee. Null when nothing is missing or the network did not say. */
@@ -50,8 +50,8 @@ export function GasNoticeView({ read, entityId, chainId, network, paidBy, why, c
               ? `No ${gas.symbol} for ${place} fees (need ~${formatFee(missing, gas)}).`
               : `Low ${gas.symbol} for ${place} fees (need ~${formatFee(missing, gas)} more).`)
             : native === 0n
-              ? `You have no ${gas.symbol} on ${place}. Every transaction there costs a network fee in ${gas.symbol}, so yours will wait until you add about ${formatFee(missing, gas)}.`
-              : `You have ${formatAmount(native ?? 0n, gas.decimals, 6)} ${gas.symbol} on ${place}. The network fee can take up to ${formatFee(needed ?? 0n, gas)}, so add at least ${formatFee(missing, gas)}.`}{' '}
+              ? `You have no ${gas.symbol} on ${place}. Every transaction there costs a Jurisdiction fee in ${gas.symbol}, so yours will wait until you add about ${formatFee(missing, gas)}.`
+              : `You have ${formatAmount(native ?? 0n, gas.decimals, 6)} ${gas.symbol} on ${place}. The Jurisdiction fee can take up to ${formatFee(needed ?? 0n, gas)}, so add at least ${formatFee(missing, gas)}.`}{' '}
           {why ? `${why} ` : null}
           <Link
             to="/assets"
@@ -66,7 +66,7 @@ export function GasNoticeView({ read, entityId, chainId, network, paidBy, why, c
       ) : null}
       {!sponsored && (native === null || needed === null) ? (
         <div className="note" role="status" data-testid="gas-unknown">
-          Your {gas.symbol} on {place} could not be compared with the network fee. Check it in Assets before you sign.
+          Your {gas.symbol} on {place} could not be compared with the Jurisdiction fee. Check it in Assets before you sign.
           <ErrorText message={error ?? data?.chainError ?? 'J_GAS_NETWORK_SILENT'} />
         </div>
       ) : null}
@@ -78,9 +78,9 @@ export function GasNoticeView({ read, entityId, chainId, network, paidBy, why, c
       ) : failure ? (
         <div className="note issue" role="alert" data-testid="batch-failure">
           {failure.final
-            ? `The network refused this J-batch at ${formatMoment(failure.failedAt)}, so none of it was done. Nothing sends it again by itself.`
+            ? `The Jurisdiction refused this J-batch at ${formatMoment(failure.failedAt)}, so none of it was done. Nothing sends it again by itself.`
             : failure.refused
-              ? `The network does not accept this J-batch, last at ${formatMoment(failure.failedAt)}, so none of it was done. Your wallet tries again while it is open. If it never passes, remove it: other operations wait behind it.`
+              ? `The Jurisdiction does not accept this J-batch, last at ${formatMoment(failure.failedAt)}, so none of it was done. Your wallet tries again while it is open. If it never passes, remove it: other operations wait behind it.`
               : `The last attempt at ${formatMoment(failure.failedAt)} did not go through. Your wallet tries again while it is open.`}
           <ErrorText message={failure.message} />
         </div>

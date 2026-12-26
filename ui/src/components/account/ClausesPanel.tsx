@@ -181,7 +181,7 @@ export function ClausesPanel({ account }: { account: AccountView }) {
 					</span>
 				</div>
 				<div className="kv">
-					<span className="k">Network fee while you cooperate</span>
+					<span className="k">Jurisdiction fee while you cooperate</span>
 					<span className="v num">none</span>
 				</div>
 			</div> : <p role="alert">{preview.error}</p>}

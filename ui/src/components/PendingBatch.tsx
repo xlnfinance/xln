@@ -70,19 +70,19 @@ export function batchItems(batch: JBatch, { entityId: self, names, accounts }: P
 	(batch.disputeStarts ?? []).forEach((op, index) => {
 		const account = accounts.find(entry => entry.counterpartyId === normalizeId(op.counterentity));
 		add(`ds-${index}`, 'Start a dispute', `with ${who(op.counterentity)}`,
-			`The network gets the last balance you both signed. ${who(op.counterentity)} has ${account ? formatDuration(accountSafety(account).answerSeconds) : 'time'} to answer. This Account closes for good.`,
+			`The Jurisdiction gets the last balance you both signed. ${who(op.counterentity)} has ${account ? formatDuration(accountSafety(account).answerSeconds) : 'time'} to answer. This Account closes for good.`,
 			...balance(op.counterentity));
 	});
 	(batch.counterDisputes ?? []).forEach((op, index) => add(`cd-${index}`,
 		'Answer the dispute', `with ${who(op.counterentity)} with the newer balance that you both signed`, ...balance(op.counterentity)));
 	(batch.revealSecrets ?? []).forEach((_, index) => add(`rs-${index}`, 'Claim a locked payment', 'with its secret'));
-	(batch.hashLadderRegistrations ?? []).forEach((_, index) => add(`hl-${index}`, 'Record how much of your swap', 'across networks was filled'));
+	(batch.hashLadderRegistrations ?? []).forEach((_, index) => add(`hl-${index}`, 'Record how much of your swap', 'across Jurisdictions was filled'));
 	(batch.disputeFinalizations ?? []).forEach((op, index) => add(`df-${index}`, 'End the dispute', `with ${who(op.counterentity)} and pay out`,
 		'Collateral first, then the Reserve of the side that owes. The rest becomes a debt.', ...balance(op.counterentity)));
 	(batch.reserveToCollateral ?? []).forEach((op, index) => {
 		for (const pair of op.pairs ?? []) add(`r2c-${index}-${pair.entity}`, `Move ${money(op.tokenId, pair.amount)}`,
 			`from your Reserve into ${own(op.receivingEntity) ? 'your Account' : `the Account of ${who(op.receivingEntity)}`} with ${who(pair.entity)}`,
-			...(own(op.receivingEntity) ? ['You can pay with it once the network confirms.'] : ['This cannot be undone.']));
+			...(own(op.receivingEntity) ? ['You can pay with it once the Jurisdiction confirms.'] : ['This cannot be undone.']));
 	});
 	(batch.reserveToExternalToken ?? []).forEach((op, index) => add(`r2e-${index}`,
 		`Withdraw ${money(op.tokenId, op.amount)}`, `from your Reserve to ${walletAddress(op.receivingEntity)}`, 'A withdrawal cannot be undone.'));
@@ -140,7 +140,7 @@ export function withdrawnNote(withdrawn: SentJBatch | undefined, draft: JBatch, 
 	if (!batchItems(withdrawn.batch, wallet).some(({ act, how }) => waiting.has(`${act} ${how}`))) return null;
 	const chosen = BigInt(withdrawn.feeOverrides.maxFeePerGasWei ?? 0);
 	const dearer = chosen > 0n && price?.tip != null && (price.perUnit - price.tip) / 2n + price.tip > chosen;
-	return `${dearer ? 'The network is dearer than the price that you chose, so nothing was carried out.' : 'The network did not carry this out at the price that you chose.'} `
+	return `${dearer ? 'The Jurisdiction is dearer than the price that you chose, so nothing was carried out.' : 'The Jurisdiction did not carry this out at the price that you chose.'} `
 		+ 'It waits here until you choose a new price and sign again. The first copy can still arrive if the price falls, and it never counts twice.';
 }
 
@@ -184,7 +184,7 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 	const refused = sentCount > 0 && Boolean(failure?.final || failure?.refused);
 	/** Signing again sends whatever has a deadline first. */
 	const isHeld = sentCount > 0 && awaitsOwnReveal(failure);
-	const held = isHeld ? heldBatch(failure?.signed === true, wallet.jurisdiction || 'the network') : null;
+	const held = isHeld ? heldBatch(failure?.signed === true, wallet.jurisdiction || 'the Jurisdiction') : null;
 	// Only the number of the last batch is remembered. Whether it was carried out is read from the Entity.
 	const nonce = state?.sentBatch?.entityNonce;
 	useEffect(() => {
@@ -198,7 +198,7 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 	const confirmed = confirmedNow ? (
 		<div className="card" role="status" data-testid="batch-confirmed">
 			<h3>Confirmed</h3>
-			<p className="note">{wallet.jurisdiction || 'The network'} carried out your J-batch. <Link to="/activity">Open Activity</Link></p>
+			<p className="note">{wallet.jurisdiction || 'The Jurisdiction'} carried out your J-batch. <Link to="/activity">Open Activity</Link></p>
 		</div>
 	) : null;
 	if (!mode || !state) return confirmed;
@@ -237,7 +237,7 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 				action === 'clear'
 					? holdsDispute ? 'J-batch cleared. The steps of the dispute stay.' : 'J-batch cleared'
 					: action === 'broadcast'
-						? 'Sent. Waiting for the network to confirm.'
+						? 'Sent. Waiting for the Jurisdiction to confirm.'
 						: action === 'sign-again'
 							? sentBatch?.feeOverrides && !hasDisputeSteps(sentBatch.batch) ? 'Choose a price and sign it again' : 'Signed and sent again'
 							: action === 'remove-sent'
@@ -254,12 +254,12 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 			{confirmed}
 			{sentCount > 0 && sentBatch ? (
 				<BatchCard batch={sentBatch.batch} wallet={wallet}
-					title={replaced ? 'Another J-batch went out instead' : refused ? `The network refused ${sentCount === 1 ? 'this operation' : `these ${sentCount} operations`}` : held ? `${operations(sentCount)} ${held.title}` : `${operations(sentCount)} sent`}
+					title={replaced ? 'Another J-batch went out instead' : refused ? `The Jurisdiction refused ${sentCount === 1 ? 'this operation' : `these ${sentCount} operations`}` : held ? `${operations(sentCount)} ${held.title}` : `${operations(sentCount)} sent`}
 					note={replaced || refused ? null : <p>{held ? 'Signed' : 'Sent'} at {formatMoment(sentBatch.firstSubmittedAt)}{hurries ? ' already, because a payment, a swap or an answer in it expires' : ''}. {held ? held.note
-						: <>{wallet.jurisdiction || 'The network'} has not confirmed it yet. Speed it up only if it stalls.</>}</p>}>
+						: <>{wallet.jurisdiction || 'The Jurisdiction'} has not confirmed it yet. Speed it up only if it stalls.</>}</p>}>
 					{replaced ? (
 						<p role="alert" className="note issue" data-testid="batch-replaced">
-							The network carried out another J-batch of this wallet instead of this one, most likely sent from another device. This one can no
+							The Jurisdiction carried out another J-batch of this wallet instead of this one, most likely sent from another device. This one can no
 							longer arrive, so none of it was done, and new operations wait until you decide. Look in Activity first. If the other J-batch already did
 							all that is listed here, remove this one. If it already moved a part of this money, remove this one too and send only the rest,
 							because signing it again would move that part twice. Otherwise sign it again.
@@ -286,7 +286,7 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 			) : null}
 			{(state.recoveryBatches ?? []).map((batch, index) => (
 				<BatchCard key={`signed-${index}`} title={`${operations(countBatchOps(batch))} signed`} batch={batch} wallet={wallet}
-					note={<p>This follows by itself once the network confirms what is above.</p>}>{null}</BatchCard>
+					note={<p>This follows by itself once the Jurisdiction confirms what is above.</p>}>{null}</BatchCard>
 			))}
 			{draftCount > 0 ? (
 				<BatchCard title={`${operations(draftCount)} to sign`} batch={draft} wallet={wallet}
@@ -308,7 +308,7 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 						</button>
 					</div>
 					{sentCount > 0 ? (
-						<p className="note">{holdsDispute ? 'The steps of a dispute follow by themselves once the network confirms the ones above. You sign everything else here.' : 'You can sign or clear these once the network confirms the ones above.'}</p>
+						<p className="note">{holdsDispute ? 'The steps of a dispute follow by themselves once the Jurisdiction confirms the ones above. You sign everything else here.' : 'You can sign or clear these once the Jurisdiction confirms the ones above.'}</p>
 					) : wallet.accounts.some(account => account.disputed) ? (
 						<p className="note">A step with a deadline, such as the answer in a dispute, leaves by itself. The rest of this list waits for you to sign it.</p>
 					) : null}

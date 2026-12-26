@@ -108,7 +108,7 @@ export function cross(ctx: TourContext): Guidance {
 }
 
 function secure(ctx: TourContext): Guidance {
-  const waiting = 'Waiting for the network to confirm the collateral';
+  const waiting = 'Waiting for the Jurisdiction to confirm the collateral';
   const account = hubAccount(ctx.wallet);
   if (account && sum(account.doc.state.requestedRebalance.values()) > 0n)
     return { target: '', text: `${account.label} is locking the money. The network confirms it in a moment.`, waiting };
@@ -153,7 +153,7 @@ function startDispute(ctx: TourContext): Guidance {
 }
 
 function signDispute(ctx: TourContext): Guidance {
-  const waiting = 'Waiting for the network to confirm the dispute';
+  const waiting = 'Waiting for the Jurisdiction to confirm the dispute';
   if (disputed(ctx.wallet)?.dispute === 'sent') return { target: '', text: 'It is sent. The network confirms it in a moment.', waiting };
   return signOnBatch(ctx, waiting);
 }
@@ -248,7 +248,7 @@ export const BASIC_STEPS: [TourStep, ...TourStep[]] = [
     result: () => 'Swapped. You hold a second token now.',
   },
   {
-    id: 'cross', chapter: 'Swap', title: 'Swap across networks', guide: cross,
+    id: 'cross', chapter: 'Swap', title: 'Swap across Jurisdictions', guide: cross,
     more: () => 'You give a token on one network and get a token on the other. Both locks close together or not at all. No watchtower can finish it for you, so keep the wallet open until it ends.',
     measure: crossSettled,
     done: ctx => crossSettled(ctx.wallet) > ctx.before,
@@ -281,13 +281,13 @@ export const BASIC_STEPS: [TourStep, ...TourStep[]] = [
   },
   {
     id: 'sign', chapter: 'Dispute', title: 'Sign it', guide: signDispute, group: 'dispute',
-    more: () => 'The J-batch is the only place where you sign for the network. Several operations go together and you pay one fee.',
+    more: () => 'The J-batch is the only place where you sign for the Jurisdiction. Several operations go together and you pay one fee.',
     done: ctx => disputed(ctx.wallet)?.dispute === 'active' || (!disputed(ctx.wallet) && closedAccounts(ctx.wallet) > 0n),
     result: () => 'The network has your dispute.',
   },
   {
     id: 'wait', chapter: 'Dispute', title: 'Wait for the end', guide: endDispute, group: 'dispute',
-    more: () => 'If the hub shows an older balance, your wallet or your watchtower answers with the newer one. The wallet ends the dispute by itself while it is open and has money for the network fee.',
+    more: () => 'If the hub shows an older balance, your wallet or your watchtower answers with the newer one. The wallet ends the dispute by itself while it is open and has money for the Jurisdiction fee.',
     done: ctx => !disputed(ctx.wallet) && closedAccounts(ctx.wallet) > 0n,
     result: () => 'The dispute is over and the contract has paid.',
   },

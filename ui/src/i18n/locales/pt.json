@@ -57,7 +57,8 @@
     "clauseLab": "Laboratório de cláusulas",
     "connectDevices": "Conectar dispositivos",
     "viewGovernance": "Ver governança",
-    "copilot": "AI Copilot"
+    "copilot": "AI Copilot",
+    "graph3d": "Gráfico 3D"
   },
   "gate": {
     "titleOpen": "Abra sua carteira",
@@ -252,7 +253,7 @@
     "receivingAddress": "Endereço de recebimento",
     "toAddress": "Para o endereço",
     "network": "Rede",
-    "networkFee": "Taxa de rede",
+    "networkFee": "Taxa de jurisdição",
     "gasLimitEstimated": "Limite de gás, estimado",
     "speed": "Velocidade",
     "transaction": "Transação",
@@ -264,7 +265,7 @@
   },
   "batch": {
     "title": "J-batch",
-    "nothingWaits": "Nada em espera.",
+    "nothingWaits": "Nada para assinar",
     "addAnother": "Adicionar outra operação",
     "earlierOperations": "Operações anteriores",
     "confirmed": "Confirmado",
@@ -276,7 +277,8 @@
     "paymentStaysSaved": "Seu pagamento continua salvo. Prossiga quando o dinheiro estiver no Account.",
     "deadlineStepNote": "Uma etapa com prazo, como a resposta a uma disputa, sai sozinha. O restante aguarda sua assinatura.",
     "autoPriceRaiseNote": "A etapa com prazo pode aumentar seu próprio preço para chegar a tempo.",
-    "waitingCount": "{{count}} em espera"
+    "waitingCount": "{{count}} em espera",
+    "whatYouCanDo": "O que você pode fazer"
   },
   "lending": {
     "title": "Empréstimos",
@@ -289,10 +291,10 @@
     "savedHere": "Guardado aqui",
     "lentOut": "Emprestado",
     "noPoolYet": "Este hub ainda não publicou nenhum pool.",
-    "readingOffer": "Lendo a oferta do banco…",
+    "readingOffer": "Lendo a oferta do hub…",
     "readingPool": "Lendo o pool…",
-    "bankAdmin": "Administração do banco",
-    "publishRates": "Publicar taxas do banco",
+    "bankAdmin": "Administração do hub",
+    "publishRates": "Publicar taxas do hub",
     "stopOffer": "Parar esta oferta",
     "approveBorrower": "Aprovar este tomador",
     "borrowerRequests": "Pedidos de tomadores",
@@ -300,7 +302,7 @@
     "loanId": "ID do empréstimo",
     "fullBalance": "Saldo completo",
     "savedWithHub": "Guardado {{amount}} em {{hub}}.",
-    "bankNotTakingSavings": "Este banco não aceita poupança em {{symbol}} para este prazo."
+    "bankNotTakingSavings": "Este hub não aceita poupança em {{symbol}} para este prazo."
   },
   "assets": {
     "title": "Ativos",
@@ -308,14 +310,14 @@
     "reserve": "Reserva",
     "yourOwnAddress": "Seu próprio endereço",
     "xlnContract": "Contrato xln",
-    "forNetworkFees": "Para taxas de rede",
+    "forNetworkFees": "Para taxas de jurisdição",
     "debts": "Dívidas",
     "testMoney": "Dinheiro de teste",
     "token": "Token",
     "receiveThrough": "Receber por",
     "address": "Endereço",
     "readingAddress": "Lendo seu próprio endereço…",
-    "waitingForNetwork": "Aguardando a rede desta carteira.",
+    "waitingForNetwork": "Aguardando a jurisdição desta carteira.",
     "testMoneyLocations": "Dinheiro de teste em Externo on-chain ou Reserva"
   },
   "manage": {

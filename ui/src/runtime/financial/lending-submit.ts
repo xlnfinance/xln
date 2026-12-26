@@ -116,7 +116,7 @@ async function ensureCreditFacility(
   capturedEntityId: string,
   deps: LendingSubmitDeps,
 ): Promise<LendingState | null> {
-  params.onCreditDecision('Checking what the bank approved for you…');
+  params.onCreditDecision('Checking what the hub approved for you…');
   const matchesFacility = (current: LendingState | null): boolean =>
     hasBorrowingFacility(current, params, amount, deps.now());
 
@@ -154,7 +154,7 @@ async function ensureCreditFacility(
         assertSessionCurrent(deps, capturedAdapter, capturedApiBase, capturedEntityId);
         latestCommittedState = committed;
         return matchesFacility(committed);
-      }, 'bank facility commitment', 25_000, 250);
+      }, 'hub facility commitment', 25_000, 250);
     } else {
       latestCommittedState = await deps.fetchLendingState({
         hubEntityId: params.hubId,
@@ -167,8 +167,8 @@ async function ensureCreditFacility(
   }
   params.onCreditDecision(
     matchesFacility(latestCommittedState)
-      ? 'The bank approved this amount. Sending your request…'
-      : 'The bank has not approved this amount yet. Sending your request anyway…',
+      ? 'The hub approved this amount. Sending your request…'
+      : 'The hub has not approved this amount yet. Sending your request anyway…',
   );
   return latestCommittedState;
 }
@@ -205,18 +205,18 @@ function verifyLiveAccountAndMetadata(
   if (txType === 'lendingBorrow' && latestCommittedState) {
     const liveOffer = bankOfferFor(latestCommittedState.terms, liveAccount.domain, params.tokenId, params.termId, deps.now());
     if (liveOffer.kind !== 'active' || liveOffer.terms.loanLateMs !== params.bankTerms.loanLateMs) {
-      throw new Error('Bank lending terms changed before submission');
+      throw new Error('Hub lending terms changed before submission');
     }
   }
 }
 
 const depositRefusal = (params: LendingSubmitParams, bank: LendingState, now: number): string => {
   const offer = bankOfferFor(bank.terms, params.hubDomain, params.tokenId, params.termId, now);
-  if (offer.kind !== 'active') return 'The bank no longer takes savings for this asset and term.';
+  if (offer.kind !== 'active') return 'The hub no longer takes savings for this asset and term.';
   const accepted = Number(params.quotedRate);
   return offer.terms.savingsInterestBps === accepted
     ? 'The deposit was refused.'
-    : `The bank changed its rate from ${percentOf(accepted)} to ${percentOf(offer.terms.savingsInterestBps)}.`;
+    : `The hub changed its rate from ${percentOf(accepted)} to ${percentOf(offer.terms.savingsInterestBps)}.`;
 };
 
 const FOLLOW_DEPOSIT_MS = 30_000;
@@ -262,7 +262,7 @@ async function followDeposit(
       quietSince = null;
     }
     return outcome.status !== 'waiting' || deps.now() >= deadline;
-  }, 'the bank to sign the deposit', 2 * FOLLOW_DEPOSIT_MS, 500);
+  }, 'the hub to sign the deposit', 2 * FOLLOW_DEPOSIT_MS, 500);
   return outcome;
 }
 
@@ -322,7 +322,7 @@ async function runSubmitLendingOrder(
   const bankAheadMs = tx.type === 'lendingBorrow' ? latestCommittedState?.bankAheadMs ?? 0 : 0;
   if (bankAheadMs > BORROW_REQUEST_MS - 60_000) {
     throw new Error(
-      `The clock of this device is ${Math.round(bankAheadMs / 60_000)} minutes behind the bank, so the bank would refuse the request as expired. Nothing was sent. Set the date and time of the device to automatic, then ask again.`,
+      `The clock of this device is ${Math.round(bankAheadMs / 60_000)} minutes behind the hub, so the hub would refuse the request as expired. Nothing was sent. Set the date and time of the device to automatic, then ask again.`,
     );
   }
 
@@ -333,7 +333,7 @@ async function runSubmitLendingOrder(
 
   const sent = await deps.sendEntityTxs(params.entityId, params.signerId, [tx], { expectedAdapter: capturedAdapter });
   if (tx.type !== 'lendingOffer') return { tx, amount };
-  params.onCreditDecision('Sent. Waiting for the bank to sign…');
+  params.onCreditDecision('Sent. Waiting for the hub to sign…');
   const committedFrom = sent.status === 'observed' ? sent.height : sent.height + 1;
   return {
     tx,

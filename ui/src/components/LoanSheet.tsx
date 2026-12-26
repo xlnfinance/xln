@@ -44,7 +44,7 @@ export function LoanReview({ terms, meta, notice, busy, onConfirm, onClose }: {
         {loanLateMs > 0 ? ` After the due date interest continues for at most ${loanLateMs / 3_600_000} more hours.` : ' No interest is added after the due date.'}
       </p>
       <button type="button" className="btn primary" disabled={busy} onClick={onConfirm} data-testid="loan-confirm">
-        {busy ? 'Asking the bank…' : `Borrow ${exact(terms.principal, meta)}`}
+        {busy ? 'Asking the hub…' : `Borrow ${exact(terms.principal, meta)}`}
       </button>
       {notice && <p className="note" role="status">{notice}</p>}
     </Sheet>

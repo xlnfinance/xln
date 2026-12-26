@@ -33,13 +33,16 @@ const bitcoin = (turn: number): ReactNode => (
 
 const tron = line('M8.2 8.6 20.4 11l3.8 4.1-9.4 10.6zM8.2 8.6l8.1 7.6-1.5 9.5M16.3 16.2 20.4 11M16.3 16.2l7.9-1.1', 1.5);
 
-/** The outline of the XLN sign, the same as in the icon of the app. */
+/** The outline of the XLN sign, the same thin two-bar triangle as in the app logo. */
 const xln = (
   <path
     transform="translate(7.2 6.6) scale(.176)"
-    fill="#fff"
-    fillRule="evenodd"
-    d="M50 5 100 92H0ZM50 19 41 35H59ZM37 42 27 60H73L63 42ZM23 67 13 85H87L77 67Z"
+    fill="none"
+    stroke="#fff"
+    strokeWidth={5.2}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    d="M50 8 97 90H3ZM33.4 37H66.6M18.5 63H81.5"
   />
 );
 

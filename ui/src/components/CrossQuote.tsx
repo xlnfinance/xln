@@ -32,7 +32,7 @@ export function CrossQuote({ best, order, sells, want, onUse }: {
           <span>
             The book offers about {shown(best)} now
             {!bookIsBetter ? '.'
-              : sells ? ', but a sale across networks is done at your own price.'
+              : sells ? ', but a sale across Jurisdictions is done at your own price.'
               : ' for the same payment. At your price you get the amount you asked for and you pay less.'}
           </span>
           <button type="button" className="btn quiet sm" data-testid="swap-use-cross-quote" onClick={() => onUse(best)}>

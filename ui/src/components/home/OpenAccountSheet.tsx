@@ -407,7 +407,7 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
               </div>
               <p className="note">
                 The hub takes its fee for each automatic request without asking you again. The fee stays below 0.5% in
-                every currency, network fee included. These three limits are in {meta.symbol}.
+                every currency, Jurisdiction fee included. These three limits are in {meta.symbol}.
                 {useDefaults && ' The other main currencies take the limits you chose when you set up this wallet.'}
               </p>
               {collateralNote && <p className="note" data-testid="open-collateral-range">{collateralNote}</p>}

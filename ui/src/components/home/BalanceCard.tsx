@@ -25,7 +25,7 @@ function LendingNote({ claims, money }: { claims: ReadonlyArray<[number, bigint]
   return (
     <>
       {loans.length > 0 && <p className="note" data-testid="home-loan-debt"><b>You owe {total(loans)}</b> on loans. It is already subtracted from this balance.</p>}
-      {savings.length > 0 && <p className="note" data-testid="home-savings">{total(savings)} of this is in savings. The bank owes it to you; only collateral secures it.</p>}
+      {savings.length > 0 && <p className="note" data-testid="home-savings">{total(savings)} of this is in savings. The hub owes it to you; only collateral secures it.</p>}
     </>
   );
 }

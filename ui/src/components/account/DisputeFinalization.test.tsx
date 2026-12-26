@@ -56,7 +56,7 @@ test('close-wallet advice appears only when safe: own dispute, no open clauses, 
 
   const readyNow = render(null, true, false, null, undefined, { startedByUs: true, hasOpenClauses: false, isOver: true });
   expect(readyNow).not.toContain('You can close the wallet now');
-  expect(readyNow).toContain('End the dispute now with money for the network fee');
+  expect(readyNow).toContain('End the dispute now with money for the Jurisdiction fee');
   expect(readyNow).toContain('>End the dispute</button>');
   expect(readyNow).not.toContain('disabled=');
 });

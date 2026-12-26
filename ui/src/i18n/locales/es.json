@@ -57,7 +57,8 @@
     "clauseLab": "Laboratorio de cláusulas",
     "connectDevices": "Conectar dispositivos",
     "viewGovernance": "Ver gobernanza",
-    "copilot": "AI Copilot"
+    "copilot": "AI Copilot",
+    "graph3d": "Gráfico 3D"
   },
   "gate": {
     "titleOpen": "Abre tu billetera",
@@ -252,7 +253,7 @@
     "receivingAddress": "Dirección receptora",
     "toAddress": "A la dirección",
     "network": "Red",
-    "networkFee": "Comisión de red",
+    "networkFee": "Comisión de jurisdicción",
     "gasLimitEstimated": "Límite de gas, estimado",
     "speed": "Velocidad",
     "transaction": "Transacción",
@@ -264,7 +265,7 @@
   },
   "batch": {
     "title": "J-batch",
-    "nothingWaits": "No hay nada pendiente.",
+    "nothingWaits": "Nada que firmar",
     "addAnother": "Añadir otra operación",
     "earlierOperations": "Operaciones anteriores",
     "confirmed": "Confirmado",
@@ -276,7 +277,8 @@
     "paymentStaysSaved": "Tu pago sigue guardado. Continúalo cuando el dinero esté en el Account.",
     "deadlineStepNote": "Un paso con fecha límite, como responder a una disputa, sale solo. El resto espera tu firma.",
     "autoPriceRaiseNote": "El paso con fecha límite puede subir su propio precio para llegar a tiempo.",
-    "waitingCount": "{{count}} en espera"
+    "waitingCount": "{{count}} en espera",
+    "whatYouCanDo": "Qué puedes hacer"
   },
   "lending": {
     "title": "Préstamos",
@@ -289,10 +291,10 @@
     "savedHere": "Ahorrado aquí",
     "lentOut": "Prestado",
     "noPoolYet": "Este hub aún no ha publicado ningún fondo.",
-    "readingOffer": "Leyendo la oferta del banco…",
+    "readingOffer": "Leyendo la oferta del hub…",
     "readingPool": "Leyendo el fondo…",
-    "bankAdmin": "Administración bancaria",
-    "publishRates": "Publicar tasas del banco",
+    "bankAdmin": "Administración del hub",
+    "publishRates": "Publicar tasas del hub",
     "stopOffer": "Detener esta oferta",
     "approveBorrower": "Aprobar a este prestatario",
     "borrowerRequests": "Solicitudes de prestatarios",
@@ -300,7 +302,7 @@
     "loanId": "ID de préstamo",
     "fullBalance": "Saldo completo",
     "savedWithHub": "Ahorraste {{amount}} en {{hub}}.",
-    "bankNotTakingSavings": "Este banco no acepta ahorros de {{symbol}} para este plazo."
+    "bankNotTakingSavings": "Este hub no acepta ahorros de {{symbol}} para este plazo."
   },
   "assets": {
     "title": "Activos",
@@ -308,14 +310,14 @@
     "reserve": "Reserva",
     "yourOwnAddress": "Tu propia dirección",
     "xlnContract": "Contrato xln",
-    "forNetworkFees": "Para comisiones de red",
+    "forNetworkFees": "Para comisiones de jurisdicción",
     "debts": "Deudas",
     "testMoney": "Dinero de prueba",
     "token": "Token",
     "receiveThrough": "Recibir mediante",
     "address": "Dirección",
     "readingAddress": "Leyendo tu propia dirección…",
-    "waitingForNetwork": "Esperando la red de esta cartera.",
+    "waitingForNetwork": "Esperando la jurisdicción de esta cartera.",
     "testMoneyLocations": "Dinero de prueba en externo en cadena o Reserva"
   },
   "manage": {

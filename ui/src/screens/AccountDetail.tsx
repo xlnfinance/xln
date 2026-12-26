@@ -161,7 +161,7 @@ export function AccountDetail() {
 				</div>
 			) : disputePhase === 'sent' ? (
 				<p role="status" className="note st-dispute" style={{ marginBottom: 14 }} data-testid="account-dispute-state">
-					The dispute is sent and waits for the network to confirm it. Sending and receiving are paused.
+					The dispute is sent and waits for the Jurisdiction to confirm it. Sending and receiving are paused.
 				</p>
 			) : disputePhase === 'preparing' ? (
 				<p role="status" className="note st-dispute" style={{ marginBottom: 14 }} data-testid="account-dispute-state">

@@ -74,7 +74,7 @@ export function Manage() {
 									: account.dispute === 'queued'
 										? 'It starts when you sign the J-batch.'
 										: account.dispute === 'sent'
-											? 'Sent. Waiting for the network to confirm.'
+											? 'Sent. Waiting for the Jurisdiction to confirm.'
 											: 'Starting. Your orders here are withdrawn and payments are stopped.'
 							}
 						/>

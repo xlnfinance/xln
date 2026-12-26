@@ -42,16 +42,16 @@ export function DisputeFinalization({
   const mayCloseBeforeTimeout = !dispute.finalizeQueued && dispute.startedByUs && !hasOpenClauses && !keepOpenForSwap && !isOver && waitsUntil === null && dispute.timeout > 0;
   const mayCloseUntilWaits = !dispute.finalizeQueued && dispute.startedByUs && !hasOpenClauses && !keepOpenForSwap && waitsUntil !== null;
   const readyGuidance = keepOpenForSwap
-    ? 'Keep this wallet open and online, with money for the network fee, until the swap result is confirmed and the dispute ends.'
+    ? 'Keep this wallet open and online, with money for the Jurisdiction fee, until the swap result is confirmed and the dispute ends.'
     : dispute.finalizeQueued
       ? 'The end of the dispute is already queued in your J-batch. Open the J-batch page to check its status.'
       : finalizationReady
-        ? 'The time to answer is over. End the dispute now with money for the network fee to collect your money.'
+        ? 'The time to answer is over. End the dispute now with money for the Jurisdiction fee to collect your money.'
         : mayCloseUntilWaits
-          ? `You can close the wallet until ${formatMoment(waitsUntil)}. Open it after that with money for the network fee so it can end the dispute.`
+          ? `You can close the wallet until ${formatMoment(waitsUntil)}. Open it after that with money for the Jurisdiction fee so it can end the dispute.`
           : mayCloseBeforeTimeout
-            ? `You can close the wallet now. Open it after ${formatMoment(dispute.timeout * 1000)} with money for the network fee so it can end the dispute.`
-            : 'Keep this wallet open and online, with money for the network fee, so that it can answer and end the dispute by itself.';
+            ? `You can close the wallet now. Open it after ${formatMoment(dispute.timeout * 1000)} with money for the Jurisdiction fee so it can end the dispute.`
+            : 'Keep this wallet open and online, with money for the Jurisdiction fee, so that it can answer and end the dispute by itself.';
   return <>
     {awaited && <div className="notice" role="status" data-testid="dispute-awaits-swap">
       <ErrorText message={awaited.message} cause={awaited.unread} />
@@ -67,7 +67,7 @@ export function DisputeFinalization({
         ? readyGuidance
         : <>
             {commandReadyReason === 'j-catchup'
-              ? 'Ending it from this wallet is paused until it has checked the network history.'
+              ? 'Ending it from this wallet is paused until it has checked the Jurisdiction history.'
               : 'Ending it from this wallet is paused until the wallet accepts commands again.'}
             {' '}A transaction that was already sent may still confirm.
           </>}

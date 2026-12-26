@@ -20,7 +20,7 @@ import { Identicon } from './Identicon';
 async function approvalTx(bankId: string, request: LendingRequest): Promise<EntityTx> {
   const { borrowerEntityId, tokenId, termId } = request;
   const account = await readSwapAccount(bankId, borrowerEntityId);
-  if (!account) throw new Error('This borrower has no open account with the bank. Nothing was approved.');
+  if (!account) throw new Error('This borrower has no open account with the hub. Nothing was approved.');
   if (termId === 'credit') return creditApprovalTx(bankId, request, account);
   const lending = await fetchLendingState({ hubEntityId: bankId, userEntityId: borrowerEntityId, tokenId });
   return loanApprovalTx({ ...request, termId }, account.state.jNonce, lending, Date.now());
@@ -62,7 +62,7 @@ export function BankRequests({ wallet }: { wallet: WalletView }) {
       const tx = await build();
       const active = String(useApp.getState().activeEntityId ?? '').trim().toLowerCase();
       if (active !== wallet.entityId.toLowerCase()) {
-        throw new Error('You switched to another account. Nothing was sent. Open the bank and answer again.');
+        throw new Error('You switched to another account. Nothing was sent. Open the hub and answer again.');
       }
       await sendEntityTxs(wallet.entityId, wallet.signerId, [tx], { expectedAdapter: adapter });
       setAnswering(null);
@@ -129,8 +129,8 @@ export function BankRequests({ wallet }: { wallet: WalletView }) {
       })}
       {requests.length === OPEN_REQUESTS_SHOWN && <p className="note">These have waited longest. More appear as you answer.</p>}
       <p className="note">
-        An approved credit line starts at once: the borrower can spend that much of the bank's money without a guarantee.
-        An approved loan is paid when the borrower asks again within {APPROVAL_DAYS} days, at the rate the bank publishes.
+        An approved credit line starts at once: the borrower can spend that much of the hub's money without a guarantee.
+        An approved loan is paid when the borrower asks again within {APPROVAL_DAYS} days, at the rate the hub publishes.
       </p>
       {error && <div role="alert"><ErrorText message={error} /></div>}
     </section>

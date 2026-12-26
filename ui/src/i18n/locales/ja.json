@@ -57,7 +57,8 @@
     "clauseLab": "条項ラボ",
     "connectDevices": "端末を接続",
     "viewGovernance": "ガバナンス",
-    "copilot": "AI Copilot"
+    "copilot": "AI Copilot",
+    "graph3d": "グラフ 3D"
   },
   "gate": {
     "titleOpen": "ウォレットを開く",
@@ -252,7 +253,7 @@
     "receivingAddress": "受取アドレス",
     "toAddress": "送信先アドレス",
     "network": "ネットワーク",
-    "networkFee": "ネットワーク手数料",
+    "networkFee": "管轄手数料",
     "gasLimitEstimated": "推定ガス上限",
     "speed": "速度",
     "transaction": "トランザクション",
@@ -264,7 +265,7 @@
   },
   "batch": {
     "title": "J-batch",
-    "nothingWaits": "待機中の操作はありません。",
+    "nothingWaits": "署名するものはありません",
     "addAnother": "操作を追加",
     "earlierOperations": "以前の操作",
     "confirmed": "確定済み",
@@ -276,7 +277,8 @@
     "paymentStaysSaved": "支払いは保存されています。資金が Account に入ったら続行してください。",
     "deadlineStepNote": "紛争の回答など期限付きのステップは自動送信されます。残りは署名を待ちます。",
     "autoPriceRaiseNote": "期限付きのステップは間に合うよう価格を自動で上げることがあります。",
-    "waitingCount": "{{count}} 件待機中"
+    "waitingCount": "{{count}} 件待機中",
+    "whatYouCanDo": "できること"
   },
   "lending": {
     "title": "レンディング",
@@ -289,10 +291,10 @@
     "savedHere": "預入残高",
     "lentOut": "貸付残高",
     "noPoolYet": "このハブはまだプールを公開していません。",
-    "readingOffer": "銀行のオファーを読み込み中…",
+    "readingOffer": "ハブのオファーを読み込み中…",
     "readingPool": "プールを読み込み中…",
-    "bankAdmin": "銀行管理",
-    "publishRates": "銀行金利を公開",
+    "bankAdmin": "ハブ管理",
+    "publishRates": "ハブの金利を公開",
     "stopOffer": "このオファーを停止",
     "approveBorrower": "この借入者を承認",
     "borrowerRequests": "借入申請",
@@ -300,7 +302,7 @@
     "loanId": "ローン ID",
     "fullBalance": "全額",
     "savedWithHub": "{{hub}} に {{amount}} を預けました。",
-    "bankNotTakingSavings": "この銀行はこの期間の {{symbol}} 預金を受け付けていません。"
+    "bankNotTakingSavings": "このハブはこの期間の {{symbol}} 預金を受け付けていません。"
   },
   "assets": {
     "title": "資産",
@@ -308,14 +310,14 @@
     "reserve": "リザーブ",
     "yourOwnAddress": "自身のアドレス",
     "xlnContract": "xln コントラクト",
-    "forNetworkFees": "ネットワーク手数料用",
+    "forNetworkFees": "管轄手数料用",
     "debts": "負債",
     "testMoney": "テスト資金",
     "token": "トークン",
     "receiveThrough": "受取ルート",
     "address": "アドレス",
     "readingAddress": "自身のアドレスを読み込み中…",
-    "waitingForNetwork": "このウォレットのネットワークを待機中。",
+    "waitingForNetwork": "このウォレットの管轄を待っています。",
     "testMoneyLocations": "外部オンチェーンまたはリザーブ内のテスト資金"
   },
   "manage": {

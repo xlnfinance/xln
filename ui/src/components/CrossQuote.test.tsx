@@ -22,7 +22,7 @@ test('a sale across networks shows what the core pays at the own price, not the 
   const text = note({ best: at(bid), order: at(limit), sells: true });
   expect(text).toContain('brings you 45.00 USDC');
   expect(text).not.toContain('You would get about 49.99 USDC');
-  expect(text).toContain('a sale across networks is done at your own price');
+  expect(text).toContain('a sale across Jurisdictions is done at your own price');
 });
 
 test('a purchase across networks brings the amount asked for, and the better price lowers the payment', () => {

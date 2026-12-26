@@ -416,7 +416,7 @@ describe('submitLendingOrder cross-runtime and domain guards', () => {
     const fx = makeFixture(31337);
     const bank = await fx.deps.fetchLendingState({ hubEntityId: HUB_ID, userEntityId: ENTITY_ID, tokenId: 1 });
     fx.deps.fetchLendingState = async () => ({ ...bank, bankAheadMs: 7 * 60_000 });
-    await expect(submitLendingOrder(fx.params, fx.deps)).rejects.toThrow('7 minutes behind the bank');
+    await expect(submitLendingOrder(fx.params, fx.deps)).rejects.toThrow('7 minutes behind the hub');
     expect(fx.sendCalls).toHaveLength(0);
     fx.deps.fetchLendingState = async () => ({ ...bank, bankAheadMs: 3 * 60_000 });
     await submitLendingOrder(fx.params, fx.deps);

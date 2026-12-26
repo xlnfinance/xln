@@ -93,7 +93,7 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 											<li>
 												Then {account.label} has <b>{formatDuration(safety.answerSeconds)}</b> to answer.
 											</li>
-											<li>After that you end the dispute and pay the network fee. The collateral is paid out, then the reserve of the side that owes. What is still missing becomes a debt.</li>
+											<li>After that you end the dispute and pay the Jurisdiction fee. The collateral is paid out, then the reserve of the side that owes. What is still missing becomes a debt.</li>
 										</ol>
 									</details>
 								</div>

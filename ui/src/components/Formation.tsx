@@ -351,7 +351,7 @@ export function BoardForm({
               />
             )}
             <div className="formation-footer">
-              <span className="note">Costs a network fee. It is not a legal corporation.</span>
+              <span className="note">Costs a Jurisdiction fee. It is not a legal corporation.</span>
               <button className="btn primary" disabled={!ready} data-testid="formation-submit">
                 {busy ? 'Registering…' : 'Register on the network'}
               </button>

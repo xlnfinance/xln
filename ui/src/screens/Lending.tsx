@@ -248,7 +248,7 @@ export function Lending() {
 
 	const submit = async (): Promise<void> => {
 		if (!tokenMetadataVerified) {
-			toast('The network has not confirmed this currency yet. Try again in a moment.', 'danger');
+			toast('The Jurisdiction has not confirmed this currency yet. Try again in a moment.', 'danger');
 			return;
 		}
 		if (!bankTerms || bankOfferUnavailable || needsRiskConsent || needsReceiveCapacity || needsOwnMoney || quoteError) return;
@@ -281,7 +281,7 @@ export function Lending() {
 			} else if (deposit) {
 				const sum = `${formatMoney(amount, meta.decimals)} ${meta.symbol}`;
 				const result = deposit.status === 'saved' ? `Saved ${sum} with ${hub.label}.`
-					: deposit.status === 'waiting' ? `${coSigned ? 'Your other directors or the bank have' : 'The bank has'} not signed yet. ${sum} stays in your balance until it does and then appears under Your offers. Do not send it again.`
+					: deposit.status === 'waiting' ? `${coSigned ? 'Your other directors or the hub have' : 'The hub has'} not signed yet. ${sum} stays in your balance until it does and then appears under Your offers. Do not send it again.`
 					: `Nothing was saved. ${deposit.reason} ${sum} is still in your balance.`;
 				setCreditDecision(result);
 				toast(result, deposit.status === 'refused' ? 'danger' : undefined);
@@ -302,7 +302,7 @@ export function Lending() {
 	const signedPositions = hub && !state && stateError ? signedLendingPositions(hub, tokenId) : [];
 	const stands = (request: LendingRequest): boolean => hub !== null && request.termId !== 'credit' &&
 		hasBorrowingFacility(state, { entityId: wallet.entityId, tokenId: request.tokenId, termId: request.termId, hubJNonce: hub.doc.state.jNonce }, request.amount, Date.now());
-	const bankName = hub?.label ?? 'the bank';
+	const bankName = hub?.label ?? 'the hub';
 	const requestStatus = openRequest
 		? loanRequestText(state, openRequest, !stateError, request => bankAnswerText(request, bankName, tokenCatalog, stands(request)))
 		: null;
@@ -414,7 +414,7 @@ export function Lending() {
 							<div className="field">
 								<div className="field-head">
 									<span className="field-label">{side === 'lend' ? 'Rate' : 'Highest rate you accept'}</span>
-									{side === 'borrow' && bankTerms ? <span className="note" data-testid="lending-bank-approval">The bank charges {percentOf(bankTerms.loanInterestBps)} for this term</span> : null}
+									{side === 'borrow' && bankTerms ? <span className="note" data-testid="lending-bank-approval">The hub charges {percentOf(bankTerms.loanInterestBps)} for this term</span> : null}
 								</div>
 								<div className="field-row">
 									<input className="input" inputMode="decimal" readOnly={side === 'lend'} placeholder={!state && !stateError ? '' : bankOffer.kind === 'not-lending' ? 'Not offered' : 'No offer'}
@@ -424,16 +424,16 @@ export function Lending() {
 								</div>
 							</div>
 							{bankOfferUnavailable && <p className="note" data-testid="lending-bank-terms">{!state
-								? stateError ? 'The bank does not answer right now, so its offer is not known.' : <Loading size="line" label="Reading the offer of the bank…" />
+								? stateError ? 'The hub does not answer right now, so its offer is not known.' : <Loading size="line" label="Reading the offer of the hub…" />
 								: bankOffer.kind === 'not-lending'
-								? side === 'lend' ? `This bank does not take ${displaySymbol} savings for this term.` : `This bank does not lend ${displaySymbol} for this term.`
-								: 'This bank has not published an offer for this asset and term yet.'}</p>}
-							{needsApproval && <p className="note" data-testid="lending-no-facility">The bank has not approved this amount for you yet. It decides when you ask.</p>}
+								? side === 'lend' ? `This hub does not take ${displaySymbol} savings for this term.` : `This hub does not lend ${displaySymbol} for this term.`
+								: 'This hub has not published an offer for this asset and term yet.'}</p>}
+							{needsApproval && <p className="note" data-testid="lending-no-facility">The hub has not approved this amount for you yet. It decides when you ask.</p>}
 							{borrowPreview?.ok === false && <p role="alert">{borrowPreview.error}</p>}
-							{rateTooLow && <p className="note" data-testid="lending-rate-too-low">The bank charges more than the highest rate you accept. Raise it to borrow.</p>}
+							{rateTooLow && <p className="note" data-testid="lending-rate-too-low">The hub charges more than the highest rate you accept. Raise it to borrow.</p>}
 							{interestCover && needsOwnMoney && <p role="alert" data-testid="lending-needs-own-money">
-								The interest of this loan can reach {formatMoney(interestCover.interest, meta.decimals)} {meta.symbol}. The bank can pay it out only when you have that much of your own in this account.
-								{' '}You need {formatMoney(interestCover.missing, meta.decimals)} {meta.symbol} more: receive it first, or ask the bank for a credit limit.
+								The interest of this loan can reach {formatMoney(interestCover.interest, meta.decimals)} {meta.symbol}. The hub can pay it out only when you have that much of your own in this account.
+								{' '}You need {formatMoney(interestCover.missing, meta.decimals)} {meta.symbol} more: receive it first, or ask the hub for a credit limit.
 							</p>}
 							{savingsRisk?.ok === false && <p role="alert">{savingsRisk.error}</p>}
 							{hub && borrowPreview?.ok && <ReceiveCapacity
@@ -462,7 +462,7 @@ export function Lending() {
 									? termId === 'demand'
 										? 'Withdraw at any time with the simple interest earned so far. A signed rate holds for up to 1 year; both sides must be online to renew it.'
 										: 'At the end of the term you get your money and a fixed return. Withdraw earlier and you get your money without the interest of this term.'
-									: 'The bank must approve you. Interest counts only for the time used. The bank pays the loan into your balance once; your credit limit stays the same.'}
+									: 'The hub must approve you. Interest counts only for the time used. The hub pays the loan into your balance once; your credit limit stays the same.'}
 							</p>
 						</>
 					)}
@@ -478,7 +478,7 @@ export function Lending() {
 									{row.endsAt === null ? ', on demand.' : `, until ${new Date(row.endsAt).toLocaleString()}.`}
 								</p>
 							))}
-							<p className="note">Both sides signed this, so it holds while the bank does not answer. You can withdraw or repay here when it answers again.</p>
+							<p className="note">Both sides signed this, so it holds while the hub does not answer. You can withdraw or repay here when it answers again.</p>
 							</div>
 						</section>
 					)}
@@ -492,7 +492,7 @@ export function Lending() {
 										<TokenMark tokenId={pool.tokenId} catalog={tokenCatalog} />
 										<LendingPositionSummary row={pool} catalog={tokenCatalog} />
 									</span>
-									{pool.rateExpiresAt !== null && <p className="note" data-testid="savings-rate-coverage">{pool.rateExpiresAt <= Date.now() ? 'The signed rate has ended. The bank still owes you what you saved and the interest so far. More interest needs a new signed rate.' : `The signed rate ends ${new Date(pool.rateExpiresAt).toLocaleString()}. A new one never makes you risk more than you accepted.`}</p>}
+									{pool.rateExpiresAt !== null && <p className="note" data-testid="savings-rate-coverage">{pool.rateExpiresAt <= Date.now() ? 'The signed rate has ended. The hub still owes you what you saved and the interest so far. More interest needs a new signed rate.' : `The signed rate ends ${new Date(pool.rateExpiresAt).toLocaleString()}. A new one never makes you risk more than you accepted.`}</p>}
 									<LendingClose pool={pool} wallet={wallet} onSubmitted={() => void refresh()} />
 								</div>
 							))}
@@ -526,7 +526,7 @@ export function Lending() {
 						{stateError ? (
 							<div className="note" role="status" data-testid="lending-state-error">
 								{stateError.includes('HTTP API') ? 'This hub does not publish its pool here.' : <ErrorText message={stateError} />}
-								{state && snapshot && <p>What you see is the last answer of the bank, from {new Date(snapshot.at).toLocaleTimeString()}.</p>}
+								{state && snapshot && <p>What you see is the last answer of the hub, from {new Date(snapshot.at).toLocaleTimeString()}.</p>}
 							</div>
 						) : null}
 						{state ? (

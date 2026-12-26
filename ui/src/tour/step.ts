@@ -97,8 +97,8 @@ export function pick(ctx: TourContext, picker: string, id: string | number, name
 export function needGas(ctx: TourContext): Pick<Guidance, 'target' | 'text'> | null {
   if (ctx.gas !== 0n) return null;
   const way = wayTo(ctx, '/assets');
-  return way ? { ...way, text: `Signing for the network costs a small fee. ${way.text} There you get test money for it.` }
-    : { target: 'faucet-gas', text: 'Press this button yourself. Test money for network fees comes to your own address.' };
+  return way ? { ...way, text: `Signing for the Jurisdiction costs a small fee. ${way.text} There you get test money for it.` }
+    : { target: 'faucet-gas', text: 'Press this button yourself. Test money for Jurisdiction fees comes to your own address.' };
 }
 
 /** Operations in the J-batch, also while the network has not confirmed them yet. */
@@ -110,9 +110,9 @@ export const draftOperations = (wallet: WalletView): bigint => {
 export function signOnBatch(ctx: TourContext, waiting: string): Guidance {
   if (ctx.wallet.frame?.activeEntity?.core.jBatchState?.sentBatch) return { target: '', text: 'It is sent. The network confirms it in a moment.', waiting };
   const way = wayTo(ctx, '/batch');
-  if (way) return { ...way, text: `${way.text} Operations for the network wait there for your signature.`, waiting };
+  if (way) return { ...way, text: `${way.text} Operations for the Jurisdiction wait there for your signature.`, waiting };
   return ctx.dom.has('batch-broadcast') && ctx.dom.ready('batch-broadcast')
-    ? { target: 'batch-broadcast', text: 'Check the operation and the network fee. If both are right, sign yourself here.', waiting }
+    ? { target: 'batch-broadcast', text: 'Check the operation and the Jurisdiction fee. If both are right, sign yourself here.', waiting }
     : { target: '', text: 'The wallet prepares the operation. This takes a few seconds.', waiting };
 }
 

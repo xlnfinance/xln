@@ -13,7 +13,7 @@ export function BatchFeeWarning({ read }: { read: ReadState<JFeeQuote> }) {
       {quote.deadline === null ? null : quote.deadline > Date.now()
         ? `Your answer to the dispute must arrive before ${formatMoment(quote.deadline)}. `
         : `The time to answer the dispute ended at ${formatMoment(quote.deadline)}. `}
-      Speeding up raises the highest network fee from {fee(quote.currentMaxFeeWei)} to {fee(quote.suggestedMaxFeeWei)} gwei
+      Speeding up raises the highest Jurisdiction fee from {fee(quote.currentMaxFeeWei)} to {fee(quote.suggestedMaxFeeWei)} gwei
       and the tip in it from {fee(quote.currentPriorityFeeWei)} to {fee(quote.suggestedPriorityFeeWei)} gwei. It replaces
       this transaction and never sends the money twice.
     </p>

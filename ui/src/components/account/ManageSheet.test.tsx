@@ -95,7 +95,7 @@ test('savings say what an early close costs and what a dispute does to them', as
   expect(render('open', true)).toContain('The dispute pays them with the interest earned until it started.');
   expect(render('open', true)).not.toContain('lending-early-close');
   // The finished dispute has closed the Account.
-  expect(render('disputed', true, 60_000, [])).toContain('What the bank could pay is in your reserve.');
+  expect(render('disputed', true, 60_000, [])).toContain('What the hub could pay is in your reserve.');
 });
 
 test('a notice of new fees names the asset of its own network, ends on its day and remembers the answer', async () => {

@@ -47,11 +47,11 @@ export function LendingRiskConsent({ entityId, signerId, hubId, tokenId, deposit
     }
   };
   return <div className="card" data-testid="lending-risk-consent">
-    <p>Now this bank may owe you up to {money(currentLimit)} without collateral.</p>
-    <p>With this deposit and its interest it would be {money(requiredLimit)}. The limit covers everything the bank owes you in this account. If the bank fails, only collateral brings the money back.</p>
+    <p>Now this hub may owe you up to {money(currentLimit)} without collateral.</p>
+    <p>With this deposit and its interest it would be {money(requiredLimit)}. The limit covers everything the hub owes you in this account. If the hub fails, only collateral brings the money back.</p>
     <OutsideUsdLimit entityId={entityId} hubId={hubId} tokenId={tokenId} />
     <button type="button" className="btn ghost" disabled={disabled || busy || !commandReady || !tokenMetadataVerified} onClick={() => void authorize()} data-testid="lending-risk-authorize">
-      {busy ? 'Sending…' : `Let the bank owe you up to ${money(requiredLimit)}`}
+      {busy ? 'Sending…' : `Let the hub owe you up to ${money(requiredLimit)}`}
     </button>
     {error && <div role="alert"><ErrorText message={error} /></div>}
   </div>;

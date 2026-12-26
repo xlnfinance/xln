@@ -57,7 +57,8 @@
     "clauseLab": "Лаборатория условий",
     "connectDevices": "Подключить устройства",
     "viewGovernance": "Управление",
-    "copilot": "AI Copilot"
+    "copilot": "AI Copilot",
+    "graph3d": "Граф 3D"
   },
   "gate": {
     "titleOpen": "Открыть кошелёк",
@@ -252,7 +253,7 @@
     "receivingAddress": "Адрес получения",
     "toAddress": "На адрес",
     "network": "Сеть",
-    "networkFee": "Комиссия сети",
+    "networkFee": "Комиссия юрисдикции",
     "gasLimitEstimated": "Лимит газа, оценка",
     "speed": "Скорость",
     "transaction": "Транзакция",
@@ -264,7 +265,7 @@
   },
   "batch": {
     "title": "J-batch",
-    "nothingWaits": "Очередь пуста.",
+    "nothingWaits": "Нечего подписывать",
     "addAnother": "Добавить ещё операцию",
     "earlierOperations": "Предыдущие операции",
     "confirmed": "Подтверждено",
@@ -276,7 +277,8 @@
     "paymentStaysSaved": "Платёж сохранён. Продолжите его, когда деньги поступят на Account.",
     "deadlineStepNote": "Шаг с дедлайном, например ответ в споре, уйдёт сам. Остальное ждёт вашей подписи.",
     "autoPriceRaiseNote": "Шаг с дедлайном может сам повысить цену газа, чтобы успеть вовремя.",
-    "waitingCount": "Ожидают: {{count}}"
+    "waitingCount": "Ожидают: {{count}}",
+    "whatYouCanDo": "Что можно сделать"
   },
   "lending": {
     "title": "Кредитование",
@@ -289,10 +291,10 @@
     "savedHere": "На вкладе",
     "lentOut": "Выдано в займы",
     "noPoolYet": "Этот хаб ещё не опубликовал пул.",
-    "readingOffer": "Читаем предложение банка…",
+    "readingOffer": "Читаем предложение хаба…",
     "readingPool": "Читаем пул…",
-    "bankAdmin": "Управление банком",
-    "publishRates": "Опубликовать ставки банка",
+    "bankAdmin": "Управление хабом",
+    "publishRates": "Опубликовать ставки хаба",
     "stopOffer": "Остановить предложение",
     "approveBorrower": "Одобрить заёмщика",
     "borrowerRequests": "Заявки от заёмщиков",
@@ -300,7 +302,7 @@
     "loanId": "ID займа",
     "fullBalance": "Весь баланс",
     "savedWithHub": "Размещено {{amount}} у {{hub}}.",
-    "bankNotTakingSavings": "Этот банк не принимает вклады в {{symbol}} на этот срок."
+    "bankNotTakingSavings": "Этот хаб не принимает сбережения в {{symbol}} на этот срок."
   },
   "assets": {
     "title": "Активы",
@@ -308,14 +310,14 @@
     "reserve": "Резерв",
     "yourOwnAddress": "Ваш собственный адрес",
     "xlnContract": "Контракт xln",
-    "forNetworkFees": "Для комиссий сети",
+    "forNetworkFees": "На комиссии юрисдикции",
     "debts": "Долги",
     "testMoney": "Тестовые деньги",
     "token": "Токен",
     "receiveThrough": "Получить через",
     "address": "Адрес",
     "readingAddress": "Читаем ваш адрес…",
-    "waitingForNetwork": "Ожидаем сеть этого кошелька.",
+    "waitingForNetwork": "Ожидание юрисдикции этого кошелька.",
     "testMoneyLocations": "Тестовые деньги во внешнем ончейне или резерве"
   },
   "manage": {

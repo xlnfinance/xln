@@ -35,7 +35,7 @@ export function TermChangeNotice({
       const old = next.previous;
       const changes = [
         ['the fixed fee for collateral', money(old.baseFee), money(next.baseFee)],
-        ['the network fee for collateral', money(old.gasFee), money(next.gasFee)],
+        ['the Jurisdiction fee for collateral', money(old.gasFee), money(next.gasFee)],
         [`the fee on the amount of collateral in ${symbol}`, `${Number(old.liquidityFeeBps) / 100}%`, `${Number(next.liquidityFeeBps) / 100}%`],
         ['the notice before new terms', formatDuration(old.noticePeriodSeconds), formatDuration(next.noticePeriodSeconds)],
       ].filter(([, from, to]) => from !== to);

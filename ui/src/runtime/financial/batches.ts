@@ -17,7 +17,7 @@ const TOUCHES = new Set([
 /** Steps that have no money row of their own. */
 const STEPS: Record<string, string> = {
 	SecretRevealed: 'Locked payment claimed with its secret',
-	HashLadderRevealRegistered: 'Filled part of a swap across networks recorded',
+	HashLadderRevealRegistered: 'Filled part of a swap across Jurisdictions recorded',
 };
 /** Said only when no row names the money, for example because its command stands in earlier records. */
 const BARE: Record<string, string> = { AccountSettled: 'Money moved between an Account and a Reserve', ReserveUpdated: 'Your Reserve changed' };

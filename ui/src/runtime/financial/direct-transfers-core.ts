@@ -29,7 +29,7 @@ export type DirectTransfer = {
 
 const KEY = 'xln-ui-signed-transfers';
 const OUTCOME = {
-	sent: { tone: 'inflight', state: 'confirming', detail: 'Waiting for the network to confirm. Do not send it again: this device keeps trying, and the transfer stays in Activity.' },
+	sent: { tone: 'inflight', state: 'confirming', detail: 'Waiting for the Jurisdiction to confirm. Do not send it again: this device keeps trying, and the transfer stays in Activity.' },
 	confirmed: { tone: 'settled', state: 'done', detail: '' },
 	failed: { tone: 'failed', state: 'failed', detail: 'The network refused it. The money is still at your address; only the gas is spent.' },
 	lost: { tone: 'failed', state: 'failed', detail: 'The network never took it. The money is still at your address.' },

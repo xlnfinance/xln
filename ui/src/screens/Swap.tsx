@@ -1067,7 +1067,7 @@ export function Swap() {
                 >
                   Collateral from {receivingHubLabel} costs{' '}
                   {amountInputText(receivingFeePolicy.baseFee, wantMeta.decimals)} {wantMeta.symbol} +{' '}
-                  {amountInputText(receivingFeePolicy.gasFee, wantMeta.decimals)} {wantMeta.symbol} for the network +{' '}
+                  {amountInputText(receivingFeePolicy.gasFee, wantMeta.decimals)} {wantMeta.symbol} for the Jurisdiction +{' '}
                   {Number(receivingFeePolicy.liquidityFeeBps) / 100}% of the amount.
                 </p>
               ) : (

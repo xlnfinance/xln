@@ -71,7 +71,7 @@ function GasRow() {
       <VisualValue
         plain name={gas.symbol} picture={<CoinMark symbol={gas.symbol} size={LOGO} />}
         value={formatUsd(getAssetValueUsd(external.native, gas))} under={`${formatAmount(external.native, gas.decimals, 4)} ${gas.symbol}`} position={coinPosition(gas, external.native)}
-        remember="onchain:gas" notes={['For network fees, in your own address.']}
+        remember="onchain:gas" notes={['For Jurisdiction fees, in your own address.']}
       />
     </div>
   );

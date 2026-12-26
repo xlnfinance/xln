@@ -37,9 +37,9 @@ export const ownMoney = (derived: Pick<DerivedDelta, 'outCapacity' | 'outOwnCred
 export function previewSavingsRisk(hub: { doc: { lendingRisk: LendingRisk }; isLeft: boolean }, tokenId: number, amount: string, rate: string, decimals: TokenDecimals, own: bigint) {
   const quote = previewLendingTerms(amount, rate, decimals);
   if (!quote || !quote.ok) return quote;
-  if (quote.principal > own) return { ok: false as const, error: `You can save only your own money: ${formatLimit(own, decimals)} in this account. Credit from the bank does not count.` };
+  if (quote.principal > own) return { ok: false as const, error: `You can save only your own money: ${formatLimit(own, decimals)} in this account. Credit from the hub does not count.` };
   const risk = hub.doc.lendingRisk.get(tokenId);
-  if (!risk) return { ok: false as const, error: 'Bank risk projection is unavailable' };
+  if (!risk) return { ok: false as const, error: 'Hub risk projection is unavailable' };
   const currentLimit = hub.isLeft ? risk.rightLimit : risk.leftLimit;
   const capacity = hub.isLeft ? risk.rightCouponCapacity : risk.leftCouponCapacity;
   const shortfall = quote.coupon > 0n && quote.coupon > capacity ? quote.coupon - capacity : 0n;

@@ -328,7 +328,7 @@ export function Ownership() {
 							<div className="kv">
 								<span className="k">Shares moved to the reserve</span>
 								<span className="v" style={{ fontWeight: 400 }}>
-									{release.pendingNonce !== null ? 'waiting for the network' : release.confirmedNonce > 0n ? 'yes' : 'not yet'}
+									{release.pendingNonce !== null ? 'waiting for the Jurisdiction' : release.confirmedNonce > 0n ? 'yes' : 'not yet'}
 								</span>
 							</div>
 							<button

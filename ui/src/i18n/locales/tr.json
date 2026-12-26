@@ -57,7 +57,8 @@
     "clauseLab": "Madde laboratuvarı",
     "connectDevices": "Cihaz bağla",
     "viewGovernance": "Yönetişimi görüntüle",
-    "copilot": "AI Copilot"
+    "copilot": "AI Copilot",
+    "graph3d": "Grafik 3D"
   },
   "gate": {
     "titleOpen": "Cüzdanını aç",
@@ -252,7 +253,7 @@
     "receivingAddress": "Alım adresi",
     "toAddress": "Hedef adres",
     "network": "Ağ",
-    "networkFee": "Ağ ücreti",
+    "networkFee": "Yargı bölgesi ücreti",
     "gasLimitEstimated": "Tahmini gas limiti",
     "speed": "Hız",
     "transaction": "İşlem",
@@ -264,7 +265,7 @@
   },
   "batch": {
     "title": "J-batch",
-    "nothingWaits": "Bekleyen işlem yok.",
+    "nothingWaits": "İmzalanacak bir şey yok",
     "addAnother": "Başka işlem ekle",
     "earlierOperations": "Önceki işlemler",
     "confirmed": "Onaylandı",
@@ -276,7 +277,8 @@
     "paymentStaysSaved": "Ödemeniz kayıtlı kalır. Para Account’a ulaşınca devam edin.",
     "deadlineStepNote": "Süreli bir adım (ör. anlaşmazlık yanıtı) kendiliğinden gider. Kalanlar imzanızı bekler.",
     "autoPriceRaiseNote": "Süreli adım zamanında yetişmek için kendi fiyatını artırabilir.",
-    "waitingCount": "{{count}} bekliyor"
+    "waitingCount": "{{count}} bekliyor",
+    "whatYouCanDo": "Yapabilecekleriniz"
   },
   "lending": {
     "title": "Borç verme",
@@ -289,10 +291,10 @@
     "savedHere": "Burada biriken",
     "lentOut": "Verilen borç",
     "noPoolYet": "Bu hub henüz bir havuz yayımlamadı.",
-    "readingOffer": "Banka teklifi okunuyor…",
+    "readingOffer": "Hub teklifi okunuyor…",
     "readingPool": "Havuz okunuyor…",
-    "bankAdmin": "Banka yönetimi",
-    "publishRates": "Banka oranlarını yayımla",
+    "bankAdmin": "Hub yönetimi",
+    "publishRates": "Hub oranlarını yayımla",
     "stopOffer": "Bu teklifi durdur",
     "approveBorrower": "Bu borçluyu onayla",
     "borrowerRequests": "Borçlu talepleri",
@@ -300,7 +302,7 @@
     "loanId": "Kredi ID",
     "fullBalance": "Tüm bakiye",
     "savedWithHub": "{{hub}} ile {{amount}} biriktirildi.",
-    "bankNotTakingSavings": "Bu banka bu vade için {{symbol}} mevduatı kabul etmiyor."
+    "bankNotTakingSavings": "Bu hub bu vade için {{symbol}} mevduatı kabul etmiyor."
   },
   "assets": {
     "title": "Varlıklar",
@@ -308,14 +310,14 @@
     "reserve": "Rezerv",
     "yourOwnAddress": "Kendi adresiniz",
     "xlnContract": "xln sözleşmesi",
-    "forNetworkFees": "Ağ ücretleri için",
+    "forNetworkFees": "Yargı bölgesi ücretleri için",
     "debts": "Borçlar",
     "testMoney": "Test parası",
     "token": "Token",
     "receiveThrough": "Alım kanalı",
     "address": "Adres",
     "readingAddress": "Kendi adresiniz okunuyor…",
-    "waitingForNetwork": "Bu cüzdanın ağı bekleniyor.",
+    "waitingForNetwork": "Bu cüzdanın yargı bölgesi bekleniyor.",
     "testMoneyLocations": "Dış zincir üstü veya Rezerv’de test parası"
   },
   "manage": {

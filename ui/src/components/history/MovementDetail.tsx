@@ -14,7 +14,7 @@ const feeLine = ({ fee, kind, direction, events }: Movement): string | null => {
 	if (kind === 'payment' && direction === 'in') return null;
 	// Only a command of the person makes a transaction of the person; a direct transfer has no record in the Runtime at
 	// all. Whatever the chain reported on its own was paid for by somebody else.
-	if (kind === 'onchain') return events.every(event => event.source === 'runtime_input') ? 'Network fee, paid from your own address' : null;
+	if (kind === 'onchain') return events.every(event => event.source === 'runtime_input') ? 'Jurisdiction fee, paid from your own address' : null;
 	return kind === 'payment' || kind === 'swap' ? 'Not recorded' : null;
 };
 

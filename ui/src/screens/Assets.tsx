@@ -150,7 +150,7 @@ export function Assets() {
                     </span>
                   </div>
                   <div className="kv">
-                    <span className="k">For network fees</span>
+                    <span className="k">For Jurisdiction fees</span>
                     <span className="v num">
                       {external.native === null ? '—' : `${formatMoney(external.native, gasAsset.decimals, 4)} ${gasAsset.symbol}`}
                       {external.native === 0n && offersTestMoney(chainId) ? (
@@ -320,7 +320,7 @@ export function Assets() {
                 </p>
                 <div className="stack">
                   {!wallet.jurisdiction && (
-                    <p id="faucet-network-pending" className="note" role="status">Waiting for the network of this wallet.</p>
+                    <p id="faucet-network-pending" className="note" role="status">Waiting for the Jurisdiction of this wallet.</p>
                   )}
                   <button
                     type="button"
@@ -340,7 +340,7 @@ export function Assets() {
                     onClick={() => void faucet('gas')}
                     data-testid="faucet-gas"
                   >
-                    {busy === 'faucet-gas' ? 'Asking…' : `Get ${gasAsset.symbol} for network fees`}
+                    {busy === 'faucet-gas' ? 'Asking…' : `Get ${gasAsset.symbol} for Jurisdiction fees`}
                   </button>
                   <button
                     type="button"
@@ -430,7 +430,7 @@ export function DebtRows({
       {group.direction === 'in' && open.length > 0 ? (
         <p className="note" style={{ marginTop: 8 }}>
           This takes what they hold in their reserve now. Their oldest debts are paid first, and you pay the
-          network fee.
+          Jurisdiction fee.
         </p>
       ) : null}
     </div>

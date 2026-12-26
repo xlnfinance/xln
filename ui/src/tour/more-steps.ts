@@ -108,7 +108,7 @@ export const MORE_STEPS: TourStep[] = [
   },
   {
     id: 'sign-moves', chapter: 'More to learn', title: 'Sign your moves',
-    guide: ctx => { const gas = needGas(ctx); const waiting = 'Waiting for the network to confirm'; return gas ? { ...gas, waiting } : signOnBatch(ctx, waiting); },
+    guide: ctx => { const gas = needGas(ctx); const waiting = 'Waiting for the Jurisdiction to confirm'; return gas ? { ...gas, waiting } : signOnBatch(ctx, waiting); },
     more: () => 'All operations that wait there go to the network together, for one signature and one fee.',
     measure: draftOperations,
     done: ctx => ctx.before > 0n && draftOperations(ctx.wallet) === 0n,

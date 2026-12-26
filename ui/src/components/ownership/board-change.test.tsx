@@ -51,7 +51,7 @@ test('the signer that pays the fee reads that it has no gas and that the step go
 	const { GasNote } = await import('./GasNote');
 	const note = (balance: bigint | null) =>
 		renderToStaticMarkup(<MemoryRouter><GasNote signerId={SEAT} balance={balance} chainId={1} /></MemoryRouter>);
-	expect(note(0n)).toContain('has no ETH for the network fee');
+	expect(note(0n)).toContain('has no ETH for the Jurisdiction fee');
 	expect(note(0n)).toContain('sent by itself within a minute');
 	expect(note(1n)).toBe('');
 	expect(note(null)).toBe('');

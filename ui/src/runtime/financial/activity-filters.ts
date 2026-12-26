@@ -10,7 +10,7 @@ export const KINDS: readonly Kind[] = [
   { id: 'received', label: 'Payments received', types: ['payment', 'htlc'], direction: 'in' },
   { id: 'sent', label: 'Payments sent', types: ['payment', 'htlc'], direction: 'out' },
   { id: 'swaps', label: 'Swaps', types: ['swap'] },
-  { id: 'cross-swaps', label: 'Swaps across networks', types: ['cross_swap'] },
+  { id: 'cross-swaps', label: 'Swaps across Jurisdictions', types: ['cross_swap'] },
   { id: 'lending', label: 'Savings and loans', types: ['lending'] },
   { id: 'onchain', label: 'External on-chain', types: ['settlement', 'j_event', 'j_batch'] },
   // The orders with every trade, read from the books of the swaps and not from the movements.

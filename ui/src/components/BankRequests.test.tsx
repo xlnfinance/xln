@@ -81,7 +81,7 @@ test('a request that the bank keeps has one answer in the window and on the page
   const state = (requests: LendingRequest[]) =>
     ({ requestId: sent.id, requestStatus: 'not-funded', requests }) as unknown as LendingState;
   const open = loanRequestText(state([loan]), sent, true, words);
-  expect(open).toBe('You asked H1 for a loan of 2 USDC for 1 day. A person at the bank decides. Until then nothing changes and you owe nothing.');
+  expect(open).toBe('You asked H1 for a loan of 2 USDC for 1 day. A person at the hub decides. Until then nothing changes and you owe nothing.');
   const refused = loanRequestText(state([{ ...loan, status: 'refused', reason: 'Save with us first.' }]), sent, true, words);
   expect(refused).toContain('H1 refused a loan of 2 USDC for 1 day. Reason: Save with us first.');
   // An older request of the same person says nothing about this one.

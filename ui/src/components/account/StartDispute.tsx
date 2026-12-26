@@ -41,8 +41,8 @@ function AccountRow({ account, wallet, gas, now, onOpen, onCover }: {
   // The button stays in every case: its panel shows the whole way, and a person sees that the way exists.
   const hurdle: ReactNode = running !== null ? null
     : !safety.canDisputeAlone ? `${account.label} has not signed the proof that a dispute needs yet. Wait for its answer.`
-    : !commandReady ? (syncing ? 'You can start once this wallet has checked the network history.' : 'You can start once this wallet accepts commands again.')
-    : missing !== null ? <>The network fee needs about {formatFee(missing, coin)} more in your address. <Link to="/assets">Get {coin.symbol}</Link></>
+    : !commandReady ? (syncing ? 'You can start once this wallet has checked the Jurisdiction history.' : 'You can start once this wallet accepts commands again.')
+    : missing !== null ? <>The Jurisdiction fee needs about {formatFee(missing, coin)} more in your address. <Link to="/assets">Get {coin.symbol}</Link></>
     : null;
   const figures = [
     { label: 'unsecured', term: 'unsecured' as const, usd: safety.riskUsd, tone: 'st-risk' },

@@ -107,7 +107,7 @@ export function BankLendingPolicy({ wallet }: { wallet: WalletView }) {
   };
 
   return <details className="disclosure" data-testid="bank-lending-policy">
-    <summary>Bank administration</summary>
+    <summary>Hub administration</summary>
     <p className="note">Publish your rates for savings and loans, then approve borrowers one by one. An approval does not raise the credit limit of the account. Stopping it does not cancel loans that exist.</p>
     <div className="field"><span className="field-label">Account</span>
       <Picker label="Account" testId="bank-borrower" choices={accountChoices(wallet.accounts)} value={borrowerId || null} placeholder="Choose an account"
@@ -127,7 +127,7 @@ export function BankLendingPolicy({ wallet }: { wallet: WalletView }) {
     </>}
     <label className="field"><span className="field-label">New offers and renewals valid for · hours</span><input className="input" value={validHours} onChange={event => setValidHours(event.target.value)} data-testid="bank-valid-hours" /></label>
     <div className="field-row">
-      <button type="button" className="btn" disabled={!canSubmit || busy || !commandReady} onClick={() => void submit('terms')} data-testid="bank-publish-rates">Publish bank rates</button>
+      <button type="button" className="btn" disabled={!canSubmit || busy || !commandReady} onClick={() => void submit('terms')} data-testid="bank-publish-rates">Publish hub rates</button>
       <button type="button" className="btn" disabled={!canSubmit || busy || !commandReady} onClick={() => void submit('withdraw')} data-testid="bank-not-lending">Stop this offer</button>
     </div>
     <p className="note">Stopping means no new savings and loans in this currency and term. Those that exist keep their signed terms.</p>
@@ -135,7 +135,7 @@ export function BankLendingPolicy({ wallet }: { wallet: WalletView }) {
     {terms && <p className="note" data-testid="bank-committed-rates">Signed rates: savings {percentOf(terms.savingsInterestBps)} {termId === 'demand' ? 'per year.' : `· loans ${percentOf(terms.loanInterestBps)} per term. Late interest ends ${terms.loanLateMs / 3_600_000} hours after the due date.`} {terms.expiresAt <= Date.now() ? 'Not offered now.' : `Valid until ${new Date(terms.expiresAt).toLocaleString()}`}</p>}
     {termId !== 'demand' && <>
     <label className="field"><span className="field-label">The most this borrower may borrow · {tokenMetadataVerified ? meta.symbol : `Token #${tokenId}`}</span><input className="input" value={principal} disabled={busy || !tokenMetadataVerified} onChange={event => setPrincipal(event.target.value)} data-testid="bank-facility-principal" /></label>
-    {!tokenMetadataVerified && <p className="note" role="alert">The network has not confirmed this currency yet. Try again in a moment.</p>}
+    {!tokenMetadataVerified && <p className="note" role="alert">The Jurisdiction has not confirmed this currency yet. Try again in a moment.</p>}
     <div className="field-row">
       <button type="button" className="btn primary" disabled={!canSubmit || busy || !principal.trim() || !commandReady || !tokenMetadataVerified} onClick={() => void submit('approve')} data-testid="bank-approve">Approve this borrower</button>
       <button type="button" className="btn" disabled={!canSubmit || busy || !commandReady} onClick={() => void submit('revoke')} data-testid="bank-revoke">Stop new loans to them</button>

@@ -113,7 +113,7 @@ export function CreditLimitForm({
             <span className="muted">%</span>
           </span>
         </label>
-        <p className="note">The network fee is included. Zero turns it off.</p>
+        <p className="note">The Jurisdiction fee is included. Zero turns it off.</p>
         {next !== null && next.maxRebalanceFeeBps > 0 && automatic.length > 0 && (
           <p className="note" data-testid="credit-auto-start">{automaticCollateralStarts(automatic, next.maxRebalanceFeeBps)}</p>
         )}
