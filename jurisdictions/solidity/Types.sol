@@ -34,7 +34,7 @@ uint256 constant JS_SAFE_NONCE_MAX = 9007199254740991;
 // leaves 2^13 epochs under the JavaScript-safe bound.
 uint256 constant ACCOUNT_NONCE_EPOCH_BITS = 40;
 uint256 constant MAX_DISPUTE_PROOF_BODY_BYTES = 176 * 1024;
-uint256 constant MAX_DISPUTE_STARTER_ARGUMENT_BYTES = 64 * 1024;
+uint256 constant MAX_DISPUTE_STARTER_ARGUMENT_BYTES = 32 * 1024;
 uint256 constant MAX_DISPUTE_PROOF_TOKENS = 128;
 uint256 constant MAX_DISPUTE_TRANSFORMERS = 32;
 uint256 constant MAX_DISPUTE_SECONDS = 365 days;

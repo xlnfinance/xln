@@ -129,7 +129,7 @@ abstract contract DisputeGasFixture is XlnFixture {
     (ProofBody memory pb, bytes memory args) = _body(tokens, payments, swaps, pulls, wide);
     bytes memory starter = args;
     if (maximalStarter) {
-      starter = new bytes(64 * 1024);
+      starter = new bytes(32 * 1024);
       for (uint256 offset; offset < starter.length; offset += 32) {
         assembly ("memory-safe") { mstore(add(add(starter, 32), offset), not(0)) }
       }

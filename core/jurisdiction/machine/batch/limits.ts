@@ -21,7 +21,7 @@ export const J_BATCH_CONTRACT_LIMITS = {
   maxHashLadderRegistrations: 32,
   maxEncodedBatchBytes: 256 * 1024,
   maxDisputeProofBodyBytes: 176 * 1024,
-  maxDisputeStarterArgumentsBytes: 64 * 1024,
+  maxDisputeStarterArgumentsBytes: 32 * 1024,
   maxDisputeProofTokens: 128,
   maxDisputeTransformers: 32,
 } as const;

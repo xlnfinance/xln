@@ -2161,7 +2161,7 @@ describe('Depository', () => {
       const tx = await signDepositoryBatch(depository, left.entityId, left.privateKey, batch);
       return depository.connect(left.signer).processBatch(tx.entityId, tx.encodedBatch, tx.hankoData, tx.nonce);
     };
-    const oversized = ethers.hexlify(new Uint8Array(64 * 1024 + 1));
+    const oversized = ethers.hexlify(new Uint8Array(32 * 1024 + 1));
     const active = await depository._accounts(acctKey);
     for (const side of ['starterArguments', 'otherArguments']) {
       await expect(submit({ ...finalization, [side]: oversized })).to.be.revertedWithCustomError(depository, 'E10');

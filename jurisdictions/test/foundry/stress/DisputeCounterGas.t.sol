@@ -29,7 +29,7 @@ contract DisputeCounterGasTest is DisputeGasFixture {
         bytes32 newerHash = keccak256(abi.encode(newer));
         bytes memory starter = args;
         if (maximalStarter) {
-            starter = new bytes(64 * 1024);
+            starter = new bytes(32 * 1024);
             for (uint256 offset; offset < starter.length; offset += 32) {
                 assembly ("memory-safe") { mstore(add(add(starter, 32), offset), not(0)) }
             }
