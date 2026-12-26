@@ -20,6 +20,7 @@ const level = {
   total: 2n * 10n ** 18n,
   orders: 1,
   ownerIds: [],
+  sourceHubEntityIds: [],
   own: false,
 };
 const usdc = { decimals: asTokenDecimals(6), symbol: 'USDC' };
