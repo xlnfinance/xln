@@ -78,6 +78,28 @@ const createRpcPreparedTransactionMethods = (
   },
 });
 
+/**
+ * Overlap read-only chainId assertion with contract code/deployment checks
+ * when attaching to an existing replica stack (saves a full RPC RTT per J).
+ */
+const connectRpcContractStack = async (
+  config: JAdapterConfig,
+  provider: ethers.JsonRpcProvider,
+  signer: Signer,
+  chainIo: ReturnType<typeof createRpcChainIo>,
+): Promise<{ rpcChainId: number; stack: Awaited<ReturnType<typeof createRpcContractStack>> }> => {
+  if (config.fromReplica) {
+    const [rpcChainId, stack] = await Promise.all([
+      readAndAssertRpcChainId(provider, config.chainId),
+      createRpcContractStack(config, provider, signer, chainIo),
+    ]);
+    return { rpcChainId, stack };
+  }
+  const rpcChainId = await readAndAssertRpcChainId(provider, config.chainId);
+  const stack = await createRpcContractStack(config, provider, signer, chainIo);
+  return { rpcChainId, stack };
+};
+
 export async function createRpcAdapter(
   config: JAdapterConfig,
   provider: ethers.JsonRpcProvider,
@@ -91,19 +113,7 @@ export async function createRpcAdapter(
   };
   trace('provider.eth_chainId:start');
   const chainIo = createRpcChainIo(config, provider, signer);
-  // Overlap read-only chainId assertion with contract code/deployment checks
-  // when attaching to an existing replica stack (saves a full RPC RTT per J).
-  let rpcChainId: number;
-  let stack: Awaited<ReturnType<typeof createRpcContractStack>>;
-  if (config.fromReplica) {
-    [rpcChainId, stack] = await Promise.all([
-      readAndAssertRpcChainId(provider, config.chainId),
-      createRpcContractStack(config, provider, signer, chainIo),
-    ]);
-  } else {
-    rpcChainId = await readAndAssertRpcChainId(provider, config.chainId);
-    stack = await createRpcContractStack(config, provider, signer, chainIo);
-  }
+  const { rpcChainId, stack } = await connectRpcContractStack(config, provider, signer, chainIo);
   trace('provider.eth_chainId:done', { rpcChainId, configChainId: Number(config.chainId) });
   const sequencer = createRpcTransactionSequencer({
     provider,
