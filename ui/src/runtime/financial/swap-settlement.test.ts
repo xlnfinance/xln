@@ -137,4 +137,19 @@ test('live crossing order against mixed own and external level returns unknown d
     buttonAction: 'swap',
     restingNote: null,
   });
+
+  expect(
+    describeSameJurisdictionSettlement({
+      bookStatus: 'live',
+      sellsBase: false,
+      priceTicks: 2_600_0000n,
+      bestOpposite: { priceTicks: 2_500_0000n, own: false, ownerIds: [MAKER] },
+      ownEntityId: '',
+    }),
+  ).toEqual({
+    kind: 'unknown',
+    settlementLabel: 'Signed by you and the hub',
+    buttonAction: 'swap',
+    restingNote: null,
+  });
 });

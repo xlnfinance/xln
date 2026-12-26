@@ -79,6 +79,38 @@ export function placeFree(target: Box, taken: Box[], bubble: Size, view: Box, no
   return best;
 }
 
+/**
+ * On desktop, anchors the tutorial bubble at the bottom-right corner whenever it does not collide with
+ * the target or protected regions (left menu, toasts). If blocked, moves to the nearest clear spot
+ * avoiding all protected boxes, falling back to `placeBubble` constrained away from `taken`.
+ */
+export function placeDesktopBubble(target: Box, protectedBoxes: Box[], allTaken: Box[], bubble: Size, view: Box, now: { left: number; top: number } | null): Placed {
+  const maxHeight = view.height - 2 * EDGE;
+  const height = Math.min(bubble.height, maxHeight);
+  const sized = { width: bubble.width, height };
+  const fits = (left: number, top: number, boxes: Box[], gap: number): boolean => {
+    const box = { left, top, ...sized };
+    return (
+      left >= view.left + EDGE &&
+      top >= view.top + EDGE &&
+      left + sized.width <= view.left + view.width - EDGE &&
+      top + sized.height <= view.top + view.height - EDGE &&
+      apart(box, target, GAP) &&
+      boxes.every(other => apart(box, other, gap))
+    );
+  };
+  const cornerLeft = within(view.left + view.width - sized.width - 24, view.left + EDGE, view.left + view.width - sized.width - EDGE);
+  const cornerTop = within(view.top + view.height - sized.height - 24, view.top + EDGE, view.top + view.height - sized.height - EDGE);
+  if (fits(cornerLeft, cornerTop, protectedBoxes, EDGE)) {
+    return { left: cornerLeft, top: cornerTop, maxHeight };
+  }
+  const free = placeFree(target, allTaken, sized, view, now);
+  if (free) return free;
+  const freeFromProtected = placeFree(target, protectedBoxes, sized, view, now);
+  if (freeFromProtected) return freeFromProtected;
+  return placeBubble(target, bubble, view);
+}
+
 /** Over the menu, at the height of the control, where a form and what belongs to it fill the page. Null where the menu is too narrow. */
 export function placeOverMenu(target: Box, page: Box, bubble: Size, view: Box): Placed | null {
   const width = Math.min(bubble.width, page.left - GAP - view.left - EDGE);

@@ -22,7 +22,10 @@ export function backupStateOf(vaultId: string | null, height: number): BackupSta
   // The time of confirmation says nothing about which changes the snapshot contains.
   const current = height <= backup.height;
   const source = backup.source === 'file' ? 'File' : 'Watchtower';
-  return { label: `Backed up ${timeAgo(backup.at)} · ${source}`, state: current ? 'current' : 'behind' };
+  return {
+    label: `${current ? 'Backed up' : 'Last backup'} ${timeAgo(backup.at)} · ${source}`,
+    state: current ? 'current' : 'behind',
+  };
 }
 
 /** Towers that keep another copy than this device has. The answer follows the newest comparison. */

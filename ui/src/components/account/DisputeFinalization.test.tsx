@@ -22,7 +22,9 @@ test('a history pause keeps the recorded deadline, disables finalization and pre
 
 test('a ready wallet explains gas and offers finalization only after the challenge window', () => {
   const ready = render(null);
-  expect(ready).toContain('with money for the network fee, so that it can end the dispute by itself');
+  expect(ready).toContain('You can close the wallet now.');
+  expect(ready).toContain('with money for the network fee');
+  expect(ready).toContain('watchtower');
   expect(ready).not.toContain('paused');
   expect(ready).toContain('>End the dispute</button>');
   expect(ready).not.toContain('disabled=');

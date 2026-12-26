@@ -14,6 +14,7 @@ type Props = {
   /** On a shared board its leader pays for batches, on a local test network a test key. A direct transfer and a copied swap proof have no other payer. */
   paidBy: 'batch' | 'signer';
   why?: string;
+  compact?: boolean;
   onLeave?: () => void;
 };
 
@@ -27,7 +28,7 @@ export const missingGas = ({ native, needed, sponsored }: Pick<JGasCheck, 'nativ
   (paidBy === 'batch' && sponsored) || native === null || needed === null || native >= needed ? null : needed - native;
 
 /** The coin is compared with the cost before a person signs, and what holds signed work back is named. It never blocks a signature. */
-export function GasNoticeView({ read, entityId, chainId, network, paidBy, why, onLeave }: Props & {
+export function GasNoticeView({ read, entityId, chainId, network, paidBy, why, compact, onLeave }: Props & {
   read: Pick<ReadState<JGasCheck>, 'data' | 'error'>;
 }) {
   const { data, error } = read;
@@ -43,11 +44,15 @@ export function GasNoticeView({ read, entityId, chainId, network, paidBy, why, o
   return (
     <>
       {short ? (
-        <p className="note issue" role="alert" data-testid="gas-warning">
-          {native === 0n
-            ? `You have no ${gas.symbol} on ${place}. Every transaction there costs a network fee in ${gas.symbol}, so yours will wait until you add about ${formatFee(missing, gas)}.`
-            : `You have ${formatAmount(native ?? 0n, gas.decimals, 6)} ${gas.symbol} on ${place}. The network fee can take up to ${formatFee(needed ?? 0n, gas)}, so add at least ${formatFee(missing, gas)}.`}{' '}
-          {why ? `${why} ` : null}
+        <p className={compact ? 'note' : 'note issue'} role="alert" data-testid="gas-warning">
+          {compact
+            ? (native === 0n
+              ? `No ${gas.symbol} for ${place} fees. Needed only if the hub stops answering.`
+              : `Low ${gas.symbol} for ${place} fees (need ~${formatFee(missing, gas)} more if the hub stops answering).`)
+            : native === 0n
+              ? `You have no ${gas.symbol} on ${place}. Every transaction there costs a network fee in ${gas.symbol}, so yours will wait until you add about ${formatFee(missing, gas)}.`
+              : `You have ${formatAmount(native ?? 0n, gas.decimals, 6)} ${gas.symbol} on ${place}. The network fee can take up to ${formatFee(needed ?? 0n, gas)}, so add at least ${formatFee(missing, gas)}.`}{' '}
+          {!compact && why ? `${why} ` : null}
           <Link
             to="/assets"
             onClick={() => {
@@ -55,7 +60,7 @@ export function GasNoticeView({ read, entityId, chainId, network, paidBy, why, o
               onLeave?.();
             }}
           >
-            Open Assets to add {gas.symbol}
+            {compact ? `Add ${gas.symbol}` : `Open Assets to add ${gas.symbol}`}
           </Link>
         </p>
       ) : null}
@@ -104,6 +109,7 @@ export function CrossSwapGas({ wallet, entityIds }: { wallet: WalletView; entity
             chainId={Number(jurisdiction?.chainId ?? 0)}
             network={jurisdiction?.name ?? ''}
             paidBy="signer"
+            compact
             why="You need it to settle the swap there yourself if the hub stops answering."
           />
         );

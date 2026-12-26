@@ -1,4 +1,5 @@
 import type { RuntimeReplica, XLNModule } from '@xln/core/node/api/public/runtime-module';
+import { formatClockFaultSentence } from './commands';
 
 type CatchupApi = Pick<
   XLNModule,
@@ -161,6 +162,9 @@ export const networkFault = (
 /** Pending finality or a durable cursor can block completion too, so a stall names no single cause. */
 export const chainSyncText = (view: ChainSyncView): string => {
   if (view.state === 'stopped') {
+    const clockFault = formatClockFaultSentence(view.error);
+    if (clockFault) return clockFault;
+    if (/^(This wallet |The clock |This browser )/.test(view.error)) return view.error;
     return `Chain sync stopped, so payments on a network that is not open yet stay paused. Reopen the wallet to retry. (${view.error})`;
   }
   if (view.state === 'history-conflict') {

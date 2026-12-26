@@ -7,7 +7,44 @@ import {
 import { isRuntimeCommandJournalUnlocked } from '@xln/frontend/lib/stores/commands/runtimeCommandJournalKeyring';
 import { waitForObservedRemoteCommand } from '@xln/frontend/lib/stores/commands/remote-command-observation';
 import { getAdapter, getEmbeddedEnv, requireAdapter } from './adapter';
+import { formatMoment } from './format';
 import { OPEN_AGAIN } from './local-pairing';
+
+const formatSkewDuration = (ms: number): string => {
+  const seconds = Math.max(1, Math.round(Math.abs(ms) / 1_000));
+  if (seconds >= 86_400) {
+    const days = Math.round(seconds / 86_400);
+    return `${days} ${days === 1 ? 'day' : 'days'}`;
+  }
+  if (seconds >= 3_600) {
+    const hours = Math.round(seconds / 3_600);
+    return `${hours} ${hours === 1 ? 'hour' : 'hours'}`;
+  }
+  if (seconds >= 60) {
+    const minutes = Math.round(seconds / 60);
+    return `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`;
+  }
+  return `${seconds} ${seconds === 1 ? 'second' : 'seconds'}`;
+};
+
+/** Translates device-clock consensus or hello failures into one clear user sentence. */
+export function formatClockFaultSentence(raw: string): string | null {
+  const skew = /Hello timestamp skew too large \(([+-]?\d+)ms\)/i.exec(raw);
+  if (skew) {
+    const ms = Number(skew[1]);
+    if (Number.isFinite(ms)) {
+      return `The clock of this device is wrong by ${formatSkewDuration(ms)}. Set the correct date and time, then reload.`;
+    }
+  }
+  const ahead = /RUNTIME_CLOCK_AHEAD:\s*env\.timestamp=(\d+)/.exec(raw);
+  if (ahead) {
+    const ts = Number(ahead[1]);
+    if (Number.isFinite(ts) && ts > 0) {
+      return `This wallet last signed with a clock that was ahead, on ${formatMoment(ts)}. It can sign again after that time.`;
+    }
+  }
+  return null;
+}
 
 /** The j-catchup fence admits only chain joins (Runtime isJCatchupBootstrapInput). */
 const isBootstrapOnlyInput = (input: RuntimeInput): boolean =>
@@ -21,6 +58,8 @@ export function haltSentence(): string {
   const env = getEmbeddedEnv();
   if (!env) return 'The node that runs this wallet has stopped. Its operator must restart it.';
   const cause = env.infrastructure?.fatalDebugPayload?.message ?? '';
+  const clockFault = formatClockFaultSentence(cause);
+  if (clockFault) return clockFault;
   if (cause.includes('QuotaExceededError')) {
     return 'This browser has no free space left, so the wallet stopped before signing anything else. Confirmed payments are saved on this device. Free some space on the disk, then reload. Do not clear the data of this site: it holds your wallet.';
   }

@@ -5,7 +5,7 @@ import { hasBackupFile, towerWithState } from '../runtime/backup-records';
 import { readRecovery } from '../runtime/recovery';
 import { useApp, type VaultMeta } from '../runtime/store';
 import { useWallet, type WalletView } from '../runtime/views';
-import { placeBubble, placeFree, placeOverMenu, roomAt, type Box, type Placed } from '../tour/place';
+import { placeBubble, placeDesktopBubble, roomAt, type Box, type Placed } from '../tour/place';
 import {
   activeTutorial, chooseTutorial, FINISH, forgetKept, keepTourNote, leaveTourStep, markTourStep, openTourStep, placeIn, setTourActive, useAwayVault, useTour, useTourProgress,
   type Place,
@@ -247,9 +247,11 @@ function useFollow(target: string, bubble: RefObject<HTMLElement | null>, light:
     // The search for a free spot reads the whole page, so a resting bubble keeps its spot for a moment.
     const nextSpot = phone || !at || !last || node !== shown.current || last.size !== known || performance.now() - last.at > TICK_MS
       ? (() => {
-        const free = at && node && !phone ? placeFree(at, takenBy(node), size, view, last?.free ? last.placed : null) : null;
-        const page = node?.closest('.card, form') ? node.closest('.screen')?.getBoundingClientRect() : undefined;
-        return { at: performance.now(), size: known, free: free !== null, placed: free ?? ((at && page && !phone && placeOverMenu(at, page, size, view)) || placeBubble(at, size, view)) };
+        if (at && node && !phone) {
+          const protectedBoxes = protectedBy();
+          return { at: performance.now(), size: known, free: true, placed: placeDesktopBubble(at, protectedBoxes, takenBy(node), size, view, last?.free ? last.placed : null) };
+        }
+        return { at: performance.now(), size: known, free: false, placed: placeBubble(at, size, view) };
       })()
       : last;
     spotted.current = nextSpot;
@@ -291,11 +293,16 @@ function bringIntoView(node: HTMLElement, height: number, view: Box, phone: bool
   if (topSheet() || !phone) { if (!seen) node.scrollIntoView({ block: 'center', behavior: 'instant' }); }
   else window.scrollBy({ top: at.top - view.top - 14, behavior: 'instant' });
 }
+/** Regions the desktop tutorial bubble must never cover: left navigation and active toasts. */
+function protectedBy(): Box[] {
+  return [...document.querySelectorAll<HTMLElement>('.ledger-mast, .toasts > *')]
+    .filter(part => part.checkVisibility()).map(part => part.getBoundingClientRect());
+}
 /** What the person reads or presses on the page. An open sheet covers all of the rest. */
 function takenBy(node: HTMLElement): Box[] {
   const sheet = node.closest('dialog');
   if (sheet) return [sheet.getBoundingClientRect()];
-  return [...document.querySelectorAll<HTMLElement>('.ledger-mast, .gate-sheet, .card, .picker-panel:popover-open, .screen :is(h1, h2, h3, p, button, a, input, textarea)')]
+  return [...document.querySelectorAll<HTMLElement>('.ledger-mast, .toasts > *, .gate-sheet, .card, .picker-panel:popover-open, .screen :is(h1, h2, h3, p, button, a, input, textarea)')]
     .filter(part => !part.parentElement?.closest('.card') && part.checkVisibility()).map(part => part.getBoundingClientRect());
 }
 /** Only a change is written, so a resting page costs no layout. */

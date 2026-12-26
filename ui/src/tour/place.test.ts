@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { placeBubble, placeFree, placeOverMenu, roomAt, type Box } from './place';
+import { placeBubble, placeDesktopBubble, placeFree, placeOverMenu, roomAt, type Box } from './place';
 
 const covers = (a: Box, b: Box): boolean =>
   a.left < b.left + b.width && b.left < a.left + a.width && a.top < b.top + b.height && b.top < a.top + a.height;
@@ -56,4 +56,32 @@ test('where a form and its book fill the page, the bubble stands over the menu a
   for (const card of swap.slice(1)) expect(covers({ left: placed.left, top: placed.top, width: placed.width!, height: words.height }, card)).toBe(false);
   expect(placed.width).toBeGreaterThanOrEqual(250);
   expect(placeOverMenu(target, { ...page, left: 200 }, words, screen)).toBeNull();
+});
+
+test('on desktop the bubble stays fixed at bottom-right unless it hits target, menu, or toasts', () => {
+  for (const view of [{ left: 0, top: 0, width: 1440, height: 900 }, { left: 0, top: 0, width: 1280, height: 720 }]) {
+    const nav = { left: 0, top: 0, width: 232, height: view.height };
+    const topTarget = { left: 320, top: 140, width: 240, height: 48 };
+    const corner = placeDesktopBubble(topTarget, [nav], [nav], words, view, null);
+    expect(corner.left).toBe(view.width - words.width - 24);
+    expect(corner.top).toBe(view.height - words.height - 24);
+    const cornerBox = { left: corner.left, top: corner.top, ...words };
+    expect(covers(cornerBox, nav)).toBe(false);
+    expect(covers(cornerBox, topTarget)).toBe(false);
+
+    // Colliding toast pushes the bubble off bottom-right while staying off the menu and target.
+    const toast = { left: view.width - 360, top: view.height - 96, width: 336, height: 72 };
+    const moved = placeDesktopBubble(topTarget, [nav, toast], [nav, toast], words, view, null);
+    const movedBox = { left: moved.left, top: moved.top, ...words };
+    expect(covers(movedBox, nav)).toBe(false);
+    expect(covers(movedBox, toast)).toBe(false);
+    expect(covers(movedBox, topTarget)).toBe(false);
+
+    // Colliding target at bottom-right also moves cleanly without overlapping menu or target.
+    const bottomTarget = { left: view.width - 380, top: view.height - 140, width: 320, height: 52 };
+    const avoided = placeDesktopBubble(bottomTarget, [nav], [nav], words, view, null);
+    const avoidedBox = { left: avoided.left, top: avoided.top, ...words };
+    expect(covers(avoidedBox, nav)).toBe(false);
+    expect(covers(avoidedBox, bottomTarget)).toBe(false);
+  }
 });

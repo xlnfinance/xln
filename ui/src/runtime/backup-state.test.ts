@@ -30,7 +30,7 @@ test('a new wallet with a tower says that its first backup is on its way, and wi
   expect(backupStateOf('new', 1)).toEqual(FIRST);
   recordTowerBackup('new', TOWER, 1, `0x${'ab'.repeat(32)}`);
   expect(backupStateOf('new', 1)).toEqual({ label: 'Backed up just now · Watchtower', state: 'current' });
-  expect(backupStateOf('new', 2).state).toBe('behind');
+  expect(backupStateOf('new', 2)).toEqual({ label: 'Last backup just now · Watchtower', state: 'behind' });
   saveRecovery('new', { mode: 'local', towers: [TOWER] });
   expect(backupStateOf('new', 2)).toEqual(NOT_BACKED_UP);
 });

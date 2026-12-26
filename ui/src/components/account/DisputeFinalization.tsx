@@ -34,7 +34,7 @@ export function DisputeFinalization({ dispute, waitsUntil, awaited, isOver, fina
     </p>}
     <p className="note">
       {commandReady
-        ? 'Keep this wallet open and online, with money for the network fee, so that it can end the dispute by itself after that.'
+        ? `You can close the wallet now. Open it after ${dispute.timeout > 0 ? formatMoment(dispute.timeout * 1000) : 'the time to answer ends'} with money for the network fee so it can end the dispute and collect your money. While closed, your watchtower (or this wallet when open) answers if the other side posts an older balance.`
         : <>
             {commandReadyReason === 'j-catchup'
               ? 'Ending it from this wallet is paused until it has checked the network history.'

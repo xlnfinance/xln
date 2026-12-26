@@ -42,7 +42,9 @@ function readAccount(ctx: TourContext): Guidance {
   if (way) return { ...way, waiting: 'Waiting for you to open the Account' };
   const row = inRow('account-row', hubAccount(ctx.wallet)?.counterpartyId ?? '');
   if (!ctx.dom.expanded(row)) return { target: row, text: `This is your Account with ${hubName(ctx)}. Open it to see what it is made of.`, waiting: 'Waiting for you to open the Account' };
-  return { target: row, text: `The violet part is ${MONEY_WORDS.unsecured}: ${hubName(ctx)} owes it to you. The green part is ${MONEY_WORDS.collateralized}: it is locked for you in the contract.` };
+  return collateralOf(ctx.wallet) > 0n
+    ? { target: row, text: `The violet part is ${MONEY_WORDS.unsecured}: ${hubName(ctx)} owes it to you. The green part is ${MONEY_WORDS.collateralized}: it is locked for you in the contract.` }
+    : { target: row, text: `All of it is violet, ${MONEY_WORDS.unsecured}: ${hubName(ctx)} owes it to you. Later you will ask ${hubName(ctx)} to lock money for you, and that part becomes green.` };
 }
 
 function pay(ctx: TourContext): Guidance {
@@ -121,11 +123,12 @@ function secure(ctx: TourContext): Guidance {
     : { target: row, text: `Open the row of your Account with ${hubName(ctx)}.`, waiting };
 }
 
-const times = (ctx: TourContext): { theirs: string; all: string } => {
+const times = (ctx: TourContext): { theirs: string; answer: string; all: string } => {
   const account = disputed(ctx.wallet) ?? hubAccount(ctx.wallet);
-  if (!account) return { theirs: 'some time', all: 'some time' };
-  const { theirResponseSeconds, ourResponseSeconds } = accountSafety(account);
-  return { theirs: formatDuration(theirResponseSeconds), all: formatDuration(theirResponseSeconds + ourResponseSeconds) };
+  if (!account) return { theirs: 'some time', answer: 'some time', all: 'some time' };
+  const { theirResponseSeconds, answerSeconds } = accountSafety(account);
+  const answer = formatDuration(answerSeconds);
+  return { theirs: formatDuration(theirResponseSeconds), answer, all: answer };
 };
 
 function aboutDispute(ctx: TourContext): Guidance {
@@ -157,7 +160,7 @@ function endDispute(ctx: TourContext): Guidance {
   const waiting = 'Waiting for the dispute to end';
   if (ctx.dom.has('batch-broadcast') && ctx.dom.ready('batch-broadcast')) return { target: 'batch-broadcast', text: 'The end of the dispute is ready. Check it and sign yourself here.', waiting };
   if (ctx.dom.has('dispute-finalize') && ctx.dom.ready('dispute-finalize')) return { target: 'dispute-finalize', text: 'The time is over. End the dispute yourself with this button.', waiting };
-  const wait = `The hub has ${times(ctx).theirs} to answer. You can close the wallet and come back: this step waits.`;
+  const wait = `The hub has ${times(ctx).answer} to answer. You can close the wallet now and come back after that to end the dispute and collect your money.`;
   const way = wayTo(ctx, '/sovereignty');
   return way ? { ...way, text: `${wait} ${way.text}`, waiting } : { target: inRow('dispute-account', disputed(ctx.wallet)?.counterpartyId ?? ''), text: wait, waiting, look: true };
 }
@@ -232,7 +235,7 @@ export const BASIC_STEPS: [TourStep, ...TourStep[]] = [
   },
   {
     id: 'dispute', chapter: 'Dispute', title: 'What a dispute is', guide: aboutDispute,
-    more: ctx => `The contract gets the last balance that you both signed. The other side has ${times(ctx).theirs} to show a newer one. Then the contract pays: first the collateral, then from the reserve of the hub. What is still missing stays its debt to you.`,
+    more: ctx => `The contract gets the last balance that you both signed. The other side has ${times(ctx).answer} to show a newer one. Then the contract pays: first the collateral, then from the reserve of the hub. What is still missing stays its debt to you.`,
   },
   {
     id: 'simulate', chapter: 'Dispute', title: 'Try it without risk', guide: simulate,

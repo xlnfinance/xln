@@ -79,8 +79,8 @@ function Simulation({ scope }: { scope: DisputeScope }) {
 }
 
 function useClock() {
-  const [time, setTime] = useState(() => (calm() ? STEPS : 0));
-  const [playing, setPlaying] = useState(() => !calm());
+  const [time, setTime] = useState(0);
+  const [playing, setPlaying] = useState(false);
   useEffect(() => {
     if (!playing) return;
     let frame = 0;

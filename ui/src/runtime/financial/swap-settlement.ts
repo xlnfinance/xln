@@ -50,7 +50,7 @@ export function describeSameJurisdictionSettlement(input: Readonly<{
       const normalized = normalizeId(id);
       return Boolean(normalized) && normalized !== own;
     });
-    if (hasOwnOrder || !hasExternalLiquidity) {
+    if (!own || hasOwnOrder || !hasExternalLiquidity) {
       return {
         kind: 'unknown',
         settlementLabel: 'Signed by you and the hub',
