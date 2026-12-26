@@ -242,7 +242,7 @@ export function Swap() {
     for (const summary of wallet.summaries) {
       if (!summary.isHub) continue;
       const stack = summary.jurisdiction ? getJurisdictionStackId(summary.jurisdiction) : '';
-      if (!sourceStack || !stack || stack === sourceStack) ids.add(normalizeId(summary.entityId));
+      if (!sourceStack || stack === sourceStack) ids.add(normalizeId(summary.entityId));
     }
     for (const gossipId of knownGossipHubIds(sourceStack || undefined)) {
       ids.add(gossipId);
@@ -672,9 +672,10 @@ export function Swap() {
       bookStatus: book.status,
       sellsBase,
       priceTicks: prepared.priceTicks,
-      bestOppositeTicks: sellsBase ? book.bids[0]?.priceTicks : book.asks[0]?.priceTicks,
+      bestOpposite: sellsBase ? book.bids[0] : book.asks[0],
+      ownEntityId: wallet.entityId,
     });
-  }, [mode, prepared, book.status, book.bids, book.asks, sellsBase]);
+  }, [mode, prepared, book.status, book.bids, book.asks, sellsBase, wallet.entityId]);
 
   // What is still missing, so a disabled button never stands without a reason.
   const missing = !wallet.signerId

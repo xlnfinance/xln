@@ -469,7 +469,7 @@ export function CopilotWorkspace({
               (activeStreamMessageId ? msg.id === activeStreamMessageId : isLast);
             const parsed =
               msg.role === 'assistant'
-                ? parseCopilotReply(msg.content, { streaming: isStreamingThis })
+                ? parseCopilotReply(msg.content, { streaming: isStreamingThis || Boolean(msg.error) })
                 : null;
             const prevUser = index > 0 ? thread.messages[index - 1] : null;
             const canRetry =
@@ -506,6 +506,7 @@ export function CopilotWorkspace({
                       <button
                         type="button"
                         className="btn"
+                        disabled={sendDisabled}
                         onClick={() => void send(prevUser.content, { forceDocs: !msg.live })}
                       >
                         Try again

@@ -95,17 +95,18 @@ export function Guide() {
 
   useEffect(() => {
     if (!visible) {
-      abortCopilotStream();
+      if (expanded) abortCopilotStream();
       setExpanded(false);
       setPresence('idle');
       drag.current = null;
       setDragPoint(null);
     }
-  }, [visible]);
+  }, [visible, expanded]);
 
   useEffect(() => {
     if (copilotMode === 'docked' || pathname === '/copilot') {
       setExpanded(false);
+      setPresence('idle');
     }
   }, [copilotMode, pathname]);
 
