@@ -1419,6 +1419,45 @@ const stripMarkedAtomicInputs = (
   });
 };
 
+const classifyAtomicCrossJOutcomes = (
+  env: RuntimeReplica,
+  inputs: readonly RoutedEntityInput[],
+  candidates: readonly CrossJAdmissionFrameCandidate[],
+  atomicGroups: Iterable<number[]>,
+  pairs: readonly CrossJAccountInputPair[],
+  pairedIndexes: ReadonlySet<number>,
+): { stripIndexes: Set<number>; invalidIndexes: Set<number> } => {
+  const committedCandidateIndexes = new Set(candidates
+    .filter(candidate => candidate.alreadyCommitted)
+    .map(candidate => candidate.inputIndex));
+  const ancestorCommittedIndexes = new Set(candidates
+    .filter(candidate => candidate.ancestorCommitted)
+    .map(candidate => candidate.inputIndex));
+  const ancestorGroups = classifyAncestorAtomicGroups(
+    env,
+    inputs,
+    candidates,
+    atomicGroups,
+    committedCandidateIndexes,
+    ancestorCommittedIndexes,
+  );
+  const handledIndexes = new Set([
+    ...pairedIndexes,
+    ...ancestorGroups.stripIndexes,
+    ...ancestorGroups.invalidIndexes,
+  ]);
+  const ancestorAckStripIndexes = classifyAncestorAckGroups(env, inputs, atomicGroups, handledIndexes);
+  const invalidIndexes = new Set([
+    ...[...findInvalidAtomicCrossJIndexes(atomicGroups, committedCandidateIndexes, pairs)]
+      .filter(index => !ancestorAckStripIndexes.has(index)),
+    ...ancestorGroups.invalidIndexes,
+  ]);
+  return {
+    stripIndexes: new Set([...ancestorGroups.stripIndexes, ...ancestorAckStripIndexes]),
+    invalidIndexes,
+  };
+};
+
 /**
  * Opening and closing both cross-j legs are atomic Runtime cohorts. Proposals
  * and ACKs must carry the exact source/target pair from one source Runtime
@@ -1446,48 +1485,19 @@ export const selectMatchedCrossJAccountInputPairs = (
   );
   const allCandidateIndexes = new Set(grouped.candidates.map(candidate => candidate.inputIndex));
   const pairedIndexes = new Set(pairs.flatMap(pair => [pair.sourceInputIndex, pair.targetInputIndex]));
-  const committedCandidateIndexes = new Set(candidates
-    .filter(candidate => candidate.alreadyCommitted)
-    .map(candidate => candidate.inputIndex));
-  const ancestorCommittedIndexes = new Set(candidates
-    .filter(candidate => candidate.ancestorCommitted)
-    .map(candidate => candidate.inputIndex));
-  const ancestorGroups = classifyAncestorAtomicGroups(
+  const atomicOutcomes = classifyAtomicCrossJOutcomes(
     env,
     inputs,
     candidates,
-    atomicGroups.values(),
-    committedCandidateIndexes,
-    ancestorCommittedIndexes,
+    [...atomicGroups.values()],
+    pairs,
+    pairedIndexes,
   );
-  const handledIndexes = new Set([
-    ...pairedIndexes,
-    ...ancestorGroups.stripIndexes,
-    ...ancestorGroups.invalidIndexes,
-  ]);
-  const ancestorAckStripIndexes = classifyAncestorAckGroups(
-    env,
-    inputs,
-    atomicGroups.values(),
-    handledIndexes,
-  );
-  const allStripIndexes = new Set([
-    ...ancestorGroups.stripIndexes,
-    ...ancestorAckStripIndexes,
-  ]);
-  const atomicInvalidIndexes = new Set([
-    ...[...findInvalidAtomicCrossJIndexes(
-      atomicGroups.values(),
-      committedCandidateIndexes,
-      pairs,
-    )].filter(index => !ancestorAckStripIndexes.has(index)),
-    ...ancestorGroups.invalidIndexes,
-  ]);
-  const atomicInvalid = new Set(atomicInvalidIndexes);
+  const atomicInvalid = atomicOutcomes.invalidIndexes;
   const rejectedInputIndexes = [...new Set([
     ...[...allCandidateIndexes]
       .filter(inputIndex => grouped.invalidIndexes.has(inputIndex) || !pairedIndexes.has(inputIndex)),
-    ...atomicInvalidIndexes,
+    ...atomicInvalid,
   ])].sort((left, right) => left - right);
   const rejected = new Set(rejectedInputIndexes);
   // Candidate-level invalidity is checked by its own detail map, never by
@@ -1526,7 +1536,7 @@ export const selectMatchedCrossJAccountInputPairs = (
     inputs: stripMarkedAtomicInputs(
       retained.inputs,
       retained.retainedIndexes,
-      allStripIndexes,
+      atomicOutcomes.stripIndexes,
     ),
     pairs: pairs.flatMap(pair => {
       if (rejected.has(pair.sourceInputIndex) || rejected.has(pair.targetInputIndex)) return [];
