@@ -152,7 +152,12 @@ export class Delivery {
           BigInt(r.totalFee) >= 0n &&
           BigInt(r.senderAmount) === net + BigInt(r.totalFee),
       );
-      usable.sort((a, b) => a.path.length - b.path.length || Number(BigInt(a.totalFee) - BigInt(b.totalFee)));
+      usable.sort((a, b) => {
+        const lenDiff = a.path.length - b.path.length;
+        if (lenDiff !== 0) return lenDiff;
+        const feeDiff = BigInt(a.totalFee) - BigInt(b.totalFee);
+        return feeDiff < 0n ? -1 : feeDiff > 0n ? 1 : 0;
+      });
       const route = usable[0];
       if (!route) break;
       const fee = BigInt(route.totalFee);

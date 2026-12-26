@@ -54,8 +54,12 @@ const probeNonce = Uint8Array.from({ length: 12 }, (_, index) => 255 - index);
 const probeAad = Uint8Array.from({ length: 7 }, (_, index) => index * 3);
 const probePlain = Uint8Array.from({ length: 61 }, (_, index) => (index * 7) & 0xff);
 
-const bytesEqual = (left: Uint8Array, right: Uint8Array): boolean =>
-  left.length === right.length && left.every((byte, index) => byte === right[index]);
+const bytesEqual = (left: Uint8Array, right: Uint8Array): boolean => {
+  if (left.length !== right.length) return false;
+  let diff = 0;
+  for (let index = 0; index < left.length; index += 1) diff |= (left[index] ?? 0) ^ (right[index] ?? 0);
+  return diff === 0;
+};
 
 const nativePassesProbe = (crypto: NodeCrypto): boolean => {
   try {

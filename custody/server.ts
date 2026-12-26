@@ -950,7 +950,14 @@ async function submitOrQuote(req: Request, session: SessionRecord, quoteOnly: bo
     if (!store.getSessionByToken(session.token)) return json({ error: 'LOGIN_REQUIRED' }, { status: 401 });
     const repeated = replay();
     if (repeated) return repeated;
-    const selectedRoute = routeQuote.routes[0];
+    const selectedRoute = routeQuote.routes.find(
+      r =>
+        r.path[0] === CUSTODY_ENTITY_ID &&
+        r.path.at(-1) === targetEntityId &&
+        BigInt(r.recipientAmount) === amountMinor &&
+        BigInt(r.totalFee) >= 0n &&
+        BigInt(r.senderAmount) === amountMinor + BigInt(r.totalFee),
+    );
     if (!selectedRoute) {
       return json(
         { ok: false, error: 'NO_FUNDED_ROUTE' },
@@ -959,9 +966,6 @@ async function submitOrQuote(req: Request, session: SessionRecord, quoteOnly: bo
     }
     const senderAmountMinor = BigInt(selectedRoute.senderAmount);
     const feeMinor = BigInt(selectedRoute.totalFee);
-    if (feeMinor < 0n || senderAmountMinor !== amountMinor + feeMinor) {
-      return json({ ok: false, error: 'Invalid route quote from daemon' }, { status: 502 });
-    }
     if (quoteOnly) {
       const available = store.getBalanceAmount(session.userId, tokenId);
       return json({
@@ -1240,7 +1244,7 @@ const server = Bun.serve({
           chainId: simulation ? null : (lastObservedAnchor?.chainId ?? null),
           depository: simulation ? null : (lastObservedAnchor?.depository ?? null),
           lastReserveSyncOkAt: simulation ? null : lastReserveSyncOkAt,
-          lastReserveSyncError: simulation ? null : lastReserveSyncError,
+          lastReserveSyncError: simulation ? null : (lastReserveSyncError ? 'RESERVE_SYNC_UNAVAILABLE' : null),
           reserveAheadOfFinalized,
         },
       });

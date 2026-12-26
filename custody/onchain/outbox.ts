@@ -134,7 +134,7 @@ export async function buildReserveEvidence(
     if (expected) {
       if (String(log.topics[1] ?? '').toLowerCase() !== expectedPayer) return false;
       if (String(log.topics[2] ?? '').toLowerCase() !== expectedBatchHash) return false;
-      if (typeof log.data !== 'string' || log.data.length !== 66 || BigInt(log.data) !== expectedNonce) return false;
+      if (typeof log.data !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(log.data) || BigInt(log.data) !== expectedNonce) return false;
     }
     return true;
   });

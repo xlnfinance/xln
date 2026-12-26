@@ -60,13 +60,22 @@ const assertNoLiveDaemon = async (socketPath: string): Promise<void> => {
 
 const normalizedApiBase = (value: string): string => value.trim().replace(/\/$/, '');
 
+const tokenEquals = (a: string, b: string): boolean => {
+  const ab = Buffer.from(a);
+  const bb = Buffer.from(b);
+  if (ab.length !== bb.length) return false;
+  let diff = 0;
+  for (let i = 0; i < ab.length; i += 1) diff |= (ab[i] ?? 0) ^ (bb[i] ?? 0);
+  return diff === 0;
+};
+
 const handleRequest = async (
   session: CliSession,
   req: DaemonRequest,
   authToken: string,
 ): Promise<DaemonResponse> => {
   try {
-    if (req.authToken !== authToken) throw new Error('DAEMON_AUTH_INVALID');
+    if (!tokenEquals(req.authToken, authToken)) throw new Error('DAEMON_AUTH_INVALID');
     if (normalizedApiBase(req.expectedApiBase) !== normalizedApiBase(session.settings.apiBase)) {
       throw new Error(
         `DAEMON_CONTEXT_API_MISMATCH:expected=${req.expectedApiBase}:actual=${session.settings.apiBase}`,

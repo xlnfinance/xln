@@ -60,7 +60,11 @@ export function operate(rails: Rails, input: readonly string[]): unknown {
     case 'set': {
       const starts = at === undefined ? undefined : Date.parse(at);
       if (!subject || !rest.length || !actor || !note || Number.isNaN(starts)) throw new Error(USAGE);
-      const pairs = rest.map(pair => pair.split('=', 2) as [string, string]);
+      const pairs = rest.map((pair): [string, string] => {
+        const eq = pair.indexOf('=');
+        if (eq <= 0) throw new Error(USAGE);
+        return [pair.slice(0, eq), pair.slice(eq + 1)];
+      });
       const patch = Object.fromEntries(pairs.map(([key, value]) => [key, parseValue(key, value)]));
       return listing.change(subject, patch, { actor, note, ...(starts === undefined ? {} : { starts }) });
     }

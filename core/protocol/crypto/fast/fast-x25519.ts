@@ -5,7 +5,7 @@
  * A Hub decrypts one onion layer per forwarded lock and a payer encrypts one
  * per hop, so this was ~4% of Hub CPU at 500 users. Browsers fall back to noble.
  */
-import { x25519 } from '@noble/curves/ed25519.js';
+import { bytesEqual } from '../pq-crypto';
 import { isBrowserRuntime } from '../../../support/platform-crypto';
 
 type NodeCrypto = typeof import('node:crypto');
@@ -36,9 +36,6 @@ const rawPublicKey = (crypto: NodeCrypto, privateKey: Uint8Array): Uint8Array =>
   const spki = crypto.createPublicKey(privateKeyObject).export({ format: 'der', type: 'spki' }) as Buffer;
   return new Uint8Array(spki.buffer, spki.byteOffset + spki.byteLength - 32, 32);
 };
-
-const bytesEqual = (left: Uint8Array, right: Uint8Array): boolean =>
-  left.length === right.length && left.every((byte, index) => byte === right[index]);
 
 // Same self-test discipline as fast-keccak/fast-sha256: never trust a fast
 // backend without checking it against the audited noble implementation on a

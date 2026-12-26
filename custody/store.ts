@@ -525,7 +525,7 @@ export class CustodyStore {
       insertSession.run(token, userId, createdAt);
       this.claimTaggedPendingInTxn(userId);
       this.creditWaitingInTxn();
-    })();
+    }).immediate();
     this.notifySessionsDeleted(expiredTokens);
     return { token, userId, createdAt, lastSeenAt: createdAt };
   }

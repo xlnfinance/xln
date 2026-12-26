@@ -85,11 +85,11 @@ const runWallet = async (flags: Record<string, string | boolean>, op: WalletOper
 export const runCli = async (argv: string[]): Promise<number> => {
   assertNoSecretArgv(argv);
   const { command, positionals, flags } = parseArgs(argv);
-  if (flagBool(flags, 'help') || command === 'help' || command === '--help' || command === '-h') {
+  if (flagBool(flags, 'help') || flagBool(flags, 'h') || command === 'help' || command === '--help' || command === '-h') {
     console.log(helpText());
     return 0;
   }
-  if (flagBool(flags, 'version') || command === 'version' || command === '-v' || command === '--version') {
+  if (flagBool(flags, 'version') || flagBool(flags, 'v') || command === 'version' || command === '-v' || command === '--version') {
     console.log('xln-cli 0.1.0');
     return 0;
   }

@@ -518,11 +518,11 @@ const requireOnchainProofBodyEvidence = (
     throw haltRuntimeFailure("J_EVENT_DISPUTE_FINAL_PROOFBODY_HASH_MISMATCH", `J_EVENT_DISPUTE_FINAL_PROOFBODY_HASH_MISMATCH:${counterpartyId}:${finalProofbodyHash}:${computedHash}`);
   }
   const tokenIds = proofbody.tokenIds.map((value, index) => {
-    const tokenId = Number(BigInt(value));
-    if (!Number.isSafeInteger(tokenId) || tokenId < 0) {
+    const tokenIdBigInt = BigInt(value);
+    if (tokenIdBigInt < 0n || tokenIdBigInt > BigInt(Number.MAX_SAFE_INTEGER)) {
       throw haltRuntimeFailure("J_EVENT_DISPUTE_FINAL_TOKEN_ID_INVALID", `J_EVENT_DISPUTE_FINAL_TOKEN_ID_INVALID:${counterpartyId}:${index}:${String(value)}`);
     }
-    return tokenId;
+    return Number(tokenIdBigInt);
   });
   return { finalProofbodyHash, proofbody, tokenIds };
 };
