@@ -4,16 +4,11 @@ import {
   discardRadixOverlay,
   prepareRadixOverlay,
 } from '../../protocol/state/radix-overlay';
-import { PersistentRadixValueMap } from '../../protocol/state/persistent-radix-value-map';
+import { PersistentAccountStateMap } from '../../account/state/persistent-state-map';
 import { publishAccountOverlay } from '../../account/state/candidate-overlay';
 import type { AccountReplica } from '../../types/account';
 
-const makeStringMap = () =>
-  new PersistentRadixValueMap<string, string>({
-    namespace: 'lazy-cow-test',
-    keyKind: 'utf8',
-    cloneValue: value => value,
-  });
+const makeStringMap = () => PersistentAccountStateMap.empty<string, string>('locks');
 
 test('untouched overlay preserves base identity, reads without folding, and enforces lifecycle', () => {
   const base = makeStringMap().updated('a', '1').updated('b', '2');
