@@ -1250,11 +1250,12 @@ const server = Bun.serve({
       const finalizedJHeight = simulation ? null : (lastObservedAnchor?.height ?? null);
       const reserveAheadOfFinalized =
         !simulation && reserveCursor !== null && finalizedJHeight !== null && reserveCursor > finalizedJHeight;
+      const localOperator = isLocalOperatorRequest(req, directAddress);
       return json({
         // The page also answers while the exchange takes no new work, so an answer alone proves nothing.
         ok: simulation || (journalFresh() && lastSyncError === null && lastReserveSyncError === null && !reserveAheadOfFinalized),
         mode: config.mode,
-        ...(isLocalOperatorRequest(req, directAddress) ? { waiting: bridge.rails.waiting() } : {}),
+        ...(localOperator ? { waiting: bridge.rails.waiting() } : {}),
         custody: {
           entityId: CUSTODY_ENTITY_ID,
           connected: daemon.isConnected(),
@@ -1266,7 +1267,7 @@ const server = Bun.serve({
           chainId: simulation ? null : (lastObservedAnchor?.chainId ?? null),
           depository: simulation ? null : (lastObservedAnchor?.depository ?? null),
           lastReserveSyncOkAt: simulation ? null : lastReserveSyncOkAt,
-          lastReserveSyncError: simulation ? null : (lastReserveSyncError ? 'RESERVE_SYNC_UNAVAILABLE' : null),
+          lastReserveSyncError: simulation ? null : localOperator ? lastReserveSyncError : (lastReserveSyncError ? 'RESERVE_SYNC_UNAVAILABLE' : null),
           reserveAheadOfFinalized,
         },
       });

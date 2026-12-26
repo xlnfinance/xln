@@ -42,6 +42,7 @@ test('while the journal cannot be followed the service takes no new work, says w
       CUSTODY_HOST: '127.0.0.1',
       CUSTODY_PORT: String(port),
       CUSTODY_HTTPS: '0',
+      CUSTODY_TRUST_PROXY: '1',
       CUSTODY_DB_PATH: path,
       CUSTODY_DAEMON_WS: `ws://127.0.0.1:${closed}/rpc`,
       CUSTODY_DAEMON_AUTH_AUDIENCE: '0x' + '61'.repeat(20),

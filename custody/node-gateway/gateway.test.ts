@@ -430,7 +430,17 @@ describe('node gateway', () => {
     expect(normalizeClientIp('2001:db8:abcd:0001::1')).toBe('2001:db8:abcd:1::/64');
     expect(normalizeClientIp('2001:db8:abcd:1:9999:8888:7777:6666')).toBe('2001:db8:abcd:1::/64');
     const spoofed = new Request('http://bridge.test/api/session', { headers: { 'x-real-ip': '198.51.100.9' } });
-    expect(resolveCustodySessionClientId(spoofed, '203.0.113.5')).toBe('203.0.113.5');
-    expect(resolveCustodySessionClientId(spoofed, '127.0.0.1')).toBe('198.51.100.9');
+    const prevTrustProxy = process.env['CUSTODY_TRUST_PROXY'];
+    try {
+      delete process.env['CUSTODY_TRUST_PROXY'];
+      expect(resolveCustodySessionClientId(spoofed, '203.0.113.5')).toBe('203.0.113.5');
+      expect(resolveCustodySessionClientId(spoofed, '127.0.0.1')).toBe('127.0.0.1');
+      process.env['CUSTODY_TRUST_PROXY'] = '1';
+      expect(resolveCustodySessionClientId(spoofed, '203.0.113.5')).toBe('203.0.113.5');
+      expect(resolveCustodySessionClientId(spoofed, '127.0.0.1')).toBe('198.51.100.9');
+    } finally {
+      if (prevTrustProxy === undefined) delete process.env['CUSTODY_TRUST_PROXY'];
+      else process.env['CUSTODY_TRUST_PROXY'] = prevTrustProxy;
+    }
   });
 });

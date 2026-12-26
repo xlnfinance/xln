@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { custodySeedPin } from '../../core/node/orchestrator/bootstrap/custody-bootstrap';
@@ -64,7 +64,7 @@ test('A15-01: operator.ts enforces entity pin, requireReserveCutover, and keeps 
     const unpinnedStore = new CustodyStore(unpinnedPath);
     unpinnedStore.close();
     const beforeUnpinned = readFileSync(unpinnedPath);
-    const custodyConfig = { mode: 'custody' as const, dbPath: unpinnedPath, enabled: ['BTC'] as const };
+    const custodyConfig = { mode: 'custody' as const, dbPath: unpinnedPath, enabled: ['BTC'] };
 
     // Unpinned custody DB is rejected for both read-only and mutating commands without writing bytes.
     expect(() => operateCli(custodyConfig, ['show'])).toThrow('LEDGER_NOT_BOUND:custody_entity');
@@ -77,7 +77,7 @@ test('A15-01: operator.ts enforces entity pin, requireReserveCutover, and keeps 
     // Pinned custody DB without bridge_mode or bridge_* tables: read-only show does not mutate DB or create tables.
     const pinnedPath = join(dir, 'pinned.sqlite');
     claimCustodyStoreIdentity(pinnedPath, pinFor(seedA));
-    const pinnedConfig = { mode: 'custody' as const, dbPath: pinnedPath, enabled: ['BTC'] as const };
+    const pinnedConfig = { mode: 'custody' as const, dbPath: pinnedPath, enabled: ['BTC'] };
     const snap = () => ({ mtimeNs: statSync(pinnedPath, { bigint: true }).mtimeNs, hash: Bun.hash(readFileSync(pinnedPath)) });
     const beforePinned = snap();
     expect(operateCli(pinnedConfig, ['show', 'BTC-USDC'])).toMatchObject([{ subject: 'BTC-USDC' }]);
