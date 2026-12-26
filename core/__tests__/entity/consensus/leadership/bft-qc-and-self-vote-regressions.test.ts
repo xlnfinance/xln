@@ -369,4 +369,45 @@ describe('d6db10bc7 quorum regressions: CommitQC conflict and replaced-board Pre
       await closeCompanies();
     }
   });
+
+  test('untrimmed pendingPrepareQC.boardHash still blocks conflicting proposal and conflicting prepareQC yields to stored commitQC', async () => {
+    const { frame } = await fourSigner.buildHonestProposal();
+    const v1 = fourSigner.createValidator('1');
+    const v2 = fourSigner.createValidator('2');
+    const v3 = fourSigner.createValidator('3');
+    const v4 = fourSigner.createValidator('4');
+    const prepareQC = await buildQC('prepare', frame, frame.leader.view, [v1, v2, v3]);
+
+    const leader = fourSigner.createValidator('1');
+    const untrimmedRes = await applyEntityInput(
+      leader.env,
+      { ...leader.replica, isProposer: true, pendingPrepareQC: { ...prepareQC, boardHash: ` ${prepareQC.boardHash} ` } },
+      {
+        entityId: fourSigner.entityId,
+        signerId: leader.signerId,
+        entityTxs: [{ type: 'chat', data: { from: leader.signerId, message: 'untrimmed-board-hash' } }],
+      },
+    );
+    expect(untrimmedRes.workingReplica.proposal).toBeUndefined();
+    expect(untrimmedRes.outputs.some(out => Boolean(out.proposedFrame))).toBe(false);
+
+    const conflictingCommitQC = await buildQC(
+      'commit',
+      { parentFrameHash: frame.parentFrameHash, height: frame.height, hash: `0x${'cd'.repeat(32)}` },
+      frame.leader.view + 1,
+      [v1, v3, v4],
+    );
+    const supersededRes = await applyEntityInput(
+      v2.env,
+      { ...v2.replica, commitQC: conflictingCommitQC },
+      {
+        entityId: fourSigner.entityId,
+        signerId: v2.signerId,
+        bftMessage: { kind: 'qc', qc: prepareQC },
+      },
+    );
+    expect(supersededRes.outcome).toEqual({ kind: 'noop', reason: 'BFT_PREPARE_QC_SUPERSEDED_BY_COMMIT_QC' });
+    expect(supersededRes.workingReplica.lockedQC).toBeUndefined();
+    expect(supersededRes.workingReplica.pendingPrepareQC).toBeUndefined();
+  });
 });

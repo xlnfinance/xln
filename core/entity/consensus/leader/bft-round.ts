@@ -291,16 +291,14 @@ export const advanceBftRound = async (
   if (!round || round.height !== frame.height || normalizeEntityRef(round.frameHash) !== normalizeEntityRef(frame.hash)) {
     return null;
   }
-  if (isReplacedBoardPrepareAuthority(env, workingReplica, boardHash)) {
-    return noopEntityConsensusInput(context, 'BFT_QC_OTHER_BOARD_IGNORED');
-  }
+  const replacedBoard = isReplacedBoardPrepareAuthority(env, workingReplica, boardHash);
   const hasConflictingCommitQC = Boolean(
     workingReplica.commitQC &&
     workingReplica.commitQC.height === frame.height &&
     normalizeEntityRef(workingReplica.commitQC.frameHash) !== normalizeEntityRef(frame.hash),
   );
   const validators = authorityConfig.validators;
-  if (!round.prepareQC && calculateQuorumPower(authorityConfig, [...round.prepareVotes.keys()]) >= authorityConfig.threshold) {
+  if (!replacedBoard && !hasConflictingCommitQC && !round.prepareQC && calculateQuorumPower(authorityConfig, [...round.prepareVotes.keys()]) >= authorityConfig.threshold) {
     const body = buildEntityBftVoteBody('prepare', workingReplica.state.entityId, boardHash, frame.parentFrameHash, frame.height, round.view, frame.hash);
     const prepareQC = buildEntityBftQC(body, round.prepareVotes);
     round.prepareQC = prepareQC;
@@ -308,7 +306,7 @@ export const advanceBftRound = async (
     broadcastBftMessage(context, validators, { kind: 'qc', qc: cloneEntityBftQC(prepareQC) });
     workingReplica.lastConsensusProgressAt = env.state.timestamp;
   }
-  if (round.prepareQC && !round.commitQC && !hasConflictingCommitQC && getLocalViewFence(workingReplica, frame.height) <= round.view) {
+  if (!replacedBoard && round.prepareQC && !round.commitQC && !hasConflictingCommitQC && getLocalViewFence(workingReplica, frame.height) <= round.view) {
     const localId = normalizeEntityRef(workingReplica.signerId);
     if (!round.commitVotes.has(localId) && recordLocalBftVote(workingReplica, 'commit', frame.height, round.view, frame.hash)) {
       const commitVote = await signEntityBftVote(
@@ -333,6 +331,9 @@ export const advanceBftRound = async (
   }
   if (round.commitQC) {
     return releasePostDecisionHankos(context, frame, execution, round.commitQC);
+  }
+  if (replacedBoard) {
+    return noopEntityConsensusInput(context, 'BFT_QC_OTHER_BOARD_IGNORED');
   }
   return null;
 };
@@ -614,6 +615,13 @@ const handleIncomingBftQC = async (
     // CommitQCs from the replaced board are still accepted below because they prove finality.
     if (isReplacedBoardPrepareAuthority(env, workingReplica, qcBoardHash)) {
       return noopEntityConsensusInput(context, 'BFT_QC_OTHER_BOARD_IGNORED');
+    }
+    if (
+      workingReplica.commitQC &&
+      workingReplica.commitQC.height === qc.height &&
+      normalizeEntityRef(workingReplica.commitQC.frameHash) !== normalizeEntityRef(qc.frameHash)
+    ) {
+      return noopEntityConsensusInput(context, 'BFT_PREPARE_QC_SUPERSEDED_BY_COMMIT_QC');
     }
     if (matchingProposalBody && knownFrame) {
       installPrepareLock(workingReplica, qc, knownFrame);

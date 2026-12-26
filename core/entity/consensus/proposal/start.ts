@@ -5,6 +5,7 @@ import {
   encodeSingleSignerEntityHankos,
 } from '../../../hanko/signing';
 import { shortHash, shortId } from '../../../support/logger';
+import { normalizeEntityRef } from '../../../support/boundary-guards';
 import { assertFrameJPrefix } from '../../../jurisdiction/machine/history/j-prefix-consensus';
 import {
   cloneIsolatedEntityLeaderCertificate,
@@ -322,7 +323,7 @@ const shouldStartProposal = (
       replica.pendingPrepareQC?.height === nextHeight &&
       (() => {
         const nextBoardHash = computeSafeAuthorityBoardHash(env, nextAuthority.replica.state.config);
-        return !nextBoardHash || replica.pendingPrepareQC.boardHash.toLowerCase() === nextBoardHash;
+        return !nextBoardHash || normalizeEntityRef(replica.pendingPrepareQC.boardHash) === nextBoardHash;
       })()
     )
   );
