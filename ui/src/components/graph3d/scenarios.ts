@@ -15,11 +15,13 @@ export type GraphEntity = Readonly<{
 	pos: Vec3;
 	reserveUsd: number;
 	debtUsd: number;
-	controlSharesPct?: number;
-	halted?: boolean;
-	disputing?: boolean;
-	retiredGraceDays?: number;
+	controlSharesPct?: number | undefined;
+	halted?: boolean | undefined;
+	disputing?: boolean | undefined;
+	retiredGraceDays?: number | undefined;
 }>;
+
+export type GraphEntitySeed = Omit<GraphEntity, 'debtUsd'> & { debtUsd?: number };
 
 export type GraphAccount = Readonly<{
 	id: string;
@@ -57,7 +59,7 @@ export type GraphScenario = Readonly<{
 	shortLabel: string;
 	title: string;
 	summary: string;
-	entities: readonly GraphEntity[];
+	entities: readonly GraphEntitySeed[];
 	accounts: readonly GraphAccount[];
 	keyframes: readonly GraphKeyframe[];
 }>;
@@ -92,7 +94,7 @@ function ringPositions(count: number, radius: number, cx: number, cy: number, cz
 function makeBankRunScenario(): GraphScenario {
 	const h1Users = ringPositions(5, 3.0, -2.55, 0, 0, Math.PI * 0.58, Math.PI * 0.84);
 	const h2Users = ringPositions(5, 3.0, 2.55, 0, 0, -Math.PI * 0.42, Math.PI * 0.84);
-	const entities: GraphEntity[] = [
+	const entities: GraphEntitySeed[] = [
 		{ id: 'H1', label: 'H1', sublabel: 'Hub · Under-reserved', role: 'hub', plane: 0, pos: { x: -2.2, y: 0.25, z: 0 }, reserveUsd: 900_000 },
 		{ id: 'H2', label: 'H2', sublabel: 'Hub · Fully reserved', role: 'hub', plane: 0, pos: { x: 2.2, y: 0.25, z: 0 }, reserveUsd: 1_850_000 },
 		...h1Users.map((pos, i): GraphEntity => ({
@@ -255,7 +257,7 @@ function makeBankRunScenario(): GraphScenario {
 }
 
 function makeMultihopScenario(): GraphScenario {
-	const entities: GraphEntity[] = [
+	const entities: GraphEntitySeed[] = [
 		{ id: 'A', label: 'Alice', sublabel: 'Sender Entity', role: 'user', plane: 0, pos: { x: -4.4, y: 0, z: 0.4 }, reserveUsd: 200_000 },
 		{ id: 'H1', label: 'H1', sublabel: 'Routing Hub', role: 'hub', plane: 0, pos: { x: -1.5, y: 0.35, z: -0.7 }, reserveUsd: 1_200_000 },
 		{ id: 'H2', label: 'H2', sublabel: 'Exit Hub', role: 'hub', plane: 0, pos: { x: 1.5, y: 0.35, z: 0.7 }, reserveUsd: 1_400_000 },
@@ -326,7 +328,7 @@ function makeMultihopScenario(): GraphScenario {
 }
 
 function makeCrossJScenario(): GraphScenario {
-	const entities: GraphEntity[] = [
+	const entities: GraphEntitySeed[] = [
 		{ id: 'U-E', label: 'User · EVM', sublabel: 'Upper J-Plane', role: 'user', plane: 0, pos: { x: -3.2, y: 1.55, z: 0.4 }, reserveUsd: 180_000 },
 		{ id: 'H-E', label: 'Hub · EVM', sublabel: 'USDC Market', role: 'hub', plane: 0, pos: { x: 1.8, y: 1.55, z: -0.3 }, reserveUsd: 1_500_000 },
 		{ id: 'U-T', label: 'User · TRON', sublabel: 'Lower J-Plane', role: 'user', plane: 1, pos: { x: -3.2, y: -1.45, z: 0.4 }, reserveUsd: 140_000 },
@@ -395,7 +397,7 @@ function makeCrossJScenario(): GraphScenario {
 }
 
 function makeBankMAScenario(): GraphScenario {
-	const entities: GraphEntity[] = [
+	const entities: GraphEntitySeed[] = [
 		{ id: 'BA', label: 'Bank A', sublabel: 'Acquirer · 0% C', role: 'hub', plane: 0, pos: { x: -2.9, y: 0.45, z: 0 }, reserveUsd: 2_600_000, controlSharesPct: 0 },
 		{ id: 'BB', label: 'Bank B', sublabel: 'Target Entity #42', role: 'hub', plane: 0, pos: { x: 1.4, y: 0.25, z: 0 }, reserveUsd: 1_200_000, controlSharesPct: 100 },
 		{ id: 'TR', label: 'Treasury', sublabel: 'Statutory Class C/D', role: 'treasury', plane: 0, pos: { x: 1.4, y: 2.0, z: -1.1 }, reserveUsd: 0, controlSharesPct: 40 },
@@ -500,10 +502,11 @@ export function evaluateScenario(scenario: GraphScenario, progress: number): Eva
 	const entities: GraphEntity[] = scenario.entities.map(base => {
 		const a = prev.entities[base.id];
 		const b = next.entities[base.id];
+		const baseDebt = base.debtUsd ?? 0;
 		return {
 			...base,
 			reserveUsd: Math.round(lerp(a?.reserveUsd ?? base.reserveUsd, b?.reserveUsd ?? a?.reserveUsd ?? base.reserveUsd, local)),
-			debtUsd: Math.round(lerp(a?.debtUsd ?? base.debtUsd, b?.debtUsd ?? a?.debtUsd ?? base.debtUsd, local)),
+			debtUsd: Math.round(lerp(a?.debtUsd ?? baseDebt, b?.debtUsd ?? a?.debtUsd ?? baseDebt, local)),
 			controlSharesPct:
 				base.controlSharesPct !== undefined || a?.controlSharesPct !== undefined || b?.controlSharesPct !== undefined
 					? Math.round(lerp(a?.controlSharesPct ?? base.controlSharesPct ?? 0, b?.controlSharesPct ?? a?.controlSharesPct ?? base.controlSharesPct ?? 0, local))

@@ -12,6 +12,7 @@ import {
 	type GraphScenarioId,
 } from '../components/graph3d/scenarios';
 import { MonochromeGraph3D, type Graph3DPolarity } from '../components/graph3d/MonochromeGraph3D';
+import { usdOf } from '../runtime/financial/prices';
 import { useApp } from '../runtime/store';
 import { useWallet } from '../runtime/views';
 import '../styles/graph3d.css';
@@ -44,6 +45,17 @@ export function Graph3D() {
 	const liveState = useMemo((): EvaluatedGraphState | null => {
 		if (!liveMode || !wallet.entityId) return null;
 		const count = Math.max(1, wallet.accounts.length);
+		const accountUsd = wallet.accounts.map(acc => {
+			let collateralUsd = 0;
+			let creditLimitUsd = 0;
+			let deltaUsd = 0;
+			for (const token of acc.tokens) {
+				collateralUsd += usdOf(token.derived.outCollateral, token.tokenId) ?? 0;
+				creditLimitUsd += usdOf(token.derived.outPeerCredit, token.tokenId) ?? 0;
+				deltaUsd += usdOf(token.signed, token.tokenId) ?? 0;
+			}
+			return { acc, collateralUsd, creditLimitUsd, deltaUsd };
+		});
 		const entities: GraphEntity[] = [
 			{
 				id: 'SELF',
@@ -52,9 +64,10 @@ export function Graph3D() {
 				role: 'hub',
 				plane: 0,
 				pos: { x: 0, y: 0.25, z: 0 },
-				reserveUsd: Math.round(wallet.accounts.reduce((sum, a) => sum + a.usd.available, 0)),
+				reserveUsd: Math.round(wallet.usd.reserve + wallet.usd.onchain),
+				debtUsd: 0,
 			},
-			...wallet.accounts.map((acc, i): GraphEntity => {
+			...accountUsd.map(({ acc, collateralUsd }, i): GraphEntity => {
 				const angle = (i / count) * Math.PI * 2;
 				return {
 					id: acc.counterpartyId,
@@ -63,29 +76,30 @@ export function Graph3D() {
 					role: acc.isHub ? 'hub' : 'user',
 					plane: 0,
 					pos: { x: Math.cos(angle) * 3.4, y: 0, z: Math.sin(angle) * 3.4 },
-					reserveUsd: Math.round(acc.usd.available + acc.usd.locked),
+					reserveUsd: Math.round(collateralUsd),
+					debtUsd: 0,
 					disputing: acc.disputed,
 				};
 			}),
 		];
-		const accounts: GraphAccount[] = wallet.accounts.map(acc => ({
+		const accounts: GraphAccount[] = accountUsd.map(({ acc, collateralUsd, creditLimitUsd, deltaUsd }) => ({
 			id: `SELF-${acc.counterpartyId}`,
 			leftId: 'SELF',
 			rightId: acc.counterpartyId,
 			label: acc.label || acc.counterpartyId.slice(-6),
-			collateralUsd: Math.round(acc.usd.available),
-			creditLimitUsd: Math.round(acc.usd.credit),
-			deltaUsd: Math.round(acc.usd.owedToMe - acc.usd.iOwe),
+			collateralUsd: Math.round(collateralUsd),
+			creditLimitUsd: Math.round(creditLimitUsd),
+			deltaUsd: Math.round(deltaUsd),
 			status: acc.disputed ? 'dispute' : 'open',
 		}));
 		return {
 			entities,
 			accounts,
-			flows: wallet.accounts.slice(0, 4).map((acc, i) => ({
+			flows: accountUsd.slice(0, 4).map(({ acc, collateralUsd }, i) => ({
 				id: `live-${i}`,
 				fromId: 'SELF',
 				toId: acc.counterpartyId,
-				amountUsd: Math.max(1, Math.round(acc.usd.available)),
+				amountUsd: Math.max(1, Math.round(collateralUsd)),
 				kind: acc.disputed ? 'dispute' : 'payment',
 				label: 'Live',
 			})),
