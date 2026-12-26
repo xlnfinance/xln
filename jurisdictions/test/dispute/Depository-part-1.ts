@@ -2610,22 +2610,25 @@ describe('Depository', () => {
     expect(decodeUint768(await depository.debtOutstanding(dispute.left.entityId, tokenB))).to.equal(25n);
   });
 
-  it('finalizes 1000 swaps through Depository within the 15M gas envelope with exact allocation', async function () {
+  it('finalizes 500 swaps through Depository within the 32 KiB argument cap and 15M gas envelope', async function () {
     const { depository, clauseEvaluator } = await loadFixture(deployFixture);
     const tokenA = await registerFixedSupplyErc20(depository, 10_000n);
     const tokenB = await registerFixedSupplyErc20(depository, 10_000n);
+    // MAX_DISPUTE_STARTER_ARGUMENT_BYTES = 32 KiB (32,768 B). ABI encoding of
+    // bytes[] wrapping N (give, want) tuples is 192 + 64*N B; 500 swaps = 32,192 B.
+    const swapCount = 500;
     const encodedBatch = await clauseEvaluator.encodeBatch({ payment: [], loans: [], pull: [], swap:
-      Array.from({ length: 1_000 }, () => ({
+      Array.from({ length: swapCount }, () => ({
         flags: 0, addDeltaIndex: 0, addAmount: 1n, subDeltaIndex: 1, subAmount: 1n,
       })),
     });
     const dispute = await buildTimedOutTransformerFinalization(depository, [tokenA, tokenB], [-100n, -100n], [{
       transformerAddress: await clauseEvaluator.getAddress(), encodedBatch,
       allowances: [
-        { deltaIndex: 0n, leftAllowance: 1_000n, rightAllowance: 0n },
-        { deltaIndex: 1n, leftAllowance: 0n, rightAllowance: 1_000n },
+        { deltaIndex: 0n, leftAllowance: BigInt(swapCount), rightAllowance: 0n },
+        { deltaIndex: 1n, leftAllowance: 0n, rightAllowance: BigInt(swapCount) },
       ],
-    }], { leftArguments: abi.encode(['bytes[]'], [[encodeClauseEvaluatorArguments(Array.from({ length: 1_000 }, () => ({ give: 1n, want: 1n })))]]) });
+    }], { leftArguments: abi.encode(['bytes[]'], [[encodeClauseEvaluatorArguments(Array.from({ length: swapCount }, () => ({ give: 1n, want: 1n })))]]) });
     const tx = await depository.connect(dispute.left.signer).processBatch(
       dispute.final.entityId,
       dispute.final.encodedBatch, dispute.final.hankoData, dispute.final.nonce, { gasLimit: 15_000_000n },
@@ -2636,11 +2639,11 @@ describe('Depository', () => {
     expect(decodedEvents(receipt, 'TransformerDeltaClamped')).to.have.length(0);
     expect(await depository._reserves(dispute.left.entityId, tokenA)).to.equal(100n);
     expect(await depository._reserves(dispute.right.entityId, tokenA)).to.equal(0n);
-    expect(decodeUint768(await depository.debtOutstanding(dispute.right.entityId, tokenA))).to.equal(900n);
+    expect(decodeUint768(await depository.debtOutstanding(dispute.right.entityId, tokenA))).to.equal(BigInt(swapCount - 100));
     expect(await depository._reserves(dispute.left.entityId, tokenB)).to.equal(0n);
     expect(await depository._reserves(dispute.right.entityId, tokenB)).to.equal(100n);
-    expect(decodeUint768(await depository.debtOutstanding(dispute.left.entityId, tokenB))).to.equal(1_000n);
-    console.log(`1000-swap Depository finalization gasUsed=${receipt!.gasUsed}`);
+    expect(decodeUint768(await depository.debtOutstanding(dispute.left.entityId, tokenB))).to.equal(BigInt(swapCount));
+    console.log(`${swapCount}-swap Depository finalization gasUsed=${receipt!.gasUsed}`);
   });
 
   it('clamps a wide transformer output to the full uint256 allowance band', async function () {
@@ -2743,9 +2746,11 @@ describe('Depository', () => {
     await transformer.waitForDeployment();
     const tokenA = 109n;
     const tokenB = 110n;
+    // MAX_DISPUTE_STARTER_ARGUMENT_BYTES = 32 KiB (32,768 B); 500 swap fills = 32,192 B.
+    const swapCount = 500;
     const encodedBatch = await transformer.encodeBatch({
       payment: [],
-      swap: Array.from({ length: 1_000 }, () => ({
+      swap: Array.from({ length: swapCount }, () => ({
         flags: 1,
         addDeltaIndex: 0,
         addAmount: 1n,
@@ -2755,7 +2760,7 @@ describe('Depository', () => {
       loans: [], pull: [],
     });
     const fullFillArguments = encodeClauseEvaluatorArguments(
-      Array.from({ length: 1_000 }, () => ({ give: 1n, want: 1n })),
+      Array.from({ length: swapCount }, () => ({ give: 1n, want: 1n })),
     );
     const rightArguments = abi.encode(['bytes[]'], [[fullFillArguments]]);
     const dispute = await buildTimedOutTransformerFinalization(
@@ -2767,8 +2772,8 @@ describe('Depository', () => {
           transformerAddress: await transformer.getAddress(),
           encodedBatch,
           allowances: [
-            { deltaIndex: 0n, rightAllowance: 0n, leftAllowance: 1_000n },
-            { deltaIndex: 1n, rightAllowance: 1_000n, leftAllowance: 0n },
+            { deltaIndex: 0n, rightAllowance: 0n, leftAllowance: BigInt(swapCount) },
+            { deltaIndex: 1n, rightAllowance: BigInt(swapCount), leftAllowance: 0n },
           ],
         },
       ],

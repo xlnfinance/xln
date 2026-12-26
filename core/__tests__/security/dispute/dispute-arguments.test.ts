@@ -200,7 +200,7 @@ describe('frozen AccountState dispute arguments', () => {
         code: 'DISPUTE_OPTIONAL_ARGUMENT_MALFORMED',
         context: 'dispute.test',
         originalBytes: 2,
-        limitBytes: 64 * 1024,
+        limitBytes: J_BATCH_CONTRACT_LIMITS.maxDisputeStarterArgumentsBytes,
       },
     ]);
   });
@@ -213,21 +213,21 @@ describe('frozen AccountState dispute arguments', () => {
   });
 
   test('reduces oversized dynamic transformer arguments to empty evidence with a warning', () => {
-    const oversized = ethers.AbiCoder.defaultAbiCoder().encode(['bytes[]'], [[`0x${'ab'.repeat(64 * 1024)}`]]);
+    const oversized = ethers.AbiCoder.defaultAbiCoder().encode(['bytes[]'], [[`0x${'ab'.repeat(J_BATCH_CONTRACT_LIMITS.maxDisputeStarterArgumentsBytes)}`]]);
     const result = sanitizeOptionalDisputeArgument(oversized, 'dispute.test');
 
     expect(result.value).toBe('0x');
     expect(result.warnings[0]).toMatchObject({
       code: 'DISPUTE_OPTIONAL_ARGUMENT_OVERSIZED',
       context: 'dispute.test',
-      limitBytes: 64 * 1024,
+      limitBytes: J_BATCH_CONTRACT_LIMITS.maxDisputeStarterArgumentsBytes,
     });
   });
 
   test('keeps the initial evidence and drops only the suffix when starter arguments exceed their aggregate cap', () => {
     const abi = ethers.AbiCoder.defaultAbiCoder();
-    const initial = abi.encode(['bytes[]'], [[`0x${'11'.repeat(40 * 1024)}`]]);
-    const counter = abi.encode(['bytes[]'], [[`0x${'22'.repeat(40 * 1024)}`]]);
+    const initial = abi.encode(['bytes[]'], [[`0x${'11'.repeat(20 * 1024)}`]]);
+    const counter = abi.encode(['bytes[]'], [[`0x${'22'.repeat(20 * 1024)}`]]);
     const result = sanitizeOptionalDisputeStarterArgumentPair(initial, counter, 'dispute.test');
 
     expect(result.initial).toBe(initial);
@@ -235,7 +235,7 @@ describe('frozen AccountState dispute arguments', () => {
     expect(result.warnings.at(-1)).toMatchObject({
       code: 'DISPUTE_OPTIONAL_ARGUMENT_AGGREGATE_OVERSIZED',
       context: 'dispute.test.counter',
-      limitBytes: 64 * 1024,
+      limitBytes: J_BATCH_CONTRACT_LIMITS.maxDisputeStarterArgumentsBytes,
     });
   });
 

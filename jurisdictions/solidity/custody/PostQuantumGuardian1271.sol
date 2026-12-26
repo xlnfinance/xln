@@ -10,11 +10,11 @@ contract PostQuantumGuardian1271 {
   bytes4 internal constant ERC1271_MAGIC = 0x1626ba7e;
   bytes4 internal constant ERC1271_INVALID = 0xffffffff;
 
-  uint8 public constant MODE_XMSS_KECCAK256 = 0x01;
-  uint8 public constant MODE_ML_DSA_65 = 0x02;
+  uint8 internal constant MODE_XMSS_KECCAK256 = 0x01;
+  uint8 internal constant MODE_ML_DSA_65 = 0x02;
 
-  uint8 public constant MIN_XMSS_HEIGHT = 4;
-  uint8 public constant MAX_XMSS_HEIGHT = 8;
+  uint8 internal constant MIN_XMSS_HEIGHT = 4;
+  uint8 internal constant MAX_XMSS_HEIGHT = 8;
 
   uint256 private constant WOTS_LEN = 67;
   uint256 private constant WOTS_MAX_STEP = 15;
@@ -25,22 +25,24 @@ contract PostQuantumGuardian1271 {
   uint256 private constant ML_DSA_65_SIG_LEN = 3309;
   uint256 private constant ML_DSA_65_TOTAL_LEN = 1 + ML_DSA_65_PUBKEY_LEN + ML_DSA_65_SIG_LEN;
 
-  bytes32 public constant ROTATE_TYPEHASH = keccak256("XLN_PQ_GUARDIAN_ROTATE");
-  bytes32 public constant ERC1271_TYPEHASH = keccak256("XLN_PQ_GUARDIAN_ERC1271");
+  bytes32 internal constant ROTATE_TYPEHASH = keccak256("XLN_PQ_GUARDIAN_ROTATE");
+  bytes32 internal constant ERC1271_TYPEHASH = keccak256("XLN_PQ_GUARDIAN_ERC1271");
 
   address public immutable eip8051Precompile;
 
   uint64 public constant ROTATION_GRACE_PERIOD = 7 days;
 
+  // Packed into one storage slot to minimize bytecode and SLOAD/SSTORE cost.
   uint32 public epoch;
   uint8 public xmssHeight;
+  uint32 public previousEpoch;
+  uint8 public previousXmssHeight;
+  uint64 public previousValidUntil;
+
   bytes32 public xmssRoot;
   bytes32 public pubSeed;
   bytes32 public mlDsa65PublicKeyHash;
 
-  uint32 public previousEpoch;
-  uint8 public previousXmssHeight;
-  uint64 public previousValidUntil;
   bytes32 public previousXmssRoot;
   bytes32 public previousPubSeed;
   bytes32 public previousMlDsa65PublicKeyHash;
