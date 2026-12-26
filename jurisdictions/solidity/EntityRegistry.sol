@@ -10,7 +10,6 @@ import {Checkpoints} from "@openzeppelin/contracts/utils/structs/Checkpoints.sol
 import "./interfaces/IEntityShareDepository.sol";
 
 contract EntityRegistry is ERC1155 {
-  using Checkpoints for Checkpoints.Trace208;
 
   error DuplicateShareSupporter();
   error ShareSupportersNotSorted();
@@ -274,11 +273,14 @@ contract EntityRegistry is ERC1155 {
     _addShareDepository(depository);
   }
 
-  function _addShareDepository(address depository) private {
-    if (depository.code.length == 0) revert ShareDepositoryBindingInvalid();
-    if (IEntityShareDepository(depository).entityRegistry() != address(this)) {
+  function _requireStackDepository(address depository) private view {
+    if (depository.code.length == 0 || IEntityShareDepository(depository).entityRegistry() != address(this)) {
       revert ShareDepositoryBindingInvalid();
     }
+  }
+
+  function _addShareDepository(address depository) private {
+    _requireStackDepository(depository);
     if (_shareDepositories.length >= MAX_SHARE_DEPOSITORIES) revert ShareDepositoryLimit();
     if (_isApprovedDepository[depository]) revert ShareDepositoryAlreadyBound();
     _isApprovedDepository[depository] = true;
@@ -315,9 +317,7 @@ contract EntityRegistry is ERC1155 {
       hankoData,
       actionNonce
     );
-    if (depository.code.length == 0 || IEntityShareDepository(depository).entityRegistry() != address(this)) {
-      revert ShareDepositoryBindingInvalid();
-    }
+    _requireStackDepository(depository);
     tokenId = IEntityShareDepository(depository).registerExternalToken(tokenType, contractAddress, externalTokenId);
     if (
       tokenType == 2 &&
@@ -351,9 +351,7 @@ contract EntityRegistry is ERC1155 {
       hankoData,
       actionNonce
     );
-    if (depository.code.length == 0 || IEntityShareDepository(depository).entityRegistry() != address(this)) {
-      revert ShareDepositoryBindingInvalid();
-    }
+    _requireStackDepository(depository);
     IEntityShareDepository(depository).setBatchFee(tokenId, amount);
   }
 
@@ -459,24 +457,9 @@ contract EntityRegistry is ERC1155 {
     HubVoteAttestation[] calldata hubAttestations
   ) private {
     Entity storage entity = entities[entityId];
-    if (entity.currentBoardHash == bytes32(0)) revert EntityDoesNotExist();
-    uint32 oldDelay = entity.articles.foundationDelay;
-    if (oldDelay == 0) {
-      // Owner ruling: Foundation override starts at 0 (off); entities may opt in to >= 60 days.
-      if (newFoundationDelay < OPT_IN_FOUNDATION_DELAY) revert InvalidFoundationDelay();
-    } else if (newFoundationDelay != 0 && newFoundationDelay <= oldDelay) {
-      revert InvalidFoundationDelay();
-    }
-    uint256 actionNonce = controlActionNonces[entityId] + 1;
-    bytes32 digest = keccak256(abi.encode(
-      EXTEND_FOUNDATION_DELAY_DOMAIN,
-      block.chainid,
-      address(this),
-      entityId,
-      boardEpochs[entityId],
-      newFoundationDelay,
-      actionNonce
-    ));
+    (uint32 oldDelay, uint256 actionNonce, bytes32 digest) = EntityRegistryOps.prepareExtendFoundationDelay(
+      entity, boardEpochs, controlActionNonces, entityId, newFoundationDelay
+    );
     _requireReserveControlMajority(entityId, digest, controlHankos, hubAttestations, uint48(block.timestamp - 1));
     controlActionNonces[entityId] = actionNonce;
     entity.articles.foundationDelay = newFoundationDelay;
@@ -955,23 +938,11 @@ contract EntityRegistry is ERC1155 {
     bytes32 digest,
     HubVoteAttestation[] calldata hubAttestations
   ) private view {
-    if (hubAttestations.length > MAX_VOTE_HUBS) revert TooManyShareSupporters();
+    bytes32[] memory hubDigests =
+      EntityRegistryOps.prepareHubAttestationDigests(targetEntityId, digest, hubAttestations);
     for (uint256 h = 0; h < hubAttestations.length; h++) {
       HubVoteAttestation calldata att = hubAttestations[h];
-      if (att.expiresAt < block.timestamp || att.expiresAt > block.timestamp + 1 hours) {
-        revert InvalidShareSupportSignature();
-      }
-      bytes32 hubDigest = keccak256(abi.encode(
-        HUB_COLLATERAL_VOTE_DOMAIN,
-        block.chainid,
-        address(this),
-        targetEntityId,
-        digest,
-        att.hubEntityId,
-        att.expiresAt,
-        keccak256(abi.encode(att.allocations))
-      ));
-      (bytes32 recoveredHub, bool valid) = _verifyCurrentHankoSignature(att.hubHanko, hubDigest);
+      (bytes32 recoveredHub, bool valid) = _verifyCurrentHankoSignature(att.hubHanko, hubDigests[h]);
       if (!valid || recoveredHub != att.hubEntityId) revert InvalidShareSupportSignature();
     }
   }
@@ -1438,24 +1409,19 @@ contract EntityRegistry is ERC1155 {
     bytes[] calldata controlHankos,
     HubVoteAttestation[] calldata hubAttestations
   ) private {
-    _validateShareRelease(recipient, controlAmount, dividendAmount);
     bytes32 entityId = bytes32(entityNumber);
-    if (entities[entityId].currentBoardHash == bytes32(0)) revert EntityDoesNotExist();
-    if (beneficiaryEntity == bytes32(0) || beneficiaryEntity == entityId) revert InvalidAuthorityAuthorization();
-    uint256 actionNonce = controlActionNonces[entityId] + 1;
-    bytes32 digest = keccak256(abi.encode(
-      CONTROL_RELEASE_SHARES_DOMAIN,
-      block.chainid,
-      address(this),
+    (uint256 actionNonce, bytes32 digest) = EntityRegistryOps.prepareControlShareRelease(
+      _isApprovedDepository,
+      entities[entityId],
+      boardEpochs,
+      controlActionNonces,
       entityNumber,
-      boardEpochs[entityId],
       recipient,
       beneficiaryEntity,
       controlAmount,
       dividendAmount,
-      keccak256(bytes(purpose)),
-      actionNonce
-    ));
+      purpose
+    );
     _requireReserveControlMajority(entityId, digest, controlHankos, hubAttestations, uint48(block.timestamp - 1));
     controlActionNonces[entityId] = actionNonce;
     emit ControlSharesReleasedByControl(
@@ -1577,18 +1543,18 @@ contract EntityRegistry is ERC1155 {
       if (id >> 255 == 0) {
         address treasury = entityTreasury(id);
         if (from == treasury || to == treasury) {
-          _controlTreasuryCheckpoints[id].push(key, uint208(balanceOf(treasury, id)));
+          EntityRegistryOps.pushCheckpoint(_controlTreasuryCheckpoints[id], key, uint208(balanceOf(treasury, id)));
         }
         if (from != address(0) && _isApprovedDepository[from]) {
-          _depositoryControlCheckpoints[id][from].push(key, uint208(balanceOf(from, id)));
+          EntityRegistryOps.pushCheckpoint(_depositoryControlCheckpoints[id][from], key, uint208(balanceOf(from, id)));
         }
         if (to != address(0) && _isApprovedDepository[to]) {
-          _depositoryControlCheckpoints[id][to].push(key, uint208(balanceOf(to, id)));
+          EntityRegistryOps.pushCheckpoint(_depositoryControlCheckpoints[id][to], key, uint208(balanceOf(to, id)));
         }
         continue;
       }
-      if (from != address(0)) _dividendCheckpoints[id][from].push(key, uint208(balanceOf(from, id)));
-      if (to != address(0)) _dividendCheckpoints[id][to].push(key, uint208(balanceOf(to, id)));
+      if (from != address(0)) EntityRegistryOps.pushCheckpoint(_dividendCheckpoints[id][from], key, uint208(balanceOf(from, id)));
+      if (to != address(0)) EntityRegistryOps.pushCheckpoint(_dividendCheckpoints[id][to], key, uint208(balanceOf(to, id)));
     }
   }
 
@@ -1599,12 +1565,12 @@ contract EntityRegistry is ERC1155 {
     address depository,
     uint48 timestamp
   ) external view returns (uint256) {
-    return _depositoryControlCheckpoints[controlTokenId][depository].upperLookupRecent(timestamp);
+    return EntityRegistryOps.lookupCheckpoint(_depositoryControlCheckpoints[controlTokenId][depository], timestamp);
   }
 
   /// @notice Dividend balance of `account` as of unix second `timestamp` (checkpointed).
   function dividendBalanceAt(address account, uint256 tokenId, uint48 timestamp) external view returns (uint256) {
-    return _dividendCheckpoints[tokenId][account].upperLookupRecent(timestamp);
+    return EntityRegistryOps.lookupCheckpoint(_dividendCheckpoints[tokenId][account], timestamp);
   }
 
 }

@@ -27,6 +27,8 @@ library EntityRegistryOps {
   error ShareSupporterHasNoShares();
   error InsufficientShareSupport();
   error NoCirculatingShares();
+  error InvalidFoundationDelay();
+  error InvalidAuthorityAuthorization();
 
   event ControlReserveTokenSynced(bytes32 indexed entityId, address indexed depository, uint256 internalTokenId);
 
@@ -39,6 +41,106 @@ library EntityRegistryOps {
   uint256 internal constant MAX_BOARD_MEMBERS = 255;
   uint32 internal constant MAX_BOARD_CHANGE_DELAY = 30 days;
   uint32 internal constant OPT_IN_FOUNDATION_DELAY = 60 days;
+  bytes32 internal constant EXTEND_FOUNDATION_DELAY_DOMAIN = keccak256("XLN_ENTITY_PROVIDER_EXTEND_FOUNDATION_DELAY_V1");
+  bytes32 internal constant CONTROL_RELEASE_SHARES_DOMAIN = keccak256("XLN_ENTITY_PROVIDER_CONTROL_RELEASE_SHARES_V1");
+  bytes32 internal constant HUB_COLLATERAL_VOTE_DOMAIN = keccak256("XLN_HUB_COLLATERAL_VOTE_V1");
+
+  /// @dev Keep OZ Checkpoints.Trace208 push/lookup bytecode out of EntityRegistry.
+  function pushCheckpoint(Checkpoints.Trace208 storage trace, uint48 key, uint208 value) external {
+    trace.push(key, value);
+  }
+
+  function lookupCheckpoint(Checkpoints.Trace208 storage trace, uint48 timestamp) external view returns (uint256) {
+    return trace.upperLookupRecent(timestamp);
+  }
+
+  /// @dev Validate Foundation delay ratchet and assemble digest in EntityRegistry's DELEGATECALL context.
+  function prepareExtendFoundationDelay(
+    Entity storage entity,
+    mapping(bytes32 => uint256) storage boardEpochs,
+    mapping(bytes32 => uint256) storage controlActionNonces,
+    bytes32 entityId,
+    uint32 newFoundationDelay
+  ) external view returns (uint32 oldDelay, uint256 actionNonce, bytes32 digest) {
+    if (entity.currentBoardHash == bytes32(0)) revert EntityDoesNotExist();
+    oldDelay = entity.articles.foundationDelay;
+    if (oldDelay == 0) {
+      // Owner ruling: Foundation override starts at 0 (off); entities may opt in to >= 60 days.
+      if (newFoundationDelay < OPT_IN_FOUNDATION_DELAY) revert InvalidFoundationDelay();
+    } else if (newFoundationDelay != 0 && newFoundationDelay <= oldDelay) {
+      revert InvalidFoundationDelay();
+    }
+    actionNonce = controlActionNonces[entityId] + 1;
+    digest = keccak256(abi.encode(
+      EXTEND_FOUNDATION_DELAY_DOMAIN,
+      block.chainid,
+      address(this),
+      entityId,
+      boardEpochs[entityId],
+      newFoundationDelay,
+      actionNonce
+    ));
+  }
+
+  /// @dev Check hub attestation count/expiry bounds and build HUB_COLLATERAL_VOTE_DOMAIN digests.
+  function prepareHubAttestationDigests(
+    bytes32 targetEntityId,
+    bytes32 digest,
+    HubVoteAttestation[] calldata hubAttestations
+  ) external view returns (bytes32[] memory hubDigests) {
+    if (hubAttestations.length > MAX_VOTE_HUBS) revert TooManyShareSupporters();
+    hubDigests = new bytes32[](hubAttestations.length);
+    for (uint256 h = 0; h < hubAttestations.length; h++) {
+      HubVoteAttestation calldata att = hubAttestations[h];
+      if (att.expiresAt < block.timestamp || att.expiresAt > block.timestamp + 1 hours) {
+        revert InvalidShareSupportSignature();
+      }
+      hubDigests[h] = keccak256(abi.encode(
+        HUB_COLLATERAL_VOTE_DOMAIN,
+        block.chainid,
+        address(this),
+        targetEntityId,
+        digest,
+        att.hubEntityId,
+        att.expiresAt,
+        keccak256(abi.encode(att.allocations))
+      ));
+    }
+  }
+
+  /// @dev Validate CONTROL share release rules and assemble CONTROL_RELEASE_SHARES_DOMAIN digest.
+  function prepareControlShareRelease(
+    mapping(address => bool) storage isApprovedDepository,
+    Entity storage entity,
+    mapping(bytes32 => uint256) storage boardEpochs,
+    mapping(bytes32 => uint256) storage controlActionNonces,
+    uint256 entityNumber,
+    address recipient,
+    bytes32 beneficiaryEntity,
+    uint256 controlAmount,
+    uint256 dividendAmount,
+    string calldata purpose
+  ) external view returns (uint256 actionNonce, bytes32 digest) {
+    if (recipient == address(0) || !isApprovedDepository[recipient]) revert ShareDepositoryRequired();
+    require(controlAmount > 0 || dividendAmount > 0, "Must release some tokens");
+    bytes32 entityId = bytes32(entityNumber);
+    if (entity.currentBoardHash == bytes32(0)) revert EntityDoesNotExist();
+    if (beneficiaryEntity == bytes32(0) || beneficiaryEntity == entityId) revert InvalidAuthorityAuthorization();
+    actionNonce = controlActionNonces[entityId] + 1;
+    digest = keccak256(abi.encode(
+      CONTROL_RELEASE_SHARES_DOMAIN,
+      block.chainid,
+      address(this),
+      entityNumber,
+      boardEpochs[entityId],
+      recipient,
+      beneficiaryEntity,
+      controlAmount,
+      dividendAmount,
+      keccak256(bytes(purpose)),
+      actionNonce
+    ));
+  }
 
   function _readUint256(address target, bytes memory request, uint256 gasLimit)
     private view returns (bool ok, uint256 value)
