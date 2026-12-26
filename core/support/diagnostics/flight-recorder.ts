@@ -106,16 +106,41 @@ const scrubStringValue = (value: string, key: string, state: ScrubState): string
   return scrubbed;
 };
 
+const RESERVED_CAPSULE_KEYS = new Set(['__mapEntries', '__setValues', '__redactedBytes', '__xlnType']);
+
+const isDensePlainArray = (value: readonly unknown[]): boolean => {
+  if (Object.getPrototypeOf(value) !== Array.prototype) return false;
+  if (Reflect.ownKeys(value).length !== value.length + 1) return false;
+  if (Object.keys(value).length !== value.length) return false;
+  for (let i = 0; i < value.length; i += 1) {
+    if (!Object.hasOwn(value, i)) return false;
+  }
+  return true;
+};
+
 const stripMapEntryPairs = (entries: Iterable<unknown>, seen: Set<object>, state: ScrubState): unknown[] => {
   const pairs: unknown[] = [];
   for (const item of entries) {
     if (Array.isArray(item) && item.length === 2) {
-      if (typeof item[0] === 'string' && isCapsuleSensitiveKey(item[0])) {
+      if (seen.has(item)) {
         state.redacted = true;
+        pairs.push('[circular]');
         continue;
       }
-      const keyName = typeof item[0] === 'string' ? item[0] : '';
-      pairs.push([scrubValue(item[0], '', seen, state), scrubValue(item[1], keyName, seen, state)]);
+      if (!isDensePlainArray(item)) {
+        state.redacted = true;
+      }
+      seen.add(item);
+      try {
+        if (typeof item[0] === 'string' && isCapsuleSensitiveKey(item[0])) {
+          state.redacted = true;
+          continue;
+        }
+        const keyName = typeof item[0] === 'string' ? item[0] : '';
+        pairs.push([scrubValue(item[0], '', seen, state), scrubValue(item[1], keyName, seen, state)]);
+      } finally {
+        seen.delete(item);
+      }
     } else {
       pairs.push(scrubValue(item, '', seen, state));
     }
@@ -140,16 +165,6 @@ const parseWalRef = (raw: unknown): FlightRecorderWalRef => {
     throw new Error('FLIGHT_RECORDER_CAPSULE_WAL_REF_INVALID');
   }
   return { walHeight, entityId };
-};
-
-const isDensePlainArray = (value: readonly unknown[]): boolean => {
-  if (Object.getPrototypeOf(value) !== Array.prototype) return false;
-  if (Reflect.ownKeys(value).length !== value.length + 1) return false;
-  if (Object.keys(value).length !== value.length) return false;
-  for (let i = 0; i < value.length; i += 1) {
-    if (!Object.hasOwn(value, i)) return false;
-  }
-  return true;
 };
 
 const scrubValue = (value: unknown, key: string, seen: Set<object>, state: ScrubState): unknown => {
@@ -215,13 +230,29 @@ const scrubValue = (value: unknown, key: string, seen: Set<object>, state: Scrub
     }
     const out: Record<string, unknown> = {};
     for (const [k, v] of ownEntries) {
-      if (isCapsuleSensitiveKey(k) || k === 'provider' || k === 'ethersProvider') {
+      if (isCapsuleSensitiveKey(k) || k === 'provider' || k === 'ethersProvider' || k === '__proto__') {
         state.redacted = true;
         continue;
       }
-      out[k] = k === '__mapEntries' && Array.isArray(v)
-        ? stripMapEntryPairs(v, seen, state)
-        : scrubValue(v, k, seen, state);
+      if (RESERVED_CAPSULE_KEYS.has(k)) {
+        state.redacted = true;
+      }
+      if (k === '__mapEntries' && Array.isArray(v)) {
+        if (seen.has(v)) {
+          state.redacted = true;
+          out[k] = '[circular]';
+        } else {
+          if (!isDensePlainArray(v)) state.redacted = true;
+          seen.add(v);
+          try {
+            out[k] = stripMapEntryPairs(v, seen, state);
+          } finally {
+            seen.delete(v);
+          }
+        }
+      } else {
+        out[k] = scrubValue(v, k, seen, state);
+      }
     }
     return out;
   } finally {

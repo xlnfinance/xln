@@ -186,6 +186,7 @@ test('flight recorder strips forbidden secrets, preserves DAG/Map, bounds rate-l
   Object.defineProperty(setWithHidden, 'hidden', { value: 1, enumerable: false });
   const objWithSymbol: Record<PropertyKey, unknown> = { ok: true };
   objWithSymbol[Symbol('tag')] = 1;
+  const ownProtoObj: unknown = JSON.parse('{"__proto__":{"polluted":1},"ok":true}');
 
   for (const [errorCode, preState] of [
     ['CUSTOM_ITERABLE', new Snapshot(7)],
@@ -201,6 +202,10 @@ test('flight recorder strips forbidden secrets, preserves DAG/Map, bounds rate-l
     ['SET_NON_ENUM_KEY', setWithHidden],
     ['OBJ_PROVIDER_KEY', { provider: { url: 'ok' } }],
     ['OBJ_SYMBOL_KEY', objWithSymbol],
+    ['MAP_ENTRIES_OUTER_EXPANDO', { __mapEntries: Object.assign([['k', 1]], { revision: 7 }) }],
+    ['MAP_ENTRIES_PAIR_EXPANDO', { __mapEntries: [Object.assign(['k', 1], { revision: 7 })] }],
+    ['OBJ_OWN_PROTO', ownProtoObj],
+    ['OBJ_SENTINEL_KEY', { __xlnType: 'BigInt', value: '1' }],
   ] as const) {
     const lossy = recorder.capture({
       schemaVersion: 12,
@@ -217,6 +222,9 @@ test('flight recorder strips forbidden secrets, preserves DAG/Map, bounds rate-l
     });
     expect(lossy, errorCode).not.toBeNull();
     expect(lossy!.replayable, errorCode).toBe(false);
+    if (errorCode === 'OBJ_OWN_PROTO') {
+      expect(lossy!.preStateJson).not.toContain('polluted');
+    }
   }
 
   const normalizedKeys = recorder.capture({
