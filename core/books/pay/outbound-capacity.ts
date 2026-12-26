@@ -1,5 +1,5 @@
 import { getAccountPerspective } from '../../account/state/perspective';
-import { deriveDelta } from '../../account/utils';
+import { effectiveAccountOutCapacity } from '../../account/validation/lending-risk';
 import type { BookIntentSlotWriter } from '../../entity/books/book-intents';
 import { findAccountKey } from '../../entity/tx/account-key';
 import { outboundDebit } from '../../entity/tx/handlers/account/orderbook/same/pass';
@@ -73,7 +73,7 @@ export const createInboundCapacityReader = (state: EntityState) => {
       if (!account || !delta) return { available: 0n, existingObligation: 0n };
       const { iAmLeft } = getAccountPerspective(account.state, state.entityId);
       const byHashlock = new Map<string, bigint>();
-      let remaining = deriveDelta(delta, iAmLeft).outCapacity;
+      let remaining = effectiveAccountOutCapacity(account, tokenId, iAmLeft);
       groups ??= groupUnsettledPaybook(state);
       for (const entry of groups.get(key) ?? []) {
         if (!isUnsettledOutboundPaybookEntry(entry, peer, tokenId)) continue;
@@ -128,7 +128,7 @@ export const committedAvailableOutboundCapacity = (
   const delta = account.state.deltas.get(tokenId);
   if (!delta) return 0n;
   const { iAmLeft } = getAccountPerspective(account.state, state.entityId);
-  const base = deriveDelta(delta, iAmLeft).outCapacity;
+  const base = effectiveAccountOutCapacity(account, tokenId, iAmLeft);
   const entries = options?.bookIntentSlot
     ? options.bookIntentSlot.entriesOverlay(state)
     : state.paybook.entries.values();

@@ -1,6 +1,5 @@
 import type { AccountReplica } from '../../../../../../types/account';
-import { deriveDelta } from '../../../../../../account/utils';
-import { createDefaultDelta } from '../../../../../../account/state/delta';
+import { effectiveAccountOutCapacity } from '../../../../../../account/validation/lending-risk';
 import {
   baseAmountFromLotsForDecimals, quoteAmountFromWeightedLotsForDecimals, deriveSide,
   type ApplyCommandOptions,
@@ -59,10 +58,10 @@ export const sameMatchCapacity = (pass: SameOrderbookPass): NonNullable<ApplyCom
     const key = `${offer.accountId}:${offer.wantTokenId}:${payerIsLeft ? 'L' : 'R'}`;
     const available = awaitsTokenDebit(pass, offer.accountId, account, offer.wantTokenId)
       ? 0n
-      : deriveDelta(
-          account.state.deltas.get(offer.wantTokenId) ?? createDefaultDelta(offer.wantTokenId),
-          payerIsLeft,
-        ).outCapacity - queuedDebit(account, offer.accountId, offer.wantTokenId, payerIsLeft);
+      : effectiveAccountOutCapacity(account, offer.wantTokenId, payerIsLeft, {
+          includeSwapOffers: (account.state.subcontracts?.size ?? 0) > 0,
+          excludeOfferId: offer.offerId,
+        }) - queuedDebit(account, offer.accountId, offer.wantTokenId, payerIsLeft);
     return { key, amount, available: available - (reserve ? consumed.get(key) ?? 0n : 0n) };
   };
   return (maker, takerOrderId, price, qty, reserve = true) => {

@@ -8,7 +8,7 @@ import { LIMITS } from '../../config/constants';
 import { isLeftEntity } from '../../protocol/identity/entity-id';
 import type { AccountReplica, AccountTx } from '../../types/account';
 import { getSignedSettlementWorkspaceTxError } from '../tx/handlers/settlement/transition';
-import { deriveDelta } from '../utils';
+import { effectiveAccountOutCapacity } from '../validation/lending-risk';
 
 type DirectPayment = Extract<AccountTx, { type: 'direct_payment' }>;
 
@@ -46,7 +46,9 @@ export const heldForwardWaits = (account: AccountReplica, tx: AccountTx): boolea
   if (getSignedSettlementWorkspaceTxError(account, tx) !== undefined) return true;
   const delta = account.state.deltas.get(tx.data.tokenId);
   const { fromEntity, toEntity } = account.proofHeader;
-  return !delta || tx.data.amount > deriveDelta(delta, isLeftEntity(fromEntity, toEntity)).outCapacity;
+  if (!delta) return true;
+  const isLeft = isLeftEntity(fromEntity, toEntity);
+  return tx.data.amount > effectiveAccountOutCapacity(account, tx.data.tokenId, isLeft);
 };
 
 /** Whether anything but waiting money is queued. A held payment must not stop other work of the Account. */
