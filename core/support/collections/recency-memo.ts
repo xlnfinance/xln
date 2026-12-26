@@ -6,9 +6,20 @@ export const MEMO_GENERATION_BYTES = 14 * 1024 * 1024;
 
 /** Memory of a plain value: text and bytes by their length, everything else by a flat estimate. */
 const heapBytes = (value: unknown): number => {
-  if (typeof value === 'string') return value.length;
+  if (typeof value === 'string') return 32 + value.length * 2;
   if (value === null || typeof value !== 'object') return 16;
+  if (value instanceof ArrayBuffer) return 64 + value.byteLength;
   if (ArrayBuffer.isView(value)) return 64 + value.byteLength;
+  if (value instanceof Map) {
+    let bytes = 64;
+    for (const [k, v] of value) bytes += 32 + heapBytes(k) + heapBytes(v);
+    return bytes;
+  }
+  if (value instanceof Set) {
+    let bytes = 64;
+    for (const v of value) bytes += 24 + heapBytes(v);
+    return bytes;
+  }
   let bytes = 64;
   for (const part of Object.values(value)) bytes += 32 + heapBytes(part);
   return bytes;
@@ -30,6 +41,7 @@ const heapBytes = (value: unknown): number => {
  */
 export class RecencyMemo<K, V> {
   #fresh = new Map<K, V>();
+  #freshEntryBytes = new Map<K, number>();
   #stale = new Map<K, V>();
   #freshBytes = 0;
   readonly #generationSize: number;
@@ -58,20 +70,30 @@ export class RecencyMemo<K, V> {
   }
 
   set(key: K, value: V): V {
-    const bytes = this.#generationBytes === Infinity ? 0 : heapBytes(key) + heapBytes(value);
-    const full = this.#fresh.size >= this.#generationSize || this.#freshBytes + bytes > this.#generationBytes;
-    if (full && !this.#fresh.has(key)) {
+    const trackBytes = this.#generationBytes !== Infinity;
+    const bytes = trackBytes ? heapBytes(key) + heapBytes(value) : 0;
+    const hadKey = this.#fresh.has(key);
+    const oldBytes = hadKey && trackBytes ? (this.#freshEntryBytes.get(key) ?? 0) : 0;
+    const projectedBytes = this.#freshBytes - oldBytes + bytes;
+    const full = !hadKey && (this.#fresh.size >= this.#generationSize || projectedBytes > this.#generationBytes);
+    if (full) {
       this.#stale = this.#fresh;
       this.#fresh = new Map();
+      this.#freshEntryBytes = new Map();
       this.#freshBytes = 0;
     }
-    this.#freshBytes += bytes;
+    this.#freshBytes = (full ? 0 : this.#freshBytes - oldBytes) + bytes;
+    if (trackBytes) this.#freshEntryBytes.set(key, bytes);
     this.#fresh.set(key, value);
     return value;
   }
 
   delete(key: K): void {
-    this.#fresh.delete(key);
+    if (this.#fresh.delete(key)) {
+      const oldBytes = this.#freshEntryBytes.get(key) ?? 0;
+      this.#freshEntryBytes.delete(key);
+      this.#freshBytes = Math.max(0, this.#freshBytes - oldBytes);
+    }
     this.#stale.delete(key);
   }
 

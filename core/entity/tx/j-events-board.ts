@@ -71,18 +71,20 @@ export const applyCertifiedBoardJEvent = (
     jurisdiction,
     event,
   );
-  cacheCertifiedBoardNodes(env, applied.newNodes);
-  newState.certifiedBoardState = applied.state;
-  addMessage(newState, `🔐 BOARD AUTHORITY: ${event.type} | Block ${blockNumber}`);
-  if (event.type !== 'BoardActivated') return;
+  if (event.type !== 'BoardActivated') {
+    cacheCertifiedBoardNodes(env, applied.newNodes);
+    newState.certifiedBoardState = applied.state;
+    addMessage(newState, `🔐 BOARD AUTHORITY: ${event.type} | Block ${blockNumber}`);
+    return;
+  }
 
   const isLocalEntity =
     event.data.entityId.toLowerCase() === newState.entityId.toLowerCase();
   const pending = newState.entityRegistryActionState?.pending;
   if (isLocalEntity && pending) {
     const certifiedBoard = resolveObserverCertifiedBoardRecord(
-      newState,
-      getCertifiedBoardNodeStore(env),
+      { ...newState, certifiedBoardState: applied.state },
+      new Map([...getCertifiedBoardNodeStore(env), ...applied.newNodes]),
       newState.entityId,
     );
     if (!certifiedBoard) {
@@ -101,6 +103,9 @@ export const applyCertifiedBoardJEvent = (
       addMessage(newState, '🛑 Pending EntityRegistry action expired at board activation');
     }
   }
+  cacheCertifiedBoardNodes(env, applied.newNodes);
+  newState.certifiedBoardState = applied.state;
+  addMessage(newState, `🔐 BOARD AUTHORITY: ${event.type} | Block ${blockNumber}`);
 
   const boardHankoRefresh = markBoardRotationHankoRefreshesPending(
     env,

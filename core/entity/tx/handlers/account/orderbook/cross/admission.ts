@@ -72,8 +72,8 @@ export const prepareCrossOrderbookOffer = (
       ? forkBookState(publishedBook)
       : createEmptyPairBook(
       getSwapPairPolicyByBaseQuote(
-        rawOffer.giveTokenId,
-        rawOffer.wantTokenId,
+        marketOffer.baseTokenId,
+        marketOffer.quoteTokenId,
       ).bookBucketWidthTicks,
     );
     pass.bookCache.set(marketOffer.pairId, committedBook);

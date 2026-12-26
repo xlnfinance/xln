@@ -68,9 +68,12 @@ const validateLeaderVoteBody = (
   return vote;
 };
 
+const MAX_LEADER_CERT_DEPTH = 8;
+
 export const validateEntityLeaderVote = (
   value: unknown,
   context: string,
+  depth = 0,
 ): void => {
   const vote = validateLeaderVoteBody(value, context);
   validateString(vote['voterId'], `${context}.voterId`);
@@ -80,9 +83,23 @@ export const validateEntityLeaderVote = (
     validateString(vote['signature'], `${context}.signature`);
   }
   if (vote['preparedFrame'] !== undefined) {
+    if (depth >= MAX_LEADER_CERT_DEPTH) {
+      throw new FinancialDataCorruptionError(`${context}.preparedFrame nesting depth exceeded`);
+    }
+    const preparedFrame = vote['preparedFrame'];
+    if (
+      preparedFrame &&
+      typeof preparedFrame === 'object' &&
+      (preparedFrame as Record<string, unknown>)['leader'] &&
+      typeof (preparedFrame as Record<string, unknown>)['leader'] === 'object' &&
+      ((preparedFrame as Record<string, unknown>)['leader'] as Record<string, unknown>)['relayCertificate'] !== undefined
+    ) {
+      throw new FinancialDataCorruptionError(`${context}.preparedFrame.leader.relayCertificate forbidden`);
+    }
     validateProposedEntityFrame(
-      vote['preparedFrame'],
+      preparedFrame,
       `${context}.preparedFrame`,
+      depth + 1,
     );
   }
   if (vote['highQC'] !== undefined) {
@@ -93,6 +110,7 @@ export const validateEntityLeaderVote = (
 export const validateEntityLeaderCertificate = (
   value: unknown,
   context: string,
+  depth = 0,
 ): void => {
   const certificate = validateLeaderVoteBody(value, context);
   const votes = validateMapInstance(certificate['votes'], `${context}.votes`);
@@ -127,7 +145,7 @@ export const validateEntityLeaderCertificate = (
           `${context}.preparedVotes signer ID must be non-empty`,
         );
       }
-      validateEntityLeaderVote(value, `${context}.preparedVotes[${signerId}]`);
+      validateEntityLeaderVote(value, `${context}.preparedVotes[${signerId}]`, depth);
       const vote = value as EntityLeaderTimeoutVote;
       if (
         vote.voterId.toLowerCase() !== signerId.toLowerCase() ||
@@ -232,6 +250,7 @@ const validateFrameLeader = (
   value: unknown,
   entityContext: ReturnType<typeof validateEntityInfraContext>,
   context: string,
+  depth = 0,
 ): void => {
   const leader = validateObject(value, `${context}.leader`);
   rejectUnexpectedKeys(
@@ -258,12 +277,14 @@ const validateFrameLeader = (
     validateEntityLeaderCertificate(
       leader['certificate'],
       `${context}.leader.certificate`,
+      depth,
     );
   }
   if (leader['relayCertificate'] !== undefined) {
     validateEntityLeaderCertificate(
       leader['relayCertificate'],
       `${context}.leader.relayCertificate`,
+      depth,
     );
   }
 };
@@ -325,6 +346,7 @@ const validateFrameOptionalEvidence = (
 function assertProposedEntityFrame(
   frame: Record<string, unknown>,
   context: string,
+  depth = 0,
 ): asserts frame is Record<string, unknown> & DecodedEntityFrame {
   const entityContext = validateFrameIdentityAndContext(frame, context);
   validateEntityTxs(frame['txs'], `${context}.txs`);
@@ -337,7 +359,7 @@ function assertProposedEntityFrame(
   const parentFrameHash = String(frame['parentFrameHash']);
   if (parentFrameHash !== 'genesis') toFrameHash(parentFrameHash);
   toFrameHash(hash);
-  validateFrameLeader(frame['leader'], entityContext, context);
+  validateFrameLeader(frame['leader'], entityContext, context, depth);
   validateFrameOptionalEvidence(frame, context);
 }
 
@@ -451,11 +473,12 @@ export const trustLocallyCertifiedEntityFrame = (frame: EntityFrame): void => {
 export const validateProposedEntityFrame = (
   value: unknown,
   context: string,
+  depth = 0,
 ): DecodedEntityFrame => {
   const entityId = (value as Partial<EntityFrame> | null | undefined)?.entityContext?.entityId;
   if (entityId !== undefined && locallyCertifiedFrames.get(entityId) === value) return value as DecodedEntityFrame;
   const frame = validateObject(value, context);
-  assertProposedEntityFrame(frame, context);
+  assertProposedEntityFrame(frame, context, depth);
   try {
     assertEntityFrameTotalByteBudget({
       prevFrameHash: frame.parentFrameHash,

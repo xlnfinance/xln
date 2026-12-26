@@ -4,6 +4,7 @@ import {
   applyCommand,
   commitBookOverlay,
   crossJurisdictionExecutableQtyLotsForDimensions,
+  forkBookState,
   getBookOrder,
   getSwapPairDimensions,
   type BookOrderState,
@@ -43,7 +44,8 @@ export const removeCrossBookOrderAfterFill = (
   orderId: string,
   reason: string,
 ): void => {
-  const book = pass.bookCache.get(pairId) ?? pass.ext.books.get(pairId);
+  const published = pass.ext.books.get(pairId);
+  const book = pass.bookCache.get(pairId) ?? (published ? forkBookState(published) : undefined);
   if (!book || !getBookOrder(book, orderId)) return;
   removeCrossBookOrder(pass, pairId, book, orderId);
   orderbookCrossLog.debug('book.remove_resolving', {

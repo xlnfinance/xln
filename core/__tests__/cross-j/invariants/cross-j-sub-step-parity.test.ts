@@ -1,5 +1,10 @@
 import { expect, test } from 'bun:test';
-import { applyCrossJurisdictionFillProgress, crossJurisdictionFillRatioAfter, withCanonicalCrossJurisdictionRouteHash } from '../../../extensions/cross-j';
+import {
+  applyCrossJurisdictionFillProgress,
+  cooperativeCrossJurisdictionSourceSpend,
+  crossJurisdictionFillRatioAfter,
+  withCanonicalCrossJurisdictionRouteHash,
+} from '../../../extensions/cross-j';
 import { buildCrossJurisdictionFillProgressData } from '../../../extensions/cross-j/fill-notice';
 import {
   buildCrossJurisdictionCancelInstruction,
@@ -123,4 +128,34 @@ test('cross-j multi-lot sub-step fill persists execution progress, shrinks remai
   expect(stepped).toMatchObject({ fillSeq: 3, cancelRemainder: false });
   expect(applyCrossJurisdictionFillProgress(afterSub, buildCrossJurisdictionFillProgressData(stepped), 3_000))
     .toMatchObject({ cumulativeFillRatio: 3, executionTargetAmount: 3_100n });
+});
+
+test('cooperativeCrossJurisdictionSourceSpend applies buy-side fair-spend floor when settled target exceeds executed target', () => {
+  const buyRoute = withCanonicalCrossJurisdictionRouteHash({
+    orderId: 'order-buy-floor',
+    source: {
+      jurisdiction: 'stack:1:0x1111111111111111111111111111111111111111',
+      entityId: '0x2222222222222222222222222222222222222222222222222222222222222222',
+      counterpartyEntityId: '0x1111111111111111111111111111111111111111111111111111111111111111',
+      tokenId: 1,
+      amount: 1_000_000n,
+    },
+    target: {
+      jurisdiction: 'stack:2:0x2222222222222222222222222222222222222222',
+      entityId: '0x3333333333333333333333333333333333333333333333333333333333333333',
+      counterpartyEntityId: '0x4444444444444444444444444444444444444444444444444444444444444444',
+      tokenId: 2,
+      amount: 1_000_000n,
+    },
+    status: 'partially_filled',
+    createdAt: 1_000,
+    updatedAt: 1_000,
+    fillSeq: 1,
+    cumulativeFillRatio: 1_000,
+    executionSourceAmount: 100n,
+    executionTargetAmount: 200n,
+  });
+  expect(cooperativeCrossJurisdictionSourceSpend(buyRoute, 150n, 200n)).toBe(100n);
+  expect(cooperativeCrossJurisdictionSourceSpend(buyRoute, 150n, 250n)).toBe(125n);
+  expect(cooperativeCrossJurisdictionSourceSpend(buyRoute, 120n, 250n)).toBe(120n);
 });

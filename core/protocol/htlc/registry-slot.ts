@@ -15,13 +15,16 @@ export const routeLegOfRegistrySlot = (
   route: CrossJurisdictionSwapRoute,
   stackId: string,
   ladderHash: string,
-): 'source' | 'target' | undefined =>
-  (['source', 'target'] as const).find(leg => {
+): 'source' | 'target' | undefined => {
+  const normalizedStackId = stackId.toLowerCase();
+  const normalizedLadderHash = ladderHash.toLowerCase();
+  return (['source', 'target'] as const).find(leg => {
     const pull = leg === 'source' ? route.sourcePull : route.targetPull;
     return pull !== undefined
-      && route[leg].jurisdiction.toLowerCase() === stackId
-      && ladderHashForPull(pull) === ladderHash;
+      && route[leg].jurisdiction.toLowerCase() === normalizedStackId
+      && ladderHashForPull(pull) === normalizedLadderHash;
   });
+};
 
 /** The form the contract takes: the unused half of a witness is zero. */
 export const revealWitness = (

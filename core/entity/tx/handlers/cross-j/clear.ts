@@ -326,8 +326,12 @@ const queuePairedClose = (
   }]));
   const signerId = state.config.validators[0];
   if (signerId) outputs.push({ entityId: state.entityId, signerId, entityTxs: [] });
+  const committed = getCrossJurisdictionCommittedFillAmounts(route);
   const executionAmount = cooperativeCrossJurisdictionSourceSpend(
-    route, getCrossJurisdictionCommittedFillAmounts(route).filledSourceAmount);
+    route,
+    committed.filledSourceAmount,
+    committed.filledTargetAmount,
+  );
   return [{
     accountId,
     tx: {

@@ -28,12 +28,20 @@ export const CROSS_J_MAX_FILL_RATIO = 65_535;
 export function cooperativeCrossJurisdictionSourceSpend(
   route: CrossJurisdictionSwapRoute,
   grossSourceAmount: bigint,
+  grossTargetAmount?: bigint,
 ): bigint | undefined {
   if (deriveCanonicalCrossJurisdictionMarket(route).sourceIsBase || grossSourceAmount === 0n) return undefined;
   const exact = route.executionSourceAmount;
   if (exact === undefined || exact <= 0n || exact > grossSourceAmount) {
     throw haltRuntimeFailure('CROSS_J_SOURCE_EXECUTION_INVALID',
       `CROSS_J_SOURCE_EXECUTION_INVALID:${route.orderId}:exact=${String(exact)}:gross=${grossSourceAmount}`);
+  }
+  if (grossTargetAmount !== undefined) {
+    const executedTarget = route.executionTargetAmount;
+    if (executedTarget !== undefined && executedTarget > 0n && grossTargetAmount > executedTarget) {
+      const fairFloor = (exact * grossTargetAmount + executedTarget - 1n) / executedTarget;
+      return fairFloor >= grossSourceAmount ? grossSourceAmount : fairFloor;
+    }
   }
   return exact;
 }

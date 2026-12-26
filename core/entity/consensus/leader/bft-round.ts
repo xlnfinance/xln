@@ -597,6 +597,13 @@ const handleIncomingBftQC = async (
     bufferPendingPrepareQC(workingReplica, qc);
     return commitEntityConsensusInput(context);
   }
+  if (
+    workingReplica.commitQC &&
+    workingReplica.commitQC.height === qc.height &&
+    normalizeEntityRef(workingReplica.commitQC.frameHash) !== normalizeEntityRef(qc.frameHash)
+  ) {
+    return rejectEntityConsensusInput(context, 'BFT_COMMIT_QC_CONFLICT');
+  }
   const canAdvanceCommitQC =
     !workingReplica.commitQC || workingReplica.commitQC.height !== qc.height || qc.view >= workingReplica.commitQC.view;
   if (matchingExecution && proposal && execution) {

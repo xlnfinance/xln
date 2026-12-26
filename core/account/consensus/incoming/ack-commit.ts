@@ -81,8 +81,7 @@ const repeatedAckMaterial = (
     && (dispute.nonce < stored || (account.pendingFrame !== undefined && dispute.nonce <= Number(account.currentDisputeProofNonce ?? 0)))
     && dispute.proofBodyHash.toLowerCase() === account.counterpartyDisputeProofBodyHash?.toLowerCase();
   if (dispute && !superseded && !refusesPendingFrame(account, dispute) && (
-    dispute.hanko !== account.counterpartyDisputeProofHanko
-    || dispute.hash.toLowerCase() !== account.counterpartyDisputeHash?.toLowerCase()
+    dispute.hash.toLowerCase() !== account.counterpartyDisputeHash?.toLowerCase()
     || dispute.proofBodyHash.toLowerCase() !== account.counterpartyDisputeProofBodyHash?.toLowerCase()
     || dispute.nonce !== account.counterpartyDisputeProofNonce
     || dispute.proposerIsLeft !== account.counterpartyDisputeProofProposerIsLeft

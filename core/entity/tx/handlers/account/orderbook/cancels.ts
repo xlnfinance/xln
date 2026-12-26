@@ -20,6 +20,7 @@ import { crossJurisdictionBookOwnerRef } from '../../../../../extensions/cross-j
 import { buildCrossJurisdictionBookRemovalOutput } from '../../../j-events-htlc/cross-j-outputs';
 import { liveSourceOrderRoute } from '../../../j-events-htlc/cross-jurisdiction-helpers';
 import {
+  hasQueuedSwapResolveForEntityState,
   queueUniqueSwapResolveForEntityState,
   type AccountTxTarget,
 } from './queue';
@@ -113,6 +114,10 @@ export function processOrderbookCancels(
 
     if (matchingBooks.length > 1) {
       throw haltRuntimeFailure("ORDERBOOK_DUPLICATE_BOOK_ORDER", `ORDERBOOK_DUPLICATE_BOOK_ORDER: order=${namespacedOrderId} matches=${matchingBooks.length}`);
+    }
+    if (!route && hasQueuedSwapResolveForEntityState(hubState, queuedSwapResolutions, accountId, offerId)) {
+      orderbookLog.debug('cancel.deferred_pending_resolve', { offer: shortOrder(offerId, 8), account: shortId(accountId, 8) });
+      continue;
     }
 
     for (const { bookKey, book, ownerId } of matchingBooks) {

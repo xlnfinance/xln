@@ -21,7 +21,7 @@ export const sameMatchCapacity = (pass: SameOrderbookPass): NonNullable<ApplyCom
   // in that order. An earlier debit the resolve ignores would fail it, and a failed resolve halts
   // the Hub; a debit that gets dropped instead only leaves spare room.
   const queuedDebit = (account: AccountReplica, accountId: string, tokenId: number, payerIsLeft: boolean): bigint => {
-    const key = `${accountId}:${tokenId}`;
+    const key = `${accountId}:${tokenId}:${payerIsLeft ? 'L' : 'R'}`;
     let total = queuedDebits.get(key);
     if (total === undefined) {
       total = queuedTokenDebit(account, [...account.mempool, ...pass.stagedAccountTxs(accountId)], tokenId, payerIsLeft);
@@ -39,8 +39,9 @@ export const sameMatchCapacity = (pass: SameOrderbookPass): NonNullable<ApplyCom
       const account = pass.hubState.accounts.get(accountId);
       const queuedOffer = account?.state.swapOffers.get(tx.data.offerId);
       if (!account || !queuedOffer) continue;
-      const queued = queuedDebit(account, accountId, queuedOffer.wantTokenId, !queuedOffer.makerIsLeft);
-      queuedDebits.set(`${accountId}:${queuedOffer.wantTokenId}`, queued + tx.data.wantAmount);
+      const payerIsLeft = !queuedOffer.makerIsLeft;
+      const queued = queuedDebit(account, accountId, queuedOffer.wantTokenId, payerIsLeft);
+      queuedDebits.set(`${accountId}:${queuedOffer.wantTokenId}:${payerIsLeft ? 'L' : 'R'}`, queued + tx.data.wantAmount);
     }
   };
 
@@ -54,13 +55,14 @@ export const sameMatchCapacity = (pass: SameOrderbookPass): NonNullable<ApplyCom
     const amount = ask
       ? quoteAmountFromWeightedLotsForDecimals(baseDecimals, quoteDecimals, price * qty)
       : baseAmountFromLotsForDecimals(baseDecimals, qty);
-    const key = `${offer.accountId}:${offer.wantTokenId}`;
+    const payerIsLeft = !offer.makerIsLeft;
+    const key = `${offer.accountId}:${offer.wantTokenId}:${payerIsLeft ? 'L' : 'R'}`;
     const available = awaitsTokenDebit(pass, offer.accountId, account, offer.wantTokenId)
       ? 0n
       : deriveDelta(
           account.state.deltas.get(offer.wantTokenId) ?? createDefaultDelta(offer.wantTokenId),
-          !offer.makerIsLeft,
-        ).outCapacity - queuedDebit(account, offer.accountId, offer.wantTokenId, !offer.makerIsLeft);
+          payerIsLeft,
+        ).outCapacity - queuedDebit(account, offer.accountId, offer.wantTokenId, payerIsLeft);
     return { key, amount, available: available - (reserve ? consumed.get(key) ?? 0n : 0n) };
   };
   return (maker, takerOrderId, price, qty, reserve = true) => {

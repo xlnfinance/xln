@@ -129,11 +129,17 @@ const getCertificateSignedVotes = (certificate: EntityLeaderCertificate): Map<st
   );
 };
 
+const MAX_LEADER_CERT_DEPTH = 8;
+
 export const verifyEntityLeaderCertificate = (
   env: EntityRuntimeContext,
   state: EntityLeaderStateView,
   frame: EntityFrame,
+  depth = 0,
 ): boolean => {
+  if (depth > MAX_LEADER_CERT_DEPTH) {
+    throw new Error(`ENTITY_PREPARED_DEPTH_EXCEEDED:${depth}:${MAX_LEADER_CERT_DEPTH}`);
+  }
   const committedLeader = getEntityLeaderState(state);
   const proposedLeaderId = frame.leader.proposerSignerId.toLowerCase();
   const certificate = frame.leader.certificate;
@@ -182,7 +188,7 @@ export const verifyEntityLeaderCertificate = (
   // then Byzantine V2 collects {V2(with F0), V3(empty)} and proposes F1 != F0
   // with `certificate` and no `relayCertificate`; honest V3 must reject F1.
   try {
-    const requiredPrepared = selectPreparedFrameFromCertificate(env, state, certificate);
+    const requiredPrepared = selectPreparedFrameFromCertificate(env, state, certificate, depth);
     if (requiredPrepared) {
       if (requiredPrepared.frame.hash !== frame.hash) return false;
       if (certificate.preparedFrameHash && certificate.preparedFrameHash !== requiredPrepared.frame.hash) return false;
@@ -205,6 +211,7 @@ const validatePreparedFrameEvidence = (
   certificate: EntityLeaderCertificate,
   evidence: EntityFrame,
   highQC: EntityBftQC,
+  depth: number,
 ): void => {
   if (evidence.height !== certificate.targetHeight) {
     throw new Error(`ENTITY_PREPARED_HEIGHT_MISMATCH:${evidence.height}:${certificate.targetHeight}`);
@@ -224,7 +231,7 @@ const validatePreparedFrameEvidence = (
   if (evidenceView >= certificate.toView) {
     throw new Error(`ENTITY_PREPARED_VIEW_NOT_LOWER:${evidence.hash}:${evidenceView}:${certificate.toView}`);
   }
-  if (!verifyEntityLeaderCertificate(env, state, evidence)) {
+  if (!verifyEntityLeaderCertificate(env, state, evidence, depth + 1)) {
     throw new Error(`ENTITY_PREPARED_LEADER_INVALID:${evidence.hash}:${evidence.leader.view}`);
   }
   const boardHash = computeAuthorityBoardHash(env, state.config);
@@ -243,14 +250,18 @@ export const selectPreparedFrameFromCertificate = (
   env: EntityRuntimeContext,
   state: EntityLeaderStateView,
   certificate: EntityLeaderCertificate,
+  depth = 0,
 ): SelectedPreparedEvidence | null => {
+  if (depth > MAX_LEADER_CERT_DEPTH) {
+    throw new Error(`ENTITY_PREPARED_DEPTH_EXCEEDED:${depth}:${MAX_LEADER_CERT_DEPTH}`);
+  }
   const candidates: SelectedPreparedEvidence[] = [];
   for (const vote of getCertificateSignedVotes(certificate).values()) {
     if (Boolean(vote.highQC) !== Boolean(vote.preparedFrame)) {
       throw new Error(`ENTITY_PREPARED_HIGH_QC_EVIDENCE_INCOMPLETE:${certificate.toView}`);
     }
     if (!vote.highQC || !vote.preparedFrame) continue;
-    validatePreparedFrameEvidence(env, state, certificate, vote.preparedFrame, vote.highQC);
+    validatePreparedFrameEvidence(env, state, certificate, vote.preparedFrame, vote.highQC, depth);
     candidates.push({ frame: vote.preparedFrame, highQC: cloneEntityBftQC(vote.highQC) });
   }
   if (candidates.length === 0) return null;

@@ -164,10 +164,12 @@ export const encryptOpaqueHtlcBytes = (
   const ephemeralSecret = keyBytes(ephemeralPrivateKey, 'HTLC_EPHEMERAL_PRIVATE_KEY_INVALID');
   const ephemeralPublic = x25519PublicKey(ephemeralSecret);
   let recipient: Uint8Array;
-  let shared: Uint8Array;
+  let key: Uint8Array;
+  const context = contextBytes(contextHash);
   try {
     recipient = keyBytes(recipientPublicKey, 'HTLC_ENTITY_ENCRYPTION_PUBLIC_KEY_INVALID');
-    shared = x25519SharedSecret(ephemeralSecret, recipient);
+    const shared = x25519SharedSecret(ephemeralSecret, recipient);
+    key = aeadKey(shared, context);
   } catch (error) {
     // The recipient key comes from a peer-signed gossip profile. A zero or
     // low-order point fails here; that rejects this payment, it is not a
@@ -175,9 +177,8 @@ export const encryptOpaqueHtlcBytes = (
     const code = 'HTLC_RECIPIENT_ENCRYPTION_KEY_INVALID';
     throw new FailureDispositionError('reject', code, code, { cause: error });
   }
-  const context = contextBytes(contextHash);
   const nonce = deriveNonce(ephemeralPublic, recipient, context);
-  const encrypted = aead(aeadKey(shared, context), nonce, context).encrypt(plaintext);
+  const encrypted = aead(key, nonce, context).encrypt(plaintext);
   const packed = new Uint8Array(ephemeralPublic.length + encrypted.length);
   packed.set(ephemeralPublic, 0);
   packed.set(encrypted, ephemeralPublic.length);

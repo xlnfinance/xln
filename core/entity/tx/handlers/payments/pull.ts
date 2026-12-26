@@ -12,6 +12,7 @@ import type { EntityInput, EntityState } from '../../../types';
 import type { EntityRuntimeContext } from '../../../runtime-context';
 import type { EntityTx } from '../../../../types/entity-tx';
 import { findAccountKey, normalizeEntityRef } from '../../account-key';
+import { accountHasCrossPullCloseQueued } from '../../j-events-htlc/cross-jurisdiction-helpers';
 import { getEntityCollectionValueForWrite } from '../../../state/persistent-collection-map';
 import type { ApplyEntityTxOptions } from '../../apply';
 import type { AccountTxTarget } from '../account';
@@ -24,7 +25,7 @@ type PullResult = { newState: EntityState; outputs: EntityInput[]; accountTxs: A
  * so this Hub only repeats the same ladder opening on the Target Account.
  */
 export const handleCrossPullCloseEntityTx = (
-  env: EntityRuntimeContext,
+  _env: EntityRuntimeContext,
   state: EntityState,
   tx: CrossPullCloseTx,
   options?: ApplyEntityTxOptions,
@@ -53,8 +54,16 @@ export const handleCrossPullCloseEntityTx = (
   if (fillRatio < known) {
     throw haltRuntimeFailure('CROSS_J_PULL_CLOSE_ROLLBACK', `CROSS_J_PULL_CLOSE_ROLLBACK:${orderId}:${fillRatio}:${known}`);
   }
+  if (route.status === 'clearing' && fillRatio !== known) {
+    throw haltRuntimeFailure('CROSS_J_PULL_CLOSE_RATIO_CONFLICT', `CROSS_J_PULL_CLOSE_RATIO_CONFLICT:${orderId}:${fillRatio}:${known}`);
+  }
+  const existingAccount = newState.accounts.get(accountId);
+  if (existingAccount && accountHasCrossPullCloseQueued(existingAccount, pullId) && fillRatio === known) {
+    addMessage(newState, `🌉 Cross-j target pull close ${pullId.slice(0, 8)} already queued`);
+    return { newState, outputs: [], accountTxs: [] };
+  }
   route.cumulativeFillRatio = fillRatio;
-  transitionCrossJurisdictionRouteStatus(route, 'clearing', newState.timestamp || env.state.timestamp);
+  transitionCrossJurisdictionRouteStatus(route, 'clearing', newState.timestamp);
   routes?.set(route.orderId, route);
   const signerId = newState.config.validators[0];
   return {

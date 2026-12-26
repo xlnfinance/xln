@@ -147,7 +147,11 @@ const installLeaderCertificate = (
   if (selected) {
     const lockRejection = applySelectedPreparedCertificateLock(context, certificate, selected);
     if (lockRejection) return lockRejection;
-  } else if (workingReplica.proposal && workingReplica.proposal.height === vote.targetHeight) {
+  } else if (
+    workingReplica.proposal &&
+    workingReplica.proposal.height === vote.targetHeight &&
+    effectiveProposalView(workingReplica.proposal) < vote.toView
+  ) {
     // Phase-1 prepare votes carry no raw Hankos. When the timeout certificate
     // carries no PrepareQC, clear any speculative earlier-view proposal cleanly.
     delete workingReplica.proposal;

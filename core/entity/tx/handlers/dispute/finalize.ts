@@ -96,6 +96,10 @@ const resolveFinalizeSubmitNotBefore = (
     && selection.shouldUseCounterProof
     && activeDispute.selectedCounterNonce === undefined
   ) {
+    if (timeoutSec > 0 && nowSec >= timeoutSec) {
+      addMessage(state, '❌ Counter-proof can no longer be locked on-chain after dispute timeout');
+      return undefined;
+    }
     const nowMs = toUnixMs(Number(state.timestamp ?? 0));
     const retryDelayMs = finalizeRetryDelayMs(nowMs, timeoutSec);
     if (state.crontabState) scheduleHook(state.crontabState, {

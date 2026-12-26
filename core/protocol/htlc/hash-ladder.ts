@@ -44,8 +44,20 @@ function hashSteps(node: string, steps: number): string {
   return result;
 }
 
+function assertValidFillRatio(fillRatio: number): number {
+  if (
+    typeof fillRatio !== 'number' ||
+    !Number.isSafeInteger(fillRatio) ||
+    fillRatio < 0 ||
+    fillRatio > HASHLADDER_MAX_FILL_RATIO
+  ) {
+    throw new Error(`HASHLADDER_RATIO_INVALID:${String(fillRatio)}`);
+  }
+  return fillRatio;
+}
+
 function nibbles(fillRatio: number): [number, number, number, number] {
-  const ratio = Math.max(0, Math.min(HASHLADDER_MAX_FILL_RATIO, Math.floor(Number(fillRatio) || 0)));
+  const ratio = assertValidFillRatio(fillRatio);
   return [
     (ratio >> 12) & 0x0f,
     (ratio >> 8) & 0x0f,
@@ -87,7 +99,7 @@ export function buildHashLadderProof(seed: string): HashLadderProof {
 }
 
 export function revealHashLadder(proof: HashLadderProof, fillRatio: number): HashLadderReveal {
-  const ratio = Math.max(0, Math.min(HASHLADDER_MAX_FILL_RATIO, Math.floor(Number(fillRatio) || 0)));
+  const ratio = assertValidFillRatio(fillRatio);
   if (ratio === 0) {
     return { fillRatio: 0, binary: '0x' };
   }
@@ -108,7 +120,7 @@ export function revealHashLadder(proof: HashLadderProof, fillRatio: number): Has
 }
 
 export function encodeHashLadderPartialBinary(fillRatio: number, reveals: readonly string[]): string {
-  const ratio = Math.max(0, Math.min(HASHLADDER_MAX_FILL_RATIO, Math.floor(Number(fillRatio) || 0)));
+  const ratio = assertValidFillRatio(fillRatio);
   if (ratio <= 0 || ratio >= HASHLADDER_MAX_FILL_RATIO) {
     throw new Error(`HASHLADDER_PARTIAL_RATIO_INVALID:${ratio}`);
   }
@@ -153,7 +165,7 @@ function verifyHashLadderReveal(
   fullSecret?: string,
   reveals?: readonly string[],
 ): boolean {
-  const ratio = Math.max(0, Math.min(HASHLADDER_MAX_FILL_RATIO, Math.floor(Number(fillRatio) || 0)));
+  const ratio = assertValidFillRatio(fillRatio);
   if (ratio === 0) return true;
   if (ratio === HASHLADDER_MAX_FILL_RATIO) {
     return !!fullSecret && HEX_32_RE.test(fullSecret) && hashNode(fullSecret).toLowerCase() === commitment.fullHash.toLowerCase();

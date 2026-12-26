@@ -157,7 +157,8 @@ const compareNodeOrder = (
   right: Readonly<{ kind: 'branch' | 'leaf'; path: readonly number[] }>,
 ): number => {
   const pathOrder = compareNodePaths(left.path, right.path);
-  return pathOrder !== 0 ? pathOrder : left.kind.localeCompare(right.kind);
+  if (pathOrder !== 0) return pathOrder;
+  return left.kind < right.kind ? -1 : left.kind > right.kind ? 1 : 0;
 };
 
 const childrenInSlotOrder = <K, V>(branch: ValueBranch<K, V>): readonly ValueNode<K, V>[] =>
