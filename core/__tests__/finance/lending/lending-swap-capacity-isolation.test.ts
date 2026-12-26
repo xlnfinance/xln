@@ -302,6 +302,10 @@ describe('Lending + Swapbooks capacity isolation', () => {
   test('R2 A1.2: partial GTC ask fill with price improvement reserves remainder wantAmount surplus', async () => {
     const buildScenario = async (hubCollateral: bigint) => {
       const account = await setupZeroCreditWithSavings(hubCollateral, 1_000n);
+      putTestAccountDelta(account, {
+        tokenId: 2, collateral: 2_000_000n, ondelta: 2_000_000n, offdelta: 0n,
+        leftCreditLimit: 0n, rightCreditLimit: 0n, leftAllowance: 0n, rightAllowance: 0n, leftHold: 0n, rightHold: 0n,
+      });
       const placed = await applyAccountTxToMutableReplica(
         account,
         {

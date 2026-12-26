@@ -78,8 +78,25 @@ describe('lending_disburse refusal eviction & opening loan guard', () => {
   test('R2 A2.2: second standalone refusal of lending_disburse evicts immediately even within REFUSED_FRAME_MIN_AGE_MS', () => {
     const account = makeAccount(BORROWER, HUB);
     account.proofHeader = { fromEntity: HUB, toEntity: BORROWER, nextProofNonce: 3 };
+    const domain = account.state.domain;
+    const jurisdictions = {
+      jReplicas: new Map([
+        [
+          'test',
+          {
+            chainId: domain.chainId,
+            contracts: {
+              depository: domain.depositoryAddress,
+              entityRegistry: domain.entityRegistryAddress,
+              account: '0x' + '98'.repeat(20),
+              clauseEvaluator: '0x' + '99'.repeat(20),
+            },
+          },
+        ],
+      ]),
+    } as unknown as Parameters<typeof buildAccountProofBodyFromJurisdictions>[0];
     const disburseTx = makeDisburseTx(10_000);
-    const proofBody = buildAccountProofBodyFromJurisdictions(new Map(), account);
+    const proofBody = buildAccountProofBodyFromJurisdictions(jurisdictions, account);
     const makeRefusal = (hash: string, nonce: number) => ({
       hash,
       proofBodyHash: proofBody.proofBodyHash,
@@ -99,7 +116,7 @@ describe('lending_disburse refusal eviction & opening loan guard', () => {
     };
     account.currentDisputeProofNonce = 1;
     const first = withdrawRefusedFrame(
-      new Map(),
+      jurisdictions,
       account,
       makeRefusal('0x' + 'aa'.repeat(32), 2),
       101_000,
@@ -124,7 +141,7 @@ describe('lending_disburse refusal eviction & opening loan guard', () => {
     };
     account.currentDisputeProofNonce = 3;
     const second = withdrawRefusedFrame(
-      new Map(),
+      jurisdictions,
       account,
       makeRefusal('0x' + 'bb'.repeat(32), 4),
       103_000,

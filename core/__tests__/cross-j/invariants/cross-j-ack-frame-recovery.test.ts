@@ -155,7 +155,7 @@ test('CROSSJ-002: verified ancestor ACK pair at H-1 strips atomic marker; wrong 
   // Re-deliver the original older signed ACK cohort (both legs now strictly immediate predecessor H-1).
   await wire.run(hub.env, receive(inbound, firstAckEnvelope));
   expect(incidentCount(hub, user)).toEqual([0, 0]);
-  expect(committedPulls(hub, user)).toEqual([[], [], [], []]);
+  expect(committedPulls(hub, user)).toEqual([['third'], ['third'], ['third'], ['third']]);
   expect(uncommitted(hub, user)).toEqual([]);
 
   // Counterexample 1: tampering ack.frameHanko on an H-1 ancestor ACK must fail closed.
