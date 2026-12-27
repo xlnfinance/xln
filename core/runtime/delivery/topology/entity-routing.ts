@@ -615,8 +615,6 @@ const selectUnpairedAckCohortPairs = (
     const [firstIndex, secondIndex] = group;
     if (firstIndex === undefined || secondIndex === undefined) continue;
     const first = requireIndexedInput(inputs, firstIndex);
-    const second = requireIndexedInput(inputs, secondIndex);
-    if (!sameSourceRuntimeFrame(first, second)) continue;
     const cohort = first.atomicCrossJurisdictionPair;
     if (!cohort) continue;
     const hasBothAcks = group.every(inputIndex =>
@@ -1949,8 +1947,8 @@ const validateInboundP2PEntityInput = (
     options.acceptedBeforeQuiesce !== true
   ) {
     // Quiesce cannot silently absorb or defer a committed Account envelope.
-    // There is no transport retry contract: reject it loudly so both Runtimes
-    // halt with the exact envelope and socket identity available for audit.
+    // Reject it loudly at the transport boundary so the caller retains the
+    // exact envelope and socket identity for audit without halting Runtime.
     return rejectUnavailableInboundTarget(env, input, 'INBOUND_ENTITY_RUNTIME_QUIESCING', {
       fromRuntimeId: from,
       entityId: input.entityId,

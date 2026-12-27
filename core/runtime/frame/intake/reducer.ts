@@ -183,7 +183,10 @@ const applyRuntimeEntityBatch = async (
       env.info('network', rejection.code, evidence);
     } else {
       env.warn('network', rejection.code, evidence);
-      recordRejectedAtomicCrossJInputs(env, rejection.code, rejection.detail);
+      const pairScope = [...new Set(
+        rejection.entityIds.map(entityId => entityId.trim().toLowerCase()).filter(Boolean),
+      )].sort().join(':');
+      recordRejectedAtomicCrossJInputs(env, rejection.code, rejection.detail, 'warning', pairScope);
     }
   }
   // A rejected or refused pair ends the frame, so no later pair was attempted either. A refused one has no outcome:

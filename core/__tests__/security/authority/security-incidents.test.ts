@@ -3,8 +3,10 @@ import { describe, expect, test } from 'bun:test';
 import {
   MAX_RUNTIME_SECURITY_INCIDENTS,
   buildRuntimeSecurityIncidentId,
+  readRuntimeSecurityIncidentTelemetry,
   recordRuntimeSecurityIncident,
 } from '../../../runtime/observability/security-incidents';
+import { recordRejectedAtomicCrossJInputs } from '../../../runtime/frame/cross-j/evidence';
 import { createEmptyEnv } from '../../../runtime';
 import { buildDurableRuntimeMachineSnapshot, restoreDurableRuntimeSnapshot } from '../../../node/storage/wal/snapshot';
 import { validateDurableRuntimeMachineSnapshot } from '../../../node/storage/wal/runtime-machine-schema';
@@ -77,4 +79,35 @@ describe('runtime security incidents', () => {
     restoreDurableRuntimeSnapshot(restored, snapshot);
     expect(restored.infrastructure?.securityIncidents).toBeUndefined();
   });
+
+  test('isolates rejected cross-j incidents by cohort Entity scope while redacting telemetry IDs', () => {
+    const env = createEmptyEnv('security-incident-crossj-scope');
+    env.error = () => undefined;
+    env.state.timestamp = 200;
+
+    recordRejectedAtomicCrossJInputs(env, 'CROSS_J_ACCOUNT_PAIR_STRUCTURAL_MISMATCH', 'pair A', 'critical', '0x11:0x22');
+    env.state.timestamp = 210;
+    recordRejectedAtomicCrossJInputs(env, 'CROSS_J_ACCOUNT_PAIR_STRUCTURAL_MISMATCH', 'pair A repeat', 'critical', '0x11:0x22');
+    env.state.timestamp = 220;
+    recordRejectedAtomicCrossJInputs(env, 'CROSS_J_ACCOUNT_PAIR_STRUCTURAL_MISMATCH', 'pair B', 'critical', '0x33:0x44');
+
+    const map = env.infrastructure?.securityIncidents;
+    expect(map?.size).toBe(2);
+    const pairAId = buildRuntimeSecurityIncidentId({
+      domain: 'cross-j',
+      code: 'CROSS_J_ACCOUNT_PAIR_STRUCTURAL_MISMATCH',
+      source: 'remote-ingress',
+      severity: 'critical',
+      summary: 'pair A',
+      entityId: '0x11:0x22',
+    });
+    expect(map?.get(pairAId)?.occurrences).toBe(2);
+    const telemetry = readRuntimeSecurityIncidentTelemetry(env);
+    expect(telemetry).toHaveLength(2);
+    expect(safeTelemetryIds(telemetry)).not.toContain('0x11');
+    expect(safeTelemetryIds(telemetry)).not.toContain('0x33');
+  });
 });
+
+const safeTelemetryIds = (rows: ReturnType<typeof readRuntimeSecurityIncidentTelemetry>): string =>
+  rows.map(row => row.id).join(',');

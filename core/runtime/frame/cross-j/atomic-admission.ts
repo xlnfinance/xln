@@ -306,6 +306,14 @@ export const admitAtomicCrossJAccountInputs = (
           }];
         }),
     });
+    const rejectedEntities = [...new Set(
+      initial.rejectedLegs
+        .map(inputIndex => String(coalescedInputs[inputIndex]?.entityId ?? '').trim().toLowerCase())
+        .filter(Boolean),
+    )].sort();
+    const incidentEntityScope = rejectedEntities.length <= 2
+      ? rejectedEntities.join(':')
+      : keccak256(toUtf8Bytes(rejectedEntities.join(':'))).toLowerCase();
     recordRejectedAtomicCrossJInputs(
       env,
       'CROSS_J_ACCOUNT_PAIR_STRUCTURAL_MISMATCH',
@@ -322,6 +330,7 @@ export const admitAtomicCrossJAccountInputs = (
       // Unmatched / half cohorts are protocol bugs: both legs must arrive
       // symmetrically. Critical telemetry notifies without halting Runtime.
       cohortBroken ? 'critical' : 'warning',
+      incidentEntityScope,
     );
   }
   const structurallyRetained = initial.rejectedLegs.length > 0

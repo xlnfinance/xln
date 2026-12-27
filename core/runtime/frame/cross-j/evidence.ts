@@ -113,15 +113,17 @@ export const recordRejectedAtomicCrossJInputs = (
     | 'CROSS_J_ACCOUNT_PAIR_NOT_COMMITTED',
   summary: string,
   severity: 'warning' | 'critical' = 'warning',
+  entityId = '',
 ): void => {
   // A malformed cohort is one incident. Per-leg incidents let one admitted
-  // envelope amplify into thousands of durable records and log lines.
+  // envelope amplify into thousands of durable records and log lines, while
+  // scoping by the cohort's sorted Entity key keeps unrelated peers distinct.
   recordRuntimeSecurityIncident(env, {
     domain: 'cross-j',
     code,
     source: 'remote-ingress',
     severity,
     summary,
-    entityId: '',
+    entityId,
   });
 };
