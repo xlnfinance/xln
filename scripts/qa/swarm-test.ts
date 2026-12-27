@@ -452,6 +452,7 @@ const setupSwarmEconomy = async (personas: Persona[]): Promise<SwarmEconomy> => 
     signerIds: ['1', '2'],
     runtimeReplica,
     rpcUrl,
+    storageEnabled: false,
   });
   env.quietRuntimeLogs = true;
   for (const p of personas) registerSignerKey(env, p.signerAddress, p.privateKeyBytes);
