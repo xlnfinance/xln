@@ -8,7 +8,7 @@
   import { servesOnlyTestnets } from '#lib/install/site-network.ts';
   import AccountBar from '../account/AccountBar.svelte';
   import ComparisonTable from '../comparison/ComparisonTable.svelte';
-  import { AGE, ECONOMY, UNPROTECTED } from '../account/economy.ts';
+  import { ECONOMY, UNPROTECTED } from '../account/economy.ts';
   import Entries from '../account/Entries.svelte';
   import StepDrawing from '../account/StepDrawing.svelte';
   import DisputeScene from '../dispute/DisputeScene.svelte';
