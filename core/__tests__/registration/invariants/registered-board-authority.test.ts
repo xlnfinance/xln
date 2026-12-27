@@ -1542,9 +1542,17 @@ describe('registered Entity certified board authority', () => {
   });
 
   test('narrowed HankoVerificationContext without a clock fails closed on previous-board grace', async () => {
-    const { profile, localEnv, boardHash: previousBoardHash, privateKey } = await buildRegisteredProfile();
+    const { profile, localEnv, boardHash: previousBoardHash } = await buildRegisteredProfile();
     const state = [...localEnv.state.eReplicas.values()][0]!.state;
-    const currentBoardHash = blockHash('88');
+    const currentPrivateKey = deriveSignerKeySync('registered-board-authority:clockless:current:2', '1');
+    const currentSigner = computeAddress(new SigningKey(hex(currentPrivateKey)).publicKey).toLowerCase();
+    const currentBoardHash = hashBoard(encodeBoard({
+      mode: 'proposer-based',
+      threshold: 1n,
+      validators: [currentSigner],
+      shares: { [currentSigner]: 1n },
+    })).toLowerCase();
+    expect(currentBoardHash).not.toBe(previousBoardHash);
     const previousBoardValidUntil = 1_700_604_800;
     installEvents(localEnv, state, [event('BoardActivated', currentBoardHash, {
       height: 3,
@@ -1557,7 +1565,7 @@ describe('registered Entity certified board authority', () => {
     const previousHanko = profile.metadata.profileHanko!;
     const currentHanko = encodeSignedHanko({
       digest: profileHash,
-      privateKeys: [privateKey],
+      privateKeys: [currentPrivateKey],
       placeholders: [],
       claims: [{
         entityId: registeredEntityId as `0x${string}`,
