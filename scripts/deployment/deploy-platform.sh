@@ -1316,6 +1316,10 @@ keep_two_testnet_releases() {
   if [ -e "$releases/previous" ] && ! previous="$(cat "$releases/previous" 2>/dev/null)"; then
     markers_ok=0
   fi
+  if [ "$markers_ok" != "1" ]; then
+    echo "DEPLOY_TESTNET_RELEASE_MARKER_UNREADABLE" >&2
+    return 0
+  fi
   if [ "$ALLOW_ANCESTOR_ROLLBACK" = "1" ]; then
     if [ "$previous" = "$EXPECTED_DEPLOY_SHA" ]; then rm -f "$releases/previous"; fi
   elif [ -n "$healthy" ] && [ "$healthy" != "$EXPECTED_DEPLOY_SHA" ]; then
@@ -1328,11 +1332,12 @@ keep_two_testnet_releases() {
     printf '%s\n' "$healthy" > "$releases/previous"
   fi
   printf '%s\n' "$EXPECTED_DEPLOY_SHA" > "$releases/healthy"
-  if [ "$markers_ok" != "1" ]; then
-    return 0
-  fi
   healthy="$(cat "$releases/healthy" 2>/dev/null)" || return 0
-  previous="$(cat "$releases/previous" 2>/dev/null || true)"
+  if [ -e "$releases/previous" ]; then
+    previous="$(cat "$releases/previous" 2>/dev/null)" || return 0
+  else
+    previous=""
+  fi
   for active in "$healthy" "$previous" "$EXPECTED_DEPLOY_SHA"; do
     if [ -n "$active" ] && [[ "$active" =~ ^[0-9a-f]{40}(\.[A-Za-z0-9._-]+)?$ ]]; then
       rm -f -- "$releases/.stale-since-$active" || true
@@ -1344,7 +1349,7 @@ keep_two_testnet_releases() {
   for folder in "$releases"/*/; do
     folder="${folder%/}"
     name="${folder##*/}"
-    if [ -d "$folder" ] && ! grep -qsxF -- "$name" "$releases/healthy" "$releases/previous"; then
+    if [ -d "$folder" ] && [ "$name" != "$healthy" ] && [ "$name" != "$previous" ] && [ "$name" != "$EXPECTED_DEPLOY_SHA" ]; then
       if [[ "$name" =~ ^[0-9a-f]{40}(\.[A-Za-z0-9._-]+)?$ ]]; then
         stale_marker="$releases/.stale-since-$name"
         switch_dir="$(dirname "$XLN_RDB_ROOT")/.switch-$name"

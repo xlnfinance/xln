@@ -629,6 +629,34 @@ test('a healthy testnet rollout keeps the files and the closed state of two rele
   expect(existsSync(freshSwitchRelease)).toBe(true);
   expect(existsSync(freshSwitchDir)).toBe(true);
   expect(existsSync(manual)).toBe(true);
+
+  // An unreadable healthy or previous marker must abort before mutating markers or pruning any folder.
+  if (typeof process.getuid === 'function' && process.getuid() !== 0) {
+    for (const markerName of ['healthy', 'previous'] as const) {
+      const markerPath = join(releases, markerName);
+      const beforeHealthy = readFileSync(join(releases, 'healthy'), 'utf8');
+      const beforePrevious = existsSync(join(releases, 'previous')) ? readFileSync(join(releases, 'previous'), 'utf8') : null;
+      const beforeMode = statSync(markerPath).mode;
+      chmodSync(markerPath, 0o000);
+      try {
+        const unreadableResult = bash(
+          'set -euo pipefail; source "$FUNCTIONS"; keep_two_testnet_releases',
+          {
+            FUNCTIONS: functions, PATH: process.env['PATH']!, HOME: home, XLN_RDB_ROOT: join(state, 'rdb'),
+            EXPECTED_DEPLOY_SHA: sha('f'), ALLOW_ANCESTOR_ROLLBACK: '0', XLN_TESTNET_STALE_RELEASE_HOURS: '1',
+          },
+        );
+        expect(unreadableResult.code, unreadableResult.stderr).toBe(0);
+        expect(unreadableResult.stderr).toContain('DEPLOY_TESTNET_RELEASE_MARKER_UNREADABLE');
+      } finally {
+        chmodSync(markerPath, beforeMode);
+      }
+      expect(readFileSync(join(releases, 'healthy'), 'utf8')).toBe(beforeHealthy);
+      expect(existsSync(join(releases, 'previous')) ? readFileSync(join(releases, 'previous'), 'utf8') : null).toBe(beforePrevious);
+      expect(existsSync(freshSwitchRelease)).toBe(true);
+      expect(existsSync(manual)).toBe(true);
+    }
+  }
 }, 30_000);
 
 test('I2: no shell holds the Custody seed: the managed start passes a path and a rollout refuses seeds in its environment', () => {
