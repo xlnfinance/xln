@@ -77,7 +77,7 @@ const persistVerifiedFrame = async (
       frame.runtimeInput,
       frame.runtimeOutputs,
       frame.entityContexts ?? new Map(),
-      { forceMaterialize: frame.materializedState },
+      { forceMaterialize: frame.materializedState, suppressEpochRotation: true },
     );
   } finally {
     clearRuntimeFrameEvents(stage);
@@ -128,13 +128,6 @@ const buildAndPublishArchive = async (
   deps: RecoveryArchiveImportDeps, recording: RuntimeRecording, stage: RuntimeReplica,
   target: RuntimeReplica, options: RecoveryArchiveImportOptions,
 ): Promise<void> => {
-  stage.runtimeConfig = {
-    ...(stage.runtimeConfig || {}),
-    storage: {
-      ...(stage.runtimeConfig?.storage || {}),
-      epochMaxBytes: Number.MAX_SAFE_INTEGER,
-    },
-  };
   await deps.persistRestoredEnvToDB(stage);
   for (const bundle of recording.bundles) {
     if (bundle.kind !== 'journal_tail') continue;

@@ -86,8 +86,10 @@ const computeRuntimeRecoveryBundleSignatureDigest = (
 };
 
 /** Only its keys are of use: the balances in it exist nowhere any more. */
-export const isBundleBeforeReset = (bundle: unknown): boolean =>
-  Number(requireBoundaryRecord(bundle, 'RECOVERY_BUNDLE_INVALID')['version']) < RECOVERY_BUNDLE_VERSION;
+export const isBundleBeforeReset = (bundle: unknown): boolean => {
+  const version = requireBoundaryRecord(bundle, 'RECOVERY_BUNDLE_INVALID')['version'];
+  return typeof version === 'number' && Number.isInteger(version) && version >= 1 && version < RECOVERY_BUNDLE_VERSION;
+};
 
 const normalizeAndValidateBundleFields = (
   bundle: unknown,

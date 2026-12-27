@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { Level } from 'level';
 import { createStructuredLogger } from '../../support/logger';
 import { nodeProcess } from '../../support/process/runtime-process';
@@ -14,7 +15,6 @@ import {
   seedFreshStorageEpoch,
   seedFreshWalEpoch,
   storageHeadsEqual,
-  verifyStorageSnapshotIntegrity,
   verifyStorageTailIntegrity,
 } from './';
 import { resolveStorageRuntimeConfig } from './database/config';
@@ -40,6 +40,7 @@ type RuntimeDbHandleRole = 'storage-current' | 'runtime-wal' | 'infra';
 
 const storageLog = createStructuredLogger('runtime.storage');
 const closingRuntimeDbHandles = new Set<string>();
+const heldWriterLocks = new AsyncLocalStorage<Set<string>>();
 
 const runtimeDbHandleKey = (env: RuntimeReplica, role: RuntimeDbHandleRole): string => {
   if (role === 'storage-current') return resolveStorageDbPath(env, 'current');
@@ -551,7 +552,7 @@ const withStorageWriterLockMode = async <T>(
   const lockPath = resolveStorageWriterLockPath(env);
   const turn = takeWriterTurn(lockPath, options);
   if (!turn) throw storageWriterLockHeldError(lockPath, retainedStorageWriterLocks.get(lockPath) ?? null);
-  return withDurableStorageLock(env, lockPath, await turn, fn, options, retainAfterUse);
+  return withDurableStorageLock(env, lockPath, await turn, fn, options, retainAfterUse, true);
 };
 
 /** The turn settles who goes first in this process. The durable lock keeps every other process out. */
@@ -562,6 +563,7 @@ const withDurableStorageLock = async <T>(
   fn: () => Promise<T>,
   options: StorageWriterLockOptions,
   retainAfterUse: boolean,
+  isWriter = true,
 ): Promise<T> => {
 
   // A live Runtime owns one namespace for its whole process lifetime. Reusing
@@ -570,7 +572,9 @@ const withDurableStorageLock = async <T>(
   // process reclaim the namespace immediately after SIGKILL.
   if (retainedStorageWriterLocks.has(lockPath)) {
     try {
-      return await turn.run(fn, () => {});
+      const nextHeld = new Set(heldWriterLocks.getStore());
+      nextHeld.add(lockPath);
+      return await turn.run(() => heldWriterLocks.run(nextHeld, fn), () => {});
     } finally {
       turn.end();
     }
@@ -619,10 +623,20 @@ const withDurableStorageLock = async <T>(
       }
     }
 
-    return await turn.run(fn, () => {
+  const isWriterMode = isWriter;
+  return await turn.run(
+    isWriterMode
+      ? () => {
+          const nextHeld = new Set(heldWriterLocks.getStore());
+          nextHeld.add(lockPath);
+          return heldWriterLocks.run(nextHeld, fn);
+        }
+      : fn,
+    () => {
       if (acquired) abandonedStorageReadLocks.set(lockPath, acquired);
       acquired = null;
-    });
+    },
+  );
   } finally {
     try {
       if (acquired && retainAfterUse) {
@@ -682,9 +696,10 @@ export const withStorageConsistentRead = async <T>(
   limits: LocalTurnLimits = {},
 ): Promise<T> => {
   if (!nodeProcess) return withBrowserStorageWriterLock(env, fn);
+  await recoverStorageEpochRotation(env);
   const lockPath = resolveStorageWriterLockPath(env);
   const turn = await takeReaderTurn(lockPath, reader, limits);
-  return withDurableStorageLock(env, lockPath, turn, fn, {}, false);
+  return withDurableStorageLock(env, lockPath, turn, fn, {}, false, false);
 };
 
 const resolveStorageRotationMarkerPath = (env: RuntimeReplica): string => {
@@ -831,6 +846,7 @@ const sweepStaleNextEpochDirs = async (dbPath: string): Promise<void> => {
   }
   for (const entry of entries) {
     if (!entry.isDirectory() || !entry.name.startsWith(prefix)) continue;
+    if (!/^\d+$/.test(entry.name.slice(prefix.length))) continue;
     await fs.rm(join(parentDir, entry.name), { recursive: true, force: true });
   }
 };
@@ -848,87 +864,94 @@ export const cutOffRuntimeHistory = async (
   });
 };
 
+const recoverStorageEpochRotationBody = async (env: RuntimeReplica): Promise<void> => {
+  const fs = await import('fs/promises');
+  const marker = await readStorageRotationMarker(env);
+  if (!marker) return;
+
+  const walPath = resolveRuntimeWalDbPath(env);
+  const currentPath = resolveStorageDbPath(env, 'current');
+  const expectedNextWalPath = `${walPath}-next-${marker.snapshotHeight}`;
+  const expectedNextCurrentPath = `${currentPath}-next-${marker.snapshotHeight}`;
+  const expectedArchivePath = formatArchivedWalEpochPath(
+    walPath,
+    marker.epochStartHeight,
+    marker.snapshotHeight,
+  );
+  if (
+    marker.walPath !== walPath ||
+    marker.walArchivePath !== expectedArchivePath ||
+    marker.nextWalPath !== expectedNextWalPath ||
+    marker.currentPath !== currentPath ||
+    marker.nextCurrentPath !== expectedNextCurrentPath
+  ) {
+    throw new Error(
+      `STORAGE_EPOCH_MARKER_PATH_MISMATCH:` +
+      `wal=${marker.walPath}:${walPath}:` +
+      `archive=${marker.walArchivePath}:${expectedArchivePath}:` +
+      `nextWal=${marker.nextWalPath}:${expectedNextWalPath}:` +
+      `current=${marker.currentPath}:${currentPath}:` +
+      `nextCurrent=${marker.nextCurrentPath}:${expectedNextCurrentPath}`,
+    );
+  }
+
+  const walExists = await storagePathExists(marker.walPath);
+  const archiveExists = await storagePathExists(marker.walArchivePath);
+  const nextWalExists = await storagePathExists(marker.nextWalPath);
+  if (!walExists && !archiveExists && !nextWalExists) {
+    throw new Error(`STORAGE_EPOCH_RECOVERY_WAL_MISSING:snapshot=${marker.snapshotHeight}`);
+  }
+  if (walExists && archiveExists && nextWalExists) {
+    throw new Error(`STORAGE_EPOCH_RECOVERY_STATE_INVALID:snapshot=${marker.snapshotHeight}`);
+  }
+  let walSwappedForward = false;
+  if (!walExists && nextWalExists) {
+    storageLog.warn('storage_epoch.recover_complete_wal', { snapshotHeight: marker.snapshotHeight });
+    await fs.rename(marker.nextWalPath, marker.walPath);
+    await fsyncStorageParentDirectory(marker.walPath);
+    walSwappedForward = true;
+  } else if (!walExists && archiveExists) {
+    storageLog.warn('storage_epoch.recover_rollback_wal', { snapshotHeight: marker.snapshotHeight });
+    await fs.rename(marker.walArchivePath, marker.walPath);
+    await fsyncStorageParentDirectory(marker.walPath);
+  } else if (walExists && nextWalExists) {
+    storageLog.warn('storage_epoch.recover_remove_stale_next_wal', { snapshotHeight: marker.snapshotHeight });
+    await fs.rm(marker.nextWalPath, { recursive: true, force: true });
+    await fsyncStorageParentDirectory(marker.nextWalPath);
+  } else if (walExists && archiveExists && !nextWalExists) {
+    walSwappedForward = true;
+  }
+
+  const currentExists = await storagePathExists(marker.currentPath);
+  const nextCurrentExists = await storagePathExists(marker.nextCurrentPath);
+  if (!currentExists && nextCurrentExists) {
+    storageLog.warn('storage_epoch.recover_complete_current', { snapshotHeight: marker.snapshotHeight });
+    await fs.rename(marker.nextCurrentPath, marker.currentPath);
+    await fsyncStorageParentDirectory(marker.currentPath);
+  } else if (currentExists && nextCurrentExists && walSwappedForward) {
+    storageLog.warn('storage_epoch.recover_replace_stale_current', { snapshotHeight: marker.snapshotHeight });
+    await fs.rm(marker.currentPath, { recursive: true, force: true });
+    await fs.rename(marker.nextCurrentPath, marker.currentPath);
+    await fsyncStorageParentDirectory(marker.currentPath);
+  } else if (currentExists && nextCurrentExists) {
+    storageLog.warn('storage_epoch.recover_remove_stale_next_current', { snapshotHeight: marker.snapshotHeight });
+    await fs.rm(marker.nextCurrentPath, { recursive: true, force: true });
+    await fsyncStorageParentDirectory(marker.nextCurrentPath);
+  }
+
+  await removeStorageRotationMarker(env);
+};
+
 const recoverStorageEpochRotationOnce = async (env: RuntimeReplica): Promise<void> => {
   if (!nodeProcess) return;
   const markerPath = resolveStorageRotationMarkerPath(env);
   if (!(await storagePathExists(markerPath))) return;
-  await withStorageWriterLock(env, async () => {
-    const fs = await import('fs/promises');
-    const marker = await readStorageRotationMarker(env);
-    if (!marker) return;
-
-    const walPath = resolveRuntimeWalDbPath(env);
-    const currentPath = resolveStorageDbPath(env, 'current');
-    const expectedNextWalPath = `${walPath}-next-${marker.snapshotHeight}`;
-    const expectedNextCurrentPath = `${currentPath}-next-${marker.snapshotHeight}`;
-    const expectedArchivePath = formatArchivedWalEpochPath(
-      walPath,
-      marker.epochStartHeight,
-      marker.snapshotHeight,
-    );
-    if (
-      marker.walPath !== walPath ||
-      marker.walArchivePath !== expectedArchivePath ||
-      marker.nextWalPath !== expectedNextWalPath ||
-      marker.currentPath !== currentPath ||
-      marker.nextCurrentPath !== expectedNextCurrentPath
-    ) {
-      throw new Error(
-        `STORAGE_EPOCH_MARKER_PATH_MISMATCH:` +
-        `wal=${marker.walPath}:${walPath}:` +
-        `archive=${marker.walArchivePath}:${expectedArchivePath}:` +
-        `nextWal=${marker.nextWalPath}:${expectedNextWalPath}:` +
-        `current=${marker.currentPath}:${currentPath}:` +
-        `nextCurrent=${marker.nextCurrentPath}:${expectedNextCurrentPath}`,
-      );
-    }
-
-    const walExists = await storagePathExists(marker.walPath);
-    const archiveExists = await storagePathExists(marker.walArchivePath);
-    const nextWalExists = await storagePathExists(marker.nextWalPath);
-    if (!walExists && !archiveExists && !nextWalExists) {
-      throw new Error(`STORAGE_EPOCH_RECOVERY_WAL_MISSING:snapshot=${marker.snapshotHeight}`);
-    }
-    if (walExists && archiveExists && nextWalExists) {
-      throw new Error(`STORAGE_EPOCH_RECOVERY_STATE_INVALID:snapshot=${marker.snapshotHeight}`);
-    }
-    let walSwappedForward = false;
-    if (!walExists && nextWalExists) {
-      storageLog.warn('storage_epoch.recover_complete_wal', { snapshotHeight: marker.snapshotHeight });
-      await fs.rename(marker.nextWalPath, marker.walPath);
-      await fsyncStorageParentDirectory(marker.walPath);
-      walSwappedForward = true;
-    } else if (!walExists && archiveExists) {
-      storageLog.warn('storage_epoch.recover_rollback_wal', { snapshotHeight: marker.snapshotHeight });
-      await fs.rename(marker.walArchivePath, marker.walPath);
-      await fsyncStorageParentDirectory(marker.walPath);
-    } else if (walExists && nextWalExists) {
-      storageLog.warn('storage_epoch.recover_remove_stale_next_wal', { snapshotHeight: marker.snapshotHeight });
-      await fs.rm(marker.nextWalPath, { recursive: true, force: true });
-      await fsyncStorageParentDirectory(marker.nextWalPath);
-    } else if (walExists && archiveExists && !nextWalExists) {
-      walSwappedForward = true;
-    }
-
-    const currentExists = await storagePathExists(marker.currentPath);
-    const nextCurrentExists = await storagePathExists(marker.nextCurrentPath);
-    if (!currentExists && nextCurrentExists) {
-      storageLog.warn('storage_epoch.recover_complete_current', { snapshotHeight: marker.snapshotHeight });
-      await fs.rename(marker.nextCurrentPath, marker.currentPath);
-      await fsyncStorageParentDirectory(marker.currentPath);
-    } else if (currentExists && nextCurrentExists && walSwappedForward) {
-      storageLog.warn('storage_epoch.recover_replace_stale_current', { snapshotHeight: marker.snapshotHeight });
-      await fs.rm(marker.currentPath, { recursive: true, force: true });
-      await fs.rename(marker.nextCurrentPath, marker.currentPath);
-      await fsyncStorageParentDirectory(marker.currentPath);
-    } else if (currentExists && nextCurrentExists) {
-      storageLog.warn('storage_epoch.recover_remove_stale_next_current', { snapshotHeight: marker.snapshotHeight });
-      await fs.rm(marker.nextCurrentPath, { recursive: true, force: true });
-      await fsyncStorageParentDirectory(marker.nextCurrentPath);
-    }
-
-    await removeStorageRotationMarker(env);
-  });
+  const lockPath = resolveStorageWriterLockPath(env);
+  if (heldWriterLocks.getStore()?.has(lockPath)) {
+    await recoverStorageEpochRotationBody(env);
+    return;
+  }
+  await withStorageWriterLock(env, () => recoverStorageEpochRotationBody(env));
 };
 
 const recoverStorageEpochRotation = async (env: RuntimeReplica): Promise<void> => {
@@ -1024,14 +1047,19 @@ export const rotateStorageEpochDb = async (
     }
 
     // Reopen and fully verify the seeded WAL before archiving or publishing.
+    // `verifyStorageTailIntegrity` already runs `verifyStorageSnapshotIntegrity`,
+    // and the heartbeat keeps `STORAGE_WRITE_TIMEOUT` alive on large hubs.
     const verifyWalDb = createRuntimeLevel(nextWalPath);
     await verifyWalDb.open();
+    const verifyTimer = onProgress
+      ? setInterval(() => onProgress('wal-verify-heartbeat'), 5_000)
+      : null;
     try {
       await assertTypeScriptStorageNamespaces(verifyWalDb);
       await verifyLiveStorageIntegrity(verifyWalDb);
-      await verifyStorageSnapshotIntegrity(verifyWalDb, walSeed.head);
       await verifyStorageTailIntegrity(verifyWalDb, { tailFrames: 1 });
     } finally {
+      if (verifyTimer) clearInterval(verifyTimer);
       await verifyWalDb.close();
     }
     onProgress?.('wal-verified');

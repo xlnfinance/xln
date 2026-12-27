@@ -60,6 +60,7 @@ export type RestoredStorageBaseOptions = {
   runtimeMachine: Record<string, unknown>;
   runtimeOutputs: readonly RoutedEntityInput[];
   certifiedBoardNodes: Array<{ hash: string; node: CertifiedBoardPatriciaNode }>;
+  onBeforeAuthoritativeSwap?: () => Promise<void>;
   onPersistenceBoundary?: StoragePersistenceBoundaryHook;
 };
 
@@ -247,6 +248,7 @@ const publishNewWalBase = async (
   // WAL: a failed check must leave the device on its previous base.
   await verifyStorageSnapshotIntegrity(createPreparedRowsView(walRows), head);
   clearRuntimeMachineGraphCache(options.walDb);
+  await options.onBeforeAuthoritativeSwap?.();
   const walBatch = await queueWalReplacement(options.walDb, walRows);
   await writeBatch(walBatch, { sync: true });
   await options.onPersistenceBoundary?.('after-restore-authoritative-swap');

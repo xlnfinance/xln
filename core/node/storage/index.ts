@@ -463,6 +463,8 @@ export type StorageFrameSaveOptions = {
   stopStaleWriterOnHeadAhead?: boolean;
   /** Exact materialization override used by recovery import to preserve recorded epoch boundaries. */
   forceMaterialize?: boolean;
+  /** Suppress physical epoch rotation for ephemeral recovery staging without mutating durable config. */
+  suppressEpochRotation?: boolean;
   onPersistenceBoundary?: StoragePersistenceBoundaryHook;
   onPersistenceProgress?: StoragePersistenceProgressHook;
   /**
@@ -582,7 +584,7 @@ const runStorageSnapshotLifecycle = async (
     await options.onPersistenceBoundary?.('after-snapshot-current-head');
   }
 
-  if (epochRotated && snapshotDocs > 0) {
+  if (epochRotated && snapshotDocs > 0 && !options.suppressEpochRotation) {
     if (options.rotateEpochDb) {
       const rotated = await options.rotateEpochDb(
         options.env,

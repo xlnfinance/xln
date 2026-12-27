@@ -589,7 +589,7 @@ update, and once a month on a second host with an extracted archive as `--state`
 
 1. Stop the owning service as in [Orchestrator shutdown ownership](#orchestrator-shutdown-ownership). Archive its whole
    state folder at once (`/var/lib/xln-mainnet`; on the testnet the folder in `XLN_MESH_DB_ROOT`). Every Runtime has
-   `*-wal`, `*-history-views`, `*-storage-current` and sometimes `*-storage-previous` in it. Store the archive with its
+   `*-wal`, `*-history-views`, `*-storage-current` and any archived `*-wal-epoch-*` folders in it. Store the archive with its
    hash outside the host's failure domain, and note the height of every Runtime. The second host needs the same commit
    and the pinned Bun version. Verify the hash there, keep the sealed archive unchanged and work on an extraction.
 2. Let the owner's secret manager deliver one JSON object with the seed of every Runtime on private stdin, from a

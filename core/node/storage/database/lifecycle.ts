@@ -216,6 +216,7 @@ export const seedFreshWalEpoch = async (options: {
   let frameBytes = 0;
   let docCount = 0;
 
+  const onCopyBatch = onProgress ? (): void => onProgress('wal-copy-heartbeat') : undefined;
   // Live graph, auxiliary nodes, and replica meta store any continuation rows
   // inline inside their own prefixes rather than under top-level 0x11 chunks.
   for (const tag of [...LIVE_STATE_TAGS, ...AUXILIARY_NODE_TAGS, KEY_LIVE_REPLICA_META]) {
@@ -224,7 +225,7 @@ export const seedFreshWalEpoch = async (options: {
       targetWalDb,
       { prefix: Buffer.from([tag]) },
       key => key,
-      undefined,
+      onCopyBatch,
       { sync: false },
     );
     liveBytes += copied.bytes;
@@ -235,7 +236,7 @@ export const seedFreshWalEpoch = async (options: {
     targetWalDb,
     iterateRuntimeMachineGraphPhysicalKeys(sourceWalDb),
     key => key,
-    undefined,
+    onCopyBatch,
     { sync: false },
   );
   liveBytes += machineCopied.bytes;
@@ -268,7 +269,7 @@ export const seedFreshWalEpoch = async (options: {
       targetWalDb,
       { prefix },
       key => key,
-      undefined,
+      onCopyBatch,
       { sync: false },
     );
     snapshotBytes += copied.bytes;
@@ -348,13 +349,14 @@ export const seedFreshStorageEpoch = async (options: {
   let liveBytes = 0;
   let docCount = 0;
 
+  const onCurrentCopyBatch = options.onProgress ? (): void => options.onProgress?.('current-copy-heartbeat') : undefined;
   for (const tag of [...LIVE_STATE_TAGS, ...AUXILIARY_NODE_TAGS]) {
     const copied = await copyKeyRange(
       options.sourceDb,
       options.targetDb,
       { prefix: Buffer.from([tag]) },
       key => key,
-      undefined,
+      onCurrentCopyBatch,
       { sync: false },
     );
     liveBytes += copied.bytes;

@@ -126,6 +126,12 @@ const persistRestoredRuntimeStateUnlocked = async (
     runtimeMachine,
     runtimeOutputs,
     certifiedBoardNodes: Array.from(certifiedBoardNodes, ([hash, node]) => ({ hash, node })),
+    // Drop old archived epochs right before the authoritative WAL swap so
+    // neither a crash after swap nor a future rotation sees stale archives;
+    // idempotent retries never enter `publishNewWalBase` and keep history.
+    onBeforeAuthoritativeSwap: async () => {
+      await cutOffRuntimeHistoryUnlocked(env, { retainArchivedEpochs: 0 });
+    },
     ...(options.onPersistenceBoundary ? { onPersistenceBoundary: options.onPersistenceBoundary } : {}),
   });
   // Publish the same full current heads in RAM only after the atomic storage
@@ -139,9 +145,6 @@ const persistRestoredRuntimeStateUnlocked = async (
   state.pendingCertifiedBoardNodes = new Map();
   state.storageWalRecovered = false;
   env.persistenceLastMaterializedHeight = coordinates.height;
-  // Recovery replaces the authoritative WAL base. Drop stale archived epochs
-  // so future rotations cannot collide on height ranges, and reset the view.
-  await cutOffRuntimeHistoryUnlocked(env, { retainArchivedEpochs: 0 });
   await resetRuntimeActivityViewAtFloor(env, coordinates.height);
 };
 

@@ -130,6 +130,16 @@ export const createPersistenceRecordingQueries = (
     let baseHeight = latestHeight;
     let checkpoint: Record<string, unknown> | null = null;
     for (const candidateHeight of checkpointHeights) {
+      if (
+        candidateHeight < latestHeight &&
+        !(await historyQueries.readPersistedFrameJournals(env, {
+          fromHeight: candidateHeight + 1,
+          toHeight: candidateHeight + 1,
+          limit: 1,
+        })).length
+      ) {
+        continue;
+      }
       const candidate = await readPersistedCheckpointSnapshot(env, candidateHeight);
       if (!candidate) continue;
       baseHeight = candidateHeight;

@@ -22,6 +22,7 @@ import type { PersistenceQueryDeps } from './deps';
 import { ensureRuntimeActivityView } from '../history/runtime-activity-repair';
 import { readRuntimeOutputRows } from '../wal/outbox-payload';
 import { readStorageFrameRecord } from '../read/read';
+import { findArchivedWalEpochForHeight, withArchivedWalEpochDb } from '../database/epoch-archive';
 import {
   readRuntimeActivityViewFrame,
   readRuntimeActivityViewStatus,
@@ -167,14 +168,31 @@ const readAccountFrameHistoryRecords = async (
   // One bounded sequential WAL scan. No per-Account queries and no eager fan-out.
   const walDb = deps.getRuntimeWalDb(env);
   for (let runtimeHeight = 1; runtimeHeight <= maxRuntimeHeight; runtimeHeight += 1) {
-    const runtimeFrame = await readStorageFrameRecord(walDb, runtimeHeight);
-    if (!runtimeFrame) continue;
-    // Account proposals/ACKs are in Runtime inputs and verified ordered outputs.
-    // Entity contexts and checkpoint Runtime trees cannot contribute history.
-    const runtimeOutputs = await readRuntimeOutputRows(walDb, runtimeHeight, {
-      count: runtimeFrame.runtimeOutputCount,
-      digest: runtimeFrame.runtimeOutputsDigest,
-    });
+    let runtimeFrame = await readStorageFrameRecord(walDb, runtimeHeight);
+    let runtimeOutputs: RoutedEntityInput[] | null = null;
+    if (runtimeFrame) {
+      // Account proposals/ACKs are in Runtime inputs and verified ordered outputs.
+      // Entity contexts and checkpoint Runtime trees cannot contribute history.
+      runtimeOutputs = await readRuntimeOutputRows(walDb, runtimeHeight, {
+        count: runtimeFrame.runtimeOutputCount,
+        digest: runtimeFrame.runtimeOutputsDigest,
+      });
+    } else {
+      const epoch = await findArchivedWalEpochForHeight(env, runtimeHeight);
+      if (!epoch) continue;
+      const archived = await withArchivedWalEpochDb(epoch.path, async epochDb => {
+        const frame = await readStorageFrameRecord(epochDb, runtimeHeight);
+        if (!frame) return null;
+        const outputs = await readRuntimeOutputRows(epochDb, runtimeHeight, {
+          count: frame.runtimeOutputCount,
+          digest: frame.runtimeOutputsDigest,
+        });
+        return { frame, outputs };
+      });
+      if (!archived) continue;
+      runtimeFrame = archived.frame;
+      runtimeOutputs = archived.outputs;
+    }
     const inputs = [
       ...accountInputsOf(runtimeFrame.runtimeInput.entityInputs as RoutedEntityInput[]),
       ...accountInputsOf(runtimeOutputs),

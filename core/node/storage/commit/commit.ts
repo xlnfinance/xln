@@ -175,10 +175,12 @@ type PersistRuntimeEnvironmentOptions = {
   outerMarks: StorageOuterPerfMarks;
   frameState: FrameSaveState;
   forceMaterialize?: boolean | undefined;
+  suppressEpochRotation?: boolean | undefined;
 };
 
 export type SaveEnvToDbOptions = Readonly<{
   forceMaterialize?: boolean | undefined;
+  suppressEpochRotation?: boolean | undefined;
 }>;
 
 const persistRuntimeEnvironment = async (
@@ -218,6 +220,7 @@ const persistRuntimeEnvironment = async (
         inProcessInfraValidated: true,
         stopStaleWriterOnHeadAhead: runtimeIsBrowser && !env.scenarioMode,
         ...(options.forceMaterialize === undefined ? {} : { forceMaterialize: options.forceMaterialize }),
+        ...(options.suppressEpochRotation === undefined ? {} : { suppressEpochRotation: options.suppressEpochRotation }),
         ...(currentFrameInput === undefined ? {} : { currentFrameInput }),
         ...(currentFrameOutputs === undefined
           ? {}
@@ -332,6 +335,7 @@ const saveRuntimeEnvironment = async (
       outerMarks,
       frameState,
       ...(saveOptions?.forceMaterialize === undefined ? {} : { forceMaterialize: saveOptions.forceMaterialize }),
+      ...(saveOptions?.suppressEpochRotation === undefined ? {} : { suppressEpochRotation: saveOptions.suppressEpochRotation }),
     });
   } catch (error) {
     return await throwRuntimeStorageFailure(

@@ -893,10 +893,14 @@ const inspectEpochRotations = async (): Promise<EpochRotationEvidence[]> => {
         `expected=${expectedEpochMaxBytes}:current=${current.epochMaxBytes}:wal=${wal.epochMaxBytes}:archived=${previous.epochMaxBytes}`,
       );
     }
-    if (current.latestHeight <= latestEpoch.endHeight || wal.latestHeight <= latestEpoch.endHeight) {
+    if (
+      previous.latestHeight !== latestEpoch.endHeight ||
+      current.latestHeight !== wal.latestHeight ||
+      current.latestHeight <= latestEpoch.endHeight
+    ) {
       throw new Error(
         `LOCAL_PROD_SMOKE_STORAGE_POST_ROTATION_FRAME_MISSING:${runtime}:` +
-        `current=${current.latestHeight}:wal=${wal.latestHeight}:archivedEnd=${latestEpoch.endHeight}`,
+        `current=${current.latestHeight}:wal=${wal.latestHeight}:archivedHead=${previous.latestHeight}:archivedEnd=${latestEpoch.endHeight}`,
       );
     }
     evidence.push({

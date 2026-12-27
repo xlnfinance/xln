@@ -87,7 +87,7 @@ export const resolvePersistedRestoreSource = async (
         env,
         tryOpenDb: async () => true,
         getRuntimeDb: () => epochDb,
-        height: selectedSnapshotHeight,
+        height: targetHeight,
       });
     });
   }

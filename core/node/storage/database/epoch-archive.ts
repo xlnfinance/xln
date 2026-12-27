@@ -71,10 +71,85 @@ export const formatArchivedWalEpochPath = (
   endHeight: number,
 ): string => `${walPath}-epoch-${startHeight}-${endHeight}`;
 
+type ArchivedDbHandle = {
+  db: Level<Buffer, Buffer>;
+  openPromise: Promise<void>;
+  refs: number;
+  closing: boolean;
+  waiters: Array<() => void>;
+};
+
+const archivedDbHandles = new Map<string, ArchivedDbHandle>();
+
+const acquireArchivedDb = async (epochPath: string): Promise<ArchivedDbHandle> => {
+  while (true) {
+    const existing = archivedDbHandles.get(epochPath);
+    if (existing) {
+      if (existing.closing) {
+        await new Promise<void>(resolve => existing.waiters.push(resolve));
+        continue;
+      }
+      await existing.openPromise;
+      existing.refs += 1;
+      return existing;
+    }
+    const db = new Level<Buffer, Buffer>(epochPath, {
+      valueEncoding: 'buffer',
+      keyEncoding: 'binary',
+      createIfMissing: false,
+    });
+    const handle: ArchivedDbHandle = {
+      db,
+      openPromise: db.open(),
+      refs: 1,
+      closing: false,
+      waiters: [],
+    };
+    archivedDbHandles.set(epochPath, handle);
+    try {
+      await handle.openPromise;
+      return handle;
+    } catch (error) {
+      archivedDbHandles.delete(epochPath);
+      throw error;
+    }
+  }
+};
+
+const releaseArchivedDb = (epochPath: string, handle: ArchivedDbHandle): void => {
+  handle.refs -= 1;
+  if (handle.refs === 0) {
+    if (handle.closing) {
+      for (const resolve of handle.waiters.splice(0)) resolve();
+    } else if (archivedDbHandles.get(epochPath) === handle) {
+      handle.closing = true;
+      void handle.db.close().finally(() => {
+        if (archivedDbHandles.get(epochPath) === handle) archivedDbHandles.delete(epochPath);
+        for (const resolve of handle.waiters.splice(0)) resolve();
+      });
+    }
+  }
+};
+
+const closeArchivedWalEpochDb = async (epochPath: string): Promise<void> => {
+  const existing = archivedDbHandles.get(epochPath);
+  if (!existing) return;
+  existing.closing = true;
+  if (existing.refs > 0) {
+    await new Promise<void>(resolve => existing.waiters.push(resolve));
+  }
+  await existing.openPromise.catch(() => {});
+  await existing.db.close().catch(() => {});
+  if (archivedDbHandles.get(epochPath) === existing) archivedDbHandles.delete(epochPath);
+  for (const resolve of existing.waiters.splice(0)) resolve();
+};
+
 export const listArchivedWalEpochs = async (
   env: RuntimeReplica,
+  options: Readonly<{ measureBytes?: boolean }> = {},
 ): Promise<ArchivedWalEpoch[]> => {
   if (!nodeProcess) return [];
+  const measureBytes = options.measureBytes !== false;
   const fs = await import('fs/promises');
   const walPath = resolveWalDbPath(env);
   const parentDir = dirname(walPath);
@@ -96,7 +171,7 @@ export const listArchivedWalEpochs = async (
       startHeight: parsed.startHeight,
       endHeight: parsed.endHeight,
       path,
-      bytes: await measureDirectoryBytes(path),
+      bytes: measureBytes ? await measureDirectoryBytes(path) : 0,
     });
   }
   return epochs.sort((left, right) =>
@@ -112,6 +187,7 @@ export const sweepDeletingArchiveDirs = async (walPath: string): Promise<void> =
   const parentDir = dirname(walPath);
   const walBaseName = basename(walPath);
   const prefix = `${walBaseName}-epoch-`;
+  const deletingPattern = /^\d+-\d+\.deleting-\d+-\d+$/;
   let entries: Array<{ name: string; isDirectory(): boolean }>;
   try {
     entries = await fs.readdir(parentDir, { withFileTypes: true });
@@ -122,7 +198,7 @@ export const sweepDeletingArchiveDirs = async (walPath: string): Promise<void> =
   let swept = false;
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
-    if (!entry.name.startsWith(prefix) || !entry.name.includes('.deleting-')) continue;
+    if (!entry.name.startsWith(prefix) || !deletingPattern.test(entry.name.slice(prefix.length))) continue;
     await fs.rm(join(parentDir, entry.name), { recursive: true, force: true });
     swept = true;
   }
@@ -134,7 +210,7 @@ export const findArchivedWalEpochForHeight = async (
   height: number,
 ): Promise<ArchivedWalEpoch | null> => {
   if (!Number.isSafeInteger(height) || height < 1) return null;
-  const epochs = await listArchivedWalEpochs(env);
+  const epochs = await listArchivedWalEpochs(env, { measureBytes: false });
   let match: ArchivedWalEpoch | null = null;
   for (const epoch of epochs) {
     if (epoch.startHeight <= height && height <= epoch.endHeight) {
@@ -148,16 +224,11 @@ export const withArchivedWalEpochDb = async <T>(
   epochPath: string,
   fn: (db: RuntimeDbLike) => Promise<T>,
 ): Promise<T> => {
-  const db = new Level<Buffer, Buffer>(epochPath, {
-    valueEncoding: 'buffer',
-    keyEncoding: 'binary',
-    createIfMissing: false,
-  });
-  await db.open();
+  const handle = await acquireArchivedDb(epochPath);
   try {
-    return await fn(db);
+    return await fn(handle.db);
   } finally {
-    await db.close();
+    releaseArchivedDb(epochPath, handle);
   }
 };
 
@@ -214,6 +285,7 @@ export const cutOffRuntimeHistoryUnlocked = async (
       retainedEpochs.push(epoch);
       continue;
     }
+    await closeArchivedWalEpochDb(epoch.path);
     // Atomic rename first so a SIGKILL mid-rm never leaves a half-deleted
     // directory under a valid `<wal>-epoch-<start>-<end>` name.
     const deletingPath = `${epoch.path}.deleting-${process.pid}-${Date.now()}`;

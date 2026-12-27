@@ -16,6 +16,7 @@ import { prepareBoundedStorageValueRows } from '../../../node/storage/codec/boun
 import { KEY_HEAD, keyLiveEntity, keySnapshotGraph, keySnapshotManifest, keyFrame } from '../../../node/storage/keys';
 import { createTestEntityImportRuntimeTx } from '../../../qa/entity-creation-fixture';
 import { safeStringify } from '../../../protocol/serialization';
+import { withStorageConsistentRead } from '../../../node/storage/runtime-dbs';
 import {
   closeInfraDb,
   closeRuntimeDb,
@@ -184,10 +185,15 @@ test('3 real WAL epoch rollovers archive immutably, keep heads equal, verify ind
     await submitProfile('epoch-4-live');
     expect((await readStorageHead(getRuntimeWalDb(env)))?.latestHeight).toBe(walHead!.latestHeight + 1);
 
-    // Pre-rotation frame and historical Entity state stay readable through mounted archived epochs.
-    const preFrame = await readPersistedStorageFrameRecord(env, 2);
+    // Pre-rotation frame and historical Entity state stay readable through mounted archived epochs,
+    // including concurrent reads against the same archive directory (shared ref-counted handle).
+    const [preFrame, preFrame2, preEntity] = await Promise.all([
+      readPersistedStorageFrameRecord(env, 2),
+      readPersistedStorageFrameRecord(env, 2),
+      loadEntityStateFromStorageDb(env, entityId, 2),
+    ]);
     expect(preFrame?.height).toBe(2);
-    const preEntity = await loadEntityStateFromStorageDb(env, entityId, 2);
+    expect(preFrame2?.height).toBe(2);
     expect(preEntity).not.toBeNull();
     expect(preEntity?.profile?.name).toBe('epoch-1-a');
 
@@ -230,8 +236,9 @@ test('3 real WAL epoch rollovers archive immutably, keep heads equal, verify ind
     expect(cut0.retainedEpochs.length).toBe(0);
     expect(await listArchivedWalEpochs(env)).toEqual([]);
 
-    // After explicit cutoff to 0, historical pre-rotation frame is gone.
+    // After explicit cutoff to 0, historical pre-rotation frame and Entity state are gone.
     expect(await readPersistedStorageFrameRecord(env, 2)).toBeNull();
+    expect(await loadEntityStateFromStorageDb(env, entityId, 2)).toBeNull();
 
     // Active WAL remains healthy and cold-restorable even after cutting off all archived epochs.
     await closeRuntimeDb(env);
@@ -262,17 +269,21 @@ test('3 real WAL epoch rollovers archive immutably, keep heads equal, verify ind
       );
     };
 
-    // 1. recover_remove_stale_next_wal + recover_remove_stale_next_current
+    // 1. recover_remove_stale_next_wal + recover_remove_stale_next_current (also via withStorageConsistentRead!)
     const staleNextWal = `${base}-wal-next-999`;
     const staleNextCurrent = `${base}-storage-current-next-999`;
     await fs.mkdir(staleNextWal, { recursive: true });
     await fs.mkdir(staleNextCurrent, { recursive: true });
     writeMarker(999);
-    let rec = await loadEnvFromDB(signer, seed);
-    expect(rec?.state.height).toBe(walHead!.latestHeight + 1);
+    const consistentRec = await withStorageConsistentRead(env, 'torture-recovery', async () =>
+      readPersistedStorageFrameRecord(env, walHead!.latestHeight + 1),
+    );
+    expect(consistentRec?.height).toBe(walHead!.latestHeight + 1);
     expect(existsSync(staleNextWal)).toBe(false);
     expect(existsSync(staleNextCurrent)).toBe(false);
     expect(existsSync(markerPath)).toBe(false);
+    let rec = await loadEnvFromDB(signer, seed);
+    expect(rec?.state.height).toBe(walHead!.latestHeight + 1);
     if (rec) {
       await closeRuntimeDb(rec);
       await closeInfraDb(rec);

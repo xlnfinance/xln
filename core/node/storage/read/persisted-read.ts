@@ -186,9 +186,7 @@ export const createPersistedStorageReadApi = (deps: RuntimeStorageApiDeps) => {
 
   const restoreOverlayFromFrameLog = async (env: RuntimeReplica, targetHeight: number): Promise<void> => {
     const persisted = await openPersistedStorage(env);
-    const targetFrame = persisted && targetHeight <= persisted.head.latestHeight
-      ? await readStorageFrameRecord(persisted.db, targetHeight)
-      : null;
+    const targetFrame = persisted ? await readFrameRecordWithArchives(env, persisted, targetHeight) : null;
     if (targetFrame?.materializedState !== false) {
       env.overlay = new Map();
       return;
