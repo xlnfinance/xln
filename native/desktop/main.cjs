@@ -117,7 +117,10 @@ function resolveAsset(requestUrl) {
 		const dir = wallet[1] === 'ui' ? UI_DIR : path.join(UI_DIR, 'ui2');
 		return resolveInDir(dir, wallet[2] || '/', path.join(dir, 'index.html'));
 	}
-	return resolveInDir(WEB_DIR, pathname, path.join(WEB_DIR, 'index.html'));
+	if (fs.existsSync(path.join(WEB_DIR, 'index.html'))) {
+		return resolveInDir(WEB_DIR, pathname, path.join(WEB_DIR, 'index.html'));
+	}
+	return resolveInDir(UI_DIR, pathname, path.join(UI_DIR, 'index.html'));
 }
 
 async function startStaticServer() {

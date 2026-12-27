@@ -57,7 +57,7 @@ Usage:
   bun scripts/native/build-platforms.ts [mobile|ios|android|desktop|extension|all] [--open] [--smoke] [--no-build] [--local-app | --portable | --package]
 
 Targets:
-  mobile     Build/sync iOS + Android from frontend/build
+  mobile     Build/sync iOS + Android from ui/dist (React wallet)
   ios        Build/sync Capacitor iOS
   android    Build/sync Capacitor Android
   desktop    Prepare Electron shell; --open launches it
@@ -65,7 +65,7 @@ Targets:
   all        mobile + desktop + extension
 
 Flags:
-  --no-build     Reuse frontend/build and, for desktop, the hosted ui/dist build
+  --no-build     Reuse ui/dist (and frontend/build for desktop /app?observer=1)
   --open         Open the native IDE/shell after sync
   --smoke        Launch desktop shell once and exit
   --local-app    Build a locally signed macOS testnet app only, without distribution credentials
@@ -300,6 +300,25 @@ export const assertNativeReleaseCredentials = (targets: Platform[], flags: Set<s
 		if (!existsSync(notaryKey)) throw new Error(`MACOS_NOTARY_KEY_MISSING:${notaryKey}`);
 	}
 };
+
+function ensureReactWalletBuild(flags: Set<string>): NativeArtifact[] {
+	const uiDir = path.join(ROOT, 'ui');
+	if (flags.has('--no-build')) {
+		if (!existsSync(path.join(UI_DIST, 'index.html'))) {
+			throw new Error('--no-build was requested, but ui/dist/index.html does not exist');
+		}
+		if (!existsSync(path.join(UI_DIST, 'runtime.js'))) {
+			throw new Error('--no-build was requested, but ui/dist/runtime.js does not exist');
+		}
+		return [
+			{ target: 'runtime', kind: 'browser-runtime', status: 'reused', path: path.join(UI_DIST, 'runtime.js') },
+		];
+	}
+	run('bun', ['run', 'build'], uiDir);
+	return [
+		{ target: 'runtime', kind: 'browser-runtime', status: 'built', path: path.join(UI_DIST, 'runtime.js') },
+	];
+}
 
 function ensureFrontendBuild(flags: Set<string>): NativeArtifact[] {
 	if (flags.has('--no-build')) {
@@ -883,10 +902,13 @@ async function main(): Promise<void> {
 	assertNativeToolingAvailable(targets, flags);
 	assertNativeReleaseCredentials(targets, flags);
 	const artifacts: NativeArtifact[] = [];
-	// The extension carries only the React wallet.
-	if (targets.some(target => target !== 'extension')) {
+	// Mobile targets ship the canonical React wallet (ui/dist). Desktop additionally bundles
+	// frontend/build for /app?observer=1. The extension carries only its own React wallet build.
+	if (targets.includes('desktop')) {
 		artifacts.push(...ensureFrontendBuild(flags));
 		sanitizeNativeWebBuild();
+	} else if (targets.includes('ios') || targets.includes('android')) {
+		artifacts.push(...ensureReactWalletBuild(flags));
 	}
 
 	for (const target of targets) {

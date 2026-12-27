@@ -3,7 +3,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 const config: CapacitorConfig = {
 	appId: 'finance.xln.wallet',
 	appName: 'xln finance',
-	webDir: 'build',
+	webDir: '../ui/dist',
 	bundledWebRuntime: false,
 	server: {
 		hostname: 'localhost',

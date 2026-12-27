@@ -6,10 +6,10 @@ import config from '../../frontend/capacitor.config';
 const root = join(import.meta.dir, '../..');
 
 describe('native mobile shell configuration', () => {
-	test('serves the shared frontend build with production-safe webview defaults', () => {
+	test('serves the canonical React wallet build with production-safe webview defaults', () => {
 		expect(config.appId).toBe('finance.xln.wallet');
 		expect(config.appName).toBe('xln finance');
-		expect(config.webDir).toBe('build');
+		expect(config.webDir).toBe('../ui/dist');
 		expect(config.server?.hostname).toBe('localhost');
 		expect(config.android?.allowMixedContent).toBe(false);
 		expect(config.android?.webContentsDebuggingEnabled).toBe(false);
