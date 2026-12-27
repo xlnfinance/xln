@@ -387,6 +387,12 @@ test('concurrent archive readers never recreate a ghost epoch directory during c
     ]);
     expect(results[0]?.status).toBe('fulfilled');
     expect(existsSync(target.path)).toBe(false);
+    // Deterministically attempt to open the stale archive path AFTER cutoff completes.
+    await expect(withArchivedWalEpochDb(target.path, async db => db.get(KEY_HEAD))).rejects.toThrow(
+      'STORAGE_EPOCH_ARCHIVE_MISSING',
+    );
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(existsSync(target.path)).toBe(false);
     expect((await listArchivedWalEpochs(env)).length).toBe(0);
   } finally {
     await closeRuntimeDb(env);

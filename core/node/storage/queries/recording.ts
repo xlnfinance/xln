@@ -130,7 +130,7 @@ export const createPersistenceRecordingQueries = (
     let highestMissing = 0;
     const earliestCandidate = checkpointHeights[0];
     if (earliestCandidate !== undefined && earliestCandidate < latestHeight) {
-      for (let h = latestHeight; h > earliestCandidate; h -= 1) {
+      for (let h = latestHeight; h >= earliestCandidate; h -= 1) {
         if (!(await deps.readPersistedStorageFrameRecord(env, h))) {
           highestMissing = h;
           break;

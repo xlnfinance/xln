@@ -73,7 +73,7 @@ export const formatArchivedWalEpochPath = (
 
 type ArchivedDbHandle = {
   db: Level<Buffer, Buffer> | null;
-  openPromise: Promise<void>;
+  openPromise: Promise<Level<Buffer, Buffer> | null>;
   refs: number;
   closing: boolean;
   waiters: Array<() => void>;
@@ -85,27 +85,31 @@ const acquireArchivedDb = async (epochPath: string): Promise<{ handle: ArchivedD
   while (true) {
     const existing = archivedDbHandles.get(epochPath);
     if (existing) {
-      if (existing.closing || !existing.db) {
+      if (existing.closing) {
         await new Promise<void>(resolve => existing.waiters.push(resolve));
         continue;
       }
       existing.refs += 1;
       try {
-        await existing.openPromise;
-        return { handle: existing, db: existing.db };
+        const db = await existing.openPromise;
+        if (!db) throw new Error(`STORAGE_EPOCH_ARCHIVE_MISSING:${epochPath}`);
+        return { handle: existing, db };
       } catch (error) {
         releaseArchivedDb(epochPath, existing);
         throw error;
       }
     }
-    const db = new Level<Buffer, Buffer>(epochPath, {
-      valueEncoding: 'buffer',
-      keyEncoding: 'binary',
-      createIfMissing: false,
-    });
-    const openPromise = (async () => {
-      // Check CURRENT before db.open(): classic-level calls CreateDir even with
-      // createIfMissing: false, which would recreate a ghost dir after cutoff.
+    const handle: ArchivedDbHandle = {
+      db: null,
+      openPromise: Promise.resolve(null),
+      refs: 1,
+      closing: false,
+      waiters: [],
+    };
+    handle.openPromise = (async (): Promise<Level<Buffer, Buffer>> => {
+      // Construct Level only after CURRENT exists: abstract-level queues
+      // db.open() in a microtask inside the constructor, and classic-level
+      // calls CreateDir even with createIfMissing: false.
       const fs = await import('fs/promises');
       try {
         await fs.stat(join(epochPath, 'CURRENT'));
@@ -115,18 +119,19 @@ const acquireArchivedDb = async (epochPath: string): Promise<{ handle: ArchivedD
         }
         throw error;
       }
+      const db = new Level<Buffer, Buffer>(epochPath, {
+        valueEncoding: 'buffer',
+        keyEncoding: 'binary',
+        createIfMissing: false,
+      });
+      handle.db = db;
       await db.open();
+      return db;
     })();
-    const handle: ArchivedDbHandle = {
-      db,
-      openPromise,
-      refs: 1,
-      closing: false,
-      waiters: [],
-    };
     archivedDbHandles.set(epochPath, handle);
     try {
-      await handle.openPromise;
+      const db = await handle.openPromise;
+      if (!db) throw new Error(`STORAGE_EPOCH_ARCHIVE_MISSING:${epochPath}`);
       return { handle, db };
     } catch (error) {
       handle.refs -= 1;
@@ -176,7 +181,7 @@ const acquireExclusiveEpochRemoval = async (epochPath: string): Promise<Archived
     }
     const sentinel: ArchivedDbHandle = {
       db: null,
-      openPromise: Promise.resolve(),
+      openPromise: Promise.resolve(null),
       refs: 0,
       closing: true,
       waiters: [],
