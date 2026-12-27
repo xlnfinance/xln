@@ -277,6 +277,7 @@ describe('normalizeReactNativeDeepLink', () => {
     const entity = `0x${'11'.repeat(32)}`;
     expect(normalizeReactNativeDeepLink('xln://pay/alice?target=bob&amount=5')).toBeNull();
     expect(normalizeReactNativeDeepLink('xln://pay?target=alice&target=bob')).toBeNull();
+    expect(normalizeReactNativeDeepLink('xln://app#pay/alice?target=bob')).toBeNull();
     expect(normalizeReactNativeDeepLink(`xln://pay/${entity}%3Famount%3D999999%26u%3Dattacker?amount=5&u=merchant`)).toBeNull();
     expect(normalizeReactNativeDeepLink('xln://pay/alice%3Famount%3D999999%26u%3Dattacker?amount=5&u=merchant')).toBeNull();
     expect(normalizeReactNativeDeepLink('xln://invoice?target=alice%3Famount%3D999999&amount=5')).toBeNull();
@@ -499,6 +500,7 @@ describe('initializeNativeShell', () => {
   test('fails closed on reload launch URLs when sessionStorage throws, while allowing non-reload links', async () => {
     const prevSessionStorage = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
     let currentLaunchUrl = 'xln://runtime?ws=wss://node.example/ws&token=xlnra1.test';
+    const app: { open: ((payload: unknown) => void) | null } = { open: null };
     const cap: CapacitorBridge = {
       isNativePlatform: () => true,
       getPlatform: () => 'ios',
@@ -506,9 +508,11 @@ describe('initializeNativeShell', () => {
       Plugins: {
         App: {
           async getLaunchUrl() {
+            app.open?.({ url: currentLaunchUrl });
             return { url: currentLaunchUrl };
           },
-          addListener() {
+          addListener(eventName, listener) {
+            if (eventName === 'appUrlOpen') app.open = listener;
             return { remove: () => undefined };
           },
         },
@@ -542,7 +546,7 @@ describe('initializeNativeShell', () => {
   });
 
   test('deduplicates launch URL symmetrically across appUrlOpen <-> getLaunchUrl during startup', async () => {
-    let appOpenHandler: ((payload: unknown) => void) | null = null;
+    const app: { open: ((payload: unknown) => void) | null } = { open: null };
     const sharedUrl = 'xln://receive';
     const cap: CapacitorBridge = {
       isNativePlatform: () => true,
@@ -551,11 +555,11 @@ describe('initializeNativeShell', () => {
       Plugins: {
         App: {
           addListener(eventName, listener) {
-            if (eventName === 'appUrlOpen') appOpenHandler = listener;
+            if (eventName === 'appUrlOpen') app.open = listener;
             return { remove: () => undefined };
           },
           async getLaunchUrl() {
-            appOpenHandler?.({ url: sharedUrl });
+            app.open?.({ url: sharedUrl });
             return { url: sharedUrl };
           },
         },
@@ -570,31 +574,31 @@ describe('initializeNativeShell', () => {
     expect(received).toEqual([{ pathname: '/receive', search: '', hash: '', requiresUnlocked: true }]);
 
     // After startup completes, a subsequent explicit user deep link to the same URL still delivers.
-    appOpenHandler?.({ url: sharedUrl });
+    app.open?.({ url: sharedUrl });
     expect(received).toHaveLength(2);
   });
 
   test('deduplicates getLaunchUrl followed by appUrlOpen during startup', async () => {
-    let appOpenHandler: ((payload: unknown) => void) | null = null;
+    const app: { open: ((payload: unknown) => void) | null } = { open: null };
     const sharedUrl = 'xln://lend';
     const cap: CapacitorBridge = {
       isNativePlatform: () => true,
       getPlatform: () => 'ios',
-      PluginHeaders: [{ name: 'App' }, { name: 'PushNotifications' }],
+      PluginHeaders: [{ name: 'App' }, { name: 'Haptics' }],
       Plugins: {
         App: {
           addListener(eventName, listener) {
-            if (eventName === 'appUrlOpen') appOpenHandler = listener;
+            if (eventName === 'appUrlOpen') app.open = listener;
             return { remove: () => undefined };
           },
           async getLaunchUrl() {
             return { url: sharedUrl };
           },
         },
-        PushNotifications: {
-          addListener() {
-            appOpenHandler?.({ url: sharedUrl });
-            return { remove: () => undefined };
+        Haptics: {
+          async impact() {
+            app.open?.({ url: sharedUrl });
+            return {};
           },
         },
       },

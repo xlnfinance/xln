@@ -213,7 +213,17 @@ const canonicalizePayHash = (hash: string): string | null => {
   const queryPart = qIndex < 0 ? '' : decoded.slice(qIndex + 1);
   if (!targetPart || UNSAFE_PAYMENT_TARGET_RE.test(targetPart)) return null;
   if (queryPart.includes('?') || queryPart.includes('#')) return null;
-  if (queryPart && hasForbiddenBootstrapSearch(new URLSearchParams(queryPart))) return null;
+  if (queryPart) {
+    const queryParams = new URLSearchParams(queryPart);
+    if (
+      hasForbiddenBootstrapSearch(queryParams)
+      || queryParams.has('target')
+      || queryParams.getAll('amount').length > 1
+      || queryParams.getAll('token').length > 1
+    ) {
+      return null;
+    }
+  }
   const canonicalTarget = canonicalizePaymentTarget(targetPart, queryPart.length > 0);
   const invoice = queryPart.length > 0 ? `${canonicalTarget}?${queryPart}` : canonicalTarget;
   return `#pay/${encodeURIComponent(invoice)}`;
@@ -508,12 +518,18 @@ const registerPushIfOptedIn = async (cap: CapacitorBridge): Promise<void> => {
   }
 };
 
-const installCapacitorListeners = async (cap: CapacitorBridge, platform: 'ios' | 'android'): Promise<void> => {
+const installCapacitorListeners = async (
+  cap: CapacitorBridge,
+  platform: 'ios' | 'android',
+): Promise<void> => {
   // Claim the launch-URL slot before registering appUrlOpen and deduplicate
   // symmetrically so cold-start delivery order cannot double-deliver or loop.
   const launchSlot = claimLaunchUrlSlot();
   const deliveredLaunchUrls = new Set<string>();
   let startupLaunchPhase = true;
+  const finishStartup = (): void => {
+    startupLaunchPhase = false;
+  };
   const deliverColdStartSafe = (url: string, source: 'capacitor-app' | 'capacitor-launch'): void => {
     if (startupLaunchPhase) {
       if (deliveredLaunchUrls.has(url)) return;
@@ -555,8 +571,11 @@ const installCapacitorListeners = async (cap: CapacitorBridge, platform: 'ios' |
   await listenPlugin(cap, 'LocalNotifications', 'localNotificationActionPerformed', action => {
     dispatchNativeEvent('xln-native-payment-wake', { source: 'local-action', action });
   });
-  startupLaunchPhase = false;
+  // Expose end-of-startup release so caller clears phase inside finally (after push/Haptics init).
+  startupEndCallbacks.push(finishStartup);
 };
+
+let startupEndCallbacks: Array<() => void> = [];
 
 const installCapacitorShell = async (cap: CapacitorBridge): Promise<'ios' | 'android'> => {
   const platform: 'ios' | 'android' = cap.getPlatform?.() === 'ios' ? 'ios' : 'android';
@@ -570,9 +589,15 @@ const installCapacitorShell = async (cap: CapacitorBridge): Promise<'ios' | 'and
   const device = (await callOptionalPlugin(cap, 'Device', 'getInfo')) ?? null;
   dispatchNativeEvent('xln-native-ready', { platform, device });
 
-  await installCapacitorListeners(cap, platform);
-  await registerPushIfOptedIn(cap);
-  await callOptionalPlugin(cap, 'Haptics', 'impact', { style: 'LIGHT' });
+  try {
+    await installCapacitorListeners(cap, platform);
+    await registerPushIfOptedIn(cap);
+    await callOptionalPlugin(cap, 'Haptics', 'impact', { style: 'LIGHT' });
+  } finally {
+    const callbacks = startupEndCallbacks;
+    startupEndCallbacks = [];
+    for (const finish of callbacks) finish();
+  }
   return platform;
 };
 
@@ -607,6 +632,7 @@ export const resetNativeShellForTests = (): void => {
     }
   }
   pluginHandles = [];
+  startupEndCallbacks = [];
   subscribers.clear();
   pendingDeepLink = null;
   initPromise = null;
