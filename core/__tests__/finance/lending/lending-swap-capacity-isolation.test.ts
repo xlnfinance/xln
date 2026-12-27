@@ -1069,17 +1069,17 @@ describe('Lending + Swapbooks capacity isolation', () => {
       repayAmount: bigint;
       interestBps?: number;
       duplicate?: boolean;
-      extraCollateral?: bigint;
+      startUser?: bigint;
     }) => {
       const account = makeAccount(USER, HUB);
       const interestBps = opts.interestBps ?? 0;
-      const startUser = 2_100n + (opts.extraCollateral ?? 0n);
+      const startUser = opts.startUser ?? 1_100n;
       putTestAccountDelta(account, {
-        tokenId: 1, collateral: startUser + 1_000n, ondelta: startUser, offdelta: 0n,
+        tokenId: 1, collateral: startUser + 2_000n, ondelta: startUser, offdelta: 0n,
         leftCreditLimit: 0n, rightCreditLimit: 0n, leftAllowance: 0n, rightAllowance: 0n, leftHold: 0n, rightHold: 0n,
       });
       putTestAccountDelta(account, {
-        tokenId: 2, collateral: 2_000_000n, ondelta: 2_000_000n, offdelta: 0n,
+        tokenId: 2, collateral: 2_000_000n, ondelta: 0n, offdelta: 0n,
         leftCreditLimit: 0n, rightCreditLimit: 0n, leftAllowance: 0n, rightAllowance: 0n, leftHold: 0n, rightHold: 0n,
       });
       const borrowReq = await applyAccountTxToMutableReplica(
@@ -1111,18 +1111,19 @@ describe('Lending + Swapbooks capacity isolation', () => {
         1_100,
       );
       expect(disburse.ok).toBe(true);
+      // HUB (RIGHT, makerIsLeft=false) sells token 2 for token 1 -> payer of wantTokenId=1 is USER (LEFT).
       const placed = await applyAccountTxToMutableReplica(
         account,
         {
           type: 'swap_offer',
           data: {
-            offerId: 'offer-repay', makerIsLeft: true,
+            offerId: 'offer-repay', makerIsLeft: false,
             giveTokenId: 2, giveTokenDecimals: 6, giveAmount: 2_000_000n,
             wantTokenId: 1, wantTokenDecimals: 6, wantAmount: 2_000n,
             maxFee: 0n, minNetReceive: 2_000n, priceTicks: 10n, timeInForce: 0, nonce: 1n,
           },
         },
-        true,
+        false,
         1_200,
       );
       expect(placed.ok).toBe(true);
@@ -1162,7 +1163,7 @@ describe('Lending + Swapbooks capacity isolation', () => {
             wantTokenId: 2, wantTokenDecimals: 6, wantAmount: 1_000_000n, priceTicks: 11n, timeInForce: 0,
           }],
           ['offer-repay', {
-            offerId: 'offer-repay', accountId: USER, makerIsLeft: true,
+            offerId: 'offer-repay', accountId: USER, makerIsLeft: false,
             giveTokenId: 2, giveTokenDecimals: 6, giveAmount: 2_000_000n,
             wantTokenId: 1, wantTokenDecimals: 6, wantAmount: 2_000n, priceTicks: 10n, timeInForce: 0,
           }],
@@ -1171,8 +1172,9 @@ describe('Lending + Swapbooks capacity isolation', () => {
       return { account, repayTx, pass, maxClaim, claimHash };
     };
 
-    // Overpayment (1001n against 1000n loan) caps queued debit at 1000n; remaining baseOut=2100 >= 1100 -> fill.
-    const overpaid = await buildRepayCase({ repayAmount: 1_001n });
+    // Exact 1-unit boundary: startUser=1100 + borrowed 1000 = 2100 baseOut.
+    // Overpayment (1001n against 1000n loan) caps queued debit at 1000n -> baseAvailable = 1100 === 1100 -> fill.
+    const overpaid = await buildRepayCase({ repayAmount: 1_001n, startUser: 1_100n });
     expect(queuedTokenDebit(overpaid.account, [overpaid.repayTx], 1, true)).toBe(1_000n);
     expect(sameMatchCapacity(overpaid.pass)({ orderId: 'bid-maker-repay' } as never, 'offer-repay', 11n, 1_000_000n)).toBe('fill');
     const appliedRepay = await applyAccountTxToMutableReplica(overpaid.account, overpaid.repayTx, true, 1_300);
@@ -1191,13 +1193,17 @@ describe('Lending + Swapbooks capacity isolation', () => {
     );
     expect(appliedSwap.ok).toBe(true);
 
+    // 1 unit tighter (startUser=1099 -> baseOut=2099, baseAvailable=1099 < 1100) -> cancel-taker.
+    const tight = await buildRepayCase({ repayAmount: 1_001n, startUser: 1_099n });
+    expect(sameMatchCapacity(tight.pass)({ orderId: 'bid-maker-repay' } as never, 'offer-repay', 11n, 1_000_000n)).toBe('cancel-taker');
+
     // Duplicate queued repay against exact same claimHash reserves once, not twice.
-    const dup = await buildRepayCase({ repayAmount: 1_001n, duplicate: true });
+    const dup = await buildRepayCase({ repayAmount: 1_001n, duplicate: true, startUser: 1_100n });
     expect(queuedTokenDebit(dup.account, [dup.repayTx, dup.repayTx], 1, true)).toBe(1_000n);
     expect(sameMatchCapacity(dup.pass)({ orderId: 'bid-maker-repay' } as never, 'offer-repay', 11n, 1_000_000n)).toBe('fill');
 
     // Partial repay with non-zero interestBps preserves exact room for fill.
-    const partial = await buildRepayCase({ repayAmount: 400n, interestBps: 100 });
+    const partial = await buildRepayCase({ repayAmount: 400n, interestBps: 100, startUser: 1_100n });
     expect(partial.maxClaim).toBeGreaterThan(1_000n);
     expect(queuedTokenDebit(partial.account, [partial.repayTx], 1, true)).toBe(400n);
     expect(sameMatchCapacity(partial.pass)({ orderId: 'bid-maker-repay' } as never, 'offer-repay', 11n, 1_000_000n)).toBe('fill');
