@@ -95,7 +95,7 @@ For supply chain, read:
 4. `../tests/native-build.test.ts`;
 5. `release.md`.
 
-The packaging implementation is 137 physical lines. Verify that npm lifecycle
+The packaging implementation is 138 physical lines. Verify that npm lifecycle
 hooks are absent, the tarball allowlist is exact, every shipped file other than
 the manifest is covered, installs work offline with scripts disabled, binaries
 are regular/non-world-writable/hash-matched, and native rebuilds are byte-equal.

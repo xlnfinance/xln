@@ -75,7 +75,7 @@ number includes tests, blank-line discounts, or generated code.
 | Same wallet, PQ seeds and addresses | add `encoding.ts`, `presets.ts`, `src/core/index.ts` | 801 total | BIP-39 (24w), BIP-32, BLAKE3 derive_key PQ |
 | Terminal never reveals by accident | `src/cli/` | 2,299 | Bun, TTY/readline, Unix signals |
 | Scheduling cannot change the root | `src/native/` except `source/` and `prebuilds/` | 1,300 | workers, subprocesses, fail-closed validation |
-| npm and binary integrity | `src/packaging/` | 137 | tar, SHA-256, Mach-O reproducibility |
+| npm and binary integrity | `src/packaging/` | 138 | tar, SHA-256, Mach-O reproducibility |
 | M3 Ultra Metal work | `src/native/source/metal/` host + kernel | 1,358 | Objective-C, Metal, GPU memory model |
 | Apple C/NEON work | first-party C bridge | 192 | C11, process I/O, memory wiping |
 
