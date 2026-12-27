@@ -1540,4 +1540,47 @@ describe('registered Entity certified board authority', () => {
     )).toBe(boardHash);
     expect((await verifyProfileSignature(profile, restored)).valid).toBe(true);
   });
+
+  test('narrowed HankoVerificationContext without a clock fails closed on previous-board grace', async () => {
+    const { profile, localEnv, boardHash: previousBoardHash, privateKey } = await buildRegisteredProfile();
+    const state = [...localEnv.state.eReplicas.values()][0]!.state;
+    const currentBoardHash = blockHash('88');
+    const previousBoardValidUntil = 1_700_604_800;
+    installEvents(localEnv, state, [event('BoardActivated', currentBoardHash, {
+      height: 3,
+      previousBoardHash,
+      previousBoardValidUntil,
+    })]);
+    const record = resolveObserverCertifiedBoardRecord(state, getCertifiedBoardNodeStore(localEnv), registeredEntityId);
+    expect(record).not.toBeNull();
+    const profileHash = computeProfileHash(profile);
+    const previousHanko = profile.metadata.profileHanko!;
+    const currentHanko = encodeSignedHanko({
+      digest: profileHash,
+      privateKeys: [privateKey],
+      placeholders: [],
+      claims: [{
+        entityId: registeredEntityId as `0x${string}`,
+        entityIndexes: [0n],
+        weights: [1n],
+        threshold: 1n,
+        ...resolveHankoBoardDelays(),
+      }],
+    });
+    const clocklessEnv = { infrastructure: { certifiedBoardNodes: getCertifiedBoardNodeStore(localEnv) } };
+    expect((await verifyHankoForHash(previousHanko, profileHash, registeredEntityId, clocklessEnv, {
+      certifiedBoardRecord: record!,
+    })).valid).toBe(false);
+    expect((await verifyHankoForHash(currentHanko, profileHash, registeredEntityId, clocklessEnv, {
+      certifiedBoardRecord: record!,
+    })).valid).toBe(true);
+    expect(await verifyHankoForHash(previousHanko, profileHash, registeredEntityId, clocklessEnv, {
+      certifiedBoardRecord: record!,
+      observerTimestamp: (previousBoardValidUntil - 1) * 1_000,
+    })).toMatchObject({ valid: true, usedPreviousBoard: true });
+    expect((await verifyHankoForHash(previousHanko, profileHash, registeredEntityId, clocklessEnv, {
+      certifiedBoardRecord: record!,
+      observerTimestamp: previousBoardValidUntil * 1_000,
+    })).valid).toBe(false);
+  });
 });
