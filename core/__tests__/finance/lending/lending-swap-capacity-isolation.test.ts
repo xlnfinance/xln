@@ -826,69 +826,94 @@ describe('Lending + Swapbooks capacity isolation', () => {
   });
 
   test('C1 R3: staged same-token lending_fund does not double-subtract principal from projected creditor room', async () => {
-    const account = makeAccount(HUB, USER);
-    putTestAccountDelta(account, {
-      tokenId: 1, collateral: 5_100n, ondelta: 0n, offdelta: 0n,
-      leftCreditLimit: 0n, rightCreditLimit: 0n, leftAllowance: 0n, rightAllowance: 0n, leftHold: 0n, rightHold: 0n,
-    });
-    putTestAccountDelta(account, {
-      tokenId: 2, collateral: 2_000_000n, ondelta: 2_000_000n, offdelta: 0n,
-      leftCreditLimit: 0n, rightCreditLimit: 0n, leftAllowance: 0n, rightAllowance: 0n, leftHold: 0n, rightHold: 0n,
-    });
-    const placed = await applyAccountTxToMutableReplica(
-      account,
-      {
-        type: 'swap_offer',
+    const buildFundCase = async (fundAmount: bigint) => {
+      const account = makeAccount(HUB, USER);
+      putTestAccountDelta(account, {
+        tokenId: 1, collateral: 5_100n, ondelta: 0n, offdelta: 0n,
+        leftCreditLimit: 0n, rightCreditLimit: 0n, leftAllowance: 0n, rightAllowance: 0n, leftHold: 0n, rightHold: 0n,
+      });
+      putTestAccountDelta(account, {
+        tokenId: 2, collateral: 2_000_000n, ondelta: 2_000_000n, offdelta: 0n,
+        leftCreditLimit: 0n, rightCreditLimit: 0n, leftAllowance: 0n, rightAllowance: 0n, leftHold: 0n, rightHold: 0n,
+      });
+      const placed = await applyAccountTxToMutableReplica(
+        account,
+        {
+          type: 'swap_offer',
+          data: {
+            offerId: 'offer-same-tok-fund', makerIsLeft: true,
+            giveTokenId: 2, giveTokenDecimals: 6, giveAmount: 2_000_000n,
+            wantTokenId: 1, wantTokenDecimals: 6, wantAmount: 5_000n,
+            maxFee: 0n, minNetReceive: 5_000n, priceTicks: 25n, timeInForce: 0, nonce: 1n,
+          },
+        },
+        true,
+        1_000,
+      );
+      expect(placed.ok).toBe(true);
+      // Valid Hub-proposed lending_fund: HUB is lender/creditor, USER is counterparty pool.
+      const stagedFund: AccountTx = {
+        type: 'lending_fund',
         data: {
-          offerId: 'offer-same-tok-fund', makerIsLeft: true,
-          giveTokenId: 2, giveTokenDecimals: 6, giveAmount: 2_000_000n,
-          wantTokenId: 1, wantTokenDecimals: 6, wantAmount: 5_000n,
-          maxFee: 0n, minNetReceive: 5_000n, priceTicks: 25n, timeInForce: 0, nonce: 1n,
+          positionId: 'lend-5555555555555555',
+          hubEntityId: USER,
+          lenderEntityId: HUB,
+          tokenId: 1,
+          amount: fundAmount,
+          termId: '1d',
+          interestBps: 0,
+        },
+      };
+      const other = makeAccount(entity('33'), HUB);
+      putTestAccountDelta(other, {
+        tokenId: 1, collateral: 10_000n, ondelta: 10_000n, offdelta: 0n,
+        leftCreditLimit: 0n, rightCreditLimit: 0n, leftAllowance: 0n, rightAllowance: 0n, leftHold: 0n, rightHold: 0n,
+      });
+      putTestAccountDelta(other, {
+        tokenId: 2, collateral: 5_000_000n, ondelta: 0n, offdelta: 0n,
+        leftCreditLimit: 0n, rightCreditLimit: 0n, leftAllowance: 0n, rightAllowance: 0n, leftHold: 0n, rightHold: 0n,
+      });
+      const pass = {
+        hubState: { accounts: new Map<string, AccountReplica>([[USER, account], [entity('33'), other]]) },
+        accountTxs: [], nextDebitTx: 0, queuedDebits: new Map(), subcontractObligations: new Map(),
+        stagedAccountTxs: (accountId: string) => (accountId === USER ? [stagedFund] : []),
+        orderbookOfferMeta: new Map([
+          ['bid-maker-fund', {
+            offerId: 'bid-maker-fund', accountId: entity('33'), makerIsLeft: true,
+            giveTokenId: 1, giveTokenDecimals: 6, giveAmount: 2_600n,
+            wantTokenId: 2, wantTokenDecimals: 6, wantAmount: 1_000_000n, priceTicks: 26n, timeInForce: 0,
+          }],
+          ['offer-same-tok-fund', {
+            offerId: 'offer-same-tok-fund', accountId: USER, makerIsLeft: true,
+            giveTokenId: 2, giveTokenDecimals: 6, giveAmount: 2_000_000n,
+            wantTokenId: 1, wantTokenDecimals: 6, wantAmount: 5_000n, priceTicks: 25n, timeInForce: 0,
+          }],
+        ]),
+      } as unknown as SameOrderbookPass;
+      return { account, stagedFund, pass };
+    };
+
+    // 1200n fund: baseOut = 5100 - 1200 = 3900 >= 2600; projected room stays 5100 >= 2600 + 2500 remainder -> fill.
+    const fits = await buildFundCase(1_200n);
+    expect(sameMatchCapacity(fits.pass)({ orderId: 'bid-maker-fund' } as never, 'offer-same-tok-fund', 26n, 1_000_000n)).toBe('fill');
+    const funded = await applyAccountTxToMutableReplica(fits.account, fits.stagedFund, false, 1_200);
+    expect(funded.ok).toBe(true);
+    const resolved = await applyAccountTxToMutableReplica(
+      fits.account,
+      {
+        type: 'swap_resolve',
+        data: {
+          offerId: 'offer-same-tok-fund', giveTokenId: 2, wantTokenId: 1,
+          expectedRestingGiveAmount: 2_000_000n, giveAmount: 1_000_000n, wantAmount: 2_600n, feeAmount: 0n, cancelRemainder: false,
         },
       },
-      true,
-      1_000,
+      false,
+      1_300,
     );
-    expect(placed.ok).toBe(true);
-    const stagedFund: AccountTx = {
-      type: 'lending_fund',
-      data: {
-        positionId: 'lend-5555555555555555',
-        hubEntityId: HUB,
-        lenderEntityId: USER,
-        tokenId: 1,
-        amount: 1_200n,
-        termId: '1d',
-        interestBps: 0,
-      },
-    };
-    const other = makeAccount(entity('33'), HUB);
-    putTestAccountDelta(other, {
-      tokenId: 1, collateral: 10_000n, ondelta: 10_000n, offdelta: 0n,
-      leftCreditLimit: 0n, rightCreditLimit: 0n, leftAllowance: 0n, rightAllowance: 0n, leftHold: 0n, rightHold: 0n,
-    });
-    putTestAccountDelta(other, {
-      tokenId: 2, collateral: 5_000_000n, ondelta: 0n, offdelta: 0n,
-      leftCreditLimit: 0n, rightCreditLimit: 0n, leftAllowance: 0n, rightAllowance: 0n, leftHold: 0n, rightHold: 0n,
-    });
-    const pass = {
-      hubState: { accounts: new Map<string, AccountReplica>([[USER, account], [entity('33'), other]]) },
-      accountTxs: [], nextDebitTx: 0, queuedDebits: new Map(), subcontractObligations: new Map(),
-      stagedAccountTxs: (accountId: string) => (accountId === USER ? [stagedFund] : []),
-      orderbookOfferMeta: new Map([
-        ['bid-maker-fund', {
-          offerId: 'bid-maker-fund', accountId: entity('33'), makerIsLeft: true,
-          giveTokenId: 1, giveTokenDecimals: 6, giveAmount: 2_600n,
-          wantTokenId: 2, wantTokenDecimals: 6, wantAmount: 1_000_000n, priceTicks: 26n, timeInForce: 0,
-        }],
-        ['offer-same-tok-fund', {
-          offerId: 'offer-same-tok-fund', accountId: USER, makerIsLeft: true,
-          giveTokenId: 2, giveTokenDecimals: 6, giveAmount: 2_000_000n,
-          wantTokenId: 1, wantTokenDecimals: 6, wantAmount: 5_000n, priceTicks: 25n, timeInForce: 0,
-        }],
-      ]),
-    } as unknown as SameOrderbookPass;
-    // baseOut = 5100 - 1200 = 3900 >= 2600; projected room stays 5100 >= 2600 + 2500 remainder -> fill.
-    expect(sameMatchCapacity(pass)({ orderId: 'bid-maker-fund' } as never, 'offer-same-tok-fund', 26n, 1_000_000n)).toBe('fill');
+    expect(resolved.ok).toBe(true);
+
+    // 2501n fund: baseOut = 5100 - 2501 = 2599 < 2600 -> cancel-taker.
+    const tight = await buildFundCase(2_501n);
+    expect(sameMatchCapacity(tight.pass)({ orderId: 'bid-maker-fund' } as never, 'offer-same-tok-fund', 26n, 1_000_000n)).toBe('cancel-taker');
   });
 });
