@@ -44,6 +44,7 @@ const BUILD_DIR = path.join(FRONTEND, 'build');
 const UI_DIST = path.join(ROOT, 'ui/dist');
 const NATIVE_DIR = path.join(ROOT, 'native');
 const DIST_DIR = path.join(NATIVE_DIR, 'dist');
+const MOBILE_WALLET_DIST = path.join(DIST_DIR, 'mobile-wallet');
 const ARTIFACT_MANIFEST = path.join(DIST_DIR, 'native-artifacts.json');
 const APP_NAME = 'Xln Wallet';
 // A main binary named Electron disables packaged-only behavior, including login settings.
@@ -57,7 +58,7 @@ Usage:
   bun scripts/native/build-platforms.ts [mobile|ios|android|desktop|extension|all] [--open] [--smoke] [--no-build] [--local-app | --portable | --package]
 
 Targets:
-  mobile     Build/sync iOS + Android from ui/dist (React wallet)
+  mobile     Build/sync iOS + Android from native/dist/mobile-wallet (React wallet)
   ios        Build/sync Capacitor iOS
   android    Build/sync Capacitor Android
   desktop    Prepare Electron shell; --open launches it
@@ -301,22 +302,40 @@ export const assertNativeReleaseCredentials = (targets: Platform[], flags: Set<s
 	}
 };
 
+// Capacitor mobile serves the wallet at root /. Verify base prefix and runtime bundle parity
+// so a hosted /ui/ build or stale worker never leaks into iOS/Android artifacts.
+export function assertMobileWallet(walletDir: string): void {
+	for (const file of ['index.html', 'runtime.js', 'account-worker.js']) {
+		if (!existsSync(path.join(walletDir, file))) {
+			throw new Error(`MOBILE_WALLET_ARTIFACT_MISSING:${file}`);
+		}
+	}
+	const html = readFileSync(path.join(walletDir, 'index.html'), 'utf8');
+	if (html.includes('src="/ui/assets/') || !html.includes('src="/assets/')) {
+		throw new Error('MOBILE_WALLET_BASE_MISMATCH');
+	}
+	const digest = runtimeDigest(walletDir);
+	for (const bundle of ['runtime', 'account-worker']) {
+		const versioned = path.join(walletDir, 'assets', `${bundle}-${digest}.js`);
+		if (!existsSync(versioned) || !readFileSync(versioned).equals(readFileSync(path.join(walletDir, `${bundle}.js`)))) {
+			throw new Error(`MOBILE_RUNTIME_MISMATCH:${bundle}`);
+		}
+	}
+}
+
 function ensureReactWalletBuild(flags: Set<string>): NativeArtifact[] {
 	const uiDir = path.join(ROOT, 'ui');
-	if (flags.has('--no-build')) {
-		if (!existsSync(path.join(UI_DIST, 'index.html'))) {
-			throw new Error('--no-build was requested, but ui/dist/index.html does not exist');
-		}
-		if (!existsSync(path.join(UI_DIST, 'runtime.js'))) {
-			throw new Error('--no-build was requested, but ui/dist/runtime.js does not exist');
-		}
-		return [
-			{ target: 'runtime', kind: 'browser-runtime', status: 'reused', path: path.join(UI_DIST, 'runtime.js') },
-		];
+	const reuse = flags.has('--no-build');
+	if (!reuse) {
+		rmSync(MOBILE_WALLET_DIST, { recursive: true, force: true });
+		run('bun', ['run', 'build'], uiDir, {
+			...process.env, NODE_ENV: 'production', XLN_UI_BASE: '/', XLN_UI_STACK_ORIGIN: '', XLN_UI_DIAGNOSTICS: '0',
+			XLN_UI_BUILD_DIR: MOBILE_WALLET_DIST, XLN_UI_RUNTIME_BUNDLE_DIR: path.join(uiDir, 'public'),
+		});
 	}
-	run('bun', ['run', 'build'], uiDir);
+	assertMobileWallet(MOBILE_WALLET_DIST);
 	return [
-		{ target: 'runtime', kind: 'browser-runtime', status: 'built', path: path.join(UI_DIST, 'runtime.js') },
+		{ target: 'runtime', kind: 'browser-runtime', status: reuse ? 'reused' : 'built', path: path.join(MOBILE_WALLET_DIST, 'runtime.js') },
 	];
 }
 
@@ -902,12 +921,14 @@ async function main(): Promise<void> {
 	assertNativeToolingAvailable(targets, flags);
 	assertNativeReleaseCredentials(targets, flags);
 	const artifacts: NativeArtifact[] = [];
-	// Mobile targets ship the canonical React wallet (ui/dist). Desktop additionally bundles
-	// frontend/build for /app?observer=1. The extension carries only its own React wallet build.
+	// Mobile targets ship the canonical root-base React wallet (native/dist/mobile-wallet).
+	// Desktop additionally bundles frontend/build for /app?observer=1 and builds hosted ui/dist.
+	// The extension carries only its own React wallet build.
 	if (targets.includes('desktop')) {
 		artifacts.push(...ensureFrontendBuild(flags));
 		sanitizeNativeWebBuild();
-	} else if (targets.includes('ios') || targets.includes('android')) {
+	}
+	if (targets.includes('ios') || targets.includes('android')) {
 		artifacts.push(...ensureReactWalletBuild(flags));
 	}
 

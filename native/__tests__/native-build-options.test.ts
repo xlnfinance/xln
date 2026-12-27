@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { runtimeDigest } from '../../ui/tools/offline-copy';
 import {
 	assertDesktopWallets,
+	assertMobileWallet,
 	desktopExecutable,
 	expandTargets,
 	parseNativeBuildOptions,
@@ -49,6 +50,28 @@ describe('native build pipeline options', () => {
 		} finally {
 			rmSync(root, { recursive: true });
 		}
+	});
+
+	test('mobile rejects missing artifacts, hosted /ui/ base HTML, and mismatched worker bytes', () => {
+		const root = mkdtempSync(join(tmpdir(), 'xln-mobile-wallet-'));
+		try {
+			expect(() => assertMobileWallet(root)).toThrow('MOBILE_WALLET_ARTIFACT_MISSING:index.html');
+			const parts = ['runtime', 'account-worker'];
+			for (const name of parts) writeFileSync(join(root, `${name}.js`), name);
+			const digest = runtimeDigest(root);
+			mkdirSync(join(root, 'assets'), { recursive: true });
+			for (const name of parts) writeFileSync(join(root, 'assets', `${name}-${digest}.js`), name);
+			writeFileSync(join(root, 'index.html'), '<script src="/ui/assets/main.js"></script>');
+			expect(() => assertMobileWallet(root)).toThrow('MOBILE_WALLET_BASE_MISMATCH');
+			writeFileSync(join(root, 'index.html'), '<script src="/assets/main.js"></script>');
+			assertMobileWallet(root);
+			writeFileSync(join(root, 'assets', `account-worker-${digest}.js`), 'different');
+			expect(() => assertMobileWallet(root)).toThrow('MOBILE_RUNTIME_MISMATCH:account-worker');
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+		const source = readFileSync('scripts/native/build-platforms.ts', 'utf8');
+		expect(source).not.toContain("else if (targets.includes('ios')");
 	});
 
 	test('defaults to both mobile shells from the shared frontend build', () => {

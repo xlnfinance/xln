@@ -9,7 +9,7 @@ describe('native mobile shell configuration', () => {
 	test('serves the canonical React wallet build with production-safe webview defaults', () => {
 		expect(config.appId).toBe('finance.xln.wallet');
 		expect(config.appName).toBe('xln finance');
-		expect(config.webDir).toBe('../ui/dist');
+		expect(config.webDir).toBe('../native/dist/mobile-wallet');
 		expect(config.server?.hostname).toBe('localhost');
 		expect(config.android?.allowMixedContent).toBe(false);
 		expect(config.android?.webContentsDebuggingEnabled).toBe(false);
