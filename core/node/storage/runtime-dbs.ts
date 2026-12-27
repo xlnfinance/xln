@@ -572,9 +572,16 @@ const withDurableStorageLock = async <T>(
   // process reclaim the namespace immediately after SIGKILL.
   if (retainedStorageWriterLocks.has(lockPath)) {
     try {
-      const nextHeld = new Set(heldWriterLocks.getStore());
-      nextHeld.add(lockPath);
-      return await turn.run(() => heldWriterLocks.run(nextHeld, fn), () => {});
+      return await turn.run(
+        isWriter
+          ? () => {
+              const nextHeld = new Set(heldWriterLocks.getStore());
+              nextHeld.add(lockPath);
+              return heldWriterLocks.run(nextHeld, fn);
+            }
+          : fn,
+        () => {},
+      );
     } finally {
       turn.end();
     }

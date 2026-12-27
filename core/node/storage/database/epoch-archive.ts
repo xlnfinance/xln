@@ -89,9 +89,14 @@ const acquireArchivedDb = async (epochPath: string): Promise<ArchivedDbHandle> =
         await new Promise<void>(resolve => existing.waiters.push(resolve));
         continue;
       }
-      await existing.openPromise;
       existing.refs += 1;
-      return existing;
+      try {
+        await existing.openPromise;
+        return existing;
+      } catch (error) {
+        releaseArchivedDb(epochPath, existing);
+        throw error;
+      }
     }
     const db = new Level<Buffer, Buffer>(epochPath, {
       valueEncoding: 'buffer',
@@ -110,7 +115,9 @@ const acquireArchivedDb = async (epochPath: string): Promise<ArchivedDbHandle> =
       await handle.openPromise;
       return handle;
     } catch (error) {
-      archivedDbHandles.delete(epochPath);
+      handle.refs -= 1;
+      if (archivedDbHandles.get(epochPath) === handle) archivedDbHandles.delete(epochPath);
+      for (const resolve of handle.waiters.splice(0)) resolve();
       throw error;
     }
   }
@@ -132,16 +139,23 @@ const releaseArchivedDb = (epochPath: string, handle: ArchivedDbHandle): void =>
 };
 
 const closeArchivedWalEpochDb = async (epochPath: string): Promise<void> => {
-  const existing = archivedDbHandles.get(epochPath);
-  if (!existing) return;
-  existing.closing = true;
-  if (existing.refs > 0) {
-    await new Promise<void>(resolve => existing.waiters.push(resolve));
+  while (true) {
+    const existing = archivedDbHandles.get(epochPath);
+    if (!existing) return;
+    if (existing.closing) {
+      await new Promise<void>(resolve => existing.waiters.push(resolve));
+      continue;
+    }
+    existing.closing = true;
+    while (existing.refs > 0) {
+      await new Promise<void>(resolve => existing.waiters.push(resolve));
+    }
+    await existing.openPromise.catch(() => {});
+    await existing.db.close().catch(() => {});
+    if (archivedDbHandles.get(epochPath) === existing) archivedDbHandles.delete(epochPath);
+    for (const resolve of existing.waiters.splice(0)) resolve();
+    return;
   }
-  await existing.openPromise.catch(() => {});
-  await existing.db.close().catch(() => {});
-  if (archivedDbHandles.get(epochPath) === existing) archivedDbHandles.delete(epochPath);
-  for (const resolve of existing.waiters.splice(0)) resolve();
 };
 
 export const listArchivedWalEpochs = async (
