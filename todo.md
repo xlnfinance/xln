@@ -5,6 +5,7 @@ This is the only live TODO/NEXT file. Testnet uses test funds only. See the [roa
 ## Next on main
 
 - [ ] Exercise the board rotation and revocation flows in the browser. Require fresh authorization after revocation. Verify retention under quota pressure and restore from a clean device before reducing backup data.
+- [ ] Verify multi-signer reconnect redelivery when a peer comes back online after a half-open round without manual round reset (noted in `scripts/qa/swarm-test.ts`).
 
 - [ ] Verify a successful GitHub `build-and-test` push run on `main` for the exact candidate SHA before rollout.
 - [ ] Run `bun run gate:predeploy` on clean source before authorized testnet deployment.

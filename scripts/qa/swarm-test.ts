@@ -596,7 +596,7 @@ const runCrossPlatformMultisigs = async (econ: SwarmEconomy) => {
 
     // Restore offline board members. This single-env harness drops in-memory delivery while a peer
     // replica is deleted from eReplicas, so clear the half-open single-party round before waking all members.
-    // Production multi-signer reconnect redelivery is tracked in SUBAGENT-LEDGER.md.
+    // Production multi-signer reconnect redelivery is tracked in todo.md.
     for (const m of members) {
       const rep = env.state.eReplicas.get(`${entityId}:${m.signer}`);
       if (rep) delete rep.jPrefixRound;

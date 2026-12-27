@@ -66,7 +66,7 @@
 
   onMount(() => {
     const ua = navigator.userAgent;
-    if (/Android|iPhone|iPad/.test(ua)) device = 'phone';
+    if (/Android|iPhone|iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) device = 'phone';
     else if (/Windows/.test(ua)) device = 'windows';
     else if (/Linux|X11/.test(ua)) device = 'linux';
   });
@@ -230,27 +230,67 @@
       </div>
       <div class="site-card crow" id="desktop">
         <Monitor size={18} />
-        <div><strong>macOS arm64</strong><span>{mac ? `SHA ${mac.sha256.slice(0, 8)}…` : 'Soon'}</span></div>
+        <div>
+          <strong>macOS arm64</strong>
+          {#if mac}
+            <span><button type="button" class="sha-copy" title={mac.sha256} onclick={() => copyText(mac.sha256)}>{copied === mac.sha256 ? 'SHA copied' : `SHA ${mac.sha256.slice(0, 8)}…`}</button></span>
+            <details class="sha-full"><summary>Full SHA-256</summary><code class="mono">{mac.sha256}</code></details>
+          {:else}
+            <span>Soon</span>
+          {/if}
+        </div>
         {#if mac}<a class="site-quiet" href={mac.url} download>Download</a>{/if}
       </div>
       <div class="site-card crow">
         <Monitor size={18} />
-        <div><strong>Windows x64</strong><span>{release.windows ? `SHA ${release.windows.sha256.slice(0, 8)}…` : 'Soon'}</span></div>
+        <div>
+          <strong>Windows x64</strong>
+          {#if release.windows}
+            <span><button type="button" class="sha-copy" title={release.windows.sha256} onclick={() => copyText(release.windows!.sha256)}>{copied === release.windows.sha256 ? 'SHA copied' : `SHA ${release.windows.sha256.slice(0, 8)}…`}</button></span>
+            <details class="sha-full"><summary>Full SHA-256</summary><code class="mono">{release.windows.sha256}</code></details>
+          {:else}
+            <span>Soon</span>
+          {/if}
+        </div>
         {#if release.windows}<a class="site-quiet" href={release.windows.url} download>Download</a>{/if}
       </div>
       <div class="site-card crow">
         <Monitor size={18} />
-        <div><strong>Linux x64</strong><span>{release.linux ? `SHA ${release.linux.sha256.slice(0, 8)}…` : 'Soon'}</span></div>
+        <div>
+          <strong>Linux x64</strong>
+          {#if release.linux}
+            <span><button type="button" class="sha-copy" title={release.linux.sha256} onclick={() => copyText(release.linux!.sha256)}>{copied === release.linux.sha256 ? 'SHA copied' : `SHA ${release.linux.sha256.slice(0, 8)}…`}</button></span>
+            <details class="sha-full"><summary>Full SHA-256</summary><code class="mono">{release.linux.sha256}</code></details>
+          {:else}
+            <span>Soon</span>
+          {/if}
+        </div>
         {#if release.linux}<a class="site-quiet" href={release.linux.url} download>Download</a>{/if}
       </div>
       <div class="site-card crow" id="extension">
         <Puzzle size={18} />
-        <div><strong>Chrome Extension</strong><span>{release.chrome ? `${Math.round(release.chrome.bytes / 1e6)} MB · ${release.chrome.sha256.slice(0, 8)}…` : 'Soon'}</span></div>
+        <div>
+          <strong>Chrome Extension</strong>
+          {#if release.chrome}
+            <span>{Math.round(release.chrome.bytes / 1e6)} MB · <button type="button" class="sha-copy" title={release.chrome.sha256} onclick={() => copyText(release.chrome!.sha256)}>{copied === release.chrome.sha256 ? 'SHA copied' : `SHA ${release.chrome.sha256.slice(0, 8)}…`}</button></span>
+            <details class="sha-full"><summary>Full SHA-256</summary><code class="mono">{release.chrome.sha256}</code></details>
+          {:else}
+            <span>Soon</span>
+          {/if}
+        </div>
         {#if release.chrome}<a class="site-quiet" href={release.chrome.url} download>Download</a>{/if}
       </div>
       <div class="site-card crow" id="mobile">
         <Smartphone size={18} />
-        <div><strong>Android APK</strong><span>{release.android ? `${Math.round(release.android.bytes / 1e6)} MB · ${release.android.sha256.slice(0, 8)}…` : 'Soon'}</span></div>
+        <div>
+          <strong>Android APK</strong>
+          {#if release.android}
+            <span>{Math.round(release.android.bytes / 1e6)} MB · <button type="button" class="sha-copy" title={release.android.sha256} onclick={() => copyText(release.android!.sha256)}>{copied === release.android.sha256 ? 'SHA copied' : `SHA ${release.android.sha256.slice(0, 8)}…`}</button></span>
+            <details class="sha-full"><summary>Full SHA-256</summary><code class="mono">{release.android.sha256}</code></details>
+          {:else}
+            <span>Soon</span>
+          {/if}
+        </div>
         {#if release.android}<a class="site-quiet" href={release.android.url} download>Download</a>{/if}
       </div>
       <div class="site-card crow">
@@ -568,6 +608,36 @@
     display: block;
     font-size: 12px;
     color: var(--ink-3);
+  }
+
+  .sha-copy {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    padding: 0;
+    font: inherit;
+    color: inherit;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+  }
+
+  .sha-full {
+    margin-top: 4px;
+    font-size: 11px;
+    color: var(--ink-3);
+  }
+
+  .sha-full summary {
+    cursor: pointer;
+  }
+
+  .sha-full code {
+    display: block;
+    margin-top: 2px;
+    overflow-wrap: anywhere;
+    font-size: 10px;
+    color: var(--ink-2);
   }
 
   @media (max-width: 1080px) {

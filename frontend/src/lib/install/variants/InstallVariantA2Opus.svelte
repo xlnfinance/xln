@@ -209,7 +209,7 @@
             </div>
             <p>{LAUNCHER_NOTES[launcher]}{#if launcher === 'curl'}{' '}<a href="/install.sh">Read the script</a>{/if}</p>
           {:else if launcher === 'curl'}
-            <p>{macLoaded ? 'No Mac build is published right now.' : 'Checking published builds…'}</p>
+            <p>{device !== 'macos' ? 'The curl installer is for macOS only. Use bunx or npm on Linux/Windows.' : macLoaded ? 'No Mac build is published right now.' : 'Checking published builds…'}</p>
           {:else}
             <p>Comes with the next testnet release.</p>
           {/if}

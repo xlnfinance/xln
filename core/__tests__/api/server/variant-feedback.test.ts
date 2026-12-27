@@ -160,6 +160,34 @@ describe('variant feedback API', () => {
       });
       const r2 = await controller.handle(crossFetchSite, VARIANT_FEEDBACK_PATH, 'ip-1', false, JSON_HEADERS);
       expect(r2?.status).toBe(403);
+
+      // Local Vite dev/preview proxy rewrites Host to upstream port while sending Sec-Fetch-Site: same-origin.
+      const proxiedSameOrigin = new Request(`http://localhost:8082${VARIANT_FEEDBACK_PATH}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'http://localhost:8080',
+          Host: 'localhost:8082',
+          'Sec-Fetch-Site': 'same-origin',
+        },
+        body: safeStringify({ page: '/install', variant: 'A1', vote: 'up' }),
+      });
+      const r3 = await controller.handle(proxiedSameOrigin, VARIANT_FEEDBACK_PATH, 'ip-1', false, JSON_HEADERS);
+      expect(r3?.status).toBe(201);
+
+      // Spoofed X-Forwarded-Host without Sec-Fetch-Site: same-origin must be rejected.
+      const spoofedForwarded = new Request(`http://localhost:8082${VARIANT_FEEDBACK_PATH}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'http://localhost:8080',
+          Host: 'localhost:8082',
+          'X-Forwarded-Host': 'localhost:8080',
+        },
+        body: safeStringify({ page: '/install', variant: 'A1', vote: 'up' }),
+      });
+      const r4 = await controller.handle(spoofedForwarded, VARIANT_FEEDBACK_PATH, 'ip-1', false, JSON_HEADERS);
+      expect(r4?.status).toBe(403);
     });
   });
 

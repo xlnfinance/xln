@@ -82,11 +82,12 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> =>
 const isCrossSitePost = (req: Request): boolean => {
   const secFetchSite = req.headers.get('sec-fetch-site')?.trim().toLowerCase();
   if (secFetchSite === 'cross-site') return true;
+  if (secFetchSite === 'same-origin') return false;
   const origin = req.headers.get('origin')?.trim();
   if (!origin) return false;
   try {
     const originHost = new URL(origin).host.toLowerCase();
-    const requestHost = (req.headers.get('x-forwarded-host') || req.headers.get('host') || new URL(req.url).host)
+    const requestHost = (req.headers.get('host') || new URL(req.url).host)
       .split(',')[0]?.trim().toLowerCase() ?? '';
     return originHost !== requestHost;
   } catch {
@@ -288,6 +289,7 @@ export const createVariantFeedbackController = (options: VariantFeedbackOptions)
     const nextId = lastId + 1;
     const record: VariantFeedbackRecord = { id: nextId, ts: nowMs, ...parsed };
     if (!appendRecord(options.path, record, needsLeadingNewline)) {
+      needsLeadingNewline = true;
       return jsonResponse({ ok: false, error: 'STORAGE_UNAVAILABLE' }, 503, postHeaders);
     }
     needsLeadingNewline = false;
