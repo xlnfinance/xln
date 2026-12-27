@@ -114,7 +114,20 @@ async function seedPersistedRuntime() {
     orderPairs: new Map(),
     pairDimensions: new Map(),
     referrals: new Map(),
-    hubProfile: {},
+    hubProfile: {
+      entityId,
+      name: 'ExplorerHub',
+      spreadDistribution: {
+        makerBps: 0,
+        takerBps: 10_000,
+        hubBps: 0,
+        makerReferrerBps: 0,
+        takerReferrerBps: 0,
+      },
+      referenceTokenId: 1,
+      usdQuoteAuthorityEntityId: entityId,
+      minTradeSize: 0n,
+    },
   };
   replaceOrderbookPair(orderbookExt as never, '1/2', book);
   replica.state = { ...replica.state, orderbookExt: orderbookExt as never };
