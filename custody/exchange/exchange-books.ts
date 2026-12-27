@@ -11,58 +11,59 @@ import { MARKETS, type Market } from '../bridge/markets';
 import type { OrderRow } from './exchange-model';
 
 function initExchangeSchema(db: Database) {
-  // Check table presence before DDL so a pre-sentinel DB whose exchange_markets
-  // table was wiped still fails loudly instead of silently reseeding on upgrade.
-  const hadExchangeMarketsTable = Boolean(
-    db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='exchange_markets'").get(),
-  );
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS exchange_meta (
-      key TEXT PRIMARY KEY, value TEXT NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS exchange_markets (
-      market TEXT PRIMARY KEY, grid TEXT NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS exchange_orders (
-      seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, owner TEXT NOT NULL, client_id TEXT NOT NULL,
-      market TEXT NOT NULL, side TEXT NOT NULL CHECK(side IN ('buy','sell')),
-      tif TEXT NOT NULL CHECK(tif IN ('GTC','FOK')), post_only INTEGER NOT NULL,
-      amount TEXT NOT NULL, remaining TEXT NOT NULL, price TEXT NOT NULL,
-      status TEXT NOT NULL CHECK(status IN ('open','filled','cancelled','expired')),
-      created_at INTEGER NOT NULL, expires_at INTEGER,
-      UNIQUE(owner, client_id)
-    );
-    CREATE INDEX IF NOT EXISTS exchange_open ON exchange_orders(market, seq) WHERE status='open';
-    CREATE INDEX IF NOT EXISTS exchange_owner ON exchange_orders(owner, seq);
-    CREATE INDEX IF NOT EXISTS exchange_live_orders ON exchange_orders(owner, seq) WHERE status='open';
-    CREATE INDEX IF NOT EXISTS exchange_leases ON exchange_orders(expires_at) WHERE status='open' AND expires_at IS NOT NULL;
-    CREATE INDEX IF NOT EXISTS exchange_ended_quotes ON exchange_orders(owner, expires_at)
-      WHERE status IN ('cancelled','expired') AND remaining=amount AND expires_at IS NOT NULL;
-    CREATE TABLE IF NOT EXISTS exchange_trades (
-      seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, market TEXT NOT NULL,
-      maker TEXT NOT NULL, maker_id TEXT NOT NULL, taker TEXT NOT NULL, taker_id TEXT NOT NULL,
-      side TEXT NOT NULL, price TEXT NOT NULL, amount TEXT NOT NULL, fee TEXT NOT NULL,
-      fee_bps INTEGER NOT NULL, created_at INTEGER NOT NULL, CHECK(maker<>taker)
-    );
-    CREATE INDEX IF NOT EXISTS exchange_recent ON exchange_trades(market, seq);
-    CREATE INDEX IF NOT EXISTS exchange_maker ON exchange_trades(maker, seq);
-    CREATE INDEX IF NOT EXISTS exchange_taker ON exchange_trades(taker, seq);
-    CREATE INDEX IF NOT EXISTS exchange_taken ON exchange_trades(taker_id);
-    CREATE TABLE IF NOT EXISTS exchange_ledger (
-      seq INTEGER PRIMARY KEY, market TEXT NOT NULL, owner TEXT NOT NULL, token_id INTEGER NOT NULL,
-      order_id TEXT NOT NULL, trade_id TEXT, reason TEXT NOT NULL, created_at INTEGER NOT NULL,
-      available_delta TEXT NOT NULL, held_delta TEXT NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS exchange_version ON exchange_ledger(market, seq);
-    CREATE INDEX IF NOT EXISTS exchange_ledger_order ON exchange_ledger(order_id);
-  `);
+  // Check table presence, create schema, seed fresh markets, and record the sentinel
+  // inside ONE immediate transaction so crashes or concurrent process boots never observe
+  // half-initialized empty tables.
   db.transaction(() => {
-    // Only seed exchange_markets on a brand-new DB with no sentinel and no history rows
-    // so deleting one or all market rows on an existing DB fails loudly on restart.
+    const hadAnyExchangeTable = Boolean(
+      db.query(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name IN ('exchange_meta','exchange_markets','exchange_orders','exchange_trades','exchange_ledger') LIMIT 1",
+      ).get(),
+    );
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS exchange_meta (
+        key TEXT PRIMARY KEY, value TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS exchange_markets (
+        market TEXT PRIMARY KEY, grid TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS exchange_orders (
+        seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, owner TEXT NOT NULL, client_id TEXT NOT NULL,
+        market TEXT NOT NULL, side TEXT NOT NULL CHECK(side IN ('buy','sell')),
+        tif TEXT NOT NULL CHECK(tif IN ('GTC','FOK')), post_only INTEGER NOT NULL,
+        amount TEXT NOT NULL, remaining TEXT NOT NULL, price TEXT NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('open','filled','cancelled','expired')),
+        created_at INTEGER NOT NULL, expires_at INTEGER,
+        UNIQUE(owner, client_id)
+      );
+      CREATE INDEX IF NOT EXISTS exchange_open ON exchange_orders(market, seq) WHERE status='open';
+      CREATE INDEX IF NOT EXISTS exchange_owner ON exchange_orders(owner, seq);
+      CREATE INDEX IF NOT EXISTS exchange_live_orders ON exchange_orders(owner, seq) WHERE status='open';
+      CREATE INDEX IF NOT EXISTS exchange_leases ON exchange_orders(expires_at) WHERE status='open' AND expires_at IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS exchange_ended_quotes ON exchange_orders(owner, expires_at)
+        WHERE status IN ('cancelled','expired') AND remaining=amount AND expires_at IS NOT NULL;
+      CREATE TABLE IF NOT EXISTS exchange_trades (
+        seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, market TEXT NOT NULL,
+        maker TEXT NOT NULL, maker_id TEXT NOT NULL, taker TEXT NOT NULL, taker_id TEXT NOT NULL,
+        side TEXT NOT NULL, price TEXT NOT NULL, amount TEXT NOT NULL, fee TEXT NOT NULL,
+        fee_bps INTEGER NOT NULL, created_at INTEGER NOT NULL, CHECK(maker<>taker)
+      );
+      CREATE INDEX IF NOT EXISTS exchange_recent ON exchange_trades(market, seq);
+      CREATE INDEX IF NOT EXISTS exchange_maker ON exchange_trades(maker, seq);
+      CREATE INDEX IF NOT EXISTS exchange_taker ON exchange_trades(taker, seq);
+      CREATE INDEX IF NOT EXISTS exchange_taken ON exchange_trades(taker_id);
+      CREATE TABLE IF NOT EXISTS exchange_ledger (
+        seq INTEGER PRIMARY KEY, market TEXT NOT NULL, owner TEXT NOT NULL, token_id INTEGER NOT NULL,
+        order_id TEXT NOT NULL, trade_id TEXT, reason TEXT NOT NULL, created_at INTEGER NOT NULL,
+        available_delta TEXT NOT NULL, held_delta TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS exchange_version ON exchange_ledger(market, seq);
+      CREATE INDEX IF NOT EXISTS exchange_ledger_order ON exchange_ledger(order_id);
+    `);
     const seeded = Boolean(db.query('SELECT 1 FROM exchange_meta WHERE key=?').get('markets_seeded'));
     const countOf = (table: string): number =>
       db.query<{ count: number }, []>(`SELECT COUNT(*) AS count FROM ${table}`).get()!.count;
-    const isFreshExchange = !hadExchangeMarketsTable
+    const isFreshExchange = !hadAnyExchangeTable
       && !seeded
       && countOf('exchange_markets') === 0
       && countOf('exchange_orders') === 0

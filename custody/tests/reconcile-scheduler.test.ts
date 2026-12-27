@@ -146,8 +146,8 @@ describe('custody reconcile scheduler', () => {
         new Bridge(store, { mode: 'simulation', dbPath: ':memory:', enabled: [] }, 'http://localhost:8080/ui/'),
       ).toThrow('EXCHANGE_MARKET_MISSING:');
 
-      // Pre-R2 DB with an existing empty exchange_markets table and no exchange_meta
-      // sentinel must fail loudly instead of silently reseeding on upgrade.
+      // Pre-R2 DB with an existing empty exchange_markets table (or dropped markets with
+      // remaining exchange_orders) and no exchange_meta sentinel must fail loudly on upgrade.
       const preUpgrade = new CustodyStore(':memory:');
       try {
         preUpgrade.db.exec('CREATE TABLE exchange_markets (market TEXT PRIMARY KEY, grid TEXT NOT NULL);');
@@ -156,6 +156,15 @@ describe('custody reconcile scheduler', () => {
         ).toThrow('EXCHANGE_MARKET_MISSING:');
       } finally {
         preUpgrade.close();
+      }
+      const droppedMarkets = new CustodyStore(':memory:');
+      try {
+        droppedMarkets.db.exec('CREATE TABLE exchange_orders (seq INTEGER PRIMARY KEY);');
+        expect(() =>
+          new Bridge(droppedMarkets, { mode: 'simulation', dbPath: ':memory:', enabled: [] }, 'http://localhost:8080/ui/'),
+        ).toThrow('EXCHANGE_MARKET_MISSING:');
+      } finally {
+        droppedMarkets.close();
       }
 
       // Restoring a row with a wrong grid fails with Stored market grid mismatch.
