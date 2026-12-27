@@ -521,20 +521,16 @@ const registerPushIfOptedIn = async (cap: CapacitorBridge): Promise<void> => {
 const installCapacitorListeners = async (
   cap: CapacitorBridge,
   platform: 'ios' | 'android',
+  startup: { active: boolean; delivered: Set<string> },
 ): Promise<void> => {
   // Claim the launch-URL slot before registering appUrlOpen and deduplicate
   // symmetrically so cold-start delivery order cannot double-deliver or loop.
   const launchSlot = claimLaunchUrlSlot();
-  const deliveredLaunchUrls = new Set<string>();
-  let startupLaunchPhase = true;
-  const finishStartup = (): void => {
-    startupLaunchPhase = false;
-  };
   const deliverColdStartSafe = (url: string, source: 'capacitor-app' | 'capacitor-launch'): void => {
-    if (startupLaunchPhase) {
-      if (deliveredLaunchUrls.has(url)) return;
+    if (startup.active) {
+      if (startup.delivered.has(url)) return;
       if (launchSlot === 'unavailable' && normalizeReactNativeDeepLink(url)?.isEntranceReload) return;
-      deliveredLaunchUrls.add(url);
+      startup.delivered.add(url);
     }
     deliverNativeDeepLink(url, { dispatchNormalizedEvent: true, source });
   };
@@ -571,11 +567,7 @@ const installCapacitorListeners = async (
   await listenPlugin(cap, 'LocalNotifications', 'localNotificationActionPerformed', action => {
     dispatchNativeEvent('xln-native-payment-wake', { source: 'local-action', action });
   });
-  // Expose end-of-startup release so caller clears phase inside finally (after push/Haptics init).
-  startupEndCallbacks.push(finishStartup);
 };
-
-let startupEndCallbacks: Array<() => void> = [];
 
 const installCapacitorShell = async (cap: CapacitorBridge): Promise<'ios' | 'android'> => {
   const platform: 'ios' | 'android' = cap.getPlatform?.() === 'ios' ? 'ios' : 'android';
@@ -589,14 +581,14 @@ const installCapacitorShell = async (cap: CapacitorBridge): Promise<'ios' | 'and
   const device = (await callOptionalPlugin(cap, 'Device', 'getInfo')) ?? null;
   dispatchNativeEvent('xln-native-ready', { platform, device });
 
+  const startup = { active: true, delivered: new Set<string>() };
   try {
-    await installCapacitorListeners(cap, platform);
+    await installCapacitorListeners(cap, platform, startup);
     await registerPushIfOptedIn(cap);
     await callOptionalPlugin(cap, 'Haptics', 'impact', { style: 'LIGHT' });
   } finally {
-    const callbacks = startupEndCallbacks;
-    startupEndCallbacks = [];
-    for (const finish of callbacks) finish();
+    startup.active = false;
+    startup.delivered.clear();
   }
   return platform;
 };
@@ -632,7 +624,6 @@ export const resetNativeShellForTests = (): void => {
     }
   }
   pluginHandles = [];
-  startupEndCallbacks = [];
   subscribers.clear();
   pendingDeepLink = null;
   initPromise = null;

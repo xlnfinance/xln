@@ -278,6 +278,8 @@ describe('normalizeReactNativeDeepLink', () => {
     expect(normalizeReactNativeDeepLink('xln://pay/alice?target=bob&amount=5')).toBeNull();
     expect(normalizeReactNativeDeepLink('xln://pay?target=alice&target=bob')).toBeNull();
     expect(normalizeReactNativeDeepLink('xln://app#pay/alice?target=bob')).toBeNull();
+    expect(normalizeReactNativeDeepLink('xln://app#pay/alice?amount=1&amount=2')).toBeNull();
+    expect(normalizeReactNativeDeepLink('xln://app#pay/alice?token=1&token=2')).toBeNull();
     expect(normalizeReactNativeDeepLink(`xln://pay/${entity}%3Famount%3D999999%26u%3Dattacker?amount=5&u=merchant`)).toBeNull();
     expect(normalizeReactNativeDeepLink('xln://pay/alice%3Famount%3D999999%26u%3Dattacker?amount=5&u=merchant')).toBeNull();
     expect(normalizeReactNativeDeepLink('xln://invoice?target=alice%3Famount%3D999999&amount=5')).toBeNull();
@@ -610,5 +612,40 @@ describe('initializeNativeShell', () => {
     subscribeNativeDeepLinks(target => received.push(target));
     expect(await initializeNativeShell()).toBe('ios');
     expect(received).toEqual([{ pathname: '/lend', search: '', hash: '', requiresUnlocked: true }]);
+  });
+
+  test('ends startup dedup phase in finally even when listener setup throws', async () => {
+    const app: { open: ((payload: unknown) => void) | null } = { open: null };
+    const sharedUrl = 'xln://receive';
+    const cap: CapacitorBridge = {
+      isNativePlatform: () => true,
+      getPlatform: () => 'ios',
+      isPluginAvailable(name) {
+        if (name === 'PushNotifications') throw new Error('PLUGIN_PROBE_FAILED');
+        return name === 'App';
+      },
+      Plugins: {
+        App: {
+          addListener(eventName, listener) {
+            if (eventName === 'appUrlOpen') app.open = listener;
+            return { remove: () => undefined };
+          },
+          async getLaunchUrl() {
+            return { url: sharedUrl };
+          },
+        },
+      },
+    };
+    const env = installFakeBrowser({ Capacitor: cap });
+    cleanup = env.restore;
+
+    const received: ReactNativeDeepLink[] = [];
+    subscribeNativeDeepLinks(target => received.push(target));
+    await expect(initializeNativeShell()).rejects.toThrow('PLUGIN_PROBE_FAILED');
+    expect(received).toEqual([{ pathname: '/receive', search: '', hash: '', requiresUnlocked: true }]);
+
+    // startup.active was cleared in finally so later explicit links deliver normally.
+    app.open?.({ url: sharedUrl });
+    expect(received).toHaveLength(2);
   });
 });
