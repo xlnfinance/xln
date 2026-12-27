@@ -514,10 +514,15 @@ export const resolveJurisdictionTransport = async (
   chainId: number,
   depository: string,
 ): Promise<JurisdictionTransport | undefined> => {
-  const data = await loadJurisdictionsAsync();
   const normalizedDepository = depository.toLowerCase();
-  const matches = Object.values(data.jurisdictions).filter(jurisdiction =>
-    jurisdiction.chainId === chainId && jurisdiction.contracts.depository.toLowerCase() === normalizedDepository);
+  const findMatches = (data: JurisdictionsData) =>
+    Object.values(data.jurisdictions).filter(jurisdiction =>
+      jurisdiction.chainId === chainId && jurisdiction.contracts.depository.toLowerCase() === normalizedDepository);
+  let matches = findMatches(await loadJurisdictionsAsync());
+  if (isBrowser && matches.length === 0 && browserJurisdictionsCache !== null) {
+    clearJurisdictionsCache();
+    matches = findMatches(await loadJurisdictionsAsync());
+  }
   if (matches.length > 1) {
     throw new Error(`JURISDICTION_TRANSPORT_BINDING_AMBIGUOUS:${chainId}:${normalizedDepository}`);
   }
@@ -533,10 +538,15 @@ export const resolveJurisdictionUsdReferenceTokens = async (
   chainId: number,
   depository: string,
 ): Promise<UsdReferenceToken[]> => {
-  const data = await loadJurisdictionsAsync();
   const normalizedDepository = depository.toLowerCase();
-  const matches = Object.values(data.jurisdictions).filter(jurisdiction =>
-    jurisdiction.chainId === chainId && jurisdiction.contracts.depository.toLowerCase() === normalizedDepository);
+  const findMatches = (data: JurisdictionsData) =>
+    Object.values(data.jurisdictions).filter(jurisdiction =>
+      jurisdiction.chainId === chainId && jurisdiction.contracts.depository.toLowerCase() === normalizedDepository);
+  let matches = findMatches(await loadJurisdictionsAsync());
+  if (isBrowser && matches.length === 0 && browserJurisdictionsCache !== null) {
+    clearJurisdictionsCache();
+    matches = findMatches(await loadJurisdictionsAsync());
+  }
   if (matches.length > 1) {
     throw new Error(`JURISDICTION_REFERENCE_TOKENS_BINDING_AMBIGUOUS:${chainId}:${normalizedDepository}`);
   }

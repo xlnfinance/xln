@@ -32,8 +32,8 @@ type Props = {
 export function CreateWallet({ draft, onDraft, defaultShards, restoring, onNode, onSubmit, onBack, children }: Props) {
   const [started, setStarted] = useState(false);
   const work = draftWork(draft, defaultShards);
-  // Skip background Argon2id round measurement on 1 shard so typing never spawns heavy workers before submit.
-  const roundMs = useRoundTime(Boolean((started || draft.name !== '') && !onNode && work && work.shardCount > 1));
+  // Skip background Argon2id round measurement on default 1 shard × 1× memory so typing never spawns heavy workers before submit.
+  const roundMs = useRoundTime(Boolean((started || draft.name !== '') && !onNode && work && (work.shardCount > 1 || (work.multiplier ?? 1) > 1)));
   const ready = work && validateInputs(draft.name, draft.passphrase, work.factor).valid;
   const start = (): void => setStarted(true);
   return (

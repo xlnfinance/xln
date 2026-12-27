@@ -58,12 +58,13 @@ async function createWallet(page: Page): Promise<void> {
   await expect(page.getByLabel('Name', { exact: true })).toHaveValue('entry wallet');
   await flowStep('Choose a level and a passphrase.');
   const level = page.getByTestId('create-level');
-  // Owner decision: a test network starts at Test, one shard.
+  // Owner decision: every new wallet starts at Test, one shard, without spawning background workers before submit.
   await expect(level).toHaveText('Test · 1 shard');
-  await expect(page.getByTestId('create-advanced')).toContainText(/about \d/, { timeout: 20_000 });
+  await expect(page.getByTestId('create-advanced')).toContainText('fast');
   // One shard is over before anyone can cancel it, so this part takes a longer level.
   await page.getByTestId('create-level-slider').fill('2');
   await expect(level).toHaveText('Quick · 1,000 shards');
+  await expect(page.getByTestId('create-advanced')).toContainText(/about \d/, { timeout: 20_000 });
   const create = page.getByRole('button', { name: 'Open', exact: true });
   await expect(page.getByLabel('Repeat passphrase')).toHaveCount(0);
   await expect(create).toBeDisabled();

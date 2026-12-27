@@ -542,13 +542,14 @@ Flags:
   2 shards and verify that every result has the same root.
 - --password
   Derive site-specific passwords from the master key. With no inline work
-  setting, asks for the same Standard, High, or Maximum profile as wallet mode.
+  setting, asks for the same Test, Standard, High, or Maximum profile as wallet mode.
 - --ask
   Advanced interactive setup: ask for level/shards, shard multiplier, workers,
   and engine. Engine choice never changes the derived root.
-  Without this flag, interactive wallet mode still asks you to choose Standard
-  (10,000), High (100,000), or Maximum (1,000,000 shards). Standard is selected
-  by default. Multiplier remains 1 and the verified production backend is used.
+  Without this flag, interactive wallet mode still asks you to choose Test
+  (1 shard, default · DO NOT FUND), Standard (10,000), High (100,000), or
+  Maximum (1,000,000 shards). Test is selected by default. Multiplier remains 1
+  and the verified production backend is used.
 - --engine NAME
   Choose auto, metal, metal-generic, opencl, c-neon, c-neon-wipe,
   native-direct, native-sync, native, rust, rust-no-wipe, or wasm.

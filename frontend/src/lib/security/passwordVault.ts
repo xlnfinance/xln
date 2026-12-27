@@ -157,6 +157,7 @@ export function commitEncryptedPasswordVault(
   encrypted: string,
   canCommit?: () => boolean,
 ): void {
+  if (!identity(id) || !encrypted) throw new Error('Invalid encrypted wallet.');
   if (canCommit && !canCommit()) throw new Error('WALLET_OPEN_IN_OTHER_TAB');
   localStorage.setItem(PREFIX + identity(id), encrypted);
 }

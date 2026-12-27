@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { WORK_PRESETS, expectedWorkMs, formatWait, measureRound, workLabel, type BrainvaultWork } from '../../runtime/brainvault';
 import type { WalletDraft } from './CreateWallet';
 
@@ -7,16 +7,26 @@ type RoundTime = number | 'measuring' | 'unknown';
 /** Measured once, when the person starts with the form: a page that is only looked at makes no device hot. */
 export function useRoundTime(started: boolean): RoundTime {
   const [roundMs, setRoundMs] = useState<RoundTime>('unknown');
+  const measuredRef = useRef<number | null>(null);
   useEffect(() => {
-    if (!started || typeof roundMs === 'number') return undefined;
+    if (!started || measuredRef.current !== null) return undefined;
     const abort = new AbortController();
     setRoundMs('measuring');
-    measureRound(abort.signal).then(setRoundMs, () => {
-      // The same workers derive the wallet: their failure is reported there, with its cause.
-      if (!abort.signal.aborted) setRoundMs('unknown');
-    });
-    return () => abort.abort();
-  }, [started, roundMs]);
+    measureRound(abort.signal).then(
+      value => {
+        if (abort.signal.aborted) return;
+        measuredRef.current = value;
+        setRoundMs(value);
+      },
+      () => {
+        if (!abort.signal.aborted) setRoundMs('unknown');
+      },
+    );
+    return () => {
+      abort.abort();
+      if (measuredRef.current === null) setRoundMs('unknown');
+    };
+  }, [started]);
   return roundMs;
 }
 

@@ -1260,9 +1260,10 @@ test('default wallet flow defaults to level 1 (1 shard) while keeping Standard, 
     'expect "MAXIMUM  | 1,000,000 shards | about 100× work"',
     'send "\\r"',
     'expect "1 shards × 1 workers"',
-    'expect "DERIVING"', 'send "\\003"',
+    'expect "Re-enter password to show recovery words (hidden; typing works), or press Enter to exit: "',
+    'send "\\r"',
   ]);
-  expect(selected.exitCode).toBe(130);
+  expect(selected.exitCode).toBe(0);
   expect(selected.stdout.toString()).toContain('1 test  ·  1 shards');
 });
 
@@ -1466,7 +1467,7 @@ test('TERM=dumb refuses recovery-word disclosure after a public derivation', () 
   ], [
     'expect "Username: "', 'send "dumb-menu-audit\\r"',
     'expect "Password (hidden; typing works): "', 'send "secret123456\\r"',
-    'expect "work level (enter a number; default 4): "', 'send "1\\r"',
+    'expect "work level (enter a number; default 1): "', 'send "1\\r"',
     'expect "Recovery words unavailable"',
   ], 'env TERM=dumb NO_COLOR=1 ');
   expect(menu.exitCode).toBe(0);

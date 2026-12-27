@@ -25,6 +25,9 @@ struct WalletBrainvault: View {
     private var cardColor: Color { colorScheme == .dark ? Color(red: 0.04, green: 0.032, blue: 0.024) : .white }
     private var fieldColor: Color { colorScheme == .dark ? .black.opacity(0.6) : Color(red: 0.973, green: 0.98, blue: 0.988) }
 
+    private var selectedShards: Int {
+        Int(customShards) ?? shards
+    }
     private var validWork: Bool {
         customShards.isEmpty || (Int(customShards).map { $0 >= 1 } ?? false)
     }
@@ -179,6 +182,11 @@ struct WalletBrainvault: View {
                 }.buttonStyle(.glassProminent).controlSize(.large).disabled(confirming ? !canSubmit : !canContinue)
                     .accessibilityIdentifier("brainvault-submit")
                 if confirming { Button("Back") { confirmation = ""; confirming = false; focused = .password }.frame(minHeight: 44) }
+                if creating && selectedShards <= 100 {
+                    Label("Test setting (DO NOT FUND). Choose 10,000 shards or more in Recovery settings for real funds.", systemImage: "exclamationmark.triangle")
+                        .font(.footnote).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("brainvault-low-work-warning")
+                }
                 if creating {
                     Text("Creating saves an encrypted recovery copy with xln. Remember your name, password and work settings.")
                         .font(.footnote).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)

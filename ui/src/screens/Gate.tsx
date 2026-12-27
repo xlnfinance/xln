@@ -332,6 +332,7 @@ export function Gate() {
 
   /** Only one action runs at a time. Cancel ends it without a message, because the person asked for that. */
   const run = async (work: (signal: AbortSignal) => Promise<void>): Promise<void> => {
+    action.current?.abort();
     const controller = new AbortController();
     action.current = controller;
     setError(null);
@@ -416,17 +417,17 @@ export function Gate() {
     setTowerError('');
   };
   /** Ask the tower before any long work; its failure belongs beside its address, not on top of the form. */
-  const towerAnswers = async (signal: AbortSignal): Promise<boolean> => {
+  const towerAnswers = async (signal: AbortSignal, options?: { background?: boolean }): Promise<boolean> => {
     setTowerError('');
     if (!usesTower) return true;
-    show('Checking your backup tower', signal);
+    if (!options?.background) show('Checking your backup tower', signal);
     try {
       await towerHealth(normalizeTowerUrl(towerUrl));
       return true;
     } catch (cause) {
       signal.throwIfAborted();
       setTowerError(walletErrorParts(cause instanceof Error ? cause.message : String(cause)).sentence);
-      setBusyStep(null);
+      if (!options?.background) setBusyStep(null);
       return false;
     }
   };
@@ -513,12 +514,22 @@ export function Gate() {
   const deriveVault = (work: BrainvaultWork, choice?: Setup): void => {
     const { name, passphrase } = draft;
     void run(async signal => withPerfWatchdog('gate_derive_vault', async mark => {
+      if (usesTower) {
+        try {
+          normalizeTowerUrl(towerUrl);
+        } catch (cause) {
+          setTowerError(walletErrorParts(cause instanceof Error ? cause.message : String(cause)).sentence);
+          setBusyStep(null);
+          setProgress(null);
+          return;
+        }
+      }
       // Link a child AbortController so a tower failure stops Argon2 immediately without masking user Cancel.
       const deriveController = new AbortController();
       const abortDeriveFromSignal = (): void => deriveController.abort(signal.reason);
       signal.addEventListener('abort', abortDeriveFromSignal, { once: true });
       // Run tower health check in parallel with key derivation so creation avoids a serial RTT.
-      const towerCheck = towerAnswers(signal).then(
+      const towerCheck = towerAnswers(signal, { background: true }).then(
         ok => {
           if (!ok && !deriveController.signal.aborted) {
             deriveController.abort(new DOMException('Tower unavailable', 'AbortError'));
@@ -557,13 +568,21 @@ export function Gate() {
         );
       } catch (deriveError) {
         if (signal.aborted) throw deriveError;
-        if (!(await towerCheck)) return;
+        if (!(await towerCheck)) {
+          setBusyStep(null);
+          setProgress(null);
+          return;
+        }
         throw deriveError;
       }
       signal.throwIfAborted();
       setProgress(null);
       mark('towerHealthWait');
-      if (!(await towerCheck)) return;
+      if (!(await towerCheck)) {
+        setBusyStep(null);
+        setProgress(null);
+        return;
+      }
       signal.throwIfAborted();
       const vaultId = runtimeIdForSeed(result.mnemonic).toLowerCase();
       // A typo must not open another, empty wallet under a name that is already saved here.
@@ -625,7 +644,7 @@ export function Gate() {
         (capturedPqRoot as Uint8Array | null)?.fill(0);
         capturedPqRoot = null;
       }
-    }, { signal }));
+    }, { signal, reportSlow: false }));
   };
 
   const importPhrase = (): void => {

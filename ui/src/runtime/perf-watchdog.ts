@@ -74,9 +74,10 @@ async function collectEnvSnapshot(phase: string): Promise<Record<string, unknown
 export async function withPerfWatchdog<T>(
   action: string,
   fn: (mark: (step: string) => void) => Promise<T>,
-  options?: { initialPhase?: string; signal?: AbortSignal },
+  options?: { initialPhase?: string; signal?: AbortSignal; reportSlow?: boolean },
 ): Promise<T> {
   installXlnPerfHandle();
+  const reportSlow = options?.reportSlow !== false;
   const startedAt = nowMs();
   let currentPhase = options?.initialPhase ?? 'start';
   let phaseStartedAt = startedAt;
@@ -101,7 +102,7 @@ export async function withPerfWatchdog<T>(
     phaseStartedAt = t;
   };
 
-  const timers = STALL_DUMP_SCHEDULE_MS.map(delayMs => {
+  const timers = reportSlow ? STALL_DUMP_SCHEDULE_MS.map(delayMs => {
     const timer = setTimeout(() => {
       if (finished) return;
       const elapsed = Math.round(nowMs() - startedAt);
@@ -129,7 +130,7 @@ export async function withPerfWatchdog<T>(
       timer.unref();
     }
     return timer;
-  });
+  }) : [];
 
   try {
     const result = await fn(mark);
@@ -145,7 +146,7 @@ export async function withPerfWatchdog<T>(
     });
     recordPerfEvent('span', `${action}:${currentPhase}`, tailUs);
     recordPerfEvent('action', action, Math.round(totalRawMs * 1_000), currentPhase);
-    if (totalMs >= PERF_INVESTIGATE_MS) {
+    if (reportSlow && totalMs >= PERF_INVESTIGATE_MS) {
       const hard = totalMs >= PERF_HARD_DEBUG_MS;
       const env = hard ? await collectEnvSnapshot(currentPhase) : { phase: currentPhase, online: typeof navigator !== 'undefined' ? navigator.onLine : null };
       submitClientReport({
