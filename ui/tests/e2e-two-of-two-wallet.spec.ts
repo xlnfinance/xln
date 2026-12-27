@@ -171,9 +171,8 @@ test(
           const text = ((await device.getByTestId('token-net-USDC').textContent()) ?? '').trim();
           const value = text ? parseMoney(text) : Number.NaN;
           postPayUsdc = value;
-          return value;
-        }, { timeout: 20_000 }).toBeGreaterThan(99);
-        expect(postPayUsdc).toBeLessThan(100.1);
+          return value > 99 && value < 100.1;
+        }, { timeout: 20_000 }).toBe(true);
       }
       await expect.poll(async () => JSON.stringify(await boardHead(phone, entityId)), { timeout: 20_000 })
         .toBe(JSON.stringify(await boardHead(page, entityId)));
