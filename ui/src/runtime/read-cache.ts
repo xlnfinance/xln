@@ -86,7 +86,6 @@ export function createAdapterReadCache(maxEntries = MAX_ADAPTER_READ_CACHE_ENTRI
 
   return {
     get<T>(readKey: string, height: number): AdapterReadCacheHit<T> {
-      syncObservedHeight(height);
       const entry = cache.get(readKey);
       if (!entry || entry.height !== height || entry.epoch !== currentEpoch(readKey)) {
         return { hit: false };

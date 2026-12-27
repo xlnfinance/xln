@@ -64,9 +64,11 @@ test('resets cache and fences in-flight reads on height rollback (H10 -> H2 -> H
   const oldFlight = deferred<string>();
   const pendingOld = cache.read('claims', 10, 'connected', () => oldFlight.promise);
 
-  // Height rolls back on remote reconnect.
+  // Height rolls back on remote reconnect: get() misses on height mismatch, read() resets cache & generation.
   expect(cache.get<string>('balance', 2)).toEqual({ hit: false });
-  expect(cache.size()).toBe(0);
+  expect(await cache.read('balance', 2, 'connected', async () => 'v2').promise).toBe('v2');
+  expect(cache.size()).toBe(1);
+  expect(cache.get<string>('balance', 2)).toEqual({ hit: true, value: 'v2' });
 
   oldFlight.resolve('pre-rollback-claims');
   expect(await pendingOld.promise).toBe('pre-rollback-claims');
