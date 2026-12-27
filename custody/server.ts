@@ -35,6 +35,7 @@ import {
 } from './session-admission';
 import { applyJournalPage, askAboutUnanswered, JOURNAL_EVENTS, JournalGate, journalHeight } from './journal';
 import { rejectUnsafeCustodyMutation } from './http-security';
+import { createReconcileScheduler } from './reconcile-scheduler';
 import { claimLedger } from './node-gateway/process-lock';
 import { assertPinnedCustodyLedger } from './identity/claim';
 import { CUSTODY_ENTITY_PIN_KEY, custodyEntityPin } from './identity/pin';
@@ -169,6 +170,15 @@ const store = new CustodyStore(config.dbPath, { create: simulation, requireReser
 if (!simulation)
   store.requireBound(CUSTODY_ENTITY_PIN_KEY, custodyEntityPin(CUSTODY_JURISDICTION, CUSTODY_ENTITY_ID, daemon.ownerRuntimeId!));
 const bridge = new Bridge(store, config, WALLET_URL);
+const reconcileScheduler = createReconcileScheduler({
+  db: store.db,
+  onAlert: status =>
+    custodyLog.error('CUSTODY_RECONCILE_MISMATCH', {
+      error: status.error,
+      checkedAt: status.checkedAt,
+    }),
+});
+reconcileScheduler.start();
 const localDemo = !simulation && !ORIGIN && loopback(HOST) && loopback(new URL(WALLET_URL).hostname);
 const merchant = process.env['BRIDGE_SHOP_RUNTIME']?.toLowerCase();
 const demoMerchant = 'usr_daybreak_local';
@@ -1220,10 +1230,18 @@ const server = Bun.serve({
       const reserveAheadOfFinalized =
         !simulation && reserveCursor !== null && finalizedJHeight !== null && reserveCursor > finalizedJHeight;
       const localOperator = isLocalOperatorRequest(req, directAddress);
+      const rec = reconcileScheduler.status();
       return json({
         // The page also answers while the exchange takes no new work, so an answer alone proves nothing.
-        ok: simulation || (journalFresh() && lastSyncError === null && lastReserveSyncError === null && !reserveAheadOfFinalized),
+        ok:
+          rec.ok &&
+          (simulation || (journalFresh() && lastSyncError === null && lastReserveSyncError === null && !reserveAheadOfFinalized)),
         mode: config.mode,
+        reconcile: {
+          ok: rec.ok,
+          checkedAt: rec.checkedAt,
+          error: localOperator ? rec.error : (rec.error ? 'RECONCILE_FAILED' : null),
+        },
         ...(localOperator ? { waiting: bridge.rails.waiting() } : {}),
         custody: {
           entityId: CUSTODY_ENTITY_ID,
@@ -1385,6 +1403,7 @@ const incomingShutdown = new AbortController();
 
 const shutdown = async (): Promise<void> => {
   stopping = true;
+  reconcileScheduler.stop();
   incomingShutdown.abort();
   const stopped = server.stop(false);
   if (syncTimer) clearTimeout(syncTimer);
