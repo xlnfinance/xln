@@ -587,19 +587,25 @@ test('a healthy testnet rollout keeps the files and the closed state of two rele
   expect(steps[0]).toBeGreaterThan(0);
   expect(steps[1]).toBeGreaterThan(steps[0]!);
 
-  // An untracked folder older than the stale grace window is pruned automatically.
+  // An untracked SHA-named folder older than the stale grace window is pruned automatically,
+  // while a non-SHA folder stays untouched even if old.
   const stale = join(releases, sha('9'));
   const staleSwitch = join(state, `.switch-${sha('9')}`);
+  const manual = join(releases, 'manual-notes');
   place('9');
-  const staleResult = bash('set -euo pipefail; touch -t 202001010000 "$STALE"; source "$FUNCTIONS"; keep_two_testnet_releases', {
+  mkdirSync(manual, { recursive: true });
+  writeFileSync(join(manual, 'note'), 'keep');
+  const staleResult = bash('set -euo pipefail; touch -t 202001010000 "$STALE" "$MANUAL"; source "$FUNCTIONS"; keep_two_testnet_releases', {
     FUNCTIONS: functions, PATH: process.env['PATH']!, HOME: home, XLN_RDB_ROOT: join(state, 'rdb'),
     EXPECTED_DEPLOY_SHA: sha('e'), ALLOW_ANCESTOR_ROLLBACK: '0', XLN_TESTNET_STALE_RELEASE_HOURS: '24',
-    STALE: stale,
+    STALE: stale, MANUAL: manual,
   });
   expect(staleResult.code, staleResult.stderr).toBe(0);
   expect(staleResult.stderr).toContain(`DEPLOY_TESTNET_STALE_FOLDER_PRUNED:${stale}`);
+  expect(staleResult.stderr).toContain(`DEPLOY_TESTNET_FOLDER_LEFT:${manual}`);
   expect(existsSync(stale)).toBe(false);
   expect(existsSync(staleSwitch)).toBe(false);
+  expect(existsSync(manual)).toBe(true);
 }, 30_000);
 
 test('I2: no shell holds the Custody seed: the managed start passes a path and a rollout refuses seeds in its environment', () => {

@@ -1323,14 +1323,15 @@ keep_two_testnet_releases() {
     printf '%s\n' "$healthy" > "$releases/previous"
   fi
   printf '%s\n' "$EXPECTED_DEPLOY_SHA" > "$releases/healthy"
-  if ! [[ "$stale_hours" =~ ^[0-9]+$ ]]; then
+  if ! [[ "$stale_hours" =~ ^[0-9]+$ ]] || [ "$stale_hours" -lt 1 ]; then
     stale_hours=24
   fi
   for folder in "$releases"/*/; do
     folder="${folder%/}"
-    if [ -d "$folder" ] && ! grep -qsxF "${folder##*/}" "$releases/healthy" "$releases/previous"; then
-      if [ -n "$(find "$folder" -maxdepth 0 -mmin "+$((stale_hours * 60))" 2>/dev/null)" ]; then
-        rm -rf -- "$folder" "$(dirname "$XLN_RDB_ROOT")/.switch-${folder##*/}" || true
+    local name="${folder##*/}"
+    if [ -d "$folder" ] && ! grep -qsxF "$name" "$releases/healthy" "$releases/previous"; then
+      if [[ "$name" =~ ^[0-9a-f]{40}(\.[A-Za-z0-9._-]+)?$ ]] && [ -n "$(find "$folder" -maxdepth 0 -mmin "+$((stale_hours * 60))" 2>/dev/null)" ]; then
+        rm -rf -- "$folder" "$(dirname "$XLN_RDB_ROOT")/.switch-$name" || true
         echo "DEPLOY_TESTNET_STALE_FOLDER_PRUNED:$folder" >&2
       else
         echo "DEPLOY_TESTNET_FOLDER_LEFT:$folder" >&2
