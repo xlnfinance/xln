@@ -76,7 +76,7 @@ export type HubClockAnchor = {
 };
 
 const monotonicNowMs = (): number =>
-	typeof performance === 'object' && typeof performance.now === 'function' ? performance.now() : Date.now();
+	typeof performance === 'object' && typeof performance.now === 'function' ? performance.now() : Number.NaN;
 
 export type LendingState = {
 	hubEntityId: string;
@@ -296,6 +296,7 @@ export const lendingCloseEvaluationNow = (
   currentMonoMs?: number,
 ): number => {
   if (typeof hubClockOrAhead === 'object' && hubClockOrAhead !== null) {
+    if (!Number.isFinite(hubClockOrAhead.hubNowMs)) return nowMs;
     const monoNow = currentMonoMs ?? monotonicNowMs();
     const elapsed = monoNow - hubClockOrAhead.observedMonoMs;
     const projectedHubNow = Number.isFinite(elapsed) && elapsed >= 0

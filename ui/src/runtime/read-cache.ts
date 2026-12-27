@@ -14,6 +14,7 @@ export type AdapterReadCache = {
   observeHeight(height: number): void;
   invalidate(readKey: string): void;
   reset(): void;
+  generation(): number;
   read<T>(readKey: string, height: number, status: string, load: () => Promise<T>): AdapterReadFlight<T>;
   size(): number;
 };
@@ -116,6 +117,8 @@ export function createAdapterReadCache(maxEntries = MAX_ADAPTER_READ_CACHE_ENTRI
       clearAll(-1);
     },
 
+    generation: () => generation,
+
     read<T>(readKey: string, height: number, status: string, load: () => Promise<T>): AdapterReadFlight<T> {
       syncObservedHeight(height);
       const gen = generation;
@@ -152,16 +155,18 @@ export function createAdapterReadCache(maxEntries = MAX_ADAPTER_READ_CACHE_ENTRI
   };
 }
 
-let sharedAdapterCache: { adapter: RuntimeAdapter; cache: AdapterReadCache } | null = null;
+type AdapterCacheKey = Pick<RuntimeAdapter, 'status' | 'currentHeight'>;
 
-export function getAdapterReadCache(adapter: RuntimeAdapter): AdapterReadCache {
+let sharedAdapterCache: { adapter: AdapterCacheKey; cache: AdapterReadCache } | null = null;
+
+export function getAdapterReadCache(adapter: AdapterCacheKey): AdapterReadCache {
   if (!sharedAdapterCache || sharedAdapterCache.adapter !== adapter) {
     sharedAdapterCache = { adapter, cache: createAdapterReadCache() };
   }
   return sharedAdapterCache.cache;
 }
 
-export function syncAdapterReadCache(adapter: RuntimeAdapter): void {
+export function syncAdapterReadCache(adapter: AdapterCacheKey): void {
   const cache = getAdapterReadCache(adapter);
   if (adapter.status !== 'connected') {
     cache.reset();
@@ -170,7 +175,7 @@ export function syncAdapterReadCache(adapter: RuntimeAdapter): void {
   cache.observeHeight(adapter.currentHeight);
 }
 
-export function clearAdapterReadCache(adapter: RuntimeAdapter | null): void {
+export function clearAdapterReadCache(adapter: AdapterCacheKey | null): void {
   if (!adapter || !sharedAdapterCache || sharedAdapterCache.adapter !== adapter) return;
   sharedAdapterCache.cache.reset();
   sharedAdapterCache = null;

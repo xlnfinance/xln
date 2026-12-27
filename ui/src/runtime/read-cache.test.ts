@@ -1,5 +1,4 @@
 import { expect, test } from 'bun:test';
-import type { RuntimeAdapter } from '@xln/core/node/api/runtime-adapter/types';
 import {
   clearAdapterReadCache,
   createAdapterReadCache,
@@ -156,7 +155,9 @@ test('observeHeight clears two-key cache on rollback including H0 so old entries
   const cache = createAdapterReadCache(8);
   await cache.read('k1', 5, 'connected', async () => 'old-H5').promise;
   await cache.read('k2', 10, 'connected', async () => 'old-H10').promise;
+  const genBefore = cache.generation();
   cache.observeHeight(5);
+  expect(cache.generation()).toBeGreaterThan(genBefore);
   expect(cache.size()).toBe(0);
   expect(cache.get<string>('k1', 5)).toEqual({ hit: false });
   expect(cache.get<string>('k2', 10)).toEqual({ hit: false });
@@ -168,16 +169,19 @@ test('observeHeight clears two-key cache on rollback including H0 so old entries
 });
 
 test('syncAdapterReadCache resets cache across disconnect/reconnect even with no mounted hooks', async () => {
-  const adapter = { status: 'connected', currentHeight: 10 } as unknown as RuntimeAdapter;
+  const adapter: { status: 'connected' | 'error' | 'connecting'; currentHeight: number } = {
+    status: 'connected',
+    currentHeight: 10,
+  };
   const cache = getAdapterReadCache(adapter);
   await cache.read('k', 10, 'connected', async () => 'before-disconnect').promise;
   expect(cache.get<string>('k', 10)).toEqual({ hit: true, value: 'before-disconnect' });
 
-  Object.assign(adapter, { status: 'error', currentHeight: 10 });
+  adapter.status = 'error';
   syncAdapterReadCache(adapter);
-  Object.assign(adapter, { status: 'connecting', currentHeight: 10 });
+  adapter.status = 'connecting';
   syncAdapterReadCache(adapter);
-  Object.assign(adapter, { status: 'connected', currentHeight: 10 });
+  adapter.status = 'connected';
   syncAdapterReadCache(adapter);
   expect(getAdapterReadCache(adapter).get<string>('k', 10)).toEqual({ hit: false });
 
