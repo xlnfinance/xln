@@ -282,6 +282,8 @@ test('3 real WAL epoch rollovers archive immutably, keep heads equal, verify ind
     expect(existsSync(staleNextWal)).toBe(false);
     expect(existsSync(staleNextCurrent)).toBe(false);
     expect(existsSync(markerPath)).toBe(false);
+    await closeRuntimeDb(env);
+    await closeInfraDb(env);
     let rec = await loadEnvFromDB(signer, seed);
     expect(rec?.state.height).toBe(walHead!.latestHeight + 1);
     if (rec) {
@@ -414,7 +416,8 @@ test('seedFreshWalEpoch copies >=30KB chunked runtimeMachine snapshot rows verba
       onProgress: stage => stages.push(stage),
     });
     expect(seeded.head.epochReplayBytes).toBe(0);
-    expect(stages).toEqual(['wal-live', 'wal-snapshot', 'wal-frame']);
+    expect(stages.filter(stage => !stage.endsWith('-heartbeat'))).toEqual(['wal-live', 'wal-snapshot', 'wal-frame']);
+    expect(stages).toContain('wal-copy-heartbeat');
     // Every snapshot chunk row must be copied verbatim.
     for (const row of liveRows) {
       const snapKey = keySnapshotGraph(height, row.key);
