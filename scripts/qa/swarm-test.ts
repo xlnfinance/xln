@@ -563,6 +563,7 @@ const runCrossPlatformMultisigs = async (econ: SwarmEconomy) => {
       runtimeTxs: [createTestEntityImportRuntimeTx(env, { entityId, signerId: members[0]!.signer, data: { isProposer: true, profileName: spec.label, config } })],
       entityInputs: [],
     });
+    await processJEvents(env);
     await converge(env, 20);
     const h0 = findReplica(env, entityId)[1].state.height;
     await processRuntime(env, [{ entityId, signerId: members[0]!.signer, entityTxs: [{ type: 'chat', data: { from: members[0]!.signer, message: `${spec.label} single` } }] }]);
@@ -575,6 +576,7 @@ const runCrossPlatformMultisigs = async (econ: SwarmEconomy) => {
       })),
       entityInputs: [],
     });
+    await processJEvents(env);
     await converge(env, 20);
     await processRuntime(env, [{ entityId, signerId: members[0]!.signer, entityTxs: [{ type: 'chat', data: { from: members[0]!.signer, message: `${spec.label} quorum` } }] }]);
     await converge(env, 30);
