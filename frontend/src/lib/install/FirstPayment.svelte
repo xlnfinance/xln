@@ -6,7 +6,7 @@
 <section class="site-wide first" aria-labelledby="first-title">
   <h2 id="first-title">Try it on the testnet</h2>
   <ol id="first-steps" class:unknown={testnet === null}>
-    <li class="site-card"><h3>Open a wallet</h3><p>{#if testnet !== false}Choose <strong>Open test wallet</strong> for a demo without a password, or <strong>Create a wallet</strong> to come back with a passphrase.{:else}Choose <strong>Create a wallet</strong>. Its name and passphrase bring you back to it.{/if}</p></li>
+    <li class="site-card"><h3>Open a wallet</h3><p>Type a name and a passphrase and press <strong>Open</strong>. They bring you back to your wallet.{#if testnet !== false} For a demo without a password, press <strong>More</strong>, then <strong>Open test wallet</strong>.{/if}</p></li>
     {#if testnet !== false}<li class="site-card"><h3>Take test money</h3><p>On Home, press <strong>Get 100 test USDC</strong>.</p></li>{/if}
     <li class="site-card"><h3>Pay</h3><p>Press <strong>Pay</strong>, scan a friend’s QR code and check the recipient, amount and fee before you send.</p></li>
   </ol>

@@ -129,7 +129,7 @@ export async function forgetAndRestore(page: Page, wallet: StackWallet): Promise
   const before = await readWalletCheckpoint(page);
   await followTutorial(page, 'restore');
   await flowStep('The device holds nothing of the wallet any more.');
-  await expect(page.getByTestId('gate-restore')).toBeVisible();
+  await expect(page.getByTestId('gate-advanced')).toBeVisible();
   expect(await page.evaluate(async id => ({
     listed: (localStorage.getItem('xln-ui-vaults') ?? '').includes(id),
     databases: (await indexedDB.databases()).filter(({ name }) => name?.includes(id.toLowerCase())).length,

@@ -13,7 +13,7 @@ import { HDNodeWallet } from 'ethers';
 import { chromium, type Browser, type Page } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { completeWalletSetup } from '../tests/wallet-ui';
+import { completeWalletSetup, pressRestore } from '../tests/wallet-ui';
 
 const BASE_URL = process.env['UI_BASE_URL'] || 'http://localhost:5183';
 const OUT_ROOT = resolve(import.meta.dir, '../../design/screenshots/ui');
@@ -46,7 +46,7 @@ const SHOT_PASSWORD = 'design-shots-local-password';
 async function importFresh(page: Page): Promise<void> {
 	await page.goto(BASE_URL);
 	await page.getByTestId('gate-stack').waitFor({ timeout: 20_000 });
-	await page.getByRole('button', { name: /Restore a wallet/ }).click();
+	await pressRestore(page);
 	await page.locator('textarea').fill(HDNodeWallet.createRandom().mnemonic?.phrase ?? '');
 	await page.locator('button[type="submit"]').click();
 	await completeWalletSetup(page);

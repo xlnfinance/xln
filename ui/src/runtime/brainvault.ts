@@ -1,6 +1,5 @@
 import {
 	BRAINVAULT_DEFAULT_SHARDS,
-	BRAINVAULT_TEST_NETWORK_SHARDS,
 	BRAINVAULT_V1,
 	BRAINVAULT_V1_CUSTOM_ALG_ID,
 	BRAINVAULT_V1_SPEC_ID,
@@ -50,7 +49,12 @@ export function customWork(shardCount: number, multiplier = 1): BrainvaultWork {
 	};
 }
 
-export const TEST_NETWORK_SHARDS = BRAINVAULT_TEST_NETWORK_SHARDS;
+/**
+ * OWNER DECISION 2026-12-27: Test, one shard, is the default where the money is worthless, so that a wallet
+ * opens as fast as possible. Do not change this value until the owner says so. It is not open for review.
+ * A network with real money keeps DEFAULT_BRAINVAULT_SHARDS.
+ */
+export const TEST_NETWORK_SHARDS = 1;
 
 /** The level as a person chooses it and must repeat it, for example `Standard · 10,000 shards`. */
 export function workLabel({ shardCount, multiplier = 1 }: Pick<BrainvaultWork, 'shardCount' | 'multiplier'>): string {
@@ -86,12 +90,14 @@ export function expectedWorkMs({ shardCount, multiplier = 1 }: BrainvaultWork, r
 	return Math.ceil(shardCount / browserWorkers(shardCount, multiplier)) * roundMs * multiplier;
 }
 
-/** A wait in the unit a person plans with: seconds, then minutes, then hours. */
+/** A wait in the unit a person plans with: seconds, minutes, hours, then days. */
 export function formatWait(ms: number): string {
 	const seconds = Math.max(1, Math.ceil(ms / 1000));
 	if (seconds < 90) return `${seconds} s`;
 	const minutes = Math.round(seconds / 60);
-	return minutes < 90 ? `${minutes} min` : `${Math.round(minutes / 60)} h`;
+	if (minutes < 90) return `${minutes} min`;
+	const hours = Math.round(minutes / 60);
+	return hours < 48 ? `${hours} h` : `${Math.round(hours / 24)} days`;
 }
 
 export type BrainvaultProgress = {

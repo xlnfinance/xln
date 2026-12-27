@@ -72,12 +72,11 @@ async function expectVaultMetadata(
 async function deriveBrainvaultInUi(page: Page, name: string, passphrase: string, shards: number): Promise<void> {
   await flowStep(`Create a wallet from the name ${name} and a password.`);
   await expect(page.locator('[data-testid="gate-stack"][data-state="online"]')).toBeVisible();
-  await page.getByRole('button', { name: /Create a wallet/ }).click();
   await page.getByLabel('Name', { exact: true }).fill(name);
   await page.getByLabel('Passphrase', { exact: true }).fill(passphrase);
   await page.getByTestId('create-advanced').locator('summary').click();
   await page.getByLabel('Exact shards', { exact: true }).fill(String(shards));
-  await page.getByRole('button', { name: 'Create wallet', exact: true }).click();
+  await page.getByTestId('gate-submit').click();
   await completeWalletSetup(page);
   await page.locator('[data-testid="nav-home"]:visible, [role="alert"]').first().waitFor({ timeout: 30_000 });
   const errors = await page.getByRole('alert').allTextContents();

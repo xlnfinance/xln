@@ -1,7 +1,7 @@
 import { openAccount } from '../../../../ui/tests/open-account';
 import { expect, type Page, type TestInfo } from '@playwright/test';
 import { capturePageScreenshot } from '../../e2e-screenshots';
-import { choose, completeWalletSetup, openSection } from '../../../../ui/tests/wallet-ui';
+import { choose, completeWalletSetup, openMore, openSection } from '../../../../ui/tests/wallet-ui';
 
 const READY = { timeout: 30_000 };
 const nav = (page: Page, name: string) => page.getByTestId(`nav-${name}`).locator('visible=true').first().click();
@@ -10,6 +10,7 @@ type Capture = (name: string, group: string, description: string) => Promise<voi
 async function openWallet(page: Page, base: string, hubIds: string[]): Promise<void> {
   await page.goto(`${base}/ui/`, { waitUntil: 'domcontentloaded' });
   await expect(page.locator('[data-testid="gate-stack"][data-state="online"]')).toBeVisible(READY);
+  await openMore(page, 30_000);
   const demo = page.getByTestId('gate-learn');
   await expect(demo).toHaveAccessibleName('Open test wallet', READY);
   await demo.click(READY);

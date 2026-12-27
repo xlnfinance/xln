@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { expect, flowStep, test, type Page } from './test';
-import { completeWalletSetup, setupHubs } from './wallet-ui';
+import { completeWalletSetup, setupHubs, pressTestWallet, pressRestore } from './wallet-ui';
 import { HDNodeWallet } from 'ethers';
 
 const PASSPHRASE = 'Disposable wallet entry E2E 2026!';
@@ -22,7 +22,7 @@ const online = (page: Page) =>
 /** The hubs of this stand do not forget their Accounts, so a wallet that will start over opens without one. */
 async function openTestWalletWithoutHub(page: Page, name: string): Promise<string> {
   await flowStep('Open a test wallet without a hub.');
-  await page.getByTestId('gate-learn').click();
+  await pressTestWallet(page);
   await page.getByTestId('setup-name').fill(name);
   await setupHubs(page, async rows => rows.and(page.locator('[aria-selected="true"]')).click());
   await completeWalletSetup(page, { keepHubs: true });
@@ -49,14 +49,22 @@ async function startSavedWalletAgain(page: Page, name: string): Promise<string[]
 }
 
 async function createWallet(page: Page): Promise<void> {
-  await expect(page.locator('.gate-primary')).toHaveAccessibleName('Open test wallet');
-  await flowStep('Choose a name and a passphrase.');
-  await page.getByRole('button', { name: 'Create a wallet' }).click();
-  const level = page.getByTestId('create-level');
-  await expect(level).toContainText('Security level · Quick');
-  await expect(level).toContainText(/about \d/, { timeout: 20_000 });
-  const create = page.getByRole('button', { name: 'Create wallet', exact: true });
+  await flowStep('Look at the words and come back: what was typed stays.');
   await page.getByLabel('Name', { exact: true }).fill('entry wallet');
+  await page.getByTestId('gate-by-words').click();
+  await expect(page.getByLabel('Recovery phrase')).toBeVisible();
+  await expect(page.getByTestId('gate-submit')).toBeDisabled();
+  await page.getByTestId('gate-by-passphrase').click();
+  await expect(page.getByLabel('Name', { exact: true })).toHaveValue('entry wallet');
+  await flowStep('Choose a level and a passphrase.');
+  const level = page.getByTestId('create-level');
+  // Owner decision: a test network starts at Test, one shard.
+  await expect(level).toHaveText('Test · 1 shard');
+  await expect(page.getByTestId('create-advanced')).toContainText(/about \d/, { timeout: 20_000 });
+  // One shard is over before anyone can cancel it, so this part takes a longer level.
+  await page.getByTestId('create-level-slider').fill('2');
+  await expect(level).toHaveText('Quick · 1,000 shards');
+  const create = page.getByRole('button', { name: 'Open', exact: true });
   await expect(page.getByLabel('Repeat passphrase')).toHaveCount(0);
   await expect(create).toBeDisabled();
   await page.getByLabel('Passphrase', { exact: true }).fill(PASSPHRASE);
@@ -253,7 +261,7 @@ test('a new wallet shows its level, its missing backup and its own passphrase', 
   // Another wallet starts at its own Home, not on the page the first one left open.
   await page.reload();
   await expect(page).toHaveURL(/\/settings$/);
-  await page.getByTestId('gate-learn').click();
+  await pressTestWallet(page);
   await completeWalletSetup(page);
   await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 55_000 });
   await expect(page).toHaveURL(/\/$/);
@@ -311,7 +319,7 @@ test('restoring from words says what is missing and keeps tower failures beside 
   await online(page);
   expect(await page.evaluate(() => localStorage.getItem('xln-ui-vaults-damaged'))).toBe('{');
   await flowStep('Choose to restore from a recovery phrase.');
-  await page.getByRole('button', { name: /Restore a wallet/ }).click();
+  await pressRestore(page);
   await expect(page.getByTestId('restore-keys-only')).toContainText('These words restore your keys. Restoring balances also requires a backup');
   await page.locator('textarea').fill(HDNodeWallet.createRandom().mnemonic!.phrase);
   await page.getByTestId('restore-from-tower').check();

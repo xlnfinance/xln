@@ -447,7 +447,7 @@ test(
     expect(before).toMatchObject({ runtimeId: endpoint.runtimeId, mode: 'remote', authLevel: 'admin' });
     await page.locator('[data-testid="nav-settings"]:visible').click();
     await page.getByRole('button', { name: 'Lock', exact: true }).click();
-    await expect(page.getByRole('button', { name: /Restore a wallet/ })).toBeVisible({ timeout: REMOTE_E2E_WAIT_MS });
+    await expect(page.getByTestId('gate-advanced')).toBeVisible({ timeout: REMOTE_E2E_WAIT_MS });
     expect(await page.evaluate(() => (window as any).__xln.adapter())).toBeNull();
     const created = await createWalletIdentity(
       page,

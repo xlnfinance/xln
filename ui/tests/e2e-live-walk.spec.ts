@@ -7,7 +7,7 @@
  * Another address: UI_E2E_BASE_URL with the address of the wallet and PW_SKIP_WEBSERVER=1.
  */
 import { expect, test, type Page } from './test';
-import { choose, completeWalletSetup } from './wallet-ui';
+import { choose, completeWalletSetup, pressTestWallet } from './wallet-ui';
 
 type Asset = 'USDC' | 'WETH';
 /** `refused` breaks as soon as the page shows a refusal, so no step waits for something that cannot come. */
@@ -53,7 +53,7 @@ async function words({ page }: Wallet): Promise<string> {
 /** The form of a new person. A friend who only gets paid opens no Account on the other networks. */
 async function register(page: Page, name: string, homeOnly = false): Promise<void> {
   await page.goto('./');
-  await page.getByTestId('gate-learn').click();
+  await pressTestWallet(page);
   const form = page.getByTestId('wallet-setup');
   await form.getByTestId('setup-name').fill(name);
   if (homeOnly) for (const network of (await form.getByTestId('setup-network').all()).slice(1)) await network.uncheck();

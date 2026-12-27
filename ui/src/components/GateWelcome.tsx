@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { ClearOldData } from './gate/ClearOldData';
 import { ErrorText } from './ErrorText';
 import { Icon } from './Icons';
@@ -7,7 +7,8 @@ import { isInactiveTabStandby } from '../../../frontend/src/lib/utils/control/ac
 import { clearWalletState } from '../../../frontend/src/lib/utils/control/resetBrowserData';
 
 type Props = {
-  onMode: (mode: 'create' | 'import' | 'remote') => void;
+  /** Opens what stands behind More. */
+  onMode: (mode: 'import' | 'remote') => void;
   onUnlock: (vault: VaultMeta) => void;
   onLearn: () => void;
   testNetwork: boolean;
@@ -15,6 +16,8 @@ type Props = {
   realNetwork: boolean;
   /** Saved wallets belong to a network that this site no longer runs. Nothing new opens before their data is cleared. */
   networkChanged: boolean;
+  /** The form that opens or makes a wallet. */
+  children: ReactNode;
 };
 
 const identity = (vault: VaultMeta) => `${vault.name} · ${vault.id.slice(-8)}`;
@@ -51,10 +54,16 @@ function DiscardTestWallet({ vault }: { vault: VaultMeta }) {
   );
 }
 
-export function GateWelcome({ onMode, onUnlock, onLearn, testNetwork, realNetwork, networkChanged }: Props) {
+/**
+ * Owner decision 2026-12-27: the first page is the form itself, a name and a passphrase, and not a list of ways in.
+ * Everything else stands behind More. A wallet that this browser used last comes first, with one button.
+ */
+export function GateWelcome({ onMode, onUnlock, onLearn, testNetwork, realNetwork, networkChanged, children }: Props) {
   const vaults = useApp(s => s.vaults).filter(vault => vault.kind !== 'sandbox');
   const activeId = useApp(s => s.activeVaultId);
-  const selected = vaults.find(vault => vault.id === activeId);
+  const last = vaults.find(vault => vault.id === activeId);
+  const [another, setAnother] = useState(false);
+  const selected = another && !networkChanged ? undefined : last;
   const others = vaults.filter(vault => vault.id !== selected?.id);
   const origin = (vault: VaultMeta) => realNetwork && vault.kind === 'test' ? ' · belongs to the test network' : '';
   return (
@@ -78,6 +87,7 @@ export function GateWelcome({ onMode, onUnlock, onLearn, testNetwork, realNetwor
           <Icon name="arrow" size={19} />
         </button>
       )}
+      {!selected && !networkChanged && children}
       {others.length > 0 && (
         <details className="gate-options">
           <summary><Icon name="wallet" />{selected ? 'Choose another wallet' : 'Saved wallets'} ({others.length})<Icon name="chevronDown" /></summary>
@@ -89,34 +99,31 @@ export function GateWelcome({ onMode, onUnlock, onLearn, testNetwork, realNetwor
           ))}
         </details>
       )}
-      {/* One primary action. Keep the password-free demo first on a fresh testnet until mainnet. */}
-      {testNetwork && (
-        <>
-          <button type="button" className={selected ? 'gate-link' : 'gate-primary'} onClick={onLearn}
-            data-testid="gate-learn" aria-label="Open test wallet" aria-describedby="demo-description">
-            {selected ? <><Icon name="bolt" />New test wallet</> : <>Open test wallet<Icon name="arrow" size={19} /></>}
-          </button>
-          <small id="demo-description" hidden={Boolean(selected)}>Random device key · Test funds only</small>
-        </>
-      )}
       {networkChanged ? <ClearOldData wallets={vaults} /> : (
-        <>
-          <button type="button" className="gate-link" onClick={() => onMode('create')}>
-            <Icon name="plus" />Create a wallet
-          </button>
+        <details className="gate-options entry-more" data-testid="gate-advanced">
+          <summary>More<Icon name="chevronDown" /></summary>
+          {selected && (
+            <button type="button" className="gate-link" onClick={() => setAnother(true)} data-testid="gate-another">
+              <Icon name="plus" />Use another name
+            </button>
+          )}
+          {testNetwork && (
+            <>
+              <button type="button" className="gate-link" onClick={onLearn}
+                data-testid="gate-learn" aria-label="Open test wallet" aria-describedby="demo-description">
+                <Icon name="bolt" />Open test wallet
+              </button>
+              <small id="demo-description">No password. Random device key · Test funds only</small>
+            </>
+          )}
           <button type="button" className="gate-link" onClick={() => onMode('import')} data-testid="gate-restore">
             <Icon name="download" />Restore a wallet
           </button>
-          <details className="gate-options gate-extra" data-testid="gate-advanced">
-            <summary><Icon name="settings" />Advanced options<Icon name="chevronDown" /></summary>
-            {selected?.kind === 'test' && <DiscardTestWallet key={selected.id} vault={selected} />}
-            <div className="gate-shell-foot">
-              <button type="button" className="btn quiet" onClick={() => onMode('remote')}>
-                Connect a remote runtime
-              </button>
-            </div>
-          </details>
-        </>
+          <button type="button" className="gate-link" onClick={() => onMode('remote')}>
+            <Icon name="settings" />Connect a remote runtime
+          </button>
+          {selected?.kind === 'test' && <DiscardTestWallet key={selected.id} vault={selected} />}
+        </details>
       )}
     </div>
   );

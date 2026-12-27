@@ -20,7 +20,7 @@ import { safeStringify } from '../../core/protocol/serialization';
 import { HDNodeWallet } from 'ethers';
 import { hubProcess } from './hub-outage';
 import { enterStack, importStackPhraseUi, readWalletCheckpoint, reopenStack } from './stack';
-import { completeWalletSetup, openSection } from './wallet-ui';
+import { completeWalletSetup, openSection, pressTestWallet } from './wallet-ui';
 import { readCommittedPayment, readUsdcAccount } from './payment-evidence';
 
 const PAYMENT_AMOUNT = '25';
@@ -68,7 +68,7 @@ test.describe('wallet UI payment', () => {
   test('the VPN demo returns an inert sample and keeps the draft intact', { tag: '@functional' }, async ({ page }) => {
     await flowStep('Open the test wallet and the Pay screen.');
     await page.goto('/');
-    await page.getByTestId('gate-learn').click();
+    await pressTestWallet(page);
     await completeWalletSetup(page);
     await page.getByTestId('home-pay').click({ timeout: 30_000 });
     await page.getByTestId('pay-amount').fill('7');

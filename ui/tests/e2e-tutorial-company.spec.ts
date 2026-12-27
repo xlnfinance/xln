@@ -16,14 +16,13 @@ async function openBrainVault(page: Page) {
   await flowStep('Create a wallet with a passphrase.');
   await page.goto('/');
   await expect(page.getByTestId('gate-stack')).toHaveAttribute('data-state', 'online', { timeout: 15_000 });
-  await page.getByRole('button', { name: /Create a wallet/ }).click();
   const passphrase = crypto.randomUUID() + 'A!';
   await page.getByLabel('Name', { exact: true }).fill('board' + crypto.randomUUID().slice(0, 8));
   await page.getByLabel('Passphrase', { exact: true }).fill(passphrase);
   await page.getByTestId('create-advanced').locator('summary').click();
   await page.getByLabel('Exact shards', { exact: true }).fill('1');
   await expect(page.getByTestId('create-wallet')).toContainText('Do not put money in this wallet');
-  await page.getByRole('button', { name: 'Create wallet', exact: true }).click();
+  await page.getByRole('button', { name: 'Open', exact: true }).click();
   await completeWalletSetup(page);
   await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 30_000 });
   return { ...await readWalletIdentity(page), passphrase };

@@ -26,7 +26,7 @@ const gateAt = async (state: unknown, wallet: string | null = null): Promise<str
 
 test('a person who comes back with a name and a passphrase finds that way under "Restore a wallet"', async () => {
   const [, choice = ''] = (await gateAt({ gate: 'import' })).split('aria-label="What opens your wallet"');
-  expect(choice.slice(0, choice.indexOf('<textarea'))).toMatch(/aria-pressed="false">Passphrase<.*aria-pressed="true">Recovery phrase</);
+  expect(choice.slice(0, choice.indexOf('<textarea'))).toMatch(/aria-pressed="false">Passphrase<.*aria-pressed="true">12 \/ 24 words</);
 });
 
 test('an old backup says what comes back, and the wallet still opens with its keys', async () => {
@@ -35,6 +35,19 @@ test('an old backup says what comes back, and the wallet still opens with its ke
   expect(page).toContain('This backup was made before the reset of the test network. Your keys can be restored, the balances in it cannot.');
   expect(page).toContain('Open with my keys</button>');
   expect(page).not.toMatch(/Restore|empty wallet|RECOVERY_/);
+});
+
+test('the first page is the form: a name, a passphrase, the Test level and one button', async () => {
+  const page = await gateAt(null);
+  expect(page).toMatch(/aria-label="Name".*aria-label="Passphrase".*data-testid="create-level"><b>Test<\/b> · 1 shard<.*data-testid="gate-submit"[^>]*>Open</);
+  expect(page).toMatch(/<details[^>]*data-testid="gate-advanced"><summary>More</);
+});
+
+test('the ramp puts every level on its own step, and an exact number between them', async () => {
+  const { levelPlace } = await import('../components/gate/WorkLevels');
+  expect([1, 100, 1_000, 10_000, 100_000, 1_000_000].map(levelPlace)).toEqual([0, 0.2, 0.4, 0.6, 0.8, 1]);
+  expect(levelPlace(10)).toBeCloseTo(0.1);
+  expect(levelPlace(4_000_000)).toBe(1);
 });
 
 test('an open form is a step of the history, so a reload comes back to it', async () => {

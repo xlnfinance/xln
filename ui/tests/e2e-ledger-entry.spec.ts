@@ -1,5 +1,5 @@
 import { expect, test, type Page, type WebSocket } from './test';
-import { completeWalletSetup, openSection } from './wallet-ui';
+import { completeWalletSetup, openSection, pressTestWallet } from './wallet-ui';
 
 async function appearance(page: Page) {
   await openSection(page, 'settings');
@@ -22,7 +22,7 @@ test('The Ledger bookmark opens a signed hub account and starts a payment', { ta
 
   await page.goto('/ui2/');
   await expect(page.getByRole('heading', { name: 'Open your wallet' })).toBeVisible();
-  await page.getByRole('button', { name: 'Open test wallet' }).click();
+  await pressTestWallet(page);
   await completeWalletSetup(page);
   await compact(page);
 
@@ -64,7 +64,7 @@ test('The Ledger bookmark opens a signed hub account and starts a payment', { ta
 
 async function openDemoReceive(page: Page): Promise<string> {
   await page.goto('/ui2/');
-  await page.getByRole('button', { name: 'Open test wallet' }).click();
+  await pressTestWallet(page);
   await completeWalletSetup(page);
   await compact(page);
   const capacity = page.getByRole('region', { name: 'Payment capacity' });

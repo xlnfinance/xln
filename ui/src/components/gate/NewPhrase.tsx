@@ -16,12 +16,10 @@ export function NewPhrase({
   phrase,
   onProved,
   onBack,
-  onImportOwn,
 }: {
   phrase: string;
   onProved: () => void;
   onBack: () => void;
-  onImportOwn?: () => void;
 }) {
   const words = phrase.split(' ');
   const [check, setCheck] = useState<{ asked: number[]; wrong: number | null } | null>(null);
@@ -57,17 +55,12 @@ export function NewPhrase({
       ) : (
         <>
           <p className="note">
-            These 24 words are your wallet. Write them on paper in this order. Whoever has them controls your money, and
+            These {words.length} words are your wallet. Write them on paper in this order. Whoever has them controls your money, and
             nobody can replace them.
           </p>
           <ol className="phrase-words" data-testid="new-phrase-words">
             {words.map((word, place) => <li key={place}>{word}</li>)}
           </ol>
-          {onImportOwn && (
-            <button type="button" className="btn quiet sm" data-testid="gate-import-own-words" onClick={onImportOwn}>
-              Or import my own 12 / 24 words
-            </button>
-          )}
         </>
       )}
       <div className="gate-form-actions">

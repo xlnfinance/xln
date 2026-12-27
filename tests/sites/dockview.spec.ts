@@ -407,7 +407,7 @@ test.describe('dockview', () => {
       await page.getByTestId('dock-exit-user-mode').click();
       await expect(page).toHaveURL(/\/ui\/$/);
       await expect(page.locator('[data-testid="gate-stack"][data-state="online"]')).toBeVisible();
-      await expect(page.getByRole('button', { name: /Restore a wallet/ })).toBeVisible();
+      await expect(page.getByTestId('gate-advanced')).toBeVisible();
       await page.screenshot({ path: testInfo.outputPath('dockview-wallet-entry-mobile.png'), fullPage: true });
 
       expect(pageErrors).toEqual([]);

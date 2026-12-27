@@ -1,7 +1,7 @@
 import { expect, flowStep, test } from './test';
 import type { RuntimeReplica } from '../../core/node/api/public/runtime-module';
 import { readWalletCheckpoint } from './stack';
-import { completeWalletSetup } from './wallet-ui';
+import { completeWalletSetup, pressTestWallet } from './wallet-ui';
 
 // Capture compact scan evidence without recording every historical RPC payload.
 test.use({ trace: 'off', video: 'off' });
@@ -20,7 +20,7 @@ test(
     console.log('DEMO_STAGE start');
     const startedAt = Date.now();
     await flowStep('Open the test wallet.');
-    await page.getByTestId('gate-learn').click({ timeout: 10_000 });
+    await pressTestWallet(page, 10_000);
     await completeWalletSetup(page);
     await expect(page.locator('input[type="password"]')).toHaveCount(0);
     console.log('DEMO_STAGE syncing');

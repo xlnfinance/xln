@@ -5,13 +5,13 @@
 import { XLN_EXTENSION_ORIGIN } from '../../core/support/site-origin';
 import { badge, buildForStand, contexts, expectBalance, followHiddenPage, openWallet, refused, runsWallet, startChrome } from './extension';
 import { expect, flowStep, test, type Page } from './test';
-import { BOOT_TIMEOUT, LOCAL_PASSWORD, completeWalletSetup, openSection, waitForWalletBoot } from './wallet-ui';
+import { BOOT_TIMEOUT, LOCAL_PASSWORD, completeWalletSetup, openSection, waitForWalletBoot, pressTestWallet } from './wallet-ui';
 
 const SITE = process.env['UI_E2E_BASE_URL'];
 const pictures = 'tests/test-results';
 
 async function createTestWallet(page: Page): Promise<void> {
-  await page.getByTestId('gate-learn').click({ timeout: 30_000 });
+  await pressTestWallet(page, 30_000);
   await completeWalletSetup(page);
   await waitForWalletBoot(page);
 }

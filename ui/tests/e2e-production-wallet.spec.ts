@@ -34,7 +34,7 @@ test('wallet entry and shell controls fit narrow screens', { tag: '@functional' 
   const remote = page.getByRole('button', { name: 'Connect a remote runtime' });
   for (const width of [320, 390, 430, 1280]) {
     await page.setViewportSize({ width, height: 844 });
-    await expect(page.getByRole('button', { name: /Restore a wallet/ })).toBeVisible();
+    await expect(page.getByTestId('gate-submit')).toBeVisible();
     await expect(remote).toBeHidden();
     await advanced.click();
     await expect(remote).toBeVisible();

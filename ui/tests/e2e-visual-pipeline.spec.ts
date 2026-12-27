@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { completeWalletSetup, openSection } from './wallet-ui';
+import { completeWalletSetup, openSection, pressTestWallet } from './wallet-ui';
 
 type ShotRecord = {
   id: string;
@@ -145,13 +145,13 @@ test('entry-to-exit visual audit captures all screens in light, dark, and mobile
 
   await page.goto(`${baseUrl}?gate=1`);
   await expect(page.getByTestId('gate-stack')).toHaveAttribute('data-state', 'online', { timeout: 30_000 });
-  await expect(page.getByTestId('gate-learn')).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId('gate-advanced')).toBeVisible({ timeout: 30_000 });
 
   await assertScreenAndCapture(page, auditDir, shots, { id: '01-gate-light-desktop', title: 'Gate Entry', route: '?gate=1', theme: 'light', viewport: desktop });
   await assertScreenAndCapture(page, auditDir, shots, { id: '02-gate-dark-desktop', title: 'Gate Entry Dark', route: '?gate=1', theme: 'dark', viewport: desktop });
   await assertScreenAndCapture(page, auditDir, shots, { id: '03-gate-light-mobile', title: 'Gate Entry Mobile', route: '?gate=1', theme: 'light', viewport: mobile, fullPage: false });
 
-  await page.getByTestId('gate-learn').click();
+  await pressTestWallet(page);
   await expect(page.getByTestId('wallet-setup')).toBeVisible({ timeout: 30_000 });
   await assertScreenAndCapture(page, auditDir, shots, { id: '03a-setup-light-desktop', title: 'Wallet Setup', route: '/', theme: 'light', viewport: desktop });
   await assertScreenAndCapture(page, auditDir, shots, { id: '03b-setup-dark-mobile', title: 'Wallet Setup Mobile', route: '/', theme: 'dark', viewport: mobile });
@@ -209,7 +209,7 @@ test('entry-to-exit visual audit captures all screens in light, dark, and mobile
   await assertScreenAndCapture(page, auditDir, shots, { id: '17-settings-light', title: 'Settings', route: '/settings', theme: 'light', viewport: desktop });
 
   await page.getByTestId('settings-lock').click();
-  await expect(page.getByTestId('gate-learn')).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId('gate-advanced')).toBeVisible({ timeout: 30_000 });
   await assertScreenAndCapture(page, auditDir, shots, { id: '18-exit-gate-light', title: 'Locked Return to Gate', route: '/ (locked)', theme: 'light', viewport: desktop });
 
   writeGallery(auditDir, shots, baseUrl);

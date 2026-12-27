@@ -106,10 +106,27 @@ export async function completeWalletSetup(page: Page, answers: WalletSetupAnswer
   return hubIds;
 }
 
+/** What stands behind More on the first page: the test wallet, a restore, a remote runtime. */
+export async function openMore(page: Page, timeout = BOOT_TIMEOUT): Promise<void> {
+  const more = page.getByTestId('gate-advanced');
+  await more.waitFor({ state: 'visible', timeout });
+  if (!(await more.evaluate(node => (node as HTMLDetailsElement).open))) await more.locator('summary').click();
+}
+
+export async function pressTestWallet(page: Page, timeout = BOOT_TIMEOUT): Promise<void> {
+  await openMore(page, timeout);
+  await page.getByTestId('gate-learn').click({ timeout });
+}
+
+export async function pressRestore(page: Page): Promise<void> {
+  await openMore(page);
+  await page.getByTestId('gate-restore').click();
+}
+
 /** Import through the public wallet UI, including production builds without diagnostics. Returns the Entities of the chosen hub. */
 export async function importStackPhraseUi(page: Page, phrase: string, answers?: WalletSetupAnswers): Promise<string[]> {
   await page.locator('[data-testid="gate-stack"][data-state="online"]').waitFor({ state: 'visible', timeout: 20_000 });
-  await page.getByRole('button', { name: /Restore a wallet/ }).click();
+  await pressRestore(page);
   await page.locator('textarea').fill(phrase);
   await page.locator('button[type="submit"]').click();
   const hubIds = await completeWalletSetup(page, answers);

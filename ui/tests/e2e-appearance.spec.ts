@@ -1,5 +1,5 @@
 import { expect, flowStep, test } from './test';
-import { completeWalletSetup, openSection } from './wallet-ui';
+import { completeWalletSetup, openSection, pressTestWallet } from './wallet-ui';
 
 test('Liquid Glass persists between screens and respects reduced transparency', { tag: '@functional' }, async ({ page }) => {
   const session = await page.context().newCDPSession(page);
@@ -10,7 +10,7 @@ test('Liquid Glass persists between screens and respects reduced transparency', 
   await page.setViewportSize({ width: 390, height: 844 });
   await flowStep('Open the test wallet on a phone.');
   await page.goto('/');
-  await page.getByTestId('gate-learn').click();
+  await pressTestWallet(page);
   await completeWalletSetup(page);
   await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 20_000 });
   await flowStep('Open the Appearance settings.');
@@ -73,7 +73,7 @@ test('Monochrome unifies a saved skin and keeps its shortcuts', { tag: '@functio
   }, skin);
   await page.reload();
   await flowStep('Open the test wallet.');
-  await page.getByTestId('gate-learn').click();
+  await pressTestWallet(page);
   await completeWalletSetup(page);
   const actions = page.getByRole('group', { name: 'Wallet actions' }).getByRole('button');
   await expect(actions.first()).toHaveAccessibleName('Swap', { timeout: 30_000 });

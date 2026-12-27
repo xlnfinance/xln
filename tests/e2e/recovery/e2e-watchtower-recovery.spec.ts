@@ -187,7 +187,6 @@ async function createRuntimeViaUi(
   options: { towerUrl?: string; restore?: boolean; requireOnline?: boolean } = {},
 ): Promise<{ entityId: string; signerId: string; runtimeId: string }> {
   await expect(page.locator('[data-testid="gate-stack"][data-state="online"]')).toBeVisible();
-  await page.getByRole('button', { name: /Create a wallet/ }).click();
   await page.getByLabel('Name', { exact: true }).fill(label);
   await page.getByLabel('Passphrase', { exact: true }).fill(passphrase);
   await page.getByTestId('create-advanced').locator('summary').click();
@@ -197,9 +196,7 @@ async function createRuntimeViaUi(
     await page.getByTestId('restore-from-tower').check();
     await page.getByTestId('restore-tower-url').fill(options.towerUrl);
   }
-  await page
-    .getByRole('button', { name: options.restore ? 'Restore wallet' : 'Create wallet', exact: true })
-    .click();
+  await page.getByTestId('gate-submit').click();
   if (!options.restore) await completeWalletSetup(page, options.towerUrl ? { towerUrl: options.towerUrl } : {});
   await page.locator('[data-testid="nav-home"]:visible, [role="alert"]').first().waitFor({ timeout: 20_000 });
   const errors = await page.getByRole('alert').allTextContents();

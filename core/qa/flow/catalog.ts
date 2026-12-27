@@ -15,7 +15,7 @@ export const FLOW_GROUPS: readonly FlowGroup[] = [
   { id: 'start', name: 'Start and restore a wallet', flows: [
     flow('create', 'Create a wallet', [
       'You choose a name and a passphrase, and this browser computes your keys without sending them anywhere.',
-      'Or it shows you 24 random words once, and opens only after you type three of them back from your paper.',
+      'Or it shows you 12 or 24 random words once, and opens only after you type three of them back from your paper.',
       'The wallet starts its own Runtime and saves its state in this browser, without touching the chain.',
       'It shows “Not backed up” until you download the encrypted backup file and it has checked that very file.',
       'It refuses a damaged backup file, and shows the recovery phrase only after the right passphrase.',

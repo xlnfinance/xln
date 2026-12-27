@@ -1,7 +1,8 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { validateInputs } from '../../../../brainvault/src/core/index';
 import { customWork, type BrainvaultWork } from '../../runtime/brainvault';
 import { WorkLevels, useRoundTime } from './WorkLevels';
+import '../../styles/entry.css';
 
 /** Everything typed on the form; `shards` stays empty until the person picks a level. */
 export type WalletDraft = { name: string; passphrase: string; shards: string; multiplier: string };
@@ -23,57 +24,70 @@ type Props = {
   onSubmit: (work: BrainvaultWork) => void;
   /** An own node makes the keys. This is its first page, and the speed of this browser says nothing about it. */
   onNode: boolean;
-  onBack: () => void;
-  children: ReactNode;
+  /** None on the first page, which has nothing to go back to. */
+  onBack?: () => void;
+  children?: ReactNode;
 };
 
 export function CreateWallet({ draft, onDraft, defaultShards, restoring, onNode, onSubmit, onBack, children }: Props) {
-  const roundMs = useRoundTime(!onNode);
+  const [started, setStarted] = useState(false);
+  // A form that comes back with a name in it was started before.
+  const roundMs = useRoundTime((started || draft.name !== '') && !onNode);
   const work = draftWork(draft, defaultShards);
   const ready = work && validateInputs(draft.name, draft.passphrase, work.factor).valid;
+  const start = (): void => setStarted(true);
   return (
     <form
-      className="gate-form fade-in"
+      className="gate-form entry-form fade-in"
       data-testid="create-wallet"
+      onPointerDown={start}
+      onKeyDown={start}
       onSubmit={event => {
         event.preventDefault();
         if (ready) onSubmit(work);
       }}
     >
-      <label className="field">
-        <span className="field-label">Name</span>
-        <input className="input" data-testid="gate-name" value={draft.name} onChange={event => onDraft({ name: event.target.value })} placeholder="Use a unique name (e.g. email)" autoFocus />
-      </label>
       {/* Owner decision: ask once. Repeating the passphrase clutters the form without verifying recovery. */}
-      <label className="field">
-        <span className="field-label">Passphrase</span>
+      <div className="entry-fields">
         <input
-          className="input"
+          aria-label="Name"
+          data-testid="gate-name"
+          autoComplete="username"
+          autoCapitalize="none"
+          spellCheck={false}
+          value={draft.name}
+          onChange={event => onDraft({ name: event.target.value })}
+          placeholder="Name or email"
+          autoFocus
+        />
+        <input
+          aria-label="Passphrase"
           data-testid="gate-passphrase"
           type="password"
           autoComplete={restoring ? 'current-password' : 'new-password'}
           value={draft.passphrase}
           onChange={event => onDraft({ passphrase: event.target.value })}
-          placeholder="Use a unique passphrase"
+          placeholder="Passphrase"
         />
-      </label>
-      <p className="note">Save your name, passphrase and level for recovery.</p>
-      {!restoring && draft.passphrase.length > 0 && draft.passphrase.length < 16 && (
+      </div>
+      <WorkLevels work={work} draft={draft} onDraft={onDraft} roundMs={roundMs} />
+      {!restoring && !work?.doNotFund && draft.passphrase.length > 0 && draft.passphrase.length < 16 && (
         <p className="note issue" data-testid="gate-weak-passphrase">
           Short passphrases can be guessed offline. Prefer 6–8 random words for real funds.
         </p>
       )}
-      <WorkLevels work={work} draft={draft} onDraft={onDraft} roundMs={roundMs} />
-      {work?.doNotFund && <p className="note issue">Test only. Do not put money in this wallet.</p>}
       {children}
-      <div className="gate-form-actions">
-        {!onNode && <button type="button" className="btn quiet" onClick={onBack}>
-          Back
-        </button>}
-        <button type="submit" className="btn primary" data-testid="gate-submit" disabled={!ready}>
-          {restoring ? 'Restore wallet' : 'Create wallet'}
-        </button>
-      </div>
+      <EntryActions label={restoring ? 'Restore wallet' : onNode ? 'Create wallet' : 'Open'} ready={Boolean(ready)} onBack={onNode ? undefined : onBack} />
     </form>
+  );
+}
+
+/** One button across the form. Back stands under it, and only where there is a page to go back to. */
+export function EntryActions({ label, ready, onBack }: { label: string; ready: boolean; onBack: (() => void) | undefined }) {
+  return (
+    <div className="entry-actions">
+      <button type="submit" className="btn primary" data-testid="gate-submit" disabled={!ready}>{label}</button>
+      {onBack && <button type="button" className="btn quiet" onClick={onBack}>Back</button>}
+    </div>
   );
 }

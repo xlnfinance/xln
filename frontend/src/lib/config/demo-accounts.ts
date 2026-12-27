@@ -15,8 +15,8 @@ export function assertDemoNetwork(chainIds: readonly unknown[]): void {
 }
 
 /** 24 random words. They are the whole wallet, so nothing but its owner and the encrypted vault may keep them. */
-export function newRecoveryPhrase(): string {
-  const entropy = crypto.getRandomValues(new Uint8Array(32));
+export function newRecoveryPhrase(words: 12 | 24 = 24): string {
+  const entropy = crypto.getRandomValues(new Uint8Array(words === 12 ? 16 : 32));
   try {
     return Mnemonic.fromEntropy(entropy).phrase;
   } finally {

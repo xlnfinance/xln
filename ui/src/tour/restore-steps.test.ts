@@ -44,7 +44,8 @@ test('a restored wallet passes only with every Account at the same or a later si
 
 test('at the entrance every field is asked for in turn, with the watchtower that has the copy', () => {
   const target = (fields: Record<string, string>) => step('restore').guide(screen(fields, { vault: null, note })).target;
-  expect(target({ 'gate-restore': '' })).toBe('gate-restore');
+  expect(target({ 'gate-advanced': '' })).toBe('gate-advanced');
+  expect(target({ 'gate-advanced': '', 'gate-restore': '' })).toBe('gate-restore');
   expect(target({ 'gate-phrase': '' })).toBe('gate-phrase');
   expect(target({ 'gate-phrase': 'words', 'restore-from-tower': '' })).toBe('restore-from-tower');
   expect(target({ 'gate-phrase': 'words', 'restore-tower-url': 'https://other.example' })).toBe('restore-tower-url');

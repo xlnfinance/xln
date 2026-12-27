@@ -104,18 +104,21 @@ async function captureOnboardingScreens(
   await wallet.click();
   await expect(page).toHaveURL(`${APP_BASE_URL}/ui/`);
   await expect(page.locator('[data-testid="gate-stack"][data-state="online"]')).toBeVisible({ timeout: 30_000 });
-  const openTestWallet = page.getByTestId('gate-learn');
-  await expect(openTestWallet).toBeVisible({ timeout: 30_000 });
-  await expect(openTestWallet).toHaveAccessibleName('Open test wallet');
+  const more = page.getByTestId('gate-advanced');
+  await expect(more).toBeVisible({ timeout: 30_000 });
   await captureUxPage(page, output, `${prefix}-onboarding-start.png`, {
     title: `${prefix} wallet onboarding`,
     group: 'Onboarding',
-    description: 'Canonical React wallet entry, with explicit test wallet, creation and restore choices.',
+    description: 'Canonical React wallet entry, with passphrase form and More choices.',
     platform,
     tags: ['onboarding', 'wallet'],
     fullPage: true,
   });
 
+  if (!(await more.evaluate(node => (node as HTMLDetailsElement).open))) await more.locator('summary').click();
+  const openTestWallet = page.getByTestId('gate-learn');
+  await expect(openTestWallet).toBeVisible({ timeout: 30_000 });
+  await expect(openTestWallet).toHaveAccessibleName('Open test wallet');
   await openTestWallet.click({ timeout: 30_000 });
   await expect(page.getByTestId('wallet-setup')).toBeVisible({ timeout: 30_000 });
   await captureUxPage(page, output, `${prefix}-onboarding-setup.png`, {

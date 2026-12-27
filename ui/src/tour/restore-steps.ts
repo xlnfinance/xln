@@ -1,5 +1,5 @@
 import { formatUsd } from '../runtime/format';
-import { workLabel } from '../runtime/brainvault';
+import { WORK_PRESETS, workLabel } from '../runtime/brainvault';
 import { empty, wayTo, type Guidance, type TourContext, type TourStep } from './step';
 import { cameBack, keptUsd } from './wallet-note';
 
@@ -53,7 +53,8 @@ function restore(ctx: TourContext): Guidance {
     text: `Your wallet is open. The tutorial compares it with the one before: ${accounts(Object.keys(note.accounts).length)} and ${formatUsd(note.usd)} then, ${accounts(ctx.wallet.accounts.length)} and ${formatUsd(keptUsd(ctx.wallet))} now.`,
   };
   const at = (target: string, text: string): Guidance => ({ target, text, waiting });
-  if (ctx.dom.has('gate-restore')) return at('gate-restore', 'The wallet is gone from this device. Open Restore a wallet.');
+  if (ctx.dom.has('gate-restore')) return at('gate-restore', 'Now open Restore a wallet.');
+  if (ctx.dom.has('gate-advanced')) return at('gate-advanced', 'The wallet is gone from this device. Open More.');
   if (ctx.dom.has('gate-busy')) return at('', 'The watchtower sends the locked copy. Your device opens it and checks it. This can take a minute.');
   if (ctx.dom.has('wallet-password')) {
     if (empty(ctx, 'wallet-password')) return at('wallet-password', 'Type a password of at least 8 characters. It protects the wallet on this device.');
@@ -70,8 +71,8 @@ function restore(ctx: TourContext): Guidance {
     if (empty(ctx, 'gate-passphrase')) return at('gate-passphrase', 'Type your passphrase.');
     const { level } = note;
     if (level && !ctx.dom.text('create-level').includes(workLabel(level))) {
-      const preset = `create-level-${level.shardCount}`;
-      return at(level.multiplier === 1 && ctx.dom.has(preset) ? preset : 'create-advanced', `Set the level that you had: ${workLabel(level)}.`);
+      const onSlider = level.multiplier === 1 && WORK_PRESETS.some(preset => preset.shardCount === level.shardCount);
+      return at(onSlider ? 'create-level-slider' : 'create-advanced', `Set the level that you had: ${workLabel(level)}.`);
     }
   }
   if (!ctx.dom.has('restore-tower-url')) return at(ctx.dom.has('restore-source') ? 'restore-source' : 'restore-from-tower', 'Choose here that a backup tower has your copy.');

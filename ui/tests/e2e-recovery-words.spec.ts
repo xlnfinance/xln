@@ -6,7 +6,7 @@ import { expect, flowStep, test, type Browser, type Page } from './test';
 import { chooseFile } from './file-restore-ui';
 import { readWalletCheckpoint } from './stack';
 import { saveTowerRestore } from './tower-restore';
-import { LOCAL_PASSWORD, completeWalletSetup, waitForWalletBoot } from './wallet-ui';
+import { LOCAL_PASSWORD, completeWalletSetup, waitForWalletBoot, pressTestWallet, pressRestore } from './wallet-ui';
 
 test.use({ trace: 'off', video: 'off', screenshot: 'off' });
 
@@ -85,9 +85,12 @@ test('a wallet of 24 random words opens after three of them are typed back, and 
   await flowStep('Choose a wallet of 24 random words and write them down.');
   await page.goto('/');
   await expect(page.getByTestId('gate-stack')).toHaveAttribute('data-state', 'online', { timeout: 15_000 });
-  await page.getByRole('button', { name: 'Create a wallet' }).click();
-  await page.getByRole('button', { name: '24 words', exact: true }).click();
+  await page.getByTestId('gate-by-words').click();
   const shown = page.getByTestId('new-phrase-words').locator('li');
+  await page.getByRole('button', { name: 'Generate 12 words' }).click();
+  await expect(shown).toHaveCount(12);
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await page.getByRole('button', { name: 'Generate 24 words' }).click();
   await expect(shown).toHaveCount(24);
   const paper = await shown.allInnerTexts();
   await page.getByRole('button', { name: 'I wrote them down', exact: true }).click();
@@ -114,7 +117,7 @@ test('a wallet of 24 random words opens after three of them are typed back, and 
   expect(readable.some(text => paper.every(word => text.includes(word)))).toBe(false);
   await loseAndRestore(page, browser, async device => {
     await flowStep('Type only the words, as for a new wallet: it says that a copy exists.');
-    await device.getByRole('button', { name: /Restore a wallet/ }).click();
+    await pressRestore(device);
     await device.locator('textarea').fill(paper.join(' '));
     await device.getByRole('button', { name: 'Restore keys', exact: true }).click();
     await completeWalletSetup(device, { towerUrl: towerUrl() });
@@ -126,7 +129,7 @@ test('a test wallet goes on at another device although the chosen file is older 
   test.setTimeout(160_000);
   await flowStep('Open a test wallet that backs up to a tower, and save a backup file of the empty wallet.');
   await page.goto('/');
-  await page.getByTestId('gate-learn').click();
+  await pressTestWallet(page);
   await completeWalletSetup(page, { towerUrl: towerUrl() });
   await expect(page.getByTestId('home-faucet')).toBeEnabled({ timeout: 55_000 });
   await page.getByTestId('home-sovereignty').click();

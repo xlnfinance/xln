@@ -15,6 +15,8 @@ import { CreateWallet, EMPTY_DRAFT, type WalletDraft } from '../components/gate/
 import type { TestnetRestart } from '../runtime/retired-testnet-reset';
 import { DiscoveryError } from '../components/gate/DiscoveryError';
 import { NewPhrase } from '../components/gate/NewPhrase';
+import { OwnWords } from '../components/gate/OwnWords';
+import { Logo } from '../components/Logo';
 import { OpenFailure } from '../components/gate/OpenFailure';
 import { WalletSetup } from '../components/gate/WalletSetup';
 import { PasswordEntry } from '../components/PasswordEntry';
@@ -71,7 +73,8 @@ const stepOf = (state: unknown): GateStep | null => (isRecord(state) && isStep(s
 /** After a reload: the same form, unless this browser has a wallet to go on with. A setup belonged to work that has ended. */
 const startMode = (state: unknown): GateMode => {
   const step = stepOf(state);
-  return step && step !== 'setup' && !useApp.getState().activeVaultId ? step : 'landing';
+  // New words live only in the memory of the page, so after a reload there is nothing to show on their step.
+  return step && step !== 'setup' && step !== 'create' && !useApp.getState().activeVaultId ? step : 'landing';
 };
 
 /** A wallet without state on this network: a new one, or a saved one after a testnet reset. Each is asked the same questions first. */
@@ -156,6 +159,7 @@ export function Gate() {
   const switchMode = (next: GateMode): void => {
     setError(null);
     setNewWords('');
+    if (next === 'landing') setRestore(false);
     setMode(next);
   };
 
@@ -166,10 +170,15 @@ export function Gate() {
     const { search, hash } = window.location;
     void navigate({ pathname: location.pathname, search, hash }, { state: { gate } });
   };
-  const openForm = (next: 'create' | 'import' | 'remote'): void => {
+  const openForm = (next: 'import' | 'remote'): void => {
     openStep(next);
     switchMode(next);
-    if (next === 'create') setRestore(false);
+  };
+  /** New words are a page of their own, so Back from the setup returns to them. */
+  const generate = (words: 12 | 24): void => {
+    openStep('create');
+    switchMode('create');
+    setNewWords(newRecoveryPhrase(words));
   };
   /** The Back of a form is the Back of the browser, so the two never disagree. */
   const leaveStep = (): void => {
@@ -238,6 +247,8 @@ export function Gate() {
   const [phrase, setPhrase] = useState('');
   /** The phrase of a new wallet, in memory only, until the wallet opens or its owner leaves this step. */
   const [newWords, setNewWords] = useState('');
+  /** On the first page: the wallet opens with words, not with a name and a passphrase. */
+  const [wordsFirst, setWordsFirst] = useState(false);
   const [restore, setRestore] = useState(false);
   const restoring = restore && !setup;
   const [restoreSource, setRestoreSource] = useState<'tower' | 'file'>('tower');
@@ -730,20 +741,18 @@ export function Gate() {
     unlockVault(selected);
   });
 
-  const byWords = mode === 'import' || Boolean(newWords);
-  /** A person who comes back brings a secret of the same two kinds that a new wallet can have. */
+  const byWords = mode === 'import' || (mode === 'landing' && wordsFirst);
   const chooseSecret = (words: boolean): void => {
-    if (mode === 'import') {
-      if (words) return;
-      setError(null);
-      setRestore(true);
-      setMode('create');
-    } else if (words && restoring) switchMode('import');
-    else setNewWords(words ? newWords || newRecoveryPhrase() : '');
+    if (words === byWords) return;
+    setError(null);
+    if (mode === 'landing') return setWordsFirst(words);
+    if (words) return switchMode('import');
+    setRestore(true);
+    setMode('create');
   };
   const title = mode === 'remote' ? 'Connect a remote runtime'
-    : mode === 'create' && !restoring ? 'Create a wallet'
-      : mode === 'create' || mode === 'import' ? 'Restore a wallet' : 'Open your wallet';
+    : emptyNode || newWords ? 'Create a wallet'
+      : mode === 'import' || restoring ? 'Restore a wallet' : 'Open your wallet';
   const backupChoice = (
     <BackupChoice enabled={backupEnabled} address={towerUrl} error={towerError} onToggle={setBackupEnabled} onAddress={editTowerUrl} />
   );
@@ -765,6 +774,25 @@ export function Gate() {
       {restoring && !restoresFromTower && backupChoice}
     </>
   );
+
+  const secretChoice = (
+    <div className="segc" role="group" aria-label="What opens your wallet">
+      <button type="button" data-testid="gate-by-passphrase" className={byWords ? '' : 'active'} aria-pressed={!byWords} onClick={() => chooseSecret(false)}>
+        Passphrase
+      </button>
+      <button type="button" data-testid="gate-by-words" className={byWords ? 'active' : ''} aria-pressed={byWords} onClick={() => chooseSecret(true)}>
+        12 / 24 words
+      </button>
+    </div>
+  );
+  const nameForm = {
+    draft,
+    onDraft: editDraft,
+    /* Owner decision: Test is the default, also while the network is not known yet. Only real money asks for more. */
+    defaultShards: stack && !testNetwork ? DEFAULT_BRAINVAULT_SHARDS : TEST_NETWORK_SHARDS,
+    restoring: restore,
+    onSubmit: createVault,
+  };
 
   if (mode === 'remote-import')
     return (
@@ -878,9 +906,24 @@ export function Gate() {
       </div>
     );
 
+  const networkState = !isPairing && !discoveryError && (
+    <p
+      className={stack === null ? 'gate-stack note issue' : 'gate-stack note'}
+      data-testid="gate-stack"
+      data-state={stack === undefined ? 'probing' : stack ? 'online' : 'offline'}
+    >
+      {stack === undefined
+        ? <Loading size="line" label="Looking for a network…" />
+        : stack
+          ? `${stack.jurisdiction.name} · Connected`
+          : NO_STACK}
+    </p>
+  );
+
   return (
     <div className="gate">
-      <h1>{title}</h1>
+      <span className="entry-mark"><Logo /></span>
+      <h1 className={mode === 'landing' ? 'entry-title' : undefined}>{title}</h1>
       <div className="gate-sheet">
         {location.hash.startsWith('#xln-login?') && (
           <div role="status" className="note">
@@ -895,7 +938,7 @@ export function Gate() {
           </div>
         )}
         <OpenInExtension />
-        {!isPairing && (discoveryError ? (
+        {!isPairing && discoveryError && (
           <div data-testid="gate-stack" data-state="error">
             <DiscoveryError
               error={discoveryError}
@@ -907,19 +950,7 @@ export function Gate() {
               networkChanged={networkChanged}
             />
           </div>
-        ) : (
-          <p
-            className={stack === null ? 'gate-stack note issue' : 'gate-stack note'}
-            data-testid="gate-stack"
-            data-state={stack === undefined ? 'probing' : stack ? 'online' : 'offline'}
-          >
-            {stack === undefined
-              ? <Loading size="line" label="Looking for a network…" />
-              : stack
-                ? `${stack.jurisdiction.name} · Connected`
-                : NO_STACK}
-          </p>
-        ))}
+        )}
 
         {error && error !== discoveryError ? (
           <div className="notice gate-error" role="alert" data-testid="gate-error">
@@ -929,81 +960,37 @@ export function Gate() {
 
         {!failure?.restart && mode === 'landing' && (
           <GateWelcome onMode={openForm} onUnlock={unlockVault} onLearn={learn} testNetwork={testNetwork}
-            realNetwork={Boolean(stack) && !testNetwork} networkChanged={networkChanged} />
+            realNetwork={Boolean(stack) && !testNetwork} networkChanged={networkChanged}>
+            {secretChoice}
+            {wordsFirst
+              ? <OwnWords phrase={phrase} onPhrase={setPhrase} submit="Open" onSubmit={importPhrase} onGenerate={generate} />
+              : <CreateWallet {...nameForm} onNode={false} />}
+          </GateWelcome>
         )}
 
-        {stack && !emptyNode && (mode === 'create' || mode === 'import') && <BrowserSafety demo={testNetwork} />}
-        {!failure?.restart && !emptyNode && (mode === 'create' || mode === 'import') && (
-          <div className="segc" role="group" aria-label="What opens your wallet">
-            <button type="button" data-testid="gate-by-passphrase" className={byWords ? '' : 'active'} aria-pressed={!byWords} onClick={() => chooseSecret(false)}>
-              Passphrase
-            </button>
-            <button type="button" data-testid="gate-by-words" className={byWords ? 'active' : ''} aria-pressed={byWords} onClick={() => chooseSecret(true)}>
-              {restoring || mode === 'import' ? 'Recovery phrase' : '12 / 24 words'}
-            </button>
-          </div>
-        )}
+        {!failure?.restart && (mode === 'import' || (mode === 'create' && restoring)) && secretChoice}
         {!failure?.restart && mode === 'create' && newWords && (
           <NewPhrase
             phrase={newWords}
             onProved={() => void run(signal => askSetup({ kind: 'import', seed: newWords }, 'Main', signal))}
             onBack={leaveStep}
-            onImportOwn={() => switchMode('import')}
           />
         )}
         {!failure?.restart && mode === 'create' && !newWords && (
-          <CreateWallet
-            draft={draft}
-            onDraft={editDraft}
-            defaultShards={testNetwork ? TEST_NETWORK_SHARDS : DEFAULT_BRAINVAULT_SHARDS}
-            restoring={restore}
-            onSubmit={createVault}
-            onNode={emptyNode !== null}
-            onBack={leaveStep}
-          >
+          <CreateWallet {...nameForm} onNode={emptyNode !== null} onBack={leaveStep}>
             {emptyNode ? (
               <p className="note" data-testid="node-keys">
                 Your passphrase goes to the node on this computer, which makes the keys and keeps them. It shows the time left once it
                 starts. 24 words cannot be used on a node yet.
               </p>
-            ) : restoreChoice('name, passphrase and level')}
+            ) : restoring && restoreChoice('name, passphrase and level')}
           </CreateWallet>
         )}
 
         {mode === 'import' && (
-          <form
-            className="gate-form fade-in"
-            onSubmit={event => {
-              event.preventDefault();
-              importPhrase();
-            }}
-          >
-            <label className="field">
-              <span className="field-label">Recovery phrase</span>
-              <textarea
-                className="input boxed"
-                rows={3}
-                data-testid="gate-phrase"
-                value={phrase}
-                onChange={e => setPhrase(e.target.value)}
-                placeholder="words separated by spaces"
-                autoFocus
-                autoComplete="off"
-                autoCapitalize="none"
-                autoCorrect="off"
-                spellCheck={false}
-              />
-            </label>
+          <OwnWords phrase={phrase} onPhrase={setPhrase} submit={restore ? 'Restore wallet' : 'Restore keys'} onSubmit={importPhrase} onBack={leaveStep}>
             {restoreChoice('words')}
-            <div className="gate-form-actions">
-              <button type="button" className="btn quiet" onClick={leaveStep}>
-                Back
-              </button>
-              <button type="submit" className="btn" data-testid="gate-submit" disabled={phrase.trim().split(/\s+/).length < 12}>
-                {restore ? 'Restore wallet' : 'Restore keys'}
-              </button>
-            </div>
-          </form>
+          </OwnWords>
         )}
 
         {(mode === 'remote' || isPairing) && remoteEntities && (
@@ -1096,6 +1083,8 @@ export function Gate() {
             </div>
           </form>
         )}
+        {stack && !emptyNode && (byWords || mode === 'create' || (mode === 'landing' && !testNetwork)) && <BrowserSafety demo={testNetwork} />}
+        {networkState}
       </div>
     </div>
   );

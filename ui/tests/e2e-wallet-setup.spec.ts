@@ -7,7 +7,7 @@ import { expect, flowStep, test, type Locator, type Page } from './test';
 import type { RuntimeReplica } from '../../core/node/api/public/runtime-module';
 import { wholeUsdToTokenAmount } from '../../core/jurisdiction/machine/config/usd-reference-rate';
 import { asTokenId } from '../../core/protocol/units';
-import { BOOT_TIMEOUT, LOCAL_PASSWORD, completeWalletSetup, setupHubs } from './wallet-ui';
+import { BOOT_TIMEOUT, LOCAL_PASSWORD, completeWalletSetup, setupHubs, pressTestWallet, pressRestore } from './wallet-ui';
 
 type DebugWindow = Window & {
   __xln?: { env(): RuntimeReplica | null; store: { getState(): { openingFirstHub: string[] } } };
@@ -18,7 +18,7 @@ const TOKENS = [1, 2, 3];
 const DEAD_TOWER = 'http://127.0.0.1:9';
 
 async function askForTestWallet(page: Page): Promise<Locator> {
-  await page.getByTestId('gate-learn').click();
+  await pressTestWallet(page);
   const form = page.getByTestId('wallet-setup');
   await expect(form).toBeVisible({ timeout: 30_000 });
   return form;
@@ -170,7 +170,7 @@ test('an imported wallet opens under its typed name without a hub and with a bac
   const phrase = HDNodeWallet.createRandom().mnemonic!.phrase;
   await flowStep('Enter a recovery phrase, type a name, and go back once.');
   await page.goto('/');
-  await page.getByRole('button', { name: /Restore a wallet/ }).click();
+  await pressRestore(page);
   const words = page.locator('textarea');
   const next = page.getByRole('button', { name: 'Restore keys', exact: true });
   const form = page.getByTestId('wallet-setup');

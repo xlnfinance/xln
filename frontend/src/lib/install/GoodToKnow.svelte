@@ -8,7 +8,7 @@
   <h2 id="questions-title">Good to know</h2>
   <details>
     <summary>Which wallet should I use?</summary>
-    <p>{#if testnet}Choose <strong>Open test wallet</strong> to try xln. Clearing browser data can erase the demo wallet. {/if}For a wallet you can reopen with a passphrase, choose <strong>Create a wallet</strong> on the next screen and save a backup.</p>
+    <p>For a wallet you can reopen, type a name and a passphrase on the next screen and save a backup.{#if testnet} To try xln without a password, press <strong>More</strong>, then <strong>Open test wallet</strong>. Clearing browser data can erase that demo wallet.{/if}</p>
   </details>
   <details>
     <summary>How do I receive money or swap tokens?</summary>
