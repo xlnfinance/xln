@@ -69,7 +69,8 @@ describe('native build pipeline options', () => {
 			writeFileSync(join(root, 'index.html'), `${meta}<script src="/assets/main.js"></script>`);
 			expect(() => assertMobileWallet(root)).toThrow('MOBILE_WALLET_ASSET_MISSING:assets/main.js');
 			writeFileSync(join(root, 'assets', 'main.js'), 'console.log("ok");');
-			assertMobileWallet(root);
+			assertMobileWallet(root, 'https://xln.finance');
+			expect(() => assertMobileWallet(root, 'https://other.example')).toThrow('MOBILE_WALLET_SITE_META_MISMATCH');
 			writeFileSync(join(root, 'assets', `account-worker-${digest}.js`), 'different');
 			expect(() => assertMobileWallet(root)).toThrow('MOBILE_RUNTIME_MISMATCH:account-worker');
 		} finally {
@@ -77,6 +78,8 @@ describe('native build pipeline options', () => {
 		}
 		const source = readFileSync('scripts/native/build-platforms.ts', 'utf8');
 		expect(source).not.toContain("else if (targets.includes('ios')");
+		expect(source).toContain('XLN_UI_MOBILE_SITE: mobileSite');
+		expect(source).not.toContain("writeFileSync(indexPath, html.replace('</head>'");
 		const workflow = readFileSync('.github/workflows/distribution-release.yml', 'utf8');
 		expect(workflow).toContain('working-directory: ui');
 		expect(workflow).toContain('bun scripts/native/build-platforms.ts android --package');

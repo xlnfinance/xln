@@ -10,7 +10,7 @@
     "native:build": "bun ../scripts/native/build-platforms.ts mobile",
     "native:ios": "bun ../scripts/native/build-platforms.ts ios --open",
     "native:android": "bun ../scripts/native/build-platforms.ts android --open",
-    "native:sync": "cap sync",
+    "native:sync": "bun ../scripts/native/build-platforms.ts mobile --no-build",
     "native:doctor": "cap doctor",
     "preview": "node scripts/prepare-preview-assets.js && vite preview",
     "prepare": "svelte-kit sync",

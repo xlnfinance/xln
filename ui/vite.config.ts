@@ -64,6 +64,18 @@ const configuredBase = process.env['XLN_UI_BASE'];
 const stackOrigin = process.env['XLN_UI_STACK_ORIGIN'] ?? (process.env['API_PORT'] ? `http://127.0.0.1:${process.env['API_PORT']}` : '');
 
 const publicDir = fileURLToPath(new URL('./public', import.meta.url));
+const mobileSiteMetaOrigin = process.env['XLN_UI_MOBILE_SITE']?.trim() || '';
+
+/** Inject the Capacitor mobile site origin into index.html before offlineCopy computes its SHA-256 manifest. */
+function mobileSiteMeta(origin: string): Plugin {
+	return {
+		name: 'xln-mobile-site-meta',
+		transformIndexHtml(html) {
+			if (/<meta\s+name="xln-site"/i.test(html)) return html;
+			return html.replace('</head>', `  <meta name="xln-site" content="${origin}" />\n</head>`);
+		},
+	};
+}
 
 export default defineConfig(({ command, mode }) => {
 	// The iPhone app carries its own files and is never half a release.
@@ -87,7 +99,7 @@ export default defineConfig(({ command, mode }) => {
 			__XLN_RUNTIME_DIGEST__: JSON.stringify(runtimeVersion),
 			'process.env.NODE_ENV': JSON.stringify(process.env['NODE_ENV'] ?? 'development'),
 		},
-		plugins: [react(), ...(walletArtifactDir ? [hostedWalletPreview(walletArtifactDir)] : []), ...(mode === 'ui2' || mode === 'ios' ? [] : [ledgerDevEntry()]), ...(runtimeDir ? [sharedRuntimeBundle(runtimeDir, base)] : []), ...(runtimeVersion ? [offlineCopy(bundleDir, runtimeVersion), releaseRecord()] : [])],
+		plugins: [react(), ...(mobileSiteMetaOrigin ? [mobileSiteMeta(mobileSiteMetaOrigin)] : []), ...(walletArtifactDir ? [hostedWalletPreview(walletArtifactDir)] : []), ...(mode === 'ui2' || mode === 'ios' ? [] : [ledgerDevEntry()]), ...(runtimeDir ? [sharedRuntimeBundle(runtimeDir, base)] : []), ...(runtimeVersion ? [offlineCopy(bundleDir, runtimeVersion), releaseRecord()] : [])],
 		server: {
 			port: 5183,
 			strictPort: true,

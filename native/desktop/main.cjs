@@ -138,7 +138,7 @@ async function startStaticServer() {
 			return;
 		}
 		const hasWebDir = fs.existsSync(path.join(WEB_DIR, 'index.html'));
-		if (!hasWebDir && pathname === '/app') {
+		if (!hasWebDir && /^\/app(?:\/|$)/.test(pathname)) {
 			res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
 			res.end('Observer requires frontend/build (not bundled in this desktop build). Open /ui/ for the wallet.');
 			return;

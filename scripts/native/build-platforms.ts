@@ -30,6 +30,7 @@ type NativeArtifact = {
 	kind: string;
 	status: ArtifactStatus;
 	path?: string;
+	sha256?: string;
 	releaseTrust?: 'signed' | 'signed-notarized';
 	proofPath?: string;
 };
@@ -302,10 +303,18 @@ export const assertNativeReleaseCredentials = (targets: Platform[], flags: Set<s
 	}
 };
 
+function resolveMobileSiteOrigin(): string {
+	const parsed = new URL(process.env.XLN_UI_STACK_ORIGIN || PUBLIC_SITE);
+	if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname))) {
+		throw new Error(`MOBILE_STACK_ORIGIN_INVALID:${parsed.toString()}`);
+	}
+	return parsed.origin;
+}
+
 // Capacitor mobile serves the wallet at root /. Verify base prefix, referenced assets,
 // site origin metadata, and runtime bundle parity so a hosted /ui/ build or stale worker
 // never leaks into iOS/Android artifacts.
-export function assertMobileWallet(walletDir: string): void {
+export function assertMobileWallet(walletDir: string, expectedSite?: string): void {
 	for (const file of ['index.html', 'runtime.js', 'account-worker.js']) {
 		if (!existsSync(path.join(walletDir, file))) {
 			throw new Error(`MOBILE_WALLET_ARTIFACT_MISSING:${file}`);
@@ -322,6 +331,12 @@ export function assertMobileWallet(walletDir: string): void {
 	const siteUrl = new URL(siteMeta);
 	if (siteUrl.protocol !== 'https:' && !(siteUrl.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(siteUrl.hostname))) {
 		throw new Error(`MOBILE_WALLET_SITE_META_INVALID:${siteMeta}`);
+	}
+	if (expectedSite) {
+		const expectedOrigin = new URL(expectedSite).origin;
+		if (siteUrl.origin !== expectedOrigin) {
+			throw new Error(`MOBILE_WALLET_SITE_META_MISMATCH:expected=${expectedOrigin}:actual=${siteUrl.origin}`);
+		}
 	}
 	for (const match of html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/gi)) {
 		const rel = match[1]!.slice(1);
@@ -341,25 +356,16 @@ export function assertMobileWallet(walletDir: string): void {
 function ensureReactWalletBuild(flags: Set<string>): NativeArtifact[] {
 	const uiDir = path.join(ROOT, 'ui');
 	const reuse = flags.has('--no-build');
+	const mobileSite = resolveMobileSiteOrigin();
 	if (!reuse) {
-		const parsed = new URL(process.env.XLN_UI_STACK_ORIGIN || PUBLIC_SITE);
-		if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname))) {
-			throw new Error(`MOBILE_STACK_ORIGIN_INVALID:${parsed.toString()}`);
-		}
-		const mobileSite = parsed.origin;
 		rmSync(MOBILE_WALLET_DIST, { recursive: true, force: true });
 		run('bun', ['run', 'build'], uiDir, {
-			...process.env, NODE_ENV: 'production', XLN_UI_BASE: '/', XLN_UI_STACK_ORIGIN: mobileSite, XLN_UI_DIAGNOSTICS: '0',
+			...process.env, NODE_ENV: 'production', XLN_UI_BASE: '/', XLN_UI_STACK_ORIGIN: mobileSite,
+			XLN_UI_MOBILE_SITE: mobileSite, XLN_UI_DIAGNOSTICS: '0',
 			XLN_UI_BUILD_DIR: MOBILE_WALLET_DIST, XLN_UI_RUNTIME_BUNDLE_DIR: path.join(uiDir, 'public'),
 		});
-		const indexPath = path.join(MOBILE_WALLET_DIST, 'index.html');
-		const html = readFileSync(indexPath, 'utf8');
-		if (!/<meta\s+name="xln-site"/i.test(html)) {
-			if (!html.includes('</head>')) throw new Error('MOBILE_WALLET_HEAD_MISSING');
-			writeFileSync(indexPath, html.replace('</head>', `  <meta name="xln-site" content="${mobileSite}" />\n</head>`));
-		}
 	}
-	assertMobileWallet(MOBILE_WALLET_DIST);
+	assertMobileWallet(MOBILE_WALLET_DIST, mobileSite);
 	return [
 		{ target: 'runtime', kind: 'browser-runtime', status: reuse ? 'reused' : 'built', path: path.join(MOBILE_WALLET_DIST, 'runtime.js') },
 	];
@@ -963,11 +969,18 @@ async function main(): Promise<void> {
 			artifacts.push(syncCapacitorPlatform(target));
 			if (target === 'ios') {
 				buildIosRuntime(flags.has('--no-build'));
+				const iosPublic = path.join(FRONTEND, 'ios/App/App/public');
+				const iosRuntimePath = path.join(iosPublic, 'runtime.js');
+				const iosWorkerPath = path.join(iosPublic, 'account-worker.js');
+				if (!existsSync(iosRuntimePath) || !existsSync(iosWorkerPath)) {
+					throw new Error('IOS_RUNTIME_ARTIFACT_MISSING');
+				}
 				artifacts.push({
 					target: 'ios',
 					kind: 'ios-runtime',
 					status: flags.has('--no-build') ? 'reused' : 'built',
-					path: path.join(FRONTEND, 'ios/App/App/public/runtime.js'),
+					path: iosRuntimePath,
+					sha256: fileSha256(iosRuntimePath),
 				});
 			}
 			if (flags.has('--package')) artifacts.push(packageCapacitorPlatform(target, flags));
