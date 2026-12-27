@@ -16,7 +16,8 @@ recovery boundary. Argon2id makes every guess expensive. It cannot rescue a weak
 reused, forgotten, or mistyped password.
 
 **Recipe:** Argon2id, 256 MiB per shard, followed by an ordered BLAKE3 fold<br>
-**Standard work:** 10,000 shards, multiplier 1<br>
+**Default work (new wallets):** 1 shard, multiplier 1 (test only · DO NOT FUND)<br>
+**Standard funded work:** 10,000 shards, multiplier 1<br>
 **Rule:** engine and worker count change speed only—never the wallet
 
 ## Start here
@@ -37,7 +38,7 @@ runs in one step. Use the [audit-first path](#audit-first-use) below.
 ## What must survive
 
 - Your exact Username and Password.
-- The exact Shard count and Multiplier. Standard is 10,000 and 1.
+- The exact Shard count and Multiplier. Default is 1 (DO NOT FUND); Standard funded is 10,000 and 1.
 - The public BrainVault recipe—not a private seed. Engine and workers do not matter.
 
 The intended model is memory-first. You may write down or back up the password,

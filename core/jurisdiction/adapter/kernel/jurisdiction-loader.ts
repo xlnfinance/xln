@@ -471,22 +471,30 @@ const fetchBrowserJurisdictions = async (signal: AbortSignal): Promise<Response>
 const BROWSER_JURISDICTIONS_CACHE_MS = 5_000;
 let browserJurisdictionsCache: { at: number; data: JurisdictionsData } | null = null;
 let browserJurisdictionsInFlight: Promise<JurisdictionsData> | null = null;
+let browserJurisdictionsEpoch = 0;
 
 /** Both environments decode the same canonical source; browser I/O never reads Node files. */
 export const loadJurisdictionsAsync = async (): Promise<JurisdictionsData> => {
   if (!isBrowser) return loadJurisdictions();
-  if (browserJurisdictionsCache && Date.now() - browserJurisdictionsCache.at < BROWSER_JURISDICTIONS_CACHE_MS) {
-    return browserJurisdictionsCache.data;
+  if (browserJurisdictionsCache) {
+    const age = Date.now() - browserJurisdictionsCache.at;
+    if (age >= 0 && age < BROWSER_JURISDICTIONS_CACHE_MS) {
+      return browserJurisdictionsCache.data;
+    }
   }
   if (browserJurisdictionsInFlight) return browserJurisdictionsInFlight;
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 3000);
-  const request = (async (): Promise<JurisdictionsData> => {
+  const epoch = browserJurisdictionsEpoch;
+  let request: Promise<JurisdictionsData> | null = null;
+  request = (async (): Promise<JurisdictionsData> => {
     try {
       const response = await fetchBrowserJurisdictions(controller.signal);
       try {
         const data = decodeJurisdictionsData(await response.json());
-        browserJurisdictionsCache = { at: Date.now(), data };
+        if (epoch === browserJurisdictionsEpoch) {
+          browserJurisdictionsCache = { at: Date.now(), data };
+        }
         return data;
       } catch (error: unknown) {
         jurisdictionLoaderLog.error('browser_config_invalid', { error: errorMessage(error) });
@@ -494,7 +502,7 @@ export const loadJurisdictionsAsync = async (): Promise<JurisdictionsData> => {
       }
     } finally {
       clearTimeout(timeoutId);
-      if (browserJurisdictionsInFlight === request) browserJurisdictionsInFlight = null;
+      if (request && browserJurisdictionsInFlight === request) browserJurisdictionsInFlight = null;
     }
   })();
   browserJurisdictionsInFlight = request;
@@ -557,5 +565,8 @@ export const getConfiguredOfficialFoundationSignerId = (): string | undefined =>
  */
 export function clearJurisdictionsCache(): void {
   cachedJurisdictions = null;
+  browserJurisdictionsCache = null;
+  browserJurisdictionsInFlight = null;
+  browserJurisdictionsEpoch += 1;
   logJurisdictionLoaderDebug('cache_cleared');
 }

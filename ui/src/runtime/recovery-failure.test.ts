@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { classifyRuntimeRecoveryDiscoveryFailure, recoveryFailureErrorText } from '@xln/core/node/storage/recovery/discovery/failures';
 import { finalizeHostedBoot, rollbackFailedBoot } from './boot-transaction';
-import { savePasswordVault } from '../../../frontend/src/lib/security/passwordVault';
+import { commitEncryptedPasswordVault, savePasswordVault } from '../../../frontend/src/lib/security/passwordVault';
 import { activeTowers, assertBackupTowerReceipt, readRecovery, saveRecovery } from './recovery';
 import { recoveryDiscoveryError } from './recovery-failure';
 
@@ -77,7 +77,7 @@ test('saved vault unlock fails closed on evicted local state and failed creation
   expect(passwordEntrySource).toContain("persistPassword === 'after-open'");
   expect(passwordEntrySource).toContain('await savePasswordVault(id, seed, secret, isSessionOwned);');
   expect(passwordEntrySource).toContain('PASSWORD_VAULT_SAVE_SKIPPED');
-  expect(gateSource).toContain('afterOpen: async isSessionOwned => {\n          await savePasswordVault(vaultId, result.mnemonic, passphrase, isSessionOwned);');
+  expect(gateSource).toContain('afterOpen: async isSessionOwned => {\n          const encrypted = await encryptedVaultPromise;\n          commitEncryptedPasswordVault(vaultId, encrypted, isSessionOwned);');
   expect(gateSource).toContain("openError.message.startsWith('WALLET_OPEN_IN_OTHER_TAB')");
   expect(gateSource).toContain('setPasswordEntry(null);');
   expect(passwordVaultSource).toContain("if (canCommit && !canCommit()) throw new Error('WALLET_OPEN_IN_OTHER_TAB');");
@@ -216,6 +216,9 @@ test('savePasswordVault fails closed when session ownership is lost before local
     await expect(
       savePasswordVault('demo-vault', 'test seed phrase', 'pw', () => false),
     ).rejects.toThrow('WALLET_OPEN_IN_OTHER_TAB');
+    expect(() => commitEncryptedPasswordVault('demo-vault', 'cipher', () => false)).toThrow(
+      'WALLET_OPEN_IN_OTHER_TAB',
+    );
     expect(setCalls).toBe(0);
     expect(backing.size).toBe(0);
   } finally {

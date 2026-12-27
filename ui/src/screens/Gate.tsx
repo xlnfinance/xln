@@ -513,29 +513,53 @@ export function Gate() {
   const deriveVault = (work: BrainvaultWork, choice?: Setup): void => {
     const { name, passphrase } = draft;
     void run(async signal => withPerfWatchdog('gate_derive_vault', async mark => {
+      // Link a child AbortController so a tower failure stops Argon2 immediately without masking user Cancel.
+      const deriveController = new AbortController();
+      const abortDeriveFromSignal = (): void => deriveController.abort(signal.reason);
+      signal.addEventListener('abort', abortDeriveFromSignal, { once: true });
       // Run tower health check in parallel with key derivation so creation avoids a serial RTT.
-      const towerCheck = towerAnswers(signal);
+      const towerCheck = towerAnswers(signal).then(
+        ok => {
+          if (!ok && !deriveController.signal.aborted) {
+            deriveController.abort(new DOMException('Tower unavailable', 'AbortError'));
+          }
+          return ok;
+        },
+        cause => {
+          if (!deriveController.signal.aborted) deriveController.abort(cause);
+          if (signal.aborted) return false;
+          throw cause;
+        },
+      );
+      towerCheck.catch(() => undefined);
       show('Creating your keys', signal);
       mark('brainvaultDerive');
       let lastProgressMs = -Infinity;
       let capturedPqRoot: Uint8Array | null = null;
       try {
-      const result = await deriveBrainvaultMnemonic(
-        name,
-        passphrase,
-        work,
-        p => {
-          // Show the first shard immediately, then coalesce bursts from parallel workers.
-          if (p.completed !== p.total && p.elapsedMs - lastProgressMs < 200) return;
-          lastProgressMs = p.elapsedMs;
-          setProgress(p);
-        },
-        signal,
-        keyCopy => {
-          capturedPqRoot?.fill(0);
-          capturedPqRoot = new Uint8Array(keyCopy);
-        },
-      );
+      let result: Awaited<ReturnType<typeof deriveBrainvaultMnemonic>>;
+      try {
+        result = await deriveBrainvaultMnemonic(
+          name,
+          passphrase,
+          work,
+          p => {
+            // Show the first shard immediately, then coalesce bursts from parallel workers.
+            if (p.completed !== p.total && p.elapsedMs - lastProgressMs < 200) return;
+            lastProgressMs = p.elapsedMs;
+            setProgress(p);
+          },
+          deriveController.signal,
+          keyCopy => {
+            capturedPqRoot?.fill(0);
+            capturedPqRoot = new Uint8Array(keyCopy);
+          },
+        );
+      } catch (deriveError) {
+        if (signal.aborted) throw deriveError;
+        if (!(await towerCheck)) return;
+        throw deriveError;
+      }
       signal.throwIfAborted();
       setProgress(null);
       mark('towerHealthWait');
@@ -543,8 +567,9 @@ export function Gate() {
       signal.throwIfAborted();
       const vaultId = runtimeIdForSeed(result.mnemonic).toLowerCase();
       // A typo must not open another, empty wallet under a name that is already saved here.
+      // Omit the wallet name from the thrown message so emails never enter error telemetry.
       if (!restoring && savedAs(name) && !vaults.some(vault => vault.id === vaultId))
-        throw new Error(`This passphrase or level does not open your saved wallet ${name}. Check them, or use another name for a new wallet.`);
+        throw new Error('This passphrase or level does not open your saved wallet. Check them, or use another name for a new wallet.');
       const vaultOptions = {
         vaultId,
         vaultName: name,
@@ -559,10 +584,26 @@ export function Gate() {
       const encryptedVaultPromise = encryptPasswordVault(vaultId, result.mnemonic, passphrase);
       encryptedVaultPromise.catch(() => undefined);
       mark('networkAndRecovery');
-      const [network, recovery] = await Promise.all([
-        networkFor(vaultId, signal),
-        recoveryFor(result.mnemonic, signal),
-      ]);
+      const parallelController = new AbortController();
+      const abortParallelFromSignal = (): void => parallelController.abort(signal.reason);
+      signal.addEventListener('abort', abortParallelFromSignal, { once: true });
+      let network: Awaited<ReturnType<typeof networkFor>>;
+      let recovery: Awaited<ReturnType<typeof recoveryFor>>;
+      try {
+        const networkPromise = networkFor(vaultId, parallelController.signal).catch(cause => {
+          if (!parallelController.signal.aborted) parallelController.abort(cause);
+          throw cause;
+        });
+        const recoveryPromise = recoveryFor(result.mnemonic, parallelController.signal).catch(cause => {
+          if (!parallelController.signal.aborted) parallelController.abort(cause);
+          throw cause;
+        });
+        [network, recovery] = await Promise.all([networkPromise, recoveryPromise]);
+      } finally {
+        signal.removeEventListener('abort', abortParallelFromSignal);
+        if (!parallelController.signal.aborted) parallelController.abort();
+      }
+      signal.throwIfAborted();
       mark('bootHostedVault');
       await bootHostedVault(result.mnemonic, {
         ...vaultOptions,
@@ -580,10 +621,11 @@ export function Gate() {
       if (recovery) toast('Verified backup restored.');
       setBusyStep(null);
       } finally {
+        signal.removeEventListener('abort', abortDeriveFromSignal);
         (capturedPqRoot as Uint8Array | null)?.fill(0);
         capturedPqRoot = null;
       }
-    }));
+    }, { signal }));
   };
 
   const importPhrase = (): void => {
@@ -801,7 +843,7 @@ export function Gate() {
   const nameForm = {
     draft,
     onDraft: editDraft,
-    /* Owner decision: Test is the default, also while the network is not known yet. Only real money asks for more. */
+    /* Owner decision (2026-12-28): 1 shard is the default everywhere for fast wallet creation. */
     defaultShards: stack && !testNetwork ? DEFAULT_BRAINVAULT_SHARDS : TEST_NETWORK_SHARDS,
     restoring: restore,
     onSubmit: createVault,

@@ -50,9 +50,8 @@ export function customWork(shardCount: number, multiplier = 1): BrainvaultWork {
 }
 
 /**
- * OWNER DECISION 2026-12-27: Test, one shard, is the default where the money is worthless, so that a wallet
- * opens as fast as possible. Do not change this value until the owner says so. It is not open for review.
- * A network with real money keeps DEFAULT_BRAINVAULT_SHARDS.
+ * OWNER DECISION 2026-12-28: one shard is the default everywhere (CLI, web, iOS, Node) so that
+ * a wallet opens in under two seconds. Funded wallets should explicitly pick Standard (10,000 shards) or higher.
  */
 export const TEST_NETWORK_SHARDS = 1;
 

@@ -9,7 +9,7 @@ struct WalletBrainvault: View {
     @State private var name = ""
     @State private var password = ""
     @State private var confirmation = ""
-    @State private var shards = 10_000
+    @State private var shards = 1
     @State private var customShards = ""
     @State private var showingSettings = false
     @State private var showingPassword = false
@@ -45,7 +45,7 @@ struct WalletBrainvault: View {
                         if !confirming { Button { focused = nil; showingSettings = true } label: {
                             HStack(spacing: 6) {
                                 Text("Recovery settings")
-                                if shards != 10_000 || !customShards.isEmpty {
+                                if shards != 1 || !customShards.isEmpty {
                                     Image(systemName: "circle.fill").font(.system(size: 5))
                                 }
                                 Image(systemName: "chevron.right").font(.caption2.weight(.semibold))

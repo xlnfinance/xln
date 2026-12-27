@@ -917,8 +917,8 @@ function runAskCliTty() {
     'expect "Password (hidden; typing works): "',
     'send "secret123456\\r"',
     'expect "work level (up/down or j/k, Enter confirms)"',
-    // The default is level 4. Three k presses select level 1 before Enter.
-    'send "kkk\\r"',
+    // The default is level 1 (1 shard). Move down then back up to confirm keyboard navigation selects level 1.
+    'send "jk\\r"',
     'expect "Re-enter password to show recovery words (hidden; typing works), or press Enter to exit: "',
     'send "\\r"',
     'expect eof',
@@ -1224,8 +1224,9 @@ test('CLI advanced menu accepts keyboard navigation and derives the selected lev
   const output = selected.stdout.toString();
   expect(selected.exitCode).toBe(0);
   expect(output).toContain('work level (up/down or j/k, Enter confirms)');
+  expect(output).toContain('1. test');
+  expect(output).toContain('DO NOT FUND · default');
   expect(output).toContain('4. standard');
-  expect(output).toContain('recommended default');
   expect(output).toContain('1 shards × 1 workers');
   expect(output).toContain('Using native isolated workers (1 workers)');
   expect(publicSummary(output)).toEqual({
@@ -1238,7 +1239,7 @@ test('CLI advanced menu accepts keyboard navigation and derives the selected lev
   ], [
     'expect "Username: "', 'send "alice\\r"',
     'expect "Password (hidden; typing works): "', 'send "secret123456\\r"',
-    'expect "work level (up/down or j/k, Enter confirms)"', 'send "kkk\\r"',
+    'expect "work level (up/down or j/k, Enter confirms)"', 'send "jk\\r"',
     'expect "Re-enter password to show recovery words (hidden; typing works), or press Enter to exit: "',
     'send "\\r"',
   ], 'env COLUMNS=40 NO_COLOR=1 TERM=xterm-256color ');
@@ -1253,6 +1254,7 @@ test('default wallet flow defaults to level 1 (1 shard) while keeping Standard, 
     'expect "Username: "', 'send "profile-audit\\r"',
     'expect "Password (hidden; typing works): "', 'send "secret123456\\r"',
     'expect "recovery work (up/down or j/k, Enter confirms)"',
+    'expect "TEST     | 1 shard | default · DO NOT FUND"',
     'expect "STANDARD | 10,000 shards"',
     'expect "HIGH     | 100,000 shards | about 10× work"',
     'expect "MAXIMUM  | 1,000,000 shards | about 100× work"',

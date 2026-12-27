@@ -8,7 +8,7 @@ type RoundTime = number | 'measuring' | 'unknown';
 export function useRoundTime(started: boolean): RoundTime {
   const [roundMs, setRoundMs] = useState<RoundTime>('unknown');
   useEffect(() => {
-    if (!started) return undefined;
+    if (!started || typeof roundMs === 'number') return undefined;
     const abort = new AbortController();
     setRoundMs('measuring');
     measureRound(abort.signal).then(setRoundMs, () => {
@@ -16,14 +16,16 @@ export function useRoundTime(started: boolean): RoundTime {
       if (!abort.signal.aborted) setRoundMs('unknown');
     });
     return () => abort.abort();
-  }, [started]);
+  }, [started, roundMs]);
   return roundMs;
 }
 
-const waitLabel = (work: BrainvaultWork, roundMs: RoundTime): string =>
-  work.shardCount === 1
-    ? 'about 1 s'
-    : typeof roundMs === 'number' ? `about ${formatWait(expectedWorkMs(work, roundMs))}` : roundMs === 'measuring' ? '…' : '';
+const waitLabel = (work: BrainvaultWork, roundMs: RoundTime, onNode: boolean): string => {
+  if (onNode) return '';
+  if (typeof roundMs === 'number') return `about ${formatWait(expectedWorkMs(work, roundMs))}`;
+  if (roundMs === 'measuring') return '…';
+  return work.shardCount === 1 && (work.multiplier ?? 1) === 1 ? 'fast' : '';
+};
 
 const BARS = 44;
 const LAST = WORK_PRESETS.length - 1;
@@ -51,10 +53,11 @@ type Props = {
   draft: WalletDraft;
   onDraft: (patch: Partial<WalletDraft>) => void;
   roundMs: RoundTime;
+  onNode: boolean;
 };
 
 /** A ramp that fills with ink: further right is stronger, and takes longer. */
-export function WorkLevels({ work, draft, onDraft, roundMs }: Props) {
+export function WorkLevels({ work, draft, onDraft, roundMs, onNode }: Props) {
   const digits = (value: string): string => value.replace(/[^\d]/g, '');
   const place = work ? levelPlace(work.shardCount) : 0;
   const [tier, ...size] = work ? workLabel(work).split(' · ') : ['Check the numbers'];
@@ -77,7 +80,7 @@ export function WorkLevels({ work, draft, onDraft, roundMs }: Props) {
           step={1}
           value={Math.round(place * LAST)}
           aria-label="Security level"
-          aria-valuetext={work ? `${workLabel(work)} ${waitLabel(work, roundMs)}`.trim() : undefined}
+          aria-valuetext={work ? `${workLabel(work)} ${waitLabel(work, roundMs, onNode)}`.trim() : undefined}
           onChange={event => {
             const preset = WORK_PRESETS[Number(event.target.value)];
             if (preset) onDraft({ shards: String(preset.shardCount) });
@@ -87,7 +90,7 @@ export function WorkLevels({ work, draft, onDraft, roundMs }: Props) {
       <details className="level-exact" data-testid="create-advanced">
         <summary title="Exact shards and memory">
           <span data-testid="create-level"><b>{tier}</b>{size.map(part => ` · ${part}`)}</span>
-          <span className="level-wait" aria-live="polite">{work ? waitLabel(work, roundMs) : ''}</span>
+          <span className="level-wait" aria-live="polite">{work ? waitLabel(work, roundMs, onNode) : ''}</span>
         </summary>
         <div className="field-row">
           <label className="field">

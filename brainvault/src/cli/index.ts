@@ -781,7 +781,8 @@ function workFromInlineSettings(): WorkSpec | undefined {
 }
 
 const PRIMARY_WORK_OPTIONS = Object.freeze([
-  'STANDARD | 10,000 shards | recommended | 1× work',
+  'TEST     | 1 shard | default · DO NOT FUND',
+  'STANDARD | 10,000 shards | 1× funded work',
   'HIGH     | 100,000 shards | about 10× work',
   'MAXIMUM  | 1,000,000 shards | about 100× work',
 ] as const);
@@ -1842,14 +1843,11 @@ async function interactive() {
       console.log('Use --shards N for an exact recovery count or --factor N for a legacy factor.\n');
       console.log('Work presets change guess cost; they are not password-security ratings.');
       const levelOptions = BRAINVAULT_LEVEL_SHARDS.map((shards, index) => {
-        const suffix = index <= 1
-          ? ' | DO NOT FUND'
-          : index === 2
-            ? ' | reduced work'
-            : index === BRAINVAULT_DEFAULT_LEVEL - 1
-              ? ' | recommended default'
-              : '';
-        return `${index + 1}. ${BRAINVAULT_LEVEL_NAMES[index]!.padEnd(8)} | ${shards.toLocaleString('en-US').padStart(9)} shards${suffix}`;
+        const suffix = [
+          index <= 1 ? 'DO NOT FUND' : index === 2 ? 'reduced work' : '',
+          index === BRAINVAULT_DEFAULT_LEVEL - 1 ? 'default' : '',
+        ].filter(Boolean).join(' · ');
+        return `${index + 1}. ${BRAINVAULT_LEVEL_NAMES[index]!.padEnd(8)} | ${shards.toLocaleString('en-US').padStart(9)} shards${suffix ? ` | ${suffix}` : ''}`;
       });
       rl.close();
       const selectedIndex = await selectOption('work level', levelOptions, BRAINVAULT_DEFAULT_LEVEL - 1);
@@ -1907,7 +1905,7 @@ async function interactive() {
       && inlineWorkers === undefined
       && flagEngine === 'auto';
     console.log(usingRecommendedDefaults
-      ? 'Standard work selected · use --ask for advanced setup.'
+      ? 'Test default selected (1 shard, DO NOT FUND) · use --ask for advanced setup.'
       : 'Selected settings · engine and worker count affect speed only.');
   }
   if (!Number.isSafeInteger(workersInput) || workersInput < 1) {

@@ -70,8 +70,8 @@ export function CreateWallet({ draft, onDraft, defaultShards, restoring, onNode,
           placeholder="Passphrase"
         />
       </div>
-      <WorkLevels work={work} draft={draft} onDraft={onDraft} roundMs={roundMs} />
-      {!restoring && !work?.doNotFund && draft.passphrase.length > 0 && draft.passphrase.length < 16 && (
+      <WorkLevels work={work} draft={draft} onDraft={onDraft} roundMs={roundMs} onNode={onNode} />
+      {!restoring && draft.passphrase.length > 0 && draft.passphrase.length < 16 && (
         <p className="note issue" data-testid="gate-weak-passphrase">
           Short passphrases can be guessed offline. Prefer 6–8 random words for real funds.
         </p>

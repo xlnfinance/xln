@@ -38,7 +38,7 @@ export const BRAINVAULT_DEFAULT_SHARDS = 1;
 /** One shard is the default everywhere per owner ruling (2026-12-28) for fast wallet creation. */
 export const BRAINVAULT_TEST_NETWORK_SHARDS = 1;
 export const BRAINVAULT_MIN_FUNDED_SHARDS = 1_000;
-export const BRAINVAULT_PRIMARY_LEVELS = Object.freeze([4, 5, 6] as const);
+export const BRAINVAULT_PRIMARY_LEVELS = Object.freeze([1, 4, 5, 6] as const);
 export const BRAINVAULT_LEVEL_NAMES = Object.freeze([
   'test',
   'unsafe',

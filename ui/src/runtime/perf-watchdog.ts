@@ -74,7 +74,7 @@ async function collectEnvSnapshot(phase: string): Promise<Record<string, unknown
 export async function withPerfWatchdog<T>(
   action: string,
   fn: (mark: (step: string) => void) => Promise<T>,
-  options?: { initialPhase?: string },
+  options?: { initialPhase?: string; signal?: AbortSignal },
 ): Promise<T> {
   installXlnPerfHandle();
   const startedAt = nowMs();
@@ -174,21 +174,23 @@ export async function withPerfWatchdog<T>(
     });
     recordPerfEvent('span', `${action}:${currentPhase}`, tailUs);
     recordPerfEvent('action', action, Math.round(totalRawMs * 1_000), currentPhase);
-    const message = error instanceof Error ? error.message : String(error);
-    const stack = error instanceof Error ? error.stack : undefined;
-    const env = await collectEnvSnapshot(currentPhase);
-    submitClientReport({
-      kind: 'perf_hard_debug',
-      severity: 'error',
-      action,
-      phase: currentPhase,
-      durationMs: totalMs,
-      tier: 'action_failed',
-      message: `ACTION_FAILED:${action}:${totalMs}ms:phase=${currentPhase}:${message}`,
-      ...(stack ? { stack } : {}),
-      spans,
-      env,
-    });
+    if (!options?.signal?.aborted) {
+      const message = error instanceof Error ? error.message : String(error);
+      const stack = error instanceof Error ? error.stack : undefined;
+      const env = await collectEnvSnapshot(currentPhase);
+      submitClientReport({
+        kind: 'perf_hard_debug',
+        severity: 'error',
+        action,
+        phase: currentPhase,
+        durationMs: totalMs,
+        tier: 'action_failed',
+        message: `ACTION_FAILED:${action}:${totalMs}ms:phase=${currentPhase}:${message}`,
+        ...(stack ? { stack } : {}),
+        spans,
+        env,
+      });
+    }
     throw error;
   } finally {
     finished = true;
