@@ -50,7 +50,6 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
 .gate-options summary::-webkit-details-marker { display:none; }
 .gate-options summary svg:last-child { margin-left:auto; width:14px; }
 .gate-options[open] summary svg:last-child { transform:rotate(180deg); }
-.gate-extra summary { color:var(--ink-2); }
 .gate-wallet-row { padding-left:35px; justify-content:space-between; font-size:14px; }
 .gate-link:hover,.gate-options summary:hover,.gate-wallet-row:hover { background:var(--surface-2); }
 .gate-options .field { margin-top:12px; }

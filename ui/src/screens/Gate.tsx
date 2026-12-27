@@ -201,6 +201,7 @@ export function Gate() {
     setSetup(step === 'setup' ? firstSetup.current : null);
     // Only the first page forgets the words of a new wallet: its owner may have written them down already.
     if (step === null) switchMode(emptyNode ? 'create' : 'landing');
+    else if (step === 'create' && !newWords && !emptyNode && !restore) setMode('landing');
     else if (step !== 'setup') setMode(step);
   }, [location.key]);
 
@@ -438,6 +439,19 @@ export function Gate() {
   const askSetup = async (wallet: EmptyWallet, suggestedName: string, signal: AbortSignal, restarted = false): Promise<void> => {
     const { stack: current, error: reason } = await resolveCurrentStack(signal);
     if (!current) throw new Error(reason ?? NO_STACK);
+    // An unchosen default while network discovery was still pending must never create a 1-shard key on a real-money network.
+    if (
+      (wallet.kind === 'create' || wallet.kind === 'node')
+      && draft.shards === ''
+      && !isDemoNetwork(current.jurisdictions.map(chain => chain.chainId))
+      && wallet.work
+      && wallet.work.shardCount < DEFAULT_BRAINVAULT_SHARDS
+    ) {
+      setStack(current);
+      setBusyStep(null);
+      setError(`This network uses real money. Security level set to ${DEFAULT_BRAINVAULT_SHARDS.toLocaleString()} shards — review and press Open again.`);
+      return;
+    }
     const collateral = await suggestedCollateral(current);
     signal.throwIfAborted();
     setAnswers(known => known.suggestedName === suggestedName ? known : { ...known, suggestedName, name: suggestedName });
@@ -968,7 +982,7 @@ export function Gate() {
           </GateWelcome>
         )}
 
-        {!failure?.restart && (mode === 'import' || (mode === 'create' && restoring)) && secretChoice}
+        {!failure?.restart && (mode === 'import' || (mode === 'create' && !emptyNode && !newWords)) && secretChoice}
         {!failure?.restart && mode === 'create' && newWords && (
           <NewPhrase
             phrase={newWords}
@@ -983,7 +997,7 @@ export function Gate() {
                 Your passphrase goes to the node on this computer, which makes the keys and keeps them. It shows the time left once it
                 starts. 24 words cannot be used on a node yet.
               </p>
-            ) : restoring && restoreChoice('name, passphrase and level')}
+            ) : restoreChoice('name, passphrase and level')}
           </CreateWallet>
         )}
 

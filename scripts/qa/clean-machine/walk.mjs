@@ -65,6 +65,7 @@ const friendAsks = async sum => {
     // A hub answers on its own port, the relay on the address of the site.
     friendPage.on('websocket', line => line.on('framereceived', () => { if (!line.url().endsWith('/relay')) hubSpokeAt = Date.now(); }));
     await friendPage.goto('https://xln.finance/ui/');
+    await friendPage.getByTestId('gate-advanced').locator('summary').click();
     await friendPage.getByTestId('gate-learn').click();
     const form = friendPage.getByTestId('wallet-setup');
     await form.getByTestId('setup-name').fill('Friend');

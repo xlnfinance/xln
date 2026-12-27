@@ -21,6 +21,7 @@ export async function localTestRecipient() {
     }
     const wallet = await context.newPage();
     await wallet.goto(href.href);
+    await wallet.getByTestId('gate-advanced').locator('summary').click();
     await wallet.getByTestId('gate-learn').click();
     const site = wallet.getByTestId('xln-login-origin');
     await site.waitFor({ timeout: 90_000 });

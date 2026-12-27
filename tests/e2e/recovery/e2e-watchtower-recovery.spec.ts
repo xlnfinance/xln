@@ -30,7 +30,7 @@ import { deriveSignerAddressFromMnemonic, gotoApp } from '../../utils/e2e-demo-u
 import { prepareUiPayment } from '../../utils/runtime/e2e-pay-ui';
 import { getPersistedReceiptCursor, waitForPersistedFrameEventMatch } from '../../utils/e2e-runtime-receipts';
 import { closeRuntimeContext, closeRuntimePage } from '../../utils/runtime/e2e-runtime-shutdown.mts';
-import { completeWalletSetup } from '../../../ui/tests/wallet-ui';
+import { completeWalletSetup, pressRestore } from '../../../ui/tests/wallet-ui';
 
 type CurrentWalletWindow = Window & {
   __xln?: {
@@ -187,6 +187,10 @@ async function createRuntimeViaUi(
   options: { towerUrl?: string; restore?: boolean; requireOnline?: boolean } = {},
 ): Promise<{ entityId: string; signerId: string; runtimeId: string }> {
   await expect(page.locator('[data-testid="gate-stack"][data-state="online"]')).toBeVisible();
+  if (options.restore) {
+    await pressRestore(page);
+    await page.getByTestId('gate-by-passphrase').click();
+  }
   await page.getByLabel('Name', { exact: true }).fill(label);
   await page.getByLabel('Passphrase', { exact: true }).fill(passphrase);
   await page.getByTestId('create-advanced').locator('summary').click();

@@ -51,12 +51,16 @@ test('the ramp puts every level on its own step, and an exact number between the
 });
 
 test('an open form is a step of the history, so a reload comes back to it', async () => {
-  expect(await gateAt(null)).toContain('Restore a wallet</button>');
+  expect(await gateAt(null)).toContain('data-testid="gate-advanced"');
   expect(await gateAt({ gate: 'import' })).toContain('<textarea');
-  expect(await gateAt({ gate: 'create' })).toContain('data-testid="create-wallet"');
+  // The create form lives directly on landing now, so reloading { gate: 'create' } returns to landing without orphaned new-phrase state.
+  const reloadedCreate = await gateAt({ gate: 'create' });
+  expect(reloadedCreate).toContain('data-testid="gate-advanced"');
+  expect(reloadedCreate).toContain('data-testid="create-wallet"');
   // The questions of a setup belong to work that the reload has ended.
-  for (const state of [{ gate: 'setup' }, { gate: 'elsewhere' }, 'text']) expect(await gateAt(state)).toContain('Restore a wallet</button>');
+  for (const state of [{ gate: 'setup' }, { gate: 'elsewhere' }, 'text']) expect(await gateAt(state)).toContain('data-testid="gate-advanced"');
   // A wallet that opened from this form is what the reload goes on with.
-  expect(await gateAt({ gate: 'create' }, 'saved')).toContain('Restore a wallet</button>');
-  expect(await gateAt({ gate: 'create' })).toContain('data-testid="create-wallet"');
+  const savedImport = await gateAt({ gate: 'import' }, 'saved');
+  expect(savedImport).not.toContain('<textarea');
+  expect(savedImport).toContain('data-testid="gate-advanced"');
 });
