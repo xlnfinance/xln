@@ -48,7 +48,7 @@ const reviews: readonly Review[] = [
   ['command/frontier.ts', 'fatal', 'api/runtime-adapter/radapter-command-frontier', '2/8fdea8fa32357b9e',
     site => site.owner === 'applyRuntimeAdapterCommandMarker'],
   ['{config/*,composition,replica/bootstrap,replica/environment,mempool/work}.ts',
-    'fatal', 'runtime/lifecycle/runtime-lifecycle', '15/fbda9187dd3b6566'],
+    'fatal', 'runtime/lifecycle/runtime-lifecycle', '16/f90d2416a60617c3'],
   // Invalid local configuration must fail before the writer starts.
   ['loop/loop-lifecycle.ts', 'fatal', 'runtime/runtime-offer-batching', '1/f9bac554553a3983',
     site => site.owner === 'startRuntimeLoopWithDeps' && site.expression.includes('RUNTIME_OFFER_BATCH_MS_INVALID')],
@@ -113,7 +113,7 @@ const reviews: readonly Review[] = [
   ['replica/lifecycle.ts', 'defer/fatal', 'runtime/lifecycle/runtime-lifecycle', '1/ecb82f87ca5bc095',
     site => site.owner === 'assertRuntimeCommandReady'],
   ['{envelope/gossip-store,envelope/gossip/profile,envelope/p2p-lifecycle}.ts', 'fatal',
-    'runtime/observability/runtime-infra-gossip-store', '9/f6ebdc71ee34fd06'],
+    'runtime/observability/runtime-infra-gossip-store', '10/cd3c989669e80cea'],
   ['clause-lab/*.ts', 'drop', 'finance/clause-lab-compiler', '16/41eef16becc1628f',
     site => !site.expression.includes('CLAUSE_COMPILER_VERSION_MISMATCH')],
   ['{admit/entity-input-envelope-auth,admit/entity-input-replica,admit/entity-input-staging}.ts',

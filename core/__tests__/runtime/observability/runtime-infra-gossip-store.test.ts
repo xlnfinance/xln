@@ -9,6 +9,7 @@ import {
   tryOpenRuntimeInfraDb,
 } from '../../../runtime/loop/loop-envelope.ts';
 import { serializeTaggedJson } from '../../../protocol/serialization';
+import { encodeBinaryPayload } from '../../../protocol/serialization/binary-codec';
 import { clearGossip, closeInfraDb, createEmptyEnv, saveEnvToDB } from '../../../runtime';
 import { resolveDbPath, resolveStorageWriterLockPath } from '../../../node/storage/runtime-dbs';
 import type { RuntimeReplica } from '../../../runtime/types';
@@ -161,7 +162,7 @@ test('infra gossip restore discovers every durable profile when the retired inde
   // profile records had already committed in independent LevelDB batches.
   db.store.set(
     `gossip:profile:${firstEntityId}`,
-    Buffer.from(serializeTaggedJson(buildCryptographicProfileFixture({
+    Buffer.from(encodeBinaryPayload(buildCryptographicProfileFixture({
       entityId: firstEntityId,
       signingSeed: firstSeed,
       name: 'First',
@@ -169,7 +170,7 @@ test('infra gossip restore discovers every durable profile when the retired inde
   );
   db.store.set(
     `gossip:profile:${secondEntityId}`,
-    Buffer.from(serializeTaggedJson(buildCryptographicProfileFixture({
+    Buffer.from(encodeBinaryPayload(buildCryptographicProfileFixture({
       entityId: secondEntityId,
       signingSeed: secondSeed,
       name: 'Second',
@@ -185,6 +186,30 @@ test('infra gossip restore discovers every durable profile when the retired inde
   expect(restored.gossip.getProfiles().map(({ entityId }) => entityId).sort()).toEqual(
     [firstEntityId, secondEntityId].sort(),
   );
+});
+
+test('infra gossip restore prunes non-msgpack JSON rows without crashing Runtime', async () => {
+  const seed = 'infra-gossip-non-msgpack-json';
+  const entityId = deriveSingleSignerFixtureEntityId(seed);
+  const key = `gossip:profile:${entityId}`;
+  const db = new FakeInfraDb();
+  db.store.set(
+    key,
+    Buffer.from(serializeTaggedJson(buildCryptographicProfileFixture({
+      entityId,
+      signingSeed: seed,
+      name: 'JsonRow',
+    }))),
+  );
+
+  const restored = createEmptyEnv('infra-gossip-non-msgpack-probe');
+  await loadGossipProfilesFromInfraDb(restored, {
+    tryOpenInfraDb: async () => true,
+    getInfraDb: () => db as never,
+  });
+
+  expect(restored.gossip.getProfiles()).toEqual([]);
+  expect(db.store.has(key)).toBe(false);
 });
 
 test('relocation clear drains pending profile writes before deleting durable gossip', async () => {

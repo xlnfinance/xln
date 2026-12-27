@@ -20,7 +20,7 @@ import { requireRecoveryCheckpointFrame } from './checkpoint-frame';
 /** It rises when a reset ends every state that a saved copy could go on from. */
 export const RECOVERY_BUNDLE_VERSION = 3 as const;
 const MAX_RECOVERY_JOURNAL_FRAMES = 10_000;
-const RECOVERY_BUNDLE_SIGNATURE_DOMAIN = 'xln:runtime-recovery-bundle:v3';
+const RECOVERY_BUNDLE_SIGNATURE_DOMAIN = 'xln:runtime-recovery-bundle:v1';
 
 type UnsignedRuntimeRecoveryBundleV1 = Omit<RuntimeRecoveryBundleV1, 'signature'>;
 
