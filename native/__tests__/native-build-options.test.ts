@@ -172,6 +172,7 @@ describe('native build pipeline options', () => {
 			// Without --inline, exact source files including .map are required.
 			writeFileSync(join(dst, 'assets', 'main.js'), srcJs);
 			writeFileSync(join(dst, 'assets', 'app.css'), srcCss);
+			writeFileSync(join(dst, 'assets', 'app.css.map'), mapBody);
 			expect(() => assertSyncedMobileWallet(src, dst, 'https://xln.finance', false)).toThrow('MOBILE_WALLET_SYNC_MISSING:assets/main.js.map');
 		} finally {
 			rmSync(src, { recursive: true, force: true });
