@@ -593,9 +593,11 @@ const runStorageSnapshotLifecycle = async (
     batch.put(KEY_HEAD, encodeBuffer(rotatedHead));
     await writeBatch(batch, { sync: true });
     await options.onPersistenceBoundary?.('after-epoch-wal-head-reset');
-    const currentBatch = db.batch();
-    currentBatch.put(KEY_HEAD, encodeBuffer(rotatedHead));
-    await writeBatch(currentBatch);
+    if (!epochDbRotated) {
+      const currentBatch = db.batch();
+      currentBatch.put(KEY_HEAD, encodeBuffer(rotatedHead));
+      await writeBatch(currentBatch);
+    }
     options.onPersistenceProgress?.('snapshot-epoch-rotation-done');
   }
 
