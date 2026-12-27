@@ -67,6 +67,7 @@ export type MerkleChildSummary = Readonly<{
 
 export type MerkleExplorerNodeResponse = Readonly<{
   height: number;
+  liveHeight: number;
   source: 'live' | 'snapshot';
   availableSnapshots: readonly number[];
   nodeId: string;
@@ -237,12 +238,13 @@ const formatTagName = (tag: number | null): string | null =>
   tag === null ? null : MERKLE_TAG_NAMES.get(tag) ?? `UNKNOWN_0x${tag.toString(16)}`;
 
 export const makeBaseResponse = (
-  ctx: Readonly<{ height: number; source: 'live' | 'snapshot'; availableSnapshots: readonly number[] }>,
-  fields: Omit<MerkleExplorerNodeResponse, 'height' | 'source' | 'availableSnapshots' | 'within10KbBudget' | 'tagName'> & {
+  ctx: Readonly<{ height: number; liveHeight: number; source: 'live' | 'snapshot'; availableSnapshots: readonly number[] }>,
+  fields: Omit<MerkleExplorerNodeResponse, 'height' | 'liveHeight' | 'source' | 'availableSnapshots' | 'within10KbBudget' | 'tagName'> & {
     within10KbBudget?: boolean;
   },
 ): MerkleExplorerNodeResponse => ({
   height: ctx.height,
+  liveHeight: ctx.liveHeight,
   source: ctx.source,
   availableSnapshots: ctx.availableSnapshots,
   ...fields,
@@ -261,38 +263,42 @@ export const walkRadixAncestors = async (options: Readonly<{
   baseBreadcrumbs: readonly MerkleBreadcrumb[];
   treeNodeId: string;
   targetPath: readonly number[];
+  targetKind?: 'branch' | 'leaf';
   readBranchChildren: (path: readonly number[]) => Promise<readonly RadixBranchChildRef[] | null>;
-}>): Promise<MerkleBreadcrumb[]> => {
+}>): Promise<{ breadcrumbs: MerkleBreadcrumb[]; edgeHash: string | null }> => {
   const crumbs = [...options.baseBreadcrumbs];
-  if (options.targetPath.length === 0) return crumbs;
+  const targetKind = options.targetKind ?? 'branch';
+  if (options.targetPath.length === 0) return { breadcrumbs: crumbs, edgeHash: null };
   let currentPath: number[] = [];
   for (let hop = 0; hop < 64; hop += 1) {
     const children = await options.readBranchChildren(currentPath);
     if (!children) break;
+    if (targetKind === 'leaf') {
+      const leafMatch = children.find(child =>
+        child.kind === 'leaf' &&
+        child.path.length === options.targetPath.length &&
+        child.path.every((nibble, idx) => options.targetPath[idx] === nibble),
+      );
+      if (leafMatch) return { breadcrumbs: crumbs, edgeHash: leafMatch.edgeHash };
+    }
     const match = children.find(child =>
       child.kind === 'branch' &&
       child.path.length <= options.targetPath.length &&
       child.path.every((nibble, idx) => options.targetPath[idx] === nibble),
     );
     if (!match) break;
-    if (match.path.length === options.targetPath.length) {
-      crumbs.push({
-        nodeId: `${options.treeNodeId}:b:${packPathHex(match.path)}`,
-        label: `0x${match.slot.toString(16)} branch`,
-        kind: 'radix-branch',
-        hash: match.edgeHash,
-      });
-      break;
-    }
     crumbs.push({
       nodeId: `${options.treeNodeId}:b:${packPathHex(match.path)}`,
       label: `0x${match.slot.toString(16)} branch`,
       kind: 'radix-branch',
       hash: match.edgeHash,
     });
+    if (targetKind === 'branch' && match.path.length === options.targetPath.length) {
+      return { breadcrumbs: crumbs, edgeHash: match.edgeHash };
+    }
     currentPath = [...match.path];
   }
-  return crumbs;
+  return { breadcrumbs: crumbs, edgeHash: null };
 };
 
 export const radixChildrenToSummaries = (

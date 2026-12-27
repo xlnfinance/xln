@@ -1,7 +1,9 @@
 import { decodeBinaryPayload } from '@xln/core/protocol/serialization/binary-codec';
 import { safeStringify } from '@xln/core/protocol/serialization';
 import { STORAGE_ACCOUNT_FIELD_BY_TAG } from '@xln/core/node/storage/schema/account-field-tags';
+import { ACCOUNT_TREE_NAMESPACE_TAG } from '@xln/core/node/storage/schema/account-graph-codec';
 import { STORAGE_ENTITY_FIELD_BY_TAG } from '@xln/core/node/storage/schema/entity/field-tags';
+import { ENTITY_COLLECTION_NAMESPACE_TAG } from '@xln/core/node/storage/schema/entity/graph-codec';
 
 export type DecodedBlob = {
   label: string;
@@ -13,30 +15,25 @@ export type DecodedBlob = {
 
 const decoder = new TextDecoder();
 
-const ENTITY_TREE_NAMES: ReadonlyMap<number, string> = new Map([
-  [1, 'paybookEntries'],
-  [3, 'crossJurisdictionSwaps'],
-  [4, 'crossJurisdictionAuthorizations'],
-  [7, 'crontabHooks'],
-  [8, 'deferredAccountProposals'],
-  [9, 'settlementContinuations'],
+const ENTITY_CONTEXT_KIND_NAMES: ReadonlyMap<number, string> = new Map([
+  [0, 'manifest'],
+  [1, 'gossipProfile'],
+  [2, 'htlcEntry'],
+  [3, 'htlcOriginated'],
+  [4, 'peerAssertions'],
+  [5, 'gossipProfileDigests'],
+  [6, 'htlcEntryDigests'],
+  [7, 'htlcOriginatedDigests'],
+  [8, 'peerAssertionDigests'],
 ]);
 
-const ACCOUNT_TREE_NAMES: ReadonlyMap<number, string> = new Map([
-  [1, 'deltas'],
-  [2, 'locks'],
-  [3, 'pulls'],
-  [4, 'swapOffers'],
-  [5, 'subcontracts'],
-  [6, 'lendingIntents'],
-  [7, 'requestedRebalance'],
-  [8, 'requestedRebalanceFeeState'],
-  [9, 'rebalanceFeePolicies'],
-  [10, 'pendingWithdrawals'],
-  [11, 'rebalanceShadowPolicy'],
-  [12, 'rebalanceShadowSubmitted'],
-  [13, 'pendingJClaims'],
-]);
+const ENTITY_TREE_NAMES: ReadonlyMap<number, string> = new Map(
+  Object.entries(ENTITY_COLLECTION_NAMESPACE_TAG).map(([name, tag]) => [tag, name]),
+);
+
+const ACCOUNT_TREE_NAMES: ReadonlyMap<number, string> = new Map(
+  Object.entries(ACCOUNT_TREE_NAMESPACE_TAG).map(([name, tag]) => [tag, name]),
+);
 
 export const formatBytes = (byteLength: number): string => {
   if (!Number.isFinite(byteLength) || byteLength < 0) return '-';
@@ -120,6 +117,11 @@ export const decodeStorageKeyLabel = (bytes: Uint8Array): string | null => {
   const tag = bytes[0];
   if (tag === undefined) return null;
   const height = readU64(bytes, 1);
+  if (tag === 0x00 && bytes.byteLength === 1) return 'activity-view/head';
+  if (tag === 0x01 && height !== null && bytes.byteLength === 9) return `activity-view/frame-marker/${height}`;
+  if (tag === 0x02 && height !== null && bytes.byteLength === 13) {
+    return `activity-view/frame-event/${height}#${readU32(bytes, 9) ?? '?'}`;
+  }
   if (tag === 0x20 && bytes.byteLength === 1) return 'head';
   if (tag === 0x10 && height !== null && bytes.byteLength === 9) return `frame/${height}`;
   if (tag === 0x11 && bytes.byteLength > 7) {
@@ -135,7 +137,14 @@ export const decodeStorageKeyLabel = (bytes: Uint8Array): string | null => {
   if (tag === 0x13 && height !== null && bytes.byteLength === 9) return `runtime-output-index/${height}`;
   if (tag === 0x14 && height !== null) {
     const replica = readTextAt(bytes, 9);
-    return replica ? `entity-context/${height}/${replica.value}` : `entity-context/${height}`;
+    if (!replica) return `entity-context/${height}`;
+    if (bytes.byteLength === replica.nextOffset + 5) {
+      const kindTag = bytes[replica.nextOffset] ?? -1;
+      const kindName = ENTITY_CONTEXT_KIND_NAMES.get(kindTag) ?? `kind-${kindTag}`;
+      const index = readU32(bytes, replica.nextOffset + 1) ?? '?';
+      return `entity-context/${height}/${replica.value}/${kindName}#${index}`;
+    }
+    return `entity-context/${height}/${replica.value}`;
   }
   if (tag === 0x1a && height !== null && bytes.byteLength === 13) {
     return `runtime-output-body/${height}#${readU32(bytes, 9) ?? '?'}`;

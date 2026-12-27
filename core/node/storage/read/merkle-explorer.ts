@@ -1,12 +1,12 @@
 /** O(1) point-read explorer over live and snapshot Schema v12 Merkle storage trees. */
 import { computeIntegrityDigest } from '../../../support/bytes/integrity-checksum';
+import { safeStringify } from '../../../protocol/serialization';
 import { decodeBuffer } from '../codec/codec';
 import {
   MAX_PHYSICAL_STORAGE_VALUE_BYTES,
   readBoundedDecodedValueWithMeta,
 } from '../codec/bounded-value';
-import { readRawOrNull } from '../database/level';
-import { listSnapshotHeights } from '../database/lifecycle';
+import { iterateKeys, readRawOrNull } from '../database/level';
 import {
   createSnapshotAccountGraphView,
   createSnapshotBookGraphView,
@@ -30,6 +30,8 @@ import {
   KEY_LIVE_REPLICA_META,
   KEY_RUNTIME_MACHINE_BRANCH,
   KEY_RUNTIME_MACHINE_LEAF,
+  KEY_SNAPSHOT_GRAPH,
+  KEY_SNAPSHOT_MANIFEST,
   keyCertifiedBoardNodePrefix,
   keyCertifiedBoardPathNode,
   keyFrame,
@@ -59,6 +61,7 @@ import {
   keySnapshotBookPrefix,
   keySnapshotEntityPrefix,
   keySnapshotGraph,
+  keySnapshotManifest,
   keySnapshotReplicaMeta,
   keySnapshotReplicaMetaPrefix,
   parseBinaryPatriciaStoragePath,
@@ -67,6 +70,7 @@ import {
   parseLiveBookKey,
   parseSnapshotAccountKey,
   parseSnapshotEntityKey,
+  parseSnapshotManifestHeight,
 } from '../keys';
 import { decodeAccountGraphManifest } from '../schema/account-layout';
 import { ACCOUNT_TREE_NAMESPACE_TAG } from '../schema/account-graph-codec';
@@ -89,6 +93,7 @@ import {
 } from '../schema/authoritative-schema';
 import type { RuntimeDbLike, StorageHead } from '../types';
 import { readStorageHead } from './read';
+import { isSecretKey, REDACTED_SECRET_SEED, redactMerkleValue } from './merkle-explorer/redact';
 import {
   makeBaseResponse,
   MerkleExplorerError,
@@ -119,6 +124,7 @@ export {
 type ExplorerCtx = Readonly<{
   db: RuntimeDbLike;
   height: number;
+  liveHeight: number;
   source: 'live' | 'snapshot';
   availableSnapshots: readonly number[];
   head: StorageHead;
@@ -127,25 +133,118 @@ type ExplorerCtx = Readonly<{
   includeSecrets: boolean;
 }>;
 
-const SECRET_SEGMENT_PATTERN = /seed|privatekey|mnemonic|secret/i;
+const MAX_RECENT_SNAPSHOTS = 50;
+const MAX_DECODED_PREVIEW_BYTES = 256 * 1024;
+
+const boundDecodedPayload = (value: unknown, logicalBytes: number, chunkCount: number): unknown => {
+  if (logicalBytes <= MAX_DECODED_PREVIEW_BYTES) return value;
+  const serialized = safeStringify(value);
+  return {
+    truncated: true,
+    logicalBytes,
+    chunkCount,
+    preview: serialized.slice(0, 8_192),
+  };
+};
+
+const assertMaxParts = (parts: readonly string[], max: number, label: string): void => {
+  if (parts.length > max) {
+    throw new MerkleExplorerError('E_BAD_QUERY', `unexpected trailing segment in ${label}`);
+  }
+};
+
+const parseStrictTag = (raw: string | undefined, label: string): number => {
+  if (!raw || !/^[1-9][0-9]*$/.test(raw)) {
+    throw new MerkleExplorerError('E_BAD_QUERY', `invalid ${label} field tag: ${String(raw ?? '')}`);
+  }
+  const parsed = Number(raw);
+  if (!Number.isSafeInteger(parsed)) {
+    throw new MerkleExplorerError('E_BAD_QUERY', `invalid ${label} field tag: ${raw}`);
+  }
+  return parsed;
+};
+
+const makeEmptyRadixRootResponse = (
+  ctx: ExplorerCtx,
+  params: Readonly<{
+    nodeId: string;
+    label: string;
+    breadcrumbs: readonly MerkleBreadcrumb[];
+    hash: string | null;
+    tag: number;
+    physicalKey: Buffer;
+  }>,
+): MerkleExplorerNodeResponse => makeBaseResponse(ctx, {
+  nodeId: params.nodeId,
+  kind: 'radix-branch',
+  label: params.label,
+  breadcrumbs: params.breadcrumbs,
+  hash: params.hash,
+  tag: params.tag,
+  physicalKeyHex: `0x${params.physicalKey.toString('hex')}`,
+  physicalBytes: 0,
+  logicalBytes: 0,
+  chunkCount: 0,
+  path: [],
+  leafCount: 0,
+  children: [],
+  nextCursor: null,
+  rawHex: null,
+  decoded: { childrenCount: 0, children: [] },
+});
 
 const ROOT_CRUMB: MerkleBreadcrumb = { nodeId: 'root', label: 'Root', kind: 'runtime-root', hash: null };
+
+const physicalKeyFor = (ctx: ExplorerCtx, liveKey: Buffer): Buffer =>
+  ctx.source === 'live' ? liveKey : keySnapshotGraph(ctx.height, liveKey);
+
+const physicalTagFor = (ctx: ExplorerCtx, liveTag: number): number =>
+  ctx.source === 'live' ? liveTag : KEY_SNAPSHOT_GRAPH;
+
+const liveHeadSkewMeta = (ctx: ExplorerCtx): Record<string, unknown> =>
+  ctx.source === 'live' && ctx.head.latestHeight !== ctx.height
+    ? {
+      materializedHeight: ctx.height,
+      headHeight: ctx.head.latestHeight,
+      replicaMetaHeightNote: 'live replica-meta (0x26) and certified board (0x2a) rows are written every frame and may be newer than latestMaterializedHeight',
+    }
+    : {};
+
+const readRecentSnapshotHeights = async (
+  db: RuntimeDbLike,
+  maxPublishedHeight: number,
+  maxCount = MAX_RECENT_SNAPSHOTS,
+): Promise<number[]> => {
+  if (maxPublishedHeight <= 0) return [];
+  const heights: number[] = [];
+  for await (const key of iterateKeys(db, {
+    prefix: Buffer.from([KEY_SNAPSHOT_MANIFEST]),
+    reverse: true,
+  })) {
+    const height = parseSnapshotManifestHeight(key);
+    if (height > maxPublishedHeight) continue;
+    heights.push(height);
+    if (heights.length >= maxCount) break;
+  }
+  return heights.reverse();
+};
 
 const isSecretPath = (path: readonly unknown[]): boolean =>
   path.some(segment => {
     if (!segment || typeof segment !== 'object') return false;
     const rec = segment as Record<string, unknown>;
     const name = typeof rec['name'] === 'string' ? rec['name'] : typeof rec['key'] === 'string' ? rec['key'] : '';
-    return name.length > 0 && SECRET_SEGMENT_PATTERN.test(name);
+    return name.length > 0 && isSecretKey(name);
   });
 
 const readFieldRowStats = async (
   viewDb: RuntimeDbLike,
+  label: string,
   fieldKey: (tag: number) => Buffer,
   chunkKey: (tag: number, index: number) => Buffer,
-  tag: number,
-  chunkCount: number,
+  descriptor: Readonly<{ tag: number; byteLength: number; valueHash: string; chunkCount: number }>,
 ): Promise<{ rawBytes: Buffer; maxPhysicalBytes: number; logicalBytes: number }> => {
+  const { tag, byteLength, valueHash, chunkCount } = descriptor;
   const keys = chunkCount === 0
     ? [fieldKey(tag)]
     : Array.from({ length: chunkCount }, (_, index) => chunkKey(tag, index));
@@ -153,11 +252,17 @@ const readFieldRowStats = async (
   const buffers: Buffer[] = [];
   for (let index = 0; index < parts.length; index += 1) {
     const part = parts[index];
-    if (!part) throw new MerkleExplorerError('E_NOT_FOUND', `field row missing: tag=${tag} index=${index}`);
+    if (!part) throw new Error(`STORAGE_${label}_FIELD_ROW_MISSING:${tag}:${index}`);
     buffers.push(part);
   }
   const maxPhysicalBytes = buffers.reduce((max, buf) => Math.max(max, buf.byteLength), 0);
   const rawBytes = Buffer.concat(buffers);
+  if (rawBytes.byteLength !== byteLength) {
+    throw new Error(`STORAGE_${label}_FIELD_BYTES_MISMATCH:${tag}:${byteLength}:${rawBytes.byteLength}`);
+  }
+  if (computeIntegrityDigest(rawBytes) !== valueHash) {
+    throw new Error(`STORAGE_${label}_FIELD_HASH_MISMATCH:${tag}`);
+  }
   return { rawBytes, maxPhysicalBytes, logicalBytes: rawBytes.byteLength };
 };
 
@@ -180,7 +285,14 @@ const readRootNode = async (ctx: ExplorerCtx): Promise<MerkleExplorerNodeRespons
       hash: frame?.frameHash ?? null,
       byteLength: frameMeta?.encoded.byteLength ?? null,
     },
-    { nodeId: 'replica-meta', label: 'Replica metadata (0x26/0x34)', kind: 'section', hash: frame?.replicaMetaDigest ?? null },
+    {
+      nodeId: 'replica-meta',
+      label: ctx.source === 'live' && ctx.head.latestHeight !== ctx.height
+        ? `Replica metadata (0x26 @ R${ctx.head.latestHeight})`
+        : 'Replica metadata (0x26/0x34)',
+      kind: 'section',
+      hash: frame?.replicaMetaDigest ?? null,
+    },
   ];
   return makeBaseResponse(ctx, {
     nodeId: 'root',
@@ -198,11 +310,16 @@ const readRootNode = async (ctx: ExplorerCtx): Promise<MerkleExplorerNodeRespons
     children,
     nextCursor: null,
     rawHex: null,
-    decoded: { head: ctx.head, frameSummary: frame ? { height: frame.height, timestamp: frame.timestamp, frameHash: frame.frameHash, postStateHash: frame.postStateHash, canonicalStateHash: frame.canonicalStateHash, runtimeMachineRoot: frame.runtimeMachineRoot } : null },
+    decoded: {
+      head: ctx.head,
+      ...liveHeadSkewMeta(ctx),
+      frameSummary: frame ? { height: frame.height, timestamp: frame.timestamp, frameHash: frame.frameHash, postStateHash: frame.postStateHash, canonicalStateHash: frame.canonicalStateHash, runtimeMachineRoot: frame.runtimeMachineRoot } : null,
+    },
   });
 };
 
 const readMachineNode = async (ctx: ExplorerCtx, parts: readonly string[]): Promise<MerkleExplorerNodeResponse> => {
+  assertMaxParts(parts, 3, 'machine nodeId');
   const viewDb = ctx.source === 'live' ? ctx.db : createSnapshotRuntimeMachineGraphView(ctx.db, ctx.height);
   const mode = parts[1] ?? 'b';
   const hex = parts[2] ?? '';
@@ -210,9 +327,27 @@ const readMachineNode = async (ctx: ExplorerCtx, parts: readonly string[]): Prom
     const path = unpackPathHex(hex, 'machine branch path');
     const key = keyRuntimeMachineBranch(path);
     const meta = await readBoundedDecodedValueWithMeta(viewDb, key);
-    if (!meta) throw new MerkleExplorerError('E_NOT_FOUND', `machine branch not found at path ${hex || 'root'}`);
+    const physKey = physicalKeyFor(ctx, key);
+    if (!meta) {
+      if (path.length === 0) {
+        const frameMeta = await readBoundedDecodedValueWithMeta(ctx.db, keyFrame(ctx.height));
+        const frame = frameMeta ? validateStorageFrameRecordValue(frameMeta.decoded) : null;
+        if ((frame?.runtimeMachineRoot?.leafCount ?? 0) === 0) {
+          const rootHash = frame?.runtimeMachineRoot?.rootHash ?? null;
+          return makeEmptyRadixRootResponse(ctx, {
+            nodeId: 'machine',
+            label: 'Runtime machine root (empty)',
+            breadcrumbs: [ROOT_CRUMB, { nodeId: 'machine', label: 'Machine', kind: 'radix-branch', hash: rootHash }],
+            hash: rootHash,
+            tag: physicalTagFor(ctx, KEY_RUNTIME_MACHINE_BRANCH),
+            physicalKey: physKey,
+          });
+        }
+      }
+      throw new MerkleExplorerError('E_NOT_FOUND', `machine branch not found at path ${hex || 'root'}`);
+    }
     const branch = decodeStorageValueGraphBranch(meta.decoded, path);
-    const breadcrumbs = await walkRadixAncestors({
+    const { breadcrumbs } = await walkRadixAncestors({
       baseBreadcrumbs: [ROOT_CRUMB, { nodeId: 'machine', label: 'Machine', kind: 'radix-branch', hash: null }],
       treeNodeId: 'machine',
       targetPath: path,
@@ -221,15 +356,19 @@ const readMachineNode = async (ctx: ExplorerCtx, parts: readonly string[]): Prom
         return row ? decodeStorageValueGraphBranch(row.decoded, p).children : null;
       },
     });
-    const lastCrumb = breadcrumbs[breadcrumbs.length - 1];
+    let rootHash: string | null = breadcrumbs[breadcrumbs.length - 1]?.hash ?? null;
+    if (path.length === 0) {
+      const frameMeta = await readBoundedDecodedValueWithMeta(ctx.db, keyFrame(ctx.height));
+      rootHash = frameMeta ? validateStorageFrameRecordValue(frameMeta.decoded).runtimeMachineRoot?.rootHash ?? null : null;
+    }
     return makeBaseResponse(ctx, {
       nodeId: path.length === 0 ? 'machine' : `machine:b:${hex}`,
       kind: 'radix-branch',
       label: path.length === 0 ? 'Runtime machine root branch' : `Machine branch (${path.length} nibbles)`,
-      breadcrumbs: path.length === 0 ? [ROOT_CRUMB, { nodeId: 'machine', label: 'Machine', kind: 'radix-branch', hash: null }] : breadcrumbs,
-      hash: lastCrumb?.hash ?? null,
-      tag: KEY_RUNTIME_MACHINE_BRANCH,
-      physicalKeyHex: `0x${key.toString('hex')}`,
+      breadcrumbs: path.length === 0 ? [ROOT_CRUMB, { nodeId: 'machine', label: 'Machine', kind: 'radix-branch', hash: rootHash }] : breadcrumbs,
+      hash: rootHash,
+      tag: physicalTagFor(ctx, KEY_RUNTIME_MACHINE_BRANCH),
+      physicalKeyHex: `0x${physKey.toString('hex')}`,
       physicalBytes: meta.maxPhysicalBytes,
       logicalBytes: meta.encoded.byteLength,
       chunkCount: meta.chunkCount,
@@ -247,27 +386,32 @@ const readMachineNode = async (ctx: ExplorerCtx, parts: readonly string[]): Prom
     const meta = await readBoundedDecodedValueWithMeta(viewDb, key);
     if (!meta) throw new MerkleExplorerError('E_NOT_FOUND', `machine leaf not found: ${shortHex(hex)}`);
     const [graphPath, value] = decodeStorageValueGraphLeaf(keyBytes, meta.decoded);
-    const redacted = !ctx.includeSecrets && isSecretPath(graphPath);
+    const pathRedacted = !ctx.includeSecrets && isSecretPath(graphPath);
+    const redactedValue = pathRedacted
+      ? { value: REDACTED_SECRET_SEED, redacted: true }
+      : redactMerkleValue(value, ctx.includeSecrets);
     const path = radixMerklePathSlots(keyBytes, 16);
-    const breadcrumbs = await walkRadixAncestors({
+    const { breadcrumbs, edgeHash } = await walkRadixAncestors({
       baseBreadcrumbs: [ROOT_CRUMB, { nodeId: 'machine', label: 'Machine', kind: 'radix-branch', hash: null }],
       treeNodeId: 'machine',
       targetPath: path,
+      targetKind: 'leaf',
       readBranchChildren: async p => {
         const row = await readBoundedDecodedValueWithMeta(viewDb, keyRuntimeMachineBranch(p));
         return row ? decodeStorageValueGraphBranch(row.decoded, p).children : null;
       },
     });
-    const valueHash = computeIntegrityDigest(meta.encoded);
-    breadcrumbs.push({ nodeId: `machine:l:${hex}`, label: 'Leaf', kind: 'radix-leaf', hash: valueHash });
+    const leafHash = edgeHash ?? computeIntegrityDigest(meta.encoded);
+    breadcrumbs.push({ nodeId: `machine:l:${hex}`, label: 'Leaf', kind: 'radix-leaf', hash: leafHash });
+    const physKey = physicalKeyFor(ctx, key);
     return makeBaseResponse(ctx, {
       nodeId: `machine:l:${hex}`,
       kind: 'radix-leaf',
       label: 'Runtime machine leaf',
       breadcrumbs,
-      hash: valueHash,
-      tag: KEY_RUNTIME_MACHINE_LEAF,
-      physicalKeyHex: `0x${key.toString('hex')}`,
+      hash: leafHash,
+      tag: physicalTagFor(ctx, KEY_RUNTIME_MACHINE_LEAF),
+      physicalKeyHex: `0x${physKey.toString('hex')}`,
       physicalBytes: meta.maxPhysicalBytes,
       logicalBytes: meta.encoded.byteLength,
       chunkCount: meta.chunkCount,
@@ -275,8 +419,8 @@ const readMachineNode = async (ctx: ExplorerCtx, parts: readonly string[]): Prom
       leafCount: 1,
       children: [],
       nextCursor: null,
-      rawHex: redacted ? null : toRawHexPreview(meta.encoded),
-      decoded: { path: graphPath, value: redacted ? '[REDACTED_SECRET_SEED]' : value },
+      rawHex: redactedValue.redacted ? null : toRawHexPreview(meta.encoded),
+      decoded: boundDecodedPayload({ path: graphPath, value: redactedValue.value }, meta.encoded.byteLength, meta.chunkCount),
     });
   }
   throw new MerkleExplorerError('E_BAD_QUERY', `invalid machine node mode: ${mode}`);
@@ -361,10 +505,19 @@ const readEntityNode = async (ctx: ExplorerCtx, parts: readonly string[]): Promi
     });
   }
   const sub = parts[2];
-  if (sub === 'accounts') return readAccountsList(ctx, entityId, baseCrumbs);
-  if (sub === 'books') return readBooksList(ctx, entityId, baseCrumbs);
+  if (sub === 'accounts') {
+    assertMaxParts(parts, 3, 'entity accounts nodeId');
+    return readAccountsList(ctx, entityId, baseCrumbs);
+  }
+  if (sub === 'books') {
+    assertMaxParts(parts, 3, 'entity books nodeId');
+    return readBooksList(ctx, entityId, baseCrumbs);
+  }
   if (sub === 'board') return readEntityBoardNode(ctx, entityId, parts.slice(3), baseCrumbs);
-  if (sub === 'field') return readEntityFieldNode(ctx, viewDb, entityId, entityRootKey, Number(parts[3]), baseCrumbs);
+  if (sub === 'field') {
+    assertMaxParts(parts, 4, 'entity field nodeId');
+    return readEntityFieldNode(ctx, viewDb, entityId, entityRootKey, parseStrictTag(parts[3], 'entity'), baseCrumbs);
+  }
   if (sub === 'tree') return readEntityTreeNode(ctx, viewDb, entityId, parts.slice(3), baseCrumbs);
   throw new MerkleExplorerError('E_BAD_QUERY', `invalid entity subnode: ${String(sub)}`);
 };
@@ -385,12 +538,17 @@ const readEntityFieldNode = async (
   if (!descriptor) throw new MerkleExplorerError('E_NOT_FOUND', `entity field not present: ${fieldName}`);
   const stats = await readFieldRowStats(
     viewDb,
+    'ENTITY',
     t => keyLiveEntityField(entityId, t),
     (t, idx) => keyLiveEntityFieldChunk(entityId, t, idx),
-    tag,
-    descriptor.chunkCount,
+    descriptor,
   );
-  const redacted = !ctx.includeSecrets && /seed|privatekey/i.test(fieldName);
+  const nameRedacted = !ctx.includeSecrets && isSecretKey(fieldName);
+  const redactedValue = nameRedacted
+    ? { value: REDACTED_SECRET_SEED, redacted: true }
+    : redactMerkleValue(decodeBuffer(stats.rawBytes), ctx.includeSecrets);
+  const liveFieldKey = keyLiveEntityField(entityId, tag);
+  const physKey = physicalKeyFor(ctx, liveFieldKey);
   const nodeId = `entity:${entityId}:field:${tag}`;
   return makeBaseResponse(ctx, {
     nodeId,
@@ -398,8 +556,8 @@ const readEntityFieldNode = async (
     label: `Entity field: ${fieldName}`,
     breadcrumbs: [...baseCrumbs, { nodeId, label: fieldName, kind: 'field', hash: descriptor.valueHash }],
     hash: descriptor.valueHash,
-    tag: KEY_LIVE_ENTITY_FIELD,
-    physicalKeyHex: `0x${keyLiveEntityField(entityId, tag).toString('hex')}`,
+    tag: physicalTagFor(ctx, KEY_LIVE_ENTITY_FIELD),
+    physicalKeyHex: `0x${physKey.toString('hex')}`,
     physicalBytes: stats.maxPhysicalBytes,
     logicalBytes: stats.logicalBytes,
     chunkCount: descriptor.chunkCount,
@@ -407,8 +565,8 @@ const readEntityFieldNode = async (
     leafCount: null,
     children: [],
     nextCursor: null,
-    rawHex: redacted ? null : toRawHexPreview(stats.rawBytes),
-    decoded: redacted ? '[REDACTED_SECRET_SEED]' : decodeBuffer(stats.rawBytes),
+    rawHex: redactedValue.redacted ? null : toRawHexPreview(stats.rawBytes),
+    decoded: boundDecodedPayload(redactedValue.value, stats.logicalBytes, descriptor.chunkCount),
   });
 };
 
@@ -419,6 +577,7 @@ const readEntityTreeNode = async (
   rest: readonly string[],
   baseCrumbs: readonly MerkleBreadcrumb[],
 ): Promise<MerkleExplorerNodeResponse> => {
+  assertMaxParts(rest, 3, 'entity tree nodeId');
   const namespace = rest[0] ?? '';
   const nsTag = (ENTITY_COLLECTION_NAMESPACE_TAG as Record<string, number>)[namespace];
   if (!nsTag) throw new MerkleExplorerError('E_BAD_QUERY', `unknown entity tree namespace: ${namespace}`);
@@ -430,9 +589,47 @@ const readEntityTreeNode = async (
     const path = unpackPathHex(hex, 'entity branch path');
     const key = keyLiveEntityBranch(entityId, nsTag, path);
     const raw = await readRawOrNull(viewDb, key);
+    const physKey = physicalKeyFor(ctx, key);
+    if (path.length === 0) {
+      const entityRaw = await readRawOrNull(viewDb, keyLiveEntity(entityId));
+      const treeMeta = entityRaw ? decodeEntityGraphManifest(entityRaw).trees.find(t => t.namespace === namespace) : undefined;
+      if (!raw) {
+        if (treeMeta && treeMeta.leafCount === 0) {
+          return makeEmptyRadixRootResponse(ctx, {
+            nodeId: treeNodeId,
+            label: `${namespace} (empty)`,
+            breadcrumbs: [...baseCrumbs, { nodeId: treeNodeId, label: namespace, kind: 'radix-branch', hash: treeMeta.rootHash }],
+            hash: treeMeta.rootHash,
+            tag: physicalTagFor(ctx, KEY_LIVE_ENTITY_BRANCH),
+            physicalKey: physKey,
+          });
+        }
+        throw new MerkleExplorerError('E_NOT_FOUND', `entity branch not found: ${namespace}`);
+      }
+      const branch = decodeRadixBranchRecord(decodeBuffer(raw), path, 'entity');
+      const rootHash = treeMeta?.rootHash ?? null;
+      return makeBaseResponse(ctx, {
+        nodeId: treeNodeId,
+        kind: 'radix-branch',
+        label: `${namespace} branch (0 nibbles)`,
+        breadcrumbs: [...baseCrumbs, { nodeId: treeNodeId, label: namespace, kind: 'radix-branch', hash: rootHash }],
+        hash: rootHash,
+        tag: physicalTagFor(ctx, KEY_LIVE_ENTITY_BRANCH),
+        physicalKeyHex: `0x${physKey.toString('hex')}`,
+        physicalBytes: raw.byteLength,
+        logicalBytes: raw.byteLength,
+        chunkCount: 0,
+        path,
+        leafCount: treeMeta?.leafCount ?? null,
+        children: radixChildrenToSummaries(treeNodeId, branch.children),
+        nextCursor: null,
+        rawHex: toRawHexPreview(raw),
+        decoded: branch,
+      });
+    }
     if (!raw) throw new MerkleExplorerError('E_NOT_FOUND', `entity branch not found: ${namespace}`);
     const branch = decodeRadixBranchRecord(decodeBuffer(raw), path, 'entity');
-    const breadcrumbs = await walkRadixAncestors({
+    const { breadcrumbs } = await walkRadixAncestors({
       baseBreadcrumbs: treeCrumbs,
       treeNodeId,
       targetPath: path,
@@ -442,13 +639,13 @@ const readEntityTreeNode = async (
       },
     });
     return makeBaseResponse(ctx, {
-      nodeId: path.length === 0 ? treeNodeId : `${treeNodeId}:b:${hex}`,
+      nodeId: `${treeNodeId}:b:${hex}`,
       kind: 'radix-branch',
       label: `${namespace} branch (${path.length} nibbles)`,
-      breadcrumbs: path.length === 0 ? treeCrumbs : breadcrumbs,
+      breadcrumbs,
       hash: breadcrumbs[breadcrumbs.length - 1]?.hash ?? null,
-      tag: KEY_LIVE_ENTITY_BRANCH,
-      physicalKeyHex: `0x${key.toString('hex')}`,
+      tag: physicalTagFor(ctx, KEY_LIVE_ENTITY_BRANCH),
+      physicalKeyHex: `0x${physKey.toString('hex')}`,
       physicalBytes: raw.byteLength,
       logicalBytes: raw.byteLength,
       chunkCount: 0,
@@ -466,25 +663,28 @@ const readEntityTreeNode = async (
     const raw = await readRawOrNull(viewDb, key);
     if (!raw) throw new MerkleExplorerError('E_NOT_FOUND', `entity leaf not found: ${namespace}`);
     const path = radixMerklePathSlots(keyBytes, 16);
-    const breadcrumbs = await walkRadixAncestors({
+    const { breadcrumbs, edgeHash } = await walkRadixAncestors({
       baseBreadcrumbs: treeCrumbs,
       treeNodeId,
       targetPath: path,
+      targetKind: 'leaf',
       readBranchChildren: async p => {
         const row = await readRawOrNull(viewDb, keyLiveEntityBranch(entityId, nsTag, p));
         return row ? decodeRadixBranchRecord(decodeBuffer(row), p, 'entity').children : null;
       },
     });
-    const hash = computeIntegrityDigest(raw);
+    const hash = edgeHash ?? computeIntegrityDigest(raw);
+    const redactedValue = redactMerkleValue(decodeBuffer(raw), ctx.includeSecrets);
     breadcrumbs.push({ nodeId: `${treeNodeId}:l:${hex}`, label: 'Leaf', kind: 'radix-leaf', hash });
+    const physKey = physicalKeyFor(ctx, key);
     return makeBaseResponse(ctx, {
       nodeId: `${treeNodeId}:l:${hex}`,
       kind: 'radix-leaf',
       label: `${namespace} leaf`,
       breadcrumbs,
       hash,
-      tag: KEY_LIVE_ENTITY_LEAF,
-      physicalKeyHex: `0x${key.toString('hex')}`,
+      tag: physicalTagFor(ctx, KEY_LIVE_ENTITY_LEAF),
+      physicalKeyHex: `0x${physKey.toString('hex')}`,
       physicalBytes: raw.byteLength,
       logicalBytes: raw.byteLength,
       chunkCount: 0,
@@ -492,8 +692,8 @@ const readEntityTreeNode = async (
       leafCount: 1,
       children: [],
       nextCursor: null,
-      rawHex: toRawHexPreview(raw),
-      decoded: decodeBuffer(raw),
+      rawHex: redactedValue.redacted ? null : toRawHexPreview(raw),
+      decoded: redactedValue.value,
     });
   }
   throw new MerkleExplorerError('E_BAD_QUERY', `invalid entity tree mode: ${mode}`);
@@ -509,7 +709,7 @@ const readEntityBoardNode = async (
   const boardCrumbs = [...baseCrumbs, { nodeId: boardNodeId, label: 'Board', kind: 'section' as const, hash: null }];
   if (rest.length === 0) {
     const livePrefix = keyCertifiedBoardNodePrefix(entityId);
-    const prefix = ctx.source === 'live' ? livePrefix : Buffer.concat([keySnapshotGraph(ctx.height, livePrefix)]);
+    const prefix = physicalKeyFor(ctx, livePrefix);
     const { keys, nextCursor } = await paginatePrefix(ctx.db, prefix, ctx.cursor, ctx.limit);
     const children: MerkleChildSummary[] = keys.map(key => {
       const liveKey = ctx.source === 'live' ? key : key.subarray(9);
@@ -531,7 +731,7 @@ const readEntityBoardNode = async (
       label: `Certified board nodes (${children.length}${nextCursor ? '+' : ''})`,
       breadcrumbs: boardCrumbs,
       hash: null,
-      tag: KEY_CERTIFIED_BOARD_NODE,
+      tag: physicalTagFor(ctx, KEY_CERTIFIED_BOARD_NODE),
       physicalKeyHex: `0x${prefix.toString('hex')}`,
       physicalBytes: 0,
       logicalBytes: 0,
@@ -541,35 +741,49 @@ const readEntityBoardNode = async (
       children,
       nextCursor,
       rawHex: null,
-      decoded: { count: children.length, hasMore: nextCursor !== null },
+      decoded: { count: children.length, hasMore: nextCursor !== null, ...liveHeadSkewMeta(ctx) },
     });
   }
   if (rest[0] === 'n') {
+    assertMaxParts(rest, 2, 'certified board nodeId');
     const pathBytes = parseHexBytes(rest[1] ?? '', 'board node path');
-    const binaryPath = parseBinaryPatriciaStoragePath(pathBytes, 'MERKLE_EXPLORER_BOARD');
+    let binaryPath: ReturnType<typeof parseBinaryPatriciaStoragePath>;
+    try {
+      binaryPath = parseBinaryPatriciaStoragePath(pathBytes, 'MERKLE_EXPLORER_BOARD');
+    } catch (cause) {
+      throw new MerkleExplorerError('E_BAD_QUERY', `invalid board node path: ${cause instanceof Error ? cause.message : String(cause)}`);
+    }
     const liveKey = keyCertifiedBoardPathNode(entityId, binaryPath);
-    const dbKey = ctx.source === 'live' ? liveKey : keySnapshotGraph(ctx.height, liveKey);
+    const dbKey = physicalKeyFor(ctx, liveKey);
     const raw = await readRawOrNull(ctx.db, dbKey);
     if (!raw) throw new MerkleExplorerError('E_NOT_FOUND', 'certified board node not found');
     const decoded = validatePersistedCertifiedBoardPathNode(decodeBuffer(raw));
-    const isBranch = binaryPath.kind === 'branch';
+    const nodeId = `${boardNodeId}:n:${rest[1] ?? ''}`;
+    const nodeKind = binaryPath.kind === 'branch' ? 'binary-branch' as const : 'binary-leaf' as const;
+    const nodeLabel = binaryPath.kind === 'branch'
+      ? `Board branch (bit ${binaryPath.bit})`
+      : `Board leaf ${shortHex(binaryPath.key)}`;
+    const crumbLabel = binaryPath.kind === 'branch' ? `bit ${binaryPath.bit}` : 'leaf';
+    const leafCount = binaryPath.kind === 'branch' ? null : 1;
     return makeBaseResponse(ctx, {
-      nodeId: `${boardNodeId}:n:${rest[1] ?? ''}`,
-      kind: isBranch ? 'binary-branch' : 'binary-leaf',
-      label: isBranch ? `Board branch (bit ${binaryPath.bit})` : `Board leaf ${shortHex(binaryPath.key)}`,
-      breadcrumbs: [...boardCrumbs, { nodeId: `${boardNodeId}:n:${rest[1] ?? ''}`, label: isBranch ? `bit ${binaryPath.bit}` : 'leaf', kind: isBranch ? 'binary-branch' : 'binary-leaf', hash: decoded.hash }],
+      nodeId,
+      kind: nodeKind,
+      label: nodeLabel,
+      breadcrumbs: [...boardCrumbs, { nodeId, label: crumbLabel, kind: nodeKind, hash: decoded.hash }],
       hash: decoded.hash,
-      tag: KEY_CERTIFIED_BOARD_NODE,
+      tag: physicalTagFor(ctx, KEY_CERTIFIED_BOARD_NODE),
       physicalKeyHex: `0x${dbKey.toString('hex')}`,
       physicalBytes: raw.byteLength,
       logicalBytes: raw.byteLength,
       chunkCount: 0,
       path: null,
-      leafCount: isBranch ? null : 1,
+      leafCount,
       children: [],
       nextCursor: null,
       rawHex: toRawHexPreview(raw),
-      decoded,
+      decoded: ctx.source === 'live' && ctx.head.latestHeight !== ctx.height
+        ? { node: decoded, ...liveHeadSkewMeta(ctx) }
+        : decoded,
     });
   }
   throw new MerkleExplorerError('E_BAD_QUERY', `invalid board node selector: ${String(rest[0])}`);
@@ -665,7 +879,10 @@ const readAccountNode = async (ctx: ExplorerCtx, parts: readonly string[]): Prom
     });
   }
   const sub = parts[3];
-  if (sub === 'field') return readAccountFieldNode(ctx, viewDb, entityId, peerId, accountRootKey, Number(parts[4]), baseCrumbs);
+  if (sub === 'field') {
+    assertMaxParts(parts, 5, 'account field nodeId');
+    return readAccountFieldNode(ctx, viewDb, entityId, peerId, accountRootKey, parseStrictTag(parts[4], 'account'), baseCrumbs);
+  }
   if (sub === 'tree') return readAccountTreeNode(ctx, viewDb, entityId, peerId, parts.slice(4), baseCrumbs);
   throw new MerkleExplorerError('E_BAD_QUERY', `invalid account subnode: ${String(sub)}`);
 };
@@ -687,12 +904,16 @@ const readAccountFieldNode = async (
   if (!descriptor) throw new MerkleExplorerError('E_NOT_FOUND', `account field not present: ${fieldName}`);
   const stats = await readFieldRowStats(
     viewDb,
+    'ACCOUNT',
     t => keyLiveAccountField(entityId, peerId, t),
     (t, idx) => keyLiveAccountFieldChunk(entityId, peerId, t, idx),
-    tag,
-    descriptor.chunkCount,
+    descriptor,
   );
-  const redacted = !ctx.includeSecrets && /watchseed|privatekey/i.test(fieldName);
+  const nameRedacted = !ctx.includeSecrets && isSecretKey(fieldName);
+  const redactedValue = nameRedacted
+    ? { value: REDACTED_SECRET_SEED, redacted: true }
+    : redactMerkleValue(decodeBuffer(stats.rawBytes), ctx.includeSecrets);
+  const physKey = physicalKeyFor(ctx, keyLiveAccountField(entityId, peerId, tag));
   const nodeId = `account:${entityId}:${peerId}:field:${tag}`;
   return makeBaseResponse(ctx, {
     nodeId,
@@ -700,8 +921,8 @@ const readAccountFieldNode = async (
     label: `Account field: ${fieldName}`,
     breadcrumbs: [...baseCrumbs, { nodeId, label: fieldName, kind: 'field', hash: descriptor.valueHash }],
     hash: descriptor.valueHash,
-    tag: KEY_LIVE_ACCOUNT_FIELD,
-    physicalKeyHex: `0x${keyLiveAccountField(entityId, peerId, tag).toString('hex')}`,
+    tag: physicalTagFor(ctx, KEY_LIVE_ACCOUNT_FIELD),
+    physicalKeyHex: `0x${physKey.toString('hex')}`,
     physicalBytes: stats.maxPhysicalBytes,
     logicalBytes: stats.logicalBytes,
     chunkCount: descriptor.chunkCount,
@@ -709,8 +930,8 @@ const readAccountFieldNode = async (
     leafCount: null,
     children: [],
     nextCursor: null,
-    rawHex: redacted ? null : toRawHexPreview(stats.rawBytes),
-    decoded: redacted ? '[REDACTED_SECRET_SEED]' : decodeBuffer(stats.rawBytes),
+    rawHex: redactedValue.redacted ? null : toRawHexPreview(stats.rawBytes),
+    decoded: boundDecodedPayload(redactedValue.value, stats.logicalBytes, descriptor.chunkCount),
   });
 };
 
@@ -722,6 +943,7 @@ const readAccountTreeNode = async (
   rest: readonly string[],
   baseCrumbs: readonly MerkleBreadcrumb[],
 ): Promise<MerkleExplorerNodeResponse> => {
+  assertMaxParts(rest, 3, 'account tree nodeId');
   const namespace = rest[0] ?? '';
   const nsTag = (ACCOUNT_TREE_NAMESPACE_TAG as Record<string, number>)[namespace];
   if (!nsTag) throw new MerkleExplorerError('E_BAD_QUERY', `unknown account tree namespace: ${namespace}`);
@@ -733,9 +955,47 @@ const readAccountTreeNode = async (
     const path = unpackPathHex(hex, 'account branch path');
     const key = keyLiveAccountBranch(entityId, peerId, nsTag, path);
     const raw = await readRawOrNull(viewDb, key);
+    const physKey = physicalKeyFor(ctx, key);
+    if (path.length === 0) {
+      const accountRaw = await readRawOrNull(viewDb, keyLiveAccount(entityId, peerId));
+      const treeMeta = accountRaw ? decodeAccountGraphManifest(accountRaw).trees.find(t => t.namespace === namespace) : undefined;
+      if (!raw) {
+        if (treeMeta && treeMeta.leafCount === 0) {
+          return makeEmptyRadixRootResponse(ctx, {
+            nodeId: treeNodeId,
+            label: `${namespace} (empty)`,
+            breadcrumbs: [...baseCrumbs, { nodeId: treeNodeId, label: namespace, kind: 'radix-branch', hash: treeMeta.rootHash }],
+            hash: treeMeta.rootHash,
+            tag: physicalTagFor(ctx, KEY_LIVE_ACCOUNT_BRANCH),
+            physicalKey: physKey,
+          });
+        }
+        throw new MerkleExplorerError('E_NOT_FOUND', `account branch not found: ${namespace}`);
+      }
+      const branch = decodeRadixBranchRecord(decodeBuffer(raw), path, 'account');
+      const rootHash = treeMeta?.rootHash ?? null;
+      return makeBaseResponse(ctx, {
+        nodeId: treeNodeId,
+        kind: 'radix-branch',
+        label: `${namespace} branch (0 nibbles)`,
+        breadcrumbs: [...baseCrumbs, { nodeId: treeNodeId, label: namespace, kind: 'radix-branch', hash: rootHash }],
+        hash: rootHash,
+        tag: physicalTagFor(ctx, KEY_LIVE_ACCOUNT_BRANCH),
+        physicalKeyHex: `0x${physKey.toString('hex')}`,
+        physicalBytes: raw.byteLength,
+        logicalBytes: raw.byteLength,
+        chunkCount: 0,
+        path,
+        leafCount: treeMeta?.leafCount ?? null,
+        children: radixChildrenToSummaries(treeNodeId, branch.children),
+        nextCursor: null,
+        rawHex: toRawHexPreview(raw),
+        decoded: branch,
+      });
+    }
     if (!raw) throw new MerkleExplorerError('E_NOT_FOUND', `account branch not found: ${namespace}`);
     const branch = decodeRadixBranchRecord(decodeBuffer(raw), path, 'account');
-    const breadcrumbs = await walkRadixAncestors({
+    const { breadcrumbs } = await walkRadixAncestors({
       baseBreadcrumbs: treeCrumbs,
       treeNodeId,
       targetPath: path,
@@ -745,13 +1005,13 @@ const readAccountTreeNode = async (
       },
     });
     return makeBaseResponse(ctx, {
-      nodeId: path.length === 0 ? treeNodeId : `${treeNodeId}:b:${hex}`,
+      nodeId: `${treeNodeId}:b:${hex}`,
       kind: 'radix-branch',
       label: `${namespace} branch (${path.length} nibbles)`,
-      breadcrumbs: path.length === 0 ? treeCrumbs : breadcrumbs,
+      breadcrumbs,
       hash: breadcrumbs[breadcrumbs.length - 1]?.hash ?? null,
-      tag: KEY_LIVE_ACCOUNT_BRANCH,
-      physicalKeyHex: `0x${key.toString('hex')}`,
+      tag: physicalTagFor(ctx, KEY_LIVE_ACCOUNT_BRANCH),
+      physicalKeyHex: `0x${physKey.toString('hex')}`,
       physicalBytes: raw.byteLength,
       logicalBytes: raw.byteLength,
       chunkCount: 0,
@@ -769,25 +1029,28 @@ const readAccountTreeNode = async (
     const raw = await readRawOrNull(viewDb, key);
     if (!raw) throw new MerkleExplorerError('E_NOT_FOUND', `account leaf not found: ${namespace}`);
     const path = radixMerklePathSlots(keyBytes, 16);
-    const breadcrumbs = await walkRadixAncestors({
+    const { breadcrumbs, edgeHash } = await walkRadixAncestors({
       baseBreadcrumbs: treeCrumbs,
       treeNodeId,
       targetPath: path,
+      targetKind: 'leaf',
       readBranchChildren: async p => {
         const row = await readRawOrNull(viewDb, keyLiveAccountBranch(entityId, peerId, nsTag, p));
         return row ? decodeRadixBranchRecord(decodeBuffer(row), p, 'account').children : null;
       },
     });
-    const hash = computeIntegrityDigest(raw);
+    const hash = edgeHash ?? computeIntegrityDigest(raw);
+    const redactedValue = redactMerkleValue(decodeBuffer(raw), ctx.includeSecrets);
     breadcrumbs.push({ nodeId: `${treeNodeId}:l:${hex}`, label: 'Leaf', kind: 'radix-leaf', hash });
+    const physKey = physicalKeyFor(ctx, key);
     return makeBaseResponse(ctx, {
       nodeId: `${treeNodeId}:l:${hex}`,
       kind: 'radix-leaf',
       label: `${namespace} leaf`,
       breadcrumbs,
       hash,
-      tag: KEY_LIVE_ACCOUNT_LEAF,
-      physicalKeyHex: `0x${key.toString('hex')}`,
+      tag: physicalTagFor(ctx, KEY_LIVE_ACCOUNT_LEAF),
+      physicalKeyHex: `0x${physKey.toString('hex')}`,
       physicalBytes: raw.byteLength,
       logicalBytes: raw.byteLength,
       chunkCount: 0,
@@ -795,8 +1058,8 @@ const readAccountTreeNode = async (
       leafCount: 1,
       children: [],
       nextCursor: null,
-      rawHex: toRawHexPreview(raw),
-      decoded: decodeBuffer(raw),
+      rawHex: redactedValue.redacted ? null : toRawHexPreview(raw),
+      decoded: redactedValue.value,
     });
   }
   throw new MerkleExplorerError('E_BAD_QUERY', `invalid account tree mode: ${mode}`);
@@ -851,6 +1114,9 @@ const readBookNode = async (ctx: ExplorerCtx, parts: readonly string[]): Promise
     throw new MerkleExplorerError('E_BAD_QUERY', 'book pairId encoding is invalid');
   }
   if (!pairId) throw new MerkleExplorerError('E_BAD_QUERY', 'book pairId is required');
+  if (Buffer.byteLength(pairId, 'utf8') > 0xffff) {
+    throw new MerkleExplorerError('E_BAD_QUERY', 'book pairId exceeds 65535 UTF-8 bytes');
+  }
   const viewDb = ctx.source === 'live' ? ctx.db : createSnapshotBookGraphView(ctx.db, ctx.height);
   const bookNodeId = `book:${entityId}:${encodedPairId}`;
   const baseCrumbs: MerkleBreadcrumb[] = [
@@ -888,8 +1154,11 @@ const readBookNode = async (ctx: ExplorerCtx, parts: readonly string[]): Promise
     });
   }
   if (parts[3] === 'side') {
-    const sideNum = Number(parts[4]);
-    if (sideNum !== 0 && sideNum !== 1) throw new MerkleExplorerError('E_BAD_QUERY', 'book side must be 0 or 1');
+    const rawSide = parts[4] ?? '';
+    if (rawSide !== '0' && rawSide !== '1') {
+      throw new MerkleExplorerError('E_BAD_QUERY', 'book side must be 0 or 1');
+    }
+    const sideNum: 0 | 1 = rawSide === '0' ? 0 : 1;
     return readBookSideNode(ctx, viewDb, entityId, pairId, encodedPairId, sideNum, parts.slice(5), baseCrumbs);
   }
   throw new MerkleExplorerError('E_BAD_QUERY', `invalid book subnode: ${String(parts[3])}`);
@@ -905,6 +1174,7 @@ const readBookSideNode = async (
   rest: readonly string[],
   baseCrumbs: readonly MerkleBreadcrumb[],
 ): Promise<MerkleExplorerNodeResponse> => {
+  assertMaxParts(rest, 2, 'book side nodeId');
   const sideLabel = side === 0 ? 'Bids' : 'Asks';
   const sideNodeId = `book:${entityId}:${encodedPairId}:side:${side}`;
   const sideCrumbs = [...baseCrumbs, { nodeId: sideNodeId, label: sideLabel, kind: 'radix-branch' as const, hash: null }];
@@ -914,9 +1184,48 @@ const readBookSideNode = async (
     const path = unpackPathHex(hex, 'book branch path');
     const key = keyLiveBookBranch(entityId, pairId, side, path);
     const raw = await readRawOrNull(viewDb, key);
+    const physKey = physicalKeyFor(ctx, key);
+    if (path.length === 0) {
+      const bookRaw = await readRawOrNull(viewDb, keyLiveBook(entityId, pairId));
+      const header = bookRaw ? decodeStorageBookHeader(decodeBuffer(bookRaw)) : null;
+      const sideLeafCount = header ? (side === 0 ? header.bidLeafCount : header.askLeafCount) : null;
+      const sideRootHash = header ? (side === 0 ? header.bidRootHash : header.askRootHash) : null;
+      if (!raw) {
+        if (sideLeafCount === 0) {
+          return makeEmptyRadixRootResponse(ctx, {
+            nodeId: sideNodeId,
+            label: `${pairId} ${sideLabel} (empty)`,
+            breadcrumbs: [...baseCrumbs, { nodeId: sideNodeId, label: sideLabel, kind: 'radix-branch', hash: sideRootHash }],
+            hash: sideRootHash,
+            tag: physicalTagFor(ctx, KEY_LIVE_BOOK_BRANCH),
+            physicalKey: physKey,
+          });
+        }
+        throw new MerkleExplorerError('E_NOT_FOUND', `book ${sideLabel} branch not found`);
+      }
+      const branch = decodeRadixBranchRecord(decodeBuffer(raw), path, 'book');
+      return makeBaseResponse(ctx, {
+        nodeId: sideNodeId,
+        kind: 'radix-branch',
+        label: `${pairId} ${sideLabel} branch (0 nibbles)`,
+        breadcrumbs: [...baseCrumbs, { nodeId: sideNodeId, label: sideLabel, kind: 'radix-branch', hash: sideRootHash }],
+        hash: sideRootHash,
+        tag: physicalTagFor(ctx, KEY_LIVE_BOOK_BRANCH),
+        physicalKeyHex: `0x${physKey.toString('hex')}`,
+        physicalBytes: raw.byteLength,
+        logicalBytes: raw.byteLength,
+        chunkCount: 0,
+        path,
+        leafCount: sideLeafCount,
+        children: radixChildrenToSummaries(sideNodeId, branch.children),
+        nextCursor: null,
+        rawHex: toRawHexPreview(raw),
+        decoded: branch,
+      });
+    }
     if (!raw) throw new MerkleExplorerError('E_NOT_FOUND', `book ${sideLabel} branch not found`);
     const branch = decodeRadixBranchRecord(decodeBuffer(raw), path, 'book');
-    const breadcrumbs = await walkRadixAncestors({
+    const { breadcrumbs } = await walkRadixAncestors({
       baseBreadcrumbs: sideCrumbs,
       treeNodeId: sideNodeId,
       targetPath: path,
@@ -926,13 +1235,13 @@ const readBookSideNode = async (
       },
     });
     return makeBaseResponse(ctx, {
-      nodeId: path.length === 0 ? sideNodeId : `${sideNodeId}:b:${hex}`,
+      nodeId: `${sideNodeId}:b:${hex}`,
       kind: 'radix-branch',
       label: `${pairId} ${sideLabel} branch (${path.length} nibbles)`,
-      breadcrumbs: path.length === 0 ? sideCrumbs : breadcrumbs,
+      breadcrumbs,
       hash: breadcrumbs[breadcrumbs.length - 1]?.hash ?? null,
-      tag: KEY_LIVE_BOOK_BRANCH,
-      physicalKeyHex: `0x${key.toString('hex')}`,
+      tag: physicalTagFor(ctx, KEY_LIVE_BOOK_BRANCH),
+      physicalKeyHex: `0x${physKey.toString('hex')}`,
       physicalBytes: raw.byteLength,
       logicalBytes: raw.byteLength,
       chunkCount: 0,
@@ -952,25 +1261,27 @@ const readBookSideNode = async (
     const pageKey = decodeBookPricePageKey(keyBytes);
     const page: BookPricePage = decodeBookPricePage(decodeBuffer(raw));
     const path = radixMerklePathSlots(keyBytes, 16);
-    const breadcrumbs = await walkRadixAncestors({
+    const { breadcrumbs, edgeHash } = await walkRadixAncestors({
       baseBreadcrumbs: sideCrumbs,
       treeNodeId: sideNodeId,
       targetPath: path,
+      targetKind: 'leaf',
       readBranchChildren: async p => {
         const row = await readRawOrNull(viewDb, keyLiveBookBranch(entityId, pairId, side, p));
         return row ? decodeRadixBranchRecord(decodeBuffer(row), p, 'book').children : null;
       },
     });
-    const hash = computeIntegrityDigest(raw);
+    const hash = edgeHash ?? computeIntegrityDigest(raw);
     breadcrumbs.push({ nodeId: `${sideNodeId}:l:${hex}`, label: `price=${pageKey.priceTicks}`, kind: 'radix-leaf', hash });
+    const physKey = physicalKeyFor(ctx, key);
     return makeBaseResponse(ctx, {
       nodeId: `${sideNodeId}:l:${hex}`,
       kind: 'radix-leaf',
       label: `${pairId} ${sideLabel} page (price=${pageKey.priceTicks} #${pageKey.pageSequence})`,
       breadcrumbs,
       hash,
-      tag: KEY_LIVE_BOOK_LEAF,
-      physicalKeyHex: `0x${key.toString('hex')}`,
+      tag: physicalTagFor(ctx, KEY_LIVE_BOOK_LEAF),
+      physicalKeyHex: `0x${physKey.toString('hex')}`,
       physicalBytes: raw.byteLength,
       logicalBytes: raw.byteLength,
       chunkCount: 0,
@@ -1005,7 +1316,7 @@ const readWalFrameNode = async (ctx: ExplorerCtx): Promise<MerkleExplorerNodeRes
     leafCount: null,
     children: [],
     nextCursor: null,
-    rawHex: toRawHexPreview(meta.encoded),
+    rawHex: ctx.includeSecrets ? toRawHexPreview(meta.encoded) : null,
     decoded: {
       height: frame.height,
       timestamp: frame.timestamp,
@@ -1051,9 +1362,10 @@ const readReplicaMetaNode = async (ctx: ExplorerCtx, parts: readonly string[]): 
       children,
       nextCursor,
       rawHex: null,
-      decoded: { count: children.length, hasMore: nextCursor !== null },
+      decoded: { count: children.length, hasMore: nextCursor !== null, ...liveHeadSkewMeta(ctx) },
     });
   }
+  assertMaxParts(parts, 3, 'replica-meta nodeId');
   const entityId = requireEntityId(parts[1] ?? '', 'entityId');
   const signerId = requireSignerId(parts[2] ?? '', 'signerId');
   const key = ctx.source === 'live'
@@ -1063,6 +1375,7 @@ const readReplicaMetaNode = async (ctx: ExplorerCtx, parts: readonly string[]): 
   if (!raw) throw new MerkleExplorerError('E_NOT_FOUND', `replica meta not found: ${entityId}:${signerId}`);
   const nodeId = `replica-meta:${entityId}:${signerId}`;
   const hash = computeIntegrityDigest(raw);
+  const redactedValue = redactMerkleValue(decodeBuffer(raw), ctx.includeSecrets);
   return makeBaseResponse(ctx, {
     nodeId,
     kind: 'wal-record',
@@ -1079,8 +1392,10 @@ const readReplicaMetaNode = async (ctx: ExplorerCtx, parts: readonly string[]): 
     leafCount: null,
     children: [],
     nextCursor: null,
-    rawHex: toRawHexPreview(raw),
-    decoded: decodeBuffer(raw),
+    rawHex: redactedValue.redacted ? null : toRawHexPreview(raw),
+    decoded: ctx.source === 'live' && ctx.head.latestHeight !== ctx.height
+      ? { meta: redactedValue.value, ...liveHeadSkewMeta(ctx) }
+      : redactedValue.value,
   });
 };
 
@@ -1091,24 +1406,44 @@ export const readMerkleExplorerNode = async (
 ): Promise<MerkleExplorerNodeResponse> => {
   const head = await readStorageHead(db);
   if (!head) throw new MerkleExplorerError('E_NOT_FOUND', 'storage head not found');
-  const availableSnapshots = await listSnapshotHeights(db);
   const liveHeight = head.latestMaterializedHeight > 0 ? head.latestMaterializedHeight : head.latestHeight;
+  const publishedSnapshotHeight = Math.max(0, Math.floor(Number(head.latestSnapshotHeight ?? 0)));
   let height = liveHeight;
   let source: 'live' | 'snapshot' = 'live';
-  if (options.atHeight !== undefined && options.atHeight !== liveHeight) {
-    if (!availableSnapshots.includes(options.atHeight)) {
+  const explicitSnapshotSkew = publishedSnapshotHeight > 0 &&
+    options.atHeight !== undefined &&
+    options.atHeight === publishedSnapshotHeight &&
+    head.latestHeight > head.latestMaterializedHeight;
+  if (options.atHeight !== undefined && (options.atHeight !== liveHeight || explicitSnapshotSkew)) {
+    if (!Number.isSafeInteger(options.atHeight) || options.atHeight <= 0) {
+      throw new MerkleExplorerError('E_BAD_QUERY', `invalid merkle explorer height: ${String(options.atHeight)}`);
+    }
+    if (options.atHeight > publishedSnapshotHeight) {
       throw new MerkleExplorerError(
         'E_BAD_QUERY',
-        `merkle explorer height ${options.atHeight} is not materialized; live=${liveHeight}, snapshots=[${availableSnapshots.join(',')}]`,
+        `merkle explorer height ${options.atHeight} is not published; live=${liveHeight}, publishedSnapshot=${publishedSnapshotHeight}`,
+      );
+    }
+    const manifest = await readRawOrNull(db, keySnapshotManifest(options.atHeight));
+    if (!manifest) {
+      throw new MerkleExplorerError(
+        'E_BAD_QUERY',
+        `merkle explorer height ${options.atHeight} is not materialized; live=${liveHeight}`,
       );
     }
     height = options.atHeight;
     source = 'snapshot';
   }
-  const limit = Math.max(1, Math.min(50, Math.floor(options.limit ?? 25)));
+  const recentSnapshots = await readRecentSnapshotHeights(db, publishedSnapshotHeight);
+  const availableSnapshots = source === 'snapshot' && !recentSnapshots.includes(height)
+    ? [...recentSnapshots, height].sort((a, b) => a - b)
+    : recentSnapshots;
+  const rawLimit = Number(options.limit);
+  const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(50, Math.floor(rawLimit))) : 25;
   const ctx: ExplorerCtx = {
     db,
     height,
+    liveHeight,
     source,
     availableSnapshots,
     head,

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import type { MerkleExplorerNodeResponse } from '@xln/core/node/api/public/runtime-module';
 import { getAdapter } from '../../../runtime/adapter';
@@ -26,6 +26,7 @@ export function MerkleTreeExplorer() {
   const [jumpInput, setJumpInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const reqSeqRef = useRef(0);
 
   const updateParams = useCallback((nextNodeId: string, nextHeight: number | null) => {
     const next = new URLSearchParams(searchParams);
@@ -40,6 +41,8 @@ export function MerkleTreeExplorer() {
   const loadNode = useCallback(async (cursor?: string) => {
     const adapter = getAdapter();
     if (!adapter) return;
+    const seq = reqSeqRef.current + 1;
+    reqSeqRef.current = seq;
     setBusy(true);
     setError('');
     try {
@@ -49,10 +52,12 @@ export function MerkleTreeExplorer() {
         ...(selectedHeight !== null ? { atHeight: selectedHeight } : {}),
         ...(cursor ? { cursor } : {}),
       });
+      if (reqSeqRef.current !== seq) return;
       setNode(response);
       setChildren(prev => (cursor ? [...prev, ...response.children] : response.children));
       setNextCursor(response.nextCursor);
     } catch (cause) {
+      if (reqSeqRef.current !== seq) return;
       setError(cause instanceof Error ? cause.message : String(cause));
       if (!cursor) {
         setNode(null);
@@ -60,12 +65,15 @@ export function MerkleTreeExplorer() {
         setNextCursor(null);
       }
     } finally {
-      setBusy(false);
+      if (reqSeqRef.current === seq) setBusy(false);
     }
   }, [nodeId, selectedHeight]);
 
   useEffect(() => {
     if (connected) void loadNode();
+    return () => {
+      reqSeqRef.current += 1;
+    };
   }, [connected, loadNode]);
 
   const handleJump = () => {
@@ -79,7 +87,7 @@ export function MerkleTreeExplorer() {
   };
 
   const heightChoices = [
-    { id: 'live', name: node ? `Live R${node.height}` : 'Live', mark: null },
+    { id: 'live', name: node ? `Live R${node.liveHeight}` : 'Live', mark: null },
     ...(node?.availableSnapshots ?? []).map(h => ({ id: String(h), name: `Snapshot R${h}`, mark: null })),
   ];
 
@@ -132,7 +140,7 @@ export function MerkleTreeExplorer() {
                         type="button"
                         className="merkle-child"
                         onClick={() => updateParams(child.nodeId, selectedHeight)}
-                        data-testid={`merkle-child-${child.slot !== undefined ? child.slot : child.kind}`}
+                        data-testid={`merkle-child-${child.slot !== undefined ? child.slot : child.nodeId}`}
                       >
                         <span className="merkle-child-main">
                           {child.slot !== undefined ? (

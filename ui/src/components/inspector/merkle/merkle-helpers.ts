@@ -10,7 +10,7 @@ export const resolveQuickJumpNodeId = (input: string): string | null => {
   const trimmed = input.trim();
   if (!trimmed) return null;
   if (/^0x[0-9a-fA-F]{64}$/.test(trimmed)) return `entity:${trimmed.toLowerCase()}`;
-  if (/^(root|entities|machine|wal:frame|replica-meta)/.test(trimmed)) return trimmed;
+  if (/^(root|entities|machine|wal:frame|replica-meta)(:|$)/.test(trimmed)) return trimmed;
   if (/^(entity|account|book):/.test(trimmed)) return trimmed;
   return null;
 };

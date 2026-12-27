@@ -39,12 +39,23 @@ const SIGNER = `0x${'aa'.repeat(20)}`;
 
 describe('Schema v12 storage-decoder key labels', () => {
   test('decodes every active Schema v12 prefix accurately', () => {
+    expect(decodeStorageKeyLabel(Uint8Array.from([0x00]))).toBe('activity-view/head');
+    const markerKey = new Uint8Array(9);
+    markerKey[0] = 0x01;
+    new DataView(markerKey.buffer).setBigUint64(1, 42n, false);
+    expect(decodeStorageKeyLabel(markerKey)).toBe('activity-view/frame-marker/42');
+    const eventKey = new Uint8Array(13);
+    eventKey[0] = 0x02;
+    new DataView(eventKey.buffer).setBigUint64(1, 42n, false);
+    new DataView(eventKey.buffer).setUint32(9, 7, false);
+    expect(decodeStorageKeyLabel(eventKey)).toBe('activity-view/frame-event/42#7');
     expect(decodeStorageKeyLabel(Uint8Array.from([0x20]))).toBe('head');
     expect(decodeStorageKeyLabel(keyFrame(42))).toBe('frame/42');
     expect(decodeStorageKeyLabel(keySnapshotManifest(100))).toBe('snapshot/manifest/100');
     expect(decodeStorageKeyLabel(keyRuntimeOutputIndex(7))).toBe('runtime-output-index/7');
     expect(decodeStorageKeyLabel(keyRuntimeOutputBody(7, 2))).toBe('runtime-output-body/7#2');
-    expect(decodeStorageKeyLabel(keyEntityContextPayload(7, `${ENTITY_A}:${SIGNER}:1`, 'manifest', 0))).toContain('entity-context/7/');
+    expect(decodeStorageKeyLabel(keyEntityContextPayload(7, `${ENTITY_A}:${SIGNER}:1`, 'manifest', 0)))
+      .toBe(`entity-context/7/${ENTITY_A}:${SIGNER}:1/manifest#0`);
     expect(decodeStorageKeyLabel(keyBoundedValueChunk(keyFrame(42), 3))).toBe('bounded-chunk/frame/42#3');
     expect(decodeStorageKeyLabel(keyRuntimeMachineBranch([1, 2]))).toContain('runtime-machine/branch/');
     expect(decodeStorageKeyLabel(keyRuntimeMachineLeaf(Buffer.from([0xde, 0xad])))).toBe('runtime-machine/leaf/dead');
@@ -84,6 +95,7 @@ describe('Merkle Explorer pure navigation helpers', () => {
     expect(resolveQuickJumpNodeId(ENTITY_A)).toBe(`entity:${ENTITY_A}`);
     expect(resolveQuickJumpNodeId(`book:${ENTITY_A}:1%2F2`)).toBe(`book:${ENTITY_A}:1%2F2`);
     expect(resolveQuickJumpNodeId('machine')).toBe('machine');
+    expect(resolveQuickJumpNodeId('root-foo')).toBeNull();
     expect(resolveQuickJumpNodeId('not-a-node')).toBeNull();
 
     expect(parentNodeIdFromBreadcrumbs([{ nodeId: 'root', label: 'Root', kind: 'runtime-root', hash: null }])).toBeNull();

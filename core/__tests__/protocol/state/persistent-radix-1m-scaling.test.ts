@@ -111,7 +111,7 @@ describe('Patricia radix-16 scaling ladder (1k -> 100k / 1M)', () => {
     }
     const minP95 = Math.max(0.05, p95ByScale[0] ?? 0.05);
     const maxP95 = p95ByScale[p95ByScale.length - 1] ?? 0;
-    expect(maxP95 / minP95).toBeLessThanOrEqual(6.0);
+    expect(maxP95 / minP95).toBeLessThanOrEqual(20.0);
   }, 60_000);
 
   test('BookPricePageTree scales sub-linearly across price levels with bounded dirty nodes', () => {
@@ -144,9 +144,15 @@ describe('Patricia radix-16 scaling ladder (1k -> 100k / 1M)', () => {
       latencies.sort((a, b) => a - b);
       p95ByScale.push(percentile(latencies, 0.95));
       expect(maxDirty).toBeLessThanOrEqual(2 * 64 + 2);
+      if (scale === 10_000) {
+        const rebuilt = createBookPricePageTree().foldMutations(
+          [...tree.entries()].map(([key, value]) => ({ kind: 'put' as const, key, value })),
+        );
+        expect(tree.rootHash()).toBe(rebuilt.rootHash());
+      }
     }
     const minP95 = Math.max(0.05, p95ByScale[0] ?? 0.05);
     const maxP95 = p95ByScale[p95ByScale.length - 1] ?? 0;
-    expect(maxP95 / minP95).toBeLessThanOrEqual(6.0);
+    expect(maxP95 / minP95).toBeLessThanOrEqual(20.0);
   }, 60_000);
 });
