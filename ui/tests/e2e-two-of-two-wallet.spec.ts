@@ -194,6 +194,11 @@ test(
 
       for (const device of [page, phone]) {
         await goHome(device);
+        const breakdown = device.getByTestId('unified-capacity-bar');
+        await expect(breakdown).toBeVisible({ timeout: 15_000 });
+        if (!(await breakdown.evaluate(el => el.hasAttribute('open')))) {
+          await device.getByTestId('home-balance-open').click();
+        }
         await expect(device.getByTestId('token-net-WETH')).toBeVisible({ timeout: 30_000 });
         await expect.poll(async () => parseMoney((await device.getByTestId('token-net-WETH').textContent()) ?? ''), { timeout: 30_000 })
           .toBeGreaterThan(0);
