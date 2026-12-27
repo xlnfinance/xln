@@ -231,6 +231,7 @@ describe('release gate ordering', () => {
           ...directories,
           'tests/unit/',
           'tests/frontend/',
+          'brainvault/tests (portable)',
           'native/__tests__/',
           'cli/__tests__/',
           'packages/sdk/',
@@ -507,7 +508,7 @@ describe('release gate ordering', () => {
     const { packageManager } = JSON.parse(readFileSync('package.json', 'utf8')) as { packageManager: string };
     const sources: Record<string, string[]> = {
       'xln-hub': [join(kit, 'start-hub.js'), 'packages/npm/xlnfinance/lib/state.js'],
-      'xln-watchtower': ['core/node/watchtower/standalone-server.ts'],
+      'xln-watchtower': ['core/node/watchtower/standalone-server.ts', 'core/node/watchtower/action.ts'],
     };
     expect(Object.keys(services)).toEqual(Object.keys(sources));
     for (const [name, service] of Object.entries(services)) {
