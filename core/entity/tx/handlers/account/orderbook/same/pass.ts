@@ -198,6 +198,9 @@ export const outboundDebit = (
     case 'lending_repay':
     case 'lending_close_payout':
       return { tokenId: tx.data.tokenId, amount: tx.data.amount };
+    case 'rebalance_refund':
+      // request-collateral.ts guarantees feeTokenId === tokenId, so the refund debits requestTokenId.
+      return { tokenId: tx.data.requestTokenId, amount: tx.data.amount };
     case 'cross_pull_lock': {
       const pull = crossJurisdictionLegPull(tx.data.route, tx.data.leg);
       return pull && { tokenId: pull.tokenId, amount: pull.amount, payerIsLeft: pull.signedAmount < 0n };
@@ -211,7 +214,6 @@ export const outboundDebit = (
     case 'swap_resolve':
       return { tokenId: tx.data.wantTokenId, amount: tx.data.wantAmount };
     case 'settle_transition':
-    case 'rebalance_refund':
       return 'all';
     default:
       return undefined;
