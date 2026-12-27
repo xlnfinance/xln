@@ -149,7 +149,7 @@ async function seedPersistedRuntime() {
   if (!replica) throw new Error('TEST_ENTITY_REPLICA_MISSING');
   replica.state = {
     ...replica.state,
-    profile: { ...replica.state.profile, entityId, name: 'ExplorerEntityV2' },
+    profile: { ...replica.state.profile, name: 'ExplorerEntityV2' },
   };
   const tx: EntityTx = {
     type: 'profile-update',
