@@ -138,7 +138,7 @@ const decodeSegment = (value: unknown, code: string): StorageValueGraphPathSegme
   throw new Error(`${code}_KIND`);
 };
 
-export const decodeStorageValueGraphPath = (value: unknown, code: string): StorageValueGraphPath => {
+const decodeStorageValueGraphPath = (value: unknown, code: string): StorageValueGraphPath => {
   if (!Array.isArray(value) || value.length > MAX_RUNTIME_MACHINE_GRAPH_DEPTH) {
     throw new Error(code);
   }

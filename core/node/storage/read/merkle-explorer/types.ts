@@ -107,7 +107,7 @@ export class MerkleExplorerError extends Error {
   }
 }
 
-export const MERKLE_TAG_NAMES: ReadonlyMap<number, string> = new Map([
+const MERKLE_TAG_NAMES: ReadonlyMap<number, string> = new Map([
   [KEY_FRAME, 'KEY_FRAME'],
   [KEY_BOUNDED_VALUE_CHUNK, 'KEY_BOUNDED_VALUE_CHUNK'],
   [KEY_SNAPSHOT_MANIFEST, 'KEY_SNAPSHOT_MANIFEST'],
@@ -137,14 +137,14 @@ export const MERKLE_TAG_NAMES: ReadonlyMap<number, string> = new Map([
   [KEY_LIVE_ENTITY_LEAF, 'KEY_LIVE_ENTITY_LEAF'],
 ]);
 
-export const MAX_RAW_HEX_BYTES = MAX_PHYSICAL_STORAGE_VALUE_BYTES;
+const MAX_RAW_HEX_BYTES = MAX_PHYSICAL_STORAGE_VALUE_BYTES;
 
 export const shortHex = (value: string | null | undefined, head = 8, tail = 4): string => {
   if (!value) return '—';
   return value.length <= head + tail + 3 ? value : `${value.slice(0, head)}…${value.slice(-tail)}`;
 };
 
-export const packPathHex = (path: readonly number[]): string =>
+const packPathHex = (path: readonly number[]): string =>
   Buffer.from(packRadixMerklePath(16, [...path])).toString('hex');
 
 export const parseHexBytes = (raw: string, field: string, allowEmpty = false): Buffer => {
@@ -168,7 +168,7 @@ export const unpackPathHex = (hex: string, field: string): number[] => {
   }
 };
 
-export const nibblesToKeyBytes = (path: readonly number[]): Buffer => {
+const nibblesToKeyBytes = (path: readonly number[]): Buffer => {
   if (path.length % 2 !== 0) {
     throw new MerkleExplorerError('E_BAD_QUERY', `radix-16 leaf path length must be even: ${path.length}`);
   }
@@ -233,7 +233,7 @@ export const paginatePrefix = async (
   };
 };
 
-export const formatTagName = (tag: number | null): string | null =>
+const formatTagName = (tag: number | null): string | null =>
   tag === null ? null : MERKLE_TAG_NAMES.get(tag) ?? `UNKNOWN_0x${tag.toString(16)}`;
 
 export const makeBaseResponse = (

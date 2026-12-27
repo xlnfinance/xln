@@ -623,7 +623,7 @@ export const keyLiveReplicaMeta = (entityId: string, signerId: string): Buffer =
  * key prefix before its discriminating bit; a leaf is identified by its full
  * protocol key. Updating a node therefore overwrites one bounded row.
  */
-export const keyBinaryPatriciaStoragePath = (path: BinaryPatriciaPath): Buffer => {
+const keyBinaryPatriciaStoragePath = (path: BinaryPatriciaPath): Buffer => {
   if (path.kind === 'leaf') {
     return Buffer.concat([Buffer.from([1]), hexBytes(path.key)]);
   }
