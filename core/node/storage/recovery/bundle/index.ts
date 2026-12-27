@@ -1,10 +1,10 @@
+import { ethers } from 'ethers';
 import {
   deriveSignerAddressSync,
   signAccountFrame,
   verifyAccountSignature,
 } from '../../../../account/crypto';
-import { keccakTextHash } from '../../../../protocol/crypto/keccak-text';
-import { serializeTaggedJson } from '../../../../protocol/serialization';
+import { encodeBinaryPayload } from '../../../../protocol/serialization/binary-codec';
 import { requireBoundaryRecord, requireExactBoundaryKeys } from '../../../../protocol/boundary-validation';
 import { normalizeEntityRef } from '../../../../support/boundary-guards';
 import { buildRuntimeRecoveryCheckpointSnapshot } from '../../wal/snapshot';
@@ -18,9 +18,9 @@ import type { PersistedFrameJournal } from '../../types';
 import { requireRecoveryCheckpointFrame } from './checkpoint-frame';
 
 /** It rises when a reset ends every state that a saved copy could go on from. */
-export const RECOVERY_BUNDLE_VERSION = 2 as const;
+export const RECOVERY_BUNDLE_VERSION = 3 as const;
 const MAX_RECOVERY_JOURNAL_FRAMES = 10_000;
-const RECOVERY_BUNDLE_SIGNATURE_DOMAIN = 'xln:runtime-recovery-bundle:v1';
+const RECOVERY_BUNDLE_SIGNATURE_DOMAIN = 'xln:runtime-recovery-bundle:v3';
 
 type UnsignedRuntimeRecoveryBundleV1 = Omit<RuntimeRecoveryBundleV1, 'signature'>;
 
@@ -70,16 +70,16 @@ const normalizeSigner = (signer: RuntimeRecoverySignerV1): RuntimeRecoverySigner
 });
 
 const computeRuntimeRecoveryCheckpointHash = (checkpoint: Record<string, unknown>): string =>
-  keccakTextHash(serializeTaggedJson(checkpoint));
+  ethers.keccak256(encodeBinaryPayload(checkpoint));
 
 export const computeRuntimeRecoveryBundleHash = (bundle: RuntimeRecoveryBundleV1): string =>
-  keccakTextHash(serializeTaggedJson(bundle));
+  ethers.keccak256(encodeBinaryPayload(bundle));
 
 const computeRuntimeRecoveryBundleSignatureDigest = (
   bundle: RuntimeRecoveryBundleV1 | UnsignedRuntimeRecoveryBundleV1,
 ): string => {
   const { signature: _signature, ...unsigned } = bundle as RuntimeRecoveryBundleV1;
-  return keccakTextHash(serializeTaggedJson({
+  return ethers.keccak256(encodeBinaryPayload({
     domain: RECOVERY_BUNDLE_SIGNATURE_DOMAIN,
     bundle: unsigned,
   }));

@@ -431,15 +431,12 @@ export const buildRuntimeCheckpointSnapshot = (env: RuntimeReplica): Record<stri
 };
 
 export const buildRuntimeRecoveryCheckpointSnapshot = (env: RuntimeReplica): Record<string, unknown> => {
-  const snapshot = buildCanonicalRuntimeStateSnapshot(env, {
+  // Watchtower recovery backups stay strictly minimal and deterministic:
+  // ephemeral gossip profiles never enter encrypted recovery bundles.
+  return buildCanonicalRuntimeStateSnapshot(env, {
     includeCertifiedBoardNodes: true,
     portableCollections: true,
   });
-  const gossipProfiles = projectProfiles(env.gossip?.getProfiles?.());
-  return {
-    ...snapshot,
-    ...(gossipProfiles ? { gossip: { profiles: gossipProfiles } } : {}),
-  };
 };
 
 export const restoreDurableRuntimeSnapshot = (

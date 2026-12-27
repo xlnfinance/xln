@@ -18,7 +18,7 @@ export type RuntimeRecoveryMetaV1 = {
 };
 
 export type RuntimeRecoveryBundleV1 = {
-  version: 2;
+  version: 3;
   kind?: 'snapshot' | 'journal_tail';
   runtimeId: string;
   runtimeHeight: number;

@@ -1,6 +1,10 @@
 import type { Level } from 'level';
 import { canonicalizeProfile, parseProfile, type Profile } from '../../entity/profile';
-import { deserializeTaggedJson, serializeTaggedJson } from '../../protocol/serialization';
+import {
+  decodeBinaryPayload,
+  encodeBinaryPayload,
+  XLN_BINARY_MSGPACK_MAGIC,
+} from '../../protocol/serialization/binary-codec';
 import { createStructuredLogger, shortId } from '../../support/logger';
 import type { RuntimeReplica } from '../types';
 
@@ -12,6 +16,13 @@ type InfraDbAccess = {
 const INFRA_GOSSIP_PROFILE_PREFIX = 'gossip:profile:';
 const makeInfraGossipProfileKey = (entityId: string): string => `gossip:profile:${String(entityId).toLowerCase()}`;
 const infraGossipLog = createStructuredLogger('runtime.envelope_gossip');
+
+const decodeInfraGossipProfile = (raw: Buffer): Profile => {
+  if (raw[0] !== XLN_BINARY_MSGPACK_MAGIC) {
+    throw new Error(`INFRA_GOSSIP_PROFILE_MSGPACK_REQUIRED:magic=${raw[0] ?? 'none'}`);
+  }
+  return parseProfile(decodeBinaryPayload(raw));
+};
 
 const listInfraGossipEntityIds = async (db: Level<Buffer, Buffer>): Promise<string[]> => {
   const ids = new Set<string>();
@@ -61,7 +72,7 @@ export const persistGossipProfileToInfraDb = async (
   // Profile keys are the authoritative index. A separate read/modify/write
   // array loses ids when different profile announcements commit concurrently.
   const batch = db.batch();
-  batch.put(Buffer.from(makeInfraGossipProfileKey(entityId)), Buffer.from(serializeTaggedJson(canonicalProfile)));
+  batch.put(Buffer.from(makeInfraGossipProfileKey(entityId)), Buffer.from(encodeBinaryPayload(canonicalProfile)));
   await batch.write();
 };
 
@@ -78,7 +89,7 @@ export const loadGossipProfilesFromInfraDb = async (
     const raw = await db.get(Buffer.from(makeInfraGossipProfileKey(entityId)));
     let profile: Profile;
     try {
-      profile = parseProfile(deserializeTaggedJson(raw.toString()));
+      profile = decodeInfraGossipProfile(raw);
     } catch (error) {
       infraGossipLog.warn('profile.restore_failed', {
         entityId: shortId(entityId, 8),
@@ -107,7 +118,7 @@ export const clearInfraGossipProfiles = async (
   for (const entityId of entityIds) {
     if (targetRuntimeId) {
       const raw = await db.get(Buffer.from(makeInfraGossipProfileKey(entityId)));
-      const profile = parseProfile(deserializeTaggedJson(raw.toString()));
+      const profile = decodeInfraGossipProfile(raw);
       if (String(profile.runtimeId || '').trim().toLowerCase() !== targetRuntimeId) continue;
     }
     batch.del(Buffer.from(makeInfraGossipProfileKey(entityId)));

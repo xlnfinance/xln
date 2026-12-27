@@ -383,11 +383,10 @@ describe('runtime recovery tower', () => {
     expect(restored.crontabState?.hooks.get(hook.id)).toEqual(hook);
   });
 
-  test('recovery checkpoint carries gossip profiles needed for restored openAccount routing', async () => {
+  test('recovery checkpoint excludes ephemeral gossip profiles from watchtower backups', async () => {
     const { env, runtimeSeed, runtimeId, entityId, jurisdiction } = await buildRuntimeEnv();
     const hubProfile = await buildRecoveryHubProfile(jurisdiction);
     const hubEntityId = hubProfile.entityId;
-    const hubRuntimeId = hubProfile.runtimeId;
     env.gossip!.announce(hubProfile);
 
     const bundle = buildRuntimeRecoveryBundle(env, {
@@ -404,8 +403,8 @@ describe('runtime recovery tower', () => {
       ],
       createdAt: 5678,
     });
-    const checkpointGossip = bundle.checkpoint?.['gossip'] as { profiles?: Array<{ entityId?: string }> } | undefined;
-    expect(checkpointGossip?.profiles?.some(profile => profile.entityId === hubEntityId)).toBe(true);
+    expect(bundle.version).toBe(RECOVERY_BUNDLE_VERSION);
+    expect(bundle.checkpoint?.['gossip']).toBeUndefined();
 
     const restoredEnv = trackRuntimeEnv(
       await restoreEnvFromRecoveryBundles([bundle], {
@@ -414,11 +413,7 @@ describe('runtime recovery tower', () => {
       }),
     );
     const restoredHub = restoredEnv.gossip?.getProfiles?.().find(profile => profile.entityId === hubEntityId);
-
-    expect(restoredHub?.runtimeId).toBe(hubRuntimeId);
-    expect(restoredHub?.metadata.isHub).toBe(true);
-    expect(restoredHub?.metadata.jurisdiction?.chainId).toBe(jurisdiction.chainId);
-    expect(restoredHub?.metadata.jurisdiction?.depositoryAddress).toBe(jurisdiction.depositoryAddress);
+    expect(restoredHub).toBeUndefined();
   });
 
   test('recovery bundle omits in-flight consensus work and reconstructs committed state', async () => {

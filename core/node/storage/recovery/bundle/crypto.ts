@@ -3,6 +3,11 @@ import * as bip39 from 'bip39';
 import { deriveSignerAddressSync } from '../../../../account/crypto';
 import { keccakTextHash } from '../../../../protocol/crypto/keccak-text';
 import { deserializeTaggedJson, serializeTaggedJson } from '../../../../protocol/serialization';
+import {
+  decodeBinaryPayload,
+  encodeBinaryPayload,
+  XLN_BINARY_MSGPACK_MAGIC,
+} from '../../../../protocol/serialization/binary-codec';
 import { requireBoundaryRecord, requireExactBoundaryKeys } from '../../../../protocol/boundary-validation';
 import {
   assertRuntimeRecoveryBundleAuthenticity,
@@ -270,7 +275,7 @@ export const encryptRuntimeRecoveryBundle = async (
 ): Promise<EncryptedRuntimeRecoveryBundleV1> => {
   const validated = assertRuntimeRecoveryBundleAuthenticity(bundle, runtimeSeed);
   const trustedRuntimeId = deriveSignerAddressSync(runtimeSeed, '1').toLowerCase();
-  const rawPlaintext = encoder.encode(serializeTaggedJson(validated));
+  const rawPlaintext = encodeBinaryPayload(validated);
   assertRecoveryBundlePlaintextSize(rawPlaintext.byteLength);
   const gzippedPlaintext = await gzipBytes(rawPlaintext);
   const compressed = gzippedPlaintext.byteLength < rawPlaintext.byteLength;
@@ -321,8 +326,12 @@ export const decryptRuntimeRecoveryBundle = async (
     const plaintext = encrypted.compression === 'gzip'
       ? await gunzipBytes(encryptedPlaintext)
       : encryptedPlaintext;
-    const parsed = deserializeTaggedJson(decoder.decode(plaintext));
-    validated = isBundleBeforeReset(parsed) ? null : assertRuntimeRecoveryBundleAuthenticity(parsed, runtimeSeed, trustedRuntimeId);
+    if (plaintext[0] !== XLN_BINARY_MSGPACK_MAGIC) {
+      validated = null;
+    } else {
+      const parsed = decodeBinaryPayload(plaintext);
+      validated = isBundleBeforeReset(parsed) ? null : assertRuntimeRecoveryBundleAuthenticity(parsed, runtimeSeed, trustedRuntimeId);
+    }
   } catch (cause) {
     // Only the owner's key opens this, so the owner's wallet wrote it: another version of the app, not a stranger.
     throw new Error(`RECOVERY_BUNDLE_UNREADABLE:${cause instanceof Error ? cause.message : String(cause)}`, { cause });
