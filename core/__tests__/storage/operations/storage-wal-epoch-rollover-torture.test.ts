@@ -13,6 +13,7 @@ import {
 import { encodeBuffer, writeBatch } from '../../../node/storage/codec/codec';
 import { KEY_HEAD } from '../../../node/storage/keys';
 import { createTestEntityImportRuntimeTx } from '../../../qa/entity-creation-fixture';
+import { safeStringify } from '../../../protocol/serialization';
 import {
   closeInfraDb,
   closeRuntimeDb,
@@ -210,7 +211,7 @@ test('3 real WAL epoch rollovers archive immutably, keep heads equal, verify ind
     await fs.mkdir(staleNextCurrent, { recursive: true });
     writeFileSync(
       `${base}-storage-rotation.json`,
-      JSON.stringify({
+      safeStringify({
         version: 2,
         snapshotHeight: 999,
         epochStartHeight: 1,

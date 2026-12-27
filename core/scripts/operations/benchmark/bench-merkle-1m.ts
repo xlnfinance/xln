@@ -8,6 +8,7 @@ import { PersistentRadixValueMap } from '../../../protocol/state/persistent-radi
 import { encodeBuffer } from '../../../node/storage/codec/codec';
 import { MAX_PHYSICAL_STORAGE_VALUE_BYTES } from '../../../node/storage/codec/bounded-value';
 import { computeIntegrityDigest } from '../../../support/bytes/integrity-checksum';
+import { safeStringify } from '../../../protocol/serialization';
 
 const TOTAL_KEYS = Number(process.env['XLN_BENCH_MERKLE_KEYS'] ?? '1000000');
 const SAMPLE_UPDATES = 500;
@@ -75,7 +76,7 @@ for (let m = 0; m < SAMPLE_UPDATES; m += 1) {
 latencies.sort((a, b) => a - b);
 const p = (f: number): number => Number((latencies[Math.min(latencies.length - 1, Math.floor(latencies.length * f))] ?? 0).toFixed(3));
 
-console.log(JSON.stringify({
+console.log(safeStringify({
   totalKeys: TOTAL_KEYS,
   radix: 16,
   root,
