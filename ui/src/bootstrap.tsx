@@ -4,6 +4,7 @@ import { BrowserRouter } from 'react-router-dom';
 import App from './App';
 import { PageFailure } from './components/PageFailure';
 import { getExtension } from './runtime/extension';
+import { initializeNativeShell } from './native/shell';
 import { handOverOpenWallet, receiveWhileClosed } from './runtime/standby';
 import { followStoredVaults } from './runtime/store';
 import { installBrowserErrorTelemetry } from '@xln/frontend/lib/debug/browser-telemetry';
@@ -31,6 +32,7 @@ export function mountWallet(basename = import.meta.env.BASE_URL): void {
 
   const root = document.getElementById('root');
   if (!root) throw new Error('UI_ROOT_MISSING');
+  void initializeNativeShell();
   followStoredVaults();
 
   // Account proofs live only in this browser: ask it not to evict them, and keep the page that can

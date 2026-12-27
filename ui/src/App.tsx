@@ -8,6 +8,7 @@ import { Toasts } from './components/Toasts';
 import { PaymentReceiptSheet } from './components/PaymentReceipt';
 import { ReplacingState } from './components/NewerState';
 import { getDesktopBridge } from './runtime/desktop';
+import { subscribeNativeDeepLinks, type ReactNativeDeepLink } from './native/shell';
 import { stripLocalPairingLink } from './runtime/local-pairing';
 import { useApp } from './runtime/store';
 import { startPaymentTerminal } from './runtime/financial/receipts';
@@ -63,6 +64,27 @@ function useEntranceLinks(): void {
     window.addEventListener('hashchange', open);
     return () => window.removeEventListener('hashchange', open);
   }, []);
+}
+
+/** Routes normalized native `xln://` deep links; gated routes wait until the wallet unlocks. */
+function useNativeDeepLink(connected: boolean): void {
+  const navigate = useNavigate();
+  const [pendingRoute, setPendingRoute] = useState<ReactNativeDeepLink | null>(null);
+  useEffect(() => subscribeNativeDeepLinks(target => {
+    if (!target.requiresUnlocked) {
+      navigate({ pathname: target.pathname, search: target.search, hash: target.hash }, { replace: true });
+      if (target.hash && !/^#(pay\/|xln-login\?)/i.test(target.hash)) {
+        window.dispatchEvent(new Event('hashchange'));
+      }
+      return;
+    }
+    setPendingRoute(target);
+  }), [navigate]);
+  useEffect(() => {
+    if (!connected || !pendingRoute) return;
+    setPendingRoute(null);
+    navigate({ pathname: pendingRoute.pathname, search: pendingRoute.search, hash: pendingRoute.hash }, { replace: true });
+  }, [connected, pendingRoute, navigate]);
 }
 
 /** An open page belongs to the wallet that opened it; another wallet starts at its own Home. Links in the hash still apply. */
@@ -125,6 +147,7 @@ function WalletApp() {
   const visit = useApp(s => s.screenVisit);
   useHomeOnWalletChange(connected);
   useInvoiceDeepLink(connected);
+  useNativeDeepLink(connected);
   useEntranceLinks();
 
   // Tray actions are navigation only. A locked wallet must finish its normal login first.
