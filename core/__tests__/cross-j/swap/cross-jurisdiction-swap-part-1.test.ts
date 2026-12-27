@@ -568,6 +568,8 @@ describe('cross-jurisdiction hashledger swap', () => {
     };
     const ackA = makeAckLeg(sourceUser, sourceUserSigner, sourceJ, addr('f0'));
     const ackB = makeAckLeg(targetUser, targetUserSigner, targetJ, addr('f0'));
+    const ackA8 = { ...makeAckLeg(sourceUser, sourceUserSigner, sourceJ, addr('f0')), sourceRuntimeFrame: { height: 8, timestamp: 1100 } };
+    const ackB8 = { ...makeAckLeg(targetUser, targetUserSigner, targetJ, addr('f0')), sourceRuntimeFrame: { height: 8, timestamp: 1100 } };
     const unrelated: RoutedEntityInput = {
       runtimeId: addr('e1'),
       entityId: sourceHub,
@@ -577,6 +579,10 @@ describe('cross-jurisdiction hashledger swap', () => {
     };
     expect(selectPotentialCrossJAccountInputPairs([unrelated, ackA, ackB])).toEqual([
       { pairKey, sourceInputIndex: 1, targetInputIndex: 2 },
+    ]);
+    expect(selectPotentialCrossJAccountInputPairs([ackA, ackB, ackA8, ackB8])).toEqual([
+      { pairKey, sourceInputIndex: 0, targetInputIndex: 1 },
+      { pairKey, sourceInputIndex: 2, targetInputIndex: 3 },
     ]);
     expect(selectPotentialCrossJAccountInputPairs([ackA, makeAckLeg(targetUser, targetUserSigner, targetJ, addr('f1'))])).toEqual([]);
     expect(selectPotentialCrossJAccountInputPairs([ackA, ackB, makeAckLeg(sourceHub, addr('57'), sourceJ, addr('f0'))])).toEqual([]);

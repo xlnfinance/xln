@@ -68,6 +68,8 @@ Targets:
 
 Flags:
   --no-build     Reuse native/dist/mobile-wallet (mobile) or ui/dist + frontend/build (desktop)
+  --deployment   Pass --deployment to Capacitor sync (iOS/Android)
+  --inline       Pass --inline to Capacitor sync to inline .js/.css sourcemaps (iOS/Android)
   --open         Open the native IDE/shell after sync
   --smoke        Launch desktop shell once and exit
   --local-app    Build a locally signed macOS testnet app only, without distribution credentials
@@ -444,18 +446,39 @@ export function assertSyncedMobileWallet(
 	assertMobileWallet(syncedDir, expectedSite);
 	const sourceFiles = walkFiles(sourceDir);
 	const sourceRelSet = new Set(sourceFiles.map(full => path.relative(sourceDir, full).split(path.sep).join('/')));
+	const consumedMaps = new Set<string>();
+	if (inline) {
+		for (const rel of sourceRelSet) {
+			if ((rel.endsWith('.js') || rel.endsWith('.css')) && sourceRelSet.has(`${rel}.map`)) {
+				consumedMaps.add(`${rel}.map`);
+			}
+		}
+	}
 	const expected = new Set<string>();
 	for (const full of sourceFiles) {
 		const rel = path.relative(sourceDir, full).split(path.sep).join('/');
-		if (path.basename(rel) === '.DS_Store') continue;
-		if (inline && rel.endsWith('.map')) continue;
+		if (path.basename(rel) === '.DS_Store' || consumedMaps.has(rel)) continue;
+		const mapRel = `${rel}.map`;
+		const isInlineable = consumedMaps.has(mapRel);
 		expected.add(rel);
 		const target = path.join(syncedDir, rel);
 		if (!existsSync(target)) {
 			throw new Error(`MOBILE_WALLET_SYNC_MISSING:${rel}`);
 		}
-		const hasInlinedMap = inline && rel.endsWith('.js') && sourceRelSet.has(`${rel}.map`);
-		if (!hasInlinedMap && fileSha256(target) !== fileSha256(full)) {
+		if (isInlineable) {
+			// Match Capacitor CLI sourcemaps.js deterministic Base64 inline transform byte-for-byte.
+			const bufMap = readFileSync(path.join(sourceDir, mapRel)).toString('base64');
+			const bufFile = readFileSync(full, 'utf8');
+			const base = path.basename(rel);
+			const transformed = bufFile.replace(
+				`sourceMappingURL=${base}.map`,
+				`sourceMappingURL=data:application/json;charset=utf-8;base64,${bufMap}`,
+			);
+			const expectedSha = createHash('sha256').update(Buffer.from(transformed, 'utf8')).digest('hex');
+			if (fileSha256(target) !== expectedSha) {
+				throw new Error(`MOBILE_WALLET_SYNC_MISMATCH:${rel}`);
+			}
+		} else if (fileSha256(target) !== fileSha256(full)) {
 			throw new Error(`MOBILE_WALLET_SYNC_MISMATCH:${rel}`);
 		}
 	}
@@ -463,7 +486,7 @@ export function assertSyncedMobileWallet(
 		const rel = path.relative(syncedDir, full).split(path.sep).join('/');
 		if (path.basename(rel) === '.DS_Store') continue;
 		if (CAPACITOR_SYNC_EXTRA_FILES.has(rel)) continue;
-		if (!expected.has(rel)) {
+		if (consumedMaps.has(rel) || !expected.has(rel)) {
 			throw new Error(`MOBILE_WALLET_SYNC_STALE:${rel}`);
 		}
 	}

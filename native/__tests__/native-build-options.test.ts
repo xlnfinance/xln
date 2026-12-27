@@ -148,9 +148,30 @@ describe('native build pipeline options', () => {
 
 			writeFileSync(join(dst, 'assets', 'main.js'), 'console.log("tampered");');
 			expect(() => assertSyncedMobileWallet(src, dst, 'https://xln.finance', true)).toThrow('MOBILE_WALLET_SYNC_MISMATCH:assets/main.js');
-			writeFileSync(join(src, 'assets', 'main.js.map'), '{}');
+			const mapBody = '{"version":3}';
+			const mapB64 = Buffer.from(mapBody).toString('base64');
+			const srcJs = 'console.log("ok");\n//# sourceMappingURL=main.js.map\n';
+			const dstJs = `console.log("ok");\n//# sourceMappingURL=data:application/json;charset=utf-8;base64,${mapB64}\n`;
+			const srcCss = 'body{}\n/*# sourceMappingURL=app.css.map */\n';
+			const dstCss = `body{}\n/*# sourceMappingURL=data:application/json;charset=utf-8;base64,${mapB64} */\n`;
+			writeFileSync(join(src, 'assets', 'main.js'), srcJs);
+			writeFileSync(join(src, 'assets', 'main.js.map'), mapBody);
+			writeFileSync(join(dst, 'assets', 'main.js'), dstJs);
+			writeFileSync(join(src, 'assets', 'app.css'), srcCss);
+			writeFileSync(join(src, 'assets', 'app.css.map'), mapBody);
+			writeFileSync(join(dst, 'assets', 'app.css'), dstCss);
 			expect(() => assertSyncedMobileWallet(src, dst, 'https://xln.finance', true)).not.toThrow();
-			writeFileSync(join(dst, 'assets', 'main.js'), 'console.log("ok");');
+			// Tampered JS must fail even when its .map file exists under --inline.
+			writeFileSync(join(dst, 'assets', 'main.js'), dstJs.replace('"ok"', '"evil"'));
+			expect(() => assertSyncedMobileWallet(src, dst, 'https://xln.finance', true)).toThrow('MOBILE_WALLET_SYNC_MISMATCH:assets/main.js');
+			writeFileSync(join(dst, 'assets', 'main.js'), dstJs);
+			// Consumed .map left behind in synced output fails as stale.
+			writeFileSync(join(dst, 'assets', 'main.js.map'), mapBody);
+			expect(() => assertSyncedMobileWallet(src, dst, 'https://xln.finance', true)).toThrow('MOBILE_WALLET_SYNC_STALE:assets/main.js.map');
+			rmSync(join(dst, 'assets', 'main.js.map'));
+			// Without --inline, exact source files including .map are required.
+			writeFileSync(join(dst, 'assets', 'main.js'), srcJs);
+			writeFileSync(join(dst, 'assets', 'app.css'), srcCss);
 			expect(() => assertSyncedMobileWallet(src, dst, 'https://xln.finance', false)).toThrow('MOBILE_WALLET_SYNC_MISSING:assets/main.js.map');
 		} finally {
 			rmSync(src, { recursive: true, force: true });

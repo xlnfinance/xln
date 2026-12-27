@@ -589,8 +589,8 @@ export const restoreOutboundAckPairs = (
 };
 
 /**
- * Group unpaired ACK-phase cohort inputs by (pairKey, runtimeId, origin) so
- * unrelated inputs riding in the same array never mask a valid 2-leg ACK pair.
+ * Group unpaired ACK-phase cohort inputs by (pairKey, runtimeId, origin, sourceRuntimeFrame)
+ * so unrelated inputs never mask a valid 2-leg ACK pair and multi-frame ACK retries coalesce cleanly.
  */
 const selectUnpairedAckCohortPairs = (
   inputs: readonly RoutedEntityInput[],
@@ -601,7 +601,10 @@ const selectUnpairedAckCohortPairs = (
     if (pairedInputs.has(inputIndex)) continue;
     const cohort = input.atomicCrossJurisdictionPair;
     if (cohort?.phase !== 'ack') continue;
-    const groupKey = `${cohort.pairKey}\u0000${normalizeRuntimeId(input.runtimeId)}\u0000${admissionOriginKey(input)}`;
+    const frameKey = input.sourceRuntimeFrame
+      ? `${input.sourceRuntimeFrame.height}:${input.sourceRuntimeFrame.timestamp}`
+      : '';
+    const groupKey = `${cohort.pairKey}\u0000${normalizeRuntimeId(input.runtimeId)}\u0000${admissionOriginKey(input)}\u0000${frameKey}`;
     const group = ackGroups.get(groupKey) ?? [];
     group.push(inputIndex);
     ackGroups.set(groupKey, group);
@@ -616,22 +619,16 @@ const selectUnpairedAckCohortPairs = (
     if (!sameSourceRuntimeFrame(first, second)) continue;
     const cohort = first.atomicCrossJurisdictionPair;
     if (!cohort) continue;
-    const ackIndexes = group.filter(inputIndex =>
+    const hasBothAcks = group.every(inputIndex =>
       effectiveAccountInputs(requireIndexedInput(inputs, inputIndex))
         .some(accountInput => Boolean(accountInputAck(accountInput))));
-    const [firstAckIndex, secondAckIndex, ...extraAcks] = ackIndexes;
-    if (
-      firstAckIndex === undefined ||
-      secondAckIndex === undefined ||
-      extraAcks.length > 0 ||
-      !targetsDistinctSiblingEntities(inputs, firstAckIndex, secondAckIndex)
-    ) continue;
-    pairedInputs.add(firstAckIndex);
-    pairedInputs.add(secondAckIndex);
+    if (!hasBothAcks || !targetsDistinctSiblingEntities(inputs, firstIndex, secondIndex)) continue;
+    pairedInputs.add(firstIndex);
+    pairedInputs.add(secondIndex);
     ackPairs.push({
       pairKey: cohort.pairKey,
-      sourceInputIndex: firstAckIndex,
-      targetInputIndex: secondAckIndex,
+      sourceInputIndex: firstIndex,
+      targetInputIndex: secondIndex,
     });
   }
   return ackPairs;
