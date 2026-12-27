@@ -49,7 +49,7 @@ pub struct NativeRuntimeStore {
     /// keys), and the SHA-256 digest of its last written logical value. A
     /// restart performs one bounded scan without digests so the first
     /// checkpoint refreshes hashes; later checkpoints skip unchanged leaves.
-    runtime_machine_keys: Option<BTreeMap<Vec<u8>, (usize, Option<[u8; 32]>)>>,
+    pub(super) runtime_machine_keys: Option<BTreeMap<Vec<u8>, (usize, Option<[u8; 32]>)>>,
     /// Outbox index of the last frame this handle wrote. The next frame
     /// stores only what differs from it; a restart reads it from disk.
     pub(super) output_index: Option<OutputIndex>,
