@@ -308,7 +308,7 @@ export const admitAtomicCrossJAccountInputs = (
     });
     const rejectedEntities = [...new Set(
       initial.rejectedLegs
-        .map(inputIndex => String(coalescedInputs[inputIndex]?.entityId ?? '').trim().toLowerCase())
+        .map(({ inputIndex }) => String(coalescedInputs[inputIndex]?.entityId ?? '').trim().toLowerCase())
         .filter(Boolean),
     )].sort();
     const incidentEntityScope = rejectedEntities.length <= 2
