@@ -33,6 +33,29 @@ describe('lending API boundary', () => {
     expect(body.now).toBeGreaterThanOrEqual(askedAt);
   });
 
+  test('rejects malformed, fractional, scientific, zero, and unsafe tokenId query values', async () => {
+    const env = {
+      state: {
+        eReplicas: new Map([[`${HUB}:${SIGNER}`, {
+          entityId: HUB,
+          signerId: SIGNER,
+          entityEncPubKey: '',
+          state: {
+            entityId: HUB,
+            lending: { savings: new Map(), loans: new Map() },
+          },
+        }]]),
+      },
+    } as unknown as RuntimeReplica;
+    for (const rawTokenId of ['', '0', '-1', '1.9', '1e2', '01', '9007199254740993']) {
+      const request = new Request(
+        `http://xln.local/api/lending/state?hubEntityId=${HUB}&userEntityId=${USER}&tokenId=${encodeURIComponent(rawTokenId)}`,
+      );
+      const response = await handleLendingStateRequest({ req: request, env, headers: {}, activeHubEntityIds: [HUB] });
+      expect(response.status).toBe(400);
+    }
+  });
+
   test('unauthenticated POST mutation routes are absent', () => {
     for (const path of [
       'core/node/api/server/index.ts',

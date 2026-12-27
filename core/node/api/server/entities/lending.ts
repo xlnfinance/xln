@@ -5,9 +5,12 @@ import { getWallClockMs } from '../../../../support/time';
 import { isEntityId32 } from '../utils';
 import { getEntityReplicaById } from './lookup';
 
-const parseTokenId = (value: unknown): number | null => {
-  const tokenId = Math.floor(Number(value ?? 1));
-  return Number.isFinite(tokenId) && tokenId > 0 ? tokenId : null;
+const parseTokenId = (value: string | null): number | null => {
+  if (value === null) return null;
+  const trimmed = value.trim();
+  if (!/^[1-9]\d*$/.test(trimmed)) return null;
+  const tokenId = Number(trimmed);
+  return Number.isSafeInteger(tokenId) ? tokenId : null;
 };
 
 const bigintFieldsToStrings = <T>(value: T): unknown => {

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { buildLendingBorrowTx, buildLendingOfferTx, earlyCloseLoss, lendingCloseEvaluationNow } from '../../../node/api/lending/wallet';
+import { buildLendingBorrowTx, buildLendingOfferTx, decodeLendingState, earlyCloseLoss, lendingCloseEvaluationNow } from '../../../node/api/lending/wallet';
 
 const HUB = `0x${'22'.repeat(32)}`;
 
@@ -121,5 +121,65 @@ describe('lending wallet tx builders validate inputs loudly', () => {
 
     // Both monotonic hub projection and device clock past maturity -> null.
     expect(earlyCloseLoss(pool, lendingCloseEvaluationNow(maturesAt + 60_000, anchor, 31_000))).toBeNull();
+  });
+
+  test('decodeLendingState rejects malformed tokenId and updatedAt instead of coercing to zero', () => {
+    const base = {
+      hubEntityId: HUB,
+      requestId: null,
+      requestStatus: null,
+      now: 1000,
+      savings: [],
+      loans: [],
+      terms: [],
+      facilities: [],
+      totals: { savingsPrincipalAmount: '0', loanPrincipalAmount: '0', activePrincipalAmount: '0' },
+    };
+    const pool = {
+      positionId: 'lend-1111111111111111',
+      hubEntityId: HUB,
+      lenderEntityId: HUB,
+      tokenId: 1,
+      principalAmount: '100',
+      closeAmount: '101',
+      matured: true,
+      createdAt: 1,
+      termMs: 3_600_000,
+      interestBps: 100,
+      termId: '1h',
+      status: 'open',
+      updatedAt: 10,
+    };
+    const loan = {
+      loanId: 'loan-1111111111111111',
+      requestId: 'borrow-1111111111111111',
+      hubEntityId: HUB,
+      borrowerEntityId: HUB,
+      tokenId: 1,
+      principalAmount: '100',
+      accruedAt: 1,
+      accruedInterest: '0',
+      interestRemainder: '0',
+      repaymentAmount: '100',
+      repaidAmount: '0',
+      interestBps: 100,
+      termId: '1h',
+      dueAt: 3_600_001,
+      openedAt: 1,
+      termMs: 3_600_000,
+      lateMs: 0,
+      status: 'active',
+    };
+    for (const badTokenId of [undefined, null, 0, -1, 1.5, '1', Number.MAX_SAFE_INTEGER + 1]) {
+      expect(() => decodeLendingState({ ...base, savings: [{ ...pool, tokenId: badTokenId }] }, { hubEntityId: HUB }))
+        .toThrow('LENDING_TOKEN_ID_INVALID:pool.tokenId');
+      expect(() => decodeLendingState({ ...base, loans: [{ ...loan, tokenId: badTokenId }] }, { hubEntityId: HUB }))
+        .toThrow('LENDING_TOKEN_ID_INVALID:loan.tokenId');
+    }
+    for (const badUpdatedAt of [undefined, null, -1, 1.5, '10', Number.NaN]) {
+      expect(() => decodeLendingState({ ...base, savings: [{ ...pool, updatedAt: badUpdatedAt }] }, { hubEntityId: HUB }))
+        .toThrow('Invalid loan clock');
+    }
+    expect(decodeLendingState({ ...base, savings: [{ ...pool, updatedAt: 0 }] }, { hubEntityId: HUB }).savings[0]?.updatedAt).toBe(0);
   });
 });

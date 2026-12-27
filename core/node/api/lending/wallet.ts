@@ -119,6 +119,12 @@ const interest = (value: unknown): number => {
   return normalizeInterestBps(value);
 };
 
+const positiveTokenId = (value: unknown, field: string): number => {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0)
+    throw new Error(`LENDING_TOKEN_ID_INVALID:${field}`);
+  return value;
+};
+
 const term = normalizeLendingTerm;
 
 export function decodeLendingState(
@@ -172,7 +178,7 @@ export function decodeLendingState(
       positionId: String(pool['positionId'] || ''),
       hubEntityId: String(pool['hubEntityId'] || ''),
       lenderEntityId: String(pool['lenderEntityId'] || ''),
-      tokenId: Number(pool['tokenId'] || 0),
+      tokenId: positiveTokenId(pool['tokenId'], 'pool.tokenId'),
       principalAmount: money(pool['principalAmount'], 'pool.principalAmount'),
       closeAmount: money(pool['closeAmount'], 'pool.closeAmount'),
       matured: pool['matured'] === true,
@@ -184,14 +190,14 @@ export function decodeLendingState(
       interestBps: interest(pool['interestBps']),
       termId: term(pool['termId']),
       status: String(pool['status'] || ''),
-      updatedAt: Number(pool['updatedAt'] || 0),
+      updatedAt: clock(pool['updatedAt'], 0),
     })),
     loans: loans.map(loan => ({
       loanId: String(loan['loanId'] || ''),
       requestId: String(loan['requestId'] || ''),
       hubEntityId: String(loan['hubEntityId'] || ''),
       borrowerEntityId: String(loan['borrowerEntityId'] || ''),
-      tokenId: Number(loan['tokenId'] || 0),
+      tokenId: positiveTokenId(loan['tokenId'], 'loan.tokenId'),
       principalAmount: money(loan['principalAmount'], 'loan.principalAmount'),
       accruedAt: clock(loan['accruedAt'], 0),
       accruedInterest: money(loan['accruedInterest'], 'loan.accruedInterest'),
