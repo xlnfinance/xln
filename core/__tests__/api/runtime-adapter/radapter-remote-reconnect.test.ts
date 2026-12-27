@@ -456,6 +456,11 @@ test('remote adapter ignores Entity height replies so the next tick never looks 
     pushTick(socket, 11);
     expect(adapter.currentHeight).toBe(11);
     expect(heights).toEqual([11]);
+
+    // Malformed fractional tick height must be ignored without corrupting the frontier.
+    pushTick(socket, 11.5);
+    expect(adapter.currentHeight).toBe(11);
+    expect(heights).toEqual([11]);
   } finally {
     adapter.disconnect();
     (globalThis as unknown as { WebSocket: typeof WebSocket }).WebSocket = previousWebSocket;

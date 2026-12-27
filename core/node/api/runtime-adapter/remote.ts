@@ -317,7 +317,8 @@ export class RemoteRuntimeAdapter implements RuntimeAdapter {
   }
 
   private noteHeight(height: unknown, options: { allowDecrease?: boolean } = {}): void {
-    const next = Math.max(0, Math.floor(Number(height || 0)));
+    if (typeof height !== 'number' || !Number.isSafeInteger(height) || height < 0) return;
+    const next = height;
     if (options.allowDecrease === true ? next === this.height : next <= this.height) return;
     this.height = next;
     for (const cb of this.changeCbs) cb(this.height);

@@ -91,19 +91,19 @@ const isRuntimeHeightReadPath = (path: string): boolean => {
   if (!normalized) return false;
   if (RUNTIME_HEIGHT_READ_PATHS.has(normalized)) return true;
   const parts = normalized.split('/');
-  if (parts.length === 2 && parts[0] === 'frame') return true;
-  if (parts.length === 3 && parts[0] === 'entity' && parts[2] === 'queued-payment') return true;
+  if (parts.length === 2 && parts[0] === 'frame' && Boolean(parts[1])) return true;
+  if (parts.length === 3 && parts[0] === 'entity' && Boolean(parts[1]) && parts[2] === 'queued-payment') return true;
   return false;
 };
 
 const isEntityLendingReadPath = (path: string): boolean => {
   const parts = path.trim().replace(/^\/+|\/+$/g, '').split('/');
-  return parts.length === 3 && parts[0] === 'entity' && parts[2] === 'lending';
+  return parts.length === 3 && parts[0] === 'entity' && Boolean(parts[1]) && parts[2] === 'lending';
 };
 
 const isEntityCrossOrderReadPath = (path: string): boolean => {
   const parts = path.trim().replace(/^\/+|\/+$/g, '').split('/');
-  return parts.length === 4 && parts[0] === 'entity' && parts[2] === 'cross-order' && Boolean(parts[3]);
+  return parts.length === 4 && parts[0] === 'entity' && Boolean(parts[1]) && parts[2] === 'cross-order' && Boolean(parts[3]);
 };
 
 export const heightFromPayload = (payload: unknown): number => {
