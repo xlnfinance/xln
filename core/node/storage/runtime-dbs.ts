@@ -714,6 +714,7 @@ export const closeStorageDb = async (
   state[fields.dbField] = null;
   state[fields.openField] = null;
   delete state[fields.openedField];
+  storageEpochRecoveryCompleted.delete(resolveStorageRotationMarkerPath(env));
   await closeRuntimeDbHandle(env, `storage-${role}`, db);
 };
 
@@ -1071,6 +1072,7 @@ export const closeRuntimeWalDb = async (env: RuntimeReplica): Promise<void> => {
   }
   state.runtimeWalDb = null;
   state.runtimeWalDbOpenPromise = null;
+  storageEpochRecoveryCompleted.delete(resolveStorageRotationMarkerPath(env));
   await closeRuntimeDbHandle(env, 'runtime-wal', db);
 };
 

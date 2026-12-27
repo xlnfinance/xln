@@ -26,10 +26,10 @@ import {
   readPersistedFrameJournal,
 } from '../../../runtime';
 
-const buildSignedGossipProfile = (
+const buildSignedGossipProfile = async (
   index: number,
   jurisdiction: { name: string; chainId: number; entityRegistryAddress: string; depositoryAddress: string },
-): Profile => {
+): Promise<Profile> => {
   const wallet = new Wallet(`0x${(index + 1).toString(16).padStart(64, '0')}`);
   const peerRuntimeId = wallet.address.toLowerCase();
   const peerEntityId = generateLazyEntityId([peerRuntimeId], 1n).toLowerCase();
@@ -145,7 +145,7 @@ test('watchtower backup strips 50 gossip profiles, uses binary msgpack v3, and s
     await processRuntime(env, []);
 
     for (let i = 0; i < 50; i += 1) {
-      env.gossip!.announce(buildSignedGossipProfile(i, jurisdiction));
+      env.gossip!.announce(await buildSignedGossipProfile(i, jurisdiction));
     }
     expect(env.gossip!.getProfiles().length).toBeGreaterThanOrEqual(50);
 

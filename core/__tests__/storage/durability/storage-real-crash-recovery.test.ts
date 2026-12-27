@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync } from 'fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { Level } from 'level';
 
 import {
   closeInfraDb,
@@ -39,6 +40,7 @@ import { dbRootPath } from '../../../runtime/replica/platform';
 import { computeCanonicalStateHashFromEnv } from '../../../node/storage/canonical-hash';
 import { buildCertifiedEntityHeadPlan } from '../../../entity/consensus/certified-head-plan';
 import {
+  listArchivedWalEpochs,
   readStorageHead,
   readStorageFrameRecord,
   loadEntityStatesAtHeightFromStorage,
@@ -82,6 +84,15 @@ afterEach(() => {
   for (const id of namespaces.splice(0)) {
     for (const suffix of ['', '-storage-current', '-storage-previous', '-wal', '-history-views', '-events', '-infra']) {
       rmSync(join(dbRootPath, id + suffix), { recursive: true, force: true });
+    }
+    try {
+      for (const name of readdirSync(dbRootPath)) {
+        if (name.startsWith(`${id}-wal-epoch-`)) {
+          rmSync(join(dbRootPath, name), { recursive: true, force: true });
+        }
+      }
+    } catch {
+      // root dir may not exist yet
     }
   }
 });
@@ -429,10 +440,28 @@ describe('real process storage crash recovery', () => {
         const liveHistoryDb = getRuntimeWalDb(restored);
 
         expect((await readStorageHead(liveHistoryDb))?.latestSnapshotHeight).toBe(3);
-        expect(await countSnapshotBodyKeys(liveHistoryDb, 1)).toBeGreaterThan(0);
-        expect(await readRawOrNull(liveHistoryDb, keySnapshotManifest(1))).toBeTruthy();
         expect(await countSnapshotBodyKeys(liveHistoryDb, 2)).toBe(0);
         expect(await readRawOrNull(liveHistoryDb, keySnapshotManifest(2))).toBeNull();
+        // Frame 3 rotated the WAL epoch from [1..3] because the crash fixture
+        // filled epochReplayBytes to epochMaxBytes: published snapshot 1 lives
+        // inside the immutable archive, and orphan snapshot 2 was collected first.
+        const archivedEpochs = await listArchivedWalEpochs(restored);
+        expect(archivedEpochs.length).toBe(1);
+        expect(archivedEpochs[0]!.startHeight).toBe(1);
+        expect(archivedEpochs[0]!.endHeight).toBe(3);
+        const archiveDb = new Level<Buffer, Buffer>(archivedEpochs[0]!.path, {
+          valueEncoding: 'buffer',
+          keyEncoding: 'binary',
+        });
+        await archiveDb.open();
+        try {
+          expect(await countSnapshotBodyKeys(archiveDb, 1)).toBeGreaterThan(0);
+          expect(await readRawOrNull(archiveDb, keySnapshotManifest(1))).toBeTruthy();
+          expect(await countSnapshotBodyKeys(archiveDb, 2)).toBe(0);
+          expect(await readRawOrNull(archiveDb, keySnapshotManifest(2))).toBeNull();
+        } finally {
+          await archiveDb.close();
+        }
       } finally {
         await closeRuntimeDb(restored);
         await closeInfraDb(restored);
