@@ -21,22 +21,34 @@ export type CopyQuestion = {
 
 const shortId = (value: string): string => (value.length > 18 ? `${value.slice(0, 10)}…${value.slice(-6)}` : value);
 
-/** Keep only copies not strictly covered by another copy so sorting stays transitive even with split branches. */
+/**
+ * Keep only non-covered tower copies in the frontier so sorting stays transitive even with split branches,
+ * while ALWAYS retaining any user-provided file (shown after the frontier if strictly covered).
+ */
 export function rankCopyChoices(copies: readonly RuntimeRecoveryCandidate[]): Readonly<{
   sorted: RuntimeRecoveryCandidate[];
   diverged: boolean;
 }> {
-  const frontier = copies.filter((copy, i) =>
-    !copies.some((other, j) => i !== j && compareWithCopy(copy.tipBundle, other.tipBundle) === 'covered' && compareWithCopy(other.tipBundle, copy.tipBundle) === 'newer'));
-  const sorted = [...frontier].sort((a, b) => {
-    const relation = compareWithCopy(a.tipBundle, b.tipBundle);
-    if (relation === 'covered') return 1;
-    if (relation === 'newer') return -1;
-    return (b.runtimeHeight - a.runtimeHeight) || (b.createdAt - a.createdAt);
+  const isStrictlyCovered = (copy: RuntimeRecoveryCandidate, i: number) =>
+    copies.some((other, j) =>
+      i !== j
+      && compareWithCopy(copy.tipBundle, other.tipBundle) === 'covered'
+      && compareWithCopy(other.tipBundle, copy.tipBundle) === 'newer');
+  const frontier = copies.filter((copy, i) => !isStrictlyCovered(copy, i));
+  const coveredFiles = copies.filter((copy, i) => copy.source === 'file' && isStrictlyCovered(copy, i));
+  const byRecency = (a: RuntimeRecoveryCandidate, b: RuntimeRecoveryCandidate) =>
+    (b.runtimeHeight - a.runtimeHeight) || (b.createdAt - a.createdAt);
+  const sortedFrontier = [...frontier].sort((a, b) => {
+    const ab = compareWithCopy(a.tipBundle, b.tipBundle);
+    const ba = compareWithCopy(b.tipBundle, a.tipBundle);
+    if (ab === 'covered' && ba === 'newer') return 1;
+    if (ab === 'newer' && ba === 'covered') return -1;
+    return byRecency(a, b);
   });
-  const first = sorted[0];
-  const diverged = first !== undefined && sorted.some((copy, i) => i > 0 && compareWithCopy(first.tipBundle, copy.tipBundle) === 'split');
-  return { sorted, diverged };
+  const sortedCoveredFiles = [...coveredFiles].sort(byRecency);
+  const first = sortedFrontier[0];
+  const diverged = first !== undefined && sortedFrontier.some((copy, i) => i > 0 && compareWithCopy(first.tipBundle, copy.tipBundle) === 'split');
+  return { sorted: [...sortedFrontier, ...sortedCoveredFiles], diverged };
 }
 
 /** The same keys already have a wallet somewhere, or nobody can say. Its owner decides before anything opens here. */

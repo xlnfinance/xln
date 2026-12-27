@@ -28,9 +28,10 @@ const readMoney = async (page: Page) => {
 };
 
 /** The answer to the question that stands between the keys and an empty or older wallet. */
-async function takeTowerCopy(page: Page): Promise<void> {
+async function takeTowerCopy(page: Page, expectedTitle?: string): Promise<void> {
   const question = page.getByTestId('copy-choice');
-  await expect(question.getByRole('heading')).toBeVisible({ timeout: 15_000 });
+  if (expectedTitle) await expect(question.getByRole('heading')).toHaveText(expectedTitle, { timeout: 15_000 });
+  else await expect(question.getByRole('heading')).toBeVisible({ timeout: 15_000 });
   await question.getByTestId('copy-restore-newest').click();
 }
 
@@ -121,7 +122,7 @@ test('a wallet of 24 random words opens after three of them are typed back, and 
     await device.locator('textarea').fill(paper.join(' '));
     await device.getByRole('button', { name: 'Restore keys', exact: true }).click();
     await completeWalletSetup(device, { towerUrl: towerUrl() });
-    await takeTowerCopy(device);
+    await takeTowerCopy(device, 'Existing backup found');
   });
 });
 
@@ -157,7 +158,7 @@ test('a test wallet goes on at another device although the chosen file is older 
     await device.getByTestId('create-tower-url').fill(towerUrl());
     await device.getByRole('button', { name: 'Restore wallet', exact: true }).click();
     await flowStep('The file is older than the copy at the tower: take the newer one.');
-    await takeTowerCopy(device);
+    await takeTowerCopy(device, 'The tower keeps a newer copy');
   }, async device => {
     await flowStep('Get more test money on this device.');
     await device.getByTestId('home-faucet').click({ timeout: 55_000 });

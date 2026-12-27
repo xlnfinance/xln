@@ -110,3 +110,28 @@ test('CopyChoice drops strictly covered copies even at higher runtimeHeight and 
   expect(html).not.toContain('Newest backup');
   expect(html).not.toContain('Restore newest backup');
 });
+
+test('CopyChoice retains a strictly covered user file beside a newer tower copy and hides Start fresh', async () => {
+  prepareDom();
+  const { CopyChoice, rankCopyChoices } = await import('../components/gate/CopyChoice');
+  const oldFile = makeCandidate('file-old', 2, [['a', 2]], 'file');
+  const newerTower = makeCandidate('tower-new', 10, [['a', 10]], 'tower');
+  const ranked = rankCopyChoices([oldFile, newerTower]);
+  expect(ranked.sorted.map(c => c.id)).toEqual(['tower-new', 'file-old']);
+  expect(ranked.diverged).toBe(false);
+
+  const html = renderToStaticMarkup(
+    <CopyChoice copies={[oldFile, newerTower]} doubt={null} answer={() => {}} onBack={() => {}} />,
+  );
+  expect(html).toContain('The tower keeps a newer copy');
+  expect(html).toContain('Restore my file');
+  expect(html).toContain('Restore newest backup');
+  expect(html).not.toContain('Start a fresh Runtime with these keys');
+});
+
+test('CopyChoice breaks ties on equal copies by runtimeHeight instead of input order', async () => {
+  const { rankCopyChoices } = await import('../components/gate/CopyChoice');
+  const eqLow = makeCandidate('eq-1', 1, [['a', 5]], 'tower');
+  const eqHigh = makeCandidate('eq-9', 9, [['a', 5]], 'tower');
+  expect(rankCopyChoices([eqLow, eqHigh]).sorted.map(c => c.id)).toEqual(['eq-9', 'eq-1']);
+});
