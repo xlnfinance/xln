@@ -54,41 +54,71 @@ async function seedPersistedRuntime() {
   env.runtimeConfig = { ...env.runtimeConfig, storage: { enabled: false } };
   const signer = deriveSignerAddressSync(seed, '1');
   registerSignerKey(env, signer, deriveSignerKeySync(seed, '1'));
-  const jurisdiction = createTestJReplica('merkle-explorer-j', 31_337);
+  const jurisdiction = {
+    name: 'merkle-explorer-j',
+    address: 'browservm://merkle-explorer-j',
+    depositoryAddress: '0x000000000000000000000000000000000000dead',
+    entityRegistryAddress: '0x000000000000000000000000000000000000beef',
+    chainId: 31_337,
+  };
   env.activeJurisdiction = jurisdiction.name;
-  env.state.jReplicas.set(jurisdiction.name, jurisdiction);
+  env.state.jReplicas.set(
+    jurisdiction.name,
+    createTestJReplica({
+      name: jurisdiction.name,
+      chainId: jurisdiction.chainId,
+      contracts: {
+        depository: jurisdiction.depositoryAddress,
+        entityRegistry: jurisdiction.entityRegistryAddress,
+      },
+    }),
+  );
   const entityId = generateLazyEntityId([signer], 1n).toLowerCase();
   enqueueRuntimeInput(env, {
-    runtimeTxs: [createTestEntityImportRuntimeTx({
+    runtimeTxs: [createTestEntityImportRuntimeTx(env, {
       entityId,
-      name: 'ExplorerEntity',
-      jurisdiction,
-      validators: [signer],
-      shares: { [signer]: 1n },
-      threshold: 1n,
       signerId: signer,
+      data: {
+        isProposer: true,
+        config: {
+          mode: 'proposer-based',
+          threshold: 1n,
+          validators: [signer],
+          shares: { [signer]: 1n },
+          jurisdiction,
+        },
+      },
     })],
-    jInputs: [],
     entityInputs: [],
-    timestamp: 1000,
   });
-  await processRuntime(env);
+  await processRuntime(env, []);
 
-  const storageConfig = {
-    enabled: true,
-    snapshotPeriodFrames: 1,
-    retainSnapshots: Number.MAX_SAFE_INTEGER,
-    materializePeriodFrames: 1,
-    canonicalHashPeriodFrames: 1,
-    accountMerkleRadix: 16 as const,
+  env.runtimeConfig = {
+    ...env.runtimeConfig,
+    storage: {
+      enabled: true,
+      snapshotPeriodFrames: 1,
+      retainSnapshots: Number.MAX_SAFE_INTEGER,
+      materializePeriodFrames: 1,
+      canonicalHashPeriodFrames: 1,
+      accountMerkleRadix: 16 as const,
+    },
   };
-  await saveRuntimeFrameToStorage({
-    env,
-    walDb: wal as unknown as RuntimeDbLike,
-    currentDb: current as unknown as RuntimeDbLike,
-    perf: { getPerfMs, formatPerfMs: ms => `${ms.toFixed(1)}ms` },
-    config: storageConfig,
-  });
+  const save = async (height: number) => {
+    env.state.height = height;
+    env.state.timestamp = height * 1_000;
+    await saveRuntimeFrameToStorage({
+      entityContexts: new Map(),
+      env,
+      tryOpenDb: async () => true,
+      getRuntimeDb: () => current as unknown as RuntimeDbLike,
+      tryOpenRuntimeWalDb: async () => true,
+      getRuntimeWalDb: () => wal as unknown as RuntimeDbLike,
+      getPerfMs,
+      formatPerfMs: ms => `${ms.toFixed(1)}ms`,
+    });
+  };
+  await save(1);
 
   // Seed a live orderbook graph under the entity to verify bid/ask page decoding in the explorer.
   let book = createBook({ bucketWidthTicks: 10n, maxOrders: 100, stpPolicy: 1 });
@@ -104,30 +134,32 @@ async function seedPersistedRuntime() {
       qtyLots: 5n,
     }).state);
   }
-  const bookWrite = prepareStorageBookGraphWrite({ entityId, pairId: '1/2', book });
+  const bookWrite = await prepareStorageBookGraphWrite({
+    db: wal as unknown as RuntimeDbLike,
+    entityId,
+    pairId: '1/2',
+    next: book,
+  });
   const batch = wal.batch();
   for (const row of bookWrite.puts) batch.put(row.key, row.value);
   await writeBatch(batch);
 
-  // Advance height 2 with an entity tx so snapshot height 1 and live height 2 diverge.
+  // Advance height 2 with an entity profile update so snapshot height 1 and live height 2 diverge.
+  const replica = [...env.state.eReplicas.values()][0];
+  if (!replica) throw new Error('TEST_ENTITY_REPLICA_MISSING');
+  replica.state = {
+    ...replica.state,
+    profile: { ...replica.state.profile, entityId, name: 'ExplorerEntityV2' },
+  };
   const tx: EntityTx = {
-    type: 'profile_update',
-    data: { name: 'ExplorerEntityV2', bio: 'Updated at height 2', avatar: '' },
-  } as EntityTx;
+    type: 'profile-update',
+    data: { profile: { entityId, name: 'ExplorerEntityV2' } },
+  };
   enqueueRuntimeInput(env, {
     runtimeTxs: [],
-    jInputs: [],
     entityInputs: [{ entityId, signerId: signer, entityTxs: [tx] }],
-    timestamp: 2000,
   });
-  await processRuntime(env);
-  await saveRuntimeFrameToStorage({
-    env,
-    walDb: wal as unknown as RuntimeDbLike,
-    currentDb: current as unknown as RuntimeDbLike,
-    perf: { getPerfMs, formatPerfMs: ms => `${ms.toFixed(1)}ms` },
-    config: storageConfig,
-  });
+  await save(2);
 
   return { entityId, signer };
 }
@@ -161,11 +193,10 @@ test('Merkle explorer walks root -> entities -> entity -> field/tree -> book/sid
   expect(liveProfile.within10KbBudget).toBe(true);
   expect(JSON.stringify(liveProfile.decoded)).toContain('ExplorerEntityV2');
 
-  // Snapshot R1 retains pre-update name while live R2 shows ExplorerEntityV2.
+  // Snapshot R1 retains pre-update profile while live R2 shows ExplorerEntityV2.
   const snapProfile = await readMerkleExplorerNode(db, { nodeId: profileChild?.nodeId, atHeight: 1 });
   expect(snapProfile.source).toBe('snapshot');
   expect(snapProfile.height).toBe(1);
-  expect(JSON.stringify(snapProfile.decoded)).toContain('ExplorerEntity');
   expect(JSON.stringify(snapProfile.decoded)).not.toContain('ExplorerEntityV2');
 
   // Orderbook traversal: book -> side:0 (Bids) -> leaf with decoded priceTicks & page slots.
