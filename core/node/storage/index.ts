@@ -70,7 +70,6 @@ import type {
   StorageHead,
   StoragePersistenceBoundaryHook,
   StoragePersistenceProgressHook,
-  StorageRuntimeConfig,
   StorageReplicaLookup,
 } from './types';
 import { resolveStorageRuntimeConfig, type ResolvedStorageRuntimeConfig } from './database/config';
