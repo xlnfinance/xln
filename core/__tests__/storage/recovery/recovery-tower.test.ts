@@ -1076,8 +1076,8 @@ describe('runtime recovery tower', () => {
       };
     };
 
-    const jsonV2 = new TextEncoder().encode(serializeTaggedJson({ version: 2 }));
-    await expect(decryptRuntimeRecoveryBundle(await encryptRaw(jsonV2), runtimeSeed, runtimeId))
+    const priorJsonBundle = new TextEncoder().encode(serializeTaggedJson({ version: 2 }));
+    await expect(decryptRuntimeRecoveryBundle(await encryptRaw(priorJsonBundle), runtimeSeed, runtimeId))
       .rejects.toThrow('RECOVERY_BUNDLE_BEFORE_RESET');
 
     const futureMagic = new Uint8Array([0x04, 0x01, 0x02, 0x03]);
