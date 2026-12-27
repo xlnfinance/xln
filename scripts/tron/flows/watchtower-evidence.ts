@@ -62,10 +62,12 @@ const postJson = async (fetchImpl: FetchLike, url: string, body: unknown): Promi
   return response.json();
 };
 
+const defaultFetch: FetchLike = (url, init) => fetch(url, init);
+
 export const readSolidifiedTransaction = async (
   solidityHost: string,
   hash: string,
-  fetchImpl: FetchLike = fetch as unknown as FetchLike,
+  fetchImpl: FetchLike = defaultFetch,
 ): Promise<VerifiedTronTransaction> => {
   const txid = normalizeTronTxid(hash);
   const info = (await postJson(fetchImpl, `${solidityHost}/walletsolidity/gettransactioninfobyid`, { value: txid })) as TronTransactionInfo;
@@ -76,7 +78,7 @@ export const readSolidifiedTransaction = async (
 export const assertAccountNeverActivated = async (
   solidityHost: string,
   addressHex41: string,
-  fetchImpl: FetchLike = fetch as unknown as FetchLike,
+  fetchImpl: FetchLike = defaultFetch,
 ): Promise<void> => {
   if (!/^41[0-9a-f]{40}$/.test(addressHex41)) throw new Error(`NATIVE_WATCHTOWER_ADDRESS_INVALID:${addressHex41}`);
   const account = (await postJson(fetchImpl, `${solidityHost}/walletsolidity/getaccount`, { address: addressHex41 })) as Record<string, unknown>;

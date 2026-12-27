@@ -493,7 +493,9 @@ export const advanceCertifiedBoardFinality = (
   };
 };
 
-export const getCertifiedBoardNodeStore = (env: EntityRuntimeContext): CertifiedBoardNodeStore => {
+export type CertifiedBoardNodeContext = Pick<EntityRuntimeContext, 'infrastructure'>;
+
+export const getCertifiedBoardNodeStore = (env: CertifiedBoardNodeContext): CertifiedBoardNodeStore => {
   env.infrastructure ??= {};
   env.infrastructure.certifiedBoardNodes ??= new Map();
   return env.infrastructure.certifiedBoardNodes;
@@ -572,7 +574,7 @@ export const resolveSigningCertifiedBoardHash = (
  * always says which. Consensus mutation paths must use observer-root lookup.
  */
 export const resolveStackCertifiedRegisteredBoardRecord = (
-  env: EntityRuntimeContext,
+  env: CertifiedBoardNodeContext & Pick<EntityRuntimeContext, 'state'>,
   entityId: string,
   jurisdiction: Pick<JurisdictionConfig, 'chainId' | 'depositoryAddress' | 'entityRegistryAddress'>,
 ): CertifiedBoardRecord | null => {

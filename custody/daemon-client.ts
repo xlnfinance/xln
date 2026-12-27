@@ -1,8 +1,7 @@
 import { SigningKey, hexlify } from 'ethers';
 import { deriveSignerAddressSync, deriveSignerKeySync } from '../core/account/crypto';
-import type { EntityRuntimeContext } from '../core/entity/runtime-context';
 import type { EntityState } from '../core/entity/types';
-import { hashCertifiedBoardNode, verifyCertifiedBoardProof } from '../core/jurisdiction/machine/board-registry';
+import { type CertifiedBoardNodeContext, hashCertifiedBoardNode, verifyCertifiedBoardProof } from '../core/jurisdiction/machine/board-registry';
 import { createStructuredLogger } from '../core/support/logger';
 import { RuntimeAdapterError } from '../core/node/api/runtime-adapter/errors';
 import type {
@@ -325,7 +324,7 @@ export class DaemonRpcClient {
     entity: string,
     payer?: string,
   ): {
-    env: EntityRuntimeContext;
+    env: CertifiedBoardNodeContext;
     observerState: EntityState;
     custodyEntityId: string;
     hubEntityIds: string[];
@@ -380,7 +379,7 @@ export class DaemonRpcClient {
       ...(snapshot.jHistoryFinality ? { jHistoryFinality: { ...snapshot.jHistoryFinality } } : {}),
       ...(certifiedBoardState ? { certifiedBoardState } : {}),
     } as EntityState;
-    const env = { infrastructure: { certifiedBoardNodes } } as unknown as EntityRuntimeContext;
+    const env: CertifiedBoardNodeContext = { infrastructure: { certifiedBoardNodes } };
     return { env, observerState, custodyEntityId: entity, hubEntityIds };
   }
 

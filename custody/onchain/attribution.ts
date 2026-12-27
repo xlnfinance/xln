@@ -1,8 +1,7 @@
 import { provenance } from './provenance';
 import { AbiCoder, id, keccak256, ZeroHash } from 'ethers';
-import type { EntityRuntimeContext } from '../../core/entity/runtime-context';
 import type { EntityState } from '../../core/entity/types';
-import { verifyHankoForHash } from '../../core/hanko/signing';
+import { verifyHankoForHash, type HankoVerificationContext } from '../../core/hanko/signing';
 import {
   batchOpCount,
   computeBatchHankoHash,
@@ -139,7 +138,7 @@ export function assertVerifiedReserveTransfer(value: unknown): asserts value is 
 export async function verifyReserveAttribution(
   transfer: VerifiedReserveTransfer,
   { description, hanko }: ReserveAttribution,
-  { env, observerState, custodyEntityId, hubEntityId, hubEntityIds }: ReserveObserver & { env: EntityRuntimeContext },
+  { env, observerState, custodyEntityId, hubEntityId, hubEntityIds }: ReserveObserver & { env: HankoVerificationContext },
 ) {
   assertVerifiedReserveTransfer(transfer);
   const receipt = verified.read(transfer);
@@ -187,7 +186,7 @@ export type RecordedReserveTransfer = Readonly<{
 export async function verifyRecordedReserveAttribution(
   recorded: RecordedReserveTransfer,
   { description, hanko }: ReserveAttribution,
-  { env, observerState, custodyEntityId, hubEntityId, hubEntityIds }: ReserveObserver & { env: EntityRuntimeContext },
+  { env, observerState, custodyEntityId, hubEntityId, hubEntityIds }: ReserveObserver & { env: HankoVerificationContext },
 ): Promise<Readonly<{ userId: string; description: string; hanko: string }>> {
   const anchor = localAnchor(observerState);
   const receivingEntity = custodyEntityId.toLowerCase();

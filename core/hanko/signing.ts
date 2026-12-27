@@ -21,6 +21,7 @@ import { compareStableText } from '../protocol/serialization';
 import { haltRuntimeFailure } from '../protocol/errors/failure-taxonomy';
 import { toUnixMs, unixMsToUnixSFloor } from '../protocol/units';
 import {
+  type CertifiedBoardNodeContext,
   getCertifiedBoardNodeStore,
   resolveObserverCertifiedBoardRecord,
   resolveStackCertifiedRegisteredBoardRecord,
@@ -678,11 +679,15 @@ const isPreviousBoardGraceAllowed = (
     )
   );
 
+export type HankoVerificationContext = CertifiedBoardNodeContext & {
+  state?: EntityRuntimeContext['state'] | undefined;
+};
+
 export function verifyHankoForHashSync(
   hankoBytes: HankoString,
   hash: string,
   expectedEntityId: string,
-  env?: EntityRuntimeContext,
+  env?: HankoVerificationContext,
   authority?: {
     registeredBoardHash?: string;
     allowPreviousBoard?: boolean;
@@ -739,8 +744,13 @@ export function verifyHankoForHashSync(
         );
       }
       // Fail closed without a stack: the same number is another company on another network.
-      return authority?.jurisdiction
-        ? resolveStackCertifiedRegisteredBoardRecord(env, entityId, authority.jurisdiction)
+      const stackState = env.state;
+      return authority?.jurisdiction && stackState
+        ? resolveStackCertifiedRegisteredBoardRecord(
+            { infrastructure: env.infrastructure, state: stackState },
+            entityId,
+            authority.jurisdiction,
+          )
         : null;
     };
     if (certifiedRegisteredBoardHash && (env || authority?.certifiedBoardRecord)) {
@@ -756,7 +766,7 @@ export function verifyHankoForHashSync(
       ? unixMsToUnixSFloor(toUnixMs(authority.observerState.timestamp))
       : authority?.observerTimestamp !== undefined
         ? unixMsToUnixSFloor(toUnixMs(authority.observerTimestamp))
-      : env
+      : env?.state
         ? unixMsToUnixSFloor(toUnixMs(env.state.timestamp))
         : 0;
     let usedPreviousBoard = false;
@@ -823,7 +833,7 @@ export async function verifyHankoForHash(
   hankoBytes: HankoString,
   hash: string,
   expectedEntityId: string,
-  env?: EntityRuntimeContext,
+  env?: HankoVerificationContext,
   authority?: Parameters<typeof verifyHankoForHashSync>[4],
 ): Promise<{ valid: boolean; entityId: string | null; usedPreviousBoard?: boolean }> {
   return verifyHankoForHashSync(hankoBytes, hash, expectedEntityId, env, authority);
