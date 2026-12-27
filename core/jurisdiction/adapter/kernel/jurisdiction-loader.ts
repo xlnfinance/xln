@@ -477,6 +477,9 @@ let browserJurisdictionsEpoch = 0;
 export const seedBrowserJurisdictionsCache = (rawPayload: unknown, fetchedAt = Date.now()): void => {
   if (!isBrowser) return;
   const data = decodeJurisdictionsData(rawPayload);
+  const now = Date.now();
+  if (!Number.isFinite(fetchedAt) || fetchedAt > now || now - fetchedAt >= BROWSER_JURISDICTIONS_CACHE_MS) return;
+  if (browserJurisdictionsCache && browserJurisdictionsCache.at >= fetchedAt) return;
   browserJurisdictionsEpoch += 1;
   browserJurisdictionsInFlight = null;
   browserJurisdictionsCache = { at: fetchedAt, data };

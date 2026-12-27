@@ -92,6 +92,8 @@ export type RpcBatchResponse = {
   error?: { message?: string };
 };
 
+export const EVEN_HEX_RE = /^0x(?:[0-9a-fA-F]{2})*$/;
+
 export type JsonRpcBatchSender = (batch: RpcBatchRequest[]) => Promise<Map<number, RpcBatchResponse>>;
 
 export type BatchCapableRpcProvider = ethers.JsonRpcProvider & {

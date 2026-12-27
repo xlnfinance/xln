@@ -230,7 +230,6 @@ export async function detectStack(apiBase: string = siteOrigin(), restart?: Test
     hubs => ({ ok: true as const, hubs }),
     (error: unknown) => ({ ok: false as const, error }),
   );
-  let seeded = false;
   try {
     const jurisdictionsPayload = await fetchJurisdictions(apiBase, controller.signal);
     const jurisdictions = pickJurisdictions(jurisdictionsPayload, apiBase);
@@ -251,13 +250,12 @@ export async function detectStack(apiBase: string = siteOrigin(), restart?: Test
     }, {}, restart);
     if (apiBase === siteOrigin()) {
       peekXLN()?.seedBrowserJurisdictionsCache?.(jurisdictionsPayload, fetchedAt);
-      seeded = true;
     }
     useApp.setState({ networks });
     return { apiBase, relayUrl: relayUrlFor(socketOrigin(apiBase)), jurisdiction, jurisdictions, jurisdictionsPayload, jurisdictionsFetchedAt: fetchedAt, preflight, hubs: hubs ?? [], ...(hubs ? {} : { hubsUnavailable: true }) };
   } finally {
     clearTimeout(timeout);
-    if (!seeded) controller.abort();
+    controller.abort();
   }
 }
 
@@ -744,7 +742,7 @@ async function runBootHostedVault(seed: string, options: HostedVaultOptions): Pr
     mark('getXLN');
     const xln = await getXLN();
     assertNotAborted();
-    if (stack?.jurisdictionsPayload && stack.apiBase === siteOrigin()) {
+    if (stack?.jurisdictionsPayload && stack.jurisdictionsFetchedAt !== undefined && stack.apiBase === siteOrigin()) {
       xln.seedBrowserJurisdictionsCache(stack.jurisdictionsPayload, stack.jurisdictionsFetchedAt);
     }
     // Replay can sign for any local jurisdiction before main() returns. Warm

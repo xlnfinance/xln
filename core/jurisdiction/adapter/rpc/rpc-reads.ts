@@ -16,7 +16,7 @@ import { buildNonFungibleTokenInfo } from '../registry/token-metadata';
 import { readDepositoryAnchorBase } from './state-anchor/rpc-depository-base';
 import { readVerifiedGetProof } from './state-anchor/rpc-state-proof';
 import { depositoryTokenCountSlot, depositoryTokenEntrySlot } from './state-anchor/rpc-storage-slots';
-import { MAX_RPC_BATCH_CALLS, type JsonRpcBatchSender, type RpcBatchRequest } from '../rpc-utils';
+import { EVEN_HEX_RE, MAX_RPC_BATCH_CALLS, type JsonRpcBatchSender, type RpcBatchRequest } from '../rpc-utils';
 
 export type AuthenticatedTokenBlock = {
   blockNumber: number;
@@ -274,7 +274,6 @@ export const readBatchedErc20TokenInfos = async (
       const unavailable = (field: string, cause: unknown): TokenRegistryReadError => new TokenRegistryReadError(
         `TOKEN_METADATA_UNAVAILABLE:${entry.tokenId}:${field}:${cause instanceof Error ? cause.message : String(cause)}`, cause,
       );
-      const EVEN_HEX_RE = /^0x(?:[0-9a-fA-F]{2})*$/;
       const decodeText = (id: number, field: string, placeholder: string): string => {
         const item = responses.get(id);
         if (!item) throw new RpcTransportUnavailableError(`TOKEN_METADATA_BATCH_RESPONSE_MISSING:${entry.tokenId}:${field}`);

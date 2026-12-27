@@ -28,6 +28,7 @@ const REQUIRED_BOOTSTRAP_FUNCTIONS = [
   'readAccountCapacity',
   'findPaymentRoutes',
   'submitCrossJurisdictionIntent',
+  'seedBrowserJurisdictionsCache',
 ] as const satisfies readonly (keyof XLNModule)[];
 
 export function isXLNModuleLoaded(module: unknown): module is XLNModule {

@@ -11,7 +11,7 @@ import { firstAddress } from '../rpc-utils';
 import type { JAdapterAddresses, JAdapterConfig } from '../types';
 import { assertDepositoryEntityRegistryBinding, assertDepositoryEntityRegistryBindingValues } from '../operations/stack-binding';
 import { parseReceiptQuantity } from '../../machine/receipt-codec';
-import { getJsonRpcBatchSender, type RpcBatchRequest, type RpcBatchResponse } from '../rpc-utils';
+import { EVEN_HEX_RE, getJsonRpcBatchSender, type RpcBatchRequest, type RpcBatchResponse } from '../rpc-utils';
 import { RpcAnswerError, RpcTransportUnavailableError } from '../../../protocol/errors/j-adapter-failure';
 import { assertRpcChainIdRaw } from './rpc-network';
 
@@ -139,9 +139,7 @@ const attachRpcReplicaContractsBatched = async (
   const fetchedAt = Date.now();
   const responses = await sendBatch(batch);
   const rpcChainId = assertRpcChainIdRaw(requireBatchResult(responses, 1, 'eth_chainId'), config.chainId);
-const EVEN_HEX_RE = /^0x(?:[0-9a-fA-F]{2})*$/;
-
-const codes = [2, 3, 4, 5].map(id => {
+  const codes = [2, 3, 4, 5].map(id => {
     const code = requireBatchResult(responses, id, 'eth_getCode');
     if (typeof code !== 'string' || !EVEN_HEX_RE.test(code)) {
       throw new RpcTransportUnavailableError(`RPC_ATTACH_CODE_INVALID:${id}`);
@@ -151,12 +149,12 @@ const codes = [2, 3, 4, 5].map(id => {
   // Check deployed bytecode before decoding receipts or binding eth_call replies so an empty contract fails with a clear message.
   assertDeployedCodes(codes, addresses);
   const receiptsItem = responses.get(6);
+  if (receiptsItem?.error) {
+    throw new RpcAnswerError(
+      `RPC_ENTITY_REGISTRY_DEPLOYMENT_ORIGIN_UNAVAILABLE:${deploymentBlock}:${String(receiptsItem.error.message || 'rpc error')}`,
+    );
+  }
   if (!receiptsItem || !Object.hasOwn(receiptsItem, 'result')) {
-    if (receiptsItem?.error) {
-      throw new RpcAnswerError(
-        `RPC_ENTITY_REGISTRY_DEPLOYMENT_ORIGIN_UNAVAILABLE:${deploymentBlock}:${String(receiptsItem.error.message || 'rpc error')}`,
-      );
-    }
     throw new RpcTransportUnavailableError(`RPC_ENTITY_REGISTRY_DEPLOYMENT_ORIGIN_UNAVAILABLE:${deploymentBlock}`);
   }
   verifyEntityRegistryDeploymentReceipts(receiptsItem.result, addresses.entityRegistry, deploymentBlock);
@@ -209,12 +207,10 @@ export const attachRpcReplicaContracts = async (
   const clauseEvaluator = ClauseEvaluator__factory.connect(addresses.clauseEvaluator, signer);
   const wantLatestHeader = config.mode !== 'tron' && config.watchOnly === true && Boolean(options?.onInitialLatestHeader);
   const sendBatch = config.mode !== 'tron' && options?.onChainIdVerified ? getJsonRpcBatchSender(provider) : undefined;
-  let codes: string[];
   if (sendBatch) {
     const batched = await attachRpcReplicaContractsBatched(
       sendBatch, config, addresses, state.entityRegistryDeploymentBlock, wantLatestHeader, options,
     );
-    codes = batched.codes;
     options?.onChainIdVerified?.(batched.rpcChainId);
   } else {
     const [codeResults, originResult, bindingResult, latestHeaderResult] = await Promise.all([
@@ -241,7 +237,7 @@ export const attachRpcReplicaContracts = async (
     ]);
     // Every Wave-1 RPC call above is already settled, so throwing here cannot
     // leave sibling reads in XlnJsonRpcProvider.pendingReads during destroy().
-    codes = [];
+    const codes: string[] = [];
     for (const result of codeResults) {
       if (!result.ok) throw result.error;
       codes.push(result.value);

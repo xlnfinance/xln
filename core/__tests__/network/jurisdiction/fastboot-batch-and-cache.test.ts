@@ -6,8 +6,9 @@ import {
 } from '../../../../jurisdictions/typechain-types/index.ts';
 import { attachRpcReplicaContracts } from '../../../jurisdiction/adapter/rpc/rpc-contract-attachment';
 import { readBatchedErc20TokenInfos } from '../../../jurisdiction/adapter/rpc/rpc-reads';
-import { decodeRpcResponse } from '../../../jurisdiction/adapter/rpc-utils';
-import type { RpcBatchRequest, RpcBatchResponse } from '../../../jurisdiction/adapter/rpc-utils';
+import { decodeRpcResponse, sendRpcBatch } from '../../../jurisdiction/adapter/rpc-utils';
+import { createXlnJsonRpcProvider } from '../../../jurisdiction/adapter/kernel/factory';
+import type { BatchCapableRpcProvider, RpcBatchRequest, RpcBatchResponse } from '../../../jurisdiction/adapter/rpc-utils';
 import type { JAdapterAddresses, JAdapterConfig } from '../../../jurisdiction/adapter/types';
 import { RpcAnswerError, RpcTransportUnavailableError } from '../../../protocol/errors/j-adapter-failure';
 import { seedBrowserJurisdictionsCache } from '../../../jurisdiction/adapter/kernel/jurisdiction-loader';
@@ -218,11 +219,72 @@ describe('FastBoot W2 batched RPC and cache seeding', () => {
         });
         const loaded = await loadJurisdictionsAsync();
         if (fetches !== 0 || loaded.jurisdictions.arrakis.chainId !== 31337) process.exit(3);
+        const now = Date.now();
+        // Expired, future, or older fetchedAt must never replace a newer cached payload.
+        seedBrowserJurisdictionsCache({
+          version: '1',
+          lastUpdated: '2026-12-28T00:00:00.000Z',
+          jurisdictions: {
+            arrakis: {
+              name: 'Stale testnet',
+              chainId: 31338,
+              blockTimeMs: 1000,
+              rpc: '/rpc',
+              explorer: '',
+              currency: 'ETH',
+              status: 'active',
+              contracts: { depository: '0x${'a'.repeat(40)}', entityRegistry: '0x${'b'.repeat(40)}' },
+            },
+          },
+          defaults: { timeout: 30000, retryAttempts: 3, gasLimit: 1000000 },
+        }, now - 20_000);
+        seedBrowserJurisdictionsCache({
+          version: '1',
+          lastUpdated: '2026-12-28T00:00:00.000Z',
+          jurisdictions: {
+            arrakis: {
+              name: 'Older testnet',
+              chainId: 31339,
+              blockTimeMs: 1000,
+              rpc: '/rpc',
+              explorer: '',
+              currency: 'ETH',
+              status: 'active',
+              contracts: { depository: '0x${'a'.repeat(40)}', entityRegistry: '0x${'b'.repeat(40)}' },
+            },
+          },
+          defaults: { timeout: 30000, retryAttempts: 3, gasLimit: 1000000 },
+        }, now - 1);
+        const stillFresh = await loadJurisdictionsAsync();
+        if (fetches !== 0 || stillFresh.jurisdictions.arrakis.chainId !== 31337) process.exit(4);
       `],
       stderr: 'pipe',
       stdout: 'pipe',
     });
     expect(probe.stderr.toString()).toBe('');
     expect(probe.exitCode).toBe(0);
+  });
+
+  test('sendRpcBatch rejects missing, unexpected, and duplicate IDs and closed provider rejects batch', async () => {
+    let payload: unknown = [];
+    const server = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch: () => Response.json(payload),
+    });
+    try {
+      const req: RpcBatchRequest[] = [{ id: 1, jsonrpc: '2.0', method: 'eth_chainId', params: [] }];
+      payload = [{ jsonrpc: '2.0', result: '0x1' }];
+      await expect(sendRpcBatch(server.url.href, req)).rejects.toThrow('RPC_BATCH_ITEM_ID_MISSING');
+      payload = [{ id: 99, jsonrpc: '2.0', result: '0x1' }];
+      await expect(sendRpcBatch(server.url.href, req)).rejects.toThrow('RPC_BATCH_ITEM_ID_UNEXPECTED:99');
+      payload = [{ id: 1, jsonrpc: '2.0', result: '0x1' }, { id: 1, jsonrpc: '2.0', result: '0x2' }];
+      await expect(sendRpcBatch(server.url.href, req)).rejects.toThrow('RPC_BATCH_ITEM_ID_DUPLICATE:1');
+      const provider = createXlnJsonRpcProvider(server.url.href, 31337) as BatchCapableRpcProvider;
+      await provider.destroy();
+      await expect(provider.sendJsonRpcBatch(req)).rejects.toThrow('RPC_PROVIDER_CLOSED');
+    } finally {
+      await server.stop(true);
+    }
   });
 });
