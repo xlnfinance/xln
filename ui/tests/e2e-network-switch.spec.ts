@@ -1,7 +1,7 @@
 import { expect, flowStep, test, type Page } from './test';
 import { enterStack } from './stack';
 import { fundThroughAssets, openMove, readRoutes } from './move-wallet';
-import { LOCAL_PASSWORD, readWalletIdentity } from './wallet-ui';
+import { readWalletIdentity } from './wallet-ui';
 
 const banner = (page: Page) => page.getByTestId('jurisdiction-banner');
 const rows = (page: Page) => page.getByTestId('network-option');

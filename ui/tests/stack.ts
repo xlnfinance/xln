@@ -99,17 +99,10 @@ export async function enterStack(page: Page, providedPhrase?: string, answers?: 
   return { phrase, ...identity };
 }
 
-/** Reopen the same durable wallet after reload (auto-resumes by default; unlocks if prompted). */
+/** Reopen the same durable wallet after reload (auto-resumes by default without password). */
 export async function reopenStack(page: Page, wallet: StackWallet): Promise<void> {
-  await flowStep('Wait for the wallet to resume.');
+  await flowStep('Wait for the wallet to resume automatically.');
   const homeNav = page.getByTestId('nav-home').locator('visible=true').first();
-  const continueBtn = page.getByRole('button', { name: 'Continue', exact: true });
-  await expect(homeNav.or(continueBtn)).toBeVisible({ timeout: BOOT_TIMEOUT });
-  if (await continueBtn.isVisible().catch(() => false)) {
-    await continueBtn.click();
-    await page.getByLabel('Password', { exact: true }).fill(LOCAL_PASSWORD);
-    await page.getByRole('button', { name: 'Unlock', exact: true }).click();
-  }
   await homeNav.click({ timeout: BOOT_TIMEOUT });
   await expect(page.getByTestId('home-total')).toBeVisible({ timeout: BOOT_TIMEOUT });
   const identity = await readWalletIdentity(page);

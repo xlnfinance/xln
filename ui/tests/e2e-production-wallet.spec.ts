@@ -2,7 +2,7 @@ import { openAccount } from './open-account';
 import { expect, flowStep, test, type BrowserContext, type Page } from './test';
 import { chooseFile, completeRestore } from './file-restore-ui';
 import { HDNodeWallet } from 'ethers';
-import { choose, chooseFirstHub, importStackPhraseUi, LOCAL_PASSWORD, openSection, signBatch } from './wallet-ui';
+import { choose, chooseFirstHub, importStackPhraseUi, openSection, signBatch } from './wallet-ui';
 
 const WAIT = { timeout: 15_000 };
 // Every main function below gets its own bound; none may borrow time from another.

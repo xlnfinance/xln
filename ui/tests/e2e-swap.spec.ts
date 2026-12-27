@@ -248,9 +248,9 @@ async function swapAndLock(page: Page, screenshot: string) {
   await expect(page.getByTestId('home-send-capacity')).toContainText('WETH');
   await mkdir(directory, { recursive: true });
   await page.screenshot({ path: `${directory}/${screenshot}.png`, fullPage: true, animations: 'disabled' });
-  await flowStep('Reload: the wallet locks.');
+  await flowStep('Reload: the wallet stays signed in by default.');
   await page.reload();
-  await expect(page.getByRole('button', { name: 'Continue', exact: true })).toBeVisible();
+  await expect(page.getByTestId('nav-home').locator('visible=true').first()).toBeVisible({ timeout: 60_000 });
   expect(pageErrors).toEqual([]);
   expect(authErrors).toEqual([]);
   expect(marketHandshakeErrors).toEqual([]);
