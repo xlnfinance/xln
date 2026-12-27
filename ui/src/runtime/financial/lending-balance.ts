@@ -44,7 +44,8 @@ export function walletLendingClaims(wallet: LendingWallet): Array<readonly [numb
 
 /**
  * Desk, Sovereignty and Manage show the whole wallet, including signed loans and savings.
- * Exposures are accumulated per Account (never netting a deposit at one Hub against a loan at another),
+ * `net` aggregates per-token `bigint` balances exactly like Home, while `owed` and `unsecured`
+ * accumulate per Account (never netting a deposit at one Hub against a loan at another),
  * guaranteeing `0 <= positiveSavingsUsd <= unsecured`.
  */
 export function walletPositionUsd(
@@ -52,9 +53,11 @@ export function walletPositionUsd(
   usdOf: (tokenId: number, amount: bigint) => number,
 ) {
   let { net, owed, risk: unsecured } = wallet.usd;
+  for (const [tokenId, amount] of walletLendingBalance(wallet)) {
+    net += usdOf(tokenId, amount);
+  }
   for (const [tokenId, amount] of walletLendingClaims(wallet)) {
     const value = usdOf(tokenId, amount);
-    net += value;
     if (amount < 0n) owed -= value;
     else unsecured += value;
   }

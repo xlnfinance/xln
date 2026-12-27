@@ -45,11 +45,12 @@ test('PendingBatch speed-up snapshot rejects stale quotes, batch/signer/entity s
     entityId: '0x11',
     signerId: '0x22',
     nonce: 7,
+    batchHash: '0xbatch1',
     quote,
     cost: '0.001 ETH',
     message: 'Allow higher fee?',
   };
-  const base = { entityId: '0x11', signerId: '0x22', nonce: 7, replaced: false, refused: false, quote, error: null };
+  const base = { entityId: '0x11', signerId: '0x22', nonce: 7, batchHash: '0xbatch1', replaced: false, refused: false, quote, error: null };
   expect(isSpeedUpSnapshotCurrent(snap, base)).toBe(true);
   expect(sameSpeedUpQuote(quote, { ...quote, ceilingWei: '26' })).toBe(false);
   expect(isSpeedUpSnapshotCurrent(snap, { ...base, quote: { ...quote, ceilingWei: '26' } })).toBe(false);
@@ -58,6 +59,7 @@ test('PendingBatch speed-up snapshot rejects stale quotes, batch/signer/entity s
   expect(isSpeedUpSnapshotCurrent(snap, { ...base, quote: { ...quote, suggestedMaxFeeWei: '21' } })).toBe(false);
   expect(isSpeedUpSnapshotCurrent(snap, { ...base, quote: { ...quote, suggestedPriorityFeeWei: '3' } })).toBe(false);
   expect(isSpeedUpSnapshotCurrent(snap, { ...base, nonce: 8 })).toBe(false);
+  expect(isSpeedUpSnapshotCurrent(snap, { ...base, batchHash: '0xbatch2' })).toBe(false);
   expect(isSpeedUpSnapshotCurrent(snap, { ...base, entityId: '0x99' })).toBe(false);
   expect(isSpeedUpSnapshotCurrent(snap, { ...base, signerId: '0x88' })).toBe(false);
   expect(isSpeedUpSnapshotCurrent(snap, { ...base, replaced: true })).toBe(false);
@@ -65,15 +67,16 @@ test('PendingBatch speed-up snapshot rejects stale quotes, batch/signer/entity s
   expect(isSpeedUpSnapshotCurrent(snap, { ...base, quote: null })).toBe(false);
   expect(isSpeedUpSnapshotCurrent(snap, { ...base, error: 'RPC down' })).toBe(false);
 
-  // Async TOCTOU guard after authorize-evm-fees.
-  const liveBatch = { entityNonce: 7 };
+  // Async TOCTOU guard after authorize-evm-fees (including same-nonce batch replacement).
+  const liveBatch = { entityNonce: 7, batchHash: '0xbatch1' };
   expect(() => assertSpeedUpBatchStillCurrent(snap, { activeEntityId: '0x11', sentBatch: liveBatch })).not.toThrow();
   expect(() => assertSpeedUpBatchStillCurrent(snap, { activeEntityId: '0x99', sentBatch: liveBatch })).toThrow();
   expect(() => assertSpeedUpBatchStillCurrent(snap, { activeEntityId: '0x11', sentBatch: null })).toThrow();
-  expect(() => assertSpeedUpBatchStillCurrent(snap, { activeEntityId: '0x11', sentBatch: { entityNonce: 8 } })).toThrow();
+  expect(() => assertSpeedUpBatchStillCurrent(snap, { activeEntityId: '0x11', sentBatch: { entityNonce: 8, batchHash: '0xbatch1' } })).toThrow();
+  expect(() => assertSpeedUpBatchStillCurrent(snap, { activeEntityId: '0x11', sentBatch: { entityNonce: 7, batchHash: '0xbatch2' } })).toThrow();
   expect(() => assertSpeedUpBatchStillCurrent(snap, {
     activeEntityId: '0x11',
-    sentBatch: { entityNonce: 7, terminalFailure: { message: 'REPLACED', failedAt: 1 } },
+    sentBatch: { entityNonce: 7, batchHash: '0xbatch1', terminalFailure: { message: 'REPLACED', failedAt: 1 } },
   })).toThrow();
 });
 
@@ -106,13 +109,22 @@ test('walletPositionUsd and positiveSavingsUsd avoid cross-account netting (inva
   expect(pos).toEqual({ net: 20, owed: 80, unsecured: 100 });
   expect(savings).toBe(100);
   expect(savings).toBeLessThanOrEqual(pos.unsecured);
+  // Exact bigint net aggregation matches Home (+100 - 79.995 = 20.005, never rounded per-Account before subtracting).
+  const fractional = {
+    usd: { net: 0, owed: 0, risk: 0 },
+    accounts: [
+      { isLeft: true, doc: { lendingBalances: new Map([[1, 100_000_000n]]) } },
+      { isLeft: true, doc: { lendingBalances: new Map([[1, -79_995_000n]]) } },
+    ],
+  };
+  expect(walletPositionUsd(fractional, usdOf).net).toBe(20.005);
   // Respects right-side orientation.
   expect(positiveSavingsUsd({
     accounts: [{ isLeft: false, doc: { lendingBalances: new Map([[1, -25_000_000n]]) } }],
   }, usdOf)).toBe(25);
 });
 
-test('React error normalizer maps TIMEOUT: bank facility commitment and rewrites legacy bank/network copy', () => {
+test('React error normalizer maps TIMEOUT: bank facility commitment and rewrites bank/network copy', () => {
   const timeout = reactWalletErrorParts('TIMEOUT: bank facility commitment');
   expect(timeout.sentence).toContain('The hub approved you');
   expect(timeout.sentence).not.toMatch(/\bbank\b/i);

@@ -165,6 +165,7 @@ export type SpeedUpSnapshot = Readonly<{
 	entityId: string;
 	signerId: string;
 	nonce: number | undefined;
+	batchHash: string | undefined;
 	quote: JFeeQuote;
 	cost: string;
 	message: string;
@@ -184,6 +185,7 @@ export const isSpeedUpSnapshotCurrent = (
 		entityId: string;
 		signerId: string;
 		nonce: number | undefined;
+		batchHash: string | undefined;
 		replaced: boolean;
 		refused: boolean;
 		quote: JFeeQuote | null | undefined;
@@ -198,18 +200,22 @@ export const isSpeedUpSnapshotCurrent = (
 	snapshot.entityId === current.entityId &&
 	snapshot.signerId === current.signerId &&
 	snapshot.nonce === current.nonce &&
+	Boolean(snapshot.batchHash) &&
+	snapshot.batchHash === current.batchHash &&
 	sameSpeedUpQuote(snapshot.quote, current.quote);
 
 /** Ensures an async fee approval can never rebroadcast after a session, entity, or batch change. */
 export const assertSpeedUpBatchStillCurrent = (
 	snapshot: SpeedUpSnapshot,
-	live: { activeEntityId: string | null; sentBatch: Pick<SentJBatch, 'entityNonce' | 'terminalFailure'> | null | undefined },
+	live: { activeEntityId: string | null; sentBatch: Pick<SentJBatch, 'entityNonce' | 'batchHash' | 'terminalFailure'> | null | undefined },
 ): void => {
 	if (
 		normalizeId(live.activeEntityId) !== normalizeId(snapshot.entityId) ||
 		!live.sentBatch ||
 		live.sentBatch.terminalFailure ||
-		live.sentBatch.entityNonce !== snapshot.nonce
+		live.sentBatch.entityNonce !== snapshot.nonce ||
+		!snapshot.batchHash ||
+		live.sentBatch.batchHash !== snapshot.batchHash
 	) {
 		throw new Error('The pending J-batch changed before speed-up could be sent. Review it again.');
 	}
@@ -242,6 +248,7 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 	const held = isHeld ? heldBatch(failure?.signed === true, wallet.jurisdiction || 'the Jurisdiction') : null;
 	// Only the number of the last batch is remembered. Whether it was carried out is read from the Entity.
 	const nonce = state?.sentBatch?.entityNonce;
+	const batchHash = state?.sentBatch?.batchHash;
 	const sentBatchRef = useRef<SentJBatch | undefined>(state?.sentBatch);
 	sentBatchRef.current = state?.sentBatch;
 	useEffect(() => {
@@ -251,6 +258,7 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 		entityId: wallet.entityId,
 		signerId: wallet.signerId,
 		nonce,
+		batchHash,
 		replaced: Boolean(replaced),
 		refused,
 		quote: feeRead.data,
@@ -300,6 +308,7 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 						entityId: wallet.entityId,
 						signerId,
 						nonce,
+						batchHash,
 						quote,
 						cost: speedUpCost,
 						message,
@@ -325,6 +334,7 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 				entityId: wallet.entityId,
 				signerId,
 				nonce,
+				batchHash,
 				replaced: Boolean(replaced),
 				refused,
 				quote: feeRead.data,

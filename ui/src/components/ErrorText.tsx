@@ -1,6 +1,6 @@
 import { walletErrorParts } from '@xln/frontend/lib/utils/ui/walletError';
 
-/** Normalize legacy Svelte error copy to React wallet Hub/Jurisdiction terminology without modifying frontend/. */
+/** Rewrite Svelte error copy to React wallet Hub/Jurisdiction terminology without modifying frontend/. */
 export const normalizeWalletErrorSentence = (text: string): string =>
   text
     .replace(/\bThe bank\b/g, 'The hub')
@@ -10,7 +10,6 @@ export const normalizeWalletErrorSentence = (text: string): string =>
     .replace(/\ba bank\b/g, 'a hub')
     .replace(/\bThe network\b/g, 'The Jurisdiction')
     .replace(/\bthe network\b/g, 'the Jurisdiction')
-    .replace(/\bon the network\b/g, 'on the Jurisdiction')
     .replace(/\bthis network\b/g, 'this Jurisdiction');
 
 export const reactWalletErrorParts = (message: string): { sentence: string; details: string | null } => {
