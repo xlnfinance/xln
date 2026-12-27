@@ -146,8 +146,11 @@ describe('native build pipeline options', () => {
 			rmSync(join(dst, 'stale.js'));
 			assertSyncedMobileWallet(src, dst, 'https://xln.finance');
 
+			writeFileSync(join(dst, 'assets', 'main.js'), 'console.log("tampered");');
+			expect(() => assertSyncedMobileWallet(src, dst, 'https://xln.finance', true)).toThrow('MOBILE_WALLET_SYNC_MISMATCH:assets/main.js');
 			writeFileSync(join(src, 'assets', 'main.js.map'), '{}');
 			expect(() => assertSyncedMobileWallet(src, dst, 'https://xln.finance', true)).not.toThrow();
+			writeFileSync(join(dst, 'assets', 'main.js'), 'console.log("ok");');
 			expect(() => assertSyncedMobileWallet(src, dst, 'https://xln.finance', false)).toThrow('MOBILE_WALLET_SYNC_MISSING:assets/main.js.map');
 		} finally {
 			rmSync(src, { recursive: true, force: true });

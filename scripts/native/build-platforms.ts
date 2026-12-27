@@ -442,8 +442,10 @@ export function assertSyncedMobileWallet(
 	inline = false,
 ): void {
 	assertMobileWallet(syncedDir, expectedSite);
+	const sourceFiles = walkFiles(sourceDir);
+	const sourceRelSet = new Set(sourceFiles.map(full => path.relative(sourceDir, full).split(path.sep).join('/')));
 	const expected = new Set<string>();
-	for (const full of walkFiles(sourceDir)) {
+	for (const full of sourceFiles) {
 		const rel = path.relative(sourceDir, full).split(path.sep).join('/');
 		if (path.basename(rel) === '.DS_Store') continue;
 		if (inline && rel.endsWith('.map')) continue;
@@ -452,10 +454,9 @@ export function assertSyncedMobileWallet(
 		if (!existsSync(target)) {
 			throw new Error(`MOBILE_WALLET_SYNC_MISSING:${rel}`);
 		}
-		if (!inline || !rel.endsWith('.js')) {
-			if (fileSha256(target) !== fileSha256(full)) {
-				throw new Error(`MOBILE_WALLET_SYNC_MISMATCH:${rel}`);
-			}
+		const hasInlinedMap = inline && rel.endsWith('.js') && sourceRelSet.has(`${rel}.map`);
+		if (!hasInlinedMap && fileSha256(target) !== fileSha256(full)) {
+			throw new Error(`MOBILE_WALLET_SYNC_MISMATCH:${rel}`);
 		}
 	}
 	for (const full of walkFiles(syncedDir)) {

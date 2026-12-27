@@ -192,22 +192,24 @@ describe('custody reconcile scheduler', () => {
   test('initializes exchange schema atomically on a file DB (rollback + 2-process race)', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'xln-custody-init-'));
     try {
-      // Fault mid-init (read-only after CustodyStore init) leaves zero exchange_* tables behind.
-      const roPath = join(dir, 'readonly.sqlite');
-      const roStore = new CustodyStore(roPath);
+      // True transactional-DDL rollback proof: pre-existing exchange_markets without meta/orders/trades/ledger
+      // fails with EXCHANGE_MARKET_MISSING and rolls back all 4 newly created tables inside the IMMEDIATE tx.
+      const rollbackPath = join(dir, 'rollback.sqlite');
+      const rollbackStore = new CustodyStore(rollbackPath);
       try {
-        roStore.db.exec('PRAGMA query_only = ON;');
+        rollbackStore.db.exec('CREATE TABLE exchange_markets (market TEXT PRIMARY KEY, grid TEXT NOT NULL);');
         expect(() =>
-          new Bridge(roStore, { mode: 'simulation', dbPath: roPath, enabled: [] }, 'http://localhost:8080/ui/'),
-        ).toThrow();
-        const tables = roStore.db
+          new Bridge(rollbackStore, { mode: 'simulation', dbPath: rollbackPath, enabled: [] }, 'http://localhost:8080/ui/'),
+        ).toThrow('EXCHANGE_MARKET_MISSING:');
+        const tables = rollbackStore.db
           .query<{ name: string }, []>(
             "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'exchange_%' ORDER BY name",
           )
-          .all();
-        expect(tables).toEqual([]);
+          .all()
+          .map(row => row.name);
+        expect(tables).toEqual(['exchange_markets']);
       } finally {
-        roStore.close();
+        rollbackStore.close();
       }
 
       // Two OS processes racing to initialize Bridge exchange schema on the same WAL file both succeed cleanly.
