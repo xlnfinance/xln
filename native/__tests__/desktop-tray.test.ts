@@ -59,7 +59,7 @@ test('quit needs one explicit confirmation, cancel preserves the wallet, OS shut
 
 test('login creates no renderer, and opening the wallet requires the manual gate', () => {
 	expect(walletEntryPath(true)).toBeNull();
-	expect(walletEntryPath(false)).toBe('/ui/?gate=1');
+	expect(walletEntryPath(false)).toBe('/ui/');
 });
 
 test('the wallet keeps its storage origin across launches and never changes it on contention', async () => {

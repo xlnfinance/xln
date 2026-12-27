@@ -1,9 +1,23 @@
-import { expect, test } from 'bun:test';
+import { afterEach, expect, test } from 'bun:test';
 import {
   INACTIVITY_LOCK_MAX_MINUTES,
   normalizeInactivityLockMinutes,
   shouldLockForInactivity,
 } from './inactivity-lock';
+
+const memoryStorage = () => {
+  const map = new Map<string, string>();
+  return {
+    getItem: (k: string) => map.get(k) ?? null,
+    setItem: (k: string, v: string) => { map.set(k, String(v)); },
+    removeItem: (k: string) => { map.delete(k); },
+    clear: () => { map.clear(); },
+  };
+};
+
+afterEach(() => {
+  delete (globalThis as { localStorage?: unknown }).localStorage;
+});
 
 test('normalizeInactivityLockMinutes defaults to 0 (never auto-lock) and validates bounds', () => {
   expect(normalizeInactivityLockMinutes(null)).toBe(0);
@@ -33,4 +47,56 @@ test('shouldLockForInactivity locks precisely once elapsed time reaches configur
   expect(shouldLockForInactivity(start + 4 * 60_000 + 59_999, start, 5)).toBe(false);
   expect(shouldLockForInactivity(start + 5 * 60_000, start, 5)).toBe(true);
   expect(shouldLockForInactivity(start + 60 * 60_000, start, 5)).toBe(true);
+});
+
+test('persisted screen-lock marker survives lockAll and signed-out flag persists across reloads', async () => {
+  const ls = memoryStorage();
+  (globalThis as { localStorage?: unknown }).localStorage = ls;
+  const {
+    clearVaultSignedOut,
+    isPersistedUiLocked,
+    isVaultSignedOut,
+    markVaultSignedOut,
+    useApp,
+  } = await import('./store');
+  const vaultId = '0x' + '11'.repeat(20);
+  useApp.getState().setActiveVault(vaultId);
+  useApp.getState().setUiLocked(true);
+  expect(isPersistedUiLocked(vaultId)).toBe(true);
+  // Tab takeover calls lockAll() and must not clear an explicit ScreenLock marker.
+  useApp.getState().lockAll();
+  expect(useApp.getState().uiLocked).toBe(false);
+  expect(isPersistedUiLocked(vaultId)).toBe(true);
+  useApp.getState().setUiLocked(false);
+  expect(isPersistedUiLocked(vaultId)).toBe(false);
+
+  expect(isVaultSignedOut(vaultId)).toBe(false);
+  markVaultSignedOut(vaultId);
+  expect(isVaultSignedOut(vaultId)).toBe(true);
+  clearVaultSignedOut(vaultId);
+  expect(isVaultSignedOut(vaultId)).toBe(false);
+});
+
+test('revokeDeviceAccess keeps deviceProtection for passwordless test vaults while marking signed out', async () => {
+  const ls = memoryStorage();
+  (globalThis as { localStorage?: unknown }).localStorage = ls;
+  const { isVaultSignedOut, useApp } = await import('./store');
+  const vaultId = '0x' + '22'.repeat(20);
+  const deviceProtection = {
+    version: 1 as const,
+    keyId: 'a'.repeat(32),
+    iv: 'AAAAAAAAAAAAAAAA',
+    ciphertext: 'AQID',
+    unlockUntil: null,
+  };
+  useApp.getState().addVault({
+    id: vaultId,
+    name: 'Demo #1',
+    kind: 'test',
+    createdAt: 1,
+    deviceProtection,
+  });
+  await useApp.getState().revokeDeviceAccess(vaultId);
+  expect(isVaultSignedOut(vaultId)).toBe(true);
+  expect(useApp.getState().vaults.find(v => v.id === vaultId)?.deviceProtection).toEqual(deviceProtection);
 });

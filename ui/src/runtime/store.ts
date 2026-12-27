@@ -110,6 +110,42 @@ const PLAIN_BARS_KEY = 'xln-ui-plain-bars';
 const KEPT_TERMS_KEY = 'xln-ui-kept-terms';
 const HIDDEN_ORDERS_KEY = 'xln-ui-hidden-orders';
 const INACTIVITY_LOCK_KEY = 'xln-ui-inactivity-lock-minutes';
+const PERSISTED_UI_LOCK_KEY = 'xln-ui-screen-locked-vault';
+const SIGNED_OUT_VAULTS_KEY = 'xln-ui-signed-out-vaults';
+
+export function isPersistedUiLocked(vaultId: string | null | undefined): boolean {
+  if (!vaultId) return false;
+  return getStoredItem(PERSISTED_UI_LOCK_KEY)?.toLowerCase() === vaultId.toLowerCase();
+}
+
+function setPersistedUiLock(vaultId: string | null): void {
+  if (typeof localStorage === 'undefined') return;
+  if (vaultId) localStorage.setItem(PERSISTED_UI_LOCK_KEY, vaultId.toLowerCase());
+  else localStorage.removeItem(PERSISTED_UI_LOCK_KEY);
+}
+
+function readSignedOutVaults(): Set<string> {
+  return new Set(readHidden(SIGNED_OUT_VAULTS_KEY).map(id => id.toLowerCase()));
+}
+
+export function isVaultSignedOut(vaultId: string | null | undefined): boolean {
+  if (!vaultId) return false;
+  return readSignedOutVaults().has(vaultId.toLowerCase());
+}
+
+export function markVaultSignedOut(vaultId: string): void {
+  if (typeof localStorage === 'undefined') return;
+  const next = readSignedOutVaults();
+  next.add(vaultId.toLowerCase());
+  localStorage.setItem(SIGNED_OUT_VAULTS_KEY, JSON.stringify([...next]));
+}
+
+export function clearVaultSignedOut(vaultId: string): void {
+  if (typeof localStorage === 'undefined') return;
+  const next = readSignedOutVaults();
+  if (!next.delete(vaultId.toLowerCase())) return;
+  localStorage.setItem(SIGNED_OUT_VAULTS_KEY, JSON.stringify([...next]));
+}
 
 export const USD_PER_PX_MIN = 0.01;
 export const USD_PER_PX_MAX = 1_000_000;
@@ -272,8 +308,10 @@ type AppState = {
   activeVaultId: string | null;
   addVault: (vault: VaultMeta) => void;
   finishPasswordEnrollment: (id: string) => Promise<void>;
+  revokeDeviceAccess: (id: string) => Promise<void>;
   removeVault: (id: string, options?: { preservePasswordVault?: boolean }) => Promise<void>;
   setActiveVault: (id: string | null) => void;
+  passwordVaultRevision: number;
 
   /** Unlocked seed phrases and BrainVault V1 PQ roots, memory only. Never persisted. */
   sessionSeeds: Record<string, string>;
@@ -446,6 +484,7 @@ export const useApp = create<AppState>((set, get) => ({
   ...loadVaults(),
   activeVaultId: getStoredItem(ACTIVE_VAULT_KEY),
   addVault: vault => set({ vaults: changeStoredVaults(vaults => [...vaults.filter(v => v.id !== vault.id), vault]) }),
+  passwordVaultRevision: 0,
   finishPasswordEnrollment: async id => {
     if (!hasPasswordVault(id)) {
       throw new Error('Encrypted wallet must be saved before completing password enrollment.');
@@ -455,6 +494,18 @@ export const useApp = create<AppState>((set, get) => ({
     // Keep deviceProtection intact by default so reloads and desktop restarts never
     // log the user out or stop background payment reception. ScreenLock enforces
     // the password when the user enables an inactivity timeout or clicks Lock screen.
+    set(state => ({ passwordVaultRevision: state.passwordVaultRevision + 1 }));
+  },
+  revokeDeviceAccess: async id => {
+    const vault = get().vaults.find(v => v.id.toLowerCase() === id.toLowerCase());
+    markVaultSignedOut(id);
+    // Never delete the device key of a passwordless demo/test wallet: it may be the only local copy.
+    if (vault?.deviceProtection && hasPasswordVault(vault.id)) {
+      await deleteVaultDeviceKey(vault.id, vault.deviceProtection).catch(() => undefined);
+      const { deviceProtection: _deviceProtection, ...withoutDevice } = vault;
+      set({ vaults: changeStoredVaults(vaults => [...vaults.filter(v => v.id !== vault.id), withoutDevice]) });
+    }
+    if (isPersistedUiLocked(id)) setPersistedUiLock(null);
   },
   removeVault: async (id, options) => {
     const vault = get().vaults.find(v => v.id === id);
@@ -462,13 +513,15 @@ export const useApp = create<AppState>((set, get) => ({
     if (!options?.preservePasswordVault) {
       removePasswordVault(id);
     }
+    clearVaultSignedOut(id);
+    if (isPersistedUiLocked(id)) setPersistedUiLock(null);
     const vaults = changeStoredVaults(stored => stored.filter(v => v.id !== id));
     const sessionSeeds = { ...get().sessionSeeds };
     delete sessionSeeds[id];
     const sessionPqRoots = { ...get().sessionPqRoots };
     sessionPqRoots[id]?.fill(0);
     delete sessionPqRoots[id];
-    set({ vaults, sessionSeeds, sessionPqRoots });
+    set(state => ({ vaults, sessionSeeds, sessionPqRoots, passwordVaultRevision: state.passwordVaultRevision + 1 }));
     if (get().activeVaultId === id) {
       localStorage.removeItem(ACTIVE_VAULT_KEY);
       set({ activeVaultId: null });
@@ -504,8 +557,15 @@ export const useApp = create<AppState>((set, get) => ({
     set({ inactivityLockMinutes: normalized });
   },
   uiLocked: false,
-  setUiLocked: uiLocked => set({ uiLocked }),
+  setUiLocked: uiLocked => {
+    const activeId = get().activeVaultId;
+    if (uiLocked && activeId) setPersistedUiLock(activeId);
+    else if (!uiLocked) setPersistedUiLock(null);
+    set({ uiLocked });
+  },
   lockAll: () => {
+    // Do NOT clear the persisted ScreenLock marker here: tab takeover calls lockAll(),
+    // and clearing it would let a reload bypass an explicit ScreenLock.
     for (const root of Object.values(get().sessionPqRoots)) root.fill(0);
     set({ sessionSeeds: {}, sessionPqRoots: {}, formationDraft: null, uiLocked: false });
   },

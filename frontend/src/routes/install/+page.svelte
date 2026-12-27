@@ -92,7 +92,7 @@
                   </a>
                   <details>
                     <summary>Testnet APK checksum and install note</summary>
-                    <p>Unsigned testnet build for manual Android install. iOS TestFlight and store releases come later.</p>
+                    <p>Debug-signed testnet APK for manual Android install. Verify SHA-256 below. Save your backup before replacing an older testnet APK (debug keys differ per build). Store releases come later.</p>
                     <p>SHA-256 <code class="sum">{release.android.sha256}</code></p>
                   </details>
                 </div>

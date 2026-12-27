@@ -491,6 +491,10 @@
     "customMinutesLabel": "Minutes before screen lock",
     "minutesUnit": "minutes",
     "apply": "Apply",
-    "setPasswordHint": "Set a local password above so screen lock asks for it on unlock."
+    "setPasswordHint": "Set a local password above so screen lock asks for it on unlock.",
+    "passphraseLabel": "Passphrase",
+    "passwordLabel": "Password",
+    "incorrectPassphrase": "Incorrect passphrase or damaged wallet.",
+    "incorrectPassword": "Incorrect password or damaged wallet."
   }
 }

@@ -36,19 +36,23 @@ export function useInactivityLock(connected: boolean): void {
     lastActiveRef.current = Date.now();
     lastPointerMoveRef.current = 0;
 
+    const check = (): boolean => {
+      if (shouldLockForInactivity(Date.now(), lastActiveRef.current, lockMinutes)) {
+        setUiLocked(true);
+        return true;
+      }
+      return false;
+    };
     const markActive = (): void => {
+      if (check()) return;
       lastActiveRef.current = Date.now();
     };
     const markPointerMove = (): void => {
       const now = Date.now();
       if (now - lastPointerMoveRef.current < POINTER_MOVE_THROTTLE_MS) return;
+      if (check()) return;
       lastPointerMoveRef.current = now;
       lastActiveRef.current = now;
-    };
-    const check = (): void => {
-      if (shouldLockForInactivity(Date.now(), lastActiveRef.current, lockMinutes)) {
-        setUiLocked(true);
-      }
     };
     const onVisibility = (): void => {
       if (document.visibilityState === 'visible') check();

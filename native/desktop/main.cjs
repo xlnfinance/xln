@@ -187,7 +187,7 @@ function showMainWindow() {
 function openAction(action) {
 	if (!serverBaseUrl || quit.quitting) return;
 	if (!mainWindow || !mainWindow.webContents.getURL().startsWith(serverBaseUrl + '/ui/')) {
-		return navigateTo('/ui/?gate=1&action=' + action);
+		return navigateTo('/ui/?action=' + action);
 	}
 	showMainWindow();
 	mainWindow.webContents.send('xln-wallet-action', action);

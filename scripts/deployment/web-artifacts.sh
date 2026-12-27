@@ -81,25 +81,31 @@ case "$mode" in
       fi
     }
     trap 'rc=$?; if [ "$rc" -ne 0 ]; then restore_prev; fi; rm -rf "$stage" "$prev"' EXIT
-    [ -d frontend/build ] && mv frontend/build "$prev/frontend-build"
-    mv "$stage/frontend/build" frontend/build
-    frontend_moved=1
-    # Preserve published installer artifacts across ordinary web deploys when the new build only ships empty stubs.
-    if [ -d "$prev/frontend-build/downloads" ] && [ ! -L "$prev/frontend-build/downloads" ] && [ ! -e frontend/build/downloads ]; then
-      dl_links="$(find "$prev/frontend-build/downloads" -type l -print -quit)" || exit 1
-      [ -z "$dl_links" ] || { echo 'WEB_ARTIFACT_SYMLINK_FORBIDDEN' >&2; exit 1; }
-      cp -Rp "$prev/frontend-build/downloads" frontend/build/downloads
-      find frontend/build/downloads -type d -exec chmod 755 {} +
-      find frontend/build/downloads -type f -exec chmod 644 {} +
+    # Preserve published installer artifacts inside stage BEFORE the live swap so downloads and manifests stay atomic.
+    if [ -L "frontend/build/downloads" ]; then
+      echo 'WEB_ARTIFACT_SYMLINK_FORBIDDEN' >&2; exit 1
+    fi
+    if [ -d "frontend/build/downloads" ] && [ ! -e "$stage/frontend/build/downloads" ]; then
+      bad_dl="$(find frontend/build/downloads \( ! -type f ! -type d \) -print -quit)" || exit 1
+      [ -z "$bad_dl" ] || { echo 'WEB_ARTIFACT_SYMLINK_FORBIDDEN' >&2; exit 1; }
+      cp -Rp frontend/build/downloads "$stage/frontend/build/downloads"
+      find "$stage/frontend/build/downloads" -type d -exec chmod 755 {} +
+      find "$stage/frontend/build/downloads" -type f -exec chmod 644 {} +
     fi
     for manifest in macos-release.json testnet-release.json; do
-      if [ -f "$prev/frontend-build/$manifest" ] && [ ! -L "$prev/frontend-build/$manifest" ] && grep -q '"sha"' "$prev/frontend-build/$manifest"; then
-        if [ ! -f "frontend/build/$manifest" ] || ! grep -q '"sha"' "frontend/build/$manifest"; then
-          cp -p "$prev/frontend-build/$manifest" "frontend/build/$manifest"
-          chmod 644 "frontend/build/$manifest"
+      if [ -L "frontend/build/$manifest" ]; then
+        echo 'WEB_ARTIFACT_SYMLINK_FORBIDDEN' >&2; exit 1
+      fi
+      if [ -f "frontend/build/$manifest" ] && grep -q '"sha"' "frontend/build/$manifest"; then
+        if [ ! -f "$stage/frontend/build/$manifest" ] || ! grep -q '"sha"' "$stage/frontend/build/$manifest"; then
+          cp -p "frontend/build/$manifest" "$stage/frontend/build/$manifest"
+          chmod 644 "$stage/frontend/build/$manifest"
         fi
       fi
     done
+    [ -d frontend/build ] && mv frontend/build "$prev/frontend-build"
+    mv "$stage/frontend/build" frontend/build
+    frontend_moved=1
     [ -d ui/dist ] && mv ui/dist "$prev/ui-dist"
     mv "$stage/ui/dist" ui/dist
     ui_moved=1

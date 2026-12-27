@@ -9,12 +9,20 @@ import { useI18n } from '../../i18n/useI18n';
 export function LockButton() {
   const { t } = useI18n();
   const vault = useApp(s => s.vaults.find(entry => entry.id === s.activeVaultId));
+  const passwordVaultRevision = useApp(s => s.passwordVaultRevision);
   const setUiLocked = useApp(s => s.setUiLocked);
   const toast = useApp(s => s.toast);
-  const canScreenLock = Boolean(vault && hasPasswordVault(vault.id));
+  const canScreenLock = Boolean(vault && passwordVaultRevision >= 0 && hasPasswordVault(vault.id));
   const signOut = (): void => {
     setManualGateFlag();
-    void lockEmbeddedRuntime(lastBackup()).catch(error => toast(error instanceof Error ? error.message : String(error), 'danger'));
+    void (async () => {
+      try {
+        if (vault) await useApp.getState().revokeDeviceAccess(vault.id);
+        await lockEmbeddedRuntime(lastBackup());
+      } catch (error) {
+        toast(error instanceof Error ? error.message : String(error), 'danger');
+      }
+    })();
   };
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>

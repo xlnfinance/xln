@@ -219,6 +219,7 @@ const checkCliBrowser = async (group: Persona[], tempRoot: string): Promise<Surf
 };
 
 const ensureDesktopTrayIcons = (): void => {
+  if (process.platform !== 'darwin') return;
   const distDir = join(ROOT, 'native/dist');
   const icon1x = join(distDir, 'TrayTemplate.png');
   const icon2x = join(distDir, 'TrayTemplate@2x.png');

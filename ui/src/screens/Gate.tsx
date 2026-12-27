@@ -30,7 +30,7 @@ import { askTower, discoverFileRestore, discoverTowerRestore, type RuntimeRecove
 import { hasLocalWalletData } from '../runtime/local-wallet-data';
 import { copyBeforeReset } from '../runtime/recovery-failure';
 import { activeTowers, defaultTowerUrl, fromEndedTestnet, normalizeTowerUrl, saveRecovery, towerHealth } from '../runtime/recovery';
-import { useApp, type VaultMeta } from '../runtime/store';
+import { isPersistedUiLocked, useApp, type VaultMeta } from '../runtime/store';
 import {
   bootHostedVault,
   detectStack,
@@ -607,39 +607,44 @@ export function Gate() {
         signal,
         onStep: (step: string) => setBusyStep(step),
       };
-      // Encrypt local Argon2id cache and keep a non-extractable device key in parallel
+      // Encrypt local Argon2id cache and provision a non-extractable device key (when none exists)
       // so reloads and desktop restarts keep receiving payments without logging the user out.
       const encryptedVaultPromise = encryptPasswordVault(vaultId, result.mnemonic, passphrase);
       encryptedVaultPromise.catch(() => undefined);
-      const deviceProtectionPromise = protectVaultSecrets(vaultId, { seed: result.mnemonic }, null);
-      deviceProtectionPromise.catch(() => undefined);
-      mark('networkAndRecovery');
-      const parallelController = new AbortController();
-      const abortParallelFromSignal = (): void => parallelController.abort(signal.reason);
-      signal.addEventListener('abort', abortParallelFromSignal, { once: true });
-      let network: Awaited<ReturnType<typeof networkFor>>;
-      let recovery: Awaited<ReturnType<typeof recoveryFor>>;
+      const existingDevice = useApp.getState().vaults.find(vault => vault.id === vaultId)?.deviceProtection;
+      const createdDevicePromise = existingDevice
+        ? null
+        : protectVaultSecrets(vaultId, { seed: result.mnemonic }, null);
+      createdDevicePromise?.catch(() => undefined);
+      let createdDevice: Awaited<ReturnType<typeof protectVaultSecrets>> | undefined;
+      let bootCommitted = false;
       try {
-        const networkPromise = networkFor(vaultId, parallelController.signal).catch(cause => {
-          if (!parallelController.signal.aborted) parallelController.abort(cause);
-          throw cause;
-        });
-        const recoveryPromise = recoveryFor(result.mnemonic, parallelController.signal).catch(cause => {
-          if (!parallelController.signal.aborted) parallelController.abort(cause);
-          throw cause;
-        });
-        [network, recovery] = await Promise.all([networkPromise, recoveryPromise]);
-      } finally {
-        signal.removeEventListener('abort', abortParallelFromSignal);
-        if (!parallelController.signal.aborted) parallelController.abort();
-      }
-      signal.throwIfAborted();
-      const deviceProtection = await deviceProtectionPromise;
-      mark('bootHostedVault');
-      try {
+        mark('networkAndRecovery');
+        const parallelController = new AbortController();
+        const abortParallelFromSignal = (): void => parallelController.abort(signal.reason);
+        signal.addEventListener('abort', abortParallelFromSignal, { once: true });
+        let network: Awaited<ReturnType<typeof networkFor>>;
+        let recovery: Awaited<ReturnType<typeof recoveryFor>>;
+        try {
+          const networkPromise = networkFor(vaultId, parallelController.signal).catch(cause => {
+            if (!parallelController.signal.aborted) parallelController.abort(cause);
+            throw cause;
+          });
+          const recoveryPromise = recoveryFor(result.mnemonic, parallelController.signal).catch(cause => {
+            if (!parallelController.signal.aborted) parallelController.abort(cause);
+            throw cause;
+          });
+          [network, recovery] = await Promise.all([networkPromise, recoveryPromise]);
+        } finally {
+          signal.removeEventListener('abort', abortParallelFromSignal);
+          if (!parallelController.signal.aborted) parallelController.abort();
+        }
+        signal.throwIfAborted();
+        if (createdDevicePromise) createdDevice = await createdDevicePromise;
+        mark('bootHostedVault');
         await bootHostedVault(result.mnemonic, {
           ...vaultOptions,
-          deviceProtection,
+          ...(createdDevice ? { deviceProtection: createdDevice } : {}),
           ...network,
           ...(recovery ? { recovery } : {}),
           afterOpen: async isSessionOwned => {
@@ -647,12 +652,12 @@ export function Gate() {
             commitEncryptedPasswordVault(vaultId, encrypted, isSessionOwned);
           },
         });
-      } catch (bootError) {
-        const existingDevice = vaults.find(vault => vault.id === vaultId)?.deviceProtection;
-        if (!existingDevice) {
-          await deleteVaultDeviceKey(vaultId, deviceProtection).catch(() => undefined);
+        bootCommitted = true;
+      } finally {
+        if (!bootCommitted && createdDevicePromise) {
+          const keyToClean = createdDevice ?? (await createdDevicePromise.catch(() => undefined));
+          if (keyToClean) await deleteVaultDeviceKey(vaultId, keyToClean).catch(() => undefined);
         }
-        throw bootError;
       }
       if (capturedPqRoot) {
         useApp.getState().setSessionPqRoot(vaultId, capturedPqRoot);
@@ -694,8 +699,9 @@ export function Gate() {
       seed,
       open: async (unlocked, _stack, afterOpen) => {
         const network = await networkFor(vaultId);
-        const existingDevice = vaults.find(vault => vault.id === vaultId)?.deviceProtection;
+        const existingDevice = useApp.getState().vaults.find(vault => vault.id === vaultId)?.deviceProtection;
         const createdDevice = existingDevice ? undefined : await protectVaultSecrets(vaultId, { seed: unlocked }, null);
+        let bootCommitted = false;
         try {
           await bootHostedVault(unlocked, {
             vaultId,
@@ -709,9 +715,11 @@ export function Gate() {
             ...(recovery ? { recovery } : {}),
             ...(afterOpen ? { afterOpen } : {}),
           });
-        } catch (bootError) {
-          if (createdDevice) await deleteVaultDeviceKey(vaultId, createdDevice).catch(() => undefined);
-          throw bootError;
+          bootCommitted = true;
+        } finally {
+          if (!bootCommitted && createdDevice) {
+            await deleteVaultDeviceKey(vaultId, createdDevice).catch(() => undefined);
+          }
         }
         rememberTower(vaultId);
       },
@@ -757,7 +765,7 @@ export function Gate() {
     });
   };
 
-  const openSaved = (vault: VaultMeta, choice?: Setup): void => {
+  const openSaved = (vault: VaultMeta, choice?: Setup, options?: { replaceDevice?: boolean }): void => {
     const start = { selfLabel: choice?.name ?? vault.name, ...(choice ? { setup: choice } : {}) };
     if (hasPasswordVault(vault.id)) {
       setBusyStep(null);
@@ -766,7 +774,11 @@ export function Gate() {
         name: vault.name,
         ...(vault.kind === 'brainvault' ? { secretName: 'Passphrase' as const } : {}),
         open: async (seed, currentStack) => {
-          const createdDevice = vault.deviceProtection ? undefined : await protectVaultSecrets(vault.id, { seed }, null);
+          const latestVault = useApp.getState().vaults.find(entry => entry.id === vault.id) ?? vault;
+          const previousDevice = latestVault.deviceProtection;
+          const needNewDevice = !previousDevice || Boolean(options?.replaceDevice);
+          const createdDevice = needNewDevice ? await protectVaultSecrets(vault.id, { seed }, null) : undefined;
+          let bootCommitted = false;
           try {
             await bootHostedVault(seed, {
               runtimeId: vault.id,
@@ -779,11 +791,17 @@ export function Gate() {
               requireExistingLocalState: true,
               onStep: setBusyStep,
             });
-          } catch (bootError) {
-            if (createdDevice) await deleteVaultDeviceKey(vault.id, createdDevice).catch(() => undefined);
-            throw bootError;
+            bootCommitted = true;
+          } finally {
+            if (!bootCommitted && createdDevice) {
+              await deleteVaultDeviceKey(vault.id, createdDevice).catch(() => undefined);
+            }
+          }
+          if (bootCommitted && createdDevice && previousDevice && options?.replaceDevice) {
+            await deleteVaultDeviceKey(vault.id, previousDevice).catch(() => undefined);
           }
           if (choice) rememberTower(vault.id);
+          useApp.getState().setUiLocked(false);
           // Complete password enrollment while keeping deviceProtection for background receiving.
           await useApp.getState().finishPasswordEnrollment(vault.id);
         },
@@ -857,13 +875,21 @@ export function Gate() {
         return askSetup({ kind: 'saved', vault: selected }, selected.name, signal, true);
       }
       show('Opening your wallet', signal);
-      const secrets = await unprotectVaultSecrets(selected.id, selected.deviceProtection);
+      let secrets: Awaited<ReturnType<typeof unprotectVaultSecrets>> = null;
+      try {
+        secrets = await unprotectVaultSecrets(selected.id, selected.deviceProtection);
+      } catch {
+        secrets = null;
+      }
       if (!secrets) {
-        openSaved(selected);
+        openSaved(selected, undefined, { replaceDevice: true });
         return;
       }
       const { stack: activeStack } = await resolveCurrentStack(signal);
-      const shouldLockScreen = useApp.getState().inactivityLockMinutes > 0 && hasPasswordVault(selected.id);
+      const wasPersistedLocked = isPersistedUiLocked(selected.id);
+      const shouldLockScreen =
+        hasPasswordVault(selected.id)
+        && (useApp.getState().inactivityLockMinutes > 0 || wasPersistedLocked);
       if (shouldLockScreen) useApp.getState().setUiLocked(true);
       try {
         await bootHostedVault(secrets.seed, {
@@ -878,7 +904,10 @@ export function Gate() {
           onStep: setBusyStep,
         });
       } catch (bootError) {
-        if (shouldLockScreen) useApp.getState().setUiLocked(false);
+        if (shouldLockScreen) {
+          if (wasPersistedLocked) useApp.setState({ uiLocked: false });
+          else useApp.getState().setUiLocked(false);
+        }
         throw bootError;
       }
     });

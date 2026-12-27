@@ -11,6 +11,7 @@ import { useI18n } from '../../i18n/useI18n';
 export function AutoLockSettings() {
   const { t } = useI18n();
   const vault = useApp(s => s.vaults.find(entry => entry.id === s.activeVaultId) ?? null);
+  const passwordVaultRevision = useApp(s => s.passwordVaultRevision);
   const minutes = useApp(s => s.inactivityLockMinutes);
   const setMinutes = useApp(s => s.setInactivityLockMinutes);
   const isPreset = (INACTIVITY_LOCK_PRESETS as readonly number[]).includes(minutes);
@@ -22,10 +23,10 @@ export function AutoLockSettings() {
     if (value === 60) return t('lock.hour1');
     if (value === 240) return t('lock.hour4');
     if (value === 1440) return t('lock.hour24');
-    return `${value} min`;
+    return `${value} ${t('lock.minutesUnit')}`;
   };
 
-  const missingPassword = Boolean(vault && vault.kind !== 'remote' && vault.kind !== 'sandbox' && !hasPasswordVault(vault.id));
+  const missingPassword = Boolean(vault && vault.kind !== 'sandbox' && passwordVaultRevision >= 0 && !hasPasswordVault(vault.id));
 
   return (
     <div className="setting stacked" data-testid="autolock-settings">

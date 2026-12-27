@@ -160,7 +160,7 @@ export const SECURITY_TRADEOFF_SURFACES: readonly SecuritySurfaceRow[] = [
     verification: {
       tier: 'medium',
       badge: 'Zip / Web Store',
-      detail: 'No build is published yet. You can build it from the public source.',
+      detail: 'Compare the SHA-256 checksum shown beside the download, or build it from the public source.',
     },
   },
   {

@@ -32,8 +32,8 @@ async function listenForWallet(server, file) {
 }
 
 function walletEntryPath(loginLaunch) {
-	// The manual gate suppresses even the automatic test wallet resume.
-	return loginLaunch ? null : '/ui/?gate=1';
+	// Normal opens let the wallet auto-resume unless the user explicitly signed out.
+	return loginLaunch ? null : '/ui/';
 }
 
 // Cmd-Q, the Dock and the tray can all request quit while the dialog is up.

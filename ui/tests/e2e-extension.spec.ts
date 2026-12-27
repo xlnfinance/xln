@@ -160,17 +160,20 @@ test('the extension pays, receives while it is closed and keeps its balance afte
     await payClosedWallet(peer, third, '3');
     await expect.poll(() => badge(chrome), { timeout: 60_000 }).toBe('1');
 
-    await flowStep('A window asks for the password. After Lock nothing runs the wallet, also with every window closed.');
-    const unlocked = await openWallet(chrome, XLN_EXTENSION_ORIGIN);
-    await unlocked.getByRole('button', { name: 'Continue', exact: true }).click({ timeout: 30_000 });
-    await unlocked.getByLabel('Password', { exact: true }).fill(LOCAL_PASSWORD);
-    await unlocked.getByRole('button', { name: 'Unlock', exact: true }).click();
-    await waitForWalletBoot(unlocked);
-    await expectBalance(unlocked, paid + 15);
-    await openSection(unlocked, 'settings');
-    await unlocked.getByTestId('settings-lock').click();
-    await expect(unlocked.getByRole('button', { name: 'Continue', exact: true })).toBeVisible({ timeout: 30_000 });
-    await unlocked.close();
+    await flowStep('A new window auto-resumes by default; Lock screen requires the password; Sign out stops background receiving.');
+    const reopenedWithPassword = await openWallet(chrome, XLN_EXTENSION_ORIGIN);
+    await waitForWalletBoot(reopenedWithPassword);
+    await expectBalance(reopenedWithPassword, paid + 15);
+    await openSection(reopenedWithPassword, 'settings');
+    await reopenedWithPassword.getByTestId('settings-lock-screen').click();
+    await expect(reopenedWithPassword.getByTestId('screen-lock')).toBeVisible({ timeout: 15_000 });
+    await reopenedWithPassword.getByTestId('screen-lock-password').fill(LOCAL_PASSWORD);
+    await reopenedWithPassword.getByTestId('screen-lock-unlock').click();
+    await expect(reopenedWithPassword.getByTestId('screen-lock')).toBeHidden({ timeout: 15_000 });
+    await openSection(reopenedWithPassword, 'settings');
+    await reopenedWithPassword.getByTestId('settings-lock').click();
+    await expect(reopenedWithPassword.getByRole('button', { name: 'Continue', exact: true })).toBeVisible({ timeout: 30_000 });
+    await reopenedWithPassword.close();
     // The hidden page looks every two seconds and would have opened the wallet by now.
     await new Promise(resolve => setTimeout(resolve, 12_000));
     expect(await runsWallet(chrome)).toBe(false);

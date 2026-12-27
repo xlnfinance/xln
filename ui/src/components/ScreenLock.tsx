@@ -12,15 +12,16 @@ import { Logo } from './Logo';
 export function ScreenLock() {
   const { t } = useI18n();
   const vault = useApp(s => s.vaults.find(entry => entry.id === s.activeVaultId) ?? null);
+  const passwordVaultRevision = useApp(s => s.passwordVaultRevision);
   const setUiLocked = useApp(s => s.setUiLocked);
-  const toast = useApp(s => s.toast);
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const needsPassword = Boolean(vault && hasPasswordVault(vault.id));
-  const secretName = vault?.kind === 'brainvault' ? 'Passphrase' : 'Password';
+  // Re-evaluate hasPasswordVault whenever passwordVaultRevision changes.
+  const needsPassword = Boolean(vault && passwordVaultRevision >= 0 && hasPasswordVault(vault.id));
+  const secretName = vault?.kind === 'brainvault' ? t('lock.passphraseLabel') : t('lock.passwordLabel');
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -32,19 +33,32 @@ export function ScreenLock() {
       setUiLocked(false);
       return;
     }
+    const targetVaultId = vault.id;
     setBusy(true);
     setError('');
     const attempt = password;
     setPassword('');
     try {
-      const unlockedSeed = await unlockPasswordVault(vault.id, attempt);
-      if (runtimeIdForSeed(unlockedSeed).toLowerCase() !== vault.id.toLowerCase()) {
+      const unlockedSeed = await unlockPasswordVault(targetVaultId, attempt);
+      if (runtimeIdForSeed(unlockedSeed).toLowerCase() !== targetVaultId.toLowerCase()) {
         throw new Error(t('lock.identityMismatch'));
+      }
+      const current = useApp.getState();
+      if (current.activeVaultId !== targetVaultId || current.adapterStatus !== 'connected') {
+        return;
       }
       setUiLocked(false);
     } catch (cause) {
+      const current = useApp.getState();
+      if (current.activeVaultId !== targetVaultId || current.adapterStatus !== 'connected') {
+        return;
+      }
       const message = cause instanceof Error ? cause.message : String(cause);
-      setError(message.replace('Incorrect password', `Incorrect ${secretName.toLowerCase()}`));
+      setError(
+        message.startsWith('Incorrect password')
+          ? t(vault.kind === 'brainvault' ? 'lock.incorrectPassphrase' : 'lock.incorrectPassword')
+          : message,
+      );
       inputRef.current?.focus();
     } finally {
       setBusy(false);
@@ -52,10 +66,20 @@ export function ScreenLock() {
   };
 
   const signOut = (): void => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
     setManualGateFlag();
-    void lockEmbeddedRuntime(lastBackup()).catch(cause =>
-      toast(cause instanceof Error ? cause.message : String(cause), 'danger'),
-    );
+    void (async () => {
+      try {
+        if (vault) await useApp.getState().revokeDeviceAccess(vault.id);
+        await lockEmbeddedRuntime(lastBackup());
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : String(cause));
+      } finally {
+        setBusy(false);
+      }
+    })();
   };
 
   return (

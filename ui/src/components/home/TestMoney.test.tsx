@@ -162,6 +162,7 @@ test('nextDemoRuntimeName increments Demo #N sequentially and shouldAutoResumeVa
   expect(shouldAutoResumeVault({ kind: 'brainvault', deviceProtection: { salt: 'x' } }, { manualGate: false, hasPassword: true })).toBe(true);
   expect(shouldAutoResumeVault({ kind: 'mnemonic', deviceProtection: { salt: 'x' } }, { manualGate: false, hasPassword: true })).toBe(true);
   expect(shouldAutoResumeVault({ kind: 'brainvault', deviceProtection: { salt: 'x' } }, { manualGate: true, hasPassword: true })).toBe(false);
+  expect(shouldAutoResumeVault({ kind: 'brainvault', deviceProtection: { salt: 'x' } }, { manualGate: false, hasPassword: true, signedOut: true })).toBe(false);
   expect(shouldAutoResumeVault({ kind: 'remote', deviceProtection: { salt: 'x' } }, { manualGate: false, hasPassword: false })).toBe(false);
   expect(shouldAutoResumeVault({ kind: 'brainvault' }, { manualGate: false, hasPassword: true })).toBe(false);
   expect(explainWalletError('WALLET_OPEN_IN_OTHER_TAB')).toContain('This wallet is open in another tab');

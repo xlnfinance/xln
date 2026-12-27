@@ -133,9 +133,10 @@ function HomeOrDesk() {
 
 export default function App() {
   if (useApp(s => s.vaultsDamaged)) throw new Error('VAULT_REGISTRY_INVALID');
+  const uiLocked = useApp(s => s.uiLocked);
   return (
     <>
-      <RuntimeCommandGate />
+      {!uiLocked && <RuntimeCommandGate />}
       <NetworkNotice />
       <BridgeConsent />
       <WalletApp />
@@ -189,7 +190,7 @@ function WalletApp() {
     return (
       <>
         <Terms />
-        <Toasts />
+        {!uiLocked && <Toasts />}
       </>
     );
   }
@@ -204,12 +205,7 @@ function WalletApp() {
   }
 
   if (uiLocked) {
-    return (
-      <>
-        <ScreenLock />
-        <Toasts />
-      </>
-    );
+    return <ScreenLock />;
   }
 
   return (

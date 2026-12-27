@@ -73,13 +73,15 @@ export function packForStore(dir: string, out: string): string {
 
 /** `-X` leaves out the owner of the files, and UTC keeps the time zone of the builder out of the archive. */
 export function zipExtension(dir: string, archive: string): string {
-	mkdirSync(path.dirname(archive), { recursive: true });
-	rmSync(archive, { force: true });
-	const result = spawnSync('zip', ['-q', '-X', '-9', archive, '-@'], {
-		cwd: dir, input: packageFiles(dir).join('\n') + '\n', encoding: 'utf8', env: { ...process.env, TZ: 'UTC' },
+	const resolvedDir = path.resolve(dir);
+	const resolvedArchive = path.resolve(archive);
+	mkdirSync(path.dirname(resolvedArchive), { recursive: true });
+	rmSync(resolvedArchive, { force: true });
+	const result = spawnSync('zip', ['-q', '-X', '-9', resolvedArchive, '-@'], {
+		cwd: resolvedDir, input: packageFiles(resolvedDir).join('\n') + '\n', encoding: 'utf8', env: { ...process.env, TZ: 'UTC' },
 	});
 	if (result.error || result.status !== 0) throw new Error(`EXTENSION_ZIP_FAILED:${result.error?.message ?? result.stderr}`);
-	const digest = sha256(readFileSync(archive));
-	writeFileSync(`${archive}.sha256`, `${digest}  ${path.basename(archive)}\n`);
+	const digest = sha256(readFileSync(resolvedArchive));
+	writeFileSync(`${resolvedArchive}.sha256`, `${digest}  ${path.basename(resolvedArchive)}\n`);
 	return digest;
 }

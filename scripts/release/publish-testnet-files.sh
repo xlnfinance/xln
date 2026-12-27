@@ -10,8 +10,8 @@
 set -euo pipefail
 run=${1:?run id of desktop-testnet.yml}
 repo=xlnfinance/xln
-read -r sha builds android_build workflow < <(gh run view "$run" -R "$repo" --json headSha,jobs,workflowName \
-  -q '[.headSha,([.jobs[]|select(.name|startswith("desktop "))|.conclusion]|sort|join(",")),([.jobs[]|select(.name=="android")|.conclusion]|join(",")),.workflowName]|join(" ")')
+IFS=$'\t' read -r sha builds android_build workflow < <(gh run view "$run" -R "$repo" --json headSha,jobs,workflowName \
+  -q '[.headSha,([.jobs[]|select(.name|startswith("desktop "))|.conclusion]|sort|join(",")),([.jobs[]|select(.name=="android")|.conclusion]|join(",")),.workflowName]|join("\t")')
 [[ $sha =~ ^[0-9a-f]{40}$ && $builds == success,success,success && $android_build == success && $workflow == 'Xln Wallet desktop test builds' ]] ||
   { echo "Run $run is not a successful testnet build: $sha $builds android=$android_build $workflow" >&2; exit 1; }
 tag="testnet-${sha:0:9}"

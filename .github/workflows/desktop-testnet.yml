@@ -87,7 +87,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           bun scripts/release/build-xlnfinance-package.ts --skip-build --pack --github
-          bun -e 'import { packExtension, zipExtension } from "./scripts/native/extension.ts"; const dir = packExtension({ shell: "native/extension", wallet: "ui/dist", out: "native/dist/chrome/unpacked", site: "https://xln.finance" }); zipExtension(dir, "native/dist/chrome/xln-wallet-chrome.zip");'
+          bun -e 'import path from "node:path"; import { packExtension, zipExtension } from "./scripts/native/extension.ts"; const out = path.resolve("native/dist/chrome/unpacked"); packExtension({ shell: "native/extension", wallet: "ui/dist", out, site: "https://xln.finance" }); zipExtension(out, path.resolve("native/dist/chrome/xln-wallet-chrome.zip"));'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: runner.os == 'Linux'
         with:
@@ -142,7 +142,8 @@ jobs:
           bash scripts/build-runtime.sh
           bun run native android
           version=$(tr -d '\r\n' < VERSION)
-          (cd frontend/android && XLN_ANDROID_VERSION_NAME="$version" ./gradlew assembleDebug)
+          version_code=$((GITHUB_RUN_NUMBER + 1000))
+          (cd frontend/android && XLN_ANDROID_VERSION_NAME="$version" XLN_ANDROID_VERSION_CODE="$version_code" ./gradlew assembleDebug)
           mkdir -p native/dist/android
           cp frontend/android/app/build/outputs/apk/debug/app-debug.apk native/dist/android/xln-wallet-android-testnet.apk
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

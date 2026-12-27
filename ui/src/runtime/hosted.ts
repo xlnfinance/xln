@@ -44,7 +44,7 @@ import { entityTxOpensAccount } from './financial/open-account-match';
 import type { EntityTx, RuntimeAdapterEntitySummary, RuntimeReplica } from '@xln/core/node/api/public/runtime-module';
 import { defaultAccountDisputeConfig } from '@xln/core/account/config/dispute-config';
 import { deriveJurisdictionSignerIndex } from '@xln/core/jurisdiction/machine/config/signer-derivation';
-import { useApp, type VaultKind, type VaultMeta } from './store';
+import { clearVaultSignedOut, isVaultSignedOut, useApp, type VaultKind, type VaultMeta } from './store';
 
 /**
  * The stack this page is served from. Identical resolution to the SvelteKit
@@ -553,12 +553,13 @@ export const opensWithoutPassword = (vault: Pick<VaultMeta, 'id' | 'kind'>): boo
   vault.kind === 'test' && !hasPasswordVault(vault.id);
 
 export function shouldAutoResumeVault(
-  vault: { kind: string; deviceProtection?: unknown } | undefined,
-  opts: { manualGate: boolean; hasPassword: boolean; standby?: boolean },
+  vault: { id?: string; kind: string; deviceProtection?: unknown } | undefined,
+  opts: { manualGate: boolean; hasPassword: boolean; standby?: boolean; signedOut?: boolean },
 ): boolean {
   const localKind = vault?.kind === 'test' || vault?.kind === 'brainvault' || vault?.kind === 'mnemonic';
+  const signedOut = opts.signedOut ?? isVaultSignedOut(vault?.id);
   return Boolean(
-    vault && localKind && vault.deviceProtection && !opts.manualGate && !opts.standby,
+    vault && localKind && vault.deviceProtection && !opts.manualGate && !opts.standby && !signedOut,
   );
 }
 
@@ -830,6 +831,7 @@ async function runBootHostedVault(seed: string, options: HostedVaultOptions): Pr
     void resumeWalletChainCatchup(env, stack, newOwners, setup);
 
     clearManualGateFlag();
+    clearVaultSignedOut(options.vaultId);
     const finalized = await finalizeHostedBoot({
       ...(options.afterOpen ? { afterOpen: options.afterOpen } : {}),
       isSessionOwned: () => getEmbeddedEnv() === env && useApp.getState().adapterStatus === 'connected',
