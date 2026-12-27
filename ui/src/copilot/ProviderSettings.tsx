@@ -74,7 +74,7 @@ export function ProviderSettings({ onDone }: { onDone: () => void }) {
             <span className="caps">Default model</span>
             <input
               className="input"
-              placeholder={kind === 'anthropic-compatible' ? 'claude-sonnet-4-5' : 'qwen3-coder:latest'}
+              placeholder={kind === 'anthropic-compatible' ? 'claude-sonnet-4-6' : 'qwen3-coder:latest'}
               value={defaultModel}
               onChange={event => setDefaultModel(event.target.value)}
             />

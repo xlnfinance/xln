@@ -144,8 +144,8 @@ export async function listCopilotModels(
   }
   if (provider.kind === 'anthropic-compatible') {
     return {
-      defaultModel: provider.defaultModel || 'claude-sonnet-4-5',
-      models: [{ id: provider.defaultModel || 'claude-sonnet-4-5', name: provider.defaultModel || 'Claude' }],
+      defaultModel: provider.defaultModel || 'claude-sonnet-4-6',
+      models: [{ id: provider.defaultModel || 'claude-sonnet-4-6', name: provider.defaultModel || 'Claude' }],
     };
   }
   const response = await fetch(`${base}/models`, {
