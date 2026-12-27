@@ -2410,6 +2410,7 @@ export class RuntimeP2P {
       return;
     }
     if (existing && existingUrl === endpoint) {
+      if (this.redials.get(directRedialKey(normalizedTargetRuntimeId))?.timer) return;
       // A never-authenticated socket may have lost the initial TCP backlog
       // race; retrying that admission cannot duplicate financial bytes.
       // Authenticated sockets remain terminal on unexpected close.
@@ -2418,6 +2419,9 @@ export class RuntimeP2P {
     }
     if (existing) {
       this.retireDirectClient(normalizedTargetRuntimeId, existing);
+      this.redials.delete(directRedialKey(normalizedTargetRuntimeId));
+    } else if (this.redials.get(directRedialKey(normalizedTargetRuntimeId))?.timer) {
+      return;
     } else if ([...this.retiringClients].some(
       ([client, { kind, key }]) => kind === 'direct' && key === normalizedTargetRuntimeId && !client.isTransportClosed(),
     )) {
@@ -2513,9 +2517,7 @@ export class RuntimeP2P {
         this.loseDirectClient(normalizedTargetRuntimeId, client);
       },
       onInitialConnectClosed: () => {
-        if (this.directClients.get(normalizedTargetRuntimeId) === client) {
-          this.scheduleDirectRedial(normalizedTargetRuntimeId);
-        }
+        this.loseDirectClient(normalizedTargetRuntimeId, client);
       },
     });
     this.directClients.set(normalizedTargetRuntimeId, client);

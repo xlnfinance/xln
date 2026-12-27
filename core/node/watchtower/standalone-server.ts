@@ -506,6 +506,10 @@ export const startStandaloneWatchtowerServer = (options: StandaloneWatchtowerOpt
     // limit so a valid configured recovery bundle is never rejected upstream.
     maxRequestBodySize: resolveAppointmentBodyLimit(store),
     fetch: (request, serverInstance) => {
+      if (request.method === 'POST' && new URL(request.url).pathname === '/api/watchtower/sweep') {
+        // Watchtower sweeps scan chains and send recovery txs; avoid Bun's default 10s idle timeout.
+        serverInstance.timeout(request, 120);
+      }
       const remoteIp = serverInstance.requestIP(request)?.address ?? 'unknown';
       return handleWatchtowerRequest(context, request, remoteIp);
     },

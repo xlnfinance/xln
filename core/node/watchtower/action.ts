@@ -1847,8 +1847,17 @@ export const runWatchtowerSweep = async (
   let skipped = 0;
   let errors = 0;
   const customProviderFactory = options?.providerFactory;
-  const providerFactory: SweepProviderFactory = customProviderFactory
+  const cachedProviders = new Map<string, ReturnType<SweepProviderFactory>>();
+  const rawProviderFactory: SweepProviderFactory = customProviderFactory
     || ((rpcUrl: string, chainId: number) => createXlnJsonRpcProvider(rpcUrl, chainId));
+  const providerFactory: SweepProviderFactory = (rpcUrl: string, chainId: number) => {
+    const key = `${chainId}:${rpcUrl}`;
+    const cached = cachedProviders.get(key);
+    if (cached) return cached;
+    const created = rawProviderFactory(rpcUrl, chainId);
+    cachedProviders.set(key, created);
+    return created;
+  };
   const defaultContractFactory: SweepContractFactory = async (target, wallet, provider) => {
     if (!(provider instanceof JsonRpcProvider)) {
       throw new Error('WATCHTOWER_JSON_RPC_PROVIDER_REQUIRED');
@@ -1886,25 +1895,33 @@ export const runWatchtowerSweep = async (
   };
 
   const byChain = groupBy(lastResortAppointments, item => item?.lastResortPayload?.watch?.chainId);
-  await Promise.all([...byChain.values()].map(async (chainGroup) => {
-    for (const appointment of chainGroup) {
-      const createdAt = now();
-      try {
-        const result = await processLastResortAppointment(context, appointment, createdAt);
-        if (result === 'submitted') submitted += 1;
-        else skipped += 1;
-      } catch (error) {
-        await appendAppointmentReceipt(
-          context,
-          appointment,
-          createdAt,
-          'error',
-          formatSweepError(error),
-        );
-        errors += 1;
+  try {
+    await Promise.all([...byChain.values()].map(async (chainGroup) => {
+      for (const appointment of chainGroup) {
+        const createdAt = now();
+        try {
+          const result = await processLastResortAppointment(context, appointment, createdAt);
+          if (result === 'submitted') submitted += 1;
+          else skipped += 1;
+        } catch (error) {
+          await appendAppointmentReceipt(
+            context,
+            appointment,
+            createdAt,
+            'error',
+            formatSweepError(error),
+          );
+          errors += 1;
+        }
+      }
+    }));
+  } finally {
+    if (!customProviderFactory) {
+      for (const provider of cachedProviders.values()) {
+        if (provider instanceof JsonRpcProvider) provider.destroy();
       }
     }
-  }));
+  }
 
   return { scanned: lastResortAppointments.length, submitted, skipped, errors };
 };

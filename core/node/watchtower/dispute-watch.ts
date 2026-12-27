@@ -192,11 +192,18 @@ const connectTargetProvider = async (
         ? candidate
         : assertWatchtowerRpcUrlAllowed(candidate, options?.allowedRpcUrls);
       const provider = providerFactory(rpcUrl, target.chainId);
-      const chainId = await withTimeout(provider.send('eth_chainId', []), rpcTimeoutMs, 'WATCHTOWER_DISPUTE_CHAIN_ID');
-      if (typeof chainId !== 'string' || !/^0x[0-9a-f]+$/i.test(chainId) || BigInt(chainId) !== BigInt(target.chainId)) {
-        throw new Error(`WATCHTOWER_DISPUTE_RPC_CHAIN_ID_MISMATCH:${String(chainId)}`);
+      try {
+        const chainId = await withTimeout(provider.send('eth_chainId', []), rpcTimeoutMs, 'WATCHTOWER_DISPUTE_CHAIN_ID');
+        if (typeof chainId !== 'string' || !/^0x[0-9a-f]+$/i.test(chainId) || BigInt(chainId) !== BigInt(target.chainId)) {
+          throw new Error(`WATCHTOWER_DISPUTE_RPC_CHAIN_ID_MISMATCH:${String(chainId)}`);
+        }
+        return provider;
+      } catch (probeError) {
+        if (!customProviderFactory && typeof (provider as { destroy?: () => void }).destroy === 'function') {
+          (provider as { destroy: () => void }).destroy();
+        }
+        throw probeError;
       }
-      return provider;
     } catch (error) {
       disputeWatchLog.warn('target.rpc_rejected', {
         chainId: target.chainId,
