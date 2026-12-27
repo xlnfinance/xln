@@ -379,7 +379,7 @@ describe('cross-j fat-frame opening admission', () => {
         env,
         `order-a-${mode}`,
         mode === 'fullHash' ? secret('aa') : secret('f1'),
-        mode === 'partialRoot' ? secret('bb') : secret('p1'),
+        mode === 'partialRoot' ? secret('bb') : secret('b1'),
         1,
         true,
       );
@@ -387,7 +387,7 @@ describe('cross-j fat-frame opening admission', () => {
         env,
         `order-b-${mode}`,
         mode === 'fullHash' ? secret('aa') : secret('f2'),
-        mode === 'partialRoot' ? secret('bb') : secret('p2'),
+        mode === 'partialRoot' ? secret('bb') : secret('b2'),
         2,
         true,
       );
@@ -403,8 +403,8 @@ describe('cross-j fat-frame opening admission', () => {
   test('rejected unauthorized cohort does not poison the per-tick hash-ladder index for a valid cohort', () => {
     const env = admissionEnv();
     const sharedFullHash = secret('ee');
-    const unauthorizedFirst = makeAuthorizedOpeningPair(env, 'order-unauth', sharedFullHash, secret('p1'), 1, false);
-    const authorizedSecond = makeAuthorizedOpeningPair(env, 'order-valid', sharedFullHash, secret('p2'), 2, true);
+    const unauthorizedFirst = makeAuthorizedOpeningPair(env, 'order-unauth', sharedFullHash, secret('c1'), 1, false);
+    const authorizedSecond = makeAuthorizedOpeningPair(env, 'order-valid', sharedFullHash, secret('c2'), 2, true);
     const selection = selectMatchedCrossJAccountInputPairs(env, [...unauthorizedFirst, ...authorizedSecond]);
     expect(selection.pairs).toHaveLength(1);
     expect(selection.rejectedLegs).toHaveLength(2);
