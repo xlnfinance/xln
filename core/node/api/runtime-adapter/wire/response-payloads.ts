@@ -69,13 +69,54 @@ export const parseNumberedRegistrationResult = (value: unknown): NumberedRegistr
   return result as NumberedRegistrationCommandResult;
 };
 
+const finiteNonNegativeInt = (value: unknown): number => {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+};
+
+const RUNTIME_HEIGHT_READ_PATHS = new Set([
+  'head',
+  'view-frame',
+  'graph-frame',
+  'timeline-index',
+  'activity',
+  'solvency-summary',
+]);
+
+const isRuntimeHeightReadPath = (path: string): boolean => {
+  const normalized = path.trim().replace(/^\/+|\/+$/g, '');
+  if (!normalized) return false;
+  if (RUNTIME_HEIGHT_READ_PATHS.has(normalized)) return true;
+  const parts = normalized.split('/');
+  if (parts.length === 2 && parts[0] === 'frame') return true;
+  if (parts.length === 3 && parts[0] === 'entity' && parts[2] === 'queued-payment') return true;
+  return false;
+};
+
 export const heightFromPayload = (payload: unknown): number => {
   const record = recordOrNull(payload);
   if (!record) return 0;
-  const direct = Math.max(0, Math.floor(Number(record['latestHeight'] ?? record['height'] ?? 0)));
+  const direct = finiteNonNegativeInt(record['latestHeight'] ?? record['height']);
   const head = recordOrNull(record['head']);
-  const headHeight = Math.max(0, Math.floor(Number(head?.['latestHeight'] ?? 0)));
+  const headHeight = finiteNonNegativeInt(head?.['latestHeight']);
   return Math.max(direct, headHeight);
+};
+
+/**
+ * Extracts a canonical Runtime height from a reply only for operations and read
+ * paths defined to carry Runtime height (never Entity/J heights or auth/control).
+ */
+export const runtimeHeightFromReply = (
+  request: { op: string; path?: string | undefined },
+  payload: unknown,
+): number | null => {
+  const carriesRuntimeHeight =
+    request.op === 'send'
+    || request.op === 'brainvault-derive'
+    || (request.op === 'read' && typeof request.path === 'string' && isRuntimeHeightReadPath(request.path));
+  if (!carriesRuntimeHeight) return null;
+  const height = heightFromPayload(payload);
+  return height > 0 ? height : null;
 };
 
 export const parseCommandReadiness = (

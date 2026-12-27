@@ -35,15 +35,16 @@ import {
 } from './security/server-identity';
 import { XLN_PROTOCOL_VERSION } from '../../../protocol/version';
 import {
-  heightFromPayload,
   parseBrainVaultRecovery,
   parseBrainVaultResult,
   parseCommandReadiness,
   parseNumberedRegistrationResult,
+  runtimeHeightFromReply,
 } from './wire/response-payloads';
 
 type PendingRequest = {
   op: RuntimeAdapterRequestBody['op'];
+  path?: string | undefined;
   resolve: (value: unknown) => void;
   reject: (error: unknown) => void;
   timer: ReturnType<typeof setTimeout>;
@@ -589,11 +590,11 @@ export class RemoteRuntimeAdapter implements RuntimeAdapter {
     if (!pending) return;
     this.pending.delete(message.inReplyTo);
     if (message.ok) {
-      // authenticate() sets the verified connection frontier from response.currentHeight;
-      // skipping auth replies here avoids a momentary height-0 dip on ensureOwnerCommandLane().
-      if (pending.op !== 'auth') {
-        this.noteHeight(heightFromPayload(message.payload));
-      }
+      // Only replies carrying a canonical Runtime height may advance the adapter frontier;
+      // Entity/J heights (e.g. entity/{id}, settlement-counters, control) must never raise
+      // Runtime height and trigger false rollback cache wipes on the next tick.
+      const replyHeight = runtimeHeightFromReply(pending, message.payload);
+      if (replyHeight !== null) this.noteHeight(replyHeight);
       pending.resolve(message.payload);
     } else {
       pending.reject(new RuntimeAdapterError(message.error.code, message.error.message, message.error.retryable));
@@ -626,6 +627,7 @@ export class RemoteRuntimeAdapter implements RuntimeAdapter {
       }, timeoutMs);
       const pending: PendingRequest = {
         op: body.op,
+        ...(body.op === 'read' ? { path: body.path } : {}),
         timer,
         resolve: (value) => {
           clearTimeout(timer);
