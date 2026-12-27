@@ -474,11 +474,12 @@ let browserJurisdictionsInFlight: Promise<JurisdictionsData> | null = null;
 let browserJurisdictionsEpoch = 0;
 
 /** Reuse an already-validated `/api/jurisdictions` payload fetched during Gate discovery. */
-export const seedBrowserJurisdictionsCache = (rawPayload: unknown): void => {
+export const seedBrowserJurisdictionsCache = (rawPayload: unknown, fetchedAt = Date.now()): void => {
   if (!isBrowser) return;
   const data = decodeJurisdictionsData(rawPayload);
   browserJurisdictionsEpoch += 1;
-  browserJurisdictionsCache = { at: Date.now(), data };
+  browserJurisdictionsInFlight = null;
+  browserJurisdictionsCache = { at: fetchedAt, data };
 };
 
 /** Both environments decode the same canonical source; browser I/O never reads Node files. */

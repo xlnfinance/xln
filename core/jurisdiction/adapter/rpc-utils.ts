@@ -118,10 +118,14 @@ export const decodeRpcResponse = (value: unknown): RpcBatchResponse => {
   if (error !== undefined && (!error || typeof error !== 'object' || Array.isArray(error))) {
     throw new RpcTransportUnavailableError('RPC_BATCH_ITEM_ERROR_INVALID');
   }
+  const hasResult = Object.hasOwn(item, 'result');
+  if (hasResult && error !== undefined) {
+    throw new RpcTransportUnavailableError('RPC_BATCH_ITEM_BOTH_RESULT_AND_ERROR');
+  }
   const errorMessage = (error as { message?: unknown } | undefined)?.message;
   return {
     ...(id === undefined ? {} : { id: Number(id) }),
-    ...(Object.hasOwn(item, 'result') ? { result: item['result'] } : {}),
+    ...(hasResult ? { result: item['result'] } : {}),
     ...(error === undefined ? {} : { error: typeof errorMessage === 'string' ? { message: errorMessage } : {} }),
   };
 };
@@ -228,12 +232,20 @@ export const sendRpcBatch = async (
   if (!Array.isArray(json)) {
     throw new RpcTransportUnavailableError('RPC_BATCH_INVALID_RESPONSE');
   }
+  const expectedIds = new Set(batch.map(item => item.id));
   const byId = new Map<number, RpcBatchResponse>();
   for (const rawItem of json) {
     const item = decodeRpcResponse(rawItem);
-    if (item.id !== undefined) {
-      byId.set(item.id, item);
+    if (item.id === undefined) {
+      throw new RpcTransportUnavailableError('RPC_BATCH_ITEM_ID_MISSING');
     }
+    if (!expectedIds.has(item.id)) {
+      throw new RpcTransportUnavailableError(`RPC_BATCH_ITEM_ID_UNEXPECTED:${item.id}`);
+    }
+    if (byId.has(item.id)) {
+      throw new RpcTransportUnavailableError(`RPC_BATCH_ITEM_ID_DUPLICATE:${item.id}`);
+    }
+    byId.set(item.id, item);
   }
   return byId;
 };

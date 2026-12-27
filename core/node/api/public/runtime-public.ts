@@ -5,6 +5,7 @@
  * them outside core/runtime/composition.ts makes the money-moving path easier to audit.
  */
 export { toEntityId } from '../../../protocol/identity';
+export { seedBrowserJurisdictionsCache } from '../../../jurisdiction/adapter/kernel/jurisdiction-loader';
 
 export * from './public-utilities';
 export { planReceiveCapacity, readAccountCapacity, planAccountFunding } from '../../../account/capacity-plan';

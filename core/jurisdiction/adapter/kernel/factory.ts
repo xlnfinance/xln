@@ -14,6 +14,7 @@ import {
 import { createRpcAdapter } from '../rpc/rpc-adapter';
 import { rpcLog } from '../rpc-public';
 import { sendRpcBatch, type RpcBatchRequest, type RpcBatchResponse } from '../rpc-utils';
+import { RpcTransportUnavailableError } from '../../../protocol/errors/j-adapter-failure';
 import type { JAdapter, JAdapterConfig } from '../types';
 
 const DEFAULT_RPC_POLLING_INTERVAL_MS = 1_000;
@@ -109,12 +110,17 @@ class XlnJsonRpcProvider extends ethers.JsonRpcProvider {
     }
   }
 
-  sendJsonRpcBatch(batch: RpcBatchRequest[]): Promise<Map<number, RpcBatchResponse>> {
+  async sendJsonRpcBatch(batch: RpcBatchRequest[]): Promise<Map<number, RpcBatchResponse>> {
+    if (this.destroyed || this.closing) {
+      throw new RpcTransportUnavailableError('RPC_PROVIDER_CLOSED');
+    }
     const pending = sendRpcBatch(this._getConnection().url, batch);
     this.pendingReads.add(pending);
-    return pending.finally(() => {
+    try {
+      return await pending;
+    } finally {
       this.pendingReads.delete(pending);
-    });
+    }
   }
 
   /**

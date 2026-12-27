@@ -1,4 +1,8 @@
-import { isRpcExecutionFailure } from '../../../protocol/errors/j-adapter-failure';
+import {
+  isRpcExecutionFailure,
+  RpcAnswerError,
+  RpcTransportUnavailableError,
+} from '../../../protocol/errors/j-adapter-failure';
 import { createSerialLock } from '../../../support/locks/serial-lock';
 import { toEntityId } from '../../../protocol/identity';
 import { ethers, type Provider } from 'ethers';
@@ -270,26 +274,44 @@ export const readBatchedErc20TokenInfos = async (
       const unavailable = (field: string, cause: unknown): TokenRegistryReadError => new TokenRegistryReadError(
         `TOKEN_METADATA_UNAVAILABLE:${entry.tokenId}:${field}:${cause instanceof Error ? cause.message : String(cause)}`, cause,
       );
+      const EVEN_HEX_RE = /^0x(?:[0-9a-fA-F]{2})*$/;
       const decodeText = (id: number, field: string, placeholder: string): string => {
         const item = responses.get(id);
-        if (!item) throw unavailable(field, new Error('RPC_BATCH_RESPONSE_MISSING'));
+        if (!item) throw new RpcTransportUnavailableError(`TOKEN_METADATA_BATCH_RESPONSE_MISSING:${entry.tokenId}:${field}`);
         if (item.error) {
-          const err = new Error(String(item.error.message || 'unknown'));
+          const err = new RpcAnswerError(
+            `TOKEN_METADATA_UNAVAILABLE:${entry.tokenId}:${field}:${String(item.error.message || 'unknown')}`,
+          );
           if (isRpcExecutionFailure(err)) return placeholder;
-          throw unavailable(field, err);
+          throw err;
         }
-        if (typeof item.result !== 'string' || !item.result.startsWith('0x')) return placeholder;
+        if (!Object.hasOwn(item, 'result')) {
+          throw new RpcTransportUnavailableError(`TOKEN_METADATA_BATCH_RESULT_MISSING:${entry.tokenId}:${field}`);
+        }
+        if (typeof item.result !== 'string' || !EVEN_HEX_RE.test(item.result)) {
+          throw new RpcTransportUnavailableError(`ERC20_CALL_INVALID:${entry.tokenId}:${field}`);
+        }
         try {
           return String(ERC20_METADATA_INTERFACE.decodeFunctionResult(field, item.result)[0]).trim() || placeholder;
         } catch {
           return placeholder;
         }
       };
+      // Match readErc20TokenInfo order: symbol -> name -> decimals.
+      const symbol = decodeText(baseId + 1, 'symbol', `TKN-${entry.tokenId}`);
+      const name = decodeText(baseId + 2, 'name', `Token #${entry.tokenId}`);
       const decimalsItem = responses.get(baseId + 3);
-      if (!decimalsItem) throw unavailable('decimals', new Error('RPC_BATCH_RESPONSE_MISSING'));
-      if (decimalsItem.error) throw unavailable('decimals', new Error(String(decimalsItem.error.message || 'unknown')));
-      if (typeof decimalsItem.result !== 'string' || !decimalsItem.result.startsWith('0x')) {
-        throw unavailable('decimals', new Error('ERC20_CALL_INVALID:decimals'));
+      if (!decimalsItem) throw new RpcTransportUnavailableError(`TOKEN_METADATA_BATCH_RESPONSE_MISSING:${entry.tokenId}:decimals`);
+      if (decimalsItem.error) {
+        throw new RpcAnswerError(
+          `TOKEN_METADATA_UNAVAILABLE:${entry.tokenId}:decimals:${String(decimalsItem.error.message || 'unknown')}`,
+        );
+      }
+      if (!Object.hasOwn(decimalsItem, 'result')) {
+        throw new RpcTransportUnavailableError(`TOKEN_METADATA_BATCH_RESULT_MISSING:${entry.tokenId}:decimals`);
+      }
+      if (typeof decimalsItem.result !== 'string' || !EVEN_HEX_RE.test(decimalsItem.result)) {
+        throw new RpcTransportUnavailableError(`ERC20_CALL_INVALID:${entry.tokenId}:decimals`);
       }
       let decimals: number;
       try {
@@ -301,8 +323,8 @@ export const readBatchedErc20TokenInfos = async (
         throw new TokenRegistryReadError(`TOKEN_METADATA_INVALID:${entry.tokenId}:decimals:${String(decimals)}`);
       }
       results.set(entry.tokenId, {
-        symbol: decodeText(baseId + 1, 'symbol', `TKN-${entry.tokenId}`),
-        name: decodeText(baseId + 2, 'name', `Token #${entry.tokenId}`),
+        symbol,
+        name,
         address: entry.contractAddress,
         decimals,
         tokenId: entry.tokenId,

@@ -6,8 +6,10 @@ import {
 } from '../../../../jurisdictions/typechain-types/index.ts';
 import { attachRpcReplicaContracts } from '../../../jurisdiction/adapter/rpc/rpc-contract-attachment';
 import { readBatchedErc20TokenInfos } from '../../../jurisdiction/adapter/rpc/rpc-reads';
+import { decodeRpcResponse } from '../../../jurisdiction/adapter/rpc-utils';
 import type { RpcBatchRequest, RpcBatchResponse } from '../../../jurisdiction/adapter/rpc-utils';
 import type { JAdapterAddresses, JAdapterConfig } from '../../../jurisdiction/adapter/types';
+import { RpcAnswerError, RpcTransportUnavailableError } from '../../../protocol/errors/j-adapter-failure';
 import { seedBrowserJurisdictionsCache } from '../../../jurisdiction/adapter/kernel/jurisdiction-loader';
 
 const ADDR_ACCOUNT = '0x0000000000000000000000000000000000000001';
@@ -95,7 +97,25 @@ describe('FastBoot W2 batched RPC and cache seeding', () => {
 
   test('Wave 1 batched attach rejects chainId, bytecode, origin, and binding mismatches', async () => {
     await expect(runWave1(makeBaseWave1Responses({ 1: { id: 1, result: '0x1' } }))).rejects.toThrow('chainId mismatch');
-    await expect(runWave1(makeBaseWave1Responses({ 3: { id: 3, result: '0x' } }))).rejects.toThrow('no code on chain');
+    await expect(runWave1(makeBaseWave1Responses({
+      3: { id: 3, result: '0x' },
+      7: { id: 7, result: '0x' },
+    }))).rejects.toThrow('no code on chain');
+    await expect(runWave1(makeBaseWave1Responses({
+      7: { id: 7, error: { message: 'too many requests' } },
+    }))).rejects.toBeInstanceOf(RpcAnswerError);
+    await expect(runWave1(makeBaseWave1Responses({
+      6: { id: 6, error: { message: 'header not found' } },
+    }))).rejects.toBeInstanceOf(RpcAnswerError);
+    await expect(runWave1(makeBaseWave1Responses({
+      2: { id: 2, result: '0x123' },
+    }))).rejects.toBeInstanceOf(RpcTransportUnavailableError);
+    await expect(runWave1(makeBaseWave1Responses({
+      1: { id: 1, result: '31337' },
+    }))).rejects.toThrow('chainId invalid');
+    expect(() => decodeRpcResponse({ id: 1, result: '0x1', error: { message: 'boom' } })).toThrow(
+      'RPC_BATCH_ITEM_BOTH_RESULT_AND_ERROR',
+    );
     await expect(runWave1(makeBaseWave1Responses({ 6: { id: 6, result: [] } }))).rejects.toThrow(
       'RPC_ENTITY_REGISTRY_DEPLOYMENT_RECEIPT_MISSING:10',
     );
@@ -134,10 +154,33 @@ describe('FastBoot W2 batched RPC and cache seeding', () => {
     expect(ok.get(2)?.decimals).toBe(18);
 
     await expect(readBatchedErc20TokenInfos(async () => new Map<number, RpcBatchResponse>([
-      [1, { id: 1, error: { message: 'socket hang up' } }],
+      [1, { id: 1, error: { message: 'too many requests' } }],
       [2, { id: 2, result: erc20Iface.encodeFunctionResult('name', ['X']) }],
       [3, { id: 3, result: erc20Iface.encodeFunctionResult('decimals', [6]) }],
-    ]), BLOCK_HASH, [entries[0]!])).rejects.toThrow('TOKEN_METADATA_UNAVAILABLE:1:symbol');
+    ]), BLOCK_HASH, [entries[0]!])).rejects.toBeInstanceOf(RpcAnswerError);
+
+    await expect(readBatchedErc20TokenInfos(async () => new Map<number, RpcBatchResponse>([
+      [1, { id: 1, error: { message: 'header not found' } }],
+      [2, { id: 2, result: erc20Iface.encodeFunctionResult('name', ['X']) }],
+      [3, { id: 3, result: erc20Iface.encodeFunctionResult('decimals', [6]) }],
+    ]), BLOCK_HASH, [entries[0]!])).rejects.toBeInstanceOf(RpcAnswerError);
+
+    await expect(readBatchedErc20TokenInfos(async () => new Map<number, RpcBatchResponse>([
+      [1, { id: 1, result: '0xZZZZ' }],
+      [2, { id: 2, result: erc20Iface.encodeFunctionResult('name', ['X']) }],
+      [3, { id: 3, result: erc20Iface.encodeFunctionResult('decimals', [6]) }],
+    ]), BLOCK_HASH, [entries[0]!])).rejects.toThrow('ERC20_CALL_INVALID:1:symbol');
+
+    await expect(readBatchedErc20TokenInfos(async () => new Map<number, RpcBatchResponse>([
+      [1, { id: 1, result: null }],
+      [2, { id: 2, result: erc20Iface.encodeFunctionResult('name', ['X']) }],
+      [3, { id: 3, result: erc20Iface.encodeFunctionResult('decimals', [6]) }],
+    ]), BLOCK_HASH, [entries[0]!])).rejects.toThrow('ERC20_CALL_INVALID:1:symbol');
+
+    await expect(readBatchedErc20TokenInfos(async () => new Map<number, RpcBatchResponse>([
+      [2, { id: 2, result: erc20Iface.encodeFunctionResult('name', ['X']) }],
+      [3, { id: 3, result: erc20Iface.encodeFunctionResult('decimals', [6]) }],
+    ]), BLOCK_HASH, [entries[0]!])).rejects.toBeInstanceOf(RpcTransportUnavailableError);
 
     await expect(readBatchedErc20TokenInfos(async () => new Map<number, RpcBatchResponse>([
       [1, { id: 1, result: erc20Iface.encodeFunctionResult('symbol', ['USDC']) }],

@@ -14,10 +14,16 @@ beforeAll(async () => {
     hostname: '127.0.0.1',
     port: 0,
     fetch(request) {
-      if (new URL(request.url).pathname === '/api/debug/events/ingest') {
+      const { pathname } = new URL(request.url);
+      if (pathname === '/api/debug/events/ingest') {
         return Response.json({ ok: true, accepted: 1 }, { status: 202 });
       }
-      requests += 1;
+      if (pathname === '/api/hubs') {
+        return Response.json({ hubs: [] }, { status: 200 });
+      }
+      if (pathname === '/api/jurisdictions') {
+        requests += 1;
+      }
       return Response.json({ jurisdictions: {} }, { status });
     },
   });

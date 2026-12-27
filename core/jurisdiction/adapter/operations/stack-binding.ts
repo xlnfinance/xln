@@ -25,7 +25,7 @@ export const assertDepositoryEntityRegistryBindingValues = (
   depositoryValue: unknown,
   configuredEntityRegistry: unknown,
   linkedEntityRegistry: unknown,
-  linkedShareDepository?: unknown,
+  reverse?: { readonly linkedShareDepository: unknown },
 ): void => {
   const configured = canonicalJStackAddress(
     `${context}:configured_entity_registry`,
@@ -39,10 +39,10 @@ export const assertDepositoryEntityRegistryBindingValues = (
       `:depository=${depositoryAddress}:configured=${configured}:linked=${linked}`,
     );
   }
-  if (linkedShareDepository !== undefined) {
+  if (reverse) {
     const reverseLinked = canonicalJStackAddress(
       `${context}:linked_share_depository`,
-      linkedShareDepository,
+      reverse.linkedShareDepository,
     );
     if (reverseLinked !== depositoryAddress) {
       throw new Error(
@@ -85,6 +85,6 @@ export const assertDepositoryEntityRegistryBinding = async (
     addressResult.value,
     configuredEntityRegistry,
     linkedResult.value,
-    reverseResult ? reverseResult.value : undefined,
+    reverseResult ? { linkedShareDepository: reverseResult.value } : undefined,
   );
 };

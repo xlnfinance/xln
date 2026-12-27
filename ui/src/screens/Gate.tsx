@@ -140,13 +140,15 @@ export function Gate() {
     return result;
   };
   useEffect(() => {
+    void import('./Home').catch(error => console.warn('[gate] home preload failed', error));
+  }, []);
+  useEffect(() => {
     if (isPairing || isCheckingLocal) return;
     let alive = true;
     setStack(undefined);
     setFailure(null);
-    // Warm runtime.js and the Home screen chunk immediately in parallel with discovery.
+    // Warm runtime.js immediately in parallel with discovery.
     warmXLN();
-    void import('./Home').catch(() => undefined);
     const probe = !retry && discoveryRef.current ? discoveryRef.current.result : discover(retry?.restart);
     void probe.then(result => {
       if (!alive) return;

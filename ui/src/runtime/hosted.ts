@@ -1,6 +1,5 @@
 import { HubListUnavailable, loadHubDirectory, type HubDirectoryEntry } from '@xln/frontend/lib/utils/onboarding/hub-directory';
 import { forgetPaymentTerminalCursor } from '@xln/frontend/lib/stores/network/paymentTerminalMonitor';
-import { seedBrowserJurisdictionsCache } from '@xln/core/jurisdiction/adapter/kernel/jurisdiction-loader';
 import { siteOrigin } from '@xln/core/support/site-origin';
 import { sameJurisdictionIdentity } from '@xln/core/jurisdiction/machine/jurisdiction-runtime';
 import { assertDemoNetwork, newTestWalletPhrase } from '@xln/frontend/lib/config/demo-accounts';
@@ -76,6 +75,7 @@ export type Stack = {
   /** Set when the hubs are unknown, which is not the same as none. */
   hubsUnavailable?: true;
   jurisdictionsPayload?: Record<string, unknown>;
+  jurisdictionsFetchedAt?: number;
   preflight?: RetiredTestnetPreflight;
 };
 
@@ -221,33 +221,44 @@ export async function loadStackJurisdictions(apiBase: string): Promise<StackJuri
 
 /** Null only when discovery succeeds with no active jurisdictions. */
 export async function detectStack(apiBase: string = siteOrigin(), restart?: TestnetRestart): Promise<Stack | null> {
-  // One deadline for discovery. Overlap hub listing with jurisdiction lookup;
-  // an offline or failed catalog still ignores hub errors.
-  const signal = AbortSignal.timeout(8_000);
-  const hubsOutcomePromise = loadHubDirectory(apiBase, signal).then(
+  // One deadline for discovery. Overlap hub listing with jurisdiction lookup,
+  // cancelling the hub request immediately on any early exit or catalog failure.
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(new DOMException('Discovery timeout', 'TimeoutError')), 8_000);
+  const fetchedAt = Date.now();
+  const hubsOutcomePromise = loadHubDirectory(apiBase, controller.signal).then(
     hubs => ({ ok: true as const, hubs }),
     (error: unknown) => ({ ok: false as const, error }),
   );
-  const jurisdictionsPayload = await fetchJurisdictions(apiBase, signal);
-  const jurisdictions = pickJurisdictions(jurisdictionsPayload, apiBase);
-  const jurisdiction = jurisdictions[0];
-  if (!jurisdiction) return null;
-  if (apiBase === siteOrigin()) seedBrowserJurisdictionsCache(jurisdictionsPayload);
-  stackJurisdictionsCache.set(apiBase, jurisdictions);
-  const networks = decodeNetworkCatalog(jurisdictionsPayload['jurisdictions'], new Set(jurisdictions.map(chain => chain.key)));
-  const hubsOutcome = await hubsOutcomePromise;
-  let hubs: StackHub[] | null = null;
-  if (hubsOutcome.ok) {
-    hubs = hubsOutcome.hubs;
-  } else if (!(hubsOutcome.error instanceof HubListUnavailable)) {
-    throw hubsOutcome.error;
+  let seeded = false;
+  try {
+    const jurisdictionsPayload = await fetchJurisdictions(apiBase, controller.signal);
+    const jurisdictions = pickJurisdictions(jurisdictionsPayload, apiBase);
+    const jurisdiction = jurisdictions[0];
+    if (!jurisdiction) return null;
+    stackJurisdictionsCache.set(apiBase, jurisdictions);
+    const networks = decodeNetworkCatalog(jurisdictionsPayload['jurisdictions'], new Set(jurisdictions.map(chain => chain.key)));
+    const hubsOutcome = await hubsOutcomePromise;
+    let hubs: StackHub[] | null = null;
+    if (hubsOutcome.ok) {
+      hubs = hubsOutcome.hubs;
+    } else if (!(hubsOutcome.error instanceof HubListUnavailable)) {
+      throw hubsOutcome.error;
+    }
+    const preflight = await reconcileRetiredTestnetPayload(jurisdictionsPayload, {
+      development: import.meta.env.DEV,
+      hostname: new URL(siteOrigin()).hostname,
+    }, {}, restart);
+    if (apiBase === siteOrigin()) {
+      peekXLN()?.seedBrowserJurisdictionsCache?.(jurisdictionsPayload, fetchedAt);
+      seeded = true;
+    }
+    useApp.setState({ networks });
+    return { apiBase, relayUrl: relayUrlFor(socketOrigin(apiBase)), jurisdiction, jurisdictions, jurisdictionsPayload, jurisdictionsFetchedAt: fetchedAt, preflight, hubs: hubs ?? [], ...(hubs ? {} : { hubsUnavailable: true }) };
+  } finally {
+    clearTimeout(timeout);
+    if (!seeded) controller.abort();
   }
-  const preflight = await reconcileRetiredTestnetPayload(jurisdictionsPayload, {
-    development: import.meta.env.DEV,
-    hostname: new URL(siteOrigin()).hostname,
-  }, {}, restart);
-  useApp.setState({ networks });
-  return { apiBase, relayUrl: relayUrlFor(socketOrigin(apiBase)), jurisdiction, jurisdictions, jurisdictionsPayload, preflight, hubs: hubs ?? [], ...(hubs ? {} : { hubsUnavailable: true }) };
 }
 
 export type HostedVaultOptions = {
@@ -733,6 +744,9 @@ async function runBootHostedVault(seed: string, options: HostedVaultOptions): Pr
     mark('getXLN');
     const xln = await getXLN();
     assertNotAborted();
+    if (stack?.jurisdictionsPayload && stack.apiBase === siteOrigin()) {
+      xln.seedBrowserJurisdictionsCache(stack.jurisdictionsPayload, stack.jurisdictionsFetchedAt);
+    }
     // Replay can sign for any local jurisdiction before main() returns. Warm
     // every seed-derived EOA used at creation from one BIP-39 root before the
     // WAL opens; numeric signer 1 is also the Runtime id main() reuses.

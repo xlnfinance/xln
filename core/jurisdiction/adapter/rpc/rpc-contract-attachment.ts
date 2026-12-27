@@ -12,6 +12,7 @@ import type { JAdapterAddresses, JAdapterConfig } from '../types';
 import { assertDepositoryEntityRegistryBinding, assertDepositoryEntityRegistryBindingValues } from '../operations/stack-binding';
 import { parseReceiptQuantity } from '../../machine/receipt-codec';
 import { getJsonRpcBatchSender, type RpcBatchRequest, type RpcBatchResponse } from '../rpc-utils';
+import { RpcAnswerError, RpcTransportUnavailableError } from '../../../protocol/errors/j-adapter-failure';
 import { assertRpcChainIdRaw } from './rpc-network';
 
 export const readRpcReplicaAddresses = (config: JAdapterConfig): JAdapterAddresses => {
@@ -85,10 +86,25 @@ type AttachmentOptions = Readonly<{
 
 const requireBatchResult = (responses: Map<number, RpcBatchResponse>, id: number, label: string): unknown => {
   const item = responses.get(id);
-  if (!item) throw new Error(`RPC_ATTACH_BATCH_RESPONSE_MISSING:${id}:${label}`);
-  if (item.error) throw new Error(`RPC_ATTACH_BATCH_CALL_FAILED:${id}:${label}:${String(item.error.message || 'unknown')}`);
-  if (!Object.hasOwn(item, 'result')) throw new Error(`RPC_ATTACH_BATCH_RESULT_MISSING:${id}:${label}`);
+  if (!item) throw new RpcTransportUnavailableError(`RPC_ATTACH_BATCH_RESPONSE_MISSING:${id}:${label}`);
+  if (item.error) {
+    throw new RpcAnswerError(`RPC_ATTACH_BATCH_CALL_FAILED:${id}:${label}:${String(item.error.message || 'unknown')}`);
+  }
+  if (!Object.hasOwn(item, 'result')) {
+    throw new RpcTransportUnavailableError(`RPC_ATTACH_BATCH_RESULT_MISSING:${id}:${label}`);
+  }
   return item.result;
+};
+
+const assertDeployedCodes = (codes: readonly string[], addresses: JAdapterAddresses): void => {
+  if (codes.some(code => code === '0x')) {
+    throw new Error(
+      '[JAdapter:rpc] fromReplica contract addresses have no code on chain: ' +
+        `account=${addresses.account} code=${codes[0]} depository=${addresses.depository} code=${codes[1]} ` +
+        `entityRegistry=${addresses.entityRegistry} code=${codes[2]} ` +
+        `clauseEvaluator=${addresses.clauseEvaluator} code=${codes[3]}`,
+    );
+  }
 };
 
 const settleOutcome = <T>(promise: Promise<T>) =>
@@ -123,27 +139,40 @@ const attachRpcReplicaContractsBatched = async (
   const fetchedAt = Date.now();
   const responses = await sendBatch(batch);
   const rpcChainId = assertRpcChainIdRaw(requireBatchResult(responses, 1, 'eth_chainId'), config.chainId);
-  const codes = [2, 3, 4, 5].map(id => {
+const EVEN_HEX_RE = /^0x(?:[0-9a-fA-F]{2})*$/;
+
+const codes = [2, 3, 4, 5].map(id => {
     const code = requireBatchResult(responses, id, 'eth_getCode');
-    if (typeof code !== 'string') throw new Error(`RPC_ATTACH_CODE_INVALID:${id}`);
-    return code;
+    if (typeof code !== 'string' || !EVEN_HEX_RE.test(code)) {
+      throw new RpcTransportUnavailableError(`RPC_ATTACH_CODE_INVALID:${id}`);
+    }
+    return code.toLowerCase();
   });
+  // Check deployed bytecode before decoding receipts or binding eth_call replies so an empty contract fails with a clear message.
+  assertDeployedCodes(codes, addresses);
   const receiptsItem = responses.get(6);
-  if (!receiptsItem || receiptsItem.error || !Object.hasOwn(receiptsItem, 'result')) {
-    throw new Error(
-      `RPC_ENTITY_REGISTRY_DEPLOYMENT_ORIGIN_UNAVAILABLE:${deploymentBlock}`,
-      { cause: new Error(String(receiptsItem?.error?.message || 'missing receipt response')) },
-    );
+  if (!receiptsItem || !Object.hasOwn(receiptsItem, 'result')) {
+    if (receiptsItem?.error) {
+      throw new RpcAnswerError(
+        `RPC_ENTITY_REGISTRY_DEPLOYMENT_ORIGIN_UNAVAILABLE:${deploymentBlock}:${String(receiptsItem.error.message || 'rpc error')}`,
+      );
+    }
+    throw new RpcTransportUnavailableError(`RPC_ENTITY_REGISTRY_DEPLOYMENT_ORIGIN_UNAVAILABLE:${deploymentBlock}`);
   }
   verifyEntityRegistryDeploymentReceipts(receiptsItem.result, addresses.entityRegistry, deploymentBlock);
   const linkedRaw = requireBatchResult(responses, 7, 'depository.entityRegistry');
   const reverseRaw = requireBatchResult(responses, 8, 'entityRegistry.shareDepository');
-  if (typeof linkedRaw !== 'string' || typeof reverseRaw !== 'string') {
-    throw new Error('RPC_ATTACH_BINDING_RESULT_INVALID');
+  if (
+    typeof linkedRaw !== 'string' || !EVEN_HEX_RE.test(linkedRaw) ||
+    typeof reverseRaw !== 'string' || !EVEN_HEX_RE.test(reverseRaw)
+  ) {
+    throw new RpcTransportUnavailableError('RPC_ATTACH_BINDING_RESULT_INVALID');
   }
   const linked = depositoryIface.decodeFunctionResult('entityRegistry', linkedRaw)[0];
   const reverseLinked = registryIface.decodeFunctionResult('shareDepository', reverseRaw)[0];
-  assertDepositoryEntityRegistryBindingValues('rpc_from_replica', addresses.depository, addresses.entityRegistry, linked, reverseLinked);
+  assertDepositoryEntityRegistryBindingValues('rpc_from_replica', addresses.depository, addresses.entityRegistry, linked, {
+    linkedShareDepository: reverseLinked,
+  });
   if (wantLatestHeader) {
     const latestItem = responses.get(9);
     if (latestItem && !latestItem.error && Object.hasOwn(latestItem, 'result')) {
@@ -186,14 +215,6 @@ export const attachRpcReplicaContracts = async (
       sendBatch, config, addresses, state.entityRegistryDeploymentBlock, wantLatestHeader, options,
     );
     codes = batched.codes;
-    if (codes.some(code => code === '0x')) {
-      throw new Error(
-        '[JAdapter:rpc] fromReplica contract addresses have no code on chain: ' +
-          `account=${addresses.account} code=${codes[0]} depository=${addresses.depository} code=${codes[1]} ` +
-          `entityRegistry=${addresses.entityRegistry} code=${codes[2]} ` +
-          `clauseEvaluator=${addresses.clauseEvaluator} code=${codes[3]}`,
-      );
-    }
     options?.onChainIdVerified?.(batched.rpcChainId);
   } else {
     const [codeResults, originResult, bindingResult, latestHeaderResult] = await Promise.all([
@@ -225,14 +246,7 @@ export const attachRpcReplicaContracts = async (
       if (!result.ok) throw result.error;
       codes.push(result.value);
     }
-    if (codes.some(code => code === '0x')) {
-      throw new Error(
-        '[JAdapter:rpc] fromReplica contract addresses have no code on chain: ' +
-          `account=${addresses.account} code=${codes[0]} depository=${addresses.depository} code=${codes[1]} ` +
-          `entityRegistry=${addresses.entityRegistry} code=${codes[2]} ` +
-          `clauseEvaluator=${addresses.clauseEvaluator} code=${codes[3]}`,
-      );
-    }
+    assertDeployedCodes(codes, addresses);
     if (!originResult.ok) throw originResult.error;
     if (!bindingResult.ok) throw bindingResult.error;
     if (latestHeaderResult?.ok) options?.onInitialLatestHeader?.(latestHeaderResult.value.raw, latestHeaderResult.value.fetchedAt);
