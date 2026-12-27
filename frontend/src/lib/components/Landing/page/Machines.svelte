@@ -1,15 +1,15 @@
 <script lang="ts">
   const MACHINES = [
-    { name: 'Jurisdiction', text: 'Holds reserves and enforces what was signed. A central bank’s settlement system is one. A public chain such as Ethereum or TRON is one.' },
-    { name: 'Entity', text: 'Anybody who can hold money and sign: a person, a company with a board, a bank, a hub.' },
-    { name: 'Account', text: 'What two entities owe each other: balance, credit, collateral and the terms of what is still open.' },
+    { name: 'Jurisdiction', text: 'The settlement layer that holds reserves and enforces signed disputes—such as Ethereum, TRON, or a permissioned chain run by an institution you trust.' },
+    { name: 'Entity', text: 'Any signer that holds balances: an individual key, a hub, or an organization with threshold board signing.' },
+    { name: 'Account', text: 'A bilateral off-chain ledger between two entities: net balance, locked collateral, credit limits, and open payment/swap conditions.' },
   ] as const;
 </script>
 
 <section class="block site-wide machines" aria-labelledby="machines-title">
   <div class="head">
-    <h2 id="machines-title">Three machines, all of finance</h2>
-    <p>Every financial system is built from the same three parts. xln writes each of them down as a program with exact rules.</p>
+    <h2 id="machines-title">Three building blocks</h2>
+    <p>Every xln workflow separates settlement custody, signer governance, and bilateral balances into three clear layers.</p>
   </div>
 
   <div class="stage" role="img" aria-label="A Jurisdiction above, two Entities below it, and the Account between them">
@@ -25,7 +25,7 @@
   <dl>
     {#each MACHINES as machine}<div><dt>{machine.name}</dt><dd>{machine.text}</dd></div>{/each}
   </dl>
-  <p class="close">Banks, exchanges, brokers, funds and companies are all built from these three. That is why one system can run them.</p>
+  <p class="close">Payments, swaps, credit lines, and multi-signer treasury controls all compose from these three layers.</p>
 </section>
 
 <style>

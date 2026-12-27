@@ -34,7 +34,7 @@ export const GROUPS: readonly Readonly<{ name: string; rows: readonly Row[] }>[]
       [0, 'Load on every node', 44], [1, 'Hardware for all: 256 GB, 2 Gbit/s', 7], [2, 'A bigger rollup, or one more', 6], [4, 'Another node with its capital', 11]),
   ] },
   { name: 'Exit', rows: [
-    row('Leave without their help', [0, 'No, the bank has to act'], [0, 'No, the broker has to act', 21], [0, 'No, the exchange has to act', 22], [4, 'Yes, with your last signed state'],
+    row('Leave without their help', [0, 'No, the bank has to act'], [0, 'No, the broker has to act', 21], [0, 'No, the exchange has to act', 22], [3, 'Yes, up to locked collateral (remainder is debt)'],
       [4, 'Nobody to leave'], [4, 'Nobody to leave'], [3, 'Yes, through layer 1', 3], [4, 'Yes, with your last signed state', 12]),
     row('How long if they refuse', [0, 'Regulator or court', 37], [0, 'Regulator or court'], [0, 'Court. Mt. Gox failed in 2014 and still repays', 38], [3, '48 hours by default'],
       [4, 'One transaction'], [4, 'One transaction'], [1, 'About 7 days', 3], [3, 'A day or more', 8]),
@@ -52,11 +52,11 @@ export const GROUPS: readonly Readonly<{ name: string; rows: readonly Row[] }>[]
       [4, 'Nobody without your key'], [4, 'Nobody without your key'], [3, 'Your key, and those who may upgrade it', 31], [4, 'Nobody without your signature', 23]),
     row('What stands behind it', [3, 'Bank assets, insured to $250,000', 9], [3, 'Your securities, SIPC to $500,000', 10], [1, 'The exchange and its custody terms', 22], [3, 'Contract collateral, and the credit you accept'],
       [4, 'The asset itself'], [4, 'The asset itself'], [3, 'The bridge contract', 31], [4, 'The locked asset', 12]),
-    row('A board signs for a company', [2, 'Signing rules that the bank keeps'], [2, 'Signing rules that the broker keeps'], [2, 'Signing rules that the exchange keeps'], [4, 'Built in, boards inside boards'],
+    row('A board signs for a company', [2, 'Signing rules that the bank keeps'], [2, 'Signing rules that the broker keeps'], [2, 'Signing rules that the exchange keeps'], [4, 'Hierarchical threshold multisig'],
       [3, 'Contract wallets', 30], [3, 'Contract wallets', 32], [3, 'Contract wallets', 30], [1, 'One key signs for each side', 23]),
   ] },
   { name: 'Credit', rows: [
-    row('Receive with nothing locked first', [4, 'Yes'], [4, 'Yes'], [4, 'Yes'], [4, 'Yes, up to the limit you set'],
+    row('Receive with nothing locked first', [4, 'Yes'], [4, 'Yes'], [4, 'Yes'], [3, 'Yes, as unsecured credit up to your limit'],
       [4, 'Yes'], [4, 'Yes'], [4, 'Yes'], [0, 'No, needs inbound capacity', 11]),
     row('A credit line in the account', [4, 'Overdraft', 39], [4, 'Margin', 21], [3, 'For some customers, on its terms', 22], [4, 'Both ways, per counterparty'],
       [1, 'Only against collateral', 26], [1, 'Only against collateral', 26], [1, 'Only against collateral', 26], [0, 'No', 12]),

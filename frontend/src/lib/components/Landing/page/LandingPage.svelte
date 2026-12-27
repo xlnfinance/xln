@@ -35,14 +35,14 @@
   <main id="content">
     <section class="hero site-wide" aria-labelledby="title">
       <div class="hero-words">
-        <h1 id="title">A financial operating system for civilization</h1>
+        <h1 id="title">Co-signed accounts with locked collateral and unilateral exit</h1>
         <div>
-          <p>xln makes accounts provable. The world already keeps its value in accounts at banks, brokers, exchanges and companies. In xln both sides sign every balance, collateral can stand behind it, and a contract enforces it.</p>
+          <p>Run payments, swaps, and credit lines off-chain with a hub. Both sides sign every balance update, smart-contract collateral on Ethereum or TRON pays out even if the hub disappears, and any unsecured credit above collateral stays explicit.</p>
           <div class="hero-actions">
             <a class="site-button" href="/install">Join xln</a>
             <button type="button" class="site-quiet" data-testid="landing-open-react" aria-describedby={testnet ? 'testnet-start first-steps' : 'first-steps'} onclick={openWallet}>{testnet ? 'Open test wallet' : 'Open wallet'}</button>
           </div>
-          {#if testnet !== false}<p class="hero-note" class:unknown={testnet === null} id="testnet-start">Testnet. Test funds have no real value.</p>{/if}
+          {#if testnet !== false}<p class="hero-note" class:unknown={testnet === null} id="testnet-start">Public testnet preview. Test funds have no real value.</p>{/if}
         </div>
       </div>
       <WalletShot {theme} />
@@ -50,10 +50,10 @@
 
     <section class="block site-wide world" aria-labelledby="world-title">
       <div>
-        <h2 id="world-title">The world already runs on accounts.<br />Now they can be proven.</h2>
-        <p>Banks, brokers and exchanges are networks of accounts. A balance changes when two parties agree, and nobody else has to. That is why it is fast, and why it has lasted <a href={AGE.url} target="_blank" rel="noopener noreferrer">about 5,000 years</a>.</p>
-        <p>What is missing is proof. The balance is usually the provider’s record alone. You hold a statement and a legal claim.</p>
-        <p class="close">xln does not replace this. <span>It signs it.</span></p>
+        <h2 id="world-title">Every balance is signed.<br />Locked collateral backs the rest.</h2>
+        <p>Banks, brokers, and exchanges settle internally between accounts, which makes payments fast—but the balance lives only in their database. You hold a statement and a legal claim.</p>
+        <p>xln uses the same bilateral account model with cryptographic proofs. When a hub locks collateral in a smart contract for your account, you can withdraw up to that amount without permission. Anything above it is an explicit credit line you choose to allow (or cap at zero).</p>
+        <p class="close">Proof for every balance. <span>No silent lending.</span></p>
       </div>
       <div class="proof">
         <Entries />
@@ -81,8 +81,8 @@
         {/each}
       </ol>
       <div class="notes">
-        <p>Jurisdictions stay underneath and do what they are best at. They hold the collateral and act as the court. Everyday changes stay between the two sides.</p>
-        <p>Why clauses matter: {UNPROTECTED.text} <a href={UNPROTECTED.url} target="_blank" rel="noopener noreferrer">{UNPROTECTED.source}</a></p>
+        <p>Settlement chains (Ethereum, TRON, and other EVM or TRON-compatible networks) stay underneath to hold locked collateral and settle disputes. Everyday payments stay strictly between you and your counterparties.</p>
+        <p>Why signed conditions matter: {UNPROTECTED.text} <a href={UNPROTECTED.url} target="_blank" rel="noopener noreferrer">{UNPROTECTED.source}</a></p>
       </div>
     </section>
 
@@ -91,13 +91,13 @@
     <BalanceColours />
 
     <dl class="block site-wide facts">
-      <div><dt>No global limit</dt><dd>Accounts work in parallel. A chain is needed only to fund them, to rebalance and to settle a dispute. Each hub has a limit of its own.</dd></div>
-      <div><dt>Exit without consent</dt><dd>Your last signed state is enough. The contract pays out the collateral, then what the hub has free, and records the rest as a debt.</dd></div>
+      <div><dt>Parallel payment capacity</dt><dd>Payments update only the accounts on the route, with no global block ceiling. Deposits, rebalances, and forced exits (~0.5M gas) still settle on-chain.</dd></div>
+      <div><dt>48-hour challenge exit up to collateral</dt><dd>State updates are ordered by nonce. If a hub goes silent or posts an older state, you (or a watchtower) have 48 hours to submit your newer co-signed state on-chain. Your account's locked collateral pays out first, then any unallocated hub reserves in the contract (first-to-settle); any shortfall stays an uncollateralized claim.</dd></div>
     </dl>
 
     <section class="block site-wide" id="compare" aria-labelledby="compare-title">
-      <h2 id="compare-title">The reach of a bank, the exit of a jurisdiction</h2>
-      <p class="lede">The same questions, put to each design. Ethereum, TRON and other chains also work for xln: they are the jurisdictions that hold its collateral.</p>
+      <h2 id="compare-title">How it compares on speed, custody, and failure</h2>
+      <p class="lede">The same engineering questions put to each design. Ethereum, TRON, and other settlement chains hold xln collateral and enforce disputes; xln runs on testnets today.</p>
       <ComparisonTable measured={[{ title: LOAD.rate, text: LOAD.conditions }]} />
     </section>
 

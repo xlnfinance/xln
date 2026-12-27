@@ -4,7 +4,7 @@
 
 <!-- The description and the preview of shared links stand in app.html. -->
 <svelte:head>
-  <title>xln makes accounts provable</title>
+  <title>xln — Co-signed bilateral accounts with on-chain collateral and unilateral exit</title>
 </svelte:head>
 
 <LandingPage />

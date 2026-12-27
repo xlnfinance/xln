@@ -28,9 +28,9 @@
 
   <main id="content">
     <section class="open site-wide" aria-labelledby="title">
-      <h1 id="title">The account, finally signed</h1>
+      <h1 id="title">Co-signed accounts with enforceable exit</h1>
       <div class="intro">
-        <p>xln is an open protocol, a financial operating system for civilization. It takes the account that every bank, broker and exchange already runs and has both sides sign it. Payments run in parallel, so there is no global limit, and the exit is guaranteed by a contract, up to the collateral it holds.</p>
+        <p>xln is an open protocol for bilateral off-chain accounts. Both sides sign every balance update, smart-contract collateral settles unilaterally if a hub fails, and credit lines above collateral stay explicit and capped.</p>
         <div class="actions">
           <a class="site-button" href="/install">Join xln</a>
           <a class="site-quiet" href="/docs">Read the protocol</a>
@@ -67,11 +67,11 @@
     </section>
 
     <section class="block site-wide" aria-labelledby="scale-title">
-      <h2 id="scale-title">It grows like the world does</h2>
+      <h2 id="scale-title">Scales per hub, not per block</h2>
       <dl class="facts">
-        <div><dt>No global limit</dt><dd>Accounts work in parallel. A chain is needed only to fund them, to rebalance and to settle a dispute. Each hub has a limit of its own.</dd></div>
+        <div><dt>Parallel payment capacity</dt><dd>Payments update only the accounts on the route, with no global block ceiling. Deposits, rebalances, and forced exits (~0.5M gas) still settle on-chain.</dd></div>
         <div><dt>{LOAD.rate}</dt><dd>{LOAD.conditions}</dd></div>
-        <div><dt>Exit without consent</dt><dd>Your last signed state is enough. The contract pays out the collateral, then what the hub has free, and records the rest as a debt.</dd></div>
+        <div><dt>48-hour challenge exit up to collateral</dt><dd>State updates are ordered by nonce. If a hub goes silent or posts an older state, you (or a watchtower) have 48 hours to submit your newer co-signed state on-chain. Your account's locked collateral pays out first, then any unallocated hub reserves in the contract (first-to-settle); any shortfall stays an uncollateralized claim.</dd></div>
       </dl>
       <Formulas />
     </section>

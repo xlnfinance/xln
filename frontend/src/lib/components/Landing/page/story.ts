@@ -1,17 +1,17 @@
 /** The words that every variant of the front page shares. */
 export const STEPS = [
-  { name: 'Proofs', title: 'Both sides sign', text: 'Every change makes a new balance, signed by both sides. Each side keeps the latest one, and a contract accepts it as evidence.',
+  { name: 'Proofs', title: 'Both sides sign', text: 'Every payment updates a shared balance signed by both sides. Either side can submit the latest signed state to the contract as proof.',
     bar: { promise: 100 }, label: 'An Account that is signed by both sides and unsecured in full', caption: 'Signed by both, still unsecured' },
-  { name: 'Collateral', title: 'Money stands behind it', text: 'Money locked in the contract for this one Account. It pays out by the signed balance, up to the locked amount, whatever the other side has left.',
+  { name: 'Collateral', title: 'Locked reserves back it', text: 'Collateral locked in the smart contract covers this account alone. After the 48-hour challenge window (watch for stale claims, or delegate to a watchtower), it releases up to the locked amount even if the hub is insolvent.',
     bar: { own: 72, promise: 28 }, label: 'An Account that is mostly collateralized, the rest is unsecured', caption: 'Green is collateralized' },
-  { name: 'Clauses', title: 'Terms live inside', text: 'A deal that is still open can sit in the Account as a signed condition. If somebody goes silent halfway, the contract applies that same condition.',
+  { name: 'Clauses', title: 'Open deals settle cleanly', text: 'Pending payments, swap orders, and loans sit inside the account as signed conditions. If one side disappears mid-deal, the contract resolves them by the exact rules you signed.',
     bar: { own: 46, clause: 30, promise: 24 }, label: 'An Account with a swap in motion inside it', caption: 'Striped is a swap in motion' },
 ] as const;
 
 /** One hub on one machine, measured on 25 December 2026. Change them only together with their conditions. */
 export const LOAD = {
-  rate: '400 a second on one hub',
-  conditions: 'Payments in our load test: 99% arrived within 2 seconds, none were lost. Rust engine; the TypeScript engine reached 100. Hub and 50 wallets shared 6 processor cores. By design, more hubs add up.',
+  rate: '400 payments/sec on one hub',
+  conditions: 'Single-hub load test: 99% settled within 2 seconds, zero lost (Rust engine; TypeScript engine reached 100/sec; hub + 50 wallets sharing 6 CPU cores). Independent hubs scale horizontally.',
 } as const;
 
 export const DOORS = [
