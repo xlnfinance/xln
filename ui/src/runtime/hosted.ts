@@ -830,12 +830,12 @@ async function runBootHostedVault(seed: string, options: HostedVaultOptions): Pr
     step('Ready');
     void resumeWalletChainCatchup(env, stack, newOwners, setup);
 
-    clearManualGateFlag();
-    clearVaultSignedOut(options.vaultId);
     const finalized = await finalizeHostedBoot({
       ...(options.afterOpen ? { afterOpen: options.afterOpen } : {}),
       isSessionOwned: () => getEmbeddedEnv() === env && useApp.getState().adapterStatus === 'connected',
       commitSession: () => {
+        clearManualGateFlag();
+        clearVaultSignedOut(options.vaultId);
         // The wallet opens where its owner left it, for example on another network.
         const last = savedVault?.entityId;
         app.setActiveEntityId(last && findReplicaState(env, last) ? last : entityId);

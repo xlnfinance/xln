@@ -6,10 +6,10 @@ import { deriveSwapFillPolicyFee } from '../../core/account/swap/swap-net-author
 import { safeStringify } from '../../core/protocol/serialization';
 import type { RuntimeAdapterViewFrame } from '../../core/node/api/runtime-adapter/types';
 import { expectDollarScale } from './balance-scale';
-import { enterStack, readWalletCheckpoint, reopenStack } from './stack';
+import { BOOT_TIMEOUT, enterStack, LOCAL_PASSWORD, readWalletCheckpoint } from './stack';
 
 import { readAccount, readOrders, readTicket, ticketAtBestLevel, type DebugWindow } from './swap-evidence';
-import { choose } from './wallet-ui';
+import { choose, readWalletIdentity } from './wallet-ui';
 
 const directory = process.env['XLN_SWAP_E2E_DIR'] ?? '/tmp/xln-swap-e2e';
 
@@ -301,9 +301,16 @@ test(
     });
     const started = Date.now();
     try {
-      await flowStep('Open the wallet again in a new window.');
+      await flowStep('Open the wallet again in a new window (non-extractable device key requires password).');
       await page.goto('/');
-      await reopenStack(page, wallet);
+      await page.getByLabel('Password', { exact: true }).fill(LOCAL_PASSWORD);
+      await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+      await page.getByTestId('nav-home').locator('visible=true').first().click({ timeout: BOOT_TIMEOUT });
+      await expect(page.getByTestId('home-total')).toBeVisible({ timeout: BOOT_TIMEOUT });
+      const reopenedIdentity = await readWalletIdentity(page);
+      expect(reopenedIdentity.runtimeId).toBe(wallet.runtimeId);
+      expect(reopenedIdentity.entityId).toBe(wallet.entityId);
+      expect(reopenedIdentity.vaultId).toBe(wallet.vaultId);
       await expect(page.getByTestId('home-swap')).toBeEnabled();
       expect((await readWalletCheckpoint(page)).accounts, 'Unlock must not open another credit line').toHaveLength(1);
       const restored = await readAccount(page, evidence.hubId);

@@ -226,7 +226,7 @@ async function approveOnPhone(phone: Page, request: string, name: string) {
   return signature.inputValue();
 }
 
-async function unlock(page: Page, _passphrase: string) {
+async function waitForResume(page: Page) {
   await expect(page.getByTestId('nav-home').locator('visible=true').first()).toBeVisible({ timeout: 60_000 });
 }
 
@@ -426,7 +426,7 @@ test(
       await expect.poll(() => unsignedBoardEvents(page, entityId), { timeout: 10_000 }).toContain('ReserveUpdated');
       await flowStep('Reload: the unfinished board does not hold the personal wallet.');
       await page.reload();
-      await unlock(page, mac.passphrase);
+      await waitForResume(page);
       await expect(page.getByTestId('home-entity-id')).toHaveText(mac.entityId, { timeout: 12_000 });
       expect((await readWalletIdentity(page)).runtimeId).toBe(mac.runtimeId);
       const faucet = page.getByTestId('home-faucet');
@@ -468,7 +468,7 @@ test(
       expect(later.ok(), await later.text()).toBe(true);
       await expect.poll(() => unsignedBoardEvents(page, entityId), { timeout: 15_000 }).toContain('ReserveUpdated');
       await page.goto('/');
-      await unlock(page, mac.passphrase);
+      await waitForResume(page);
       // A wallet opens where its owner left it: here in the company. The personal wallet next to it works at once.
       await expect(page.getByTestId('home-entity-id')).toHaveText(entityId, { timeout: 12_000 });
       await openOrganization(page, mac.entityId);
@@ -477,7 +477,7 @@ test(
       await flowStep('The device returns.');
       // It returns, and both sign again.
       await phone.goto('/');
-      await unlock(phone, mobile.passphrase);
+      await waitForResume(phone);
       await expect(phone.getByTestId('home-entity-id')).toHaveText(entityId, { timeout: 12_000 });
       await openOrganization(page, entityId);
       for (const device of [page, phone]) await openOwnership(device);

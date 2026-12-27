@@ -27,6 +27,10 @@ export function ScreenLock() {
     inputRef.current?.focus();
   }, []);
 
+  useEffect(() => {
+    if (!busy && error) inputRef.current?.focus();
+  }, [busy, error]);
+
   const unlock = async (): Promise<void> => {
     if (busy) return;
     if (!vault || !needsPassword) {
@@ -59,7 +63,6 @@ export function ScreenLock() {
           ? t(vault.kind === 'brainvault' ? 'lock.incorrectPassphrase' : 'lock.incorrectPassword')
           : message,
       );
-      inputRef.current?.focus();
     } finally {
       setBusy(false);
     }

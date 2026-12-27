@@ -653,6 +653,7 @@ export function Gate() {
           },
         });
         bootCommitted = true;
+        if (isPersistedUiLocked(vaultId)) useApp.getState().setUiLocked(false);
       } finally {
         if (!bootCommitted && createdDevicePromise) {
           const keyToClean = createdDevice ?? (await createdDevicePromise.catch(() => undefined));
@@ -716,6 +717,7 @@ export function Gate() {
             ...(afterOpen ? { afterOpen } : {}),
           });
           bootCommitted = true;
+          if (isPersistedUiLocked(vaultId)) useApp.getState().setUiLocked(false);
         } finally {
           if (!bootCommitted && createdDevice) {
             await deleteVaultDeviceKey(vaultId, createdDevice).catch(() => undefined);
@@ -882,6 +884,7 @@ export function Gate() {
         secrets = null;
       }
       if (!secrets) {
+        setBusyStep(null);
         openSaved(selected, undefined, { replaceDevice: true });
         return;
       }

@@ -129,12 +129,12 @@ test('tower backup restores funded Account proofs, refuses overwrite and continu
 		expect(await canonicalRoot(restoredPage, before.frame.height)).toBe(expectedCanonicalRoot);
 		expect(after.accounts).toEqual(before.accounts);
 		await flowStep('Try to restore over the wallet: it is refused.');
-		await restoredPage.goto('/');
+		await restoredPage.goto('/?gate=1');
 		await restore();
 		await expect(restoredPage.getByRole('alert')).toContainText('This browser already holds this wallet.', { timeout: 5000 });
 		await expect(restoredPage.getByRole('heading', { name: 'Set a local password' })).toHaveCount(0);
 		await flowStep('Return to the restored wallet.');
-		await restoredPage.reload();
+		await restoredPage.goto('/');
 		await reopenStack(restoredPage, wallet);
 		expect((await readWalletCheckpoint(restoredPage, before.frame.height)).accounts).toEqual(before.accounts);
 		const restoredMoney = await readUsdcAccount(restoredPage, wallet.entityId);

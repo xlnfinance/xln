@@ -184,12 +184,12 @@ test(
     await expect(restored.getByTestId('home-total')).toBeVisible();
     await expectUnanswered(restored);
     await flowStep('Try to restore over the wallet: it is refused, and the refusal names the way.');
-    await restored.reload();
+    await restored.goto('/?gate=1');
     await chooseFile(restored, wallet.phrase);
     await restored.getByTestId('restore-file').setInputFiles(path);
     await restored.getByRole('button', { name: 'Restore wallet', exact: true }).click();
     await expect(restored.getByRole('alert')).toContainText('choose Settings, Backups, Load a newer state');
-    await restored.reload();
+    await restored.goto('/');
     await reopenStack(restored, wallet);
 
     await flowStep('Load the backup in Settings, then keep the present state: nothing is replaced.');

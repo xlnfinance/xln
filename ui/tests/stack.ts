@@ -9,7 +9,7 @@ import type { StorageHead } from '../../core/node/storage/types';
 import type { RuntimeAdapter } from '../../core/node/api/runtime-adapter/types';
 import type { RuntimeAdapterFrameSummary } from '../../core/node/api/runtime-adapter/resolve';
 
-import { BOOT_TIMEOUT, LOCAL_PASSWORD, importStackPhraseUi, type WalletSetupAnswers, pressTestWallet } from './wallet-ui';
+import { BOOT_TIMEOUT, importStackPhraseUi, type WalletSetupAnswers, pressTestWallet } from './wallet-ui';
 export { BOOT_TIMEOUT, LOCAL_PASSWORD, importStackPhraseUi } from './wallet-ui';
 
 type DebugWindow = Window & {
