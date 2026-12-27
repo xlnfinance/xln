@@ -20,7 +20,7 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -218,11 +218,34 @@ const checkCliBrowser = async (group: Persona[], tempRoot: string): Promise<Surf
   return results;
 };
 
+const ensureDesktopTrayIcons = (): void => {
+  const distDir = join(ROOT, 'native/dist');
+  const icon1x = join(distDir, 'TrayTemplate.png');
+  const icon2x = join(distDir, 'TrayTemplate@2x.png');
+  if (existsSync(icon1x) && existsSync(icon2x)) return;
+  const sourceSvg = readFileSync(join(ROOT, 'ui/public/icon.svg'), 'utf8');
+  const mark = sourceSvg.match(/<path id="mark"[^>]+\/>/)?.[0];
+  if (!mark) throw new Error('XLN_MARK_MISSING');
+  mkdirSync(distDir, { recursive: true });
+  const dir = mkdtempSync(join(tmpdir(), 'xln-swarm-tray-'));
+  try {
+    const svgPath = join(dir, 'icon.svg');
+    writeFileSync(svgPath, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">${mark}</svg>`);
+    for (const [size, out] of [[18, icon1x], [36, icon2x]] as const) {
+      const res = spawnSync('sips', ['-s', 'format', 'png', '-z', String(size), String(size), svgPath, '--out', out], { encoding: 'utf8' });
+      if (res.status !== 0) throw new Error(`XLN_TRAY_ICON_RENDER_FAILED:${res.stderr || res.stdout}`);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
 const checkElectron = async (group: Persona[], tempRoot: string): Promise<SurfaceCheck[]> => {
   const electronBin = join(ROOT, 'node_modules/.bin/electron');
   if (!existsSync(electronBin)) {
     return group.map(p => ({ surface: 'electron', id: p.id, ok: false, ms: 0, detail: 'electron binary missing', errors: ['ELECTRON_MISSING'] }));
   }
+  ensureDesktopTrayIcons();
   const results: SurfaceCheck[] = [];
   for (const p of group) {
     const t0 = performance.now();
@@ -438,6 +461,11 @@ const setupSwarmEconomy = async (personas: Persona[]): Promise<SwarmEconomy> => 
     ...personas.map(p => ({ name: p.name, signer: p.signerAddress, position: { x: p.index * 2, y: 10, z: 0 } })),
   ];
   const registered = await registerEntities(env, jadapter, allConfigs, jurisdiction);
+  const registeredIds = new Set(registered.map(e => e.id.toLowerCase()));
+  env.infrastructure = {
+    ...env.infrastructure,
+    observeOnlineEntityIds: ids => new Set(ids.filter(id => registeredIds.has(id.toLowerCase()))),
+  };
   const [hub1, hub2, ...users] = registered;
   if (!hub1 || !hub2) throw new Error('SWARM_HUBS_MISSING');
   await registerRoutingHubs(env, hub1, hub2);
