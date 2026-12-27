@@ -159,7 +159,8 @@ describe('custody reconcile scheduler', () => {
       }
       const droppedMarkets = new CustodyStore(':memory:');
       try {
-        droppedMarkets.db.exec('CREATE TABLE exchange_orders (seq INTEGER PRIMARY KEY);');
+        new Bridge(droppedMarkets, { mode: 'simulation', dbPath: ':memory:', enabled: [] }, 'http://localhost:8080/ui/');
+        droppedMarkets.db.exec('DROP TABLE exchange_markets; DROP TABLE exchange_meta;');
         expect(() =>
           new Bridge(droppedMarkets, { mode: 'simulation', dbPath: ':memory:', enabled: [] }, 'http://localhost:8080/ui/'),
         ).toThrow('EXCHANGE_MARKET_MISSING:');
