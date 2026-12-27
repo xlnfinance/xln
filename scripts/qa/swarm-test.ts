@@ -560,24 +560,36 @@ const runCrossPlatformMultisigs = async (econ: SwarmEconomy) => {
       if (!ev || ev.boardHash !== expectedHash.toLowerCase()) throw new Error(`MULTISIG_EVIDENCE_MISMATCH:${spec.label}`);
     }
     await commitRuntimeInput(env, {
-      runtimeTxs: [createTestEntityImportRuntimeTx(env, { entityId, signerId: members[0]!.signer, data: { isProposer: true, profileName: spec.label, config } })],
+      runtimeTxs: [
+        createTestEntityImportRuntimeTx(env, { entityId, signerId: members[0]!.signer, data: { isProposer: true, profileName: spec.label, config } }),
+        ...members.slice(1).map(m => createTestEntityImportRuntimeTx(env, {
+          entityId, signerId: m.signer, data: { isProposer: false, profileName: spec.label, config },
+        })),
+      ],
       entityInputs: [],
     });
     await processJEvents(env);
-    await converge(env, 20);
+    await converge(env, 30);
     const h0 = findReplica(env, entityId)[1].state.height;
-    await processRuntime(env, [{ entityId, signerId: members[0]!.signer, entityTxs: [{ type: 'chat', data: { from: members[0]!.signer, message: `${spec.label} single` } }] }]);
-    await converge(env, 15);
-    const blockedSingle = findReplica(env, entityId)[1].state.height === h0;
 
-    await commitRuntimeInput(env, {
-      runtimeTxs: members.slice(1).map(m => createTestEntityImportRuntimeTx(env, {
-        entityId, signerId: m.signer, data: { isProposer: false, profileName: spec.label, config },
-      })),
-      entityInputs: [],
+    // Simulate all non-proposer devices going offline; single signer must not advance a threshold-2 Entity.
+    const offlineReplicas = members.slice(1).map(m => {
+      const key = `${entityId}:${m.signer}`;
+      const replica = env.state.eReplicas.get(key);
+      if (replica) env.state.eReplicas.delete(key);
+      return [key, replica] as const;
     });
-    await processJEvents(env);
-    await converge(env, 20);
+    let blockedSingle = false;
+    try {
+      await processRuntime(env, [{ entityId, signerId: members[0]!.signer, entityTxs: [{ type: 'chat', data: { from: members[0]!.signer, message: `${spec.label} single` } }] }]);
+      await converge(env, 15);
+      blockedSingle = findReplica(env, entityId)[1].state.height === h0;
+    } finally {
+      for (const [key, replica] of offlineReplicas) {
+        if (replica) env.state.eReplicas.set(key, replica);
+      }
+    }
+
     await processRuntime(env, [{ entityId, signerId: members[0]!.signer, entityTxs: [{ type: 'chat', data: { from: members[0]!.signer, message: `${spec.label} quorum` } }] }]);
     await converge(env, 30);
     const hAfterQuorum = findReplica(env, entityId)[1].state.height;
