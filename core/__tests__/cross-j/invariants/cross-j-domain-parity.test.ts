@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { ensureEntityCollectionCandidate } from '../../../entity/state/persistent-collection-map';
+import { packTransportValue, unpackTransportValue } from '../../../protocol/serialization/binary-codec';
 import { assertCrossJurisdictionSwapRoute } from '../../../extensions/cross-j/route-shape';
 import {
   buildPreparedCrossJurisdictionRoute,
@@ -158,5 +159,17 @@ test('a leg names its stack in one spelling', () => {
     `STACK:1:${address}`, `stack:1:0x${'AB'.repeat(20)}`, `stack:9007199254740992:${address}`, `stack:1:${address}0`,
   ]) {
     expect(() => assertCrossJurisdictionSwapRoute(leg(jurisdiction), 'TEST_ROUTE')).toThrow('TEST_ROUTE_SOURCE_JURISDICTION');
+  }
+});
+
+test('required orderId and updatedAt reject explicit undefined even across MessagePack roundtrip', () => {
+  for (const [field, expectedError] of [
+    ['orderId', 'TEST_ROUTE_orderId'],
+    ['updatedAt', 'TEST_ROUTE_updatedAt'],
+  ] as const) {
+    const candidate = { ...complete(), [field]: undefined };
+    expect(() => assertCrossJurisdictionSwapRoute(candidate, 'TEST_ROUTE')).toThrow(expectedError);
+    const decoded = unpackTransportValue(packTransportValue(candidate));
+    expect(() => assertCrossJurisdictionSwapRoute(decoded, 'TEST_ROUTE')).toThrow(expectedError);
   }
 });

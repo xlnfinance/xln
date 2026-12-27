@@ -1482,7 +1482,9 @@ test('summarizeAtomicCrossJAccountInput distinguishes cross_pull_close payloads 
     .toContain('closes=1[source:-:pull-1]');
   expect(String((warnings[1]?.data?.['rejectedSamples'] as Array<{ accountInputs?: string }> | undefined)?.[0]?.accountInputs ?? ''))
     .toContain('pulls=1[source:-]');
-  expect(diagEnv.infrastructure?.securityIncidents?.size ?? 0).toBeGreaterThan(0);
+  const incidents = [...(diagEnv.infrastructure?.securityIncidents?.values() ?? [])];
+  expect(incidents).toHaveLength(1);
+  expect(incidents[0]?.occurrences).toBe(2);
   expect(formatRejectedCrossJAccountInputs(
     diagEnv,
     malformedClose,

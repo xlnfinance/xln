@@ -19,11 +19,11 @@ const OPTIONAL = [
   'sourceRegistryFillRatio', 'targetRegistryFillRatio', 'sourceReveal', 'openingRefusal',
 ] as const;
 
-const identityFields = [
-  'orderId', 'routeHash', 'sourceSignerId', 'sourceHubSignerId', 'targetHubSignerId', 'targetSignerId',
+const optionalIdentityFields = [
+  'routeHash', 'sourceSignerId', 'sourceHubSignerId', 'targetHubSignerId', 'targetSignerId',
 ] as const;
-const integerFields = [
-  'updatedAt', 'fillSeq', 'cumulativeFillRatio', 'sourceRegistryFillRatio', 'targetRegistryFillRatio',
+const optionalIntegerFields = [
+  'fillSeq', 'cumulativeFillRatio', 'sourceRegistryFillRatio', 'targetRegistryFillRatio',
 ] as const;
 const bigintFields = ['executionSourceAmount', 'executionTargetAmount'] as const;
 
@@ -99,13 +99,15 @@ export function assertCrossJurisdictionSwapRoute(
 ): asserts value is CrossJurisdictionSwapRoute {
   const route = requireBoundaryRecord(value, code);
   requireExactBoundaryKeys(route, REQUIRED, OPTIONAL, `${code}_FIELDS`);
-  for (const field of identityFields) if (route[field] !== undefined) requireIdentity(route[field], `${code}_${field}`);
-  for (const field of integerFields) if (route[field] !== undefined) requireBoundaryInteger(route[field], `${code}_${field}`, 0);
+  requireIdentity(route['orderId'], `${code}_orderId`);
+  for (const field of optionalIdentityFields) if (route[field] !== undefined) requireIdentity(route[field], `${code}_${field}`);
+  requireBoundaryInteger(route['createdAt'], `${code}_createdAt`, 1);
+  requireBoundaryInteger(route['updatedAt'], `${code}_updatedAt`, 0);
+  for (const field of optionalIntegerFields) if (route[field] !== undefined) requireBoundaryInteger(route[field], `${code}_${field}`, 0);
   for (const field of ['cumulativeFillRatio', 'sourceRegistryFillRatio', 'targetRegistryFillRatio']) {
     if (Number(route[field] ?? 0) > 0xffff) throw new Error(`${code}_${field}`);
   }
   for (const field of bigintFields) if (route[field] !== undefined) requireBigInt(route[field], `${code}_${field}`);
-  requireBoundaryInteger(route['createdAt'], `${code}_createdAt`, 1);
   validateLeg(route['source'], `${code}_SOURCE`);
   validateLeg(route['target'], `${code}_TARGET`);
   if (route['sourcePull'] !== undefined) validatePull(route['sourcePull'], `${code}_SOURCE_PULL`);

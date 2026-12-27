@@ -80,6 +80,32 @@ describe('signed Account frame transaction decoder', () => {
         },
       },
     })).toThrow('ACCOUNT_TX_DATA_ROUTE_FIELDS');
+
+    const validRoute = {
+      orderId: 'order-1',
+      source: {
+        jurisdiction: `stack:1:0x${'22'.repeat(20)}`,
+        entityId,
+        counterpartyEntityId: hash,
+        tokenId: 1,
+        amount: 10n,
+      },
+      target: {
+        jurisdiction: `stack:2:0x${'22'.repeat(20)}`,
+        entityId: hash,
+        counterpartyEntityId: entityId,
+        tokenId: 1,
+        amount: 10n,
+      },
+      status: 'resting' as const,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    expect(decodeTx({ type: 'cross_pull_lock', data: { leg: 'source', route: validRoute } }).type).toBe('cross_pull_lock');
+    expect(() => decodeTx({ type: 'cross_pull_lock', data: { leg: 'source', route: { ...validRoute, orderId: undefined } } }))
+      .toThrow('ACCOUNT_TX_DATA_ROUTE_orderId');
+    expect(() => decodeTx({ type: 'cross_pull_lock', data: { leg: 'source', route: { ...validRoute, updatedAt: undefined } } }))
+      .toThrow('ACCOUNT_TX_DATA_ROUTE_updatedAt');
   });
 
   test('accepts representative financial, lending, HTLC, and settlement variants', () => {
