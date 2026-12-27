@@ -10,37 +10,23 @@ test('browser runtime bundle builds and initializes without Node-only constructo
   const dir = mkdtempSync(join(tmpdir(), 'xln-browser-bundle-'));
   const outfile = join(dir, 'runtime.js');
   try {
-    const build = await Bun.build({
-      entrypoints: [join(repoRoot, 'core/node/api/public/browser.ts')],
-      target: 'browser',
-      minify: true,
-      define: {
-        'process.env.NODE_ENV': '"production"',
-        __dirname: '"/"',
-      },
-      external: [
-        'http',
-        'https',
-        'zlib',
-        'fs',
-        'path',
-        'stream',
-        'buffer',
-        'url',
-        'net',
-        'tls',
-        'os',
-        'util',
-        'node:module',
-      ],
+    // Build via the real production script in a fresh subprocess so Bun's
+    // in-process Node module cache cannot pull classic-level into the bundle.
+    const build = Bun.spawn({
+      cmd: ['bash', 'scripts/build-runtime.sh'],
+      cwd: repoRoot,
+      env: { ...process.env, XLN_RUNTIME_BUNDLE_OUT: outfile },
+      stdout: 'pipe',
+      stderr: 'pipe',
     });
-    expect(build.success).toBe(true);
-    expect(build.outputs.length).toBeGreaterThan(0);
-    const firstOutput = build.outputs[0];
-    if (!firstOutput) throw new Error('BROWSER_BUNDLE_OUTPUT_MISSING');
-    const code = await firstOutput.text();
+    const [buildCode, buildOut, buildErr] = await Promise.all([
+      build.exited,
+      new Response(build.stdout).text(),
+      new Response(build.stderr).text(),
+    ]);
+    expect(buildCode, `${buildOut}\n${buildErr}`).toBe(0);
+    const code = await Bun.file(outfile).text();
     expect(code).not.toMatch(/(?:from\s*|import\s*\()\s*["']node:async_hooks["']/u);
-    await Bun.write(outfile, code);
 
     // Execute the exact bundled browser artifact with `process` removed and a
     // clean env so native Node-only loaders stay inactive, catching static
