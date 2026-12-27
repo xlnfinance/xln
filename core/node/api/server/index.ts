@@ -51,6 +51,7 @@ import { createRelayStore, pushDebugEvent } from '../../network/relay/store';
 import { reserveRelayUpgrade, sendRelayPayload } from '../../network/relay/admission';
 import { openRelayIncidentJournal } from '../../network/relay/incident-journal';
 import { openClientReportJournal } from '../../network/relay/client-reports';
+import { createVariantFeedbackController, type VariantFeedbackController } from './feedback/variant';
 import { maybeHandleRelayDebugRequest } from '../../network/relay/debug-http';
 import { type RelayRouterConfig } from '../../network/relay/router';
 import {
@@ -339,6 +340,7 @@ const resolveConfiguredRelayUrl = (port?: number): string => {
 };
 
 let relayStore = createRelayStore(DEFAULT_OPTIONS.serverId ?? 'xln-server');
+let variantFeedbackController: VariantFeedbackController | null = null;
 ensureErrorFeedRegistered();
 registerStructuredLogSink(entry => {
   if (entry.level !== 'error') return;
@@ -892,6 +894,10 @@ const handleApi = async (
   if (testMoney) return testMoney;
   const siteHubs = await maybeHandlePublicTestnetHubs(req, resolveSocketPeerAddress(server, req));
   if (siteHubs) return siteHubs;
+  const variantFeedbackResponse = variantFeedbackController
+    ? await variantFeedbackController.handle(req, pathname, clientId, operatorAuthorized, JSON_HEADERS)
+    : null;
+  if (variantFeedbackResponse) return variantFeedbackResponse;
   const upstreamResponse = await maybeHandleUpstreamApi(req, pathname, clientId);
   if (upstreamResponse) return upstreamResponse;
   if (env && req.method === 'GET' && pathname === '/api/gossip/profile') {
@@ -1401,6 +1407,10 @@ const bindServerSession = (options: XlnServerOptions): BoundServerSession => {
     process.env['XLN_CLIENT_REPORTS_PATH'] || `${dbRootPath}.client-reports.jsonl`,
   ).trim();
   const clientReportJournal = openClientReportJournal(clientReportJournalPath);
+  const variantFeedbackPath = String(
+    process.env['XLN_VARIANT_FEEDBACK_PATH'] || `${dbRootPath}.variant-feedback.jsonl`,
+  ).trim();
+  variantFeedbackController = createVariantFeedbackController({ path: variantFeedbackPath });
   const officialFoundationSignerId = getConfiguredOfficialFoundationSignerId();
   relayStore = createRelayStore(options.serverId ?? DEFAULT_OPTIONS.serverId ?? 'xln-server', {
     ...(officialFoundationSignerId ? { officialFoundationSignerId } : {}),

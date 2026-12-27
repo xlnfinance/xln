@@ -591,10 +591,21 @@ const runCrossPlatformMultisigs = async (econ: SwarmEconomy) => {
       }
     }
 
-    // Restore offline board members and advance one local block so fresh J-prefix attestations complete the quorum round.
-    await syncChain(env, 1);
+    // Restore offline board members, clear stale single-party J-prefix rounds from dropped delivery,
+    // mine one local block so processJEvents delivers fresh J-events, and wake every member.
+    for (const m of members) {
+      const rep = env.state.eReplicas.get(`${entityId}:${m.signer}`);
+      if (rep) delete rep.jPrefixRound;
+    }
+    await jadapter.provider.send('evm_mine', []);
     await processJEvents(env);
-    await processRuntime(env, [{ entityId, signerId: members[0]!.signer, entityTxs: [{ type: 'chat', data: { from: members[0]!.signer, message: `${spec.label} quorum` } }] }]);
+    await processRuntime(env, members.map((m, idx) => ({
+      entityId,
+      signerId: m.signer,
+      entityTxs: idx === 0
+        ? [{ type: 'chat', data: { from: m.signer, message: `${spec.label} quorum` } }]
+        : [],
+    })));
     await converge(env, 30);
     const hAfterQuorum = findReplica(env, entityId)[1].state.height;
     const committedWithQuorum = hAfterQuorum > h0;

@@ -42,6 +42,7 @@ import {
 import { normalizeRuntimeId } from '../network/p2p/auth/runtime-id';
 import { openRelayIncidentJournal } from '../network/relay/incident-journal';
 import { openClientReportJournal } from '../network/relay/client-reports';
+import { createVariantFeedbackController } from '../api/server/feedback/variant';
 import type { RelayRouterConfig } from '../network/relay/router';
 import { closeRelayClientsForReset } from '../network/relay/reset';
 import { canonicalizeRuntimeWsAudience } from '../network/p2p/ws-protocol';
@@ -265,6 +266,10 @@ const clientReportJournalPath = String(
   process.env['XLN_CLIENT_REPORTS_PATH'] || `${args.dbRoot}.client-reports.jsonl`,
 ).trim();
 const clientReportJournal = openClientReportJournal(clientReportJournalPath);
+const variantFeedbackPath = String(
+  process.env['XLN_VARIANT_FEEDBACK_PATH'] || `${args.dbRoot}.variant-feedback.jsonl`,
+).trim();
+const variantFeedbackController = createVariantFeedbackController({ path: variantFeedbackPath });
 const managedRuntimeLeases = createManagedRuntimeLeaseManager({
   controlPlaneDir,
   ownerId: orchestratorOwnerId,
@@ -1865,6 +1870,18 @@ const tryOrchestratorDiagnostics = (
   childApiHost, [...hubChildren, { name: marketMakerChild.name, apiPort: marketMakerChild.apiPort, engine: 'ts' }],
 );
 
+const handlePublicSiteApi = async (
+  request: Request,
+  pathname: string,
+  clientId: string,
+  operatorAuthorized: boolean,
+  headers: Record<string, string>,
+): Promise<Response | null> => {
+  const assistantResponse = await assistantProxy.handle(request, pathname, clientId);
+  if (assistantResponse) return assistantResponse;
+  return variantFeedbackController.handle(request, pathname, clientId, operatorAuthorized, headers);
+};
+
 const admitHttp = createOrchestratorAdmission();
 const server = Bun.serve<OrchestratorWebSocket['data']>({
   hostname: args.host,
@@ -1915,8 +1932,10 @@ const server = Bun.serve<OrchestratorWebSocket['data']>({
 
     const directClientIp = resolveAssistantDirectClientIp(serverRef, request);
     const assistantClientId = resolveAssistantRateClientId(request, directClientIp);
-    const assistantResponse = await assistantProxy.handle(request, pathname, assistantClientId);
-    if (assistantResponse) return assistantResponse;
+    const publicSiteResponse = await handlePublicSiteApi(
+      request, pathname, assistantClientId, operatorAuthorized, headers,
+    );
+    if (publicSiteResponse) return publicSiteResponse;
 
     if (pathname.startsWith('/api/tron/')) return await proxyNativeRest(request, headers, jurisdictionsConfig);
     const rpcProxyIndex = rpcSlotOfPublicPath(pathname);
