@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { buildLendingBorrowTx, buildLendingOfferTx } from '../../../node/api/lending/wallet';
+import { buildLendingBorrowTx, buildLendingOfferTx, earlyCloseLoss, lendingCloseEvaluationNow } from '../../../node/api/lending/wallet';
 
 const HUB = `0x${'22'.repeat(32)}`;
 
@@ -83,5 +83,30 @@ describe('lending wallet tx builders validate inputs loudly', () => {
         buildLendingBorrowTx({ hubEntityId: HUB, tokenId: 1, amount: 100n, termId: '1d', maxInterestBps: 0, maxLateMs: badLate }),
       ).toThrow('LENDING_MAX_LATE_WINDOW_INVALID');
     }
+  });
+
+  test('lendingCloseEvaluationNow warns conservatively when either device or hub clock is before maturity', () => {
+    const maturesAt = 1_000_000;
+    const pool = { maturesAt, principalAmount: 10_000n, interestBps: 100 };
+
+    // Device clock is ahead of maturity while hub clock is still behind it -> still warn.
+    const deviceFastNow = lendingCloseEvaluationNow(maturesAt + 5_000, -60_000);
+    expect(deviceFastNow).toBe(maturesAt - 55_000);
+    expect(earlyCloseLoss(pool, deviceFastNow)).toEqual({ endsAt: maturesAt, interest: 100n });
+
+    // Device clock is behind maturity while hub clock is ahead of it -> still warn.
+    const deviceSlowNow = lendingCloseEvaluationNow(maturesAt - 5_000, 60_000);
+    expect(deviceSlowNow).toBe(maturesAt - 5_000);
+    expect(earlyCloseLoss(pool, deviceSlowNow)).toEqual({ endsAt: maturesAt, interest: 100n });
+
+    // Both device and hub clocks are past maturity -> no warning.
+    const bothPast = lendingCloseEvaluationNow(maturesAt + 10_000, -5_000);
+    expect(bothPast).toBe(maturesAt + 5_000);
+    expect(earlyCloseLoss(pool, bothPast)).toBeNull();
+
+    // Missing or non-finite bankAheadMs falls back to local nowMs.
+    expect(lendingCloseEvaluationNow(maturesAt, undefined)).toBe(maturesAt);
+    expect(lendingCloseEvaluationNow(maturesAt, Number.NaN)).toBe(maturesAt);
+    expect(lendingCloseEvaluationNow(maturesAt, Number.POSITIVE_INFINITY)).toBe(maturesAt);
   });
 });

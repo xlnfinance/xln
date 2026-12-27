@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { buildLendingCloseTx, earlyCloseLoss, type LendingSavings } from '../runtime/financial/lending';
+import { buildLendingCloseTx, earlyCloseLoss, lendingCloseEvaluationNow, type LendingSavings } from '../runtime/financial/lending';
 import type { WalletView } from '../runtime/views';
 import { sendEntityTxs } from '../runtime/tx';
 import { getAdapter } from '../runtime/adapter';
@@ -13,10 +13,12 @@ import { ReceiveCapacity } from './ReceiveCapacity';
 export function LendingClose({
   pool,
   wallet,
+  bankAheadMs,
   onSubmitted,
 }: {
   pool: LendingSavings;
   wallet: WalletView;
+  bankAheadMs?: number | undefined;
   onSubmitted: () => void;
 }) {
   const [busy, setBusy] = useState(false);
@@ -54,7 +56,7 @@ export function LendingClose({
   const formatCloseAmount = (value: bigint) =>
     tokenMetadataVerified ? `${formatMoney(value, meta.decimals)} ${meta.symbol}` : `${value.toString()} base units (Token #${pool.tokenId})`;
   const tariff = counterpartyFeePolicy(account.doc, account.isLeft, pool.tokenId, Date.now());
-  const early = queued || account.disputed ? null : earlyCloseLoss(pool, Date.now());
+  const early = queued || account.disputed ? null : earlyCloseLoss(pool, lendingCloseEvaluationNow(Date.now(), bankAheadMs));
   const close = async () => {
     if (queued || busy || account.disputed || !wallet.signerId || !commandReady) return;
     const capturedAdapter = getAdapter();

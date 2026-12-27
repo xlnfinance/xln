@@ -85,12 +85,19 @@ test('savings say what an early close costs and what a dispute does to them', as
     positionId: 'lend-1111111111111111', hubEntityId: hub.counterpartyId, lenderEntityId: wallet.entityId, tokenId: 1,
     principalAmount: 5_000n, closeAmount: 0n, matured: false, rateExpiresAt: null, interestBps: 100, termId: '1d' as const, updatedAt: 1,
   };
-  const render = (status: string, disputed: boolean, endsIn = 60_000, accounts = [{ ...hub, disputed }]) =>
+  const render = (status: string, disputed: boolean, endsIn = 60_000, accounts = [{ ...hub, disputed }], bankAheadMs?: number) =>
     renderToStaticMarkup(
-      <LendingClose pool={{ ...pool, status, maturesAt: Date.now() + endsIn }} wallet={{ ...wallet, accounts }} onSubmitted={() => {}} />,
+      <LendingClose
+        pool={{ ...pool, status, maturesAt: Date.now() + endsIn }}
+        wallet={{ ...wallet, accounts }}
+        bankAheadMs={bankAheadMs}
+        onSubmitted={() => {}}
+      />,
     );
   expect(render('open', false)).toContain('you lose 50 base units (Token #1) of interest');
   expect(render('open', false, -1)).not.toContain('lending-early-close');
+  // Fast device clock (5s past maturity) must still warn when hub clock lags behind maturity.
+  expect(render('open', false, -5_000, [{ ...hub, disputed: false }], -60_000)).toContain('lending-early-close');
   expect(render('queued', false)).not.toContain('lending-early-close');
   expect(render('open', true)).toContain('The dispute pays them with the interest earned until it started.');
   expect(render('open', true)).not.toContain('lending-early-close');

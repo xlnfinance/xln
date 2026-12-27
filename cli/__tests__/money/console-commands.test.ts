@@ -216,7 +216,7 @@ test('lend saves, borrows and repays on the terms of the bank', async () => {
     return state();
   };
   try {
-    await expect(run({ ...lend, lendOp: 'offer', amountText: '40' })).rejects.toThrow('The bank offers: --term 1h --rate 1.00.');
+    await expect(run({ ...lend, lendOp: 'offer', amountText: '40' })).rejects.toThrow('The hub offers: --term 1h --rate 1.00.');
     await expect(run({ ...lend, lendOp: 'offer', amountText: '40', term: '1h', rate: '1.5' })).rejects.toThrow('pays only 1.00%');
     await expect(run({ ...lend, lendOp: 'borrow', amountText: '10', term: '1h', rate: '2' })).rejects.toThrow('charges 2.50%');
     await expect(run({ ...lend, lendOp: 'repay' })).rejects.toThrow('no loan');

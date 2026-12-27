@@ -273,6 +273,14 @@ export function buildLendingRepayTx(loan: LendingLoan, borrowerEntityId: string,
 export const buildLendingCloseTx = (savings: Pick<LendingSavings, 'hubEntityId' | 'positionId'>): EntityTx =>
   ({ type: 'lendingClosePosition', data: { hubEntityId: savings.hubEntityId, positionId: savings.positionId } });
 
+/**
+ * Taking the earlier of local `nowMs` and the hub's reported clock (`nowMs + bankAheadMs`)
+ * ensures neither a fast nor slow device clock hides the early-close coupon-forfeiture
+ * warning, without causing false warnings on idle wallets whose committed Entity timestamp is stale.
+ */
+export const lendingCloseEvaluationNow = (nowMs: number, bankAheadMs?: number): number =>
+  typeof bankAheadMs === 'number' && Number.isFinite(bankAheadMs) ? Math.min(nowMs, nowMs + bankAheadMs) : nowMs;
+
 /** A fixed term that is closed before its end pays no interest. Null when the term is over or has no end. */
 export const earlyCloseLoss = (
   savings: Pick<LendingSavings, 'maturesAt' | 'principalAmount' | 'interestBps'>, now: number,

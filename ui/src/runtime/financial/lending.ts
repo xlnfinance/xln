@@ -12,7 +12,7 @@ import type { LendingTermId, LendingBankTerms } from '@xln/core/types/finance/le
 
 export {
   BORROW_REQUEST_MS, bankOfferFor, bpsFromPercent, buildLendingBorrowTx, buildLendingCloseTx, buildLendingOfferTx, buildLendingRepayTx, decodeLendingState,
-  earlyCloseLoss, isLendingLoanRepayable, percentOf, type LendingLoan, type LendingSavings, type LendingState,
+  earlyCloseLoss, isLendingLoanRepayable, lendingCloseEvaluationNow, percentOf, type LendingLoan, type LendingSavings, type LendingState,
 } from '@xln/core/node/api/lending/wallet';
 
 export function previewLendingTerms(amount: string, rate: string, decimals: TokenDecimals, late?: { termMs: number; lateMs: number }) {

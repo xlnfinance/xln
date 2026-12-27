@@ -495,7 +495,7 @@ export function Lending() {
 										<LendingPositionSummary row={pool} catalog={tokenCatalog} />
 									</span>
 									{pool.rateExpiresAt !== null && <p className="note" data-testid="savings-rate-coverage">{pool.rateExpiresAt <= Date.now() ? 'The signed rate has ended. The hub still owes you what you saved and the interest so far. More interest needs a new signed rate.' : `The signed rate ends ${new Date(pool.rateExpiresAt).toLocaleString()}. A new one never makes you risk more than you accepted.`}</p>}
-									<LendingClose pool={pool} wallet={wallet} onSubmitted={() => { setFinishedOpen(true); void refresh(); }} />
+									<LendingClose pool={pool} wallet={wallet} bankAheadMs={state?.bankAheadMs} onSubmitted={() => { setFinishedOpen(true); void refresh(); }} />
 								</div>
 							))}
 							</div>
@@ -511,7 +511,7 @@ export function Lending() {
 										<TokenMark tokenId={pool.tokenId} catalog={tokenCatalog} />
 										<LendingPositionSummary row={pool} catalog={tokenCatalog} />
 									</span>
-									<LendingClose pool={pool} wallet={wallet} onSubmitted={() => { setFinishedOpen(true); void refresh(); }} />
+									<LendingClose pool={pool} wallet={wallet} bankAheadMs={state?.bankAheadMs} onSubmitted={() => { setFinishedOpen(true); void refresh(); }} />
 								</div>
 							))}
 							</div>

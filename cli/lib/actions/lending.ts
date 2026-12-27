@@ -1,7 +1,7 @@
 import { LENDING_TERM_MS } from '../../../core/books/lend/state';
 import {
   bankOfferFor, bpsFromPercent, buildLendingBorrowTx, buildLendingCloseTx, buildLendingOfferTx, buildLendingRepayTx, decodeLendingState,
-  earlyCloseLoss, isLendingLoanRepayable, percentOf, type LendingState,
+  earlyCloseLoss, isLendingLoanRepayable, lendingCloseEvaluationNow, percentOf, type LendingState,
 } from '../../../core/node/api/lending/wallet';
 import type { EntityTx } from '../../../core/types/entity-tx';
 import type { LendingTermId } from '../../../core/types/finance/lending';
@@ -41,7 +41,7 @@ type BankDomain = { chainId: number; depositoryAddress: string };
 const bankWords = (bank: LendingState, domain: BankDomain, args: LendingRequest, now: number): string => {
   const offers = bank.terms.filter(row => bankOfferFor([row], domain, args.tokenId, row.termId, now).kind === 'active' &&
     (args.op === 'offer' || row.termId !== 'demand'));
-  return offers.length === 0 ? 'The bank offers nothing for this token now.' : `The bank offers: ${offers.map(row =>
+  return offers.length === 0 ? 'The hub offers nothing for this token now.' : `The hub offers: ${offers.map(row =>
     `--term ${row.termId} --rate ${percentOf(args.op === 'offer' ? row.savingsInterestBps : row.loanInterestBps).slice(0, -1)}`).join(', ')}.`;
 };
 
@@ -51,15 +51,15 @@ const savingOrLoanTx = (
 ): EntityTx => {
   if (!args.term || !args.rate || !isTerm(args.term)) throw new Error(`lend ${args.op} needs --term and --rate. ${bankWords(bank, domain, args, now)}`);
   const offer = bankOfferFor(bank.terms, domain, args.tokenId, args.term, now);
-  if (offer.kind !== 'active') throw new Error(`The bank has no such offer. ${bankWords(bank, domain, args, now)}`);
+  if (offer.kind !== 'active') throw new Error(`The hub has no such offer. ${bankWords(bank, domain, args, now)}`);
   const accepted = bpsFromPercent(args.rate);
   const common = { hubEntityId: args.hubEntityId, tokenId: args.tokenId, amount, termId: args.term };
   if (args.op === 'offer') {
     const { savingsInterestBps } = offer.terms;
-    if (savingsInterestBps < accepted) throw new Error(`The bank pays only ${percentOf(savingsInterestBps)}.`);
+    if (savingsInterestBps < accepted) throw new Error(`The hub pays only ${percentOf(savingsInterestBps)}.`);
     return buildLendingOfferTx({ ...common, interestBps: savingsInterestBps });
   }
-  if (offer.terms.loanInterestBps > accepted) throw new Error(`The bank charges ${percentOf(offer.terms.loanInterestBps)}.`);
+  if (offer.terms.loanInterestBps > accepted) throw new Error(`The hub charges ${percentOf(offer.terms.loanInterestBps)}.`);
   return buildLendingBorrowTx({ ...common, maxInterestBps: accepted, maxLateMs: offer.terms.loanLateMs });
 };
 
@@ -83,7 +83,7 @@ const closingTx = (session: CliSession, args: LendingRequest, bank: LendingState
     throw new Error(open.length === 0 ? 'You have no open savings of this token here.' : `Name the savings: ${open.map(row =>
       `--savings ${row.positionId} (${formatAmount(session, row.closeAmount, row.tokenId)})`).join(', ')}`);
   }
-  const early = earlyCloseLoss(savings, Date.now());
+  const early = earlyCloseLoss(savings, lendingCloseEvaluationNow(Date.now(), bank.bankAheadMs));
   if (early && early.interest > 0n && !args.confirmed) {
     throw new Error(`The term ends on ${new Date(early.endsAt).toISOString()}. If you close now, you lose ${
       formatAmount(session, early.interest, savings.tokenId)} of interest and get your own money back. Nothing is sent. To close anyway, add --yes.`);
