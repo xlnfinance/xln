@@ -11,6 +11,11 @@ import { MARKETS, type Market } from '../bridge/markets';
 import type { OrderRow } from './exchange-model';
 
 function initExchangeSchema(db: Database) {
+  // Check table presence before DDL so a pre-sentinel DB whose exchange_markets
+  // table was wiped still fails loudly instead of silently reseeding on upgrade.
+  const hadExchangeMarketsTable = Boolean(
+    db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='exchange_markets'").get(),
+  );
   db.exec(`
     CREATE TABLE IF NOT EXISTS exchange_meta (
       key TEXT PRIMARY KEY, value TEXT NOT NULL
@@ -57,7 +62,8 @@ function initExchangeSchema(db: Database) {
     const seeded = Boolean(db.query('SELECT 1 FROM exchange_meta WHERE key=?').get('markets_seeded'));
     const countOf = (table: string): number =>
       db.query<{ count: number }, []>(`SELECT COUNT(*) AS count FROM ${table}`).get()!.count;
-    const isFreshExchange = !seeded
+    const isFreshExchange = !hadExchangeMarketsTable
+      && !seeded
       && countOf('exchange_markets') === 0
       && countOf('exchange_orders') === 0
       && countOf('exchange_trades') === 0
