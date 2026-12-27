@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { safeStringify } from '../../../protocol/serialization';
 
 const repoRoot = resolve(import.meta.dir, '..', '..', '..', '..');
 
@@ -35,7 +36,7 @@ test('browser runtime bundle builds and initializes without Node-only constructo
       cmd: [
         process.execPath,
         '-e',
-        `delete globalThis.process; await import(${JSON.stringify(pathToFileURL(outfile).href)});`,
+        `delete globalThis.process; await import(${safeStringify(pathToFileURL(outfile).href)});`,
       ],
       cwd: dir,
       env: { PATH: process.env['PATH'] ?? '' },
