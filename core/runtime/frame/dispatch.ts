@@ -76,10 +76,15 @@ export const dispatchCommittedEntityOutputs = async (
   // Signed profiles select direct hub endpoints or authenticated user relay.
   // Hub servers already own inbound user sessions and must
   // not dial every user back.
-  if (p2p && !env.infrastructure?.directEntityInputsDispatch && plan.remoteOutputs.length > 0) {
-    const targetEntityIds = Array.from(new Set(
-      plan.remoteOutputs.map(({ output }) => output.entityId.toLowerCase()),
-    ));
+  const unroutedEntityIds = (env.pendingNetworkOutputs ?? [])
+    .filter(output => !output.runtimeId && !isLocalRuntimeOutput(env, output))
+    .map(output => output.entityId.toLowerCase());
+  const prefetchEntityIds = Array.from(new Set([
+    ...plan.remoteOutputs.map(({ output }) => output.entityId.toLowerCase()),
+    ...unroutedEntityIds,
+  ]));
+  if (p2p && !env.infrastructure?.directEntityInputsDispatch && prefetchEntityIds.length > 0) {
+    const targetEntityIds = prefetchEntityIds;
     let transportReady: boolean;
     try {
       // A cold peer must not hold the frame writer while handshaking.
@@ -112,7 +117,7 @@ export const dispatchCommittedEntityOutputs = async (
   const retainedRemoteKeys = new Set((env.pendingNetworkOutputs ?? []).map(output =>
     plan.preparedOutputGraph.prepare(output).routeKey));
   env.pendingNetworkOutputs = committedOutbox.filter(output =>
-    isLocalRuntimeOutput(env, output) || retainedRemoteKeys.has(plan.preparedOutputGraph.prepare(output).routeKey));
+    isLocalRuntimeOutput(env, output) || !output.runtimeId || retainedRemoteKeys.has(plan.preparedOutputGraph.prepare(output).routeKey));
   // dispatchEntityOutputs retires only accepted units; readiness changes wake
   // the same Runtime writer to republish the existing remaining outbox.
   if (p2p && refreshIds.length > 0) {

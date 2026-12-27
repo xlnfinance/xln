@@ -69,17 +69,26 @@ type PriorOutput = { output: RoutedEntityInput; index: number };
 
 const financialEvidence = (output: RoutedEntityInput): RoutedEntityInput => ({ ...output, runtimeId: '' });
 
-const withRuntimeRoute = (previous: RoutedEntityInput, runtimeId: string): RoutedEntityInput =>
-  previous.runtimeId === runtimeId ? previous : { ...previous, runtimeId };
+const withRuntimeRoute = (previous: RoutedEntityInput, runtimeId: string | undefined): RoutedEntityInput => {
+  if (runtimeId === undefined) {
+    if (previous.runtimeId === undefined) return previous;
+    const { runtimeId: _dropped, ...rest } = previous;
+    return rest;
+  }
+  return previous.runtimeId === runtimeId ? previous : { ...previous, runtimeId };
+};
 
 type RecordedOutput = RoutedEntityInput & {
-  runtimeId: string;
   sourceRuntimeFrame: NonNullable<RoutedEntityInput['sourceRuntimeFrame']>;
 };
 
 function assertRecordedRoutes(rows: readonly RoutedEntityInput[], height: number): asserts rows is readonly RecordedOutput[] {
   for (const row of rows) {
-    if (!row.sourceRuntimeFrame || row.sourceRuntimeFrame.height > height || !row.runtimeId) {
+    if (
+      !row.sourceRuntimeFrame
+      || row.sourceRuntimeFrame.height > height
+      || (row.runtimeId !== undefined && row.runtimeId.length === 0)
+    ) {
       throw new Error(`RECOVERY_OUTBOX_SOURCE_FRAME_INVALID:height=${height}`);
     }
   }

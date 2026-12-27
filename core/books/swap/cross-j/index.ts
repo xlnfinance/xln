@@ -110,6 +110,7 @@ export const resizeCrossJurisdictionBookOrder = (
   }
   const match = matches[0];
   if (!match) return false;
+  if (nextQtyLots === match.order.qtyLots) return true;
 
   // This is not matcher repair. Cross-j book quantity changes only when the
   // book owner applies a committed fill.

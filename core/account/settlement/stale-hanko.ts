@@ -1,26 +1,38 @@
 import type { AccountReplica, AccountTx } from '../../types/account';
 import { getNextSettlementNonce } from '../../protocol/settlement/operations';
 
+export type StaleSettlementHanko = { tx: AccountTx; nonce: number; matchesWorkspace: boolean };
+
 /**
- * Our queued Hankos for the still unsigned workspace whose number a committed frame has passed.
+ * Our queued Hankos that can no longer apply cleanly against the current settlement state.
  *
- * RIGHT that loses a tie gets its Hanko back into the queue, but the winning frame has moved the
- * number on. The signed Hanko is never changed: it leaves the queue, and the same workspace is
- * signed again. Left beside the new one, it would be proposed after that one had committed.
+ * - Workspace missing, or Hanko targets a different revision/workspaceHash: orphaned Hanko.
+ *   Drop it from the queue without re-signing so a losing RIGHT never poisons its Runtime.
+ * - Workspace already signed (`nonceAtSign !== undefined`): keep the matching Hanko at the
+ *   pinned `nonceAtSign`, and drop any mismatched Hanko without re-signing.
+ * - Workspace still unsigned and revision/workspaceHash match, only settlementNonce moved on:
+ *   drop the stale Hanko and re-sign the same workspace once with the next nonce.
  */
-export const staleSettlementHankos = (account: AccountReplica): Array<{ tx: AccountTx; nonce: number }> => {
+export const staleSettlementHankos = (account: AccountReplica): StaleSettlementHanko[] => {
+  if (account.pendingFrame) return [];
   const workspace = account.state.settlementWorkspace;
-  if (!workspace || workspace.nonceAtSign !== undefined || account.pendingFrame) return [];
-  const workspaceHash = workspace.workspaceHash.toLowerCase();
-  const expectedNonce = getNextSettlementNonce(account);
-  return account.mempool.flatMap(tx =>
-    tx.type === 'settle_transition'
-    && tx.data.kind === 'hanko'
-    && tx.data.revision === workspace.revision
-    && tx.data.workspaceHash.toLowerCase() === workspaceHash
-    && tx.data.settlementNonce !== expectedNonce
-      ? [{ tx, nonce: tx.data.settlementNonce }]
-      : []);
+  const workspaceHash = workspace?.workspaceHash.toLowerCase();
+  const pinnedNonce = workspace?.nonceAtSign !== undefined ? workspace.nonceAtSign : undefined;
+  const expectedNonce = workspace ? (pinnedNonce ?? getNextSettlementNonce(account)) : undefined;
+  return account.mempool.flatMap(tx => {
+    if (tx.type !== 'settle_transition' || tx.data.kind !== 'hanko') return [];
+    const sameWorkspace = Boolean(
+      workspace
+      && tx.data.revision === workspace.revision
+      && tx.data.workspaceHash.toLowerCase() === workspaceHash,
+    );
+    if (sameWorkspace && tx.data.settlementNonce === expectedNonce) return [];
+    return [{
+      tx,
+      nonce: tx.data.settlementNonce,
+      matchesWorkspace: sameWorkspace && pinnedNonce === undefined,
+    }];
+  });
 };
 
 export const dropStaleSettlementHankos = (account: AccountReplica): void => {

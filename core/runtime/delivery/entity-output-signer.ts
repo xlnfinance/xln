@@ -1,3 +1,5 @@
+import { accountInputProposal } from '../../account/consensus/flush';
+import { crossJurisdictionRouteSigner } from '../../extensions/cross-j/boundary';
 import { resolveCertifiedAccountCounterpartyProposer } from '../delivery/topology/account-counterparty-route';
 import { getLocalSignerPrivateKey } from '../../account/crypto';
 import { isObserver } from '../../entity/consensus/authority/board-seats';
@@ -78,7 +80,7 @@ export const resolveEntityDefaultProposerId = (
  * Runtime/Entity/Account consensus state and is cleared after each replayed
  * Runtime frame.
  */
-export const resolveEntityProposerId = (env: RuntimeReplica, entityId: string, context: string): string => {
+const tryResolveEntityProposerId = (env: RuntimeReplica, entityId: string): string | null => {
   const targetEntityId = String(entityId || '').toLowerCase();
   let localKeyReplicaCandidate: string | null = null;
   let configuredLeaderCandidate: string | null = null;
@@ -117,6 +119,12 @@ export const resolveEntityProposerId = (env: RuntimeReplica, entityId: string, c
   if (verifiedRouteCandidate) return verifiedRouteCandidate;
   if (configuredLeaderCandidate) return configuredLeaderCandidate;
 
+  return null;
+};
+
+export const resolveEntityProposerId = (env: RuntimeReplica, entityId: string, context: string): string => {
+  const resolved = tryResolveEntityProposerId(env, entityId);
+  if (resolved) return resolved;
   throw new Error(`SIGNER_RESOLUTION_FAILED: ${context} entityId=${entityId}`);
 };
 
@@ -134,6 +142,22 @@ const entityOutputAccountInput = (output: EntityOutput): AccountInput | null => 
     );
   }
   return inputs[0] ?? null;
+};
+
+const resolveCrossJRouteSignerId = (
+  accountInput: AccountInput,
+  targetEntityId: string,
+): string | null => {
+  const proposal = accountInputProposal(accountInput);
+  if (!proposal) return null;
+  const signers = new Set<string>();
+  for (const tx of proposal.frame.accountTxs) {
+    if (tx.type !== 'cross_pull_lock') continue;
+    const signer = crossJurisdictionRouteSigner(tx.data.route, targetEntityId);
+    if (signer) signers.add(signer);
+  }
+  const [soleSigner] = signers;
+  return signers.size === 1 && soleSigner ? soleSigner : null;
 };
 
 /**
@@ -169,9 +193,16 @@ export const resolveEntityOutputSignerId = async (
     if (certifiedSigner) return certifiedSigner;
   }
 
-  return resolveEntityProposerId(
-    env,
-    output.entityId,
-    `Entity output ${sourceReplica.entityId}->${output.entityId}`,
+  // Prefer fresh current-board gossip/replay/local evidence before falling back
+  // to the signer embedded in a Cross-J route (which may predate a rotation).
+  const resolved = tryResolveEntityProposerId(env, output.entityId);
+  if (resolved) return resolved;
+  if (accountInput) {
+    const crossJSigner = resolveCrossJRouteSignerId(accountInput, output.entityId);
+    if (crossJSigner) return crossJSigner;
+  }
+
+  throw new Error(
+    `SIGNER_RESOLUTION_FAILED: Entity output ${sourceReplica.entityId}->${output.entityId} entityId=${output.entityId}`,
   );
 };

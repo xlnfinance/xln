@@ -9,6 +9,7 @@ import type {
   RuntimeEntityInputsEnvelope,
 } from '../types';
 import { compareStableText, safeStringify } from '../../protocol/serialization';
+import { txFingerprint } from '../../protocol/state/tx-multiset';
 import { validateDeliverableEntityInput } from '../delivery/topology/routing-validation';
 import { computeProfileRouteHash } from '../../entity/profile/profile-signing';
 import { recoverDigestSignerAddress } from '../../account/crypto';
@@ -88,7 +89,7 @@ export const summarizeAccountEnvelopeOutputs = (outputs: readonly RoutedEntityIn
   }));
 
 /** The Accounts whose frames or ACKs travel in this output. */
-const accountLanes = (output: RoutedEntityInput): string[] => getEffectiveEntityInputTxs(output).flatMap(tx =>
+export const accountLanes = (output: RoutedEntityInput): string[] => getEffectiveEntityInputTxs(output).flatMap(tx =>
   tx.type === 'accountInput' ? [`${tx.data.fromEntityId}:${tx.data.toEntityId}`.toLowerCase()] : []);
 
 /**
@@ -245,8 +246,24 @@ const mergeOrdinaryOutput = <T extends RoutedEntityInput>(existing: T, incoming:
   ) {
     throw new Error('ROUTE_BFT_MESSAGE_CONFLICT');
   }
-  if (incoming.entityTxs?.length) {
-    existing.entityTxs = [...(existing.entityTxs || []), ...incoming.entityTxs];
+  const incomingTxs = incoming.entityTxs;
+  if (incomingTxs?.length) {
+    const existingTxs = existing.entityTxs ?? [];
+    const remaining = new Map<string, number>();
+    for (const tx of existingTxs) {
+      const fp = txFingerprint(tx);
+      remaining.set(fp, (remaining.get(fp) ?? 0) + 1);
+    }
+    const appended: typeof incomingTxs = [];
+    for (const tx of incomingTxs) {
+      const fp = txFingerprint(tx);
+      const left = remaining.get(fp) ?? 0;
+      if (left > 0) remaining.set(fp, left - 1);
+      else appended.push(tx);
+    }
+    if (appended.length > 0) {
+      existing.entityTxs = [...existingTxs, ...appended];
+    }
   }
   if (incoming.hashPrecommits?.size) {
     if (

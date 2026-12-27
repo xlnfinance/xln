@@ -781,23 +781,32 @@ function refreshStaleUncommittedSettlementHankos(
     if (!visible) throw new Error(`QUEUED_ACCOUNT_INDEX_STALE:${accountId}`);
     const workspace = visible.state.settlementWorkspace;
     const stale = staleSettlementHankos(visible);
-    if (!workspace || stale.length === 0) continue;
-    const workspaceHash = assertCanonicalSettlementWorkspace(visible.state, workspace);
+    if (stale.length === 0) continue;
+    const shouldResign = Boolean(
+      workspace
+      && workspace.nonceAtSign === undefined
+      && stale.some(entry => entry.matchesWorkspace),
+    );
+    const workspaceHash = shouldResign && workspace
+      ? assertCanonicalSettlementWorkspace(visible.state, workspace)
+      : undefined;
 
     const account = getEntityAccountForWrite(state.accounts, accountId);
     if (!account) throw new Error(`QUEUED_ACCOUNT_INDEX_STALE:${accountId}`);
     // The Account worker holds this queue too, and its copy replaces ours after the proposal.
     applyEntityAccountEnvelopeUpdate(env, accountId, account, { type: 'dropStaleSettlementHankos' });
     recordFrameAccountChange(storageChanges, state.entityId, accountId);
-    state.deferredAccountProposals = ensureEntityCollectionCandidate(state.deferredAccountProposals, value => value);
-    const existing = state.deferredAccountProposals.get(accountId);
-    if (existing && existing !== workspaceHash) {
-      throw new Error(`SETTLEMENT_REFRESH_DEFERRED_CONFLICT:${accountId}:${existing}:${workspaceHash}`);
+    if (workspaceHash) {
+      state.deferredAccountProposals = ensureEntityCollectionCandidate(state.deferredAccountProposals, value => value);
+      const existing = state.deferredAccountProposals.get(accountId);
+      if (existing && existing !== workspaceHash) {
+        throw new Error(`SETTLEMENT_REFRESH_DEFERRED_CONFLICT:${accountId}:${existing}:${workspaceHash}`);
+      }
+      state.deferredAccountProposals.set(accountId, workspaceHash);
     }
-    state.deferredAccountProposals.set(accountId, workspaceHash);
-    entityLog.info('settlement.stale_hanko_refreshed', {
+    entityLog.info(shouldResign ? 'settlement.stale_hanko_refreshed' : 'settlement.orphan_hanko_dropped', {
       account: shortId(accountId),
-      expectedNonce: getNextSettlementNonce(account),
+      expectedNonce: shouldResign ? getNextSettlementNonce(account) : (workspace?.nonceAtSign ?? null),
       staleNonces: stale.map(({ nonce }) => nonce).sort((left, right) => left - right),
     });
   }

@@ -874,24 +874,29 @@ export class RuntimeP2P {
     return route ? { runtimeId: route.runtimeId, lastUpdated: route.lastUpdated } : null;
   }
 
-  private rememberVerifiedProfileRoute(profile: Profile, runtimeSignerId: string): void {
+  private isSelfRuntimeSpoof(profile: Profile): boolean {
     const key = profile.entityId.toLowerCase();
     const runtimeId = normalizeRuntimeId(profile.runtimeId);
     const localRuntimeId = normalizeRuntimeId(String(this.env.runtimeId || ''));
+    if (!localRuntimeId || runtimeId !== localRuntimeId) return false;
+    return ![...this.env.state.eReplicas.values()].some(replica => replica.entityId.toLowerCase() === key);
+  }
+
+  private rememberVerifiedProfileRoute(profile: Profile, runtimeSignerId: string): boolean {
+    const key = profile.entityId.toLowerCase();
+    const runtimeId = normalizeRuntimeId(profile.runtimeId);
     // A remote entity signing its own profile with our runtimeId cannot claim
     // local hosting: otherwise remote output planning rebinds to localRuntimeId
     // and halts the victim Runtime on ROUTE_STALE_SELF_HINT.
-    const isHostedLocally = [...this.env.state.eReplicas.values()]
-      .some(replica => replica.entityId.toLowerCase() === key);
-    if (localRuntimeId && runtimeId === localRuntimeId && !isHostedLocally) {
+    if (this.isSelfRuntimeSpoof(profile)) {
       this.env.warn?.('network', 'P2P_PROFILE_SELF_RUNTIME_SPOOF_DROPPED', {
         entityId: profile.entityId,
         runtimeId,
       });
-      return;
+      return false;
     }
     const existing = this.verifiedProfileRoutes.get(key);
-    if (existing && existing.lastUpdated >= profile.lastUpdated) return;
+    if (existing && existing.lastUpdated >= profile.lastUpdated) return true;
     const wasDeliverable = this.canDeliver(runtimeId);
     const routeBindingChanged = !existing || existing.runtimeId !== runtimeId;
     this.verifiedProfileRoutes.set(key, {
@@ -908,6 +913,7 @@ export class RuntimeP2P {
     }
     // A command between networks may have waited in the outbox for exactly this profile.
     if (this.env.pendingNetworkOutputs?.some(output => output.entityId.toLowerCase() === key)) requestRuntimeLoopWake(this.env);
+    return true;
   }
 
   /** While no relay session is open: the number of tries so far and the time of the next one. */
@@ -1265,7 +1271,7 @@ export class RuntimeP2P {
   private missingCommittedPeerProfiles(): string[] {
     if (this.backgroundIoPaused || this.env.infrastructure?.directEntityInputsDispatch) return [];
     const ids = (this.env.pendingNetworkOutputs ?? [])
-      .filter(output => output.runtimeId && normalizeRuntimeId(output.runtimeId) !== this.runtimeId)
+      .filter(output => !output.runtimeId || normalizeRuntimeId(output.runtimeId) !== this.runtimeId)
       .map(output => normalizeId(output.entityId));
     const replicas = [...this.env.state.eReplicas.values()];
     const seats = replicas.flatMap(replica => remoteBoardSeatEntityIds(this.env, replica));
@@ -2204,6 +2210,13 @@ export class RuntimeP2P {
           }
           continue;
         }
+        if (this.isSelfRuntimeSpoof(sanitized)) {
+          refuse('profile.self_runtime_spoof', {
+            entity: shortId(sanitized.entityId),
+            runtimeId: shortId(normalizeRuntimeId(sanitized.runtimeId)),
+          });
+          continue;
+        }
         if (!sanitized.metadata.profileHanko) {
           refuse('profile.dropped_unsigned', { entity: shortId(sanitized.entityId) });
           continue;
@@ -2232,7 +2245,9 @@ export class RuntimeP2P {
           });
           continue;
         }
-        if (result.signerId) this.rememberVerifiedProfileRoute(sanitized, result.signerId);
+        if (result.signerId && !this.rememberVerifiedProfileRoute(sanitized, result.signerId)) {
+          continue;
+        }
         this.env.gossip?.announce?.(sanitized);
         acceptedProfiles.push(sanitized);
       }

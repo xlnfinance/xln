@@ -17,22 +17,30 @@ import {
   isDeliveryRetainable,
   requireDeliveryResult,
 } from '../../protocol/payments/delivery-result';
-import { restoreOutboundAckPairs, selectPotentialCrossJAccountInputPairs } from '../delivery/topology/entity-routing';
+import { peekRuntimeIdForEntity, restoreOutboundAckPairs, selectPotentialCrossJAccountInputPairs } from '../delivery/topology/entity-routing';
 import { buildUnsignedRuntimeEntityInputsEnvelope } from '../admit/entity-input-envelope-auth.ts';
 import {
+  accountLanes,
   buildPendingNetworkOutputs,
   buildRoutingDeliveryResult,
   groupAtomicCrossJAdmissionOutputs,
   mergeRoutedEntityOutput,
   pruneSettledOutputs,
   summarizeAccountEnvelopeOutputs,
+  toDeliverableEntityInput,
   type PlannedRemoteOutput,
   type RuntimeEntityInputRoutingResult,
   type RuntimeOutputRoutingDeps,
 } from './pending';
 import { enqueueSiblingLegResend } from '../mempool/propose-accounts-now';
-import { planEntityOutputs } from './plan';
-import { awaitsRecipientProfile, canDeliverCommittedOutput, committedOutboxPaused } from './readiness';
+import { isBoardMessage, planEntityOutputs } from './plan';
+import { resolveBoardSeatRuntimeId } from './topology/board-seat';
+import {
+  awaitsRecipientProfile,
+  canDeliverCommittedOutput,
+  committedOutboxPaused,
+  resolveEffectiveRemoteTarget,
+} from './readiness';
 import { createPreparedOutputGraph, type PreparedOutputGraph } from './prepared-output';
 import { LIMITS } from '../../config/constants';
 import { traceAccountDeliveryHop } from '../../support/performance/account-delivery-trace';
@@ -243,29 +251,47 @@ type OutputEnvelopeGroup = {
   sources: RoutedEntityInput[];
   atomic: boolean;
   complete: boolean;
+  split?: boolean;
 };
 
 const buildOutputEnvelopeGroups = (
   env: RuntimeReplica,
   outputs: PlannedRemoteOutput[],
   graph: PreparedOutputGraph,
+  unroutedOutputs: readonly RoutedEntityInput[] = [],
 ): OutputEnvelopeGroup[] => {
-  const structuralOutputs = outputs.map(({ output }) => ({ ...output, runtimeId: '' }));
+  // Include already-queued unrouted remote outputs so a routed Cross-J leg does
+  // not mistake its unrouted sibling for a missing leg and resend forever.
+  // Callers pass this explicitly so readiness checks never double-count rows
+  // whose routes were just resolved in memory without mutating the outbox.
+  const structuralOutputs = [
+    ...outputs.map(({ output }) => ({ ...output, runtimeId: '' })),
+    ...unroutedOutputs.map(output => ({ ...output, runtimeId: '' })),
+  ];
+  const splitRouteKeys = new Set<string>();
   for (const pair of selectPotentialCrossJAccountInputPairs(structuralOutputs, {
     allowDifferentSourceRuntimeFrames: true,
   })) {
-    const sourcePlanned = outputs[pair.sourceInputIndex];
-    const targetPlanned = outputs[pair.targetInputIndex];
-    if (!sourcePlanned || !targetPlanned) {
+    const sourcePlanned = pair.sourceInputIndex < outputs.length ? outputs[pair.sourceInputIndex] : undefined;
+    const targetPlanned = pair.targetInputIndex < outputs.length ? outputs[pair.targetInputIndex] : undefined;
+    if (pair.sourceInputIndex < outputs.length && !sourcePlanned) {
       throw new Error(`CROSS_J_RUNTIME_PAIR_INDEX_MISSING:${pair.pairKey}`);
     }
-    const sourceRuntimeId = normalizeRuntimeId(sourcePlanned.targetRuntimeId);
-    const targetRuntimeId = normalizeRuntimeId(targetPlanned.targetRuntimeId);
+    if (pair.targetInputIndex < outputs.length && !targetPlanned) {
+      throw new Error(`CROSS_J_RUNTIME_PAIR_INDEX_MISSING:${pair.pairKey}`);
+    }
+    const sourceRuntimeId = sourcePlanned ? normalizeRuntimeId(sourcePlanned.targetRuntimeId) : '';
+    const targetRuntimeId = targetPlanned ? normalizeRuntimeId(targetPlanned.targetRuntimeId) : '';
     if (sourceRuntimeId !== targetRuntimeId) {
-      throw new Error(
-        `CROSS_J_RUNTIME_TOPOLOGY_INVALID:${pair.pairKey}:SIBLING_RUNTIME_SPLIT:` +
-        `${sourceRuntimeId}:${targetRuntimeId}`,
-      );
+      // A peer moving one sibling Entity to a new Runtime (or lacking a route
+      // for one leg) must never crash-loop or endlessly resend: hold incomplete.
+      routeLog.warn('crossj.sibling_runtime_split', {
+        pairKey: pair.pairKey,
+        sourceRuntimeId: sourceRuntimeId || null,
+        targetRuntimeId: targetRuntimeId || null,
+      });
+      if (sourcePlanned) splitRouteKeys.add(graph.prepare(sourcePlanned.output).routeKey);
+      if (targetPlanned) splitRouteKeys.add(graph.prepare(targetPlanned.output).routeKey);
     }
   }
   const byTarget = new Map<string, {
@@ -294,6 +320,7 @@ const buildOutputEnvelopeGroups = (
         if (!unit.atomic && previous && !previous.atomic) previous.outputs.push(...unit.outputs);
         else runs.push(unit);
       }
+      const splitLanes = new Set<string>();
       return runs
         .flatMap(unit =>
           unit.atomic
@@ -304,7 +331,21 @@ const buildOutputEnvelopeGroups = (
                 complete: true,
               })),
         )
-        .map(unit => ({ targetRuntimeId: group.targetRuntimeId, ...unit }));
+        .map(unit => {
+          const lanes = unit.outputs.flatMap(accountLanes);
+          const directlySplit = splitRouteKeys.size > 0
+            && unit.outputs.some(output => splitRouteKeys.has(graph.prepare(output).routeKey));
+          const laneBlockedBySplit = !unit.complete && lanes.some(lane => splitLanes.has(lane));
+          const split = directlySplit || laneBlockedBySplit;
+          if (split) {
+            for (const lane of lanes) splitLanes.add(lane);
+          }
+          return {
+            targetRuntimeId: group.targetRuntimeId,
+            ...unit,
+            ...(split ? { complete: false, split: true } : {}),
+          };
+        });
     });
 };
 
@@ -315,14 +356,52 @@ const buildOutputEnvelopeGroups = (
 export const hasDeliverableCommittedOutputs = (env: RuntimeReplica): boolean => {
   const state = env.infrastructure;
   if (!state || committedOutboxPaused(state)) return false;
-  const outputs = (env.pendingNetworkOutputs ?? []).map(output => {
-    if (!output.runtimeId) throw new Error('RUNTIME_NETWORK_OUTBOX_TARGET_MISSING');
-    return { output: validateDeliverableEntityInput(output), targetRuntimeId: output.runtimeId };
-  });
+  const localRuntimeId = normalizeRuntimeId(String(env.runtimeId || ''));
+  const outputs: PlannedRemoteOutput[] = [];
+  const stillUnrouted: RoutedEntityInput[] = [];
+  const pending = env.pendingNetworkOutputs ?? [];
+  for (const output of pending) {
+    if (isLocalRuntimeOutput(env, output)) continue;
+    const hasLocalEntity = [...env.state.eReplicas.values()].some(
+      replica => replica.entityId.toLowerCase() === output.entityId.toLowerCase(),
+    );
+    let targetRuntimeId: string;
+    if (hasLocalEntity && isBoardMessage(env, output)) {
+      const retainedRoute = pending.find(
+        other =>
+          other.runtimeId &&
+          other.entityId.toLowerCase() === output.entityId.toLowerCase() &&
+          other.signerId.toLowerCase() === output.signerId.toLowerCase(),
+      )?.runtimeId;
+      targetRuntimeId = normalizeRuntimeId(
+        resolveBoardSeatRuntimeId(env, output.signerId) ?? retainedRoute ?? '',
+      );
+    } else {
+      const rawVerified = state.verifiedProfileRoutes?.get(output.entityId.toLowerCase())?.runtimeId;
+      const rawResolved = peekRuntimeIdForEntity(env, output.entityId);
+      targetRuntimeId = resolveEffectiveRemoteTarget(
+        env.runtimeId,
+        output.runtimeId,
+        rawVerified,
+        rawResolved ?? undefined,
+      ).targetRuntimeId;
+    }
+    if (!targetRuntimeId) {
+      stillUnrouted.push(output);
+      continue;
+    }
+    if (localRuntimeId && targetRuntimeId === localRuntimeId) continue;
+    outputs.push({
+      output: output.runtimeId === targetRuntimeId
+        ? validateDeliverableEntityInput(output)
+        : toDeliverableEntityInput(output, targetRuntimeId),
+      targetRuntimeId,
+    });
+  }
   // Dispatch stops at the first deferred envelope for each destination. A
   // later envelope to the same peer must not keep waking the writer.
   const blocked = new Set<string>();
-  for (const group of buildOutputEnvelopeGroups(env, outputs, createPreparedOutputGraph())) {
+  for (const group of buildOutputEnvelopeGroups(env, outputs, createPreparedOutputGraph(), stillUnrouted)) {
     if (!group.complete || blocked.has(group.targetRuntimeId)) continue;
     if (canDeliverCommittedOutput(state, group.targetRuntimeId, group.outputs)) return true;
     blocked.add(group.targetRuntimeId);
@@ -487,14 +566,16 @@ const reportRetainedNetworkOutbox = (
   }
   const perTarget = new Map<string, number>();
   for (const output of retained) {
-    const runtimeId = output.runtimeId;
-    if (!runtimeId) throw new Error('RUNTIME_NETWORK_OUTBOX_TARGET_MISSING');
-    perTarget.set(runtimeId, (perTarget.get(runtimeId) ?? 0) + 1);
+    const runtimeId = output.runtimeId || '';
+    const key = runtimeId || '(pending-profile)';
+    perTarget.set(key, (perTarget.get(key) ?? 0) + 1);
   }
   const targets = [...perTarget].map(([runtimeId, count]) => ({
     runtimeId,
     count,
-    deliverable: deferred.has(runtimeId) && canDeliverCommittedOutput(state, runtimeId, deferred.get(runtimeId)),
+    deliverable: runtimeId !== '(pending-profile)'
+      && deferred.has(runtimeId)
+      && canDeliverCommittedOutput(state, runtimeId, deferred.get(runtimeId)),
   }));
   // Every dispatch re-reports the same offline peer; log only when the retained set changes.
   const signature = targets.map(target => `${target.runtimeId}:${target.count}:${target.deliverable}`).join(',');
@@ -509,9 +590,13 @@ export const dispatchEntityOutputs = (
   deps: RuntimeOutputRoutingDeps,
   graph: PreparedOutputGraph = createPreparedOutputGraph(),
 ): void => {
-  const groups = buildOutputEnvelopeGroups(env, outputs, graph);
-  const preservedLocalOutputs = (env.pendingNetworkOutputs ?? []).filter(output =>
-    isLocalRuntimeOutput(env, output),
+  const pendingBeforeDispatch = env.pendingNetworkOutputs ?? [];
+  const preservedUnroutedOutputs = pendingBeforeDispatch.filter(
+    output => !output.runtimeId && !isLocalRuntimeOutput(env, output),
+  );
+  const groups = buildOutputEnvelopeGroups(env, outputs, graph, preservedUnroutedOutputs);
+  const preservedLocalOutputs = pendingBeforeDispatch.filter(output =>
+    isLocalRuntimeOutput(env, output) || !output.runtimeId,
   );
   env.pendingNetworkOutputs = [
     ...preservedLocalOutputs,
@@ -525,7 +610,9 @@ export const dispatchEntityOutputs = (
     for (const group of groups) {
       if (!group.complete) {
         reportIncompleteCrossJCohort(group);
-        for (const leg of group.outputs) enqueueSiblingLegResend(env, leg);
+        if (!group.split) {
+          for (const leg of group.outputs) enqueueSiblingLegResend(env, leg);
+        }
         continue;
       }
       if (retainedTargets.has(group.targetRuntimeId)) continue;
@@ -579,20 +666,35 @@ export const sendEntityInputWithRouting = (
           timestamp: env.state.timestamp,
         },
       };
-  const pendingBeforePlan = buildPendingNetworkOutputs(pruneSettledOutputs(env, [
-    ...(env.pendingNetworkOutputs ?? []),
-    originatedInput,
-  ]), preparedOutputGraph);
-  const { localOutputs, remoteOutputs } = planEntityOutputs(
+  const pendingBeforePlan = buildPendingNetworkOutputs(
+    pruneSettledOutputs(env, [originatedInput]),
+    preparedOutputGraph,
+  );
+  const { localOutputs, remoteOutputs, orderedOutputs } = planEntityOutputs(
     env,
     pendingBeforePlan,
     deps,
     preparedOutputGraph,
   );
-  if (remoteOutputs.length > 0 && state.recoveryBackupBarrier) {
+  const localKeys = new Set(localOutputs.map(output => preparedOutputGraph.prepare(output).routeKey));
+  const unroutedCount = orderedOutputs.filter(
+    output => !output.runtimeId && !localKeys.has(preparedOutputGraph.prepare(output).routeKey),
+  ).length;
+  if ((remoteOutputs.length > 0 || unroutedCount > 0) && state.recoveryBackupBarrier) {
     throw new Error('DIRECT_NETWORK_SEND_REQUIRES_COMMITTED_RECOVERY_BACKUP');
   }
-  dispatchEntityOutputs(env, remoteOutputs, deps, preparedOutputGraph);
+  let directPendingCount = unroutedCount;
+  if (remoteOutputs.length > 0) {
+    const committedOutbox = env.pendingNetworkOutputs;
+    env.pendingNetworkOutputs = [];
+    try {
+      dispatchEntityOutputs(env, remoteOutputs, deps, preparedOutputGraph);
+      directPendingCount += env.pendingNetworkOutputs?.length ?? 0;
+    } finally {
+      if (committedOutbox === undefined) delete env.pendingNetworkOutputs;
+      else env.pendingNetworkOutputs = committedOutbox;
+    }
+  }
   if (localOutputs.length > 0) {
     deps.enqueueRuntimeInputs(env, localOutputs, undefined, undefined, env.state.timestamp);
   }
@@ -601,7 +703,7 @@ export const sendEntityInputWithRouting = (
     delivery: buildRoutingDeliveryResult({
       remoteCount: remoteOutputs.length,
       localCount: localOutputs.length,
-      pendingCount: env.pendingNetworkOutputs?.length ?? 0,
+      pendingCount: directPendingCount,
     }),
   };
 };

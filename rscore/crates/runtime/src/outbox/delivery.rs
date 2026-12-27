@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
-use super::{account_inputs, invalid};
+use super::account_inputs;
 use crate::cross_j_cohort::{CrossFrame, lower_text};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -45,11 +45,9 @@ pub(crate) fn delivery_units(rows: &[RemoteRow]) -> Result<Vec<DeliveryUnit>, St
         .iter()
         .flat_map(|row| halves_of(*row, &rows[*row].value))
         .collect::<Vec<_>>();
-    for (left, right, key) in sibling_pairs(rows, &halves.iter().collect::<Vec<_>>()) {
-        if rows[left].target != rows[right].target {
-            return Err(invalid(&format!("CROSS_J_SIBLING_RUNTIME_SPLIT:{key}")));
-        }
-    }
+    // A peer moving one sibling Entity to another Runtime must not halt delivery
+    // planning or crash-loop restart. Per-target grouping below keeps each half
+    // alone in its target cohort with `held = true` and holds later rows on its lanes.
     let mut targets = Vec::<Vec<usize>>::new();
     let mut seen = BTreeMap::new();
     for (position, row) in rows.iter().enumerate() {

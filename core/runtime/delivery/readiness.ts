@@ -19,6 +19,28 @@ export const resolveSignerBoundRuntime = (
 };
 
 /**
+ * Pure effective remote target resolution shared between planning and wake readiness.
+ * A transport-authenticated remote profile supersedes any persisted runtimeId; a profile
+ * claiming our own localRuntimeId is ignored.
+ */
+export const resolveEffectiveRemoteTarget = (
+  localRuntimeIdRaw: string | undefined,
+  persistedRaw: string | undefined,
+  rawVerifiedRaw: string | undefined,
+  rawResolvedRaw?: string | undefined,
+): { targetRuntimeId: string; verified: string; resolved: string; spoofedSelf: string } => {
+  const localRuntimeId = normalizeRuntimeId(String(localRuntimeIdRaw || ''));
+  const persisted = normalizeRuntimeId(String(persistedRaw || ''));
+  const rawVerified = normalizeRuntimeId(String(rawVerifiedRaw || ''));
+  const rawResolved = normalizeRuntimeId(String(rawResolvedRaw || ''));
+  const spoofedSelf = localRuntimeId && rawVerified === localRuntimeId ? rawVerified : '';
+  const verified = spoofedSelf ? '' : rawVerified;
+  const resolved = localRuntimeId && rawResolved === localRuntimeId ? '' : rawResolved;
+  const targetRuntimeId = verified || persisted || resolved || '';
+  return { targetRuntimeId, verified, resolved, spoofedSelf };
+};
+
+/**
  * A command to the other side of an order between networks moves money there, so it leaves only for a Runtime that the
  * recipient's signed profile names. Profiles live in memory. After a start the command waits in the outbox, as for an
  * absent peer, until the profile arrives and wakes the writer. It must never stop this Runtime.

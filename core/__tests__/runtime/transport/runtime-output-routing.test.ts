@@ -247,7 +247,7 @@ describe('runtime output routing', () => {
       .toEqual(['first', 'second']);
   });
 
-  test('fails loud when a raw Account output has no target runtime route', () => {
+  test('retains a raw Account output unrouted when it has no target runtime route', () => {
     const sourceEntityId = entityId('a4');
     const targetEntityId = entityId('a5');
     const targetSignerId = runtimeId('a6');
@@ -275,7 +275,7 @@ describe('runtime output routing', () => {
       error: () => {},
     } as unknown as RuntimeReplica;
 
-    expect(() => planEntityOutputs(env, [output], {
+    const plan = planEntityOutputs(env, [output], {
       ensureRuntimeInfrastructure: target => target.infrastructure!,
       getP2P: () => null,
       enqueueRuntimeInputs: () => {},
@@ -284,7 +284,62 @@ describe('runtime output routing', () => {
       resolveSoleLocalSignerForEntity: () => null,
       resolveRuntimeIdForEntity: () => null,
       resolveRuntimeIdForCrossJurisdictionEntity: () => null,
-    })).toThrow('ROUTE_TARGET_RUNTIME_UNKNOWN');
+    });
+    expect(plan.remoteOutputs).toEqual([]);
+    expect(plan.localOutputs).toEqual([]);
+    expect(plan.orderedOutputs).toHaveLength(1);
+    expect(plan.orderedOutputs[0]?.runtimeId).toBeUndefined();
+  });
+
+  test('sendEntityInputWithRouting returns deferred for unrouted output without polluting committed WAL outbox', () => {
+    const sourceEntityId = entityId('a4');
+    const targetEntityId = entityId('a5');
+    const targetSignerId = runtimeId('a6');
+    const output: RoutedEntityInput = {
+      entityId: targetEntityId,
+      signerId: targetSignerId,
+      sourceRuntimeFrame: { height: 1, timestamp: 10 },
+      entityTxs: [{
+        type: 'runtimeOutput',
+        data: {
+          protocol: 'cross-j',
+          sourceEntityId,
+          sourceSignerId: runtimeId('a7'),
+          targetEntityId,
+          entityTxs: [{ type: 'crossJurisdictionFillNotice', data: { orderId: 'direct-unrouted', fillSeq: 1 } }],
+        },
+      } as any],
+    };
+    const env = {
+      runtimeId: runtimeId('a3'),
+      state: { height: 1, timestamp: 10, eReplicas: new Map() },
+      infrastructure: { entityInputsReady: true },
+      gossip: { getProfiles: () => [] },
+      pendingNetworkOutputs: [],
+      warn: () => {},
+      error: () => {},
+    } as unknown as RuntimeReplica;
+    const deps = {
+      ensureRuntimeInfrastructure: (target: RuntimeReplica) => target.infrastructure!,
+      getP2P: () => null,
+      enqueueRuntimeInputs: () => {},
+      hasLocalSignerForEntity: () => false,
+      hasLocalSignerForEntitySigner: () => false,
+      resolveSoleLocalSignerForEntity: () => null,
+      resolveRuntimeIdForEntity: () => null,
+      resolveRuntimeIdForCrossJurisdictionEntity: () => null,
+    };
+    const first = sendEntityInputWithRouting(env, output, deps);
+    const second = sendEntityInputWithRouting(env, output, deps);
+    expect(first.delivery.outcome).toBe('deferred');
+    expect(second.delivery.outcome).toBe('deferred');
+    expect(env.pendingNetworkOutputs).toEqual([]);
+
+    // Active recovery backup barrier must also fail closed on direct unrouted sends.
+    env.infrastructure!.recoveryBackupBarrier = async () => {};
+    expect(() => sendEntityInputWithRouting(env, output, deps)).toThrow(
+      'DIRECT_NETWORK_SEND_REQUIRES_COMMITTED_RECOVERY_BACKUP',
+    );
   });
 
   test('uses existing proposal identity to distinguish transport envelopes', () => {
@@ -962,6 +1017,96 @@ describe('runtime output routing', () => {
     });
     expect(queued).toHaveLength(1);
     expect(queued[0]?.entityId).toBe(localEntityId);
+  });
+
+  test('sendEntityInputWithRouting queues local tx-bearing input once without retaining it in pendingNetworkOutputs', () => {
+    const queued: RoutedEntityInput[] = [];
+    const localEntityId = entityId('38');
+    const localSignerId = runtimeId('39');
+    const env = {
+      runtimeId: runtimeId('11'),
+      state: { height: 5, timestamp: 3456, eReplicas: new Map() },
+      infrastructure: {},
+      pendingNetworkOutputs: [],
+      warn: () => {},
+      error: () => {},
+    } as unknown as RuntimeReplica;
+    const input: RoutedEntityInput = {
+      entityId: localEntityId,
+      signerId: localSignerId,
+      entityTxs: [{ type: 'openAccount', data: { targetEntityId: entityId('40') } } as any],
+    };
+    const deps = {
+      ensureRuntimeInfrastructure: (targetEnv: RuntimeReplica) => targetEnv.infrastructure!,
+      getP2P: () => null,
+      enqueueRuntimeInputs: (_env: RuntimeReplica, entityInputs: RoutedEntityInput[]) => {
+        queued.push(...entityInputs);
+      },
+      hasLocalSignerForEntity: () => true,
+      hasLocalSignerForEntitySigner: (_env: RuntimeReplica, entity: string, signer: string) =>
+        entity === localEntityId && signer === localSignerId,
+      resolveSoleLocalSignerForEntity: () => localSignerId,
+      resolveRuntimeIdForEntity: () => null,
+      resolveRuntimeIdForCrossJurisdictionEntity: () => null,
+    };
+
+    const result = sendEntityInputWithRouting(env, input, deps);
+    expect(result).toMatchObject({
+      delivery: { outcome: 'queued', code: 'ROUTE_LOCAL_QUEUED', retryable: false, terminal: true },
+    });
+    expect(env.pendingNetworkOutputs).toEqual([]);
+    expect(queued).toHaveLength(1);
+    sendEntityInputWithRouting(env, { entityId: localEntityId, signerId: localSignerId, entityTxs: [] }, deps);
+    expect(queued.filter(row => (row.entityTxs?.length ?? 0) > 0)).toHaveLength(1);
+  });
+
+  test('mergeRoutedEntityOutput is idempotent when merging identical ordinary runtimeOutput envelopes', () => {
+    const sourceEntityId = entityId('a1');
+    const targetEntityId = entityId('a2');
+    const output: RoutedEntityInput = {
+      entityId: targetEntityId,
+      signerId: runtimeId('a3'),
+      entityTxs: [{
+        type: 'runtimeOutput',
+        data: {
+          protocol: 'cross-j',
+          sourceEntityId,
+          sourceSignerId: runtimeId('a4'),
+          targetEntityId,
+          entityTxs: [{ type: 'crossJurisdictionFillNotice', data: { orderId: 'dup-ord', fillSeq: 1 } }],
+        },
+      } as any],
+    };
+    const merged = mergeRoutedEntityOutput(structuredClone(output), structuredClone(output));
+    expect(merged.entityTxs).toHaveLength(1);
+  });
+
+  test('mergeRoutedEntityOutput unions ordinary tx multisets idempotently while preserving multiplicity', () => {
+    const sourceEntityId = entityId('a1');
+    const targetEntityId = entityId('a2');
+    const wrap = (orderIds: string[]): RoutedEntityInput => ({
+      entityId: targetEntityId,
+      signerId: runtimeId('a3'),
+      entityTxs: orderIds.map(orderId => ({
+        type: 'runtimeOutput',
+        data: {
+          protocol: 'cross-j',
+          sourceEntityId,
+          sourceSignerId: runtimeId('a4'),
+          targetEntityId,
+          entityTxs: [{ type: 'crossJurisdictionFillNotice', data: { orderId, fillSeq: 1 } }],
+        },
+      } as any)),
+    });
+    const ab = mergeRoutedEntityOutput(wrap(['A']), wrap(['B']));
+    expect(ab.entityTxs).toHaveLength(2);
+    const abb = mergeRoutedEntityOutput(ab, wrap(['B']));
+    expect(abb.entityTxs).toHaveLength(2);
+
+    const aa = mergeRoutedEntityOutput(wrap(['A']), wrap(['A', 'A']));
+    expect(aa.entityTxs).toHaveLength(2);
+    const aaaa = mergeRoutedEntityOutput(aa, wrap(['A', 'A']));
+    expect(aaaa.entityTxs).toHaveLength(2);
   });
 
   test('more retained outputs than the outbox cap are kept, never a Hub halt', () => {

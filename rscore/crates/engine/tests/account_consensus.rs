@@ -2316,11 +2316,11 @@ fn a_settlement_hanko_outrun_by_a_newer_proof_is_signed_again_not_disputed() {
     left.account
         .admit_txs(vec![stale.clone()], "test")
         .expect("queue Hanko");
-    assert_eq!(left.account.stale_settlement_hanko(), None);
+    assert_eq!(left.account.stale_settlement_hanko().expect("stale check"), None);
 
     certified_recovery_round(&mut right, &mut left, credit_limit(10_000));
-    assert!(left.account.stale_settlement_hanko().is_some());
-    left.account.drop_stale_settlement_hankos();
+    assert!(left.account.stale_settlement_hanko().expect("stale check").is_some());
+    left.account.drop_stale_settlement_hankos().expect("drop stale hankos");
     assert!(left.account.mempool().is_empty());
     assert_ne!(own_settlement_proof(&left), stale);
 

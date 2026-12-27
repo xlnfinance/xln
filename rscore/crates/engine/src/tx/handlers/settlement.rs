@@ -195,13 +195,16 @@ pub(crate) fn stale_queued_hanko(
     account: &AccountReplica,
     minimum_nonce: u64,
     queued: &[AccountTx],
-) -> Option<String> {
-    let workspace = workspace_view(account.state().settlement_workspace()?).ok()?;
-    (field(workspace.fields, "nonceAtSign").is_none()
+) -> Result<Option<String>, String> {
+    let Some(raw) = account.state().settlement_workspace() else {
+        return Ok(None);
+    };
+    let workspace = workspace_view(raw)?;
+    Ok((field(workspace.fields, "nonceAtSign").is_none()
         && queued
             .iter()
             .any(|tx| is_stale_hanko(tx, &workspace, minimum_nonce)))
-    .then(|| workspace.workspace_hash.to_ascii_lowercase())
+    .then(|| workspace.workspace_hash.to_ascii_lowercase()))
 }
 
 fn is_stale_hanko(tx: &AccountTx, workspace: &WorkspaceView<'_>, minimum_nonce: u64) -> bool {
@@ -212,10 +215,29 @@ pub(crate) fn drop_stale_hankos(
     account: &AccountReplica,
     minimum_nonce: u64,
     queued: &mut Vec<AccountTx>,
-) {
-    if let Some(Ok(workspace)) = account.state().settlement_workspace().map(workspace_view) {
-        queued.retain(|tx| !is_stale_hanko(tx, &workspace, minimum_nonce));
-    }
+) -> Result<bool, String> {
+    let active_workspace = match account.state().settlement_workspace() {
+        Some(value) => {
+            let workspace = workspace_view(value)?;
+            let expected_nonce = match field(workspace.fields, "nonceAtSign") {
+                Some(raw) => positive_safe_number(raw, "SETTLEMENT_SIGNED_NONCE")?,
+                None => minimum_nonce,
+            };
+            Some((workspace, expected_nonce))
+        }
+        None => None,
+    };
+    let before = queued.len();
+    queued.retain(|tx| {
+        if !is_settlement_hanko(tx) {
+            return true;
+        }
+        let Some((workspace, expected_nonce)) = active_workspace.as_ref() else {
+            return false;
+        };
+        hanko_nonce_for(tx, workspace) == Some(*expected_nonce)
+    });
+    Ok(before != queued.len())
 }
 
 /// Consume one finalized Depository settlement against the exact signed
@@ -3372,5 +3394,81 @@ mod tests {
         // RIGHT has signed a refusal since, or nothing at all.
         assert_eq!(cursors(lost(&own, Some(9))), (9, Some(8)));
         assert_eq!(cursors(lost(&own, None)), (9, Some(8)));
+    }
+
+    #[test]
+    fn drop_stale_hankos_evicts_orphaned_and_mismatched_hankos() {
+        let make_hanko = |revision: u16, hash: &str, nonce: u16| AccountTx::SettleTransition {
+            data: CanonicalValue::Object(vec![
+                ("kind".into(), CanonicalValue::String("hanko".into())),
+                (
+                    "revision".into(),
+                    CanonicalValue::Number(CanonicalNumber::from_u16(revision)),
+                ),
+                (
+                    "workspaceHash".into(),
+                    CanonicalValue::String(hash.to_string()),
+                ),
+                (
+                    "settlementNonce".into(),
+                    CanonicalValue::Number(CanonicalNumber::from_u16(nonce)),
+                ),
+            ]),
+        };
+        let non_hanko = AccountTx::SettleTransition {
+            data: CanonicalValue::Object(vec![(
+                "kind".into(),
+                CanonicalValue::String("clear".into()),
+            )]),
+        };
+
+        // 1. Missing workspace: drop every queued hanko, keep non-hanko.
+        let empty = replica();
+        let mut queue = vec![make_hanko(1, "0xdead", 4), non_hanko.clone()];
+        assert!(drop_stale_hankos(&empty, 4, &mut queue).expect("empty ok"));
+        assert_eq!(queue.len(), 1);
+        assert!(!is_settlement_hanko(&queue[0]));
+
+        // 2. Unsigned workspace: keep only exact revision + workspaceHash + minimum_nonce.
+        let mut account = replica();
+        let context = AccountExecutionContext::new(1_000, 1_000, 10, 0, 10);
+        let _ = apply(&mut account, &upsert(), Side::Left, &context).expect("upsert");
+        let ws = workspace_view(account.state().settlement_workspace().expect("workspace"))
+            .expect("valid workspace");
+        let good = make_hanko(ws.revision as u16, ws.workspace_hash, 4);
+        let bad_nonce = make_hanko(ws.revision as u16, ws.workspace_hash, 3);
+        let bad_rev = make_hanko((ws.revision + 1) as u16, ws.workspace_hash, 4);
+        let bad_hash = make_hanko(ws.revision as u16, "0xbeef", 4);
+        let mut queue = vec![good.clone(), bad_nonce, bad_rev, bad_hash.clone(), non_hanko.clone()];
+        assert!(drop_stale_hankos(&account, 4, &mut queue).expect("unsigned ok"));
+        assert_eq!(queue.len(), 2);
+        assert!(is_settlement_hanko(&queue[0]));
+        assert!(!is_settlement_hanko(&queue[1]));
+
+        // 3. Signed workspace (pinned nonceAtSign): keep only pinned nonce, drop minimum_nonce != pinned.
+        let ws_rev = ws.revision as u16;
+        let ws_hash = ws.workspace_hash.to_string();
+        let mut signed_fields = ws.fields.to_vec();
+        signed_fields.push((
+            "nonceAtSign".into(),
+            CanonicalValue::Number(CanonicalNumber::from_u16(9)),
+        ));
+        account
+            .state_mut()
+            .set_settlement_workspace(CanonicalValue::Object(signed_fields));
+        let pinned = make_hanko(ws_rev, &ws_hash, 9);
+        let mut queue = vec![pinned, good, bad_hash, non_hanko.clone()];
+        assert!(drop_stale_hankos(&account, 4, &mut queue).expect("signed ok"));
+        assert_eq!(queue.len(), 2);
+        assert!(is_settlement_hanko(&queue[0]));
+        assert!(!is_settlement_hanko(&queue[1]));
+
+        // 4. Corrupt workspace fails loudly instead of looking missing.
+        account
+            .state_mut()
+            .set_settlement_workspace(CanonicalValue::Object(Vec::new()));
+        let mut queue = vec![non_hanko];
+        assert!(drop_stale_hankos(&account, 4, &mut queue).is_err());
+        assert!(stale_queued_hanko(&account, 4, &queue).is_err());
     }
 }

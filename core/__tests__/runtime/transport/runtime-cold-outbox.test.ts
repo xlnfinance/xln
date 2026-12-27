@@ -1,7 +1,9 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
+import * as proposeAccountsNow from '../../../runtime/mempool/propose-accounts-now';
 import { installJurisdictions, makeAccount, putTestAccountDelta } from '../../helpers/cross-j';
 import { createParty, local, START } from '../../helpers/consensus/entity-net';
 import { dispatchEntityOutputs, hasDeliverableCommittedOutputs } from '../../../runtime/delivery/dispatch';
+import { boardSeatEntityId } from '../../../runtime/delivery/topology/board-seat';
 import { flushCommittedNetworkOutputs } from '../../../runtime/frame/dispatch';
 import { notifyRuntimeStateChanged } from '../../../runtime/frame/notifications';
 import { createRuntimeRoutingApi } from '../../../runtime/loop/loop-routing';
@@ -12,16 +14,21 @@ import { computeEntityAccountValueHash } from '../../../entity/consensus/state-r
 
 import {
   closeInfraDb,
+  closeRuntimeDb,
   createEmptyEnv,
+  processRuntime,
   registerRuntimeFrameCommitCallback,
   startP2P,
   startRuntimeLoop,
   stopP2PAndWait,
   stopRuntimeLoopAndWait,
 } from '../../../runtime';
+import { applyRecoveryRuntimeOutputPlan } from '../../../runtime/delivery/recovery-output';
+import { AMOUNT, setup as setupCrossJOpenings } from '../../helpers/consensus/cross-j-openings';
 import { createDirectRuntimeWsRoute } from '../../../node/network/p2p/direct-runtime-bun';
 import { deriveSignerAddressSync } from '../../../account/crypto';
 import { deriveEncryptionKeyPair, pubKeyToHex } from '../../../protocol/crypto/p2p-crypto';
+import { deliveryAccepted } from '../../../protocol/payments/delivery-result';
 import { validateDeliverableEntityInput } from '../../../runtime/delivery/topology/routing-validation';
 import type { RoutedEntityInput, RuntimeEntityInputsEnvelope, RuntimeReplica } from '../../../runtime/types';
 import { bootstrapHub } from '../../../../scripts/bootstrap-hub';
@@ -390,4 +397,463 @@ describe('cold committed Runtime outbox', () => {
       }
     });
   }
+
+  test('committed output with no peer profile waits unrouted and delivers once the signed profile arrives', async () => {
+    const seed = 'cold-unrouted-pending-profile';
+    const env = createEmptyEnv(seed, 1);
+    const hub = createHub(seed + '-hub');
+    try {
+      const p2p = startP2P(env, { relayUrls: [], signerId: '1' });
+      if (!p2p || !env.runtimeId || !env.infrastructure) throw new Error('TEST_P2P_MISSING');
+      hub.route.setReady(true);
+      const { owner } = await openAtHub(env, hub);
+      await p2p.getLocalProfilesForEntities([owner.id]);
+      const unrouted: RoutedEntityInput = {
+        entityId: hub.profile.entityId,
+        signerId: hub.runtimeId,
+        sourceRuntimeFrame: { height: 1, timestamp: START },
+        entityTxs: [{ type: 'runtimeOutput', data: {
+          protocol: 'cross-j', sourceEntityId: owner.id, sourceSignerId: owner.signer, targetEntityId: hub.profile.entityId,
+          entityTxs: [{ type: 'crossJurisdictionFillNotice', data: {
+            orderId: 'cold-unrouted-order', fillSeq: 1, cumulativeExecutionSourceAmount: 1n, cumulativeExecutionTargetAmount: 1n,
+          } }],
+        } }],
+      };
+      env.pendingNetworkOutputs = [unrouted];
+      const routing = createRuntimeRoutingApi({ notifyEnvChange: notifyRuntimeStateChanged }).getRuntimeOutputRoutingDeps();
+      await flushCommittedNetworkOutputs(env, routing);
+      expect(env.pendingNetworkOutputs).toEqual([unrouted]);
+      expect(env.pendingNetworkOutputs[0]?.runtimeId).toBeUndefined();
+      expect(hasDeliverableCommittedOutputs(env)).toBe(false);
+      expect(env.infrastructure.halted).not.toBe(true);
+
+      env.infrastructure.wakeRequested = false;
+      await p2p.admitSharedProfiles([hub.profile]);
+      expect(env.infrastructure.wakeRequested).toBe(true);
+      expect(await p2p.bootstrapEntityRoutes([hub.profile.entityId], 2_000)).toBe(true);
+      expect(hasDeliverableCommittedOutputs(env)).toBe(true);
+      await flushCommittedNetworkOutputs(env, routing);
+      await waitFor(() => hub.received.length === 1);
+      expect(env.pendingNetworkOutputs).toEqual([]);
+    } finally {
+      await stopP2PAndWait(env);
+      await closeInfraDb(env);
+      hub.server.stop(true);
+    }
+  });
+
+  test('committed output bound to Runtime A wakes and delivers through Runtime B after the peer moves', async () => {
+    const env = createEmptyEnv('cold-outbox-runtime-move', 1);
+    const runtimeA = `0x${'aa'.repeat(20)}`;
+    const runtimeB = `0x${'bb'.repeat(20)}`;
+    const peerEntity = `0x${'cc'.repeat(32)}`;
+    const peerSigner = `0x${'dd'.repeat(20)}`;
+    const output: RoutedEntityInput = {
+      entityId: peerEntity,
+      signerId: peerSigner,
+      runtimeId: runtimeA,
+      sourceRuntimeFrame: { height: 1, timestamp: START },
+      entityTxs: [{ type: 'runtimeOutput', data: {
+        protocol: 'cross-j',
+        sourceEntityId: `0x${'ee'.repeat(32)}`,
+        sourceSignerId: `0x${'ff'.repeat(20)}`,
+        targetEntityId: peerEntity,
+        entityTxs: [{ type: 'crossJurisdictionFillNotice', data: {
+          orderId: 'moved-peer-order', fillSeq: 1, cumulativeExecutionSourceAmount: 1n, cumulativeExecutionTargetAmount: 1n,
+        } }],
+      } }],
+    };
+    const delivered: Array<{ target: string; runtimeId: string }> = [];
+    env.infrastructure = {
+      entityInputsReady: true,
+      verifiedProfileRoutes: new Map([[peerEntity.toLowerCase(), {
+        runtimeId: runtimeB,
+        runtimeSignerId: peerSigner,
+        runtimeEncPubKey: `0x${'11'.repeat(32)}`,
+        lastUpdated: START + 10,
+      }]]),
+      canDeliverEntityInputs: target => target === runtimeB,
+      directEntityInputsDispatch: (target, envelope) => {
+        delivered.push({ target, runtimeId: envelope.entityInputs[0]?.runtimeId ?? '' });
+        return deliveryAccepted('SENT');
+      },
+    };
+    env.pendingNetworkOutputs = [output];
+    // runtimeA is offline, but the verified profile already points at deliverable runtimeB.
+    expect(hasDeliverableCommittedOutputs(env)).toBe(true);
+    const routing = createRuntimeRoutingApi({ notifyEnvChange: notifyRuntimeStateChanged }).getRuntimeOutputRoutingDeps();
+    await flushCommittedNetworkOutputs(env, routing);
+    expect(delivered).toEqual([{ target: runtimeB, runtimeId: runtimeB }]);
+    expect(env.pendingNetworkOutputs).toEqual([]);
+  });
+
+  test('board consensus readiness checks the specific board seat runtime, not the shared Entity route', () => {
+    const env = createEmptyEnv('cold-outbox-board-seat', 1);
+    const sharedEntity = `0x${'10'.repeat(32)}`;
+    const seatA = env.runtimeId!;
+    const seatB = `0x${'22'.repeat(20)}`;
+    const seatC = `0x${'33'.repeat(20)}`;
+    const runtimeB = `0x${'bb'.repeat(20)}`;
+    const runtimeC = `0x${'cc'.repeat(20)}`;
+    env.state.eReplicas.set(`${sharedEntity}:${seatA}`, {
+      entityId: sharedEntity,
+      signerId: seatA,
+      state: { config: { validators: [seatA, seatB, seatC], shares: { [seatA]: 1n, [seatB]: 1n, [seatC]: 1n }, threshold: 2n } },
+    } as never);
+    const seatCEntity = boardSeatEntityId(seatC)!;
+    const messageForC: RoutedEntityInput = {
+      entityId: sharedEntity,
+      signerId: seatC,
+      runtimeId: runtimeC,
+      sourceRuntimeFrame: { height: 1, timestamp: START },
+      bftMessage: { kind: 'sync', signerId: seatA, ask: true } as never,
+    };
+    const routes = new Map([
+      [sharedEntity.toLowerCase(), { runtimeId: runtimeB, runtimeSignerId: seatB, runtimeEncPubKey: `0x${'11'.repeat(32)}`, lastUpdated: START + 10 }],
+      [seatCEntity.toLowerCase(), { runtimeId: runtimeC, runtimeSignerId: seatC, runtimeEncPubKey: `0x${'22'.repeat(32)}`, lastUpdated: START + 10 }],
+    ]);
+    env.infrastructure = {
+      entityInputsReady: true,
+      verifiedProfileRoutes: routes,
+      canDeliverEntityInputs: target => target === runtimeB,
+    };
+    env.pendingNetworkOutputs = [messageForC];
+    // runtimeB is online (shared Entity route), but seat C's runtimeC is offline!
+    expect(hasDeliverableCommittedOutputs(env)).toBe(false);
+    // Flip availability: runtimeC online, runtimeB offline -> seat C IS deliverable!
+    env.infrastructure.canDeliverEntityInputs = target => target === runtimeC;
+    expect(hasDeliverableCommittedOutputs(env)).toBe(true);
+  });
+
+  test('split cross-j sibling pair is retained incomplete without halting or resending legs', () => {
+    const env = createEmptyEnv('cold-outbox-split-pair', 1);
+    const runtimeA = `0x${'aa'.repeat(20)}`;
+    const runtimeB = `0x${'bb'.repeat(20)}`;
+    const sourceHub = `0x${'11'.repeat(32)}`;
+    const targetHub = `0x${'22'.repeat(32)}`;
+    const user = `0x${'33'.repeat(32)}`;
+    const signer = `0x${'44'.repeat(20)}`;
+    const route = {
+      orderId: 'split-order',
+      routeHash: `0x${'55'.repeat(32)}`,
+    };
+    const makeHalf = (entityId: string, leg: 'source' | 'target', runtimeId: string): RoutedEntityInput => ({
+      entityId,
+      signerId: signer,
+      runtimeId,
+      sourceRuntimeFrame: { height: 1, timestamp: START },
+      entityTxs: [{
+        type: 'accountInput',
+        data: {
+          kind: 'ack_frame',
+          fromEntityId: entityId,
+          toEntityId: user,
+          proposal: {
+            frame: {
+              height: 1,
+              timestamp: START,
+              stateHash: `0x${(leg === 'source' ? '66' : '77').repeat(32)}`,
+              accountTxs: [{ type: 'cross_pull_lock', data: { leg, route } }],
+            },
+            frameHanko: '0x01',
+          },
+        },
+      }] as unknown as RoutedEntityInput['entityTxs'],
+    });
+    const sourceHalf = makeHalf(sourceHub, 'source', runtimeA);
+    const targetHalf = makeHalf(targetHub, 'target', runtimeB);
+    let sent = 0;
+    env.infrastructure = {
+      entityInputsReady: true,
+      canDeliverEntityInputs: () => true,
+      directEntityInputsDispatch: () => {
+        sent += 1;
+        return deliveryAccepted('SENT');
+      },
+    };
+    env.pendingNetworkOutputs = [sourceHalf, targetHalf];
+    const routing = createRuntimeRoutingApi({ notifyEnvChange: notifyRuntimeStateChanged }).getRuntimeOutputRoutingDeps();
+    expect(() => dispatchEntityOutputs(env, [
+      { output: validateDeliverableEntityInput(sourceHalf), targetRuntimeId: runtimeA },
+      { output: validateDeliverableEntityInput(targetHalf), targetRuntimeId: runtimeB },
+    ], routing)).not.toThrow();
+    expect(sent).toBe(0);
+    expect(env.pendingNetworkOutputs).toHaveLength(2);
+    expect(env.runtimeMempool?.entityInputs ?? []).toHaveLength(0);
+    expect(env.infrastructure.halted).not.toBe(true);
+  });
+
+  test('split cross-j pair suppresses resend only for its own lanes, not unrelated pairs', () => {
+    const env = createEmptyEnv('cold-outbox-split-lane-scope', 1);
+    const runtimeA = `0x${'aa'.repeat(20)}`;
+    const runtimeB = `0x${'bb'.repeat(20)}`;
+    const sourceHub = `0x${'11'.repeat(32)}`;
+    const targetHub = `0x${'22'.repeat(32)}`;
+    const user1 = `0x${'33'.repeat(32)}`;
+    const user2 = `0x${'34'.repeat(32)}`;
+    const signer = `0x${'44'.repeat(20)}`;
+    const makeHalf = (
+      entityId: string,
+      toEntityId: string,
+      orderId: string,
+      routeHashByte: string,
+      leg: 'source' | 'target',
+      runtimeId: string,
+      hashByte: string,
+    ): RoutedEntityInput => ({
+      entityId,
+      signerId: signer,
+      runtimeId,
+      sourceRuntimeFrame: { height: 1, timestamp: START },
+      entityTxs: [{
+        type: 'accountInput',
+        data: {
+          kind: 'ack_frame',
+          fromEntityId: entityId,
+          toEntityId,
+          proposal: {
+            frame: {
+              height: 1,
+              timestamp: START,
+              stateHash: `0x${hashByte.repeat(32)}`,
+              accountTxs: [{ type: 'cross_pull_lock', data: { leg, route: { orderId, routeHash: `0x${routeHashByte.repeat(32)}` } } }],
+            },
+            frameHanko: '0x01',
+          },
+        },
+      }] as unknown as RoutedEntityInput['entityTxs'],
+    });
+    const splitA = makeHalf(sourceHub, user1, 'split-ord', '51', 'source', runtimeA, '61');
+    const splitB = makeHalf(targetHub, user1, 'split-ord', '51', 'target', runtimeB, '62');
+    const unrelatedSingle = makeHalf(sourceHub, user2, 'other-ord', '52', 'source', runtimeA, '63');
+    env.infrastructure = {
+      entityInputsReady: true,
+      canDeliverEntityInputs: () => true,
+      directEntityInputsDispatch: () => deliveryAccepted('SENT'),
+    };
+    env.pendingNetworkOutputs = [splitA, splitB, unrelatedSingle];
+    const resendSpy = spyOn(proposeAccountsNow, 'enqueueSiblingLegResend').mockImplementation(() => {});
+    try {
+      const routing = createRuntimeRoutingApi({ notifyEnvChange: notifyRuntimeStateChanged }).getRuntimeOutputRoutingDeps();
+      dispatchEntityOutputs(env, [
+        { output: validateDeliverableEntityInput(splitA), targetRuntimeId: runtimeA },
+        { output: validateDeliverableEntityInput(splitB), targetRuntimeId: runtimeB },
+        { output: validateDeliverableEntityInput(unrelatedSingle), targetRuntimeId: runtimeA },
+      ], routing);
+      expect(resendSpy).toHaveBeenCalledTimes(1);
+      expect(resendSpy.mock.calls[0]?.[1]?.entityTxs?.[0]).toMatchObject({
+        data: { toEntityId: user2 },
+      });
+    } finally {
+      resendSpy.mockRestore();
+    }
+  });
+
+  test('routed cross-j leg whose sibling is already queued unrouted is held without resending', () => {
+    const env = createEmptyEnv('cold-outbox-unrouted-sibling', 1);
+    const runtimeA = `0x${'aa'.repeat(20)}`;
+    const sourceHub = `0x${'11'.repeat(32)}`;
+    const targetHub = `0x${'22'.repeat(32)}`;
+    const user = `0x${'33'.repeat(32)}`;
+    const signer = `0x${'44'.repeat(20)}`;
+    const route = { orderId: 'unrouted-sib-ord', routeHash: `0x${'71'.repeat(32)}` };
+    const makeHalf = (entityId: string, leg: 'source' | 'target', runtimeId?: string): RoutedEntityInput => ({
+      entityId,
+      signerId: signer,
+      ...(runtimeId ? { runtimeId } : {}),
+      sourceRuntimeFrame: { height: 1, timestamp: START },
+      entityTxs: [{
+        type: 'accountInput',
+        data: {
+          kind: 'ack_frame',
+          fromEntityId: entityId,
+          toEntityId: user,
+          proposal: {
+            frame: {
+              height: 1,
+              timestamp: START,
+              stateHash: `0x${(leg === 'source' ? '72' : '73').repeat(32)}`,
+              accountTxs: [{ type: 'cross_pull_lock', data: { leg, route } }],
+            },
+            frameHanko: '0x01',
+          },
+        },
+      }] as unknown as RoutedEntityInput['entityTxs'],
+    });
+    const routedHalf = makeHalf(sourceHub, 'source', runtimeA);
+    const unroutedHalf = makeHalf(targetHub, 'target');
+    env.infrastructure = {
+      entityInputsReady: true,
+      canDeliverEntityInputs: () => true,
+      directEntityInputsDispatch: () => deliveryAccepted('SENT'),
+    };
+    env.pendingNetworkOutputs = [routedHalf, unroutedHalf];
+    const routing = createRuntimeRoutingApi({ notifyEnvChange: notifyRuntimeStateChanged }).getRuntimeOutputRoutingDeps();
+    dispatchEntityOutputs(env, [
+      { output: validateDeliverableEntityInput(routedHalf), targetRuntimeId: runtimeA },
+    ], routing);
+    expect(env.runtimeMempool?.entityInputs ?? []).toHaveLength(0);
+    expect(env.pendingNetworkOutputs).toHaveLength(2);
+  });
+
+  test('applyRecoveryRuntimeOutputPlan deduplicates post-bind remoteOutputs 1:1 with WAL orderedOutputs', () => {
+    const env = createEmptyEnv('cold-outbox-post-bind-dedup', 1);
+    const runtimeA = `0x${'aa'.repeat(20)}`;
+    const sourceHub = `0x${'11'.repeat(32)}`;
+    const targetHub = `0x${'22'.repeat(32)}`;
+    const user = `0x${'33'.repeat(32)}`;
+    const signer = `0x${'44'.repeat(20)}`;
+    const route = { orderId: 'dedup-ord', routeHash: `0x${'81'.repeat(32)}` };
+    const makeHalf = (entityId: string, leg: 'source' | 'target', runtimeId?: string): RoutedEntityInput => ({
+      entityId,
+      signerId: signer,
+      ...(runtimeId ? { runtimeId } : {}),
+      sourceRuntimeFrame: { height: 2, timestamp: START },
+      entityTxs: [{
+        type: 'accountInput',
+        data: {
+          kind: 'ack_frame',
+          fromEntityId: entityId,
+          toEntityId: user,
+          proposal: {
+            frame: {
+              height: 1,
+              timestamp: START,
+              stateHash: `0x${(leg === 'source' ? '82' : '83').repeat(32)}`,
+              accountTxs: [{ type: 'cross_pull_lock', data: { leg, route } }],
+            },
+            frameHanko: '0x01',
+          },
+        },
+      }] as unknown as RoutedEntityInput['entityTxs'],
+    });
+    env.infrastructure = {
+      entityInputsReady: true,
+      verifiedProfileRoutes: new Map([
+        [sourceHub, { runtimeId: runtimeA, runtimeSignerId: signer, runtimeEncPubKey: `0x${'91'.repeat(32)}`, lastUpdated: START }],
+        [targetHub, { runtimeId: runtimeA, runtimeSignerId: signer, runtimeEncPubKey: `0x${'92'.repeat(32)}`, lastUpdated: START }],
+      ]),
+    };
+    const makeSourceAccount = (stateHashByte: string) => ({
+      currentHeight: 0,
+      pendingFrame: { height: 1, stateHash: `0x${stateHashByte.repeat(32)}` },
+      pendingAccountInput: {
+        kind: 'ack_frame',
+        proposal: {
+          frame: { height: 1, stateHash: `0x${stateHashByte.repeat(32)}` },
+        },
+      },
+    });
+    env.state.eReplicas.set(`${sourceHub}:${signer}`, {
+      entityId: sourceHub,
+      signerId: signer,
+      state: { accounts: new Map([[user, makeSourceAccount('82')]]) },
+    } as any);
+    env.state.eReplicas.set(`${targetHub}:${signer}`, {
+      entityId: targetHub,
+      signerId: signer,
+      state: { accounts: new Map([[user, makeSourceAccount('83')]]) },
+    } as any);
+    env.pendingNetworkOutputs = [
+      makeHalf(sourceHub, 'source', runtimeA),
+      makeHalf(targetHub, 'target', runtimeA),
+    ];
+    const routing = createRuntimeRoutingApi({ notifyEnvChange: notifyRuntimeStateChanged }).getRuntimeOutputRoutingDeps();
+    const plan = applyRecoveryRuntimeOutputPlan(
+      env,
+      [makeHalf(sourceHub, 'source'), makeHalf(targetHub, 'target')],
+      routing,
+      () => {},
+    );
+    expect(plan.orderedOutputs).toHaveLength(2);
+    expect(plan.remoteOutputs).toHaveLength(2);
+  });
+
+  test('cross-j opening without target verifiedProfileRoute retains unrouted without SIGNER_RESOLUTION_FAILED', async () => {
+    const { hub, user } = setupCrossJOpenings(0, AMOUNT, ['first']);
+    hub.env.dbNamespace = `cold-outbox-missing-target-${process.pid}-${Date.now()}`;
+    for (const replica of hub.env.state.eReplicas.values()) {
+      replica.state.profile.name = `hub-${replica.entityId.slice(2, 8)}`;
+    }
+    hub.env.infrastructure!.verifiedProfileRoutes!.delete(user.target.id);
+    try {
+      await processRuntime(hub.env, [{ entityId: hub.source.id, signerId: hub.source.signer, entityTxs: [] }]);
+      expect(hub.env.infrastructure?.halted).not.toBe(true);
+      expect(hub.env.state.height).toBeGreaterThan(0);
+      const targetLeg = (hub.env.pendingNetworkOutputs ?? []).find(
+        row => row.entityId.toLowerCase() === user.target.id.toLowerCase(),
+      );
+      expect(targetLeg).toBeDefined();
+      expect(targetLeg?.runtimeId).toBeUndefined();
+      expect(hub.env.runtimeMempool?.entityInputs ?? []).toHaveLength(0);
+    } finally {
+      await closeRuntimeDb(hub.env);
+      await closeInfraDb(hub.env);
+    }
+  });
+
+  test('both unrouted cross-j legs stay unready until both profiles arrive, then wake and dispatch atomically', () => {
+    const env = createEmptyEnv('cold-outbox-both-unrouted-wake', 1);
+    const runtimeA = `0x${'aa'.repeat(20)}`;
+    const sourceHub = `0x${'11'.repeat(32)}`;
+    const targetHub = `0x${'22'.repeat(32)}`;
+    const user = `0x${'33'.repeat(32)}`;
+    const signer = `0x${'44'.repeat(20)}`;
+    const route = { orderId: 'both-unrouted-ord', routeHash: `0x${'91'.repeat(32)}` };
+    const makeHalf = (entityId: string, leg: 'source' | 'target'): RoutedEntityInput => ({
+      entityId,
+      signerId: signer,
+      sourceRuntimeFrame: { height: 1, timestamp: START },
+      entityTxs: [{
+        type: 'accountInput',
+        data: {
+          kind: 'ack_frame',
+          fromEntityId: entityId,
+          toEntityId: user,
+          proposal: {
+            frame: {
+              height: 1,
+              timestamp: START,
+              stateHash: `0x${(leg === 'source' ? '92' : '93').repeat(32)}`,
+              accountTxs: [{ type: 'cross_pull_lock', data: { leg, route } }],
+            },
+            frameHanko: '0x01',
+          },
+        },
+      }] as unknown as RoutedEntityInput['entityTxs'],
+    });
+    const sent: Array<{ target: string; count: number }> = [];
+    env.infrastructure = {
+      entityInputsReady: true,
+      verifiedProfileRoutes: new Map([
+        [sourceHub, { runtimeId: runtimeA, runtimeSignerId: signer, runtimeEncPubKey: `0x${'a1'.repeat(32)}`, lastUpdated: START }],
+      ]),
+      canDeliverEntityInputs: () => true,
+      directEntityInputsDispatch: (target, envelope) => {
+        sent.push({ target, count: envelope.entityInputs.length });
+        return deliveryAccepted('SENT');
+      },
+    };
+    env.pendingNetworkOutputs = [makeHalf(sourceHub, 'source'), makeHalf(targetHub, 'target')];
+    expect(hasDeliverableCommittedOutputs(env)).toBe(false);
+
+    env.infrastructure.verifiedProfileRoutes!.set(targetHub, {
+      runtimeId: runtimeA,
+      runtimeSignerId: signer,
+      runtimeEncPubKey: `0x${'a2'.repeat(32)}`,
+      lastUpdated: START,
+    });
+    expect(hasDeliverableCommittedOutputs(env)).toBe(true);
+
+    const routing = createRuntimeRoutingApi({ notifyEnvChange: notifyRuntimeStateChanged }).getRuntimeOutputRoutingDeps();
+    const planned = env.pendingNetworkOutputs.map(output => ({
+      output: validateDeliverableEntityInput({ ...output, runtimeId: runtimeA }),
+      targetRuntimeId: runtimeA,
+    }));
+    // Mirrors applyRecoveryRuntimeOutputPlan: the resolved routes replace the unrouted outbox slots before dispatch.
+    env.pendingNetworkOutputs = planned.map(item => item.output);
+    dispatchEntityOutputs(env, planned, routing);
+    expect(sent).toEqual([{ target: runtimeA, count: 2 }]);
+    expect(env.pendingNetworkOutputs).toEqual([]);
+  });
 });

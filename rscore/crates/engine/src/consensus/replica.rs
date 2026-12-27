@@ -533,17 +533,22 @@ impl AccountConsensus {
 
     /// The workspace whose queued Hanko must be signed again, because a peer
     /// frame committed past the nonce it was signed over.
-    pub fn stale_settlement_hanko(&self) -> Option<String> {
+    pub fn stale_settlement_hanko(&self) -> Result<Option<String>, StateError> {
         if self.pending.is_some() {
-            return None;
+            return Ok(None);
         }
         let minimum_nonce = self.minimum_safe_settlement_nonce(self.replica.state().j_nonce());
         stale_queued_hanko(&self.replica, minimum_nonce, &self.mempool)
+            .map_err(StateError::SettlementWorkspaceCorrupt)
     }
 
-    pub fn drop_stale_settlement_hankos(&mut self) {
+    pub fn drop_stale_settlement_hankos(&mut self) -> Result<bool, StateError> {
+        if self.pending.is_some() {
+            return Ok(false);
+        }
         let minimum_nonce = self.minimum_safe_settlement_nonce(self.replica.state().j_nonce());
-        drop_stale_hankos(&self.replica, minimum_nonce, &mut self.mempool);
+        drop_stale_hankos(&self.replica, minimum_nonce, &mut self.mempool)
+            .map_err(StateError::SettlementWorkspaceCorrupt)
     }
 
     pub fn settlement_hanko_draft(&self) -> Result<crate::SettlementHankoDraft, StateError> {

@@ -2,10 +2,13 @@ import type { RuntimeReplica, RoutedEntityInput } from '../types';
 import { entityInputHasCrossJurisdictionIntraRuntimeTx } from '../../extensions/cross-j/boundary';
 import { createStructuredLogger, shortId } from '../../support/logger';
 import { normalizeRuntimeId } from '../../protocol/identity/runtime-id';
+import { compareStableText } from '../../protocol/serialization';
 import { createPreparedOutputGraph, type PreparedOutputGraph } from './prepared-output';
-import { resolveReplayOutputRuntimeRoute } from './replay-output-route';
+import { resolveReplayOutputRuntimeRouteContext } from './replay-output-route';
+import { validateDeliverableEntityInput } from './topology/routing-validation';
 import { resolveBoardSeatRuntimeId } from './topology/board-seat';
 import { getNextAuthority } from '../../entity/consensus/authority/board-activation';
+import { resolveEffectiveRemoteTarget } from './readiness';
 import {
   isTriggerOnlyOutput,
   isTxBearingOutput,
@@ -20,7 +23,8 @@ const routeLog = createStructuredLogger('network.route');
 
 type PlannedEntityOutput =
   | { kind: 'local'; output: RoutedEntityInput }
-  | { kind: 'remote'; output: PlannedRemoteOutput };
+  | { kind: 'remote'; output: PlannedRemoteOutput }
+  | { kind: 'unrouted'; output: RoutedEntityInput };
 
 const sameRecipient = (left: RoutedEntityInput, right: RoutedEntityInput): boolean =>
   left.entityId.toLowerCase() === right.entityId.toLowerCase() &&
@@ -31,7 +35,7 @@ const sameRecipient = (left: RoutedEntityInput, right: RoutedEntityInput): boole
  * Proposals, votes and precommits are addressed to nobody else. A follower also
  * forwards commands to its leader, and the leader may sit on an activated board.
  */
-const isBoardMessage = (env: RuntimeReplica, output: RoutedEntityInput): boolean => {
+export const isBoardMessage = (env: RuntimeReplica, output: RoutedEntityInput): boolean => {
   if (isTriggerOnlyOutput(output)) return false;
   if (!isTxBearingOutput(output)) return true;
   if (entityInputHasCrossJurisdictionIntraRuntimeTx(output)) return false;
@@ -54,12 +58,38 @@ const planBoardMessage = (
   output: RoutedEntityInput,
   outputs: readonly RoutedEntityInput[],
 ): PlannedEntityOutput | { kind: 'unreachable' } => {
-  const retained = outputs.find(other => other.runtimeId && sameRecipient(other, output));
-  const targetRuntimeId = normalizeRuntimeId(
-    resolveReplayOutputRuntimeRoute(env, output.entityId, output.signerId) ??
-    resolveBoardSeatRuntimeId(env, output.signerId) ??
-    retained?.runtimeId ?? '',
+  const persisted = normalizeRuntimeId(String(output.runtimeId || ''));
+  const replay = resolveReplayOutputRuntimeRouteContext(
+    env,
+    output.entityId,
+    output.signerId,
+    output.sourceRuntimeFrame?.height,
   );
+  let targetRuntimeId: string;
+  if (replay.active) {
+    if (replay.kind === 'retained') {
+      targetRuntimeId = persisted;
+    } else if (replay.route === undefined) {
+      // Unreachable board messages are dropped live and omitted from WAL.
+      if (persisted) {
+        throw new Error(`REPLAY_OUTPUT_RUNTIME_ROUTE_MISSING:${output.entityId}:${output.signerId}`);
+      }
+      targetRuntimeId = '';
+    } else if (replay.route === null) {
+      throw new Error(`REPLAY_OUTPUT_RUNTIME_ROUTE_MISMATCH:${output.entityId}:${output.signerId}`);
+    } else {
+      if (persisted && persisted !== replay.route) {
+        throw new Error(`REPLAY_OUTPUT_RUNTIME_ROUTE_MISMATCH:${output.entityId}:${output.signerId}`);
+      }
+      targetRuntimeId = replay.route;
+    }
+  } else {
+    const retained = outputs.find(other => other.runtimeId && sameRecipient(other, output));
+    targetRuntimeId = normalizeRuntimeId(
+      resolveBoardSeatRuntimeId(env, output.signerId) ??
+      retained?.runtimeId ?? '',
+    );
+  }
   if (targetRuntimeId && targetRuntimeId !== normalizeRuntimeId(String(env.runtimeId || ''))) {
     return { kind: 'remote', output: { output: toDeliverableEntityInput(output, targetRuntimeId), targetRuntimeId } };
   }
@@ -68,6 +98,23 @@ const planBoardMessage = (
     signerId: output.signerId,
   }, output.entityId);
   return { kind: 'unreachable' };
+};
+
+const resolveFirstLocalSignerForEntity = (
+  env: RuntimeReplica,
+  entityId: string,
+  deps: RuntimeOutputRoutingDeps,
+): string | null => {
+  const target = entityId.toLowerCase();
+  const candidates: string[] = [];
+  for (const replica of env.state.eReplicas.values()) {
+    if (replica.entityId.toLowerCase() !== target) continue;
+    if (deps.hasLocalSignerForEntitySigner(env, entityId, replica.signerId)) {
+      candidates.push(replica.signerId);
+    }
+  }
+  candidates.sort((left, right) => compareStableText(left.toLowerCase(), right.toLowerCase()));
+  return candidates[0] ?? null;
 };
 
 const resolveLocalEntityOutput = (
@@ -82,16 +129,22 @@ const resolveLocalEntityOutput = (
   if (!deps.hasLocalSignerForEntity(env, output.entityId)) return null;
   if (isBoardMessage(env, output)) return planBoardMessage(env, output, outputs);
 
+  if (isTriggerOnlyOutput(output)) {
+    const triggerSignerId =
+      deps.resolveSoleLocalSignerForEntity(env, output.entityId) ??
+      resolveFirstLocalSignerForEntity(env, output.entityId, deps);
+    if (triggerSignerId) {
+      env.warn('network', 'ROUTE_RETARGET_LOCAL_TRIGGER_SIGNER', {
+        entityId: output.entityId,
+        inputSignerId: output.signerId,
+        resolvedSignerId: triggerSignerId,
+      }, output.entityId);
+      return { kind: 'local', output: { ...output, signerId: triggerSignerId } };
+    }
+  }
+
   const resolvedSignerId = deps.resolveSoleLocalSignerForEntity(env, output.entityId);
   if (!resolvedSignerId) return null;
-  if (isTriggerOnlyOutput(output)) {
-    env.warn('network', 'ROUTE_RETARGET_LOCAL_TRIGGER_SIGNER', {
-      entityId: output.entityId,
-      inputSignerId: output.signerId,
-      resolvedSignerId,
-    }, output.entityId);
-    return { kind: 'local', output: { ...output, signerId: resolvedSignerId } };
-  }
 
   const txTypes = (output.entityTxs || []).map(tx => tx.type);
   env.error?.('network', 'ROUTE_LOCAL_SIGNER_MISMATCH', {
@@ -148,31 +201,53 @@ const bindVerifiedTargetRuntime = (
   deps: RuntimeOutputRoutingDeps,
 ): { output: RoutedEntityInput; targetRuntimeId: string } => {
   const persisted = normalizeRuntimeId(String(output.runtimeId || ''));
-  const replay = resolveReplayOutputRuntimeRoute(env, output.entityId, output.signerId);
-  if (replay) {
-    if (persisted && persisted !== replay) {
+  const replay = resolveReplayOutputRuntimeRouteContext(
+    env,
+    output.entityId,
+    output.signerId,
+    output.sourceRuntimeFrame?.height,
+  );
+  if (replay.active) {
+    if (replay.kind === 'retained') {
+      if (persisted) return { output, targetRuntimeId: persisted };
+      const { runtimeId: _unused, ...unrouted } = output;
+      return { output: unrouted, targetRuntimeId: '' };
+    }
+    if (replay.route === undefined) {
+      throw new Error(`REPLAY_OUTPUT_RUNTIME_ROUTE_MISSING:${output.entityId}:${output.signerId}`);
+    }
+    if (replay.route === null) {
+      if (persisted) {
+        throw new Error(`REPLAY_OUTPUT_RUNTIME_ROUTE_MISMATCH:${output.entityId}:${output.signerId}`);
+      }
+      const { runtimeId: _unused, ...unrouted } = output;
+      return { output: unrouted, targetRuntimeId: '' };
+    }
+    if (persisted && persisted !== replay.route) {
       throw new Error(`REPLAY_OUTPUT_RUNTIME_ROUTE_MISMATCH:${output.entityId}:${output.signerId}`);
     }
     return {
-      output: persisted ? output : { ...output, runtimeId: replay },
-      targetRuntimeId: replay,
+      output: persisted ? output : { ...output, runtimeId: replay.route },
+      targetRuntimeId: replay.route,
     };
   }
-  const resolved = deps.resolveRuntimeIdForEntity(env, output.entityId);
-  const localRuntimeId = normalizeRuntimeId(String(env.runtimeId || ''));
-  const rawVerified = normalizeRuntimeId(
-    deps.getP2P(env)?.getVerifiedRuntimeRoute?.(output.entityId)?.runtimeId ?? '',
+  const rawResolved = deps.resolveRuntimeIdForEntity(env, output.entityId);
+  const rawVerified = deps.getP2P(env)?.getVerifiedRuntimeRoute?.(output.entityId)?.runtimeId
+    ?? env.infrastructure?.verifiedProfileRoutes?.get(output.entityId.toLowerCase())?.runtimeId;
+  const { targetRuntimeId, verified, resolved, spoofedSelf } = resolveEffectiveRemoteTarget(
+    env.runtimeId,
+    persisted,
+    rawVerified ?? undefined,
+    rawResolved ?? undefined,
   );
   // Defense in depth: a peer-gossiped profile claiming our own runtimeId must
   // never overwrite a remote output destination and trigger ROUTE_STALE_SELF_HINT.
-  let verified = rawVerified;
-  if (localRuntimeId && rawVerified === localRuntimeId) {
+  if (spoofedSelf) {
     env.warn?.('network', 'ROUTE_SELF_PROFILE_IGNORED', {
       entityId: output.entityId,
       persistedRuntimeId: persisted || null,
-      spoofedRuntimeId: rawVerified,
+      spoofedRuntimeId: spoofedSelf,
     });
-    verified = '';
   }
   let routed = output;
 
@@ -198,7 +273,7 @@ const bindVerifiedTargetRuntime = (
   }
   return {
     output: routed,
-    targetRuntimeId: normalizeRuntimeId(String(routed.runtimeId || '')) || verified || resolved || '',
+    targetRuntimeId,
   };
 };
 
@@ -208,6 +283,15 @@ const planRemoteEntityOutput = (
   deps: RuntimeOutputRoutingDeps,
 ): PlannedEntityOutput => {
   const signedOutput = alignRemoteOutputSigner(env, initialOutput);
+  // A `runtimeOutput` waits in the outbox for the profile of its recipient (awaitsRecipientProfile).
+  const isRuntimeOutput = signedOutput.entityTxs?.length === 1 && signedOutput.entityTxs[0]?.type === 'runtimeOutput';
+  if (!isRuntimeOutput && entityInputHasCrossJurisdictionIntraRuntimeTx(signedOutput)) {
+    throw new Error(
+      'CROSS_J_REMOTE_OUTPUT_FORBIDDEN: entity=' +
+      String(signedOutput.entityId || '').toLowerCase() +
+      ' txTypes=' + (signedOutput.entityTxs || []).map(tx => tx.type).join(','),
+    );
+  }
   const { output, targetRuntimeId } = bindVerifiedTargetRuntime(env, signedOutput, deps);
   routeLog.debug('plan.output', {
     entity: shortId(output.entityId),
@@ -215,18 +299,15 @@ const planRemoteEntityOutput = (
   });
   if (!targetRuntimeId) {
     const txTypes = (output.entityTxs || []).map(tx => tx.type);
-    env.error?.('network', 'ROUTE_TARGET_RUNTIME_UNKNOWN', {
+    // Keep the committed output in the durable outbox with runtimeId omitted so
+    // an absent peer profile never halts a Hub; the writer wakes once the signed
+    // profile arrives (rememberVerifiedProfileRoute).
+    env.warn?.('network', 'ROUTE_TARGET_RUNTIME_PENDING', {
       entityId: output.entityId,
       txTypes,
-      output,
     });
-    // A committed financial output cannot be parked for an implicit retry:
-    // either routing is complete before dispatch or this Runtime halts with
-    // the exact unsent output still present in its durable outbox.
-    throw new Error(
-      'ROUTE_TARGET_RUNTIME_UNKNOWN: entity=' + output.entityId +
-      ' txTypes=' + txTypes.join(','),
-    );
+    const { runtimeId: _unused, ...unrouted } = output;
+    return { kind: 'unrouted', output: unrouted };
   }
 
   const localRuntimeId = normalizeRuntimeId(String(env.runtimeId || ''));
@@ -237,15 +318,6 @@ const planRemoteEntityOutput = (
     });
     throw new Error(
       'ROUTE_STALE_SELF_HINT: entity=' + output.entityId + ' runtime=' + targetRuntimeId +
-      ' txTypes=' + (output.entityTxs || []).map(tx => tx.type).join(','),
-    );
-  }
-  // A `runtimeOutput` waits in the outbox for the profile of its recipient (awaitsRecipientProfile).
-  const isRuntimeOutput = output.entityTxs?.length === 1 && output.entityTxs[0]?.type === 'runtimeOutput';
-  if (!isRuntimeOutput && entityInputHasCrossJurisdictionIntraRuntimeTx(output)) {
-    throw new Error(
-      'CROSS_J_REMOTE_OUTPUT_FORBIDDEN: entity=' +
-      String(output.entityId || '').toLowerCase() + ' targetRuntime=' + targetRuntimeId +
       ' txTypes=' + (output.entityTxs || []).map(tx => tx.type).join(','),
     );
   }
@@ -266,9 +338,8 @@ export const planEntityOutputs = (
   orderedOutputs: RoutedEntityInput[];
   preparedOutputGraph: PreparedOutputGraph;
 } => {
-  const localOutputs: RoutedEntityInput[] = [];
-  const remoteOutputs: PlannedRemoteOutput[] = [];
-  const orderedOutputs: RoutedEntityInput[] = [];
+  const rawLocalOutputs: RoutedEntityInput[] = [];
+  const rawOrderedOutputs: RoutedEntityInput[] = [];
   for (const output of dedupeEntityOutputs(outputs, graph)) {
     const decision = resolveLocalEntityOutput(env, output, outputs, deps) ??
       planRemoteEntityOutput(env, output, deps);
@@ -282,16 +353,27 @@ export const planEntityOutputs = (
       const rows = txs.length > 1 ? txs.map(tx => ({ ...local, entityTxs: [tx] })) : [local];
       for (const row of rows) {
         graph.prepare(row);
-        localOutputs.push(row);
+        rawLocalOutputs.push(row);
         // Trigger-only self-wakes carry no signed ACK/proposal payload and
         // belong only in RAM localContinuations, matching Rust BoundEntityOutput::Local.
-        if (!isTriggerOnlyOutput(row)) orderedOutputs.push(row);
+        if (!isTriggerOnlyOutput(row)) rawOrderedOutputs.push(row);
       }
     } else if (decision.kind === 'remote') {
       graph.prepare(decision.output.output);
-      remoteOutputs.push(decision.output);
-      orderedOutputs.push(decision.output.output);
+      rawOrderedOutputs.push(decision.output.output);
+    } else if (decision.kind === 'unrouted') {
+      graph.prepare(decision.output);
+      rawOrderedOutputs.push(decision.output);
     }
+  }
+  const localOutputs = dedupeEntityOutputs(rawLocalOutputs, graph);
+  const orderedOutputs = dedupeEntityOutputs(rawOrderedOutputs, graph);
+  const localRouteKeys = new Set(localOutputs.map(row => graph.prepare(row).routeKey));
+  const remoteOutputs: PlannedRemoteOutput[] = [];
+  for (const row of orderedOutputs) {
+    if (!row.runtimeId || localRouteKeys.has(graph.prepare(row).routeKey)) continue;
+    const deliverable = validateDeliverableEntityInput(row);
+    remoteOutputs.push({ output: deliverable, targetRuntimeId: deliverable.runtimeId });
   }
   return { localOutputs, remoteOutputs, orderedOutputs, preparedOutputGraph: graph };
 };

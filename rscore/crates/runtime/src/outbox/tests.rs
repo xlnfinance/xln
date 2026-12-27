@@ -173,9 +173,11 @@ fn a_row_that_waits_holds_its_other_accounts_too() {
 }
 
 #[test]
-fn the_halves_of_a_pair_for_two_runtimes_are_an_error() {
+fn the_halves_of_a_pair_for_two_runtimes_are_held_without_error() {
     let [source, mut target] = opening();
     target["runtimeId"] = json!(format!("0x{}", "bb".repeat(20)));
-    let error = units(&[&source, &target]).unwrap_err();
-    assert!(error.contains("CROSS_J_SIBLING_RUNTIME_SPLIT"), "{error}");
+    assert_eq!(
+        units(&[&source, &target]).unwrap(),
+        [(vec![0], true), (vec![1], true)]
+    );
 }

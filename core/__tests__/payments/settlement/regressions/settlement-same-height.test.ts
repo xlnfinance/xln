@@ -9,7 +9,7 @@ import { safeStringify } from '../../../../protocol/serialization';
 import type { AccountInput, AccountReplica, AccountTx } from '../../../../types/account';
 import { closeDevices } from '../../../helpers/consensus/board-devices';
 import {
-  approve, credit, holdMessages, link, openPair, pendingKinds, propose, race, reconnect, restart, settle, state, type Pair,
+  approve, credit, holdMessages, link, openPair, pendingKinds, propose, race, reconnect, restart, settle, state, submit, type Pair,
 } from '../../../helpers/consensus/settlement-race';
 
 afterEach(closeDevices);
@@ -200,3 +200,52 @@ test.each([
     }
     expect(safeStringify(right)).toBe(expected);
   }, 60_000);
+
+test('RIGHT approval racing LEFT settle_reject drops the orphaned Hanko without halting', async () => {
+  const pair = await openPair();
+  await propose(pair);
+  const release = holdMessages(pair.devices);
+  await approve(pair.right, pair.left);
+  await submit(pair.left, { type: 'settle_reject', data: { counterpartyEntityId: pair.right.personal, reason: 'cancelled' } });
+  expect(pendingKinds(pair)).toEqual([['clear'], ['hanko']]);
+  release();
+  await settle(pair.devices);
+  const [left, right] = pair.accounts();
+  expect(pendingKinds(pair)).toEqual([undefined, undefined]);
+  expect(right.currentFrame.stateHash).toBe(left.currentFrame.stateHash);
+  expect(left.state.settlementWorkspace).toBeUndefined();
+  expect(right.state.settlementWorkspace).toBeUndefined();
+  expect(left.mempool).toEqual([]);
+  expect(right.mempool).toEqual([]);
+  expect([left.status ?? 'active', right.status ?? 'active']).toEqual(['active', 'active']);
+  expect(pair.right.env.infrastructure?.halted).not.toBe(true);
+}, 60_000);
+
+test('RIGHT approval racing LEFT settle_update drops the old-revision Hanko without halting', async () => {
+  const pair = await openPair();
+  await propose(pair, 4n);
+  const release = holdMessages(pair.devices);
+  await approve(pair.right, pair.left);
+  await submit(pair.left, {
+    type: 'settle_update',
+    data: {
+      counterpartyEntityId: pair.right.personal,
+      executorIsLeft: false,
+      ops: [{ type: 'rawDiff', tokenId: 1, leftDiff: 7n, rightDiff: -7n, collateralDiff: 0n, ondeltaDiff: 0n }],
+    },
+  });
+  expect(pendingKinds(pair)).toEqual([['upsert'], ['hanko']]);
+  release();
+  await settle(pair.devices);
+  const [left, right] = pair.accounts();
+  expect(pendingKinds(pair)).toEqual([undefined, undefined]);
+  expect(right.currentFrame.stateHash).toBe(left.currentFrame.stateHash);
+  expect(left.state.settlementWorkspace?.revision).toBe(right.state.settlementWorkspace?.revision);
+  expect(left.state.settlementWorkspace?.revision).toBeGreaterThan(1);
+  expect(left.state.settlementWorkspace?.nonceAtSign).toBeUndefined();
+  expect(right.state.settlementWorkspace?.nonceAtSign).toBeUndefined();
+  expect(left.mempool).toEqual([]);
+  expect(right.mempool).toEqual([]);
+  expect([left.status ?? 'active', right.status ?? 'active']).toEqual(['active', 'active']);
+  expect(pair.right.env.infrastructure?.halted).not.toBe(true);
+}, 60_000);

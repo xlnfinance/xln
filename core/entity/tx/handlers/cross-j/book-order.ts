@@ -44,6 +44,10 @@ export const updateBookOrderForProgress = (
     market.quoteAmount,
     market.priceTicks,
   );
+  if (qtyLots <= 0n) {
+    removeCrossJurisdictionBookOrder(state, route, storageChanges);
+    return;
+  }
   if (resizeCrossJurisdictionBookOrder(state, route, qtyLots, storageChanges)) return;
   const materialized = materializeCrossJurisdictionBookRemainder(state, route, {
     pairId: market.pairId,

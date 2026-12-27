@@ -1730,6 +1730,41 @@ const resolveRuntimeIdFromProfile = (profile: Profile | undefined): string | nul
   return runtimeId || null;
 };
 
+const readHintRuntimeId = (
+  env: RuntimeReplica,
+  target: string,
+  now: number,
+): string | null => {
+  const hinted = env.infrastructure?.entityRuntimeHints?.get(target);
+  const hintAge = Number.isFinite(hinted?.seenAt)
+    ? (now >= Number(hinted?.seenAt) ? now - Number(hinted?.seenAt) : Number.POSITIVE_INFINITY)
+    : Number.POSITIVE_INFINITY;
+  if (
+    hinted &&
+    typeof hinted.runtimeId === 'string' &&
+    hinted.runtimeId.length > 0 &&
+    hintAge <= RUNTIME_HINT_TTL_MS
+  ) {
+    return normalizeRuntimeId(hinted.runtimeId) || null;
+  }
+  return null;
+};
+
+export const peekRuntimeIdForEntity = (
+  env: RuntimeReplica,
+  entityId: string,
+): string | null => {
+  const target = normalizeEntityKey(entityId);
+  const hinted = readHintRuntimeId(env, target, runtimeRoutingTimestamp(env));
+  if (hinted) return hinted;
+  if (env.gossip?.getProfile) {
+    const profile = env.gossip.getProfile(target) as Profile | undefined;
+    const resolved = resolveRuntimeIdFromProfile(profile);
+    if (resolved) return resolved;
+  }
+  return null;
+};
+
 export const resolveRuntimeIdForEntity = (
   env: RuntimeReplica,
   entityId: string,
@@ -1740,22 +1775,9 @@ export const resolveRuntimeIdForEntity = (
   if (!state.entityRuntimeHints) {
     state.entityRuntimeHints = new Map();
   }
-  const hints = state.entityRuntimeHints;
   const now = runtimeRoutingTimestamp(env);
-
-  const hinted = hints?.get(target);
-  const hintAge = Number.isFinite(hinted?.seenAt)
-    ? (now >= Number(hinted?.seenAt) ? now - Number(hinted?.seenAt) : Number.POSITIVE_INFINITY)
-    : Number.POSITIVE_INFINITY;
-  if (
-    hinted &&
-    typeof hinted.runtimeId === 'string' &&
-    hinted.runtimeId.length > 0 &&
-    hintAge <= RUNTIME_HINT_TTL_MS
-  ) {
-    const normalizedHint = normalizeRuntimeId(hinted.runtimeId);
-    if (normalizedHint) return normalizedHint;
-  }
+  const hinted = readHintRuntimeId(env, target, now);
+  if (hinted) return hinted;
 
   // This is routing metadata, not consensus state. Gossip can only decide where
   // to send the next encrypted entity_input; local REA still rejects unknown
@@ -1764,7 +1786,7 @@ export const resolveRuntimeIdForEntity = (
     const profile = env.gossip.getProfile(target) as Profile | undefined;
     const resolved = resolveRuntimeIdFromProfile(profile);
     if (resolved) {
-      hints?.set(target, { runtimeId: resolved, seenAt: now });
+      state.entityRuntimeHints.set(target, { runtimeId: resolved, seenAt: now });
       return resolved;
     }
   }

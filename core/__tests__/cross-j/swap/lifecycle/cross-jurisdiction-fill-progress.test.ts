@@ -28,6 +28,7 @@ import {
 } from '../../../../extensions/cross-j/orderbook';
 import { applyCommittedCrossJurisdictionAccountTxFollowup } from '../../../../entity/tx/handlers/account-cross-j-followups';
 import { applyCrossJurisdictionOrderbookFill } from '../../../../entity/tx/handlers/cross-j/fill';
+import { updateBookOrderForProgress } from '../../../../entity/tx/handlers/cross-j/book-order';
 import { buildCrossMarketOfferFromBookOrder } from '../../../../entity/tx/handlers/account/orderbook/helpers';
 import {
   createBook,
@@ -38,6 +39,7 @@ import {
   getSwapPairDimensions,
 } from '../../../../books/swap';
 import { replaceOrderbookPair } from '../../../../books/swap/order-index';
+import { resizeCrossJurisdictionBookOrder } from '../../../../books/swap/cross-j';
 import { normalizeSwapOfferForOrderbook, swapKey } from '../../../../books/swap/swap-execution';
 import type { EntityCandidateEffect, EntityInput, EntityState } from '../../../../entity/types';
 import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
@@ -413,5 +415,57 @@ describe('cross-j ratio-only fill progress', () => {
       },
     }]);
     expect(outputs).toEqual([]);
+  });
+
+  test('sub-step partial fill that leaves resting qtyLots unchanged does not halt with BOOK_ORDER_REDUCTION_INVALID', () => {
+    const route = prepareRoute('fill-substep-same-lots', sourceHub);
+    const { state, namespacedOrderId } = bookOwnerState(route, sourceHub, sourceHubSigner);
+    const meta = buildCrossMarketOfferFromBookOrder(state, namespacedOrderId)!;
+    // Materialize the resting row with a first ratio-advancing partial fill.
+    const instruction = fillInstruction(state, route, namespacedOrderId, lots => lots / 4n);
+    applyCrossJurisdictionOrderbookFill(state, instruction, [], []);
+    const afterFirstFill = state.crossJurisdictionSwaps!.get(route.orderId)!;
+    expect(afterFirstFill.status).toBe('partially_filled');
+    const rowAfterFirstFill = bookRow(state, meta.pairId, namespacedOrderId)!;
+    expect(rowAfterFirstFill.qtyLots).toBeGreaterThan(0n);
+    // Advance fillSeq and executed amounts inside the same ratio bucket so qtyLots stays identical.
+    const subStepRoute: CrossJurisdictionSwapRoute = {
+      ...afterFirstFill,
+      fillSeq: (afterFirstFill.fillSeq ?? 0) + 1,
+      executionSourceAmount: (afterFirstFill.executionSourceAmount ?? 0n) + 1n,
+      executionTargetAmount: (afterFirstFill.executionTargetAmount ?? 0n) + 1n,
+    };
+    expect(() => updateBookOrderForProgress(state, subStepRoute, [])).not.toThrow();
+    expect(bookRow(state, meta.pairId, namespacedOrderId)?.qtyLots).toBe(rowAfterFirstFill.qtyLots);
+    expect(resizeCrossJurisdictionBookOrder(state, subStepRoute, rowAfterFirstFill.qtyLots, [])).toBe(true);
+  });
+
+  test('updateBookOrderForProgress removes the resting row when remaining executable qtyLots hits zero', () => {
+    const route = prepareRoute('fill-zero-lots', sourceHub);
+    const { state, namespacedOrderId } = bookOwnerState(route, sourceHub, sourceHubSigner);
+    const instruction = fillInstruction(state, route, namespacedOrderId, lots => lots / 4n);
+    applyCrossJurisdictionOrderbookFill(state, instruction, [], []);
+    const meta = buildCrossMarketOfferFromBookOrder(state, namespacedOrderId)!;
+    expect(bookRow(state, meta.pairId, namespacedOrderId)).toBeDefined();
+    // Sub-lot dust remaining (ratio 65_534 leaves non-zero baseAmount < 1 lot, so qtyLots === 0n).
+    const dustRoute: CrossJurisdictionSwapRoute = {
+      ...state.crossJurisdictionSwaps!.get(route.orderId)!,
+      status: 'partially_filled',
+      fillSeq: 2,
+      cumulativeFillRatio: 65_534,
+      executionSourceAmount: SOURCE_TOTAL - 1n,
+      executionTargetAmount: TARGET_TOTAL - 1n,
+    };
+    const dustMeta = buildCrossJurisdictionMarketOffer(
+      normalizeSwapOfferForOrderbook(crossJurisdictionRouteOffer(dustRoute), sourceUser),
+      sourceHub,
+    )!;
+    const dustDims = getSwapPairDimensions(dustMeta.side, dustMeta.offer);
+    expect(crossJurisdictionExecutableQtyLotsForDimensions(
+      dustDims.baseTokenDecimals, dustDims.quoteTokenDecimals,
+      dustMeta.baseAmount, dustMeta.quoteAmount, dustMeta.priceTicks,
+    )).toBe(0n);
+    expect(() => updateBookOrderForProgress(state, dustRoute, [])).not.toThrow();
+    expect(bookRow(state, meta.pairId, namespacedOrderId)).toBeNull();
   });
 });

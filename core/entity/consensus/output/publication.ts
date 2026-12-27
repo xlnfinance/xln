@@ -11,7 +11,8 @@ const isNonMutatingWake = (output: EntityOutput): boolean =>
   output.proposedFrame === undefined &&
   output.hashPrecommits === undefined &&
   output.hashPrecommitFrame === undefined &&
-  output.leaderTimeoutVote === undefined;
+  output.leaderTimeoutVote === undefined &&
+  !('bftMessage' in output && output.bftMessage);
 
 const requireRawAccountOutput = (
   sourceEntityId: string,
@@ -114,6 +115,11 @@ export const materializeSeatOutputs = (
     if (isSelfRuntimeContinuationOutput(entityId, output.entityId, output.entityTxs)) {
       // Every copy has the same bytes, so the frame that does the work takes it out of every queue.
       return onBoard ? materializeCommittedEntityOutputs([{ ...output, signerId: seat }], entityId, emitter, true) : [];
+    }
+    if (isNonMutatingWake(output) && output.entityId.trim().toLowerCase() === entityId.trim().toLowerCase()) {
+      return onBoard
+        ? materializeCommittedEntityOutputs([{ ...output, signerId: seat }], entityId, seat, seat === emitter)
+        : [];
     }
     const { entityTxs } = output;
     if (!entityTxs?.length) return materializeCommittedEntityOutputs([output], entityId, seat, seat === emitter);

@@ -196,7 +196,7 @@ describe('audit fail-fast regressions', () => {
           } as any,
         ],
       }),
-    ).toThrow('ROUTE_TARGET_RUNTIME_UNKNOWN');
+    ).toThrow('CROSS_J_REMOTE_OUTPUT_FORBIDDEN');
 
     registerEntityRuntimeHint(env, `0x${'22'.repeat(32)}`, remoteRuntime);
     expect(() =>
