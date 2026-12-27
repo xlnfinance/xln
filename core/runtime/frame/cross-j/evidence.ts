@@ -88,20 +88,23 @@ export const summarizeAtomicCrossJAccountInput = (
     const crossPulls =
       proposal?.frame.accountTxs.flatMap(accountTx => {
         if (accountTx.type !== 'cross_pull_lock') return [];
+        const route = accountTx.data.route as { orderId?: unknown; routeHash?: unknown } | undefined;
         return [{
           leg: accountTx.data.leg,
-          orderId: accountTx.data.route.orderId,
-          routeHash: accountTx.data.route.routeHash,
+          orderId: typeof route?.orderId === 'string' ? route.orderId : '',
+          routeHash: typeof route?.routeHash === 'string' ? route.routeHash : '',
         }];
       }) ?? [];
     const crossCloses =
       proposal?.frame.accountTxs.flatMap(accountTx => {
         if (accountTx.type !== 'cross_pull_close') return [];
-        const binary = typeof accountTx.data.binary === 'string' ? accountTx.data.binary.toLowerCase() : '';
+        const binding = accountTx.data.crossJurisdiction as { leg?: unknown; orderId?: unknown; routeHash?: unknown } | undefined;
+        const binary = typeof accountTx.data.binary === 'string' ? accountTx.data.binary : '';
         return [{
-          leg: accountTx.data.crossJurisdiction.leg,
-          orderId: accountTx.data.crossJurisdiction.orderId,
-          pullId: accountTx.data.pullId,
+          leg: typeof binding?.leg === 'string' ? binding.leg : '',
+          orderId: typeof binding?.orderId === 'string' ? binding.orderId : '',
+          routeHash: typeof binding?.routeHash === 'string' ? binding.routeHash : '',
+          pullId: typeof accountTx.data.pullId === 'string' ? accountTx.data.pullId : '',
           binaryHash: binary ? keccak256(toUtf8Bytes(binary)).toLowerCase() : null,
           executionAmount: accountTx.data.executionAmount !== undefined ? accountTx.data.executionAmount.toString() : null,
         }];

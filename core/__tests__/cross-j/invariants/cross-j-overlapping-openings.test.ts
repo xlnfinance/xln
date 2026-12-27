@@ -1355,8 +1355,9 @@ test('formatRejectedCrossJAccountInputs flattens ACK/proposal heights and live h
     proposalHeight: null,
     crossPulls: [{ leg: 'source' as const, orderId: 'o1', routeHash: `0x${'a'.repeat(64)}` }],
     crossCloses: [{
-      leg: 'source' as const,
+      leg: 'source',
       orderId: 'o1',
+      routeHash: `0x${'d'.repeat(64)}`,
       pullId: 'p1',
       binaryHash: `0x${'c'.repeat(64)}`,
       executionAmount: '50',
@@ -1374,17 +1375,27 @@ test('summarizeAtomicCrossJAccountInput distinguishes cross_pull_close payloads 
   const { keccak256, toUtf8Bytes } = await import('ethers');
   const { safeStringify } = await import('../../../protocol/serialization');
   const { summarizeAtomicCrossJAccountInput } = await import('../../../runtime/frame/cross-j/evidence');
+  const { admitAtomicCrossJAccountInputs } = await import('../../../runtime/frame/cross-j/atomic-admission');
+  const { createEmptyEnv } = await import('../../../runtime');
   const entityId = `0x${'1'.repeat(64)}`;
   const counterpartyId = `0x${'2'.repeat(64)}`;
+  const routeHashA = `0x${'d'.repeat(64)}`;
+  const routeHashB = `0x${'e'.repeat(64)}`;
   const hashOf = (input: Parameters<typeof summarizeAtomicCrossJAccountInput>[0]): string =>
     keccak256(toUtf8Bytes(safeStringify(summarizeAtomicCrossJAccountInput(input, 0))));
-  const closeInput = (overrides: { pullId?: string; binary?: string; executionAmount?: bigint }) => ({
+  const closeInput = (overrides: {
+    pullId?: string;
+    binary?: string;
+    routeHash?: string;
+    executionAmount?: bigint;
+    crossJurisdiction?: Record<string, unknown>;
+  }) => ({
     entityId,
     signerId: '0xsigner',
     entityTxs: [{
       type: 'accountInput' as const,
       data: {
-        kind: 'frame' as const,
+        kind: 'ack_frame' as const,
         fromEntityId: counterpartyId,
         toEntityId: entityId,
         proposal: {
@@ -1394,12 +1405,12 @@ test('summarizeAtomicCrossJAccountInput distinguishes cross_pull_close payloads 
               type: 'cross_pull_close' as const,
               data: {
                 pullId: overrides.pullId ?? 'pull-1',
-                crossJurisdiction: {
+                crossJurisdiction: overrides.crossJurisdiction ?? {
                   orderId: 'order-1',
                   leg: 'source' as const,
-                  routeHash: `0x${'d'.repeat(64)}`,
+                  routeHash: overrides.routeHash ?? routeHashA,
                 },
-                binary: overrides.binary ?? '0x01',
+                binary: overrides.binary ?? '0xab',
                 ...(overrides.executionAmount !== undefined ? { executionAmount: overrides.executionAmount } : {}),
               },
             }],
@@ -1412,13 +1423,51 @@ test('summarizeAtomicCrossJAccountInput distinguishes cross_pull_close payloads 
   expect(summarizeAtomicCrossJAccountInput(baseClose, 0).accountInputs[0]?.crossCloses).toEqual([{
     leg: 'source',
     orderId: 'order-1',
+    routeHash: routeHashA,
     pullId: 'pull-1',
-    binaryHash: keccak256(toUtf8Bytes('0x01')).toLowerCase(),
+    binaryHash: keccak256(toUtf8Bytes('0xab')).toLowerCase(),
     executionAmount: null,
   }]);
+  expect(hashOf(baseClose)).not.toBe(hashOf(closeInput({ binary: '0xAB' })));
   expect(hashOf(baseClose)).not.toBe(hashOf(closeInput({ binary: '0x02' })));
+  expect(hashOf(baseClose)).not.toBe(hashOf(closeInput({ routeHash: routeHashB })));
   expect(hashOf(baseClose)).not.toBe(hashOf(closeInput({ pullId: 'pull-2' })));
   expect(hashOf(baseClose)).not.toBe(hashOf(closeInput({ executionAmount: 42n })));
+
+  // Malformed close/lock inputs must never throw TypeError in rejection formatting or halt the Runtime.
+  const malformedClose = closeInput({ crossJurisdiction: { leg: 'source' } });
+  const malformedLock = {
+    entityId,
+    signerId: '0xsigner',
+    entityTxs: [{
+      type: 'accountInput' as const,
+      data: {
+        kind: 'ack_frame' as const,
+        fromEntityId: counterpartyId,
+        toEntityId: entityId,
+        proposal: {
+          frame: {
+            height: 7,
+            accountTxs: [{
+              type: 'cross_pull_lock' as const,
+              data: { leg: 'source' as const, route: {} },
+            }],
+          },
+        },
+      },
+    }],
+  } as unknown as Parameters<typeof summarizeAtomicCrossJAccountInput>[0];
+  const diagEnv = createEmptyEnv('malformed-crossj-evidence');
+  diagEnv.warn = () => undefined;
+  diagEnv.error = () => undefined;
+  expect(() => admitAtomicCrossJAccountInputs(diagEnv, [malformedClose], false)).not.toThrow();
+  expect(() => admitAtomicCrossJAccountInputs(diagEnv, [malformedLock], false)).not.toThrow();
+  const formatted = formatRejectedCrossJAccountInputs(
+    diagEnv,
+    malformedClose,
+    summarizeAtomicCrossJAccountInput(malformedClose, 0).accountInputs,
+  );
+  expect(formatted[0]).toContain('closes=1[source:-:pull-1]');
 
   const ackInput = (frameHash: string) => ({
     entityId,

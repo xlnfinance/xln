@@ -14,6 +14,42 @@ import {
   requireExactBoundaryKeys,
 } from '../../protocol/boundary-validation';
 
+const isCrossJLeg = (value: unknown): value is 'source' | 'target' =>
+  value === 'source' || value === 'target';
+
+const assertCrossJurisdictionTxNestedFields = (
+  type: SimpleAccountTxType,
+  data: Record<string, unknown>,
+  code: string,
+): void => {
+  if (type === 'cross_pull_close') {
+    const binding = requireBoundaryRecord(data['crossJurisdiction'], `${code}_CROSSJURISDICTION`);
+    requireExactBoundaryKeys(binding, ['orderId', 'routeHash', 'leg'], [], `${code}_CROSSJURISDICTION_FIELDS`);
+    if (typeof binding['orderId'] !== 'string' || binding['orderId'].length === 0) {
+      throw new Error(`${code}_CROSSJURISDICTION_ORDERID`);
+    }
+    if (typeof binding['routeHash'] !== 'string') {
+      throw new Error(`${code}_CROSSJURISDICTION_ROUTEHASH`);
+    }
+    if (!isCrossJLeg(binding['leg'])) {
+      throw new Error(`${code}_CROSSJURISDICTION_LEG`);
+    }
+    return;
+  }
+  if (type === 'cross_pull_lock') {
+    if (!isCrossJLeg(data['leg'])) {
+      throw new Error(`${code}_LEG`);
+    }
+    const route = requireBoundaryRecord(data['route'], `${code}_ROUTE`);
+    if (typeof route['orderId'] !== 'string' || route['orderId'].length === 0) {
+      throw new Error(`${code}_ROUTE_ORDERID`);
+    }
+    if (route['routeHash'] !== undefined && typeof route['routeHash'] !== 'string') {
+      throw new Error(`${code}_ROUTE_ROUTEHASH`);
+    }
+  }
+};
+
 const ACCOUNT_TX_SIMPLE_SCHEMAS = {
   ...ACCOUNT_TX_PAYMENT_SCHEMAS,
   ...ACCOUNT_TX_LENDING_SCHEMAS,
@@ -61,6 +97,7 @@ function assertDecodedAccountTx(
   if (!isSimpleAccountTxType(type)) throw new Error(`${code}_TYPE_UNKNOWN:${type}`);
   const schema: AccountTxDataSchema = ACCOUNT_TX_SIMPLE_SCHEMAS[type];
   validateAccountTxDataFields(data, schema, `${code}_DATA`);
+  assertCrossJurisdictionTxNestedFields(type, data, `${code}_DATA`);
 }
 
 export const decodeAccountTx = (

@@ -203,8 +203,10 @@ const keepAtomicPairsAdjacent = (
   };
 };
 
-const shortHex = (value: string): string =>
-  value.length > 14 ? `${value.slice(0, 8)}..${value.slice(-4)}` : value;
+const shortHex = (value: unknown): string => {
+  if (typeof value !== 'string' || value.length === 0) return '-';
+  return value.length > 14 ? `${value.slice(0, 8)}..${value.slice(-4)}` : value;
+};
 
 type CrossJDiagEnvView = Readonly<{
   state: Readonly<{

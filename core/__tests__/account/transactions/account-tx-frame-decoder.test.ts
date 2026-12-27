@@ -65,6 +65,8 @@ describe('signed Account frame transaction decoder', () => {
     expect(decodeTx({ type: 'cross_pull_close', data }).type).toBe('cross_pull_close');
     expect(() => decodeTx({ type: 'cross_pull_close', data: { ...data, proof: {} } })).toThrow('ACCOUNT_TX_DATA');
     expect(() => decodeTx({ type: 'cross_pull_close', data: { pullId: 'pull-1', binary: '0x' } })).toThrow('ACCOUNT_TX_DATA');
+    expect(() => decodeTx({ type: 'cross_pull_close', data: { pullId: 'pull-1', crossJurisdiction: { leg: 'source', routeHash: hash }, binary: '0x' } })).toThrow('ACCOUNT_TX_DATA_CROSSJURISDICTION');
+    expect(() => decodeTx({ type: 'cross_pull_lock', data: { leg: 'source', route: {} } })).toThrow('ACCOUNT_TX_DATA_ROUTE_ORDERID');
   });
 
   test('accepts representative financial, lending, HTLC, and settlement variants', () => {
