@@ -322,7 +322,10 @@ export const FLOW_GROUPS: readonly FlowGroup[] = [
       'One director alone cannot act, so the phone of the second one joins the company with an invitation.',
       'One proposes and the other approves, and only then does the Entity of the company save the decision.',
       'The company opens a hub Account and pays from it with both signatures, without the chain.',
-    ], ['ui/tests/e2e-tutorial-company.spec.ts::two independent BrainVaults form a registered 2-of-2 board and sign together']),
+    ], [
+      'ui/tests/e2e-tutorial-company.spec.ts::two independent BrainVaults form a registered 2-of-2 board and sign together',
+      'ui/tests/e2e-two-of-two-wallet.spec.ts',
+    ]),
     flow('shares-trade', 'Trade company shares', [
       'You register a company and release its shares, and they land in the reserve of the company.',
       'The company opens an Account with a hub and adds its control share there, without a chain transaction.',
