@@ -7,7 +7,9 @@ import { keyBoundedValueChunk } from './bounded-key';
 import { decodeBuffer, decodeValidatedBuffer, encodeBuffer, readRawOrNull, writeBatch } from './codec';
 
 export const MAX_PHYSICAL_STORAGE_VALUE_BYTES = 10_000;
-export const MAX_BOUNDED_LOGICAL_VALUE_BYTES = 64 * 1024 * 1024;
+// Strictly above LIMITS.MAX_FRAME_SIZE_BYTES (100 MB) and aligned with the 256 MiB
+// transport/mempool ceiling so no legal committed frame can fail-stop the WAL writer.
+export const MAX_BOUNDED_LOGICAL_VALUE_BYTES = 256 * 1024 * 1024;
 export const BOUNDED_STORAGE_DELETE_BATCH_SIZE = 256;
 const BOUNDED_VALUE_CHUNK_PAYLOAD_BYTES = 9_000;
 

@@ -145,6 +145,8 @@ describe('bounded physical storage values', () => {
   });
 
   test('rejects manifests above the logical cap and missing chunk 0 before allocating large buffers', async () => {
+    const { LIMITS } = await import('../../../config/constants');
+    expect(MAX_BOUNDED_LOGICAL_VALUE_BYTES).toBeGreaterThanOrEqual(LIMITS.MAX_FRAME_SIZE_BYTES);
     const ownerKey = Buffer.from([0x03, 0, 0, 0, 9]);
     const digest = `0x${'ab'.repeat(32)}`;
     for (const byteLength of [MAX_BOUNDED_LOGICAL_VALUE_BYTES + 1, Number.MAX_SAFE_INTEGER]) {
@@ -167,7 +169,20 @@ describe('bounded physical storage values', () => {
         digest,
       }),
     };
-    await expect(readBoundedEncodedValue(makeMemoryDb([largeManifest]).db, ownerKey))
-      .rejects.toThrow('STORAGE_BOUNDED_CHUNK_MISSING');
+    const originalAlloc = Buffer.alloc;
+    let allocatedLarge = false;
+    Buffer.alloc = ((size: number, ...rest: unknown[]) => {
+      if (size === largeLength) allocatedLarge = true;
+      return Reflect.apply(originalAlloc, Buffer, [size, ...rest]);
+    }) as typeof Buffer.alloc;
+    try {
+      await expect(readBoundedEncodedValue(makeMemoryDb([largeManifest]).db, ownerKey))
+        .rejects.toThrow('STORAGE_BOUNDED_CHUNK_MISSING');
+    } finally {
+      Buffer.alloc = originalAlloc;
+    }
+    expect(allocatedLarge).toBe(false);
+    expect(() => prepareBoundedStorageValueRows(ownerKey, { byteLength: MAX_BOUNDED_LOGICAL_VALUE_BYTES + 1 } as Buffer))
+      .toThrow(`STORAGE_BOUNDED_VALUE_TOO_LARGE:${MAX_BOUNDED_LOGICAL_VALUE_BYTES + 1}:${MAX_BOUNDED_LOGICAL_VALUE_BYTES}`);
   });
 });
