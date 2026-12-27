@@ -11,6 +11,7 @@ import { createXlnJsonRpcProvider } from '../../../jurisdiction/adapter/kernel/f
 import type { BatchCapableRpcProvider, RpcBatchRequest, RpcBatchResponse } from '../../../jurisdiction/adapter/rpc-utils';
 import type { JAdapterAddresses, JAdapterConfig } from '../../../jurisdiction/adapter/types';
 import { RpcAnswerError, RpcTransportUnavailableError } from '../../../protocol/errors/j-adapter-failure';
+import { safeStringify } from '../../../protocol/serialization';
 import { seedBrowserJurisdictionsCache } from '../../../jurisdiction/adapter/kernel/jurisdiction-loader';
 
 const ADDR_ACCOUNT = '0x0000000000000000000000000000000000000001';
@@ -198,7 +199,7 @@ describe('FastBoot W2 batched RPC and cache seeding', () => {
         globalThis.window = {};
         let fetches = 0;
         globalThis.fetch = async () => { fetches += 1; throw new Error('SHOULD_NOT_FETCH'); };
-        const { seedBrowserJurisdictionsCache, loadJurisdictionsAsync } = await import(${JSON.stringify(loaderPath)});
+        const { seedBrowserJurisdictionsCache, loadJurisdictionsAsync } = await import(${safeStringify(loaderPath)});
         try { seedBrowserJurisdictionsCache({ bad: true }); process.exit(2); } catch {}
         const t0 = Date.now();
         // Future timestamp before seeding must leave cache empty; expired must also be ignored.
