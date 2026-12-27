@@ -1303,10 +1303,11 @@ start_xln_watchtower() {
 
 # Two testnet releases stay on the host, as on mainnet: the one that serves and the healthy one before it. Of each,
 # that is the folder in ~/xln-releases and the state its reset closed, `.switch-<commit>` beside the stores. The files
-# `healthy` and `previous` name them. Only a release that these files named and that is now older than both is removed.
-# Every other folder stays, is reported and waits for a person: a refused release holds the evidence of its refusal.
+# `healthy` and `previous` name them. Only a release that these files named and that is now older than both is removed
+# immediately. Any other folder stays during the stale grace window (default 24h) as refusal evidence and is reported
+# with `DEPLOY_TESTNET_FOLDER_LEFT`; once older than the window it is pruned automatically.
 keep_two_testnet_releases() {
-  local releases="$HOME/xln-releases" healthy previous folder
+  local releases="$HOME/xln-releases" healthy previous folder stale_hours="${XLN_TESTNET_STALE_RELEASE_HOURS:-24}"
   mkdir -p "$releases"
   healthy="$(cat "$releases/healthy" 2>/dev/null)" || true
   previous="$(cat "$releases/previous" 2>/dev/null)" || true
@@ -1322,10 +1323,18 @@ keep_two_testnet_releases() {
     printf '%s\n' "$healthy" > "$releases/previous"
   fi
   printf '%s\n' "$EXPECTED_DEPLOY_SHA" > "$releases/healthy"
+  if ! [[ "$stale_hours" =~ ^[0-9]+$ ]]; then
+    stale_hours=24
+  fi
   for folder in "$releases"/*/; do
     folder="${folder%/}"
     if [ -d "$folder" ] && ! grep -qsxF "${folder##*/}" "$releases/healthy" "$releases/previous"; then
-      echo "DEPLOY_TESTNET_FOLDER_LEFT:$folder" >&2
+      if [ -n "$(find "$folder" -maxdepth 0 -mmin "+$((stale_hours * 60))" 2>/dev/null)" ]; then
+        rm -rf -- "$folder" "$(dirname "$XLN_RDB_ROOT")/.switch-${folder##*/}" || true
+        echo "DEPLOY_TESTNET_STALE_FOLDER_PRUNED:$folder" >&2
+      else
+        echo "DEPLOY_TESTNET_FOLDER_LEFT:$folder" >&2
+      fi
     fi
   done
 }
