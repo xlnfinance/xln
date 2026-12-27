@@ -211,6 +211,7 @@ export const outboundDebit = (
     case 'swap_resolve':
       return { tokenId: tx.data.wantTokenId, amount: tx.data.wantAmount };
     case 'settle_transition':
+    case 'rebalance_refund':
       return 'all';
     default:
       return undefined;

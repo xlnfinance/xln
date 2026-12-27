@@ -438,6 +438,7 @@ export function Gate() {
   /** Ask before any long work, so an unanswered question never waits behind a derivation. */
   const askSetup = async (wallet: EmptyWallet, suggestedName: string, signal: AbortSignal, restarted = false): Promise<void> => {
     const { stack: current, error: reason } = await resolveCurrentStack(signal);
+    signal.throwIfAborted();
     if (!current) throw new Error(reason ?? NO_STACK);
     // An unchosen default while network discovery was still pending must never create a 1-shard key on a real-money network.
     if (
@@ -449,7 +450,8 @@ export function Gate() {
     ) {
       setStack(current);
       setBusyStep(null);
-      setError(`This network uses real money. Security level set to ${DEFAULT_BRAINVAULT_SHARDS.toLocaleString()} shards — review and press Open again.`);
+      const buttonLabel = wallet.kind === 'node' ? 'Create wallet' : 'Open';
+      setError(`This network uses real money. Security level set to ${DEFAULT_BRAINVAULT_SHARDS.toLocaleString()} shards — review and press ${buttonLabel} again.`);
       return;
     }
     const collateral = await suggestedCollateral(current);

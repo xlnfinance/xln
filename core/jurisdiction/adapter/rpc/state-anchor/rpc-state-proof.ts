@@ -237,6 +237,13 @@ const provesOtherStateRoot = (stateRoot: string, response: GetProofResponse): bo
     && ethers.keccak256(root).toLowerCase() !== stateRoot.toLowerCase();
 };
 
+const requireGetProofResponse = (value: unknown): GetProofResponse => {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new UnfitRpcAnswerError('STATE_PROOF_RESPONSE_INVALID');
+  }
+  return value as GetProofResponse;
+};
+
 /**
  * Fetches eth_getProof at blockNumber and binds it to stateRoot.
  *
@@ -257,11 +264,11 @@ export const readVerifiedGetProof = async (
 ): Promise<VerifiedStateProof> => {
   const uniqueSlots = [...new Set(slots)];
   const params = [address, uniqueSlots.map(slot => ethers.toBeHex(slot, 32)), ethers.toQuantity(blockNumber)];
-  let response = (await send('eth_getProof', params)) as GetProofResponse;
+  let response = requireGetProofResponse(await send('eth_getProof', params));
   for (const delayMs of GET_PROOF_RETRY_DELAYS_MS) {
     if (!provesOtherStateRoot(stateRoot, response)) break;
     await new Promise(resolve => setTimeout(resolve, delayMs));
-    response = (await send('eth_getProof', params)) as GetProofResponse;
+    response = requireGetProofResponse(await send('eth_getProof', params));
   }
   if (provesOtherStateRoot(stateRoot, response)) throw new UnfitRpcAnswerError('STATE_PROOF_NODE_HASH_MISMATCH');
   return verifyGetProofResponse(stateRoot, address, uniqueSlots, response);

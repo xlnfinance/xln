@@ -133,6 +133,7 @@ test('extractCrossJurisdictionRouteFromTx and runtimeOutputRouteSigner ignore st
       amount: 100n,
       maxSenderDebit: 100n,
       route: [target],
+      deliveryMode: 'instant',
     },
   };
   expect(extractCrossJurisdictionRouteFromTx(htlcTx)).toBeNull();
