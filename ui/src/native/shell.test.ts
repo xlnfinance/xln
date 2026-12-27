@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { parseRemoteRuntimeLink } from '@xln/frontend/lib/utils/runtime/remoteRuntimeLink';
 import { parseXlnInvoice } from '@xln/frontend/lib/utils/xlnInvoice';
+import { parseXlnLoginLink } from '../../../custody/login/xln-login-message';
 import { invoiceLink } from '../screens/invoice-checkout';
 import {
   initializeNativeShell,
@@ -187,12 +188,26 @@ describe('normalizeReactNativeDeepLink', () => {
       isEntranceReload: true,
     });
 
+    const loginId = 'ab'.repeat(32);
+    const upperLogin = normalizeReactNativeDeepLink(`xln://xln-login#XLN-LOGIN?bridge=https%3A%2F%2Fbridge.xln.finance&id=${loginId}`);
+    expect(upperLogin).toEqual({
+      pathname: '/',
+      search: '',
+      hash: `#xln-login?bridge=https%3A%2F%2Fbridge.xln.finance&id=${loginId}`,
+      requiresUnlocked: false,
+    });
+    expect(parseXlnLoginLink(upperLogin?.hash ?? '', 'https://xln.finance')).toEqual({
+      bridge: 'https://bridge.xln.finance',
+      id: loginId,
+    });
+
     // End-to-end handle & percent-encoded target round-trip across web and iOS xln://localhost origins.
     for (const [raw, expectedHandle] of [
       ['xln://pay/alice', 'alice'],
       ['xln://pay/%40alice', 'alice'],
       ['xln://pay/%40alice?amount=5', 'alice'],
       ['xln://invoice?target=alice', 'alice'],
+      ['xln://app#pay/alice', 'alice'],
     ] as const) {
       const target = normalizeReactNativeDeepLink(raw);
       expect(target).not.toBeNull();
@@ -232,7 +247,7 @@ describe('normalizeReactNativeDeepLink', () => {
     expect(normalizeReactNativeDeepLink('xln://app#pay/alice')).toEqual({
       pathname: '/',
       search: '',
-      hash: '#pay/alice',
+      hash: '#pay/%40alice',
       requiresUnlocked: false,
       isEntranceReload: false,
     });
@@ -258,9 +273,14 @@ describe('normalizeReactNativeDeepLink', () => {
     expect(normalizeReactNativeDeepLink('xln://app/unknown-route')).toBeNull();
     expect(normalizeReactNativeDeepLink('xln://unknown-host')).toBeNull();
     expect(normalizeReactNativeDeepLink('xln://login')).toBeNull();
-    // Ambiguous dual-recipient payment links must fail closed.
+    // Ambiguous dual-recipient and smuggled payment parameter links must fail closed.
+    const entity = `0x${'11'.repeat(32)}`;
     expect(normalizeReactNativeDeepLink('xln://pay/alice?target=bob&amount=5')).toBeNull();
     expect(normalizeReactNativeDeepLink('xln://pay?target=alice&target=bob')).toBeNull();
+    expect(normalizeReactNativeDeepLink(`xln://pay/${entity}%3Famount%3D999999%26u%3Dattacker?amount=5&u=merchant`)).toBeNull();
+    expect(normalizeReactNativeDeepLink('xln://pay/alice%3Famount%3D999999%26u%3Dattacker?amount=5&u=merchant')).toBeNull();
+    expect(normalizeReactNativeDeepLink('xln://invoice?target=alice%3Famount%3D999999&amount=5')).toBeNull();
+    expect(normalizeReactNativeDeepLink(`xln://app#pay/alice&xlnPair=${'a'.repeat(43)}&k=?amount=5`)).toBeNull();
     // Capability and pairing params are forbidden in search or on gated routes.
     expect(normalizeReactNativeDeepLink('xln://app?runtime=remote&ws=wss://n/ws&token=xlnra1.x')).toBeNull();
     expect(normalizeReactNativeDeepLink('xln://ui/settings?token=xlnra1.x')).toBeNull();
@@ -521,7 +541,7 @@ describe('initializeNativeShell', () => {
     expect(received).toEqual([{ pathname: '/receive', search: '', hash: '', requiresUnlocked: true }]);
   });
 
-  test('deduplicates launch URL when appUrlOpen already delivered the same URL', async () => {
+  test('deduplicates launch URL symmetrically across appUrlOpen <-> getLaunchUrl during startup', async () => {
     let appOpenHandler: ((payload: unknown) => void) | null = null;
     const sharedUrl = 'xln://receive';
     const cap: CapacitorBridge = {
@@ -548,5 +568,43 @@ describe('initializeNativeShell', () => {
     subscribeNativeDeepLinks(target => received.push(target));
     expect(await initializeNativeShell()).toBe('ios');
     expect(received).toEqual([{ pathname: '/receive', search: '', hash: '', requiresUnlocked: true }]);
+
+    // After startup completes, a subsequent explicit user deep link to the same URL still delivers.
+    appOpenHandler?.({ url: sharedUrl });
+    expect(received).toHaveLength(2);
+  });
+
+  test('deduplicates getLaunchUrl followed by appUrlOpen during startup', async () => {
+    let appOpenHandler: ((payload: unknown) => void) | null = null;
+    const sharedUrl = 'xln://lend';
+    const cap: CapacitorBridge = {
+      isNativePlatform: () => true,
+      getPlatform: () => 'ios',
+      PluginHeaders: [{ name: 'App' }, { name: 'PushNotifications' }],
+      Plugins: {
+        App: {
+          addListener(eventName, listener) {
+            if (eventName === 'appUrlOpen') appOpenHandler = listener;
+            return { remove: () => undefined };
+          },
+          async getLaunchUrl() {
+            return { url: sharedUrl };
+          },
+        },
+        PushNotifications: {
+          addListener() {
+            appOpenHandler?.({ url: sharedUrl });
+            return { remove: () => undefined };
+          },
+        },
+      },
+    };
+    const env = installFakeBrowser({ Capacitor: cap });
+    cleanup = env.restore;
+
+    const received: ReactNativeDeepLink[] = [];
+    subscribeNativeDeepLinks(target => received.push(target));
+    expect(await initializeNativeShell()).toBe('ios');
+    expect(received).toEqual([{ pathname: '/lend', search: '', hash: '', requiresUnlocked: true }]);
   });
 });

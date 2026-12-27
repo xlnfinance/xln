@@ -77,8 +77,6 @@ function useNativeDeepLink(connected: boolean): void {
   hasOpenSessionRef.current = hasOpenSession;
   useEffect(() => subscribeNativeDeepLinks(target => {
     if (!target.requiresUnlocked) {
-      // Drop any earlier gated route so a stale unlock target never overwrites a newer link.
-      setPendingRoute(null);
       if (
         target.isEntranceReload
         && (connectedRef.current || hasOpenSessionRef.current)
@@ -86,6 +84,8 @@ function useNativeDeepLink(connected: boolean): void {
       ) {
         return;
       }
+      // Drop any earlier gated route so a stale unlock target never overwrites an accepted link.
+      setPendingRoute(null);
       navigate({ pathname: target.pathname, search: target.search, hash: target.hash }, { replace: true });
       if (target.hash && !/^#(pay\/|xln-login\?)/i.test(target.hash)) {
         window.dispatchEvent(new Event('hashchange'));

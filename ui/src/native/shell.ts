@@ -187,36 +187,36 @@ const isValidRuntimeImportParams = (params: URLSearchParams): boolean => {
     && params.get('runtime-import-src') === '/api/runtime-import?access=admin';
 };
 
-const hasCleanLoginHash = (hash: string): boolean => {
-  if (!/^#xln-login\?/i.test(hash)) return false;
+const UNSAFE_PAYMENT_TARGET_RE = /[?&#/\\\s]/;
+
+const canonicalizePaymentTarget = (target: string, hasParams: boolean): string =>
+  !hasParams && !/^0x/i.test(target) && !target.startsWith('@') ? `@${target}` : target;
+
+const canonicalizeLoginHash = (hash: string): string | null => {
+  if (!/^#xln-login\?/i.test(hash)) return null;
   const query = hash.slice('#xln-login?'.length);
-  return !hasForbiddenBootstrapSearch(new URLSearchParams(query));
+  if (hasForbiddenBootstrapSearch(new URLSearchParams(query))) return null;
+  return `#xln-login?${query}`;
 };
 
-const hasCleanPayHash = (hash: string): boolean => {
-  if (!/^#pay\//i.test(hash)) return false;
-  const rawPayload = hash.slice('#pay/'.length);
-  let decoded = rawPayload;
+const canonicalizePayHash = (hash: string): string | null => {
+  if (!/^#pay\//i.test(hash)) return null;
+  let decoded = '';
   try {
-    decoded = decodeURIComponent(rawPayload);
+    decoded = decodeURIComponent(hash.slice('#pay/'.length)).trim();
   } catch {
-    return false;
+    return null;
   }
+  if (!decoded) return null;
   const qIndex = decoded.indexOf('?');
-  if (qIndex < 0) {
-    const ampIndex = decoded.indexOf('&');
-    if (ampIndex < 0) return true;
-    return !hasForbiddenBootstrapSearch(new URLSearchParams(decoded.slice(ampIndex + 1)));
-  }
-  return !hasForbiddenBootstrapSearch(new URLSearchParams(decoded.slice(qIndex + 1)));
-};
-
-const isEntranceHash = (hash: string): boolean => {
-  if (!hash || hash === '#') return false;
-  if (hasCleanPayHash(hash) || hasCleanLoginHash(hash)) return true;
-  const params = new URLSearchParams(hash.slice(1));
-  if (isValidPairingParams(params) || isValidRuntimeImportParams(params)) return true;
-  return params.get('runtime') === 'remote' && isValidRemoteRuntimeParams(params);
+  const targetPart = (qIndex < 0 ? decoded : decoded.slice(0, qIndex)).trim();
+  const queryPart = qIndex < 0 ? '' : decoded.slice(qIndex + 1);
+  if (!targetPart || UNSAFE_PAYMENT_TARGET_RE.test(targetPart)) return null;
+  if (queryPart.includes('?') || queryPart.includes('#')) return null;
+  if (queryPart && hasForbiddenBootstrapSearch(new URLSearchParams(queryPart))) return null;
+  const canonicalTarget = canonicalizePaymentTarget(targetPart, queryPart.length > 0);
+  const invoice = queryPart.length > 0 ? `${canonicalTarget}?${queryPart}` : canonicalTarget;
+  return `#pay/${encodeURIComponent(invoice)}`;
 };
 
 const isReloadEntranceHash = (hash: string): boolean => {
@@ -258,10 +258,9 @@ const normalizePaymentLink = (parsed: URL): ReactNativeDeepLink | null => {
   if (!target) {
     return { pathname: '/pay', search: parsed.search, hash: '', requiresUnlocked: true };
   }
+  if (UNSAFE_PAYMENT_TARGET_RE.test(target)) return null;
   params.delete('target');
-  const canonicalTarget = params.size === 0 && !/^0x/i.test(target) && !target.startsWith('@')
-    ? `@${target}`
-    : target;
+  const canonicalTarget = canonicalizePaymentTarget(target, params.size > 0);
   const invoice = params.size > 0 ? `${canonicalTarget}?${params.toString()}` : canonicalTarget;
   return { pathname: '/', search: '', hash: `#pay/${encodeURIComponent(invoice)}`, requiresUnlocked: false };
 };
@@ -288,14 +287,25 @@ const normalizeAppOrUiLink = (parsed: URL): ReactNativeDeepLink | null => {
   if (hasForbiddenBootstrapSearch(parsed.searchParams)) return null;
   const subpath = normalizeAppSubpath(parsed.pathname);
   if (!subpath) {
-    if (isEntranceHash(parsed.hash)) {
-      return {
-        pathname: '/',
-        search: '',
-        hash: parsed.hash,
-        requiresUnlocked: false,
-        isEntranceReload: isReloadEntranceHash(parsed.hash),
-      };
+    const payHash = canonicalizePayHash(parsed.hash);
+    if (payHash) {
+      return { pathname: '/', search: '', hash: payHash, requiresUnlocked: false, isEntranceReload: false };
+    }
+    const loginHash = canonicalizeLoginHash(parsed.hash);
+    if (loginHash) {
+      return { pathname: '/', search: '', hash: loginHash, requiresUnlocked: false, isEntranceReload: false };
+    }
+    if (parsed.hash && parsed.hash !== '#') {
+      const params = new URLSearchParams(parsed.hash.slice(1));
+      if (isValidPairingParams(params) || isValidRuntimeImportParams(params) || (params.get('runtime') === 'remote' && isValidRemoteRuntimeParams(params))) {
+        return {
+          pathname: '/',
+          search: '',
+          hash: parsed.hash,
+          requiresUnlocked: false,
+          isEntranceReload: isReloadEntranceHash(parsed.hash),
+        };
+      }
     }
     if (hasForbiddenBootstrapHash(parsed.hash)) return null;
     return { pathname: '/', search: parsed.search, hash: parsed.hash, requiresUnlocked: true };
@@ -330,7 +340,8 @@ export const normalizeReactNativeDeepLink = (url: string): ReactNativeDeepLink |
       if (hasForbiddenBootstrapSearch(parsed.searchParams)) return null;
       return { pathname: '/', search: '', hash: `#xln-login${parsed.search}`, requiresUnlocked: false };
     }
-    if (hasCleanLoginHash(parsed.hash)) return { pathname: '/', search: '', hash: parsed.hash, requiresUnlocked: false };
+    const loginHash = canonicalizeLoginHash(parsed.hash);
+    if (loginHash) return { pathname: '/', search: '', hash: loginHash, requiresUnlocked: false };
     return null;
   }
 
@@ -498,26 +509,30 @@ const registerPushIfOptedIn = async (cap: CapacitorBridge): Promise<void> => {
 };
 
 const installCapacitorListeners = async (cap: CapacitorBridge, platform: 'ios' | 'android'): Promise<void> => {
-  // Claim the launch-URL slot before registering appUrlOpen so a cold-start URL
-  // delivered via appUrlOpen cannot reload the page before the sentinel is recorded.
+  // Claim the launch-URL slot before registering appUrlOpen and deduplicate
+  // symmetrically so cold-start delivery order cannot double-deliver or loop.
   const launchSlot = claimLaunchUrlSlot();
-  let deliveredAppUrl: string | null = null;
+  const deliveredLaunchUrls = new Set<string>();
+  let startupLaunchPhase = true;
+  const deliverColdStartSafe = (url: string, source: 'capacitor-app' | 'capacitor-launch'): void => {
+    if (startupLaunchPhase) {
+      if (deliveredLaunchUrls.has(url)) return;
+      if (launchSlot === 'unavailable' && normalizeReactNativeDeepLink(url)?.isEntranceReload) return;
+      deliveredLaunchUrls.add(url);
+    }
+    deliverNativeDeepLink(url, { dispatchNormalizedEvent: true, source });
+  };
   await listenPlugin(cap, 'App', 'appUrlOpen', payload => {
     if (isRecord(payload) && typeof payload['url'] === 'string') {
-      deliveredAppUrl = payload['url'];
-      deliverNativeDeepLink(payload['url'], { dispatchNormalizedEvent: true, source: 'capacitor-app' });
+      deliverColdStartSafe(payload['url'], 'capacitor-app');
     }
   });
   // Native bridge retains launchUrl across WebView reloads; consume it once per session
   // (storing only a boolean flag, never the URL or capability) to avoid reload loops.
   if (launchSlot !== 'already-consumed') {
     const launch = await callOptionalPlugin(cap, 'App', 'getLaunchUrl');
-    if (isRecord(launch) && typeof launch['url'] === 'string' && launch['url'] !== deliveredAppUrl) {
-      if (launchSlot === 'unavailable' && normalizeReactNativeDeepLink(launch['url'])?.isEntranceReload) {
-        // Without durable session storage, refuse reload launch URLs to prevent infinite reload loops.
-      } else {
-        deliverNativeDeepLink(launch['url'], { dispatchNormalizedEvent: true, source: 'capacitor-launch' });
-      }
+    if (isRecord(launch) && typeof launch['url'] === 'string') {
+      deliverColdStartSafe(launch['url'], 'capacitor-launch');
     }
   }
   await listenPlugin(cap, 'PushNotifications', 'registration', payload => {
@@ -540,6 +555,7 @@ const installCapacitorListeners = async (cap: CapacitorBridge, platform: 'ios' |
   await listenPlugin(cap, 'LocalNotifications', 'localNotificationActionPerformed', action => {
     dispatchNativeEvent('xln-native-payment-wake', { source: 'local-action', action });
   });
+  startupLaunchPhase = false;
 };
 
 const installCapacitorShell = async (cap: CapacitorBridge): Promise<'ios' | 'android'> => {
