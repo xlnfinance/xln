@@ -85,7 +85,7 @@ For terminal secrecy, read `../src/cli/policy.ts` before the larger
 `../src/cli/index.ts`. Verify pseudo-TTY tests in `../tests/core.test.ts` for
 hidden input, confirmation, alternate-screen cleanup, signals, `TERM=dumb`,
 non-TTY rejection, `NO_COLOR`, and error sanitization. The CLI directory is
-2,299 physical lines; it owns interaction, not derivation semantics.
+2,298 physical lines; it owns interaction, not derivation semantics.
 
 For supply chain, read:
 

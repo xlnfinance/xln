@@ -351,6 +351,7 @@ export function Gate() {
   /** Going back is an answer too: it ends the whole action. */
   const askAboutCopies = (copies: RuntimeRecoveryCandidate[], doubt: string | null, signal: AbortSignal, beforeReset = false): Promise<CopyAnswer> =>
     new Promise((resolve, reject) => {
+      if (signal.aborted) return reject(signal.reason);
       signal.addEventListener('abort', () => {
         setQuestion(null);
         reject(signal.reason);
@@ -568,7 +569,9 @@ export function Gate() {
         );
       } catch (deriveError) {
         if (signal.aborted) throw deriveError;
-        if (!(await towerCheck)) {
+        const towerOk = await towerCheck;
+        signal.throwIfAborted();
+        if (!towerOk) {
           setBusyStep(null);
           setProgress(null);
           return;
@@ -578,7 +581,9 @@ export function Gate() {
       signal.throwIfAborted();
       setProgress(null);
       mark('towerHealthWait');
-      if (!(await towerCheck)) {
+      const towerOk = await towerCheck;
+      signal.throwIfAborted();
+      if (!towerOk) {
         setBusyStep(null);
         setProgress(null);
         return;

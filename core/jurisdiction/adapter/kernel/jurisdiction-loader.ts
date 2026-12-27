@@ -509,6 +509,12 @@ export const loadJurisdictionsAsync = async (): Promise<JurisdictionsData> => {
   return request;
 };
 
+const hasFreshBrowserJurisdictionsCache = (): boolean => {
+  if (!isBrowser || !browserJurisdictionsCache) return false;
+  const age = Date.now() - browserJurisdictionsCache.at;
+  return age >= 0 && age < BROWSER_JURISDICTIONS_CACHE_MS;
+};
+
 /** Resolve only the configured chain/contract identity, never a display name or RPC alias. */
 export const resolveJurisdictionTransport = async (
   chainId: number,
@@ -518,8 +524,9 @@ export const resolveJurisdictionTransport = async (
   const findMatches = (data: JurisdictionsData) =>
     Object.values(data.jurisdictions).filter(jurisdiction =>
       jurisdiction.chainId === chainId && jurisdiction.contracts.depository.toLowerCase() === normalizedDepository);
+  const wasCached = hasFreshBrowserJurisdictionsCache();
   let matches = findMatches(await loadJurisdictionsAsync());
-  if (isBrowser && matches.length === 0 && browserJurisdictionsCache !== null) {
+  if (wasCached && matches.length === 0) {
     clearJurisdictionsCache();
     matches = findMatches(await loadJurisdictionsAsync());
   }
@@ -542,8 +549,9 @@ export const resolveJurisdictionUsdReferenceTokens = async (
   const findMatches = (data: JurisdictionsData) =>
     Object.values(data.jurisdictions).filter(jurisdiction =>
       jurisdiction.chainId === chainId && jurisdiction.contracts.depository.toLowerCase() === normalizedDepository);
+  const wasCached = hasFreshBrowserJurisdictionsCache();
   let matches = findMatches(await loadJurisdictionsAsync());
-  if (isBrowser && matches.length === 0 && browserJurisdictionsCache !== null) {
+  if (wasCached && matches.length === 0) {
     clearJurisdictionsCache();
     matches = findMatches(await loadJurisdictionsAsync());
   }

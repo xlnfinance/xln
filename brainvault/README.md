@@ -74,7 +74,7 @@ number includes tests, blank-line discounts, or generated code.
 | --- | --- | ---: | --- |
 | Same 32-byte root | `src/core/primitives/spec.ts`, `kdf.ts`, `src/core/canonical.ts` | 331 | TypeScript, UTF-8/NFKD, Argon2id, BLAKE3 |
 | Same wallet, PQ seeds and addresses | add `encoding.ts`, `presets.ts`, `src/core/index.ts` | 801 total | BIP-39 (24w), BIP-32, BLAKE3 derive_key PQ |
-| Terminal never reveals by accident | `src/cli/` | 2,299 | Bun, TTY/readline, Unix signals |
+| Terminal never reveals by accident | `src/cli/` | 2,298 | Bun, TTY/readline, Unix signals |
 | Scheduling cannot change the root | `src/native/` except `source/` and `prebuilds/` | 1,300 | workers, subprocesses, fail-closed validation |
 | npm and binary integrity | `src/packaging/` | 138 | tar, SHA-256, Mach-O reproducibility |
 | M3 Ultra Metal work | `src/native/source/metal/` host + kernel | 1,358 | Objective-C, Metal, GPU memory model |
