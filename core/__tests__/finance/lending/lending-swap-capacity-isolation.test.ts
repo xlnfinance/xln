@@ -1233,8 +1233,9 @@ describe('Lending + Swapbooks capacity isolation', () => {
     expect(queuedTokenDebit(dup.account, [smallerTx, dup.repayTx], 1, true)).toBe(1_000n);
     expect(queuedTokenDebit(dup.account, [dup.repayTx, smallerTx], 1, true)).toBe(1_000n);
 
-    // Mirrored right-side debtor (HUB < USER so USER is RIGHT / iAmLeft=false, creditorIsLeft=true).
-    const mirrored = makeAccount(HUB, USER);
+    // Mirrored right-side debtor (LOW_HUB < USER so USER is RIGHT / iAmLeft=false, creditorIsLeft=true).
+    const LOW_HUB = entity('05');
+    const mirrored = makeAccount(LOW_HUB, USER);
     putTestAccountDelta(mirrored, {
       tokenId: 1, collateral: 3_100n, ondelta: 2_000n, offdelta: 0n,
       leftCreditLimit: 0n, rightCreditLimit: 0n, leftAllowance: 0n, rightAllowance: 0n, leftHold: 0n, rightHold: 0n,
@@ -1244,7 +1245,7 @@ describe('Lending + Swapbooks capacity isolation', () => {
       {
         type: 'lending_borrow_request',
         data: {
-          requestId: 'borrow-8888888888888888', hubEntityId: HUB, borrowerEntityId: USER,
+          requestId: 'borrow-8888888888888888', hubEntityId: LOW_HUB, borrowerEntityId: USER,
           tokenId: 1, amount: 1_000n, termId: '1d', maxInterestBps: 500,
           maxLateMs: 0, expiresAt: 10_000,
         },
@@ -1259,7 +1260,7 @@ describe('Lending + Swapbooks capacity isolation', () => {
         type: 'lending_disburse',
         data: {
           loanId: 'loan-8888888888888888', requestId: 'borrow-8888888888888888',
-          hubEntityId: HUB, borrowerEntityId: USER,
+          hubEntityId: LOW_HUB, borrowerEntityId: USER,
           tokenId: 1, amount: 1_000n, termId: '1d', interestBps: 0, maxInterestBps: 500,
           lateMs: 0, maxLateMs: 0, expiresAt: 10_000,
         },
@@ -1268,13 +1269,13 @@ describe('Lending + Swapbooks capacity isolation', () => {
       1_100,
     );
     expect(mDisb.ok).toBe(true);
-    mirrored.proofHeader = { ...mirrored.proofHeader, fromEntity: USER, toEntity: HUB };
+    mirrored.proofHeader = { ...mirrored.proofHeader, fromEntity: USER, toEntity: LOW_HUB };
     const mClaim = mirrored.state.subcontracts.get('loan-8888888888888888')!;
     if (!('kind' in mClaim)) throw new Error('expected lending covenant');
     const mRepayOver: AccountTx = {
       type: 'lending_repay',
       data: {
-        loanId: 'loan-8888888888888888', hubEntityId: HUB, borrowerEntityId: USER,
+        loanId: 'loan-8888888888888888', hubEntityId: LOW_HUB, borrowerEntityId: USER,
         tokenId: 1, amount: 1_001n, claimHash: lendingCovenantHash(mClaim),
       },
     };
