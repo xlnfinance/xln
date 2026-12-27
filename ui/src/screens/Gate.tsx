@@ -4,7 +4,7 @@ import {
   parseRemoteRuntimeImportLink,
   stripRemoteRuntimeLink,
 } from '../../../frontend/src/lib/utils/runtime/remoteRuntimeLink';
-import { unprotectVaultSecrets } from '../../../frontend/src/lib/security/vaultProtection';
+import { deleteVaultDeviceKey, protectVaultSecrets, unprotectVaultSecrets } from '../../../frontend/src/lib/security/vaultProtection';
 import { isInactiveTabStandby } from '../../../frontend/src/lib/utils/control/activeTabLock';
 import { isDemoNetwork, newRecoveryPhrase } from '../../../frontend/src/lib/config/demo-accounts';
 import { isRecord } from '@xln/core/support/boundary-guards';
@@ -607,9 +607,12 @@ export function Gate() {
         signal,
         onStep: (step: string) => setBusyStep(step),
       };
-      // Encrypt local Argon2id cache in parallel with network/recovery checks and runtime boot.
+      // Encrypt local Argon2id cache and keep a non-extractable device key in parallel
+      // so reloads and desktop restarts keep receiving payments without logging the user out.
       const encryptedVaultPromise = encryptPasswordVault(vaultId, result.mnemonic, passphrase);
       encryptedVaultPromise.catch(() => undefined);
+      const deviceProtectionPromise = protectVaultSecrets(vaultId, { seed: result.mnemonic }, null);
+      deviceProtectionPromise.catch(() => undefined);
       mark('networkAndRecovery');
       const parallelController = new AbortController();
       const abortParallelFromSignal = (): void => parallelController.abort(signal.reason);
@@ -631,16 +634,26 @@ export function Gate() {
         if (!parallelController.signal.aborted) parallelController.abort();
       }
       signal.throwIfAborted();
+      const deviceProtection = await deviceProtectionPromise;
       mark('bootHostedVault');
-      await bootHostedVault(result.mnemonic, {
-        ...vaultOptions,
-        ...network,
-        ...(recovery ? { recovery } : {}),
-        afterOpen: async isSessionOwned => {
-          const encrypted = await encryptedVaultPromise;
-          commitEncryptedPasswordVault(vaultId, encrypted, isSessionOwned);
-        },
-      });
+      try {
+        await bootHostedVault(result.mnemonic, {
+          ...vaultOptions,
+          deviceProtection,
+          ...network,
+          ...(recovery ? { recovery } : {}),
+          afterOpen: async isSessionOwned => {
+            const encrypted = await encryptedVaultPromise;
+            commitEncryptedPasswordVault(vaultId, encrypted, isSessionOwned);
+          },
+        });
+      } catch (bootError) {
+        const existingDevice = vaults.find(vault => vault.id === vaultId)?.deviceProtection;
+        if (!existingDevice) {
+          await deleteVaultDeviceKey(vaultId, deviceProtection).catch(() => undefined);
+        }
+        throw bootError;
+      }
       if (capturedPqRoot) {
         useApp.getState().setSessionPqRoot(vaultId, capturedPqRoot);
       }
@@ -681,17 +694,25 @@ export function Gate() {
       seed,
       open: async (unlocked, _stack, afterOpen) => {
         const network = await networkFor(vaultId);
-        await bootHostedVault(unlocked, {
-          vaultId,
-          vaultName: name,
-          kind: 'mnemonic',
-          selfLabel: name,
-          onStep: setBusyStep,
-          ...(choice ? { setup: choice } : {}),
-          ...network,
-          ...(recovery ? { recovery } : {}),
-          ...(afterOpen ? { afterOpen } : {}),
-        });
+        const existingDevice = vaults.find(vault => vault.id === vaultId)?.deviceProtection;
+        const createdDevice = existingDevice ? undefined : await protectVaultSecrets(vaultId, { seed: unlocked }, null);
+        try {
+          await bootHostedVault(unlocked, {
+            vaultId,
+            vaultName: name,
+            kind: 'mnemonic',
+            selfLabel: name,
+            onStep: setBusyStep,
+            ...(createdDevice ? { deviceProtection: createdDevice } : {}),
+            ...(choice ? { setup: choice } : {}),
+            ...network,
+            ...(recovery ? { recovery } : {}),
+            ...(afterOpen ? { afterOpen } : {}),
+          });
+        } catch (bootError) {
+          if (createdDevice) await deleteVaultDeviceKey(vaultId, createdDevice).catch(() => undefined);
+          throw bootError;
+        }
         rememberTower(vaultId);
       },
     });
@@ -745,18 +766,25 @@ export function Gate() {
         name: vault.name,
         ...(vault.kind === 'brainvault' ? { secretName: 'Passphrase' as const } : {}),
         open: async (seed, currentStack) => {
-          await bootHostedVault(seed, {
-            runtimeId: vault.id,
-            vaultId: vault.id,
-            vaultName: vault.name,
-            kind: vault.kind,
-            ...start,
-            stack: currentStack,
-            requireExistingLocalState: true,
-            onStep: setBusyStep,
-          });
+          const createdDevice = vault.deviceProtection ? undefined : await protectVaultSecrets(vault.id, { seed }, null);
+          try {
+            await bootHostedVault(seed, {
+              runtimeId: vault.id,
+              vaultId: vault.id,
+              vaultName: vault.name,
+              kind: vault.kind,
+              ...(createdDevice ? { deviceProtection: createdDevice } : {}),
+              ...start,
+              stack: currentStack,
+              requireExistingLocalState: true,
+              onStep: setBusyStep,
+            });
+          } catch (bootError) {
+            if (createdDevice) await deleteVaultDeviceKey(vault.id, createdDevice).catch(() => undefined);
+            throw bootError;
+          }
           if (choice) rememberTower(vault.id);
-          // Device authority is revoked only after boot proved this seed is the vault's identity.
+          // Complete password enrollment while keeping deviceProtection for background receiving.
           await useApp.getState().finishPasswordEnrollment(vault.id);
         },
       });
@@ -820,7 +848,40 @@ export function Gate() {
     )
       return;
     autoResumedRef.current = true;
-    unlockVault(selected);
+    void run(async signal => {
+      if (!selected.deviceProtection) {
+        openSaved(selected);
+        return;
+      }
+      if (await wasReset(selected, signal)) {
+        return askSetup({ kind: 'saved', vault: selected }, selected.name, signal, true);
+      }
+      show('Opening your wallet', signal);
+      const secrets = await unprotectVaultSecrets(selected.id, selected.deviceProtection);
+      if (!secrets) {
+        openSaved(selected);
+        return;
+      }
+      const { stack: activeStack } = await resolveCurrentStack(signal);
+      const shouldLockScreen = useApp.getState().inactivityLockMinutes > 0 && hasPasswordVault(selected.id);
+      if (shouldLockScreen) useApp.getState().setUiLocked(true);
+      try {
+        await bootHostedVault(secrets.seed, {
+          runtimeId: selected.id,
+          vaultId: selected.id,
+          vaultName: selected.name,
+          kind: selected.kind,
+          selfLabel: selected.name,
+          stack: activeStack,
+          requireExistingLocalState: true,
+          signal,
+          onStep: setBusyStep,
+        });
+      } catch (bootError) {
+        if (shouldLockScreen) useApp.getState().setUiLocked(false);
+        throw bootError;
+      }
+    });
   });
 
   const byWords = mode === 'import' || (mode === 'landing' && wordsFirst);

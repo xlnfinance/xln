@@ -4,6 +4,7 @@ import { asTokenId, type TokenId } from '@xln/core/protocol/units';
 import { deleteVaultDeviceKey, type ProtectedVaultSecrets } from '../../../frontend/src/lib/security/vaultProtection';
 import type { ChainSyncView } from './chain-catchup';
 import { niceUsdPerPx } from './bar-scale';
+import { normalizeInactivityLockMinutes } from './inactivity-lock';
 import { hasPasswordVault, removePasswordVault } from '../../../frontend/src/lib/security/passwordVault';
 import { registerPerfAppSnapshotReader } from './perf-app-snapshot';
 import { create } from 'zustand';
@@ -108,6 +109,7 @@ const PLACES_KEY = 'xln-ui-places';
 const PLAIN_BARS_KEY = 'xln-ui-plain-bars';
 const KEPT_TERMS_KEY = 'xln-ui-kept-terms';
 const HIDDEN_ORDERS_KEY = 'xln-ui-hidden-orders';
+const INACTIVITY_LOCK_KEY = 'xln-ui-inactivity-lock-minutes';
 
 export const USD_PER_PX_MIN = 0.01;
 export const USD_PER_PX_MAX = 1_000_000;
@@ -281,6 +283,13 @@ type AppState = {
   clearSessionPqRoot: (vaultId: string) => void;
   lockAll: () => void;
 
+  /** Minutes of inactivity before ScreenLock hides the UI (0 = never, default). Background receiving continues. */
+  inactivityLockMinutes: number;
+  setInactivityLockMinutes: (minutes: number) => void;
+  /** True when ScreenLock hides balances/sending while the embedded Runtime remains live in the background. */
+  uiLocked: boolean;
+  setUiLocked: (locked: boolean) => void;
+
   /** The company form as it was typed, memory only: its own advice sends the person to another screen for gas. */
   formationDraft: FormationForm | null;
   keepFormationDraft: (draft: FormationForm | null) => void;
@@ -439,16 +448,13 @@ export const useApp = create<AppState>((set, get) => ({
   addVault: vault => set({ vaults: changeStoredVaults(vaults => [...vaults.filter(v => v.id !== vault.id), vault]) }),
   finishPasswordEnrollment: async id => {
     if (!hasPasswordVault(id)) {
-      throw new Error('Encrypted wallet must be saved before removing device access.');
+      throw new Error('Encrypted wallet must be saved before completing password enrollment.');
     }
     const vault = get().vaults.find(v => v.id === id);
     if (!vault) throw new Error('Wallet is no longer saved on this device.');
-    if (!vault.deviceProtection) return;
-    // Save password ciphertext first, then revoke automatic device authority.
-    // A crash between these writes still requires the password on the next open.
-    await deleteVaultDeviceKey(id, vault.deviceProtection);
-    const { deviceProtection: _deviceProtection, ...protectedVault } = vault;
-    get().addVault(protectedVault);
+    // Keep deviceProtection intact by default so reloads and desktop restarts never
+    // log the user out or stop background payment reception. ScreenLock enforces
+    // the password when the user enables an inactivity timeout or clicks Lock screen.
   },
   removeVault: async (id, options) => {
     const vault = get().vaults.find(v => v.id === id);
@@ -491,9 +497,17 @@ export const useApp = create<AppState>((set, get) => ({
     delete sessionPqRoots[vaultId];
     set({ sessionPqRoots });
   },
+  inactivityLockMinutes: normalizeInactivityLockMinutes(getStoredItem(INACTIVITY_LOCK_KEY)),
+  setInactivityLockMinutes: minutes => {
+    const normalized = normalizeInactivityLockMinutes(minutes);
+    localStorage.setItem(INACTIVITY_LOCK_KEY, String(normalized));
+    set({ inactivityLockMinutes: normalized });
+  },
+  uiLocked: false,
+  setUiLocked: uiLocked => set({ uiLocked }),
   lockAll: () => {
     for (const root of Object.values(get().sessionPqRoots)) root.fill(0);
-    set({ sessionSeeds: {}, sessionPqRoots: {}, formationDraft: null });
+    set({ sessionSeeds: {}, sessionPqRoots: {}, formationDraft: null, uiLocked: false });
   },
 
   formationDraft: null,

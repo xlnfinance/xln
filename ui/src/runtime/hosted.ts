@@ -4,7 +4,7 @@ import { siteOrigin } from '@xln/core/support/site-origin';
 import { sameJurisdictionIdentity } from '@xln/core/jurisdiction/machine/jurisdiction-runtime';
 import { assertDemoNetwork, newTestWalletPhrase } from '@xln/frontend/lib/config/demo-accounts';
 import { hasPasswordVault } from '@xln/frontend/lib/security/passwordVault';
-import { protectVaultSecrets } from '@xln/frontend/lib/security/vaultProtection';
+import { protectVaultSecrets, type ProtectedVaultSecrets } from '@xln/frontend/lib/security/vaultProtection';
 import { DEV_CHAIN_IDS } from '@xln/core/jurisdiction/adapter/chain-ids';
 import { withTowerDeadline } from '@xln/core/node/storage/recovery/discovery/tower-http';
 import { runtimeIdForSeed } from './keys';
@@ -264,6 +264,7 @@ export type HostedVaultOptions = {
   vaultName: string;
   kind: VaultKind;
   brainvault?: NonNullable<VaultMeta['brainvault']>;
+  deviceProtection?: ProtectedVaultSecrets;
   selfLabel: string;
   requireExistingLocalState?: boolean;
   recovery?: RuntimeRecoveryCandidate;
@@ -555,8 +556,9 @@ export function shouldAutoResumeVault(
   vault: { kind: string; deviceProtection?: unknown } | undefined,
   opts: { manualGate: boolean; hasPassword: boolean; standby?: boolean },
 ): boolean {
+  const localKind = vault?.kind === 'test' || vault?.kind === 'brainvault' || vault?.kind === 'mnemonic';
   return Boolean(
-    vault && vault.kind === 'test' && vault.deviceProtection && !opts.hasPassword && !opts.manualGate && !opts.standby,
+    vault && localKind && vault.deviceProtection && !opts.manualGate && !opts.standby,
   );
 }
 
@@ -842,6 +844,7 @@ async function runBootHostedVault(seed: string, options: HostedVaultOptions): Pr
         if (opened) app.addVault({
           ...opened,
           ...(options.brainvault ? { brainvault: options.brainvault } : {}),
+          ...(options.deviceProtection ? { deviceProtection: options.deviceProtection } : {}),
           ...(setup && firstStart ? { setup } : {}),
         });
       },

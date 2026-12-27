@@ -158,8 +158,12 @@ test('nextDemoRuntimeName increments Demo #N sequentially and shouldAutoResumeVa
   expect(shouldAutoResumeVault(testVault, { manualGate: false, hasPassword: false })).toBe(true);
   expect(shouldAutoResumeVault(testVault, { manualGate: false, hasPassword: false, standby: true })).toBe(false);
   expect(shouldAutoResumeVault(testVault, { manualGate: true, hasPassword: false })).toBe(false);
-  expect(shouldAutoResumeVault(testVault, { manualGate: false, hasPassword: true })).toBe(false);
-  expect(shouldAutoResumeVault({ kind: 'brainvault', deviceProtection: { salt: 'x' } }, { manualGate: false, hasPassword: false })).toBe(false);
+  expect(shouldAutoResumeVault(testVault, { manualGate: false, hasPassword: true })).toBe(true);
+  expect(shouldAutoResumeVault({ kind: 'brainvault', deviceProtection: { salt: 'x' } }, { manualGate: false, hasPassword: true })).toBe(true);
+  expect(shouldAutoResumeVault({ kind: 'mnemonic', deviceProtection: { salt: 'x' } }, { manualGate: false, hasPassword: true })).toBe(true);
+  expect(shouldAutoResumeVault({ kind: 'brainvault', deviceProtection: { salt: 'x' } }, { manualGate: true, hasPassword: true })).toBe(false);
+  expect(shouldAutoResumeVault({ kind: 'remote', deviceProtection: { salt: 'x' } }, { manualGate: false, hasPassword: false })).toBe(false);
+  expect(shouldAutoResumeVault({ kind: 'brainvault' }, { manualGate: false, hasPassword: true })).toBe(false);
   expect(explainWalletError('WALLET_OPEN_IN_OTHER_TAB')).toContain('This wallet is open in another tab');
   expect(explainWalletError('EMBEDDED_ENV_MISSING')).toContain('The local runtime was interrupted during startup');
 });

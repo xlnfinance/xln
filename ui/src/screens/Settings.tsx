@@ -7,6 +7,7 @@ import { BalanceSettings } from '../components/settings/BalanceSettings';
 import { Part } from '../components/settings/Part';
 import { Profile } from '../components/settings/Profile';
 import { ForgetVault, Vault } from '../components/settings/Vault';
+import { AutoLockSettings } from '../components/settings/AutoLockSettings';
 import { LockButton } from '../components/settings/LockButton';
 import { LoadNewerState } from '../components/NewerState';
 import { ExtensionSettings } from '../components/settings/ExtensionSettings';
@@ -105,6 +106,7 @@ export function SettingsScreen() {
           </Part>
           <Part title={t('settings.thisWallet')}>
             <Vault />
+            <AutoLockSettings />
             <LoadNewerState />
             <div className="setting">
               <div className="t">{t('sovereignty.whereWalletRuns')}</div>
@@ -135,6 +137,10 @@ export function SettingsScreen() {
                 <Icon name="chevronRight" size={16} />
               </Link>
             ))}
+            <Link to="/terms" className="setting" data-testid="settings-terms-link">
+              <span className="t">{t('terms.title')}</span>
+              <Icon name="chevronRight" size={16} />
+            </Link>
           </Part>
           <ForgetVault />
         </div>

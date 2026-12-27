@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 import { EntityMark, NetworkMark } from '../Marks';
+import { useI18n } from '../../i18n/useI18n';
 import { Picker, type Choice } from '../Picker';
 import { DEFAULT_MAX_REBALANCE_FEE_BPS } from '@xln/core/account/credit-policy/types';
 import { wholeUsdToAnchoredAmount } from '@xln/core/jurisdiction/machine/config/usd-reference-rate';
@@ -81,6 +83,7 @@ const hubRows = (choices: readonly HubChoice[]): Choice<string>[] => choices.map
  * Every value is visible and editable here, and nothing is sent before the button.
  */
 export function WalletSetup({ restarted, stack, suggestedCollateral, answers, onAnswer, children, onDone, onBack }: Props) {
+  const { t } = useI18n();
   const choices = hubChoices(stack);
   const first = suggestedHub(choices);
   const { name, accepted = false, collateral = suggestedCollateral } = answers;
@@ -211,16 +214,21 @@ export function WalletSetup({ restarted, stack, suggestedCollateral, answers, on
       {children}
 
       <section className="setup-rules">
-        <h3>The rules</h3>
+        <h3>{t('setup.rulesTitle')}</h3>
         <ul>
-          {testNetwork && <li>This is a test Jurisdiction. The money is not real, and it can be reset.</li>}
-          <li>Only you hold the keys. Nobody can restore them or your balance without your backup.</li>
-          <li>What a hub owes you without collateral is its promise. If the hub fails, you can lose that part.</li>
-          <li>If a dispute starts, your wallet must come online in time to answer.</li>
+          {testNetwork && <li>{t('setup.ruleTestnet')}</li>}
+          <li>{t('setup.ruleKeys')}</li>
+          <li>{t('setup.ruleLiveness')}</li>
+          <li>{t('setup.ruleCredit')}</li>
         </ul>
+        <p className="note">
+          <Link to="/terms" target="_blank" rel="noreferrer" data-testid="setup-terms-link">
+            {t('setup.readFullTerms')}
+          </Link>
+        </p>
         <label className="check-row">
           <input type="checkbox" checked={accepted} onChange={event => onAnswer({ accepted: event.target.checked })} data-testid="setup-accept" />
-          I understand and accept these rules
+          {t('setup.acceptRules')}
         </label>
       </section>
 

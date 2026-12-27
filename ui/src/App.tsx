@@ -4,6 +4,7 @@ import { RuntimeCommandGate } from './components/RuntimeCommandGate';
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { Shell } from './components/Shell';
+import { ScreenLock } from './components/ScreenLock';
 import { Toasts } from './components/Toasts';
 import { PaymentReceiptSheet } from './components/PaymentReceipt';
 import { ReplacingState } from './components/NewerState';
@@ -11,9 +12,11 @@ import { getDesktopBridge } from './runtime/desktop';
 import { subscribeNativeDeepLinks, type ReactNativeDeepLink } from './native/shell';
 import { stripLocalPairingLink } from './runtime/local-pairing';
 import { useApp } from './runtime/store';
+import { useInactivityLock } from './runtime/inactivity-lock';
 import { startPaymentTerminal } from './runtime/financial/receipts';
 import { CompactOverview, LedgerEntrance } from './Ledger';
 import { Gate } from './screens/Gate';
+import { Terms } from './screens/Terms';
 import { EntranceTour } from './components/Tour';
 import { invoiceLink } from './screens/invoice-checkout';
 import { stripRemoteRuntimeLink } from '../../frontend/src/lib/utils/runtime/remoteRuntimeLink';
@@ -145,10 +148,11 @@ const useWalletConnected = () =>
 
 function BridgeConsent() {
   const connected = useWalletConnected();
+  const uiLocked = useApp(s => s.uiLocked);
   const location = useLocation();
   const navigate = useNavigate();
   const loginRequest = location.hash;
-  if (!connected || !/^#xln-login\?/i.test(loginRequest)) return null;
+  if (!connected || uiLocked || !/^#xln-login\?/i.test(loginRequest)) return null;
   const closeLogin = () => {
     navigate({ pathname: location.pathname, search: location.search }, { replace: true, state: location.state });
   };
@@ -157,30 +161,52 @@ function BridgeConsent() {
 
 function WalletApp() {
   const connected = useWalletConnected();
+  const uiLocked = useApp(s => s.uiLocked);
+  const unlocked = connected && !uiLocked;
   const replacing = useApp(s => s.replacing !== null);
   const visit = useApp(s => s.screenVisit);
+  const location = useLocation();
+  useInactivityLock(connected);
   useHomeOnWalletChange(connected);
   useEntranceLinks();
-  useInvoiceDeepLink(connected);
-  useNativeDeepLink(connected);
+  useInvoiceDeepLink(unlocked);
+  useNativeDeepLink(unlocked);
 
   // Tray actions are navigation only. A locked wallet must finish its normal login first.
   const navigate = useNavigate();
   const [action, setAction] = useState(() => getDesktopBridge() ? new URLSearchParams(window.location.search).get('action') : null);
   useEffect(() => getDesktopBridge()?.onWalletAction?.(setAction), []);
   useEffect(() => {
-    if (!connected || !action) return;
+    if (!unlocked || !action) return;
     setAction(null);
     if (['pay', 'receive', 'swap'].includes(action)) navigate('/' + action, { replace: true });
-  }, [action, connected, navigate]);
+  }, [action, unlocked, navigate]);
 
   // The monitor pauses while disconnected and retains its delivered cursor.
   useEffect(startPaymentTerminal, []);
+
+  if (location.pathname === '/terms' && !replacing) {
+    return (
+      <>
+        <Terms />
+        <Toasts />
+      </>
+    );
+  }
 
   if (!connected || replacing) {
     return (
       <>
         {replacing ? <ReplacingState /> : <LedgerEntrance><Gate /><EntranceTour /></LedgerEntrance>}
+        <Toasts />
+      </>
+    );
+  }
+
+  if (uiLocked) {
+    return (
+      <>
+        <ScreenLock />
         <Toasts />
       </>
     );
@@ -211,6 +237,7 @@ function WalletApp() {
           <Route path="/ownership" element={<Ownership />} />
           <Route path="/activity" element={<ActivityScreen />} />
           <Route path="/settings" element={<SettingsScreen />} />
+          <Route path="/terms" element={<Terms />} />
           <Route path="*" element={<HomeOrDesk />} />
         </Routes>
       </Suspense>
