@@ -22,7 +22,6 @@ import { isNumbered } from '../runtime/financial/ownership';
 import { NetworkRpc } from './Networks';
 import { getEmbeddedEnv } from '../runtime/adapter';
 import { observeFundingBatches } from '../runtime/financial/funding-submission';
-import { useRecoverySync } from '../runtime/recovery-sync';
 import { Loading } from './Loading';
 import { useBatchMark } from './PendingBatch';
 import type { TranslationKey } from '../i18n';
@@ -95,7 +94,6 @@ export function Shell({ children }: { children: ReactNode }) {
   }, [pathname, hash, navigation]);
   const entityId = useApp(s => s.activeEntityId);
   const wallet = useWallet(entityId);
-  useRecoverySync();
   // During an entity switch the last frame can still describe the previous board.
   const board = wallet.frame?.activeEntity?.core;
   const config = board?.entityId?.toLowerCase() === wallet.entityId ? board.config : undefined;

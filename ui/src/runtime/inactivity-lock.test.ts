@@ -1,4 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import {
   INACTIVITY_LOCK_MAX_MINUTES,
   normalizeInactivityLockMinutes,
@@ -99,4 +101,11 @@ test('revokeDeviceAccess keeps deviceProtection for passwordless test vaults whi
   await useApp.getState().revokeDeviceAccess(vaultId);
   expect(isVaultSignedOut(vaultId)).toBe(true);
   expect(useApp.getState().vaults.find(v => v.id === vaultId)?.deviceProtection).toEqual(deviceProtection);
+});
+
+test('recovery sync and watchtower renewal stay mounted when ScreenLock hides Shell', () => {
+  const appSrc = readFileSync(join(import.meta.dir, '../App.tsx'), 'utf8');
+  const shellSrc = readFileSync(join(import.meta.dir, '../components/Shell.tsx'), 'utf8');
+  expect(shellSrc).not.toContain('useRecoverySync');
+  expect(appSrc).toMatch(/if \(uiLocked\) \{\s*return \(\s*<>\s*<RecoverySyncBridge \/>\s*<ScreenLock \/>\s*<\/>\s*\);\s*\}/);
 });

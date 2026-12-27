@@ -70,9 +70,6 @@ test('choosing a network shows the wallet there and leaves money, a form and the
   await chooseNetwork(page, other);
   await flowStep('Reload the page.');
   await page.reload();
-  await page.getByRole('button', { name: 'Continue', exact: true }).click();
-  await page.getByLabel('Password', { exact: true }).fill(LOCAL_PASSWORD);
-  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
   await expect(banner(page)).toHaveAttribute('data-value', other, { timeout: 60_000 });
   expect((await readWalletIdentity(page)).entityId).toBe(there.entityId);
   await chooseNetwork(page, first);

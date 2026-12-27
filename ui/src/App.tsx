@@ -13,6 +13,7 @@ import { subscribeNativeDeepLinks, type ReactNativeDeepLink } from './native/she
 import { stripLocalPairingLink } from './runtime/local-pairing';
 import { useApp } from './runtime/store';
 import { useInactivityLock } from './runtime/inactivity-lock';
+import { useRecoverySync } from './runtime/recovery-sync';
 import { startPaymentTerminal } from './runtime/financial/receipts';
 import { CompactOverview, LedgerEntrance } from './Ledger';
 import { Gate } from './screens/Gate';
@@ -160,6 +161,12 @@ function BridgeConsent() {
   return <XlnLogin key={loginRequest} hash={loginRequest} onClose={closeLogin} />;
 }
 
+/** Keep automatic backups and watchtower renewal running even while ScreenLock hides Shell. */
+function RecoverySyncBridge() {
+  useRecoverySync();
+  return null;
+}
+
 function WalletApp() {
   const connected = useWalletConnected();
   const uiLocked = useApp(s => s.uiLocked);
@@ -189,6 +196,7 @@ function WalletApp() {
   if (location.pathname === '/terms' && !replacing) {
     return (
       <>
+        {connected && <RecoverySyncBridge />}
         <Terms />
         {!uiLocked && <Toasts />}
       </>
@@ -205,11 +213,18 @@ function WalletApp() {
   }
 
   if (uiLocked) {
-    return <ScreenLock />;
+    return (
+      <>
+        <RecoverySyncBridge />
+        <ScreenLock />
+      </>
+    );
   }
 
   return (
-    <Shell>
+    <>
+      <RecoverySyncBridge />
+      <Shell>
       <RoutePerfTracker />
       <Suspense fallback={<div className="screen"><Loading size="page" rows={6} label="Opening the screen…" /></div>}>
         <Routes key={visit}>
@@ -239,5 +254,6 @@ function WalletApp() {
       </Suspense>
       <PaymentReceiptSheet />
     </Shell>
+    </>
   );
 }

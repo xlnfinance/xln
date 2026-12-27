@@ -222,11 +222,9 @@ test.describe('production wallet imports, funds 100, moves reserve, pays 25 and 
 
   test('reload and unlock preserve identity, balances and both Accounts', { tag: '@functional' }, async () => {
     test.setTimeout(FUNCTION_TIMEOUT);
-    await flowStep('Reload and unlock the wallet.');
+    await flowStep('Reload and confirm the wallet resumes automatically.');
     await page.reload({ waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: 'Continue', exact: true }).click();
-    await page.getByLabel('Password', { exact: true }).fill(LOCAL_PASSWORD);
-    await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+    await expect(page.getByTestId('home-entity-id').or(page.getByTestId('nav-home').locator('visible=true').first())).toBeVisible(WAIT);
     await flowStep('Check the identity, the balances and both Accounts.');
     expect(await entityIdentity(page)).toBe(entityId);
     await assets(page);

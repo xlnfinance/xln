@@ -71,13 +71,21 @@ export function ScreenLock() {
     setError('');
     setManualGateFlag();
     void (async () => {
+      const toast = useApp.getState().toast;
+      let revokeError: unknown = null;
       try {
         if (vault) await useApp.getState().revokeDeviceAccess(vault.id);
-        await lockEmbeddedRuntime(lastBackup());
       } catch (cause) {
-        setError(cause instanceof Error ? cause.message : String(cause));
+        revokeError = cause;
       } finally {
-        setBusy(false);
+        try {
+          await lockEmbeddedRuntime(lastBackup());
+          if (revokeError) toast(revokeError instanceof Error ? revokeError.message : String(revokeError), 'danger');
+        } catch (cause) {
+          toast(cause instanceof Error ? cause.message : String(cause), 'danger');
+        } finally {
+          setBusy(false);
+        }
       }
     })();
   };

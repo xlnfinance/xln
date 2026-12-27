@@ -499,13 +499,19 @@ export const useApp = create<AppState>((set, get) => ({
   revokeDeviceAccess: async id => {
     const vault = get().vaults.find(v => v.id.toLowerCase() === id.toLowerCase());
     markVaultSignedOut(id);
+    let deleteError: unknown = null;
     // Never delete the device key of a passwordless demo/test wallet: it may be the only local copy.
     if (vault?.deviceProtection && hasPasswordVault(vault.id)) {
-      await deleteVaultDeviceKey(vault.id, vault.deviceProtection).catch(() => undefined);
+      try {
+        await deleteVaultDeviceKey(vault.id, vault.deviceProtection);
+      } catch (error) {
+        deleteError = error;
+      }
       const { deviceProtection: _deviceProtection, ...withoutDevice } = vault;
       set({ vaults: changeStoredVaults(vaults => [...vaults.filter(v => v.id !== vault.id), withoutDevice]) });
     }
     if (isPersistedUiLocked(id)) setPersistedUiLock(null);
+    if (deleteError) throw deleteError;
   },
   removeVault: async (id, options) => {
     const vault = get().vaults.find(v => v.id === id);

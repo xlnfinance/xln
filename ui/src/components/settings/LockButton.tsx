@@ -16,11 +16,18 @@ export function LockButton() {
   const signOut = (): void => {
     setManualGateFlag();
     void (async () => {
+      let revokeError: unknown = null;
       try {
         if (vault) await useApp.getState().revokeDeviceAccess(vault.id);
-        await lockEmbeddedRuntime(lastBackup());
       } catch (error) {
-        toast(error instanceof Error ? error.message : String(error), 'danger');
+        revokeError = error;
+      } finally {
+        try {
+          await lockEmbeddedRuntime(lastBackup());
+          if (revokeError) toast(revokeError instanceof Error ? revokeError.message : String(revokeError), 'danger');
+        } catch (error) {
+          toast(error instanceof Error ? error.message : String(error), 'danger');
+        }
       }
     })();
   };

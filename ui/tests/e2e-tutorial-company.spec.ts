@@ -227,9 +227,14 @@ async function approveOnPhone(phone: Page, request: string, name: string) {
 }
 
 async function unlock(page: Page, passphrase: string) {
-  await page.getByRole('button', { name: 'Continue', exact: true }).click();
-  await page.getByLabel('Passphrase', { exact: true }).fill(passphrase);
-  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+  const ready = page.getByTestId('home-entity-id');
+  const continueBtn = page.getByRole('button', { name: 'Continue', exact: true });
+  await expect(ready.or(continueBtn)).toBeVisible({ timeout: 30_000 });
+  if (await continueBtn.isVisible().catch(() => false)) {
+    await continueBtn.click();
+    await page.getByLabel('Passphrase', { exact: true }).fill(passphrase);
+    await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+  }
 }
 
 async function openOrganization(page: Page, entityId: string) {

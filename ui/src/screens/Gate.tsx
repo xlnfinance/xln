@@ -617,6 +617,7 @@ export function Gate() {
         : protectVaultSecrets(vaultId, { seed: result.mnemonic }, null);
       createdDevicePromise?.catch(() => undefined);
       let createdDevice: Awaited<ReturnType<typeof protectVaultSecrets>> | undefined;
+      let recovery: Awaited<ReturnType<typeof recoveryFor>>;
       let bootCommitted = false;
       try {
         mark('networkAndRecovery');
@@ -624,7 +625,6 @@ export function Gate() {
         const abortParallelFromSignal = (): void => parallelController.abort(signal.reason);
         signal.addEventListener('abort', abortParallelFromSignal, { once: true });
         let network: Awaited<ReturnType<typeof networkFor>>;
-        let recovery: Awaited<ReturnType<typeof recoveryFor>>;
         try {
           const networkPromise = networkFor(vaultId, parallelController.signal).catch(cause => {
             if (!parallelController.signal.aborted) parallelController.abort(cause);

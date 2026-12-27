@@ -21,9 +21,10 @@ menu bar item. This starts the menu only. Open XLN and unlock a wallet to
 receive payments.
 
 Closing the window hides the connected wallet. It stays unlocked and keeps
-processing payments while the Mac is awake and online. Use **Lock** in
-Settings before leaving an unattended device. **Quit XLN** asks before
-stopping the wallet.
+processing payments while the Mac is awake and online. Use **Lock screen** in
+Settings to hide balances and require your password while continuing to receive
+payments, or **Sign out** to stop receiving payments completely. **Quit XLN**
+asks before stopping the wallet.
 
 The active Runtime reads committed payment receipts once. The menu shows
 the number of new incoming payments across its local wallets while the window
