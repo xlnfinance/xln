@@ -104,6 +104,9 @@ export function applyProofClauses(
       } else {
         open.payments += 1;
         const lateReveal = revealed > BigInt(payment.revealedUntilTimestamp);
+        const expiredUnrevealed = revealed === 0n
+          && evidence.startedAtMs > 0
+          && BigInt(Math.floor(evidence.startedAtMs / 1000)) > BigInt(payment.revealedUntilTimestamp);
         clauses.push({
           kind: 'payment',
           status: 'open',
@@ -112,7 +115,9 @@ export function applyProofClauses(
           deadlineMs,
           detail: lateReveal
             ? `HTLC ${shortHash} revealed after deadline (expired)`
-            : `HTLC ${shortHash} awaiting secret reveal`,
+            : expiredUnrevealed
+              ? `HTLC ${shortHash} expired (unrevealed)`
+              : `HTLC ${shortHash} awaiting secret reveal`,
         });
       }
     }

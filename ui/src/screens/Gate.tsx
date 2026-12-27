@@ -121,6 +121,25 @@ function openRemoteEntity(endpoint: string, entity: RuntimeAdapterEntitySummary)
   app.setActiveEntityId(entity.entityId);
 }
 
+/**
+ * Isolate each boot attempt's PQ root so unmounting Gate mid-boot never zeros the copy
+ * about to be stored, and retryable failures never poison setup.wallet.pqRoot.
+ */
+export async function runWithIsolatedPqRoot(
+  sourcePqRoot: Uint8Array | null,
+  isSetupBound: boolean,
+  runAttempt: (attemptPqRoot: Uint8Array | null, markCommitted: () => void) => Promise<void>,
+): Promise<void> {
+  const attemptPqRoot = sourcePqRoot ? new Uint8Array(sourcePqRoot) : null;
+  let committed = false;
+  try {
+    await runAttempt(attemptPqRoot, () => { committed = true; });
+  } finally {
+    attemptPqRoot?.fill(0);
+    if (committed || !isSetupBound) sourcePqRoot?.fill(0);
+  }
+}
+
 export function Gate() {
   const { t } = useI18n();
   const navigate = useNavigate();
@@ -542,7 +561,10 @@ export function Gate() {
         const shouldRecheck = wallet.checkedTowerUrl === undefined || (chosenTower !== '' && chosenTower !== wallet.checkedTowerUrl);
         let restoredTower: string | undefined;
         const recovery = shouldRecheck
-          ? await recoveryFor(wallet.seed, signal, { onTowerUsed: url => { restoredTower = url; } })
+          ? await recoveryFor(wallet.seed, signal, {
+              allowExistingLocal: Boolean(setup?.restarted),
+              onTowerUsed: url => { restoredTower = url; },
+            })
           : undefined;
         return choosePassword(wallet.seed, choice, recovery, restoredTower);
       }
@@ -580,70 +602,68 @@ export function Gate() {
     preselectedRecovery?: RuntimeRecoveryCandidate,
     preselectedTowerUrl?: string,
   ): void => {
-    void run(async signal => {
-      try {
-        if (choice && !(await towerAnswers(signal))) return;
-        signal.throwIfAborted();
-        const { vaultId, vaultName, seed, passphrase, brainvault } = derived;
-        let selectedRecovery = preselectedRecovery;
-        let restoredTowerUrl = preselectedTowerUrl;
-        if (choice && !selectedRecovery && usesTower) {
-          const chosenTower = normalizeTowerUrl(towerUrl);
-          if (chosenTower !== (derived.checkedTowerUrl ?? '')) {
-            selectedRecovery = await recoveryFor(seed, signal, {
-              onTowerUsed: url => { restoredTowerUrl = url; },
-            });
-            signal.throwIfAborted();
-          }
-        }
-        const encryptedVaultPromise = encryptPasswordVault(vaultId, seed, passphrase);
-        encryptedVaultPromise.catch(() => undefined);
-        const existingDevice = useApp.getState().vaults.find(vault => vault.id === vaultId)?.deviceProtection;
-        const createdDevicePromise = existingDevice
-          ? null
-          : protectVaultSecrets(vaultId, { seed }, null);
-        createdDevicePromise?.catch(() => undefined);
-        let createdDevice: Awaited<ReturnType<typeof protectVaultSecrets>> | undefined;
-        let bootCommitted = false;
-        try {
-          const network = await networkFor(vaultId, signal);
-          signal.throwIfAborted();
-          if (createdDevicePromise) createdDevice = await createdDevicePromise;
-          await bootHostedVault(seed, {
-            vaultId,
-            vaultName,
-            kind: 'brainvault',
-            brainvault,
-            selfLabel: choice?.name ?? vaultName,
-            ...(choice && !selectedRecovery ? { setup: choice } : {}),
-            ...(createdDevice ? { deviceProtection: createdDevice } : {}),
-            ...network,
-            ...(selectedRecovery ? { recovery: selectedRecovery } : {}),
-            signal,
-            onStep: (step: string) => setBusyStep(step),
-            afterOpen: async isSessionOwned => {
-              const encrypted = await encryptedVaultPromise;
-              commitEncryptedPasswordVault(vaultId, encrypted, isSessionOwned);
-            },
+    void run(signal => runWithIsolatedPqRoot(derived.pqRoot, Boolean(choice), async (attemptPqRoot, markCommitted) => {
+      if (choice && !(await towerAnswers(signal))) return;
+      signal.throwIfAborted();
+      const { vaultId, vaultName, seed, passphrase, brainvault } = derived;
+      let selectedRecovery = preselectedRecovery;
+      let restoredTowerUrl = preselectedTowerUrl;
+      if (choice && !selectedRecovery && usesTower) {
+        const chosenTower = normalizeTowerUrl(towerUrl);
+        if (chosenTower !== (derived.checkedTowerUrl ?? '')) {
+          selectedRecovery = await recoveryFor(seed, signal, {
+            allowExistingLocal: Boolean(setup?.restarted),
+            onTowerUsed: url => { restoredTowerUrl = url; },
           });
-          bootCommitted = true;
-          if (isPersistedUiLocked(vaultId)) useApp.getState().setUiLocked(false);
-        } finally {
-          if (!bootCommitted && createdDevicePromise) {
-            const keyToClean = createdDevice ?? (await createdDevicePromise.catch(() => undefined));
-            if (keyToClean) await deleteVaultDeviceKey(vaultId, keyToClean).catch(() => undefined);
-          }
+          signal.throwIfAborted();
         }
-        if (derived.pqRoot) {
-          useApp.getState().setSessionPqRoot(vaultId, derived.pqRoot);
-        }
-        rememberTower(vaultId, restoredTowerUrl);
-        if (selectedRecovery) toast('Verified backup restored.');
-        setBusyStep(null);
-      } finally {
-        derived.pqRoot?.fill(0);
       }
-    });
+      const encryptedVaultPromise = encryptPasswordVault(vaultId, seed, passphrase);
+      encryptedVaultPromise.catch(() => undefined);
+      const existingDevice = useApp.getState().vaults.find(vault => vault.id === vaultId)?.deviceProtection;
+      const createdDevicePromise = existingDevice
+        ? null
+        : protectVaultSecrets(vaultId, { seed }, null);
+      createdDevicePromise?.catch(() => undefined);
+      let createdDevice: Awaited<ReturnType<typeof protectVaultSecrets>> | undefined;
+      let bootCommitted = false;
+      try {
+        const network = await networkFor(vaultId, signal);
+        signal.throwIfAborted();
+        if (createdDevicePromise) createdDevice = await createdDevicePromise;
+        await bootHostedVault(seed, {
+          vaultId,
+          vaultName,
+          kind: 'brainvault',
+          brainvault,
+          selfLabel: choice?.name ?? vaultName,
+          ...(choice && !selectedRecovery ? { setup: choice } : {}),
+          ...(createdDevice ? { deviceProtection: createdDevice } : {}),
+          ...network,
+          ...(selectedRecovery ? { recovery: selectedRecovery } : {}),
+          signal,
+          onStep: (step: string) => setBusyStep(step),
+          afterOpen: async isSessionOwned => {
+            const encrypted = await encryptedVaultPromise;
+            commitEncryptedPasswordVault(vaultId, encrypted, isSessionOwned);
+          },
+        });
+        bootCommitted = true;
+        markCommitted();
+        if (isPersistedUiLocked(vaultId)) useApp.getState().setUiLocked(false);
+      } finally {
+        if (!bootCommitted && createdDevicePromise) {
+          const keyToClean = createdDevice ?? (await createdDevicePromise.catch(() => undefined));
+          if (keyToClean) await deleteVaultDeviceKey(vaultId, keyToClean).catch(() => undefined);
+        }
+      }
+      if (attemptPqRoot) {
+        useApp.getState().setSessionPqRoot(vaultId, attemptPqRoot);
+      }
+      rememberTower(vaultId, restoredTowerUrl);
+      if (selectedRecovery) toast('Verified backup restored.');
+      setBusyStep(null);
+    }));
   };
 
   const savedAs = (name: string): VaultMeta | undefined => vaults.find(vault => vault.kind === 'brainvault' && vault.name === name);
@@ -818,6 +838,7 @@ export function Gate() {
       createdDevicePromise?.catch(() => undefined);
       let createdDevice: Awaited<ReturnType<typeof protectVaultSecrets>> | undefined;
       let recovery: Awaited<ReturnType<typeof recoveryFor>>;
+      let restoredTowerUrl: string | undefined;
       let bootCommitted = false;
       try {
         mark('networkAndRecovery');
@@ -830,7 +851,9 @@ export function Gate() {
             if (!parallelController.signal.aborted) parallelController.abort(cause);
             throw cause;
           });
-          const recoveryPromise = recoveryFor(result.mnemonic, parallelController.signal).catch(cause => {
+          const recoveryPromise = recoveryFor(result.mnemonic, parallelController.signal, {
+            onTowerUsed: url => { restoredTowerUrl = url; },
+          }).catch(cause => {
             if (!parallelController.signal.aborted) parallelController.abort(cause);
             throw cause;
           });
@@ -863,7 +886,7 @@ export function Gate() {
       if (capturedPqRoot) {
         useApp.getState().setSessionPqRoot(vaultId, capturedPqRoot);
       }
-      rememberTower(vaultId);
+      rememberTower(vaultId, restoredTowerUrl);
       if (recovery) toast('Verified backup restored.');
       setBusyStep(null);
       } finally {

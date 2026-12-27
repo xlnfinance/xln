@@ -157,7 +157,7 @@ test('a test wallet goes on at another device although the chosen file is older 
     await device.getByTestId('create-tower-url').fill(towerUrl());
     await device.getByRole('button', { name: 'Restore wallet', exact: true }).click();
     await flowStep('The file is older than the copy at the tower: take the newer one.');
-    await takeTowerCopy(device, 'The tower keeps a newer copy');
+    await takeTowerCopy(device);
   }, async device => {
     await flowStep('Get more test money on this device.');
     await device.getByTestId('home-faucet').click({ timeout: 55_000 });

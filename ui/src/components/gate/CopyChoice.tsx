@@ -21,9 +21,14 @@ export type CopyQuestion = {
 
 const shortId = (value: string): string => (value.length > 18 ? `${value.slice(0, 10)}…${value.slice(-6)}` : value);
 
-/** The same keys already have a wallet somewhere, or nobody can say. Its owner decides before anything opens here. */
-export function CopyChoice({ copies, entityId, signerId, doubt, beforeReset, answer, onBack }: CopyQuestion & { onBack: () => void }) {
-  const sorted = [...copies].sort((a, b) => {
+/** Keep only copies not strictly covered by another copy so sorting stays transitive even with split branches. */
+export function rankCopyChoices(copies: readonly RuntimeRecoveryCandidate[]): Readonly<{
+  sorted: RuntimeRecoveryCandidate[];
+  diverged: boolean;
+}> {
+  const frontier = copies.filter((copy, i) =>
+    !copies.some((other, j) => i !== j && compareWithCopy(copy.tipBundle, other.tipBundle) === 'covered' && compareWithCopy(other.tipBundle, copy.tipBundle) === 'newer'));
+  const sorted = [...frontier].sort((a, b) => {
     const relation = compareWithCopy(a.tipBundle, b.tipBundle);
     if (relation === 'covered') return 1;
     if (relation === 'newer') return -1;
@@ -31,6 +36,12 @@ export function CopyChoice({ copies, entityId, signerId, doubt, beforeReset, ans
   });
   const first = sorted[0];
   const diverged = first !== undefined && sorted.some((copy, i) => i > 0 && compareWithCopy(first.tipBundle, copy.tipBundle) === 'split');
+  return { sorted, diverged };
+}
+
+/** The same keys already have a wallet somewhere, or nobody can say. Its owner decides before anything opens here. */
+export function CopyChoice({ copies, entityId, signerId, doubt, beforeReset, answer, onBack }: CopyQuestion & { onBack: () => void }) {
+  const { sorted, diverged } = rankCopyChoices(copies);
   if (beforeReset) return (
     <div className="gate">
       <div className="gate-sheet">
@@ -72,7 +83,7 @@ export function CopyChoice({ copies, entityId, signerId, doubt, beforeReset, ans
           </p>
           {doubt && <div className="note" role="alert"><ErrorText message={doubt} /></div>}
           {sorted.map((copy, index) => {
-            const isNewest = index === 0 && !doubt;
+            const isNewest = index === 0 && !doubt && !diverged;
             const entityCount = copy.metadataBundle.signers.length;
             return (
               <div key={copy.id} className={isNewest ? 'copy-archive-card newest' : 'copy-archive-card'} data-testid={isNewest ? 'copy-archive-newest' : 'copy-archive-row'}>
@@ -99,7 +110,7 @@ export function CopyChoice({ copies, entityId, signerId, doubt, beforeReset, ans
             >
               {copy.source === 'file'
                 ? 'Restore my file'
-                : index === 0
+                : index === 0 && !diverged
                   ? 'Restore newest backup'
                   : `Restore archive R${copy.runtimeHeight}`}
             </button>

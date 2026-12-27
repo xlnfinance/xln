@@ -110,7 +110,7 @@ export function accountBarRowsUsd(account: GraphAccount): Array<{
 
 	// Positive delta favors rightId; negative delta favors leftId.
 	// Continuous across 0 using the same collateral partition as deriveDelta:
-	// as delta moves from 0 -> +collateral, rightCollateral grows smoothly from 0 -> collateral.
+	// as delta moves from -collateral -> 0, rightCollateral grows smoothly from 0 -> collateral.
 	const leftPos = -delta;
 	const leftCollateral = Math.min(collateral, Math.max(0, leftPos));
 	const rightCollateral = Math.max(0, collateral - leftCollateral);
