@@ -257,7 +257,7 @@ export const queuedTokenDebit = (
   payerIsLeft: boolean,
 ): bigint => {
   const { iAmLeft } = getAccountPerspective(account.state, account.proofHeader.fromEntity);
-  const seenClaimKeys = new Set<string>();
+  const seenClaimMax = new Map<string, bigint>();
   let total = 0n;
   for (const tx of txs) {
     const claim = matchingDebtorLendingClaim(account, tx, tokenId, payerIsLeft, iAmLeft);
@@ -265,11 +265,16 @@ export const queuedTokenDebit = (
       const claimKey = tx.type === 'lending_repay'
         ? `repay:${tx.data.loanId}:${tx.data.claimHash}`
         : `payout:${tx.data.positionId}`;
-      // A duplicate queued tx against the exact same covenant revision/position is rejected at apply time.
-      if (seenClaimKeys.has(claimKey)) continue;
-      seenClaimKeys.add(claimKey);
       const maxClaim = lendingMaximumAmount(claim);
-      total += tx.data.amount < maxClaim ? tx.data.amount : maxClaim;
+      const clamped = tx.data.amount < maxClaim ? tx.data.amount : maxClaim;
+      if (clamped <= 0n) continue;
+      // Reserve the maximum clamped debit seen for this covenant revision so an invalid
+      // smaller tx preceding a valid larger tx can never under-reserve cash.
+      const prev = seenClaimMax.get(claimKey) ?? 0n;
+      if (clamped > prev) {
+        total += clamped - prev;
+        seenClaimMax.set(claimKey, clamped);
+      }
       continue;
     }
     const debit = outboundDebit(tx);

@@ -1223,5 +1223,65 @@ describe('Lending + Swapbooks capacity isolation', () => {
     };
     expect(matchingDebtorLendingClaim(dup.account, wrongTokenTx, 1, true, true)).toBeUndefined();
     expect(matchingDebtorLendingClaim(dup.account, dup.repayTx, 1, false, true)).toBeUndefined();
+
+    // Smaller tx before larger valid tx on same claimKey reserves the max clamped debit (never first-wins).
+    const smallerTx: AccountTx = {
+      type: 'lending_repay',
+      data: { ...overpaid.repayTx.data, amount: 200n },
+    };
+    expect(queuedTokenDebit(overpaid.account, [smallerTx, overpaid.repayTx], 1, true)).toBe(1_000n);
+    expect(queuedTokenDebit(overpaid.account, [overpaid.repayTx, smallerTx], 1, true)).toBe(1_000n);
+
+    // Mirrored right-side debtor (HUB < USER so USER is RIGHT / iAmLeft=false, creditorIsLeft=true).
+    const mirrored = makeAccount(HUB, USER);
+    putTestAccountDelta(mirrored, {
+      tokenId: 1, collateral: 3_100n, ondelta: 2_000n, offdelta: 0n,
+      leftCreditLimit: 0n, rightCreditLimit: 0n, leftAllowance: 0n, rightAllowance: 0n, leftHold: 0n, rightHold: 0n,
+    });
+    const mReq = await applyAccountTxToMutableReplica(
+      mirrored,
+      {
+        type: 'lending_borrow_request',
+        data: {
+          requestId: 'borrow-8888888888888888', hubEntityId: HUB, borrowerEntityId: USER,
+          tokenId: 1, amount: 1_000n, termId: '1d', maxInterestBps: 500,
+          maxLateMs: 0, expiresAt: 10_000,
+        },
+      },
+      false,
+      1_000,
+    );
+    expect(mReq.ok).toBe(true);
+    const mDisb = await applyAccountTxToMutableReplica(
+      mirrored,
+      {
+        type: 'lending_disburse',
+        data: {
+          loanId: 'loan-8888888888888888', requestId: 'borrow-8888888888888888',
+          hubEntityId: HUB, borrowerEntityId: USER,
+          tokenId: 1, amount: 1_000n, termId: '1d', interestBps: 0, maxInterestBps: 500,
+          lateMs: 0, maxLateMs: 0, expiresAt: 10_000,
+        },
+      },
+      true,
+      1_100,
+    );
+    expect(mDisb.ok).toBe(true);
+    mirrored.proofHeader = { ...mirrored.proofHeader, fromEntity: USER, toEntity: HUB };
+    const mClaim = mirrored.state.subcontracts.get('loan-8888888888888888')!;
+    if (!('kind' in mClaim)) throw new Error('expected lending covenant');
+    const mRepayOver: AccountTx = {
+      type: 'lending_repay',
+      data: {
+        loanId: 'loan-8888888888888888', hubEntityId: HUB, borrowerEntityId: USER,
+        tokenId: 1, amount: 1_001n, claimHash: lendingCovenantHash(mClaim),
+      },
+    };
+    const mRepaySmall: AccountTx = {
+      type: 'lending_repay',
+      data: { ...mRepayOver.data, amount: 250n },
+    };
+    expect(queuedTokenDebit(mirrored, [mRepaySmall, mRepayOver], 1, false)).toBe(1_000n);
+    expect(matchingDebtorLendingClaim(mirrored, mRepayOver, 1, true, false)).toBeUndefined();
   });
 });
