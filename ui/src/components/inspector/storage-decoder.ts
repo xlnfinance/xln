@@ -97,7 +97,7 @@ const decodeTreeTagLabel = (bytes: Uint8Array, tag: number): string | null => {
       return `live/book-${kind}/${owner}/${pair.value}/${sideName}/${hexOf(bytes.subarray(pair.nextOffset + 1), 16)}`;
     }
   }
-  if ((tag === 0x2f || tag === 0x30) && bytes.byteLength >= 68) {
+  if ((tag === 0x2f || tag === 0x30) && bytes.byteLength >= 67) {
     const owner = readEntityId(bytes, 1);
     const peer = readEntityId(bytes, 33);
     const nsTag = bytes[65] ?? -1;
@@ -105,7 +105,7 @@ const decodeTreeTagLabel = (bytes: Uint8Array, tag: number): string | null => {
     const kind = tag === 0x2f ? 'branch' : 'leaf';
     if (owner && peer) return `live/account-${kind}/${owner}/${peer}/${nsName}/${hexOf(bytes.subarray(66), 16)}`;
   }
-  if ((tag === 0x37 || tag === 0x38) && bytes.byteLength >= 36) {
+  if ((tag === 0x37 || tag === 0x38) && bytes.byteLength >= 35) {
     const owner = readEntityId(bytes, 1);
     const nsTag = bytes[33] ?? -1;
     const nsName = ENTITY_TREE_NAMES.get(nsTag) ?? `ns-${nsTag}`;
@@ -122,10 +122,14 @@ export const decodeStorageKeyLabel = (bytes: Uint8Array): string | null => {
   const height = readU64(bytes, 1);
   if (tag === 0x20 && bytes.byteLength === 1) return 'head';
   if (tag === 0x10 && height !== null && bytes.byteLength === 9) return `frame/${height}`;
-  if (tag === 0x11 && bytes.byteLength > 5) {
-    const owner = decodeStorageKeyLabel(bytes.subarray(1, bytes.byteLength - 4));
-    const chunkIndex = readU32(bytes, bytes.byteLength - 4);
-    return `bounded-chunk/${owner ?? hexOf(bytes.subarray(1, bytes.byteLength - 4), 16)}#${chunkIndex ?? '?'}`;
+  if (tag === 0x11 && bytes.byteLength > 7) {
+    const ownerLen = readU16(bytes, 1);
+    if (ownerLen !== null && ownerLen >= 1 && bytes.byteLength === 3 + ownerLen + 4) {
+      const ownerBytes = bytes.subarray(3, 3 + ownerLen);
+      const owner = decodeStorageKeyLabel(ownerBytes);
+      const chunkIndex = readU32(bytes, 3 + ownerLen);
+      return `bounded-chunk/${owner ?? hexOf(ownerBytes, 16)}#${chunkIndex ?? '?'}`;
+    }
   }
   if (tag === 0x12 && height !== null && bytes.byteLength === 9) return `snapshot/manifest/${height}`;
   if (tag === 0x13 && height !== null && bytes.byteLength === 9) return `runtime-output-index/${height}`;
