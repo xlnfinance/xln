@@ -1057,8 +1057,8 @@ describe('runtime recovery tower', () => {
   });
 
   test('decryptRuntimeRecoveryBundle distinguishes pre-reset JSON v2 from unknown future binary magic', async () => {
-    const runtimeId = `0x${'ab'.repeat(20)}`;
     const runtimeSeed = 'recovery-magic-check-seed';
+    const runtimeId = String(createEmptyEnv(runtimeSeed).runtimeId).toLowerCase();
     const { keccak256, toUtf8Bytes } = await import('ethers');
     const aesKey = getBytes(keccak256(toUtf8Bytes(`xln:recovery:key:v1|${runtimeId}|${runtimeSeed}`)));
     const cryptoKey = await crypto.subtle.importKey('raw', aesKey, { name: 'AES-GCM' }, false, ['encrypt']);
