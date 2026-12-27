@@ -20,7 +20,9 @@ export function previewLendingTerms(amount: string, rate: string, decimals: Toke
   try {
     const principal = parseAmount(amount, decimals);
     if (principal <= 0n) throw new Error('Enter a positive amount');
-    const interestBps = normalizeInterestBps(rate);
+    const trimmedRate = rate.trim();
+    if (!/^\d+$/.test(trimmedRate)) throw new Error(`LENDING_INVALID_INTEREST_BPS: ${rate}`);
+    const interestBps = normalizeInterestBps(Number(trimmedRate));
     const coupon = computeLendingInterest(principal, interestBps);
     const maximum = late ? lendingLoanMaximumAmount({ principalAmount: principal, interestBps, openedAt: 0,
       accruedAt: 0, accruedInterest: 0n, interestRemainder: 0n, ...late }) : principal + coupon;
