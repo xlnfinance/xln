@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { safeStringify } from '../../protocol/serialization';
 import {
   FLIGHT_RECORDER_MAX_BYTES,
   buildAccountWalReproPointer,
@@ -64,12 +65,12 @@ test('WAL repro pointer enforces strict size cap and field validation', () => {
   expect(() => decodeAccountWalReproPointer('x'.repeat(FLIGHT_RECORDER_MAX_BYTES + 1))).toThrow(
     'FLIGHT_RECORDER_POINTER_TOO_LARGE',
   );
-  expect(() => decodeAccountWalReproPointer(JSON.stringify({ version: 2, kind: 'account_wal_pointer' }))).toThrow(
+  expect(() => decodeAccountWalReproPointer(safeStringify({ version: 2, kind: 'account_wal_pointer' }))).toThrow(
     'FLIGHT_RECORDER_POINTER_SCHEMA_INVALID',
   );
   expect(() => decodeAccountWalReproPointer('[]')).toThrow('FLIGHT_RECORDER_POINTER_INVALID');
   expect(() =>
-    decodeAccountWalReproPointer(JSON.stringify({
+    decodeAccountWalReproPointer(safeStringify({
       version: 1, kind: 'account_wal_pointer', walHeight: 1, entityId: '0xaa',
       accountKey: '0xaa:0xbb', errorCode: 'ERR', expectedPreRoot: '0x11',
       expectedPostRoot: null, recordedAtMs: 1_000,
