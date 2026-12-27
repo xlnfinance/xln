@@ -128,7 +128,7 @@ describe('FastBoot W2 batched RPC and cache seeding', () => {
     }))).rejects.toThrow('J_STACK_SHARE_DEPOSITORY_MISMATCH');
   });
 
-  test('readBatchedErc20TokenInfos batches 3 calls per token and matches FinTS fallback/error policy', async () => {
+  test('readBatchedErc20TokenInfos batches 3 calls per token and matches FinTS placeholder/error policy', async () => {
     const sent: RpcBatchRequest[][] = [];
     const entries = [
       { tokenId: 1, contractAddress: TOKEN_A, externalTokenId: 0n },
