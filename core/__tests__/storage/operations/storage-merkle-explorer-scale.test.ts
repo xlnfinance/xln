@@ -25,6 +25,7 @@ import {
   keyLiveEntity,
   keyLiveEntityField,
   keyLiveEntityFieldChunk,
+  keyLiveReplicaMeta,
   keySnapshotManifest,
 } from '../../../node/storage/keys';
 import { encodeBuffer } from '../../../node/storage/codec/codec';
@@ -640,11 +641,40 @@ test('Merkle explorer walks root -> entities -> entity -> field/tree -> book/sid
       }
     }
     expect(mLeaves).toBeGreaterThanOrEqual(6);
-    expect(mRedactedPaths.length).toBeGreaterThanOrEqual(6);
+    expect(mRedactedPaths.length).toBeGreaterThanOrEqual(12);
   } finally {
     clearRuntimeMachineGraphCache(machineDb as unknown as RuntimeDbLike);
     await machineDb.close();
   }
+
+  // replica-meta (0x26) carrying crossPullClose and materializeCrossJurisdictionClear binary reveals
+  // must redact `binary` and null `rawHex` (both direct and via RuntimeAdapter).
+  const rmCrossPull = '0x' + 'ab'.repeat(32) + '1111';
+  const rmMatClear = '0x' + 'cd'.repeat(32) + '2222';
+  const rmKey = keyLiveReplicaMeta(entityId, signer.toLowerCase());
+  const rmOrig = await wal.get(rmKey);
+  await wal.put(rmKey, encodeBuffer({
+    certifiedFrameHead: {
+      frame: {
+        txs: [
+          { type: 'crossPullClose', data: { binary: rmCrossPull, lockId: 'rm-1' } },
+          { type: 'materializeCrossJurisdictionClear', data: { binary: rmMatClear, lockId: 'rm-2' } },
+        ],
+      },
+    },
+  }));
+  const rmNodeId = `replica-meta:${entityId}:${signer.toLowerCase()}`;
+  const rmDirect = await readMerkleExplorerNode(db, { nodeId: rmNodeId, includeSecrets: false });
+  const rmAdapter = await resolveRuntimeAdapterRead<typeof rmDirect>(adapterCtx, 'storage/merkle', { q: rmNodeId });
+  for (const res of [rmDirect, rmAdapter]) {
+    expect(res.rawHex).toBeNull();
+    const json = safeStringify(res.decoded);
+    expect(json).not.toContain(rmCrossPull);
+    expect(json).not.toContain(rmMatClear);
+    expect(json).toContain('rm-1');
+    expect(json).toContain('rm-2');
+  }
+  if (rmOrig) await wal.put(rmKey, rmOrig);
 
   // 200 O(1) clicks stay well under CI-safe 50 ms p99.
   const targets = ['root', 'entities', `entity:${entityId}`, 'machine', 'wal:frame', 'replica-meta'];

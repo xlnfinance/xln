@@ -3,6 +3,7 @@
 const SECRET_KEY_PATTERN = /seed|privatekey|mnemonic|secret|encprivkey/i;
 
 const COMPACT_REDACTED_KEYS: ReadonlySet<string> = new Set([
+  'binary',
   'encodedbatch',
   'rawtransaction',
   'competingtransactions',
@@ -118,21 +119,8 @@ const redactInternal = (value: unknown, seen: Set<object>): RedactResult => {
     if (!isPlainObject(value)) return { value, redacted: false };
 
     let redacted = false;
-    const isCrossPullClose = value['type'] === 'cross_pull_close';
     const out: Record<string, unknown> = {};
     for (const [key, entryValue] of Object.entries(value)) {
-      if (isCrossPullClose && key === 'data' && entryValue && typeof entryValue === 'object' && isPlainObject(entryValue)) {
-        const nested = redactInternal(entryValue, seen);
-        const dataRec = nested.value as Record<string, unknown>;
-        if (Object.hasOwn(dataRec, 'binary') && isNonEmptySensitiveValue(dataRec['binary'])) {
-          out[key] = { ...dataRec, binary: REDACTED_VALUE };
-          redacted = true;
-          continue;
-        }
-        if (nested.redacted) redacted = true;
-        out[key] = nested.value;
-        continue;
-      }
       const next = redactEntryValue(key, entryValue, seen);
       if (next.redacted) redacted = true;
       out[key] = next.value;

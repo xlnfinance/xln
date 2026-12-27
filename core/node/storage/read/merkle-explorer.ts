@@ -144,11 +144,12 @@ const MAX_DECODED_PREVIEW_BYTES = 256 * 1024;
 
 const boundDecodedPayload = (value: unknown, logicalBytes: number, chunkCount: number): unknown => {
   const serialized = safeStringify(value);
-  if (serialized.length <= MAX_DECODED_PREVIEW_BYTES) return value;
+  const serializedBytes = Buffer.byteLength(serialized, 'utf8');
+  if (serializedBytes <= MAX_DECODED_PREVIEW_BYTES) return value;
   return {
     truncated: true,
     logicalBytes,
-    serializedBytes: serialized.length,
+    serializedBytes,
     chunkCount,
     preview: serialized.slice(0, 8_192),
   };
@@ -213,7 +214,7 @@ const liveHeadSkewMeta = (ctx: ExplorerCtx): Record<string, unknown> =>
     ? {
       materializedHeight: ctx.height,
       headHeight: ctx.head.latestHeight,
-      replicaMetaHeightNote: 'live replica-meta (0x26) and certified board (0x2a) rows are written every frame and may be newer than latestMaterializedHeight',
+      replicaMetaHeightNote: 'live replica-meta (0x26) and certified board (0x2a) rows are updated on checkpoints and may be newer than latestMaterializedHeight',
     }
     : {};
 
@@ -242,16 +243,11 @@ const pathSegmentName = (segment: unknown): string => {
 };
 
 const classifySecretPath = (path: readonly unknown[]): 'seed' | 'compact' | null => {
-  let seenCrossPull = false;
-  let seenData = false;
   for (const segment of path) {
     const name = pathSegmentName(segment);
     if (!name) continue;
     if (isSecretKey(name)) return 'seed';
     if (isSensitiveKey(name)) return 'compact';
-    if (name === 'cross_pull_close') seenCrossPull = true;
-    else if (seenCrossPull && name === 'data') seenData = true;
-    else if (seenData && name === 'binary') return 'compact';
   }
   return null;
 };
@@ -724,7 +720,7 @@ const readEntityTreeNode = async (
       children: [],
       nextCursor: null,
       rawHex: redactedValue.redacted ? null : toRawHexPreview(raw),
-      decoded: redactedValue.value,
+      decoded: boundDecodedPayload(redactedValue.value, raw.byteLength, 0),
     });
   }
   throw new MerkleExplorerError('E_BAD_QUERY', `invalid entity tree mode: ${mode}`);
@@ -1102,7 +1098,7 @@ const readAccountTreeNode = async (
       children: [],
       nextCursor: null,
       rawHex: redactedValue.redacted ? null : toRawHexPreview(raw),
-      decoded: redactedValue.value,
+      decoded: boundDecodedPayload(redactedValue.value, raw.byteLength, 0),
     });
   }
   throw new MerkleExplorerError('E_BAD_QUERY', `invalid account tree mode: ${mode}`);
@@ -1439,9 +1435,13 @@ const readReplicaMetaNode = async (ctx: ExplorerCtx, parts: readonly string[]): 
     children: [],
     nextCursor: null,
     rawHex: redactedValue.redacted ? null : toRawHexPreview(raw),
-    decoded: ctx.source === 'live' && ctx.head.latestHeight !== ctx.height
-      ? { meta: redactedValue.value, ...liveHeadSkewMeta(ctx) }
-      : redactedValue.value,
+    decoded: boundDecodedPayload(
+      ctx.source === 'live' && ctx.head.latestHeight !== ctx.height
+        ? { meta: redactedValue.value, ...liveHeadSkewMeta(ctx) }
+        : redactedValue.value,
+      raw.byteLength,
+      0,
+    ),
   });
 };
 
