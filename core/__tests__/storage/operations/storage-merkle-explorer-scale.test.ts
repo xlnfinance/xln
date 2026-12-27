@@ -13,6 +13,7 @@ import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from 
 import { generateLazyEntityId } from '../../../entity/factory';
 import { createTestEntityImportRuntimeTx } from '../../../qa/entity-creation-fixture';
 import { createTestJReplica } from '../../helpers/j-replica';
+import { safeStringify } from '../../../protocol/serialization';
 import { getPerfMs } from '../../../support/time';
 import { saveRuntimeFrameToStorage } from '../../../node/storage';
 import { clearRuntimeMachineGraphCache } from '../../../node/storage/wal/runtime-machine-graph';
@@ -201,13 +202,13 @@ test('Merkle explorer walks root -> entities -> entity -> field/tree -> book/sid
   expect(profileChild).toBeDefined();
   const liveProfile = await readMerkleExplorerNode(db, { nodeId: profileChild?.nodeId });
   expect(liveProfile.within10KbBudget).toBe(true);
-  expect(JSON.stringify(liveProfile.decoded)).toContain('ExplorerEntityV2');
+  expect(safeStringify(liveProfile.decoded)).toContain('ExplorerEntityV2');
 
   // Snapshot R1 retains pre-update profile while live R2 shows ExplorerEntityV2.
   const snapProfile = await readMerkleExplorerNode(db, { nodeId: profileChild?.nodeId, atHeight: 1 });
   expect(snapProfile.source).toBe('snapshot');
   expect(snapProfile.height).toBe(1);
-  expect(JSON.stringify(snapProfile.decoded)).not.toContain('ExplorerEntityV2');
+  expect(safeStringify(snapProfile.decoded)).not.toContain('ExplorerEntityV2');
 
   // Orderbook traversal: book -> side:0 (Bids) -> leaf with decoded priceTicks & page slots (live & snapshot R1).
   const booksNode = await readMerkleExplorerNode(db, { nodeId: `entity:${entityId}:books` });
@@ -228,7 +229,7 @@ test('Merkle explorer walks root -> entities -> entity -> field/tree -> book/sid
     expect(cursorNode.within10KbBudget).toBe(true);
   }
   expect(cursorNode.kind).toBe('radix-leaf');
-  expect(JSON.stringify(cursorNode.decoded)).toContain('priceTicks');
+  expect(safeStringify(cursorNode.decoded)).toContain('priceTicks');
   // Parent breadcrumb walks back up to Bids root.
   expect(cursorNode.breadcrumbs.some(c => c.nodeId === bidsChild?.nodeId)).toBe(true);
 
@@ -244,7 +245,7 @@ test('Merkle explorer walks root -> entities -> entity -> field/tree -> book/sid
     expect(n.within10KbBudget).toBe(true);
     if (n.kind === 'radix-leaf') {
       checkedLeaves += 1;
-      const serialized = JSON.stringify(n.decoded);
+      const serialized = safeStringify(n.decoded);
       if (/entityEncryptionSeeds|runtimeSeed/i.test(serialized)) {
         expect(serialized).toContain('[REDACTED_SECRET_SEED]');
         sawRedactedOrChecked = true;
