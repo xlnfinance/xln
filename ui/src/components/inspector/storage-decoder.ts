@@ -1,6 +1,7 @@
 import { decodeBinaryPayload } from '@xln/core/protocol/serialization/binary-codec';
 import { safeStringify } from '@xln/core/protocol/serialization';
 import { STORAGE_ACCOUNT_FIELD_BY_TAG } from '@xln/core/node/storage/schema/account-field-tags';
+import { STORAGE_ENTITY_FIELD_BY_TAG } from '@xln/core/node/storage/schema/entity/field-tags';
 
 export type DecodedBlob = {
   label: string;
@@ -11,6 +12,31 @@ export type DecodedBlob = {
 };
 
 const decoder = new TextDecoder();
+
+const ENTITY_TREE_NAMES: ReadonlyMap<number, string> = new Map([
+  [1, 'paybookEntries'],
+  [3, 'crossJurisdictionSwaps'],
+  [4, 'crossJurisdictionAuthorizations'],
+  [7, 'crontabHooks'],
+  [8, 'deferredAccountProposals'],
+  [9, 'settlementContinuations'],
+]);
+
+const ACCOUNT_TREE_NAMES: ReadonlyMap<number, string> = new Map([
+  [1, 'deltas'],
+  [2, 'locks'],
+  [3, 'pulls'],
+  [4, 'swapOffers'],
+  [5, 'subcontracts'],
+  [6, 'lendingIntents'],
+  [7, 'requestedRebalance'],
+  [8, 'requestedRebalanceFeeState'],
+  [9, 'rebalanceFeePolicies'],
+  [10, 'pendingWithdrawals'],
+  [11, 'rebalanceShadowPolicy'],
+  [12, 'rebalanceShadowSubmitted'],
+  [13, 'pendingJClaims'],
+]);
 
 export const formatBytes = (byteLength: number): string => {
   if (!Number.isFinite(byteLength) || byteLength < 0) return '-';
@@ -49,181 +75,121 @@ const readU64 = (bytes: Uint8Array, offset = 1): number | null =>
 const readEntityId = (bytes: Uint8Array, offset: number): string | null =>
   bytes.byteLength < offset + 32 ? null : `0x${hexOf(bytes.subarray(offset, offset + 32))}`;
 
-const readTextAt = (bytes: Uint8Array, offset: number): string | null => {
+const readTextAt = (bytes: Uint8Array, offset: number): { value: string; nextOffset: number } | null => {
   const len = readU16(bytes, offset);
   if (len === null || bytes.byteLength < offset + 2 + len) return null;
-  return decoder.decode(bytes.subarray(offset + 2, offset + 2 + len));
+  return {
+    value: decoder.decode(bytes.subarray(offset + 2, offset + 2 + len)),
+    nextOffset: offset + 2 + len,
+  };
 };
 
+const decodeTreeTagLabel = (bytes: Uint8Array, tag: number): string | null => {
+  if (tag === 0x15) return `runtime-machine/branch/${hexOf(bytes.subarray(1), 16) || 'root'}`;
+  if (tag === 0x16) return `runtime-machine/leaf/${hexOf(bytes.subarray(1), 16)}`;
+  if (tag === 0x2d || tag === 0x2e) {
+    const owner = readEntityId(bytes, 1);
+    const pair = readTextAt(bytes, 33);
+    const side = pair ? bytes[pair.nextOffset] : undefined;
+    if (owner && pair && (side === 0 || side === 1)) {
+      const kind = tag === 0x2d ? 'branch' : 'leaf';
+      const sideName = side === 0 ? 'bid' : 'ask';
+      return `live/book-${kind}/${owner}/${pair.value}/${sideName}/${hexOf(bytes.subarray(pair.nextOffset + 1), 16)}`;
+    }
+  }
+  if ((tag === 0x2f || tag === 0x30) && bytes.byteLength >= 68) {
+    const owner = readEntityId(bytes, 1);
+    const peer = readEntityId(bytes, 33);
+    const nsTag = bytes[65] ?? -1;
+    const nsName = ACCOUNT_TREE_NAMES.get(nsTag) ?? `ns-${nsTag}`;
+    const kind = tag === 0x2f ? 'branch' : 'leaf';
+    if (owner && peer) return `live/account-${kind}/${owner}/${peer}/${nsName}/${hexOf(bytes.subarray(66), 16)}`;
+  }
+  if ((tag === 0x37 || tag === 0x38) && bytes.byteLength >= 36) {
+    const owner = readEntityId(bytes, 1);
+    const nsTag = bytes[33] ?? -1;
+    const nsName = ENTITY_TREE_NAMES.get(nsTag) ?? `ns-${nsTag}`;
+    const kind = tag === 0x37 ? 'branch' : 'leaf';
+    if (owner) return `live/entity-${kind}/${owner}/${nsName}/${hexOf(bytes.subarray(34), 16)}`;
+  }
+  return null;
+};
+
+/** Decode Schema v12 physical LevelDB/IndexedDB key prefixes into readable JEA labels. */
 export const decodeStorageKeyLabel = (bytes: Uint8Array): string | null => {
   const tag = bytes[0];
+  if (tag === undefined) return null;
   const height = readU64(bytes, 1);
   if (tag === 0x20 && bytes.byteLength === 1) return 'head';
-  if (tag === 0x10 && height !== null) return `frame/${height}`;
-  if (tag === 0x11 && height !== null) return `diff/${height}`;
-  if (tag === 0x12 && height !== null && bytes.byteLength === 9) return `snapshot/manifest/${height}`;
-  if (tag === 0x21) return `live/entity/${readEntityId(bytes, 1) ?? hexOf(bytes)}`;
-  if (tag === 0x22) {
-    const owner = readEntityId(bytes, 1);
-    const peer = readEntityId(bytes, 33);
-    if (owner && peer) return `live/account/${owner}/${peer}`;
+  if (tag === 0x10 && height !== null && bytes.byteLength === 9) return `frame/${height}`;
+  if (tag === 0x11 && bytes.byteLength > 5) {
+    const owner = decodeStorageKeyLabel(bytes.subarray(1, bytes.byteLength - 4));
+    const chunkIndex = readU32(bytes, bytes.byteLength - 4);
+    return `bounded-chunk/${owner ?? hexOf(bytes.subarray(1, bytes.byteLength - 4), 16)}#${chunkIndex ?? '?'}`;
   }
-  if (tag === 0x24 && bytes.byteLength === 66) {
-    const owner = readEntityId(bytes, 1);
-    const peer = readEntityId(bytes, 33);
-    const field = STORAGE_ACCOUNT_FIELD_BY_TAG.get(bytes[65] ?? -1);
-    if (owner && peer && field) return `live/account-field/${owner}/${peer}/${field}`;
+  if (tag === 0x12 && height !== null && bytes.byteLength === 9) return `snapshot/manifest/${height}`;
+  if (tag === 0x13 && height !== null && bytes.byteLength === 9) return `runtime-output-index/${height}`;
+  if (tag === 0x14 && height !== null) {
+    const replica = readTextAt(bytes, 9);
+    return replica ? `entity-context/${height}/${replica.value}` : `entity-context/${height}`;
+  }
+  if (tag === 0x1a && height !== null && bytes.byteLength === 13) {
+    return `runtime-output-body/${height}#${readU32(bytes, 9) ?? '?'}`;
+  }
+  const treeLabel = decodeTreeTagLabel(bytes, tag);
+  if (treeLabel) return treeLabel;
+  if (tag === 0x21 && bytes.byteLength === 33) return `live/entity/${readEntityId(bytes, 1) ?? '?'}`;
+  if (tag === 0x22 && bytes.byteLength === 65) {
+    return `live/account/${readEntityId(bytes, 1) ?? '?'}/${readEntityId(bytes, 33) ?? '?'}`;
   }
   if (tag === 0x23) {
     const owner = readEntityId(bytes, 1);
     const pair = readTextAt(bytes, 33);
-    if (owner && pair) return `live/book/${owner}/${pair}`;
+    if (owner && pair) return `live/book/${owner}/${pair.value}`;
   }
-  if (tag === 0x26 && bytes.byteLength === 65) {
-    return `live/replica-meta/${readEntityId(bytes, 1) ?? '?'}/${readEntityId(bytes, 33) ?? '?'}`;
-  }
-  if ((tag === 0x2a || tag === 0x2b || tag === 0x2c) && bytes.byteLength === 33) {
-    const family = tag === 0x2a ? 'certified-board' : tag === 0x2b ? 'consumption' : 'account-j-claim';
-    return `${family}/${readEntityId(bytes, 1) ?? '?'}`;
-  }
-  if (tag === 0x31 || tag === 0x32 || tag === 0x33 || tag === 0x34) {
-    const family = tag === 0x31 ? 'snapshot/entity' : tag === 0x32 ? 'snapshot/account' : tag === 0x33 ? 'snapshot/book' : 'snapshot/replica-meta';
-    const owner = readEntityId(bytes, 9);
-    if (height !== null && owner) return `${family}/${height}/${owner}`;
-  }
-  if (tag === 0x7e) {
-    const logicalLen = readU16(bytes, 1);
-    if (logicalLen !== null && bytes.byteLength >= 3 + logicalLen + 1) {
-      const logical = decodeStorageKeyLabel(bytes.subarray(3, 3 + logicalLen)) ?? hexOf(bytes.subarray(3, 3 + logicalLen), 24);
-      const kind = bytes[3 + logicalLen];
-      if (kind === 0) return `rebranch/${logical}/leaf/${readU32(bytes, 4 + logicalLen) ?? '?'}`;
-      if (kind === 1) return `rebranch/${logical}/branch/${hexOf(bytes.subarray(5 + logicalLen)) || 'root'}`;
-    }
-  }
-  if (tag === 0x00 && bytes.byteLength === 1) return 'frame-db/head';
-  if (tag === 0x01 && bytes.byteLength >= 73) {
+  if (tag === 0x24 && (bytes.byteLength === 66 || bytes.byteLength === 70)) {
     const owner = readEntityId(bytes, 1);
     const peer = readEntityId(bytes, 33);
-    const accountHeight = readU64(bytes, 65);
-    if (owner && peer && accountHeight !== null) return `frame-db/account/${owner}/${peer}/${accountHeight}`;
+    const field = STORAGE_ACCOUNT_FIELD_BY_TAG.get(bytes[65] ?? -1) ?? `tag-${bytes[65] ?? '?'}`;
+    const chunk = bytes.byteLength === 70 ? `#${readU32(bytes, 66) ?? '?'}` : '';
+    if (owner && peer) return `live/account-field/${owner}/${peer}/${field}${chunk}`;
   }
-  if (tag === 0x02 && height !== null) return `frame-db/runtime-activity/${height}`;
-  if (tag === 0x04 && bytes.byteLength >= 81) {
+  if (tag === 0x26 && bytes.byteLength === 65) {
+    return `live/replica-meta/${readEntityId(bytes, 1) ?? '?'}/0x${hexOf(bytes.subarray(45, 65))}`;
+  }
+  if (tag === 0x2a && (bytes.byteLength === 66 || bytes.byteLength === 68)) {
+    const owner = readEntityId(bytes, 1) ?? '?';
+    const nodeKind = bytes[33] === 0 ? 'branch' : bytes[33] === 1 ? 'leaf' : 'unknown';
+    return `certified-board/${owner}/${nodeKind}/${hexOf(bytes.subarray(34), 16)}`;
+  }
+  if (tag === 0x31 && height !== null && bytes.byteLength === 41) {
+    return `snapshot/entity/${height}/${readEntityId(bytes, 9) ?? '?'}`;
+  }
+  if (tag === 0x32 && height !== null && bytes.byteLength === 73) {
+    return `snapshot/account/${height}/${readEntityId(bytes, 9) ?? '?'}/${readEntityId(bytes, 41) ?? '?'}`;
+  }
+  if (tag === 0x33 && height !== null) {
     const owner = readEntityId(bytes, 9);
-    const peer = readEntityId(bytes, 41);
-    const accountHeight = readU64(bytes, 73);
-    if (height !== null && owner && peer && accountHeight !== null) {
-      return `frame-db/account-by-core/${height}/${owner}/${peer}/${accountHeight}`;
-    }
+    const pair = readTextAt(bytes, 41);
+    if (owner && pair) return `snapshot/book/${height}/${owner}/${pair.value}`;
+  }
+  if (tag === 0x34 && height !== null && bytes.byteLength === 73) {
+    return `snapshot/replica-meta/${height}/${readEntityId(bytes, 9) ?? '?'}/0x${hexOf(bytes.subarray(53, 73))}`;
+  }
+  if (tag === 0x35 && height !== null && bytes.byteLength > 10) {
+    const inner = decodeStorageKeyLabel(bytes.subarray(9));
+    return `snapshot/graph/${height}/${inner ?? hexOf(bytes.subarray(9), 16)}`;
+  }
+  if (tag === 0x36 && (bytes.byteLength === 34 || bytes.byteLength === 38)) {
+    const owner = readEntityId(bytes, 1);
+    const field = STORAGE_ENTITY_FIELD_BY_TAG.get(bytes[33] ?? -1) ?? `tag-${bytes[33] ?? '?'}`;
+    const chunk = bytes.byteLength === 38 ? `#${readU32(bytes, 34) ?? '?'}` : '';
+    if (owner) return `live/entity-field/${owner}/${field}${chunk}`;
   }
   return null;
 };
 
-const startsWith = (bytes: Uint8Array, prefix: readonly number[]): boolean =>
-  bytes.byteLength >= prefix.length && prefix.every((byte, index) => bytes[index] === byte);
-
-const ACCOUNT_FIELDS_MAGIC = [0x58, 0x4c, 0x4e, 0x41, 0x46, 0x01] as const; // "XLNAF\x01"
-const REBRANCH_MANIFEST_MAGIC = [0x58, 0x4c, 0x4e, 0x52, 0x42, 0x01] as const; // "XLNRB\x01"
-
-const decodeStorageEnvelope = (bytes: Uint8Array, keyLabel?: string): DecodedBlob | null => {
-  if (startsWith(bytes, ACCOUNT_FIELDS_MAGIC)) {
-    const logicalBytes = readU32(bytes, 6);
-    const fieldCount = readU16(bytes, 42);
-    const valid = logicalBytes !== null && fieldCount !== null && bytes.byteLength === 44 + fieldCount * 33;
-    const fields = valid
-      ? Array.from({ length: fieldCount }, (_, index) => {
-          const offset = 44 + index * 33;
-          const tag = bytes[offset] ?? -1;
-          return {
-            tag,
-            field: STORAGE_ACCOUNT_FIELD_BY_TAG.get(tag) ?? `unknown-${tag}`,
-            hash: `0x${hexOf(bytes.subarray(offset + 1, offset + 33))}`,
-          };
-        })
-      : [];
-    const value = {
-      format: 'typed Account fields',
-      valid,
-      logicalBytes,
-      logicalHash: `0x${hexOf(bytes.subarray(10, 42))}`,
-      fieldCount,
-      fields,
-    };
-    return {
-      label: valid ? 'xln/account-fields' : 'CORRUPT account-fields',
-      preview: `logical=${formatBytes(logicalBytes ?? 0)} fields=${fieldCount ?? '?'} valid=${valid}`,
-      pretty: safeStringify(value, 2),
-      byteLength: bytes.byteLength,
-      valid,
-    };
-  }
-
-  if (startsWith(bytes, REBRANCH_MANIFEST_MAGIC)) {
-    const totalBytes = readU32(bytes, 6);
-    const leafCount = readU32(bytes, 10);
-    const rootKind = bytes[14] === 1 ? 'leaf' : bytes[14] === 2 ? 'branch' : 'invalid';
-    const pathBytes = bytes[15] ?? 0xff;
-    const hashOffset = 16 + pathBytes;
-    const valid = pathBytes <= 4 && rootKind !== 'invalid' && bytes.byteLength === hashOffset + 48;
-    const value = {
-      format: 'mutable rebranch manifest',
-      valid,
-      totalBytes,
-      leafCount,
-      rootKind,
-      rootPath: hexOf(bytes.subarray(16, hashOffset)),
-      rootHash: `0x${hexOf(bytes.subarray(hashOffset, hashOffset + 32))}`,
-      checksum: `0x${hexOf(bytes.subarray(hashOffset + 32, hashOffset + 48))}`,
-    };
-    return {
-      label: valid ? 'xln/rebranch-manifest' : 'CORRUPT rebranch-manifest',
-      preview: `${formatBytes(totalBytes ?? 0)} leaves=${leafCount ?? '?'} root=${rootKind} valid=${valid}`,
-      pretty: safeStringify(value, 2),
-      byteLength: bytes.byteLength,
-      valid,
-    };
-  }
-
-  if (keyLabel?.startsWith('rebranch/') && keyLabel.includes('/branch/')) {
-    const pathBytes = bytes[1] ?? 0xff;
-    const childCount = readU16(bytes, 2 + pathBytes);
-    const valid = bytes[0] === 1 && pathBytes <= 4 && childCount !== null;
-    const value = {
-      format: 'mutable rebranch branch',
-      valid,
-      path: hexOf(bytes.subarray(2, 2 + pathBytes)),
-      childCount,
-      physicalBytes: bytes.byteLength,
-    };
-    return {
-      label: valid ? 'xln/rebranch-branch' : 'CORRUPT rebranch-branch',
-      preview: `path=${value.path || 'root'} children=${childCount ?? '?'} valid=${valid}`,
-      pretty: safeStringify(value, 2),
-      byteLength: bytes.byteLength,
-      valid,
-    };
-  }
-
-  return null;
-};
-
-const withoutKeyDerivedFields = (value: unknown, keyLabel?: string): unknown => {
-  if (!keyLabel || !value || typeof value !== 'object' || Array.isArray(value)) return value;
-  const redundant = keyLabel.startsWith('frame-db/account-by-core/')
-    ? ['coreHeight', 'entityId', 'counterpartyId', 'accountHeight']
-    : keyLabel.startsWith('frame-db/account/')
-      ? ['entityId', 'counterpartyId', 'accountHeight']
-      : [];
-  if (redundant.length === 0) return value;
-  const record = value as Record<string, unknown>;
-  const filtered: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(record)) {
-    if (!redundant.includes(k)) filtered[k] = v;
-  }
-  return filtered;
-};
-
-export const decodeBlob = (raw: unknown, isKey: boolean, keyLabel?: string): DecodedBlob => {
+export const decodeBlob = (raw: unknown, isKey: boolean, _keyLabel?: string): DecodedBlob => {
   const bytes = toBytes(raw);
   if (!bytes) {
     const text = typeof raw === 'string' ? raw : safeStringify(raw, 2);
@@ -246,10 +212,8 @@ export const decodeBlob = (raw: unknown, isKey: boolean, keyLabel?: string): Dec
       byteLength: bytes.byteLength,
     };
   }
-  const envelope = decodeStorageEnvelope(bytes, keyLabel);
-  if (envelope) return envelope;
   try {
-    const decoded = withoutKeyDerivedFields(decodeBinaryPayload(bytes), keyLabel);
+    const decoded = decodeBinaryPayload(bytes);
     const pretty = safeStringify(decoded, 2);
     return {
       label: 'xln/codec',

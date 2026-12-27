@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { safeStringify } from '@xln/core/protocol/serialization';
 import type { RuntimeAdapterTimelineIndexPage, StorageHead } from '@xln/core/node/api/public/runtime-module';
 import type { RuntimeSecurityIncident } from '@xln/core/protocol/errors/security-incident';
 import { getAdapter, getEmbeddedEnv } from '../../runtime/adapter';
 import { useApp } from '../../runtime/store';
 import { decodeBlob, formatBytes, type DecodedBlob } from './storage-decoder';
+import { MerkleTreeExplorer } from './merkle/MerkleTreeExplorer';
 import { Picker } from '../Picker';
 
 type DbMeta = { name: string; version?: number };
 type DbEntry = { index: number; key: DecodedBlob; value: DecodedBlob };
 type KindFilter = 'all' | 'core' | 'infra';
+type DbViewMode = 'merkle' | 'raw';
 
 const PAGE_SIZE = 50;
 const classifyDb = (name: string): 'core' | 'infra' =>
@@ -57,6 +60,14 @@ const readPage = (dbName: string, storeName: string, offset: number): Promise<{ 
   });
 
 export function DatabaseInspector() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const viewMode: DbViewMode = searchParams.get('view') === 'raw' ? 'raw' : 'merkle';
+  const setViewMode = (mode: DbViewMode) => {
+    const next = new URLSearchParams(searchParams);
+    next.set('tab', 'db');
+    next.set('view', mode);
+    setSearchParams(next, { replace: false });
+  };
   const height = useApp(s => s.height);
   const [dbs, setDbs] = useState<DbMeta[]>([]);
   const [kind, setKind] = useState<KindFilter>('all');
@@ -179,6 +190,26 @@ export function DatabaseInspector() {
 
   return (
     <div className="stack" data-testid="pro-db-inspector">
+      <div className="segc" role="group" aria-label="Storage inspector view" style={{ width: 'fit-content' }}>
+        <button
+          type="button"
+          className={viewMode === 'merkle' ? 'active' : ''}
+          onClick={() => setViewMode('merkle')}
+          data-testid="db-view-merkle"
+        >
+          Merkle tree
+        </button>
+        <button
+          type="button"
+          className={viewMode === 'raw' ? 'active' : ''}
+          onClick={() => setViewMode('raw')}
+          data-testid="db-view-raw"
+        >
+          Raw IndexedDB
+        </button>
+      </div>
+
+      {viewMode === 'merkle' ? <MerkleTreeExplorer /> : (
       <div className="card">
         <div className="sect" style={{ marginTop: 0 }}>
           <h3 className="caps">What is saved</h3>
@@ -234,6 +265,26 @@ export function DatabaseInspector() {
         ) : null}
       </div>
 
+      <div className="segc" role="group" aria-label="Storage inspector view" style={{ width: 'fit-content' }}>
+        <button
+          type="button"
+          className={viewMode === 'merkle' ? 'active' : ''}
+          onClick={() => setViewMode('merkle')}
+          data-testid="db-view-merkle"
+        >
+          Merkle tree
+        </button>
+        <button
+          type="button"
+          className={viewMode === 'raw' ? 'active' : ''}
+          onClick={() => setViewMode('raw')}
+          data-testid="db-view-raw"
+        >
+          Raw IndexedDB
+        </button>
+      </div>
+
+      {viewMode === 'merkle' ? <MerkleTreeExplorer /> : (
       <div className="card">
         <div className="sect" style={{ marginTop: 0 }}>
           <h3 className="caps">Records in the databases</h3>
@@ -281,6 +332,7 @@ export function DatabaseInspector() {
           </div>
         ) : null}
       </div>
+      )}
     </div>
   );
 }

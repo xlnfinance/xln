@@ -1,5 +1,4 @@
-import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { MORE, PageHead } from '../components/PageHead';
 import { GraphInspector } from '../components/inspector/GraphInspector';
 import { DatabaseInspector } from '../components/inspector/DatabaseInspector';
@@ -10,7 +9,19 @@ type InspectorTab = 'graph' | 'db' | 'replicas';
 
 export function Inspector() {
   const navigate = useNavigate();
-  const [tab, setTab] = useState<InspectorTab>('graph');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const rawTab = searchParams.get('tab');
+  const tab: InspectorTab = rawTab === 'db' || rawTab === 'replicas' ? rawTab : 'graph';
+  const setTab = (nextTab: InspectorTab) => {
+    const next = new URLSearchParams(searchParams);
+    next.set('tab', nextTab);
+    if (nextTab !== 'db') {
+      next.delete('view');
+      next.delete('node');
+      next.delete('height');
+    }
+    setSearchParams(next, { replace: false });
+  };
   return (
     <div className="screen fade-in" data-testid="pro-inspector-screen">
       <PageHead
