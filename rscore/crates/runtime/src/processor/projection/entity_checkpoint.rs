@@ -205,6 +205,10 @@ pub(crate) fn prepare_entity_checkpoint(
     Ok(PreparedEntityCheckpoint {
         changes: mutations
             .into_iter()
+            .filter(|(key, value)| match value {
+                Some(bytes) => prior.get(key) != Some(bytes),
+                None => prior.contains_key(key),
+            })
             .map(|(key, value)| {
                 Ok(PathNodeChange {
                     key: PathNodeKey::new(key)?,

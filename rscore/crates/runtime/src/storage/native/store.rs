@@ -8,7 +8,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use rusty_leveldb::{DB, LdbIterator, Options, WriteBatch};
+use rusty_leveldb::{CompressorId as _, DB, LdbIterator, Options, WriteBatch, compressor::SnappyCompressor};
+use sha2::{Digest as _, Sha256};
 use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 
 use super::bounded::{logical_length, physical_keys_for_length, physical_rows};
@@ -43,12 +44,12 @@ pub struct NativeRuntimeStore {
     /// stop scanning the whole LevelDB graph. Dropped on a full checkpoint
     /// rewrite; a restart rebuilds it from disk.
     checkpoint_path_nodes: Option<BTreeMap<Vec<u8>, Vec<u8>>>,
-    /// RAM mirror of the stable `0x16 || path` Runtime-machine keys and each
-    /// row's logical byte length, which alone derives its 0x11 continuation
-    /// keys. A restart performs one bounded scan of that current namespace;
-    /// later checkpoints diff exact prior/current physical keys without
-    /// scanning or rewriting obsolete generations.
-    runtime_machine_keys: Option<BTreeMap<Vec<u8>, usize>>,
+    /// RAM mirror of the stable `0x16 || path` Runtime-machine keys, each
+    /// row's logical byte length (which alone derives its 0x11 continuation
+    /// keys), and the SHA-256 digest of its last written logical value. A
+    /// restart performs one bounded scan without digests so the first
+    /// checkpoint refreshes hashes; later checkpoints skip unchanged leaves.
+    runtime_machine_keys: Option<BTreeMap<Vec<u8>, (usize, Option<[u8; 32]>)>>,
     /// Outbox index of the last frame this handle wrote. The next frame
     /// stores only what differs from it; a restart reads it from disk.
     pub(super) output_index: Option<OutputIndex>,
@@ -84,11 +85,12 @@ impl NativeRuntimeStore {
         };
         let options = Options {
             env: Rc::new(env),
-            // Runtime frames are already an append-only WAL stream. Keep one
-            // checkpoint interval resident so LevelDB does not synchronously
-            // compact the same hot bytes between every few frame fsyncs.
-            write_buffer_size: 256 * 1024 * 1024,
+            // Compress SSTable blocks with Snappy and flush WAL buffers at
+            // 32 MiB so durable WAL frames move into compressed SSTables
+            // instead of sitting in a 256 MiB uncompressed .log file.
+            write_buffer_size: 32 * 1024 * 1024,
             max_file_size: 64 * 1024 * 1024,
+            compressor: SnappyCompressor::ID,
             create_if_missing: true,
             error_if_exists: false,
             paranoid_checks: true,
@@ -746,21 +748,29 @@ fn put_checkpoint_rows(
 fn put_runtime_machine_rows(
     batch: &mut WriteBatch,
     graph: &super::types::CheckpointGraph,
-    prior: &BTreeMap<Vec<u8>, usize>,
-) -> Result<BTreeMap<Vec<u8>, usize>, NativeStorageError> {
+    prior: &BTreeMap<Vec<u8>, (usize, Option<[u8; 32]>)>,
+) -> Result<BTreeMap<Vec<u8>, (usize, Option<[u8; 32]>)>, NativeStorageError> {
     let mut next = BTreeMap::new();
     let mut next_physical = BTreeSet::new();
     for leaf in &graph.runtime_machine_leaves {
         let key = runtime_machine_leaf_key(&leaf.path_bytes)?;
-        for (physical_key, physical_value) in physical_rows(&key, &leaf.value_bytes)? {
-            batch.put(&physical_key, &physical_value);
-            next_physical.insert(physical_key);
+        let digest: [u8; 32] = Sha256::digest(&leaf.value_bytes).into();
+        let unchanged = prior.get(&key) == Some(&(leaf.value_bytes.len(), Some(digest)));
+        if unchanged {
+            for physical_key in physical_keys_for_length(&key, leaf.value_bytes.len())? {
+                next_physical.insert(physical_key);
+            }
+        } else {
+            for (physical_key, physical_value) in physical_rows(&key, &leaf.value_bytes)? {
+                batch.put(&physical_key, &physical_value);
+                next_physical.insert(physical_key);
+            }
         }
-        next.insert(key, leaf.value_bytes.len());
+        next.insert(key, (leaf.value_bytes.len(), Some(digest)));
     }
     // A removed path, or a retained path whose value shrank below or across
     // a chunk boundary, leaves exactly these physical rows behind.
-    for (key, length) in prior {
+    for (key, (length, _)) in prior {
         for physical_key in physical_keys_for_length(key, *length)? {
             if !next_physical.contains(&physical_key) {
                 batch.delete(&physical_key);
@@ -770,7 +780,9 @@ fn put_runtime_machine_rows(
     Ok(next)
 }
 
-fn runtime_machine_keys(database: &mut DB) -> Result<BTreeMap<Vec<u8>, usize>, NativeStorageError> {
+fn runtime_machine_keys(
+    database: &mut DB,
+) -> Result<BTreeMap<Vec<u8>, (usize, Option<[u8; 32]>)>, NativeStorageError> {
     let mut iterator = database
         .new_iter()
         .map_err(|error| NativeStorageError::Database(error.to_string()))?;
@@ -783,7 +795,7 @@ fn runtime_machine_keys(database: &mut DB) -> Result<BTreeMap<Vec<u8>, usize>, N
         if key.len() == 1 {
             return Err(NativeStorageError::RuntimeMachinePath);
         }
-        keys.insert(key.to_vec(), logical_length(&value)?);
+        keys.insert(key.to_vec(), (logical_length(&value)?, None));
         if !iterator.advance() {
             break;
         }

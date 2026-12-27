@@ -1978,3 +1978,202 @@ fn a_checkpoint_keeps_the_manifest_of_every_entity_that_it_certifies() {
     drop(store);
     cleanup(&path);
 }
+
+fn dir_bytes(path: &std::path::Path) -> u64 {
+    let mut total = 0_u64;
+    if let Ok(entries) = std::fs::read_dir(path) {
+        for entry in entries.flatten() {
+            let meta = entry.metadata().expect("metadata");
+            if meta.is_file() {
+                total += meta.len();
+            }
+        }
+    }
+    total
+}
+
+#[test]
+fn snappy_compresses_sstable_and_reads_uncompressed_db() {
+    let path = temporary_path("snappy-blocks");
+    cleanup(&path);
+    let compressible = "xln-compressible-payload-".repeat(120);
+    let raw_output = output(&compressible);
+    let initial_count = 4_u64;
+    // Seed an uncompressed (compressor = 0) database directly via rusty_leveldb.
+    {
+        let options = rusty_leveldb::Options {
+            create_if_missing: true,
+            compressor: 0,
+            write_buffer_size: 4 * 1024 * 1024,
+            ..rusty_leveldb::Options::default()
+        };
+        let mut db = rusty_leveldb::DB::open(&path, options).expect("open uncompressed db");
+        let mut head = super::types::StorageHead::default();
+        let mut prev_index = None;
+        for height in 1..=initial_count {
+            let f = encoded_frame(height, vec![raw_output.clone()], None).expect("frame");
+            let planned = crate::storage::outbox_index::plan_output_rows(
+                height,
+                &f.commit.outputs,
+                prev_index.as_ref(),
+            )
+            .expect("plan outputs");
+            let mut batch = rusty_leveldb::WriteBatch::default();
+            batch.put(&super::keys::frame_key(height), &f.commit.frame_bytes);
+            batch.put(
+                &crate::storage::outbox_index::output_index_key(height),
+                &planned.index_row,
+            );
+            for pos in planned.stored {
+                batch.put(
+                    &crate::storage::outbox_index::output_body_key(&planned.index.refs[pos]),
+                    &f.commit.outputs[pos],
+                );
+            }
+            head.latest_height = height;
+            batch.put(
+                super::keys::KEY_HEAD,
+                &super::codec::encode_head(&head).expect("head"),
+            );
+            db.write(batch, true).expect("write uncompressed");
+            prev_index = Some(planned.index);
+        }
+        db.compact_range(&[], &[0xff]).expect("compact uncompressed");
+    }
+    // Reopen with Snappy enabled: old uncompressed blocks read cleanly, new data compresses.
+    let mut store = NativeRuntimeStore::open(&path, NativeStorageConfig::default())
+        .expect("reopen with snappy");
+    assert_eq!(store.head.latest_height, initial_count);
+    assert_eq!(
+        store.read_outputs_at(1).expect("read old uncompressed frame"),
+        vec![raw_output.clone()]
+    );
+
+    let mut logical_bytes = 0_u64;
+    let total_frames = 200_u64;
+    for height in (initial_count + 1)..=total_frames {
+        let mut batch_outputs = Vec::new();
+        for idx in 0..4_u32 {
+            let body = output(&format!("{compressible}-{height}-{idx}"));
+            logical_bytes += body.len() as u64;
+            batch_outputs.push(body);
+        }
+        store
+            .append_frame(frame(height, batch_outputs, None))
+            .expect("append compressed frame");
+    }
+    store
+        .database
+        .compact_range(&[], &[0xff])
+        .expect("compact snappy");
+    let on_disk = dir_bytes(&path);
+    drop(store);
+    assert!(
+        on_disk < logical_bytes / 2,
+        "expected Snappy SSTable ({on_disk} B) < 50% of logical outputs ({logical_bytes} B)"
+    );
+    let mut reopened = NativeRuntimeStore::open(&path, NativeStorageConfig::default())
+        .expect("reopen after compact");
+    assert_eq!(reopened.head.latest_height, total_frames);
+    assert_eq!(
+        reopened.read_outputs_at(1).expect("read frame 1"),
+        vec![raw_output]
+    );
+    drop(reopened);
+    cleanup(&path);
+}
+
+#[test]
+fn incremental_checkpoint_skips_unchanged_runtime_machine_rows() {
+    let path = temporary_path("incremental-machine-rows");
+    cleanup(&path);
+    let (_, leaves) = runtime_machine_fixture();
+    let mut graph = PersistentRadixMap::empty();
+    for leaf in &leaves {
+        graph = graph
+            .updated(
+                leaf.path_bytes.clone(),
+                crate::decode_storage_payload(&leaf.value_bytes).unwrap(),
+                Sha256::digest(&leaf.value_bytes).into(),
+            )
+            .expect("insert");
+    }
+    let entity = |id: u8| PathNodeChange {
+        key: PathNodeKey::new([&[0x21], [id; 32].as_slice()].concat()).unwrap(),
+        value: Some(output("manifest")),
+    };
+    let certified = |id: u8| CanonicalRuntimeEntityHash {
+        entity_id: [id; 32],
+        hash: [0x22; 32],
+        cell_count: 1,
+    };
+    let cp_frame = |height: u64, full: bool, node_changes: Vec<PathNodeChange>| {
+        build_runtime_frame_commit(
+            CanonicalRuntimeFrameDraft {
+                height,
+                timestamp: height,
+                prev_frame_hash: [0; 32],
+                replica_meta_digest: [0x11; 32],
+                runtime_component_digests: vec![],
+                materialized_state: true,
+                certified_entities: Some(vec![certified(0x11)]),
+                runtime_input: json!({"runtimeTxs": [], "entityInputs": []}),
+                runtime_machine_root: Some(RuntimeMachineGraphRoot {
+                    root_hash: graph.root_hash(),
+                    leaf_count: leaves.len() as u64,
+                }),
+                touched_entities: vec![],
+                touched_accounts: vec![],
+                touched_book_entities: vec![],
+            },
+            EntityContextPayloadRows::empty(),
+            vec![],
+            Some(CheckpointGraph {
+                full,
+                node_changes,
+                runtime_machine_leaves: leaves.clone(),
+            }),
+        )
+        .expect("cp frame")
+        .commit
+    };
+    let mut store =
+        NativeRuntimeStore::open(&path, NativeStorageConfig::default()).expect("open store");
+    store
+        .append_frame(cp_frame(1, true, vec![entity(0x11)]))
+        .expect("commit h1");
+    let keys_after_1 = store.runtime_machine_keys.clone().expect("keys cached");
+    assert!(
+        keys_after_1.values().all(|(_, digest)| digest.is_some()),
+        "digests must be populated after first checkpoint"
+    );
+    store
+        .append_frame(cp_frame(2, false, vec![]))
+        .expect("commit h2");
+    assert_eq!(store.runtime_machine_keys.as_ref(), Some(&keys_after_1));
+    let before_reopen = store.recover().expect("recover before reopen");
+    drop(store);
+
+    let mut reopened =
+        NativeRuntimeStore::open(&path, NativeStorageConfig::default()).expect("reopen");
+    let after_reopen = reopened.recover().expect("recover after reopen");
+    assert_eq!(reopened.head.latest_materialized_height, 2);
+    assert_eq!(
+        after_reopen.checkpoint.as_ref().map(|c| c.state_root),
+        before_reopen.checkpoint.as_ref().map(|c| c.state_root)
+    );
+    // First checkpoint after reopen starts with digest = None and refreshes hashes safely.
+    reopened
+        .append_frame(cp_frame(3, false, vec![]))
+        .expect("commit h3");
+    assert!(
+        reopened
+            .runtime_machine_keys
+            .as_ref()
+            .expect("keys refreshed")
+            .values()
+            .all(|(_, digest)| digest.is_some())
+    );
+    drop(reopened);
+    cleanup(&path);
+}
