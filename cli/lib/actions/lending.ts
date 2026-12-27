@@ -83,7 +83,7 @@ const closingTx = (session: CliSession, args: LendingRequest, bank: LendingState
     throw new Error(open.length === 0 ? 'You have no open savings of this token here.' : `Name the savings: ${open.map(row =>
       `--savings ${row.positionId} (${formatAmount(session, row.closeAmount, row.tokenId)})`).join(', ')}`);
   }
-  const early = earlyCloseLoss(savings, lendingCloseEvaluationNow(Date.now(), bank.bankAheadMs));
+  const early = earlyCloseLoss(savings, lendingCloseEvaluationNow(Date.now(), bank.hubClock ?? bank.bankAheadMs));
   if (early && early.interest > 0n && !args.confirmed) {
     throw new Error(`The term ends on ${new Date(early.endsAt).toISOString()}. If you close now, you lose ${
       formatAmount(session, early.interest, savings.tokenId)} of interest and get your own money back. Nothing is sent. To close anyway, add --yes.`);

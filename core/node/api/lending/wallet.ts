@@ -70,12 +70,22 @@ export type LendingLoan = {
 	status: string;
 };
 
+export type HubClockAnchor = {
+	hubNowMs: number;
+	observedMonoMs: number;
+};
+
+const monotonicNowMs = (): number =>
+	typeof performance === 'object' && typeof performance.now === 'function' ? performance.now() : Date.now();
+
 export type LendingState = {
 	hubEntityId: string;
 	savings: LendingSavings[];
 	requestId: string | null;
 	/** How far the clock of the bank is ahead of this device. */
 	bankAheadMs: number;
+	/** Monotonic anchor so elapsed time since the hub response ignores local Date.now() jumps. */
+	hubClock?: HubClockAnchor;
 	loans: LendingLoan[];
 	terms: LendingBankTerms[];
 	facilities: LendingFacility[];
@@ -139,9 +149,11 @@ export function decodeLendingState(
     requestStatus !== 'disputed'
   )
     throw new Error('Invalid borrower request status');
+  const hubNowMs = clock(result['now'], 1);
   return {
     requestId,
-    bankAheadMs: clock(result['now'], 1) - Date.now(),
+    bankAheadMs: hubNowMs - Date.now(),
+    hubClock: { hubNowMs, observedMonoMs: monotonicNowMs() },
     requestStatus,
     hubEntityId: String(result['hubEntityId'] || input.hubEntityId),
     terms: result['terms'].map(decodeLendingBankTerms),
@@ -274,12 +286,27 @@ export const buildLendingCloseTx = (savings: Pick<LendingSavings, 'hubEntityId' 
   ({ type: 'lendingClosePosition', data: { hubEntityId: savings.hubEntityId, positionId: savings.positionId } });
 
 /**
- * Taking the earlier of local `nowMs` and the hub's reported clock (`nowMs + bankAheadMs`)
- * ensures neither a fast nor slow device clock hides the early-close coupon-forfeiture
- * warning, without causing false warnings on idle wallets whose committed Entity timestamp is stale.
+ * Taking the earlier of local `nowMs` and the hub's projected clock (anchored
+ * monotonically when available) ensures neither a backward nor forward device
+ * clock jump hides the early-close coupon-forfeiture warning.
  */
-export const lendingCloseEvaluationNow = (nowMs: number, bankAheadMs?: number): number =>
-  typeof bankAheadMs === 'number' && Number.isFinite(bankAheadMs) ? Math.min(nowMs, nowMs + bankAheadMs) : nowMs;
+export const lendingCloseEvaluationNow = (
+  nowMs: number,
+  hubClockOrAhead?: number | HubClockAnchor,
+  currentMonoMs?: number,
+): number => {
+  if (typeof hubClockOrAhead === 'object' && hubClockOrAhead !== null) {
+    const monoNow = currentMonoMs ?? monotonicNowMs();
+    const elapsed = monoNow - hubClockOrAhead.observedMonoMs;
+    const projectedHubNow = Number.isFinite(elapsed) && elapsed >= 0
+      ? hubClockOrAhead.hubNowMs + elapsed
+      : hubClockOrAhead.hubNowMs;
+    return Math.min(nowMs, projectedHubNow);
+  }
+  return typeof hubClockOrAhead === 'number' && Number.isFinite(hubClockOrAhead)
+    ? Math.min(nowMs, nowMs + hubClockOrAhead)
+    : nowMs;
+};
 
 /** A fixed term that is closed before its end pays no interest. Null when the term is over or has no end. */
 export const earlyCloseLoss = (

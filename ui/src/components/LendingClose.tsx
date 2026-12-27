@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { buildLendingCloseTx, earlyCloseLoss, lendingCloseEvaluationNow, type LendingSavings } from '../runtime/financial/lending';
+import { buildLendingCloseTx, earlyCloseLoss, lendingCloseEvaluationNow, type HubClockAnchor, type LendingSavings } from '../runtime/financial/lending';
 import type { WalletView } from '../runtime/views';
 import { sendEntityTxs } from '../runtime/tx';
 import { getAdapter } from '../runtime/adapter';
@@ -23,11 +23,13 @@ export function LendingClose({
   pool,
   wallet,
   bankAheadMs,
+  hubClock,
   onSubmitted,
 }: {
   pool: LendingSavings;
   wallet: WalletView;
   bankAheadMs?: number | undefined;
+  hubClock?: HubClockAnchor | undefined;
   onSubmitted: () => void;
 }) {
   const [busy, setBusy] = useState(false);
@@ -66,17 +68,23 @@ export function LendingClose({
   const formatCloseAmount = (value: bigint) =>
     tokenMetadataVerified ? `${formatMoney(value, meta.decimals)} ${meta.symbol}` : `${value.toString()} base units (Token #${pool.tokenId})`;
   const tariff = counterpartyFeePolicy(account.doc, account.isLeft, pool.tokenId, Date.now());
-  const renderEarly = queued || account.disputed ? null : earlyCloseLoss(pool, lendingCloseEvaluationNow(Date.now(), bankAheadMs));
-  const pendingReconfirm = reconfirmEarly?.positionId === pool.positionId
-    ? { endsAt: reconfirmEarly.endsAt, interest: reconfirmEarly.interest }
-    : null;
+  const clockInput = hubClock ?? bankAheadMs;
+  const evaluationNow = lendingCloseEvaluationNow(Date.now(), clockInput);
+  const renderEarly = queued || account.disputed ? null : earlyCloseLoss(pool, evaluationNow);
+  const pendingReconfirm =
+    !queued && !account.disputed && reconfirmEarly?.positionId === pool.positionId && evaluationNow < reconfirmEarly.endsAt
+      ? { endsAt: reconfirmEarly.endsAt, interest: reconfirmEarly.interest }
+      : null;
   const early = renderEarly ?? pendingReconfirm;
   const close = async () => {
     if (queued || busy || account.disputed || !wallet.signerId || !commandReady) return;
-    const submitEarly = earlyCloseLoss(pool, lendingCloseEvaluationNow(Date.now(), bankAheadMs));
+    const submitEarly = earlyCloseLoss(pool, lendingCloseEvaluationNow(Date.now(), clockInput));
     if (shouldRequireEarlyCloseReconfirm(early, submitEarly) && submitEarly !== null) {
       setReconfirmEarly({ positionId: pool.positionId, ...submitEarly });
       return;
+    }
+    if (submitEarly === null || submitEarly.interest <= 0n) {
+      setReconfirmEarly(null);
     }
     const capturedAdapter = getAdapter();
     if (!capturedAdapter) return;

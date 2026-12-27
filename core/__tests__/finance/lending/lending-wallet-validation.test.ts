@@ -108,5 +108,17 @@ describe('lending wallet tx builders validate inputs loudly', () => {
     expect(lendingCloseEvaluationNow(maturesAt, undefined)).toBe(maturesAt);
     expect(lendingCloseEvaluationNow(maturesAt, Number.NaN)).toBe(maturesAt);
     expect(lendingCloseEvaluationNow(maturesAt, Number.POSITIVE_INFINITY)).toBe(maturesAt);
+
+    // Forward device clock jump (+60s past maturity after only 5s monotonic elapsed) still warns.
+    const anchor = { hubNowMs: maturesAt - 30_000, observedMonoMs: 1_000 };
+    const forwardJumpNow = lendingCloseEvaluationNow(maturesAt + 60_000, anchor, 6_000);
+    expect(forwardJumpNow).toBe(maturesAt - 25_000);
+    expect(earlyCloseLoss(pool, forwardJumpNow)).toEqual({ endsAt: maturesAt, interest: 100n });
+
+    // Non-monotonic reading clamps conservatively to hubNowMs.
+    expect(lendingCloseEvaluationNow(maturesAt + 60_000, anchor, 500)).toBe(maturesAt - 30_000);
+
+    // Both monotonic hub projection and device clock past maturity -> null.
+    expect(earlyCloseLoss(pool, lendingCloseEvaluationNow(maturesAt + 60_000, anchor, 31_000))).toBeNull();
   });
 });
