@@ -120,7 +120,7 @@
     "brainWallet": "Brain Wallet",
     "mnemonic": "Anımsatıcı",
     "brainWalletPro": "Akılda tutulabilir — kâğıt veya diskte saklamak gerekmez; anahtarlar her cihazda kurtarılabilir (bakiyeler için yedek veya eşler gerekir).",
-    "brainWalletCon": "Güvenlik parola entropisine bağlıdır (en az 8 karakter; zayıf ifadeler korunamaz).",
+    "brainWalletCon": "Güvenlik parola entropisine bağlıdır (zorunlu alt sınır yoktur; 16 karakter altında uyarı gösterilir).",
     "mnemonicPro": "Cihazınızda yerel olarak üretilen yüksek kriptografik entropi (128 veya 256 bit).",
     "mnemonicCon": "Kâğıt kopya kolayca kaybolabilir veya ekran görüntüsü, bulut ya da zararlı yazılımla sızabilir."
   },

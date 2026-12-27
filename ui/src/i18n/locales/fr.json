@@ -120,7 +120,7 @@
     "brainWallet": "Brain Wallet",
     "mnemonic": "Mnémonique",
     "brainWalletPro": "Mémorisable de tête — rien à stocker sur papier ou disque ; clés récupérables sur tout appareil (les soldes nécessitent votre sauvegarde ou vos pairs).",
-    "brainWalletCon": "La sécurité dépend de l’entropie du mot de passe (8 caractères minimum ; une phrase faible reste vulnérable).",
+    "brainWalletCon": "La sécurité dépend de l’entropie du mot de passe (pas de minimum bloquant ; alerte sous 16 caractères).",
     "mnemonicPro": "Forte entropie cryptographique (128 ou 256 bits) générée localement sur votre appareil.",
     "mnemonicCon": "Facile à perdre sur papier ou à exposer numériquement (captures, cloud ou logiciels malveillants)."
   },

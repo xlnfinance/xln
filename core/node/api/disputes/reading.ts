@@ -87,7 +87,7 @@ export async function readAccountDispute(adapter: JAdapter, account: AccountRepl
           const current = hypothetical.get(payment.hash) ?? 0n;
           const deadline = BigInt(payment.revealedUntilTimestamp);
           if (current === 0n && deadline >= nowSec) {
-            hypothetical.set(payment.hash, deadline);
+            hypothetical.set(payment.hash, nowSec > 0n ? nowSec : 1n);
             added = true;
           }
         }

@@ -120,3 +120,23 @@ test('multi-hop payment shifts Δ marker across keyframes without relying on fly
   expect(leftColEnd).toBeLessThan(leftColStart);
   expect((midRow?.left ?? []).some(p => p.held)).toBe(true);
 });
+
+test('accountBarRowsUsd collateral partition stays continuous across deltaUsd = 0', () => {
+  const at = (deltaUsd: number) =>
+    accountBarRowsUsd({
+      id: 'H1-H2',
+      leftId: 'H1',
+      rightId: 'H2',
+      label: 'H1 · H2',
+      collateralUsd: 500,
+      creditLimitUsd: 200,
+      deltaUsd,
+      status: 'open',
+    })[0];
+  const leftColOf = (deltaUsd: number) =>
+    (at(deltaUsd)?.left ?? []).filter(p => p.kind === 'collateral').reduce((s, p) => s + p.amountUsd, 0);
+  expect(leftColOf(-1)).toBe(1);
+  expect(leftColOf(0)).toBe(0);
+  expect(leftColOf(1)).toBe(0);
+  expect(Math.abs(leftColOf(1) - leftColOf(-1))).toBeLessThanOrEqual(1);
+});

@@ -120,7 +120,7 @@
     "brainWallet": "Brain Wallet",
     "mnemonic": "Mnemónica",
     "brainWalletPro": "Memorable en la mente: nada que guardar en papel o disco; las claves se recuperan en cualquier dispositivo (los saldos requieren tu copia o pares).",
-    "brainWalletCon": "La seguridad depende de la entropía de la contraseña (mínimo 8 caracteres; frases débiles son vulnerables).",
+    "brainWalletCon": "La seguridad depende de la entropía de la contraseña (sin mínimo estricto; se muestra aviso bajo 16 caracteres).",
     "mnemonicPro": "Alta entropía criptográfica (128 o 256 bits) generada localmente en tu dispositivo.",
     "mnemonicCon": "Es fácil perder el papel o filtrarla digitalmente mediante capturas, nube o malware."
   },

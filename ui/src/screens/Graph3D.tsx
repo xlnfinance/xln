@@ -72,11 +72,12 @@ export function Graph3D() {
 				const selfOwesPeer = usdOf(token.tokenId, d.inOwnCredit) ?? 0;
 				const selfCredit = usdOf(token.tokenId, d.outOwnCredit) ?? 0;
 				const peerCredit = usdOf(token.tokenId, d.inPeerCredit) ?? 0;
-				const selfHold = usdOf(token.tokenId, acc.isLeft ? token.delta.leftHold : token.delta.rightHold) ?? 0;
-				const peerHold = usdOf(token.tokenId, acc.isLeft ? token.delta.rightHold : token.delta.leftHold) ?? 0;
+				const selfHold = usdOf(token.tokenId, d.outTotalHold) ?? 0;
+				const peerHold = usdOf(token.tokenId, d.inTotalHold) ?? 0;
 				collateralUsd += selfCol + peerCol;
 				creditLimitUsd += selfCredit + peerCredit;
-				deltaUsd += usdOf(token.tokenId, token.signed) ?? 0;
+				// GraphAccount.deltaUsd convention: positive favors rightId (peer), negative favors leftId (SELF).
+				deltaUsd -= usdOf(token.tokenId, token.signed) ?? 0;
 				tokenRows.push({
 					symbol: getTokenMeta(token.tokenId).symbol,
 					leftCreditUnusedUsd: selfCredit,

@@ -120,7 +120,7 @@
     "brainWallet": "Brain Wallet",
     "mnemonic": "Mnemonik",
     "brainWalletPro": "Im Kopf merkbar — nichts auf Papier oder Festplatte nötig; Schlüssel sind auf jedem Gerät wiederherstellbar (Guthaben brauchen Ihr Backup oder Peers).",
-    "brainWalletCon": "Sicherheit hängt von der Passwort-Entropie ab (mind. 8 Zeichen; schwache Phrasen sind nicht schützbar).",
+    "brainWalletCon": "Sicherheit hängt von der Passwort-Entropie ab (kein harter Mindestwert; unter 16 Zeichen erscheint eine Warnung).",
     "mnemonicPro": "Hohe kryptografische Entropie (128 oder 256 Bit), lokal auf Ihrem Gerät erzeugt.",
     "mnemonicCon": "Papierkopien gehen leicht verloren; digitale Kopien können durch Malware, Cloud oder Screenshots lecken."
   },

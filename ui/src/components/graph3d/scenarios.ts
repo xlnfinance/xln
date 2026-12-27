@@ -109,21 +109,13 @@ export function accountBarRowsUsd(account: GraphAccount): Array<{
 	const owedKind: GraphAccountBarPart['kind'] = account.status === 'debt' ? 'debt' : 'owed';
 
 	// Positive delta favors rightId; negative delta favors leftId.
-	let leftCollateral = 0;
-	let rightCollateral = 0;
-	let rightOwesLeft = 0;
-	let leftOwesRight = 0;
-
-	if (delta <= 0) {
-		const leftClaim = -delta;
-		leftCollateral = Math.min(collateral, leftClaim);
-		rightCollateral = Math.max(0, collateral - leftCollateral);
-		rightOwesLeft = Math.max(0, leftClaim - collateral);
-	} else {
-		rightCollateral = Math.min(collateral, delta);
-		leftCollateral = Math.max(0, collateral - rightCollateral);
-		leftOwesRight = Math.max(0, delta - collateral);
-	}
+	// Continuous across 0 using the same collateral partition as deriveDelta:
+	// as delta moves from 0 -> +collateral, rightCollateral grows smoothly from 0 -> collateral.
+	const leftPos = -delta;
+	const leftCollateral = Math.min(collateral, Math.max(0, leftPos));
+	const rightCollateral = Math.max(0, collateral - leftCollateral);
+	const rightOwesLeft = Math.max(0, leftPos - collateral);
+	const leftOwesRight = Math.max(0, -leftPos);
 	const leftCreditUnused = Math.max(0, credit - leftOwesRight);
 	const rightCreditUnused = Math.max(0, credit - rightOwesLeft);
 	const leftHold = delta <= 0 ? hold : 0;

@@ -120,7 +120,7 @@
     "brainWallet": "Brain Wallet",
     "mnemonic": "Mnemonic",
     "brainWalletPro": "Memorize it in your head — nothing to keep on paper or disk; keys are recoverable on any device (balances need your backup or peers).",
-    "brainWalletCon": "Security depends on password entropy (minimum 8 characters enforced; weak passphrases cannot be protected).",
+    "brainWalletCon": "Security depends on password entropy (no hard length floor; a warning shows under 16 characters, weak phrases can be guessed).",
     "mnemonicPro": "High cryptographic entropy (128 or 256 bits) generated locally on your device.",
     "mnemonicCon": "Easy to lose a paper copy or leak digitally through screenshots, cloud sync, or malware."
   },
