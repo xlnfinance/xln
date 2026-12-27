@@ -60,6 +60,7 @@ cannot ask for test money. Get it in the public wallet and pay it to this node.
 | `XLN_JURISDICTIONS_PATH` | Your own list of networks instead of the list of the public testnet. See below. |
 | `XLN_RELAY_URL` | Another relay than `wss://xln.finance/relay`. The node has its own: `ws://127.0.0.1:8080/relay`. To let other people use it, set its public address, for example `wss://hub.example.com/relay`, and route only `/relay` through your TLS reverse proxy to `XLN_HUB_PORT` (or run a separate relay-only listener). |
 | `XLN_WATCHTOWER_ALLOWED_RPC_URLS` | Comma-separated endpoints that the Watchtower may use, instead of its built-in list. |
+| `XLN_WATCHTOWER_FEE_RPCS` | Comma-separated `<chainId>=<rpcUrl>` pairs the Watchtower polls to monitor gas fee balance on protected chains. |
 | `XLN_WATCHTOWER_TRON_CHAIN_IDS` | Extra self-hosted TRON chain ids. The public TRON networks are built in. |
 
 ## Your own list of networks
