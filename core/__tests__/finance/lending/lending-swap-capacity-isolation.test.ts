@@ -1225,12 +1225,13 @@ describe('Lending + Swapbooks capacity isolation', () => {
     expect(matchingDebtorLendingClaim(dup.account, dup.repayTx, 1, false, true)).toBeUndefined();
 
     // Smaller tx before larger valid tx on same claimKey reserves the max clamped debit (never first-wins).
+    if (dup.repayTx.type !== 'lending_repay') throw new Error('expected lending_repay');
     const smallerTx: AccountTx = {
       type: 'lending_repay',
-      data: { ...overpaid.repayTx.data, amount: 200n },
+      data: { ...dup.repayTx.data, amount: 200n },
     };
-    expect(queuedTokenDebit(overpaid.account, [smallerTx, overpaid.repayTx], 1, true)).toBe(1_000n);
-    expect(queuedTokenDebit(overpaid.account, [overpaid.repayTx, smallerTx], 1, true)).toBe(1_000n);
+    expect(queuedTokenDebit(dup.account, [smallerTx, dup.repayTx], 1, true)).toBe(1_000n);
+    expect(queuedTokenDebit(dup.account, [dup.repayTx, smallerTx], 1, true)).toBe(1_000n);
 
     // Mirrored right-side debtor (HUB < USER so USER is RIGHT / iAmLeft=false, creditorIsLeft=true).
     const mirrored = makeAccount(HUB, USER);
