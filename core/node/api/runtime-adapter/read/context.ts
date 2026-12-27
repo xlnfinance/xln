@@ -18,7 +18,7 @@ import { RuntimeAdapterError } from '../errors';
 import type {
   MerkleExplorerNodeResponse,
   ReadMerkleExplorerOptions,
-} from '../../../storage/read/merkle-explorer';
+} from '../../../diagnostics/merkle-explorer';
 import type {
   RuntimeAdapterActivityPage,
   RuntimeAdapterEntitySummary,

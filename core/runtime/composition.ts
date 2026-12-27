@@ -20,6 +20,12 @@ import { createRuntimeStateApi } from './replica/state-create';
 import { loadGossipProfilesFromInfraDb } from './envelope/gossip-store';
 import { ensureRuntimeInfrastructure } from './envelope/replica-envelope';
 import { withStorageConsistentRead } from '../node/storage/runtime-dbs';
+import { requireStorageDbOpen } from '../node/storage/commit/availability';
+import {
+  readMerkleExplorerNode,
+  type MerkleExplorerNodeResponse,
+  type ReadMerkleExplorerOptions,
+} from '../node/diagnostics/merkle-explorer';
 import { createRuntimeCommandApi } from './command/api';
 import { runtimeInputHasQueuedWork } from './frame/transaction';
 import { admitAtomicCrossJAccountInputs } from './frame/cross-j/atomic-admission';
@@ -277,7 +283,6 @@ export const {
   inspectStorageDb,
   listPersistedCheckpointHeights,
   readPersistedStorageHead,
-  readPersistedMerkleNode,
   verifyLiveRuntimeStorage,
   readPersistedFrameJournal,
   readPersistedRuntimeActivityJournal,
@@ -306,6 +311,16 @@ export const {
   restoreEnvFromRecoveryBundles,
   withStorageConsistentRead,
 });
+
+export const readPersistedMerkleNode = async (
+  env: RuntimeReplica,
+  options: ReadMerkleExplorerOptions = {},
+): Promise<MerkleExplorerNodeResponse> => {
+  await requireStorageDbOpen(() => tryOpenRuntimeWalDb(env), 'runtime-wal:merkle-explorer');
+  return withStorageConsistentRead(env, 'merkle-explorer', () =>
+    readMerkleExplorerNode(getRuntimeWalDb(env), options),
+  );
+};
 
 export const loadEnvFromDB = async (
   runtimeId?: string | null,

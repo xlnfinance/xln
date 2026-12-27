@@ -13,7 +13,7 @@ import type { RuntimeFrame, StorageHead } from '../../../storage/types';
 import type {
   MerkleExplorerNodeResponse,
   ReadMerkleExplorerOptions,
-} from '../../../storage/read/merkle-explorer';
+} from '../../../diagnostics/merkle-explorer';
 import type { StorageAccountDoc, StorageEntityViewPage } from '../../../storage';
 import { RuntimeAdapterError, requireRuntimeAdapterCommandReady, toRuntimeAdapterErrorPayload } from '../errors';
 import { consumeToken, createTokenBucket, tokenRetryAfterMs, type TokenBucket } from '../security/rate-limit';

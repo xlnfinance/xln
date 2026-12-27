@@ -37,8 +37,8 @@ import { clearRuntimeMachineGraphCache, prepareRuntimeMachineGraphRows } from '.
 import {
   MerkleExplorerError,
   readMerkleExplorerNode,
-} from '../../../node/storage/read/merkle-explorer';
-import { redactMerkleValue } from '../../../node/storage/read/merkle-explorer/redact';
+} from '../../../node/diagnostics/merkle-explorer';
+import { redactMerkleValue } from '../../../node/diagnostics/merkle-explorer/redact';
 import { resolveRuntimeAdapterRead } from '../../../node/api/runtime-adapter/resolve';
 import { createBook, commitBookOverlay, applyCommand, replaceOrderbookPair } from '../../../books/swap';
 import { mergeOverlayRecordsIntoEnv } from '../../../node/storage/schema/overlay-docs';

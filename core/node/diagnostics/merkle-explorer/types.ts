@@ -2,7 +2,7 @@
 import {
   packRadixMerklePath,
   unpackRadixMerklePath,
-} from '../../../../protocol/state/radix-merkle';
+} from '../../../protocol/state/radix-merkle';
 import {
   KEY_BOUNDED_VALUE_CHUNK,
   KEY_CERTIFIED_BOARD_NODE,
@@ -31,10 +31,10 @@ import {
   KEY_SNAPSHOT_MANIFEST,
   KEY_SNAPSHOT_REPLICA_META,
   prefixUpperBound,
-} from '../../keys';
-import { MAX_PHYSICAL_STORAGE_VALUE_BYTES } from '../../codec/bounded-value';
-import { iterateKeys } from '../../database/level';
-import type { RuntimeDbLike } from '../../types';
+} from '../../storage/keys';
+import { MAX_PHYSICAL_STORAGE_VALUE_BYTES } from '../../storage/codec/bounded-value';
+import { iterateKeys } from '../../storage/database/level';
+import type { RuntimeDbLike } from '../../storage/types';
 
 export type MerkleNodeKind =
   | 'runtime-root'

@@ -1,5 +1,5 @@
 import type { RuntimeActivityFilters } from '../../../storage/views/activity-types';
-import type { ReadMerkleExplorerOptions } from '../../../storage/read/merkle-explorer';
+import type { ReadMerkleExplorerOptions } from '../../../diagnostics/merkle-explorer';
 import type { RuntimeReplica } from '../../../../runtime/types';
 import { RuntimeAdapterError } from '../errors';
 import { resolveRuntimeAdapterRead } from '../resolve';

@@ -1,18 +1,18 @@
 /** O(1) point-read explorer over live and snapshot Schema v12 Merkle storage trees. */
 import { computeIntegrityDigest } from '../../../support/bytes/integrity-checksum';
 import { safeStringify } from '../../../protocol/serialization';
-import { decodeBuffer } from '../codec/codec';
+import { decodeBuffer } from '../../storage/codec/codec';
 import {
   MAX_PHYSICAL_STORAGE_VALUE_BYTES,
   readBoundedDecodedValueWithMeta,
-} from '../codec/bounded-value';
-import { iterateKeys, readRawOrNull } from '../database/level';
+} from '../../storage/codec/bounded-value';
+import { iterateKeys, readRawOrNull } from '../../storage/database/level';
 import {
   createSnapshotAccountGraphView,
   createSnapshotBookGraphView,
   createSnapshotEntityGraphView,
   createSnapshotRuntimeMachineGraphView,
-} from '../database/snapshot-graph-view';
+} from '../../storage/database/snapshot-graph-view';
 import {
   KEY_CERTIFIED_BOARD_NODE,
   KEY_FRAME,
@@ -71,35 +71,35 @@ import {
   parseSnapshotAccountKey,
   parseSnapshotEntityKey,
   parseSnapshotManifestHeight,
-} from '../keys';
-import { decodeAccountGraphManifest } from '../schema/account-layout';
-import { ACCOUNT_TREE_NAMESPACE_TAG } from '../schema/account-graph-codec';
-import { STORAGE_ACCOUNT_FIELD_BY_TAG } from '../schema/account-field-tags';
-import { decodeStorageBookHeader } from '../schema/book-graph-codec';
-import { decodeEntityGraphManifest } from '../schema/entity/layout';
-import { ENTITY_COLLECTION_NAMESPACE_TAG } from '../schema/entity/graph-codec';
-import { STORAGE_ENTITY_FIELD_BY_TAG } from '../schema/entity/field-tags';
-import { decodeRadixBranchRecord } from '../schema/radix-graph-codec';
+} from '../../storage/keys';
+import { decodeAccountGraphManifest } from '../../storage/schema/account-layout';
+import { ACCOUNT_TREE_NAMESPACE_TAG } from '../../storage/schema/account-graph-codec';
+import { STORAGE_ACCOUNT_FIELD_BY_TAG } from '../../storage/schema/account-field-tags';
+import { decodeStorageBookHeader } from '../../storage/schema/book-graph-codec';
+import { decodeEntityGraphManifest } from '../../storage/schema/entity/layout';
+import { ENTITY_COLLECTION_NAMESPACE_TAG } from '../../storage/schema/entity/graph-codec';
+import { STORAGE_ENTITY_FIELD_BY_TAG } from '../../storage/schema/entity/field-tags';
+import { decodeRadixBranchRecord } from '../../storage/schema/radix-graph-codec';
 import { decodeBookPricePage, type BookPricePage } from '../../../books/swap/pages/page';
 import { decodeBookPricePageKey } from '../../../books/swap/pages/key';
 import { radixMerklePathSlots } from '../../../protocol/state/radix-merkle';
 import {
   decodeStorageValueGraphBranch,
   decodeStorageValueGraphLeaf,
-} from '../wal/runtime-machine-graph';
+} from '../../storage/wal/runtime-machine-graph';
 import {
   validatePersistedCertifiedBoardPathNode,
   validateStorageFrameRecordValue,
-} from '../schema/authoritative-schema';
-import type { RuntimeDbLike, StorageHead } from '../types';
-import { readStorageHead } from './read';
+} from '../../storage/schema/authoritative-schema';
+import type { RuntimeDbLike, StorageHead } from '../../storage/types';
+import { readStorageHead } from '../../storage/read/read';
 import {
   isSecretKey,
   isSensitiveKey,
   REDACTED_SECRET_SEED,
   REDACTED_VALUE,
   redactMerkleValue,
-} from './merkle-explorer/redact';
+} from './redact';
 import {
   makeBaseResponse,
   MerkleExplorerError,
@@ -116,7 +116,7 @@ import {
   type MerkleChildSummary,
   type MerkleExplorerNodeResponse,
   type ReadMerkleExplorerOptions,
-} from './merkle-explorer/types';
+} from './types';
 
 export {
   MerkleExplorerError,
@@ -125,7 +125,7 @@ export {
   type MerkleExplorerNodeResponse,
   type MerkleNodeKind,
   type ReadMerkleExplorerOptions,
-} from './merkle-explorer/types';
+} from './types';
 
 type ExplorerCtx = Readonly<{
   db: RuntimeDbLike;

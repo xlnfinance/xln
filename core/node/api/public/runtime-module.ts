@@ -39,7 +39,7 @@ export type {
   MerkleExplorerNodeResponse,
   MerkleNodeKind,
   ReadMerkleExplorerOptions,
-} from '../../storage/read/merkle-explorer';
+} from '../../diagnostics/merkle-explorer';
 export type {
   EncryptedRuntimeRecoveryBundleV1,
   RuntimeRecoveryBundleV1,

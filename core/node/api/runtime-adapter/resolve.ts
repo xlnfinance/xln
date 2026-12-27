@@ -16,7 +16,7 @@ import {
   projectEntityReplicaCoreView,
 } from '../../storage/read/projections';
 import type { RuntimeFrame } from '../../storage/types';
-import { MerkleExplorerError } from '../../storage/read/merkle-explorer';
+import { MerkleExplorerError } from '../../diagnostics/merkle-explorer';
 import { RuntimeAdapterError } from './errors';
 import { detachRuntimeAdapterPayload } from './codec';
 import { buildRuntimeRecoveryBundle } from '../../storage/recovery/bundle';
