@@ -49,7 +49,7 @@ export const EVERYWHERE: Places = { onchain: true, reserve: true, accounts: true
 export const NO_CLAIMS: ReadonlyMap<number, bigint> = new Map();
 
 /** The balance that the total names, for its bar: the same places and the same token, in dollars. */
-export function useBalancePosition(wallet: WalletView, lending: ReadonlyMap<number, bigint>, tokenId: number | undefined, shown?: Places): Position {
+export function useBalancePosition(wallet: WalletView, lending: Iterable<readonly [number, bigint]>, tokenId: number | undefined, shown?: Places): Position {
   const visible = useApp(s => s.places);
   const places = shown ?? visible;
   const catalog = useApp(s => s.tokenCatalog);

@@ -19,7 +19,7 @@ import { formatUsd, shortId, timeAgo } from '../runtime/format';
 import { useWallet } from '../runtime/views';
 import { MoneyTerm } from '../components/MoneyTerm';
 import { accountSafety } from '../runtime/financial/sovereignty';
-import { positiveSavingsUsd, walletLendingBalance, walletPositionUsd } from '../runtime/financial/lending-balance';
+import { positiveSavingsUsd, walletLendingClaims, walletPositionUsd } from '../runtime/financial/lending-balance';
 import { usdOf } from '../runtime/financial/prices';
 import { useI18n } from '../i18n/useI18n';
 
@@ -51,7 +51,7 @@ export function Sovereignty() {
 	}, [refreshDesktopBackup]);
 	const assetsLoaded = useApp(s => s.externalWallet !== null);
 	const wallet = useWallet(entityId);
-	const lending = useMemo(() => walletLendingBalance(wallet), [wallet]);
+	const lending = useMemo(() => walletLendingClaims(wallet), [wallet]);
 	const everything = useBalancePosition(wallet, lending, undefined, EVERYWHERE);
 	const vault = vaults.find(entry => entry.id === activeVaultId) ?? null;
 	const adapter = getAdapter();

@@ -200,6 +200,21 @@ export const isSpeedUpSnapshotCurrent = (
 	snapshot.nonce === current.nonce &&
 	sameSpeedUpQuote(snapshot.quote, current.quote);
 
+/** Ensures an async fee approval can never rebroadcast after a session, entity, or batch change. */
+export const assertSpeedUpBatchStillCurrent = (
+	snapshot: SpeedUpSnapshot,
+	live: { activeEntityId: string | null; sentBatch: Pick<SentJBatch, 'entityNonce' | 'terminalFailure'> | null | undefined },
+): void => {
+	if (
+		normalizeId(live.activeEntityId) !== normalizeId(snapshot.entityId) ||
+		!live.sentBatch ||
+		live.sentBatch.terminalFailure ||
+		live.sentBatch.entityNonce !== snapshot.nonce
+	) {
+		throw new Error('The pending J-batch changed before speed-up could be sent. Review it again.');
+	}
+};
+
 type Action = 'clear' | 'broadcast' | 'rebroadcast' | 'sign-again' | 'remove-sent';
 
 /** The J-batch as the Entity holds it now, and the only place that signs it: the one on its way first, because the one that waits goes out after it. */
@@ -227,9 +242,23 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 	const held = isHeld ? heldBatch(failure?.signed === true, wallet.jurisdiction || 'the Jurisdiction') : null;
 	// Only the number of the last batch is remembered. Whether it was carried out is read from the Entity.
 	const nonce = state?.sentBatch?.entityNonce;
+	const sentBatchRef = useRef<SentJBatch | undefined>(state?.sentBatch);
+	sentBatchRef.current = state?.sentBatch;
 	useEffect(() => {
 		if (nonce !== undefined) sentNonce.current = nonce;
 	}, [nonce]);
+	const activeSpeedUp = isSpeedUpSnapshotCurrent(speedUpPrompt, {
+		entityId: wallet.entityId,
+		signerId: wallet.signerId,
+		nonce,
+		replaced: Boolean(replaced),
+		refused,
+		quote: feeRead.data,
+		error: feeRead.error,
+	}) ? speedUpPrompt : null;
+	useEffect(() => {
+		if (speedUpPrompt && !activeSpeedUp) setSpeedUpPrompt(null);
+	}, [speedUpPrompt, activeSpeedUp]);
 	const clearScreenToasts = useApp(s => s.clearScreenToasts);
 	const confirmedNow = nonce === undefined && sentNonce.current !== null && (state?.entityNonce ?? 0) >= sentNonce.current;
 	useEffect(() => {
@@ -256,42 +285,32 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 	const holdsDispute = hasDisputeSteps(draft);
 	const back = sentBatch ? null : withdrawnNote(state.supersededBatches?.at(-1), draft, price, wallet);
 
-	const activeSpeedUp = isSpeedUpSnapshotCurrent(speedUpPrompt, {
-		entityId: wallet.entityId,
-		signerId: wallet.signerId,
-		nonce,
-		replaced: Boolean(replaced),
-		refused,
-		quote: feeRead.data,
-		error: feeRead.error,
-	}) ? speedUpPrompt : null;
-
-	useEffect(() => {
-		if (speedUpPrompt && !activeSpeedUp) setSpeedUpPrompt(null);
-	}, [speedUpPrompt, activeSpeedUp]);
-
 	const openSpeedUpPrompt = async (quote: JFeeQuote): Promise<void> => {
 		const signerId = wallet.signerId;
 		if (!signerId || replaced || refused || feeRead.error) return;
-		await requestBatchSpeedUp({
-			adapter: requireAdapter(),
-			entityId: wallet.entityId,
-			signerId,
-			quote,
-			cost: speedUpCost,
-			confirm: message => {
-				setSpeedUpPrompt({
-					entityId: wallet.entityId,
-					signerId,
-					nonce,
-					quote,
-					cost: speedUpCost,
-					message,
-				});
-				return false;
-			},
-			rebroadcast: () => Promise.resolve(),
-		});
+		try {
+			await requestBatchSpeedUp({
+				adapter: requireAdapter(),
+				entityId: wallet.entityId,
+				signerId,
+				quote,
+				cost: speedUpCost,
+				confirm: message => {
+					setSpeedUpPrompt({
+						entityId: wallet.entityId,
+						signerId,
+						nonce,
+						quote,
+						cost: speedUpCost,
+						message,
+					});
+					return false;
+				},
+				rebroadcast: () => Promise.resolve(),
+			});
+		} catch (error) {
+			toast(error instanceof Error ? error.message : String(error), 'danger');
+		}
 	};
 
 	const run = async (action: Action, approvedSnapshot: SpeedUpSnapshot | null = null): Promise<void> => {
@@ -318,14 +337,26 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 		}
 		await submit(action, async () => {
 			if (action === 'rebroadcast' && approvedSnapshot) {
+				const capturedAdapter = requireAdapter();
 				const sent = await requestBatchSpeedUp({
-					adapter: requireAdapter(),
+					adapter: capturedAdapter,
 					entityId: approvedSnapshot.entityId,
 					signerId: approvedSnapshot.signerId,
 					quote: approvedSnapshot.quote,
 					cost: approvedSnapshot.cost,
 					confirm: () => true,
-					rebroadcast: gasBumpBps => sendEntityTxs(approvedSnapshot.entityId, approvedSnapshot.signerId, [{ type: 'j_rebroadcast', data: { gasBumpBps } }]),
+					rebroadcast: gasBumpBps => {
+						assertSpeedUpBatchStillCurrent(approvedSnapshot, {
+							activeEntityId: useApp.getState().activeEntityId,
+							sentBatch: sentBatchRef.current,
+						});
+						return sendEntityTxs(
+							approvedSnapshot.entityId,
+							approvedSnapshot.signerId,
+							[{ type: 'j_rebroadcast', data: { gasBumpBps } }],
+							{ expectedAdapter: capturedAdapter },
+						);
+					},
 				});
 				setSpeedUpPrompt(null);
 				if (!sent) return;

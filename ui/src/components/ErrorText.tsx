@@ -8,10 +8,12 @@ export const normalizeWalletErrorSentence = (text: string): string =>
     .replace(/\bThis bank\b/g, 'This hub')
     .replace(/\bthis bank\b/g, 'this hub')
     .replace(/\ba bank\b/g, 'a hub')
+    .replace(/\bThe network\b/g, 'The Jurisdiction')
+    .replace(/\bthe network\b/g, 'the Jurisdiction')
     .replace(/\bon the network\b/g, 'on the Jurisdiction')
     .replace(/\bthis network\b/g, 'this Jurisdiction');
 
-export const reactWalletErrorParts = (message: string): { sentence: string; details: string } => {
+export const reactWalletErrorParts = (message: string): { sentence: string; details: string | null } => {
   const parts = walletErrorParts(message);
   return { sentence: normalizeWalletErrorSentence(parts.sentence), details: parts.details };
 };

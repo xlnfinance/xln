@@ -13,7 +13,7 @@ import { formatLimit, formatMoney, formatSigned, formatUsd, formatUsdLimit } fro
 import { getTokenMeta } from '../runtime/token-meta';
 import { walletMoney } from '../runtime/money-asset';
 import { usdOf } from '../runtime/financial/prices';
-import { positiveSavingsUsd, walletLendingBalance, walletPositionUsd } from '../runtime/financial/lending-balance';
+import { positiveSavingsUsd, walletLendingClaims, walletPositionUsd } from '../runtime/financial/lending-balance';
 import { useOrderbook } from '../runtime/financial/orderbook';
 import { USER_ACTIVITY_TYPES, useMovements } from '../runtime/financial/movements';
 import { usePartialBalance, useWallet } from '../runtime/views';
@@ -38,7 +38,7 @@ export function Desk() {
   const usdPerPx = useApp(s => s.usdPerPx);
   const proMode = useApp(s => s.proMode);
   const wallet = useWallet(entityId);
-  const lending = useMemo(() => walletLendingBalance(wallet), [wallet]);
+  const lending = useMemo(() => walletLendingClaims(wallet), [wallet]);
   const everything = useBalancePosition(wallet, lending, undefined, EVERYWHERE);
   const partial = usePartialBalance(wallet);
   const accountIds = useMemo(() => wallet.accounts.map(account => account.counterpartyId), [wallet.accounts]);
