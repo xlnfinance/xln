@@ -32,6 +32,9 @@ type LegCheck = {
   subRemaining: bigint;
 };
 
+const isSubcontractCreationTx = (tx: AccountTx): boolean =>
+  tx.type === 'lending_fund' || tx.type === 'lending_disburse';
+
 const initSubcontractObligations = (
   account: AccountReplica,
   queuedTxs: readonly AccountTx[],
@@ -60,9 +63,9 @@ const initSubcontractObligations = (
       }
       if (resting) continue;
     }
-    if (tx.type === 'lending_disburse') {
-      // Hub principal outflow cancels with the new creditor TermLoan claim in projectedRisk;
-      // ensureBaseQueued still subtracts principal from baseAvailable.
+    if (isSubcontractCreationTx(tx)) {
+      // Both lending_disburse and lending_fund create an offsetting creditor TermLoan
+      // principal claim in projectedRisk; ensureBaseQueued still reserves principal cash.
       continue;
     }
     const debit = outboundDebit(tx);
@@ -72,9 +75,6 @@ const initSubcontractObligations = (
   }
   return { nonOfferQueued, offerObligations, offersTotal };
 };
-
-const isSubcontractCreationTx = (tx: AccountTx): boolean =>
-  tx.type === 'lending_fund' || tx.type === 'lending_disburse';
 
 const accountHasOrCreatesSubcontracts = (
   pass: SameOrderbookPass,
