@@ -90,14 +90,14 @@ describe('kaizen core batch A (800+/1000 regressions)', () => {
     });
     expect(crossJurisdictionFillRatioAfter(route, oneShot!.executionTargetAmount)).toBe(13_107);
 
-    // Two 10% fills (6,553,500 each): first rounds to 6,554 (claiming 6,554,000),
-    // second MUST accumulate from exact executionTargetAmount (6,553,500 + 6,553,500 = 13,107,000) -> 13,107, NOT 13,108.
+    // Two 10% fills (6,553,500 each): first floors to 6,553 (never exceeding traded target),
+    // second MUST accumulate from exact executionTargetAmount (6,553,500 + 6,553,500 = 13,107,000) -> 13,107.
     const first = buildCrossJurisdictionFillInstruction(maker, 'order-path-indep', `${maker}:order-path-indep`, makeMeta(route), {
       filledLots: 6_553_500n,
       weightedCost: 6_553_500n * ORDERBOOK_PRICE_SCALE,
     });
     const afterFirst = applyCrossJurisdictionFillProgress(route, buildCrossJurisdictionFillProgressData(first!), 2_000)!;
-    expect(afterFirst.cumulativeFillRatio).toBe(6_554);
+    expect(afterFirst.cumulativeFillRatio).toBe(6_553);
     const second = buildCrossJurisdictionFillInstruction(maker, 'order-path-indep', `${maker}:order-path-indep`, makeMeta(afterFirst), {
       filledLots: 6_553_500n,
       weightedCost: 6_553_500n * ORDERBOOK_PRICE_SCALE,

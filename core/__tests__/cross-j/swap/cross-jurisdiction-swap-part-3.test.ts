@@ -396,13 +396,13 @@ describe('cross-jurisdiction hashledger swap', () => {
     expect(hubState.accounts.get(sourceUser)?.state.pulls?.has(route.sourcePull!.pullId)).toBe(true);
     const updatedRoute = hubState.crossJurisdictionSwaps?.get(route.orderId);
     expect(updatedRoute?.status).toBe('partially_filled');
-    expect(updatedRoute?.cumulativeFillRatio).toBe(16_384);
+    expect(updatedRoute?.cumulativeFillRatio).toBe(16_383);
     expect(updatedRoute?.fillSeq).toBe(1);
     expect(updatedRoute?.executionSourceAmount).toBe(sourceTotal / 4n);
     expect(updatedRoute?.executionTargetAmount).toBe(targetTotal / 4n);
     expect(getCrossJurisdictionCommittedFillAmounts(updatedRoute!)).toMatchObject({
-      filledSourceAmount: (sourceTotal * 16_384n) / 65_535n,
-      filledTargetAmount: (targetTotal * 16_384n) / 65_535n,
+      filledSourceAmount: (sourceTotal * 16_383n) / 65_535n,
+      filledTargetAmount: (targetTotal * 16_383n) / 65_535n,
     });
   });
 

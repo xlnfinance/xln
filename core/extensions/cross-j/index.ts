@@ -31,10 +31,11 @@ export function cooperativeCrossJurisdictionSourceSpend(
 ): bigint | undefined {
   if (deriveCanonicalCrossJurisdictionMarket(route).sourceIsBase || grossSourceAmount === 0n) return undefined;
   const exact = route.executionSourceAmount;
-  if (exact === undefined || exact <= 0n || exact > grossSourceAmount) {
+  if (exact === undefined || exact <= 0n) {
     throw haltRuntimeFailure('CROSS_J_SOURCE_EXECUTION_INVALID',
       `CROSS_J_SOURCE_EXECUTION_INVALID:${route.orderId}:exact=${String(exact)}:gross=${grossSourceAmount}`);
   }
+  const cappedExact = exact > grossSourceAmount ? grossSourceAmount : exact;
   if (grossTargetAmount !== undefined) {
     const executedTarget = route.executionTargetAmount;
     if (executedTarget !== undefined && executedTarget > 0n && grossTargetAmount > executedTarget) {
@@ -42,7 +43,7 @@ export function cooperativeCrossJurisdictionSourceSpend(
       return fairFloor >= grossSourceAmount ? grossSourceAmount : fairFloor;
     }
   }
-  return exact;
+  return cappedExact;
 }
 
 export function isCrossJurisdictionTerminalStatus(status: CrossJurisdictionSwapStatus | undefined): boolean {
@@ -167,11 +168,10 @@ export function applyCrossJurisdictionFillProgress(
     || source > BigInt(route.source.amount) || target > BigInt(route.target.amount)
   ) return undefined;
   const cumulativeFillRatio = crossJurisdictionFillRatioAfter(route, target);
-  // A trade at the limit price or better never spends more quote than its ratio claims, and the close
-  // pays exactly that spend.
+  // Compare against exact order totals (no rounding) so floored uint16 steps never reject limit-price fills.
   if (
     !deriveCanonicalCrossJurisdictionMarket(route).sourceIsBase
-    && source > projectCrossJurisdictionFill(BigInt(route.source.amount), cumulativeFillRatio)
+    && source * BigInt(route.target.amount) > target * BigInt(route.source.amount)
   ) return undefined;
   return {
     ...route,

@@ -480,7 +480,7 @@ export const handleRegisterCrossJurisdictionSwapEntityTx = (
       if (!isCrossJurisdictionBookRiskRejection(capError)) throw new Error(capError);
       addMessage(newState, `❌ Cross-j register ${route.orderId} rejected before Account queue: ${capError}`);
       storeCrossJurisdictionRoute(newState, mergeCrossJurisdictionRoute(existing, route));
-      return { newState, outputs: endCrossJurisdictionOpening(newState, route.orderId, openingWithoutRoom(opening.tx.data.leg)) };
+      return { newState, outputs: endCrossJurisdictionOpening(newState, route.orderId, 'above-limit') };
     }
   }
   if (opening && account && pull) {

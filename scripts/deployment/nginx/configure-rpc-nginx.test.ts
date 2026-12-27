@@ -121,4 +121,13 @@ test('files with a hash in their name never use up the request slots of the API'
     Number(server.split('\n').find(line => line.startsWith(`limit_conn ${zone} `))?.split(' ')[2]?.replace(';', ''));
   expect(ceiling('xln_asset_ip_open')).toBeGreaterThanOrEqual(128);
   expect(ceiling('xln_asset_ip_open')).toBeLessThan(ceiling('xln_request_open'));
+  // Assets are counted by their own rate and open-connection zones using renamed keys so reload succeeds.
+  expect(lookup('xln_non_asset_ip', 'asset')).toBe('""');
+  expect(lookup('xln_non_asset_ip', 'api')).toContain('$binary_remote_addr');
+  expect(zones).toContain('limit_req_zone $xln_non_asset_ip zone=xln_non_asset_ip_rate:8m rate=256r/s;');
+  expect(zones).toContain('limit_req_zone $xln_asset_ip zone=xln_asset_ip_rate:8m rate=1024r/s;');
+  expect(zones).toContain('limit_conn_zone $xln_non_asset_ip zone=xln_non_asset_ip_open:8m;');
+  expect(server).toContain('limit_req zone=xln_non_asset_ip_rate burst=128 nodelay;');
+  expect(server).toContain('limit_req zone=xln_asset_ip_rate burst=1024 nodelay;');
+  expect(server).toContain('limit_conn xln_non_asset_ip_open 256;');
 });
