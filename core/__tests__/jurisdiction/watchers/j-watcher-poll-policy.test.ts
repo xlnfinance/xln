@@ -6,7 +6,7 @@ import {
   shouldAuditCanonicalWatcherState,
 } from '../../../jurisdiction/adapter/watcher/observe/watcher-poll-policy';
 import { resolveRpcWatcherPollMs } from '../../../jurisdiction/adapter/rpc/watcher/rpc-watcher-controller';
-import { BLOCKCHAIN } from '../../../config/constants';
+import { JURISDICTION } from '../../../config/constants';
 
 const idle = {
   currentHead: 42,
@@ -45,7 +45,7 @@ describe('J watcher idle canonical audit policy', () => {
 describe('RPC watcher poll interval', () => {
   test('uses the adapter override instead of silently falling back to five seconds', () => {
     expect(resolveRpcWatcherPollMs(300)).toBe(300);
-    expect(resolveRpcWatcherPollMs(undefined)).toBe(BLOCKCHAIN.J_WATCHER_POLL_INTERVAL_MS);
+    expect(resolveRpcWatcherPollMs(undefined)).toBe(JURISDICTION.J_WATCHER_POLL_INTERVAL_MS);
   });
 
   test('rejects invalid configured intervals', () => {

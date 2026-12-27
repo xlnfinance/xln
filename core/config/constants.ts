@@ -250,10 +250,10 @@ export const TIMING = {
 } as const;
 
 // ═══════════════════════════════════════════════════════════════
-// BLOCKCHAIN INTEGRATION (J-Machine)
+// JURISDICTION INTEGRATION (J-Machine)
 // ═══════════════════════════════════════════════════════════════
 
-export const BLOCKCHAIN = {
+export const JURISDICTION = {
   /** Gas one signed Account body may cost at finalization; bounds Account admission. */
   PROCESS_BATCH_GAS_LIMIT: 5_000_000,
 
@@ -315,8 +315,8 @@ export const PERFORMANCE = {
   /** Enable routing debug logs */
   DEBUG_ROUTING: false,
 
-  /** Always log blockchain errors */
-  LOG_BLOCKCHAIN_ERRORS: true,
+  /** Always log jurisdiction errors */
+  LOG_JURISDICTION_ERRORS: true,
 
 } as const;
 

@@ -1,4 +1,4 @@
-import { BLOCKCHAIN } from '../../../../config/constants';
+import { JURISDICTION } from '../../../../config/constants';
 
 export const J_WATCHER_IDLE_CANONICAL_AUDIT_MS = 30_000;
 
@@ -24,7 +24,7 @@ export const shouldAuditCanonicalWatcherState = (input: {
 export const nextWatcherPollWindow = (
   current: number,
   committed: boolean,
-): number => (committed ? Math.min(BLOCKCHAIN.J_WATCHER_MAX_BLOCKS_PER_POLL, current * 2) : Math.max(1, Math.floor(current / 2)));
+): number => (committed ? Math.min(JURISDICTION.J_WATCHER_MAX_BLOCKS_PER_POLL, current * 2) : Math.max(1, Math.floor(current / 2)));
 
 // Local transport policy, not finality or a promise of upstream capacity.
 // One success retains pressure: alternating success/429 must increase pacing

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ethers } from 'ethers';
 
-import { BLOCKCHAIN } from '../../../../config/constants';
+import { JURISDICTION } from '../../../../config/constants';
 import { createEmptyEnv, processRuntime } from '../../../../runtime';
 import { safeStringify } from '../../../../protocol/serialization';
 import { deriveSignerAddressSync, getSignerPrivateKey } from '../../../../account/crypto';
@@ -438,7 +438,7 @@ describe('RPC J-watcher backlog drain', () => {
         // range actually read.
         // Refill every free slot while one chunk is held, then drain every
         // in-flight sibling without committing any partial range or state.
-        let window: number = BLOCKCHAIN.J_WATCHER_MAX_BLOCKS_PER_POLL;
+        let window: number = JURISDICTION.J_WATCHER_MAX_BLOCKS_PER_POLL;
         for (let failure = 0; failure < 3; failure += 1) {
           const readBlocks = Math.min(window, safeTip - fromBlock + 1);
           const missingHeaderGate = rpcProxy.armHeaderBatchGate('missing-header');
@@ -478,7 +478,7 @@ describe('RPC J-watcher backlog drain', () => {
         // below the liveness interval. Every successful response is forwarded
         // from Anvil, including the fence.
         const recoveredWindow = Math.floor(window / 2);
-        expect(recoveredWindow).toBeLessThan(BLOCKCHAIN.JBLOCK_LIVENESS_INTERVAL);
+        expect(recoveredWindow).toBeLessThan(JURISDICTION.JBLOCK_LIVENESS_INTERVAL);
         await pollWatcher();
         const readHeights = [...new Set(rpcProxy.takeHeaderBlocks())].sort((left, right) => left - right);
         const anchorHeight = Math.max(1, fromBlock - 1);
@@ -787,8 +787,8 @@ describe('RPC J-watcher backlog drain', () => {
       }
       // An authentic but unrelated watched receipt one liveness interval later:
       // the suffix is scanned rather than carried.
-      const lateTailFloor = (await provider.getBlockNumber()) + BLOCKCHAIN.JBLOCK_LIVENESS_INTERVAL;
-      await provider.send('anvil_mine', [ethers.toQuantity(BLOCKCHAIN.JBLOCK_LIVENESS_INTERVAL)]);
+      const lateTailFloor = (await provider.getBlockNumber()) + JURISDICTION.JBLOCK_LIVENESS_INTERVAL;
+      await provider.send('anvil_mine', [ethers.toQuantity(JURISDICTION.JBLOCK_LIVENESS_INTERVAL)]);
       const [watchedToken] = await adapter.getTokenRegistry();
       if (!watchedToken) throw new Error('J_WATCHER_STRADDLE_WATCHED_TOKEN_MISSING');
       const watchedErc20 = new ethers.Contract(

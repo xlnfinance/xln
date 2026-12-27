@@ -1,7 +1,7 @@
 import type { JPrefixAttestation } from '../../../types/jurisdiction-events';
 import type { EntityInput, EntityReplica } from '../../../entity/types';
 import type { RuntimeReplica, RuntimeInput, RuntimeTx } from '../../../runtime/types';
-import { BLOCKCHAIN } from '../../../config/constants';
+import { JURISDICTION } from '../../../config/constants';
 import { enqueueRuntimeInput } from '../../../runtime/mempool/input-queue';
 import { carryJScanTip, dropCarriedJScanTips } from '../../../runtime/mempool/j-scan-carry';
 import { createStructuredLogger, shortId } from '../../../support/logger';
@@ -131,7 +131,7 @@ const buildScanTipObservation = (
   const checked = recordValidatorJHistory(current, { ...data, headers: allHeaders }, replica.state);
   const unique = [...new Map(allHeaders.map(header => [header.jHeight, header])).values()];
   const base = replica.state.lastFinalizedJHeight;
-  const step = BLOCKCHAIN.JBLOCK_LIVENESS_INTERVAL;
+  const step = JURISDICTION.JBLOCK_LIVENESS_INTERVAL;
   const lastEvent = [...checked.eventBlocks.keys()].reduce((height, next) =>
     next <= data.scannedThroughHeight ? Math.max(next, height) : height, base);
   const needed = new Set([base + 1, base + step, lastEvent + 1, data.scannedThroughHeight - data.scannedThroughHeight % step]);
@@ -211,7 +211,7 @@ export function buildJHistoryRangeRuntimeInput(
     // Measure from the last recorded scan, not Entity finality: an idle Entity
     // never advances finality, so the latter would checkpoint every poll after 100.
     const lastRecordedScan = Math.max(baseHeight, replica.jHistory?.contiguousThroughHeight ?? baseHeight);
-    const scanCheckpointDue = scannedThroughHeight - lastRecordedScan >= BLOCKCHAIN.JBLOCK_LIVENESS_INTERVAL;
+    const scanCheckpointDue = scannedThroughHeight - lastRecordedScan >= JURISDICTION.JBLOCK_LIVENESS_INTERVAL;
     const jurisdictionRef = getJEventJurisdictionRef(replica.state.config.jurisdiction);
     if (watcherReplica && jurisdictionRef !== watcherJurisdictionRef) {
       throw new Error(

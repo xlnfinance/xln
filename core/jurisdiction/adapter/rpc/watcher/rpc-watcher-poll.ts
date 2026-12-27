@@ -1,4 +1,4 @@
-import { BLOCKCHAIN } from '../../../../config/constants';
+import { JURISDICTION } from '../../../../config/constants';
 import { refillSigningBoundaries } from './rpc-watcher-checkpoints';
 import { emptyDisputeReferences, referencesThrough } from '../../../../protocol/dispute/reference-state';
 import { maxLogStepBlocks } from '../../receipt/log-pages';
@@ -28,7 +28,7 @@ import type { RpcWatcherServices, RpcWatcherSession, RpcWatcherTrace } from './r
 
 const stepLimit = (session: RpcWatcherSession, services: RpcWatcherServices, watcher: JReplica): number =>
   Math.min(session.maxBlocksPerPoll, watcher.watcherReads === 'every-block'
-    ? BLOCKCHAIN.J_WATCHER_EVERY_BLOCK_MAX_BLOCKS_PER_POLL
+    ? JURISDICTION.J_WATCHER_EVERY_BLOCK_MAX_BLOCKS_PER_POLL
     : maxLogStepBlocks(services.logPageWidths));
 
 type PollRequest = {

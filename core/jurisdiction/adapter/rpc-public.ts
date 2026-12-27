@@ -10,7 +10,7 @@
  */
 
 import { ethers } from 'ethers';
-import { BLOCKCHAIN } from '../../config/constants';
+import { JURISDICTION } from '../../config/constants';
 import { createStructuredLogger } from '../../support/logger';
 import { isRpcExecutionFailure, isRpcTransportUnavailable, replacedBlockError } from '../../protocol/errors/j-adapter-failure';
 import type { JBatch } from '../machine/batch';
@@ -23,7 +23,7 @@ import { applyJBlockHeadersIngressTransform } from './watcher';
  * available unit except the contract's bounded per-token settlement reserve and
  * never asks for less than the budget shared with Account proof admission.
  */
-export const PROCESS_BATCH_TRANSFORMER_GAS_LIMIT = BigInt(BLOCKCHAIN.PROCESS_BATCH_GAS_LIMIT);
+export const PROCESS_BATCH_TRANSFORMER_GAS_LIMIT = BigInt(JURISDICTION.PROCESS_BATCH_GAS_LIMIT);
 
 /**
  * The least gas a processBatch may ask for, passed to RpcChainIo.estimateGas.
@@ -53,7 +53,7 @@ export const rpcLog = createStructuredLogger('jadapter.rpc');
 export const resolveWatcherPollToBlock = (
   fromBlock: number,
   safeToBlock: number,
-  maxBlocksPerPoll: number = BLOCKCHAIN.J_WATCHER_MAX_BLOCKS_PER_POLL,
+  maxBlocksPerPoll: number = JURISDICTION.J_WATCHER_MAX_BLOCKS_PER_POLL,
 ): number => {
   if (!Number.isSafeInteger(fromBlock) || fromBlock < 1) {
     throw new Error(`J_WATCHER_FROM_BLOCK_INVALID:${String(fromBlock)}`);

@@ -5,7 +5,7 @@
  * chain. Committing it as its own Runtime frame turned chain liveness into one
  * WAL frame per block per chain while a wallet sat idle (19 frames / 8 s on the
  * two-chain stand). The watcher commits such a page alone only once per
- * `BLOCKCHAIN.JBLOCK_LIVENESS_INTERVAL` blocks; until then the newest page per
+ * `JURISDICTION.JBLOCK_LIVENESS_INTERVAL` blocks; until then the newest page per
  * Entity replica waits here and rides the next Runtime frame that carries an
  * Entity input for that replica. Runtime txs apply before Entity inputs, so a
  * payment admitted in that frame still derives its deadline from the

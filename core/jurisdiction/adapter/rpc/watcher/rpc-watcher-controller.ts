@@ -1,4 +1,4 @@
-import { BLOCKCHAIN } from '../../../../config/constants';
+import { JURISDICTION } from '../../../../config/constants';
 import type { RuntimeReplica } from '../../../../runtime/types';
 import { UnfitRpcAnswerError } from '../../../../protocol/errors/j-adapter-failure';
 import { isRuntimeMempoolCapacityError } from '../../../../runtime/mempool/input-queue';
@@ -37,7 +37,7 @@ const emitWatcherDebug = (env: RuntimeReplica, payload: Record<string, unknown>)
 };
 
 export const resolveRpcWatcherPollMs = (configured: number | undefined): number => {
-  if (configured === undefined) return BLOCKCHAIN.J_WATCHER_POLL_INTERVAL_MS;
+  if (configured === undefined) return JURISDICTION.J_WATCHER_POLL_INTERVAL_MS;
   if (!Number.isSafeInteger(configured) || configured <= 0) {
     throw new Error(`J_WATCHER_POLL_INTERVAL_INVALID:${String(configured)}`);
   }
@@ -89,7 +89,7 @@ const createWatcherSession = (
     unfitPolls: 0,
     lastTransientLogAtMs: 0,
     rpcCooldown: { backoffMs: 0, untilMs: 0, releaseWait: null },
-    maxBlocksPerPoll: BLOCKCHAIN.J_WATCHER_MAX_BLOCKS_PER_POLL,
+    maxBlocksPerPoll: JURISDICTION.J_WATCHER_MAX_BLOCKS_PER_POLL,
     txCounter: { value: 0, _seenLogs: { set: new Set<string>(), order: [] } },
     readWatchedErc20Tokens,
   };

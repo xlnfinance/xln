@@ -24,7 +24,7 @@ export interface LogConfig {
   RUNTIME_TICK: boolean;
   SERVER_TICK: boolean;
   J_WATCHER: boolean;
-  BLOCKCHAIN: boolean;
+  JURISDICTION: boolean;
   GOSSIP: boolean;
   R2R_FLOW: boolean;
   ACCOUNT_STATE: boolean;
@@ -42,8 +42,8 @@ const LOG_CONFIG: LogConfig = {
   ENTITY_INPUT: PERFORMANCE.DEBUG_LOGGING,       // Entity inputs
   RUNTIME_TICK: PERFORMANCE.DEBUG_LOGGING,       // Runtime input processing
   SERVER_TICK: PERFORMANCE.DEBUG_LOGGING,        // Runtime tick processing
-  J_WATCHER: PERFORMANCE.LOG_BLOCKCHAIN_ERRORS,  // Blockchain watcher
-  BLOCKCHAIN: PERFORMANCE.LOG_BLOCKCHAIN_ERRORS, // Blockchain interactions
+  J_WATCHER: PERFORMANCE.LOG_JURISDICTION_ERRORS,  // Jurisdiction watcher
+  JURISDICTION: PERFORMANCE.LOG_JURISDICTION_ERRORS, // Jurisdiction interactions
   GOSSIP: PERFORMANCE.DEBUG_LOGGING,             // Network gossip
   R2R_FLOW: PERFORMANCE.DEBUG_ACCOUNTS,          // Reserve-to-reserve transfers
   ACCOUNT_STATE: PERFORMANCE.DEBUG_ACCOUNTS,     // Account state changes

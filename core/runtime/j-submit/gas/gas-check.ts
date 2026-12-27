@@ -1,5 +1,5 @@
 import { ethers } from 'ethers';
-import { BLOCKCHAIN } from '../../../config/constants';
+import { JURISDICTION } from '../../../config/constants';
 import { isEntityActiveLeader } from '../../../entity/consensus/leader';
 import { nextBroadcast } from '../../../entity/tx/handlers/j-batch/j-broadcast';
 import type { EntityReplica, EntityState } from '../../../entity/types';
@@ -71,7 +71,7 @@ const ORDINARY_WAITS = new Set([
 
 const gasUnitsOf = (batches: readonly JBatch[]): bigint =>
   batches.some(batch => batch.disputeFinalizations.some(({ finalProofbody }) => finalProofbody.transformers.length > 0))
-    ? BigInt(BLOCKCHAIN.PROCESS_BATCH_GAS_LIMIT)
+    ? BigInt(JURISDICTION.PROCESS_BATCH_GAS_LIMIT)
     : ORDINARY_GAS;
 
 /** What one signature sends now leaves in several transactions. The order that broadcasts them also counts them. */

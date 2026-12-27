@@ -1,5 +1,5 @@
 import { summarizeCanonicalProofFootprint } from '../../protocol/dispute/proof-builder';
-import { BLOCKCHAIN } from '../../config/constants';
+import { JURISDICTION } from '../../config/constants';
 import type { AccountState, AccountTx } from '../../types/account';
 
 /** Admission charge for the pinned stock proof program, not eth_estimateGas.
@@ -10,7 +10,7 @@ import type { AccountState, AccountTx } from '../../types/account';
  * resolution cannot rely on today's warm slots, reserves or zero-fill branch.
  * Unknown custom programs have no established bound and cannot admit new work.
  */
-const ACCOUNT_DISPUTE_GAS_BUDGET = BLOCKCHAIN.PROCESS_BATCH_GAS_LIMIT;
+const ACCOUNT_DISPUTE_GAS_BUDGET = JURISDICTION.PROCESS_BATCH_GAS_LIMIT;
 export const disputeGasCharge = (tokens: number, conditions: number, clauses: number): number =>
   3_000_000 + 200_000 * tokens + 10_000 * conditions + (50_000 + 4_000 * tokens) * clauses;
 

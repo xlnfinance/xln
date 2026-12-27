@@ -1,7 +1,7 @@
-import { BLOCKCHAIN } from '../../../config/constants';
+import { JURISDICTION } from '../../../config/constants';
 import type { JPrefixAttestation, JPrefixClaim } from '../../../types/jurisdiction-events';
 
-export const heartbeat = BLOCKCHAIN.JBLOCK_LIVENESS_INTERVAL;
+export const heartbeat = JURISDICTION.JBLOCK_LIVENESS_INTERVAL;
 
 const positions = (claim: JPrefixClaim) => ({
   firstHash: claim.baseHeight + 1,

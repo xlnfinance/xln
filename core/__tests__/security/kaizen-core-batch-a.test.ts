@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { asTokenId } from '../../protocol/units';
-import { BLOCKCHAIN, TIMING } from '../../config/constants';
+import { JURISDICTION, TIMING } from '../../config/constants';
 import { getCreditRequestCap } from '../../account/config/defaults';
 import { requireCatalogAnchor } from '../../jurisdiction/machine/config/usd-reference-rate';
 import { RESPONSE_SECONDS } from '../../account/config/dispute-config';
@@ -133,7 +133,7 @@ describe('kaizen core batch A (800+/1000 regressions)', () => {
 
   test('[860/1000] RESPONSE_SECONDS is a day and bounds current operator delivery config', () => {
     expect(RESPONSE_SECONDS).toBe(86_400);
-    const configured = BLOCKCHAIN.CONFIRMATION_BLOCKS * 12 + BLOCKCHAIN.J_WATCHER_POLL_INTERVAL_MS / 1000 + 24 + (2 * TIMING.TIMESTAMP_DRIFT_MS) / 1000;
+    const configured = JURISDICTION.CONFIRMATION_BLOCKS * 12 + JURISDICTION.J_WATCHER_POLL_INTERVAL_MS / 1000 + 24 + (2 * TIMING.TIMESTAMP_DRIFT_MS) / 1000;
     expect(configured).toBeLessThanOrEqual(RESPONSE_SECONDS);
   });
 
