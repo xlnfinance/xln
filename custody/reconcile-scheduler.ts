@@ -42,36 +42,42 @@ export const createReconcileScheduler = ({
   let running = false;
   let stopped = false;
   let tickCount = 0;
+  let integrityProven = false;
+  let lastDeliveredAlertError: string | null = null;
   let latest: ReconcileHealthStatus = { ok: false, checkedAt: 0, error: 'NOT_CHECKED' };
 
   const emitAlert = (status: ReconcileHealthStatus): void => {
     try {
       onAlert(status);
-    } catch {
-      // Never let an alerting callback overwrite the reconciliation verdict or fire duplicate alerts.
+      lastDeliveredAlertError = status.error;
+    } catch (alertError) {
+      // Never hide a broken alert sink or overwrite the reconciliation verdict; retry on the next tick.
+      console.error('[custody.reconcile] alert delivery failed:', alertError);
     }
   };
 
   const runOnce = (): ReconcileHealthStatus => {
     if (stopped || running) return latest;
     running = true;
-    const prev = latest;
-    const quickCheck = tickCount % quickCheckEvery === 0;
+    const quickCheck = !integrityProven || tickCount % quickCheckEvery === 0;
+    if (quickCheck) integrityProven = false;
     tickCount += 1;
     try {
       const report = runReconcile(db, undefined, { quickCheck });
+      if (quickCheck) integrityProven = true;
       const checkedAt = now();
       if (report.ok) {
         latest = { ok: true, checkedAt, error: null };
+        lastDeliveredAlertError = null;
       } else {
         latest = { ok: false, checkedAt, error: 'UNRESOLVED_WITHDRAWALS' };
-        if (prev.ok || prev.error !== latest.error) emitAlert(latest);
+        if (lastDeliveredAlertError !== latest.error) emitAlert(latest);
       }
     } catch (error) {
       const checkedAt = now();
       const message = error instanceof Error ? error.message : String(error);
       latest = { ok: false, checkedAt, error: message };
-      if (prev.ok || prev.error !== latest.error) emitAlert(latest);
+      if (lastDeliveredAlertError !== latest.error) emitAlert(latest);
     } finally {
       running = false;
     }

@@ -85,8 +85,10 @@ describe('custody reconcile scheduler', () => {
     }
   });
 
-  test('C2.1: schedules quickCheck periodically, isolates throwing onAlert, and rejects deleted exchange_markets on reopen', () => {
+  test('C2 R2: schedules quickCheck periodically, keeps failed quickCheck sticky, retries throwing onAlert, and enforces market sentinel', () => {
     const store = new CustodyStore(':memory:');
+    const savedError = console.error;
+    console.error = () => {};
     try {
       const seenQuickChecks: Array<boolean | undefined> = [];
       let alertCalls = 0;
@@ -99,25 +101,64 @@ describe('custody reconcile scheduler', () => {
         },
         onAlert: () => {
           alertCalls += 1;
-          throw new Error('alert sink failed');
+          if (alertCalls < 3) throw new Error('alert sink failed');
         },
         now: () => 100,
       });
-      scheduler.runOnce();
-      scheduler.runOnce();
-      scheduler.runOnce();
-      scheduler.runOnce();
+      scheduler.runOnce(); // alert #1 throws -> retried
+      scheduler.runOnce(); // alert #2 throws -> retried
+      scheduler.runOnce(); // alert #3 succeeds -> deduplicated
+      scheduler.runOnce(); // already delivered -> no alert
       expect(seenQuickChecks).toEqual([true, false, false, true]);
-      expect(alertCalls).toBe(1);
+      expect(alertCalls).toBe(3);
       expect(scheduler.status()).toEqual({ ok: false, checkedAt: 100, error: 'UNRESOLVED_WITHDRAWALS' });
 
-      // Deleting a market row on an existing DB must fail loudly when Bridge reopens it.
+      // Failed quickCheck stays sticky until a checked run succeeds.
+      const stickyChecks: Array<boolean | undefined> = [];
+      let failOnce = true;
+      const sticky = createReconcileScheduler({
+        db: store.db,
+        quickCheckEvery: 3,
+        runReconcile: (_db, _reg, options) => {
+          stickyChecks.push(options?.quickCheck);
+          if (options?.quickCheck && failOnce) {
+            failOnce = false;
+            throw new Error('SQLITE_INTEGRITY_FAILED');
+          }
+          return { ok: true };
+        },
+        onAlert: () => {},
+        now: () => 200,
+      });
+      expect(sticky.runOnce().ok).toBe(false); // tick 0: checked, fails
+      expect(sticky.runOnce().ok).toBe(true); // tick 1: MUST re-run quickCheck, succeeds
+      expect(sticky.runOnce().ok).toBe(true); // tick 2: integrity proven -> skipped
+      expect(stickyChecks).toEqual([true, true, false]);
+
+      // Deleting one market row OR wiping the entire table fails loudly on reopen.
       new Bridge(store, { mode: 'simulation', dbPath: ':memory:', enabled: [] }, 'http://localhost:8080/ui/');
       store.db.run("DELETE FROM exchange_markets WHERE market = 'BTC-USDC'");
       expect(() =>
         new Bridge(store, { mode: 'simulation', dbPath: ':memory:', enabled: [] }, 'http://localhost:8080/ui/'),
-      ).toThrow('Stored market grid mismatch: BTC-USDC');
+      ).toThrow('EXCHANGE_MARKET_MISSING: BTC-USDC');
+      store.db.run('DELETE FROM exchange_markets');
+      expect(() =>
+        new Bridge(store, { mode: 'simulation', dbPath: ':memory:', enabled: [] }, 'http://localhost:8080/ui/'),
+      ).toThrow('EXCHANGE_MARKET_MISSING:');
+
+      // Restoring a row with a wrong grid fails with Stored market grid mismatch.
+      const fresh = new CustodyStore(':memory:');
+      try {
+        new Bridge(fresh, { mode: 'simulation', dbPath: ':memory:', enabled: [] }, 'http://localhost:8080/ui/');
+        fresh.db.run("UPDATE exchange_markets SET grid = 'corrupt' WHERE market = 'BTC-USDC'");
+        expect(() =>
+          new Bridge(fresh, { mode: 'simulation', dbPath: ':memory:', enabled: [] }, 'http://localhost:8080/ui/'),
+        ).toThrow('Stored market grid mismatch: BTC-USDC');
+      } finally {
+        fresh.close();
+      }
     } finally {
+      console.error = savedError;
       store.close();
     }
   });

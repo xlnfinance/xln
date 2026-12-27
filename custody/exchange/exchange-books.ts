@@ -12,6 +12,9 @@ import type { OrderRow } from './exchange-model';
 
 function initExchangeSchema(db: Database) {
   db.exec(`
+    CREATE TABLE IF NOT EXISTS exchange_meta (
+      key TEXT PRIMARY KEY, value TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS exchange_markets (
       market TEXT PRIMARY KEY, grid TEXT NOT NULL
     );
@@ -49,9 +52,16 @@ function initExchangeSchema(db: Database) {
     CREATE INDEX IF NOT EXISTS exchange_ledger_order ON exchange_ledger(order_id);
   `);
   db.transaction(() => {
-    // Only seed exchange_markets on a brand-new DB so a deleted row on an existing DB
-    // fails loudly on restart instead of being silently recreated by INSERT OR IGNORE.
-    const existingMarkets = db.query<{ count: number }, []>('SELECT COUNT(*) AS count FROM exchange_markets').get()!.count;
+    // Only seed exchange_markets on a brand-new DB with no sentinel and no history rows
+    // so deleting one or all market rows on an existing DB fails loudly on restart.
+    const seeded = Boolean(db.query('SELECT 1 FROM exchange_meta WHERE key=?').get('markets_seeded'));
+    const countOf = (table: string): number =>
+      db.query<{ count: number }, []>(`SELECT COUNT(*) AS count FROM ${table}`).get()!.count;
+    const isFreshExchange = !seeded
+      && countOf('exchange_markets') === 0
+      && countOf('exchange_orders') === 0
+      && countOf('exchange_trades') === 0
+      && countOf('exchange_ledger') === 0;
     // A persisted lot or token must never be reinterpreted under a new grid.
     for (const { id, base, quote, tick, lot } of MARKETS) {
       if (tick <= 0n || lot <= 0n || (lot * tick) % 10n ** BigInt(base.decimals) !== 0n) {
@@ -67,13 +77,18 @@ function initExchangeSchema(db: Database) {
         tick,
         lot,
       ].join('|');
-      if (existingMarkets === 0) {
+      if (isFreshExchange) {
         db.query('INSERT OR IGNORE INTO exchange_markets(market,grid) VALUES(?,?)').run(id, grid);
       }
-      if (!db.query('SELECT 1 FROM exchange_markets WHERE market=? AND grid=?').get(id, grid)) {
+      const row = db.query<{ grid: string }, [string]>('SELECT grid FROM exchange_markets WHERE market=?').get(id);
+      if (!row) {
+        throw new Error('EXCHANGE_MARKET_MISSING: ' + id);
+      }
+      if (row.grid !== grid) {
         throw new Error('Stored market grid mismatch: ' + id);
       }
     }
+    db.query('INSERT OR IGNORE INTO exchange_meta(key, value) VALUES(?, ?)').run('markets_seeded', '1');
   }).immediate();
 }
 
