@@ -19,25 +19,13 @@ export type SweepHealthTracker = {
 
 export const createSweepHealthTracker = (failureThreshold = 3): SweepHealthTracker => {
   const threshold = Math.max(1, Math.floor(failureThreshold));
-  let consecutiveFailures = 0;
-  let lastError = '';
-  let itemErrors = 0;
+  let consecutiveFailures = 0, lastError = '', itemErrors = 0;
   return {
-    failure: error => {
-      consecutiveFailures += 1;
-      lastError = error;
-      itemErrors = 0;
-    },
-    success: (failedItems = 0) => {
-      consecutiveFailures = 0;
-      lastError = '';
-      itemErrors = failedItems;
-    },
+    failure: error => { consecutiveFailures += 1; lastError = error; itemErrors = 0; },
+    success: (failedItems = 0) => { consecutiveFailures = 0; lastError = ''; itemErrors = failedItems; },
     snapshot: () => ({
-      healthy: consecutiveFailures < threshold,
-      consecutiveFailures,
-      ...(lastError ? { lastError } : {}),
-      ...(itemErrors > 0 ? { itemErrors } : {}),
+      healthy: consecutiveFailures < threshold, consecutiveFailures,
+      ...(lastError ? { lastError } : {}), ...(itemErrors > 0 ? { itemErrors } : {}),
     }),
   };
 };
@@ -93,12 +81,8 @@ export const adaptiveWatchtowerDelayMs = (
 };
 
 export const disabledIntervalSweep = (intervalMs: number): IntervalSweep => ({
-  enabled: false,
-  intervalMs,
-  health: createSweepHealthTracker().snapshot,
-  rearm: () => {},
-  close: () => {},
-  drain: async () => {},
+  enabled: false, intervalMs, health: createSweepHealthTracker().snapshot,
+  rearm: () => {}, close: () => {}, drain: async () => {},
 });
 
 type WindowLookup = { stale: boolean; release?: () => void };
@@ -143,17 +127,11 @@ export const startIntervalSweep = (options: IntervalSweepOptions): IntervalSweep
 
     const current: WindowLookup = { stale: false };
     lookup = current;
-    const done = Promise.resolve().then(resolveDelayMs).then(candidate => {
-      if (!closed && !current.stale && Number.isFinite(candidate)) {
+    const done = Promise.resolve().then(() => (closed || current.stale ? undefined : resolveDelayMs())).then(candidate => {
+      if (!closed && !current.stale && candidate !== undefined && Number.isFinite(candidate)) {
         lastDelayMs = Math.max(MIN_SWEEP_INTERVAL_MS, Math.min(options.intervalMs, Math.floor(candidate)));
       }
-    }, () => {
-      // Keep the most recent cadence for this set of appointments.
-    }).finally(() => {
-      lookup = undefined;
-      if (activeLookup === done) activeLookup = null;
-    });
-    activeLookup = done;
+    }, () => {}).finally(() => { lookup = undefined; });
 
     // A slow successful read can inform the next sweep even after we stop
     // waiting. Never spend more than the remaining sweep budget on this read.
@@ -195,12 +173,12 @@ export const startIntervalSweep = (options: IntervalSweepOptions): IntervalSweep
 
   let running = false;
   let activeTick: Promise<void> | null = null;
-  let activeLookup: Promise<void> | null = null;
 
   const runTick = async (): Promise<void> => {
     let sweepStartedAt = Date.now();
     try {
       await options.lock(async () => {
+        if (closed) return;
         sweepStartedAt = Date.now();
         await sweepOnce();
       });
@@ -210,18 +188,15 @@ export const startIntervalSweep = (options: IntervalSweepOptions): IntervalSweep
       const repeated = repeats.next('sweep', message);
       if (repeated !== null) log.error(events.failed, { error: message, repeated });
     } finally {
+      pendingRearmFireAt = closed ? Infinity : pendingRearmFireAt;
       if (!closed) {
         const cadenceMs = await resolveNextDelayMs(sweepStartedAt);
         const now = Date.now();
-        const targetFireAt = Math.min(sweepStartedAt + cadenceMs, pendingRearmFireAt);
+        const remainingMs = Math.max(0, Math.min(sweepStartedAt + cadenceMs, pendingRearmFireAt) - now);
         pendingRearmFireAt = Infinity;
         running = false;
-        const remainingMs = Math.max(0, targetFireAt - now);
-        if (!closed && (timer === null || now + remainingMs < nextFireAt)) {
-          arm(remainingMs);
-        }
+        if (!closed && (timer === null || now + remainingMs < nextFireAt)) arm(remainingMs);
       } else {
-        pendingRearmFireAt = Infinity;
         running = false;
       }
     }
@@ -277,13 +252,6 @@ export const startIntervalSweep = (options: IntervalSweepOptions): IntervalSweep
       nextFireAt = Infinity;
       if (timer) clearTimeout(timer);
     },
-    drain: async () => {
-      while (activeTick || activeLookup) {
-        const pending: Promise<void>[] = [];
-        if (activeTick) pending.push(activeTick);
-        if (activeLookup) pending.push(activeLookup);
-        await Promise.all(pending);
-      }
-    },
+    drain: async () => { while (activeTick) await activeTick; },
   };
 };

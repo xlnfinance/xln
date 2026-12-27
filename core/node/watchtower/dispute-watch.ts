@@ -172,26 +172,24 @@ const withTimeout = async <T>(promise: Promise<T>, timeoutMs: number, label: str
   }
 };
 
+const destroyWatchProviderSafely = (provider: unknown, fields: Record<string, unknown>): void => {
+  const destroy = (provider as { destroy?: () => unknown } | null)?.destroy;
+  if (typeof destroy !== 'function') return;
+  const warn = (destroyError: unknown) =>
+    disputeWatchLog.warn('target.rpc_destroy_failed', { ...fields, error: errorMessage(destroyError) });
+  try {
+    void Promise.resolve(destroy.call(provider)).catch(warn);
+  } catch (destroyError: unknown) {
+    warn(destroyError);
+  }
+};
+
 /**
  * Registrations are unauthenticated, so their RPC URLs are candidates only: a
  * candidate must pass the operator allowlist and prove the target chain id
  * before its logs can move the cursor. A wrong-chain URL from a newer
  * registration used to scan another chain and push the cursor to its head.
  */
-const destroyWatchProviderSafely = (
-  provider: unknown,
-  fields: Record<string, unknown>,
-): void => {
-  if (typeof (provider as { destroy?: () => unknown } | null)?.destroy !== 'function') return;
-  try {
-    void Promise.resolve((provider as { destroy: () => unknown }).destroy()).catch((destroyError: unknown) => {
-      disputeWatchLog.warn('target.rpc_destroy_failed', { ...fields, error: errorMessage(destroyError) });
-    });
-  } catch (destroyError: unknown) {
-    disputeWatchLog.warn('target.rpc_destroy_failed', { ...fields, error: errorMessage(destroyError) });
-  }
-};
-
 const connectTargetProvider = async (
   target: WatchTarget,
   options: DisputeWatchOptions | undefined,
@@ -213,17 +211,12 @@ const connectTargetProvider = async (
         }
         return provider;
       } catch (probeError) {
-        if (!customProviderFactory) {
-          destroyWatchProviderSafely(provider, { chainId: target.chainId, rpcUrl: candidate });
-        }
+        if (!customProviderFactory) destroyWatchProviderSafely(provider, { chainId: target.chainId });
         throw probeError;
       }
     } catch (error) {
       disputeWatchLog.warn('target.rpc_rejected', {
-        chainId: target.chainId,
-        depositoryAddress: target.depositoryAddress,
-        rpcUrl: candidate,
-        error: errorMessage(error),
+        chainId: target.chainId, depositoryAddress: target.depositoryAddress, error: errorMessage(error),
       });
     }
   }
@@ -328,6 +321,24 @@ export const runDisputeWatchSweep = async (
   };
   const context: WakeContext = { store, sender, now, counts };
 
+  const scanChunkLogs = async (
+    provider: WatchProvider, address: string, topic: string, label: string,
+    fromBlock: number, toBlock: number,
+    parse: (log: WatchLog) => DisputeWakeEvent | null,
+    context: WakeContext, registrations: StoredPushRegistration[], pendingKeys: Set<string>,
+  ): Promise<void> => {
+    const logs = await withTimeout(
+      provider.getLogs({ fromBlock, toBlock, address, topics: [topic] }), rpcTimeoutMs, label,
+    );
+    if (logs.length > maxLogsPerChunk) throw new Error(`WATCHTOWER_DISPUTE_LOG_LIMIT:${logs.length}:${maxLogsPerChunk}`);
+    for (const log of logs) {
+      const event = parse(log);
+      if (!event) continue;
+      context.counts.eventsObserved += 1;
+      await wakeVictims(context, event, registrations, pendingKeys);
+    }
+  };
+
   for (const target of watchTargets) {
     try {
       const registrations = await store.listRegistrationsForTarget(target.chainId, target.depositoryAddress);
@@ -338,9 +349,7 @@ export const runDisputeWatchSweep = async (
       const provider = await connectTargetProvider(target, options, rpcTimeoutMs);
       try {
         const head = Math.max(0, Math.floor(Number(await withTimeout(
-          provider.getBlockNumber(),
-          rpcTimeoutMs,
-          'WATCHTOWER_DISPUTE_HEAD',
+          provider.getBlockNumber(), rpcTimeoutMs, 'WATCHTOWER_DISPUTE_HEAD',
         ))));
         const safeHead = Math.max(0, head - confirmations);
         const storedCursor = await store.getCursor(target.chainId, target.depositoryAddress);
@@ -348,74 +357,42 @@ export const runDisputeWatchSweep = async (
         const retainedFrom = Math.max(0, safeHead - maxBackfill);
         if (storedCursor !== null && requestedFrom < retainedFrom) {
           if (options?.backfillOverflowPolicy !== 'advance-to-retained') {
-            throw new Error(
-              `WATCHTOWER_DISPUTE_BACKFILL_LIMIT_EXCEEDED:` +
-              `${target.chainId}:${target.depositoryAddress}:${requestedFrom}:${retainedFrom}`,
-            );
+            throw new Error(`WATCHTOWER_DISPUTE_BACKFILL_LIMIT_EXCEEDED:${target.chainId}:${target.depositoryAddress}:${requestedFrom}:${retainedFrom}`);
           }
           counts.backfillGapsSkipped = (counts.backfillGapsSkipped ?? 0) + 1;
           disputeWatchLog.warn('target.backfill_gap_skipped', {
-            chainId: target.chainId,
-            depositoryAddress: target.depositoryAddress,
-            skippedFromBlock: requestedFrom,
-            skippedToBlock: retainedFrom - 1,
-            safeHead,
+            chainId: target.chainId, depositoryAddress: target.depositoryAddress,
+            skippedFromBlock: requestedFrom, skippedToBlock: retainedFrom - 1, safeHead,
           });
         }
         const flooredFrom = Math.max(0, requestedFrom, retainedFrom);
         if (flooredFrom > safeHead) continue;
-
         for (let start = flooredFrom; start <= safeHead; start += maxBlockRange) {
           const end = Math.min(safeHead, start + maxBlockRange - 1);
-          const logs = await withTimeout(provider.getLogs({
-              fromBlock: start,
-              toBlock: end,
-              address: target.depositoryAddress,
-              topics: [DISPUTE_STARTED_TOPIC],
-            }), rpcTimeoutMs, 'WATCHTOWER_DISPUTE_LOGS');
-          if (logs.length > maxLogsPerChunk) {
-            throw new Error(`WATCHTOWER_DISPUTE_LOG_LIMIT:${logs.length}:${maxLogsPerChunk}`);
-          }
-          for (const log of logs) {
-            const event = parseDisputeStarted(log, target.chainId, target.depositoryAddress);
-            if (!event) continue;
-            counts.eventsObserved += 1;
-            await wakeVictims(context, event, registrations, pendingKeys);
-          }
+          await scanChunkLogs(
+            provider, target.depositoryAddress, DISPUTE_STARTED_TOPIC, 'WATCHTOWER_DISPUTE_LOGS', start, end,
+            log => parseDisputeStarted(log, target.chainId, target.depositoryAddress), context, registrations, pendingKeys,
+          );
           if (target.entityRegistryAddress) {
-            const boardLogs = await withTimeout(provider.getLogs({
-              fromBlock: start,
-              toBlock: end,
-              address: target.entityRegistryAddress,
-              topics: [BOARD_ACTIVATED_TOPIC],
-            }), rpcTimeoutMs, 'WATCHTOWER_BOARD_LOGS');
-            if (boardLogs.length > maxLogsPerChunk) {
-              throw new Error(`WATCHTOWER_DISPUTE_LOG_LIMIT:${boardLogs.length}:${maxLogsPerChunk}`);
-            }
-            for (const log of boardLogs) {
-              const event = parseBoardActivated(log, target.chainId, target.depositoryAddress, target.entityRegistryAddress);
-              if (!event) continue;
-              counts.eventsObserved += 1;
-              await wakeVictims(context, event, registrations, pendingKeys);
-            }
+            const registryAddress = target.entityRegistryAddress;
+            await scanChunkLogs(
+              provider, registryAddress, BOARD_ACTIVATED_TOPIC, 'WATCHTOWER_BOARD_LOGS', start, end,
+              log => parseBoardActivated(log, target.chainId, target.depositoryAddress, registryAddress),
+              context, registrations, pendingKeys,
+            );
           }
           // Every wake of this chunk is delivered or durably pending.
           await store.setCursor(target.chainId, target.depositoryAddress, end);
         }
       } finally {
         if (!options?.providerFactory) {
-          destroyWatchProviderSafely(provider, {
-            chainId: target.chainId,
-            depositoryAddress: target.depositoryAddress,
-          });
+          destroyWatchProviderSafely(provider, { chainId: target.chainId, depositoryAddress: target.depositoryAddress });
         }
       }
     } catch (error) {
       counts.errors += 1;
       disputeWatchLog.error('target.failed', {
-        chainId: target.chainId,
-        depositoryAddress: target.depositoryAddress,
-        error: errorMessage(error),
+        chainId: target.chainId, depositoryAddress: target.depositoryAddress, error: errorMessage(error),
       });
     }
   }

@@ -1847,26 +1847,21 @@ export const runWatchtowerSweep = async (
   let skipped = 0;
   let errors = 0;
   const customProviderFactory = options?.providerFactory;
-  const cachedProviders = new Map<string, ReturnType<SweepProviderFactory>>();
+  const cachedProviders = new Map<string, { chainId: number; provider: ReturnType<SweepProviderFactory> }>();
   const rawProviderFactory: SweepProviderFactory = customProviderFactory
     || ((rpcUrl: string, chainId: number) => createXlnJsonRpcProvider(rpcUrl, chainId));
   const providerFactory: SweepProviderFactory = (rpcUrl: string, chainId: number) => {
     const key = `${chainId}:${rpcUrl}`;
     const cached = cachedProviders.get(key);
-    if (cached) return cached;
-    const created = rawProviderFactory(rpcUrl, chainId);
-    cachedProviders.set(key, created);
-    return created;
+    if (cached) return cached.provider;
+    const provider = rawProviderFactory(rpcUrl, chainId);
+    cachedProviders.set(key, { chainId, provider });
+    return provider;
   };
   const defaultContractFactory: SweepContractFactory = async (target, wallet, provider) => {
-    if (!(provider instanceof JsonRpcProvider)) {
-      throw new Error('WATCHTOWER_JSON_RPC_PROVIDER_REQUIRED');
-    }
+    if (!(provider instanceof JsonRpcProvider)) throw new Error('WATCHTOWER_JSON_RPC_PROVIDER_REQUIRED');
     const signer = await createWatchtowerSigner({
-      chainId: target.chainId,
-      rpcUrl: target.rpcUrl,
-      provider,
-      towerWallet: wallet,
+      chainId: target.chainId, rpcUrl: target.rpcUrl, provider, towerWallet: wallet,
       ...(options?.tronChainIds ? { tronChainIds: options.tronChainIds } : {}),
       ...(options?.tronFullHost ? { tronFullHost: options.tronFullHost } : {}),
       ...(options?.tronSolidityHost ? { tronSolidityHost: options.tronSolidityHost } : {}),
@@ -1876,27 +1871,21 @@ export const runWatchtowerSweep = async (
   };
   const contractFactory = options?.contractFactory ?? defaultContractFactory;
   const context: WatchtowerSweepContext = {
-    store,
-    revealAppointments,
-    towerWallet,
-    txWaitTimeoutMs,
-    rpcTimeoutMs,
-    txSendTimeoutMs,
+    store, revealAppointments, towerWallet, txWaitTimeoutMs, rpcTimeoutMs, txSendTimeoutMs,
     customProviderFactory: Boolean(customProviderFactory),
     ...(options?.allowedRpcUrls ? { allowedRpcUrls: options.allowedRpcUrls } : {}),
     ...(options?.allowedDepositories ? { allowedDepositories: options.allowedDepositories } : {}),
     ...(options?.requireDepositoryAllowlist !== undefined ? { requireDepositoryAllowlist: options.requireDepositoryAllowlist } : {}),
-    providerFactory,
-    contractFactory,
-    customContractFactory: options?.contractFactory !== undefined,
+    providerFactory, contractFactory, customContractFactory: options?.contractFactory !== undefined,
     signsForTron: chainId => isWatchtowerTronChain(chainId, options?.tronChainIds),
-    blockAnchorCache: new Map(),
-    clauseEvaluatorCache: new Map(),
+    blockAnchorCache: new Map(), clauseEvaluatorCache: new Map(),
   };
 
   const byChain = groupBy(lastResortAppointments, item => item?.lastResortPayload?.watch?.chainId);
+  let firstError: unknown;
+  let hasError = false;
   try {
-    await Promise.all([...byChain.values()].map(async (chainGroup) => {
+    const settled = await Promise.allSettled([...byChain.values()].map(async (chainGroup) => {
       for (const appointment of chainGroup) {
         const createdAt = now();
         try {
@@ -1904,34 +1893,24 @@ export const runWatchtowerSweep = async (
           if (result === 'submitted') submitted += 1;
           else skipped += 1;
         } catch (error) {
-          await appendAppointmentReceipt(
-            context,
-            appointment,
-            createdAt,
-            'error',
-            formatSweepError(error),
-          );
+          await appendAppointmentReceipt(context, appointment, createdAt, 'error', formatSweepError(error));
           errors += 1;
         }
       }
     }));
+    const failed = settled.find((item): item is PromiseRejectedResult => item.status === 'rejected');
+    if (failed) { hasError = true; firstError = failed.reason; }
   } finally {
     if (!customProviderFactory) {
-      for (const [key, provider] of cachedProviders.entries()) {
-        if (provider instanceof JsonRpcProvider) {
-          // XlnJsonRpcProvider.destroy() is async and rejects if a timed-out read later fails;
-          // guard both sync throws and async rejections so one bad RPC never crashes the tower.
-          try {
-            void Promise.resolve(provider.destroy()).catch((error: unknown) => {
-              revealLog.warn('provider.destroy_failed', { key, error: formatSweepError(error) });
-            });
-          } catch (error: unknown) {
-            revealLog.warn('provider.destroy_failed', { key, error: formatSweepError(error) });
-          }
-        }
+      for (const { chainId, provider } of cachedProviders.values()) {
+        if (!(provider instanceof JsonRpcProvider)) continue;
+        // Guard both sync throws and async rejections from XlnJsonRpcProvider.destroy() without leaking RPC URLs.
+        const warn = (error: unknown) => revealLog.warn('provider.destroy_failed', { chainId, error: formatSweepError(error) });
+        try { void Promise.resolve(provider.destroy()).catch(warn); } catch (error: unknown) { warn(error); }
       }
     }
   }
+  if (hasError) throw firstError;
 
   return { scanned: lastResortAppointments.length, submitted, skipped, errors };
 };

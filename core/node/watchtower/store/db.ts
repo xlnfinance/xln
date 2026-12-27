@@ -92,6 +92,9 @@ export const createWatchtowerStoreContext = (options: WatchtowerStoreOptions = {
     signer: new Wallet(towerPrivateKey),
     db: new Level<string, string>(dbPath, { valueEncoding: 'utf8' }),
     opened: false,
+    closed: false,
+    openPromise: null,
+    closePromise: null,
     cachedStats: null,
     lookupUsage: null,
     appointmentWriteQueue: Promise.resolve(),
@@ -99,17 +102,40 @@ export const createWatchtowerStoreContext = (options: WatchtowerStoreOptions = {
 };
 
 export const ensureWatchtowerStoreOpen = async (context: WatchtowerStoreContext): Promise<void> => {
+  if (context.closed) throw new Error('WATCHTOWER_STORE_CLOSED');
   if (context.opened) return;
-  await mkdir(dirname(context.dbPath), { recursive: true });
-  await context.db.open();
-  context.opened = true;
+  const pending = context.openPromise ?? (context.openPromise = (async () => {
+    await mkdir(dirname(context.dbPath), { recursive: true });
+    if (context.closed) throw new Error('WATCHTOWER_STORE_CLOSED');
+    await context.db.open();
+    if (context.closed) throw new Error('WATCHTOWER_STORE_CLOSED');
+    context.opened = true;
+  })());
+  try {
+    await pending;
+  } catch (error) {
+    if (context.openPromise === pending) context.openPromise = null;
+    throw error;
+  }
 };
 
 export const closeWatchtowerStore = async (context: WatchtowerStoreContext): Promise<void> => {
-  await context.appointmentWriteQueue;
-  if (!context.opened) return;
-  context.opened = false;
-  await context.db.close();
+  if (context.closePromise) return context.closePromise;
+  context.closed = true;
+  context.closePromise = (async () => {
+    if (context.openPromise) await context.openPromise.catch(() => {});
+    // Drain chained writes until no further write was enqueued while waiting.
+    while (true) {
+      const queue = context.appointmentWriteQueue;
+      await queue;
+      if (context.appointmentWriteQueue === queue) break;
+    }
+    context.opened = false;
+    context.openPromise = null;
+    // Always close LevelDB to release LOCK/FD even when auto-open started in constructor.
+    await context.db.close();
+  })();
+  return context.closePromise;
 };
 
 export const invalidateWatchtowerStats = (context: WatchtowerStoreContext): void => {

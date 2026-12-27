@@ -82,6 +82,9 @@ export type WatchtowerStoreContext = {
   signer: Wallet;
   db: Level<string, string>;
   opened: boolean;
+  closed: boolean;
+  openPromise: Promise<void> | null;
+  closePromise: Promise<void> | null;
   cachedStats: { cachedAt: number; value: WatchtowerStoreStats } | null;
   lookupUsage: { bytesByKey: Map<string, number>; totalStoredBytes: number } | null;
   appointmentWriteQueue: Promise<void>;

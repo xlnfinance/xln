@@ -60,7 +60,9 @@ type PushStoreContext = {
   maxRegistrationsPerRuntime: number;
   now: () => number;
   opened: boolean;
+  closed: boolean;
   openPromise: Promise<void> | null;
+  closePromise: Promise<void> | null;
   /** Registry writes are read-check-write; one at a time keeps the counts exact. */
   writeLock: SerialLock;
   /** Built by one scan on the first new registration; dropped after deletes. */
@@ -151,11 +153,14 @@ const decodePendingWake = (raw: string, key: string): PendingDisputeWake => {
 
 const openStore = async (context: PushStoreContext): Promise<void> => {
   await mkdir(dirname(context.dbPath), { recursive: true });
+  if (context.closed) throw new Error('PUSH_STORE_CLOSED');
   await context.db.open();
+  if (context.closed) throw new Error('PUSH_STORE_CLOSED');
   context.opened = true;
 };
 
 const ensureOpen = async (context: PushStoreContext): Promise<void> => {
+  if (context.closed) throw new Error('PUSH_STORE_CLOSED');
   if (context.opened) return;
   const pending = context.openPromise ?? (context.openPromise = openStore(context));
   try {
@@ -466,11 +471,16 @@ const pruneExpired = async (
 };
 
 const closeStore = async (context: PushStoreContext): Promise<void> => {
-  if (context.openPromise) await context.openPromise;
-  if (!context.opened) return;
-  context.opened = false;
-  context.openPromise = null;
-  await context.db.close();
+  if (context.closePromise) return context.closePromise;
+  context.closed = true;
+  context.closePromise = (async () => {
+    if (context.openPromise) await context.openPromise.catch(() => {});
+    await context.writeLock(async () => {});
+    context.opened = false;
+    context.openPromise = null;
+    await context.db.close();
+  })();
+  return context.closePromise;
 };
 
 export const createPushStore = (options: PushStoreOptions = {}) => {
@@ -490,7 +500,9 @@ export const createPushStore = (options: PushStoreOptions = {}) => {
     ),
     now: options.now || Date.now,
     opened: false,
+    closed: false,
     openPromise: null,
+    closePromise: null,
     writeLock: createSerialLock(),
     registrationCounts: null,
   };

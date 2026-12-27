@@ -245,24 +245,14 @@ const operatorAllowed = (
     || request.headers.get('x-watchtower-operator-token') === context.operatorToken;
 };
 
-const operatorDenied = (context: StandaloneWatchtowerContext): Response =>
-  new Response(JSON.stringify({
-    ok: false,
-    error: context.operatorApiEnabled
-      ? 'WATCHTOWER_OPERATOR_AUTH_REQUIRED'
-      : 'WATCHTOWER_OPERATOR_API_DISABLED',
-  }), {
-    status: context.operatorApiEnabled ? 401 : 404,
-    headers: WATCHTOWER_JSON_HEADERS,
-  });
+const jsonResp = (body: unknown, status = 200, extra?: Record<string, string>): Response =>
+  new Response(safeStringify(body), { status, headers: extra ? { ...WATCHTOWER_JSON_HEADERS, ...extra } : WATCHTOWER_JSON_HEADERS });
 
-const pushDisabled = (): Response => new Response(JSON.stringify({
-  ok: false,
-  error: 'WATCHTOWER_PUSH_WAKE_DISABLED',
-}), {
-  status: 404,
-  headers: WATCHTOWER_JSON_HEADERS,
-});
+const operatorDenied = (context: StandaloneWatchtowerContext): Response => jsonResp({
+  ok: false, error: context.operatorApiEnabled ? 'WATCHTOWER_OPERATOR_AUTH_REQUIRED' : 'WATCHTOWER_OPERATOR_API_DISABLED',
+}, context.operatorApiEnabled ? 401 : 404);
+
+const pushDisabled = (): Response => jsonResp({ ok: false, error: 'WATCHTOWER_PUSH_WAKE_DISABLED' }, 404);
 
 const handleHealth = async (
   context: StandaloneWatchtowerContext,
@@ -280,41 +270,23 @@ const handleHealth = async (
       context.pushStatsCache = { at: nowMs, value: pushStats };
     }
   }
-  const sweepHealth = scheduler.health();
-  const pushHealth = pushScheduler.health();
-  const fees = feeWatch.chains();
+  const sweepHealth = scheduler.health(), pushHealth = pushScheduler.health(), fees = feeWatch.chains();
   const ok = sweepHealth.healthy && pushHealth.healthy && fees.every(chain => chain.ok);
-  return new Response(JSON.stringify({
-    ok,
-    service: 'xln-watchtower',
-    towerId: store.towerId,
-    signerAddress: store.signerAddress,
-    maxStoredBytesPerLookupKey: store.maxStoredBytesPerLookupKey,
-    maxAppointmentBytes: resolveAppointmentBodyLimit(store),
-    maxLookupKeys: store.maxLookupKeys,
-    maxTotalStoredBytes: store.maxTotalStoredBytes,
+  return jsonResp({
+    ok, service: 'xln-watchtower', towerId: store.towerId, signerAddress: store.signerAddress,
+    maxStoredBytesPerLookupKey: store.maxStoredBytesPerLookupKey, maxAppointmentBytes: resolveAppointmentBodyLimit(store),
+    maxLookupKeys: store.maxLookupKeys, maxTotalStoredBytes: store.maxTotalStoredBytes,
     maxBundlesPerLookupKey: store.maxBundlesPerLookupKey,
-    sweep: { enabled: scheduler.enabled, intervalMs: scheduler.intervalMs, ...sweepHealth },
-    fees,
+    sweep: { enabled: scheduler.enabled, intervalMs: scheduler.intervalMs, ...sweepHealth }, fees,
     pushWake: {
-      enabled: pushScheduler.enabled,
-      intervalMs: pushScheduler.intervalMs,
-      sender: pushSender.kind,
-      ...pushHealth,
-      ...(pushStats ? { stats: pushStats } : {}),
+      enabled: pushScheduler.enabled, intervalMs: pushScheduler.intervalMs, sender: pushSender.kind,
+      ...pushHealth, ...(pushStats ? { stats: pushStats } : {}),
     },
-    operatorApi: {
-      enabled: context.operatorApiEnabled,
-      auth: context.operatorToken ? 'bearer' : 'local-only',
-    },
-    stats,
-  }), { status: ok ? 200 : 503, headers: WATCHTOWER_JSON_HEADERS });
+    operatorApi: { enabled: context.operatorApiEnabled, auth: context.operatorToken ? 'bearer' : 'local-only' }, stats,
+  }, ok ? 200 : 503);
 };
 
-const rateLimitedResponse = (): Response => new Response(
-  safeStringify({ ok: false, error: 'TOWER_RATE_LIMITED' }),
-  { status: 429, headers: { ...WATCHTOWER_JSON_HEADERS, 'retry-after': '60' } },
-);
+const rateLimitedResponse = (): Response => jsonResp({ ok: false, error: 'TOWER_RATE_LIMITED' }, 429, { 'retry-after': '60' });
 
 const handlePublicTowerRoute = async (
   context: StandaloneWatchtowerContext, request: Request, pathname: string, clientIp: string,
@@ -499,33 +471,26 @@ export const startStandaloneWatchtowerServer = (options: StandaloneWatchtowerOpt
     writeRateLimiter,
   };
 
+  let serverClosing = false;
+  const inFlightRequests = new Set<Promise<Response>>();
   const server = Bun.serve({
-    hostname: bindHost,
-    port: options.port,
+    hostname: bindHost, port: options.port,
     // Bun enforces this before route code runs. Match the appointment envelope
     // limit so a valid configured recovery bundle is never rejected upstream.
     maxRequestBodySize: resolveAppointmentBodyLimit(store),
     fetch: (request, serverInstance) => {
+      if (serverClosing) return jsonResp({ ok: false, error: 'WATCHTOWER_CLOSING' }, 503);
       let pathname: string;
-      try {
-        pathname = new URL(request.url).pathname;
-      } catch {
-        return new Response(safeStringify({ ok: false, error: 'INVALID_REQUEST_URL' }), {
-          status: 400,
-          headers: WATCHTOWER_JSON_HEADERS,
-        });
-      }
-      if (
-        request.method === 'POST'
-        && pathname === '/api/watchtower/sweep'
-        && context.operatorApiEnabled
-        && operatorAllowed(context, request)
-      ) {
+      try { pathname = new URL(request.url).pathname; } catch { return jsonResp({ ok: false, error: 'INVALID_REQUEST_URL' }, 400); }
+      if (request.method === 'POST' && pathname === '/api/watchtower/sweep' && context.operatorApiEnabled && operatorAllowed(context, request)) {
         // Watchtower sweeps scan chains and send recovery txs; avoid Bun's default 10s idle timeout.
         serverInstance.timeout(request, 120);
       }
       const remoteIp = serverInstance.requestIP(request)?.address ?? 'unknown';
-      return handleWatchtowerRequest(context, request, pathname, remoteIp);
+      const pending = handleWatchtowerRequest(context, request, pathname, remoteIp);
+      inFlightRequests.add(pending);
+      void pending.finally(() => { inFlightRequests.delete(pending); });
+      return pending;
     },
   });
 
@@ -544,13 +509,14 @@ export const startStandaloneWatchtowerServer = (options: StandaloneWatchtowerOpt
     store,
     pushStore,
     close: async () => {
+      serverClosing = true;
       if (backupPruneTimer) clearInterval(backupPruneTimer);
       scheduler.close();
       pushScheduler.close();
       feeWatch.close();
       server.stop(true);
-      // Drain in-flight sweeps, window lookups, and operator sweeps before closing LevelDB,
-      // otherwise a closing sweep fails with "Database is not open" and records a bogus error receipt.
+      // Drain in-flight HTTP handlers, sweeps, and operator sweeps before closing LevelDB.
+      while (inFlightRequests.size > 0) await Promise.allSettled([...inFlightRequests]);
       await Promise.all([scheduler.drain(), pushScheduler.drain(), sweepLock(async () => {})]);
       await store.close();
       if (pushStore) await pushStore.close();
