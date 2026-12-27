@@ -190,26 +190,6 @@ export function DatabaseInspector() {
 
   return (
     <div className="stack" data-testid="pro-db-inspector">
-      <div className="segc" role="group" aria-label="Storage inspector view" style={{ width: 'fit-content' }}>
-        <button
-          type="button"
-          className={viewMode === 'merkle' ? 'active' : ''}
-          onClick={() => setViewMode('merkle')}
-          data-testid="db-view-merkle"
-        >
-          Merkle tree
-        </button>
-        <button
-          type="button"
-          className={viewMode === 'raw' ? 'active' : ''}
-          onClick={() => setViewMode('raw')}
-          data-testid="db-view-raw"
-        >
-          Raw IndexedDB
-        </button>
-      </div>
-
-      {viewMode === 'merkle' ? <MerkleTreeExplorer /> : (
       <div className="card">
         <div className="sect" style={{ marginTop: 0 }}>
           <h3 className="caps">What is saved</h3>
