@@ -27,7 +27,7 @@ const currentHead = (schemaVersion: number): StorageHead => ({
   retainedWalBytes: 1_024,
 });
 
-const storageConfig: Required<StorageRuntimeConfig> = {
+const storageConfig: StorageRuntimeConfig = {
   enabled: true,
   snapshotPeriodFrames: 256,
   retainSnapshots: 3,

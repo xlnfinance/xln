@@ -31,7 +31,7 @@ import {
   putCertifiedBoardRecord,
 } from '../../../jurisdiction/machine/board-registry';
 
-const config: Required<StorageRuntimeConfig> = {
+const config: StorageRuntimeConfig = {
   enabled: true,
   snapshotPeriodFrames: 256,
   retainSnapshots: 3,

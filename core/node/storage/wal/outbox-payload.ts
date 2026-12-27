@@ -299,6 +299,27 @@ export const anchorRuntimeOutputIndexes = async (
   return { retainedBodyKeys, addedBytes };
 };
 
+/**
+ * Pure read-only anchor plan for seeding a fresh WAL epoch without mutating
+ * the archived source epoch. Returns the full index rows at `height` and the
+ * exact body owner keys referenced by those rows.
+ */
+export const prepareAnchoredRuntimeOutputEpochRows = async (
+  sourceDb: Pick<RuntimeDbLike, 'get'>,
+  height: number,
+): Promise<Readonly<{ indexRows: BoundedStorageRow[]; bodyOwnerKeys: Buffer[] }>> => {
+  const stored = await readStoredRuntimeOutputIndex(sourceDb, height);
+  if (!stored) return { indexRows: [], bodyOwnerKeys: [] };
+  const indexRows = prepareBoundedStorageValueRows(
+    keyRuntimeOutputIndex(height),
+    encodeFullIndexRow(stored.index.refs),
+  );
+  const bodyOwnerKeys = stored.index.refs.map(ref =>
+    keyRuntimeOutputBody(ref.storedHeight, ref.position),
+  );
+  return { indexRows, bodyOwnerKeys };
+};
+
 export const readRuntimeOutputRows = async (
   db: RuntimeDbLike,
   height: number,

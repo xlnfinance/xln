@@ -104,7 +104,6 @@ const createRuntimeDbCloser = (
   const closed = await Promise.allSettled([
     ...(!borrowedWal ? [closePreparedJurisdictionAdapters(env)] : []),
     closeStorageDb(env, 'current'),
-    closeStorageDb(env, 'previous'),
     closeRuntimeWalDb(env),
     ...(!borrowedWal ? [closeRuntimeActivityViewDb(env)] : []),
   ]);

@@ -2,7 +2,6 @@ import { Level } from 'level';
 import { assertReplicaJHistories } from '../../../jurisdiction/machine/local-history';
 import { ensureRuntimeInfrastructure } from '../../../runtime/envelope/replica-envelope';
 import type { RuntimeReplica } from '../../../runtime/types';
-import { clearDatabase } from '../database/clear-database';
 import { resolveStorageRuntimeConfig } from '../database/config';
 import { computeCanonicalEntityHash } from '../canonical-hash';
 import { computeCanonicalRuntimeStateHash } from '../hashes';
@@ -132,9 +131,6 @@ const persistRestoredRuntimeStateUnlocked = async (
   // swap succeeds. No separate Entity/Account history is persisted.
   applyCertifiedEntityHeadPlan(env, headPlan);
   seedPersistedStorageRoots(env, Array.from(headPlan.lookup.values(), ({ state }) => state));
-  if (await deps.tryOpenStorageDb(env, 'previous')) {
-    await clearDatabase(deps.getStorageDb(env, 'previous'));
-  }
   const state = ensureRuntimeInfrastructure(env);
   state.currentStorageOverlayMarks = new Map();
   delete state.storageAuxiliaryRootsState;

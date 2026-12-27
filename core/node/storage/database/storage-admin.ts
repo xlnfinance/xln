@@ -36,11 +36,9 @@ const clearBrowserRuntimeDatabases = async (
 ): Promise<void> => {
   const infraReady = await deps.tryOpenInfraDb(env);
   const currentReady = await deps.tryOpenStorageDb(env, 'current');
-  const previousReady = await deps.tryOpenStorageDb(env, 'previous');
   const frameReady = await deps.tryOpenRuntimeWalDb(env);
   if (infraReady) await deps.getInfraDb(env).clear();
   if (currentReady) await deps.getStorageDb(env, 'current').clear();
-  if (previousReady) await deps.getStorageDb(env, 'previous').clear();
   if (frameReady) await deps.getRuntimeWalDb(env).clear();
   runtimeLog.info('db.clear_complete');
 };

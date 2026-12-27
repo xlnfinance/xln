@@ -5,7 +5,7 @@
  */
 import { getPerfMs } from '../../support/time';
 import { auditEntityStateRootAtCheckpoint } from '../../entity/consensus/state-root';
-import { decodeValidatedBuffer, encodeBuffer, encodeBufferAsIs, encodeBufferPrepared, writeBatch } from './codec/codec';
+import { decodeValidatedBuffer, encodeBuffer, encodeBufferAsIs, writeBatch } from './codec/codec';
 import { buffersEqual } from '../../protocol/serialization';
 import { canonicalizeBinaryPayload, withSharedBinaryProjection } from '../../protocol/serialization/binary-codec';
 import {
@@ -73,7 +73,7 @@ import type {
   StorageRuntimeConfig,
   StorageReplicaLookup,
 } from './types';
-import { resolveStorageRuntimeConfig } from './database/config';
+import { resolveStorageRuntimeConfig, type ResolvedStorageRuntimeConfig } from './database/config';
 import { prepareStorageBookGraphWrite } from './commit/book-graph';
 import { prepareLiveStateGraph } from './commit/live-state-graph';
 import {
@@ -94,7 +94,14 @@ import { preparePathKeyedAuxiliaryRows, type AuxiliaryTreeOwner } from './schema
 import { appendRuntimeActivityViewFrame } from './history/runtime-activity-view';
 export { resolveStorageRuntimeConfig } from './database/config';
 export { inspectStorage } from './read/inspect';
-export { seedFreshStorageEpoch } from './database/lifecycle';
+export { seedFreshStorageEpoch, seedFreshWalEpoch } from './database/lifecycle';
+export {
+  cutOffRuntimeHistory,
+  listArchivedWalEpochs,
+  type ArchivedWalEpoch,
+  type CutOffRuntimeHistoryOptions,
+  type CutOffRuntimeHistoryResult,
+} from './database/epoch-archive';
 export { computeStorageFrameHash, computeStoragePostStateHash } from './hashes';
 export { verifyStorageSnapshotAtHeight } from './read/verify';
 export {
@@ -126,7 +133,7 @@ export type {
 
 const storageLog = createStructuredLogger('runtime.storage');
 
-const defaultStorageHead = (config: Required<StorageRuntimeConfig>): StorageHead => ({
+const defaultStorageHead = (config: ResolvedStorageRuntimeConfig): StorageHead => ({
   schemaVersion: STORAGE_SCHEMA_VERSION,
   latestHeight: 0,
   latestMaterializedHeight: 0,
@@ -139,7 +146,7 @@ const defaultStorageHead = (config: Required<StorageRuntimeConfig>): StorageHead
   retainedWalBytes: 0,
 });
 
-const readHead = async (db: RuntimeDbLike, config: Required<StorageRuntimeConfig>): Promise<StorageHead> =>
+const readHead = async (db: RuntimeDbLike, config: ResolvedStorageRuntimeConfig): Promise<StorageHead> =>
   (await readStorageHead(db)) ?? defaultStorageHead(config);
 
 const clearCurrentRecoveryState = async (db: RuntimeDbLike): Promise<void> => {
@@ -261,7 +268,7 @@ const EMPTY_STORAGE_RECOVERY: { recovered: boolean; diagnostics: StorageRecovery
 export const recoverStorageDbFromWal = async (options: {
   db: RuntimeDbLike;
   walDb: RuntimeDbLike;
-  config: Required<StorageRuntimeConfig>;
+  config: ResolvedStorageRuntimeConfig;
   onPersistenceProgress?: StoragePersistenceProgressHook;
 }): Promise<{ recovered: boolean; diagnostics: StorageRecoveryDiagnostics }> => {
   await assertTypeScriptStorageNamespaces(options.walDb);
@@ -495,7 +502,7 @@ const runStorageSnapshotLifecycle = async (
   options: StorageFrameSaveOptions,
   db: RuntimeDbLike,
   authoritativeDb: RuntimeDbLike,
-  config: Required<StorageRuntimeConfig>,
+  config: ResolvedStorageRuntimeConfig,
   head: StorageHead,
   nextHead: StorageHead,
   snapshotDue: boolean,
@@ -585,15 +592,20 @@ const runStorageSnapshotLifecycle = async (
       );
       epochDbRotated = rotated !== false;
     }
-    const rotatedHead = {
-      ...(await readHead(walDb, config)),
-      epochReplayBytes: 0,
-    } satisfies StorageHead;
-    const batch = walDb.batch();
-    batch.put(KEY_HEAD, encodeBuffer(rotatedHead));
-    await writeBatch(batch, { sync: true });
-    await options.onPersistenceBoundary?.('after-epoch-wal-head-reset');
-    if (!epochDbRotated) {
+    if (epochDbRotated) {
+      // `rotateStorageEpochDb` seeded both the new active WAL and current cache
+      // with the exact matching StorageHead (epochReplayBytes: 0, exact retainedWalBytes).
+      const rotatedHead = await readHead(options.getRuntimeWalDb(options.env), config);
+      retainedWalBytes = rotatedHead.retainedWalBytes;
+    } else {
+      const rotatedHead = {
+        ...(await readHead(walDb, config)),
+        epochReplayBytes: 0,
+      } satisfies StorageHead;
+      const batch = walDb.batch();
+      batch.put(KEY_HEAD, encodeBuffer(rotatedHead));
+      await writeBatch(batch, { sync: true });
+      await options.onPersistenceBoundary?.('after-epoch-wal-head-reset');
       const currentBatch = db.batch();
       currentBatch.put(KEY_HEAD, encodeBuffer(rotatedHead));
       await writeBatch(currentBatch);
@@ -616,23 +628,19 @@ const runStorageSnapshotLifecycle = async (
 const buildStorageCheckpointRequest = (
   height: number,
   head: StorageHead,
-  config: Required<StorageRuntimeConfig>,
+  config: ResolvedStorageRuntimeConfig,
   appliedRuntimeInput: RuntimeInput,
 ) => {
   const checkpointBarrierRequested = appliedRuntimeInput.runtimeTxs.some(
     tx => tx.type === 'checkpointBarrier',
   );
   const finiteEpochByteBudget = config.epochMaxBytes !== Number.MAX_SAFE_INTEGER;
-  const appliedRuntimeInputBytes = finiteEpochByteBudget
-    ? encodeBufferPrepared(appliedRuntimeInput, { omitSymbolKeys: true }).byteLength
-    : 0;
   // Retry initial snapshot/materialization every frame while floor is still 0 (W1-27 F2).
   // Testing `height === 1` left a non-quiescent frame 1 without a durable floor until height 100/10,000.
   const snapshotRequested =
     head.latestSnapshotHeight === 0 || height - head.latestSnapshotHeight >= config.snapshotPeriodFrames;
   const snapshotRequiredByBytesRequested =
-    finiteEpochByteBudget &&
-    head.epochReplayBytes + appliedRuntimeInputBytes >= config.epochMaxBytes;
+    finiteEpochByteBudget && head.epochReplayBytes >= config.epochMaxBytes;
   return {
     snapshotRequested,
     snapshotRequiredByBytesRequested,

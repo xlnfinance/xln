@@ -36,12 +36,9 @@ const assertEmpty = async (db: RuntimeDbLike): Promise<void> => {
 
 const assertFreshDestination = async (deps: RecoveryArchiveImportDeps, env: RuntimeReplica): Promise<void> => {
   // The canonical opener also resolves any interrupted epoch rotation before
-  // emptiness is checked. A missing previous epoch is normal on a fresh device.
+  // emptiness is checked.
   if (!await deps.tryOpenStorageDb(env, 'current')) throw new Error('RECOVERY_IMPORT_DESTINATION_OPEN_FAILED');
   await assertEmpty(deps.getStorageDb(env, 'current'));
-  const previous = deps.getStorageDb(env, 'previous');
-  await previous.open();
-  await assertEmpty(previous);
   if (!await deps.tryOpenRuntimeWalDb(env) || !await deps.tryOpenInfraDb(env))
     throw new Error('RECOVERY_IMPORT_DESTINATION_OPEN_FAILED');
   await assertEmpty(deps.getRuntimeWalDb(env));
@@ -119,9 +116,7 @@ const publishArchive = async (
 const clearStage = async (deps: RecoveryArchiveImportDeps, stage: RuntimeReplica): Promise<void> => {
   // This private namespace has never been exposed as a wallet. Never call
   // clearDB here: its Node implementation clears the entire Runtime root.
-  for (const role of ['current', 'previous'] as const) {
-    if (await deps.tryOpenStorageDb(stage, role)) await deps.getStorageDb(stage, role).clear();
-  }
+  if (await deps.tryOpenStorageDb(stage, 'current')) await deps.getStorageDb(stage, 'current').clear();
   if (await deps.tryOpenRuntimeWalDb(stage)) await deps.getRuntimeWalDb(stage).clear();
   await resetRuntimeActivityViewAtFloor(stage, 0);
 };

@@ -55,6 +55,24 @@ const maybeManifest = (value: unknown): BoundedValueManifest | null => {
   return validateManifest(value);
 };
 
+const BOUNDED_VALUE_KIND_MARKER = Buffer.from('boundedValue', 'utf8');
+
+/** Exact continuation keys owned by a raw row when it encodes a bounded manifest. */
+export const listBoundedValueChunkKeysForRow = (
+  ownerKey: Buffer,
+  rawValue: Buffer,
+): Buffer[] => {
+  if (rawValue.byteLength === 0 || rawValue.byteLength > 256) return [];
+  if (!rawValue.includes(BOUNDED_VALUE_KIND_MARKER)) return [];
+  const manifest = maybeManifest(decodeBuffer(rawValue));
+  if (!manifest) return [];
+  const keys: Buffer[] = [];
+  for (let index = 0; index < manifest.chunkCount; index += 1) {
+    keys.push(keyBoundedValueChunk(ownerKey, index));
+  }
+  return keys;
+};
+
 const assertPhysicalBudget = (value: Buffer, label: string): void => {
   if (value.byteLength >= MAX_PHYSICAL_STORAGE_VALUE_BYTES) {
     throw new Error(

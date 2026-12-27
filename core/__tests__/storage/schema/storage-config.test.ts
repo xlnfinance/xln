@@ -36,12 +36,10 @@ describe('storage config', () => {
     expect(resolveStorageRuntimeConfig(env).snapshotPeriodFrames).toBe(10_000);
     expect(resolveStorageRuntimeConfig(env)).toMatchObject({
       retainSnapshots: Number.MAX_SAFE_INTEGER,
-      epochMaxBytes: Number.MAX_SAFE_INTEGER,
+      epochMaxBytes: 100 * 1024 * 1024,
     });
-    expect([
-      DEFAULT_RETAIN_SNAPSHOTS,
-      DEFAULT_EPOCH_MAX_BYTES,
-    ]).toEqual(Array(2).fill(Number.MAX_SAFE_INTEGER));
+    expect(DEFAULT_RETAIN_SNAPSHOTS).toBe(Number.MAX_SAFE_INTEGER);
+    expect(DEFAULT_EPOCH_MAX_BYTES).toBe(100 * 1024 * 1024);
     env.runtimeConfig = { storage: { canonicalHashPeriodFrames: 37 } };
     expect(resolveStorageRuntimeConfig(env).canonicalHashPeriodFrames).toBe(37);
   });

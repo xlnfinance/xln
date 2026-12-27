@@ -180,6 +180,18 @@ export const ensureRuntimeConfig = (env: RuntimeReplica): NonNullable<RuntimeRep
   if (epochMaxBytes !== undefined && env.runtimeConfig.storage?.epochMaxBytes === undefined) {
     env.runtimeConfig.storage = { ...env.runtimeConfig.storage, epochMaxBytes };
   }
+  const retainArchivedEpochsRaw = process.env['XLN_STORAGE_RETAIN_ARCHIVED_EPOCHS'];
+  if (
+    retainArchivedEpochsRaw !== undefined &&
+    retainArchivedEpochsRaw.trim() !== '' &&
+    env.runtimeConfig.storage?.retainArchivedEpochs === undefined
+  ) {
+    const parsed = Number(retainArchivedEpochsRaw);
+    if (!Number.isSafeInteger(parsed) || parsed < 0) {
+      throw new Error(`XLN_STORAGE_RETAIN_ARCHIVED_EPOCHS_INVALID:${retainArchivedEpochsRaw}`);
+    }
+    env.runtimeConfig.storage = { ...env.runtimeConfig.storage, retainArchivedEpochs: parsed };
+  }
   const snapshotPeriodFrames = readPositiveInteger('XLN_STORAGE_SNAPSHOT_PERIOD_FRAMES');
   if (
     snapshotPeriodFrames !== undefined &&

@@ -32,6 +32,7 @@ import {
 import {
   computeStorageFrameHash,
   inspectStorage,
+  listArchivedWalEpochs,
   readStorageFrameRecord,
   readStorageHead,
   listStorageSnapshotReplicaMetas,
@@ -1604,7 +1605,11 @@ describe('storage frame journal retention', () => {
     const latestAfterRotation = await getPersistedLatestHeight(env);
     expect(latestAfterRotation).toBeGreaterThan(0);
     expect(existsSync(`${namespacePath}-storage-current`)).toBe(true);
-    expect(existsSync(`${namespacePath}-storage-previous`)).toBe(true);
+    expect(existsSync(`${namespacePath}-storage-previous`)).toBe(false);
+    const archivedEpochs = await listArchivedWalEpochs(env);
+    expect(archivedEpochs.length).toBe(1);
+    expect(archivedEpochs[0]?.startHeight).toBe(1);
+    expect(archivedEpochs[0]?.endHeight).toBe(latestAfterRotation);
 
     const currentHead = await readStorageHead(getRuntimeStorageDb(env));
     const historyHead = await readStorageHead(getRuntimeWalDb(env));
@@ -1615,7 +1620,7 @@ describe('storage frame journal retention', () => {
     expect(currentHead?.latestSnapshotHeight).toBe(snapshotHeight);
     expect(currentHead?.epochReplayBytes).toBe(0);
     expect(historyHead?.epochReplayBytes).toBe(0);
-    expect(currentHead?.retainedWalBytes).toBe(0);
+    expect(currentHead?.retainedWalBytes).toBe(historyHead?.retainedWalBytes);
     expect(historyHead?.retainedWalBytes ?? 0).toBeGreaterThan(0);
     expect(await readRawOrNull(getRuntimeWalDb(env), keySnapshotManifest(snapshotHeight))).toBeTruthy();
     expect(await readRawOrNull(getRuntimeWalDb(env), keyFrame(snapshotHeight))).toBeTruthy();

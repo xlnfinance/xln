@@ -59,7 +59,7 @@ export const DEFAULT_SNAPSHOT_PERIOD_FRAMES = 10_000;
 // checkpoints by default would make "blank means unlimited" false. Runtime
 // state never changes because of this local policy.
 export const DEFAULT_RETAIN_SNAPSHOTS = Number.MAX_SAFE_INTEGER;
-export const DEFAULT_EPOCH_MAX_BYTES = Number.MAX_SAFE_INTEGER;
+export const DEFAULT_EPOCH_MAX_BYTES = 100 * 1024 * 1024;
 export const DEFAULT_MATERIALIZE_PERIOD_FRAMES = 100;
 export const DEFAULT_ACCOUNT_MERKLE_RADIX: RadixMerkleRadix = 16;
 

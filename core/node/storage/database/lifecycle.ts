@@ -6,6 +6,7 @@ import { readSnapshotManifest } from './snapshot-manifest';
 import {
   BOUNDED_STORAGE_DELETE_BATCH_SIZE,
   deleteBoundedStorageValues,
+  listBoundedValueChunkKeysForRow,
 } from '../codec/bounded-value';
 import {
   AUXILIARY_NODE_TAGS,
@@ -27,6 +28,7 @@ import {
   assertStorageSchemaVersion,
   decodeHeight,
   encodeHeight,
+  keyFrame,
   keySnapshotAccountPrefix,
   keySnapshotBookPrefix,
   keySnapshotEntityPrefix,
@@ -45,7 +47,11 @@ import { readAccountStorageLayout } from '../schema/account-layout';
 import { readEntityStorageLayout } from '../schema/entity/layout';
 import { createSnapshotAccountGraphView, createSnapshotEntityGraphView } from './snapshot-graph-view';
 import { iterateRuntimeMachineGraphPhysicalKeys } from '../wal/runtime-machine-graph';
-import { anchorRuntimeOutputIndexes } from '../wal/outbox-payload';
+import {
+  anchorRuntimeOutputIndexes,
+  prepareAnchoredRuntimeOutputEpochRows,
+} from '../wal/outbox-payload';
+import { readRawMany, type KeyRangeOptions } from './level';
 import type {
   RuntimeDbLike,
   StorageDoc,
@@ -120,10 +126,190 @@ export const readSnapshotDocs = async (
   return docs;
 };
 
+const copyKeysWithChunks = async (
+  sourceDb: RuntimeDbLike,
+  targetDb: RuntimeDbLike,
+  keys: AsyncIterable<Buffer> | readonly Buffer[],
+): Promise<{ bytes: number; count: number }> => {
+  let bytes = 0;
+  let count = 0;
+  let pending: Buffer[] = [];
+  const flush = async (): Promise<void> => {
+    if (pending.length === 0) return;
+    const ownerKeys = pending;
+    pending = [];
+    const ownerValues = await readRawMany(sourceDb, ownerKeys);
+    const batch = targetDb.batch();
+    const chunkKeys: Buffer[] = [];
+    for (let i = 0; i < ownerKeys.length; i += 1) {
+      const key = ownerKeys[i];
+      const value = ownerValues[i];
+      if (!key || !value) throw new Error(`STORAGE_EPOCH_SEED_ROW_MISSING:${key?.toString('hex') ?? 'unknown'}`);
+      batch.put(key, value);
+      bytes += key.byteLength + value.byteLength;
+      count += 1;
+      for (const chunkKey of listBoundedValueChunkKeysForRow(key, value)) {
+        chunkKeys.push(chunkKey);
+      }
+    }
+    if (chunkKeys.length > 0) {
+      const chunkValues = await readRawMany(sourceDb, chunkKeys);
+      for (let i = 0; i < chunkKeys.length; i += 1) {
+        const chunkKey = chunkKeys[i];
+        const chunkValue = chunkValues[i];
+        if (!chunkKey || !chunkValue) {
+          throw new Error(`STORAGE_EPOCH_SEED_CHUNK_MISSING:${chunkKey?.toString('hex') ?? 'unknown'}`);
+        }
+        batch.put(chunkKey, chunkValue);
+        bytes += chunkKey.byteLength + chunkValue.byteLength;
+        count += 1;
+      }
+    }
+    await writeBatch(batch, { sync: false });
+  };
+  for await (const key of keys) {
+    pending.push(key);
+    if (pending.length >= 256) await flush();
+  }
+  await flush();
+  return { bytes, count };
+};
+
+const copyRangeWithChunks = (
+  sourceDb: RuntimeDbLike,
+  targetDb: RuntimeDbLike,
+  range: KeyRangeOptions,
+): Promise<{ bytes: number; count: number }> =>
+  copyKeysWithChunks(sourceDb, targetDb, iterateKeys(sourceDb, range));
+
+export type WalEpochSeedResult = StorageEpochSeedStats & Readonly<{
+  epochStartHeight: number;
+  head: StorageHead;
+}>;
+
+/**
+ * Seeds a brand-new authoritative WAL epoch database from `sourceWalDb` at
+ * materialized `snapshotHeight` WITHOUT mutating `sourceWalDb`, so the closed
+ * prior epoch can be archived verbatim for cold/HDD retention and independent
+ * verification.
+ */
+export const seedFreshWalEpoch = async (options: {
+  sourceWalDb: RuntimeDbLike;
+  targetWalDb: RuntimeDbLike;
+  snapshotHeight: number;
+}): Promise<WalEpochSeedResult> => {
+  const { sourceWalDb, targetWalDb, snapshotHeight } = options;
+  const head = await readValidatedOrNull(sourceWalDb, KEY_HEAD, validateStorageHeadValue);
+  if (!head) throw new Error('STORAGE_WAL_EPOCH_SEED_HEAD_MISSING');
+  assertStorageSchemaVersion(head.schemaVersion, 'wal-epoch-source-head');
+  if (head.latestHeight > 0 && snapshotHeight !== head.latestHeight) {
+    throw new Error(
+      `STORAGE_EPOCH_SEED_REQUIRES_LATEST_SNAPSHOT: snapshot=${snapshotHeight} latest=${head.latestHeight}`,
+    );
+  }
+  const firstFrameKey = await firstKey(sourceWalDb, { prefix: Buffer.from([KEY_FRAME]) });
+  const epochStartHeight = firstFrameKey ? decodeHeight(firstFrameKey) : snapshotHeight;
+
+  let liveBytes = 0;
+  let snapshotBytes = 0;
+  let frameBytes = 0;
+  let docCount = 0;
+
+  for (const tag of [...LIVE_STATE_TAGS, ...AUXILIARY_NODE_TAGS, KEY_LIVE_REPLICA_META]) {
+    const copied = await copyRangeWithChunks(sourceWalDb, targetWalDb, { prefix: Buffer.from([tag]) });
+    liveBytes += copied.bytes;
+    docCount += copied.count;
+  }
+  const machineCopied = await copyKeys(
+    sourceWalDb,
+    targetWalDb,
+    iterateRuntimeMachineGraphPhysicalKeys(sourceWalDb),
+    key => key,
+    undefined,
+    { sync: false },
+  );
+  liveBytes += machineCopied.bytes;
+  docCount += machineCopied.count;
+
+  const manifestKey = keySnapshotManifest(snapshotHeight);
+  const manifestRaw = await sourceWalDb.get(manifestKey);
+  if (!manifestRaw) {
+    throw new Error(`STORAGE_WAL_EPOCH_SEED_MANIFEST_MISSING: height=${snapshotHeight}`);
+  }
+  const manifestBatch = targetWalDb.batch();
+  manifestBatch.put(manifestKey, manifestRaw);
+  await writeBatch(manifestBatch, { sync: false });
+  snapshotBytes += manifestKey.byteLength + manifestRaw.byteLength;
+  docCount += 1;
+
+  for (const prefix of [
+    keySnapshotEntityPrefix(snapshotHeight),
+    keySnapshotAccountPrefix(snapshotHeight),
+    keySnapshotBookPrefix(snapshotHeight),
+    keySnapshotReplicaMetaPrefix(snapshotHeight),
+    keySnapshotGraphPrefix(snapshotHeight),
+  ]) {
+    const copied = await copyRangeWithChunks(sourceWalDb, targetWalDb, { prefix });
+    snapshotBytes += copied.bytes;
+    docCount += copied.count;
+  }
+
+  const anchorFrameKey = keyFrame(snapshotHeight);
+  const anchorFrameRaw = await sourceWalDb.get(anchorFrameKey);
+  if (!anchorFrameRaw) {
+    throw new Error(`STORAGE_WAL_EPOCH_SEED_FRAME_MISSING: height=${snapshotHeight}`);
+  }
+  const frameCopied = await copyKeysWithChunks(sourceWalDb, targetWalDb, [anchorFrameKey]);
+  frameBytes += frameCopied.bytes;
+  docCount += frameCopied.count;
+
+  const ctxCopied = await copyRangeWithChunks(sourceWalDb, targetWalDb, {
+    gte: Buffer.concat([Buffer.from([KEY_ENTITY_CONTEXT_PAYLOAD]), encodeHeight(snapshotHeight)]),
+    lt: Buffer.concat([Buffer.from([KEY_ENTITY_CONTEXT_PAYLOAD]), encodeHeight(snapshotHeight + 1)]),
+  });
+  frameBytes += ctxCopied.bytes;
+  docCount += ctxCopied.count;
+
+  const outboxAnchor = await prepareAnchoredRuntimeOutputEpochRows(sourceWalDb, snapshotHeight);
+  if (outboxAnchor.indexRows.length > 0) {
+    const idxBatch = targetWalDb.batch();
+    for (const row of outboxAnchor.indexRows) {
+      idxBatch.put(row.key, row.value);
+      frameBytes += row.key.byteLength + row.value.byteLength;
+      docCount += 1;
+    }
+    await writeBatch(idxBatch, { sync: false });
+  }
+  if (outboxAnchor.bodyOwnerKeys.length > 0) {
+    const uniqueBodyKeys = Array.from(
+      new Map(outboxAnchor.bodyOwnerKeys.map(key => [key.toString('hex'), key])).values(),
+    );
+    const bodyCopied = await copyKeysWithChunks(sourceWalDb, targetWalDb, uniqueBodyKeys);
+    frameBytes += bodyCopied.bytes;
+    docCount += bodyCopied.count;
+  }
+
+  const seededWalBytes = liveBytes + snapshotBytes + frameBytes;
+  const seededHead: StorageHead = {
+    ...head,
+    latestHeight: snapshotHeight,
+    latestMaterializedHeight: snapshotHeight,
+    latestSnapshotHeight: snapshotHeight,
+    epochReplayBytes: 0,
+    retainedWalBytes: seededWalBytes,
+  };
+  const headBatch = targetWalDb.batch();
+  headBatch.put(KEY_HEAD, encodeBuffer(seededHead));
+  await writeBatch(headBatch, { sync: true });
+
+  return { epochStartHeight, head: seededHead, liveBytes, snapshotBytes, frameBytes, docCount };
+};
+
 export const seedFreshStorageEpoch = async (options: {
   sourceDb: RuntimeDbLike;
   targetDb: RuntimeDbLike;
   snapshotHeight: number;
+  retainedWalBytes?: number;
 }): Promise<StorageEpochSeedStats> => {
   const head = await readValidatedOrNull(options.sourceDb, KEY_HEAD, validateStorageHeadValue);
   if (!head) return { liveBytes: 0, snapshotBytes: 0, frameBytes: 0, docCount: 0 };
@@ -135,13 +321,18 @@ export const seedFreshStorageEpoch = async (options: {
     );
   }
 
-  // Rotation is allowed only at a materialized head, so no overlay window crosses
-  // the epoch boundary. The bounded prior WAL epoch stays immutable until deletion.
   let liveBytes = 0;
   let docCount = 0;
 
   for (const tag of [...LIVE_STATE_TAGS, ...AUXILIARY_NODE_TAGS]) {
-    const copied = await copyKeyRange(options.sourceDb, options.targetDb, { prefix: Buffer.from([tag]) });
+    const copied = await copyKeyRange(
+      options.sourceDb,
+      options.targetDb,
+      { prefix: Buffer.from([tag]) },
+      key => key,
+      undefined,
+      { sync: false },
+    );
     liveBytes += copied.bytes;
     docCount += copied.count;
   }
@@ -154,10 +345,10 @@ export const seedFreshStorageEpoch = async (options: {
       latestMaterializedHeight: options.snapshotHeight,
       latestSnapshotHeight: options.snapshotHeight,
       epochReplayBytes: 0,
-      retainedWalBytes: 0,
+      retainedWalBytes: options.retainedWalBytes ?? head.retainedWalBytes,
     } satisfies StorageHead),
   );
-  await writeBatch(batch);
+  await writeBatch(batch, { sync: true });
 
   return { liveBytes, snapshotBytes: 0, frameBytes: 0, docCount };
 };

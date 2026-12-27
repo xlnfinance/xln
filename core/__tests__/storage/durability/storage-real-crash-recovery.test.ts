@@ -64,11 +64,11 @@ import {
   keySnapshotReplicaMetaPrefix,
 } from '../../../node/storage/keys';
 import { validateStorageReplicaMeta } from '../../../node/storage/replica/replica-meta-validation';
-import type { StorageRuntimeConfig } from '../../../node/storage/types';
+import type { ResolvedStorageRuntimeConfig } from '../../../node/storage/database/config';
 
 const fixture = join(import.meta.dir, '..', '..', 'fixtures/storage/storage-crash-boundary-child.ts');
 const namespaces: string[] = [];
-const config: Required<StorageRuntimeConfig> = {
+const config: ResolvedStorageRuntimeConfig = {
   enabled: true,
   snapshotPeriodFrames: 1,
   retainSnapshots: 1,
@@ -370,11 +370,6 @@ describe('real process storage crash recovery', () => {
         expect(await tryOpenStorageDb(restored, 'current')).toBe(true);
         const liveCurrentDb = getRuntimeStorageDb(restored, 'current');
         expect(liveCurrentDb.status).toBe('open');
-        if (await tryOpenStorageDb(restored, 'previous')) {
-          const livePreviousDb = getRuntimeStorageDb(restored, 'previous');
-          expect(livePreviousDb).not.toBe(liveCurrentDb);
-          expect(livePreviousDb.status).toBe('open');
-        }
       } finally {
         await closeRuntimeDb(restored);
         await closeInfraDb(restored);

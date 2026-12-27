@@ -39,6 +39,12 @@ export type StorageRuntimeConfig = {
   snapshotPeriodFrames?: number;
   retainSnapshots?: number;
   epochMaxBytes?: number;
+  /**
+   * Optional cap on archived WAL epoch directories (`<wal>-epoch-<start>-<end>`).
+   * Undefined keeps 100% of archived epochs (default archival policy); `0`
+   * retains only the active epoch after rotation.
+   */
+  retainArchivedEpochs?: number;
   materializePeriodFrames?: number;
   /**
    * Canonical runtime-state commitment.

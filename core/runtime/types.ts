@@ -649,9 +649,6 @@ interface RuntimeInfrastructure {
   storageDbOpenPromise?: Promise<boolean> | null | undefined;
   /** Namespace opened once for this process; later frames must not re-check. */
   storageDbOpened?: boolean;
-  storagePreviousDb?: Level<Buffer, Buffer> | null | undefined;
-  storagePreviousDbOpenPromise?: Promise<boolean> | null | undefined;
-  storagePreviousDbOpened?: boolean;
   /** WAL/current projection reconciliation is settled when the namespace opens, not per frame. */
   storageWalRecovered?: boolean;
   storageEpochRotatePromise?: Promise<void> | null;
@@ -859,6 +856,7 @@ export interface RuntimeReplica {
       snapshotPeriodFrames?: number;
       retainSnapshots?: number;
       epochMaxBytes?: number;
+      retainArchivedEpochs?: number;
       materializePeriodFrames?: number;
       canonicalHashPeriodFrames?: number;
       accountMerkleRadix?: 16 | 256;
