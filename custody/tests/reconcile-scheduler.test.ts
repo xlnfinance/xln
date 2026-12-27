@@ -230,6 +230,7 @@ describe('custody reconcile scheduler', () => {
           while (!existsSync(goPath) && Date.now() < deadline) {
             await Bun.sleep(5);
           }
+          if (!existsSync(goPath)) throw new Error('BARRIER_TIMEOUT');
           new Bridge(store, { mode: 'simulation', dbPath, enabled: [] }, 'http://localhost:8080/ui/');
           const seeded = store.db.query("SELECT value FROM exchange_meta WHERE key='markets_seeded'").get();
           const count = store.db.query('SELECT COUNT(*) AS c FROM exchange_markets').get();
@@ -326,6 +327,7 @@ describe('custody reconcile scheduler', () => {
     expect(() => decodeDeliveryQuote(JSON.stringify({ ...validDelivery, amount: '' }))).toThrow('CORRUPT_DELIVERY_QUOTE:amount');
 
     expect(decodePayoutQuote(JSON.stringify(validPayout))).toEqual({ ...validPayout, symbol: 'BTC' });
+    expect(decodePayoutQuote(JSON.stringify({ ...validPayout, symbol: 'SOL' }))).toEqual({ ...validPayout, symbol: 'SOL' });
     expect(() => decodePayoutQuote('[]')).toThrow('CORRUPT_PAYOUT_QUOTE');
     expect(() => decodePayoutQuote(JSON.stringify({ ...validPayout, symbol: 'DOGE' }))).toThrow('CORRUPT_PAYOUT_QUOTE:symbol');
     expect(() => decodePayoutQuote(JSON.stringify({ ...validPayout, amount: 0.1 }))).toThrow('CORRUPT_PAYOUT_QUOTE:amount');

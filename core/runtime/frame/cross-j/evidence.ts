@@ -106,7 +106,7 @@ export const summarizeAtomicCrossJAccountInput = (
   }),
 });
 
-/** Canonical bounded Entity scope for one rejected cross-j cohort (dedupes legs, isolates peers). */
+/** Canonical bounded Entity scope for rejected cross-j admission legs (lowercased, deduped, sorted). */
 export const crossJRejectedCohortEntityScope = (entityIds: readonly string[]): string => {
   const unique = [...new Set(entityIds.map(id => id.trim().toLowerCase()).filter(Boolean))].sort();
   return unique.length <= 2 ? unique.join(':') : keccak256(toUtf8Bytes(unique.join(':'))).toLowerCase();
@@ -122,9 +122,10 @@ export const recordRejectedAtomicCrossJInputs = (
   severity: 'warning' | 'critical' = 'warning',
   entityId = '',
 ): void => {
-  // A malformed cohort is one incident. Per-leg incidents let one admitted
-  // envelope amplify into thousands of durable records and log lines, while
-  // scoping by the cohort's sorted Entity key keeps unrelated peers distinct.
+  // One incident per rejected admission batch prevents per-leg amplification
+  // into thousands of durable records and log lines. Scoping by the sorted
+  // receiving Entity IDs separates distinct local target sets without claiming
+  // per-sender-peer isolation (bounded at MAX_RUNTIME_SECURITY_INCIDENTS).
   recordRuntimeSecurityIncident(env, {
     domain: 'cross-j',
     code,

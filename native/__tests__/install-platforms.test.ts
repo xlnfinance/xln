@@ -226,6 +226,8 @@ const fakeNode = ({ busyMs = 0, stopMs = 0 } = {}) => `
 				ok: true, enabled: true, ready: true,
 				instanceId: process.env.XLN_LOCAL_INSTANCE_ID, version: process.env.XLN_DISTRIBUTION_VERSION,
 				historyPath: process.env.XLN_STORAGE_HISTORY_PATH,
+				rdbRoot: process.env.XLN_RDB_ROOT,
+				jdbRoot: process.env.XLN_JDB_ROOT,
 			});
 		},
 	});
@@ -246,8 +248,15 @@ test('the launcher names a node that ended, replaces an older version and tells 
 		committedAt(1_798_000_000);
 		expect(xln('daemon', '--dev').status).toBe(0);
 		// A health answer writes this file, so it must not lie in the folder of the program.
-		const { historyPath } = await (await fetch(`http://127.0.0.1:${port}`)).json() as { historyPath: string };
+		const { historyPath, rdbRoot, jdbRoot } = await (await fetch(`http://127.0.0.1:${port}`)).json() as {
+			historyPath: string;
+			rdbRoot: string;
+			jdbRoot: string;
+		};
 		expect(historyPath).toStartWith(join(home, 'state'));
+		expect(rdbRoot).toStartWith(join(home, 'state'));
+		expect(rdbRoot).toEndWith('/db');
+		expect(jdbRoot).toStartWith(join(home, 'state'));
 		expect(xln('daemon', '--dev').stdout).not.toContain('Restarting');
 		committedAt(1_798_086_400);
 		expect(xln('daemon', '--dev').stdout).toContain(`Restarting it as ${JSON.parse(readFileSync(join(node, 'package.json'), 'utf8')).version} of 2026-12-24 04:26 UTC`);
