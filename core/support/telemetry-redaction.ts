@@ -47,7 +47,7 @@ const isSafeKey = (key: string): boolean => {
   const norm = normalizeKey(key);
   return SAFE_KEY_NAMES.has(norm) || norm.endsWith('tokenid') || norm.endsWith('keyid');
 };
-export const getTelemetryArrayChildKey = (key: string): string =>
+const getTelemetryArrayChildKey = (key: string): string =>
   PLURAL_PARENT_KEY[normalizeKey(key)] ?? (isSafeKey(key) ? key : '');
 const isSensitiveKey = (key: string): boolean => {
   if (!key || isSafeKey(key)) return false;
@@ -168,8 +168,6 @@ const redactValueInner = (value: unknown, key: string, depth: number, ancestors:
   if (typeof value === 'object') return redactObject(value, depth, ancestors);
   return redactText(String(value));
 };
-
-export const isTelemetrySensitiveKey = isSensitiveKey;
 
 export const redactTelemetryValue = (value: unknown, key = '', depth = 0): unknown =>
   redactValueInner(value, key, depth, []);
