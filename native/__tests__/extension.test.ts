@@ -94,3 +94,172 @@ test('the store package differs only in the key that the store itself gives', ()
 	const list = (dir: string) => readFileSync(join(dir, FILE_LIST), 'utf8').split('\n').filter(line => !line.endsWith('  manifest.json'));
 	expect(list(store)).toEqual(list(out));
 });
+
+function loadServiceWorkerHarness(options?: {
+	contexts?: Array<{ documentUrl: string }>;
+	getContextsImpl?: () => Promise<Array<{ documentUrl: string }>>;
+}) {
+	const listeners = {
+		installed: [] as Array<() => void>,
+		startup: [] as Array<() => void>,
+		alarm: [] as Array<() => void>,
+		message: [] as Array<(count: unknown) => void>,
+		external: [] as Array<(message: unknown, sender: unknown, reply: (value: unknown) => void) => void>,
+		fetch: [] as Array<(event: { request: { url: string; mode: string }; respondWith: (p: Promise<Response>) => void }) => void>,
+	};
+	const origin = 'chrome-extension://testextensionid';
+	const calls = {
+		panelBehavior: [] as unknown[],
+		alarms: [] as Array<{ name: string; info: unknown }>,
+		offscreenCreated: [] as unknown[],
+		offscreenClosed: 0,
+		badges: [] as unknown[],
+		tabs: [] as unknown[],
+		fetched: [] as string[],
+	};
+	const openContexts = options?.contexts ?? [];
+	const mockChrome = {
+		runtime: {
+			getURL: (path: string) => `${origin}/${path}`,
+			getManifest: () => ({ version: '0.1.31' }),
+			getContexts: options?.getContextsImpl ?? (async () => openContexts),
+			onInstalled: { addListener: (fn: () => void) => listeners.installed.push(fn) },
+			onStartup: { addListener: (fn: () => void) => listeners.startup.push(fn) },
+			onMessage: { addListener: (fn: (count: unknown) => void) => listeners.message.push(fn) },
+			onMessageExternal: {
+				addListener: (fn: (message: unknown, sender: unknown, reply: (value: unknown) => void) => void) =>
+					listeners.external.push(fn),
+			},
+		},
+		sidePanel: { setPanelBehavior: async (arg: unknown) => { calls.panelBehavior.push(arg); } },
+		alarms: {
+			create: async (name: string, info: unknown) => { calls.alarms.push({ name, info }); },
+			onAlarm: { addListener: (fn: () => void) => listeners.alarm.push(fn) },
+		},
+		offscreen: {
+			createDocument: async (arg: unknown) => { calls.offscreenCreated.push(arg); },
+			closeDocument: async () => { calls.offscreenClosed += 1; },
+		},
+		action: { setBadgeText: async (arg: unknown) => { calls.badges.push(arg); } },
+		tabs: { create: async (arg: unknown) => { calls.tabs.push(arg); } },
+	};
+	const mockSelf = {
+		addEventListener: (event: string, fn: (event: { request: { url: string; mode: string }; respondWith: (p: Promise<Response>) => void }) => void) => {
+			if (event === 'fetch') listeners.fetch.push(fn);
+		},
+	};
+	const mockFetch = async (url: string) => {
+		calls.fetched.push(url);
+		return new Response('wallet-html');
+	};
+	const source = readFileSync(join(SHELL, 'service-worker.js'), 'utf8');
+	const run = new Function('chrome', 'self', 'location', 'fetch', 'URL', 'URLSearchParams', source);
+	run(mockChrome, mockSelf, { origin }, mockFetch, URL, URLSearchParams);
+	return { listeners, calls, origin };
+}
+
+test('service worker lifecycle manages panel, alarm, offscreen deduplication, and SPA navigation fallback', async () => {
+	let resolveContexts: (value: Array<{ documentUrl: string }>) => void = () => undefined;
+	const contextsGate = new Promise<Array<{ documentUrl: string }>>(resolve => { resolveContexts = resolve; });
+	let contextCalls = 0;
+	const h = loadServiceWorkerHarness({
+		getContextsImpl: () => {
+			contextCalls += 1;
+			return contextsGate;
+		},
+	});
+	h.listeners.installed[0]?.();
+	h.listeners.startup[0]?.();
+	h.listeners.alarm[0]?.();
+	resolveContexts([]);
+	await Bun.sleep(0);
+	expect(contextCalls).toBe(1);
+	expect(h.calls.panelBehavior).toEqual([{ openPanelOnActionClick: true }]);
+	expect(h.calls.alarms).toHaveLength(2);
+	expect(h.calls.alarms[0]).toEqual({ name: 'hidden-page', info: { periodInMinutes: 1 } });
+	expect(h.calls.offscreenCreated).toHaveLength(1);
+	expect(h.calls.offscreenCreated[0]).toMatchObject({ url: 'ui/index.html?gate=1&hidden', reasons: ['WORKERS'] });
+
+	const existing = loadServiceWorkerHarness({
+		contexts: [{ documentUrl: 'chrome-extension://testextensionid/ui/index.html?gate=1&hidden' }],
+	});
+	existing.listeners.startup[0]?.();
+	await Bun.sleep(0);
+	expect(existing.calls.offscreenClosed).toBe(0);
+	expect(existing.calls.offscreenCreated).toHaveLength(0);
+
+	const stale = loadServiceWorkerHarness({
+		contexts: [{ documentUrl: 'chrome-extension://testextensionid/old.html' }],
+	});
+	stale.listeners.alarm[0]?.();
+	await Bun.sleep(0);
+	expect(stale.calls.offscreenClosed).toBe(1);
+	expect(stale.calls.offscreenCreated).toHaveLength(1);
+
+	const fetchResult: { response: Promise<Response> | null } = { response: null };
+	h.listeners.fetch[0]?.({
+		request: { url: `${h.origin}/ui/pay`, mode: 'navigate' },
+		respondWith: promise => { fetchResult.response = promise; },
+	});
+	expect(fetchResult.response).not.toBeNull();
+	if (fetchResult.response) expect(await (await fetchResult.response).text()).toBe('wallet-html');
+	expect(h.calls.fetched).toEqual([`${h.origin}/ui/index.html`]);
+
+	for (const request of [
+		{ url: `${h.origin}/ui/index.html`, mode: 'navigate' },
+		{ url: `${h.origin}/ui/assets/main.js`, mode: 'cors' },
+		{ url: 'https://example.com/ui/pay', mode: 'navigate' },
+	]) {
+		let intercepted = false;
+		h.listeners.fetch[0]?.({ request, respondWith: () => { intercepted = true; } });
+		expect(intercepted).toBe(false);
+	}
+});
+
+test('service worker validates badge counts and external pay links against smuggling and capability injection', () => {
+	const h = loadServiceWorkerHarness();
+	for (const valid of [3, 0]) h.listeners.message[0]?.(valid);
+	for (const invalid of [-1, 1.5, '3', null, Number.NaN]) h.listeners.message[0]?.(invalid);
+	expect(h.calls.badges).toEqual([{ text: '3' }, { text: '' }]);
+
+	const replies: unknown[] = [];
+	const send = (message: unknown) => h.listeners.external[0]?.(message, {}, reply => replies.push(reply));
+	send({ type: 'hello' });
+	send({ type: 'pay', hash: '#PAY/alice?amount=5&token=1' });
+	send({ type: 'pay', hash: '#pay/bob' });
+	expect(replies).toEqual([{ version: '0.1.31' }, { opened: true }, { opened: true }]);
+	expect(h.calls.tabs).toEqual([
+		{ url: `${h.origin}/ui/index.html#pay/alice?amount=5&token=1` },
+		{ url: `${h.origin}/ui/index.html#pay/bob` },
+	]);
+
+	for (const badHash of [
+		'',
+		'#pay/',
+		'#pay/..',
+		'#pay/.',
+		'#pay/a/b',
+		'#pay/alice%3Famount%3D999999',
+		'#pay/alice%26amount%3D9',
+		'#pay/alice%23frag',
+		'#pay/alice%2fbob',
+		'#pay/alice?amount=1&amount=9',
+		'#pay/alice?Amount=1&amount=9',
+		'#pay/alice?token=1&token=2',
+		'#pay/alice?target=bob',
+		'#pay/alice?xlnPair=1',
+		'#pay/alice?XlnPair=1',
+		'#pay/alice?runtime=wss://evil',
+		'#pay/alice?authKey=secret',
+		'#pay/%E0%A4%A',
+		'#pay/alice\n',
+		'#pay/alice\\bob',
+		'#pay/alice bob',
+		`#pay/${'a'.repeat(4096)}`,
+		'#other/alice',
+	]) {
+		send({ type: 'pay', hash: badHash });
+	}
+	expect(h.calls.tabs).toHaveLength(2);
+	expect(replies).toHaveLength(3);
+});
