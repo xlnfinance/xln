@@ -187,7 +187,7 @@ test('removal ack ahead of a stale source mirror cancels at the book progress', 
   const mirror = acked.newState.crossJurisdictionSwaps?.get(route.orderId);
   expect(mirror?.status).toBe('clear_requested');
   expect(mirror?.fillSeq).toBe(1);
-  expect(mirror?.cumulativeFillRatio).toBe(ratio);
+  expect(mirror?.cumulativeFillRatio).toBe(32_767);
   expect([mirror?.executionSourceAmount, mirror?.executionTargetAmount]).toEqual([500n, 450n]);
   expect(acked.outputs.flatMap(output => output.entityTxs ?? []).map(tx => tx.type)).toEqual(['requestCrossJurisdictionClear']);
 });

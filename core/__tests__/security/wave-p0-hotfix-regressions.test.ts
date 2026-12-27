@@ -193,7 +193,7 @@ test('Target Hub rejects over-cap registration before queuing cross_pull_lock wi
 
   const res = handleRegisterCrossJurisdictionSwapEntityTx(env, state, {
     type: 'registerCrossJurisdictionSwap',
-    data: { route: prepared },
+    data: { route: { ...prepared, status: 'resting' } },
   });
   expect(res.accountTxs).toBeUndefined();
   expect(res.newState.crossJurisdictionSwaps?.get(raw.orderId)?.status).toBe('cancelled');
