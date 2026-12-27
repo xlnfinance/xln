@@ -1,3 +1,4 @@
+import { assertCrossJurisdictionSwapRoute } from '../../extensions/cross-j/route-shape';
 import { rejectFailure } from '../../protocol/errors/failure-taxonomy';
 import type { AccountTx } from '../../types/account';
 import {
@@ -40,13 +41,7 @@ const assertCrossJurisdictionTxNestedFields = (
     if (!isCrossJLeg(data['leg'])) {
       throw new Error(`${code}_LEG`);
     }
-    const route = requireBoundaryRecord(data['route'], `${code}_ROUTE`);
-    if (typeof route['orderId'] !== 'string' || route['orderId'].length === 0) {
-      throw new Error(`${code}_ROUTE_ORDERID`);
-    }
-    if (route['routeHash'] !== undefined && typeof route['routeHash'] !== 'string') {
-      throw new Error(`${code}_ROUTE_ROUTEHASH`);
-    }
+    assertCrossJurisdictionSwapRoute(data['route'], `${code}_ROUTE`);
   }
 };
 

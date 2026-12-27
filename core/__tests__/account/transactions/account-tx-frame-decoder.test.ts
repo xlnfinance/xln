@@ -66,7 +66,20 @@ describe('signed Account frame transaction decoder', () => {
     expect(() => decodeTx({ type: 'cross_pull_close', data: { ...data, proof: {} } })).toThrow('ACCOUNT_TX_DATA');
     expect(() => decodeTx({ type: 'cross_pull_close', data: { pullId: 'pull-1', binary: '0x' } })).toThrow('ACCOUNT_TX_DATA');
     expect(() => decodeTx({ type: 'cross_pull_close', data: { pullId: 'pull-1', crossJurisdiction: { leg: 'source', routeHash: hash }, binary: '0x' } })).toThrow('ACCOUNT_TX_DATA_CROSSJURISDICTION');
-    expect(() => decodeTx({ type: 'cross_pull_lock', data: { leg: 'source', route: {} } })).toThrow('ACCOUNT_TX_DATA_ROUTE_ORDERID');
+    expect(() => decodeTx({ type: 'cross_pull_lock', data: { leg: 'source', route: {} } })).toThrow('ACCOUNT_TX_DATA_ROUTE_FIELDS');
+    // Partial lock route missing source/target (which would crash opening validation with TypeError) must fail decoding.
+    expect(() => decodeTx({
+      type: 'cross_pull_lock',
+      data: {
+        leg: 'source',
+        route: {
+          orderId: 'order-1',
+          routeHash: hash,
+          sourcePull: { fullHash: hash, partialRoot: hash },
+          targetPull: { fullHash: hash, partialRoot: hash },
+        },
+      },
+    })).toThrow('ACCOUNT_TX_DATA_ROUTE_FIELDS');
   });
 
   test('accepts representative financial, lending, HTLC, and settlement variants', () => {

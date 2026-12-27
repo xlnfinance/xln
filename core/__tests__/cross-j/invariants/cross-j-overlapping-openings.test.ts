@@ -1435,10 +1435,16 @@ test('summarizeAtomicCrossJAccountInput distinguishes cross_pull_close payloads 
   expect(hashOf(baseClose)).not.toBe(hashOf(closeInput({ executionAmount: 42n })));
 
   // Malformed close/lock inputs must never throw TypeError in rejection formatting or halt the Runtime.
-  const malformedClose = closeInput({ crossJurisdiction: { leg: 'source' } });
+  const malformedClose = {
+    ...closeInput({ crossJurisdiction: { leg: 'source' } }),
+    sourceRuntimeFrame: { height: 1, timestamp: 1 },
+    atomicCrossJurisdictionPair: { phase: 'proposal' as const, pairKey: 'malformed-close' },
+  };
   const malformedLock = {
     entityId,
     signerId: '0xsigner',
+    sourceRuntimeFrame: { height: 1, timestamp: 1 },
+    atomicCrossJurisdictionPair: { phase: 'proposal' as const, pairKey: 'malformed-lock' },
     entityTxs: [{
       type: 'accountInput' as const,
       data: {
@@ -1458,16 +1464,35 @@ test('summarizeAtomicCrossJAccountInput distinguishes cross_pull_close payloads 
     }],
   } as unknown as Parameters<typeof summarizeAtomicCrossJAccountInput>[0];
   const diagEnv = createEmptyEnv('malformed-crossj-evidence');
-  diagEnv.warn = () => undefined;
+  diagEnv.state.eReplicas.set(`${entityId}:0xsigner`, {
+    entityId,
+    signerId: '0xsigner',
+    state: { entityId, accounts: new Map(), profile: { isHub: true } },
+  } as unknown as NonNullable<ReturnType<typeof diagEnv.state.eReplicas.get>>);
+  const warnings: Array<{ code: string; data: Record<string, unknown> | undefined }> = [];
+  diagEnv.warn = (_category, code, data) => { warnings.push({ code, data }); };
   diagEnv.error = () => undefined;
   expect(() => admitAtomicCrossJAccountInputs(diagEnv, [malformedClose], false)).not.toThrow();
   expect(() => admitAtomicCrossJAccountInputs(diagEnv, [malformedLock], false)).not.toThrow();
-  const formatted = formatRejectedCrossJAccountInputs(
+  expect(warnings.map(warning => warning.code)).toEqual([
+    'CROSS_J_ACCOUNT_PAIR_STRUCTURAL_MISMATCH',
+    'CROSS_J_ACCOUNT_PAIR_STRUCTURAL_MISMATCH',
+  ]);
+  expect(String((warnings[0]?.data?.['rejectedSamples'] as Array<{ accountInputs?: string }> | undefined)?.[0]?.accountInputs ?? ''))
+    .toContain('closes=1[source:-:pull-1]');
+  expect(String((warnings[1]?.data?.['rejectedSamples'] as Array<{ accountInputs?: string }> | undefined)?.[0]?.accountInputs ?? ''))
+    .toContain('pulls=1[source:-]');
+  expect(diagEnv.infrastructure?.securityIncidents?.size ?? 0).toBeGreaterThan(0);
+  expect(formatRejectedCrossJAccountInputs(
     diagEnv,
     malformedClose,
     summarizeAtomicCrossJAccountInput(malformedClose, 0).accountInputs,
-  );
-  expect(formatted[0]).toContain('closes=1[source:-:pull-1]');
+  )[0]).toContain('closes=1[source:-:pull-1]');
+  expect(formatRejectedCrossJAccountInputs(
+    diagEnv,
+    malformedLock,
+    summarizeAtomicCrossJAccountInput(malformedLock, 0).accountInputs,
+  )[0]).toContain('pulls=1[source:-]');
 
   const ackInput = (frameHash: string) => ({
     entityId,
