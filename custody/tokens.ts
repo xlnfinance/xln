@@ -89,7 +89,11 @@ export const resolveCustodyTokens = (
   jurisdictionKey: string | undefined,
   registry: JurisdictionTokenRegistry | undefined,
 ): CustodyToken[] => {
-  const remoteTokens = jurisdictionKey ? registry?.jurisdictions?.[jurisdictionKey]?.tokens : undefined;
+  const rawTokens = jurisdictionKey ? registry?.jurisdictions?.[jurisdictionKey]?.tokens : undefined;
+  if (rawTokens !== undefined && !isPlainRecord(rawTokens)) {
+    throw new Error(`CUSTODY_TOKEN_MAP_INVALID:${jurisdictionKey}`);
+  }
+  const remoteTokens = rawTokens;
   if (!remoteTokens) {
     return DEFAULT_TOKENS.map((token, index) => ({
       tokenId: index + 1,

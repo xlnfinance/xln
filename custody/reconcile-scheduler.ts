@@ -35,11 +35,12 @@ export const createReconcileScheduler = ({
   let timer: ReturnType<typeof setInterval> | null = null;
   let running = false;
   let stopped = false;
-  let latest: ReconcileHealthStatus = { ok: true, checkedAt: 0, error: null };
+  let latest: ReconcileHealthStatus = { ok: false, checkedAt: 0, error: 'NOT_CHECKED' };
 
   const runOnce = (): ReconcileHealthStatus => {
     if (stopped || running) return latest;
     running = true;
+    const prev = latest;
     try {
       const report = runReconcile(db);
       const checkedAt = now();
@@ -47,13 +48,13 @@ export const createReconcileScheduler = ({
         latest = { ok: true, checkedAt, error: null };
       } else {
         latest = { ok: false, checkedAt, error: 'UNRESOLVED_WITHDRAWALS' };
-        onAlert(latest);
+        if (prev.ok || prev.error !== latest.error) onAlert(latest);
       }
     } catch (error) {
       const checkedAt = now();
       const message = error instanceof Error ? error.message : String(error);
       latest = { ok: false, checkedAt, error: message };
-      onAlert(latest);
+      if (prev.ok || prev.error !== latest.error) onAlert(latest);
     } finally {
       running = false;
     }

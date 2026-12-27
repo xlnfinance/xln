@@ -14,6 +14,7 @@ import {
 import type { EntityTxReducerResult } from '../../apply';
 import { getEntityLeaderState } from '../../../consensus/leader';
 import { normalizeEntityRef } from '../../../../support/boundary-guards';
+import { rejectFailure } from '../../../../protocol/errors/failure-taxonomy';
 
 const MIN_GAS_BUMP_BPS = 0;
 const MAX_GAS_BUMP_BPS = 20_000; // +200%
@@ -141,8 +142,7 @@ export async function handleJRebroadcast(
     const normalizedSent = sent.batchHash.trim().toLowerCase();
     if (!normalizedExpected || normalizedSent !== normalizedExpected) {
       const msg = `J_REBROADCAST_BATCH_HASH_MISMATCH:expected=${normalizedExpected || '<empty>'}:actual=${normalizedSent}`;
-      addMessage(newState, `❌ ${msg}`);
-      throw new Error(msg);
+      throw rejectFailure('J_REBROADCAST_BATCH_HASH_MISMATCH', msg);
     }
   }
   if (sent.terminalFailure) {
@@ -183,8 +183,7 @@ export async function handleJRebroadcast(
   );
   if (normalizedExpected !== undefined && batchHash.trim().toLowerCase() !== normalizedExpected) {
     const msg = `J_REBROADCAST_BATCH_HASH_MISMATCH:expected=${normalizedExpected}:computed=${batchHash.trim().toLowerCase()}`;
-    addMessage(newState, `❌ ${msg}`);
-    throw new Error(msg);
+    throw rejectFailure('J_REBROADCAST_BATCH_HASH_MISMATCH', msg);
   }
   // Without a new approval the price that the person signed stays. An earlier raise is not repeated.
   const approved = sent.feeOverrides?.maxFeePerGasWei ? sent.feeOverrides : undefined;

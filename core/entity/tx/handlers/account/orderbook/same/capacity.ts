@@ -60,6 +60,11 @@ const initSubcontractObligations = (
       }
       if (resting) continue;
     }
+    if (tx.type === 'lending_disburse') {
+      // Hub principal outflow cancels with the new creditor TermLoan claim in projectedRisk;
+      // ensureBaseQueued still subtracts principal from baseAvailable.
+      continue;
+    }
     const debit = outboundDebit(tx);
     if (debit && debit !== 'all' && debit.tokenId === tokenId && (debit.payerIsLeft ?? iAmLeft) === payerIsLeft) {
       nonOfferQueued += debit.amount;

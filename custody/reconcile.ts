@@ -515,8 +515,10 @@ export function reconcile(db: Database, registryPathOverride?: string) {
         .get()?.value;
       check(mode === 'simulation' || mode === 'custody', 'UNKNOWN_BRIDGE_MODE');
       const catalog = resolveReconcileCatalog(db, mode, registryPathOverride);
+      const seenMarkets = new Set<string>();
       for (const row of db.query<{ market: string; grid: string }, []>('SELECT market, grid FROM exchange_markets').iterate()) {
-        const market = catalog.getMarket(row.market);
+        const market = catalog.markets.find(entry => entry.id === row.market);
+        check(market, `UNKNOWN_MARKET:${row.market}`);
         const expectedGrid = [
           market.base.tokenId,
           market.base.network,
@@ -528,7 +530,9 @@ export function reconcile(db: Database, registryPathOverride?: string) {
           market.lot,
         ].join('|');
         check(row.grid === expectedGrid, `EXCHANGE_MARKET_GRID_MISMATCH:${row.market}`);
+        seenMarkets.add(row.market);
       }
+      check(seenMarkets.size === catalog.markets.length, 'EXCHANGE_MARKET_MISSING');
       const balances = new Map(catalog.assets.map(asset => [asset.tokenId, totals()]));
       const bucket = (id: number) => {
         const entry = balances.get(id);

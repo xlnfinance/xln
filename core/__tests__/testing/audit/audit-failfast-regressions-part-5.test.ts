@@ -1116,23 +1116,39 @@ describe('audit fail-fast regressions', () => {
       entityNonce: 8,
     } as EntityState['jBatchState'];
 
-    await expect(
-      handleJRebroadcast(
+    const beforeMessages = readEntityFrameEventMessages(state).length;
+    let firstErr: unknown;
+    try {
+      await handleJRebroadcast(
         state,
         { type: 'j_rebroadcast', data: { gasBumpBps: 1250, expectedBatchHash: `0x${'33'.repeat(32)}` } },
         env,
-      ),
-    ).rejects.toThrow('J_REBROADCAST_BATCH_HASH_MISMATCH');
+        true,
+      );
+    } catch (error) {
+      firstErr = error;
+    }
+    expect(firstErr).toBeInstanceOf(Error);
+    expect((firstErr as { disposition?: string }).disposition).toBe('reject');
+    expect((firstErr as Error).message).toContain('J_REBROADCAST_BATCH_HASH_MISMATCH');
+    expect(readEntityFrameEventMessages(state).length).toBe(beforeMessages);
     expect(state.jBatchState.sentBatch?.batchHash).toBe(actualHash);
     expect(state.jBatchState.broadcastCount).toBe(1);
 
-    await expect(
-      handleJRebroadcast(
+    let blankErr: unknown;
+    try {
+      await handleJRebroadcast(
         state,
         { type: 'j_rebroadcast', data: { gasBumpBps: 1250, expectedBatchHash: '   ' } },
         env,
-      ),
-    ).rejects.toThrow('J_REBROADCAST_BATCH_HASH_MISMATCH');
+        true,
+      );
+    } catch (error) {
+      blankErr = error;
+    }
+    expect((blankErr as { disposition?: string }).disposition).toBe('reject');
+    expect((blankErr as Error).message).toContain('J_REBROADCAST_BATCH_HASH_MISMATCH');
+    expect(readEntityFrameEventMessages(state).length).toBe(beforeMessages);
     expect(state.jBatchState.sentBatch?.batchHash).toBe(actualHash);
   });
 

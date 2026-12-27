@@ -48,18 +48,24 @@ const requireHeight = (value: unknown): number => {
   return value;
 };
 
-export const buildAccountWalReproPointer = (input: BuildAccountWalReproPointerInput): AccountWalReproPointer => ({
-  version: WAL_POINTER_VERSION,
-  kind: 'account_wal_pointer',
-  walHeight: requireHeight(input.walHeight),
-  entityId: String(redactTelemetryValue(requireText(input.entityId, 'entityId'), 'entityId')),
-  accountKey: requireText(input.accountKey, 'accountKey'),
-  errorCode: requireText(input.errorCode, 'errorCode'),
-  errorMessage: String(redactTelemetryValue(input.errorMessage)),
-  expectedPreRoot: requireText(input.expectedPreRoot, 'expectedPreRoot'),
-  expectedPostRoot: input.expectedPostRoot ?? null,
-  recordedAtMs: input.recordedAtMs ?? Date.now(),
-});
+export const buildAccountWalReproPointer = (input: BuildAccountWalReproPointerInput): AccountWalReproPointer => {
+  const recordedAtMs = input.recordedAtMs ?? Date.now();
+  if (typeof recordedAtMs !== 'number' || !Number.isSafeInteger(recordedAtMs) || recordedAtMs < 0) {
+    throw new Error('FLIGHT_RECORDER_POINTER_FIELD_INVALID:recordedAtMs');
+  }
+  return {
+    version: WAL_POINTER_VERSION,
+    kind: 'account_wal_pointer',
+    walHeight: requireHeight(input.walHeight),
+    entityId: String(redactTelemetryValue(requireText(input.entityId, 'entityId'), 'entityId')),
+    accountKey: requireText(input.accountKey, 'accountKey'),
+    errorCode: requireText(input.errorCode, 'errorCode'),
+    errorMessage: String(redactTelemetryValue(input.errorMessage)),
+    expectedPreRoot: requireText(input.expectedPreRoot, 'expectedPreRoot'),
+    expectedPostRoot: input.expectedPostRoot ?? null,
+    recordedAtMs,
+  };
+};
 
 export const decodeAccountWalReproPointer = (raw: string): AccountWalReproPointer => {
   const byteLen = Buffer.byteLength(raw, 'utf8');
@@ -73,7 +79,10 @@ export const decodeAccountWalReproPointer = (raw: string): AccountWalReproPointe
   if (rec['expectedPostRoot'] !== null && typeof rec['expectedPostRoot'] !== 'string') {
     throw new Error('FLIGHT_RECORDER_POINTER_FIELD_INVALID:expectedPostRoot');
   }
-  if (typeof rec['recordedAtMs'] !== 'number' || !Number.isFinite(rec['recordedAtMs'])) {
+  if (typeof rec['errorMessage'] !== 'string') {
+    throw new Error('FLIGHT_RECORDER_POINTER_FIELD_INVALID:errorMessage');
+  }
+  if (typeof rec['recordedAtMs'] !== 'number' || !Number.isSafeInteger(rec['recordedAtMs']) || rec['recordedAtMs'] < 0) {
     throw new Error('FLIGHT_RECORDER_POINTER_FIELD_INVALID:recordedAtMs');
   }
   return buildAccountWalReproPointer({
@@ -81,7 +90,7 @@ export const decodeAccountWalReproPointer = (raw: string): AccountWalReproPointe
     entityId: requireText(rec['entityId'], 'entityId'),
     accountKey: requireText(rec['accountKey'], 'accountKey'),
     errorCode: requireText(rec['errorCode'], 'errorCode'),
-    errorMessage: typeof rec['errorMessage'] === 'string' ? rec['errorMessage'] : '',
+    errorMessage: rec['errorMessage'],
     expectedPreRoot: requireText(rec['expectedPreRoot'], 'expectedPreRoot'),
     expectedPostRoot: rec['expectedPostRoot'],
     recordedAtMs: rec['recordedAtMs'],

@@ -651,14 +651,23 @@ ipcMain.handle('xln-desktop-save-recovery-bundle', (event, payload = {}) => {
 		savedAt: Date.now(),
 		bundles,
 	});
-	const tmpPath = `${targetPath}.tmp`;
-	const fd = fs.openSync(tmpPath, 'w', 0o600);
+	const tmpPath = `${targetPath}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2)}`;
+	let fd = -1;
 	try {
+		fd = fs.openSync(tmpPath, 'wx', 0o600);
 		fs.writeFileSync(fd, envelope, 'utf8');
 		fs.fsyncSync(fd);
-	} finally {
 		fs.closeSync(fd);
+		fd = -1;
+		fs.renameSync(tmpPath, targetPath);
+		try {
+			const dirFd = fs.openSync(dir, 'r');
+			try { fs.fsyncSync(dirFd); } finally { fs.closeSync(dirFd); }
+		} catch {}
+	} catch (error) {
+		if (fd !== -1) try { fs.closeSync(fd); } catch {}
+		try { fs.unlinkSync(tmpPath); } catch {}
+		throw error;
 	}
-	fs.renameSync(tmpPath, targetPath);
 	return { ok: true, height, path: targetPath };
 });

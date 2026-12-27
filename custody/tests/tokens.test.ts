@@ -311,12 +311,28 @@ describe('resolveCustodyTokens & unified catalog', () => {
       );
       expect(badGrid.exitCode).not.toBe(0);
       expect(badGrid.stderr.toString()).toContain('EXCHANGE_MARKET_GRID_MISMATCH:BTC-USDT');
+
+      // Deleting an exchange_markets row must also fail loudly.
+      const missingRow = new CustodyStore(dbPath);
+      missingRow.db.run("DELETE FROM exchange_markets WHERE market = 'BTC-USDT'");
+      missingRow.close();
+      const missingGrid = Bun.spawnSync(
+        [process.execPath, reconcileScript, dbPath],
+        { env: { PATH: process.env['PATH'] ?? '' }, stdout: 'pipe', stderr: 'pipe' },
+      );
+      expect(missingGrid.exitCode).not.toBe(0);
+      expect(missingGrid.stderr.toString()).toContain('EXCHANGE_MARKET_MISSING');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  test('C1.1: malformed override JSON and empty-string custody_entity pin fail loudly', () => {
+  test('C1.1: malformed override JSON, tokens:null, and empty-string custody_entity pin fail loudly', () => {
+    expect(() =>
+      resolveCustodyTokens('bad-tokens', {
+        jurisdictions: { 'bad-tokens': { tokens: null as never } },
+      }),
+    ).toThrow('CUSTODY_TOKEN_MAP_INVALID:bad-tokens');
     const dir = mkdtempSync(join(tmpdir(), 'xln-custody-c1-'));
     try {
       const marketsUrl = join(import.meta.dir, '..', 'bridge', 'markets.ts');

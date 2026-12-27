@@ -205,10 +205,10 @@ export const isSpeedUpSnapshotCurrent = (
 	sameSpeedUpQuote(snapshot.quote, current.quote);
 
 /** Ensures an async fee approval can never rebroadcast after a session, entity, or batch change. */
-export const assertSpeedUpBatchStillCurrent = (
+export function assertSpeedUpBatchStillCurrent(
 	snapshot: SpeedUpSnapshot,
 	live: { activeEntityId: string | null; sentBatch: Pick<SentJBatch, 'entityNonce' | 'batchHash' | 'terminalFailure'> | null | undefined },
-): void => {
+): asserts snapshot is SpeedUpSnapshot & { batchHash: string } {
 	if (
 		normalizeId(live.activeEntityId) !== normalizeId(snapshot.entityId) ||
 		!live.sentBatch ||
@@ -219,7 +219,7 @@ export const assertSpeedUpBatchStillCurrent = (
 	) {
 		throw new Error('The pending J-batch changed before speed-up could be sent. Review it again.');
 	}
-};
+}
 
 type Action = 'clear' | 'broadcast' | 'rebroadcast' | 'sign-again' | 'remove-sent';
 
@@ -360,10 +360,11 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 							activeEntityId: useApp.getState().activeEntityId,
 							sentBatch: sentBatchRef.current,
 						});
+						const expectedBatchHash: string = approvedSnapshot.batchHash;
 						return sendEntityTxs(
 							approvedSnapshot.entityId,
 							approvedSnapshot.signerId,
-							[{ type: 'j_rebroadcast', data: { gasBumpBps, expectedBatchHash: approvedSnapshot.batchHash } }],
+							[{ type: 'j_rebroadcast', data: { gasBumpBps, expectedBatchHash } }],
 							{ expectedAdapter: capturedAdapter },
 						);
 					},
@@ -376,7 +377,7 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 				action === 'clear' ? { type: 'j_clear_batch', data: { reason: 'global-batch-bar-clear' } }
 					: action === 'sign-again' || action === 'remove-sent'
 						? { type: 'j_abort_sent_batch', data: { reason: action, requeueToCurrent: action === 'sign-again' } }
-					: action === 'broadcast' ? { type: 'j_broadcast', data: fee ? { feeOverrides: { maxFeePerGasWei: String(fee.perUnit), maxPriorityFeePerGasWei: String(fee.tip) } } : {} } : { type: 'j_rebroadcast', data: {} },
+					: action === 'broadcast' ? { type: 'j_broadcast', data: fee ? { feeOverrides: { maxFeePerGasWei: String(fee.perUnit), maxPriorityFeePerGasWei: String(fee.tip) } } : {} } : { type: 'j_rebroadcast', data: batchHash ? { expectedBatchHash: batchHash } : {} },
 			]);
 			if (action === 'clear' || action === 'remove-sent' || action === 'sign-again') {
 				setSpeedUpPrompt(null);

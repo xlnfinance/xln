@@ -68,4 +68,18 @@ test('WAL repro pointer enforces strict size cap and field validation', () => {
     'FLIGHT_RECORDER_POINTER_SCHEMA_INVALID',
   );
   expect(() => decodeAccountWalReproPointer('[]')).toThrow('FLIGHT_RECORDER_POINTER_INVALID');
+  expect(() =>
+    decodeAccountWalReproPointer(JSON.stringify({
+      version: 1, kind: 'account_wal_pointer', walHeight: 1, entityId: '0xaa',
+      accountKey: '0xaa:0xbb', errorCode: 'ERR', expectedPreRoot: '0x11',
+      expectedPostRoot: null, recordedAtMs: 1_000,
+    })),
+  ).toThrow('FLIGHT_RECORDER_POINTER_FIELD_INVALID:errorMessage');
+  expect(() =>
+    buildAccountWalReproPointer({
+      walHeight: 1, entityId: '0xaa', accountKey: '0xaa:0xbb',
+      errorCode: 'ERR', errorMessage: 'bad time', expectedPreRoot: '0x11',
+      recordedAtMs: -1,
+    }),
+  ).toThrow('FLIGHT_RECORDER_POINTER_FIELD_INVALID:recordedAtMs');
 });

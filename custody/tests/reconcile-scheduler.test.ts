@@ -17,13 +17,14 @@ describe('custody reconcile scheduler', () => {
         now: () => ++tick,
       });
 
+      expect(scheduler.status()).toEqual({ ok: false, checkedAt: 0, error: 'NOT_CHECKED' });
       const initial = scheduler.start();
       expect(initial.ok).toBe(true);
       expect(initial.error).toBeNull();
       expect(initial.checkedAt).toBe(1_001);
       expect(alerts).toHaveLength(0);
 
-      // Inject an unbacked balance row -> conservation check fails and alerts without throwing.
+      // Inject an unbacked balance row -> conservation check fails and alerts once until state changes.
       store.db.run("INSERT INTO balances(user_id,token_id,amount_minor,updated_at) VALUES('usr_corrupt',1,'500',1)");
       const broken = scheduler.runOnce();
       expect(broken.ok).toBe(false);
@@ -31,6 +32,8 @@ describe('custody reconcile scheduler', () => {
       expect(alerts).toHaveLength(1);
       expect(alerts[0]).toEqual(broken);
       expect(scheduler.status()).toEqual(broken);
+      scheduler.runOnce();
+      expect(alerts).toHaveLength(1);
 
       // Restoring consistency flips status back to ok on the next check.
       store.db.run("DELETE FROM balances WHERE user_id='usr_corrupt'");
