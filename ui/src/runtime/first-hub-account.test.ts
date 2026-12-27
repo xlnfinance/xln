@@ -12,6 +12,8 @@ import type { WalletSetup } from './wallet-setup';
 const shown: string[] = [];
 let saved: VaultMeta | null = null;
 mock.module('./store', () => ({
+  clearVaultSignedOut: () => {},
+  isVaultSignedOut: () => false,
   useApp: {
     getState: () => ({
       toast: (text: string) => shown.push(text),
