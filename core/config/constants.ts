@@ -195,16 +195,20 @@ export type HtlcTimingProfile = Readonly<{
  * watch/reveal margins clear L1/Polygon finality and clock drift.
  */
 export const resolveHtlcTimingProfile = (chainId?: number): HtlcTimingProfile => {
-  if (chainId === undefined || DEV_CHAIN_IDS.has(chainId)) {
-    return {
-      minTimelockDeltaMs: HTLC.MIN_TIMELOCK_DELTA_MS,
-      enforcementReserveMs: HTLC_ENFORCEMENT_RESERVE_MS,
-    };
+  const profile =
+    chainId === undefined || DEV_CHAIN_IDS.has(chainId)
+      ? {
+          minTimelockDeltaMs: HTLC.MIN_TIMELOCK_DELTA_MS,
+          enforcementReserveMs: HTLC_ENFORCEMENT_RESERVE_MS,
+        }
+      : {
+          minTimelockDeltaMs: HTLC.MAINNET_MIN_TIMELOCK_DELTA_MS,
+          enforcementReserveMs: MAINNET_HTLC_ENFORCEMENT_RESERVE_MS,
+        };
+  if (chainId !== undefined) {
+    assertSafeMainnetHtlcTiming(chainId, profile.minTimelockDeltaMs, profile.enforcementReserveMs);
   }
-  return {
-    minTimelockDeltaMs: HTLC.MAINNET_MIN_TIMELOCK_DELTA_MS,
-    enforcementReserveMs: MAINNET_HTLC_ENFORCEMENT_RESERVE_MS,
-  };
+  return profile;
 };
 
 export const assertSafeMainnetHtlcTiming = (

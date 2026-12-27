@@ -214,7 +214,7 @@ const liveHeadSkewMeta = (ctx: ExplorerCtx): Record<string, unknown> =>
     ? {
       materializedHeight: ctx.height,
       headHeight: ctx.head.latestHeight,
-      replicaMetaHeightNote: 'live replica-meta (0x26) and certified board (0x2a) rows are updated on checkpoints and may be newer than latestMaterializedHeight',
+      replicaMetaHeightNote: 'live replica-meta (0x26) and certified board (0x2a) rows are updated on checkpoints at latestMaterializedHeight',
     }
     : {};
 
@@ -303,7 +303,7 @@ const readRootNode = async (ctx: ExplorerCtx): Promise<MerkleExplorerNodeRespons
     {
       nodeId: 'replica-meta',
       label: ctx.source === 'live' && ctx.head.latestHeight !== ctx.height
-        ? `Replica metadata (0x26 @ R${ctx.head.latestHeight})`
+        ? `Replica metadata (0x26 @ R${ctx.head.latestMaterializedHeight})`
         : 'Replica metadata (0x26/0x34)',
       kind: 'section',
       hash: frame?.replicaMetaDigest ?? null,
@@ -1435,13 +1435,12 @@ const readReplicaMetaNode = async (ctx: ExplorerCtx, parts: readonly string[]): 
     children: [],
     nextCursor: null,
     rawHex: redactedValue.redacted ? null : toRawHexPreview(raw),
-    decoded: boundDecodedPayload(
-      ctx.source === 'live' && ctx.head.latestHeight !== ctx.height
-        ? { meta: redactedValue.value, ...liveHeadSkewMeta(ctx) }
-        : redactedValue.value,
-      raw.byteLength,
-      0,
-    ),
+    decoded: ctx.source === 'live' && ctx.head.latestHeight !== ctx.height
+      ? {
+        meta: boundDecodedPayload(redactedValue.value, raw.byteLength, 0),
+        ...liveHeadSkewMeta(ctx),
+      }
+      : boundDecodedPayload(redactedValue.value, raw.byteLength, 0),
   });
 };
 

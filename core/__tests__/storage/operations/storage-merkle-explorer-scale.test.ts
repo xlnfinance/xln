@@ -648,7 +648,7 @@ test('Merkle explorer walks root -> entities -> entity -> field/tree -> book/sid
   }
 
   // replica-meta (0x26) carrying crossPullClose and materializeCrossJurisdictionClear binary reveals
-  // must redact `binary` and null `rawHex` (both direct and via RuntimeAdapter).
+  // must redact `binary` and null `rawHex` (both direct and via RuntimeAdapter), while preserving empty `0x`.
   const rmCrossPull = '0x' + 'ab'.repeat(32) + '1111';
   const rmMatClear = '0x' + 'cd'.repeat(32) + '2222';
   const rmKey = keyLiveReplicaMeta(entityId, signer.toLowerCase());
@@ -657,8 +657,9 @@ test('Merkle explorer walks root -> entities -> entity -> field/tree -> book/sid
     certifiedFrameHead: {
       frame: {
         txs: [
-          { type: 'crossPullClose', data: { binary: rmCrossPull, lockId: 'rm-1' } },
-          { type: 'materializeCrossJurisdictionClear', data: { binary: rmMatClear, lockId: 'rm-2' } },
+          { type: 'crossPullClose', data: { binary: rmCrossPull, orderId: 'rm-1' } },
+          { type: 'materializeCrossJurisdictionClear', data: { binary: rmMatClear, orderId: 'rm-2' } },
+          { type: 'crossPullClose', data: { binary: '0x', orderId: 'rm-empty' } },
         ],
       },
     },
@@ -673,7 +674,17 @@ test('Merkle explorer walks root -> entities -> entity -> field/tree -> book/sid
     expect(json).not.toContain(rmMatClear);
     expect(json).toContain('rm-1');
     expect(json).toContain('rm-2');
+    expect(json).toContain('rm-empty');
+    expect(json).toContain('"binary":"0x"');
   }
+  // Multibyte UTF-8 bound: 140_000 Cyrillic characters (~280 KB > 256 KiB) must truncate.
+  const cyrillicValue = 'Я'.repeat(140_000);
+  await wal.put(rmKey, encodeBuffer({ note: cyrillicValue }));
+  const rmBig = await readMerkleExplorerNode(db, { nodeId: rmNodeId, includeSecrets: false });
+  const rmBigDecoded = rmBig.decoded as Record<string, unknown>;
+  const rmBigTarget = (rmBigDecoded['meta'] ?? rmBigDecoded) as Record<string, unknown>;
+  expect(rmBigTarget['truncated']).toBe(true);
+  expect(Number(rmBigTarget['serializedBytes'])).toBeGreaterThan(256 * 1024);
   if (rmOrig) await wal.put(rmKey, rmOrig);
 
   // 200 O(1) clicks stay well under CI-safe 50 ms p99.
