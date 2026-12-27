@@ -414,9 +414,9 @@ const handlePushRoute = async (
 const handleWatchtowerRequest = async (
   context: StandaloneWatchtowerContext,
   request: Request,
+  pathname: string,
   clientIp: string,
 ): Promise<Response> => {
-  const pathname = new URL(request.url).pathname;
   if (request.method === 'OPTIONS') {
     return new Response(null, { status: 204, headers: WATCHTOWER_CORS_HEADERS });
   }
@@ -506,12 +506,26 @@ export const startStandaloneWatchtowerServer = (options: StandaloneWatchtowerOpt
     // limit so a valid configured recovery bundle is never rejected upstream.
     maxRequestBodySize: resolveAppointmentBodyLimit(store),
     fetch: (request, serverInstance) => {
-      if (request.method === 'POST' && new URL(request.url).pathname === '/api/watchtower/sweep') {
+      let pathname: string;
+      try {
+        pathname = new URL(request.url).pathname;
+      } catch {
+        return new Response(safeStringify({ ok: false, error: 'INVALID_REQUEST_URL' }), {
+          status: 400,
+          headers: WATCHTOWER_JSON_HEADERS,
+        });
+      }
+      if (
+        request.method === 'POST'
+        && pathname === '/api/watchtower/sweep'
+        && context.operatorApiEnabled
+        && operatorAllowed(context, request)
+      ) {
         // Watchtower sweeps scan chains and send recovery txs; avoid Bun's default 10s idle timeout.
         serverInstance.timeout(request, 120);
       }
       const remoteIp = serverInstance.requestIP(request)?.address ?? 'unknown';
-      return handleWatchtowerRequest(context, request, remoteIp);
+      return handleWatchtowerRequest(context, request, pathname, remoteIp);
     },
   });
 
@@ -535,6 +549,9 @@ export const startStandaloneWatchtowerServer = (options: StandaloneWatchtowerOpt
       pushScheduler.close();
       feeWatch.close();
       server.stop(true);
+      // Drain in-flight sweeps, window lookups, and operator sweeps before closing LevelDB,
+      // otherwise a closing sweep fails with "Database is not open" and records a bogus error receipt.
+      await Promise.all([scheduler.drain(), pushScheduler.drain(), sweepLock(async () => {})]);
       await store.close();
       if (pushStore) await pushStore.close();
     },

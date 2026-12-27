@@ -106,6 +106,7 @@ export const ensureWatchtowerStoreOpen = async (context: WatchtowerStoreContext)
 };
 
 export const closeWatchtowerStore = async (context: WatchtowerStoreContext): Promise<void> => {
+  await context.appointmentWriteQueue;
   if (!context.opened) return;
   context.opened = false;
   await context.db.close();

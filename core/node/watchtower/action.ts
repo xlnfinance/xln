@@ -1917,8 +1917,18 @@ export const runWatchtowerSweep = async (
     }));
   } finally {
     if (!customProviderFactory) {
-      for (const provider of cachedProviders.values()) {
-        if (provider instanceof JsonRpcProvider) provider.destroy();
+      for (const [key, provider] of cachedProviders.entries()) {
+        if (provider instanceof JsonRpcProvider) {
+          // XlnJsonRpcProvider.destroy() is async and rejects if a timed-out read later fails;
+          // guard both sync throws and async rejections so one bad RPC never crashes the tower.
+          try {
+            void Promise.resolve(provider.destroy()).catch((error: unknown) => {
+              revealLog.warn('provider.destroy_failed', { key, error: formatSweepError(error) });
+            });
+          } catch (error: unknown) {
+            revealLog.warn('provider.destroy_failed', { key, error: formatSweepError(error) });
+          }
+        }
       }
     }
   }

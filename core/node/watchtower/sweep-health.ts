@@ -56,6 +56,7 @@ export type IntervalSweep = {
   health: () => SweepHealthSnapshot;
   rearm: () => void;
   close: () => void;
+  drain: () => Promise<void>;
 };
 
 type IntervalSweepOptions = {
@@ -97,6 +98,7 @@ export const disabledIntervalSweep = (intervalMs: number): IntervalSweep => ({
   health: createSweepHealthTracker().snapshot,
   rearm: () => {},
   close: () => {},
+  drain: async () => {},
 });
 
 type WindowLookup = { stale: boolean; release?: () => void };
@@ -147,7 +149,11 @@ export const startIntervalSweep = (options: IntervalSweepOptions): IntervalSweep
       }
     }, () => {
       // Keep the most recent cadence for this set of appointments.
-    }).finally(() => { lookup = undefined; });
+    }).finally(() => {
+      lookup = undefined;
+      if (activeLookup === done) activeLookup = null;
+    });
+    activeLookup = done;
 
     // A slow successful read can inform the next sweep even after we stop
     // waiting. Never spend more than the remaining sweep budget on this read.
@@ -188,13 +194,10 @@ export const startIntervalSweep = (options: IntervalSweepOptions): IntervalSweep
   };
 
   let running = false;
+  let activeTick: Promise<void> | null = null;
+  let activeLookup: Promise<void> | null = null;
 
-  const tick = async (): Promise<void> => {
-    if (closed || running) return;
-    running = true;
-    pendingRearmFireAt = Infinity;
-    timer = null;
-    nextFireAt = Infinity;
+  const runTick = async (): Promise<void> => {
     let sweepStartedAt = Date.now();
     try {
       await options.lock(async () => {
@@ -222,6 +225,19 @@ export const startIntervalSweep = (options: IntervalSweepOptions): IntervalSweep
         running = false;
       }
     }
+  };
+
+  const tick = async (): Promise<void> => {
+    if (closed || running) return;
+    running = true;
+    pendingRearmFireAt = Infinity;
+    timer = null;
+    nextFireAt = Infinity;
+    const current = runTick().finally(() => {
+      if (activeTick === current) activeTick = null;
+    });
+    activeTick = current;
+    await current;
   };
 
   const rearm = (): void => {
@@ -260,6 +276,14 @@ export const startIntervalSweep = (options: IntervalSweepOptions): IntervalSweep
       pendingRearmFireAt = Infinity;
       nextFireAt = Infinity;
       if (timer) clearTimeout(timer);
+    },
+    drain: async () => {
+      while (activeTick || activeLookup) {
+        const pending: Promise<void>[] = [];
+        if (activeTick) pending.push(activeTick);
+        if (activeLookup) pending.push(activeLookup);
+        await Promise.all(pending);
+      }
     },
   };
 };

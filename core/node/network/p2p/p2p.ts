@@ -2406,7 +2406,10 @@ export class RuntimeP2P {
     const endpoint = this.getDirectPeerEndpoint(normalizedTargetRuntimeId);
     if (!endpoint) {
       if (existing) this.retireDirectClient(normalizedTargetRuntimeId, existing);
-      this.redials.delete(directRedialKey(normalizedTargetRuntimeId));
+      const redialKey = directRedialKey(normalizedTargetRuntimeId);
+      const pendingRedial = this.redials.get(redialKey);
+      if (pendingRedial?.timer) clearTimeout(pendingRedial.timer);
+      this.redials.delete(redialKey);
       return;
     }
     if (existing && existingUrl === endpoint) {
@@ -2419,7 +2422,10 @@ export class RuntimeP2P {
     }
     if (existing) {
       this.retireDirectClient(normalizedTargetRuntimeId, existing);
-      this.redials.delete(directRedialKey(normalizedTargetRuntimeId));
+      const redialKey = directRedialKey(normalizedTargetRuntimeId);
+      const pendingRedial = this.redials.get(redialKey);
+      if (pendingRedial?.timer) clearTimeout(pendingRedial.timer);
+      this.redials.delete(redialKey);
     } else if (this.redials.get(directRedialKey(normalizedTargetRuntimeId))?.timer) {
       return;
     } else if ([...this.retiringClients].some(
