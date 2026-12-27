@@ -327,17 +327,21 @@ test('heightFromPayload and runtimeHeightFromReply isolate canonical Runtime hei
   expect(heightFromPayload({ height: Number.NaN })).toBe(0);
   expect(heightFromPayload({ height: Number.POSITIVE_INFINITY })).toBe(0);
   expect(heightFromPayload({ height: -5 })).toBe(0);
-  expect(heightFromPayload({ height: 12.9 })).toBe(12);
+  expect(heightFromPayload({ height: 12.9 })).toBe(0);
+  expect(heightFromPayload({ height: '42' })).toBe(0);
+  expect(heightFromPayload({ height: 12 })).toBe(12);
   expect(heightFromPayload({ latestHeight: 7, head: { latestHeight: 15 } })).toBe(15);
 
   const entityPayload = { entityId: ENTITY_A, height: 500 };
   for (const request of [
     { op: 'auth' },
     { op: 'control' },
+    { op: 'control', controlAction: 'unknown' },
     { op: 'cross-j-intent' },
     { op: 'read', path: `entity/${ENTITY_A}` },
     { op: 'read', path: `entity/${ENTITY_A}/settlement-counters` },
     { op: 'read', path: `entity/${ENTITY_A}/accounts` },
+    { op: 'read', path: `entity/${ENTITY_A}/account/${ENTITY_B}/swap-history` },
     { op: 'read', path: 'entities' },
   ]) {
     expect(runtimeHeightFromReply(request, entityPayload)).toBeNull();
@@ -357,7 +361,15 @@ test('heightFromPayload and runtimeHeightFromReply isolate canonical Runtime hei
   ]) {
     expect(runtimeHeightFromReply(request, { height: 42 })).toBe(42);
   }
+  expect(runtimeHeightFromReply({ op: 'read', path: `entity/${ENTITY_A}/lending` }, { atHeight: 51 })).toBe(51);
+  expect(runtimeHeightFromReply({ op: 'read', path: `entity/${ENTITY_A}/cross-order/ord-1` }, { runtimeHeight: 52 })).toBe(52);
+  expect(runtimeHeightFromReply({ op: 'numbered-registration' }, { committedHeight: 53 })).toBe(53);
+  expect(runtimeHeightFromReply({ op: 'control', controlAction: 'verify-chain' }, { latestHeight: 54 })).toBe(54);
+  expect(runtimeHeightFromReply({ op: 'control', controlAction: 'authorize-evm-fees' }, { height: 55 })).toBe(55);
+  expect(runtimeHeightFromReply({ op: 'control', controlAction: 'settlement-evidence' }, { runtimeHeight: 56 })).toBe(56);
   expect(runtimeHeightFromReply({ op: 'read', path: 'head' }, { latestHeight: 0 })).toBeNull();
+  expect(runtimeHeightFromReply({ op: 'read', path: 'head' }, { latestHeight: 42.5 })).toBeNull();
+  expect(runtimeHeightFromReply({ op: 'read', path: 'head' }, { latestHeight: '42' })).toBeNull();
 });
 
 test('remote adapter ignores Entity height replies so the next tick never looks like a rollback', async () => {

@@ -45,6 +45,7 @@ import {
 type PendingRequest = {
   op: RuntimeAdapterRequestBody['op'];
   path?: string | undefined;
+  controlAction?: string | undefined;
   resolve: (value: unknown) => void;
   reject: (error: unknown) => void;
   timer: ReturnType<typeof setTimeout>;
@@ -625,9 +626,13 @@ export class RemoteRuntimeAdapter implements RuntimeAdapter {
           true,
         ));
       }, timeoutMs);
+      const controlAction = body.op === 'control'
+        ? (typeof body.action === 'string' ? body.action : body.action.type)
+        : undefined;
       const pending: PendingRequest = {
         op: body.op,
         ...(body.op === 'read' ? { path: body.path } : {}),
+        ...(controlAction !== undefined ? { controlAction } : {}),
         timer,
         resolve: (value) => {
           clearTimeout(timer);

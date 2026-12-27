@@ -69,9 +69,12 @@ export const parseNumberedRegistrationResult = (value: unknown): NumberedRegistr
   return result as NumberedRegistrationCommandResult;
 };
 
-const finiteNonNegativeInt = (value: unknown): number => {
-  const n = Number(value);
-  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+const safeNonNegativeInt = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+
+const positiveSafeInt = (value: unknown): number | null => {
+  const n = safeNonNegativeInt(value);
+  return n !== null && n > 0 ? n : null;
 };
 
 const RUNTIME_HEIGHT_READ_PATHS = new Set([
@@ -93,30 +96,58 @@ const isRuntimeHeightReadPath = (path: string): boolean => {
   return false;
 };
 
+const isEntityLendingReadPath = (path: string): boolean => {
+  const parts = path.trim().replace(/^\/+|\/+$/g, '').split('/');
+  return parts.length === 3 && parts[0] === 'entity' && parts[2] === 'lending';
+};
+
+const isEntityCrossOrderReadPath = (path: string): boolean => {
+  const parts = path.trim().replace(/^\/+|\/+$/g, '').split('/');
+  return parts.length === 4 && parts[0] === 'entity' && parts[2] === 'cross-order' && Boolean(parts[3]);
+};
+
 export const heightFromPayload = (payload: unknown): number => {
   const record = recordOrNull(payload);
   if (!record) return 0;
-  const direct = finiteNonNegativeInt(record['latestHeight'] ?? record['height']);
+  const direct = safeNonNegativeInt(record['latestHeight'] ?? record['height']) ?? 0;
   const head = recordOrNull(record['head']);
-  const headHeight = finiteNonNegativeInt(head?.['latestHeight']);
+  const headHeight = safeNonNegativeInt(head?.['latestHeight']) ?? 0;
   return Math.max(direct, headHeight);
 };
 
 /**
- * Extracts a canonical Runtime height from a reply only for operations and read
- * paths defined to carry Runtime height (never Entity/J heights or auth/control).
+ * Extracts a canonical Runtime height from a reply strictly per operation/path
+ * response contract. Returns `null` when the reply does not carry a canonical
+ * Runtime height or when the field is not a positive safe integer.
  */
 export const runtimeHeightFromReply = (
-  request: { op: string; path?: string | undefined },
+  request: { op: string; path?: string | undefined; controlAction?: string | undefined },
   payload: unknown,
 ): number | null => {
-  const carriesRuntimeHeight =
-    request.op === 'send'
-    || request.op === 'brainvault-derive'
-    || (request.op === 'read' && typeof request.path === 'string' && isRuntimeHeightReadPath(request.path));
-  if (!carriesRuntimeHeight) return null;
-  const height = heightFromPayload(payload);
-  return height > 0 ? height : null;
+  const record = recordOrNull(payload);
+  if (!record) return null;
+
+  if (request.op === 'numbered-registration') {
+    return positiveSafeInt(record['committedHeight']);
+  }
+  if (request.op === 'control') {
+    if (request.controlAction === 'verify-chain') return positiveSafeInt(record['latestHeight']);
+    if (request.controlAction === 'authorize-evm-fees') return positiveSafeInt(record['height']);
+    if (request.controlAction === 'settlement-evidence') return positiveSafeInt(record['runtimeHeight']);
+    return null;
+  }
+  if (request.op === 'read' && typeof request.path === 'string') {
+    if (isEntityLendingReadPath(request.path)) return positiveSafeInt(record['atHeight']);
+    if (isEntityCrossOrderReadPath(request.path)) return positiveSafeInt(record['runtimeHeight']);
+    if (!isRuntimeHeightReadPath(request.path)) return null;
+    const height = heightFromPayload(record);
+    return height > 0 ? height : null;
+  }
+  if (request.op === 'send' || request.op === 'brainvault-derive') {
+    const height = heightFromPayload(record);
+    return height > 0 ? height : null;
+  }
+  return null;
 };
 
 export const parseCommandReadiness = (
