@@ -70,7 +70,7 @@ const forceEpochFull = async (env: RuntimeReplica): Promise<void> => {
   await writeBatch(cb, { sync: true });
 };
 
-const attachTestJurisdiction = (env: RuntimeReplica, name: string): void => {
+const attachTestJurisdiction = (env: RuntimeReplica, name: string) => {
   const jurisdiction = {
     name,
     address: `browservm://${name}`,
@@ -94,6 +94,50 @@ const attachTestJurisdiction = (env: RuntimeReplica, name: string): void => {
       clauseEvaluator: '0x000000000000000000000000000000000000de17',
     },
   } as never);
+  return jurisdiction;
+};
+
+const importSingleEntity = async (
+  env: RuntimeReplica,
+  entityId: string,
+  signer: string,
+  jurisdiction: ReturnType<typeof attachTestJurisdiction>,
+): Promise<void> => {
+  enqueueRuntimeInput(env, {
+    runtimeTxs: [createTestEntityImportRuntimeTx(env, {
+      entityId,
+      signerId: signer,
+      data: {
+        isProposer: true,
+        config: {
+          mode: 'proposer-based',
+          threshold: 1n,
+          validators: [signer],
+          shares: { [signer]: 1n },
+          jurisdiction,
+        },
+      },
+    })],
+    entityInputs: [],
+  });
+  await processRuntime(env, []);
+};
+
+const submitProfile = async (
+  env: RuntimeReplica,
+  entityId: string,
+  signer: string,
+  name: string,
+): Promise<void> => {
+  enqueueRuntimeInput(env, {
+    runtimeTxs: [],
+    entityInputs: [{
+      entityId,
+      signerId: signer,
+      entityTxs: [{ type: 'profile-update', data: { profile: { entityId, name } } }],
+    }],
+  });
+  await processRuntime(env, []);
 };
 
 const setupOneEpoch = async (seed: string) => {
@@ -110,19 +154,12 @@ const setupOneEpoch = async (seed: string) => {
     storage: { snapshotPeriodFrames: 1_000, materializePeriodFrames: 1, retainSnapshots: 2, epochMaxBytes: 1_048_576 },
   };
   registerSignerKey(env, signer, deriveSignerKeySync(seed, '1'));
-  attachTestJurisdiction(env, 'r4-epoch-j');
-  enqueueRuntimeInput(env, {
-    runtimeTxs: [createTestEntityImportRuntimeTx([signer], 1n)],
-    entityInputs: [],
-  });
-  await processRuntime(env);
+  const jurisdiction = attachTestJurisdiction(env, 'r4-epoch-j');
+  await importSingleEntity(env, entityId, signer, jurisdiction);
+  await submitProfile(env, entityId, signer, 'r4-init');
   await forceEpochFull(env);
-  enqueueRuntimeInput(env, {
-    runtimeTxs: [],
-    entityInputs: [{ entityId, signerId: signer, entityTxs: [{ type: 'profile-update', data: { name: 'R4' } }] }],
-  });
-  await processRuntime(env);
-  return { env, namespace, entityId, signer };
+  await submitProfile(env, entityId, signer, 'r4-rotate');
+  return { env, namespace, entityId, signer, jurisdiction };
 };
 
 test('2-phase restore cleanup marker keeps archives before WAL swap and drops them after swap', async () => {
@@ -181,6 +218,7 @@ test('2-phase restore cleanup marker keeps archives before WAL swap and drops th
 test('suppressEpochRotation skips byte-threshold snapshots and preserves imported tail frames', async () => {
   const seed = 'wave k2b r4 suppress epoch rotation byte budget test';
   const signer = deriveSignerAddressSync(seed, '1').toLowerCase();
+  const entityId = generateLazyEntityId([signer], 1n).toLowerCase();
   const namespace = signer;
   await cleanup(namespace);
   const env = createEmptyEnv(seed);
@@ -193,12 +231,8 @@ test('suppressEpochRotation skips byte-threshold snapshots and preserves importe
   };
   try {
     registerSignerKey(env, signer, deriveSignerKeySync(seed, '1'));
-    attachTestJurisdiction(env, 'r4-suppress-j');
-    enqueueRuntimeInput(env, {
-      runtimeTxs: [createTestEntityImportRuntimeTx([signer], 1n)],
-      entityInputs: [],
-    });
-    await processRuntime(env);
+    const jurisdiction = attachTestJurisdiction(env, 'r4-suppress-j');
+    await importSingleEntity(env, entityId, signer, jurisdiction);
     const snapBefore = (await readStorageHead(getRuntimeWalDb(env)))?.latestSnapshotHeight ?? 0;
     await forceEpochFull(env);
     env.state.height += 1;
@@ -234,19 +268,12 @@ test('buildPersistedRuntimeRecording skips earlier archived checkpoints across a
   };
   try {
     registerSignerKey(env, signer, deriveSignerKeySync(seed, '1'));
-    attachTestJurisdiction(env, 'r4-gap-j');
-    enqueueRuntimeInput(env, {
-      runtimeTxs: [createTestEntityImportRuntimeTx([signer], 1n)],
-      entityInputs: [],
-    });
-    await processRuntime(env);
+    const jurisdiction = attachTestJurisdiction(env, 'r4-gap-j');
+    await importSingleEntity(env, entityId, signer, jurisdiction);
+    await submitProfile(env, entityId, signer, 'gap-init');
     await forceEpochFull(env);
     for (let step = 0; step < 5; step += 1) {
-      enqueueRuntimeInput(env, {
-        runtimeTxs: [],
-        entityInputs: [{ entityId, signerId: signer, entityTxs: [{ type: 'profile-update', data: { name: `G${step}` } }] }],
-      });
-      await processRuntime(env);
+      await submitProfile(env, entityId, signer, `gap-${step}`);
     }
     const walDb = getRuntimeWalDb(env);
     const delBatch = walDb.batch();
@@ -255,9 +282,12 @@ test('buildPersistedRuntimeRecording skips earlier archived checkpoints across a
 
     const recording = await buildPersistedRuntimeRecording(env, {
       signers: [{
-        signerId: signer,
-        kind: 'runtime-root',
-        createdAt: env.state.timestamp,
+        index: 0,
+        derivationIndex: 0,
+        address: signer,
+        name: 'Signer 1',
+        entityId,
+        jurisdiction: jurisdiction.name,
       }],
     });
     const baseBundle = recording.bundles[0];
