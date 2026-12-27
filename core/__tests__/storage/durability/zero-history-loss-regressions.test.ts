@@ -215,11 +215,47 @@ test('finite epochMaxBytes resets epochReplayBytes even when browser rotateEpoch
   const headAfter2 = await readStorageHead(wal as unknown as RuntimeDbLike);
   expect(headAfter2?.latestSnapshotHeight).toBe(2);
   expect(headAfter2?.epochReplayBytes).toBe(0);
+  const currentHeadAfter2 = await readStorageHead(current as unknown as RuntimeDbLike);
+  expect(currentHeadAfter2?.epochReplayBytes).toBe(0);
 
   await save(3);
   expect(rotateCalls).toBe(1);
   const headAfter3 = await readStorageHead(wal as unknown as RuntimeDbLike);
   expect(headAfter3?.latestSnapshotHeight).toBe(2);
+
+  // Node rotation closes currentDb and returns true; saveRuntimeFrameToStorage must not write to closed currentDb.
+  const forcedNodeHead = { ...headAfter3!, epochReplayBytes: epochMaxBytes };
+  const walNodeForce = wal.batch();
+  walNodeForce.put(KEY_HEAD, encodeBuffer(forcedNodeHead));
+  await writeBatch(walNodeForce);
+  const curNodeForce = current.batch();
+  curNodeForce.put(KEY_HEAD, encodeBuffer(forcedNodeHead));
+  await writeBatch(curNodeForce);
+  let nodeRotateCalls = 0;
+  env.state.height = 4;
+  env.state.timestamp = 4_000;
+  await saveRuntimeFrameToStorage({
+    entityContexts: new Map(),
+    env,
+    tryOpenDb: async () => true,
+    getRuntimeDb: () => current as unknown as RuntimeDbLike,
+    tryOpenRuntimeWalDb: async () => true,
+    getRuntimeWalDb: () => wal as unknown as RuntimeDbLike,
+    rotateEpochDb: async () => {
+      nodeRotateCalls += 1;
+      await current.close();
+      return true;
+    },
+    getPerfMs,
+    formatPerfMs: value => value.toFixed(2),
+    currentFrameInput: {
+      runtimeTxs: [],
+      entityInputs: [],
+    },
+  });
+  expect(nodeRotateCalls).toBe(1);
+  expect((await readStorageHead(wal as unknown as RuntimeDbLike))?.epochReplayBytes).toBe(0);
+  await current.open();
 });
 
 test('recovery bundle plaintext cap is enforced before encryption', () => {
@@ -247,6 +283,14 @@ test('prepareRuntimeMachineGraphWrite uses digest-only cache to skip unchanged r
   };
   const third = await prepareRuntimeMachineGraphWrite(walLike, buildStorageRuntimeMachineSnapshot(env));
   expect(third.rows.length).toBeGreaterThan(0);
-  expect(third.rows.length).toBeLessThan(third.fullRowsBytes ? first.rows.length + 10 : Number.MAX_SAFE_INTEGER);
+  expect(third.rows.length).toBeLessThan(first.rows.length);
   expect(third.unchangedRowsBytes).toBeGreaterThan(0);
+  third.commitCache?.();
+
+  env.infrastructure = {
+    ...env.infrastructure,
+    entityEncryptionSeeds: new Map(),
+  };
+  const fourth = await prepareRuntimeMachineGraphWrite(walLike, buildStorageRuntimeMachineSnapshot(env));
+  expect(fourth.dels.length).toBeGreaterThan(0);
 });

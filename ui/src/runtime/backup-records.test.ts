@@ -305,8 +305,15 @@ test('snapshotTip omits duplicate runtimeMachine from frames[0] while preserving
   const { snapshotTip } = await load();
   const seed = HDNodeWallet.createRandom().mnemonic!.phrase;
   const device = await openDevice(seed, 'dedup-tip', true);
+  let restored: Awaited<ReturnType<typeof xln.importRuntimeRecoveryRecording>> | null = null;
   try {
+    device.env.runtimeConfig = {
+      ...device.env.runtimeConfig,
+      storage: { ...device.env.runtimeConfig?.storage, materializePeriodFrames: 1 },
+    };
     await device.pay(2_000n);
+    const rawTip = await xln.readPersistedFrameJournal(device.env, device.env.state.height);
+    expect(rawTip?.runtimeMachine).toBeDefined();
     const bundle = await snapshotTip(xln, device.env, seed);
     expect(bundle).not.toBeNull();
     expect(bundle!.frames).toHaveLength(1);
@@ -319,7 +326,21 @@ test('snapshotTip omits duplicate runtimeMachine from frames[0] while preserving
     const decrypted = await xln.decryptRuntimeRecoveryBundle(encrypted, seed);
     expect(decrypted.frames![0]!.runtimeMachine).toBeUndefined();
     expect(decrypted.frames![0]!.runtimeOutputs).toEqual(tipFrame.runtimeOutputs);
+    await device.close();
+    const recording = xln.buildRuntimeRecording([decrypted]);
+    restored = await xln.importRuntimeRecoveryRecording(recording, seed);
+    expect(restored.state.height).toBe(device.env.state.height);
+    expect(restored.state.eReplicas.size).toBe(device.env.state.eReplicas.size);
+    expect(restored.pendingNetworkOutputs).toEqual(tipFrame.runtimeOutputs ?? []);
+    const liveAccounts = [...device.env.state.eReplicas.values()][0]!.state.accounts;
+    const restoredAccounts = [...restored.state.eReplicas.values()][0]!.state.accounts;
+    expect(restoredAccounts.size).toBe(liveAccounts.size);
+    expect([...restoredAccounts.values()][0]!.currentHeight).toBe([...liveAccounts.values()][0]!.currentHeight);
   } finally {
+    if (restored) {
+      await core.closeRuntimeDb(restored);
+      await core.closeInfraDb(restored);
+    }
     await device.close();
     clearSignerKeys(seed);
   }

@@ -745,7 +745,7 @@ fn put_checkpoint_rows(
     Ok(())
 }
 
-fn put_runtime_machine_rows(
+pub(super) fn put_runtime_machine_rows(
     batch: &mut WriteBatch,
     graph: &super::types::CheckpointGraph,
     prior: &BTreeMap<Vec<u8>, (usize, Option<[u8; 32]>)>,

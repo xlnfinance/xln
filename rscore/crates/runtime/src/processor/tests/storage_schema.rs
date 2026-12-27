@@ -158,6 +158,15 @@ fn current_typescript_storage_schema_round_trip() {
         }
     };
     write_checkpoint(state, &mut rows);
+    let unchanged = super::super::entity_checkpoint_projection::prepare_entity_checkpoint(
+        state, live, &meta, &rows,
+    )
+    .expect("second unchanged Entity checkpoint");
+    assert!(
+        unchanged.changes.is_empty(),
+        "unchanged Entity checkpoint must emit zero PathNodeChange rows, got {}",
+        unchanged.changes.len()
+    );
     let projected_graph =
         crate::restore::hydrate_entity_graph(&rows).expect("rehydrate projected graph");
     assert_eq!(
@@ -219,6 +228,15 @@ fn current_typescript_storage_schema_round_trip() {
     );
     assert!(has_policies(&compact_captured.expected_owned_sections));
     write_checkpoint(state, &mut rows);
+    let unchanged = super::super::entity_checkpoint_projection::prepare_entity_checkpoint(
+        state, live, &meta, &rows,
+    )
+    .expect("second unchanged Entity checkpoint");
+    assert!(
+        unchanged.changes.is_empty(),
+        "unchanged Entity checkpoint must emit zero PathNodeChange rows, got {}",
+        unchanged.changes.len()
+    );
     let compact = crate::restore::hydrate_entity_graph(&rows).unwrap();
     assert_eq!(compact.credit, state.entity.credit);
     let compact_keys: Vec<_> = credit_rows(&rows).into_keys().collect();
@@ -233,6 +251,15 @@ fn current_typescript_storage_schema_round_trip() {
     state.entity.pending_self_continuations.clear();
     state.entity.observers.clear();
     write_checkpoint(state, &mut rows);
+    let unchanged = super::super::entity_checkpoint_projection::prepare_entity_checkpoint(
+        state, live, &meta, &rows,
+    )
+    .expect("second unchanged Entity checkpoint");
+    assert!(
+        unchanged.changes.is_empty(),
+        "unchanged Entity checkpoint must emit zero PathNodeChange rows, got {}",
+        unchanged.changes.len()
+    );
     assert!(!rows.contains_key(&pending_key) && !rows.contains_key(&observers_key));
     assert!(credit_rows(&rows).is_empty());
     let graph = crate::restore::hydrate_entity_graph(&rows).expect("rehydrate spent authority");

@@ -447,7 +447,10 @@ export USE_ANVIL=true
 - `bun run deploy:prod` and `deploy:prod:runtime` roll out code and keep the chains, runtime, mesh and custody state
 - after a healthy testnet rollout the host keeps two releases, named by `healthy` and `previous` in `~/xln-releases`: their
   folders there and the state their resets closed (`.switch-<commit>` beside the stores). Older recorded ones are removed.
-  A folder that these files never named is reported as `DEPLOY_TESTNET_FOLDER_LEFT` and stays until a person removes it
+  A SHA-named folder that these files no longer name is reported as `DEPLOY_TESTNET_FOLDER_LEFT`, keeps a retirement
+  marker (`.stale-since-<name>`), and stays for `XLN_TESTNET_STALE_RELEASE_HOURS` (default 24h) after leaving
+  `healthy`/`previous` (and while its `.switch-<name>` directory is newer than that window) before automatic removal.
+  Non-SHA folders stay until a person removes them
 - `bun run deploy:prod:reset-mesh` is the only command that rebuilds the public testnet from clean chains and stores
 - PM2 restarts a failing `xln-server` or `xln-watchtower` after 1 s, then 1.5 times later each time, at most every 15 s
 - a rollout ends only its own PM2 processes; it never ends a process by name or port, so test stands on the host keep

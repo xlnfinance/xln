@@ -1304,13 +1304,18 @@ start_xln_watchtower() {
 # Two testnet releases stay on the host, as on mainnet: the one that serves and the healthy one before it. Of each,
 # that is the folder in ~/xln-releases and the state its reset closed, `.switch-<commit>` beside the stores. The files
 # `healthy` and `previous` name them. Only a release that these files named and that is now older than both is removed
-# immediately. Any other folder stays during the stale grace window (default 24h) as refusal evidence and is reported
-# with `DEPLOY_TESTNET_FOLDER_LEFT`; once older than the window it is pruned automatically.
+# immediately. Any other SHA-named folder stays for the stale grace window (default 24h) counted from when it left
+# `healthy`/`previous` (recorded in `.stale-since-<name>`) and is reported with `DEPLOY_TESTNET_FOLDER_LEFT`; once both
+# that marker and any `.switch-<name>` directory are older than the window, it is pruned automatically.
 keep_two_testnet_releases() {
-  local releases="$HOME/xln-releases" healthy previous folder stale_hours="${XLN_TESTNET_STALE_RELEASE_HOURS:-24}"
+  local releases="$HOME/xln-releases" healthy="" previous="" folder name active stale_marker switch_dir stale_hours="${XLN_TESTNET_STALE_RELEASE_HOURS:-24}" markers_ok=1
   mkdir -p "$releases"
-  healthy="$(cat "$releases/healthy" 2>/dev/null)" || true
-  previous="$(cat "$releases/previous" 2>/dev/null)" || true
+  if [ -e "$releases/healthy" ] && ! healthy="$(cat "$releases/healthy" 2>/dev/null)"; then
+    markers_ok=0
+  fi
+  if [ -e "$releases/previous" ] && ! previous="$(cat "$releases/previous" 2>/dev/null)"; then
+    markers_ok=0
+  fi
   if [ "$ALLOW_ANCESTOR_ROLLBACK" = "1" ]; then
     if [ "$previous" = "$EXPECTED_DEPLOY_SHA" ]; then rm -f "$releases/previous"; fi
   elif [ -n "$healthy" ] && [ "$healthy" != "$EXPECTED_DEPLOY_SHA" ]; then
@@ -1318,21 +1323,43 @@ keep_two_testnet_releases() {
       echo "DEPLOY_TESTNET_RELEASE_MARKER_INVALID:$previous" >&2
     elif [ -n "$previous" ] && [ "$previous" != "$healthy" ] && [ "$previous" != "$EXPECTED_DEPLOY_SHA" ]; then
       # The rollout is healthy by now: a folder that cannot be removed must not turn it into a failed one.
-      rm -rf "${releases:?}/$previous" "$(dirname "$XLN_RDB_ROOT")/.switch-$previous" || true
+      rm -rf "${releases:?}/$previous" "$(dirname "$XLN_RDB_ROOT")/.switch-$previous" "$releases/.stale-since-$previous" || true
     fi
     printf '%s\n' "$healthy" > "$releases/previous"
   fi
   printf '%s\n' "$EXPECTED_DEPLOY_SHA" > "$releases/healthy"
-  if ! [[ "$stale_hours" =~ ^[0-9]+$ ]] || [ "$stale_hours" -lt 1 ]; then
+  if [ "$markers_ok" != "1" ]; then
+    return 0
+  fi
+  healthy="$(cat "$releases/healthy" 2>/dev/null)" || return 0
+  previous="$(cat "$releases/previous" 2>/dev/null || true)"
+  for active in "$healthy" "$previous" "$EXPECTED_DEPLOY_SHA"; do
+    if [ -n "$active" ] && [[ "$active" =~ ^[0-9a-f]{40}(\.[A-Za-z0-9._-]+)?$ ]]; then
+      rm -f -- "$releases/.stale-since-$active" || true
+    fi
+  done
+  if ! [[ "$stale_hours" =~ ^[1-9][0-9]*$ ]]; then
     stale_hours=24
   fi
   for folder in "$releases"/*/; do
     folder="${folder%/}"
-    local name="${folder##*/}"
-    if [ -d "$folder" ] && ! grep -qsxF "$name" "$releases/healthy" "$releases/previous"; then
-      if [[ "$name" =~ ^[0-9a-f]{40}(\.[A-Za-z0-9._-]+)?$ ]] && [ -n "$(find "$folder" -maxdepth 0 -mmin "+$((stale_hours * 60))" 2>/dev/null)" ]; then
-        rm -rf -- "$folder" "$(dirname "$XLN_RDB_ROOT")/.switch-$name" || true
-        echo "DEPLOY_TESTNET_STALE_FOLDER_PRUNED:$folder" >&2
+    name="${folder##*/}"
+    if [ -d "$folder" ] && ! grep -qsxF -- "$name" "$releases/healthy" "$releases/previous"; then
+      if [[ "$name" =~ ^[0-9a-f]{40}(\.[A-Za-z0-9._-]+)?$ ]]; then
+        stale_marker="$releases/.stale-since-$name"
+        switch_dir="$(dirname "$XLN_RDB_ROOT")/.switch-$name"
+        if [ ! -f "$stale_marker" ]; then
+          touch -- "$stale_marker" || true
+          echo "DEPLOY_TESTNET_FOLDER_LEFT:$folder" >&2
+        elif [ -n "$(find "$stale_marker" -maxdepth 0 -mmin "+$((stale_hours * 60))" 2>/dev/null)" ] && { [ ! -e "$switch_dir" ] || [ -n "$(find "$switch_dir" -maxdepth 0 -mmin "+$((stale_hours * 60))" 2>/dev/null)" ]; }; then
+          if rm -rf -- "$folder" "$switch_dir" "$stale_marker"; then
+            echo "DEPLOY_TESTNET_STALE_FOLDER_PRUNED:$folder" >&2
+          else
+            echo "DEPLOY_TESTNET_FOLDER_LEFT:$folder" >&2
+          fi
+        else
+          echo "DEPLOY_TESTNET_FOLDER_LEFT:$folder" >&2
+        fi
       else
         echo "DEPLOY_TESTNET_FOLDER_LEFT:$folder" >&2
       fi

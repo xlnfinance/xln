@@ -570,9 +570,17 @@ test('a healthy testnet rollout keeps the files and the closed state of two rele
   expect(['0', 'a', 'b', 'c'].map(kept)).toEqual([[true, true], [false, false], [true, true], [true, true]]);
   expect([marker('healthy'), marker('previous')]).toEqual([`${sha('c')}\n`, `${sha('b')}\n`]);
 
-  // Back to b: c was refused, so it stays as evidence and is no way back.
-  rollout('b', '1');
+  // Back to b: c was refused, so it stays as evidence even if its folder mtime is old (grace starts on retirement).
+  const backdateC = bash('touch -t 202001010000 "$RELEASE" "$SWITCH"', {
+    PATH: process.env['PATH']!,
+    RELEASE: join(releases, sha('c')),
+    SWITCH: join(state, `.switch-${sha('c')}`),
+  });
+  expect(backdateC.code, backdateC.stderr).toBe(0);
+  expect(rollout('b', '1')).toContain(`DEPLOY_TESTNET_FOLDER_LEFT:${join(releases, sha('c'))}`);
   expect([marker('healthy'), marker('previous')]).toEqual([`${sha('b')}\n`, null]);
+  expect(existsSync(join(releases, `.stale-since-${sha('c')}`))).toBe(true);
+  expect(kept('c')).toEqual([true, true]);
   rollout('d');
   expect(['b', 'c', 'd'].map(kept)).toEqual([[true, true], [true, true], [true, true]]);
 
@@ -587,24 +595,39 @@ test('a healthy testnet rollout keeps the files and the closed state of two rele
   expect(steps[0]).toBeGreaterThan(0);
   expect(steps[1]).toBeGreaterThan(steps[0]!);
 
-  // An untracked SHA-named folder older than the stale grace window is pruned automatically,
-  // while a non-SHA folder stays untouched even if old.
+  // An untracked SHA-named folder is pruned only once BOTH its retirement marker (.stale-since-) AND
+  // its .switch- directory are older than the grace window; leading-zero hours (08) never trigger bash octal errors.
   const stale = join(releases, sha('9'));
   const staleSwitch = join(state, `.switch-${sha('9')}`);
+  const staleMarker = join(releases, `.stale-since-${sha('9')}`);
+  const freshSwitchRelease = join(releases, sha('8'));
+  const freshSwitchDir = join(state, `.switch-${sha('8')}`);
+  const freshSwitchMarker = join(releases, `.stale-since-${sha('8')}`);
   const manual = join(releases, 'manual-notes');
   place('9');
+  place('8');
+  writeFileSync(staleMarker, '');
+  writeFileSync(freshSwitchMarker, '');
   mkdirSync(manual, { recursive: true });
   writeFileSync(join(manual, 'note'), 'keep');
-  const staleResult = bash('set -euo pipefail; touch -t 202001010000 "$STALE" "$MANUAL"; source "$FUNCTIONS"; keep_two_testnet_releases', {
-    FUNCTIONS: functions, PATH: process.env['PATH']!, HOME: home, XLN_RDB_ROOT: join(state, 'rdb'),
-    EXPECTED_DEPLOY_SHA: sha('e'), ALLOW_ANCESTOR_ROLLBACK: '0', XLN_TESTNET_STALE_RELEASE_HOURS: '24',
-    STALE: stale, MANUAL: manual,
-  });
+  const staleResult = bash(
+    'set -euo pipefail; touch -t 202001010000 "$STALE" "$STALE_SWITCH" "$STALE_MARKER" "$FRESH_REL" "$FRESH_MARKER" "$MANUAL"; source "$FUNCTIONS"; keep_two_testnet_releases',
+    {
+      FUNCTIONS: functions, PATH: process.env['PATH']!, HOME: home, XLN_RDB_ROOT: join(state, 'rdb'),
+      EXPECTED_DEPLOY_SHA: sha('e'), ALLOW_ANCESTOR_ROLLBACK: '0', XLN_TESTNET_STALE_RELEASE_HOURS: '08',
+      STALE: stale, STALE_SWITCH: staleSwitch, STALE_MARKER: staleMarker,
+      FRESH_REL: freshSwitchRelease, FRESH_MARKER: freshSwitchMarker, MANUAL: manual,
+    },
+  );
   expect(staleResult.code, staleResult.stderr).toBe(0);
   expect(staleResult.stderr).toContain(`DEPLOY_TESTNET_STALE_FOLDER_PRUNED:${stale}`);
+  expect(staleResult.stderr).toContain(`DEPLOY_TESTNET_FOLDER_LEFT:${freshSwitchRelease}`);
   expect(staleResult.stderr).toContain(`DEPLOY_TESTNET_FOLDER_LEFT:${manual}`);
   expect(existsSync(stale)).toBe(false);
   expect(existsSync(staleSwitch)).toBe(false);
+  expect(existsSync(staleMarker)).toBe(false);
+  expect(existsSync(freshSwitchRelease)).toBe(true);
+  expect(existsSync(freshSwitchDir)).toBe(true);
   expect(existsSync(manual)).toBe(true);
 }, 30_000);
 

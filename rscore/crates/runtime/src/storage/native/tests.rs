@@ -2149,6 +2149,47 @@ fn incremental_checkpoint_skips_unchanged_runtime_machine_rows() {
         keys_after_1.values().all(|(_, digest)| digest.is_some()),
         "digests must be populated after first checkpoint"
     );
+
+    // Direct batch verification: identical leaves emit zero puts/dels.
+    let cp_same = CheckpointGraph {
+        full: false,
+        node_changes: vec![],
+        runtime_machine_leaves: leaves.clone(),
+    };
+    let mut batch_same = WriteBatch::default();
+    let next_same =
+        super::store::put_runtime_machine_rows(&mut batch_same, &cp_same, &keys_after_1)
+            .expect("put unchanged");
+    assert_eq!(batch_same.count(), 0, "unchanged leaves must skip all writes");
+    assert_eq!(next_same, keys_after_1);
+
+    // Direct batch verification: same-length value with a single flipped byte emits a write.
+    let mut mutated_leaves = leaves.clone();
+    mutated_leaves[0].value_bytes[mutated_leaves[0].value_bytes.len() - 1] ^= 0x01;
+    assert_eq!(mutated_leaves[0].value_bytes.len(), leaves[0].value_bytes.len());
+    let cp_mut = CheckpointGraph {
+        full: false,
+        node_changes: vec![],
+        runtime_machine_leaves: mutated_leaves.clone(),
+    };
+    let mut batch_mut = WriteBatch::default();
+    let next_mut = super::store::put_runtime_machine_rows(&mut batch_mut, &cp_mut, &keys_after_1)
+        .expect("put same-length mutation");
+    assert!(batch_mut.count() > 0, "same-length mutation must write");
+    assert_ne!(next_mut, keys_after_1);
+
+    // Direct batch verification: removing a leaf emits a delete.
+    let cp_del = CheckpointGraph {
+        full: false,
+        node_changes: vec![],
+        runtime_machine_leaves: vec![],
+    };
+    let mut batch_del = WriteBatch::default();
+    let next_del = super::store::put_runtime_machine_rows(&mut batch_del, &cp_del, &keys_after_1)
+        .expect("put deletion");
+    assert!(batch_del.count() > 0, "removed leaf must emit delete");
+    assert!(next_del.is_empty());
+
     store
         .append_frame(cp_frame(2, false, vec![]))
         .expect("commit h2");
