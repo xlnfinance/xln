@@ -19,6 +19,7 @@ import {
   type SameOrderbookPass,
 } from './pass';
 import { getAccountPerspective } from '../../../../../../account/state/perspective';
+import { lendingMaximumAmount } from '../../../../../../protocol/dispute/lending-covenant';
 
 type LegCheck = {
   key: string;
@@ -67,6 +68,16 @@ const initSubcontractObligations = (
       // Both lending_disburse and lending_fund create an offsetting creditor TermLoan
       // principal claim in projectedRisk; ensureBaseQueued still reserves principal cash.
       continue;
+    }
+    if (tx.type === 'lending_close_payout' || tx.type === 'lending_repay') {
+      const claimId = tx.type === 'lending_close_payout' ? tx.data.positionId : tx.data.loanId;
+      const claim = account.state.subcontracts?.get(claimId);
+      if (claim && 'kind' in claim && claim.tokenId === tokenId && claim.creditorIsLeft !== payerIsLeft) {
+        // projectedRisk already reserves lendingMaximumAmount(claim) for this debtor claim.
+        const maxClaim = lendingMaximumAmount(claim);
+        if (tx.data.amount > maxClaim) nonOfferQueued += tx.data.amount - maxClaim;
+        continue;
+      }
     }
     const debit = outboundDebit(tx);
     if (debit && debit !== 'all' && debit.tokenId === tokenId && (debit.payerIsLeft ?? iAmLeft) === payerIsLeft) {

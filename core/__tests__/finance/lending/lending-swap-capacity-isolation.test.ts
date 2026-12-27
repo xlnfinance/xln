@@ -916,4 +916,126 @@ describe('Lending + Swapbooks capacity isolation', () => {
     const tight = await buildFundCase(2_501n);
     expect(sameMatchCapacity(tight.pass)({ orderId: 'bid-maker-fund' } as never, 'offer-same-tok-fund', 26n, 1_000_000n)).toBe('cancel-taker');
   });
+
+  test('C2.1: queued lending_close_payout on an active savings claim does not double-subtract from projected room', async () => {
+    const buildCloseCase = async (hubCollateral: bigint) => {
+      const account = makeAccount(HUB, USER);
+      putTestAccountDelta(account, {
+        tokenId: 1, collateral: hubCollateral, ondelta: 1_000n, offdelta: 0n,
+        leftCreditLimit: 0n, rightCreditLimit: 0n, leftAllowance: 0n, rightAllowance: 0n, leftHold: 0n, rightHold: 0n,
+      });
+      putTestAccountDelta(account, {
+        tokenId: 2, collateral: 2_000_000n, ondelta: 2_000_000n, offdelta: 0n,
+        leftCreditLimit: 0n, rightCreditLimit: 0n, leftAllowance: 0n, rightAllowance: 0n, leftHold: 0n, rightHold: 0n,
+      });
+      const fund = await applyAccountTxToMutableReplica(
+        account,
+        {
+          type: 'lending_fund',
+          data: {
+            positionId: 'lend-6666666666666666',
+            hubEntityId: HUB,
+            lenderEntityId: USER,
+            tokenId: 1,
+            amount: 1_000n,
+            termId: 'demand',
+            interestBps: 0,
+          },
+        },
+        true,
+        900,
+      );
+      expect(fund.ok).toBe(true);
+      const closeReq = await applyAccountTxToMutableReplica(
+        account,
+        {
+          type: 'lending_close_request',
+          data: {
+            positionId: 'lend-6666666666666666',
+            hubEntityId: HUB,
+            lenderEntityId: USER,
+            tokenId: 1,
+          },
+        },
+        true,
+        950,
+      );
+      expect(closeReq.ok).toBe(true);
+      const placed = await applyAccountTxToMutableReplica(
+        account,
+        {
+          type: 'swap_offer',
+          data: {
+            offerId: 'offer-close-payout', makerIsLeft: true,
+            giveTokenId: 2, giveTokenDecimals: 6, giveAmount: 2_000_000n,
+            wantTokenId: 1, wantTokenDecimals: 6, wantAmount: 2_000n,
+            maxFee: 0n, minNetReceive: 2_000n, priceTicks: 10n, timeInForce: 0, nonce: 1n,
+          },
+        },
+        true,
+        1_000,
+      );
+      expect(placed.ok).toBe(true);
+      const stagedPayout: AccountTx = {
+        type: 'lending_close_payout',
+        data: {
+          positionId: 'lend-6666666666666666',
+          hubEntityId: HUB,
+          lenderEntityId: USER,
+          tokenId: 1,
+          amount: 1_000n,
+        },
+      };
+      const other = makeAccount(entity('33'), HUB);
+      putTestAccountDelta(other, {
+        tokenId: 1, collateral: 10_000n, ondelta: 10_000n, offdelta: 0n,
+        leftCreditLimit: 0n, rightCreditLimit: 0n, leftAllowance: 0n, rightAllowance: 0n, leftHold: 0n, rightHold: 0n,
+      });
+      putTestAccountDelta(other, {
+        tokenId: 2, collateral: 5_000_000n, ondelta: 0n, offdelta: 0n,
+        leftCreditLimit: 0n, rightCreditLimit: 0n, leftAllowance: 0n, rightAllowance: 0n, leftHold: 0n, rightHold: 0n,
+      });
+      const pass = {
+        hubState: { accounts: new Map<string, AccountReplica>([[USER, account], [entity('33'), other]]) },
+        accountTxs: [], nextDebitTx: 0, queuedDebits: new Map(), subcontractObligations: new Map(),
+        stagedAccountTxs: (accountId: string) => (accountId === USER ? [stagedPayout] : []),
+        orderbookOfferMeta: new Map([
+          ['bid-maker-close', {
+            offerId: 'bid-maker-close', accountId: entity('33'), makerIsLeft: true,
+            giveTokenId: 1, giveTokenDecimals: 6, giveAmount: 1_100n,
+            wantTokenId: 2, wantTokenDecimals: 6, wantAmount: 1_000_000n, priceTicks: 11n, timeInForce: 0,
+          }],
+          ['offer-close-payout', {
+            offerId: 'offer-close-payout', accountId: USER, makerIsLeft: true,
+            giveTokenId: 2, giveTokenDecimals: 6, giveAmount: 2_000_000n,
+            wantTokenId: 1, wantTokenDecimals: 6, wantAmount: 2_000n, priceTicks: 10n, timeInForce: 0,
+          }],
+        ]),
+      } as unknown as SameOrderbookPass;
+      return { account, stagedPayout, pass };
+    };
+
+    // Total 4100 (1000 USER + 3100 HUB): baseOut=3100-1000=2100 >= 1100; projected room=3100-1000=2100 >= 1100+1000 -> fill.
+    const fits = await buildCloseCase(4_100n);
+    expect(sameMatchCapacity(fits.pass)({ orderId: 'bid-maker-close' } as never, 'offer-close-payout', 11n, 1_000_000n)).toBe('fill');
+    const paidOut = await applyAccountTxToMutableReplica(fits.account, fits.stagedPayout, false, 1_200);
+    expect(paidOut.ok).toBe(true);
+    const resolved = await applyAccountTxToMutableReplica(
+      fits.account,
+      {
+        type: 'swap_resolve',
+        data: {
+          offerId: 'offer-close-payout', giveTokenId: 2, wantTokenId: 1,
+          expectedRestingGiveAmount: 2_000_000n, giveAmount: 1_000_000n, wantAmount: 1_100n, feeAmount: 0n, cancelRemainder: false,
+        },
+      },
+      false,
+      1_300,
+    );
+    expect(resolved.ok).toBe(true);
+
+    // Total 4099 (1000 USER + 3099 HUB): projected room=2099 < 2100 -> cancel-taker.
+    const tight = await buildCloseCase(4_099n);
+    expect(sameMatchCapacity(tight.pass)({ orderId: 'bid-maker-close' } as never, 'offer-close-payout', 11n, 1_000_000n)).toBe('cancel-taker');
+  });
 });

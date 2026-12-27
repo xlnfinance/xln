@@ -505,11 +505,17 @@ function resolveReconcileCatalog(db: Database, mode: 'simulation' | 'custody', r
   return createCustodyCatalog(resolveCustodyTokens(pinnedJurisdiction, loadJurisdictionRegistry(registryPathOverride)));
 }
 
-export function reconcile(db: Database, registryPathOverride?: string) {
+export type ReconcileOptions = Readonly<{
+  quickCheck?: boolean;
+}>;
+
+export function reconcile(db: Database, registryPathOverride?: string, options?: ReconcileOptions) {
   return db
     .transaction(() => {
-      const result = db.query<{ quick_check: string }, []>('PRAGMA quick_check').all();
-      check(result.length === 1 && result[0]?.quick_check === 'ok', 'SQLITE_INTEGRITY_FAILED');
+      if (options?.quickCheck ?? true) {
+        const result = db.query<{ quick_check: string }, []>('PRAGMA quick_check').all();
+        check(result.length === 1 && result[0]?.quick_check === 'ok', 'SQLITE_INTEGRITY_FAILED');
+      }
       const mode = db
         .query<{ value: string }, []>("SELECT value FROM service_state WHERE key='bridge_mode'")
         .get()?.value;

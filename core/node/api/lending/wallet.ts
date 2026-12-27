@@ -210,6 +210,9 @@ function newIntentId(prefix: 'lend' | 'borrow'): string {
 }
 
 export function buildLendingOfferTx(input: { hubEntityId: string; tokenId: number; amount: bigint; termId: LendingTermId; interestBps: number }): EntityTx {
+	if (input.amount <= 0n) throw new Error('LENDING_OFFER_AMOUNT_MUST_BE_POSITIVE');
+	const termId = normalizeLendingTerm(input.termId);
+	const interestBps = normalizeInterestBps(input.interestBps);
 	return {
 		type: 'lendingOffer',
 		data: {
@@ -217,8 +220,8 @@ export function buildLendingOfferTx(input: { hubEntityId: string; tokenId: numbe
 			hubEntityId: input.hubEntityId,
 			tokenId: input.tokenId,
 			amount: input.amount,
-			termId: input.termId,
-			interestBps: Math.max(0, Math.floor(Number(input.interestBps) || 0)),
+			termId,
+			interestBps,
 		},
 	};
 }
@@ -227,6 +230,13 @@ export function buildLendingOfferTx(input: { hubEntityId: string; tokenId: numbe
 export const BORROW_REQUEST_MS = 5 * 60_000;
 
 export function buildLendingBorrowTx(input: { hubEntityId: string; tokenId: number; amount: bigint; termId: LendingTermId; maxInterestBps: number; maxLateMs: number }): EntityTx {
+	if (input.amount <= 0n) throw new Error('LENDING_BORROW_AMOUNT_MUST_BE_POSITIVE');
+	const termId = normalizeLendingTerm(input.termId);
+	if (termId === 'demand') throw new Error('LENDING_LOAN_TERM_REQUIRED');
+	if (!Number.isSafeInteger(input.maxLateMs) || input.maxLateMs <= 0) {
+		throw new Error('LENDING_MAX_LATE_WINDOW_INVALID');
+	}
+	const maxInterestBps = normalizeInterestBps(input.maxInterestBps);
 	return {
 		type: 'lendingBorrow',
 		data: {
@@ -236,8 +246,8 @@ export function buildLendingBorrowTx(input: { hubEntityId: string; tokenId: numb
 			hubEntityId: input.hubEntityId,
 			tokenId: input.tokenId,
 			amount: input.amount,
-			termId: input.termId,
-			maxInterestBps: Math.max(0, Math.floor(Number(input.maxInterestBps) || 0)),
+			termId,
+			maxInterestBps,
 		},
 	};
 }

@@ -84,4 +84,41 @@ describe('custody reconcile scheduler', () => {
       store.close();
     }
   });
+
+  test('C2.1: schedules quickCheck periodically, isolates throwing onAlert, and rejects deleted exchange_markets on reopen', () => {
+    const store = new CustodyStore(':memory:');
+    try {
+      const seenQuickChecks: Array<boolean | undefined> = [];
+      let alertCalls = 0;
+      const scheduler = createReconcileScheduler({
+        db: store.db,
+        quickCheckEvery: 3,
+        runReconcile: (_db, _reg, options) => {
+          seenQuickChecks.push(options?.quickCheck);
+          return { ok: false };
+        },
+        onAlert: () => {
+          alertCalls += 1;
+          throw new Error('alert sink failed');
+        },
+        now: () => 100,
+      });
+      scheduler.runOnce();
+      scheduler.runOnce();
+      scheduler.runOnce();
+      scheduler.runOnce();
+      expect(seenQuickChecks).toEqual([true, false, false, true]);
+      expect(alertCalls).toBe(1);
+      expect(scheduler.status()).toEqual({ ok: false, checkedAt: 100, error: 'UNRESOLVED_WITHDRAWALS' });
+
+      // Deleting a market row on an existing DB must fail loudly when Bridge reopens it.
+      new Bridge(store, { mode: 'simulation', dbPath: ':memory:', enabled: [] }, 'http://localhost:8080/ui/');
+      store.db.run("DELETE FROM exchange_markets WHERE market = 'BTC-USDC'");
+      expect(() =>
+        new Bridge(store, { mode: 'simulation', dbPath: ':memory:', enabled: [] }, 'http://localhost:8080/ui/'),
+      ).toThrow('Stored market grid mismatch: BTC-USDC');
+    } finally {
+      store.close();
+    }
+  });
 });

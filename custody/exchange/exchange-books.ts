@@ -49,6 +49,9 @@ function initExchangeSchema(db: Database) {
     CREATE INDEX IF NOT EXISTS exchange_ledger_order ON exchange_ledger(order_id);
   `);
   db.transaction(() => {
+    // Only seed exchange_markets on a brand-new DB so a deleted row on an existing DB
+    // fails loudly on restart instead of being silently recreated by INSERT OR IGNORE.
+    const existingMarkets = db.query<{ count: number }, []>('SELECT COUNT(*) AS count FROM exchange_markets').get()!.count;
     // A persisted lot or token must never be reinterpreted under a new grid.
     for (const { id, base, quote, tick, lot } of MARKETS) {
       if (tick <= 0n || lot <= 0n || (lot * tick) % 10n ** BigInt(base.decimals) !== 0n) {
@@ -64,7 +67,9 @@ function initExchangeSchema(db: Database) {
         tick,
         lot,
       ].join('|');
-      db.query('INSERT OR IGNORE INTO exchange_markets(market,grid) VALUES(?,?)').run(id, grid);
+      if (existingMarkets === 0) {
+        db.query('INSERT OR IGNORE INTO exchange_markets(market,grid) VALUES(?,?)').run(id, grid);
+      }
       if (!db.query('SELECT 1 FROM exchange_markets WHERE market=? AND grid=?').get(id, grid)) {
         throw new Error('Stored market grid mismatch: ' + id);
       }
