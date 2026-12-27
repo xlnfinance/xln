@@ -793,6 +793,7 @@ export const writeStorageRestoreCleanupMarker = async (
   marker: StorageRestoreCleanupMarker,
 ): Promise<void> => {
   if (!nodeProcess) return;
+  storageEpochRecoveryCompleted.delete(resolveStorageRotationMarkerPath(env));
   await writeDurableFile(resolveStorageRestoreCleanupMarkerPath(env), `${safeStringify(marker)}\n`);
 };
 

@@ -23,7 +23,6 @@ import {
   enqueueRuntimeInput,
   getRuntimeStorageDb,
   getRuntimeWalDb,
-  loadEnvFromDB,
   processRuntime,
   readPersistedStorageFrameRecord,
   saveEnvToDB,
@@ -71,6 +70,32 @@ const forceEpochFull = async (env: RuntimeReplica): Promise<void> => {
   await writeBatch(cb, { sync: true });
 };
 
+const attachTestJurisdiction = (env: RuntimeReplica, name: string): void => {
+  const jurisdiction = {
+    name,
+    address: `browservm://${name}`,
+    chainId: 31_337,
+    depositoryAddress: '0x000000000000000000000000000000000000dEaD',
+    entityRegistryAddress: '0x000000000000000000000000000000000000bEEF',
+  };
+  env.activeJurisdiction = jurisdiction.name;
+  env.state.jReplicas.set(jurisdiction.name, {
+    ...jurisdiction,
+    blockNumber: 0n,
+    stateRoot: new Uint8Array(32),
+    mempool: [],
+    blockDelayMs: 0,
+    lastBlockTimestamp: 0,
+    position: { x: 0, y: 0, z: 0 },
+    contracts: {
+      depository: jurisdiction.depositoryAddress,
+      entityRegistry: jurisdiction.entityRegistryAddress,
+      account: '0x000000000000000000000000000000000000ac01',
+      clauseEvaluator: '0x000000000000000000000000000000000000de17',
+    },
+  } as never);
+};
+
 const setupOneEpoch = async (seed: string) => {
   const signer = deriveSignerAddressSync(seed, '1').toLowerCase();
   const entityId = generateLazyEntityId([signer], 1n).toLowerCase();
@@ -84,8 +109,8 @@ const setupOneEpoch = async (seed: string) => {
     ...(env.runtimeConfig || {}),
     storage: { snapshotPeriodFrames: 1_000, materializePeriodFrames: 1, retainSnapshots: 2, epochMaxBytes: 1_048_576 },
   };
-  await loadEnvFromDB(env, { allowEmpty: true });
-  registerSignerKey(signer, deriveSignerKeySync(seed, '1'), { persist: false });
+  registerSignerKey(env, signer, deriveSignerKeySync(seed, '1'));
+  attachTestJurisdiction(env, 'r4-epoch-j');
   enqueueRuntimeInput(env, {
     runtimeTxs: [createTestEntityImportRuntimeTx([signer], 1n)],
     entityInputs: [],
@@ -167,8 +192,8 @@ test('suppressEpochRotation skips byte-threshold snapshots and preserves importe
     storage: { snapshotPeriodFrames: 1_000, materializePeriodFrames: 1, retainSnapshots: 1, epochMaxBytes: 1_048_576 },
   };
   try {
-    await loadEnvFromDB(env, { allowEmpty: true });
-    registerSignerKey(signer, deriveSignerKeySync(seed, '1'), { persist: false });
+    registerSignerKey(env, signer, deriveSignerKeySync(seed, '1'));
+    attachTestJurisdiction(env, 'r4-suppress-j');
     enqueueRuntimeInput(env, {
       runtimeTxs: [createTestEntityImportRuntimeTx([signer], 1n)],
       entityInputs: [],
@@ -208,8 +233,8 @@ test('buildPersistedRuntimeRecording skips earlier archived checkpoints across a
     storage: { snapshotPeriodFrames: 1, materializePeriodFrames: 1, retainSnapshots: 2, epochMaxBytes: 1_048_576 },
   };
   try {
-    await loadEnvFromDB(env, { allowEmpty: true });
-    registerSignerKey(signer, deriveSignerKeySync(seed, '1'), { persist: false });
+    registerSignerKey(env, signer, deriveSignerKeySync(seed, '1'));
+    attachTestJurisdiction(env, 'r4-gap-j');
     enqueueRuntimeInput(env, {
       runtimeTxs: [createTestEntityImportRuntimeTx([signer], 1n)],
       entityInputs: [],

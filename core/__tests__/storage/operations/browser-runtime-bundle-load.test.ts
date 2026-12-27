@@ -34,13 +34,30 @@ test('browser runtime bundle builds and initializes without Node-only constructo
     });
     expect(build.success).toBe(true);
     expect(build.outputs.length).toBeGreaterThan(0);
-    await Bun.write(outfile, await build.outputs[0]!.text());
+    const firstOutput = build.outputs[0];
+    if (!firstOutput) throw new Error('BROWSER_BUNDLE_OUTPUT_MISSING');
+    const code = await firstOutput.text();
+    expect(code).not.toMatch(/(?:from\s*|import\s*\()\s*["']node:async_hooks["']/u);
+    await Bun.write(outfile, code);
 
-    // Execute the exact bundled browser artifact (catches static node:* imports
-    // that Bun replaces with empty stubs under target=browser).
-    const loaded = (await import(pathToFileURL(outfile).href)) as Record<string, unknown>;
-    expect(loaded).toBeDefined();
-    expect(typeof loaded).toBe('object');
+    // Execute the exact bundled browser artifact with `process` removed so
+    // native Node-only loaders stay inactive, catching static node:* imports
+    // that Bun replaces with empty stubs under target=browser.
+    const child = Bun.spawn({
+      cmd: [
+        process.execPath,
+        '-e',
+        `delete globalThis.process; await import(${JSON.stringify(pathToFileURL(outfile).href)});`,
+      ],
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    const [exitCode, stdout, stderr] = await Promise.all([
+      child.exited,
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+    ]);
+    expect(exitCode, `${stdout}\n${stderr}`).toBe(0);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
