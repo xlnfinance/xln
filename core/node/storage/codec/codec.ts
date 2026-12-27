@@ -27,11 +27,6 @@ export const encodeBuffer = (
 /** Row bytes that are only ever decoded back into objects may skip the canonical walk. */
 export const encodeBufferAsIs = (value: unknown): Buffer => ownedBuffer(packPreorderedBinaryPayload(value));
 
-export const encodeBufferPrepared = (
-  value: unknown,
-  options: { omitSymbolKeys?: boolean } = {},
-): Buffer => ownedBuffer(encodeBinaryPayload(value, options), 'storage.encodePrepared');
-
 const requireStorageMsgpack = (buffer: Buffer): void => {
   if (buffer[0] !== XLN_BINARY_MSGPACK_MAGIC) {
     throw new Error(`STORAGE_CODEC_MSGPACK_REQUIRED:magic=${buffer[0] ?? 'none'}`);

@@ -97,9 +97,6 @@ export { seedFreshStorageEpoch, seedFreshWalEpoch } from './database/lifecycle';
 export {
   cutOffRuntimeHistory,
   listArchivedWalEpochs,
-  type ArchivedWalEpoch,
-  type CutOffRuntimeHistoryOptions,
-  type CutOffRuntimeHistoryResult,
 } from './database/epoch-archive';
 export { computeStorageFrameHash, computeStoragePostStateHash } from './hashes';
 export { verifyStorageSnapshotAtHeight } from './read/verify';
@@ -127,7 +124,6 @@ export type {
   StorageHead,
   StoragePersistenceBoundary,
   StoragePersistenceProgressHook,
-  StorageRuntimeConfig,
 } from './types';
 
 const storageLog = createStructuredLogger('runtime.storage');
