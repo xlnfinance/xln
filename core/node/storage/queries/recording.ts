@@ -127,19 +127,20 @@ export const createPersistenceRecordingQueries = (
     const checkpointHeights = (await entityQueries.listPersistedCheckpointHeights(env))
       .filter(height => height >= minimumBaseHeight && height <= latestHeight)
       .sort((left, right) => left - right);
+    let highestMissing = 0;
+    const earliestCandidate = checkpointHeights[0];
+    if (earliestCandidate !== undefined && earliestCandidate < latestHeight) {
+      for (let h = latestHeight; h > earliestCandidate; h -= 1) {
+        if (!(await deps.readPersistedStorageFrameRecord(env, h))) {
+          highestMissing = h;
+          break;
+        }
+      }
+    }
     let baseHeight = latestHeight;
     let checkpoint: Record<string, unknown> | null = null;
     for (const candidateHeight of checkpointHeights) {
-      if (
-        candidateHeight < latestHeight &&
-        !(await historyQueries.readPersistedFrameJournals(env, {
-          fromHeight: candidateHeight + 1,
-          toHeight: candidateHeight + 1,
-          limit: 1,
-        })).length
-      ) {
-        continue;
-      }
+      if (candidateHeight < highestMissing) continue;
       const candidate = await readPersistedCheckpointSnapshot(env, candidateHeight);
       if (!candidate) continue;
       baseHeight = candidateHeight;

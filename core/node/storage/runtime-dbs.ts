@@ -1,4 +1,3 @@
-import { AsyncLocalStorage } from 'node:async_hooks';
 import { Level } from 'level';
 import { createStructuredLogger } from '../../support/logger';
 import { nodeProcess } from '../../support/process/runtime-process';
@@ -33,6 +32,8 @@ import {
   writeDurableFile,
 } from './fs-durability';
 import { takeReaderTurn, takeWriterTurn, type LocalTurn, type LocalTurnLimits } from './database/local-turn';
+import { withReadProgress } from './database/level';
+import { readStorageFrameRecord } from './read/read';
 import { resolveDbNamespace, resolveDbPath } from './runtime-db-path';
 
 type RuntimeLifecycleState = NonNullable<RuntimeReplica['infrastructure']>;
@@ -40,7 +41,21 @@ type RuntimeDbHandleRole = 'storage-current' | 'runtime-wal' | 'infra';
 
 const storageLog = createStructuredLogger('runtime.storage');
 const closingRuntimeDbHandles = new Set<string>();
-const heldWriterLocks = new AsyncLocalStorage<Set<string>>();
+type HeldWriterLockScope = {
+  run<T>(locks: Set<string>, fn: () => T): T;
+  getStore(): Set<string> | undefined;
+};
+
+// Server only, loaded without a static import: the browser bundle replaces
+// node:async_hooks with an empty stub, so `new AsyncLocalStorage()` would throw.
+const heldWriterLocks: HeldWriterLockScope | undefined = (() => {
+  const getBuiltinModule = (nodeProcess as { getBuiltinModule?: (id: string) => unknown } | undefined)
+    ?.getBuiltinModule;
+  const hooks = getBuiltinModule?.('node:async_hooks') as
+    | { AsyncLocalStorage?: new () => HeldWriterLockScope }
+    | undefined;
+  return hooks?.AsyncLocalStorage ? new hooks.AsyncLocalStorage() : undefined;
+})();
 
 const runtimeDbHandleKey = (env: RuntimeReplica, role: RuntimeDbHandleRole): string => {
   if (role === 'storage-current') return resolveStorageDbPath(env, 'current');
@@ -575,9 +590,9 @@ const withDurableStorageLock = async <T>(
       return await turn.run(
         isWriter
           ? () => {
-              const nextHeld = new Set(heldWriterLocks.getStore());
+              const nextHeld = new Set(heldWriterLocks?.getStore());
               nextHeld.add(lockPath);
-              return heldWriterLocks.run(nextHeld, fn);
+              return heldWriterLocks ? heldWriterLocks.run(nextHeld, fn) : fn();
             }
           : fn,
         () => {},
@@ -634,9 +649,9 @@ const withDurableStorageLock = async <T>(
   return await turn.run(
     isWriterMode
       ? () => {
-          const nextHeld = new Set(heldWriterLocks.getStore());
+          const nextHeld = new Set(heldWriterLocks?.getStore());
           nextHeld.add(lockPath);
-          return heldWriterLocks.run(nextHeld, fn);
+          return heldWriterLocks ? heldWriterLocks.run(nextHeld, fn) : fn();
         }
       : fn,
     () => {
@@ -703,15 +718,112 @@ export const withStorageConsistentRead = async <T>(
   limits: LocalTurnLimits = {},
 ): Promise<T> => {
   if (!nodeProcess) return withBrowserStorageWriterLock(env, fn);
-  await recoverStorageEpochRotation(env);
+  const pendingRotation = env.infrastructure?.storageEpochRotatePromise;
+  if (pendingRotation) await pendingRotation;
   const lockPath = resolveStorageWriterLockPath(env);
-  const turn = await takeReaderTurn(lockPath, reader, limits);
-  return withDurableStorageLock(env, lockPath, turn, fn, {}, false, false);
+  const recoveryKey = resolveStorageRotationMarkerPath(env);
+  // Wait for our reader turn before probing crash markers so a live writer
+  // holding a rotation marker never triggers a spurious STORAGE_WRITER_LOCK_HELD.
+  while (true) {
+    const turn = await takeReaderTurn(lockPath, reader, limits);
+    let needsRecovery = false;
+    try {
+      if (!storageEpochRecoveryCompleted.has(recoveryKey)) {
+        const hasRot = await storagePathExists(recoveryKey);
+        const hasRestore = await storagePathExists(resolveStorageRestoreCleanupMarkerPath(env));
+        if (hasRot || hasRestore) {
+          needsRecovery = true;
+        } else {
+          storageEpochRecoveryCompleted.add(recoveryKey);
+        }
+      }
+    } catch (error) {
+      turn.end();
+      throw error;
+    }
+    if (!needsRecovery) {
+      return withDurableStorageLock(env, lockPath, turn, fn, {}, false, false);
+    }
+    turn.end();
+    await recoverStorageEpochRotation(env);
+  }
 };
 
 const resolveStorageRotationMarkerPath = (env: RuntimeReplica): string => {
   const base = resolveDbPath(env, 'core');
   return `${base}-storage-rotation.json`;
+};
+
+export type StorageRestoreCleanupMarker = Readonly<{
+  version: 1;
+  height: number;
+  postStateHash: string;
+}>;
+
+export const resolveStorageRestoreCleanupMarkerPath = (env: RuntimeReplica): string => {
+  const base = resolveDbPath(env, 'core');
+  return `${base}-storage-restore-cleanup.json`;
+};
+
+const readStorageRestoreCleanupMarker = async (
+  env: RuntimeReplica,
+): Promise<StorageRestoreCleanupMarker | null> => {
+  if (!nodeProcess) return null;
+  const fs = await import('fs/promises');
+  const markerPath = resolveStorageRestoreCleanupMarkerPath(env);
+  let raw: string;
+  try {
+    raw = await fs.readFile(markerPath, 'utf8');
+  } catch (error) {
+    if ((error as { code?: unknown })?.code === 'ENOENT') return null;
+    throw error;
+  }
+  const parsed = requireBoundaryRecord(JSON.parse(raw), `STORAGE_RESTORE_CLEANUP_MARKER_INVALID:path=${markerPath}`);
+  requireExactBoundaryKeys(parsed, ['version', 'height', 'postStateHash'], [], `STORAGE_RESTORE_CLEANUP_MARKER_FIELDS_INVALID:path=${markerPath}`);
+  const height = requireBoundaryInteger(parsed['height'], `STORAGE_RESTORE_CLEANUP_MARKER_HEIGHT_INVALID:path=${markerPath}`);
+  const postStateHash = parsed['postStateHash'];
+  if (parsed['version'] !== 1 || height <= 0 || typeof postStateHash !== 'string' || !postStateHash) {
+    throw new Error(`STORAGE_RESTORE_CLEANUP_MARKER_INVALID:path=${markerPath}`);
+  }
+  return { version: 1, height, postStateHash };
+};
+
+export const writeStorageRestoreCleanupMarker = async (
+  env: RuntimeReplica,
+  marker: StorageRestoreCleanupMarker,
+): Promise<void> => {
+  if (!nodeProcess) return;
+  await writeDurableFile(resolveStorageRestoreCleanupMarkerPath(env), `${safeStringify(marker)}\n`);
+};
+
+export const removeStorageRestoreCleanupMarker = async (env: RuntimeReplica): Promise<void> => {
+  if (!nodeProcess) return;
+  const fs = await import('fs/promises');
+  const markerPath = resolveStorageRestoreCleanupMarkerPath(env);
+  await fs.rm(markerPath, { force: true });
+  await fs.rm(`${markerPath}.tmp`, { force: true });
+  await fsyncStorageParentDirectory(markerPath);
+};
+
+const recoverStorageRestoreCleanupBody = async (env: RuntimeReplica): Promise<void> => {
+  const marker = await readStorageRestoreCleanupMarker(env);
+  if (!marker) return;
+  const walPath = resolveRuntimeWalDbPath(env);
+  if (await storagePathExists(walPath)) {
+    const existingWal = env.infrastructure?.runtimeWalDb as Level<Buffer, Buffer> | undefined;
+    const reuseOpen = existingWal && existingWal.status === 'open';
+    const walDb = reuseOpen ? existingWal : createRuntimeLevel(walPath);
+    if (!reuseOpen) await walDb.open();
+    try {
+      const committed = await readStorageFrameRecord(walDb, marker.height);
+      if (committed?.postStateHash === marker.postStateHash) {
+        await cutOffRuntimeHistoryUnlocked(env, { retainArchivedEpochs: 0 });
+      }
+    } finally {
+      if (!reuseOpen) await walDb.close();
+    }
+  }
+  await removeStorageRestoreCleanupMarker(env);
 };
 
 const storageStateFields = (_role: StorageDbRole) => ({
@@ -747,7 +859,9 @@ export const closeStorageDb = async (
   state[fields.dbField] = null;
   state[fields.openField] = null;
   delete state[fields.openedField];
-  storageEpochRecoveryCompleted.delete(resolveStorageRotationMarkerPath(env));
+  if (!state.storageEpochRotatePromise) {
+    storageEpochRecoveryCompleted.delete(resolveStorageRotationMarkerPath(env));
+  }
   await closeRuntimeDbHandle(env, `storage-${role}`, db);
 };
 
@@ -867,6 +981,9 @@ export const cutOffRuntimeHistory = async (
     if (await storagePathExists(resolveStorageRotationMarkerPath(env))) {
       throw new Error('STORAGE_CUTOFF_ROTATION_MARKER_PRESENT');
     }
+    if (await storagePathExists(resolveStorageRestoreCleanupMarkerPath(env))) {
+      throw new Error('STORAGE_CUTOFF_RESTORE_CLEANUP_MARKER_PRESENT');
+    }
     return cutOffRuntimeHistoryUnlocked(env, options);
   });
 };
@@ -951,19 +1068,32 @@ const recoverStorageEpochRotationBody = async (env: RuntimeReplica): Promise<voi
 
 const recoverStorageEpochRotationOnce = async (env: RuntimeReplica): Promise<void> => {
   if (!nodeProcess) return;
-  const markerPath = resolveStorageRotationMarkerPath(env);
-  if (!(await storagePathExists(markerPath))) return;
+  const hasRotationMarker = await storagePathExists(resolveStorageRotationMarkerPath(env));
+  const hasRestoreCleanupMarker = await storagePathExists(resolveStorageRestoreCleanupMarkerPath(env));
+  if (!hasRotationMarker && !hasRestoreCleanupMarker) return;
+  const runBody = async () => {
+    if (hasRotationMarker) await recoverStorageEpochRotationBody(env);
+    if (hasRestoreCleanupMarker) await recoverStorageRestoreCleanupBody(env);
+  };
   const lockPath = resolveStorageWriterLockPath(env);
-  if (heldWriterLocks.getStore()?.has(lockPath)) {
-    await recoverStorageEpochRotationBody(env);
+  if (heldWriterLocks?.getStore()?.has(lockPath)) {
+    await runBody();
     return;
   }
-  await withStorageWriterLock(env, () => recoverStorageEpochRotationBody(env));
+  await withStorageWriterLock(env, runBody);
 };
 
 const recoverStorageEpochRotation = async (env: RuntimeReplica): Promise<void> => {
   if (!nodeProcess) return;
   const key = resolveStorageRotationMarkerPath(env);
+  const lockPath = resolveStorageWriterLockPath(env);
+  // A caller that already holds the writer lock must never join a non-writer
+  // reader's recovery promise, which can fail with STORAGE_WRITER_LOCK_HELD.
+  if (heldWriterLocks?.getStore()?.has(lockPath)) {
+    await recoverStorageEpochRotationOnce(env);
+    storageEpochRecoveryCompleted.add(key);
+    return;
+  }
   if (storageEpochRecoveryCompleted.has(key)) return;
   const existing = storageEpochRecoveryPromises.get(key);
   if (existing) {
@@ -1055,18 +1185,17 @@ export const rotateStorageEpochDb = async (
 
     // Reopen and fully verify the seeded WAL before archiving or publishing.
     // `verifyStorageTailIntegrity` already runs `verifyStorageSnapshotIntegrity`,
-    // and the heartbeat keeps `STORAGE_WRITE_TIMEOUT` alive on large hubs.
+    // and `withReadProgress` keeps `STORAGE_WRITE_TIMEOUT` alive only on real reads.
     const verifyWalDb = createRuntimeLevel(nextWalPath);
     await verifyWalDb.open();
-    const verifyTimer = onProgress
-      ? setInterval(() => onProgress('wal-verify-heartbeat'), 5_000)
-      : null;
+    const inspectedWalDb = onProgress
+      ? withReadProgress(verifyWalDb, () => onProgress('wal-verify-heartbeat'))
+      : verifyWalDb;
     try {
-      await assertTypeScriptStorageNamespaces(verifyWalDb);
-      await verifyLiveStorageIntegrity(verifyWalDb);
-      await verifyStorageTailIntegrity(verifyWalDb, { tailFrames: 1 });
+      await assertTypeScriptStorageNamespaces(inspectedWalDb);
+      await verifyLiveStorageIntegrity(inspectedWalDb);
+      await verifyStorageTailIntegrity(inspectedWalDb, { tailFrames: 1 });
     } finally {
-      if (verifyTimer) clearInterval(verifyTimer);
       await verifyWalDb.close();
     }
     onProgress?.('wal-verified');
@@ -1188,7 +1317,9 @@ export const closeRuntimeWalDb = async (env: RuntimeReplica): Promise<void> => {
   }
   state.runtimeWalDb = null;
   state.runtimeWalDbOpenPromise = null;
-  storageEpochRecoveryCompleted.delete(resolveStorageRotationMarkerPath(env));
+  if (!state.storageEpochRotatePromise) {
+    storageEpochRecoveryCompleted.delete(resolveStorageRotationMarkerPath(env));
+  }
   await closeRuntimeDbHandle(env, 'runtime-wal', db);
 };
 

@@ -22,7 +22,7 @@ import type { PersistenceQueryDeps } from './deps';
 import { ensureRuntimeActivityView } from '../history/runtime-activity-repair';
 import { readRuntimeOutputRows } from '../wal/outbox-payload';
 import { readStorageFrameRecord } from '../read/read';
-import { findArchivedWalEpochForHeight, withArchivedWalEpochDb } from '../database/epoch-archive';
+import { listArchivedWalEpochs, withArchivedWalEpochDb, type ArchivedWalEpoch } from '../database/epoch-archive';
 import {
   readRuntimeActivityViewFrame,
   readRuntimeActivityViewStatus,
@@ -165,34 +165,11 @@ const readAccountFrameHistoryRecords = async (
     peer: new Map<string, { runtimeHeight: number; timestamp: number }>(),
   };
 
-  // One bounded sequential WAL scan. No per-Account queries and no eager fan-out.
-  const walDb = deps.getRuntimeWalDb(env);
-  for (let runtimeHeight = 1; runtimeHeight <= maxRuntimeHeight; runtimeHeight += 1) {
-    let runtimeFrame = await readStorageFrameRecord(walDb, runtimeHeight);
-    let runtimeOutputs: RoutedEntityInput[] | null = null;
-    if (runtimeFrame) {
-      // Account proposals/ACKs are in Runtime inputs and verified ordered outputs.
-      // Entity contexts and checkpoint Runtime trees cannot contribute history.
-      runtimeOutputs = await readRuntimeOutputRows(walDb, runtimeHeight, {
-        count: runtimeFrame.runtimeOutputCount,
-        digest: runtimeFrame.runtimeOutputsDigest,
-      });
-    } else {
-      const epoch = await findArchivedWalEpochForHeight(env, runtimeHeight);
-      if (!epoch) continue;
-      const archived = await withArchivedWalEpochDb(epoch.path, async epochDb => {
-        const frame = await readStorageFrameRecord(epochDb, runtimeHeight);
-        if (!frame) return null;
-        const outputs = await readRuntimeOutputRows(epochDb, runtimeHeight, {
-          count: frame.runtimeOutputCount,
-          digest: frame.runtimeOutputsDigest,
-        });
-        return { frame, outputs };
-      });
-      if (!archived) continue;
-      runtimeFrame = archived.frame;
-      runtimeOutputs = archived.outputs;
-    }
+  const processFrame = (
+    runtimeHeight: number,
+    runtimeFrame: RuntimeFrame,
+    runtimeOutputs: RoutedEntityInput[],
+  ): void => {
     const inputs = [
       ...accountInputsOf(runtimeFrame.runtimeInput.entityInputs as RoutedEntityInput[]),
       ...accountInputsOf(runtimeOutputs),
@@ -218,6 +195,64 @@ const readAccountFrameHistoryRecords = async (
         });
       }
     }
+  };
+  const findEpochForHeight = (epochs: readonly ArchivedWalEpoch[], height: number): ArchivedWalEpoch | null => {
+    let match: ArchivedWalEpoch | null = null;
+    for (const epoch of epochs) {
+      if (epoch.startHeight <= height && height <= epoch.endHeight) match = epoch;
+    }
+    return match;
+  };
+  const readLiveFrameAndOutputs = async (
+    walDb: ReturnType<PersistenceQueryDeps['getRuntimeWalDb']>,
+    runtimeHeight: number,
+  ): Promise<{ frame: RuntimeFrame; outputs: RoutedEntityInput[] } | null> => {
+    const frame = await readStorageFrameRecord(walDb, runtimeHeight);
+    if (!frame) return null;
+    const outputs = await readRuntimeOutputRows(walDb, runtimeHeight, {
+      count: frame.runtimeOutputCount,
+      digest: frame.runtimeOutputsDigest,
+    });
+    return { frame, outputs };
+  };
+
+  // One bounded sequential WAL scan. Archived epochs stay open across their
+  // contiguous height range instead of reopening LevelDB per frame.
+  const walDb = deps.getRuntimeWalDb(env);
+  const archivedEpochs = await listArchivedWalEpochs(env, { measureBytes: false });
+  let runtimeHeight = 1;
+  while (runtimeHeight <= maxRuntimeHeight) {
+    const live = await readLiveFrameAndOutputs(walDb, runtimeHeight);
+    if (live) {
+      processFrame(runtimeHeight, live.frame, live.outputs);
+      runtimeHeight += 1;
+      continue;
+    }
+    const epoch = findEpochForHeight(archivedEpochs, runtimeHeight);
+    if (!epoch) {
+      runtimeHeight += 1;
+      continue;
+    }
+    const segmentEnd = Math.min(epoch.endHeight, maxRuntimeHeight);
+    await withArchivedWalEpochDb(epoch.path, async epochDb => {
+      while (runtimeHeight <= segmentEnd) {
+        const liveAtHeight = await readLiveFrameAndOutputs(walDb, runtimeHeight);
+        if (liveAtHeight) {
+          processFrame(runtimeHeight, liveAtHeight.frame, liveAtHeight.outputs);
+          runtimeHeight += 1;
+          continue;
+        }
+        const frame = await readStorageFrameRecord(epochDb, runtimeHeight);
+        if (frame) {
+          const outputs = await readRuntimeOutputRows(epochDb, runtimeHeight, {
+            count: frame.runtimeOutputCount,
+            digest: frame.runtimeOutputsDigest,
+          });
+          processFrame(runtimeHeight, frame, outputs);
+        }
+        runtimeHeight += 1;
+      }
+    });
   }
   const records = Array.from(proposals.values()).flatMap(({ identity, ...proposal }) => {
     const committed = (proposal.source === 'ackCommit' ? acknowledgements.peer : acknowledgements.owner)

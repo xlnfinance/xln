@@ -64,7 +64,7 @@ const readCheckpointHeightsWithArchives = async (
   const heights = new Set<number>(
     (await listStorageSnapshotHeights(db)).filter(height => height <= head.latestSnapshotHeight),
   );
-  for (const epoch of await listArchivedWalEpochs(env)) {
+  for (const epoch of await listArchivedWalEpochs(env, { measureBytes: false })) {
     const archived = await withArchivedWalEpochDb(epoch.path, async epochDb => {
       const epochHead = await readStorageHead(epochDb);
       if (!epochHead) return [];
@@ -125,7 +125,7 @@ const resolveSnapshotHeightWithArchives = async (
   const liveHeight = await findStorageLatestSnapshotAtOrBelow(db, targetHeight);
   if (liveHeight > 0) return liveHeight;
   let best = 0;
-  for (const epoch of await listArchivedWalEpochs(env)) {
+  for (const epoch of await listArchivedWalEpochs(env, { measureBytes: false })) {
     if (epoch.startHeight > targetHeight) continue;
     const candidate = await withArchivedWalEpochDb(epoch.path, epochDb =>
       findStorageLatestSnapshotAtOrBelow(epochDb, targetHeight),

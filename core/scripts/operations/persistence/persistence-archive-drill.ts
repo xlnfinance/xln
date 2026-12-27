@@ -36,7 +36,9 @@ export function assertArchivedWalReplay(
     const stores = [`${runtimeId}-wal`, `${runtimeId}-history-views`, `${runtimeId}-storage-current`];
     const epochPrefix = `${runtimeId}-wal-epoch-`;
     for (const entry of readdirSync(dbRoot)) {
-      if (entry.startsWith(epochPrefix)) stores.push(entry);
+      if (entry.startsWith(epochPrefix) && /^\d+-\d+$/.test(entry.slice(epochPrefix.length))) {
+        stores.push(entry);
+      }
     }
     execFileSync('tar', ['-cf', archive, '-C', dbRoot, ...stores], { env: tarEnv });
     const sealedDigest = digest();

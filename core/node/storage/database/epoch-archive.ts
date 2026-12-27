@@ -72,7 +72,7 @@ export const formatArchivedWalEpochPath = (
 ): string => `${walPath}-epoch-${startHeight}-${endHeight}`;
 
 type ArchivedDbHandle = {
-  db: Level<Buffer, Buffer>;
+  db: Level<Buffer, Buffer> | null;
   openPromise: Promise<void>;
   refs: number;
   closing: boolean;
@@ -81,18 +81,18 @@ type ArchivedDbHandle = {
 
 const archivedDbHandles = new Map<string, ArchivedDbHandle>();
 
-const acquireArchivedDb = async (epochPath: string): Promise<ArchivedDbHandle> => {
+const acquireArchivedDb = async (epochPath: string): Promise<{ handle: ArchivedDbHandle; db: Level<Buffer, Buffer> }> => {
   while (true) {
     const existing = archivedDbHandles.get(epochPath);
     if (existing) {
-      if (existing.closing) {
+      if (existing.closing || !existing.db) {
         await new Promise<void>(resolve => existing.waiters.push(resolve));
         continue;
       }
       existing.refs += 1;
       try {
         await existing.openPromise;
-        return existing;
+        return { handle: existing, db: existing.db };
       } catch (error) {
         releaseArchivedDb(epochPath, existing);
         throw error;
@@ -113,11 +113,15 @@ const acquireArchivedDb = async (epochPath: string): Promise<ArchivedDbHandle> =
     archivedDbHandles.set(epochPath, handle);
     try {
       await handle.openPromise;
-      return handle;
+      return { handle, db };
     } catch (error) {
       handle.refs -= 1;
-      if (archivedDbHandles.get(epochPath) === handle) archivedDbHandles.delete(epochPath);
-      for (const resolve of handle.waiters.splice(0)) resolve();
+      if (!handle.closing && archivedDbHandles.get(epochPath) === handle) {
+        archivedDbHandles.delete(epochPath);
+        for (const resolve of handle.waiters.splice(0)) resolve();
+      } else if (handle.closing && handle.refs === 0) {
+        for (const resolve of handle.waiters.splice(0)) resolve();
+      }
       throw error;
     }
   }
@@ -130,7 +134,7 @@ const releaseArchivedDb = (epochPath: string, handle: ArchivedDbHandle): void =>
       for (const resolve of handle.waiters.splice(0)) resolve();
     } else if (archivedDbHandles.get(epochPath) === handle) {
       handle.closing = true;
-      void handle.db.close().finally(() => {
+      void handle.db?.close().catch(() => {}).finally(() => {
         if (archivedDbHandles.get(epochPath) === handle) archivedDbHandles.delete(epochPath);
         for (const resolve of handle.waiters.splice(0)) resolve();
       });
@@ -138,24 +142,39 @@ const releaseArchivedDb = (epochPath: string, handle: ArchivedDbHandle): void =>
   }
 };
 
-const closeArchivedWalEpochDb = async (epochPath: string): Promise<void> => {
+const acquireExclusiveEpochRemoval = async (epochPath: string): Promise<ArchivedDbHandle> => {
   while (true) {
     const existing = archivedDbHandles.get(epochPath);
-    if (!existing) return;
-    if (existing.closing) {
-      await new Promise<void>(resolve => existing.waiters.push(resolve));
-      continue;
+    if (existing) {
+      if (existing.closing) {
+        await new Promise<void>(resolve => existing.waiters.push(resolve));
+        continue;
+      }
+      existing.closing = true;
+      while (existing.refs > 0) {
+        await new Promise<void>(resolve => existing.waiters.push(resolve));
+      }
+      await existing.openPromise.catch(() => {});
+      await existing.db?.close().catch(() => {});
+      // Keep the closing sentinel registered in `archivedDbHandles` until after
+      // the caller renames `epochPath`, so no reader can reopen the old path.
+      return existing;
     }
-    existing.closing = true;
-    while (existing.refs > 0) {
-      await new Promise<void>(resolve => existing.waiters.push(resolve));
-    }
-    await existing.openPromise.catch(() => {});
-    await existing.db.close().catch(() => {});
-    if (archivedDbHandles.get(epochPath) === existing) archivedDbHandles.delete(epochPath);
-    for (const resolve of existing.waiters.splice(0)) resolve();
-    return;
+    const sentinel: ArchivedDbHandle = {
+      db: null,
+      openPromise: Promise.resolve(),
+      refs: 0,
+      closing: true,
+      waiters: [],
+    };
+    archivedDbHandles.set(epochPath, sentinel);
+    return sentinel;
   }
+};
+
+const releaseExclusiveEpochRemoval = (epochPath: string, sentinel: ArchivedDbHandle): void => {
+  if (archivedDbHandles.get(epochPath) === sentinel) archivedDbHandles.delete(epochPath);
+  for (const resolve of sentinel.waiters.splice(0)) resolve();
 };
 
 export const listArchivedWalEpochs = async (
@@ -238,9 +257,9 @@ export const withArchivedWalEpochDb = async <T>(
   epochPath: string,
   fn: (db: RuntimeDbLike) => Promise<T>,
 ): Promise<T> => {
-  const handle = await acquireArchivedDb(epochPath);
+  const { handle, db } = await acquireArchivedDb(epochPath);
   try {
-    return await fn(handle.db);
+    return await fn(db);
   } finally {
     releaseArchivedDb(epochPath, handle);
   }
@@ -299,12 +318,17 @@ export const cutOffRuntimeHistoryUnlocked = async (
       retainedEpochs.push(epoch);
       continue;
     }
-    await closeArchivedWalEpochDb(epoch.path);
-    // Atomic rename first so a SIGKILL mid-rm never leaves a half-deleted
-    // directory under a valid `<wal>-epoch-<start>-<end>` name.
-    const deletingPath = `${epoch.path}.deleting-${process.pid}-${Date.now()}`;
-    await fs.rename(epoch.path, deletingPath);
-    await fsyncStorageParentDirectory(epoch.path);
+    const removalSentinel = await acquireExclusiveEpochRemoval(epoch.path);
+    let deletingPath: string;
+    try {
+      // Atomic rename first so a SIGKILL mid-rm never leaves a half-deleted
+      // directory under a valid `<wal>-epoch-<start>-<end>` name.
+      deletingPath = `${epoch.path}.deleting-${process.pid}-${Date.now()}`;
+      await fs.rename(epoch.path, deletingPath);
+      await fsyncStorageParentDirectory(epoch.path);
+    } finally {
+      releaseExclusiveEpochRemoval(epoch.path, removalSentinel);
+    }
     await fs.rm(deletingPath, { recursive: true, force: true });
     deletedEpochs.push(epoch);
     freedBytes += epoch.bytes;

@@ -652,11 +652,13 @@ const buildStorageCheckpointRequest = (
   head: StorageHead,
   config: ResolvedStorageRuntimeConfig,
   appliedRuntimeInput: RuntimeInput,
+  suppressEpochRotation?: boolean,
 ) => {
   const checkpointBarrierRequested = appliedRuntimeInput.runtimeTxs.some(
     tx => tx.type === 'checkpointBarrier',
   );
-  const finiteEpochByteBudget = config.epochMaxBytes !== Number.MAX_SAFE_INTEGER;
+  const finiteEpochByteBudget =
+    !suppressEpochRotation && config.epochMaxBytes !== Number.MAX_SAFE_INTEGER;
   // Retry initial snapshot/materialization every frame while floor is still 0 (W1-27 F2).
   // Testing `height === 1` left a non-quiescent frame 1 without a durable floor until height 100/10,000.
   const snapshotRequested =
@@ -753,6 +755,7 @@ const prepareStorageFrameSave = async (options: StorageFrameSaveOptions) => {
     head,
     config,
     canonicalAppliedRuntimeInput,
+    options.suppressEpochRotation,
   );
   const checkpointEligible =
     !checkpointRequest.materializationRequested ||

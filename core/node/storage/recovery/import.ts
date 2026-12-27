@@ -13,7 +13,12 @@ import { STORAGE_SCHEMA_VERSION } from '../keys';
 import { hydrateEntityStateFromStorage, projectAccountDoc, projectEntityCoreDoc } from '../read/projections';
 import { buildStorageReplicaMetaCommitment } from '../replica/replicas';
 import { replaceRestoredStorageBase } from '../index';
-import { type StorageDbRole, withStorageWriterLock } from '../runtime-dbs';
+import {
+  type StorageDbRole,
+  removeStorageRestoreCleanupMarker,
+  withStorageWriterLock,
+  writeStorageRestoreCleanupMarker,
+} from '../runtime-dbs';
 import type { StorageDoc, StoragePersistenceBoundaryHook } from '../types';
 import { buildStorageRuntimeMachineSnapshot, collectRuntimeBoardNodes } from '../wal/snapshot';
 import { seedPersistedStorageRoots } from './entities';
@@ -126,11 +131,15 @@ const persistRestoredRuntimeStateUnlocked = async (
     runtimeMachine,
     runtimeOutputs,
     certifiedBoardNodes: Array.from(certifiedBoardNodes, ([hash, node]) => ({ hash, node })),
-    // Drop old archived epochs right before the authoritative WAL swap so
-    // neither a crash after swap nor a future rotation sees stale archives;
-    // idempotent retries never enter `publishNewWalBase` and keep history.
-    onBeforeAuthoritativeSwap: async () => {
+    // 2-phase crash-atomic archive cleanup: write a durable marker before the
+    // single atomic WAL batch; drop obsolete archives and remove the marker
+    // right after commit. Recovery replays or discards based on exact match.
+    onBeforeAuthoritativeSwap: async ({ height, postStateHash }) => {
+      await writeStorageRestoreCleanupMarker(env, { version: 1, height, postStateHash });
+    },
+    onAfterAuthoritativeSwap: async () => {
       await cutOffRuntimeHistoryUnlocked(env, { retainArchivedEpochs: 0 });
+      await removeStorageRestoreCleanupMarker(env);
     },
     ...(options.onPersistenceBoundary ? { onPersistenceBoundary: options.onPersistenceBoundary } : {}),
   });
