@@ -415,6 +415,7 @@ export const parseSnapshotGraphKey = (key: Buffer): Readonly<{ height: RuntimeHe
 };
 
 export const keyLiveEntity = (entityId: string): Buffer => rowKey(KEY_LIVE_ENTITY, hexBytes(entityId));
+export const keyLiveEntityPrefix = (): Buffer => livePrefix(KEY_LIVE_ENTITY);
 
 export const keyLiveEntityFieldPrefix = (entityId: string): Buffer => rowKey(KEY_LIVE_ENTITY_FIELD, hexBytes(entityId));
 

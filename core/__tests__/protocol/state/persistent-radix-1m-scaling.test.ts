@@ -2,8 +2,10 @@ import { describe, expect, test } from 'bun:test';
 import { ethers } from 'ethers';
 
 import {
-  emptyBookPricePageTree,
+  BOOK_PRICE_PAGE_CAPACITY,
+  createBookPricePageTree,
   type BookPricePage,
+  type BookPricePageEntry,
 } from '../../../books/swap/pages/page';
 import {
   encodeBookPricePageKey,
@@ -43,21 +45,23 @@ const accountTreeOptions = {
   ownValue: (value: string): string => value,
 };
 
-const makePage = (seq: number): BookPricePage => ({
-  headSlot: 0,
-  nextSlot: 1,
-  slots: [
-    {
-      orderId: `ord-${seq}`,
-      ownerId: `0x${'11'.repeat(32)}`,
-      seq,
-      qtyLots: BigInt(seq + 1),
-      postOnly: true,
-      expiresAtMs: 0,
-      feeBps: 0,
-    },
-  ],
-});
+const makePage = (seq: number): BookPricePage => {
+  const qtyLots = BigInt(seq + 1);
+  const slots: Array<BookPricePageEntry | null> = new Array(BOOK_PRICE_PAGE_CAPACITY).fill(null);
+  slots[0] = {
+    orderId: `ord-${seq}`,
+    ownerId: `0x${'11'.repeat(32)}`,
+    qtyLots,
+    seq,
+  };
+  return {
+    headSlot: 0,
+    nextSlot: 1,
+    liveCount: 1,
+    totalQtyLots: qtyLots,
+    slots,
+  };
+};
 
 const requestedMax = Number(process.env['XLN_TORTURE_SCALE'] ?? 100_000);
 const maxScale = Number.isSafeInteger(requestedMax) && requestedMax >= 10_000 ? requestedMax : 100_000;
@@ -117,7 +121,7 @@ describe('Patricia radix-16 scaling ladder (1k -> 100k / 1M)', () => {
       for (let i = 0; i < scale; i += 1) {
         entries[i] = [{ priceTicks: BigInt(100_000 + i), pageSequence: 0 }, makePage(i)];
       }
-      let tree = emptyBookPricePageTree().foldMutations(
+      let tree = createBookPricePageTree().foldMutations(
         entries.map(([key, value]) => ({ kind: 'put' as const, key, value })),
       );
       tree.rootHash();
