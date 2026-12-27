@@ -23,6 +23,7 @@ XLN_BIND_HOST=127.0.0.1
 XLN_HUB_PORT=8080
 XLN_TOWER_PORT=8095
 XLN_WATCHTOWER_PRIVATE_KEY=0x...
+XLN_WATCHTOWER_ALLOWED_DEPOSITORIES=<chainId>:<depositoryAddress>,...
 ```
 
 The Watchtower pays the network fee of a counter-dispute from the account of this key. Create a new
