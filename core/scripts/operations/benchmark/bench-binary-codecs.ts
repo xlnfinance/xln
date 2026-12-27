@@ -39,17 +39,24 @@ const makePositional = (rows: ReturnType<typeof makePayload>) =>
     Buffer.from(r.frameHash.slice(2), 'hex'),
   ]);
 
+const toEvenHex = (value: bigint | number): string => {
+  const n = BigInt(value);
+  if (n === 0n) return '0x';
+  const hex = n.toString(16);
+  return `0x${hex.length % 2 === 1 ? `0${hex}` : hex}`;
+};
+
 const makeRlpRows = (rows: ReturnType<typeof makePayload>) =>
   rows.map(r => [
     r.counterpartyId,
-    `0x${r.tokenId.toString(16)}`,
-    r.offdelta >= 0n ? `0x${r.offdelta.toString(16)}` : `0x01${(-r.offdelta).toString(16).padStart(16, '0')}`,
-    `0x${r.ondelta.toString(16)}`,
-    `0x${r.leftCreditLimit.toString(16)}`,
-    `0x${r.rightCreditLimit.toString(16)}`,
-    `0x${r.leftHold.toString(16)}`,
-    `0x${r.rightHold.toString(16)}`,
-    `0x${r.height.toString(16)}`,
+    toEvenHex(r.tokenId),
+    r.offdelta >= 0n ? toEvenHex(r.offdelta) : `0x01${(-r.offdelta).toString(16).padStart(16, '0')}`,
+    toEvenHex(r.ondelta),
+    toEvenHex(r.leftCreditLimit),
+    toEvenHex(r.rightCreditLimit),
+    toEvenHex(r.leftHold),
+    toEvenHex(r.rightHold),
+    toEvenHex(r.height),
     r.frameHash,
   ]);
 
