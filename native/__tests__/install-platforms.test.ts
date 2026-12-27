@@ -255,7 +255,7 @@ test('the launcher names a node that ended, replaces an older version and tells 
 		};
 		expect(historyPath).toStartWith(join(home, 'state'));
 		expect(rdbRoot).toStartWith(join(home, 'state'));
-		expect(rdbRoot).toEndWith('/db');
+		expect(rdbRoot).toBe(join(jdbRoot, 'db'));
 		expect(jdbRoot).toStartWith(join(home, 'state'));
 		expect(xln('daemon', '--dev').stdout).not.toContain('Restarting');
 		committedAt(1_798_086_400);

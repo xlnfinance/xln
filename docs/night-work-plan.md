@@ -1,13 +1,14 @@
 # Release handoff
 
-## Latest verified live boundary (`2026-12-27`, SHA `3f9edb4a9`)
+## Latest verified live boundary (`2026-12-27`, SHA `db544db6e`)
 
-- **Live on `xln.finance` and `bridge.xln.finance`:** `3f9edb4a938dccde2c9fc52f87b52ac4fdc88a5b` (Waves A -> B -> C1 -> C2).
-- **CI:** `build-and-test` `#52044481114` (8/8 active jobs `success`, including portable `brainvault` shard) and `pages` `#52044480461` (`success`).
-- **Quorum:** Wave C2 active 2/2 `APPROVE` (Claude Opus 5.6 + Gemini Neon XHigh; 0 P0 / 0 P1).
-- **Live health:** Vultr loopback `prod-health-smoke.ts` passed (`openIncidents: 0`, `hubCount: 3`, `towerCount: 1`, `startupPhase: "offers-ready"`, `storageOk: true`, `dirty: false`, `18G` free); `https://bridge.xln.finance/api/health` returned `ok: true, reconcile: { ok: true, error: null }`.
+- **Live on `xln.finance` and `bridge.xln.finance`:** `db544db6ebd61739742dfd79841751dfebc659fc` (Waves A -> B -> C1 -> C2 -> D1 -> D2 -> E).
+- **CI:** `build-and-test` `#52058921051` (8/8 active jobs `success`, including portable `brainvault` shard) and `pages` `#52058919204` (`success`).
+- **Quorum & M3 verification:** Wave E active 2/2 `APPROVE` on `0849b44b7` (Claude Opus 5.6 + Gemini Neon XHigh; 0 P0 / 0 P1; Astra docs P2 fixed in `db544db6e` and verified on M3); M3 `test:release-integrity` **`82/82`**, `custody` **`243/243` (`8,463` expects)**.
+- **Live health:** Vultr loopback `prod-health-smoke.ts` passed (`openIncidents: 0`, `hubCount: 3`, `towerCount: 1`, `startupPhase: "offers-ready"`, `storageOk: true`, `dirty: false`, `height: 707`, `18G` free); `https://bridge.xln.finance/api/health` returned `ok: true, reconcile: { ok: true, error: null }`; `HTTP_UI=200`, `HTTP_BRIDGE=200`.
 - **Open owner decision (Release 4 contracts):** Solidity bytecode sits near EIP-170 on live M3 (`Depository` `23,930 B` / `646 B` headroom, `EntityRegistry` `23,171 B` / `1,405 B`, `Court` `22,608 B` / `1,968 B`; `DepositoryOps` has `10,259 B` free), and `Court.sol:450` hardcodes a `block.chainid` floor table returning `0` on XLN/Tempo/`31337`. Updating Solidity changes canonical runtime bytecode checked by `assertCanonicalRpcContractStack`, so live testnet redeploy waits for explicit owner approval.
-- **Open mobile verification:** Capacitor Android builds React `native/dist/mobile-wallet`, but `initializeNativeShell` wiring and physical APK/iPhone testing remain deferred follow-ups.
+- **Open owner decision (BrainVault release rebuild/tag):** `brainvault/tests/native-build.test.ts:91` fails on M3 solely because Apple clang drifted (`clang-2100.3.34.2` vs Sep 4 prebuild `94385b809`); two fresh local rebuilds match byte-for-byte. Prebuilds remain untouched pending owner-authorized BrainVault release rebuild/tag.
+- **Open mobile verification:** Capacitor Android builds React `native/dist/mobile-wallet`, and `assertSyncedMobileWallet` verifies `.js`/`.css` inline SHA-256 post-sync, while `initializeNativeShell` wiring and physical APK/iPhone testing remain deferred follow-ups.
 
 ## Integrator review of release 3 on 25 December 2026
 
