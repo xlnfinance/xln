@@ -11,6 +11,7 @@ import { silentEntityIds } from '@xln/core/runtime/replica/lifecycle';
 import { ensureErrorFeedRegistered } from '@xln/core/support/diagnostics/error-feed';
 ensureErrorFeedRegistered();
 import { getXLN } from './xln-loader';
+import { clearAdapterReadCache, syncAdapterReadCache } from './read-cache';
 import { useApp } from './store';
 import { restoreFreshRuntime, type RuntimeRecoveryCandidate } from './restore';
 import { prepareWalletSignerKeys } from './wallet-signers';
@@ -67,6 +68,9 @@ export function getEmbeddedEnv(): RuntimeReplica | null {
 function attach(adapter: RuntimeAdapter, endpoint = 'embedded'): void {
   let confirmedTarget = '';
   const push = (): void => {
+    // Sync cache outside React lifecycle so disconnect/reconnect resets and height
+    // rollbacks take effect before `<Shell>` unmounts or renders `readCached()`.
+    syncAdapterReadCache(adapter);
     confirmedTarget = retainOperatorDiagnosticsAuthority(
       { mode: adapter.mode, authLevel: adapter.authLevel, runtimeId: adapter.runtimeId, endpoint },
       confirmedTarget,
@@ -98,6 +102,7 @@ function attach(adapter: RuntimeAdapter, endpoint = 'embedded'): void {
 export function disconnectAdapter(): void {
   detach?.();
   detach = null;
+  clearAdapterReadCache(currentAdapter);
   currentAdapter?.disconnect();
   currentAdapter = null;
   currentEnv = null;

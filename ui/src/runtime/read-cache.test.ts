@@ -1,5 +1,11 @@
 import { expect, test } from 'bun:test';
-import { createAdapterReadCache } from './read-cache';
+import type { RuntimeAdapter } from '@xln/core/node/api/runtime-adapter/types';
+import {
+  clearAdapterReadCache,
+  createAdapterReadCache,
+  getAdapterReadCache,
+  syncAdapterReadCache,
+} from './read-cache';
 
 type Deferred<T> = {
   promise: Promise<T>;
@@ -144,4 +150,52 @@ test('bounds cache size with LRU eviction while keeping accessed keys hot', asyn
   expect(cache.get<string>('a', 1)).toEqual({ hit: true, value: 'A' });
   expect(cache.get<string>('c', 1)).toEqual({ hit: true, value: 'C' });
   expect(cache.get<string>('d', 1)).toEqual({ hit: true, value: 'D' });
+});
+
+test('observeHeight clears two-key cache on rollback including H0 so old entries never hit', async () => {
+  const cache = createAdapterReadCache(8);
+  await cache.read('k1', 5, 'connected', async () => 'old-H5').promise;
+  await cache.read('k2', 10, 'connected', async () => 'old-H10').promise;
+  cache.observeHeight(5);
+  expect(cache.size()).toBe(0);
+  expect(cache.get<string>('k1', 5)).toEqual({ hit: false });
+  expect(cache.get<string>('k2', 10)).toEqual({ hit: false });
+
+  await cache.read('k0', 0, 'connected', async () => 'old-H0').promise;
+  await cache.read('k5', 5, 'connected', async () => 'at-H5').promise;
+  cache.observeHeight(0);
+  expect(cache.get<string>('k0', 0)).toEqual({ hit: false });
+});
+
+test('syncAdapterReadCache resets cache across disconnect/reconnect even with no mounted hooks', async () => {
+  const adapter = { status: 'connected', currentHeight: 10 } as unknown as RuntimeAdapter;
+  const cache = getAdapterReadCache(adapter);
+  await cache.read('k', 10, 'connected', async () => 'before-disconnect').promise;
+  expect(cache.get<string>('k', 10)).toEqual({ hit: true, value: 'before-disconnect' });
+
+  Object.assign(adapter, { status: 'error', currentHeight: 10 });
+  syncAdapterReadCache(adapter);
+  Object.assign(adapter, { status: 'connecting', currentHeight: 10 });
+  syncAdapterReadCache(adapter);
+  Object.assign(adapter, { status: 'connected', currentHeight: 10 });
+  syncAdapterReadCache(adapter);
+  expect(getAdapterReadCache(adapter).get<string>('k', 10)).toEqual({ hit: false });
+
+  clearAdapterReadCache(adapter);
+});
+
+test('rejected coalesced read clears inFlight so catch-up read at newer height succeeds', async () => {
+  const cache = createAdapterReadCache(8);
+  const h1 = deferred<string>();
+  const first = cache.read('entity', 1, 'connected', () => h1.promise);
+  const joined = cache.read('entity', 2, 'connected', async () => 'unused');
+  expect(joined.height).toBe(1);
+  h1.reject(new Error('H1_NOT_FOUND'));
+  await expect(first.promise).rejects.toThrow('H1_NOT_FOUND');
+  await expect(joined.promise).rejects.toThrow('H1_NOT_FOUND');
+
+  // Release handler ran before caller catch-up; fresh H2 read succeeds.
+  const catchUp = cache.read('entity', 2, 'connected', async () => 'H2_READY');
+  expect(catchUp.height).toBe(2);
+  expect(await catchUp.promise).toBe('H2_READY');
 });

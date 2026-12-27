@@ -3,7 +3,7 @@ import type { RuntimeAdapter, RuntimeAdapterReadQuery } from '@xln/core/node/api
 import { getAdapter } from './adapter';
 import { useApp } from './store';
 import { createActivityPageReader } from './financial/activity-reader';
-import { createAdapterReadCache, type AdapterReadCache } from './read-cache';
+import { getAdapterReadCache } from './read-cache';
 import { createSubmissionGuard } from './submission';
 
 export type ReadState<T> = {
@@ -41,18 +41,6 @@ export function useSubmission<Action extends string>(onError?: (message: string)
   return { busy, submit };
 }
 
-let sharedState: {
-  adapter: RuntimeAdapter;
-  cache: AdapterReadCache;
-} | null = null;
-
-function getSharedAdapterState(adapter: RuntimeAdapter) {
-  if (!sharedState || sharedState.adapter !== adapter) {
-    sharedState = { adapter, cache: createAdapterReadCache() };
-  }
-  return sharedState;
-}
-
 /**
  * Adapter read that refreshes on every committed runtime frame. Activity
  * retains its page and reads only new frames instead of rescanning history.
@@ -71,7 +59,7 @@ export function useAdapterRead<T>(path: string | null, query?: RuntimeAdapterRea
   const readCached = (): { hit: boolean; value: T | null } => {
     const adapter = getAdapter();
     if (!path || path === 'activity' || !adapter || status !== 'connected') return { hit: false, value: null };
-    const cached = getSharedAdapterState(adapter).cache.get<T>(readKey, height);
+    const cached = getAdapterReadCache(adapter).get<T>(readKey, height);
     return cached.hit ? { hit: true, value: cached.value } : { hit: false, value: null };
   };
   const initial = readCached();
@@ -92,26 +80,26 @@ export function useAdapterRead<T>(path: string | null, query?: RuntimeAdapterRea
 
   useEffect(() => {
     const adapter = getAdapter();
-    if (adapter && status !== 'connected') {
-      getSharedAdapterState(adapter).cache.reset();
-    }
     if (!path || !adapter || status !== 'connected') {
       return;
     }
     const gen = ++generation.current;
     let cancelled = false;
-    const shared = getSharedAdapterState(adapter);
+    const shared = getAdapterReadCache(adapter);
     // Repeated effects, concurrent callers, and route switches join the same
     // height- and epoch-keyed LRU cache and in-flight read.
     if (!activityReader) {
-      const cached = shared.cache.get<T>(readKey, height);
+      // Defensive sync so standalone hook usage outside `adapter.ts` attach()
+      // also fences stale hits after a height rollback.
+      shared.observeHeight(height);
+      const cached = shared.get<T>(readKey, height);
       if (cached.hit) {
         setData(cached.value);
         setResolvedKey(readKey);
         setError(null);
         return;
       }
-      const request = shared.cache.read<T>(readKey, height, status, () => adapter.read<T>(path, query));
+      const request = shared.read<T>(readKey, height, status, () => adapter.read<T>(path, query));
       request.promise
         .then(result => {
           if (cancelled || gen !== generation.current) return;
@@ -122,6 +110,10 @@ export function useAdapterRead<T>(path: string | null, query?: RuntimeAdapterRea
         })
         .catch((readError: unknown) => {
           if (cancelled || gen !== generation.current) return;
+          if (request.height !== height) {
+            setCatchUpTick(t => t + 1);
+            return;
+          }
           setData(null);
           setResolvedKey(readKey);
           setError(readError instanceof Error ? readError.message : String(readError));
@@ -170,9 +162,9 @@ export function useAdapterRead<T>(path: string | null, query?: RuntimeAdapterRea
 
   const refresh = useCallback(() => {
     const adapter = getAdapter();
-    if (adapter) getSharedAdapterState(adapter).cache.invalidate(readKey);
+    if (adapter && path && path !== 'activity') getAdapterReadCache(adapter).invalidate(readKey);
     setManualTick(t => t + 1);
-  }, [readKey]);
+  }, [path, readKey]);
 
   const active = Boolean(path) && status === 'connected';
   const current = active && resolvedKey === readKey;

@@ -1,3 +1,5 @@
+import type { RuntimeAdapter } from '@xln/core/node/api/runtime-adapter/types';
+
 export const MAX_ADAPTER_READ_CACHE_ENTRIES = 256;
 
 export type AdapterReadCacheHit<T> = { hit: true; value: T } | { hit: false };
@@ -9,6 +11,7 @@ export type AdapterReadFlight<T> = {
 
 export type AdapterReadCache = {
   get<T>(readKey: string, height: number): AdapterReadCacheHit<T>;
+  observeHeight(height: number): void;
   invalidate(readKey: string): void;
   reset(): void;
   read<T>(readKey: string, height: number, status: string, load: () => Promise<T>): AdapterReadFlight<T>;
@@ -96,6 +99,10 @@ export function createAdapterReadCache(maxEntries = MAX_ADAPTER_READ_CACHE_ENTRI
       return { hit: true, value: entry.value as T };
     },
 
+    observeHeight(height: number): void {
+      syncObservedHeight(height);
+    },
+
     invalidate(readKey: string): void {
       cache.delete(readKey);
       const nextEpoch = currentEpoch(readKey) + 1;
@@ -143,4 +150,28 @@ export function createAdapterReadCache(maxEntries = MAX_ADAPTER_READ_CACHE_ENTRI
 
     size: () => cache.size,
   };
+}
+
+let sharedAdapterCache: { adapter: RuntimeAdapter; cache: AdapterReadCache } | null = null;
+
+export function getAdapterReadCache(adapter: RuntimeAdapter): AdapterReadCache {
+  if (!sharedAdapterCache || sharedAdapterCache.adapter !== adapter) {
+    sharedAdapterCache = { adapter, cache: createAdapterReadCache() };
+  }
+  return sharedAdapterCache.cache;
+}
+
+export function syncAdapterReadCache(adapter: RuntimeAdapter): void {
+  const cache = getAdapterReadCache(adapter);
+  if (adapter.status !== 'connected') {
+    cache.reset();
+    return;
+  }
+  cache.observeHeight(adapter.currentHeight);
+}
+
+export function clearAdapterReadCache(adapter: RuntimeAdapter | null): void {
+  if (!adapter || !sharedAdapterCache || sharedAdapterCache.adapter !== adapter) return;
+  sharedAdapterCache.cache.reset();
+  sharedAdapterCache = null;
 }

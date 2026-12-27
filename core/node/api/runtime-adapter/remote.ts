@@ -589,9 +589,11 @@ export class RemoteRuntimeAdapter implements RuntimeAdapter {
     if (!pending) return;
     this.pending.delete(message.inReplyTo);
     if (message.ok) {
-      // Auth establishes a fresh connection frontier. Reads can lag behind a
-      // newer tick while persistence catches up, so they must stay monotonic.
-      this.noteHeight(heightFromPayload(message.payload), { allowDecrease: pending.op === 'auth' });
+      // authenticate() sets the verified connection frontier from response.currentHeight;
+      // skipping auth replies here avoids a momentary height-0 dip on ensureOwnerCommandLane().
+      if (pending.op !== 'auth') {
+        this.noteHeight(heightFromPayload(message.payload));
+      }
       pending.resolve(message.payload);
     } else {
       pending.reject(new RuntimeAdapterError(message.error.code, message.error.message, message.error.retryable));
