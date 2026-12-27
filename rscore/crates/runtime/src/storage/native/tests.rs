@@ -2041,8 +2041,11 @@ fn snappy_compresses_sstable_and_reads_uncompressed_db() {
         db.compact_range(&[], &[0xff]).expect("compact uncompressed");
     }
     // Reopen with Snappy enabled: old uncompressed blocks read cleanly, new data compresses.
-    let mut store = NativeRuntimeStore::open(&path, NativeStorageConfig::default())
-        .expect("reopen with snappy");
+    let cfg = NativeStorageConfig {
+        checkpoint_period_frames: 500,
+        ..NativeStorageConfig::default()
+    };
+    let mut store = NativeRuntimeStore::open(&path, cfg.clone()).expect("reopen with snappy");
     assert_eq!(store.head.latest_height, initial_count);
     assert_eq!(
         store.read_outputs_at(1).expect("read old uncompressed frame"),
@@ -2072,8 +2075,7 @@ fn snappy_compresses_sstable_and_reads_uncompressed_db() {
         on_disk < logical_bytes / 2,
         "expected Snappy SSTable ({on_disk} B) < 50% of logical outputs ({logical_bytes} B)"
     );
-    let mut reopened = NativeRuntimeStore::open(&path, NativeStorageConfig::default())
-        .expect("reopen after compact");
+    let mut reopened = NativeRuntimeStore::open(&path, cfg).expect("reopen after compact");
     assert_eq!(reopened.head.latest_height, total_frames);
     assert_eq!(
         reopened.read_outputs_at(1).expect("read frame 1"),
