@@ -558,6 +558,8 @@ describe('release gate ordering', () => {
     // start-hub.js must fail loudly if the watchtower private key ever leaks into xln-hub env.
     expect(readFileSync(join(kit, 'start-hub.js'), 'utf8')).toContain('XLN_HUB_FORBIDS_WATCHTOWER_PRIVATE_KEY');
     for (const [, variable] of text.matchAll(/\$\{([A-Z_]+)/g)) expect(readme).toContain(variable!);
+    const quickStartEnv = /2\. Create `ops\/deploy\/hub-in-a-box\/\.env`[\s\S]*?```bash\n([\s\S]*?)```/.exec(readme)?.[1] ?? '';
+    for (const [, variable] of text.matchAll(/\$\{([A-Z_]+):\?/g)) expect(quickStartEnv).toContain(`${variable!}=`);
     for (const [path] of readme.matchAll(/(?:packages|scripts|ops|jurisdictions)\/[\w./-]+\.(?:json|js|ts|yml|md)/g)) {
       expect(existsSync(path)).toBe(true);
     }
