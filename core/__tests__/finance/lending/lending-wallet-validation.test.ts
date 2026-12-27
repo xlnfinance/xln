@@ -51,17 +51,34 @@ describe('lending wallet tx builders validate inputs loudly', () => {
     }
   });
 
-  test('rejects non-positive amounts, demand loans, and invalid maxLateMs', () => {
-    expect(() =>
-      buildLendingOfferTx({ hubEntityId: HUB, tokenId: 1, amount: 0n, termId: '1d', interestBps: 0 }),
-    ).toThrow('LENDING_OFFER_AMOUNT_MUST_BE_POSITIVE');
-    expect(() =>
-      buildLendingBorrowTx({ hubEntityId: HUB, tokenId: 1, amount: 0n, termId: '1d', maxInterestBps: 0, maxLateMs: 60_000 }),
-    ).toThrow('LENDING_BORROW_AMOUNT_MUST_BE_POSITIVE');
+  test('allows zero maxLateMs (no late interest after due date)', () => {
+    const borrow = buildLendingBorrowTx({
+      hubEntityId: HUB,
+      tokenId: 1,
+      amount: 100n,
+      termId: '1m',
+      maxInterestBps: 0,
+      maxLateMs: 0,
+    });
+    expect(borrow.type).toBe('lendingBorrow');
+    if (borrow.type === 'lendingBorrow') {
+      expect(borrow.data.maxLateMs).toBe(0);
+    }
+  });
+
+  test('rejects non-positive or non-bigint amounts, demand loans, and invalid maxLateMs', () => {
+    for (const badAmount of [0n, -1n, Number.NaN as unknown as bigint, '100' as unknown as bigint]) {
+      expect(() =>
+        buildLendingOfferTx({ hubEntityId: HUB, tokenId: 1, amount: badAmount, termId: '1d', interestBps: 0 }),
+      ).toThrow('LENDING_OFFER_AMOUNT_MUST_BE_POSITIVE');
+      expect(() =>
+        buildLendingBorrowTx({ hubEntityId: HUB, tokenId: 1, amount: badAmount, termId: '1d', maxInterestBps: 0, maxLateMs: 0 }),
+      ).toThrow('LENDING_BORROW_AMOUNT_MUST_BE_POSITIVE');
+    }
     expect(() =>
       buildLendingBorrowTx({ hubEntityId: HUB, tokenId: 1, amount: 100n, termId: 'demand', maxInterestBps: 0, maxLateMs: 60_000 }),
     ).toThrow('LENDING_LOAN_TERM_REQUIRED');
-    for (const badLate of [0, -100, 1.5, Number.NaN]) {
+    for (const badLate of [-1, -100, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER]) {
       expect(() =>
         buildLendingBorrowTx({ hubEntityId: HUB, tokenId: 1, amount: 100n, termId: '1d', maxInterestBps: 0, maxLateMs: badLate }),
       ).toThrow('LENDING_MAX_LATE_WINDOW_INVALID');

@@ -4,7 +4,8 @@ import { hasQueuedWork, heldForwardWaits } from '../../../account/consensus/held
 import { effectiveAccountOutCapacity } from '../../../account/validation/lending-risk';
 import { localAvailableOutboundCapacity } from '../../../books/pay/outbound-capacity';
 import { sameMatchCapacity } from '../../../entity/tx/handlers/account/orderbook/same/capacity';
-import type { SameOrderbookPass } from '../../../entity/tx/handlers/account/orderbook/same/pass';
+import { matchingDebtorLendingClaim, queuedTokenDebit, type SameOrderbookPass } from '../../../entity/tx/handlers/account/orderbook/same/pass';
+import { lendingCovenantHash, lendingMaximumAmount } from '../../../protocol/dispute/lending-covenant';
 import type { EntityState } from '../../../entity/types';
 import type { AccountReplica, AccountTx } from '../../../types/account';
 import { entity, makeAccount, putTestAccountDelta } from '../../helpers/cross-j';
@@ -946,6 +947,30 @@ describe('Lending + Swapbooks capacity isolation', () => {
         900,
       );
       expect(fund.ok).toBe(true);
+      // Keep a second unrelated subcontract alive so subcontracts.size > 0 after payout
+      // and applyAccountTx executes lendingRiskAdmissionError during swap_resolve.
+      putTestAccountDelta(account, {
+        tokenId: 99, collateral: 100n, ondelta: 100n, offdelta: 0n,
+        leftCreditLimit: 0n, rightCreditLimit: 0n, leftAllowance: 0n, rightAllowance: 0n, leftHold: 0n, rightHold: 0n,
+      });
+      const unrelatedFund = await applyAccountTxToMutableReplica(
+        account,
+        {
+          type: 'lending_fund',
+          data: {
+            positionId: 'lend-7777777777777777',
+            hubEntityId: HUB,
+            lenderEntityId: USER,
+            tokenId: 99,
+            amount: 10n,
+            termId: 'demand',
+            interestBps: 0,
+          },
+        },
+        true,
+        910,
+      );
+      expect(unrelatedFund.ok).toBe(true);
       const closeReq = await applyAccountTxToMutableReplica(
         account,
         {
@@ -1037,5 +1062,153 @@ describe('Lending + Swapbooks capacity isolation', () => {
     // Total 3099 => projected room=2099 < 2100 -> cancel-taker.
     const tight = await buildCloseCase(3_099n);
     expect(sameMatchCapacity(tight.pass)({ orderId: 'bid-maker-close' } as never, 'offer-close-payout', 11n, 1_000_000n)).toBe('cancel-taker');
+  });
+
+  test('C2 R2: lending_repay overpayment and duplicate claimHash cap queued reserves without false cancel-taker', async () => {
+    const buildRepayCase = async (opts: {
+      repayAmount: bigint;
+      interestBps?: number;
+      duplicate?: boolean;
+      extraCollateral?: bigint;
+    }) => {
+      const account = makeAccount(USER, HUB);
+      const interestBps = opts.interestBps ?? 0;
+      const startUser = 2_100n + (opts.extraCollateral ?? 0n);
+      putTestAccountDelta(account, {
+        tokenId: 1, collateral: startUser + 1_000n, ondelta: startUser, offdelta: 0n,
+        leftCreditLimit: 0n, rightCreditLimit: 0n, leftAllowance: 0n, rightAllowance: 0n, leftHold: 0n, rightHold: 0n,
+      });
+      putTestAccountDelta(account, {
+        tokenId: 2, collateral: 2_000_000n, ondelta: 2_000_000n, offdelta: 0n,
+        leftCreditLimit: 0n, rightCreditLimit: 0n, leftAllowance: 0n, rightAllowance: 0n, leftHold: 0n, rightHold: 0n,
+      });
+      const borrowReq = await applyAccountTxToMutableReplica(
+        account,
+        {
+          type: 'lending_borrow_request',
+          data: {
+            requestId: 'borrow-9999999999999999', hubEntityId: HUB, borrowerEntityId: USER,
+            tokenId: 1, amount: 1_000n, termId: '1d', maxInterestBps: 500,
+            maxLateMs: 0, expiresAt: 10_000,
+          },
+        },
+        true,
+        1_000,
+      );
+      expect(borrowReq.ok).toBe(true);
+      const disburse = await applyAccountTxToMutableReplica(
+        account,
+        {
+          type: 'lending_disburse',
+          data: {
+            loanId: 'loan-9999999999999999', requestId: 'borrow-9999999999999999',
+            hubEntityId: HUB, borrowerEntityId: USER,
+            tokenId: 1, amount: 1_000n, termId: '1d', interestBps, maxInterestBps: 500,
+            lateMs: 0, maxLateMs: 0, expiresAt: 10_000,
+          },
+        },
+        false,
+        1_100,
+      );
+      expect(disburse.ok).toBe(true);
+      const placed = await applyAccountTxToMutableReplica(
+        account,
+        {
+          type: 'swap_offer',
+          data: {
+            offerId: 'offer-repay', makerIsLeft: true,
+            giveTokenId: 2, giveTokenDecimals: 6, giveAmount: 2_000_000n,
+            wantTokenId: 1, wantTokenDecimals: 6, wantAmount: 2_000n,
+            maxFee: 0n, minNetReceive: 2_000n, priceTicks: 10n, timeInForce: 0, nonce: 1n,
+          },
+        },
+        true,
+        1_200,
+      );
+      expect(placed.ok).toBe(true);
+      const claim = account.state.subcontracts.get('loan-9999999999999999')!;
+      if (!('kind' in claim)) throw new Error('expected lending covenant');
+      const claimHash = lendingCovenantHash(claim);
+      const maxClaim = lendingMaximumAmount(claim);
+      const repayTx: AccountTx = {
+        type: 'lending_repay',
+        data: {
+          loanId: 'loan-9999999999999999',
+          hubEntityId: HUB,
+          borrowerEntityId: USER,
+          tokenId: 1,
+          amount: opts.repayAmount,
+          claimHash,
+        },
+      };
+      const staged = opts.duplicate ? [repayTx, repayTx] : [repayTx];
+      const other = makeAccount(entity('33'), HUB);
+      putTestAccountDelta(other, {
+        tokenId: 1, collateral: 10_000n, ondelta: 10_000n, offdelta: 0n,
+        leftCreditLimit: 0n, rightCreditLimit: 0n, leftAllowance: 0n, rightAllowance: 0n, leftHold: 0n, rightHold: 0n,
+      });
+      putTestAccountDelta(other, {
+        tokenId: 2, collateral: 5_000_000n, ondelta: 0n, offdelta: 0n,
+        leftCreditLimit: 0n, rightCreditLimit: 0n, leftAllowance: 0n, rightAllowance: 0n, leftHold: 0n, rightHold: 0n,
+      });
+      const pass = {
+        hubState: { accounts: new Map<string, AccountReplica>([[USER, account], [entity('33'), other]]) },
+        accountTxs: [], nextDebitTx: 0, queuedDebits: new Map(), subcontractObligations: new Map(),
+        stagedAccountTxs: (accountId: string) => (accountId === USER ? staged : []),
+        orderbookOfferMeta: new Map([
+          ['bid-maker-repay', {
+            offerId: 'bid-maker-repay', accountId: entity('33'), makerIsLeft: true,
+            giveTokenId: 1, giveTokenDecimals: 6, giveAmount: 1_100n,
+            wantTokenId: 2, wantTokenDecimals: 6, wantAmount: 1_000_000n, priceTicks: 11n, timeInForce: 0,
+          }],
+          ['offer-repay', {
+            offerId: 'offer-repay', accountId: USER, makerIsLeft: true,
+            giveTokenId: 2, giveTokenDecimals: 6, giveAmount: 2_000_000n,
+            wantTokenId: 1, wantTokenDecimals: 6, wantAmount: 2_000n, priceTicks: 10n, timeInForce: 0,
+          }],
+        ]),
+      } as unknown as SameOrderbookPass;
+      return { account, repayTx, pass, maxClaim, claimHash };
+    };
+
+    // Overpayment (1001n against 1000n loan) caps queued debit at 1000n; remaining baseOut=2100 >= 1100 -> fill.
+    const overpaid = await buildRepayCase({ repayAmount: 1_001n });
+    expect(queuedTokenDebit(overpaid.account, [overpaid.repayTx], 1, true)).toBe(1_000n);
+    expect(sameMatchCapacity(overpaid.pass)({ orderId: 'bid-maker-repay' } as never, 'offer-repay', 11n, 1_000_000n)).toBe('fill');
+    const appliedRepay = await applyAccountTxToMutableReplica(overpaid.account, overpaid.repayTx, true, 1_300);
+    expect(appliedRepay.ok).toBe(true);
+    const appliedSwap = await applyAccountTxToMutableReplica(
+      overpaid.account,
+      {
+        type: 'swap_resolve',
+        data: {
+          offerId: 'offer-repay', giveTokenId: 2, wantTokenId: 1,
+          expectedRestingGiveAmount: 2_000_000n, giveAmount: 1_000_000n, wantAmount: 1_100n, feeAmount: 0n, cancelRemainder: false,
+        },
+      },
+      true,
+      1_400,
+    );
+    expect(appliedSwap.ok).toBe(true);
+
+    // Duplicate queued repay against exact same claimHash reserves once, not twice.
+    const dup = await buildRepayCase({ repayAmount: 1_001n, duplicate: true });
+    expect(queuedTokenDebit(dup.account, [dup.repayTx, dup.repayTx], 1, true)).toBe(1_000n);
+    expect(sameMatchCapacity(dup.pass)({ orderId: 'bid-maker-repay' } as never, 'offer-repay', 11n, 1_000_000n)).toBe('fill');
+
+    // Partial repay with non-zero interestBps preserves exact room for fill.
+    const partial = await buildRepayCase({ repayAmount: 400n, interestBps: 100 });
+    expect(partial.maxClaim).toBeGreaterThan(1_000n);
+    expect(queuedTokenDebit(partial.account, [partial.repayTx], 1, true)).toBe(400n);
+    expect(sameMatchCapacity(partial.pass)({ orderId: 'bid-maker-repay' } as never, 'offer-repay', 11n, 1_000_000n)).toBe('fill');
+
+    // Wrong tokenId and creditor perspective (iAmLeft !== payerIsLeft) never match debtor claim.
+    if (overpaid.repayTx.type !== 'lending_repay') throw new Error('expected lending_repay');
+    const wrongTokenTx: AccountTx = {
+      type: 'lending_repay',
+      data: { ...overpaid.repayTx.data, tokenId: 2 },
+    };
+    expect(matchingDebtorLendingClaim(dup.account, wrongTokenTx, 1, true, true)).toBeUndefined();
+    expect(matchingDebtorLendingClaim(dup.account, dup.repayTx, 1, false, true)).toBeUndefined();
   });
 });

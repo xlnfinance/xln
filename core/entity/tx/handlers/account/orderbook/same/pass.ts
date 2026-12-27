@@ -1,4 +1,5 @@
-import type { AccountReplica, AccountTx } from '../../../../../../types/account';
+import type { AccountLendingCovenant, AccountReplica, AccountTx } from '../../../../../../types/account';
+import { lendingCovenantHash, lendingMaximumAmount } from '../../../../../../protocol/dispute/lending-covenant';
 import { deriveSameOrderbookPriceBandBounds } from '../../../../../../books/swap/price-band';
 import { haltRuntimeFailure } from '../../../../../../protocol/errors/failure-taxonomy';
 
@@ -223,6 +224,31 @@ export const hasPendingFrameTokenDebit = (account: AccountReplica, tokenId: numb
     return debit === 'all' || debit?.tokenId === tokenId;
   }));
 
+/**
+ * Matches an uncommitted debtor lending payout/repay against the exact active
+ * covenant revision it settles, on the matching perspective and token only.
+ */
+export const matchingDebtorLendingClaim = (
+  account: AccountReplica,
+  tx: AccountTx,
+  tokenId: number,
+  payerIsLeft: boolean,
+  iAmLeft: boolean,
+): AccountLendingCovenant | undefined => {
+  if (iAmLeft !== payerIsLeft) return undefined;
+  if (tx.type !== 'lending_repay' && tx.type !== 'lending_close_payout') return undefined;
+  if (tx.data.tokenId !== tokenId) return undefined;
+  const claimId = tx.type === 'lending_close_payout' ? tx.data.positionId : tx.data.loanId;
+  const claim = account.state.subcontracts?.get(claimId);
+  if (!claim || !('kind' in claim) || claim.tokenId !== tokenId || claim.creditorIsLeft === payerIsLeft) {
+    return undefined;
+  }
+  if (tx.type === 'lending_repay') {
+    return claim.kind === 'loan' && tx.data.claimHash === lendingCovenantHash(claim) ? claim : undefined;
+  }
+  return claim.kind === 'savings' || claim.kind === 'demand' ? claim : undefined;
+};
+
 /** What these uncommitted txs can still take from one side's outCapacity in tokenId. */
 export const queuedTokenDebit = (
   account: AccountReplica,
@@ -231,8 +257,21 @@ export const queuedTokenDebit = (
   payerIsLeft: boolean,
 ): bigint => {
   const { iAmLeft } = getAccountPerspective(account.state, account.proofHeader.fromEntity);
+  const seenClaimKeys = new Set<string>();
   let total = 0n;
   for (const tx of txs) {
+    const claim = matchingDebtorLendingClaim(account, tx, tokenId, payerIsLeft, iAmLeft);
+    if (claim && (tx.type === 'lending_repay' || tx.type === 'lending_close_payout')) {
+      const claimKey = tx.type === 'lending_repay'
+        ? `repay:${tx.data.loanId}:${tx.data.claimHash}`
+        : `payout:${tx.data.positionId}`;
+      // A duplicate queued tx against the exact same covenant revision/position is rejected at apply time.
+      if (seenClaimKeys.has(claimKey)) continue;
+      seenClaimKeys.add(claimKey);
+      const maxClaim = lendingMaximumAmount(claim);
+      total += tx.data.amount < maxClaim ? tx.data.amount : maxClaim;
+      continue;
+    }
     const debit = outboundDebit(tx);
     if (debit && debit !== 'all' && debit.tokenId === tokenId && (debit.payerIsLeft ?? iAmLeft) === payerIsLeft) {
       total += debit.amount;
