@@ -98,7 +98,7 @@ export {
   listArchivedWalEpochs,
 } from './database/epoch-archive';
 export { computeStorageFrameHash, computeStoragePostStateHash } from './hashes';
-export { verifyStorageSnapshotAtHeight, verifyStorageSnapshotIntegrity } from './read/verify';
+export { verifyStorageSnapshotAtHeight } from './read/verify';
 export {
   findStorageLatestSnapshotAtOrBelow,
   listStorageSnapshotEntityIds,
