@@ -269,7 +269,8 @@ export const readBatchedErc20TokenInfos = async (
     });
     const responses = await sendRpcBatch(batch);
     for (let index = 0; index < chunk.length; index += 1) {
-      const entry = chunk[index]!;
+      const entry = chunk[index];
+      if (!entry) throw new TokenRegistryReadError(`TOKEN_METADATA_ENTRY_MISSING:${start + index}`);
       const baseId = index * 3;
       const unavailable = (field: string, cause: unknown): TokenRegistryReadError => new TokenRegistryReadError(
         `TOKEN_METADATA_UNAVAILABLE:${entry.tokenId}:${field}:${cause instanceof Error ? cause.message : String(cause)}`, cause,

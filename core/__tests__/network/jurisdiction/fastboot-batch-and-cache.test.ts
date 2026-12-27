@@ -200,6 +200,25 @@ describe('FastBoot W2 batched RPC and cache seeding', () => {
         globalThis.fetch = async () => { fetches += 1; throw new Error('SHOULD_NOT_FETCH'); };
         const { seedBrowserJurisdictionsCache, loadJurisdictionsAsync } = await import(${JSON.stringify(loaderPath)});
         try { seedBrowserJurisdictionsCache({ bad: true }); process.exit(2); } catch {}
+        const t0 = Date.now();
+        // Future timestamp before seeding must leave cache empty; expired must also be ignored.
+        seedBrowserJurisdictionsCache({
+          version: '1',
+          lastUpdated: '2026-12-28T00:00:00.000Z',
+          jurisdictions: {
+            arrakis: {
+              name: 'Future testnet',
+              chainId: 31340,
+              blockTimeMs: 1000,
+              rpc: '/rpc',
+              explorer: '',
+              currency: 'ETH',
+              status: 'active',
+              contracts: { depository: '0x${'a'.repeat(40)}', entityRegistry: '0x${'b'.repeat(40)}' },
+            },
+          },
+          defaults: { timeout: 30000, retryAttempts: 3, gasLimit: 1000000 },
+        }, t0 + 60_000);
         seedBrowserJurisdictionsCache({
           version: '1',
           lastUpdated: '2026-12-28T00:00:00.000Z',
@@ -216,11 +235,10 @@ describe('FastBoot W2 batched RPC and cache seeding', () => {
             },
           },
           defaults: { timeout: 30000, retryAttempts: 3, gasLimit: 1000000 },
-        });
+        }, t0);
         const loaded = await loadJurisdictionsAsync();
         if (fetches !== 0 || loaded.jurisdictions.arrakis.chainId !== 31337) process.exit(3);
-        const now = Date.now();
-        // Expired, future, or older fetchedAt must never replace a newer cached payload.
+        // Expired and older fetchedAt must never replace the newer cached payload at t0.
         seedBrowserJurisdictionsCache({
           version: '1',
           lastUpdated: '2026-12-28T00:00:00.000Z',
@@ -237,7 +255,7 @@ describe('FastBoot W2 batched RPC and cache seeding', () => {
             },
           },
           defaults: { timeout: 30000, retryAttempts: 3, gasLimit: 1000000 },
-        }, now - 20_000);
+        }, t0 - 20_000);
         seedBrowserJurisdictionsCache({
           version: '1',
           lastUpdated: '2026-12-28T00:00:00.000Z',
@@ -254,7 +272,7 @@ describe('FastBoot W2 batched RPC and cache seeding', () => {
             },
           },
           defaults: { timeout: 30000, retryAttempts: 3, gasLimit: 1000000 },
-        }, now - 1);
+        }, t0 - 1);
         const stillFresh = await loadJurisdictionsAsync();
         if (fetches !== 0 || stillFresh.jurisdictions.arrakis.chainId !== 31337) process.exit(4);
       `],

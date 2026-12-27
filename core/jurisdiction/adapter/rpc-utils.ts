@@ -102,8 +102,9 @@ export type BatchCapableRpcProvider = ethers.JsonRpcProvider & {
 
 export const getJsonRpcBatchSender = (provider: ethers.Provider): JsonRpcBatchSender | undefined => {
   const candidate = provider as Partial<BatchCapableRpcProvider>;
-  return typeof candidate.sendJsonRpcBatch === 'function'
-    ? (batch: RpcBatchRequest[]) => candidate.sendJsonRpcBatch!(batch)
+  const sender = candidate.sendJsonRpcBatch;
+  return typeof sender === 'function'
+    ? (batch: RpcBatchRequest[]) => sender.call(candidate, batch)
     : undefined;
 };
 
