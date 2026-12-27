@@ -12,6 +12,7 @@ import { buildNonFungibleTokenInfo } from '../registry/token-metadata';
 import { readDepositoryAnchorBase } from './state-anchor/rpc-depository-base';
 import { readVerifiedGetProof } from './state-anchor/rpc-state-proof';
 import { depositoryTokenCountSlot, depositoryTokenEntrySlot } from './state-anchor/rpc-storage-slots';
+import { MAX_RPC_BATCH_CALLS, type JsonRpcBatchSender, type RpcBatchRequest } from '../rpc-utils';
 
 export type AuthenticatedTokenBlock = {
   blockNumber: number;
@@ -51,6 +52,7 @@ type RpcReadDeps = {
   hasProcessedBatch: ReadMethods['hasProcessedBatch'];
   readEntityRegistryActionReceipt(entityId: string, actionNonce: bigint): Promise<JEvent | null>;
   sendRpc?: (method: string, params: unknown[]) => Promise<unknown>;
+  sendRpcBatch?: JsonRpcBatchSender;
   readAuthenticatedTokenBlock?: (refresh?: boolean) => Promise<AuthenticatedTokenBlock>;
 };
 
@@ -240,6 +242,78 @@ const decodeProvenTokenEntry = (
   };
 };
 
+const MAX_ERC20_BATCH_TOKENS = Math.floor(MAX_RPC_BATCH_CALLS / 3);
+
+export const readBatchedErc20TokenInfos = async (
+  sendRpcBatch: JsonRpcBatchSender,
+  blockHash: string,
+  entries: ReadonlyArray<{ tokenId: number; contractAddress: string; externalTokenId: bigint }>,
+): Promise<Map<number, JTokenInfo>> => {
+  const results = new Map<number, JTokenInfo>();
+  const symbolData = ERC20_METADATA_INTERFACE.encodeFunctionData('symbol');
+  const nameData = ERC20_METADATA_INTERFACE.encodeFunctionData('name');
+  const decimalsData = ERC20_METADATA_INTERFACE.encodeFunctionData('decimals');
+  for (let start = 0; start < entries.length; start += MAX_ERC20_BATCH_TOKENS) {
+    const chunk = entries.slice(start, start + MAX_ERC20_BATCH_TOKENS);
+    const batch: RpcBatchRequest[] = chunk.flatMap((entry, index) => {
+      const baseId = index * 3;
+      return [
+        { id: baseId + 1, jsonrpc: '2.0', method: 'eth_call', params: [{ to: entry.contractAddress, data: symbolData }, { blockHash }] },
+        { id: baseId + 2, jsonrpc: '2.0', method: 'eth_call', params: [{ to: entry.contractAddress, data: nameData }, { blockHash }] },
+        { id: baseId + 3, jsonrpc: '2.0', method: 'eth_call', params: [{ to: entry.contractAddress, data: decimalsData }, { blockHash }] },
+      ];
+    });
+    const responses = await sendRpcBatch(batch);
+    for (let index = 0; index < chunk.length; index += 1) {
+      const entry = chunk[index]!;
+      const baseId = index * 3;
+      const unavailable = (field: string, cause: unknown): TokenRegistryReadError => new TokenRegistryReadError(
+        `TOKEN_METADATA_UNAVAILABLE:${entry.tokenId}:${field}:${cause instanceof Error ? cause.message : String(cause)}`, cause,
+      );
+      const decodeText = (id: number, field: string, placeholder: string): string => {
+        const item = responses.get(id);
+        if (!item) throw unavailable(field, new Error('RPC_BATCH_RESPONSE_MISSING'));
+        if (item.error) {
+          const err = new Error(String(item.error.message || 'unknown'));
+          if (isRpcExecutionFailure(err)) return placeholder;
+          throw unavailable(field, err);
+        }
+        if (typeof item.result !== 'string' || !item.result.startsWith('0x')) return placeholder;
+        try {
+          return String(ERC20_METADATA_INTERFACE.decodeFunctionResult(field, item.result)[0]).trim() || placeholder;
+        } catch {
+          return placeholder;
+        }
+      };
+      const decimalsItem = responses.get(baseId + 3);
+      if (!decimalsItem) throw unavailable('decimals', new Error('RPC_BATCH_RESPONSE_MISSING'));
+      if (decimalsItem.error) throw unavailable('decimals', new Error(String(decimalsItem.error.message || 'unknown')));
+      if (typeof decimalsItem.result !== 'string' || !decimalsItem.result.startsWith('0x')) {
+        throw unavailable('decimals', new Error('ERC20_CALL_INVALID:decimals'));
+      }
+      let decimals: number;
+      try {
+        decimals = Number(ERC20_METADATA_INTERFACE.decodeFunctionResult('decimals', decimalsItem.result)[0]);
+      } catch (cause) {
+        throw unavailable('decimals', cause);
+      }
+      if (!Number.isSafeInteger(decimals) || decimals < 0 || decimals > 255) {
+        throw new TokenRegistryReadError(`TOKEN_METADATA_INVALID:${entry.tokenId}:decimals:${String(decimals)}`);
+      }
+      results.set(entry.tokenId, {
+        symbol: decodeText(baseId + 1, 'symbol', `TKN-${entry.tokenId}`),
+        name: decodeText(baseId + 2, 'name', `Token #${entry.tokenId}`),
+        address: entry.contractAddress,
+        decimals,
+        tokenId: entry.tokenId,
+        tokenType: 0,
+        externalTokenId: entry.externalTokenId,
+      });
+    }
+  }
+  return results;
+};
+
 const readAuthenticatedTokenRegistry = async (
   deps: RpcReadDeps,
   cached: { blockNumber: number; blockHash: string; tokens: readonly JTokenInfo[] } | null,
@@ -296,7 +370,30 @@ const readAuthenticatedTokenRegistry = async (
     }
   }
   const pinnedBlock: PinnedBlockCall = { sendRpc, blockHash };
+  let batchedErc20: Map<number, JTokenInfo> | null = null;
+  if (deps.sendRpcBatch) {
+    const erc20Entries: Array<{ tokenId: number; contractAddress: string; externalTokenId: bigint }> = [];
+    for (const tokenId of tokenIds) {
+      const entry = provenEntries.get(tokenId);
+      if (!entry) throw new TokenRegistryReadError(`TOKEN_REGISTRY_PROOF_ENTRY_MISSING:${tokenId}`);
+      if (entry.contractAddress === ethers.ZeroAddress) {
+        throw new TokenRegistryReadError(`TOKEN_REGISTRY_ENTRY_ADDRESS_INVALID:${tokenId}`);
+      }
+      if (Number(entry.tokenType) === 0) {
+        erc20Entries.push({
+          tokenId,
+          contractAddress: ethers.getAddress(entry.contractAddress),
+          externalTokenId: entry.externalTokenId,
+        });
+      }
+    }
+    if (erc20Entries.length > 0) {
+      batchedErc20 = await readBatchedErc20TokenInfos(deps.sendRpcBatch, blockHash, erc20Entries);
+    }
+  }
   const added = await settleInOrder(tokenIds.map(tokenId => () => {
+    const predecoded = batchedErc20?.get(tokenId);
+    if (predecoded) return Promise.resolve(predecoded);
     const entry = provenEntries.get(tokenId);
     if (!entry) throw new TokenRegistryReadError(`TOKEN_REGISTRY_PROOF_ENTRY_MISSING:${tokenId}`);
     return buildTokenRegistryInfo(

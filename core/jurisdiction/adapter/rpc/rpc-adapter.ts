@@ -12,6 +12,7 @@ import { createRpcChainIo } from './rpc-chain-io';
 import { createRpcContractStack } from './rpc-contract-stack';
 import { createRpcLifecycleMethods } from './rpc-lifecycle';
 import { readAndAssertRpcChainId } from './rpc-network';
+import { getJsonRpcBatchSender } from '../rpc-utils';
 import {
   isTransientRpcUnavailableError,
 } from '../rpc-public';
@@ -76,14 +77,17 @@ const createAuthenticatedTokenReadOptions = (
   provider: ethers.JsonRpcProvider,
   getDeploymentBlock: () => number,
   initialHeader: InitialLatestHeaderSlot,
-) => (config.mode === 'tron'
-  ? {}
-  : {
-      sendRpc: (method: string, params: unknown[]) => provider.send(method, params),
-      readAuthenticatedTokenBlock: createAuthenticatedTokenBlockReader(
-        config, provider, getDeploymentBlock, initialHeader,
-      ),
-    });
+) => {
+  if (config.mode === 'tron') return {};
+  const sendRpcBatch = getJsonRpcBatchSender(provider);
+  return {
+    sendRpc: (method: string, params: unknown[]) => provider.send(method, params),
+    ...(sendRpcBatch ? { sendRpcBatch } : {}),
+    readAuthenticatedTokenBlock: createAuthenticatedTokenBlockReader(
+      config, provider, getDeploymentBlock, initialHeader,
+    ),
+  };
+};
 
 const createRpcPreparedTransactionMethods = (
   config: JAdapterConfig,
@@ -128,6 +132,15 @@ const connectRpcContractStack = async (
     onBeforeDeploy: () => initialHeader.clear(),
   };
   if (config.fromReplica) {
+    if (config.mode !== 'tron' && getJsonRpcBatchSender(provider)) {
+      let batchedChainId: number | undefined;
+      const stack = await createRpcContractStack(config, provider, signer, chainIo, {
+        ...stackOptions,
+        onChainIdVerified: id => { batchedChainId = id; },
+      });
+      if (batchedChainId === undefined) throw new Error('RPC_ATTACH_BATCH_CHAIN_ID_MISSING');
+      return { rpcChainId: batchedChainId, stack };
+    }
     const [chainIdResult, stackResult] = await Promise.allSettled([
       readAndAssertRpcChainId(provider, config.chainId),
       createRpcContractStack(config, provider, signer, chainIo, stackOptions),

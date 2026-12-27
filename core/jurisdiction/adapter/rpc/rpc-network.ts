@@ -4,11 +4,7 @@ export type RpcChainIdReader = {
   send(method: string, params: readonly unknown[]): Promise<unknown>;
 };
 
-export const readAndAssertRpcChainId = async (
-  provider: RpcChainIdReader,
-  configuredChainId: number,
-): Promise<number> => {
-  const raw = await provider.send('eth_chainId', []);
+export const assertRpcChainIdRaw = (raw: unknown, configuredChainId: number): number => {
   const actualChainId = Number(BigInt(String(raw)));
   assertArgument(
     actualChainId === Number(configuredChainId),
@@ -18,3 +14,8 @@ export const readAndAssertRpcChainId = async (
   );
   return actualChainId;
 };
+
+export const readAndAssertRpcChainId = async (
+  provider: RpcChainIdReader,
+  configuredChainId: number,
+): Promise<number> => assertRpcChainIdRaw(await provider.send('eth_chainId', []), configuredChainId);

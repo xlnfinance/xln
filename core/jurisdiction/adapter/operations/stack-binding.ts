@@ -20,16 +20,46 @@ type EntityRegistryShareDepositoryReader = {
  * an attacker can point replica metadata at a second live EntityRegistry and
  * make validators observe a registration history Depository never authorizes.
  */
+export const assertDepositoryEntityRegistryBindingValues = (
+  context: string,
+  depositoryValue: unknown,
+  configuredEntityRegistry: unknown,
+  linkedEntityRegistry: unknown,
+  linkedShareDepository?: unknown,
+): void => {
+  const configured = canonicalJStackAddress(
+    `${context}:configured_entity_registry`,
+    configuredEntityRegistry,
+  );
+  const depositoryAddress = canonicalJStackAddress(`${context}:depository`, depositoryValue);
+  const linked = canonicalJStackAddress(`${context}:linked_entity_registry`, linkedEntityRegistry);
+  if (linked !== configured) {
+    throw new Error(
+      `J_STACK_ENTITY_REGISTRY_MISMATCH:${context}` +
+      `:depository=${depositoryAddress}:configured=${configured}:linked=${linked}`,
+    );
+  }
+  if (linkedShareDepository !== undefined) {
+    const reverseLinked = canonicalJStackAddress(
+      `${context}:linked_share_depository`,
+      linkedShareDepository,
+    );
+    if (reverseLinked !== depositoryAddress) {
+      throw new Error(
+        `J_STACK_SHARE_DEPOSITORY_MISMATCH:${context}` +
+        `:entityRegistry=${configured}:expected=${depositoryAddress}:actual=${reverseLinked}`,
+      );
+    }
+  }
+};
+
 export const assertDepositoryEntityRegistryBinding = async (
   context: string,
   depository: DepositoryEntityRegistryReader,
   configuredEntityRegistry: unknown,
   entityRegistry?: EntityRegistryShareDepositoryReader,
 ): Promise<void> => {
-  const configured = canonicalJStackAddress(
-    `${context}:configured_entity_registry`,
-    configuredEntityRegistry,
-  );
+  canonicalJStackAddress(`${context}:configured_entity_registry`, configuredEntityRegistry);
   const [addressResult, linkedResult, reverseResult] = await Promise.all([
     depository.getAddress().then(
       value => ({ ok: true as const, value }),
@@ -49,25 +79,12 @@ export const assertDepositoryEntityRegistryBinding = async (
   // Every binding read is settled before throwing so destroy() sees zero pending RPC reads.
   if (!addressResult.ok) throw addressResult.error;
   if (!linkedResult.ok) throw linkedResult.error;
-  const depositoryAddress = canonicalJStackAddress(`${context}:depository`, addressResult.value);
-  const linked = canonicalJStackAddress(`${context}:linked_entity_registry`, linkedResult.value);
-  if (linked !== configured) {
-    throw new Error(
-      `J_STACK_ENTITY_REGISTRY_MISMATCH:${context}` +
-      `:depository=${depositoryAddress}:configured=${configured}:linked=${linked}`,
-    );
-  }
-  if (reverseResult) {
-    if (!reverseResult.ok) throw reverseResult.error;
-    const reverseLinked = canonicalJStackAddress(
-      `${context}:linked_share_depository`,
-      reverseResult.value,
-    );
-    if (reverseLinked !== depositoryAddress) {
-      throw new Error(
-        `J_STACK_SHARE_DEPOSITORY_MISMATCH:${context}` +
-        `:entityRegistry=${configured}:expected=${depositoryAddress}:actual=${reverseLinked}`,
-      );
-    }
-  }
+  if (reverseResult && !reverseResult.ok) throw reverseResult.error;
+  assertDepositoryEntityRegistryBindingValues(
+    context,
+    addressResult.value,
+    configuredEntityRegistry,
+    linkedResult.value,
+    reverseResult ? reverseResult.value : undefined,
+  );
 };

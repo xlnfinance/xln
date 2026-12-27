@@ -1,5 +1,6 @@
 import { HubListUnavailable, loadHubDirectory, type HubDirectoryEntry } from '@xln/frontend/lib/utils/onboarding/hub-directory';
 import { forgetPaymentTerminalCursor } from '@xln/frontend/lib/stores/network/paymentTerminalMonitor';
+import { seedBrowserJurisdictionsCache } from '@xln/core/jurisdiction/adapter/kernel/jurisdiction-loader';
 import { siteOrigin } from '@xln/core/support/site-origin';
 import { sameJurisdictionIdentity } from '@xln/core/jurisdiction/machine/jurisdiction-runtime';
 import { assertDemoNetwork, newTestWalletPhrase } from '@xln/frontend/lib/config/demo-accounts';
@@ -220,19 +221,27 @@ export async function loadStackJurisdictions(apiBase: string): Promise<StackJuri
 
 /** Null only when discovery succeeds with no active jurisdictions. */
 export async function detectStack(apiBase: string = siteOrigin(), restart?: TestnetRestart): Promise<Stack | null> {
-  // One deadline for discovery. An offline or failed catalog needs no Hub lookup.
+  // One deadline for discovery. Overlap hub listing with jurisdiction lookup;
+  // an offline or failed catalog still ignores hub errors.
   const signal = AbortSignal.timeout(8_000);
+  const hubsOutcomePromise = loadHubDirectory(apiBase, signal).then(
+    hubs => ({ ok: true as const, hubs }),
+    (error: unknown) => ({ ok: false as const, error }),
+  );
   const jurisdictionsPayload = await fetchJurisdictions(apiBase, signal);
   const jurisdictions = pickJurisdictions(jurisdictionsPayload, apiBase);
   const jurisdiction = jurisdictions[0];
   if (!jurisdiction) return null;
+  if (apiBase === siteOrigin()) seedBrowserJurisdictionsCache(jurisdictionsPayload);
   stackJurisdictionsCache.set(apiBase, jurisdictions);
   const networks = decodeNetworkCatalog(jurisdictionsPayload['jurisdictions'], new Set(jurisdictions.map(chain => chain.key)));
-  // Clearing a retired testnet is reported once, so it runs only when nothing after it can fail on I/O.
-  const hubs = await loadHubDirectory(apiBase, signal).catch((error: unknown) => {
-    if (error instanceof HubListUnavailable) return null;
-    throw error;
-  });
+  const hubsOutcome = await hubsOutcomePromise;
+  let hubs: StackHub[] | null = null;
+  if (hubsOutcome.ok) {
+    hubs = hubsOutcome.hubs;
+  } else if (!(hubsOutcome.error instanceof HubListUnavailable)) {
+    throw hubsOutcome.error;
+  }
   const preflight = await reconcileRetiredTestnetPayload(jurisdictionsPayload, {
     development: import.meta.env.DEV,
     hostname: new URL(siteOrigin()).hostname,

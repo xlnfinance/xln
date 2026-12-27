@@ -13,6 +13,7 @@ import {
 } from '../chain-ids';
 import { createRpcAdapter } from '../rpc/rpc-adapter';
 import { rpcLog } from '../rpc-public';
+import { sendRpcBatch, type RpcBatchRequest, type RpcBatchResponse } from '../rpc-utils';
 import type { JAdapter, JAdapterConfig } from '../types';
 
 const DEFAULT_RPC_POLLING_INTERVAL_MS = 1_000;
@@ -106,6 +107,14 @@ class XlnJsonRpcProvider extends ethers.JsonRpcProvider {
     } finally {
       this.pendingReads.delete(pending);
     }
+  }
+
+  sendJsonRpcBatch(batch: RpcBatchRequest[]): Promise<Map<number, RpcBatchResponse>> {
+    const pending = sendRpcBatch(this._getConnection().url, batch);
+    this.pendingReads.add(pending);
+    return pending.finally(() => {
+      this.pendingReads.delete(pending);
+    });
   }
 
   /**

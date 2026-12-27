@@ -92,6 +92,19 @@ export type RpcBatchResponse = {
   error?: { message?: string };
 };
 
+export type JsonRpcBatchSender = (batch: RpcBatchRequest[]) => Promise<Map<number, RpcBatchResponse>>;
+
+export type BatchCapableRpcProvider = ethers.JsonRpcProvider & {
+  sendJsonRpcBatch: JsonRpcBatchSender;
+};
+
+export const getJsonRpcBatchSender = (provider: ethers.Provider): JsonRpcBatchSender | undefined => {
+  const candidate = provider as Partial<BatchCapableRpcProvider>;
+  return typeof candidate.sendJsonRpcBatch === 'function'
+    ? (batch: RpcBatchRequest[]) => candidate.sendJsonRpcBatch!(batch)
+    : undefined;
+};
+
 export const decodeRpcResponse = (value: unknown): RpcBatchResponse => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new RpcTransportUnavailableError('RPC_BATCH_ITEM_INVALID');

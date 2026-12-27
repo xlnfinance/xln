@@ -144,8 +144,9 @@ export function Gate() {
     let alive = true;
     setStack(undefined);
     setFailure(null);
-    // Warm runtime.js immediately in parallel with discovery.
+    // Warm runtime.js and the Home screen chunk immediately in parallel with discovery.
     warmXLN();
+    void import('./Home').catch(() => undefined);
     const probe = !retry && discoveryRef.current ? discoveryRef.current.result : discover(retry?.restart);
     void probe.then(result => {
       if (!alive) return;
