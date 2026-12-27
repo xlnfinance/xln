@@ -411,6 +411,38 @@ describe('cross-j fat-frame opening admission', () => {
     expect(selection.rejectedLegs.every(leg =>
       leg.reason === 'pair-match-failed' && leg.detail.includes('opening-authorization-absent'))).toBe(true);
   });
+
+  test('cohort with broken atomic markers never poisons the per-tick hash-ladder index for a valid cohort', () => {
+    for (const mode of ['fullHash', 'partialRoot'] as const) {
+      const env = admissionEnv();
+      const brokenFirst = makeAuthorizedOpeningPair(
+        env,
+        `order-broken-${mode}`,
+        mode === 'fullHash' ? secret('aa') : secret('f1'),
+        mode === 'partialRoot' ? secret('bb') : secret('b1'),
+        1,
+        true,
+      );
+      // Lone atomic marker on the first leg breaks Cohort A's atomic grouping.
+      brokenFirst[0].atomicCrossJurisdictionPair = { phase: 'proposal', pairKey: `broken-${mode}` };
+      const validSecond = makeAuthorizedOpeningPair(
+        env,
+        `order-valid-${mode}`,
+        mode === 'fullHash' ? secret('aa') : secret('f2'),
+        mode === 'partialRoot' ? secret('bb') : secret('b2'),
+        2,
+        true,
+      );
+      const selection = selectMatchedCrossJAccountInputPairs(env, [...brokenFirst, ...validSecond]);
+      expect(selection.pairs).toHaveLength(1);
+      expect(selection.pairs[0]?.sourceAccountFrame.height).toBe(2);
+      expect(selection.pairs[0]?.targetAccountFrame.height).toBe(2);
+      expect(selection.rejectedLegs).toHaveLength(2);
+      expect(selection.rejectedLegs.some(leg => leg.reason === 'atomic-group-invalid')).toBe(true);
+      expect(selection.rejectedLegs.some(leg =>
+        leg.detail.some(detail => detail.includes('opening-shared-hash-material')))).toBe(false);
+    }
+  });
 });
 
 const expectPullHashCollisionRejected = (

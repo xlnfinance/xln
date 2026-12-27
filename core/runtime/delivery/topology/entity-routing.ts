@@ -1109,6 +1109,16 @@ const pairMatchFailure = (
   return openingPairAuthorizationFailure(env, group, inputs, getRuntimeOwners);
 };
 
+const atomicMarkerMismatchForPair = (
+  atomicGroupsByIndex: ReadonlyMap<number, readonly number[]>,
+  sourceIndex: number,
+  targetIndex: number,
+): boolean => {
+  const validForPair = (group: readonly number[] | undefined): boolean =>
+    group === undefined || (group.length === 2 && group.includes(sourceIndex) && group.includes(targetIndex));
+  return !validForPair(atomicGroupsByIndex.get(sourceIndex)) || !validForPair(atomicGroupsByIndex.get(targetIndex));
+};
+
 /**
  * Records why each leg was dropped. This used to fold group-level failures into
  * the caller's candidate-level `invalidIndexes` with no detail, so a cohort that
@@ -1121,6 +1131,7 @@ const matchCrossJCandidateGroups = (
   inputs: readonly RoutedEntityInput[],
   invalidIndexes: Set<number>,
   pairMatchFailures: Map<number, string[]>,
+  atomicGroupsByIndex: ReadonlyMap<number, readonly number[]>,
 ): CrossJAccountInputPair[] => {
   const pairs: CrossJAccountInputPair[] = [];
   let cachedHashLadderOwners: RuntimeHashLadderOwners | null = null;
@@ -1142,6 +1153,12 @@ const matchCrossJCandidateGroups = (
     const [source, target] = [...group].sort((left, right) => left.inputIndex - right.inputIndex);
     if (!source || !target) {
       rejectGroup(groupIndexes, `cohort-size:${group.length}`);
+      continue;
+    }
+    // Skip cohorts whose atomic envelope markers do not form an exact 2-leg pair
+    // before committing their staged hashladders, so classifyAtomicCrossJOutcomes
+    // rejects them as atomic-group-invalid without poisoning a later valid cohort.
+    if (atomicMarkerMismatchForPair(atomicGroupsByIndex, source.inputIndex, target.inputIndex)) {
       continue;
     }
     const matchCheck = pairMatchFailure(env, group, inputs, source, target, getRuntimeHashLadderOwners);
@@ -1536,6 +1553,10 @@ export const selectMatchedCrossJAccountInputPairs = (
   }
 
   const grouped = groupUncommittedCrossJCandidates(candidates, inputs);
+  const atomicGroupsByIndex = new Map<number, readonly number[]>();
+  for (const group of atomicGroups.values()) {
+    for (const inputIndex of group) atomicGroupsByIndex.set(inputIndex, group);
+  }
   const pairMatchFailures = new Map<number, string[]>();
   const pairs = matchCrossJCandidateGroups(
     env,
@@ -1543,6 +1564,7 @@ export const selectMatchedCrossJAccountInputPairs = (
     inputs,
     grouped.invalidIndexes,
     pairMatchFailures,
+    atomicGroupsByIndex,
   );
   const allCandidateIndexes = new Set(grouped.candidates.map(candidate => candidate.inputIndex));
   const pairedIndexes = new Set(pairs.flatMap(pair => [pair.sourceInputIndex, pair.targetInputIndex]));
