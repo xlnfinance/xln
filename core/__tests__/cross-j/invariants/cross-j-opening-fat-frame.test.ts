@@ -7,6 +7,7 @@ import type { AccountState, AccountTx } from '../../../types/account';
 import {
   cloneCrossJurisdictionRoute,
   deriveCrossJurisdictionPullId,
+  signedCrossJurisdictionAmountForBeneficiary,
   withCanonicalCrossJurisdictionRouteHash,
 } from '../../../extensions/cross-j';
 import { createEmptyEnv } from '../../../runtime';
@@ -250,6 +251,165 @@ describe('cross-j fat-frame opening admission', () => {
     expect(selection.pairs).toEqual([]);
     expect(selection.rejectedLegs.some(leg =>
       leg.detail.some(detail => detail.includes('opening-shared-hash-material')))).toBe(true);
+  });
+
+  const makeAuthorizedOpeningPair = (
+    env: ReturnType<typeof admissionEnv>,
+    orderId: string,
+    fullHash: string,
+    partialRoot: string,
+    frameHeight: number,
+    registerAuth: boolean,
+  ): [RoutedEntityInput, RoutedEntityInput] => {
+    const sourceJ = makeJurisdiction('Source', 1, '11', '12');
+    const targetJ = makeJurisdiction('Target', 2, '21', '22');
+    const canonical = withCanonicalCrossJurisdictionRouteHash({
+      orderId,
+      sourceSignerId: sourceSigner,
+      targetSignerId: targetSigner,
+      source: {
+        jurisdiction: jref(sourceJ),
+        entityId: sourceUser,
+        counterpartyEntityId: sourceHub,
+        tokenId: 1,
+        amount: 10n,
+      },
+      target: {
+        jurisdiction: jref(targetJ),
+        entityId: targetHub,
+        counterpartyEntityId: targetUser,
+        tokenId: 2,
+        amount: 20n,
+      },
+      status: 'intent',
+      createdAt: 1_000,
+      updatedAt: 1_000,
+    });
+    const route: CrossJurisdictionSwapRoute = {
+      ...canonical,
+      sourcePull: {
+        pullId: deriveCrossJurisdictionPullId(canonical, 'source'),
+        tokenId: 1,
+        amount: 10n,
+        signedAmount: signedCrossJurisdictionAmountForBeneficiary(sourceHub, sourceUser, 10n),
+        fullHash,
+        partialRoot,
+      },
+      targetPull: {
+        pullId: deriveCrossJurisdictionPullId(canonical, 'target'),
+        tokenId: 2,
+        amount: 20n,
+        signedAmount: signedCrossJurisdictionAmountForBeneficiary(targetUser, targetHub, 20n),
+        fullHash,
+        partialRoot,
+      },
+    };
+    if (registerAuth) {
+      for (const key of [`${sourceUser}:${sourceSigner}`, `${targetUser}:${targetSigner}`]) {
+        const replica = env.state.eReplicas.get(key);
+        if (!replica) throw new Error(`missing replica ${key}`);
+        replica.state.crossJurisdictionAuthorizations ??= new Map();
+        replica.state.crossJurisdictionAuthorizations.set(orderId, cloneCrossJurisdictionRoute(canonical));
+      }
+    }
+    const frame = { height: frameHeight, timestamp: 1_000 };
+    const left: RoutedEntityInput = {
+      runtimeId: addr('c1'),
+      entityId: sourceUser,
+      signerId: sourceSigner,
+      sourceRuntimeFrame: frame,
+      entityTxs: [{
+        type: 'accountInput',
+        data: {
+          kind: 'ack_frame',
+          fromEntityId: sourceHub,
+          toEntityId: sourceUser,
+          domain: { chainId: 1, depositoryAddress: addr('d1') },
+          proposal: {
+            frame: {
+              height: frameHeight,
+              timestamp: 1_000,
+              jHeight: 0,
+              accountTxs: [pullLockTx(route, 'source')],
+              prevFrameHash: 'genesis',
+              accountStateRoot: secret('11'),
+              stateHash: secret('12'),
+              deltas: [],
+              byLeft: sourceHub < sourceUser,
+            },
+          },
+        },
+      }],
+    };
+    const right: RoutedEntityInput = {
+      runtimeId: addr('c1'),
+      entityId: targetUser,
+      signerId: targetSigner,
+      sourceRuntimeFrame: frame,
+      entityTxs: [{
+        type: 'accountInput',
+        data: {
+          kind: 'ack_frame',
+          fromEntityId: targetHub,
+          toEntityId: targetUser,
+          domain: { chainId: 2, depositoryAddress: addr('d2') },
+          proposal: {
+            frame: {
+              height: frameHeight,
+              timestamp: 1_000,
+              jHeight: 0,
+              accountTxs: [pullLockTx(route, 'target')],
+              prevFrameHash: 'genesis',
+              accountStateRoot: secret('21'),
+              stateHash: secret('22'),
+              deltas: [],
+              byLeft: targetHub < targetUser,
+            },
+          },
+        },
+      }],
+    };
+    return [left, right];
+  };
+
+  test('admits first authorized cohort and rejects second distinct cohort sharing fullHash or partialRoot in the same tick', () => {
+    for (const mode of ['fullHash', 'partialRoot'] as const) {
+      const env = admissionEnv();
+      const first = makeAuthorizedOpeningPair(
+        env,
+        `order-a-${mode}`,
+        mode === 'fullHash' ? secret('aa') : secret('f1'),
+        mode === 'partialRoot' ? secret('bb') : secret('p1'),
+        1,
+        true,
+      );
+      const second = makeAuthorizedOpeningPair(
+        env,
+        `order-b-${mode}`,
+        mode === 'fullHash' ? secret('aa') : secret('f2'),
+        mode === 'partialRoot' ? secret('bb') : secret('p2'),
+        2,
+        true,
+      );
+      const selection = selectMatchedCrossJAccountInputPairs(env, [...first, ...second]);
+      expect(selection.pairs).toHaveLength(1);
+      expect(selection.rejectedLegs).toHaveLength(2);
+      expect(selection.rejectedLegs.every(leg => leg.reason === 'pair-match-failed')).toBe(true);
+      expect(selection.rejectedLegs.every(leg =>
+        leg.detail.some(detail => detail.includes(`opening-shared-hash-material:`) && detail.includes(mode)))).toBe(true);
+    }
+  });
+
+  test('rejected unauthorized cohort does not poison the per-tick hash-ladder index for a valid cohort', () => {
+    const env = admissionEnv();
+    const sharedFullHash = secret('ee');
+    const unauthorizedFirst = makeAuthorizedOpeningPair(env, 'order-unauth', sharedFullHash, secret('p1'), 1, false);
+    const authorizedSecond = makeAuthorizedOpeningPair(env, 'order-valid', sharedFullHash, secret('p2'), 2, true);
+    const selection = selectMatchedCrossJAccountInputPairs(env, [...unauthorizedFirst, ...authorizedSecond]);
+    expect(selection.pairs).toHaveLength(1);
+    expect(selection.rejectedLegs).toHaveLength(2);
+    expect(selection.rejectedLegs.every(leg =>
+      leg.reason === 'pair-match-failed' && leg.detail.includes('opening-authorization-absent'))).toBe(true);
   });
 });
 

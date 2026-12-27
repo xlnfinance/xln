@@ -869,9 +869,14 @@ const rememberHashLadderOwner = (
   return null;
 };
 
+type RuntimeHashLadderOwners = {
+  byFullHash: Map<string, string>;
+  byPartialRoot: Map<string, string>;
+};
+
 const collectRuntimeHashLadderOwners = (
   env: RuntimeReplica,
-): { byFullHash: Map<string, string>; byPartialRoot: Map<string, string> } => {
+): RuntimeHashLadderOwners => {
   const byFullHash = new Map<string, string>();
   const byPartialRoot = new Map<string, string>();
   const rememberRoutePulls = (
@@ -910,42 +915,59 @@ const collectRuntimeHashLadderOwners = (
   return { byFullHash, byPartialRoot };
 };
 
+type SharedHashMaterialCheck =
+  | { failure: string }
+  | { failure: null; stagedRoutes: Map<string, { fullHash: string; partialRoot: string }> };
+
+// Validate opening hashladder uniqueness against the lazy per-tick runtime index
+// without mutating it: rejected cohorts must never poison later cohorts, while
+// accepted cohorts commit their staged routes into the index after full auth.
 const openingSharedHashMaterialFailure = (
-  env: RuntimeReplica,
   group: readonly CrossJAdmissionFrameCandidate[],
-): string | null => {
+  getRuntimeOwners: () => RuntimeHashLadderOwners,
+): SharedHashMaterialCheck => {
   const byRoute = new Map<string, { fullHash: string; partialRoot: string }>();
-  const { byFullHash, byPartialRoot } = collectRuntimeHashLadderOwners(env);
+  const stagedFull = new Map<string, string>();
+  const stagedPartial = new Map<string, string>();
+  const runtimeOwners = getRuntimeOwners();
   for (const candidate of group) {
     for (const pull of [...candidate.sourcePulls, ...candidate.targetPulls]) {
       const { leg, route } = pull.data;
       const orderId = String(route.orderId || '').trim();
-      if (!orderId) return 'opening-order-id-missing';
+      if (!orderId) return { failure: 'opening-order-id-missing' };
       const routeHash = normalizeOpeningHash(route.routeHash || '');
-      if (!routeHash) return `opening-route-hash-missing:${orderId}`;
+      if (!routeHash) return { failure: `opening-route-hash-missing:${orderId}` };
       const terms = crossJurisdictionLegPull(route, leg);
-      if (!terms) return `opening-pull-missing:${orderId}`;
+      if (!terms) return { failure: `opening-pull-missing:${orderId}` };
       const fullHash = normalizeOpeningHash(terms.fullHash);
       const partialRoot = normalizeOpeningHash(terms.partialRoot);
       const existing = byRoute.get(routeHash);
       if (existing) {
         if (existing.fullHash !== fullHash || existing.partialRoot !== partialRoot) {
-          return `opening-intra-route-hash-divergent:${routeHash}`;
+          return { failure: `opening-intra-route-hash-divergent:${routeHash}` };
         }
         continue;
       }
+      const runtimeFullOwner = runtimeOwners.byFullHash.get(fullHash);
+      if (runtimeFullOwner && runtimeFullOwner !== routeHash) {
+        return { failure: `opening-shared-hash-material:${runtimeFullOwner}/${routeHash}:fullHash` };
+      }
+      const runtimePartialOwner = runtimeOwners.byPartialRoot.get(partialRoot);
+      if (runtimePartialOwner && runtimePartialOwner !== routeHash) {
+        return { failure: `opening-shared-hash-material:${runtimePartialOwner}/${routeHash}:partialRoot` };
+      }
       const conflict = rememberHashLadderOwner(
-        byFullHash,
-        byPartialRoot,
+        stagedFull,
+        stagedPartial,
         routeHash,
         fullHash,
         partialRoot,
       );
-      if (conflict) return conflict;
+      if (conflict) return { failure: conflict };
       byRoute.set(routeHash, { fullHash, partialRoot });
     }
   }
-  return null;
+  return { failure: null, stagedRoutes: byRoute };
 };
 
 const authorizeOpeningSourcePull = (
@@ -1020,18 +1042,19 @@ const openingPairAuthorizationFailure = (
   env: RuntimeReplica,
   group: readonly CrossJAdmissionFrameCandidate[],
   inputs: readonly RoutedEntityInput[],
-): string | null => {
-  if (group[0]?.phase !== 'proposal') return null;
+  getRuntimeOwners: () => RuntimeHashLadderOwners,
+): SharedHashMaterialCheck => {
+  if (group[0]?.phase !== 'proposal') return { failure: null, stagedRoutes: new Map() };
   const hasOpening = group.some(candidate =>
     candidate.sourcePulls.length > 0 || candidate.targetPulls.length > 0);
-  if (!hasOpening) return null;
-  if (group.length !== 2) return `opening-cohort-size:${group.length}`;
+  if (!hasOpening) return { failure: null, stagedRoutes: new Map() };
+  if (group.length !== 2) return { failure: `opening-cohort-size:${group.length}` };
 
-  const sharedHashFailure = openingSharedHashMaterialFailure(env, group);
-  if (sharedHashFailure) return sharedHashFailure;
+  const sharedHashCheck = openingSharedHashMaterialFailure(group, getRuntimeOwners);
+  if (sharedHashCheck.failure !== null) return sharedHashCheck;
 
   const [left, right] = group;
-  if (!left || !right) return `opening-cohort-size:${group.length}`;
+  if (!left || !right) return { failure: `opening-cohort-size:${group.length}` };
   // Walk both orientations so dual-pull mirrored frames authorize every
   // sourcePull, not only those that happen to sit on a uni-directional leg.
   for (const [sourceCandidate, targetCandidate] of [
@@ -1040,7 +1063,7 @@ const openingPairAuthorizationFailure = (
   ] as const) {
     const sourceInput = inputs[sourceCandidate.inputIndex];
     const targetInput = inputs[targetCandidate.inputIndex];
-    if (!sourceInput || !targetInput) return 'opening-input-missing';
+    if (!sourceInput || !targetInput) return { failure: 'opening-input-missing' };
     for (const sourcePull of sourceCandidate.sourcePulls) {
       const failure = authorizeOpeningSourcePull(
         env,
@@ -1050,10 +1073,10 @@ const openingPairAuthorizationFailure = (
         targetInput,
         sourcePull,
       );
-      if (failure) return failure;
+      if (failure) return { failure };
     }
   }
-  return null;
+  return sharedHashCheck;
 };
 
 const cohortShapeFailure = (
@@ -1074,15 +1097,16 @@ const pairMatchFailure = (
   inputs: readonly RoutedEntityInput[],
   source: CrossJAdmissionFrameCandidate,
   target: CrossJAdmissionFrameCandidate,
-): string | null => {
+  getRuntimeOwners: () => RuntimeHashLadderOwners,
+): SharedHashMaterialCheck => {
   const sourceInput = requireIndexedInput(inputs, source.inputIndex);
   const targetInput = requireIndexedInput(inputs, target.inputIndex);
   if (!targetsDistinctSiblingEntities(inputs, source.inputIndex, target.inputIndex)) {
-    return 'legs-target-same-entity';
+    return { failure: 'legs-target-same-entity' };
   }
-  if (!sameSourceRuntimeFrame(sourceInput, targetInput)) return 'legs-source-frame-differs';
-  if (!admissionFramesMatch(source, target)) return 'legs-frames-do-not-pair';
-  return openingPairAuthorizationFailure(env, group, inputs);
+  if (!sameSourceRuntimeFrame(sourceInput, targetInput)) return { failure: 'legs-source-frame-differs' };
+  if (!admissionFramesMatch(source, target)) return { failure: 'legs-frames-do-not-pair' };
+  return openingPairAuthorizationFailure(env, group, inputs, getRuntimeOwners);
 };
 
 /**
@@ -1099,6 +1123,9 @@ const matchCrossJCandidateGroups = (
   pairMatchFailures: Map<number, string[]>,
 ): CrossJAccountInputPair[] => {
   const pairs: CrossJAccountInputPair[] = [];
+  let cachedHashLadderOwners: RuntimeHashLadderOwners | null = null;
+  const getRuntimeHashLadderOwners = (): RuntimeHashLadderOwners =>
+    (cachedHashLadderOwners ??= collectRuntimeHashLadderOwners(env));
   const rejectGroup = (groupIndexes: ReadonlySet<number>, reason: string): void => {
     for (const inputIndex of groupIndexes) {
       invalidIndexes.add(inputIndex);
@@ -1117,10 +1144,17 @@ const matchCrossJCandidateGroups = (
       rejectGroup(groupIndexes, `cohort-size:${group.length}`);
       continue;
     }
-    const matchFailure = pairMatchFailure(env, group, inputs, source, target);
-    if (matchFailure) {
-      rejectGroup(groupIndexes, matchFailure);
+    const matchCheck = pairMatchFailure(env, group, inputs, source, target, getRuntimeHashLadderOwners);
+    if (matchCheck.failure !== null) {
+      rejectGroup(groupIndexes, matchCheck.failure);
       continue;
+    }
+    if (matchCheck.stagedRoutes.size > 0) {
+      const owners = getRuntimeHashLadderOwners();
+      for (const [routeHash, { fullHash, partialRoot }] of matchCheck.stagedRoutes) {
+        owners.byFullHash.set(fullHash, routeHash);
+        owners.byPartialRoot.set(partialRoot, routeHash);
+      }
     }
     const sourceInput = requireIndexedInput(inputs, source.inputIndex);
     const targetInput = requireIndexedInput(inputs, target.inputIndex);
