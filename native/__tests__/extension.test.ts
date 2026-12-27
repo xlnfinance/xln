@@ -165,7 +165,7 @@ function loadServiceWorkerHarness(options?: {
 	return { listeners, calls, origin };
 }
 
-test('service worker lifecycle manages panel, alarm, offscreen deduplication, and SPA navigation fallback', async () => {
+test('service worker lifecycle manages panel, alarm, offscreen deduplication, and SPA navigation routing', async () => {
 	let resolveContexts: (value: Array<{ documentUrl: string }>) => void = () => undefined;
 	const contextsGate = new Promise<Array<{ documentUrl: string }>>(resolve => { resolveContexts = resolve; });
 	let contextCalls = 0;
