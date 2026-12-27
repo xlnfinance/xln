@@ -1,4 +1,5 @@
 import type { RuntimeActivityFilters } from '../../../storage/views/activity-types';
+import type { ReadMerkleExplorerOptions } from '../../../storage/read/merkle-explorer';
 import type { RuntimeReplica } from '../../../../runtime/types';
 import { RuntimeAdapterError } from '../errors';
 import { resolveRuntimeAdapterRead } from '../resolve';
@@ -26,7 +27,7 @@ const buildRuntimeAdapterReadContext = (env: RuntimeReplica, deps: RuntimeAdapte
   ...(deps.readHead ? { readHead: () => deps.readHead?.(env) ?? Promise.resolve(null) } : {}),
   ...(deps.readMerkleNode
     ? {
-        readMerkleNode: options =>
+        readMerkleNode: (options: ReadMerkleExplorerOptions) =>
           deps.readMerkleNode?.(env, options) ??
           Promise.reject(new RuntimeAdapterError('E_INTERNAL', 'merkle explorer reader did not return')),
       }
