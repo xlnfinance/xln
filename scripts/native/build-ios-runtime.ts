@@ -24,7 +24,7 @@ export function buildIosRuntime(reuse = false): void {
     throw new Error('IOS_NETWORK_ORIGIN_INVALID');
   }
   if (!reuse) {
-    const env = { ...process.env, XLN_UI_STACK_ORIGIN: apiBase, VITE_XLN_WATCHTOWER_URL: recoveryUrl };
+    const env = { ...process.env, XLN_UI_STACK_ORIGIN: apiBase, XLN_UI_MOBILE_SITE: '', VITE_XLN_WATCHTOWER_URL: recoveryUrl };
     for (const cmd of [
       ['bun', 'run', 'runtime:bundle'],
       ['bunx', 'vite', 'build', '--mode', 'ios'],

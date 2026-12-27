@@ -68,11 +68,15 @@ const mobileSiteMetaOrigin = process.env['XLN_UI_MOBILE_SITE']?.trim() || '';
 
 /** Inject the Capacitor mobile site origin into index.html before offlineCopy computes its SHA-256 manifest. */
 function mobileSiteMeta(origin: string): Plugin {
+	const validated = new URL(origin).origin;
 	return {
 		name: 'xln-mobile-site-meta',
 		transformIndexHtml(html) {
 			if (/<meta\s+name="xln-site"/i.test(html)) return html;
-			return html.replace('</head>', `  <meta name="xln-site" content="${origin}" />\n</head>`);
+			return {
+				html,
+				tags: [{ tag: 'meta', attrs: { name: 'xln-site', content: validated }, injectTo: 'head' }],
+			};
 		},
 	};
 }

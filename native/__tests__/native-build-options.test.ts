@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -61,14 +62,22 @@ describe('native build pipeline options', () => {
 			const digest = runtimeDigest(root);
 			mkdirSync(join(root, 'assets'), { recursive: true });
 			for (const name of parts) writeFileSync(join(root, 'assets', `${name}-${digest}.js`), name);
-			writeFileSync(join(root, 'index.html'), '<script src="/ui/assets/main.js"></script>');
+			const writeHtml = (html: string, hashHtml = html) => {
+				writeFileSync(join(root, 'index.html'), html);
+				const sha = createHash('sha256').update(hashHtml).digest('base64');
+				writeFileSync(join(root, 'offline-worker.js'), `const FILES = {"index.html":"${sha}"};`);
+			};
+			writeHtml('<script src="/ui/assets/main.js"></script>');
 			expect(() => assertMobileWallet(root)).toThrow('MOBILE_WALLET_BASE_MISMATCH');
-			writeFileSync(join(root, 'index.html'), '<script src="/assets/main.js"></script>');
+			writeHtml('<script src="/assets/main.js"></script>');
 			expect(() => assertMobileWallet(root)).toThrow('MOBILE_WALLET_SITE_META_MISSING');
 			const meta = '<meta name="xln-site" content="https://xln.finance" />';
-			writeFileSync(join(root, 'index.html'), `${meta}<script src="/assets/main.js"></script>`);
+			writeHtml(`${meta}<script src="/assets/main.js"></script>`);
 			expect(() => assertMobileWallet(root)).toThrow('MOBILE_WALLET_ASSET_MISSING:assets/main.js');
 			writeFileSync(join(root, 'assets', 'main.js'), 'console.log("ok");');
+			writeHtml(`${meta}<script src="/assets/main.js"></script>`, '<script src="/assets/main.js"></script>');
+			expect(() => assertMobileWallet(root, 'https://xln.finance')).toThrow('MOBILE_WALLET_OFFLINE_HASH_MISMATCH');
+			writeHtml(`${meta}<script src="/assets/main.js"></script>`);
 			assertMobileWallet(root, 'https://xln.finance');
 			expect(() => assertMobileWallet(root, 'https://other.example')).toThrow('MOBILE_WALLET_SITE_META_MISMATCH');
 			writeFileSync(join(root, 'assets', `account-worker-${digest}.js`), 'different');

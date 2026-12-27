@@ -315,14 +315,21 @@ function resolveMobileSiteOrigin(): string {
 // site origin metadata, and runtime bundle parity so a hosted /ui/ build or stale worker
 // never leaks into iOS/Android artifacts.
 export function assertMobileWallet(walletDir: string, expectedSite?: string): void {
-	for (const file of ['index.html', 'runtime.js', 'account-worker.js']) {
+	for (const file of ['index.html', 'runtime.js', 'account-worker.js', 'offline-worker.js']) {
 		if (!existsSync(path.join(walletDir, file))) {
 			throw new Error(`MOBILE_WALLET_ARTIFACT_MISSING:${file}`);
 		}
 	}
-	const html = readFileSync(path.join(walletDir, 'index.html'), 'utf8');
+	const htmlBytes = readFileSync(path.join(walletDir, 'index.html'));
+	const html = htmlBytes.toString('utf8');
 	if (html.includes('src="/ui/assets/') || !html.includes('src="/assets/')) {
 		throw new Error('MOBILE_WALLET_BASE_MISMATCH');
+	}
+	const worker = readFileSync(path.join(walletDir, 'offline-worker.js'), 'utf8');
+	const indexDigest = createHash('sha256').update(htmlBytes).digest('base64');
+	const recordedIndexDigest = worker.match(/"index\.html":"([^"]+)"/)?.[1];
+	if (recordedIndexDigest !== indexDigest) {
+		throw new Error('MOBILE_WALLET_OFFLINE_HASH_MISMATCH');
 	}
 	const siteMeta = html.match(/<meta\s+name="xln-site"\s+content="([^"]+)"\s*\/?>/i)?.[1]?.trim();
 	if (!siteMeta) {
@@ -853,7 +860,7 @@ export function assertDesktopWallets(uiDir: string, frontend: string): void {
 export function buildHostedWallet(reuse: boolean): string {
 	if (!reuse) {
 		run('bun', ['run', 'build:hosted'], path.join(ROOT, 'ui'), {
-			...process.env, NODE_ENV: 'production', XLN_UI_STACK_ORIGIN: '', XLN_UI_DIAGNOSTICS: '0',
+			...process.env, NODE_ENV: 'production', XLN_UI_STACK_ORIGIN: '', XLN_UI_MOBILE_SITE: '', XLN_UI_DIAGNOSTICS: '0',
 			XLN_UI_BUILD_DIR: UI_DIST, XLN_UI_RUNTIME_BUNDLE_DIR: BUILD_DIR,
 		});
 	}
@@ -975,13 +982,22 @@ async function main(): Promise<void> {
 				if (!existsSync(iosRuntimePath) || !existsSync(iosWorkerPath)) {
 					throw new Error('IOS_RUNTIME_ARTIFACT_MISSING');
 				}
-				artifacts.push({
-					target: 'ios',
-					kind: 'ios-runtime',
-					status: flags.has('--no-build') ? 'reused' : 'built',
-					path: iosRuntimePath,
-					sha256: fileSha256(iosRuntimePath),
-				});
+				artifacts.push(
+					{
+						target: 'ios',
+						kind: 'ios-runtime',
+						status: flags.has('--no-build') ? 'reused' : 'built',
+						path: iosRuntimePath,
+						sha256: fileSha256(iosRuntimePath),
+					},
+					{
+						target: 'ios',
+						kind: 'ios-worker',
+						status: flags.has('--no-build') ? 'reused' : 'built',
+						path: iosWorkerPath,
+						sha256: fileSha256(iosWorkerPath),
+					},
+				);
 			}
 			if (flags.has('--package')) artifacts.push(packageCapacitorPlatform(target, flags));
 			if (flags.has('--open')) run('bunx', ['cap', 'open', target], FRONTEND);
