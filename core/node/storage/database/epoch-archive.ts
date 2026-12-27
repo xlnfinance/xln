@@ -1,7 +1,9 @@
 import { dirname, join, basename } from 'node:path';
+import { Level } from 'level';
 import { createStructuredLogger } from '../../../support/logger';
 import { nodeProcess } from '../../../support/process/runtime-process';
 import type { RuntimeReplica } from '../../../runtime/types';
+import type { RuntimeDbLike } from '../types';
 import { fsyncStorageParentDirectory } from '../fs-durability';
 import { resolveDbPath } from '../runtime-db-path';
 
@@ -104,13 +106,69 @@ export const listArchivedWalEpochs = async (
   );
 };
 
+export const sweepDeletingArchiveDirs = async (walPath: string): Promise<void> => {
+  if (!nodeProcess) return;
+  const fs = await import('fs/promises');
+  const parentDir = dirname(walPath);
+  const walBaseName = basename(walPath);
+  const prefix = `${walBaseName}-epoch-`;
+  let entries: Array<{ name: string; isDirectory(): boolean }>;
+  try {
+    entries = await fs.readdir(parentDir, { withFileTypes: true });
+  } catch (error) {
+    if ((error as { code?: unknown })?.code === 'ENOENT') return;
+    throw error;
+  }
+  let swept = false;
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    if (!entry.name.startsWith(prefix) || !entry.name.includes('.deleting-')) continue;
+    await fs.rm(join(parentDir, entry.name), { recursive: true, force: true });
+    swept = true;
+  }
+  if (swept) await fsyncStorageParentDirectory(walPath);
+};
+
+export const findArchivedWalEpochForHeight = async (
+  env: RuntimeReplica,
+  height: number,
+): Promise<ArchivedWalEpoch | null> => {
+  if (!Number.isSafeInteger(height) || height < 1) return null;
+  const epochs = await listArchivedWalEpochs(env);
+  let match: ArchivedWalEpoch | null = null;
+  for (const epoch of epochs) {
+    if (epoch.startHeight <= height && height <= epoch.endHeight) {
+      match = epoch;
+    }
+  }
+  return match;
+};
+
+export const withArchivedWalEpochDb = async <T>(
+  epochPath: string,
+  fn: (db: RuntimeDbLike) => Promise<T>,
+): Promise<T> => {
+  const db = new Level<Buffer, Buffer>(epochPath, {
+    valueEncoding: 'buffer',
+    keyEncoding: 'binary',
+    createIfMissing: false,
+  });
+  await db.open();
+  try {
+    return await fn(db);
+  } finally {
+    await db.close();
+  }
+};
+
 /**
  * Deletes only complete archived WAL epoch directories outside retention.
  * Never mutates or partially truncates an epoch directory or the live WAL.
  * Setting `retainArchivedEpochs: 0` deletes all archived epochs and keeps only
- * the live active epoch.
+ * the live active epoch. Callers outside `rotateStorageEpochDb` must hold the
+ * storage writer lock and ensure no rotation marker exists.
  */
-export const cutOffRuntimeHistory = async (
+export const cutOffRuntimeHistoryUnlocked = async (
   env: RuntimeReplica,
   options: CutOffRuntimeHistoryOptions,
 ): Promise<CutOffRuntimeHistoryResult> => {
@@ -128,6 +186,8 @@ export const cutOffRuntimeHistory = async (
   ) {
     throw new Error(`STORAGE_CUTOFF_BEFORE_HEIGHT_INVALID:${String(beforeHeight)}`);
   }
+  const walPath = resolveWalDbPath(env);
+  await sweepDeletingArchiveDirs(walPath);
   const epochs = await listArchivedWalEpochs(env);
   if (epochs.length === 0) return { deletedEpochs: [], retainedEpochs: [], freedBytes: 0 };
 
@@ -154,7 +214,12 @@ export const cutOffRuntimeHistory = async (
       retainedEpochs.push(epoch);
       continue;
     }
-    await fs.rm(epoch.path, { recursive: true, force: true });
+    // Atomic rename first so a SIGKILL mid-rm never leaves a half-deleted
+    // directory under a valid `<wal>-epoch-<start>-<end>` name.
+    const deletingPath = `${epoch.path}.deleting-${process.pid}-${Date.now()}`;
+    await fs.rename(epoch.path, deletingPath);
+    await fsyncStorageParentDirectory(epoch.path);
+    await fs.rm(deletingPath, { recursive: true, force: true });
     deletedEpochs.push(epoch);
     freedBytes += epoch.bytes;
     epochLog.info('storage_epoch.archived_deleted', {
@@ -164,7 +229,7 @@ export const cutOffRuntimeHistory = async (
     });
   }
   if (deletedEpochs.length > 0) {
-    await fsyncStorageParentDirectory(resolveWalDbPath(env));
+    await fsyncStorageParentDirectory(walPath);
   }
   return { deletedEpochs, retainedEpochs, freedBytes };
 };

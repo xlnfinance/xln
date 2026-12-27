@@ -482,7 +482,13 @@ Storage configuration
 - `materializePeriodFrames` defaults to `100`. A new browser Runtime persists
   `1` to keep unlock and reload fast.
 - `snapshotPeriodFrames` defaults to `10_000`.
-- `retainSnapshots` and `epochMaxBytes` are unlimited by default.
+- `retainSnapshots` is unlimited by default.
+- `epochMaxBytes` defaults to `100 MiB`. When exceeded, the Runtime seeds and
+  verifies a fresh WAL + `current` epoch DB, archives the closed WAL verbatim
+  at `<wal>-epoch-<start>-<end>` for cold/HDD storage, and transparently reads
+  historical frames/snapshots through mounted archives. Operators prune old
+  archives explicitly via `cutOffRuntimeHistory` (`retainArchivedEpochs` down
+  to `0`, or `beforeHeight`).
 - Operators can configure `maxFrameInputRecords` and lower the default
   `maxStorageRecordBytes` of `10_000`, the protocol maximum.
 - `minFrameDelayMs` defaults to `0`. Measure any batching delay and keep

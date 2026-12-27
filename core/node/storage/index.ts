@@ -95,11 +95,10 @@ export { resolveStorageRuntimeConfig } from './database/config';
 export { inspectStorage } from './read/inspect';
 export { seedFreshStorageEpoch, seedFreshWalEpoch } from './database/lifecycle';
 export {
-  cutOffRuntimeHistory,
   listArchivedWalEpochs,
 } from './database/epoch-archive';
 export { computeStorageFrameHash, computeStoragePostStateHash } from './hashes';
-export { verifyStorageSnapshotAtHeight } from './read/verify';
+export { verifyStorageSnapshotAtHeight, verifyStorageSnapshotIntegrity } from './read/verify';
 export {
   findStorageLatestSnapshotAtOrBelow,
   listStorageSnapshotEntityIds,
@@ -153,7 +152,7 @@ const clearCurrentRecoveryState = async (db: RuntimeDbLike): Promise<void> => {
   }
 };
 
-const storageHeadsEqual = (left: StorageHead, right: StorageHead): boolean =>
+export const storageHeadsEqual = (left: StorageHead, right: StorageHead): boolean =>
   left.schemaVersion === right.schemaVersion &&
   left.latestHeight === right.latestHeight &&
   left.latestMaterializedHeight === right.latestMaterializedHeight &&
@@ -455,7 +454,12 @@ export type StorageFrameSaveOptions = {
   getRuntimeDb: (env: RuntimeReplica) => RuntimeDbLike;
   tryOpenRuntimeWalDb: (env: RuntimeReplica) => Promise<boolean>;
   getRuntimeWalDb: (env: RuntimeReplica) => RuntimeDbLike;
-  rotateEpochDb?: (env: RuntimeReplica, snapshotHeight: number, timestamp: number) => Promise<boolean | void>;
+  rotateEpochDb?: (
+    env: RuntimeReplica,
+    snapshotHeight: number,
+    timestamp: number,
+    onProgress?: (stage: string) => void,
+  ) => Promise<boolean | void>;
   stopStaleWriterOnHeadAhead?: boolean;
   /** Exact materialization override used by recovery import to preserve recorded epoch boundaries. */
   forceMaterialize?: boolean;
@@ -584,6 +588,7 @@ const runStorageSnapshotLifecycle = async (
         options.env,
         latestSnapshotHeight,
         options.env.state.timestamp,
+        options.onPersistenceProgress,
       );
       epochDbRotated = rotated !== false;
     }
@@ -591,7 +596,7 @@ const runStorageSnapshotLifecycle = async (
       // `rotateStorageEpochDb` seeds the new active WAL and current cache with
       // the exact matching StorageHead (epochReplayBytes: 0, exact retainedWalBytes).
       // If a custom `rotateEpochDb` returned true without resetting WAL head
-      // (e.g. closing only current cache), reset epochReplayBytes defensively.
+      // (e.g. closing only current cache), reset epochReplayBytes on both handles.
       const rotatedWalDb = options.getRuntimeWalDb(options.env);
       const rotatedHead = await readHead(rotatedWalDb, config);
       retainedWalBytes = rotatedHead.retainedWalBytes;
@@ -601,6 +606,9 @@ const runStorageSnapshotLifecycle = async (
         batch.put(KEY_HEAD, encodeBuffer(resetHead));
         await writeBatch(batch, { sync: true });
         await options.onPersistenceBoundary?.('after-epoch-wal-head-reset');
+        const currentBatch = db.batch();
+        currentBatch.put(KEY_HEAD, encodeBuffer(resetHead));
+        await writeBatch(currentBatch);
       }
     } else {
       const rotatedHead = {

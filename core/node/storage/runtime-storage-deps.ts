@@ -25,6 +25,7 @@ export type RuntimeStorageApiDeps =
       env: RuntimeReplica,
       snapshotHeight: number,
       timestamp?: number,
+      onProgress?: (stage: string) => void,
     ): Promise<boolean>;
     tryOpenRuntimeWalDb(env: RuntimeReplica): Promise<boolean>;
     waitForPromiseBeforeTimeout<T>(

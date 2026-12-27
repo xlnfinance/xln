@@ -327,6 +327,10 @@ export const decryptRuntimeRecoveryBundle = async (
       ? await gunzipBytes(encryptedPlaintext)
       : encryptedPlaintext;
     if (plaintext[0] !== XLN_BINARY_MSGPACK_MAGIC) {
+      const parsedJson = deserializeTaggedJson(decoder.decode(plaintext));
+      if (!isBundleBeforeReset(parsedJson)) {
+        throw new Error(`RECOVERY_BUNDLE_MSGPACK_REQUIRED:magic=${plaintext[0] ?? 'none'}`);
+      }
       validated = null;
     } else {
       const parsed = decodeBinaryPayload(plaintext);

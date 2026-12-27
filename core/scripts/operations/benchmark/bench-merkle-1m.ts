@@ -41,17 +41,35 @@ const options = {
 };
 
 const tBuild = performance.now();
+let peakRssBytes = process.memoryUsage.rss();
+const sampleRss = (): void => {
+  const rss = process.memoryUsage.rss();
+  if (rss > peakRssBytes) peakRssBytes = rss;
+};
 const entries: Array<readonly [string, string]> = new Array(TOTAL_KEYS);
 for (let i = 0; i < TOTAL_KEYS; i += 1) {
   entries[i] = [accountKeyHex(i), computeIntegrityDigest(Buffer.from([i & 0xff, (i >>> 8) & 0xff, (i >>> 16) & 0xff]))];
 }
 let tree = PersistentRadixValueMap.fromMap(entries, options);
+sampleRss();
 const root = tree.rootHash();
 const buildMs = performance.now() - tBuild;
 
-const latencies: number[] = [];
+const emptyTree = PersistentRadixValueMap.fromMap([], options);
+const fullDiff = tree.nodeChangesSince(emptyTree);
 let maxNodeBytes = 0;
 let maxDepth = 0;
+for (const node of fullDiff.puts) {
+  if (node.path.length > maxDepth) maxDepth = node.path.length;
+  const encoded = encodeBuffer(node);
+  if (encoded.byteLength > maxNodeBytes) maxNodeBytes = encoded.byteLength;
+  if (encoded.byteLength >= MAX_PHYSICAL_STORAGE_VALUE_BYTES) {
+    throw new Error(`NODE_EXCEEDED_10KB:${encoded.byteLength}`);
+  }
+}
+sampleRss();
+
+const latencies: number[] = [];
 let totalDirty = 0;
 for (let m = 0; m < SAMPLE_UPDATES; m += 1) {
   const idx = Math.floor((m * TOTAL_KEYS) / SAMPLE_UPDATES);
@@ -72,6 +90,7 @@ for (let m = 0; m < SAMPLE_UPDATES; m += 1) {
     }
   }
   tree = nextTree;
+  sampleRss();
 }
 latencies.sort((a, b) => a - b);
 const p = (f: number): number => Number((latencies[Math.min(latencies.length - 1, Math.floor(latencies.length * f))] ?? 0).toFixed(3));
@@ -89,5 +108,5 @@ console.log(safeStringify({
   updateP50Ms: p(0.50),
   updateP95Ms: p(0.95),
   updateP99Ms: p(0.99),
-  peakRssMiB: Number((process.memoryUsage.rss() / 1024 / 1024).toFixed(1)),
+  peakRssMiB: Number((peakRssBytes / 1024 / 1024).toFixed(1)),
 }, 2));

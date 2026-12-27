@@ -3,7 +3,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { basename, dirname } from 'node:path';
 
-import { loadGossipProfilesFromInfraDb } from '../../../runtime/envelope/gossip-store';
+import { clearInfraGossipProfiles, loadGossipProfilesFromInfraDb } from '../../../runtime/envelope/gossip-store';
 import {
   getRuntimeInfraDb,
   tryOpenRuntimeInfraDb,
@@ -209,6 +209,30 @@ test('infra gossip restore prunes non-msgpack JSON rows without crashing Runtime
   });
 
   expect(restored.gossip.getProfiles()).toEqual([]);
+  expect(db.store.has(key)).toBe(false);
+});
+
+test('clearInfraGossipProfiles with runtimeId prunes non-msgpack JSON rows without throwing', async () => {
+  const seed = 'infra-gossip-clear-non-msgpack-json';
+  const entityId = deriveSingleSignerFixtureEntityId(seed);
+  const key = `gossip:profile:${entityId}`;
+  const db = new FakeInfraDb();
+  db.store.set(
+    key,
+    Buffer.from(serializeTaggedJson(buildCryptographicProfileFixture({
+      entityId,
+      signingSeed: seed,
+      name: 'JsonRowClear',
+    }))),
+  );
+
+  const env = createEmptyEnv('infra-gossip-clear-non-msgpack-probe');
+  await clearInfraGossipProfiles(
+    env,
+    { tryOpenInfraDb: async () => true, getInfraDb: () => db as never },
+    { runtimeId: '0x1111111111111111111111111111111111111111' },
+  );
+
   expect(db.store.has(key)).toBe(false);
 });
 

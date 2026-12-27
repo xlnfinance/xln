@@ -1055,4 +1055,33 @@ describe('runtime recovery tower', () => {
       rmSync(dbPath, { recursive: true, force: true });
     }
   });
+
+  test('decryptRuntimeRecoveryBundle distinguishes pre-reset JSON v2 from unknown future binary magic', async () => {
+    const runtimeId = `0x${'ab'.repeat(20)}`;
+    const runtimeSeed = 'recovery-magic-check-seed';
+    const { keccak256, toUtf8Bytes } = await import('ethers');
+    const aesKey = getBytes(keccak256(toUtf8Bytes(`xln:recovery:key:v1|${runtimeId}|${runtimeSeed}`)));
+    const cryptoKey = await crypto.subtle.importKey('raw', aesKey, { name: 'AES-GCM' }, false, ['encrypt']);
+    const encryptRaw = async (plaintext: Uint8Array) => {
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, cryptoKey, plaintext);
+      return {
+        version: 1 as const,
+        runtimeId,
+        height: 1,
+        createdAt: 1,
+        bundleHash: ZeroHash,
+        iv: hexlify(iv),
+        ciphertext: hexlify(new Uint8Array(ct)),
+      };
+    };
+
+    const jsonV2 = new TextEncoder().encode(serializeTaggedJson({ version: 2 }));
+    await expect(decryptRuntimeRecoveryBundle(await encryptRaw(jsonV2), runtimeSeed, runtimeId))
+      .rejects.toThrow('RECOVERY_BUNDLE_BEFORE_RESET');
+
+    const futureMagic = new Uint8Array([0x04, 0x01, 0x02, 0x03]);
+    await expect(decryptRuntimeRecoveryBundle(await encryptRaw(futureMagic), runtimeSeed, runtimeId))
+      .rejects.toThrow('RECOVERY_BUNDLE_UNREADABLE');
+  });
 });

@@ -22,7 +22,8 @@ import { KEY_HEAD } from '../../../node/storage/keys';
 import { resolveDbPath } from '../../../node/storage/runtime-db-path';
 import { preparePathKeyedAuxiliaryRows } from '../../../node/storage/schema/nodes/path-keyed-auxiliary-nodes';
 import { validatePersistedCertifiedBoardPathNode } from '../../../node/storage/schema/authoritative-schema';
-import type { StorageHead, StorageRuntimeConfig } from '../../../node/storage/types';
+import type { ResolvedStorageRuntimeConfig } from '../../../node/storage/database/config';
+import type { StorageHead } from '../../../node/storage/types';
 import {
   EMPTY_CERTIFIED_BOARD_ROOT,
   cacheCertifiedBoardNodes,
@@ -31,12 +32,13 @@ import {
   putCertifiedBoardRecord,
 } from '../../../jurisdiction/machine/board-registry';
 
-const config: StorageRuntimeConfig = {
+const config: ResolvedStorageRuntimeConfig = {
   enabled: true,
   snapshotPeriodFrames: 256,
   retainSnapshots: 3,
   epochMaxBytes: 1_000_000,
   materializePeriodFrames: 1,
+  canonicalHashPeriodFrames: 0,
   accountMerkleRadix: 16,
 };
 let env: RuntimeReplica;

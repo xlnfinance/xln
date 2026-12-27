@@ -861,31 +861,48 @@ const inspectEpochRotations = async (): Promise<EpochRotationEvidence[]> => {
     if (!currentEntry) {
       throw new Error(`LOCAL_PROD_SMOKE_STORAGE_CURRENT_MISSING:${runtime}:${runtimeDir}`);
     }
+    const baseName = currentEntry.slice(0, -'-storage-current'.length);
     const currentPath = join(runtimeDir, currentEntry);
-    const previousPath = `${currentPath.slice(0, -'-storage-current'.length)}-storage-previous`;
-    if (!existsSync(previousPath)) {
-      throw new Error(`LOCAL_PROD_SMOKE_STORAGE_ROTATION_MISSING:${runtime}:${previousPath}`);
+    const walPath = join(runtimeDir, `${baseName}-wal`);
+    const epochPrefix = `${baseName}-wal-epoch-`;
+    const archivedEpochs = readdirSync(runtimeDir)
+      .filter(entry => entry.startsWith(epochPrefix))
+      .map(entry => {
+        const match = /^(\d+)-(\d+)$/.exec(entry.slice(epochPrefix.length));
+        return match ? { entry, startHeight: Number(match[1]), endHeight: Number(match[2]) } : null;
+      })
+      .filter((item): item is { entry: string; startHeight: number; endHeight: number } => item !== null)
+      .sort((a, b) => b.endHeight - a.endHeight);
+    const latestEpoch = archivedEpochs[0];
+    if (!latestEpoch) {
+      throw new Error(`LOCAL_PROD_SMOKE_STORAGE_ROTATION_MISSING:${runtime}:${join(runtimeDir, epochPrefix)}`);
     }
-    const [current, previous] = await Promise.all([
+    const archivePath = join(runtimeDir, latestEpoch.entry);
+    const [current, wal, previous] = await Promise.all([
       readClosedStorageHead(currentPath),
-      readClosedStorageHead(previousPath),
+      readClosedStorageHead(walPath),
+      readClosedStorageHead(archivePath),
     ]);
-    if (current.epochMaxBytes !== expectedEpochMaxBytes || previous.epochMaxBytes !== expectedEpochMaxBytes) {
+    if (
+      current.epochMaxBytes !== expectedEpochMaxBytes ||
+      wal.epochMaxBytes !== expectedEpochMaxBytes ||
+      previous.epochMaxBytes !== expectedEpochMaxBytes
+    ) {
       throw new Error(
         `LOCAL_PROD_SMOKE_STORAGE_EPOCH_CONFIG_DRIFT:${runtime}:` +
-        `expected=${expectedEpochMaxBytes}:current=${current.epochMaxBytes}:previous=${previous.epochMaxBytes}`,
+        `expected=${expectedEpochMaxBytes}:current=${current.epochMaxBytes}:wal=${wal.epochMaxBytes}:archived=${previous.epochMaxBytes}`,
       );
     }
-    if (current.latestHeight <= previous.latestHeight) {
+    if (current.latestHeight <= latestEpoch.endHeight || wal.latestHeight <= latestEpoch.endHeight) {
       throw new Error(
         `LOCAL_PROD_SMOKE_STORAGE_POST_ROTATION_FRAME_MISSING:${runtime}:` +
-        `current=${current.latestHeight}:previous=${previous.latestHeight}`,
+        `current=${current.latestHeight}:wal=${wal.latestHeight}:archivedEnd=${latestEpoch.endHeight}`,
       );
     }
     evidence.push({
       runtime,
       currentHeight: current.latestHeight,
-      previousHeight: previous.latestHeight,
+      previousHeight: latestEpoch.endHeight,
       latestSnapshotHeight: current.latestSnapshotHeight,
       epochMaxBytes: current.epochMaxBytes,
     });

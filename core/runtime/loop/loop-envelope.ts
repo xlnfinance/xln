@@ -42,8 +42,9 @@ export const rotateRuntimeStorageEpochDb = (
   env: RuntimeReplica,
   snapshotHeight: number,
   timestamp = env.state.timestamp,
+  onProgress?: (stage: string) => void,
 ): Promise<boolean> =>
-  rotateStorageEpochDb(env, storageDeps, snapshotHeight, timestamp);
+  rotateStorageEpochDb(env, storageDeps, snapshotHeight, timestamp, onProgress);
 
 export const tryOpenRuntimeWal = (env: RuntimeReplica): Promise<boolean> =>
   tryOpenRuntimeWalDb(env, storageDeps);

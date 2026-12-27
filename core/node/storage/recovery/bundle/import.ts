@@ -8,6 +8,7 @@ import { readStorageHead } from '../../read/read';
 import { verifyStorageTailIntegrity } from '../../read/verify';
 import { verifyLiveStorageIntegrity } from '../../read/integrity/live';
 import { assertRuntimeActivityViewEmpty, resetRuntimeActivityViewAtFloor } from '../../history/runtime-activity-view';
+import { cutOffRuntimeHistoryUnlocked, listArchivedWalEpochs } from '../../database/epoch-archive';
 import { validateRuntimeRecording } from './recording';
 import { assertRuntimeRecoveryBundleAuthenticity } from './index';
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../../../account/crypto';
@@ -43,6 +44,7 @@ const assertFreshDestination = async (deps: RecoveryArchiveImportDeps, env: Runt
     throw new Error('RECOVERY_IMPORT_DESTINATION_OPEN_FAILED');
   await assertEmpty(deps.getRuntimeWalDb(env));
   await assertEmpty(deps.getInfraDb(env));
+  if ((await listArchivedWalEpochs(env)).length > 0) throw new Error('RECOVERY_IMPORT_DESTINATION_NOT_EMPTY');
   await assertRuntimeActivityViewEmpty(env);
 };
 
@@ -118,6 +120,7 @@ const clearStage = async (deps: RecoveryArchiveImportDeps, stage: RuntimeReplica
   // clearDB here: its Node implementation clears the entire Runtime root.
   if (await deps.tryOpenStorageDb(stage, 'current')) await deps.getStorageDb(stage, 'current').clear();
   if (await deps.tryOpenRuntimeWalDb(stage)) await deps.getRuntimeWalDb(stage).clear();
+  await cutOffRuntimeHistoryUnlocked(stage, { retainArchivedEpochs: 0 });
   await resetRuntimeActivityViewAtFloor(stage, 0);
 };
 
@@ -125,6 +128,13 @@ const buildAndPublishArchive = async (
   deps: RecoveryArchiveImportDeps, recording: RuntimeRecording, stage: RuntimeReplica,
   target: RuntimeReplica, options: RecoveryArchiveImportOptions,
 ): Promise<void> => {
+  stage.runtimeConfig = {
+    ...(stage.runtimeConfig || {}),
+    storage: {
+      ...(stage.runtimeConfig?.storage || {}),
+      epochMaxBytes: Number.MAX_SAFE_INTEGER,
+    },
+  };
   await deps.persistRestoredEnvToDB(stage);
   for (const bundle of recording.bundles) {
     if (bundle.kind !== 'journal_tail') continue;

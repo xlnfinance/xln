@@ -727,11 +727,12 @@ real-clock disputes on controlled EVM and native TRON chains (todo.md blockers 1
 - On startup, current state and history views reconcile from the WAL if either
   lagged after a crash. A secondary-database failure must not roll Runtime back.
 - `storage.epochMaxBytes` is the byte trigger for a full storage epoch rotation.
-  The normal runtime default is 16 GiB; small values belong only in explicit
-  rotation tests and smoke drills. The Runtime writes a full snapshot to the
-  WAL, prunes replay diffs covered by the retained snapshot, seeds a fresh
-  `*-storage-current` DB from live rows plus Merkle rows, and leaves the
-  replaced DB at `*-storage-previous`.
+  The normal runtime default is `100 MiB`; smaller values belong only in
+  explicit rotation tests and smoke drills. The Runtime writes a full snapshot,
+  seeds and verifies a fresh WAL + `*-storage-current` epoch DB, archives the
+  closed WAL verbatim at `*-wal-epoch-<start>-<end>`, and serves historical
+  reads transparently through mounted archives until pruned with
+  `cutOffRuntimeHistory`.
 - Treat `*-wal` as the recovery source of truth. Preserve both `*-wal` and
   `*-history-views` during incident investigation; the latter can be rebuilt,
   but contains useful evidence about materialization progress.

@@ -1,6 +1,6 @@
 import { encodeBuffer, writeBatch } from '../codec/codec';
 import {
-  copyKeyRange, copyKeys, deleteKeyRange, deleteKeys, firstKey, iterateKeys, readValidatedOrNull,
+  copyKeyRange, copyKeys, deleteKeyRange, deleteKeys, firstKey, iterateKeys, readRawOrNull, readValidatedOrNull,
 } from './level';
 import { readSnapshotManifest } from './snapshot-manifest';
 import {
@@ -197,8 +197,9 @@ export const seedFreshWalEpoch = async (options: {
   sourceWalDb: RuntimeDbLike;
   targetWalDb: RuntimeDbLike;
   snapshotHeight: number;
+  onProgress?: (stage: string) => void;
 }): Promise<WalEpochSeedResult> => {
-  const { sourceWalDb, targetWalDb, snapshotHeight } = options;
+  const { sourceWalDb, targetWalDb, snapshotHeight, onProgress } = options;
   const head = await readValidatedOrNull(sourceWalDb, KEY_HEAD, validateStorageHeadValue);
   if (!head) throw new Error('STORAGE_WAL_EPOCH_SEED_HEAD_MISSING');
   assertStorageSchemaVersion(head.schemaVersion, 'wal-epoch-source-head');
@@ -215,8 +216,17 @@ export const seedFreshWalEpoch = async (options: {
   let frameBytes = 0;
   let docCount = 0;
 
+  // Live graph, auxiliary nodes, and replica meta store any continuation rows
+  // inline inside their own prefixes rather than under top-level 0x11 chunks.
   for (const tag of [...LIVE_STATE_TAGS, ...AUXILIARY_NODE_TAGS, KEY_LIVE_REPLICA_META]) {
-    const copied = await copyRangeWithChunks(sourceWalDb, targetWalDb, { prefix: Buffer.from([tag]) });
+    const copied = await copyKeyRange(
+      sourceWalDb,
+      targetWalDb,
+      { prefix: Buffer.from([tag]) },
+      key => key,
+      undefined,
+      { sync: false },
+    );
     liveBytes += copied.bytes;
     docCount += copied.count;
   }
@@ -230,9 +240,10 @@ export const seedFreshWalEpoch = async (options: {
   );
   liveBytes += machineCopied.bytes;
   docCount += machineCopied.count;
+  onProgress?.('wal-live');
 
   const manifestKey = keySnapshotManifest(snapshotHeight);
-  const manifestRaw = await sourceWalDb.get(manifestKey);
+  const manifestRaw = await readRawOrNull(sourceWalDb, manifestKey);
   if (!manifestRaw) {
     throw new Error(`STORAGE_WAL_EPOCH_SEED_MANIFEST_MISSING: height=${snapshotHeight}`);
   }
@@ -242,6 +253,9 @@ export const seedFreshWalEpoch = async (options: {
   snapshotBytes += manifestKey.byteLength + manifestRaw.byteLength;
   docCount += 1;
 
+  // Snapshot continuations (including chunked runtimeMachine leaves) are stored
+  // verbatim under keySnapshotGraphPrefix as 0x35 || height || 0x11 || ..., so
+  // snapshot prefixes must be copied verbatim without top-level 0x11 lookups.
   for (const prefix of [
     keySnapshotEntityPrefix(snapshotHeight),
     keySnapshotAccountPrefix(snapshotHeight),
@@ -249,13 +263,21 @@ export const seedFreshWalEpoch = async (options: {
     keySnapshotReplicaMetaPrefix(snapshotHeight),
     keySnapshotGraphPrefix(snapshotHeight),
   ]) {
-    const copied = await copyRangeWithChunks(sourceWalDb, targetWalDb, { prefix });
+    const copied = await copyKeyRange(
+      sourceWalDb,
+      targetWalDb,
+      { prefix },
+      key => key,
+      undefined,
+      { sync: false },
+    );
     snapshotBytes += copied.bytes;
     docCount += copied.count;
   }
+  onProgress?.('wal-snapshot');
 
   const anchorFrameKey = keyFrame(snapshotHeight);
-  const anchorFrameRaw = await sourceWalDb.get(anchorFrameKey);
+  const anchorFrameRaw = await readRawOrNull(sourceWalDb, anchorFrameKey);
   if (!anchorFrameRaw) {
     throw new Error(`STORAGE_WAL_EPOCH_SEED_FRAME_MISSING: height=${snapshotHeight}`);
   }
@@ -288,6 +310,7 @@ export const seedFreshWalEpoch = async (options: {
     frameBytes += bodyCopied.bytes;
     docCount += bodyCopied.count;
   }
+  onProgress?.('wal-frame');
 
   const seededWalBytes = liveBytes + snapshotBytes + frameBytes;
   const seededHead: StorageHead = {
@@ -310,6 +333,7 @@ export const seedFreshStorageEpoch = async (options: {
   targetDb: RuntimeDbLike;
   snapshotHeight: number;
   retainedWalBytes?: number;
+  onProgress?: (stage: string) => void;
 }): Promise<StorageEpochSeedStats> => {
   const head = await readValidatedOrNull(options.sourceDb, KEY_HEAD, validateStorageHeadValue);
   if (!head) return { liveBytes: 0, snapshotBytes: 0, frameBytes: 0, docCount: 0 };
@@ -337,6 +361,7 @@ export const seedFreshStorageEpoch = async (options: {
     docCount += copied.count;
   }
 
+  options.onProgress?.('current-seed');
   const batch = options.targetDb.batch();
   batch.put(
     KEY_HEAD,

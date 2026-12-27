@@ -59,6 +59,10 @@ export const DEFAULT_SNAPSHOT_PERIOD_FRAMES = 10_000;
 // checkpoints by default would make "blank means unlimited" false. Runtime
 // state never changes because of this local policy.
 export const DEFAULT_RETAIN_SNAPSHOTS = Number.MAX_SAFE_INTEGER;
+// Active WAL rotates into immutable `<wal>-epoch-<start>-<end>` archives at
+// 100 MiB by default so historical epochs can be moved to cold/HDD storage or
+// pruned explicitly via `cutOffRuntimeHistory` without dropping reads while
+// those archives remain mounted.
 export const DEFAULT_EPOCH_MAX_BYTES = 100 * 1024 * 1024;
 export const DEFAULT_MATERIALIZE_PERIOD_FRAMES = 100;
 export const DEFAULT_ACCOUNT_MERKLE_RADIX: RadixMerkleRadix = 16;

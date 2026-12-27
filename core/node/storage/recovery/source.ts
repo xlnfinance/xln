@@ -2,10 +2,14 @@ import type { EntityState } from '../../../entity/types';
 import type { RuntimeReplica } from '../../../runtime/types';
 import {
   loadEntityStatesAtHeightFromStorage,
+  readStorageHead,
   verifyStorageSnapshotAtHeight,
   type RuntimeFrame,
   type RuntimeFramePayloads,
 } from '..';
+import { readRawOrNull } from '../database/level';
+import { findArchivedWalEpochForHeight, withArchivedWalEpochDb } from '../database/epoch-archive';
+import { keySnapshotManifest } from '../keys';
 import type { PersistedStorageReadApi } from '../read/persisted-read';
 import type { RuntimeStorageApiDeps } from '../runtime-storage-deps';
 
@@ -55,18 +59,38 @@ export const resolvePersistedRestoreSource = async (
     targetHeight,
   );
   const usesLiveMaterializedCheckpoint = latestMaterializedHeight === targetHeight;
+  const snapshotInLive = selectedSnapshotHeight > 0 &&
+    (await readRawOrNull(db, keySnapshotManifest(selectedSnapshotHeight))) !== null;
+  let restoredStates: Map<string, EntityState>;
   // A restore from the live materialized graph never reads the snapshot; only
   // a snapshot-sourced restore authenticates the snapshot it loads.
-  if (selectedSnapshotHeight > 0 && !usesLiveMaterializedCheckpoint) {
-    await verifyStorageSnapshotAtHeight(db, head, selectedSnapshotHeight);
+  if (usesLiveMaterializedCheckpoint || selectedSnapshotHeight <= 0 || snapshotInLive) {
+    if (selectedSnapshotHeight > 0 && !usesLiveMaterializedCheckpoint) {
+      await verifyStorageSnapshotAtHeight(db, head, selectedSnapshotHeight);
+    }
+    restoredStates = await loadEntityStatesAtHeightFromStorage({
+      env,
+      tryOpenDb: deps.tryOpenRuntimeWalDb,
+      getRuntimeDb: deps.getRuntimeWalDb,
+      height: targetHeight,
+    });
+  } else {
+    const epoch = await findArchivedWalEpochForHeight(env, selectedSnapshotHeight);
+    if (!epoch) {
+      throw new Error(`STORAGE_RESTORE_SNAPSHOT_MISSING:height=${targetHeight}`);
+    }
+    restoredStates = await withArchivedWalEpochDb(epoch.path, async epochDb => {
+      const epochHead = await readStorageHead(epochDb);
+      if (!epochHead) throw new Error(`STORAGE_RESTORE_SNAPSHOT_MISSING:height=${targetHeight}`);
+      await verifyStorageSnapshotAtHeight(epochDb, epochHead, selectedSnapshotHeight);
+      return loadEntityStatesAtHeightFromStorage({
+        env,
+        tryOpenDb: async () => true,
+        getRuntimeDb: () => epochDb,
+        height: selectedSnapshotHeight,
+      });
+    });
   }
-
-  const restoredStates = await loadEntityStatesAtHeightFromStorage({
-    env,
-    tryOpenDb: deps.tryOpenRuntimeWalDb,
-    getRuntimeDb: deps.getRuntimeWalDb,
-    height: targetHeight,
-  });
   return {
     latestHeight,
     latestMaterializedHeight,

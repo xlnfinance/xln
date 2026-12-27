@@ -13,6 +13,13 @@ import {
   readStorageHead,
 } from '..';
 import { normalizeDbNamespace } from '../runtime-dbs';
+import { readRawOrNull } from '../database/level';
+import {
+  findArchivedWalEpochForHeight,
+  listArchivedWalEpochs,
+  withArchivedWalEpochDb,
+} from '../database/epoch-archive';
+import { keyFrame, keySnapshotManifest } from '../keys';
 import type { RuntimeStorageApiDeps } from '../runtime-storage-deps';
 import type { RuntimeDbLike, RuntimeFrame, StorageHead } from '../types';
 import { requireStorageDbOpen } from '../commit/availability';
@@ -115,7 +122,19 @@ export const createPersistedStorageReadApi = (deps: RuntimeStorageApiDeps) => {
     const persisted = await openPersistedStorage(env);
     if (!persisted) return [];
     const { db, head } = persisted;
-    return (await listStorageSnapshotHeights(db)).filter(height => height <= head.latestSnapshotHeight);
+    const heights = new Set<number>(
+      (await listStorageSnapshotHeights(db)).filter(height => height <= head.latestSnapshotHeight),
+    );
+    for (const epoch of await listArchivedWalEpochs(env)) {
+      const archived = await withArchivedWalEpochDb(epoch.path, async epochDb => {
+        const epochHead = await readStorageHead(epochDb);
+        if (!epochHead) return [];
+        return (await listStorageSnapshotHeights(epochDb))
+          .filter(height => height <= epochHead.latestSnapshotHeight);
+      });
+      for (const height of archived) heights.add(height);
+    }
+    return Array.from(heights).sort((left, right) => left - right);
   };
 
   const readPersistedStorageFrameRecord = async (env: RuntimeReplica, height: number): Promise<RuntimeFrame | null> => {
@@ -123,7 +142,11 @@ export const createPersistedStorageReadApi = (deps: RuntimeStorageApiDeps) => {
     if (targetHeight <= 0) return null;
     const persisted = await openPersistedStorage(env);
     if (!persisted || targetHeight > persisted.head.latestHeight) return null;
-    return readStorageFrameRecord(persisted.db, targetHeight);
+    const live = await readStorageFrameRecord(persisted.db, targetHeight);
+    if (live) return live;
+    const epoch = await findArchivedWalEpochForHeight(env, targetHeight);
+    if (!epoch) return null;
+    return withArchivedWalEpochDb(epoch.path, epochDb => readStorageFrameRecord(epochDb, targetHeight));
   };
 
   const readPersistedStorageFramePayloads = async (
@@ -136,9 +159,24 @@ export const createPersistedStorageReadApi = (deps: RuntimeStorageApiDeps) => {
       throw new Error(`STORAGE_FRAME_PAYLOAD_SOURCE_MISSING:${frame.height}`);
     }
     const { db, head } = persisted;
-    // A snapshot above the head's snapshot height was never published.
-    const published = frame.height === head.latestMaterializedHeight || frame.height <= head.latestSnapshotHeight;
-    return readStorageFramePayloads(db, frame, published ? options : { includeRuntimeMachine: false });
+    const inLive = (await readRawOrNull(db, keyFrame(frame.height))) !== null;
+    if (inLive) {
+      // A snapshot above the head's snapshot height was never published.
+      const published = frame.height === head.latestMaterializedHeight || frame.height <= head.latestSnapshotHeight;
+      return readStorageFramePayloads(db, frame, published ? options : { includeRuntimeMachine: false });
+    }
+    const epoch = await findArchivedWalEpochForHeight(env, frame.height);
+    if (!epoch) {
+      throw new Error(`STORAGE_FRAME_PAYLOAD_SOURCE_MISSING:${frame.height}`);
+    }
+    return withArchivedWalEpochDb(epoch.path, async epochDb => {
+      const epochHead = await readStorageHead(epochDb);
+      const published = Boolean(
+        epochHead &&
+        (frame.height === epochHead.latestMaterializedHeight || frame.height <= epochHead.latestSnapshotHeight),
+      );
+      return readStorageFramePayloads(epochDb, frame, published ? options : { includeRuntimeMachine: false });
+    });
   };
 
   const readPersistedStorageReplicaMetas = async (
@@ -171,11 +209,14 @@ export const createPersistedStorageReadApi = (deps: RuntimeStorageApiDeps) => {
       () => deps.tryOpenRuntimeWalDb(env),
       'runtime-wal:snapshot-replica-metadata',
     );
-    return listStorageSnapshotReplicaMetas(
-      deps.getRuntimeWalDb(env),
-      snapshotHeight,
-      normalizedEntityId,
-      sharedState,
+    const liveDb = deps.getRuntimeWalDb(env);
+    if ((await readRawOrNull(liveDb, keySnapshotManifest(snapshotHeight))) !== null) {
+      return listStorageSnapshotReplicaMetas(liveDb, snapshotHeight, normalizedEntityId, sharedState);
+    }
+    const epoch = await findArchivedWalEpochForHeight(env, snapshotHeight);
+    if (!epoch) return [];
+    return withArchivedWalEpochDb(epoch.path, epochDb =>
+      listStorageSnapshotReplicaMetas(epochDb, snapshotHeight, normalizedEntityId, sharedState),
     );
   };
 
@@ -185,12 +226,52 @@ export const createPersistedStorageReadApi = (deps: RuntimeStorageApiDeps) => {
   ): Promise<number> => {
     const persisted = await openPersistedStorage(env);
     if (!persisted || targetHeight > persisted.head.latestHeight) return 0;
-    return findStorageLatestSnapshotAtOrBelow(persisted.db, targetHeight);
+    const liveHeight = await findStorageLatestSnapshotAtOrBelow(persisted.db, targetHeight);
+    if (liveHeight > 0) return liveHeight;
+    const epochs = await listArchivedWalEpochs(env);
+    let best = 0;
+    for (const epoch of epochs) {
+      if (epoch.startHeight > targetHeight) continue;
+      const candidate = await withArchivedWalEpochDb(epoch.path, epochDb =>
+        findStorageLatestSnapshotAtOrBelow(epochDb, targetHeight),
+      );
+      if (candidate > best) best = candidate;
+    }
+    return best;
   };
 
   const listPersistedEntityIdsAtHeight = async (env: RuntimeReplica, targetHeight: number): Promise<string[]> => {
     const persisted = await openPersistedStorage(env);
-    return persisted ? listEntityIdsAtHeight(persisted, targetHeight) : [];
+    if (!persisted) return [];
+    const liveSnap = await findStorageLatestSnapshotAtOrBelow(persisted.db, targetHeight);
+    if (liveSnap > 0) return listEntityIdsAtHeight(persisted, targetHeight);
+    const archivedSnap = await resolvePersistedSnapshotHeight(env, targetHeight);
+    if (archivedSnap <= 0) return listEntityIdsAtHeight(persisted, targetHeight);
+    const entityIds = new Set<string>();
+    const epoch = await findArchivedWalEpochForHeight(env, archivedSnap);
+    if (epoch) {
+      const ids = await withArchivedWalEpochDb(epoch.path, epochDb =>
+        listStorageSnapshotEntityIds(epochDb, archivedSnap),
+      );
+      for (const id of ids) entityIds.add(id);
+    }
+    const replayEndHeight = Math.min(targetHeight, persisted.head.latestHeight);
+    for (let height = Math.max(1, archivedSnap + 1); height <= replayEndHeight; height += 1) {
+      const frame = await readPersistedStorageFrameRecord(env, height);
+      for (const entityId of frame?.touchedEntities ?? []) {
+        const normalized = String(entityId || '').toLowerCase();
+        if (normalized) entityIds.add(normalized);
+      }
+      for (const account of frame?.touchedAccounts ?? []) {
+        const entityId = String(account?.entityId || '').toLowerCase();
+        if (entityId) entityIds.add(entityId);
+      }
+      for (const entry of frame?.canonicalEntityHashes ?? []) {
+        const entityId = String(entry?.entityId || '').toLowerCase();
+        if (entityId) entityIds.add(entityId);
+      }
+    }
+    return Array.from(entityIds).sort();
   };
 
   return {

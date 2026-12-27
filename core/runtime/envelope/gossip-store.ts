@@ -118,8 +118,15 @@ export const clearInfraGossipProfiles = async (
   for (const entityId of entityIds) {
     if (targetRuntimeId) {
       const raw = await db.get(Buffer.from(makeInfraGossipProfileKey(entityId)));
-      const profile = decodeInfraGossipProfile(raw);
-      if (String(profile.runtimeId || '').trim().toLowerCase() !== targetRuntimeId) continue;
+      try {
+        const profile = decodeInfraGossipProfile(raw);
+        if (String(profile.runtimeId || '').trim().toLowerCase() !== targetRuntimeId) continue;
+      } catch (error) {
+        infraGossipLog.warn('profile.restore_failed', {
+          entityId: shortId(entityId, 8),
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
     }
     batch.del(Buffer.from(makeInfraGossipProfileKey(entityId)));
   }

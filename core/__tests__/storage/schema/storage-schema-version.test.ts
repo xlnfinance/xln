@@ -10,7 +10,8 @@ import {
 } from '../../../node/storage/keys';
 import { seedFreshStorageEpoch } from '../../../node/storage/database/lifecycle';
 import { readStorageHead } from '../../../node/storage/read/read';
-import type { RuntimeDbLike, StorageHead, StorageRuntimeConfig } from '../../../node/storage/types';
+import type { ResolvedStorageRuntimeConfig } from '../../../node/storage/database/config';
+import type { RuntimeDbLike, StorageHead } from '../../../node/storage/types';
 import { verifyStorageTailIntegrity } from '../../../node/storage/read/verify';
 import type { RuntimeReplica } from '../../../runtime/types';
 
@@ -27,7 +28,7 @@ const currentHead = (schemaVersion: number): StorageHead => ({
   retainedWalBytes: 1_024,
 });
 
-const storageConfig: StorageRuntimeConfig = {
+const storageConfig: ResolvedStorageRuntimeConfig = {
   enabled: true,
   snapshotPeriodFrames: 256,
   retainSnapshots: 3,

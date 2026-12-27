@@ -18,6 +18,7 @@ import type { StorageDoc, StoragePersistenceBoundaryHook } from '../types';
 import { buildStorageRuntimeMachineSnapshot, collectRuntimeBoardNodes } from '../wal/snapshot';
 import { seedPersistedStorageRoots } from './entities';
 import { resetRuntimeActivityViewAtFloor } from '../history/runtime-activity-view';
+import { cutOffRuntimeHistoryUnlocked } from '../database/epoch-archive';
 
 export interface PersistRestoredRuntimeDeps {
   getStorageDb(env: RuntimeReplica, role?: StorageDbRole): Level<Buffer, Buffer>;
@@ -138,8 +139,9 @@ const persistRestoredRuntimeStateUnlocked = async (
   state.pendingCertifiedBoardNodes = new Map();
   state.storageWalRecovered = false;
   env.persistenceLastMaterializedHeight = coordinates.height;
-  // Recovery replaces the authoritative WAL base. The disposable view has no
-  // earlier local frames, so its next append must begin at the restored H+1.
+  // Recovery replaces the authoritative WAL base. Drop stale archived epochs
+  // so future rotations cannot collide on height ranges, and reset the view.
+  await cutOffRuntimeHistoryUnlocked(env, { retainArchivedEpochs: 0 });
   await resetRuntimeActivityViewAtFloor(env, coordinates.height);
 };
 
