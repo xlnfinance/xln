@@ -90,8 +90,7 @@ const exactBilateralDisputeHanko = (account: AccountReplica): DisputeHankoDraft 
     !remoteHash ||
     !localBody ||
     localBody !== remoteBody ||
-    (localNonce === remoteNonce && localHash !== remoteHash) ||
-    localProposerIsLeft !== remoteProposerIsLeft ||
+    (localNonce === remoteNonce && localProposerIsLeft === remoteProposerIsLeft && localHash !== remoteHash) ||
     typeof localProposerIsLeft !== 'boolean'
   ) return { issue: 'bilateral-dispute-uncertified' };
   if (

@@ -505,10 +505,14 @@ const runtimeOutputSemanticRoute = (
   }
   const routeId = runtimeOutputRouteId(tx);
   if (routeId) return currentState.crossJurisdictionSwaps?.get(routeId);
-  if ('data' in tx && tx.data && typeof tx.data === 'object' && 'route' in tx.data) {
-    return (tx.data as { route?: CrossJurisdictionSwapRoute }).route;
+  switch (tx.type) {
+    case 'prepareCrossJurisdictionSwap':
+    case 'registerCrossJurisdictionSwap':
+    case 'materializeCrossJurisdictionSwap':
+      return tx.data.route;
+    default:
+      return undefined;
   }
-  return undefined;
 };
 
 /** The seat that the order of this tx names for `state`'s Entity. The other Entity accepts it from that seat alone. */

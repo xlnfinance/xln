@@ -61,7 +61,9 @@ export const extractCrossJurisdictionRouteFromTx = (
   const data = (tx as { data?: unknown } | null | undefined)?.data;
   if (!data || typeof data !== 'object') return null;
   const route = (data as { route?: unknown }).route;
-  return route && typeof route === 'object' ? route as CrossJurisdictionSwapRoute : null;
+  if (!route || typeof route !== 'object' || Array.isArray(route)) return null;
+  if (!('source' in route) || !('target' in route)) return null;
+  return route as CrossJurisdictionSwapRoute;
 };
 
 /** Exact signed Profile owners needed to prove the two sibling Runtime cohorts. */
