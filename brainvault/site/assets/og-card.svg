@@ -9,9 +9,9 @@
     <circle cx="20" cy="24" r="3" fill="#f2f2ee"/>
   </g>
   <text x="132" y="99" fill="#f2f2ee" font-family="Arial, Helvetica, sans-serif" font-size="29" font-weight="700">BrainVault</text>
-  <text x="72" y="235" fill="#f2f2ee" font-family="Georgia, 'Times New Roman', serif" font-size="75">Your wallet,</text>
-  <text x="72" y="320" fill="#f2f2ee" font-family="Georgia, 'Times New Roman', serif" font-size="75">mined from memory.</text>
-  <text x="75" y="394" fill="#aaa9a3" font-family="Arial, Helvetica, sans-serif" font-size="25">You wait once per recovery. An attacker pays for every guess.</text>
+  <text x="72" y="235" fill="#f2f2ee" font-family="Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="78" font-weight="650" letter-spacing="-4">Your wallet.</text>
+  <text x="72" y="320" fill="#f2f2ee" font-family="Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="78" font-weight="650" letter-spacing="-4">From memory.</text>
+  <text x="75" y="394" fill="#aaa9a3" font-family="Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="25">Argon2id makes every guess expensive. Runs locally. Saves no seed.</text>
   <g fill="#d7d6d0" font-family="Arial, Helvetica, sans-serif" font-size="20">
     <text x="75" y="491">NO PHYSICAL SEED REQUIRED</text>
     <text x="442" y="491">LOCAL ONLY</text>

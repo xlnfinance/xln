@@ -5,7 +5,39 @@ const language = document.querySelector('#language');
 let current = 'en';
 const translate = (key) => locales[current][key] ?? locales.en[key];
 const i18nNodes = Array.from(document.querySelectorAll('[data-i18n]'));
-const originalEnglishHtml = new Map(i18nNodes.map((node) => [node, node.innerHTML]));
+const SAFETY_KEYS = new Set(['strong', 'independent', 'lost']);
+const FLAG_RE = /(--suggest-password|--ignore-scripts)/g;
+function appendWithCodeFlags(target, value) {
+  let cursor = 0;
+  for (const match of value.matchAll(FLAG_RE)) {
+    const start = match.index ?? 0;
+    if (start > cursor) target.append(document.createTextNode(value.slice(cursor, start)));
+    const code = document.createElement('code');
+    code.textContent = match[0];
+    target.append(code);
+    cursor = start + match[0].length;
+  }
+  if (cursor < value.length) target.append(document.createTextNode(value.slice(cursor)));
+}
+function renderLocalizedText(node, key, value) {
+  if (SAFETY_KEYS.has(key)) {
+    const split = value.match(/^([^.。]+[.。])([\s\S]*)$/);
+    node.textContent = '';
+    if (split) {
+      const strong = document.createElement('strong');
+      strong.textContent = split[1];
+      node.append(strong);
+      appendWithCodeFlags(node, split[2]);
+      return;
+    }
+  }
+  if (key === 'auditText') {
+    node.textContent = '';
+    appendWithCodeFlags(node, value);
+    return;
+  }
+  node.textContent = value;
+}
 function setLanguage(value) {
   current = resolveLanguage(value);
   document.documentElement.lang = current;
@@ -23,12 +55,7 @@ function setLanguage(value) {
   }
   for (const node of i18nNodes) {
     const key = node.dataset.i18n;
-    const original = originalEnglishHtml.get(node);
-    if (current === 'en' && original && original.includes('<')) {
-      node.innerHTML = original;
-    } else {
-      node.textContent = translate(key);
-    }
+    renderLocalizedText(node, key, translate(key));
   }
 }
 let saved;
