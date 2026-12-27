@@ -593,10 +593,20 @@ const runStorageSnapshotLifecycle = async (
       epochDbRotated = rotated !== false;
     }
     if (epochDbRotated) {
-      // `rotateStorageEpochDb` seeded both the new active WAL and current cache
-      // with the exact matching StorageHead (epochReplayBytes: 0, exact retainedWalBytes).
-      const rotatedHead = await readHead(options.getRuntimeWalDb(options.env), config);
+      // `rotateStorageEpochDb` seeds the new active WAL and current cache with
+      // the exact matching StorageHead (epochReplayBytes: 0, exact retainedWalBytes).
+      // If a custom `rotateEpochDb` returned true without resetting WAL head
+      // (e.g. closing only current cache), reset epochReplayBytes defensively.
+      const rotatedWalDb = options.getRuntimeWalDb(options.env);
+      const rotatedHead = await readHead(rotatedWalDb, config);
       retainedWalBytes = rotatedHead.retainedWalBytes;
+      if (rotatedHead.epochReplayBytes !== 0) {
+        const resetHead = { ...rotatedHead, epochReplayBytes: 0 } satisfies StorageHead;
+        const batch = rotatedWalDb.batch();
+        batch.put(KEY_HEAD, encodeBuffer(resetHead));
+        await writeBatch(batch, { sync: true });
+        await options.onPersistenceBoundary?.('after-epoch-wal-head-reset');
+      }
     } else {
       const rotatedHead = {
         ...(await readHead(walDb, config)),

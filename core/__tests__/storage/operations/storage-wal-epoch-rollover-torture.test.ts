@@ -61,7 +61,7 @@ test('3 real WAL epoch rollovers archive immutably, keep heads equal, verify ind
   const seed = 'wal epoch rollover torture three epochs alpha beta';
   const signer = deriveSignerAddressSync(seed, '1').toLowerCase();
   const entityId = generateLazyEntityId([signer], 1n).toLowerCase();
-  const namespace = `wal-epoch-torture-${process.pid}-${Date.now()}`;
+  const namespace = signer;
   await cleanup(namespace);
 
   const env = createEmptyEnv(seed);

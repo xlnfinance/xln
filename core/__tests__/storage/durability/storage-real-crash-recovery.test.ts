@@ -426,12 +426,13 @@ describe('real process storage crash recovery', () => {
         restored.state.height += 1;
         restored.state.timestamp += 1;
         await saveEnvToDB(restored, { runtimeTxs: [], entityInputs: [] }, [], new Map());
+        const liveHistoryDb = getRuntimeWalDb(restored);
 
-        expect((await readStorageHead(historyDb))?.latestSnapshotHeight).toBe(3);
-        expect(await countSnapshotBodyKeys(historyDb, 1)).toBeGreaterThan(0);
-        expect(await readRawOrNull(historyDb, keySnapshotManifest(1))).toBeTruthy();
-        expect(await countSnapshotBodyKeys(historyDb, 2)).toBe(0);
-        expect(await readRawOrNull(historyDb, keySnapshotManifest(2))).toBeNull();
+        expect((await readStorageHead(liveHistoryDb))?.latestSnapshotHeight).toBe(3);
+        expect(await countSnapshotBodyKeys(liveHistoryDb, 1)).toBeGreaterThan(0);
+        expect(await readRawOrNull(liveHistoryDb, keySnapshotManifest(1))).toBeTruthy();
+        expect(await countSnapshotBodyKeys(liveHistoryDb, 2)).toBe(0);
+        expect(await readRawOrNull(liveHistoryDb, keySnapshotManifest(2))).toBeNull();
       } finally {
         await closeRuntimeDb(restored);
         await closeInfraDb(restored);

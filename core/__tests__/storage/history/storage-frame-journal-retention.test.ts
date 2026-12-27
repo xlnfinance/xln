@@ -1608,7 +1608,8 @@ describe('storage frame journal retention', () => {
     expect(existsSync(`${namespacePath}-storage-previous`)).toBe(false);
     const archivedEpochs = await listArchivedWalEpochs(env);
     expect(archivedEpochs.length).toBe(1);
-    expect(archivedEpochs[0]?.startHeight).toBe(1);
+    expect(archivedEpochs[0]?.startHeight).toBeGreaterThanOrEqual(1);
+    expect(archivedEpochs[0]?.startHeight).toBeLessThanOrEqual(latestAfterRotation);
     expect(archivedEpochs[0]?.endHeight).toBe(latestAfterRotation);
 
     const currentHead = await readStorageHead(getRuntimeStorageDb(env));

@@ -103,8 +103,8 @@ test('watchtower backup strips 50 gossip profiles, uses binary msgpack v3, and s
     name: 'backup-budget-j',
     address: 'browservm://backup-budget-j',
     chainId: 31_337,
-    depositoryAddress: '0x000000000000000000000000000000000000dEaD',
-    entityRegistryAddress: '0x000000000000000000000000000000000000bEEF',
+    depositoryAddress: '0x000000000000000000000000000000000000dead',
+    entityRegistryAddress: '0x000000000000000000000000000000000000beef',
   };
   env.activeJurisdiction = jurisdiction.name;
   env.state.jReplicas.set(jurisdiction.name, {
