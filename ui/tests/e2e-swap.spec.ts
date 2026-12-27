@@ -6,10 +6,10 @@ import { deriveSwapFillPolicyFee } from '../../core/account/swap/swap-net-author
 import { safeStringify } from '../../core/protocol/serialization';
 import type { RuntimeAdapterViewFrame } from '../../core/node/api/runtime-adapter/types';
 import { expectDollarScale } from './balance-scale';
-import { BOOT_TIMEOUT, enterStack, LOCAL_PASSWORD, readWalletCheckpoint } from './stack';
+import { BOOT_TIMEOUT, enterStack, LOCAL_PASSWORD, readWalletCheckpoint, readWalletIdentity } from './stack';
 
 import { readAccount, readOrders, readTicket, ticketAtBestLevel, type DebugWindow } from './swap-evidence';
-import { choose, readWalletIdentity } from './wallet-ui';
+import { choose } from './wallet-ui';
 
 const directory = process.env['XLN_SWAP_E2E_DIR'] ?? '/tmp/xln-swap-e2e';
 

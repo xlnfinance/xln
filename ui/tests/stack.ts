@@ -40,7 +40,7 @@ export async function assertSelectedNativeHub(hubId: string): Promise<void> {
   }
 }
 
-async function readWalletIdentity(page: Page): Promise<Omit<StackWallet, 'phrase'>> {
+export async function readWalletIdentity(page: Page): Promise<Omit<StackWallet, 'phrase'>> {
   // The navigation shell renders before asynchronous vault/runtime selection.
   // Observe that selection before reading its identity; Home visibility alone
   // is not evidence that a funded-wallet fixture is ready.
