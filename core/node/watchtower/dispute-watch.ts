@@ -172,11 +172,14 @@ const withTimeout = async <T>(promise: Promise<T>, timeoutMs: number, label: str
   }
 };
 
+const safeErrorMessage = (error: unknown): string =>
+  errorMessage(error).replace(/(?:https?|wss?):\/\/[^\s"'`),;]+/gi, '[rpc]');
+
 const destroyWatchProviderSafely = (provider: unknown, fields: Record<string, unknown>): void => {
   const destroy = (provider as { destroy?: () => unknown } | null)?.destroy;
   if (typeof destroy !== 'function') return;
   const warn = (destroyError: unknown) =>
-    disputeWatchLog.warn('target.rpc_destroy_failed', { ...fields, error: errorMessage(destroyError) });
+    disputeWatchLog.warn('target.rpc_destroy_failed', { ...fields, error: safeErrorMessage(destroyError) });
   try {
     void Promise.resolve(destroy.call(provider)).catch(warn);
   } catch (destroyError: unknown) {
@@ -216,7 +219,7 @@ const connectTargetProvider = async (
       }
     } catch (error) {
       disputeWatchLog.warn('target.rpc_rejected', {
-        chainId: target.chainId, depositoryAddress: target.depositoryAddress, error: errorMessage(error),
+        chainId: target.chainId, depositoryAddress: target.depositoryAddress, error: safeErrorMessage(error),
       });
     }
   }
@@ -392,7 +395,7 @@ export const runDisputeWatchSweep = async (
     } catch (error) {
       counts.errors += 1;
       disputeWatchLog.error('target.failed', {
-        chainId: target.chainId, depositoryAddress: target.depositoryAddress, error: errorMessage(error),
+        chainId: target.chainId, depositoryAddress: target.depositoryAddress, error: safeErrorMessage(error),
       });
     }
   }

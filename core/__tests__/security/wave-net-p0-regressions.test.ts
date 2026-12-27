@@ -67,6 +67,27 @@ test('standalone watchtower returns HTTP 400 INVALID_REQUEST_URL on malformed Ho
   );
   expect(raw).toContain('400');
   expect(raw).toContain('INVALID_REQUEST_URL');
+
+  const unauthSweep = await fetch(`http://127.0.0.1:${port}/api/watchtower/sweep`, { method: 'POST' });
+  expect(unauthSweep.status).toBe(401);
+  expect(await unauthSweep.json()).toEqual({ ok: false, error: 'WATCHTOWER_OPERATOR_AUTH_REQUIRED' });
+
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => unhandled.push(reason);
+  process.on('unhandledRejection', onUnhandled);
+  try {
+    const badEncoded = await fetch(`http://127.0.0.1:${port}/api/tower/receipt/%FF`);
+    expect(badEncoded.status).toBe(400);
+    const badOperatorEncoded = await fetch(`http://127.0.0.1:${port}/api/watchtower/actions/%FF`, {
+      headers: { authorization: 'Bearer secret-token' },
+    });
+    expect(badOperatorEncoded.status).toBe(400);
+    const health = await fetch(`http://127.0.0.1:${port}/healthz`);
+    expect(health.status).toBe(200);
+    expect(unhandled).toHaveLength(0);
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+  }
 });
 
 test('watchtower store and push store refuse post-close reopen and close idempotently', async () => {
@@ -145,8 +166,9 @@ test('runDisputeWatchSweep never emits unhandledRejection when RPC stalls past t
     const result = await runDisputeWatchSweep(
       store,
       { kind: 'test', send: async () => ({ ok: true }) },
-      { allowedRpcUrls: [rpcUrl], confirmations: 0, rpcTimeoutMs: 40 },
+      { allowedRpcUrls: [rpcUrl], confirmations: 0, rpcTimeoutMs: 120 },
     );
+    expect(heldResponses.length).toBeGreaterThan(0);
     for (const release of heldResponses) release();
     await Bun.sleep(60);
     expect(result.targetsScanned).toBe(1);

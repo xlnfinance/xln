@@ -288,6 +288,10 @@ const handleHealth = async (
 
 const rateLimitedResponse = (): Response => jsonResp({ ok: false, error: 'TOWER_RATE_LIMITED' }, 429, { 'retry-after': '60' });
 
+const decodePathParam = (raw: string): string | null => {
+  try { return decodeURIComponent(raw); } catch { return null; }
+};
+
 const handlePublicTowerRoute = async (
   context: StandaloneWatchtowerContext, request: Request, pathname: string, clientIp: string,
 ): Promise<Response | null> => {
@@ -318,7 +322,10 @@ const handlePublicTowerRoute = async (
   }
   const receiptMatch = pathname.match(/^\/api\/tower\/receipt\/([^/]+)$/);
   if (receiptMatch && request.method === 'GET') {
-    return withCors(await handleTowerReceipt(decodeURIComponent(receiptMatch[1] || ''), store));
+    const lookupKey = decodePathParam(receiptMatch[1] || '');
+    return lookupKey === null
+      ? jsonResp({ ok: false, error: 'INVALID_REQUEST_URL' }, 400)
+      : withCors(await handleTowerReceipt(lookupKey, store));
   }
   if (pathname === '/api/recovery/discover' && request.method === 'POST') {
     return withCors(await handleRecoveryDiscover(request, store));
@@ -363,10 +370,10 @@ const handleOperatorRoute = async (
   const receiptMatch = pathname.match(/^\/api\/watchtower\/actions\/([^/]+)$/);
   if (!receiptMatch || request.method !== 'GET') return null;
   if (!operatorAllowed(context, request)) return operatorDenied(context);
-  return await handleWatchtowerActions(
-    decodeURIComponent(receiptMatch[1] || ''),
-    context.store,
-  );
+  const lookupKey = decodePathParam(receiptMatch[1] || '');
+  return lookupKey === null
+    ? jsonResp({ ok: false, error: 'INVALID_REQUEST_URL' }, 400)
+    : await handleWatchtowerActions(lookupKey, context.store);
 };
 
 const handlePushRoute = async (
@@ -489,7 +496,8 @@ export const startStandaloneWatchtowerServer = (options: StandaloneWatchtowerOpt
       const remoteIp = serverInstance.requestIP(request)?.address ?? 'unknown';
       const pending = handleWatchtowerRequest(context, request, pathname, remoteIp);
       inFlightRequests.add(pending);
-      void pending.finally(() => { inFlightRequests.delete(pending); });
+      const forget = (): void => { inFlightRequests.delete(pending); };
+      void pending.then(forget, forget);
       return pending;
     },
   });

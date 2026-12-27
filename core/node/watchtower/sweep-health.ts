@@ -151,105 +151,70 @@ export const startIntervalSweep = (options: IntervalSweepOptions): IntervalSweep
 
   const sweepOnce = async (): Promise<void> => {
     const now = Date.now();
-    if (now >= nextPruneAt) {
-      nextPruneAt = now + SWEEP_PRUNE_INTERVAL_MS;
-      await options.prune();
-    }
+    if (now >= nextPruneAt) { nextPruneAt = now + SWEEP_PRUNE_INTERVAL_MS; await options.prune(); }
     const outcome = await options.run();
     const repeated = repeats.next('sweep', safeStringify([outcome.itemErrors, outcome.fields]));
     if (repeated !== null && Object.values(outcome.fields).some(value => value > 0)) {
       if (outcome.itemErrors > 0) log.warn(events.complete, { ...outcome.fields, repeated });
       else log.info(events.complete, { ...outcome.fields, repeated });
     }
-    // One appointment or target is the sender's input: its failure is a
-    // receipt and a log line. The tower is unhealthy only when the sweep cannot
-    // run at all or when every item it had failed.
-    if (outcome.items > 0 && outcome.itemErrors >= outcome.items) {
-      health.failure(`${events.errorsCode}:${outcome.itemErrors}`);
-    } else {
-      health.success(outcome.itemErrors);
-    }
+    if (outcome.items > 0 && outcome.itemErrors >= outcome.items) health.failure(`${events.errorsCode}:${outcome.itemErrors}`);
+    else health.success(outcome.itemErrors);
   };
 
   let running = false;
   let activeTick: Promise<void> | null = null;
-
   const runTick = async (): Promise<void> => {
     let sweepStartedAt = Date.now();
     try {
-      await options.lock(async () => {
-        if (closed) return;
-        sweepStartedAt = Date.now();
-        await sweepOnce();
-      });
+      await options.lock(async () => { if (!closed) { sweepStartedAt = Date.now(); await sweepOnce(); } });
     } catch (error) {
       const message = errorMessage(error);
       health.failure(message);
       const repeated = repeats.next('sweep', message);
       if (repeated !== null) log.error(events.failed, { error: message, repeated });
     } finally {
-      pendingRearmFireAt = closed ? Infinity : pendingRearmFireAt;
-      if (!closed) {
+      if (closed) {
+        pendingRearmFireAt = Infinity;
+        running = false;
+      } else {
         const cadenceMs = await resolveNextDelayMs(sweepStartedAt);
         const now = Date.now();
         const remainingMs = Math.max(0, Math.min(sweepStartedAt + cadenceMs, pendingRearmFireAt) - now);
         pendingRearmFireAt = Infinity;
         running = false;
         if (!closed && (timer === null || now + remainingMs < nextFireAt)) arm(remainingMs);
-      } else {
-        running = false;
       }
     }
   };
-
   const tick = async (): Promise<void> => {
     if (closed || running) return;
     running = true;
     pendingRearmFireAt = Infinity;
     timer = null;
     nextFireAt = Infinity;
-    const current = runTick().finally(() => {
-      if (activeTick === current) activeTick = null;
-    });
+    const current = runTick().finally(() => { if (activeTick === current) activeTick = null; });
     activeTick = current;
     await current;
   };
-
   const rearm = (): void => {
     if (closed || !options.resolveDelayMs) return;
     const requestedAt = Date.now();
-    // An appointment may shorten the window to one second. An older read
-    // cannot establish a safe cadence for this new set of appointments.
     lastDelayMs = undefined;
-    if (lookup) {
-      lookup.stale = true;
-      lookup.release?.();
-    }
+    if (lookup) { lookup.stale = true; lookup.release?.(); }
     void resolveNextDelayMs(requestedAt).then(delayMs => {
       if (closed) return;
       const targetAt = requestedAt + delayMs;
-      if (running) {
-        pendingRearmFireAt = Math.min(pendingRearmFireAt, targetAt);
-        return;
-      }
-      if (targetAt < nextFireAt) {
-        arm(Math.max(0, targetAt - Date.now()));
-      }
+      if (running) { pendingRearmFireAt = Math.min(pendingRearmFireAt, targetAt); return; }
+      if (targetAt < nextFireAt) arm(Math.max(0, targetAt - Date.now()));
     });
   };
-
   arm(options.intervalMs);
   rearm();
   return {
-    enabled: true,
-    intervalMs: options.intervalMs,
-    health: health.snapshot,
-    rearm,
+    enabled: true, intervalMs: options.intervalMs, health: health.snapshot, rearm,
     close: () => {
-      closed = true;
-      lookup?.release?.();
-      pendingRearmFireAt = Infinity;
-      nextFireAt = Infinity;
+      closed = true; lookup?.release?.(); pendingRearmFireAt = Infinity; nextFireAt = Infinity;
       if (timer) clearTimeout(timer);
     },
     drain: async () => { while (activeTick) await activeTick; },
