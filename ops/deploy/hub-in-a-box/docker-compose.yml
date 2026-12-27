@@ -32,7 +32,7 @@ services:
       XLN_RELAY_URL: ${XLN_RELAY_URL:-}
     command: ["bun", "ops/deploy/hub-in-a-box/start-hub.js"]
     healthcheck:
-      test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:8080/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:8080/api/health').then(async r=>{if(!r.ok)process.exit(1);const j=await r.json();process.exit(j?.system?.runtime===true&&j?.system?.relay===true&&j?.storage?.ok!==false&&j?.disk?.ok!==false?0:1)}).catch(()=>process.exit(1))"]
       interval: 15s
       timeout: 5s
       retries: 5

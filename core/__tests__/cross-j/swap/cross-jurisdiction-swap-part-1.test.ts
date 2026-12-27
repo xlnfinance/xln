@@ -539,6 +539,47 @@ describe('cross-jurisdiction hashledger swap', () => {
       expect(rejected.deferredEntityInputs).toEqual([{ ...leg, entityTxs: acks }]);
       expect(roots()).toEqual(before);
     }
+
+    // Pure ACK cohorts must still pair when an unrelated input rides in the same batch,
+    // and must reject ambiguous 3-leg ACK groups or mismatched origins.
+    const pairKey = 'ack-cohort-independent-of-unrelated';
+    const makeAckLeg = (entityId: string, signerId: string, jurisdiction: typeof sourceJ, from?: string): RoutedEntityInput => {
+      const peer = entityId === sourceUser ? sourceHub : targetHub;
+      const { domain, disputeConfig } = makeAccount(peer, entityId, jurisdiction).state;
+      return {
+        runtimeId: addr('e1'),
+        entityId,
+        signerId,
+        ...(from ? { from } : {}),
+        sourceRuntimeFrame: { height: 7, timestamp: 1000 },
+        atomicCrossJurisdictionPair: { phase: 'ack', pairKey },
+        entityTxs: [{
+          type: 'accountInput',
+          data: {
+            kind: 'ack',
+            fromEntityId: peer,
+            toEntityId: entityId,
+            domain,
+            disputeConfig,
+            ack: { height: 1, frameHash: secret('c1') },
+          },
+        }],
+      };
+    };
+    const ackA = makeAckLeg(sourceUser, sourceUserSigner, sourceJ, addr('f0'));
+    const ackB = makeAckLeg(targetUser, targetUserSigner, targetJ, addr('f0'));
+    const unrelated: RoutedEntityInput = {
+      runtimeId: addr('e1'),
+      entityId: sourceHub,
+      signerId: sourceHubSigner,
+      from: addr('f0'),
+      entityTxs: [],
+    };
+    expect(selectPotentialCrossJAccountInputPairs([unrelated, ackA, ackB])).toEqual([
+      { pairKey, sourceInputIndex: 1, targetInputIndex: 2 },
+    ]);
+    expect(selectPotentialCrossJAccountInputPairs([ackA, makeAckLeg(targetUser, targetUserSigner, targetJ, addr('f1'))])).toEqual([]);
+    expect(selectPotentialCrossJAccountInputPairs([ackA, ackB, makeAckLeg(sourceHub, sourceHubSigner, sourceJ, addr('f0'))])).toEqual([]);
   });
 
   test('source hub materializes cross-j commitments once and validators replay them under different seeds', async () => {

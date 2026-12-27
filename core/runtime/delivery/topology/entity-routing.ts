@@ -657,30 +657,44 @@ export const selectPotentialCrossJAccountInputPairs = (
       });
     }
   }
-  const firstInput = inputs[0];
-  if (pairs.length === 0 && inputs.length === 2 && firstInput) {
-    const cohort = firstInput.atomicCrossJurisdictionPair;
-    if (cohort?.phase === 'ack' && inputs.every(input =>
-      input.atomicCrossJurisdictionPair?.phase === 'ack' &&
-      input.atomicCrossJurisdictionPair.pairKey === cohort.pairKey &&
-      sameSourceRuntimeFrame(firstInput, input))) {
-      const ackIndexes = inputs.flatMap((input, inputIndex) =>
-        effectiveAccountInputs(input).some(accountInput => Boolean(accountInputAck(accountInput)))
-          ? [inputIndex]
-          : []);
-      const [firstAckIndex, secondAckIndex, ...extraAcks] = ackIndexes;
-      if (
-        firstAckIndex !== undefined &&
-        secondAckIndex !== undefined &&
-        extraAcks.length === 0 &&
-        targetsDistinctSiblingEntities(inputs, firstAckIndex, secondAckIndex)
-      ) {
-        pairs.push({
-          pairKey: cohort.pairKey,
-          sourceInputIndex: firstAckIndex,
-          targetInputIndex: secondAckIndex,
-        });
-      }
+  // Group unpaired ACK-phase cohort inputs by (pairKey, runtimeId, origin) so
+  // unrelated inputs riding in the same array never mask a valid 2-leg ACK pair.
+  const ackGroups = new Map<string, number[]>();
+  for (const [inputIndex, input] of inputs.entries()) {
+    if (pairedInputs.has(inputIndex)) continue;
+    const cohort = input.atomicCrossJurisdictionPair;
+    if (cohort?.phase !== 'ack') continue;
+    const groupKey = `${cohort.pairKey}\u0000${normalizeRuntimeId(input.runtimeId)}\u0000${admissionOriginKey(input)}`;
+    const group = ackGroups.get(groupKey) ?? [];
+    group.push(inputIndex);
+    ackGroups.set(groupKey, group);
+  }
+  for (const group of ackGroups.values()) {
+    if (group.length !== 2) continue;
+    const [firstIndex, secondIndex] = group;
+    if (firstIndex === undefined || secondIndex === undefined) continue;
+    const first = requireIndexedInput(inputs, firstIndex);
+    const second = requireIndexedInput(inputs, secondIndex);
+    if (!sameSourceRuntimeFrame(first, second)) continue;
+    const cohort = first.atomicCrossJurisdictionPair;
+    if (!cohort) continue;
+    const ackIndexes = group.filter(inputIndex =>
+      effectiveAccountInputs(requireIndexedInput(inputs, inputIndex))
+        .some(accountInput => Boolean(accountInputAck(accountInput))));
+    const [firstAckIndex, secondAckIndex, ...extraAcks] = ackIndexes;
+    if (
+      firstAckIndex !== undefined &&
+      secondAckIndex !== undefined &&
+      extraAcks.length === 0 &&
+      targetsDistinctSiblingEntities(inputs, firstAckIndex, secondAckIndex)
+    ) {
+      pairedInputs.add(firstAckIndex);
+      pairedInputs.add(secondAckIndex);
+      pairs.push({
+        pairKey: cohort.pairKey,
+        sourceInputIndex: firstAckIndex,
+        targetInputIndex: secondAckIndex,
+      });
     }
   }
   return pairs;
