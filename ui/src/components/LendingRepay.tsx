@@ -82,7 +82,7 @@ export function LendingRepay({
         />
       </label>
       <p className="note">It pays the interest first, then the loan. Leave it empty to repay everything.</p>
-      {!tokenMetadataVerified && <p className="note" role="alert">The network has not confirmed this currency yet. Leave the amount empty to repay the whole loan.</p>}
+      {!tokenMetadataVerified && <p className="note" role="alert">The Jurisdiction has not confirmed this currency yet. Leave the amount empty to repay the whole loan.</p>}
       <button
         type="button"
         className="btn ghost sm"

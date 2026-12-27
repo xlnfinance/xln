@@ -235,7 +235,7 @@ function RequestCredit(props: FormProps & {
         disabled={account.disputed || busy || !commandReady || meta.verified !== true || !creditText.trim()}
         onClick={() =>
           void run(`Credit requested. The answer of the hub appears in this account under Manage, You may owe ${account.label}`, async () => {
-            if (meta.verified !== true) throw new Error('The network has not confirmed this currency yet. Try again in a moment.');
+            if (meta.verified !== true) throw new Error('The Jurisdiction has not confirmed this currency yet. Try again in a moment.');
             const value = parseAmount(creditText, meta.decimals);
             if (value <= 0n) throw new Error('Enter an amount above zero.');
             if (!wallet.signerId) throw new Error('This wallet cannot sign here.');

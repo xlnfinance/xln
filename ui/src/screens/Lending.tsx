@@ -13,9 +13,8 @@ import { LendingRepay } from '../components/LendingRepay';
 import { LendingRiskConsent } from '../components/LendingRiskConsent';
 import { LoanReceipt, LoanReview } from '../components/LoanSheet';
 import { BankLendingPolicy } from '../components/BankLendingPolicy';
-import { ErrorText } from '../components/ErrorText';
+import { ErrorText, reactWalletErrorParts } from '../components/ErrorText';
 import { ReceiveCapacity } from '../components/ReceiveCapacity';
-import { walletErrorParts } from '@xln/frontend/lib/utils/ui/walletError';
 import { walletHelp } from '@xln/frontend/lib/utils/ui/walletHelp';
 import { getAdapter } from '../runtime/adapter';
 import { requestCreditFacility } from '../runtime/credit-officer/request';
@@ -91,6 +90,7 @@ export function Lending() {
 	const [loading, setLoading] = useState(false);
 	const refreshVersion = useRef(0);
 	const [busy, setBusy] = useState(false);
+	const [finishedOpen, setFinishedOpen] = useState(false);
 	useSending(busy);
 	const [creditDecision, setCreditDecision] = useState('');
 	const [loanSheet, setLoanSheet] = useState<'closed' | 'review' | 'sent'>('closed');
@@ -290,7 +290,7 @@ export function Lending() {
 			if (tx.type !== 'lendingBorrow') await refresh(true);
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
-			setCreditDecision(walletErrorParts(message).sentence);
+			setCreditDecision(reactWalletErrorParts(message).sentence);
 			toast(message, 'danger');
 		} finally {
 			setBusy(false);
@@ -299,8 +299,8 @@ export function Lending() {
 
 	const myLoans = state?.loans.filter(loan => loan.borrowerEntityId.toLowerCase() === wallet.entityId) ?? [];
 	const myPools = state?.savings.filter(pool => pool.lenderEntityId.toLowerCase() === wallet.entityId) ?? [];
-	const activePools = myPools.filter(pool => pool.status !== 'closed');
-	const finishedPools = myPools.filter(pool => pool.status === 'closed');
+	const activePools = myPools.filter(pool => pool.status !== 'closed' && pool.status !== 'disputed');
+	const finishedPools = myPools.filter(pool => pool.status === 'closed' || pool.status === 'disputed');
 	const signedPositions = hub && !state && stateError ? signedLendingPositions(hub, tokenId) : [];
 	const stands = (request: LendingRequest): boolean => hub !== null && request.termId !== 'credit' &&
 		hasBorrowingFacility(state, { entityId: wallet.entityId, tokenId: request.tokenId, termId: request.termId, hubJNonce: hub.doc.state.jNonce }, request.amount, Date.now());
@@ -495,14 +495,14 @@ export function Lending() {
 										<LendingPositionSummary row={pool} catalog={tokenCatalog} />
 									</span>
 									{pool.rateExpiresAt !== null && <p className="note" data-testid="savings-rate-coverage">{pool.rateExpiresAt <= Date.now() ? 'The signed rate has ended. The hub still owes you what you saved and the interest so far. More interest needs a new signed rate.' : `The signed rate ends ${new Date(pool.rateExpiresAt).toLocaleString()}. A new one never makes you risk more than you accepted.`}</p>}
-									<LendingClose pool={pool} wallet={wallet} onSubmitted={() => void refresh()} />
+									<LendingClose pool={pool} wallet={wallet} onSubmitted={() => { setFinishedOpen(true); void refresh(); }} />
 								</div>
 							))}
 							</div>
 						</section>
 					) : null}
 					{finishedPools.length > 0 ? (
-						<details className="disclosure" data-testid="lending-finished-savings">
+						<details className="disclosure" open={finishedOpen} onToggle={event => setFinishedOpen(event.currentTarget.open)} data-testid="lending-finished-savings">
 							<summary>Finished ({finishedPools.length})</summary>
 							<div className="card orders">
 							{finishedPools.map(pool => (
@@ -511,7 +511,7 @@ export function Lending() {
 										<TokenMark tokenId={pool.tokenId} catalog={tokenCatalog} />
 										<LendingPositionSummary row={pool} catalog={tokenCatalog} />
 									</span>
-									<LendingClose pool={pool} wallet={wallet} onSubmitted={() => void refresh()} />
+									<LendingClose pool={pool} wallet={wallet} onSubmitted={() => { setFinishedOpen(true); void refresh(); }} />
 								</div>
 							))}
 							</div>

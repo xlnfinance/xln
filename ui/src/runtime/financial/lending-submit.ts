@@ -154,7 +154,7 @@ async function ensureCreditFacility(
         assertSessionCurrent(deps, capturedAdapter, capturedApiBase, capturedEntityId);
         latestCommittedState = committed;
         return matchesFacility(committed);
-      }, 'hub facility commitment', 25_000, 250);
+      }, 'bank facility commitment', 25_000, 250);
     } else {
       latestCommittedState = await deps.fetchLendingState({
         hubEntityId: params.hubId,

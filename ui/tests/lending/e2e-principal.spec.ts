@@ -156,7 +156,7 @@ test('term loan spends principal, repays partially then fully, and keeps saver m
     await borrower.getByTestId('lending-repay-amount').fill('1');
     // The bank misses some answers: the loan and the typed amount stay on the screen.
     await borrower.route('**/api/lending/state**', route => route.abort());
-    await expect(borrower.getByTestId('lending-state-error')).toContainText('the last answer of the bank');
+    await expect(borrower.getByTestId('lending-state-error')).toContainText('the last answer of the hub');
     await expect(borrower.getByTestId('lending-repay-amount')).toHaveValue('1');
     await borrower.unroute('**/api/lending/state**');
     await expect(borrower.getByTestId('lending-state-error')).toHaveCount(0);

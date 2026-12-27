@@ -3,7 +3,7 @@ import { PageHead } from '../components/PageHead';
 import { useNavigate } from 'react-router-dom';
 import { tokenPosition } from '../components/rcpan/position';
 import { ValueBar, ValueKey, ValueLegend } from '../components/value/VisualValue';
-import { EVERYWHERE, NO_CLAIMS, useBalancePosition } from '../components/home/money';
+import { EVERYWHERE, useBalancePosition } from '../components/home/money';
 import { Icon } from '../components/Icons';
 import { useWalletSkin } from '../components/home/useWalletSkin';
 import { WalletActions } from '../components/home/WalletActions';
@@ -13,7 +13,7 @@ import { formatLimit, formatMoney, formatSigned, formatUsd, formatUsdLimit } fro
 import { getTokenMeta } from '../runtime/token-meta';
 import { walletMoney } from '../runtime/money-asset';
 import { usdOf } from '../runtime/financial/prices';
-import { walletPositionUsd } from '../runtime/financial/lending-balance';
+import { positiveSavingsUsd, walletLendingBalance, walletPositionUsd } from '../runtime/financial/lending-balance';
 import { useOrderbook } from '../runtime/financial/orderbook';
 import { USER_ACTIVITY_TYPES, useMovements } from '../runtime/financial/movements';
 import { usePartialBalance, useWallet } from '../runtime/views';
@@ -38,7 +38,8 @@ export function Desk() {
   const usdPerPx = useApp(s => s.usdPerPx);
   const proMode = useApp(s => s.proMode);
   const wallet = useWallet(entityId);
-  const everything = useBalancePosition(wallet, NO_CLAIMS, undefined, EVERYWHERE);
+  const lending = useMemo(() => walletLendingBalance(wallet), [wallet]);
+  const everything = useBalancePosition(wallet, lending, undefined, EVERYWHERE);
   const partial = usePartialBalance(wallet);
   const accountIds = useMemo(() => wallet.accounts.map(account => account.counterpartyId), [wallet.accounts]);
   const recent = useMovements(entityId, USER_ACTIVITY_TYPES, 40, accountIds);
@@ -56,7 +57,7 @@ export function Desk() {
   });
 
   const position = walletPositionUsd(wallet, usdOf);
-  const savingsUsd = Math.max(0, position.unsecured - wallet.usd.risk);
+  const savingsUsd = positiveSavingsUsd(wallet, usdOf);
   const lanes = useMemo(
     () => wallet.accounts.flatMap(account => account.tokens.map(token => ({ account, token }))),
     [wallet.accounts],
@@ -250,7 +251,7 @@ export function Desk() {
                 </tr>
                 {savingsUsd > 0 ? (
                   <tr>
-                    <td>Savings</td>
+                    <td>Savings <span className="faint">(incl. in Unsecured)</span></td>
                     <td className="num">{formatUsd(savingsUsd)}</td>
                     <td className="num faint">—</td>
                     <td className="num" style={{ color: 'var(--risk)' }}>{formatUsd(savingsUsd)}</td>

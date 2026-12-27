@@ -161,6 +161,45 @@ export const heldBatch = (signed: boolean, network: string): { title: string; no
 	? { title: 'waiting', note: `An earlier copy may have reached ${network}, which has not confirmed it yet.`, act: 'Re-send' }
 	: { title: 'waiting in this wallet', note: `It has not left this wallet, so ${network} does not have it yet.`, act: 'Try now' };
 
+export type SpeedUpSnapshot = Readonly<{
+	entityId: string;
+	signerId: string;
+	nonce: number | undefined;
+	quote: JFeeQuote;
+	cost: string;
+	message: string;
+}>;
+
+/** Exact match required so the person only authorizes the fee ceiling they saw. */
+export const sameSpeedUpQuote = (left: JFeeQuote, right: JFeeQuote): boolean =>
+	left.attemptId === right.attemptId &&
+	left.transactionHash === right.transactionHash &&
+	left.ceilingWei === right.ceilingWei &&
+	left.suggestedMaxFeeWei === right.suggestedMaxFeeWei &&
+	left.suggestedPriorityFeeWei === right.suggestedPriorityFeeWei;
+
+export const isSpeedUpSnapshotCurrent = (
+	snapshot: SpeedUpSnapshot | null,
+	current: {
+		entityId: string;
+		signerId: string;
+		nonce: number | undefined;
+		replaced: boolean;
+		refused: boolean;
+		quote: JFeeQuote | null | undefined;
+		error: string | null;
+	},
+): snapshot is SpeedUpSnapshot =>
+	snapshot !== null &&
+	!current.replaced &&
+	!current.refused &&
+	!current.error &&
+	current.quote != null &&
+	snapshot.entityId === current.entityId &&
+	snapshot.signerId === current.signerId &&
+	snapshot.nonce === current.nonce &&
+	sameSpeedUpQuote(snapshot.quote, current.quote);
+
 type Action = 'clear' | 'broadcast' | 'rebroadcast' | 'sign-again' | 'remove-sent';
 
 /** The J-batch as the Entity holds it now, and the only place that signs it: the one on its way first, because the one that waits goes out after it. */
@@ -169,7 +208,7 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 	const commandReady = useApp(s => s.commandReady);
 	const { busy, submit } = useSubmission<Action>();
 	const [pick, setPick] = useState<GasPick>({ speed: 'normal', perUnit: '', tip: '' });
-	const [speedUpPrompt, setSpeedUpPrompt] = useState<string | null>(null);
+	const [speedUpPrompt, setSpeedUpPrompt] = useState<SpeedUpSnapshot | null>(null);
 	const sentNonce = useRef<number | null>(null);
 	const state = wallet.frame?.activeEntity?.core?.jBatchState;
 	const pending = buildPendingBatchState(state);
@@ -217,36 +256,90 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 	const holdsDispute = hasDisputeSteps(draft);
 	const back = sentBatch ? null : withdrawnNote(state.supersededBatches?.at(-1), draft, price, wallet);
 
-	const run = async (action: Action, speedUpConfirmed = false): Promise<void> => {
+	const activeSpeedUp = isSpeedUpSnapshotCurrent(speedUpPrompt, {
+		entityId: wallet.entityId,
+		signerId: wallet.signerId,
+		nonce,
+		replaced: Boolean(replaced),
+		refused,
+		quote: feeRead.data,
+		error: feeRead.error,
+	}) ? speedUpPrompt : null;
+
+	useEffect(() => {
+		if (speedUpPrompt && !activeSpeedUp) setSpeedUpPrompt(null);
+	}, [speedUpPrompt, activeSpeedUp]);
+
+	const openSpeedUpPrompt = async (quote: JFeeQuote): Promise<void> => {
 		const signerId = wallet.signerId;
-		if (!signerId || (action === 'clear' && clearBlocked) || (action === 'broadcast' && !canSign)) return;
-		await submit(action, async () => {
-			if (action === 'rebroadcast' && feeRead.data) {
-				let capturedPrompt: string | null = null;
-				const sent = await requestBatchSpeedUp({
-					adapter: requireAdapter(),
+		if (!signerId || replaced || refused || feeRead.error) return;
+		await requestBatchSpeedUp({
+			adapter: requireAdapter(),
+			entityId: wallet.entityId,
+			signerId,
+			quote,
+			cost: speedUpCost,
+			confirm: message => {
+				setSpeedUpPrompt({
 					entityId: wallet.entityId,
 					signerId,
-					quote: feeRead.data,
+					nonce,
+					quote,
 					cost: speedUpCost,
-					confirm: message => {
-						if (speedUpConfirmed) return true;
-						capturedPrompt = message;
-						return false;
-					},
-					rebroadcast: gasBumpBps => sendEntityTxs(wallet.entityId, signerId, [{ type: 'j_rebroadcast', data: { gasBumpBps } }]),
+					message,
 				});
-				if (!sent) {
-					if (capturedPrompt) setSpeedUpPrompt(capturedPrompt);
-					return;
-				}
+				return false;
+			},
+			rebroadcast: () => Promise.resolve(),
+		});
+	};
+
+	const run = async (action: Action, approvedSnapshot: SpeedUpSnapshot | null = null): Promise<void> => {
+		const signerId = wallet.signerId;
+		if (!signerId || (action === 'clear' && clearBlocked) || (action === 'broadcast' && !canSign)) return;
+		if (action === 'rebroadcast' && feeRead.data && !approvedSnapshot) {
+			await openSpeedUpPrompt(feeRead.data);
+			return;
+		}
+		if (action === 'rebroadcast' && approvedSnapshot) {
+			if (!isSpeedUpSnapshotCurrent(approvedSnapshot, {
+				entityId: wallet.entityId,
+				signerId,
+				nonce,
+				replaced: Boolean(replaced),
+				refused,
+				quote: feeRead.data,
+				error: feeRead.error,
+			})) {
 				setSpeedUpPrompt(null);
+				toast('The fee quote changed. Review the new cost before signing.', 'danger');
+				return;
+			}
+		}
+		await submit(action, async () => {
+			if (action === 'rebroadcast' && approvedSnapshot) {
+				const sent = await requestBatchSpeedUp({
+					adapter: requireAdapter(),
+					entityId: approvedSnapshot.entityId,
+					signerId: approvedSnapshot.signerId,
+					quote: approvedSnapshot.quote,
+					cost: approvedSnapshot.cost,
+					confirm: () => true,
+					rebroadcast: gasBumpBps => sendEntityTxs(approvedSnapshot.entityId, approvedSnapshot.signerId, [{ type: 'j_rebroadcast', data: { gasBumpBps } }]),
+				});
+				setSpeedUpPrompt(null);
+				if (!sent) return;
+			} else if (action === 'rebroadcast' && (replaced || refused || feeRead.error)) {
+				return;
 			} else await sendEntityTxs(wallet.entityId, signerId, [
 				action === 'clear' ? { type: 'j_clear_batch', data: { reason: 'global-batch-bar-clear' } }
 					: action === 'sign-again' || action === 'remove-sent'
 						? { type: 'j_abort_sent_batch', data: { reason: action, requeueToCurrent: action === 'sign-again' } }
 					: action === 'broadcast' ? { type: 'j_broadcast', data: fee ? { feeOverrides: { maxFeePerGasWei: String(fee.perUnit), maxPriorityFeePerGasWei: String(fee.tip) } } : {} } : { type: 'j_rebroadcast', data: {} },
 			]);
+			if (action === 'clear' || action === 'remove-sent' || action === 'sign-again') {
+				setSpeedUpPrompt(null);
+			}
 			if (action === 'clear' || action === 'remove-sent') releaseFundingDrafts(wallet.entityId);
 
 			toast(
@@ -282,12 +375,12 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 						</p>
 					) : gas}
 					<BatchFeeWarning read={feeRead} />
-					{speedUpPrompt ? (
+					{activeSpeedUp ? (
 						<div className="batch-speed-confirm" role="alertdialog" aria-label="Confirm higher fee" data-testid="batch-speedup-confirm">
-							<p className="note">{speedUpPrompt}</p>
+							<p className="note">{activeSpeedUp.message}</p>
 							<div className="batch-actions">
 								<button type="button" className="btn ghost" disabled={busy !== null} onClick={() => setSpeedUpPrompt(null)}>Cancel</button>
-								<button type="button" className="btn primary" disabled={busy !== null || !commandReady} onClick={() => void run('rebroadcast', true)} data-testid="batch-speedup-accept">
+								<button type="button" className="btn primary" disabled={busy !== null || !commandReady || !feeRead.data || feeRead.loading || Boolean(feeRead.error)} onClick={() => void run('rebroadcast', activeSpeedUp)} data-testid="batch-speedup-accept">
 									{busy === 'rebroadcast' ? 'Signing…' : 'Confirm speed-up'}
 								</button>
 							</div>

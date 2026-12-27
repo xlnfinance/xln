@@ -3,7 +3,7 @@ import { getDesktopBridge, type DesktopRecoveryStatus } from '../runtime/desktop
 import { PageHead } from '../components/PageHead';
 import { ValueBar } from '../components/value/VisualValue';
 import { SimulateDispute } from '../components/value/DisputeSimulation';
-import { EVERYWHERE, NO_CLAIMS, useBalancePosition } from '../components/home/money';
+import { EVERYWHERE, useBalancePosition } from '../components/home/money';
 import { CopyId } from '../components/CopyId';
 import { Icon } from '../components/Icons';
 import { StartDispute } from '../components/account/StartDispute';
@@ -19,7 +19,7 @@ import { formatUsd, shortId, timeAgo } from '../runtime/format';
 import { useWallet } from '../runtime/views';
 import { MoneyTerm } from '../components/MoneyTerm';
 import { accountSafety } from '../runtime/financial/sovereignty';
-import { walletPositionUsd } from '../runtime/financial/lending-balance';
+import { positiveSavingsUsd, walletLendingBalance, walletPositionUsd } from '../runtime/financial/lending-balance';
 import { usdOf } from '../runtime/financial/prices';
 import { useI18n } from '../i18n/useI18n';
 
@@ -51,7 +51,8 @@ export function Sovereignty() {
 	}, [refreshDesktopBackup]);
 	const assetsLoaded = useApp(s => s.externalWallet !== null);
 	const wallet = useWallet(entityId);
-	const everything = useBalancePosition(wallet, NO_CLAIMS, undefined, EVERYWHERE);
+	const lending = useMemo(() => walletLendingBalance(wallet), [wallet]);
+	const everything = useBalancePosition(wallet, lending, undefined, EVERYWHERE);
 	const vault = vaults.find(entry => entry.id === activeVaultId) ?? null;
 	const adapter = getAdapter();
 	const core = wallet.frame?.activeEntity?.core;
@@ -61,8 +62,8 @@ export function Sovereignty() {
 		{ risk: 0, secured: 0, owed: 0 },
 	);
 	const position = walletPositionUsd(wallet, usdOf);
-	const savingsUsd = Math.max(0, position.unsecured - totals.risk);
-	const unsecuredUsd = Math.max(totals.risk, position.unsecured);
+	const savingsUsd = positiveSavingsUsd(wallet, usdOf);
+	const unsecuredUsd = position.unsecured;
 	const cosigned = safety.filter(entry => entry.frameCosigned).length;
 	const alone = safety.filter(entry => entry.canDisputeAlone).length;
 	const lastFrameAt = Number(core?.timestamp || 0);
@@ -132,8 +133,7 @@ export function Sovereignty() {
 							<span><i className="sw c-coll" /> External on-chain <b className="num">{formatUsd(wallet.usd.onchain)}</b></span>
 							<span><i className="sw c-coll" /> Reserve <b className="num">{formatUsd(wallet.usd.reserve)}</b></span>
 							<span><i className="sw c-coll" /> <MoneyTerm word="collateralized" /> <b className="num">{formatUsd(totals.secured)}</b></span>
-							{savingsUsd > 0 ? <span><i className="sw c-risk" /> Savings <b className="num">{formatUsd(savingsUsd)}</b></span> : null}
-							<span data-testid="sovereignty-risk"><i className="sw c-risk" /> <MoneyTerm word="unsecured" /> <b className="num">{formatUsd(unsecuredUsd)}</b></span>
+							<span data-testid="sovereignty-risk"><i className="sw c-risk" /> <MoneyTerm word="unsecured" /> <b className="num">{formatUsd(unsecuredUsd)}</b>{savingsUsd > 0 ? <span className="faint"> (incl. {formatUsd(savingsUsd)} savings)</span> : null}</span>
 						</div>
 						<p className="note" style={{ marginTop: 10 }}>
 							Green money is yours on the network even if the other side disappears. Violet money is a promise of the other side until collateral covers it.

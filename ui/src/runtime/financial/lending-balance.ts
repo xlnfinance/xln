@@ -47,3 +47,21 @@ export function walletPositionUsd(
   }
   return { net, owed, unsecured };
 }
+
+/**
+ * Exact sum of positive savings claims across Accounts without cross-account loan netting
+ * and without float subtraction (`position.unsecured - totals.risk`).
+ */
+export function positiveSavingsUsd(
+  wallet: LendingWallet,
+  usdOf: (tokenId: number, amount: bigint) => number,
+): number {
+  let total = 0;
+  for (const account of wallet.accounts) {
+    for (const [tokenId, leftAmount] of account.doc.lendingBalances) {
+      const amount = account.isLeft ? leftAmount : -leftAmount;
+      if (amount > 0n) total += usdOf(tokenId, amount);
+    }
+  }
+  return total;
+}
