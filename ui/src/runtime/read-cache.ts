@@ -2,10 +2,16 @@ export const MAX_ADAPTER_READ_CACHE_ENTRIES = 256;
 
 export type AdapterReadCacheHit<T> = { hit: true; value: T } | { hit: false };
 
+export type AdapterReadFlight<T> = {
+  height: number;
+  promise: Promise<T>;
+};
+
 export type AdapterReadCache = {
   get<T>(readKey: string, height: number): AdapterReadCacheHit<T>;
   invalidate(readKey: string): void;
-  read<T>(readKey: string, height: number, status: string, load: () => Promise<T>): Promise<T>;
+  reset(): void;
+  read<T>(readKey: string, height: number, status: string, load: () => Promise<T>): AdapterReadFlight<T>;
   size(): number;
 };
 
@@ -17,13 +23,15 @@ type CacheEntry = {
 
 type InFlightEntry = {
   readKey: string;
+  height: number;
   promise: Promise<unknown>;
 };
 
 /**
- * Per-adapter read cache keyed by `readKey`, with height isolation, refresh
- * epoch fencing (so pre-invalidation responses cannot repopulate fresh state),
- * and bounded LRU eviction.
+ * Per-adapter read cache keyed by `readKey`, with single-flight coalescing
+ * across rapid height ticks (so slow reads never cancel and flood the server),
+ * refresh epoch fencing, height-rollback / reconnect generation reset, and
+ * bounded LRU eviction.
  */
 export function createAdapterReadCache(maxEntries = MAX_ADAPTER_READ_CACHE_ENTRIES): AdapterReadCache {
   if (!Number.isSafeInteger(maxEntries) || maxEntries <= 0) {
@@ -32,8 +40,27 @@ export function createAdapterReadCache(maxEntries = MAX_ADAPTER_READ_CACHE_ENTRI
   const cache = new Map<string, CacheEntry>();
   const inFlight = new Map<string, InFlightEntry>();
   const epochs = new Map<string, number>();
+  let generation = 0;
+  let highestObservedHeight = -1;
 
   const currentEpoch = (readKey: string): number => epochs.get(readKey) ?? 0;
+
+  const clearAll = (nextHighest: number): void => {
+    generation += 1;
+    cache.clear();
+    epochs.clear();
+    inFlight.clear();
+    highestObservedHeight = nextHighest;
+  };
+
+  const syncObservedHeight = (height: number): void => {
+    if (highestObservedHeight >= 0 && height < highestObservedHeight) {
+      // Remote reconnect rolled back height: fence all prior cached values and in-flight reads.
+      clearAll(height);
+      return;
+    }
+    if (height > highestObservedHeight) highestObservedHeight = height;
+  };
 
   const pruneIdleEpochs = (): void => {
     if (epochs.size <= maxEntries) return;
@@ -59,6 +86,7 @@ export function createAdapterReadCache(maxEntries = MAX_ADAPTER_READ_CACHE_ENTRI
 
   return {
     get<T>(readKey: string, height: number): AdapterReadCacheHit<T> {
+      syncObservedHeight(height);
       const entry = cache.get(readKey);
       if (!entry || entry.height !== height || entry.epoch !== currentEpoch(readKey)) {
         return { hit: false };
@@ -77,13 +105,24 @@ export function createAdapterReadCache(maxEntries = MAX_ADAPTER_READ_CACHE_ENTRI
       pruneIdleEpochs();
     },
 
-    read<T>(readKey: string, height: number, status: string, load: () => Promise<T>): Promise<T> {
+    reset(): void {
+      if (cache.size === 0 && epochs.size === 0 && inFlight.size === 0 && highestObservedHeight < 0) return;
+      clearAll(-1);
+    },
+
+    read<T>(readKey: string, height: number, status: string, load: () => Promise<T>): AdapterReadFlight<T> {
+      syncObservedHeight(height);
+      const gen = generation;
       const epoch = currentEpoch(readKey);
-      const requestKey = JSON.stringify([readKey, height, epoch, status]);
+      // Omit `height` from in-flight deduplication so rapid 100ms frame ticks share
+      // one live request and catch up cleanly after it resolves, avoiding rate-limit storms.
+      const requestKey = JSON.stringify([readKey, gen, epoch, status]);
       const existing = inFlight.get(requestKey);
-      if (existing) return existing.promise as Promise<T>;
+      if (existing) {
+        return { height: existing.height, promise: existing.promise as Promise<T> };
+      }
       const promise = load().then(result => {
-        if (currentEpoch(readKey) === epoch) {
+        if (gen === generation && currentEpoch(readKey) === epoch) {
           const prev = cache.get(readKey);
           if (!prev || height > prev.height || (height === prev.height && epoch >= prev.epoch)) {
             setCacheEntry(readKey, { height, epoch, value: result });
@@ -91,14 +130,16 @@ export function createAdapterReadCache(maxEntries = MAX_ADAPTER_READ_CACHE_ENTRI
         }
         return result;
       });
-      const entry: InFlightEntry = { readKey, promise };
+      const entry: InFlightEntry = { readKey, height, promise };
       inFlight.set(requestKey, entry);
       const release = () => {
-        if (inFlight.get(requestKey) === entry) inFlight.delete(requestKey);
-        pruneIdleEpochs();
+        if (gen === generation && inFlight.get(requestKey) === entry) {
+          inFlight.delete(requestKey);
+          pruneIdleEpochs();
+        }
       };
       void promise.then(release, release);
-      return promise;
+      return { height, promise };
     },
 
     size: () => cache.size,

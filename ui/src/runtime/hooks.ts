@@ -92,6 +92,9 @@ export function useAdapterRead<T>(path: string | null, query?: RuntimeAdapterRea
 
   useEffect(() => {
     const adapter = getAdapter();
+    if (adapter && status !== 'connected') {
+      getSharedAdapterState(adapter).cache.reset();
+    }
     if (!path || !adapter || status !== 'connected') {
       return;
     }
@@ -108,13 +111,14 @@ export function useAdapterRead<T>(path: string | null, query?: RuntimeAdapterRea
         setError(null);
         return;
       }
-      const promise = shared.cache.read<T>(readKey, height, status, () => adapter.read<T>(path, query));
-      promise
+      const request = shared.cache.read<T>(readKey, height, status, () => adapter.read<T>(path, query));
+      request.promise
         .then(result => {
           if (cancelled || gen !== generation.current) return;
           setData(result);
           setResolvedKey(readKey);
           setError(null);
+          if (request.height !== height) setCatchUpTick(t => t + 1);
         })
         .catch((readError: unknown) => {
           if (cancelled || gen !== generation.current) return;
