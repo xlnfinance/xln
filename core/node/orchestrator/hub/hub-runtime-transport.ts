@@ -27,6 +27,7 @@ import {
   readPersistedAccountFrameHistory,
   readPersistedStorageFrameRecord,
   readPersistedStorageHead,
+  readPersistedMerkleNode,
   submitCrossJurisdictionIntent,
   validateRuntimeInputAdmission,
 } from '../../../runtime';
@@ -320,6 +321,7 @@ export const createHubRadapterMessageHandler =
         findPaymentRoutes,
         readFrameReceipts,
         readHead: targetEnv => readPersistedStorageHead(targetEnv),
+        readMerkleNode: (targetEnv, options) => readPersistedMerkleNode(targetEnv, options),
         readFrame: (targetEnv, height) => readPersistedStorageFrameRecord(targetEnv, height),
         listCheckpoints: targetEnv => listPersistedCheckpointHeights(targetEnv),
         loadEntityState: (targetEnv, entityId, height) => loadEntityStateFromStorageDb(targetEnv, entityId, height),

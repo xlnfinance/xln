@@ -16,6 +16,7 @@ import {
   projectEntityReplicaCoreView,
 } from '../../storage/read/projections';
 import type { RuntimeFrame } from '../../storage/types';
+import { MerkleExplorerError } from '../../storage/read/merkle-explorer';
 import { RuntimeAdapterError } from './errors';
 import { detachRuntimeAdapterPayload } from './codec';
 import { buildRuntimeRecoveryBundle } from '../../storage/recovery/bundle';
@@ -658,6 +659,30 @@ const resolveRuntimeAdapterReadFromCommittedState = async <T = unknown>(
 
   if (parts.length === 1 && parts[0] === 'solvency-summary') {
     return projectSolvencySummary(ctx, query) as T;
+  }
+
+  if (parts.length === 2 && parts[0] === 'storage' && parts[1] === 'merkle') {
+    if (!ctx.readMerkleNode) {
+      throw new RuntimeAdapterError('E_BAD_QUERY', 'merkle explorer reads are unavailable for this adapter');
+    }
+    const atHeight = readAtHeight(query);
+    const limit = Math.min(50, readBoundedLimit(query?.limit, 25));
+    const nodeId = query?.q?.trim() || 'root';
+    const cursor = query?.cursor?.trim() || undefined;
+    try {
+      return await ctx.readMerkleNode({
+        nodeId,
+        limit,
+        includeSecrets: false,
+        ...(atHeight !== null ? { atHeight } : {}),
+        ...(cursor !== undefined ? { cursor } : {}),
+      }) as T;
+    } catch (cause) {
+      if (cause instanceof MerkleExplorerError) {
+        throw new RuntimeAdapterError(cause.code, cause.message);
+      }
+      throw cause;
+    }
   }
 
   if (parts[0] === 'recovery' && parts[1] === 'bundles' && parts.length === 3) {

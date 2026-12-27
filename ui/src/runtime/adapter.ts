@@ -223,6 +223,7 @@ export async function connectEmbedded(
       registerRuntimePublishedCallback: (target, cb) => xln.registerRuntimePublishedCallback(target, cb),
       buildReadContext: target => ({
         readHead: () => xln.readPersistedStorageHead(target),
+        readMerkleNode: options => xln.readPersistedMerkleNode(target, options),
         readFrame: (height: number) => xln.readPersistedStorageFrameRecord(target, height),
         listCheckpoints: () => xln.listPersistedCheckpointHeights(target),
         loadEntityState: (entityId: string, height: number) => xln.loadEntityStateFromStorageDb(target, entityId, height),

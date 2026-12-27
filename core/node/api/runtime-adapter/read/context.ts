@@ -16,6 +16,10 @@ import type { RuntimeActivityFilters } from '../../../storage/views/activity-typ
 import type { Profile } from '../../../../entity/profile';
 import { RuntimeAdapterError } from '../errors';
 import type {
+  MerkleExplorerNodeResponse,
+  ReadMerkleExplorerOptions,
+} from '../../../storage/read/merkle-explorer';
+import type {
   RuntimeAdapterActivityPage,
   RuntimeAdapterEntitySummary,
   RuntimeAdapterFrameReceiptResponse,
@@ -56,6 +60,7 @@ export type RuntimeAdapterResolveContext = {
   env: RuntimeReplica;
   includeVerifiedHubSigner?: boolean;
   readHead?: () => Promise<StorageHead | null>;
+  readMerkleNode?: (options: ReadMerkleExplorerOptions) => Promise<MerkleExplorerNodeResponse>;
   readFrame?: (height: number) => Promise<RuntimeFrame | null>;
   listCheckpoints?: () => Promise<number[]>;
   loadEntityState?: (entityId: string, height: number) => Promise<EntityState | null>;

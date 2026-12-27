@@ -24,6 +24,13 @@ const RUNTIME_ADAPTER_PENDING_READ_LOG_MS = 1_000;
 const buildRuntimeAdapterReadContext = (env: RuntimeReplica, deps: RuntimeAdapterServerDeps) => ({
   env,
   ...(deps.readHead ? { readHead: () => deps.readHead?.(env) ?? Promise.resolve(null) } : {}),
+  ...(deps.readMerkleNode
+    ? {
+        readMerkleNode: options =>
+          deps.readMerkleNode?.(env, options) ??
+          Promise.reject(new RuntimeAdapterError('E_INTERNAL', 'merkle explorer reader did not return')),
+      }
+    : {}),
   ...(deps.readFrame
     ? {
         readFrame: (height: number) => deps.readFrame?.(env, height) ?? Promise.resolve(null),

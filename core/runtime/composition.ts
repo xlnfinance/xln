@@ -277,6 +277,7 @@ export const {
   inspectStorageDb,
   listPersistedCheckpointHeights,
   readPersistedStorageHead,
+  readPersistedMerkleNode,
   verifyLiveRuntimeStorage,
   readPersistedFrameJournal,
   readPersistedRuntimeActivityJournal,

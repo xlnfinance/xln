@@ -15,6 +15,7 @@ import {
   readPersistedAccountSwapHistoryPage,
   readPersistedStorageFrameRecord,
   readPersistedStorageHead,
+  readPersistedMerkleNode,
   submitCrossJurisdictionIntent,
 } from '../../../../runtime.ts';
 import { handleRuntimeAdapterMessage } from '../../runtime-adapter/server';
@@ -55,6 +56,7 @@ export const createServerRpcMessageHandler =
       ...(deriveBrainVault ? { deriveBrainVault } : {}),
       ...(revealBrainVaultMnemonic ? { revealBrainVaultMnemonic } : {}),
       readHead: targetEnv => readPersistedStorageHead(targetEnv),
+      readMerkleNode: (targetEnv, options) => readPersistedMerkleNode(targetEnv, options),
       readFrame: (targetEnv, height) => readPersistedStorageFrameRecord(targetEnv, height),
       listCheckpoints: targetEnv => listPersistedCheckpointHeights(targetEnv),
       loadEntityState: (targetEnv, entityId, height) => loadEntityStateFromStorageDb(targetEnv, entityId, height),

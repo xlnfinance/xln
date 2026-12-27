@@ -34,6 +34,13 @@ export type { PaymentDeliveryMode } from '../../../types/finance/payment';
 export type { PersistedFrameJournal } from '../../storage/types';
 export type { RuntimeFrame, StorageHead } from '../../storage/types';
 export type {
+  MerkleBreadcrumb,
+  MerkleChildSummary,
+  MerkleExplorerNodeResponse,
+  MerkleNodeKind,
+  ReadMerkleExplorerOptions,
+} from '../../storage/read/merkle-explorer';
+export type {
   EncryptedRuntimeRecoveryBundleV1,
   RuntimeRecoveryBundleV1,
   RuntimeRecoveryMetaV1,

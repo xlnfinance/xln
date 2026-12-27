@@ -44,6 +44,7 @@ import {
   main,
   readPersistedStorageFrameRecord,
   readPersistedStorageHead,
+  readPersistedMerkleNode,
   startP2P,
   startJurisdictionWatchers,
   startRuntimeLoop,
@@ -1098,6 +1099,8 @@ const adapterDeps = {
   validateRuntimeInputAdmission,
   controlRuntime: resolveRuntimeAdminControl,
   readHead: (env: RuntimeReplica) => readPersistedStorageHead(env),
+  readMerkleNode: (env: RuntimeReplica, options: Parameters<typeof readPersistedMerkleNode>[1]) =>
+    readPersistedMerkleNode(env, options),
   readFrame: (env: RuntimeReplica, height: number) => readPersistedStorageFrameRecord(env, height),
   listCheckpoints: (env: RuntimeReplica) => listPersistedCheckpointHeights(env),
   loadEntityState: (env: RuntimeReplica, entityId: string, height: number) =>

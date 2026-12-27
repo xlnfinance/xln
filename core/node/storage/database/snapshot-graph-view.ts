@@ -10,6 +10,9 @@ import {
   KEY_LIVE_ACCOUNT_BRANCH,
   KEY_LIVE_ACCOUNT_FIELD,
   KEY_LIVE_ACCOUNT_LEAF,
+  KEY_LIVE_BOOK,
+  KEY_LIVE_BOOK_BRANCH,
+  KEY_LIVE_BOOK_LEAF,
   KEY_LIVE_ENTITY,
   KEY_LIVE_ENTITY_BRANCH,
   KEY_LIVE_ENTITY_FIELD,
@@ -28,6 +31,10 @@ const isAccountGraphKey = (key: Buffer): boolean =>
   key[0] === KEY_LIVE_ACCOUNT_FIELD ||
   key[0] === KEY_LIVE_ACCOUNT_BRANCH ||
   key[0] === KEY_LIVE_ACCOUNT_LEAF;
+
+const isBookGraphKey = (key: Buffer): boolean =>
+  key[0] === KEY_LIVE_BOOK_BRANCH ||
+  key[0] === KEY_LIVE_BOOK_LEAF;
 
 const isEntityGraphKey = (key: Buffer): boolean =>
   key[0] === KEY_LIVE_ENTITY_FIELD ||
@@ -80,6 +87,13 @@ export const createSnapshotAccountGraphView = (db: RuntimeDbLike, height: number
   createSnapshotGraphView(
     db, height, 'STORAGE_SNAPSHOT_GRAPH', isAccountGraphKey,
     key => key[0] === KEY_LIVE_ACCOUNT || isAccountGraphKey(key), snapshotKeyForLiveKey,
+  );
+
+/** Book equivalent: header and Bid/Ask Patricia rows share one decoder. */
+export const createSnapshotBookGraphView = (db: RuntimeDbLike, height: number): RuntimeDbLike =>
+  createSnapshotGraphView(
+    db, height, 'STORAGE_SNAPSHOT_BOOK_GRAPH', isBookGraphKey,
+    key => key[0] === KEY_LIVE_BOOK || isBookGraphKey(key), snapshotKeyForLiveKey,
   );
 
 /** Entity equivalent: the manifest and all owned graph rows share one decoder. */

@@ -167,6 +167,41 @@ export const readBoundedDecodedValue = async (
   return { encoded, decoded: decodeBuffer(encoded) };
 };
 
+export type BoundedDecodedValueMeta = Readonly<{
+  encoded: Buffer;
+  decoded: unknown;
+  rawOwnerBytes: number;
+  maxPhysicalBytes: number;
+  chunkCount: number;
+}>;
+
+/** Decoded logical value alongside physical row sizing for diagnostics and inspectors. */
+export const readBoundedDecodedValueWithMeta = async (
+  db: StorageReader,
+  ownerKey: Buffer,
+): Promise<BoundedDecodedValueMeta | null> => {
+  const row = await readOwnerRow(db, ownerKey);
+  if (!row) return null;
+  if (!row.manifest) {
+    return {
+      encoded: row.raw,
+      decoded: row.decoded,
+      rawOwnerBytes: row.raw.byteLength,
+      maxPhysicalBytes: row.raw.byteLength,
+      chunkCount: 0,
+    };
+  }
+  const encoded = await readManifestValue(db, ownerKey, row.manifest);
+  const firstChunkBytes = Math.min(BOUNDED_VALUE_CHUNK_PAYLOAD_BYTES, row.manifest.byteLength);
+  return {
+    encoded,
+    decoded: decodeBuffer(encoded),
+    rawOwnerBytes: row.raw.byteLength,
+    maxPhysicalBytes: Math.max(row.raw.byteLength, firstChunkBytes),
+    chunkCount: row.manifest.chunkCount,
+  };
+};
+
 /** Continuation rows the owner row names; zero for a single-row or absent value. */
 export const readBoundedChunkCount = async (db: StorageReader, ownerKey: Buffer): Promise<number> =>
   (await readOwnerRow(db, ownerKey))?.manifest?.chunkCount ?? 0;

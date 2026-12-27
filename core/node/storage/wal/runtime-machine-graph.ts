@@ -138,7 +138,7 @@ const decodeSegment = (value: unknown, code: string): StorageValueGraphPathSegme
   throw new Error(`${code}_KIND`);
 };
 
-const decodeStorageValueGraphPath = (value: unknown, code: string): StorageValueGraphPath => {
+export const decodeStorageValueGraphPath = (value: unknown, code: string): StorageValueGraphPath => {
   if (!Array.isArray(value) || value.length > MAX_RUNTIME_MACHINE_GRAPH_DEPTH) {
     throw new Error(code);
   }
@@ -426,7 +426,7 @@ const decodeChild = (
   return { slot, kind, path, edgeHash: child['edgeHash'] } as const;
 };
 
-const decodeStorageValueGraphBranch = (
+export const decodeStorageValueGraphBranch = (
   value: unknown,
   path: readonly number[],
 ): PersistentRadixBranchRecord => {
@@ -444,7 +444,7 @@ const decodeStorageValueGraphBranch = (
 const exactBytes = (left: Uint8Array, right: Uint8Array): boolean =>
   left.byteLength === right.byteLength && left.every((byte, index) => byte === right[index]);
 
-const decodeStorageValueGraphLeaf = (
+export const decodeStorageValueGraphLeaf = (
   pathBytes: Uint8Array,
   decodedValue: unknown,
 ): readonly [StorageValueGraphPath, StorageValueGraphValue] => {

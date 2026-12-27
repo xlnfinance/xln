@@ -1,5 +1,10 @@
 import { toEntityId } from '../../../protocol/identity';
 import { inspectStorage, readStorageHead, type StorageHead } from '..';
+import {
+  readMerkleExplorerNode,
+  type MerkleExplorerNodeResponse,
+  type ReadMerkleExplorerOptions,
+} from '../read/merkle-explorer';
 import { resolveRuntimeWalDbPath, resolveStorageDbPath } from '../runtime-dbs';
 import { verifyStorageTailIntegrity } from '../read/verify';
 import { verifyLiveStorageIntegrity } from '../read/integrity/live';
@@ -160,6 +165,16 @@ export const createPersistenceEntityQueries = (deps: PersistenceQueryDeps) => {
     return readStorageHead(deps.getRuntimeWalDb(env));
   };
 
+  const readPersistedMerkleNode = async (
+    env: RuntimeReplica,
+    options: ReadMerkleExplorerOptions = {},
+  ): Promise<MerkleExplorerNodeResponse> => {
+    await requireStorageDbOpen(() => deps.tryOpenRuntimeWalDb(env), 'runtime-wal:merkle-explorer');
+    return deps.withStorageConsistentRead(env, 'merkle-explorer', () =>
+      readMerkleExplorerNode(deps.getRuntimeWalDb(env), options),
+    );
+  };
+
   const verifyLiveRuntimeStorage = async (
     env: RuntimeReplica,
   ): Promise<{
@@ -186,6 +201,7 @@ export const createPersistenceEntityQueries = (deps: PersistenceQueryDeps) => {
     inspectStorageDb: (env: RuntimeReplica) => inspectRuntimeStorage(deps, env),
     listPersistedCheckpointHeights,
     readPersistedStorageHead,
+    readPersistedMerkleNode,
     verifyLiveRuntimeStorage,
   };
 };
