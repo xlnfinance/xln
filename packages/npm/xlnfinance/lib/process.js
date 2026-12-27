@@ -41,6 +41,8 @@ export const launchDaemon = async ({ version, committedAt, paths, foreground }) 
     env: {
       // Every health answer saves its history, and the folder of the program can be read-only.
       XLN_STORAGE_HISTORY_PATH: join(paths.stateDir, 'storage-health-history.json'),
+      XLN_RDB_ROOT: paths.database,
+      XLN_JDB_ROOT: paths.stateDir,
       ...process.env,
       NODE_ENV: 'production',
       RUNTIME_VERBOSE_LOGS: '0',
