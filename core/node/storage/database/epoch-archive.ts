@@ -3,7 +3,9 @@ import { createStructuredLogger } from '../../../support/logger';
 import { nodeProcess } from '../../../support/process/runtime-process';
 import type { RuntimeReplica } from '../../../runtime/types';
 import { fsyncStorageParentDirectory } from '../fs-durability';
-import { resolveRuntimeWalDbPath } from '../runtime-dbs';
+import { resolveDbPath } from '../runtime-db-path';
+
+const resolveWalDbPath = (env: RuntimeReplica): string => `${resolveDbPath(env, 'core')}-wal`;
 
 const epochLog = createStructuredLogger('runtime.storage.epoch');
 
@@ -72,7 +74,7 @@ export const listArchivedWalEpochs = async (
 ): Promise<ArchivedWalEpoch[]> => {
   if (!nodeProcess) return [];
   const fs = await import('fs/promises');
-  const walPath = resolveRuntimeWalDbPath(env);
+  const walPath = resolveWalDbPath(env);
   const parentDir = dirname(walPath);
   const walBaseName = basename(walPath);
   let entries: Array<{ name: string; isDirectory(): boolean }>;
@@ -162,7 +164,7 @@ export const cutOffRuntimeHistory = async (
     });
   }
   if (deletedEpochs.length > 0) {
-    await fsyncStorageParentDirectory(resolveRuntimeWalDbPath(env));
+    await fsyncStorageParentDirectory(resolveWalDbPath(env));
   }
   return { deletedEpochs, retainedEpochs, freedBytes };
 };
