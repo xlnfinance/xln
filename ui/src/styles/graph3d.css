@@ -83,6 +83,47 @@
 	border-color: var(--g-line-strong);
 }
 
+.g3d-back {
+	border-color: var(--g-line-strong);
+	padding: 8px 12px;
+	white-space: nowrap;
+}
+
+.g3d-legend {
+	position: absolute;
+	bottom: 12px;
+	left: 16px;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px 12px;
+	padding: 8px 12px;
+	border: 1px solid var(--g-line);
+	background: var(--g-panel);
+	backdrop-filter: blur(8px);
+	font-size: 11px;
+	letter-spacing: 0.04em;
+	color: var(--g-muted);
+	pointer-events: none;
+}
+
+.g3d-legend span {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.g3d-legend i {
+	display: inline-block;
+	width: 12px;
+	height: 8px;
+}
+
+.g3d-legend .sw-secured { background: #2fa26f; }
+.g3d-legend .sw-owed { background: repeating-linear-gradient(135deg, #7d7970 0 1.5px, transparent 1.5px 4px); box-shadow: inset 0 0 0 1px #7d7970; }
+.g3d-legend .sw-room { box-shadow: inset 0 0 0 1.2px #7d7970; }
+.g3d-legend .sw-strap { width: 4px; height: 10px; background: var(--g-ink); }
+.g3d-legend .sw-debt { background: #bf3f28; }
+
 .g3d-btn.primary,
 .g3d-pill.active {
 	background: var(--g-ink);

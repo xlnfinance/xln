@@ -287,24 +287,17 @@ const readRootNode = async (ctx: ExplorerCtx): Promise<MerkleExplorerNodeRespons
   const children: MerkleChildSummary[] = [
     {
       nodeId: 'machine',
-      label: 'Runtime machine tree (0x15/0x16)',
+      label: 'Runtime.jurisdictions & config (0x15/0x16)',
       kind: 'section',
       hash: frame?.runtimeMachineRoot?.rootHash ?? null,
       leafCount: frame?.runtimeMachineRoot?.leafCount ?? null,
     },
-    { nodeId: 'entities', label: 'Entities (0x21/0x31)', kind: 'section', hash: frame?.canonicalStateHash ?? null },
-    {
-      nodeId: 'wal:frame',
-      label: `WAL frame R${ctx.height} (0x10)`,
-      kind: 'wal-record',
-      hash: frame?.frameHash ?? null,
-      byteLength: frameMeta?.encoded.byteLength ?? null,
-    },
+    { nodeId: 'entities', label: 'Runtime.entities — Entity trees (0x21/0x31)', kind: 'section', hash: frame?.canonicalStateHash ?? null },
     {
       nodeId: 'replica-meta',
       label: ctx.source === 'live' && ctx.head.latestHeight !== ctx.height
-        ? `Replica metadata (0x26 @ R${ctx.head.latestMaterializedHeight})`
-        : 'Replica metadata (0x26/0x34)',
+        ? `Runtime.replicaMeta (0x26 @ R${ctx.head.latestMaterializedHeight})`
+        : 'Runtime.replicaMeta (0x26/0x34)',
       kind: 'section',
       hash: frame?.replicaMetaDigest ?? null,
     },
@@ -312,9 +305,9 @@ const readRootNode = async (ctx: ExplorerCtx): Promise<MerkleExplorerNodeRespons
   return makeBaseResponse(ctx, {
     nodeId: 'root',
     kind: 'runtime-root',
-    label: `Runtime ${ctx.source === 'live' ? 'Live' : 'Snapshot'} R${ctx.height}`,
-    breadcrumbs: [{ ...ROOT_CRUMB, hash: frame?.canonicalStateHash ?? frame?.postStateHash ?? null }],
-    hash: frame?.canonicalStateHash ?? frame?.postStateHash ?? null,
+    label: `Runtime State R${ctx.height} (${ctx.source === 'live' ? 'current' : 'historical checkpoint'})`,
+    breadcrumbs: [{ ...ROOT_CRUMB, hash: frame?.postStateHash ?? frame?.canonicalStateHash ?? null }],
+    hash: frame?.postStateHash ?? frame?.canonicalStateHash ?? null,
     tag: 0x20,
     physicalKeyHex: '0x20',
     physicalBytes: 0,

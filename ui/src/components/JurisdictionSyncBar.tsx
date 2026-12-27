@@ -1,0 +1,155 @@
+import '../styles/sync-bar.css';
+import type { ChainSyncView } from '../runtime/chain-catchup';
+
+export type SyncBarState = 'synced' | 'syncing' | 'stalled' | 'silent' | 'halted' | 'history-conflict';
+
+export type ResolvedSyncBar = Readonly<{
+  through: number;
+  target: number;
+  startBlock: number;
+  finalizedRoot: number | undefined;
+  state: SyncBarState;
+  detail: string | undefined;
+}>;
+
+/** Single projection shared by NetworkMenu and Settings/Networks so status never lies on conflict or stop. */
+export function resolveJurisdictionSync(
+  name: string,
+  head: number,
+  finalizedRoot: number | undefined,
+  syncViews: readonly ChainSyncView[],
+): ResolvedSyncBar {
+  const stoppedView = syncViews.find(view => view.state === 'stopped');
+  const conflictView = syncViews.find(view => view.state === 'history-conflict' && view.conflicts.some(c => c.jurisdiction === name));
+  const matchingSync = syncViews.find(view =>
+    (view.state === 'syncing' || view.state === 'stalled' || view.state === 'silent' || view.state === 'halted')
+    && view.jurisdiction === name,
+  );
+  const state: SyncBarState = stoppedView
+    ? 'halted'
+    : conflictView
+      ? 'history-conflict'
+      : matchingSync && (matchingSync.state === 'syncing' || matchingSync.state === 'stalled' || matchingSync.state === 'silent' || matchingSync.state === 'halted')
+        ? matchingSync.state
+        : 'synced';
+  const isActivelyCatchingUp = matchingSync?.state === 'syncing' || matchingSync?.state === 'stalled';
+  const through = isActivelyCatchingUp ? matchingSync.through : head;
+  const target = isActivelyCatchingUp ? matchingSync.target : Math.max(head, finalizedRoot ?? 0);
+  const detail = stoppedView
+    ? stoppedView.error
+    : conflictView
+      ? `History conflict reported for ${name}`
+      : matchingSync?.state === 'silent'
+        ? (matchingSync.reason ?? undefined)
+        : undefined;
+  return {
+    through,
+    target,
+    startBlock: isActivelyCatchingUp ? (matchingSync.startBlock ?? 0) : 0,
+    finalizedRoot,
+    state,
+    detail,
+  };
+}
+
+export type JurisdictionSyncBarProps = Readonly<{
+  name: string;
+  through: number;
+  target: number;
+  startBlock?: number | undefined;
+  finalizedRoot?: number | undefined;
+  state: SyncBarState;
+  detail?: string | undefined;
+  testId?: string | undefined;
+}>;
+
+const clampPct = (value: number): number => Math.min(100, Math.max(0, Math.round(value)));
+
+export function computeSyncMetrics(
+  through: number,
+  target: number,
+  startBlock = 0,
+  finalizedRoot?: number,
+): Readonly<{ pct: number; rootPct: number | null; toRoot: number; aheadOfRoot: number }> {
+  const safeTarget = Math.max(0, target);
+  const safeThrough = Math.max(0, through);
+  const safeStart = Math.max(0, Math.min(startBlock, safeTarget));
+  const span = safeTarget - safeStart;
+  const pct = safeTarget === 0
+    ? 100
+    : span <= 0
+      ? (safeThrough >= safeTarget ? 100 : 0)
+      : clampPct(((safeThrough - safeStart) / span) * 100);
+  const rootPct = finalizedRoot === undefined || safeTarget === 0
+    ? null
+    : span <= 0
+      ? (finalizedRoot >= safeTarget ? 100 : 0)
+      : clampPct(((Math.max(0, finalizedRoot) - safeStart) / span) * 100);
+  return {
+    pct,
+    rootPct,
+    toRoot: Math.max(0, safeTarget - safeThrough),
+    aheadOfRoot: finalizedRoot !== undefined ? Math.max(0, safeThrough - finalizedRoot) : 0,
+  };
+}
+
+export function JurisdictionSyncBar({
+  name,
+  through,
+  target,
+  startBlock = 0,
+  finalizedRoot,
+  state,
+  detail,
+  testId,
+}: JurisdictionSyncBarProps) {
+  const { pct, rootPct, toRoot, aheadOfRoot } = computeSyncMetrics(through, target, startBlock, finalizedRoot);
+  const statusLabel = state === 'synced'
+    ? 'Synced'
+    : state === 'stalled'
+      ? 'Stalled'
+      : state === 'silent'
+        ? 'Unreachable'
+        : state === 'halted'
+          ? 'Stopped'
+          : state === 'history-conflict'
+            ? 'Conflict'
+            : `${pct}%`;
+
+  return (
+    <div className="jsync" data-state={state} data-testid={testId ?? `sync-bar-${name}`}>
+      <div className="jsync-head">
+        <strong>{name}</strong>
+        <span className="num jsync-status">{statusLabel}</span>
+      </div>
+      <div
+        className="jsync-track"
+        role="progressbar"
+        aria-label={`${name} sync progress`}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={pct}
+      >
+        <i className="jsync-fill" style={{ width: `${pct}%` }} />
+        {rootPct !== null && rootPct > 0 && rootPct < 100 ? (
+          <b className="jsync-root-mark" style={{ left: `${rootPct}%` }} title={`J-root #${finalizedRoot?.toLocaleString('en-US')}`} />
+        ) : null}
+      </div>
+      <div className="jsync-meta num">
+        <span>
+          {finalizedRoot !== undefined ? `Confirmed #${finalizedRoot.toLocaleString('en-US')} · ` : ''}
+          {state === 'synced'
+            ? `Head #${target.toLocaleString('en-US')}`
+            : `Scanned #${through.toLocaleString('en-US')} / Head #${target.toLocaleString('en-US')}`}
+        </span>
+        <span>
+          {state === 'synced'
+            ? 'At head'
+            : toRoot > 0 ? `${toRoot.toLocaleString('en-US')} blocks left` : 'At head'}
+          {state !== 'synced' && aheadOfRoot > 0 ? ` · ${aheadOfRoot.toLocaleString('en-US')} ahead of confirmed` : ''}
+        </span>
+      </div>
+      {detail ? <p className="jsync-detail">{detail}</p> : null}
+    </div>
+  );
+}

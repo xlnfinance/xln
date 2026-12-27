@@ -96,7 +96,7 @@ const rowOf = (event: SyntheticEvent): number =>
  */
 export function Picker<Id extends string | number>({
   label, choices, value, values, onChange, onOpenChange, testId, optionTestId = testId && `${testId}-option`,
-  compact = false, wide = false, chip, face, className, disabled = false, placeholder = 'Choose', searchPlaceholder = 'Search by name or address', empty = 'Nothing to choose from yet.', hint, foot,
+  compact = false, wide = false, wrapNames = false, chip, face, className, disabled = false, placeholder = 'Choose', searchPlaceholder = 'Search by name or address', empty = 'Nothing to choose from yet.', hint, foot,
 }: {
   /** What is chosen, for a screen reader and for the title of the sheet on a phone. */
   label: string;
@@ -116,6 +116,8 @@ export function Picker<Id extends string | number>({
   compact?: boolean;
   /** Rows that say more than a name need more than the width of the button. */
   wide?: boolean;
+  /** Show full untruncated monospace names (e.g. database and store identifiers). */
+  wrapNames?: boolean;
   /** Beside the name of a compact one, for example its network. */
   chip?: string | undefined;
   /** A title in place of the chosen row, with its own look. Such a button always opens the list. */
@@ -163,7 +165,7 @@ export function Picker<Id extends string | number>({
     const { innerWidth, innerHeight, visualViewport } = window;
     const seen = visualViewport ? visualViewport.height + visualViewport.offsetTop : innerHeight;
     const inRail = Boolean(button.current?.closest('.ledger-mast'));
-    const width = Math.min(innerWidth - 24, Math.max(at.width, wide ? 380 : 312));
+    const width = Math.min(innerWidth - 24, Math.max(at.width, wrapNames ? 640 : wide ? 380 : 312));
     const below = seen - at.bottom - 20;
     const above = at.top - 20;
     const up = !inRail && below < 280 && above > below;
@@ -233,6 +235,7 @@ export function Picker<Id extends string | number>({
     'aria-label': `${[chosenName ?? placeholder, chip].filter(Boolean).join(' ')}, ${label}`,
     'data-testid': testId,
     'data-value': values ? marked.map(choice => choice.id).join(' ') : value ?? '',
+    'data-wrap-names': wrapNames ? 'true' : undefined,
   };
   // Nothing to choose between: the value is shown, and nothing promises a list.
   if (!face && !foot && !values && (choices.length === 0 || (choices.length === 1 && chosen))) return <div role="group" {...shape}>{shown}</div>;
@@ -262,6 +265,7 @@ export function Picker<Id extends string | number>({
         id={`${uid}-panel`}
         className="picker-panel"
         data-multiple={values ? true : undefined}
+        data-wrap-names={wrapNames ? 'true' : undefined}
         popover="auto"
         onBeforeToggle={event => {
           if (event.newState !== 'open') return;

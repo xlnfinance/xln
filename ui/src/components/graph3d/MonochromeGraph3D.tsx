@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import {
+	accountBarRowsUsd,
 	computeGraphCentroid,
 	fitCameraDistance,
 	formatUsdCompact,
@@ -7,6 +8,7 @@ import {
 	type Camera3D,
 	type EvaluatedGraphState,
 	type GraphAccount,
+	type GraphAccountBarPart,
 	type GraphEntity,
 	type ProjectedPoint,
 	type Vec3,
@@ -29,56 +31,233 @@ type Palette = {
 	bg: string;
 	grid: string;
 	gridAxis: string;
-	pipe: string;
-	pipeActive: string;
-	pipeMuted: string;
+	rail: string;
+	credit: string;
+	creditFill: string;
+	secured: string;
+	securedTop: string;
+	securedSide: string;
+	debt: string;
+	debtTop: string;
+	debtSide: string;
+	strap: string;
+	strapEdge: string;
 	nodeFill: string;
 	nodeFillHub: string;
 	nodeStroke: string;
 	nodeCore: string;
 	ink: string;
 	muted: string;
-	pulse: string;
 	ring: string;
-	planeEdge: string;
 };
 
 const DARK_PALETTE: Palette = {
-	bg: '#080808',
+	bg: '#0a0a0b',
 	grid: 'rgba(255,255,255,0.065)',
 	gridAxis: 'rgba(255,255,255,0.18)',
-	pipe: 'rgba(245,245,243,0.42)',
-	pipeActive: 'rgba(255,255,255,0.92)',
-	pipeMuted: 'rgba(255,255,255,0.16)',
-	nodeFill: '#0e0e0e',
+	rail: 'rgba(220,220,214,0.34)',
+	credit: '#a8a49c',
+	creditFill: 'rgba(22,22,24,0.88)',
+	secured: '#2fa26f',
+	securedTop: '#4ec08d',
+	securedSide: '#1f7a52',
+	debt: '#bf3f28',
+	debtTop: '#db5c44',
+	debtSide: '#8c2b19',
+	strap: '#f7f7f5',
+	strapEdge: '#0a0a0b',
+	nodeFill: '#141416',
 	nodeFillHub: '#f5f5f3',
 	nodeStroke: '#f5f5f3',
-	nodeCore: '#080808',
+	nodeCore: '#0a0a0b',
 	ink: '#f5f5f3',
-	muted: 'rgba(245,245,243,0.58)',
-	pulse: '#ffffff',
-	ring: 'rgba(255,255,255,0.8)',
-	planeEdge: 'rgba(255,255,255,0.16)',
+	muted: 'rgba(245,245,243,0.62)',
+	ring: 'rgba(255,255,255,0.82)',
 };
 
 const LIGHT_PALETTE: Palette = {
-	bg: '#f7f7f5',
-	grid: 'rgba(10,10,10,0.065)',
-	gridAxis: 'rgba(10,10,10,0.2)',
-	pipe: 'rgba(12,12,12,0.36)',
-	pipeActive: 'rgba(12,12,12,0.92)',
-	pipeMuted: 'rgba(12,12,12,0.15)',
-	nodeFill: '#f7f7f5',
-	nodeFillHub: '#111111',
-	nodeStroke: '#111111',
-	nodeCore: '#f7f7f5',
-	ink: '#111111',
-	muted: 'rgba(17,17,17,0.58)',
-	pulse: '#111111',
-	ring: 'rgba(17,17,17,0.78)',
-	planeEdge: 'rgba(17,17,17,0.18)',
+	bg: '#f2f0eb',
+	grid: 'rgba(17,17,17,0.065)',
+	gridAxis: 'rgba(17,17,17,0.2)',
+	rail: 'rgba(130,126,118,0.52)',
+	credit: '#6d6a62',
+	creditFill: 'rgba(255,254,251,0.94)',
+	secured: '#2fa26f',
+	securedTop: '#52c491',
+	securedSide: '#217852',
+	debt: '#bf3f28',
+	debtTop: '#dc5d45',
+	debtSide: '#8a2b1a',
+	strap: '#141517',
+	strapEdge: '#fffefb',
+	nodeFill: '#fffefb',
+	nodeFillHub: '#161719',
+	nodeStroke: '#161719',
+	nodeCore: '#fffefb',
+	ink: '#161719',
+	muted: 'rgba(22,23,25,0.6)',
+	ring: 'rgba(22,23,25,0.78)',
 };
 
+const vSub = (a: Vec3, b: Vec3): Vec3 => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
+const vAdd = (a: Vec3, b: Vec3): Vec3 => ({ x: a.x + b.x, y: a.y + b.y, z: a.z + b.z });
+const vScale = (a: Vec3, s: number): Vec3 => ({ x: a.x * s, y: a.y * s, z: a.z * s });
+const vLen = (a: Vec3): number => Math.hypot(a.x, a.y, a.z);
+const vNorm = (a: Vec3): Vec3 => {
+	const len = vLen(a);
+	return len > 1e-6 ? vScale(a, 1 / len) : { x: 1, y: 0, z: 0 };
+};
+const vCross = (a: Vec3, b: Vec3): Vec3 => ({
+	x: a.y * b.z - a.z * b.y,
+	y: a.z * b.x - a.x * b.z,
+	z: a.x * b.y - a.y * b.x,
+});
+
+function boxCorners(center: Vec3, ux: Vec3, uy: Vec3, uz: Vec3, hx: number, hy: number, hz: number): Vec3[] {
+	const out: Vec3[] = [];
+	for (const sx of [-1, 1]) {
+		for (const sy of [-1, 1]) {
+			for (const sz of [-1, 1]) {
+				out.push(vAdd(center, vAdd(vScale(ux, sx * hx), vAdd(vScale(uy, sy * hy), vScale(uz, sz * hz)))));
+			}
+		}
+	}
+	return out;
+}
+
+const BOX_FACES: ReadonlyArray<readonly [number, number, number, number]> = [
+	[0, 1, 3, 2], // -x
+	[4, 6, 7, 5], // +x
+	[0, 4, 5, 1], // -y
+	[2, 3, 7, 6], // +y
+	[0, 2, 6, 4], // -z
+	[1, 5, 7, 3], // +z
+];
+
+const BOX_EDGES: ReadonlyArray<readonly [number, number]> = [
+	[0, 1], [2, 3], [4, 5], [6, 7],
+	[0, 2], [1, 3], [4, 6], [5, 7],
+	[0, 4], [1, 5], [2, 6], [3, 7],
+];
+
+function drawPrism3D(
+	ctx: CanvasRenderingContext2D,
+	center: Vec3,
+	ux: Vec3,
+	uy: Vec3,
+	uz: Vec3,
+	hx: number,
+	hy: number,
+	hz: number,
+	proj: (p: Vec3) => ProjectedPoint,
+	style: {
+		fillFront?: string | undefined;
+		fillTop?: string | undefined;
+		fillSide?: string | undefined;
+		stroke: string;
+		lineWidth?: number | undefined;
+		wireframeOnly?: boolean | undefined;
+		hatched?: boolean | undefined;
+	},
+): { centerDepth: number } {
+	const pts = boxCorners(center, ux, uy, uz, hx, hy, hz).map(proj);
+	const avgDepth = pts.reduce((s, p) => s + p.depth, 0) / pts.length;
+
+	if (!style.wireframeOnly) {
+		const faces = BOX_FACES.map((idxs, fi) => ({
+			idxs,
+			fi,
+			depth: idxs.reduce((s, idx) => s + (pts[idx]?.depth ?? 0), 0) / 4,
+		})).sort((a, b) => b.depth - a.depth);
+		for (const face of faces) {
+			const a = pts[face.idxs[0]];
+			const b = pts[face.idxs[1]];
+			const c = pts[face.idxs[2]];
+			const d = pts[face.idxs[3]];
+			if (!a || !b || !c || !d) continue;
+			ctx.beginPath();
+			ctx.moveTo(a.x, a.y);
+			ctx.lineTo(b.x, b.y);
+			ctx.lineTo(c.x, c.y);
+			ctx.lineTo(d.x, d.y);
+			ctx.closePath();
+			const isTop = face.fi === 3;
+			const isEnd = face.fi === 0 || face.fi === 1;
+			ctx.fillStyle = isTop
+				? (style.fillTop ?? style.fillFront ?? 'transparent')
+				: isEnd
+					? (style.fillSide ?? style.fillFront ?? 'transparent')
+					: (style.fillFront ?? 'transparent');
+			ctx.fill();
+			if (style.hatched) {
+				ctx.save();
+				ctx.clip();
+				const minX = Math.min(a.x, b.x, c.x, d.x);
+				const maxX = Math.max(a.x, b.x, c.x, d.x);
+				const minY = Math.min(a.y, b.y, c.y, d.y);
+				const maxY = Math.max(a.y, b.y, c.y, d.y);
+				ctx.strokeStyle = style.stroke;
+				ctx.lineWidth = 1.1;
+				ctx.beginPath();
+				for (let x = minX - (maxY - minY); x <= maxX + (maxY - minY); x += 5) {
+					ctx.moveTo(x, maxY);
+					ctx.lineTo(x + (maxY - minY), minY);
+				}
+				ctx.stroke();
+				ctx.restore();
+			}
+			ctx.strokeStyle = style.stroke;
+			ctx.lineWidth = style.lineWidth ?? 0.9;
+			ctx.stroke();
+		}
+	} else {
+		ctx.strokeStyle = style.stroke;
+		ctx.lineWidth = style.lineWidth ?? 1.1;
+		ctx.beginPath();
+		for (const [i, j] of BOX_EDGES) {
+			const pi = pts[i];
+			const pj = pts[j];
+			if (!pi || !pj) continue;
+			ctx.moveTo(pi.x, pi.y);
+			ctx.lineTo(pj.x, pj.y);
+		}
+		ctx.stroke();
+	}
+	return { centerDepth: avgDepth };
+}
+
+function drawVerticalColumn(
+	ctx: CanvasRenderingContext2D,
+	base: Vec3,
+	width: number,
+	height: number,
+	proj: (p: Vec3) => ProjectedPoint,
+	fillFront: string,
+	fillTop: string,
+	fillSide: string,
+	stroke: string,
+): void {
+	if (height <= 0.01) return;
+	drawPrism3D(
+		ctx,
+		{ x: base.x, y: base.y + height * 0.5, z: base.z },
+		{ x: 1, y: 0, z: 0 },
+		{ x: 0, y: 1, z: 0 },
+		{ x: 0, y: 0, z: 1 },
+		width * 0.5,
+		height * 0.5,
+		width * 0.5,
+		proj,
+		{ fillFront, fillTop, fillSide, stroke, lineWidth: 1 },
+	);
+}
+
+/**
+ * Pure volumetric RCPAN 3D viewer:
+ * - Zero flying payment sticks: payments visibly slide the Δ marker strap along each Account bar.
+ * - Solid green = collateral & free Reserve; hatched = credit in use; hollow frame = unused credit;
+ *   lifted block = on hold / HTLC; bold dark/white strap = Δ; red = dispute cage & FIFO Debt.
+ */
 export function MonochromeGraph3D({
 	state,
 	polarity,
@@ -157,7 +336,7 @@ export function MonochromeGraph3D({
 		let rafId = 0;
 		let disposed = false;
 
-		const render = (now: number): void => {
+		const render = (): void => {
 			if (disposed) return;
 			const rect = canvas.getBoundingClientRect();
 			const width = Math.max(1, Math.round(rect.width));
@@ -199,25 +378,20 @@ export function MonochromeGraph3D({
 			const graph = stateRef.current;
 			const selected = selectedRef.current;
 			const hovered = hoverIdRef.current;
-			const timeSec = now * 0.001;
 			const inset = Math.min(Math.max(0, rightInsetRef.current), Math.max(0, width - 160));
 			const freeW = Math.max(120, width - inset);
 			const pivot = pivotRef.current;
-			if (
-				lastFitSizeRef.current.w !== width ||
-				lastFitSizeRef.current.h !== height
-			) {
+			if (lastFitSizeRef.current.w !== width || lastFitSizeRef.current.h !== height) {
 				lastFitSizeRef.current = { w: width, h: height };
-				const fitted = fitCameraDistance(graph.entities, cam, pivot, freeW, height);
-				cameraRef.current = { ...cam, distance: fitted };
+				cameraRef.current = { ...cam, distance: fitCameraDistance(graph.entities, cam, pivot, freeW, height) };
 			}
 			const activeCam = cameraRef.current;
+			const proj = (point: Vec3): ProjectedPoint => projectPoint3D(point, activeCam, freeW, height, pivot);
 
-			// Pure matte background with subtle editorial radial vignette.
 			ctx.fillStyle = pal.bg;
 			ctx.fillRect(0, 0, width, height);
 
-			// Perspective floor grid(s), centered on the geometric pivot's X/Z.
+			// Floor grids.
 			const hasDualPlanes = graph.entities.some(e => e.plane === 1);
 			const drawPlaneGrid = (y: number, label?: string): void => {
 				const extent = 6;
@@ -226,24 +400,23 @@ export function MonochromeGraph3D({
 				const cz = pivot.z;
 				ctx.lineWidth = 1;
 				for (let v = -extent; v <= extent; v += step) {
-					const isAxis = Math.abs(v) < 0.01;
-					ctx.strokeStyle = isAxis ? pal.gridAxis : pal.grid;
-					const p1 = projectPoint3D({ x: cx + v, y, z: cz - extent }, activeCam, freeW, height, pivot);
-					const p2 = projectPoint3D({ x: cx + v, y, z: cz + extent }, activeCam, freeW, height, pivot);
+					ctx.strokeStyle = Math.abs(v) < 0.01 ? pal.gridAxis : pal.grid;
+					const p1 = proj({ x: cx + v, y, z: cz - extent });
+					const p2 = proj({ x: cx + v, y, z: cz + extent });
 					ctx.beginPath();
 					ctx.moveTo(p1.x, p1.y);
 					ctx.lineTo(p2.x, p2.y);
 					ctx.stroke();
 
-					const q1 = projectPoint3D({ x: cx - extent, y, z: cz + v }, activeCam, freeW, height, pivot);
-					const q2 = projectPoint3D({ x: cx + extent, y, z: cz + v }, activeCam, freeW, height, pivot);
+					const q1 = proj({ x: cx - extent, y, z: cz + v });
+					const q2 = proj({ x: cx + extent, y, z: cz + v });
 					ctx.beginPath();
 					ctx.moveTo(q1.x, q1.y);
 					ctx.lineTo(q2.x, q2.y);
 					ctx.stroke();
 				}
 				if (label) {
-					const corner = projectPoint3D({ x: cx - extent, y, z: cz + extent }, activeCam, freeW, height, pivot);
+					const corner = proj({ x: cx - extent, y, z: cz + extent });
 					ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, monospace';
 					ctx.fillStyle = pal.muted;
 					ctx.textAlign = 'left';
@@ -257,185 +430,286 @@ export function MonochromeGraph3D({
 				drawPlaneGrid(-0.9);
 			}
 
-			// Project all entities once per frame.
+			// Compute visceral shared scale for Entity Reserve/Debt columns.
+			const maxEntityMoney = Math.max(
+				100_000,
+				...graph.entities.map(e => Math.max(e.reserveUsd, e.debtUsd)),
+			);
+			const reserveColumnHeight = (usd: number): number =>
+				usd <= 0 ? 0 : Math.max(0.08, Math.pow(usd / maxEntityMoney, 0.72) * 1.9);
+
+			// Build entity map.
 			const entityMap = new Map<string, { entity: GraphEntity; pt: ProjectedPoint; radius: number }>();
 			const projectedList = graph.entities.map(entity => {
-				const pt = projectPoint3D(entity.pos, activeCam, freeW, height, pivot);
-				const baseSize = entity.role === 'hub' ? 0.42 : entity.role === 'treasury' ? 0.28 : 0.22;
-				const radius = Math.max(9, Math.min(44, baseSize * pt.scale));
+				const pt = proj(entity.pos);
+				const baseSize = entity.role === 'hub' ? 0.36 : entity.role === 'treasury' ? 0.25 : 0.2;
+				const radius = Math.max(8, Math.min(34, baseSize * pt.scale));
 				const entry = { entity, pt, radius };
 				entityMap.set(entity.id, entry);
 				return entry;
 			});
 			projectedNodesRef.current = projectedList;
 
-			// Draw Account pipes (depth-sorted by midpoint).
-			const edges: Array<{ account: GraphAccount; a: ProjectedPoint; b: ProjectedPoint; depth: number }> = [];
-			for (const account of graph.accounts) {
+			// Compute global USD-to-world-length scale across all Account bars so money stays comparable.
+			const accountBarEntries = graph.accounts.map(account => {
 				const left = entityMap.get(account.leftId);
 				const right = entityMap.get(account.rightId);
-				if (!left || !right) continue;
-				edges.push({ account, a: left.pt, b: right.pt, depth: (left.pt.depth + right.pt.depth) * 0.5 });
-			}
-			edges.sort((x, y) => y.depth - x.depth);
-			projectedEdgesRef.current = edges;
+				const rows = accountBarRowsUsd(account);
+				const dist = left && right ? vLen(vSub(right.entity.pos, left.entity.pos)) : 1;
+				const maxUsd = Math.max(0, ...rows.map(r => r.totalUsd));
+				return {
+					account,
+					left,
+					right,
+					rows,
+					dist,
+					maxUsd,
+					depth: left && right ? (left.pt.depth + right.pt.depth) * 0.5 : 10,
+				};
+			}).filter((e): e is typeof e & { left: NonNullable<typeof e.left>; right: NonNullable<typeof e.right> } => Boolean(e.left && e.right));
 
-			for (const edge of edges) {
-				const { account, a, b } = edge;
+			const maxGlobalRowUsd = Math.max(100_000, ...accountBarEntries.map(e => e.maxUsd));
+			const worldPerUsd = 1.65 / maxGlobalRowUsd;
+
+			accountBarEntries.sort((x, y) => y.depth - x.depth);
+			projectedEdgesRef.current = accountBarEntries.map(e => ({ account: e.account, a: e.left.pt, b: e.right.pt }));
+
+			// Draw 3D RCPAN bars along every bilateral Account (NO flying sticks!).
+			for (const entry of accountBarEntries) {
+				const { account, left, right, rows, dist } = entry;
 				const isSelected = selected === account.id;
-				const mx = (a.x + b.x) * 0.5;
-				const my = (a.y + b.y) * 0.5 - (account.leftId === 'H1' && account.rightId === 'H2' ? 28 : 8);
+				const fromPos = left.entity.pos;
+				const toPos = right.entity.pos;
+				const ux = vNorm(vSub(toPos, fromPos));
+				const refUp: Vec3 = Math.abs(ux.y) > 0.92 ? { x: 0, y: 0, z: 1 } : { x: 0, y: 1, z: 0 };
+				const uz = vNorm(vCross(ux, refUp));
+				const uy = vNorm(vCross(uz, ux));
 
+				// Neutral rail connecting the two Entities.
+				const railStart = proj(vAdd(fromPos, vScale(ux, 0.25)));
+				const railEnd = proj(vAdd(toPos, vScale(ux, -0.25)));
 				ctx.save();
+				ctx.strokeStyle = isSelected ? pal.ink : pal.rail;
+				ctx.lineWidth = isSelected ? 2 : 1.25;
 				ctx.beginPath();
-				ctx.moveTo(a.x, a.y);
-				ctx.quadraticCurveTo(mx, my, b.x, b.y);
-				if (account.status === 'dispute') {
-					ctx.setLineDash([6, 5]);
-					ctx.lineWidth = isSelected ? 3 : 2;
-					ctx.strokeStyle = pal.pipeActive;
-				} else if (account.status === 'debt') {
-					ctx.setLineDash([2, 4]);
-					ctx.lineWidth = isSelected ? 3.2 : 2.2;
-					ctx.strokeStyle = pal.pipeActive;
-				} else if (account.status === 'locked') {
-					ctx.setLineDash([10, 4]);
-					ctx.lineWidth = isSelected ? 2.8 : 1.7;
-					ctx.strokeStyle = pal.pipe;
-				} else {
-					ctx.lineWidth = isSelected ? 2.8 : 1.35 + Math.min(2.2, account.collateralUsd / 450_000);
-					ctx.strokeStyle = isSelected ? pal.pipeActive : pal.pipe;
-				}
+				ctx.moveTo(railStart.x, railStart.y);
+				ctx.lineTo(railEnd.x, railEnd.y);
 				ctx.stroke();
-
-				// Subtle balance tick marker along the Account curve showing net delta ratio.
-				const totalCap = Math.max(1, account.collateralUsd + account.creditLimitUsd);
-				const ratio = Math.max(-1, Math.min(1, account.deltaUsd / totalCap));
-				const u = 0.5 + ratio * 0.28;
-				const tx = (1 - u) * (1 - u) * a.x + 2 * (1 - u) * u * mx + u * u * b.x;
-				const ty = (1 - u) * (1 - u) * a.y + 2 * (1 - u) * u * my + u * u * b.y;
-				ctx.setLineDash([]);
-				ctx.fillStyle = isSelected ? pal.ink : pal.pipeActive;
-				ctx.beginPath();
-				ctx.arc(tx, ty, isSelected ? 4 : 2.4, 0, Math.PI * 2);
-				ctx.fill();
-
-				if (account.htlcUsd && account.htlcUsd > 0) {
-					ctx.strokeStyle = pal.ring;
-					ctx.lineWidth = 1.25;
-					ctx.beginPath();
-					ctx.arc(mx, my, 7 + Math.sin(timeSec * 4) * 1.5, 0, Math.PI * 2);
-					ctx.stroke();
-				}
 				ctx.restore();
-			}
 
-			// Draw animated flow pulses.
-			for (let fi = 0; fi < graph.flows.length; fi += 1) {
-				const flow = graph.flows[fi];
-				if (!flow) continue;
-				const from = entityMap.get(flow.fromId);
-				const to = entityMap.get(flow.toId);
-				if (!from || !to) continue;
-				const mx = (from.pt.x + to.pt.x) * 0.5;
-				const my = (from.pt.y + to.pt.y) * 0.5 - 16;
-				const pulseCount = flow.kind === 'debt' || flow.kind === 'dispute' ? 3 : 2;
-				for (let p = 0; p < pulseCount; p += 1) {
-					const u = (timeSec * (flow.kind === 'htlc' ? 0.55 : 0.42) + fi * 0.23 + p / pulseCount) % 1;
-					const px = (1 - u) * (1 - u) * from.pt.x + 2 * (1 - u) * u * mx + u * u * to.pt.x;
-					const py = (1 - u) * (1 - u) * from.pt.y + 2 * (1 - u) * u * my + u * u * to.pt.y;
-					ctx.save();
-					ctx.fillStyle = pal.pulse;
-					ctx.strokeStyle = pal.bg;
-					ctx.lineWidth = 1.5;
-					if (flow.kind === 'debt' || flow.kind === 'dispute') {
-						// Crisp rotated diamond for dispute / debt events.
-						ctx.translate(px, py);
-						ctx.rotate(Math.PI / 4);
-						ctx.fillRect(-3.8, -3.8, 7.6, 7.6);
-						ctx.strokeRect(-3.8, -3.8, 7.6, 7.6);
-					} else if (flow.kind === 'control') {
-						ctx.fillRect(px - 4, py - 4, 8, 8);
-						ctx.strokeRect(px - 4, py - 4, 8, 8);
-					} else {
-						ctx.beginPath();
-						ctx.arc(px, py, 3.6, 0, Math.PI * 2);
-						ctx.fill();
-						ctx.stroke();
-					}
-					ctx.restore();
+				const usableSpan = Math.max(0.6, dist - 0.95);
+				const barSide = isSelected ? 0.145 : 0.115;
+				const rowPitch = barSide * 1.6;
+
+				// Draw each token row as stacked volumetric 3D RCPAN blocks.
+				rows.forEach((row, rowIndex) => {
+					const rowZOffset = (rowIndex - (rows.length - 1) * 0.5) * rowPitch;
+					const rowBaseScale = Math.min(worldPerUsd, usableSpan / Math.max(1, row.totalUsd));
+					const allParts = [...row.left, ...row.right];
+					const totalLen = allParts.reduce((s, p) => s + Math.max(0.035, p.amountUsd * rowBaseScale), 0);
+					const leftLen = row.left.reduce((s, p) => s + Math.max(0.035, p.amountUsd * rowBaseScale), 0);
+					const clampFactor = totalLen > usableSpan ? usableSpan / totalLen : 1;
+					const barLen = totalLen * clampFactor;
+					const startDist = (dist - barLen) * 0.5;
+					const markerDist = startDist + leftLen * clampFactor;
+
+					let cursor = startDist;
+					let maxLift = 0;
+
+					const drawPart = (part: GraphAccountBarPart): void => {
+						const len = Math.max(0.035, part.amountUsd * rowBaseScale) * clampFactor;
+						const lift = part.held ? barSide * 0.85 : 0;
+						maxLift = Math.max(maxLift, lift);
+						const center = vAdd(
+							fromPos,
+							vAdd(
+								vScale(ux, cursor + len * 0.5),
+								vAdd(vScale(uz, rowZOffset), vScale(uy, lift)),
+							),
+						);
+
+						// Vertical guide ticks under a lifted HTLC/hold block.
+						if (part.held) {
+							const gA = proj(vAdd(fromPos, vAdd(vScale(ux, cursor + len * 0.5), vScale(uz, rowZOffset))));
+							const gB = proj(center);
+							ctx.save();
+							ctx.strokeStyle = pal.muted;
+							ctx.setLineDash([2, 2]);
+							ctx.lineWidth = 1;
+							ctx.beginPath();
+							ctx.moveTo(gA.x, gA.y);
+							ctx.lineTo(gB.x, gB.y);
+							ctx.stroke();
+							ctx.restore();
+						}
+
+						if (part.kind === 'collateral') {
+							drawPrism3D(ctx, center, ux, uy, uz, len * 0.5, barSide * 0.5, barSide * 0.5, proj, {
+								fillFront: pal.secured,
+								fillTop: pal.securedTop,
+								fillSide: pal.securedSide,
+								stroke: pal.securedSide,
+								lineWidth: isSelected ? 1.2 : 0.75,
+							});
+						} else if (part.kind === 'debt') {
+							drawPrism3D(ctx, center, ux, uy, uz, len * 0.5, barSide * 0.5, barSide * 0.5, proj, {
+								fillFront: pal.debt,
+								fillTop: pal.debtTop,
+								fillSide: pal.debtSide,
+								stroke: pal.debtSide,
+								lineWidth: 1,
+							});
+						} else if (part.kind === 'owed') {
+							drawPrism3D(ctx, center, ux, uy, uz, len * 0.5, barSide * 0.5, barSide * 0.5, proj, {
+								fillFront: pal.creditFill,
+								fillTop: pal.creditFill,
+								fillSide: pal.creditFill,
+								stroke: pal.credit,
+								lineWidth: 0.95,
+								hatched: true,
+							});
+						} else {
+							drawPrism3D(ctx, center, ux, uy, uz, len * 0.5, barSide * 0.5, barSide * 0.5, proj, {
+								stroke: pal.credit,
+								lineWidth: 0.95,
+								wireframeOnly: !part.held,
+								fillFront: part.held ? pal.creditFill : undefined,
+								fillTop: part.held ? pal.creditFill : undefined,
+								fillSide: part.held ? pal.creditFill : undefined,
+							});
+						}
+						cursor += len;
+					};
+
+					for (const part of row.left) drawPart(part);
+					for (const part of row.right) drawPart(part);
+
+					// Bold Δ marker strap wrapping the bar — slides smoothly as payments shift delta!
+					const strapCenter = vAdd(
+						fromPos,
+						vAdd(
+							vScale(ux, markerDist),
+							vAdd(vScale(uz, rowZOffset), vScale(uy, maxLift * 0.5)),
+						),
+					);
+					drawPrism3D(
+						ctx,
+						strapCenter,
+						ux,
+						uy,
+						uz,
+						barSide * 0.16,
+						barSide * 0.72 + maxLift * 0.5,
+						barSide * 0.72,
+						proj,
+						{
+							fillFront: pal.strap,
+							fillTop: pal.strap,
+							fillSide: pal.strap,
+							stroke: pal.strapEdge,
+							lineWidth: 1.1,
+						},
+					);
+				});
+
+				// Dispute / Debt red 3D wireframe cage around disputed Account.
+				if (account.status === 'dispute' || account.status === 'debt') {
+					const cageCenter = vAdd(fromPos, vScale(ux, dist * 0.5));
+					drawPrism3D(
+						ctx,
+						cageCenter,
+						ux,
+						uy,
+						uz,
+						Math.max(0.45, usableSpan * 0.5),
+						barSide * 1.1,
+						barSide * (rowPitch * Math.max(1, rows.length) * 0.55 + 0.6),
+						proj,
+						{
+							stroke: pal.debt,
+							lineWidth: 1.7,
+							wireframeOnly: true,
+						},
+					);
 				}
 			}
 
-			// Draw entities back-to-front (painter's algorithm).
+			// Draw Entities back-to-front with visceral 3D green Reserve & red FIFO Debt columns!
 			projectedList.sort((x, y) => y.pt.depth - x.pt.depth);
 			for (const item of projectedList) {
 				const { entity, pt, radius } = item;
 				const isSelected = selected === entity.id;
 				const isHovered = hovered === entity.id;
-
-				// Drop line to floor plane for unmistakable 3D spatial grounding.
 				const floorY = hasDualPlanes ? (entity.plane === 1 ? -1.55 : 1.45) : -0.9;
-				const floorPt = projectPoint3D({ x: entity.pos.x, y: floorY, z: entity.pos.z }, activeCam, freeW, height, pivot);
+
+				// Drop stem to floor pedestal.
+				const floorPt = proj({ x: entity.pos.x, y: floorY, z: entity.pos.z });
 				ctx.save();
-				ctx.strokeStyle = pal.pipeMuted;
+				ctx.strokeStyle = pal.rail;
 				ctx.lineWidth = 1;
 				ctx.beginPath();
 				ctx.moveTo(pt.x, pt.y + radius);
 				ctx.lineTo(floorPt.x, floorPt.y);
 				ctx.stroke();
-				ctx.fillStyle = pal.gridAxis;
-				ctx.beginPath();
-				ctx.ellipse(floorPt.x, floorPt.y, 3.2, 1.4, 0, 0, Math.PI * 2);
-				ctx.fill();
 
-				// Animated fracture / grace halo.
+				// Visceral 3D green Reserve column & red FIFO Debt column rising beside the entity base.
+				const colWidth = entity.role === 'hub' ? 0.24 : 0.16;
+				const resH = reserveColumnHeight(entity.reserveUsd);
+				const debtH = reserveColumnHeight(entity.debtUsd);
+				if (resH > 0) {
+					drawVerticalColumn(
+						ctx,
+						{ x: entity.pos.x - (debtH > 0 ? colWidth * 0.65 : 0), y: floorY, z: entity.pos.z },
+						colWidth,
+						resH,
+						proj,
+						pal.secured,
+						pal.securedTop,
+						pal.securedSide,
+						pal.securedSide,
+					);
+				}
+				if (debtH > 0) {
+					drawVerticalColumn(
+						ctx,
+						{ x: entity.pos.x + colWidth * 0.65, y: floorY, z: entity.pos.z },
+						colWidth,
+						debtH,
+						proj,
+						pal.debt,
+						pal.debtTop,
+						pal.debtSide,
+						pal.debtSide,
+					);
+				}
+
+				// Selection ring / dispute halo.
 				if (entity.disputing || entity.halted) {
-					const pulseR = radius + 8 + (Math.sin(timeSec * 4.5) * 3 + 3);
-					ctx.setLineDash([4, 4]);
-					ctx.lineWidth = 1.5;
-					ctx.strokeStyle = pal.ring;
+					ctx.setLineDash([4, 3]);
+					ctx.lineWidth = 1.6;
+					ctx.strokeStyle = pal.debt;
 					ctx.beginPath();
-					ctx.arc(pt.x, pt.y, pulseR, 0, Math.PI * 2);
+					ctx.arc(pt.x, pt.y, radius + 7, 0, Math.PI * 2);
 					ctx.stroke();
 					ctx.setLineDash([]);
 				}
-				if (entity.retiredGraceDays && entity.retiredGraceDays > 0) {
-					ctx.lineWidth = 1;
-					ctx.setLineDash([2, 3]);
-					ctx.strokeStyle = pal.muted;
-					ctx.beginPath();
-					ctx.arc(pt.x, pt.y, radius + 12, timeSec * 0.4, timeSec * 0.4 + Math.PI * 1.45);
-					ctx.stroke();
-					ctx.setLineDash([]);
-				}
-
-				// Selection ring.
 				if (isSelected || isHovered) {
-					ctx.lineWidth = isSelected ? 2 : 1;
+					ctx.lineWidth = isSelected ? 2 : 1.1;
 					ctx.strokeStyle = pal.ink;
 					ctx.beginPath();
-					ctx.arc(pt.x, pt.y, radius + 5, 0, Math.PI * 2);
+					ctx.arc(pt.x, pt.y, radius + 4, 0, Math.PI * 2);
 					ctx.stroke();
 				}
 
-				// Core node silhouette (pure monochrome Swiss geometry).
+				// Entity node disc.
 				ctx.beginPath();
 				ctx.arc(pt.x, pt.y, radius, 0, Math.PI * 2);
 				if (entity.role === 'hub') {
 					ctx.fillStyle = pal.nodeFillHub;
 					ctx.fill();
 					ctx.lineWidth = 2;
-					ctx.strokeStyle = pal.nodeStroke;
+					ctx.strokeStyle = entity.debtUsd > 0 ? pal.debt : pal.nodeStroke;
 					ctx.stroke();
-					// Subtle latitude ring inside Hub sphere.
-					ctx.strokeStyle = pal.nodeCore;
-					ctx.globalAlpha = 0.25;
-					ctx.lineWidth = 1;
-					ctx.beginPath();
-					ctx.ellipse(pt.x, pt.y, radius * 0.88, radius * 0.28, 0, 0, Math.PI * 2);
-					ctx.stroke();
-					ctx.globalAlpha = 1;
 				} else if (entity.role === 'treasury') {
 					ctx.fillStyle = pal.nodeFill;
 					ctx.fill();
@@ -446,28 +720,21 @@ export function MonochromeGraph3D({
 				} else {
 					ctx.fillStyle = pal.nodeFill;
 					ctx.fill();
-					ctx.lineWidth = entity.debtUsd > 0 ? 2.4 : 1.5;
-					ctx.strokeStyle = pal.nodeStroke;
+					ctx.lineWidth = entity.debtUsd > 0 ? 2.2 : 1.5;
+					ctx.strokeStyle = entity.debtUsd > 0 ? pal.debt : pal.nodeStroke;
 					ctx.stroke();
-					if (entity.reserveUsd > 0) {
-						const dot = Math.max(2, Math.min(radius * 0.34, 4.5));
-						ctx.fillStyle = pal.nodeStroke;
-						ctx.beginPath();
-						ctx.arc(pt.x, pt.y, dot, 0, Math.PI * 2);
-						ctx.fill();
-					}
 				}
 
 				// Labels.
 				ctx.textAlign = 'center';
 				if (entity.role === 'hub') {
-					ctx.font = '700 12px ui-monospace, SFMono-Regular, Menlo, monospace';
+					ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, monospace';
 					ctx.fillStyle = pal.nodeCore;
 					ctx.fillText(entity.label, pt.x, pt.y + 4);
 				} else {
-					ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, monospace';
+					ctx.font = '600 10.5px ui-monospace, SFMono-Regular, Menlo, monospace';
 					ctx.fillStyle = pal.ink;
-					ctx.fillText(entity.label, pt.x, pt.y - radius - 8);
+					ctx.fillText(entity.label, pt.x, pt.y - radius - 7);
 				}
 
 				if (entity.role === 'hub' || entity.debtUsd > 0 || isSelected || isHovered) {
@@ -476,9 +743,9 @@ export function MonochromeGraph3D({
 						: entity.reserveUnknown
 							? '—'
 							: formatUsdCompact(entity.reserveUsd);
-					ctx.font = '500 10px ui-monospace, SFMono-Regular, Menlo, monospace';
-					ctx.fillStyle = entity.debtUsd > 0 ? pal.ink : pal.muted;
-					ctx.fillText(metric, pt.x, pt.y + radius + 14);
+					ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+					ctx.fillStyle = entity.debtUsd > 0 ? pal.debt : pal.secured;
+					ctx.fillText(metric, pt.x, pt.y + radius + 13);
 				}
 				ctx.restore();
 			}
@@ -499,7 +766,6 @@ export function MonochromeGraph3D({
 		const rect = canvas.getBoundingClientRect();
 		const x = clientX - rect.left;
 		const y = clientY - rect.top;
-		// Check nodes front-to-back.
 		const nodes = [...projectedNodesRef.current].sort((a, b) => a.pt.depth - b.pt.depth);
 		for (const item of nodes) {
 			const dx = x - item.pt.x;
@@ -508,7 +774,6 @@ export function MonochromeGraph3D({
 				return { kind: 'entity', id: item.entity.id };
 			}
 		}
-		// Check Account midpoints.
 		for (const edge of projectedEdgesRef.current) {
 			const dx = edge.b.x - edge.a.x;
 			const dy = edge.b.y - edge.a.y;
@@ -516,7 +781,7 @@ export function MonochromeGraph3D({
 			const t = Math.max(0, Math.min(1, ((x - edge.a.x) * dx + (y - edge.a.y) * dy) / lenSq));
 			const px = edge.a.x + t * dx;
 			const py = edge.a.y + t * dy;
-			if ((x - px) ** 2 + (y - py) ** 2 <= 100) {
+			if ((x - px) ** 2 + (y - py) ** 2 <= 144) {
 				return { kind: 'account', id: edge.account.id };
 			}
 		}

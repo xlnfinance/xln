@@ -277,7 +277,7 @@ export async function encryptTip(
 
 /** What a tower keeps for these keys. Only `none` proves that there is nothing. */
 export type HeldCopy =
-  | { state: 'copy'; copy: RuntimeRecoveryCandidate }
+  | { state: 'copy'; copy: RuntimeRecoveryCandidate; copies: readonly RuntimeRecoveryCandidate[] }
   /** Made before the reset with these keys, so nobody can go on from it. */
   | { state: 'before-reset'; reason: string; bundleHash: string }
   /** `newer-app`: opens with these keys, but not in this version. `broken`: not from the owner of these keys. */
@@ -288,8 +288,11 @@ export const discoverAtTower = (xln: XLNModule, seed: string, url: string, signa
 
 export async function copyAtTower(xln: XLNModule, seed: string, url: string, signal?: AbortSignal): Promise<HeldCopy> {
   const result = await discoverAtTower(xln, seed, url, signal);
-  const copy = result.candidates[0];
-  if (copy) return { state: 'copy', copy };
+  if (result.candidates.length > 0) {
+    const copies = [...result.candidates].sort((a, b) => (b.runtimeHeight - a.runtimeHeight) || (b.createdAt - a.createdAt));
+    const newest = copies[0];
+    if (newest) return { state: 'copy', copy: newest, copies };
+  }
   const reason = recoveryDiscoveryError(result).message;
   const { failures } = result;
   const bundleHash = copyBeforeReset(reason);

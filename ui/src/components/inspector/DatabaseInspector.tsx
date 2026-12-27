@@ -215,7 +215,7 @@ export function DatabaseInspector() {
           </div>
         </div>
         {incidents.length > 0 ? (
-          <div style={{ marginTop: 10 }}>
+          <div style={{ marginTop: 12 }}>
             {incidents.slice(0, 10).map(item => (
               <div key={item.id} className="kv">
                 <span className="k mono">{item.code} ({item.status})</span>
@@ -225,13 +225,13 @@ export function DatabaseInspector() {
           </div>
         ) : null}
         {verification ? (
-          <details open style={{ marginTop: 10 }}>
+          <details open style={{ marginTop: 12 }}>
             <summary className="note" style={{ cursor: 'pointer' }}>Result of the check</summary>
             <pre className="inspector-pre">{verification}</pre>
           </details>
         ) : null}
         {timeline?.entries?.length ? (
-          <details style={{ marginTop: 10 }}>
+          <details style={{ marginTop: 12 }}>
             <summary className="note" style={{ cursor: 'pointer' }}>Newest states ({timeline.entries.length})</summary>
             <div style={{ marginTop: 6 }}>
               {timeline.entries.map(entry => (
@@ -277,12 +277,17 @@ export function DatabaseInspector() {
               <button key={entry} type="button" className={kind === entry ? 'active' : ''} onClick={() => setKind(entry)}>{entry}</button>
             ))}
           </div>
-          <Picker compact label="Database" testId="pro-db-select" value={selectedDb || null} onChange={setSelectedDb}
-            choices={visibleDbs.map(db => ({ id: db.name, name: `${db.name} (v${db.version ?? 1})`, mark: null }))} />
-          <Picker compact label="Object store" testId="pro-db-store" value={selectedStore || null} onChange={setSelectedStore}
-            choices={stores.map(store => ({ id: store, name: store, mark: null }))} />
+          <Picker compact wide wrapNames label="Database" testId="pro-db-select" value={selectedDb || null} onChange={setSelectedDb}
+            choices={visibleDbs.map(db => ({ id: db.name, name: `${db.name} (v${db.version ?? 1})`, title: db.name, mark: null }))} />
+          <Picker compact wide wrapNames label="Object store" testId="pro-db-store" value={selectedStore || null} onChange={setSelectedStore}
+            choices={stores.map(store => ({ id: store, name: store, title: store, mark: null }))} />
           <input className="input" placeholder="Search keys and values" value={search} onChange={event => setSearch(event.target.value)} />
         </div>
+        {selectedDb ? (
+          <div className="note mono" data-testid="pro-db-active-name" style={{ overflowWrap: 'anywhere', marginBottom: 8 }}>
+            Active DB: <strong>{selectedDb}</strong>{selectedStore ? ` · store: ${selectedStore}` : ''}
+          </div>
+        ) : null}
         <div className="inspector-table">
           {visibleRows.map(row => (
             <div key={row.index} className="inspector-row">
@@ -307,7 +312,7 @@ export function DatabaseInspector() {
           {!busy && visibleRows.length === 0 ? <p className="note">No records here.</p> : null}
         </div>
         {hasMore ? (
-          <div style={{ marginTop: 10 }}>
+          <div style={{ marginTop: 12 }}>
             <button type="button" className="btn sm" disabled={busy} onClick={() => void loadRows(true)}>Load next {PAGE_SIZE}</button>
           </div>
         ) : null}

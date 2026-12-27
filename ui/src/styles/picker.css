@@ -169,6 +169,18 @@
 	max-width: 132px;
 }
 
+.picker.compact[data-wrap-names='true'] {
+	max-width: none;
+}
+
+.picker.compact[data-wrap-names='true'] > .picker-name {
+	max-width: none;
+	font-family: var(--mono);
+	font-size: 13px;
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+
 .picker.compact:is(button):enabled:hover {
 	background: var(--surface-3);
 }
@@ -392,6 +404,18 @@
 /* A choice of several is made by what each one offers, so its facts are read whole. */
 .picker-panel[data-multiple] .picker-note {
 	white-space: normal;
+}
+
+.picker-panel[data-wrap-names='true'] {
+	width: min(calc(100vw - 24px), 680px);
+}
+
+.picker-panel[data-wrap-names='true'] .picker-row .picker-name {
+	white-space: normal;
+	overflow-wrap: anywhere;
+	font-family: var(--mono);
+	font-size: 13px;
+	line-height: 1.35;
 }
 
 .picker-note {

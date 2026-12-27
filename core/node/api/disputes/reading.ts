@@ -45,11 +45,18 @@ export async function reserveOf({ adapter, options }: AtBlock, entityId: string,
 }
 
 /** `lockable` are shares and unlisted tokens: their Reserve can refuse to pay even without a debt. */
-export type DisputeReading = Readonly<{ block: number; preview: DisputePreview; lockable: ReadonlySet<number> }>;
+export type DisputeReading = Readonly<{
+  block: number;
+  preview: DisputePreview;
+  /** Hypothetical settlement if open unexpired HTLC secrets are revealed before timeout. */
+  previewIfRevealed?: DisputePreview | undefined;
+  lockable: ReadonlySet<number>;
+}>;
 
 /** What a dispute over the present signed state of this Account would pay if it started now. */
 export async function readAccountDispute(adapter: JAdapter, account: AccountReplica): Promise<DisputeReading> {
   const { disputeEvidenceKeys, previewDispute } = await import('../../../protocol/dispute/preview');
+  const { buildCanonicalProofBatches } = await import('../../../protocol/dispute/proof-builder');
   const { domain, leftEntity, rightEntity, deltas } = account.state;
   const { secrets, ladders } = disputeEvidenceKeys(account);
   const tokenIds = [...deltas.keys()];
@@ -63,10 +70,37 @@ export async function readAccountDispute(adapter: JAdapter, account: AccountRepl
       Promise.all(secrets.map(async hash => [hash, BigInt(await depository.secretReveals(hash, at.options))] as const)),
       Promise.all(ladders.map(async hash => [hash, Number(await depository.hashLadderReveals(hash, LATEST, at.options))] as const)),
     ]);
+    const startedAtMs = Date.now();
+    const reserveMap = new Map(reserves);
+    const revealedMap = new Map(revealedAt);
+    const ladderMap = new Map(ladderFill);
+    const preview = previewDispute(account, {
+      reserves: reserveMap, revealedAt: revealedMap, ladderFill: ladderMap, startedAtMs,
+    });
+    let previewIfRevealed: DisputePreview | undefined;
+    if (preview.open.payments > 0) {
+      const nowSec = BigInt(Math.floor(startedAtMs / 1000));
+      const hypothetical = new Map(revealedMap);
+      let added = false;
+      for (const batch of buildCanonicalProofBatches(account)) {
+        for (const payment of batch.payments) {
+          const current = hypothetical.get(payment.hash) ?? 0n;
+          const deadline = BigInt(payment.revealedUntilTimestamp);
+          if (current === 0n && deadline >= nowSec) {
+            hypothetical.set(payment.hash, deadline);
+            added = true;
+          }
+        }
+      }
+      if (added) {
+        previewIfRevealed = previewDispute(account, {
+          reserves: reserveMap, revealedAt: hypothetical, ladderFill: ladderMap, startedAtMs,
+        });
+      }
+    }
     return {
-      preview: previewDispute(account, {
-        reserves: new Map(reserves), revealedAt: new Map(revealedAt), ladderFill: new Map(ladderFill), startedAtMs: Date.now(),
-      }),
+      preview,
+      ...(previewIfRevealed ? { previewIfRevealed } : {}),
       lockable: new Set(tokenIds.filter(tokenId => (at.registry.find(entry => entry.tokenId === tokenId)?.tokenType ?? 2) === 2)),
     };
   });

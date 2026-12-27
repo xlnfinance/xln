@@ -87,22 +87,29 @@ export function MerkleTreeExplorer() {
   };
 
   const heightChoices = [
-    { id: 'live', name: node ? `Live R${node.liveHeight}` : 'Live', mark: null },
-    ...(node?.availableSnapshots ?? []).map(h => ({ id: String(h), name: `Snapshot R${h}`, mark: null })),
+    { id: 'live', name: node ? `Current state · R${node.liveHeight}` : 'Current state', mark: null },
+    ...(node?.availableSnapshots ?? []).map(h => ({ id: String(h), name: `Checkpoint · R${h} (historical)`, mark: null })),
   ];
+  const hasHistory = (node?.availableSnapshots.length ?? 0) > 0;
 
   return (
     <div className="stack" data-testid="merkle-tree-explorer">
       <div className="card">
-        <div className="inspector-toolbar" style={{ marginBottom: node ? 10 : 0 }}>
+        <div className="inspector-toolbar" style={{ marginBottom: node ? 12 : 0 }}>
           <Picker
             compact
-            label="State height"
+            wide
+            label="Time-travel view"
             testId="merkle-height-picker"
             value={selectedHeight === null ? 'live' : String(selectedHeight)}
             onChange={value => updateParams(nodeId, value === 'live' ? null : Number(value))}
             choices={heightChoices}
           />
+          {hasHistory ? (
+            <span className="note" style={{ fontSize: 12 }} data-testid="merkle-time-travel-note">
+              Time-travel view
+            </span>
+          ) : null}
           <input
             className="input mono"
             placeholder="Jump: 0x… Entity ID or node ID"

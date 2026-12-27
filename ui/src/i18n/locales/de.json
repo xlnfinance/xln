@@ -116,7 +116,13 @@
     "dataDeleted": "Die Daten wurden gelöscht. Geben Sie Ihre Schlüssel erneut ein und stellen Sie Ihr Backup wieder her.",
     "openEmptyWallet": "Leeres Wallet öffnen",
     "restoreMyFile": "Meine Datei wiederherstellen",
-    "restoreFromTower": "Vom Tower wiederherstellen"
+    "restoreFromTower": "Vom Tower wiederherstellen",
+    "brainWallet": "Brain Wallet",
+    "mnemonic": "Mnemonik",
+    "brainWalletPro": "Im Kopf merkbar — nichts auf Papier oder Festplatte nötig, auf jedem Gerät wiederherstellbar.",
+    "brainWalletCon": "Sicherheit hängt von der Passwort-Entropie ab (mind. 8 Zeichen; schwache Phrasen sind nicht schützbar).",
+    "mnemonicPro": "Hohe kryptografische Entropie (128 oder 256 Bit), lokal auf Ihrem Gerät erzeugt.",
+    "mnemonicCon": "Papierkopien gehen leicht verloren; digitale Kopien können durch Malware, Cloud oder Screenshots lecken."
   },
   "errors": {
     "connection": "Verbindung fehlgeschlagen",

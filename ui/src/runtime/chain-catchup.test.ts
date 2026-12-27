@@ -179,11 +179,11 @@ test('a stalled chain catch-up is shown and keeps the fence closed until progres
       () => true,
       async poll => {
         expect(poll()).toBe(false);
-        expect(views.at(-1)).toEqual({ state: 'syncing', jurisdiction: 'Testnet', through: 3, target: 10 });
+        expect(views.at(-1)).toEqual({ state: 'syncing', jurisdiction: 'Testnet', through: 3, target: 10, startBlock: 3 });
         // No progress for the shared drain deadline: the stall is shown, the fence stays closed.
         nowMs = 60_000;
         expect(poll()).toBe(false);
-        expect(views.at(-1)).toEqual({ state: 'stalled', jurisdiction: 'Testnet', through: 3, target: 10 });
+        expect(views.at(-1)).toEqual({ state: 'stalled', jurisdiction: 'Testnet', through: 3, target: 10, startBlock: 3 });
         expect(chainSyncText({ state: 'stalled', jurisdiction: 'Testnet', through: 3, target: 10 })).toContain(
           'not progressing',
         );
@@ -193,7 +193,7 @@ test('a stalled chain catch-up is shown and keeps the fence closed until progres
         // Progress resumes: the deadline resets and the view returns to syncing.
         through = 7;
         expect(poll()).toBe(false);
-        expect(views.at(-1)).toEqual({ state: 'syncing', jurisdiction: 'Testnet', through: 7, target: 10 });
+        expect(views.at(-1)).toEqual({ state: 'syncing', jurisdiction: 'Testnet', through: 7, target: 10, startBlock: 3 });
         fenced();
         through = 10;
         expect(poll()).toBe(true);

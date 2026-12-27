@@ -176,17 +176,7 @@ export function Home() {
         <Sheet title="Add money" onClose={() => setAddingMoney(false)}>
           <div className="stack">
             {testMoney && money === null ? <p className="note" role="status">This Jurisdiction names no dollar asset, so it has no test money.</p> : null}
-            {testMoney && money ? <button
-              type="button"
-              className="btn"
-              data-testid="add-money-hub"
-              onClick={() => {
-                setAddingMoney(false);
-                document.querySelector<HTMLElement>('[data-testid=home-faucet]')?.focus();
-              }}
-            >
-              Get test {getTokenMeta(money.tokenId).symbol}
-            </button> : null}
+            {testMoney && money ? <TestMoney wallet={wallet} buttonTestId="add-money-hub" /> : null}
             <button type="button" className="btn" data-testid="add-money-request" onClick={() => navigate('/receive')}>
               Receive a payment
             </button>

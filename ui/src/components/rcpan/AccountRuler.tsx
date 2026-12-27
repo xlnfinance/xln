@@ -8,6 +8,7 @@ import { formatUsdMinor } from '../../runtime/format';
 import { useApp } from '../../runtime/store';
 import { catalogForDepository, getTokenMeta } from '../../runtime/token-meta';
 import type { AccountTokenView, AccountView, WalletView } from '../../runtime/views';
+import { SimulateDispute } from '../value/DisputeSimulation';
 import { creditNotes, ValueKey, ValueLegend, VisualValue } from '../value/VisualValue';
 import { tokenWaits, useAccountWaits, type Wait } from '../value/waits';
 import { DisputeEstimate } from './DisputeEstimate';
@@ -108,6 +109,7 @@ export function AccountRuler({ wallet, account, active, empty, preview, onQuickA
           testId={single && index === 0 ? 'account-ruler' : undefined}
         />
       ))}
+      {!scale ? <SimulateDispute scope={{ wallet, accounts: [account], catalog }} /> : null}
       {empty.length > 0 && (
         <button
           type="button"
@@ -157,7 +159,6 @@ function TokenRow({ wallet, account, token, catalog, policy, preview, onQuickAct
         receive={policy ? 'exact' : 'unknown'}
         open={open}
         onToggle={() => setOpen(!open)}
-        dispute={{ wallet, accounts: [account], tokenId: id, catalog }}
         testId={testId ?? `asset-ruler-${name}`}
       >
         <DisputeEstimate wallet={wallet} account={account} tokens={[token]} weights={[1n]} format={value => (meta.verified ? `${format(value)} ${meta.symbol}` : format(value))} />

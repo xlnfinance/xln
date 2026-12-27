@@ -8,6 +8,7 @@ import { getAdapter, getEmbeddedEnv } from '../../runtime/adapter';
 import { useApp } from '../../runtime/store';
 import { useWallet } from '../../runtime/views';
 import './consensus.css';
+import { JurisdictionSyncBar } from '../JurisdictionSyncBar';
 import { Loading } from '../Loading';
 
 const short = (value: string | null) => (value ? `${value.slice(0, 12)}…${value.slice(-6)}` : '—');
@@ -74,8 +75,19 @@ export function Consensus() {
   if (snapshot.kind === 'unavailable')
     return <p className="muted">This page works only when the wallet runs in this browser.</p>;
   const view = snapshot.view;
+  const syncEnv = getEmbeddedEnv();
+  const jurisdictionName = wallet.jurisdiction || 'Jurisdiction';
+  const jHead = Number(syncEnv?.state.jReplicas.get(jurisdictionName)?.blockNumber ?? view.scannedJHeight ?? view.lastFinalizedJHeight);
   return (
     <section className="consensus-settings" data-testid="settings-consensus-panel" aria-label="Consensus">
+      <JurisdictionSyncBar
+        name={jurisdictionName}
+        through={view.scannedJHeight ?? view.lastFinalizedJHeight}
+        target={Math.max(jHead, view.scannedJHeight ?? view.lastFinalizedJHeight, view.lastFinalizedJHeight)}
+        finalizedRoot={view.lastFinalizedJHeight}
+        state={view.scannedJHeight === null ? 'silent' : (view.scannedJHeight >= jHead ? 'synced' : 'syncing')}
+        testId="consensus-sync-bar"
+      />
       <div className="consensus-summary">
         <article>
           <span>Runtime height</span>

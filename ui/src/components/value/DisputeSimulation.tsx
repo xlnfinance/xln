@@ -11,11 +11,10 @@ import { useOnRuler, useUnitsPerPixel, useWidth } from './ruler';
 import { laneAt, laneOf, piecesOf, STEPS, type Lane } from './simulation';
 import './dispute-simulation.css';
 
-/** Whose signed state the simulation settles. Without `tokenId` it is every token of these Accounts. */
+/** Whose signed state the simulation settles. Always every token of the given Accounts (one simulation per Account). */
 export type DisputeScope = Readonly<{
   wallet: Pick<WalletView, 'entityId' | 'signerId'>;
   accounts: readonly AccountView[];
-  tokenId?: number | undefined;
   /** How many Accounts the wallet has, when a long list is loaded in parts. */
   total?: number | undefined;
   catalog?: readonly TokenCatalogEntry[] | undefined;
@@ -133,14 +132,42 @@ function notesOf(readings: readonly DisputeReading[], unsure: readonly string[])
   ].filter(Boolean);
 }
 
+function formatClauseSummary(
+  clause: DisputeReading['preview']['clauses'][number],
+  catalog: readonly TokenCatalogEntry[],
+): string {
+  const tokenText = (tokenId: number | undefined, raw: bigint | undefined): string => {
+    if (tokenId === undefined || raw === undefined) return '';
+    const meta = getTokenMeta(tokenId, catalog);
+    const abs = raw < 0n ? -raw : raw;
+    const sign = raw < 0n ? '−' : '+';
+    if (meta.verified !== true) return `${sign}${abs} raw`;
+    return `${sign}${formatAmount(abs, meta.decimals, meta.decimals)} ${meta.symbol}`;
+  };
+  if (clause.status === 'applied') {
+    const primary = tokenText(clause.tokenId, clause.deltaApplied);
+    const secondary = tokenText(clause.secondaryTokenId, clause.secondaryDeltaApplied);
+    const effect = [primary, secondary].filter(Boolean).join(' / ');
+    return effect ? `${clause.detail} · ${effect}` : clause.detail;
+  }
+  if (clause.status === 'open') {
+    const potential = tokenText(clause.tokenId, clause.potentialAmount);
+    return potential ? `${clause.detail} · ${potential}` : clause.detail;
+  }
+  return clause.detail;
+}
+
 function Scene({ scope, readings }: { scope: DisputeScope; readings: readonly Reading[] }) {
   const clock = useClock();
+  const [assumeRevealed, setAssumeRevealed] = useState(false);
   const active = useApp(s => s.tokenCatalog);
   const catalog = scope.catalog ?? active;
   const known = readings.flatMap(({ account, reading }) => (reading ? [{ account, reading }] : []));
+  const hasHypotheticalReveals = known.some(({ reading }) => Boolean(reading.previewIfRevealed));
+  const activePreviewOf = (reading: DisputeReading) =>
+    assumeRevealed && reading.previewIfRevealed ? reading.previewIfRevealed : reading.preview;
   const unsure = new Set<string>();
-  const rows = known.flatMap(({ account, reading }) => [...reading.preview.tokens].flatMap(([tokenId, result]): Row[] => {
-    if (scope.tokenId !== undefined && tokenId !== scope.tokenId) return [];
+  const rows = known.flatMap(({ account, reading }) => [...activePreviewOf(reading).tokens].flatMap(([tokenId, result]): Row[] => {
     const lane = laneOf(result, account.isLeft);
     if (lane.mine + lane.theirs + lane.short === 0n) return [];
     if (lane.short > 0n && reading.lockable.has(tokenId)) {
@@ -149,11 +176,28 @@ function Scene({ scope, readings }: { scope: DisputeScope; readings: readonly Re
     }
     return [{ key: `${account.counterpartyId}:${tokenId}`, tokenId, account, lane, weight: usdWeight(tokenId, catalog) }];
   }));
+  const clauseEntries = known.flatMap(({ account, reading }) =>
+    (activePreviewOf(reading).clauses ?? []).map((clause, index) => ({
+      key: `${account.counterpartyId}:${index}`,
+      accountLabel: account.label,
+      clause,
+    })),
+  );
   const notes = notesOf(known.map(({ reading }) => reading), [...unsure]);
   if (known.length === 0) return null;
   const step = Math.ceil(clock.time);
   return (
     <>
+      {hasHypotheticalReveals ? (
+        <label className="check-row ds-toggle" data-testid="dispute-simulation-reveal-toggle">
+          <input
+            type="checkbox"
+            checked={assumeRevealed}
+            onChange={event => setAssumeRevealed(event.target.checked)}
+          />
+          Simulate if open HTLC secrets are revealed before timeout
+        </label>
+      ) : null}
       {rows.length === 0 ? <p>{unsure.size > 0 ? 'No amount can be shown.' : 'Nothing is locked or owed here, so a dispute would move nothing.'}</p> : (
         <>
           <div className="ds-controls">
@@ -169,6 +213,24 @@ function Scene({ scope, readings }: { scope: DisputeScope; readings: readonly Re
           {rows.length > 1 ? <Together rows={rows} time={clock.time} /> : null}
         </>
       )}
+      {clauseEntries.length > 0 ? (
+        <div className="ds-clauses" data-testid="dispute-simulation-clauses">
+          <h4>Clauses in this Account ({clauseEntries.length})</h4>
+          <ul>
+            {clauseEntries.map(({ key, accountLabel, clause }) => (
+              <li key={key} data-status={clause.status}>
+                <span className="ds-clause-badge">
+                  {clause.status === 'applied' ? 'Applied' : clause.status === 'open' ? 'Open' : 'On-chain'}
+                </span>
+                <span>
+                  {scope.accounts.length > 1 ? `${accountLabel} · ` : ''}
+                  {formatClauseSummary(clause, catalog)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
       {notes.map(note => <p key={note}>{note}</p>)}
     </>
   );

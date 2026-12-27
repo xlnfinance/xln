@@ -116,7 +116,13 @@
     "dataDeleted": "データを削除しました。鍵を再入力してバックアップを復元してください。",
     "openEmptyWallet": "空のウォレットを開く",
     "restoreMyFile": "ファイルから復元",
-    "restoreFromTower": "タワーから復元"
+    "restoreFromTower": "タワーから復元",
+    "brainWallet": "Brain Wallet",
+    "mnemonic": "ニーモニック",
+    "brainWalletPro": "頭で記憶でき、紙やディスクに保管する必要がなく、どの端末でも復元できます。",
+    "brainWalletCon": "安全性はパスワードの強度に依存します（最低8文字、弱いフレーズは保護できません）。",
+    "mnemonicPro": "端末上でローカル生成される高い暗号学的エントロピー（128/256ビット）。",
+    "mnemonicCon": "紙のコピーは紛失しやすく、デジタル保管はスクリーンショットやクラウド、マルウェアで漏洩しやすいです。"
   },
   "errors": {
     "connection": "接続に失敗しました",

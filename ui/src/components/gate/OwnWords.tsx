@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { useI18n } from '../../i18n/useI18n';
 import { EntryActions } from './CreateWallet';
 import '../../styles/entry.css';
 
@@ -15,6 +16,7 @@ type Props = {
 
 /** The words of a wallet, pasted or typed. */
 export function OwnWords({ phrase, onPhrase, submit, onSubmit, onGenerate, onBack, children }: Props) {
+  const { t } = useI18n();
   return (
     <form
       className="gate-form entry-form fade-in"
@@ -46,6 +48,10 @@ export function OwnWords({ phrase, onPhrase, submit, onSubmit, onGenerate, onBac
           <button type="button" aria-label="Generate 24 words" onClick={() => onGenerate(24)}>24</button>
         </p>
       )}
+      <ul className="entry-tradeoffs" data-testid="gate-mnemonic-pros-cons">
+        <li className="pro"><span aria-hidden="true">+</span><span>{t('gate.mnemonicPro')}</span></li>
+        <li className="con"><span aria-hidden="true">−</span><span>{t('gate.mnemonicCon')}</span></li>
+      </ul>
       {children}
       <EntryActions label={submit} ready={phrase.trim().split(/\s+/).length >= 12} onBack={onBack} />
     </form>

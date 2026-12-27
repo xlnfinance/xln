@@ -30,7 +30,7 @@ export async function findCopy(source: CopySource): Promise<HeldCopy> {
     const copy = await xln.parseRuntimeRecoveryCandidateFile(seed, await source.file.text(), {
       sourceLabel: source.file.name, crypto: xln,
     });
-    return { state: 'copy', copy };
+    return { state: 'copy', copy, copies: [copy] };
   } catch (cause) {
     const reason = cause instanceof Error ? cause.message : String(cause);
     if (reason.startsWith('RECOVERY_BACKUP_')) throw cause;

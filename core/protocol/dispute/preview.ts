@@ -28,12 +28,26 @@ export type DisputeEvidence = Readonly<{
   startedAtMs: number;
 }>;
 
+export type DisputeClausePreview = Readonly<{
+  kind: 'payment' | 'swap' | 'pull' | 'loan' | 'custom';
+  status: 'applied' | 'open' | 'onchain-only';
+  tokenId?: number | undefined;
+  secondaryTokenId?: number | undefined;
+  deltaApplied?: bigint | undefined;
+  secondaryDeltaApplied?: bigint | undefined;
+  potentialAmount?: bigint | undefined;
+  deadlineMs?: number | undefined;
+  detail: string;
+}>;
+
 export type DisputePreview = Readonly<{
   tokens: ReadonlyMap<number, DisputeTokenFinalization>;
   /** Signed promises that move nothing in this preview, because their condition is not met yet. */
   open: Readonly<{ payments: number; orders: number; pulls: number }>;
   /** Clauses of other contracts, which only the chain can evaluate. */
   custom: number;
+  /** Per-clause breakdown matching the exact evaluation order in ClauseEvaluator.applyBatch. */
+  clauses: readonly DisputeClausePreview[];
 }>;
 
 /** The published evidence that the signed clauses of an Account ask for. */
@@ -62,42 +76,115 @@ export function applyProofClauses(
   batches: readonly RuntimeBatch[],
   fills: Readonly<{ left: readonly SwapFillArg[]; right: readonly SwapFillArg[] }>,
   evidence: Omit<DisputeEvidence, 'reserves'>,
-): { deltas: bigint[]; open: DisputePreview['open'] } {
+  tokenIds: readonly number[] = [],
+): { deltas: bigint[]; open: DisputePreview['open']; clauses: DisputeClausePreview[] } {
   const deltas = [...before];
   const open = { payments: 0, orders: 0, pulls: 0 };
+  const clauses: DisputeClausePreview[] = [];
   const next = { left: 0, right: 0 };
   const move = (index: number, amount: bigint): void => {
     deltas[index] = deltaAt(deltas, index) + amount;
   };
   for (const batch of batches) {
     for (const payment of batch.payments) {
+      const tokenId = tokenIds[payment.deltaIndex];
       const revealed = evidence.revealedAt.get(payment.hash) ?? 0n;
-      if (revealed > 0n && revealed <= BigInt(payment.revealedUntilTimestamp)) move(payment.deltaIndex, payment.amount);
-      else open.payments += 1;
+      const deadlineMs = payment.revealedUntilTimestamp * 1000;
+      const shortHash = `${payment.hash.slice(0, 10)}…`;
+      if (revealed > 0n && revealed <= BigInt(payment.revealedUntilTimestamp)) {
+        move(payment.deltaIndex, payment.amount);
+        clauses.push({
+          kind: 'payment',
+          status: 'applied',
+          tokenId,
+          deltaApplied: payment.amount,
+          deadlineMs,
+          detail: `HTLC ${shortHash} secret revealed`,
+        });
+      } else {
+        open.payments += 1;
+        clauses.push({
+          kind: 'payment',
+          status: 'open',
+          tokenId,
+          potentialAmount: payment.amount,
+          deadlineMs,
+          detail: `HTLC ${shortHash} awaiting secret reveal`,
+        });
+      }
     }
     for (const swap of batch.swaps) {
       const makerIsLeft = (swap.flags & 1) !== 0;
       const taker = makerIsLeft ? 'right' : 'left';
       const fill = fills[taker][next[taker]++];
+      const addTokenId = tokenIds[swap.addDeltaIndex];
+      const subTokenId = tokenIds[swap.subDeltaIndex];
       if (!fill || !fillIsValid(swap, fill)) {
         open.orders += 1;
+        clauses.push({
+          kind: 'swap',
+          status: 'open',
+          tokenId: addTokenId,
+          secondaryTokenId: subTokenId,
+          potentialAmount: swap.addAmount,
+          detail: (swap.flags & 2) !== 0 ? 'Fill-or-kill swap order (unfilled)' : 'Swap order (unfilled)',
+        });
         continue;
       }
-      move(swap.addDeltaIndex, makerIsLeft ? -fill.give : fill.give);
-      move(swap.subDeltaIndex, makerIsLeft ? fill.want : -fill.want);
+      const addDelta = makerIsLeft ? -fill.give : fill.give;
+      const subDelta = makerIsLeft ? fill.want : -fill.want;
+      move(swap.addDeltaIndex, addDelta);
+      move(swap.subDeltaIndex, subDelta);
+      clauses.push({
+        kind: 'swap',
+        status: 'applied',
+        tokenId: addTokenId,
+        secondaryTokenId: subTokenId,
+        deltaApplied: addDelta,
+        secondaryDeltaApplied: subDelta,
+        detail: 'Swap order fill applied',
+      });
     }
     for (const pull of batch.pulls) {
+      const tokenId = tokenIds[pull.deltaIndex];
       const size = pull.amount < 0n ? -pull.amount : pull.amount;
       const applied = (size * BigInt(evidence.ladderFill.get(ladderHashForPull(pull)) ?? 0)) / FILL_DENOMINATOR;
-      if (applied === 0n) open.pulls += 1;
-      else move(pull.deltaIndex, pull.amount < 0n ? -applied : applied);
+      if (applied === 0n) {
+        open.pulls += 1;
+        clauses.push({
+          kind: 'pull',
+          status: 'open',
+          tokenId,
+          potentialAmount: pull.amount,
+          detail: 'Cross-jurisdiction pull (no fill published)',
+        });
+      } else {
+        const pullDelta = pull.amount < 0n ? -applied : applied;
+        move(pull.deltaIndex, pullDelta);
+        clauses.push({
+          kind: 'pull',
+          status: 'applied',
+          tokenId,
+          deltaApplied: pullDelta,
+          detail: 'Cross-jurisdiction pull fill applied',
+        });
+      }
     }
     for (const loan of batch.loans) {
+      const tokenId = tokenIds[loan.deltaIndex];
       const amount = lendingExitAmount(loan, evidence.startedAtMs);
-      move(loan.deltaIndex, loan.creditorIsLeft ? amount : -amount);
+      const loanDelta = loan.creditorIsLeft ? amount : -amount;
+      move(loan.deltaIndex, loanDelta);
+      clauses.push({
+        kind: 'loan',
+        status: 'applied',
+        tokenId,
+        deltaApplied: loanDelta,
+        detail: 'Lending / savings covenant settled at dispute time',
+      });
     }
   }
-  return { deltas, open };
+  return { deltas, open, clauses };
 }
 
 const NOTHING: Reserve = { amount: 0n, debt: 0n };
@@ -105,12 +192,22 @@ const NOTHING: Reserve = { amount: 0n, debt: 0n };
 export function previewDispute(account: ProofAccount, evidence: DisputeEvidence): DisputePreview {
   // The position of a token in the proof is its place in ascending order, as buildCanonicalProofBatches counts it.
   const rows = [...account.state.deltas].sort(([left], [right]) => left - right);
-  const { deltas, open } = applyProofClauses(
+  const tokenIds = rows.map(([tokenId]) => tokenId);
+  const { deltas, open, clauses } = applyProofClauses(
     rows.map(([, { ondelta, offdelta }]) => ondelta + offdelta),
     buildCanonicalProofBatches(account),
     plannedSwapFills(account),
     evidence,
+    tokenIds,
   );
+  const customEntries = [...(account.state.subcontracts?.entries() ?? [])].filter(([, claim]) => !('kind' in claim));
+  for (const [key] of customEntries) {
+    clauses.push({
+      kind: 'custom',
+      status: 'onchain-only',
+      detail: `Custom contract clause (${key.slice(0, 12)}…)`,
+    });
+  }
   return {
     tokens: new Map(rows.map(([tokenId, { collateral, ondelta }], index) => {
       const { left, right } = evidence.reserves.get(tokenId) ?? { left: NOTHING, right: NOTHING };
@@ -121,6 +218,7 @@ export function previewDispute(account: ProofAccount, evidence: DisputeEvidence)
       })];
     })),
     open,
-    custom: [...account.state.subcontracts?.values() ?? []].filter(claim => !('kind' in claim)).length,
+    custom: customEntries.length,
+    clauses,
   };
 }

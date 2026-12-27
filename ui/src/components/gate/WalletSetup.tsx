@@ -32,6 +32,10 @@ type Props = {
   restarted: boolean;
   stack: Stack;
   suggestedCollateral: CollateralChoice;
+  /** Primary Entity ID derived before entering setup. */
+  derivedEntityId?: string | undefined;
+  /** Result of checking watchtowers for existing encrypted backups under this Entity ID. */
+  backupCheckedNote?: string | undefined;
   /** Kept by the caller, so an error or a step back loses nothing. */
   answers: SetupAnswers;
   onAnswer: (patch: Partial<SetupAnswers>) => void;
@@ -82,7 +86,7 @@ const hubRows = (choices: readonly HubChoice[]): Choice<string>[] => choices.map
  * The one step between a new key and an open wallet: name, hubs, protection, backup, rules.
  * Every value is visible and editable here, and nothing is sent before the button.
  */
-export function WalletSetup({ restarted, stack, suggestedCollateral, answers, onAnswer, children, onDone, onBack }: Props) {
+export function WalletSetup({ restarted, stack, suggestedCollateral, derivedEntityId, backupCheckedNote, answers, onAnswer, children, onDone, onBack }: Props) {
   const { t } = useI18n();
   const choices = hubChoices(stack);
   const first = suggestedHub(choices);
@@ -125,6 +129,15 @@ export function WalletSetup({ restarted, stack, suggestedCollateral, answers, on
       }}>
       <header>
         <h1>Set up your wallet</h1>
+        {derivedEntityId ? (
+          <div className="gate-identity-preview" data-testid="setup-entity-id">
+            <span>Derived Entity ID</span>
+            <code className="mono" title={derivedEntityId}>
+              {derivedEntityId.length > 18 ? `${derivedEntityId.slice(0, 10)}…${derivedEntityId.slice(-6)}` : derivedEntityId}
+            </code>
+          </div>
+        ) : null}
+        {backupCheckedNote ? <p className="note" data-testid="setup-backup-checked">{backupCheckedNote}</p> : null}
         {restarted && <p>{testNetwork ? 'The test network was reset' : 'The network has changed'}, so this wallet starts empty. Its keys are the same.</p>}
       </header>
 

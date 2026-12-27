@@ -27,6 +27,14 @@
 .ds-sum > div { display: flex; justify-content: space-between; gap: 16px; }
 .ds-sum dt, .ds .ds-sum p { margin: 0; color: var(--ink-2); }
 .ds .ds-sum dd { margin: 0; color: var(--ink); font-size: 14px; font-weight: 600; }
+.ds-toggle { font-size: 12px; color: var(--ink); }
+.ds-clauses { display: grid; gap: 6px; padding-top: 12px; border-top: 1px solid var(--line); }
+.ds-clauses h4 { margin: 0; font: 600 12px/16px var(--font-ui); color: var(--ink); }
+.ds-clauses ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.ds-clauses li { display: flex; align-items: flex-start; gap: 8px; line-height: 18px; }
+.ds-clause-badge { flex: none; padding: 1px 6px; border-radius: 999px; font-size: 11px; font-weight: 600; background: var(--surface-3); color: var(--ink-2); }
+.ds-clauses li[data-status='applied'] .ds-clause-badge { background: color-mix(in srgb, var(--coll) 18%, transparent); color: var(--coll); }
+.ds-clauses li[data-status='open'] .ds-clause-badge { background: color-mix(in srgb, var(--risk) 18%, transparent); color: var(--risk); }
 
 @media (max-width: 840px) {
   .ds { --ds-row: 44px; }

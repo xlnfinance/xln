@@ -116,7 +116,13 @@
     "dataDeleted": "Datos eliminados. Vuelve a introducir tus claves y restaura tu respaldo.",
     "openEmptyWallet": "Abrir una billetera vacía",
     "restoreMyFile": "Restaurar mi archivo",
-    "restoreFromTower": "Restaurar desde la torre"
+    "restoreFromTower": "Restaurar desde la torre",
+    "brainWallet": "Brain Wallet",
+    "mnemonic": "Mnemónica",
+    "brainWalletPro": "Memorable en la mente: nada que guardar en papel o disco, recuperable en cualquier dispositivo.",
+    "brainWalletCon": "La seguridad depende de la entropía de la contraseña (mínimo 8 caracteres; frases débiles son vulnerables).",
+    "mnemonicPro": "Alta entropía criptográfica (128 o 256 bits) generada localmente en tu dispositivo.",
+    "mnemonicCon": "Es fácil perder el papel o filtrarla digitalmente mediante capturas, nube o malware."
   },
   "errors": {
     "connection": "Conexión fallida",

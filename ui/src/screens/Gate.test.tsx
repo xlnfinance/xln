@@ -26,7 +26,7 @@ const gateAt = async (state: unknown, wallet: string | null = null): Promise<str
 
 test('a person who comes back with a name and a passphrase finds that way under "Restore a wallet"', async () => {
   const [, choice = ''] = (await gateAt({ gate: 'import' })).split('aria-label="What opens your wallet"');
-  expect(choice.slice(0, choice.indexOf('<textarea'))).toMatch(/aria-pressed="false">Passphrase<.*aria-pressed="true">12 \/ 24 words</);
+  expect(choice.slice(0, choice.indexOf('<textarea'))).toMatch(/aria-pressed="false">Brain Wallet<.*aria-pressed="true">Mnemonic</);
 });
 
 test('an old backup says what comes back, and the wallet still opens with its keys', async () => {

@@ -116,7 +116,13 @@
     "dataDeleted": "The data is deleted. Enter your keys again and restore your backup.",
     "openEmptyWallet": "Open an empty wallet",
     "restoreMyFile": "Restore my file",
-    "restoreFromTower": "Restore from the tower"
+    "restoreFromTower": "Restore from the tower",
+    "brainWallet": "Brain Wallet",
+    "mnemonic": "Mnemonic",
+    "brainWalletPro": "Memorize it in your head — nothing to keep on paper or disk, recoverable on any device.",
+    "brainWalletCon": "Security depends on password entropy (minimum 8 characters enforced; weak passphrases cannot be protected).",
+    "mnemonicPro": "High cryptographic entropy (128 or 256 bits) generated locally on your device.",
+    "mnemonicCon": "Easy to lose a paper copy or leak digitally through screenshots, cloud sync, or malware."
   },
   "errors": {
     "connection": "Connection failed",

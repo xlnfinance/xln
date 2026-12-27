@@ -1,4 +1,5 @@
 import { Mnemonic } from 'ethers';
+import { generateLazyEntityId } from '@xln/core/entity/factory';
 import {
   deriveRuntimeSignerAddress,
   deriveRuntimeSignerPrivateKey,
@@ -31,4 +32,9 @@ export function isValidMnemonic(phrase: string): boolean {
 
 export function runtimeIdForSeed(seed: string): string {
   return deriveAddress(seed, 0);
+}
+
+/** Canonical primary Entity ID derived from the wallet's index-0 signer (matches hosted.ts). */
+export function primaryEntityIdForSeed(seed: string): string {
+  return String(generateLazyEntityId([deriveAddress(seed, 0)], 1n)).toLowerCase();
 }

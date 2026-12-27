@@ -1,0 +1,91 @@
+.jsync {
+  display: grid;
+  gap: 6px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.jsync-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--ink);
+}
+
+.jsync-status {
+  color: var(--ink-2);
+  font-weight: 600;
+}
+
+/* Status uses neutral ink weight + words so sync states never collide with money/dispute colors. */
+.jsync[data-state='synced'] .jsync-status {
+  color: var(--ink);
+}
+
+.jsync[data-state='stalled'] .jsync-status,
+.jsync[data-state='silent'] .jsync-status,
+.jsync[data-state='halted'] .jsync-status,
+.jsync[data-state='history-conflict'] .jsync-status {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.jsync-track {
+  position: relative;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+
+.jsync-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--ink);
+  transition: width 180ms ease-out;
+}
+
+.jsync[data-state='stalled'] .jsync-fill,
+.jsync[data-state='silent'] .jsync-fill {
+  background: var(--ink-2);
+}
+
+.jsync[data-state='halted'] .jsync-fill,
+.jsync[data-state='history-conflict'] .jsync-fill {
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--ink) 0 4px,
+    var(--surface-3) 4px 8px
+  );
+}
+
+.jsync-root-mark {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--bg);
+  transform: translateX(-1px);
+  pointer-events: none;
+}
+
+.jsync-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 8px;
+  color: var(--ink-2);
+  font-size: 11px;
+}
+
+.jsync-detail {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 11px;
+}

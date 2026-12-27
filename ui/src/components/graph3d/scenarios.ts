@@ -24,6 +24,25 @@ export type GraphEntity = Readonly<{
 
 export type GraphEntitySeed = Omit<GraphEntity, 'debtUsd'> & { debtUsd?: number };
 
+export type GraphAccountTokenRow = Readonly<{
+	symbol: string;
+	leftCreditUnusedUsd: number;
+	leftCollateralUsd: number;
+	rightOwesLeftUsd: number;
+	leftOwesRightUsd: number;
+	rightCollateralUsd: number;
+	rightCreditUnusedUsd: number;
+	leftHoldUsd: number;
+	rightHoldUsd: number;
+}>;
+
+export type GraphAccountBarPart = Readonly<{
+	kind: 'credit' | 'collateral' | 'owed' | 'debt';
+	side: 'left' | 'right';
+	held: boolean;
+	amountUsd: number;
+}>;
+
 export type GraphAccount = Readonly<{
 	id: string;
 	leftId: string;
@@ -34,7 +53,95 @@ export type GraphAccount = Readonly<{
 	deltaUsd: number; // positive favors rightId, negative favors leftId
 	status: AccountStatus;
 	htlcUsd?: number;
+	tokens?: readonly GraphAccountTokenRow[] | undefined;
 }>;
+
+/**
+ * Derive ordered left-to-right RCPAN segments for one Account row:
+ *   unused credit · left collateral · right owes left  |Δ|  left owes right · right collateral · unused credit
+ * Matches frontend/src/lib/network3d/model/accountParts.ts so payments slide Δ instead of flying sticks.
+ */
+export function accountBarRowsUsd(account: GraphAccount): Array<{
+	symbol: string;
+	left: GraphAccountBarPart[];
+	right: GraphAccountBarPart[];
+	totalUsd: number;
+}> {
+	const splitHold = (
+		side: 'left' | 'right',
+		entries: Array<[GraphAccountBarPart['kind'], number]>,
+		hold: number,
+	): GraphAccountBarPart[] => {
+		let rem = Math.max(0, hold);
+		const out: GraphAccountBarPart[] = [];
+		for (const [kind, amount] of entries) {
+			if (amount <= 0) continue;
+			const heldAmt = Math.min(amount, rem);
+			rem -= heldAmt;
+			if (heldAmt > 0) out.push({ kind, side, held: true, amountUsd: heldAmt });
+			const freeAmt = amount - heldAmt;
+			if (freeAmt > 0) out.push({ kind, side, held: false, amountUsd: freeAmt });
+		}
+		return out;
+	};
+
+	if (account.tokens && account.tokens.length > 0) {
+		return account.tokens.map(row => {
+			const left = splitHold('left', [
+				['owed', row.rightOwesLeftUsd],
+				['collateral', row.leftCollateralUsd],
+				['credit', row.leftCreditUnusedUsd],
+			], row.leftHoldUsd).reverse();
+			const right = splitHold('right', [
+				['owed', row.leftOwesRightUsd],
+				['collateral', row.rightCollateralUsd],
+				['credit', row.rightCreditUnusedUsd],
+			], row.rightHoldUsd);
+			const totalUsd = [...left, ...right].reduce((sum, p) => sum + p.amountUsd, 0);
+			return { symbol: row.symbol, left, right, totalUsd };
+		}).filter(row => row.totalUsd > 0);
+	}
+
+	const collateral = Math.max(0, account.collateralUsd);
+	const credit = Math.max(0, account.creditLimitUsd);
+	const hold = Math.max(0, account.htlcUsd ?? 0);
+	const delta = account.deltaUsd;
+	const owedKind: GraphAccountBarPart['kind'] = account.status === 'debt' ? 'debt' : 'owed';
+
+	// Positive delta favors rightId; negative delta favors leftId.
+	let leftCollateral = 0;
+	let rightCollateral = 0;
+	let rightOwesLeft = 0;
+	let leftOwesRight = 0;
+
+	if (delta <= 0) {
+		const leftClaim = -delta;
+		leftCollateral = Math.min(collateral, leftClaim);
+		rightCollateral = Math.max(0, collateral - leftCollateral);
+		rightOwesLeft = Math.max(0, leftClaim - collateral);
+	} else {
+		rightCollateral = Math.min(collateral, delta);
+		leftCollateral = Math.max(0, collateral - rightCollateral);
+		leftOwesRight = Math.max(0, delta - collateral);
+	}
+	const leftCreditUnused = Math.max(0, credit - leftOwesRight);
+	const rightCreditUnused = Math.max(0, credit - rightOwesLeft);
+	const leftHold = delta <= 0 ? hold : 0;
+	const rightHold = delta > 0 ? hold : 0;
+
+	const left = splitHold('left', [
+		[owedKind, rightOwesLeft],
+		['collateral', leftCollateral],
+		['credit', leftCreditUnused],
+	], leftHold).reverse();
+	const right = splitHold('right', [
+		[owedKind, leftOwesRight],
+		['collateral', rightCollateral],
+		['credit', rightCreditUnused],
+	], rightHold);
+	const totalUsd = [...left, ...right].reduce((sum, p) => sum + p.amountUsd, 0);
+	return totalUsd > 0 ? [{ symbol: 'USD', left, right, totalUsd }] : [];
+}
 
 export type GraphFlow = Readonly<{
 	id: string;
@@ -527,6 +634,8 @@ export function evaluateScenario(scenario: GraphScenario, progress: number): Eva
 		};
 	});
 
+	// Give every bar in the bank-run scenario live debt magnitude during debt status
+	// so FIFO Debt bars scale viscerally next to Reserves and collateral.
 	const accounts: GraphAccount[] = scenario.accounts.map(base => {
 		const a = prev.accounts[base.id];
 		const b = next.accounts[base.id];

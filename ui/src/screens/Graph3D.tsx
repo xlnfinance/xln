@@ -8,9 +8,11 @@ import {
 	type Camera3D,
 	type EvaluatedGraphState,
 	type GraphAccount,
+	type GraphAccountTokenRow,
 	type GraphEntity,
 	type GraphScenarioId,
 } from '../components/graph3d/scenarios';
+import { getTokenMeta } from '../runtime/token-meta';
 import { MonochromeGraph3D, type Graph3DPolarity } from '../components/graph3d/MonochromeGraph3D';
 import { usdOf } from '../runtime/financial/prices';
 import { useApp } from '../runtime/store';
@@ -60,12 +62,34 @@ export function Graph3D() {
 			let collateralUsd = 0;
 			let creditLimitUsd = 0;
 			let deltaUsd = 0;
+			const tokenRows: GraphAccountTokenRow[] = [];
 			for (const token of acc.tokens) {
-				collateralUsd += usdOf(token.tokenId, token.derived.outCollateral) ?? 0;
-				creditLimitUsd += usdOf(token.tokenId, token.derived.outPeerCredit) ?? 0;
+				const d = token.derived;
+				const left = acc.isLeft;
+				const leftCol = usdOf(token.tokenId, left ? d.outCollateral : d.inCollateral) ?? 0;
+				const rightCol = usdOf(token.tokenId, left ? d.inCollateral : d.outCollateral) ?? 0;
+				const rightOwesLeft = usdOf(token.tokenId, left ? d.outPeerCredit : d.inOwnCredit) ?? 0;
+				const leftOwesRight = usdOf(token.tokenId, left ? d.inOwnCredit : d.outPeerCredit) ?? 0;
+				const leftCredit = usdOf(token.tokenId, left ? d.outOwnCredit : d.inPeerCredit) ?? 0;
+				const rightCredit = usdOf(token.tokenId, left ? d.inPeerCredit : d.outOwnCredit) ?? 0;
+				const leftHold = usdOf(token.tokenId, token.delta.leftHold) ?? 0;
+				const rightHold = usdOf(token.tokenId, token.delta.rightHold) ?? 0;
+				collateralUsd += leftCol + rightCol;
+				creditLimitUsd += leftCredit + rightCredit;
 				deltaUsd += usdOf(token.tokenId, token.signed) ?? 0;
+				tokenRows.push({
+					symbol: getTokenMeta(token.tokenId).symbol,
+					leftCreditUnusedUsd: leftCredit,
+					leftCollateralUsd: leftCol,
+					rightOwesLeftUsd: rightOwesLeft,
+					leftOwesRightUsd: leftOwesRight,
+					rightCollateralUsd: rightCol,
+					rightCreditUnusedUsd: rightCredit,
+					leftHoldUsd: leftHold,
+					rightHoldUsd: rightHold,
+				});
 			}
-			return { acc, collateralUsd, creditLimitUsd, deltaUsd };
+			return { acc, collateralUsd, creditLimitUsd, deltaUsd, tokenRows };
 		});
 		const entities: GraphEntity[] = [
 			{
@@ -94,7 +118,7 @@ export function Graph3D() {
 				};
 			}),
 		];
-		const accounts: GraphAccount[] = accountUsd.map(({ acc, collateralUsd, creditLimitUsd, deltaUsd }) => ({
+		const accounts: GraphAccount[] = accountUsd.map(({ acc, collateralUsd, creditLimitUsd, deltaUsd, tokenRows }) => ({
 			id: `SELF-${acc.counterpartyId}`,
 			leftId: 'SELF',
 			rightId: acc.counterpartyId,
@@ -103,6 +127,7 @@ export function Graph3D() {
 			creditLimitUsd: Math.round(creditLimitUsd),
 			deltaUsd: Math.round(deltaUsd),
 			status: acc.disputed ? 'dispute' : 'open',
+			tokens: tokenRows,
 		}));
 		return {
 			entities,
@@ -192,7 +217,14 @@ export function Graph3D() {
 		<div className={`g3d-shell g3d-${polarity}`} data-testid="graph3d-screen">
 			<header className="g3d-topbar">
 				<div className="g3d-brand">
-					<button type="button" className="g3d-btn" onClick={() => navigate(-1)} aria-label="Back">←</button>
+					<button
+						type="button"
+						className="g3d-btn g3d-back"
+						data-testid="graph3d-back"
+						onClick={() => (window.history.length > 1 ? navigate(-1) : navigate('/'))}
+					>
+						← Back to Wallet
+					</button>
 					<div>
 						<span className="g3d-kicker">XLN · J/E/A GRAPH 3D</span>
 						<h1>{liveMode ? state.title : scenario.title}</h1>
@@ -277,6 +309,14 @@ export function Graph3D() {
 					<div><span>DISPUTES</span><b>{state.disputeCount}</b></div>
 				</aside>
 
+				<aside className="g3d-legend" aria-label="Bar legend" data-testid="graph3d-legend">
+					<span><i className="sw-secured" />Collateral / Reserve</span>
+					<span><i className="sw-owed" />Credit used</span>
+					<span><i className="sw-room" />Unused credit</span>
+					<span><i className="sw-strap" />Δ net position</span>
+					<span><i className="sw-debt" />Dispute / FIFO Debt</span>
+				</aside>
+
 				{drawerOpen && (
 					<aside className="g3d-drawer" data-testid="graph3d-inspector">
 						{selectedEntity ? (
@@ -298,7 +338,7 @@ export function Graph3D() {
 										<dd>{selectedEntity.halted ? 'FROZEN' : selectedEntity.disputing ? 'DISPUTE' : 'NOMINAL'}</dd>
 									</div>
 								</dl>
-								<div className="g3d-drawer-head" style={{ marginTop: 14 }}>
+								<div className="g3d-drawer-head" style={{ marginTop: 16 }}>
 									<span>ACCOUNTS</span>
 									<b>{state.accounts.filter(a => a.leftId === selectedEntity.id || a.rightId === selectedEntity.id).length}</b>
 								</div>

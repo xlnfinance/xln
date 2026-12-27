@@ -298,7 +298,7 @@ test('Merkle explorer walks root -> entities -> entity -> field/tree -> book/sid
   expect(rootNode.height).toBe(2);
   expect(rootNode.liveHeight).toBe(2);
   expect(rootNode.availableSnapshots).toContain(1);
-  expect(rootNode.children.map(c => c.nodeId)).toEqual(['machine', 'entities', 'wal:frame', 'replica-meta']);
+  expect(rootNode.children.map(c => c.nodeId)).toEqual(['machine', 'entities', 'replica-meta']);
 
   // Invalid unmaterialized height, malformed board path, empty book side, and trailing segments fail with E_BAD_QUERY.
   await expect(readMerkleExplorerNode(db, { atHeight: 999 })).rejects.toThrow(MerkleExplorerError);

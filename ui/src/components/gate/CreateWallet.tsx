@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { validateInputs } from '../../../../brainvault/src/core/index';
+import { useI18n } from '../../i18n/useI18n';
 import { customWork, type BrainvaultWork } from '../../runtime/brainvault';
 import { WorkLevels, useRoundTime } from './WorkLevels';
 import '../../styles/entry.css';
@@ -30,6 +31,7 @@ type Props = {
 };
 
 export function CreateWallet({ draft, onDraft, defaultShards, restoring, onNode, onSubmit, onBack, children }: Props) {
+  const { t } = useI18n();
   const [started, setStarted] = useState(false);
   const work = draftWork(draft, defaultShards);
   // Skip background Argon2id round measurement on default 1 shard × 1× memory so typing never spawns heavy workers before submit.
@@ -71,6 +73,10 @@ export function CreateWallet({ draft, onDraft, defaultShards, restoring, onNode,
         />
       </div>
       <WorkLevels work={work} draft={draft} onDraft={onDraft} roundMs={roundMs} onNode={onNode} />
+      <ul className="entry-tradeoffs" data-testid="gate-brainwallet-pros-cons">
+        <li className="pro"><span aria-hidden="true">+</span><span>{t('gate.brainWalletPro')}</span></li>
+        <li className="con"><span aria-hidden="true">−</span><span>{t('gate.brainWalletCon')}</span></li>
+      </ul>
       {!restoring && draft.passphrase.length > 0 && draft.passphrase.length < 16 && (
         <p className="note issue" data-testid="gate-weak-passphrase">
           Short passphrases can be guessed offline. Prefer 6–8 random words for real funds.

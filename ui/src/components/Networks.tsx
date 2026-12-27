@@ -7,6 +7,7 @@ import { useApp } from '../runtime/store';
 import { NetworkRpcControls } from './NetworkRpcControls';
 import { CopyId } from './CopyId';
 import { ErrorText } from './ErrorText';
+import { JurisdictionSyncBar, resolveJurisdictionSync } from './JurisdictionSyncBar';
 
 const INITIAL: NetworkDraft = {
   name: '',
@@ -69,6 +70,7 @@ export function Networks() {
     panel.current.scrollIntoView({ block: 'start' });
   }, [reviewRpcs, location.key]);
   useApp(state => state.height);
+  const syncViews = useApp(state => state.chainSync);
   const [draft, setDraft] = useState(INITIAL);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ error: boolean; text: string } | null>(null);
@@ -96,7 +98,14 @@ export function Networks() {
         <p className="note">You change networks on the machine where this wallet runs.</p>
       ) : (
         <>
-          {[...env.state.jReplicas.entries()].map(([name, network]) => (
+          {[...env.state.jReplicas.entries()].map(([name, network]) => {
+            const head = Number(network.blockNumber ?? 0n);
+            const replicaRoots = [...env.state.eReplicas.values()]
+              .filter(r => r.state.config.jurisdiction?.name === name)
+              .map(r => Number(r.state.lastFinalizedJHeight ?? 0));
+            const finalizedRoot = replicaRoots.length > 0 ? Math.min(...replicaRoots) : undefined;
+            const resolved = resolveJurisdictionSync(name, head, finalizedRoot, syncViews);
+            return (
             <details
               key={name}
               data-chain-id={network.chainId}
@@ -106,6 +115,11 @@ export function Networks() {
               <summary>
                 {name} · chain {network.chainId}
               </summary>
+              <JurisdictionSyncBar
+                name={name}
+                {...resolved}
+                testId={`network-sync-${name}`}
+              />
               <p className="note">
                 Depository{' '}
                 {network.contracts?.depository ? (
@@ -124,7 +138,8 @@ export function Networks() {
               </p>
               {network.rpcs?.[0] ? <NetworkRpc name={name} published={network.rpcs[0]} /> : null}
             </details>
-          ))}
+            );
+          })}
           <details>
             <summary>Add a network</summary>
             <p className="note">

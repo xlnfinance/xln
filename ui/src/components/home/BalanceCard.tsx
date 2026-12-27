@@ -134,7 +134,7 @@ export function BalanceCard({ wallet, token, totals, lending }: {
               <p className="note">Unused credit lets you borrow. Incoming payments share one credit limit per Account.</p>
             </>
           ) : null}
-          {places.accounts ? <SimulateDispute scope={{ wallet, accounts: wallet.accounts, total: wallet.accountsPage?.totalItems, tokenId: token?.tokenId }} /> : null}
+          {places.accounts ? <SimulateDispute scope={{ wallet, accounts: wallet.accounts, total: wallet.accountsPage?.totalItems }} /> : null}
           <h3>All places together</h3>
           <dl className="balance-list token-totals">
             {totals.map(total => {

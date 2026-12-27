@@ -13,6 +13,7 @@ import { openNetwork } from '../runtime/hosted';
 import { networkChoices, type NetworkChoice } from '../runtime/network-choice';
 import { useSwitchEntity } from '../runtime/open-forms';
 import { Loading } from './Loading';
+import { JurisdictionSyncBar, resolveJurisdictionSync } from './JurisdictionSyncBar';
 import { NetworkMark } from './Marks';
 import { Picker } from './Picker';
 
@@ -48,6 +49,7 @@ export function NetworkMenu({ wallet }: { wallet: WalletView }) {
   const [opening, setOpening] = useState('');
   const entities = useServedEntities(open);
   const troubled = useApp(s => s.chainSync).length > 0;
+  const syncViews = useApp(s => s.chainSync);
   const network = wallet.frame?.activeEntity?.core?.config.jurisdiction;
   const current = network?.name ?? wallet.jurisdiction;
   const networks = useApp(s => s.networks);
@@ -107,6 +109,25 @@ export function NetworkMenu({ wallet }: { wallet: WalletView }) {
         foot={() => (
           <>
             <BrowserSafety demo={isDemoNetwork([network?.chainId])} />
+            {env && env.state.jReplicas.size > 0 ? (
+              <div className="stack" style={{ gap: 6, marginTop: 8, marginBottom: 8 }} data-testid="jurisdiction-sync-list">
+                {[...env.state.jReplicas.entries()].map(([jName, jRep]) => {
+                  const head = Number(jRep.blockNumber ?? 0n);
+                  const replicaRoot = [...env.state.eReplicas.values()]
+                    .filter(r => r.state.config.jurisdiction?.name === jName)
+                    .map(r => Number(r.state.lastFinalizedJHeight ?? 0));
+                  const finalizedRoot = replicaRoot.length > 0 ? Math.min(...replicaRoot) : undefined;
+                  const resolved = resolveJurisdictionSync(jName, head, finalizedRoot, syncViews);
+                  return (
+                    <JurisdictionSyncBar
+                      key={jName}
+                      name={jName}
+                      {...resolved}
+                    />
+                  );
+                })}
+              </div>
+            ) : null}
             <details data-testid="jurisdiction-stack">
               <summary>Jurisdiction details</summary>
               <p className="note">This Jurisdiction enforces the rules. Every Jurisdiction has its own xln contracts and its own people in charge of them.</p>
@@ -126,6 +147,20 @@ export function NetworkMenu({ wallet }: { wallet: WalletView }) {
 /** A network that is late or silent makes balances old, so this stands on the page itself and not in the menu. */
 export function ChainSyncNotices() {
   return useApp(s => s.chainSync).map((view, index) => (
-    <p key={index} className="notice" role="status" data-testid="chain-sync" data-state={view.state}>{chainSyncText(view)}</p>
+    view.state === 'syncing' || view.state === 'stalled' ? (
+      <div key={index} className="notice" role="status" data-testid="chain-sync" data-state={view.state}>
+        <JurisdictionSyncBar
+          name={view.jurisdiction}
+          through={view.through}
+          target={view.target}
+          startBlock={view.startBlock}
+          finalizedRoot={view.finalizedRoot}
+          state={view.state}
+          detail={chainSyncText(view)}
+        />
+      </div>
+    ) : (
+      <p key={index} className="notice" role="status" data-testid="chain-sync" data-state={view.state}>{chainSyncText(view)}</p>
+    )
   ));
 }

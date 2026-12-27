@@ -14,6 +14,10 @@ export type ChainSyncView = {
   jurisdiction: string;
   through: number;
   target: number;
+  /** First observed block in this catch-up window so progress bars measure real remaining work. */
+  startBlock?: number | undefined;
+  /** Lowest committed J-root height across local replicas on this Jurisdiction. */
+  finalizedRoot?: number | undefined;
 } | {
   state: 'history-conflict';
   conflicts: { jurisdiction: string; block: number }[];
@@ -94,6 +98,7 @@ export const createChainCatchupProbe = (
 ): (() => boolean) => {
   let progress: ReturnType<CatchupApi['observeJWatcherDrainProgress']> | null = null;
   let shown = '';
+  const startBlocks = new Map<number, number>();
   const show = (view: ChainSyncView | null): void => {
     const key = JSON.stringify(view);
     if (key === shown) return;
@@ -131,11 +136,23 @@ export const createChainCatchupProbe = (
       if (!(error instanceof Error) || !error.message.startsWith(STALLED)) throw error;
       stalled = true;
     }
+    const through = authenticatedThrough(lagging);
+    let startBlock = startBlocks.get(lagging.chainId);
+    if (startBlock === undefined) {
+      startBlock = Math.max(0, Math.min(through, lagging.targetBlock));
+      startBlocks.set(lagging.chainId, startBlock);
+    }
+    const replicaRoots = lagging.replicas
+      .map(replica => replica.authenticatedThrough)
+      .filter((height): height is number => Number.isFinite(height) && height >= 0);
+    const finalizedRoot = replicaRoots.length > 0 ? Math.min(...replicaRoots) : undefined;
     show({
       state: stalled ? 'stalled' : 'syncing',
       jurisdiction: nameOf(lagging.chainId),
-      through: authenticatedThrough(lagging),
+      through,
       target: lagging.targetBlock,
+      startBlock,
+      ...(finalizedRoot !== undefined ? { finalizedRoot } : {}),
     });
     return false;
   };

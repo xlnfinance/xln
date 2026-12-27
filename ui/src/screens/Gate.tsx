@@ -55,11 +55,11 @@ import {
   type BrainvaultWork,
 } from '../runtime/brainvault';
 import { walletErrorParts } from '@xln/frontend/lib/utils/ui/walletError';
-import { isValidMnemonic, runtimeIdForSeed } from '../runtime/keys';
+import { isValidMnemonic, primaryEntityIdForSeed, runtimeIdForSeed } from '../runtime/keys';
+import { useI18n } from '../i18n/useI18n';
 import { connectRemote, disconnectAdapter, getAdapter, requireAdapter } from '../runtime/adapter';
 import { OPEN_AGAIN, consumeLocalPairingLink, hasLocalPairingDaemon, hasLocalPairingLink, isLocalWalletOrigin, readLaunchStage, stripLocalPairingLink } from '../runtime/local-pairing';
 import type { RuntimeAdapterEntitySummary } from '@xln/core/node/api/public/runtime-module';
-import { Loading } from '../components/Loading';
 import { OpenInExtension } from '../components/OpenInExtension';
 import { BrowserSafety } from '../components/NetworkMenu';
 import { applyNodeSetup, deriveNodeOwner, onNodeNetwork, readNodeOwner } from '../runtime/node-owner';
@@ -82,7 +82,18 @@ const startMode = (state: unknown): GateMode => {
 type EmptyWallet =
   | { kind: 'test' }
   | { kind: 'create'; work: BrainvaultWork }
-  | { kind: 'import'; seed: string }
+  | {
+      kind: 'derived-brainvault';
+      seed: string;
+      vaultId: string;
+      entityId: string;
+      vaultName: string;
+      passphrase: string;
+      brainvault: { shardCount: number; multiplier: number };
+      pqRoot: Uint8Array | null;
+      backupCheckedNote?: string | undefined;
+    }
+  | { kind: 'import'; seed: string; entityId?: string | undefined; backupCheckedNote?: string | undefined }
   | { kind: 'saved'; vault: VaultMeta }
   /** On an own node, which makes and keeps the keys. No work: they were made in the console already. */
   | { kind: 'node'; wsUrl: string; work: BrainvaultWork | null };
@@ -104,6 +115,7 @@ function openRemoteEntity(endpoint: string, entity: RuntimeAdapterEntitySummary)
 }
 
 export function Gate() {
+  const { t } = useI18n();
   const navigate = useNavigate();
   const location = useLocation();
   const navigationType = useNavigationType();
@@ -352,7 +364,13 @@ export function Gate() {
   };
 
   /** Going back is an answer too: it ends the whole action. */
-  const askAboutCopies = (copies: RuntimeRecoveryCandidate[], doubt: string | null, signal: AbortSignal, beforeReset = false): Promise<CopyAnswer> =>
+  const askAboutCopies = (
+    copies: RuntimeRecoveryCandidate[],
+    doubt: string | null,
+    signal: AbortSignal,
+    beforeReset = false,
+    identity?: { entityId?: string; signerId?: string },
+  ): Promise<CopyAnswer> =>
     new Promise((resolve, reject) => {
       if (signal.aborted) return reject(signal.reason);
       signal.addEventListener('abort', () => {
@@ -362,6 +380,8 @@ export function Gate() {
       setBusyStep(null);
       setQuestion({
         copies,
+        ...(identity?.entityId ? { entityId: identity.entityId } : {}),
+        ...(identity?.signerId ? { signerId: identity.signerId } : {}),
         doubt,
         beforeReset,
         answer: choice => {
@@ -375,7 +395,11 @@ export function Gate() {
    * The copy that this wallet opens from; none for its own data here and for an empty start. The same keys may
    * already have a wallet with money, so the tower is asked before anything empty is created or an old file is taken.
    */
-  const recoveryFor = async (seed: string, signal: AbortSignal): Promise<RuntimeRecoveryCandidate | undefined> => {
+  const recoveryFor = async (
+    seed: string,
+    signal: AbortSignal,
+    options?: { allowExistingLocal?: boolean; onNote?: (note: string) => void },
+  ): Promise<RuntimeRecoveryCandidate | undefined> => {
     if (restoring) show('Finding and verifying your encrypted backup', signal);
     let beforeReset = false;
     /** The copy that the person named. One from before the reset opens nothing, but their keys still do. */
@@ -384,28 +408,44 @@ export function Gate() {
       beforeReset = true;
       return undefined;
     });
+    const vaultId = runtimeIdForSeed(seed).toLowerCase();
+    const entityId = primaryEntityIdForSeed(seed);
     /** Said before the wallet opens without the balance that its owner expects. */
     const openKeysOnly = async (): Promise<undefined> => {
-      if (beforeReset) await askAboutCopies([], null, signal, true);
+      if (beforeReset) await askAboutCopies([], null, signal, true, { entityId, signerId: vaultId });
     };
     if (restoresFromTower) return (await named(discoverTowerRestore(seed, towerUrl, signal))) ?? openKeysOnly();
-    const vaultId = runtimeIdForSeed(seed).toLowerCase();
     // New words have no backup yet, and data on this device is the wallet itself.
-    if (!restoring && (seed === newWords || (await hasLocalWalletData(vaultId)))) return undefined;
+    if (!restoring && !options?.allowExistingLocal && (seed === newWords || (await hasLocalWalletData(vaultId)))) return undefined;
     if (restoring && !restoreFile) throw new Error('Choose your encrypted backup file.');
     const file = restoring && restoreFile ? await named(discoverFileRestore(seed, restoreFile)) : undefined;
     const address = usesTower ? towerUrl : (activeTowers(vaultId)[0] ?? defaultTowerUrl());
     const { stack: current } = await resolveCurrentStack(signal);
+    if (!address) {
+      options?.onNote?.('No backup tower configured yet; ready to create a fresh Runtime.');
+    }
     while (address) {
-      show('Asking the tower for earlier backups', signal);
+      show('Checking backup tower for existing archives', signal);
       const held = await askTower(seed, address, signal);
-      const copy = held.state === 'copy' ? held.copy : undefined;
-      // Nobody can go on from the copy of an ended test network, and a file that is as new or newer needs no other copy.
-      const useless = copy && ((current && fromEndedTestnet(copy, current.jurisdictions))
-        || (file && compareWithCopy(copy.tipBundle, file.tipBundle) === 'covered'));
-      if (held.state === 'before-reset') beforeReset = true;
-      if (held.state === 'before-reset' || held.state === 'none' || useless) break;
-      const choice = await askAboutCopies([copy, file].flatMap(found => found ?? []), 'reason' in held ? held.reason : null, signal);
+      const found = held.state === 'copy'
+        ? held.copies.filter(copy => !(current && fromEndedTestnet(copy, current.jurisdictions))
+            && !(file && compareWithCopy(copy.tipBundle, file.tipBundle) === 'covered'))
+        : [];
+      if (held.state === 'before-reset') {
+        beforeReset = true;
+        options?.onNote?.('Only a backup from before the reset exists on the tower; ready to start fresh.');
+        break;
+      }
+      if (held.state === 'none') {
+        options?.onNote?.('No existing backup found on the tower for this Entity ID.');
+        break;
+      }
+      if (held.state === 'copy' && found.length === 0) {
+        options?.onNote?.('Only an ended testnet backup was found; ready to start fresh.');
+        break;
+      }
+      const listed = [...found, ...(file ? [file] : [])];
+      const choice = await askAboutCopies(listed, 'reason' in held ? held.reason : null, signal, false, { entityId, signerId: vaultId });
       if (choice !== 'again') return choice === 'empty' ? undefined : choice;
     }
     return file ?? openKeysOnly();
@@ -469,13 +509,17 @@ export function Gate() {
   /** The person has answered. Whatever fails from here on brings them back to their own answers. */
   const openEmptyWallet = (wallet: EmptyWallet, choice: Setup): void => {
     if (wallet.kind === 'create') return deriveVault(wallet.work, choice);
+    if (wallet.kind === 'derived-brainvault') return bootDerivedBrainvault(wallet, choice);
     if (wallet.kind === 'node') return openOnNode(wallet, choice);
     void run(async signal => {
       // Fresh test wallets should not wait on a backup-tower health probe before
       // entering Home; real create/import/restore flows still verify it upfront.
       if (wallet.kind !== 'test' && !(await towerAnswers(signal))) return;
       signal.throwIfAborted();
-      if (wallet.kind === 'import') return choosePassword(wallet.seed, choice, await recoveryFor(wallet.seed, signal));
+      if (wallet.kind === 'import') {
+        const recovery = wallet.backupCheckedNote !== undefined ? undefined : await recoveryFor(wallet.seed, signal);
+        return choosePassword(wallet.seed, choice, recovery);
+      }
       if (wallet.kind === 'saved') return openSaved(wallet.vault, choice);
       const { stack: activeStack } = await resolveCurrentStack(signal);
       if (!activeStack) throw new Error(NO_STACK);
@@ -504,15 +548,67 @@ export function Gate() {
     });
   };
 
+  const bootDerivedBrainvault = (
+    derived: Extract<EmptyWallet, { kind: 'derived-brainvault' }>,
+    choice?: Setup,
+    preselectedRecovery?: RuntimeRecoveryCandidate,
+  ): void => {
+    void run(async signal => {
+      const { vaultId, vaultName, seed, passphrase, brainvault } = derived;
+      const encryptedVaultPromise = encryptPasswordVault(vaultId, seed, passphrase);
+      encryptedVaultPromise.catch(() => undefined);
+      const existingDevice = useApp.getState().vaults.find(vault => vault.id === vaultId)?.deviceProtection;
+      const createdDevicePromise = existingDevice
+        ? null
+        : protectVaultSecrets(vaultId, { seed }, null);
+      createdDevicePromise?.catch(() => undefined);
+      let createdDevice: Awaited<ReturnType<typeof protectVaultSecrets>> | undefined;
+      let bootCommitted = false;
+      try {
+        const network = await networkFor(vaultId, signal);
+        signal.throwIfAborted();
+        if (createdDevicePromise) createdDevice = await createdDevicePromise;
+        await bootHostedVault(seed, {
+          vaultId,
+          vaultName,
+          kind: 'brainvault',
+          brainvault,
+          selfLabel: choice?.name ?? vaultName,
+          ...(choice ? { setup: choice } : {}),
+          ...(createdDevice ? { deviceProtection: createdDevice } : {}),
+          ...network,
+          ...(preselectedRecovery ? { recovery: preselectedRecovery } : {}),
+          signal,
+          onStep: (step: string) => setBusyStep(step),
+          afterOpen: async isSessionOwned => {
+            const encrypted = await encryptedVaultPromise;
+            commitEncryptedPasswordVault(vaultId, encrypted, isSessionOwned);
+          },
+        });
+        bootCommitted = true;
+        if (isPersistedUiLocked(vaultId)) useApp.getState().setUiLocked(false);
+      } finally {
+        if (!bootCommitted && createdDevicePromise) {
+          const keyToClean = createdDevice ?? (await createdDevicePromise.catch(() => undefined));
+          if (keyToClean) await deleteVaultDeviceKey(vaultId, keyToClean).catch(() => undefined);
+        }
+      }
+      if (derived.pqRoot) {
+        useApp.getState().setSessionPqRoot(vaultId, derived.pqRoot);
+        derived.pqRoot.fill(0);
+      }
+      rememberTower(vaultId);
+      if (preselectedRecovery) toast('Verified backup restored.');
+      setBusyStep(null);
+    });
+  };
+
   const savedAs = (name: string): VaultMeta | undefined => vaults.find(vault => vault.kind === 'brainvault' && vault.name === name);
   const createVault = (work: BrainvaultWork): void => {
     if (emptyNode) return void run(signal => askSetup({ kind: 'node', wsUrl: emptyNode, work }, draft.name.slice(0, 32), signal));
-    if (restoring) return deriveVault(work);
-    const saved = savedAs(draft.name);
-    void run(async signal => {
-      if (saved && !(await wasReset(saved, signal))) return deriveVault(work);
-      return askSetup({ kind: 'create', work }, draft.name.slice(0, 32), signal, Boolean(saved));
-    });
+    // Owner ruling (2026-12-28): ALWAYS derive keys FIRST, show Entity ID preview,
+    // check Watchtower archives and highlight newest before asking to configure a new Runtime.
+    return deriveVault(work);
   };
 
   const deriveVault = (work: BrainvaultWork, choice?: Setup): void => {
@@ -593,10 +689,59 @@ export function Gate() {
       }
       signal.throwIfAborted();
       const vaultId = runtimeIdForSeed(result.mnemonic).toLowerCase();
+      const entityId = primaryEntityIdForSeed(result.mnemonic);
       // A typo must not open another, empty wallet under a name that is already saved here.
       // Omit the wallet name from the thrown message so emails never enter error telemetry.
       if (!restoring && savedAs(name) && !vaults.some(vault => vault.id === vaultId))
         throw new Error('This passphrase or level does not open your saved wallet. Check them, or use another name for a new wallet.');
+      const saved = savedAs(name);
+      const localExists = await hasLocalWalletData(vaultId);
+      const reset = saved ? await wasReset(saved, signal) : false;
+      signal.throwIfAborted();
+      // If a brand-new wallet (no local data) or reset wallet is being opened without explicit `choice`,
+      // FIRST check Watchtower archives for this derived Entity ID and highlight the newest backup.
+      if (!choice && !restoring && (!localExists || reset)) {
+        let backupCheckedNote = '';
+        const recovery = await recoveryFor(result.mnemonic, signal, {
+          allowExistingLocal: reset,
+          onNote: note => { backupCheckedNote = note; },
+        });
+        signal.throwIfAborted();
+        if (recovery) {
+          bootDerivedBrainvault(
+            {
+              kind: 'derived-brainvault',
+              seed: result.mnemonic,
+              vaultId,
+              entityId,
+              vaultName: name,
+              passphrase,
+              brainvault: { shardCount: result.shardCount, multiplier: result.multiplier },
+              pqRoot: capturedPqRoot ? new Uint8Array(capturedPqRoot) : null,
+            },
+            undefined,
+            recovery,
+          );
+          return;
+        }
+        const pqCopy = capturedPqRoot ? new Uint8Array(capturedPqRoot) : null;
+        return askSetup(
+          {
+            kind: 'derived-brainvault',
+            seed: result.mnemonic,
+            vaultId,
+            entityId,
+            vaultName: name,
+            passphrase,
+            brainvault: { shardCount: result.shardCount, multiplier: result.multiplier },
+            pqRoot: pqCopy,
+            backupCheckedNote: backupCheckedNote || undefined,
+          },
+          name.slice(0, 32),
+          signal,
+          Boolean(saved && reset),
+        );
+      }
       const vaultOptions = {
         vaultId,
         vaultName: name,
@@ -679,9 +824,26 @@ export function Gate() {
       const seed = phrase.trim().toLowerCase().replace(/\s+/g, ' ');
       if (!isValidMnemonic(seed)) throw new Error('These words are not a valid recovery phrase. Check their spelling and order.');
       const vaultId = runtimeIdForSeed(seed).toLowerCase();
+      const entityId = primaryEntityIdForSeed(seed);
       const saved = vaults.find(vault => vault.id === vaultId);
-      if (!restoring && (!saved || (await wasReset(saved, signal))))
-        return askSetup({ kind: 'import', seed }, saved?.name ?? 'Main', signal, Boolean(saved));
+      const reset = saved ? await wasReset(saved, signal) : false;
+      signal.throwIfAborted();
+      if (!restoring && (!saved || reset)) {
+        // Owner ruling (2026-12-28): derive Entity ID & inspect Watchtower archives FIRST.
+        let backupCheckedNote = '';
+        const recovery = await recoveryFor(seed, signal, {
+          allowExistingLocal: reset,
+          onNote: note => { backupCheckedNote = note; },
+        });
+        signal.throwIfAborted();
+        if (recovery) return choosePassword(seed, undefined, recovery);
+        return askSetup(
+          { kind: 'import', seed, entityId, backupCheckedNote: backupCheckedNote || undefined },
+          saved?.name ?? 'Main',
+          signal,
+          Boolean(saved && reset),
+        );
+      }
       if (!(await towerAnswers(signal))) return;
       await networkFor(vaultId, signal);
       const recovery = await recoveryFor(seed, signal);
@@ -953,10 +1115,10 @@ export function Gate() {
   const secretChoice = (
     <div className="segc" role="group" aria-label="What opens your wallet">
       <button type="button" data-testid="gate-by-passphrase" className={byWords ? '' : 'active'} aria-pressed={!byWords} onClick={() => chooseSecret(false)}>
-        Passphrase
+        {t('gate.brainWallet')}
       </button>
       <button type="button" data-testid="gate-by-words" className={byWords ? 'active' : ''} aria-pressed={byWords} onClick={() => chooseSecret(true)}>
-        12 / 24 words
+        {t('gate.mnemonic')}
       </button>
     </div>
   );
@@ -1059,13 +1221,28 @@ export function Gate() {
             restarted={setup.restarted}
             stack={setup.stack}
             suggestedCollateral={setup.collateral}
+            derivedEntityId={
+              setup.wallet.kind === 'derived-brainvault' || setup.wallet.kind === 'import'
+                ? setup.wallet.entityId
+                : undefined
+            }
+            backupCheckedNote={
+              setup.wallet.kind === 'derived-brainvault' || setup.wallet.kind === 'import'
+                ? setup.wallet.backupCheckedNote
+                : undefined
+            }
             answers={answers}
             onAnswer={patch => setAnswers(known => ({ ...known, ...patch }))}
             onDone={choice => {
               writeSavedCollateralPolicy(choice.collateral);
               openEmptyWallet(setup.wallet, choice);
             }}
-            onBack={leaveStep}
+            onBack={() => {
+              if (setup.wallet.kind === 'derived-brainvault' && setup.wallet.pqRoot) {
+                setup.wallet.pqRoot.fill(0);
+              }
+              leaveStep();
+            }}
           >
             {setup.wallet.kind === 'node' ? (
               <section data-testid="node-backup">
@@ -1082,17 +1259,18 @@ export function Gate() {
     );
 
   const networkState = !isPairing && !discoveryError && (
-    <p
-      className={stack === null ? 'gate-stack note issue' : 'gate-stack note'}
-      data-testid="gate-stack"
-      data-state={stack === undefined ? 'probing' : stack ? 'online' : 'offline'}
-    >
-      {stack === undefined
-        ? <Loading size="line" label="Looking for a network…" />
-        : stack
-          ? `${stack.jurisdiction.name} · Connected`
-          : NO_STACK}
-    </p>
+    stack === null ? (
+      <p className="gate-stack note issue" data-testid="gate-stack" data-state="offline">
+        {NO_STACK}
+      </p>
+    ) : (
+      <span
+        className="sr-only"
+        data-testid="gate-stack"
+        data-state={stack === undefined ? 'probing' : 'online'}
+        aria-hidden="true"
+      />
+    )
   );
 
   return (
@@ -1147,7 +1325,7 @@ export function Gate() {
         {!failure?.restart && mode === 'create' && newWords && (
           <NewPhrase
             phrase={newWords}
-            onProved={() => void run(signal => askSetup({ kind: 'import', seed: newWords }, 'Main', signal))}
+            onProved={() => void run(signal => askSetup({ kind: 'import', seed: newWords, entityId: primaryEntityIdForSeed(newWords) }, 'Main', signal))}
             onBack={leaveStep}
           />
         )}

@@ -65,7 +65,6 @@ function TokenRows({ wallet, account, rows, catalog, waits }: {
           }}
           waits={tokenWaits(waits, tokenId, false)}
           remember={`${wallet.entityId}:${account.counterpartyId}:${tokenId}`}
-          dispute={{ wallet, accounts: [account], tokenId, catalog }}
           notes={[...(line ? limitNotes(account, line, exact) : []), ...claimNotes(lent > 0n ? exact(lent) : null, lent < 0n ? exact(-lent) : null)]}
         />
       </div>

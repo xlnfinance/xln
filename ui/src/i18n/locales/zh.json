@@ -116,7 +116,13 @@
     "dataDeleted": "数据已删除。请重新输入密钥并恢复备份。",
     "openEmptyWallet": "打开空钱包",
     "restoreMyFile": "从文件恢复",
-    "restoreFromTower": "从备份塔恢复"
+    "restoreFromTower": "从备份塔恢复",
+    "brainWallet": "Brain Wallet",
+    "mnemonic": "助记词",
+    "brainWalletPro": "可记在脑中，无需纸质或硬盘保存，在任何设备上都能恢复。",
+    "brainWalletCon": "安全性取决于密码熵值（至少8个字符，弱口令无法防止离线破解）。",
+    "mnemonicPro": "在设备本地生成的高密码学熵值（128或256位）。",
+    "mnemonicCon": "纸质抄本容易丢失，电子保存可能因截图、云同步或恶意软件而泄露。"
   },
   "errors": {
     "connection": "连接失败",

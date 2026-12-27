@@ -116,7 +116,13 @@
     "dataDeleted": "데이터가 삭제되었습니다. 키를 다시 입력하고 백업을 복구하세요.",
     "openEmptyWallet": "빈 지갑 열기",
     "restoreMyFile": "내 파일에서 복구",
-    "restoreFromTower": "타워에서 복구"
+    "restoreFromTower": "타워에서 복구",
+    "brainWallet": "Brain Wallet",
+    "mnemonic": "니모닉",
+    "brainWalletPro": "머릿속에 기억할 수 있어 종이나 디스크에 보관할 필요가 없으며 어느 기기에서든 복구됩니다.",
+    "brainWalletCon": "보안은 비밀번호 엔트로피에 달려 있습니다(최소 8자, 약한 문구는 보호할 수 없습니다).",
+    "mnemonicPro": "기기에서 로컬로 생성되는 높은 암호학적 엔트로피(128 또는 256비트).",
+    "mnemonicCon": "종이 사본은 분실하기 쉽고, 디지털 저장은 스크린샷, 클라우드 동기화, 악성코드로 유출될 수 있습니다."
   },
   "errors": {
     "connection": "연결 실패",

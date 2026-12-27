@@ -116,7 +116,13 @@
     "dataDeleted": "Veriler silindi. Anahtarlarınızı yeniden girip yedeğinizi geri yükleyin.",
     "openEmptyWallet": "Boş cüzdan aç",
     "restoreMyFile": "Dosyamı geri yükle",
-    "restoreFromTower": "Kuleden geri yükle"
+    "restoreFromTower": "Kuleden geri yükle",
+    "brainWallet": "Brain Wallet",
+    "mnemonic": "Anımsatıcı",
+    "brainWalletPro": "Akılda tutulabilir — kâğıt veya diskte saklamak gerekmez, her cihazda kurtarılabilir.",
+    "brainWalletCon": "Güvenlik parola entropisine bağlıdır (en az 8 karakter; zayıf ifadeler korunamaz).",
+    "mnemonicPro": "Cihazınızda yerel olarak üretilen yüksek kriptografik entropi (128 veya 256 bit).",
+    "mnemonicCon": "Kâğıt kopya kolayca kaybolabilir veya ekran görüntüsü, bulut ya da zararlı yazılımla sızabilir."
   },
   "errors": {
     "connection": "Bağlantı başarısız",

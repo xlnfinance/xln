@@ -1292,7 +1292,7 @@ export function Swap() {
                 picture={<TokenMark tokenId={giveTokenId} size={22} catalog={sourceTokens.catalog} />}
                 position={tokenPosition(giveToken, hub, sourceTokens.catalog)}
                 native={{ position: cappedPosition(giveToken, hub.disputed, hub.creditorPolicy ?? null), format: value => formatLimit(value, giveMeta.decimals) }}
-                dispute={{ wallet, accounts: [hub], tokenId: giveTokenId, catalog: sourceTokens.catalog }}
+                dispute={{ wallet, accounts: [hub], catalog: sourceTokens.catalog }}
                 notes={limitNotes(hub, cappedPosition(giveToken, hub.disputed, hub.creditorPolicy ?? null), value => `${formatLimit(value, giveMeta.decimals)} ${giveMeta.symbol}`)}
                 testId="swap-account-balance"
               />
