@@ -7,6 +7,7 @@ import { keyBoundedValueChunk } from './bounded-key';
 import { decodeBuffer, decodeValidatedBuffer, encodeBuffer, readRawOrNull, writeBatch } from './codec';
 
 export const MAX_PHYSICAL_STORAGE_VALUE_BYTES = 10_000;
+export const MAX_BOUNDED_LOGICAL_VALUE_BYTES = 64 * 1024 * 1024;
 export const BOUNDED_STORAGE_DELETE_BATCH_SIZE = 256;
 const BOUNDED_VALUE_CHUNK_PAYLOAD_BYTES = 9_000;
 
@@ -27,7 +28,12 @@ const validateManifest = (value: unknown): BoundedValueManifest => {
     throw new Error('STORAGE_BOUNDED_MANIFEST_VERSION_INVALID');
   }
   const { byteLength, chunkCount, digest } = manifest;
-  if (typeof byteLength !== 'number' || !Number.isSafeInteger(byteLength) || byteLength < MAX_PHYSICAL_STORAGE_VALUE_BYTES) {
+  if (
+    typeof byteLength !== 'number'
+    || !Number.isSafeInteger(byteLength)
+    || byteLength < MAX_PHYSICAL_STORAGE_VALUE_BYTES
+    || byteLength > MAX_BOUNDED_LOGICAL_VALUE_BYTES
+  ) {
     throw new Error(`STORAGE_BOUNDED_MANIFEST_BYTE_LENGTH_INVALID:${String(byteLength)}`);
   }
   const expectedChunks = Math.ceil(byteLength / BOUNDED_VALUE_CHUNK_PAYLOAD_BYTES);
@@ -61,6 +67,9 @@ const assertPhysicalBudget = (value: Buffer, label: string): void => {
  * one canonical size-based layout.
  */
 export const prepareBoundedStorageValueRows = (ownerKey: Buffer, encodedValue: Buffer): BoundedStorageRow[] => {
+  if (encodedValue.byteLength > MAX_BOUNDED_LOGICAL_VALUE_BYTES) {
+    throw new Error(`STORAGE_BOUNDED_VALUE_TOO_LARGE:${encodedValue.byteLength}:${MAX_BOUNDED_LOGICAL_VALUE_BYTES}`);
+  }
   if (encodedValue.byteLength < MAX_PHYSICAL_STORAGE_VALUE_BYTES) {
     return [{ key: ownerKey, value: encodedValue }];
   }
@@ -95,10 +104,19 @@ const readManifestValue = async (
   ownerKey: Buffer,
   manifest: BoundedValueManifest,
 ): Promise<Buffer> => {
+  // Read and validate chunk 0 before allocating the full logical buffer so a
+  // corrupted manifest pointing at absent chunks fails without multi-MB allocation.
+  const firstChunk = await readRawOrNull(db, keyBoundedValueChunk(ownerKey, 0));
+  if (!firstChunk) throw new Error(`STORAGE_BOUNDED_CHUNK_MISSING:${ownerKey.toString('hex')}:0`);
+  const firstExpectedBytes = Math.min(BOUNDED_VALUE_CHUNK_PAYLOAD_BYTES, manifest.byteLength);
+  if (firstChunk.byteLength !== firstExpectedBytes) {
+    throw new Error(`STORAGE_BOUNDED_CHUNK_BYTES_INVALID:0:${firstChunk.byteLength}:${firstExpectedBytes}`);
+  }
   const encoded = Buffer.alloc(manifest.byteLength);
+  firstChunk.copy(encoded, 0);
   // Bound reads to one chunk: existing IndexedDB rows can retain a full-frame
   // backing buffer. Parallel reads retain one such allocation per continuation.
-  for (let index = 0; index < manifest.chunkCount; index += 1) {
+  for (let index = 1; index < manifest.chunkCount; index += 1) {
     const chunkRaw = await readRawOrNull(db, keyBoundedValueChunk(ownerKey, index));
     if (!chunkRaw) throw new Error(`STORAGE_BOUNDED_CHUNK_MISSING:${ownerKey.toString('hex')}:${index}`);
     const remaining = manifest.byteLength - index * BOUNDED_VALUE_CHUNK_PAYLOAD_BYTES;

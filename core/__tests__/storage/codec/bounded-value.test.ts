@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import {
   BOUNDED_STORAGE_DELETE_BATCH_SIZE,
+  MAX_BOUNDED_LOGICAL_VALUE_BYTES,
   MAX_PHYSICAL_STORAGE_VALUE_BYTES,
   deleteBoundedStorageValues,
   prepareBoundedStorageValueRows,
@@ -141,5 +142,32 @@ describe('bounded physical storage values', () => {
     expect(result.removedKeys).toBe(ownerKeys.length);
     expect(store.size).toBe(0);
     expect(commits).toBe(2);
+  });
+
+  test('rejects manifests above the logical cap and missing chunk 0 before allocating large buffers', async () => {
+    const ownerKey = Buffer.from([0x03, 0, 0, 0, 9]);
+    const digest = `0x${'ab'.repeat(32)}`;
+    for (const byteLength of [MAX_BOUNDED_LOGICAL_VALUE_BYTES + 1, Number.MAX_SAFE_INTEGER]) {
+      const chunkCount = Math.ceil(byteLength / 9_000);
+      const manifestRow = {
+        key: ownerKey,
+        value: encodeBuffer({ kind: 'boundedValue', version: 1, byteLength, chunkCount, digest }),
+      };
+      await expect(readBoundedEncodedValue(makeMemoryDb([manifestRow]).db, ownerKey))
+        .rejects.toThrow(`STORAGE_BOUNDED_MANIFEST_BYTE_LENGTH_INVALID:${byteLength}`);
+    }
+    const largeLength = 50 * 1024 * 1024;
+    const largeManifest = {
+      key: ownerKey,
+      value: encodeBuffer({
+        kind: 'boundedValue',
+        version: 1,
+        byteLength: largeLength,
+        chunkCount: Math.ceil(largeLength / 9_000),
+        digest,
+      }),
+    };
+    await expect(readBoundedEncodedValue(makeMemoryDb([largeManifest]).db, ownerKey))
+      .rejects.toThrow('STORAGE_BOUNDED_CHUNK_MISSING');
   });
 });
