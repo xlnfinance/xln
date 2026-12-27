@@ -352,7 +352,14 @@ function createWindow(baseUrl, entryPath = walletEntryPath(false)) {
 		}
 	};
 	for (const event of ['hide', 'show', 'focus', 'blur', 'minimize', 'restore']) owner.on(event, syncFocus);
-	owner.webContents.on('did-finish-load', syncFocus);
+	owner.webContents.on('did-finish-load', () => {
+		syncFocus();
+		if (pendingDeepLink) {
+			const url = pendingDeepLink;
+			pendingDeepLink = null;
+			sendDeepLink(url);
+		}
+	});
 	owner.webContents.on('render-process-gone', (_event, details) => {
 		if (isSmokeMode()) return finishSmoke(1, `XLN_ELECTRON_SMOKE_RENDER_GONE reason=${details.reason} exitCode=${details.exitCode}`);
 		if (quit.quitting || owner.isDestroyed()) return;
@@ -367,11 +374,6 @@ function createWindow(baseUrl, entryPath = walletEntryPath(false)) {
 		pendingDeepLink = null;
 	});
 	mainWindow.webContents.once('did-finish-load', () => {
-		if (pendingDeepLink) {
-			const url = pendingDeepLink;
-			pendingDeepLink = null;
-			sendDeepLink(url);
-		}
 		if (isSmokeMode()) {
 			if (process.platform === 'darwin' && ROOT === path.join(process.resourcesPath, 'app') && !app.isPackaged) {
 				return finishSmoke(1, 'XLN_DESKTOP_NOT_PACKAGED');
@@ -650,7 +652,13 @@ ipcMain.handle('xln-desktop-save-recovery-bundle', (event, payload = {}) => {
 		bundles,
 	});
 	const tmpPath = `${targetPath}.tmp`;
-	fs.writeFileSync(tmpPath, envelope, 'utf8');
+	const fd = fs.openSync(tmpPath, 'w', 0o600);
+	try {
+		fs.writeFileSync(fd, envelope, 'utf8');
+		fs.fsyncSync(fd);
+	} finally {
+		fs.closeSync(fd);
+	}
 	fs.renameSync(tmpPath, targetPath);
 	return { ok: true, height, path: targetPath };
 });
