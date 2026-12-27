@@ -583,7 +583,7 @@ const runCrossPlatformMultisigs = async (econ: SwarmEconomy) => {
     let blockedSingle = false;
     try {
       await processRuntime(env, [{ entityId, signerId: members[0]!.signer, entityTxs: [{ type: 'chat', data: { from: members[0]!.signer, message: `${spec.label} single` } }] }]);
-      await converge(env, 15);
+      for (let tick = 0; tick < 5; tick += 1) await processRuntime(env, []);
       blockedSingle = findReplica(env, entityId)[1].state.height === h0;
     } finally {
       for (const [key, replica] of offlineReplicas) {
