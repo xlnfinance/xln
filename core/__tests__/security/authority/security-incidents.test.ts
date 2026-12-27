@@ -6,7 +6,8 @@ import {
   readRuntimeSecurityIncidentTelemetry,
   recordRuntimeSecurityIncident,
 } from '../../../runtime/observability/security-incidents';
-import { recordRejectedAtomicCrossJInputs } from '../../../runtime/frame/cross-j/evidence';
+import { keccak256, toUtf8Bytes } from 'ethers';
+import { crossJRejectedCohortEntityScope, recordRejectedAtomicCrossJInputs } from '../../../runtime/frame/cross-j/evidence';
 import { createEmptyEnv } from '../../../runtime';
 import { buildDurableRuntimeMachineSnapshot, restoreDurableRuntimeSnapshot } from '../../../node/storage/wal/snapshot';
 import { validateDurableRuntimeMachineSnapshot } from '../../../node/storage/wal/runtime-machine-schema';
@@ -106,6 +107,10 @@ describe('runtime security incidents', () => {
     expect(telemetry).toHaveLength(2);
     expect(safeTelemetryIds(telemetry)).not.toContain('0x11');
     expect(safeTelemetryIds(telemetry)).not.toContain('0x33');
+    expect(crossJRejectedCohortEntityScope([' 0xBB ', '0xaa', '0xAA', ''])).toBe('0xaa:0xbb');
+    expect(crossJRejectedCohortEntityScope(['0x33', '0x11', '0x22'])).toBe(
+      keccak256(toUtf8Bytes('0x11:0x22:0x33')).toLowerCase(),
+    );
   });
 });
 

@@ -248,15 +248,24 @@ describe('custody reconcile scheduler', () => {
           stderr: 'pipe',
         });
       const [p1, p2] = [spawn(ready1), spawn(ready2)];
-      const waitDeadline = Date.now() + 5000;
-      while ((!existsSync(ready1) || !existsSync(ready2)) && Date.now() < waitDeadline) {
-        await Bun.sleep(5);
+      let c1: number;
+      let c2: number;
+      let o1: string;
+      let o2: string;
+      let e1: string;
+      let e2: string;
+      try {
+        const waitDeadline = Date.now() + 5000;
+        while ((!existsSync(ready1) || !existsSync(ready2)) && Date.now() < waitDeadline) {
+          await Bun.sleep(5);
+        }
+        expect(existsSync(ready1) && existsSync(ready2)).toBe(true);
+      } finally {
+        writeFileSync(goFile, '1');
+        [c1, c2] = await Promise.all([p1.exited, p2.exited]);
+        [o1, o2] = await Promise.all([new Response(p1.stdout).text(), new Response(p2.stdout).text()]);
+        [e1, e2] = await Promise.all([new Response(p1.stderr).text(), new Response(p2.stderr).text()]);
       }
-      expect(existsSync(ready1) && existsSync(ready2)).toBe(true);
-      writeFileSync(goFile, '1');
-      const [c1, c2] = await Promise.all([p1.exited, p2.exited]);
-      const [o1, o2] = await Promise.all([new Response(p1.stdout).text(), new Response(p2.stdout).text()]);
-      const [e1, e2] = await Promise.all([new Response(p1.stderr).text(), new Response(p2.stderr).text()]);
       expect({ c1, e1 }).toEqual({ c1: 0, e1: '' });
       expect({ c2, e2 }).toEqual({ c2: 0, e2: '' });
       expect(o1).toContain(`SEEDED=1,COUNT=${MARKETS.length}`);
@@ -311,6 +320,8 @@ describe('custody reconcile scheduler', () => {
     expect(decodeDeliveryQuote(JSON.stringify(validDelivery))).toEqual(validDelivery);
     expect(() => decodeDeliveryQuote('{not-json')).toThrow('CORRUPT_DELIVERY_QUOTE');
     expect(() => decodeDeliveryQuote(JSON.stringify({ ...validDelivery, expiresAt: 'later' }))).toThrow('CORRUPT_DELIVERY_QUOTE:expiresAt');
+    expect(() => decodeDeliveryQuote(JSON.stringify({ ...validDelivery, expiresAt: 1.5 }))).toThrow('CORRUPT_DELIVERY_QUOTE:expiresAt');
+    expect(() => decodeDeliveryQuote(JSON.stringify({ ...validDelivery, expiresAt: -1 }))).toThrow('CORRUPT_DELIVERY_QUOTE:expiresAt');
     expect(() => decodeDeliveryQuote(JSON.stringify({ ...validDelivery, asset: 123 }))).toThrow('CORRUPT_DELIVERY_QUOTE:asset');
     expect(() => decodeDeliveryQuote(JSON.stringify({ ...validDelivery, amount: '' }))).toThrow('CORRUPT_DELIVERY_QUOTE:amount');
 
@@ -319,5 +330,6 @@ describe('custody reconcile scheduler', () => {
     expect(() => decodePayoutQuote(JSON.stringify({ ...validPayout, symbol: 'DOGE' }))).toThrow('CORRUPT_PAYOUT_QUOTE:symbol');
     expect(() => decodePayoutQuote(JSON.stringify({ ...validPayout, amount: 0.1 }))).toThrow('CORRUPT_PAYOUT_QUOTE:amount');
     expect(() => decodePayoutQuote(JSON.stringify({ ...validPayout, expiresAt: null }))).toThrow('CORRUPT_PAYOUT_QUOTE:expiresAt');
+    expect(() => decodePayoutQuote(JSON.stringify({ ...validPayout, expiresAt: 0 }))).toThrow('CORRUPT_PAYOUT_QUOTE:expiresAt');
   });
 });

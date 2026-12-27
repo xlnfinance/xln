@@ -17,6 +17,7 @@ import {
   markPotentialAtomicCrossJInputPairs,
 } from '../cross-j/atomic-admission';
 import {
+  crossJRejectedCohortEntityScope,
   markCommittedAtomicCrossJAckOutputs,
   recordRejectedAtomicCrossJInputs,
   summarizeAtomicCrossJAccountInput,
@@ -183,10 +184,7 @@ const applyRuntimeEntityBatch = async (
       env.info('network', rejection.code, evidence);
     } else {
       env.warn('network', rejection.code, evidence);
-      const pairScope = [...new Set(
-        rejection.entityIds.map(entityId => entityId.trim().toLowerCase()).filter(Boolean),
-      )].sort().join(':');
-      recordRejectedAtomicCrossJInputs(env, rejection.code, rejection.detail, 'warning', pairScope);
+      recordRejectedAtomicCrossJInputs(env, rejection.code, rejection.detail, 'warning', crossJRejectedCohortEntityScope(rejection.entityIds));
     }
   }
   // A rejected or refused pair ends the frame, so no later pair was attempted either. A refused one has no outcome:

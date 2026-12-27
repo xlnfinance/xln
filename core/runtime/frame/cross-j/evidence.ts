@@ -1,3 +1,4 @@
+import { keccak256, toUtf8Bytes } from 'ethers';
 import { accountInputAck, accountInputProposal } from '../../../account/consensus/flush';
 import { getEffectiveEntityInputTxs } from '../../../entity/consensus/output/envelope';
 import { canonicalConsensusValuesEqual } from '../../../protocol/serialization/binary-codec';
@@ -104,6 +105,12 @@ export const summarizeAtomicCrossJAccountInput = (
     }];
   }),
 });
+
+/** Canonical bounded Entity scope for one rejected cross-j cohort (dedupes legs, isolates peers). */
+export const crossJRejectedCohortEntityScope = (entityIds: readonly string[]): string => {
+  const unique = [...new Set(entityIds.map(id => id.trim().toLowerCase()).filter(Boolean))].sort();
+  return unique.length <= 2 ? unique.join(':') : keccak256(toUtf8Bytes(unique.join(':'))).toLowerCase();
+};
 
 export const recordRejectedAtomicCrossJInputs = (
   env: RuntimeReplica,

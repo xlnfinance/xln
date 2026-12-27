@@ -21,9 +21,9 @@ const requireString = (record: Record<string, unknown>, key: string, errorCode: 
   return value;
 };
 
-const requireFiniteNumber = (record: Record<string, unknown>, key: string, errorCode: string): number => {
+const requireSafePositiveInt = (record: Record<string, unknown>, key: string, errorCode: string): number => {
   const value = record[key];
-  if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error(`${errorCode}:${key}`);
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) throw new Error(`${errorCode}:${key}`);
   return value;
 };
 
@@ -41,7 +41,7 @@ export function decodeDeliveryQuote(raw: string): DeliveryQuote {
     tradeFee: requireString(r, 'tradeFee', 'CORRUPT_DELIVERY_QUOTE'),
     gross: requireString(r, 'gross', 'CORRUPT_DELIVERY_QUOTE'),
     price: requireString(r, 'price', 'CORRUPT_DELIVERY_QUOTE'),
-    expiresAt: requireFiniteNumber(r, 'expiresAt', 'CORRUPT_DELIVERY_QUOTE'),
+    expiresAt: requireSafePositiveInt(r, 'expiresAt', 'CORRUPT_DELIVERY_QUOTE'),
   };
 }
 
@@ -62,6 +62,6 @@ export function decodePayoutQuote(raw: string): PayoutQuote {
     fee: requireString(r, 'fee', 'CORRUPT_PAYOUT_QUOTE'),
     networkFee: requireString(r, 'networkFee', 'CORRUPT_PAYOUT_QUOTE'),
     net: requireString(r, 'net', 'CORRUPT_PAYOUT_QUOTE'),
-    expiresAt: requireFiniteNumber(r, 'expiresAt', 'CORRUPT_PAYOUT_QUOTE'),
+    expiresAt: requireSafePositiveInt(r, 'expiresAt', 'CORRUPT_PAYOUT_QUOTE'),
   };
 }
