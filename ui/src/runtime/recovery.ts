@@ -255,7 +255,7 @@ export function snapshotTip(xln: XLNModule, env: RuntimeReplica, seed: string): 
   return withRuntimeCommittedRead(env, async () => {
     const height = Math.max(0, Math.floor(Number(env.state.height || 0)));
     if (height <= 0 || env.state.eReplicas.size === 0) return null;
-    const frame = await xln.readPersistedFrameJournal(env, height);
+    const frame = await xln.readPersistedFrameJournal(env, height, { includeRuntimeMachine: false });
     if (!frame) throw new Error(`RECOVERY_TIP_JOURNAL_MISSING:${height}`);
     return xln.buildRuntimeRecoveryBundle(env, {
       signers: recoverySigners(env, seed),

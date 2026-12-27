@@ -548,7 +548,7 @@ const runStorageSnapshotLifecycle = async (
     options.onPersistenceProgress?.('snapshot-done');
   }
 
-  if (snapshotDocs > 0) {
+  if (snapshotDocs > 0 && config.retainSnapshots !== Number.MAX_SAFE_INTEGER) {
     const retainedSnapshots = await listSnapshotHeights(walDb);
     const oldestRetained = retainedSnapshots[0] ?? latestSnapshotHeight;
     prunedBytes += await pruneWalBeforeHeight(
@@ -576,23 +576,26 @@ const runStorageSnapshotLifecycle = async (
     await options.onPersistenceBoundary?.('after-snapshot-current-head');
   }
 
-  if (epochRotated && snapshotDocs > 0 && options.rotateEpochDb) {
-    const rotated = await options.rotateEpochDb(
-      options.env,
-      latestSnapshotHeight,
-      options.env.state.timestamp,
-    );
-    epochDbRotated = rotated !== false;
-    if (epochDbRotated) {
-      const rotatedHead = {
-        ...(await readHead(walDb, config)),
-        epochReplayBytes: 0,
-      } satisfies StorageHead;
-      const batch = walDb.batch();
-      batch.put(KEY_HEAD, encodeBuffer(rotatedHead));
-      await writeBatch(batch, { sync: true });
-      await options.onPersistenceBoundary?.('after-epoch-wal-head-reset');
+  if (epochRotated && snapshotDocs > 0) {
+    if (options.rotateEpochDb) {
+      const rotated = await options.rotateEpochDb(
+        options.env,
+        latestSnapshotHeight,
+        options.env.state.timestamp,
+      );
+      epochDbRotated = rotated !== false;
     }
+    const rotatedHead = {
+      ...(await readHead(walDb, config)),
+      epochReplayBytes: 0,
+    } satisfies StorageHead;
+    const batch = walDb.batch();
+    batch.put(KEY_HEAD, encodeBuffer(rotatedHead));
+    await writeBatch(batch, { sync: true });
+    await options.onPersistenceBoundary?.('after-epoch-wal-head-reset');
+    const currentBatch = db.batch();
+    currentBatch.put(KEY_HEAD, encodeBuffer(rotatedHead));
+    await writeBatch(currentBatch);
     options.onPersistenceProgress?.('snapshot-epoch-rotation-done');
   }
 

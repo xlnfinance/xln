@@ -300,3 +300,27 @@ test('a copy from before the reset at the tower is named and gives its place to 
     rmSync(root, { recursive: true, force: true });
   }
 }, 60_000);
+
+test('snapshotTip omits duplicate runtimeMachine from frames[0] while preserving outputs and restore', async () => {
+  const { snapshotTip } = await load();
+  const seed = HDNodeWallet.createRandom().mnemonic!.phrase;
+  const device = await openDevice(seed, 'dedup-tip', true);
+  try {
+    await device.pay(2_000n);
+    const bundle = await snapshotTip(xln, device.env, seed);
+    expect(bundle).not.toBeNull();
+    expect(bundle!.frames).toHaveLength(1);
+    const tipFrame = bundle!.frames![0]!;
+    expect(tipFrame.runtimeMachine).toBeUndefined();
+    expect(tipFrame.height).toBe(device.env.state.height);
+    expect(tipFrame.runtimeOutputsDigest).toMatch(/^0x[0-9a-f]{64}$/i);
+    expect(tipFrame.runtimeOutputCount).toBe((tipFrame.runtimeOutputs ?? []).length);
+    const encrypted = await xln.encryptRuntimeRecoveryBundle(bundle!, seed);
+    const decrypted = await xln.decryptRuntimeRecoveryBundle(encrypted, seed);
+    expect(decrypted.frames![0]!.runtimeMachine).toBeUndefined();
+    expect(decrypted.frames![0]!.runtimeOutputs).toEqual(tipFrame.runtimeOutputs);
+  } finally {
+    await device.close();
+    clearSignerKeys(seed);
+  }
+}, 60_000);

@@ -98,7 +98,15 @@ const gzipBytes = async (bytes: Uint8Array): Promise<Uint8Array> => {
   return new Uint8Array(await new Response(stream).arrayBuffer());
 };
 
-const MAX_RECOVERY_BUNDLE_PLAINTEXT_BYTES = 256 * 1024 * 1024;
+export const MAX_RECOVERY_BUNDLE_PLAINTEXT_BYTES = 256 * 1024 * 1024;
+
+export const assertRecoveryBundlePlaintextSize = (byteLength: number): void => {
+  if (byteLength > MAX_RECOVERY_BUNDLE_PLAINTEXT_BYTES) {
+    throw new Error(
+      `RECOVERY_BUNDLE_PLAINTEXT_TOO_LARGE:${byteLength}:${MAX_RECOVERY_BUNDLE_PLAINTEXT_BYTES}`,
+    );
+  }
+};
 
 const gunzipBytes = async (bytes: Uint8Array): Promise<Uint8Array> => {
   const stream = new Blob([toOwnedArrayBuffer(bytes)]).stream().pipeThrough(new DecompressionStream('gzip'));
@@ -263,6 +271,7 @@ export const encryptRuntimeRecoveryBundle = async (
   const validated = assertRuntimeRecoveryBundleAuthenticity(bundle, runtimeSeed);
   const trustedRuntimeId = deriveSignerAddressSync(runtimeSeed, '1').toLowerCase();
   const rawPlaintext = encoder.encode(serializeTaggedJson(validated));
+  assertRecoveryBundlePlaintextSize(rawPlaintext.byteLength);
   const gzippedPlaintext = await gzipBytes(rawPlaintext);
   const compressed = gzippedPlaintext.byteLength < rawPlaintext.byteLength;
   const sealed = await sealAesGcm(

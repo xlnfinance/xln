@@ -80,9 +80,10 @@ export type RuntimeMachineGraphWrite = Readonly<{
 }>;
 
 // Explicit cleanup on WAL DB close or in-place base replacement via clearRuntimeMachineGraphCache (A06-04).
+// Cache only 32-byte row digests instead of full Buffer copies to keep RAM bounded.
 const lastWrittenMachineGraph = new Map<
   RuntimeDbLike,
-  Readonly<{ rootHash: string; rowsByKey: Map<string, Buffer> }>
+  Readonly<{ rootHash: string; rowDigestsByKey: Map<string, string> }>
 >();
 
 // Remember the last persisted frame per WAL DB so append checks skip decoding a
@@ -349,12 +350,12 @@ export const prepareRuntimeMachineGraphWrite = async (
     0,
   );
   const rootHash = prepared.root?.rootHash ?? '';
-  const nextRowsByKey = new Map<string, Buffer>();
+  const nextRowDigestsByKey = new Map<string, string>();
   for (const row of prepared.rows) {
-    nextRowsByKey.set(row.key.toString('hex'), row.value);
+    nextRowDigestsByKey.set(row.key.toString('hex'), computeIntegrityDigest(row.value));
   }
   const commitCache = (): void => {
-    if (rootHash) lastWrittenMachineGraph.set(db, { rootHash, rowsByKey: nextRowsByKey });
+    if (rootHash) lastWrittenMachineGraph.set(db, { rootHash, rowDigestsByKey: nextRowDigestsByKey });
     else lastWrittenMachineGraph.delete(db);
   };
   const previous = lastWrittenMachineGraph.get(db);
@@ -371,22 +372,23 @@ export const prepareRuntimeMachineGraphWrite = async (
     }
     let unchangedRowsBytes = 0;
     const rows = prepared.rows.filter(row => {
-      const prior = previous.rowsByKey.get(row.key.toString('hex'));
-      if (prior && prior.equals(row.value)) {
+      const keyHex = row.key.toString('hex');
+      const prior = previous.rowDigestsByKey.get(keyHex);
+      if (prior && prior === nextRowDigestsByKey.get(keyHex)) {
         unchangedRowsBytes += row.key.byteLength + row.value.byteLength;
         return false;
       }
       return true;
     });
     const dels: Buffer[] = [];
-    for (const keyHex of previous.rowsByKey.keys()) {
-      if (!nextRowsByKey.has(keyHex)) dels.push(Buffer.from(keyHex, 'hex'));
+    for (const keyHex of previous.rowDigestsByKey.keys()) {
+      if (!nextRowDigestsByKey.has(keyHex)) dels.push(Buffer.from(keyHex, 'hex'));
     }
     return { root: prepared.root, rows, dels, fullRowsBytes, unchangedRowsBytes, commitCache };
   }
   const dels: Buffer[] = [];
   for await (const key of iterateRuntimeMachineGraphPhysicalKeys(db)) {
-    if (!nextRowsByKey.has(key.toString('hex'))) dels.push(Buffer.from(key));
+    if (!nextRowDigestsByKey.has(key.toString('hex'))) dels.push(Buffer.from(key));
   }
   return { ...prepared, dels, fullRowsBytes, unchangedRowsBytes: 0, commitCache };
 };

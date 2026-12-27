@@ -17,11 +17,9 @@ const VIEW_SCHEMA_VERSION = 1;
 const KEY_VIEW_HEAD = Buffer.from([0x00]);
 const KEY_FRAME_MARKER = 0x01;
 const KEY_FRAME_EVENT = 0x02;
-// Bound disposable `-history-views` queue depth and disk footprint (P0-4 / P0-5a).
-// Authoritative WAL history stays 100% intact; queries repair on demand.
+// Bound disposable `-history-views` write queue depth. Authoritative WAL
+// and activity history stay intact unless explicitly reset at a floor.
 const MAX_PENDING_ACTIVITY_FRAMES = 64;
-const MAX_ACTIVITY_VIEW_FRAMES = 10_000;
-const ACTIVITY_VIEW_PRUNE_INTERVAL = 500;
 
 export type RuntimeActivityFrameRef = Readonly<{
   height: number;
@@ -217,28 +215,6 @@ const assertBounded = (value: Buffer, code: string): void => {
   }
 };
 
-const pruneOldActivityFrames = async (
-  db: Level<Buffer, Buffer>,
-  throughHeight: number,
-  latestHeight: number,
-): Promise<void> => {
-  const markerEnd = heightKey(KEY_FRAME_MARKER, throughHeight + 1);
-  const eventEnd = eventKey(throughHeight + 1, 0);
-  const batch = db.batch();
-  for await (const key of db.keys({ gte: Buffer.from([KEY_FRAME_MARKER]), lt: markerEnd })) batch.del(key);
-  for await (const key of db.keys({ gte: Buffer.from([KEY_FRAME_EVENT]), lt: eventEnd })) batch.del(key);
-  batch.put(
-    KEY_VIEW_HEAD,
-    encodeBuffer({
-      schemaVersion: VIEW_SCHEMA_VERSION,
-      latestHeight,
-      availableFromHeight: throughHeight + 1,
-      unavailableThroughHeight: throughHeight,
-    } satisfies RuntimeActivityViewHead),
-  );
-  await batch.write();
-};
-
 const appendFrame = async (
   db: Level<Buffer, Buffer>,
   frame: RuntimeActivityFrameRef,
@@ -280,10 +256,6 @@ const appendFrame = async (
     } satisfies RuntimeActivityViewHead),
   );
   await batch.write();
-  const availableFrom = head?.availableFromHeight || frame.height;
-  if (frame.height % ACTIVITY_VIEW_PRUNE_INTERVAL === 0 && frame.height - availableFrom >= MAX_ACTIVITY_VIEW_FRAMES) {
-    await pruneOldActivityFrames(db, frame.height - MAX_ACTIVITY_VIEW_FRAMES, frame.height);
-  }
   return 'written';
 };
 
