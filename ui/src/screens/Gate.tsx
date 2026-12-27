@@ -20,7 +20,7 @@ import { Logo } from '../components/Logo';
 import { OpenFailure } from '../components/gate/OpenFailure';
 import { WalletSetup } from '../components/gate/WalletSetup';
 import { PasswordEntry } from '../components/PasswordEntry';
-import { hasPasswordVault, savePasswordVault } from '../../../frontend/src/lib/security/passwordVault';
+import { commitEncryptedPasswordVault, encryptPasswordVault, hasPasswordVault } from '../../../frontend/src/lib/security/passwordVault';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '../components/Icons';
 import { GateWelcome } from '../components/GateWelcome';
@@ -41,6 +41,7 @@ import {
   type Stack,
 } from '../runtime/hosted';
 import { warmXLN } from '../runtime/xln-loader';
+import { withPerfWatchdog } from '../runtime/perf-watchdog';
 import { openAtHome } from './invoice-checkout';
 import { settleStackDiscovery } from '../runtime/stack-discovery';
 import { startsEmpty, suggestedCollateral, type CollateralChoice, type SetupAnswers, type WalletSetup as Setup } from '../runtime/wallet-setup';
@@ -440,20 +441,6 @@ export function Gate() {
     const { stack: current, error: reason } = await resolveCurrentStack(signal);
     signal.throwIfAborted();
     if (!current) throw new Error(reason ?? NO_STACK);
-    // An unchosen default while network discovery was still pending must never create a 1-shard key on a real-money network.
-    if (
-      (wallet.kind === 'create' || wallet.kind === 'node')
-      && draft.shards === ''
-      && !isDemoNetwork(current.jurisdictions.map(chain => chain.chainId))
-      && wallet.work
-      && wallet.work.shardCount < DEFAULT_BRAINVAULT_SHARDS
-    ) {
-      setStack(current);
-      setBusyStep(null);
-      const buttonLabel = wallet.kind === 'node' ? 'Create wallet' : 'Open';
-      setError(`This network uses real money. Security level set to ${DEFAULT_BRAINVAULT_SHARDS.toLocaleString()} shards — review and press ${buttonLabel} again.`);
-      return;
-    }
     const collateral = await suggestedCollateral(current);
     signal.throwIfAborted();
     setAnswers(known => known.suggestedName === suggestedName ? known : { ...known, suggestedName, name: suggestedName });
@@ -525,9 +512,11 @@ export function Gate() {
 
   const deriveVault = (work: BrainvaultWork, choice?: Setup): void => {
     const { name, passphrase } = draft;
-    void run(async signal => {
-      if (!(await towerAnswers(signal))) return;
+    void run(async signal => withPerfWatchdog('gate_derive_vault', async mark => {
+      // Run tower health check in parallel with key derivation so creation avoids a serial RTT.
+      const towerCheck = towerAnswers(signal);
       show('Creating your keys', signal);
+      mark('brainvaultDerive');
       let lastProgressMs = -Infinity;
       let capturedPqRoot: Uint8Array | null = null;
       try {
@@ -549,6 +538,9 @@ export function Gate() {
       );
       signal.throwIfAborted();
       setProgress(null);
+      mark('towerHealthWait');
+      if (!(await towerCheck)) return;
+      signal.throwIfAborted();
       const vaultId = runtimeIdForSeed(result.mnemonic).toLowerCase();
       // A typo must not open another, empty wallet under a name that is already saved here.
       if (!restoring && savedAs(name) && !vaults.some(vault => vault.id === vaultId))
@@ -563,17 +555,22 @@ export function Gate() {
         signal,
         onStep: (step: string) => setBusyStep(step),
       };
-      const network = await networkFor(vaultId, signal);
-      const recovery = await recoveryFor(result.mnemonic, signal);
-      // Intentional owner UX: public addresses are protected globally by full BrainVault
-      // shards, while this trusted device caches the wallet under Argon2id (64 MiB, t=3)
-      // for fast daily unlock without tying sovereignty to centralized passkey providers.
+      // Encrypt local Argon2id cache in parallel with network/recovery checks and runtime boot.
+      const encryptedVaultPromise = encryptPasswordVault(vaultId, result.mnemonic, passphrase);
+      encryptedVaultPromise.catch(() => undefined);
+      mark('networkAndRecovery');
+      const [network, recovery] = await Promise.all([
+        networkFor(vaultId, signal),
+        recoveryFor(result.mnemonic, signal),
+      ]);
+      mark('bootHostedVault');
       await bootHostedVault(result.mnemonic, {
         ...vaultOptions,
         ...network,
         ...(recovery ? { recovery } : {}),
         afterOpen: async isSessionOwned => {
-          await savePasswordVault(vaultId, result.mnemonic, passphrase, isSessionOwned);
+          const encrypted = await encryptedVaultPromise;
+          commitEncryptedPasswordVault(vaultId, encrypted, isSessionOwned);
         },
       });
       if (capturedPqRoot) {
@@ -586,7 +583,7 @@ export function Gate() {
         (capturedPqRoot as Uint8Array | null)?.fill(0);
         capturedPqRoot = null;
       }
-    });
+    }));
   };
 
   const importPhrase = (): void => {

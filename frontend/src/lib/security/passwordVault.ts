@@ -152,6 +152,15 @@ export async function decryptPasswordVault(id: string, raw: string, password: st
   }
 }
 
+export function commitEncryptedPasswordVault(
+  id: string,
+  encrypted: string,
+  canCommit?: () => boolean,
+): void {
+  if (canCommit && !canCommit()) throw new Error('WALLET_OPEN_IN_OTHER_TAB');
+  localStorage.setItem(PREFIX + identity(id), encrypted);
+}
+
 export async function savePasswordVault(
   id: string,
   seed: string,
@@ -159,8 +168,7 @@ export async function savePasswordVault(
   canCommit?: () => boolean,
 ): Promise<void> {
   const encrypted = await encryptPasswordVault(id, seed, password);
-  if (canCommit && !canCommit()) throw new Error('WALLET_OPEN_IN_OTHER_TAB');
-  localStorage.setItem(PREFIX + identity(id), encrypted);
+  commitEncryptedPasswordVault(id, encrypted, canCommit);
 }
 
 export async function unlockPasswordVault(id: string, password: string): Promise<string> {

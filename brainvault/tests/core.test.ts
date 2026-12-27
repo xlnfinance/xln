@@ -256,7 +256,7 @@ test('factor mapping is integer-only and preserves the V1 formula', () => {
 });
 
 test('user levels skip 10 shards without renumbering the frozen V1 factor', () => {
-  expect(BRAINVAULT_DEFAULT_LEVEL).toBe(4);
+  expect(BRAINVAULT_DEFAULT_LEVEL).toBe(1);
   expect([...BRAINVAULT_LEVEL_NAMES]).toEqual(['test', 'unsafe', 'quick', 'standard', 'hard', 'million']);
   expect([...BRAINVAULT_LEVEL_SHARDS]).toEqual([1, 100, 1_000, 10_000, 100_000, 1_000_000]);
   for (const [index, shardCount] of BRAINVAULT_LEVEL_SHARDS.entries()) {
@@ -1246,22 +1246,22 @@ test('CLI advanced menu accepts keyboard navigation and derives the selected lev
   expect(narrow.stdout.toString()).toContain('1 shards × 1 workers');
 });
 
-test('default wallet flow requires an explicit Standard, High, or Maximum work choice', () => {
+test('default wallet flow defaults to level 1 (1 shard) while keeping Standard, High, and Maximum choices', () => {
   const selected = runCliInputTty([
     '--workers', '1', '--engine', 'native',
   ], [
     'expect "Username: "', 'send "profile-audit\\r"',
     'expect "Password (hidden; typing works): "', 'send "secret123456\\r"',
     'expect "recovery work (up/down or j/k, Enter confirms)"',
-    'expect "STANDARD | 10,000 shards | recommended | 1× work"',
+    'expect "STANDARD | 10,000 shards"',
     'expect "HIGH     | 100,000 shards | about 10× work"',
     'expect "MAXIMUM  | 1,000,000 shards | about 100× work"',
     'send "\\r"',
-    'expect "10,000 shards × 1 workers"',
+    'expect "1 shards × 1 workers"',
     'expect "DERIVING"', 'send "\\003"',
   ]);
   expect(selected.exitCode).toBe(130);
-  expect(selected.stdout.toString()).toContain('4 standard  ·  10,000 shards');
+  expect(selected.stdout.toString()).toContain('1 test  ·  1 shards');
 });
 
 test('advanced engine menu defaults only measured Apple Silicon profiles to Metal', () => {

@@ -163,6 +163,7 @@ export const reconcileRecoveryInfraEffects = async (
   await Promise.all(
     [...canonicalEntries.entries()].map(async ([preparedKey, [canonicalName, jReplica]]) => {
       let adapter = getLiveJAdapter(env, canonicalName) ?? null;
+      let adapterVerified = false;
       const preparedMap = env.infrastructure?.preparedJAdapters;
       const prepared = preparedMap?.get(preparedKey);
       if (prepared) {
@@ -176,6 +177,7 @@ export const reconcileRecoveryInfraEffects = async (
             await assertJAdapterMatchesReplica(canonicalName, jReplica, prepared);
             attachLiveJAdapter(env, canonicalName, prepared);
             adapter = prepared;
+            adapterVerified = true;
           } catch (error) {
             await closeOrAggregate(prepared, error);
           }
@@ -184,7 +186,7 @@ export const reconcileRecoveryInfraEffects = async (
         }
       }
       if (adapter) {
-        await assertJAdapterMatchesReplica(canonicalName, jReplica, adapter);
+        if (!adapterVerified) await assertJAdapterMatchesReplica(canonicalName, jReplica, adapter);
       } else {
         adapter = await ensureLiveJAdapterForReplica(env, canonicalName, {
           allowBrowserVm: true,

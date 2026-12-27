@@ -468,22 +468,37 @@ const fetchBrowserJurisdictions = async (signal: AbortSignal): Promise<Response>
   return response;
 };
 
+const BROWSER_JURISDICTIONS_CACHE_MS = 5_000;
+let browserJurisdictionsCache: { at: number; data: JurisdictionsData } | null = null;
+let browserJurisdictionsInFlight: Promise<JurisdictionsData> | null = null;
+
 /** Both environments decode the same canonical source; browser I/O never reads Node files. */
 export const loadJurisdictionsAsync = async (): Promise<JurisdictionsData> => {
   if (!isBrowser) return loadJurisdictions();
+  if (browserJurisdictionsCache && Date.now() - browserJurisdictionsCache.at < BROWSER_JURISDICTIONS_CACHE_MS) {
+    return browserJurisdictionsCache.data;
+  }
+  if (browserJurisdictionsInFlight) return browserJurisdictionsInFlight;
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 3000);
-  try {
-    const response = await fetchBrowserJurisdictions(controller.signal);
+  const request = (async (): Promise<JurisdictionsData> => {
     try {
-      return decodeJurisdictionsData(await response.json());
-    } catch (error: unknown) {
-      jurisdictionLoaderLog.error('browser_config_invalid', { error: errorMessage(error) });
-      throw new Error(`JURISDICTIONS_BROWSER_CONFIG_INVALID:${errorMessage(error)}`);
+      const response = await fetchBrowserJurisdictions(controller.signal);
+      try {
+        const data = decodeJurisdictionsData(await response.json());
+        browserJurisdictionsCache = { at: Date.now(), data };
+        return data;
+      } catch (error: unknown) {
+        jurisdictionLoaderLog.error('browser_config_invalid', { error: errorMessage(error) });
+        throw new Error(`JURISDICTIONS_BROWSER_CONFIG_INVALID:${errorMessage(error)}`);
+      }
+    } finally {
+      clearTimeout(timeoutId);
+      if (browserJurisdictionsInFlight === request) browserJurisdictionsInFlight = null;
     }
-  } finally {
-    clearTimeout(timeoutId);
-  }
+  })();
+  browserJurisdictionsInFlight = request;
+  return request;
 };
 
 /** Resolve only the configured chain/contract identity, never a display name or RPC alias. */

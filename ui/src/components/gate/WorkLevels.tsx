@@ -21,7 +21,9 @@ export function useRoundTime(started: boolean): RoundTime {
 }
 
 const waitLabel = (work: BrainvaultWork, roundMs: RoundTime): string =>
-  typeof roundMs === 'number' ? `about ${formatWait(expectedWorkMs(work, roundMs))}` : roundMs === 'measuring' ? '…' : '';
+  work.shardCount === 1
+    ? 'about 1 s'
+    : typeof roundMs === 'number' ? `about ${formatWait(expectedWorkMs(work, roundMs))}` : roundMs === 'measuring' ? '…' : '';
 
 const BARS = 44;
 const LAST = WORK_PRESETS.length - 1;
