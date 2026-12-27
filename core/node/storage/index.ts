@@ -606,8 +606,13 @@ const runStorageSnapshotLifecycle = async (
         batch.put(KEY_HEAD, encodeBuffer(resetHead));
         await writeBatch(batch, { sync: true });
         await options.onPersistenceBoundary?.('after-epoch-wal-head-reset');
-        if (await options.tryOpenDb(options.env)) {
-          const currentBatch = options.getRuntimeDb(options.env).batch();
+        // Custom mocks may close `current` while returning true without reopening;
+        // production `rotateStorageEpochDb` reopens both handles with matching heads.
+        const rotatedCurrentDb = (await options.tryOpenDb(options.env))
+          ? options.getRuntimeDb(options.env)
+          : null;
+        if (rotatedCurrentDb && (rotatedCurrentDb as { status?: string }).status !== 'closed') {
+          const currentBatch = rotatedCurrentDb.batch();
           currentBatch.put(KEY_HEAD, encodeBuffer(resetHead));
           await writeBatch(currentBatch);
         }
