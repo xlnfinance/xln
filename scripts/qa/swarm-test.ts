@@ -591,6 +591,9 @@ const runCrossPlatformMultisigs = async (econ: SwarmEconomy) => {
       }
     }
 
+    // Restore offline board members and advance one local block so fresh J-prefix attestations complete the quorum round.
+    await syncChain(env, 1);
+    await processJEvents(env);
     await processRuntime(env, [{ entityId, signerId: members[0]!.signer, entityTxs: [{ type: 'chat', data: { from: members[0]!.signer, message: `${spec.label} quorum` } }] }]);
     await converge(env, 30);
     const hAfterQuorum = findReplica(env, entityId)[1].state.height;
