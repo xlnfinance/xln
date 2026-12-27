@@ -3,6 +3,7 @@ import type { DaemonRpcClient, DaemonRoute } from '../daemon-client';
 import { serializeTaggedJson } from '../../core/protocol/serialization';
 import { TAKER_BPS, notional } from '../exchange/exchange-model';
 import { atoms, units, getAsset, getMarket, XLN_ASSETS } from './markets';
+import { decodeDeliveryQuote } from './quote-codec';
 import type { Bridge } from './bridge-api';
 
 export type DeliveryQuote = {
@@ -32,7 +33,7 @@ function read(store: CustodyStore, id: unknown) {
   if (typeof id !== 'string') throw new Error('INVALID_DELIVERY');
   const row = store.db.query<Row, [string]>('SELECT * FROM deliveries WHERE id=?').get(id);
   if (!row) throw new Error('INVALID_DELIVERY');
-  return { row, quote: JSON.parse(row.quote) as DeliveryQuote };
+  return { row, quote: decodeDeliveryQuote(row.quote) };
 }
 function reserve(store: CustodyStore, row: Row, q: DeliveryQuote) {
   const token = getAsset(q.asset);

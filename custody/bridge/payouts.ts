@@ -2,6 +2,7 @@ import type { CustodyStore } from '../store';
 import { TAKER_BPS, notional } from '../exchange/exchange-model';
 import type { Bridge } from './bridge-api';
 import { atoms, atomsOrZero, getMarket, units } from './markets';
+import { decodePayoutQuote } from './quote-codec';
 
 export type PayoutQuote = {
   id: string;
@@ -104,7 +105,7 @@ export class Payouts {
     // Only a quote that bought nothing is ever deleted, a minute after its end.
     if (!row) throw Error(/^po_[0-9a-f]{32}$/.test(id) ? 'QUOTE_EXPIRED' : 'INVALID_PAYOUT');
     const { quote, ...view } = row;
-    const q = JSON.parse(quote) as PayoutQuote;
+    const q = decodePayoutQuote(quote);
     if (row.transferId && !row.status) throw Error('PAYOUT_TRANSFER_MISSING');
     return { ...q, ...view, status: row.status ?? (Date.now() >= q.expiresAt ? 'expired' : 'quoted') };
   }

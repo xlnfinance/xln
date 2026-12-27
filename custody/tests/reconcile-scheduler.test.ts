@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Bridge } from '../bridge/bridge-api';
 import { MARKETS } from '../bridge/markets';
+import { decodeDeliveryQuote, decodePayoutQuote } from '../bridge/quote-codec';
 import { createReconcileScheduler, type ReconcileHealthStatus } from '../reconcile-scheduler';
 import { CustodyStore } from '../store';
 
@@ -212,16 +213,23 @@ describe('custody reconcile scheduler', () => {
         rollbackStore.close();
       }
 
-      // Two OS processes racing to initialize Bridge exchange schema on the same WAL file both succeed cleanly.
+      // Two OS processes synchronized at a ready/go barrier racing to initialize Bridge on the same WAL file.
       const racePath = join(dir, 'race.sqlite');
+      const goFile = join(dir, 'go');
       const initDb = new CustodyStore(racePath);
       initDb.close();
       const workerCode = `
-        const [dbPath, bridgeMod, storeMod] = process.argv.slice(1);
+        import { existsSync, writeFileSync } from 'node:fs';
+        const [dbPath, bridgeMod, storeMod, readyFile, goPath] = process.argv.slice(1);
         const { Bridge } = await import(bridgeMod);
         const { CustodyStore } = await import(storeMod);
         const store = new CustodyStore(dbPath);
         try {
+          writeFileSync(readyFile, '1');
+          const deadline = Date.now() + 5000;
+          while (!existsSync(goPath) && Date.now() < deadline) {
+            await Bun.sleep(5);
+          }
           new Bridge(store, { mode: 'simulation', dbPath, enabled: [] }, 'http://localhost:8080/ui/');
           const seeded = store.db.query("SELECT value FROM exchange_meta WHERE key='markets_seeded'").get();
           const count = store.db.query('SELECT COUNT(*) AS c FROM exchange_markets').get();
@@ -232,9 +240,20 @@ describe('custody reconcile scheduler', () => {
       `;
       const bridgeMod = join(import.meta.dir, '..', 'bridge', 'bridge-api.ts');
       const storeMod = join(import.meta.dir, '..', 'store.ts');
-      const spawn = () =>
-        Bun.spawn([process.execPath, '-e', workerCode, racePath, bridgeMod, storeMod], { stdout: 'pipe', stderr: 'pipe' });
-      const [p1, p2] = [spawn(), spawn()];
+      const ready1 = join(dir, 'ready-1');
+      const ready2 = join(dir, 'ready-2');
+      const spawn = (readyFile: string) =>
+        Bun.spawn([process.execPath, '-e', workerCode, racePath, bridgeMod, storeMod, readyFile, goFile], {
+          stdout: 'pipe',
+          stderr: 'pipe',
+        });
+      const [p1, p2] = [spawn(ready1), spawn(ready2)];
+      const waitDeadline = Date.now() + 5000;
+      while ((!existsSync(ready1) || !existsSync(ready2)) && Date.now() < waitDeadline) {
+        await Bun.sleep(5);
+      }
+      expect(existsSync(ready1) && existsSync(ready2)).toBe(true);
+      writeFileSync(goFile, '1');
       const [c1, c2] = await Promise.all([p1.exited, p2.exited]);
       const [o1, o2] = await Promise.all([new Response(p1.stdout).text(), new Response(p2.stdout).text()]);
       const [e1, e2] = await Promise.all([new Response(p1.stderr).text(), new Response(p2.stderr).text()]);
@@ -259,5 +278,46 @@ describe('custody reconcile scheduler', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  test('decodeDeliveryQuote and decodePayoutQuote fail loudly on corrupt JSON or invalid shapes', () => {
+    const validDelivery = {
+      id: 'dv_1',
+      source: 'USD',
+      asset: 'USDC',
+      amount: '10',
+      entityId: '0x11',
+      net: '9.9',
+      routeFee: '0.1',
+      tradeFee: '0',
+      gross: '10',
+      price: '1',
+      expiresAt: 1_700_000_000_000,
+    };
+    const validPayout = {
+      id: 'po_1',
+      symbol: 'BTC',
+      network: 'bitcoin',
+      amount: '0.1',
+      address: 'bc1test',
+      price: '60000',
+      cost: '6000',
+      maxCost: '6100',
+      fee: '10',
+      networkFee: '0.0001',
+      net: '0.0999',
+      expiresAt: 1_700_000_000_000,
+    };
+    expect(decodeDeliveryQuote(JSON.stringify(validDelivery))).toEqual(validDelivery);
+    expect(() => decodeDeliveryQuote('{not-json')).toThrow('CORRUPT_DELIVERY_QUOTE');
+    expect(() => decodeDeliveryQuote(JSON.stringify({ ...validDelivery, expiresAt: 'later' }))).toThrow('CORRUPT_DELIVERY_QUOTE:expiresAt');
+    expect(() => decodeDeliveryQuote(JSON.stringify({ ...validDelivery, asset: 123 }))).toThrow('CORRUPT_DELIVERY_QUOTE:asset');
+    expect(() => decodeDeliveryQuote(JSON.stringify({ ...validDelivery, amount: '' }))).toThrow('CORRUPT_DELIVERY_QUOTE:amount');
+
+    expect(decodePayoutQuote(JSON.stringify(validPayout))).toEqual({ ...validPayout, symbol: 'BTC' });
+    expect(() => decodePayoutQuote('[]')).toThrow('CORRUPT_PAYOUT_QUOTE');
+    expect(() => decodePayoutQuote(JSON.stringify({ ...validPayout, symbol: 'DOGE' }))).toThrow('CORRUPT_PAYOUT_QUOTE:symbol');
+    expect(() => decodePayoutQuote(JSON.stringify({ ...validPayout, amount: 0.1 }))).toThrow('CORRUPT_PAYOUT_QUOTE:amount');
+    expect(() => decodePayoutQuote(JSON.stringify({ ...validPayout, expiresAt: null }))).toThrow('CORRUPT_PAYOUT_QUOTE:expiresAt');
   });
 });

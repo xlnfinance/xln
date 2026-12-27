@@ -1,7 +1,6 @@
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { DeliveryQuote } from './bridge/delivery';
-import type { PayoutQuote } from './bridge/payouts';
+import { decodeDeliveryQuote, decodePayoutQuote } from './bridge/quote-codec';
 import { SIMULATION_ACCOUNT, simulationInventory } from './exchange/exchange-maker-plan';
 import { requestId } from './bridge/rails';
 import { Database } from 'bun:sqlite';
@@ -309,7 +308,7 @@ function auditDeliveries(db: Database, catalog: CustodyCatalog, post: Post) {
   );
   let count = 0;
   for (const d of db.query<Delivery, []>('SELECT * FROM deliveries').iterate()) {
-    const q = JSON.parse(d.quote) as DeliveryQuote;
+    const q = decodeDeliveryQuote(d.quote);
     const bank = q.source === 'USD';
     check(
       q.id === d.id && q.expiresAt === d.expires && (d.bank_pending === 0 || (bank && d.bank_pending === 1)),
@@ -427,7 +426,7 @@ function auditPayouts(db: Database, catalog: CustodyCatalog) {
   );
   let count = 0;
   for (const p of confirmed.iterate()) {
-    const q = JSON.parse(p.quote) as PayoutQuote;
+    const q = decodePayoutQuote(p.quote);
     check(q.id === p.id && q.expiresAt === p.expires && ['BTC', 'SOL'].includes(q.symbol), 'INVALID_PAYOUT_QUOTE');
     const market = catalog.getMarket(q.symbol + '-USDC');
     const { base, quote } = market;
