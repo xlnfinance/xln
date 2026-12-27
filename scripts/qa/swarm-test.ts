@@ -21,6 +21,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { chromium, type BrowserContext, type Page } from 'playwright';
@@ -123,6 +124,18 @@ const buildPersonas = async (): Promise<Persona[]> => {
   return personas;
 };
 
+const pickFreePort = (): Promise<number> =>
+  new Promise((resolvePort, reject) => {
+    const server = createServer();
+    server.unref();
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      if (!addr || typeof addr === 'string') return server.close(() => reject(new Error('FREE_PORT_FAILED')));
+      server.close(err => (err ? reject(err) : resolvePort(addr.port)));
+    });
+  });
+
 const openGateOnPage = async (page: Page, url: string, name: string, passphrase: string): Promise<string | null> => {
   await page.goto(url, { waitUntil: 'domcontentloaded' });
   await page.locator('[data-testid="gate-stack"]').waitFor({ timeout: 30_000 });
@@ -131,10 +144,19 @@ const openGateOnPage = async (page: Page, url: string, name: string, passphrase:
   await page.getByTestId('gate-submit').click();
   const deadline = Date.now() + 50_000;
   let setupDone = false;
+  let copyDone = false;
   while (Date.now() < deadline) {
     if ((await page.getByTestId('home-entity-id').count()) > 0) break;
     const err = page.getByTestId('gate-error');
     if (await err.isVisible().catch(() => false)) throw new Error(`GATE_ERROR:${(await err.textContent())?.trim()}`);
+    const copy = page.getByTestId('copy-choice');
+    if (!copyDone && (await copy.isVisible().catch(() => false))) {
+      const restoreBtn = copy.getByRole('button', { name: /Restore from the tower/i }).first();
+      if (await restoreBtn.isVisible().catch(() => false)) {
+        await restoreBtn.click();
+        copyDone = true;
+      }
+    }
     const setup = page.getByTestId('wallet-setup');
     if (!setupDone && (await setup.isVisible().catch(() => false))) {
       const accept = page.getByTestId('setup-accept');
@@ -399,11 +421,14 @@ const openSwarmPair = async (
 };
 
 const setupSwarmEconomy = async (personas: Persona[]): Promise<SwarmEconomy> => {
+  const port = await pickFreePort();
+  const rpcUrl = `http://127.0.0.1:${port}`;
   const runtimeReplica = createEmptyEnv('swarm-25-runtime');
   const { env, jadapter, jurisdiction } = await bootScenario({
     name: 'swarm-cross-platform',
     signerIds: ['1', '2'],
     runtimeReplica,
+    rpcUrl,
   });
   env.quietRuntimeLogs = true;
   for (const p of personas) registerSignerKey(env, p.signerAddress, p.privateKeyBytes);
@@ -605,7 +630,15 @@ const main = async (): Promise<void> => {
       surfaceResults.push(...mobile.checks);
       iosSim = mobile.iosSim;
     }
-    const protocol = ONLY_SURFACES ? null : await runProtocolMicroeconomy(personas);
+    let protocol: Awaited<ReturnType<typeof runProtocolMicroeconomy>> | null = null;
+    let protocolError: string | null = null;
+    if (!ONLY_SURFACES) {
+      try {
+        protocol = await runProtocolMicroeconomy(personas);
+      } catch (err) {
+        protocolError = err instanceof Error ? err.message : String(err);
+      }
+    }
     const report = {
       mode: SMOKE ? 'smoke' : 'full',
       baseUrl: BASE_URL,
@@ -619,6 +652,7 @@ const main = async (): Promise<void> => {
       })),
       surfaceResults,
       protocol,
+      protocolError,
     };
     const jsonPath = join(OUT_DIR, 'swarm-25-latest.json');
     const mdPath = join(OUT_DIR, 'swarm-25-latest.md');
@@ -638,12 +672,12 @@ const main = async (): Promise<void> => {
       }),
       '',
       '## Protocol Microeconomy',
-      protocol ? `\`\`\`json\n${safeStringify(protocol)}\n\`\`\`` : 'skipped',
+      protocol ? `\`\`\`json\n${safeStringify(protocol)}\n\`\`\`` : (protocolError ? `FAILED: ${protocolError}` : 'skipped'),
     ];
     writeFileSync(mdPath, `${lines.join('\n')}\n`);
     console.log(safeStringify(report));
     const failedSurfaces = surfaceResults.filter(r => !r.ok).length;
-    if (failedSurfaces > 0) process.exitCode = 1;
+    if (failedSurfaces > 0 || protocolError) process.exitCode = 1;
   } finally {
     rmSync(tempRoot, { recursive: true, force: true });
   }
