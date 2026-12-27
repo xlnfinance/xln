@@ -213,7 +213,7 @@ function Overlay({ target, label, step, act, children }: { target: string; label
     light.current?.showPopover();
     bubble.current?.showPopover();
   }, [host]);
-  useFollow(target, bubble, light);
+  useFollow(target, bubble, light, host);
   return createPortal(
     <>
       <div ref={light} popover="manual" className="tour-light" aria-hidden="true" data-testid="tour-light" />
@@ -222,10 +222,11 @@ function Overlay({ target, label, step, act, children }: { target: string; label
 }
 
 /** Keeps the light on the control and the bubble beside it while the page scrolls, loads and changes. */
-function useFollow(target: string, bubble: RefObject<HTMLElement | null>, light: RefObject<HTMLDivElement | null>): void {
+function useFollow(target: string, bubble: RefObject<HTMLElement | null>, light: RefObject<HTMLDivElement | null>, host: Element): void {
   const shown = useRef<HTMLElement | null>(null);
   const since = useRef(0);
   const spotted = useRef<{ at: number; size: string; placed: Placed; free: boolean } | null>(null);
+  const trailingTimer = useRef(0);
   const follow = useCallback(() => {
     const box = bubble.current;
     const spot = light.current;
@@ -244,14 +245,24 @@ function useFollow(target: string, bubble: RefObject<HTMLElement | null>, light:
     const at: Box | null = node?.getBoundingClientRect() ?? null;
     const last = spotted.current;
     const known = `${Math.round(size.height)} ${view.width} ${view.height}`;
-    // The search for a free spot reads the whole page, so a resting bubble keeps its spot for a moment.
-    const nextSpot = phone || !last || node !== shown.current || last.size !== known || performance.now() - last.at > TICK_MS
+    const now = performance.now();
+    // The search for a free spot reads the whole page, so a resting bubble keeps its spot for a moment,
+    // and schedules one trailing pass after TICK_MS so the final scroll/mutation state always settles cleanly.
+    const recompute = phone || !last || node !== shown.current || last.size !== known || now - last.at > TICK_MS;
+    if (!recompute && last && trailingTimer.current === 0) {
+      const remaining = Math.max(16, TICK_MS - (now - last.at) + 4);
+      trailingTimer.current = window.setTimeout(() => {
+        trailingTimer.current = 0;
+        follow();
+      }, remaining);
+    }
+    const nextSpot = recompute
       ? (() => {
         if (!phone) {
           const protectedBoxes = protectedBy();
-          return { at: performance.now(), size: known, free: true, placed: placeDesktopBubble(at, protectedBoxes, node ? takenBy(node) : [], size, view, last?.free ? last.placed : null) };
+          return { at: now, size: known, free: true, placed: placeDesktopBubble(at, protectedBoxes, node ? takenBy(node) : [], size, view, last?.free ? last.placed : null) };
         }
-        return { at: performance.now(), size: known, free: false, placed: placeBubble(at, size, view) };
+        return { at: now, size: known, free: false, placed: placeBubble(at, size, view) };
       })()
       : last;
     spotted.current = nextSpot;
@@ -277,6 +288,8 @@ function useFollow(target: string, bubble: RefObject<HTMLElement | null>, light:
     follow();
     window.addEventListener('scroll', schedule, { capture: true, passive: true });
     window.addEventListener('resize', schedule, { passive: true });
+    window.addEventListener('animationend', schedule, { capture: true, passive: true });
+    window.addEventListener('transitionend', schedule, { capture: true, passive: true });
     const viewport = window.visualViewport;
     viewport?.addEventListener('resize', schedule, { passive: true });
     viewport?.addEventListener('scroll', schedule, { passive: true });
@@ -296,14 +309,20 @@ function useFollow(target: string, bubble: RefObject<HTMLElement | null>, light:
     mutationObserver?.observe(document.body, { childList: true, subtree: true, attributes: true });
     return () => {
       if (frame !== 0) cancelAnimationFrame(frame);
+      if (trailingTimer.current !== 0) {
+        clearTimeout(trailingTimer.current);
+        trailingTimer.current = 0;
+      }
       window.removeEventListener('scroll', schedule, true);
       window.removeEventListener('resize', schedule);
+      window.removeEventListener('animationend', schedule, true);
+      window.removeEventListener('transitionend', schedule, true);
       viewport?.removeEventListener('resize', schedule);
       viewport?.removeEventListener('scroll', schedule);
       resizeObserver?.disconnect();
       mutationObserver?.disconnect();
     };
-  }, [follow, bubble, light]);
+  }, [follow, bubble, light, host]);
 }
 
 /** The part of the screen that the wallet's own bars leave free. A sheet covers those bars. */

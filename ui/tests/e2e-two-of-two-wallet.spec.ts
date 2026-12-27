@@ -191,12 +191,16 @@ test(
         'Your request waits for the yes of other directors. Nothing has been done yet.',
         { timeout: 20_000 },
       );
+      const swapNotice = phone.getByTestId('board-notice').getByRole('button', { name: 'Read and vote' });
+      await expect(swapNotice).toBeVisible({ timeout: 20_000 });
+      await expect.poll(async () => JSON.stringify(await boardHead(phone, entityId)), { timeout: 20_000 })
+        .toBe(JSON.stringify(await boardHead(page, entityId)));
       await expect(phone.getByTestId('token-net-WETH')).toHaveCount(0);
       await expect.poll(async () => {
         const text = ((await phone.getByTestId('token-net-USDC').textContent()) ?? '').trim();
         return text ? parseMoney(text) : Number.NaN;
       }, { timeout: 10_000 }).toBe(postPayUsdc);
-      await phone.getByTestId('board-notice').getByRole('button', { name: 'Read and vote' }).click();
+      await swapNotice.click();
       await expect(proposalRow).toHaveCount(1, { timeout: 20_000 });
       await expect(proposalRow).toContainText('needed 2 of 2');
       await proposalRow.getByTestId('vote-yes').click();

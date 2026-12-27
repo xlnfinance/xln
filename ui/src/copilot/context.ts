@@ -182,7 +182,8 @@ export function buildCopilotLiveContext(input: Readonly<{
     alerts: {
       pendingJBatch,
       activeDisputeCount,
-      votesWanted: core?.proposals?.size ?? 0,
+      votesWanted:
+        wallet?.summaries.find(s => s.entityId.toLowerCase() === wallet.entityId.toLowerCase())?.votesWanted ?? 0,
     },
   };
 }

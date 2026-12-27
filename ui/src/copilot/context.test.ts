@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
-import { assertContextSafe, serializeCopilotContext, type CopilotLiveContext } from './context';
+import { assertContextSafe, buildCopilotLiveContext, serializeCopilotContext, type CopilotLiveContext } from './context';
+import type { WalletView } from '../runtime/views';
 
 test('assertContextSafe blocks forbidden secret keys and mnemonic runs', () => {
   expect(() => assertContextSafe('{"privateKey":"0xabc"}')).toThrow('COPILOT_SECRET_LEAK_BLOCKED');
@@ -65,4 +66,22 @@ test('serializeCopilotContext trims oversized context safely within 2200 chars',
   const parsed: unknown = JSON.parse(serialized);
   expect(typeof parsed).toBe('object');
   expect(parsed).not.toBeNull();
+});
+
+test('buildCopilotLiveContext uses canonical summary.votesWanted instead of raw proposals.size', () => {
+  const entityId = '0x1111111111111111111111111111111111111111111111111111111111111111';
+  const makeWallet = (votesWanted: number): WalletView => ({
+    entityId,
+    name: 'Board',
+    jurisdiction: 'sepolia',
+    accounts: [],
+    totals: [],
+    hubs: new Set<string>(),
+    usd: { net: 0, onchain: 0, reserve: 0, secured: 0, risk: 0, owed: 0, sendCapacity: 0, receiveCapacity: 0 },
+    summaries: [{ entityId, votesWanted }],
+    frame: { activeEntity: { core: { height: 1, proposals: new Map([['p1', {}], ['p2', {}]]) } } },
+  } as unknown as WalletView);
+
+  expect(buildCopilotLiveContext({ pathname: '/', wallet: makeWallet(0), visibleTargets: [] }).alerts.votesWanted).toBe(0);
+  expect(buildCopilotLiveContext({ pathname: '/', wallet: makeWallet(1), visibleTargets: [] }).alerts.votesWanted).toBe(1);
 });

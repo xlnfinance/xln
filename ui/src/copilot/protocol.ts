@@ -42,7 +42,7 @@ export type ParsedCopilotReply = Readonly<{
   actions: readonly CopilotAction[];
 }>;
 
-const DRAFT_TX_KINDS = new Set<string>([
+const DRAFT_TX_KINDS: ReadonlySet<string> = new Set<CopilotDraftTxKind>([
   'pay',
   'swap',
   'move',
