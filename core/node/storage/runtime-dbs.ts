@@ -722,6 +722,7 @@ export const withStorageConsistentRead = async <T>(
   if (pendingRotation) await pendingRotation;
   const lockPath = resolveStorageWriterLockPath(env);
   const recoveryKey = resolveStorageRotationMarkerPath(env);
+  let recoveryContentionRetries = 0;
   // Wait for our reader turn before probing crash markers so a live writer
   // holding a rotation marker never triggers a spurious STORAGE_WRITER_LOCK_HELD.
   while (true) {
@@ -733,8 +734,6 @@ export const withStorageConsistentRead = async <T>(
         const hasRestore = await storagePathExists(resolveStorageRestoreCleanupMarkerPath(env));
         if (hasRot || hasRestore) {
           needsRecovery = true;
-        } else {
-          storageEpochRecoveryCompleted.add(recoveryKey);
         }
       }
     } catch (error) {
@@ -742,10 +741,25 @@ export const withStorageConsistentRead = async <T>(
       throw error;
     }
     if (!needsRecovery) {
-      return withDurableStorageLock(env, lockPath, turn, fn, {}, false, false);
+      return withDurableStorageLock(env, lockPath, turn, async () => {
+        storageEpochRecoveryCompleted.add(recoveryKey);
+        return fn();
+      }, {}, false, false);
     }
     turn.end();
-    await recoverStorageEpochRotation(env);
+    try {
+      await recoverStorageEpochRotation(env);
+    } catch (error) {
+      if (
+        recoveryContentionRetries < 4 &&
+        error instanceof Error &&
+        error.message.startsWith('STORAGE_WRITER_LOCK_HELD')
+      ) {
+        recoveryContentionRetries += 1;
+        continue;
+      }
+      throw error;
+    }
   }
 };
 
@@ -1084,15 +1098,30 @@ const recoverStorageEpochRotationOnce = async (env: RuntimeReplica): Promise<voi
   await withStorageWriterLock(env, runBody);
 };
 
+const writerStorageEpochRecoveryPromises = new Map<string, Promise<void>>();
+
 const recoverStorageEpochRotation = async (env: RuntimeReplica): Promise<void> => {
   if (!nodeProcess) return;
   const key = resolveStorageRotationMarkerPath(env);
   const lockPath = resolveStorageWriterLockPath(env);
   // A caller that already holds the writer lock must never join a non-writer
-  // reader's recovery promise, which can fail with STORAGE_WRITER_LOCK_HELD.
+  // reader's recovery promise, which can fail with STORAGE_WRITER_LOCK_HELD,
+  // yet concurrent opens inside one writer (e.g. Promise.all) must serialize.
   if (heldWriterLocks?.getStore()?.has(lockPath)) {
-    await recoverStorageEpochRotationOnce(env);
-    storageEpochRecoveryCompleted.add(key);
+    if (storageEpochRecoveryCompleted.has(key)) return;
+    const existingWriter = writerStorageEpochRecoveryPromises.get(key);
+    if (existingWriter) {
+      await existingWriter;
+      return;
+    }
+    const writerRecovery = recoverStorageEpochRotationOnce(env);
+    writerStorageEpochRecoveryPromises.set(key, writerRecovery);
+    try {
+      await writerRecovery;
+      storageEpochRecoveryCompleted.add(key);
+    } finally {
+      writerStorageEpochRecoveryPromises.delete(key);
+    }
     return;
   }
   if (storageEpochRecoveryCompleted.has(key)) return;
@@ -1260,12 +1289,14 @@ export const rotateStorageEpochDb = async (
     await fs.rename(nextCurrentPath, currentPath);
     await fsyncStorageParentDirectory(currentPath);
     await removeStorageRotationMarker(env);
-    storageEpochRecoveryCompleted.delete(resolveStorageRotationMarkerPath(env));
   })();
   state.storageEpochRotatePromise = rotation;
   try {
     await rotation;
   } finally {
+    // Always invalidate before clearing the active-rotation flag so any failure
+    // mid-rotation forces recovery before a subsequent open can create an empty WAL.
+    storageEpochRecoveryCompleted.delete(resolveStorageRotationMarkerPath(env));
     if (state.storageEpochRotatePromise === rotation) {
       state.storageEpochRotatePromise = null;
     }

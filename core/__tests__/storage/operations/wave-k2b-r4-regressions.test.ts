@@ -328,3 +328,69 @@ test('withStorageConsistentRead waits for an active rotation instead of failing 
     await cleanup(namespace);
   }
 });
+
+test('cold saveEnvToDB deduplicates recovery across Promise.all opens with restore-cleanup marker', async () => {
+  const seed = 'wave k2b r5 cold save deduplicates restore cleanup marker';
+  const { env, namespace, entityId, signer } = await setupOneEpoch(seed);
+  try {
+    const tipHeight = env.state.height;
+    const tipFrame = await readPersistedStorageFrameRecord(env, tipHeight);
+    if (!tipFrame) throw new Error('TIP_FRAME_MISSING');
+    await closeRuntimeDb(env);
+    await closeInfraDb(env);
+
+    // Cold reopen: write a committed restore-cleanup marker, then run saveEnvToDB
+    // which opens storage-current and runtime-wal concurrently via Promise.all.
+    const coldEnv = createEmptyEnv(seed);
+    coldEnv.runtimeId = namespace;
+    coldEnv.dbNamespace = namespace;
+    coldEnv.quietRuntimeLogs = true;
+    registerSignerKey(coldEnv, signer, deriveSignerKeySync(seed, '1'));
+    coldEnv.state = env.state;
+    await writeStorageRestoreCleanupMarker(coldEnv, {
+      version: 1,
+      height: tipHeight,
+      postStateHash: tipFrame.postStateHash,
+    });
+    coldEnv.state.height += 1;
+    coldEnv.state.timestamp += 1_000;
+    await saveEnvToDB(coldEnv, { runtimeTxs: [], entityInputs: [] }, [], new Map(), {
+      forceMaterialize: true,
+    });
+    expect(existsSync(resolveStorageRestoreCleanupMarkerPath(coldEnv))).toBe(false);
+    expect((await listArchivedWalEpochs(coldEnv)).length).toBe(0);
+    await closeRuntimeDb(coldEnv);
+    await closeInfraDb(coldEnv);
+  } finally {
+    await closeRuntimeDb(env);
+    await closeInfraDb(env);
+    await cleanup(namespace);
+  }
+});
+
+test('concurrent archive readers never recreate a ghost epoch directory during cutoff', async () => {
+  const seed = 'wave k2b r5 concurrent archive readers no ghost dir';
+  const { env, namespace } = await setupOneEpoch(seed);
+  try {
+    const { cutOffRuntimeHistoryUnlocked, withArchivedWalEpochDb } = await import(
+      '../../../node/storage/database/epoch-archive'
+    );
+    const epochs = await listArchivedWalEpochs(env);
+    expect(epochs.length).toBe(1);
+    const target = epochs[0];
+    if (!target) throw new Error('EPOCH_MISSING');
+
+    const results = await Promise.allSettled([
+      cutOffRuntimeHistoryUnlocked(env, { retainArchivedEpochs: 0 }),
+      withArchivedWalEpochDb(target.path, async db => db.get(KEY_HEAD)),
+      withArchivedWalEpochDb(target.path, async db => db.get(KEY_HEAD)),
+    ]);
+    expect(results[0]?.status).toBe('fulfilled');
+    expect(existsSync(target.path)).toBe(false);
+    expect((await listArchivedWalEpochs(env)).length).toBe(0);
+  } finally {
+    await closeRuntimeDb(env);
+    await closeInfraDb(env);
+    await cleanup(namespace);
+  }
+});

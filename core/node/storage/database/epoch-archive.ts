@@ -103,9 +103,23 @@ const acquireArchivedDb = async (epochPath: string): Promise<{ handle: ArchivedD
       keyEncoding: 'binary',
       createIfMissing: false,
     });
+    const openPromise = (async () => {
+      // Check CURRENT before db.open(): classic-level calls CreateDir even with
+      // createIfMissing: false, which would recreate a ghost dir after cutoff.
+      const fs = await import('fs/promises');
+      try {
+        await fs.stat(join(epochPath, 'CURRENT'));
+      } catch (error) {
+        if ((error as { code?: unknown })?.code === 'ENOENT') {
+          throw new Error(`STORAGE_EPOCH_ARCHIVE_MISSING:${epochPath}`, { cause: error });
+        }
+        throw error;
+      }
+      await db.open();
+    })();
     const handle: ArchivedDbHandle = {
       db,
-      openPromise: db.open(),
+      openPromise,
       refs: 1,
       closing: false,
       waiters: [],

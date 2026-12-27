@@ -44,7 +44,7 @@ const assertFreshDestination = async (deps: RecoveryArchiveImportDeps, env: Runt
     throw new Error('RECOVERY_IMPORT_DESTINATION_OPEN_FAILED');
   await assertEmpty(deps.getRuntimeWalDb(env));
   await assertEmpty(deps.getInfraDb(env));
-  if ((await listArchivedWalEpochs(env)).length > 0) throw new Error('RECOVERY_IMPORT_DESTINATION_NOT_EMPTY');
+  if ((await listArchivedWalEpochs(env, { measureBytes: false })).length > 0) throw new Error('RECOVERY_IMPORT_DESTINATION_NOT_EMPTY');
   await assertRuntimeActivityViewEmpty(env);
 };
 
