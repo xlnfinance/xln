@@ -127,7 +127,7 @@ test('cross-j multi-lot sub-step fill persists execution progress, shrinks remai
   })!;
   expect(stepped).toMatchObject({ fillSeq: 3, cancelRemainder: false });
   expect(applyCrossJurisdictionFillProgress(afterSub, buildCrossJurisdictionFillProgressData(stepped), 3_000))
-    .toMatchObject({ cumulativeFillRatio: 2, executionTargetAmount: 3_100n });
+    .toMatchObject({ cumulativeFillRatio: 3, executionTargetAmount: 3_100n });
 });
 
 test('cooperativeCrossJurisdictionSourceSpend applies buy-side fair-spend floor when settled target exceeds executed target', () => {

@@ -96,11 +96,10 @@ requireCondition(
 const step = { fillSeq: 1, cumulativeExecutionSourceAmount: 1n, cumulativeExecutionTargetAmount: 1n };
 requireCondition(applyCrossJurisdictionFillProgress(makeRoute(), step, 1) !== undefined, 'a first fill must be accepted');
 const total = makeRoute().target.amount;
-const quarterFloor = Number(((total / 4n) * BigInt(UINT16_MAX)) / total);
-requireCondition(crossJurisdictionFillRatioAfter(makeRoute(), total / 4n) === quarterFloor, 'the ratio must floor the traded target');
+requireCondition(crossJurisdictionFillRatioAfter(makeRoute(), total / 4n) === quarter, 'the ratio must follow the traded target');
 requireCondition(crossJurisdictionFillRatioAfter(makeRoute(), total) === UINT16_MAX, 'a full trade must reach the full ratio');
 requireCondition(
-  crossJurisdictionFillRatioAfter(makeRoute({ cumulativeFillRatio: quarterFloor }), total / 4n + 1n) === quarterFloor,
+  crossJurisdictionFillRatioAfter(makeRoute({ cumulativeFillRatio: quarter }), total / 4n + 1n) === quarter,
   'a trade below one ratio step must leave the ratio',
 );
 for (const bad of [

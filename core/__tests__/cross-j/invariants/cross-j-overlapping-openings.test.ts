@@ -1262,7 +1262,7 @@ test('a user who returns to a dispute of the Hub starts the other one and claims
     expect(claims).toHaveLength(1);
     for (const claim of claims) await (await source.adapter.depository.registerHashLadderReveal(claim)).wait();
     const ratio = await paidRatio(source, pull);
-    expect(AMOUNT * BigInt(ratio) / 65_535n).toBe((AMOUNT * (((AMOUNT / 2n) * 65_535n) / AMOUNT)) / 65_535n);
+    expect(AMOUNT * BigInt(ratio) / 65_535n).toBe(AMOUNT / 2n);
     expect([disputeOf(user.source, hub.source), disputeOf(user.target, hub.target)]).toEqual([undefined, undefined]);
 
     // The person is back. The wallet reads the paying chain, and no message of the Hub reaches it.

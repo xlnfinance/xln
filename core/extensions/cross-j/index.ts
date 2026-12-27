@@ -11,6 +11,7 @@ import {
   type HashLadderReveal,
 } from '../../protocol/htlc/hash-ladder';
 import { crossJurisdictionBookOwnerRef, deriveCanonicalCrossJurisdictionMarket } from './market';
+import { deriveCanonicalSwapFillRatio } from '../../books/swap/swap-execution';
 import { abiSchemaFromType, encodeAbiParams } from '../../protocol/crypto/abi-encode';
 import {
   requireCrossJurisdictionOpeningRefusal,
@@ -31,11 +32,10 @@ export function cooperativeCrossJurisdictionSourceSpend(
 ): bigint | undefined {
   if (deriveCanonicalCrossJurisdictionMarket(route).sourceIsBase || grossSourceAmount === 0n) return undefined;
   const exact = route.executionSourceAmount;
-  if (exact === undefined || exact <= 0n) {
+  if (exact === undefined || exact <= 0n || exact > grossSourceAmount) {
     throw haltRuntimeFailure('CROSS_J_SOURCE_EXECUTION_INVALID',
       `CROSS_J_SOURCE_EXECUTION_INVALID:${route.orderId}:exact=${String(exact)}:gross=${grossSourceAmount}`);
   }
-  const cappedExact = exact > grossSourceAmount ? grossSourceAmount : exact;
   if (grossTargetAmount !== undefined) {
     const executedTarget = route.executionTargetAmount;
     if (executedTarget !== undefined && executedTarget > 0n && grossTargetAmount > executedTarget) {
@@ -43,7 +43,7 @@ export function cooperativeCrossJurisdictionSourceSpend(
       return fairFloor >= grossSourceAmount ? grossSourceAmount : fairFloor;
     }
   }
-  return cappedExact;
+  return exact;
 }
 
 export function isCrossJurisdictionTerminalStatus(status: CrossJurisdictionSwapStatus | undefined): boolean {
@@ -134,19 +134,13 @@ export function getCrossJurisdictionExecutedAmounts(route: CrossJurisdictionSwap
 }
 
 /**
- * The one rule that turns traded amounts into the fill ratio: floor to the largest uint16 step
- * whose target claim never exceeds traded target, preventing rounding surplus drain against a Hub.
- * It moves only when both claims grow, so a trade below one step leaves it unchanged.
+ * The one rule that turns traded amounts into the fill ratio: the first ratio whose target claim
+ * covers the traded target. It moves only when both claims grow, so a trade below one step leaves it.
  */
 export function crossJurisdictionFillRatioAfter(route: CrossJurisdictionSwapRoute, executedTarget: bigint): number {
   const previous = getCrossJurisdictionCommittedFillAmounts(route);
-  const ratio = previous.targetTotal <= 0n || executedTarget <= 0n
-    ? 0
-    : executedTarget >= previous.targetTotal
-      ? CROSS_J_MAX_FILL_RATIO
-      : Number((executedTarget * BigInt(CROSS_J_MAX_FILL_RATIO)) / previous.targetTotal);
-  return ratio > previous.fillRatio
-    && projectCrossJurisdictionFill(previous.sourceTotal, ratio) > previous.filledSourceAmount
+  const ratio = deriveCanonicalSwapFillRatio(previous.targetTotal, executedTarget);
+  return projectCrossJurisdictionFill(previous.sourceTotal, ratio) > previous.filledSourceAmount
     && projectCrossJurisdictionFill(previous.targetTotal, ratio) > previous.filledTargetAmount
     ? ratio
     : previous.fillRatio;
@@ -168,10 +162,11 @@ export function applyCrossJurisdictionFillProgress(
     || source > BigInt(route.source.amount) || target > BigInt(route.target.amount)
   ) return undefined;
   const cumulativeFillRatio = crossJurisdictionFillRatioAfter(route, target);
-  // Compare against exact order totals (no rounding) so floored uint16 steps never reject limit-price fills.
+  // A trade at the limit price or better never spends more quote than its ratio claims, and the close
+  // pays exactly that spend.
   if (
     !deriveCanonicalCrossJurisdictionMarket(route).sourceIsBase
-    && source * BigInt(route.target.amount) > target * BigInt(route.source.amount)
+    && source > projectCrossJurisdictionFill(BigInt(route.source.amount), cumulativeFillRatio)
   ) return undefined;
   return {
     ...route,

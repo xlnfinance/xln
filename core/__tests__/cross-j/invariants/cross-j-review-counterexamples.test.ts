@@ -458,7 +458,7 @@ test('a fill step above the limit price is refused', () => {
     fillSeq: 2, cumulativeExecutionSourceAmount: source, cumulativeExecutionTargetAmount: 32_000_000n }, 2_000);
   expect(step(40_000_000n)).toBeUndefined();
   expect(step(32_000_000n)).toMatchObject({ cumulativeFillRatio: 32_000, executionSourceAmount: 32_000_000n });
-  // The ratio floors to protect Hub reserves, and the limit-price check compares exact amounts.
+  // The ratio rounds up, so a trade exactly at the limit price is always within its claim.
   const small: CrossJurisdictionSwapRoute = { ...route, source: { ...route.source, amount: 10_000n }, target: { ...route.target, amount: 10_000n } };
   for (let amount = 1n; amount <= 10_000n; amount += 1n) {
     expect(applyCrossJurisdictionFillProgress(small, { fillSeq: 1, cumulativeExecutionSourceAmount: amount, cumulativeExecutionTargetAmount: amount }, 2_000)).toBeDefined();
@@ -578,7 +578,7 @@ test('a cancelled order in the book of another Entity closes only after the remo
   expect(requested.outputs).toMatchObject([{ entityId: entity('03'), entityTxs: [{ type: 'removeCrossJurisdictionBookOrder',
     data: { orderId: route.orderId } }] }]);
 
-  const traded = { status: 'partially_filled' as const, fillSeq: 1, cumulativeFillRatio: 32_767, executionSourceAmount: 500n, executionTargetAmount: 450n };
+  const traded = { status: 'partially_filled' as const, fillSeq: 1, cumulativeFillRatio: 32_768, executionSourceAmount: 500n, executionTargetAmount: 450n };
   const confirm = (cumulativeExecutionSourceAmount: bigint) => applyEntityTx(env, requested.newState, {
     type: 'crossJurisdictionFillNotice',
     data: { orderId: route.orderId, fillSeq: 1, cumulativeExecutionSourceAmount, cumulativeExecutionTargetAmount: 450n, cancelRemainder: true },
