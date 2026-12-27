@@ -3,6 +3,7 @@ import type { RuntimeAdapter, RuntimeAdapterReadQuery } from '@xln/core/node/api
 import { getAdapter } from './adapter';
 import { useApp } from './store';
 import { createActivityPageReader } from './financial/activity-reader';
+import { createAdapterReadCache, type AdapterReadCache } from './read-cache';
 import { createSubmissionGuard } from './submission';
 
 export type ReadState<T> = {
@@ -40,17 +41,14 @@ export function useSubmission<Action extends string>(onError?: (message: string)
   return { busy, submit };
 }
 
-type SharedInFlight = { key: string; height: number; promise: Promise<unknown> };
-type SharedCacheEntry = { height: number; value: unknown };
 let sharedState: {
   adapter: RuntimeAdapter;
-  cache: Map<string, SharedCacheEntry>;
-  inFlight: Map<string, SharedInFlight>;
+  cache: AdapterReadCache;
 } | null = null;
 
 function getSharedAdapterState(adapter: RuntimeAdapter) {
   if (!sharedState || sharedState.adapter !== adapter) {
-    sharedState = { adapter, cache: new Map(), inFlight: new Map() };
+    sharedState = { adapter, cache: createAdapterReadCache() };
   }
   return sharedState;
 }
@@ -73,8 +71,8 @@ export function useAdapterRead<T>(path: string | null, query?: RuntimeAdapterRea
   const readCached = (): { hit: boolean; value: T | null } => {
     const adapter = getAdapter();
     if (!path || path === 'activity' || !adapter || status !== 'connected') return { hit: false, value: null };
-    const entry = getSharedAdapterState(adapter).cache.get(readKey);
-    return entry && entry.height === height ? { hit: true, value: entry.value as T } : { hit: false, value: null };
+    const cached = getSharedAdapterState(adapter).cache.get<T>(readKey, height);
+    return cached.hit ? { hit: true, value: cached.value } : { hit: false, value: null };
   };
   const initial = readCached();
   const [resolvedKey, setResolvedKey] = useState<string | null>(() => (initial.hit ? readKey : null));
@@ -101,50 +99,49 @@ export function useAdapterRead<T>(path: string | null, query?: RuntimeAdapterRea
     let cancelled = false;
     const shared = getSharedAdapterState(adapter);
     // Repeated effects, concurrent callers, and route switches join the same
-    // height-keyed cache and in-flight read; manual refresh bypasses the cache.
-    if (!activityReader && manualTick === 0) {
-      const cached = shared.cache.get(readKey);
-      if (cached && cached.height === height) {
-        setData(cached.value as T);
+    // height- and epoch-keyed LRU cache and in-flight read.
+    if (!activityReader) {
+      const cached = shared.cache.get<T>(readKey, height);
+      if (cached.hit) {
+        setData(cached.value);
         setResolvedKey(readKey);
         setError(null);
         return;
       }
-    }
-    const requestKey = JSON.stringify([readKey, manualTick, status]);
-    let request: { key: string; height: number; promise: Promise<T> } | null = null;
-    if (activityReader) {
-      const existing = localInFlight.current;
-      if (existing && existing.adapter === adapter && existing.key === requestKey) {
-        request = existing;
-      } else {
-        const promise = activityReader(adapter, height) as Promise<T>;
-        const next = { adapter, key: requestKey, height, promise };
-        localInFlight.current = next;
-        const release = () => {
-          if (localInFlight.current === next) localInFlight.current = null;
-        };
-        void promise.then(release, release);
-        request = next;
-      }
-    } else {
-      const existing = shared.inFlight.get(requestKey);
-      if (existing) {
-        request = existing as { key: string; height: number; promise: Promise<T> };
-      } else {
-        const promise = adapter.read<T>(path, query).then(result => {
-          const prev = shared.cache.get(readKey);
-          if (!prev || height >= prev.height) shared.cache.set(readKey, { height, value: result });
-          return result;
+      const promise = shared.cache.read<T>(readKey, height, status, () => adapter.read<T>(path, query));
+      promise
+        .then(result => {
+          if (cancelled || gen !== generation.current) return;
+          setData(result);
+          setResolvedKey(readKey);
+          setError(null);
+        })
+        .catch((readError: unknown) => {
+          if (cancelled || gen !== generation.current) return;
+          setData(null);
+          setResolvedKey(readKey);
+          setError(readError instanceof Error ? readError.message : String(readError));
         });
-        const next: SharedInFlight = { key: requestKey, height, promise };
-        shared.inFlight.set(requestKey, next);
-        const release = () => {
-          if (shared.inFlight.get(requestKey) === next) shared.inFlight.delete(requestKey);
-        };
-        void promise.then(release, release);
-        request = { key: requestKey, height, promise };
-      }
+      return () => {
+        cancelled = true;
+      };
+    }
+    // The incremental activity page reader mutates page state and must
+    // serialize overlapping height ticks rather than racing concurrently.
+    const requestKey = JSON.stringify([readKey, manualTick, status]);
+    let request: { key: string; height: number; promise: Promise<T> };
+    const existing = localInFlight.current;
+    if (existing && existing.adapter === adapter && existing.key === requestKey) {
+      request = existing;
+    } else {
+      const promise = activityReader(adapter, height) as Promise<T>;
+      const next = { adapter, key: requestKey, height, promise };
+      localInFlight.current = next;
+      const release = () => {
+        if (localInFlight.current === next) localInFlight.current = null;
+      };
+      void promise.then(release, release);
+      request = next;
     }
     const requestedHeight = request.height;
     request.promise
@@ -169,7 +166,7 @@ export function useAdapterRead<T>(path: string | null, query?: RuntimeAdapterRea
 
   const refresh = useCallback(() => {
     const adapter = getAdapter();
-    if (adapter && sharedState?.adapter === adapter) sharedState.cache.delete(readKey);
+    if (adapter) getSharedAdapterState(adapter).cache.invalidate(readKey);
     setManualTick(t => t + 1);
   }, [readKey]);
 
