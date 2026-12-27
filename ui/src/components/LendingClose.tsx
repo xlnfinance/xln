@@ -4,7 +4,7 @@ import type { WalletView } from '../runtime/views';
 import { sendEntityTxs } from '../runtime/tx';
 import { getAdapter } from '../runtime/adapter';
 import { useApp } from '../runtime/store';
-import { amountInputText, formatMoney } from '../runtime/format';
+import { amountInputText, formatExactMoney } from '../runtime/format';
 import { catalogForDepository, getTokenMeta } from '../runtime/token-meta';
 import { counterpartyFeePolicy } from '../runtime/financial/manage';
 import { ReceiveCapacity } from './ReceiveCapacity';
@@ -66,7 +66,7 @@ export function LendingClose({
   const formatTariffAmount = (value: bigint) =>
     tokenMetadataVerified ? `${amountInputText(value, meta.decimals)} ${meta.symbol}` : `${value.toString()} base units (Token #${pool.tokenId})`;
   const formatCloseAmount = (value: bigint) =>
-    tokenMetadataVerified ? `${formatMoney(value, meta.decimals)} ${meta.symbol}` : `${value.toString()} base units (Token #${pool.tokenId})`;
+    tokenMetadataVerified ? `${formatExactMoney(value, meta.decimals)} ${meta.symbol}` : `${value.toString()} base units (Token #${pool.tokenId})`;
   const tariff = counterpartyFeePolicy(account.doc, account.isLeft, pool.tokenId, Date.now());
   const clockInput = hubClock ?? bankAheadMs;
   const evaluationNow = lendingCloseEvaluationNow(Date.now(), clockInput);
@@ -153,8 +153,8 @@ export function LendingClose({
       {earlyForfeitsCoupon && (
         <p className="note" data-testid="lending-early-close">
           {matureClosePendingClock
-            ? `The term ends on ${new Date(early.endsAt).toLocaleString()}. Closing before the hub signs after maturity forfeits ${formatCloseAmount(early.interest)} of interest and guarantees ${formatCloseAmount(pool.principalAmount)} (or ${formatCloseAmount(pool.closeAmount)} if signed after maturity).`
-            : `The term ends on ${new Date(early.endsAt).toLocaleString()}. If you close now, you lose ${formatCloseAmount(early.interest)} of interest and get your own money back.`}
+            ? `The term ends on ${new Date(early.endsAt).toLocaleString()}. Closing before maturity forfeits ${formatCloseAmount(early.interest)} of interest; the timestamp of your first signed Account frame fixes whether you receive ${formatCloseAmount(pool.principalAmount)} or ${formatCloseAmount(pool.closeAmount)} when the hub pays.`
+            : `The term ends on ${new Date(early.endsAt).toLocaleString()}. If you close now, you lose ${formatCloseAmount(early.interest)} of interest and get at least ${formatCloseAmount(pool.principalAmount)} back when the hub pays.`}
         </p>
       )}
       {pool.termId === 'demand' && <p className="note">The exact amount is known when the hub confirms. You keep the interest earned. If the hub fails, only collateral brings this money back.</p>}

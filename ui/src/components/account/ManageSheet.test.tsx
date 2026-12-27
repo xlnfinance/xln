@@ -127,11 +127,23 @@ test('savings say what an early close costs and what a dispute does to them', as
     />,
   );
   expect(skewedHtml).toContain('lending-early-close');
-  expect(skewedHtml).toContain('guarantees 5000 base units (Token #1)');
-  expect(skewedHtml).toContain('or 5050 base units (Token #1) if signed after maturity');
+  expect(skewedHtml).toContain('first signed Account frame fixes whether you receive 5000 base units (Token #1) or 5050 base units (Token #1) when the hub pays');
+  expect(skewedHtml).not.toContain('guarantees');
   expect(skewedHtml).toContain('Request withdrawal of 5000 base units (Token #1)');
   expect(skewedHtml).not.toContain('Close and receive 5050 base units (Token #1)');
   expect(skewedHtml).not.toContain('Request withdrawal of 5050 base units (Token #1)');
+
+  // Exact formatting must never round sub-cent principal up (1.006 USDC != 1.01 USDC).
+  await loadAssets(ownNetwork);
+  const subCentHtml = renderToStaticMarkup(
+    <LendingClose
+      pool={{ ...pool, tokenId: 7, principalAmount: 1_006_000n, closeAmount: 1_016_060n, status: 'open', matured: true, maturesAt: Date.now() + 5_000 }}
+      wallet={{ ...wallet, accounts: [{ ...hub, disputed: false }] }}
+      onSubmitted={() => {}}
+    />,
+  );
+  expect(subCentHtml).toContain('1.006 EURX');
+  expect(subCentHtml).not.toContain('1.01 EURX');
 
   const maturedHtml = renderToStaticMarkup(
     <LendingClose
