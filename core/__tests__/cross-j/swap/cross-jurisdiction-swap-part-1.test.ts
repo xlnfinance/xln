@@ -571,7 +571,7 @@ describe('cross-jurisdiction hashledger swap', () => {
     const unrelated: RoutedEntityInput = {
       runtimeId: addr('e1'),
       entityId: sourceHub,
-      signerId: sourceHubSigner,
+      signerId: addr('57'),
       from: addr('f0'),
       entityTxs: [],
     };
@@ -579,7 +579,7 @@ describe('cross-jurisdiction hashledger swap', () => {
       { pairKey, sourceInputIndex: 1, targetInputIndex: 2 },
     ]);
     expect(selectPotentialCrossJAccountInputPairs([ackA, makeAckLeg(targetUser, targetUserSigner, targetJ, addr('f1'))])).toEqual([]);
-    expect(selectPotentialCrossJAccountInputPairs([ackA, ackB, makeAckLeg(sourceHub, sourceHubSigner, sourceJ, addr('f0'))])).toEqual([]);
+    expect(selectPotentialCrossJAccountInputPairs([ackA, ackB, makeAckLeg(sourceHub, addr('57'), sourceJ, addr('f0'))])).toEqual([]);
   });
 
   test('source hub materializes cross-j commitments once and validators replay them under different seeds', async () => {

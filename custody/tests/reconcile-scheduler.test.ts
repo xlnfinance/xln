@@ -210,8 +210,10 @@ describe('custody reconcile scheduler', () => {
         roStore.close();
       }
 
-      // Two OS processes racing to boot Bridge against the same brand-new SQLite file both succeed cleanly.
+      // Two OS processes racing to initialize Bridge exchange schema on the same WAL file both succeed cleanly.
       const racePath = join(dir, 'race.sqlite');
+      const initDb = new CustodyStore(racePath);
+      initDb.close();
       const workerCode = `
         const [dbPath, bridgeMod, storeMod] = process.argv.slice(1);
         const { Bridge } = await import(bridgeMod);
