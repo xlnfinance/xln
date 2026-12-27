@@ -1,5 +1,9 @@
 import { describe, expect, test } from 'bun:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Bridge } from '../bridge/bridge-api';
+import { MARKETS } from '../bridge/markets';
 import { createReconcileScheduler, type ReconcileHealthStatus } from '../reconcile-scheduler';
 import { CustodyStore } from '../store';
 
@@ -182,6 +186,74 @@ describe('custody reconcile scheduler', () => {
     } finally {
       console.error = savedError;
       store.close();
+    }
+  });
+
+  test('initializes exchange schema atomically on a file DB (rollback + 2-process race)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'xln-custody-init-'));
+    try {
+      // Fault mid-init (read-only after CustodyStore init) leaves zero exchange_* tables behind.
+      const roPath = join(dir, 'readonly.sqlite');
+      const roStore = new CustodyStore(roPath);
+      try {
+        roStore.db.exec('PRAGMA query_only = ON;');
+        expect(() =>
+          new Bridge(roStore, { mode: 'simulation', dbPath: roPath, enabled: [] }, 'http://localhost:8080/ui/'),
+        ).toThrow();
+        const tables = roStore.db
+          .query<{ name: string }, []>(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'exchange_%' ORDER BY name",
+          )
+          .all();
+        expect(tables).toEqual([]);
+      } finally {
+        roStore.close();
+      }
+
+      // Two OS processes racing to boot Bridge against the same brand-new SQLite file both succeed cleanly.
+      const racePath = join(dir, 'race.sqlite');
+      const workerCode = `
+        const [dbPath, bridgeMod, storeMod] = process.argv.slice(1);
+        const { Bridge } = await import(bridgeMod);
+        const { CustodyStore } = await import(storeMod);
+        const store = new CustodyStore(dbPath);
+        try {
+          new Bridge(store, { mode: 'simulation', dbPath, enabled: [] }, 'http://localhost:8080/ui/');
+          const seeded = store.db.query("SELECT value FROM exchange_meta WHERE key='markets_seeded'").get();
+          const count = store.db.query('SELECT COUNT(*) AS c FROM exchange_markets').get();
+          console.log('SEEDED=' + (seeded?.value ?? '') + ',COUNT=' + (count?.c ?? -1));
+        } finally {
+          store.close();
+        }
+      `;
+      const bridgeMod = join(import.meta.dir, '..', 'bridge', 'bridge-api.ts');
+      const storeMod = join(import.meta.dir, '..', 'store.ts');
+      const spawn = () =>
+        Bun.spawn([process.execPath, '-e', workerCode, racePath, bridgeMod, storeMod], { stdout: 'pipe', stderr: 'pipe' });
+      const [p1, p2] = [spawn(), spawn()];
+      const [c1, c2] = await Promise.all([p1.exited, p2.exited]);
+      const [o1, o2] = await Promise.all([new Response(p1.stdout).text(), new Response(p2.stdout).text()]);
+      const [e1, e2] = await Promise.all([new Response(p1.stderr).text(), new Response(p2.stderr).text()]);
+      expect({ c1, e1 }).toEqual({ c1: 0, e1: '' });
+      expect({ c2, e2 }).toEqual({ c2: 0, e2: '' });
+      expect(o1).toContain(`SEEDED=1,COUNT=${MARKETS.length}`);
+      expect(o2).toContain(`SEEDED=1,COUNT=${MARKETS.length}`);
+
+      const check = new CustodyStore(racePath);
+      try {
+        const sentinel = check.db.query<{ value: string }, []>(
+          "SELECT value FROM exchange_meta WHERE key='markets_seeded'",
+        ).get();
+        const marketCount = check.db.query<{ c: number }, []>(
+          'SELECT COUNT(*) AS c FROM exchange_markets',
+        ).get()!.c;
+        expect(sentinel?.value).toBe('1');
+        expect(marketCount).toBe(MARKETS.length);
+      } finally {
+        check.close();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });
