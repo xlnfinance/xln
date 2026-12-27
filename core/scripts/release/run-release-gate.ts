@@ -213,6 +213,7 @@ const reactWalletE2eUnits: GateStep[][] = (
     ['React basic tutorial E2E', 'e2e-tutorial-basic.spec.ts', 'tutorial-basic'],
     ['React advanced tutorial E2E', 'e2e-tutorial-advanced.spec.ts', 'tutorial-advanced'],
     ['React board replacement E2E', 'e2e-board-replacement.spec.ts', 'board-replacement'],
+    ['React 2-of-2 shared Entity E2E', 'e2e-two-of-two-wallet.spec.ts', 'two-of-two'],
     [
       'React home faucet and move E2E',
       'e2e-home-faucet.spec.ts,e2e-repeat-faucet.spec.ts,e2e-move.spec.ts',

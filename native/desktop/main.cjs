@@ -120,7 +120,7 @@ function resolveAsset(requestUrl) {
 	if (fs.existsSync(path.join(WEB_DIR, 'index.html'))) {
 		return resolveInDir(WEB_DIR, pathname, path.join(WEB_DIR, 'index.html'));
 	}
-	return resolveInDir(UI_DIR, pathname, path.join(UI_DIR, 'index.html'));
+	return resolveInDir(UI_DIR, pathname, null);
 }
 
 async function startStaticServer() {
@@ -137,8 +137,19 @@ async function startStaticServer() {
 			proxyHttpRequest(req, res, activeUpstream);
 			return;
 		}
+		const hasWebDir = fs.existsSync(path.join(WEB_DIR, 'index.html'));
+		if (!hasWebDir && pathname === '/app') {
+			res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+			res.end('Observer requires frontend/build (not bundled in this desktop build). Open /ui/ for the wallet.');
+			return;
+		}
 		const filePath = resolveAsset(req.url || '/');
 		if (!filePath) {
+			if (!hasWebDir && !/^\/ui2?(?:\/|$)/.test(pathname)) {
+				res.writeHead(302, { Location: '/ui/' });
+				res.end();
+				return;
+			}
 			res.writeHead(403);
 			res.end('Forbidden');
 			return;
@@ -246,11 +257,11 @@ function createMenu() {
 					accelerator: 'CmdOrCtrl+1',
 					click: () => navigateTo(walletEntryPath(false)),
 				},
-				{
+				...(fs.existsSync(path.join(WEB_DIR, 'index.html')) ? [{
 					label: 'Network Observer',
 					accelerator: 'CmdOrCtrl+2',
 					click: () => navigateTo('/app?observer=1'),
-				},
+				}] : []),
 				{
 					label: 'Network Status',
 					accelerator: 'CmdOrCtrl+3',

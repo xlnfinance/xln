@@ -1,4 +1,4 @@
-import { XLN_EXTENSION_ORIGIN } from '../../../support/site-origin';
+import { XLN_EXTENSION_ORIGIN, XLN_MOBILE_ORIGIN } from '../../../support/site-origin';
 import { canonicalizeRuntimeWsAudience } from '../../network/p2p/ws-protocol';
 
 const relayAudienceFromWebOrigin = (origin: string): string | null => {
@@ -31,8 +31,8 @@ export const resolveConfiguredRelayAudience = (input: {
   // A browser's Origin retains the public TLS scheme after a loopback proxy
   // terminates TLS. It is never authority by itself: only an exact
   // operator-configured audience can be selected.
-  // Our Chrome extension is served by no site, so like a program it is told by the address that it asked for.
-  if (input.origin && input.origin !== XLN_EXTENSION_ORIGIN) {
+  // Our Chrome extension and Capacitor mobile shell are served by no site, so match the address they asked for.
+  if (input.origin && input.origin !== XLN_EXTENSION_ORIGIN && input.origin !== XLN_MOBILE_ORIGIN) {
     const originAudience = relayAudienceFromWebOrigin(input.origin);
     return originAudience && input.configuredAudiences.has(originAudience)
       ? originAudience

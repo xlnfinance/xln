@@ -66,7 +66,7 @@ Targets:
   all        mobile + desktop + extension
 
 Flags:
-  --no-build     Reuse ui/dist (and frontend/build for desktop /app?observer=1)
+  --no-build     Reuse native/dist/mobile-wallet (mobile) or ui/dist + frontend/build (desktop)
   --open         Open the native IDE/shell after sync
   --smoke        Launch desktop shell once and exit
   --local-app    Build a locally signed macOS testnet app only, without distribution credentials
@@ -302,8 +302,9 @@ export const assertNativeReleaseCredentials = (targets: Platform[], flags: Set<s
 	}
 };
 
-// Capacitor mobile serves the wallet at root /. Verify base prefix and runtime bundle parity
-// so a hosted /ui/ build or stale worker never leaks into iOS/Android artifacts.
+// Capacitor mobile serves the wallet at root /. Verify base prefix, referenced assets,
+// site origin metadata, and runtime bundle parity so a hosted /ui/ build or stale worker
+// never leaks into iOS/Android artifacts.
 export function assertMobileWallet(walletDir: string): void {
 	for (const file of ['index.html', 'runtime.js', 'account-worker.js']) {
 		if (!existsSync(path.join(walletDir, file))) {
@@ -313,6 +314,20 @@ export function assertMobileWallet(walletDir: string): void {
 	const html = readFileSync(path.join(walletDir, 'index.html'), 'utf8');
 	if (html.includes('src="/ui/assets/') || !html.includes('src="/assets/')) {
 		throw new Error('MOBILE_WALLET_BASE_MISMATCH');
+	}
+	const siteMeta = html.match(/<meta\s+name="xln-site"\s+content="([^"]+)"\s*\/?>/i)?.[1]?.trim();
+	if (!siteMeta) {
+		throw new Error('MOBILE_WALLET_SITE_META_MISSING');
+	}
+	const siteUrl = new URL(siteMeta);
+	if (siteUrl.protocol !== 'https:' && !(siteUrl.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(siteUrl.hostname))) {
+		throw new Error(`MOBILE_WALLET_SITE_META_INVALID:${siteMeta}`);
+	}
+	for (const match of html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/gi)) {
+		const rel = match[1]!.slice(1);
+		if (!existsSync(path.join(walletDir, rel))) {
+			throw new Error(`MOBILE_WALLET_ASSET_MISSING:${rel}`);
+		}
 	}
 	const digest = runtimeDigest(walletDir);
 	for (const bundle of ['runtime', 'account-worker']) {
@@ -327,11 +342,22 @@ function ensureReactWalletBuild(flags: Set<string>): NativeArtifact[] {
 	const uiDir = path.join(ROOT, 'ui');
 	const reuse = flags.has('--no-build');
 	if (!reuse) {
+		const parsed = new URL(process.env.XLN_UI_STACK_ORIGIN || PUBLIC_SITE);
+		if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname))) {
+			throw new Error(`MOBILE_STACK_ORIGIN_INVALID:${parsed.toString()}`);
+		}
+		const mobileSite = parsed.origin;
 		rmSync(MOBILE_WALLET_DIST, { recursive: true, force: true });
 		run('bun', ['run', 'build'], uiDir, {
-			...process.env, NODE_ENV: 'production', XLN_UI_BASE: '/', XLN_UI_STACK_ORIGIN: '', XLN_UI_DIAGNOSTICS: '0',
+			...process.env, NODE_ENV: 'production', XLN_UI_BASE: '/', XLN_UI_STACK_ORIGIN: mobileSite, XLN_UI_DIAGNOSTICS: '0',
 			XLN_UI_BUILD_DIR: MOBILE_WALLET_DIST, XLN_UI_RUNTIME_BUNDLE_DIR: path.join(uiDir, 'public'),
 		});
+		const indexPath = path.join(MOBILE_WALLET_DIST, 'index.html');
+		const html = readFileSync(indexPath, 'utf8');
+		if (!/<meta\s+name="xln-site"/i.test(html)) {
+			if (!html.includes('</head>')) throw new Error('MOBILE_WALLET_HEAD_MISSING');
+			writeFileSync(indexPath, html.replace('</head>', `  <meta name="xln-site" content="${mobileSite}" />\n</head>`));
+		}
 	}
 	assertMobileWallet(MOBILE_WALLET_DIST);
 	return [
@@ -935,7 +961,15 @@ async function main(): Promise<void> {
 	for (const target of targets) {
 		if (target === 'ios' || target === 'android') {
 			artifacts.push(syncCapacitorPlatform(target));
-			if (target === 'ios') buildIosRuntime(flags.has('--no-build'));
+			if (target === 'ios') {
+				buildIosRuntime(flags.has('--no-build'));
+				artifacts.push({
+					target: 'ios',
+					kind: 'ios-runtime',
+					status: flags.has('--no-build') ? 'reused' : 'built',
+					path: path.join(FRONTEND, 'ios/App/App/public/runtime.js'),
+				});
+			}
 			if (flags.has('--package')) artifacts.push(packageCapacitorPlatform(target, flags));
 			if (flags.has('--open')) run('bunx', ['cap', 'open', target], FRONTEND);
 		} else if (target === 'desktop') {

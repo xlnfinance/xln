@@ -52,7 +52,7 @@ describe('native build pipeline options', () => {
 		}
 	});
 
-	test('mobile rejects missing artifacts, hosted /ui/ base HTML, and mismatched worker bytes', () => {
+	test('mobile rejects missing artifacts, hosted /ui/ base HTML, missing site meta, missing assets, and mismatched worker bytes', () => {
 		const root = mkdtempSync(join(tmpdir(), 'xln-mobile-wallet-'));
 		try {
 			expect(() => assertMobileWallet(root)).toThrow('MOBILE_WALLET_ARTIFACT_MISSING:index.html');
@@ -64,6 +64,11 @@ describe('native build pipeline options', () => {
 			writeFileSync(join(root, 'index.html'), '<script src="/ui/assets/main.js"></script>');
 			expect(() => assertMobileWallet(root)).toThrow('MOBILE_WALLET_BASE_MISMATCH');
 			writeFileSync(join(root, 'index.html'), '<script src="/assets/main.js"></script>');
+			expect(() => assertMobileWallet(root)).toThrow('MOBILE_WALLET_SITE_META_MISSING');
+			const meta = '<meta name="xln-site" content="https://xln.finance" />';
+			writeFileSync(join(root, 'index.html'), `${meta}<script src="/assets/main.js"></script>`);
+			expect(() => assertMobileWallet(root)).toThrow('MOBILE_WALLET_ASSET_MISSING:assets/main.js');
+			writeFileSync(join(root, 'assets', 'main.js'), 'console.log("ok");');
 			assertMobileWallet(root);
 			writeFileSync(join(root, 'assets', `account-worker-${digest}.js`), 'different');
 			expect(() => assertMobileWallet(root)).toThrow('MOBILE_RUNTIME_MISMATCH:account-worker');
@@ -72,6 +77,10 @@ describe('native build pipeline options', () => {
 		}
 		const source = readFileSync('scripts/native/build-platforms.ts', 'utf8');
 		expect(source).not.toContain("else if (targets.includes('ios')");
+		const workflow = readFileSync('.github/workflows/distribution-release.yml', 'utf8');
+		expect(workflow).toContain('working-directory: ui');
+		expect(workflow).toContain('bun scripts/native/build-platforms.ts android --package');
+		expect(workflow).not.toContain('build-platforms.ts android --package --no-build');
 	});
 
 	test('defaults to both mobile shells from the shared frontend build', () => {

@@ -158,16 +158,22 @@ test(
         'Your request waits for the yes of other directors. Nothing has been done yet.',
         { timeout: 20_000 },
       );
+      await expect(page.getByTestId('token-net-USDC')).toHaveText('200.00');
       await expect(phone.getByTestId('token-net-USDC')).toHaveText('200.00');
       await phone.getByTestId('board-notice').getByRole('button', { name: 'Read and vote' }).click();
       await expect(proposalRow).toHaveCount(1, { timeout: 20_000 });
       await expect(proposalRow.getByTestId('boardroom-draft-text')).toContainText('Pay 100.00 USDC (#1) to ');
       await proposalRow.getByTestId('vote-yes').click();
-      await goHome(phone);
+      let postPayUsdc = 0;
       for (const device of [page, phone]) {
         await goHome(device);
-        await expect.poll(async () => parseMoney((await device.getByTestId('token-net-USDC').textContent()) ?? ''), { timeout: 20_000 })
-          .toBeLessThan(100.1);
+        await expect.poll(async () => {
+          const text = ((await device.getByTestId('token-net-USDC').textContent()) ?? '').trim();
+          const value = text ? parseMoney(text) : Number.NaN;
+          postPayUsdc = value;
+          return value;
+        }, { timeout: 20_000 }).toBeGreaterThan(99);
+        expect(postPayUsdc).toBeLessThan(100.1);
       }
       await expect.poll(async () => JSON.stringify(await boardHead(phone, entityId)), { timeout: 20_000 })
         .toBe(JSON.stringify(await boardHead(page, entityId)));
@@ -186,6 +192,8 @@ test(
         'Your request waits for the yes of other directors. Nothing has been done yet.',
         { timeout: 20_000 },
       );
+      await expect(page.getByTestId('token-net-WETH')).toHaveCount(0);
+      await expect(phone.getByTestId('token-net-WETH')).toHaveCount(0);
       await phone.getByTestId('board-notice').getByRole('button', { name: 'Read and vote' }).click();
       await expect(proposalRow).toHaveCount(1, { timeout: 20_000 });
       await expect(proposalRow).toContainText('needed 2 of 2');
@@ -202,6 +210,10 @@ test(
         await expect(device.getByTestId('token-net-WETH')).toBeVisible({ timeout: 30_000 });
         await expect.poll(async () => parseMoney((await device.getByTestId('token-net-WETH').textContent()) ?? ''), { timeout: 30_000 })
           .toBeGreaterThan(0);
+        await expect.poll(async () => {
+          const text = ((await device.getByTestId('token-net-USDC').textContent()) ?? '').trim();
+          return text ? parseMoney(text) : Number.NaN;
+        }, { timeout: 20_000 }).toBeLessThan(postPayUsdc);
       }
       await expect.poll(async () => JSON.stringify(await boardHead(phone, entityId)), { timeout: 20_000 })
         .toBe(JSON.stringify(await boardHead(page, entityId)));
